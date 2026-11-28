@@ -237,6 +237,13 @@ pub const BUILTIN_GENERATORS: &[GeneratorRow] = &[
         mode: GeneratorMode::Regenerate,
         run: run_refusal_printout,
     },
+    GeneratorRow {
+        name: "provenance-review-log",
+        input_globs: &["docs/provenance/review_log.toml"],
+        output_globs: &["docs/provenance/REVIEW_LOG.md"],
+        mode: GeneratorMode::Regenerate,
+        run: run_provenance_review_log,
+    },
 ];
 
 // ============================================================================
@@ -1442,4 +1449,64 @@ fn run_refusal_printout(
         }],
         facts,
     ))
+}
+
+// ============================================================================
+// Row 11: provenance-review-log (`N00-05`, §0.6, Appendix K)
+// ============================================================================
+
+fn run_provenance_review_log(
+    repo_root: &Path,
+    _inputs: &[PathBuf],
+) -> Result<GeneratorOutput, GeneratorError> {
+    let src_rel = crate::review_log::REVIEW_LOG_TOML_PATH;
+    let out_rel = crate::review_log::REVIEW_LOG_MD_PATH;
+    let src_path = repo_root.join(src_rel);
+    if !src_path.is_file() && !repo_root.join(out_rel).exists() {
+        return Ok(GeneratorOutput::Regenerated(Vec::new()));
+    }
+    let mk_err = |path: &str, message: String, repair: &str| GeneratorError {
+        rule: RULE_DIFFERS,
+        subject: "provenance-review-log".to_owned(),
+        path: path.to_owned(),
+        message,
+        repair: repair.to_owned(),
+    };
+    let bytes = fs::read(&src_path).map_err(|e| {
+        mk_err(
+            src_rel,
+            format!("cannot read `{src_rel}`: {e}"),
+            "Restore docs/provenance/review_log.toml and re-run `cargo xtask check-generated --generator provenance-review-log --write`.",
+        )
+    })?;
+    let log = crate::review_log::ReviewLog::from_bytes(&bytes).map_err(|e| {
+        mk_err(
+            src_rel,
+            format!("invalid provenance review log: {e}"),
+            "Fix docs/provenance/review_log.toml so it passes frob.review_log/1 validation.",
+        )
+    })?;
+    let count_violations = crate::review_log::validate_round_counts(&log);
+    if let Some(first) = count_violations.first() {
+        return Err(mk_err(
+            src_rel,
+            format!("inconsistent review log counts: {first}"),
+            "Fix the inconsistent count in docs/provenance/review_log.toml and re-run check-generated.",
+        ));
+    }
+    let inv_violations = crate::review_log::validate_initial_inventory(&log);
+    if let Some(first) = inv_violations.first() {
+        return Err(mk_err(
+            src_rel,
+            format!("review log inventory mismatch: {first}"),
+            "Ensure docs/provenance/review_log.toml carries rounds 1..=13 and the 5+5 baseline items.",
+        ));
+    }
+    let md = log.render_markdown();
+    Ok(GeneratorOutput::Regenerated(vec![GeneratedFile {
+        rel_path: out_rel.to_owned(),
+        kind: OutputKind::WholeFile,
+        marker: ExpectedMarker::LinePrefix("<!-- @generated"),
+        bytes: md.into_bytes(),
+    }]))
 }

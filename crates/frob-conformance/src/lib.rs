@@ -24,6 +24,9 @@
 //!   existing public `FROB-REF-nnn` code references, and source/log scanners (`N38-REF`).
 //! - `register`: base gate-register record types (`Claim`, `Status`, `GateBase`, `PartBase`),
 //!   D0 TOML printer, and plan-time/revision count assertions (`N38b-18`; `frob-core`-only).
+//! - `review_log`: specification provenance record (`docs/provenance/review_log.toml`),
+//!   deterministic `REVIEW_LOG.md` generator, pinned count checks, and append-only/discharge
+//!   verifier (`N00-05`).
 //! - `tenfold`: ten-fold comparative benchmark harness skeleton, five harness records,
 //!   canonical bytes, append-only store, and dependency-free scorer boundary (`N39a-01`).
 //! - `tiers`: Gauntlet conformance tiers `G0`–`G5`, execution sites, deterministic selection
@@ -49,5 +52,6 @@ pub mod perf;
 pub mod pilots;
 pub mod reasons;
 pub mod register;
+pub mod review_log;
 pub mod tenfold;
 pub mod tiers;

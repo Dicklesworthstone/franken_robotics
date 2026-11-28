@@ -27,3 +27,5 @@ pub mod workspaces;
 mod conformance_register_print;
 #[path = "../../frob-conformance/src/e2e/json.rs"]
 pub mod e2e_json;
+#[path = "../../frob-conformance/src/review_log.rs"]
+pub mod review_log;

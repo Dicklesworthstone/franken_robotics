@@ -984,16 +984,38 @@ pub fn audit_habitat(
 }
 
 /// Discover test function symbols across `crates/` without invoking nested `cargo` compiles.
-/// Scans `*.rs` files for `#[test]` attributes followed by `fn <ident>`.
+/// Scans `*.rs` files for `#[test]` attributes followed by `fn <ident>`, skipping hidden/dot
+/// directories (`.git`, `.rch-tmp`, ...), `target/`, and `std::env::temp_dir()` when it resolves
+/// to a proper subdirectory of `crates/`.
 #[must_use]
 pub fn discover_workspace_test_symbols(repo_root: &Path) -> BTreeSet<String> {
+    let temp_dir = std::env::temp_dir();
+    discover_workspace_test_symbols_excluding(repo_root, Some(&temp_dir))
+}
+
+/// Like [`discover_workspace_test_symbols`], additionally skipping `extra_temp_dir` whenever
+/// it resolves to a proper subdirectory of `<repo_root>/crates`.
+#[must_use]
+pub fn discover_workspace_test_symbols_excluding(
+    repo_root: &Path,
+    extra_temp_dir: Option<&Path>,
+) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     let crates_dir = repo_root.join("crates");
     if !crates_dir.is_dir() {
         return out;
     }
+    let canon_crates = fs::canonicalize(&crates_dir).unwrap_or_else(|_| crates_dir.clone());
+    let skip_subdir = extra_temp_dir.and_then(|td| {
+        let canon_td = fs::canonicalize(td).unwrap_or_else(|_| td.to_path_buf());
+        if canon_td.starts_with(&canon_crates) && canon_td != canon_crates {
+            Some(canon_td)
+        } else {
+            None
+        }
+    });
     let mut files = Vec::new();
-    collect_rs_files(&crates_dir, &mut files);
+    collect_rs_files(&crates_dir, skip_subdir.as_deref(), &mut files);
     for path in files {
         let Ok(txt) = fs::read_to_string(&path) else {
             continue;
@@ -1019,7 +1041,7 @@ pub fn discover_workspace_test_symbols(repo_root: &Path) -> BTreeSet<String> {
     out
 }
 
-fn collect_rs_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+fn collect_rs_files(dir: &Path, skip_subdir: Option<&Path>, out: &mut Vec<std::path::PathBuf>) {
     let Ok(rd) = fs::read_dir(dir) else {
         return;
     };
@@ -1028,10 +1050,15 @@ fn collect_rs_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
     for path in entries {
         let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
         if path.is_dir() {
-            if matches!(name, "target" | ".git") {
+            if name.starts_with('.') || name == "target" {
                 continue;
             }
-            collect_rs_files(&path, out);
+            if let Some(skip) = skip_subdir
+                && (path == skip || fs::canonicalize(&path).map(|c| c == skip).unwrap_or(false))
+            {
+                continue;
+            }
+            collect_rs_files(&path, skip_subdir, out);
         } else if path.is_file() && name.ends_with(".rs") {
             out.push(path);
         }

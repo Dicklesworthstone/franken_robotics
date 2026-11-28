@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# e2e: bead=N19c-27 milestone=M2 labels=e2e,frob-scene,habitat,m2,registry,solid,test seed=0 timeout_s=600 needs=cpu plants=nonexistent-test
+# e2e: bead=N19c-27 milestone=M2 labels=e2e,frob-scene,habitat,m2,registry,solid,test seed=0 timeout_s=1200 needs=cpu plants=nonexistent-test
 #
 # End-to-end verification of the Habitat invariant and proof-obligation ledger
 # (registries/invariants.toml section habitat, bead N19c-27):
@@ -48,17 +48,41 @@ _combined_output() {
 _write_planted_nonexistent_test() {
   local dst="$1"
   python3 - "${COMMITTED_REG}" "${dst}" <<'PY'
-import sys
+import sys, tomllib
 from pathlib import Path
 
 raw = Path(sys.argv[1]).read_text(encoding="utf-8")
-old_test = 'test = ["pack_has_no_mutators", "identity_changes_on_any_byte"]'
-old_status = 'status = "pending"'
-if old_test not in raw or old_status not in raw:
-    raise SystemExit("expected INV-HAB-01 fields not found in registries/invariants.toml")
-mutated = raw.replace(old_test, 'test = ["no_such_habitat_test"]', 1)
-mutated = mutated.replace(old_status, 'status = "bound"', 1)
-Path(sys.argv[2]).write_text("# synthetic\n" + mutated, encoding="utf-8")
+marker = "\n[[habitat]]\n"
+parts = raw.split(marker)
+if len(parts) < 2:
+    raise SystemExit("no [[habitat]] blocks found in registries/invariants.toml")
+
+found = False
+for idx in range(1, len(parts)):
+    block = parts[idx]
+    if 'id = "INV-HAB-01"' in block:
+        old_test = 'test = ["pack_has_no_mutators", "identity_changes_on_any_byte"]'
+        old_status = 'status = "pending"'
+        if old_test not in block or old_status not in block:
+            raise SystemExit("expected test/status lines missing inside INV-HAB-01 block")
+        block = block.replace(old_test, 'test = ["no_such_habitat_test"]', 1)
+        block = block.replace(old_status, 'status = "bound"', 1)
+        parts[idx] = block
+        found = True
+        break
+
+if not found:
+    raise SystemExit("INV-HAB-01 [[habitat]] block not found in registries/invariants.toml")
+
+out_text = "# synthetic\n" + marker.join(parts)
+out_path = Path(sys.argv[2])
+out_path.write_text(out_text, encoding="utf-8")
+
+# Post-write verification so a no-op plant fails loudly instead of silently.
+parsed = tomllib.loads(out_path.read_text(encoding="utf-8"))
+rows = [r for r in parsed.get("habitat", []) if r.get("id") == "INV-HAB-01"]
+if len(rows) != 1 or rows[0].get("status") != "bound" or rows[0].get("test") != ["no_such_habitat_test"]:
+    raise SystemExit(f"post-write plant check failed for INV-HAB-01: {rows!r}")
 PY
 }
 

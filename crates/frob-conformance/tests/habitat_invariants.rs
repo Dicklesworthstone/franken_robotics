@@ -380,3 +380,44 @@ observed_verification = [\"property-test\"]";
         "not-decidable ND-13 row must not be flagged as a downgrade"
     );
 }
+
+#[test]
+fn temp_and_dot_dirs_excluded_from_test_discovery() {
+    let fake_repo = scratch_dir("discover_excludes");
+    let dot_dir = fake_repo.join("crates/.rch-tmp/nested");
+    let target_dir = fake_repo.join("crates/target/debug");
+    let custom_tmp = fake_repo.join("crates/worker-tmp/nested");
+    let real_tests = fake_repo.join("crates/frob-scene/tests");
+    for d in [&dot_dir, &target_dir, &custom_tmp, &real_tests] {
+        fs::create_dir_all(d).expect("mkdir synthetic crates subdir");
+    }
+    fs::write(
+        dot_dir.join("spoof.rs"),
+        "#[test]\nfn spoofed_from_dot_dir() {}\n",
+    )
+    .expect("write dot-dir spoof");
+    fs::write(
+        target_dir.join("spoof.rs"),
+        "#[test]\nfn spoofed_from_target() {}\n",
+    )
+    .expect("write target spoof");
+    fs::write(
+        custom_tmp.join("spoof.rs"),
+        "#[test]\nfn spoofed_from_custom_tmp() {}\n",
+    )
+    .expect("write custom-tmp spoof");
+    fs::write(
+        real_tests.join("scene.rs"),
+        "#[test]\nfn pack_has_no_mutators() {}\n",
+    )
+    .expect("write real test");
+
+    let syms = frob_conformance::invariants::discover_workspace_test_symbols_excluding(
+        &fake_repo,
+        Some(&fake_repo.join("crates/worker-tmp")),
+    );
+    assert!(syms.contains("pack_has_no_mutators"));
+    assert!(!syms.contains("spoofed_from_dot_dir"));
+    assert!(!syms.contains("spoofed_from_target"));
+    assert!(!syms.contains("spoofed_from_custom_tmp"));
+}

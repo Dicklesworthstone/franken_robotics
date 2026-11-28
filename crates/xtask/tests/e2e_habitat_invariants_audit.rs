@@ -4,10 +4,13 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use xtask::e2e_json::{JsonValue, parse_strict};
 use xtask::e2e_runner::run_script;
+
+static PINNED_TOOL: OnceLock<PathBuf> = OnceLock::new();
 
 #[test]
 #[ignore = "pinned e2e: the orchestrator runs it with --ignored"]
@@ -22,7 +25,7 @@ fn habitat_invariants_audit_verify_plants() {
 }
 
 fn run_lane(tag: &str, flags: &[&str], expected_passes: usize) {
-    let (root, work, tool) = build_pinned_e2e_tool(tag);
+    let (root, work, tool) = prepare_lane(tag);
     let logs = work.join("logs");
     let scratch = work.join("scratch");
     let target_base = work.join("rch-target");
@@ -89,12 +92,11 @@ fn run_lane(tag: &str, flags: &[&str], expected_passes: usize) {
     assert_eq!(checked_logs, expected_passes, "one log per invocation");
 }
 
-fn build_pinned_e2e_tool(tag: &str) -> (PathBuf, PathBuf, PathBuf) {
+fn prepare_lane(tag: &str) -> (PathBuf, PathBuf, PathBuf) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .canonicalize()
         .expect("resolve pinned workspace");
-    let manifest = root.join("Cargo.toml");
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("system clock after epoch")
@@ -103,7 +105,20 @@ fn build_pinned_e2e_tool(tag: &str) -> (PathBuf, PathBuf, PathBuf) {
         .join(format!("{tag}-{}-{stamp}", std::process::id()));
     fs::create_dir_all(&work).expect("create private lane directory");
     let work = work.canonicalize().expect("resolve lane directory");
-    let target = work.join("tool-target");
+    let tool = PINNED_TOOL
+        .get_or_init(|| build_pinned_e2e_tool(&root))
+        .clone();
+    (root, work, tool)
+}
+
+fn build_pinned_e2e_tool(root: &Path) -> PathBuf {
+    let manifest = root.join("Cargo.toml");
+    let target = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("n19c-27-frob-e2e-tool-{}", std::process::id()));
+    fs::create_dir_all(&target).expect("create private tool target directory");
+    let target = target
+        .canonicalize()
+        .expect("resolve tool target directory");
 
     let status = Command::new("cargo")
         .args([
@@ -118,7 +133,7 @@ fn build_pinned_e2e_tool(tag: &str) -> (PathBuf, PathBuf, PathBuf) {
         ])
         .arg("--manifest-path")
         .arg(&manifest)
-        .current_dir(&root)
+        .current_dir(root)
         .env("CARGO_TARGET_DIR", &target)
         .env("CARGO_BUILD_BUILD_DIR", &target)
         .env("CARGO_NET_OFFLINE", "true")
@@ -128,5 +143,5 @@ fn build_pinned_e2e_tool(tag: &str) -> (PathBuf, PathBuf, PathBuf) {
 
     let tool = target.join("debug/frob-e2e");
     assert!(tool.is_file(), "pinned frob-e2e missing: {tool:?}");
-    (root, work, tool)
+    tool
 }

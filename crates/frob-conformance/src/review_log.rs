@@ -73,6 +73,8 @@ pub enum ReviewLogError {
     Toml(String),
     ForeignRecordKind { key: String, line: u32, column: u32 },
     Schema(String),
+    GitUnavailable(String),
+    GitFailed(String),
 }
 
 impl fmt::Display for ReviewLogError {
@@ -86,8 +88,20 @@ impl fmt::Display for ReviewLogError {
                  (only `[[round]]`, `[[not_happened]]`, and `[[limits]]` are permitted)"
             ),
             Self::Schema(msg) => write!(f, "review_log schema error: {msg}"),
+            Self::GitUnavailable(msg) => write!(f, "review_log git unavailable: {msg}"),
+            Self::GitFailed(msg) => write!(f, "review_log git command failed: {msg}"),
         }
     }
+}
+
+/// Explicit outcome of loading the comparison base revision of `review_log.toml` from git.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GitBase {
+    /// File existed at `base_rev` and was parsed cleanly.
+    Present { base_rev: String, log: ReviewLog },
+    /// Git repository is valid and `rel_path` was genuinely absent at `base_rev`
+    /// (initial introduction or single-commit repository with no `HEAD~1`).
+    AbsentAtBase { base_rev: String },
 }
 
 impl std::error::Error for ReviewLogError {}
@@ -1313,12 +1327,39 @@ pub fn check_append_only(
 }
 
 /// Load the comparison base review log from git per `N00-05` step 3 (`HEAD` when the
-/// working tree differs from `HEAD`, otherwise `HEAD~1`). Returns `Ok(None)` when the file
-/// did not exist at the base revision (e.g. initial introduction).
-pub fn load_base_from_git(
-    repo_root: &Path,
-    rel_path: &str,
-) -> Result<Option<ReviewLog>, ReviewLogError> {
+/// working tree differs from `HEAD`, otherwise `HEAD~1`).
+///
+/// Distinguishes:
+/// - `Ok(GitBase::Present { .. })`: file existed at the base revision and parsed cleanly.
+/// - `Ok(GitBase::AbsentAtBase { .. })`: valid git repo, and `rel_path` was genuinely
+///   absent at the base revision (e.g. initial introduction or single-commit repo).
+/// - `Err(ReviewLogError::GitUnavailable(..))`: `git` binary missing or `repo_root` is
+///   not itself a git repository root (e.g. clean-overlay archive without `.git`).
+/// - `Err(ReviewLogError::GitFailed(..))`: `git` ran inside a repository and failed.
+pub fn load_base_from_git(repo_root: &Path, rel_path: &str) -> Result<GitBase, ReviewLogError> {
+    let top = Command::new("git")
+        .current_dir(repo_root)
+        .args(["--no-optional-locks", "rev-parse", "--show-toplevel"])
+        .output()
+        .map_err(|e| ReviewLogError::GitUnavailable(format!("cannot spawn git: {e}")))?;
+    if !top.status.success() {
+        let stderr = String::from_utf8_lossy(&top.stderr).trim().to_owned();
+        return Err(ReviewLogError::GitUnavailable(format!(
+            "`{}` is not a git repository ({stderr})",
+            repo_root.display()
+        )));
+    }
+    let toplevel_str = String::from_utf8_lossy(&top.stdout).trim().to_owned();
+    let canon_root = fs::canonicalize(repo_root).unwrap_or_else(|_| repo_root.to_path_buf());
+    let canon_top =
+        fs::canonicalize(&toplevel_str).unwrap_or_else(|_| std::path::PathBuf::from(&toplevel_str));
+    if canon_top != canon_root {
+        return Err(ReviewLogError::GitUnavailable(format!(
+            "`{}` is not a git repository root (ancestor repository at `{toplevel_str}`)",
+            repo_root.display()
+        )));
+    }
+
     let status = Command::new("git")
         .current_dir(repo_root)
         .args([
@@ -1329,23 +1370,97 @@ pub fn load_base_from_git(
             rel_path,
         ])
         .output()
-        .map_err(|e| ReviewLogError::Io(format!("git status failed: {e}")))?;
+        .map_err(|e| ReviewLogError::GitFailed(format!("git status spawn failed: {e}")))?;
     if !status.status.success() {
-        return Ok(None);
+        let stderr = String::from_utf8_lossy(&status.stderr).trim().to_owned();
+        return Err(ReviewLogError::GitFailed(format!(
+            "git status failed ({}): {stderr}",
+            status.status
+        )));
     }
     let dirty = !String::from_utf8_lossy(&status.stdout).trim().is_empty();
-    let base_rev = if dirty { "HEAD" } else { "HEAD~1" };
-    let spec = format!("{base_rev}:{rel_path}");
 
+    let head_ok = Command::new("git")
+        .current_dir(repo_root)
+        .args([
+            "--no-optional-locks",
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            "HEAD",
+        ])
+        .output()
+        .map_err(|e| ReviewLogError::GitFailed(format!("git rev-parse HEAD failed: {e}")))?;
+    if !head_ok.status.success() {
+        return Err(ReviewLogError::GitFailed(
+            "repository has no HEAD commit".to_owned(),
+        ));
+    }
+
+    let base_rev = if dirty {
+        "HEAD"
+    } else {
+        let parent_ok = Command::new("git")
+            .current_dir(repo_root)
+            .args([
+                "--no-optional-locks",
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                "HEAD~1",
+            ])
+            .output()
+            .map_err(|e| ReviewLogError::GitFailed(format!("git rev-parse HEAD~1 failed: {e}")))?;
+        if !parent_ok.status.success() {
+            return Ok(GitBase::AbsentAtBase {
+                base_rev: "HEAD~1".to_owned(),
+            });
+        }
+        "HEAD~1"
+    };
+
+    let ls_tree = Command::new("git")
+        .current_dir(repo_root)
+        .args([
+            "--no-optional-locks",
+            "ls-tree",
+            "--name-only",
+            base_rev,
+            "--",
+            rel_path,
+        ])
+        .output()
+        .map_err(|e| ReviewLogError::GitFailed(format!("git ls-tree {base_rev} failed: {e}")))?;
+    if !ls_tree.status.success() {
+        let stderr = String::from_utf8_lossy(&ls_tree.stderr).trim().to_owned();
+        return Err(ReviewLogError::GitFailed(format!(
+            "git ls-tree {base_rev} failed ({}): {stderr}",
+            ls_tree.status
+        )));
+    }
+    if String::from_utf8_lossy(&ls_tree.stdout).trim().is_empty() {
+        return Ok(GitBase::AbsentAtBase {
+            base_rev: base_rev.to_owned(),
+        });
+    }
+
+    let spec = format!("{base_rev}:{rel_path}");
     let show = Command::new("git")
         .current_dir(repo_root)
         .args(["--no-optional-locks", "show", &spec])
         .output()
-        .map_err(|e| ReviewLogError::Io(format!("git show {spec} failed: {e}")))?;
+        .map_err(|e| ReviewLogError::GitFailed(format!("git show {spec} spawn failed: {e}")))?;
     if !show.status.success() {
-        return Ok(None);
+        let stderr = String::from_utf8_lossy(&show.stderr).trim().to_owned();
+        return Err(ReviewLogError::GitFailed(format!(
+            "git show {spec} failed ({}): {stderr}",
+            show.status
+        )));
     }
-    Ok(Some(ReviewLog::from_bytes(&show.stdout)?))
+    Ok(GitBase::Present {
+        base_rev: base_rev.to_owned(),
+        log: ReviewLog::from_bytes(&show.stdout)?,
+    })
 }
 
 /// Load bead key -> status map from `.beads/issues.jsonl` using `frob_core::json::admit`.

@@ -10,12 +10,13 @@
 use std::collections::BTreeMap;
 use std::env;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use frob_conformance::review_log::{
-    DischargeRecord, REVIEW_LOG_MD_PATH, REVIEW_LOG_SCHEMA, REVIEW_LOG_TOML_PATH,
+    DischargeRecord, GitBase, REVIEW_LOG_MD_PATH, REVIEW_LOG_SCHEMA, REVIEW_LOG_TOML_PATH,
     RULE_COUNTS_INCONSISTENT, RULE_DISCHARGE_INVALID, RULE_ITEM_REMOVED, RULE_ROUND_EDITED,
     RULE_ROUND_ORDER, RULE_STANDING_DISCHARGED, ReviewLog, ReviewLogError,
     STANDING_MITIGATION_REASON, check_append_only, load_base_from_git, load_bead_statuses,
@@ -356,19 +357,149 @@ fn foreign_record_kind_rejected() {
     );
 }
 
+fn run_git(dir: &Path, args: &[&str]) {
+    let out = Command::new("git")
+        .current_dir(dir)
+        .args(args)
+        .output()
+        .expect("spawn git in scratch repo");
+    assert!(
+        out.status.success(),
+        "git {args:?} failed in {}:\nstdout: {}\nstderr: {}",
+        dir.display(),
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr),
+    );
+}
+
+#[test]
+fn git_base_distinguishes_unavailable_absent_and_present() {
+    // 1. Non-git directory MUST return Err(GitUnavailable), never Ok(AbsentAtBase).
+    let non_git = scratch_dir("non_git_dir");
+    let err = load_base_from_git(&non_git, REVIEW_LOG_TOML_PATH)
+        .expect_err("non-git directory must return Err(GitUnavailable)");
+    assert!(
+        matches!(err, ReviewLogError::GitUnavailable(_)),
+        "expected GitUnavailable for non-git dir, got {err:?}"
+    );
+
+    // 2. Scratch git repo where commit 1 does not contain review_log.toml and commit 2 adds it
+    //    must return Ok(GitBase::AbsentAtBase { base_rev: "HEAD~1" }).
+    let repo = scratch_dir("scratch_git_repo");
+    run_git(&repo, &["init", "-q"]);
+    run_git(&repo, &["config", "user.name", "frob-test"]);
+    run_git(
+        &repo,
+        &["config", "user.email", "test@franken-robotics.local"],
+    );
+    fs::write(repo.join("README.md"), "# synthetic scratch repo\n").expect("write README");
+    run_git(&repo, &["add", "README.md"]);
+    run_git(
+        &repo,
+        &["-c", "commit.gpgsign=false", "commit", "-q", "-m", "init"],
+    );
+
+    let real_repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(|p| p.parent())
+        .expect("crates/frob-conformance sits two levels below repo root")
+        .to_path_buf();
+    let toml_bytes = fs::read(real_repo_root.join(REVIEW_LOG_TOML_PATH))
+        .expect("read docs/provenance/review_log.toml from checkout");
+    let dst_toml = repo.join(REVIEW_LOG_TOML_PATH);
+    fs::create_dir_all(dst_toml.parent().expect("parent")).expect("mkdir provenance");
+    fs::write(&dst_toml, &toml_bytes).expect("write review_log.toml");
+    run_git(&repo, &["add", REVIEW_LOG_TOML_PATH]);
+    run_git(
+        &repo,
+        &[
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "-m",
+            "add review log",
+        ],
+    );
+
+    let absent = load_base_from_git(&repo, REVIEW_LOG_TOML_PATH)
+        .expect("initial introduction commit must return Ok(AbsentAtBase)");
+    assert!(
+        matches!(absent, GitBase::AbsentAtBase { ref base_rev } if base_rev == "HEAD~1"),
+        "expected AbsentAtBase(HEAD~1), got {absent:?}"
+    );
+
+    // 3. Uncommitted edit to round 3 must return Ok(GitBase::Present { base_rev: "HEAD", .. })
+    //    and check_append_only must catch revlog.round-edited on round:3.
+    let raw = String::from_utf8(toml_bytes).expect("utf-8");
+    let edited = raw.replacen(
+        "31 confirmed, 39 partially supported",
+        "32 confirmed, 38 partially supported",
+        1,
+    );
+    assert_ne!(edited, raw);
+    fs::write(&dst_toml, edited.as_bytes()).expect("write edited review_log.toml");
+
+    let present = load_base_from_git(&repo, REVIEW_LOG_TOML_PATH)
+        .expect("dirty working tree must load base from HEAD");
+    let base = match present {
+        GitBase::Present { base_rev, log } => {
+            assert_eq!(base_rev, "HEAD");
+            log
+        }
+        other => panic!("expected GitBase::Present(HEAD), got {other:?}"),
+    };
+    let current = ReviewLog::load(&repo).expect("load edited review_log.toml");
+    let violations = check_append_only(&base, &current, &repo, &BTreeMap::new());
+    assert!(
+        violations
+            .iter()
+            .any(|v| v.rule == RULE_ROUND_EDITED && v.subject == "round:3"),
+        "dirty edit to round 3 must trigger {RULE_ROUND_EDITED} on round:3, got {violations:?}"
+    );
+}
+
 #[test]
 fn review_log_clean_tree() {
     let root = repo_root();
     let current = ReviewLog::load(&root).expect("load docs/provenance/review_log.toml");
+    let require_git = env::var("FROB_REVIEW_LOG_REQUIRE_GIT").as_deref() == Ok("1");
 
     let mut errors: Vec<String> = Vec::new();
 
-    if let Some(base) =
-        load_base_from_git(&root, REVIEW_LOG_TOML_PATH).expect("load git base for review_log.toml")
-    {
-        let bead_statuses = load_bead_statuses(&root).expect("load .beads/issues.jsonl");
-        for v in check_append_only(&base, &current, &root, &bead_statuses) {
-            errors.push(v.to_string());
+    match load_base_from_git(&root, REVIEW_LOG_TOML_PATH) {
+        Ok(GitBase::Present { log: base, .. }) => {
+            let bead_statuses = load_bead_statuses(&root).expect("load .beads/issues.jsonl");
+            for v in check_append_only(&base, &current, &root, &bead_statuses) {
+                errors.push(v.to_string());
+            }
+        }
+        Ok(GitBase::AbsentAtBase { base_rev }) => {
+            if require_git {
+                errors.push(format!(
+                    "FROB_REVIEW_LOG_REQUIRE_GIT=1 but {REVIEW_LOG_TOML_PATH} was absent at {base_rev}"
+                ));
+            } else {
+                eprintln!(
+                    "review_log_clean_tree: {REVIEW_LOG_TOML_PATH} absent at {base_rev} (initial introduction)"
+                );
+            }
+        }
+        Err(ReviewLogError::GitUnavailable(msg)) => {
+            if require_git {
+                errors.push(format!(
+                    "FROB_REVIEW_LOG_REQUIRE_GIT=1 but git is unavailable: {msg}"
+                ));
+            } else {
+                eprintln!(
+                    "review_log_clean_tree: SKIP append-only git check (archive/snapshot checkout without .git): {msg}"
+                );
+            }
+        }
+        Err(err) => {
+            errors.push(format!(
+                "failed to load git base for {REVIEW_LOG_TOML_PATH}: {err}"
+            ));
         }
     }
 

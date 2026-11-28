@@ -638,15 +638,44 @@ fn parse_obligation_row(
 
 /// Source scan forbidding any second obligations file outside
 /// `crates/frob-conformance/registry/obligations.toml` (e.g. `registries/obligations.toml`).
+///
+/// Ignores hidden/dot directories (`.git`, `.rch-tmp`, `.beads`, ...), build/scratch
+/// directories (`target`, `planning`, `toml-test`), and `std::env::temp_dir()` when the
+/// active temp directory sits inside `repo_root` (as on RCH workers using `.rch-tmp`).
 #[must_use]
 pub fn find_duplicate_obligation_files(repo_root: &Path) -> Vec<String> {
+    let temp_dir = std::env::temp_dir();
+    find_duplicate_obligation_files_excluding(repo_root, Some(&temp_dir))
+}
+
+/// Like [`find_duplicate_obligation_files`], additionally skipping `extra_temp_dir` whenever
+/// it resolves to a proper subdirectory of `repo_root`.
+#[must_use]
+pub fn find_duplicate_obligation_files_excluding(
+    repo_root: &Path,
+    extra_temp_dir: Option<&Path>,
+) -> Vec<String> {
+    let canon_root = fs::canonicalize(repo_root).unwrap_or_else(|_| repo_root.to_path_buf());
+    let skip_subdir = extra_temp_dir.and_then(|td| {
+        let canon_td = fs::canonicalize(td).unwrap_or_else(|_| td.to_path_buf());
+        if canon_td.starts_with(&canon_root) && canon_td != canon_root {
+            Some(canon_td)
+        } else {
+            None
+        }
+    });
     let mut found = Vec::new();
-    walk_for_obligations(repo_root, repo_root, &mut found);
+    walk_for_obligations(repo_root, repo_root, skip_subdir.as_deref(), &mut found);
     found.sort();
     found
 }
 
-fn walk_for_obligations(root: &Path, dir: &Path, out: &mut Vec<String>) {
+fn walk_for_obligations(
+    root: &Path,
+    dir: &Path,
+    skip_subdir: Option<&Path>,
+    out: &mut Vec<String>,
+) {
     let Ok(rd) = fs::read_dir(dir) else {
         return;
     };
@@ -655,10 +684,15 @@ fn walk_for_obligations(root: &Path, dir: &Path, out: &mut Vec<String>) {
     for path in entries {
         let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
         if path.is_dir() {
-            if matches!(name, ".git" | "target" | "planning" | "toml-test") {
+            if name.starts_with('.') || matches!(name, "target" | "planning" | "toml-test") {
                 continue;
             }
-            walk_for_obligations(root, &path, out);
+            if let Some(skip) = skip_subdir
+                && (path == skip || fs::canonicalize(&path).map(|c| c == skip).unwrap_or(false))
+            {
+                continue;
+            }
+            walk_for_obligations(root, &path, skip_subdir, out);
         } else if path.is_file() && name.ends_with(".toml") {
             let rel = path
                 .strip_prefix(root)

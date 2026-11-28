@@ -16,6 +16,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use frob_conformance::obligations::{
     DuePart, DueSpec, OBLIGATIONS_PATH, OBLIGATIONS_SCHEMA, ObligationError, ObligationRegistry,
     ObligationStatus, ObligationsReport, bounds, find_duplicate_obligation_files,
+    find_duplicate_obligation_files_excluding,
 };
 use frob_core::json::{self, Limits as JsonLimits};
 
@@ -386,6 +387,53 @@ fn single_obligations_file_in_repo() {
     .expect("write synthetic duplicate obligations.toml");
     let scratch_dups = find_duplicate_obligation_files(&work);
     assert_eq!(scratch_dups, vec!["registries/obligations.toml".to_owned()]);
+}
+
+#[test]
+fn temp_dir_scratch_not_counted() {
+    // 1. Live scratch copy created under std::env::temp_dir() must never trip the repo scan,
+    //    even on RCH workers where TMPDIR lives inside the repository (.rch-tmp/).
+    let (_scratch_root, scratch_toml) = write_synthetic_toml(
+        "temp_dir_ignored",
+        "# synthetic\nschema = \"frob.gauntlet.obligations/1\"\n",
+    );
+    assert!(scratch_toml.is_file());
+    let repo_dups = find_duplicate_obligation_files(&repo_root());
+    assert!(
+        repo_dups.is_empty(),
+        "scratch copy in std::env::temp_dir() must not be counted as duplicate, found: {repo_dups:?}"
+    );
+
+    // 2. Inside a synthetic repo tree, `.rch-tmp/`, `target/`, and a non-dot custom temp dir
+    //    inside the repo are ignored, while `registries/obligations.toml` is still caught.
+    let fake_repo = scratch_dir("temp_dir_nested_repo");
+    let dot_tmp = fake_repo.join(".rch-tmp/nested");
+    let custom_tmp = fake_repo.join("worker-tmp/nested");
+    let target_dir = fake_repo.join("target/debug");
+    let registries_dir = fake_repo.join("registries");
+    for d in [&dot_tmp, &custom_tmp, &target_dir, &registries_dir] {
+        fs::create_dir_all(d).expect("mkdir synthetic subdir");
+    }
+    let body = "# synthetic\nschema = \"frob.gauntlet.obligations/1\"\n";
+    fs::write(dot_tmp.join("obligations.toml"), body).expect("write .rch-tmp copy");
+    fs::write(custom_tmp.join("obligations.toml"), body).expect("write custom-tmp copy");
+    fs::write(target_dir.join("obligations.toml"), body).expect("write target copy");
+
+    let clean_dups =
+        find_duplicate_obligation_files_excluding(&fake_repo, Some(&fake_repo.join("worker-tmp")));
+    assert!(
+        clean_dups.is_empty(),
+        "temp/build copies must be ignored, got: {clean_dups:?}"
+    );
+
+    fs::write(registries_dir.join("obligations.toml"), body).expect("write registries copy");
+    let caught_dups =
+        find_duplicate_obligation_files_excluding(&fake_repo, Some(&fake_repo.join("worker-tmp")));
+    assert_eq!(
+        caught_dups,
+        vec!["registries/obligations.toml".to_owned()],
+        "registries/obligations.toml negative control must still be caught"
+    );
 }
 
 #[test]

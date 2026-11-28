@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://frankenrobotics.local/schemas/registries/subsystems.schema.json",
+  "title": "FrankenRobotics Subsystems, Crate Map, Gate Codes, and Chapter Codes (frob.subsystems/1)",
+  "type": "object",
+  "required": ["schema", "no_subsystem", "admission_codes", "subsystem", "chapter_code"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": "frob.subsystems/1"
+    },
+    "no_subsystem": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "admission_codes": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Z0-9]+$"
+      }
+    },
+    "subsystem": {
+      "type": "array",
+      "minItems": 23,
+      "items": {
+        "type": "object",
+        "required": ["name", "context", "crates", "gate_codes"],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "context": {
+            "type": "string",
+            "minLength": 1
+          },
+          "crates": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "gate_codes": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Z]+$"
+            }
+          },
+          "open_codes": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Z]+$"
+            }
+          }
+        }
+      }
+    },
+    "chapter_code": {
+      "type": "array",
+      "minItems": 6,
+      "items": {
+        "type": "object",
+        "required": ["code", "chapter", "used_for"],
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string",
+            "pattern": "^[A-Z]+$"
+          },
+          "chapter": {
+            "type": "string",
+            "minLength": 1
+          },
+          "used_for": {
+            "type": "string",
+            "enum": ["gate", "open", "both"]
+          }
+        }
+      }
+    }
+  }
+}

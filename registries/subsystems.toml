@@ -1,0 +1,179 @@
+# FrankenRobotics subsystem names, crate ownership, gate codes, and chapter codes (schema frob.subsystems/1).
+#
+# Twenty-three subsystems plus six chapter codes (WS, SAFE, NUM, PERF, SUITE, PROG)
+# and fourteen foundation admission gate codes (N00-03, §0.3, §0.5).
+# Written strictly in the frob-core::registry::toml subset (N34p2-01).
+
+schema = "frob.subsystems/1"
+no_subsystem = ["frob-core", "frob-units"]
+admission_codes = ["ASUP", "CUDA", "FDGR", "FJAX", "FLN", "FMCP", "FNP", "FSIM", "FSQL", "FSYM", "FT", "FTUI", "FTX", "TOOLCHAIN"]
+
+[[subsystem]]
+name = "Marrow"
+context = "Lie groups and algebras, finite groups, cones, order theory"
+crates = ["frob-lie", "frob-algebra"]
+gate_codes = ["MARROW"]
+
+[[subsystem]]
+name = "Skeleton"
+context = "Design language, modules with port contracts, archetypes, preflight, model compiler"
+crates = ["frob-design", "frob-model", "frob-io"]
+gate_codes = ["SKEL"]
+
+[[subsystem]]
+name = "Sinew"
+context = "Actuators, transmissions, batteries, thermal limits, power"
+crates = ["frob-actuate"]
+gate_codes = ["SINEW"]
+
+[[subsystem]]
+name = "Kinesis"
+context = "Dynamics, integrators, constraint solve, three tiers, trust ladder"
+crates = ["frob-dyn"]
+gate_codes = ["KIN", "FID"]
+open_codes = ["KIN"]
+
+[[subsystem]]
+name = "Phylum"
+context = "Families of bodies in one batch"
+crates = ["frob-phylum"]
+gate_codes = ["PHYLUM"]
+
+[[subsystem]]
+name = "Traction"
+context = "Collision, contact, friction, wheels, tracks, terrain mechanics"
+crates = ["frob-contact"]
+gate_codes = ["TRAC"]
+
+[[subsystem]]
+name = "Habitat"
+context = "Scenes, living worlds, clearance complexes, retrofit catalogue"
+crates = ["frob-scene"]
+gate_codes = ["HAB"]
+
+[[subsystem]]
+name = "Sensorium"
+context = "Sensor models, clock contract, observation service, observability"
+crates = ["frob-sense"]
+gate_codes = ["SENS"]
+
+[[subsystem]]
+name = "Spark"
+context = "GPU backends and the kernel derivation toolchain"
+crates = ["frob-kir", "frob-kernels", "spark/frob-spark-cuda", "spark/frob-spark-metal", "derive/frob-derive"]
+gate_codes = ["SPARK"]
+
+[[subsystem]]
+name = "Reflex"
+context = "State estimation, model-based control, gait orbits, skill artifacts, runtime shields"
+crates = ["frob-control", "frob-gait", "frob-shield"]
+gate_codes = ["REFLEX", "SHIELD", "GAIT"]
+
+[[subsystem]]
+name = "Cortex"
+context = "Vectorized environment API, learning, family policies, inheritance"
+crates = ["frob-learn", "bindings/frob-gymnasium"]
+gate_codes = ["CORTEX"]
+
+[[subsystem]]
+name = "Arena"
+context = "Tasks, requirement language, fixtures, metrics, batteries, blinded qualification"
+crates = ["frob-arena", "frob-spec"]
+gate_codes = ["ARENA", "QUAL"]
+open_codes = ["ARENA"]
+
+[[subsystem]]
+name = "Augur"
+context = "Mission queries over design families, inverse design, synthesis"
+crates = ["frob-mission", "frob-synth"]
+gate_codes = ["AUGUR"]
+
+[[subsystem]]
+name = "Nemesis"
+context = "Adversarial worlds, minimal counterexample worlds, rare-failure estimation"
+crates = ["frob-nemesis"]
+gate_codes = ["NEMESIS"]
+
+[[subsystem]]
+name = "Autopsy"
+context = "Counterfactual debugging by intervention on forked replays"
+crates = ["frob-autopsy"]
+gate_codes = ["AUTOPSY"]
+
+[[subsystem]]
+name = "Atelier"
+context = "Static analysis, comparison, lineage, co-design cascade, optimization, decision cores"
+crates = ["frob-analyze", "frob-opt"]
+gate_codes = ["ATEL"]
+
+[[subsystem]]
+name = "Chronicle"
+context = "Telemetry, replay, energy ledger, evidence"
+crates = ["frob-chronicle"]
+gate_codes = ["CHRON"]
+
+[[subsystem]]
+name = "Ground"
+context = "Calibration against measured reality; reality bands"
+crates = ["frob-ground"]
+gate_codes = ["GROUND"]
+
+[[subsystem]]
+name = "Foundry"
+context = "Structure, tolerance, fatigue, build packets, lifecycle"
+crates = ["frob-foundry", "frob-lifecycle"]
+gate_codes = ["FOUNDRY"]
+
+[[subsystem]]
+name = "Tether"
+context = "CLI, daemon, MCP server, dashboard, viewer, agent model"
+crates = ["frob-verbs", "frob-cli", "frob-tui", "surface/frob-mcp", "viewer/"]
+gate_codes = ["TETHER"]
+
+[[subsystem]]
+name = "Lemma"
+context = "Proofs, certificates, bundles, the offline auditor"
+crates = ["frob-lemma", "frob-cert", "lean/"]
+gate_codes = ["LEMMA"]
+
+[[subsystem]]
+name = "Gauntlet"
+context = "The verification program and the ten-fold harness"
+crates = ["frob-conformance", "xtask"]
+gate_codes = ["GAUNT", "TENFOLD"]
+
+[[subsystem]]
+name = "Airlock"
+context = "The only code that names volatile FrankenSim types"
+crates = ["frob-fsim"]
+gate_codes = []
+
+[[chapter_code]]
+code = "WS"
+chapter = "Workspace, crates, and artifact formats"
+used_for = "both"
+
+[[chapter_code]]
+code = "SAFE"
+chapter = "Safety, security, and privacy"
+used_for = "both"
+
+[[chapter_code]]
+code = "NUM"
+chapter = "Numerics and determinism"
+used_for = "open"
+
+[[chapter_code]]
+code = "PERF"
+chapter = "The performance program"
+used_for = "open"
+
+[[chapter_code]]
+code = "SUITE"
+chapter = "Suite consumption"
+used_for = "open"
+
+[[chapter_code]]
+code = "PROG"
+chapter = "The program as a whole (open questions and the named schedule gate)"
+used_for = "both"

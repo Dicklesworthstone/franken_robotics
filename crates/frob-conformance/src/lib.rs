@@ -6,6 +6,9 @@
 //! - `hypotheses`: hypothesis verdict register (`registry/hypotheses.toml`, `frob.hypothesis/1`),
 //!   append-only change rule, wording lint, scope binding, open disagreements, and
 //!   `frob.prove.effects.out/1` certificate-effect read-out (`N00-10`).
+//! - `invariants`: shared invariant and proof-obligation ledger (`registries/invariants.toml`,
+//!   `frob.invariants/1`), Habitat `INV-HAB-01..10` and `PO-HAB-01..07` binding audit and
+//!   downgrade detector (`N19c-27`).
 //! - `controls`: negative-control registry validator, serializer, and `GATE-GAUNT-01`
 //!   registry check (`BD-025`, `N38b-04`).
 //! - `control_runner`: negative-control runner for all five control kinds (`mutation`,
@@ -50,6 +53,7 @@ pub mod design_golden;
 pub mod e2e;
 pub mod gates_v0;
 pub mod hypotheses;
+pub mod invariants;
 pub mod obligations;
 pub mod oracles;
 pub mod perf;

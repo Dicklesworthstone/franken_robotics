@@ -1,0 +1,204 @@
+# FrankenRobotics invariant and proof-obligation ledger (schema frob.invariants/1).
+#
+# Shared register across chapters (`habitat` from N19c-27; `spark` from N21c-27;
+# `chronicle` from N29bx-01). Written strictly in the `frob-core::registry::toml`
+# subset (`N34p2-01`). Mechanism beads replace `status = "pending"` with `bound`
+# and their live test symbols when they land.
+
+schema = "frob.invariants/1"
+
+[[habitat]]
+id = "INV-HAB-01"
+statement = "A `ScenePack` is immutable; any change produces a new `SceneId`"
+verification = ["structural", "property-test"]
+class = "Tested"
+test = ["pack_has_no_mutators", "identity_changes_on_any_byte"]
+negative_control = ["N19cp1-01:pack-mutator-setter", "N19cp1-01:overlay-hash-skipped"]
+owner_bead = ["N19cp1-01", "BD-162", "N19a-20", "BD-163"]
+first_milestone = "M2"
+status = "pending"
+
+[[habitat]]
+id = "INV-HAB-02"
+statement = "Physics, sensors and stills read only the collision field, the overlays and the maps. No code path carries visual-mesh data into a result"
+verification = ["structural", "property-test"]
+class = "Tested"
+test = ["glb_reachable_only_from_viewer", "glb_flip_keeps_identity"]
+negative_control = ["N19cp1-01:glb-import-in-field-code", "N19cp1-01:glb-listed-identity-bearing"]
+owner_bead = ["N19cp1-01", "N19a-23", "BD-163"]
+first_milestone = "M3"
+status = "pending"
+
+[[habitat]]
+id = "INV-HAB-03"
+statement = "Per-world mutable scene state never affects another world, and never a later episode unless the task declares persistence for that world address"
+verification = ["property-test"]
+class = "Tested"
+test = ["mutable_state_leak_fixture"]
+negative_control = ["N19a-09:pool-without-world-address"]
+owner_bead = ["N19a-09", "N19c-22", "N19b-10"]
+first_milestone = "M3"
+status = "pending"
+
+[[habitat]]
+id = "INV-HAB-04"
+statement = "`unknown` is never changed to free or occupied without a recorded observation or a recorded, named assumption"
+verification = ["property-test", "structural"]
+class = "Tested"
+test = ["unknown_mask_monotonic_without_observation"]
+negative_control = ["N19c-03:unknown-mask-unrecorded-write"]
+owner_bead = ["N19c-03"]
+first_milestone = "M5"
+status = "pending"
+
+[[habitat]]
+id = "INV-HAB-05"
+statement = "No scene is dropped or resampled because of its feasibility tag; the counts in a manifest equal a recount"
+verification = ["property-test"]
+class = "Tested"
+test = ["generator_no_resample_audit", "split_manifest_counts_recount"]
+negative_control = ["N19a-26:feasibility-resample-drop"]
+owner_bead = ["N19a-26", "BD-234", "N19c-13"]
+first_milestone = "M3"
+status = "pending"
+
+[[habitat]]
+id = "INV-HAB-06"
+statement = "Every configuration in an inner cell of a clearance complex is free, and every free configuration lies in an outer cell"
+verification = ["property-test", "written-proof"]
+class = "Tested"
+test = ["clearance_cells_bracket_brute_force_grid"]
+negative_control = ["N19a-22:cx-186", "N19b-26:cx-193"]
+owner_bead = ["N19b-26", "N19b-28", "N19b-35", "N19a-22"]
+first_milestone = "M3"
+status = "pending"
+
+[[habitat]]
+id = "INV-HAB-07"
+statement = "Film volume, cells plus reservoirs, is conserved to the stated residual"
+verification = ["property-test"]
+class = "Tested"
+test = ["film_volume_compensated_sum_residual"]
+negative_control = ["N19b-09:cx-191"]
+owner_bead = ["N19b-09", "N19b-10"]
+first_milestone = "M6"
+status = "pending"
+
+[[habitat]]
+id = "INV-HAB-08"
+statement = "A retrofit evaluation leaves the policy identity unchanged"
+verification = ["property-test"]
+class = "Tested"
+test = ["retrofit_leaves_policy_identity_unchanged"]
+negative_control = ["N19b-40:retrofit-policy-mutated"]
+owner_bead = ["N19b-40", "N19b-41"]
+first_milestone = "M4"
+status = "pending"
+
+[[habitat]]
+id = "INV-HAB-09"
+statement = "A scene group never straddles a split"
+verification = ["property-test"]
+class = "Tested"
+test = ["scene_group_never_straddles_split"]
+negative_control = ["N19c-11:cx-196"]
+owner_bead = ["BD-235", "N19c-11", "N19c-15"]
+first_milestone = "M3"
+status = "pending"
+
+[[habitat]]
+id = "INV-HAB-10"
+statement = "The same family, parameters, seed and compiler version give the same `SceneId` on every supported platform"
+verification = ["property-test"]
+class = "Tested"
+test = ["scene_id_cross_platform_identity"]
+negative_control = ["N19a-30:generator-unseeded-source"]
+owner_bead = ["BD-162", "N19a-20", "N19a-30", "N19a-45", "N19c-23"]
+first_milestone = "M2"
+status = "pending"
+
+[[habitat]]
+id = "PO-HAB-01"
+statement = "The recorded brick bound holds: the device field differs from the source chart by at most the bound everywhere in the brick"
+verification = ["written-proof", "interval-evaluation", "property-test"]
+class = "Certified"
+test = ["brick_bound_interval_evaluation", "brick_bound_mesh_sampling"]
+negative_control = ["N19b-01:cx-188", "N19a-14:brick-bound-underestimated"]
+owner_bead = ["N19a-14", "N19b-01", "BD-163"]
+first_milestone = "M2"
+status = "pending"
+artifact = "crates/frob-scene/docs/PO-HAB-01.md"
+
+[[habitat]]
+id = "PO-HAB-02"
+statement = "Over a cell of a clearance complex, clearance varies from its centre value by at most e"
+verification = ["written-proof", "property-test"]
+class = "Tested"
+test = ["clearance_cell_lipschitz_bound_check"]
+negative_control = ["N19b-26:cx-193"]
+owner_bead = ["N19b-26"]
+first_milestone = "M3"
+status = "pending"
+artifact = "docs/proofs/po-hab-02.md"
+card_status = "not-decidable:ND-13"
+
+[[habitat]]
+id = "PO-HAB-03"
+statement = "A face-connected inner path is collision-free, and separation in the outer complex excludes every path"
+verification = ["written-proof", "exhaustive"]
+class = "Tested"
+test = ["clearance_path_and_cut_exhaustive_grid"]
+negative_control = ["N19b-28:clearance-open-cell-leak"]
+owner_bead = ["N19b-28", "N19b-35"]
+first_milestone = "M3"
+status = "pending"
+artifact = "docs/proofs/po-hab-03.md"
+
+[[habitat]]
+id = "PO-HAB-04"
+statement = "The film-thickness update is exact for a load constant over the step"
+verification = ["symbolic"]
+class = "Certified"
+test = ["film_thickness_update_symbolic_identity"]
+negative_control = ["N19b-05:cx-189"]
+owner_bead = ["N19b-05"]
+first_milestone = "M3"
+status = "pending"
+artifact = "docs/proofs/po-hab-04.md"
+
+[[habitat]]
+id = "PO-HAB-05"
+statement = "The face-flux film update conserves total volume exactly in exact arithmetic"
+verification = ["written-proof", "property-test"]
+class = "Certified"
+test = ["film_face_flux_exact_conservation"]
+negative_control = ["N19b-09:cx-191"]
+owner_bead = ["N19b-09"]
+first_milestone = "M6"
+status = "pending"
+artifact = "docs/proofs/po-hab-05.md"
+
+[[habitat]]
+id = "PO-HAB-06"
+statement = "Each overlay primitive returns the exact distance outside its solid"
+verification = ["interval-evaluation"]
+class = "Certified"
+test = ["overlay_primitive_interval_distance_exact"]
+negative_control = ["N19a-16:overlay-signed-distance-error"]
+owner_bead = ["N19a-16"]
+first_milestone = "M2"
+status = "pending"
+artifact = "crates/frob-scene/docs/PO-HAB-06.md"
+
+[[habitat]]
+id = "PO-HAB-07"
+statement = "An affine map that fixes four non-coplanar points is the identity, so four correspondences determine the registration"
+verification = ["certificate", "written-proof"]
+class = "Certified"
+test = ["four_point_affine_registration_unique"]
+negative_control = ["N19a-21:cx-184", "N19a-21:cx-185"]
+owner_bead = ["N19a-21", "N12x-03"]
+first_milestone = "M3"
+status = "pending"
+artifact = "docs/math/cards/po-hab-07.md"
+card_status = "card-pending"

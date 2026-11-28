@@ -1,0 +1,207 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://frankenrobotics.local/schemas/registries/invariants.schema.json",
+  "title": "FrankenRobotics Invariant and Proof-Obligation Ledger (frob.invariants/1)",
+  "type": "object",
+  "required": ["schema"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": "frob.invariants/1"
+    },
+    "habitat": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/habitatRow"
+      }
+    },
+    "spark": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/chapterRow"
+      }
+    },
+    "chronicle": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/chapterRow"
+      }
+    },
+    "cortex": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/chapterRow"
+      }
+    },
+    "foundry": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/chapterRow"
+      }
+    },
+    "tether": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/chapterRow"
+      }
+    },
+    "atelier": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/chapterRow"
+      }
+    },
+    "kinesis": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/chapterRow"
+      }
+    },
+    "gauntlet": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/chapterRow"
+      }
+    },
+    "lemma": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/chapterRow"
+      }
+    }
+  },
+  "$defs": {
+    "verificationKind": {
+      "type": "string",
+      "enum": [
+        "property-test",
+        "structural",
+        "certificate",
+        "written-proof",
+        "symbolic",
+        "interval-evaluation",
+        "exhaustive"
+      ]
+    },
+    "milestone": {
+      "type": "string",
+      "pattern": "^M[0-8]$"
+    },
+    "nonEmptyString": {
+      "type": "string",
+      "minLength": 1
+    },
+    "habitatRow": {
+      "type": "object",
+      "required": [
+        "id",
+        "statement",
+        "verification",
+        "class",
+        "test",
+        "negative_control",
+        "owner_bead",
+        "first_milestone",
+        "status"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^(INV|PO)-HAB-[0-9]{2}$"
+        },
+        "statement": {
+          "$ref": "#/$defs/nonEmptyString"
+        },
+        "verification": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/verificationKind"
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/verificationKind"
+              }
+            }
+          ]
+        },
+        "class": {
+          "type": "string",
+          "enum": ["Certified", "Tested"]
+        },
+        "test": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/nonEmptyString"
+          }
+        },
+        "negative_control": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/nonEmptyString"
+          }
+        },
+        "owner_bead": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/nonEmptyString"
+          }
+        },
+        "first_milestone": {
+          "$ref": "#/$defs/milestone"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["bound", "pending"]
+        },
+        "artifact": {
+          "$ref": "#/$defs/nonEmptyString"
+        },
+        "card_status": {
+          "$ref": "#/$defs/nonEmptyString"
+        },
+        "observed_class": {
+          "type": "string",
+          "enum": ["Certified", "Tested"]
+        },
+        "observed_verification": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/verificationKind"
+          }
+        }
+      }
+    },
+    "chapterRow": {
+      "type": "object",
+      "required": [
+        "id",
+        "statement",
+        "verification",
+        "test",
+        "negative_control",
+        "first_milestone",
+        "owner_bead"
+      ],
+      "additionalProperties": true,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^(INV|PO)-[A-Z]+-[0-9]{2}$"
+        },
+        "statement": {
+          "$ref": "#/$defs/nonEmptyString"
+        },
+        "first_milestone": {
+          "$ref": "#/$defs/milestone"
+        }
+      }
+    }
+  }
+}

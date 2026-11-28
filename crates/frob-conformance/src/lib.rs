@@ -14,6 +14,9 @@
 //!   (`control_reviews.toml`), permanent-control procedure, and mutation guard (`N38b-04`).
 //! - `design_golden`: independent golden corpus harness for `frob.design/1` canonical
 //!   bytes and `DesignId` (`N14a-26`).
+//! - `obligations`: shared proof-obligation registry (`registry/obligations.toml`,
+//!   `frob.gauntlet.obligations/1`), exact acceptance-bound recomputation, and
+//!   decision-core lookup (`N28cp2-01`).
 //! - `oracles`: oracle register (`registry/oracles.toml`), role grammar, pin-move audit,
 //!   pinned fixtures, and disagreement findings (`N38a-04`).
 //! - `perf`: performance-program conformance lints and KA-815 workload checks (`N36-02`).
@@ -47,6 +50,7 @@ pub mod design_golden;
 pub mod e2e;
 pub mod gates_v0;
 pub mod hypotheses;
+pub mod obligations;
 pub mod oracles;
 pub mod perf;
 pub mod pilots;

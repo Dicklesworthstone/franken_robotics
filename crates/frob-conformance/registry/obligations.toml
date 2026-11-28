@@ -1,0 +1,139 @@
+# FrankenRobotics proof-obligation registry (schema frob.gauntlet.obligations/1).
+#
+# Single shared physical file across all chapters (`N28cp2-01`, §28.21, §38.1).
+# Written strictly in the `frob-core::registry::toml` subset (`N34p2-01`).
+# Chapters append their rows in order without reordering or duplicating `id`.
+# Only the bead that records a discharge sets `status = "discharged"` with its
+# `claim_ids`; `N28cp2-01` enters PO-ATEL-01 through PO-ATEL-10 as `open`.
+
+schema = "frob.gauntlet.obligations/1"
+
+[[obligation]]
+id = "PO-ATEL-01"
+statement = "The DC-01 table keeps wrong promotion at most alpha+ and wrong rejection at most alpha- under optional stopping"
+mechanism = ["BD-309"]
+derivation = "docs/proofs/atelier/PO-ATEL-01.md"
+discharge = "10^4 null runs at p1 and at p0 with optional stopping: wrong promotions at most 132 of 10^4 at alpha+ = 0.01, wrong rejections at most 569 of 10^4 at alpha- = 0.05 (exact binomial acceptance counts at test level 0.001); the table regenerated in CI and diffed"
+due = "M3"
+status = "open"
+record = "none"
+claim_ids = []
+gate = "GATE-ATEL-13"
+recorded_by = ""
+
+[[obligation]]
+id = "PO-ATEL-02"
+statement = "The fixed-n rule has simultaneous coverage of at least 95%, and the reachability report is exact"
+mechanism = ["BD-124"]
+derivation = "docs/proofs/atelier/PO-ATEL-02.md"
+discharge = "exact enumeration in rational arithmetic: at n = 64, 2,145 count pairs (521 promote, 521 inferior, 1,103 inconclusive, 0 ties); first tie at n = 86 among 3,828 pairs"
+due = "M1"
+status = "open"
+record = "none"
+claim_ids = []
+gate = "GATE-ATEL-13"
+recorded_by = ""
+
+[[obligation]]
+id = "PO-ATEL-03"
+statement = "Split-conformal coverage holds for exchangeable audit designs, and its spread is the Beta law"
+mechanism = ["N28b-14", "N28c-08"]
+derivation = "none"
+discharge = "10^4 calibration draws at n = 39: mean coverage 0.950 +/- 0.002; 5th percentile 0.884 +/- 0.003 (Beta(38, 2): 0.8840)"
+due = "M4"
+status = "open"
+record = "none"
+claim_ids = []
+gate = "GATE-ATEL-13"
+recorded_by = ""
+
+[[obligation]]
+id = "PO-ATEL-04"
+statement = "In a race the true best is eliminated with probability at most alpha"
+mechanism = ["BD-341"]
+derivation = "docs/proofs/atelier/PO-ATEL-04.md"
+discharge = "a null race of 81 over 512 replays: best eliminated in at most 42 of 512 at alpha = 0.05 (test level 0.001)"
+due = "M4"
+status = "open"
+record = "none"
+claim_ids = []
+gate = "GATE-ATEL-13"
+recorded_by = ""
+
+[[obligation]]
+id = "PO-ATEL-05"
+statement = "The greedy certificate OPT_k <= f(S) + the k largest remaining gains is correct"
+mechanism = ["BD-278", "BD-309"]
+derivation = "docs/proofs/atelier/PO-ATEL-05.md"
+discharge = "independent recomputation of marginal gains in integer weights; the brute-force optimum is under the certificate on every instance of at most 20 scenes"
+due = "M3"
+status = "open"
+record = "none"
+claim_ids = []
+gate = "GATE-ATEL-13"
+recorded_by = ""
+
+[[obligation]]
+id = "PO-ATEL-06"
+statement = "Each polarity rule preserves what it claims to preserve"
+mechanism = ["N28b-34", "BD-292", "BD-347"]
+derivation = "docs/proofs/atelier/PO-ATEL-06.md"
+discharge = "a positive and a negative fixture per rule; zero counterexamples on the finite-game fragment (index over N28b-34's per-rule files under docs/derivations/polarity/)"
+due = [{ milestone = "M3", part = "grades 1 and 2" }, { milestone = "M4", part = "grades 3 and 4" }]
+status = "open"
+record = "none"
+claim_ids = []
+gate = ""
+recorded_by = ""
+
+[[obligation]]
+id = "PO-ATEL-07"
+statement = "Incremental evaluation with the memo graph equals full recomputation"
+mechanism = ["N28b-37", "N28b-38", "BD-220"]
+derivation = "none"
+discharge = "10^4 random edit sequences, zero differences; shadow recomputation in production (N28b-37, N28b-38 for analyses; BD-220 for episodes)"
+due = [{ milestone = "M1", part = "analyses" }, { milestone = "M2", part = "episodes" }]
+status = "open"
+record = "none"
+claim_ids = []
+gate = "GATE-ATEL-12"
+recorded_by = ""
+
+[[obligation]]
+id = "PO-ATEL-08"
+statement = "design.bisect errs with probability at most alpha and never reports first-change wrongly"
+mechanism = ["BD-343"]
+derivation = "docs/proofs/atelier/PO-ATEL-08.md"
+discharge = "100 planted lineages, 20 of them non-monotone: the planted edit found in at least 95; zero wrong first-change labels"
+due = "M4"
+status = "open"
+record = "none"
+claim_ids = []
+gate = ""
+recorded_by = ""
+
+[[obligation]]
+id = "PO-ATEL-09"
+statement = "Scheduling does not change evidence"
+mechanism = ["BD-350"]
+derivation = "none"
+discharge = "random preemption, reordering and co-tenancy over 1,000 episodes in 100 schedules: digests and verdicts identical (interference test IT-3)"
+due = "M4"
+status = "open"
+record = "none"
+claim_ids = []
+gate = "GATE-ATEL-14"
+recorded_by = ""
+
+[[obligation]]
+id = "PO-ATEL-10"
+statement = "The risk bound of DC-08 holds for the monotonized loss"
+mechanism = ["N28a-34", "N28c-11"]
+derivation = "none"
+discharge = "simulation on the fidelity battery with a planted under-converged profile: mean loss of the chosen profile at most tau"
+due = "M4"
+status = "open"
+record = "none"
+claim_ids = []
+gate = "GATE-ATEL-13"
+recorded_by = ""

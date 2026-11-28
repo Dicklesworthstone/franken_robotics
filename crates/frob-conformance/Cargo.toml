@@ -46,6 +46,10 @@ name = "record_gate"
 path = "examples/record_gate.rs"
 
 [[example]]
+name = "registry_report"
+path = "examples/registry_report.rs"
+
+[[example]]
 name = "validate_register"
 path = "examples/validate_register.rs"
 

@@ -197,6 +197,50 @@ pub fn so3_inverse<S: Real>(q: [S; 4]) -> [S; 4] {
     quat_canonicalize(quat_conjugate(q))
 }
 
+/// Quaternion Cayley map `normalize([2, omega])` (`BD-011`).
+///
+/// Scaling before normalization avoids squaring a large angular component. The
+/// scale is selected from primal values and treated as a constant: it cancels
+/// from the normalized quaternion, so its derivative is unnecessary even at a
+/// change of the largest component.
+///
+/// This raw reference assumes finite inputs. Compose its result with [`quat_mul`]
+/// to keep raw quaternion state sign-continuous; canonicalization is an explicit
+/// boundary operation. The production map validates finite inputs.
+#[inline]
+#[must_use]
+pub fn so3_cay<S: Real>(omega: [S; 3]) -> [S; 4] {
+    let scale = omega
+        .iter()
+        .fold(2.0_f64, |scale, x| scale.max(x.value().abs()));
+    let inverse_scale = 1.0 / scale;
+    let s = S::from_f64(inverse_scale);
+    let q = [
+        S::from_f64(2.0 * inverse_scale),
+        omega[0] * s,
+        omega[1] * s,
+        omega[2] * s,
+    ];
+    let norm = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]).sqrt();
+    [q[0] / norm, q[1] / norm, q[2] / norm, q[3] / norm]
+}
+
+/// Algebraic inverse Cayley map `omega = 2 * q.vector / q.scalar`.
+///
+/// The caller supplies a unit quaternion away from the chart cut `q.scalar = 0`.
+/// This raw reference leaves chart admission and covering-chart selection to the
+/// production operation. Negating all four components leaves the result unchanged.
+#[inline]
+#[must_use]
+pub fn so3_cay_inv<S: Real>(q: [S; 4]) -> [S; 3] {
+    let two = S::from_f64(2.0);
+    [
+        (q[1] / q[0]) * two,
+        (q[2] / q[0]) * two,
+        (q[3] / q[0]) * two,
+    ]
+}
+
 /// `SO(3)` adjoint matrix `Ad_R = R`.
 #[inline]
 #[must_use]
@@ -253,6 +297,58 @@ pub fn se3_inverse<S: Real>(q: [S; 4], p: [S; 3]) -> ([S; 4], [S; 3]) {
     let q_inv = so3_inverse(q);
     let rp = so3_rotate(q_inv, p);
     (q_inv, [-rp[0], -rp[1], -rp[2]])
+}
+
+/// `SE(3)` Cayley map with angular-first algebra coordinates (`BD-011`).
+///
+/// For rotation quaternion `(w, u)`, the translation is
+/// `(w^2 I + w [u]_x + u u^T) v = (I - [omega]_x / 2)^-1 v`.
+/// Products are factored before accumulation: `w * (w * v)` retains a small
+/// representable translation even when `w * w` would underflow. Grouping by input
+/// coordinate bounds intermediate coefficients; opposite-sign row terms are
+/// summed first to avoid overflow that a later cancellation would undo.
+///
+/// No quaternion sign flip is applied to the returned raw representation.
+#[inline]
+#[must_use]
+pub fn se3_cay<S: Real>(xi: [S; 6]) -> ([S; 4], [S; 3]) {
+    let q = so3_cay([xi[0], xi[1], xi[2]]);
+    let u = [q[1], q[2], q[3]];
+    let v = [xi[3], xi[4], xi[5]];
+    let wv = vec3_scale(v, q[0]);
+    let mut p = [S::zero(); 3];
+    for i in 0..3 {
+        let j = (i + 1) % 3;
+        let k = (i + 2) % 3;
+        let diagonal = q[0] * wv[i] + u[i] * (u[i] * v[i]);
+        let from_j = u[i] * (u[j] * v[j]) - u[k] * wv[j];
+        let from_k = u[i] * (u[k] * v[k]) + u[j] * wv[k];
+        p[i] = sum3_opposite_first(diagonal, from_j, from_k);
+    }
+    (q, p)
+}
+
+/// Algebraic inverse `SE(3)` Cayley map on a caller-admitted rotation chart.
+///
+/// Returns `(omega, v)` in angular-first order, where
+/// `v = (I - [omega]_x / 2) p`. See [`so3_cay_inv`] for the chart precondition.
+#[inline]
+#[must_use]
+pub fn se3_cay_inv<S: Real>(q: [S; 4], p: [S; 3]) -> [S; 6] {
+    let omega = so3_cay_inv(q);
+    let v = vec3_sub(p, vec3_scale(vec3_cross(omega, p), S::from_f64(0.5)));
+    [omega[0], omega[1], omega[2], v[0], v[1], v[2]]
+}
+
+#[inline]
+fn sum3_opposite_first<S: Real>(a: S, b: S, c: S) -> S {
+    if a.value().is_sign_negative() != b.value().is_sign_negative() {
+        (a + b) + c
+    } else if a.value().is_sign_negative() != c.value().is_sign_negative() {
+        (a + c) + b
+    } else {
+        (b + c) + a
+    }
 }
 
 /// `SE(3)` point action `x_a = R x_b + p`.

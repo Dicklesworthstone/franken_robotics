@@ -116,8 +116,12 @@ fn no_private_vector_types_in_src() {
             if trimmed.starts_with("//") {
                 continue;
             }
+            // ChartCut carries refusal diagnostics, not a replacement geometry type.
+            let chart_cut_metadata = path.file_name().and_then(|s| s.to_str()) == Some("charts.rs")
+                && trimmed == "pub struct ChartCut {";
             assert!(
-                !trimmed.starts_with("pub struct ") && !trimmed.starts_with("struct "),
+                chart_cut_metadata
+                    || (!trimmed.starts_with("pub struct ") && !trimmed.starts_with("struct ")),
                 "ADR-MARROW-01 violation: struct declaration found in {}:{}: `{trimmed}`",
                 path.display(),
                 line_idx + 1

@@ -39,6 +39,7 @@ pub const RULE_LOCK_SCHEMA: &str = "stack.lock-schema";
 pub const RULE_LIFT: &str = "stack.lift";
 pub const RULE_RECEIPT_MISSING: &str = "stack.receipt-missing";
 pub const RULE_RECEIPT_HASH: &str = "stack.receipt-hash";
+pub const RULE_RESOLUTION: &str = "stack.resolution";
 pub const RULE_TOOLCHAIN: &str = "stack.toolchain";
 pub const RULE_TOOLCHAIN_FILE: &str = "stack.toolchain-file";
 pub const RULE_PIN: &str = "stack.pin";
@@ -55,6 +56,7 @@ pub const OWNED_RULES: &[&str] = &[
     RULE_LIFT,
     RULE_RECEIPT_MISSING,
     RULE_RECEIPT_HASH,
+    RULE_RESOLUTION,
     RULE_TOOLCHAIN,
     RULE_TOOLCHAIN_FILE,
     RULE_PIN,
@@ -115,6 +117,8 @@ pub const KIND_TO_RULE: &[(&str, &str)] = &[
     ("lifts.forbidden-edge", RULE_LIFT),
     ("no-receipt", RULE_RECEIPT_MISSING),
     ("receipt-tampered", RULE_RECEIPT_HASH),
+    ("current-resolution-failed", RULE_RESOLUTION),
+    ("active-use-resolution-failed", RULE_RESOLUTION),
     ("toolchain-changed", RULE_TOOLCHAIN),
     ("off-T", RULE_TOOLCHAIN),
     ("row-toolchain-stale", RULE_TOOLCHAIN),
@@ -838,18 +842,47 @@ pub fn verify_repo(repo_root: &Path, opts: &VerifyOptions) -> Result<CheckOutcom
     }
 
     // 5. Compute current resolution via the receipt writer (same code path, no writes).
-    let (current_hash, current_siblings, computed_duplicates) = if !tc_mismatch_lock && lockfiles_present {
-        match receipt::build_receipt(repo_root, &lock_path) {
-            Ok((cur_rec, _, cur_hash)) => (Some(cur_hash), cur_rec.siblings, cur_rec.duplicates),
-            Err(_) => {
-                let sibs = inspect_siblings_fallback(repo_root, &stack_lock, &patch_paths_by_crate);
-                (None, sibs, Vec::new())
+    // Fallback inspection preserves drift diagnostics, but cannot establish a clean graph.
+    let (current_hash, current_siblings, computed_duplicates, current_guard_ok) =
+        if !tc_mismatch_lock && lockfiles_present {
+            match receipt::build_receipt(repo_root, &lock_path) {
+                Ok((cur_rec, _, cur_hash)) => {
+                    let current_guard_ok = guard::may_record_pass_receipt(&cur_rec).is_ok();
+                    (
+                        Some(cur_hash),
+                        cur_rec.siblings,
+                        cur_rec.duplicates,
+                        current_guard_ok,
+                    )
+                }
+                Err(err) => {
+                    failing.push((
+                        Finding {
+                            rule: RULE_RESOLUTION,
+                            subject: "current-stack".to_owned(),
+                            path: "Cargo.toml".to_owned(),
+                            line: None,
+                            message: format!(
+                                "current-resolution-failed: could not verify the current stack: {err}"
+                            ),
+                            repair: "repair the resolution or tool error, then re-run `cargo xtask check-stack`".to_owned(),
+                        },
+                        KindRecord {
+                            rule: RULE_RESOLUTION,
+                            kind: "current-resolution-failed".to_owned(),
+                            fd: None,
+                            class: None,
+                            fails: true,
+                        },
+                    ));
+                    let sibs = inspect_siblings_fallback(repo_root, &stack_lock, &patch_paths_by_crate);
+                    (None, sibs, Vec::new(), false)
+                }
             }
-        }
-    } else {
-        let sibs = inspect_siblings_fallback(repo_root, &stack_lock, &patch_paths_by_crate);
-        (None, sibs, Vec::new())
-    };
+        } else {
+            let sibs = inspect_siblings_fallback(repo_root, &stack_lock, &patch_paths_by_crate);
+            (None, sibs, Vec::new(), false)
+        };
 
     let duplicates = opts
         .duplicates_override
@@ -1085,28 +1118,52 @@ pub fn verify_repo(repo_root: &Path, opts: &VerifyOptions) -> Result<CheckOutcom
         }
     }
     if !tc_mismatch_lock && lockfiles_present {
-        if let Ok(ni) = admission::never_inherited(repo_root, &stack_lock, None) {
-            for af in ni.findings {
-                let kr = KindRecord {
-                    rule: af.rule,
-                    kind: af.kind.to_owned(),
-                    fd: af.fd.clone(),
-                    class: None,
-                    fails: af.fails,
-                };
-                if af.fails {
-                    failing.push((af.to_xtask_finding(), kr));
-                } else {
-                    informational.push(kr);
+        match admission::never_inherited(repo_root, &stack_lock, None) {
+            Ok(ni) => {
+                for af in ni.findings {
+                    let kr = KindRecord {
+                        rule: af.rule,
+                        kind: af.kind.to_owned(),
+                        fd: af.fd.clone(),
+                        class: None,
+                        fails: af.fails,
+                    };
+                    if af.fails {
+                        failing.push((af.to_xtask_finding(), kr));
+                    } else {
+                        informational.push(kr);
+                    }
                 }
+            }
+            Err(err) => {
+                failing.push((
+                    Finding {
+                        rule: RULE_RESOLUTION,
+                        subject: "active-foundation-uses".to_owned(),
+                        path: "Cargo.toml".to_owned(),
+                        line: None,
+                        message: format!(
+                            "active-use-resolution-failed: could not inspect active foundation uses: {err}"
+                        ),
+                        repair: "repair the resolved metadata or tool error, then re-run `cargo xtask check-stack`".to_owned(),
+                    },
+                    KindRecord {
+                        rule: RULE_RESOLUTION,
+                        kind: "active-use-resolution-failed".to_owned(),
+                        fd: None,
+                        class: None,
+                        fails: true,
+                    },
+                ));
             }
         }
     }
     let _ = ADMISSION_KIND_TO_RULE;
 
-    let guard_ok = newest_path
-        .as_deref()
-        .is_some_and(|p| guard::may_record_pass(p).is_ok())
+    let guard_ok = current_guard_ok
+        && newest_path
+            .as_deref()
+            .is_some_and(|p| guard::may_record_pass(p).is_ok())
         && !duplicates.iter().any(|d| guard::is_asupersync_duplicate(d))
         && !current_siblings.iter().any(|s| s.dirty);
     let may_record_pass = failing.is_empty() && guard_ok;
@@ -1847,6 +1904,143 @@ confined_to = [\"frob-conformance\"]\nadmission_gate = \"INT-FSIM-01\"\nfallback
 
         assert!(outcome.findings.is_empty(), "expected clean, got {:?}", outcome.findings);
         assert_eq!(outcome.facts.get("may_record_pass"), Some(&FactValue::Bool(true)));
+    }
+
+    fn plant_missing_workspace_member(repo: &Path) -> String {
+        let path = repo.join("Cargo.toml");
+        let original = fs::read_to_string(&path).expect("read workspace manifest");
+        let broken = original.replace(
+            "members = [\"crates/frob-conformance\"]",
+            "members = [\"crates/frob-conformance\", \"crates/missing-member\"]",
+        );
+        assert_ne!(broken, original, "fixture must have the expected workspace member");
+        fs::write(path, broken).expect("plant missing workspace member");
+        original
+    }
+
+    #[test]
+    fn verify_resolution_failure_cannot_reuse_clean_receipt() {
+        let fx = build_clean_fixture("resolution_failure");
+        let original_manifest = plant_missing_workspace_member(&fx.repo);
+        // The old receipt, lockfile and sibling remain intact. Only current
+        // resolution is broken, which previously could still report PASS.
+        let before = digest_tree(&fx.base);
+        let opts = VerifyOptions {
+            duplicates_override: Some(Vec::new()),
+            ..VerifyOptions::default()
+        };
+        let outcome = verify_repo(&fx.repo, &opts).expect("report failed resolution");
+        let kinds = kinds_from(&outcome);
+        for expected in ["current-resolution-failed", "active-use-resolution-failed"] {
+            assert!(
+                kinds.iter().any(|(rule, kind, _, fails)| {
+                    rule == RULE_RESOLUTION && kind == expected && *fails
+                }),
+                "missing {expected} finding: {:?}",
+                outcome.findings
+            );
+            assert!(
+                outcome.findings.iter().any(|finding| {
+                    finding.rule == RULE_RESOLUTION
+                        && finding.message.starts_with(expected)
+                        && finding.message.contains("missing-member")
+                }),
+                "resolution finding must retain the original error context"
+            );
+        }
+        assert_eq!(
+            outcome.facts.get("newest_receipt"),
+            Some(&FactValue::str(&fx.receipt_hash))
+        );
+        assert_eq!(outcome.facts.get("current_hash"), Some(&FactValue::Null));
+        assert_eq!(
+            outcome.facts.get("may_record_pass"),
+            Some(&FactValue::Bool(false))
+        );
+
+        let (code, stdout, _) = run_cli_json(&fx.repo, &[]);
+        assert_eq!(code, ExitCode::from(EXIT_FINDINGS));
+        validate_report_json(stdout.as_bytes()).expect("valid failure report");
+        assert!(stdout.contains("current-resolution-failed"));
+        assert!(stdout.contains("active-use-resolution-failed"));
+        assert_eq!(
+            before,
+            digest_tree(&fx.base),
+            "failed verification must leave the receipt, lockfile and trees unchanged"
+        );
+
+        // Repairing the manifest must recover without writing a new receipt.
+        fs::write(fx.repo.join("Cargo.toml"), original_manifest).expect("restore manifest");
+        let recovered = verify_repo(&fx.repo, &VerifyOptions::default()).expect("verify repaired graph");
+        assert!(recovered.findings.is_empty(), "{:?}", recovered.findings);
+        assert_eq!(
+            recovered.facts.get("may_record_pass"),
+            Some(&FactValue::Bool(true))
+        );
+        assert_eq!(
+            recovered.facts.get("newest_receipt"),
+            Some(&FactValue::str(&fx.receipt_hash))
+        );
+    }
+
+    #[test]
+    fn verify_resolution_failure_preserves_sibling_diagnostics() {
+        let fx = build_clean_fixture("resolution_failure_dirty_sibling");
+        let _ = plant_missing_workspace_member(&fx.repo);
+        fs::write(fx.sib.join("src/lib.rs"), "pub const V: u32 = 99;\n")
+            .expect("dirty sibling");
+        let before = digest_tree(&fx.base);
+
+        let outcome = verify_repo(&fx.repo, &VerifyOptions::default()).expect("verify");
+        let kinds = kinds_from(&outcome);
+        assert!(kinds.iter().any(|(rule, kind, _, fails)| {
+            rule == RULE_RESOLUTION && kind == "current-resolution-failed" && *fails
+        }));
+        assert!(kinds.iter().any(|(rule, kind, _, fails)| {
+            rule == RULE_SIBLING && kind == "dirty-changed" && *fails
+        }));
+        assert_eq!(
+            outcome.facts.get("may_record_pass"),
+            Some(&FactValue::Bool(false))
+        );
+        assert_eq!(before, digest_tree(&fx.base), "fallback must remain read-only");
+    }
+
+    #[test]
+    fn verify_current_dirty_repo_cannot_reuse_clean_receipt() {
+        let fx = build_clean_fixture("current_dirty_repo");
+        let source_path = fx.repo.join("crates/frob-conformance/src/lib.rs");
+        let original_source = fs::read_to_string(&source_path).expect("read tracked source");
+        fs::write(&source_path, format!("{original_source}// local source edit\n"))
+            .expect("dirty current repository");
+        let before = digest_tree(&fx.base);
+        let receipt_path = fx
+            .repo
+            .join("receipts")
+            .join(format!("{}.json", fx.receipt_hash));
+        assert!(
+            guard::may_record_pass(&receipt_path).is_ok(),
+            "the historical receipt is still clean"
+        );
+
+        let outcome = verify_repo(&fx.repo, &VerifyOptions::default()).expect("verify");
+        assert!(outcome.findings.is_empty(), "{:?}", outcome.findings);
+        assert!(matches!(
+            outcome.facts.get("current_hash"),
+            Some(FactValue::Str(_))
+        ));
+        assert_eq!(
+            outcome.facts.get("may_record_pass"),
+            Some(&FactValue::Bool(false))
+        );
+        assert_eq!(before, digest_tree(&fx.base), "verification must remain read-only");
+
+        fs::write(&source_path, original_source).expect("restore tracked source");
+        let recovered = verify_repo(&fx.repo, &VerifyOptions::default()).expect("verify clean tree");
+        assert_eq!(
+            recovered.facts.get("may_record_pass"),
+            Some(&FactValue::Bool(true))
+        );
     }
 
     #[test]

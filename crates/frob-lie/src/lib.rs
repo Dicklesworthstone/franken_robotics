@@ -16,6 +16,7 @@ compile_error!(
     "frob-lie: feature `conformance` (and its negative-control mutation features) is forbidden under release builds (N38b-04)."
 );
 
+pub mod charts;
 pub mod reference;
 pub mod se3;
 pub mod so3;
@@ -23,9 +24,7 @@ pub mod traits;
 
 // ADR-MARROW-01: re-export `fs-ga` host representation directly; define no
 // duplicate vector, quaternion, or pose structs in `frob-lie`.
-pub use fs_ga::{
-    GaError, Mat3, Mat6, Motor, Quat, Se3, So3, So3Tangent, Twist, Vec3, Wrench,
-};
+pub use fs_ga::{GaError, Mat3, Mat6, Motor, Quat, Se3, So3, So3Tangent, Twist, Vec3, Wrench};
 
 /// Even-grade PGA blade indices `(1, e23, e31, e12, e01, e02, e03, e0123)`
 /// stored inside `fs_ga::Motor` (`fs_ga::Pga([f64; 16])`).
@@ -34,6 +33,7 @@ pub const MOTOR_EVEN_BLADES: [usize; 8] = [0, 3, 5, 6, 9, 10, 12, 15];
 /// Unit-versor tolerance enforced by `fs-ga` (`4e-12`).
 pub const UNIT_TOLERANCE: f64 = 4.0e-12;
 
+pub use charts::{ChartCut, RotationChart};
 pub use se3::{Se3Ops, twist, wrench};
 pub use so3::So3Ops;
 pub use traits::{LieAlgebra, LieError, LieGroup};

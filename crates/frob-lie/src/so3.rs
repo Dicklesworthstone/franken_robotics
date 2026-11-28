@@ -4,7 +4,10 @@
 //! structs are introduced; double-cover canonicalization is `fs-ga`'s rule verbatim.
 
 use frob_core::qty::Power;
-use fs_ga::{Mat3, Motor, Quat, So3, So3Tangent, Vec3};
+use fs_ga::{GaError, Mat3, Motor, Quat, So3, So3Tangent, Vec3};
+use fs_math::det;
+
+use crate::charts::{INVERSE_DIFFERENTIAL_CUT_MARGIN_RAD, LOG_CUT_MARGIN_RAD, check_cut};
 
 use crate::traits::{LieAlgebra, LieError, LieGroup};
 
@@ -108,22 +111,64 @@ impl LieGroup for So3 {
 
     #[inline]
     fn log(self) -> Result<Self::Algebra, LieError> {
+        check_cut(self, None, LOG_CUT_MARGIN_RAD, "So3::log")?;
         Ok(Self::log(self))
     }
 
     #[inline]
-    fn cay(_x: Self::Algebra) -> Result<Self, LieError> {
-        Err(LieError::DeferredOperation {
-            op: "So3::cay",
-            bead: "BD-011",
-        })
+    fn cay(x: Self::Algebra) -> Result<Self, LieError> {
+        Self::try_from_quat(cayley_quaternion(x.angular)?).map_err(LieError::from)
     }
 
     #[inline]
     fn cay_inv(self) -> Result<Self::Algebra, LieError> {
-        Err(LieError::DeferredOperation {
-            op: "So3::cay_inv",
-            bead: "BD-011",
+        check_cut(self, None, LOG_CUT_MARGIN_RAD, "So3::cay_inv")?;
+        let q = self.as_quat();
+        Ok(So3Tangent::new(Vec3::new(
+            2.0 * (q.x / q.w),
+            2.0 * (q.y / q.w),
+            2.0 * (q.z / q.w),
+        )))
+    }
+
+    #[inline]
+    fn dcay(x: Self::Algebra) -> Result<Mat3, LieError> {
+        // 4/(4+|omega|²) I - 2/(4+|omega|²) omega_hat, evaluated
+        // from bounded quaternion components so |omega|² cannot overflow.
+        let q = cayley_quaternion(x.angular)?;
+        let diagonal = q.w * q.w;
+        let x = q.w * q.x;
+        let y = q.w * q.y;
+        let z = q.w * q.z;
+        Ok(Mat3 {
+            m: [diagonal, z, -y, -z, diagonal, x, y, -x, diagonal],
+        })
+    }
+
+    #[inline]
+    fn dcay_inv(x: Self::Algebra) -> Result<Mat3, LieError> {
+        let rotation = <Self as LieGroup>::cay(x)?;
+        check_cut(
+            rotation,
+            None,
+            INVERSE_DIFFERENTIAL_CUT_MARGIN_RAD,
+            "So3::dcay_inv",
+        )?;
+        let a = x.angular.scale(0.5);
+        // I + omega_hat/2 + omega omega^T/4. Admission keeps this
+        // polynomial well-conditioned in the selected principal chart.
+        Ok(Mat3 {
+            m: [
+                1.0 + a.x * a.x,
+                a.x * a.y - a.z,
+                a.x * a.z + a.y,
+                a.y * a.x + a.z,
+                1.0 + a.y * a.y,
+                a.y * a.z - a.x,
+                a.z * a.x - a.y,
+                a.z * a.y + a.x,
+                1.0 + a.z * a.z,
+            ],
         })
     }
 
@@ -138,6 +183,58 @@ impl LieGroup for So3 {
             Self::matrix(self)
         }
     }
+}
+
+/// Normalize `[2, omega]` without squaring an unbounded angular coordinate.
+/// This is the definition of the Cayley map, not a projection of invalid state.
+fn cayley_quaternion(omega: Vec3) -> Result<Quat, LieError> {
+    for (index, value) in [omega.x, omega.y, omega.z].into_iter().enumerate() {
+        if !value.is_finite() {
+            return Err(GaError::NonFinite {
+                context: "SO(3) Cayley",
+                index,
+            }
+            .into());
+        }
+    }
+    let scale = 2.0_f64
+        .max(omega.x.abs())
+        .max(omega.y.abs())
+        .max(omega.z.abs());
+    let w = 2.0 / scale;
+    let x = omega.x / scale;
+    let y = omega.y / scale;
+    let z = omega.z / scale;
+    let norm = det::sqrt(w * w + x * x + y * y + z * z);
+    Ok(Quat {
+        w: w / norm,
+        x: x / norm,
+        y: y / norm,
+        z: z / norm,
+    })
+}
+
+/// `(I - sign * omega_hat/2)^-1`, with `sign` either +1 or -1.
+/// Coefficients remain bounded even when the angular norm would overflow.
+pub(crate) fn cayley_translation_matrix(omega: Vec3, sign: f64) -> Result<Mat3, LieError> {
+    let q = cayley_quaternion(omega)?;
+    let d = q.w * q.w;
+    let x = sign * q.w * q.x;
+    let y = sign * q.w * q.y;
+    let z = sign * q.w * q.z;
+    Ok(Mat3 {
+        m: [
+            d + q.x * q.x,
+            q.x * q.y - z,
+            q.x * q.z + y,
+            q.y * q.x + z,
+            d + q.y * q.y,
+            q.y * q.z - x,
+            q.z * q.x - y,
+            q.z * q.y + x,
+            d + q.z * q.z,
+        ],
+    })
 }
 
 impl LieAlgebra for So3Tangent {

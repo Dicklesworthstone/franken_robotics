@@ -12,8 +12,9 @@
 //!   `ad*_xi(pi, ell) = (pi x omega + ell x v, ell x omega)`.
 
 use frob_core::qty::Power;
-use fs_ga::{Mat6, Motor, Se3, So3, Twist, Vec3, Wrench};
+use fs_ga::{GaError, Mat3, Mat6, Motor, Se3, So3, So3Tangent, Twist, Vec3, Wrench};
 
+use crate::charts::{INVERSE_DIFFERENTIAL_CUT_MARGIN_RAD, LOG_CUT_MARGIN_RAD, check_cut};
 use crate::traits::{LieAlgebra, LieError, LieGroup};
 
 /// Construct a twist `xi = (omega, v)` in `frob-lie`'s normative angular-first
@@ -187,23 +188,93 @@ impl LieGroup for Se3 {
 
     #[inline]
     fn log(self) -> Result<Self::Algebra, LieError> {
+        check_cut(
+            self.rotation(),
+            Some(self.translation()),
+            LOG_CUT_MARGIN_RAD,
+            "Se3::log",
+        )?;
         Ok(Self::log(self))
     }
 
-    #[inline]
-    fn cay(_x: Self::Algebra) -> Result<Self, LieError> {
-        Err(LieError::DeferredOperation {
-            op: "Se3::cay",
-            bead: "BD-011",
-        })
+    fn cay(x: Self::Algebra) -> Result<Self, LieError> {
+        finite_twist(x, "Se3::cay")?;
+        let rotation = <So3 as LieGroup>::cay(So3Tangent::new(x.angular))?;
+        let translation = cayley_translation(rotation, x.linear);
+        finite_twist(Twist::new(x.angular, translation), "Se3::cay")?;
+        Self::from_parts(rotation, translation).map_err(LieError::from)
     }
 
-    #[inline]
     fn cay_inv(self) -> Result<Self::Algebra, LieError> {
-        Err(LieError::DeferredOperation {
-            op: "Se3::cay_inv",
-            bead: "BD-011",
-        })
+        let rotation = self.rotation();
+        let p = self.translation();
+        check_cut(rotation, Some(p), LOG_CUT_MARGIN_RAD, "Se3::cay_inv")?;
+        let angular = <So3 as LieGroup>::cay_inv(rotation)?.angular;
+        let w = [angular.x * 0.5, angular.y * 0.5, angular.z * 0.5];
+        let p = [p.x, p.y, p.z];
+        // v = (I - omega_hat / 2) p. Keep cancellation before adding a small
+        // residual instead of first constructing a potentially large cross product.
+        let v: [f64; 3] = core::array::from_fn(|i| {
+            let j = (i + 1) % 3;
+            let k = (i + 2) % 3;
+            sum3(p[i], -w[j] * p[k], w[k] * p[j])
+        });
+        let x = Twist::new(angular, Vec3::new(v[0], v[1], v[2]));
+        finite_twist(x, "Se3::cay_inv")?;
+        Ok(x)
+    }
+
+    fn dcay(x: Self::Algebra) -> Result<Mat6, LieError> {
+        finite_twist(x, "Se3::dcay")?;
+        let angular = So3Tangent::new(x.angular);
+        let j = <So3 as LieGroup>::dcay(angular)?;
+        let k = crate::so3::cayley_translation_matrix(x.angular, -1.0)?;
+        let rotation = <So3 as LieGroup>::cay(angular)?;
+        let q = rotation.as_quat();
+
+        // The inverse's lower-left block factors as (I + W/2) V/2, so
+        // dcay = [[J, 0], [-V J/2, (I + W/2)^-1]]. With q = (s, u),
+        // J = s^2 I - s u_hat. Form Q as t_hat u_hat - s t_hat,
+        // t = s v/2, so s^2 never underflows before multiplication by v.
+        let t = skew(Vec3::new(
+            (x.linear.x * 0.5) * q.w,
+            (x.linear.y * 0.5) * q.w,
+            (x.linear.z * 0.5) * q.w,
+        ));
+        let product = t.compose(skew(Vec3::new(q.x, q.y, q.z)));
+        let cross = Mat3 {
+            m: core::array::from_fn(|i| product.m[i] - q.w * t.m[i]),
+        };
+        block_matrix(j, cross, k, "Se3::dcay")
+    }
+
+    fn dcay_inv(x: Self::Algebra) -> Result<Mat6, LieError> {
+        finite_twist(x, "Se3::dcay_inv")?;
+        let angular = So3Tangent::new(x.angular);
+        let rotation = <So3 as LieGroup>::cay(angular)?;
+        let translation = cayley_translation(rotation, x.linear);
+        finite_twist(Twist::new(x.angular, translation), "Se3::dcay_inv")?;
+        check_cut(
+            rotation,
+            Some(translation),
+            INVERSE_DIFFERENTIAL_CUT_MARGIN_RAD,
+            "Se3::dcay_inv",
+        )?;
+        let j_inv = <So3 as LieGroup>::dcay_inv(angular)?;
+        let mut d = skew(Vec3::new(
+            x.angular.x * 0.5,
+            x.angular.y * 0.5,
+            x.angular.z * 0.5,
+        ));
+        d.m[0] = 1.0;
+        d.m[4] = 1.0;
+        d.m[8] = 1.0;
+        let cross = d.compose(skew(Vec3::new(
+            x.linear.x * 0.5,
+            x.linear.y * 0.5,
+            x.linear.z * 0.5,
+        )));
+        block_matrix(j_inv, cross, d, "Se3::dcay_inv")
     }
 
     #[inline]
@@ -220,6 +291,93 @@ impl LieGroup for Se3 {
             Self::adjoint(self)
         }
     }
+}
+
+fn finite_twist(x: Twist, context: &'static str) -> Result<(), LieError> {
+    for (index, value) in x.to_array().into_iter().enumerate() {
+        if !value.is_finite() {
+            return Err(GaError::NonFinite { context, index }.into());
+        }
+    }
+    Ok(())
+}
+
+fn skew(v: Vec3) -> Mat3 {
+    Mat3 {
+        m: [0.0, -v.z, v.y, v.z, 0.0, -v.x, -v.y, v.x, 0.0],
+    }
+}
+
+fn block_matrix(
+    angular: Mat3,
+    cross: Mat3,
+    linear: Mat3,
+    context: &'static str,
+) -> Result<Mat6, LieError> {
+    let mut result = Mat6::zero();
+    for row in 0..3 {
+        for col in 0..3 {
+            result.m[row * 6 + col] = angular.m[row * 3 + col];
+            result.m[(row + 3) * 6 + col] = cross.m[row * 3 + col];
+            result.m[(row + 3) * 6 + col + 3] = linear.m[row * 3 + col];
+        }
+    }
+    for (index, value) in result.m.iter().enumerate() {
+        if !value.is_finite() {
+            return Err(GaError::NonFinite { context, index }.into());
+        }
+    }
+    Ok(result)
+}
+
+/// Apply (I - omega_hat/2)^-1 from its normalized Cayley quaternion (s, u).
+/// The expansion is s^2 v + s (u x v) + u (u . v). Multiplying each factor
+/// into v before combining prevents underflow in s^2, or overflow in u . v,
+/// from destroying a representable translation.
+fn cayley_translation(rotation: So3, linear: Vec3) -> Vec3 {
+    let q = rotation.as_quat();
+    let u = [q.x, q.y, q.z];
+    let v = [linear.x, linear.y, linear.z];
+    let p: [f64; 3] = core::array::from_fn(|i| {
+        let j = (i + 1) % 3;
+        let k = (i + 2) % 3;
+        let diagonal = q.w * (q.w * v[i]) + u[i] * (u[i] * v[i]);
+        let from_j = u[i] * (u[j] * v[j]) - q.w * (u[k] * v[j]);
+        let from_k = u[i] * (u[k] * v[k]) + q.w * (u[j] * v[k]);
+        sum3(diagonal, from_j, from_k)
+    });
+    Vec3::new(p[0], p[1], p[2])
+}
+
+/// Compensated three-term sum, pairing unlike signs first to avoid overflow
+/// when large contributions cancel to a finite result.
+fn sum3(a: f64, b: f64, c: f64) -> f64 {
+    let (b, c) = if a.is_sign_negative() == b.is_sign_negative()
+        && a.is_sign_negative() != c.is_sign_negative()
+    {
+        (c, b)
+    } else {
+        (b, c)
+    };
+    let first = a + b;
+    if !first.is_finite() {
+        return first;
+    }
+    let error = if a.abs() >= b.abs() {
+        (a - first) + b
+    } else {
+        (b - first) + a
+    };
+    let total = first + c;
+    if !total.is_finite() {
+        return total;
+    }
+    let tail = if first.abs() >= c.abs() {
+        (first - total) + c
+    } else {
+        (c - total) + first
+    };
+    total + (error + tail)
 }
 
 impl LieAlgebra for Twist {

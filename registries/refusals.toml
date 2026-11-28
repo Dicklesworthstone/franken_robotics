@@ -35,6 +35,16 @@ conflict = ["FROB-REF-803", "FROB-REF-804", "FROB-REF-809"]
 integrity = ["FROB-REF-810"]
 capability = []
 
+# Marrow chart-cut refusal (N13-REF, §13.9; implemented by BD-011).
+[[refusal]]
+code = "FROB-REF-213"
+meaning = "Logarithm, inverse Cayley map, or inverse differential requested within the stated margin of a rotation chart cut; returns the original element, margin, requested chart and covering charts"
+defined_in = "§13.9"
+exit = 3
+retry = "after-change"
+repairs = ["Supply the covering chart named in the refusal and restore the original group element from that chart", "Reformulate the query on the group element instead of its logarithm", "For a derivative query, withdraw the inadmissible chart pair from the derivative path and refuse that query"]
+raised_by = ["BD-011", "BD-012", "BD-045", "BD-047", "N22a-06"]
+
 [[refusal]]
 code = "FROB-REF-247"
 meaning = "Determinism class not attainable on requested placement (e.g. bit-equality replay on a D3 device family, or fork on a family without a current batch-independence record); admission-time check (distinct from snapshot restore across profiles FROB-REF-894); pointer verb and placement; observed attained class and record; required class and use"

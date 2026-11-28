@@ -9,6 +9,8 @@ use std::fmt;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u16)]
 pub enum RefusalCode {
+    /// FROB-REF-213 (§13.9): Logarithm, inverse Cayley map, or inverse differential requested within the stated margin of a rotation chart cut; returns the original element, margin, requested chart and covering charts
+    FrobRef213 = 213,
     /// FROB-REF-247 (§35.11): Determinism class not attainable on requested placement (e.g. bit-equality replay on a D3 device family, or fork on a family without a current batch-independence record); admission-time check (distinct from snapshot restore across profiles FROB-REF-894); pointer verb and placement; observed attained class and record; required class and use
     FrobRef247 = 247,
     /// FROB-REF-248 (§35.11): Solve ill-conditioned beyond precision profile (kappa_hat * u above frozen OPEN-NUM-4 limit, default 0.1) under refuse policy; run-time measurement (distinct from admission-time interface-card estimate FROB-REF-244); pointer world address and step; observed kappa_hat, lower bound kappa_hat * u, and precision profile; required kappa_hat * u <= limit
@@ -134,6 +136,7 @@ pub enum RefusalCode {
 impl RefusalCode {
     /// All registered refusal codes ordered by family, then numerically.
     pub const ALL: &'static [Self] = &[
+        Self::FrobRef213,
         Self::FrobRef247,
         Self::FrobRef248,
         Self::FrobRef249,
@@ -217,6 +220,7 @@ impl RefusalCode {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
+            Self::FrobRef213 => "FROB-REF-213",
             Self::FrobRef247 => "FROB-REF-247",
             Self::FrobRef248 => "FROB-REF-248",
             Self::FrobRef249 => "FROB-REF-249",
@@ -284,6 +288,7 @@ impl RefusalCode {
     #[must_use]
     pub fn parse(code: &str) -> Option<Self> {
         match code {
+            "FROB-REF-213" => Some(Self::FrobRef213),
             "FROB-REF-247" => Some(Self::FrobRef247),
             "FROB-REF-248" => Some(Self::FrobRef248),
             "FROB-REF-249" => Some(Self::FrobRef249),

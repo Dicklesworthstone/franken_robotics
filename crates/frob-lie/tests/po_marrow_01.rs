@@ -791,8 +791,12 @@ fn no_private_vector_types() {
             if trimmed.starts_with("//") {
                 continue;
             }
+            // ChartCut carries refusal diagnostics, not a replacement geometry type.
+            let chart_cut_metadata = file.file_name().and_then(|s| s.to_str()) == Some("charts.rs")
+                && trimmed == "pub struct ChartCut {";
             assert!(
-                !trimmed.starts_with("pub struct ") && !trimmed.starts_with("struct "),
+                chart_cut_metadata
+                    || (!trimmed.starts_with("pub struct ") && !trimmed.starts_with("struct ")),
                 "ADR-MARROW-01 forbids private vector/quaternion/pose structs; found `{trimmed}` at {}:{}",
                 file.display(),
                 idx + 1
@@ -919,17 +923,16 @@ fn fallible_ops_refuse() {
         .expect_err("non-finite twist in Se3::exp must be refused");
     assert!(exp_err.ga_error().is_some());
 
-    // 5. Deferred BD-011 operations return DeferredOperation without panicking.
-    let cay_err = <So3 as LieGroup>::cay(So3Tangent::new(Vec3::new(0.1, 0.2, 0.3)))
-        .expect_err("So3::cay is deferred to BD-011");
-    assert!(matches!(
-        cay_err,
-        LieError::DeferredOperation { bead: "BD-011", .. }
-    ));
-    let se3_cay_err = <Se3 as LieGroup>::cay_inv(Se3::identity())
-        .expect_err("Se3::cay_inv is deferred to BD-011");
-    assert!(matches!(
-        se3_cay_err,
-        LieError::DeferredOperation { bead: "BD-011", .. }
-    ));
+    // 5. Cayley rejects non-finite algebra coordinates through the host error.
+    let cay_err = <So3 as LieGroup>::cay(So3Tangent::new(Vec3::new(f64::NAN, 0.0, 0.0)))
+        .expect_err("non-finite Cayley coordinates must be refused");
+    assert!(cay_err.ga_error().is_some());
+
+    // 6. A half-turn cannot be inverted in the principal Cayley chart.
+    let half_turn = So3::try_from_quat(quat(0.0, 1.0, 0.0, 0.0)).unwrap();
+    let pose = Se3::from_parts(half_turn, Vec3::new(3.0, 4.0, 5.0)).unwrap();
+    let se3_cay_err = <Se3 as LieGroup>::cay_inv(pose)
+        .expect_err("half-turn must return a recoverable chart-cut refusal");
+    assert!(matches!(se3_cay_err, LieError::ChartCut(_)));
+    assert_eq!(se3_cay_err.refusal_code(), Some("FROB-REF-213"));
 }

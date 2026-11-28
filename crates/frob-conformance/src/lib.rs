@@ -38,6 +38,8 @@
 //! - `tiers`: Gauntlet conformance tiers `G0`–`G5`, execution sites, deterministic selection
 //!   with tier filter extensions, same-run control execution, and hash-named canonical receipts
 //!   (`frob.gauntlet.receipt/1`, `N38a-02`).
+//! - `utility_bracket`: exact-rational utility-bracket pilot on the 576-pair synthetic
+//!   ramp-and-carrier family with complete/incomplete relaxations and DP truth (`N25e-13`).
 
 #[cfg(all(feature = "conformance", not(debug_assertions)))]
 compile_error!(
@@ -63,3 +65,5 @@ pub mod register;
 pub mod review_log;
 pub mod tenfold;
 pub mod tiers;
+#[path = "../pilots/utility_bracket/mod.rs"]
+pub mod utility_bracket;

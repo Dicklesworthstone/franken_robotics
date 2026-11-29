@@ -10,7 +10,7 @@ Sorted by family (`1xx`..`9xx`), then numerically; codes are compared as whole t
 | Family | Scope | Default Exit | Printed (Plan) | Live Rows | Open Requests | Status |
 |---|---|---:|---:|---:|---:|---|
 | `1xx` | Design and model | 3 | 42 | 0 | 0 | ok (55 free 3-digit) |
-| `2xx` | Numerics and integrator admission | 3 | 26 | 6 | 0 | ok (72 free 3-digit) |
+| `2xx` | Numerics and integrator admission | 3 | 26 | 7 | 0 | ok (72 free 3-digit) |
 | `3xx` | Scene | 3 | 22 | 0 | 0 | ok (77 free 3-digit) |
 | `4xx` | Control and estimation | 3 | 17 | 0 | 0 | ok (82 free 3-digit) |
 | `5xx` | Learning and evaluation protocol | 3 | 56 | 2 | 0 | ok (20 free 3-digit) |
@@ -27,6 +27,7 @@ _No rows registered yet at current milestone._
 
 | Code | Meaning | Defined in | Exit |
 |---|---|---|---:|
+| `FROB-REF-213` | Logarithm, inverse Cayley map, or inverse differential requested within the stated margin of a rotation chart cut; returns the original element, margin, requested chart and covering charts | §13.9 | 3 |
 | `FROB-REF-247` | Determinism class not attainable on requested placement (e.g. bit-equality replay on a D3 device family, or fork on a family without a current batch-independence record); admission-time check (distinct from snapshot restore across profiles FROB-REF-894); pointer verb and placement; observed attained class and record; required class and use | §35.11 | 3 |
 | `FROB-REF-248` | Solve ill-conditioned beyond precision profile (kappa_hat * u above frozen OPEN-NUM-4 limit, default 0.1) under refuse policy; run-time measurement (distinct from admission-time interface-card estimate FROB-REF-244); pointer world address and step; observed kappa_hat, lower bound kappa_hat * u, and precision profile; required kappa_hat * u <= limit | §35.11 | 3 |
 | `FROB-REF-249` | Anchored offset left its range in one step (magnitude >= 16 m after integration) or a cell index left scene bounds; pointer world address, body and axis; observed offset or cell index; required magnitude below 16 m and index inside declared bounds | §35.11 | 3 |

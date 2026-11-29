@@ -123,7 +123,7 @@ tier = ["G0:host"]
 controls = ["NC-0001"]
 EOF
 
-e2e_cmd --name "plant_bad_claim" --expect-exit "3" -- \
+e2e_expect_caught "plant_bad_claim" --gate "GATE-GAUNT-10" -- \
   env "CARGO_TARGET_DIR=${CARGO_DIR}" "CARGO_BUILD_BUILD_DIR=${CARGO_DIR}" \
   cargo run --manifest-path "${MANIFEST}" --offline -j 1 -p frob-conformance --example gate_base_check -- \
     --file "${PLANT_BAD_CLAIM}" --json
@@ -150,7 +150,7 @@ tier = ["G0:host"]
 controls = ["NC-0001"]
 EOF
 
-e2e_cmd --name "plant_two_claims" --expect-exit "3" -- \
+e2e_expect_caught "plant_two_claims" --gate "GATE-GAUNT-10" -- \
   env "CARGO_TARGET_DIR=${CARGO_DIR}" "CARGO_BUILD_BUILD_DIR=${CARGO_DIR}" \
   cargo run --manifest-path "${MANIFEST}" --offline -j 1 -p frob-conformance --example gate_base_check -- \
     --file "${PLANT_TWO_CLAIMS}" --json
@@ -184,7 +184,7 @@ evidence = []
 recorded = { date = "", session = "", implemented_by = "" }
 EOF
 
-e2e_cmd --name "plant_bad_status" --expect-exit "3" -- \
+e2e_expect_caught "plant_bad_status" --gate "GATE-GAUNT-10" -- \
   env "CARGO_TARGET_DIR=${CARGO_DIR}" "CARGO_BUILD_BUILD_DIR=${CARGO_DIR}" \
   cargo run --manifest-path "${MANIFEST}" --offline -j 1 -p frob-conformance --example gate_base_check -- \
     --file "${PLANT_BAD_STATUS}" --json
@@ -209,7 +209,7 @@ tier = ["G0:host"]
 controls = ["NC-0001"]
 EOF
 
-e2e_cmd --name "plant_extra_row" --expect-exit "3" -- \
+e2e_expect_caught "plant_extra_row" --gate "GATE-GAUNT-10" -- \
   env "CARGO_TARGET_DIR=${CARGO_DIR}" "CARGO_BUILD_BUILD_DIR=${CARGO_DIR}" \
   cargo run --manifest-path "${MANIFEST}" --offline -j 1 -p frob-conformance --example gate_base_check -- \
     --file "${PLANT_EXTRA_ROW}" --counts "${COUNTS_FILE}" --json

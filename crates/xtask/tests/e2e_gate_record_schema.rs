@@ -54,11 +54,29 @@ fn run_lane(tag: &str, flags: &[&str], expected_passes: usize) {
         .expect("launch gate_record_schema via run-all.sh");
     let stdout = String::from_utf8_lossy(&run.stdout);
     let stderr = String::from_utf8_lossy(&run.stderr);
-    assert_eq!(
-        run.status.code(),
-        Some(0),
-        "gate_record_schema {flags:?} failed:\nstdout:\n{stdout}\nstderr:\n{stderr}"
-    );
+    if run.status.code() != Some(0) {
+        let mut lint_diag = String::new();
+        if let Ok(entries) = fs::read_dir(logs.join("gate_record_schema")) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if p.extension().and_then(|e| e.to_str()) == Some("ndjson")
+                    && let Ok(out) = Command::new(&tool).arg("lint").arg(&p).output()
+                {
+                    lint_diag.push_str(&format!(
+                        "\n--- frob-e2e lint {} (exit {:?}) ---\n{}\n{}",
+                        p.display(),
+                        out.status.code(),
+                        String::from_utf8_lossy(&out.stdout),
+                        String::from_utf8_lossy(&out.stderr),
+                    ));
+                }
+            }
+        }
+        panic!(
+            "gate_record_schema {flags:?} failed (exit {:?}):\nstdout:\n{stdout}\nstderr:\n{stderr}{lint_diag}",
+            run.status.code()
+        );
+    }
 
     let passed = stdout
         .lines()

@@ -1129,25 +1129,26 @@ fn evaluate_workspace(
             }
 
             // Step 4a: L-5.python-outside-bindings.
-            if matches_any_pattern(&dep.name, PYTHON_FORBIDDEN_PATTERNS) {
-                if pkg.rel_dir != "bindings/frob-gymnasium" && pkg.name != "frob-gymnasium" {
-                    findings.push(Finding {
-                        rule: RULE_L5_PYTHON_OUTSIDE_BINDINGS,
-                        subject: format!("{} -> {}", pkg.name, dep.name),
-                        path: pkg.rel_manifest.clone(),
-                        line: None,
-                        message: format!(
-                            "crate `{}` has a {} dependency on Python binding `{}` outside bindings/frob-gymnasium (rule L-5)",
-                            pkg.name, dep.kind, dep.name
-                        ),
-                        repair: format!(
-                            "remove `{}` from `{}`; Python bindings live exclusively in bindings/frob-gymnasium",
-                            dep.name, pkg.name
-                        ),
-                    });
-                    continue;
-                }
-                // Inside bindings/frob-gymnasium: permitted by Python rule; continue to L-4 if matched.
+            // Inside bindings/frob-gymnasium: permitted by Python rule; continue to L-4 if matched.
+            if matches_any_pattern(&dep.name, PYTHON_FORBIDDEN_PATTERNS)
+                && pkg.rel_dir != "bindings/frob-gymnasium"
+                && pkg.name != "frob-gymnasium"
+            {
+                findings.push(Finding {
+                    rule: RULE_L5_PYTHON_OUTSIDE_BINDINGS,
+                    subject: format!("{} -> {}", pkg.name, dep.name),
+                    path: pkg.rel_manifest.clone(),
+                    line: None,
+                    message: format!(
+                        "crate `{}` has a {} dependency on Python binding `{}` outside bindings/frob-gymnasium (rule L-5)",
+                        pkg.name, dep.kind, dep.name
+                    ),
+                    repair: format!(
+                        "remove `{}` from `{}`; Python bindings live exclusively in bindings/frob-gymnasium",
+                        dep.name, pkg.name
+                    ),
+                });
+                continue;
             }
 
             // Step 4b: L-5.forbidden by package name (tokio, rayon, BLAS/LAPACK, N00-23 rows).
@@ -1678,10 +1679,7 @@ fn is_frankensim_dep(dep: &DeclaredDep, fsim_row: Option<&Foundation>) -> bool {
             return true;
         }
     }
-    if dep.name == "fs-qty" && (dep.path.is_some() || dep.source.is_some()) {
-        return true;
-    }
-    false
+    dep.name == "fs-qty" && (dep.path.is_some() || dep.source.is_some())
 }
 
 fn match_foundation_row<'a>(

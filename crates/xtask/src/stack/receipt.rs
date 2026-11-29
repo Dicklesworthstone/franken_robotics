@@ -636,9 +636,9 @@ pub fn classify_sibling_own_lock(
     })
 }
 
-fn parse_own_lock_entries(
-    sib_dir: &Path,
-) -> Result<Option<(String, String, Vec<(String, String)>)>, ReceiptError> {
+type OwnLockSummary = (String, String, Vec<(String, String)>);
+
+fn parse_own_lock_entries(sib_dir: &Path) -> Result<Option<OwnLockSummary>, ReceiptError> {
     let constellation = sib_dir.join("constellation.lock");
     if constellation.is_file() {
         let bytes = read_file_bytes(&constellation)?;
@@ -1419,7 +1419,7 @@ fn normalize_command_stdout(stdout: &[u8], root_dir: &Path) -> Vec<u8> {
         })
         .collect();
     pairs.extend(url_paths);
-    pairs.sort_by(|a, b| b.0.len().cmp(&a.0.len()));
+    pairs.sort_by_key(|a| std::cmp::Reverse(a.0.len()));
 
     let mut out = stdout.to_vec();
     for (needle, repl) in pairs {

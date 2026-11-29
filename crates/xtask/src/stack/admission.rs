@@ -803,7 +803,11 @@ pub struct StackAdmissionStatus {
 // ============================================================================
 
 /// Load and hash-check one admission record file.
-pub fn load_record_file(repo_root: &Path, abs_path: &Path) -> Result<StoredAdmission, AdmissionFinding> {
+#[allow(clippy::result_large_err)]
+pub fn load_record_file(
+    repo_root: &Path,
+    abs_path: &Path,
+) -> Result<StoredAdmission, AdmissionFinding> {
     let rel_path = rel_posix(repo_root, abs_path);
     let fname = abs_path
         .file_name()
@@ -1570,9 +1574,9 @@ fn collect_uses_from_resolved(
             let Some(dep_pkg) = resolved.packages.get(&dep_edge.pkg) else {
                 continue;
             };
-            // Ignore dev-only dependencies on the gate test crate? Keep consumer attribution so
-            // `gate_test_only` marks `frob-conformance` uses informational!
-            let _ = dep_edge.dep_kinds.iter().any(|k| *k == DepKind::Dev);
+            // Keep consumer attribution for dev-only dependencies so
+            // `gate_test_only` marks `frob-conformance` uses informational.
+            let _ = dep_edge.dep_kinds.contains(&DepKind::Dev);
             if let Some(row) = match_resolved_pkg_to_foundation(dep_pkg, stack_lock) {
                 let target = UseTarget::Crate {
                     fd: row.id.as_str().to_owned(),

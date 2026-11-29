@@ -1543,22 +1543,23 @@ fn extract_fn_decls(tokens: &[Token]) -> Vec<ParsedFnDecl> {
             TokenKind::Ident(word) if word == "mod" => {
                 if only_module_scopes(&scopes) {
                     // `mod name { ... }` vs `mod name;`
-                    if i + 2 < tokens.len() && matches!(tokens[i + 1].kind, TokenKind::Ident(_)) {
-                        if matches!(tokens[i + 2].kind, TokenKind::Punct('{')) {
-                            pending_scope = Some(BraceScope::Mod);
-                        }
+                    if i + 2 < tokens.len()
+                        && matches!(tokens[i + 1].kind, TokenKind::Ident(_))
+                        && matches!(tokens[i + 2].kind, TokenKind::Punct('{'))
+                    {
+                        pending_scope = Some(BraceScope::Mod);
                     }
                 }
                 i += 1;
                 continue;
             }
             TokenKind::Ident(word) if word == "impl" => {
-                if only_module_scopes(&scopes) {
-                    if let Some((ty_name, brace_idx)) = parse_impl_target_type(tokens, i + 1) {
-                        pending_scope = Some(BraceScope::Impl(ty_name));
-                        i = brace_idx;
-                        continue;
-                    }
+                if only_module_scopes(&scopes)
+                    && let Some((ty_name, brace_idx)) = parse_impl_target_type(tokens, i + 1)
+                {
+                    pending_scope = Some(BraceScope::Impl(ty_name));
+                    i = brace_idx;
+                    continue;
                 }
                 i += 1;
                 continue;
@@ -2000,10 +2001,12 @@ fn try_prefixed_literal_or_raw_ident(
     let start_line = *line;
 
     // `br"..."`, `br#"..."#`, `cr"..."`, `cr#"..."#`
-    if (b == b'b' || b == b'c') && i + 1 < len && bytes[i + 1] == b'r' {
-        if let Some(next_i) = try_skip_raw_string(bytes, i + 2, line) {
-            return Some((Some(TokenKind::StringLit), next_i, start_line));
-        }
+    if (b == b'b' || b == b'c')
+        && i + 1 < len
+        && bytes[i + 1] == b'r'
+        && let Some(next_i) = try_skip_raw_string(bytes, i + 2, line)
+    {
+        return Some((Some(TokenKind::StringLit), next_i, start_line));
     }
 
     // `b"..."`, `c"..."`
@@ -2013,10 +2016,12 @@ fn try_prefixed_literal_or_raw_ident(
     }
 
     // `b'x'` byte char literal
-    if b == b'b' && i + 1 < len && bytes[i + 1] == b'\'' {
-        if let Some(next_i) = try_skip_char_literal(src, bytes, i + 1) {
-            return Some((None, next_i, start_line));
-        }
+    if b == b'b'
+        && i + 1 < len
+        && bytes[i + 1] == b'\''
+        && let Some(next_i) = try_skip_char_literal(src, bytes, i + 1)
+    {
+        return Some((None, next_i, start_line));
     }
 
     // `r"..."`, `r#"..."#`, or raw identifier `r#ident`
@@ -2459,14 +2464,14 @@ fn parse_cargo_manifest(text: &str) -> ParsedCargoManifest {
                             line: line_no,
                         });
                     }
-                } else if let Some(lint_name) = full_key.strip_prefix("lints.clippy.") {
-                    if let Some(level) = parse_lint_level_value(val) {
-                        out.crate_lint_overrides.push(ManifestLintOverride {
-                            lint: format!("clippy::{lint_name}"),
-                            level,
-                            line: line_no,
-                        });
-                    }
+                } else if let Some(lint_name) = full_key.strip_prefix("lints.clippy.")
+                    && let Some(level) = parse_lint_level_value(val)
+                {
+                    out.crate_lint_overrides.push(ManifestLintOverride {
+                        lint: format!("clippy::{lint_name}"),
+                        level,
+                        line: line_no,
+                    });
                 }
             }
         }
@@ -2547,10 +2552,8 @@ fn advance_ml(bytes: &[u8], i: &mut usize, state: &mut MlState) {
 fn parse_table_header(line: &str) -> Option<String> {
     let inner = if let Some(s) = line.strip_prefix("[[").and_then(|t| t.strip_suffix("]]")) {
         s
-    } else if let Some(s) = line.strip_prefix('[').and_then(|t| t.strip_suffix(']')) {
-        s
     } else {
-        return None;
+        line.strip_prefix('[').and_then(|t| t.strip_suffix(']'))?
     };
     Some(normalize_dotted_key(inner.trim()))
 }
@@ -2688,10 +2691,10 @@ fn parse_toml_string(raw: &str) -> Option<String> {
             }
         }
         Some(out)
-    } else if let Some(inner) = s.strip_prefix('\'').and_then(|t| t.strip_suffix('\'')) {
-        Some(inner.to_owned())
     } else {
-        None
+        s.strip_prefix('\'')
+            .and_then(|t| t.strip_suffix('\''))
+            .map(str::to_owned)
     }
 }
 

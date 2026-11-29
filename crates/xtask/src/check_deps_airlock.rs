@@ -1338,7 +1338,7 @@ pub fn evaluate_tier_features(
             .map(|m| m.rel_manifest.clone())
             .unwrap_or_else(|| "Cargo.toml".to_owned());
 
-        for (&node_id, _) in &parent {
+        for &node_id in parent.keys() {
             let Some(node) = resolved_default.nodes.get(node_id) else {
                 continue;
             };

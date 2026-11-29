@@ -521,11 +521,12 @@ fn lex_rust(src: &str) -> (Vec<Token>, Vec<MarkerHit>) {
         }
 
         // Byte literal: b'x' or b'\n'
-        if b == b'b' && bytes.get(i + 1) == Some(&b'\'') {
-            if let Some(next_i) = try_skip_char_literal(bytes, i + 1, &mut line) {
-                i = next_i;
-                continue;
-            }
+        if b == b'b'
+            && bytes.get(i + 1) == Some(&b'\'')
+            && let Some(next_i) = try_skip_char_literal(bytes, i + 1, &mut line)
+        {
+            i = next_i;
+            continue;
         }
 
         // Char literal vs lifetime: 'x', '\n', '\u{...}' vs 'a / 'static

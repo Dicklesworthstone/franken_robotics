@@ -5,7 +5,7 @@
 //! - `0`: clean (zero findings)
 //! - `2`: one or more findings reported
 //! - `3`: usage error (no argument, unknown subcommand, invalid flag, missing `--root`,
-//!        or offline `cargo metadata` requiring `cargo fetch`)
+//!   or offline `cargo metadata` requiring `cargo fetch`)
 //! - `1`: internal tool fault
 
 use std::collections::BTreeMap;

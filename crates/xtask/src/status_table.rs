@@ -486,10 +486,9 @@ fn validate_empty_or_typed_registry(
             if let Some(items) = rf
                 .opt_array(key)
                 .map_err(|e| StatusTableError::new(file_name, e.to_string()))?
+                && let Err(err) = extract_table_list(items, key, file_name)
             {
-                if let Err(err) = extract_table_list(items, key, file_name) {
-                    return Err(rf.fail(err));
-                }
+                return Err(rf.fail(err));
             }
         }
         let _ = rf
@@ -1316,10 +1315,12 @@ fn strip_yaml_comment(line: &str) -> &str {
             in_double = !in_double;
         } else if !in_double && ch == '\'' {
             in_single = !in_single;
-        } else if !in_single && !in_double && ch == '#' {
-            if idx == 0 || line[..idx].ends_with(|c: char| c.is_whitespace()) {
-                return &line[..idx];
-            }
+        } else if !in_single
+            && !in_double
+            && ch == '#'
+            && (idx == 0 || line[..idx].ends_with(|c: char| c.is_whitespace()))
+        {
+            return &line[..idx];
         }
     }
     line

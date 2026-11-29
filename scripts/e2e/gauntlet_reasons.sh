@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
-# e2e: bead=N38-REF milestone=M0 labels=gauntlet,registry gates=GATE-GAUNT-01,GATE-GAUNT-10 plants=missing-reason
+# e2e: bead=N38-REF milestone=M0 labels=gauntlet,registry gates=GATE-GAUNT-01,GATE-GAUNT-10 seed=0 timeout_s=1200 needs=cpu plants=missing-reason
 #
 # End-to-end verification of the Gauntlet refusal vocabulary (N38-REF):
 #   1. Run `FROB_TEST_SEED=0 cargo test -p frob-conformance --test reasons` on the
-#      clean tree and assert exit 0.
-#   2. Copy the registries into a scratch workspace without `defect-or-expect-empty`
-#      in `reasons.toml`, run the same test target through the scratch registry root,
-#      and assert exit 101 with `reason=` naming `defect-or-expect-empty` on the first
-#      failure line; log the expected harness `refusal` event with `reason=removed`.
+#      clean tree and assert exit 0 (or on a scratch registry root missing
+#      `defect-or-expect-empty` when `e2e_plant "missing-reason"` is active).
+#   2. Copy the registries into scratch workspaces missing `defect-or-expect-empty`
+#      (GATE-GAUNT-01 control) and `self-certified` (GATE-GAUNT-10 control) in
+#      `reasons.toml`, run `enumeration_matches_registry` through `e2e_expect_caught`,
+#      assert exit 101 with `reason=` naming the stripped ID on the first failure line,
+#      and log the expected harness `refusal` event with `reason=removed`.
 #   3. Scan every `refusal` event of the newest log of each script under
-#      `target/e2e-logs/` and assert every `reason` is registered in `reasons.toml`
+#      the logs root and assert every `reason` is registered in `reasons.toml`
 #      and every `code` is a row of `registries/refusals.toml` (threshold: 0 unknowns).
 #
 # Idempotent; no device time; bash 3.2 compatible; never deletes any file or directory.
@@ -20,7 +22,20 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 # shellcheck source=scripts/e2e/lib.sh
 source "${SCRIPT_DIR}/lib.sh"
 
-e2e_init "gauntlet_reasons" "N38-REF"
+e2e_init "gauntlet_reasons" "N38-REF" "$@"
+
+if [ "${E2E_DRY_RUN:-0}" = "1" ]; then
+  printf '[dry-run] gauntlet_reasons.sh\n'
+  exit 77
+fi
+
+frob_disk_preflight "${E2E_WORK_DIR}" "1"
+
+MANIFEST="${E2E_REPO_ROOT}/Cargo.toml"
+TARGET_BASE="${RCH_TARGET_BASE:-${E2E_WORK_DIR}}/frob-n38-ref-${E2E_RUN_ID}"
+CARGO_DIR="${FROB_E2E_CARGO_TARGET_DIR:-${TARGET_BASE}/conformance}"
+mkdir -p "${CARGO_DIR}"
+
 e2e_gate "GATE-GAUNT-01"
 e2e_gate "GATE-GAUNT-10"
 
@@ -73,30 +88,37 @@ _combined_output() {
 # Step 1: Run `FROB_TEST_SEED=0 cargo test -p frob-conformance --test reasons`
 # ---------------------------------------------------------------------------
 e2e_step "clean_reasons_suite" "Run frob-conformance --test reasons on the clean tree"
+
 if e2e_plant "missing-reason"; then
   WS_PLANT="$(_make_scratch_reasons_root "env_plant_missing" "defect-or-expect-empty")"
-  e2e_cmd --name clean_reasons_test -- \
-    env FROB_TEST_SEED=0 "FROB_REGISTRY_ROOT=${WS_PLANT}" \
-    cargo test -p frob-conformance --test reasons -- --nocapture
+  e2e_cmd --name clean_reasons_test --expect-exit "0,101" -- \
+    env "CARGO_TARGET_DIR=${CARGO_DIR}" "CARGO_BUILD_BUILD_DIR=${CARGO_DIR}" \
+    FROB_TEST_SEED=0 "FROB_REGISTRY_ROOT=${WS_PLANT}" \
+    cargo test --manifest-path "${MANIFEST}" --offline -j 1 -p frob-conformance --test reasons -- --nocapture
+  e2e_assert_eq "clean_reasons_exit:missing-reason" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-01"
 else
   e2e_cmd --name clean_reasons_test -- \
-    env FROB_TEST_SEED=0 cargo test -p frob-conformance --test reasons -- --nocapture
+    env "CARGO_TARGET_DIR=${CARGO_DIR}" "CARGO_BUILD_BUILD_DIR=${CARGO_DIR}" \
+    FROB_TEST_SEED=0 \
+    cargo test --manifest-path "${MANIFEST}" --offline -j 1 -p frob-conformance --test reasons -- --nocapture
+  e2e_assert_eq "clean_reasons_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-01"
+  e2e_assert_eq "clean_reasons_exit_g10" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-10"
 fi
-e2e_assert_eq "clean_reasons_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-01"
-e2e_assert_eq "clean_reasons_exit_g10" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-10"
 
 # ---------------------------------------------------------------------------
-# Step 2: Plant missing `defect-or-expect-empty` in scratch `reasons.toml`
+# Step 2: Plant missing reasons in scratch `reasons.toml` for both gates
 # ---------------------------------------------------------------------------
-e2e_step "plant_missing_record" "Planted scratch reasons.toml missing defect-or-expect-empty must exit 101 and print reason="
-WS_MISSING="$(_make_scratch_reasons_root "missing_defect_or_expect_empty" "defect-or-expect-empty")"
+e2e_step "plant_missing_record" "Planted scratch reasons.toml missing registered IDs must exit 101 and print reason="
 
-e2e_expect_caught "missing-reason" --gate "GATE-GAUNT-01" -- \
-  env FROB_TEST_SEED=0 "FROB_REGISTRY_ROOT=${WS_MISSING}" \
-  cargo test -p frob-conformance --test reasons -- enumeration_matches_registry --nocapture
+WS_MISSING_G01="$(_make_scratch_reasons_root "missing_defect_or_expect_empty" "defect-or-expect-empty")"
+
+e2e_expect_caught "missing-reason-g01" --gate "GATE-GAUNT-01" -- \
+  env "CARGO_TARGET_DIR=${CARGO_DIR}" "CARGO_BUILD_BUILD_DIR=${CARGO_DIR}" \
+  FROB_TEST_SEED=0 "FROB_REGISTRY_ROOT=${WS_MISSING_G01}" \
+  cargo test --manifest-path "${MANIFEST}" --offline -j 1 -p frob-conformance --test reasons -- \
+    enumeration_matches_registry --exact --nocapture
 
 e2e_assert_eq "missing_reason_exit_101" "${E2E_LAST_EXIT}" "101" --gate "GATE-GAUNT-01"
-e2e_assert_eq "missing_reason_exit_101_g10" "${E2E_LAST_EXIT}" "101" --gate "GATE-GAUNT-10"
 
 _first_fail_ok="0"
 if _combined_output | python3 -c '
@@ -111,24 +133,45 @@ sys.exit(1)
 fi
 e2e_assert_eq "missing_reason_first_failure_line" "${_first_fail_ok}" "1" --gate "GATE-GAUNT-01"
 
+WS_MISSING_G10="$(_make_scratch_reasons_root "missing_self_certified" "self-certified")"
+
+e2e_expect_caught "missing-reason-g10" --gate "GATE-GAUNT-10" -- \
+  env "CARGO_TARGET_DIR=${CARGO_DIR}" "CARGO_BUILD_BUILD_DIR=${CARGO_DIR}" \
+  FROB_TEST_SEED=0 "FROB_REGISTRY_ROOT=${WS_MISSING_G10}" \
+  cargo test --manifest-path "${MANIFEST}" --offline -j 1 -p frob-conformance --test reasons -- \
+    enumeration_matches_registry --exact --nocapture
+
+e2e_assert_eq "missing_reason_exit_101_g10" "${E2E_LAST_EXIT}" "101" --gate "GATE-GAUNT-10"
+
+_first_fail_g10_ok="0"
+if _combined_output | python3 -c '
+import sys
+txt = sys.stdin.read()
+for line in txt.splitlines():
+    if "reason=" in line:
+        sys.exit(0 if "self-certified" in line else 1)
+sys.exit(1)
+'; then
+  _first_fail_g10_ok="1"
+fi
+e2e_assert_eq "missing_reason_first_failure_line_g10" "${_first_fail_g10_ok}" "1" --gate "GATE-GAUNT-10"
+
 # Emit the expected harness `refusal` event (carrying `reason`) into this script's log
 # so both `frob-e2e lint` and Step 3 exercise the Gauntlet refusal-event schema.
-if [ "${E2E_DRY_RUN:-0}" != "1" ]; then
-  "${FROB_E2E_TOOL}" emit \
-    --log "${E2E_LOG_FILE}" \
-    --transcript "${E2E_TRANSCRIPT_FILE}" \
-    --event refusal \
-    --run-id "${E2E_RUN_ID}" \
-    --script "${E2E_SCRIPT}" \
-    --bead "${E2E_BEAD}" \
-    --step "${E2E_CURRENT_STEP}" \
-    --seed "${E2E_SEED}" \
-    --reason "removed" \
-    --exit 101 \
-    --expected true \
-    --message "planted scratch reasons.toml missing defect-or-expect-empty" \
-    --repairs "Restore the removed identifier" >/dev/null
-fi
+"${FROB_E2E_TOOL}" emit \
+  --log "${E2E_LOG_FILE}" \
+  --transcript "${E2E_TRANSCRIPT_FILE}" \
+  --event refusal \
+  --run-id "${E2E_RUN_ID}" \
+  --script "${E2E_SCRIPT}" \
+  --bead "${E2E_BEAD}" \
+  --step "${E2E_CURRENT_STEP}" \
+  --seed "${E2E_SEED}" \
+  --reason "removed" \
+  --exit 101 \
+  --expected true \
+  --message "planted scratch reasons.toml missing defect-or-expect-empty" \
+  --repairs "Restore the removed identifier" >/dev/null
 
 # ---------------------------------------------------------------------------
 # Step 3: Scan newest E2E logs for unknown harness reasons or public codes,
@@ -174,10 +217,10 @@ for blk in blocks:
             by_tool[t] = by_tool.get(t, 0) + 1
 
 refusals_txt = open(refusals_path, "r", encoding="utf-8").read()
-registered_codes = set(re.findall(r'(?m)^code\s*=\s*"(FROB-REF-\d{3})"', refusals_txt))
+registered_codes = set(re.findall(r'(?m)^code\s*=\s*"(FROB-REF-[1-9]\d{2,3})"', refusals_txt))
 
 reasons_rs_txt = open(reasons_rs_path, "r", encoding="utf-8").read()
-public_codes_cited = len(set(re.findall(r'code:\s*"(FROB-REF-\d{3})"', reasons_rs_txt)))
+public_codes_cited = len(set(re.findall(r'code:\s*"(FROB-REF-[1-9]\d{2,3})"', reasons_rs_txt)))
 
 per_script = {}
 total_events = 0
@@ -242,14 +285,14 @@ PUBLIC_CODES_CITED="$(awk -F= '/^PUBLIC_CODES_CITED=/{print $2}' "${SCAN_REPORT}
 EVENTS_SCANNED="$(awk -F= '/^EVENTS_SCANNED=/{print $2}' "${SCAN_REPORT}")"
 UNKNOWNS_FOUND="$(awk -F= '/^UNKNOWNS_FOUND=/{print $2}' "${SCAN_REPORT}")"
 
-e2e_metric "reasons_registered" "${REASONS_REGISTERED}" "reasons"
-e2e_metric "reasons_exit_0" "${REASONS_EXIT_0}" "reasons"
-e2e_metric "reasons_exit_3" "${REASONS_EXIT_3}" "reasons"
-e2e_metric "reasons_exit_101" "${REASONS_EXIT_101}" "reasons"
-e2e_metric "tools_covered" "${TOOLS_COVERED}" "tools"
-e2e_metric "public_codes_cited" "${PUBLIC_CODES_CITED}" "codes"
-e2e_metric "refusal_events_scanned" "${EVENTS_SCANNED}" "events"
-e2e_metric "unknown_reasons_or_codes" "${UNKNOWNS_FOUND}" "unknowns" --op "==" --threshold 0 --gate "GATE-GAUNT-01"
+e2e_metric "reasons_registered" "${REASONS_REGISTERED}" "reasons" --observe
+e2e_metric "reasons_exit_0" "${REASONS_EXIT_0}" "reasons" --observe
+e2e_metric "reasons_exit_3" "${REASONS_EXIT_3}" "reasons" --observe
+e2e_metric "reasons_exit_101" "${REASONS_EXIT_101}" "reasons" --observe
+e2e_metric "tools_covered" "${TOOLS_COVERED}" "tools" --observe
+e2e_metric "public_codes_cited" "${PUBLIC_CODES_CITED}" "codes" --observe
+e2e_metric "refusal_events_scanned" "${EVENTS_SCANNED}" "events" --observe
+e2e_metric "unknown_reasons_or_codes" "${UNKNOWNS_FOUND}" "unknowns" "==" "0" --gate "GATE-GAUNT-01"
 e2e_assert_eq "zero_unknown_reasons_or_codes_g10" "${UNKNOWNS_FOUND}" "0" --gate "GATE-GAUNT-10"
 
 while IFS= read -r _sline; do
@@ -258,8 +301,7 @@ while IFS= read -r _sline; do
       _rest="${_sline#SCRIPT_EVENTS:}"
       _sname="${_rest%%=*}"
       _scnt="${_rest#*=}"
-      e2e_metric "script_refusal_events_${_sname}" "${_scnt}" "events"
+      e2e_metric "script_refusal_events_${_sname}" "${_scnt}" "events" --observe
       ;;
   esac
 done < "${SCAN_REPORT}"
-

@@ -1258,7 +1258,7 @@ pub fn scan_text_for_reasons(file: &str, text: &str) -> Vec<SourceReasonOccurren
     found
 }
 
-/// Extract `FROB-REF-nnn` codes from source text.
+/// Extract `FROB-REF-nnn` / `FROB-REF-nnnn` codes from source text (ADR-NUM-refusal-8xx).
 #[must_use]
 pub fn scan_text_for_public_codes(file: &str, text: &str) -> Vec<(String, usize, String)> {
     let mut found = Vec::new();
@@ -1268,16 +1268,13 @@ pub fn scan_text_for_public_codes(file: &str, text: &str) -> Vec<(String, usize,
         while let Some(rel) = line[pos..].find("FROB-REF-") {
             let start = pos + rel;
             let digits_start = start + "FROB-REF-".len();
-            if digits_start + 3 <= bytes.len()
-                && bytes[digits_start..digits_start + 3]
-                    .iter()
-                    .all(|b| b.is_ascii_digit())
-            {
-                let after = digits_start + 3;
-                let end_ok = after == bytes.len() || !bytes[after].is_ascii_digit();
-                if end_ok {
-                    found.push((file.to_owned(), idx + 1, line[start..after].to_owned()));
-                }
+            let mut end = digits_start;
+            while end < bytes.len() && bytes[end].is_ascii_digit() {
+                end += 1;
+            }
+            let dlen = end - digits_start;
+            if (dlen == 3 || dlen == 4) && matches!(bytes[digits_start], b'1'..=b'9') {
+                found.push((file.to_owned(), idx + 1, line[start..end].to_owned()));
             }
             pos = digits_start;
         }
@@ -1293,6 +1290,10 @@ fn collect_files(dir: &Path, exts: &[&str], out: &mut Vec<PathBuf>) {
     entries.sort();
     for path in entries {
         if path.is_dir() {
+            let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
+            if name.starts_with('.') || name == "target" {
+                continue;
+            }
             collect_files(&path, exts, out);
         } else if path.is_file()
             && path

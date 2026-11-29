@@ -287,9 +287,15 @@ unsafe_code = \"deny\"\n",
         &format!("[env]\n{ENV_SALT} = \"{EXPECTED_DEV_SALT}\"\n"),
     );
 
-    let refusals = fs::read_to_string(real_root.join("registries/refusals.toml"))
-        .expect("read registries/refusals.toml");
-    write_file(&root.join("registries/refusals.toml"), &refusals);
+    for rel in [
+        "registries/refusals.toml",
+        "registries/refusal_allocations.toml",
+        "planning/fable/blend/APPENDIX_O_REFUSALS.md",
+    ] {
+        let content =
+            fs::read_to_string(real_root.join(rel)).unwrap_or_else(|e| panic!("read {rel}: {e}"));
+        write_file(&root.join(rel), &content);
+    }
 
     let stack_lock =
         fs::read_to_string(real_root.join("franken-stack.lock")).expect("read franken-stack.lock");

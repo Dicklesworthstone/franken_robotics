@@ -90,6 +90,9 @@ fn rollout_match_fail_closed() {
     let fixture = toml::parse(ORACLE).unwrap();
     let oracle_field = "rollout_2s_digest";
     let digest = fixture
+        .get("payload")
+        .and_then(toml::Value::as_table)
+        .unwrap_or(&fixture)
         .get(oracle_field)
         .and_then(toml::Value::as_str)
         .unwrap();

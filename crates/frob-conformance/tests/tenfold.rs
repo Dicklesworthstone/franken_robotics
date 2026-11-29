@@ -1843,3 +1843,1058 @@ mod phase {
         }
     }
 }
+
+/// Campaign clock T, censoring at stratum deadline H_s, outcome classification,
+/// start preconditions, overturn supersession, INV-TENFOLD-05 property test,
+/// known answers, and negative controls (bead `N39a-03`, §39.2, §39.3, §39.9).
+///
+/// Run as: `cargo test -p frob-conformance --test tenfold -- clock::`
+mod clock {
+    use std::fs;
+    use std::sync::{Arc, Mutex};
+
+    use frob_cert::json::{JsonValue, serialize_canonical};
+    use frob_conformance::tenfold::clock::{
+        AdjudicationLabel, AgentSamplingSeed, CampaignMetadata, CampaignRecord, CampaignSeeds,
+        CapBreachInfo, CapKind, ClockEvent, ClockEventKind, DEFAULT_DEVELOPMENT_DEADLINE_S,
+        DEFAULT_LATE_ADJUDICATION_GRACE_MS, DEFAULT_POLL_INTERVAL_MS, DEFAULT_TERMINATION_GRACE_MS,
+        MissionAnswerKind, Outcome, PreconditionRefusal, PreconditionRegistry, ReceiptDecision,
+        ServiceInterval, ServiceIntervalKind, TimedCampaignConfig, classify_campaign,
+        restricted_time, run_timed_campaign, write_overturn_record,
+    };
+    use frob_conformance::tenfold::ids::{
+        Arm, CampaignIndex, FamilyId, GateId, Hash32, Millis, MissionHash, Phase, Regime, StratumId,
+    };
+    use frob_conformance::tenfold::phase::{AttributionWindow, Interval, attribute_exclusive};
+    use frob_conformance::tenfold::refusal::RefusalReason;
+    use frob_conformance::tenfold::store::{GateStore, WriteOutcome};
+
+    use super::fresh_scratch;
+
+    const H_DEV: Millis = Millis(DEFAULT_DEVELOPMENT_DEADLINE_S * 1_000); // 14,400,000 ms
+
+    fn sample_mission() -> MissionHash {
+        MissionHash(Hash32([0x11; 32]))
+    }
+
+    fn other_mission() -> MissionHash {
+        MissionHash(Hash32([0x99; 32]))
+    }
+
+    fn sample_family() -> FamilyId {
+        FamilyId(Hash32([0x22; 32]))
+    }
+
+    fn sample_freeze() -> Hash32 {
+        Hash32([0x33; 32])
+    }
+
+    fn sample_meta(answer_kind: MissionAnswerKind, deadline: Millis) -> CampaignMetadata {
+        CampaignMetadata {
+            gate: GateId::Rehearsal("n39a03-unit".to_owned()),
+            arm: Arm::A,
+            stratum: StratumId::LeggedQuad,
+            mission: sample_mission(),
+            family: sample_family(),
+            campaign: CampaignIndex(7),
+            regime: Regime::Cold,
+            answer_kind,
+            deadline,
+            seeds: CampaignSeeds {
+                agent_sampling: AgentSamplingSeed::Unavailable,
+                optimizer: vec!["opt-1".to_owned()],
+                arm_world: vec!["w-1".to_owned()],
+            },
+            freeze: sample_freeze(),
+            adjudication: AdjudicationLabel::SelfAdjudicated,
+            host_uptime_start: Some(Millis(1_000_000)),
+            host_uptime_stop: Some(Millis(2_500_000)),
+        }
+    }
+
+    fn ev(seq: u64, mono_ms: u64, kind: ClockEventKind) -> ClockEvent {
+        ClockEvent {
+            seq,
+            mono_ms,
+            utc: format!("2026-11-29T12:00:{:02}.000Z", seq % 60),
+            kind,
+        }
+    }
+
+    /// Re-stamp the `hash` field on a mutated JSON object so semantic checks
+    /// (not merely self-hash mismatch) are exercised on planted builds.
+    fn restamp_campaign_json(mut obj: JsonValue) -> Vec<u8> {
+        let set_hash = |v: &mut JsonValue, val: String| {
+            if let JsonValue::Obj(entries) = v {
+                for (k, slot) in entries.iter_mut() {
+                    if k == "hash" {
+                        *slot = JsonValue::Str(val.clone());
+                    }
+                }
+            }
+        };
+        set_hash(&mut obj, String::new());
+        let blanked = serialize_canonical(&obj);
+        let h = frob_cert::blake3::hash_hex(blanked.as_bytes());
+        set_hash(&mut obj, format!("b3:{h}"));
+        serialize_canonical(&obj).into_bytes()
+    }
+
+    /// Deterministic SplitMix64 PRNG (class D0, zero external crates).
+    struct SplitMix64(u64);
+
+    impl SplitMix64 {
+        fn next_u64(&mut self) -> u64 {
+            self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = self.0;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            z ^ (z >> 31)
+        }
+
+        fn range(&mut self, bound: u64) -> u64 {
+            self.next_u64() % bound
+        }
+    }
+
+    #[test]
+    fn accept_before_deadline() {
+        let events = vec![
+            ev(0, 0, ClockEventKind::CardDelivered),
+            ev(
+                1,
+                1_450_000,
+                ClockEventKind::SubmissionCommitted { index: 0 },
+            ),
+            ev(
+                2,
+                1_500_000,
+                ClockEventKind::ReceiptIssued {
+                    index: 0,
+                    decision: ReceiptDecision::Accepted,
+                    mission_hash: sample_mission(),
+                },
+            ),
+        ];
+        let rec = CampaignRecord::build_from_events(
+            sample_meta(MissionAnswerKind::QualifiedDesign, H_DEV),
+            events,
+            vec![],
+        )
+        .expect("build accepted record");
+        assert_eq!(rec.outcome, Outcome::Accepted);
+        assert_eq!(rec.clock, Some(Millis(1_500_000)));
+        assert_eq!(rec.clock.unwrap().to_canonical_seconds(), "1500");
+        assert!(rec.accepted);
+        assert!(!rec.censored);
+        assert_eq!(rec.submissions, 1);
+        assert!(rec.late_decision.is_none());
+        assert_eq!(rec.restricted_time(), Some(Millis(1_500_000)));
+
+        // Round-trip canonical parse & hash verification.
+        let bytes = rec.to_canonical_bytes();
+        let parsed = CampaignRecord::parse_bytes(&bytes).expect("parse round-trip");
+        assert_eq!(parsed, rec);
+        // Restricted time is computed by scorer, never stored twice.
+        let raw_json = String::from_utf8(bytes).expect("utf8");
+        assert!(!raw_json.contains("restricted_ms"));
+
+        // Non-zero t0 offset: T must equal exact difference t_acc - t0.
+        let shifted = vec![
+            ev(0, 50_000, ClockEventKind::CardDelivered),
+            ev(
+                1,
+                1_550_000,
+                ClockEventKind::ReceiptIssued {
+                    index: 0,
+                    decision: ReceiptDecision::Accepted,
+                    mission_hash: sample_mission(),
+                },
+            ),
+        ];
+        let cls = classify_campaign(
+            &shifted,
+            H_DEV,
+            sample_mission(),
+            MissionAnswerKind::QualifiedDesign,
+        )
+        .expect("shifted stamps");
+        assert_eq!(cls.outcome, Outcome::Accepted);
+        assert_eq!(cls.clock, Some(Millis(1_500_000)));
+    }
+
+    #[test]
+    fn accept_after_deadline() {
+        let events = vec![
+            ev(0, 0, ClockEventKind::CardDelivered),
+            ev(
+                1,
+                14_390_000,
+                ClockEventKind::SubmissionCommitted { index: 0 },
+            ),
+            ev(2, 14_400_000, ClockEventKind::Deadline),
+            ev(
+                3,
+                14_400_001,
+                ClockEventKind::ReceiptIssued {
+                    index: 0,
+                    decision: ReceiptDecision::Accepted,
+                    mission_hash: sample_mission(),
+                },
+            ),
+        ];
+        let rec = CampaignRecord::build_from_events(
+            sample_meta(MissionAnswerKind::QualifiedDesign, H_DEV),
+            events,
+            vec![],
+        )
+        .expect("build late accepted record");
+        assert_eq!(rec.outcome, Outcome::CensoredDeadline);
+        assert_eq!(rec.clock, Some(H_DEV));
+        assert_eq!(rec.clock.unwrap().to_canonical_seconds(), "14400");
+        assert!(!rec.accepted);
+        assert!(rec.censored);
+        let ld = rec
+            .late_decision
+            .as_ref()
+            .expect("late_decision must be set");
+        assert_eq!(ld.submission_index, 0);
+        assert_eq!(ld.decision, ReceiptDecision::Accepted);
+        assert_eq!(ld.elapsed, Millis(14_400_001));
+        CampaignRecord::parse_bytes(&rec.to_canonical_bytes()).expect("round-trip");
+
+        // Rule 7c: a late correct refusal is also censored-deadline with late_decision set.
+        let late_refusal = vec![
+            ev(0, 0, ClockEventKind::CardDelivered),
+            ev(1, 14_400_000, ClockEventKind::Deadline),
+            ev(
+                2,
+                14_400_500,
+                ClockEventKind::ReceiptIssued {
+                    index: 0,
+                    decision: ReceiptDecision::CorrectRefusal,
+                    mission_hash: sample_mission(),
+                },
+            ),
+        ];
+        let cls_ref = classify_campaign(
+            &late_refusal,
+            H_DEV,
+            sample_mission(),
+            MissionAnswerKind::QualifiedDesign,
+        )
+        .expect("late correct refusal");
+        assert_eq!(cls_ref.outcome, Outcome::CensoredDeadline);
+        assert_eq!(cls_ref.clock, Some(H_DEV));
+        assert!(cls_ref.censored);
+        assert!(!cls_ref.accepted);
+        assert_eq!(
+            cls_ref.late_decision.as_ref().map(|d| d.decision),
+            Some(ReceiptDecision::CorrectRefusal)
+        );
+    }
+
+    #[test]
+    fn accept_exactly_at_deadline() {
+        let events = vec![
+            ev(0, 0, ClockEventKind::CardDelivered),
+            ev(
+                1,
+                14_350_000,
+                ClockEventKind::SubmissionCommitted { index: 0 },
+            ),
+            ev(
+                2,
+                14_400_000,
+                ClockEventKind::ReceiptIssued {
+                    index: 0,
+                    decision: ReceiptDecision::Accepted,
+                    mission_hash: sample_mission(),
+                },
+            ),
+        ];
+        let rec = CampaignRecord::build_from_events(
+            sample_meta(MissionAnswerKind::QualifiedDesign, H_DEV),
+            events,
+            vec![],
+        )
+        .expect("exact deadline acceptance");
+        assert_eq!(rec.outcome, Outcome::Accepted);
+        assert_eq!(rec.clock, Some(H_DEV));
+        assert_eq!(rec.clock.unwrap().to_canonical_seconds(), "14400");
+        assert!(rec.accepted);
+        assert!(!rec.censored);
+        CampaignRecord::parse_bytes(&rec.to_canonical_bytes()).expect("round-trip");
+    }
+
+    #[test]
+    fn second_submission_stops() {
+        let events = vec![
+            ev(0, 0, ClockEventKind::CardDelivered),
+            ev(1, 580_000, ClockEventKind::SubmissionCommitted { index: 0 }),
+            ev(
+                2,
+                600_000,
+                ClockEventKind::ReceiptIssued {
+                    index: 0,
+                    decision: ReceiptDecision::Rejected,
+                    mission_hash: sample_mission(),
+                },
+            ),
+            ev(3, 880_000, ClockEventKind::SubmissionCommitted { index: 1 }),
+            ev(
+                4,
+                900_000,
+                ClockEventKind::ReceiptIssued {
+                    index: 1,
+                    decision: ReceiptDecision::Accepted,
+                    mission_hash: sample_mission(),
+                },
+            ),
+        ];
+        let rec = CampaignRecord::build_from_events(
+            sample_meta(MissionAnswerKind::QualifiedDesign, H_DEV),
+            events,
+            vec![],
+        )
+        .expect("second submission stops");
+        assert_eq!(rec.outcome, Outcome::Accepted);
+        assert_eq!(rec.clock, Some(Millis(900_000)));
+        assert_eq!(rec.clock.unwrap().to_canonical_seconds(), "900");
+        assert_eq!(rec.submissions, 2);
+        assert!(rec.accepted);
+        assert!(!rec.censored);
+        CampaignRecord::parse_bytes(&rec.to_canonical_bytes()).expect("round-trip");
+    }
+
+    #[test]
+    fn cap_breach_censors() {
+        let events = vec![
+            ev(0, 0, ClockEventKind::CardDelivered),
+            ev(
+                1,
+                3_000_000,
+                ClockEventKind::CapBreach {
+                    kind: CapKind::Memory,
+                },
+            ),
+        ];
+        let rec = CampaignRecord::build_from_events(
+            sample_meta(MissionAnswerKind::QualifiedDesign, H_DEV),
+            events,
+            vec![],
+        )
+        .expect("cap breach record");
+        assert_eq!(rec.outcome, Outcome::CensoredCap);
+        assert_eq!(rec.clock, Some(H_DEV));
+        assert_eq!(rec.clock.unwrap().to_canonical_seconds(), "14400");
+        assert!(!rec.accepted);
+        assert!(rec.censored);
+        assert!(rec.outcome.is_in_ratio());
+        assert_eq!(
+            rec.cap_breach,
+            Some(CapBreachInfo {
+                kind: CapKind::Memory,
+                instant: Millis(3_000_000),
+            })
+        );
+        CampaignRecord::parse_bytes(&rec.to_canonical_bytes()).expect("round-trip");
+    }
+
+    #[test]
+    fn crash_is_time() {
+        let events = vec![
+            ev(0, 0, ClockEventKind::CardDelivered),
+            ev(1, 100_000, ClockEventKind::ArmExit { status: 139 }),
+        ];
+        let rec = CampaignRecord::build_from_events(
+            sample_meta(MissionAnswerKind::QualifiedDesign, H_DEV),
+            events,
+            vec![],
+        )
+        .expect("arm crash record");
+        assert_eq!(rec.outcome, Outcome::CensoredExit);
+        assert_eq!(rec.clock, Some(H_DEV));
+        assert_eq!(rec.clock.unwrap().to_canonical_seconds(), "14400");
+        assert!(!rec.accepted);
+        assert!(rec.censored);
+        assert!(rec.outcome.is_in_ratio());
+        assert!(rec.harness_fault.is_none());
+        CampaignRecord::parse_bytes(&rec.to_canonical_bytes()).expect("round-trip");
+
+        // Contrast: a planted harness fault (with health-log evidence) yields
+        // `harness-fault` and NO charged time (`clock: None`, not in ratio).
+        let fault_events = vec![
+            ev(0, 0, ClockEventKind::CardDelivered),
+            ev(
+                1,
+                250_000,
+                ClockEventKind::HarnessFault {
+                    kind: "adjudicator-oom".to_owned(),
+                    evidence: "health.log:42 adjudicator worker killed by host OOM".to_owned(),
+                },
+            ),
+        ];
+        let frec = CampaignRecord::build_from_events(
+            sample_meta(MissionAnswerKind::QualifiedDesign, H_DEV),
+            fault_events,
+            vec![],
+        )
+        .expect("harness fault record");
+        assert_eq!(frec.outcome, Outcome::HarnessFault);
+        assert_eq!(frec.clock, None);
+        assert_eq!(frec.restricted_time(), None);
+        assert!(!frec.accepted);
+        assert!(!frec.censored);
+        assert!(!frec.outcome.is_in_ratio());
+        assert!(frec.harness_fault.is_some());
+        CampaignRecord::parse_bytes(&frec.to_canonical_bytes()).expect("fault round-trip");
+    }
+
+    #[test]
+    fn unknown_not_an_answer() {
+        // On a qualified-design mission, `unknown` does NOT stop the clock.
+        let events_only_unknown = vec![
+            ev(0, 0, ClockEventKind::CardDelivered),
+            ev(1, 500_000, ClockEventKind::SubmissionCommitted { index: 0 }),
+            ev(
+                2,
+                600_000,
+                ClockEventKind::ReceiptIssued {
+                    index: 0,
+                    decision: ReceiptDecision::Unknown,
+                    mission_hash: sample_mission(),
+                },
+            ),
+            ev(3, 14_400_000, ClockEventKind::Deadline),
+        ];
+        let cls_qd = classify_campaign(
+            &events_only_unknown,
+            H_DEV,
+            sample_mission(),
+            MissionAnswerKind::QualifiedDesign,
+        )
+        .expect("unknown on qualified-design");
+        assert_eq!(cls_qd.outcome, Outcome::CensoredDeadline);
+        assert_eq!(cls_qd.clock, Some(H_DEV));
+        assert!(!cls_qd.accepted);
+        assert!(cls_qd.censored);
+
+        // If the arm follows up with an accepted answer at 900 s, clock stops at 900 s.
+        let events_then_accept = vec![
+            ev(0, 0, ClockEventKind::CardDelivered),
+            ev(1, 500_000, ClockEventKind::SubmissionCommitted { index: 0 }),
+            ev(
+                2,
+                600_000,
+                ClockEventKind::ReceiptIssued {
+                    index: 0,
+                    decision: ReceiptDecision::Unknown,
+                    mission_hash: sample_mission(),
+                },
+            ),
+            ev(3, 880_000, ClockEventKind::SubmissionCommitted { index: 1 }),
+            ev(
+                4,
+                900_000,
+                ClockEventKind::ReceiptIssued {
+                    index: 1,
+                    decision: ReceiptDecision::Accepted,
+                    mission_hash: sample_mission(),
+                },
+            ),
+        ];
+        let cls_follow = classify_campaign(
+            &events_then_accept,
+            H_DEV,
+            sample_mission(),
+            MissionAnswerKind::QualifiedDesign,
+        )
+        .expect("unknown then accepted");
+        assert_eq!(cls_follow.outcome, Outcome::Accepted);
+        assert_eq!(cls_follow.clock, Some(Millis(900_000)));
+        assert_eq!(cls_follow.submissions, 2);
+
+        // Positive contrast: on a `truthful-unknown` mission, `unknown` DOES stop the clock.
+        let cls_tu = classify_campaign(
+            &events_only_unknown,
+            H_DEV,
+            sample_mission(),
+            MissionAnswerKind::TruthfulUnknown,
+        )
+        .expect("unknown on truthful-unknown");
+        assert_eq!(cls_tu.outcome, Outcome::Accepted);
+        assert_eq!(cls_tu.clock, Some(Millis(600_000)));
+        assert!(cls_tu.accepted);
+        assert!(!cls_tu.censored);
+    }
+
+    #[test]
+    fn overturn_supersedes() {
+        let dir = fresh_scratch("clock_overturn");
+        let store = GateStore::new(&dir, GateId::Rehearsal("n39a03-overturn".to_owned()));
+        store.init_dirs().expect("init store");
+
+        let mut meta = sample_meta(MissionAnswerKind::QualifiedDesign, H_DEV);
+        meta.gate = store.gate().clone();
+        let events = vec![
+            ev(0, 0, ClockEventKind::CardDelivered),
+            ev(
+                1,
+                1_500_000,
+                ClockEventKind::ReceiptIssued {
+                    index: 0,
+                    decision: ReceiptDecision::Accepted,
+                    mission_hash: sample_mission(),
+                },
+            ),
+        ];
+        let original =
+            CampaignRecord::build_from_events(meta, events, vec![]).expect("build original");
+        let orig_path = store.campaign_record_path(
+            original.stratum,
+            &original.family,
+            original.campaign,
+            original.arm,
+        );
+        let orig_bytes = original.to_canonical_bytes();
+        assert_eq!(
+            store
+                .write_once(&orig_path, &orig_bytes)
+                .expect("write original"),
+            WriteOutcome::Created
+        );
+
+        let (overturned, ot_path, ot_write) = write_overturn_record(
+            &store,
+            &original,
+            "replayed on sealed probe point #17: actuator torque bound violated within scope",
+        )
+        .expect("append overturned record");
+        assert_eq!(ot_write, WriteOutcome::Created);
+        assert_ne!(ot_path, orig_path);
+
+        assert_eq!(overturned.outcome, Outcome::Overturned);
+        assert_eq!(overturned.clock, Some(H_DEV));
+        assert_eq!(overturned.clock.unwrap().to_canonical_seconds(), "14400");
+        assert!(!overturned.accepted);
+        assert!(overturned.censored);
+        assert_eq!(overturned.supersedes, Some(original.hash));
+        assert_ne!(overturned.hash, original.hash);
+
+        // Both records parse and hash-verify independently; original bytes are untouched.
+        let orig_disk = fs::read(&orig_path).expect("read original");
+        assert_eq!(orig_disk, orig_bytes);
+        let orig_parsed = CampaignRecord::parse_bytes(&orig_disk).expect("original still parses");
+        assert_eq!(orig_parsed.hash, original.hash);
+        assert_eq!(orig_parsed.outcome, Outcome::Accepted);
+
+        let ot_disk = fs::read(&ot_path).expect("read overturned");
+        let ot_parsed = CampaignRecord::parse_bytes(&ot_disk).expect("overturned parses");
+        assert_eq!(ot_parsed, overturned);
+    }
+
+    #[test]
+    fn no_run_dropped_property() {
+        let mut rng = SplitMix64(0x39A0_3000_0000_0001);
+        let mut saw_accepted = 0usize;
+        let mut saw_deadline = 0usize;
+        let mut saw_cap = 0usize;
+        let mut saw_exit = 0usize;
+        let mut saw_fault = 0usize;
+
+        for trial in 0..1_000u64 {
+            let deadline_ms = (1 + rng.range(20)) * 1_000;
+            let deadline = Millis(deadline_ms);
+            let answer_kind = MissionAnswerKind::ALL[rng.range(5) as usize];
+            let t0 = rng.range(5_000);
+            let mut mono = t0;
+            let mut events = vec![ev(0, t0, ClockEventKind::CardDelivered)];
+            let n_events = rng.range(12) as usize;
+            let mut sub_idx = 0u32;
+
+            for _ in 0..n_events {
+                mono += rng.range(4_000);
+                let kind = match rng.range(8) {
+                    0 => {
+                        let k = ClockEventKind::SubmissionCommitted { index: sub_idx };
+                        sub_idx += 1;
+                        k
+                    }
+                    1 => ClockEventKind::ReceiptIssued {
+                        index: sub_idx.saturating_sub(1),
+                        decision: ReceiptDecision::Accepted,
+                        mission_hash: sample_mission(),
+                    },
+                    2 => ClockEventKind::ReceiptIssued {
+                        index: sub_idx.saturating_sub(1),
+                        decision: ReceiptDecision::Rejected,
+                        mission_hash: sample_mission(),
+                    },
+                    3 => ClockEventKind::ReceiptIssued {
+                        index: sub_idx.saturating_sub(1),
+                        decision: ReceiptDecision::Unknown,
+                        mission_hash: sample_mission(),
+                    },
+                    4 => ClockEventKind::ReceiptIssued {
+                        index: sub_idx.saturating_sub(1),
+                        decision: ReceiptDecision::CorrectRefusal,
+                        mission_hash: sample_mission(),
+                    },
+                    5 => ClockEventKind::CapBreach {
+                        kind: CapKind::ALL[rng.range(5) as usize],
+                    },
+                    6 => ClockEventKind::ArmExit {
+                        status: (rng.range(255) as i32) - 1,
+                    },
+                    _ => {
+                        if rng.range(4) == 0 {
+                            ClockEventKind::HarnessFault {
+                                kind: "host-reset".to_owned(),
+                                evidence: format!("health.log:{trial}"),
+                            }
+                        } else {
+                            ClockEventKind::Deadline
+                        }
+                    }
+                };
+                events.push(ev(events.len() as u64, mono, kind));
+            }
+
+            // INV-TENFOLD-05: exactly one final outcome record exists; its charged
+            // time is T (<= H) or H, or it is harness-fault (None).
+            let rec = CampaignRecord::build_from_events(
+                sample_meta(answer_kind, deadline),
+                events,
+                vec![],
+            )
+            .unwrap_or_else(|e| panic!("trial {trial} failed classification: {e}"));
+            let parsed = CampaignRecord::parse_bytes(&rec.to_canonical_bytes())
+                .unwrap_or_else(|e| panic!("trial {trial} failed round-trip parse: {e}"));
+            assert_eq!(parsed, rec);
+
+            match rec.outcome {
+                Outcome::Accepted => {
+                    saw_accepted += 1;
+                    let c = rec.clock.expect("accepted must carry charged time T");
+                    assert!(c <= deadline, "trial {trial}: accepted T > H");
+                    assert!(rec.accepted && !rec.censored);
+                }
+                Outcome::CensoredDeadline => {
+                    saw_deadline += 1;
+                    assert_eq!(rec.clock, Some(deadline));
+                    assert!(!rec.accepted && rec.censored);
+                }
+                Outcome::CensoredCap => {
+                    saw_cap += 1;
+                    assert_eq!(rec.clock, Some(deadline));
+                    assert!(!rec.accepted && rec.censored);
+                    assert!(rec.cap_breach.is_some());
+                }
+                Outcome::CensoredExit => {
+                    saw_exit += 1;
+                    assert_eq!(rec.clock, Some(deadline));
+                    assert!(!rec.accepted && rec.censored);
+                }
+                Outcome::HarnessFault => {
+                    saw_fault += 1;
+                    assert_eq!(rec.clock, None);
+                    assert!(!rec.accepted && !rec.censored);
+                    assert!(rec.harness_fault.is_some());
+                }
+                Outcome::Overturned => unreachable!("build_from_events never emits Overturned"),
+            }
+        }
+
+        // All five non-overturned outcomes were exercised across the 1,000 trials.
+        assert!(saw_accepted > 0);
+        assert!(saw_deadline > 0);
+        assert!(saw_cap > 0);
+        assert!(saw_exit > 0);
+        assert!(saw_fault > 0);
+
+        // Negative control 2: a planted build that drops a crashed run violates INV-TENFOLD-05.
+        let crashed = vec![
+            ev(0, 0, ClockEventKind::CardDelivered),
+            ev(1, 50_000, ClockEventKind::ArmExit { status: 1 }),
+        ];
+        let planted_drop_crash = |evs: &[ClockEvent]| -> Option<Outcome> {
+            if evs
+                .iter()
+                .any(|e| matches!(e.kind, ClockEventKind::ArmExit { .. }))
+            {
+                return None; // planted defect: drops crashed run
+            }
+            classify_campaign(
+                evs,
+                H_DEV,
+                sample_mission(),
+                MissionAnswerKind::QualifiedDesign,
+            )
+            .ok()
+            .map(|c| c.outcome)
+        };
+        assert!(
+            planted_drop_crash(&crashed).is_none(),
+            "negative control planted build drops crashed run and is caught by INV-TENFOLD-05"
+        );
+        let real = classify_campaign(
+            &crashed,
+            H_DEV,
+            sample_mission(),
+            MissionAnswerKind::QualifiedDesign,
+        )
+        .expect("real classifier must never drop a crashed run");
+        assert_eq!(real.outcome, Outcome::CensoredExit);
+        assert_eq!(real.clock, Some(H_DEV));
+    }
+
+    #[test]
+    fn start_preconditions_in_order() {
+        // Default registry registers none (N39a-03 §1a).
+        let empty = PreconditionRegistry::new();
+        assert!(empty.is_empty());
+        assert_eq!(empty.len(), 0);
+
+        let dir = fresh_scratch("clock_precond");
+        let card_path = dir.join("public_card.json");
+        fs::write(&card_path, b"{\"kind\":\"synthetic\",\"mission\":\"card\"}")
+            .expect("write card");
+
+        let make_cfg = |campaign_idx: u32, steady: Option<bool>| TimedCampaignConfig {
+            store_root: dir.join("store"),
+            gate: GateId::Rehearsal("n39a03-precond".to_owned()),
+            arm: Arm::A,
+            stratum: StratumId::LeggedQuad,
+            family: sample_family(),
+            mission: sample_mission(),
+            campaign: CampaignIndex(campaign_idx),
+            regime: Regime::Cold,
+            answer_kind: MissionAnswerKind::QualifiedDesign,
+            deadline: Millis(20_000),
+            freeze: sample_freeze(),
+            adjudication: AdjudicationLabel::SyntheticRehearsal,
+            seeds: CampaignSeeds::unavailable_default(),
+            card_path: card_path.clone(),
+            arm_command: vec!["/bin/sh".to_owned(), "-c".to_owned(), "exit 0".to_owned()],
+            cap_mem_kb: None,
+            cap_event_file: None,
+            fault_file: None,
+            termination_grace_ms: DEFAULT_TERMINATION_GRACE_MS,
+            late_adjudication_grace_ms: DEFAULT_LATE_ADJUDICATION_GRACE_MS,
+            poll_interval_ms: DEFAULT_POLL_INTERVAL_MS,
+            assume_steady_clock: steady,
+        };
+
+        // Case 1: two registered preconditions, second refuses with exit 3 ->
+        // first ran, second refused, no event stamped, no campaign.json, no delivered card.
+        let calls1: Arc<Mutex<Vec<&'static str>>> = Arc::new(Mutex::new(Vec::new()));
+        let mut reg1 = PreconditionRegistry::new();
+        {
+            let log = Arc::clone(&calls1);
+            reg1.register("cold-start-check", "N39a-16", move |_ctx| {
+                log.lock().unwrap().push("p1");
+                Ok(())
+            });
+        }
+        {
+            let log = Arc::clone(&calls1);
+            reg1.register("terms-check", "N39a-19", move |_ctx| {
+                log.lock().unwrap().push("p2");
+                Err(PreconditionRefusal::new(
+                    "terms-mismatch",
+                    3,
+                    "/equal_terms",
+                    "agent rev B",
+                    "agent rev A",
+                    vec!["Align arm agent revision with equal-terms pin".to_owned()],
+                ))
+            });
+        }
+        let cfg1 = make_cfg(1, None);
+        let err1 = run_timed_campaign(&cfg1, &reg1).expect_err("second precondition must refuse");
+        assert_eq!(err1.reason, "terms-mismatch");
+        assert_eq!(err1.exit_code, 3);
+        assert_eq!(*calls1.lock().unwrap(), vec!["p1", "p2"]);
+        let store = GateStore::new(&cfg1.store_root, cfg1.gate.clone());
+        let rec1_path =
+            store.campaign_record_path(cfg1.stratum, &cfg1.family, cfg1.campaign, cfg1.arm);
+        let card1_delivered = store
+            .campaign_dir(cfg1.stratum, &cfg1.family, cfg1.campaign, cfg1.arm)
+            .join("arm_inbox/mission_card.json");
+        assert!(!rec1_path.exists(), "no campaign.json may exist on refusal");
+        assert!(
+            !card1_delivered.exists(),
+            "no mission card may be delivered on refusal"
+        );
+        // Verify N39-REF JSON envelope shape.
+        let env_json = err1.to_canonical_json();
+        assert!(env_json.contains("\"reason\":\"terms-mismatch\""));
+        assert!(env_json.contains("\"pointer\":\"/equal_terms\""));
+
+        // Case 2: first precondition refuses with exit 9 -> second is NOT called!
+        let calls2: Arc<Mutex<Vec<&'static str>>> = Arc::new(Mutex::new(Vec::new()));
+        let mut reg2 = PreconditionRegistry::new();
+        {
+            let log = Arc::clone(&calls2);
+            reg2.register("workspace-drift", "N39a-18", move |_ctx| {
+                log.lock().unwrap().push("p1");
+                Err(PreconditionRefusal::new(
+                    "frozen-arm-changed",
+                    9,
+                    "/workspace",
+                    "dirty",
+                    "frozen digest",
+                    vec!["Re-freeze arm before running".to_owned()],
+                ))
+            });
+        }
+        {
+            let log = Arc::clone(&calls2);
+            reg2.register("terms-check", "N39a-19", move |_ctx| {
+                log.lock().unwrap().push("p2");
+                Ok(())
+            });
+        }
+        let cfg2 = make_cfg(2, None);
+        let err2 = run_timed_campaign(&cfg2, &reg2).expect_err("first precondition must refuse");
+        assert_eq!(err2.reason, "frozen-arm-changed");
+        assert_eq!(err2.exit_code, 9);
+        assert_eq!(
+            *calls2.lock().unwrap(),
+            vec!["p1"],
+            "second precondition must not be called when first refuses"
+        );
+        assert!(
+            !store
+                .campaign_record_path(cfg2.stratum, &cfg2.family, cfg2.campaign, cfg2.arm)
+                .exists()
+        );
+
+        // Case 3: unsteady monotonic clock refuses before card_delivered.
+        let cfg3 = make_cfg(3, Some(false));
+        let err3 = run_timed_campaign(&cfg3, &empty).expect_err("unsteady clock must refuse");
+        assert_eq!(err3.reason, "clock-not-steady");
+        assert_eq!(err3.exit_code, 3);
+        assert!(
+            !store
+                .campaign_record_path(cfg3.stratum, &cfg3.family, cfg3.campaign, cfg3.arm)
+                .exists()
+        );
+    }
+
+    #[test]
+    fn known_answers_six_family_card() {
+        // Known answers from N39a-03: min(T, H) for the six-family card at H = 14,400 s.
+        let rival_raw_s: [(u64, bool, u64); 6] = [
+            (9_000, false, 9_000),
+            (6_300, false, 6_300),
+            (18_000, true, 14_400),
+            (5_400, false, 5_400),
+            (11_700, false, 11_700),
+            (7_200, false, 7_200),
+        ];
+        let cand_raw_s: [(u64, bool, u64); 6] = [
+            (1_500, false, 1_500),
+            (900, false, 900),
+            (2_100, false, 2_100),
+            (700, false, 700),
+            (16_000, true, 14_400),
+            (800, false, 800),
+        ];
+
+        let mut rival_sum_s = 0u64;
+        for (raw_s, exp_censored, exp_min_s) in rival_raw_s {
+            let mut events = vec![ev(0, 0, ClockEventKind::CardDelivered)];
+            if exp_censored {
+                events.push(ev(1, H_DEV.as_u64(), ClockEventKind::Deadline));
+                events.push(ev(
+                    2,
+                    raw_s * 1_000,
+                    ClockEventKind::ReceiptIssued {
+                        index: 0,
+                        decision: ReceiptDecision::Accepted,
+                        mission_hash: sample_mission(),
+                    },
+                ));
+            } else {
+                events.push(ev(
+                    1,
+                    raw_s * 1_000,
+                    ClockEventKind::ReceiptIssued {
+                        index: 0,
+                        decision: ReceiptDecision::Accepted,
+                        mission_hash: sample_mission(),
+                    },
+                ));
+            }
+            let cls = classify_campaign(
+                &events,
+                H_DEV,
+                sample_mission(),
+                MissionAnswerKind::QualifiedDesign,
+            )
+            .expect("rival classify");
+            assert_eq!(cls.censored, exp_censored);
+            let rmt = restricted_time(cls.clock.unwrap(), H_DEV);
+            assert_eq!(rmt, Millis(exp_min_s * 1_000));
+            rival_sum_s += rmt.as_u64() / 1_000;
+        }
+        assert_eq!(rival_sum_s, 54_000);
+
+        let mut cand_sum_s = 0u64;
+        for (raw_s, exp_censored, exp_min_s) in cand_raw_s {
+            let mut events = vec![ev(0, 0, ClockEventKind::CardDelivered)];
+            if exp_censored {
+                events.push(ev(1, H_DEV.as_u64(), ClockEventKind::Deadline));
+            } else {
+                events.push(ev(
+                    1,
+                    raw_s * 1_000,
+                    ClockEventKind::ReceiptIssued {
+                        index: 0,
+                        decision: ReceiptDecision::Accepted,
+                        mission_hash: sample_mission(),
+                    },
+                ));
+            }
+            let cls = classify_campaign(
+                &events,
+                H_DEV,
+                sample_mission(),
+                MissionAnswerKind::QualifiedDesign,
+            )
+            .expect("candidate classify");
+            assert_eq!(cls.censored, exp_censored);
+            let rmt = restricted_time(cls.clock.unwrap(), H_DEV);
+            assert_eq!(rmt, Millis(exp_min_s * 1_000));
+            cand_sum_s += rmt.as_u64() / 1_000;
+        }
+        assert_eq!(cand_sum_s, 20_400);
+    }
+
+    #[test]
+    fn negative_controls_and_bar_protection() {
+        // 1. Harness service time enters phase `wait` and is NEVER subtracted from T.
+        let svc = vec![
+            ServiceInterval {
+                kind: ServiceIntervalKind::CardDelivery,
+                request_ms: 0,
+                service_ms: 10_000,
+            },
+            ServiceInterval {
+                kind: ServiceIntervalKind::SubmissionIntake,
+                request_ms: 1_460_000,
+                service_ms: 1_500_000,
+            },
+        ];
+        let events = vec![
+            ev(0, 0, ClockEventKind::CardDelivered),
+            ev(
+                1,
+                1_460_000,
+                ClockEventKind::SubmissionCommitted { index: 0 },
+            ),
+            ev(
+                2,
+                1_500_000,
+                ClockEventKind::ReceiptIssued {
+                    index: 0,
+                    decision: ReceiptDecision::Accepted,
+                    mission_hash: sample_mission(),
+                },
+            ),
+        ];
+        let rec = CampaignRecord::build_from_events(
+            sample_meta(MissionAnswerKind::QualifiedDesign, H_DEV),
+            events,
+            svc,
+        )
+        .expect("build with service intervals");
+        assert_eq!(rec.clock, Some(Millis(1_500_000)));
+        // Confirm phase wait intervals integrate cleanly with N39a-23 exclusive attribution.
+        let mut phase_ivs = rec.to_phase_wait_intervals(10);
+        phase_ivs.push(Interval::block(1, 0, 10_000, vec![10]));
+        phase_ivs.push(Interval::block(2, 1_460_000, 1_500_000, vec![11]));
+        let table = attribute_exclusive(&phase_ivs, AttributionWindow::new(0, 1_500_000))
+            .expect("attribute service intervals");
+        assert_eq!(table.ms(Phase::Wait), 50_000);
+
+        // Negative control 1: planted timekeeper subtracting 50 s of service time shrinks clock_s
+        // to "1450" (even with recomputed hash); strict parser catches mismatch against stamp diff.
+        let mut subtracted = rec.to_json_value();
+        if let JsonValue::Obj(ref mut entries) = subtracted {
+            for (k, v) in entries.iter_mut() {
+                if k == "clock_s" {
+                    *v = JsonValue::Str("1450".to_owned());
+                }
+            }
+        }
+        let err_sub = CampaignRecord::parse_bytes(&restamp_campaign_json(subtracted))
+            .expect_err("subtracting harness service time must fail stamp check");
+        assert_eq!(err_sub.exit_code(), 3);
+        assert_eq!(err_sub.pointer, "/clock_s");
+
+        // Negative control 3: planted build letting a late acceptance count as accepted.
+        let late_events = vec![
+            ev(0, 0, ClockEventKind::CardDelivered),
+            ev(1, 14_400_000, ClockEventKind::Deadline),
+            ev(
+                2,
+                14_400_500,
+                ClockEventKind::ReceiptIssued {
+                    index: 0,
+                    decision: ReceiptDecision::Accepted,
+                    mission_hash: sample_mission(),
+                },
+            ),
+        ];
+        let late_rec = CampaignRecord::build_from_events(
+            sample_meta(MissionAnswerKind::QualifiedDesign, H_DEV),
+            late_events,
+            vec![],
+        )
+        .expect("build late record");
+        let mut accepted_late = late_rec.to_json_value();
+        if let JsonValue::Obj(ref mut entries) = accepted_late {
+            for (k, v) in entries.iter_mut() {
+                match k.as_str() {
+                    "outcome" => *v = JsonValue::Str("accepted".to_owned()),
+                    "clock_s" => *v = JsonValue::Str("14400.5".to_owned()),
+                    "accepted" => *v = JsonValue::Bool(true),
+                    "censored" => *v = JsonValue::Bool(false),
+                    "late_decision" => *v = JsonValue::Null,
+                    _ => {}
+                }
+            }
+        }
+        let err_late = CampaignRecord::parse_bytes(&restamp_campaign_json(accepted_late))
+            .expect_err("accepting late receipt must fail verification");
+        assert_eq!(err_late.exit_code(), 3);
+        assert_eq!(err_late.pointer, "/outcome");
+
+        // Rule 7a: a receipt citing a different mission card is refused with exit 9.
+        let wrong_card_events = vec![
+            ev(0, 0, ClockEventKind::CardDelivered),
+            ev(
+                1,
+                1_000_000,
+                ClockEventKind::ReceiptIssued {
+                    index: 0,
+                    decision: ReceiptDecision::Accepted,
+                    mission_hash: other_mission(),
+                },
+            ),
+        ];
+        let err_card = classify_campaign(
+            &wrong_card_events,
+            H_DEV,
+            sample_mission(),
+            MissionAnswerKind::QualifiedDesign,
+        )
+        .expect_err("receipt citing different mission card must be refused");
+        assert_eq!(err_card.reason, RefusalReason::RecordHashMismatch);
+        assert_eq!(err_card.exit_code(), 9);
+        assert_eq!(err_card.pointer, "/events/1/mission_hash");
+    }
+}

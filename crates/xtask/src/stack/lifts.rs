@@ -11,6 +11,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use frob_core::registry::toml::{self, Fields, Table, Value};
@@ -192,9 +193,7 @@ impl fmt::Display for LiftFinding {
 }
 
 fn is_lower_hex(s: &str, expected_len: usize) -> bool {
-    s.len() == expected_len
-        && s.bytes()
-            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    s.len() == expected_len && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 fn is_valid_fd_id(s: &str) -> bool {
@@ -238,7 +237,9 @@ pub fn validate_repo_relative_path(ctx: &str, field: &str, path: &str) -> Result
     if path.is_empty() || path.trim() != path {
         return Err(LiftError::new(
             ctx,
-            format!("`{field}` must be a non-empty repository-relative path without surrounding whitespace"),
+            format!(
+                "`{field}` must be a non-empty repository-relative path without surrounding whitespace"
+            ),
         ));
     }
     if path.starts_with('/') {
@@ -375,8 +376,7 @@ fn parse_lift_record(tbl: Table, ctx: &str) -> Result<LiftRecord, LiftError> {
         .map_err(|e| LiftError::new(ctx, e.to_string()))?;
 
     // Finish Fields BEFORE domain validation so Fields::drop never fires in debug builds.
-    f.finish()
-        .map_err(|e| LiftError::new(ctx, e.to_string()))?;
+    f.finish().map_err(|e| LiftError::new(ctx, e.to_string()))?;
 
     validate_repo_relative_path(ctx, "file", &file)?;
     if !is_valid_fd_id(&foundation) {
@@ -516,11 +516,11 @@ fn load_lift_foundations_from_lock(
 }
 
 fn walk_sorted_files(root: &Path, dir: &Path, out: &mut Vec<String>) -> Result<(), LiftError> {
-    let rd = fs::read_dir(dir).map_err(|e| LiftError::new(dir.display().to_string(), e.to_string()))?;
+    let rd =
+        fs::read_dir(dir).map_err(|e| LiftError::new(dir.display().to_string(), e.to_string()))?;
     let mut entries: Vec<(String, std::path::PathBuf, std::fs::FileType)> = Vec::new();
     for item in rd {
-        let entry =
-            item.map_err(|e| LiftError::new(dir.display().to_string(), e.to_string()))?;
+        let entry = item.map_err(|e| LiftError::new(dir.display().to_string(), e.to_string()))?;
         let fname = entry.file_name().to_string_lossy().into_owned();
         let ftype = entry
             .file_type()
@@ -855,6 +855,24 @@ pub fn validate_with_lift_foundations(
     repo_root: &Path,
     extra_lift_foundations: &[LiftFoundation],
 ) -> Result<Vec<LiftFinding>, LiftError> {
+    validate_with_scan_limit(repo_root, extra_lift_foundations, MAX_SCAN_FILE_BYTES)
+}
+
+fn read_first_line_prefix(path: &Path, max_bytes: u64) -> Option<Vec<u8>> {
+    let file = fs::File::open(path).ok()?;
+    let mut buf = Vec::new();
+    file.take(max_bytes).read_to_end(&mut buf).ok()?;
+    if let Some(pos) = buf.iter().position(|&b| b == b'\n') {
+        buf.truncate(pos);
+    }
+    Some(buf)
+}
+
+fn validate_with_scan_limit(
+    repo_root: &Path,
+    extra_lift_foundations: &[LiftFoundation],
+    max_scan_bytes: u64,
+) -> Result<Vec<LiftFinding>, LiftError> {
     // Step 1: Parse registries/lifts.toml strictly; refuse unknown fields and
     // malformed records.
     let reg_path = repo_root.join("registries/lifts.toml");
@@ -878,7 +896,10 @@ pub fn validate_with_lift_foundations(
                 2,
                 "lifts.record.missing-file",
                 &rec.file,
-                format!("lifted file `{}` recorded in registries/lifts.toml does not exist", rec.file),
+                format!(
+                    "lifted file `{}` recorded in registries/lifts.toml does not exist",
+                    rec.file
+                ),
             ));
         } else {
             let content = fs::read_to_string(&lifted_abs)
@@ -950,7 +971,34 @@ pub fn validate_with_lift_foundations(
         let Ok(meta) = fs::metadata(&abs) else {
             continue;
         };
-        if meta.len() > MAX_SCAN_FILE_BYTES {
+        let is_cargo_manifest = rel == "Cargo.toml" || rel.ends_with("/Cargo.toml");
+        if meta.len() > max_scan_bytes {
+            // Still inspect the first line for `// LIFTED from ` without reading
+            // the full file into memory, and refuse oversize Cargo manifests
+            // rather than silently skipping them.
+            if let Some(first_line_bytes) = read_first_line_prefix(&abs, 256)
+                && first_line_bytes.starts_with(LIFT_HEADER_PREFIX.as_bytes())
+                && !registered_files.contains_key(&rel)
+            {
+                findings.push(LiftFinding::new(
+                    3,
+                    "lifts.unregistered",
+                    &rel,
+                    format!(
+                        "file `{rel}` begins with `{LIFT_HEADER_PREFIX}` but has no record in registries/lifts.toml"
+                    ),
+                ));
+            }
+            if !lift_foundations.is_empty() && is_cargo_manifest {
+                return Err(LiftError::new(
+                    &rel,
+                    format!(
+                        "Cargo manifest exceeds scan limit ({} > {} bytes)",
+                        meta.len(),
+                        max_scan_bytes
+                    ),
+                ));
+            }
             continue;
         }
 
@@ -972,7 +1020,7 @@ pub fn validate_with_lift_foundations(
 
             // Step 4: If any foundation has posture `lift`, inspect every Cargo.toml.
             if !lift_foundations.is_empty()
-                && (rel == "Cargo.toml" || rel.ends_with("/Cargo.toml"))
+                && is_cargo_manifest
                 && let Ok(text) = std::str::from_utf8(&bytes)
             {
                 check_manifest_edges(
@@ -1018,10 +1066,8 @@ mod tests {
     /// any file or directory (workspace Rule 9b).
     fn fresh_fixture_dir(tag: &str) -> PathBuf {
         let seq = FIXTURE_SEQ.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "frob-n33a01-{tag}-{}-{seq}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("frob-n33a01-{tag}-{}-{seq}", std::process::id()));
         fs::create_dir_all(dir.join("registries")).expect("create scratch registries dir");
         dir
     }
@@ -1209,8 +1255,8 @@ pub fn motor_identity() -> f64 {{ 1.0 }}\n"
     #[test]
     fn lifts_empty_registry_valid() {
         let root = repo_root();
-        let bytes = fs::read(root.join("registries/lifts.toml"))
-            .expect("registries/lifts.toml must exist");
+        let bytes =
+            fs::read(root.join("registries/lifts.toml")).expect("registries/lifts.toml must exist");
         let reg = parse_lifts_toml(&bytes).expect("shipped registries/lifts.toml must parse");
         assert_eq!(reg.schema, LIFTS_SCHEMA_ID);
         assert!(reg.lifts.is_empty(), "shipped lifts.toml must start empty");
@@ -1246,7 +1292,10 @@ pub fn motor_identity() -> f64 {{ 1.0 }}\n"
             panic!("lift items must be object");
         };
         assert!(
-            matches!(items.get("additionalProperties"), Some(JsonVal::Bool(false))),
+            matches!(
+                items.get("additionalProperties"),
+                Some(JsonVal::Bool(false))
+            ),
             "schema lift item must set additionalProperties: false so extra key `notes` is refused"
         );
 
@@ -1290,6 +1339,96 @@ pub fn motor_identity() -> f64 {{ 1.0 }}\n"
         assert!(
             err.to_string().contains("notes"),
             "loader error must name unknown key `notes`: {err}"
+        );
+
+        // Schema patterns must stay in parity with loader validators on empty
+        // path segments (`src//x`), trailing slashes (`src/x/`), and dot-only
+        // repo names (`.` / `..`).
+        for field in ["file", "source_path", "golden_test"] {
+            let JsonVal::Obj(prop) = item_props.get(field).expect("path property") else {
+                panic!("{field} must be object");
+            };
+            let Some(JsonVal::Str(pat)) = prop.get("pattern") else {
+                panic!("{field} must declare pattern");
+            };
+            assert!(
+                pat.contains("(?!.*//)") && pat.contains("(?!.*/$)"),
+                "{field} schema pattern must reject empty segments and trailing slashes: {pat}"
+            );
+            assert!(validate_repo_relative_path("test", field, "src//motor.rs").is_err());
+            assert!(validate_repo_relative_path("test", field, "src/motor.rs/").is_err());
+        }
+        let JsonVal::Obj(repo_prop) = item_props.get("source_repo").expect("source_repo property")
+        else {
+            panic!("source_repo must be object");
+        };
+        let Some(JsonVal::Str(repo_pat)) = repo_prop.get("pattern") else {
+            panic!("source_repo must declare pattern");
+        };
+        assert!(
+            repo_pat.contains("(?!\\.\\.?$)"),
+            "source_repo schema pattern must reject `.` and `..`: {repo_pat}"
+        );
+        assert!(!is_valid_repo_name("."));
+        assert!(!is_valid_repo_name(".."));
+        assert!(is_valid_repo_name("frankensim"));
+    }
+
+    #[test]
+    fn lifts_oversize_file_not_silently_skipped() {
+        let dir = fresh_fixture_dir("oversize_scan");
+        write_fixture_file(&dir, "registries/lifts.toml", "schema = \"frob.lifts/1\"\n");
+        let file = "crates/frob-fsim/src/lifted/big_motor.rs";
+        write_fixture_file(
+            &dir,
+            file,
+            &sample_lifted_source(
+                "crates/fs-ga/src/motor.rs",
+                REV_A,
+                "crates/frob-fsim/tests/lift_big_motor.rs",
+            ),
+        );
+
+        // Even when the file exceeds max_scan_bytes, the first-line provenance
+        // header check still catches unregistered lifted files.
+        let findings = validate_with_scan_limit(&dir, &[], 32)
+            .expect("oversize unregistered source file must report a finding, not skip");
+        assert_eq!(findings.len(), 1, "expected 1 finding, got: {findings:?}");
+        assert_eq!(findings[0].rule, "lifts.unregistered");
+        assert_eq!(findings[0].file, file);
+
+        // When a lift-posture foundation is active, an oversize Cargo.toml must
+        // fail closed instead of silently skipping forbidden-edge inspection.
+        let dir_manifest = fresh_fixture_dir("oversize_manifest");
+        write_fixture_file(
+            &dir_manifest,
+            "registries/lifts.toml",
+            "schema = \"frob.lifts/1\"\n",
+        );
+        write_fixture_file(
+            &dir_manifest,
+            "franken-stack.lock",
+            r#"toolchain = "nightly-2026-08-31"
+[[foundation]]
+id = "FD-FSIM"
+name = "frankensim"
+version = "=0.1.0"
+admission_gate = "none"
+fallback = "no edge"
+[[foundation.uses]]
+posture = "lift"
+"#,
+        );
+        write_fixture_file(
+            &dir_manifest,
+            "crates/frob-fsim/Cargo.toml",
+            "[package]\nname = \"frob-fsim\"\n[dependencies]\nfs-ga = { path = \"../../../frankensim/crates/fs-ga\" }\n",
+        );
+        let err = validate_with_scan_limit(&dir_manifest, &[], 32)
+            .expect_err("oversize Cargo.toml must fail closed under lift posture");
+        assert!(
+            err.to_string().contains("exceeds scan limit"),
+            "unexpected error: {err}"
         );
     }
 
@@ -1392,8 +1531,9 @@ date = "2026-11-24"
                     "crates/frob-fsim/tests/lift_ga_motor.rs",
                 )
             );
-            let err = parse_lifts_toml(toml.as_bytes())
-                .expect_err(&format!("non-repo-relative source_path `{bad}` must be refused"));
+            let err = parse_lifts_toml(toml.as_bytes()).expect_err(&format!(
+                "non-repo-relative source_path `{bad}` must be refused"
+            ));
             assert!(
                 err.to_string().contains("source_path"),
                 "error for `{bad}` must name `source_path`: {err}"
@@ -1411,11 +1551,7 @@ date = "2026-11-24"
             sample_record_toml(file, "crates/fs-ga/src/motor.rs", REV_A, golden)
         );
         write_fixture_file(&dir, "registries/lifts.toml", &toml);
-        write_fixture_file(
-            &dir,
-            golden,
-            "use frob_fsim::lifted::ga_motor;\n",
-        );
+        write_fixture_file(&dir, golden, "use frob_fsim::lifted::ga_motor;\n");
 
         let findings = validate(&dir).expect("validate must run on missing-file fixture");
         assert_eq!(findings.len(), 1, "expected 1 finding, got: {findings:?}");
@@ -1562,9 +1698,17 @@ confined_to = ["frob-chronicle"]
             "registries/lifts.toml",
             &format!("schema = \"frob.lifts/1\"\n\n{r1}\n{r2}"),
         );
-        write_fixture_file(&dir, f1, &sample_lifted_source("crates/fs-ga/src/motor.rs", REV_A, g1));
+        write_fixture_file(
+            &dir,
+            f1,
+            &sample_lifted_source("crates/fs-ga/src/motor.rs", REV_A, g1),
+        );
         write_fixture_file(&dir, g1, "use frob_fsim::lifted::ga_motor;\n");
-        write_fixture_file(&dir, f2, &sample_lifted_source("crates/fs-ga/src/rotor.rs", REV_A, g2));
+        write_fixture_file(
+            &dir,
+            f2,
+            &sample_lifted_source("crates/fs-ga/src/rotor.rs", REV_A, g2),
+        );
         write_fixture_file(&dir, g2, "use frob_fsim::lifted::ga_rotor;\n");
 
         // Clean valid lifted records -> zero findings.
@@ -1580,7 +1724,11 @@ confined_to = ["frob-chronicle"]
             (&dir_ba, format!("schema = \"frob.lifts/1\"\n\n{r2}\n{r1}")),
         ] {
             write_fixture_file(d, "registries/lifts.toml", &toml_body);
-            write_fixture_file(d, f1, &sample_lifted_source("crates/fs-ga/src/motor.rs", REV_B, g1));
+            write_fixture_file(
+                d,
+                f1,
+                &sample_lifted_source("crates/fs-ga/src/motor.rs", REV_B, g1),
+            );
             write_fixture_file(d, g1, "use frob_fsim::lifted::ga_motor;\n");
             // Leave f2 missing while g2 exists.
             write_fixture_file(d, g2, "use frob_fsim::lifted::ga_rotor;\n");

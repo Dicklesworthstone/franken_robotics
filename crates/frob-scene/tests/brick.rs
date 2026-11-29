@@ -308,6 +308,16 @@ fn meta_word() {
     let expected_sum = 0.000_5 + 0.001_0 + half_quant_step(0.08);
     assert!((comps.total_m() - expected_sum).abs() < 1e-15);
     assert_eq!(comps.to_meta(false).unwrap().bound_um, 1_502);
+
+    // Exhaustive exact round-trip across every integer micrometre 0..=65,535 (zero +1 um float drift).
+    #[cfg(not(feature = "halve-bound"))]
+    for um in 0..=u16::MAX {
+        let m = f64::from(um) / 1_000_000.0;
+        let rt = BrickMeta::from_bound_m(m, false)
+            .unwrap_or_else(|e| panic!("exact um={um} ({m} m) must round-trip: {e}"));
+        assert_eq!(rt.bound_um, um, "exact um={um} drifted to {}", rt.bound_um);
+        assert_eq!(rt.bound_m(), m);
+    }
 }
 
 #[test]

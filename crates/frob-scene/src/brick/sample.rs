@@ -402,6 +402,14 @@ impl<'a, D: BrickDirectory, P: BrickPool> CpuReferenceSampler<'a, D, P> {
         for axis in 0..3 {
             let rel = x[axis] - (self.origin[axis] as f32);
             let c_f = (rel / s_coarse).floor();
+            if !c_f.is_finite()
+                || f64::from(c_f) < f64::from(i32::MIN)
+                || f64::from(c_f) > f64::from(i32::MAX)
+            {
+                return Err(BrickError::InvalidCellCoord {
+                    detail: "coarse cell coordinate overflows i32",
+                });
+            }
             let c = c_f as i32;
             let u = (rel - (c as f32) * s_coarse) / s_fine;
             let i_raw = u.floor();

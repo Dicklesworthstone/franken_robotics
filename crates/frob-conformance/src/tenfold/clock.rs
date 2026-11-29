@@ -1069,8 +1069,13 @@ pub fn classify_campaign(
                 }
             }
             ClockEventKind::HarnessFault { kind, evidence } => {
-                if terminal_outcome.is_none() {
+                // A `host-clock-step` invalidates the campaign's monotonic durations even if
+                // detected at campaign stop after an acceptance or deadline event.
+                if terminal_outcome.is_none() || kind == "host-clock-step" {
                     terminal_outcome = Some(Outcome::HarnessFault);
+                    accepted_clock = None;
+                    cap_breach = None;
+                    late_decision = None;
                     harness_fault = Some(HarnessFaultInfo {
                         kind: kind.clone(),
                         evidence: evidence.clone(),

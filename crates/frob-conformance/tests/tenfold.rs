@@ -2249,6 +2249,38 @@ mod clock {
         assert!(!frec.outcome.is_in_ratio());
         assert!(frec.harness_fault.is_some());
         CampaignRecord::parse_bytes(&frec.to_canonical_bytes()).expect("fault round-trip");
+
+        // A host-clock-step detected at stop invalidates even an earlier accepted duration.
+        let step_events = vec![
+            ev(0, 0, ClockEventKind::CardDelivered),
+            ev(
+                1,
+                500_000,
+                ClockEventKind::ReceiptIssued {
+                    index: 0,
+                    decision: ReceiptDecision::Accepted,
+                    mission_hash: sample_mission(),
+                },
+            ),
+            ev(
+                2,
+                500_010,
+                ClockEventKind::HarnessFault {
+                    kind: "host-clock-step".to_owned(),
+                    evidence: "host uptime decreased from 200s to 190s during campaign".to_owned(),
+                },
+            ),
+        ];
+        let srec = CampaignRecord::build_from_events(
+            sample_meta(MissionAnswerKind::QualifiedDesign, H_DEV),
+            step_events,
+            vec![],
+        )
+        .expect("host-clock-step overrides accepted");
+        assert_eq!(srec.outcome, Outcome::HarnessFault);
+        assert_eq!(srec.clock, None);
+        assert!(!srec.accepted);
+        CampaignRecord::parse_bytes(&srec.to_canonical_bytes()).expect("clock-step round-trip");
     }
 
     #[test]

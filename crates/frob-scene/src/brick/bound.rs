@@ -119,10 +119,11 @@ impl BrickMeta {
                 value: bound_m,
             });
         }
-        let um_f = (bound_m * 1_000_000.0).ceil();
-        if !um_f.is_finite() || um_f > f64::from(MAX_BOUND_UM) {
+        let max_m = f64::from(MAX_BOUND_UM) / 1_000_000.0;
+        if bound_m > max_m {
+            let um_f = (bound_m * 1_000_000.0).ceil();
             let required_um = if um_f.is_finite() && um_f >= 0.0 {
-                um_f as u64
+                (um_f as u64).max(u64::from(MAX_BOUND_UM) + 1)
             } else {
                 u64::MAX
             };
@@ -132,13 +133,26 @@ impl BrickMeta {
                 max_um: MAX_BOUND_UM,
             });
         }
+        // Exact round-up without +1 um float drift on exact micrometre values
+        // (e.g., 123/1e6 * 1e6 == 123.00000000000001 -> stays 123, not 124).
+        let mut um = (bound_m * 1_000_000.0).floor() as u64;
+        while (um as f64) / 1_000_000.0 < bound_m {
+            um += 1;
+        }
+        if um > u64::from(MAX_BOUND_UM) {
+            return Err(BrickError::BoundOverflow {
+                bound_m,
+                required_um: um,
+                max_um: MAX_BOUND_UM,
+            });
+        }
         let flags = if palette_overflow {
             FLAG_PALETTE_OVERFLOW
         } else {
             0
         };
         Ok(Self {
-            bound_um: um_f as u16,
+            bound_um: um as u16,
             flags,
         })
     }

@@ -158,7 +158,11 @@ import json, os, pathlib, time
 card_path = pathlib.Path(os.environ["FROB_TENFOLD_CARD_PATH"])
 subs_dir = pathlib.Path(os.environ["FROB_TENFOLD_SUBMISSIONS_DIR"])
 assert card_path.is_file(), f"missing delivered card: {card_path}"
-time.sleep(3.0)
+# Target submission at card delivery + 3.0 s so Python cold-start jitter on busy workers
+# never pushes measured T above the 3.0 +/- 0.5 s window.
+target = card_path.stat().st_mtime + 2.95
+rem = target - time.time()
+time.sleep(max(0.0, min(rem, 3.0)) if rem > 0.0 else 0.0)
 payload = {
     "kind": "synthetic",
     "submission_index": 0,

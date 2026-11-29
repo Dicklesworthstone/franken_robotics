@@ -14,13 +14,11 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use frob_verbs::dispatch::fixture::{
-    QUAD_A_ID, parity_fixture_calls, synthetic_dispatch_service, synthetic_pipeline,
-    synthetic_refusals,
+    parity_fixture_calls, synthetic_dispatch_service, synthetic_pipeline, synthetic_refusals,
 };
 use frob_verbs::dispatch::rpc::RpcServerHandle;
 use frob_verbs::dispatch::{
     DaemonClient, Dispatch, DispatchCx, JobRef, Request, Socket, check_control_plane_granularity,
-    first_diff_pointer, mask_envelope_for_parity,
 };
 use frob_verbs::envelope::{ExitCode, Tree};
 use frob_verbs::registry::{Kind, Milestone, SchemaId, Scope, Tier, VerbEntry, WaitDefault};
@@ -32,11 +30,13 @@ use frob_core::evidence::{
 #[cfg(feature = "handlers")]
 use frob_core::id::hash_blob;
 #[cfg(feature = "handlers")]
-use frob_verbs::dispatch::ResolvedRequest;
+use frob_verbs::dispatch::fixture::QUAD_A_ID;
 #[cfg(feature = "handlers")]
 use frob_verbs::dispatch::in_process::{
     FnHandler, HandlerContext, HandlerTable, InProcess, ProgressEmit,
 };
+#[cfg(feature = "handlers")]
+use frob_verbs::dispatch::{ResolvedRequest, first_diff_pointer, mask_envelope_for_parity};
 #[cfg(feature = "handlers")]
 use frob_verbs::envelope::{Cost, Envelope, EvidenceBlock, JsonBody};
 #[cfg(feature = "handlers")]

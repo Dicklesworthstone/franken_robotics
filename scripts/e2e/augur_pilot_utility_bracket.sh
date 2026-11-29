@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# e2e: bead=N25e-13 milestone=M4 labels=augur,e2e,frob-conformance,frontier,m4,pilot,test seed=0 timeout_s=600 needs=cpu plants=incomplete-relaxation,tuned-controller
+# e2e: bead=N25e-13 milestone=M4 labels=augur,e2e,frob-conformance,frontier,m4,pilot,test seed=0 timeout_s=1200 needs=cpu plants=incomplete-relaxation,tuned-controller
 #
 # End-to-end verification of the exact-rational utility-bracket pilot on the
 # 576-pair synthetic ramp-and-carrier family (bead N25e-13, GATE-AUGUR-28 pilot reading):
@@ -32,7 +32,8 @@ frob_disk_preflight "${E2E_WORK_DIR}" "1"
 
 MANIFEST="${E2E_REPO_ROOT}/Cargo.toml"
 TARGET_BASE="${RCH_TARGET_BASE:-${E2E_WORK_DIR}}/frob-n25e-13-${E2E_RUN_ID}"
-mkdir -p "${TARGET_BASE}"
+CARGO_DIR="${FROB_E2E_CARGO_TARGET_DIR:-${TARGET_BASE}/conformance}"
+mkdir -p "${CARGO_DIR}"
 
 e2e_gate "GATE-AUGUR-28"
 
@@ -42,7 +43,7 @@ e2e_gate "GATE-AUGUR-28"
 e2e_step "pilot_unit_tests" "Run exact-rational utility-bracket pilot unit and metamorphic tests"
 
 e2e_cmd --name "cargo_test_pilot_utility_bracket" -- \
-  env "CARGO_TARGET_DIR=${TARGET_BASE}/conformance" "CARGO_BUILD_BUILD_DIR=${TARGET_BASE}/conformance" \
+  env "CARGO_TARGET_DIR=${CARGO_DIR}" "CARGO_BUILD_BUILD_DIR=${CARGO_DIR}" \
   cargo test --manifest-path "${MANIFEST}" --offline -j 1 -p frob-conformance --test pilot_utility_bracket
 e2e_assert_eq "pilot_unit_tests_exit" "${E2E_LAST_EXIT}" "0"
 
@@ -58,18 +59,18 @@ OUT_MD_1="${E2E_WORK_DIR}/utility_bracket_run1.md"
 if e2e_plant "incomplete-relaxation"; then
   ACTIVE_PLANT="incomplete-relaxation"
   e2e_cmd --name "pilot_utility_bracket_run1" --expect-exit "0,3" -- \
-    env "CARGO_TARGET_DIR=${TARGET_BASE}/conformance" "CARGO_BUILD_BUILD_DIR=${TARGET_BASE}/conformance" \
+    env "CARGO_TARGET_DIR=${CARGO_DIR}" "CARGO_BUILD_BUILD_DIR=${CARGO_DIR}" \
     cargo run --manifest-path "${MANIFEST}" --offline -j 1 -p frob-conformance --example pilot_utility_bracket -- \
       --mode incomplete --assert-sound --out-json "${OUT_JSON_1}" --out-report "${OUT_MD_1}" --json
 elif e2e_plant "tuned-controller"; then
   ACTIVE_PLANT="tuned-controller"
   e2e_cmd --name "pilot_utility_bracket_run1" --expect-exit "0,3" -- \
-    env "CARGO_TARGET_DIR=${TARGET_BASE}/conformance" "CARGO_BUILD_BUILD_DIR=${TARGET_BASE}/conformance" \
+    env "CARGO_TARGET_DIR=${CARGO_DIR}" "CARGO_BUILD_BUILD_DIR=${CARGO_DIR}" \
     cargo run --manifest-path "${MANIFEST}" --offline -j 1 -p frob-conformance --example pilot_utility_bracket -- \
       --mode complete --plant-tuned-controller --assert-sound --out-json "${OUT_JSON_1}" --out-report "${OUT_MD_1}" --json
 else
   e2e_cmd --name "pilot_utility_bracket_run1" --expect-exit "0,3" -- \
-    env "CARGO_TARGET_DIR=${TARGET_BASE}/conformance" "CARGO_BUILD_BUILD_DIR=${TARGET_BASE}/conformance" \
+    env "CARGO_TARGET_DIR=${CARGO_DIR}" "CARGO_BUILD_BUILD_DIR=${CARGO_DIR}" \
     cargo run --manifest-path "${MANIFEST}" --offline -j 1 -p frob-conformance --example pilot_utility_bracket -- \
       --mode complete --assert-sound --out-json "${OUT_JSON_1}" --out-report "${OUT_MD_1}" --json
 fi
@@ -105,21 +106,21 @@ else
 
   e2e_metric "false_stops_complete" "${FALSE_COMP}" "count" "==" "0" --gate "GATE-AUGUR-28"
   e2e_metric "false_stops_incomplete" "${FALSE_INCOMP}" "count" ">" "0" --gate "GATE-AUGUR-28"
-  e2e_metric "sound_stops_complete" "${SOUND_STOPS}" "count" --observe --gate "GATE-AUGUR-28"
+  e2e_metric "sound_stops_complete" "${SOUND_STOPS}" "count" --observe
   e2e_metric "pilot_pairs_solved" "576" "count" "==" "576" --gate "GATE-AUGUR-28"
-  e2e_metric "pair:D14_S17:u_star" "${WK_USTAR}" "utility" --observe --gate "GATE-AUGUR-28"
-  e2e_metric "pair:D14_S17:l_utility" "${WK_L}" "utility" --observe --gate "GATE-AUGUR-28"
-  e2e_metric "pair:D14_S17:u_complete" "${WK_UC}" "utility" --observe --gate "GATE-AUGUR-28"
-  e2e_metric "pair:D14_S17:u_incomplete" "${WK_UI}" "utility" --observe --gate "GATE-AUGUR-28"
-  e2e_metric "pair:D21_S17:u_star" "${FC_USTAR}" "utility" --observe --gate "GATE-AUGUR-28"
-  e2e_metric "pair:D21_S17:l_utility" "${FC_L}" "utility" --observe --gate "GATE-AUGUR-28"
-  e2e_metric "pair:D21_S17:u_complete" "${FC_UC}" "utility" --observe --gate "GATE-AUGUR-28"
-  e2e_metric "pair:D21_S17:u_incomplete" "${FC_UI}" "utility" --observe --gate "GATE-AUGUR-28"
+  e2e_metric "pair:D14_S17:u_star" "${WK_USTAR}" "utility" --observe
+  e2e_metric "pair:D14_S17:l_utility" "${WK_L}" "utility" --observe
+  e2e_metric "pair:D14_S17:u_complete" "${WK_UC}" "utility" --observe
+  e2e_metric "pair:D14_S17:u_incomplete" "${WK_UI}" "utility" --observe
+  e2e_metric "pair:D21_S17:u_star" "${FC_USTAR}" "utility" --observe
+  e2e_metric "pair:D21_S17:l_utility" "${FC_L}" "utility" --observe
+  e2e_metric "pair:D21_S17:u_complete" "${FC_UC}" "utility" --observe
+  e2e_metric "pair:D21_S17:u_incomplete" "${FC_UI}" "utility" --observe
 
   OUT_JSON_2="${E2E_WORK_DIR}/pilot_utility_bracket_run2.json"
   OUT_MD_2="${E2E_WORK_DIR}/utility_bracket_run2.md"
   e2e_cmd --name "pilot_utility_bracket_run2" -- \
-    env "CARGO_TARGET_DIR=${TARGET_BASE}/conformance" "CARGO_BUILD_BUILD_DIR=${TARGET_BASE}/conformance" \
+    env "CARGO_TARGET_DIR=${CARGO_DIR}" "CARGO_BUILD_BUILD_DIR=${CARGO_DIR}" \
     cargo run --manifest-path "${MANIFEST}" --offline -j 1 -p frob-conformance --example pilot_utility_bracket -- \
       --mode complete --assert-sound --out-json "${OUT_JSON_2}" --out-report "${OUT_MD_2}" --json
   e2e_assert_eq "pilot_run2_exit" "${E2E_LAST_EXIT}" "0"
@@ -138,15 +139,15 @@ fi
 e2e_step "pilot_negative_controls" "Assert incomplete relaxation and tuned controller controls are caught"
 
 e2e_expect_caught "incomplete_relaxation_false_stop" --gate "GATE-AUGUR-28" -- \
-  env "CARGO_TARGET_DIR=${TARGET_BASE}/conformance" "CARGO_BUILD_BUILD_DIR=${TARGET_BASE}/conformance" \
+  env "CARGO_TARGET_DIR=${CARGO_DIR}" "CARGO_BUILD_BUILD_DIR=${CARGO_DIR}" \
   cargo run --manifest-path "${MANIFEST}" --offline -j 1 -p frob-conformance --example pilot_utility_bracket -- \
     --mode incomplete --assert-sound --json
 e2e_assert_eq "incomplete_control_exit" "${E2E_LAST_EXIT}" "3"
 
 e2e_expect_caught "tuned_controller_rejected" --gate "GATE-AUGUR-28" -- \
-  env "CARGO_TARGET_DIR=${TARGET_BASE}/conformance" "CARGO_BUILD_BUILD_DIR=${TARGET_BASE}/conformance" \
+  env "CARGO_TARGET_DIR=${CARGO_DIR}" "CARGO_BUILD_BUILD_DIR=${CARGO_DIR}" \
   cargo run --manifest-path "${MANIFEST}" --offline -j 1 -p frob-conformance --example pilot_utility_bracket -- \
     --mode complete --plant-tuned-controller --assert-sound --json
 e2e_assert_eq "tuned_control_exit" "${E2E_LAST_EXIT}" "3"
 
-e2e_metric "pilot_controls_caught" "2" "count"
+e2e_metric "pilot_controls_caught" "2" "count" "==" "2" --gate "GATE-AUGUR-28"

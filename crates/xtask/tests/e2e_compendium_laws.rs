@@ -121,9 +121,6 @@ fn prepare_lane(tag: &str) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
         .join(format!("{tag}-{}-{stamp}", std::process::id()));
     fs::create_dir_all(&work).expect("create private lane directory");
     let work = work.canonicalize().expect("resolve lane directory");
-    let tool = PINNED_TOOL
-        .get_or_init(|| build_pinned_e2e_tool(&root))
-        .clone();
     let cargo_target = SHARED_CARGO_TARGET
         .get_or_init(|| {
             let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
@@ -132,17 +129,14 @@ fn prepare_lane(tag: &str) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
             dir.canonicalize().expect("resolve shared cargo target dir")
         })
         .clone();
+    let tool = PINNED_TOOL
+        .get_or_init(|| build_pinned_e2e_tool(&root, &cargo_target))
+        .clone();
     (root, work, tool, cargo_target)
 }
 
-fn build_pinned_e2e_tool(root: &Path) -> PathBuf {
+fn build_pinned_e2e_tool(root: &Path, target: &Path) -> PathBuf {
     let manifest = root.join("Cargo.toml");
-    let target = Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("n12-41-frob-e2e-tool-{}", std::process::id()));
-    fs::create_dir_all(&target).expect("create private tool target directory");
-    let target = target
-        .canonicalize()
-        .expect("resolve tool target directory");
 
     let status = Command::new("cargo")
         .args([
@@ -158,8 +152,8 @@ fn build_pinned_e2e_tool(root: &Path) -> PathBuf {
         .arg("--manifest-path")
         .arg(&manifest)
         .current_dir(root)
-        .env("CARGO_TARGET_DIR", &target)
-        .env("CARGO_BUILD_BUILD_DIR", &target)
+        .env("CARGO_TARGET_DIR", target)
+        .env("CARGO_BUILD_BUILD_DIR", target)
         .env("CARGO_NET_OFFLINE", "true")
         .status()
         .expect("launch pinned frob-e2e build");

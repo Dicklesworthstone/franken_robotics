@@ -75,7 +75,10 @@ impl BinaryAsupFact {
     #[must_use]
     pub fn to_fact_value(&self) -> FactValue {
         let mut obj = BTreeMap::new();
-        obj.insert("asupersync".to_owned(), FactValue::str(&self.asupersync_version));
+        obj.insert(
+            "asupersync".to_owned(),
+            FactValue::str(&self.asupersync_version),
+        );
         obj.insert(
             "asupersync_source".to_owned(),
             FactValue::str(&self.asupersync_source),
@@ -137,7 +140,8 @@ pub fn evaluate_binary_asupersync(
     });
 
     // Cache per-package `cargo tree` confirmation results so multi-bin packages invoke it once.
-    let mut tree_cache: BTreeMap<(String, bool), Result<Vec<AsupInstance>, String>> = BTreeMap::new();
+    let mut tree_cache: BTreeMap<(String, bool), Result<Vec<AsupInstance>, String>> =
+        BTreeMap::new();
     let mut binary_facts = Vec::with_capacity(binaries.len());
 
     for (pkg_id, pkg, bin_name) in binaries {
@@ -199,15 +203,41 @@ pub fn evaluate_binary_asupersync(
                     default_asups.clone()
                 }
             }
+        } else if default_asups.len() == 1
+            && binary_asup_may_be_workspace_unified(&members_by_id, resolved_default, pkg_id)
+        {
+            // Confirm single-package hits that may be workspace-wide feature unification
+            // phantoms (e.g. `xtask -> frob-verbs` with `default-features = false` while
+            // another binary enables `frob-verbs/referee`). Preserve normalized `default_asups`
+            // metadata when confirmed present so machine-local paths never leak into facts.
+            let tree_res = tree_cache
+                .entry((pkg.name.clone(), false))
+                .or_insert_with(|| confirm_binary_asupersync_via_tree(ws, &pkg.name, false));
+            match tree_res {
+                Ok(confirmed) if confirmed.is_empty() => Vec::new(),
+                Ok(confirmed) if confirmed.len() > 1 => {
+                    reported_duplicate = true;
+                    findings.push(build_asup_duplicate_finding(
+                        ws,
+                        &pkg.name,
+                        &bin_name,
+                        &rel_manifest,
+                        confirmed,
+                        "default",
+                        true,
+                        None,
+                    ));
+                    confirmed.clone()
+                }
+                Ok(_) | Err(_) => default_asups,
+            }
         } else {
             default_asups
         };
 
         // Also check the `--all-features` closure for binary-scoped duplicates that only
         // appear when optional features of this binary are turned on.
-        if !reported_duplicate
-            && let Some(ra) = resolved_all
-        {
+        if !reported_duplicate && let Some(ra) = resolved_all {
             let all_asups = collect_binary_asupersync_closure(ra, pkg_id);
             if all_asups.len() > 1 {
                 let tree_res = tree_cache
@@ -348,6 +378,34 @@ fn bfs_normal_build_parents<'a>(
     parent
 }
 
+/// Return `true` when `cargo metadata`'s workspace-wide feature unification could have
+/// activated an `asupersync` edge for `root_pkg_id` that does not exist when building
+/// `root_pkg_id` alone (another workspace member exists, and a reachable workspace member
+/// has an optional normal/build dependency or a `default-features = false` normal/build edge).
+fn binary_asup_may_be_workspace_unified(
+    members_by_id: &BTreeMap<&str, &PackageMeta>,
+    resolved: &ResolvedWorkspace,
+    root_pkg_id: &str,
+) -> bool {
+    if resolved.workspace_members.len() <= 1 {
+        return false;
+    }
+    let parent = bfs_normal_build_parents(resolved, root_pkg_id);
+    for id in parent.keys() {
+        let Some(member) = members_by_id.get(*id) else {
+            continue;
+        };
+        if member
+            .dependencies
+            .iter()
+            .any(|d| d.kind != DepKind::Dev && (d.optional || !d.uses_default_features))
+        {
+            return true;
+        }
+    }
+    false
+}
+
 fn reconstruct_path_from_parents(
     target_id: &str,
     parent: &BTreeMap<&str, Option<&str>>,
@@ -415,10 +473,7 @@ pub fn parse_cargo_tree_depth_asupersync(stdout: &str) -> Vec<AsupInstance> {
             continue;
         };
         let rest = line[digit_len..].trim();
-        let cleaned = rest
-            .strip_suffix(" (*)")
-            .unwrap_or(rest)
-            .trim();
+        let cleaned = rest.strip_suffix(" (*)").unwrap_or(rest).trim();
         let cleaned = cleaned
             .strip_suffix(" (proc-macro)")
             .unwrap_or(cleaned)
@@ -527,8 +582,7 @@ pub fn parse_airlock_groups_bytes(
     bytes: &[u8],
     source_label: &str,
 ) -> Result<BTreeMap<String, AirlockGroupRecord>, String> {
-    let root = toml::parse(bytes)
-        .map_err(|e| format!("{source_label}: TOML parse error: {e}"))?;
+    let root = toml::parse(bytes).map_err(|e| format!("{source_label}: TOML parse error: {e}"))?;
     let Some(Value::Table(features_tbl)) = root.get("features") else {
         return Ok(BTreeMap::new());
     };
@@ -670,6 +724,43 @@ pub fn evaluate_airlock_groups(
         }
     }
 
+    // Propagate attributed and default-set-bad groups to child groups implied either by
+    // `frob-fsim`'s local `[features]` graph (e.g. `optimize = ["optimize-race", ...]`)
+    // or by `parent_group` links in `crates/frob-fsim/contract.toml`, so a single defect
+    // or legitimate dev-only usage is never double-reported on a child group.
+    let mut covered_groups: BTreeSet<String> = default_set_bad_groups
+        .union(&attributed_optional_groups)
+        .cloned()
+        .collect();
+    if let Some(fsim_pkg) = declared_members.iter().find(|m| m.name == "frob-fsim") {
+        let seeds: Vec<String> = covered_groups.iter().cloned().collect();
+        for seed in seeds {
+            let closure = expand_local_feature_closure(&fsim_pkg.features, &seed);
+            for feat in closure.keys() {
+                if groups.contains_key(feat) {
+                    covered_groups.insert(feat.clone());
+                }
+            }
+        }
+    }
+    loop {
+        let mut added = false;
+        for (name, rec) in &groups {
+            if !covered_groups.contains(name)
+                && rec
+                    .parent_group
+                    .as_deref()
+                    .is_some_and(|parent| covered_groups.contains(parent))
+            {
+                covered_groups.insert(name.clone());
+                added = true;
+            }
+        }
+        if !added {
+            break;
+        }
+    }
+
     // Belt-and-suspenders check on the default-feature resolved feature set of `frob-fsim`:
     // if an off-by-default non-dev-only group is active in default resolution and wasn't
     // already attributed to a specific member or `fsim.default-set`, report `fsim.optional-default-on`.
@@ -679,16 +770,15 @@ pub fn evaluate_airlock_groups(
         .find(|(_, p)| p.name == "frob-fsim")
         && let Some(node) = resolved_default.nodes.get(fsim_id)
     {
-        let fsim_manifest = fsim_pkg
-            .rel_dir
-            .as_deref()
-            .map_or_else(|| "crates/frob-fsim/Cargo.toml".to_owned(), |d| format!("{d}/Cargo.toml"));
+        let fsim_manifest = fsim_pkg.rel_dir.as_deref().map_or_else(
+            || "crates/frob-fsim/Cargo.toml".to_owned(),
+            |d| format!("{d}/Cargo.toml"),
+        );
         for feat in &node.features {
             if let Some(rec) = groups.get(feat)
                 && !rec.default
                 && !rec.dev_only
-                && !default_set_bad_groups.contains(feat)
-                && !attributed_optional_groups.contains(feat)
+                && !covered_groups.contains(feat)
             {
                 findings.push(Finding {
                     rule: RULE_FSIM_OPTIONAL_DEFAULT_ON,

@@ -33,8 +33,14 @@ use xtask::check_generated;
 use xtask::check_layers;
 use xtask::check_unsafe;
 use xtask::crate_map::Finding;
+use xtask::generate::admission_doc;
 use xtask::metadata::{WorkspaceRoot, load_resolved_metadata, normalize_rel_path};
 use xtask::report::{CheckReport, FactValue};
+use xtask::stack::admission::{
+    ADMISSION_SCHEMA, AdmissionCovers, AdmissionRecord, AdmissionStatus, ControlResult, HostInfo,
+    RecordedBy,
+};
+use xtask::stack::lock::{self as stack_lock, Blake3Hex, GitRev};
 use xtask::stack::verify::{self as stack_verify, VerifyOptions};
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -115,7 +121,9 @@ impl SynthEnv {
             m.join(", ")
         );
         if with_deny_unsafe {
-            toml.push_str("\n[workspace.lints.rust]\nunsafe_code = \"deny\"\n");
+            toml.push_str(
+                "\n[workspace.lints.rust]\nunsafe_code = \"deny\"\ndeprecated = \"deny\"\n",
+            );
         }
         write_file(&self.repo.join("Cargo.toml"), &toml);
     }
@@ -230,7 +238,10 @@ impl SynthEnv {
     fn install_real_contract_frob_fsim(&self, default_line: &str) {
         let real_contract = fs::read_to_string(repo_root().join("crates/frob-fsim/contract.toml"))
             .expect("read real crates/frob-fsim/contract.toml");
-        write_file(&self.repo.join("crates/frob-fsim/contract.toml"), &real_contract);
+        write_file(
+            &self.repo.join("crates/frob-fsim/contract.toml"),
+            &real_contract,
+        );
         let extra = format!(
             "[features]\n\
              default = {default_line}\n\
@@ -283,11 +294,119 @@ fn git_init_and_commit(dir: &Path) -> String {
     String::from_utf8_lossy(&rev.stdout).trim().to_owned()
 }
 
+fn git_commit_all(dir: &Path, message: &str) {
+    for args in [&["add", "."][..], &["commit", "-q", "-m", message][..]] {
+        let out = Command::new("git")
+            .current_dir(dir)
+            .args(args)
+            .output()
+            .expect("run git commit");
+        assert!(
+            out.status.success(),
+            "git {:?} failed in {}:\n{}",
+            args,
+            dir.display(),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
+
+fn seed_synthetic_admissions(repo: &Path, repo_rev: &str) {
+    let write_res = stack_verify::run_write_receipt(repo, &VerifyOptions::default())
+        .expect("write synthetic stack receipt");
+    assert!(
+        write_res.findings.is_empty(),
+        "seed receipt must succeed cleanly, got {:?}",
+        write_res.findings
+    );
+    let head = fs::read_to_string(repo.join("receipts/HEAD")).expect("read synthetic receipt hash");
+    let receipt_hash = head.trim();
+    let lock_path = repo.join("franken-stack.lock");
+    let mut lock = stack_lock::load(&lock_path).expect("load synthetic stack lock");
+    let output = "Synthetic N34-03 plant-3 admission fixture\n";
+    let output_hash = fs_blake3::hash_bytes(output.as_bytes()).to_hex();
+    write_file(
+        &repo.join(format!("receipts/outputs/{output_hash}.txt")),
+        output,
+    );
+
+    for row in lock
+        .foundations
+        .iter_mut()
+        .filter(|row| row.receipt.is_none())
+    {
+        let record = AdmissionRecord {
+            schema: ADMISSION_SCHEMA.to_owned(),
+            gate: row.admission_gate.as_str().to_owned(),
+            foundation: row.id.as_str().to_owned(),
+            covers: AdmissionCovers {
+                crates: vec![row.name.clone()],
+                groups: Vec::new(),
+                tool: None,
+            },
+            repo_rev: repo_rev.to_owned(),
+            workspace: "core".to_owned(),
+            stack_receipt: format!("sr:{receipt_hash}"),
+            sibling_rev: match &row.git_rev {
+                Some(GitRev::Commit(rev)) => Some(rev.clone()),
+                _ => None,
+            },
+            toolchain: lock.toolchain.as_str().to_owned(),
+            harness_receipt: None,
+            command: vec!["n34-03-plant3-fixture".to_owned()],
+            exit: 0,
+            output_hash: output_hash.clone(),
+            output_excerpt: output.to_owned(),
+            measured: Vec::new(),
+            controls: vec![ControlResult {
+                id: "NC-N34-03-PLANT3".to_owned(),
+                caught: true,
+            }],
+            facts_reread: Vec::new(),
+            status: AdmissionStatus::Pass,
+            host: HostInfo {
+                class: "trj".to_owned(),
+                fingerprint: None,
+            },
+            recorded: RecordedBy {
+                date: "2026-11-24T00:00:00Z".to_owned(),
+                session: "synthetic-plant3-reviewer".to_owned(),
+                implemented_by: "synthetic-plant3-author".to_owned(),
+            },
+        };
+        let bytes = record
+            .to_canonical_bytes()
+            .expect("serialize synthetic admission");
+        let hash = fs_blake3::hash_bytes(bytes.as_bytes()).to_hex();
+        write_file(
+            &repo.join(format!("receipts/admissions/{}/{hash}.json", record.gate)),
+            bytes.as_str(),
+        );
+        row.receipt = Some(
+            Blake3Hex::parse(receipt_hash, row.id.as_str(), "receipt")
+                .expect("parse synthetic receipt hash"),
+        );
+    }
+
+    fs::write(lock_path, lock.canonical_bytes()).expect("write admitted synthetic stack lock");
+    admission_doc::check_or_bless(repo, true).expect("regenerate synthetic admission document");
+    git_commit_all(repo, "record synthetic plant-3 admissions");
+    let refresh = stack_verify::run_write_receipt(repo, &VerifyOptions::default())
+        .expect("refresh synthetic stack receipt");
+    assert!(
+        refresh.findings.is_empty(),
+        "refreshed receipt must succeed cleanly, got {:?}",
+        refresh.findings
+    );
+}
+
 fn write_valid_contract_bundle(repo: &Path, rel_dir: &str, name: &str, layer: u8, rank: u8) {
     let dir = repo.join(rel_dir);
     let mut md = format!("# Contract: {name}\n\n");
     for sec in REQUIRED_CONTRACT_SECTIONS {
-        md.push_str(&format!("## {sec}\n\nSynthetic body for `{name}` section `{sec}`.\n\n"));
+        md.push_str(&format!(
+            "## {sec}\n\nSynthetic body for `{name}` section `{sec}`.\n\n"
+        ));
     }
     write_file(&dir.join("CONTRACT.md"), &md);
     let toml = format!(
@@ -328,7 +447,7 @@ fn one_asupersync_per_binary() {
         "frob-core",
         "0",
         1,
-        "[dependencies]\nasupersync = \"=0.6.2\"\n",
+        "[dependencies]\nasupersync = { version = \"=0.6.2\", default-features = false }\n",
         None,
     );
     env.write_crate(
@@ -336,7 +455,7 @@ fn one_asupersync_per_binary() {
         "frob-verbs",
         "6",
         4,
-        "[dependencies]\nfrob-core = { path = \"../frob-core\" }\nasupersync = \"=0.6.2\"\n",
+        "[dependencies]\nfrob-core = { path = \"../frob-core\" }\nasupersync = { version = \"=0.6.2\", default-features = false }\n",
         Some("frob"),
     );
     env.write_stack_lock("=0.6.2", "");
@@ -348,7 +467,10 @@ fn one_asupersync_per_binary() {
         "single asupersync per binary must pass, got {:?}",
         outcome.findings
     );
-    assert_eq!(binary_fact_str(&outcome.facts, "frob", "asupersync"), "0.6.2");
+    assert_eq!(
+        binary_fact_str(&outcome.facts, "frob", "asupersync"),
+        "0.6.2"
+    );
 }
 
 #[test]
@@ -366,7 +488,7 @@ fn second_asupersync_by_path_fails() {
         "dummy-sib",
         "dummy-sib",
         "0.1.0",
-        "[dependencies]\nasupersync = { path = \"../asup-alt\" }\n",
+        "[features]\nalternate-asup = [\"dep:asupersync\"]\n\n[dependencies]\nasupersync = { path = \"../asup-alt\", optional = true }\n",
     );
     let dummy_rev = git_init_and_commit(&env.base.join("dummy-sib"));
 
@@ -376,15 +498,17 @@ fn second_asupersync_by_path_fails() {
         "frob-core",
         "0",
         1,
-        "[dependencies]\nasupersync = \"=0.6.2\"\n\n[lints]\nworkspace = true\n",
+        "[dependencies]\nasupersync = { version = \"=0.6.2\", default-features = false }\n\n[lints]\nworkspace = true\n",
         None,
     );
+    // Start clean (without `alternate-asup`) so `dummy-sib` is present in `Cargo.lock`
+    // while baseline admissions record a clean stack receipt without duplicate `asupersync`.
     env.write_crate(
         "crates/frob-verbs",
         "frob-verbs",
         "6",
         4,
-        "[dependencies]\nfrob-core = { path = \"../frob-core\" }\ndummy-sib = { path = \"../../../dummy-sib\" }\n\n[lints]\nworkspace = true\n",
+        "[dependencies]\nfrob-core = { path = \"../frob-core\" }\ndummy-sib = { path = \"../../../dummy-sib\", default-features = false }\n\n[lints]\nworkspace = true\n",
         Some("frob"),
     );
 
@@ -400,6 +524,10 @@ fn second_asupersync_by_path_fails() {
     write_file(
         &env.repo.join("registries/gates.toml"),
         "schema = \"frob.gates/1\"\n",
+    );
+    write_file(
+        &env.repo.join("registries/lifts.toml"),
+        "schema = \"frob.lifts/1\"\n",
     );
     write_file(
         &env.repo.join("rust-toolchain.toml"),
@@ -419,7 +547,6 @@ fn second_asupersync_by_path_fails() {
          version = \"=0.6.2\"\n\
          confined_to = [\"any\"]\n\
          admission_gate = \"INT-ASUP-01\"\n\
-         receipt = \"{SAMPLE_RECEIPT}\"\n\
          fallback = \"synthetic fallback\"\n\n\
          [[foundation]]\n\
          id = \"FD-DUMMY\"\n\
@@ -430,20 +557,33 @@ fn second_asupersync_by_path_fails() {
          toolchain = \"nightly-2026-08-31\"\n\
          confined_to = [\"frob-verbs\"]\n\
          admission_gate = \"INT-DUMMY-01\"\n\
-         receipt = \"{SAMPLE_RECEIPT}\"\n\
          fallback = \"synthetic fallback\"\n"
     );
     write_file(&env.repo.join("franken-stack.lock"), &lock_toml);
     env.generate_lockfile();
-    let _repo_rev = git_init_and_commit(&env.repo);
+    let repo_rev = git_init_and_commit(&env.repo);
 
-    // Seed `receipts/HEAD` so `check-stack` compares against a valid receipt.
-    let write_res = stack_verify::run_write_receipt(&env.repo, &VerifyOptions::default())
-        .expect("write synthetic stack receipt");
+    // Seed `receipts/HEAD`, admission records, and `DEPENDENCY_ADMISSION.md` against the
+    // clean baseline so `check-stack` and `check-generated` run cleanly, then plant Plant 3
+    // (`dummy-sib` pulling the second `asupersync 0.7.0`) and refresh `receipts/HEAD`.
+    seed_synthetic_admissions(&env.repo, &repo_rev);
+
+    env.write_crate(
+        "crates/frob-verbs",
+        "frob-verbs",
+        "6",
+        4,
+        "[dependencies]\nfrob-core = { path = \"../frob-core\" }\ndummy-sib = { path = \"../../../dummy-sib\", default-features = false, features = [\"alternate-asup\"] }\n\n[lints]\nworkspace = true\n",
+        Some("frob"),
+    );
+    env.generate_lockfile();
+    git_commit_all(&env.repo, "plant duplicate asupersync via dummy-sib");
+    let plant_receipt = stack_verify::run_write_receipt(&env.repo, &VerifyOptions::default())
+        .expect("refresh stack receipt after planting dummy-sib");
     assert!(
-        write_res.findings.is_empty(),
-        "seed receipt must succeed cleanly, got {:?}",
-        write_res.findings
+        plant_receipt.findings.is_empty(),
+        "planted receipt refresh must succeed cleanly, got {:?}",
+        plant_receipt.findings
     );
 
     let roots = [WorkspaceRoot::core(&env.repo)];
@@ -457,8 +597,14 @@ fn second_asupersync_by_path_fails() {
         deps_out.findings
     );
     let msg = &deps_out.findings[0].message;
-    assert!(msg.contains("0.6.2"), "must name first version 0.6.2: {msg}");
-    assert!(msg.contains("0.7.0"), "must name second version 0.7.0: {msg}");
+    assert!(
+        msg.contains("0.6.2"),
+        "must name first version 0.6.2: {msg}"
+    );
+    assert!(
+        msg.contains("0.7.0"),
+        "must name second version 0.7.0: {msg}"
+    );
     assert!(
         msg.contains("frob-verbs -> frob-core -> asupersync"),
         "must name first path: {msg}"
@@ -468,7 +614,10 @@ fn second_asupersync_by_path_fails() {
         "must name second path: {msg}"
     );
     assert!(msg.contains("INV-SUITE-02"), "must name invariant: {msg}");
-    assert!(msg.contains("confirmed: true"), "must be tree-confirmed: {msg}");
+    assert!(
+        msg.contains("confirmed: true"),
+        "must be tree-confirmed: {msg}"
+    );
 
     // 2..6. All other five checks MUST remain clean on the exact same scratch copy.
     let layers_out = check_layers::check_layers(&env.repo, &roots).expect("check_layers");
@@ -526,7 +675,7 @@ fn second_asupersync_by_registry_fails() {
         "frob-core",
         "0",
         1,
-        "[dependencies]\nasupersync = \"=0.6.2\"\n",
+        "[dependencies]\nasupersync = { version = \"=0.6.2\", default-features = false }\n",
         None,
     );
     env.write_crate(
@@ -534,7 +683,7 @@ fn second_asupersync_by_registry_fails() {
         "frob-verbs",
         "6",
         4,
-        "[dependencies]\nfrob-core = { path = \"../frob-core\" }\nsib-reg = { path = \"../../../sib-reg\" }\n",
+        "[dependencies]\nfrob-core = { path = \"../frob-core\" }\nsib-reg = { path = \"../../../sib-reg\", default-features = false }\n",
         Some("frob"),
     );
     let extra_fd = format!(
@@ -578,7 +727,7 @@ fn same_version_two_sources_fails() {
         "frob-core",
         "0",
         1,
-        "[dependencies]\nasupersync = \"=0.6.2\"\n",
+        "[dependencies]\nasupersync = { version = \"=0.6.2\", default-features = false }\n",
         None,
     );
     env.write_crate(
@@ -586,7 +735,7 @@ fn same_version_two_sources_fails() {
         "frob-verbs",
         "6",
         4,
-        "[dependencies]\nfrob-core = { path = \"../frob-core\" }\nsib-path = { path = \"../../../sib-path\" }\n",
+        "[dependencies]\nfrob-core = { path = \"../frob-core\" }\nsib-path = { path = \"../../../sib-path\", default-features = false }\n",
         Some("frob"),
     );
     let extra_fd = format!(
@@ -610,7 +759,10 @@ fn same_version_two_sources_fails() {
     let msg = &outcome.findings[0].message;
     assert!(msg.contains("0.6.2"), "must name version 0.6.2: {msg}");
     assert!(msg.contains("path:"), "must distinguish path source: {msg}");
-    assert!(msg.contains("registry"), "must distinguish registry source: {msg}");
+    assert!(
+        msg.contains("registry"),
+        "must distinguish registry source: {msg}"
+    );
     assert!(msg.contains("confirmed: true"), "must be confirmed: {msg}");
 }
 
@@ -634,7 +786,7 @@ fn binary_scoped_duplicate_caught() {
         "frob-core",
         "0",
         1,
-        "[dependencies]\nasupersync = \"=0.6.2\"\n",
+        "[dependencies]\nasupersync = { version = \"=0.6.2\", default-features = false }\n",
         None,
     );
     env.write_crate(
@@ -642,7 +794,7 @@ fn binary_scoped_duplicate_caught() {
         "frob-verbs",
         "6",
         4,
-        "[dependencies]\nfrob-core = { path = \"../frob-core\" }\nsib-opt = { path = \"../../../sib-opt\", optional = true }\n\n[features]\ndefault = []\nwith-alt = [\"dep:sib-opt\"]\n",
+        "[dependencies]\nfrob-core = { path = \"../frob-core\" }\nsib-opt = { path = \"../../../sib-opt\", default-features = false, optional = true }\n\n[features]\ndefault = []\nwith-alt = [\"dep:sib-opt\"]\n",
         Some("frob"),
     );
     env.write_crate(
@@ -755,7 +907,10 @@ fn binary_without_runtime_reports_none() {
         "binary without asupersync must not be a finding, got {:?}",
         outcome.findings
     );
-    assert_eq!(binary_fact_str(&outcome.facts, "xtask", "asupersync"), "none");
+    assert_eq!(
+        binary_fact_str(&outcome.facts, "xtask", "asupersync"),
+        "none"
+    );
 }
 
 #[test]
@@ -789,7 +944,10 @@ fn version_mismatch_is_not_reported_here() {
         "single asupersync differing from stack lock version must NOT be a check-deps finding, got {:?}",
         outcome.findings
     );
-    assert_eq!(binary_fact_str(&outcome.facts, "frob", "asupersync"), "0.6.2");
+    assert_eq!(
+        binary_fact_str(&outcome.facts, "frob", "asupersync"),
+        "0.6.2"
+    );
 }
 
 #[test]
@@ -813,7 +971,7 @@ fn unification_only_candidate_not_reported() {
         "frob-core",
         "0",
         1,
-        "[dependencies]\nasupersync = \"=0.6.2\"\nsib-alt = { path = \"../../../sib-alt\", optional = true }\n\n[features]\ndefault = []\nalt-asup = [\"dep:sib-alt\"]\n",
+        "[dependencies]\nasupersync = { version = \"=0.6.2\", default-features = false }\nsib-alt = { path = \"../../../sib-alt\", default-features = false, optional = true }\n\n[features]\ndefault = []\nalt-asup = [\"dep:sib-alt\"]\n",
         None,
     );
     // Binary A: depends on frob-core with default features only (links ONLY 0.6.2).
@@ -891,6 +1049,77 @@ fn unification_only_candidate_not_reported() {
     );
 }
 
+#[test]
+fn unification_phantom_single_asupersync_cleared() {
+    // Workspace feature unification causes a shared library crate (`frob-verbs`) whose default
+    // feature pulls `asupersync` to appear in `cargo metadata`'s resolve closure of a binary
+    // (`xtask`) that depends on `frob-verbs` with `default-features = false, features = ["registry-only"]`.
+    // Per-package `cargo tree` confirmation must clear the phantom so `xtask` reports `"none"`,
+    // while `frob` (which enables default features) still reports `"0.6.2"`.
+    let env = SynthEnv::new("unification-phantom-single");
+    env.add_reg_crate("asupersync", "0.6.2", "");
+    env.write_workspace(&["crates/*"], false);
+    env.write_crate(
+        "crates/frob-verbs",
+        "frob-verbs",
+        "6",
+        4,
+        "[dependencies]\nasupersync = { version = \"=0.6.2\", default-features = false, optional = true }\n\n[features]\ndefault = [\"runtime\"]\nregistry-only = []\nruntime = [\"dep:asupersync\"]\n",
+        None,
+    );
+    env.write_crate(
+        "crates/frob-cli",
+        "frob-cli",
+        "7",
+        2,
+        "[dependencies]\nfrob-verbs = { path = \"../frob-verbs\" }\n",
+        Some("frob"),
+    );
+    env.write_crate(
+        "crates/xtask",
+        "xtask",
+        "7",
+        5,
+        "[dependencies]\nfrob-verbs = { path = \"../frob-verbs\", default-features = false, features = [\"registry-only\"] }\n",
+        Some("xtask"),
+    );
+    env.write_stack_lock("=0.6.2", "");
+    env.generate_lockfile();
+
+    let ws = WorkspaceRoot::core(&env.repo);
+    let resolved = load_resolved_metadata(&env.repo, &ws).expect("resolved metadata");
+    let xtask_id = resolved
+        .packages
+        .iter()
+        .find(|(_, p)| p.name == "xtask")
+        .map(|(id, _)| id.clone())
+        .expect("xtask id");
+    assert_eq!(
+        collect_binary_asupersync_closure(&resolved, &xtask_id).len(),
+        1,
+        "workspace resolve must over-approximate xtask with 1 phantom asupersync"
+    );
+
+    let outcome = check_deps(&env.repo, &[ws]).expect("check_deps");
+    assert!(
+        outcome.findings.is_empty(),
+        "clean workspace with phantom unification must pass, got {:?}",
+        outcome.findings
+    );
+    assert_eq!(
+        binary_fact_str(&outcome.facts, "xtask", "asupersync"),
+        "none"
+    );
+    assert_eq!(
+        binary_fact_str(&outcome.facts, "xtask", "asupersync_source"),
+        "none"
+    );
+    assert_eq!(
+        binary_fact_str(&outcome.facts, "frob", "asupersync"),
+        "0.6.2"
+    );
+}
+
 // ============================================================================
 // 2. Airlock feature groups (INV-SUITE-01, dynamic `frob-fsim/contract.toml`)
 // ============================================================================
@@ -923,7 +1152,9 @@ fn group_allow_list() {
         };
         let env_pass = SynthEnv::new(&format!("grp-pass-{}", rec.name));
         env_pass.write_workspace(&["crates/*"], false);
-        env_pass.install_real_contract_frob_fsim("[\"referee\", \"geometry\", \"ledger\", \"mode-inproc\"]");
+        env_pass.install_real_contract_frob_fsim(
+            "[\"referee\", \"geometry\", \"ledger\", \"mode-inproc\"]",
+        );
         let pass_toml = if rec.dev_only {
             format!(
                 "[dev-dependencies]\nfrob-fsim = {{ path = \"../frob-fsim\", default-features = false, features = [\"{}\"] }}\n",
@@ -946,8 +1177,8 @@ fn group_allow_list() {
         env_pass.write_stack_lock("=0.6.2", "");
         env_pass.generate_lockfile();
 
-        let pass_out =
-            check_deps(&env_pass.repo, &[WorkspaceRoot::core(&env_pass.repo)]).expect("check_deps pass");
+        let pass_out = check_deps(&env_pass.repo, &[WorkspaceRoot::core(&env_pass.repo)])
+            .expect("check_deps pass");
         assert!(
             pass_out.findings.is_empty(),
             "listed crate `{allowed_crate}` enabling `{}` must pass, got {:?}",
@@ -967,7 +1198,9 @@ fn group_allow_list() {
         };
         let env_fail = SynthEnv::new(&format!("grp-fail-{}", rec.name));
         env_fail.write_workspace(&["crates/*"], false);
-        env_fail.install_real_contract_frob_fsim("[\"referee\", \"geometry\", \"ledger\", \"mode-inproc\"]");
+        env_fail.install_real_contract_frob_fsim(
+            "[\"referee\", \"geometry\", \"ledger\", \"mode-inproc\"]",
+        );
         let fail_toml = format!(
             "[dependencies]\nfrob-fsim = {{ path = \"../frob-fsim\", default-features = false }}\n\n[features]\ndefault = []\nairlock-{} = [\"frob-fsim/{}\"]\n",
             rec.name, rec.name
@@ -983,8 +1216,8 @@ fn group_allow_list() {
         env_fail.write_stack_lock("=0.6.2", "");
         env_fail.generate_lockfile();
 
-        let fail_out =
-            check_deps(&env_fail.repo, &[WorkspaceRoot::core(&env_fail.repo)]).expect("check_deps fail");
+        let fail_out = check_deps(&env_fail.repo, &[WorkspaceRoot::core(&env_fail.repo)])
+            .expect("check_deps fail");
         assert_eq!(
             rules_of(&fail_out.findings),
             vec![RULE_FSIM_GROUP_NOT_ALLOWED],
@@ -1004,7 +1237,9 @@ fn group_allow_list() {
     // Also verify `harness` (dev_only) fails even for a listed test_consumer if placed in [dependencies].
     let env_dev_only = SynthEnv::new("grp-harness-normal-fails");
     env_dev_only.write_workspace(&["crates/*"], false);
-    env_dev_only.install_real_contract_frob_fsim("[\"referee\", \"geometry\", \"ledger\", \"mode-inproc\"]");
+    env_dev_only.install_real_contract_frob_fsim(
+        "[\"referee\", \"geometry\", \"ledger\", \"mode-inproc\"]",
+    );
     env_dev_only.write_crate(
         "crates/frob-conformance",
         "frob-conformance",
@@ -1015,9 +1250,15 @@ fn group_allow_list() {
     );
     env_dev_only.write_stack_lock("=0.6.2", "");
     env_dev_only.generate_lockfile();
-    let dev_out = check_deps(&env_dev_only.repo, &[WorkspaceRoot::core(&env_dev_only.repo)])
-        .expect("check_deps dev_only");
-    assert_eq!(rules_of(&dev_out.findings), vec![RULE_FSIM_GROUP_NOT_ALLOWED]);
+    let dev_out = check_deps(
+        &env_dev_only.repo,
+        &[WorkspaceRoot::core(&env_dev_only.repo)],
+    )
+    .expect("check_deps dev_only");
+    assert_eq!(
+        rules_of(&dev_out.findings),
+        vec![RULE_FSIM_GROUP_NOT_ALLOWED]
+    );
 }
 
 #[test]
@@ -1025,10 +1266,13 @@ fn default_groups_are_three() {
     // 1. Canonical 3 default groups + non-group `mode-inproc` passes.
     let env_ok = SynthEnv::new("default-set-ok");
     env_ok.write_workspace(&["crates/*"], false);
-    env_ok.install_real_contract_frob_fsim("[\"referee\", \"geometry\", \"ledger\", \"mode-inproc\"]");
+    env_ok.install_real_contract_frob_fsim(
+        "[\"referee\", \"geometry\", \"ledger\", \"mode-inproc\"]",
+    );
     env_ok.write_stack_lock("=0.6.2", "");
     env_ok.generate_lockfile();
-    let ok_out = check_deps(&env_ok.repo, &[WorkspaceRoot::core(&env_ok.repo)]).expect("check_deps");
+    let ok_out =
+        check_deps(&env_ok.repo, &[WorkspaceRoot::core(&env_ok.repo)]).expect("check_deps");
     assert!(ok_out.findings.is_empty(), "got {:?}", ok_out.findings);
 
     // 2. Adding a fourth group (`optimize`) to `default` fails `fsim.default-set` only.
@@ -1049,8 +1293,8 @@ fn default_groups_are_three() {
     env_missing.install_real_contract_frob_fsim("[\"referee\", \"geometry\", \"mode-inproc\"]");
     env_missing.write_stack_lock("=0.6.2", "");
     env_missing.generate_lockfile();
-    let miss_out =
-        check_deps(&env_missing.repo, &[WorkspaceRoot::core(&env_missing.repo)]).expect("check_deps");
+    let miss_out = check_deps(&env_missing.repo, &[WorkspaceRoot::core(&env_missing.repo)])
+        .expect("check_deps");
     assert_eq!(rules_of(&miss_out.findings), vec![RULE_FSIM_DEFAULT_SET]);
 }
 
@@ -1061,7 +1305,9 @@ fn on_by_default_lists_are_explicit() {
     for grp in ["referee", "geometry"] {
         let env = SynthEnv::new(&format!("default-list-spec-{grp}"));
         env.write_workspace(&["crates/*"], false);
-        env.install_real_contract_frob_fsim("[\"referee\", \"geometry\", \"ledger\", \"mode-inproc\"]");
+        env.install_real_contract_frob_fsim(
+            "[\"referee\", \"geometry\", \"ledger\", \"mode-inproc\"]",
+        );
         env.write_crate(
             "crates/frob-spec",
             "frob-spec",
@@ -1085,7 +1331,9 @@ fn on_by_default_lists_are_explicit() {
 
     let env_scene = SynthEnv::new("default-list-scene-geometry");
     env_scene.write_workspace(&["crates/*"], false);
-    env_scene.install_real_contract_frob_fsim("[\"referee\", \"geometry\", \"ledger\", \"mode-inproc\"]");
+    env_scene.install_real_contract_frob_fsim(
+        "[\"referee\", \"geometry\", \"ledger\", \"mode-inproc\"]",
+    );
     env_scene.write_crate(
         "crates/frob-scene",
         "frob-scene",
@@ -1096,7 +1344,8 @@ fn on_by_default_lists_are_explicit() {
     );
     env_scene.write_stack_lock("=0.6.2", "");
     env_scene.generate_lockfile();
-    let out = check_deps(&env_scene.repo, &[WorkspaceRoot::core(&env_scene.repo)]).expect("check_deps");
+    let out =
+        check_deps(&env_scene.repo, &[WorkspaceRoot::core(&env_scene.repo)]).expect("check_deps");
     assert!(
         out.findings.is_empty(),
         "frob-scene enabling geometry must pass, got {:?}",
@@ -1110,7 +1359,9 @@ fn optional_group_default_on() {
     //    `frob-opt`, `optimize`, and "plain declaration".
     let env_plain = SynthEnv::new("opt-default-plain");
     env_plain.write_workspace(&["crates/*"], false);
-    env_plain.install_real_contract_frob_fsim("[\"referee\", \"geometry\", \"ledger\", \"mode-inproc\"]");
+    env_plain.install_real_contract_frob_fsim(
+        "[\"referee\", \"geometry\", \"ledger\", \"mode-inproc\"]",
+    );
     env_plain.write_crate(
         "crates/frob-opt",
         "frob-opt",
@@ -1136,7 +1387,9 @@ fn optional_group_default_on() {
     // 2. `frob-opt` `default = ["airlock-optimize"]`, `airlock-optimize = ["frob-fsim/optimize"]`.
     let env_direct = SynthEnv::new("opt-default-direct-feat");
     env_direct.write_workspace(&["crates/*"], false);
-    env_direct.install_real_contract_frob_fsim("[\"referee\", \"geometry\", \"ledger\", \"mode-inproc\"]");
+    env_direct.install_real_contract_frob_fsim(
+        "[\"referee\", \"geometry\", \"ledger\", \"mode-inproc\"]",
+    );
     env_direct.write_crate(
         "crates/frob-opt",
         "frob-opt",
@@ -1162,7 +1415,9 @@ fn optional_group_default_on() {
     // 3. Transitive `default = ["full"]`, `full = ["airlock-optimize"]`.
     let env_trans = SynthEnv::new("opt-default-transitive");
     env_trans.write_workspace(&["crates/*"], false);
-    env_trans.install_real_contract_frob_fsim("[\"referee\", \"geometry\", \"ledger\", \"mode-inproc\"]");
+    env_trans.install_real_contract_frob_fsim(
+        "[\"referee\", \"geometry\", \"ledger\", \"mode-inproc\"]",
+    );
     env_trans.write_crate(
         "crates/frob-opt",
         "frob-opt",
@@ -1191,7 +1446,9 @@ fn optional_group_default_on() {
     // 4. `airlock-optimize` outside `default` -> 0 findings.
     let env_off = SynthEnv::new("opt-default-off");
     env_off.write_workspace(&["crates/*"], false);
-    env_off.install_real_contract_frob_fsim("[\"referee\", \"geometry\", \"ledger\", \"mode-inproc\"]");
+    env_off.install_real_contract_frob_fsim(
+        "[\"referee\", \"geometry\", \"ledger\", \"mode-inproc\"]",
+    );
     env_off.write_crate(
         "crates/frob-opt",
         "frob-opt",
@@ -1227,13 +1484,17 @@ fn optional_group_default_on() {
     ] {
         let env_unlisted = SynthEnv::new(&format!("opt-unlisted-gait-{tag}"));
         env_unlisted.write_workspace(&["crates/*"], false);
-        env_unlisted
-            .install_real_contract_frob_fsim("[\"referee\", \"geometry\", \"ledger\", \"mode-inproc\"]");
+        env_unlisted.install_real_contract_frob_fsim(
+            "[\"referee\", \"geometry\", \"ledger\", \"mode-inproc\"]",
+        );
         env_unlisted.write_crate("crates/frob-gait", "frob-gait", "4", 3, toml, None);
         env_unlisted.write_stack_lock("=0.6.2", "");
         env_unlisted.generate_lockfile();
-        let out_u = check_deps(&env_unlisted.repo, &[WorkspaceRoot::core(&env_unlisted.repo)])
-            .expect("check_deps unlisted");
+        let out_u = check_deps(
+            &env_unlisted.repo,
+            &[WorkspaceRoot::core(&env_unlisted.repo)],
+        )
+        .expect("check_deps unlisted");
         assert_eq!(
             rules_of(&out_u.findings),
             vec![RULE_FSIM_GROUP_NOT_ALLOWED],
@@ -1241,6 +1502,31 @@ fn optional_group_default_on() {
             out_u.findings
         );
     }
+
+    // 6. Listed consumer enabling optional `optimize` (which implies child group `optimize-race`)
+    //    strictly in `[dev-dependencies]` must produce 0 findings (no false positive on child group).
+    let env_dev = SynthEnv::new("opt-dev-only-child-group");
+    env_dev.write_workspace(&["crates/*"], false);
+    env_dev.install_real_contract_frob_fsim(
+        "[\"referee\", \"geometry\", \"ledger\", \"mode-inproc\"]",
+    );
+    env_dev.write_crate(
+        "crates/frob-opt",
+        "frob-opt",
+        "4",
+        7,
+        "[dev-dependencies]\nfrob-fsim = { path = \"../frob-fsim\", default-features = false, features = [\"optimize\"] }\n",
+        None,
+    );
+    env_dev.write_stack_lock("=0.6.2", "");
+    env_dev.generate_lockfile();
+    let out_dev = check_deps(&env_dev.repo, &[WorkspaceRoot::core(&env_dev.repo)])
+        .expect("check_deps dev-only optimize");
+    assert!(
+        out_dev.findings.is_empty(),
+        "dev-only optimize usage must not false-positive on child group optimize-race, got {:?}",
+        out_dev.findings
+    );
 }
 
 #[test]
@@ -1287,7 +1573,8 @@ fn airlock_fixture_frob_dyn_structure_refused() {
     );
     let scratch_contract = scratch.join("contract.toml");
     write_file(&scratch_contract, &amended_toml);
-    let amended_groups = load_airlock_groups(&scratch_contract).expect("load amended contract.toml");
+    let amended_groups =
+        load_airlock_groups(&scratch_contract).expect("load amended contract.toml");
     let amended_findings = check_airlock_manifest_file(&fixture_path, fixture_rel, &amended_groups)
         .expect("check fixture against amended contract.toml");
     assert!(
@@ -1363,8 +1650,8 @@ fn tier_feature_in_default_fails() {
     env_unnamed.write_stack_lock("=0.6.2", "");
     env_unnamed.generate_lockfile();
 
-    let out2 =
-        check_deps(&env_unnamed.repo, &[WorkspaceRoot::core(&env_unnamed.repo)]).expect("check_deps");
+    let out2 = check_deps(&env_unnamed.repo, &[WorkspaceRoot::core(&env_unnamed.repo)])
+        .expect("check_deps");
     let rules = rules_of(&out2.findings);
     assert!(
         rules.contains(&RULE_TIER_DEFAULT_ON),
@@ -1496,7 +1783,7 @@ fn all_features_conflict_fails() {
         "frob-core",
         "0",
         1,
-        "[dependencies]\ndummy-pin = \"=1.0.151\"\n",
+        "[dependencies]\ndummy-pin = { version = \"=1.0.151\", default-features = false }\n",
         None,
     );
     let extra_fd = format!(
@@ -1512,20 +1799,32 @@ fn all_features_conflict_fails() {
     );
     env_ok.write_stack_lock("=0.6.2", &extra_fd);
     env_ok.generate_lockfile();
-    let ok_out = check_deps(&env_ok.repo, &[WorkspaceRoot::core(&env_ok.repo)]).expect("baseline ok");
-    assert!(ok_out.findings.is_empty(), "baseline must pass: {:?}", ok_out.findings);
+    let ok_out =
+        check_deps(&env_ok.repo, &[WorkspaceRoot::core(&env_ok.repo)]).expect("baseline ok");
+    assert!(
+        ok_out.findings.is_empty(),
+        "baseline must pass: {:?}",
+        ok_out.findings
+    );
 
-    // Planted second exact pin `=1.0.154` behind an optional feature conflicts with `=1.0.151`.
+    // Planted second exact pin `=1.0.154` behind an admitted optional sibling conflicts with `=1.0.151`
+    // only when `--all-features` is enabled (all direct L-4 edges stay clean).
     let env_bad = SynthEnv::new("all-features-conflict");
     env_bad.add_reg_crate("dummy-pin", "1.0.151", "");
     env_bad.add_reg_crate("dummy-pin", "1.0.154", "");
+    env_bad.write_sibling_crate(
+        "sib-pin",
+        "sib-pin",
+        "0.1.0",
+        "[dependencies]\ndummy-pin = \"=1.0.154\"\n",
+    );
     env_bad.write_workspace(&["crates/*"], false);
     env_bad.write_crate(
         "crates/frob-core",
         "frob-core",
         "0",
         1,
-        "[dependencies]\ndummy-pin = \"=1.0.151\"\n",
+        "[dependencies]\ndummy-pin = { version = \"=1.0.151\", default-features = false }\n",
         None,
     );
     env_bad.write_crate(
@@ -1533,10 +1832,24 @@ fn all_features_conflict_fails() {
         "frob-opt",
         "4",
         7,
-        "[dependencies]\ndummy-pin = { version = \"=1.0.154\", optional = true }\n\n[features]\ndefault = []\nopt-pin = [\"dep:dummy-pin\"]\n",
+        "[dependencies]\nsib-pin = { path = \"../../../sib-pin\", default-features = false, optional = true }\n\n[features]\ndefault = []\nopt-pin = [\"dep:sib-pin\"]\n",
         None,
     );
-    env_bad.write_stack_lock("=0.6.2", &extra_fd);
+    let extra_fd_bad = format!(
+        "{extra_fd}\n\
+         [[foundation]]\n\
+         id = \"FD-SIBPIN\"\n\
+         name = \"sib-pin\"\n\
+         posture = \"consume-path\"\n\
+         path = \"../sib-pin\"\n\
+         git_rev = \"{SAMPLE_GIT_REV}\"\n\
+         toolchain = \"nightly-2026-08-31\"\n\
+         confined_to = [\"frob-opt\"]\n\
+         admission_gate = \"INT-SIBPIN-01\"\n\
+         receipt = \"{SAMPLE_RECEIPT}\"\n\
+         fallback = \"synthetic fallback\"\n"
+    );
+    env_bad.write_stack_lock("=0.6.2", &extra_fd_bad);
     env_bad.write_cargo_config();
 
     let bad_out = check_deps(&env_bad.repo, &[WorkspaceRoot::core(&env_bad.repo)])

@@ -99,14 +99,7 @@ impl SuiteEnv {
         write_file(&self.repo.join("Cargo.toml"), &toml);
     }
 
-    fn write_crate(
-        &self,
-        rel_dir: &str,
-        name: &str,
-        layer_toml: &str,
-        rank: u8,
-        extra_toml: &str,
-    ) {
+    fn write_crate(&self, rel_dir: &str, name: &str, layer_toml: &str, rank: u8, extra_toml: &str) {
         let dir = self.repo.join(rel_dir);
         let meta = if layer_toml.is_empty() {
             String::new()
@@ -214,7 +207,9 @@ fn denies_asupersync_0_5_0() {
     let out = check_deps(&env.repo, &[WorkspaceRoot::core(&env.repo)]).expect("check_deps");
     assert_eq!(rules_of(&out.findings), vec![RULE_ASUP_V0_5_0]);
     assert!(
-        out.findings[0].message.contains("frob-lie -> fs-ga -> asupersync"),
+        out.findings[0]
+            .message
+            .contains("frob-lie -> fs-ga -> asupersync"),
         "expected full dependency path in message: {}",
         out.findings[0].message
     );
@@ -291,13 +286,16 @@ fn denies_asupersync_0_5_0_in_lock_unlinked() {
     unused_patch.write_crate("crates/frob-core", "frob-core", "0", 1, "");
     unused_patch.copy_real_stack_lock();
     unused_patch.generate_lockfile(&unused_patch.repo);
-    let mut lock_txt =
-        fs::read_to_string(unused_patch.repo.join("Cargo.lock")).expect("read generated Cargo.lock");
+    let mut lock_txt = fs::read_to_string(unused_patch.repo.join("Cargo.lock"))
+        .expect("read generated Cargo.lock");
     lock_txt.push_str("\n[[patch.unused]]\nname = \"asupersync\"\nversion = \"0.5.0\"\n");
     write_file(&unused_patch.repo.join("Cargo.lock"), &lock_txt);
 
-    let out_unused = check_deps(&unused_patch.repo, &[WorkspaceRoot::core(&unused_patch.repo)])
-        .expect("check_deps with [[patch.unused]]");
+    let out_unused = check_deps(
+        &unused_patch.repo,
+        &[WorkspaceRoot::core(&unused_patch.repo)],
+    )
+    .expect("check_deps with [[patch.unused]]");
     assert_eq!(rules_of(&out_unused.findings), vec![RULE_ASUP_V0_5_0]);
     assert_eq!(out_unused.findings[0].path, "Cargo.lock");
 
@@ -395,9 +393,16 @@ asupersync-executor = []
     bad.generate_lockfile(&bad.repo);
 
     let out_bad = check_deps(&bad.repo, &[WorkspaceRoot::core(&bad.repo)]).expect("bad ftui");
-    assert_eq!(rules_of(&out_bad.findings), vec![RULE_FTUI_EXECUTOR_FEATURE]);
+    assert_eq!(
+        rules_of(&out_bad.findings),
+        vec![RULE_FTUI_EXECUTOR_FEATURE]
+    );
     assert!(out_bad.findings[0].message.contains("asupersync-executor"));
-    assert!(out_bad.findings[0].message.contains("frob-tui -> ftui-runtime"));
+    assert!(
+        out_bad.findings[0]
+            .message
+            .contains("frob-tui -> ftui-runtime")
+    );
 
     // Plant 2b: `ftui-runtime/asupersync-executor` hidden behind an optional feature is caught by `--all-features`.
     let opt_bad = SuiteEnv::new("ftui-executor-optional-feat");
@@ -417,7 +422,10 @@ asupersync-executor = []
 
     let out_opt =
         check_deps(&opt_bad.repo, &[WorkspaceRoot::core(&opt_bad.repo)]).expect("opt ftui");
-    assert_eq!(rules_of(&out_opt.findings), vec![RULE_FTUI_EXECUTOR_FEATURE]);
+    assert_eq!(
+        rules_of(&out_opt.findings),
+        vec![RULE_FTUI_EXECUTOR_FEATURE]
+    );
 
     // Plant 2c: direct frankentui dependency from a crate other than `frob-tui` fails `ftui.executor-feature`.
     let wrong_crate = SuiteEnv::new("ftui-outside-frob-tui");
@@ -436,7 +444,10 @@ asupersync-executor = []
 
     let out_wrong =
         check_deps(&wrong_crate.repo, &[WorkspaceRoot::core(&wrong_crate.repo)]).expect("wrong");
-    assert_eq!(rules_of(&out_wrong.findings), vec![RULE_FTUI_EXECUTOR_FEATURE]);
+    assert_eq!(
+        rules_of(&out_wrong.findings),
+        vec![RULE_FTUI_EXECUTOR_FEATURE]
+    );
     assert_eq!(out_wrong.findings[0].subject, "frob-cli -> ftui-runtime");
 }
 
@@ -448,14 +459,54 @@ asupersync-executor = []
 fn denies_never_dependency_sibling() {
     // Parameterized over all eight never-dependency sibling directories from N33c-09.
     let cases: &[(&str, &str, &str, &str)] = &[
-        ("frankenjax", "frankenjax/crates/fj-egraph", "fj-egraph", "crates/frob-design"),
-        ("franken_threed", "franken_threed/crates/f3d-math", "f3d-math", "crates/frob-scene"),
-        ("franken_textiles", "franken_textiles/crates/ftx-drape", "ftx-drape", "crates/frob-dyn"),
-        ("franken_firmware", "franken_firmware/crates/franken-hal", "franken-hal", "crates/frob-dyn"),
-        ("franken_networkx", "franken_networkx/crates/fnx-algorithms", "fnx-algorithms", "crates/frob-design"),
-        ("franken_markdown", "franken_markdown", "franken_markdown", "crates/frob-chronicle"),
-        ("frankenmermaid", "frankenmermaid/crates/fm-core", "fm-core", "crates/frob-chronicle"),
-        ("franken_surveillance_system", "franken_surveillance_system/crates/fss-twin", "fss-twin", "crates/frob-scene"),
+        (
+            "frankenjax",
+            "frankenjax/crates/fj-egraph",
+            "fj-egraph",
+            "crates/frob-design",
+        ),
+        (
+            "franken_threed",
+            "franken_threed/crates/f3d-math",
+            "f3d-math",
+            "crates/frob-scene",
+        ),
+        (
+            "franken_textiles",
+            "franken_textiles/crates/ftx-drape",
+            "ftx-drape",
+            "crates/frob-dyn",
+        ),
+        (
+            "franken_firmware",
+            "franken_firmware/crates/franken-hal",
+            "franken-hal",
+            "crates/frob-dyn",
+        ),
+        (
+            "franken_networkx",
+            "franken_networkx/crates/fnx-algorithms",
+            "fnx-algorithms",
+            "crates/frob-design",
+        ),
+        (
+            "franken_markdown",
+            "franken_markdown",
+            "franken_markdown",
+            "crates/frob-chronicle",
+        ),
+        (
+            "frankenmermaid",
+            "frankenmermaid/crates/fm-core",
+            "fm-core",
+            "crates/frob-chronicle",
+        ),
+        (
+            "franken_surveillance_system",
+            "franken_surveillance_system/crates/fss-twin",
+            "fss-twin",
+            "crates/frob-scene",
+        ),
     ];
     assert_eq!(cases.len(), NEVER_DEPENDENCY_SIBLINGS.len());
 
@@ -515,8 +566,15 @@ fn denies_never_dependency_sibling() {
         "expected derive/frob-derive to be discovered: {roots:?}"
     );
     let derive_out = check_deps(&derive_env.repo, &roots).expect("derive fj-egraph");
-    assert_eq!(rules_of(&derive_out.findings), vec![RULE_SUITE_FORBIDDEN_PACKAGE]);
-    assert!(derive_out.findings[0].message.contains("frob-derive -> fj-egraph"));
+    assert_eq!(
+        rules_of(&derive_out.findings),
+        vec![RULE_SUITE_FORBIDDEN_PACKAGE]
+    );
+    assert!(
+        derive_out.findings[0]
+            .message
+            .contains("frob-derive -> fj-egraph")
+    );
 
     // Registry-consumed fallback (when sibling is not by path) is also caught by package pattern.
     let reg_env = SuiteEnv::new("never-registry-fnx");
@@ -535,7 +593,10 @@ fn denies_never_dependency_sibling() {
 
     let reg_out =
         check_deps(&reg_env.repo, &[WorkspaceRoot::core(&reg_env.repo)]).expect("registry fnx");
-    assert_eq!(rules_of(&reg_out.findings), vec![RULE_SUITE_FORBIDDEN_PACKAGE]);
+    assert_eq!(
+        rules_of(&reg_out.findings),
+        vec![RULE_SUITE_FORBIDDEN_PACKAGE]
+    );
 }
 
 #[test]
@@ -544,7 +605,12 @@ fn catches_plant_behind_optional_feature() {
     // build enables is still caught via `--all-features` resolution.
     let env = SuiteEnv::new("optional-feature-cloth-oracle");
     env.write_workspace(&["crates/*"], &[]);
-    env.write_sibling_crate("franken_textiles/crates/ftx-drape", "ftx-drape", "0.1.0", "");
+    env.write_sibling_crate(
+        "franken_textiles/crates/ftx-drape",
+        "ftx-drape",
+        "0.1.0",
+        "",
+    );
     env.write_crate(
         "crates/frob-dyn",
         "frob-dyn",
@@ -654,7 +720,10 @@ fn forbidden_package_admitted_only_by_stack_lock_row() {
 
     let bad_out =
         check_deps(&bad_core.repo, &[WorkspaceRoot::core(&bad_core.repo)]).expect("core fails");
-    assert_eq!(rules_of(&bad_out.findings), vec![RULE_SUITE_FORBIDDEN_PACKAGE]);
+    assert_eq!(
+        rules_of(&bad_out.findings),
+        vec![RULE_SUITE_FORBIDDEN_PACKAGE]
+    );
 
     // Fail-closed: if `admission_gate = "none"`, even the listed workspace still fails!
     let no_gate = SuiteEnv::new("admitted-without-gate-fails");
@@ -681,7 +750,10 @@ fn forbidden_package_admitted_only_by_stack_lock_row() {
         ),
     ];
     let ng_out = check_deps(&no_gate.repo, &ng_roots).expect("no-gate fails");
-    assert_eq!(rules_of(&ng_out.findings), vec![RULE_SUITE_FORBIDDEN_PACKAGE]);
+    assert_eq!(
+        rules_of(&ng_out.findings),
+        vec![RULE_SUITE_FORBIDDEN_PACKAGE]
+    );
 
     // Admission-probe workspace under `tests/admission/` is outside checked workspaces.
     let probe = SuiteEnv::new("tests-admission-outside-checked");
@@ -823,7 +895,11 @@ fn denies_egg() {
     let out_trans =
         check_deps(&trans.repo, &[WorkspaceRoot::core(&trans.repo)]).expect("transitive egg");
     assert_eq!(rules_of(&out_trans.findings), vec![RULE_SUITE_EGG]);
-    assert!(out_trans.findings[0].message.contains("frob-lie -> fs-ga -> egg"));
+    assert!(
+        out_trans.findings[0]
+            .message
+            .contains("frob-lie -> fs-ga -> egg")
+    );
     assert!(out_trans.findings[0].message.contains("frankenjax"));
 }
 
@@ -1006,14 +1082,24 @@ fn clean_tree_passes_with_all_features_and_suite_rules() {
         String::from_utf8_lossy(&out),
         String::from_utf8_lossy(&err)
     );
-    assert!(err.is_empty(), "unexpected stderr: {}", String::from_utf8_lossy(&err));
+    assert!(
+        err.is_empty(),
+        "unexpected stderr: {}",
+        String::from_utf8_lossy(&err)
+    );
     validate_report_json(&out).expect("clean tree report must validate");
 
     // Verify CLI exits 2 (`EXIT_FINDINGS`) when a suite deny rule fires.
     let bad = SuiteEnv::new("cli-exit-2-suite");
     bad.write_workspace(&["crates/*"], &[]);
     bad.add_reg_crate("egg", "0.9.5", "");
-    bad.write_crate("crates/frob-kir", "frob-kir", "2", 1, "[dependencies]\negg = \"=0.9.5\"\n");
+    bad.write_crate(
+        "crates/frob-kir",
+        "frob-kir",
+        "2",
+        1,
+        "[dependencies]\negg = \"=0.9.5\"\n",
+    );
     bad.copy_real_stack_lock();
     bad.copy_real_siblings_register();
     bad.generate_lockfile(&bad.repo);
@@ -1029,4 +1115,40 @@ fn clean_tree_passes_with_all_features_and_suite_rules() {
     let code2 = cli::run(SUITE_COMMANDS, &args2, &mut out2, &mut err2);
     assert_eq!(code2, ExitCode::from(EXIT_FINDINGS));
     validate_report_json(&out2).expect("finding report must validate");
+}
+
+#[test]
+fn ignores_rch_scratch_lockfiles_under_repo_root() {
+    // RCH remote workers place temporary scratch fixtures under `.rch-tmp/` and
+    // `.rch-target-*/` inside `repo_root`. `asup.v0_5_0` lockfile scanning must ignore
+    // those directories just like `workspaces::walk_toolchain_files` does.
+    let env = SuiteEnv::new("rch-scratch-lock-ignored");
+    env.write_workspace(&["crates/*"], &[]);
+    env.write_crate("crates/frob-core", "frob-core", "0", 1, "");
+    env.copy_real_stack_lock();
+    env.copy_real_siblings_register();
+    env.generate_lockfile(&env.repo);
+
+    let poison_lock = "\
+version = 4
+
+[[package]]
+name = \"asupersync\"
+version = \"0.5.0\"
+";
+    write_file(
+        &env.repo.join(".rch-tmp/frob-agent/fixture/Cargo.lock"),
+        poison_lock,
+    );
+    write_file(
+        &env.repo.join(".rch-target-worker/fixture/Cargo.lock"),
+        poison_lock,
+    );
+
+    let outcome = check_deps(&env.repo, &[WorkspaceRoot::core(&env.repo)]).expect("check_deps");
+    assert!(
+        outcome.findings.is_empty(),
+        "lockfiles inside .rch-tmp / .rch-target-* must be ignored, got {:?}",
+        outcome.findings
+    );
 }

@@ -2798,19 +2798,21 @@ fn collect_committed_lockfiles(
             continue;
         };
         if path.is_dir() {
-            if matches!(
-                fname,
-                ".git"
-                    | "target"
-                    | ".beads"
-                    | ".ruff_cache"
-                    | ".ee"
-                    | ".local-implementation"
-                    | ".ntm"
-                    | "repro"
-                    | "planning"
-                    | "node_modules"
-            ) {
+            if fname.starts_with(".rch-")
+                || matches!(
+                    fname,
+                    ".git"
+                        | "target"
+                        | ".beads"
+                        | ".ruff_cache"
+                        | ".ee"
+                        | ".local-implementation"
+                        | ".ntm"
+                        | "repro"
+                        | "planning"
+                        | "node_modules"
+                )
+            {
                 continue;
             }
             if let Ok(rel) = path.strip_prefix(repo_root) {

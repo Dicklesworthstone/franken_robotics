@@ -209,7 +209,7 @@ d = tomllib.load(open(sys.argv[1], "rb"))
 print(d["toolchain"]["channel"])
 PY
 )"
-  cp "${E2E_REPO_ROOT}/rust-toolchain.toml" "${STEP_OUT_DIR}/rust-toolchain.toml"
+  cp "${E2E_REPO_ROOT}/rust-toolchain.toml" "${STEP_OUT_DIR}/rust-toolchain.snapshot.txt"
   e2e_assert_eq "toolchain_channel_present" "$([ -n "${TOOLCHAIN_CHANNEL}" ] && printf 1 || printf 0)" "1"
   e2e_assert_eq "stack_lock_digest_len" "${#STACK_LOCK_DIGEST}" "64"
 

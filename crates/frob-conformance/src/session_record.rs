@@ -14,7 +14,7 @@
 //!
 //! Determinism: D0. Prints nothing (rule L-7). Zero `unsafe`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
 use std::path::Path;
@@ -725,11 +725,26 @@ pub fn verify_siblings_unchanged(
             ),
         ));
     }
-    let before_map: BTreeMap<&str, (&str, Option<&str>)> = before
-        .iter()
-        .map(|s| (s.fd.as_str(), (s.rev.as_str(), s.tree_hash.as_deref())))
-        .collect();
+    let mut before_map: BTreeMap<&str, (&str, Option<&str>)> = BTreeMap::new();
+    for s in before {
+        if before_map
+            .insert(s.fd.as_str(), (s.rev.as_str(), s.tree_hash.as_deref()))
+            .is_some()
+        {
+            return Err(SessionValidationError::invalid(
+                format!("observation.siblings_before.{}", s.fd),
+                format!("duplicate sibling entry `{}` in pre-step snapshot", s.fd),
+            ));
+        }
+    }
+    let mut seen_after: BTreeSet<&str> = BTreeSet::new();
     for a in after {
+        if !seen_after.insert(a.fd.as_str()) {
+            return Err(SessionValidationError::invalid(
+                format!("observation.siblings_after.{}", a.fd),
+                format!("duplicate sibling entry `{}` in post-step snapshot", a.fd),
+            ));
+        }
         match before_map.get(a.fd.as_str()) {
             None => {
                 return Err(SessionValidationError::sibling_changed(
@@ -825,6 +840,7 @@ pub fn validate_against_repo(
                 "referenced receipt lacks `siblings` array",
             )
         })?;
+    let mut receipt_drift: BTreeMap<&str, DriftClass> = BTreeMap::new();
     for (idx, sib) in siblings.iter().enumerate() {
         let fd = sib.get("fd").and_then(JsonValue::as_str).ok_or_else(|| {
             SessionValidationError::invalid(
@@ -848,14 +864,37 @@ pub fn validate_against_repo(
                 format!("invalid drift class `{cls_raw}` in receipt"),
             )
         })?;
-        if let Some(&recorded_cls) = record.observation.drift_classes.get(fd)
-            && recorded_cls != cls
-        {
+        if receipt_drift.insert(fd, cls).is_some() {
+            return Err(SessionValidationError::invalid(
+                format!("receipt.siblings[{idx}].fd"),
+                format!("duplicate sibling `{fd}` in referenced receipt"),
+            ));
+        }
+        match record.observation.drift_classes.get(fd) {
+            None => {
+                return Err(SessionValidationError::invalid(
+                    format!("observation.drift_classes.{fd}"),
+                    format!(
+                        "receipt sibling `{fd}` (class `{cls}`) is missing from record observation.drift_classes"
+                    ),
+                ));
+            }
+            Some(&recorded_cls) if recorded_cls != cls => {
+                return Err(SessionValidationError::invalid(
+                    format!("observation.drift_classes.{fd}"),
+                    format!(
+                        "drift class mismatch for `{fd}`: record has `{recorded_cls}` but receipt has `{cls}`"
+                    ),
+                ));
+            }
+            Some(_) => {}
+        }
+    }
+    for fd in record.observation.drift_classes.keys() {
+        if !receipt_drift.contains_key(fd.as_str()) {
             return Err(SessionValidationError::invalid(
                 format!("observation.drift_classes.{fd}"),
-                format!(
-                    "drift class mismatch for `{fd}`: record has `{recorded_cls}` but receipt has `{cls}`"
-                ),
+                format!("record lists sibling `{fd}` that is absent from referenced receipt"),
             ));
         }
     }
@@ -889,7 +928,9 @@ impl Canonical for SessionStepRecord {
                         co.str("name", &cmd.name)?;
                         co.str("stderr_digest", &cmd.stderr_digest)?;
                         co.str("stdout_digest", &cmd.stdout_digest)?;
-                        co.int53("wall_ms", cmd.wall_ms as i64)?;
+                        let wall_ms_i64 = i64::try_from(cmd.wall_ms)
+                            .map_err(|_| canon::CanonError::Int53OutOfRange { value: i64::MAX })?;
+                        co.int53("wall_ms", wall_ms_i64)?;
                         Ok(())
                     })?;
                 }
@@ -919,7 +960,9 @@ impl Canonical for SessionStepRecord {
                     Ok(())
                 })?;
                 ob.bool("no_local_compile", self.observation.no_local_compile)?;
-                ob.int53("packages", self.observation.packages as i64)?;
+                let packages_i64 = i64::try_from(self.observation.packages)
+                    .map_err(|_| canon::CanonError::Int53OutOfRange { value: i64::MAX })?;
+                ob.int53("packages", packages_i64)?;
                 ob.str("receipt_hash", &self.observation.receipt_hash)?;
                 ob.bool("receipt_regenerates", self.observation.receipt_regenerates)?;
                 ob.object("scratch_negative_check", |sc| {

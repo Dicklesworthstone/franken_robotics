@@ -160,6 +160,15 @@ impl<'a, D: BrickDirectory, P: BrickPool> CpuReferenceSampler<'a, D, P> {
     /// Bit-identical across debug/release and across Linux/macOS (`D1`).
     /// Zero heap allocation.
     pub fn sample_f64(&self, x: [f64; 3]) -> Result<FieldSample<f64>, BrickError> {
+        self.params.validate()?;
+        for &coord in &self.origin {
+            if !coord.is_finite() {
+                return Err(BrickError::NonFiniteInput {
+                    context: "sampler origin",
+                    value: coord,
+                });
+            }
+        }
         for &coord in &x {
             if !coord.is_finite() {
                 return Err(BrickError::NonFiniteInput {
@@ -178,13 +187,18 @@ impl<'a, D: BrickDirectory, P: BrickPool> CpuReferenceSampler<'a, D, P> {
         for axis in 0..3 {
             let rel = x[axis] - self.origin[axis];
             let c_f = (rel / s_coarse).floor();
-            if c_f < f64::from(i32::MIN) || c_f > f64::from(i32::MAX) {
+            if !c_f.is_finite() || c_f < f64::from(i32::MIN) || c_f > f64::from(i32::MAX) {
                 return Err(BrickError::InvalidCellCoord {
                     detail: "coarse cell coordinate overflows i32",
                 });
             }
             let c = c_f as i32;
             let u = (rel - f64::from(c) * s_coarse) / s_fine;
+            if !u.is_finite() {
+                return Err(BrickError::InvalidCellCoord {
+                    detail: "fine cell coordinate overflowed f64",
+                });
+            }
             // Guard against float edge rounding at upper boundary u == 8.0.
             let i_raw = u.floor();
             if i_raw >= (BRICK_DIM as f64) {
@@ -217,6 +231,7 @@ impl<'a, D: BrickDirectory, P: BrickPool> CpuReferenceSampler<'a, D, P> {
         fine: [u8; 3],
         frac: [f64; 3],
     ) -> Result<FieldSample<f64>, BrickError> {
+        self.params.validate()?;
         for axis in 0..3 {
             if usize::from(fine[axis]) >= BRICK_DIM {
                 return Err(BrickError::InvalidCellCoord {
@@ -365,10 +380,12 @@ impl<'a, D: BrickDirectory, P: BrickPool> CpuReferenceSampler<'a, D, P> {
             } else {
                 Saturation::DeepInside
             }
-        } else if value >= threshold {
-            Saturation::FarOutside
-        } else if value <= -threshold {
-            Saturation::DeepInside
+        } else if value.abs() >= threshold {
+            if value >= 0.0 {
+                Saturation::FarOutside
+            } else {
+                Saturation::DeepInside
+            }
         } else {
             Saturation::None
         };
@@ -384,6 +401,7 @@ impl<'a, D: BrickDirectory, P: BrickPool> CpuReferenceSampler<'a, D, P> {
 
     /// `f32` reference sampler for verifying the GPU `K-np-sdf` kernel (`N19b-01` §6).
     pub fn sample_f32(&self, x: [f32; 3]) -> Result<FieldSample<f32>, BrickError> {
+        self.params.validate()?;
         for &coord in &x {
             if !coord.is_finite() {
                 return Err(BrickError::NonFiniteInput {
@@ -394,13 +412,36 @@ impl<'a, D: BrickDirectory, P: BrickPool> CpuReferenceSampler<'a, D, P> {
         }
         let s_coarse = self.params.coarse_spacing_m as f32;
         let s_fine = self.params.fine_spacing_m as f32;
+        let t_f32 = self.params.truncation_m as f32;
+        if !s_coarse.is_normal()
+            || s_coarse <= 0.0
+            || !s_fine.is_normal()
+            || s_fine <= 0.0
+            || !t_f32.is_normal()
+            || t_f32 <= 0.0
+        {
+            return Err(BrickError::InvalidParams {
+                detail: "field parameters do not remain normal and positive in f32",
+            });
+        }
+        let mut origin_f32 = [0.0f32; 3];
+        for axis in 0..3 {
+            let o = self.origin[axis] as f32;
+            if !o.is_finite() {
+                return Err(BrickError::NonFiniteInput {
+                    context: "sample_f32 sampler origin",
+                    value: self.origin[axis],
+                });
+            }
+            origin_f32[axis] = o;
+        }
 
         let mut coarse = [0i32; 3];
         let mut fine = [0u8; 3];
         let mut frac = [0.0f32; 3];
 
         for axis in 0..3 {
-            let rel = x[axis] - (self.origin[axis] as f32);
+            let rel = x[axis] - origin_f32[axis];
             let c_f = (rel / s_coarse).floor();
             if !c_f.is_finite()
                 || f64::from(c_f) < f64::from(i32::MIN)
@@ -412,6 +453,11 @@ impl<'a, D: BrickDirectory, P: BrickPool> CpuReferenceSampler<'a, D, P> {
             }
             let c = c_f as i32;
             let u = (rel - (c as f32) * s_coarse) / s_fine;
+            if !u.is_finite() {
+                return Err(BrickError::InvalidCellCoord {
+                    detail: "fine cell coordinate overflowed f32",
+                });
+            }
             let i_raw = u.floor();
             if i_raw >= (BRICK_DIM as f32) {
                 coarse[axis] = c.checked_add(1).ok_or(BrickError::InvalidCellCoord {
@@ -509,7 +555,6 @@ impl<'a, D: BrickDirectory, P: BrickPool> CpuReferenceSampler<'a, D, P> {
         let nz = usize::from(tz >= 0.5);
         let region = corners[nx + 2 * ny + 4 * nz].region;
 
-        let t_f32 = self.params.truncation_m as f32;
         let threshold = t_f32 - bound;
         let saturated = if any_far_outside || any_deep_inside {
             if any_far_outside && !any_deep_inside {
@@ -521,10 +566,12 @@ impl<'a, D: BrickDirectory, P: BrickPool> CpuReferenceSampler<'a, D, P> {
             } else {
                 Saturation::DeepInside
             }
-        } else if value >= threshold {
-            Saturation::FarOutside
-        } else if value <= -threshold {
-            Saturation::DeepInside
+        } else if value.abs() >= threshold {
+            if value >= 0.0 {
+                Saturation::FarOutside
+            } else {
+                Saturation::DeepInside
+            }
         } else {
             Saturation::None
         };

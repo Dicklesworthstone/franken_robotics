@@ -859,3 +859,76 @@ fn metamorphic_coarse_cell_translation_and_f32_reference() {
         );
     }
 }
+
+#[test]
+fn saturation_sign_when_bound_exceeds_truncation_and_f32_narrowing_guards() {
+    // Regression test: when a brick's conservative error bound exceeds truncation_m
+    // (threshold = T - bound < 0), negative signed distances must classify as
+    // Saturation::DeepInside (never inverted to Saturation::FarOutside).
+    let params = FieldParams {
+        fine_spacing_m: 0.01,
+        coarse_spacing_m: 0.08,
+        truncation_m: 0.02,
+    };
+    let origin = [0.0, 0.0, 0.0];
+    let bound_m = 0.03; // legal (30,000 um <= 65,535 um), larger than T = 0.02 m
+
+    let (rec_neg, meta_neg) =
+        synthesize_brick(origin, params, [0, 0, 0], bound_m, |_| -0.005, |_| 1);
+    let (rec_pos, meta_pos) =
+        synthesize_brick(origin, params, [1, 0, 0], bound_m, |_| 0.005, |_| 2);
+    let recs = [rec_neg, rec_pos];
+    let metas = [meta_neg, meta_pos];
+    let pool = SliceBrickPool::new(&recs, &metas).expect("pool");
+    let mut dir = MapDirectory::new(Slot::FarOutside);
+    dir.insert([0, 0, 0], Slot::Brick(0));
+    dir.insert([1, 0, 0], Slot::Brick(1));
+    let sampler = CpuReferenceSampler::new(origin, params, &dir, &pool).expect("sampler");
+
+    let s_neg_f64 = sampler.sample_f64([0.025, 0.025, 0.025]).expect("neg f64");
+    assert!(s_neg_f64.value < 0.0);
+    assert_eq!(s_neg_f64.saturated, Saturation::DeepInside);
+
+    let s_neg_f32 = sampler.sample_f32([0.025, 0.025, 0.025]).expect("neg f32");
+    assert!(s_neg_f32.value < 0.0);
+    assert_eq!(s_neg_f32.saturated, Saturation::DeepInside);
+
+    let s_pos_f64 = sampler.sample_f64([0.105, 0.025, 0.025]).expect("pos f64");
+    assert!(s_pos_f64.value > 0.0);
+    assert_eq!(s_pos_f64.saturated, Saturation::FarOutside);
+
+    let s_pos_f32 = sampler.sample_f32([0.105, 0.025, 0.025]).expect("pos f32");
+    assert!(s_pos_f32.value > 0.0);
+    assert_eq!(s_pos_f32.saturated, Saturation::FarOutside);
+
+    // f64 coordinate subtraction overflow must be refused cleanly, not produce NaN.
+    let overflow_sampler = CpuReferenceSampler::new([-1.0e308, 0.0, 0.0], params, &dir, &pool)
+        .expect("overflow origin");
+    assert!(matches!(
+        overflow_sampler.sample_f64([1.0e308, 0.0, 0.0]),
+        Err(BrickError::InvalidCellCoord { .. })
+    ));
+
+    // f64 -> f32 narrowing underflow (0.0) and subnormal collapse on fine_spacing_m,
+    // plus overflow on origin, must all be refused cleanly.
+    for tiny_fine in [1.0e-50, 1.0e-45] {
+        let tiny_params = FieldParams {
+            fine_spacing_m: tiny_fine,
+            coarse_spacing_m: 8.0 * tiny_fine,
+            truncation_m: 10.0 * tiny_fine,
+        };
+        let tiny_sampler =
+            CpuReferenceSampler::new(origin, tiny_params, &dir, &pool).expect("tiny f64");
+        assert!(matches!(
+            tiny_sampler.sample_f32([0.0, 0.0, 0.0]),
+            Err(BrickError::InvalidParams { .. })
+        ));
+    }
+
+    let huge_origin_sampler =
+        CpuReferenceSampler::new([1.0e40, 0.0, 0.0], params, &dir, &pool).expect("huge origin");
+    assert!(matches!(
+        huge_origin_sampler.sample_f32([0.0, 0.0, 0.0]),
+        Err(BrickError::NonFiniteInput { .. })
+    ));
+}

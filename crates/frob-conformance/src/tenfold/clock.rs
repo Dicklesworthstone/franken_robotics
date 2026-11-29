@@ -2235,6 +2235,7 @@ pub fn run_timed_campaign(
     let poll = Duration::from_millis(cfg.poll_interval_ms.max(5));
     let mut seen_submissions: BTreeSet<u32> = BTreeSet::new();
     let mut seen_receipt_files: BTreeSet<String> = BTreeSet::new();
+    let mut seen_receipt_indices: BTreeSet<u32> = BTreeSet::new();
     let mut rejected_receipt_files: BTreeSet<String> = BTreeSet::new();
     let mut arm_exited_at: Option<Instant> = None;
     let mut saw_deadline = false;
@@ -2288,6 +2289,7 @@ pub fn run_timed_campaign(
                 continue;
             }
             seen_receipt_files.insert(fname);
+            seen_receipt_indices.insert(receipt.submission_index);
             let r_ms = stamp_mono(t0, &mut last_mono_ms);
             events.push(ClockEvent {
                 seq: events.len() as u64,
@@ -2389,7 +2391,9 @@ pub fn run_timed_campaign(
         // is still awaiting a receipt, allow a brief 200 ms drain window for any
         // simultaneous submission/receipt rename and then conclude as `censored-exit`.
         if let Some(exited_instant) = arm_exited_at {
-            let pending_receipt = seen_submissions.len() > seen_receipt_files.len();
+            let pending_receipt = seen_submissions
+                .iter()
+                .any(|idx| !seen_receipt_indices.contains(idx));
             if !pending_receipt
                 && exited_instant.elapsed() >= Duration::from_millis(200)
                 && !is_process_group_alive(arm_pgid)
@@ -2420,7 +2424,11 @@ pub fn run_timed_campaign(
 
     // 7. If censored at deadline with an in-flight submission awaiting receipt,
     //    wait briefly for the descriptive `late_decision` without changing outcome (§3).
-    if saw_deadline && seen_submissions.len() > seen_receipt_files.len() {
+    if saw_deadline
+        && seen_submissions
+            .iter()
+            .any(|idx| !seen_receipt_indices.contains(idx))
+    {
         let late_start = Instant::now();
         let late_limit = Duration::from_millis(cfg.late_adjudication_grace_ms);
         while late_start.elapsed() < late_limit {
@@ -2440,6 +2448,7 @@ pub fn run_timed_campaign(
                     continue;
                 }
                 seen_receipt_files.insert(fname);
+                seen_receipt_indices.insert(receipt.submission_index);
                 let r_ms = stamp_mono(t0, &mut last_mono_ms);
                 events.push(ClockEvent {
                     seq: events.len() as u64,
@@ -2453,7 +2462,10 @@ pub fn run_timed_campaign(
                 });
                 got_late = true;
             }
-            if got_late || seen_receipt_files.len() >= seen_submissions.len() {
+            let still_pending = seen_submissions
+                .iter()
+                .any(|idx| !seen_receipt_indices.contains(idx));
+            if got_late || !still_pending {
                 break;
             }
             thread::sleep(poll);
@@ -2531,7 +2543,13 @@ pub fn write_overturn_record(
         if !candidate.exists() {
             break candidate;
         }
-        seq = seq.saturating_add(1);
+        seq = seq.checked_add(1).ok_or_else(|| {
+            TenfoldRefusal::store_overwrite(
+                dir.display().to_string(),
+                "overturned sequence exhausted u32::MAX",
+                "unused campaign.overturned.<seq>.json slot",
+            )
+        })?;
     };
     let outcome = store.write_once(&target, &overturned.to_canonical_bytes())?;
     Ok((overturned, target, outcome))
@@ -2661,42 +2679,74 @@ fn send_signal_to_pgid(sig: &str, pgid: u32) {
         .status();
 }
 
+fn send_signal_to_pid(sig: &str, pid: u32) {
+    let target = pid.to_string();
+    let _ = Command::new("kill")
+        .args(["-s", sig, &target])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
 /// Terminate every process in `pgid` cleanly within `grace_ms` and reap `child`.
-/// Returns `true` iff no non-zombie process remains in `pgid`.
+/// Returns `true` iff `child` is reaped and no non-zombie process remains in `pgid`.
 pub fn terminate_process_group(pgid: u32, child: &mut Child, grace_ms: u64) -> bool {
     let start = Instant::now();
     let total_grace = Duration::from_millis(grace_ms.max(200));
     let term_phase = total_grace / 2;
 
-    if child.try_wait().ok().flatten().is_none() || is_process_group_alive(pgid) {
+    let mut child_reaped = child.try_wait().ok().flatten().is_some();
+    let mut pgid_termed = false;
+
+    if is_process_group_alive(pgid) {
         send_signal_to_pgid("TERM", pgid);
+        pgid_termed = true;
+    } else if !child_reaped {
+        // Child may not have finished calling `setsid()` yet; signal its exact PID
+        // without touching the parent's process group.
+        send_signal_to_pid("TERM", child.id());
     }
 
     while start.elapsed() < term_phase {
-        let _ = child.try_wait();
-        if !is_process_group_alive(pgid) {
-            let _ = child.try_wait();
+        if !child_reaped && child.try_wait().ok().flatten().is_some() {
+            child_reaped = true;
+        }
+        let pg_alive = is_process_group_alive(pgid);
+        if pg_alive && !pgid_termed {
+            send_signal_to_pgid("TERM", pgid);
+            pgid_termed = true;
+        }
+        if child_reaped && !pg_alive {
             return true;
         }
         thread::sleep(Duration::from_millis(25));
     }
 
-    if is_process_group_alive(pgid) || child.try_wait().ok().flatten().is_none() {
+    if !child_reaped && child.try_wait().ok().flatten().is_some() {
+        child_reaped = true;
+    }
+    if !child_reaped || is_process_group_alive(pgid) {
         send_signal_to_pgid("KILL", pgid);
-        let _ = child.kill();
+        if !child_reaped {
+            let _ = child.kill();
+        }
     }
 
     while start.elapsed() < total_grace {
-        let _ = child.try_wait();
-        if !is_process_group_alive(pgid) {
-            let _ = child.try_wait();
+        if !child_reaped && child.try_wait().ok().flatten().is_some() {
+            child_reaped = true;
+        }
+        if child_reaped && !is_process_group_alive(pgid) {
             return true;
         }
         thread::sleep(Duration::from_millis(25));
     }
 
-    let _ = child.try_wait();
-    !is_process_group_alive(pgid)
+    if !child_reaped && child.try_wait().ok().flatten().is_some() {
+        child_reaped = true;
+    }
+    child_reaped && !is_process_group_alive(pgid)
 }
 
 /// Check whether any non-zombie process still belongs to process group `pgid`.
@@ -2804,6 +2854,31 @@ fn ps_pgid_rss(target_pgid: u32) -> Option<u64> {
     found.then_some(total_kb)
 }
 
+/// Parse macOS `sysctl -n kern.boottime` output (`{ sec = 1764390000, usec = 123456 } ...`)
+/// into Unix epoch milliseconds, preserving sub-second `usec` precision so NTP nudges across
+/// a second boundary do not create spurious 1-second jumps.
+#[must_use]
+pub fn parse_macos_boottime_ms(text: &str) -> Option<u64> {
+    let sec_pos = text.find("sec = ")?;
+    let sec_rest = &text[sec_pos + 6..];
+    let sec_end = sec_rest.find(',')?;
+    let boot_sec: u64 = sec_rest[..sec_end].trim().parse().ok()?;
+    let boot_usec: u64 = if let Some(usec_pos) = sec_rest.find("usec = ") {
+        let usec_rest = &sec_rest[usec_pos + 7..];
+        let digits_end = usec_rest
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(usec_rest.len());
+        let u: u64 = usec_rest[..digits_end].parse().ok()?;
+        if u >= 1_000_000 {
+            return None;
+        }
+        u
+    } else {
+        0
+    };
+    boot_sec.checked_mul(1_000)?.checked_add(boot_usec / 1_000)
+}
+
 /// Read host uptime in integer milliseconds (`N39a-03` Considerations).
 #[must_use]
 pub fn read_host_uptime_ms() -> Option<u64> {
@@ -2825,16 +2900,11 @@ pub fn read_host_uptime_ms() -> Option<u64> {
             return None;
         }
         let text = String::from_utf8_lossy(&out.stdout);
-        // Format: `{ sec = 1764390000, usec = 123456 } ...`
-        let sec_pos = text.find("sec = ")?;
-        let sec_rest = &text[sec_pos + 6..];
-        let sec_end = sec_rest.find(',')?;
-        let boot_sec: u64 = sec_rest[..sec_end].trim().parse().ok()?;
+        let boot_ms = parse_macos_boottime_ms(&text)?;
         let now_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .ok()?
             .as_millis() as u64;
-        let boot_ms = boot_sec.checked_mul(1_000)?;
         Some(now_ms.saturating_sub(boot_ms))
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]

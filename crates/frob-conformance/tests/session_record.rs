@@ -316,3 +316,93 @@ fn committed_step_1_record_validates() {
     );
     assert!(rec.observation.scratch_negative_check.receipt_hash_changed);
 }
+
+#[test]
+fn duplicate_sibling_and_receipt_drift_set_and_int53_overflow_rejected() {
+    let receipt = valid_sample_receipt();
+    let rh = hash_blob(&receipt).to_hex();
+    let ok_json = valid_record_json(&rh, "pass", "pass");
+
+    // 1. Replacing a second sibling in `siblings_after` with a duplicate of `FD-ASUP`
+    // must be rejected (cannot mask a vanished sibling via equal array lengths).
+    let with_two_before = ok_json.replace(
+        r#""siblings_before": [
+      {
+        "fd": "FD-ASUP",
+        "rev": "70a37b2cfb78ce39dc001739101e0a1a7fbee416",
+        "tree_hash": null
+      }
+    ],"#,
+        r#""siblings_before": [
+      {
+        "fd": "FD-ASUP",
+        "rev": "70a37b2cfb78ce39dc001739101e0a1a7fbee416",
+        "tree_hash": null
+      },
+      {
+        "fd": "FD-FSIM",
+        "rev": "d02ad9c170d5932667d15359cd362d3198ac4806",
+        "tree_hash": null
+      }
+    ],"#,
+    );
+    let dup_after = with_two_before.replace(
+        r#""siblings_after": [
+      {
+        "fd": "FD-ASUP",
+        "rev": "70a37b2cfb78ce39dc001739101e0a1a7fbee416",
+        "tree_hash": null
+      }
+    ],"#,
+        r#""siblings_after": [
+      {
+        "fd": "FD-ASUP",
+        "rev": "70a37b2cfb78ce39dc001739101e0a1a7fbee416",
+        "tree_hash": null
+      },
+      {
+        "fd": "FD-ASUP",
+        "rev": "70a37b2cfb78ce39dc001739101e0a1a7fbee416",
+        "tree_hash": null
+      }
+    ],"#,
+    );
+    let err_dup = parse_and_validate_bytes(dup_after.as_bytes())
+        .expect_err("duplicate sibling_after rejected");
+    assert_eq!(err_dup.reason, HarnessReason::SessionRecordInvalid);
+    assert!(err_dup.message.contains("duplicate"));
+
+    // 2. Omitting a receipt sibling from `observation.drift_classes` or adding a nonexistent one
+    // must fail `validate_against_repo`.
+    let dir = scratch_dir("drift_set_exact");
+    let receipts_dir = dir.join("receipts");
+    fs::create_dir_all(&receipts_dir).expect("mkdir receipts");
+    fs::write(receipts_dir.join(format!("{rh}.json")), &receipt).expect("write receipt");
+
+    let omitted_fsim = ok_json.replace(",\n      \"FD-FSIM\": \"drift\"", "");
+    let rec_omitted =
+        parse_and_validate_bytes(omitted_fsim.as_bytes()).expect("syntactically valid record");
+    let err_omit = validate_against_repo(&rec_omitted, &dir)
+        .expect_err("omitting drifted sibling from drift_classes must fail");
+    assert_eq!(err_omit.reason, HarnessReason::SessionRecordInvalid);
+    assert!(err_omit.field.contains("FD-FSIM"));
+
+    let extra_fake = ok_json.replace(
+        "\"FD-FSIM\": \"drift\"",
+        "\"FD-FSIM\": \"drift\",\n      \"FD-FAKE\": \"on-pin\"",
+    );
+    let rec_extra =
+        parse_and_validate_bytes(extra_fake.as_bytes()).expect("syntactically valid record");
+    let err_extra = validate_against_repo(&rec_extra, &dir)
+        .expect_err("extra fabricated sibling in drift_classes must fail");
+    assert_eq!(err_extra.reason, HarnessReason::SessionRecordInvalid);
+    assert!(err_extra.field.contains("FD-FAKE"));
+
+    // 3. u64::MAX in `wall_ms` must NOT wrap to -1 during canonical int53 encoding.
+    let mut overflow_rec = parse_and_validate_bytes(ok_json.as_bytes()).expect("valid record");
+    overflow_rec.commands[0].wall_ms = u64::MAX;
+    assert!(
+        to_canonical_json(&overflow_rec).is_err(),
+        "u64::MAX wall_ms must fail canonical int53 range check instead of wrapping to -1"
+    );
+}

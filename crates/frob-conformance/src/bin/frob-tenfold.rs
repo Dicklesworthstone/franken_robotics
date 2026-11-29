@@ -506,13 +506,24 @@ fn run_campaign_start(args: &[String]) -> u8 {
             },
             "--campaign" => match next_val(i, "--campaign") {
                 Ok(v) => match parse_u64_flag(v, "/campaign") {
-                    Ok(n) => match CampaignIndex::from_i64(n as i64, "/campaign") {
-                        Ok(cidx) => {
-                            campaign = Some(cidx);
-                            i += 2;
+                    Ok(n) => {
+                        let Ok(n_i64) = i64::try_from(n) else {
+                            let r = TenfoldRefusal::noncanonical_number(
+                                "/campaign",
+                                v.to_owned(),
+                                "campaign index fitting in signed 64-bit integer",
+                                vec!["Use a positive integer campaign index".to_owned()],
+                            );
+                            return emit_refusal_and_exit(&r);
+                        };
+                        match CampaignIndex::from_i64(n_i64, "/campaign") {
+                            Ok(cidx) => {
+                                campaign = Some(cidx);
+                                i += 2;
+                            }
+                            Err(r) => return emit_refusal_and_exit(&r),
                         }
-                        Err(r) => return emit_refusal_and_exit(&r),
-                    },
+                    }
                     Err(r) => return emit_refusal_and_exit(&r),
                 },
                 Err(c) => return c,

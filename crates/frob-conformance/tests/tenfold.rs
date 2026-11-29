@@ -1860,7 +1860,8 @@ mod clock {
         DEFAULT_LATE_ADJUDICATION_GRACE_MS, DEFAULT_POLL_INTERVAL_MS, DEFAULT_TERMINATION_GRACE_MS,
         MissionAnswerKind, Outcome, PreconditionRefusal, PreconditionRegistry, ReceiptDecision,
         ServiceInterval, ServiceIntervalKind, TimedCampaignConfig, classify_campaign,
-        restricted_time, run_timed_campaign, write_overturn_record,
+        is_process_group_alive, parse_macos_boottime_ms, restricted_time, run_timed_campaign,
+        write_overturn_record,
     };
     use frob_conformance::tenfold::ids::{
         Arm, CampaignIndex, FamilyId, GateId, Hash32, Millis, MissionHash, Phase, Regime, StratumId,
@@ -2928,5 +2929,81 @@ mod clock {
         assert_eq!(err_card.reason, RefusalReason::RecordHashMismatch);
         assert_eq!(err_card.exit_code(), 9);
         assert_eq!(err_card.pointer, "/events/1/mission_hash");
+    }
+
+    #[test]
+    fn macos_boottime_parser_preserves_subsecond_usec() {
+        let before = parse_macos_boottime_ms("{ sec = 1764390000, usec = 999500 } Sun Nov 29")
+            .expect("parse before");
+        let after = parse_macos_boottime_ms("{ sec = 1764390001, usec = 500 } Sun Nov 29")
+            .expect("parse after");
+        assert_eq!(before, 1_764_390_000_999);
+        assert_eq!(after, 1_764_390_001_000);
+        assert_eq!(
+            after - before,
+            1,
+            "1 ms boottime nudge across second boundary must not jump by 1,000 ms"
+        );
+        // Out-of-range usec must be rejected cleanly.
+        assert_eq!(
+            parse_macos_boottime_ms("{ sec = 1764390000, usec = 1000000 }"),
+            None
+        );
+    }
+
+    #[test]
+    fn immediate_fault_reaps_arm_during_setsid_startup_window() {
+        let dir = fresh_scratch("clock_fast_fault_reap");
+        let store_root = dir.join("store");
+        let gate = GateId::Rehearsal("n39a03-fast-fault".to_owned());
+        let store = GateStore::new(&store_root, gate.clone());
+        store.init_dirs().expect("init store");
+
+        let card_path = dir.join("synthetic_card.json");
+        fs::write(&card_path, br#"{"kind":"synthetic","mission":"test"}"#).expect("write card");
+        let fault_path = dir.join("fault.json");
+        fs::write(
+            &fault_path,
+            br#"{"kind":"power-event","evidence":"synthetic immediate fault"}"#,
+        )
+        .expect("write fault");
+
+        let cfg = TimedCampaignConfig {
+            store_root,
+            gate,
+            arm: Arm::A,
+            stratum: StratumId::LeggedQuad,
+            family: sample_family(),
+            mission: sample_mission(),
+            campaign: CampaignIndex(1),
+            regime: Regime::Cold,
+            answer_kind: MissionAnswerKind::QualifiedDesign,
+            deadline: Millis(5_000),
+            freeze: sample_freeze(),
+            adjudication: AdjudicationLabel::SyntheticRehearsal,
+            seeds: CampaignSeeds {
+                agent_sampling: AgentSamplingSeed::Unavailable,
+                optimizer: vec![],
+                arm_world: vec![],
+            },
+            card_path,
+            arm_command: vec!["sleep".to_owned(), "60".to_owned()],
+            cap_mem_kb: None,
+            cap_event_file: None,
+            fault_file: Some(fault_path),
+            termination_grace_ms: DEFAULT_TERMINATION_GRACE_MS,
+            late_adjudication_grace_ms: DEFAULT_LATE_ADJUDICATION_GRACE_MS,
+            poll_interval_ms: DEFAULT_POLL_INTERVAL_MS,
+            assume_steady_clock: None,
+        };
+        let res = run_timed_campaign(&cfg, &PreconditionRegistry::new())
+            .expect("fast fault campaign should record harness-fault");
+        assert_eq!(res.record.outcome, Outcome::HarnessFault);
+        assert!(res.process_tree_gone, "arm process must be reaped and dead");
+        assert!(
+            !is_process_group_alive(res.arm_pgid),
+            "no residual process may remain in arm pgid {}",
+            res.arm_pgid
+        );
     }
 }

@@ -1,25 +1,33 @@
-# FrankenRobotics Gauntlet harness refusal vocabulary (schema frob.gauntlet.reasons/1).
+# FrankenRobotics Gauntlet & Delivery harness refusal vocabulary (schema frob.gauntlet.reasons/1).
 #
-# Owned by N38-REF (`frob-n38-ref-cnru`, §38.10-§38.14, Appendix O, ADR-GAUNT-01).
+# Owned by N38-REF (`frob-n38-ref-cnru`, §38.10-§38.14, Appendix O, ADR-GAUNT-01) and
+# extended by N41-REF (`frob-n41-ref-q7mw`, §41.4, §42.1, §42.3, §45.11, §46, §47.2, §47.4).
 # Written strictly in the `frob-core::registry::toml` subset (`N34p2-01`).
 #
-# By decision (`ADR-GAUNT-01`), `frob-conformance` exposes no agent verb and defines
-# zero public `FROB-REF-nnn` refusal codes. Every Gauntlet harness refusal reason is
-# closed in this file and mirrored 1-to-1 by `frob_conformance::reasons::HarnessReason`.
+# By decision (`ADR-GAUNT-01` & N41-REF DESIGN), `frob-conformance` exposes no agent verb
+# and defines zero public `FROB-REF-nnn` refusal codes. Every Gauntlet and Delivery harness
+# refusal reason is closed in this file and mirrored 1-to-1 by
+# `frob_conformance::reasons::HarnessReason`.
 #
-# Exit convention (N38-REF):
+# Retired and never reused (N41-REF): `upstream-without-mirror`.
+#
+# Exit convention (N38-REF & N41-REF):
 # - 101: Cargo test targets (`reason=<id>` on the first failure line)
-# -   3: Refused requests from example/CLI tools (`record_gate`, `validate_register`,
-#        `pilots` status change, `moonshot enter`)
-# -   0: Warnings (`burst`), flags (`boundary-only`), seeding findings (`plant-changed`),
-#        non-blocking control-runner / gate-line outcomes (`not-yet-due`, `not-eligible`),
+# -   3: Refused requests from example/CLI tools and xtask checks (`record_gate`,
+#        `validate_register`, `pilots`, `moonshot`, delivery register/release/rubric/session/
+#        tracker/lifecycle/done/contract checks)
+# -   0: Warnings (`burst`, `tracker-later-milestone-dep`, `tracker-see-section` at M0,
+#        `tracker-exit-waits-on-upstream`, `release-visibility` `unverified` at exit),
+#        flags (`boundary-only`), seeding findings (`plant-changed`), non-blocking
+#        control-runner / gate-line outcomes (`not-yet-due`, `not-eligible`),
 #        and funding-check query answers (`Blocked{<reason>}`)
 # - Exit code 1 is NEVER emitted on purpose anywhere in the program.
 #
 # Review notes applied (polishing round 4):
-# - Note 6 (F-U38b): registered `export-format-unreadable` (close-audit, N38b-03, exit 101)
+# - N38-REF Note 6 (F-U38b): registered `export-format-unreadable` (close-audit, N38b-03, exit 101)
 #   and `not-yet-due` (control-runner, N38b-04, exit 0).
-# - Note 7 (F-U41): added `moonshot-transition` / `N41-09` to `moonshot-cap`'s tool list.
+# - N38-REF Note 7 (F-U41): added `moonshot-transition` / `N41-09` to `moonshot-cap`'s tool list.
+# - N41-REF Note 2 (F-U41): registered `moonshot-transition-refused` (moonshot-transition, N41-09, exit 3).
 
 schema = "frob.gauntlet.reasons/1"
 
@@ -834,3 +842,628 @@ tool = ["pilot-loader", "N38a-09", "N38a-10"]
 meaning = "A `plan_time_records` identifier that is not a record of the plan-time ledger (N38a-10)"
 repairs = ["Name an existing ledger record (`PILOT-PT-<nn>` or `PILOT-PT-S<n>`)", "Remove the unknown identifier"]
 exit = 101
+
+# ===========================================================================
+# Delivery register harness reasons (N41-REF, 71 reasons: 70 table + Note 2)
+# Reused from §1-§12 (not redefined): self-certified, untyped, foreign-test,
+#   no-output, self-closed, shared-reason, shared-output, burst, views-differ,
+#   suspect-undisposed, moonshot-cap.
+# Retired and never reused: upstream-without-mirror.
+# ===========================================================================
+
+# ---------------------------------------------------------------------------
+# 13. Risk loader & risk review (8 reasons, N41-01)
+# ---------------------------------------------------------------------------
+
+[[reason]]
+id = "risk-series-broken"
+tool = ["risk-loader", "N41-01"]
+meaning = "A gap in `RISK-nn`, a duplicate, or a retired number reused"
+repairs = ["Restore the row", "Give the new risk the next free number"]
+exit = 101
+alt_exits = [3]
+
+[[reason]]
+id = "risk-hope-mitigation"
+tool = ["risk-loader", "N41-01"]
+meaning = "A mitigation with no gate, no named fallback, and no owner default"
+repairs = ["Name the mechanism's gate, the kill gate's fallback, or the open question"]
+exit = 101
+alt_exits = [3]
+
+[[reason]]
+id = "risk-bare-upstream"
+tool = ["risk-loader", "N41-01"]
+meaning = "An upstream work item as the only mitigation, or one with no interim posture"
+repairs = ["State the interim posture that ships", "Add the fallback"]
+exit = 101
+alt_exits = [3]
+
+[[reason]]
+id = "risk-dangling-ref"
+tool = ["risk-loader", "N41-01"]
+meaning = "A gate or bead named by a row does not exist, or the bead is superseded (plain load); an open question named by a row does not exist (`risks check --cross`)"
+repairs = ["Correct the identifier", "Create the missing record first"]
+exit = 101
+alt_exits = [3]
+
+[[reason]]
+id = "risk-field-invalid"
+tool = ["risk-loader", "N41-01"]
+meaning = "A `severity` or `status` outside its closed set; a retired row with no `retired_by`; a plant whose `due` is earlier than the row's `first_readable`"
+repairs = ["Use a value of the closed set", "Name the gate or ADR that retired the row", "Move `due` to the first-readable milestone or later"]
+exit = 101
+alt_exits = [3]
+
+[[reason]]
+id = "risk-without-plant"
+tool = ["risk-loader", "N41-01"]
+meaning = "A row with no `planted` field"
+repairs = ["Declare the plant with slug, text, and due milestone"]
+exit = 101
+alt_exits = [3]
+
+[[reason]]
+id = "risk-no-reading"
+tool = ["risk-review", "N41-01"]
+meaning = "A selected row has no `fired` reading at an exit"
+repairs = ["Record the reading with the observed value and its artifact"]
+exit = 3
+alt_exits = [101]
+
+[[reason]]
+id = "risk-fired-no-outcome"
+tool = ["risk-review", "N41-01"]
+meaning = "A fired signal with none of the three outcomes, or an outcome naming a kill-gate decision or ADR that does not exist"
+repairs = ["Record the kill-gate decision, the ADR, or a written reason naming the evidence"]
+exit = 3
+alt_exits = [101]
+
+# ---------------------------------------------------------------------------
+# 14. Risk-register plant runner (6 reasons, N41-32, N41-37)
+# ---------------------------------------------------------------------------
+
+[[reason]]
+id = "plant-declared-past-due"
+tool = ["plant-runner", "N41-32", "N41-37"]
+meaning = "A risk-register plant still in `declared` state at or after its due exit"
+repairs = ["Bind the plant"]
+exit = 3
+alt_exits = [101]
+
+[[reason]]
+id = "plant-missed"
+tool = ["plant-runner", "N41-32", "N41-37"]
+meaning = "A detector did not report the planted risk signal"
+repairs = ["Fix the detector, never the plant's expectation, unless the detector's observable changed by design"]
+exit = 3
+alt_exits = [101]
+
+[[reason]]
+id = "plant-stale"
+tool = ["plant-runner", "N41-32", "N41-37"]
+meaning = "A risk plant fixture cannot be planted"
+repairs = ["Rebuild the fixture"]
+exit = 3
+alt_exits = [101]
+
+[[reason]]
+id = "plant-unexpected"
+tool = ["plant-runner", "N41-32", "N41-37"]
+meaning = "A detector failed for a reason other than the planted risk signal"
+repairs = ["Fix the detector, never the plant's expectation, unless the detector's observable changed by design", "Rebuild the fixture"]
+exit = 3
+alt_exits = [101]
+
+[[reason]]
+id = "plant-not-run"
+tool = ["plant-runner", "N41-32", "N41-37"]
+meaning = "A risk plant was recorded on neither host nor device machine"
+repairs = ["Run on the machine that has the device"]
+exit = 3
+alt_exits = [101]
+
+[[reason]]
+id = "plant-stub-detector"
+tool = ["plant-runner", "N41-32", "N41-37"]
+meaning = "The detector's live-dependency proof fails (a stand-in)"
+repairs = ["Fire against the real check"]
+exit = 3
+alt_exits = [101]
+
+# ---------------------------------------------------------------------------
+# 15. Pre-mortem exit runner check (1 reason, N41-PM)
+# ---------------------------------------------------------------------------
+
+[[reason]]
+id = "premortem-warning-unanswered"
+tool = ["exit-runner", "premortem", "N41-PM"]
+meaning = "An outcome-level pre-mortem reason is adverse and the exit record has no written answer"
+repairs = ["Answer in the exit record", "Record the measurement if it exists"]
+exit = 3
+alt_exits = [101]
+
+# ---------------------------------------------------------------------------
+# 16. Open-question register & owner calendar (7 reasons, N41-03, N40-35, N41-15)
+# ---------------------------------------------------------------------------
+
+[[reason]]
+id = "open-rule-broken"
+tool = ["open-question-loader", "owner-calendar", "N41-03", "N40-35"]
+meaning = "An open-question row has an empty owner/default/decider/deadline, an invalid deadline/asked_at/identifier, counts not summing to 161, a settled-at-entry row out of status, or a broken/missing owner-calendar row"
+repairs = ["Complete the row", "Move the commentary to `note`", "Correct the count in the same change that adds or closes a question", "Add the calendar row at or before the deadline"]
+exit = 101
+alt_exits = [3]
+
+[[reason]]
+id = "open-default-adds-claim"
+tool = ["open-question-loader", "N41-03"]
+meaning = "An open-question default is classified as adding a claim or capability"
+repairs = ["Rewrite the default so that it removes a claim or capability"]
+exit = 101
+alt_exits = [3]
+
+[[reason]]
+id = "open-closed-without-record"
+tool = ["open-question-loader", "N41-03"]
+meaning = "A measurement-decided open question is marked decided with no gate, pilot, or ledger record"
+repairs = ["Take the measurement", "Until then leave it open or take the default"]
+exit = 101
+alt_exits = [3]
+
+[[reason]]
+id = "open-id-reused"
+tool = ["open-question-loader", "N41-03"]
+meaning = "A retired or decided open-question identifier is reused, or an alias resolves to more than one row"
+repairs = ["Give the new question a new identifier"]
+exit = 101
+alt_exits = [3]
+
+[[reason]]
+id = "open-no-decision-bead"
+tool = ["open-question-loader", "N41-03"]
+meaning = "A blocking open-question row has no decision bead, or a pending marker is still set at the row's asked-at milestone"
+repairs = ["Name the bead", "Write the decision bead if it does not exist"]
+exit = 101
+alt_exits = [3]
+
+[[reason]]
+id = "open-decided-by-silence"
+tool = ["exit-runner", "owner-calendar", "N41-03", "N40-35"]
+meaning = "An open question at its deadline has neither a decision record nor a default ADR"
+repairs = ["Record the owner's answer", "Run `open default` to take the default as an ADR"]
+exit = 3
+alt_exits = [101]
+
+[[reason]]
+id = "open-default-blocks-exit"
+tool = ["exit-runner", "owner-calendar", "N40-35", "N41-15"]
+meaning = "A gate due at the exit is `not-run` and an open question at its default lists that gate in `blocks` (naming the default behind the gate query's block)"
+repairs = ["Record the strata that fit the default class and mark the others `not run` with the reason (a recordable outcome)", "Record the approval and run", "Stay in the milestone"]
+exit = 3
+alt_exits = [101]
+
+# ---------------------------------------------------------------------------
+# 17. Tracker graph check (13 reasons, N41-16)
+# ---------------------------------------------------------------------------
+
+[[reason]]
+id = "tracker-cycle"
+tool = ["tracker-check", "N41-16"]
+meaning = "A dependency cycle exists in the tracker export"
+repairs = ["Remove the cyclic dependency edge"]
+exit = 3
+alt_exits = [101]
+
+[[reason]]
+id = "tracker-unresolved-key"
+tool = ["tracker-check", "N41-16"]
+meaning = "A bead dependency key does not exist in the tracker export"
+repairs = ["Fix the unresolved dependency key"]
+exit = 3
+alt_exits = [101]
+
+[[reason]]
+id = "tracker-orphan"
+tool = ["tracker-check", "N41-16"]
+meaning = "A bead has no parent or is not an ancestor of its milestone exit review"
+repairs = ["Set the parent and add the bead to its exit review's ancestry"]
+exit = 3
+alt_exits = [101]
+
+[[reason]]
+id = "tracker-exit-chain-broken"
+tool = ["tracker-check", "N41-16"]
+meaning = "The milestone exit-review dependency chain is broken"
+repairs = ["Restore the exit-review chain"]
+exit = 3
+alt_exits = [101]
+
+[[reason]]
+id = "tracker-gate-uncarried"
+tool = ["tracker-check", "N41-16"]
+meaning = "A gate in `registries/gates.toml` is cited by no bead"
+repairs = ["Add the bead, or attach the gate to the bead that measures it"]
+exit = 3
+alt_exits = [101]
+
+[[reason]]
+id = "tracker-part-without-bead"
+tool = ["tracker-check", "N41-16"]
+meaning = "A gate that closes in parts has a part carried by no bead"
+repairs = ["Add the bead, or attach the gate part to the bead that measures it"]
+exit = 3
+alt_exits = [101]
+
+[[reason]]
+id = "tracker-no-test-plan"
+tool = ["tracker-check", "N41-16"]
+meaning = "A task or feature bead body lacks the seven sections or three test-plan parts"
+repairs = ["Complete the bead body with all seven sections and three test-plan parts"]
+exit = 3
+alt_exits = [101]
+
+[[reason]]
+id = "tracker-no-negative-control"
+tool = ["tracker-check", "N41-16"]
+meaning = "A bead test plan names no negative control"
+repairs = ["Name the planted defect in the bead test plan"]
+exit = 3
+alt_exits = [101]
+
+[[reason]]
+id = "tracker-label-missing"
+tool = ["tracker-check", "N41-16"]
+meaning = "A bead lacks its required milestone or subsystem label"
+repairs = ["Add the missing milestone or subsystem label"]
+exit = 3
+alt_exits = [101]
+
+[[reason]]
+id = "tracker-frontier-without-pilot"
+tool = ["tracker-check", "N41-16"]
+meaning = "A Frontier or Moonshot bead depends on no pilot bead"
+repairs = ["Add the pilot bead and the dependency"]
+exit = 3
+alt_exits = [101]
+
+[[reason]]
+id = "tracker-later-milestone-dep"
+tool = ["tracker-check", "N41-16"]
+meaning = "A bead depends on a later milestone's bead (warning)"
+repairs = ["Move the bead or the dependency"]
+exit = 0
+kind = "warning"
+
+[[reason]]
+id = "tracker-see-section"
+tool = ["tracker-check", "N41-16"]
+meaning = "A bead body line is only a pointer to a plan section (warning at M0; fails from M1)"
+repairs = ["Write the specification content inline in the bead"]
+exit = 0
+alt_exits = [3, 101]
+kind = "warning"
+
+[[reason]]
+id = "tracker-exit-waits-on-upstream"
+tool = ["tracker-check", "N41-16"]
+meaning = "An exit review has among its ancestors an upstream bead other than `FD-ASUP-01` and `FD-FMCP-01`, listed with one path to it (warning at every exit)"
+repairs = ["Move the dependency to the exit review's `related`, where check 3(b) exempts it", "Record why the upstream item is a real prerequisite"]
+exit = 0
+kind = "warning"
+
+# ---------------------------------------------------------------------------
+# 18. Bead lifecycle check (15 reasons, N41-17)
+# ---------------------------------------------------------------------------
+
+[[reason]]
+id = "fallback-without-adr"
+tool = ["lifecycle-check", "N41-17"]
+meaning = "A `fallback` close cites no ADR or names a fallback differing from the kill gate's record"
+repairs = ["Record the decision ADR matching the kill gate's fallback"]
+exit = 3
+alt_exits = [101]
+
+[[reason]]
+id = "superseded-without-adr"
+tool = ["lifecycle-check", "N41-17"]
+meaning = "A `superseded` close cites no ADR"
+repairs = ["Record the decision ADR"]
+exit = 3
+alt_exits = [101]
+
+[[reason]]
+id = "dependent-not-reread"
+tool = ["lifecycle-check", "N41-17"]
+meaning = "A dependent of a `fallback` close carries no re-read note"
+repairs = ["Re-read the dependent and note `kept` or close it `superseded`"]
+exit = 3
+alt_exits = [101]
+
+[[reason]]
+id = "not-ready-no-pilot"
+tool = ["lifecycle-check", "N41-17"]
+meaning = "A Frontier or Moonshot bead is in progress with no pilot result"
+repairs = ["Run the pilot first"]
+exit = 3
+alt_exits = [101]
+
+[[reason]]
+id = "not-ready-no-approval"
+tool = ["lifecycle-check", "N41-17"]
+meaning = "An over-envelope run has no cited approval"
+repairs = ["Obtain and cite the approval, or run the fallback form"]
+exit = 3
+alt_exits = [101]
+
+[[reason]]
+id = "split-rule-broken"
+tool = ["lifecycle-check", "N41-17"]
+meaning = "Split children do not inherit the parent's dependencies, a parent closed before its last child, or a discovered bead is not an ancestor of its exit review"
+repairs = ["Correct the dependencies", "Reopen the parent", "Add the dependency to the exit review"]
+exit = 3
+alt_exits = [101]
+
+[[reason]]
+id = "exit-review-implements"
+tool = ["lifecycle-check", "N41-17"]
+meaning = "An exit-review bead contains implementation log lines"
+repairs = ["Move the implementation work to its own bead"]
+exit = 3
+alt_exits = [101]
+
+[[reason]]
+id = "status-from-bead-states"
+tool = ["lifecycle-check", "N41-17"]
+meaning = "A status generator reads bead states instead of `registries/gates.toml`"
+repairs = ["Read the gate register instead of bead states"]
+exit = 3
+alt_exits = [101]
+
+[[reason]]
+id = "partial-clauses-unstated"
+tool = ["lifecycle-check", "N41-17"]
+meaning = "A partial capability bead does not list the open conditions"
+repairs = ["List the open conditions explicitly"]
+exit = 3
+alt_exits = [101]
+
+[[reason]]
+id = "implemented-while-gate-open"
+tool = ["lifecycle-check", "N41-17"]
+meaning = "A record of `registries/capabilities.toml` (N00-02) is printed `implemented` while a bead that cites its gate is still open"
+repairs = ["Set the record back to `partial` and list the conditions that stay open", "Print `implemented` only when the bead that closes the gate is closed"]
+exit = 3
+alt_exits = [101]
+
+[[reason]]
+id = "unresolved-claim"
+tool = ["lifecycle-check", "N41-17"]
+meaning = "An identifier in a `pass` close line's `claim_ids` resolves to no claim node of the artifact graph (BD-095) whose evidence closure contains the cited test's receipt, or resolves to a claim of another bead"
+repairs = ["Cite the claim the bead's own test produced", "Re-run the test so that its receipt enters the claim's evidence closure"]
+exit = 3
+alt_exits = [101]
+
+[[reason]]
+id = "withdrawn-without-decision"
+tool = ["lifecycle-check", "N41-17"]
+meaning = "A `withdrawn` close cites a decision that does not exist or does not match the close (ADR outcome, pilot `falsifier-holds` verdict, or envelope `requested`/`declined` status)"
+repairs = ["Cite the decision that took this branch, or reopen the bead"]
+exit = 3
+alt_exits = [101]
+
+[[reason]]
+id = "recorded-close-invalid"
+tool = ["lifecycle-check", "N41-17"]
+meaning = "A `recorded` close names a gate in no kill row's `reads`, lacks a cross-session `fail` gate-record line with a resolving receipt listing every control `caught`, or omits the earlier `note` opening a repair/optimization cycle"
+repairs = ["Cite the `fail` line recorded by another session with its receipt and the note that opened the cycle", "Close the bead with the type its evidence supports"]
+exit = 3
+alt_exits = [101]
+
+[[reason]]
+id = "wp-check-not-run"
+tool = ["lifecycle-check", "N41-17"]
+meaning = "No report of the work-package script (N44-04) exists for the export read by the lifecycle check"
+repairs = ["Run the work-package script on the export"]
+exit = 3
+alt_exits = [101]
+
+[[reason]]
+id = "upstream-pass-not-landed"
+tool = ["lifecycle-check", "N41-17"]
+meaning = "An `upstream` bead closed `pass` whose `registries/upstream.toml` record is not `landed` or `adopted`, or whose close line omits the sibling commit and accepted gate run"
+repairs = ["Land the change through the sibling's own gates and cite its commit and gate run; until then keep the bead open under its interim posture"]
+exit = 3
+alt_exits = [101]
+
+# ---------------------------------------------------------------------------
+# 19. First-session step validators (3 reasons, N41-18, N41-20, N41-23..N41-25)
+# ---------------------------------------------------------------------------
+
+[[reason]]
+id = "session-record-invalid"
+tool = ["first-session", "N41-18", "N41-20", "N41-23", "N41-24", "N41-25"]
+meaning = "A first-session step record lacks commands, digests, or verdict; a step-6 record states a speed figure for this product or uses a verdict other than `recorded`; or a step-7 fixture identity differs from recomputed constants"
+repairs = ["Re-record the step with commands, digests, and honest verdict"]
+exit = 3
+alt_exits = [101]
+
+[[reason]]
+id = "session-silent-retry"
+tool = ["first-session", "N41-25"]
+meaning = "A first-session step records a pass after a failed attempt with no recorded change"
+repairs = ["State what changed between attempts, or record the failure honestly"]
+exit = 3
+alt_exits = [101]
+
+[[reason]]
+id = "session-sibling-changed"
+tool = ["first-session", "N41-20", "N41-25"]
+meaning = "A sibling repository changed outside the upstream work item of step 3 (including head or tree hash drift before vs after step 3)"
+repairs = ["Revert the unrecorded sibling change and open the upstream work item"]
+exit = 3
+alt_exits = [101]
+
+# ---------------------------------------------------------------------------
+# 20. Definition-of-done checker (1 reason, N41-26, N40-05)
+# ---------------------------------------------------------------------------
+
+[[reason]]
+id = "done-clause-invalid"
+tool = ["done-checker", "done-report", "N41-26", "N40-05"]
+meaning = "A definition-of-done clause names an unknown gate, or a gate whose only bead is a Moonshot"
+repairs = ["Correct the clause; no Moonshot is required for done"]
+exit = 3
+alt_exits = [101]
+
+# ---------------------------------------------------------------------------
+# 21. Release checker & visibility guard (10 reasons, N41-27, N41-05)
+# ---------------------------------------------------------------------------
+
+[[reason]]
+id = "release-rule-1"
+tool = ["release-checker", "N41-27"]
+meaning = "Release rule 1 violated: a release cell's status differs from the computed eight conditions of `implemented`"
+repairs = ["Correct the status or list the missing conditions"]
+exit = 3
+alt_exits = [101]
+
+[[reason]]
+id = "release-rule-2"
+tool = ["release-checker", "N41-27"]
+meaning = "Release rule 2 violated: no demo, a demo over 60 s, or a demo citing a claim outside the gate register"
+repairs = ["Add or shorten the demo and cite only claims from the gate register"]
+exit = 3
+alt_exits = [101]
+
+[[reason]]
+id = "release-rule-3"
+tool = ["release-checker", "N41-27"]
+meaning = "Release rule 3 violated: a status table was not generated from `registries/gates.toml`"
+repairs = ["Regenerate the status table from `registries/gates.toml`"]
+exit = 3
+alt_exits = [101]
+
+[[reason]]
+id = "release-rule-4"
+tool = ["release-checker", "N41-27"]
+meaning = "Release rule 4 violated: a capability name is broader than its qualifying fixture"
+repairs = ["Name the capability with its qualifying limit"]
+exit = 3
+alt_exits = [101]
+
+[[reason]]
+id = "release-rule-5"
+tool = ["release-checker", "N41-27"]
+meaning = "Release rule 5 violated: no reproducible losing result is included"
+repairs = ["Add the reproducible losing result with exact commands and seeds"]
+exit = 3
+alt_exits = [101]
+
+[[reason]]
+id = "release-rule-6"
+tool = ["release-checker", "N41-27"]
+meaning = "Release rule 6 violated: a performance figure lacks its disclosure block or a speed ratio lacks its protocol record"
+repairs = ["Add the disclosure block and the protocol record"]
+exit = 3
+alt_exits = [101]
+
+[[reason]]
+id = "release-rule-7"
+tool = ["release-checker", "N41-27"]
+meaning = "Release rule 7 violated: an export lacks the no-authorization flags or documentation contradicts them"
+repairs = ["Restore the no-authorization flags and align documentation"]
+exit = 3
+alt_exits = [101]
+
+[[reason]]
+id = "release-rule-8"
+tool = ["release-checker", "N41-27"]
+meaning = "Release rule 8 violated: no exit record produced by a fresh-context session"
+repairs = ["Include the fresh-context session exit record"]
+exit = 3
+alt_exits = [101]
+
+[[reason]]
+id = "release-rule-9"
+tool = ["release-checker", "N41-27"]
+meaning = "Release rule 9 violated: a report lacks its Reality line"
+repairs = ["Print `no-claim` or name the calibrated cell"]
+exit = 3
+alt_exits = [101]
+
+[[reason]]
+id = "release-visibility"
+tool = ["release-checker", "visibility-guard", "N41-27", "N41-05"]
+meaning = "Visibility guard (`scripts/release/visibility-guard.sh`, run before rules 1-9) detected a public remote under a private OPEN-PROG-1 decision, a `LICENSE` identifier differing from ADR-PROG-01, or `unverified` (no network) at a release (`unverified` is warning exit 0 at an exit)"
+repairs = ["Align the remote's visibility or the `LICENSE` file with ADR-PROG-01", "Run the checker with network so the visibility guard can verify"]
+exit = 3
+alt_exits = [0, 101]
+
+# ---------------------------------------------------------------------------
+# 22. Release rubric check (4 reasons, N41-28)
+# ---------------------------------------------------------------------------
+
+[[reason]]
+id = "rubric-not-offered"
+tool = ["rubric-check", "N41-28"]
+meaning = "A release cell claims a capability the rubric does not offer at that milestone"
+repairs = ["Remove the cell from this milestone's release table"]
+exit = 3
+alt_exits = [101]
+
+[[reason]]
+id = "rubric-unmet"
+tool = ["rubric-check", "N41-28"]
+meaning = "A rubric `must be true` entry is not satisfied"
+repairs = ["Satisfy or honestly record the rubric entry"]
+exit = 3
+alt_exits = [101]
+
+[[reason]]
+id = "rubric-forbidden-statement"
+tool = ["rubric-check", "N41-28"]
+meaning = "A release contains a statement that must not be made while its lifting condition is false"
+repairs = ["Remove the forbidden statement or produce the lifting evidence"]
+exit = 3
+alt_exits = [101]
+
+[[reason]]
+id = "rubric-withdrawal-omitted"
+tool = ["rubric-check", "N41-28"]
+meaning = "A withdrawn capability is missing from the release table"
+repairs = ["List the capability as withdrawn with its decision ADR"]
+exit = 3
+alt_exits = [101]
+
+# ---------------------------------------------------------------------------
+# 23. Release manifest contract check (2 reasons, N41-29, GATE-WS-08)
+# ---------------------------------------------------------------------------
+
+[[reason]]
+id = "release-evidence-kind"
+tool = ["xtask-check-contracts", "N41-29"]
+meaning = "A release cell lacks evidence of the kind it declares: missing/inconsistent kind, receipt of wrong class, fallback on a claimed stage, or cell scheduled ahead of its evidence"
+repairs = ["Declare the evidence kind the cell's text implies", "Cite a re-measured row or a device receipt with no fallback", "Move the cell to the milestone at which its evidence exists"]
+exit = 3
+alt_exits = [101]
+
+[[reason]]
+id = "release-disposition"
+tool = ["xtask-check-contracts", "N41-29"]
+meaning = "A release disposition differs from the study's verdict, or a `tied`, `infeasible`, `incomparable`, or `inconclusive` study is listed as a capability or reworded"
+repairs = ["Copy the study's verdict verbatim", "List the cell as a result under its own name"]
+exit = 3
+alt_exits = [101]
+
+# ---------------------------------------------------------------------------
+# 24. Moonshot transition command (1 reason, N41-REF Round-4 Note 2, N41-09)
+# ---------------------------------------------------------------------------
+
+[[reason]]
+id = "moonshot-transition-refused"
+tool = ["moonshot-transition", "N41-09"]
+meaning = "A moonshot transition refused by N10a-02 completeness (`incomplete-record`), NAB-21 ordering (`not-next`), queued->falsified release lacking a sweep record freeing it (`queued-release-without-sweep`), or missing ADR (`no-adr`); cap case uses `moonshot-cap`"
+repairs = ["Register the pilot / falsifier / expiry gate", "Enter the next item of `next_entries`", "Cite the sweep record's ADR", "Record an ADR"]
+exit = 3
+alt_exits = [101]

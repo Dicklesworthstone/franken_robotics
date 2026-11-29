@@ -132,7 +132,9 @@ fn enumeration_matches_registry() {
         );
     }
     assert_eq!(reg.records().len(), HarnessReason::ALL.len());
-    assert_eq!(HarnessReason::ALL.len(), 105);
+    assert_eq!(HarnessReason::GAUNTLET.len(), 105);
+    assert_eq!(HarnessReason::DELIVERY.len(), 71);
+    assert_eq!(HarnessReason::ALL.len(), 176);
 }
 
 // ============================================================================

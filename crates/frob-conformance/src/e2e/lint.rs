@@ -486,6 +486,20 @@ pub fn lint_log_file(
                         "refusal requires non-empty code or reason, plus exit and expected",
                     );
                 }
+                if let Some(reason_str) = val
+                    .get("reason")
+                    .and_then(JsonValue::as_str)
+                    .filter(|s| !s.is_empty())
+                    && crate::reasons::HarnessReason::parse(reason_str).is_none()
+                {
+                    push(
+                        &mut out,
+                        "unknown-refusal-reason",
+                        &fstr,
+                        ln,
+                        format!("unregistered harness reason `{reason_str}`"),
+                    );
+                }
                 if val.get("expected").and_then(JsonValue::as_bool) == Some(true) {
                     re += 1;
                 } else {

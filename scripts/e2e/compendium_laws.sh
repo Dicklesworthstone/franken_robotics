@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# e2e: bead=N12-41 milestone=M1 labels=lemma,frob-conformance seed=0 needs=cpu plants=coadjoint-minus,doc-drift
+# e2e: bead=N12-41 milestone=M1 labels=lemma,frob-conformance seed=0 timeout_s=1200 needs=cpu plants=coadjoint-minus,doc-drift
 #
 # Shared end-to-end verification script for the Mathematics Compendium (D.1..D.10).
 # Written by bead N12-41 and extended automatically as D.2..D.10 land.
@@ -19,11 +19,30 @@
 
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 # shellcheck source=scripts/e2e/lib.sh
 source "${SCRIPT_DIR}/lib.sh"
 
-e2e_init "compendium_laws" "N12-41"
+e2e_init "compendium_laws" "N12-41" "$@"
+
+if [ "${E2E_DRY_RUN:-0}" = "1" ]; then
+  printf '[dry-run] compendium_laws.sh\n'
+  exit 77
+fi
+
+frob_disk_preflight "${E2E_WORK_DIR}" "1"
+
+MANIFEST="${E2E_REPO_ROOT}/Cargo.toml"
+TARGET_BASE="${RCH_TARGET_BASE:-${E2E_WORK_DIR}}/frob-n12-41-${E2E_RUN_ID}"
+CARGO_DIR="${FROB_E2E_CARGO_TARGET_DIR:-${TARGET_BASE}/conformance}"
+mkdir -p "${CARGO_DIR}"
+
+ACTIVE_PLANT=""
+if e2e_plant "coadjoint-minus"; then
+  ACTIVE_PLANT="coadjoint-minus"
+elif e2e_plant "doc-drift"; then
+  ACTIVE_PLANT="doc-drift"
+fi
 
 # Plan row counts for sections D.1 through D.10.
 _SECTION_SPECS="1:21 2:12 3:10 4:14 5:10 6:15 7:7 8:19 9:14 10:4"
@@ -158,99 +177,112 @@ PY
 # ---------------------------------------------------------------------------
 # Step 1: registry
 # ---------------------------------------------------------------------------
-e2e_step "registry" "Run registry_check, compendium_registry, and check plan row counts"
+if [ -z "${ACTIVE_PLANT}" ]; then
+  e2e_step "registry" "Run registry_check, compendium_registry, and check plan row counts"
 
-e2e_cmd --name "registry_check" -- \
-  cargo test -p frob-conformance --test registry_check
-e2e_assert_eq "registry_check_exit" "${E2E_LAST_EXIT}" "0"
+  e2e_cmd --name "registry_check" -- \
+    env "CARGO_TARGET_DIR=${CARGO_DIR}" "FROB_TEST_SEED=${E2E_SEED:-0}" \
+    cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-conformance --test registry_check
+  e2e_assert_eq "registry_check_exit" "${E2E_LAST_EXIT}" "0"
 
-e2e_cmd --name "compendium_registry" -- \
-  cargo test -p frob-conformance --test compendium_registry
-e2e_assert_eq "compendium_registry_exit" "${E2E_LAST_EXIT}" "0"
+  e2e_cmd --name "compendium_registry" -- \
+    env "CARGO_TARGET_DIR=${CARGO_DIR}" "FROB_TEST_SEED=${E2E_SEED:-0}" \
+    cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-conformance --test compendium_registry
+  e2e_assert_eq "compendium_registry_exit" "${E2E_LAST_EXIT}" "0"
 
-for _spec in ${_SECTION_SPECS}; do
-  _sec_num="${_spec%%:*}"
-  _exp_rows="${_spec##*:}"
-  _toml="${E2E_REPO_ROOT}/registries/compendium/d${_sec_num}.toml"
-  if [ -f "${_toml}" ]; then
-    _actual_rows="$(grep -c '^\[\[row\]\]' "${_toml}" || true)"
-    e2e_metric "d${_sec_num}_rows" "${_actual_rows}" "rows"
-    e2e_assert_eq "d${_sec_num}_row_count" "${_actual_rows}" "${_exp_rows}"
-    _TOTAL_ROWS_COVERED=$((_TOTAL_ROWS_COVERED + _actual_rows))
-    _SECTIONS_LANDED=$((_SECTIONS_LANDED + 1))
-  else
-    e2e_skip "section D.${_sec_num} not yet landed (expected ${_exp_rows} rows)"
-    _SECTIONS_SKIPPED=$((_SECTIONS_SKIPPED + 1))
-  fi
-done
+  for _spec in ${_SECTION_SPECS}; do
+    _sec_num="${_spec%%:*}"
+    _exp_rows="${_spec##*:}"
+    _toml="${E2E_REPO_ROOT}/registries/compendium/d${_sec_num}.toml"
+    if [ -f "${_toml}" ]; then
+      _actual_rows="$(grep -c '^\[\[row\]\]' "${_toml}" || true)"
+      e2e_metric "d${_sec_num}_rows" "${_actual_rows}" "rows"
+      e2e_assert_eq "d${_sec_num}_row_count" "${_actual_rows}" "${_exp_rows}"
+      _TOTAL_ROWS_COVERED=$((_TOTAL_ROWS_COVERED + _actual_rows))
+      _SECTIONS_LANDED=$((_SECTIONS_LANDED + 1))
+    else
+      e2e_skip "section D.${_sec_num} not yet landed (expected ${_exp_rows} rows)"
+      _SECTIONS_SKIPPED=$((_SECTIONS_SKIPPED + 1))
+    fi
+  done
+fi
 
 # ---------------------------------------------------------------------------
 # Step 2: laws
 # ---------------------------------------------------------------------------
-e2e_step "laws" "Run landed compendium law/KA/negative-control targets with evidence stream"
+if [ -z "${ACTIVE_PLANT}" ] || [ "${ACTIVE_PLANT}" = "coadjoint-minus" ]; then
+  e2e_step "laws" "Run landed compendium law/KA/negative-control targets with evidence stream"
 
-for _spec in ${_SECTION_SPECS}; do
-  _sec_num="${_spec%%:*}"
-  _target="compendium_d${_sec_num}"
-  _test_src="${E2E_REPO_ROOT}/crates/frob-conformance/tests/${_target}.rs"
-  if [ ! -f "${_test_src}" ]; then
-    continue
-  fi
+  for _spec in ${_SECTION_SPECS}; do
+    _sec_num="${_spec%%:*}"
+    if [ "${ACTIVE_PLANT}" = "coadjoint-minus" ] && [ "${_sec_num}" != "1" ]; then
+      continue
+    fi
+    _target="compendium_d${_sec_num}"
+    _test_src="${E2E_REPO_ROOT}/crates/frob-conformance/tests/${_target}.rs"
+    if [ ! -f "${_test_src}" ]; then
+      continue
+    fi
 
-  _ev_dir="${E2E_ARTIFACTS_DIR}/evidence_d${_sec_num}"
-  mkdir -p "${_ev_dir}"
+    _ev_dir="${E2E_ARTIFACTS_DIR}/evidence_d${_sec_num}"
+    mkdir -p "${_ev_dir}"
 
-  _plant_coad="0"
-  if [ "${_sec_num}" = "1" ] && e2e_plant "coadjoint-minus"; then
-    _plant_coad="1"
-    e2e_cmd --name "compendium_d1_planted" --expect-exit "0,1" -- \
-      env "FROB_TEST_EVIDENCE_DIR=${_ev_dir}" "FROB_TEST_SEED=${E2E_SEED}" \
-      cargo test -p frob-conformance --features plant-coadjoint-minus --test "${_target}"
-  else
-    e2e_cmd --name "${_target}" -- \
-      env "FROB_TEST_EVIDENCE_DIR=${_ev_dir}" "FROB_TEST_SEED=${E2E_SEED}" \
-      cargo test -p frob-conformance --test "${_target}"
-    e2e_assert_eq "${_target}_exit" "${E2E_LAST_EXIT}" "0"
-  fi
+    _plant_coad="0"
+    if [ "${_sec_num}" = "1" ] && [ "${ACTIVE_PLANT}" = "coadjoint-minus" ]; then
+      _plant_coad="1"
+      e2e_cmd --name "compendium_d1_planted" --expect-exit "0,1,101" -- \
+        env "CARGO_TARGET_DIR=${CARGO_DIR}" "FROB_TEST_EVIDENCE_DIR=${_ev_dir}" "FROB_TEST_SEED=${E2E_SEED:-0}" \
+        cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-conformance --features plant-coadjoint-minus --test "${_target}" -- d1_ad_star_pairing --exact
+    else
+      e2e_cmd --name "${_target}" -- \
+        env "CARGO_TARGET_DIR=${CARGO_DIR}" "FROB_TEST_EVIDENCE_DIR=${_ev_dir}" "FROB_TEST_SEED=${E2E_SEED:-0}" \
+        cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-conformance --test "${_target}" -- --test-threads=1
+      e2e_assert_eq "${_target}_exit" "${E2E_LAST_EXIT}" "0"
+    fi
 
-  _ingest_evidence_dir "${_sec_num}" "${_ev_dir}" "${_plant_coad}"
+    _ingest_evidence_dir "${_sec_num}" "${_ev_dir}" "${_plant_coad}"
 
-  _sec_nc="0"
-  _saw_plant_fail="0"
-  if [ -s "${E2E_WORK_DIR}/ev_counts_d${_sec_num}.txt" ]; then
-    read -r _sec_nc _saw_plant_fail < "${E2E_WORK_DIR}/ev_counts_d${_sec_num}.txt"
-  fi
-  e2e_metric "d${_sec_num}_controls_caught" "${_sec_nc}" "controls"
-  _TOTAL_CONTROLS_CAUGHT=$((_TOTAL_CONTROLS_CAUGHT + _sec_nc))
+    _sec_nc="0"
+    _saw_plant_fail="0"
+    if [ -s "${E2E_WORK_DIR}/ev_counts_d${_sec_num}.txt" ]; then
+      read -r _sec_nc _saw_plant_fail < "${E2E_WORK_DIR}/ev_counts_d${_sec_num}.txt"
+    fi
+    e2e_metric "d${_sec_num}_controls_caught" "${_sec_nc}" "controls"
+    _TOTAL_CONTROLS_CAUGHT=$((_TOTAL_CONTROLS_CAUGHT + _sec_nc))
 
-  # Guarantee the planted failure assertion is logged even if evidence was absent.
-  if [ "${_plant_coad}" = "1" ] && [ "${_saw_plant_fail}" != "1" ] && [ "${E2E_DRY_RUN:-0}" != "1" ]; then
-    e2e_assert_eq "coadjoint-minus:d1_ad_star_pairing" "exit:${E2E_LAST_EXIT}" "exit:0"
-  fi
-done
+    # Guarantee the planted failure assertion is logged even if evidence was absent.
+    if [ "${_plant_coad}" = "1" ] && [ "${_saw_plant_fail}" != "1" ]; then
+      e2e_assert_eq "coadjoint-minus:d1_ad_star_pairing" "exit:${E2E_LAST_EXIT}" "exit:0"
+    fi
+  done
+fi
 
 # ---------------------------------------------------------------------------
-# Step 3: control (mandatory mutant check on every run)
+# Step 3: control (mandatory mutant check on every clean run)
 # ---------------------------------------------------------------------------
-e2e_step "control" "Verify plant-coadjoint-minus mutant is caught by d1_ad_star_pairing"
+if [ -z "${ACTIVE_PLANT}" ]; then
+  e2e_step "control" "Verify plant-coadjoint-minus mutant is caught by d1_ad_star_pairing"
 
-e2e_expect_caught "coadjoint-minus" -- \
-  cargo test -p frob-conformance --features plant-coadjoint-minus --test compendium_d1 -- d1_ad_star_pairing
+  e2e_expect_caught "coadjoint-minus" -- \
+    env "CARGO_TARGET_DIR=${CARGO_DIR}" "FROB_TEST_SEED=${E2E_SEED:-0}" \
+    cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-conformance --features plant-coadjoint-minus --test compendium_d1 -- d1_ad_star_pairing --exact
+fi
 
 # ---------------------------------------------------------------------------
 # Step 4: doc
 # ---------------------------------------------------------------------------
-e2e_step "doc" "Regenerate docs/math/compendium.md via example compendium_doc and compare bytes"
+if [ -z "${ACTIVE_PLANT}" ] || [ "${ACTIVE_PLANT}" = "doc-drift" ]; then
+  e2e_step "doc" "Regenerate docs/math/compendium.md via example compendium_doc and compare bytes"
 
-_GEN_DOC="${E2E_WORK_DIR}/compendium.md"
-_COMMITTED_DOC="${E2E_REPO_ROOT}/docs/math/compendium.md"
+  _GEN_DOC="${E2E_WORK_DIR}/compendium.md"
+  _COMMITTED_DOC="${E2E_REPO_ROOT}/docs/math/compendium.md"
 
-e2e_cmd --name "compendium_doc" -- \
-  cargo run -p frob-conformance --example compendium_doc -- --out "${_GEN_DOC}"
-e2e_assert_eq "compendium_doc_exit" "${E2E_LAST_EXIT}" "0"
+  e2e_cmd --name "compendium_doc" -- \
+    env "CARGO_TARGET_DIR=${CARGO_DIR}" \
+    cargo run --offline -j 1 --manifest-path "${MANIFEST}" -p frob-conformance --example compendium_doc -- --out "${_GEN_DOC}"
+  e2e_assert_eq "compendium_doc_exit" "${E2E_LAST_EXIT}" "0"
 
-if [ "${E2E_DRY_RUN:-0}" != "1" ]; then
-  if e2e_plant "doc-drift"; then
+  if [ "${ACTIVE_PLANT}" = "doc-drift" ]; then
     # One-character drift planted in the regenerated scratch document.
     printf ' ' >> "${_GEN_DOC}"
   fi
@@ -261,7 +293,7 @@ if [ "${E2E_DRY_RUN:-0}" != "1" ]; then
   _GEN_SHA="$("${FROB_E2E_TOOL}" cmp sha256 "${_GEN_DOC}")"
   _DOC_SHA="$("${FROB_E2E_TOOL}" cmp sha256 "${_COMMITTED_DOC}")"
 
-  if e2e_plant "doc-drift"; then
+  if [ "${ACTIVE_PLANT}" = "doc-drift" ]; then
     e2e_assert_digest_eq "doc-drift:compendium-bytes" "${_GEN_SHA}" "${_DOC_SHA}"
   else
     e2e_assert_digest_eq "compendium_doc_bytes" "${_GEN_SHA}" "${_DOC_SHA}"

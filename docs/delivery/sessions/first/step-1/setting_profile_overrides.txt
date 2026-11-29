@@ -1,0 +1,59 @@
+[profile.dev.package.fsqlite]
+opt-level = 1
+
+[profile.dev.package.fsqlite-ast]
+opt-level = 1
+
+[profile.dev.package.fsqlite-btree]
+opt-level = 1
+
+[profile.dev.package.fsqlite-core]
+opt-level = 1
+
+[profile.dev.package.fsqlite-error]
+opt-level = 1
+
+[profile.dev.package.fsqlite-ext-fts5]
+opt-level = 1
+
+[profile.dev.package.fsqlite-ext-icu]
+opt-level = 1
+
+[profile.dev.package.fsqlite-ext-json]
+opt-level = 1
+
+[profile.dev.package.fsqlite-ext-misc]
+opt-level = 1
+
+[profile.dev.package.fsqlite-ext-rtree]
+opt-level = 1
+
+[profile.dev.package.fsqlite-func]
+opt-level = 1
+
+[profile.dev.package.fsqlite-mvcc]
+opt-level = 1
+
+[profile.dev.package.fsqlite-observability]
+opt-level = 1
+
+[profile.dev.package.fsqlite-pager]
+opt-level = 1
+
+[profile.dev.package.fsqlite-parser]
+opt-level = 1
+
+[profile.dev.package.fsqlite-planner]
+opt-level = 1
+
+[profile.dev.package.fsqlite-types]
+opt-level = 1
+
+[profile.dev.package.fsqlite-vdbe]
+opt-level = 1
+
+[profile.dev.package.fsqlite-vfs]
+opt-level = 1
+
+[profile.dev.package.fsqlite-wal]
+opt-level = 1

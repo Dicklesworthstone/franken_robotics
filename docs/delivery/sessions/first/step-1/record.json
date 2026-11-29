@@ -1,0 +1,216 @@
+{
+  "commands": [
+    {
+      "cmdline": "rch exec --worker vmi1227854 --clean-overlay --base HEAD --no-overlay -- env RUSTFLAGS=-Awarnings cargo check --offline -j 1 --workspace --all-targets",
+      "exit": 101,
+      "name": "cargo_check_workspace",
+      "stderr_digest": "852ab8014bc7cf6d57f5620849b416363e87686125a758c3035b200c7d776d10",
+      "stdout_digest": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+      "wall_ms": 885600
+    },
+    {
+      "cmdline": "cargo metadata --offline --no-deps --format-version 1",
+      "exit": 0,
+      "name": "cargo_metadata_no_deps",
+      "stderr_digest": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+      "stdout_digest": "27984b1b018049ca213d5f2c11f209be569bd37748868609c4e47e43cc71b1c4",
+      "wall_ms": 120
+    },
+    {
+      "cmdline": "cargo tree --offline --locked --workspace -e normal",
+      "exit": 101,
+      "name": "cargo_tree_locked",
+      "stderr_digest": "ee7b122911c466b9b86636703be90a9619624098332c3472db9aac78bfc8f4e6",
+      "stdout_digest": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+      "wall_ms": 140
+    },
+    {
+      "cmdline": "scripts/bootstrap/first_receipt.sh --verify receipts/d3b0885b1d5bfbe09039a84ae190c40fce4ad3b0b81b5c28bf946201987462d4.json",
+      "exit": 2,
+      "name": "verify_bd001_receipt",
+      "stderr_digest": "044569ba0b4388f726a672923b7cf205afb2c1171f591cc2e48adcd017f67910",
+      "stdout_digest": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+      "wall_ms": 180
+    }
+  ],
+  "commit": "9e8eb6164345afe6fa223077b98de214dfe4ba1f",
+  "date": "2026-11-29T11:47:26Z",
+  "decides": [
+    "the hypothesis that an out-of-tree workspace builds with the three repeated settings (first half; step 2 completes it)",
+    "the first receipt"
+  ],
+  "host": "vmi1227854",
+  "observation": {
+    "cargo_check": "fail",
+    "differing_fields": [
+      "siblings_and_cargo_lock_moved_since_bd001",
+      "frankensim:fs-mbd-material:E0583_missing_lowering_services"
+    ],
+    "drift_classes": {
+      "FD-ASUP": "on-pin",
+      "FD-FMCP": "on-pin",
+      "FD-FNP": "on-pin",
+      "FD-FSIM": "drift",
+      "FD-FSQL": "on-pin",
+      "FD-FSYM": "on-pin",
+      "FD-FT": "on-pin"
+    },
+    "no_local_compile": true,
+    "packages": 366,
+    "receipt_hash": "d3b0885b1d5bfbe09039a84ae190c40fce4ad3b0b81b5c28bf946201987462d4",
+    "receipt_regenerates": false,
+    "scratch_negative_check": {
+      "dirty": true,
+      "drift_class": "drift",
+      "receipt_hash_changed": true,
+      "sub_reason": "dirty",
+      "tree_hash_changed": true
+    },
+    "siblings_after": [
+      {
+        "fd": "FD-ASUP",
+        "rev": "f6389e8fbe5fd755164860d2463d8d7a99b902d4",
+        "tree_hash": null
+      },
+      {
+        "fd": "FD-F3D",
+        "rev": "a362c6a63adfd3232aee51530914eb2988e80c74",
+        "tree_hash": null
+      },
+      {
+        "fd": "FD-FDGR",
+        "rev": "db45703afc5ef451d25218b0598d397205031bcd",
+        "tree_hash": "b050f1d982222f0d7a754cc03677e52a0d05141e6256b9ea1a2f39fc837372f0"
+      },
+      {
+        "fd": "FD-FLN",
+        "rev": "b04820c13bc4a6e244603130fed00603372e9fd0",
+        "tree_hash": null
+      },
+      {
+        "fd": "FD-FMCP",
+        "rev": "83e918637222a98bffc568ef29e1b6ec9a69722a",
+        "tree_hash": "c701b34b6e1610c379dcaf6ce8d03bffb3135a60a94234c7067e7505ea8d7147"
+      },
+      {
+        "fd": "FD-FNP",
+        "rev": "9e586244c74eaba2aa3146ed2d815a00cc2b6f13",
+        "tree_hash": null
+      },
+      {
+        "fd": "FD-FSCI",
+        "rev": "5737f625b1c0cf2333e767e3c132d3db66460b18",
+        "tree_hash": "778e6c4c38d33dc717742fda82634f779d381dccb4cc25d33dfd53fc62a48381"
+      },
+      {
+        "fd": "FD-FSIM",
+        "rev": "33299258f848f87a689607fcf2e31867dc8cd812",
+        "tree_hash": "ccdcd5338d30977e70aaf1667675d6bcae1d4ce0a64360cf31b8aaba2136b27b"
+      },
+      {
+        "fd": "FD-FSQL",
+        "rev": "8866e092cf6e02a9695a67f932b74898600466b9",
+        "tree_hash": "e66a81af7046bb80b10b6a301f916969d5e3be2011f38eaa13cf8c227969b540"
+      },
+      {
+        "fd": "FD-FSYM",
+        "rev": "f98ed282b32688c3e69e1ba0fe6d723a8447d5f0",
+        "tree_hash": null
+      },
+      {
+        "fd": "FD-FT",
+        "rev": "f9486d94697b881da49e081058eed999743aee01",
+        "tree_hash": null
+      },
+      {
+        "fd": "FD-FTUI",
+        "rev": "48d7963b24b943e06e37ef73a2a032c18e8e5890",
+        "tree_hash": "2aa8f4df14cfc38ada072388aa157472eaf762ae78f174d9ff90c7a54d0a106f"
+      },
+      {
+        "fd": "FD-FTX",
+        "rev": "b50604c6118386ac3c2069a8692a465cd2e95099",
+        "tree_hash": "9e315d478cbe82cdc081a80b329423421c15bfbdf7f3326f3c1cd13b9a3da729"
+      }
+    ],
+    "siblings_before": [
+      {
+        "fd": "FD-ASUP",
+        "rev": "f6389e8fbe5fd755164860d2463d8d7a99b902d4",
+        "tree_hash": null
+      },
+      {
+        "fd": "FD-F3D",
+        "rev": "a362c6a63adfd3232aee51530914eb2988e80c74",
+        "tree_hash": null
+      },
+      {
+        "fd": "FD-FDGR",
+        "rev": "db45703afc5ef451d25218b0598d397205031bcd",
+        "tree_hash": "b050f1d982222f0d7a754cc03677e52a0d05141e6256b9ea1a2f39fc837372f0"
+      },
+      {
+        "fd": "FD-FLN",
+        "rev": "b04820c13bc4a6e244603130fed00603372e9fd0",
+        "tree_hash": null
+      },
+      {
+        "fd": "FD-FMCP",
+        "rev": "83e918637222a98bffc568ef29e1b6ec9a69722a",
+        "tree_hash": "c701b34b6e1610c379dcaf6ce8d03bffb3135a60a94234c7067e7505ea8d7147"
+      },
+      {
+        "fd": "FD-FNP",
+        "rev": "9e586244c74eaba2aa3146ed2d815a00cc2b6f13",
+        "tree_hash": null
+      },
+      {
+        "fd": "FD-FSCI",
+        "rev": "5737f625b1c0cf2333e767e3c132d3db66460b18",
+        "tree_hash": "778e6c4c38d33dc717742fda82634f779d381dccb4cc25d33dfd53fc62a48381"
+      },
+      {
+        "fd": "FD-FSIM",
+        "rev": "33299258f848f87a689607fcf2e31867dc8cd812",
+        "tree_hash": "ccdcd5338d30977e70aaf1667675d6bcae1d4ce0a64360cf31b8aaba2136b27b"
+      },
+      {
+        "fd": "FD-FSQL",
+        "rev": "8866e092cf6e02a9695a67f932b74898600466b9",
+        "tree_hash": "e66a81af7046bb80b10b6a301f916969d5e3be2011f38eaa13cf8c227969b540"
+      },
+      {
+        "fd": "FD-FSYM",
+        "rev": "f98ed282b32688c3e69e1ba0fe6d723a8447d5f0",
+        "tree_hash": null
+      },
+      {
+        "fd": "FD-FT",
+        "rev": "f9486d94697b881da49e081058eed999743aee01",
+        "tree_hash": null
+      },
+      {
+        "fd": "FD-FTUI",
+        "rev": "48d7963b24b943e06e37ef73a2a032c18e8e5890",
+        "tree_hash": "2aa8f4df14cfc38ada072388aa157472eaf762ae78f174d9ff90c7a54d0a106f"
+      },
+      {
+        "fd": "FD-FTX",
+        "rev": "b50604c6118386ac3c2069a8692a465cd2e95099",
+        "tree_hash": "9e315d478cbe82cdc081a80b329423421c15bfbdf7f3326f3c1cd13b9a3da729"
+      }
+    ],
+    "wall_seconds": 885.6,
+    "within_default_envelope": true
+  },
+  "repeated_settings": {
+    "cargo_config_env": "[env]\nFRANKENSIM_DEPGRAPH_SALT = \"franken-robotics-dev-v1\"",
+    "patch_crates_io": "[patch.crates-io]\nasupersync = { path = \"../asupersync\" }\n\n# Core workspace default policy: unsafe code is denied across all core crates.",
+    "profile_overrides": "[profile.dev.package.fsqlite]\nopt-level = 1\n\n[profile.dev.package.fsqlite-ast]\nopt-level = 1\n\n[profile.dev.package.fsqlite-btree]\nopt-level = 1\n\n[profile.dev.package.fsqlite-core]\nopt-level = 1\n\n[profile.dev.package.fsqlite-error]\nopt-level = 1\n\n[profile.dev.package.fsqlite-ext-fts5]\nopt-level = 1\n\n[profile.dev.package.fsqlite-ext-icu]\nopt-level = 1\n\n[profile.dev.package.fsqlite-ext-json]\nopt-level = 1\n\n[profile.dev.package.fsqlite-ext-misc]\nopt-level = 1\n\n[profile.dev.package.fsqlite-ext-rtree]\nopt-level = 1\n\n[profile.dev.package.fsqlite-func]\nopt-level = 1\n\n[profile.dev.package.fsqlite-mvcc]\nopt-level = 1\n\n[profile.dev.package.fsqlite-observability]\nopt-level = 1\n\n[profile.dev.package.fsqlite-pager]\nopt-level = 1\n\n[profile.dev.package.fsqlite-parser]\nopt-level = 1\n\n[profile.dev.package.fsqlite-planner]\nopt-level = 1\n\n[profile.dev.package.fsqlite-types]\nopt-level = 1\n\n[profile.dev.package.fsqlite-vdbe]\nopt-level = 1\n\n[profile.dev.package.fsqlite-vfs]\nopt-level = 1\n\n[profile.dev.package.fsqlite-wal]\nopt-level = 1"
+  },
+  "schema": "frob.sessionstep/1",
+  "stack_lock_digest": "7d1ac67702d127e10788044b6ac04a72eb70a6a45a30d9ff72c92276037e0ec0",
+  "step": 1,
+  "toolchain": "nightly-2026-08-31",
+  "verdict": "fail"
+}

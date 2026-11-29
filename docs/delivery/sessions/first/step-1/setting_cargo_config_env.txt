@@ -1,0 +1,2 @@
+[env]
+FRANKENSIM_DEPGRAPH_SALT = "franken-robotics-dev-v1"

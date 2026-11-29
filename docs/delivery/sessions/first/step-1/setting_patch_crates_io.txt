@@ -1,0 +1,4 @@
+[patch.crates-io]
+asupersync = { path = "../asupersync" }
+
+# Core workspace default policy: unsafe code is denied across all core crates.

@@ -1,0 +1,200 @@
+    Checking lock_api v0.4.14
+   Compiling nix v0.31.4
+    Checking chacha20 v0.10.2
+    Checking aead v0.6.1
+   Compiling thiserror-impl v2.0.21
+    Checking errno v0.3.15
+   Compiling crc32fast v1.5.6
+   Compiling bincode-next v3.2.0
+   Compiling portable-atomic v1.15.0
+    Checking pin-project-lite v0.2.18
+    Checking fastrand v2.5.0
+   Compiling signal-hook v0.4.6
+   Compiling virtue-next v0.1.3
+   Compiling bincode_derive-next v3.2.0
+    Checking signal-hook-registry v1.4.8
+    Checking ed25519-dalek v2.2.0
+    Checking ghash v0.6.0
+    Checking rapidhash v4.5.1
+   Compiling prost-derive v0.14.6
+    Checking rand v0.8.8
+    Checking signatory v0.27.1
+    Checking franken-evidence v0.7.0 (<rch-overlay>/asupersync/franken_evidence)
+    Checking rmp v0.8.15
+    Checking aes v0.9.4
+    Checking poly1305 v0.9.1
+    Checking ctr v0.10.1
+    Checking franken-kernel v0.7.0 (<rch-overlay>/asupersync/franken_kernel)
+   Compiling pin-project-internal v1.2.0
+    Checking futures-core v0.3.34
+   Compiling asupersync v0.7.0 (<rch-overlay>/asupersync)
+   Compiling pastey v0.2.3
+    Checking data-encoding v2.11.1
+    Checking bytes v1.12.2
+    Checking parking v2.2.1
+    Checking unty-next v0.1.2
+    Checking log v0.4.35
+    Checking futures-io v0.3.34
+    Checking tinyvec v1.13.3
+    Checking unicode-normalization v0.1.26
+    Checking futures-lite v2.6.1
+    Checking nkeys v0.4.5
+    Checking prost v0.14.6
+    Checking pin-project v1.2.0
+    Checking franken-decision v0.7.0 (<rch-overlay>/asupersync/franken_decision)
+    Checking aes-gcm v0.11.1
+    Checking chacha20poly1305 v0.11.0
+    Checking rmp-serde v1.3.1
+    Checking tempfile v3.27.0
+    Checking parking_lot v0.12.5
+    Checking polling v3.11.0
+    Checking xattr v1.7.0
+    Checking sysinfo v0.40.4
+    Checking crossbeam-queue v0.3.14
+    Checking sha1 v0.11.0
+    Checking hmac v0.13.0
+    Checking sha2 v0.11.1
+   Compiling asupersync-macros v0.7.0 (<rch-overlay>/asupersync/asupersync-macros)
+    Checking socket2 v0.6.5
+    Checking hex v0.4.3
+    Checking slab v0.4.12
+    Checking base64 v0.23.1
+    Checking fs-obs v0.0.1 (<rch-overlay>/frankensim/crates/fs-obs)
+    Checking fs-math v0.0.1 (<rch-overlay>/frankensim/crates/fs-math)
+    Checking fs-substrate v0.0.1 (<rch-overlay>/frankensim/crates/fs-substrate)
+    Checking fs-alloc v0.0.1 (<rch-overlay>/frankensim/crates/fs-alloc)
+    Checking fs-exec v0.0.1 (<rch-overlay>/frankensim/crates/fs-exec)
+    Checking fs-evidence v0.0.1 (<rch-overlay>/frankensim/crates/fs-evidence)
+   Compiling find-msvc-tools v0.1.15
+   Compiling shlex v2.0.1
+   Compiling cc v1.11.3
+   Compiling fs-la v0.0.1 (<rch-overlay>/frankensim/crates/fs-la)
+    Checking fs-ivl v0.0.1 (<rch-overlay>/frankensim/crates/fs-ivl)
+   Compiling fs-soa-derive v0.0.1 (<rch-overlay>/frankensim/crates/fs-soa-derive)
+    Checking fs-soa v0.0.1 (<rch-overlay>/frankensim/crates/fs-soa)
+   Compiling blake3 v1.8.7
+    Checking fs-simd v0.0.1 (<rch-overlay>/frankensim/crates/fs-simd)
+    Checking fs-rand v0.0.1 (<rch-overlay>/frankensim/crates/fs-rand)
+    Checking fs-sparse v0.0.1 (<rch-overlay>/frankensim/crates/fs-sparse)
+    Checking tracing-core v0.1.36
+    Checking parking_lot_core v0.10.0
+    Checking lock_api v0.5.0
+   Compiling tracing-attributes v0.1.31
+    Checking constant_time_eq v0.4.2
+    Checking arrayvec v0.7.8
+    Checking tracing v0.1.44
+    Checking parking_lot v0.13.0
+    Checking fsqlite-error v0.5.1 (<rch-overlay>/frankensqlite/crates/fsqlite-error)
+    Checking xxhash-rust v0.8.21
+    Checking simdutf8 v0.1.5
+    Checking fsqlite-types v0.5.1 (<rch-overlay>/frankensqlite/crates/fsqlite-types)
+    Checking fs-geom v0.0.1 (<rch-overlay>/frankensim/crates/fs-geom)
+    Checking fs-rep-sdf v0.0.1 (<rch-overlay>/frankensim/crates/fs-rep-sdf)
+    Checking fs-ga v0.0.1 (<rch-overlay>/frankensim/crates/fs-ga)
+    Checking fs-rep-mesh v0.0.1 (<rch-overlay>/frankensim/crates/fs-rep-mesh)
+    Checking rand v0.10.4
+    Checking iana-time-zone v0.1.65
+    Checking chrono v0.4.45
+    Checking fsqlite-func v0.5.1 (<rch-overlay>/frankensqlite/crates/fsqlite-func)
+    Checking fs-mesh v0.0.1 (<rch-overlay>/frankensim/crates/fs-mesh)
+    Checking fs-rep-frep v0.0.1 (<rch-overlay>/frankensim/crates/fs-rep-frep)
+   Compiling nix v0.32.0
+   Compiling io-uring v0.7.16
+    Checking fs-query v0.0.1 (<rch-overlay>/frankensim/crates/fs-query)
+    Checking fs-ad v0.0.1 (<rch-overlay>/frankensim/crates/fs-ad)
+    Checking fs-fft v0.0.1 (<rch-overlay>/frankensim/crates/fs-fft)
+   Compiling crc32c v0.6.9
+   Compiling object v0.39.1
+    Checking fsqlite-observability v0.5.1 (<rch-overlay>/frankensqlite/crates/fsqlite-observability)
+    Checking phc v0.6.1
+    Checking advisory-lock v0.3.0
+    Checking fsqlite-vfs v0.5.1 (<rch-overlay>/frankensqlite/crates/fsqlite-vfs)
+    Checking password-hash v0.6.1
+    Checking blake2 v0.11.0
+    Checking hashbrown v0.14.5
+   Compiling crossbeam-epoch v0.9.21
+    Checking dashmap v6.2.1
+    Checking argon2 v0.6.0
+    Checking fsqlite-wal v0.5.1 (<rch-overlay>/frankensqlite/crates/fsqlite-wal)
+   Compiling ar_archive_writer v0.5.5
+    Checking bumpalo v3.20.4
+    Checking fsqlite-pager v0.5.1 (<rch-overlay>/frankensqlite/crates/fsqlite-pager)
+   Compiling psm v0.1.32
+    Checking fsqlite-ast v0.5.1 (<rch-overlay>/frankensqlite/crates/fsqlite-ast)
+   Compiling crossbeam-deque v0.8.8
+    Checking fsqlite-parser v0.5.1 (<rch-overlay>/frankensqlite/crates/fsqlite-parser)
+    Checking fsqlite-btree v0.5.1 (<rch-overlay>/frankensqlite/crates/fsqlite-btree)
+    Checking fs-modal v0.0.1 (<rch-overlay>/frankensim/crates/fs-modal)
+    Checking fs-phs v0.0.1 (<rch-overlay>/frankensim/crates/fs-phs)
+   Compiling stacker v0.1.25
+    Checking ucd-trie v0.1.8
+   Compiling fs-tilelang-macros v0.0.1 (<rch-overlay>/frankensim/crates/fs-tilelang-macros)
+    Checking fs-tilelang v0.0.1 (<rch-overlay>/frankensim/crates/fs-tilelang)
+    Checking json5 v1.3.8
+    Checking fs-feec v0.0.1 (<rch-overlay>/frankensim/crates/fs-feec)
+    Checking fsqlite-mvcc v0.5.1 (<rch-overlay>/frankensqlite/crates/fsqlite-mvcc)
+    Checking fs-spectral v0.0.1 (<rch-overlay>/frankensim/crates/fs-spectral)
+    Checking lru v0.19.2
+    Checking fs-iface v0.0.1 (<rch-overlay>/frankensim/crates/fs-iface)
+    Checking fs-ports v0.0.1 (<rch-overlay>/frankensim/crates/fs-ports)
+    Checking fsqlite-planner v0.5.1 (<rch-overlay>/frankensqlite/crates/fsqlite-planner)
+    Checking fs-solver v0.0.1 (<rch-overlay>/frankensim/crates/fs-solver)
+    Checking fsqlite-vdbe v0.5.1 (<rch-overlay>/frankensqlite/crates/fsqlite-vdbe)
+    Checking fsqlite-ext-json v0.5.1 (<rch-overlay>/frankensqlite/crates/fsqlite-ext-json)
+    Checking fsqlite-ext-fts5 v0.5.1 (<rch-overlay>/frankensqlite/crates/fsqlite-ext-fts5)
+    Checking fsqlite-ext-rtree v0.5.1 (<rch-overlay>/frankensqlite/crates/fsqlite-ext-rtree)
+    Checking fsqlite-ext-misc v0.5.1 (<rch-overlay>/frankensqlite/crates/fsqlite-ext-misc)
+    Checking fsqlite-ext-icu v0.5.1 (<rch-overlay>/frankensqlite/crates/fsqlite-ext-icu)
+    Checking lazy_static v1.5.1
+    Checking fs-casebook v0.0.1 (<rch-overlay>/frankensim/crates/fs-casebook)
+    Checking fsqlite-core v0.5.1 (<rch-overlay>/frankensqlite/crates/fsqlite-core)
+    Checking fs-time v0.0.1 (<rch-overlay>/frankensim/crates/fs-time)
+    Checking fs-motion v0.0.1 (<rch-overlay>/frankensim/crates/fs-motion)
+    Checking fs-matdb v0.0.1 (<rch-overlay>/frankensim/crates/fs-matdb)
+    Checking fs-thermochem v0.0.1 (<rch-overlay>/frankensim/crates/fs-thermochem)
+    Checking fs-thermal v0.0.1 (<rch-overlay>/frankensim/crates/fs-thermal)
+    Checking fsqlite v0.5.1 (<rch-overlay>/frankensqlite/crates/fsqlite)
+    Checking fs-regime v0.0.1 (<rch-overlay>/frankensim/crates/fs-regime)
+    Checking fs-ledger v0.0.1 (<rch-overlay>/frankensim/crates/fs-ledger)
+    Checking fs-material v0.0.1 (<rch-overlay>/frankensim/crates/fs-material)
+    Checking fs-tribo v0.0.1 (<rch-overlay>/frankensim/crates/fs-tribo)
+    Checking fs-cheb v0.0.1 (<rch-overlay>/frankensim/crates/fs-cheb)
+    Checking fs-rep-nurbs v0.0.1 (<rch-overlay>/frankensim/crates/fs-rep-nurbs)
+    Checking fs-ladder v0.0.1 (<rch-overlay>/frankensim/crates/fs-ladder)
+    Checking fs-plan v0.0.1 (<rch-overlay>/frankensim/crates/fs-plan)
+    Checking fs-scenario v0.0.1 (<rch-overlay>/frankensim/crates/fs-scenario)
+    Checking fs-contact v0.0.1 (<rch-overlay>/frankensim/crates/fs-contact)
+    Checking fs-vvreg v0.0.1 (<rch-overlay>/frankensim/crates/fs-vvreg)
+    Checking fs-toleralloc v0.0.1 (<rch-overlay>/frankensim/crates/fs-toleralloc)
+    Checking fs-wedge v0.0.1 (<rch-overlay>/frankensim/crates/fs-wedge)
+    Checking fs-crosswalk v0.0.1 (<rch-overlay>/frankensim/crates/fs-crosswalk)
+    Checking fs-package v0.0.1 (<rch-overlay>/frankensim/crates/fs-package)
+    Checking fs-govern v0.0.1 (<rch-overlay>/frankensim/crates/fs-govern)
+    Checking fs-ir v0.0.1 (<rch-overlay>/frankensim/crates/fs-ir)
+    Checking fs-mbd v0.0.1 (<rch-overlay>/frankensim/crates/fs-mbd)
+    Checking fs-voi v0.0.1 (<rch-overlay>/frankensim/crates/fs-voi)
+    Checking fs-session v0.0.1 (<rch-overlay>/frankensim/crates/fs-session)
+    Checking fs-mbd-material v0.0.1 (<rch-overlay>/frankensim/crates/fs-mbd-material)
+error[E0583]: file not found for module `lowering_services`
+  --> <rch-overlay>/frankensim/crates/fs-mbd-material/src/lib.rs:44:1
+   |
+44 | pub mod lowering_services;
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: to create the module `lowering_services`, create file "<rch-overlay>/frankensim/crates/fs-mbd-material/src/lowering_services.rs" or "<rch-overlay>/frankensim/crates/fs-mbd-material/src/lowering_services/mod.rs"
+   = note: if there is a `mod lowering_services` elsewhere in the crate already, import it with `use crate::...` instead
+
+For more information about this error, try `rustc --explain E0583`.
+error: could not compile `fs-mbd-material` (lib) due to 1 previous error
+
+
+╭───────────────────────────── Compilation Failed ─────────────────────────────╮
+│ 🖥 Worker: vmi1227854 | Job: j-30130950578896952                              │
+│ ⏱ Total: 1149.0s (sync 263.4s, build 885.6s, artifacts --)                   │
+│ ↑ Sync: 2.5 GB in 263.4s (9.7 MB/s)                                          │
+│ 🔨 Compile: 885.6s                                                           │
+│ Artifacts: skipped                                                           │
+│ 📦 Cache: [bold #F59E0B]MISS[/]                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+[RCH] remote vmi1227854 failed (exit 101)

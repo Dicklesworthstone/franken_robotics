@@ -67,6 +67,7 @@ pub mod pilots;
 pub mod reasons;
 pub mod register;
 pub mod review_log;
+pub mod session_record;
 pub mod tenfold;
 pub mod tiers;
 #[path = "../pilots/utility_bracket/mod.rs"]

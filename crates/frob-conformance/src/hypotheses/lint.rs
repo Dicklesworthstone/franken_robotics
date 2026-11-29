@@ -64,6 +64,222 @@ pub fn is_exempt_path(rel_path: &str) -> bool {
         .any(|ex| trimmed == *ex || trimmed.ends_with(&format!("/{ex}")))
 }
 
+struct CompiledRow<'a> {
+    row_id: &'a str,
+    state: VerdictState,
+    statement: &'a str,
+    pats: Vec<(usize, Pattern)>,
+}
+
+struct CompiledRegister<'a> {
+    rows: Vec<CompiledRow<'a>>,
+    active_or_narrowed: Vec<&'a str>,
+}
+
+impl<'a> CompiledRegister<'a> {
+    fn compile(register: &'a HypothesisRegister) -> Self {
+        let mut rows = Vec::with_capacity(register.hypotheses.len());
+        for row in &register.hypotheses {
+            let mut pats = Vec::new();
+            for (idx, p) in row.banned.iter().enumerate() {
+                if let Ok(c) = Pattern::compile(p) {
+                    pats.push((idx, c));
+                }
+            }
+            rows.push(CompiledRow {
+                row_id: row.id.as_str(),
+                state: row.state,
+                statement: row.statement.as_str(),
+                pats,
+            });
+        }
+        let active_or_narrowed = register
+            .hypotheses
+            .iter()
+            .filter(|h| matches!(h.state, VerdictState::Active | VerdictState::Narrowed))
+            .map(|h| h.id.as_str())
+            .collect();
+        Self {
+            rows,
+            active_or_narrowed,
+        }
+    }
+
+    fn lint_text(&self, rel_path: &str, content: &str) -> Vec<WordingFinding> {
+        if is_exempt_path(rel_path) {
+            return Vec::new();
+        }
+
+        let mut findings = Vec::new();
+        let mut prev_para_line: Option<&str> = None;
+
+        for (line_idx, raw_line) in content.lines().enumerate() {
+            let line_no = line_idx + 1;
+            let trimmed = raw_line.trim();
+            if trimmed.is_empty() {
+                prev_para_line = None;
+                continue;
+            }
+            let starts_new_block = trimmed.starts_with('#')
+                || trimmed.starts_with("---")
+                || trimmed.starts_with("```")
+                || trimmed.starts_with('|');
+            let continuation_prev = if starts_new_block {
+                None
+            } else {
+                prev_para_line
+            };
+
+            // 1. Banned patterns (REFUTED/NARROWED/ACTIVE -> hyp.banned-wording;
+            //    DEFERRED -> hyp.deferred-as-lever, never double-reported).
+            for row in &self.rows {
+                // Exempt lines that are verbatim the row's own statement header.
+                if trimmed.eq_ignore_ascii_case(row.statement) {
+                    continue;
+                }
+                for (pidx, pat) in &row.pats {
+                    if pat.is_match(raw_line) {
+                        if let Some(mstart) = pat.find_match_byte_start(raw_line)
+                            && is_negated_or_refuted_context(continuation_prev, raw_line, mstart)
+                        {
+                            continue;
+                        }
+                        let rule = if row.state == VerdictState::Deferred {
+                            RULE_DEFERRED_AS_LEVER
+                        } else {
+                            RULE_BANNED_WORDING
+                        };
+                        findings.push(WordingFinding {
+                            rule,
+                            row_id: row.row_id.to_owned(),
+                            pattern_index: Some(*pidx),
+                            file: rel_path.to_owned(),
+                            line: line_no,
+                            excerpt: trimmed.to_owned(),
+                        });
+                        break;
+                    }
+                }
+            }
+
+            // 2. Unlabelled numbers attached to an ACTIVE or NARROWED row's claim.
+            if !has_epistemic_label(raw_line) && has_claim_quantity(raw_line) {
+                for &row_id in &self.active_or_narrowed {
+                    if contains_token_boundary(raw_line, row_id) {
+                        findings.push(WordingFinding {
+                            rule: RULE_UNLABELLED_NUMBER,
+                            row_id: row_id.to_owned(),
+                            pattern_index: None,
+                            file: rel_path.to_owned(),
+                            line: line_no,
+                            excerpt: trimmed.to_owned(),
+                        });
+                    }
+                }
+            }
+
+            prev_para_line = if starts_new_block {
+                None
+            } else {
+                Some(trimmed)
+            };
+        }
+
+        findings
+    }
+}
+
+/// Returns `true` when the matched span starting at byte offset `match_start` in `raw_line`
+/// is explicitly denied (`no ...`, `not ...`, `never ...`, `without ...`, `neither ...`,
+/// `nor ...`) or listed inside a `refuted (...)` parenthetical catalogue (including across
+/// a single Markdown paragraph wrap from `prev_para_line`).
+fn is_negated_or_refuted_context(
+    prev_para_line: Option<&str>,
+    raw_line: &str,
+    match_start: usize,
+) -> bool {
+    let prefix_here = &raw_line[..match_start.min(raw_line.len())];
+    let combined: String = match prev_para_line {
+        Some(prev) => {
+            let mut s = String::with_capacity(prev.len() + 1 + prefix_here.len());
+            s.push_str(prev);
+            s.push(' ');
+            s.push_str(prefix_here);
+            s
+        }
+        None => prefix_here.to_owned(),
+    };
+
+    // 1. Immediate negation before the matched phrase (optionally skipping a single article
+    //    `a`/`an`/`the` right before the match, never crossing sentence/clause punctuation).
+    let trimmed_end = combined.trim_end();
+    let ends_at_clause_break = trimmed_end
+        .chars()
+        .next_back()
+        .is_some_and(|c| matches!(c, '.' | ';' | ':' | '!' | '?'));
+    if !ends_at_clause_break {
+        let mut words = trimmed_end.split_whitespace().rev();
+        if let Some(mut w) = words.next() {
+            let clean = |tok: &str| {
+                tok.trim_matches(|c: char| !c.is_ascii_alphanumeric())
+                    .to_ascii_lowercase()
+            };
+            let mut lw = clean(w);
+            if matches!(lw.as_str(), "a" | "an" | "the")
+                && let Some(prev_w) = words.next()
+            {
+                w = prev_w;
+                lw = clean(w);
+            }
+            if matches!(
+                lw.as_str(),
+                "no" | "not" | "never" | "without" | "neither" | "nor"
+            ) {
+                return true;
+            }
+        }
+    }
+
+    // 2. Inside an unclosed parenthetical immediately preceded by the word `refuted`,
+    //    e.g. `4 refuted (..., living multiphysics in every world)`.
+    let mut depth = 0i32;
+    let mut open_idx: Option<usize> = None;
+    for (idx, ch) in combined.char_indices() {
+        match ch {
+            '(' => {
+                if depth == 0 {
+                    open_idx = Some(idx);
+                }
+                depth += 1;
+            }
+            ')' => {
+                if depth > 0 {
+                    depth -= 1;
+                    if depth == 0 {
+                        open_idx = None;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if depth > 0
+        && let Some(oi) = open_idx
+    {
+        let before_paren = combined[..oi].trim_end();
+        if let Some(last_word) = before_paren.split_whitespace().next_back() {
+            let lw = last_word
+                .trim_matches(|c: char| !c.is_ascii_alphanumeric())
+                .to_ascii_lowercase();
+            if lw == "refuted" {
+                return true;
+            }
+        }
+    }
+
+    false
+}
+
 /// Lint a single document's text under `rel_path` against `register`.
 #[must_use]
 pub fn lint_text(
@@ -74,80 +290,7 @@ pub fn lint_text(
     if is_exempt_path(rel_path) {
         return Vec::new();
     }
-
-    let mut compiled: Vec<(&str, VerdictState, &str, Vec<(usize, Pattern)>)> =
-        Vec::with_capacity(register.hypotheses.len());
-    for row in &register.hypotheses {
-        let mut pats = Vec::new();
-        for (idx, p) in row.banned.iter().enumerate() {
-            if let Ok(c) = Pattern::compile(p) {
-                pats.push((idx, c));
-            }
-        }
-        compiled.push((row.id.as_str(), row.state, row.statement.as_str(), pats));
-    }
-
-    let active_or_narrowed: Vec<&str> = register
-        .hypotheses
-        .iter()
-        .filter(|h| matches!(h.state, VerdictState::Active | VerdictState::Narrowed))
-        .map(|h| h.id.as_str())
-        .collect();
-
-    let mut findings = Vec::new();
-
-    for (line_idx, raw_line) in content.lines().enumerate() {
-        let line_no = line_idx + 1;
-        let trimmed = raw_line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-
-        // 1. Banned patterns (REFUTED/NARROWED/ACTIVE -> hyp.banned-wording;
-        //    DEFERRED -> hyp.deferred-as-lever, never double-reported).
-        for &(row_id, state, statement, ref pats) in &compiled {
-            // Exempt lines that are verbatim the row's own statement header.
-            if trimmed.eq_ignore_ascii_case(statement) {
-                continue;
-            }
-            for (pidx, pat) in pats {
-                if pat.is_match(raw_line) {
-                    let rule = if state == VerdictState::Deferred {
-                        RULE_DEFERRED_AS_LEVER
-                    } else {
-                        RULE_BANNED_WORDING
-                    };
-                    findings.push(WordingFinding {
-                        rule,
-                        row_id: row_id.to_owned(),
-                        pattern_index: Some(*pidx),
-                        file: rel_path.to_owned(),
-                        line: line_no,
-                        excerpt: trimmed.to_owned(),
-                    });
-                    break;
-                }
-            }
-        }
-
-        // 2. Unlabelled numbers attached to an ACTIVE or NARROWED row's claim.
-        if !has_epistemic_label(raw_line) && has_claim_quantity(raw_line) {
-            for &row_id in &active_or_narrowed {
-                if contains_token_boundary(raw_line, row_id) {
-                    findings.push(WordingFinding {
-                        rule: RULE_UNLABELLED_NUMBER,
-                        row_id: row_id.to_owned(),
-                        pattern_index: None,
-                        file: rel_path.to_owned(),
-                        line: line_no,
-                        excerpt: trimmed.to_owned(),
-                    });
-                }
-            }
-        }
-    }
-
-    findings
+    CompiledRegister::compile(register).lint_text(rel_path, content)
 }
 
 /// Lint a single file on disk using `display_path` for reporting and exempt-path checks.
@@ -167,16 +310,29 @@ pub fn lint_file(
 /// Recursively lint documents, contracts, help text, and report templates under `root`.
 ///
 /// Scans `docs/` (`.md`, `.txt`), `crates/*/CONTRACT.md`, and any top-level `.md` files
-/// inside `root` (excluding `COMPREHENSIVE_PLAN_FOR_FRANKEN_ROBOTICS.md` provenance spec
-/// and `EXEMPT_PATHS`).
+/// inside `root` (excluding the owner's `COMPREHENSIVE_PLAN_FOR_FRANKEN_ROBOTICS*.md`
+/// provenance plan editions, `AGENTS.md`, `CLAUDE.md`, `CHANGELOG.md`, and `EXEMPT_PATHS`).
+/// Skips dot directories, `target/`, and `std::env::temp_dir()` when it resolves to a
+/// proper subdirectory of `root`.
 pub fn lint_tree(
     register: &HypothesisRegister,
     root: &Path,
 ) -> Result<Vec<WordingFinding>, String> {
+    let temp_dir = std::env::temp_dir();
+    let canon_root = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let skip_tmp = {
+        let canon_td = fs::canonicalize(&temp_dir).unwrap_or_else(|_| temp_dir.clone());
+        if canon_td.starts_with(&canon_root) && canon_td != canon_root {
+            Some(canon_td)
+        } else {
+            None
+        }
+    };
     let mut files = Vec::new();
-    collect_lint_targets(root, root, &mut files)?;
+    collect_lint_targets(root, root, skip_tmp.as_deref(), &mut files)?;
     files.sort();
 
+    let compiled = CompiledRegister::compile(register);
     let mut all = Vec::new();
     for abs in files {
         let rel = abs
@@ -187,13 +343,20 @@ pub fn lint_tree(
         if is_exempt_path(&rel) {
             continue;
         }
-        let mut found = lint_file(register, &abs, &rel)?;
+        let content = fs::read_to_string(&abs)
+            .map_err(|e| format!("failed reading {}: {e}", abs.display()))?;
+        let mut found = compiled.lint_text(&rel, &content);
         all.append(&mut found);
     }
     Ok(all)
 }
 
-fn collect_lint_targets(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
+fn collect_lint_targets(
+    root: &Path,
+    dir: &Path,
+    skip_tmp: Option<&Path>,
+    out: &mut Vec<PathBuf>,
+) -> Result<(), String> {
     if !dir.is_dir() {
         return Ok(());
     }
@@ -212,10 +375,11 @@ fn collect_lint_targets(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> Resu
             .replace('\\', "/");
         if path.is_dir() {
             let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
-            if matches!(
-                name,
-                ".git" | "target" | ".beads" | "planning" | "node_modules" | ".ntm" | ".rch-tmp"
-            ) || name.starts_with(".rch-target")
+            if name.starts_with('.') || matches!(name, "target" | "planning" | "node_modules") {
+                continue;
+            }
+            if let Some(skip) = skip_tmp
+                && (path == skip || fs::canonicalize(&path).map(|c| c == skip).unwrap_or(false))
             {
                 continue;
             }
@@ -226,7 +390,7 @@ fn collect_lint_targets(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> Resu
                 || rel == "templates"
                 || rel.starts_with("templates/")
             {
-                collect_lint_targets(root, &path, out)?;
+                collect_lint_targets(root, &path, skip_tmp, out)?;
             }
         } else if path.is_file() {
             let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
@@ -235,7 +399,7 @@ fn collect_lint_targets(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> Resu
             let is_contract = rel.starts_with("crates/") && name == "CONTRACT.md";
             let is_scratch_doc = !rel.contains('/')
                 && name.ends_with(".md")
-                && name != "COMPREHENSIVE_PLAN_FOR_FRANKEN_ROBOTICS.md"
+                && !name.starts_with("COMPREHENSIVE_PLAN_FOR_FRANKEN_ROBOTICS")
                 && name != "AGENTS.md"
                 && name != "CLAUDE.md"
                 && name != "CHANGELOG.md";
@@ -251,6 +415,30 @@ fn has_epistemic_label(line: &str) -> bool {
     contains_word(line, "HYPOTHESIS")
         || contains_word(line, "TARGET")
         || contains_word(line, "FACT")
+        || contains_word_ascii_ci(line, "unmeasured")
+}
+
+fn contains_word_ascii_ci(haystack: &str, word_lower: &str) -> bool {
+    let bytes = haystack.as_bytes();
+    let wb = word_lower.as_bytes();
+    if wb.is_empty() || bytes.len() < wb.len() {
+        return false;
+    }
+    for i in 0..=bytes.len() - wb.len() {
+        if bytes[i..i + wb.len()]
+            .iter()
+            .zip(wb.iter())
+            .all(|(&a, &b)| a.to_ascii_lowercase() == b)
+        {
+            let left_ok = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
+            let right_ok =
+                i + wb.len() == bytes.len() || !bytes[i + wb.len()].is_ascii_alphanumeric();
+            if left_ok && right_ok {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn contains_word(haystack: &str, word: &str) -> bool {
@@ -418,17 +606,58 @@ impl Pattern {
         })
     }
 
-    /// Return `true` iff any substring of `haystack` matches this pattern.
+    /// Return `true` iff any substring of `haystack` matches this pattern (true O(n * |S|)
+    /// single-pass unanchored Thompson NFA scan).
     #[must_use]
     pub fn is_match(&self, haystack: &str) -> bool {
         let chars: Vec<char> = haystack.chars().collect();
         let n = self.states.len();
-        for start_idx in 0..=chars.len() {
-            let mut cur = vec![false; n];
-            let mut next = vec![false; n];
-            self.add_state(&mut cur, self.start, &chars, start_idx);
+        let mut cur = vec![false; n];
+        let mut next = vec![false; n];
+
+        for pos in 0..=chars.len() {
+            self.add_state(&mut cur, self.start, &chars, pos);
             if self.has_match(&cur) {
                 return true;
+            }
+            if pos == chars.len() {
+                break;
+            }
+            next.fill(false);
+            let ch = chars[pos];
+            for (sid, &active) in cur.iter().enumerate() {
+                if !active {
+                    continue;
+                }
+                if let State::Atom(ref m, target) = self.states[sid]
+                    && m.matches(ch)
+                {
+                    self.add_state(&mut next, target, &chars, pos + 1);
+                }
+            }
+            std::mem::swap(&mut cur, &mut next);
+        }
+        false
+    }
+
+    /// Return the byte offset in `haystack` of the earliest substring start that matches
+    /// this pattern (called only on lines where `is_match` already returned `true`).
+    #[must_use]
+    fn find_match_byte_start(&self, haystack: &str) -> Option<usize> {
+        let char_offsets: Vec<(usize, char)> = haystack.char_indices().collect();
+        let chars: Vec<char> = char_offsets.iter().map(|&(_, c)| c).collect();
+        let n = self.states.len();
+        let mut cur = vec![false; n];
+        let mut next = vec![false; n];
+
+        for start_idx in 0..=chars.len() {
+            cur.fill(false);
+            self.add_state(&mut cur, self.start, &chars, start_idx);
+            if self.has_match(&cur) {
+                let byte_off = char_offsets
+                    .get(start_idx)
+                    .map_or(haystack.len(), |&(b, _)| b);
+                return Some(byte_off);
             }
             for pos in start_idx..chars.len() {
                 next.fill(false);
@@ -445,14 +674,17 @@ impl Pattern {
                 }
                 std::mem::swap(&mut cur, &mut next);
                 if self.has_match(&cur) {
-                    return true;
+                    let byte_off = char_offsets
+                        .get(start_idx)
+                        .map_or(haystack.len(), |&(b, _)| b);
+                    return Some(byte_off);
                 }
                 if !cur.iter().any(|&a| a) {
                     break;
                 }
             }
         }
-        false
+        None
     }
 
     fn has_match(&self, active: &[bool]) -> bool {

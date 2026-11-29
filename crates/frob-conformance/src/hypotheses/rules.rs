@@ -203,32 +203,131 @@ pub fn check_change_rule(
     violations
 }
 
+/// Result of loading the comparison base revision of `hypotheses.toml` from git.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GitBase {
+    /// Register existed at the base revision (`HEAD` when dirty, `HEAD~1` when clean).
+    Present(HypothesisRegister),
+    /// Git is available and healthy, and the file did not yet exist at `base_rev`.
+    AbsentAtBase { base_rev: String },
+}
+
 /// Load the comparison base register from git per `N00-10` step 2 (`HEAD` if the working
-/// tree differs from `HEAD`, otherwise `HEAD~1`). Returns `Ok(None)` if the file did not
-/// exist at the base commit (initial introduction of the register).
-pub fn load_base_from_git(
-    repo_root: &Path,
-    rel_path: &str,
-) -> Result<Option<HypothesisRegister>, RegisterError> {
+/// tree differs from `HEAD`, otherwise `HEAD~1`).
+///
+/// Fails closed: distinguishes `GitBase::Present`, `GitBase::AbsentAtBase`,
+/// `RegisterError::GitUnavailable` (archive/snapshot checkout without `.git`), and
+/// `RegisterError::GitFailed` (broken git command inside a live repo).
+pub fn load_base_from_git(repo_root: &Path, rel_path: &str) -> Result<GitBase, RegisterError> {
+    let inside = Command::new("git")
+        .current_dir(repo_root)
+        .args(["--no-optional-locks", "rev-parse", "--is-inside-work-tree"])
+        .output()
+        .map_err(|e| RegisterError::GitUnavailable(format!("cannot spawn git: {e}")))?;
+    if !inside.status.success() || String::from_utf8_lossy(&inside.stdout).trim() != "true" {
+        let stderr = String::from_utf8_lossy(&inside.stderr).trim().to_owned();
+        return Err(RegisterError::GitUnavailable(if stderr.is_empty() {
+            format!("{} is not inside a git work tree", repo_root.display())
+        } else {
+            stderr
+        }));
+    }
+
     let status = Command::new("git")
         .current_dir(repo_root)
-        .args(["status", "--porcelain", "--", rel_path])
+        .args([
+            "--no-optional-locks",
+            "status",
+            "--porcelain",
+            "--",
+            rel_path,
+        ])
         .output()
-        .map_err(|e| RegisterError::Io(format!("git status failed: {e}")))?;
+        .map_err(|e| RegisterError::GitFailed(format!("git status spawn failed: {e}")))?;
     if !status.status.success() {
-        return Ok(None);
+        return Err(RegisterError::GitFailed(format!(
+            "git status failed: {}",
+            String::from_utf8_lossy(&status.stderr).trim()
+        )));
     }
     let dirty = !String::from_utf8_lossy(&status.stdout).trim().is_empty();
     let base_rev = if dirty { "HEAD" } else { "HEAD~1" };
-    let spec = format!("{base_rev}:{rel_path}");
 
+    let verify = Command::new("git")
+        .current_dir(repo_root)
+        .args([
+            "--no-optional-locks",
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            base_rev,
+        ])
+        .output()
+        .map_err(|e| RegisterError::GitFailed(format!("git rev-parse {base_rev} failed: {e}")))?;
+    if !verify.status.success() {
+        if base_rev == "HEAD~1" {
+            let head_ok = Command::new("git")
+                .current_dir(repo_root)
+                .args([
+                    "--no-optional-locks",
+                    "rev-parse",
+                    "--verify",
+                    "--quiet",
+                    "HEAD",
+                ])
+                .output()
+                .map(|o| o.status.success())
+                .unwrap_or(false);
+            if head_ok {
+                return Ok(GitBase::AbsentAtBase {
+                    base_rev: base_rev.to_owned(),
+                });
+            }
+        }
+        return Err(RegisterError::GitFailed(format!(
+            "git base revision `{base_rev}` does not resolve: {}",
+            String::from_utf8_lossy(&verify.stderr).trim()
+        )));
+    }
+
+    let ls = Command::new("git")
+        .current_dir(repo_root)
+        .args([
+            "--no-optional-locks",
+            "ls-tree",
+            "-r",
+            "--name-only",
+            base_rev,
+            "--",
+            rel_path,
+        ])
+        .output()
+        .map_err(|e| RegisterError::GitFailed(format!("git ls-tree {base_rev} failed: {e}")))?;
+    if !ls.status.success() {
+        return Err(RegisterError::GitFailed(format!(
+            "git ls-tree {base_rev} failed: {}",
+            String::from_utf8_lossy(&ls.stderr).trim()
+        )));
+    }
+    if String::from_utf8_lossy(&ls.stdout).trim().is_empty() {
+        return Ok(GitBase::AbsentAtBase {
+            base_rev: base_rev.to_owned(),
+        });
+    }
+
+    let spec = format!("{base_rev}:{rel_path}");
     let show = Command::new("git")
         .current_dir(repo_root)
-        .args(["show", &spec])
+        .args(["--no-optional-locks", "show", &spec])
         .output()
-        .map_err(|e| RegisterError::Io(format!("git show {spec} failed: {e}")))?;
+        .map_err(|e| RegisterError::GitFailed(format!("git show {spec} failed: {e}")))?;
     if !show.status.success() {
-        return Ok(None);
+        return Err(RegisterError::GitFailed(format!(
+            "git show {spec} failed: {}",
+            String::from_utf8_lossy(&show.stderr).trim()
+        )));
     }
-    Ok(Some(HypothesisRegister::from_bytes(&show.stdout)?))
+    Ok(GitBase::Present(HypothesisRegister::from_bytes(
+        &show.stdout,
+    )?))
 }

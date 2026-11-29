@@ -232,6 +232,10 @@ pub enum RegisterError {
     SettledDisagreementMissingRecord {
         id: String,
     },
+    /// Git executable missing or repository root has no `.git` metadata (archive/snapshot checkout).
+    GitUnavailable(String),
+    /// Repository has git metadata, but a git command failed unexpectedly.
+    GitFailed(String),
 }
 
 impl fmt::Display for RegisterError {
@@ -277,6 +281,8 @@ impl fmt::Display for RegisterError {
                     "settled disagreement `{id}` requires a non-empty `record`"
                 )
             }
+            Self::GitUnavailable(msg) => write!(f, "git history unavailable: {msg}"),
+            Self::GitFailed(msg) => write!(f, "git command failed: {msg}"),
         }
     }
 }

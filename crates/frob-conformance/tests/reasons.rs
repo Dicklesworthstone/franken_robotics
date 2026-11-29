@@ -22,7 +22,8 @@ use frob_conformance::reasons::{
     ReasonRegistry, VALID_HARNESS_EXITS, check_public_code_family_exits,
     find_conformance_owned_public_codes, find_unknown_public_codes, load_public_refusals,
     scan_e2e_refusal_logs, scan_gauntlet_tier_tests_for_public_codes,
-    scan_source_tree_for_unregistered_reasons, scan_text_for_reasons, workspace_root,
+    scan_source_tree_for_unregistered_reasons, scan_text_for_public_codes, scan_text_for_reasons,
+    workspace_root,
 };
 use frob_core::registry::refusals::RefusalRegistry;
 use frob_core::testkit::registry::Controls;
@@ -287,12 +288,74 @@ fn cited_public_codes_exist() {
         assert_eq!(entry.code, format!("FROB-REF-{:03}", entry.number));
     }
 
-    // Negative control (N38-REF): a cited public code that does not exist (`FROB-REF-999`) fails.
-    let unknown_999 = find_unknown_public_codes(["FROB-REF-816", "FROB-REF-999"], &public_reg);
+    // Negative control (N38-REF): route `FROB-REF-816` (registered) and `FROB-REF-999`
+    // (unregistered) through `scan_text_for_public_codes` and through the tier-test tree
+    // scanner (`scan_gauntlet_tier_tests_for_public_codes`), then feed the scanned codes
+    // into `find_unknown_public_codes`.
+    let sample_src = r#"
+        // Known code FROB-REF-816 and planted unregistered code FROB-REF-999
+        let _ = ("FROB-REF-816", "FROB-REF-999");
+    "#;
+    let scanned = scan_text_for_public_codes("planted_tier.rs", sample_src);
+    let scanned_codes: Vec<&str> = scanned.iter().map(|(_, _, c)| c.as_str()).collect();
+    assert_eq!(
+        scanned_codes,
+        vec![
+            "FROB-REF-816",
+            "FROB-REF-999",
+            "FROB-REF-816",
+            "FROB-REF-999"
+        ],
+        "scan_text_for_public_codes must extract both registered and unregistered citations"
+    );
+    let unknown_999 = find_unknown_public_codes(scanned_codes, &public_reg);
     assert_eq!(
         unknown_999,
         vec!["FROB-REF-999".to_owned()],
-        "unknown cited code FROB-REF-999 must fail lookup"
+        "unknown cited code FROB-REF-999 scanned from source must fail lookup"
+    );
+
+    // Scratch tier-test tree control: `scan_gauntlet_tier_tests_for_public_codes` picks up
+    // citations from `tests/g0_laws.rs` and flags `FROB-REF-999` while accepting `FROB-REF-816`.
+    let scratch_ws = scratch_dir("tier_public_code_scan");
+    let scratch_tier_dir = scratch_ws.join("crates/frob-conformance/tests");
+    fs::create_dir_all(&scratch_tier_dir).expect("create scratch tier tests dir");
+    fs::write(
+        scratch_tier_dir.join("g0_laws.rs"),
+        "const KNOWN: &str = \"FROB-REF-816\";\nconst UNKNOWN: &str = \"FROB-REF-999\";\n",
+    )
+    .expect("write scratch g0_laws.rs");
+    let scratch_cited = scan_gauntlet_tier_tests_for_public_codes(&scratch_ws)
+        .expect("scan scratch tier test tree");
+    let scratch_codes: Vec<&str> = scratch_cited.iter().map(|(_, _, c)| c.as_str()).collect();
+    assert_eq!(
+        scratch_codes,
+        vec!["FROB-REF-816", "FROB-REF-999"],
+        "tier tree scanner must extract citations from g0_laws.rs"
+    );
+    assert_eq!(
+        find_unknown_public_codes(scratch_codes, &public_reg),
+        vec!["FROB-REF-999".to_owned()],
+        "unknown code cited in tier test file must fail lookup"
+    );
+
+    // Scanner boundaries (ADR-NUM-refusal-8xx): accepts 3- and 4-digit codes starting with
+    // 1..=9 (`FROB-REF-816`, `FROB-REF-1000`, `FROB-REF-8100` as a whole token) and ignores
+    // leading-zero, 2-digit, and 5-digit tokens (`FROB-REF-012`, `FROB-REF-12`, `FROB-REF-12345`).
+    let boundary_src =
+        "FROB-REF-816 FROB-REF-1000 FROB-REF-8100 FROB-REF-012 FROB-REF-12 FROB-REF-12345";
+    let boundary_scanned: Vec<String> = scan_text_for_public_codes("bounds.rs", boundary_src)
+        .into_iter()
+        .map(|(_, _, c)| c)
+        .collect();
+    assert_eq!(
+        boundary_scanned,
+        vec![
+            "FROB-REF-816".to_owned(),
+            "FROB-REF-1000".to_owned(),
+            "FROB-REF-8100".to_owned(),
+        ],
+        "scanner must accept FROB-REF-[1-9]\\d{{2,3}} and ignore 0xx, 2-digit, and 5-digit tokens"
     );
 }
 

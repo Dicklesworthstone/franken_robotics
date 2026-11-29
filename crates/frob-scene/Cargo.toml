@@ -1,0 +1,32 @@
+[package]
+name = "frob-scene"
+version = { workspace = true }
+edition = { workspace = true }
+license-file = { workspace = true }
+repository = { workspace = true }
+authors = { workspace = true }
+publish = false
+description = "Habitat scene packs and static geometry field: band-brick codec, region palette, per-brick error bound, and CPU reference sampler (N19b-01)."
+
+[package.metadata.frob]
+layer = 2
+rank = 5
+
+[dependencies]
+frob-core = { path = "../frob-core" }
+
+[features]
+default = []
+# Conformance-only mutation guard (N38b-04): refused under release builds via compile_error!.
+conformance = []
+# Negative control (N19b-01): halves the decoded per-brick bound.
+halve-bound = ["conformance"]
+# Negative control (N19b-01): clamps out-of-range values on encode instead of returning OutOfStatedRange.
+clamp-on-encode = ["conformance"]
+# Negative control (N19b-01): interpolates z, then y, then x instead of x, then y, then z.
+reverse-interp-order = ["conformance"]
+# Negative control (N19b-01): ignores the neighbour brick at fine index 8 (clamps to index 7).
+ignore-neighbour-brick = ["conformance"]
+
+[lints]
+workspace = true

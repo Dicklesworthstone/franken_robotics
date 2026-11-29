@@ -133,3 +133,12 @@ admission = { test = "g2:int-fsim-05-planar-drive", control = "NC-0002", status 
 roles = []
 family = ""
 held_out = "INT-FSIM-05 (BD-033, FD-FSIM-11): planar_drive returns zero translation at heading 32 rad; refused in every role until cleared"
+
+[[oracle]]
+id = "frankensim-intree-g1"
+posture = "consume"
+pin = { kind = "commit", repo = "frankensim", value = "08e9195c6faea3363377b7fdfb6d6b07f5b552f3" }
+admission = { test = "g2:int-fsim-01-g1-digest", control = "NC-0002", status = "not-admitted", date = "" }
+roles = ["parity:batched-kinematics-dynamics", "referee"]
+family = "frankensim-referee"
+held_out = ""

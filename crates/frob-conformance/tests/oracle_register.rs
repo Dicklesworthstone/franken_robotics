@@ -58,7 +58,8 @@ fn scratch_dir(label: &str) -> PathBuf {
 #[test]
 fn oracle_register_clean_tree() {
     let root = workspace_root();
-    let reg = OracleRegister::load(&root).expect("load crates/frob-conformance/registry/oracles.toml");
+    let reg =
+        OracleRegister::load(&root).expect("load crates/frob-conformance/registry/oracles.toml");
     let findings = load_findings(&root.join(ORACLE_FINDINGS_PATH))
         .expect("load crates/frob-conformance/registry/oracle_findings.toml");
     let fixtures = scan_and_verify_fixtures(&root, &reg).unwrap_or_else(|errs| {
@@ -134,8 +135,14 @@ fn register_has_seed_rows() {
         let row = reg
             .get(ho_id)
             .unwrap_or_else(|| panic!("missing held-out row `{ho_id}`"));
-        assert!(!row.held_out.is_empty(), "held_out reason empty on `{ho_id}`");
-        assert!(row.roles.is_empty(), "held_out row `{ho_id}` must have no roles");
+        assert!(
+            !row.held_out.is_empty(),
+            "held_out reason empty on `{ho_id}`"
+        );
+        assert!(
+            row.roles.is_empty(),
+            "held_out row `{ho_id}` must have no roles"
+        );
         assert_eq!(row.admission.status, AdmissionStatus::NotAdmitted);
     }
 
@@ -251,7 +258,12 @@ fn role_grammar() {
         parse_role(valid, "row-ok").unwrap_or_else(|e| panic!("valid role `{valid}` failed: {e}"));
     }
 
-    for invalid in ["benchmark:speed", "Parity:x", "comparator:", "parity:Upper-Case"] {
+    for invalid in [
+        "benchmark:speed",
+        "Parity:x",
+        "comparator:",
+        "parity:Upper-Case",
+    ] {
         let err = parse_role(invalid, "row-bad")
             .expect_err(&format!("invalid role `{invalid}` must fail"));
         assert_eq!(err.kind, OracleErrorKind::InvalidRole, "got: {err}");
@@ -305,8 +317,8 @@ held_out = ""
 
     // Unknown family fails load.
     let bad_fam = appended.replace("conventional-solvers", "no-such-row");
-    let err_fam = OracleRegister::parse_str(&bad_fam, ORACLES_PATH)
-        .expect_err("unknown family must fail");
+    let err_fam =
+        OracleRegister::parse_str(&bad_fam, ORACLES_PATH).expect_err("unknown family must fail");
     assert_eq!(err_fam.kind, OracleErrorKind::UnknownFamily);
     assert_eq!(err_fam.subject, "z3-label-query");
 }
@@ -314,13 +326,17 @@ held_out = ""
 #[test]
 fn fixture_header_required() {
     let no_header = "[payload]\nperiod_s = \"2.0077\"\n";
-    let err = parse_and_verify_fixture(no_header, "crates/frob-conformance/fixtures/no_header.toml")
-        .expect_err("fixture without header must fail");
+    let err =
+        parse_and_verify_fixture(no_header, "crates/frob-conformance/fixtures/no_header.toml")
+            .expect_err("fixture without header must fail");
     assert_eq!(err.kind, OracleErrorKind::FixtureHeaderMissing);
 
     let wrong_kind = "kind = \"synthetic\"\noracle = \"analytic-derivations\"\n";
-    let err2 = parse_and_verify_fixture(wrong_kind, "crates/frob-conformance/fixtures/wrong_kind.toml")
-        .expect_err("non-oracle kind must fail");
+    let err2 = parse_and_verify_fixture(
+        wrong_kind,
+        "crates/frob-conformance/fixtures/wrong_kind.toml",
+    )
+    .expect_err("non-oracle kind must fail");
     assert_eq!(err2.kind, OracleErrorKind::FixtureHeaderMissing);
 }
 
@@ -342,7 +358,8 @@ fn fixture_bytes_match_hash() {
     assert_eq!(err.kind, OracleErrorKind::FixtureHashMismatch);
 
     // Flip one byte in the header -> also detected!
-    let flipped_hdr = original.replacen("captured = \"2026-11-24\"", "captured = \"2026-11-25\"", 1);
+    let flipped_hdr =
+        original.replacen("captured = \"2026-11-24\"", "captured = \"2026-11-25\"", 1);
     let err_hdr = parse_and_verify_fixture(&flipped_hdr, fx_rel)
         .expect_err("one flipped byte in header must fail");
     assert_eq!(err_hdr.kind, OracleErrorKind::FixtureHashMismatch);
@@ -359,10 +376,15 @@ fn changed_fixture_needs_pin_move() {
     // Create a modified & re-signed fixture (simulating candidate regeneration or recapture).
     let mutated_body = orig_txt
         .replacen("theta0_rad = \"0.1\"", "theta0_rad = \"0.2\"", 1)
-        .replacen("pin = \"docs/derivations/\"", "pin = \"docs/derivations/v2/\"", 1);
+        .replacen(
+            "pin = \"docs/derivations/\"",
+            "pin = \"docs/derivations/v2/\"",
+            1,
+        );
     let new_hash = compute_fixture_bytes_sha256(&mutated_body);
     let mutated_signed = replace_bytes_sha256_line(&mutated_body, &new_hash);
-    let mutated_fx = parse_and_verify_fixture(&mutated_signed, fx_rel).expect("re-signed fixture parses");
+    let mutated_fx =
+        parse_and_verify_fixture(&mutated_signed, fx_rel).expect("re-signed fixture parses");
     assert_ne!(mutated_fx.bytes_sha256, orig_fx.bytes_sha256);
 
     // Without a [[pin_move]] record -> fails!
@@ -389,7 +411,8 @@ by = "session:reviewer"
 fixtures_recaptured = ["crates/frob-conformance/fixtures/pendulum_period.toml"]
 "#,
     );
-    let moved_reg = OracleRegister::parse_str(&moved_toml, ORACLES_PATH).expect("parse moved register");
+    let moved_reg =
+        OracleRegister::parse_str(&moved_toml, ORACLES_PATH).expect("parse moved register");
     verify_fixture_change_against_baseline(&moved_reg, &mutated_fx, &orig_fx.bytes_sha256)
         .expect("changed fixture with matching [[pin_move]] must pass");
 }
@@ -455,7 +478,8 @@ fn oracle_pin_move_needs_record() {
 
     // Edit mujoco-c-f64 pin.value without appending [[pin_move]] -> fails!
     let edited_no_move = prev_txt.replacen("value = \"3.2.7\"", "value = \"3.3.0\"", 1);
-    let curr_no_move = OracleRegister::parse_str(&edited_no_move, ORACLES_PATH).expect("parse curr");
+    let curr_no_move =
+        OracleRegister::parse_str(&edited_no_move, ORACLES_PATH).expect("parse curr");
     let err = curr_no_move
         .validate_against_previous(&prev)
         .expect_err("pin change without [[pin_move]] must fail");
@@ -544,8 +568,8 @@ fn disagreement_is_finding() {
 
     // Verify fixture on disk is marked `disputed`, stays hash-valid, and supports no gate.
     let updated_txt = fs::read_to_string(&fx_dst).expect("read disputed fixture");
-    let updated_fx =
-        parse_and_verify_fixture(&updated_txt, fx_rel).expect("disputed fixture remains hash-valid");
+    let updated_fx = parse_and_verify_fixture(&updated_txt, fx_rel)
+        .expect("disputed fixture remains hash-valid");
     assert_eq!(updated_fx.status, FixtureStatus::Disputed);
     assert!(!fixture_supports_gate(&updated_fx, &loaded_findings));
 }
@@ -559,4 +583,59 @@ fn determinism_d0_register_and_fixtures() {
     let f1 = scan_and_verify_fixtures(&root, &r1).expect("scan 1");
     let f2 = scan_and_verify_fixtures(&root, &r2).expect("scan 2");
     assert_eq!(f1, f2);
+}
+
+#[test]
+fn companion_capture_log_requires_sibling_fixture() {
+    let root = workspace_root();
+    let reg = OracleRegister::load(&root).expect("load real oracles.toml");
+    let ws = scratch_dir("orphan-capture-log");
+    let orphan = ws.join("tests/fixtures/oracle/fsim/orphan.capture.log");
+    fs::create_dir_all(orphan.parent().unwrap()).expect("mkdir orphan");
+    fs::write(&orphan, "pin=deadbeef\n").expect("write orphan capture log");
+
+    let errs = scan_and_verify_fixtures(&ws, &reg)
+        .expect_err("orphan .capture.log without sibling fixture must fail");
+    assert!(
+        errs.iter()
+            .any(|e| e.kind == OracleErrorKind::FixtureHeaderMissing
+                && e.subject == "tests/fixtures/oracle/fsim/orphan.capture.log"),
+        "expected fixture-header-missing on orphan.capture.log, got: {errs:?}"
+    );
+}
+
+#[test]
+fn synthetic_fixture_refused_in_oracle_dir() {
+    let root = workspace_root();
+    let reg = OracleRegister::load(&root).expect("load real oracles.toml");
+
+    // 1. A `# synthetic` file under `tests/fixtures/oracle/` must be refused.
+    let ws1 = scratch_dir("synthetic-under-oracle");
+    let bad = ws1.join("tests/fixtures/oracle/fake_synthetic.toml");
+    fs::create_dir_all(bad.parent().unwrap()).expect("mkdir oracle");
+    fs::write(&bad, "# synthetic\nschema = \"frob.test/1\"\n").expect("write fake synthetic");
+    let errs1 = scan_and_verify_fixtures(&ws1, &reg)
+        .expect_err("synthetic fixture under tests/fixtures/oracle/ must fail");
+    assert!(
+        errs1
+            .iter()
+            .any(|e| e.kind == OracleErrorKind::FixtureHeaderMissing
+                && e.subject == "tests/fixtures/oracle/fake_synthetic.toml"),
+        "expected fixture-header-missing on fake_synthetic.toml, got: {errs1:?}"
+    );
+
+    // 2. Removing `# synthetic` from `tether/exit_table.toml` must also fail.
+    let ws2 = scratch_dir("untagged-tether");
+    let tether = ws2.join("crates/frob-conformance/fixtures/tether/exit_table.toml");
+    fs::create_dir_all(tether.parent().unwrap()).expect("mkdir tether");
+    fs::write(&tether, "schema = \"frob.tether.exit-table/1\"\n").expect("write untagged tether");
+    let errs2 = scan_and_verify_fixtures(&ws2, &reg)
+        .expect_err("untagged tether/exit_table.toml must fail");
+    assert!(
+        errs2
+            .iter()
+            .any(|e| e.kind == OracleErrorKind::FixtureHeaderMissing
+                && e.subject == "crates/frob-conformance/fixtures/tether/exit_table.toml"),
+        "expected fixture-header-missing on untagged tether/exit_table.toml, got: {errs2:?}"
+    );
 }

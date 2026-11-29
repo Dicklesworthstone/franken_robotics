@@ -217,7 +217,11 @@ mod referee {
         field: &str,
         actual: &str,
     ) -> (&'static str, Option<&'a str>) {
-        let expected = oracle
+        let payload = oracle
+            .get("payload")
+            .and_then(toml::Value::as_table)
+            .unwrap_or(oracle);
+        let expected = payload
             .get(field)
             .and_then(toml::Value::as_str)
             .filter(|hex| Blake3::from_hex(hex).is_ok())

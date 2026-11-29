@@ -1376,6 +1376,12 @@ pub fn verify_fixture_change_against_baseline(
     }
 }
 
+/// Non-oracle synthetic fixtures under `crates/frob-conformance/fixtures/`
+/// explicitly owned by other conformance suites (still checked to begin with
+/// `# synthetic` and never claim `kind = "oracle"`).
+const REGISTERED_SYNTHETIC_FIXTURES: &[&str] =
+    &["crates/frob-conformance/fixtures/tether/exit_table.toml"];
+
 /// Discover and validate all fixtures under `tests/fixtures/oracle/` and
 /// `crates/frob-conformance/fixtures/`.
 pub fn scan_and_verify_fixtures(
@@ -1383,10 +1389,13 @@ pub fn scan_and_verify_fixtures(
     register: &OracleRegister,
 ) -> Result<Vec<OracleFixture>, Vec<OracleError>> {
     let mut paths = Vec::new();
-    for rel_dir in ["tests/fixtures/oracle", "crates/frob-conformance/fixtures"] {
+    for (rel_dir, allow_non_oracle_subdirs) in [
+        ("tests/fixtures/oracle", false),
+        ("crates/frob-conformance/fixtures", true),
+    ] {
         let dir = workspace_root.join(rel_dir);
         if dir.is_dir() {
-            walk_fixture_files(&dir, &mut paths);
+            walk_fixture_files(&dir, allow_non_oracle_subdirs, &mut paths);
         }
     }
     paths.sort();
@@ -1401,13 +1410,21 @@ pub fn scan_and_verify_fixtures(
             .replace('\\', "/");
         match fs::read_to_string(&abs) {
             Err(e) => errors.push(OracleError::new(OracleErrorKind::Io, &rel, e.to_string())),
-            Ok(txt) => match parse_and_verify_fixture(&txt, &rel) {
-                Err(e) => errors.push(e),
-                Ok(fx) => match verify_fixture_against_workspace(workspace_root, register, &fx) {
+            Ok(txt) => {
+                if REGISTERED_SYNTHETIC_FIXTURES.contains(&rel.as_str())
+                    && is_valid_synthetic_non_oracle(&txt)
+                {
+                    continue;
+                }
+                match parse_and_verify_fixture(&txt, &rel) {
                     Err(e) => errors.push(e),
-                    Ok(()) => fixtures.push(fx),
-                },
-            },
+                    Ok(fx) => match verify_fixture_against_workspace(workspace_root, register, &fx)
+                    {
+                        Err(e) => errors.push(e),
+                        Ok(()) => fixtures.push(fx),
+                    },
+                }
+            }
         }
     }
 
@@ -1418,7 +1435,34 @@ pub fn scan_and_verify_fixtures(
     }
 }
 
-fn walk_fixture_files(dir: &Path, out: &mut Vec<PathBuf>) {
+fn is_valid_synthetic_non_oracle(txt: &str) -> bool {
+    let Some(first_line) = txt.lines().next() else {
+        return false;
+    };
+    if first_line.trim() != "# synthetic" {
+        return false;
+    }
+    let Ok(tbl) = toml::parse(txt.as_bytes()) else {
+        return false;
+    };
+    !tbl.contains_key("kind") && !tbl.contains_key("oracle")
+}
+
+fn is_companion_capture_log(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
+        return false;
+    };
+    let Some(stem) = name.strip_suffix(".capture.log") else {
+        return false;
+    };
+    let Some(parent) = path.parent() else {
+        return false;
+    };
+    parent.join(format!("{stem}.toml")).is_file()
+        || parent.join(format!("{stem}.frobfix")).is_file()
+}
+
+fn walk_fixture_files(dir: &Path, allow_non_oracle_subdirs: bool, out: &mut Vec<PathBuf>) {
     let Ok(rd) = fs::read_dir(dir) else { return };
     let mut entries: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
     entries.sort();
@@ -1426,10 +1470,16 @@ fn walk_fixture_files(dir: &Path, out: &mut Vec<PathBuf>) {
         let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
         if p.is_dir() {
             // `design_golden` is a self-manifested golden corpus checked by `design_golden` (N14a-26).
-            if name != ".git" && name != "target" && name != "design_golden" {
-                walk_fixture_files(&p, out);
+            let skip_dir = name.starts_with('.')
+                || name == "target"
+                || (allow_non_oracle_subdirs && name == "design_golden");
+            if !skip_dir {
+                walk_fixture_files(&p, allow_non_oracle_subdirs, out);
             }
-        } else if p.is_file() && !matches!(name, "README.md" | "LICENSE" | ".gitkeep" | "PIN.txt") {
+        } else if p.is_file()
+            && !matches!(name, "README.md" | "LICENSE" | ".gitkeep" | "PIN.txt")
+            && !is_companion_capture_log(&p)
+        {
             out.push(p);
         }
     }

@@ -344,7 +344,7 @@ python3 - \
   "${CAPTURE_LOG_B3}" \
   "${DIGEST_SRC_B3}" \
   "${SCRIPT_SHA256}" <<'PY'
-import sys
+import hashlib, sys
 
 (
     probe_stdout_path,
@@ -414,6 +414,7 @@ for idx, (jname, jkind) in enumerate(zip(joint_names, joint_kinds)):
     pos_coords.append(f"{7 + idx}:{jname}:{ckind}:{punit}")
     vel_coords.append(f"{6 + idx}:{jname}_vel:{ckind}:{vunit}")
 
+zero_sha256 = "0" * 64
 lines = [
     "# oracle",
     "# Captured directly inside a read-only git archive export of FrankenSim at the pinned commit.",
@@ -422,13 +423,19 @@ lines = [
     'kind = "oracle"',
     'oracle = "frankensim-intree-g1"',
     f"pin = {toml_str(pin)}",
+    f"captured = {toml_str(captured_on)}",
+    f'script = {{ path = "tools/oracle/fsim_g1_digest.sh", sha256 = {toml_str(script_sha256)} }}',
+    "inputs = []",
+    'units = "SI (m, rad, m/s, rad/s, N*m, kg); canonical BLAKE3 over IEEE-754 binary64 LE state bytes"',
+    'tolerance_note = "INT-FSIM-01 bit-exact (0 ULP) BLAKE3 digest parity between FrankenSim in-tree probe and frob-fsim RefereeDynamics"',
+    f'bytes_sha256 = "{zero_sha256}"',
+    'status = "active"',
+    "",
+    "[payload]",
     f"toolchain = {toml_str(toolchain)}",
     f"rustc_version = {toml_str(rustc_version)}",
     f"target_arch = {toml_str(kv['target_arch'])}",
     f"target_os = {toml_str(kv['target_os'])}",
-    f"captured_on = {toml_str(captured_on)}",
-    'capture_script = "tools/oracle/fsim_g1_digest.sh"',
-    f"capture_script_sha256 = {toml_str(script_sha256)}",
     'capture_log = "tests/fixtures/oracle/fsim/g1_fd_digest.capture.log"',
     f"capture_log_blake3 = {toml_str(capture_log_b3)}",
     f"digest_source_blake3 = {toml_str(digest_src_b3)}",
@@ -444,7 +451,7 @@ lines = [
     f"mass_kg = {toml_str(kv['mass_kg'])}",
     f"orientation_parameterization = {toml_str(kv['orientation_parameterization'])}",
     "",
-    "[layout]",
+    "[payload.layout]",
     f"link_names = {toml_str_array(link_names)}",
     f"joint_names = {toml_str_array(joint_names)}",
     f"joint_kinds = {toml_str_array(joint_kinds)}",
@@ -453,8 +460,12 @@ lines = [
     "",
 ]
 
-with open(out_toml_path, "w", encoding="utf-8") as fh:
-    fh.write("\n".join(lines))
+masked = "\n".join(lines)
+digest = hashlib.sha256(masked.encode("utf-8")).hexdigest()
+final = masked.replace(f'bytes_sha256 = "{zero_sha256}"', f'bytes_sha256 = "{digest}"', 1)
+
+with open(out_toml_path, "w", encoding="utf-8", newline="\n") as fh:
+    fh.write(final)
 PY
 
 {

@@ -19,3 +19,5 @@ Every capture script under `tools/oracle/`:
 | Script | Oracle | Fixture | Reproduction command (from an empty machine) |
 |---|---|---|---|
 | `tools/oracle/analytic/pendulum_period.sh` | `analytic-derivations` | `crates/frob-conformance/fixtures/pendulum_period.toml` | `tools/oracle/analytic/pendulum_period.sh --pin "docs/derivations/" --out crates/frob-conformance/fixtures/pendulum_period.toml` |
+| `tools/oracle/fsim_g1_digest.sh` | `frankensim-intree-g1` | `tests/fixtures/oracle/fsim/g1_fd_digest.toml` | `tools/oracle/fsim_g1_digest.sh --pin "08e9195c6faea3363377b7fdfb6d6b07f5b552f3" --out tests/fixtures/oracle/fsim/g1_fd_digest.toml` |
+| `tools/oracle/marrow_fsga_capture/src/main.rs` | `frankensim-referee` | `tests/fixtures/oracle/marrow/po_marrow_01.frobfix` | `cargo run --manifest-path tools/oracle/marrow_fsga_capture/Cargo.toml -- --out tests/fixtures/oracle/marrow/po_marrow_01.frobfix` |

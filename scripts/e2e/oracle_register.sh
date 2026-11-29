@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# e2e: bead=N38a-04 milestone=M0 labels=gauntlet,oracle gates=GATE-GAUNT-05 plants=regen-from-candidate
+# e2e: bead=N38a-04 milestone=M0 labels=gauntlet,oracle gates=GATE-GAUNT-05 seed=0 timeout_s=1200 needs=cpu plants=regen-from-candidate
 #
 # End-to-end verification of the oracle register, pinned fixtures, and capture
 # scripts (`N38a-04`, `GATE-GAUNT-05`):
@@ -23,7 +23,20 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 # shellcheck source=scripts/e2e/lib.sh
 source "${SCRIPT_DIR}/lib.sh"
 
-e2e_init "oracle_register" "N38a-04"
+e2e_init "oracle_register" "N38a-04" "$@"
+
+if [ "${E2E_DRY_RUN:-0}" = "1" ]; then
+  printf '[dry-run] oracle_register.sh\n'
+  exit 77
+fi
+
+frob_disk_preflight "${E2E_WORK_DIR}" "1"
+
+MANIFEST="${E2E_REPO_ROOT}/Cargo.toml"
+TARGET_BASE="${RCH_TARGET_BASE:-${E2E_WORK_DIR}}/frob-n38a-04-${E2E_RUN_ID}"
+CARGO_DIR="${FROB_E2E_CARGO_TARGET_DIR:-${TARGET_BASE}/conformance}"
+mkdir -p "${CARGO_DIR}"
+
 e2e_gate "GATE-GAUNT-05"
 
 _make_scratch_ws() {
@@ -57,7 +70,12 @@ _independent_fixture_sha256() {
 import hashlib, re, sys
 txt = open(sys.argv[1], "r", encoding="utf-8").read()
 zero = "0" * 64
-masked, n = re.subn(r'bytes_sha256\s*=\s*"[0-9a-f]{64}"', f'bytes_sha256 = "{zero}"', txt, count=1)
+masked, n = re.subn(
+    r'(?m)^[ \t]*bytes_sha256\s*=\s*"[0-9a-f]{64}"',
+    f'bytes_sha256 = "{zero}"',
+    txt,
+    count=1,
+)
 if n != 1:
     sys.exit(1)
 print(hashlib.sha256(masked.encode("utf-8")).hexdigest())
@@ -72,9 +90,19 @@ p = sys.argv[1]
 txt = open(p, "r", encoding="utf-8").read()
 txt = txt.replace('period_elliptic_s = "', 'period_elliptic_s = "9', 1)
 zero = "0" * 64
-masked = re.sub(r'bytes_sha256\s*=\s*"[0-9a-f]{64}"', f'bytes_sha256 = "{zero}"', txt, count=1)
+masked = re.sub(
+    r'(?m)^[ \t]*bytes_sha256\s*=\s*"[0-9a-f]{64}"',
+    f'bytes_sha256 = "{zero}"',
+    txt,
+    count=1,
+)
 digest = hashlib.sha256(masked.encode("utf-8")).hexdigest()
-signed = re.sub(r'bytes_sha256\s*=\s*"[0-9a-f]{64}"', f'bytes_sha256 = "{digest}"', masked, count=1)
+signed = re.sub(
+    r'(?m)^[ \t]*bytes_sha256\s*=\s*"[0-9a-f]{64}"',
+    f'bytes_sha256 = "{digest}"',
+    masked,
+    count=1,
+)
 open(p, "w", encoding="utf-8").write(signed)
 PY
 }
@@ -88,20 +116,27 @@ _baseline_hash="$(_independent_fixture_sha256 "${E2E_REPO_ROOT}/${_baseline_path
 # ---------------------------------------------------------------------------
 e2e_step "validate_clean_tree" "Validate oracles.toml and every pinned fixture on the clean tree"
 
+ACTIVE_PLANT=""
 if e2e_plant "regen-from-candidate"; then
+  ACTIVE_PLANT="regen-from-candidate"
   WS_PLANTED="$(_make_scratch_ws "env_plant_regen")"
   _plant_rehashed_fixture "${WS_PLANTED}/${_baseline_path}"
-  e2e_cmd --name oracle_register_all_tests -- \
-    env "FROB_ORACLE_ROOT=${WS_PLANTED}" \
+  e2e_cmd --name oracle_register_all_tests --expect-exit "0,101" -- \
+    env "CARGO_TARGET_DIR=${CARGO_DIR}" \
+    "FROB_TEST_SEED=0" \
+    "FROB_ORACLE_ROOT=${WS_PLANTED}" \
     "FROB_ORACLE_BASELINE_HASH=${_baseline_path}=${_baseline_hash}" \
-    cargo test -p frob-conformance --test oracle_register -- oracle_register_clean_tree --nocapture
+    cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-conformance --test oracle_register -- oracle_register_clean_tree --nocapture
+  e2e_assert_eq "oracle_register_exit:${ACTIVE_PLANT}" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-05"
 else
   e2e_cmd --name oracle_register_all_tests -- \
-    cargo test -p frob-conformance --test oracle_register -- --nocapture
+    env "CARGO_TARGET_DIR=${CARGO_DIR}" \
+    "FROB_TEST_SEED=0" \
+    cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-conformance --test oracle_register -- --nocapture
+  e2e_assert_eq "oracle_register_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-05"
 fi
-e2e_assert_eq "oracle_register_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-05"
 
-if [ -n "${E2E_LAST_STDOUT:-}" ] && [ -f "${E2E_LAST_STDOUT}" ]; then
+if [ -z "${ACTIVE_PLANT}" ] && [ -n "${E2E_LAST_STDOUT:-}" ] && [ -f "${E2E_LAST_STDOUT}" ]; then
   _parsed="$(python3 - "${E2E_LAST_STDOUT}" <<'PY'
 import re, sys
 
@@ -118,18 +153,19 @@ PY
   while IFS=' ' read -r _kind _a _b _c _d _e; do
     case "${_kind}" in
       SUMMARY)
-        e2e_metric "oracles_registered" "${_a}" "oracles"
-        e2e_metric "fixtures_total" "${_b}" "fixtures"
-        e2e_metric "fixtures_status_active" "${_c}" "fixtures"
-        e2e_metric "fixtures_status_disputed" "${_d}" "fixtures"
-        e2e_metric "oracle_findings_total" "${_e}" "findings"
+        e2e_metric "oracles_registered" "${_a}" "oracles" --observe
+        e2e_metric "fixtures_total" "${_b}" "fixtures" ">=" "3" --gate "GATE-GAUNT-05"
+        e2e_metric "fixtures_status_active" "${_c}" "fixtures" --observe
+        e2e_metric "fixtures_status_disputed" "${_d}" "fixtures" --observe
+        e2e_metric "oracle_findings_total" "${_e}" "findings" --observe
         ;;
       ORACLE)
-        e2e_metric "fixtures_oracle_${_a}" "${_b}" "fixtures"
+        e2e_metric "fixtures_oracle_${_a}" "${_b}" "fixtures" --observe
         ;;
       FIXTURE)
         _disk_hash="$(_independent_fixture_sha256 "${E2E_REPO_ROOT}/${_a}")"
-        e2e_assert_digest_eq "fixture_digest_${_b}" "${_d}" "${_disk_hash}" --gate "GATE-GAUNT-05"
+        _fx_tag="$(printf '%s' "${_a}" | tr -c 'A-Za-z0-9_' '_' | sed 's/_$//')"
+        e2e_assert_digest_eq "fixture_digest_${_fx_tag}" "${_d}" "${_disk_hash}" --gate "GATE-GAUNT-05"
         ;;
     esac
   done <<< "${_parsed}"
@@ -141,23 +177,28 @@ fi
 e2e_step "per_rule_assertions" "Verify Rules 1, 2, 5, and 6 unit assertions individually"
 
 e2e_cmd --name rule1_capture_and_hash -- \
-  cargo test -p frob-conformance --test oracle_register -- fixture_bytes_match_hash
+  env "CARGO_TARGET_DIR=${CARGO_DIR}" "FROB_TEST_SEED=0" \
+  cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-conformance --test oracle_register -- fixture_bytes_match_hash
 e2e_assert_eq "rule1_capture_never_regenerate" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-05"
 
 e2e_cmd --name rule1_workspace_inputs -- \
-  cargo test -p frob-conformance --test oracle_register -- capture_inputs_exclude_workspace
+  env "CARGO_TARGET_DIR=${CARGO_DIR}" "FROB_TEST_SEED=0" \
+  cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-conformance --test oracle_register -- capture_inputs_exclude_workspace
 e2e_assert_eq "rule1_exclude_workspace_inputs" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-05"
 
 e2e_cmd --name rule2_pin_move -- \
-  cargo test -p frob-conformance --test oracle_register -- oracle_pin_move_needs_record
+  env "CARGO_TARGET_DIR=${CARGO_DIR}" "FROB_TEST_SEED=0" \
+  cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-conformance --test oracle_register -- oracle_pin_move_needs_record
 e2e_assert_eq "rule2_pin_move_requires_record" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-05"
 
 e2e_cmd --name rule5_admission_held_out -- \
-  cargo test -p frob-conformance --test oracle_register -- held_out_refused
+  env "CARGO_TARGET_DIR=${CARGO_DIR}" "FROB_TEST_SEED=0" \
+  cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-conformance --test oracle_register -- held_out_refused
 e2e_assert_eq "rule5_held_out_and_admission" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-05"
 
 e2e_cmd --name rule6_disagreement -- \
-  cargo test -p frob-conformance --test oracle_register -- disagreement_is_finding
+  env "CARGO_TARGET_DIR=${CARGO_DIR}" "FROB_TEST_SEED=0" \
+  cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-conformance --test oracle_register -- disagreement_is_finding
 e2e_assert_eq "rule6_disagreement_is_finding" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-05"
 
 # ---------------------------------------------------------------------------
@@ -176,14 +217,18 @@ open(p, "w", encoding="utf-8").write(txt)
 PY
 
 e2e_expect_caught "regen-from-candidate:byte-tamper" --gate "GATE-GAUNT-05" -- \
-  env "FROB_ORACLE_ROOT=${WS_RAW}" \
-  cargo test -p frob-conformance --test oracle_register -- oracle_register_clean_tree --nocapture
+  env "CARGO_TARGET_DIR=${CARGO_DIR}" \
+  "FROB_TEST_SEED=0" \
+  "FROB_ORACLE_ROOT=${WS_RAW}" \
+  cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-conformance --test oracle_register -- oracle_register_clean_tree --nocapture
 
 # Plant 3b: Candidate regenerates fixture AND recomputes bytes_sha256, with NO [[pin_move]] record.
 WS_REHASH="$(_make_scratch_ws "regen_rehash")"
 _plant_rehashed_fixture "${WS_REHASH}/${_baseline_path}"
 
 e2e_expect_caught "regen-from-candidate" --gate "GATE-GAUNT-05" -- \
-  env "FROB_ORACLE_ROOT=${WS_REHASH}" \
+  env "CARGO_TARGET_DIR=${CARGO_DIR}" \
+  "FROB_TEST_SEED=0" \
+  "FROB_ORACLE_ROOT=${WS_REHASH}" \
   "FROB_ORACLE_BASELINE_HASH=${_baseline_path}=${_baseline_hash}" \
-  cargo test -p frob-conformance --test oracle_register -- oracle_register_clean_tree --nocapture
+  cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-conformance --test oracle_register -- oracle_register_clean_tree --nocapture

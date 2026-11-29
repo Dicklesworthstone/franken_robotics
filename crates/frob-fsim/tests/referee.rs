@@ -74,6 +74,13 @@ fn read_lock_fsim_pin(root: &Path) -> String {
         .to_owned()
 }
 
+fn payload_table(fixture: &Table) -> &Table {
+    fixture
+        .get("payload")
+        .and_then(Value::as_table)
+        .unwrap_or(fixture)
+}
+
 fn require_fixture_digest_for_pin(
     fixture: &Table,
     lock_pin: &str,
@@ -88,7 +95,7 @@ fn require_fixture_digest_for_pin(
             "capture missing for pin {lock_pin}: fixture pin is {fixture_pin}"
         ));
     }
-    let val = fixture
+    let val = payload_table(fixture)
         .get(field)
         .and_then(Value::as_str)
         .filter(|s| s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
@@ -109,7 +116,8 @@ fn find_kv_line<'a>(log_text: &'a str, key: &str) -> Option<&'a str> {
 }
 
 fn verify_capture_record(fixture: &Table, log_bytes: &[u8]) -> Result<(), String> {
-    let declared_log_b3 = fixture
+    let payload = payload_table(fixture);
+    let declared_log_b3 = payload
         .get("capture_log_blake3")
         .and_then(Value::as_str)
         .ok_or_else(|| "fixture missing `capture_log_blake3`".to_owned())?;
@@ -124,10 +132,13 @@ fn verify_capture_record(fixture: &Table, log_bytes: &[u8]) -> Result<(), String
         .map_err(|e| format!("capture log is not valid UTF-8: {e}"))?;
 
     for key in ["pin", "toolchain", "fd_digest", "rollout_2s_digest"] {
-        let fix_val = fixture
-            .get(key)
-            .and_then(Value::as_str)
-            .ok_or_else(|| format!("fixture missing `{key}`"))?;
+        let fix_val = if key == "pin" {
+            fixture.get(key)
+        } else {
+            payload.get(key)
+        }
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("fixture missing `{key}`"))?;
         let log_val = find_kv_line(log_text, key)
             .ok_or_else(|| format!("capture log missing `{key}=...` line"))?;
         if log_val != fix_val {
@@ -137,7 +148,7 @@ fn verify_capture_record(fixture: &Table, log_bytes: &[u8]) -> Result<(), String
         }
     }
 
-    let rustc_ver = fixture
+    let rustc_ver = payload
         .get("rustc_version")
         .and_then(Value::as_str)
         .ok_or_else(|| "fixture missing `rustc_version`".to_owned())?;
@@ -268,9 +279,10 @@ fn fixture_capture_record_consistent() {
         .expect("checked-in fixture and capture log must agree");
 
     // Also verify digest.rs source hash recorded in the fixture matches our in-tree digest.rs.
+    let payload = payload_table(&fixture);
     let digest_src = fs::read(root.join("crates/frob-fsim/src/referee/digest.rs"))
         .expect("read crates/frob-fsim/src/referee/digest.rs");
-    let expected_src_b3 = fixture
+    let expected_src_b3 = payload
         .get("digest_source_blake3")
         .and_then(Value::as_str)
         .expect("fixture must record digest_source_blake3");
@@ -280,15 +292,15 @@ fn fixture_capture_record_consistent() {
         "crates/frob-fsim/src/referee/digest.rs must match the exact source hashed in the oracle probe"
     );
 
-    let real_fd = fixture
+    let real_fd = payload
         .get("fd_digest")
         .and_then(Value::as_str)
         .expect("fd_digest");
-    let real_rollout = fixture
+    let real_rollout = payload
         .get("rollout_2s_digest")
         .and_then(Value::as_str)
         .expect("rollout_2s_digest");
-    let real_toolchain = fixture
+    let real_toolchain = payload
         .get("toolchain")
         .and_then(Value::as_str)
         .expect("toolchain");
@@ -805,10 +817,11 @@ fn step_free_two_seconds_repeatable() {
 #[test]
 fn describe_matches_fixture_layout() {
     let fixture = parse_toml_file(&fixture_path());
-    let layout_tbl = fixture
+    let payload = payload_table(&fixture);
+    let layout_tbl = payload
         .get("layout")
         .and_then(Value::as_table)
-        .expect("fixture must include [layout]");
+        .expect("fixture must include [payload.layout]");
 
     let dyn_api = InProcRefereeDynamics::new();
     let model = dyn_api
@@ -824,33 +837,33 @@ fn describe_matches_fixture_layout() {
 
     assert_eq!(
         i64::from(facts.links),
-        fixture.get("links").and_then(Value::as_int).expect("links")
+        payload.get("links").and_then(Value::as_int).expect("links")
     );
     assert_eq!(
         i64::from(facts.nq),
-        fixture.get("nq").and_then(Value::as_int).expect("nq")
+        payload.get("nq").and_then(Value::as_int).expect("nq")
     );
     assert_eq!(
         i64::from(facts.nv),
-        fixture.get("nv").and_then(Value::as_int).expect("nv")
+        payload.get("nv").and_then(Value::as_int).expect("nv")
     );
     assert_eq!(
         i64::from(facts.actuators),
-        fixture
+        payload
             .get("actuators")
             .and_then(Value::as_int)
             .expect("actuators")
     );
     assert_eq!(
         format!("{:.8}", facts.mass_kg),
-        fixture
+        payload
             .get("mass_kg")
             .and_then(Value::as_str)
             .expect("mass_kg")
     );
     assert_eq!(
         facts.layout.orientation_parameterization,
-        fixture
+        payload
             .get("orientation_parameterization")
             .and_then(Value::as_str)
             .expect("orientation_parameterization")

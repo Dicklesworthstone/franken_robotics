@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# e2e: bead=N40-01 milestone=M0 labels=gauntlet,registry seed=0 needs=cpu plants=pass-without-control,control-not-caught,self-certified,evidence-unresolved,target-as-measurement,claim-not-one-of-seven,no-claim-on-non-reality,blocked-without-question,killed-without-decision,duplicate-id,reused-id
+# e2e: bead=N40-01 milestone=M0 labels=gauntlet,registry seed=0 timeout_s=1200 needs=cpu plants=pass-without-control,control-not-caught,self-certified,evidence-unresolved,target-as-measurement,claim-not-one-of-seven,no-claim-on-non-reality,blocked-without-question,killed-without-decision,duplicate-id,reused-id
 #
 # End-to-end verification of `registries/gates.toml` register semantics (bead N40-01):
 #   1. Run `cargo test -p frob-conformance --test register` (all unit, property, and negative-control tests).
@@ -26,10 +26,40 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 # shellcheck source=scripts/e2e/lib.sh
 source "${SCRIPT_DIR}/lib.sh"
 
-e2e_init "gate_register_semantics" "N40-01"
+e2e_init "gate_register_semantics" "N40-01" "$@"
+
+if [ "${E2E_DRY_RUN:-0}" = "1" ]; then
+  printf '[dry-run] gate_register_semantics.sh\n'
+  exit 77
+fi
+
+frob_disk_preflight "${E2E_WORK_DIR}" "1"
 
 MANIFEST="${E2E_REPO_ROOT}/Cargo.toml"
 GATES_FILE="${E2E_REPO_ROOT}/registries/gates.toml"
+TARGET_BASE="${RCH_TARGET_BASE:-${E2E_WORK_DIR}}/frob-n40-01-${E2E_RUN_ID}"
+CARGO_DIR="${FROB_E2E_CARGO_TARGET_DIR:-${TARGET_BASE}/conformance}"
+VALIDATE_BIN="${CARGO_DIR}/debug/examples/validate_register"
+mkdir -p "${CARGO_DIR}"
+
+ACTIVE_PLANT=""
+for _cand_plant in \
+  pass-without-control \
+  control-not-caught \
+  self-certified \
+  evidence-unresolved \
+  target-as-measurement \
+  claim-not-one-of-seven \
+  no-claim-on-non-reality \
+  blocked-without-question \
+  killed-without-decision \
+  duplicate-id \
+  reused-id; do
+  if e2e_plant "${_cand_plant}"; then
+    ACTIVE_PLANT="${_cand_plant}"
+    break
+  fi
+done
 
 # Exact BLAKE3 digest of the 3-byte JSON receipt "{}\n".
 VALID_RECEIPT_HEX="a7c4d54776fcb179f048728766a52d75dc450cc2a5072b7e2c238aa9b2cff3b6"
@@ -362,7 +392,7 @@ run_active_plant() {
     ctrl_file="${UNCAUGHT_CONTROLS}"
   fi
   e2e_cmd --name "active_plant_${slug}" --expect-exit "0,3" -- \
-    cargo run --manifest-path "${MANIFEST}" -p frob-conformance --example validate_register -- \
+    "${VALIDATE_BIN}" \
       --file "${pf}" \
       --repo-root "${SCRATCH_ROOT}" \
       --controls "${ctrl_file}" \
@@ -370,120 +400,103 @@ run_active_plant() {
       --live-evidence "${VALID_EVIDENCE_ID}" \
       --json
   e2e_assert_eq "${slug}:validate_exit" "${E2E_LAST_EXIT}" "0"
-  if [ "${E2E_DRY_RUN:-0}" != "1" ]; then
-    exit 1
-  fi
 }
 
-# ---------------------------------------------------------------------------
-# Step 1: Run `cargo test -p frob-conformance --test register`
-# ---------------------------------------------------------------------------
-e2e_step "unit_tests" "Run frob-conformance gate register unit and property tests"
-
-e2e_cmd --name "register_unit_tests" -- \
-  cargo test --manifest-path "${MANIFEST}" -p frob-conformance --test register
-e2e_assert_eq "register_unit_exit" "${E2E_LAST_EXIT}" "0"
-
-# ---------------------------------------------------------------------------
-# Step 2: Validate committed registries/gates.toml (and active-plant hooks)
-# ---------------------------------------------------------------------------
-e2e_step "committed_register" "Validate committed registries/gates.toml under frob.gates/1"
-
-if e2e_plant "pass-without-control"; then
-  run_active_plant "pass-without-control"
-elif e2e_plant "control-not-caught"; then
-  run_active_plant "control-not-caught"
-elif e2e_plant "self-certified"; then
-  run_active_plant "self-certified"
-elif e2e_plant "evidence-unresolved"; then
-  run_active_plant "evidence-unresolved"
-elif e2e_plant "target-as-measurement"; then
-  run_active_plant "target-as-measurement"
-elif e2e_plant "claim-not-one-of-seven"; then
-  run_active_plant "claim-not-one-of-seven"
-elif e2e_plant "no-claim-on-non-reality"; then
-  run_active_plant "no-claim-on-non-reality"
-elif e2e_plant "blocked-without-question"; then
-  run_active_plant "blocked-without-question"
-elif e2e_plant "killed-without-decision"; then
-  run_active_plant "killed-without-decision"
-elif e2e_plant "duplicate-id"; then
-  run_active_plant "duplicate-id"
-elif e2e_plant "reused-id"; then
-  run_active_plant "reused-id"
+if [ -n "${ACTIVE_PLANT}" ]; then
+  e2e_step "committed_register" "Verify active plant ${ACTIVE_PLANT} fails validate_register"
+  if [ ! -x "${VALIDATE_BIN}" ]; then
+    e2e_cmd --name "build_validate_register" -- \
+      env "CARGO_TARGET_DIR=${CARGO_DIR}" \
+      cargo build --offline -j 1 --manifest-path "${MANIFEST}" -p frob-conformance --example validate_register
+    e2e_assert_eq "build_validate_register_exit" "${E2E_LAST_EXIT}" "0"
+  fi
+  run_active_plant "${ACTIVE_PLANT}"
 else
+  # ---------------------------------------------------------------------------
+  # Step 1: Run `cargo test -p frob-conformance --test register`
+  # ---------------------------------------------------------------------------
+  e2e_step "unit_tests" "Run frob-conformance gate register unit and property tests"
+
+  e2e_cmd --name "register_unit_tests" -- \
+    env "CARGO_TARGET_DIR=${CARGO_DIR}" "FROB_TEST_SEED=${E2E_SEED:-0}" \
+    cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-conformance --test register -- --nocapture
+  e2e_assert_eq "register_unit_exit" "${E2E_LAST_EXIT}" "0"
+
+  # ---------------------------------------------------------------------------
+  # Step 2: Validate committed registries/gates.toml
+  # ---------------------------------------------------------------------------
+  e2e_step "committed_register" "Validate committed registries/gates.toml under frob.gates/1"
+
+  e2e_cmd --name "build_validate_register" -- \
+    env "CARGO_TARGET_DIR=${CARGO_DIR}" \
+    cargo build --offline -j 1 --manifest-path "${MANIFEST}" -p frob-conformance --example validate_register
+  e2e_assert_eq "build_validate_register_exit" "${E2E_LAST_EXIT}" "0"
+
   e2e_cmd --name "validate_committed_gates" -- \
-    cargo run --manifest-path "${MANIFEST}" -p frob-conformance --example validate_register -- \
-      --file "${GATES_FILE}" --json
+    "${VALIDATE_BIN}" --file "${GATES_FILE}" --json
   e2e_assert_eq "committed_gates_exit" "${E2E_LAST_EXIT}" "0"
-  if [ "${E2E_DRY_RUN:-0}" != "1" ]; then
-    e2e_assert_json "committed_gates_ok" "/ok" "true"
-    e2e_assert_json "committed_gates_schema" "/schema" "frob.gates/1"
-    e2e_assert_json "committed_gates_zero_violations" "/violation_count" "0"
-  fi
-fi
+  e2e_assert_json "committed_gates_ok" "/ok" "true"
+  e2e_assert_json "committed_gates_schema" "/schema" "frob.gates/1"
+  e2e_assert_json "committed_gates_zero_violations" "/violation_count" "0"
 
-# ---------------------------------------------------------------------------
-# Step 3: Verify all 10 write-time refusals (11 reason slugs) fire on planted files
-# ---------------------------------------------------------------------------
-e2e_step "planted_refusals" "Assert all ten write-time refusals exit 3 naming row and exact N38-REF reason"
+  # ---------------------------------------------------------------------------
+  # Step 3: Verify all 10 write-time refusals (11 reason slugs) fire on planted files
+  # ---------------------------------------------------------------------------
+  e2e_step "planted_refusals" "Assert all ten write-time refusals exit 3 naming row and exact N38-REF reason"
 
-PLANT_COUNT=0
-for slug in \
-  pass-without-control \
-  control-not-caught \
-  self-certified \
-  evidence-unresolved \
-  target-as-measurement \
-  claim-not-one-of-seven \
-  no-claim-on-non-reality \
-  blocked-without-question \
-  killed-without-decision \
-  duplicate-id \
-  reused-id; do
-  pf="${SCRATCH_ROOT}/registries/plant_${slug}.toml"
-  write_planted_file "${slug}" "${pf}"
-  ctrl_file="${CAUGHT_CONTROLS}"
-  if [ "${slug}" = "control-not-caught" ]; then
-    ctrl_file="${UNCAUGHT_CONTROLS}"
-  fi
-  e2e_cmd --name "refusal_${slug}" --expect-exit "3" -- \
-    cargo run --manifest-path "${MANIFEST}" -p frob-conformance --example validate_register -- \
-      --file "${pf}" \
-      --repo-root "${SCRATCH_ROOT}" \
-      --controls "${ctrl_file}" \
-      --live-claims "${VALID_CLAIM_ID}" \
-      --live-evidence "${VALID_EVIDENCE_ID}" \
-      --json
-  e2e_assert_eq "refusal_exit_${slug}" "${E2E_LAST_EXIT}" "3"
-  if [ "${E2E_DRY_RUN:-0}" != "1" ]; then
+  PLANT_COUNT=0
+  for slug in \
+    pass-without-control \
+    control-not-caught \
+    self-certified \
+    evidence-unresolved \
+    target-as-measurement \
+    claim-not-one-of-seven \
+    no-claim-on-non-reality \
+    blocked-without-question \
+    killed-without-decision \
+    duplicate-id \
+    reused-id; do
+    pf="${SCRATCH_ROOT}/registries/plant_${slug}.toml"
+    write_planted_file "${slug}" "${pf}"
+    ctrl_file="${CAUGHT_CONTROLS}"
+    if [ "${slug}" = "control-not-caught" ]; then
+      ctrl_file="${UNCAUGHT_CONTROLS}"
+    fi
+    e2e_expect_caught "${slug}" -- \
+      "${VALIDATE_BIN}" \
+        --file "${pf}" \
+        --repo-root "${SCRATCH_ROOT}" \
+        --controls "${ctrl_file}" \
+        --live-claims "${VALID_CLAIM_ID}" \
+        --live-evidence "${VALID_EVIDENCE_ID}" \
+        --json
+    e2e_assert_eq "refusal_exit_${slug}" "${E2E_LAST_EXIT}" "3"
     e2e_assert_json "refusal_not_ok_${slug}" "/ok" "false"
     e2e_assert_json "refusal_reason_${slug}" "/violations/0/reason" "${slug}"
     e2e_assert_json "refusal_row_${slug}" "/violations/0/gate_id" "GATE-KIN-01"
-  fi
-  PLANT_COUNT=$((PLANT_COUNT + 1))
-done
+    PLANT_COUNT=$((PLANT_COUNT + 1))
+  done
 
-if [ "${E2E_DRY_RUN:-0}" != "1" ]; then
   e2e_metric "refusal_plants_caught" "${PLANT_COUNT}" "count" --observe
-fi
 
-# ---------------------------------------------------------------------------
-# Step 4: Verify write-path refusals leave gates.toml bit-identical
-# ---------------------------------------------------------------------------
-e2e_step "write_path_checks" "Verify write-path refusals leave gates.toml BLAKE3 digest untouched"
+  # ---------------------------------------------------------------------------
+  # Step 4: Verify write-path refusals leave gates.toml bit-identical
+  # ---------------------------------------------------------------------------
+  e2e_step "write_path_checks" "Verify write-path refusals leave gates.toml BLAKE3 digest untouched"
 
-e2e_cmd --name "register_write_path_tests" -- \
-  cargo test --manifest-path "${MANIFEST}" -p frob-conformance --test register -- write_path
-e2e_assert_eq "write_path_exit" "${E2E_LAST_EXIT}" "0"
+  e2e_cmd --name "register_write_path_tests" -- \
+    env "CARGO_TARGET_DIR=${CARGO_DIR}" "FROB_TEST_SEED=${E2E_SEED:-0}" \
+    cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-conformance --test register -- write_path --nocapture
+  e2e_assert_eq "write_path_exit" "${E2E_LAST_EXIT}" "0"
 
-# ---------------------------------------------------------------------------
-# Step 5: Verify GATE-GROUND-10 import-lane resting states and due-set exclusion
-# ---------------------------------------------------------------------------
-e2e_step "import_lane_ground_10" "Verify GATE-GROUND-10 validates in blocked and no-claim states and enters no due set"
+  # ---------------------------------------------------------------------------
+  # Step 5: Verify GATE-GROUND-10 import-lane resting states and due-set exclusion
+  # ---------------------------------------------------------------------------
+  e2e_step "import_lane_ground_10" "Verify GATE-GROUND-10 validates in blocked and no-claim states and enters no due set"
 
-G10_BLOCKED="${SCRATCH_ROOT}/registries/g10_blocked.toml"
-cat > "${G10_BLOCKED}" <<'EOF'
+  G10_BLOCKED="${SCRATCH_ROOT}/registries/g10_blocked.toml"
+  cat > "${G10_BLOCKED}" <<'EOF'
 schema = "frob.gates/1"
 
 [[gate]]
@@ -507,8 +520,8 @@ recorded = { date = "2026-11-24", session = "s2", implemented_by = "" }
 detail = "OPEN-GROUND-1"
 EOF
 
-G10_NOCLAIM="${SCRATCH_ROOT}/registries/g10_no_claim.toml"
-cat > "${G10_NOCLAIM}" <<'EOF'
+  G10_NOCLAIM="${SCRATCH_ROOT}/registries/g10_no_claim.toml"
+  cat > "${G10_NOCLAIM}" <<'EOF'
 schema = "frob.gates/1"
 
 [[gate]]
@@ -532,34 +545,31 @@ recorded = { date = "2026-11-24", session = "s2", implemented_by = "" }
 detail = "no-dataset-admitted"
 EOF
 
-e2e_cmd --name "g10_blocked_validate" -- \
-  cargo run --manifest-path "${MANIFEST}" -p frob-conformance --example validate_register -- \
-    --file "${G10_BLOCKED}" --repo-root "${SCRATCH_ROOT}" --controls "${CAUGHT_CONTROLS}" \
-    --due-at M3 --json
-e2e_assert_eq "g10_blocked_exit" "${E2E_LAST_EXIT}" "0"
-if [ "${E2E_DRY_RUN:-0}" != "1" ]; then
+  e2e_cmd --name "g10_blocked_validate" -- \
+    "${VALIDATE_BIN}" \
+      --file "${G10_BLOCKED}" --repo-root "${SCRATCH_ROOT}" --controls "${CAUGHT_CONTROLS}" \
+      --due-at M3 --json
+  e2e_assert_eq "g10_blocked_exit" "${E2E_LAST_EXIT}" "0"
   e2e_assert_json "g10_blocked_ok" "/ok" "true"
   e2e_assert_json "g10_blocked_due_empty" "/due_at_count" "0"
-fi
 
-e2e_cmd --name "g10_noclaim_validate" -- \
-  cargo run --manifest-path "${MANIFEST}" -p frob-conformance --example validate_register -- \
-    --file "${G10_NOCLAIM}" --repo-root "${SCRATCH_ROOT}" --controls "${CAUGHT_CONTROLS}" \
-    --due-at M3 --json
-e2e_assert_eq "g10_noclaim_exit" "${E2E_LAST_EXIT}" "0"
-if [ "${E2E_DRY_RUN:-0}" != "1" ]; then
+  e2e_cmd --name "g10_noclaim_validate" -- \
+    "${VALIDATE_BIN}" \
+      --file "${G10_NOCLAIM}" --repo-root "${SCRATCH_ROOT}" --controls "${CAUGHT_CONTROLS}" \
+      --due-at M3 --json
+  e2e_assert_eq "g10_noclaim_exit" "${E2E_LAST_EXIT}" "0"
   e2e_assert_json "g10_noclaim_ok" "/ok" "true"
   e2e_assert_json "g10_noclaim_due_empty" "/due_at_count" "0"
-fi
 
-# ---------------------------------------------------------------------------
-# Step 6: Optional frob capabilities probe (logs skip if binary absent)
-# ---------------------------------------------------------------------------
-e2e_step "frob_capabilities" "Probe frob capabilities --json when binary is present"
+  # ---------------------------------------------------------------------------
+  # Step 6: Optional frob capabilities probe (logs skip if binary absent)
+  # ---------------------------------------------------------------------------
+  e2e_step "frob_capabilities" "Probe frob capabilities --json when binary is present"
 
-if command -v frob >/dev/null 2>&1; then
-  e2e_cmd --name "frob_capabilities_json" -- frob capabilities --json
-  e2e_assert_eq "frob_capabilities_exit" "${E2E_LAST_EXIT}" "0"
-else
-  e2e_skip "skipped: capability absent"
+  if command -v frob >/dev/null 2>&1; then
+    e2e_cmd --name "frob_capabilities_json" -- frob capabilities --json
+    e2e_assert_eq "frob_capabilities_exit" "${E2E_LAST_EXIT}" "0"
+  else
+    e2e_skip "skipped: capability absent"
+  fi
 fi

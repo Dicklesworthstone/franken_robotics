@@ -245,20 +245,19 @@ fn validate_record(
                 ),
             ));
         }
-        if let Some(ref res_seq) = res.ledger_seq {
-            if rec.protocol.ledger_seq.trim().is_empty()
-                || compare_ledger_seq(res_seq, &rec.protocol.ledger_seq) != Ordering::Greater
-            {
-                return Err(PilotLoadError::with_reason(
-                    file,
-                    Some(rec.id.clone()),
-                    HarnessReason::ResultBeforeRegistration,
-                    format!(
-                        "result[{ridx}] ledger_seq `{res_seq}` does not follow registration ledger_seq `{}`",
-                        rec.protocol.ledger_seq
-                    ),
-                ));
-            }
+        if let Some(ref res_seq) = res.ledger_seq
+            && (rec.protocol.ledger_seq.trim().is_empty()
+                || compare_ledger_seq(res_seq, &rec.protocol.ledger_seq) != Ordering::Greater)
+        {
+            return Err(PilotLoadError::with_reason(
+                file,
+                Some(rec.id.clone()),
+                HarnessReason::ResultBeforeRegistration,
+                format!(
+                    "result[{ridx}] ledger_seq `{res_seq}` does not follow registration ledger_seq `{}`",
+                    rec.protocol.ledger_seq
+                ),
+            ));
         }
 
         // Rule 2a: committed receipt byte-identical at `receipts/pilots/<hash>.json`.

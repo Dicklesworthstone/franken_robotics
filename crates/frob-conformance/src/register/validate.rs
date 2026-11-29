@@ -1484,7 +1484,7 @@ pub fn has_valid_killed_decision(g: &GateRow, part: &Part) -> bool {
         .is_some_and(|s| !s.trim().is_empty())
         || detail.to_ascii_lowercase().contains("fallback")
         || detail
-            .split(|c: char| matches!(c, ';' | ',' | '|'))
+            .split([';', ',', '|'])
             .filter(|seg| !seg.trim().is_empty())
             .count()
             >= 3;

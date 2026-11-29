@@ -1043,17 +1043,17 @@ pub fn compute_fixture_bytes_sha256(content: &str) -> String {
     let mut masked = String::with_capacity(content.len());
     let mut replaced = false;
     for chunk in content.split_inclusive('\n') {
-        if !replaced && chunk.trim_start().starts_with("bytes_sha256") {
-            if let Some(first_q) = chunk.find('"')
-                && let Some(rel_end) = chunk[first_q + 1..].find('"')
-            {
-                let end_q = first_q + 1 + rel_end;
-                masked.push_str(&chunk[..=first_q]);
-                masked.push_str(ZERO_SHA256);
-                masked.push_str(&chunk[end_q..]);
-                replaced = true;
-                continue;
-            }
+        if !replaced
+            && chunk.trim_start().starts_with("bytes_sha256")
+            && let Some(first_q) = chunk.find('"')
+            && let Some(rel_end) = chunk[first_q + 1..].find('"')
+        {
+            let end_q = first_q + 1 + rel_end;
+            masked.push_str(&chunk[..=first_q]);
+            masked.push_str(ZERO_SHA256);
+            masked.push_str(&chunk[end_q..]);
+            replaced = true;
+            continue;
         }
         masked.push_str(chunk);
     }
@@ -1522,7 +1522,7 @@ pub struct DisagreementFinding {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DisagreementVerdict {
     Agreed,
-    Disputed(DisagreementFinding),
+    Disputed(Box<DisagreementFinding>),
 }
 
 /// Rule 6: Compare two oracle measurements. When `|a - b| > min(tol_a, tol_b)`,
@@ -1565,7 +1565,7 @@ pub fn record_disagreement_if_any(
         mark_fixture_disputed(fx_path)?;
     }
 
-    Ok(DisagreementVerdict::Disputed(finding))
+    Ok(DisagreementVerdict::Disputed(Box::new(finding)))
 }
 
 /// True iff the fixture is not marked `disputed` and has no unresolved disputed finding.
@@ -1769,17 +1769,17 @@ pub fn replace_bytes_sha256_line(content: &str, digest: &str) -> String {
     let mut out = String::with_capacity(content.len());
     let mut replaced = false;
     for chunk in content.split_inclusive('\n') {
-        if !replaced && chunk.trim_start().starts_with("bytes_sha256") {
-            if let Some(first_q) = chunk.find('"')
-                && let Some(rel_end) = chunk[first_q + 1..].find('"')
-            {
-                let end_q = first_q + 1 + rel_end;
-                out.push_str(&chunk[..=first_q]);
-                out.push_str(digest);
-                out.push_str(&chunk[end_q..]);
-                replaced = true;
-                continue;
-            }
+        if !replaced
+            && chunk.trim_start().starts_with("bytes_sha256")
+            && let Some(first_q) = chunk.find('"')
+            && let Some(rel_end) = chunk[first_q + 1..].find('"')
+        {
+            let end_q = first_q + 1 + rel_end;
+            out.push_str(&chunk[..=first_q]);
+            out.push_str(digest);
+            out.push_str(&chunk[end_q..]);
+            replaced = true;
+            continue;
         }
         out.push_str(chunk);
     }

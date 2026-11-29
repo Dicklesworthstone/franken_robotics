@@ -32,9 +32,15 @@ mkdir -p "${scratch}/registries" "${scratch}/docs/generated"
 for path in registries/refusals.toml registries/refusal_allocations.toml "${printout}"; do
   cp "${E2E_REPO_ROOT}/${path}" "${scratch}/${path}"
 done
-check=(env "CARGO_TARGET_DIR=${TARGET_BASE}/xtask" cargo run --offline -j 1 -p xtask --
-  check-generated --generator refusal-printout --root "${scratch}" --json)
-e2e_cmd --name "refusal_printout_baseline" -- "${check[@]}"
+run_refusal_printout_check() {
+  local name="$1"
+  shift
+  e2e_cmd --name "${name}" "$@" -- \
+    env "CARGO_TARGET_DIR=${TARGET_BASE}/xtask" \
+    cargo run --offline -j 1 -p xtask -- \
+    check-generated --generator refusal-printout --root "${scratch}" --json
+}
+run_refusal_printout_check "refusal_printout_baseline"
 e2e_assert_eq "refusal_printout_baseline_exit" "${E2E_LAST_EXIT}" "0"
 expected_table="${E2E_LAST_STDOUT}"
 if [ "${E2E_DRY_RUN:-0}" != "1" ] && [ "${E2E_LAST_EXIT}" = 0 ]; then
@@ -50,7 +56,7 @@ METRICS
 fi
 
 printf '<!-- planted hand edit -->\n' >> "${scratch}/${printout}"
-e2e_cmd --name "refusal_printout_edit" --expect-exit 2 -- "${check[@]}"
+run_refusal_printout_check "refusal_printout_edit" --expect-exit 2
 
 if [ "${E2E_DRY_RUN:-0}" = "1" ]; then exit 0; fi
 caught=0

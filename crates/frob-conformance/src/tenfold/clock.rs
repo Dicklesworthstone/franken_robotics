@@ -998,18 +998,17 @@ pub fn classify_campaign(
                     ));
                 }
             }
-            ClockEventKind::HarnessFault { kind, evidence } => {
-                if kind.is_empty() || evidence.is_empty() {
-                    return Err(TenfoldRefusal::noncanonical_number(
-                        join_pointer(&ptr, "evidence"),
-                        format!("kind={kind:?}, evidence={evidence:?}"),
-                        "non-empty fault_kind and health-log evidence",
-                        vec![
-                            "State the harness health-log evidence for every harness fault"
-                                .to_owned(),
-                        ],
-                    ));
-                }
+            ClockEventKind::HarnessFault { kind, evidence }
+                if kind.is_empty() || evidence.is_empty() =>
+            {
+                return Err(TenfoldRefusal::noncanonical_number(
+                    join_pointer(&ptr, "evidence"),
+                    format!("kind={kind:?}, evidence={evidence:?}"),
+                    "non-empty fault_kind and health-log evidence",
+                    vec![
+                        "State the harness health-log evidence for every harness fault".to_owned(),
+                    ],
+                ));
             }
             _ => {}
         }
@@ -1849,8 +1848,10 @@ pub struct PreconditionRefusal {
     pub pointer: String,
     pub observed: String,
     pub required: String,
-    pub repairs: Vec<String>,
+    pub repairs: Box<[String]>,
 }
+
+const _: () = assert!(std::mem::size_of::<PreconditionRefusal>() < 128);
 
 impl PreconditionRefusal {
     #[must_use]
@@ -1868,7 +1869,7 @@ impl PreconditionRefusal {
             pointer: pointer.into(),
             observed: observed.into(),
             required: required.into(),
-            repairs,
+            repairs: repairs.into_boxed_slice(),
         }
     }
 
@@ -1900,7 +1901,7 @@ impl From<TenfoldRefusal> for PreconditionRefusal {
             pointer: r.pointer,
             observed: r.observed,
             required: r.required,
-            repairs: r.repairs,
+            repairs: r.repairs.into_boxed_slice(),
         }
     }
 }

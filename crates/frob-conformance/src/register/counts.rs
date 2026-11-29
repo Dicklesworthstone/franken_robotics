@@ -191,7 +191,7 @@ impl GateCountsExpectation {
     }
 
     /// Assert `doc` matches the latest dated revision in both per-kind counts and exact ID set.
-    pub fn check_latest(&self, doc: &BaseDocument) -> Result<CountReport, CountMismatch> {
+    pub fn check_latest(&self, doc: &BaseDocument) -> Result<CountReport, Box<CountMismatch>> {
         let rev = self
             .latest_revision()
             .expect("validated non-empty revisions");
@@ -199,7 +199,10 @@ impl GateCountsExpectation {
     }
 
     /// Assert `doc` matches the first-inventory plan-time counts (`278 + 111 + 32 = 421`).
-    pub fn check_plan_inventory(&self, doc: &BaseDocument) -> Result<CountReport, CountMismatch> {
+    pub fn check_plan_inventory(
+        &self,
+        doc: &BaseDocument,
+    ) -> Result<CountReport, Box<CountMismatch>> {
         let expected = KindCounts {
             convergence: self.plan_inventory.convergence,
             kill: self.plan_inventory.kill,
@@ -216,7 +219,7 @@ fn compare_counts_and_ids(
     expected: KindCounts,
     expected_ids: Option<&[String]>,
     revision_date: &str,
-) -> Result<CountReport, CountMismatch> {
+) -> Result<CountReport, Box<CountMismatch>> {
     let observed = doc.counts_by_kind();
     let mut extra_ids = Vec::new();
     let mut missing_ids = Vec::new();
@@ -233,12 +236,12 @@ fn compare_counts_and_ids(
     }
 
     if observed != expected || !extra_ids.is_empty() || !missing_ids.is_empty() {
-        return Err(CountMismatch {
+        return Err(Box::new(CountMismatch {
             expected,
             observed,
             extra_ids,
             missing_ids,
-        });
+        }));
     }
 
     Ok(CountReport {

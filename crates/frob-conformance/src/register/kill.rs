@@ -988,7 +988,7 @@ fn validate_single_kill_row(
     let kf = &g.kill;
 
     // Trigger and fallback must be present and non-empty.
-    if kf.trigger.as_deref().map_or(true, |s| s.trim().is_empty()) {
+    if kf.trigger.as_deref().is_none_or(|s| s.trim().is_empty()) {
         out.push(Violation::schema(
             "kill-row-missing-field",
             Some(g.id.clone()),
@@ -997,7 +997,7 @@ fn validate_single_kill_row(
             "specify the pre-registered trigger condition before any measurement",
         ));
     }
-    if kf.fallback.as_deref().map_or(true, |s| s.trim().is_empty()) {
+    if kf.fallback.as_deref().is_none_or(|s| s.trim().is_empty()) {
         out.push(Violation::schema(
             "kill-row-missing-field",
             Some(g.id.clone()),
@@ -1676,8 +1676,7 @@ pub fn parse_introduce_inline_table(
     let expected_order = ["trigger", "fallback", "decided", "mode", "reads"];
     let mut prev_pos = 0usize;
     for key in expected_order {
-        let needle = format!("{key}");
-        let Some(rel) = raw_inline[prev_pos..].find(&needle) else {
+        let Some(rel) = raw_inline[prev_pos..].find(key) else {
             return Err(vec![Violation::schema(
                 "schema-invalid",
                 Some(gate_id.to_owned()),
@@ -1688,7 +1687,7 @@ pub fn parse_introduce_inline_table(
                 "format `introduce` `new` as `{ trigger = ..., fallback = ..., decided = ..., mode = ..., reads = [...] }`",
             )]);
         };
-        prev_pos += rel + needle.len();
+        prev_pos += rel + key.len();
     }
 
     let doc_src = format!("seed = {raw_inline}\n");
@@ -2003,10 +2002,11 @@ pub fn effective_decided_milestone(g: &GateRow, register: &Register) -> Option<S
         }
     }
     for other in &register.gates {
-        if !other.is_kill() && other.section == g.section {
-            if let Some(ref m) = other.milestone {
-                return Some(m.clone());
-            }
+        if !other.is_kill()
+            && other.section == g.section
+            && let Some(ref m) = other.milestone
+        {
+            return Some(m.clone());
         }
     }
     None
@@ -2258,7 +2258,8 @@ pub fn apply_decisions(register: &Register) -> Register {
     let mut out = register.clone();
 
     // Collect fired propagations first to avoid simultaneous borrows.
-    let mut propagations: Vec<(String, String, String, Vec<String>, Option<String>)> = Vec::new();
+    type FiredPropagation = (String, String, String, Vec<String>, Option<String>);
+    let mut propagations: Vec<FiredPropagation> = Vec::new();
     for g in &register.gates {
         if !g.is_kill() {
             continue;

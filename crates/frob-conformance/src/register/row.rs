@@ -27,8 +27,8 @@
 //!   (b) any listed control was not caught in the same run as the passing measurement;
 //!   (c) `recorded.session` is a member of `recorded.implemented_by` (sorted comma-joined set);
 //!   (d) an `evidence` item or `claim_id` does not resolve in the artifact graph (`FROB-REF-869`),
-//!       or the part's `receipt` does not name a committed `receipts/gates/<hash>.json` whose
-//!       bytes hash to it.
+//!   or the part's `receipt` does not name a committed `receipts/gates/<hash>.json` whose
+//!   bytes hash to it.
 //! - `measured` carries the measured value (non-empty and not byte-equal to `threshold`).
 //! - Identifiers are unique and append-only; retired identifiers are tombstoned, never reused.
 
@@ -444,9 +444,7 @@ impl GateBase {
     }
 
     fn latest_due_part(&self, due_milestone: &str) -> Option<&PartBase> {
-        let Some(due_ord) = parse_milestone_ord(due_milestone) else {
-            return None;
-        };
+        let due_ord = parse_milestone_ord(due_milestone)?;
         self.parts()
             .iter()
             .enumerate()

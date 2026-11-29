@@ -713,7 +713,7 @@ where
 }
 
 fn decode_hex(s: &str) -> Result<Vec<u8>, String> {
-    if s.len() % 2 != 0 {
+    if !s.len().is_multiple_of(2) {
         return Err("odd hex length".to_owned());
     }
     let bytes = s.as_bytes();
@@ -739,10 +739,10 @@ fn hex_nibble(b: u8) -> Result<u8, String> {
 
 fn json_str_field<'a>(obj: &'a [(String, JsonValue)], key: &str) -> Option<&'a str> {
     obj.iter().find_map(|(k, v)| {
-        if k == key {
-            if let JsonValue::Str(s) = v {
-                return Some(s.as_str());
-            }
+        if k == key
+            && let JsonValue::Str(s) = v
+        {
+            return Some(s.as_str());
         }
         None
     })

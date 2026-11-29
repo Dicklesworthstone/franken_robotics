@@ -1154,6 +1154,7 @@ impl std::error::Error for OrderingViolation {}
 /// `training <= full_env_step <= physics_only` in `env-steps/s` strictly as reported (no
 /// noise tolerance). Non-step rates (`RealTimeMultiple`, `EpisodesPerSec`) do not enter the
 /// step-scope ordering inequality.
+#[allow(clippy::result_large_err)]
 pub fn check_ordering(rates: &[KeyedRate]) -> Result<(), OrderingViolation> {
     let mut groups: Vec<(&HardwareKey, Vec<&Rate>)> = Vec::new();
     for kr in rates {
@@ -1173,11 +1174,13 @@ pub fn check_ordering(rates: &[KeyedRate]) -> Result<(), OrderingViolation> {
 }
 
 /// Check INV-PERF-01 for step rates belonging to one [`HardwareKey`].
+#[allow(clippy::result_large_err)]
 pub fn check_group_ordering(key: &HardwareKey, rates: &[Rate]) -> Result<(), OrderingViolation> {
     let refs: Vec<&Rate> = rates.iter().filter(|r| r.unit.is_step_unit()).collect();
     check_group_ordering_refs(key, &refs)
 }
 
+#[allow(clippy::result_large_err)]
 fn check_group_ordering_refs(
     key: &HardwareKey,
     rates: &[&Rate],
@@ -1211,6 +1214,7 @@ fn check_group_ordering_refs(
     Ok(())
 }
 
+#[allow(clippy::result_large_err)]
 fn check_pair_ordered(
     key: &HardwareKey,
     slower: &Rate,

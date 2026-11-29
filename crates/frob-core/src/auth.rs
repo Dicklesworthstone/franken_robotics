@@ -47,6 +47,7 @@ impl NoAuthorization {
         format!("{{\"execution_authorized\":{},\"hardware_safety_signoff\":{},\"sim_to_real_certified\":{}}}",
             self.execution_authorized.to_json(), self.hardware_safety_signoff.to_json(), self.sim_to_real_certified.to_json())
     }
+    #[allow(clippy::result_large_err)]
     pub fn parse_json(input: &str) -> Result<Self, Refusal> {
         parse_exact_false_fields(input, &["execution_authorized", "hardware_safety_signoff", "sim_to_real_certified"])?;
         Ok(Self::VALUE)
@@ -68,6 +69,7 @@ impl PacketAuthorization {
             self.base.execution_authorized.to_json(), self.fabrication_released.to_json(),
             self.base.hardware_safety_signoff.to_json(), self.base.sim_to_real_certified.to_json())
     }
+    #[allow(clippy::result_large_err)]
     pub fn parse_json(input: &str) -> Result<Self, Refusal> {
         parse_exact_false_fields(input, &["execution_authorized", "fabrication_released", "hardware_safety_signoff", "sim_to_real_certified"])?;
         Ok(Self::VALUE)
@@ -82,6 +84,7 @@ fn flag_refusal(pointer: impl Into<String>, observed: impl Into<String>, require
     )
 }
 
+#[allow(clippy::result_large_err)]
 fn parse_exact_false_fields(input: &str, required: &[&str]) -> Result<(), Refusal> {
     let val = mini_json::parse(input).map_err(|e| flag_refusal("/authorization", e, "JSON object with constant-false authorization flags"))?;
     let mut map = match val { mini_json::JsonVal::Object(m) => m, _ => return Err(flag_refusal("/authorization", "non-object", "JSON object")) };

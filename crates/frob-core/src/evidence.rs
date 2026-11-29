@@ -183,6 +183,7 @@ pub struct Scope {
 }
 
 impl Scope {
+    #[allow(clippy::result_large_err)]
     pub fn intersect(&self, other: &Self) -> Result<Self, Refusal> {
         if self.quantifiers != other.quantifiers {
             let (low, high) = if self.quantifiers <= other.quantifiers { (&self.quantifiers, &other.quantifiers) } else { (&other.quantifiers, &self.quantifiers) };
@@ -374,6 +375,7 @@ impl ClaimProduct {
     }
 
     /// Combine parts by weakest-input-wins (D0, permutation-invariant).
+    #[allow(clippy::result_large_err)]
     pub fn combine(kind: ClaimKind, parts: &[Self]) -> Result<Self, Refusal> {
         let Some(first) = parts.first() else {
             return Err(Refusal::new(

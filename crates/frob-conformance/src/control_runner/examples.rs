@@ -459,6 +459,7 @@ pub fn docking_two_gains_admitted(u: &Rat, eps: &Rat) -> bool {
 /// At `g1 = 1`, `g3 = 33/32`, `eps = 1/64`:
 /// - `1 + eps = 65/64 = 2080/2048`
 /// - `g3 * (1 - eps) = (33/32) * (63/64) = 2079/2048 <= 2080/2048`
+///
 /// So the reading `(65/64) * p` is admissible under both `g = 1` and `g = 33/32` for
 /// every first command `p`; both worlds receive the same remaining commands, yielding
 /// final positions `c` and `g3 * c`, whose minimax error around target `1` is

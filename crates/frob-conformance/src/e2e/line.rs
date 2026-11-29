@@ -210,8 +210,8 @@ impl BigUint {
     }
     pub fn sub(&self, o: &Self) -> Self {
         let (mut out, mut b) = (Vec::with_capacity(self.limbs.len()), 0i64);
-        for i in 0..self.limbs.len() {
-            let mut d = self.limbs[i] as i64 - o.limbs.get(i).copied().unwrap_or(0) as i64 - b;
+        for (i, &limb) in self.limbs.iter().enumerate() {
+            let mut d = limb as i64 - o.limbs.get(i).copied().unwrap_or(0) as i64 - b;
             if d < 0 {
                 d += 1i64 << 32;
                 b = 1;
@@ -625,7 +625,7 @@ fn redact_root_needle(input: &str, needle: &str) -> String {
             .unwrap_or(tail.len());
         out.push_str(&format!(
             "<private:{}>",
-            sha256_hex_prefix12(tail[..end].as_bytes())
+            sha256_hex_prefix12(&tail.as_bytes()[..end])
         ));
         rest = &tail[end..];
     }
@@ -1054,6 +1054,7 @@ fn parse_bool(raw: &str, flag: &str) -> Result<bool, String> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn base_line(
     ts: String,
     seq: u64,

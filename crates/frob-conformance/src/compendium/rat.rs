@@ -131,8 +131,8 @@ impl BigNat {
     pub fn sub_nat(&self, rhs: &Self) -> Self {
         let mut out = Vec::with_capacity(self.limbs.len());
         let mut borrow = 0i64;
-        for i in 0..self.limbs.len() {
-            let a = i64::from(self.limbs[i]);
+        for (i, &limb) in self.limbs.iter().enumerate() {
+            let a = i64::from(limb);
             let b = i64::from(rhs.limbs.get(i).copied().unwrap_or(0));
             let mut d = a - b - borrow;
             if d < 0 {
@@ -756,8 +756,8 @@ pub fn mat_inv_n<const N: usize>(m: &[[Rat; N]; N]) -> Option<[[Rat; N]; N]> {
             aug.swap(pivot_row, col);
         }
         let piv = aug[col][col].clone();
-        for c in col..(2 * N) {
-            aug[col][c] = &aug[col][c] / &piv;
+        for entry in aug[col].iter_mut().skip(col) {
+            *entry = &*entry / &piv;
         }
         for row in 0..N {
             if row == col || aug[row][col].is_zero() {

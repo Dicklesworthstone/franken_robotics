@@ -237,9 +237,7 @@ fn collect_files(root: &Path, cur: &Path, out: &mut Vec<(String, PathBuf)>) -> i
         if meta.is_dir() {
             collect_files(root, &path, out)?;
         } else if meta.is_file() {
-            let rel = path
-                .strip_prefix(root)
-                .map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
+            let rel = path.strip_prefix(root).map_err(io::Error::other)?;
             let posix = rel
                 .components()
                 .map(|c| c.as_os_str().to_string_lossy().into_owned())

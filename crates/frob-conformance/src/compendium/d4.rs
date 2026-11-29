@@ -256,11 +256,13 @@ impl DimQty<f64> {
     }
 
     #[must_use]
+    #[allow(clippy::should_implement_trait)]
     pub fn mul(self, rhs: Self) -> Self {
         Self::new(self.value * rhs.value, self.dim.mul(rhs.dim))
     }
 
     #[must_use]
+    #[allow(clippy::should_implement_trait)]
     pub fn div(self, rhs: Self) -> Self {
         Self::new(self.value / rhs.value, self.dim.div(rhs.dim))
     }
@@ -1199,18 +1201,18 @@ pub fn is_symmetric_psd(r_mat: &[Vec<Rat>]) -> bool {
         // if any diagonal is negative, not PSD; if all remaining diagonals are zero,
         // all remaining off-diagonals must also be zero.
         let mut piv_opt = None;
-        for i in k..n {
-            if a[i][i].is_neg() {
+        for (i, row) in a.iter().enumerate().take(n).skip(k) {
+            if row[i].is_neg() {
                 return false;
             }
-            if a[i][i].is_pos() && piv_opt.is_none() {
+            if row[i].is_pos() && piv_opt.is_none() {
                 piv_opt = Some(i);
             }
         }
         let Some(piv) = piv_opt else {
-            for i in k..n {
-                for j in k..n {
-                    if !a[i][j].is_zero() {
+            for row in a.iter().take(n).skip(k) {
+                for cell in row.iter().take(n).skip(k) {
+                    if !cell.is_zero() {
                         return false;
                     }
                 }
@@ -1989,8 +1991,10 @@ pub struct MotorThermalState {
 /// - `L·(i₁ - i₀)/h = V - R_w·i_m - k·ω_m`
 /// - `J_r·(ω₁ - ω₀)/h = k·i_m - b·ω_m - τ_load`
 /// - `C·(T₁ - T₀) = h·(R_w·i_m² + b·ω_m²) - h·G_th·(T_m - T_amb)`
+///
 /// where `x_m = (x₀ + x₁)/2`. Returns `(next_state, ledger_step, heat_into_node)`.
 #[must_use]
+#[allow(clippy::too_many_arguments)]
 pub fn motor_thermal_exact_step(
     motor: &MotorAxisParams,
     c_th: &Rat,

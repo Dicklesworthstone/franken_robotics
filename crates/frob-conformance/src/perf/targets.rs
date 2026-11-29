@@ -296,10 +296,10 @@ fn is_valid_non_negative_decimal(s: &str) -> bool {
     if whole.len() > 1 && whole.starts_with('0') {
         return false;
     }
-    if let Some(frac) = frac_opt {
-        if frac.is_empty() || !frac.bytes().all(|b| b.is_ascii_digit()) {
-            return false;
-        }
+    if let Some(frac) = frac_opt
+        && (frac.is_empty() || !frac.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return false;
     }
     true
 }

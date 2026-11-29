@@ -136,10 +136,7 @@ pub struct CanonicalBytes { bytes: Vec<u8> }
 impl CanonicalBytes {
     #[must_use] pub fn as_bytes(&self) -> &[u8] { &self.bytes }
     #[must_use] pub fn as_str(&self) -> &str {
-        match std::str::from_utf8(&self.bytes) {
-            Ok(s) => s,
-            Err(_) => "",
-        }
+        std::str::from_utf8(&self.bytes).unwrap_or_default()
     }
     #[must_use] pub fn into_bytes(self) -> Vec<u8> { self.bytes }
     #[must_use] pub fn len(&self) -> usize { self.bytes.len() }

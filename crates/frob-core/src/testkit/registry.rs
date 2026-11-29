@@ -110,8 +110,8 @@ impl BigNat {
     }
     fn sub(&self, o: &Self) -> Self {
         let (mut out, mut b) = (Vec::with_capacity(self.0.len()), 0i64);
-        for i in 0..self.0.len() {
-            let mut d = i64::from(self.0[i]) - i64::from(o.0.get(i).copied().unwrap_or(0)) - b;
+        for (i, &limb) in self.0.iter().enumerate() {
+            let mut d = i64::from(limb) - i64::from(o.0.get(i).copied().unwrap_or(0)) - b;
             if d < 0 { d += 1i64 << 32; b = 1; } else { b = 0; }
             out.push(d as u32);
         }

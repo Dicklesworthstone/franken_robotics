@@ -183,14 +183,14 @@ pub fn validate_entry(expected_tier: Tier, entry: &Entry) -> Result<(), TableErr
     }
     // If the entry ID carries an `@<suffix>`, require exactly one `@` and require
     // `<suffix>` to match `entry.site.as_str()`.
-    if let Some((head, suffix)) = entry.id.split_once('@') {
-        if head.is_empty() || suffix.contains('@') || suffix != entry.site.as_str() {
-            return Err(TableError::SiteSuffixMismatch {
-                id: entry.id.to_owned(),
-                declared: entry.site,
-                suffix: suffix.to_owned(),
-            });
-        }
+    if let Some((head, suffix)) = entry.id.split_once('@')
+        && (head.is_empty() || suffix.contains('@') || suffix != entry.site.as_str())
+    {
+        return Err(TableError::SiteSuffixMismatch {
+            id: entry.id.to_owned(),
+            declared: entry.site,
+            suffix: suffix.to_owned(),
+        });
     }
     Ok(())
 }

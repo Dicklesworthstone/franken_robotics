@@ -257,8 +257,8 @@ impl Refusal {
             }
         };
         let code_s = take_str(&mut map, "code")?;
-        let code = RefusalCode::parse(&code_s)
-            .ok_or_else(|| RefusalParseError::UnknownRefusalCode(code_s))?;
+        let code =
+            RefusalCode::parse(&code_s).ok_or(RefusalParseError::UnknownRefusalCode(code_s))?;
         let (message, pointer, observed, required, unit) = (
             take_str(&mut map, "message")?,
             take_str(&mut map, "pointer")?,

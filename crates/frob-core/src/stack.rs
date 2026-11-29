@@ -284,6 +284,7 @@ pub const fn same_stack(a: &StackIdentity, b: &StackIdentity) -> bool {
 
 /// Enforce the same-stack rule (`FROB-REF-890`, exit 3, `retry: after-change`) whenever
 /// two results are compared, pooled, substituted, promoted, or served from a cache.
+#[allow(clippy::result_large_err)]
 pub fn require_same_stack(a: &StackIdentity, b: &StackIdentity, what: &str) -> Result<(), Refusal> {
     if same_stack(a, b) {
         return Ok(());

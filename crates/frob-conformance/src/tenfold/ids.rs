@@ -448,7 +448,7 @@ fn parse_hex32(hex: &str, pointer: &str) -> Result<[u8; 32], TenfoldRefusal> {
         ));
     }
     let mut out = [0_u8; 32];
-    for (idx, chunk) in bytes.chunks_exact(2).enumerate() {
+    for (idx, chunk) in bytes.as_chunks::<2>().0.iter().enumerate() {
         let Some(hi) = hex_nibble(chunk[0]) else {
             return Err(TenfoldRefusal::hash_mismatch(
                 pointer,
@@ -664,9 +664,9 @@ impl Millis {
         let rem = self.0 % 1_000;
         if rem == 0 {
             secs.to_string()
-        } else if rem % 100 == 0 {
+        } else if rem.is_multiple_of(100) {
             format!("{secs}.{}", rem / 100)
-        } else if rem % 10 == 0 {
+        } else if rem.is_multiple_of(10) {
             format!("{secs}.{:02}", rem / 10)
         } else {
             format!("{secs}.{rem:03}")

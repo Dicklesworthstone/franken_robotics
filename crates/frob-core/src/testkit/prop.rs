@@ -263,6 +263,7 @@ impl Runner {
     #[must_use] pub const fn only_case(mut self, case: u64) -> Self { self.only_case = Some(case); self }
     #[must_use] pub fn regressions_path(mut self, path: impl Into<PathBuf>) -> Self { self.regressions_path = Some(path.into()); self }
 
+    #[allow(clippy::result_large_err)]
     pub fn run_shrink<T: Shrink, G: FnMut(&mut Gen) -> T, P: FnMut(&T) -> Result<(), String>>(
         &self, boundaries: &[T], mut generate: G, mut pred: P,
     ) -> Result<(), PropFailure<T>> {
@@ -287,6 +288,7 @@ impl Runner {
         Ok(())
     }
 
+    #[allow(clippy::result_large_err)]
     fn try_case<T: Shrink, G: FnMut(&mut Gen) -> T, P: FnMut(&T) -> Result<(), String>>(
         &self, env_seed: u64, case: u64, generate: &mut G, pred: &mut P, record: bool,
     ) -> Result<(), PropFailure<T>> {

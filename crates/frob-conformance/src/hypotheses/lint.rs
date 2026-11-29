@@ -252,12 +252,10 @@ fn is_negated_or_refuted_context(
                 }
                 depth += 1;
             }
-            ')' => {
-                if depth > 0 {
-                    depth -= 1;
-                    if depth == 0 {
-                        open_idx = None;
-                    }
+            ')' if depth > 0 => {
+                depth -= 1;
+                if depth == 0 {
+                    open_idx = None;
                 }
             }
             _ => {}

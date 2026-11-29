@@ -113,7 +113,7 @@ pub fn project_friction_cone_rational(x: &Cone3, mu: &Rat) -> Option<Cone3> {
     }
     let r_sq = x.tangent_norm_sq();
     // Polar cone -K_{1/mu}: x_n <= -mu * ||x_t||  <=>  x_n <= 0 && x_n^2 >= mu^2 * ||x_t||^2
-    if !x.n.is_pos() && &(&x.n * &x.n) >= &(&(mu * mu) * &r_sq) {
+    if !x.n.is_pos() && (&x.n * &x.n) >= (&(mu * mu) * &r_sq) {
         return Some(Cone3::zero());
     }
     let norm_t = r_sq.exact_sqrt()?;
@@ -292,7 +292,7 @@ pub fn in_dual_cone4d_exact(v: &Cone4Vel, mu: &Rat, eff_radius: &Rat) -> bool {
     }
     let rw = eff_radius * &v.omega_n;
     let norm_sq = &(&(&v.t1 * &v.t1) + &(&v.t2 * &v.t2)) + &(&rw * &rw);
-    &(&(mu * mu) * &norm_sq) <= &(&v.n * &v.n)
+    (&(mu * mu) * &norm_sq) <= (&v.n * &v.n)
 }
 
 /// Exact uniform-pressure effective patch radius `r = (2/3) * R`.
@@ -744,7 +744,7 @@ pub fn rod_clears_corner_exact(rod_length: &Rat, corridor_width: &Rat) -> bool {
     if rod_length.is_neg() || !corridor_width.is_pos() {
         return false;
     }
-    &(rod_length * rod_length) <= &(&ri(8) * &(corridor_width * corridor_width))
+    (rod_length * rod_length) <= (&ri(8) * &(corridor_width * corridor_width))
 }
 
 /// Envelope function `f(theta) = a / sin(theta) + a / cos(theta)` for `theta in (0, pi/2)`.

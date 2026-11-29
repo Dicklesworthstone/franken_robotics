@@ -1827,10 +1827,12 @@ fn is_valid_tz_offset(b: &[u8]) -> bool {
     if b == b"Z" || b == b"z" {
         return true;
     }
-    if b.len() == 6 && matches!(b[0], b'+' | b'-') && b[3] == b':' {
-        if let (Some(hh), Some(mm)) = (parse_2digits(&b[1..3]), parse_2digits(&b[4..6])) {
-            return hh <= 23 && mm <= 59;
-        }
+    if b.len() == 6
+        && matches!(b[0], b'+' | b'-')
+        && b[3] == b':'
+        && let (Some(hh), Some(mm)) = (parse_2digits(&b[1..3]), parse_2digits(&b[4..6]))
+    {
+        return hh <= 23 && mm <= 59;
     }
     false
 }

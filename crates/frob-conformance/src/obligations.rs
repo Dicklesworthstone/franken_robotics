@@ -475,8 +475,7 @@ fn parse_due_spec(fields: &mut Fields, row_id: &str) -> Result<DueSpec, Obligati
                             "`due[{pidx}].milestone` invalid milestone `{milestone}` (expected M0..M8)"
                         ),
                     );
-                    let _ = pf.fail(());
-                    return Err(fields.fail(err));
+                    return Err(fields.fail(pf.fail(err)));
                 }
                 let part = match pf.require_str("part") {
                     Ok(p) => p,
@@ -488,8 +487,7 @@ fn parse_due_spec(fields: &mut Fields, row_id: &str) -> Result<DueSpec, Obligati
                         Some("due"),
                         format!("`due[{pidx}].part` must be non-empty"),
                     );
-                    let _ = pf.fail(());
-                    return Err(fields.fail(err));
+                    return Err(fields.fail(pf.fail(err)));
                 }
                 if let Err(e) = pf.finish() {
                     return Err(fields.fail(ObligationError::from(e)));

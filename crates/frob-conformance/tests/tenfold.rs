@@ -57,10 +57,7 @@ fn repo_root() -> PathBuf {
 /// Allocate a fresh scratch directory under `std::env::temp_dir()`. Never deletes files.
 fn fresh_scratch(tag: &str) -> PathBuf {
     let seq = SCRATCH_SEQ.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!(
-        "frob-n39a01-{tag}-{}-{seq}",
-        std::process::id()
-    ));
+    let dir = std::env::temp_dir().join(format!("frob-n39a01-{tag}-{}-{seq}", std::process::id()));
     fs::create_dir_all(&dir).expect("create scratch dir");
     dir
 }
@@ -274,10 +271,7 @@ fn check_single_boundary_source(
                     && after_crate.starts_with(char::is_whitespace)
                     && let Some(semi) = after_crate.find(';')
                 {
-                    let cname = after_crate[..semi]
-                        .split_whitespace()
-                        .next()
-                        .unwrap_or("");
+                    let cname = after_crate[..semi].split_whitespace().next().unwrap_or("");
                     if !matches!(cname, "std" | "core" | "frob_cert") {
                         violations.push(format!(
                             "{rel_file}: forbidden `extern crate {cname}` outside scorer boundary"
@@ -410,9 +404,8 @@ fn check_single_boundary_source(
                         if let Some(&method) = segs.get(1)
                             && BANNED_MATH_METHODS.contains(&method)
                         {
-                            violations.push(format!(
-                                "{rel_file}: forbidden platform math call `{expr}`"
-                            ));
+                            violations
+                                .push(format!("{rel_file}: forbidden platform math call `{expr}`"));
                         }
                     }
                     "std" | "core" | "frob_cert" | "self" | "fmt" | "fs" | "io" | "blake3"
@@ -423,7 +416,23 @@ fn check_single_boundary_source(
                     }
                     first => {
                         // Lowercase external crate or unallowed module root (e.g. `rand::thread_rng`).
-                        if !matches!(first, "u8" | "u16" | "u32" | "u64" | "u128" | "usize" | "i8" | "i16" | "i32" | "i64" | "i128" | "isize" | "char" | "str" | "bool") {
+                        if !matches!(
+                            first,
+                            "u8" | "u16"
+                                | "u32"
+                                | "u64"
+                                | "u128"
+                                | "usize"
+                                | "i8"
+                                | "i16"
+                                | "i32"
+                                | "i64"
+                                | "i128"
+                                | "isize"
+                                | "char"
+                                | "str"
+                                | "bool"
+                        ) {
                             violations.push(format!(
                                 "{rel_file}: forbidden path root `{first}` in `{expr}`"
                             ));
@@ -560,8 +569,7 @@ mod records {
         check_record_bytes, content_address, render_rational_decimal,
     };
     use frob_conformance::tenfold::ids::{
-        Arm, CampaignIndex, FamilyId, GateId, Hash32, Millis, MissionHash, Phase, Regime,
-        StratumId,
+        Arm, CampaignIndex, FamilyId, GateId, Hash32, Millis, MissionHash, Phase, Regime, StratumId,
     };
     use frob_conformance::tenfold::records::{freeze, ledger, mission, receipt, report};
     use frob_conformance::tenfold::refusal::RefusalReason;
@@ -680,8 +688,8 @@ mod records {
             let parsed = SchemaKind::parse(name).expect("known schema must parse");
             assert_eq!(parsed.as_str(), name);
         }
-        let err = SchemaKind::parse("frob.tenfold.other/1")
-            .expect_err("unknown schema must be refused");
+        let err =
+            SchemaKind::parse("frob.tenfold.other/1").expect_err("unknown schema must be refused");
         assert_eq!(err.reason, RefusalReason::RecordUnknownSchema);
         assert_eq!(err.exit_code(), 3);
         assert_eq!(err.pointer, "/schema");
@@ -809,7 +817,8 @@ mod records {
     fn self_hash_rule() {
         let rec = sample_freeze_record();
         let val = rec.to_json_value();
-        let recomputed = content_address(&val, SchemaKind::Freeze).expect("blanked content address");
+        let recomputed =
+            content_address(&val, SchemaKind::Freeze).expect("blanked content address");
         assert_eq!(recomputed, rec.manifest_hash);
 
         let checked = check_record_bytes(&rec.to_canonical_bytes()).expect("valid freeze record");
@@ -861,7 +870,10 @@ mod records {
     fn unknown_field_refused() {
         let mut val = sample_mission_record().to_json_value();
         if let JsonValue::Obj(ref mut entries) = val {
-            entries.push(("mystery_field".to_owned(), JsonValue::Str("nope".to_owned())));
+            entries.push((
+                "mystery_field".to_owned(),
+                JsonValue::Str("nope".to_owned()),
+            ));
         }
         let err = check_record_bytes(serialize_canonical(&val).as_bytes())
             .expect_err("unknown field must be refused");
@@ -909,10 +921,10 @@ mod records {
 
         // 15255 / 130000 = 0.11734615384615...
         let bound = Rational::from_i64_pair(15_255, 130_000).expect("exact bound rational");
-        let upper = render_rational_decimal(&bound, 4, RoundingMode::OutwardUpper)
-            .expect("outward upper");
-        let lower = render_rational_decimal(&bound, 4, RoundingMode::OutwardLower)
-            .expect("outward lower");
+        let upper =
+            render_rational_decimal(&bound, 4, RoundingMode::OutwardUpper).expect("outward upper");
+        let lower =
+            render_rational_decimal(&bound, 4, RoundingMode::OutwardLower).expect("outward lower");
         assert_eq!(upper, "0.1174");
         assert_eq!(lower, "0.1173");
 
@@ -1003,11 +1015,15 @@ mod records {
 
         let v_ext = lint_scorer_boundary(&scratch_src, &extended, &kit_lib, &kit_cargo);
         assert!(
-            v_ext.iter().any(|m| m.contains("rand") && m.contains(planted_rel)),
+            v_ext
+                .iter()
+                .any(|m| m.contains("rand") && m.contains(planted_rel)),
             "scratch file with `use rand` must fail lint: {v_ext:?}"
         );
         assert!(
-            v_ext.iter().any(|m| m.contains("missing #[path]") && m.contains(planted_rel)),
+            v_ext
+                .iter()
+                .any(|m| m.contains("missing #[path]") && m.contains(planted_rel)),
             "listed file with no #[path] module in kit/scorer/ must fail lint: {v_ext:?}"
         );
     }
@@ -1071,11 +1087,26 @@ mod records {
     #[test]
     fn all_five_schemas_and_auth_flags() {
         let fixtures: [(SchemaKind, Vec<u8>); 5] = [
-            (SchemaKind::Mission, sample_mission_record().to_canonical_bytes()),
-            (SchemaKind::Freeze, sample_freeze_record().to_canonical_bytes()),
-            (SchemaKind::Ledger, sample_ledger_record().to_canonical_bytes()),
-            (SchemaKind::Receipt, sample_receipt_record().to_canonical_bytes()),
-            (SchemaKind::Report, sample_report_record().to_canonical_bytes()),
+            (
+                SchemaKind::Mission,
+                sample_mission_record().to_canonical_bytes(),
+            ),
+            (
+                SchemaKind::Freeze,
+                sample_freeze_record().to_canonical_bytes(),
+            ),
+            (
+                SchemaKind::Ledger,
+                sample_ledger_record().to_canonical_bytes(),
+            ),
+            (
+                SchemaKind::Receipt,
+                sample_receipt_record().to_canonical_bytes(),
+            ),
+            (
+                SchemaKind::Report,
+                sample_report_record().to_canonical_bytes(),
+            ),
         ];
         for (kind, bytes) in fixtures {
             let checked = check_record_bytes(&bytes)
@@ -1108,10 +1139,10 @@ mod phase {
     pub mod exclusive {
         use frob_conformance::tenfold::ids::{Millis, Phase};
         use frob_conformance::tenfold::phase::{
-            AttributionWindow, FLAG_CENSORED_REMAINDER, Interval, IntervalKind,
-            PRODUCT_PHASE_MAP, ProductVocabulary, ResourceInfo, attribute_exclusive,
-            diagnose_instant, map_product_phase, parse_intervals_ndjson, product_names_for_phase,
-            turn_phase, write_intervals_ndjson,
+            AttributionWindow, FLAG_CENSORED_REMAINDER, Interval, IntervalKind, PRODUCT_PHASE_MAP,
+            ProductVocabulary, ResourceInfo, attribute_exclusive, diagnose_instant,
+            map_product_phase, parse_intervals_ndjson, product_names_for_phase, turn_phase,
+            write_intervals_ndjson,
         };
         use frob_conformance::tenfold::refusal::RefusalReason;
 
@@ -1258,7 +1289,8 @@ mod phase {
                         if !awaitable_ids.is_empty() {
                             let k_aw = rng.range(4) as usize;
                             for _ in 0..k_aw {
-                                let pick = awaitable_ids[rng.range(awaitable_ids.len() as u64) as usize];
+                                let pick =
+                                    awaitable_ids[rng.range(awaitable_ids.len() as u64) as usize];
                                 awaits.push(pick);
                             }
                         }
@@ -1366,8 +1398,8 @@ mod phase {
         #[test]
         fn order_invariance() {
             let mut ivs = worked_fixture_intervals();
-            let baseline = attribute_exclusive(&ivs, AttributionWindow::new(0, 100_000))
-                .expect("baseline");
+            let baseline =
+                attribute_exclusive(&ivs, AttributionWindow::new(0, 100_000)).expect("baseline");
             let mut rng = SplitMix64(0xDEAD_BEEF_CAFE_0023);
             for _ in 0..64 {
                 rng.shuffle(&mut ivs);
@@ -1399,11 +1431,9 @@ mod phase {
             // Case 2: Cap breach at breach = 40 s on horizon H = 100 s (t0 = 10 s).
             // [10s, 40s) is attributed (15s author + 15s train = 30s);
             // remainder H - (breach - t0) = 100s - 30s = 70s goes to `wait` with flag `censored-remainder`.
-            let breached = attribute_exclusive(
-                &ivs,
-                AttributionWindow::cap_breach(10_000, 40_000, 100_000),
-            )
-            .expect("cap breached");
+            let breached =
+                attribute_exclusive(&ivs, AttributionWindow::cap_breach(10_000, 40_000, 100_000))
+                    .expect("cap breached");
             assert_eq!(breached.clock_ms, 100_000);
             assert_eq!(breached.sum_ms(), 100_000);
             assert_eq!(breached.ms(Phase::Author), 15_000);
@@ -1420,7 +1450,8 @@ mod phase {
         #[test]
         fn unknown_phase_refused() {
             // Fourteenth phase name refused at read time.
-            let line_14th = r#"{"end_ms":"1000","id":1,"kind":"work","phase":"rehearse","start_ms":"0"}"#;
+            let line_14th =
+                r#"{"end_ms":"1000","id":1,"kind":"work","phase":"rehearse","start_ms":"0"}"#;
             let err1 = parse_intervals_ndjson(line_14th).expect_err("14th phase must be refused");
             assert_eq!(err1.reason, RefusalReason::RecordUnknownField);
             assert_eq!(err1.exit_code(), 3);
@@ -1449,7 +1480,13 @@ mod phase {
             // Block awaits only the first interval id (2), and still owns the entire job through 45s.
             let ivs = vec![
                 Interval::block(1, 10_000, 45_000, vec![2]),
-                Interval::work(2, Phase::Compile, 10_000, 22_000, Some("sim-job".to_owned())),
+                Interval::work(
+                    2,
+                    Phase::Compile,
+                    10_000,
+                    22_000,
+                    Some("sim-job".to_owned()),
+                ),
                 Interval::work(3, Phase::Screen, 25_000, 45_000, Some("sim-job".to_owned())),
             ];
             let table = attribute_exclusive(&ivs, AttributionWindow::new(10_000, 45_000))
@@ -1473,14 +1510,44 @@ mod phase {
                 Interval::turn(1, Phase::Author, 0, 900_000),
                 Interval::turn(2, Phase::Propose, 900_000, 1_980_000),
                 Interval::block(3, 1_980_000, 2_220_000, vec![4]),
-                Interval::work(4, Phase::Check, 1_980_000, 2_220_000, Some("b-chk".to_owned())),
+                Interval::work(
+                    4,
+                    Phase::Check,
+                    1_980_000,
+                    2_220_000,
+                    Some("b-chk".to_owned()),
+                ),
                 // Multi-phase compile + train job with 180s launch delay (wait) + shadow work.
                 Interval::block(5, 2_220_000, 7_860_000, vec![6, 7, 8]),
-                Interval::work(6, Phase::Compile, 2_400_000, 2_940_000, Some("b-run".to_owned())),
-                Interval::work(7, Phase::Train, 2_940_000, 7_860_000, Some("b-run".to_owned())),
-                Interval::work(8, Phase::Screen, 2_220_000, 3_000_000, Some("b-shadow".to_owned())),
+                Interval::work(
+                    6,
+                    Phase::Compile,
+                    2_400_000,
+                    2_940_000,
+                    Some("b-run".to_owned()),
+                ),
+                Interval::work(
+                    7,
+                    Phase::Train,
+                    2_940_000,
+                    7_860_000,
+                    Some("b-run".to_owned()),
+                ),
+                Interval::work(
+                    8,
+                    Phase::Screen,
+                    2_220_000,
+                    3_000_000,
+                    Some("b-shadow".to_owned()),
+                ),
                 Interval::block(9, 7_860_000, 8_220_000, vec![10]),
-                Interval::work(10, Phase::Evaluate, 7_860_000, 8_220_000, Some("b-eval".to_owned())),
+                Interval::work(
+                    10,
+                    Phase::Evaluate,
+                    7_860_000,
+                    8_220_000,
+                    Some("b-eval".to_owned()),
+                ),
                 Interval::turn(11, Phase::Diagnose, 8_220_000, 8_820_000),
                 Interval::block(12, 8_820_000, 9_000_000, vec![13]),
                 Interval::adjudication(13, 8_820_000, 9_000_000),
@@ -1509,14 +1576,44 @@ mod phase {
                 Interval::block(3, 960_000, 980_000, vec![4]),
                 Interval::work(4, Phase::Check, 960_000, 980_000, Some("a-chk".to_owned())),
                 Interval::block(5, 980_000, 1_130_000, vec![6, 7]),
-                Interval::work(6, Phase::Compile, 1_022_000, 1_034_000, Some("a-sim".to_owned())),
-                Interval::work(7, Phase::Screen, 1_034_000, 1_130_000, Some("a-sim".to_owned())),
+                Interval::work(
+                    6,
+                    Phase::Compile,
+                    1_022_000,
+                    1_034_000,
+                    Some("a-sim".to_owned()),
+                ),
+                Interval::work(
+                    7,
+                    Phase::Screen,
+                    1_034_000,
+                    1_130_000,
+                    Some("a-sim".to_owned()),
+                ),
                 Interval::block(8, 1_130_000, 1_280_000, vec![9]),
-                Interval::work(9, Phase::Train, 1_130_000, 1_280_000, Some("a-tr".to_owned())),
+                Interval::work(
+                    9,
+                    Phase::Train,
+                    1_130_000,
+                    1_280_000,
+                    Some("a-tr".to_owned()),
+                ),
                 Interval::block(10, 1_280_000, 1_340_000, vec![11]),
-                Interval::work(11, Phase::Evaluate, 1_280_000, 1_340_000, Some("a-ev".to_owned())),
+                Interval::work(
+                    11,
+                    Phase::Evaluate,
+                    1_280_000,
+                    1_340_000,
+                    Some("a-ev".to_owned()),
+                ),
                 Interval::block(12, 1_340_000, 1_380_000, vec![13]),
-                Interval::work(13, Phase::Qualify, 1_340_000, 1_380_000, Some("a-ql".to_owned())),
+                Interval::work(
+                    13,
+                    Phase::Qualify,
+                    1_340_000,
+                    1_380_000,
+                    Some("a-ql".to_owned()),
+                ),
                 Interval::turn(14, Phase::Diagnose, 1_380_000, 1_410_000),
                 Interval::block(15, 1_410_000, 1_500_000, vec![16]),
                 Interval::adjudication(16, 1_410_000, 1_500_000),
@@ -1563,9 +1660,7 @@ mod phase {
             assert!(product_names_for_phase(Phase::Certify).is_empty());
             assert!(product_names_for_phase(Phase::Adjudicate).is_empty());
             assert!(product_names_for_phase(Phase::Unattributed).is_empty());
-            assert!(
-                map_product_phase(ProductVocabulary::StudioLoop, "unknown", "/p").is_err()
-            );
+            assert!(map_product_phase(ProductVocabulary::StudioLoop, "unknown", "/p").is_err());
             assert_eq!(PRODUCT_PHASE_MAP.len(), 15);
         }
 
@@ -1620,7 +1715,10 @@ mod phase {
 
             // NC-3: Dropping gaps instead of marking unattributed makes sum fall short (90s < 100s).
             let drop_gaps_sum = good.sum_ms() - good.ms(Phase::Unattributed);
-            assert!(drop_gaps_sum < clock, "dropping gaps must fall short of clock");
+            assert!(
+                drop_gaps_sum < clock,
+                "dropping gaps must fall short of clock"
+            );
         }
 
         #[test]
@@ -1666,6 +1764,82 @@ mod phase {
             let nd = write_intervals_ndjson(&[rich.clone(), rich_turn.clone()]);
             let parsed = parse_intervals_ndjson(&nd).expect("rich intervals roundtrip");
             assert_eq!(parsed, vec![rich, rich_turn]);
+        }
+
+        #[test]
+        fn overlapping_subphases_same_proc_deterministic() {
+            // Two overlapping `work` intervals sharing `proc = "j1"`:
+            // earlier raw_start wins overlap; equal raw_start tie-breaks by lower id.
+            let ivs_a = vec![
+                Interval::block(1, 0, 70_000, vec![20, 10, 40, 30]),
+                Interval::work(20, Phase::Compile, 0, 30_000, Some("j1".to_owned())),
+                Interval::work(10, Phase::Screen, 20_000, 50_000, Some("j1".to_owned())),
+                Interval::work(40, Phase::Train, 50_000, 70_000, Some("j1".to_owned())),
+                Interval::work(30, Phase::Evaluate, 50_000, 60_000, Some("j1".to_owned())),
+            ];
+            let mut ivs_b = ivs_a.clone();
+            ivs_b.reverse();
+            let ta = attribute_exclusive(&ivs_a, AttributionWindow::new(0, 70_000))
+                .expect("overlapping same-proc forward");
+            let tb = attribute_exclusive(&ivs_b, AttributionWindow::new(0, 70_000))
+                .expect("overlapping same-proc reversed");
+            assert_eq!(ta, tb);
+            assert_eq!(ta.ms(Phase::Compile), 30_000); // [0, 30s)
+            assert_eq!(ta.ms(Phase::Screen), 20_000); // [30s, 50s)
+            assert_eq!(ta.ms(Phase::Evaluate), 10_000); // [50s, 60s) id 30 < id 40
+            assert_eq!(ta.ms(Phase::Train), 10_000); // [60s, 70s)
+            assert_eq!(ta.sum_ms(), 70_000);
+        }
+
+        #[test]
+        fn overlapping_blocks_and_diagnose_agreement() {
+            // Overlapping blocks: block 2 awaits job ending at 80s (beats block 1 ending at 40s),
+            // and block 3 has empty awaits (falls back to wait).
+            let ivs = vec![
+                Interval::block(1, 0, 60_000, vec![10]),
+                Interval::block(2, 20_000, 80_000, vec![20]),
+                Interval::block(3, 80_000, 100_000, vec![]),
+                Interval::work(10, Phase::Check, 0, 40_000, Some("j-short".to_owned())),
+                Interval::work(20, Phase::Train, 30_000, 80_000, Some("j-long".to_owned())),
+            ];
+            let win = AttributionWindow::new(0, 100_000);
+            let t = attribute_exclusive(&ivs, win).expect("overlapping blocks");
+            // [0, 20s): block 1 owns -> Check (20s)
+            // [20s, 30s): block 2 owns (j-long ends 80s > 40s), j-long not started -> Wait (10s)
+            // [30s, 80s): block 2 owns -> Train (50s)
+            // [80s, 100s): block 3 has empty awaits -> Wait (20s)
+            assert_eq!(t.ms(Phase::Check), 20_000);
+            assert_eq!(t.ms(Phase::Train), 50_000);
+            assert_eq!(t.ms(Phase::Wait), 30_000);
+            assert_eq!(t.sum_ms(), 100_000);
+
+            for (at, want) in [
+                (10_000, Phase::Check),
+                (25_000, Phase::Wait),
+                (50_000, Phase::Train),
+                (90_000, Phase::Wait),
+            ] {
+                let d = diagnose_instant(&ivs, win, at).expect("diagnose");
+                assert_eq!(d.attributed_phase, want, "at={at}");
+            }
+        }
+
+        #[test]
+        fn multi_phase_job_awaited_via_pre_window_subphase() {
+            // Sub-phase id 2 ends before t0=20s; block inside [20s, 60s) awaits only id 2,
+            // yet must still resolve the shared `proc = "warm-job"` whose second sub-phase runs [25s, 60s).
+            let ivs = vec![
+                Interval::work(2, Phase::Compile, 0, 15_000, Some("warm-job".to_owned())),
+                Interval::work(3, Phase::Train, 25_000, 60_000, Some("warm-job".to_owned())),
+                Interval::block(1, 20_000, 60_000, vec![2]),
+            ];
+            let win = AttributionWindow::new(20_000, 60_000);
+            let t = attribute_exclusive(&ivs, win).expect("pre-window subphase await");
+            assert_eq!(t.ms(Phase::Wait), 5_000);
+            assert_eq!(t.ms(Phase::Train), 35_000);
+            assert_eq!(t.sum_ms(), 40_000);
+            let d = diagnose_instant(&ivs, win, 30_000).expect("diagnose 30s");
+            assert_eq!(d.attributed_phase, Phase::Train);
         }
     }
 }

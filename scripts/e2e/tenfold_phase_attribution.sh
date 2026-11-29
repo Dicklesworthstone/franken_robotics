@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
-# e2e: bead=N39a-23 milestone=M0 seed=1 needs=cpu
+# e2e: bead=N39a-23 milestone=M0 labels=gauntlet,tenfold,phase seed=1 timeout_s=1200 needs=cpu plants=unknown-phase
 #
 # End-to-end verification of ten-fold phase attribution (bead N39a-23, §39.6):
-#   1. Worked fixture (§5) and `adjudication_owner` fixture exact comparison.
-#   2. Single-pair card known-answer campaigns (Arm B 9,000 s; Arm A 1,500 s).
-#   3. 10^5-interval synthetic campaign timed against the 1.0 s TARGET.
-#   4. Shuffled 10^5-interval campaign byte-for-byte identical canonical JSON.
-#   5. Fourteenth unknown phase name refused (exit 3, record-unknown-field).
+#   0. Unit tests (`cargo test -p frob-conformance --test tenfold -- phase::exclusive::`).
+#   1. Build release `frob-tenfold` binary and verify `phase attribute` in `--help`.
+#   2. Worked fixture (§5) and `adjudication_owner` fixture exact comparison.
+#   3. Single-pair card known-answer campaigns (Arm B 9,000 s; Arm A 1,500 s).
+#   4. 10^5-interval synthetic campaign timed against the 1.0 s TARGET.
+#   5. Shuffled 10^5-interval campaign byte-for-byte identical canonical JSON.
+#   6. Fourteenth unknown phase name refused (exit 3, record-unknown-field, /phase).
 #
 # All generated fixtures are labelled `synthetic`. Sources scripts/e2e/lib.sh
 # (STD-E2E) and writes NDJSON to target/e2e-logs/tenfold_phase_attribution/<utc>.ndjson.
@@ -22,12 +24,37 @@ source "${REPO_ROOT}/scripts/e2e/lib.sh"
 
 e2e_init "tenfold_phase_attribution" "N39a-23" "$@"
 
+if [ "${E2E_DRY_RUN:-0}" = "1" ]; then
+  printf '[dry-run] tenfold_phase_attribution.sh\n'
+  exit 77
+fi
+
+frob_disk_preflight "${E2E_WORK_DIR}" "1"
+
 WORK="${E2E_WORK_DIR}"
 SYNTH="${WORK}/synthetic"
 mkdir -p "${SYNTH}"
 
-TARGET_BASE="${RCH_TARGET_BASE:-${TMPDIR:-/tmp}}"
-CONF_TARGET="${CARGO_TARGET_DIR:-${TARGET_BASE}/frob-tenfold-phase-e2e}"
+MANIFEST="${E2E_REPO_ROOT}/Cargo.toml"
+TARGET_BASE="${RCH_TARGET_BASE:-${E2E_WORK_DIR}}/frob-n39a-23-${E2E_RUN_ID}"
+CARGO_DIR="${FROB_E2E_CARGO_TARGET_DIR:-${TARGET_BASE}/conformance}"
+mkdir -p "${CARGO_DIR}"
+
+ACTIVE_PLANT=""
+if e2e_plant "unknown-phase"; then
+  ACTIVE_PLANT="unknown-phase"
+fi
+
+# ----------------------------------------------------------------------------
+# Step 0: Run phase::exclusive:: unit tests (clean run)
+# ----------------------------------------------------------------------------
+if [ -z "${ACTIVE_PLANT}" ]; then
+  e2e_step "unit_phase_exclusive" "Run frob-conformance --test tenfold -- phase::exclusive::"
+  e2e_cmd --name unit_phase_exclusive -- \
+    env "CARGO_TARGET_DIR=${CARGO_DIR}" "FROB_TEST_SEED=${E2E_SEED:-1}" \
+    cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-conformance --test tenfold -- phase::exclusive:: --nocapture
+  e2e_assert_eq "unit_phase_exclusive_exit" "${E2E_LAST_EXIT}" "0"
+fi
 
 # ----------------------------------------------------------------------------
 # Step 1: Build release frob-tenfold binary (for accurate 10^5-interval timing)
@@ -37,10 +64,10 @@ e2e_step "build_frob_tenfold" "Build frob-tenfold binary and verify phase attrib
 TENFOLD_BIN="${FROB_TENFOLD_BIN:-}"
 if [ -z "${TENFOLD_BIN}" ]; then
   e2e_cmd --name build_frob_tenfold_release -- \
-    env "CARGO_TARGET_DIR=${CONF_TARGET}" \
-    cargo build --manifest-path "${REPO_ROOT}/Cargo.toml" -p frob-conformance --release --bin frob-tenfold
+    env "CARGO_TARGET_DIR=${CARGO_DIR}" \
+    cargo build --offline -j 1 --manifest-path "${MANIFEST}" -p frob-conformance --release --bin frob-tenfold
   e2e_assert_eq "build_frob_tenfold_exit" "${E2E_LAST_EXIT}" "0"
-  TENFOLD_BIN="${CONF_TARGET}/release/frob-tenfold"
+  TENFOLD_BIN="${CARGO_DIR}/release/frob-tenfold"
 fi
 
 e2e_assert_file "frob_tenfold_binary_exists" "${TENFOLD_BIN}"
@@ -196,24 +223,7 @@ PYEOF
 e2e_assert_file "synthetic_manifest_exists" "${SYNTH}/synthetic_manifest.json"
 e2e_assert_file "synthetic_100k_exists" "${SYNTH}/synthetic_100k.ndjson"
 
-# Helper to verify all 14 phase buckets + exact sum == clock, logging side-by-side table
-# and printing offending segment + covering intervals on any mismatch.
-verify_table() {
-  local label="$1"
-  local ndjson_path="$2"
-  local t0="$3"
-  local stop="$4"
-  local expected_json="$5"
-
-  e2e_cmd --name "attribute_${label}" -- \
-    "${TENFOLD_BIN}" phase attribute "${ndjson_path}" --t0 "${t0}" --stop "${stop}"
-  e2e_assert_eq "${label}_exit_0" "${E2E_LAST_EXIT}" "0"
-  e2e_assert_json "${label}_auth_false" "/execution_authorized" "false"
-  e2e_assert_json "${label}_reality_noclaim" "/reality" "no-claim"
-
-  local report_txt="${WORK}/${label}_comparison.txt"
-  local cmp_ok="1"
-  if ! python3 - "${E2E_LAST_STDOUT}" "${ndjson_path}" "${t0}" "${stop}" "${expected_json}" "${report_txt}" <<'PYEOF'
+cat > "${WORK}/compare_table.py" <<'PYEOF'
 import json, sys
 
 actual = json.loads(open(sys.argv[1], encoding="utf-8").read())
@@ -248,7 +258,7 @@ if sum_ms != clock_ms or clock_ms != (stop - t0):
     mismatches.append(("SUM", str(sum_ms), str(stop - t0)))
 
 if mismatches:
-    lines.append("FAILURE DIAGNOSTIC — intervals in fixture:")
+    lines.append("FAILURE DIAGNOSTIC — intervals covering mismatched phases:")
     with open(ndjson_path, encoding="utf-8") as f:
         for raw in f:
             raw = raw.strip()
@@ -260,48 +270,68 @@ if mismatches:
                 f"[{iv['start_ms']}, {iv['end_ms']}) awaits={iv.get('awaits', [])} proc={iv.get('proc')}"
             )
 
-open(report_path, "w", encoding="utf-8").write("\n".join(lines) + "\n")
+report_text = "\n".join(lines) + "\n"
+open(report_path, "w", encoding="utf-8").write(report_text)
+sys.stdout.write(report_text)
 if mismatches:
-    sys.stderr.write("\n".join(lines) + "\n")
+    sys.stderr.write(report_text)
     sys.exit(1)
 PYEOF
-  then
-    cmp_ok="0"
-  fi
-  e2e_assert_eq "${label}_table_exact_and_sums_to_clock" "${cmp_ok}" "1"
+
+# Helper to verify all 14 phase buckets + exact sum == clock, logging side-by-side table
+# and printing offending segment + covering intervals on any mismatch.
+verify_table() {
+  local label="$1"
+  local ndjson_path="$2"
+  local t0="$3"
+  local stop="$4"
+  local expected_json="$5"
+
+  e2e_cmd --name "attribute_${label}" -- \
+    "${TENFOLD_BIN}" phase attribute "${ndjson_path}" --t0 "${t0}" --stop "${stop}"
+  e2e_assert_eq "${label}_exit_0" "${E2E_LAST_EXIT}" "0"
+  e2e_assert_json "${label}_auth_false" "/execution_authorized" "false"
+  e2e_assert_json "${label}_reality_noclaim" "/reality" "no-claim"
+
+  local attr_json="${E2E_LAST_STDOUT}"
+  local report_txt="${WORK}/${label}_comparison.txt"
+  e2e_cmd --name "compare_${label}" -- \
+    python3 "${WORK}/compare_table.py" "${attr_json}" "${ndjson_path}" "${t0}" "${stop}" "${expected_json}" "${report_txt}"
+  e2e_assert_eq "${label}_table_exact_and_sums_to_clock" "${E2E_LAST_EXIT}" "0"
 }
 
-# ----------------------------------------------------------------------------
-# Step 3: Worked fixture (§5) and adjudication_owner fixture
-# ----------------------------------------------------------------------------
-e2e_step "worked_and_adjudication_owner" "Verify worked fixture (§5) and adjudication_owner fixture exact tables"
+if [ -z "${ACTIVE_PLANT}" ]; then
+  # ----------------------------------------------------------------------------
+  # Step 3: Worked fixture (§5) and adjudication_owner fixture
+  # ----------------------------------------------------------------------------
+  e2e_step "worked_and_adjudication_owner" "Verify worked fixture (§5) and adjudication_owner fixture exact tables"
 
-verify_table "worked_fixture" "${SYNTH}/synthetic_worked.ndjson" "0" "100000" \
-  '{"propose":"20","wait":"2","train":"48","adjudicate":"20","unattributed":"10"}'
+  verify_table "worked_fixture" "${SYNTH}/synthetic_worked.ndjson" "0" "100000" \
+    '{"propose":"20","wait":"2","train":"48","adjudicate":"20","unattributed":"10"}'
 
-verify_table "adjudication_owner" "${SYNTH}/synthetic_adjudication_owner.ndjson" "20000" "80000" \
-  '{"wait":"10","adjudicate":"50"}'
+  verify_table "adjudication_owner" "${SYNTH}/synthetic_adjudication_owner.ndjson" "20000" "80000" \
+    '{"wait":"10","adjudicate":"50"}'
 
-# ----------------------------------------------------------------------------
-# Step 4: Single-pair card known answers (Arm B = 9,000 s; Arm A = 1,500 s)
-# ----------------------------------------------------------------------------
-e2e_step "single_pair_card_known_answers" "Verify single-pair card Arm B (9,000 s) and Arm A (1,500 s) known-answer phase tables"
+  # ----------------------------------------------------------------------------
+  # Step 4: Single-pair card known answers (Arm B = 9,000 s; Arm A = 1,500 s)
+  # ----------------------------------------------------------------------------
+  e2e_step "single_pair_card_known_answers" "Verify single-pair card Arm B (9,000 s) and Arm A (1,500 s) known-answer phase tables"
 
-verify_table "arm_b_known_answer" "${SYNTH}/synthetic_arm_b.ndjson" "0" "9000000" \
-  '{"author":"900","propose":"1080","check":"240","synthesize":"0","compile":"540","screen":"0","train":"4920","evaluate":"360","qualify":"0","certify":"0","diagnose":"600","wait":"180","adjudicate":"180","unattributed":"0"}'
+  verify_table "arm_b_known_answer" "${SYNTH}/synthetic_arm_b.ndjson" "0" "9000000" \
+    '{"author":"900","propose":"1080","check":"240","synthesize":"0","compile":"540","screen":"0","train":"4920","evaluate":"360","qualify":"0","certify":"0","diagnose":"600","wait":"180","adjudicate":"180","unattributed":"0"}'
 
-verify_table "arm_a_known_answer" "${SYNTH}/synthetic_arm_a.ndjson" "0" "1500000" \
-  '{"author":"600","propose":"360","check":"20","synthesize":"0","compile":"12","screen":"96","train":"150","evaluate":"60","qualify":"40","certify":"0","diagnose":"30","wait":"42","adjudicate":"90","unattributed":"0"}'
+  verify_table "arm_a_known_answer" "${SYNTH}/synthetic_arm_a.ndjson" "0" "1500000" \
+    '{"author":"600","propose":"360","check":"20","synthesize":"0","compile":"12","screen":"96","train":"150","evaluate":"60","qualify":"40","certify":"0","diagnose":"30","wait":"42","adjudicate":"90","unattributed":"0"}'
 
-# ----------------------------------------------------------------------------
-# Step 5: 10^5 intervals timed against 1.0 s TARGET + shuffled byte-identity
-# ----------------------------------------------------------------------------
-e2e_step "scale_100k_and_order_invariance" "Run 10^5 intervals against 1.0 s TARGET and verify byte-identical canonical JSON after shuffling"
+  # ----------------------------------------------------------------------------
+  # Step 5: 10^5 intervals timed against 1.0 s TARGET + shuffled byte-identity
+  # ----------------------------------------------------------------------------
+  e2e_step "scale_100k_and_order_invariance" "Run 10^5 intervals against 1.0 s TARGET and verify byte-identical canonical JSON after shuffling"
 
-OUT_100K="${WORK}/out_100k.json"
-OUT_100K_SHUF="${WORK}/out_100k_shuffled.json"
+  OUT_100K="${WORK}/out_100k.json"
+  OUT_100K_SHUF="${WORK}/out_100k_shuffled.json"
 
-WALL_100K="$(python3 - "${TENFOLD_BIN}" "${SYNTH}/synthetic_100k.ndjson" "${OUT_100K}" <<'PYEOF'
+  WALL_100K="$(python3 - "${TENFOLD_BIN}" "${SYNTH}/synthetic_100k.ndjson" "${OUT_100K}" <<'PYEOF'
 import subprocess, sys, time
 
 bin_path, ndjson_path, out_path = sys.argv[1:4]
@@ -318,33 +348,40 @@ if res.returncode != 0:
 open(out_path, "wb").write(res.stdout)
 print(f"{dt:.6f}")
 PYEOF
-)"
+  )"
 
-e2e_metric "attribute_100k_wall_s" "${WALL_100K}" "s" "<" "1.0"
+  e2e_metric "attribute_100k_wall_s" "${WALL_100K}" "s" "<" "1.0"
 
-e2e_cmd --name attribute_100k_canonical -- \
-  "${TENFOLD_BIN}" phase attribute "${SYNTH}/synthetic_100k.ndjson" --t0 0 --stop 2000000
-cp "${E2E_LAST_STDOUT}" "${OUT_100K}"
-e2e_assert_json "scale_100k_clock_ms" "/clock_ms" "2000000"
-e2e_assert_json "scale_100k_propose" "/phases/propose" "300"
-e2e_assert_json "scale_100k_wait" "/phases/wait" "100"
-e2e_assert_json "scale_100k_unattributed" "/phases/unattributed" "100"
+  e2e_cmd --name attribute_100k_canonical -- \
+    "${TENFOLD_BIN}" phase attribute "${SYNTH}/synthetic_100k.ndjson" --t0 0 --stop 2000000
+  cp "${E2E_LAST_STDOUT}" "${OUT_100K}"
+  e2e_assert_json "scale_100k_clock_ms" "/clock_ms" "2000000"
+  e2e_assert_json "scale_100k_propose" "/phases/propose" "300"
+  e2e_assert_json "scale_100k_wait" "/phases/wait" "100"
+  e2e_assert_json "scale_100k_unattributed" "/phases/unattributed" "100"
 
-e2e_cmd --name attribute_100k_shuffled -- \
-  "${TENFOLD_BIN}" phase attribute "${SYNTH}/synthetic_100k_shuffled.ndjson" --t0 0 --stop 2000000
-cp "${E2E_LAST_STDOUT}" "${OUT_100K_SHUF}"
+  e2e_cmd --name attribute_100k_shuffled -- \
+    "${TENFOLD_BIN}" phase attribute "${SYNTH}/synthetic_100k_shuffled.ndjson" --t0 0 --stop 2000000
+  cp "${E2E_LAST_STDOUT}" "${OUT_100K_SHUF}"
 
-SHA_ORIG="$("${FROB_E2E_TOOL}" cmp sha256 "${OUT_100K}")"
-SHA_SHUF="$("${FROB_E2E_TOOL}" cmp sha256 "${OUT_100K_SHUF}")"
-e2e_assert_digest_eq "scale_100k_shuffled_byte_identical" "${SHA_ORIG}" "${SHA_SHUF}"
+  SHA_ORIG="$("${FROB_E2E_TOOL}" cmp sha256 "${OUT_100K}")"
+  SHA_SHUF="$("${FROB_E2E_TOOL}" cmp sha256 "${OUT_100K_SHUF}")"
+  e2e_assert_digest_eq "scale_100k_shuffled_byte_identical" "${SHA_ORIG}" "${SHA_SHUF}"
+fi
 
 # ----------------------------------------------------------------------------
 # Step 6: Fourteenth unknown phase name refused at read time (exit 3)
 # ----------------------------------------------------------------------------
 e2e_step "unknown_phase_refusal" "Verify a 14th phase name is refused at read time with exit 3 and record-unknown-field"
 
-e2e_cmd --name refuse_phase14 --expect-exit "3" -- \
+e2e_expect_caught "unknown-phase-14" -- \
   "${TENFOLD_BIN}" phase attribute "${SYNTH}/synthetic_bad_phase14.ndjson" --t0 0 --stop 10000
 e2e_assert_eq "phase14_exit_3" "${E2E_LAST_EXIT}" "3"
 e2e_assert_json "phase14_reason" "/refusal/reason" "record-unknown-field"
 e2e_assert_json "phase14_pointer" "/refusal/pointer" "/phase"
+
+if [ "${ACTIVE_PLANT}" = "unknown-phase" ]; then
+  e2e_cmd --name planted_unknown_phase --expect-exit "0,3" -- \
+    "${TENFOLD_BIN}" phase attribute "${SYNTH}/synthetic_bad_phase14.ndjson" --t0 0 --stop 10000
+  e2e_assert_eq "phase_attribute_exit:unknown-phase" "${E2E_LAST_EXIT}" "0"
+fi

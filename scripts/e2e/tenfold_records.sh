@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# e2e: bead=N39a-01 milestone=M0 seed=1 needs=cpu
+# e2e: bead=N39a-01 milestone=M0 seed=1 timeout_s=1200 needs=cpu plants=number-duration,hash-mismatch
 #
 # End-to-end verification for the ten-fold harness skeleton, five harness
 # record schemas, canonical bytes, content addresses, strict refusals, and
@@ -12,21 +12,38 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
-REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd -P)"
-
 # shellcheck source=scripts/e2e/lib.sh
-source "${REPO_ROOT}/scripts/e2e/lib.sh"
+source "${SCRIPT_DIR}/lib.sh"
 
-e2e_init "tenfold_records" "N39a-01"
+e2e_init "tenfold_records" "N39a-01" "$@"
 
+if [ "${E2E_DRY_RUN:-0}" = "1" ]; then
+  printf '[dry-run] tenfold_records.sh\n'
+  exit 77
+fi
+
+frob_disk_preflight "${E2E_WORK_DIR}" "1"
+
+MANIFEST="${E2E_REPO_ROOT}/Cargo.toml"
 WORK="${E2E_WORK_DIR}"
 FIXTURES="${WORK}/fixtures"
 BAD="${WORK}/bad"
 mkdir -p "${FIXTURES}" "${BAD}"
 
-TARGET_BASE="${RCH_TARGET_BASE:-${TMPDIR:-/tmp}}"
-CONF_TARGET="${CARGO_TARGET_DIR:-${TARGET_BASE}/frob-tenfold-e2e}"
-SCORER_TARGET="${TARGET_BASE}/frob-tenfold-kit-scorer-e2e"
+TARGET_BASE="${RCH_TARGET_BASE:-${E2E_WORK_DIR}}/frob-n39a-01-${E2E_RUN_ID}"
+CONF_TARGET="${FROB_E2E_CARGO_TARGET_DIR:-${TARGET_BASE}/conformance}"
+SCORER_TARGET="${FROB_E2E_KIT_SCORER_TARGET_DIR:-${TARGET_BASE}/kit-scorer}"
+mkdir -p "${CONF_TARGET}" "${SCORER_TARGET}"
+
+# ----------------------------------------------------------------------------
+# Step 0: Run `cargo test -p frob-conformance --test tenfold -- records::`
+# ----------------------------------------------------------------------------
+e2e_step "tenfold_unit_tests" "Run N39a-01 tenfold records, canonicalization, store, and scorer boundary tests"
+
+e2e_cmd --name "cargo_test_tenfold_records" -- \
+  env "CARGO_TARGET_DIR=${CONF_TARGET}" "CARGO_BUILD_BUILD_DIR=${CONF_TARGET}" \
+  cargo test --manifest-path "${MANIFEST}" --offline -j 1 -p frob-conformance --test tenfold -- records::
+e2e_assert_eq "tenfold_records_unit_exit" "${E2E_LAST_EXIT}" "0"
 
 # ----------------------------------------------------------------------------
 # Step 1: Build both ten-fold binaries (frob-tenfold and frob-tenfold-score)
@@ -38,8 +55,9 @@ SCORER_BIN="${FROB_TENFOLD_SCORE_BIN:-}"
 
 if [ -z "${TENFOLD_BIN}" ] || [ -z "${SCORER_BIN}" ]; then
   e2e_cmd --name build_tenfold_bins -- \
-    env "CARGO_TARGET_DIR=${CONF_TARGET}" \
-    cargo build -p frob-conformance --bin frob-tenfold --bin frob-tenfold-score
+    env "CARGO_TARGET_DIR=${CONF_TARGET}" "CARGO_BUILD_BUILD_DIR=${CONF_TARGET}" \
+    cargo build --manifest-path "${MANIFEST}" --offline -j 1 \
+      -p frob-conformance --bin frob-tenfold --bin frob-tenfold-score
   e2e_assert_eq "build_tenfold_bins_exit" "${E2E_LAST_EXIT}" "0"
   TENFOLD_BIN="${CONF_TARGET}/debug/frob-tenfold"
   SCORER_BIN="${CONF_TARGET}/debug/frob-tenfold-score"
@@ -127,7 +145,7 @@ freeze_base = {
     "sim_to_real_certified": False,
     "reality": "no-claim",
 }
-freeze, freeze_addr = stamp_hash(freeze_base, "manifest_hash")
+freeze, _ = stamp_hash(freeze_base, "manifest_hash")
 write_json(fixtures_dir / "freeze.json", freeze)
 
 # 3. Ledger (known answer: 14 exclusive phases summing to 1500 s)
@@ -243,22 +261,34 @@ bad8 = dict(mission, execution_authorized=True)
 write_json(bad_dir / "08_auth_true.json", bad8)
 PYEOF
 
-for name in mission freeze ledger receipt report; do
-  fpath="${FIXTURES}/${name}.json"
-  e2e_cmd --name "check_valid_${name}" -- "${TENFOLD_BIN}" record check "${fpath}"
-  e2e_assert_json "valid_${name}_schema" "/schema" "frob.tenfold.${name}/1"
-  _addr="$(e2e_get "/address" || true)"
-  _has_b3="0"
-  case "${_addr}" in
-    b3:*) _has_b3="1" ;;
-  esac
-  e2e_assert_eq "valid_${name}_b3_address" "${_has_b3}" "1"
-done
+if e2e_plant "number-duration"; then
+  e2e_cmd --name "check_planted_number_duration" --expect-exit "0,3" -- \
+    "${TENFOLD_BIN}" record check "${BAD}/04_number_duration.json"
+  e2e_assert_eq "record_check_exit:number-duration" "${E2E_LAST_EXIT}" "0"
+elif e2e_plant "hash-mismatch"; then
+  e2e_cmd --name "check_planted_hash_mismatch" --expect-exit "0,9" -- \
+    "${TENFOLD_BIN}" record check "${BAD}/07_hash_mismatch.json"
+  e2e_assert_eq "record_check_exit:hash-mismatch" "${E2E_LAST_EXIT}" "0"
+else
+  for name in mission freeze ledger receipt report; do
+    fpath="${FIXTURES}/${name}.json"
+    e2e_cmd --name "check_valid_${name}" -- "${TENFOLD_BIN}" record check "${fpath}"
+    e2e_assert_json "valid_${name}_schema" "/schema" "frob.tenfold.${name}/1"
+    _addr="$(e2e_get "/address" || true)"
+    _has_b3="0"
+    case "${_addr}" in
+      b3:*) _has_b3="1" ;;
+    esac
+    e2e_assert_eq "valid_${name}_b3_address" "${_has_b3}" "1"
+  done
+fi
 
 # ----------------------------------------------------------------------------
 # Step 3: Eight planted bad records (refusals with exact exit code & pointer)
 # ----------------------------------------------------------------------------
 e2e_step "planted_bad_records" "Verify all 8 planted bad records refuse with exact exit code, reason, and pointer"
+
+CAUGHT_BAD=0
 
 check_bad() {
   local fname="$1"
@@ -267,11 +297,14 @@ check_bad() {
   local exp_ptr="$4"
   local fpath="${BAD}/${fname}"
   local stem="${fname%.json}"
-  e2e_cmd --name "bad_${stem}" --expect-exit "${exp_exit}" -- "${TENFOLD_BIN}" record check "${fpath}"
+  e2e_expect_caught "bad_${stem}" -- "${TENFOLD_BIN}" record check "${fpath}"
   e2e_assert_eq "bad_${stem}_exit" "${E2E_LAST_EXIT}" "${exp_exit}"
   e2e_assert_json "bad_${stem}_reason" "/refusal/reason" "${exp_reason}"
   if [ -n "${exp_ptr}" ]; then
     e2e_assert_json "bad_${stem}_pointer" "/refusal/pointer" "${exp_ptr}"
+  fi
+  if [ "${E2E_LAST_EXIT}" = "${exp_exit}" ]; then
+    CAUGHT_BAD=$((CAUGHT_BAD + 1))
   fi
 }
 
@@ -284,6 +317,8 @@ check_bad "06_unknown_schema.json"       "3" "record-unknown-schema"      "/sche
 check_bad "07_hash_mismatch.json"        "9" "record-hash-mismatch"       "/manifest_hash"
 check_bad "08_auth_true.json"            "3" "record-noncanonical-number" "/execution_authorized"
 
+e2e_metric "tenfold_bad_records_caught" "${CAUGHT_BAD}" "count" "==" "8"
+
 # ----------------------------------------------------------------------------
 # Step 4: Build standalone scorer package kit/scorer offline & compare output
 # ----------------------------------------------------------------------------
@@ -292,8 +327,8 @@ e2e_step "standalone_scorer_offline" "Build standalone kit/scorer offline and ve
 KIT_SCORER_BIN="${FROB_KIT_SCORER_BIN:-}"
 if [ -z "${KIT_SCORER_BIN}" ]; then
   e2e_cmd --name build_kit_scorer_offline -- \
-    env "CARGO_TARGET_DIR=${SCORER_TARGET}" \
-    cargo build --manifest-path "${REPO_ROOT}/kit/scorer/Cargo.toml" --offline
+    env "CARGO_TARGET_DIR=${SCORER_TARGET}" "CARGO_BUILD_BUILD_DIR=${SCORER_TARGET}" \
+    cargo build --manifest-path "${E2E_REPO_ROOT}/kit/scorer/Cargo.toml" --offline -j 1
   e2e_assert_eq "kit_scorer_offline_build_exit" "${E2E_LAST_EXIT}" "0"
   KIT_SCORER_BIN="${SCORER_TARGET}/debug/frob-tenfold-scorer"
 fi

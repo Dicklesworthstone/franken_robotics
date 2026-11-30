@@ -222,8 +222,10 @@ fn row_509_reasons_in_check_order() {
     let verbs_bytes = fs::read(repo_root().join("registries/verbs.toml"))
         .expect("registries/verbs.toml must exist");
     let verbs_tbl = toml::parse(&verbs_bytes).expect("registries/verbs.toml must parse");
-    let mut vf = Fields::new(verbs_tbl, "verbs.toml");
-    let verb_rows = vf.require_array("verb").expect("verbs.toml [[verb]] array");
+    let verb_rows = verbs_tbl
+        .get("verb")
+        .and_then(|v| v.as_array())
+        .expect("verbs.toml [[verb]] array");
     let mut weights_verb_count = 0usize;
     for sp in verb_rows {
         let Some(tbl) = sp.value.as_table() else {

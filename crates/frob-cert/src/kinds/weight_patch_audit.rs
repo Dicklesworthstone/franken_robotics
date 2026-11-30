@@ -105,10 +105,7 @@ impl Checker for WeightPatchAuditChecker {
         {
             Ok(summary) => {
                 let recomputed = JsonValue::Obj(vec![
-                    (
-                        "e_final".to_string(),
-                        rational_to_json(&summary.e_final),
-                    ),
+                    ("e_final".to_string(), rational_to_json(&summary.e_final)),
                     (
                         "edit_dof_ratio".to_string(),
                         rational_to_json(&summary.edit_dof_ratio),
@@ -271,7 +268,11 @@ fn parse_rational_pair(value: &JsonValue, path: &str) -> Result<Rational, RuleRe
         RuleRejection::new(RuleId::NumRationalForm, path, "numerator must be a string")
     })?;
     let q = items[1].as_str().ok_or_else(|| {
-        RuleRejection::new(RuleId::NumRationalForm, path, "denominator must be a string")
+        RuleRejection::new(
+            RuleId::NumRationalForm,
+            path,
+            "denominator must be a string",
+        )
     })?;
     Rational::parse_pair_strict(p, q).map_err(|err| {
         RuleRejection::new(
@@ -307,9 +308,8 @@ fn bind_statement(bundle: &Bundle, limits: &Limits) -> Result<(), RuleRejection>
             format!("expected the single primitive equation '{PRIMITIVE_EQUATION}'"),
         ));
     }
-    let query = parse_canonical(bundle.query.bytes.as_bytes(), limits).map_err(|err| {
-        RuleRejection::new(RuleId::QueryMismatch, "query.bytes", err.to_string())
-    })?;
+    let query = parse_canonical(bundle.query.bytes.as_bytes(), limits)
+        .map_err(|err| RuleRejection::new(RuleId::QueryMismatch, "query.bytes", err.to_string()))?;
     let payload_interim = bundle
         .proof
         .payload
@@ -409,7 +409,9 @@ pub fn verify_payload(
     if declared_root != expected_root {
         return Err(fail(
             "proof.payload.lineage_merkle_root",
-            format!("lineage Merkle root mismatch: declared {declared_root}, expected {expected_root}"),
+            format!(
+                "lineage Merkle root mismatch: declared {declared_root}, expected {expected_root}"
+            ),
         ));
     }
 
@@ -420,7 +422,10 @@ pub fn verify_payload(
     let params_appended = req_int(payload, "params_appended", path)?;
     let max_params_appended = req_int(payload, "max_params_appended", path)?;
     if params_total <= 0 {
-        return Err(fail("proof.payload.params_total", "params_total must be > 0"));
+        return Err(fail(
+            "proof.payload.params_total",
+            "params_total must be > 0",
+        ));
     }
     if params_modified < 0 || edit_dof < 0 || params_appended < 0 || max_params_appended < 0 {
         return Err(fail(
@@ -431,7 +436,9 @@ pub fn verify_payload(
     if params_appended > max_params_appended {
         return Err(fail(
             "proof.payload.params_appended",
-            format!("params_appended ({params_appended}) exceeds max_params_appended ({max_params_appended})"),
+            format!(
+                "params_appended ({params_appended}) exceeds max_params_appended ({max_params_appended})"
+            ),
         ));
     }
     let edit_dof_ratio = Rational::from_i64_pair(edit_dof, params_total)
@@ -446,7 +453,9 @@ pub fn verify_payload(
     if edit_dof_ratio > max_edit_dof_ratio {
         return Err(fail(
             "proof.payload.edit_dof",
-            format!("edit_dof_ratio ({edit_dof_ratio}) exceeds max_edit_dof_ratio ({max_edit_dof_ratio})"),
+            format!(
+                "edit_dof_ratio ({edit_dof_ratio}) exceeds max_edit_dof_ratio ({max_edit_dof_ratio})"
+            ),
         ));
     }
 
@@ -459,15 +468,24 @@ pub fn verify_payload(
             "anchor_leakage and eps_leak must be >= 0",
         ));
     }
-    let leak_iv = Interval::from_rational(&anchor_leakage, INTERVAL_PREC)
-        .map_err(|e| fail("proof.payload.anchor_leakage", format!("interval error: {e}")))?;
-    let leak_hi = leak_iv
-        .hi_rational()
-        .map_err(|e| fail("proof.payload.anchor_leakage", format!("interval error: {e}")))?;
+    let leak_iv = Interval::from_rational(&anchor_leakage, INTERVAL_PREC).map_err(|e| {
+        fail(
+            "proof.payload.anchor_leakage",
+            format!("interval error: {e}"),
+        )
+    })?;
+    let leak_hi = leak_iv.hi_rational().map_err(|e| {
+        fail(
+            "proof.payload.anchor_leakage",
+            format!("interval error: {e}"),
+        )
+    })?;
     if leak_hi > eps_leak {
         return Err(fail(
             "proof.payload.anchor_leakage",
-            format!("outward-rounded anchor_leakage upper bound ({leak_hi}) exceeds eps_leak ({eps_leak})"),
+            format!(
+                "outward-rounded anchor_leakage upper bound ({leak_hi}) exceeds eps_leak ({eps_leak})"
+            ),
         ));
     }
 
@@ -486,24 +504,40 @@ pub fn verify_payload(
             "symmetry_defect and eps_sym must be >= 0",
         ));
     }
-    let sym_iv = Interval::from_rational(&symmetry_defect, INTERVAL_PREC)
-        .map_err(|e| fail("proof.payload.symmetry_defect", format!("interval error: {e}")))?;
-    let sym_hi = sym_iv
-        .hi_rational()
-        .map_err(|e| fail("proof.payload.symmetry_defect", format!("interval error: {e}")))?;
+    let sym_iv = Interval::from_rational(&symmetry_defect, INTERVAL_PREC).map_err(|e| {
+        fail(
+            "proof.payload.symmetry_defect",
+            format!("interval error: {e}"),
+        )
+    })?;
+    let sym_hi = sym_iv.hi_rational().map_err(|e| {
+        fail(
+            "proof.payload.symmetry_defect",
+            format!("interval error: {e}"),
+        )
+    })?;
     if sym_hi > eps_sym {
         return Err(fail(
             "proof.payload.symmetry_defect",
-            format!("outward-rounded symmetry_defect upper bound ({sym_hi}) exceeds eps_sym ({eps_sym})"),
+            format!(
+                "outward-rounded symmetry_defect upper bound ({sym_hi}) exceeds eps_sym ({eps_sym})"
+            ),
         ));
     }
 
     let ulp_ratio = req_rational(payload, "ulp_fidelity_ratio", path)?;
-    let ulp_iv = Interval::from_rational(&ulp_ratio, INTERVAL_PREC)
-        .map_err(|e| fail("proof.payload.ulp_fidelity_ratio", format!("interval error: {e}")))?;
-    let ulp_lo = ulp_iv
-        .lo_rational()
-        .map_err(|e| fail("proof.payload.ulp_fidelity_ratio", format!("interval error: {e}")))?;
+    let ulp_iv = Interval::from_rational(&ulp_ratio, INTERVAL_PREC).map_err(|e| {
+        fail(
+            "proof.payload.ulp_fidelity_ratio",
+            format!("interval error: {e}"),
+        )
+    })?;
+    let ulp_lo = ulp_iv.lo_rational().map_err(|e| {
+        fail(
+            "proof.payload.ulp_fidelity_ratio",
+            format!("interval error: {e}"),
+        )
+    })?;
     let half = Rational::from_i64_pair(1, 2).expect("1/2 is valid");
     if ulp_lo < half {
         return Err(fail(
@@ -598,7 +632,9 @@ pub fn verify_payload(
     if e_val != declared_e_final {
         return Err(fail(
             "proof.payload.declared_e_final",
-            format!("recomputed E_final ({e_val}) disagrees with declared_e_final ({declared_e_final})"),
+            format!(
+                "recomputed E_final ({e_val}) disagrees with declared_e_final ({declared_e_final})"
+            ),
         ));
     }
     let e_times_alpha = e_val
@@ -612,19 +648,20 @@ pub fn verify_payload(
     }
 
     // Stage provenance verification (1..=5, honest interim labeling).
-    let stages = required(payload, "stages", path)?
-        .as_arr()
-        .ok_or_else(|| {
-            RuleRejection::new(
-                RuleId::SchemaFieldType,
-                "proof.payload.stages",
-                "stages must be an array",
-            )
-        })?;
+    let stages = required(payload, "stages", path)?.as_arr().ok_or_else(|| {
+        RuleRejection::new(
+            RuleId::SchemaFieldType,
+            "proof.payload.stages",
+            "stages must be an array",
+        )
+    })?;
     if stages.len() != EXPECTED_STAGES {
         return Err(fail(
             "proof.payload.stages",
-            format!("expected exactly {EXPECTED_STAGES} stages, got {}", stages.len()),
+            format!(
+                "expected exactly {EXPECTED_STAGES} stages, got {}",
+                stages.len()
+            ),
         ));
     }
     let mut seen_stages = BTreeSet::new();
@@ -762,7 +799,10 @@ mod tests {
                 blake3::hash_hex(format!("frob.wsp.stage.owner/1\0stage:{num}:{owner}").as_bytes())
             };
             JsonValue::Obj(vec![
-                ("implementation".to_string(), JsonValue::Str(imp.to_string())),
+                (
+                    "implementation".to_string(),
+                    JsonValue::Str(imp.to_string()),
+                ),
                 ("owner_bead".to_string(), JsonValue::Str(owner.to_string())),
                 ("passed".to_string(), JsonValue::Bool(true)),
                 ("receipt_digest".to_string(), JsonValue::Str(receipt)),
@@ -839,7 +879,10 @@ mod tests {
             ("parent_weight_id".to_string(), JsonValue::Str(parent)),
             ("patch_id".to_string(), JsonValue::Str(patch)),
             ("patched_weight_id".to_string(), JsonValue::Str(patched)),
-            ("schema".to_string(), JsonValue::Str(PAYLOAD_SCHEMA.to_string())),
+            (
+                "schema".to_string(),
+                JsonValue::Str(PAYLOAD_SCHEMA.to_string()),
+            ),
             ("stages".to_string(), JsonValue::Arr(stages)),
             (
                 "symmetry_defect".to_string(),
@@ -906,8 +949,8 @@ mod tests {
                 }
             }
         }
-        let err = verify_payload(&p, &COMPILED_LIMITS)
-            .expect_err("relabelled interim stage must reject");
+        let err =
+            verify_payload(&p, &COMPILED_LIMITS).expect_err("relabelled interim stage must reject");
         assert_eq!(err.rule, RuleId::WeightPatchAuditCheckFailed);
     }
 

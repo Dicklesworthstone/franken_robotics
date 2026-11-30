@@ -5,8 +5,12 @@
   "required": ["model", "ticks_completed", "shield_interventions", "execution_authorized", "hardware_safety_signoff", "sim_to_real_certified"],
   "properties": {
     "model": {"type": "string", "minLength": 1},
+    "controller_id": {"type": "string"},
+    "head_weight_id": {"type": "string", "pattern": "^w:[0-9a-f]{64}$"},
     "ticks_completed": {"type": "integer", "minimum": 0},
     "shield_interventions": {"type": "integer", "minimum": 0},
+    "command_stream_digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "final_speed_mps": {"type": "number", "minimum": 0},
     "execution_authorized": {"const": false},
     "hardware_safety_signoff": {"const": false},
     "sim_to_real_certified": {"const": false}

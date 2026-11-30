@@ -1,0 +1,808 @@
+//! World-model controller, manifest-sized rolling frame ring buffer, bounded residual rollout
+//! behind a kinematic safety shield, and open-loop `dream_vs_referee` trust horizon (`UWM-03`, `UWM-10`).
+//!
+//! Pure safe Rust (`#![forbid(unsafe_code)]`), deterministic (D0/D2). No hardcoded window length
+//! — ring capacity comes strictly from `FrameWindowSpec::num_frames`.
+
+use frob_weights::domain_hash_hex;
+use frob_weights::xray::DenseLayer;
+
+use crate::WorldModelError;
+use crate::backend::{CandidateTrajectory, FrameWindowSpec, PadPolicy, VehicleActionCmd};
+use crate::physics_audit::{
+    STANDARD_GRAVITY_MPS2, TrajectoryPoint, VehicleKinematics, audit_trajectory,
+};
+
+/// Manifest-sized rolling frame ring buffer with deterministic save/load replay identity (`UWM-03`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct FrameRingBuffer {
+    pub spec: FrameWindowSpec,
+    pub frame_stride: usize,
+    frames: Vec<Vec<f64>>,
+    pub tick_counter: u64,
+    pub episode_id: u64,
+}
+
+impl FrameRingBuffer {
+    pub fn new(spec: FrameWindowSpec, frame_stride: usize) -> Result<Self, WorldModelError> {
+        if spec.num_frames == 0 || frame_stride == 0 || spec.fps_num == 0 || spec.fps_den == 0 {
+            return Err(WorldModelError::ManifestCorrupt {
+                detail:
+                    "FrameWindowSpec num_frames, fps_num, fps_den, and frame_stride must be > 0"
+                        .to_owned(),
+            });
+        }
+        Ok(Self {
+            spec,
+            frame_stride,
+            frames: Vec::new(),
+            tick_counter: 0,
+            episode_id: 0,
+        })
+    }
+
+    /// Push one finite frame feature vector, keeping at most `num_frames * frame_stride` history.
+    pub fn push_frame(&mut self, frame: Vec<f64>) -> Result<(), WorldModelError> {
+        if frame.is_empty() || frame.iter().any(|v| !v.is_finite()) {
+            return Err(WorldModelError::WorkerFault {
+                detail: "frame must be non-empty and finite".to_owned(),
+            });
+        }
+        if let Some(first) = self.frames.first()
+            && first.len() != frame.len()
+        {
+            return Err(WorldModelError::ManifestCorrupt {
+                detail: format!(
+                    "frame width mismatch: expected {}, got {}",
+                    first.len(),
+                    frame.len()
+                ),
+            });
+        }
+        let max_keep = self
+            .spec
+            .num_frames
+            .saturating_mul(self.frame_stride)
+            .max(self.spec.num_frames);
+        self.frames.push(frame);
+        if self.frames.len() > max_keep {
+            let drop_n = self.frames.len() - max_keep;
+            self.frames.drain(0..drop_n);
+        }
+        self.tick_counter += 1;
+        Ok(())
+    }
+
+    /// Clear all episode history cleanly so ring buffer state never leaks across episodes.
+    pub fn reset_episode(&mut self) {
+        self.frames.clear();
+        self.tick_counter = 0;
+        self.episode_id += 1;
+    }
+
+    /// Extract a strided window of exact length `spec.num_frames`, enforcing `FROB-REF-515`
+    /// unless `spec.pad_policy == PadPolicy::RepeatFirst`.
+    pub fn extract_window(&self) -> Result<Vec<Vec<f64>>, WorldModelError> {
+        let req = self.spec.num_frames;
+        let stride = self.frame_stride;
+        let mut sampled: Vec<Vec<f64>> = self
+            .frames
+            .iter()
+            .rev()
+            .step_by(stride)
+            .take(req)
+            .cloned()
+            .collect();
+        sampled.reverse();
+
+        if sampled.len() < req {
+            match self.spec.pad_policy {
+                PadPolicy::RefuseShort => {
+                    return Err(WorldModelError::FrameWindowShort {
+                        observed: sampled.len(),
+                        required: req,
+                        detail: "ring buffer shorter than manifest window without repeat-first pad policy"
+                            .to_owned(),
+                    });
+                }
+                PadPolicy::RepeatFirst => {
+                    let Some(first) = sampled.first().cloned() else {
+                        return Err(WorldModelError::FrameWindowShort {
+                            observed: 0,
+                            required: req,
+                            detail: "ring buffer is completely empty".to_owned(),
+                        });
+                    };
+                    let mut padded = vec![first; req - sampled.len()];
+                    padded.extend(sampled);
+                    return Ok(padded);
+                }
+            }
+        }
+        Ok(sampled)
+    }
+
+    /// Deterministic binary checkpoint serialization capturing full ring history + counters.
+    #[must_use]
+    pub fn save_state(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(b"FRBRING1");
+        out.extend_from_slice(&(self.spec.num_frames as u64).to_le_bytes());
+        out.extend_from_slice(&(self.frame_stride as u64).to_le_bytes());
+        out.extend_from_slice(&self.spec.fps_num.to_le_bytes());
+        out.extend_from_slice(&self.spec.fps_den.to_le_bytes());
+        out.extend_from_slice(&self.spec.width.to_le_bytes());
+        out.extend_from_slice(&self.spec.height.to_le_bytes());
+        out.push(match self.spec.pad_policy {
+            PadPolicy::RefuseShort => 0,
+            PadPolicy::RepeatFirst => 1,
+        });
+        out.extend_from_slice(&self.tick_counter.to_le_bytes());
+        out.extend_from_slice(&self.episode_id.to_le_bytes());
+        out.extend_from_slice(&(self.frames.len() as u64).to_le_bytes());
+        let width = self.frames.first().map_or(0, Vec::len);
+        out.extend_from_slice(&(width as u64).to_le_bytes());
+        for frame in &self.frames {
+            for &v in frame {
+                out.extend_from_slice(&v.to_bits().to_le_bytes());
+            }
+        }
+        out
+    }
+
+    /// Restore a `FrameRingBuffer` from `save_state()` bytes with exact replay identity.
+    pub fn load_state(bytes: &[u8]) -> Result<Self, WorldModelError> {
+        let header_len = 8 + 8 + 8 + 4 * 4 + 1 + 8 * 4;
+        if bytes.len() < header_len || &bytes[0..8] != b"FRBRING1" {
+            return Err(WorldModelError::ManifestCorrupt {
+                detail: "invalid FrameRingBuffer checkpoint magic/length".to_owned(),
+            });
+        }
+        let read_u64 = |off: usize| -> u64 {
+            u64::from_le_bytes(bytes[off..off + 8].try_into().expect("8 bytes"))
+        };
+        let read_u32 = |off: usize| -> u32 {
+            u32::from_le_bytes(bytes[off..off + 4].try_into().expect("4 bytes"))
+        };
+        let num_frames = read_u64(8) as usize;
+        let frame_stride = read_u64(16) as usize;
+        let fps_num = read_u32(24);
+        let fps_den = read_u32(28);
+        let width_px = read_u32(32);
+        let height_px = read_u32(36);
+        let pad_policy = match bytes[40] {
+            0 => PadPolicy::RefuseShort,
+            1 => PadPolicy::RepeatFirst,
+            other => {
+                return Err(WorldModelError::ManifestCorrupt {
+                    detail: format!("invalid pad_policy byte {other}"),
+                });
+            }
+        };
+        let tick_counter = read_u64(41);
+        let episode_id = read_u64(49);
+        let stored_frames = read_u64(57) as usize;
+        let feat_width = read_u64(65) as usize;
+        let mut cursor = header_len;
+        let needed = stored_frames
+            .checked_mul(feat_width)
+            .and_then(|n| n.checked_mul(8))
+            .ok_or_else(|| WorldModelError::ManifestCorrupt {
+                detail: "ring buffer checkpoint size overflow".to_owned(),
+            })?;
+        if bytes.len() != cursor + needed {
+            return Err(WorldModelError::ManifestCorrupt {
+                detail: "ring buffer checkpoint payload truncated or trailing bytes".to_owned(),
+            });
+        }
+        let mut frames = Vec::with_capacity(stored_frames);
+        for _ in 0..stored_frames {
+            let mut row = Vec::with_capacity(feat_width);
+            for _ in 0..feat_width {
+                let v = f64::from_bits(read_u64(cursor));
+                cursor += 8;
+                if !v.is_finite() {
+                    return Err(WorldModelError::ManifestCorrupt {
+                        detail: "non-finite float in ring buffer checkpoint".to_owned(),
+                    });
+                }
+                row.push(v);
+            }
+            frames.push(row);
+        }
+        let mut rb = Self::new(
+            FrameWindowSpec {
+                num_frames,
+                fps_num,
+                fps_den,
+                width: width_px,
+                height: height_px,
+                pad_policy,
+            },
+            frame_stride,
+        )?;
+        rb.frames = frames;
+        rb.tick_counter = tick_counter;
+        rb.episode_id = episode_id;
+        Ok(rb)
+    }
+}
+
+/// Action-space bounds and safety shield limits for residual closed-loop rollout (`UWM-10`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ShieldLimits {
+    pub max_abs_steer_rad: f64,
+    pub max_residual_steer_rad: f64,
+    pub max_throttle: f64,
+    pub max_brake: f64,
+}
+
+impl Default for ShieldLimits {
+    fn default() -> Self {
+        Self {
+            max_abs_steer_rad: 0.45,
+            max_residual_steer_rad: 0.15,
+            max_throttle: 1.0,
+            max_brake: 1.0,
+        }
+    }
+}
+
+/// Bounded residual visual-control head over a frozen world-model representation behind a hard
+/// kinematic safety shield (`UWM-03` / `UWM-10`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct WorldModelController {
+    pub model_id: String,
+    pub head_weight_id: String,
+    pub layer_tag: String,
+    pub ring: FrameRingBuffer,
+    pub head: DenseLayer,
+    pub shield: ShieldLimits,
+    pub shield_interventions: u64,
+}
+
+/// One rollout tick output with explicit safety-shield flag.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ControllerTickOutput {
+    pub tick: u64,
+    pub command: VehicleActionCmd,
+    pub shield_intervened: bool,
+}
+
+/// Summary of a deterministic closed-loop bounded-residual rollout (`wm.rollout`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct RolloutReport {
+    pub controller_id: String,
+    pub model_id: String,
+    pub head_weight_id: String,
+    pub ticks_completed: u64,
+    pub shield_interventions: u64,
+    pub command_stream_digest: String,
+    pub final_speed_mps: f64,
+    pub execution_authorized: bool,
+    pub hardware_safety_signoff: bool,
+    pub sim_to_real_certified: bool,
+}
+
+impl WorldModelController {
+    pub fn new(
+        model_id: String,
+        head_weight_id: String,
+        spec: FrameWindowSpec,
+        frame_stride: usize,
+        head: DenseLayer,
+        shield: ShieldLimits,
+    ) -> Result<Self, WorldModelError> {
+        if head.weight.rows < 3 {
+            return Err(WorldModelError::ManifestCorrupt {
+                detail: "Ackermann action head must have >= 3 output rows (steer, throttle, brake)"
+                    .to_owned(),
+            });
+        }
+        Ok(Self {
+            model_id,
+            head_weight_id,
+            layer_tag: "policy".to_owned(),
+            ring: FrameRingBuffer::new(spec, frame_stride)?,
+            head,
+            shield,
+            shield_interventions: 0,
+        })
+    }
+
+    #[must_use]
+    pub fn controller_id(&self) -> String {
+        let preimage = format!(
+            "{}|{}|{}|{}|{}/{}",
+            self.model_id,
+            self.head_weight_id,
+            self.ring.spec.num_frames,
+            self.ring.frame_stride,
+            self.ring.spec.fps_num,
+            self.ring.spec.fps_den
+        );
+        format!(
+            "ctrl:{}",
+            domain_hash_hex("frob.wm.controller/1", preimage.as_bytes())
+        )
+    }
+
+    /// Observe one frame, form a deterministic pooled latent feature matching `head.weight.cols`,
+    /// apply bounded residual over `baseline`, and enforce the kinematic safety shield.
+    pub fn step(
+        &mut self,
+        frame: Vec<f64>,
+        baseline: VehicleActionCmd,
+    ) -> Result<ControllerTickOutput, WorldModelError> {
+        self.ring.push_frame(frame)?;
+        let window = self.ring.extract_window()?;
+        let dim = self.head.weight.cols;
+        let mut pooled = vec![0.0; dim];
+        let denom = (window.len() * (window.len() + 1) / 2) as f64;
+        for (fi, row) in window.iter().enumerate() {
+            let weight = (fi + 1) as f64 / denom;
+            for j in 0..dim {
+                pooled[j] += weight * row[j % row.len()];
+            }
+        }
+        let raw_residual =
+            self.head
+                .forward(&pooled)
+                .map_err(|e| WorldModelError::WorkerFault {
+                    detail: format!("action head forward failed: {e}"),
+                })?;
+
+        let mut intervened = false;
+        let raw_res_steer = raw_residual[0];
+        let clamped_res_steer = raw_res_steer.clamp(
+            -self.shield.max_residual_steer_rad,
+            self.shield.max_residual_steer_rad,
+        );
+        if (clamped_res_steer - raw_res_steer).abs() > 1e-12 {
+            intervened = true;
+        }
+        let proposed_steer = baseline.steer_rad + clamped_res_steer;
+        let steer = proposed_steer.clamp(
+            -self.shield.max_abs_steer_rad,
+            self.shield.max_abs_steer_rad,
+        );
+        if (steer - proposed_steer).abs() > 1e-12 {
+            intervened = true;
+        }
+
+        let proposed_throttle = baseline.throttle + 0.25 * raw_residual[1].tanh();
+        let throttle = proposed_throttle.clamp(0.0, self.shield.max_throttle);
+        if (throttle - proposed_throttle).abs() > 1e-12 {
+            intervened = true;
+        }
+        let proposed_brake = baseline.brake + 0.25 * raw_residual[2].tanh();
+        let brake = proposed_brake.clamp(0.0, self.shield.max_brake);
+        if (brake - proposed_brake).abs() > 1e-12 {
+            intervened = true;
+        }
+        if intervened {
+            self.shield_interventions += 1;
+        }
+
+        Ok(ControllerTickOutput {
+            tick: self.ring.tick_counter,
+            command: VehicleActionCmd {
+                steer_rad: steer,
+                throttle,
+                brake,
+            },
+            shield_intervened: intervened,
+        })
+    }
+
+    /// Run a deterministic closed-loop kinematic rollout for `ticks` steps behind the safety shield.
+    pub fn run_rollout(
+        &mut self,
+        ticks: u64,
+        seed: u64,
+        dt_s: f64,
+    ) -> Result<RolloutReport, WorldModelError> {
+        if ticks == 0 || !dt_s.is_finite() || dt_s <= 0.0 {
+            return Err(WorldModelError::ManifestCorrupt {
+                detail: "rollout ticks must be > 0 and dt_s > 0".to_owned(),
+            });
+        }
+        let dim = self.head.weight.cols;
+        let mut speed = 10.0_f64;
+        let mut yaw = 0.0_f64;
+        let mut cmd_stream = Vec::new();
+        for t in 0..ticks {
+            let phase = (t as f64) * dt_s + ((seed % 1000) as f64) * 1e-3;
+            let frame: Vec<f64> = (0..dim)
+                .map(|j| ((phase * (j as f64 + 1.0) * 0.37).sin()) * 0.5 + speed * 0.05)
+                .collect();
+            let baseline = VehicleActionCmd {
+                steer_rad: -0.1 * yaw,
+                throttle: if speed < 12.0 { 0.2 } else { 0.0 },
+                brake: if speed > 15.0 { 0.3 } else { 0.0 },
+            };
+            let out = self.step(frame, baseline)?;
+            let accel = 3.0 * out.command.throttle - 6.0 * out.command.brake;
+            speed = (speed + accel * dt_s).clamp(0.0, 35.0);
+            yaw += (speed / 2.75) * out.command.steer_rad.tan() * dt_s;
+            cmd_stream.extend_from_slice(&out.command.steer_rad.to_bits().to_le_bytes());
+            cmd_stream.extend_from_slice(&out.command.throttle.to_bits().to_le_bytes());
+            cmd_stream.extend_from_slice(&out.command.brake.to_bits().to_le_bytes());
+        }
+        let digest = domain_hash_hex("frob.wm.rollout_stream/1", &cmd_stream);
+        Ok(RolloutReport {
+            controller_id: self.controller_id(),
+            model_id: self.model_id.clone(),
+            head_weight_id: self.head_weight_id.clone(),
+            ticks_completed: ticks,
+            shield_interventions: self.shield_interventions,
+            command_stream_digest: digest,
+            final_speed_mps: speed,
+            execution_authorized: false,
+            hardware_safety_signoff: false,
+            sim_to_real_certified: false,
+        })
+    }
+}
+
+/// Metrics at one evaluation horizon `h` in `wm.dream-vs-referee` (`UWM-03`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct HorizonMetric {
+    pub horizon_s: f64,
+    pub status: String,
+    pub ade_m: Option<f64>,
+    pub best_of_k_fde_m: Option<f64>,
+    pub expected_fde_m: Option<f64>,
+    pub heading_error_rad: Option<f64>,
+    pub speed_error_mps: Option<f64>,
+    pub friction_circle_excess_mps2: Option<f64>,
+    pub feasibility_gap: Option<f64>,
+}
+
+/// Complete open-loop `dream-vs-referee` trust-horizon evaluation report (`UWM-03`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct DreamVsRefereeReport {
+    pub model_id: String,
+    pub tolerance_m: f64,
+    /// First-violation trust horizon `h*(tol_m)`: largest horizon whose best-of-K FDE <= `tol_m`
+    /// and friction-circle excess == 0 before the first failing horizon.
+    pub trust_horizon_s: f64,
+    pub per_horizon: Vec<HorizonMetric>,
+}
+
+fn wrap_angle(mut a: f64) -> f64 {
+    while a > std::f64::consts::PI {
+        a -= std::f64::consts::TAU;
+    }
+    while a < -std::f64::consts::PI {
+        a += std::f64::consts::TAU;
+    }
+    a
+}
+
+fn nearest_idx_at_time(traj: &[TrajectoryPoint], target_t: f64) -> Option<usize> {
+    if traj.is_empty() {
+        return None;
+    }
+    let last_t = traj.last()?.t_s;
+    if target_t > last_t + 1e-9 || target_t < traj[0].t_s - 1e-9 {
+        return None;
+    }
+    let mut best_i = 0usize;
+    let mut best_dt = (traj[0].t_s - target_t).abs();
+    for (i, p) in traj.iter().enumerate() {
+        let dt = (p.t_s - target_t).abs();
+        if dt < best_dt {
+            best_dt = dt;
+            best_i = i;
+        }
+    }
+    Some(best_i)
+}
+
+fn heading_and_speed_at(traj: &[TrajectoryPoint], idx: usize) -> (f64, f64) {
+    if traj.len() < 2 {
+        return (0.0, 0.0);
+    }
+    let (a, b) = if idx > 0 {
+        (&traj[idx - 1], &traj[idx])
+    } else {
+        (&traj[0], &traj[1])
+    };
+    let dt = (b.t_s - a.t_s).abs().max(1e-9);
+    let dx = b.x_m - a.x_m;
+    let dy = b.y_m - a.y_m;
+    (dy.atan2(dx), (dx * dx + dy * dy).sqrt() / dt)
+}
+
+fn candidate_to_points(cand: &CandidateTrajectory) -> Vec<TrajectoryPoint> {
+    cand.waypoints
+        .iter()
+        .map(|w| TrajectoryPoint {
+            x_m: w[0],
+            y_m: w[1],
+            t_s: w[2],
+        })
+        .collect()
+}
+
+/// Evaluate imagined candidate trajectories against an observed/referee ground-truth trajectory
+/// across requested horizons `horizons_s`, computing ADE, best-of-K & expected FDE, heading/speed
+/// error, Coulomb friction-circle excess, feasibility gap, and first-violation trust horizon.
+pub fn evaluate_dream_vs_referee(
+    model_id: &str,
+    candidates: &[CandidateTrajectory],
+    referee_traj: &[TrajectoryPoint],
+    kinematics: &VehicleKinematics,
+    mu: f64,
+    horizons_s: &[f64],
+    tol_m: f64,
+) -> Result<DreamVsRefereeReport, WorldModelError> {
+    if candidates.is_empty() {
+        return Err(WorldModelError::PhysicsAuditInput {
+            detail: "dream_vs_referee requires at least one candidate trajectory".to_owned(),
+        });
+    }
+    if referee_traj.len() < 2 {
+        return Err(WorldModelError::PhysicsAuditInput {
+            detail: "dream_vs_referee requires referee trajectory with >= 2 points".to_owned(),
+        });
+    }
+    if !tol_m.is_finite() || tol_m <= 0.0 || !mu.is_finite() || mu <= 0.0 {
+        return Err(WorldModelError::PhysicsAuditInput {
+            detail: "tol_m and mu must be finite and > 0".to_owned(),
+        });
+    }
+
+    let cand_pts: Vec<Vec<TrajectoryPoint>> = candidates.iter().map(candidate_to_points).collect();
+    let mut sorted_h = horizons_s.to_vec();
+    sorted_h.sort_by(|a, b| a.total_cmp(b));
+    let total_prob: f64 = candidates
+        .iter()
+        .map(|c| c.probability.max(0.0))
+        .sum::<f64>()
+        .max(1e-12);
+
+    let mut per_horizon = Vec::with_capacity(sorted_h.len());
+    let mut trust_horizon_s = 0.0_f64;
+    let mut violated = false;
+
+    for &h in &sorted_h {
+        let Some(ref_idx) = nearest_idx_at_time(referee_traj, h) else {
+            per_horizon.push(HorizonMetric {
+                horizon_s: h,
+                status: "not-predicted".to_owned(),
+                ade_m: None,
+                best_of_k_fde_m: None,
+                expected_fde_m: None,
+                heading_error_rad: None,
+                speed_error_mps: None,
+                friction_circle_excess_mps2: None,
+                feasibility_gap: None,
+            });
+            violated = true;
+            continue;
+        };
+        let ref_pt = referee_traj[ref_idx];
+        let (ref_yaw, ref_speed) = heading_and_speed_at(referee_traj, ref_idx);
+
+        let mut best_fde = f64::INFINITY;
+        let mut best_cand_idx = 0usize;
+        let mut best_pt_idx = 0usize;
+        let mut exp_fde = 0.0;
+        let mut any_covers_h = false;
+
+        for (ci, pts) in cand_pts.iter().enumerate() {
+            let Some(pi) = nearest_idx_at_time(pts, h) else {
+                continue;
+            };
+            any_covers_h = true;
+            let cp = pts[pi];
+            let dist = ((cp.x_m - ref_pt.x_m).powi(2) + (cp.y_m - ref_pt.y_m).powi(2)).sqrt();
+            exp_fde += (candidates[ci].probability.max(0.0) / total_prob) * dist;
+            if dist < best_fde {
+                best_fde = dist;
+                best_cand_idx = ci;
+                best_pt_idx = pi;
+            }
+        }
+
+        if !any_covers_h {
+            per_horizon.push(HorizonMetric {
+                horizon_s: h,
+                status: "not-predicted".to_owned(),
+                ade_m: None,
+                best_of_k_fde_m: None,
+                expected_fde_m: None,
+                heading_error_rad: None,
+                speed_error_mps: None,
+                friction_circle_excess_mps2: None,
+                feasibility_gap: None,
+            });
+            violated = true;
+            continue;
+        }
+
+        let best_pts = &cand_pts[best_cand_idx];
+        let prefix: Vec<TrajectoryPoint> = best_pts
+            .iter()
+            .copied()
+            .filter(|p| p.t_s <= h + 1e-9)
+            .collect();
+        let mut ade_sum = 0.0;
+        let mut ade_n = 0usize;
+        for pt in &prefix {
+            if let Some(ri) = nearest_idx_at_time(referee_traj, pt.t_s) {
+                let rp = referee_traj[ri];
+                ade_sum += ((pt.x_m - rp.x_m).powi(2) + (pt.y_m - rp.y_m).powi(2)).sqrt();
+                ade_n += 1;
+            }
+        }
+        let ade = if ade_n > 0 {
+            ade_sum / ade_n as f64
+        } else {
+            best_fde
+        };
+        let (cand_yaw, cand_speed) = heading_and_speed_at(best_pts, best_pt_idx);
+        let heading_err = wrap_angle(cand_yaw - ref_yaw).abs();
+        let speed_err = (cand_speed - ref_speed).abs();
+
+        let (friction_excess, feasibility_gap) = if prefix.len() >= 3 {
+            let score = audit_trajectory(
+                format!("h{h:.2}"),
+                &prefix,
+                kinematics,
+                mu,
+                STANDARD_GRAVITY_MPS2,
+            )?;
+            let gap = score.max_friction_violation_mps2 + score.max_curvature_violation_inv_m;
+            (score.max_friction_violation_mps2, gap)
+        } else {
+            (0.0, 0.0)
+        };
+
+        let within_tol = best_fde <= tol_m && friction_excess <= 1e-6;
+        if !violated && within_tol {
+            trust_horizon_s = h;
+        } else {
+            violated = true;
+        }
+
+        per_horizon.push(HorizonMetric {
+            horizon_s: h,
+            status: "scored".to_owned(),
+            ade_m: Some(ade),
+            best_of_k_fde_m: Some(best_fde),
+            expected_fde_m: Some(exp_fde),
+            heading_error_rad: Some(heading_err),
+            speed_error_mps: Some(speed_err),
+            friction_circle_excess_mps2: Some(friction_excess),
+            feasibility_gap: Some(feasibility_gap),
+        });
+    }
+
+    Ok(DreamVsRefereeReport {
+        model_id: model_id.to_owned(),
+        tolerance_m: tol_m,
+        trust_horizon_s,
+        per_horizon,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use frob_weights::linalg::Matrix;
+    use frob_weights::xray::Activation;
+
+    #[test]
+    fn ring_buffer_save_load_reproduces_bit_identical_stream_and_refuses_short_window() {
+        let spec = FrameWindowSpec {
+            num_frames: 4,
+            fps_num: 10,
+            fps_den: 1,
+            width: 64,
+            height: 64,
+            pad_policy: PadPolicy::RefuseShort,
+        };
+        let mut rb = FrameRingBuffer::new(spec, 1).unwrap();
+        rb.push_frame(vec![1.0, 2.0]).unwrap();
+        assert_eq!(
+            rb.extract_window().unwrap_err().refusal_code(),
+            "FROB-REF-515"
+        );
+        for k in 2..=5 {
+            rb.push_frame(vec![k as f64, (k * 2) as f64]).unwrap();
+        }
+        let saved = rb.save_state();
+        let restored = FrameRingBuffer::load_state(&saved).unwrap();
+        assert_eq!(rb, restored);
+        assert_eq!(
+            rb.extract_window().unwrap(),
+            restored.extract_window().unwrap()
+        );
+    }
+
+    #[test]
+    fn controller_rollout_is_deterministic_and_enforces_shield() {
+        let head = DenseLayer {
+            name: "head".to_owned(),
+            weight: Matrix::from_vec(3, 4, vec![2.0; 12]).unwrap(),
+            bias: vec![5.0, 0.1, 0.0],
+            activation: Activation::Linear,
+        };
+        let spec = FrameWindowSpec {
+            num_frames: 2,
+            fps_num: 10,
+            fps_den: 1,
+            width: 64,
+            height: 64,
+            pad_policy: PadPolicy::RepeatFirst,
+        };
+        let mut c1 = WorldModelController::new(
+            "wm:0".to_owned(),
+            "w:0".to_owned(),
+            spec.clone(),
+            1,
+            head.clone(),
+            ShieldLimits::default(),
+        )
+        .unwrap();
+        let mut c2 = WorldModelController::new(
+            "wm:0".to_owned(),
+            "w:0".to_owned(),
+            spec,
+            1,
+            head,
+            ShieldLimits::default(),
+        )
+        .unwrap();
+        let r1 = c1.run_rollout(20, 42, 0.1).unwrap();
+        let r2 = c2.run_rollout(20, 42, 0.1).unwrap();
+        assert_eq!(r1.command_stream_digest, r2.command_stream_digest);
+        assert!(r1.shield_interventions > 0);
+        assert!(!r1.execution_authorized);
+    }
+
+    #[test]
+    fn dream_vs_referee_computes_exact_first_violation_trust_horizon() {
+        let kin = VehicleKinematics::passenger_car();
+        let ref_traj: Vec<TrajectoryPoint> = (0..=64)
+            .map(|i| {
+                let t = i as f64 * 0.1;
+                TrajectoryPoint {
+                    x_m: 10.0 * t,
+                    y_m: 0.0,
+                    t_s: t,
+                }
+            })
+            .collect();
+        let cand_wpts: Vec<[f64; 3]> = (0..=64)
+            .map(|i| {
+                let t = i as f64 * 0.1;
+                [10.0 * t, 0.2 * t * t, t]
+            })
+            .collect();
+        let cand = CandidateTrajectory {
+            mode_index: 0,
+            probability: 1.0,
+            waypoints: cand_wpts,
+        };
+        let rep = evaluate_dream_vs_referee(
+            "wm:test",
+            &[cand],
+            &ref_traj,
+            &kin,
+            0.85,
+            &[0.5, 2.0, 4.0, 6.4],
+            1.0,
+        )
+        .unwrap();
+        assert!(
+            (rep.trust_horizon_s - 2.0).abs() < 1e-9,
+            "h*={}",
+            rep.trust_horizon_s
+        );
+        assert!((rep.per_horizon[1].best_of_k_fde_m.unwrap() - 0.8).abs() < 1e-6);
+    }
+}

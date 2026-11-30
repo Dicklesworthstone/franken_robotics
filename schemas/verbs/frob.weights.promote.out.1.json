@@ -5,7 +5,13 @@
   "required": ["patch_id", "anchor_bank_digest", "execution_authorized", "hardware_safety_signoff", "sim_to_real_certified"],
   "properties": {
     "patch_id": {"type": "string", "pattern": "^wp:[0-9a-f]{64}$"},
+    "weight_id": {"type": "string", "pattern": "^w:[0-9a-f]{64}$"},
     "anchor_bank_digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "lineage_merkle_root": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "cert_blake3": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "cert_path": {"type": "string"},
+    "interim": {"type": "boolean"},
+    "stages_run": {"type": "integer", "minimum": 0},
     "execution_authorized": {"const": false},
     "hardware_safety_signoff": {"const": false},
     "sim_to_real_certified": {"const": false}

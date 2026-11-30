@@ -74,6 +74,7 @@ pub const OWNED_RULES: &[&str] = &[
 pub const KIND_TO_RULE: &[(&str, &str)] = &[
     ("io-error", RULE_LOCK_SCHEMA),
     ("toml-syntax", RULE_LOCK_SCHEMA),
+    ("canonical-too-large", RULE_LOCK_SCHEMA),
     ("unknown-field", RULE_LOCK_SCHEMA),
     ("missing-field", RULE_LOCK_SCHEMA),
     ("empty-field", RULE_LOCK_SCHEMA),

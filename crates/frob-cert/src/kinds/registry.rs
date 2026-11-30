@@ -856,7 +856,11 @@ static SHORTCUT_ACCEPT_ON_HASHES_MUTANT: ShortcutAcceptOnHashesMutant =
 /// out-of-scope use with `RuleId::KindOutOfScope` (`FROB-REF-823`), a disabled kind with
 /// `RuleId::KindDisabled` (`FROB-REF-823`), and a `not-implemented` kind with
 /// `CheckVerdict::Unsupported` (never `Accept`).
-pub fn dispatch(kind: &str, version: u32, scope: Scope) -> Result<&'static dyn Checker, CheckVerdict> {
+pub fn dispatch(
+    kind: &str,
+    version: u32,
+    scope: Scope,
+) -> Result<&'static dyn Checker, CheckVerdict> {
     dispatch_in_table(REGISTRY, kind, version, scope)
 }
 
@@ -891,9 +895,7 @@ fn dispatch_in_table(
             rule: RuleId::KindVersionUnknown,
             refusal: Some(REFUSAL_UNKNOWN_PROOF_KIND),
             repairs: REPAIRS_UNKNOWN_KIND,
-            message: format!(
-                "proof kind {kind:?} has no version {version} in {REGISTRY_VERSION}"
-            ),
+            message: format!("proof kind {kind:?} has no version {version} in {REGISTRY_VERSION}"),
         });
     };
 
@@ -1059,9 +1061,15 @@ pub fn render_registry_markdown() -> String {
     let mut out = String::new();
     out.push_str("# FrankenRobotics Certificate Proof-Kind Registry\n\n");
     out.push_str(&format!("- **Registry version:** `{REGISTRY_VERSION}`\n"));
-    out.push_str(&format!("- **Registered proof kinds:** `{}`\n", REGISTRY.len()));
+    out.push_str(&format!(
+        "- **Registered proof kinds:** `{}`\n",
+        REGISTRY.len()
+    ));
     let enabled = enabled_kinds();
-    out.push_str(&format!("- **Enabled checkers in this build:** `{}`\n", enabled.len()));
+    out.push_str(&format!(
+        "- **Enabled checkers in this build:** `{}`\n",
+        enabled.len()
+    ));
     out.push_str("- **Determinism class:** `D0`\n");
     out.push_str("- **Authority:** Generated directly from `crates/frob-cert/src/kinds/registry.rs` (`cargo run -p frob-cert --example kind_registry -- --doc`). Do not edit by hand.\n\n");
 
@@ -1103,7 +1111,9 @@ pub fn render_registry_markdown() -> String {
     }
 
     out.push_str("\n## 3. Closed Rule Identifier Catalogue\n\n");
-    out.push_str("Every rejection names a `RuleId` from this closed catalogue (`<area>.<rule>`).\n\n");
+    out.push_str(
+        "Every rejection names a `RuleId` from this closed catalogue (`<area>.<rule>`).\n\n",
+    );
     out.push_str("| `RuleId` | Area | Refusal Code |\n");
     out.push_str("|---|---|---|\n");
     for &rule in RULE_CATALOGUE {

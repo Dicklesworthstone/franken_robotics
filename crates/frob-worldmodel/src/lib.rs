@@ -8,11 +8,15 @@
 #![forbid(unsafe_code)]
 
 pub mod backend;
+pub mod causal;
+pub mod controller;
+pub mod domain_gap;
 pub mod export;
 pub mod license;
 pub mod npy;
 pub mod physics_audit;
 pub mod probe;
+pub mod refine;
 pub mod renderset;
 pub mod scenarios;
 

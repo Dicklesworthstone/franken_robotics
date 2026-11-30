@@ -5,7 +5,12 @@
   "required": ["model", "refined_weight_id", "execution_authorized", "hardware_safety_signoff", "sim_to_real_certified"],
   "properties": {
     "model": {"type": "string", "minLength": 1},
+    "parent_weight_id": {"type": "string", "pattern": "^w:[0-9a-f]{64}$"},
     "refined_weight_id": {"type": "string", "pattern": "^w:[0-9a-f]{64}$"},
+    "patch_id": {"type": "string", "pattern": "^wp:[0-9a-f]{64}$"},
+    "max_anchor_leakage": {"type": "number", "minimum": 0},
+    "ulp_retained_ratio": {"type": "number", "minimum": 0},
+    "out_path": {"type": "string"},
     "execution_authorized": {"const": false},
     "hardware_safety_signoff": {"const": false},
     "sim_to_real_certified": {"const": false}

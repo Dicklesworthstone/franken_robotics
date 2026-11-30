@@ -5,8 +5,9 @@
   "x-frob-cli": {"positional": ["patch"]},
   "required": ["patch", "anchor_bank"],
   "properties": {
-    "patch": {"type": "string", "minLength": 1, "description": "Gauntlet-passing PatchId or .fwpatch path."},
-    "anchor_bank": {"type": "string", "minLength": 1, "description": "Active protected-anchor bank path."}
+    "patch": {"type": "string", "minLength": 1, "description": "Gauntlet-passing PatchId, promotion manifest JSON, or .fwpatch path."},
+    "anchor_bank": {"type": "string", "minLength": 1, "description": "Active protected-anchor bank JSON path."},
+    "out_cert": {"type": "string", "minLength": 1, "description": "Optional output path for the emitted frob.cert/1 weight-patch-audit bundle."}
   },
   "additionalProperties": false,
   "examples": [{"patch": "wp:0000000000000000000000000000000000000000000000000000000000000000", "anchor_bank": "anchors.json"}]

@@ -48,10 +48,8 @@ pub const REPAIRS_SIDE_OR_FIELD: &[&str] = &[
 pub const REPAIRS_FLAG_VIOLATION: &[&str] = &[];
 
 /// Ranked repairs for `kind.unknown`, `kind.version-unknown`, and `kind.out-of-scope` (N12-02 / N12-REF).
-pub const REPAIRS_UNKNOWN_KIND: &[&str] = &[
-    "re-emit with a registered kind",
-    "upgrade the auditor",
-];
+pub const REPAIRS_UNKNOWN_KIND: &[&str] =
+    &["re-emit with a registered kind", "upgrade the auditor"];
 
 /// Ranked repairs for `kind.disabled` (N12-REF).
 pub const REPAIRS_DISABLED_KIND: &[&str] = &[

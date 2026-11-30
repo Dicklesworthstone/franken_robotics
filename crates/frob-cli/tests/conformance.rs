@@ -75,3 +75,78 @@ fn contract_toml_validates_against_strict_toml_and_refusals() {
     let _ = top.require_table("features").unwrap();
     top.finish().unwrap();
 }
+
+#[test]
+fn compiled_frob_binary_runs_live_wm_audit_physics_and_weights_help() {
+    use std::path::PathBuf;
+    use std::process::Command;
+
+    let bin = env!("CARGO_BIN_EXE_frob");
+    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let suite_path = repo_root.join("fixtures/wm/nexar_12_scenarios/suite.toml");
+
+    // 1. Live `frob wm audit-physics nexar-1b --clips <suite.toml> --key cli-e2e-1 --json`
+    let out = Command::new(bin)
+        .args([
+            "wm",
+            "audit-physics",
+            "nexar-1b",
+            "--clips",
+            suite_path.to_str().unwrap(),
+            "--key",
+            "cli-e2e-1",
+            "--no-daemon",
+            "--json",
+        ])
+        .output()
+        .expect("invoke compiled frob binary");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "frob wm audit-physics failed: stdout={stdout} stderr={stderr}"
+    );
+    assert!(stdout.contains("\"scenario_count\":12"), "stdout={stdout}");
+    assert!(
+        stdout.contains("\"execution_authorized\":false"),
+        "stdout={stdout}"
+    );
+
+    // 2. Live `frob weights inspect --help --json` proves CLI grammar locates registered weights verbs.
+    let help_out = Command::new(bin)
+        .args(["weights", "inspect", "--help", "--json"])
+        .output()
+        .expect("invoke frob weights inspect --help");
+    let help_stdout = String::from_utf8_lossy(&help_out.stdout);
+    assert_eq!(
+        help_out.status.code(),
+        Some(0),
+        "help failed: {help_stdout}"
+    );
+    assert!(
+        help_stdout.contains("frob.weights.inspect.in/1"),
+        "help_stdout={help_stdout}"
+    );
+
+    // 3. Live `frob weights eval --help --json` and `frob wm head-refine --help --json`.
+    for path in [&["weights", "eval"][..], &["wm", "head-refine"][..]] {
+        let mut args = path.to_vec();
+        args.extend(["--help", "--json"]);
+        let res = Command::new(bin)
+            .args(&args)
+            .output()
+            .expect("invoke frob --help");
+        assert_eq!(
+            res.status.code(),
+            Some(0),
+            "help failed for {path:?}: {}",
+            String::from_utf8_lossy(&res.stdout)
+        );
+    }
+}

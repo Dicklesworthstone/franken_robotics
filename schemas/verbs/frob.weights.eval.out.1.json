@@ -7,6 +7,13 @@
     "weight_id": {"type": "string", "pattern": "^w:[0-9a-f]{64}$"},
     "passed": {"type": "boolean"},
     "stages_run": {"type": "integer", "minimum": 0},
+    "interim": {"type": "boolean"},
+    "e_final_num": {"type": "string"},
+    "e_final_den": {"type": "string"},
+    "e_threshold_met": {"type": "boolean"},
+    "held_out_regression": {"type": "number"},
+    "stages": {"type": "array", "items": {"type": "object"}},
+    "deferred_bd_267_flags": {"type": "array", "items": {"type": "string"}},
     "execution_authorized": {"const": false},
     "hardware_safety_signoff": {"const": false},
     "sim_to_real_certified": {"const": false}
@@ -15,7 +22,7 @@
   "examples": [{
     "weight_id": "w:0000000000000000000000000000000000000000000000000000000000000000",
     "passed": true,
-    "stages_run": 5,
+    "stages_run": 4,
     "execution_authorized": false,
     "hardware_safety_signoff": false,
     "sim_to_real_certified": false

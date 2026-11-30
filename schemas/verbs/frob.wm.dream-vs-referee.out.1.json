@@ -6,6 +6,8 @@
   "properties": {
     "model": {"type": "string", "minLength": 1},
     "trust_horizon_s": {"type": "number", "minimum": 0},
+    "tolerance_m": {"type": "number", "minimum": 0},
+    "per_horizon": {"type": "array", "items": {"type": "object"}},
     "execution_authorized": {"const": false},
     "hardware_safety_signoff": {"const": false},
     "sim_to_real_certified": {"const": false}

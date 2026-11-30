@@ -12,6 +12,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+pub mod gauntlet;
 pub mod linalg;
 pub mod operators;
 pub mod project;

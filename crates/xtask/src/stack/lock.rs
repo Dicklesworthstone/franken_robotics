@@ -51,7 +51,8 @@ pub const FREEZE_KEYS: &[&str] = &["campaign", "receipt", "opened", "closed", "r
 /// Closed keys accepted inside `[json_library]` (`N34-04`).
 pub const JSON_LIBRARY_KEYS: &[&str] = &["package", "version", "allowed_in", "features"];
 
-/// Structured validation or load error (`rule`: `1..=11`; `0` for I/O or TOML syntax).
+/// Structured validation or load error (`rule`: `1..=11`; `0` for I/O, TOML syntax, or a
+/// canonical form larger than the reader's 16 MiB limit).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LockError {
     pub rule: u8,
@@ -401,7 +402,31 @@ pub fn parse_bytes(bytes: &[u8]) -> Result<StackLock, LockError> {
     }
 
     foundations.sort_by(|a, b| a.id.cmp(&b.id));
-    Ok(StackLock { toolchain, foundations, auditor, freeze, json_library })
+    let lock = StackLock {
+        toolchain,
+        foundations,
+        auditor,
+        freeze,
+        json_library,
+    };
+
+    // The canonical form can be longer than the accepted input (a `posture` row is written
+    // as an explicit `[[foundation.uses]]` table, NFC can lengthen a string), so a lock whose
+    // canonical form the reader would refuse is refused here: every loaded lock round-trips.
+    let canonical_len = lock.canonical_bytes().len();
+    if canonical_len > toml::MAX_INPUT_BYTES {
+        return Err(LockError::new(
+            0,
+            "canonical-too-large",
+            "<root>",
+            "file",
+            format!(
+                "canonical form is {canonical_len} bytes, over the reader's limit of {} bytes (16 MiB); shorten the lock",
+                toml::MAX_INPUT_BYTES,
+            ),
+        ));
+    }
+    Ok(lock)
 }
 
 /// Parse raw `franken-stack.lock` bytes and run all supplied extension hooks.
@@ -1421,6 +1446,45 @@ uses = [\n\
             std::str::from_utf8(&canonical)
                 .unwrap()
                 .contains("caf\u{e9}")
+        );
+    }
+
+    #[test]
+    fn lock_canonical_fits_reader_limit() {
+        // U+0958 is a composition exclusion: NFC writes it as U+0915 U+093C (3 bytes in, 6 out),
+        // and the `posture` row is written with an explicit `[[foundation.uses]]` table.
+        let doc = |note: &str| {
+            format!(
+                "toolchain=\"1.85.0\"\n[[foundation]]\nid=\"FD-PAD\"\nname=\"pad\"\nposture=\"pattern\"\n\
+             admission_gate=\"none\"\nfallback=\"x\"\nnote=\"{note}\"\n"
+            )
+        };
+        let base = parse_bytes(doc("").as_bytes())
+            .expect("empty note")
+            .canonical_bytes()
+            .len();
+        let room = toml::MAX_INPUT_BYTES - base;
+        let mut note = "\u{958}".repeat(room / 6);
+        note.push_str(&"a".repeat(room % 6));
+
+        let fit =
+            parse_bytes(doc(&note).as_bytes()).expect("canonical form of exactly 16 MiB loads");
+        let canonical = fit.canonical_bytes();
+        assert_eq!(canonical.len(), toml::MAX_INPUT_BYTES);
+        let reparsed = parse_bytes(&canonical).expect("canonical form at the limit re-loads");
+        assert_eq!(reparsed.canonical_bytes(), canonical);
+
+        note.push('a');
+        let over = doc(&note);
+        assert!(
+            over.len() <= toml::MAX_INPUT_BYTES,
+            "input {} bytes is within the reader's limit",
+            over.len()
+        );
+        let err = parse_bytes(over.as_bytes()).expect_err("canonical form one byte over 16 MiB");
+        assert_eq!(
+            (err.rule, err.kind, err.row.as_str(), err.key.as_str()),
+            (0, "canonical-too-large", "<root>", "file")
         );
     }
 

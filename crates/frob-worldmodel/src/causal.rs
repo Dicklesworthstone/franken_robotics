@@ -1,0 +1,517 @@
+//! Causal latent probing (`UWM-08`): exact LEACE linear concept erasure, matched same-rank
+//! random-subspace control, and interchange intervention dose-response sweep.
+//!
+//! Pure safe Rust (`#![forbid(unsafe_code)]`), deterministic (D0), built on `frob-weights`
+//! linear algebra (`Matrix`, `jacobi_symmetric_eigen`, `thin_svd`).
+
+use frob_weights::linalg::{Matrix, jacobi_symmetric_eigen, thin_svd};
+
+use crate::WorldModelError;
+use crate::probe::solve_ridge_direct;
+
+/// Result of fitting and applying exact LEACE linear concept erasure (Belrose et al., 2023).
+#[derive(Debug, Clone, PartialEq)]
+pub struct LeaceReport {
+    /// Original linear probe R^2 predicting concept `Y` from latents `Z`.
+    pub r2_before: f64,
+    /// Post-LEACE linear probe R^2 predicting concept `Y` from erased latents `Z_leace` (should be ~0).
+    pub r2_after_leace: f64,
+    /// Max absolute cross-covariance `max |Cov(Z_leace, Y)|` (mathematical zero invariant).
+    pub post_erasure_max_cov: f64,
+    /// Matched same-rank random-subspace erasure R^2 (control — should stay much higher than LEACE).
+    pub r2_after_random_control: f64,
+    /// Erasure specificity gap: `r2_after_random_control - r2_after_leace`.
+    pub causal_specificity_gap: f64,
+    /// Relative Frobenius distortion `||Z_leace - Z||_F / ||Z||_F`.
+    pub relative_distortion: f64,
+    /// Erased concept rank.
+    pub erased_rank: usize,
+    /// Exact oblique LEACE projection matrix `P_leace` (`d x d`).
+    pub projector: Matrix,
+    /// Concept encoding direction `w_enc = Cov(Z, y) / Var(y)` (`d`) for interchange edits.
+    pub encoding_direction: Vec<f64>,
+}
+
+/// One step in a dose-response interchange intervention sweep (`Z' = Z + delta * w_enc`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct DoseResponsePoint {
+    pub delta: f64,
+    pub mean_head_output: f64,
+    pub off_manifold_l2: f64,
+}
+
+/// Complete causal probing & dose-response report (`wm.probe-latent --mode causal`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct CausalProbeReport {
+    pub leace: LeaceReport,
+    pub dose_response: Vec<DoseResponsePoint>,
+    /// Fitted linear slope `d(head_output) / d(delta)` across the intervention sweep.
+    pub observed_slope: f64,
+    /// Expected lawful target slope (if supplied).
+    pub target_slope: Option<f64>,
+    /// True iff LEACE destroyed linear decodability, outperformed random-subspace control,
+    /// and (when a target slope is supplied) matched the lawful sign & tolerance.
+    pub causal_verdict_pass: bool,
+}
+
+fn splitmix64(state: &mut u64) -> u64 {
+    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let mut z = *state;
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
+fn rand_unit(state: &mut u64) -> f64 {
+    let bits = splitmix64(state) >> 11;
+    (bits as f64) * (1.0 / ((1u64 << 53) as f64))
+}
+
+fn rand_normal(state: &mut u64) -> f64 {
+    let u1 = rand_unit(state).max(1e-12);
+    let u2 = rand_unit(state);
+    (-2.0 * u1.ln()).sqrt() * (std::f64::consts::TAU * u2).cos()
+}
+
+fn linear_r2_1d(
+    features: &[Vec<f64>],
+    targets: &[f64],
+    ridge_alpha: f64,
+) -> Result<f64, WorldModelError> {
+    let n = features.len();
+    if n < 2 || targets.len() != n {
+        return Err(WorldModelError::ProbeInput {
+            detail: "need >= 2 matched feature/target rows".to_owned(),
+        });
+    }
+    let d = features[0].len();
+    let mut x_mean = vec![0.0; d];
+    for row in features {
+        if row.len() != d {
+            return Err(WorldModelError::ProbeInput {
+                detail: "inconsistent feature width".to_owned(),
+            });
+        }
+        for (j, &v) in row.iter().enumerate() {
+            if !v.is_finite() {
+                return Err(WorldModelError::ProbeInput {
+                    detail: "non-finite latent value".to_owned(),
+                });
+            }
+            x_mean[j] += v;
+        }
+    }
+    for m in &mut x_mean {
+        *m /= n as f64;
+    }
+    if targets.iter().any(|v| !v.is_finite()) {
+        return Err(WorldModelError::ProbeInput {
+            detail: "non-finite target value".to_owned(),
+        });
+    }
+    let y_mean = targets.iter().sum::<f64>() / n as f64;
+    let mut x = Matrix::zeros(n, d);
+    let mut y_centered = Vec::with_capacity(n);
+    for i in 0..n {
+        for j in 0..d {
+            x.set(i, j, features[i][j] - x_mean[j]);
+        }
+        y_centered.push(targets[i] - y_mean);
+    }
+    let w = solve_ridge_direct(&x, &y_centered, ridge_alpha)?;
+    let mut ss_res = 0.0;
+    let mut ss_tot = 0.0;
+    for i in 0..n {
+        let mut pred = y_mean;
+        for j in 0..d {
+            pred += (features[i][j] - x_mean[j]) * w[j];
+        }
+        let err = targets[i] - pred;
+        ss_res += err * err;
+        let diff = targets[i] - y_mean;
+        ss_tot += diff * diff;
+    }
+    if ss_tot <= 1e-15 {
+        Ok(0.0)
+    } else {
+        Ok(1.0 - ss_res / ss_tot)
+    }
+}
+
+/// Fit and evaluate exact LEACE erasure of scalar concept `targets` from latent representations
+/// `latents`, contrasted against a deterministic same-rank random-subspace control.
+pub fn run_leace_erasure(
+    latents: &[Vec<f64>],
+    targets: &[f64],
+    seed: u64,
+) -> Result<LeaceReport, WorldModelError> {
+    let n = latents.len();
+    if n < 4 || targets.len() != n {
+        return Err(WorldModelError::ProbeInput {
+            detail: "LEACE requires >= 4 matched samples".to_owned(),
+        });
+    }
+    let d = latents[0].len();
+    if d < 2 {
+        return Err(WorldModelError::ProbeInput {
+            detail: "LEACE requires latent dimension >= 2".to_owned(),
+        });
+    }
+    for row in latents {
+        if row.len() != d || row.iter().any(|v| !v.is_finite()) {
+            return Err(WorldModelError::ProbeInput {
+                detail: "latents must be finite and uniform width".to_owned(),
+            });
+        }
+    }
+    if targets.iter().any(|v| !v.is_finite()) {
+        return Err(WorldModelError::ProbeInput {
+            detail: "targets must be finite".to_owned(),
+        });
+    }
+
+    let mut mean_x = vec![0.0; d];
+    let mut mean_y = 0.0;
+    for i in 0..n {
+        for j in 0..d {
+            mean_x[j] += latents[i][j];
+        }
+        mean_y += targets[i];
+    }
+    for m in &mut mean_x {
+        *m /= n as f64;
+    }
+    mean_y /= n as f64;
+
+    // Centered covariance Sigma_XX (d x d) and cross-covariance Sigma_XY (d x 1).
+    let mut sigma_xx = Matrix::zeros(d, d);
+    let mut sigma_xy = vec![0.0; d];
+    let mut var_y = 0.0;
+    let mut raw_frob_sq = 0.0;
+    for i in 0..n {
+        let dy = targets[i] - mean_y;
+        var_y += dy * dy;
+        for j in 0..d {
+            let dxj = latents[i][j] - mean_x[j];
+            raw_frob_sq += dxj * dxj;
+            sigma_xy[j] += dxj * dy;
+            for k in j..d {
+                let dxk = latents[i][k] - mean_x[k];
+                let cur = sigma_xx.get(j, k) + dxj * dxk;
+                sigma_xx.set(j, k, cur);
+                if j != k {
+                    sigma_xx.set(k, j, cur);
+                }
+            }
+        }
+    }
+    let inv_n = 1.0 / n as f64;
+    var_y *= inv_n;
+    if var_y <= 1e-15 {
+        return Err(WorldModelError::ProbeInput {
+            detail: "target concept has zero variance".to_owned(),
+        });
+    }
+    for j in 0..d {
+        sigma_xy[j] *= inv_n;
+        for k in 0..d {
+            let mut v = sigma_xx.get(j, k) * inv_n;
+            if j == k {
+                v += 1e-10; // Minimal numerical regularization preserving exact erasure.
+            }
+            sigma_xx.set(j, k, v);
+        }
+    }
+
+    let encoding_direction: Vec<f64> = sigma_xy.iter().map(|&c| c / var_y).collect();
+
+    // Eigendecompose symmetric PSD Sigma_XX = V diag(lambda) V^T.
+    let eig = jacobi_symmetric_eigen(&sigma_xx).map_err(|e| WorldModelError::ProbeInput {
+        detail: format!("LEACE eigen failed: {e}"),
+    })?;
+    let mut sqrt_s = Matrix::zeros(d, d);
+    let mut inv_sqrt_s = Matrix::zeros(d, d);
+    for a in 0..d {
+        let lam = eig.values[a].max(1e-12);
+        let s = lam.sqrt();
+        let inv_s = 1.0 / s;
+        for i in 0..d {
+            let vi = eig.vectors.get(i, a);
+            for j in 0..d {
+                let vj = eig.vectors.get(j, a);
+                sqrt_s.set(i, j, sqrt_s.get(i, j) + s * vi * vj);
+                inv_sqrt_s.set(i, j, inv_sqrt_s.get(i, j) + inv_s * vi * vj);
+            }
+        }
+    }
+
+    // Whitened cross-covariance M = Sigma_XX^{-1/2} Sigma_XY (d x 1).
+    let mut m_mat = Matrix::zeros(d, 1);
+    for i in 0..d {
+        let mut acc = 0.0;
+        for j in 0..d {
+            acc += inv_sqrt_s.get(i, j) * sigma_xy[j];
+        }
+        m_mat.set(i, 0, acc);
+    }
+    let svd = thin_svd(&m_mat).map_err(|e| WorldModelError::ProbeInput {
+        detail: format!("LEACE SVD failed: {e}"),
+    })?;
+    let mut erased_rank = 0usize;
+    let mut u_orth = Matrix::zeros(d, d);
+    if !svd.s.is_empty() && svd.s[0] > 1e-12 {
+        erased_rank = 1;
+        for i in 0..d {
+            for j in 0..d {
+                u_orth.set(i, j, svd.u.get(i, 0) * svd.u.get(j, 0));
+            }
+        }
+    }
+
+    // Oblique LEACE projector: P = I - Sigma_XX^{1/2} U U^T Sigma_XX^{-1/2}.
+    let left = sqrt_s
+        .matmul(&u_orth)
+        .map_err(|e| WorldModelError::ProbeInput {
+            detail: format!("LEACE matmul left: {e}"),
+        })?;
+    let oblique = left
+        .matmul(&inv_sqrt_s)
+        .map_err(|e| WorldModelError::ProbeInput {
+            detail: format!("LEACE matmul right: {e}"),
+        })?;
+    let mut projector = Matrix::identity(d);
+    for i in 0..d {
+        for j in 0..d {
+            projector.set(i, j, projector.get(i, j) - oblique.get(i, j));
+        }
+    }
+
+    // Apply P_leace to centered latents: z' = mean_x + P (z - mean_x).
+    let mut erased = Vec::with_capacity(n);
+    let mut diff_sq = 0.0;
+    for i in 0..n {
+        let mut z_new = vec![0.0; d];
+        for r in 0..d {
+            let mut acc = mean_x[r];
+            for c in 0..d {
+                acc += projector.get(r, c) * (latents[i][c] - mean_x[c]);
+            }
+            let delta = acc - latents[i][r];
+            diff_sq += delta * delta;
+            z_new[r] = acc;
+        }
+        erased.push(z_new);
+    }
+
+    // Verify post-erasure cross-covariance Cov(Z_leace, Y).
+    let mut post_cov = vec![0.0; d];
+    for i in 0..n {
+        let dy = targets[i] - mean_y;
+        for j in 0..d {
+            post_cov[j] += (erased[i][j] - mean_x[j]) * dy;
+        }
+    }
+    let post_erasure_max_cov = post_cov
+        .iter()
+        .map(|&v| (v * inv_n).abs())
+        .fold(0.0_f64, f64::max);
+
+    // Matched same-rank random-subspace orthogonal eraser control (orthogonal to encoding_direction
+    // only via random sampling, never cherry-picked).
+    let mut rng = seed ^ 0x4C45_4143_455F_524E;
+    let mut q_rand = vec![0.0; d];
+    let mut q_norm_sq = 0.0;
+    for v in &mut q_rand {
+        *v = rand_normal(&mut rng);
+        q_norm_sq += *v * *v;
+    }
+    let q_norm = q_norm_sq.sqrt().max(1e-12);
+    for v in &mut q_rand {
+        *v /= q_norm;
+    }
+    let mut rand_erased = Vec::with_capacity(n);
+    for i in 0..n {
+        let dot: f64 = (0..d)
+            .map(|j| q_rand[j] * (latents[i][j] - mean_x[j]))
+            .sum();
+        let mut z_r = vec![0.0; d];
+        for j in 0..d {
+            z_r[j] = latents[i][j] - dot * q_rand[j];
+        }
+        rand_erased.push(z_r);
+    }
+
+    let r2_before = linear_r2_1d(latents, targets, 1e-6)?;
+    let r2_after_leace = linear_r2_1d(&erased, targets, 1e-6)?;
+    let r2_after_random_control = linear_r2_1d(&rand_erased, targets, 1e-6)?;
+    let relative_distortion = if raw_frob_sq <= 1e-15 {
+        0.0
+    } else {
+        (diff_sq / raw_frob_sq).sqrt()
+    };
+
+    Ok(LeaceReport {
+        r2_before,
+        r2_after_leace,
+        post_erasure_max_cov,
+        r2_after_random_control,
+        causal_specificity_gap: r2_after_random_control - r2_after_leace,
+        relative_distortion,
+        erased_rank,
+        projector,
+        encoding_direction,
+    })
+}
+
+/// Run full causal probe: LEACE erasure + interchange intervention dose-response sweep on a
+/// linear action-head weight vector `head_weights` (`d`) + `head_bias`.
+pub fn run_causal_probe(
+    latents: &[Vec<f64>],
+    targets: &[f64],
+    head_weights: &[f64],
+    head_bias: f64,
+    deltas: &[f64],
+    target_slope: Option<f64>,
+    slope_tolerance: f64,
+    seed: u64,
+) -> Result<CausalProbeReport, WorldModelError> {
+    let leace = run_leace_erasure(latents, targets, seed)?;
+    let d = leace.encoding_direction.len();
+    if head_weights.len() != d
+        || head_weights.iter().any(|v| !v.is_finite())
+        || !head_bias.is_finite()
+    {
+        return Err(WorldModelError::ProbeInput {
+            detail: format!("head_weights must be finite of width {d}"),
+        });
+    }
+    if deltas.len() < 2 || deltas.iter().any(|v| !v.is_finite()) {
+        return Err(WorldModelError::ProbeInput {
+            detail: "dose-response sweep requires >= 2 finite deltas".to_owned(),
+        });
+    }
+
+    let dir_norm = leace
+        .encoding_direction
+        .iter()
+        .map(|v| v * v)
+        .sum::<f64>()
+        .sqrt();
+    let mut dose_response = Vec::with_capacity(deltas.len());
+    for &delta in deltas {
+        let mut out_sum = 0.0;
+        for row in latents {
+            let mut val = head_bias;
+            for j in 0..d {
+                let z_int = row[j] + delta * leace.encoding_direction[j];
+                val += head_weights[j] * z_int;
+            }
+            out_sum += val;
+        }
+        dose_response.push(DoseResponsePoint {
+            delta,
+            mean_head_output: out_sum / latents.len() as f64,
+            off_manifold_l2: delta.abs() * dir_norm,
+        });
+    }
+
+    // Ordinary least-squares slope of mean_head_output vs delta.
+    let m = dose_response.len() as f64;
+    let mean_d = dose_response.iter().map(|p| p.delta).sum::<f64>() / m;
+    let mean_o = dose_response
+        .iter()
+        .map(|p| p.mean_head_output)
+        .sum::<f64>()
+        / m;
+    let mut num = 0.0;
+    let mut den = 0.0;
+    for p in &dose_response {
+        let dd = p.delta - mean_d;
+        num += dd * (p.mean_head_output - mean_o);
+        den += dd * dd;
+    }
+    let observed_slope = if den <= 1e-15 { 0.0 } else { num / den };
+
+    let slope_ok = match target_slope {
+        Some(expected) => (observed_slope - expected).abs() <= slope_tolerance.abs(),
+        None => true,
+    };
+    let causal_verdict_pass = leace.r2_before > 0.5
+        && leace.r2_after_leace < 1e-3
+        && leace.post_erasure_max_cov < 1e-6
+        && leace.causal_specificity_gap > 0.25
+        && slope_ok;
+
+    Ok(CausalProbeReport {
+        leace,
+        dose_response,
+        observed_slope,
+        target_slope,
+        causal_verdict_pass,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn leace_destroys_linear_decodability_and_beats_random_subspace_control() {
+        // Construct 64 samples in R^8 where dim 0+1 strongly encode speed `v`, while dims 2..7 are independent.
+        let mut rng = 42u64;
+        let mut latents = Vec::new();
+        let mut speed = Vec::new();
+        for i in 0..64 {
+            let v = -5.0 + 10.0 * (i as f64 / 63.0);
+            let mut z = vec![0.0; 8];
+            z[0] = 0.8 * v + 0.1 * rand_normal(&mut rng);
+            z[1] = -0.4 * v + 0.1 * rand_normal(&mut rng);
+            for slot in z.iter_mut().skip(2) {
+                *slot = rand_normal(&mut rng);
+            }
+            latents.push(z);
+            speed.push(v);
+        }
+
+        // Action head responds linearly to speed via dims 0 and 1 (slope = 0.8*(-0.5) + (-0.4)*(0.25) = -0.5).
+        let head_w = vec![-0.5, 0.25, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+        let report = run_causal_probe(
+            &latents,
+            &speed,
+            &head_w,
+            0.0,
+            &[-2.0, -1.0, 0.0, 1.0, 2.0],
+            Some(-0.5),
+            0.08,
+            7,
+        )
+        .expect("causal probe");
+
+        assert!(
+            report.leace.r2_before > 0.95,
+            "r2_before={}",
+            report.leace.r2_before
+        );
+        assert!(
+            report.leace.r2_after_leace.abs() < 1e-6,
+            "r2_after_leace={}",
+            report.leace.r2_after_leace
+        );
+        assert!(
+            report.leace.post_erasure_max_cov < 1e-8,
+            "post_cov={}",
+            report.leace.post_erasure_max_cov
+        );
+        assert!(
+            report.leace.r2_after_random_control > 0.7,
+            "random control R^2={}",
+            report.leace.r2_after_random_control
+        );
+        assert!(
+            (report.observed_slope - (-0.5)).abs() < 0.08,
+            "observed_slope={}",
+            report.observed_slope
+        );
+        assert!(report.causal_verdict_pass);
+    }
+}

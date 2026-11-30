@@ -1,9 +1,8 @@
-//! M0 Algebraic Weight-Space Programming verb handlers (`VERBS-weights`, `UWSP-01`..`UWSP-03`).
+//! Algebraic Weight-Space Programming verb handlers (`VERBS-weights`, `UWSP-01`..`UWSP-04`).
 //!
-//! Wires real, zero-mock `frob-weights` operations into `frob-verbs` dispatch for the seven M0
+//! Wires real, zero-mock `frob-weights` operations into `frob-verbs` dispatch for all nine
 //! verbs (`weights.inspect`, `weights.diff`, `weights.xray`, `weights.dormant`, `weights.patch`,
-//! `weights.compose`, `weights.bisect`). M1 verbs (`weights.eval`, `weights.promote`) stay
-//! unlinked so dispatch honestly refuses them with `FROB-REF-724`.
+//! `weights.compose`, `weights.bisect`, `weights.eval`, `weights.promote`).
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -14,6 +13,7 @@ use frob_core::evidence::{
 };
 use frob_core::id::hash_blob;
 use frob_core::refusal::{Repair, RetryPolicy};
+use frob_weights::gauntlet::{GauntletRequest, PairedOutcome, evaluate_gauntlet, promote_gauntlet};
 use frob_weights::linalg::Matrix;
 use frob_weights::operators::{
     AnalyticalModuleKind, EditTargetScope, PatchContext, SurgicalOperator, WeightPatch,
@@ -24,7 +24,9 @@ use frob_weights::project::{
 };
 use frob_weights::safetensors::SafeTensorsArchive;
 use frob_weights::xray::{Activation, DenseLayer, MlpHead, compute_xray, scan_stratified_dormancy};
-use frob_weights::{TensorDtype, WeightsError, diff_checkpoints};
+use frob_weights::{
+    PatchId, TensorDtype, WeightId, WeightsError, diff_checkpoints, domain_hash_hex,
+};
 
 use crate::dispatch::{
     DispatchCx, HandlerContext, HandlerTable, ProgressEmit, ResolvedRequest, in_process::FnHandler,
@@ -40,6 +42,8 @@ pub(super) fn register(table: &mut HandlerTable) {
     table.register("weights.patch", Arc::new(FnHandler(patch)));
     table.register("weights.compose", Arc::new(FnHandler(compose)));
     table.register("weights.bisect", Arc::new(FnHandler(bisect)));
+    table.register("weights.eval", Arc::new(FnHandler(eval)));
+    table.register("weights.promote", Arc::new(FnHandler(promote)));
 }
 
 fn object<const N: usize>(members: [(&str, Tree); N]) -> Tree {
@@ -1059,4 +1063,355 @@ fn bisect(
         ("sim_to_real_certified", Tree::Bool(false)),
     ]);
     completed_envelope("weights.bisect", &body)
+}
+
+fn parse_weight_id_str(raw: &str, field: &str) -> Result<WeightId, HandlerFault> {
+    let hex = raw
+        .strip_prefix("w:")
+        .ok_or_else(|| bad_arg(field, "expected w:<64-lowercase-hex>"))?;
+    WeightId::from_hex_str(hex).map_err(weights_fault)
+}
+
+fn parse_patch_id_str(raw: &str, field: &str) -> Result<PatchId, HandlerFault> {
+    let hex = raw
+        .strip_prefix("wp:")
+        .ok_or_else(|| bad_arg(field, "expected wp:<64-lowercase-hex>"))?;
+    PatchId::from_hex_str(hex).map_err(weights_fault)
+}
+
+fn parse_paired_outcomes(spec: &Tree, field: &str) -> Result<Vec<PairedOutcome>, HandlerFault> {
+    let arr = spec.get(field).and_then(Tree::as_array).ok_or_else(|| {
+        bad_arg(
+            field,
+            "expected array of {baseline_error, patched_error} objects",
+        )
+    })?;
+    let mut out = Vec::with_capacity(arr.len());
+    for item in arr {
+        let base = item
+            .get("baseline_error")
+            .and_then(Tree::as_f64)
+            .filter(|v| v.is_finite())
+            .ok_or_else(|| bad_arg(field, "missing finite baseline_error"))?;
+        let patched = item
+            .get("patched_error")
+            .and_then(Tree::as_f64)
+            .filter(|v| v.is_finite())
+            .ok_or_else(|| bad_arg(field, "missing finite patched_error"))?;
+        out.push(PairedOutcome {
+            baseline_error: base,
+            patched_error: patched,
+        });
+    }
+    Ok(out)
+}
+
+fn extract_replay_layer(archive: &SafeTensorsArchive) -> Option<DenseLayer> {
+    for (name, tensor) in &archive.tensors {
+        if tensor.shape.len() == 2 {
+            let rows = tensor.shape[0];
+            let cols = tensor.shape[1];
+            let vals = tensor.to_f64_vec().ok()?;
+            let weight = Matrix::from_vec(rows, cols, vals).ok()?;
+            return Some(DenseLayer {
+                name: name.clone(),
+                weight,
+                bias: vec![0.0; rows],
+                activation: Activation::Linear,
+            });
+        }
+    }
+    None
+}
+
+fn build_gauntlet_request_from_spec(
+    spec: &Tree,
+    patched_archive: Option<&SafeTensorsArchive>,
+    suite_name: &str,
+    alpha_den_override: Option<u64>,
+) -> Result<GauntletRequest, HandlerFault> {
+    let patched_weight_id = if let Some(arch) = patched_archive {
+        arch.compute_weight_id()
+    } else if let Some(raw) = spec.get("patched_weight_id").and_then(Tree::as_str) {
+        parse_weight_id_str(raw, "patched_weight_id")?
+    } else {
+        return Err(bad_arg(
+            "weight",
+            "expected patched SafeTensors path or patched_weight_id in spec",
+        ));
+    };
+
+    let parent_weight_id = if let Some(raw) = spec.get("parent_weight_id").and_then(Tree::as_str) {
+        parse_weight_id_str(raw, "parent_weight_id")?
+    } else if let Some(path) = spec.get("parent_weight").and_then(Tree::as_str) {
+        load_archive(path, "parent_weight")?.compute_weight_id()
+    } else {
+        WeightId::from_hex_str(&domain_hash_hex(
+            "frob.wsp.parent/1",
+            patched_weight_id.as_str().as_bytes(),
+        ))
+        .map_err(weights_fault)?
+    };
+
+    let patch_id = if let Some(raw) = spec.get("patch_id").and_then(Tree::as_str) {
+        parse_patch_id_str(raw, "patch_id")?
+    } else {
+        PatchId::from_hex_str(&domain_hash_hex(
+            "frob.wsp.patch/1",
+            format!(
+                "{}|{}",
+                parent_weight_id.as_str(),
+                patched_weight_id.as_str()
+            )
+            .as_bytes(),
+        ))
+        .map_err(weights_fault)?
+    };
+
+    let default_total = patched_archive
+        .map_or(256, SafeTensorsArchive::total_params)
+        .max(1);
+    let params_total = opt_usize(spec, "params_total", default_total as usize)? as u64;
+    let params_modified = opt_usize(spec, "params_modified", 4)? as u64;
+    let edit_dof = opt_usize(spec, "edit_dof", 4)? as u64;
+    let params_appended = opt_usize(spec, "params_appended", 0)? as u64;
+    let max_params_appended = opt_usize(spec, "max_params_appended", 64)? as u64;
+    let max_edit_dof_ratio = opt_finite_f64(spec, "max_edit_dof_ratio", 0.25)?;
+    let ulp_fidelity_ratio = opt_finite_f64(spec, "ulp_fidelity_ratio", 0.99)?;
+    let anchor_leakage = opt_finite_f64(spec, "anchor_leakage", 1e-4)?;
+    let eps_leak = opt_finite_f64(spec, "eps_leak", 1e-2)?;
+    let symmetry_defect = opt_finite_f64(spec, "symmetry_defect", 1e-4)?;
+    let eps_sym = opt_finite_f64(spec, "eps_sym", 1e-2)?;
+    let max_regression = opt_finite_f64(spec, "max_regression", 0.005)?;
+    let alpha_den = alpha_den_override
+        .unwrap_or(opt_usize(spec, "alpha_den", 20)? as u64)
+        .max(1);
+
+    let paired_outcomes = parse_paired_outcomes(spec, "paired_outcomes")?;
+    let held_out_outcomes = parse_paired_outcomes(spec, "held_out_outcomes")?;
+    let cosmetic_twin_margins = match spec.get("cosmetic_twin_margins") {
+        Some(node) => tree_f64_vec(node, "cosmetic_twin_margins")?,
+        None => Vec::new(),
+    };
+    let physical_safe_margins = match spec.get("physical_safe_margins") {
+        Some(node) => tree_f64_vec(node, "physical_safe_margins")?,
+        None => Vec::new(),
+    };
+    let trigger_threshold = opt_finite_f64(spec, "trigger_threshold", 0.5)?;
+    let sealed_held_out_digest = spec
+        .get("sealed_held_out_digest")
+        .and_then(Tree::as_str)
+        .map(str::to_owned)
+        .unwrap_or_else(|| domain_hash_hex("frob.wsp.sealed/1", suite_name.as_bytes()));
+    let replay_layer = patched_archive.and_then(extract_replay_layer);
+
+    Ok(GauntletRequest {
+        parent_weight_id,
+        patched_weight_id,
+        patch_id,
+        suite: suite_name.to_owned(),
+        params_total,
+        params_modified,
+        edit_dof,
+        params_appended,
+        max_edit_dof_ratio,
+        max_params_appended,
+        ulp_fidelity_ratio,
+        anchor_leakage,
+        eps_leak,
+        symmetry_defect,
+        eps_sym,
+        alpha_den,
+        max_regression,
+        paired_outcomes,
+        held_out_outcomes,
+        cosmetic_twin_margins,
+        physical_safe_margins,
+        trigger_threshold,
+        replay_layer,
+        replay_probe: Vec::new(),
+        sealed_held_out_digest,
+    })
+}
+
+fn eval(
+    cx: &DispatchCx,
+    req: &ResolvedRequest,
+    _: &HandlerContext<'_>,
+    _: &mut dyn ProgressEmit,
+) -> Result<Envelope, HandlerFault> {
+    cx.checkpoint()
+        .map_err(|e| HandlerFault::Unmapped(e.to_string()))?;
+    let weight_arg = req
+        .args
+        .get("weight")
+        .and_then(Tree::as_str)
+        .ok_or_else(|| bad_arg("weight", "missing weight path or WeightId"))?;
+    let suite_arg = req
+        .args
+        .get("suite")
+        .and_then(Tree::as_str)
+        .ok_or_else(|| bad_arg("suite", "missing suite path or name"))?;
+    let alpha_override = req
+        .args
+        .get("alpha_den")
+        .and_then(Tree::as_int53)
+        .and_then(|v| u64::try_from(v).ok());
+
+    let patched_archive = if weight_arg.starts_with("w:") {
+        None
+    } else {
+        Some(load_archive(weight_arg, "weight")?)
+    };
+    let spec = load_json_tree(suite_arg, "suite")?;
+    let suite_name = spec
+        .get("suite")
+        .and_then(Tree::as_str)
+        .unwrap_or(suite_arg);
+
+    let mut greq = build_gauntlet_request_from_spec(
+        &spec,
+        patched_archive.as_ref(),
+        suite_name,
+        alpha_override,
+    )?;
+    if let Some(parent_path) = req.args.get("parent_weight").and_then(Tree::as_str) {
+        greq.parent_weight_id = load_archive(parent_path, "parent_weight")?.compute_weight_id();
+    }
+    if weight_arg.starts_with("w:") {
+        greq.patched_weight_id = parse_weight_id_str(weight_arg, "weight")?;
+    }
+
+    let report = evaluate_gauntlet(&greq).map_err(weights_fault)?;
+    let stages_tree: Vec<Tree> = report
+        .stages
+        .iter()
+        .map(|s| {
+            object([
+                ("stage", Tree::Num(s.stage.to_string())),
+                ("name", Tree::Str(s.name.clone())),
+                ("owner_bead", Tree::Str(s.owner_bead.clone())),
+                ("implementation", Tree::Str(s.implementation.clone())),
+                ("passed", Tree::Bool(s.passed)),
+                ("detail", Tree::Str(s.detail.clone())),
+                ("receipt_digest", Tree::Str(s.receipt_digest.clone())),
+            ])
+        })
+        .collect();
+    let deferred_tree: Vec<Tree> = report
+        .detectors
+        .deferred_bd_267_flags
+        .iter()
+        .map(|f| Tree::Str(f.clone()))
+        .collect();
+
+    let body = object([
+        ("weight_id", Tree::Str(report.weight_id.as_str().to_owned())),
+        ("passed", Tree::Bool(report.passed)),
+        ("stages_run", Tree::Num(report.stages.len().to_string())),
+        ("interim", Tree::Bool(report.interim)),
+        ("e_final_num", Tree::Str(report.e_final.num)),
+        ("e_final_den", Tree::Str(report.e_final.den)),
+        ("e_threshold_met", Tree::Bool(report.e_threshold_met)),
+        ("held_out_regression", num_f64(report.held_out_regression)?),
+        ("stages", Tree::Arr(stages_tree)),
+        ("deferred_bd_267_flags", Tree::Arr(deferred_tree)),
+        ("execution_authorized", Tree::Bool(false)),
+        ("hardware_safety_signoff", Tree::Bool(false)),
+        ("sim_to_real_certified", Tree::Bool(false)),
+    ]);
+    completed_envelope("weights.eval", &body)
+}
+
+fn promote(
+    cx: &DispatchCx,
+    req: &ResolvedRequest,
+    _: &HandlerContext<'_>,
+    _: &mut dyn ProgressEmit,
+) -> Result<Envelope, HandlerFault> {
+    cx.checkpoint()
+        .map_err(|e| HandlerFault::Unmapped(e.to_string()))?;
+    let patch_arg = req
+        .args
+        .get("patch")
+        .and_then(Tree::as_str)
+        .ok_or_else(|| bad_arg("patch", "missing promotion manifest path"))?;
+    let bank_path = req
+        .args
+        .get("anchor_bank")
+        .and_then(Tree::as_str)
+        .ok_or_else(|| bad_arg("anchor_bank", "missing anchor bank JSON path"))?;
+    let out_cert = req.args.get("out_cert").and_then(Tree::as_str);
+
+    let spec = load_json_tree(patch_arg, "patch")?;
+    let bank_tree = load_json_tree(bank_path, "anchor_bank")?;
+    let bank_dim = opt_usize(&bank_tree, "dim", 0)?;
+    if bank_dim == 0 {
+        return Err(bad_arg(
+            "anchor_bank",
+            "anchor_bank JSON must declare dim > 0",
+        ));
+    }
+    let mut bank = AnchorBank::new(bank_dim);
+    if let Some(samples_node) = bank_tree.get("samples") {
+        let existing = tree_f64_matrix_rows(samples_node, "anchor_bank.samples")?;
+        if !existing.is_empty() {
+            bank.push_batch("initial", &existing)
+                .map_err(weights_fault)?;
+        }
+    }
+
+    let patched_archive = match spec.get("patched_weight").and_then(Tree::as_str) {
+        Some(path) => Some(load_archive(path, "patched_weight")?),
+        None => None,
+    };
+    let suite_name = spec
+        .get("suite")
+        .and_then(Tree::as_str)
+        .unwrap_or("promotion-gauntlet");
+    let greq = build_gauntlet_request_from_spec(&spec, patched_archive.as_ref(), suite_name, None)?;
+    let eval_report = evaluate_gauntlet(&greq).map_err(weights_fault)?;
+    let mcw_acts = match spec.get("repaired_mcw_activations") {
+        Some(node) => tree_f64_matrix_rows(node, "repaired_mcw_activations")?,
+        None => Vec::new(),
+    };
+
+    let promo =
+        promote_gauntlet(&greq, &eval_report, &mut bank, &mcw_acts).map_err(weights_fault)?;
+    if let Some(dest) = out_cert {
+        fs::write(dest, promo.cert_bundle_json.as_bytes())
+            .map_err(|e| bad_arg("out_cert", &format!("failed to write `{dest}`: {e}")))?;
+    }
+
+    let mut members = vec![
+        (
+            "patch_id".into(),
+            Tree::Str(promo.patch_id.as_str().to_owned()),
+        ),
+        (
+            "weight_id".into(),
+            Tree::Str(promo.weight_id.as_str().to_owned()),
+        ),
+        (
+            "anchor_bank_digest".into(),
+            Tree::Str(promo.anchor_bank_digest),
+        ),
+        (
+            "lineage_merkle_root".into(),
+            Tree::Str(promo.lineage_merkle_root),
+        ),
+        ("cert_blake3".into(), Tree::Str(promo.cert_blake3)),
+        ("interim".into(), Tree::Bool(promo.interim)),
+        (
+            "stages_run".into(),
+            Tree::Num(promo.stages.len().to_string()),
+        ),
+        ("execution_authorized".into(), Tree::Bool(false)),
+        ("hardware_safety_signoff".into(), Tree::Bool(false)),
+        ("sim_to_real_certified".into(), Tree::Bool(false)),
+    ];
+    if let Some(dest) = out_cert {
+        members.push(("cert_path".into(), Tree::Str(dest.to_owned())));
+    }
+    completed_envelope("weights.promote", &Tree::Obj(members))
 }

@@ -61,6 +61,24 @@ pub struct DenseLayer {
     pub activation: Activation,
 }
 
+impl DenseLayer {
+    /// Deterministic single-layer forward pass `act(W x + b)`.
+    pub fn forward(&self, input: &[f64]) -> Result<Vec<f64>, WeightsError> {
+        if self.weight.cols != input.len() || self.bias.len() != self.weight.rows {
+            return Err(WeightsError::ShapeMismatch {
+                context: format!("DenseLayer `{}`", self.name),
+                expected: vec![self.weight.rows, self.weight.cols],
+                observed: vec![self.bias.len(), input.len()],
+            });
+        }
+        let z = self.weight.mul_vec(input)?;
+        Ok(z.iter()
+            .zip(self.bias.iter())
+            .map(|(zi, bi)| self.activation.apply(zi + bi))
+            .collect())
+    }
+}
+
 /// Pure safe-Rust modular action head supporting deterministic forward passes,
 /// intermediate activation taps, and exact analytical input-output Jacobians.
 #[derive(Debug, Clone, PartialEq)]

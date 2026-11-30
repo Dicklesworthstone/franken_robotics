@@ -193,6 +193,10 @@ fn live_wm_audit_physics_export_and_518_privacy_gate() {
         "wm.export-audit",
         "wm.rollout",
         "wm.render-set",
+        "wm.dream-vs-referee",
+        "wm.decode-check",
+        "wm.head-refine",
+        "wm.probe-latent",
     ] {
         let entry = lookup(name).unwrap();
         let raw = lookup_schema(entry.input_schema.as_str()).unwrap();
@@ -264,18 +268,237 @@ fn live_wm_audit_physics_export_and_518_privacy_gate() {
     assert_eq!(env_leak.refusal_code(), Some("FROB-REF-518"));
     assert!(env_leak.as_str().contains("private-derived-tensor"));
 
-    // 3. M6 wm.rollout honestly returns FROB-REF-724 (exit 5).
+    // 3. Live UWM-03/10 wm.rollout with real SafeTensors Ackermann head + safety shield.
+    use frob_weights::TensorDtype;
+    use frob_weights::safetensors::{SafeTensorsArchive, TensorData};
+    let head_path = tmp.join("ackermann_head.safetensors");
+    let mut ht = BTreeMap::new();
+    ht.insert(
+        "head.weight".to_owned(),
+        TensorData::from_f64(vec![3, 4], &[2.0; 12], TensorDtype::F64).unwrap(),
+    );
+    let head_arch = SafeTensorsArchive {
+        metadata: BTreeMap::new(),
+        tensors: ht,
+    };
+    fs::write(&head_path, head_arch.encode_canonical().unwrap()).unwrap();
     let env_rollout = exec(
         "wm.rollout",
         Tree::Obj(vec![
             ("model".into(), Tree::Str("nexar-1b".into())),
-            ("head".into(), Tree::Str("head.safetensors".into())),
+            (
+                "head".into(),
+                Tree::Str(head_path.to_string_lossy().into_owned()),
+            ),
             ("design".into(), Tree::Str("ackermann-a".into())),
+            ("ticks".into(), Tree::Num("12".into())),
             ("idempotency_key".into(), Tree::Str("wmr-test-1".into())),
         ]),
     );
-    assert_eq!(env_rollout.exit().code(), 5);
-    assert_eq!(env_rollout.refusal_code(), Some("FROB-REF-724"));
+    assert_eq!(
+        env_rollout.exit().code(),
+        0,
+        "wm.rollout failed: {}",
+        env_rollout.as_str()
+    );
+    assert!(env_rollout.as_str().contains("\"ticks_completed\":12"));
+
+    // 4. Live UWM-03 wm.dream-vs-referee trust horizon.
+    let clips_path = tmp.join("dream_clips.json");
+    let mut ref_pts = Vec::new();
+    let mut cand_pts = Vec::new();
+    for i in 0..=30 {
+        let t = i as f64 * 0.1;
+        ref_pts.push(format!("[{:.3},0.0,{:.3}]", 10.0 * t, t));
+        cand_pts.push(format!("[{:.3},{:.4},{:.3}]", 10.0 * t, 0.2 * t * t, t));
+    }
+    fs::write(
+        &clips_path,
+        format!(
+            r#"{{"mu":0.85,"referee":[{}],"candidates":[{{"probability":1.0,"waypoints":[{}]}}]}}"#,
+            ref_pts.join(","),
+            cand_pts.join(",")
+        ),
+    )
+    .unwrap();
+    let env_dream = exec(
+        "wm.dream-vs-referee",
+        Tree::Obj(vec![
+            ("model".into(), Tree::Str("nexar-1b".into())),
+            (
+                "clips".into(),
+                Tree::Str(clips_path.to_string_lossy().into_owned()),
+            ),
+            ("horizons".into(), Tree::Str("0.5,2.0,3.0".into())),
+            ("tol_m".into(), Tree::Str("1.0".into())),
+            ("idempotency_key".into(), Tree::Str("wmd-test-1".into())),
+        ]),
+    );
+    assert_eq!(
+        env_dream.exit().code(),
+        0,
+        "wm.dream-vs-referee failed: {}",
+        env_dream.as_str()
+    );
+    let h_star = env_dream
+        .tree()
+        .get("result")
+        .and_then(|r| r.get("trust_horizon_s"))
+        .and_then(Tree::as_f64)
+        .unwrap();
+    assert!((h_star - 2.0).abs() < 1e-9, "expected h*=2.0, got {h_star}");
+
+    // 5. Live UWM-04 wm.decode-check: refuses encoder-only with FROB-REF-516, accepts valid decoder.
+    let clip_dec = tmp.join("dec_clip.json");
+    let pert_no_dec = tmp.join("pert_no_dec.json");
+    let pert_ok = tmp.join("pert_ok.json");
+    fs::write(&clip_dec, br#"{"base_decoded":[0.5,0.5,0.5]}"#).unwrap();
+    fs::write(
+        &pert_no_dec,
+        br#"{"has_video_decoder":false,"cosmetic_decoded":[0.5,0.5,0.5],"causal_decoded":[0.9,0.1,0.8]}"#,
+    )
+    .unwrap();
+    fs::write(
+        &pert_ok,
+        br#"{"has_video_decoder":true,"cosmetic_decoded":[0.51,0.49,0.5],"causal_decoded":[0.9,0.1,0.8]}"#,
+    )
+    .unwrap();
+    let env_516 = exec(
+        "wm.decode-check",
+        Tree::Obj(vec![
+            ("model".into(), Tree::Str("nexar-1b".into())),
+            (
+                "clip".into(),
+                Tree::Str(clip_dec.to_string_lossy().into_owned()),
+            ),
+            (
+                "perturbations".into(),
+                Tree::Str(pert_no_dec.to_string_lossy().into_owned()),
+            ),
+            ("idempotency_key".into(), Tree::Str("wmdc-516".into())),
+        ]),
+    );
+    assert_eq!(env_516.exit().code(), 3);
+    assert_eq!(env_516.refusal_code(), Some("FROB-REF-516"));
+
+    let env_dec_ok = exec(
+        "wm.decode-check",
+        Tree::Obj(vec![
+            ("model".into(), Tree::Str("nexar-1b".into())),
+            (
+                "clip".into(),
+                Tree::Str(clip_dec.to_string_lossy().into_owned()),
+            ),
+            (
+                "perturbations".into(),
+                Tree::Str(pert_ok.to_string_lossy().into_owned()),
+            ),
+            ("idempotency_key".into(), Tree::Str("wmdc-ok".into())),
+        ]),
+    );
+    assert_eq!(env_dec_ok.exit().code(), 0, "got: {}", env_dec_ok.as_str());
+    assert!(env_dec_ok.as_str().contains("\"cosmetic_invariant\":true"));
+
+    // 6. Live UWM-04 wm.head-refine (Nexar World Model <-> frob-weights WSP closed loop).
+    let refine_spec = tmp.join("head_refine.json");
+    let refined_out = tmp.join("head_refined.safetensors");
+    fs::write(
+        &refine_spec,
+        format!(
+            r#"{{"target_tensor":"head.weight","delta_z":[0.0,0.0,0.0,2.0],"delta_action":[-0.3,0.4,0.1],"nominal_anchors":[[1.0,0.0,0.0,0.0],[0.0,1.0,0.0,0.0]],"out":"{}"}}"#,
+            refined_out.display()
+        ),
+    )
+    .unwrap();
+    let env_ref = exec(
+        "wm.head-refine",
+        Tree::Obj(vec![
+            ("model".into(), Tree::Str("nexar-1b".into())),
+            (
+                "head".into(),
+                Tree::Str(head_path.to_string_lossy().into_owned()),
+            ),
+            (
+                "suite".into(),
+                Tree::Str(refine_spec.to_string_lossy().into_owned()),
+            ),
+            ("idempotency_key".into(), Tree::Str("wmhr-1".into())),
+        ]),
+    );
+    assert_eq!(env_ref.exit().code(), 0, "got: {}", env_ref.as_str());
+    assert!(refined_out.is_file());
+
+    // 7. Live UWM-08 & UWM-09 wm.probe-latent modes `causal` (LEACE) and `domain-gap` (MMD^2).
+    let causal_path = tmp.join("causal_probe.json");
+    let mut l_rows = Vec::new();
+    let mut t_rows = Vec::new();
+    for i in 0..24 {
+        let v = -3.0 + 6.0 * (i as f64 / 23.0);
+        let n1 = ((i * 7) % 11) as f64 * 0.03 - 0.15;
+        let n2 = ((i * 13) % 17) as f64 * 0.05 - 0.4;
+        l_rows.push(format!(
+            "[{:.4},{:.4},{:.4},{:.4}]",
+            0.9 * v + n1,
+            -0.3 * v,
+            n2,
+            n1 - n2
+        ));
+        t_rows.push(format!("{v:.4}"));
+    }
+    fs::write(
+        &causal_path,
+        format!(
+            r#"{{"latents":[{}],"targets":[{}],"head_weights":[-0.5,0.2,0.0,0.0],"target_slope":-0.5,"slope_tolerance":0.15}}"#,
+            l_rows.join(","),
+            t_rows.join(",")
+        ),
+    )
+    .unwrap();
+    let env_causal = exec(
+        "wm.probe-latent",
+        Tree::Obj(vec![
+            ("model".into(), Tree::Str("nexar-1b".into())),
+            ("mode".into(), Tree::Str("causal".into())),
+            (
+                "cache".into(),
+                Tree::Str(causal_path.to_string_lossy().into_owned()),
+            ),
+            ("idempotency_key".into(), Tree::Str("wmp-causal".into())),
+        ]),
+    );
+    assert_eq!(env_causal.exit().code(), 0, "got: {}", env_causal.as_str());
+    assert!(env_causal.as_str().contains("\"causal_verdict_pass\":true"));
+
+    let dg_path = tmp.join("domain_gap.json");
+    fs::write(
+        &dg_path,
+        r#"{
+            "real_latents":[[0.0,0.0],[0.1,0.2],[-0.1,0.1],[0.2,-0.1],[0.0,0.1],[-0.2,0.0],[0.1,-0.2],[-0.1,-0.1]],
+            "render_latents":[[0.05,0.02],[0.12,0.18],[-0.08,0.09],[0.18,-0.07],[0.02,0.08],[-0.15,0.03],[0.09,-0.18],[-0.09,-0.08]],
+            "ranking_real":[1.0,2.0,3.0,4.0,5.0,6.0,7.0,8.0],
+            "ranking_render":[1.0,2.0,4.0,3.0,5.0,6.0,7.0,8.0]
+        }"#,
+    )
+    .unwrap();
+    let env_dg = exec(
+        "wm.probe-latent",
+        Tree::Obj(vec![
+            ("model".into(), Tree::Str("nexar-1b".into())),
+            ("mode".into(), Tree::Str("domain-gap".into())),
+            (
+                "cache".into(),
+                Tree::Str(dg_path.to_string_lossy().into_owned()),
+            ),
+            ("idempotency_key".into(), Tree::Str("wmp-dg".into())),
+        ]),
+    );
+    assert_eq!(env_dg.exit().code(), 0, "got: {}", env_dg.as_str());
+    assert!(
+        env_dg
+            .as_str()
+            .contains("\"gate_scope\":\"in-support-only\"")
+    );
+    assert!(env_dg.as_str().contains("\"passed\":true"));
 }
 
 #[cfg(feature = "handlers")]

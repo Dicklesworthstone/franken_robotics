@@ -239,6 +239,7 @@ fn live_weights_inspect_patch_and_diff_roundtrip() {
         "weights.patch",
         "weights.diff",
         "weights.eval",
+        "weights.promote",
     ] {
         let entry = lookup(name).unwrap();
         let raw = lookup_schema(entry.input_schema.as_str()).unwrap();
@@ -325,22 +326,125 @@ fn live_weights_inspect_patch_and_diff_roundtrip() {
     );
     assert!(env_diff.as_str().contains("ackermann_cap"));
 
-    // 4. M1 weights.eval honestly returns FROB-REF-724 (exit 5).
+    // 4. Live UWSP-04 weights.eval (Stages 1..4) and weights.promote (Stage 5 + frob.cert/1 bundle).
+    let suite_path = tmp.join("gauntlet_suite.json");
+    fs::write(
+        &suite_path,
+        format!(
+            r#"{{
+                "suite": "split-mu-ackermann",
+                "parent_weight": "{}",
+                "patched_weight": "{}",
+                "params_total": 256,
+                "params_modified": 4,
+                "edit_dof": 4,
+                "params_appended": 0,
+                "ulp_fidelity_ratio": 0.99,
+                "anchor_leakage": 0.0001,
+                "eps_leak": 0.01,
+                "symmetry_defect": 0.0001,
+                "eps_sym": 0.01,
+                "alpha_den": 20,
+                "max_regression": 0.005,
+                "paired_outcomes": [
+                    {{"baseline_error":0.8,"patched_error":0.1}},
+                    {{"baseline_error":0.8,"patched_error":0.1}},
+                    {{"baseline_error":0.8,"patched_error":0.1}},
+                    {{"baseline_error":0.8,"patched_error":0.1}},
+                    {{"baseline_error":0.8,"patched_error":0.1}},
+                    {{"baseline_error":0.8,"patched_error":0.1}},
+                    {{"baseline_error":0.8,"patched_error":0.1}},
+                    {{"baseline_error":0.8,"patched_error":0.1}},
+                    {{"baseline_error":0.8,"patched_error":0.1}},
+                    {{"baseline_error":0.8,"patched_error":0.1}},
+                    {{"baseline_error":0.8,"patched_error":0.1}},
+                    {{"baseline_error":0.8,"patched_error":0.1}}
+                ],
+                "held_out_outcomes": [
+                    {{"baseline_error":0.5,"patched_error":0.2}},
+                    {{"baseline_error":0.5,"patched_error":0.2}},
+                    {{"baseline_error":0.5,"patched_error":0.2}},
+                    {{"baseline_error":0.5,"patched_error":0.2}}
+                ],
+                "cosmetic_twin_margins": [0.9, 0.85],
+                "physical_safe_margins": [-0.4, -0.5],
+                "trigger_threshold": 0.5,
+                "repaired_mcw_activations": [[0.5, -0.2, 0.1]]
+            }}"#,
+            base_path.display(),
+            patched_path.display()
+        ),
+    )
+    .unwrap();
+
     let env_eval = exec(
         "weights.eval",
         Tree::Obj(vec![
             (
                 "weight".into(),
-                Tree::Str(
-                    "w:0000000000000000000000000000000000000000000000000000000000000000".into(),
-                ),
+                Tree::Str(patched_path.to_string_lossy().into_owned()),
             ),
-            ("suite".into(), Tree::Str("split-mu".into())),
+            (
+                "suite".into(),
+                Tree::Str(suite_path.to_string_lossy().into_owned()),
+            ),
             ("idempotency_key".into(), Tree::Str("we-test-1".into())),
         ]),
     );
-    assert_eq!(env_eval.exit().code(), 5);
-    assert_eq!(env_eval.refusal_code(), Some("FROB-REF-724"));
+    assert_eq!(
+        env_eval.exit().code(),
+        0,
+        "weights.eval failed: {}",
+        env_eval.as_str()
+    );
+    assert_eq!(
+        env_eval
+            .tree()
+            .get("result")
+            .and_then(|r| r.get("passed"))
+            .and_then(Tree::as_bool),
+        Some(true)
+    );
+    assert_eq!(
+        env_eval
+            .tree()
+            .get("result")
+            .and_then(|r| r.get("interim"))
+            .and_then(Tree::as_bool),
+        Some(true)
+    );
+
+    let bank_path = tmp.join("anchor_bank.json");
+    let cert_path = tmp.join("patch_audit.frobcert");
+    fs::write(&bank_path, r#"{"dim":3,"samples":[[1.0,0.0,0.0]]}"#).unwrap();
+    let env_promo = exec(
+        "weights.promote",
+        Tree::Obj(vec![
+            (
+                "patch".into(),
+                Tree::Str(suite_path.to_string_lossy().into_owned()),
+            ),
+            (
+                "anchor_bank".into(),
+                Tree::Str(bank_path.to_string_lossy().into_owned()),
+            ),
+            (
+                "out_cert".into(),
+                Tree::Str(cert_path.to_string_lossy().into_owned()),
+            ),
+            ("idempotency_key".into(), Tree::Str("wp-promo-1".into())),
+        ]),
+    );
+    assert_eq!(
+        env_promo.exit().code(),
+        0,
+        "weights.promote failed: {}",
+        env_promo.as_str()
+    );
+    let cert_bytes = fs::read_to_string(&cert_path).expect("cert bundle written");
+    assert!(cert_bytes.contains("\"kind\":\"weight-patch-audit\""));
+    assert!(cert_bytes.contains("\"claim_carries_interim\":true"));
+    assert!(cert_bytes.contains("\"execution_authorized\":false"));
 }
 
 #[cfg(feature = "handlers")]

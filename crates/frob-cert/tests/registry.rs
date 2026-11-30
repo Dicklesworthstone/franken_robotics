@@ -50,10 +50,23 @@ fn collect_files_with_ext(dir: &Path, exts: &[&str], out: &mut Vec<PathBuf>) {
 
 #[test]
 fn registry_has_28_kinds() {
-    assert_eq!(REGISTRY.len(), 28, "frob.cert.kinds/1 must list exactly 28 kinds");
+    assert_eq!(
+        REGISTRY.len(),
+        28,
+        "frob.cert.kinds/1 must list exactly 28 kinds"
+    );
     for row in REGISTRY {
-        assert_eq!(row.version(), 1, "baseline row {} must start at version 1", row.name());
-        assert!(!row.scopes().is_empty(), "row {} must declare at least one scope", row.name());
+        assert_eq!(
+            row.version(),
+            1,
+            "baseline row {} must start at version 1",
+            row.name()
+        );
+        assert!(
+            !row.scopes().is_empty(),
+            "row {} must declare at least one scope",
+            row.name()
+        );
         assert!(!row.recomputes().is_empty());
         assert!(!row.checker_bead().is_empty());
         assert!(!row.payload_schema().is_empty());
@@ -288,10 +301,7 @@ fn rule_ids_closed() {
     for &rule in RULE_CATALOGUE {
         let s = rule.as_str();
         assert!(seen_str.insert(s), "duplicate RuleId string {s:?}");
-        assert!(
-            s.is_ascii(),
-            "RuleId {s:?} must be ASCII"
-        );
+        assert!(s.is_ascii(), "RuleId {s:?} must be ASCII");
         let (area, suffix) = s
             .split_once('.')
             .unwrap_or_else(|| panic!("RuleId {s:?} must be <area>.<rule>"));
@@ -428,7 +438,10 @@ fn trace_witness_certified_rejects() {
 
 #[test]
 fn generated_document_matches_table() {
-    let doc_path = repo_root().join("docs").join("registries").join("cert-kinds.md");
+    let doc_path = repo_root()
+        .join("docs")
+        .join("registries")
+        .join("cert-kinds.md");
     let committed = fs::read_to_string(&doc_path)
         .unwrap_or_else(|e| panic!("failed to read {}: {e}", doc_path.display()));
     let generated = render_registry_markdown();

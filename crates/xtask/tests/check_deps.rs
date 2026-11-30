@@ -1608,3 +1608,54 @@ fn clean_tree_passes_check_deps() {
         Some(true)
     );
 }
+
+#[test]
+fn xtask_tooling_allowlist_rejects_unpinned_unlisted_and_wrong_crate() {
+    // Negative controls (UBR-02): xtask's tooling allowlist admits ONLY exact-pinned
+    // `semver` (normal), `unicode-normalization` (normal), and `regex-lite` (dev) on `xtask`.
+    let fx = DepFixture::new("xtask-allowlist-neg");
+    fx.add_reg_crate("semver", "1.0.28", "", false);
+    fx.add_reg_crate("regex-lite", "0.1.9", "", false);
+    fx.add_reg_crate("rand", "0.8.5", "", false);
+    fx.write_cargo_config();
+    fx.write_workspace(&["crates/xtask", "crates/frob-core"], &[]);
+    // Plant 1: unpinned `semver = "1.0"`, Plant 2: `regex-lite` in normal deps, Plant 3: unlisted `rand`.
+    fx.write_crate(
+        "crates/xtask",
+        "xtask",
+        "7",
+        5,
+        "[dependencies]\nsemver = \"1.0\"\nregex-lite = \"=0.1.9\"\nrand = \"=0.8.5\"\n",
+        "",
+    );
+    // Plant 4: non-xtask core crate depending on exact-pinned `semver`.
+    fx.write_crate(
+        "crates/frob-core",
+        "frob-core",
+        "0",
+        1,
+        "[dependencies]\nsemver = \"=1.0.28\"\n",
+        "",
+    );
+    fx.write_stack_lock("");
+    fx.generate_lockfile(&fx.repo);
+
+    let out = check_deps(&fx.repo, &[WorkspaceRoot::core(&fx.repo)]).expect("check_deps");
+    let subjects: BTreeSet<String> = out
+        .findings
+        .iter()
+        .filter(|f| f.rule == RULE_L5_THIRD_PARTY)
+        .map(|f| f.subject.clone())
+        .collect();
+    for expected in [
+        "xtask -> semver",
+        "xtask -> regex-lite",
+        "xtask -> rand",
+        "frob-core -> semver",
+    ] {
+        assert!(
+            subjects.contains(expected),
+            "expected L-5.third-party for `{expected}`, got {subjects:?}"
+        );
+    }
+}

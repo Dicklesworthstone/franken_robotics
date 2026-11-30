@@ -161,6 +161,15 @@ fn wsp_family_exit_rule_rejects_wrong_exit() {
         RefusalRegistry::from_bytes(planted.as_bytes()),
         Err(RefusalRegistryError::ExitMismatch { ref row, observed: 4, .. }) if row == "FROB-REF-504"
     ));
+
+    // Negative control: planted duplicate code FROB-REF-503 fails load.
+    let dup = format!(
+        "{EMBEDDED_REFUSALS_TOML}\n[[refusal]]\ncode = \"FROB-REF-503\"\nmeaning = \"dup\"\ndefined_in = \"§48.1\"\nexit = 3\nretry = \"after-change\"\nrepairs = [\"r1\", \"r2\"]\nraised_by = [\"UWSP-01\"]\n"
+    );
+    assert!(matches!(
+        RefusalRegistry::from_bytes(dup.as_bytes()),
+        Err(RefusalRegistryError::DuplicateRefusalCode { ref code, .. }) if code == "FROB-REF-503"
+    ));
 }
 
 #[test]
@@ -208,6 +217,36 @@ fn row_509_reasons_in_check_order() {
         );
         last_idx = pos + reason.len();
     }
+
+    // No `weights.*` verb row in registries/verbs.toml may list sensor refusal FROB-REF-443.
+    let verbs_bytes = fs::read(repo_root().join("registries/verbs.toml"))
+        .expect("registries/verbs.toml must exist");
+    let verbs_tbl = toml::parse(&verbs_bytes).expect("registries/verbs.toml must parse");
+    let mut vf = Fields::new(verbs_tbl, "verbs.toml");
+    let verb_rows = vf.require_array("verb").expect("verbs.toml [[verb]] array");
+    let mut weights_verb_count = 0usize;
+    for sp in verb_rows {
+        let Some(tbl) = sp.value.as_table() else {
+            continue;
+        };
+        if tbl.get("cluster").and_then(|v| v.as_str()) == Some("weights") {
+            weights_verb_count += 1;
+            if let Some(refs) = tbl.get("refusals").and_then(|v| v.as_array()) {
+                for r in refs {
+                    assert_ne!(
+                        r.value.as_str(),
+                        Some("FROB-REF-443"),
+                        "weights verb {:?} must not list FROB-REF-443",
+                        tbl.get("name").and_then(|v| v.as_str())
+                    );
+                }
+            }
+        }
+    }
+    assert!(
+        weights_verb_count >= 1,
+        "expected registered weights cluster rows in registries/verbs.toml"
+    );
 }
 
 #[test]

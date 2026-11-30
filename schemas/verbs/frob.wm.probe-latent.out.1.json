@@ -25,6 +25,8 @@
         "additionalProperties": false
       }
     },
+    "causal": {"type": "object"},
+    "domain_gap": {"type": "object"},
     "execution_authorized": {"const": false},
     "hardware_safety_signoff": {"const": false},
     "sim_to_real_certified": {"const": false}

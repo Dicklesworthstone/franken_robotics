@@ -560,9 +560,8 @@ mod tests {
                 kind
             ))));
         }
-        let denied = DispatchError::Socket(SocketError::Io(Error::from(
-            ErrorKind::PermissionDenied,
-        )));
+        let denied =
+            DispatchError::Socket(SocketError::Io(Error::from(ErrorKind::PermissionDenied)));
         assert!(
             !is_daemon_unreachable_err(&denied),
             "socket access failures must not bypass the configured daemon"
@@ -625,7 +624,10 @@ mod tests {
             BufReader::new(stream)
                 .read_line(&mut request_line)
                 .expect("receive complete request");
-            assert!(request_line.ends_with('\n'), "request frame must be complete");
+            assert!(
+                request_line.ends_with('\n'),
+                "request frame must be complete"
+            );
             Tree::parse(request_line.as_bytes()).expect("valid request JSON");
             // A daemon can execute a complete request and lose its reply. Closing
             // without an envelope must never cause the client to rerun the handler.

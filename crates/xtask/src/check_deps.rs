@@ -1326,6 +1326,26 @@ fn check_serde_boundary(pkg: &PackageMeta, dep: &DeclaredDep, findings: &mut Vec
     }
 }
 
+/// Exact-pinned verification tooling crates admitted strictly for the `xtask` checker binary
+/// (`Layer::Core(7)`, `UBR-02`). Any non-`xtask` core crate, any unlisted crate on `xtask`,
+/// any non-exact requirement, or a dev-only entry in `[dependencies]` still fails `L-5.third-party`.
+pub const XTASK_TOOLING_ALLOWLIST: &[(&str, DepKind)] = &[
+    ("semver", DepKind::Normal),
+    ("unicode-normalization", DepKind::Normal),
+    ("regex-lite", DepKind::Dev),
+];
+
+fn is_admitted_xtask_tooling_dep(pkg: &PackageMeta, dep: &DeclaredDep) -> bool {
+    let is_git = dep.source.as_deref().is_some_and(|s| s.starts_with("git+"));
+    pkg.name == "xtask"
+        && dep.path.is_none()
+        && !is_git
+        && is_exact_semver(&dep.req)
+        && XTASK_TOOLING_ALLOWLIST
+            .iter()
+            .any(|&(name, kind)| dep.name == name && dep.kind == kind)
+}
+
 fn check_foundation_and_third_party(
     pkg: &PackageMeta,
     dep: &DeclaredDep,
@@ -1334,6 +1354,9 @@ fn check_foundation_and_third_party(
     stack_lock: &StackLock,
     findings: &mut Vec<Finding>,
 ) {
+    if from_is_core && is_admitted_xtask_tooling_dep(pkg, dep) {
+        return;
+    }
     let Some(row) = match_foundation_row(dep, stack_lock) else {
         if dep.path.is_some() {
             findings.push(Finding {

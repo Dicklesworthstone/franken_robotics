@@ -6,6 +6,9 @@
   "properties": {
     "model": {"type": "string", "minLength": 1},
     "cosmetic_invariant": {"type": "boolean"},
+    "cosmetic_delta_l2": {"type": "number", "minimum": 0},
+    "causal_delta_l2": {"type": "number", "minimum": 0},
+    "separation_ratio": {"type": "number", "minimum": 0},
     "execution_authorized": {"const": false},
     "hardware_safety_signoff": {"const": false},
     "sim_to_real_certified": {"const": false}

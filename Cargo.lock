@@ -689,6 +689,7 @@ dependencies = [
  "frob-fsim",
  "frob-kir",
  "frob-lie",
+ "frob-scene",
  "frob-verbs",
 ]
 

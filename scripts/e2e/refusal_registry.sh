@@ -34,8 +34,8 @@ for path in registries/refusals.toml registries/refusal_allocations.toml "${prin
 done
 run_refusal_printout_check() {
   local name="$1"
-  shift
-  e2e_cmd --name "${name}" "$@" -- \
+  local expect_exit="${2:-0}"
+  e2e_cmd --name "${name}" --expect-exit "${expect_exit}" -- \
     env "CARGO_TARGET_DIR=${TARGET_BASE}/xtask" \
     cargo run --offline -j 1 -p xtask -- \
     check-generated --generator refusal-printout --root "${scratch}" --json
@@ -56,7 +56,7 @@ METRICS
 fi
 
 printf '<!-- planted hand edit -->\n' >> "${scratch}/${printout}"
-run_refusal_printout_check "refusal_printout_edit" --expect-exit 2
+run_refusal_printout_check "refusal_printout_edit" 2
 
 if [ "${E2E_DRY_RUN:-0}" = "1" ]; then exit 0; fi
 caught=0

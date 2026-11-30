@@ -103,6 +103,8 @@ gauntlet-mutations = [
     "frob-kir/conformance",
     "dep:frob-lie",
     "frob-lie/conformance",
+    "dep:frob-scene",
+    "frob-scene/conformance",
     "dep:frob-verbs",
     "frob-verbs/conformance",
 ]
@@ -126,6 +128,7 @@ frob-core = { path = "../frob-core", features = ["test-support"] }
 frob-fsim = { path = "../frob-fsim", default-features = false, optional = true }
 frob-kir = { path = "../frob-kir", default-features = false, optional = true }
 frob-lie = { path = "../frob-lie", optional = true }
+frob-scene = { path = "../frob-scene", optional = true }
 frob-verbs = { path = "../frob-verbs", default-features = false, optional = true }
 
 [lints]

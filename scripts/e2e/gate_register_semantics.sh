@@ -43,23 +43,29 @@ VALIDATE_BIN="${CARGO_DIR}/debug/examples/validate_register"
 mkdir -p "${CARGO_DIR}"
 
 ACTIVE_PLANT=""
-for _cand_plant in \
-  pass-without-control \
-  control-not-caught \
-  self-certified \
-  evidence-unresolved \
-  target-as-measurement \
-  claim-not-one-of-seven \
-  no-claim-on-non-reality \
-  blocked-without-question \
-  killed-without-decision \
-  duplicate-id \
-  reused-id; do
-  if e2e_plant "${_cand_plant}"; then
-    ACTIVE_PLANT="${_cand_plant}"
-    break
-  fi
-done
+if e2e_plant "pass-without-control"; then
+  ACTIVE_PLANT="pass-without-control"
+elif e2e_plant "control-not-caught"; then
+  ACTIVE_PLANT="control-not-caught"
+elif e2e_plant "self-certified"; then
+  ACTIVE_PLANT="self-certified"
+elif e2e_plant "evidence-unresolved"; then
+  ACTIVE_PLANT="evidence-unresolved"
+elif e2e_plant "target-as-measurement"; then
+  ACTIVE_PLANT="target-as-measurement"
+elif e2e_plant "claim-not-one-of-seven"; then
+  ACTIVE_PLANT="claim-not-one-of-seven"
+elif e2e_plant "no-claim-on-non-reality"; then
+  ACTIVE_PLANT="no-claim-on-non-reality"
+elif e2e_plant "blocked-without-question"; then
+  ACTIVE_PLANT="blocked-without-question"
+elif e2e_plant "killed-without-decision"; then
+  ACTIVE_PLANT="killed-without-decision"
+elif e2e_plant "duplicate-id"; then
+  ACTIVE_PLANT="duplicate-id"
+elif e2e_plant "reused-id"; then
+  ACTIVE_PLANT="reused-id"
+fi
 
 # Exact BLAKE3 digest of the 3-byte JSON receipt "{}\n".
 VALID_RECEIPT_HEX="a7c4d54776fcb179f048728766a52d75dc450cc2a5072b7e2c238aa9b2cff3b6"

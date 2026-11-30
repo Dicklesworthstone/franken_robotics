@@ -392,6 +392,17 @@ pub fn run_mutation_control(
     let combined = format!("{stdout}\n{stderr}");
 
     if output.status.success() {
+        // A libtest binary whose filter matched zero tests exits 0 with
+        // `running 0 tests`; never mistake an empty filter match for a
+        // mutant that passed every entry.
+        if stdout.contains("running 0 tests") {
+            return ControlEval::Stale {
+                detail: format!(
+                    "mutant build `{}` matched 0 tests under route {route:?} (empty test filter match)",
+                    control.id
+                ),
+            };
+        }
         return ControlEval::DidNotFail {
             detail: format!(
                 "mutant build `{}` passed all entries under route {route:?}",

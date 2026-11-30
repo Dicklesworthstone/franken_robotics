@@ -108,6 +108,11 @@ fn create_scratch_mutation_workspace(
     .expect("write crate Cargo.toml");
     fs::write(crate_dir.join("src/lib.rs"), lib_rs).expect("write crate lib.rs");
 
+    let harness_block = if tier_test_rs.contains("fn main(") {
+        "\n[[test]]\nname = \"g1_known_answers\"\npath = \"tests/g1_known_answers.rs\"\nharness = false\n"
+    } else {
+        ""
+    };
     fs::write(
         conf_dir.join("Cargo.toml"),
         format!(
@@ -115,7 +120,7 @@ fn create_scratch_mutation_workspace(
 name = "frob-conformance"
 version = "0.1.0"
 edition = "2024"
-
+{harness_block}
 [features]
 default = []
 gauntlet-mutations = ["{crate_name}/conformance"]
@@ -428,8 +433,12 @@ pub fn value() -> f64 {
     0.9207
 }
 "#,
-        r#"#[test]
-fn demo_gate_row() {
+        r#"fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    assert!(
+        args.iter().any(|a| a == "GATE-DEMO-01"),
+        "expected gate filter GATE-DEMO-01, got {args:?}"
+    );
     assert!((frob_noop_mut::value() - 0.9207).abs() < 1e-4);
 }
 "#,
@@ -479,8 +488,12 @@ pub fn value() -> f64 {
     }
 }
 "#,
-        r#"#[test]
-fn demo_gate_row() {
+        r#"fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    assert!(
+        args.iter().any(|a| a == "GATE-DEMO-02"),
+        "expected gate filter GATE-DEMO-02, got {args:?}"
+    );
     assert!((frob_wrong_mut::value() - 0.9207).abs() < 1e-4);
 }
 "#,
@@ -501,6 +514,59 @@ fn demo_gate_row() {
     );
     assert!(!verdict.lines[0].status.counts_as_caught());
     assert!(verdict.lines[0].status.counts_as_missed());
+    assert_eq!(*verdict.gate_line.outcome(), GateOutcome::Fail);
+}
+
+#[test]
+fn zero_tests_matched_is_stale_not_missed() {
+    // Regression: when a libtest target receives a filter matching zero tests,
+    // `cargo test` exits 0 with `running 0 tests`. The runner must report `Stale`
+    // rather than falsely classifying an unexecuted filter as `Missed`.
+    let controls_toml = r#"schema = "frob.gauntlet.controls/1"
+
+[[control]]
+id = "NC-0509"
+seed = "CX-262"
+gate = ["GATE-DEMO-09"]
+kind = "mutation"
+target = "frob-zero-mut::compute"
+defect = "filter matches zero libtest cases"
+expect = "row reports 1.497"
+feature = "cx-zero"
+due = "M0"
+"#;
+    let ws = create_scratch_mutation_workspace(
+        "zero_tests_matched",
+        "frob-zero-mut",
+        "default = []\nconformance = []\ncx-zero = [\"conformance\"]\n",
+        r#"#[cfg(all(feature = "conformance", not(debug_assertions)))]
+compile_error!("conformance forbidden in release");
+
+pub fn value() -> f64 {
+    #[cfg(feature = "cx-zero")]
+    panic!("would fail if executed");
+    #[cfg(not(feature = "cx-zero"))]
+    {
+        0.9207
+    }
+}
+"#,
+        "#[test]\nfn unrelated_name() { assert!((frob_zero_mut::value() - 0.9207).abs() < 1e-4); }\n",
+        controls_toml,
+    );
+    let ctrls = parse_controls(controls_toml);
+    let mut cfg = ControlRunnerConfig::new(ws, Milestone::M0);
+    cfg.cargo_target_dir = Some(isolated_target_dir("zero-tests"));
+    cfg.allow_m0_host_standin = false;
+
+    let verdict = run_controls_for_gate_default("GATE-DEMO-09", true, &ctrls, &cfg);
+    assert_eq!(verdict.lines.len(), 1);
+    assert_eq!(
+        verdict.lines[0].status,
+        ControlStatus::Stale,
+        "empty libtest filter match must be Stale, not Missed: {:?}",
+        verdict.lines[0]
+    );
     assert_eq!(*verdict.gate_line.outcome(), GateOutcome::Fail);
 }
 

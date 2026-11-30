@@ -241,12 +241,17 @@ PY
 e2e_step "identifiers_unit_and_clean" "Run frob-conformance identifiers unit and clean-tree suite"
 
 ACTIVE_PLANT=""
-for cand in removed-gate redefined-refusal reused-ka unmapped-crate unresolved-citation; do
-  if e2e_plant "${cand}"; then
-    ACTIVE_PLANT="${cand}"
-    break
-  fi
-done
+if e2e_plant "removed-gate"; then
+  ACTIVE_PLANT="removed-gate"
+elif e2e_plant "redefined-refusal"; then
+  ACTIVE_PLANT="redefined-refusal"
+elif e2e_plant "reused-ka"; then
+  ACTIVE_PLANT="reused-ka"
+elif e2e_plant "unmapped-crate"; then
+  ACTIVE_PLANT="unmapped-crate"
+elif e2e_plant "unresolved-citation"; then
+  ACTIVE_PLANT="unresolved-citation"
+fi
 
 if [ -n "${ACTIVE_PLANT}" ]; then
   PLANT_SUBJ="${E2E_WORK_DIR}/subject_${ACTIVE_PLANT}"

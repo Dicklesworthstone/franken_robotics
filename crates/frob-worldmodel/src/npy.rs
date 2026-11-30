@@ -8,7 +8,8 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use frob_core::id::{Digest, hash_blob};
+use frob_core::id::Blake3;
+use frob_weights::domain_hash;
 use frob_weights::stride::{ByteStrides, NegativeStridePolicy};
 
 use crate::WorldModelError;
@@ -406,14 +407,14 @@ impl LatentCache {
         clip_digest_hex: &str,
         window_desc: &str,
         tap_layers: &[String],
-    ) -> Digest {
+    ) -> Blake3 {
         let mut sorted: Vec<&str> = tap_layers.iter().map(String::as_str).collect();
         sorted.sort_unstable();
         let preimage = format!(
             "{model_weight_id}|{clip_digest_hex}|{window_desc}|{}",
             sorted.join(",")
         );
-        hash_blob("frob.wm.latent_cache/1", preimage.as_bytes())
+        domain_hash("frob.wm.latent_cache/1", preimage.as_bytes())
     }
 
     fn entry_dir(&self, key_hex: &str) -> PathBuf {

@@ -5,8 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use frob_core::id::hash_blob;
-
+use crate::domain_hash_hex;
 use crate::linalg::Matrix;
 use crate::project::{AnchorBank, SymmetryMode, TikhonovProjector, apply_symmetry_projection};
 use crate::safetensors::{SafeTensorsArchive, TensorData};
@@ -850,7 +849,7 @@ pub fn apply_surgical_patch(
     }
 
     let patched_id = patched.compute_weight_id();
-    let patch_digest = hash_blob(
+    let patch_hex = domain_hash_hex(
         "frob.weightpatch/1",
         format!(
             "{}:{}:{}:{}",
@@ -861,7 +860,7 @@ pub fn apply_surgical_patch(
         )
         .as_bytes(),
     );
-    let patch_id = PatchId::from_hex_str(patch_digest.as_hex()).expect("64 hex");
+    let patch_id = PatchId::from_hex_str(&patch_hex).expect("64 hex");
 
     let patch = WeightPatch {
         patch_id,
@@ -982,7 +981,7 @@ pub fn compose_patches(
     }
 
     let patched_id = composed.compute_weight_id();
-    let patch_digest = hash_blob(
+    let patch_hex = domain_hash_hex(
         "frob.weightpatch.compose/1",
         format!(
             "{}:{}:{}",
@@ -992,7 +991,7 @@ pub fn compose_patches(
         )
         .as_bytes(),
     );
-    let patch_id = PatchId::from_hex_str(patch_digest.as_hex()).expect("64 hex");
+    let patch_id = PatchId::from_hex_str(&patch_hex).expect("64 hex");
 
     let summary = WeightPatch {
         patch_id,

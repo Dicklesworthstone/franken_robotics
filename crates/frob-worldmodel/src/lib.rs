@@ -203,7 +203,7 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
 
-    use frob_core::id::hash_blob;
+    use frob_weights::domain_hash_hex;
     use frob_weights::linalg::Matrix;
 
     fn unique_tmp_dir(tag: &str) -> PathBuf {
@@ -219,7 +219,7 @@ mod tests {
     fn write_valid_bundle(dir: &PathBuf, auth_exec: bool) {
         let weights_bytes = b"synthetic-weights-payload-v1";
         fs::write(dir.join("weights.bin"), weights_bytes).unwrap();
-        let w_digest = hash_blob("frob.wm.file/1", weights_bytes);
+        let w_hex = domain_hash_hex("frob.wm.file/1", weights_bytes);
 
         let lic = format!(
             concat!(
@@ -231,7 +231,7 @@ mod tests {
                 "\n[files]\n",
                 "\"weights.bin\" = \"b3:{}\"\n"
             ),
-            w_digest.as_hex()
+            w_hex
         );
         fs::write(dir.join("model_license.toml"), lic).unwrap();
 
@@ -335,8 +335,8 @@ sys.stdout.buffer.write(struct.pack('<I', len(resp)) + resp)
         )
         .unwrap();
 
-        let d = hash_blob("frob.wm.test/1", b"ipc-model");
-        let wid = frob_weights::WeightId::from_hex_str(d.as_hex()).unwrap();
+        let d_hex = domain_hash_hex("frob.wm.test/1", b"ipc-model");
+        let wid = frob_weights::WeightId::from_hex_str(&d_hex).unwrap();
         let backend = SubprocessWorldModel::new(
             SubprocessWorkerConfig {
                 program: "python3".to_owned(),
@@ -376,8 +376,8 @@ sys.stdout.buffer.write(struct.pack('<I', len(resp)) + resp)
     #[test]
     fn ipc_worker_crash_timeout_513_and_drift_514_and_short_515() {
         let root = unique_tmp_dir("ipc-neg");
-        let d = hash_blob("frob.wm.test/1", b"ipc-neg");
-        let wid = frob_weights::WeightId::from_hex_str(d.as_hex()).unwrap();
+        let d_hex = domain_hash_hex("frob.wm.test/1", b"ipc-neg");
+        let wid = frob_weights::WeightId::from_hex_str(&d_hex).unwrap();
 
         // 1) Crashing worker -> FROB-REF-513.
         let crash_py = root.join("crash.py");
@@ -619,8 +619,8 @@ sys.stdout.buffer.write(struct.pack('<I', len(resp)) + resp)
 
     #[test]
     fn export_audit_schema_valid_and_refuses_private_leak_518() {
-        let d = hash_blob("frob.wm.export/1", b"nexar-1b");
-        let wid = frob_weights::WeightId::from_hex_str(d.as_hex()).unwrap();
+        let d_hex = domain_hash_hex("frob.wm.export/1", b"nexar-1b");
+        let wid = frob_weights::WeightId::from_hex_str(&d_hex).unwrap();
         let car = VehicleKinematics::passenger_car();
         let wet_score = audit_trajectory(
             "wet-stop",

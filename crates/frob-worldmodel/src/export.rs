@@ -15,9 +15,8 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-use frob_core::id::hash_blob;
 use frob_core::json::{Limits, admit};
-use frob_weights::WeightId;
+use frob_weights::{WeightId, domain_hash_hex};
 
 use crate::WorldModelError;
 use crate::license::{DatasetScope, enforce_privacy_quarantine, redact_private_metadata};
@@ -193,8 +192,7 @@ pub fn build_partner_audit_bundle(
         }
     })?;
 
-    let digest = hash_blob("frob.nexar.audit/1", json_body.as_bytes());
-    let bundle_digest_hex = digest.as_hex().to_owned();
+    let bundle_digest_hex = domain_hash_hex("frob.nexar.audit/1", json_body.as_bytes());
 
     let mut md = String::new();
     md.push_str("# FrankenRobotics World-Model Physics & Latent Audit (`frob.nexar.audit/1`)\n\n");

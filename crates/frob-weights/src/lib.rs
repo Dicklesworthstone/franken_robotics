@@ -22,6 +22,22 @@ pub mod xray;
 use crate::safetensors::SafeTensorsArchive;
 use crate::ulp::UlpFidelityReport;
 
+/// Domain-separated BLAKE3 hash (`domain || 0x00 || data`) on top of `frob_core::id::hash_blob`.
+#[must_use]
+pub fn domain_hash(domain: &str, data: &[u8]) -> frob_core::id::Blake3 {
+    let mut preimage = Vec::with_capacity(domain.len() + 1 + data.len());
+    preimage.extend_from_slice(domain.as_bytes());
+    preimage.push(0);
+    preimage.extend_from_slice(data);
+    frob_core::id::hash_blob(&preimage)
+}
+
+/// Lowercase 64-hex domain-separated BLAKE3 digest.
+#[must_use]
+pub fn domain_hash_hex(domain: &str, data: &[u8]) -> String {
+    domain_hash(domain, data).to_hex()
+}
+
 /// Immutable content-addressed neural checkpoint identity (`w:<64-lower-hex>`).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct WeightId(String);

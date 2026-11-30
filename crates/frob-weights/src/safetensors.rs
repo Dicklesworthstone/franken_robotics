@@ -6,10 +6,10 @@
 
 use std::collections::BTreeMap;
 
-use frob_core::canon::write_json;
-use frob_core::id::hash_blob;
-use frob_core::json::{JsonValue, Limits, admit};
+use frob_core::canon::CanonWriter;
+use frob_core::json::{Limits, admit};
 
+use crate::domain_hash_hex;
 use crate::ulp::{bf16_bits_to_f64, f16_bits_to_f64, f64_to_bf16_bits, f64_to_f16_bits};
 use crate::{TensorDtype, WeightId, WeightsError};
 
@@ -137,8 +137,8 @@ impl SafeTensorsArchive {
             preimage.extend_from_slice(&(tensor.bytes.len() as u64).to_le_bytes());
             preimage.extend_from_slice(&tensor.bytes);
         }
-        let digest = hash_blob("frob.weight/1", &preimage);
-        WeightId::from_hex_str(digest.as_hex()).expect("hash_blob produces 64 lowercase hex")
+        let digest_hex = domain_hash_hex("frob.weight/1", &preimage);
+        WeightId::from_hex_str(&digest_hex).expect("domain_hash_hex produces 64 lowercase hex")
     }
 
     /// Total scalar parameter count across all tensors.
@@ -161,14 +161,9 @@ impl SafeTensorsArchive {
             format!(r#"{{"weights_digest":"{}"}}"#, weight_id.as_str()),
         );
 
-        let mut header_obj = BTreeMap::<String, JsonValue>::new();
-        let mut meta_obj = BTreeMap::<String, JsonValue>::new();
-        for (k, v) in &meta {
-            meta_obj.insert(k.clone(), JsonValue::String(v.clone()));
-        }
-        header_obj.insert("__metadata__".to_owned(), JsonValue::Object(meta_obj));
-
         let mut data_buf = Vec::new();
+        let mut entries: Vec<(&str, &TensorData, usize, usize)> =
+            Vec::with_capacity(self.tensors.len());
         for (name, tensor) in &self.tensors {
             let expected_len = tensor.numel() * tensor.dtype.byte_width();
             if tensor.bytes.len() != expected_len {
@@ -181,40 +176,55 @@ impl SafeTensorsArchive {
             let start = data_buf.len();
             data_buf.extend_from_slice(&tensor.bytes);
             let end = data_buf.len();
-
-            let mut t_obj = BTreeMap::<String, JsonValue>::new();
-            t_obj.insert(
-                "data_offsets".to_owned(),
-                JsonValue::Array(vec![
-                    JsonValue::Number(start.to_string()),
-                    JsonValue::Number(end.to_string()),
-                ]),
-            );
-            t_obj.insert(
-                "dtype".to_owned(),
-                JsonValue::String(tensor.dtype.safetensors_tag().to_owned()),
-            );
-            t_obj.insert(
-                "shape".to_owned(),
-                JsonValue::Array(
-                    tensor
-                        .shape
-                        .iter()
-                        .map(|d| JsonValue::Number(d.to_string()))
-                        .collect(),
-                ),
-            );
-            header_obj.insert(name.clone(), JsonValue::Object(t_obj));
+            entries.push((name.as_str(), tensor, start, end));
         }
 
-        let header_json = write_json(&JsonValue::Object(header_obj)).map_err(|e| {
-            WeightsError::DigestMismatch {
+        let mut writer = CanonWriter::new();
+        writer
+            .value()
+            .and_then(|v| {
+                v.object(|o| {
+                    o.member("__metadata__", |mv| {
+                        mv.object(|mo| {
+                            for (k, val) in &meta {
+                                mo.str(k, val)?;
+                            }
+                            Ok(())
+                        })
+                    })?;
+                    for (name, tensor, start, end) in &entries {
+                        o.member(name, |tv| {
+                            tv.object(|to| {
+                                to.array("data_offsets", |a| {
+                                    a.push_int53(*start as i64)?;
+                                    a.push_int53(*end as i64)?;
+                                    Ok(())
+                                })?;
+                                to.str("dtype", tensor.dtype.safetensors_tag())?;
+                                to.array("shape", |a| {
+                                    for &d in &tensor.shape {
+                                        a.push_int53(d as i64)?;
+                                    }
+                                    Ok(())
+                                })?;
+                                Ok(())
+                            })
+                        })?;
+                    }
+                    Ok(())
+                })
+            })
+            .map_err(|e| WeightsError::DigestMismatch {
                 context: format!("canonical header serialize: {e}"),
                 expected: "valid canonical json".to_owned(),
                 observed: "serialize error".to_owned(),
-            }
+            })?;
+        let header_canon = writer.finish().map_err(|e| WeightsError::DigestMismatch {
+            context: format!("canonical header finish: {e}"),
+            expected: "valid canonical json".to_owned(),
+            observed: "serialize error".to_owned(),
         })?;
-        let header_bytes = header_json.as_bytes();
+        let header_bytes = header_canon.as_bytes();
         let mut out = Vec::with_capacity(8 + header_bytes.len() + data_buf.len());
         out.extend_from_slice(&(header_bytes.len() as u64).to_le_bytes());
         out.extend_from_slice(header_bytes);
@@ -263,62 +273,66 @@ impl SafeTensorsArchive {
                 observed: "malformed".to_owned(),
             }
         })?;
-        let root = admitted
-            .value()
-            .as_object()
-            .ok_or_else(|| WeightsError::DigestMismatch {
-                context: "safetensors header root".to_owned(),
-                expected: "JSON object".to_owned(),
-                observed: "non-object".to_owned(),
-            })?;
+        let root_members =
+            admitted
+                .value()
+                .as_object()
+                .ok_or_else(|| WeightsError::DigestMismatch {
+                    context: "safetensors header root".to_owned(),
+                    expected: "JSON object".to_owned(),
+                    observed: "non-object".to_owned(),
+                })?;
 
         let payload = &bytes[header_end..];
         let mut metadata = BTreeMap::new();
         let mut tensors = BTreeMap::new();
 
-        for (key, val) in root {
+        for member in root_members {
+            let key = &member.name;
+            let val = &member.value;
             if key == "__metadata__" {
-                let meta_obj = val
+                let meta_members = val
                     .as_object()
                     .ok_or_else(|| WeightsError::DigestMismatch {
                         context: "__metadata__".to_owned(),
                         expected: "object".to_owned(),
                         observed: "non-object".to_owned(),
                     })?;
-                for (mk, mv) in meta_obj {
-                    let s = mv.as_str().ok_or_else(|| WeightsError::DigestMismatch {
-                        context: format!("__metadata__.{mk}"),
-                        expected: "string".to_owned(),
-                        observed: "non-string".to_owned(),
-                    })?;
-                    metadata.insert(mk.clone(), s.to_owned());
+                for mm in meta_members {
+                    let s = mm
+                        .value
+                        .as_str()
+                        .ok_or_else(|| WeightsError::DigestMismatch {
+                            context: format!("__metadata__.{}", mm.name),
+                            expected: "string".to_owned(),
+                            observed: "non-string".to_owned(),
+                        })?;
+                    metadata.insert(mm.name.clone(), s.to_owned());
                 }
                 continue;
             }
-            let t_obj = val
-                .as_object()
-                .ok_or_else(|| WeightsError::DigestMismatch {
+            if val.as_object().is_none() {
+                return Err(WeightsError::DigestMismatch {
                     context: format!("tensor entry `{key}`"),
                     expected: "object".to_owned(),
                     observed: "non-object".to_owned(),
-                })?;
-            let dtype_str = t_obj
-                .get("dtype")
-                .and_then(JsonValue::as_str)
-                .ok_or_else(|| WeightsError::DigestMismatch {
+                });
+            }
+            let dtype_str = val.get("dtype").and_then(|v| v.as_str()).ok_or_else(|| {
+                WeightsError::DigestMismatch {
                     context: format!("tensor `{key}` dtype"),
                     expected: "F64|F32|BF16|F16".to_owned(),
                     observed: "missing".to_owned(),
-                })?;
+                }
+            })?;
             let dtype = TensorDtype::from_safetensors_tag(dtype_str)?;
-            let shape_arr = t_obj
-                .get("shape")
-                .and_then(JsonValue::as_array)
-                .ok_or_else(|| WeightsError::DigestMismatch {
+            let shape_arr = val.get("shape").and_then(|v| v.as_array()).ok_or_else(|| {
+                WeightsError::DigestMismatch {
                     context: format!("tensor `{key}` shape"),
                     expected: "array".to_owned(),
                     observed: "missing".to_owned(),
-                })?;
+                }
+            })?;
             let mut shape = Vec::with_capacity(shape_arr.len());
             for dim_v in shape_arr {
                 let d = dim_v.as_int53().map_err(|_| WeightsError::DigestMismatch {
@@ -333,9 +347,9 @@ impl SafeTensorsArchive {
                 })?;
                 shape.push(du);
             }
-            let offsets = t_obj
+            let offsets = val
                 .get("data_offsets")
-                .and_then(JsonValue::as_array)
+                .and_then(|v| v.as_array())
                 .ok_or_else(|| WeightsError::DigestMismatch {
                     context: format!("tensor `{key}` data_offsets"),
                     expected: "[start, end]".to_owned(),
@@ -404,7 +418,7 @@ impl SafeTensorsArchive {
                 "hardware_safety_signoff",
                 "sim_to_real_certified",
             ] {
-                if auth_adm.value().get(flag).and_then(JsonValue::as_bool) != Some(false) {
+                if auth_adm.value().get(flag).and_then(|v| v.as_bool()) != Some(false) {
                     return Err(WeightsError::DigestMismatch {
                         context: format!(
                             "frob.authorization/1 flag `{flag}` must be constant false"
@@ -428,7 +442,7 @@ impl SafeTensorsArchive {
             if let Some(claimed) = dig_adm
                 .value()
                 .get("weights_digest")
-                .and_then(JsonValue::as_str)
+                .and_then(|v| v.as_str())
             {
                 let actual = archive.compute_weight_id();
                 if claimed != actual.as_str() {

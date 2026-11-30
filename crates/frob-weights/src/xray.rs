@@ -4,10 +4,9 @@
 
 use std::collections::BTreeMap;
 
-use frob_core::canon::write_json;
-use frob_core::id::hash_blob;
-use frob_core::json::JsonValue;
+use frob_core::canon::CanonWriter;
 
+use crate::domain_hash_hex;
 use crate::linalg::{Matrix, thin_svd};
 use crate::{TensorDtype, WeightId, WeightsError};
 
@@ -204,7 +203,7 @@ impl DormancyReceipt {
         for &idx in &self.safe_dormant_indices {
             pre.extend_from_slice(&(idx as u64).to_le_bytes());
         }
-        hash_blob("frob.dormancy/1", &pre).as_hex().to_owned()
+        domain_hash_hex("frob.dormancy/1", &pre)
     }
 }
 
@@ -337,81 +336,71 @@ impl XrayReport {
         let mut dorm_k = self.dormant_candidates.len().min(16);
 
         loop {
-            let mut obj = BTreeMap::<String, JsonValue>::new();
-            obj.insert(
-                "schema".to_owned(),
-                JsonValue::String("frob.weights.agent_brief/1".to_owned()),
-            );
-            obj.insert(
-                "weight_id".to_owned(),
-                JsonValue::String(self.weight_id.as_str().to_owned()),
-            );
-            obj.insert(
-                "causal_delta_norm".to_owned(),
-                JsonValue::String(format!("{:.6}", self.causal_delta_norm)),
-            );
-            obj.insert(
-                "total_singular_modes".to_owned(),
-                JsonValue::Number(self.total_singular_modes.to_string()),
-            );
-            obj.insert(
-                "top_k_returned".to_owned(),
-                JsonValue::Number(top_k.to_string()),
-            );
-            obj.insert(
-                "top_singular_values".to_owned(),
-                JsonValue::Array(
-                    self.singular_values[..top_k]
-                        .iter()
-                        .map(|s| JsonValue::String(format!("{s:.6}")))
-                        .collect(),
-                ),
-            );
-            obj.insert(
-                "causal_directions_digest".to_owned(),
-                JsonValue::String(self.causal_directions_digest.clone()),
-            );
-            obj.insert(
-                "jacobian_sigma_max".to_owned(),
-                JsonValue::String(format!("{:.6}", self.jacobian_sigma_max)),
-            );
-            obj.insert(
-                "jacobian_condition_number".to_owned(),
-                JsonValue::String(format!("{:.6}", self.jacobian_condition_number)),
-            );
-            obj.insert(
-                "anchor_spectral_floor".to_owned(),
-                JsonValue::String(format!("{:.6e}", self.anchor_spectral_floor)),
-            );
-            obj.insert(
-                "target_dtype".to_owned(),
-                JsonValue::String(self.target_dtype.safetensors_tag().to_owned()),
-            );
-            obj.insert(
-                "dormant_candidates".to_owned(),
-                JsonValue::Array(
-                    self.dormant_candidates[..dorm_k]
-                        .iter()
-                        .map(|idx| JsonValue::Number(idx.to_string()))
-                        .collect(),
-                ),
-            );
-            obj.insert(
-                "recommended_operator".to_owned(),
-                JsonValue::String(self.recommended_operator.clone()),
-            );
-            let mut auth = BTreeMap::new();
-            auth.insert("execution_authorized".to_owned(), JsonValue::Bool(false));
-            auth.insert("hardware_safety_signoff".to_owned(), JsonValue::Bool(false));
-            auth.insert("sim_to_real_certified".to_owned(), JsonValue::Bool(false));
-            obj.insert("authorization".to_owned(), JsonValue::Object(auth));
-
-            let rendered =
-                write_json(&JsonValue::Object(obj)).map_err(|e| WeightsError::DigestMismatch {
+            let mut writer = CanonWriter::new();
+            writer
+                .value()
+                .and_then(|v| {
+                    v.object(|o| {
+                        o.str("schema", "frob.weights.agent_brief/1")?;
+                        o.str("weight_id", self.weight_id.as_str())?;
+                        o.str(
+                            "causal_delta_norm",
+                            &format!("{:.6}", self.causal_delta_norm),
+                        )?;
+                        o.int53("total_singular_modes", self.total_singular_modes as i64)?;
+                        o.int53("top_k_returned", top_k as i64)?;
+                        o.array("top_singular_values", |a| {
+                            for s in &self.singular_values[..top_k] {
+                                a.push_str(&format!("{s:.6}"));
+                            }
+                            Ok(())
+                        })?;
+                        o.str("causal_directions_digest", &self.causal_directions_digest)?;
+                        o.str(
+                            "jacobian_sigma_max",
+                            &format!("{:.6}", self.jacobian_sigma_max),
+                        )?;
+                        o.str(
+                            "jacobian_condition_number",
+                            &format!("{:.6}", self.jacobian_condition_number),
+                        )?;
+                        o.str(
+                            "anchor_spectral_floor",
+                            &format!("{:.6e}", self.anchor_spectral_floor),
+                        )?;
+                        o.str("target_dtype", self.target_dtype.safetensors_tag())?;
+                        o.array("dormant_candidates", |a| {
+                            for &idx in &self.dormant_candidates[..dorm_k] {
+                                a.push_int53(idx as i64)?;
+                            }
+                            Ok(())
+                        })?;
+                        o.str("recommended_operator", &self.recommended_operator)?;
+                        o.member("authorization", |av| {
+                            av.object(|ao| {
+                                ao.bool("execution_authorized", false)?;
+                                ao.bool("hardware_safety_signoff", false)?;
+                                ao.bool("sim_to_real_certified", false)?;
+                                Ok(())
+                            })
+                        })?;
+                        Ok(())
+                    })
+                })
+                .map_err(|e| WeightsError::DigestMismatch {
                     context: format!("agent brief serialize: {e}"),
                     expected: "valid json".to_owned(),
                     observed: "error".to_owned(),
                 })?;
+            let rendered = writer
+                .finish()
+                .map_err(|e| WeightsError::DigestMismatch {
+                    context: format!("agent brief finish: {e}"),
+                    expected: "valid json".to_owned(),
+                    observed: "error".to_owned(),
+                })?
+                .as_str()
+                .to_owned();
             if rendered.len() <= MAX_AGENT_BRIEF_BYTES || (top_k == 0 && dorm_k == 0) {
                 return Ok(rendered);
             }
@@ -445,7 +434,7 @@ pub fn compute_xray(
         let clean = if v == 0.0 { 0.0 } else { v };
         dir_bytes.extend_from_slice(&clean.to_le_bytes());
     }
-    let causal_directions_digest = hash_blob("frob.xray.vt/1", &dir_bytes).as_hex().to_owned();
+    let causal_directions_digest = domain_hash_hex("frob.xray.vt/1", &dir_bytes);
 
     let (jacobian_sigma_max, jacobian_sigma_min, jacobian_condition_number) =
         if let Some(mlp) = head {

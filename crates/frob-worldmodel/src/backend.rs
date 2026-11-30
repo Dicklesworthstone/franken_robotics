@@ -16,9 +16,8 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use frob_core::id::hash_blob;
 use frob_core::json::{Limits, admit};
-use frob_weights::WeightId;
+use frob_weights::{WeightId, domain_hash_hex};
 
 use crate::WorldModelError;
 use crate::license::DatasetScope;
@@ -109,7 +108,7 @@ impl FrameWindowInput {
                 buf.extend_from_slice(&v.to_bits().to_le_bytes());
             }
         }
-        hash_blob("frob.wm.clip/1", &buf).as_hex().to_owned()
+        domain_hash_hex("frob.wm.clip/1", &buf)
     }
 
     /// Validate against `spec`, applying `PadPolicy::RepeatFirst` or refusing with `FROB-REF-515`.
@@ -225,9 +224,9 @@ pub struct SyntheticMockWorldModel {
 impl SyntheticMockWorldModel {
     #[must_use]
     pub fn new(spec: FrameWindowSpec, latent_dim: usize) -> Self {
-        let d = hash_blob("frob.wm.synthetic/1", b"synthetic-nexar-mock-v1");
+        let d_hex = domain_hash_hex("frob.wm.synthetic/1", b"synthetic-nexar-mock-v1");
         Self {
-            weight_id: WeightId::from_hex_str(d.as_hex()).expect("64 hex"),
+            weight_id: WeightId::from_hex_str(&d_hex).expect("64 hex"),
             spec,
             latent_dim: latent_dim.max(4),
             has_decoder: false,
@@ -311,7 +310,7 @@ impl WorldModelBackend for SyntheticMockWorldModel {
             None
         } else {
             Some(LatentTapBundle {
-                cache_key_hex: cache_key.as_hex().to_owned(),
+                cache_key_hex: cache_key.to_hex(),
                 layers,
             })
         };
@@ -319,7 +318,7 @@ impl WorldModelBackend for SyntheticMockWorldModel {
         let out = WorldModelOutput {
             model_weight_id: self.weight_id.clone(),
             clip_digest_hex: clip_digest,
-            latent_cache_key_hex: cache_key.as_hex().to_owned(),
+            latent_cache_key_hex: cache_key.to_hex(),
             cache_hit: false,
             padded_window: padded,
             speed_mps: Some(speed_mps),
@@ -491,11 +490,11 @@ impl SubprocessWorldModel {
         }
 
         if !status.success() {
-            let stderr_digest = hash_blob("frob.wm.worker_stderr/1", &stderr_buf);
+            let stderr_hex = domain_hash_hex("frob.wm.worker_stderr/1", &stderr_buf);
             return Err(WorldModelError::WorkerFault {
                 detail: format!(
                     "Track-A worker exited with status {status:?} (stderr_digest=b3:{})",
-                    &stderr_digest.as_hex()[..16]
+                    &stderr_hex[..16]
                 ),
             });
         }
@@ -569,7 +568,7 @@ impl WorldModelBackend for SubprocessWorldModel {
             &self.config.window_spec.descriptor(),
             tap_layers,
         );
-        let key_hex = cache_key.as_hex().to_owned();
+        let key_hex = cache_key.to_hex();
 
         // Check content-addressed LatentCache FIRST (skipping worker spawn on hit!).
         if let Some((cached_json, bundle)) = self.cache.get(&key_hex, tap_layers)? {

@@ -5,9 +5,8 @@
 //!    empirical mirror-paired Procrustes intertwiner `R_flip` (`FROB-REF-509`), and
 //!    exact output-level paired anti-symmetrization (`OutputAntisym`).
 
-use frob_core::id::hash_blob;
-
 use crate::WeightsError;
+use crate::domain_hash_hex;
 use crate::linalg::{Matrix, jacobi_symmetric_eigen, thin_svd};
 
 /// Incremental protected-anchor covariance accumulator (`C_0 = (1/N) sum z_j z_j^T`).
@@ -93,7 +92,7 @@ impl AnchorBank {
             let clean = if v == 0.0 { 0.0 } else { v };
             bytes.extend_from_slice(&clean.to_le_bytes());
         }
-        hash_blob("frob.anchor_bank/1", &bytes).as_hex().to_owned()
+        domain_hash_hex("frob.anchor_bank/1", &bytes)
     }
 }
 

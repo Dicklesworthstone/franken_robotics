@@ -10,9 +10,8 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use frob_core::id::hash_blob;
 use frob_core::registry::toml::{self, Fields, Value};
-use frob_weights::WeightId;
+use frob_weights::{WeightId, domain_hash_hex};
 
 use crate::WorldModelError;
 
@@ -201,21 +200,20 @@ pub fn load_and_verify_bundle(
             fs::read(&target_path).map_err(|_| WorldModelError::LicenseUnverified {
                 detail: format!("checksum-pinned file `{rel_name}` is missing from bundle"),
             })?;
-        let actual_digest = hash_blob("frob.wm.file/1", &file_bytes);
+        let actual_hex = domain_hash_hex("frob.wm.file/1", &file_bytes);
         let expected_clean = expected_hex.strip_prefix("b3:").unwrap_or(&expected_hex);
-        if actual_digest.as_hex() != expected_clean {
+        if actual_hex != expected_clean {
             return Err(WorldModelError::LicenseUnverified {
                 detail: format!(
-                    "BLAKE3 checksum mismatch for `{rel_name}`: expected {expected_clean}, observed {}",
-                    actual_digest.as_hex()
+                    "BLAKE3 checksum mismatch for `{rel_name}`: expected {expected_clean}, observed {actual_hex}"
                 ),
             });
         }
         root_preimage.push_str(&rel_name);
         root_preimage.push(':');
-        root_preimage.push_str(actual_digest.as_hex());
+        root_preimage.push_str(&actual_hex);
         root_preimage.push('\n');
-        file_digests.insert(rel_name, format!("b3:{}", actual_digest.as_hex()));
+        file_digests.insert(rel_name, format!("b3:{actual_hex}"));
     }
 
     // Parse & validate model_manifest.toml (`FROB-REF-512`).
@@ -379,8 +377,8 @@ pub fn load_and_verify_bundle(
         });
     }
 
-    let root_digest = hash_blob("frob.worldmodel.root/1", root_preimage.as_bytes());
-    let model_weight_id = WeightId::from_hex_str(root_digest.as_hex()).expect("64 hex");
+    let root_hex = domain_hash_hex("frob.worldmodel.root/1", root_preimage.as_bytes());
+    let model_weight_id = WeightId::from_hex_str(&root_hex).expect("64 hex");
 
     Ok(LoadedWorldModel {
         bundle_dir: dir.to_path_buf(),
@@ -483,8 +481,8 @@ pub fn redact_private_metadata(metadata: &BTreeMap<String, String>) -> BTreeMap<
             continue;
         }
         if looks_like_host_path(v) {
-            let d = hash_blob("frob.wm.redacted_path/1", v.as_bytes());
-            out.insert(k.clone(), format!("<redacted:b3:{}>", &d.as_hex()[..16]));
+            let d_hex = domain_hash_hex("frob.wm.redacted_path/1", v.as_bytes());
+            out.insert(k.clone(), format!("<redacted:b3:{}>", &d_hex[..16]));
         } else {
             out.insert(k.clone(), v.clone());
         }

@@ -71,9 +71,9 @@ gate_codes = ["REFLEX", "SHIELD", "GAIT"]
 
 [[subsystem]]
 name = "Cortex"
-context = "Vectorized environment API, learning, family policies, inheritance"
-crates = ["frob-learn", "bindings/frob-gymnasium"]
-gate_codes = ["CORTEX"]
+context = "Vectorized environment API, learning, family policies, inheritance, algebraic weight-space programming, video world models"
+crates = ["frob-learn", "frob-weights", "frob-worldmodel", "bindings/frob-gymnasium"]
+gate_codes = ["CORTEX", "WSP", "WM"]
 
 [[subsystem]]
 name = "Arena"

@@ -101,6 +101,152 @@ retry = "after-change"
 repairs = ["Express the predicate in the exact-integer kernel class on quantized inputs", "Use a guarded kernel: an f32 residual with a derived error bound and an exact fallback", "If the requirement allows it, declare the comparison non-strict in the requirement (recorded as a requirement change)"]
 raised_by = ["BD-053"]
 
+# Algebraic Weight-Space Programming refusal codes (NWSP-REF, WP-82, §48.1, exit 3).
+[[refusal]]
+code = "FROB-REF-503"
+meaning = "SafeTensors tensor digest or frob.digests/1 metadata disagrees with declared WeightId, .fwpatch parent_weight_id, or expected patched_weight_id; pointer /weight_id or /patch_path"
+defined_in = "§48.1"
+exit = 3
+retry = "after-change"
+repairs = ["Re-fetch or recompute the canonical SafeTensors checkpoint matching the required BLAKE3 digest", "Run frob weights inspect <path> --json to read the true WeightId", "Rebase the .fwpatch against the actual parent checkpoint"]
+raised_by = ["UWSP-01"]
+
+[[refusal]]
+code = "FROB-REF-504"
+meaning = "Surgical weight edit rounds to zero or loses more than 50 percent Frobenius norm after casting to target tensor dtype (bf16, fp16, or f32); pointer /tensors/<name>/dtype"
+defined_in = "§48.1"
+exit = 3
+retry = "after-change"
+repairs = ["Switch operator to SafeResidualSlot stored in f32 so small corrective gains survive bf16/fp16 ULP rounding", "Increase surgical gain above 2x target dtype ULP at the observed parameter scale", "Promote the target head layer to f32 before patching"]
+raised_by = ["UWSP-01", "UWSP-03"]
+
+[[refusal]]
+code = "FROB-REF-505"
+meaning = "Candidate weight patch exceeds empirical nominal-anchor action deviation tolerance after Tikhonov P_lambda projection; pointer /null_space/max_leakage"
+defined_in = "§48.1"
+exit = 3
+retry = "after-change"
+repairs = ["Decrease Tikhonov damping lambda or tighten retained singular-energy threshold on the protected-anchor bank", "Replace direct weight update with a gated SafeResidualSlot or DormantNeuronInject silent on all anchor states", "Expand the anchor covariance bank with the leaking nominal episode and recompute P_lambda"]
+raised_by = ["UWSP-02", "UWSP-03", "UWSP-04"]
+
+[[refusal]]
+code = "FROB-REF-506"
+meaning = "Two .fwpatch edits passed to weights.compose overlap on non-orthogonal active trigger subspaces or overwrite an earlier promoted patch's protected anchor subspace; pointer /patches/<idx>"
+defined_in = "§48.1"
+exit = 3
+retry = "after-change"
+repairs = ["Re-project the second patch against the cumulative protected-anchor bank containing the first patch's repaired failure activations", "Isolate the second edit in a separate SafeResidualSlot channel", "Run frob weights diff on both patches to inspect colliding tensor indices and singular vectors"]
+raised_by = ["UWSP-01", "UWSP-02"]
+
+[[refusal]]
+code = "FROB-REF-507"
+meaning = "DormantNeuronInject targets a neuron lacking a current stratified multi-regime dormancy receipt or activating above eps in a rare stratum; pointer /operator/neuron_indices"
+defined_in = "§48.1"
+exit = 3
+retry = "after-change"
+repairs = ["Run frob weights dormant over a stratified multi-regime suite and supply the resulting receipt digest", "Select a neuron verified dormant across all declared strata", "Use SafeResidualSlot for zero-destruction expansion instead of overwriting an existing neuron"]
+raised_by = ["UWSP-02", "UWSP-03"]
+
+[[refusal]]
+code = "FROB-REF-508"
+meaning = "Candidate weight-space trigger fails cosmetic-twin invariance or false-triggers on physical-safe twins; pointer /operator/trigger"
+defined_in = "§48.1"
+exit = 3
+retry = "after-change"
+repairs = ["Re-run frob weights xray with --cosmetic-twins so causal delta averages out appearance nuisance directions", "Fuse proprioceptive residual channels into the trigger rather than raw visual latents alone", "Lower trigger rank or raise margin tau using paired physical-safe negatives"]
+raised_by = ["UWSP-03"]
+
+[[refusal]]
+code = "FROB-REF-509"
+meaning = "Requested latent-space Reynolds symmetry projection exceeds maximum empirical mirror intertwiner defect delta_eq on a pretrained non-equivariant backbone; pointer /symmetry/intertwiner_defect"
+defined_in = "§48.1"
+exit = 3
+retry = "after-change"
+repairs = ["Pass --symmetry-mode output-antisym to enforce exact morphological symmetry at the residual head output", "Restrict latent Reynolds projection strictly to proprioceptive or action coordinates with known exact Marrow representation", "Refit the empirical Procrustes intertwiner R_flip on a larger paired mirrored clip sample"]
+raised_by = ["UWSP-02"]
+
+[[refusal]]
+code = "FROB-REF-510"
+meaning = "Direct backbone weight edit requested while KILL-WSP-BRICK is active, restricting surgery to SafeResidualSlot and AnalyticalWeightCompile residual sub-heads; pointer /target_scope"
+defined_in = "§48.1"
+exit = 3
+retry = "after-change"
+repairs = ["Target a SafeResidualSlot or AnalyticalWeightCompile residual action head instead of backbone tensors", "Keep the 1B backbone frozen and apply surgical fixes strictly to head or proprioceptive-fusion weights"]
+raised_by = ["UWSP-03", "BET-WSP-01"]
+
+# Video World Model & Nexar Integration refusal codes (NWM-REF, WP-83, §48.2, exit 3).
+[[refusal]]
+code = "FROB-REF-511"
+meaning = "World-model checkpoint lacks an admitted model_license.toml declaration, carries an unapproved license class, or fails SHA-256/BLAKE3 manifest verification; pointer /model_dir/model_license.toml"
+defined_in = "§48.2"
+exit = 3
+retry = "after-change"
+repairs = ["Supply a verified model_license.toml matching the pinned SHA-256/BLAKE3 checkpoint manifest", "Re-download the checkpoint under BIG_SCRATCH and verify checksums", "Record owner license admission before loading restricted partner weights"]
+raised_by = ["UWM-01", "UWM-02"]
+
+[[refusal]]
+code = "FROB-REF-512"
+meaning = "World-model config (frob.worldmodel/1), head tensor shape contract, or frob.authorization/1 metadata is malformed or carries a non-false authorization flag; pointer /manifest"
+defined_in = "§48.2"
+exit = 3
+retry = "after-change"
+repairs = ["Regenerate canonical frob.worldmodel/1 manifest with all three authorization flags set to false", "Validate head input and output dimensions against the backbone latent width", "Inspect the offending schema pointer in observed vs required"]
+raised_by = ["UWM-01", "UWM-06"]
+
+[[refusal]]
+code = "FROB-REF-513"
+meaning = "Hermetic Track-A world-model worker (frob.wm.ipc/1) exited unexpectedly, violated E0 wall-time or memory watchdog, or returned malformed IPC framing; pointer /backend/worker"
+defined_in = "§48.2"
+exit = 3
+retry = "backoff"
+repairs = ["Inspect worker stderr digest in the structured log and retry after fixing the worker environment", "Reduce batch size or frame resolution inside the E0 compute envelope", "Switch to Track-B native FrankenTorch backend if admitted for this model"]
+raised_by = ["UWM-01"]
+
+[[refusal]]
+code = "FROB-REF-514"
+meaning = "Repeated world-model inference on identical (ModelWeightId, VideoClipDigest, seed) diverged beyond declared D2 determinism tolerance; pointer /determinism/max_abs_diff"
+defined_in = "§48.2"
+exit = 3
+retry = "after-change"
+repairs = ["Enable deterministic algorithms and kernels in the Track-A worker or switch to deterministic CPU/Metal mode", "Verify eval mode disables stochastic dropout and data augmentation", "Lower requested determinism class explicitly only for non-evidence exploration"]
+raised_by = ["UWM-01", "UWM-03"]
+
+[[refusal]]
+code = "FROB-REF-515"
+meaning = "Input video clip or Sensorium rolling ring buffer has fewer frames than the world-model temporal window or mismatched FPS without an explicit pad policy; pointer /frames/count"
+defined_in = "§48.2"
+exit = 3
+retry = "after-change"
+repairs = ["Supply at least the required number of contiguous frames at the model nominal FPS", "Pass --pad-policy repeat-first explicitly so the condition is recorded in ClaimProduct", "Adjust sensor clock decimation ratio to match model cadence"]
+raised_by = ["UWM-01", "UWM-03"]
+
+[[refusal]]
+code = "FROB-REF-516"
+meaning = "wm.decode-check invoked on a world-model checkpoint bundle that omits latent-to-video decoder weights; pointer /model/decoder"
+defined_in = "§48.2"
+exit = 3
+retry = "after-change"
+repairs = ["Load a checkpoint bundle containing admitted latent-to-video decoder weights", "Run cosmetic-invariance checks using Habitat/Sensorium synthetic lighting and weather twins instead"]
+raised_by = ["UWM-04"]
+
+[[refusal]]
+code = "FROB-REF-517"
+meaning = "Track-B native FrankenTorch layer or head outputs diverge from the Track-A G2 parity oracle beyond declared cosine-similarity or max-abs tolerance; pointer /parity/layer/<name>"
+defined_in = "§48.2"
+exit = 3
+retry = "after-change"
+repairs = ["Inspect the first diverging layer reported in pointer and verify BD-036 stride conversion, LayerNorm epsilon, and RoPE frequencies", "Fall back to Track-A airlocked worker (--backend track-a) while debugging Track B", "If persistent after optimization, record KILL-WM-NATIVE"]
+raised_by = ["UWM-05"]
+
+[[refusal]]
+code = "FROB-REF-518"
+meaning = "Export bundle, trace, or refusal payload for a private-scoped real dashcam or Arena dataset attempted to embed raw image frames, EXIF/GPS PII, or unredacted host paths; pointer /export/redaction"
+defined_in = "§48.2"
+exit = 3
+retry = "after-change"
+repairs = ["Pass --redact-private to export only content-addressed clip digests, kinematic metrics, and latent statistics", "Strip GPS and EXIF metadata prior to ingestion", "Restrict raw frame export to explicitly synthetic or public datasets"]
+raised_by = ["UWM-01", "UWM-02", "UWM-06"]
+
 [[refusal]]
 code = "FROB-REF-561"
 meaning = "Paired statistic requested with a D4 or unrecorded arm, or paired across device families without D1, at the numerics licence check (licence::check, N35-07). On eval.compare, pairing::admit first raises FROB-REF-542 for a D4 arm, different classes, or a D3 pair lacking decision equivalence; 561 covers an unrecorded class or an exact pairing the placement cannot license. On eval.detect, 561 covers a D4 or unrecorded arm. On eval.promote, 561 covers a fast-tier result and its re-evaluation paired across device families without D1, or arms that cannot be paired. On study.compare and eval.promote the stored-result evidence boundary raises FROB-REF-825 for D4 or unrecorded evidence; Arena study::admit raises FROB-REF-533. Pointer arm; observed class/profile or both device families; required both arms D2 on one family with current batch-independence record, D1 across families, or D3 with decision-equivalence record"

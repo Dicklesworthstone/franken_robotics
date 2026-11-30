@@ -10,7 +10,7 @@ use std::fmt;
 use frob_core::canon::{CanonError, CanonWriter, CanonicalBytes};
 use frob_core::evidence::DetClass;
 use frob_core::id::{Blake3, SchemaName, identity};
-use frob_core::json::{Json, Limits, Spanned, admit};
+use frob_core::json::{Limits, Spanned, admit};
 use frob_core::qty::{AngularVelocity, Length, QuantityAlias, Ratio, Time, Velocity};
 use frob_core::refusal::{Refusal, RefusalCode, Repair, RetryPolicy};
 

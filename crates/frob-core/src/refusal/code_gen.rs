@@ -23,6 +23,38 @@ pub enum RefusalCode {
     FrobRef251 = 251,
     /// FROB-REF-252 (§35.11): Strict predicate in floating point without an exact form or certified guard (build time); pointer kernel and comparison; observed predicate class; required exact or guarded
     FrobRef252 = 252,
+    /// FROB-REF-503 (§48.1): SafeTensors tensor digest or frob.digests/1 metadata disagrees with declared WeightId, .fwpatch parent_weight_id, or expected patched_weight_id; pointer /weight_id or /patch_path
+    FrobRef503 = 503,
+    /// FROB-REF-504 (§48.1): Surgical weight edit rounds to zero or loses more than 50 percent Frobenius norm after casting to target tensor dtype (bf16, fp16, or f32); pointer /tensors/<name>/dtype
+    FrobRef504 = 504,
+    /// FROB-REF-505 (§48.1): Candidate weight patch exceeds empirical nominal-anchor action deviation tolerance after Tikhonov P_lambda projection; pointer /null_space/max_leakage
+    FrobRef505 = 505,
+    /// FROB-REF-506 (§48.1): Two .fwpatch edits passed to weights.compose overlap on non-orthogonal active trigger subspaces or overwrite an earlier promoted patch's protected anchor subspace; pointer /patches/<idx>
+    FrobRef506 = 506,
+    /// FROB-REF-507 (§48.1): DormantNeuronInject targets a neuron lacking a current stratified multi-regime dormancy receipt or activating above eps in a rare stratum; pointer /operator/neuron_indices
+    FrobRef507 = 507,
+    /// FROB-REF-508 (§48.1): Candidate weight-space trigger fails cosmetic-twin invariance or false-triggers on physical-safe twins; pointer /operator/trigger
+    FrobRef508 = 508,
+    /// FROB-REF-509 (§48.1): Requested latent-space Reynolds symmetry projection exceeds maximum empirical mirror intertwiner defect delta_eq on a pretrained non-equivariant backbone; pointer /symmetry/intertwiner_defect
+    FrobRef509 = 509,
+    /// FROB-REF-510 (§48.1): Direct backbone weight edit requested while KILL-WSP-BRICK is active, restricting surgery to SafeResidualSlot and AnalyticalWeightCompile residual sub-heads; pointer /target_scope
+    FrobRef510 = 510,
+    /// FROB-REF-511 (§48.2): World-model checkpoint lacks an admitted model_license.toml declaration, carries an unapproved license class, or fails SHA-256/BLAKE3 manifest verification; pointer /model_dir/model_license.toml
+    FrobRef511 = 511,
+    /// FROB-REF-512 (§48.2): World-model config (frob.worldmodel/1), head tensor shape contract, or frob.authorization/1 metadata is malformed or carries a non-false authorization flag; pointer /manifest
+    FrobRef512 = 512,
+    /// FROB-REF-513 (§48.2): Hermetic Track-A world-model worker (frob.wm.ipc/1) exited unexpectedly, violated E0 wall-time or memory watchdog, or returned malformed IPC framing; pointer /backend/worker
+    FrobRef513 = 513,
+    /// FROB-REF-514 (§48.2): Repeated world-model inference on identical (ModelWeightId, VideoClipDigest, seed) diverged beyond declared D2 determinism tolerance; pointer /determinism/max_abs_diff
+    FrobRef514 = 514,
+    /// FROB-REF-515 (§48.2): Input video clip or Sensorium rolling ring buffer has fewer frames than the world-model temporal window or mismatched FPS without an explicit pad policy; pointer /frames/count
+    FrobRef515 = 515,
+    /// FROB-REF-516 (§48.2): wm.decode-check invoked on a world-model checkpoint bundle that omits latent-to-video decoder weights; pointer /model/decoder
+    FrobRef516 = 516,
+    /// FROB-REF-517 (§48.2): Track-B native FrankenTorch layer or head outputs diverge from the Track-A G2 parity oracle beyond declared cosine-similarity or max-abs tolerance; pointer /parity/layer/<name>
+    FrobRef517 = 517,
+    /// FROB-REF-518 (§48.2): Export bundle, trace, or refusal payload for a private-scoped real dashcam or Arena dataset attempted to embed raw image frames, EXIF/GPS PII, or unredacted host paths; pointer /export/redaction
+    FrobRef518 = 518,
     /// FROB-REF-561 (§35.11): Paired statistic requested with a D4 or unrecorded arm, or paired across device families without D1, at the numerics licence check (licence::check, N35-07). On eval.compare, pairing::admit first raises FROB-REF-542 for a D4 arm, different classes, or a D3 pair lacking decision equivalence; 561 covers an unrecorded class or an exact pairing the placement cannot license. On eval.detect, 561 covers a D4 or unrecorded arm. On eval.promote, 561 covers a fast-tier result and its re-evaluation paired across device families without D1, or arms that cannot be paired. On study.compare and eval.promote the stored-result evidence boundary raises FROB-REF-825 for D4 or unrecorded evidence; Arena study::admit raises FROB-REF-533. Pointer arm; observed class/profile or both device families; required both arms D2 on one family with current batch-independence record, D1 across families, or D3 with decision-equivalence record
     FrobRef561 = 561,
     /// FROB-REF-562 (§35.11): Attribution or counterfactual fork requested below class D2 (source run class D3, D4 or unrecorded, or device family batch-independence record not current) at fork or re-run admission (distinct from attribution-time fork-set failure FROB-REF-584); pointer source run; observed class and record age; required D2 with GATE-SPARK-15 current for the family
@@ -143,6 +175,22 @@ impl RefusalCode {
         Self::FrobRef250,
         Self::FrobRef251,
         Self::FrobRef252,
+        Self::FrobRef503,
+        Self::FrobRef504,
+        Self::FrobRef505,
+        Self::FrobRef506,
+        Self::FrobRef507,
+        Self::FrobRef508,
+        Self::FrobRef509,
+        Self::FrobRef510,
+        Self::FrobRef511,
+        Self::FrobRef512,
+        Self::FrobRef513,
+        Self::FrobRef514,
+        Self::FrobRef515,
+        Self::FrobRef516,
+        Self::FrobRef517,
+        Self::FrobRef518,
         Self::FrobRef561,
         Self::FrobRef562,
         Self::FrobRef601,
@@ -227,6 +275,22 @@ impl RefusalCode {
             Self::FrobRef250 => "FROB-REF-250",
             Self::FrobRef251 => "FROB-REF-251",
             Self::FrobRef252 => "FROB-REF-252",
+            Self::FrobRef503 => "FROB-REF-503",
+            Self::FrobRef504 => "FROB-REF-504",
+            Self::FrobRef505 => "FROB-REF-505",
+            Self::FrobRef506 => "FROB-REF-506",
+            Self::FrobRef507 => "FROB-REF-507",
+            Self::FrobRef508 => "FROB-REF-508",
+            Self::FrobRef509 => "FROB-REF-509",
+            Self::FrobRef510 => "FROB-REF-510",
+            Self::FrobRef511 => "FROB-REF-511",
+            Self::FrobRef512 => "FROB-REF-512",
+            Self::FrobRef513 => "FROB-REF-513",
+            Self::FrobRef514 => "FROB-REF-514",
+            Self::FrobRef515 => "FROB-REF-515",
+            Self::FrobRef516 => "FROB-REF-516",
+            Self::FrobRef517 => "FROB-REF-517",
+            Self::FrobRef518 => "FROB-REF-518",
             Self::FrobRef561 => "FROB-REF-561",
             Self::FrobRef562 => "FROB-REF-562",
             Self::FrobRef601 => "FROB-REF-601",
@@ -295,6 +359,22 @@ impl RefusalCode {
             "FROB-REF-250" => Some(Self::FrobRef250),
             "FROB-REF-251" => Some(Self::FrobRef251),
             "FROB-REF-252" => Some(Self::FrobRef252),
+            "FROB-REF-503" => Some(Self::FrobRef503),
+            "FROB-REF-504" => Some(Self::FrobRef504),
+            "FROB-REF-505" => Some(Self::FrobRef505),
+            "FROB-REF-506" => Some(Self::FrobRef506),
+            "FROB-REF-507" => Some(Self::FrobRef507),
+            "FROB-REF-508" => Some(Self::FrobRef508),
+            "FROB-REF-509" => Some(Self::FrobRef509),
+            "FROB-REF-510" => Some(Self::FrobRef510),
+            "FROB-REF-511" => Some(Self::FrobRef511),
+            "FROB-REF-512" => Some(Self::FrobRef512),
+            "FROB-REF-513" => Some(Self::FrobRef513),
+            "FROB-REF-514" => Some(Self::FrobRef514),
+            "FROB-REF-515" => Some(Self::FrobRef515),
+            "FROB-REF-516" => Some(Self::FrobRef516),
+            "FROB-REF-517" => Some(Self::FrobRef517),
+            "FROB-REF-518" => Some(Self::FrobRef518),
             "FROB-REF-561" => Some(Self::FrobRef561),
             "FROB-REF-562" => Some(Self::FrobRef562),
             "FROB-REF-601" => Some(Self::FrobRef601),

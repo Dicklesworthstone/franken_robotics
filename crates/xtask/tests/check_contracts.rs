@@ -15,13 +15,13 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use frob_core::json::{Limits, admit};
 use xtask::check_contracts::{
-    self, OWNED_RULES, REQUIRED_CONTRACT_SECTIONS, RULE_CAP_OVER_115,
-    RULE_CONTRACT_DETERMINISM_EVIDENCE, RULE_CONTRACT_FEATURES_MISMATCH, RULE_CONTRACT_FLOAT_OK,
-    RULE_CONTRACT_LAYER_MISMATCH, RULE_CONTRACT_MISSING, RULE_CONTRACT_MISSING_FOR_TARGET,
-    RULE_CONTRACT_NO_CONFORMANCE_TEST, RULE_CONTRACT_PLANE, RULE_CONTRACT_SAFE_MODE,
-    RULE_CONTRACT_SCHEMA, RULE_CONTRACT_SECTION_MISSING, RULE_CONTRACT_UNKNOWN_REFERENCE,
-    SCHEMA_API_KEYS, SCHEMA_BUDGETS_REQUIRED_KEYS, SCHEMA_CRATE_KEYS, SCHEMA_FEATURE_KEYS,
-    SCHEMA_SAFE_MODE_KEYS, SCHEMA_TOP_KEYS, check_contracts, check_contracts_with_tables,
+    self, OWNED_RULES, REQUIRED_CONTRACT_SECTIONS, RULE_CONTRACT_DETERMINISM_EVIDENCE,
+    RULE_CONTRACT_FEATURES_MISMATCH, RULE_CONTRACT_FLOAT_OK, RULE_CONTRACT_LAYER_MISMATCH,
+    RULE_CONTRACT_MISSING, RULE_CONTRACT_MISSING_FOR_TARGET, RULE_CONTRACT_NO_CONFORMANCE_TEST,
+    RULE_CONTRACT_PLANE, RULE_CONTRACT_SAFE_MODE, RULE_CONTRACT_SCHEMA,
+    RULE_CONTRACT_SECTION_MISSING, RULE_CONTRACT_UNKNOWN_REFERENCE, SCHEMA_API_KEYS,
+    SCHEMA_BUDGETS_REQUIRED_KEYS, SCHEMA_CRATE_KEYS, SCHEMA_FEATURE_KEYS, SCHEMA_SAFE_MODE_KEYS,
+    SCHEMA_TOP_KEYS, check_contracts, check_contracts_with_tables,
 };
 use xtask::check_unsafe::DOORWAY_SITES;
 use xtask::cli::{self, CheckError, CheckFn, EXIT_FINDINGS, EXIT_OK};
@@ -68,7 +68,9 @@ fn write_file(path: &Path, content: &str) {
 fn full_contract_md(name: &str) -> String {
     let mut s = format!("# `{name}` Contract\n\n");
     for &sec in REQUIRED_CONTRACT_SECTIONS {
-        s.push_str(&format!("## {sec}\n\nConcrete specification for {sec}.\n\n"));
+        s.push_str(&format!(
+            "## {sec}\n\nConcrete specification for {sec}.\n\n"
+        ));
     }
     s
 }
@@ -270,7 +272,8 @@ fn empty_section_fails() {
 fn extra_sections_allowed() {
     let root = create_clean_contact_workspace("extra-sections");
     // Reversed section order + extra level-2 section + level-3 subheading must all pass.
-    let mut md = String::from("# `frob-contact` Contract\n\n## Background Notes\n\nExtra context.\n\n");
+    let mut md =
+        String::from("# `frob-contact` Contract\n\n## Background Notes\n\nExtra context.\n\n");
     for &sec in REQUIRED_CONTRACT_SECTIONS.iter().rev() {
         md.push_str(&format!(
             "## {sec}\n\n### Subsection\n\nDetails for {sec}.\n\n"
@@ -341,7 +344,11 @@ fn contract_toml_schema() {
              \n[safe_mode]\non_budget = \"reference-path\"\non_calibration = \"reference-path\"\n",
         );
         let findings = run_check(&root);
-        assert_eq!(findings.len(), 1, "unknown key should emit 1 finding: {findings:?}");
+        assert_eq!(
+            findings.len(),
+            1,
+            "unknown key should emit 1 finding: {findings:?}"
+        );
         assert_eq!(findings[0].rule, RULE_CONTRACT_SCHEMA);
     }
 
@@ -356,7 +363,11 @@ fn contract_toml_schema() {
              \n[safe_mode]\non_budget = \"reference-path\"\non_calibration = \"reference-path\"\n",
         );
         let findings = run_check(&root);
-        assert_eq!(findings.len(), 1, "wrong type should emit 1 finding: {findings:?}");
+        assert_eq!(
+            findings.len(),
+            1,
+            "wrong type should emit 1 finding: {findings:?}"
+        );
         assert_eq!(findings[0].rule, RULE_CONTRACT_SCHEMA);
     }
 
@@ -370,35 +381,54 @@ fn contract_toml_schema() {
              \n[budgets]\nwall_ms = 50\nmemory_mib = 256\n",
         );
         let findings = run_check(&root);
-        assert_eq!(findings.len(), 1, "missing [safe_mode] should emit 1 finding: {findings:?}");
+        assert_eq!(
+            findings.len(),
+            1,
+            "missing [safe_mode] should emit 1 finding: {findings:?}"
+        );
         assert_eq!(findings[0].rule, RULE_CONTRACT_SCHEMA);
     }
 
     // 4. Cross-check that `schemas/contract.schema.json` declares every key read by check-contracts.
-    let schema_bytes =
-        fs::read(repo_root().join("schemas/contract.schema.json")).expect("read contract.schema.json");
+    let schema_bytes = fs::read(repo_root().join("schemas/contract.schema.json"))
+        .expect("read contract.schema.json");
     let adm = admit(&schema_bytes, &Limits::default()).expect("admit contract.schema.json");
     let props = adm.value().get("properties").expect("top properties");
     for &k in SCHEMA_TOP_KEYS {
-        assert!(props.get(k).is_some(), "contract.schema.json missing top key `{k}`");
+        assert!(
+            props.get(k).is_some(),
+            "contract.schema.json missing top key `{k}`"
+        );
     }
-    let crate_props = props.get("crate").and_then(|v| v.get("properties")).expect("crate props");
+    let crate_props = props
+        .get("crate")
+        .and_then(|v| v.get("properties"))
+        .expect("crate props");
     for &k in SCHEMA_CRATE_KEYS {
-        assert!(crate_props.get(k).is_some(), "contract.schema.json missing crate.{k}");
+        assert!(
+            crate_props.get(k).is_some(),
+            "contract.schema.json missing crate.{k}"
+        );
     }
     let budget_props = props
         .get("budgets")
         .and_then(|v| v.get("properties"))
         .expect("budgets props");
     for &k in SCHEMA_BUDGETS_REQUIRED_KEYS {
-        assert!(budget_props.get(k).is_some(), "contract.schema.json missing budgets.{k}");
+        assert!(
+            budget_props.get(k).is_some(),
+            "contract.schema.json missing budgets.{k}"
+        );
     }
     let sm_props = props
         .get("safe_mode")
         .and_then(|v| v.get("properties"))
         .expect("safe_mode props");
     for &k in SCHEMA_SAFE_MODE_KEYS {
-        assert!(sm_props.get(k).is_some(), "contract.schema.json missing safe_mode.{k}");
+        assert!(
+            sm_props.get(k).is_some(),
+            "contract.schema.json missing safe_mode.{k}"
+        );
     }
     let feat_props = props
         .get("features")
@@ -406,11 +436,20 @@ fn contract_toml_schema() {
         .and_then(|v| v.get("properties"))
         .expect("features props");
     for &k in SCHEMA_FEATURE_KEYS {
-        assert!(feat_props.get(k).is_some(), "contract.schema.json missing features.*.{k}");
+        assert!(
+            feat_props.get(k).is_some(),
+            "contract.schema.json missing features.*.{k}"
+        );
     }
-    let api_props = props.get("api").and_then(|v| v.get("properties")).expect("api props");
+    let api_props = props
+        .get("api")
+        .and_then(|v| v.get("properties"))
+        .expect("api props");
     for &k in SCHEMA_API_KEYS {
-        assert!(api_props.get(k).is_some(), "contract.schema.json missing api.{k}");
+        assert!(
+            api_props.get(k).is_some(),
+            "contract.schema.json missing api.{k}"
+        );
     }
 }
 
@@ -553,8 +592,15 @@ fn tier_feature_needs_prefix_and_kill_gate() {
          \n[features]\nwarp = { tier = \"M\" }\n",
     );
     let f_m = run_check(&root_m);
-    assert_eq!(f_m.len(), 2, "expected 2 findings (prefix + kill), got: {f_m:?}");
-    assert!(f_m.iter().all(|f| f.rule == RULE_CONTRACT_FEATURES_MISMATCH));
+    assert_eq!(
+        f_m.len(),
+        2,
+        "expected 2 findings (prefix + kill), got: {f_m:?}"
+    );
+    assert!(
+        f_m.iter()
+            .all(|f| f.rule == RULE_CONTRACT_FEATURES_MISMATCH)
+    );
 
     // 4. Tier F with unregistered kill gate fails contract.unknown-reference.
     let root_badkill = create_clean_contact_workspace("tier-f-bad-kill");
@@ -776,17 +822,26 @@ fn line_count_exact() {
     let root = create_clean_contact_workspace("line-count-exact");
     // Write 10 lines in src/lib.rs, 20 lines in src/mod_a.rs (@generated), 30 lines in tests/conformance.rs -> total 60.
     // Plus 500 lines inside crates/frob-contact/target/debug/gen.rs -> must NOT be counted!
-    let ten = (0..10).map(|i| format!("// line {i}\n")).collect::<String>();
+    let ten = (0..10)
+        .map(|i| format!("// line {i}\n"))
+        .collect::<String>();
     let mut twenty = String::from("// @generated fixture\n");
     for i in 1..20 {
         twenty.push_str(&format!("// gen {i}\n"));
     }
-    let thirty = (0..30).map(|i| format!("// test {i}\n")).collect::<String>();
-    let target_junk = (0..500).map(|i| format!("// target {i}\n")).collect::<String>();
+    let thirty = (0..30)
+        .map(|i| format!("// test {i}\n"))
+        .collect::<String>();
+    let target_junk = (0..500)
+        .map(|i| format!("// target {i}\n"))
+        .collect::<String>();
 
     write_file(&root.join("crates/frob-contact/src/lib.rs"), &ten);
     write_file(&root.join("crates/frob-contact/src/mod_a.rs"), &twenty);
-    write_file(&root.join("crates/frob-contact/tests/conformance.rs"), &thirty);
+    write_file(
+        &root.join("crates/frob-contact/tests/conformance.rs"),
+        &thirty,
+    );
     write_file(
         &root.join("crates/frob-contact/target/debug/gen.rs"),
         &target_junk,
@@ -801,7 +856,10 @@ fn line_count_exact() {
         .and_then(|v| v.as_array())
         .expect("crates");
     assert_eq!(crates.len(), 1);
-    assert_eq!(crates[0].get("lines").and_then(|v| v.as_int53().ok()), Some(60));
+    assert_eq!(
+        crates[0].get("lines").and_then(|v| v.as_int53().ok()),
+        Some(60)
+    );
     assert_eq!(
         crates[0]
             .get("generated_lines")
@@ -864,20 +922,43 @@ fn cap_thresholds() {
 
     // 1. 1,000 lines against cap 1 (1,000): listed as `at-cap`, passes, NOT in watch.
     let o1000 = run_with_lines("cap-1000", 1000);
-    assert!(o1000.findings.is_empty(), "1000 lines must pass: {:?}", o1000.findings);
+    assert!(
+        o1000.findings.is_empty(),
+        "1000 lines must pass: {:?}",
+        o1000.findings
+    );
     let r1000 = CheckReport::new("check-contracts", ".", o1000.findings, o1000.facts, 0)
         .to_canonical_json()
         .expect("json");
     let a1000 = admit(r1000.as_bytes(), &Limits::default()).expect("admit");
-    let c1000 = &a1000.value().get("facts").unwrap().get("crates").unwrap().as_array().unwrap()[0];
+    let c1000 = &a1000
+        .value()
+        .get("facts")
+        .unwrap()
+        .get("crates")
+        .unwrap()
+        .as_array()
+        .unwrap()[0];
     assert_eq!(c1000.get("status").and_then(|v| v.as_str()), Some("at-cap"));
     assert!(
-        a1000.value().get("facts").unwrap().get("watch").unwrap().as_array().unwrap().is_empty()
+        a1000
+            .value()
+            .get("facts")
+            .unwrap()
+            .get("watch")
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .is_empty()
     );
 
     // 2. 1,149 lines against cap 1: listed under `facts.watch`, passes with 0 findings.
     let o1149 = run_with_lines("cap-1149", 1149);
-    assert!(o1149.findings.is_empty(), "1149 lines must pass: {:?}", o1149.findings);
+    assert!(
+        o1149.findings.is_empty(),
+        "1149 lines must pass: {:?}",
+        o1149.findings
+    );
     let r1149 = CheckReport::new("check-contracts", ".", o1149.findings, o1149.facts, 0)
         .to_canonical_json()
         .expect("json");
@@ -893,11 +974,31 @@ fn cap_thresholds() {
     assert_eq!(watch.len(), 1);
     assert_eq!(watch[0].as_str(), Some("frob-contact"));
 
-    // 3. 1,150 lines against cap 1: fails with `cap.over-115` (`>=`, not `>`!).
+    // 3. 1,150 lines against cap 1: ADR-WS-08 records informational telemetry in `facts.over_115`
+    //    and `status = "over-115"` without emitting a hard-failing Finding (0 findings).
     let o1150 = run_with_lines("cap-1150", 1150);
-    assert_eq!(o1150.findings.len(), 1, "1150 lines must fail: {:?}", o1150.findings);
-    assert_eq!(o1150.findings[0].rule, RULE_CAP_OVER_115);
-    assert_eq!(o1150.findings[0].subject, "frob-contact");
+    assert!(
+        o1150.findings.is_empty(),
+        "ADR-WS-08: 1150 lines must emit telemetry only and zero findings: {:?}",
+        o1150.findings
+    );
+    let r1150 = CheckReport::new("check-contracts", ".", o1150.findings, o1150.facts, 0)
+        .to_canonical_json()
+        .expect("json");
+    let a1150 = admit(r1150.as_bytes(), &Limits::default()).expect("admit");
+    let f1150 = a1150.value().get("facts").unwrap();
+    assert_eq!(
+        f1150.get("cap_enforcement").and_then(|v| v.as_str()),
+        Some("informational-only (ADR-WS-08)")
+    );
+    let over_115 = f1150.get("over_115").unwrap().as_array().unwrap();
+    assert_eq!(over_115.len(), 1);
+    assert_eq!(over_115[0].as_str(), Some("frob-contact"));
+    let c1150 = &f1150.get("crates").unwrap().as_array().unwrap()[0];
+    assert_eq!(
+        c1150.get("status").and_then(|v| v.as_str()),
+        Some("over-115")
+    );
 }
 
 // ============================================================================
@@ -918,8 +1019,14 @@ fn dependency_target_needs_contract() {
         &root.join("crates/frob-core/Cargo.toml"),
         "[package]\nname = \"frob-core\"\nversion = \"0.0.1\"\nedition = \"2024\"\n",
     );
-    write_file(&root.join("crates/frob-core/src/lib.rs"), "pub fn id() -> u32 { 0 }\n");
-    write_file(&root.join("crates/frob-core/tests/conformance.rs"), "#[test]\nfn ok() {}\n");
+    write_file(
+        &root.join("crates/frob-core/src/lib.rs"),
+        "pub fn id() -> u32 { 0 }\n",
+    );
+    write_file(
+        &root.join("crates/frob-core/tests/conformance.rs"),
+        "#[test]\nfn ok() {}\n",
+    );
 
     // Dependent crate `frob-contact` has full contract and depends on `frob-core`.
     write_file(
@@ -968,7 +1075,10 @@ fn dependency_target_needs_contract() {
         &root_solo.join("crates/frob-core/Cargo.toml"),
         "[package]\nname = \"frob-core\"\nversion = \"0.0.1\"\nedition = \"2024\"\n",
     );
-    write_file(&root_solo.join("crates/frob-core/src/lib.rs"), "pub fn id() {}\n");
+    write_file(
+        &root_solo.join("crates/frob-core/src/lib.rs"),
+        "pub fn id() {}\n",
+    );
     write_file(
         &root_solo.join("crates/frob-core/tests/conformance.rs"),
         "#[test]\nfn ok() {}\n",
@@ -991,7 +1101,10 @@ fn templates_pass_the_check() {
 
     // 1. Unfilled CONTRACT.md template has only HTML comments -> fails Rule 2 (10 empty sections).
     let root_unfilled = create_clean_contact_workspace("templates-unfilled");
-    write_file(&root_unfilled.join("crates/frob-contact/CONTRACT.md"), &md_tpl);
+    write_file(
+        &root_unfilled.join("crates/frob-contact/CONTRACT.md"),
+        &md_tpl,
+    );
     let f_unfilled = run_check(&root_unfilled);
     assert_eq!(
         f_unfilled.len(),
@@ -1015,7 +1128,10 @@ fn templates_pass_the_check() {
         &root_ok.join("crates/frob-core/Cargo.toml"),
         "[package]\nname = \"frob-core\"\nversion = \"0.0.1\"\nedition = \"2024\"\n",
     );
-    write_file(&root_ok.join("crates/frob-core/src/lib.rs"), "pub fn ok() {}\n");
+    write_file(
+        &root_ok.join("crates/frob-core/src/lib.rs"),
+        "pub fn ok() {}\n",
+    );
     write_file(
         &root_ok.join("crates/frob-core/tests/conformance.rs"),
         "#[test]\nfn ok() {}\n",
@@ -1028,7 +1144,10 @@ fn templates_pass_the_check() {
     }
     let filled_toml = toml_tpl.replace("name = \"frob-example\"", "name = \"frob-core\"");
     write_file(&root_ok.join("crates/frob-core/CONTRACT.md"), &filled_md);
-    write_file(&root_ok.join("crates/frob-core/contract.toml"), &filled_toml);
+    write_file(
+        &root_ok.join("crates/frob-core/contract.toml"),
+        &filled_toml,
+    );
 
     let findings = run_check(&root_ok);
     assert!(
@@ -1071,7 +1190,10 @@ fn clean_tree_has_no_finding() {
 
     let adm = admit(json1.as_bytes(), &Limits::default()).expect("admit");
     let facts = adm.value().get("facts").expect("facts");
-    let crates = facts.get("crates").and_then(|v| v.as_array()).expect("crates");
+    let crates = facts
+        .get("crates")
+        .and_then(|v| v.as_array())
+        .expect("crates");
     let sum_lines: i64 = crates
         .iter()
         .map(|c| c.get("lines").and_then(|v| v.as_int53().ok()).unwrap_or(0))
@@ -1085,12 +1207,9 @@ fn clean_tree_has_no_finding() {
     assert_eq!(
         ws_total.get("cap_kloc").and_then(|v| v.as_int53().ok()),
         Some(i64::from(total_cap_kloc())),
-        "workspace_total.cap_kloc must match crate_map::total_cap_kloc() (ADR-WS-04: 576)"
+        "workspace_total.cap_kloc must match crate_map::total_cap_kloc() (ADR-WS-09: 614)"
     );
-    assert_eq!(
-        CRATE_MAP.iter().filter(|r| r.is_counted()).count(),
-        43
-    );
+    assert_eq!(CRATE_MAP.iter().filter(|r| r.is_counted()).count(), 45);
 
     // Verify human output prints the per-crate line table.
     let human = report.format_human();
@@ -1102,7 +1221,10 @@ fn clean_tree_has_no_finding() {
     let json2 = CheckReport::new("check-contracts", ".", outcome2.findings, outcome2.facts, 0)
         .to_canonical_json()
         .expect("canon 2");
-    assert_eq!(json1, json2, "check-contracts output must be D0 deterministic");
+    assert_eq!(
+        json1, json2,
+        "check-contracts output must be D0 deterministic"
+    );
 }
 
 #[test]
@@ -1127,9 +1249,18 @@ fn airlock_feature_group_records_accepted_and_non_group_features_omitted() {
          mode-inproc = []\nmode-remote = []\nconformance = [\"mode-inproc\"]\n\
          referee = [\"mode-inproc\"]\n",
     );
-    write_file(&root.join("crates/frob-fsim/src/lib.rs"), "pub fn ok() {}\n");
-    write_file(&root.join("crates/frob-fsim/tests/conformance.rs"), "#[test] fn ok() {}\n");
-    write_file(&root.join("crates/frob-fsim/CONTRACT.md"), &full_contract_md("frob-fsim"));
+    write_file(
+        &root.join("crates/frob-fsim/src/lib.rs"),
+        "pub fn ok() {}\n",
+    );
+    write_file(
+        &root.join("crates/frob-fsim/tests/conformance.rs"),
+        "#[test] fn ok() {}\n",
+    );
+    write_file(
+        &root.join("crates/frob-fsim/CONTRACT.md"),
+        &full_contract_md("frob-fsim"),
+    );
     write_file(
         &root.join("crates/frob-fsim/contract.toml"),
         "[crate]\nname = \"frob-fsim\"\nlayer = 0\nrank = 2\nplane = \"compute\"\n\
@@ -1160,7 +1291,8 @@ fn airlock_feature_group_records_accepted_and_non_group_features_omitted() {
     );
     let bad = run_check(&root);
     assert!(
-        bad.iter().any(|f| f.rule == RULE_CONTRACT_FEATURES_MISMATCH),
+        bad.iter()
+            .any(|f| f.rule == RULE_CONTRACT_FEATURES_MISMATCH),
         "non-group feature `conformance` in frob-fsim contract.toml must fail features-mismatch: {bad:?}"
     );
 }

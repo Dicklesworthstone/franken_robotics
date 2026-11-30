@@ -20,7 +20,8 @@ path = "src/main.rs"
 frob-verbs = { path = "../frob-verbs", default-features = false, features = ["handlers"] }
 
 [features]
-default = ["referee"]
+# UBR-03: referee is opt-in (`--features referee`) so default CLI builds stay isolated from volatile `../frankensim`.
+default = []
 referee = ["frob-verbs/referee"]
 
 [lints]

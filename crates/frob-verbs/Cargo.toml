@@ -24,7 +24,9 @@ frob-core = { path = "../frob-core", features = ["test-support"] }
 frob-core = { path = "../frob-core" }
 
 [features]
-default = ["referee"]
+# UBR-03: keep volatile `frob-fsim/referee` opt-in (`--features referee`) so default
+# verb/operator/xtask/weights/worldmodel builds stay isolated from `../frankensim` churn.
+default = ["handlers"]
 registry-only = []
 handlers = ["dep:frob-chronicle", "dep:frob-fsim"]
 referee = ["handlers", "frob-fsim/referee"]

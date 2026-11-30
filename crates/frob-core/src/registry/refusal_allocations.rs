@@ -50,7 +50,7 @@ pub const PLAN_RESERVED_BLOCKS: &[(u32, u16, u16)] = &[(14, 101, 129), (15, 130,
 // come from Appendix O, independently of which registry rows have landed.
 fn registry_due(chapter: u32) -> Result<Milestone, AllocationError> {
     match chapter {
-        12 | 13 | 16 | 21 | 32..=35 | 37..=39 | 41 => Ok(Milestone::M0),
+        12 | 13 | 16 | 21 | 32..=35 | 37..=39 | 41 | 48 => Ok(Milestone::M0),
         14 | 15 | 18 | 20 | 22 | 24 | 25 | 28..=30 => Ok(Milestone::M1),
         17 | 19 | 23 | 27 | 36 => Ok(Milestone::M2),
         26 => Ok(Milestone::M3),

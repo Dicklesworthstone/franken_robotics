@@ -129,57 +129,417 @@ macro_rules! orig {
 /// Authoritative closed crate map: 43 original counted rows followed by conditional rows.
 pub const CRATE_MAP: &[CrateRow] = &[
     // Layer 0 (2 crates, 28 kLOC)
-    orig!("frob-core", "crates/frob-core", Layer::Core(0), 1, S, &["§8", "§12", "§35"], 16),
-    orig!("frob-fsim", "crates/frob-fsim", Layer::Core(0), 2, S, &["§33"], 20),
+    orig!(
+        "frob-core",
+        "crates/frob-core",
+        Layer::Core(0),
+        1,
+        S,
+        &["§8", "§12", "§35"],
+        16
+    ),
+    orig!(
+        "frob-fsim",
+        "crates/frob-fsim",
+        Layer::Core(0),
+        2,
+        S,
+        &["§33"],
+        20
+    ),
     // Layer 1 (3 crates, 40 kLOC)
-    orig!("frob-lie", "crates/frob-lie", Layer::Core(1), 1, S, &["§13"], 12),
-    orig!("frob-algebra", "crates/frob-algebra", Layer::Core(1), 2, S, &["§13"], 14),
-    orig!("frob-kir", "crates/frob-kir", Layer::Core(1), 3, SF, &["§21"], 14),
+    orig!(
+        "frob-lie",
+        "crates/frob-lie",
+        Layer::Core(1),
+        1,
+        S,
+        &["§13"],
+        12
+    ),
+    orig!(
+        "frob-algebra",
+        "crates/frob-algebra",
+        Layer::Core(1),
+        2,
+        S,
+        &["§13"],
+        14
+    ),
+    orig!(
+        "frob-kir",
+        "crates/frob-kir",
+        Layer::Core(1),
+        3,
+        SF,
+        &["§21"],
+        14
+    ),
     // Layer 2 (5 crates, 84 kLOC)
-    orig!("frob-actuate", "crates/frob-actuate", Layer::Core(2), 1, S, &["§15"], 12),
-    orig!("frob-design", "crates/frob-design", Layer::Core(2), 2, S, &["§14"], 18),
-    orig!("frob-model", "crates/frob-model", Layer::Core(2), 3, S, &["§14"], 16),
-    orig!("frob-io", "crates/frob-io", Layer::Core(2), 4, S, &["§14"], 10),
-    orig!("frob-scene", "crates/frob-scene", Layer::Core(2), 5, SF, &["§19"], 28),
+    orig!(
+        "frob-actuate",
+        "crates/frob-actuate",
+        Layer::Core(2),
+        1,
+        S,
+        &["§15"],
+        12
+    ),
+    orig!(
+        "frob-design",
+        "crates/frob-design",
+        Layer::Core(2),
+        2,
+        S,
+        &["§14"],
+        18
+    ),
+    orig!(
+        "frob-model",
+        "crates/frob-model",
+        Layer::Core(2),
+        3,
+        S,
+        &["§14"],
+        16
+    ),
+    orig!(
+        "frob-io",
+        "crates/frob-io",
+        Layer::Core(2),
+        4,
+        S,
+        &["§14"],
+        10
+    ),
+    orig!(
+        "frob-scene",
+        "crates/frob-scene",
+        Layer::Core(2),
+        5,
+        SF,
+        &["§19"],
+        28
+    ),
     // Layer 3 (5 crates, 92 kLOC)
-    orig!("frob-kernels", "crates/frob-kernels", Layer::Core(3), 1, S, &["§21"], 26),
-    orig!("frob-contact", "crates/frob-contact", Layer::Core(3), 2, SF, &["§18"], 22),
-    orig!("frob-dyn", "crates/frob-dyn", Layer::Core(3), 3, SF, &["§16"], 20),
-    orig!("frob-phylum", "crates/frob-phylum", Layer::Core(3), 4, SF, &["§17"], 10),
-    orig!("frob-sense", "crates/frob-sense", Layer::Core(3), 5, S, &["§20"], 14),
-    // Layer 4 (7 crates, 98 kLOC)
-    orig!("frob-spec", "crates/frob-spec", Layer::Core(4), 1, S, &["§24", "§25"], 8),
-    orig!("frob-control", "crates/frob-control", Layer::Core(4), 2, SF, &["§22"], 16),
-    orig!("frob-gait", "crates/frob-gait", Layer::Core(4), 3, F, &["§22"], 8),
-    orig!("frob-analyze", "crates/frob-analyze", Layer::Core(4), 4, S, &["§14", "§28"], 20),
-    orig!("frob-learn", "crates/frob-learn", Layer::Core(4), 5, SF, &["§23"], 18),
-    orig!("frob-arena", "crates/frob-arena", Layer::Core(4), 6, S, &["§24"], 14),
-    orig!("frob-opt", "crates/frob-opt", Layer::Core(4), 7, SF, &["§28"], 14),
+    orig!(
+        "frob-kernels",
+        "crates/frob-kernels",
+        Layer::Core(3),
+        1,
+        S,
+        &["§21"],
+        26
+    ),
+    orig!(
+        "frob-contact",
+        "crates/frob-contact",
+        Layer::Core(3),
+        2,
+        SF,
+        &["§18"],
+        22
+    ),
+    orig!(
+        "frob-dyn",
+        "crates/frob-dyn",
+        Layer::Core(3),
+        3,
+        SF,
+        &["§16"],
+        20
+    ),
+    orig!(
+        "frob-phylum",
+        "crates/frob-phylum",
+        Layer::Core(3),
+        4,
+        SF,
+        &["§17"],
+        10
+    ),
+    orig!(
+        "frob-sense",
+        "crates/frob-sense",
+        Layer::Core(3),
+        5,
+        S,
+        &["§20"],
+        14
+    ),
+    // Layer 4 (9 crates: 7 original + 2 ADR-WS-09 additions, 136 kLOC nominal telemetry)
+    orig!(
+        "frob-spec",
+        "crates/frob-spec",
+        Layer::Core(4),
+        1,
+        S,
+        &["§24", "§25"],
+        8
+    ),
+    orig!(
+        "frob-control",
+        "crates/frob-control",
+        Layer::Core(4),
+        2,
+        SF,
+        &["§22"],
+        16
+    ),
+    orig!(
+        "frob-gait",
+        "crates/frob-gait",
+        Layer::Core(4),
+        3,
+        F,
+        &["§22"],
+        8
+    ),
+    orig!(
+        "frob-analyze",
+        "crates/frob-analyze",
+        Layer::Core(4),
+        4,
+        S,
+        &["§14", "§28"],
+        20
+    ),
+    orig!(
+        "frob-learn",
+        "crates/frob-learn",
+        Layer::Core(4),
+        5,
+        SF,
+        &["§23"],
+        18
+    ),
+    orig!(
+        "frob-arena",
+        "crates/frob-arena",
+        Layer::Core(4),
+        6,
+        S,
+        &["§24"],
+        14
+    ),
+    orig!(
+        "frob-opt",
+        "crates/frob-opt",
+        Layer::Core(4),
+        7,
+        SF,
+        &["§28"],
+        14
+    ),
+    CrateRow {
+        name: "frob-weights",
+        dir: "crates/frob-weights",
+        layer: Layer::Core(4),
+        rank: 8,
+        tiers: F,
+        chapters: &["WP-82"],
+        cap_kloc: 18,
+        reason: Reason::Dependency,
+        adr: Some("docs/adr/ADR-WS-09-worldmodel-and-weights-crates.md"),
+        conditional: None,
+    },
+    CrateRow {
+        name: "frob-worldmodel",
+        dir: "crates/frob-worldmodel",
+        layer: Layer::Core(4),
+        rank: 9,
+        tiers: F,
+        chapters: &["WP-83"],
+        cap_kloc: 20,
+        reason: Reason::Dependency,
+        adr: Some("docs/adr/ADR-WS-09-worldmodel-and-weights-crates.md"),
+        conditional: None,
+    },
     // Layer 5 (8 crates, 78 kLOC)
-    orig!("frob-shield", "crates/frob-shield", Layer::Core(5), 1, F, &["§22"], 8),
-    orig!("frob-autopsy", "crates/frob-autopsy", Layer::Core(5), 2, S, &["§27"], 8),
-    orig!("frob-nemesis", "crates/frob-nemesis", Layer::Core(5), 3, SF, &["§26"], 10),
-    orig!("frob-ground", "crates/frob-ground", Layer::Core(5), 4, F, &["§30"], 10),
-    orig!("frob-synth", "crates/frob-synth", Layer::Core(5), 5, FM, &["§25", "§28"], 10),
-    orig!("frob-foundry", "crates/frob-foundry", Layer::Core(5), 6, F, &["§31"], 12),
-    orig!("frob-lifecycle", "crates/frob-lifecycle", Layer::Core(5), 7, M, &["§31"], 6),
-    orig!("frob-mission", "crates/frob-mission", Layer::Core(5), 8, F, &["§25"], 14),
+    orig!(
+        "frob-shield",
+        "crates/frob-shield",
+        Layer::Core(5),
+        1,
+        F,
+        &["§22"],
+        8
+    ),
+    orig!(
+        "frob-autopsy",
+        "crates/frob-autopsy",
+        Layer::Core(5),
+        2,
+        S,
+        &["§27"],
+        8
+    ),
+    orig!(
+        "frob-nemesis",
+        "crates/frob-nemesis",
+        Layer::Core(5),
+        3,
+        SF,
+        &["§26"],
+        10
+    ),
+    orig!(
+        "frob-ground",
+        "crates/frob-ground",
+        Layer::Core(5),
+        4,
+        F,
+        &["§30"],
+        10
+    ),
+    orig!(
+        "frob-synth",
+        "crates/frob-synth",
+        Layer::Core(5),
+        5,
+        FM,
+        &["§25", "§28"],
+        10
+    ),
+    orig!(
+        "frob-foundry",
+        "crates/frob-foundry",
+        Layer::Core(5),
+        6,
+        F,
+        &["§31"],
+        12
+    ),
+    orig!(
+        "frob-lifecycle",
+        "crates/frob-lifecycle",
+        Layer::Core(5),
+        7,
+        M,
+        &["§31"],
+        6
+    ),
+    orig!(
+        "frob-mission",
+        "crates/frob-mission",
+        Layer::Core(5),
+        8,
+        F,
+        &["§25"],
+        14
+    ),
     // Layer 6 (4 crates, 62 kLOC)
-    orig!("frob-cert", "crates/frob-cert", Layer::Core(6), 1, S, &["§12"], 12),
-    orig!("frob-chronicle", "crates/frob-chronicle", Layer::Core(6), 2, S, &["§29"], 18),
-    orig!("frob-lemma", "crates/frob-lemma", Layer::Core(6), 3, SF, &["§12"], 10),
-    orig!("frob-verbs", "crates/frob-verbs", Layer::Core(6), 4, S, &["§32", "§28"], 22),
+    orig!(
+        "frob-cert",
+        "crates/frob-cert",
+        Layer::Core(6),
+        1,
+        S,
+        &["§12"],
+        12
+    ),
+    orig!(
+        "frob-chronicle",
+        "crates/frob-chronicle",
+        Layer::Core(6),
+        2,
+        S,
+        &["§29"],
+        18
+    ),
+    orig!(
+        "frob-lemma",
+        "crates/frob-lemma",
+        Layer::Core(6),
+        3,
+        SF,
+        &["§12"],
+        10
+    ),
+    orig!(
+        "frob-verbs",
+        "crates/frob-verbs",
+        Layer::Core(6),
+        4,
+        S,
+        &["§32", "§28"],
+        22
+    ),
     // Layer 7 (5 crates, 47 kLOC)
-    orig!("frob-mcp", "surface/frob-mcp", Layer::Core(7), 1, S, &["§32"], 6),
-    orig!("frob-cli", "crates/frob-cli", Layer::Core(7), 2, S, &["§32"], 8),
-    orig!("frob-tui", "crates/frob-tui", Layer::Core(7), 3, F, &["§32"], 6),
-    orig!("frob-conformance", "crates/frob-conformance", Layer::Core(7), 4, S, &["§38", "§39"], 24),
+    orig!(
+        "frob-mcp",
+        "surface/frob-mcp",
+        Layer::Core(7),
+        1,
+        S,
+        &["§32"],
+        6
+    ),
+    orig!(
+        "frob-cli",
+        "crates/frob-cli",
+        Layer::Core(7),
+        2,
+        S,
+        &["§32"],
+        8
+    ),
+    orig!(
+        "frob-tui",
+        "crates/frob-tui",
+        Layer::Core(7),
+        3,
+        F,
+        &["§32"],
+        6
+    ),
+    orig!(
+        "frob-conformance",
+        "crates/frob-conformance",
+        Layer::Core(7),
+        4,
+        S,
+        &["§38", "§39"],
+        24
+    ),
     orig!("xtask", "crates/xtask", Layer::Core(7), 5, S, &["§34"], 10),
     // Annexes (4 crates, 32 kLOC)
-    orig!("frob-spark-cuda", "spark/frob-spark-cuda", Layer::Annex, 1, S, &["§21"], 8),
-    orig!("frob-spark-metal", "spark/frob-spark-metal", Layer::Annex, 2, S, &["§21"], 7),
-    orig!("frob-derive", "derive/frob-derive", Layer::Annex, 3, F, &["§21", "§12"], 14),
-    orig!("frob-gymnasium", "bindings/frob-gymnasium", Layer::Annex, 4, S, &["§23"], 3),
+    orig!(
+        "frob-spark-cuda",
+        "spark/frob-spark-cuda",
+        Layer::Annex,
+        1,
+        S,
+        &["§21"],
+        8
+    ),
+    orig!(
+        "frob-spark-metal",
+        "spark/frob-spark-metal",
+        Layer::Annex,
+        2,
+        S,
+        &["§21"],
+        7
+    ),
+    orig!(
+        "frob-derive",
+        "derive/frob-derive",
+        Layer::Annex,
+        3,
+        F,
+        &["§21", "§12"],
+        14
+    ),
+    orig!(
+        "frob-gymnasium",
+        "bindings/frob-gymnasium",
+        Layer::Annex,
+        4,
+        S,
+        &["§23"],
+        3
+    ),
     // Conditional row (not counted in the 43-crate / 576 kLOC totals; Rule 5)
     CrateRow {
         name: "frob-units",
@@ -200,10 +560,30 @@ pub const TOMBSTONES: &[Tombstone] = &[];
 
 /// Non-Rust scope caps held beside the Rust crate table (Rule 6).
 pub const NON_RUST_CAPS: &[NonRustCap] = &[
-    NonRustCap { name: "shared-dialect-kernels", dir: "kernels", language: "dialect", cap_kloc: Some(20) },
-    NonRustCap { name: "viewer", dir: "viewer", language: "javascript", cap_kloc: Some(12) },
-    NonRustCap { name: "gymnasium-python", dir: "bindings/frob-gymnasium", language: "python", cap_kloc: Some(1) },
-    NonRustCap { name: "lean", dir: "lean", language: "lean", cap_kloc: None },
+    NonRustCap {
+        name: "shared-dialect-kernels",
+        dir: "kernels",
+        language: "dialect",
+        cap_kloc: Some(20),
+    },
+    NonRustCap {
+        name: "viewer",
+        dir: "viewer",
+        language: "javascript",
+        cap_kloc: Some(12),
+    },
+    NonRustCap {
+        name: "gymnasium-python",
+        dir: "bindings/frob-gymnasium",
+        language: "python",
+        cap_kloc: Some(1),
+    },
+    NonRustCap {
+        name: "lean",
+        dir: "lean",
+        language: "lean",
+        cap_kloc: None,
+    },
 ];
 
 pub fn counted_rows() -> impl Iterator<Item = &'static CrateRow> {
@@ -250,17 +630,45 @@ pub const fn trigger_cap_kloc(cap_kloc: u32) -> u32 {
 pub enum TableError {
     DuplicateName(String),
     DuplicateDir(String),
-    InvalidLayerNumber { name: String, layer: u8 },
-    DuplicateRankInLayer { layer: Layer, rank: u8 },
-    NonContiguousRanks { layer: Layer, observed: Vec<u8>, expected: Vec<u8> },
-    OriginalWithAdr { name: String, adr: String },
-    AdditionWithoutAdr { name: String },
-    AdditionWithOriginalReason { name: String },
-    TombstonedName { name: String, adr: String },
-    EmptyTiers { name: String },
-    EmptyChapters { name: String },
-    EmptyConditionalGate { name: String },
-    ZeroCap { name: String },
+    InvalidLayerNumber {
+        name: String,
+        layer: u8,
+    },
+    DuplicateRankInLayer {
+        layer: Layer,
+        rank: u8,
+    },
+    NonContiguousRanks {
+        layer: Layer,
+        observed: Vec<u8>,
+        expected: Vec<u8>,
+    },
+    OriginalWithAdr {
+        name: String,
+        adr: String,
+    },
+    AdditionWithoutAdr {
+        name: String,
+    },
+    AdditionWithOriginalReason {
+        name: String,
+    },
+    TombstonedName {
+        name: String,
+        adr: String,
+    },
+    EmptyTiers {
+        name: String,
+    },
+    EmptyChapters {
+        name: String,
+    },
+    EmptyConditionalGate {
+        name: String,
+    },
+    ZeroCap {
+        name: String,
+    },
 }
 
 /// Validate structural and ADR-WS-01 invariants of a crate table and tombstone list.
@@ -289,21 +697,32 @@ pub fn validate_table(rows: &[CrateRow], tombstones: &[Tombstone]) -> Result<(),
         if let Layer::Core(n) = row.layer
             && n > MAX_CORE_LAYER
         {
-            errors.push(TableError::InvalidLayerNumber { name: row.name.to_owned(), layer: n });
+            errors.push(TableError::InvalidLayerNumber {
+                name: row.name.to_owned(),
+                layer: n,
+            });
         }
         if row.tiers.is_empty() {
-            errors.push(TableError::EmptyTiers { name: row.name.to_owned() });
+            errors.push(TableError::EmptyTiers {
+                name: row.name.to_owned(),
+            });
         }
         if row.chapters.is_empty() {
-            errors.push(TableError::EmptyChapters { name: row.name.to_owned() });
+            errors.push(TableError::EmptyChapters {
+                name: row.name.to_owned(),
+            });
         }
         if row.cap_kloc == 0 {
-            errors.push(TableError::ZeroCap { name: row.name.to_owned() });
+            errors.push(TableError::ZeroCap {
+                name: row.name.to_owned(),
+            });
         }
         if let Some(gate) = row.conditional
             && gate.trim().is_empty()
         {
-            errors.push(TableError::EmptyConditionalGate { name: row.name.to_owned() });
+            errors.push(TableError::EmptyConditionalGate {
+                name: row.name.to_owned(),
+            });
         }
         match (row.reason, row.adr) {
             (Reason::Original, Some(adr)) => {
@@ -313,26 +732,38 @@ pub fn validate_table(rows: &[CrateRow], tombstones: &[Tombstone]) -> Result<(),
                 });
             }
             (Reason::Dependency | Reason::DeviceTarget | Reason::ProofBoundary, None) => {
-                errors.push(TableError::AdditionWithoutAdr { name: row.name.to_owned() });
+                errors.push(TableError::AdditionWithoutAdr {
+                    name: row.name.to_owned(),
+                });
             }
             (Reason::Dependency | Reason::DeviceTarget | Reason::ProofBoundary, Some(adr))
                 if adr.trim().is_empty() =>
             {
-                errors.push(TableError::AdditionWithoutAdr { name: row.name.to_owned() });
+                errors.push(TableError::AdditionWithoutAdr {
+                    name: row.name.to_owned(),
+                });
             }
             _ => {}
         }
         if !all_layer_ranks.insert((row.layer, row.rank)) {
-            errors.push(TableError::DuplicateRankInLayer { layer: row.layer, rank: row.rank });
+            errors.push(TableError::DuplicateRankInLayer {
+                layer: row.layer,
+                rank: row.rank,
+            });
         }
         if row.is_counted() {
             if row.reason == Reason::Original {
                 if original_counted >= ORIGINAL_CRATE_COUNT {
-                    errors.push(TableError::AdditionWithOriginalReason { name: row.name.to_owned() });
+                    errors.push(TableError::AdditionWithOriginalReason {
+                        name: row.name.to_owned(),
+                    });
                 }
                 original_counted += 1;
             }
-            counted_ranks_by_layer.entry(row.layer).or_default().push(row.rank);
+            counted_ranks_by_layer
+                .entry(row.layer)
+                .or_default()
+                .push(row.rank);
         }
     }
 
@@ -343,11 +774,19 @@ pub fn validate_table(rows: &[CrateRow], tombstones: &[Tombstone]) -> Result<(),
             Err(_) => (1..=u8::MAX).collect(),
         };
         if observed != expected {
-            errors.push(TableError::NonContiguousRanks { layer, observed, expected });
+            errors.push(TableError::NonContiguousRanks {
+                layer,
+                observed,
+                expected,
+            });
         }
     }
 
-    if errors.is_empty() { Ok(()) } else { Err(errors) }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -369,8 +808,13 @@ impl fmt::Display for MetadataError {
         match self {
             Self::Io(msg) => write!(f, "manifest I/O error: {msg}"),
             Self::MissingTable => f.write_str("missing [package.metadata.frob] table"),
-            Self::MissingField(field) => write!(f, "missing required key `{field}` in [package.metadata.frob]"),
-            Self::InvalidField { field, detail } => write!(f, "invalid `{field}` in [package.metadata.frob]: {detail}"),
+            Self::MissingField(field) => write!(
+                f,
+                "missing required key `{field}` in [package.metadata.frob]"
+            ),
+            Self::InvalidField { field, detail } => {
+                write!(f, "invalid `{field}` in [package.metadata.frob]: {detail}")
+            }
         }
     }
 }
@@ -738,10 +1182,12 @@ fn parse_u8_value(field: &'static str, raw: &str) -> Result<u8, MetadataError> {
             detail: format!("leading zero forbidden in TOML integer `{raw}`"),
         });
     }
-    cleaned.parse::<u8>().map_err(|e| MetadataError::InvalidField {
-        field,
-        detail: format!("integer `{raw}` out of u8 range: {e}"),
-    })
+    cleaned
+        .parse::<u8>()
+        .map_err(|e| MetadataError::InvalidField {
+            field,
+            detail: format!("integer `{raw}` out of u8 range: {e}"),
+        })
 }
 
 fn parse_layer_value(raw: &str) -> Result<Layer, MetadataError> {
@@ -872,7 +1318,10 @@ pub struct WorkspaceMember {
 }
 
 impl WorkspaceMember {
-    pub fn from_manifest(workspace_root: &Path, manifest_path: &Path) -> Result<Self, MetadataError> {
+    pub fn from_manifest(
+        workspace_root: &Path,
+        manifest_path: &Path,
+    ) -> Result<Self, MetadataError> {
         let name = read_package_name(manifest_path)?;
         let parent = manifest_path.parent().unwrap_or(workspace_root);
         let rel = parent.strip_prefix(workspace_root).unwrap_or(parent);
@@ -894,7 +1343,9 @@ impl WorkspaceMember {
 
 fn normalize_rel_dir(path: &Path) -> String {
     let raw = path.to_string_lossy().replace('\\', "/");
-    raw.trim_start_matches("./").trim_end_matches('/').to_owned()
+    raw.trim_start_matches("./")
+        .trim_end_matches('/')
+        .to_owned()
 }
 
 fn is_under_apps(rel_dir: &str) -> bool {
@@ -961,8 +1412,14 @@ pub fn validate_with_table(
                 subject: member.name.clone(),
                 path: rel_manifest,
                 line: None,
-                message: format!("crate `{}` is tombstoned by {adr} and may never be reused", member.name),
-                repair: format!("remove crate `{}` or choose a new name with an ADR-WS-01 record", member.name),
+                message: format!(
+                    "crate `{}` is tombstoned by {adr} and may never be reused",
+                    member.name
+                ),
+                repair: format!(
+                    "remove crate `{}` or choose a new name with an ADR-WS-01 record",
+                    member.name
+                ),
             });
             continue;
         }
@@ -1037,7 +1494,10 @@ pub fn validate_with_table(
                     subject: member.name.clone(),
                     path: rel_manifest,
                     line: None,
-                    message: format!("failed to read [package.metadata.frob] for `{}`: {err}", member.name),
+                    message: format!(
+                        "failed to read [package.metadata.frob] for `{}`: {err}",
+                        member.name
+                    ),
                     repair: format!(
                         "add [package.metadata.frob] with layer = {} and rank = {} to Cargo.toml",
                         format_toml_layer(row.layer),
@@ -1060,7 +1520,9 @@ fn format_toml_layer(layer: Layer) -> String {
 }
 
 /// Discover Cargo workspace member manifests under `workspace_root` from `[workspace]`.
-pub fn discover_workspace_members(workspace_root: &Path) -> Result<Vec<WorkspaceMember>, MetadataError> {
+pub fn discover_workspace_members(
+    workspace_root: &Path,
+) -> Result<Vec<WorkspaceMember>, MetadataError> {
     let root_manifest = workspace_root.join("Cargo.toml");
     let text = fs::read_to_string(&root_manifest).map_err(|e| MetadataError::Io(e.to_string()))?;
     let members_pats = parse_workspace_array(&text, "members");
@@ -1189,17 +1651,27 @@ mod tests {
         let standard = "[package]\nname = \"frob-contact\"\n[package.metadata.frob]\nlayer = 3 # compute\nrank = 2\n";
         assert_eq!(
             parse_manifest_metadata(standard),
-            Ok(ManifestMetadata { layer: Layer::Core(3), rank: 2 })
+            Ok(ManifestMetadata {
+                layer: Layer::Core(3),
+                rank: 2
+            })
         );
         let inline = "[package]\nname = \"frob-spark-cuda\"\n[package.metadata]\nfrob = { layer = \"annex\", rank = 1 }\n";
         assert_eq!(
             parse_manifest_metadata(inline),
-            Ok(ManifestMetadata { layer: Layer::Annex, rank: 1 })
+            Ok(ManifestMetadata {
+                layer: Layer::Annex,
+                rank: 1
+            })
         );
-        let dotted = "[package]\nname = \"frob-core\"\n[package.metadata]\nfrob.layer = 0\nfrob.rank = 1\n";
+        let dotted =
+            "[package]\nname = \"frob-core\"\n[package.metadata]\nfrob.layer = 0\nfrob.rank = 1\n";
         assert_eq!(
             parse_manifest_metadata(dotted),
-            Ok(ManifestMetadata { layer: Layer::Core(0), rank: 1 })
+            Ok(ManifestMetadata {
+                layer: Layer::Core(0),
+                rank: 1
+            })
         );
     }
 }

@@ -11,8 +11,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use xtask::crate_map::{
-    CRATE_MAP, CrateRow, Layer, NON_RUST_CAPS, RULE_METADATA_MISMATCH, RULE_UNLISTED_CRATE,
-    Reason, TOMBSTONES, TableError, Tier, Tombstone, WorkspaceMember, counted_rows,
+    CRATE_MAP, CrateRow, Layer, NON_RUST_CAPS, RULE_METADATA_MISMATCH, RULE_UNLISTED_CRATE, Reason,
+    TOMBSTONES, TableError, Tier, Tombstone, WorkspaceMember, counted_rows,
     discover_workspace_members, frontier_or_moonshot_only_core_cap_kloc, layer_cap_kloc, lookup,
     total_cap_kloc, trigger_cap_kloc, validate, validate_table, validate_with_table,
 };
@@ -25,7 +25,9 @@ fn make_scratch_dir(label: &str) -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/tmp"));
     let actor = env::var("FROB_SCRATCH_ACTOR").unwrap_or_else(|_| "CopperDove".to_owned());
-    let ts = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let ts = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
     let n = COUNTER.fetch_add(1, Ordering::Relaxed);
     let pid = std::process::id();
     let dir = base
@@ -50,23 +52,57 @@ fn write_member(root: &Path, rel_dir: &str, name: &str, metadata_section: &str) 
 
 fn write_workspace_root(root: &Path, members: &[&str]) {
     let quoted: Vec<String> = members.iter().map(|m| format!("\"{m}\"")).collect();
-    let toml = format!("[workspace]\nresolver = \"3\"\nmembers = [{}]\n", quoted.join(", "));
+    let toml = format!(
+        "[workspace]\nresolver = \"3\"\nmembers = [{}]\n",
+        quoted.join(", ")
+    );
     fs::write(root.join("Cargo.toml"), toml).expect("write synthetic workspace Cargo.toml");
 }
 
 #[test]
-fn table_has_43_rows_and_576_kloc() {
+fn table_has_45_rows_and_614_kloc() {
     assert_eq!(validate_table(CRATE_MAP, TOMBSTONES), Ok(()));
     let counted: Vec<&CrateRow> = counted_rows().collect();
-    assert_eq!(counted.len(), 43);
-    assert_eq!(counted.iter().filter(|r| matches!(r.layer, Layer::Core(_))).count(), 39);
-    assert_eq!(counted.iter().filter(|r| matches!(r.layer, Layer::Annex)).count(), 4);
+    assert_eq!(counted.len(), 45);
     assert_eq!(
-        counted.iter().filter(|r| matches!(r.layer, Layer::Core(_)) && r.dir.starts_with("crates/")).count(),
-        38
+        counted
+            .iter()
+            .filter(|r| matches!(r.layer, Layer::Core(_)))
+            .count(),
+        41
     );
-    assert_eq!(lookup("frob-mcp").expect("frob-mcp row").dir, "surface/frob-mcp");
-    assert_eq!(total_cap_kloc(), 576);
+    assert_eq!(
+        counted
+            .iter()
+            .filter(|r| matches!(r.layer, Layer::Annex))
+            .count(),
+        4
+    );
+    assert_eq!(
+        counted
+            .iter()
+            .filter(|r| matches!(r.layer, Layer::Core(_)) && r.dir.starts_with("crates/"))
+            .count(),
+        40
+    );
+    assert_eq!(
+        lookup("frob-mcp").expect("frob-mcp row").dir,
+        "surface/frob-mcp"
+    );
+    let weights = lookup("frob-weights").expect("frob-weights row (ADR-WS-09)");
+    assert_eq!((weights.layer, weights.rank), (Layer::Core(4), 8));
+    assert_eq!(
+        weights.adr,
+        Some("docs/adr/ADR-WS-09-worldmodel-and-weights-crates.md")
+    );
+    let wm = lookup("frob-worldmodel").expect("frob-worldmodel row (ADR-WS-09)");
+    assert_eq!((wm.layer, wm.rank), (Layer::Core(4), 9));
+    assert_eq!(
+        wm.adr,
+        Some("docs/adr/ADR-WS-09-worldmodel-and-weights-crates.md")
+    );
+    assert!(weights.is_below(wm) && !wm.is_below(weights));
+    assert_eq!(total_cap_kloc(), 614);
 }
 
 #[test]
@@ -76,7 +112,7 @@ fn layer_sums_match() {
         (Layer::Core(1), 40),
         (Layer::Core(2), 84),
         (Layer::Core(3), 92),
-        (Layer::Core(4), 98),
+        (Layer::Core(4), 136),
         (Layer::Core(5), 78),
         (Layer::Core(6), 62),
         (Layer::Core(7), 54),
@@ -88,11 +124,11 @@ fn layer_sums_match() {
         assert_eq!(actual, expected_sum, "cap sum mismatch for layer {layer}");
         grand_total += actual;
     }
-    assert_eq!(grand_total, 576);
+    assert_eq!(grand_total, 614);
 }
 
 #[test]
-fn frontier_only_sum_is_74() {
+fn frontier_only_sum_is_112() {
     let fm_only: Vec<&str> = counted_rows()
         .filter(|r| matches!(r.layer, Layer::Core(_)) && r.is_frontier_or_moonshot_only())
         .map(|r| r.name)
@@ -101,6 +137,8 @@ fn frontier_only_sum_is_74() {
         fm_only,
         vec![
             "frob-gait",
+            "frob-weights",
+            "frob-worldmodel",
             "frob-shield",
             "frob-ground",
             "frob-synth",
@@ -111,13 +149,13 @@ fn frontier_only_sum_is_74() {
         ]
     );
     let fm_sum = frontier_or_moonshot_only_core_cap_kloc();
-    assert_eq!(fm_sum, 74);
+    assert_eq!(fm_sum, 112);
     assert_eq!(total_cap_kloc() - fm_sum, 502);
 }
 
 #[test]
-fn trigger_is_662() {
-    assert_eq!(trigger_cap_kloc(total_cap_kloc()), 662);
+fn trigger_is_706() {
+    assert_eq!(trigger_cap_kloc(total_cap_kloc()), 706);
 }
 
 #[test]
@@ -134,7 +172,10 @@ fn ranks_are_contiguous_per_layer() {
         Layer::Annex,
     ];
     for layer in layers {
-        let mut ranks: Vec<u8> = counted_rows().filter(|r| r.layer == layer).map(|r| r.rank).collect();
+        let mut ranks: Vec<u8> = counted_rows()
+            .filter(|r| r.layer == layer)
+            .map(|r| r.rank)
+            .collect();
         ranks.sort_unstable();
         let max_rank = u8::try_from(ranks.len()).expect("layer size fits in u8");
         let expected: Vec<u8> = (1..=max_rank).collect();
@@ -143,15 +184,30 @@ fn ranks_are_contiguous_per_layer() {
 
     // Negative control: a table with a duplicated rank must fail validate_table.
     let mut bad = CRATE_MAP.to_vec();
-    let idx = bad.iter().position(|r| r.name == "frob-dyn").expect("frob-dyn row");
+    let idx = bad
+        .iter()
+        .position(|r| r.name == "frob-dyn")
+        .expect("frob-dyn row");
     bad[idx].rank = 2; // duplicates frob-contact (3.2)
     let errs = validate_table(&bad, TOMBSTONES).expect_err("duplicated rank must fail");
     assert!(
-        errs.iter().any(|e| matches!(e, TableError::DuplicateRankInLayer { layer: Layer::Core(3), rank: 2 })),
+        errs.iter().any(|e| matches!(
+            e,
+            TableError::DuplicateRankInLayer {
+                layer: Layer::Core(3),
+                rank: 2
+            }
+        )),
         "expected DuplicateRankInLayer, got {errs:?}"
     );
     assert!(
-        errs.iter().any(|e| matches!(e, TableError::NonContiguousRanks { layer: Layer::Core(3), .. })),
+        errs.iter().any(|e| matches!(
+            e,
+            TableError::NonContiguousRanks {
+                layer: Layer::Core(3),
+                ..
+            }
+        )),
         "expected NonContiguousRanks, got {errs:?}"
     );
 }
@@ -197,8 +253,18 @@ fn intra_layer_order_examples() {
 fn unlisted_member_is_finding() {
     let root = make_scratch_dir("unlisted");
     write_workspace_root(&root, &["crates/*"]);
-    write_member(&root, "crates/frob-core", "frob-core", "[package.metadata.frob]\nlayer = 0\nrank = 1");
-    write_member(&root, "crates/frob-extra", "frob-extra", "[package.metadata.frob]\nlayer = 2\nrank = 6");
+    write_member(
+        &root,
+        "crates/frob-core",
+        "frob-core",
+        "[package.metadata.frob]\nlayer = 0\nrank = 1",
+    );
+    write_member(
+        &root,
+        "crates/frob-extra",
+        "frob-extra",
+        "[package.metadata.frob]\nlayer = 2\nrank = 6",
+    );
 
     let members = discover_workspace_members(&root).expect("discover members");
     let findings = validate(&members, &[]);
@@ -212,8 +278,18 @@ fn unlisted_member_is_finding() {
 fn metadata_mismatch_is_finding() {
     let root = make_scratch_dir("meta-mismatch");
     write_workspace_root(&root, &["crates/*"]);
-    write_member(&root, "crates/frob-contact", "frob-contact", "[package.metadata.frob]\nlayer = 3\nrank = 3");
-    write_member(&root, "crates/frob-core", "frob-core", "[package.metadata.frob]\nlayer = 1\nrank = 1");
+    write_member(
+        &root,
+        "crates/frob-contact",
+        "frob-contact",
+        "[package.metadata.frob]\nlayer = 3\nrank = 3",
+    );
+    write_member(
+        &root,
+        "crates/frob-core",
+        "frob-core",
+        "[package.metadata.frob]\nlayer = 1\nrank = 1",
+    );
 
     let members = discover_workspace_members(&root).expect("discover members");
     let findings = validate(&members, &[]);
@@ -228,7 +304,12 @@ fn missing_metadata_is_finding() {
     let root = make_scratch_dir("meta-missing");
     write_workspace_root(&root, &["crates/*"]);
     write_member(&root, "crates/frob-core", "frob-core", "");
-    write_member(&root, "crates/frob-fsim", "frob-fsim", "[package.metadata.frob]\nlayer = 0");
+    write_member(
+        &root,
+        "crates/frob-fsim",
+        "frob-fsim",
+        "[package.metadata.frob]\nlayer = 0",
+    );
 
     let members = discover_workspace_members(&root).expect("discover members");
     let findings = validate(&members, &[]);
@@ -243,8 +324,13 @@ fn addition_requires_reason_and_adr() {
     // 1. Original row carrying Some(adr) must fail.
     let mut orig_with_adr = CRATE_MAP.to_vec();
     orig_with_adr[0].adr = Some("ADR-WS-99");
-    let errs1 = validate_table(&orig_with_adr, TOMBSTONES).expect_err("Original with Some(adr) must fail");
-    assert!(errs1.iter().any(|e| matches!(e, TableError::OriginalWithAdr { name, .. } if name == "frob-core")));
+    let errs1 =
+        validate_table(&orig_with_adr, TOMBSTONES).expect_err("Original with Some(adr) must fail");
+    assert!(
+        errs1
+            .iter()
+            .any(|e| matches!(e, TableError::OriginalWithAdr { name, .. } if name == "frob-core"))
+    );
 
     // 2. Addition beyond original 43 with Reason::Dependency but adr: None must fail.
     let mut add_no_adr = CRATE_MAP.to_vec();
@@ -260,8 +346,13 @@ fn addition_requires_reason_and_adr() {
         adr: None,
         conditional: None,
     });
-    let errs2 = validate_table(&add_no_adr, TOMBSTONES).expect_err("non-Original without ADR must fail");
-    assert!(errs2.iter().any(|e| matches!(e, TableError::AdditionWithoutAdr { name } if name == "frob-new")));
+    let errs2 =
+        validate_table(&add_no_adr, TOMBSTONES).expect_err("non-Original without ADR must fail");
+    assert!(
+        errs2
+            .iter()
+            .any(|e| matches!(e, TableError::AdditionWithoutAdr { name } if name == "frob-new"))
+    );
 
     // 3. Addition beyond original 43 with Reason::Original and adr: None must fail.
     let mut add_orig = CRATE_MAP.to_vec();
@@ -277,8 +368,11 @@ fn addition_requires_reason_and_adr() {
         adr: None,
         conditional: None,
     });
-    let errs3 = validate_table(&add_orig, TOMBSTONES).expect_err("44th counted row with Original must fail");
-    assert!(errs3.iter().any(|e| matches!(e, TableError::AdditionWithOriginalReason { name } if name == "frob-sneaky")));
+    let errs3 = validate_table(&add_orig, TOMBSTONES)
+        .expect_err("44th counted row with Original must fail");
+    assert!(errs3.iter().any(
+        |e| matches!(e, TableError::AdditionWithOriginalReason { name } if name == "frob-sneaky")
+    ));
 
     // 4. Proper addition citing a valid reason and ADR passes.
     let mut add_valid = CRATE_MAP.to_vec();
@@ -299,16 +393,29 @@ fn addition_requires_reason_and_adr() {
 
 #[test]
 fn tombstoned_name_cannot_return() {
-    let tombstones = [Tombstone { name: "frob-lifecycle", adr: "ADR-WS-42" }];
-    let errs = validate_table(CRATE_MAP, &tombstones).expect_err("tombstoned crate in table must fail");
+    let tombstones = [Tombstone {
+        name: "frob-lifecycle",
+        adr: "ADR-WS-42",
+    }];
+    let errs =
+        validate_table(CRATE_MAP, &tombstones).expect_err("tombstoned crate in table must fail");
     assert!(errs.iter().any(|e| matches!(
         e,
         TableError::TombstonedName { name, adr } if name == "frob-lifecycle" && adr == "ADR-WS-42"
     )));
 
     let root = make_scratch_dir("tombstone-member");
-    let member = write_member(&root, "crates/frob-lifecycle", "frob-lifecycle", "[package.metadata.frob]\nlayer = 5\nrank = 7");
-    let rows_without: Vec<CrateRow> = CRATE_MAP.iter().copied().filter(|r| r.name != "frob-lifecycle").collect();
+    let member = write_member(
+        &root,
+        "crates/frob-lifecycle",
+        "frob-lifecycle",
+        "[package.metadata.frob]\nlayer = 5\nrank = 7",
+    );
+    let rows_without: Vec<CrateRow> = CRATE_MAP
+        .iter()
+        .copied()
+        .filter(|r| r.name != "frob-lifecycle")
+        .collect();
     let findings = validate_with_table(&rows_without, &tombstones, &[member], &[]);
     assert_eq!(findings.len(), 1);
     assert_eq!(findings[0].rule, RULE_UNLISTED_CRATE);
@@ -322,29 +429,53 @@ fn conditional_row_not_counted() {
     assert_eq!(units.layer, Layer::Core(0));
     assert_eq!(units.cap_kloc, 3);
     assert!(!units.is_counted());
-    assert_eq!(counted_rows().count(), 43);
+    assert_eq!(counted_rows().count(), 45);
     assert_eq!(layer_cap_kloc(Layer::Core(0)), 36);
-    assert_eq!(total_cap_kloc(), 576);
+    assert_eq!(total_cap_kloc(), 614);
 
     // Case 1: frob-units absent -> no finding.
     let root_absent = make_scratch_dir("units-absent");
     write_workspace_root(&root_absent, &["crates/*"]);
-    write_member(&root_absent, "crates/frob-core", "frob-core", "[package.metadata.frob]\nlayer = 0\nrank = 1");
+    write_member(
+        &root_absent,
+        "crates/frob-core",
+        "frob-core",
+        "[package.metadata.frob]\nlayer = 0\nrank = 1",
+    );
     let members_absent = discover_workspace_members(&root_absent).expect("discover");
     assert!(validate(&members_absent, &[]).is_empty());
 
     // Case 2: frob-units present on disk with matching metadata -> accepted.
     let root_present = make_scratch_dir("units-present");
     write_workspace_root(&root_present, &["crates/*"]);
-    write_member(&root_present, "crates/frob-core", "frob-core", "[package.metadata.frob]\nlayer = 0\nrank = 1");
-    write_member(&root_present, "crates/frob-units", "frob-units", "[package.metadata.frob]\nlayer = 0\nrank = 0");
+    write_member(
+        &root_present,
+        "crates/frob-core",
+        "frob-core",
+        "[package.metadata.frob]\nlayer = 0\nrank = 1",
+    );
+    write_member(
+        &root_present,
+        "crates/frob-units",
+        "frob-units",
+        "[package.metadata.frob]\nlayer = 0\nrank = 0",
+    );
     let members_present = discover_workspace_members(&root_present).expect("discover");
     assert!(validate(&members_present, &[]).is_empty());
 
     // Case 3: frob-units present WITHOUT conditional row -> ADR-WS-01.unlisted-crate.
-    let rows_without_conditional: Vec<CrateRow> = CRATE_MAP.iter().copied().filter(|r| r.name != "frob-units").collect();
-    let findings = validate_with_table(&rows_without_conditional, TOMBSTONES, &members_present, &[]);
-    assert_eq!(findings.len(), 1, "expected finding without conditional row: {findings:?}");
+    let rows_without_conditional: Vec<CrateRow> = CRATE_MAP
+        .iter()
+        .copied()
+        .filter(|r| r.name != "frob-units")
+        .collect();
+    let findings =
+        validate_with_table(&rows_without_conditional, TOMBSTONES, &members_present, &[]);
+    assert_eq!(
+        findings.len(),
+        1,
+        "expected finding without conditional row: {findings:?}"
+    );
     assert_eq!(findings[0].rule, RULE_UNLISTED_CRATE);
     assert_eq!(findings[0].subject, "frob-units");
 }
@@ -357,7 +488,12 @@ fn apps_link_packages_exempt() {
     write_member(&root, "apps/frobd", "frobd", "");
     write_member(&root, "apps/frob-extra", "frob-extra", "");
     // Package under apps/ masquerading as a listed core crate must still fail Rule 7.
-    write_member(&root, "apps/frob-core", "frob-core", "[package.metadata.frob]\nlayer = 0\nrank = 1");
+    write_member(
+        &root,
+        "apps/frob-core",
+        "frob-core",
+        "[package.metadata.frob]\nlayer = 0\nrank = 1",
+    );
     // Package named "frob" outside apps/ must NOT be exempted.
     write_member(&root, "crates/frob", "frob", "");
 
@@ -452,7 +588,12 @@ fn workspace_exclude_matches_subdirectory_members() {
     let root = make_scratch_dir("exclude-prefix");
     let toml = "[workspace]\nresolver = \"3\"\nmembers = [\"crates/*\", \"spark/*\", \"sparkplug/*\"]\nexclude = [\"spark\"]\n";
     fs::write(root.join("Cargo.toml"), toml).expect("write root Cargo.toml");
-    write_member(&root, "crates/frob-core", "frob-core", "[package.metadata.frob]\nlayer = 0\nrank = 1");
+    write_member(
+        &root,
+        "crates/frob-core",
+        "frob-core",
+        "[package.metadata.frob]\nlayer = 0\nrank = 1",
+    );
     write_member(
         &root,
         "spark/frob-spark-cuda",
@@ -498,7 +639,10 @@ rank = 1
 ";
     assert_eq!(
         xtask::crate_map::parse_manifest_metadata(real_after_multiline),
-        Ok(xtask::crate_map::ManifestMetadata { layer: Layer::Core(0), rank: 1 })
+        Ok(xtask::crate_map::ManifestMetadata {
+            layer: Layer::Core(0),
+            rank: 1
+        })
     );
 
     // Malformed TOML integers (leading/trailing/double underscores, leading zero) must fail.
@@ -527,7 +671,10 @@ frob = { layer = 3, tags = [\"solid\", \"m0\"], extra = { a = 1, b = 2 }, rank =
 ";
     assert_eq!(
         xtask::crate_map::parse_manifest_metadata(nested_inline),
-        Ok(xtask::crate_map::ManifestMetadata { layer: Layer::Core(3), rank: 2 })
+        Ok(xtask::crate_map::ManifestMetadata {
+            layer: Layer::Core(3),
+            rank: 2
+        })
     );
 
     // Regression: quoted keys containing '=' or '.' must not be split inside quotes,
@@ -543,15 +690,28 @@ name = \"frob-core\"
 ";
     assert_eq!(
         xtask::crate_map::parse_manifest_metadata(quoted_keys),
-        Ok(xtask::crate_map::ManifestMetadata { layer: Layer::Core(0), rank: 1 })
+        Ok(xtask::crate_map::ManifestMetadata {
+            layer: Layer::Core(0),
+            rank: 1
+        })
     );
 
     // Regression: workspace exclude containing a quoted ']' must not truncate array parsing.
     let root = make_scratch_dir("quoted-bracket-ws");
     let toml = "[workspace]\nresolver = \"3\"\nmembers = [\n  \"crates/*\",\n]\nexclude = [\n  \"weird]dir\",\n  \"spark\",\n]\n";
     fs::write(root.join("Cargo.toml"), toml).expect("write root Cargo.toml");
-    write_member(&root, "crates/frob-core", "frob-core", "[package.metadata.frob]\nlayer = 0\nrank = 1");
-    write_member(&root, "spark/frob-spark-cuda", "frob-spark-cuda", "[package.metadata.frob]\nlayer = \"annex\"\nrank = 1");
+    write_member(
+        &root,
+        "crates/frob-core",
+        "frob-core",
+        "[package.metadata.frob]\nlayer = 0\nrank = 1",
+    );
+    write_member(
+        &root,
+        "spark/frob-spark-cuda",
+        "frob-spark-cuda",
+        "[package.metadata.frob]\nlayer = \"annex\"\nrank = 1",
+    );
     let members = discover_workspace_members(&root).expect("discover");
     let names: Vec<&str> = members.iter().map(|m| m.name.as_str()).collect();
     assert_eq!(names, vec!["frob-core"]);

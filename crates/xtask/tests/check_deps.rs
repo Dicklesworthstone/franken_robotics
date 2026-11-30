@@ -24,7 +24,9 @@ use xtask::check_deps::{
     RULE_L5_SERDE_NOT_EXACT, RULE_L5_SERDE_OUTSIDE_BOUNDARY, RULE_L5_THIRD_PARTY,
     RULE_L9_CERT_DEPENDENT, RULE_L9_CERT_HAS_DEPS, check_deps, check_deps_with_config,
 };
-use xtask::check_layers::{self, RULE_L1_RANK, RULE_L1_UPWARD, check_layers, check_layers_with_tables};
+use xtask::check_layers::{
+    self, RULE_L1_RANK, RULE_L1_UPWARD, check_layers, check_layers_with_tables,
+};
 use xtask::cli::{self, CheckFn, EXIT_FINDINGS, EXIT_OK, EXIT_USAGE};
 use xtask::crate_map::{CrateRow, Layer, Reason, TOMBSTONES, Tier};
 use xtask::inversions::INVERSIONS;
@@ -393,7 +395,11 @@ pub extern crate fs_dyn;
         rules_of(&outcome.findings),
         vec![RULE_L2_AIRLOCK_REEXPORT, RULE_L2_AIRLOCK_REEXPORT]
     );
-    let subjects: Vec<&str> = outcome.findings.iter().map(|f| f.subject.as_str()).collect();
+    let subjects: Vec<&str> = outcome
+        .findings
+        .iter()
+        .map(|f| f.subject.as_str())
+        .collect();
     assert_eq!(subjects, vec!["frob-fsim::fs_dyn", "frob-fsim::fs_mbd"]);
     let lines: Vec<Option<u32>> = outcome.findings.iter().map(|f| f.line).collect();
     assert_eq!(lines, vec![Some(5), Some(4)]);
@@ -417,13 +423,15 @@ fn volatile_edge_reported_once() {
     env.generate_lockfile(&env.repo);
 
     let outcome = check_deps(&env.repo, &[WorkspaceRoot::core(&env.repo)]).expect("check_deps");
-    assert_eq!(outcome.findings.len(), 1, "expected exactly one finding: {:?}", outcome.findings);
+    assert_eq!(
+        outcome.findings.len(),
+        1,
+        "expected exactly one finding: {:?}",
+        outcome.findings
+    );
     assert_eq!(outcome.findings[0].rule, RULE_FSIM_VOLATILE_EDGE);
     assert!(
-        outcome
-            .findings
-            .iter()
-            .all(|f| !f.rule.starts_with("L-4.")),
+        outcome.findings.iter().all(|f| !f.rule.starts_with("L-4.")),
         "must not emit any L-4 finding on volatile edge: {:?}",
         outcome.findings
     );
@@ -450,7 +458,10 @@ fn foundation_confined() {
     bad.write_stack_lock("");
     bad.generate_lockfile(&bad.repo);
     let out_bad = check_deps(&bad.repo, &[WorkspaceRoot::core(&bad.repo)]).expect("check_deps");
-    assert_eq!(rules_of(&out_bad.findings), vec![RULE_L4_FOUNDATION_CONFINED]);
+    assert_eq!(
+        rules_of(&out_bad.findings),
+        vec![RULE_L4_FOUNDATION_CONFINED]
+    );
     assert_eq!(out_bad.findings[0].subject, "frob-arena -> frankensqlite");
 
     // 2. frankensqlite from frob-chronicle passes.
@@ -494,7 +505,10 @@ fn foundation_confined() {
         rules_of(&out_orphan.findings),
         vec![RULE_L4_FOUNDATION_CONFINED]
     );
-    assert_eq!(out_orphan.findings[0].subject, "frob-dyn -> unregistered-sib");
+    assert_eq!(
+        out_orphan.findings[0].subject,
+        "frob-dyn -> unregistered-sib"
+    );
 }
 
 #[test]
@@ -608,9 +622,8 @@ fn foundation_edge_spec() {
     );
     oracle_norm.write_stack_lock("");
     oracle_norm.generate_lockfile(&oracle_norm.repo);
-    let out_oracle_norm =
-        check_deps(&oracle_norm.repo, &[WorkspaceRoot::core(&oracle_norm.repo)])
-            .expect("oracle normal");
+    let out_oracle_norm = check_deps(&oracle_norm.repo, &[WorkspaceRoot::core(&oracle_norm.repo)])
+        .expect("oracle normal");
     assert_eq!(
         rules_of(&out_oracle_norm.findings),
         vec![RULE_L4_FOUNDATION_CONFINED]
@@ -766,7 +779,10 @@ fn forbidden_names() {
             "case {label} failed: {:?}",
             outcome.findings
         );
-        assert_eq!(outcome.findings[0].subject, format!("frob-dyn -> {crate_name}"));
+        assert_eq!(
+            outcome.findings[0].subject,
+            format!("frob-dyn -> {crate_name}")
+        );
         assert!(
             outcome.findings[0].message.contains(expected_reason),
             "expected reason {expected_reason} in {:?}",
@@ -869,7 +885,13 @@ fn links_key_in_core_fails() {
     // 1. Core crate depending on a synthetic package with `links = "foo"` -> `L-5.forbidden`.
     let core_links = SynthEnv::new("links-key-core");
     core_links.write_workspace(&["crates/*"], &[]);
-    core_links.write_sibling_crate("foo-native", "foo-native", "0.1.0", "links = \"foo\"\n", true);
+    core_links.write_sibling_crate(
+        "foo-native",
+        "foo-native",
+        "0.1.0",
+        "links = \"foo\"\n",
+        true,
+    );
     core_links.write_crate(
         "crates/frob-core",
         "frob-core",
@@ -907,8 +929,7 @@ fn links_key_in_core_fails() {
     );
     core_cc.write_stack_lock(&foo_foundation);
     core_cc.generate_lockfile(&core_cc.repo);
-    let out_cc =
-        check_deps(&core_cc.repo, &[WorkspaceRoot::core(&core_cc.repo)]).expect("core cc");
+    let out_cc = check_deps(&core_cc.repo, &[WorkspaceRoot::core(&core_cc.repo)]).expect("core cc");
     assert_eq!(rules_of(&out_cc.findings), vec![RULE_L5_FORBIDDEN]);
     assert!(out_cc.findings[0].message.contains("build-depends on `cc`"));
 
@@ -916,7 +937,13 @@ fn links_key_in_core_fails() {
     let annex_links = SynthEnv::new("links-key-annex");
     annex_links.write_workspace(&["crates/*"], &["spark"]);
     annex_links.write_crate("crates/frob-core", "frob-core", "0", 1, "", "");
-    annex_links.write_sibling_crate("foo-native", "foo-native", "0.1.0", "links = \"foo\"\n", true);
+    annex_links.write_sibling_crate(
+        "foo-native",
+        "foo-native",
+        "0.1.0",
+        "links = \"foo\"\n",
+        true,
+    );
     annex_links.write_crate(
         "spark/frob-spark-cuda",
         "frob-spark-cuda",
@@ -1071,7 +1098,11 @@ fn layer_and_dep_plants_owned_once() {
     upward.generate_lockfile(&upward.repo);
     let up_roots = vec![WorkspaceRoot::core(&upward.repo)];
     assert_eq!(
-        rules_of(&check_layers(&upward.repo, &up_roots).expect("layers").findings),
+        rules_of(
+            &check_layers(&upward.repo, &up_roots)
+                .expect("layers")
+                .findings
+        ),
         vec![RULE_L1_UPWARD]
     );
     assert!(
@@ -1097,7 +1128,11 @@ fn layer_and_dep_plants_owned_once() {
     rank.generate_lockfile(&rank.repo);
     let rk_roots = vec![WorkspaceRoot::core(&rank.repo)];
     assert_eq!(
-        rules_of(&check_layers(&rank.repo, &rk_roots).expect("layers").findings),
+        rules_of(
+            &check_layers(&rank.repo, &rk_roots)
+                .expect("layers")
+                .findings
+        ),
         vec![RULE_L1_RANK]
     );
     assert!(
@@ -1129,7 +1164,11 @@ fn layer_and_dep_plants_owned_once() {
             .is_empty()
     );
     assert_eq!(
-        rules_of(&check_deps(&tokio_env.repo, &tk_roots).expect("deps").findings),
+        rules_of(
+            &check_deps(&tokio_env.repo, &tk_roots)
+                .expect("deps")
+                .findings
+        ),
         vec![RULE_L5_FORBIDDEN]
     );
 
@@ -1144,7 +1183,11 @@ fn layer_and_dep_plants_owned_once() {
     ];
     let code = cli::run(TEST_COMMANDS, &args, &mut out, &mut err);
     assert_eq!(code, ExitCode::from(EXIT_FINDINGS));
-    assert!(err.is_empty(), "unexpected stderr: {}", String::from_utf8_lossy(&err));
+    assert!(
+        err.is_empty(),
+        "unexpected stderr: {}",
+        String::from_utf8_lossy(&err)
+    );
     validate_report_json(&out).expect("valid report JSON");
 }
 
@@ -1168,7 +1211,11 @@ fn proof_boundary_edge_owned_once() {
 
     let roots = vec![WorkspaceRoot::core(&real_env.repo)];
     assert_eq!(
-        rules_of(&check_layers(&real_env.repo, &roots).expect("layers").findings),
+        rules_of(
+            &check_layers(&real_env.repo, &roots)
+                .expect("layers")
+                .findings
+        ),
         vec![RULE_L1_UPWARD]
     );
     assert!(
@@ -1222,14 +1269,9 @@ fn proof_boundary_edge_owned_once() {
     synth_env.generate_lockfile(&synth_env.repo);
 
     let s_roots = vec![WorkspaceRoot::core(&synth_env.repo)];
-    let s_layers = check_layers_with_tables(
-        &synth_env.repo,
-        &s_roots,
-        SYNTH_MAP,
-        TOMBSTONES,
-        INVERSIONS,
-    )
-    .expect("synth layers");
+    let s_layers =
+        check_layers_with_tables(&synth_env.repo, &s_roots, SYNTH_MAP, TOMBSTONES, INVERSIONS)
+            .expect("synth layers");
     assert!(
         s_layers.findings.is_empty(),
         "synthetic map permits frob-arena -> frob-nemesis by rank: {:?}",
@@ -1319,7 +1361,10 @@ fn closure_facts_reported() {
         .and_then(|v| v.as_array())
         .expect("transitive_forbidden_hits array");
     assert_eq!(hits.len(), 1, "expected 1 transitive forbidden hit");
-    assert_eq!(hits[0].get("package").and_then(|v| v.as_str()), Some("rayon"));
+    assert_eq!(
+        hits[0].get("package").and_then(|v| v.as_str()),
+        Some("rayon")
+    );
     assert_eq!(
         hits[0].get("reason").and_then(|v| v.as_str()),
         Some("L-5:direct-rayon")
@@ -1495,7 +1540,9 @@ fn owned_rules_are_disjoint_from_check_layers() {
 fn clean_tree_passes_check_deps() {
     let root = repo_root();
 
-    // Acceptance: xtask's only dependencies are `frob-core` and `fs-blake3`.
+    // Acceptance (UBR-02): xtask's admitted normal dependencies are bounded to the
+    // workspace checking surface (`frob-core`, `frob-verbs` registry-only, `fs-blake3`,
+    // `semver`, `unicode-normalization`) and never pull `frob-fsim` or physics crates.
     let declared = load_declared_metadata(&root, &WorkspaceRoot::core(&root))
         .expect("load real workspace declared metadata");
     let xtask_pkg = declared
@@ -1506,13 +1553,20 @@ fn clean_tree_passes_check_deps() {
     let mut xtask_deps: Vec<&str> = xtask_pkg
         .dependencies
         .iter()
+        .filter(|d| matches!(d.kind, xtask::metadata::DepKind::Normal))
         .map(|d| d.name.as_str())
         .collect();
     xtask_deps.sort();
     assert_eq!(
         xtask_deps,
-        vec!["frob-core", "fs-blake3"],
-        "xtask's only dependencies must be frob-core and fs-blake3"
+        vec![
+            "frob-core",
+            "frob-verbs",
+            "fs-blake3",
+            "semver",
+            "unicode-normalization",
+        ],
+        "xtask's normal dependencies must match its admitted minimal set"
     );
 
     // Acceptance: the clean tree passes `check-deps` with exit 0, zero findings,

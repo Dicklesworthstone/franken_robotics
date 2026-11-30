@@ -540,3 +540,203 @@ interim = "FROB-REF-862"
 interim_pointer = "rates.ordering"
 status = "requested"
 reason = "owner-decision"
+
+# ============================================================================
+# Algebraic Weight-Space Programming (NWSP-REF, WP-82, §48.1)
+# ============================================================================
+
+[[request]]
+request = "weight-digest-mismatch"
+requested_by = "NWSP-REF"
+defined_in = "§48.1"
+order_hint = 1
+condition = "SafeTensors weight digest or frob.digests/1 metadata disagrees with WeightId or .fwpatch parent hash"
+family = 5
+proposed = 503
+interim = "none"
+assigned = "FROB-REF-503"
+status = "assigned"
+
+[[request]]
+request = "patch-ulp-underflow"
+requested_by = "NWSP-REF"
+defined_in = "§48.1"
+order_hint = 2
+condition = "Surgical weight edit rounds to zero or loses over 50 percent Frobenius norm under target dtype ULP"
+family = 5
+proposed = 504
+interim = "none"
+assigned = "FROB-REF-504"
+status = "assigned"
+
+[[request]]
+request = "anchor-leakage-exceeded"
+requested_by = "NWSP-REF"
+defined_in = "§48.1"
+order_hint = 3
+condition = "Candidate weight patch exceeds empirical nominal-anchor action deviation tolerance after Tikhonov projection"
+family = 5
+proposed = 505
+interim = "none"
+assigned = "FROB-REF-505"
+status = "assigned"
+
+[[request]]
+request = "patch-conflict-detected"
+requested_by = "NWSP-REF"
+defined_in = "§48.1"
+order_hint = 4
+condition = "Composed .fwpatch edits overlap on non-orthogonal active trigger subspaces or overwrite a protected anchor subspace"
+family = 5
+proposed = 506
+interim = "none"
+assigned = "FROB-REF-506"
+status = "assigned"
+
+[[request]]
+request = "dormancy-regime-unverified"
+requested_by = "NWSP-REF"
+defined_in = "§48.1"
+order_hint = 5
+condition = "DormantNeuronInject targets a neuron without a current stratified multi-regime dormancy receipt"
+family = 5
+proposed = 507
+interim = "none"
+assigned = "FROB-REF-507"
+status = "assigned"
+
+[[request]]
+request = "trigger-cosmetic-overfit"
+requested_by = "NWSP-REF"
+defined_in = "§48.1"
+order_hint = 6
+condition = "Candidate weight-space trigger fails cosmetic-twin invariance or false-triggers on physical-safe twins"
+family = 5
+proposed = 508
+interim = "none"
+assigned = "FROB-REF-508"
+status = "assigned"
+
+[[request]]
+request = "symmetry-intertwiner-defect"
+requested_by = "NWSP-REF"
+defined_in = "§48.1"
+order_hint = 7
+condition = "Requested latent-space Reynolds symmetry projection exceeds maximum empirical mirror intertwiner defect"
+family = 5
+proposed = 509
+interim = "none"
+assigned = "FROB-REF-509"
+status = "assigned"
+
+[[request]]
+request = "wsp-backbone-banned-after-kill"
+requested_by = "NWSP-REF"
+defined_in = "§48.1"
+order_hint = 8
+condition = "Direct backbone weight edit requested while KILL-WSP-BRICK restricts edits to gated residual sub-heads"
+family = 5
+proposed = 510
+interim = "none"
+assigned = "FROB-REF-510"
+status = "assigned"
+
+# ============================================================================
+# Video World Model & Nexar Integration (NWM-REF, WP-83, §48.2)
+# ============================================================================
+
+[[request]]
+request = "wm-license-unverified"
+requested_by = "NWM-REF"
+defined_in = "§48.2"
+order_hint = 1
+condition = "World-model checkpoint lacks an admitted model_license.toml declaration or fails SHA-256/BLAKE3 manifest verification"
+family = 5
+proposed = 511
+interim = "none"
+assigned = "FROB-REF-511"
+status = "assigned"
+
+[[request]]
+request = "wm-manifest-corrupt"
+requested_by = "NWM-REF"
+defined_in = "§48.2"
+order_hint = 2
+condition = "World-model manifest or head contract is malformed or carries non-false authorization flags"
+family = 5
+proposed = 512
+interim = "none"
+assigned = "FROB-REF-512"
+status = "assigned"
+
+[[request]]
+request = "wm-worker-fault"
+requested_by = "NWM-REF"
+defined_in = "§48.2"
+order_hint = 3
+condition = "Airlocked Track-A world-model worker crashed, exceeded E0 envelope watchdog, or emitted malformed IPC framing"
+family = 5
+proposed = 513
+interim = "none"
+assigned = "FROB-REF-513"
+status = "assigned"
+
+[[request]]
+request = "wm-determinism-drift"
+requested_by = "NWM-REF"
+defined_in = "§48.2"
+order_hint = 4
+condition = "Repeated world-model inference on identical frames and seed diverged beyond declared D2 determinism tolerance"
+family = 5
+proposed = 514
+interim = "none"
+assigned = "FROB-REF-514"
+status = "assigned"
+
+[[request]]
+request = "wm-frame-window-short"
+requested_by = "NWM-REF"
+defined_in = "§48.2"
+order_hint = 5
+condition = "Input video clip or ring buffer has fewer frames than the world-model temporal window without an explicit pad policy"
+family = 5
+proposed = 515
+interim = "none"
+assigned = "FROB-REF-515"
+status = "assigned"
+
+[[request]]
+request = "wm-decoder-absent"
+requested_by = "NWM-REF"
+defined_in = "§48.2"
+order_hint = 6
+condition = "wm.decode-check invoked on a world-model checkpoint lacking latent-to-video decoder weights"
+family = 5
+proposed = 516
+interim = "none"
+assigned = "FROB-REF-516"
+status = "assigned"
+
+[[request]]
+request = "wm-parity-exceeded"
+requested_by = "NWM-REF"
+defined_in = "§48.2"
+order_hint = 7
+condition = "Track-B native FrankenTorch layer outputs diverge from the Track-A G2 parity oracle beyond declared tolerance"
+family = 5
+proposed = 517
+interim = "none"
+assigned = "FROB-REF-517"
+status = "assigned"
+
+[[request]]
+request = "wm-privacy-frame-leak"
+requested_by = "NWM-REF"
+defined_in = "§48.2"
+order_hint = 8
+condition = "Export or refusal payload for a private-scoped dashcam or physical Arena dataset attempted to include raw frames or PII"
+family = 5
+proposed = 518
+interim = "none"
+assigned = "FROB-REF-518"
+status = "assigned"

@@ -13,7 +13,7 @@ Sorted by family (`1xx`..`9xx`), then numerically; codes are compared as whole t
 | `2xx` | Numerics and integrator admission | 3 | 26 | 7 | 0 | ok (72 free 3-digit) |
 | `3xx` | Scene | 3 | 22 | 0 | 0 | ok (77 free 3-digit) |
 | `4xx` | Control and estimation | 3 | 17 | 0 | 0 | ok (82 free 3-digit) |
-| `5xx` | Learning and evaluation protocol | 3 | 56 | 2 | 0 | ok (20 free 3-digit) |
+| `5xx` | Learning and evaluation protocol | 3 | 56 | 18 | 0 | ok (4 free 3-digit) |
 | `6xx` | Backend and device | 6 | 18 | 18 | 0 | ok (80 free 3-digit) |
 | `7xx` | Budget and capability | 4 | 19 | 11 | 0 | ok (78 free 3-digit) |
 | `8xx` | Evidence and protocol | 3 | 94 | 22 | 8 | over capacity (4 free 3-digit; continues at FROB-REF-8100 per ADR-NUM-refusal-8xx) |
@@ -47,6 +47,22 @@ _No rows registered yet at current milestone._
 
 | Code | Meaning | Defined in | Exit |
 |---|---|---|---:|
+| `FROB-REF-503` | SafeTensors tensor digest or frob.digests/1 metadata disagrees with declared WeightId, .fwpatch parent_weight_id, or expected patched_weight_id; pointer /weight_id or /patch_path | §48.1 | 3 |
+| `FROB-REF-504` | Surgical weight edit rounds to zero or loses more than 50 percent Frobenius norm after casting to target tensor dtype (bf16, fp16, or f32); pointer /tensors/<name>/dtype | §48.1 | 3 |
+| `FROB-REF-505` | Candidate weight patch exceeds empirical nominal-anchor action deviation tolerance after Tikhonov P_lambda projection; pointer /null_space/max_leakage | §48.1 | 3 |
+| `FROB-REF-506` | Two .fwpatch edits passed to weights.compose overlap on non-orthogonal active trigger subspaces or overwrite an earlier promoted patch's protected anchor subspace; pointer /patches/<idx> | §48.1 | 3 |
+| `FROB-REF-507` | DormantNeuronInject targets a neuron lacking a current stratified multi-regime dormancy receipt or activating above eps in a rare stratum; pointer /operator/neuron_indices | §48.1 | 3 |
+| `FROB-REF-508` | Candidate weight-space trigger fails cosmetic-twin invariance or false-triggers on physical-safe twins; pointer /operator/trigger | §48.1 | 3 |
+| `FROB-REF-509` | Requested latent-space Reynolds symmetry projection exceeds maximum empirical mirror intertwiner defect delta_eq on a pretrained non-equivariant backbone; pointer /symmetry/intertwiner_defect | §48.1 | 3 |
+| `FROB-REF-510` | Direct backbone weight edit requested while KILL-WSP-BRICK is active, restricting surgery to SafeResidualSlot and AnalyticalWeightCompile residual sub-heads; pointer /target_scope | §48.1 | 3 |
+| `FROB-REF-511` | World-model checkpoint lacks an admitted model_license.toml declaration, carries an unapproved license class, or fails SHA-256/BLAKE3 manifest verification; pointer /model_dir/model_license.toml | §48.2 | 3 |
+| `FROB-REF-512` | World-model config (frob.worldmodel/1), head tensor shape contract, or frob.authorization/1 metadata is malformed or carries a non-false authorization flag; pointer /manifest | §48.2 | 3 |
+| `FROB-REF-513` | Hermetic Track-A world-model worker (frob.wm.ipc/1) exited unexpectedly, violated E0 wall-time or memory watchdog, or returned malformed IPC framing; pointer /backend/worker | §48.2 | 3 |
+| `FROB-REF-514` | Repeated world-model inference on identical (ModelWeightId, VideoClipDigest, seed) diverged beyond declared D2 determinism tolerance; pointer /determinism/max_abs_diff | §48.2 | 3 |
+| `FROB-REF-515` | Input video clip or Sensorium rolling ring buffer has fewer frames than the world-model temporal window or mismatched FPS without an explicit pad policy; pointer /frames/count | §48.2 | 3 |
+| `FROB-REF-516` | wm.decode-check invoked on a world-model checkpoint bundle that omits latent-to-video decoder weights; pointer /model/decoder | §48.2 | 3 |
+| `FROB-REF-517` | Track-B native FrankenTorch layer or head outputs diverge from the Track-A G2 parity oracle beyond declared cosine-similarity or max-abs tolerance; pointer /parity/layer/<name> | §48.2 | 3 |
+| `FROB-REF-518` | Export bundle, trace, or refusal payload for a private-scoped real dashcam or Arena dataset attempted to embed raw image frames, EXIF/GPS PII, or unredacted host paths; pointer /export/redaction | §48.2 | 3 |
 | `FROB-REF-561` | Paired statistic requested with a D4 or unrecorded arm, or paired across device families without D1, at the numerics licence check (licence::check, N35-07). On eval.compare, pairing::admit first raises FROB-REF-542 for a D4 arm, different classes, or a D3 pair lacking decision equivalence; 561 covers an unrecorded class or an exact pairing the placement cannot license. On eval.detect, 561 covers a D4 or unrecorded arm. On eval.promote, 561 covers a fast-tier result and its re-evaluation paired across device families without D1, or arms that cannot be paired. On study.compare and eval.promote the stored-result evidence boundary raises FROB-REF-825 for D4 or unrecorded evidence; Arena study::admit raises FROB-REF-533. Pointer arm; observed class/profile or both device families; required both arms D2 on one family with current batch-independence record, D1 across families, or D3 with decision-equivalence record | §35.11 | 3 |
 | `FROB-REF-562` | Attribution or counterfactual fork requested below class D2 (source run class D3, D4 or unrecorded, or device family batch-independence record not current) at fork or re-run admission (distinct from attribution-time fork-set failure FROB-REF-584); pointer source run; observed class and record age; required D2 with GATE-SPARK-15 current for the family | §35.11 | 3 |
 

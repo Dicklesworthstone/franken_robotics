@@ -152,19 +152,51 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# Step 2: cargo fmt --check
+# Step 2: cargo fmt --check (workspace members inside $ROOT only; UBR-02)
 # ---------------------------------------------------------------------------
+# Enumerate only workspace crates owned inside $ROOT so `cargo fmt` never
+# recurses into `[patch]` sibling checkouts such as `../asupersync`.
 STEP2="step 2 (cargo-fmt)"
 if [ -f "${ROOT}/Cargo.toml" ]; then
-  _fmt_cmd="cargo fmt --all -- --check"
-  _fmt_rc=0
-  frob_envelope_run --class E0 -- cargo fmt --all -- --check || _fmt_rc=$?
-  if [ "$_fmt_rc" -ne 0 ]; then
-    fail_step "$STEP2" "$_fmt_cmd" "$_fmt_rc"
+  FMT_PKGS_FILE="${SCRATCH_DIR}/fmt_pkgs.txt"
+  : > "$FMT_PKGS_FILE"
+  for _mf in "${ROOT}/Cargo.toml" "${ROOT}"/crates/*/Cargo.toml; do
+    [ -f "$_mf" ] || continue
+    _pkg_name="$(awk -F'"' '
+      /^\[package\]/ { in_pkg=1; next }
+      /^\[/ { in_pkg=0 }
+      in_pkg && /^[[:space:]]*name[[:space:]]*=/ { print $2; exit }
+    ' "$_mf")"
+    if [ -n "$_pkg_name" ]; then
+      printf '%s\n' "$_pkg_name" >> "$FMT_PKGS_FILE"
+    fi
+  done
+  FMT_PKGS_UNIQ="${SCRATCH_DIR}/fmt_pkgs_uniq.txt"
+  LC_ALL=C sort -u "$FMT_PKGS_FILE" > "$FMT_PKGS_UNIQ"
+  if [ -s "$FMT_PKGS_UNIQ" ]; then
+    set --
+    while IFS= read -r _fp; do
+      [ -n "$_fp" ] || continue
+      set -- "$@" -p "$_fp"
+    done < "$FMT_PKGS_UNIQ"
+    _fmt_cmd="cargo fmt $* -- --check"
+    _fmt_rc=0
+    frob_envelope_run --class E0 -- cargo fmt "$@" -- --check || _fmt_rc=$?
+    if [ "$_fmt_rc" -ne 0 ]; then
+      fail_step "$STEP2" "$_fmt_cmd" "$_fmt_rc"
+    fi
+    record_result "PASS" "$STEP2" "$_fmt_cmd" "0"
+  else
+    _fmt_cmd="cargo fmt --check"
+    _fmt_rc=0
+    frob_envelope_run --class E0 -- cargo fmt --check || _fmt_rc=$?
+    if [ "$_fmt_rc" -ne 0 ]; then
+      fail_step "$STEP2" "$_fmt_cmd" "$_fmt_rc"
+    fi
+    record_result "PASS" "$STEP2" "$_fmt_cmd" "0"
   fi
-  record_result "PASS" "$STEP2" "$_fmt_cmd" "0"
 else
-  record_result "PASS" "$STEP2" "cargo fmt --all -- --check (no Cargo.toml)" "0"
+  record_result "PASS" "$STEP2" "cargo fmt --check (no Cargo.toml)" "0"
 fi
 
 # ---------------------------------------------------------------------------

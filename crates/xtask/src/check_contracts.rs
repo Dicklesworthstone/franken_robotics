@@ -305,7 +305,10 @@ pub fn check_contracts_with_tables(
         // Rule 2: `CONTRACT.md` ten required level-2 sections (non-empty).
         if has_md {
             let md_text = fs::read_to_string(&contract_md_path).map_err(|e| {
-                CheckError::Fault(format!("failed reading {}: {e}", contract_md_path.display()))
+                CheckError::Fault(format!(
+                    "failed reading {}: {e}",
+                    contract_md_path.display()
+                ))
             })?;
             check_contract_md_sections(&pkg.name, &contract_md_rel, &md_text, &mut findings);
         }
@@ -361,21 +364,9 @@ pub fn check_contracts_with_tables(
                 let st = if crate_lines.saturating_mul(100)
                     >= cap_l.saturating_mul(u64::from(CAP_TRIGGER_PERCENT))
                 {
+                    // ADR-WS-08: LoC caps are informational-only telemetry in `facts`;
+                    // never push a hard-failing Finding on line count.
                     over_115_crates.push(pkg.name.clone());
-                    findings.push(Finding {
-                        rule: RULE_CAP_OVER_115,
-                        subject: pkg.name.clone(),
-                        path: pkg.rel_dir.clone(),
-                        line: None,
-                        message: format!(
-                            "crate `{}` has {crate_lines} lines of Rust (ratio {ratio_str} against cap {} lines, >= 115% trigger {trig_l})",
-                            pkg.name, cap_l
-                        ),
-                        repair: format!(
-                            "hold a scope conversation for `{}`: record an ADR raising its cap in `crate_map.rs` or move a mechanism out",
-                            pkg.name
-                        ),
-                    });
                     "over-115".to_owned()
                 } else if crate_lines > cap_l {
                     watch_crates.push(pkg.name.clone());
@@ -498,7 +489,8 @@ fn build_facts(
             obj.insert("generated_lines".to_owned(), fact_u64(c.generated_lines));
             obj.insert(
                 "cap_kloc".to_owned(),
-                c.cap_kloc.map_or(FactValue::Null, |k| FactValue::Int(i64::from(k))),
+                c.cap_kloc
+                    .map_or(FactValue::Null, |k| FactValue::Int(i64::from(k))),
             );
             obj.insert(
                 "cap_lines".to_owned(),
@@ -533,7 +525,8 @@ fn build_facts(
             obj.insert("lines".to_owned(), fact_u64(n.lines));
             obj.insert(
                 "cap_kloc".to_owned(),
-                n.cap_kloc.map_or(FactValue::Null, |k| FactValue::Int(i64::from(k))),
+                n.cap_kloc
+                    .map_or(FactValue::Null, |k| FactValue::Int(i64::from(k))),
             );
             obj.insert(
                 "cap_lines".to_owned(),
@@ -551,7 +544,10 @@ fn build_facts(
         "generated_rust_lines".to_owned(),
         fact_u64(total_generated_rust_lines),
     );
-    ws_total.insert("cap_kloc".to_owned(), FactValue::Int(i64::from(ws_cap_kloc)));
+    ws_total.insert(
+        "cap_kloc".to_owned(),
+        FactValue::Int(i64::from(ws_cap_kloc)),
+    );
     ws_total.insert("cap_lines".to_owned(), fact_u64(ws_cap_lines));
     ws_total.insert(
         "trigger_kloc".to_owned(),
@@ -567,6 +563,10 @@ fn build_facts(
         },
     );
 
+    facts.insert(
+        "cap_enforcement".to_owned(),
+        FactValue::str("informational-only (ADR-WS-08)"),
+    );
     facts.insert("crates".to_owned(), FactValue::Array(crate_vals));
     facts.insert(
         "generated_rust_lines".to_owned(),
@@ -870,7 +870,9 @@ fn check_contract_toml(
                 path: rel_path.to_owned(),
                 line: Some(err.line),
                 message: format!("invalid TOML in `{rel_path}`: {err}"),
-                repair: format!("fix TOML syntax/subset errors in `{rel_path}` (see `{TEMPLATE_CONTRACT_TOML}`)"),
+                repair: format!(
+                    "fix TOML syntax/subset errors in `{rel_path}` (see `{TEMPLATE_CONTRACT_TOML}`)"
+                ),
             });
             return 0;
         }
@@ -883,7 +885,13 @@ fn check_contract_toml(
     let features_tbl = take_optional_table(&mut top, "features", &pkg.name, rel_path, findings);
     let api_tbl = take_optional_table(&mut top, "api", &pkg.name, rel_path, findings);
     if let Err(err) = top.finish() {
-        push_schema_err(&pkg.name, rel_path, Some(err.line), err.to_string(), findings);
+        push_schema_err(
+            &pkg.name,
+            rel_path,
+            Some(err.line),
+            err.to_string(),
+            findings,
+        );
     }
 
     // Validate `[crate]` section (Rules 4, 5, 7, 9, 10b).
@@ -951,7 +959,13 @@ fn check_crate_section(
     let refs_opt = take_required_array(&mut cf, "refusals", &pkg.name, rel_path, findings);
 
     if let Err(err) = cf.finish() {
-        push_schema_err(&pkg.name, rel_path, Some(err.line), err.to_string(), findings);
+        push_schema_err(
+            &pkg.name,
+            rel_path,
+            Some(err.line),
+            err.to_string(),
+            findings,
+        );
     }
 
     if let Some((name, line)) = name_opt {
@@ -1075,7 +1089,9 @@ fn check_crate_section(
             message: format!(
                 "`[crate].plane` is `{plane}`; must be `\"compute\"` or `\"decision\"`"
             ),
-            repair: format!("set `[crate].plane` in `{rel_path}` to `\"compute\"` or `\"decision\"`"),
+            repair: format!(
+                "set `[crate].plane` in `{rel_path}` to `\"compute\"` or `\"decision\"`"
+            ),
         });
     }
 
@@ -1132,7 +1148,8 @@ fn check_crate_section(
                 ),
             });
         }
-        if (ev == "Certified" || ev == "Proved") && !crate_allowed_proof_doorway(&pkg.name, doorways)
+        if (ev == "Certified" || ev == "Proved")
+            && !crate_allowed_proof_doorway(&pkg.name, doorways)
         {
             findings.push(Finding {
                 rule: RULE_CONTRACT_DETERMINISM_EVIDENCE,
@@ -1308,7 +1325,13 @@ fn check_safe_mode_section(
     let on_calibration =
         take_required_str(&mut smf, "on_calibration", crate_name, rel_path, findings);
     if let Err(err) = smf.finish() {
-        push_schema_err(crate_name, rel_path, Some(err.line), err.to_string(), findings);
+        push_schema_err(
+            crate_name,
+            rel_path,
+            Some(err.line),
+            err.to_string(),
+            findings,
+        );
     }
 
     for (key, val_opt) in [("on_budget", on_budget), ("on_calibration", on_calibration)] {
@@ -1447,7 +1470,13 @@ fn check_features_section(
                 }
             }
             if let Err(err) = ff.finish() {
-                push_schema_err(crate_name, rel_path, Some(err.line), err.to_string(), findings);
+                push_schema_err(
+                    crate_name,
+                    rel_path,
+                    Some(err.line),
+                    err.to_string(),
+                    findings,
+                );
             }
 
             if let Some((pilot, pline)) = pilot_opt
@@ -1507,9 +1536,7 @@ fn check_features_section(
                     });
                 }
                 if (t == "F" || t == "M")
-                    && kill_opt
-                        .as_ref()
-                        .is_none_or(|(k, _)| k.trim().is_empty())
+                    && kill_opt.as_ref().is_none_or(|(k, _)| k.trim().is_empty())
                 {
                     findings.push(Finding {
                         rule: RULE_CONTRACT_FEATURES_MISMATCH,
@@ -1558,8 +1585,7 @@ fn check_features_section(
     let expected_manifest_features: BTreeSet<String> = manifest_features
         .iter()
         .filter(|feat| {
-            !(crate_name == "frob-fsim"
-                && FROB_FSIM_NON_GROUP_FEATURES.contains(&feat.as_str()))
+            !(crate_name == "frob-fsim" && FROB_FSIM_NON_GROUP_FEATURES.contains(&feat.as_str()))
         })
         .cloned()
         .collect();
@@ -1602,7 +1628,13 @@ fn check_api_section(
     let mut af = Fields::new(tbl, "[api]");
     let float_ok_tbl = take_optional_table(&mut af, "float_ok", crate_name, rel_path, findings);
     if let Err(err) = af.finish() {
-        push_schema_err(crate_name, rel_path, Some(err.line), err.to_string(), findings);
+        push_schema_err(
+            crate_name,
+            rel_path,
+            Some(err.line),
+            err.to_string(),
+            findings,
+        );
     }
 
     let mut count = 0usize;
@@ -2067,12 +2099,16 @@ fn collect_files_by_ext(
     exts: &[&str],
     out: &mut Vec<PathBuf>,
 ) -> Result<(), CheckError> {
-    let entries = fs::read_dir(dir)
-        .map_err(|e| CheckError::Fault(format!("failed reading directory {}: {e}", dir.display())))?;
+    let entries = fs::read_dir(dir).map_err(|e| {
+        CheckError::Fault(format!("failed reading directory {}: {e}", dir.display()))
+    })?;
     let mut paths = Vec::new();
     for entry_res in entries {
         let entry = entry_res.map_err(|e| {
-            CheckError::Fault(format!("failed reading dir entry in {}: {e}", dir.display()))
+            CheckError::Fault(format!(
+                "failed reading dir entry in {}: {e}",
+                dir.display()
+            ))
         })?;
         paths.push(entry.path());
     }
@@ -2082,7 +2118,10 @@ fn collect_files_by_ext(
         let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
             continue;
         };
-        if name.starts_with('.') || name == "target" || name == "node_modules" || name == "__pycache__"
+        if name.starts_with('.')
+            || name == "target"
+            || name == "node_modules"
+            || name == "__pycache__"
         {
             continue;
         }
@@ -2111,7 +2150,10 @@ fn count_lf_lines(bytes: &[u8]) -> u64 {
 }
 
 fn first_line_is_generated(bytes: &[u8]) -> bool {
-    let end = bytes.iter().position(|&b| b == b'\n').unwrap_or(bytes.len());
+    let end = bytes
+        .iter()
+        .position(|&b| b == b'\n')
+        .unwrap_or(bytes.len());
     std::str::from_utf8(&bytes[..end]).is_ok_and(|line| line.contains("@generated"))
 }
 

@@ -39,13 +39,16 @@ pub const OWNED_RULES: &[&str] = &[
 /// CLI handler registered in `src/main.rs`'s static `COMMANDS` array.
 pub fn run_command(ctx: &CheckContext) -> Result<CheckOutcome, CheckError> {
     let (write_mode, rows) = parse_args(&ctx.extra_args).map_err(CheckError::Usage)?;
-    run_check(&ctx.repo_root, rows, write_mode)
+    run_check_with_known_owners(&ctx.repo_root, &rows, BUILTIN_GENERATORS, write_mode)
 }
 
-/// Parse `--write` and optional `--generator <name>` for an isolated check.
-fn parse_args(extra: &[String]) -> Result<(bool, &'static [GeneratorRow]), String> {
+/// Parse `--write` and optional `--generator <name>` flags for isolated checks.
+///
+/// Repeated `--generator` flags accumulate and are emitted in canonical
+/// [`BUILTIN_GENERATORS`] order without duplicates.
+fn parse_args(extra: &[String]) -> Result<(bool, Vec<GeneratorRow>), String> {
     let mut write_mode = false;
-    let mut rows = BUILTIN_GENERATORS;
+    let mut selected_names: BTreeSet<&'static str> = BTreeSet::new();
     let mut args = extra.iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -56,11 +59,20 @@ fn parse_args(extra: &[String]) -> Result<(bool, &'static [GeneratorRow]), Strin
                     .iter()
                     .find(|row| row.name == name)
                     .ok_or_else(|| format!("unknown check-generated generator `{name}`"))?;
-                rows = std::slice::from_ref(selected);
+                selected_names.insert(selected.name);
             }
             _ => return Err(format!("unknown check-generated flag `{arg}`")),
         }
     }
+    let rows = if selected_names.is_empty() {
+        BUILTIN_GENERATORS.to_vec()
+    } else {
+        BUILTIN_GENERATORS
+            .iter()
+            .copied()
+            .filter(|row| selected_names.contains(row.name))
+            .collect()
+    };
     Ok((write_mode, rows))
 }
 
@@ -71,6 +83,15 @@ fn parse_args(extra: &[String]) -> Result<(bool, &'static [GeneratorRow]), Strin
 pub fn run_check(
     repo_root: &Path,
     rows: &[GeneratorRow],
+    write_mode: bool,
+) -> Result<CheckOutcome, CheckError> {
+    run_check_with_known_owners(repo_root, rows, rows, write_mode)
+}
+
+fn run_check_with_known_owners(
+    repo_root: &Path,
+    rows: &[GeneratorRow],
+    known_owner_rows: &[GeneratorRow],
     write_mode: bool,
 ) -> Result<CheckOutcome, CheckError> {
     let mut findings: Vec<Finding> = Vec::new();
@@ -326,6 +347,25 @@ pub fn run_check(
     // Orphan check: strictly over wildcard output_globs declared by rows (never touches
     // hand-written schemas under schemas/registries/, schemas/demo.schema.json,
     // schemas/contract.schema.json, schemas/xtask.report.schema.json, etc.).
+    // When running a subset via `--generator`, literal paths owned by unselected sibling
+    // rows in `known_owner_rows` remain recognized owners so they are not misreported as
+    // orphans under a sibling's wildcard glob (e.g. `schemas/frob.*.json`).
+    let selected_names: BTreeSet<&str> = rows.iter().map(|r| r.name).collect();
+    for sibling in known_owner_rows {
+        if selected_names.contains(sibling.name) {
+            continue;
+        }
+        let owner_globs = if sibling.mode == GeneratorMode::Authored {
+            sibling.input_globs
+        } else {
+            sibling.output_globs
+        };
+        for &g in owner_globs {
+            if !g.contains('*') {
+                registered_paths.insert(g.replace('\\', "/"));
+            }
+        }
+    }
     let mut wildcard_globs: Vec<&str> = Vec::new();
     for row in rows {
         for &g in row.output_globs {

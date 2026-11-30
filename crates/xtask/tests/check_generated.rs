@@ -897,3 +897,69 @@ encoding = \"canonical\"
         }
     }
 }
+
+#[test]
+fn scoped_format_and_verb_schemas_respects_sibling_owners_and_catches_orphans() {
+    let (exit, out, err) = run_cli_json(&repo_root(), &["--generator", "format-and-verb-schemas"]);
+    assert_eq!(
+        exit,
+        ExitCode::from(EXIT_OK),
+        "scoped format-and-verb-schemas must not flag sibling-owned schemas as orphans: {out}\n{err}"
+    );
+
+    let dir = build_scratch_repo("scoped-format-schemas-orphan");
+    let stray = "schemas/frob.unknown.1.json";
+    fs::write(
+        dir.join(stray),
+        "{\"$comment\":\"@generated\",\"$id\":\"frob.unknown/1\"}\n",
+    )
+    .expect("write stray schema");
+    let (exit, out, err) = run_cli_json(&dir, &["--generator", "format-and-verb-schemas"]);
+    assert_eq!(exit, ExitCode::from(EXIT_FINDINGS), "{out}\n{err}");
+    let report = admit(out.as_bytes(), &Limits::default()).expect("admit report");
+    let findings = report
+        .value()
+        .get("findings")
+        .and_then(|v| v.as_array())
+        .expect("findings array");
+    assert_eq!(
+        findings.len(),
+        1,
+        "only the planted stray schema must be reported as gen.orphan: {out}"
+    );
+    assert_eq!(
+        findings[0].get("rule").and_then(|v| v.as_str()),
+        Some(RULE_ORPHAN)
+    );
+    assert_eq!(
+        findings[0].get("path").and_then(|v| v.as_str()),
+        Some(stray)
+    );
+}
+
+#[test]
+fn repeated_generator_flags_run_all_selected_rows_in_canonical_order() {
+    let (exit, out, err) = run_cli_json(
+        &repo_root(),
+        &[
+            "--generator",
+            "refusal-printout",
+            "--generator",
+            "refusal-codes",
+            "--generator",
+            "refusal-printout",
+        ],
+    );
+    assert_eq!(exit, ExitCode::from(EXIT_OK), "{out}\n{err}");
+    let report = admit(out.as_bytes(), &Limits::default()).expect("admit report");
+    let row_names: Vec<&str> = report
+        .value()
+        .get("facts")
+        .and_then(|f| f.get("rows"))
+        .and_then(|r| r.as_array())
+        .expect("facts.rows array")
+        .iter()
+        .filter_map(|r| r.get("name").and_then(|n| n.as_str()))
+        .collect();
+    assert_eq!(row_names, vec!["refusal-codes", "refusal-printout"]);
+}

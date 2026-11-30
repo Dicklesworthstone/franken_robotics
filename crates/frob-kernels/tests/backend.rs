@@ -756,3 +756,73 @@ fn inv_spark_02_every_launch_receipt_validates() {
             .unwrap_or_else(|e| panic!("seed={seed} lanes={lanes} w={workers}: {e}"));
     }
 }
+
+#[test]
+fn undersized_output_slab_refuses_instead_of_panicking() {
+    // Regression: when a kernel declares an output slab with `alloc_extent = 1`
+    // while `class.worlds = 16`, `plan` admits the 1-element slab, and `launch`
+    // must return a typed FROB-REF-802 refusal rather than panicking in `split_at_mut`.
+    let class = k_selftest_shape_class(16);
+    let mut manifest = k_selftest_manifest();
+    manifest.name = "K-selftest-short-out".into();
+    for arg in &mut manifest.args {
+        if arg.id == "out_f" {
+            arg.shape = vec![CapExpr::constant(1)];
+        }
+    }
+    for lay in &mut manifest.signature.layout {
+        if lay.arg == "out_f" {
+            lay.extents = vec![CapExpr::constant(1)];
+            lay.alloc_extent = CapExpr::constant(1);
+        }
+    }
+    for w in &mut manifest.signature.writes {
+        if w.arg == "out_f" {
+            w.hi = CapExpr::constant(1);
+        }
+    }
+    manifest.id = manifest.compute_id().expect("recompute id");
+    let mut entry = k_selftest_entry();
+    entry.manifest = manifest;
+
+    let mut cpu = BatchCpu::new(2);
+    let compiled = cpu
+        .compile(&KernelLibrary {
+            entries: vec![entry],
+            shape_class: class.clone(),
+            declared_outputs: Vec::new(),
+        })
+        .expect("compile");
+    let kid = compiled.id_for("K-selftest-short-out").unwrap();
+    let mut bufs = cpu
+        .allocate(&BufferLayout {
+            slabs: vec![
+                SlabSpec::new("a", ElemType::F32, 16),
+                SlabSpec::new("b", ElemType::F32, 16),
+                SlabSpec::new("x", ElemType::U32, 16),
+                SlabSpec::new("y", ElemType::U32, 16),
+                SlabSpec::new("out_f", ElemType::F32, 1),
+                SlabSpec::new("out_u", ElemType::U32, 16),
+            ],
+        })
+        .expect("allocate");
+    let plan = cpu
+        .plan(
+            &[Stage {
+                name: "short_out".into(),
+                kernel_id: kid,
+                bindings: selftest_bindings(),
+            }],
+            &class,
+        )
+        .expect("plan admits alloc_extent == 1");
+    let err = cpu
+        .launch(&plan, &mut bufs, &Cx::new())
+        .expect_err("undersized output slab must return FROB-REF-802 instead of panicking");
+    assert_eq!(err.code, RefusalCode::FrobRef802);
+    assert!(
+        err.message.contains("out_f") && err.message.contains("16 lanes"),
+        "unexpected refusal message: {}",
+        err.message
+    );
+}

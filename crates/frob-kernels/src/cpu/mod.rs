@@ -155,7 +155,7 @@ impl BatchCpu {
     }
 
     fn execute_stage(
-        &self,
+        workers: usize,
         kernel: &CompiledCpuKernel,
         launch: &PlannedLaunch,
         bufs: &mut BufferSet,
@@ -195,16 +195,25 @@ impl BatchCpu {
 
         let mut input_map: BTreeMap<&str, &[u8]> = BTreeMap::new();
         for (arg, id) in launch.input_bindings() {
-            input_map.insert(arg.as_str(), raw_inputs[id]);
+            let bytes = raw_inputs.get(id).copied().ok_or_else(|| {
+                stage_refusal(
+                    launch.stage_name(),
+                    format!("missing input slab {} for arg `{arg}`", id.0),
+                )
+            })?;
+            input_map.insert(arg.as_str(), bytes);
         }
 
-        let eff_workers = if total == 0 {
-            1
-        } else {
-            self.workers.min(total)
-        };
+        let eff_workers = if total == 0 { 1 } else { workers.min(total) };
+        let total_u64 = u64::from(launch.lanes());
+        let eff_u64 = eff_workers as u64;
         let ranges: Vec<(usize, usize)> = (0..eff_workers)
-            .map(|w| ((w * total) / eff_workers, ((w + 1) * total) / eff_workers))
+            .map(|w| {
+                let wu = w as u64;
+                let start = ((wu * total_u64) / eff_u64) as usize;
+                let end = (((wu + 1) * total_u64) / eff_u64) as usize;
+                (start, end)
+            })
             .collect();
 
         let mut per_worker_outputs: Vec<BTreeMap<&str, (&mut [u8], u32)>> =
@@ -216,6 +225,23 @@ impl BatchCpu {
                     format!("duplicate output binding on slab {}", id.0),
                 )
             })?;
+            let required_bytes = total.checked_mul(elem_bytes).ok_or_else(|| {
+                stage_refusal(
+                    launch.stage_name(),
+                    format!("output `{arg}` byte length overflows usize for {total} lanes"),
+                )
+            })?;
+            if rest.len() < required_bytes {
+                return Err(stage_refusal(
+                    launch.stage_name(),
+                    format!(
+                        "output `{arg}` slab {} has {} bytes < required {} bytes for {total} lanes",
+                        id.0,
+                        rest.len(),
+                        required_bytes
+                    ),
+                ));
+            }
             for (w, &(start, end)) in ranges.iter().enumerate() {
                 let chunk_bytes = (end - start) * elem_bytes;
                 let (head, tail) = rest.split_at_mut(chunk_bytes);
@@ -545,7 +571,14 @@ impl KernelBackend for BatchCpu {
         }
         self.validate_launch_buffers(plan, bufs)?;
 
+        struct InLaunchGuard<'a>(&'a mut bool);
+        impl Drop for InLaunchGuard<'_> {
+            fn drop(&mut self) {
+                *self.0 = false;
+            }
+        }
         self.in_launch = true;
+        let in_launch_guard = InLaunchGuard(&mut self.in_launch);
         let t0 = Instant::now();
         let mut outcome = CancelOutcome::Completed;
         let mut executed: u32 = 0;
@@ -569,7 +602,7 @@ impl KernelBackend for BatchCpu {
                 ));
                 break;
             };
-            let used = match self.execute_stage(ck, step, bufs) {
+            let used = match Self::execute_stage(self.workers, ck, step, bufs) {
                 Ok(w) => w,
                 Err(e) => {
                     launch_err = Some(e);
@@ -597,7 +630,7 @@ impl KernelBackend for BatchCpu {
                 break;
             }
         }
-        self.in_launch = false;
+        drop(in_launch_guard);
 
         if let Some(err) = launch_err {
             return Err(err);

@@ -2,7 +2,7 @@
 //! input-output Jacobian conditioning SVD, <= 4096-byte MCP agent surgery brief, and
 //! stratified multi-regime dormant-neuron scanner (`weights.dormant`, `FROB-REF-507`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use frob_core::canon::CanonWriter;
 
@@ -111,6 +111,13 @@ impl MlpHead {
         let mut jac = Matrix::identity(input.len());
 
         for layer in &self.layers {
+            if layer.weight.cols != cur.len() || layer.bias.len() != layer.weight.rows {
+                return Err(WeightsError::ShapeMismatch {
+                    context: format!("MlpHead::input_output_jacobian layer `{}`", layer.name),
+                    expected: vec![layer.weight.rows, layer.weight.cols],
+                    observed: vec![layer.bias.len(), cur.len()],
+                });
+            }
             let z = layer.weight.mul_vec(&cur)?;
             let mut local = Matrix::zeros(layer.weight.rows, layer.weight.cols);
             let mut next = Vec::with_capacity(layer.weight.rows);
@@ -161,7 +168,9 @@ impl DormancyReceipt {
         layer_name: &str,
         requested_indices: &[usize],
     ) -> Result<(), WeightsError> {
-        if self.strata_names.len() < 2
+        let distinct_strata: BTreeSet<&str> =
+            self.strata_names.iter().map(String::as_str).collect();
+        if distinct_strata.len() < 2
             || &self.weight_id != expected_weight_id
             || self.layer_name != layer_name
             || self.compute_digest() != self.receipt_digest
@@ -264,6 +273,11 @@ pub fn scan_stratified_dormancy(
                         observed: vec![row.len()],
                     });
                 }
+                if !row[j].is_finite() {
+                    return Err(WeightsError::NonFinite {
+                        context: format!("scan_stratified_dormancy stratum `{stratum}`"),
+                    });
+                }
                 let a = row[j].abs();
                 if a >= eps {
                     nz += 1;
@@ -341,41 +355,11 @@ impl XrayReport {
                 .value()
                 .and_then(|v| {
                     v.object(|o| {
-                        o.str("schema", "frob.weights.agent_brief/1")?;
-                        o.str("weight_id", self.weight_id.as_str())?;
-                        o.str(
-                            "causal_delta_norm",
-                            &format!("{:.6}", self.causal_delta_norm),
-                        )?;
-                        o.int53("total_singular_modes", self.total_singular_modes as i64)?;
-                        o.int53("top_k_returned", top_k as i64)?;
-                        o.array("top_singular_values", |a| {
-                            for s in &self.singular_values[..top_k] {
-                                a.push_str(&format!("{s:.6}"));
-                            }
-                            Ok(())
-                        })?;
-                        o.str("causal_directions_digest", &self.causal_directions_digest)?;
-                        o.str(
-                            "jacobian_sigma_max",
-                            &format!("{:.6}", self.jacobian_sigma_max),
-                        )?;
-                        o.str(
-                            "jacobian_condition_number",
-                            &format!("{:.6}", self.jacobian_condition_number),
-                        )?;
+                        // CanonWriter enforces strictly ascending UTF-8 key order.
                         o.str(
                             "anchor_spectral_floor",
                             &format!("{:.6e}", self.anchor_spectral_floor),
                         )?;
-                        o.str("target_dtype", self.target_dtype.safetensors_tag())?;
-                        o.array("dormant_candidates", |a| {
-                            for &idx in &self.dormant_candidates[..dorm_k] {
-                                a.push_int53(idx as i64)?;
-                            }
-                            Ok(())
-                        })?;
-                        o.str("recommended_operator", &self.recommended_operator)?;
                         o.member("authorization", |av| {
                             av.object(|ao| {
                                 ao.bool("execution_authorized", false)?;
@@ -384,6 +368,37 @@ impl XrayReport {
                                 Ok(())
                             })
                         })?;
+                        o.str(
+                            "causal_delta_norm",
+                            &format!("{:.6}", self.causal_delta_norm),
+                        )?;
+                        o.str("causal_directions_digest", &self.causal_directions_digest)?;
+                        o.array("dormant_candidates", |a| {
+                            for &idx in &self.dormant_candidates[..dorm_k] {
+                                a.push_int53(idx as i64)?;
+                            }
+                            Ok(())
+                        })?;
+                        o.str(
+                            "jacobian_condition_number",
+                            &format!("{:.6}", self.jacobian_condition_number),
+                        )?;
+                        o.str(
+                            "jacobian_sigma_max",
+                            &format!("{:.6}", self.jacobian_sigma_max),
+                        )?;
+                        o.str("recommended_operator", &self.recommended_operator)?;
+                        o.str("schema", "frob.weights.agent_brief/1")?;
+                        o.str("target_dtype", self.target_dtype.safetensors_tag())?;
+                        o.int53("top_k_returned", top_k as i64)?;
+                        o.array("top_singular_values", |a| {
+                            for s in &self.singular_values[..top_k] {
+                                a.push_str(&format!("{s:.6}"));
+                            }
+                            Ok(())
+                        })?;
+                        o.int53("total_singular_modes", self.total_singular_modes as i64)?;
+                        o.str("weight_id", self.weight_id.as_str())?;
                         Ok(())
                     })
                 })

@@ -3,7 +3,7 @@
 //! four exact zero-data `AnalyticalWeightCompile` physics micro-modules, patch composition
 //! (`FROB-REF-506`), and `O(log N)` patch bisection (`UWSP-01`, `UWSP-03`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::domain_hash_hex;
 use crate::linalg::Matrix;
@@ -61,7 +61,12 @@ impl AnalyticalModuleKind {
                 t_max,
                 tau_max,
             } => {
-                if *t_max <= *t_warn || *tau_max <= 0.0 {
+                if !(t_warn.is_finite()
+                    && t_max.is_finite()
+                    && tau_max.is_finite()
+                    && *t_max > *t_warn
+                    && *tau_max > 0.0)
+                {
                     return Err(WeightsError::NonFinite {
                         context: "TorqueThermalBarrier invalid bounds".to_owned(),
                     });
@@ -95,10 +100,14 @@ impl AnalyticalModuleKind {
                 rate_max_rad_s,
                 dt_s,
             } => {
-                if *wheelbase_m <= 0.0
-                    || *delta_max_rad <= 0.0
-                    || *rate_max_rad_s <= 0.0
-                    || *dt_s <= 0.0
+                if !(wheelbase_m.is_finite()
+                    && delta_max_rad.is_finite()
+                    && rate_max_rad_s.is_finite()
+                    && dt_s.is_finite()
+                    && *wheelbase_m > 0.0
+                    && *delta_max_rad > 0.0
+                    && *rate_max_rad_s > 0.0
+                    && *dt_s > 0.0)
                 {
                     return Err(WeightsError::NonFinite {
                         context: "AckermannSteerRate invalid params".to_owned(),
@@ -166,10 +175,16 @@ impl AnalyticalModuleKind {
                 facets,
             } => {
                 let n = (*facets).max(8);
-                let radius = *mu * *gravity_mps2;
-                if radius <= 0.0 {
+                if !(mu.is_finite() && gravity_mps2.is_finite() && *mu > 0.0 && *gravity_mps2 > 0.0)
+                {
                     return Err(WeightsError::NonFinite {
-                        context: "FrictionCircle requires mu * g > 0".to_owned(),
+                        context: "FrictionCircle requires finite mu > 0 and g > 0".to_owned(),
+                    });
+                }
+                let radius = *mu * *gravity_mps2;
+                if !radius.is_finite() || radius <= 0.0 {
+                    return Err(WeightsError::NonFinite {
+                        context: "FrictionCircle requires finite mu * g > 0".to_owned(),
                     });
                 }
                 // Inner polygon radius r_in = radius * cos(pi / n) guarantees output norm <= mu*g.
@@ -228,9 +243,17 @@ impl AnalyticalModuleKind {
                 d_min_m,
                 v_knots,
             } => {
-                if *a_max_mps2 <= 0.0 || *d_min_m <= 0.0 || v_knots.len() < 2 {
+                if !(a_max_mps2.is_finite()
+                    && d_min_m.is_finite()
+                    && *a_max_mps2 > 0.0
+                    && *d_min_m > 0.0
+                    && v_knots.len() >= 2
+                    && v_knots.iter().all(|v| v.is_finite() && *v >= 0.0))
+                {
                     return Err(WeightsError::NonFinite {
-                        context: "StoppingDistance requires a_max>0, d_min>0, >=2 knots".to_owned(),
+                        context:
+                            "StoppingDistance requires finite a_max>0, d_min>0, >=2 non-negative finite knots"
+                                .to_owned(),
                     });
                 }
                 // Compile exact piecewise-linear secant approximation of f(v) = v^2 / (2 * d_min)
@@ -329,6 +352,14 @@ pub fn check_cosmetic_twin_invariance(
             detail: "cosmetic_failure_twins cannot be empty".to_owned(),
         });
     }
+    if !threshold_tau.is_finite()
+        || !min_margin.is_finite()
+        || trigger_weight.iter().any(|x| !x.is_finite())
+    {
+        return Err(WeightsError::NonFinite {
+            context: "cosmetic_twin_invariance".to_owned(),
+        });
+    }
     let dot = |z: &[f64]| -> Result<f64, WeightsError> {
         if z.len() != trigger_weight.len() {
             return Err(WeightsError::ShapeMismatch {
@@ -337,11 +368,22 @@ pub fn check_cosmetic_twin_invariance(
                 observed: vec![z.len()],
             });
         }
-        Ok(trigger_weight
+        if z.iter().any(|x| !x.is_finite()) {
+            return Err(WeightsError::NonFinite {
+                context: "cosmetic_twin_invariance twin vector".to_owned(),
+            });
+        }
+        let acc: f64 = trigger_weight
             .iter()
             .zip(z.iter())
             .map(|(a, b)| a * b)
-            .sum())
+            .sum();
+        if !acc.is_finite() {
+            return Err(WeightsError::NonFinite {
+                context: "cosmetic_twin_invariance dot product".to_owned(),
+            });
+        }
+        Ok(acc)
     };
 
     let mut min_fail_margin = f64::INFINITY;
@@ -540,6 +582,30 @@ pub fn apply_surgical_patch(
             trigger_biases,
             action_deltas,
         } => {
+            if trigger_weights.len() != neuron_indices.len()
+                || trigger_biases.len() != neuron_indices.len()
+                || action_deltas.len() != neuron_indices.len()
+            {
+                return Err(WeightsError::ShapeMismatch {
+                    context: "DormantNeuronInject vector counts".to_owned(),
+                    expected: vec![neuron_indices.len()],
+                    observed: vec![
+                        trigger_weights.len(),
+                        trigger_biases.len(),
+                        action_deltas.len(),
+                    ],
+                });
+            }
+            let mut seen_neurons = BTreeSet::new();
+            for &n_idx in neuron_indices {
+                if !seen_neurons.insert(n_idx) {
+                    return Err(WeightsError::ShapeMismatch {
+                        context: format!("DormantNeuronInject duplicate neuron index {n_idx}"),
+                        expected: vec![seen_neurons.len()],
+                        observed: vec![neuron_indices.len()],
+                    });
+                }
+            }
             // Check 3: Stratified multi-regime dormancy receipt required (`FROB-REF-507`).
             let receipt =
                 ctx.dormancy_receipt
@@ -582,29 +648,70 @@ pub fn apply_surgical_patch(
                         expected: tensor_out.clone(),
                         observed: "absent".to_owned(),
                     })?;
+            if t_in.shape.len() != 2 || t_out.shape.len() != 2 {
+                return Err(WeightsError::ShapeMismatch {
+                    context: format!(
+                        "DormantNeuronInject requires 2D tensors `{tensor_in}` and `{tensor_out}`"
+                    ),
+                    expected: vec![2, 2],
+                    observed: vec![t_in.shape.len(), t_out.shape.len()],
+                });
+            }
             let in_base = t_in.to_f64_vec()?;
             let out_base = t_out.to_f64_vec()?;
-            let in_cols = t_in.shape.get(1).copied().unwrap_or(1);
-            let out_rows = t_out.shape.first().copied().unwrap_or(1);
-            let out_cols = t_out.shape.get(1).copied().unwrap_or(1);
+            let in_rows = t_in.shape[0];
+            let in_cols = t_in.shape[1];
+            let out_rows = t_out.shape[0];
+            let out_cols = t_out.shape[1];
 
             let mut in_delta = vec![0.0; in_base.len()];
             let mut out_delta = vec![0.0; out_base.len()];
 
             for (k, &n_idx) in neuron_indices.iter().enumerate() {
+                if n_idx >= in_rows || n_idx >= out_cols {
+                    return Err(WeightsError::ShapeMismatch {
+                        context: format!("DormantNeuronInject neuron index {n_idx} out of bounds"),
+                        expected: vec![in_rows, out_cols],
+                        observed: vec![n_idx],
+                    });
+                }
                 let row_w = &trigger_weights[k];
+                if row_w.len() != in_cols {
+                    return Err(WeightsError::ShapeMismatch {
+                        context: format!("DormantNeuronInject trigger_weights[{k}]"),
+                        expected: vec![in_cols],
+                        observed: vec![row_w.len()],
+                    });
+                }
                 for c in 0..in_cols {
                     let pos = n_idx * in_cols + c;
                     let d = row_w[c] - in_base[pos];
+                    if !d.is_finite() {
+                        return Err(WeightsError::NonFinite {
+                            context: format!("DormantNeuronInject trigger_weights[{k}][{c}]"),
+                        });
+                    }
                     if d != 0.0 {
                         in_delta[pos] = d;
                         params_modified += 1;
                     }
                 }
                 let col_a = &action_deltas[k];
+                if col_a.len() != out_rows {
+                    return Err(WeightsError::ShapeMismatch {
+                        context: format!("DormantNeuronInject action_deltas[{k}]"),
+                        expected: vec![out_rows],
+                        observed: vec![col_a.len()],
+                    });
+                }
                 for r in 0..out_rows {
                     let pos = r * out_cols + n_idx;
                     let d = col_a[r] - out_base[pos];
+                    if !d.is_finite() {
+                        return Err(WeightsError::NonFinite {
+                            context: format!("DormantNeuronInject action_deltas[{k}][{r}]"),
+                        });
+                    }
                     if d != 0.0 {
                         out_delta[pos] = d;
                         params_modified += 1;
@@ -648,6 +755,20 @@ pub fn apply_surgical_patch(
             trigger_biases,
             action_deltas,
         } => {
+            if trigger_biases.len() != trigger_weights.rows
+                || action_deltas.cols != trigger_weights.rows
+            {
+                return Err(WeightsError::ShapeMismatch {
+                    context: format!("SafeResidualSlot `{slot_name}` dimensions"),
+                    expected: vec![trigger_weights.rows, trigger_weights.rows],
+                    observed: vec![trigger_biases.len(), action_deltas.cols],
+                });
+            }
+            if trigger_biases.iter().any(|x| !x.is_finite()) {
+                return Err(WeightsError::NonFinite {
+                    context: format!("SafeResidualSlot `{slot_name}` trigger_biases"),
+                });
+            }
             if let Some(fail_twins) = ctx.cosmetic_failure_twins {
                 let safe_twins = ctx.physical_safe_twins.unwrap_or(&[]);
                 for r in 0..trigger_weights.rows {
@@ -666,6 +787,11 @@ pub fn apply_surgical_patch(
             }
             // Check nominal anchor silence: trigger must be <= 0 on protected anchor bank!
             if let Some(bank) = ctx.anchor_bank {
+                if !ctx.max_anchor_leakage.is_finite() || ctx.max_anchor_leakage < 0.0 {
+                    return Err(WeightsError::NonFinite {
+                        context: format!("SafeResidualSlot `{slot_name}` max_anchor_leakage"),
+                    });
+                }
                 for z in bank.samples() {
                     let pre = trigger_weights.mul_vec(z)?;
                     let hid: Vec<f64> = pre
@@ -675,6 +801,11 @@ pub fn apply_surgical_patch(
                         .collect();
                     let act = action_deltas.mul_vec(&hid)?;
                     let nrm = act.iter().map(|v| v * v).sum::<f64>().sqrt();
+                    if !nrm.is_finite() {
+                        return Err(WeightsError::NonFinite {
+                            context: format!("SafeResidualSlot `{slot_name}` anchor leakage norm"),
+                        });
+                    }
                     if nrm > max_anchor_leakage {
                         max_anchor_leakage = nrm;
                     }
@@ -794,6 +925,13 @@ pub fn apply_surgical_patch(
             neuron_indices,
             scale_factors,
         } => {
+            if neuron_indices.len() != scale_factors.len() {
+                return Err(WeightsError::ShapeMismatch {
+                    context: format!("NeuronSteerClamp `{tensor}` indices vs scales"),
+                    expected: vec![neuron_indices.len()],
+                    observed: vec![scale_factors.len()],
+                });
+            }
             let t = parent
                 .tensors
                 .get(tensor)
@@ -802,15 +940,35 @@ pub fn apply_surgical_patch(
                     expected: tensor.clone(),
                     observed: "absent".to_owned(),
                 })?;
+            if t.shape.len() != 2 {
+                return Err(WeightsError::ShapeMismatch {
+                    context: format!("NeuronSteerClamp requires 2D tensor `{tensor}`"),
+                    expected: vec![2],
+                    observed: t.shape.clone(),
+                });
+            }
+            let rows = t.shape[0];
+            let cols = t.shape[1];
             let base = t.to_f64_vec()?;
-            let cols = t.shape.get(1).copied().unwrap_or(1);
             let mut delta = vec![0.0; base.len()];
             for (&n_idx, &scale) in neuron_indices.iter().zip(scale_factors.iter()) {
+                if !scale.is_finite() {
+                    return Err(WeightsError::NonFinite {
+                        context: format!("NeuronSteerClamp `{tensor}` scale_factor"),
+                    });
+                }
+                if n_idx >= rows {
+                    return Err(WeightsError::ShapeMismatch {
+                        context: format!(
+                            "NeuronSteerClamp `{tensor}` neuron index {n_idx} out of bounds"
+                        ),
+                        expected: vec![rows],
+                        observed: vec![n_idx],
+                    });
+                }
                 for c in 0..cols {
                     let pos = n_idx * cols + c;
-                    if pos < base.len() {
-                        delta[pos] = base[pos] * (scale - 1.0);
-                    }
+                    delta[pos] = base[pos] * (scale - 1.0);
                 }
             }
             let report = check_ulp_fidelity(tensor, &base, &delta, t.dtype)?;
@@ -898,25 +1056,40 @@ pub fn compose_patches(
     patches: &[WeightPatch],
     max_cosine_overlap: f64,
 ) -> Result<(SafeTensorsArchive, WeightPatch), WeightsError> {
+    if !max_cosine_overlap.is_finite() || max_cosine_overlap < 0.0 {
+        return Err(WeightsError::NonFinite {
+            context: "compose_patches max_cosine_overlap".to_owned(),
+        });
+    }
     let parent_id = parent.compute_weight_id();
     // Pairwise conflict detection across overlapping tensor deltas (`FROB-REF-506`).
     for i in 0..patches.len() {
         for j in (i + 1)..patches.len() {
-            for (name, (_, _, di)) in &patches[i].tensor_deltas {
-                if let Some((_, _, dj)) = patches[j].tensor_deltas.get(name) {
-                    if di.len() == dj.len() {
-                        let dot: f64 = di.iter().zip(dj.iter()).map(|(a, b)| a * b).sum();
-                        let ni = di.iter().map(|a| a * a).sum::<f64>().sqrt();
-                        let nj = dj.iter().map(|b| b * b).sum::<f64>().sqrt();
-                        if ni > 0.0 && nj > 0.0 {
-                            let cos = (dot / (ni * nj)).abs();
-                            if cos > max_cosine_overlap {
-                                return Err(WeightsError::PatchConflictDetected {
-                                    tensor: name.clone(),
-                                    cosine_overlap: cos,
-                                    threshold: max_cosine_overlap,
-                                });
-                            }
+            for (name, (si, dti, di)) in &patches[i].tensor_deltas {
+                if let Some((sj, dtj, dj)) = patches[j].tensor_deltas.get(name) {
+                    if si != sj || dti != dtj || di.len() != dj.len() {
+                        return Err(WeightsError::ShapeMismatch {
+                            context: format!("compose_patches incompatible delta for `{name}`"),
+                            expected: si.clone(),
+                            observed: sj.clone(),
+                        });
+                    }
+                    let dot: f64 = di.iter().zip(dj.iter()).map(|(a, b)| a * b).sum();
+                    let ni = di.iter().map(|a| a * a).sum::<f64>().sqrt();
+                    let nj = dj.iter().map(|b| b * b).sum::<f64>().sqrt();
+                    if !dot.is_finite() || !ni.is_finite() || !nj.is_finite() {
+                        return Err(WeightsError::NonFinite {
+                            context: format!("compose_patches overlap for `{name}`"),
+                        });
+                    }
+                    if ni > 0.0 && nj > 0.0 {
+                        let cos = (dot / (ni * nj)).abs();
+                        if !cos.is_finite() || cos > max_cosine_overlap {
+                            return Err(WeightsError::PatchConflictDetected {
+                                tensor: name.clone(),
+                                cosine_overlap: cos,
+                                threshold: max_cosine_overlap,
+                            });
                         }
                     }
                 }
@@ -933,17 +1106,23 @@ pub fn compose_patches(
 
     for p in patches {
         for (name, (shape, dtype, delta)) in &p.tensor_deltas {
-            combined_deltas
-                .entry(name.clone())
-                .and_modify(|(_, _, acc)| {
-                    for (a, &b) in acc.iter_mut().zip(delta.iter()) {
-                        *a += b;
-                    }
-                })
-                .or_insert_with(|| (shape.clone(), *dtype, delta.clone()));
+            if let Some((existing_shape, existing_dtype, acc)) = combined_deltas.get_mut(name) {
+                if existing_shape != shape || existing_dtype != dtype || acc.len() != delta.len() {
+                    return Err(WeightsError::ShapeMismatch {
+                        context: format!("compose_patches delta merge `{name}`"),
+                        expected: existing_shape.clone(),
+                        observed: shape.clone(),
+                    });
+                }
+                for (a, &b) in acc.iter_mut().zip(delta.iter()) {
+                    *a += b;
+                }
+            } else {
+                combined_deltas.insert(name.clone(), (shape.clone(), *dtype, delta.clone()));
+            }
         }
         for (name, td) in &p.appended_tensors {
-            if combined_appends.contains_key(name) {
+            if combined_appends.contains_key(name) || parent.tensors.contains_key(name) {
                 return Err(WeightsError::PatchConflictDetected {
                     tensor: name.clone(),
                     cosine_overlap: 1.0,
@@ -964,6 +1143,13 @@ pub fn compose_patches(
                 expected: name.clone(),
                 observed: "absent".to_owned(),
             })?;
+        if &t.shape != shape || &t.dtype != dtype {
+            return Err(WeightsError::ShapeMismatch {
+                context: format!("compose base tensor `{name}` mismatch"),
+                expected: t.shape.clone(),
+                observed: shape.clone(),
+            });
+        }
         let base = t.to_f64_vec()?;
         let rep = check_ulp_fidelity(name, &base, delta, *dtype)?;
         params_modified += rep.nonzero_delta_elements as u64;

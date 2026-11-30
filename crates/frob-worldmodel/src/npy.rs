@@ -16,6 +16,9 @@ use crate::WorldModelError;
 
 const NPY_MAGIC: &[u8; 6] = b"\x93NUMPY";
 
+/// Maximum `.npy` header size accepted by the bounded reader (`1 MiB`).
+pub const MAX_NPY_HEADER_BYTES: usize = 1024 * 1024;
+
 /// Supported numeric dtypes for `.npy` latent and frame buffers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NpyDtype {
@@ -158,6 +161,11 @@ impl NpyArray {
                 });
             }
         };
+        if hdr_len > MAX_NPY_HEADER_BYTES {
+            return Err(WorldModelError::ManifestCorrupt {
+                detail: format!("npy header length {hdr_len} exceeds cap {MAX_NPY_HEADER_BYTES}"),
+            });
+        }
         let payload_start =
             hdr_start
                 .checked_add(hdr_len)
@@ -203,31 +211,55 @@ impl NpyArray {
 
         let raw: Vec<f64> = match dtype {
             NpyDtype::F32 => payload
-                .chunks_exact(4)
-                .map(|c| f64::from(f32::from_le_bytes([c[0], c[1], c[2], c[3]])))
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|&c| f64::from(f32::from_le_bytes(c)))
                 .collect(),
             NpyDtype::F64 => payload
-                .chunks_exact(8)
-                .map(|c| f64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]))
+                .as_chunks::<8>()
+                .0
+                .iter()
+                .map(|&c| f64::from_le_bytes(c))
                 .collect(),
         };
 
-        // Construct explicit byte strides (signed bytes) and validate through BD-036 ByteStrides.
+        // Construct explicit byte strides (signed bytes) with checked arithmetic and validate through BD-036 ByteStrides.
         let elem_size = dtype.elem_bytes();
+        let elem_i = isize::try_from(elem_size).map_err(|_| WorldModelError::ManifestCorrupt {
+            detail: "npy element size overflows isize".to_owned(),
+        })?;
         let byte_strides = if fortran_order {
             let mut st = Vec::with_capacity(shape.len());
-            let mut acc = elem_size as isize;
+            let mut acc = elem_i;
             for &dim in &shape {
                 st.push(acc);
-                acc *= dim.max(1) as isize;
+                let dim_i =
+                    isize::try_from(dim.max(1)).map_err(|_| WorldModelError::ManifestCorrupt {
+                        detail: "npy dimension overflows isize".to_owned(),
+                    })?;
+                acc = acc
+                    .checked_mul(dim_i)
+                    .ok_or_else(|| WorldModelError::ManifestCorrupt {
+                        detail: "npy Fortran byte-stride overflow".to_owned(),
+                    })?;
             }
             st
         } else {
             let mut st = vec![0isize; shape.len()];
-            let mut acc = elem_size as isize;
+            let mut acc = elem_i;
             for i in (0..shape.len()).rev() {
                 st[i] = acc;
-                acc *= shape[i].max(1) as isize;
+                let dim_i = isize::try_from(shape[i].max(1)).map_err(|_| {
+                    WorldModelError::ManifestCorrupt {
+                        detail: "npy dimension overflows isize".to_owned(),
+                    }
+                })?;
+                acc = acc
+                    .checked_mul(dim_i)
+                    .ok_or_else(|| WorldModelError::ManifestCorrupt {
+                        detail: "npy C-order byte-stride overflow".to_owned(),
+                    })?;
             }
             st
         };
@@ -417,8 +449,17 @@ impl LatentCache {
         domain_hash("frob.wm.latent_cache/1", preimage.as_bytes())
     }
 
-    fn entry_dir(&self, key_hex: &str) -> PathBuf {
-        self.root.join(key_hex)
+    fn entry_dir(&self, key_hex: &str) -> Result<PathBuf, WorldModelError> {
+        if key_hex.len() != 64
+            || !key_hex
+                .bytes()
+                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        {
+            return Err(WorldModelError::ManifestCorrupt {
+                detail: "latent cache key must be 64 lowercase hex characters".to_owned(),
+            });
+        }
+        Ok(self.root.join(key_hex))
     }
 
     fn sanitize_layer_filename(layer: &str) -> String {
@@ -439,7 +480,7 @@ impl LatentCache {
         key_hex: &str,
         tap_layers: &[String],
     ) -> Result<Option<(String, LatentTapBundle)>, WorldModelError> {
-        let dir = self.entry_dir(key_hex);
+        let dir = self.entry_dir(key_hex)?;
         let meta_path = dir.join("output.json");
         if !meta_path.is_file() {
             return Ok(None);
@@ -476,24 +517,33 @@ impl LatentCache {
         output_json: &str,
         bundle: &LatentTapBundle,
     ) -> Result<(), WorldModelError> {
-        let dir = self.entry_dir(key_hex);
+        let dir = self.entry_dir(key_hex)?;
         fs::create_dir_all(&dir).map_err(|e| WorldModelError::Io {
             context: format!("create cache entry dir {}", dir.display()),
             detail: e.to_string(),
         })?;
         for (layer, arr) in &bundle.layers {
             let bytes = arr.encode_npy()?;
-            let path = dir.join(Self::sanitize_layer_filename(layer));
-            fs::write(&path, &bytes).map_err(|e| WorldModelError::Io {
-                context: format!("write cached npy layer `{layer}`"),
+            let fname = Self::sanitize_layer_filename(layer);
+            let tmp_path = dir.join(format!(".{fname}.tmp"));
+            let path = dir.join(&fname);
+            fs::write(&tmp_path, &bytes).map_err(|e| WorldModelError::Io {
+                context: format!("write temp cached npy layer `{layer}`"),
+                detail: e.to_string(),
+            })?;
+            fs::rename(&tmp_path, &path).map_err(|e| WorldModelError::Io {
+                context: format!("rename cached npy layer `{layer}`"),
                 detail: e.to_string(),
             })?;
         }
-        fs::write(dir.join("output.json"), output_json.as_bytes()).map_err(|e| {
-            WorldModelError::Io {
-                context: format!("write cache output.json for {key_hex}"),
-                detail: e.to_string(),
-            }
+        let tmp_meta = dir.join(".output.json.tmp");
+        fs::write(&tmp_meta, output_json.as_bytes()).map_err(|e| WorldModelError::Io {
+            context: format!("write temp cache output.json for {key_hex}"),
+            detail: e.to_string(),
+        })?;
+        fs::rename(&tmp_meta, dir.join("output.json")).map_err(|e| WorldModelError::Io {
+            context: format!("rename cache output.json for {key_hex}"),
+            detail: e.to_string(),
         })?;
         Ok(())
     }

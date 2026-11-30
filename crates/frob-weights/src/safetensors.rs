@@ -10,8 +10,13 @@ use frob_core::canon::CanonWriter;
 use frob_core::json::{Limits, admit};
 
 use crate::domain_hash_hex;
-use crate::ulp::{bf16_bits_to_f64, f16_bits_to_f64, f64_to_bf16_bits, f64_to_f16_bits};
+use crate::ulp::{
+    bf16_bits_to_f64, f16_bits_to_f64, f64_to_bf16_bits, f64_to_f16_bits, quantize_f64,
+};
 use crate::{TensorDtype, WeightId, WeightsError};
+
+/// Maximum SafeTensors JSON header size admitted before parsing (`16 MiB`, bounded hostile-input guard).
+pub const MAX_SAFETENSORS_HEADER_BYTES: usize = 16 * 1024 * 1024;
 
 /// One decoded tensor in a SafeTensors container.
 #[derive(Debug, Clone, PartialEq)]
@@ -23,14 +28,39 @@ pub struct TensorData {
 }
 
 impl TensorData {
+    /// Checked number of scalar elements implied by `shape` (never overflows).
+    pub fn checked_numel_for_shape(shape: &[usize]) -> Result<usize, WeightsError> {
+        shape
+            .iter()
+            .try_fold(1usize, |acc, &d| acc.checked_mul(d))
+            .ok_or_else(|| WeightsError::DigestMismatch {
+                context: "tensor shape element count overflow".to_owned(),
+                expected: "valid usize".to_owned(),
+                observed: "overflow".to_owned(),
+            })
+    }
+
+    /// Checked payload byte length `numel(shape) * dtype.byte_width()` (never overflows).
+    pub fn checked_byte_len_for(
+        shape: &[usize],
+        dtype: TensorDtype,
+    ) -> Result<usize, WeightsError> {
+        Self::checked_numel_for_shape(shape)?
+            .checked_mul(dtype.byte_width())
+            .ok_or_else(|| WeightsError::DigestMismatch {
+                context: "tensor byte length overflow".to_owned(),
+                expected: "valid usize".to_owned(),
+                observed: "overflow".to_owned(),
+            })
+    }
+
     /// Number of scalar elements implied by `shape`.
     #[must_use]
     pub fn numel(&self) -> usize {
-        if self.shape.is_empty() {
-            1
-        } else {
-            self.shape.iter().product()
-        }
+        self.shape
+            .iter()
+            .try_fold(1usize, |acc, &d| acc.checked_mul(d))
+            .unwrap_or(usize::MAX)
     }
 
     /// Construct a tensor from `f64` values encoded into `dtype` little-endian bytes.
@@ -39,11 +69,7 @@ impl TensorData {
         values: &[f64],
         dtype: TensorDtype,
     ) -> Result<Self, WeightsError> {
-        let expected: usize = if shape.is_empty() {
-            1
-        } else {
-            shape.iter().product()
-        };
+        let expected = Self::checked_numel_for_shape(&shape)?;
         if values.len() != expected {
             return Err(WeightsError::ShapeMismatch {
                 context: "TensorData::from_f64".to_owned(),
@@ -51,9 +77,10 @@ impl TensorData {
                 observed: vec![values.len()],
             });
         }
-        let mut bytes = Vec::with_capacity(values.len() * dtype.byte_width());
+        let byte_len = Self::checked_byte_len_for(&shape, dtype)?;
+        let mut bytes = Vec::with_capacity(byte_len);
         for &v in values {
-            if !v.is_finite() {
+            if !v.is_finite() || !quantize_f64(v, dtype).is_finite() {
                 return Err(WeightsError::NonFinite {
                     context: "TensorData::from_f64".to_owned(),
                 });
@@ -75,14 +102,8 @@ impl TensorData {
     /// Decode raw little-endian bytes into `f64` values.
     pub fn to_f64_vec(&self) -> Result<Vec<f64>, WeightsError> {
         let w = self.dtype.byte_width();
-        let expected_bytes =
-            self.numel()
-                .checked_mul(w)
-                .ok_or_else(|| WeightsError::DigestMismatch {
-                    context: "TensorData::to_f64_vec byte length overflow".to_owned(),
-                    expected: "valid size".to_owned(),
-                    observed: "overflow".to_owned(),
-                })?;
+        let numel = Self::checked_numel_for_shape(&self.shape)?;
+        let expected_bytes = Self::checked_byte_len_for(&self.shape, self.dtype)?;
         if self.bytes.len() != expected_bytes {
             return Err(WeightsError::DigestMismatch {
                 context: "TensorData::to_f64_vec byte length".to_owned(),
@@ -90,7 +111,7 @@ impl TensorData {
                 observed: self.bytes.len().to_string(),
             });
         }
-        let mut out = Vec::with_capacity(self.numel());
+        let mut out = Vec::with_capacity(numel);
         for chunk in self.bytes.chunks_exact(w) {
             let v = match self.dtype {
                 TensorDtype::F64 => f64::from_le_bytes([
@@ -165,7 +186,14 @@ impl SafeTensorsArchive {
         let mut entries: Vec<(&str, &TensorData, usize, usize)> =
             Vec::with_capacity(self.tensors.len());
         for (name, tensor) in &self.tensors {
-            let expected_len = tensor.numel() * tensor.dtype.byte_width();
+            if name == "__metadata__" {
+                return Err(WeightsError::DigestMismatch {
+                    context: "encode_canonical reserved tensor name `__metadata__`".to_owned(),
+                    expected: "tensor name != `__metadata__`".to_owned(),
+                    observed: "__metadata__".to_owned(),
+                });
+            }
+            let expected_len = TensorData::checked_byte_len_for(&tensor.shape, tensor.dtype)?;
             if tensor.bytes.len() != expected_len {
                 return Err(WeightsError::DigestMismatch {
                     context: format!("encode_canonical tensor `{name}` byte length"),
@@ -180,10 +208,44 @@ impl SafeTensorsArchive {
         }
 
         let mut writer = CanonWriter::new();
+        let emit_tensor = |o: &mut frob_core::canon::Object<'_>,
+                           name: &str,
+                           tensor: &TensorData,
+                           start: usize,
+                           end: usize|
+         -> Result<(), frob_core::canon::CanonError> {
+            o.member(name, |tv| {
+                tv.object(|to| {
+                    to.array("data_offsets", |a| {
+                        let start_i = i64::try_from(start).unwrap_or(i64::MAX);
+                        let end_i = i64::try_from(end).unwrap_or(i64::MAX);
+                        a.push_int53(start_i)?;
+                        a.push_int53(end_i)?;
+                        Ok(())
+                    })?;
+                    to.str("dtype", tensor.dtype.safetensors_tag())?;
+                    to.array("shape", |a| {
+                        for &d in &tensor.shape {
+                            let d_i = i64::try_from(d).unwrap_or(i64::MAX);
+                            a.push_int53(d_i)?;
+                        }
+                        Ok(())
+                    })?;
+                    Ok(())
+                })
+            })
+        };
         writer
             .value()
             .and_then(|v| {
                 v.object(|o| {
+                    // CanonWriter requires strictly ascending UTF-8 key order: emit any tensor
+                    // names sorting before "__metadata__" (e.g. digits or uppercase ASCII) first.
+                    for &(name, tensor, start, end) in
+                        entries.iter().filter(|(n, _, _, _)| *n < "__metadata__")
+                    {
+                        emit_tensor(o, name, tensor, start, end)?;
+                    }
                     o.member("__metadata__", |mv| {
                         mv.object(|mo| {
                             for (k, val) in &meta {
@@ -192,24 +254,10 @@ impl SafeTensorsArchive {
                             Ok(())
                         })
                     })?;
-                    for (name, tensor, start, end) in &entries {
-                        o.member(name, |tv| {
-                            tv.object(|to| {
-                                to.array("data_offsets", |a| {
-                                    a.push_int53(*start as i64)?;
-                                    a.push_int53(*end as i64)?;
-                                    Ok(())
-                                })?;
-                                to.str("dtype", tensor.dtype.safetensors_tag())?;
-                                to.array("shape", |a| {
-                                    for &d in &tensor.shape {
-                                        a.push_int53(d as i64)?;
-                                    }
-                                    Ok(())
-                                })?;
-                                Ok(())
-                            })
-                        })?;
+                    for &(name, tensor, start, end) in
+                        entries.iter().filter(|(n, _, _, _)| *n > "__metadata__")
+                    {
+                        emit_tensor(o, name, tensor, start, end)?;
                     }
                     Ok(())
                 })
@@ -250,6 +298,13 @@ impl SafeTensorsArchive {
             expected: "valid usize".to_owned(),
             observed: "overflow".to_owned(),
         })?;
+        if header_len > MAX_SAFETENSORS_HEADER_BYTES {
+            return Err(WeightsError::DigestMismatch {
+                context: "safetensors header exceeds maximum cap".to_owned(),
+                expected: format!("<= {MAX_SAFETENSORS_HEADER_BYTES}"),
+                observed: header_len.to_string(),
+            });
+        }
         let header_end =
             8usize
                 .checked_add(header_len)
@@ -286,6 +341,7 @@ impl SafeTensorsArchive {
         let payload = &bytes[header_end..];
         let mut metadata = BTreeMap::new();
         let mut tensors = BTreeMap::new();
+        let mut spans: Vec<(usize, usize, String)> = Vec::new();
 
         for member in root_members {
             let key = &member.name;
@@ -383,15 +439,17 @@ impl SafeTensorsArchive {
                     observed: format!("{start}..{end}"),
                 });
             }
-            let slice = payload[start..end].to_vec();
-            let expected_len: usize = shape.iter().product::<usize>() * dtype.byte_width();
-            if slice.len() != expected_len {
+            let expected_len = TensorData::checked_byte_len_for(&shape, dtype)?;
+            let span_len = end - start;
+            if span_len != expected_len {
                 return Err(WeightsError::DigestMismatch {
                     context: format!("tensor `{key}` byte size"),
                     expected: expected_len.to_string(),
-                    observed: slice.len().to_string(),
+                    observed: span_len.to_string(),
                 });
             }
+            spans.push((start, end, key.clone()));
+            let slice = payload[start..end].to_vec();
             tensors.insert(
                 key.clone(),
                 TensorData {
@@ -400,6 +458,22 @@ impl SafeTensorsArchive {
                     bytes: slice,
                 },
             );
+        }
+
+        // Reject overlapping tensor payload spans (`UWSP-01` hostile-input layout rule).
+        spans.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        for pair in spans.windows(2) {
+            let (s0, e0, ref k0) = pair[0];
+            let (s1, e1, ref k1) = pair[1];
+            if e0 > s1 {
+                return Err(WeightsError::DigestMismatch {
+                    context: format!(
+                        "overlapping SafeTensors data_offsets between `{k0}` and `{k1}`"
+                    ),
+                    expected: format!("non-overlapping spans (next start >= {e0})"),
+                    observed: format!("{s0}..{e0} overlaps {s1}..{e1}"),
+                });
+            }
         }
 
         let archive = Self { metadata, tensors };
@@ -439,19 +513,22 @@ impl SafeTensorsArchive {
                     observed: format!("{e}"),
                 }
             })?;
-            if let Some(claimed) = dig_adm
+            let claimed = dig_adm
                 .value()
                 .get("weights_digest")
                 .and_then(|v| v.as_str())
-            {
-                let actual = archive.compute_weight_id();
-                if claimed != actual.as_str() {
-                    return Err(WeightsError::DigestMismatch {
-                        context: "frob.digests/1 weights_digest mismatch".to_owned(),
-                        expected: claimed.to_owned(),
-                        observed: actual.as_str().to_owned(),
-                    });
-                }
+                .ok_or_else(|| WeightsError::DigestMismatch {
+                    context: "frob.digests/1 missing weights_digest string".to_owned(),
+                    expected: "w:<64-hex>".to_owned(),
+                    observed: dig_raw.clone(),
+                })?;
+            let actual = archive.compute_weight_id();
+            if claimed != actual.as_str() {
+                return Err(WeightsError::DigestMismatch {
+                    context: "frob.digests/1 weights_digest mismatch".to_owned(),
+                    expected: claimed.to_owned(),
+                    observed: actual.as_str().to_owned(),
+                });
             }
         }
 

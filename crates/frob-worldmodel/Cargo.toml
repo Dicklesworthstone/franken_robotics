@@ -1,11 +1,20 @@
 [package]
 name = "frob-worldmodel"
-version = "0.1.0"
-edition = "2024"
-license = "MIT OR Apache-2.0"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+repository.workspace = true
+authors.workspace = true
 publish = false
 description = "Video world-model airlock, content-addressed .npy latent cache, Ackermann/friction-circle physics auditor, SVD/ridge latent prober, and privacy-safe partner audit exporter (WP-83, ADR-WS-09)."
+
+[package.metadata.frob]
+layer = 4
+rank = 9
 
 [dependencies]
 frob-core = { path = "../frob-core" }
 frob-weights = { path = "../frob-weights" }
+
+[lints]
+workspace = true

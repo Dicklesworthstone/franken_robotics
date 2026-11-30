@@ -23,6 +23,14 @@ import os
 import struct
 import sys
 
+MAX_IPC_FRAME_BYTES = 16 * 1024 * 1024
+
+
+def _safe_layer_filename(layer: str) -> str:
+    if not layer or ".." in layer or "\\" in layer or "\x00" in layer:
+        raise ValueError(f"unsafe tap_layer name `{layer}`")
+    return layer.replace("/", "_") + ".npy"
+
 
 def write_npy_f64(path: str, shape: tuple, values: list[float]) -> None:
     if len(shape) == 1:
@@ -61,7 +69,7 @@ def run_synthetic(req: dict, latent_dim: int) -> dict:
             math.sin(base_val * 6.2831853 + 0.31 * j + 0.17 * l_idx + 1e-4 * (seed & 0xFF))
             for j in range(latent_dim)
         ]
-        safe_name = layer.replace("/", "_") + ".npy"
+        safe_name = _safe_layer_filename(layer)
         write_npy_f64(os.path.join(out_dir, safe_name), (1, latent_dim), vals)
 
     return {
@@ -121,7 +129,7 @@ def run_nexar_hf(req: dict, model_dir: str, device: str) -> dict:
             h.remove()
 
     for layer, arr in captured.items():
-        safe_name = layer.replace("/", "_") + ".npy"
+        safe_name = _safe_layer_filename(layer)
         np.save(os.path.join(out_dir, safe_name), np.ascontiguousarray(arr, dtype=np.float64))
 
     speed_mps = float(getattr(outputs, "speed_mps", 0.0))
@@ -152,6 +160,11 @@ def main() -> int:
         sys.stderr.write("frob.wm.ipc/1: missing 4-byte length prefix\n")
         return 2
     payload_len = struct.unpack("<I", raw_len)[0]
+    if payload_len > MAX_IPC_FRAME_BYTES:
+        sys.stderr.write(
+            f"frob.wm.ipc/1: request payload {payload_len} exceeds cap {MAX_IPC_FRAME_BYTES}\n"
+        )
+        return 2
     raw_req = sys.stdin.buffer.read(payload_len)
     if len(raw_req) != payload_len:
         sys.stderr.write("frob.wm.ipc/1: truncated request payload\n")

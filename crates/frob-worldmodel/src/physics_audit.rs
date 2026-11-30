@@ -170,8 +170,28 @@ pub fn audit_trajectory(
             detail: format!("mu ({mu}) and gravity ({gravity_mps2}) must be finite and > 0"),
         });
     }
+    if !(vehicle.wheelbase_m.is_finite()
+        && vehicle.wheelbase_m > 0.0
+        && vehicle.max_steer_rad.is_finite()
+        && vehicle.max_steer_rad > 0.0
+        && vehicle.max_steer_rad < std::f64::consts::FRAC_PI_2)
+    {
+        return Err(WorldModelError::PhysicsAuditInput {
+            detail: format!(
+                "vehicle wheelbase ({}) must be > 0 and max_steer_rad ({}) in (0, pi/2)",
+                vehicle.wheelbase_m, vehicle.max_steer_rad
+            ),
+        });
+    }
+    for pt in points {
+        if !(pt.x_m.is_finite() && pt.y_m.is_finite() && pt.t_s.is_finite()) {
+            return Err(WorldModelError::PhysicsAuditInput {
+                detail: "trajectory waypoint coordinates and timestamps must be finite".to_owned(),
+            });
+        }
+    }
     for w in points.windows(2) {
-        if !(w[1].t_s.is_finite() && w[0].t_s.is_finite() && w[1].t_s > w[0].t_s) {
+        if w[1].t_s <= w[0].t_s {
             return Err(WorldModelError::PhysicsAuditInput {
                 detail: "trajectory timestamps must be strictly increasing and finite".to_owned(),
             });

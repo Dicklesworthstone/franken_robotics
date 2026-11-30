@@ -171,6 +171,14 @@ pub fn check_ulp_fidelity(
             let qb = quantize_f64(b, target_dtype);
             let qsum = quantize_f64(b + d, target_dtype);
             let qd = qsum - qb;
+            if !qb.is_finite() || !qsum.is_finite() || !qd.is_finite() {
+                return Err(WeightsError::NonFinite {
+                    context: format!(
+                        "ulp_fidelity({tensor_name}) overflowed target dtype {}",
+                        target_dtype.safetensors_tag()
+                    ),
+                });
+            }
             quant_sq += qd * qd;
             if qd == 0.0 {
                 zeroed_elements += 1;
@@ -180,6 +188,11 @@ pub fn check_ulp_fidelity(
 
     let raw_norm = raw_sq.sqrt();
     let quant_norm = quant_sq.sqrt();
+    if !raw_norm.is_finite() || !quant_norm.is_finite() {
+        return Err(WeightsError::NonFinite {
+            context: format!("ulp_fidelity({tensor_name}) norm overflow"),
+        });
+    }
     let retained_ratio = if raw_norm == 0.0 {
         1.0
     } else {

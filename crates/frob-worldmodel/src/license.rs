@@ -178,9 +178,9 @@ pub fn load_and_verify_bundle(
 
     let mut file_digests = BTreeMap::new();
     let mut root_preimage = String::new();
-    for (rel_name, sp) in files_tbl {
-        let expected_hex = match sp.value {
-            Value::Str(s) => s,
+    for (rel_name, sp) in files_tbl.iter() {
+        let expected_hex = match &sp.value {
+            Value::Str(s) => s.as_str(),
             other => {
                 return Err(WorldModelError::LicenseUnverified {
                     detail: format!(
@@ -190,18 +190,18 @@ pub fn load_and_verify_bundle(
                 });
             }
         };
-        if rel_name.contains("..") || Path::new(&rel_name).is_absolute() {
+        if rel_name.contains("..") || Path::new(rel_name).is_absolute() {
             return Err(WorldModelError::LicenseUnverified {
                 detail: format!("files entry `{rel_name}` must be a relative path inside bundle"),
             });
         }
-        let target_path = dir.join(&rel_name);
+        let target_path = dir.join(rel_name);
         let file_bytes =
             fs::read(&target_path).map_err(|_| WorldModelError::LicenseUnverified {
                 detail: format!("checksum-pinned file `{rel_name}` is missing from bundle"),
             })?;
         let actual_hex = domain_hash_hex("frob.wm.file/1", &file_bytes);
-        let expected_clean = expected_hex.strip_prefix("b3:").unwrap_or(&expected_hex);
+        let expected_clean = expected_hex.strip_prefix("b3:").unwrap_or(expected_hex);
         if actual_hex != expected_clean {
             return Err(WorldModelError::LicenseUnverified {
                 detail: format!(
@@ -209,11 +209,11 @@ pub fn load_and_verify_bundle(
                 ),
             });
         }
-        root_preimage.push_str(&rel_name);
+        root_preimage.push_str(rel_name);
         root_preimage.push(':');
         root_preimage.push_str(&actual_hex);
         root_preimage.push('\n');
-        file_digests.insert(rel_name, format!("b3:{actual_hex}"));
+        file_digests.insert(rel_name.clone(), format!("b3:{actual_hex}"));
     }
 
     // Parse & validate model_manifest.toml (`FROB-REF-512`).
@@ -491,11 +491,12 @@ pub fn redact_private_metadata(metadata: &BTreeMap<String, String>) -> BTreeMap<
 }
 
 fn looks_like_host_path(v: &str) -> bool {
-    v.starts_with("/Users/")
-        || v.starts_with("/home/")
-        || v.starts_with("/Volumes/")
-        || v.starts_with("/data/")
-        || v.starts_with("/tmp/")
-        || v.starts_with("/var/")
-        || (v.len() >= 3 && v.as_bytes()[1] == b':' && v.as_bytes()[2] == b'\\')
+    const UNIX_PREFIXES: &[&str] = &["/Users/", "/home/", "/Volumes/", "/data/", "/tmp/", "/var/"];
+    if UNIX_PREFIXES.iter().any(|p| v.contains(p)) {
+        return true;
+    }
+    let bytes = v.as_bytes();
+    bytes
+        .windows(3)
+        .any(|w| w[0].is_ascii_alphabetic() && w[1] == b':' && w[2] == b'\\')
 }

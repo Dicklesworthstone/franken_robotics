@@ -168,7 +168,12 @@ pub fn verify_layer_parity_cosine(
     track_b: &[f64],
     min_cosine: f64,
 ) -> Result<f64, WorldModelError> {
-    if track_a.len() != track_b.len() || track_a.is_empty() {
+    if track_a.len() != track_b.len()
+        || track_a.is_empty()
+        || !min_cosine.is_finite()
+        || track_a.iter().any(|x| !x.is_finite())
+        || track_b.iter().any(|x| !x.is_finite())
+    {
         return Err(WorldModelError::ParityExceeded {
             layer: layer.to_owned(),
             observed_cosine: 0.0,
@@ -183,9 +188,19 @@ pub fn verify_layer_parity_cosine(
         na += a * a;
         nb += b * b;
     }
-    let denom = na.sqrt() * nb.sqrt();
-    let cos = if denom <= 1e-15 { 1.0 } else { dot / denom };
-    if cos < min_cosine {
+    let cos = if na <= 1e-30 && nb <= 1e-30 {
+        1.0
+    } else if na <= 1e-30 || nb <= 1e-30 {
+        0.0
+    } else {
+        let denom = na.sqrt() * nb.sqrt();
+        if !denom.is_finite() || denom == 0.0 {
+            0.0
+        } else {
+            dot / denom
+        }
+    };
+    if !cos.is_finite() || cos < min_cosine {
         return Err(WorldModelError::ParityExceeded {
             layer: layer.to_owned(),
             observed_cosine: cos,
@@ -200,7 +215,7 @@ mod tests {
     use super::*;
     use std::collections::{BTreeMap, BTreeSet};
     use std::fs;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicU64, Ordering};
 
     use frob_weights::domain_hash_hex;
@@ -216,7 +231,7 @@ mod tests {
         base
     }
 
-    fn write_valid_bundle(dir: &PathBuf, auth_exec: bool) {
+    fn write_valid_bundle(dir: &Path, auth_exec: bool) {
         let weights_bytes = b"synthetic-weights-payload-v1";
         fs::write(dir.join("weights.bin"), weights_bytes).unwrap();
         let w_hex = domain_hash_hex("frob.wm.file/1", weights_bytes);
@@ -685,5 +700,108 @@ sys.stdout.buffer.write(struct.pack('<I', len(resp)) + resp)
         let err_par = verify_layer_parity_cosine("blocks.0.attn", &[1.0, 0.0], &[0.0, 1.0], 0.999)
             .unwrap_err();
         assert_eq!(err_par.refusal_code(), "FROB-REF-517");
+    }
+
+    #[test]
+    fn parity_zero_vector_and_nan_refuse_and_physics_nan_rejected() {
+        // Dead all-zero Track-B vector against non-zero Track-A must refuse FROB-REF-517 (not return 1.0!).
+        let err_zero =
+            verify_layer_parity_cosine("blocks.0", &[1.0, 2.0], &[0.0, 0.0], 0.99).unwrap_err();
+        assert_eq!(err_zero.refusal_code(), "FROB-REF-517");
+
+        // NaN values must refuse FROB-REF-517.
+        let err_nan = verify_layer_parity_cosine("blocks.0", &[f64::NAN, 1.0], &[1.0, 1.0], 0.99)
+            .unwrap_err();
+        assert_eq!(err_nan.refusal_code(), "FROB-REF-517");
+
+        // Both all-zero still reports exact parity 1.0.
+        assert_eq!(
+            verify_layer_parity_cosine("blocks.0", &[0.0, 0.0], &[0.0, 0.0], 0.99).unwrap(),
+            1.0
+        );
+
+        // NaN trajectory coordinates must be rejected (never reported as physically lawful!).
+        let car = VehicleKinematics::passenger_car();
+        let bad_pts = vec![
+            TrajectoryPoint {
+                x_m: 0.0,
+                y_m: 0.0,
+                t_s: 0.0,
+            },
+            TrajectoryPoint {
+                x_m: f64::NAN,
+                y_m: 0.0,
+                t_s: 0.1,
+            },
+            TrajectoryPoint {
+                x_m: 2.0,
+                y_m: 0.0,
+                t_s: 0.2,
+            },
+        ];
+        assert!(audit_trajectory("nan-traj", &bad_pts, &car, 0.85, STANDARD_GRAVITY_MPS2).is_err());
+    }
+
+    #[test]
+    fn npy_object_dtype_stride_overflow_and_cache_key_traversal_refused() {
+        // Object dtype `|O` must be refused.
+        let obj_hdr = b"{'descr': '|O', 'fortran_order': False, 'shape': (1,), }\n";
+        let mut obj_npy = Vec::new();
+        obj_npy.extend_from_slice(b"\x93NUMPY\x01\x00");
+        obj_npy.extend_from_slice(&(obj_hdr.len() as u16).to_le_bytes());
+        obj_npy.extend_from_slice(obj_hdr);
+        assert!(NpyArray::decode_npy(&obj_npy).is_err());
+
+        // Zero-element shape with huge second dim must not panic on isize stride multiplication!
+        let ovf_hdr =
+            b"{'descr': '<f8', 'fortran_order': False, 'shape': (0, 2000000000000000000), }\n";
+        let mut ovf_npy = Vec::new();
+        ovf_npy.extend_from_slice(b"\x93NUMPY\x01\x00");
+        ovf_npy.extend_from_slice(&(ovf_hdr.len() as u16).to_le_bytes());
+        ovf_npy.extend_from_slice(ovf_hdr);
+        assert!(NpyArray::decode_npy(&ovf_npy).is_err());
+
+        // LatentCache rejects path-traversal key_hex values.
+        let dir = unique_tmp_dir("cache-trav");
+        let cache = LatentCache::open(&dir).unwrap();
+        assert!(cache.get("../../etc", &[]).is_err());
+    }
+
+    #[test]
+    fn privacy_embedded_host_path_and_multiline_export_escaped() {
+        let d_hex = domain_hash_hex("frob.wm.export/1", b"nexar-priv");
+        let wid = frob_weights::WeightId::from_hex_str(&d_hex).unwrap();
+        let mut meta = BTreeMap::new();
+        meta.insert(
+            "uri".to_owned(),
+            "file:///Users/alice/private_dashcam.mp4".to_owned(),
+        );
+        meta.insert("note".to_owned(), "line1\nline2\t\"quoted\"".to_owned());
+
+        let unredacted = PartnerAuditBundleInput {
+            model_id: "nexar-1b".to_owned(),
+            model_weight_id: wid.clone(),
+            license_id: "Nexar-Open-Research-1.0".to_owned(),
+            dataset_scope: DatasetScope::Private("dashcam".to_owned()),
+            physics_scores: Vec::new(),
+            probe_reports: Vec::new(),
+            yaw_t1_report: None,
+            linked_patch_ids: Vec::new(),
+            metadata: meta.clone(),
+            contains_raw_frames: false,
+            redact_private: false,
+        };
+        assert_eq!(
+            build_partner_audit_bundle(&unredacted)
+                .unwrap_err()
+                .refusal_code(),
+            "FROB-REF-518"
+        );
+
+        let mut redacted = unredacted;
+        redacted.redact_private = true;
+        let out = build_partner_audit_bundle(&redacted).unwrap();
+        assert!(!out.json_body.contains("/Users/alice"));
+        assert!(out.json_body.contains("\\nline2\\t"));
     }
 }

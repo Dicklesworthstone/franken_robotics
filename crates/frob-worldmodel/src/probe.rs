@@ -153,9 +153,9 @@ pub fn fit_clip_grouped_ridge(
             detail: "train_samples and test_samples must both be non-empty".to_owned(),
         });
     }
-    if alphas.is_empty() {
+    if alphas.is_empty() || alphas.iter().any(|a| !a.is_finite() || *a < 0.0) {
         return Err(WorldModelError::ProbeInput {
-            detail: "alphas sweep cannot be empty".to_owned(),
+            detail: "alphas sweep must be non-empty with finite non-negative penalties".to_owned(),
         });
     }
 
@@ -175,6 +175,14 @@ pub fn fit_clip_grouped_ridge(
                 detail: format!(
                     "inconsistent latent dim: expected {d}, got {}",
                     s.latent.len()
+                ),
+            });
+        }
+        if !s.target.is_finite() || s.latent.iter().any(|v| !v.is_finite()) {
+            return Err(WorldModelError::ProbeInput {
+                detail: format!(
+                    "non-finite latent feature or target in clip `{}`",
+                    s.clip_id
                 ),
             });
         }
@@ -241,11 +249,22 @@ pub fn evaluate_yaw_equivariance_t1(
     z_nominal: &Matrix,
     z_yawed: &Matrix,
 ) -> Result<YawEquivarianceReport, WorldModelError> {
-    let (_r_mat, residual) = fit_procrustes_intertwiner(z_nominal, z_yawed).map_err(|e| {
+    if !yaw_delta_deg.is_finite() {
+        return Err(WorldModelError::ProbeInput {
+            detail: "yaw_delta_deg must be finite".to_owned(),
+        });
+    }
+    let intertwiner = fit_procrustes_intertwiner(z_nominal, z_yawed).map_err(|e| {
         WorldModelError::ProbeInput {
             detail: format!("Tail Hypothesis T1 Procrustes fit failed: {e}"),
         }
     })?;
+    let residual = intertwiner.equivariance_defect;
+    if !residual.is_finite() {
+        return Err(WorldModelError::ProbeInput {
+            detail: "Tail Hypothesis T1 Procrustes residual is non-finite".to_owned(),
+        });
+    }
     let verdict = if residual < 0.05 {
         TailHypothesisVerdict::Promote
     } else if residual <= 0.25 {
@@ -261,19 +280,21 @@ pub fn evaluate_yaw_equivariance_t1(
     })
 }
 
+type StandardizedRidgeFit = (Vec<f64>, f64, Vec<f64>, Vec<f64>);
+
 fn fit_standardized_ridge(
     train: &[ProbeSample],
     d: usize,
     alpha: f64,
-) -> Result<(Vec<f64>, f64, Vec<f64>, Vec<f64>), WorldModelError> {
+) -> Result<StandardizedRidgeFit, WorldModelError> {
     let n = train.len();
     let nf = n as f64;
     let mut mean = vec![0.0; d];
     let mut y_mean = 0.0;
     for s in train {
         y_mean += s.target;
-        for j in 0..d {
-            mean[j] += s.latent[j];
+        for (m, &val) in mean.iter_mut().zip(s.latent.iter()) {
+            *m += val;
         }
     }
     y_mean /= nf;
@@ -283,9 +304,9 @@ fn fit_standardized_ridge(
 
     let mut std = vec![0.0; d];
     for s in train {
-        for j in 0..d {
-            let diff = s.latent[j] - mean[j];
-            std[j] += diff * diff;
+        for ((sd, &val), &m) in std.iter_mut().zip(s.latent.iter()).zip(mean.iter()) {
+            let diff = val - m;
+            *sd += diff * diff;
         }
     }
     for s in &mut std {
@@ -296,8 +317,8 @@ fn fit_standardized_ridge(
     let mut x_data = Vec::with_capacity(n * d);
     let mut y_centered = Vec::with_capacity(n);
     for s in train {
-        for j in 0..d {
-            x_data.push((s.latent[j] - mean[j]) / std[j]);
+        for ((&val, &m), &sd) in s.latent.iter().zip(mean.iter()).zip(std.iter()) {
+            x_data.push((val - m) / sd);
         }
         y_centered.push(s.target - y_mean);
     }
@@ -322,8 +343,13 @@ fn predict_standardized(
         .iter()
         .map(|s| {
             let mut pred = intercept;
-            for j in 0..w.len() {
-                pred += w[j] * ((s.latent[j] - mean[j]) / std[j]);
+            for (((&wj, &val), &m), &sd) in w
+                .iter()
+                .zip(s.latent.iter())
+                .zip(mean.iter())
+                .zip(std.iter())
+            {
+                pred += wj * ((val - m) / sd);
             }
             pred
         })

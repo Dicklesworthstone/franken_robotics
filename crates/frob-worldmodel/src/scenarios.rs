@@ -158,16 +158,23 @@ fn parse_f64_field(f: &mut Fields, key: &str) -> Result<f64, WorldModelError> {
             detail: format!("missing numeric field `{key}`"),
         })?;
     match sp.value {
-        Value::Float(v) => Ok(v),
         Value::Int(i) => Ok(i as f64),
-        Value::Str(s) => s
-            .parse::<f64>()
-            .map_err(|e| WorldModelError::ManifestCorrupt {
-                detail: format!("invalid float string `{s}` for `{key}`: {e}"),
-            }),
+        Value::Str(s) => {
+            let v = s
+                .parse::<f64>()
+                .map_err(|e| WorldModelError::ManifestCorrupt {
+                    detail: format!("invalid decimal string `{s}` for `{key}`: {e}"),
+                })?;
+            if !v.is_finite() {
+                return Err(WorldModelError::ManifestCorrupt {
+                    detail: format!("non-finite decimal string `{s}` for `{key}`"),
+                });
+            }
+            Ok(v)
+        }
         other => Err(WorldModelError::ManifestCorrupt {
             detail: format!(
-                "field `{key}` must be float/int/str, found {}",
+                "field `{key}` must be decimal string or int, found {}",
                 other.type_name()
             ),
         }),

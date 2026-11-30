@@ -7,6 +7,7 @@
 //! patch composition, and `O(log N)` bisection.
 
 #![forbid(unsafe_code)]
+#![allow(clippy::needless_range_loop)]
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -885,5 +886,148 @@ mod tests {
         assert!(left_skid[0] < -0.1);
         assert!((left_skid[0] + right_skid[0]).abs() < 1e-6); // exact C2 steering anti-symmetry!
         assert!((left_skid[2] - right_skid[2]).abs() < 1e-6); // exact C2 brake symmetry!
+    }
+
+    #[test]
+    fn safetensors_uppercase_names_overlap_overflow_and_header_cap_regressions() {
+        // 1. Tensor names sorting before "__metadata__" (digits & uppercase ASCII) roundtrip cleanly.
+        let mut tensors = BTreeMap::new();
+        tensors.insert(
+            "0.bias".to_owned(),
+            TensorData::from_f64(vec![2], &[1.0, -2.0], TensorDtype::F32).unwrap(),
+        );
+        tensors.insert(
+            "Encoder.w1".to_owned(),
+            TensorData::from_f64(vec![2, 2], &[0.5, 1.5, -0.5, 2.0], TensorDtype::F32).unwrap(),
+        );
+        tensors.insert(
+            "z_tail".to_owned(),
+            TensorData::from_f64(vec![1], &[3.0], TensorDtype::F32).unwrap(),
+        );
+        let arch = SafeTensorsArchive {
+            metadata: BTreeMap::new(),
+            tensors,
+        };
+        let encoded = arch.encode_canonical().unwrap();
+        let decoded = SafeTensorsArchive::decode_and_verify(&encoded).unwrap();
+        assert_eq!(decoded.compute_weight_id(), arch.compute_weight_id());
+        assert_eq!(decoded.tensors.len(), 3);
+
+        // 2. Overlapping data_offsets refused with FROB-REF-503.
+        let overlap_hdr = br#"{"a":{"data_offsets":[0,8],"dtype":"F32","shape":[2]},"b":{"data_offsets":[4,12],"dtype":"F32","shape":[2]}}"#;
+        let mut overlap_bytes = Vec::new();
+        overlap_bytes.extend_from_slice(&(overlap_hdr.len() as u64).to_le_bytes());
+        overlap_bytes.extend_from_slice(overlap_hdr);
+        overlap_bytes.extend_from_slice(&[0u8; 12]);
+        assert_eq!(
+            SafeTensorsArchive::decode_and_verify(&overlap_bytes)
+                .unwrap_err()
+                .refusal_code(),
+            "FROB-REF-503"
+        );
+
+        // 3. Shape product overflow refused cleanly without panicking.
+        let overflow_hdr =
+            br#"{"a":{"data_offsets":[0,0],"dtype":"F64","shape":[1000000000000,1000000000000]}}"#;
+        let mut overflow_bytes = Vec::new();
+        overflow_bytes.extend_from_slice(&(overflow_hdr.len() as u64).to_le_bytes());
+        overflow_bytes.extend_from_slice(overflow_hdr);
+        assert_eq!(
+            SafeTensorsArchive::decode_and_verify(&overflow_bytes)
+                .unwrap_err()
+                .refusal_code(),
+            "FROB-REF-503"
+        );
+
+        // 4. Oversized header_len refused before parsing.
+        let huge_hdr_len = (crate::safetensors::MAX_SAFETENSORS_HEADER_BYTES as u64) + 1;
+        let mut cap_bytes = Vec::new();
+        cap_bytes.extend_from_slice(&huge_hdr_len.to_le_bytes());
+        assert_eq!(
+            SafeTensorsArchive::decode_and_verify(&cap_bytes)
+                .unwrap_err()
+                .refusal_code(),
+            "FROB-REF-503"
+        );
+    }
+
+    #[test]
+    fn output_reynolds_projection_equivariance_idempotence_and_bias_cancellation() {
+        let rho_out =
+            Matrix::from_vec(3, 3, vec![-1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]).unwrap();
+        let f_i = [0.35, 0.20, 0.60];
+        let f_gi = [-0.15, 0.30, 0.50];
+
+        // 1. Equivariance: f_sym(gI) == rho * f_sym(I).
+        let s_i = eval_output_antisym(&f_i, &f_gi, &rho_out).unwrap();
+        let s_gi = eval_output_antisym(&f_gi, &f_i, &rho_out).unwrap();
+        let rho_si = rho_out.mul_vec(&s_i).unwrap();
+        for (a, b) in s_gi.iter().zip(rho_si.iter()) {
+            assert!((a - b).abs() < 1e-14);
+        }
+
+        // 2. Idempotence: P(P(f))(I) == P(f)(I).
+        let p2 = eval_output_antisym(&s_i, &s_gi, &rho_out).unwrap();
+        for (a, b) in p2.iter().zip(s_i.iter()) {
+            assert!((a - b).abs() < 1e-14);
+        }
+
+        // 3. Constant steering bias (same bias on I and gI) cancels to 0.
+        let bias = [0.25, 0.0, 0.0];
+        let cancelled = eval_output_antisym(&bias, &bias, &rho_out).unwrap();
+        assert!(cancelled[0].abs() < 1e-14);
+
+        // 4. Non-square rho_out refused instead of silently truncating.
+        let bad_rho = Matrix::from_vec(3, 1, vec![-1.0, 1.0, 1.0]).unwrap();
+        assert!(eval_output_antisym(&f_i, &f_gi, &bad_rho).is_err());
+    }
+
+    #[test]
+    fn ulp_f16_overflow_scalar_stride_oob_and_nan_guards() {
+        // f16 overflow (max 65504) must return NonFinite, never pass with Inf/NaN retained_ratio.
+        let err = check_ulp_fidelity("w", &[65500.0], &[100.0], TensorDtype::F16).unwrap_err();
+        assert!(matches!(err, WeightsError::NonFinite { .. }));
+
+        // 0-rank scalar with empty backing must fail bounds check.
+        let scalar = ByteStrides::new(vec![], vec![], 4, 0).unwrap();
+        let empty: [f32; 0] = [];
+        assert!(
+            scalar
+                .convert_buffer(&empty, NegativeStridePolicy::RefuseZeroCopy)
+                .is_err()
+        );
+        assert!(
+            scalar
+                .convert_buffer(&[42.0_f32], NegativeStridePolicy::RefuseZeroCopy)
+                .is_ok()
+        );
+
+        // NaN max_leakage must not bypass FROB-REF-505.
+        let mut bank = AnchorBank::new(2);
+        bank.push_batch("nom", &[vec![1.0, 0.0]]).unwrap();
+        let proj = TikhonovProjector::from_anchor_bank(&bank, 1.0, 1e-12).unwrap();
+        let delta = Matrix::from_vec(1, 2, vec![1.0, 0.0]).unwrap();
+        assert!(proj.project_and_check(&delta, &bank, f64::NAN).is_err());
+
+        // Out-of-bounds NeuronSteerClamp refused cleanly.
+        let arch = sample_archive(TensorDtype::F32);
+        let ctx = PatchContext {
+            target_scope: EditTargetScope::ActionHead,
+            kill_wsp_brick_active: false,
+            anchor_bank: None,
+            tikhonov_lambda: 1e-3,
+            max_anchor_leakage: 0.05,
+            symmetry: None,
+            dormancy_receipt: None,
+            cosmetic_failure_twins: None,
+            physical_safe_twins: None,
+            min_cosmetic_margin: 0.05,
+        };
+        let bad_clamp = SurgicalOperator::NeuronSteerClamp {
+            tensor: "head.w1".to_owned(),
+            neuron_indices: vec![99],
+            scale_factors: vec![0.5],
+        };
+        assert!(apply_surgical_patch(&arch, &bad_clamp, &ctx).is_err());
     }
 }

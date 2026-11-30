@@ -16,12 +16,18 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use frob_core::canon::CanonWriter;
 use frob_core::json::{Limits, admit};
 use frob_weights::{WeightId, domain_hash_hex};
 
 use crate::WorldModelError;
 use crate::license::DatasetScope;
 use crate::npy::{LatentCache, LatentTapBundle, NpyArray, NpyDtype};
+
+/// Maximum `frob.wm.ipc/1` JSON frame payload size (`16 MiB`, bounded hostile-input guard).
+pub const MAX_IPC_FRAME_BYTES: usize = 16 * 1024 * 1024;
+const MAX_WORKER_STDERR_BYTES: usize = 1024 * 1024;
+const MAX_JSON_INT53: u64 = 9_007_199_254_740_991;
 
 /// Policy when an input video clip has fewer frames than `FrameWindowSpec::num_frames`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -116,7 +122,24 @@ impl FrameWindowInput {
         &self,
         spec: &FrameWindowSpec,
     ) -> Result<(Vec<Vec<f64>>, bool), WorldModelError> {
-        if self.fps_num * spec.fps_den != spec.fps_num * self.fps_den {
+        if self.fps_num == 0
+            || self.fps_den == 0
+            || spec.fps_num == 0
+            || spec.fps_den == 0
+            || spec.num_frames == 0
+        {
+            return Err(WorldModelError::FrameWindowShort {
+                observed: self.frames.len(),
+                required: spec.num_frames,
+                detail: format!(
+                    "invalid zero FPS or window length: observed {}/{}, required {}/{} (num_frames={})",
+                    self.fps_num, self.fps_den, spec.fps_num, spec.fps_den, spec.num_frames
+                ),
+            });
+        }
+        if u64::from(self.fps_num) * u64::from(spec.fps_den)
+            != u64::from(spec.fps_num) * u64::from(self.fps_den)
+        {
             return Err(WorldModelError::FrameWindowShort {
                 observed: self.frames.len(),
                 required: spec.num_frames,
@@ -394,20 +417,60 @@ impl SubprocessWorldModel {
         tap_layers: &[String],
         seed: u64,
     ) -> Result<(f64, f64, BTreeMap<String, NpyArray>), WorldModelError> {
+        for layer in tap_layers {
+            if layer.is_empty()
+                || layer.contains("..")
+                || layer.contains('\\')
+                || layer.contains('\0')
+            {
+                return Err(WorldModelError::WorkerFault {
+                    detail: format!("invalid tap_layer name `{layer}`"),
+                });
+            }
+        }
         self.invocations.fetch_add(1, Ordering::SeqCst);
         fs::create_dir_all(out_dir).map_err(|e| WorldModelError::Io {
             context: format!("create ipc out dir {}", out_dir.display()),
             detail: e.to_string(),
         })?;
 
-        let layers_json: Vec<String> = tap_layers.iter().map(|s| format!("\"{s}\"")).collect();
-        let req_json = format!(
-            r#"{{"frames_npy":"{}","out_dir":"{}","schema":"frob.wm.ipc/1","seed":{},"tap_layers":[{}]}}"#,
-            escape_json_str(&frames_npy_path.to_string_lossy()),
-            escape_json_str(&out_dir.to_string_lossy()),
-            seed,
-            layers_json.join(",")
-        );
+        let mut writer = CanonWriter::new();
+        writer
+            .value()
+            .and_then(|v| {
+                v.object(|o| {
+                    o.str("frames_npy", &frames_npy_path.to_string_lossy())?;
+                    o.str("out_dir", &out_dir.to_string_lossy())?;
+                    o.str("schema", "frob.wm.ipc/1")?;
+                    if seed <= MAX_JSON_INT53 {
+                        o.int53("seed", seed as i64)?;
+                    } else {
+                        o.u64str("seed", seed)?;
+                    }
+                    o.array("tap_layers", |a| {
+                        for layer in tap_layers {
+                            a.push_str(layer);
+                        }
+                        Ok(())
+                    })?;
+                    Ok(())
+                })
+            })
+            .map_err(|e| WorldModelError::WorkerFault {
+                detail: format!("failed encoding frob.wm.ipc/1 request JSON: {e}"),
+            })?;
+        let req_canon = writer.finish().map_err(|e| WorldModelError::WorkerFault {
+            detail: format!("failed finalizing frob.wm.ipc/1 request JSON: {e}"),
+        })?;
+        let req_bytes = req_canon.as_bytes();
+        if req_bytes.len() > MAX_IPC_FRAME_BYTES {
+            return Err(WorldModelError::WorkerFault {
+                detail: format!(
+                    "frob.wm.ipc/1 request length {} exceeds cap {MAX_IPC_FRAME_BYTES}",
+                    req_bytes.len()
+                ),
+            });
+        }
 
         let mut cmd = match self.config.program.as_str() {
             "python3" => Command::new("python3"),
@@ -434,17 +497,41 @@ impl SubprocessWorldModel {
                 ),
             })?;
 
+        // Drain stdout and stderr concurrently with bounded caps so large worker outputs
+        // never deadlock on full OS pipe buffers and hostile frames cannot exhaust RAM.
+        let stdout_pipe = child.stdout.take();
+        let stderr_pipe = child.stderr.take();
+        let stdout_handle = std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(out) = stdout_pipe {
+                let _ = out
+                    .take((MAX_IPC_FRAME_BYTES + 4 + 1) as u64)
+                    .read_to_end(&mut buf);
+            }
+            buf
+        });
+        let stderr_handle = std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(err) = stderr_pipe {
+                let _ = err
+                    .take(MAX_WORKER_STDERR_BYTES as u64)
+                    .read_to_end(&mut buf);
+            }
+            buf
+        });
+
         // Send length-prefixed canonical JSON frame (`[u32 LE][UTF-8]`).
         if let Some(mut stdin) = child.stdin.take() {
-            let payload = req_json.as_bytes();
-            let len_bytes = (payload.len() as u32).to_le_bytes();
+            let len_bytes = (req_bytes.len() as u32).to_le_bytes();
             let write_res = stdin
                 .write_all(&len_bytes)
-                .and_then(|()| stdin.write_all(payload));
+                .and_then(|()| stdin.write_all(req_bytes));
             drop(stdin);
             if let Err(e) = write_res {
                 let _ = child.kill();
                 let _ = child.wait();
+                let _ = stdout_handle.join();
+                let _ = stderr_handle.join();
                 return Err(WorldModelError::WorkerFault {
                     detail: format!("failed writing frob.wm.ipc/1 request: {e}"),
                 });
@@ -461,6 +548,8 @@ impl SubprocessWorldModel {
                     if Instant::now() >= deadline {
                         let _ = child.kill();
                         let _ = child.wait();
+                        let _ = stdout_handle.join();
+                        let _ = stderr_handle.join();
                         return Err(WorldModelError::WorkerFault {
                             detail: format!(
                                 "Track-A worker exceeded watchdog timeout ({} ms) and was killed",
@@ -473,6 +562,8 @@ impl SubprocessWorldModel {
                 Err(e) => {
                     let _ = child.kill();
                     let _ = child.wait();
+                    let _ = stdout_handle.join();
+                    let _ = stderr_handle.join();
                     return Err(WorldModelError::WorkerFault {
                         detail: format!("worker try_wait failed: {e}"),
                     });
@@ -480,14 +571,8 @@ impl SubprocessWorldModel {
             }
         };
 
-        let mut stdout_buf = Vec::new();
-        if let Some(mut out) = child.stdout.take() {
-            let _ = out.read_to_end(&mut stdout_buf);
-        }
-        let mut stderr_buf = Vec::new();
-        if let Some(mut err) = child.stderr.take() {
-            let _ = err.read_to_end(&mut stderr_buf);
-        }
+        let stdout_buf = stdout_handle.join().unwrap_or_default();
+        let stderr_buf = stderr_handle.join().unwrap_or_default();
 
         if !status.success() {
             let stderr_hex = domain_hash_hex("frob.wm.worker_stderr/1", &stderr_buf);
@@ -499,6 +584,13 @@ impl SubprocessWorldModel {
             });
         }
 
+        if stdout_buf.len() > MAX_IPC_FRAME_BYTES + 4 {
+            return Err(WorldModelError::WorkerFault {
+                detail: format!(
+                    "Track-A worker response exceeded frob.wm.ipc/1 frame cap ({MAX_IPC_FRAME_BYTES} bytes)"
+                ),
+            });
+        }
         if stdout_buf.len() < 4 {
             return Err(WorldModelError::WorkerFault {
                 detail: "Track-A worker returned truncated frob.wm.ipc/1 frame header".to_owned(),
@@ -507,6 +599,13 @@ impl SubprocessWorldModel {
         let resp_len =
             u32::from_le_bytes([stdout_buf[0], stdout_buf[1], stdout_buf[2], stdout_buf[3]])
                 as usize;
+        if resp_len > MAX_IPC_FRAME_BYTES {
+            return Err(WorldModelError::WorkerFault {
+                detail: format!(
+                    "frob.wm.ipc/1 response header length {resp_len} exceeds cap {MAX_IPC_FRAME_BYTES}"
+                ),
+            });
+        }
         if stdout_buf.len() != 4 + resp_len {
             return Err(WorldModelError::WorkerFault {
                 detail: format!(
@@ -516,16 +615,7 @@ impl SubprocessWorldModel {
             });
         }
         let resp_bytes = &stdout_buf[4..];
-        admit(resp_bytes, &Limits::default()).map_err(|e| WorldModelError::WorkerFault {
-            detail: format!("malformed frob.wm.ipc/1 JSON response: {e}"),
-        })?;
-        let resp_str =
-            std::str::from_utf8(resp_bytes).map_err(|e| WorldModelError::WorkerFault {
-                detail: format!("non-utf8 IPC response: {e}"),
-            })?;
-
-        let speed_mps = extract_json_f64(resp_str, "speed_mps").unwrap_or(0.0);
-        let collision_risk = extract_json_f64(resp_str, "collision_risk").unwrap_or(0.0);
+        let (speed_mps, collision_risk) = parse_ipc_speed_and_risk(resp_bytes)?;
 
         let mut layers = BTreeMap::new();
         for layer in tap_layers {
@@ -572,8 +662,7 @@ impl WorldModelBackend for SubprocessWorldModel {
 
         // Check content-addressed LatentCache FIRST (skipping worker spawn on hit!).
         if let Some((cached_json, bundle)) = self.cache.get(&key_hex, tap_layers)? {
-            let speed = extract_json_f64(&cached_json, "speed_mps").unwrap_or(0.0);
-            let risk = extract_json_f64(&cached_json, "collision_risk").unwrap_or(0.0);
+            let (speed, risk) = parse_ipc_speed_and_risk(cached_json.as_bytes())?;
             return Ok((
                 WorldModelOutput {
                     model_weight_id: self.config.model_weight_id.clone(),
@@ -629,16 +718,27 @@ impl WorldModelBackend for SubprocessWorldModel {
 
         // Optional D2 determinism repeat check (`FROB-REF-514`).
         if let Some(tol) = self.config.verify_d2_tolerance {
+            if !tol.is_finite() || tol < 0.0 {
+                return Err(WorldModelError::DeterminismDrift {
+                    max_abs_diff: f64::INFINITY,
+                    tolerance: tol,
+                });
+            }
             let (speed2, risk2, layers2) =
                 self.run_worker_once(&frames_path, &call_dir.join("run2"), tap_layers, seed)?;
+            if !(speed1.is_finite() && speed2.is_finite() && risk1.is_finite() && risk2.is_finite())
+            {
+                return Err(WorldModelError::DeterminismDrift {
+                    max_abs_diff: f64::INFINITY,
+                    tolerance: tol,
+                });
+            }
             let mut max_diff = (speed1 - speed2).abs().max((risk1 - risk2).abs());
             for (name, arr1) in &layers1 {
-                let arr2 = layers2
-                    .get(name)
-                    .ok_or_else(|| WorldModelError::DeterminismDrift {
-                        max_abs_diff: f64::INFINITY,
-                        tolerance: tol,
-                    })?;
+                let arr2 = layers2.get(name).ok_or(WorldModelError::DeterminismDrift {
+                    max_abs_diff: f64::INFINITY,
+                    tolerance: tol,
+                })?;
                 if arr1.data.len() != arr2.data.len() {
                     return Err(WorldModelError::DeterminismDrift {
                         max_abs_diff: f64::INFINITY,
@@ -646,13 +746,19 @@ impl WorldModelBackend for SubprocessWorldModel {
                     });
                 }
                 for (&a, &b) in arr1.data.iter().zip(arr2.data.iter()) {
+                    if !a.is_finite() || !b.is_finite() {
+                        return Err(WorldModelError::DeterminismDrift {
+                            max_abs_diff: f64::INFINITY,
+                            tolerance: tol,
+                        });
+                    }
                     let d = (a - b).abs();
                     if d > max_diff {
                         max_diff = d;
                     }
                 }
             }
-            if max_diff > tol {
+            if !max_diff.is_finite() || max_diff > tol {
                 return Err(WorldModelError::DeterminismDrift {
                     max_abs_diff: max_diff,
                     tolerance: tol,
@@ -692,20 +798,37 @@ impl WorldModelBackend for SubprocessWorldModel {
     }
 }
 
-fn escape_json_str(s: &str) -> String {
-    s.replace('\\', "\\\\").replace('"', "\\\"")
-}
-
-fn extract_json_f64(json: &str, key: &str) -> Option<f64> {
-    let needle = format!("\"{key}\"");
-    let pos = json.find(&needle)?;
-    let rest = &json[pos + needle.len()..];
-    let colon = rest.find(':')?;
-    let val_str = rest[colon + 1..].trim_start();
-    let end = val_str
-        .find(|c: char| {
-            !c.is_ascii_digit() && c != '.' && c != '-' && c != '+' && c != 'e' && c != 'E'
-        })
-        .unwrap_or(val_str.len());
-    val_str[..end].parse::<f64>().ok()
+fn parse_ipc_speed_and_risk(json_bytes: &[u8]) -> Result<(f64, f64), WorldModelError> {
+    let admitted =
+        admit(json_bytes, &Limits::default()).map_err(|e| WorldModelError::WorkerFault {
+            detail: format!("malformed frob.wm.ipc/1 JSON response: {e}"),
+        })?;
+    let root = admitted.value();
+    let speed_mps = root
+        .get("speed_mps")
+        .ok_or_else(|| WorldModelError::WorkerFault {
+            detail: "frob.wm.ipc/1 response missing `speed_mps`".to_owned(),
+        })?
+        .as_f64_lexeme()
+        .map_err(|e| WorldModelError::WorkerFault {
+            detail: format!("invalid `speed_mps` in frob.wm.ipc/1 response: {e}"),
+        })?
+        .1;
+    let collision_risk = root
+        .get("collision_risk")
+        .ok_or_else(|| WorldModelError::WorkerFault {
+            detail: "frob.wm.ipc/1 response missing `collision_risk`".to_owned(),
+        })?
+        .as_f64_lexeme()
+        .map_err(|e| WorldModelError::WorkerFault {
+            detail: format!("invalid `collision_risk` in frob.wm.ipc/1 response: {e}"),
+        })?
+        .1;
+    if !speed_mps.is_finite() || !collision_risk.is_finite() {
+        return Err(WorldModelError::WorkerFault {
+            detail: "frob.wm.ipc/1 response contained non-finite speed_mps or collision_risk"
+                .to_owned(),
+        });
+    }
+    Ok((speed_mps, collision_risk))
 }

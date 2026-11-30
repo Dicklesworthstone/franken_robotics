@@ -94,6 +94,42 @@ pub fn build_partner_audit_bundle(
         .filter(|s| s.ackermann_infeasible)
         .count();
 
+    for s in &input.physics_scores {
+        if !(s.max_curvature_violation_inv_m.is_finite()
+            && s.max_friction_violation_mps2.is_finite()
+            && s.mu.is_finite()
+            && s.stopping_distance_shortfall_m.is_finite())
+        {
+            return Err(WorldModelError::ManifestCorrupt {
+                detail: format!(
+                    "non-finite physics audit metric in scenario `{}`",
+                    s.trajectory_id
+                ),
+            });
+        }
+    }
+    for p in &input.probe_reports {
+        if !(p.best_alpha.is_finite()
+            && p.held_out_r2.is_finite()
+            && p.held_out_rmse.is_finite()
+            && p.shuffled_control_r2.is_finite())
+        {
+            return Err(WorldModelError::ManifestCorrupt {
+                detail: format!(
+                    "non-finite probe metric in `{}` / `{}`",
+                    p.layer_name, p.variable_name
+                ),
+            });
+        }
+    }
+    if let Some(t1) = &input.yaw_t1_report
+        && !(t1.normalized_residual.is_finite() && t1.yaw_delta_deg.is_finite())
+    {
+        return Err(WorldModelError::ManifestCorrupt {
+            detail: format!("non-finite T1 yaw metric in layer `{}`", t1.layer_name),
+        });
+    }
+
     let scores_json: Vec<String> = input
         .physics_scores
         .iter()
@@ -300,5 +336,20 @@ pub fn write_bundle_to_dir(
 }
 
 fn esc(s: &str) -> String {
-    s.replace('\\', "\\\\").replace('"', "\\\"")
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                use std::fmt::Write as _;
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out
 }

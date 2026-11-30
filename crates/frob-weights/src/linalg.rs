@@ -220,6 +220,11 @@ pub fn jacobi_symmetric_eigen(mat: &Matrix) -> Result<SymEigen, WeightsError> {
             observed: vec![mat.rows, mat.cols],
         });
     }
+    if mat.data.iter().any(|x| !x.is_finite()) {
+        return Err(WeightsError::NonFinite {
+            context: "jacobi_symmetric_eigen".to_owned(),
+        });
+    }
     let n = mat.rows;
     if n == 0 {
         return Ok(SymEigen {
@@ -313,6 +318,11 @@ pub fn jacobi_symmetric_eigen(mat: &Matrix) -> Result<SymEigen, WeightsError> {
 /// Thin SVD `A = U diag(s) Vt` via symmetric eigendecomposition on the smaller Gram matrix
 /// (or one-sided Jacobi refinement for full orthogonality on zero/small singular values).
 pub fn thin_svd(a: &Matrix) -> Result<ThinSvd, WeightsError> {
+    if a.data.iter().any(|x| !x.is_finite()) {
+        return Err(WeightsError::NonFinite {
+            context: "thin_svd".to_owned(),
+        });
+    }
     let m = a.rows;
     let n = a.cols;
     let k = m.min(n);
@@ -364,8 +374,8 @@ fn one_sided_jacobi_svd_tall(a: &Matrix) -> Result<ThinSvd, WeightsError> {
                     beta += bq * bq;
                     gamma += bp * bq;
                 }
-                let denom = (alpha * beta).sqrt();
-                if denom == 0.0 || gamma.abs() <= tol * denom {
+                let denom = alpha.sqrt() * beta.sqrt();
+                if denom == 0.0 || !denom.is_finite() || gamma.abs() <= tol * denom {
                     continue;
                 }
                 converged = false;
@@ -482,9 +492,9 @@ pub fn ridge_solve_svd(z: &Matrix, y: &[f64], alpha: f64) -> Result<Vec<f64>, We
             observed: vec![y.len()],
         });
     }
-    if !alpha.is_finite() || alpha < 0.0 {
+    if !alpha.is_finite() || alpha < 0.0 || y.iter().any(|v| !v.is_finite()) {
         return Err(WeightsError::NonFinite {
-            context: "ridge_solve_svd alpha".to_owned(),
+            context: "ridge_solve_svd alpha/target".to_owned(),
         });
     }
     let svd = thin_svd(z)?;

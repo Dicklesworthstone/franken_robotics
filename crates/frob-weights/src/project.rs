@@ -125,9 +125,10 @@ impl TikhonovProjector {
         lambda: f64,
         hard_zero_tol: f64,
     ) -> Result<Self, WeightsError> {
-        if !lambda.is_finite() || lambda < 0.0 {
+        if !lambda.is_finite() || lambda < 0.0 || !hard_zero_tol.is_finite() || hard_zero_tol < 0.0
+        {
             return Err(WeightsError::NonFinite {
-                context: "TikhonovProjector lambda".to_owned(),
+                context: "TikhonovProjector lambda/hard_zero_tol".to_owned(),
             });
         }
         let eig = jacobi_symmetric_eigen(cov)?;
@@ -171,11 +172,26 @@ impl TikhonovProjector {
         bank: &AnchorBank,
         max_leakage: f64,
     ) -> Result<(Matrix, f64), WeightsError> {
+        if !max_leakage.is_finite() || max_leakage < 0.0 {
+            return Err(WeightsError::NonFinite {
+                context: "TikhonovProjector::project_and_check max_leakage".to_owned(),
+            });
+        }
         let projected = delta_w.matmul(&self.matrix)?;
+        if projected.data.iter().any(|x| !x.is_finite()) {
+            return Err(WeightsError::NonFinite {
+                context: "TikhonovProjector::project_and_check projected delta".to_owned(),
+            });
+        }
         let mut worst = 0.0_f64;
         for z in bank.samples() {
             let y = projected.mul_vec(z)?;
             let norm = y.iter().map(|v| v * v).sum::<f64>().sqrt();
+            if !norm.is_finite() {
+                return Err(WeightsError::NonFinite {
+                    context: "TikhonovProjector::project_and_check leakage norm".to_owned(),
+                });
+            }
             if norm > worst {
                 worst = norm;
             }
@@ -269,6 +285,11 @@ pub fn fit_procrustes_intertwiner(
             observed: vec![z_flip.rows, z_flip.cols],
         });
     }
+    if z.data.iter().any(|x| !x.is_finite()) || z_flip.data.iter().any(|x| !x.is_finite()) {
+        return Err(WeightsError::NonFinite {
+            context: "fit_procrustes_intertwiner".to_owned(),
+        });
+    }
     // Cross-covariance M = Z_flip^T Z (d x d); optimal orthogonal R satisfies R z_i ≈ z_flip_i -> R = U V^T.
     let m_mat = z_flip.transpose().matmul(z)?;
     let svd = thin_svd(&m_mat)?;
@@ -331,7 +352,14 @@ pub fn apply_symmetry_projection(
             rho_out_flip,
             max_defect,
         } => {
-            if intertwiner.equivariance_defect > *max_defect {
+            if !max_defect.is_finite() || *max_defect < 0.0 {
+                return Err(WeightsError::NonFinite {
+                    context: "apply_symmetry_projection max_defect".to_owned(),
+                });
+            }
+            if !intertwiner.equivariance_defect.is_finite()
+                || intertwiner.equivariance_defect > *max_defect
+            {
                 return Err(WeightsError::SymmetryIntertwinerDefect {
                     observed: intertwiner.equivariance_defect,
                     required: *max_defect,
@@ -353,25 +381,41 @@ pub fn apply_symmetry_projection(
             Ok((avg, intertwiner.equivariance_defect))
         }
         SymmetryMode::OutputAntisym { .. } => {
-            // Output-level paired anti-symmetrization leaves raw weights uncorrupted and enforces
+            // Output-level paired symmetrization leaves raw weights uncorrupted and enforces
             // exact equivariance at evaluation time via `eval_output_antisym`.
             Ok((delta_w.clone(), 0.0))
         }
     }
 }
 
-/// Exact output-level paired anti-symmetrization:
+/// Exact output-level paired Reynolds symmetrization:
 /// `f_sym(I) = 0.5 * (f(I) + rho_out(flip)^T * f(I_flip))`.
 pub fn eval_output_antisym(
     out_orig: &[f64],
     out_flip: &[f64],
     rho_out_flip: &Matrix,
 ) -> Result<Vec<f64>, WeightsError> {
-    if out_orig.len() != out_flip.len() || rho_out_flip.rows != out_orig.len() {
+    if out_orig.len() != out_flip.len()
+        || rho_out_flip.rows != out_orig.len()
+        || rho_out_flip.cols != out_orig.len()
+    {
         return Err(WeightsError::ShapeMismatch {
             context: "eval_output_antisym".to_owned(),
-            expected: vec![rho_out_flip.rows],
-            observed: vec![out_orig.len(), out_flip.len()],
+            expected: vec![out_orig.len(), out_orig.len()],
+            observed: vec![
+                out_orig.len(),
+                out_flip.len(),
+                rho_out_flip.rows,
+                rho_out_flip.cols,
+            ],
+        });
+    }
+    if out_orig.iter().any(|x| !x.is_finite())
+        || out_flip.iter().any(|x| !x.is_finite())
+        || rho_out_flip.data.iter().any(|x| !x.is_finite())
+    {
+        return Err(WeightsError::NonFinite {
+            context: "eval_output_antisym".to_owned(),
         });
     }
     let unflipped = rho_out_flip.transpose().mul_vec(out_flip)?;

@@ -71,7 +71,7 @@ impl ByteStrides {
                 });
             }
         }
-        if byte_origin % elem_size_bytes != 0 {
+        if !byte_origin.is_multiple_of(elem_size_bytes) {
             return Err(WeightsError::InvalidStride {
                 detail: format!(
                     "byte_origin {byte_origin} is not aligned to element size {elem_size_bytes}"
@@ -201,8 +201,18 @@ impl ByteStrides {
     ) -> Result<ConvertedBuffer<T>, WeightsError> {
         if !self.has_negative_stride() {
             let strides = self.to_element_strides()?;
-            // Validate bounds for every addressable corner.
-            if !self.shape.contains(&0) && !self.shape.is_empty() {
+            // Validate bounds for every addressable corner (including 0-rank scalars).
+            if self.shape.is_empty() {
+                if strides.elem_origin() >= backing.len() {
+                    return Err(WeightsError::InvalidStride {
+                        detail: format!(
+                            "backing length {} too small for scalar element origin {}",
+                            backing.len(),
+                            strides.elem_origin()
+                        ),
+                    });
+                }
+            } else if !self.shape.contains(&0) {
                 let max_idx: Vec<usize> = self.shape.iter().map(|&d| d - 1).collect();
                 let last = strides.flat_index(&max_idx)?;
                 if last >= backing.len() {
@@ -230,7 +240,13 @@ impl ByteStrides {
                 ),
             }),
             NegativeStridePolicy::MaterializeCopy => {
-                let total: usize = self.shape.iter().product();
+                let total: usize = self
+                    .shape
+                    .iter()
+                    .try_fold(1usize, |acc, &d| acc.checked_mul(d))
+                    .ok_or_else(|| WeightsError::InvalidStride {
+                        detail: "shape element count overflow during materialize copy".to_owned(),
+                    })?;
                 let mut out = Vec::with_capacity(total);
                 let mut coords = vec![0usize; self.shape.len()];
                 for flat in 0..total {

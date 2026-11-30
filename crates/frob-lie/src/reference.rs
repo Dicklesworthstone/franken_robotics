@@ -197,6 +197,93 @@ pub fn so3_inverse<S: Real>(q: [S; 4]) -> [S; 4] {
     quat_canonicalize(quat_conjugate(q))
 }
 
+// Twelve terms keep the first omitted term of B and C below 5e-20
+// on theta^2 <= 4, before ordinary floating-point evaluation error.
+// The quaternion series use theta^2 / 4, so their remainder is smaller.
+const EXP_SERIES_TERMS: usize = 12;
+const EXP_SERIES_MAX_ANGLE_SQUARED: f64 = 4.0;
+const EXP_COS_COEFFICIENTS: [f64; EXP_SERIES_TERMS] = exp_series_coefficients(0);
+const EXP_SINC_COEFFICIENTS: [f64; EXP_SERIES_TERMS] = exp_series_coefficients(1);
+const EXP_B_COEFFICIENTS: [f64; EXP_SERIES_TERMS] = exp_series_coefficients(2);
+const EXP_C_COEFFICIENTS: [f64; EXP_SERIES_TERMS] = exp_series_coefficients(3);
+
+/// Coefficients of sum_k (-z)^k / (2k + offset)!.
+const fn exp_series_coefficients(offset: usize) -> [f64; EXP_SERIES_TERMS] {
+    let mut factorial = 1.0;
+    let mut i = 2;
+    while i <= offset {
+        factorial *= i as f64;
+        i += 1;
+    }
+    let mut coefficients = [0.0; EXP_SERIES_TERMS];
+    coefficients[0] = 1.0 / factorial;
+    let mut k = 1;
+    while k < EXP_SERIES_TERMS {
+        coefficients[k] = -coefficients[k - 1] / ((2 * k + offset - 1) * (2 * k + offset)) as f64;
+        k += 1;
+    }
+    coefficients
+}
+
+#[inline]
+fn exp_even_series<S: Real>(z: S, coefficients: &[f64; EXP_SERIES_TERMS]) -> S {
+    let mut value = S::from_f64(coefficients[EXP_SERIES_TERMS - 1]);
+    for coefficient in coefficients[..EXP_SERIES_TERMS - 1].iter().rev() {
+        value = value * z + S::from_f64(*coefficient);
+    }
+    value
+}
+
+/// Norm on the nonzero-angle arm, without squaring unscaled coordinates.
+/// The primal scale is constant for AD; it cancels from the norm's derivative.
+#[inline]
+fn exp_angular_norm<S: Real>(omega: [S; 3]) -> S {
+    let scale = omega
+        .iter()
+        .fold(0.0_f64, |scale, value| scale.max(value.value().abs()));
+    let scale = S::from_f64(scale);
+    let scaled = [omega[0] / scale, omega[1] / scale, omega[2] / scale];
+    vec3_dot(scaled, scaled).sqrt() * scale
+}
+
+/// Raw quaternion exponential with scalar-generic, differentiable coefficients.
+///
+/// On theta^2 <= 4 the even series evaluate cos(theta/2) and
+/// sin(theta/2)/theta directly in theta^2. In particular, no sqrt(0) or
+/// division by a zero angle enters forward or nested dual evaluation.
+/// Outside that interval the elementary functions dispatch through Real.
+///
+/// This reference assumes finite inputs with a representable angular norm.
+/// It neither canonicalizes quaternion sign nor projects onto the unit sphere;
+/// canonicalization remains an explicit boundary operation.
+#[inline]
+#[must_use]
+pub fn so3_exp<S: Real>(omega: [S; 3]) -> [S; 4] {
+    let theta_squared = vec3_dot(omega, omega);
+    if theta_squared.value() <= EXP_SERIES_MAX_ANGLE_SQUARED {
+        let quarter_theta_squared = theta_squared * S::from_f64(0.25);
+        let scalar = exp_even_series(quarter_theta_squared, &EXP_COS_COEFFICIENTS);
+        let factor =
+            S::from_f64(0.5) * exp_even_series(quarter_theta_squared, &EXP_SINC_COEFFICIENTS);
+        [
+            scalar,
+            factor * omega[0],
+            factor * omega[1],
+            factor * omega[2],
+        ]
+    } else {
+        let theta = exp_angular_norm(omega);
+        let half = theta * S::from_f64(0.5);
+        let sine = half.sin();
+        [
+            half.cos(),
+            (omega[0] / theta) * sine,
+            (omega[1] / theta) * sine,
+            (omega[2] / theta) * sine,
+        ]
+    }
+}
+
 /// Quaternion Cayley map `normalize([2, omega])` (`BD-011`).
 ///
 /// Scaling before normalization avoids squaring a large angular component. The
@@ -299,6 +386,59 @@ pub fn se3_inverse<S: Real>(q: [S; 4], p: [S; 3]) -> ([S; 4], [S; 3]) {
     (q_inv, [-rp[0], -rp[1], -rp[2]])
 }
 
+/// Raw SE(3) exponential in angular-first coordinates.
+///
+/// The translation is `J_l(omega) v = v + B (omega x v) + C (omega x (omega x v))`,
+/// where `B = (1 - cos(theta))/theta^2` and `C = (theta - sin(theta))/theta^3`.
+/// Both coefficient series use
+/// twelve terms on theta^2 <= 4, including their dual derivatives at zero.
+///
+/// The nonzero-angle arm uses parallel/perpendicular projections around the
+/// unit axis instead of forming powers of a potentially large angular vector.
+/// Perpendicular translations are divided by theta before multiplication by
+/// bounded trigonometric factors, retaining representable products even when
+/// a coefficient alone would underflow. The caller admits finite inputs and
+/// representable outputs; this raw reference performs no production refusals.
+#[inline]
+#[must_use]
+pub fn se3_exp<S: Real>(xi: [S; 6]) -> ([S; 4], [S; 3]) {
+    let omega = [xi[0], xi[1], xi[2]];
+    let linear = [xi[3], xi[4], xi[5]];
+    let q = so3_exp(omega);
+    let theta_squared = vec3_dot(omega, omega);
+    let translation = if theta_squared.value() <= EXP_SERIES_MAX_ANGLE_SQUARED {
+        let b = exp_even_series(theta_squared, &EXP_B_COEFFICIENTS);
+        let c = exp_even_series(theta_squared, &EXP_C_COEFFICIENTS);
+        let first = vec3_cross(omega, linear);
+        let second = vec3_cross(omega, first);
+        vec3_add(
+            linear,
+            vec3_add(vec3_scale(first, b), vec3_scale(second, c)),
+        )
+    } else {
+        let theta = exp_angular_norm(omega);
+        let axis = [omega[0] / theta, omega[1] / theta, omega[2] / theta];
+        let parallel = vec3_scale(axis, vec3_dot(axis, linear));
+        let perpendicular = vec3_sub(linear, parallel);
+        let cross = vec3_cross(axis, linear);
+        let sine = theta.sin();
+        let half_sine = (theta * S::from_f64(0.5)).sin();
+        let one_minus_cosine = S::from_f64(2.0) * half_sine * half_sine;
+        let perpendicular_part = [
+            (perpendicular[0] / theta) * sine,
+            (perpendicular[1] / theta) * sine,
+            (perpendicular[2] / theta) * sine,
+        ];
+        let cross_part = [
+            (cross[0] / theta) * one_minus_cosine,
+            (cross[1] / theta) * one_minus_cosine,
+            (cross[2] / theta) * one_minus_cosine,
+        ];
+        vec3_add(parallel, vec3_add(perpendicular_part, cross_part))
+    };
+    (q, translation)
+}
+
 /// `SE(3)` Cayley map with angular-first algebra coordinates (`BD-011`).
 ///
 /// For rotation quaternion `(w, u)`, the translation is
@@ -393,7 +533,9 @@ pub fn se3_adjoint_twist<S: Real>(q: [S; 4], p: [S; 3], xi: [S; 6]) -> [S; 6] {
     let r_omega = so3_rotate(q, omega);
     let r_lin = so3_rotate(q, lin);
     let v_out = vec3_add(r_lin, vec3_cross(p, r_omega));
-    [r_omega[0], r_omega[1], r_omega[2], v_out[0], v_out[1], v_out[2]]
+    [
+        r_omega[0], r_omega[1], r_omega[2], v_out[0], v_out[1], v_out[2],
+    ]
 }
 
 /// `SE(3)` group coadjoint matrix `Ad*_g = (Ad_g)^{-T} = [[R, [p]_x R], [0, R]]`.
@@ -476,7 +618,9 @@ pub fn se3_coad<S: Real>(xi: [S; 6], mu: [S; 6]) -> [S; 6] {
     let ell = [mu[3], mu[4], mu[5]];
     let pi_out = vec3_add(vec3_cross(pi, omega), vec3_cross(ell, v));
     let ell_out = vec3_cross(ell, omega);
-    [pi_out[0], pi_out[1], pi_out[2], ell_out[0], ell_out[1], ell_out[2]]
+    [
+        pi_out[0], pi_out[1], pi_out[2], ell_out[0], ell_out[1], ell_out[2],
+    ]
 }
 
 /// `se(3)` dual pairing `<w, xi> = tau . omega + f . v`.

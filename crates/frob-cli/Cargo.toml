@@ -19,6 +19,9 @@ path = "src/main.rs"
 [dependencies]
 frob-verbs = { path = "../frob-verbs", default-features = false, features = ["handlers"] }
 
+[dev-dependencies]
+frob-core = { path = "../frob-core" }
+
 [features]
 # UBR-03: referee is opt-in (`--features referee`) so default CLI builds stay isolated from volatile `../frankensim`.
 default = []

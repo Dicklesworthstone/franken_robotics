@@ -8,7 +8,7 @@ labels: ["m0", "worldmodel", "frob-worldmodel", "nexar", "franken_numpy", "acker
 parent: "WP-83"
 deps: ["BD-005", "NWM-REF", "UBR-01", "UWSP-01", "STD-E2E", "STD-TEST"]
 needs: []
-related: ["BD-010", "BD-036", "BD-307", "N33a-07", "N33a-22", "N36-20", "N37-05", "N37-14", "N37-17", "N37-18", "N37-20", "UWM-02", "UWM-03", "UWM-05", "UWM-08", "VERBS-wm", "ZOO-ackermann"]
+related: ["BD-010", "BD-036", "BD-307", "N33a-07", "N33a-22", "N36-20", "N37-05", "N37-14", "N37-17", "N37-18", "N37-20", "UWM-02", "UWM-03", "UWM-05", "UWM-08", "UWM-12", "VERBS-wm", "ZOO-ackermann"]
 gates: ["GATE-WM-01"]
 plan_refs: ["§6.3", "§14.10", "§33.3", "§34.2", "§34.3", "KA-266", "KA-270"]
 ---

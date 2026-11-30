@@ -8,7 +8,7 @@ labels: ["m0", "tether", "wsp", "frob-verbs", "frob-weights", "frontier", "regis
 parent: "WP-82"
 deps: ["BD-005", "N37-REF", "NWSP-REF", "UBR-01", "STD-E2E"]
 needs: []
-related: ["BD-022", "N20-REF", "NJL-01", "NJL-02", "NJL-03", "NJL-04", "NJL-05", "UWSP-01", "UWSP-02", "UWSP-03", "UWSP-04", "VERBS-wm"]
+related: ["BD-022", "NJL-01", "NJL-02", "NJL-03", "NJL-04", "NJL-05", "UWSP-01", "UWSP-02", "UWSP-03", "UWSP-04", "VERBS-wm"]
 gates: ["GATE-TETHER-02", "GATE-WSP-01"]
 plan_refs: ["Appendix J (J.1, J.2, J.3, J.5)", "§32.6", "§32.12.3", "§32.21 (GATE-TETHER-02)"]
 ---
@@ -43,17 +43,17 @@ Out: handler implementations (`UWSP-01`..`UWSP-04`); refusal definitions (`NWSP-
 | `weights.promote` | `mutate` | M1 | F | `weights:write` | `frob.weights.promote.out/1` | Promote a gauntlet-passing `.fwpatch` onto the active protected-anchor bank and emit an offline-checkable `frob-verify` (`weight-patch-audit`) bundle |
 
 **Chapter refusals per verb (plus `NJL-01` kind-appended surface codes 720, 723, 724, 802; 701–704, 761, 803, 805, 808 for `run`; 725, 803, 804, 805 for `mutate`; 734, 828 for file paths; 891–893 for canonical artifacts):**
-- `weights.inspect`: `["FROB-REF-503", "FROB-REF-832"]`
-- `weights.diff`: `["FROB-REF-503", "FROB-REF-832"]`
-- `weights.xray`: `["FROB-REF-503", "FROB-REF-832"]`
-- `weights.dormant`: `["FROB-REF-503", "FROB-REF-507", "FROB-REF-832"]`
-- `weights.patch`: `["FROB-REF-443", "FROB-REF-503", "FROB-REF-504", "FROB-REF-505", "FROB-REF-507", "FROB-REF-508", "FROB-REF-509", "FROB-REF-510", "FROB-REF-832"]`
-- `weights.compose`: `["FROB-REF-503", "FROB-REF-504", "FROB-REF-505", "FROB-REF-506", "FROB-REF-832"]`
-- `weights.bisect`: `["FROB-REF-503", "FROB-REF-506", "FROB-REF-832"]`
-- `weights.eval`: `["FROB-REF-503", "FROB-REF-505", "FROB-REF-832"]`
-- `weights.promote`: `["FROB-REF-503", "FROB-REF-505", "FROB-REF-506", "FROB-REF-832"]`
+- `weights.inspect`: `["FROB-REF-503", "FROB-REF-816", "FROB-REF-832"]`
+- `weights.diff`: `["FROB-REF-503", "FROB-REF-816", "FROB-REF-832"]`
+- `weights.xray`: `["FROB-REF-503", "FROB-REF-816", "FROB-REF-832"]`
+- `weights.dormant`: `["FROB-REF-503", "FROB-REF-507", "FROB-REF-816", "FROB-REF-832"]`
+- `weights.patch`: `["FROB-REF-503", "FROB-REF-504", "FROB-REF-505", "FROB-REF-507", "FROB-REF-508", "FROB-REF-509", "FROB-REF-510", "FROB-REF-816", "FROB-REF-832"]`
+- `weights.compose`: `["FROB-REF-503", "FROB-REF-504", "FROB-REF-505", "FROB-REF-506", "FROB-REF-816", "FROB-REF-832"]`
+- `weights.bisect`: `["FROB-REF-503", "FROB-REF-506", "FROB-REF-816", "FROB-REF-832"]`
+- `weights.eval`: `["FROB-REF-503", "FROB-REF-505", "FROB-REF-816", "FROB-REF-832"]`
+- `weights.promote`: `["FROB-REF-503", "FROB-REF-505", "FROB-REF-506", "FROB-REF-816", "FROB-REF-832"]`
 
-`FROB-REF-832` (`N37-REF`: a checkpoint or `.fwpatch` over the bounded reader's caps) is on every row because every verb reads one through `UWSP-01`'s reader, which also raises `FROB-REF-828` (already appended to file-path parameters by `NJL-01` variation 9). `FROB-REF-443` (`N20-REF`: a symmetry request naming an element outside $\Gamma_{\text{obs}}$) is on `weights.patch`, which runs `UWSP-02`'s admissibility check.
+`FROB-REF-832` (`N37-REF`: a checkpoint or `.fwpatch` over the bounded reader's caps) is on every row because every verb reads one through `UWSP-01`'s reader, which also raises `FROB-REF-828` (already appended to file-path parameters by `NJL-01` variation 9). `FROB-REF-816` (`N37-REF`: authorization flags missing on a file this system wrote, or not the literal `false`) is on every row for the same reason: the reader checks the flags with `frob_core::auth::check_carried`. `weights.patch` runs `UWSP-02`'s admissibility check, whose refusal is `FROB-REF-509` (`reason` `chiral-channel` or `undeclared-channel`, `NWSP-REF`).
 
 **Representative TOML entry (`weights.patch` — all 9 entries follow `NJL-01` field for field, with `run` rows carrying `wait = { cli = "to-completion", mcp_ms = 5000, mcp_max_ms = 30000 }` and all `run`/`mutate` examples carrying `--key`):**
 ```toml
@@ -65,7 +65,7 @@ tier = "F"
 capabilities = ["weights:write"]
 input_schema = "frob.weights.patch.in/1"
 output_schema = "frob.weights.patch.out/1"
-refusals = ["FROB-REF-443", "FROB-REF-503", "FROB-REF-504", "FROB-REF-505", "FROB-REF-507", "FROB-REF-508", "FROB-REF-509", "FROB-REF-510", "FROB-REF-832"]
+refusals = ["FROB-REF-503", "FROB-REF-504", "FROB-REF-505", "FROB-REF-507", "FROB-REF-508", "FROB-REF-509", "FROB-REF-510", "FROB-REF-816", "FROB-REF-832"]
 idempotent = false
 cost_model = "static: bounded CPU f64 tensor projection in frob-weights and SafeTensors write"
 first_milestone = "M0"
@@ -87,7 +87,7 @@ Neither task cluster exceeds 7 tools!
 - [ ] `registries/verbs.toml` holds exactly 9 entries with `cluster = "weights"` (2 `read`, 4 `run`, 3 `mutate`), each complete per `NJL-01`, with valid examples and task clusters of size `<= 7`; alias lint (`NJL-04`) finds zero collisions.
 - [ ] `frob-surface-diff parity --cluster weights` exits 0 across registry, CLI, and MCP (`tools/list` yields `weights_inspect` .. `weights_promote` with zero diffs).
 - [ ] `frob weights <verb> --help --json` matches `fixtures/golden/verbs/weights/<verb>.help.json` byte-for-byte on two runs, debug and release (D0); a planted renamed output property is caught as `breaking`.
-- [ ] Every refusal listed on every row exists in `registries/refusals.toml` (`NWSP-REF`, `FROB-REF-832` from `N37-REF`, `FROB-REF-443` from `N20-REF`, + `NJL-01` kind codes), a misspelt flag returns `FROB-REF-802` (exit 3), and a `run`/`mutate` call missing `--key` returns `FROB-REF-805` (exit 3) once admission is active.
+- [ ] Every refusal listed on every row exists in `registries/refusals.toml` (`NWSP-REF`, `FROB-REF-816` and `FROB-REF-832` from `N37-REF`, + `NJL-01` kind codes), a misspelt flag returns `FROB-REF-802` (exit 3), and a `run`/`mutate` call missing `--key` returns `FROB-REF-805` (exit 3) once admission is active.
 - [ ] `scripts/e2e/verbs_weights.sh` runs all 9 verbs and writes a valid receipt (`record_gate` records `GATE-TETHER-02` in an independent review session).
 
 ## Test plan
@@ -95,7 +95,7 @@ Neither task cluster exceeds 7 tools!
 ### Unit tests
 `cargo test -p frob-verbs --test cluster_weights`:
 - `rows_present_exact_nine`: verifies all 9 names, kinds, tiers, milestones, schemas, and capabilities.
-- `refusal_lists_match_nwsp_ref_and_kind_rules`: asserts exact union of chapter codes (including `832` on all nine rows and `443` on `weights.patch`) + `NJL-01` appended codes; planted unraised code fails lint.
+- `refusal_lists_match_nwsp_ref_and_kind_rules`: asserts exact union of chapter codes (including `816` and `832` on all nine rows) + `NJL-01` appended codes; planted unraised code fails lint.
 - `mcp_names_one_to_one_and_task_clusters_bounded`: asserts 9 distinct `weights_*` tool names and `len(task_cluster) <= 7`.
 - `run_rows_have_six_common_properties_and_wait_bounds`: checks `sync_wait_ms`, `idempotency_key` (`x-frob-key: "required"`), `budget`, `estimate_only`, `on_cancel`, `envelope_scope`; asserts `sync_wait_ms = 30001` refuses with `802`.
 - `examples_parse_against_generated_cli`: parses all 9 example strings against the generated CLI table.
@@ -110,8 +110,8 @@ Known answers: 9 verbs (2 `read`, 4 `run`, 3 `mutate`); exact MCP name mapping; 
 
 - Keeping `VERBS-weights` in M0 lets `UWSP-01..03` expose real CLI/MCP verbs immediately for the partner's open-weights release, expected in early December (date not confirmed), while `weights.eval` and `weights.promote` cleanly answer `FROB-REF-724` until `UWSP-04` lands in M1.
 - Scope naming obeys `BD-258` (`weights:read`, `weights:run`, `weights:write`).
-- `FROB-REF-443` is `N20-REF`'s code and that registry is M1, so it is a related edge, not a dependency: until its row is in `registries/refusals.toml`, `weights.patch` cannot list `443` without failing the row-exists check, and the M0 row needs that registry row to land first (a request to `N20-REF`'s owner).
+- The admissibility refusal of `weights.patch` is `NWSP-REF`'s `509` (M0, a dependency), so no row of this cluster waits on a registry of a later milestone.
 
 ## References
 
-`NJL-01`, `NJL-02`, `NJL-04`, `NJL-05`, `VERBS-policy`, `NWSP-REF`, `N37-REF` (`FROB-REF-832`), `N20-REF` (`FROB-REF-443`), `UBR-01`, `BD-022`, `STD-E2E`; `GATE-TETHER-02`, `INV-TETHER-01`, `INV-TETHER-02`, `KA-755`.
+`NJL-01`, `NJL-02`, `NJL-04`, `NJL-05`, `VERBS-policy`, `NWSP-REF`, `N37-REF` (`FROB-REF-816`, `FROB-REF-832`), `UBR-01`, `BD-022`, `STD-E2E`; `GATE-TETHER-02`, `INV-TETHER-01`, `INV-TETHER-02`, `KA-755`.

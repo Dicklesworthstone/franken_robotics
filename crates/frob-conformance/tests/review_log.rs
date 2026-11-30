@@ -16,11 +16,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use frob_conformance::review_log::{
-    DischargeRecord, GitBase, REVIEW_LOG_MD_PATH, REVIEW_LOG_SCHEMA, REVIEW_LOG_TOML_PATH,
-    RULE_COUNTS_INCONSISTENT, RULE_DISCHARGE_INVALID, RULE_ITEM_REMOVED, RULE_ROUND_EDITED,
+    ASTRA_PLAN_DOC, DeltaClassification, DeltaDisposition, DeltaFinding, DeltaHunkKind,
+    DischargeRecord, GitBase, NEON_PLAN_DOC, REVIEW_LOG_MD_PATH, REVIEW_LOG_SCHEMA,
+    REVIEW_LOG_TOML_PATH, RULE_COUNTS_INCONSISTENT, RULE_DELTA_COUNTS_MISMATCH,
+    RULE_DELTA_DISPOSITION_INVALID, RULE_DELTA_RANGE_INVALID, RULE_DELTA_RECOMPUTE_MISSING,
+    RULE_DISCHARGE_INVALID, RULE_INTEGRATED_REV_MISMATCH, RULE_ITEM_REMOVED, RULE_ROUND_EDITED,
     RULE_ROUND_ORDER, RULE_STANDING_DISCHARGED, ReviewLog, ReviewLogError,
     STANDING_MITIGATION_REASON, check_append_only, load_base_from_git, load_bead_statuses,
-    validate_initial_inventory, validate_round_counts,
+    validate_delta_rounds, validate_initial_inventory, validate_round_counts,
 };
 
 static SCRATCH_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -110,35 +113,50 @@ fn edit_of_round_9_rejected() {
 fn append_round_14_accepted() {
     let raw_bytes = committed_toml_bytes();
     let base = ReviewLog::from_bytes(&raw_bytes).expect("load base");
+    let max_n = base.rounds.iter().map(|r| r.n).max().unwrap_or(0);
+    let next_n = max_n + 1;
     let mut extended = String::from_utf8(raw_bytes).expect("utf-8");
     let marker = "\n[[not_happened]]";
     let pos = extended
         .find(marker)
         .expect("review_log.toml must contain [[not_happened]]");
-    let round_14 = "\n[[round]]\n\
-n = 14\n\
-date = \"2026-11-28\"\n\
+    let appended_round = format!(
+        "\n[[round]]\n\
+n = {next_n}\n\
+date = \"2026-12-01\"\n\
 examined = \"External review pass (N00-30)\"\n\
 by = \"External reviewer\"\n\
 findings = \"0 critical, 1 major, 2 minor\"\n\
-changed = \"Three clarifications applied\"\n";
-    extended.insert_str(pos, round_14);
+changed = \"Three clarifications applied\"\n"
+    );
+    extended.insert_str(pos, &appended_round);
 
-    let current = ReviewLog::from_bytes(extended.as_bytes()).expect("round 14 must parse");
+    let current = ReviewLog::from_bytes(extended.as_bytes()).expect("appended round must parse");
     assert_eq!(current.rounds.len(), base.rounds.len() + 1);
-    assert_eq!(current.round(14).expect("round 14").n, 14);
+    assert_eq!(current.round(next_n).expect("appended round").n, next_n);
 
     let violations = check_append_only(&base, &current, &repo_root(), &BTreeMap::new());
     assert!(
         violations.is_empty(),
-        "appending round 14 must pass append-only check, got {violations:?}"
+        "appending round {next_n} must pass append-only check, got {violations:?}"
+    );
+
+    // Also verify appending round 14 onto the 13-round baseline directly.
+    let mut base_13 = base.clone();
+    base_13.rounds.retain(|r| r.n <= 13);
+    base_13.raw_rounds.retain(|&n, _| n <= 13);
+    base_13.delta_rounds.clear();
+    let v14 = check_append_only(&base_13, &base, &repo_root(), &BTreeMap::new());
+    assert!(
+        v14.is_empty(),
+        "appending round 14 onto the 13-round baseline must pass, got {v14:?}"
     );
 
     // Non-increasing new round number must be rejected.
     let mut bad_order = base.clone();
     bad_order.rounds.push(frob_conformance::review_log::Round {
-        n: 13,
-        date: "2026-11-28".to_owned(),
+        n: max_n,
+        date: "2026-12-01".to_owned(),
         examined: "duplicate".to_owned(),
         by: "test".to_owned(),
         findings: "none".to_owned(),
@@ -509,6 +527,9 @@ fn review_log_clean_tree() {
     for v in validate_initial_inventory(&current) {
         errors.push(v.to_string());
     }
+    for v in validate_delta_rounds(&current) {
+        errors.push(v.to_string());
+    }
 
     let expected_md = current.render_markdown();
     let actual_md = fs::read_to_string(root.join(REVIEW_LOG_MD_PATH))
@@ -524,5 +545,195 @@ fn review_log_clean_tree() {
         errors.is_empty(),
         "review_log clean-tree check failed:\n{}",
         errors.join("\n")
+    );
+}
+
+#[test]
+fn delta_round_names_commit_ranges() {
+    let log = ReviewLog::from_bytes(&committed_toml_bytes()).expect("review_log.toml loads");
+    assert!(
+        !log.delta_rounds.is_empty(),
+        "review_log.toml must carry at least one N00-36 [[delta_round]] record"
+    );
+    let ok_v = validate_delta_rounds(&log);
+    assert!(
+        ok_v.is_empty(),
+        "committed N00-36 delta round must pass validation, got {ok_v:?}"
+    );
+
+    let last = log.delta_rounds.last().expect("delta_round present");
+    let astra = last
+        .documents
+        .iter()
+        .find(|d| d.document == ASTRA_PLAN_DOC)
+        .expect("ASTRA document range present");
+    let neon = last
+        .documents
+        .iter()
+        .find(|d| d.document == NEON_PLAN_DOC)
+        .expect("NEON document range present");
+    assert_eq!(astra.integrated_rev, "47e8e89");
+    assert_eq!(neon.integrated_rev, "1f5703d");
+    assert_eq!(astra.range, format!("47e8e89..{}", last.head));
+    assert_eq!(neon.range, format!("1f5703d..{}", last.head));
+
+    // Negative control 1: wrong range format is rejected.
+    let mut bad_range = log.clone();
+    bad_range.delta_rounds[0].documents[0].range = "47e8e89..deadbeef".to_owned();
+    let v_range = validate_delta_rounds(&bad_range);
+    assert!(
+        v_range.iter().any(|v| v.rule == RULE_DELTA_RANGE_INVALID),
+        "mismatched commit range must fail with {RULE_DELTA_RANGE_INVALID}, got {v_range:?}"
+    );
+
+    // Negative control 2: omitting a plan document is rejected.
+    let mut missing_doc = log.clone();
+    missing_doc.delta_rounds[0]
+        .documents
+        .retain(|d| d.document != NEON_PLAN_DOC);
+    let v_missing = validate_delta_rounds(&missing_doc);
+    assert!(
+        v_missing.iter().any(|v| v.rule == RULE_DELTA_RANGE_INVALID),
+        "omitting NEON plan doc must fail with {RULE_DELTA_RANGE_INVALID}, got {v_missing:?}"
+    );
+}
+
+#[test]
+fn hunk_counts_sum_by_kind_and_classification() {
+    let mut log = ReviewLog::from_bytes(&committed_toml_bytes()).expect("review_log.toml loads");
+    assert!(validate_delta_rounds(&log).is_empty());
+
+    // Build a valid non-empty delta round with 1 editorial hunk + 1 non-editorial finding.
+    let dr = log.delta_rounds.last_mut().expect("delta_round");
+    dr.documents[0].commits_found = 1;
+    dr.documents[0].doc_head = dr.head.clone();
+    dr.hunks_total = 2;
+    dr.by_kind.editorial = 1;
+    dr.by_kind.correction_to_statement = 1;
+    dr.by_classification.weaker_here = 1;
+    dr.findings.push(DeltaFinding {
+        document: ASTRA_PLAN_DOC.to_owned(),
+        section: "§12.4".to_owned(),
+        summary: "Narrowed finite-tolerance claim to bounded gain interval.".to_owned(),
+        kind: DeltaHunkKind::CorrectionToStatement,
+        classification: DeltaClassification::WeakerHere,
+        disposition: Some(DeltaDisposition::Applied),
+        disposition_ref: Some("planning/fable/beads/defs/U12/N12-41.md".to_owned()),
+        recompute_record: None,
+    });
+    log.integrated_revisions
+        .iter_mut()
+        .find(|r| r.document == ASTRA_PLAN_DOC)
+        .expect("ASTRA row")
+        .last_revision_integrated = dr.head.clone();
+    assert!(
+        validate_delta_rounds(&log).is_empty(),
+        "balanced 2-hunk delta round must pass, got {:?}",
+        validate_delta_rounds(&log)
+    );
+
+    // Negative control 1: by_kind sum != hunks_total.
+    let mut bad_kind_sum = log.clone();
+    bad_kind_sum.delta_rounds.last_mut().unwrap().hunks_total = 3;
+    let v1 = validate_delta_rounds(&bad_kind_sum);
+    assert!(
+        v1.iter().any(|v| v.rule == RULE_DELTA_COUNTS_MISMATCH),
+        "hunks_total != sum(by_kind) must fail with {RULE_DELTA_COUNTS_MISMATCH}, got {v1:?}"
+    );
+
+    // Negative control 2: by_classification sum != non-editorial hunks.
+    let mut bad_cls_sum = log.clone();
+    bad_cls_sum
+        .delta_rounds
+        .last_mut()
+        .unwrap()
+        .by_classification
+        .missing = 1;
+    let v2 = validate_delta_rounds(&bad_cls_sum);
+    assert!(
+        v2.iter().any(|v| v.rule == RULE_DELTA_COUNTS_MISMATCH),
+        "sum(by_classification) != non-editorial must fail with {RULE_DELTA_COUNTS_MISMATCH}, got {v2:?}"
+    );
+
+    // Negative control 3: weaker-here finding missing disposition is rejected.
+    let mut missing_disp = log.clone();
+    missing_disp.delta_rounds.last_mut().unwrap().findings[0].disposition = None;
+    let v3 = validate_delta_rounds(&missing_disp);
+    assert!(
+        v3.iter().any(|v| v.rule == RULE_DELTA_DISPOSITION_INVALID),
+        "missing disposition on weaker-here finding must fail with {RULE_DELTA_DISPOSITION_INVALID}, got {v3:?}"
+    );
+}
+
+#[test]
+fn number_correction_requires_recompute_record() {
+    let mut log = ReviewLog::from_bytes(&committed_toml_bytes()).expect("review_log.toml loads");
+    let dr = log.delta_rounds.last_mut().expect("delta_round");
+    dr.documents[1].commits_found = 1;
+    dr.documents[1].doc_head = dr.head.clone();
+    dr.hunks_total = 1;
+    dr.by_kind.correction_to_number = 1;
+    dr.by_classification.weaker_here = 1;
+    dr.findings.push(DeltaFinding {
+        document: NEON_PLAN_DOC.to_owned(),
+        section: "§19.2".to_owned(),
+        summary: "Planted change to known-answer tolerance threshold.".to_owned(),
+        kind: DeltaHunkKind::CorrectionToNumber,
+        classification: DeltaClassification::WeakerHere,
+        disposition: Some(DeltaDisposition::Applied),
+        disposition_ref: Some("planning/fable/beads/defs/U19/N19-01.md".to_owned()),
+        recompute_record: None,
+    });
+    log.integrated_revisions
+        .iter_mut()
+        .find(|r| r.document == NEON_PLAN_DOC)
+        .expect("NEON row")
+        .last_revision_integrated = dr.head.clone();
+
+    // Negative control: carrying a correction-to-number without recompute_record must fail.
+    let v_no_recomp = validate_delta_rounds(&log);
+    assert!(
+        v_no_recomp
+            .iter()
+            .any(|v| v.rule == RULE_DELTA_RECOMPUTE_MISSING),
+        "correction-to-number without recompute_record must fail with {RULE_DELTA_RECOMPUTE_MISSING}, got {v_no_recomp:?}"
+    );
+
+    // Supplying an independent recomputation record satisfies AC3.
+    log.delta_rounds.last_mut().unwrap().findings[0].recompute_record =
+        Some("tools/oracle/recompute/n00_36_neon_19_2.py: exact rational check PASS".to_owned());
+    let v_ok = validate_delta_rounds(&log);
+    assert!(
+        v_ok.is_empty(),
+        "correction-to-number with recompute_record must pass, got {v_ok:?}"
+    );
+}
+
+#[test]
+fn integrated_revision_table_matches_last_delta_round() {
+    let log = ReviewLog::from_bytes(&committed_toml_bytes()).expect("review_log.toml loads");
+    let last = log.delta_rounds.last().expect("delta_round present");
+    assert_eq!(log.integrated_revisions.len(), 2);
+    for doc in &last.documents {
+        let row = log
+            .integrated_revisions
+            .iter()
+            .find(|r| r.document == doc.document)
+            .expect("matching integrated_revision row");
+        assert_eq!(row.last_revision_integrated, doc.doc_head);
+        assert_eq!(row.examined_head, last.head);
+        assert_eq!(row.examined_date, last.date);
+        assert_eq!(row.round, last.round);
+    }
+
+    // Negative control: stale integrated_revision head is rejected.
+    let mut stale = log.clone();
+    stale.integrated_revisions[0].examined_head = "0000000".to_owned();
+    let v_stale = validate_delta_rounds(&stale);
+    assert!(
+        v_stale
+            .iter()
+            .any(|v| v.rule == RULE_INTEGRATED_REV_MISMATCH),
+        "stale integrated_revision table must fail with {RULE_INTEGRATED_REV_MISMATCH}, got {v_stale:?}"
     );
 }

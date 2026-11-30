@@ -42,6 +42,15 @@ pub const RULE_STANDING_DISCHARGED: &str = "revlog.standing-discharged";
 pub const RULE_DISCHARGE_INVALID: &str = "revlog.discharge-invalid";
 pub const RULE_COUNTS_INCONSISTENT: &str = "revlog.counts-inconsistent";
 pub const RULE_INVENTORY_MISMATCH: &str = "revlog.inventory-mismatch";
+pub const RULE_DELTA_RANGE_INVALID: &str = "revlog.delta-range-invalid";
+pub const RULE_DELTA_COUNTS_MISMATCH: &str = "revlog.delta-counts-mismatch";
+pub const RULE_DELTA_RECOMPUTE_MISSING: &str = "revlog.delta-recompute-missing";
+pub const RULE_DELTA_DISPOSITION_INVALID: &str = "revlog.delta-disposition-invalid";
+pub const RULE_INTEGRATED_REV_MISMATCH: &str = "revlog.integrated-rev-mismatch";
+
+/// Independently written plan documents tracked by `N00-36` delta rounds.
+pub const ASTRA_PLAN_DOC: &str = "COMPREHENSIVE_PLAN_FOR_FRANKEN_ROBOTICS__ASTRA.md";
+pub const NEON_PLAN_DOC: &str = "COMPREHENSIVE_PLAN_FOR_FRANKEN_ROBOTICS__NEON.md";
 
 const STAGES: [(&str, &str); 5] = [
     (
@@ -85,7 +94,7 @@ impl fmt::Display for ReviewLogError {
             Self::ForeignRecordKind { key, line, column } => write!(
                 f,
                 "review_log:{line}:{column}: foreign record kind `{key}` is forbidden \
-                 (only `[[round]]`, `[[not_happened]]`, and `[[limits]]` are permitted)"
+                 (only `[[round]]`, `[[not_happened]]`, `[[limits]]`, `[[integrated_revision]]`, and `[[delta_round]]` are permitted)"
             ),
             Self::Schema(msg) => write!(f, "review_log schema error: {msg}"),
             Self::GitUnavailable(msg) => write!(f, "review_log git unavailable: {msg}"),
@@ -168,6 +177,198 @@ pub struct LimitItem {
     pub discharged_by: Option<DischargeRecord>,
 }
 
+/// Hunk kind for `N00-36` plan-delta audit records.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeltaHunkKind {
+    CorrectionToNumber,
+    CorrectionToStatement,
+    NewFactAboutSibling,
+    NewCounterexampleOrKnownAnswer,
+    NewMechanism,
+    KilledIdea,
+    Editorial,
+}
+
+impl DeltaHunkKind {
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "correction-to-number" => Some(Self::CorrectionToNumber),
+            "correction-to-statement" => Some(Self::CorrectionToStatement),
+            "new-fact-about-sibling" => Some(Self::NewFactAboutSibling),
+            "new-counterexample-or-known-answer" => Some(Self::NewCounterexampleOrKnownAnswer),
+            "new-mechanism" => Some(Self::NewMechanism),
+            "killed-idea" => Some(Self::KilledIdea),
+            "editorial" => Some(Self::Editorial),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::CorrectionToNumber => "correction-to-number",
+            Self::CorrectionToStatement => "correction-to-statement",
+            Self::NewFactAboutSibling => "new-fact-about-sibling",
+            Self::NewCounterexampleOrKnownAnswer => "new-counterexample-or-known-answer",
+            Self::NewMechanism => "new-mechanism",
+            Self::KilledIdea => "killed-idea",
+            Self::Editorial => "editorial",
+        }
+    }
+}
+
+/// Classification of a non-editorial plan-delta hunk against the bead set (`N00-36`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeltaClassification {
+    AlreadyCovered,
+    WeakerHere,
+    Missing,
+    NotTaken,
+}
+
+impl DeltaClassification {
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "already-covered" => Some(Self::AlreadyCovered),
+            "weaker-here" => Some(Self::WeakerHere),
+            "missing" => Some(Self::Missing),
+            "not-taken" => Some(Self::NotTaken),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::AlreadyCovered => "already-covered",
+            Self::WeakerHere => "weaker-here",
+            Self::Missing => "missing",
+            Self::NotTaken => "not-taken",
+        }
+    }
+}
+
+/// Disposition for a `weaker-here` or `missing` finding (`N00-36`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeltaDisposition {
+    Applied,
+    Rejected,
+    Deferred,
+}
+
+impl DeltaDisposition {
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "applied" => Some(Self::Applied),
+            "rejected" => Some(Self::Rejected),
+            "deferred" => Some(Self::Deferred),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Applied => "applied",
+            Self::Rejected => "rejected",
+            Self::Deferred => "deferred",
+        }
+    }
+}
+
+/// One row of the provenance record's integrated-revision table (`N00-36`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IntegratedRevisionRow {
+    pub document: String,
+    pub last_revision_integrated: String,
+    pub last_revision_date: String,
+    pub examined_head: String,
+    pub examined_date: String,
+    pub round: u32,
+    pub notes: String,
+}
+
+/// Per-document git range summary inside a `[[delta_round]]` record (`N00-36`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeltaDocumentCheck {
+    pub document: String,
+    pub integrated_rev: String,
+    pub doc_head: String,
+    pub range: String,
+    pub commits_found: u32,
+}
+
+/// Counts of examined diff hunks partitioned by `DeltaHunkKind` (`N00-36`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct DeltaHunkCountsByKind {
+    pub correction_to_number: u32,
+    pub correction_to_statement: u32,
+    pub new_fact_about_sibling: u32,
+    pub new_counterexample_or_known_answer: u32,
+    pub new_mechanism: u32,
+    pub killed_idea: u32,
+    pub editorial: u32,
+}
+
+impl DeltaHunkCountsByKind {
+    #[must_use]
+    pub const fn non_editorial_total(&self) -> u32 {
+        self.correction_to_number
+            + self.correction_to_statement
+            + self.new_fact_about_sibling
+            + self.new_counterexample_or_known_answer
+            + self.new_mechanism
+            + self.killed_idea
+    }
+
+    #[must_use]
+    pub const fn total(&self) -> u32 {
+        self.non_editorial_total() + self.editorial
+    }
+}
+
+/// Counts of non-editorial diff hunks partitioned by `DeltaClassification` (`N00-36`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct DeltaHunkCountsByClassification {
+    pub already_covered: u32,
+    pub weaker_here: u32,
+    pub missing: u32,
+    pub not_taken: u32,
+}
+
+impl DeltaHunkCountsByClassification {
+    #[must_use]
+    pub const fn total(&self) -> u32 {
+        self.already_covered + self.weaker_here + self.missing + self.not_taken
+    }
+}
+
+/// One classified non-editorial finding recorded in a `[[delta_round]]` (`N00-36`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeltaFinding {
+    pub document: String,
+    pub section: String,
+    pub summary: String,
+    pub kind: DeltaHunkKind,
+    pub classification: DeltaClassification,
+    pub disposition: Option<DeltaDisposition>,
+    pub disposition_ref: Option<String>,
+    pub recompute_record: Option<String>,
+}
+
+/// Structured plan-delta audit record paired with an append-only `[[round]]` (`N00-36`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeltaRoundRecord {
+    pub round: u32,
+    pub date: String,
+    pub head: String,
+    pub hunks_total: u32,
+    pub documents: Vec<DeltaDocumentCheck>,
+    pub by_kind: DeltaHunkCountsByKind,
+    pub by_classification: DeltaHunkCountsByClassification,
+    pub findings: Vec<DeltaFinding>,
+}
+
 /// Parsed specification provenance and append-only review log (`frob.review_log/1`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewLog {
@@ -175,6 +376,8 @@ pub struct ReviewLog {
     pub rounds: Vec<Round>,
     pub not_happened: Vec<NotHappenedItem>,
     pub limits: Vec<LimitItem>,
+    pub integrated_revisions: Vec<IntegratedRevisionRow>,
+    pub delta_rounds: Vec<DeltaRoundRecord>,
     /// Exact trimmed raw TOML source block per round number `n`, used to verify
     /// byte-identity of existing `[[round]]` records across git revisions.
     pub raw_rounds: BTreeMap<u32, String>,
@@ -198,6 +401,8 @@ impl ReviewLog {
         let raw_round_vals = fields.require_array("round")?;
         let raw_nh_vals = fields.require_array("not_happened")?;
         let raw_lim_vals = fields.require_array("limits")?;
+        let raw_int_rev_vals = fields.opt_array("integrated_revision")?.unwrap_or_default();
+        let raw_delta_vals = fields.opt_array("delta_round")?.unwrap_or_default();
 
         if let Err(err) = fields.finish() {
             if let TomlErrorKind::UnknownKey { key, .. } = &err.kind {
@@ -253,6 +458,35 @@ impl ReviewLog {
             limits.push(lim);
         }
 
+        let mut integrated_revisions = Vec::with_capacity(raw_int_rev_vals.len());
+        let mut seen_int_docs = BTreeSet::new();
+        for (idx, item) in raw_int_rev_vals.into_iter().enumerate() {
+            let tbl = expect_table(item, &format!("integrated_revision[{idx}]"))?;
+            let row = parse_integrated_revision(tbl, idx)?;
+            if !seen_int_docs.insert(row.document.clone()) {
+                return Err(ReviewLogError::Schema(format!(
+                    "duplicate integrated_revision document `{}`",
+                    row.document
+                )));
+            }
+            integrated_revisions.push(row);
+        }
+
+        let mut delta_rounds = Vec::with_capacity(raw_delta_vals.len());
+        let mut prev_delta_round: u32 = 0;
+        for (idx, item) in raw_delta_vals.into_iter().enumerate() {
+            let tbl = expect_table(item, &format!("delta_round[{idx}]"))?;
+            let dr = parse_delta_round(tbl, idx)?;
+            if dr.round <= prev_delta_round {
+                return Err(ReviewLogError::Schema(format!(
+                    "delta_round[{idx}] round={} must be strictly greater than previous delta_round round={prev_delta_round}",
+                    dr.round
+                )));
+            }
+            prev_delta_round = dr.round;
+            delta_rounds.push(dr);
+        }
+
         let raw_blocks = extract_raw_round_blocks(text);
         let mut raw_rounds = BTreeMap::new();
         if raw_blocks.len() == rounds.len() {
@@ -270,6 +504,8 @@ impl ReviewLog {
             rounds,
             not_happened,
             limits,
+            integrated_revisions,
+            delta_rounds,
             raw_rounds,
         })
     }
@@ -322,6 +558,24 @@ impl ReviewLog {
                 escape_md_cell(&r.findings),
                 escape_md_cell(&r.changed),
             ));
+        }
+
+        if !self.integrated_revisions.is_empty() {
+            out.push_str("\n## Integrated revisions of independent plan documents (FACT)\n\n");
+            out.push_str("| Document | Last revision integrated | Revision date | Examined head | Examined date | Round | Notes |\n");
+            out.push_str("|---|---|---|---|---|---:|---|\n");
+            for row in &self.integrated_revisions {
+                out.push_str(&format!(
+                    "| `{}` | `{}` | {} | `{}` | {} | {} | {} |\n",
+                    escape_md_cell(&row.document),
+                    escape_md_cell(&row.last_revision_integrated),
+                    escape_md_cell(&row.last_revision_date),
+                    escape_md_cell(&row.examined_head),
+                    escape_md_cell(&row.examined_date),
+                    row.round,
+                    escape_md_cell(&row.notes),
+                ));
+            }
         }
 
         let active_nh: Vec<&NotHappenedItem> = self
@@ -554,6 +808,235 @@ fn parse_limit(tbl: Table, idx: usize) -> Result<LimitItem, ReviewLogError> {
         discharging_bead,
         reason,
         discharged_by,
+    })
+}
+
+fn validate_git_hex(rev: &str, ctx: &str) -> Result<(), ReviewLogError> {
+    let ok = (7..=40).contains(&rev.len())
+        && rev
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+    if !ok {
+        return Err(ReviewLogError::Schema(format!(
+            "{ctx}: expected 7..=40 lowercase hex git commit, got `{rev}`"
+        )));
+    }
+    Ok(())
+}
+
+fn require_u32(fields: &mut Fields, key: &str, ctx: &str) -> Result<u32, ReviewLogError> {
+    let raw = fields.require_int(key)?;
+    u32::try_from(raw).map_err(|_| {
+        fields.fail(ReviewLogError::Schema(format!(
+            "{ctx}.{key} must be a non-negative 32-bit integer, got {raw}"
+        )))
+    })
+}
+
+fn parse_integrated_revision(
+    tbl: Table,
+    idx: usize,
+) -> Result<IntegratedRevisionRow, ReviewLogError> {
+    let ctx = format!("integrated_revision[{idx}]");
+    let mut f = Fields::new(tbl, &ctx);
+    let document = require_non_empty(&mut f, "document", &ctx)?;
+    let last_revision_integrated = require_non_empty(&mut f, "last_revision_integrated", &ctx)?;
+    if let Err(err) = validate_git_hex(
+        &last_revision_integrated,
+        &format!("{ctx}.last_revision_integrated"),
+    ) {
+        return Err(f.fail(err));
+    }
+    let last_revision_date = require_non_empty(&mut f, "last_revision_date", &ctx)?;
+    if let Err(err) = validate_iso_date(&last_revision_date, &format!("{ctx}.last_revision_date")) {
+        return Err(f.fail(err));
+    }
+    let examined_head = require_non_empty(&mut f, "examined_head", &ctx)?;
+    if let Err(err) = validate_git_hex(&examined_head, &format!("{ctx}.examined_head")) {
+        return Err(f.fail(err));
+    }
+    let examined_date = require_non_empty(&mut f, "examined_date", &ctx)?;
+    if let Err(err) = validate_iso_date(&examined_date, &format!("{ctx}.examined_date")) {
+        return Err(f.fail(err));
+    }
+    let round = require_u32(&mut f, "round", &ctx)?;
+    if round < 1 {
+        return Err(f.fail(ReviewLogError::Schema(format!(
+            "{ctx}.round must be >= 1, got {round}"
+        ))));
+    }
+    let notes = require_non_empty(&mut f, "notes", &ctx)?;
+    f.finish()?;
+    Ok(IntegratedRevisionRow {
+        document,
+        last_revision_integrated,
+        last_revision_date,
+        examined_head,
+        examined_date,
+        round,
+        notes,
+    })
+}
+
+fn parse_delta_document(tbl: Table, ctx: &str) -> Result<DeltaDocumentCheck, ReviewLogError> {
+    let mut f = Fields::new(tbl, ctx);
+    let document = require_non_empty(&mut f, "document", ctx)?;
+    let integrated_rev = require_non_empty(&mut f, "integrated_rev", ctx)?;
+    if let Err(err) = validate_git_hex(&integrated_rev, &format!("{ctx}.integrated_rev")) {
+        return Err(f.fail(err));
+    }
+    let doc_head = require_non_empty(&mut f, "doc_head", ctx)?;
+    if let Err(err) = validate_git_hex(&doc_head, &format!("{ctx}.doc_head")) {
+        return Err(f.fail(err));
+    }
+    let range = require_non_empty(&mut f, "range", ctx)?;
+    let commits_found = require_u32(&mut f, "commits_found", ctx)?;
+    f.finish()?;
+    Ok(DeltaDocumentCheck {
+        document,
+        integrated_rev,
+        doc_head,
+        range,
+        commits_found,
+    })
+}
+
+fn parse_delta_by_kind(tbl: Table, ctx: &str) -> Result<DeltaHunkCountsByKind, ReviewLogError> {
+    let mut f = Fields::new(tbl, ctx);
+    let correction_to_number = require_u32(&mut f, "correction-to-number", ctx)?;
+    let correction_to_statement = require_u32(&mut f, "correction-to-statement", ctx)?;
+    let new_fact_about_sibling = require_u32(&mut f, "new-fact-about-sibling", ctx)?;
+    let new_counterexample_or_known_answer =
+        require_u32(&mut f, "new-counterexample-or-known-answer", ctx)?;
+    let new_mechanism = require_u32(&mut f, "new-mechanism", ctx)?;
+    let killed_idea = require_u32(&mut f, "killed-idea", ctx)?;
+    let editorial = require_u32(&mut f, "editorial", ctx)?;
+    f.finish()?;
+    Ok(DeltaHunkCountsByKind {
+        correction_to_number,
+        correction_to_statement,
+        new_fact_about_sibling,
+        new_counterexample_or_known_answer,
+        new_mechanism,
+        killed_idea,
+        editorial,
+    })
+}
+
+fn parse_delta_by_classification(
+    tbl: Table,
+    ctx: &str,
+) -> Result<DeltaHunkCountsByClassification, ReviewLogError> {
+    let mut f = Fields::new(tbl, ctx);
+    let already_covered = require_u32(&mut f, "already-covered", ctx)?;
+    let weaker_here = require_u32(&mut f, "weaker-here", ctx)?;
+    let missing = require_u32(&mut f, "missing", ctx)?;
+    let not_taken = require_u32(&mut f, "not-taken", ctx)?;
+    f.finish()?;
+    Ok(DeltaHunkCountsByClassification {
+        already_covered,
+        weaker_here,
+        missing,
+        not_taken,
+    })
+}
+
+fn parse_delta_finding(tbl: Table, ctx: &str) -> Result<DeltaFinding, ReviewLogError> {
+    let mut f = Fields::new(tbl, ctx);
+    let document = require_non_empty(&mut f, "document", ctx)?;
+    let section = require_non_empty(&mut f, "section", ctx)?;
+    let summary = require_non_empty(&mut f, "summary", ctx)?;
+    let kind_raw = require_non_empty(&mut f, "kind", ctx)?;
+    let Some(kind) = DeltaHunkKind::parse(&kind_raw) else {
+        return Err(f.fail(ReviewLogError::Schema(format!(
+            "{ctx}.kind unknown hunk kind `{kind_raw}`"
+        ))));
+    };
+    let cls_raw = require_non_empty(&mut f, "classification", ctx)?;
+    let Some(classification) = DeltaClassification::parse(&cls_raw) else {
+        return Err(f.fail(ReviewLogError::Schema(format!(
+            "{ctx}.classification unknown classification `{cls_raw}`"
+        ))));
+    };
+    let disposition = match f.opt_str("disposition")? {
+        Some(raw) => match DeltaDisposition::parse(&raw) {
+            Some(d) => Some(d),
+            None => {
+                return Err(f.fail(ReviewLogError::Schema(format!(
+                    "{ctx}.disposition unknown disposition `{raw}`"
+                ))));
+            }
+        },
+        None => None,
+    };
+    let disposition_ref = f.opt_str("disposition_ref")?;
+    let recompute_record = f.opt_str("recompute_record")?;
+    f.finish()?;
+    Ok(DeltaFinding {
+        document,
+        section,
+        summary,
+        kind,
+        classification,
+        disposition,
+        disposition_ref,
+        recompute_record,
+    })
+}
+
+fn parse_delta_round(tbl: Table, idx: usize) -> Result<DeltaRoundRecord, ReviewLogError> {
+    let ctx = format!("delta_round[{idx}]");
+    let mut f = Fields::new(tbl, &ctx);
+    let round = require_u32(&mut f, "round", &ctx)?;
+    if round < 1 {
+        return Err(f.fail(ReviewLogError::Schema(format!(
+            "{ctx}.round must be >= 1, got {round}"
+        ))));
+    }
+    let date = require_non_empty(&mut f, "date", &ctx)?;
+    if let Err(err) = validate_iso_date(&date, &format!("{ctx}.date")) {
+        return Err(f.fail(err));
+    }
+    let head = require_non_empty(&mut f, "head", &ctx)?;
+    if let Err(err) = validate_git_hex(&head, &format!("{ctx}.head")) {
+        return Err(f.fail(err));
+    }
+    let hunks_total = require_u32(&mut f, "hunks_total", &ctx)?;
+    let raw_docs = f.require_array("documents")?;
+    let raw_by_kind = f.require_table("by_kind")?;
+    let raw_by_cls = f.require_table("by_classification")?;
+    let raw_findings = f.opt_array("findings")?.unwrap_or_default();
+    f.finish()?;
+
+    let mut documents = Vec::with_capacity(raw_docs.len());
+    for (d_idx, item) in raw_docs.into_iter().enumerate() {
+        let dtbl = expect_table(item, &format!("{ctx}.documents[{d_idx}]"))?;
+        documents.push(parse_delta_document(
+            dtbl,
+            &format!("{ctx}.documents[{d_idx}]"),
+        )?);
+    }
+    let by_kind = parse_delta_by_kind(raw_by_kind, &format!("{ctx}.by_kind"))?;
+    let by_classification =
+        parse_delta_by_classification(raw_by_cls, &format!("{ctx}.by_classification"))?;
+    let mut findings = Vec::with_capacity(raw_findings.len());
+    for (f_idx, item) in raw_findings.into_iter().enumerate() {
+        let ftbl = expect_table(item, &format!("{ctx}.findings[{f_idx}]"))?;
+        findings.push(parse_delta_finding(
+            ftbl,
+            &format!("{ctx}.findings[{f_idx}]"),
+        )?);
+    }
+
+    Ok(DeltaRoundRecord {
+        round,
+        date,
+        head,
+        hunks_total,
+        documents,
+        by_kind,
+        by_classification,
+        findings,
     })
 }
 
@@ -950,6 +1433,341 @@ pub fn validate_round_counts(log: &ReviewLog) -> Vec<ReviewLogViolation> {
     out
 }
 
+/// Verify all `N00-36` plan-delta round invariants:
+/// 1. Each `[[delta_round]]` links to an existing `[[round]]` naming both ASTRA and NEON
+///    commit ranges and the examined head commit (and "no later revision" when zero commits).
+/// 2. Hunk counts by kind sum to `hunks_total`; counts by classification sum to non-editorial
+///    hunks and match the recorded `findings` tallies.
+/// 3. Every `weaker-here`/`missing` finding carries a valid disposition and reference, and
+///    every carried `correction-to-number` finding carries a non-empty `recompute_record`.
+/// 4. The provenance record's `[[integrated_revision]]` table matches the last delta round.
+#[must_use]
+pub fn validate_delta_rounds(log: &ReviewLog) -> Vec<ReviewLogViolation> {
+    let mut out = Vec::new();
+    let required_docs = [ASTRA_PLAN_DOC, NEON_PLAN_DOC];
+
+    for dr in &log.delta_rounds {
+        let subj = format!("delta_round:{}", dr.round);
+        let Some(round) = log.round(dr.round) else {
+            out.push(ReviewLogViolation {
+                rule: RULE_DELTA_RANGE_INVALID,
+                subject: subj,
+                message: format!("delta_round {} references missing [[round]]", dr.round),
+            });
+            continue;
+        };
+        if round.date != dr.date {
+            out.push(ReviewLogViolation {
+                rule: RULE_DELTA_RANGE_INVALID,
+                subject: subj.clone(),
+                message: format!(
+                    "delta_round {} date `{}` != round {} date `{}`",
+                    dr.round, dr.date, round.n, round.date
+                ),
+            });
+        }
+
+        let combined_round_text =
+            format!("{}\n{}\n{}", round.examined, round.findings, round.changed);
+        if !combined_round_text.contains(&dr.head) {
+            out.push(ReviewLogViolation {
+                rule: RULE_DELTA_RANGE_INVALID,
+                subject: subj.clone(),
+                message: format!(
+                    "round {} text must name examined head commit `{}`",
+                    dr.round, dr.head
+                ),
+            });
+        }
+
+        let mut seen_docs = BTreeSet::new();
+        let mut total_commits: u32 = 0;
+        for doc in &dr.documents {
+            if !seen_docs.insert(doc.document.as_str()) {
+                out.push(ReviewLogViolation {
+                    rule: RULE_DELTA_RANGE_INVALID,
+                    subject: subj.clone(),
+                    message: format!(
+                        "duplicate document `{}` in delta_round {}",
+                        doc.document, dr.round
+                    ),
+                });
+            }
+            let expected_range = format!("{}..{}", doc.integrated_rev, dr.head);
+            if doc.range != expected_range {
+                out.push(ReviewLogViolation {
+                    rule: RULE_DELTA_RANGE_INVALID,
+                    subject: subj.clone(),
+                    message: format!(
+                        "document `{}` range `{}` != expected `{expected_range}`",
+                        doc.document, doc.range
+                    ),
+                });
+            }
+            if !combined_round_text.contains(&doc.document)
+                || !combined_round_text.contains(&doc.range)
+            {
+                out.push(ReviewLogViolation {
+                    rule: RULE_DELTA_RANGE_INVALID,
+                    subject: subj.clone(),
+                    message: format!(
+                        "round {} text must name document `{}` and range `{}`",
+                        dr.round, doc.document, doc.range
+                    ),
+                });
+            }
+            if doc.commits_found == 0 && doc.doc_head != doc.integrated_rev {
+                out.push(ReviewLogViolation {
+                    rule: RULE_DELTA_RANGE_INVALID,
+                    subject: subj.clone(),
+                    message: format!(
+                        "document `{}` has commits_found=0 but doc_head `{}` != integrated_rev `{}`",
+                        doc.document, doc.doc_head, doc.integrated_rev
+                    ),
+                });
+            }
+            total_commits = total_commits.saturating_add(doc.commits_found);
+        }
+        for req_doc in required_docs {
+            if !seen_docs.contains(req_doc) {
+                out.push(ReviewLogViolation {
+                    rule: RULE_DELTA_RANGE_INVALID,
+                    subject: subj.clone(),
+                    message: format!(
+                        "delta_round {} missing required plan document `{req_doc}`",
+                        dr.round
+                    ),
+                });
+            }
+        }
+        if total_commits == 0 {
+            if !combined_round_text
+                .to_ascii_lowercase()
+                .contains("no later revision")
+            {
+                out.push(ReviewLogViolation {
+                    rule: RULE_DELTA_RANGE_INVALID,
+                    subject: subj.clone(),
+                    message: format!(
+                        "zero-commit delta_round {} must state `no later revision` in round text",
+                        dr.round
+                    ),
+                });
+            }
+            if dr.hunks_total != 0 || !dr.findings.is_empty() {
+                out.push(ReviewLogViolation {
+                    rule: RULE_DELTA_COUNTS_MISMATCH,
+                    subject: subj.clone(),
+                    message: format!(
+                        "zero-commit delta_round {} must record hunks_total=0 and empty findings",
+                        dr.round
+                    ),
+                });
+            }
+        }
+
+        // Hunk count conservation: sum(by_kind) == hunks_total; sum(by_classification) == non-editorial hunks.
+        let kind_total = dr.by_kind.total();
+        if kind_total != dr.hunks_total {
+            out.push(ReviewLogViolation {
+                rule: RULE_DELTA_COUNTS_MISMATCH,
+                subject: subj.clone(),
+                message: format!(
+                    "delta_round {} sum(by_kind)={kind_total} != hunks_total={}",
+                    dr.round, dr.hunks_total
+                ),
+            });
+        }
+        let non_editorial = dr.by_kind.non_editorial_total();
+        let cls_total = dr.by_classification.total();
+        if cls_total != non_editorial {
+            out.push(ReviewLogViolation {
+                rule: RULE_DELTA_COUNTS_MISMATCH,
+                subject: subj.clone(),
+                message: format!(
+                    "delta_round {} sum(by_classification)={cls_total} != non-editorial hunks ({non_editorial})",
+                    dr.round
+                ),
+            });
+        }
+        if dr.findings.len() as u32 != non_editorial {
+            out.push(ReviewLogViolation {
+                rule: RULE_DELTA_COUNTS_MISMATCH,
+                subject: subj.clone(),
+                message: format!(
+                    "delta_round {} findings.len()={} != non-editorial hunks ({non_editorial})",
+                    dr.round,
+                    dr.findings.len()
+                ),
+            });
+        }
+
+        let mut counted_kind = DeltaHunkCountsByKind {
+            editorial: dr.by_kind.editorial,
+            ..DeltaHunkCountsByKind::default()
+        };
+        let mut counted_cls = DeltaHunkCountsByClassification::default();
+
+        for (f_idx, finding) in dr.findings.iter().enumerate() {
+            let f_subj = format!("delta_round:{}:finding:{f_idx}", dr.round);
+            if !seen_docs.contains(finding.document.as_str()) {
+                out.push(ReviewLogViolation {
+                    rule: RULE_DELTA_RANGE_INVALID,
+                    subject: f_subj.clone(),
+                    message: format!(
+                        "finding document `{}` is not listed in delta_round {} documents",
+                        finding.document, dr.round
+                    ),
+                });
+            }
+            match finding.kind {
+                DeltaHunkKind::CorrectionToNumber => counted_kind.correction_to_number += 1,
+                DeltaHunkKind::CorrectionToStatement => counted_kind.correction_to_statement += 1,
+                DeltaHunkKind::NewFactAboutSibling => counted_kind.new_fact_about_sibling += 1,
+                DeltaHunkKind::NewCounterexampleOrKnownAnswer => {
+                    counted_kind.new_counterexample_or_known_answer += 1
+                }
+                DeltaHunkKind::NewMechanism => counted_kind.new_mechanism += 1,
+                DeltaHunkKind::KilledIdea => counted_kind.killed_idea += 1,
+                DeltaHunkKind::Editorial => {
+                    out.push(ReviewLogViolation {
+                        rule: RULE_DELTA_COUNTS_MISMATCH,
+                        subject: f_subj.clone(),
+                        message: "editorial hunks must not be entered as classified findings"
+                            .to_owned(),
+                    });
+                }
+            }
+            match finding.classification {
+                DeltaClassification::AlreadyCovered => counted_cls.already_covered += 1,
+                DeltaClassification::WeakerHere => counted_cls.weaker_here += 1,
+                DeltaClassification::Missing => counted_cls.missing += 1,
+                DeltaClassification::NotTaken => counted_cls.not_taken += 1,
+            }
+
+            let needs_disposition = matches!(
+                finding.classification,
+                DeltaClassification::WeakerHere | DeltaClassification::Missing
+            );
+            if needs_disposition {
+                let has_ref = finding
+                    .disposition_ref
+                    .as_deref()
+                    .is_some_and(|s| !s.trim().is_empty());
+                if finding.disposition.is_none() || !has_ref {
+                    out.push(ReviewLogViolation {
+                        rule: RULE_DELTA_DISPOSITION_INVALID,
+                        subject: f_subj.clone(),
+                        message: format!(
+                            "{} finding `{}` must carry a disposition (applied|rejected|deferred) and non-empty disposition_ref",
+                            finding.classification.as_str(),
+                            finding.section
+                        ),
+                    });
+                }
+            }
+
+            let carried_number_correction = finding.kind == DeltaHunkKind::CorrectionToNumber
+                && (finding.disposition == Some(DeltaDisposition::Applied)
+                    || (needs_disposition
+                        && finding.disposition != Some(DeltaDisposition::Rejected)));
+            if carried_number_correction {
+                let has_recompute = finding
+                    .recompute_record
+                    .as_deref()
+                    .is_some_and(|s| !s.trim().is_empty());
+                if !has_recompute {
+                    out.push(ReviewLogViolation {
+                        rule: RULE_DELTA_RECOMPUTE_MISSING,
+                        subject: f_subj,
+                        message: format!(
+                            "correction-to-number finding `{}` cannot be carried without an independent recompute_record on file",
+                            finding.section
+                        ),
+                    });
+                }
+            }
+        }
+
+        if counted_kind != dr.by_kind {
+            out.push(ReviewLogViolation {
+                rule: RULE_DELTA_COUNTS_MISMATCH,
+                subject: subj.clone(),
+                message: format!(
+                    "delta_round {} findings by_kind tally does not match declared by_kind",
+                    dr.round
+                ),
+            });
+        }
+        if counted_cls != dr.by_classification {
+            out.push(ReviewLogViolation {
+                rule: RULE_DELTA_COUNTS_MISMATCH,
+                subject: subj,
+                message: format!(
+                    "delta_round {} findings by_classification tally does not match declared by_classification",
+                    dr.round
+                ),
+            });
+        }
+    }
+
+    if let Some(last) = log.delta_rounds.last() {
+        let mut table_by_doc: BTreeMap<&str, &IntegratedRevisionRow> = BTreeMap::new();
+        for row in &log.integrated_revisions {
+            table_by_doc.insert(row.document.as_str(), row);
+        }
+        if log.integrated_revisions.len() != last.documents.len() {
+            out.push(ReviewLogViolation {
+                rule: RULE_INTEGRATED_REV_MISMATCH,
+                subject: "integrated_revision".to_owned(),
+                message: format!(
+                    "integrated_revision row count ({}) != last delta_round {} document count ({})",
+                    log.integrated_revisions.len(),
+                    last.round,
+                    last.documents.len()
+                ),
+            });
+        }
+        for doc in &last.documents {
+            let Some(row) = table_by_doc.get(doc.document.as_str()) else {
+                out.push(ReviewLogViolation {
+                    rule: RULE_INTEGRATED_REV_MISMATCH,
+                    subject: doc.document.clone(),
+                    message: format!(
+                        "integrated_revision table missing row for `{}` from delta_round {}",
+                        doc.document, last.round
+                    ),
+                });
+                continue;
+            };
+            if row.last_revision_integrated != doc.doc_head
+                || row.examined_head != last.head
+                || row.examined_date != last.date
+                || row.round != last.round
+            {
+                out.push(ReviewLogViolation {
+                    rule: RULE_INTEGRATED_REV_MISMATCH,
+                    subject: doc.document.clone(),
+                    message: format!(
+                        "integrated_revision `{}` (rev={}, head={}, date={}, round={}) does not match last delta_round {} (doc_head={}, head={}, date={})",
+                        doc.document,
+                        row.last_revision_integrated,
+                        row.examined_head,
+                        row.examined_date,
+                        row.round,
+                        last.round,
+                        doc.doc_head,
+                        last.head,
+                        last.date
+                    ),
+                });
+            }
+        }
+    }
+
+    out
+}
+
 /// Verify the baseline inventory pinned by `N00-05` AC1–AC3 (at least rounds 1..=13,
 /// exact 5 `not_happened` rows with their discharging bead keys, and exact 5 `limits`
 /// rows with their keys or `standing` + exact mitigation reason).
@@ -1320,6 +2138,34 @@ pub fn check_append_only(
                 bead_statuses,
                 &mut violations,
             );
+        }
+    }
+
+    for base_dr in &base.delta_rounds {
+        let Some(cur_dr) = current
+            .delta_rounds
+            .iter()
+            .find(|d| d.round == base_dr.round)
+        else {
+            violations.push(ReviewLogViolation {
+                rule: RULE_ROUND_REMOVED,
+                subject: format!("delta_round:{}", base_dr.round),
+                message: format!(
+                    "recorded delta_round {} was removed (review log is append-only)",
+                    base_dr.round
+                ),
+            });
+            continue;
+        };
+        if cur_dr != base_dr {
+            violations.push(ReviewLogViolation {
+                rule: RULE_ROUND_EDITED,
+                subject: format!("delta_round:{}", base_dr.round),
+                message: format!(
+                    "recorded delta_round {} was edited (existing delta rounds are immutable)",
+                    base_dr.round
+                ),
+            });
         }
     }
 

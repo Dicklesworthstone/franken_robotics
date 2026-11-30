@@ -111,6 +111,14 @@ by = "The owner"
 findings = "Ruling: every sibling is the owner's own project, so a mismatch is fixed in the sibling and not worked around"
 changed = "Siblings are changed in their own repositories (upstream work items); one toolchain for the whole build graph; fastmcp_rust upgraded to it at M0; the MCP server joins the core graph and runs verbs in process; the process boundary is only the fallback of KILL-MCP (193 edits)"
 
+[[round]]
+n = 14
+date = "2026-11-30"
+examined = "Later revisions of COMPREHENSIVE_PLAN_FOR_FRANKEN_ROBOTICS__ASTRA.md (range 47e8e89..60d60962) and COMPREHENSIVE_PLAN_FOR_FRANKEN_ROBOTICS__NEON.md (range 1f5703d..60d60962)"
+by = "N00-36 plan-delta audit"
+findings = "no later revision as of 2026-11-30, head 60d60962 (ASTRA 47e8e89..60d60962: 0 commits; NEON 1f5703d..60d60962: 0 commits; 0 hunks)"
+changed = "No later revisions; integrated-revision provenance table confirmed at 47e8e89 (ASTRA) and 1f5703d (NEON) as of head 60d60962"
+
 [[not_happened]]
 id = "NH-01"
 statement = "No FrankenRobotics code exists"
@@ -167,3 +175,34 @@ id = "LIM-05"
 statement = "The first verdict register was adjudicated from evidence gathered by investigators of one model family; the challenge round is what corrected it"
 discharging_bead = "standing"
 reason = "disclosed; N00-30 is the mitigation"
+
+[[integrated_revision]]
+document = "COMPREHENSIVE_PLAN_FOR_FRANKEN_ROBOTICS__ASTRA.md"
+last_revision_integrated = "47e8e89"
+last_revision_date = "2026-11-21"
+examined_head = "60d60962"
+examined_date = "2026-11-30"
+round = 14
+notes = "Fifth foundation defect, ten-fold statistics corrections, controller class, finite-tolerance docking, channel laws, sampled damping, free-period orbits, sibling facts"
+
+[[integrated_revision]]
+document = "COMPREHENSIVE_PLAN_FOR_FRANKEN_ROBOTICS__NEON.md"
+last_revision_integrated = "1f5703d"
+last_revision_date = "2026-11-21"
+examined_head = "60d60962"
+examined_date = "2026-11-30"
+round = 14
+notes = "Absence of 64-bit atomics on Metal, conflicting JSON pins across siblings, mixed-frame wrench type, corrected known answers, four killed ideas"
+
+[[delta_round]]
+round = 14
+date = "2026-11-30"
+head = "60d60962"
+hunks_total = 0
+documents = [
+  { document = "COMPREHENSIVE_PLAN_FOR_FRANKEN_ROBOTICS__ASTRA.md", integrated_rev = "47e8e89", doc_head = "47e8e89", range = "47e8e89..60d60962", commits_found = 0 },
+  { document = "COMPREHENSIVE_PLAN_FOR_FRANKEN_ROBOTICS__NEON.md", integrated_rev = "1f5703d", doc_head = "1f5703d", range = "1f5703d..60d60962", commits_found = 0 },
+]
+by_kind = { correction-to-number = 0, correction-to-statement = 0, new-fact-about-sibling = 0, new-counterexample-or-known-answer = 0, new-mechanism = 0, killed-idea = 0, editorial = 0 }
+by_classification = { already-covered = 0, weaker-here = 0, missing = 0, not-taken = 0 }
+findings = []

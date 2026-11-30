@@ -31,6 +31,14 @@ The delivery log of implementation work lives separately under `docs/delivery/`.
 | 11 | 2026-11-22 | Coverage of the other plans and of the idea catalog | Two completeness auditors | 315 checklist rows: 260 covered, 33 weaker, 19 missing, 3 deferred; 51 contradictions noticed | 48 subsections inserted; the contradictions fixed in a reconciliation pass (274 fixes logged) |
 | 12 | 2026-11-22 | Later revisions of the other plans | A final delta auditor | 54 changes: 8 already covered, 21 weaker, 13 missing, 12 not taken | 34 corrections and 18 further subsections |
 | 13 | 2026-11-22 | The treatment of sibling projects | The owner | Ruling: every sibling is the owner's own project, so a mismatch is fixed in the sibling and not worked around | Siblings are changed in their own repositories (upstream work items); one toolchain for the whole build graph; fastmcp_rust upgraded to it at M0; the MCP server joins the core graph and runs verbs in process; the process boundary is only the fallback of KILL-MCP (193 edits) |
+| 14 | 2026-11-30 | Later revisions of COMPREHENSIVE_PLAN_FOR_FRANKEN_ROBOTICS__ASTRA.md (range 47e8e89..60d60962) and COMPREHENSIVE_PLAN_FOR_FRANKEN_ROBOTICS__NEON.md (range 1f5703d..60d60962) | N00-36 plan-delta audit | no later revision as of 2026-11-30, head 60d60962 (ASTRA 47e8e89..60d60962: 0 commits; NEON 1f5703d..60d60962: 0 commits; 0 hunks) | No later revisions; integrated-revision provenance table confirmed at 47e8e89 (ASTRA) and 1f5703d (NEON) as of head 60d60962 |
+
+## Integrated revisions of independent plan documents (FACT)
+
+| Document | Last revision integrated | Revision date | Examined head | Examined date | Round | Notes |
+|---|---|---|---|---|---:|---|
+| `COMPREHENSIVE_PLAN_FOR_FRANKEN_ROBOTICS__ASTRA.md` | `47e8e89` | 2026-11-21 | `60d60962` | 2026-11-30 | 14 | Fifth foundation defect, ten-fold statistics corrections, controller class, finite-tolerance docking, channel laws, sampled damping, free-period orbits, sibling facts |
+| `COMPREHENSIVE_PLAN_FOR_FRANKEN_ROBOTICS__NEON.md` | `1f5703d` | 2026-11-21 | `60d60962` | 2026-11-30 | 14 | Absence of 64-bit atomics on Metal, conflicting JSON pins across siblings, mixed-frame wrench type, corrected known answers, four killed ideas |
 
 ## What has not happened (FACT)
 
@@ -48,4 +56,4 @@ The delivery log of implementation work lives separately under `docs/delivery/`.
 - **LIM-04**: The idea duel's synthesis was compiled by an agent of the same model family as one duellist (`standing` — disclosed; N00-30 is the mitigation)
 - **LIM-05**: The first verdict register was adjudicated from evidence gathered by investigators of one model family; the challenge round is what corrected it (`standing` — disclosed; N00-30 is the mitigation)
 
-Summary: 13 rounds; not_happened: 5 active (0 discharged); limits: 5 active (0 discharged).
+Summary: 14 rounds; not_happened: 5 active (0 discharged); limits: 5 active (0 discharged).

@@ -1,0 +1,712 @@
+//! Two-Track World Model Airlock (`UWM-01`, `ADR-WM-01`):
+//! - `WorldModelBackend` pure-Rust trait.
+//! - `SyntheticMockWorldModel`: deterministic in-process backend explicitly tagged `synthetic`.
+//! - `SubprocessWorldModel`: hermetic out-of-process Track-A worker communicating over
+//!   length-prefixed canonical JSON (`frob.wm.ipc/1`) + `.npy` buffers in an isolated scratch dir,
+//!   with hard wall-time watchdog (`FROB-REF-513`), D2 repeat determinism check (`FROB-REF-514`),
+//!   frame-window guard (`FROB-REF-515`), and `LatentCache` hit skipping worker re-invocation.
+//!
+//! Determinism D0 (synthetic) / D2 (Track-A subprocess); zero `unsafe`.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+use frob_core::id::hash_blob;
+use frob_core::json::{Limits, admit};
+use frob_weights::WeightId;
+
+use crate::WorldModelError;
+use crate::license::DatasetScope;
+use crate::npy::{LatentCache, LatentTapBundle, NpyArray, NpyDtype};
+
+/// Policy when an input video clip has fewer frames than `FrameWindowSpec::num_frames`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PadPolicy {
+    /// Refuse short frame windows with `FROB-REF-515` (default).
+    RefuseShort,
+    /// Explicitly repeat the first frame (recorded in run metadata / `ClaimProduct`).
+    RepeatFirst,
+}
+
+/// Determinism class recorded on a `WorldModelOutput`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WmDeterminism {
+    D0,
+    D2,
+}
+
+impl WmDeterminism {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::D0 => "D0",
+            Self::D2 => "D2",
+        }
+    }
+}
+
+/// Temporal & spatial contract of a video world-model input window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FrameWindowSpec {
+    pub num_frames: usize,
+    pub fps_num: u32,
+    pub fps_den: u32,
+    pub width: u32,
+    pub height: u32,
+    pub pad_policy: PadPolicy,
+}
+
+impl FrameWindowSpec {
+    /// Nexar BADAS-3.0 nominal 16-frame 2-second window at 8 fps (`UWM-01`).
+    #[must_use]
+    pub const fn nexar_default() -> Self {
+        Self {
+            num_frames: 16,
+            fps_num: 8,
+            fps_den: 1,
+            width: 224,
+            height: 224,
+            pad_policy: PadPolicy::RefuseShort,
+        }
+    }
+
+    #[must_use]
+    pub fn descriptor(&self) -> String {
+        format!(
+            "f{}@{}x{}@{}/{}fps:{:?}",
+            self.num_frames, self.width, self.height, self.fps_num, self.fps_den, self.pad_policy
+        )
+    }
+}
+
+/// Input frame window passed to `WorldModelBackend::infer_window`.
+#[derive(Debug, Clone)]
+pub struct FrameWindowInput {
+    pub clip_id: String,
+    pub scope: DatasetScope,
+    /// One flat feature/pixel vector per frame (`frames.len()` = observed frame count).
+    pub frames: Vec<Vec<f64>>,
+    pub fps_num: u32,
+    pub fps_den: u32,
+}
+
+impl FrameWindowInput {
+    /// Content-addressed BLAKE3 digest of this clip's frame payload.
+    #[must_use]
+    pub fn clip_digest_hex(&self) -> String {
+        let mut buf = Vec::new();
+        buf.extend_from_slice(self.clip_id.as_bytes());
+        buf.push(0);
+        buf.extend_from_slice(&(self.frames.len() as u64).to_le_bytes());
+        for frame in &self.frames {
+            buf.extend_from_slice(&(frame.len() as u64).to_le_bytes());
+            for &v in frame {
+                buf.extend_from_slice(&v.to_bits().to_le_bytes());
+            }
+        }
+        hash_blob("frob.wm.clip/1", &buf).as_hex().to_owned()
+    }
+
+    /// Validate against `spec`, applying `PadPolicy::RepeatFirst` or refusing with `FROB-REF-515`.
+    pub fn materialize_window(
+        &self,
+        spec: &FrameWindowSpec,
+    ) -> Result<(Vec<Vec<f64>>, bool), WorldModelError> {
+        if self.fps_num * spec.fps_den != spec.fps_num * self.fps_den {
+            return Err(WorldModelError::FrameWindowShort {
+                observed: self.frames.len(),
+                required: spec.num_frames,
+                detail: format!(
+                    "FPS mismatch: observed {}/{}, required {}/{}",
+                    self.fps_num, self.fps_den, spec.fps_num, spec.fps_den
+                ),
+            });
+        }
+        if self.frames.is_empty() {
+            return Err(WorldModelError::FrameWindowShort {
+                observed: 0,
+                required: spec.num_frames,
+                detail: "clip has zero frames".to_owned(),
+            });
+        }
+        if self.frames.len() >= spec.num_frames {
+            return Ok((
+                self.frames[self.frames.len() - spec.num_frames..].to_vec(),
+                false,
+            ));
+        }
+        match spec.pad_policy {
+            PadPolicy::RefuseShort => Err(WorldModelError::FrameWindowShort {
+                observed: self.frames.len(),
+                required: spec.num_frames,
+                detail: format!(
+                    "clip `{}` has {} frames; model requires {} frames (pass PadPolicy::RepeatFirst explicitly to pad)",
+                    self.clip_id,
+                    self.frames.len(),
+                    spec.num_frames
+                ),
+            }),
+            PadPolicy::RepeatFirst => {
+                let mut padded = Vec::with_capacity(spec.num_frames);
+                let deficit = spec.num_frames - self.frames.len();
+                for _ in 0..deficit {
+                    padded.push(self.frames[0].clone());
+                }
+                padded.extend_from_slice(&self.frames);
+                Ok((padded, true))
+            }
+        }
+    }
+}
+
+/// Candidate future trajectory emitted by a multi-modal world-model head (e.g., BADAS-3.0 6 modes).
+#[derive(Debug, Clone, PartialEq)]
+pub struct CandidateTrajectory {
+    pub mode_index: usize,
+    pub probability: f64,
+    /// `[x_m, y_m, t_s]` waypoints.
+    pub waypoints: Vec<[f64; 3]>,
+}
+
+/// Optional vehicle control head prediction (`steer_rad`, `throttle`, `brake`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct VehicleActionCmd {
+    pub steer_rad: f64,
+    pub throttle: f64,
+    pub brake: f64,
+}
+
+/// Canonical inference result emitted by any `WorldModelBackend`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WorldModelOutput {
+    pub model_weight_id: WeightId,
+    pub clip_digest_hex: String,
+    pub latent_cache_key_hex: String,
+    pub cache_hit: bool,
+    pub padded_window: bool,
+    pub speed_mps: Option<f64>,
+    pub collision_risk: Option<f64>,
+    pub ego_path_xy: Vec<[f64; 2]>,
+    pub candidate_trajectories: Vec<CandidateTrajectory>,
+    pub action_cmd: Option<VehicleActionCmd>,
+    pub wall_ms: u64,
+    pub determinism: WmDeterminism,
+    pub synthetic_label: bool,
+}
+
+/// Pure-Rust inference contract shared by Track A (`SubprocessWorldModel`),
+/// `SyntheticMockWorldModel`, and future Track B (`FrankenTorch`, `UWM-05`).
+pub trait WorldModelBackend: Send + Sync {
+    fn backend_id(&self) -> &str;
+    fn model_weight_id(&self) -> &WeightId;
+    fn window_spec(&self) -> &FrameWindowSpec;
+    fn infer_window(
+        &self,
+        clip: &FrameWindowInput,
+        tap_layers: &[String],
+        seed: u64,
+    ) -> Result<(WorldModelOutput, Option<LatentTapBundle>), WorldModelError>;
+}
+
+/// Deterministic in-process mock world model (`synthetic`, zero Python, zero network) for unit tests & CI.
+#[derive(Debug, Clone)]
+pub struct SyntheticMockWorldModel {
+    pub weight_id: WeightId,
+    pub spec: FrameWindowSpec,
+    pub latent_dim: usize,
+    pub has_decoder: bool,
+}
+
+impl SyntheticMockWorldModel {
+    #[must_use]
+    pub fn new(spec: FrameWindowSpec, latent_dim: usize) -> Self {
+        let d = hash_blob("frob.wm.synthetic/1", b"synthetic-nexar-mock-v1");
+        Self {
+            weight_id: WeightId::from_hex_str(d.as_hex()).expect("64 hex"),
+            spec,
+            latent_dim: latent_dim.max(4),
+            has_decoder: false,
+        }
+    }
+}
+
+impl WorldModelBackend for SyntheticMockWorldModel {
+    fn backend_id(&self) -> &str {
+        "synthetic-mock-worldmodel"
+    }
+
+    fn model_weight_id(&self) -> &WeightId {
+        &self.weight_id
+    }
+
+    fn window_spec(&self) -> &FrameWindowSpec {
+        &self.spec
+    }
+
+    fn infer_window(
+        &self,
+        clip: &FrameWindowInput,
+        tap_layers: &[String],
+        seed: u64,
+    ) -> Result<(WorldModelOutput, Option<LatentTapBundle>), WorldModelError> {
+        let t0 = Instant::now();
+        let (window, padded) = clip.materialize_window(&self.spec)?;
+        let clip_digest = clip.clip_digest_hex();
+        let cache_key = LatentCache::compute_key(
+            self.weight_id.as_str(),
+            &clip_digest,
+            &self.spec.descriptor(),
+            tap_layers,
+        );
+
+        // Deterministic summary of frame content.
+        let mut f_mean = 0.0_f64;
+        let mut f_energy = 0.0_f64;
+        let mut count = 0usize;
+        for frame in &window {
+            for &v in frame {
+                f_mean += v;
+                f_energy += v * v;
+                count += 1;
+            }
+        }
+        let nf = count.max(1) as f64;
+        f_mean /= nf;
+        let f_rms = (f_energy / nf).sqrt();
+
+        let speed_mps = (5.0 + 10.0 * f_rms.clamp(0.0, 2.5)).min(35.0);
+        let collision_risk = (0.5 * (1.0 + (f_mean - 0.5).tanh())).clamp(0.0, 1.0);
+        let steer = (0.15 * f_mean.sin()).clamp(-0.5, 0.5);
+
+        let mut ego_path_xy = Vec::with_capacity(16);
+        let mut mode0_pts = Vec::with_capacity(16);
+        for k in 0..16 {
+            let t = (k as f64) * 0.4;
+            let x = speed_mps * t;
+            let y = 0.5 * steer * speed_mps * t * t * 0.05;
+            ego_path_xy.push([x, y]);
+            mode0_pts.push([x, y, t]);
+        }
+
+        let mut layers = BTreeMap::new();
+        for (l_idx, layer_name) in tap_layers.iter().enumerate() {
+            let mut vec = Vec::with_capacity(self.latent_dim);
+            let scale = 1.0 + 0.1 * (l_idx as f64);
+            for j in 0..self.latent_dim {
+                let phase = ((j + 1) as f64) * 0.37 + ((seed & 0xFF) as f64) * 1e-4;
+                vec.push(scale * (f_mean * phase.cos() + f_rms * phase.sin() + 0.01 * (j as f64)));
+            }
+            layers.insert(
+                layer_name.clone(),
+                NpyArray::new(vec![1, self.latent_dim], NpyDtype::F64, vec)?,
+            );
+        }
+
+        let bundle = if tap_layers.is_empty() {
+            None
+        } else {
+            Some(LatentTapBundle {
+                cache_key_hex: cache_key.as_hex().to_owned(),
+                layers,
+            })
+        };
+
+        let out = WorldModelOutput {
+            model_weight_id: self.weight_id.clone(),
+            clip_digest_hex: clip_digest,
+            latent_cache_key_hex: cache_key.as_hex().to_owned(),
+            cache_hit: false,
+            padded_window: padded,
+            speed_mps: Some(speed_mps),
+            collision_risk: Some(collision_risk),
+            ego_path_xy,
+            candidate_trajectories: vec![CandidateTrajectory {
+                mode_index: 0,
+                probability: 1.0,
+                waypoints: mode0_pts,
+            }],
+            action_cmd: Some(VehicleActionCmd {
+                steer_rad: steer,
+                throttle: if collision_risk > 0.7 { 0.0 } else { 0.3 },
+                brake: if collision_risk > 0.7 { 0.8 } else { 0.0 },
+            }),
+            wall_ms: t0.elapsed().as_millis() as u64,
+            determinism: WmDeterminism::D0,
+            synthetic_label: true,
+        };
+        Ok((out, bundle))
+    }
+}
+
+/// Configuration for the hermetic Track-A out-of-process worker (`frob.wm.ipc/1`).
+#[derive(Debug, Clone)]
+pub struct SubprocessWorkerConfig {
+    pub program: String,
+    pub args: Vec<String>,
+    pub model_weight_id: WeightId,
+    pub window_spec: FrameWindowSpec,
+    pub scratch_dir: PathBuf,
+    pub watchdog_timeout_ms: u64,
+    /// When `Some(tol)`, executes inference twice on a cache miss and verifies `|diff| <= tol` (`FROB-REF-514`).
+    pub verify_d2_tolerance: Option<f64>,
+}
+
+/// Hermetic Track-A worker communicating over `frob.wm.ipc/1` (`[u32 LE len][canonical JSON]`)
+/// with `.npy` array exchange, wall-time watchdog (`FROB-REF-513`), D2 repeat verification
+/// (`FROB-REF-514`), and `LatentCache` hit short-circuiting.
+pub struct SubprocessWorldModel {
+    config: SubprocessWorkerConfig,
+    cache: LatentCache,
+    invocations: AtomicU64,
+}
+
+impl SubprocessWorldModel {
+    pub fn new(
+        config: SubprocessWorkerConfig,
+        cache_root: impl AsRef<Path>,
+    ) -> Result<Self, WorldModelError> {
+        fs::create_dir_all(&config.scratch_dir).map_err(|e| WorldModelError::Io {
+            context: format!("create worker scratch dir {}", config.scratch_dir.display()),
+            detail: e.to_string(),
+        })?;
+        let cache = LatentCache::open(cache_root)?;
+        Ok(Self {
+            config,
+            cache,
+            invocations: AtomicU64::new(0),
+        })
+    }
+
+    /// Number of times the external subprocess was actually spawned (cache hits do NOT increment this!).
+    #[must_use]
+    pub fn worker_invocations(&self) -> u64 {
+        self.invocations.load(Ordering::SeqCst)
+    }
+
+    fn run_worker_once(
+        &self,
+        frames_npy_path: &Path,
+        out_dir: &Path,
+        tap_layers: &[String],
+        seed: u64,
+    ) -> Result<(f64, f64, BTreeMap<String, NpyArray>), WorldModelError> {
+        self.invocations.fetch_add(1, Ordering::SeqCst);
+        fs::create_dir_all(out_dir).map_err(|e| WorldModelError::Io {
+            context: format!("create ipc out dir {}", out_dir.display()),
+            detail: e.to_string(),
+        })?;
+
+        let layers_json: Vec<String> = tap_layers.iter().map(|s| format!("\"{s}\"")).collect();
+        let req_json = format!(
+            r#"{{"frames_npy":"{}","out_dir":"{}","schema":"frob.wm.ipc/1","seed":{},"tap_layers":[{}]}}"#,
+            escape_json_str(&frames_npy_path.to_string_lossy()),
+            escape_json_str(&out_dir.to_string_lossy()),
+            seed,
+            layers_json.join(",")
+        );
+
+        let mut cmd = match self.config.program.as_str() {
+            "python3" => Command::new("python3"),
+            "python" => Command::new("python"),
+            "uv" => Command::new("uv"),
+            other => {
+                return Err(WorldModelError::WorkerFault {
+                    detail: format!(
+                        "Track-A worker executable `{other}` is not in the fixed allowlist (python3, python, uv)"
+                    ),
+                });
+            }
+        };
+        let mut child = cmd
+            .args(&self.config.args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| WorldModelError::WorkerFault {
+                detail: format!(
+                    "failed to spawn Track-A worker `{}`: {e}",
+                    self.config.program
+                ),
+            })?;
+
+        // Send length-prefixed canonical JSON frame (`[u32 LE][UTF-8]`).
+        if let Some(mut stdin) = child.stdin.take() {
+            let payload = req_json.as_bytes();
+            let len_bytes = (payload.len() as u32).to_le_bytes();
+            let write_res = stdin
+                .write_all(&len_bytes)
+                .and_then(|()| stdin.write_all(payload));
+            drop(stdin);
+            if let Err(e) = write_res {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(WorldModelError::WorkerFault {
+                    detail: format!("failed writing frob.wm.ipc/1 request: {e}"),
+                });
+            }
+        }
+
+        // Enforce E0 wall-time watchdog (`AGENTS.md` Rule 4, `FROB-REF-513`).
+        let deadline =
+            Instant::now() + Duration::from_millis(self.config.watchdog_timeout_ms.max(50));
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(st)) => break st,
+                Ok(None) => {
+                    if Instant::now() >= deadline {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return Err(WorldModelError::WorkerFault {
+                            detail: format!(
+                                "Track-A worker exceeded watchdog timeout ({} ms) and was killed",
+                                self.config.watchdog_timeout_ms
+                            ),
+                        });
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(e) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(WorldModelError::WorkerFault {
+                        detail: format!("worker try_wait failed: {e}"),
+                    });
+                }
+            }
+        };
+
+        let mut stdout_buf = Vec::new();
+        if let Some(mut out) = child.stdout.take() {
+            let _ = out.read_to_end(&mut stdout_buf);
+        }
+        let mut stderr_buf = Vec::new();
+        if let Some(mut err) = child.stderr.take() {
+            let _ = err.read_to_end(&mut stderr_buf);
+        }
+
+        if !status.success() {
+            let stderr_digest = hash_blob("frob.wm.worker_stderr/1", &stderr_buf);
+            return Err(WorldModelError::WorkerFault {
+                detail: format!(
+                    "Track-A worker exited with status {status:?} (stderr_digest=b3:{})",
+                    &stderr_digest.as_hex()[..16]
+                ),
+            });
+        }
+
+        if stdout_buf.len() < 4 {
+            return Err(WorldModelError::WorkerFault {
+                detail: "Track-A worker returned truncated frob.wm.ipc/1 frame header".to_owned(),
+            });
+        }
+        let resp_len =
+            u32::from_le_bytes([stdout_buf[0], stdout_buf[1], stdout_buf[2], stdout_buf[3]])
+                as usize;
+        if stdout_buf.len() != 4 + resp_len {
+            return Err(WorldModelError::WorkerFault {
+                detail: format!(
+                    "frob.wm.ipc/1 frame length mismatch: header={resp_len}, actual={}",
+                    stdout_buf.len() - 4
+                ),
+            });
+        }
+        let resp_bytes = &stdout_buf[4..];
+        admit(resp_bytes, &Limits::default()).map_err(|e| WorldModelError::WorkerFault {
+            detail: format!("malformed frob.wm.ipc/1 JSON response: {e}"),
+        })?;
+        let resp_str =
+            std::str::from_utf8(resp_bytes).map_err(|e| WorldModelError::WorkerFault {
+                detail: format!("non-utf8 IPC response: {e}"),
+            })?;
+
+        let speed_mps = extract_json_f64(resp_str, "speed_mps").unwrap_or(0.0);
+        let collision_risk = extract_json_f64(resp_str, "collision_risk").unwrap_or(0.0);
+
+        let mut layers = BTreeMap::new();
+        for layer in tap_layers {
+            let fname = format!("{}.npy", layer.replace('/', "_"));
+            let path = out_dir.join(&fname);
+            let bytes = fs::read(&path).map_err(|_| WorldModelError::WorkerFault {
+                detail: format!("Track-A worker omitted requested tap layer file `{fname}`"),
+            })?;
+            layers.insert(layer.clone(), NpyArray::decode_npy(&bytes)?);
+        }
+        Ok((speed_mps, collision_risk, layers))
+    }
+}
+
+impl WorldModelBackend for SubprocessWorldModel {
+    fn backend_id(&self) -> &str {
+        "track-a-subprocess-ipc/1"
+    }
+
+    fn model_weight_id(&self) -> &WeightId {
+        &self.config.model_weight_id
+    }
+
+    fn window_spec(&self) -> &FrameWindowSpec {
+        &self.config.window_spec
+    }
+
+    fn infer_window(
+        &self,
+        clip: &FrameWindowInput,
+        tap_layers: &[String],
+        seed: u64,
+    ) -> Result<(WorldModelOutput, Option<LatentTapBundle>), WorldModelError> {
+        let t0 = Instant::now();
+        let (window, padded) = clip.materialize_window(&self.config.window_spec)?;
+        let clip_digest = clip.clip_digest_hex();
+        let cache_key = LatentCache::compute_key(
+            self.config.model_weight_id.as_str(),
+            &clip_digest,
+            &self.config.window_spec.descriptor(),
+            tap_layers,
+        );
+        let key_hex = cache_key.as_hex().to_owned();
+
+        // Check content-addressed LatentCache FIRST (skipping worker spawn on hit!).
+        if let Some((cached_json, bundle)) = self.cache.get(&key_hex, tap_layers)? {
+            let speed = extract_json_f64(&cached_json, "speed_mps").unwrap_or(0.0);
+            let risk = extract_json_f64(&cached_json, "collision_risk").unwrap_or(0.0);
+            return Ok((
+                WorldModelOutput {
+                    model_weight_id: self.config.model_weight_id.clone(),
+                    clip_digest_hex: clip_digest,
+                    latent_cache_key_hex: key_hex,
+                    cache_hit: true,
+                    padded_window: padded,
+                    speed_mps: Some(speed),
+                    collision_risk: Some(risk),
+                    ego_path_xy: Vec::new(),
+                    candidate_trajectories: Vec::new(),
+                    action_cmd: None,
+                    wall_ms: t0.elapsed().as_millis() as u64,
+                    determinism: WmDeterminism::D2,
+                    synthetic_label: false,
+                },
+                if tap_layers.is_empty() {
+                    None
+                } else {
+                    Some(bundle)
+                },
+            ));
+        }
+
+        // Write contiguous frames `.npy` buffer into isolated IPC scratch dir.
+        let call_dir = self
+            .config
+            .scratch_dir
+            .join(format!("call-{}", &key_hex[..16]));
+        fs::create_dir_all(&call_dir).map_err(|e| WorldModelError::Io {
+            context: "create ipc call dir".to_owned(),
+            detail: e.to_string(),
+        })?;
+        let feat_dim = window[0].len();
+        let mut flat = Vec::with_capacity(window.len() * feat_dim);
+        for frame in &window {
+            if frame.len() != feat_dim {
+                return Err(WorldModelError::ManifestCorrupt {
+                    detail: "inconsistent per-frame vector length inside window".to_owned(),
+                });
+            }
+            flat.extend_from_slice(frame);
+        }
+        let frames_arr = NpyArray::new(vec![window.len(), feat_dim], NpyDtype::F64, flat)?;
+        let frames_path = call_dir.join("frames.npy");
+        fs::write(&frames_path, frames_arr.encode_npy()?).map_err(|e| WorldModelError::Io {
+            context: "write frames.npy".to_owned(),
+            detail: e.to_string(),
+        })?;
+
+        let (speed1, risk1, layers1) =
+            self.run_worker_once(&frames_path, &call_dir.join("run1"), tap_layers, seed)?;
+
+        // Optional D2 determinism repeat check (`FROB-REF-514`).
+        if let Some(tol) = self.config.verify_d2_tolerance {
+            let (speed2, risk2, layers2) =
+                self.run_worker_once(&frames_path, &call_dir.join("run2"), tap_layers, seed)?;
+            let mut max_diff = (speed1 - speed2).abs().max((risk1 - risk2).abs());
+            for (name, arr1) in &layers1 {
+                let arr2 = layers2
+                    .get(name)
+                    .ok_or_else(|| WorldModelError::DeterminismDrift {
+                        max_abs_diff: f64::INFINITY,
+                        tolerance: tol,
+                    })?;
+                if arr1.data.len() != arr2.data.len() {
+                    return Err(WorldModelError::DeterminismDrift {
+                        max_abs_diff: f64::INFINITY,
+                        tolerance: tol,
+                    });
+                }
+                for (&a, &b) in arr1.data.iter().zip(arr2.data.iter()) {
+                    let d = (a - b).abs();
+                    if d > max_diff {
+                        max_diff = d;
+                    }
+                }
+            }
+            if max_diff > tol {
+                return Err(WorldModelError::DeterminismDrift {
+                    max_abs_diff: max_diff,
+                    tolerance: tol,
+                });
+            }
+        }
+
+        let bundle = LatentTapBundle {
+            cache_key_hex: key_hex.clone(),
+            layers: layers1,
+        };
+        let meta_json = format!(r#"{{"collision_risk":{risk1:.9},"speed_mps":{speed1:.9}}}"#);
+        self.cache.put(&key_hex, &meta_json, &bundle)?;
+
+        Ok((
+            WorldModelOutput {
+                model_weight_id: self.config.model_weight_id.clone(),
+                clip_digest_hex: clip_digest,
+                latent_cache_key_hex: key_hex,
+                cache_hit: false,
+                padded_window: padded,
+                speed_mps: Some(speed1),
+                collision_risk: Some(risk1),
+                ego_path_xy: Vec::new(),
+                candidate_trajectories: Vec::new(),
+                action_cmd: None,
+                wall_ms: t0.elapsed().as_millis() as u64,
+                determinism: WmDeterminism::D2,
+                synthetic_label: false,
+            },
+            if tap_layers.is_empty() {
+                None
+            } else {
+                Some(bundle)
+            },
+        ))
+    }
+}
+
+fn escape_json_str(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+fn extract_json_f64(json: &str, key: &str) -> Option<f64> {
+    let needle = format!("\"{key}\"");
+    let pos = json.find(&needle)?;
+    let rest = &json[pos + needle.len()..];
+    let colon = rest.find(':')?;
+    let val_str = rest[colon + 1..].trim_start();
+    let end = val_str
+        .find(|c: char| {
+            !c.is_ascii_digit() && c != '.' && c != '-' && c != '+' && c != 'e' && c != 'E'
+        })
+        .unwrap_or(val_str.len());
+    val_str[..end].parse::<f64>().ok()
+}

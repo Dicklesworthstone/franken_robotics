@@ -1,0 +1,11 @@
+[package]
+name = "frob-worldmodel"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "Video world-model airlock, content-addressed .npy latent cache, Ackermann/friction-circle physics auditor, SVD/ridge latent prober, and privacy-safe partner audit exporter (WP-83, ADR-WS-09)."
+
+[dependencies]
+frob-core = { path = "../frob-core" }
+frob-weights = { path = "../frob-weights" }

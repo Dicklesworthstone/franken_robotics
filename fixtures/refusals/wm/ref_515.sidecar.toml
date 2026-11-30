@@ -1,0 +1,7 @@
+# synthetic: NWM-REF FROB-REF-515 (wm-frame-window-short) fixture sidecar
+code = "FROB-REF-515"
+slug = "wm-frame-window-short"
+fixture = "ref_515.json"
+pointer = "/frames/count"
+observed = "frames=6"
+required = "frames>=16"

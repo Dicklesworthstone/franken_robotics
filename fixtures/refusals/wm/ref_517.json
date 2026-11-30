@@ -1,0 +1,6 @@
+{
+  "cosine_similarity": 0.91,
+  "layer": "blocks.0.attn",
+  "min_cosine": 0.999,
+  "schema": "frob.wm.parity.out/1"
+}

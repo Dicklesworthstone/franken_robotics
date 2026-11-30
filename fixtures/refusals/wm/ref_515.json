@@ -1,0 +1,7 @@
+{
+  "fps": 8,
+  "frames_provided": 6,
+  "frames_required": 16,
+  "pad_policy": "refuse",
+  "schema": "frob.wm.infer.in/1"
+}

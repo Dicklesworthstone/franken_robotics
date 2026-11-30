@@ -1,0 +1,7 @@
+# synthetic: NWM-REF FROB-REF-517 (wm-parity-exceeded) fixture sidecar
+code = "FROB-REF-517"
+slug = "wm-parity-exceeded"
+fixture = "ref_517.json"
+pointer = "/parity/layer/blocks.0.attn"
+observed = "cosine=0.91"
+required = "cosine>=0.999"

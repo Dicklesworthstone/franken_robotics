@@ -1,0 +1,7 @@
+{
+  "elapsed_ms": 5012,
+  "event": "worker_exit",
+  "exit_code": 137,
+  "schema": "frob.wm.ipc/1",
+  "watchdog_limit_ms": 5000
+}

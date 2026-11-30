@@ -1,0 +1,6 @@
+{
+  "determinism_class": "D2",
+  "repeat_max_abs_diff": 0.0042,
+  "schema": "frob.wm.infer.out/1",
+  "tolerance": 1e-05
+}

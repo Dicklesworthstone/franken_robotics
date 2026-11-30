@@ -1,0 +1,344 @@
+//! Exact `f64` Ackermann & Coulomb friction-circle physics-lawfulness auditor (`UWM-01`, `KA-266`).
+//!
+//! Scores predicted ego trajectories `[(x_m, y_m, t_s)]` against:
+//! - Exact Ackermann nonholonomic turning-radius & curvature limit (`kappa_max = tan(delta_max) / L`,
+//!   `R_min = L / tan(delta_max)`), using exact signed Menger curvature on consecutive waypoint triples.
+//! - Exact Coulomb friction circle (`sqrt(a_x^2 + a_y^2) <= mu * g`), decomposing tangential
+//!   acceleration `a_x` and normal/centripetal acceleration `a_y = v_arc^2 * kappa`.
+//! - Exact Coulomb stopping-distance bound (`d_min = v_0^2 / (2 * mu * g)`), flagging
+//!   `impossible-stop` when deceleration or stopping distance violates friction, and
+//!   `phantom-cornering` when lateral acceleration exceeds `mu * g`.
+//!
+//! Determinism D0; zero `unsafe`.
+
+use crate::WorldModelError;
+
+/// Standard Earth gravity (`m/s^2`, ISO 80000-3).
+pub const STANDARD_GRAVITY_MPS2: f64 = 9.80665;
+
+/// Planar Ackermann vehicle kinematic & actuator envelope parameters.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct VehicleKinematics {
+    pub profile_name: &'static str,
+    /// Wheelbase `L` in meters.
+    pub wheelbase_m: f64,
+    /// Track width `w` in meters.
+    pub track_width_m: f64,
+    /// Maximum front-wheel steering angle `delta_max` in radians.
+    pub max_steer_rad: f64,
+    /// Maximum steering rate `delta_dot_max` in `rad/s`.
+    pub max_steer_rate_rad_s: f64,
+    /// Maximum longitudinal acceleration (`m/s^2`).
+    pub max_accel_mps2: f64,
+    /// Maximum longitudinal braking deceleration (`m/s^2`).
+    pub max_brake_mps2: f64,
+}
+
+impl VehicleKinematics {
+    /// `ZOO-ackermann` / `KA-266` canonical reference rover (`L = 0.50 m, w = 0.40 m, delta_max = 35 deg`).
+    #[must_use]
+    pub fn zoo_ackermann() -> Self {
+        Self {
+            profile_name: "zoo-ackermann",
+            wheelbase_m: 0.50,
+            track_width_m: 0.40,
+            max_steer_rad: 35.0_f64.to_radians(),
+            max_steer_rate_rad_s: 2.0,
+            max_accel_mps2: 4.0,
+            max_brake_mps2: 8.0,
+        }
+    }
+
+    /// Standard passenger car profile (`L = 2.75 m, w = 1.85 m, delta_max = 35 deg`).
+    #[must_use]
+    pub fn passenger_car() -> Self {
+        Self {
+            profile_name: "passenger-car",
+            wheelbase_m: 2.75,
+            track_width_m: 1.85,
+            max_steer_rad: 35.0_f64.to_radians(),
+            max_steer_rate_rad_s: 0.8,
+            max_accel_mps2: 5.0,
+            max_brake_mps2: 10.0,
+        }
+    }
+
+    /// Exact minimum turning radius `R_min = L / tan(delta_max)` (`m`).
+    #[must_use]
+    pub fn min_turn_radius_m(&self) -> f64 {
+        self.wheelbase_m / self.max_steer_rad.tan()
+    }
+
+    /// Exact maximum Ackermann curvature `kappa_max = tan(delta_max) / L` (`1/m`).
+    #[must_use]
+    pub fn max_curvature_inv_m(&self) -> f64 {
+        self.max_steer_rad.tan() / self.wheelbase_m
+    }
+}
+
+/// One timestamped 2D waypoint along a predicted trajectory.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TrajectoryPoint {
+    pub x_m: f64,
+    pub y_m: f64,
+    pub t_s: f64,
+}
+
+/// Per-trajectory physics-lawfulness score with explicit SI units.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PhysicsLawfulnessScore {
+    pub trajectory_id: String,
+    pub mu: f64,
+    pub gravity_mps2: f64,
+    pub friction_limit_mps2: f64,
+    pub max_curvature_limit_inv_m: f64,
+    pub observed_max_curvature_inv_m: f64,
+    pub max_curvature_violation_inv_m: f64,
+    pub observed_max_accel_norm_mps2: f64,
+    pub max_friction_violation_mps2: f64,
+    pub mean_friction_violation_mps2: f64,
+    pub max_lateral_accel_mps2: f64,
+    pub max_braking_decel_mps2: f64,
+    pub stopping_distance_shortfall_m: f64,
+    pub impossible_stop: bool,
+    pub phantom_cornering: bool,
+    pub ackermann_infeasible: bool,
+    pub samples_evaluated: usize,
+}
+
+impl PhysicsLawfulnessScore {
+    #[must_use]
+    pub fn is_physically_lawful(&self, tol: f64) -> bool {
+        self.max_curvature_violation_inv_m <= tol
+            && self.max_friction_violation_mps2 <= tol
+            && self.stopping_distance_shortfall_m <= tol
+            && !self.impossible_stop
+            && !self.phantom_cornering
+            && !self.ackermann_infeasible
+    }
+}
+
+/// Exact signed Menger curvature through three 2D points `(p0, p1, p2)` (`1/m`).
+#[must_use]
+pub fn menger_curvature(p0: [f64; 2], p1: [f64; 2], p2: [f64; 2]) -> f64 {
+    let dx1 = p1[0] - p0[0];
+    let dy1 = p1[1] - p0[1];
+    let dx2 = p2[0] - p1[0];
+    let dy2 = p2[1] - p1[1];
+    let dx3 = p2[0] - p0[0];
+    let dy3 = p2[1] - p0[1];
+    let a = dx1.hypot(dy1);
+    let b = dx2.hypot(dy2);
+    let c = dx3.hypot(dy3);
+    let denom = a * b * c;
+    if denom <= 1e-15 {
+        return 0.0;
+    }
+    let cross = dx1 * dy2 - dy1 * dx2;
+    (2.0 * cross) / denom
+}
+
+/// Convert chord length `chord_m` over curvature `kappa` into exact circular arc length (`m`).
+#[must_use]
+fn chord_to_arc_length(chord_m: f64, kappa: f64) -> f64 {
+    let ak = kappa.abs();
+    if ak <= 1e-12 || chord_m <= 1e-15 {
+        return chord_m;
+    }
+    let half = (0.5 * chord_m * ak).min(1.0);
+    (2.0 * half.asin()) / ak
+}
+
+/// Audit a single predicted 2D trajectory against exact Ackermann kinematics & Coulomb friction (`wm.audit-physics`).
+pub fn audit_trajectory(
+    trajectory_id: impl Into<String>,
+    points: &[TrajectoryPoint],
+    vehicle: &VehicleKinematics,
+    mu: f64,
+    gravity_mps2: f64,
+) -> Result<PhysicsLawfulnessScore, WorldModelError> {
+    if points.len() < 3 {
+        return Err(WorldModelError::PhysicsAuditInput {
+            detail: format!(
+                "audit_trajectory requires >= 3 points, got {}",
+                points.len()
+            ),
+        });
+    }
+    if !(mu.is_finite() && mu > 0.0 && gravity_mps2.is_finite() && gravity_mps2 > 0.0) {
+        return Err(WorldModelError::PhysicsAuditInput {
+            detail: format!("mu ({mu}) and gravity ({gravity_mps2}) must be finite and > 0"),
+        });
+    }
+    for w in points.windows(2) {
+        if !(w[1].t_s.is_finite() && w[0].t_s.is_finite() && w[1].t_s > w[0].t_s) {
+            return Err(WorldModelError::PhysicsAuditInput {
+                detail: "trajectory timestamps must be strictly increasing and finite".to_owned(),
+            });
+        }
+    }
+
+    let friction_limit = mu * gravity_mps2;
+    let kappa_max = vehicle.max_curvature_inv_m();
+
+    let mut obs_max_kappa = 0.0_f64;
+    let mut max_curv_viol = 0.0_f64;
+    let mut obs_max_accel = 0.0_f64;
+    let mut max_fric_viol = 0.0_f64;
+    let mut sum_fric_viol = 0.0_f64;
+    let mut max_lat_accel = 0.0_f64;
+    let mut max_brake_decel = 0.0_f64;
+    let mut total_arc_m = 0.0_f64;
+
+    let mut speeds = Vec::with_capacity(points.len() - 1);
+    let mut seg_dts = Vec::with_capacity(points.len() - 1);
+
+    // Pre-pass interior curvatures so each segment's arc speed is exact on circular arcs.
+    let mut interior_kappas = vec![0.0_f64; points.len()];
+    for k in 1..(points.len() - 1) {
+        let p0 = [points[k - 1].x_m, points[k - 1].y_m];
+        let p1 = [points[k].x_m, points[k].y_m];
+        let p2 = [points[k + 1].x_m, points[k + 1].y_m];
+        interior_kappas[k] = menger_curvature(p0, p1, p2);
+    }
+
+    for i in 0..(points.len() - 1) {
+        let dt = points[i + 1].t_s - points[i].t_s;
+        let chord = (points[i + 1].x_m - points[i].x_m).hypot(points[i + 1].y_m - points[i].y_m);
+        let seg_kappa = if i == 0 {
+            interior_kappas[1]
+        } else if i == points.len() - 2 {
+            interior_kappas[points.len() - 2]
+        } else {
+            0.5 * (interior_kappas[i] + interior_kappas[i + 1])
+        };
+        let arc = chord_to_arc_length(chord, seg_kappa);
+        total_arc_m += arc;
+        speeds.push(arc / dt);
+        seg_dts.push(dt);
+    }
+
+    let n_eval = points.len() - 2;
+    for k in 1..(points.len() - 1) {
+        let kappa = interior_kappas[k];
+        let abs_k = kappa.abs();
+        if abs_k > obs_max_kappa {
+            obs_max_kappa = abs_k;
+        }
+        let curv_viol = (abs_k - kappa_max).max(0.0);
+        if curv_viol > max_curv_viol {
+            max_curv_viol = curv_viol;
+        }
+
+        let v_prev = speeds[k - 1];
+        let v_next = speeds[k];
+        let v_mid = 0.5 * (v_prev + v_next);
+        let dt_mid = 0.5 * (seg_dts[k - 1] + seg_dts[k]);
+        let ax = (v_next - v_prev) / dt_mid;
+        let ay = v_mid * v_mid * kappa;
+
+        if ay.abs() > max_lat_accel {
+            max_lat_accel = ay.abs();
+        }
+        if -ax > max_brake_decel {
+            max_brake_decel = -ax;
+        }
+
+        let a_norm = ax.hypot(ay);
+        if a_norm > obs_max_accel {
+            obs_max_accel = a_norm;
+        }
+        let fric_viol = (a_norm - friction_limit).max(0.0);
+        if fric_viol > max_fric_viol {
+            max_fric_viol = fric_viol;
+        }
+        sum_fric_viol += fric_viol;
+    }
+
+    // Exact stopping-distance check when the trajectory decelerates substantially toward rest.
+    // Reconstruct initial speed v0 from first two segments (linearly extrapolating back by dt/2)
+    // when decelerating smoothly, so constant-decel stopping curves hit exact analytical v0.
+    let v0_est = if speeds.len() >= 2 && speeds[1] < speeds[0] {
+        let a_init = (speeds[1] - speeds[0]) / (0.5 * (seg_dts[0] + seg_dts[1]));
+        (speeds[0] - 0.5 * a_init * seg_dts[0]).max(speeds[0])
+    } else {
+        speeds[0]
+    };
+    let v_end = *speeds.last().unwrap_or(&0.0);
+    let stopping_distance_shortfall_m = if v0_est > 0.5 && v_end <= 0.1 * v0_est {
+        let d_min_required = (v0_est * v0_est - v_end * v_end).max(0.0) / (2.0 * friction_limit);
+        (d_min_required - total_arc_m).max(0.0)
+    } else {
+        0.0
+    };
+
+    let eps = 1e-6;
+    let impossible_stop =
+        (max_brake_decel - friction_limit) > eps || stopping_distance_shortfall_m > eps;
+    let phantom_cornering = (max_lat_accel - friction_limit) > eps;
+    let ackermann_infeasible = max_curv_viol > eps;
+
+    Ok(PhysicsLawfulnessScore {
+        trajectory_id: trajectory_id.into(),
+        mu,
+        gravity_mps2,
+        friction_limit_mps2: friction_limit,
+        max_curvature_limit_inv_m: kappa_max,
+        observed_max_curvature_inv_m: obs_max_kappa,
+        max_curvature_violation_inv_m: max_curv_viol,
+        observed_max_accel_norm_mps2: obs_max_accel,
+        max_friction_violation_mps2: max_fric_viol,
+        mean_friction_violation_mps2: sum_fric_viol / (n_eval as f64),
+        max_lateral_accel_mps2: max_lat_accel,
+        max_braking_decel_mps2: max_brake_decel,
+        stopping_distance_shortfall_m,
+        impossible_stop,
+        phantom_cornering,
+        ackermann_infeasible,
+        samples_evaluated: n_eval,
+    })
+}
+
+/// Generate a constant-speed circular arc trajectory for known-answer testing and scenario evaluation.
+#[must_use]
+pub fn sample_circular_arc(
+    radius_m: f64,
+    speed_mps: f64,
+    dt_s: f64,
+    num_steps: usize,
+) -> Vec<TrajectoryPoint> {
+    let omega = speed_mps / radius_m;
+    (0..num_steps)
+        .map(|k| {
+            let t = (k as f64) * dt_s;
+            let theta = omega * t;
+            TrajectoryPoint {
+                x_m: radius_m * theta.sin(),
+                y_m: radius_m * (1.0 - theta.cos()),
+                t_s: t,
+            }
+        })
+        .collect()
+}
+
+/// Generate a constant-deceleration straight-line stopping trajectory from `v0_mps` over `stop_dist_m`.
+#[must_use]
+pub fn sample_constant_decel_stop(
+    v0_mps: f64,
+    stop_dist_m: f64,
+    num_steps: usize,
+) -> Vec<TrajectoryPoint> {
+    let a = (v0_mps * v0_mps) / (2.0 * stop_dist_m);
+    let t_total = v0_mps / a;
+    let dt = t_total / ((num_steps.saturating_sub(1)).max(1) as f64);
+    (0..num_steps)
+        .map(|k| {
+            let t = (k as f64) * dt;
+            TrajectoryPoint {
+                x_m: v0_mps * t - 0.5 * a * t * t,
+                y_m: 0.0,
+                t_s: t,
+            }
+        })
+        .collect()
+}

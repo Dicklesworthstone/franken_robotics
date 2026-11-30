@@ -1,0 +1,7 @@
+# synthetic: NWM-REF FROB-REF-514 (wm-determinism-drift) fixture sidecar
+code = "FROB-REF-514"
+slug = "wm-determinism-drift"
+fixture = "ref_514.json"
+pointer = "/determinism/max_abs_diff"
+observed = "max_abs_diff=0.0042"
+required = "<=1e-5"

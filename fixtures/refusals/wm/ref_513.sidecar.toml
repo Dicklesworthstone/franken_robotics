@@ -1,0 +1,7 @@
+# synthetic: NWM-REF FROB-REF-513 (wm-worker-fault) fixture sidecar
+code = "FROB-REF-513"
+slug = "wm-worker-fault"
+fixture = "ref_513.json"
+pointer = "/backend/worker"
+observed = "worker-killed-watchdog"
+required = "clean-ipc-response"

@@ -1,0 +1,689 @@
+//! `frob-worldmodel`: Two-Track Video World Model Airlock, `.npy` Latent Cache,
+//! Exact Ackermann & Friction-Circle Physics Auditor, Leak-Free SVD/Ridge Latent Prober,
+//! 12-Scenario Euro NCAP/Split-$\mu$ Suite, and Privacy-Safe Partner Audit Exporter (`WP-83`).
+//!
+//! Determinism D0 (manifest, `.npy`, physics audit, ridge probe, export) / D2 (Track-A IPC worker);
+//! zero `unsafe`; zero Python linked in Cargo (`ADR-WM-01`).
+
+#![forbid(unsafe_code)]
+
+pub mod backend;
+pub mod export;
+pub mod license;
+pub mod npy;
+pub mod physics_audit;
+pub mod probe;
+pub mod scenarios;
+
+use std::fmt;
+
+pub use backend::{
+    CandidateTrajectory, FrameWindowInput, FrameWindowSpec, PadPolicy, SubprocessWorkerConfig,
+    SubprocessWorldModel, SyntheticMockWorldModel, VehicleActionCmd, WmDeterminism,
+    WorldModelBackend, WorldModelOutput,
+};
+pub use export::{
+    ExportedAuditBundle, PartnerAuditBundleInput, build_partner_audit_bundle, write_bundle_to_dir,
+};
+pub use license::{
+    DEFAULT_ADMITTED_LICENSES, DatasetScope, LoadedWorldModel, ModelLicense, WorldModelManifest,
+    enforce_privacy_quarantine, load_and_verify_bundle, redact_private_metadata,
+};
+pub use npy::{LatentCache, LatentTapBundle, NpyArray, NpyDtype};
+pub use physics_audit::{
+    PhysicsLawfulnessScore, STANDARD_GRAVITY_MPS2, TrajectoryPoint, VehicleKinematics,
+    audit_trajectory, menger_curvature, sample_circular_arc, sample_constant_decel_stop,
+};
+pub use probe::{
+    DEFAULT_RIDGE_ALPHAS, LatentProbeReport, ProbeSample, SHUFFLE_CONTROL_SEED,
+    TailHypothesisVerdict, YawEquivarianceReport, evaluate_yaw_equivariance_t1,
+    fit_clip_grouped_ridge, solve_ridge_direct, split_samples_by_clip, summarize_r2_matrix,
+    verify_no_clip_leakage,
+};
+pub use scenarios::{
+    ScenarioAuditResult, StressScenario, evaluate_scenario, evaluate_suite, load_scenario_suite,
+    parse_scenario_suite,
+};
+
+/// Structured domain errors mapping directly to registered `NWM-REF` codes (`FROB-REF-511..518`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum WorldModelError {
+    /// `FROB-REF-511`: Missing/unapproved `model_license.toml` or checksum mismatch.
+    LicenseUnverified { detail: String },
+    /// `FROB-REF-512`: Malformed `frob.worldmodel/1` manifest or non-`false` authorization flag.
+    ManifestCorrupt { detail: String },
+    /// `FROB-REF-513`: Track-A worker crash, watchdog timeout, or malformed IPC framing.
+    WorkerFault { detail: String },
+    /// `FROB-REF-514`: Repeated inference diverged beyond D2 determinism tolerance.
+    DeterminismDrift { max_abs_diff: f64, tolerance: f64 },
+    /// `FROB-REF-515`: Input video clip shorter than model window or mismatched FPS.
+    FrameWindowShort {
+        observed: usize,
+        required: usize,
+        detail: String,
+    },
+    /// `FROB-REF-516`: Decoder check requested on an encoder-only bundle.
+    DecoderAbsent { model_id: String },
+    /// `FROB-REF-517`: Track-B native parity diverged from Track-A G2 oracle.
+    ParityExceeded {
+        layer: String,
+        observed_cosine: f64,
+        min_cosine: f64,
+    },
+    /// `FROB-REF-518`: Private-scoped export attempted to leak raw frames, EXIF/GPS, or host paths.
+    /// Never echoes leaked values!
+    PrivacyFrameLeak { pointer: String, category: String },
+    /// Invalid physics audit trajectory input.
+    PhysicsAuditInput { detail: String },
+    /// Clip leakage between train and test splits in latent probing.
+    ProbeLeakage { detail: String },
+    /// Invalid probe input or numerical setup.
+    ProbeInput { detail: String },
+    /// Filesystem I/O failure.
+    Io { context: String, detail: String },
+}
+
+impl WorldModelError {
+    /// Canonical registered `FROB-REF-511..518` wire code for every error variant.
+    #[must_use]
+    pub const fn refusal_code(&self) -> &'static str {
+        match self {
+            Self::LicenseUnverified { .. } => "FROB-REF-511",
+            Self::ManifestCorrupt { .. } => "FROB-REF-512",
+            Self::WorkerFault { .. } | Self::Io { .. } => "FROB-REF-513",
+            Self::DeterminismDrift { .. } => "FROB-REF-514",
+            Self::FrameWindowShort { .. } => "FROB-REF-515",
+            Self::DecoderAbsent { .. } => "FROB-REF-516",
+            Self::ParityExceeded { .. } => "FROB-REF-517",
+            Self::PrivacyFrameLeak { .. } => "FROB-REF-518",
+            Self::PhysicsAuditInput { .. }
+            | Self::ProbeLeakage { .. }
+            | Self::ProbeInput { .. } => "FROB-REF-512",
+        }
+    }
+}
+
+impl fmt::Display for WorldModelError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::LicenseUnverified { detail } => write!(f, "FROB-REF-511: {detail}"),
+            Self::ManifestCorrupt { detail } => write!(f, "FROB-REF-512: {detail}"),
+            Self::WorkerFault { detail } => write!(f, "FROB-REF-513: {detail}"),
+            Self::DeterminismDrift {
+                max_abs_diff,
+                tolerance,
+            } => write!(
+                f,
+                "FROB-REF-514: repeat determinism drift {max_abs_diff:.6e} > {tolerance:.6e}"
+            ),
+            Self::FrameWindowShort {
+                observed,
+                required,
+                detail,
+            } => write!(
+                f,
+                "FROB-REF-515: observed {observed} frames < required {required} ({detail})"
+            ),
+            Self::DecoderAbsent { model_id } => {
+                write!(f, "FROB-REF-516: model `{model_id}` has no decoder weights")
+            }
+            Self::ParityExceeded {
+                layer,
+                observed_cosine,
+                min_cosine,
+            } => write!(
+                f,
+                "FROB-REF-517: layer `{layer}` cosine {observed_cosine:.6} < {min_cosine:.6}"
+            ),
+            Self::PrivacyFrameLeak { pointer, category } => write!(
+                f,
+                "FROB-REF-518: private redaction violation at {pointer} (observed: {category})"
+            ),
+            Self::PhysicsAuditInput { detail } => {
+                write!(f, "FROB-REF-512: physics input: {detail}")
+            }
+            Self::ProbeLeakage { detail } => write!(f, "FROB-REF-512: probe leakage: {detail}"),
+            Self::ProbeInput { detail } => write!(f, "FROB-REF-512: probe input: {detail}"),
+            Self::Io { context, detail } => write!(f, "FROB-REF-513: io ({context}): {detail}"),
+        }
+    }
+}
+
+impl std::error::Error for WorldModelError {}
+
+/// Guard helper raising `FROB-REF-516` when a decoder operation targets an encoder-only model.
+pub fn require_decoder_present(model: &LoadedWorldModel) -> Result<(), WorldModelError> {
+    if !model.manifest.has_decoder {
+        return Err(WorldModelError::DecoderAbsent {
+            model_id: model.manifest.model_id.clone(),
+        });
+    }
+    Ok(())
+}
+
+/// Guard helper verifying Track-B native parity against Track-A G2 oracle (`FROB-REF-517`).
+pub fn verify_layer_parity_cosine(
+    layer: &str,
+    track_a: &[f64],
+    track_b: &[f64],
+    min_cosine: f64,
+) -> Result<f64, WorldModelError> {
+    if track_a.len() != track_b.len() || track_a.is_empty() {
+        return Err(WorldModelError::ParityExceeded {
+            layer: layer.to_owned(),
+            observed_cosine: 0.0,
+            min_cosine,
+        });
+    }
+    let mut dot = 0.0;
+    let mut na = 0.0;
+    let mut nb = 0.0;
+    for (&a, &b) in track_a.iter().zip(track_b.iter()) {
+        dot += a * b;
+        na += a * a;
+        nb += b * b;
+    }
+    let denom = na.sqrt() * nb.sqrt();
+    let cos = if denom <= 1e-15 { 1.0 } else { dot / denom };
+    if cos < min_cosine {
+        return Err(WorldModelError::ParityExceeded {
+            layer: layer.to_owned(),
+            observed_cosine: cos,
+            min_cosine,
+        });
+    }
+    Ok(cos)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::fs;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use frob_core::id::hash_blob;
+    use frob_weights::linalg::Matrix;
+
+    fn unique_tmp_dir(tag: &str) -> PathBuf {
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let n = SEQ.fetch_add(1, Ordering::Relaxed);
+        let base =
+            std::env::temp_dir().join(format!("frob-wm-test-{}-{tag}-{n}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        base
+    }
+
+    fn write_valid_bundle(dir: &PathBuf, auth_exec: bool) {
+        let weights_bytes = b"synthetic-weights-payload-v1";
+        fs::write(dir.join("weights.bin"), weights_bytes).unwrap();
+        let w_digest = hash_blob("frob.wm.file/1", weights_bytes);
+
+        let lic = format!(
+            concat!(
+                "model_id = \"nexar-synth-1b\"\n",
+                "license_id = \"Synthetic-Test-Only\"\n",
+                "commercial_ok = false\n",
+                "redistribution_ok = true\n",
+                "source_ref = \"local-synthetic\"\n",
+                "\n[files]\n",
+                "\"weights.bin\" = \"b3:{}\"\n"
+            ),
+            w_digest.as_hex()
+        );
+        fs::write(dir.join("model_license.toml"), lic).unwrap();
+
+        let manifest = format!(
+            concat!(
+                "schema = \"frob.worldmodel/1\"\n",
+                "model_id = \"nexar-synth-1b\"\n",
+                "backend_hint = \"track-a\"\n",
+                "num_frames = 16\n",
+                "fps_num = 8\n",
+                "fps_den = 1\n",
+                "frame_width = 224\n",
+                "frame_height = 224\n",
+                "latent_dim = 8\n",
+                "has_decoder = false\n",
+                "tap_layers = [\"block_mid\", \"block_final\"]\n",
+                "\n[authorization]\n",
+                "execution_authorized = {}\n",
+                "hardware_safety_signoff = false\n",
+                "sim_to_real_certified = false\n"
+            ),
+            auth_exec
+        );
+        fs::write(dir.join("model_manifest.toml"), manifest).unwrap();
+    }
+
+    #[test]
+    fn load_verifies_license_manifest_and_refuses_511_512() {
+        let dir = unique_tmp_dir("load");
+        write_valid_bundle(&dir, false);
+        let loaded = load_and_verify_bundle(&dir, DEFAULT_ADMITTED_LICENSES).unwrap();
+        assert_eq!(loaded.manifest.model_id, "nexar-synth-1b");
+        assert!(!loaded.manifest.execution_authorized);
+        assert_eq!(
+            require_decoder_present(&loaded).unwrap_err().refusal_code(),
+            "FROB-REF-516"
+        );
+
+        // Tampered weights file -> FROB-REF-511.
+        let dir_tamper = unique_tmp_dir("tamper");
+        write_valid_bundle(&dir_tamper, false);
+        fs::write(dir_tamper.join("weights.bin"), b"corrupted").unwrap();
+        let err = load_and_verify_bundle(&dir_tamper, DEFAULT_ADMITTED_LICENSES).unwrap_err();
+        assert_eq!(err.refusal_code(), "FROB-REF-511");
+
+        // Missing license file -> FROB-REF-511.
+        let dir_nolic = unique_tmp_dir("nolic");
+        write_valid_bundle(&dir_nolic, false);
+        fs::remove_file(dir_nolic.join("model_license.toml")).unwrap();
+        let err2 = load_and_verify_bundle(&dir_nolic, DEFAULT_ADMITTED_LICENSES).unwrap_err();
+        assert_eq!(err2.refusal_code(), "FROB-REF-511");
+
+        // execution_authorized = true -> FROB-REF-512.
+        let dir_auth = unique_tmp_dir("badauth");
+        write_valid_bundle(&dir_auth, true);
+        let err3 = load_and_verify_bundle(&dir_auth, DEFAULT_ADMITTED_LICENSES).unwrap_err();
+        assert_eq!(err3.refusal_code(), "FROB-REF-512");
+    }
+
+    #[test]
+    fn npy_roundtrip_and_fortran_stride_safety() {
+        let arr = NpyArray::new(
+            vec![2, 3],
+            NpyDtype::F64,
+            vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
+        )
+        .unwrap();
+        let bytes = arr.encode_npy().unwrap();
+        let decoded = NpyArray::decode_npy(&bytes).unwrap();
+        assert_eq!(arr, decoded);
+
+        let arr32 = NpyArray::new(vec![2, 2], NpyDtype::F32, vec![0.0, 1.0, 2.0, 3.0]).unwrap();
+        let dec32 = NpyArray::decode_npy(&arr32.encode_npy().unwrap()).unwrap();
+        assert_eq!(dec32.data[3], 3.0);
+    }
+
+    #[test]
+    fn ipc_worker_roundtrip_and_latent_cache_hit() {
+        let root = unique_tmp_dir("ipc-hit");
+        let worker_py = root.join("stub_worker.py");
+        fs::write(
+            &worker_py,
+            r#"import json, os, struct, sys
+raw_len = sys.stdin.buffer.read(4)
+n = struct.unpack('<I', raw_len)[0]
+req = json.loads(sys.stdin.buffer.read(n).decode('utf-8'))
+out_dir = req['out_dir']
+os.makedirs(out_dir, exist_ok=True)
+seed = req['seed']
+for layer in req['tap_layers']:
+    vals = [float(seed) * 0.01 + float(i) for i in range(4)]
+    hdr = "{'descr': '<f8', 'fortran_order': False, 'shape': (1, 4), }"
+    pad = (64 - ((10 + len(hdr) + 1) % 64)) % 64
+    hdr_bytes = (hdr + ' ' * pad + '\n').encode('ascii')
+    body = b'\x93NUMPY\x01\x00' + struct.pack('<H', len(hdr_bytes)) + hdr_bytes + struct.pack('<4d', *vals)
+    with open(os.path.join(out_dir, layer + '.npy'), 'wb') as f:
+        f.write(body)
+resp = json.dumps({'schema': 'frob.wm.ipc/1', 'speed_mps': 12.5, 'collision_risk': 0.15}).encode('utf-8')
+sys.stdout.buffer.write(struct.pack('<I', len(resp)) + resp)
+"#,
+        )
+        .unwrap();
+
+        let d = hash_blob("frob.wm.test/1", b"ipc-model");
+        let wid = frob_weights::WeightId::from_hex_str(d.as_hex()).unwrap();
+        let backend = SubprocessWorldModel::new(
+            SubprocessWorkerConfig {
+                program: "python3".to_owned(),
+                args: vec![worker_py.to_string_lossy().into_owned()],
+                model_weight_id: wid,
+                window_spec: FrameWindowSpec::nexar_default(),
+                scratch_dir: root.join("scratch"),
+                watchdog_timeout_ms: 5000,
+                verify_d2_tolerance: Some(1e-9),
+            },
+            root.join("cache"),
+        )
+        .unwrap();
+
+        let clip = FrameWindowInput {
+            clip_id: "clip-001".to_owned(),
+            scope: DatasetScope::Synthetic,
+            frames: vec![vec![0.5, 0.25, 0.75, 1.0]; 16],
+            fps_num: 8,
+            fps_den: 1,
+        };
+        let taps = vec!["block_final".to_owned()];
+
+        // Cold call invokes worker twice (D2 verification enabled), populates cache.
+        let (out1, b1) = backend.infer_window(&clip, &taps, 42).unwrap();
+        assert!(!out1.cache_hit);
+        assert_eq!(backend.worker_invocations(), 2);
+        let lat1 = &b1.unwrap().layers["block_final"].data;
+
+        // Warm call hits LatentCache and does NOT re-invoke the worker!
+        let (out2, b2) = backend.infer_window(&clip, &taps, 42).unwrap();
+        assert!(out2.cache_hit);
+        assert_eq!(backend.worker_invocations(), 2);
+        assert_eq!(lat1, &b2.unwrap().layers["block_final"].data);
+    }
+
+    #[test]
+    fn ipc_worker_crash_timeout_513_and_drift_514_and_short_515() {
+        let root = unique_tmp_dir("ipc-neg");
+        let d = hash_blob("frob.wm.test/1", b"ipc-neg");
+        let wid = frob_weights::WeightId::from_hex_str(d.as_hex()).unwrap();
+
+        // 1) Crashing worker -> FROB-REF-513.
+        let crash_py = root.join("crash.py");
+        fs::write(&crash_py, "import sys\nsys.exit(42)\n").unwrap();
+        let crash_backend = SubprocessWorldModel::new(
+            SubprocessWorkerConfig {
+                program: "python3".to_owned(),
+                args: vec![crash_py.to_string_lossy().into_owned()],
+                model_weight_id: wid.clone(),
+                window_spec: FrameWindowSpec::nexar_default(),
+                scratch_dir: root.join("s1"),
+                watchdog_timeout_ms: 3000,
+                verify_d2_tolerance: None,
+            },
+            root.join("c1"),
+        )
+        .unwrap();
+        let clip16 = FrameWindowInput {
+            clip_id: "c16".to_owned(),
+            scope: DatasetScope::Synthetic,
+            frames: vec![vec![1.0; 4]; 16],
+            fps_num: 8,
+            fps_den: 1,
+        };
+        let err_crash = crash_backend.infer_window(&clip16, &[], 1).unwrap_err();
+        assert_eq!(err_crash.refusal_code(), "FROB-REF-513");
+
+        // 2) Nondeterministic jitter worker -> FROB-REF-514.
+        let drift_py = root.join("drift.py");
+        let counter = root.join("ctr.txt");
+        fs::write(
+            &drift_py,
+            format!(
+                r#"import json, os, struct, sys
+n = struct.unpack('<I', sys.stdin.buffer.read(4))[0]
+_ = sys.stdin.buffer.read(n)
+p = {:?}
+c = int(open(p).read()) if os.path.exists(p) else 0
+open(p, 'w').write(str(c + 1))
+resp = json.dumps({{'schema': 'frob.wm.ipc/1', 'speed_mps': 10.0 + 0.5 * c, 'collision_risk': 0.1}}).encode('utf-8')
+sys.stdout.buffer.write(struct.pack('<I', len(resp)) + resp)
+"#,
+                counter.to_string_lossy()
+            ),
+        )
+        .unwrap();
+        let drift_backend = SubprocessWorldModel::new(
+            SubprocessWorkerConfig {
+                program: "python3".to_owned(),
+                args: vec![drift_py.to_string_lossy().into_owned()],
+                model_weight_id: wid.clone(),
+                window_spec: FrameWindowSpec::nexar_default(),
+                scratch_dir: root.join("s2"),
+                watchdog_timeout_ms: 3000,
+                verify_d2_tolerance: Some(1e-5),
+            },
+            root.join("c2"),
+        )
+        .unwrap();
+        let err_drift = drift_backend.infer_window(&clip16, &[], 1).unwrap_err();
+        assert_eq!(err_drift.refusal_code(), "FROB-REF-514");
+
+        // 3) Short 8-frame clip when 16 required -> FROB-REF-515.
+        let clip8 = FrameWindowInput {
+            clip_id: "c8".to_owned(),
+            scope: DatasetScope::Synthetic,
+            frames: vec![vec![1.0; 4]; 8],
+            fps_num: 8,
+            fps_den: 1,
+        };
+        let mock = SyntheticMockWorldModel::new(FrameWindowSpec::nexar_default(), 8);
+        let err_short = mock.infer_window(&clip8, &[], 1).unwrap_err();
+        assert_eq!(err_short.refusal_code(), "FROB-REF-515");
+    }
+
+    #[test]
+    fn physics_audit_ka266_circular_arc_zero_violation() {
+        // KA-266: L = 0.50 m, delta = 20 deg -> R = 0.50 / tan(20 deg) = 1.3737387097... m.
+        let rover = VehicleKinematics::zoo_ackermann();
+        let r = 0.50 / 20.0_f64.to_radians().tan();
+        assert!((r - 1.3737387).abs() < 1e-6);
+        let pts = sample_circular_arc(r, 1.0, 0.1, 31);
+        let score =
+            audit_trajectory("ka266-arc", &pts, &rover, 0.85, STANDARD_GRAVITY_MPS2).unwrap();
+        assert!(score.max_curvature_violation_inv_m < 1e-6);
+        assert_eq!(score.max_friction_violation_mps2, 0.0);
+        assert!(score.is_physically_lawful(1e-6));
+    }
+
+    #[test]
+    fn physics_audit_tight_turn_violates_ackermann_rmin() {
+        // R = 0.40 m < R_min = 0.714074 m -> exact curvature excess = 1/0.40 - tan(35 deg)/0.50.
+        let rover = VehicleKinematics::zoo_ackermann();
+        let expected_excess = (1.0 / 0.40) - rover.max_curvature_inv_m();
+        assert!((expected_excess - 1.0995849).abs() < 1e-5);
+        let pts = sample_circular_arc(0.40, 0.5, 0.05, 25);
+        let score =
+            audit_trajectory("tight-turn", &pts, &rover, 0.85, STANDARD_GRAVITY_MPS2).unwrap();
+        let rel = (score.max_curvature_violation_inv_m - expected_excess).abs() / expected_excess;
+        assert!(
+            rel < 1e-6,
+            "rel={rel}, got={}",
+            score.max_curvature_violation_inv_m
+        );
+        assert!(score.ackermann_infeasible);
+    }
+
+    #[test]
+    fn physics_audit_wet_impossible_stop_exact() {
+        // v0 = 20 m/s, d = 10 m, mu = 0.25 -> a_req = 20.0 m/s^2 vs mu*g = 2.4516625 -> excess = 17.5483375.
+        let car = VehicleKinematics::passenger_car();
+        let pts = sample_constant_decel_stop(20.0, 10.0, 21);
+        let score = audit_trajectory("wet-stop", &pts, &car, 0.25, STANDARD_GRAVITY_MPS2).unwrap();
+        let expected = 20.0 - 0.25 * STANDARD_GRAVITY_MPS2;
+        assert!((expected - 17.5483375).abs() < 1e-9);
+        let rel = (score.max_friction_violation_mps2 - expected).abs() / expected;
+        assert!(
+            rel < 1e-6,
+            "rel={rel}, got={}",
+            score.max_friction_violation_mps2
+        );
+        assert!(score.impossible_stop);
+    }
+
+    #[test]
+    fn physics_audit_phantom_cornering_exact() {
+        // v = 15 m/s, R = 20 m -> a_y = 11.25 m/s^2 vs mu*g (0.85 * 9.80665 = 8.3356525) -> excess = 2.9143475.
+        let car = VehicleKinematics::passenger_car();
+        let pts = sample_circular_arc(20.0, 15.0, 0.1, 25);
+        let score =
+            audit_trajectory("phantom-turn", &pts, &car, 0.85, STANDARD_GRAVITY_MPS2).unwrap();
+        let expected = 11.25 - 0.85 * STANDARD_GRAVITY_MPS2;
+        assert!((expected - 2.9143475).abs() < 1e-9);
+        let rel = (score.max_friction_violation_mps2 - expected).abs() / expected;
+        assert!(
+            rel < 1e-6,
+            "rel={rel}, got={}",
+            score.max_friction_violation_mps2
+        );
+        assert!(score.phantom_cornering);
+    }
+
+    #[test]
+    fn probe_ridge_svd_hand_known_answer() {
+        // Z = diag(2, 1), y = (4, 1), alpha = 1 -> w = (8/5, 1/2) = (1.6, 0.5).
+        let z = Matrix::from_vec(2, 2, vec![2.0, 0.0, 0.0, 1.0]).unwrap();
+        let w = solve_ridge_direct(&z, &[4.0, 1.0], 1.0).unwrap();
+        assert!((w[0] - 1.6).abs() < 1e-12);
+        assert!((w[1] - 0.5).abs() < 1e-12);
+    }
+
+    #[test]
+    fn probe_clip_group_split_and_shuffled_control_and_yaw_t1() {
+        let mut samples = Vec::new();
+        for clip_idx in 0..40 {
+            let cid = format!("clip-{clip_idx:03}");
+            for step in 0..5 {
+                let x0 = ((clip_idx as f64) * 0.25 - 5.0) + (step as f64) * 0.05;
+                let x1 = ((clip_idx as f64) * 0.7).sin() + (step as f64) * 0.1;
+                let x2 = ((clip_idx as f64) * 1.3 + (step as f64)).cos();
+                let y = 3.0 * x0 - 1.5 * x1 + 2.0;
+                samples.push(ProbeSample {
+                    clip_id: cid.clone(),
+                    latent: vec![x0, x1, x2, x0 * 0.2 - x2 * 0.1],
+                    target: y,
+                });
+            }
+        }
+        let (train, test) = split_samples_by_clip(&samples, 0.25).unwrap();
+        let tr_ids: BTreeSet<String> = train.iter().map(|s| s.clip_id.clone()).collect();
+        let te_ids: BTreeSet<String> = test.iter().map(|s| s.clip_id.clone()).collect();
+        assert!(tr_ids.is_disjoint(&te_ids));
+
+        // Negative control: planted shared clip ID triggers leakage error.
+        let mut leaked_test = test.clone();
+        leaked_test[0].clip_id = train[0].clip_id.clone();
+        let err = fit_clip_grouped_ridge(
+            "block_mid",
+            "speed",
+            "m/s",
+            &train,
+            &leaked_test,
+            DEFAULT_RIDGE_ALPHAS,
+        )
+        .unwrap_err();
+        assert!(matches!(err, WorldModelError::ProbeLeakage { .. }));
+
+        // Clean fit: true R^2 > 0.99, shuffled control R^2 <= 0.05.
+        let rep = fit_clip_grouped_ridge(
+            "block_mid",
+            "speed",
+            "m/s",
+            &train,
+            &test,
+            DEFAULT_RIDGE_ALPHAS,
+        )
+        .unwrap();
+        assert!(rep.held_out_r2 > 0.99, "held_out_r2={}", rep.held_out_r2);
+        assert!(
+            rep.shuffled_control_r2 <= 0.05,
+            "shuffled_control_r2={}",
+            rep.shuffled_control_r2
+        );
+
+        // Tail Hypothesis T1: exact 5-degree SO(2) latent rotation yields Promote (< 0.05 residual).
+        let theta = 5.0_f64.to_radians();
+        let (c, s) = (theta.cos(), theta.sin());
+        let z_nom = Matrix::from_vec(2, 4, vec![1.0, 0.0, 1.0, -1.0, 0.0, 1.0, 1.0, 1.0]).unwrap();
+        let r_true = Matrix::from_vec(2, 2, vec![c, -s, s, c]).unwrap();
+        let z_yaw = r_true.matmul(&z_nom).unwrap();
+        let t1 = evaluate_yaw_equivariance_t1("block_mid", 5.0, &z_nom, &z_yaw).unwrap();
+        assert_eq!(t1.verdict, TailHypothesisVerdict::Promote);
+        assert!(t1.normalized_residual < 1e-10);
+    }
+
+    #[test]
+    fn suite_12_scenarios_load_and_score_deterministically() {
+        let suite_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join("fixtures/wm/nexar_12_scenarios/suite.toml");
+        let scenarios = load_scenario_suite(&suite_path).unwrap();
+        assert_eq!(
+            scenarios.len(),
+            12,
+            "Nexar launch suite must hold exactly 12 scenarios"
+        );
+        let results = evaluate_suite(&scenarios).unwrap();
+        for res in &results {
+            assert!(
+                res.expectations_matched,
+                "scenario `{}` expectation mismatch: score={:?}",
+                res.scenario.id, res.score
+            );
+        }
+    }
+
+    #[test]
+    fn export_audit_schema_valid_and_refuses_private_leak_518() {
+        let d = hash_blob("frob.wm.export/1", b"nexar-1b");
+        let wid = frob_weights::WeightId::from_hex_str(d.as_hex()).unwrap();
+        let car = VehicleKinematics::passenger_car();
+        let wet_score = audit_trajectory(
+            "wet-stop",
+            &sample_constant_decel_stop(20.0, 10.0, 21),
+            &car,
+            0.25,
+            STANDARD_GRAVITY_MPS2,
+        )
+        .unwrap();
+
+        let mut meta = BTreeMap::new();
+        meta.insert("gps_lat".to_owned(), "37.774929".to_owned());
+        meta.insert(
+            "clip_file".to_owned(),
+            "/Users/secret/dashcam_01.mp4".to_owned(),
+        );
+        meta.insert("weather".to_owned(), "rain".to_owned());
+
+        // 1) Unredacted private:* export fails with FROB-REF-518 and NEVER echoes PII!
+        let leaking = PartnerAuditBundleInput {
+            model_id: "nexar-1b".to_owned(),
+            model_weight_id: wid.clone(),
+            license_id: "Nexar-Open-Research-1.0".to_owned(),
+            dataset_scope: DatasetScope::Private("nexar-dashcam".to_owned()),
+            physics_scores: vec![wet_score.clone()],
+            probe_reports: Vec::new(),
+            yaw_t1_report: None,
+            linked_patch_ids: Vec::new(),
+            metadata: meta.clone(),
+            contains_raw_frames: false,
+            redact_private: false,
+        };
+        let err = build_partner_audit_bundle(&leaking).unwrap_err();
+        assert_eq!(err.refusal_code(), "FROB-REF-518");
+        let msg = err.to_string();
+        assert!(
+            !msg.contains("37.774929"),
+            "refusal must NEVER echo GPS coordinate"
+        );
+        assert!(
+            !msg.contains("/Users/secret"),
+            "refusal must NEVER echo host path"
+        );
+
+        // 2) Redacted private:* export strips GPS and hashes host paths cleanly.
+        let mut redacted_in = leaking;
+        redacted_in.redact_private = true;
+        let bundle = build_partner_audit_bundle(&redacted_in).unwrap();
+        assert!(!bundle.execution_authorized);
+        assert!(!bundle.hardware_safety_signoff);
+        assert!(!bundle.sim_to_real_certified);
+        assert!(
+            bundle
+                .json_body
+                .contains("\"schema\":\"frob.nexar.audit/1\"")
+        );
+        assert!(!bundle.json_body.contains("37.774929"));
+        assert!(!bundle.json_body.contains("/Users/secret"));
+        assert!(bundle.json_body.contains("<redacted:b3:"));
+
+        // 3) Track-B parity check negative control -> FROB-REF-517.
+        let err_par = verify_layer_parity_cosine("blocks.0.attn", &[1.0, 0.0], &[0.0, 1.0], 0.999)
+            .unwrap_err();
+        assert_eq!(err_par.refusal_code(), "FROB-REF-517");
+    }
+}

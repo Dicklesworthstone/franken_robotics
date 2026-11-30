@@ -1,0 +1,7 @@
+# synthetic: NWM-REF FROB-REF-518 (wm-privacy-frame-leak) fixture sidecar
+code = "FROB-REF-518"
+slug = "wm-privacy-frame-leak"
+fixture = "ref_518.json"
+pointer = "/export/redaction"
+observed = "private-frame-blob"
+required = "redacted-digests-and-metrics-only"

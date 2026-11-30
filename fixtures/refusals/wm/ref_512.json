@@ -1,0 +1,9 @@
+{
+  "authorization": {
+    "execution_authorized": true,
+    "hardware_safety_signoff": false,
+    "sim_to_real_certified": false
+  },
+  "model_id": "nexar-wm-1b",
+  "schema": "frob.worldmodel/1"
+}

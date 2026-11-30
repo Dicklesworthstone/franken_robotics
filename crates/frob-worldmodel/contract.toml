@@ -1,0 +1,31 @@
+[crate]
+name = "frob-worldmodel"
+layer = 4
+rank = 9
+plane = "decision"
+determinism = "D2"
+evidence = "Tested"
+gates = []
+refusals = [
+  "FROB-REF-511",
+  "FROB-REF-512",
+  "FROB-REF-513",
+  "FROB-REF-514",
+  "FROB-REF-515",
+  "FROB-REF-516",
+  "FROB-REF-517",
+  "FROB-REF-518",
+]
+
+[budgets]
+wall_ms = 5000
+memory_mib = 512
+
+[safe_mode]
+on_budget = "reference-path"
+on_calibration = "reference-path"
+
+[api.float_ok]
+"physics_audit::audit_trajectory" = "Exact f64 Menger curvature, Ackermann turning-radius, and Coulomb friction-circle violation metrics in SI units (m/s^2, 1/m, m)."
+"probe::fit_clip_grouped_ridge" = "Exact f64 SVD ridge regression, held-out R^2, RMSE, shuffled null control, and Tail Hypothesis T1 Procrustes yaw residual."
+"backend::WorldModelOutput" = "Predicted metric speed, collision risk probability, 2D ego trajectory waypoints, and vehicle action commands from world-model heads."

@@ -1,0 +1,7 @@
+# synthetic: NWM-REF FROB-REF-516 (wm-decoder-absent) fixture sidecar
+code = "FROB-REF-516"
+slug = "wm-decoder-absent"
+fixture = "ref_516.json"
+pointer = "/model/decoder"
+observed = "decoder=absent"
+required = "decoder=present"

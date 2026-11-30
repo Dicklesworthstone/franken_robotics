@@ -1,0 +1,7 @@
+# synthetic: NWM-REF FROB-REF-512 (wm-manifest-corrupt) fixture sidecar
+code = "FROB-REF-512"
+slug = "wm-manifest-corrupt"
+fixture = "ref_512.json"
+pointer = "/manifest"
+observed = "execution_authorized=true"
+required = "all-authorization-flags-false"

@@ -1,0 +1,6 @@
+{
+  "contains_raw_frame_blob": true,
+  "dataset_scope": "private:nexar-dashcam",
+  "redact_private": false,
+  "schema": "frob.wm.export_audit.in/1"
+}

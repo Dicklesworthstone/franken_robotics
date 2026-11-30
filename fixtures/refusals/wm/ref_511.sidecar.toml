@@ -1,0 +1,7 @@
+# synthetic: NWM-REF FROB-REF-511 (wm-license-unverified) fixture sidecar
+code = "FROB-REF-511"
+slug = "wm-license-unverified"
+fixture = "ref_511.json"
+pointer = "/model_dir/model_license.toml"
+observed = "license-missing"
+required = "admitted-model_license.toml"

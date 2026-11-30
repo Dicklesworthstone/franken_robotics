@@ -1,0 +1,191 @@
+//! `NWM-REF` refusal-registry tests (`FROB-REF-511`..`FROB-REF-518`, §48.2).
+
+use std::fs;
+use std::path::PathBuf;
+
+use frob_core::json::{Limits, admit};
+use frob_core::refusal::{RefusalCode, RetryPolicy};
+use frob_core::registry::refusal_allocations::{AllocationInput, AllocationLedger, allocate_round};
+use frob_core::registry::refusals::{
+    EMBEDDED_REFUSALS_TOML, RefusalRegistry, RefusalRegistryError,
+};
+use frob_core::registry::toml::{self, Fields};
+
+const WM_CODES: &[(&str, RefusalCode, &str, RetryPolicy)] = &[
+    (
+        "FROB-REF-511",
+        RefusalCode::FrobRef511,
+        "wm-license-unverified",
+        RetryPolicy::AfterChange,
+    ),
+    (
+        "FROB-REF-512",
+        RefusalCode::FrobRef512,
+        "wm-manifest-corrupt",
+        RetryPolicy::AfterChange,
+    ),
+    (
+        "FROB-REF-513",
+        RefusalCode::FrobRef513,
+        "wm-worker-fault",
+        RetryPolicy::Backoff,
+    ),
+    (
+        "FROB-REF-514",
+        RefusalCode::FrobRef514,
+        "wm-determinism-drift",
+        RetryPolicy::AfterChange,
+    ),
+    (
+        "FROB-REF-515",
+        RefusalCode::FrobRef515,
+        "wm-frame-window-short",
+        RetryPolicy::AfterChange,
+    ),
+    (
+        "FROB-REF-516",
+        RefusalCode::FrobRef516,
+        "wm-decoder-absent",
+        RetryPolicy::AfterChange,
+    ),
+    (
+        "FROB-REF-517",
+        RefusalCode::FrobRef517,
+        "wm-parity-exceeded",
+        RetryPolicy::AfterChange,
+    ),
+    (
+        "FROB-REF-518",
+        RefusalCode::FrobRef518,
+        "wm-privacy-frame-leak",
+        RetryPolicy::AfterChange,
+    ),
+];
+
+fn repo_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(|p| p.parent())
+        .expect("crates/frob-core sits two levels below repo root")
+        .to_path_buf()
+}
+
+fn wm_fixtures_dir() -> PathBuf {
+    repo_root().join("fixtures/refusals/wm")
+}
+
+#[test]
+fn rows_511_to_518_present_and_sorted() {
+    let reg = RefusalRegistry::load().expect("embedded registries/refusals.toml loads");
+    let mut prev_num = 510u16;
+    for &(code_str, variant, _slug, retry) in WM_CODES {
+        let row = reg.lookup(code_str, "NWM-REF").expect(code_str);
+        assert_eq!(row.code, code_str);
+        assert_eq!(row.defined_in, "§48.2");
+        assert_eq!(row.exit, 3, "{code_str} is family 5xx and must exit 3");
+        assert_eq!(reg.exit_for(variant).unwrap(), 3);
+        assert_eq!(row.retry, retry);
+        assert_eq!(RefusalCode::parse(code_str), Some(variant));
+        assert!(
+            row.number > prev_num,
+            "codes must be strictly sorted after 510"
+        );
+        prev_num = row.number;
+    }
+}
+
+#[test]
+fn wm_allocations_roundtrip_deterministic() {
+    let reg = RefusalRegistry::load().expect("embedded refusals loads");
+    let ledger = AllocationLedger::load().expect("embedded refusal_allocations loads");
+    let input = AllocationInput::from_plan_and_ledger(&reg, &ledger);
+    let r1 = allocate_round(&input).expect("first allocate_round passes");
+    let r2 = allocate_round(&input).expect("second allocate_round passes");
+    assert_eq!(r1, r2, "allocate_round must be deterministic D0");
+
+    for &(code_str, _variant, slug, _retry) in WM_CODES {
+        let req = r1
+            .by_slug(slug)
+            .unwrap_or_else(|| panic!("missing allocation request `{slug}`"));
+        assert_eq!(req.requested_by, "NWM-REF");
+        assert_eq!(req.assigned.as_deref(), Some(code_str));
+    }
+}
+
+#[test]
+fn wm_repairs_ranked_and_privacy_safe() {
+    let reg = RefusalRegistry::load().expect("embedded registry loads");
+    reg.validate_row_metadata()
+        .expect("all rows carry non-empty repairs and raised_by");
+    for &(code_str, variant, _slug, _retry) in WM_CODES {
+        let row = reg.row(variant).expect(code_str);
+        assert!(
+            row.repairs.len() >= 2,
+            "{code_str} needs >= 2 ranked repairs"
+        );
+        assert!(row.repairs.iter().all(|r| !r.trim().is_empty()));
+        assert!(!row.raised_by.is_empty());
+    }
+    let r518 = reg.row(RefusalCode::FrobRef518).unwrap();
+    assert!(
+        r518.meaning.contains("private") && r518.meaning.contains("EXIF/GPS"),
+        "FROB-REF-518 must explicitly guard private frames and EXIF/GPS PII"
+    );
+    assert!(
+        r518.repairs.iter().any(|r| r.contains("--redact-private")),
+        "FROB-REF-518 repairs must guide caller to --redact-private"
+    );
+}
+
+#[test]
+fn wm_family_exit_rule_rejects_wrong_exit() {
+    // Negative control: planted FROB-REF-513 with exit = 6 violates 5xx -> exit 3.
+    let marker = "code = \"FROB-REF-513\"";
+    let start = EMBEDDED_REFUSALS_TOML
+        .find(marker)
+        .expect("FROB-REF-513 must exist");
+    let tail = &EMBEDDED_REFUSALS_TOML[start..];
+    let mutated_tail = tail.replacen("exit = 3", "exit = 6", 1);
+    let planted = format!("{}{}", &EMBEDDED_REFUSALS_TOML[..start], mutated_tail);
+    assert_ne!(planted, EMBEDDED_REFUSALS_TOML);
+    assert!(matches!(
+        RefusalRegistry::from_bytes(planted.as_bytes()),
+        Err(RefusalRegistryError::ExitMismatch { ref row, observed: 6, .. }) if row == "FROB-REF-513"
+    ));
+}
+
+#[test]
+fn wm_fixtures_exist_and_admit() {
+    let dir = wm_fixtures_dir();
+    let reg = RefusalRegistry::load().expect("embedded registry loads");
+    for &(code_str, _variant, slug, _retry) in WM_CODES {
+        let num = code_str.trim_start_matches("FROB-REF-");
+        let sidecar_path = dir.join(format!("ref_{num}.sidecar.toml"));
+        let sidecar_bytes = fs::read(&sidecar_path)
+            .unwrap_or_else(|e| panic!("missing sidecar {}: {e}", sidecar_path.display()));
+        let tbl = toml::parse(&sidecar_bytes).expect("sidecar parses");
+        let mut f = Fields::new(tbl, "wm-sidecar");
+        let sc_code = f.require_str("code").unwrap();
+        let sc_slug = f.require_str("slug").unwrap();
+        let sc_fix = f.require_str("fixture").unwrap();
+        let sc_ptr = f.require_str("pointer").unwrap();
+        let sc_obs = f.require_str("observed").unwrap();
+        let sc_req = f.require_str("required").unwrap();
+        f.finish().unwrap();
+
+        assert_eq!(sc_code, code_str);
+        assert_eq!(sc_slug, slug);
+        assert!(sc_ptr.starts_with('/'));
+        assert!(!sc_obs.trim().is_empty());
+        assert!(!sc_req.trim().is_empty());
+        assert!(reg.lookup(&sc_code, "wm-fixture").is_ok());
+
+        let fix_bytes =
+            fs::read(dir.join(&sc_fix)).unwrap_or_else(|e| panic!("missing fixture {sc_fix}: {e}"));
+        admit(&fix_bytes, &Limits::default())
+            .unwrap_or_else(|e| panic!("fixture {sc_fix} failed JSON admission: {e}"));
+    }
+
+    // Negative control: unknown refusal code FROB-REF-598 rejected by registry lookup.
+    assert!(reg.lookup("FROB-REF-598", "negative-control").is_err());
+}

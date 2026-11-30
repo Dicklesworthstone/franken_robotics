@@ -166,15 +166,15 @@ impl InputSchema {
                             reason: format!("`forbidden_keys.{code_str}` contains an empty key"),
                         });
                     }
-                    if let Some(prev) = forbidden_keys.insert(k.to_owned(), code_str.clone()) {
-                        if prev != *code_str {
-                            return Err(PipelineError::InvalidSchema {
-                                verb: entry.name.to_owned(),
-                                reason: format!(
-                                    "forbidden key `{k}` mapped to both `{prev}` and `{code_str}`"
-                                ),
-                            });
-                        }
+                    if let Some(prev) = forbidden_keys.insert(k.to_owned(), code_str.clone())
+                        && prev != *code_str
+                    {
+                        return Err(PipelineError::InvalidSchema {
+                            verb: entry.name.to_owned(),
+                            reason: format!(
+                                "forbidden key `{k}` mapped to both `{prev}` and `{code_str}`"
+                            ),
+                        });
                     }
                 }
             }
@@ -267,6 +267,7 @@ pub trait NameResolver: Send + Sync {
     /// Resolve a mutable name argument `(verb, param, raw_value)` into an immutable
     /// identifier (e.g. `quad-a` -> `d:41aa...`). Returning `Ok(None)` leaves the argument
     /// unchanged.
+    #[allow(clippy::result_large_err)]
     fn resolve_name(&self, verb: &str, param: &str, value: &str)
     -> Result<Option<String>, Refusal>;
 }
@@ -290,6 +291,7 @@ impl NameResolver for NoopNameResolver {
 pub trait FixtureResolver: Send + Sync {
     /// Resolve a `@fixture:<name>` reference for a parameter of path-taking kind
     /// (`artifact-input<F>`, `artifact-identity<F>`, or `foreign-file`).
+    #[allow(clippy::result_large_err)]
     fn resolve_fixture(
         &self,
         param: &str,
@@ -1025,22 +1027,21 @@ fn unknown_verb_repairs(verbs: &[VerbEntry], input: &str) -> Vec<Repair> {
 
 fn schema_violation_repairs(schema: &InputSchema, pointer: &str) -> Vec<Repair> {
     let mut repairs = Vec::new();
-    if let Some(bad_param) = pointer.strip_prefix('/') {
-        if !bad_param.is_empty() && !bad_param.contains('/') && !schema.property_names.is_empty() {
-            if let Some((_, best)) = schema
-                .property_names
-                .iter()
-                .map(|p| (edit_distance(bad_param, p), p.as_str()))
-                .min_by_key(|&(d, p)| (d, p))
-            {
-                if best != bad_param {
-                    repairs.push(Repair::with_detail(
-                        format!("--{best}"),
-                        format!("Nearest valid parameter name for `{bad_param}`."),
-                    ));
-                }
-            }
-        }
+    if let Some(bad_param) = pointer.strip_prefix('/')
+        && !bad_param.is_empty()
+        && !bad_param.contains('/')
+        && !schema.property_names.is_empty()
+        && let Some((_, best)) = schema
+            .property_names
+            .iter()
+            .map(|p| (edit_distance(bad_param, p), p.as_str()))
+            .min_by_key(|&(d, p)| (d, p))
+        && best != bad_param
+    {
+        repairs.push(Repair::with_detail(
+            format!("--{best}"),
+            format!("Nearest valid parameter name for `{bad_param}`."),
+        ));
     }
     repairs.push(Repair::with_detail(
         format!("frob schema {}", schema.schema_id),

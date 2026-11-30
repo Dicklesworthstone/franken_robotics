@@ -641,13 +641,13 @@ pub fn mask_envelope_for_parity(env: &WireEnvelope) -> Result<CanonicalBytes, Di
                         }
                     }
                 }
-            } else if k == "warnings" {
-                if let Tree::Arr(items) = v {
-                    items.retain(|w| {
-                        let code = w.get("code").and_then(Tree::as_str);
-                        !matches!(code, Some("executor-in-process" | "no-job-record"))
-                    });
-                }
+            } else if k == "warnings"
+                && let Tree::Arr(items) = v
+            {
+                items.retain(|w| {
+                    let code = w.get("code").and_then(Tree::as_str);
+                    !matches!(code, Some("executor-in-process" | "no-job-record"))
+                });
             }
         }
     }

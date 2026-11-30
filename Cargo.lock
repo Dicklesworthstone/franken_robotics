@@ -677,6 +677,7 @@ dependencies = [
 name = "frob-cli"
 version = "0.0.1"
 dependencies = [
+ "frob-core",
  "frob-verbs",
 ]
 
@@ -808,6 +809,23 @@ dependencies = [
  "frob-chronicle",
  "frob-core",
  "frob-fsim",
+ "frob-weights",
+ "frob-worldmodel",
+]
+
+[[package]]
+name = "frob-weights"
+version = "0.0.1"
+dependencies = [
+ "frob-core",
+]
+
+[[package]]
+name = "frob-worldmodel"
+version = "0.0.1"
+dependencies = [
+ "frob-core",
+ "frob-weights",
 ]
 
 [[package]]
@@ -1228,6 +1246,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "fs-fsim"
+version = "0.0.1"
+dependencies = [
+ "fs-blake3",
+ "fs-evidence",
+ "fs-matdb",
+ "fs-qty",
+ "fs-scenario",
+ "fs-system",
+]
+
+[[package]]
 name = "fs-ga"
 version = "0.0.1"
 dependencies = [
@@ -1297,6 +1327,7 @@ dependencies = [
  "fs-casebook",
  "fs-evidence",
  "fs-exec",
+ "fs-fsim",
  "fs-geom",
  "fs-ledger",
  "fs-plan",
@@ -1466,6 +1497,7 @@ dependencies = [
  "fs-fft",
  "fs-la",
  "fs-math",
+ "fs-simd",
  "fs-sparse",
 ]
 
@@ -2350,6 +2382,7 @@ version = "0.5.1"
 dependencies = [
  "advisory-lock",
  "asupersync",
+ "foldhash",
  "fsqlite-error",
  "fsqlite-observability",
  "fsqlite-types",

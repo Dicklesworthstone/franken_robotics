@@ -163,6 +163,7 @@ pub enum RuleId {
     AlphaRootCheckFailed,
     LeanCapsuleCheckFailed,
     SampleCoverageCheckFailed,
+    WeightPatchAuditCheckFailed,
 }
 
 /// Complete compiled catalogue of every `RuleId` the auditor can return.
@@ -241,6 +242,7 @@ pub const RULE_CATALOGUE: &[RuleId] = &[
     RuleId::AlphaRootCheckFailed,
     RuleId::LeanCapsuleCheckFailed,
     RuleId::SampleCoverageCheckFailed,
+    RuleId::WeightPatchAuditCheckFailed,
 ];
 
 impl RuleId {
@@ -321,6 +323,7 @@ impl RuleId {
             Self::AlphaRootCheckFailed => "alpha-root.check-failed",
             Self::LeanCapsuleCheckFailed => "lean-capsule.check-failed",
             Self::SampleCoverageCheckFailed => "sample-coverage.check-failed",
+            Self::WeightPatchAuditCheckFailed => "weight-patch-audit.check-failed",
         }
     }
 

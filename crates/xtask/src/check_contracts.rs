@@ -568,6 +568,34 @@ fn build_facts(
         FactValue::str("informational-only (ADR-WS-08)"),
     );
     facts.insert("crates".to_owned(), FactValue::Array(crate_vals));
+    // UBR-01 / ADR-WS-08: per-crate LoC telemetry keyed by crate name. Advisory only: an
+    // `advisory_over_115 = true` row never produces a Finding.
+    let loc_telemetry: BTreeMap<String, FactValue> = crate_facts
+        .iter()
+        .map(|c| {
+            let mut obj = BTreeMap::new();
+            obj.insert("lines".to_owned(), fact_u64(c.lines));
+            obj.insert(
+                "cap_kloc".to_owned(),
+                c.cap_kloc
+                    .map_or(FactValue::Null, |k| FactValue::Int(i64::from(k))),
+            );
+            obj.insert(
+                "ratio_pct".to_owned(),
+                c.cap_lines
+                    .filter(|&cap| cap > 0)
+                    .map_or(FactValue::Null, |cap| {
+                        fact_u64(c.lines.saturating_mul(100) / cap)
+                    }),
+            );
+            obj.insert(
+                "advisory_over_115".to_owned(),
+                FactValue::Bool(c.status == "over-115"),
+            );
+            (c.crate_name.clone(), FactValue::Object(obj))
+        })
+        .collect();
+    facts.insert("loc_telemetry".to_owned(), FactValue::Object(loc_telemetry));
     facts.insert(
         "generated_rust_lines".to_owned(),
         fact_u64(total_generated_rust_lines),

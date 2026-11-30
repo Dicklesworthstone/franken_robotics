@@ -999,6 +999,38 @@ fn cap_thresholds() {
         c1150.get("status").and_then(|v| v.as_str()),
         Some("over-115")
     );
+    // UBR-01: the same crate's row in `facts.loc_telemetry` carries the advisory flag.
+    let t1150 = f1150
+        .get("loc_telemetry")
+        .and_then(|v| v.get("frob-contact"))
+        .expect("facts.loc_telemetry.frob-contact");
+    assert_eq!(
+        t1150.get("lines").and_then(|v| v.as_int53().ok()),
+        Some(1150)
+    );
+    assert_eq!(
+        t1150.get("cap_kloc").and_then(|v| v.as_int53().ok()),
+        Some(1)
+    );
+    assert_eq!(
+        t1150.get("ratio_pct").and_then(|v| v.as_int53().ok()),
+        Some(115)
+    );
+    assert_eq!(
+        t1150.get("advisory_over_115").and_then(|v| v.as_bool()),
+        Some(true)
+    );
+    // 1,149 lines: watch, not advisory.
+    let t1149 = a1149
+        .value()
+        .get("facts")
+        .and_then(|v| v.get("loc_telemetry"))
+        .and_then(|v| v.get("frob-contact"))
+        .expect("facts.loc_telemetry.frob-contact at 1149");
+    assert_eq!(
+        t1149.get("advisory_over_115").and_then(|v| v.as_bool()),
+        Some(false)
+    );
 }
 
 // ============================================================================

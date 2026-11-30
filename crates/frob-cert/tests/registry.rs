@@ -49,8 +49,8 @@ fn collect_files_with_ext(dir: &Path, exts: &[&str], out: &mut Vec<PathBuf>) {
 }
 
 #[test]
-fn registry_has_27_kinds() {
-    assert_eq!(REGISTRY.len(), 27, "frob.cert.kinds/1 must list exactly 27 kinds");
+fn registry_has_28_kinds() {
+    assert_eq!(REGISTRY.len(), 28, "frob.cert.kinds/1 must list exactly 28 kinds");
     for row in REGISTRY {
         assert_eq!(row.version(), 1, "baseline row {} must start at version 1", row.name());
         assert!(!row.scopes().is_empty(), "row {} must declare at least one scope", row.name());
@@ -70,7 +70,7 @@ fn registry_names_unique() {
             row.name()
         );
     }
-    assert_eq!(seen.len(), 27);
+    assert_eq!(seen.len(), 28);
 }
 
 #[test]
@@ -94,8 +94,8 @@ fn registry_caps() {
     tested.sort_unstable();
     assert_eq!(
         tested,
-        vec!["sample-coverage", "trace-witness"],
-        "only sample-coverage and trace-witness cap at Tested"
+        vec!["sample-coverage", "trace-witness", "weight-patch-audit"],
+        "only sample-coverage, trace-witness, and weight-patch-audit cap at Tested"
     );
 
     let certified_count = REGISTRY
@@ -375,7 +375,8 @@ fn rule_ids_closed() {
             | RuleId::ProductUnreachableCheckFailed
             | RuleId::AlphaRootCheckFailed
             | RuleId::LeanCapsuleCheckFailed
-            | RuleId::SampleCoverageCheckFailed => 1,
+            | RuleId::SampleCoverageCheckFailed
+            | RuleId::WeightPatchAuditCheckFailed => 1,
         };
     }
 

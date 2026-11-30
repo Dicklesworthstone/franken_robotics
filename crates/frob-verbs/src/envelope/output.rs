@@ -213,6 +213,7 @@ where
         }
     }
     let mut sink = ProgressSink::new(&mut *out);
+    #[allow(clippy::result_large_err)]
     let outcome = panic::catch_unwind(AssertUnwindSafe(|| handler(&mut sink)));
     if let Some(e) = sink.io_error.take() {
         return Err(e);

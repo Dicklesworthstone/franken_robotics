@@ -754,6 +754,19 @@ pub const REGISTRY: &[KindRow] = &[
         payload_schema: "frob.cert.payload.sample-coverage/1",
         status: KindStatus::NotImplemented,
     },
+    KindRow {
+        name: "weight-patch-audit",
+        version: 1,
+        cap: Class::Tested,
+        capped_by_inputs: false,
+        tier: Tier::Frontier,
+        checker_bead: "UWSP-04",
+        scopes: SCOPE_MISSION_STUDY,
+        recomputes: "Exact rational edit sparsity, outward-rounded leakage/symmetry/ULP interval bounds, paired betting e-process product, lineage Merkle root, and interim stage honesty",
+        requires_side_conditions: &[],
+        payload_schema: "frob.cert.payload.weight-patch-audit/1",
+        status: KindStatus::Enabled,
+    },
 ];
 
 /// Return all currently enabled `(kind, version)` pairs in compiled table order.
@@ -921,6 +934,9 @@ fn dispatch_in_table(
         }
         KindStatus::Enabled if row.name == "rational-ldlt" && row.version == 1 => {
             Ok(&super::rational_ldlt::CHECKER)
+        }
+        KindStatus::Enabled if row.name == "weight-patch-audit" && row.version == 1 => {
+            Ok(&super::weight_patch_audit::CHECKER)
         }
         KindStatus::Enabled => Err(CheckVerdict::Unsupported {
             kind: row.name.to_string(),

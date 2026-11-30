@@ -178,11 +178,12 @@ pub fn bind_socket_0600(path: &Path, expected_uid: u32) -> Result<UnixListener, 
         });
     }
 
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() && !parent.exists() {
-            fs::create_dir_all(parent)?;
-            let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
-        }
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+        && !parent.exists()
+    {
+        fs::create_dir_all(parent)?;
+        let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
     }
 
     let listener = UnixListener::bind(path)?;
@@ -399,10 +400,10 @@ impl Socket {
 impl Dispatch for Socket {
     fn submit(&self, cx: &DispatchCx, req: &Request) -> Result<JobStream, DispatchError> {
         cx.checkpoint()?;
-        if let Some(pipe) = &self.local_pipeline {
-            if let Err(refusal_env) = pipe.validate_request(req)? {
-                return Ok(JobStream::single_envelope(refusal_env));
-            }
+        if let Some(pipe) = &self.local_pipeline
+            && let Err(refusal_env) = pipe.validate_request(req)?
+        {
+            return Ok(JobStream::single_envelope(refusal_env));
         }
         self.client.call_request(cx, req)
     }

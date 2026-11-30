@@ -4,3 +4,4 @@ pub mod poly_identity;
 pub mod rational_ldlt;
 pub mod registry;
 pub mod rules;
+pub mod weight_patch_audit;

@@ -750,10 +750,10 @@ pub fn serve_connection<R: BufRead, W: Write>(
             let err = RpcFrameError::Oversize {
                 limit: MAX_FRAME_BYTES,
             };
-            if let Ok(env) = build_frame_error_envelope(refusals, &err) {
-                if let Ok(frame) = encode_envelope("0", &env) {
-                    let _ = write_line_ignore_disconnect(writer, frame.as_bytes());
-                }
+            if let Ok(env) = build_frame_error_envelope(refusals, &err)
+                && let Ok(frame) = encode_envelope("0", &env)
+            {
+                let _ = write_line_ignore_disconnect(writer, frame.as_bytes());
             }
             return Ok(ConnectionOutcome::RefusedMalformed);
         }
@@ -776,10 +776,10 @@ pub fn serve_connection<R: BufRead, W: Write>(
     let client_frame = match decode_client_frame(&line) {
         Ok(f) => f,
         Err(err) => {
-            if let Ok(env) = build_frame_error_envelope(refusals, &err) {
-                if let Ok(frame) = encode_envelope("0", &env) {
-                    let _ = write_line_ignore_disconnect(writer, frame.as_bytes());
-                }
+            if let Ok(env) = build_frame_error_envelope(refusals, &err)
+                && let Ok(frame) = encode_envelope("0", &env)
+            {
+                let _ = write_line_ignore_disconnect(writer, frame.as_bytes());
             }
             return Ok(ConnectionOutcome::RefusedMalformed);
         }
@@ -802,10 +802,10 @@ pub fn serve_connection<R: BufRead, W: Write>(
                 },
                 Cost::ZERO,
             );
-            if let Ok(wire) = WireEnvelope::from_envelope(&fault, refusals) {
-                if let Ok(frame) = encode_envelope(&id, &wire) {
-                    let _ = write_line_ignore_disconnect(writer, frame.as_bytes());
-                }
+            if let Ok(wire) = WireEnvelope::from_envelope(&fault, refusals)
+                && let Ok(frame) = encode_envelope(&id, &wire)
+            {
+                let _ = write_line_ignore_disconnect(writer, frame.as_bytes());
             }
             return Ok(ConnectionOutcome::Completed);
         }
@@ -882,10 +882,10 @@ pub fn serve(
                     let outcome =
                         serve_connection(&mut reader, &mut writer, backend_c.as_ref(), &refusals_c)
                             .unwrap_or(ConnectionOutcome::ClientDisconnected);
-                    if outcome == ConnectionOutcome::Completed {
-                        if let Some(c) = counter_c {
-                            c.fetch_add(1, Ordering::SeqCst);
-                        }
+                    if outcome == ConnectionOutcome::Completed
+                        && let Some(c) = counter_c
+                    {
+                        c.fetch_add(1, Ordering::SeqCst);
                     }
                     outcome
                 }));

@@ -64,6 +64,7 @@ pub const QUAD_A_ID: &str = "d:41aa000000000000000000000000000000000000000000000
 
 const DESIGN_CHECK_PARAMS: &[(&str, ParamKind)] = &[("scene", ParamKind::ArtifactInput("scene"))];
 
+#[allow(clippy::too_many_arguments)]
 const fn mk_entry(
     name: &'static str,
     cluster: &'static str,

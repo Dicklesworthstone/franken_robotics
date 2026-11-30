@@ -1,8 +1,8 @@
 # FrankenRobotics Certificate Proof-Kind Registry
 
 - **Registry version:** `frob.cert.kinds/1`
-- **Registered proof kinds:** `27`
-- **Enabled checkers in this build:** `2`
+- **Registered proof kinds:** `28`
+- **Enabled checkers in this build:** `3`
 - **Determinism class:** `D0`
 - **Authority:** Generated directly from `crates/frob-cert/src/kinds/registry.rs` (`cargo run -p frob-cert --example kind_registry -- --doc`). Do not edit by hand.
 
@@ -37,6 +37,7 @@
 | `alpha-root` | 1 | Certified | M | kernel, analysis | `not-implemented` | N12p1-01 | smale-assumption | The alpha bound of a rational point, with Smale's theorem as a named assumption |
 | `lean-capsule` | 1 | Proved | F | kernel, analysis | `not-implemented` | BD-381 | sealed-capsule | The hash of a sealed FrankenLean capsule and the statement it proves; the capsule is checked by fln |
 | `sample-coverage` | 1 | Tested | S | mission, study | `not-implemented` | N12-13 | - | The arithmetic of a recorded study (counts, e-values, spent alpha). Never a proof |
+| `weight-patch-audit` | 1 | Tested | F | mission, study | `enabled` | UWSP-04 | - | Exact rational edit sparsity, outward-rounded leakage/symmetry/ULP interval bounds, paired betting e-process product, lineage Merkle root, and interim stage honesty |
 
 ## 2. Closed Claim-Kind Scope Table
 
@@ -135,3 +136,4 @@ Every rejection names a `RuleId` from this closed catalogue (`<area>.<rule>`).
 | `alpha-root.check-failed` | `alpha-root` | - |
 | `lean-capsule.check-failed` | `lean-capsule` | - |
 | `sample-coverage.check-failed` | `sample-coverage` | - |
+| `weight-patch-audit.check-failed` | `weight-patch-audit` | - |

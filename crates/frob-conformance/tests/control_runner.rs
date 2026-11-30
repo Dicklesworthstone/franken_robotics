@@ -567,7 +567,10 @@ pub fn value() -> f64 {
         "empty libtest filter match must be Stale, not Missed: {:?}",
         verdict.lines[0]
     );
-    assert_eq!(*verdict.gate_line.outcome(), GateOutcome::Fail);
+    assert_eq!(
+        *verdict.gate_line.outcome(),
+        GateOutcome::NotEligible(NotEligibleReason::StaleControl("NC-0509".to_owned()))
+    );
 }
 
 #[test]

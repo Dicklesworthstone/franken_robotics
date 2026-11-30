@@ -151,7 +151,11 @@ fn upward_edge_fails() {
     ];
     let code = cli::run(TEST_COMMANDS, &args, &mut out, &mut err);
     assert_eq!(code, ExitCode::from(EXIT_FINDINGS));
-    assert!(err.is_empty(), "unexpected stderr: {}", String::from_utf8_lossy(&err));
+    assert!(
+        err.is_empty(),
+        "unexpected stderr: {}",
+        String::from_utf8_lossy(&err)
+    );
     validate_report_json(&out).expect("valid frob.xtask.report/1");
 }
 
@@ -242,7 +246,15 @@ fn dev_dependency_upward_fails() {
         "[build-dependencies]\nfrob-design = { path = \"../frob-design\" }\n",
         "",
     );
-    write_crate(&root_build, "crates/frob-design", "frob-design", "2", 2, "", "");
+    write_crate(
+        &root_build,
+        "crates/frob-design",
+        "frob-design",
+        "2",
+        2,
+        "",
+        "",
+    );
     let build_outcome =
         check_layers(&root_build, &[WorkspaceRoot::core(&root_build)]).expect("check_layers");
     assert_eq!(rules_of(&build_outcome.findings), vec![RULE_L1_UPWARD]);
@@ -314,7 +326,10 @@ fn core_to_annex_fails() {
 
     let outcome = check_layers(&root, &[WorkspaceRoot::core(&root)]).expect("check_layers");
     assert_eq!(rules_of(&outcome.findings), vec![RULE_L3_CORE_TO_ANNEX]);
-    assert_eq!(outcome.findings[0].subject, "frob-kernels -> frob-spark-cuda");
+    assert_eq!(
+        outcome.findings[0].subject,
+        "frob-kernels -> frob-spark-cuda"
+    );
 }
 
 #[test]
@@ -577,7 +592,10 @@ pub fn helper() -> impl EvidenceSink { Null }
         SYNTH_ROWS,
     )
     .expect("unregistered marker");
-    assert_eq!(rules_of(&out_marker.findings), vec![RULE_UNREGISTERED_INVERSION]);
+    assert_eq!(
+        rules_of(&out_marker.findings),
+        vec![RULE_UNREGISTERED_INVERSION]
+    );
     assert_eq!(out_marker.findings[0].subject, "nope");
     assert_eq!(out_marker.findings[0].line, Some(1));
 
@@ -687,7 +705,11 @@ pub fn helper() -> impl EvidenceSink { Null }
         rules_of(&out_adr.findings),
         vec![RULE_INVERSION_WITHOUT_ADR, RULE_INVERSION_WITHOUT_ADR]
     );
-    let subjects: Vec<&str> = out_adr.findings.iter().map(|f| f.subject.as_str()).collect();
+    let subjects: Vec<&str> = out_adr
+        .findings
+        .iter()
+        .map(|f| f.subject.as_str())
+        .collect();
     assert_eq!(subjects, vec!["rogue-missing-adr", "rogue-none"]);
 }
 
@@ -833,14 +855,27 @@ fn exit_codes() {
     let mut err3 = Vec::new();
     let code3 = cli::run(TEST_COMMANDS, &[], &mut out3, &mut err3);
     assert_eq!(code3, ExitCode::from(EXIT_USAGE));
-    assert!(String::from_utf8(err3).expect("utf8").contains("check-layers"));
+    assert!(
+        String::from_utf8(err3)
+            .expect("utf8")
+            .contains("check-layers")
+    );
 
     // 4. Unknown subcommand -> exit 3, subcommands printed.
     let mut out4 = Vec::new();
     let mut err4 = Vec::new();
-    let code4 = cli::run(TEST_COMMANDS, &["check-bogus".to_owned()], &mut out4, &mut err4);
+    let code4 = cli::run(
+        TEST_COMMANDS,
+        &["check-bogus".to_owned()],
+        &mut out4,
+        &mut err4,
+    );
     assert_eq!(code4, ExitCode::from(EXIT_USAGE));
-    assert!(String::from_utf8(err4).expect("utf8").contains("check-layers"));
+    assert!(
+        String::from_utf8(err4)
+            .expect("utf8")
+            .contains("check-layers")
+    );
 
     // 5. Missing --root directory -> exit 3.
     let mut out5 = Vec::new();
@@ -919,17 +954,20 @@ fn report_is_sorted_and_stable() {
 
     let bytes1 = rep1.to_canonical_json().expect("canon 1");
     let bytes2 = rep2.to_canonical_json().expect("canon 2");
-    assert_eq!(bytes1, bytes2, "two runs must yield byte-identical canonical JSON");
-    assert!(!bytes1.ends_with('\n'), "canonical JSON has no trailing newline");
+    assert_eq!(
+        bytes1, bytes2,
+        "two runs must yield byte-identical canonical JSON"
+    );
+    assert!(
+        !bytes1.ends_with('\n'),
+        "canonical JSON has no trailing newline"
+    );
 
     // Findings must be sorted by (rule, subject, path) regardless of construction order.
     let mut rev_findings = rep1.findings.clone();
     rev_findings.reverse();
     let rep_rev = CheckReport::new("check-layers", ".", rev_findings, rep1.facts.clone(), 0);
-    assert_eq!(
-        rep_rev.to_canonical_json().expect("canon rev"),
-        bytes1
-    );
+    assert_eq!(rep_rev.to_canonical_json().expect("canon rev"), bytes1);
     assert_eq!(
         rules_of(&rep1.findings),
         vec![RULE_UNLISTED_CRATE, RULE_L1_RANK, RULE_L1_UPWARD]
@@ -952,7 +990,15 @@ fn report_matches_schema() {
         .collect();
     assert_eq!(
         required,
-        BTreeSet::from(["schema", "check", "ok", "root", "findings", "facts", "elapsed_ms"])
+        BTreeSet::from([
+            "schema",
+            "check",
+            "ok",
+            "root",
+            "findings",
+            "facts",
+            "elapsed_ms"
+        ])
     );
     assert_eq!(
         schema_obj
@@ -1022,7 +1068,7 @@ fn random_graph_property() {
         .filter(|r| r.is_counted() && matches!(r.layer, Layer::Core(_)))
         .collect();
     let n_crates = core_rows.len();
-    assert_eq!(n_crates, 39);
+    assert_eq!(n_crates, 41); // 39 baseline + frob-weights + frob-worldmodel (ADR-WS-09)
 
     let mut state: u64 = 0x34F4_0100_2026_1124;
     let mut next_u64 = || -> u64 {
@@ -1056,7 +1102,10 @@ fn random_graph_property() {
             }
             2 => {
                 // Boundary: single intra-layer against-rank edge (frob-arena -> frob-opt).
-                let a = core_rows.iter().position(|r| r.name == "frob-arena").unwrap();
+                let a = core_rows
+                    .iter()
+                    .position(|r| r.name == "frob-arena")
+                    .unwrap();
                 let b = core_rows.iter().position(|r| r.name == "frob-opt").unwrap();
                 seen_pairs.insert((a, b));
             }
@@ -1108,7 +1157,11 @@ fn random_graph_property() {
         let obs_rank = findings.iter().filter(|f| f.rule == RULE_L1_RANK).count();
         assert_eq!(
             (obs_upward, obs_rank, findings.len()),
-            (expected_upward, expected_rank, expected_upward + expected_rank),
+            (
+                expected_upward,
+                expected_rank,
+                expected_upward + expected_rank
+            ),
             "INV-WS-01 mismatch on seeded case {case_idx}"
         );
     }
@@ -1148,7 +1201,10 @@ fn random_graph_property() {
         to_rel_path: Some("crates/s-b".to_owned()),
         kind: DepKind::Normal,
     }];
-    assert_eq!(rules_of(&check_edges(&bad_rank, &synth_table)), vec![RULE_L1_RANK]);
+    assert_eq!(
+        rules_of(&check_edges(&bad_rank, &synth_table)),
+        vec![RULE_L1_RANK]
+    );
 }
 
 #[test]
@@ -1174,5 +1230,6 @@ fn clean_tree_passes_check_layers() {
         ExitCode::from(EXIT_OK),
         "clean tree must pass check-layers with exit 0; report: {rendered}"
     );
-    validate_report_json(&out).expect("clean tree report must validate against frob.xtask.report/1");
+    validate_report_json(&out)
+        .expect("clean tree report must validate against frob.xtask.report/1");
 }

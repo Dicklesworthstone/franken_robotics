@@ -313,15 +313,17 @@ fn gate_and_open_code_counts() {
     let gate_codes = subs.gate_codes();
     let open_codes = subs.open_question_codes();
 
-    // 29 gate codes in the plan's numeric GATE-*-NN identifiers plus PROG for GATE-PROG-SCHEDULE = 30.
+    // 29 plan gate codes + PROG (GATE-PROG-SCHEDULE) + WSP + WM (ADR-WS-09) = 32.
     assert_eq!(
         gate_codes.len(),
-        30,
-        "expected 30 gate codes (29 plan + PROG), got {}: {gate_codes:?}",
+        32,
+        "expected 32 gate codes (29 plan + PROG + WSP + WM), got {}: {gate_codes:?}",
         gate_codes.len()
     );
     assert!(gate_codes.contains("PROG"));
-    assert_eq!(gate_codes.len() - 1, 29);
+    assert!(gate_codes.contains("WSP"));
+    assert!(gate_codes.contains("WM"));
+    assert_eq!(gate_codes.len() - 1, 31);
 
     // 31 open-question codes in the plan.
     assert_eq!(

@@ -327,7 +327,11 @@ impl InProcess {
 
 fn is_daemon_unreachable_err(err: &DispatchError) -> bool {
     match err {
-        DispatchError::Socket(SocketError::Io(io_err)) | DispatchError::Io(io_err) => matches!(
+        // Socket errors come from checking the path or establishing the connection.
+        // Once connected, DaemonClient reports transport failures as DispatchError::Io.
+        // A reset during that exchange cannot establish whether the daemon admitted the
+        // request. Running it locally could duplicate its effects across two ledgers.
+        DispatchError::Socket(SocketError::Io(io_err)) => matches!(
             io_err.kind(),
             std::io::ErrorKind::NotFound
                 | std::io::ErrorKind::ConnectionRefused
@@ -383,6 +387,7 @@ impl Dispatch for InProcess {
                     match daemon.call_request(cx, req) {
                         Ok(stream) => return Ok(stream),
                         Err(err) if is_daemon_unreachable_err(&err) => {
+                            // No connection was established and no request was sent.
                             // Fall through to the no-daemon branch below.
                         }
                         Err(err) => return Err(err),
@@ -527,6 +532,119 @@ mod tests {
         assert!(
             warnings.contains(&"no-job-record"),
             "missing M0 no-job-record warning: {warnings:?}"
+        );
+    }
+
+    #[test]
+    fn daemon_fallback_distinguishes_connect_failure_from_exchange_failure() {
+        use std::io::{Error, ErrorKind};
+
+        for kind in [
+            ErrorKind::NotFound,
+            ErrorKind::ConnectionRefused,
+            ErrorKind::ConnectionReset,
+        ] {
+            let before_send = DispatchError::Socket(SocketError::Io(Error::from(kind)));
+            assert!(
+                is_daemon_unreachable_err(&before_send),
+                "a failed connection with {kind:?} can fall back"
+            );
+            let after_connect = DispatchError::Io(Error::from(kind));
+            assert!(
+                !is_daemon_unreachable_err(&after_connect),
+                "an exchange failure with {kind:?} must not repeat a possibly admitted run"
+            );
+        }
+        for kind in [ErrorKind::BrokenPipe, ErrorKind::TimedOut] {
+            assert!(!is_daemon_unreachable_err(&DispatchError::Io(Error::from(
+                kind
+            ))));
+        }
+        let denied = DispatchError::Socket(SocketError::Io(Error::from(
+            ErrorKind::PermissionDenied,
+        )));
+        assert!(
+            !is_daemon_unreachable_err(&denied),
+            "socket access failures must not bypass the configured daemon"
+        );
+    }
+
+    #[test]
+    fn connected_daemon_disconnect_does_not_execute_local_handler() {
+        use std::io::{BufRead, BufReader, ErrorKind};
+        use std::thread;
+        use std::time::{Duration, Instant};
+
+        use crate::dispatch::socket::{SocketConfig, bind_socket_0600, current_uid};
+
+        let refusals = fixture::synthetic_refusals();
+        let sock = test_socket_path("disconnect");
+        let uid = current_uid().expect("current uid");
+        let listener = bind_socket_0600(&sock, uid).expect("bind test daemon");
+        listener.set_nonblocking(true).expect("bounded accept");
+
+        let local_calls = Arc::new(AtomicU64::new(0));
+        let calls = Arc::clone(&local_calls);
+        let mut table = fixture::synthetic_handler_table();
+        let inner = Arc::clone(table.get("sim.run").expect("sim.run handler"));
+        table.register(
+            "sim.run",
+            Arc::new(FnHandler(
+                move |cx: &DispatchCx,
+                      req: &ResolvedRequest,
+                      ctx: &HandlerContext<'_>,
+                      sink: &mut dyn ProgressEmit| {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    inner.run(cx, req, ctx, sink)
+                },
+            )),
+        );
+        let config = SocketConfig::new(&sock)
+            .expect("socket config")
+            .with_timeout(Duration::from_secs(2));
+        let inproc = InProcess::new(fixture::synthetic_pipeline(), table)
+            .with_daemon(DaemonClient::with_config(config, refusals));
+
+        let peer = thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(2);
+            let stream = loop {
+                match listener.accept() {
+                    Ok((stream, _)) => break stream,
+                    Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                        assert!(Instant::now() < deadline, "client never connected");
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(error) => panic!("accept client: {error}"),
+                }
+            };
+            stream.set_nonblocking(false).expect("blocking connection");
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .expect("bounded request read");
+            let mut request_line = String::new();
+            BufReader::new(stream)
+                .read_line(&mut request_line)
+                .expect("receive complete request");
+            assert!(request_line.ends_with('\n'), "request frame must be complete");
+            Tree::parse(request_line.as_bytes()).expect("valid request JSON");
+            // A daemon can execute a complete request and lose its reply. Closing
+            // without an envelope must never cause the client to rerun the handler.
+        });
+
+        let req = Request::new(
+            "sim.run",
+            Tree::parse(br#"{"design":"quad-a","duration_s":1.0,"tier":"cpu"}"#).unwrap(),
+        );
+        let result = inproc.submit(&DispatchCx::new(), &req);
+        peer.join().expect("test daemon disconnected");
+        assert!(
+            result.is_err(),
+            "an interrupted exchange must propagate its transport error"
+        );
+        assert_eq!(
+            local_calls.load(Ordering::SeqCst),
+            0,
+            "the CPU handler must not run after contacting the daemon"
         );
     }
 

@@ -309,6 +309,9 @@ impl DaemonClient {
     ) -> Result<JobStream, DispatchError> {
         cx.checkpoint()?;
         let mut stream = connect_socket_checked(&self.config.path, self.config.expected_uid)?;
+        // Preserve post-connect failures as DispatchError::Io, not SocketError::Io.
+        // InProcess may fall back only when establishing the connection failed;
+        // an exchange failure leaves request admission uncertain.
         stream.set_read_timeout(Some(self.config.io_timeout))?;
         stream.set_write_timeout(Some(self.config.io_timeout))?;
 

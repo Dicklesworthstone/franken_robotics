@@ -1,0 +1,8 @@
+# synthetic: NWM-REF FROB-REF-519 (wm-renderset-invalid) fixture sidecar
+code = "FROB-REF-519"
+slug = "wm-renderset-invalid"
+reason = "frame-count"
+fixture = "ref_519.json"
+pointer = "/renderset/frame_count"
+observed = "frames=30"
+required = "frames=32"

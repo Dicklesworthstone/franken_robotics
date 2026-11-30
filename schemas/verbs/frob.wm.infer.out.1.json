@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.wm.infer.out/1",
+  "type": "object",
+  "required": ["model_id", "backend", "clip_digest", "predicted_speed_mps", "collision_risk_prob", "waypoint_count", "tapped_layers", "determinism_class", "execution_authorized", "hardware_safety_signoff", "sim_to_real_certified"],
+  "properties": {
+    "model_id": {"type": "string", "minLength": 1},
+    "backend": {"type": "string", "minLength": 1},
+    "clip_digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "predicted_speed_mps": {"type": "number"},
+    "collision_risk_prob": {"type": "number", "minimum": 0, "maximum": 1},
+    "waypoint_count": {"type": "integer", "minimum": 0},
+    "tapped_layers": {"type": "array", "items": {"type": "string"}},
+    "determinism_class": {"enum": ["D0", "D2"]},
+    "execution_authorized": {"const": false},
+    "hardware_safety_signoff": {"const": false},
+    "sim_to_real_certified": {"const": false}
+  },
+  "additionalProperties": false,
+  "examples": [{
+    "model_id": "nexar-1b",
+    "backend": "synthetic",
+    "clip_digest": "0000000000000000000000000000000000000000000000000000000000000000",
+    "predicted_speed_mps": 15.0,
+    "collision_risk_prob": 0.12,
+    "waypoint_count": 8,
+    "tapped_layers": ["blocks.11"],
+    "determinism_class": "D0",
+    "execution_authorized": false,
+    "hardware_safety_signoff": false,
+    "sim_to_real_certified": false
+  }]
+}

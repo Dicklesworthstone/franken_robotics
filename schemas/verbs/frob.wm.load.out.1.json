@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.wm.load.out/1",
+  "type": "object",
+  "required": ["model_id", "model_weight_id", "license_id", "latent_dim", "window_frames", "has_decoder", "verified_files", "execution_authorized", "hardware_safety_signoff", "sim_to_real_certified"],
+  "properties": {
+    "model_id": {"type": "string", "minLength": 1},
+    "model_weight_id": {"type": "string", "pattern": "^w:[0-9a-f]{64}$"},
+    "license_id": {"type": "string", "minLength": 1},
+    "latent_dim": {"type": "integer", "minimum": 1},
+    "window_frames": {"type": "integer", "minimum": 1},
+    "has_decoder": {"type": "boolean"},
+    "verified_files": {"type": "integer", "minimum": 1},
+    "execution_authorized": {"const": false},
+    "hardware_safety_signoff": {"const": false},
+    "sim_to_real_certified": {"const": false}
+  },
+  "additionalProperties": false,
+  "examples": [{
+    "model_id": "nexar-1b",
+    "model_weight_id": "w:0000000000000000000000000000000000000000000000000000000000000000",
+    "license_id": "Nexar-Open-Research-1.0",
+    "latent_dim": 16,
+    "window_frames": 16,
+    "has_decoder": false,
+    "verified_files": 1,
+    "execution_authorized": false,
+    "hardware_safety_signoff": false,
+    "sim_to_real_certified": false
+  }]
+}

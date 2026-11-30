@@ -1,0 +1,9 @@
+{
+  "fixture_kind": "synthetic",
+  "schema": "frob.worldmodel/1",
+  "input": {
+    "fps_num": 5,
+    "fps_den": 1
+  },
+  "missing_fact": "input.num_frames"
+}

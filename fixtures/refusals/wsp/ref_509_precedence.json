@@ -1,0 +1,11 @@
+{
+  "fixture_kind": "synthetic",
+  "mode": "EmpiricalProcrustes",
+  "latent_dim": 8,
+  "procrustes_fit_pairs": 32,
+  "held_out_intertwiner_defect": "0.95",
+  "max_defect": "0.10",
+  "channels": [
+    {"name": "cam_front_rgb", "chirality": "chiral", "relabeled_by_rho": false}
+  ]
+}

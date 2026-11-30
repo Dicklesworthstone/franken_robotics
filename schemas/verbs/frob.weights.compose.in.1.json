@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.weights.compose.in/1",
+  "type": "object",
+  "x-frob-cli": {"positional": ["weight"]},
+  "required": ["weight", "patches"],
+  "properties": {
+    "weight": {"type": "string", "minLength": 1, "description": "Parent SafeTensors checkpoint path."},
+    "patches": {"type": "string", "minLength": 1, "description": "Comma-separated list of JSON surgical patch spec paths."},
+    "out": {"type": "string", "minLength": 1, "description": "Optional output path for composed SafeTensors checkpoint."},
+    "max_cosine": {"type": "string", "minLength": 1, "description": "Maximum allowed trigger cosine overlap before FROB-REF-506."}
+  },
+  "additionalProperties": false,
+  "examples": [{"weight": "head.safetensors", "patches": "p1.json,p2.json", "out": "composed.safetensors"}]
+}

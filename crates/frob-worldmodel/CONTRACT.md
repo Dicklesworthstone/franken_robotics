@@ -46,7 +46,8 @@ All codes are registered in `registries/refusals.toml` (`NWM-REF`, §48.2, famil
 - `FROB-REF-515`: Input frame window shorter than required temporal window without explicit pad policy.
 - `FROB-REF-516`: Decoder check requested on encoder-only world-model bundle.
 - `FROB-REF-517`: Track-B native layer or head parity diverged from Track-A G2 oracle.
-- `FROB-REF-518`: Private-scoped export attempted to leak raw frames, EXIF/GPS PII, or host paths.
+- `FROB-REF-518`: Private-scoped export attempted to leak raw frames, EXIF/GPS PII, host paths, or private-derived tensors (`private-derived-tensor`).
+- `FROB-REF-519`: Offline render set (`frob.wm.renderset/1`) failed import or check (`frame-count`, `label-misaligned`, `missing-identity`, `asset-licence`, `digest-mismatch`, `pair-noise-floor`).
 
 ## Determinism class
 

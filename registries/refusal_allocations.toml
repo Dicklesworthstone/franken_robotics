@@ -618,11 +618,11 @@ assigned = "FROB-REF-508"
 status = "assigned"
 
 [[request]]
-request = "symmetry-intertwiner-defect"
+request = "symmetrization-unsupported"
 requested_by = "NWSP-REF"
 defined_in = "§48.1"
 order_hint = 7
-condition = "Requested latent-space Reynolds symmetry projection exceeds maximum empirical mirror intertwiner defect"
+condition = "Requested symmetrization is unsupported for the head (undeclared-channel, chiral-channel, signed-representation-on-relu-layer, underdetermined, or defect-over-tolerance)"
 family = 5
 proposed = 509
 interim = "none"
@@ -734,9 +734,21 @@ request = "wm-privacy-frame-leak"
 requested_by = "NWM-REF"
 defined_in = "§48.2"
 order_hint = 8
-condition = "Export or refusal payload for a private-scoped dashcam or physical Arena dataset attempted to include raw frames or PII"
+condition = "Export or refusal payload for a private-scoped dashcam or physical Arena dataset attempted to include raw frames, PII, host paths, or private-derived tensors"
 family = 5
 proposed = 518
 interim = "none"
 assigned = "FROB-REF-518"
+status = "assigned"
+
+[[request]]
+request = "wm-renderset-invalid"
+requested_by = "NWM-REF"
+defined_in = "§48.2"
+order_hint = 9
+condition = "Offline render set fails import or check (frame-count, label-misaligned, missing-identity, asset-licence, digest-mismatch, pair-noise-floor)"
+family = 5
+proposed = 519
+interim = "none"
+assigned = "FROB-REF-519"
 status = "assigned"

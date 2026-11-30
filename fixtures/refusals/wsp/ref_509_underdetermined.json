@@ -1,0 +1,9 @@
+{
+  "fixture_kind": "synthetic",
+  "mode": "EmpiricalProcrustes",
+  "latent_dim": 16,
+  "procrustes_fit_pairs": 4,
+  "channels": [
+    {"name": "proprio_vec", "chirality": "equivariant", "relabeled_by_rho": true}
+  ]
+}

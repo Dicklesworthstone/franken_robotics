@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.wm.dream-vs-referee.in/1",
+  "type": "object",
+  "x-frob-cli": {"positional": ["model"]},
+  "required": ["model", "clips"],
+  "properties": {
+    "model": {"type": "string", "minLength": 1},
+    "clips": {"type": "string", "minLength": 1},
+    "horizons": {"type": "string", "minLength": 1, "default": "0.5,2.0,6.4"},
+    "tol_m": {"type": "string", "minLength": 1}
+  },
+  "additionalProperties": false,
+  "examples": [{"model": "wm:0000000000000000000000000000000000000000000000000000000000000000", "clips": "clips.toml", "horizons": "0.5,2.0,6.4"}]
+}

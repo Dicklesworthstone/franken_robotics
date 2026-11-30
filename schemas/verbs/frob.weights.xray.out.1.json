@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.weights.xray.out/1",
+  "type": "object",
+  "required": ["weight_id", "top_singular_values", "jacobian_condition_number", "agent_brief_bytes", "agent_brief_json", "execution_authorized", "hardware_safety_signoff", "sim_to_real_certified"],
+  "properties": {
+    "weight_id": {"type": "string", "pattern": "^w:[0-9a-f]{64}$"},
+    "top_singular_values": {"type": "array", "items": {"type": "number", "minimum": 0}},
+    "jacobian_condition_number": {"type": "number", "minimum": 0},
+    "agent_brief_bytes": {"type": "integer", "minimum": 0, "maximum": 4096},
+    "agent_brief_json": {"type": "string"},
+    "execution_authorized": {"const": false},
+    "hardware_safety_signoff": {"const": false},
+    "sim_to_real_certified": {"const": false}
+  },
+  "additionalProperties": false,
+  "examples": [{
+    "weight_id": "w:0000000000000000000000000000000000000000000000000000000000000000",
+    "top_singular_values": [1.5, 0.25],
+    "jacobian_condition_number": 3.2,
+    "agent_brief_bytes": 128,
+    "agent_brief_json": "{}",
+    "execution_authorized": false,
+    "hardware_safety_signoff": false,
+    "sim_to_real_certified": false
+  }]
+}

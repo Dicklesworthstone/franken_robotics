@@ -3,7 +3,7 @@
 //!    with empirical leakage gate (`FROB-REF-505`).
 //! 2. Dual Symmetry Projector: exact finite-group Reynolds averaging (`C2`, `C2xC2`),
 //!    empirical mirror-paired Procrustes intertwiner `R_flip` (`FROB-REF-509`), and
-//!    exact output-level paired anti-symmetrization (`OutputAntisym`).
+//!    exact output-level paired Reynolds projection (`OutputReynolds`).
 
 use crate::WeightsError;
 use crate::domain_hash_hex;
@@ -238,9 +238,107 @@ pub enum SymmetryMode {
         rho_out_flip: Matrix,
         max_defect: f64,
     },
-    /// Exact output-level paired anti-symmetrization `f_sym(I) = 0.5 * (f(I) + rho_out^T f(I_flip))`
-    /// that guarantees exact morphological equivariance on any non-equivariant pretrained backbone.
-    OutputAntisym { rho_out_flip: Matrix },
+    /// Exact output-level paired Reynolds projection `f_sym(I) = 0.5 * (f(I) + rho_out^T f(I_flip))`
+    /// that guarantees exact morphological equivariance on any non-equivariant pretrained backbone
+    /// whose head channels are symmetry-admissible (`NWSP-REF` `FROB-REF-509`).
+    OutputReynolds { rho_out_flip: Matrix },
+}
+
+/// Chirality declaration for a single head input or output channel (`NWSP-REF` `FROB-REF-509`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChannelChirality {
+    /// Channel has no chirality declaration (refused with `undeclared-channel`).
+    Undeclared,
+    /// Channel is chiral (e.g. monocular camera pixels outside `Gamma_obs` without `rho` relabeling).
+    Chiral,
+    /// Channel transforms equivariantly/antisymmetrically under a declared `rho`.
+    Admissible,
+}
+
+/// Channel descriptor audited by [`check_symmetry_admissibility`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelDeclaration {
+    pub name: String,
+    pub chirality: ChannelChirality,
+    pub relabeled_by_rho: bool,
+}
+
+/// Admissibility context checked in strict `NWSP-REF` precedence order before any symmetrization:
+/// 1. `undeclared-channel`
+/// 2. `chiral-channel`
+/// 3. `signed-representation-on-relu-layer`
+/// 4. `underdetermined`
+/// 5. `defect-over-tolerance`
+#[derive(Debug, Clone, PartialEq)]
+pub struct SymmetryAdmissibility {
+    pub channels: Vec<ChannelDeclaration>,
+    pub signed_representation: bool,
+    pub relu_hidden_layer: bool,
+    pub procrustes_fit_pairs: Option<(usize, usize)>,
+    pub held_out_defect: Option<(f64, f64)>,
+}
+
+/// Check `FROB-REF-509` symmetry admissibility in exact `NWSP-REF` precedence order.
+pub fn check_symmetry_admissibility(spec: &SymmetryAdmissibility) -> Result<(), WeightsError> {
+    // 1. undeclared-channel
+    for ch in &spec.channels {
+        if ch.chirality == ChannelChirality::Undeclared {
+            return Err(WeightsError::SymmetrizationUnsupported {
+                reason: "undeclared-channel",
+                pointer: format!("/symmetry/channels/{}", ch.name),
+                observed: "undeclared".to_owned(),
+                required: "declared chirality for every input and output channel".to_owned(),
+            });
+        }
+    }
+    // 2. chiral-channel (checked before signed-relu, underdetermined, and defect)
+    for ch in &spec.channels {
+        if ch.chirality == ChannelChirality::Chiral && !ch.relabeled_by_rho {
+            return Err(WeightsError::SymmetrizationUnsupported {
+                reason: "chiral-channel",
+                pointer: format!("/symmetry/channels/{}", ch.name),
+                observed: "chiral".to_owned(),
+                required: "mirror image in Gamma_obs or declared rho relabeling".to_owned(),
+            });
+        }
+    }
+    // 3. signed-representation-on-relu-layer
+    if spec.signed_representation && spec.relu_hidden_layer {
+        return Err(WeightsError::SymmetrizationUnsupported {
+            reason: "signed-representation-on-relu-layer",
+            pointer: "/symmetry/intertwiner_defect".to_owned(),
+            observed: "signed-representation-on-relu".to_owned(),
+            required: "permutation representation on ReLU or odd activation".to_owned(),
+        });
+    }
+    // 4. underdetermined
+    if let Some((fit_pairs, latent_dim)) = spec.procrustes_fit_pairs
+        && fit_pairs < latent_dim
+    {
+        return Err(WeightsError::SymmetrizationUnsupported {
+            reason: "underdetermined",
+            pointer: "/symmetry/intertwiner_defect".to_owned(),
+            observed: format!("fit_pairs={fit_pairs},latent_dim={latent_dim}"),
+            required: format!("fit_pairs>={latent_dim}"),
+        });
+    }
+    // 5. defect-over-tolerance
+    if let Some((defect, max_defect)) = spec.held_out_defect {
+        if !defect.is_finite() || !max_defect.is_finite() || max_defect < 0.0 {
+            return Err(WeightsError::NonFinite {
+                context: "check_symmetry_admissibility held_out_defect".to_owned(),
+            });
+        }
+        if defect > max_defect {
+            return Err(WeightsError::SymmetrizationUnsupported {
+                reason: "defect-over-tolerance",
+                pointer: "/symmetry/intertwiner_defect".to_owned(),
+                observed: format!("defect={defect:.4}"),
+                required: format!("<={max_defect:.4}"),
+            });
+        }
+    }
+    Ok(())
 }
 
 /// Build the standard Ackermann `C2` sagittal mirror group (`[identity, flip]`) for
@@ -380,9 +478,9 @@ pub fn apply_symmetry_projection(
             let (avg, _) = apply_symmetry_projection(delta_w, &SymmetryMode::ExactGroup(group))?;
             Ok((avg, intertwiner.equivariance_defect))
         }
-        SymmetryMode::OutputAntisym { .. } => {
-            // Output-level paired symmetrization leaves raw weights uncorrupted and enforces
-            // exact equivariance at evaluation time via `eval_output_antisym`.
+        SymmetryMode::OutputReynolds { .. } => {
+            // Output-level paired Reynolds projection leaves raw weights uncorrupted and enforces
+            // exact equivariance at evaluation time via `eval_output_reynolds`.
             Ok((delta_w.clone(), 0.0))
         }
     }
@@ -390,7 +488,7 @@ pub fn apply_symmetry_projection(
 
 /// Exact output-level paired Reynolds symmetrization:
 /// `f_sym(I) = 0.5 * (f(I) + rho_out(flip)^T * f(I_flip))`.
-pub fn eval_output_antisym(
+pub fn eval_output_reynolds(
     out_orig: &[f64],
     out_flip: &[f64],
     rho_out_flip: &Matrix,
@@ -400,7 +498,7 @@ pub fn eval_output_antisym(
         || rho_out_flip.cols != out_orig.len()
     {
         return Err(WeightsError::ShapeMismatch {
-            context: "eval_output_antisym".to_owned(),
+            context: "eval_output_reynolds".to_owned(),
             expected: vec![out_orig.len(), out_orig.len()],
             observed: vec![
                 out_orig.len(),
@@ -415,7 +513,7 @@ pub fn eval_output_antisym(
         || rho_out_flip.data.iter().any(|x| !x.is_finite())
     {
         return Err(WeightsError::NonFinite {
-            context: "eval_output_antisym".to_owned(),
+            context: "eval_output_reynolds".to_owned(),
         });
     }
     let unflipped = rho_out_flip.transpose().mul_vec(out_flip)?;

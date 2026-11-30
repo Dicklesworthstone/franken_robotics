@@ -168,20 +168,20 @@ raised_by = ["UWSP-03"]
 
 [[refusal]]
 code = "FROB-REF-509"
-meaning = "Requested latent-space Reynolds symmetry projection exceeds maximum empirical mirror intertwiner defect delta_eq on a pretrained non-equivariant backbone; pointer /symmetry/intertwiner_defect"
+meaning = "Requested symmetrization (ExactGroup, EmpiricalProcrustes, OutputReynolds) is unsupported for this head; reasons checked in order: undeclared-channel, chiral-channel, signed-representation-on-relu-layer, underdetermined, defect-over-tolerance; pointer /symmetry/channels/<name> or /symmetry/intertwiner_defect"
 defined_in = "§48.1"
 exit = 3
 retry = "after-change"
-repairs = ["Pass --symmetry-mode output-antisym to enforce exact morphological symmetry at the residual head output", "Restrict latent Reynolds projection strictly to proprioceptive or action coordinates with known exact Marrow representation", "Refit the empirical Procrustes intertwiner R_flip on a larger paired mirrored clip sample"]
-raised_by = ["UWSP-02"]
+repairs = ["Pass --symmetry-mode output-reynolds to enforce exact mirror equivariance at the head output by Reynolds projection 0.5*(f(I) + rho_act^-1 f(I^flip)) on admissible channels", "Declare every channel and relabel a chiral one through rho_in/rho_out, or restrict symmetry to proprioceptive/action coordinates with a known exact Marrow representation", "Refit the empirical Procrustes intertwiner R_flip on a larger paired mirrored clip sample"]
+raised_by = ["UWSP-02", "UWSP-03"]
 
 [[refusal]]
 code = "FROB-REF-510"
-meaning = "Direct backbone weight edit requested while KILL-WSP-BRICK is active, restricting surgery to SafeResidualSlot and AnalyticalWeightCompile residual sub-heads; pointer /target_scope"
+meaning = "Direct backbone weight edit requested while KILL-WSP-BRICK is active in registries/gates.toml (recorded in docs/adr/ADR-KILL-WSP-BRICK-M3.md), restricting surgery to SafeResidualSlot and AnalyticalWeightCompile residual sub-heads; pointer /target_scope"
 defined_in = "§48.1"
 exit = 3
 retry = "after-change"
-repairs = ["Target a SafeResidualSlot or AnalyticalWeightCompile residual action head instead of backbone tensors", "Keep the 1B backbone frozen and apply surgical fixes strictly to head or proprioceptive-fusion weights"]
+repairs = ["Target a SafeResidualSlot or AnalyticalWeightCompile residual action head instead of backbone tensors", "Keep the backbone frozen and apply surgical fixes strictly to head or proprioceptive-fusion weights"]
 raised_by = ["UWSP-03", "BET-WSP-01"]
 
 # Video World Model & Nexar Integration refusal codes (NWM-REF, WP-83, §48.2, exit 3).
@@ -196,16 +196,16 @@ raised_by = ["UWM-01", "UWM-02"]
 
 [[refusal]]
 code = "FROB-REF-512"
-meaning = "World-model config (frob.worldmodel/1), head tensor shape contract, or frob.authorization/1 metadata is malformed or carries a non-false authorization flag; pointer /manifest"
+meaning = "World-model config (frob.worldmodel/1), head tensor shape contract, or frob.authorization/1 metadata is malformed or carries a non-false authorization flag; or a release fact needed by the verb is absent from the manifest (observed: absent), lacks a [source] entry, or disagrees with the worker describe answer; pointer /manifest or /manifest/<path>"
 defined_in = "§48.2"
 exit = 3
 retry = "after-change"
-repairs = ["Regenerate canonical frob.worldmodel/1 manifest with all three authorization flags set to false", "Validate head input and output dimensions against the backbone latent width", "Inspect the offending schema pointer in observed vs required"]
-raised_by = ["UWM-01", "UWM-06"]
+repairs = ["Regenerate canonical frob.worldmodel/1 manifest with all three authorization flags set to false", "Read the absent release fact from the release and record it with its [source] entry", "Validate head input and output dimensions against the backbone latent width and the worker describe answer", "Inspect the offending schema pointer in observed vs required"]
+raised_by = ["UWM-01", "UWM-02", "UWM-03", "UWM-04", "UWM-08", "UWM-09", "UWM-10"]
 
 [[refusal]]
 code = "FROB-REF-513"
-meaning = "Hermetic Track-A world-model worker (frob.wm.ipc/1) exited unexpectedly, violated E0 wall-time or memory watchdog, or returned malformed IPC framing; pointer /backend/worker"
+meaning = "Hermetic Track-A world-model worker (frob.wm.ipc/1) exited unexpectedly, violated E0 wall-time or memory watchdog, emitted malformed IPC framing, or failed bounded reader or job rules (object-dtype .npy, oversized prefix, traversal, compressed/duplicate .npz member, digest mismatch, unlisted output, or unknown job kind); pointer /backend/worker"
 defined_in = "§48.2"
 exit = 3
 retry = "backoff"
@@ -219,20 +219,20 @@ defined_in = "§48.2"
 exit = 3
 retry = "after-change"
 repairs = ["Enable deterministic algorithms and kernels in the Track-A worker or switch to deterministic CPU/Metal mode", "Verify eval mode disables stochastic dropout and data augmentation", "Lower requested determinism class explicitly only for non-evidence exploration"]
-raised_by = ["UWM-01", "UWM-03"]
+raised_by = ["UWM-01", "UWM-03", "UWM-10"]
 
 [[refusal]]
 code = "FROB-REF-515"
-meaning = "Input video clip or Sensorium rolling ring buffer has fewer frames than the world-model temporal window or mismatched FPS without an explicit pad policy; pointer /frames/count"
+meaning = "Input video clip or Sensorium rolling ring buffer has fewer frames than manifest input.num_frames, or mismatched input.fps_num/fps_den or input.frame_stride, without an explicit pad policy; pointer /frames/count"
 defined_in = "§48.2"
 exit = 3
 retry = "after-change"
-repairs = ["Supply at least the required number of contiguous frames at the model nominal FPS", "Pass --pad-policy repeat-first explicitly so the condition is recorded in ClaimProduct", "Adjust sensor clock decimation ratio to match model cadence"]
-raised_by = ["UWM-01", "UWM-03"]
+repairs = ["Supply at least required contiguous frames at the manifest frame rate and stride", "Pass --pad-policy repeat-first explicitly so the condition is recorded in ClaimProduct", "Adjust sensor clock decimation ratio to match model cadence"]
+raised_by = ["UWM-01", "UWM-03", "UWM-10"]
 
 [[refusal]]
 code = "FROB-REF-516"
-meaning = "wm.decode-check invoked on a world-model checkpoint bundle that omits latent-to-video decoder weights; pointer /model/decoder"
+meaning = "wm.decode-check invoked on a world-model checkpoint bundle whose manifest declares decoder.has_video_decoder = false (an absent field raises FROB-REF-512); pointer /model/decoder"
 defined_in = "§48.2"
 exit = 3
 retry = "after-change"
@@ -250,12 +250,21 @@ raised_by = ["UWM-05"]
 
 [[refusal]]
 code = "FROB-REF-518"
-meaning = "Export bundle, trace, or refusal payload for a private-scoped real dashcam or Arena dataset attempted to embed raw image frames, EXIF/GPS PII, or unredacted host paths; pointer /export/redaction"
+meaning = "Export bundle, trace, or refusal payload for a private-scoped real dashcam or Arena dataset attempted to embed raw image frames, EXIF/GPS PII, unredacted host paths, or derived tensors (latents, activation caches, anchor covariance, delta-z, probes, or head weights; category private-derived-tensor); pointer /export/redaction"
 defined_in = "§48.2"
 exit = 3
 retry = "after-change"
-repairs = ["Pass --redact-private to export only content-addressed clip digests, kinematic metrics, and latent statistics", "Strip GPS and EXIF metadata prior to ingestion", "Restrict raw frame export to explicitly synthetic or public datasets"]
+repairs = ["Pass --redact-private to export only content-addressed clip digests, kinematic metrics, and scalar summary statistics (no tensor derived from a private clip)", "Strip GPS and EXIF metadata prior to ingestion", "Restrict raw frame export to explicitly synthetic or public datasets"]
 raised_by = ["UWM-01", "UWM-02", "UWM-06"]
+
+[[refusal]]
+code = "FROB-REF-519"
+meaning = "Offline render set (frob.wm.renderset/1) failed wm.render-set import or check; reasons checked in order: frame-count, label-misaligned, missing-identity, asset-licence, digest-mismatch, pair-noise-floor; pointer /renderset/<field>"
+defined_in = "§48.2"
+exit = 3
+retry = "after-change"
+repairs = ["Re-import from the same plan and frames or re-plan so frames, labels, and digests agree", "Re-capture in a fresh session on the pinned browser with every identity field recorded and same-host pairs true", "Add the asset licence record to assets.toml or drop the asset"]
+raised_by = ["UWM-12"]
 
 [[refusal]]
 code = "FROB-REF-561"

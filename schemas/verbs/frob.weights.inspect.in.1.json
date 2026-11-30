@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.weights.inspect.in/1",
+  "type": "object",
+  "x-frob-cli": {"positional": ["path"]},
+  "required": ["path"],
+  "properties": {
+    "path": {"type": "string", "minLength": 1, "description": "Path to a SafeTensors checkpoint or .fwpatch file."}
+  },
+  "additionalProperties": false,
+  "examples": [{"path": "head.safetensors"}]
+}

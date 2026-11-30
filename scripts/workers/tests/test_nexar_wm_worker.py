@@ -302,6 +302,21 @@ class WorkerProtocolTests(unittest.TestCase):
                 self.assertNotIn(b"Traceback", proc.stderr)
                 self.assertNotIn(str(self.scratch).encode(), proc.stderr)
 
+    def test_nexar_output_preflight_refuses_missing_taps_and_non_finite_scalars(self):
+        spec = importlib.util.spec_from_file_location("nexar_wm_worker_under_test", WORKER)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        self.assertEqual(
+            mod._validate_nexar_outputs(["a", "b"], {"a": [1.0], "b": [2.0]}, 12.5, 0.2),
+            (12.5, 0.2),
+        )
+        with self.assertRaises(mod.WorkerError):
+            mod._validate_nexar_outputs(["a", "b"], {"a": [1.0]}, 12.5, 0.2)
+        for bad_speed, bad_risk in ((float("nan"), 0.2), (float("inf"), 0.2), (10.0, float("-inf"))):
+            with self.assertRaises(mod.WorkerError):
+                mod._validate_nexar_outputs(["a"], {"a": [1.0]}, bad_speed, bad_risk)
+
 
 if __name__ == "__main__":
     unittest.main()

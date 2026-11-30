@@ -176,6 +176,13 @@ pub enum WeightsError {
         observed: f64,
         required: f64,
     },
+    /// `FROB-REF-509` (5-reason precedence check per `NWSP-REF`)
+    SymmetrizationUnsupported {
+        reason: &'static str,
+        pointer: String,
+        observed: String,
+        required: String,
+    },
     /// `FROB-REF-510`
     BackboneBannedAfterKill {
         operator: String,
@@ -204,7 +211,9 @@ impl WeightsError {
             Self::PatchConflictDetected { .. } => "FROB-REF-506",
             Self::DormancyRegimeUnverified { .. } => "FROB-REF-507",
             Self::TriggerCosmeticOverfit { .. } => "FROB-REF-508",
-            Self::SymmetryIntertwinerDefect { .. } => "FROB-REF-509",
+            Self::SymmetryIntertwinerDefect { .. } | Self::SymmetrizationUnsupported { .. } => {
+                "FROB-REF-509"
+            }
             Self::BackboneBannedAfterKill { .. } => "FROB-REF-510",
             Self::ShapeMismatch { .. } | Self::NonFinite { .. } | Self::InvalidStride { .. } => {
                 "FROB-REF-802"
@@ -316,8 +325,9 @@ mod tests {
         check_cosmetic_twin_invariance, compose_patches,
     };
     use crate::project::{
-        AnchorBank, SymmetryMode, TikhonovProjector, ackermann_c2_group, apply_symmetry_projection,
-        eval_output_antisym, fit_procrustes_intertwiner,
+        AnchorBank, ChannelChirality, ChannelDeclaration, SymmetryAdmissibility, SymmetryMode,
+        TikhonovProjector, ackermann_c2_group, apply_symmetry_projection,
+        check_symmetry_admissibility, eval_output_reynolds, fit_procrustes_intertwiner,
     };
     use crate::safetensors::{SafeTensorsArchive, TensorData};
     use crate::stride::{ByteStrides, NegativeStridePolicy};
@@ -519,9 +529,9 @@ mod tests {
         .unwrap_err();
         assert_eq!(err.refusal_code(), "FROB-REF-509");
 
-        // OutputAntisym restores exact C2 equivariance (< 1e-14) on any arbitrary outputs.
-        let s1 = eval_output_antisym(&[0.4, 0.2, 0.6], &[-0.2, 0.3, 0.5], &rho_out).unwrap();
-        let s2 = eval_output_antisym(&[-0.2, 0.3, 0.5], &[0.4, 0.2, 0.6], &rho_out).unwrap();
+        // OutputReynolds restores exact C2 equivariance (< 1e-14) on any arbitrary outputs.
+        let s1 = eval_output_reynolds(&[0.4, 0.2, 0.6], &[-0.2, 0.3, 0.5], &rho_out).unwrap();
+        let s2 = eval_output_reynolds(&[-0.2, 0.3, 0.5], &[0.4, 0.2, 0.6], &rho_out).unwrap();
         assert!((s1[0] + s2[0]).abs() < 1e-14);
         assert!((s1[1] - s2[1]).abs() < 1e-14);
         assert!((s1[2] - s2[2]).abs() < 1e-14);
@@ -959,27 +969,145 @@ mod tests {
         let f_gi = [-0.15, 0.30, 0.50];
 
         // 1. Equivariance: f_sym(gI) == rho * f_sym(I).
-        let s_i = eval_output_antisym(&f_i, &f_gi, &rho_out).unwrap();
-        let s_gi = eval_output_antisym(&f_gi, &f_i, &rho_out).unwrap();
+        let s_i = eval_output_reynolds(&f_i, &f_gi, &rho_out).unwrap();
+        let s_gi = eval_output_reynolds(&f_gi, &f_i, &rho_out).unwrap();
         let rho_si = rho_out.mul_vec(&s_i).unwrap();
         for (a, b) in s_gi.iter().zip(rho_si.iter()) {
             assert!((a - b).abs() < 1e-14);
         }
 
         // 2. Idempotence: P(P(f))(I) == P(f)(I).
-        let p2 = eval_output_antisym(&s_i, &s_gi, &rho_out).unwrap();
+        let p2 = eval_output_reynolds(&s_i, &s_gi, &rho_out).unwrap();
         for (a, b) in p2.iter().zip(s_i.iter()) {
             assert!((a - b).abs() < 1e-14);
         }
 
         // 3. Constant steering bias (same bias on I and gI) cancels to 0.
         let bias = [0.25, 0.0, 0.0];
-        let cancelled = eval_output_antisym(&bias, &bias, &rho_out).unwrap();
+        let cancelled = eval_output_reynolds(&bias, &bias, &rho_out).unwrap();
         assert!(cancelled[0].abs() < 1e-14);
 
         // 4. Non-square rho_out refused instead of silently truncating.
         let bad_rho = Matrix::from_vec(3, 1, vec![-1.0, 1.0, 1.0]).unwrap();
-        assert!(eval_output_antisym(&f_i, &f_gi, &bad_rho).is_err());
+        assert!(eval_output_reynolds(&f_i, &f_gi, &bad_rho).is_err());
+    }
+
+    #[test]
+    fn symmetry_509_precedence_checks_all_five_reasons() {
+        let admissible = ChannelDeclaration {
+            name: "yaw_rate".to_owned(),
+            chirality: ChannelChirality::Admissible,
+            relabeled_by_rho: true,
+        };
+        let chiral = ChannelDeclaration {
+            name: "cam_front_rgb".to_owned(),
+            chirality: ChannelChirality::Chiral,
+            relabeled_by_rho: false,
+        };
+        let undeclared = ChannelDeclaration {
+            name: "cam_front_feat".to_owned(),
+            chirality: ChannelChirality::Undeclared,
+            relabeled_by_rho: false,
+        };
+
+        // Precedence: chiral-channel beats defect-over-tolerance even when defect is huge.
+        let err = check_symmetry_admissibility(&SymmetryAdmissibility {
+            channels: vec![admissible.clone(), chiral.clone()],
+            signed_representation: true,
+            relu_hidden_layer: true,
+            procrustes_fit_pairs: Some((2, 16)),
+            held_out_defect: Some((0.95, 0.10)),
+        })
+        .unwrap_err();
+        assert_eq!(err.refusal_code(), "FROB-REF-509");
+        assert!(matches!(
+            err,
+            WeightsError::SymmetrizationUnsupported {
+                reason: "chiral-channel",
+                ref pointer,
+                ..
+            } if pointer == "/symmetry/channels/cam_front_rgb"
+        ));
+
+        // 1. undeclared-channel beats chiral-channel.
+        let err1 = check_symmetry_admissibility(&SymmetryAdmissibility {
+            channels: vec![chiral, undeclared],
+            signed_representation: false,
+            relu_hidden_layer: false,
+            procrustes_fit_pairs: None,
+            held_out_defect: None,
+        })
+        .unwrap_err();
+        assert!(matches!(
+            err1,
+            WeightsError::SymmetrizationUnsupported {
+                reason: "undeclared-channel",
+                ..
+            }
+        ));
+
+        // 3. signed-representation-on-relu-layer.
+        let err3 = check_symmetry_admissibility(&SymmetryAdmissibility {
+            channels: vec![admissible.clone()],
+            signed_representation: true,
+            relu_hidden_layer: true,
+            procrustes_fit_pairs: Some((2, 16)),
+            held_out_defect: Some((0.9, 0.1)),
+        })
+        .unwrap_err();
+        assert!(matches!(
+            err3,
+            WeightsError::SymmetrizationUnsupported {
+                reason: "signed-representation-on-relu-layer",
+                ..
+            }
+        ));
+
+        // 4. underdetermined.
+        let err4 = check_symmetry_admissibility(&SymmetryAdmissibility {
+            channels: vec![admissible.clone()],
+            signed_representation: false,
+            relu_hidden_layer: false,
+            procrustes_fit_pairs: Some((4, 16)),
+            held_out_defect: Some((0.9, 0.1)),
+        })
+        .unwrap_err();
+        assert!(matches!(
+            err4,
+            WeightsError::SymmetrizationUnsupported {
+                reason: "underdetermined",
+                ..
+            }
+        ));
+
+        // 5. defect-over-tolerance.
+        let err5 = check_symmetry_admissibility(&SymmetryAdmissibility {
+            channels: vec![admissible.clone()],
+            signed_representation: false,
+            relu_hidden_layer: false,
+            procrustes_fit_pairs: Some((32, 8)),
+            held_out_defect: Some((0.87, 0.10)),
+        })
+        .unwrap_err();
+        assert!(matches!(
+            err5,
+            WeightsError::SymmetrizationUnsupported {
+                reason: "defect-over-tolerance",
+                ..
+            }
+        ));
+
+        // Passing case.
+        assert!(
+            check_symmetry_admissibility(&SymmetryAdmissibility {
+                channels: vec![admissible],
+                signed_representation: false,
+                relu_hidden_layer: false,
+                procrustes_fit_pairs: Some((32, 8)),
+                held_out_defect: Some((0.03, 0.10)),
+            })
+            .is_ok()
+        );
     }
 
     #[test]

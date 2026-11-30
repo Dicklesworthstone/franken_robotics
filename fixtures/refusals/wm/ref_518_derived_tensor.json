@@ -1,0 +1,8 @@
+{
+  "fixture_kind": "synthetic",
+  "schema": "frob.nexar.audit/1",
+  "dataset_scope": "private:dashcam_sample",
+  "contains_raw_frames": false,
+  "contains_derived_tensor": true,
+  "derived_tensor_kind": "latent_cache"
+}

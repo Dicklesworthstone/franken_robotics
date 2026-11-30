@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.wm.export-audit.in/1",
+  "type": "object",
+  "x-frob-cli": {"positional": ["model"]},
+  "required": ["model", "audit", "out"],
+  "properties": {
+    "model": {"type": "string", "minLength": 1, "description": "ModelWeightId or model identifier."},
+    "audit": {"type": "string", "minLength": 1, "description": "JSON input bundle descriptor with audit metrics and metadata."},
+    "probe": {"type": "string", "minLength": 1, "description": "Optional probe report file."},
+    "out": {"type": "string", "minLength": 1, "description": "Output directory for audit.json, REPORT.md, and manifest.b3."},
+    "redact_private": {"type": "boolean", "default": false, "description": "Redact private-scoped metadata and host paths."}
+  },
+  "additionalProperties": false,
+  "examples": [{"model": "wm:0000000000000000000000000000000000000000000000000000000000000000", "audit": "audit_in.json", "out": "./audit_out", "redact_private": true}]
+}

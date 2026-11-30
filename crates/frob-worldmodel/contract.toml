@@ -15,6 +15,7 @@ refusals = [
   "FROB-REF-516",
   "FROB-REF-517",
   "FROB-REF-518",
+  "FROB-REF-519",
 ]
 
 [budgets]

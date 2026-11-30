@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.weights.patch.out/1",
+  "type": "object",
+  "required": ["patch_id", "parent_weight_id", "patched_weight_id", "operator_kind", "max_anchor_leakage", "ulp_retained_ratio", "execution_authorized", "hardware_safety_signoff", "sim_to_real_certified"],
+  "properties": {
+    "patch_id": {"type": "string", "pattern": "^wp:[0-9a-f]{64}$"},
+    "parent_weight_id": {"type": "string", "pattern": "^w:[0-9a-f]{64}$"},
+    "patched_weight_id": {"type": "string", "pattern": "^w:[0-9a-f]{64}$"},
+    "operator_kind": {"type": "string", "minLength": 1},
+    "max_anchor_leakage": {"type": "number", "minimum": 0},
+    "ulp_retained_ratio": {"type": "number", "minimum": 0},
+    "out_path": {"type": "string"},
+    "execution_authorized": {"const": false},
+    "hardware_safety_signoff": {"const": false},
+    "sim_to_real_certified": {"const": false}
+  },
+  "additionalProperties": false,
+  "examples": [{
+    "patch_id": "wp:0000000000000000000000000000000000000000000000000000000000000000",
+    "parent_weight_id": "w:0000000000000000000000000000000000000000000000000000000000000000",
+    "patched_weight_id": "w:1111111111111111111111111111111111111111111111111111111111111111",
+    "operator_kind": "SafeResidualSlot",
+    "max_anchor_leakage": 0.0,
+    "ulp_retained_ratio": 1.0,
+    "execution_authorized": false,
+    "hardware_safety_signoff": false,
+    "sim_to_real_certified": false
+  }]
+}

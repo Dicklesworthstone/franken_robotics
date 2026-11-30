@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.weights.promote.in/1",
+  "type": "object",
+  "x-frob-cli": {"positional": ["patch"]},
+  "required": ["patch", "anchor_bank"],
+  "properties": {
+    "patch": {"type": "string", "minLength": 1, "description": "Gauntlet-passing PatchId or .fwpatch path."},
+    "anchor_bank": {"type": "string", "minLength": 1, "description": "Active protected-anchor bank path."}
+  },
+  "additionalProperties": false,
+  "examples": [{"patch": "wp:0000000000000000000000000000000000000000000000000000000000000000", "anchor_bank": "anchors.json"}]
+}

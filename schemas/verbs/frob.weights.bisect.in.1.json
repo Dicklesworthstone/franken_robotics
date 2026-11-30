@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.weights.bisect.in/1",
+  "type": "object",
+  "x-frob-cli": {"positional": ["weight"]},
+  "required": ["weight", "stack"],
+  "properties": {
+    "weight": {"type": "string", "minLength": 1, "description": "Base SafeTensors checkpoint path."},
+    "stack": {"type": "string", "minLength": 1, "description": "JSON file listing ordered patch stack and probe predicate."}
+  },
+  "additionalProperties": false,
+  "examples": [{"weight": "head.safetensors", "stack": "stack.json"}]
+}

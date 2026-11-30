@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.wm.render-set.in/1",
+  "type": "object",
+  "required": ["mode"],
+  "properties": {
+    "mode": {"enum": ["plan", "import", "check"]},
+    "set": {"type": "string", "minLength": 1, "description": "Path to render-set JSON descriptor for check mode."},
+    "families": {"type": "string", "minLength": 1},
+    "camera": {"type": "string", "minLength": 1},
+    "frames": {"type": "string", "minLength": 1},
+    "plan": {"type": "string", "minLength": 1},
+    "degrade": {"type": "string", "minLength": 1},
+    "seed": {"type": "string", "pattern": "^(0|[1-9][0-9]{0,19})$", "x-frob-int-type": "u64str", "default": "0"},
+    "out": {"type": "string", "minLength": 1}
+  },
+  "additionalProperties": false,
+  "examples": [{"mode": "check", "set": "renderset.json"}]
+}

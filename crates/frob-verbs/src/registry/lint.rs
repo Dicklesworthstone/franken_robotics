@@ -48,7 +48,7 @@ pub const PROCESS_FLAGS: &[(&str, bool)] = &[
 
 /// Registered FrankenRobotics identity prefixes admitted as abbreviated identities in RL-07.
 pub const REGISTERED_ID_PREFIXES: &[&str] = &[
-    "d", "m", "s", "k", "p", "e", "r", "j", "clm", "ev", "sr", "c", "b",
+    "d", "m", "s", "k", "p", "e", "r", "j", "clm", "ev", "sr", "c", "b", "w", "wp", "wm",
 ];
 
 /// Structured failure returned by [`lint_registry`] or [`parse_and_lint`].

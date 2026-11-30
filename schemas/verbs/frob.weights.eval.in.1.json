@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.weights.eval.in/1",
+  "type": "object",
+  "x-frob-cli": {"positional": ["weight"]},
+  "required": ["weight", "suite"],
+  "properties": {
+    "weight": {"type": "string", "minLength": 1, "description": "Patched WeightId or SafeTensors path."},
+    "suite": {"type": "string", "minLength": 1, "description": "Evaluation suite name or manifest path."}
+  },
+  "additionalProperties": false,
+  "examples": [{"weight": "w:0000000000000000000000000000000000000000000000000000000000000000", "suite": "split-mu"}]
+}

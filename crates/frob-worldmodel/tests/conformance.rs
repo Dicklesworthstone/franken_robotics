@@ -68,7 +68,7 @@ fn contract_toml_validates_against_refusals_and_layer() {
     let gates = c.require_array("gates").unwrap();
     assert!(gates.is_empty());
     let refs = c.require_array("refusals").unwrap();
-    assert_eq!(refs.len(), 8);
+    assert_eq!(refs.len(), 9);
     for sp in refs {
         let code = sp.value.as_str().expect("refusal code string");
         reg.lookup(code, "frob-worldmodel/contract.toml")

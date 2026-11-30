@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.wm.infer.in/1",
+  "type": "object",
+  "x-frob-cli": {"positional": ["model"]},
+  "required": ["model", "clip"],
+  "properties": {
+    "model": {"type": "string", "minLength": 1, "description": "Model directory or admitted ModelWeightId."},
+    "clip": {"type": "string", "minLength": 1, "description": "JSON frame-window descriptor file."},
+    "seed": {"type": "string", "pattern": "^(0|[1-9][0-9]{0,19})$", "x-frob-int-type": "u64str", "default": "0"},
+    "backend": {"enum": ["track-a", "track-b", "synthetic"], "default": "synthetic"},
+    "tap_layers": {"type": "string", "minLength": 1, "description": "Comma-separated layer names to tap into latent cache."},
+    "pad_policy": {"enum": ["refuse-short", "repeat-first"], "default": "refuse-short"},
+    "cache_dir": {"type": "string", "minLength": 1, "description": "Optional directory to persist content-addressed .npy latent cache."}
+  },
+  "additionalProperties": false,
+  "examples": [{"model": "./model_bundle", "clip": "clip.json", "backend": "track-a"}]
+}

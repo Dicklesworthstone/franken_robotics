@@ -1,0 +1,8 @@
+{
+  "fixture_kind": "synthetic",
+  "mode": "OutputReynolds",
+  "channels": [
+    {"name": "cam_front_rgb", "chirality": "chiral", "relabeled_by_rho": false},
+    {"name": "steer_cmd", "chirality": "antisymmetric", "relabeled_by_rho": true}
+  ]
+}

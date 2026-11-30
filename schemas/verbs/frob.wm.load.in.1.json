@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.wm.load.in/1",
+  "type": "object",
+  "x-frob-cli": {"positional": ["model_dir"]},
+  "required": ["model_dir"],
+  "properties": {
+    "model_dir": {"type": "string", "minLength": 1, "description": "Directory containing model_license.toml, worldmodel.toml, and checkpoint files."}
+  },
+  "additionalProperties": false,
+  "examples": [{"model_dir": "./model_bundle"}]
+}

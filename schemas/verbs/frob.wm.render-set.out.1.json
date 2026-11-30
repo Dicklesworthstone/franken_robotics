@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.wm.render-set.out/1",
+  "type": "object",
+  "required": ["mode", "frame_count", "set_digest", "is_data_not_observation", "execution_authorized", "hardware_safety_signoff", "sim_to_real_certified"],
+  "properties": {
+    "mode": {"enum": ["plan", "import", "check"]},
+    "frame_count": {"type": "integer", "minimum": 1},
+    "set_digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "is_data_not_observation": {"const": true},
+    "execution_authorized": {"const": false},
+    "hardware_safety_signoff": {"const": false},
+    "sim_to_real_certified": {"const": false}
+  },
+  "additionalProperties": false,
+  "examples": [{
+    "mode": "check",
+    "frame_count": 2,
+    "set_digest": "0000000000000000000000000000000000000000000000000000000000000000",
+    "is_data_not_observation": true,
+    "execution_authorized": false,
+    "hardware_safety_signoff": false,
+    "sim_to_real_certified": false
+  }]
+}

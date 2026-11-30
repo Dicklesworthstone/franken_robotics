@@ -278,3 +278,360 @@ purpose = "Run worlds under a selected tier, recording the outcome and state dig
 use_when = "Stepping the built-in G1 on the M0 referee tier."
 wait = { cli = "to-completion", mcp_ms = 5000, mcp_max_ms = 30000 }
 conformance_only = ["perturb_ulp"]
+
+# VERBS-weights (WP-82, ADR-WS-09). FROB-REF-832 joins with N37-REF.
+[[verb]]
+name = "weights.inspect"
+cluster = "weights"
+kind = "read"
+tier = "S"
+capabilities = ["weights:read"]
+input_schema = "frob.weights.inspect.in/1"
+output_schema = "frob.weights.inspect.out/1"
+refusals = ["FROB-REF-503", "FROB-REF-816"]
+idempotent = true
+cost_model = "static: single bounded SafeTensors header and BLAKE3 digest pass"
+first_milestone = "M0"
+task_clusters = ["wsp-surgery", "wsp-lineage"]
+examples = ["frob weights inspect head.safetensors --json"]
+purpose = "Inspect SafeTensors or .fwpatch tensors, dtypes, WeightId, and authorization flags."
+use_when = "Checking tensor shapes, dtypes, and digests before surgery."
+owner = "frob-weights"
+
+[[verb]]
+name = "weights.diff"
+cluster = "weights"
+kind = "read"
+tier = "S"
+capabilities = ["weights:read"]
+input_schema = "frob.weights.diff.in/1"
+output_schema = "frob.weights.diff.out/1"
+refusals = ["FROB-REF-503", "FROB-REF-816"]
+idempotent = true
+cost_model = "static: tensor-wise delta pass over two SafeTensors checkpoints"
+first_milestone = "M0"
+task_clusters = ["wsp-lineage"]
+examples = ["frob weights diff base.safetensors patched.safetensors --json"]
+purpose = "Compute exact tensor-wise delta stats and lineage between two checkpoints."
+use_when = "Verifying sparsity, Frobenius norm, and max delta of a weight patch."
+owner = "frob-weights"
+
+[[verb]]
+name = "weights.xray"
+cluster = "weights"
+kind = "run"
+tier = "F"
+capabilities = ["weights:run"]
+input_schema = "frob.weights.xray.in/1"
+output_schema = "frob.weights.xray.out/1"
+refusals = ["FROB-REF-503", "FROB-REF-816"]
+idempotent = false
+cost_model = "static: bounded CPU f64 Jacobi SVD and Jacobian conditioning pass"
+first_milestone = "M0"
+task_clusters = ["wsp-surgery"]
+examples = ["frob weights xray head.safetensors --spec xray.json --key wx-1 --json"]
+purpose = "Extract counterfactual latent SVD, head Jacobian spectrum, and <=4 KB agent brief."
+use_when = "Diagnosing failure directions and head sensitivity before authoring a patch."
+owner = "frob-weights"
+wait = { cli = "to-completion", mcp_ms = 5000, mcp_max_ms = 30000 }
+
+[[verb]]
+name = "weights.dormant"
+cluster = "weights"
+kind = "run"
+tier = "F"
+capabilities = ["weights:run"]
+input_schema = "frob.weights.dormant.in/1"
+output_schema = "frob.weights.dormant.out/1"
+refusals = ["FROB-REF-503", "FROB-REF-507", "FROB-REF-816"]
+idempotent = false
+cost_model = "static: stratified activation scan in f64 across declared regimes"
+first_milestone = "M0"
+task_clusters = ["wsp-surgery"]
+examples = ["frob weights dormant head.safetensors --strata strata.json --key wd-1 --json"]
+purpose = "Scan head MLP blocks across stratified regimes to emit a signed dormancy receipt."
+use_when = "Selecting safe candidate neurons before DormantNeuronInject."
+owner = "frob-weights"
+wait = { cli = "to-completion", mcp_ms = 5000, mcp_max_ms = 30000 }
+
+[[verb]]
+name = "weights.patch"
+cluster = "weights"
+kind = "mutate"
+tier = "F"
+capabilities = ["weights:write"]
+input_schema = "frob.weights.patch.in/1"
+output_schema = "frob.weights.patch.out/1"
+refusals = ["FROB-REF-503", "FROB-REF-504", "FROB-REF-505", "FROB-REF-507", "FROB-REF-508", "FROB-REF-509", "FROB-REF-510", "FROB-REF-816"]
+idempotent = false
+cost_model = "static: bounded CPU f64 tensor projection and canonical SafeTensors write"
+first_milestone = "M0"
+task_clusters = ["wsp-surgery"]
+examples = ["frob weights patch head.safetensors --spec patch.json --out patched.safetensors --key wp-1 --json"]
+purpose = "Apply a typed algebraically guarded weight edit and emit a canonical patched checkpoint."
+use_when = "Authoring a verified surgical weight edit or analytical physics barrier."
+owner = "frob-weights"
+
+[[verb]]
+name = "weights.compose"
+cluster = "weights"
+kind = "mutate"
+tier = "F"
+capabilities = ["weights:write"]
+input_schema = "frob.weights.compose.in/1"
+output_schema = "frob.weights.compose.out/1"
+refusals = ["FROB-REF-503", "FROB-REF-504", "FROB-REF-505", "FROB-REF-506", "FROB-REF-816"]
+idempotent = false
+cost_model = "static: patch orthogonality check and sequential composition pass"
+first_milestone = "M0"
+task_clusters = ["wsp-lineage"]
+examples = ["frob weights compose head.safetensors --patches p1.json,p2.json --out composed.safetensors --key wc-1 --json"]
+purpose = "Compose surgical weight patches with trigger orthogonality and anchor-conflict checks."
+use_when = "Stacking multiple surgical patches onto a common parent checkpoint."
+owner = "frob-weights"
+
+[[verb]]
+name = "weights.bisect"
+cluster = "weights"
+kind = "run"
+tier = "F"
+capabilities = ["weights:run"]
+input_schema = "frob.weights.bisect.in/1"
+output_schema = "frob.weights.bisect.out/1"
+refusals = ["FROB-REF-503", "FROB-REF-506", "FROB-REF-816"]
+idempotent = false
+cost_model = "static: O(log N) binary search over a composed patch stack"
+first_milestone = "M0"
+task_clusters = ["wsp-lineage"]
+examples = ["frob weights bisect head.safetensors --stack stack.json --key wb-1 --json"]
+purpose = "Binary-search a composed patch stack in O(log N) to isolate an offending patch."
+use_when = "Identifying which patch in a stack introduced a regression."
+owner = "frob-weights"
+wait = { cli = "to-completion", mcp_ms = 5000, mcp_max_ms = 30000 }
+
+[[verb]]
+name = "weights.eval"
+cluster = "weights"
+kind = "run"
+tier = "F"
+capabilities = ["weights:run"]
+input_schema = "frob.weights.eval.in/1"
+output_schema = "frob.weights.eval.out/1"
+refusals = ["FROB-REF-503", "FROB-REF-505", "FROB-REF-816"]
+idempotent = false
+cost_model = "estimated: 5-stage paired anytime-valid e-process and exploit gauntlet"
+first_milestone = "M1"
+task_clusters = ["wsp-surgery"]
+examples = ["frob weights eval w:0000 --suite split-mu --key we-1 --json"]
+purpose = "Run the 5-stage anti-bricking gauntlet on a patched checkpoint."
+use_when = "Qualifying a patched checkpoint before anchor-bank promotion."
+owner = "frob-weights"
+wait = { cli = "to-completion", mcp_ms = 5000, mcp_max_ms = 30000 }
+
+[[verb]]
+name = "weights.promote"
+cluster = "weights"
+kind = "mutate"
+tier = "F"
+capabilities = ["weights:write"]
+input_schema = "frob.weights.promote.in/1"
+output_schema = "frob.weights.promote.out/1"
+refusals = ["FROB-REF-503", "FROB-REF-505", "FROB-REF-506", "FROB-REF-816"]
+idempotent = false
+cost_model = "static: append repaired activations to anchor bank and write audit receipt"
+first_milestone = "M1"
+task_clusters = ["wsp-surgery"]
+examples = ["frob weights promote wp:0000 --anchor-bank anchors.json --key wpr-1 --json"]
+purpose = "Promote a gauntlet-passing patch onto the active anchor bank with audit receipt."
+use_when = "Recording a verified patch in the cumulative protected-anchor bank."
+owner = "frob-weights"
+
+# VERBS-wm (WP-83, ADR-WS-09, ADR-WM-01..05).
+[[verb]]
+name = "wm.load"
+cluster = "wm"
+kind = "mutate"
+tier = "S"
+capabilities = ["wm:write"]
+input_schema = "frob.wm.load.in/1"
+output_schema = "frob.wm.load.out/1"
+refusals = ["FROB-REF-511", "FROB-REF-512"]
+idempotent = false
+cost_model = "static: license, manifest, authorization, and SHA-256/BLAKE3 check"
+first_milestone = "M0"
+task_clusters = ["wm-audit", "wm-control"]
+examples = ["frob wm load ./model_bundle --key wml-1 --json"]
+purpose = "Verify license, digests, and constant-false authorization flags for a world model."
+use_when = "Admitting an out-of-tree world-model checkpoint bundle before inference."
+owner = "frob-worldmodel"
+
+[[verb]]
+name = "wm.infer"
+cluster = "wm"
+kind = "run"
+tier = "F"
+capabilities = ["wm:run"]
+input_schema = "frob.wm.infer.in/1"
+output_schema = "frob.wm.infer.out/1"
+refusals = ["FROB-REF-511", "FROB-REF-512", "FROB-REF-513", "FROB-REF-514", "FROB-REF-515", "FROB-REF-517"]
+idempotent = false
+cost_model = "estimated: windowed world-model inference via Track-A worker or Track-B backend"
+first_milestone = "M0"
+task_clusters = ["wm-audit"]
+examples = ["frob wm infer ./model_bundle --clip clip.json --backend track-a --key wmi-1 --json"]
+purpose = "Run deterministic windowed world-model inference and cache tapped latents."
+use_when = "Evaluating a world-model checkpoint on video frame windows."
+owner = "frob-worldmodel"
+wait = { cli = "to-completion", mcp_ms = 5000, mcp_max_ms = 30000 }
+
+[[verb]]
+name = "wm.audit-physics"
+cluster = "wm"
+kind = "run"
+tier = "F"
+capabilities = ["wm:run"]
+input_schema = "frob.wm.audit-physics.in/1"
+output_schema = "frob.wm.audit-physics.out/1"
+refusals = ["FROB-REF-512", "FROB-REF-513", "FROB-REF-515"]
+idempotent = false
+cost_model = "static: exact f64 Ackermann curvature and friction-circle scoring pass"
+first_milestone = "M0"
+task_clusters = ["wm-audit"]
+examples = ["frob wm audit-physics wm:0000 --clips fixtures/wm/nexar_12_scenarios/suite.toml --mu 0.85 --key wma-1 --json"]
+purpose = "Score predicted trajectories against exact Ackermann and friction-circle bounds."
+use_when = "Quantifying impossible stops and phantom cornering across driving scenarios."
+owner = "frob-worldmodel"
+wait = { cli = "to-completion", mcp_ms = 5000, mcp_max_ms = 30000 }
+
+[[verb]]
+name = "wm.probe-latent"
+cluster = "wm"
+kind = "run"
+tier = "F"
+capabilities = ["wm:run"]
+input_schema = "frob.wm.probe-latent.in/1"
+output_schema = "frob.wm.probe-latent.out/1"
+refusals = ["FROB-REF-512", "FROB-REF-513", "FROB-REF-515"]
+idempotent = false
+cost_model = "static: leak-free clip-grouped f64 SVD/ridge regression and shuffled null control"
+first_milestone = "M0"
+task_clusters = ["wm-audit"]
+examples = ["frob wm probe-latent wm:0000 --cache probe.json --targets speed,yaw_rate --key wmp-1 --json"]
+purpose = "Run clip-grouped SVD/ridge latent physics probes with shuffled null controls."
+use_when = "Measuring which physical quantities are linearly encoded in world-model latents."
+owner = "frob-worldmodel"
+wait = { cli = "to-completion", mcp_ms = 5000, mcp_max_ms = 30000 }
+
+[[verb]]
+name = "wm.export-audit"
+cluster = "wm"
+kind = "run"
+tier = "S"
+capabilities = ["wm:run", "export:report"]
+input_schema = "frob.wm.export-audit.in/1"
+output_schema = "frob.wm.export-audit.out/1"
+refusals = ["FROB-REF-512", "FROB-REF-518"]
+idempotent = false
+cost_model = "static: canonical JSON, Markdown, and BLAKE3 bundle assembly"
+first_milestone = "M0"
+task_clusters = ["wm-audit"]
+examples = ["frob wm export-audit wm:0000 --audit audit_in.json --out ./audit_out --redact-private --key wme-1 --json"]
+purpose = "Export a privacy-redacted frob.nexar.audit/1 partner bundle with BLAKE3 digest."
+use_when = "Packaging physics-audit and latent-probe results for partner sharing."
+owner = "frob-worldmodel"
+wait = { cli = "to-completion", mcp_ms = 5000, mcp_max_ms = 30000 }
+
+[[verb]]
+name = "wm.rollout"
+cluster = "wm"
+kind = "run"
+tier = "F"
+capabilities = ["wm:run"]
+input_schema = "frob.wm.rollout.in/1"
+output_schema = "frob.wm.rollout.out/1"
+refusals = ["FROB-REF-512", "FROB-REF-513", "FROB-REF-514", "FROB-REF-515", "FROB-REF-517"]
+idempotent = false
+cost_model = "estimated: closed-loop visual rollout through RGB camera, world model, and shield"
+first_milestone = "M6"
+task_clusters = ["wm-control"]
+examples = ["frob wm rollout wm:0000 --head head.safetensors --design ackermann-a --ticks 100 --key wmr-1 --json"]
+purpose = "Execute closed-loop visual control with world-model backbone, head, and shield."
+use_when = "Running closed-loop visual rollouts once M6 RGB camera is available."
+owner = "frob-worldmodel"
+wait = { cli = "to-completion", mcp_ms = 5000, mcp_max_ms = 30000 }
+
+[[verb]]
+name = "wm.dream-vs-referee"
+cluster = "wm"
+kind = "run"
+tier = "F"
+capabilities = ["wm:run"]
+input_schema = "frob.wm.dream-vs-referee.in/1"
+output_schema = "frob.wm.dream-vs-referee.out/1"
+refusals = ["FROB-REF-512", "FROB-REF-513", "FROB-REF-514", "FROB-REF-515"]
+idempotent = false
+cost_model = "estimated: paired rollout comparison against FrankenSim f64 referee"
+first_milestone = "M1"
+task_clusters = ["wm-control"]
+examples = ["frob wm dream-vs-referee wm:0000 --clips clips.toml --horizons 0.5,2.0,6.4 --key wmd-1 --json"]
+purpose = "Compare world-model rollouts against FrankenSim f64 referee for horizon trust."
+use_when = "Measuring physical divergence horizon eps_phys(h) against the referee."
+owner = "frob-worldmodel"
+wait = { cli = "to-completion", mcp_ms = 5000, mcp_max_ms = 30000 }
+
+[[verb]]
+name = "wm.decode-check"
+cluster = "wm"
+kind = "run"
+tier = "F"
+capabilities = ["wm:run"]
+input_schema = "frob.wm.decode-check.in/1"
+output_schema = "frob.wm.decode-check.out/1"
+refusals = ["FROB-REF-512", "FROB-REF-513", "FROB-REF-515", "FROB-REF-516"]
+idempotent = false
+cost_model = "estimated: latent perturbation decode and metamorphic sensitivity check"
+first_milestone = "M2"
+task_clusters = ["wm-control"]
+examples = ["frob wm decode-check wm:0000 --clip clip.json --perturbations p.json --key wmdc-1 --json"]
+purpose = "Perturb latents through a video decoder to check cosmetic vs causal sensitivity."
+use_when = "Validating latent disentanglement when decoder weights are admitted."
+owner = "frob-worldmodel"
+wait = { cli = "to-completion", mcp_ms = 5000, mcp_max_ms = 30000 }
+
+[[verb]]
+name = "wm.head-refine"
+cluster = "wm"
+kind = "run"
+tier = "F"
+capabilities = ["wm:run"]
+input_schema = "frob.wm.head-refine.in/1"
+output_schema = "frob.wm.head-refine.out/1"
+refusals = ["FROB-REF-512", "FROB-REF-513", "FROB-REF-515"]
+idempotent = false
+cost_model = "estimated: paired counterfactual X-Ray plus WSP surgical refinement loop"
+first_milestone = "M2"
+task_clusters = ["wm-control"]
+examples = ["frob wm head-refine wm:0000 --head head.safetensors --suite split-mu --key wmhr-1 --json"]
+purpose = "Orchestrate counterfactual X-Ray, algebraic WSP head repair, and gauntlet eval."
+use_when = "Closing the world-model audit-to-surgical-head-repair loop."
+owner = "frob-worldmodel"
+wait = { cli = "to-completion", mcp_ms = 5000, mcp_max_ms = 30000 }
+
+[[verb]]
+name = "wm.render-set"
+cluster = "wm"
+kind = "run"
+tier = "F"
+capabilities = ["wm:run"]
+input_schema = "frob.wm.render-set.in/1"
+output_schema = "frob.wm.render-set.out/1"
+refusals = ["FROB-REF-519"]
+idempotent = false
+cost_model = "static: plan, import, or check a canonical offline synthetic render set"
+first_milestone = "M2"
+task_clusters = ["wm-audit"]
+examples = ["frob wm render-set --mode check --set renderset.json --key wmrs-1 --json"]
+purpose = "Plan, import, or check an offline synthetic render set (data, never observation)."
+use_when = "Building or validating counterfactual synthetic clips for world-model probing."
+owner = "frob-worldmodel"
+wait = { cli = "to-completion", mcp_ms = 5000, mcp_max_ms = 30000 }

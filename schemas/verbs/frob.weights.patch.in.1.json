@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.weights.patch.in/1",
+  "type": "object",
+  "x-frob-cli": {"positional": ["weight"]},
+  "required": ["weight", "spec"],
+  "properties": {
+    "weight": {"type": "string", "minLength": 1, "description": "Parent SafeTensors checkpoint path or WeightId."},
+    "spec": {"type": "string", "minLength": 1, "description": "JSON patch specification describing the surgical operator and guards."},
+    "out": {"type": "string", "minLength": 1, "description": "Optional output path for patched SafeTensors checkpoint."},
+    "anchor_bank": {"type": "string", "minLength": 1, "description": "Optional anchor bank file for Tikhonov projection."},
+    "symmetry_mode": {"enum": ["none", "exact-group", "empirical-procrustes", "output-reynolds"]},
+    "dormancy_receipt": {"type": "string", "minLength": 1, "description": "Optional signed dormancy receipt digest."}
+  },
+  "additionalProperties": false,
+  "examples": [{"weight": "head.safetensors", "spec": "patch.json", "out": "patched.safetensors"}]
+}

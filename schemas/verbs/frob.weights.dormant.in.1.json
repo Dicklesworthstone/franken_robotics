@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.weights.dormant.in/1",
+  "type": "object",
+  "x-frob-cli": {"positional": ["weight"]},
+  "required": ["weight", "strata"],
+  "properties": {
+    "weight": {"type": "string", "minLength": 1, "description": "Checkpoint path or WeightId."},
+    "strata": {"type": "string", "minLength": 1, "description": "JSON file listing stratified regime activation batches."},
+    "eps": {"type": "string", "minLength": 1, "description": "Maximum activation magnitude for dormancy admission."}
+  },
+  "additionalProperties": false,
+  "examples": [{"weight": "head.safetensors", "strata": "strata.json"}]
+}

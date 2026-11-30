@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.weights.eval.out/1",
+  "type": "object",
+  "required": ["weight_id", "passed", "stages_run", "execution_authorized", "hardware_safety_signoff", "sim_to_real_certified"],
+  "properties": {
+    "weight_id": {"type": "string", "pattern": "^w:[0-9a-f]{64}$"},
+    "passed": {"type": "boolean"},
+    "stages_run": {"type": "integer", "minimum": 0},
+    "execution_authorized": {"const": false},
+    "hardware_safety_signoff": {"const": false},
+    "sim_to_real_certified": {"const": false}
+  },
+  "additionalProperties": false,
+  "examples": [{
+    "weight_id": "w:0000000000000000000000000000000000000000000000000000000000000000",
+    "passed": true,
+    "stages_run": 5,
+    "execution_authorized": false,
+    "hardware_safety_signoff": false,
+    "sim_to_real_certified": false
+  }]
+}

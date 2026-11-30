@@ -1,0 +1,344 @@
+//! `VERBS-weights` registry and M0 live-handler tests (`WP-82`, `GATE-TETHER-02`, `GATE-WSP-01`).
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use frob_verbs::envelope::{Schema, Tree, embedded_registry};
+use frob_verbs::registry::{
+    Kind, MAX_TOOLS_PER_TASK_CLUSTER, Milestone, Tier, VERBS, VerbEntry, lookup_schema, lookup_tool,
+};
+
+fn weights_rows() -> impl Iterator<Item = &'static VerbEntry> {
+    VERBS.iter().filter(|entry| entry.cluster == "weights")
+}
+
+#[test]
+fn rows_present_exact_nine() {
+    let expected = [
+        (
+            "weights.bisect",
+            Kind::Run,
+            Milestone::M0,
+            Tier::F,
+            "weights:run",
+        ),
+        (
+            "weights.compose",
+            Kind::Mutate,
+            Milestone::M0,
+            Tier::F,
+            "weights:write",
+        ),
+        (
+            "weights.diff",
+            Kind::Read,
+            Milestone::M0,
+            Tier::S,
+            "weights:read",
+        ),
+        (
+            "weights.dormant",
+            Kind::Run,
+            Milestone::M0,
+            Tier::F,
+            "weights:run",
+        ),
+        (
+            "weights.eval",
+            Kind::Run,
+            Milestone::M1,
+            Tier::F,
+            "weights:run",
+        ),
+        (
+            "weights.inspect",
+            Kind::Read,
+            Milestone::M0,
+            Tier::S,
+            "weights:read",
+        ),
+        (
+            "weights.patch",
+            Kind::Mutate,
+            Milestone::M0,
+            Tier::F,
+            "weights:write",
+        ),
+        (
+            "weights.promote",
+            Kind::Mutate,
+            Milestone::M1,
+            Tier::F,
+            "weights:write",
+        ),
+        (
+            "weights.xray",
+            Kind::Run,
+            Milestone::M0,
+            Tier::F,
+            "weights:run",
+        ),
+    ];
+    let rows: Vec<_> = weights_rows().collect();
+    assert_eq!(rows.len(), 9, "cluster weights must have exactly 9 rows");
+    for (row, (name, kind, milestone, tier, scope)) in rows.into_iter().zip(expected) {
+        assert_eq!(
+            (row.name, row.kind, row.first_milestone, row.tier),
+            (name, kind, milestone, tier)
+        );
+        assert_eq!(
+            row.capabilities
+                .iter()
+                .map(|s| s.as_str())
+                .collect::<Vec<_>>(),
+            [scope]
+        );
+        assert_eq!(row.owner, "frob-weights");
+        assert_eq!(row.idempotent, kind == Kind::Read);
+        assert_eq!(lookup_tool(&row.tool_name()).map(|e| e.name), Some(name));
+        if kind == Kind::Run {
+            assert_eq!(row.wait.map(|w| w.cli), Some("to-completion"));
+            assert!(
+                row.examples
+                    .iter()
+                    .all(|ex| ex.split_whitespace().any(|t| t == "--key"))
+            );
+        }
+    }
+}
+
+#[test]
+fn refusal_lists_match_nwsp_ref_and_kind_rules() {
+    let registry = embedded_registry().unwrap();
+    for row in weights_rows() {
+        for (kind, id) in [("in", row.input_schema), ("out", row.output_schema)] {
+            assert_eq!(id.as_str(), format!("frob.{}.{kind}/1", row.name));
+            let doc = Tree::parse(lookup_schema(id.as_str()).unwrap().as_bytes()).unwrap();
+            let example = &doc.get("examples").and_then(Tree::as_array).unwrap()[0];
+            Schema::compile(doc.clone())
+                .unwrap()
+                .validate(example)
+                .unwrap();
+        }
+        let raw = lookup_schema(row.input_schema.as_str()).unwrap();
+        let codes = row.all_refusals_with(raw, registry);
+        assert!(
+            codes.iter().any(|c| c.code == 503),
+            "{} missing 503",
+            row.name
+        );
+        assert!(
+            codes.iter().any(|c| c.code == 816),
+            "{} missing 816",
+            row.name
+        );
+        assert!(
+            !codes.iter().any(|c| c.code == 443),
+            "{} must never list sensor refusal FROB-REF-443",
+            row.name
+        );
+        assert!(
+            codes
+                .iter()
+                .all(|c| c.typed().and_then(|code| registry.row(code)).is_some())
+        );
+    }
+}
+
+#[test]
+fn mcp_names_one_to_one_and_task_clusters_bounded() {
+    let mut tools = BTreeSet::new();
+    let mut tc_counts: BTreeMap<&str, usize> = BTreeMap::new();
+    for row in weights_rows() {
+        let tool = row.tool_name();
+        assert!(tool.starts_with("weights_"), "unexpected tool name {tool}");
+        assert!(tools.insert(tool));
+        for &tc in row.task_clusters {
+            *tc_counts.entry(tc).or_insert(0) += 1;
+        }
+    }
+    assert_eq!(tools.len(), 9);
+    for (tc, count) in tc_counts {
+        assert!(
+            count <= MAX_TOOLS_PER_TASK_CLUSTER,
+            "task cluster `{tc}` has {count} > {MAX_TOOLS_PER_TASK_CLUSTER} tools"
+        );
+    }
+}
+
+#[test]
+fn run_rows_have_six_common_properties_and_wait_bounds() {
+    for row in weights_rows().filter(|r| r.kind == Kind::Run) {
+        let raw = lookup_schema(row.input_schema.as_str()).unwrap();
+        let derived = row.input_schema_with_common_fields_json(raw).unwrap();
+        let doc = Tree::parse(derived.as_bytes()).unwrap();
+        let props = doc.get("properties").unwrap();
+        for flag in [
+            "sync_wait_ms",
+            "idempotency_key",
+            "budget",
+            "estimate_only",
+            "on_cancel",
+            "envelope_scope",
+        ] {
+            assert!(props.get(flag).is_some(), "{} missing {flag}", row.name);
+        }
+        let schema = Schema::compile(doc).unwrap();
+        // sync_wait_ms > 30000 rejected by schema.
+        let mut bad = Tree::parse(raw.as_bytes())
+            .unwrap()
+            .get("examples")
+            .and_then(Tree::as_array)
+            .unwrap()[0]
+            .clone();
+        if let Tree::Obj(ref mut members) = bad {
+            members.push(("sync_wait_ms".into(), Tree::Num("30001".into())));
+        }
+        assert!(schema.validate(&bad).is_err());
+    }
+}
+
+#[cfg(feature = "handlers")]
+#[test]
+fn live_weights_inspect_patch_and_diff_roundtrip() {
+    use std::fs;
+
+    use frob_verbs::dispatch::{
+        Dispatch, DispatchCx, Frame, InProcess, InputSchema, Pipeline, Request,
+    };
+    use frob_verbs::handlers::handler_table;
+    use frob_verbs::registry::lookup;
+    use frob_weights::TensorDtype;
+    use frob_weights::safetensors::{SafeTensorsArchive, TensorData};
+
+    let tmp = std::env::temp_dir().join(format!("frob_verbs_weights_{}", std::process::id()));
+    let _ = fs::create_dir_all(&tmp);
+    let base_path = tmp.join("base.safetensors");
+    let patched_path = tmp.join("patched.safetensors");
+    let spec_path = tmp.join("patch_spec.json");
+
+    let mut tensors = BTreeMap::new();
+    tensors.insert(
+        "head.w1".to_owned(),
+        TensorData::from_f64(vec![2, 2], &[1.0, 0.0, 0.0, 1.0], TensorDtype::F32).unwrap(),
+    );
+    let archive = SafeTensorsArchive {
+        tensors,
+        metadata: BTreeMap::new(),
+    };
+    fs::write(&base_path, archive.encode_canonical().unwrap()).unwrap();
+    fs::write(
+        &spec_path,
+        br#"{"operator":"AnalyticalWeightCompile","slot_name":"ackermann_cap","module_kind":"AckermannSteerRate"}"#,
+    )
+    .unwrap();
+
+    let registry = embedded_registry().unwrap();
+    let mut schemas = BTreeMap::new();
+    for name in [
+        "weights.inspect",
+        "weights.patch",
+        "weights.diff",
+        "weights.eval",
+    ] {
+        let entry = lookup(name).unwrap();
+        let raw = lookup_schema(entry.input_schema.as_str()).unwrap();
+        let merged = entry.input_schema_with_common_fields_json(raw).unwrap();
+        schemas.insert(
+            name.to_owned(),
+            InputSchema::compile_for(entry, &merged, registry).unwrap(),
+        );
+    }
+    let pipeline = Pipeline::new(VERBS.to_vec(), schemas, registry.clone());
+    let runner = InProcess::new(pipeline, handler_table());
+    let cx = DispatchCx::new();
+
+    let exec = |verb: &str, args: Tree| {
+        let mut stream = runner.submit(&cx, &Request::new(verb, args)).unwrap();
+        match stream.next_frame(&cx).unwrap().unwrap() {
+            Frame::Envelope(env) => env,
+            Frame::Progress(_) => panic!("unexpected progress frame"),
+        }
+    };
+
+    // 1. weights.inspect
+    let env_insp = exec(
+        "weights.inspect",
+        Tree::Obj(vec![(
+            "path".into(),
+            Tree::Str(base_path.to_string_lossy().into_owned()),
+        )]),
+    );
+    assert_eq!(
+        env_insp.exit().code(),
+        0,
+        "inspect failed: {}",
+        env_insp.as_str()
+    );
+    assert!(env_insp.as_str().contains("\"tensor_count\":1"));
+
+    // 2. weights.patch (AnalyticalWeightCompile)
+    let env_patch = exec(
+        "weights.patch",
+        Tree::Obj(vec![
+            (
+                "weight".into(),
+                Tree::Str(base_path.to_string_lossy().into_owned()),
+            ),
+            (
+                "spec".into(),
+                Tree::Str(spec_path.to_string_lossy().into_owned()),
+            ),
+            (
+                "out".into(),
+                Tree::Str(patched_path.to_string_lossy().into_owned()),
+            ),
+            ("idempotency_key".into(), Tree::Str("wp-test-1".into())),
+        ]),
+    );
+    assert_eq!(
+        env_patch.exit().code(),
+        0,
+        "patch failed: {}",
+        env_patch.as_str()
+    );
+    assert!(env_patch.as_str().contains("AnalyticalWeightCompile"));
+
+    // 3. weights.diff
+    let env_diff = exec(
+        "weights.diff",
+        Tree::Obj(vec![
+            (
+                "parent".into(),
+                Tree::Str(base_path.to_string_lossy().into_owned()),
+            ),
+            (
+                "child".into(),
+                Tree::Str(patched_path.to_string_lossy().into_owned()),
+            ),
+        ]),
+    );
+    assert_eq!(
+        env_diff.exit().code(),
+        0,
+        "diff failed: {}",
+        env_diff.as_str()
+    );
+    assert!(env_diff.as_str().contains("ackermann_cap"));
+
+    // 4. M1 weights.eval honestly returns FROB-REF-724 (exit 5).
+    let env_eval = exec(
+        "weights.eval",
+        Tree::Obj(vec![
+            (
+                "weight".into(),
+                Tree::Str(
+                    "w:0000000000000000000000000000000000000000000000000000000000000000".into(),
+                ),
+            ),
+            ("suite".into(), Tree::Str("split-mu".into())),
+            ("idempotency_key".into(), Tree::Str("we-test-1".into())),
+        ]),
+    );
+    assert_eq!(env_eval.exit().code(), 5);
+    assert_eq!(env_eval.refusal_code(), Some("FROB-REF-724"));
+}

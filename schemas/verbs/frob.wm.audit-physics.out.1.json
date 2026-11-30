@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.wm.audit-physics.out/1",
+  "type": "object",
+  "required": ["model", "scenario_count", "impossible_stop_count", "phantom_cornering_count", "ackermann_infeasible_count", "scenarios", "execution_authorized", "hardware_safety_signoff", "sim_to_real_certified"],
+  "properties": {
+    "model": {"type": "string", "minLength": 1},
+    "scenario_count": {"type": "integer", "minimum": 0},
+    "impossible_stop_count": {"type": "integer", "minimum": 0},
+    "phantom_cornering_count": {"type": "integer", "minimum": 0},
+    "ackermann_infeasible_count": {"type": "integer", "minimum": 0},
+    "scenarios": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "mu", "max_friction_violation_mps2", "max_curvature_violation_inv_m", "impossible_stop", "phantom_cornering", "ackermann_infeasible"],
+        "properties": {
+          "id": {"type": "string", "minLength": 1},
+          "mu": {"type": "number", "minimum": 0},
+          "max_friction_violation_mps2": {"type": "number", "minimum": 0},
+          "max_curvature_violation_inv_m": {"type": "number", "minimum": 0},
+          "impossible_stop": {"type": "boolean"},
+          "phantom_cornering": {"type": "boolean"},
+          "ackermann_infeasible": {"type": "boolean"}
+        },
+        "additionalProperties": false
+      }
+    },
+    "execution_authorized": {"const": false},
+    "hardware_safety_signoff": {"const": false},
+    "sim_to_real_certified": {"const": false}
+  },
+  "additionalProperties": false,
+  "examples": [{
+    "model": "wm:0000000000000000000000000000000000000000000000000000000000000000",
+    "scenario_count": 1,
+    "impossible_stop_count": 0,
+    "phantom_cornering_count": 0,
+    "ackermann_infeasible_count": 0,
+    "scenarios": [{
+      "id": "dry_aeb_60",
+      "mu": 0.85,
+      "max_friction_violation_mps2": 0.0,
+      "max_curvature_violation_inv_m": 0.0,
+      "impossible_stop": false,
+      "phantom_cornering": false,
+      "ackermann_infeasible": false
+    }],
+    "execution_authorized": false,
+    "hardware_safety_signoff": false,
+    "sim_to_real_certified": false
+  }]
+}

@@ -36,6 +36,7 @@ pub struct PartnerAuditBundleInput {
     pub linked_patch_ids: Vec<String>,
     pub metadata: BTreeMap<String, String>,
     pub contains_raw_frames: bool,
+    pub contains_derived_tensors: bool,
     pub redact_private: bool,
 }
 
@@ -57,13 +58,19 @@ pub fn build_partner_audit_bundle(
     input: &PartnerAuditBundleInput,
 ) -> Result<ExportedAuditBundle, WorldModelError> {
     let clean_meta = if input.dataset_scope.is_private() {
+        if input.contains_raw_frames {
+            return Err(WorldModelError::PrivacyFrameLeak {
+                pointer: "/export/raw_frames".to_owned(),
+                category: "private-frame-blob".to_owned(),
+            });
+        }
+        if input.contains_derived_tensors {
+            return Err(WorldModelError::PrivacyFrameLeak {
+                pointer: "/export/redaction".to_owned(),
+                category: "private-derived-tensor".to_owned(),
+            });
+        }
         if input.redact_private {
-            if input.contains_raw_frames {
-                return Err(WorldModelError::PrivacyFrameLeak {
-                    pointer: "/export/raw_frames".to_owned(),
-                    category: "private-frame-blob".to_owned(),
-                });
-            }
             redact_private_metadata(&input.metadata)
         } else {
             enforce_privacy_quarantine(

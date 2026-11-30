@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.wm.dream-vs-referee.out/1",
+  "type": "object",
+  "required": ["model", "trust_horizon_s", "execution_authorized", "hardware_safety_signoff", "sim_to_real_certified"],
+  "properties": {
+    "model": {"type": "string", "minLength": 1},
+    "trust_horizon_s": {"type": "number", "minimum": 0},
+    "execution_authorized": {"const": false},
+    "hardware_safety_signoff": {"const": false},
+    "sim_to_real_certified": {"const": false}
+  },
+  "additionalProperties": false,
+  "examples": [{
+    "model": "wm:0000000000000000000000000000000000000000000000000000000000000000",
+    "trust_horizon_s": 2.0,
+    "execution_authorized": false,
+    "hardware_safety_signoff": false,
+    "sim_to_real_certified": false
+  }]
+}

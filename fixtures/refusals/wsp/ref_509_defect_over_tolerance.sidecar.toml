@@ -1,0 +1,8 @@
+# synthetic: NWSP-REF FROB-REF-509 (defect-over-tolerance) fixture sidecar
+code = "FROB-REF-509"
+slug = "symmetrization-unsupported"
+reason = "defect-over-tolerance"
+fixture = "ref_509_defect_over_tolerance.json"
+pointer = "/symmetry/intertwiner_defect"
+observed = "defect=0.87"
+required = "<=0.10"

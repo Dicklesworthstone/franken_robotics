@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.wm.audit-physics.in/1",
+  "type": "object",
+  "x-frob-cli": {"positional": ["model"]},
+  "required": ["model", "clips"],
+  "properties": {
+    "model": {"type": "string", "minLength": 1, "description": "ModelWeightId or model identifier."},
+    "clips": {"type": "string", "minLength": 1, "description": "Path to strict-TOML scenario suite (e.g. fixtures/wm/nexar_12_scenarios/suite.toml)."},
+    "mu": {"type": "string", "minLength": 1, "description": "Optional friction coefficient override."}
+  },
+  "additionalProperties": false,
+  "examples": [{"model": "wm:0000000000000000000000000000000000000000000000000000000000000000", "clips": "fixtures/wm/nexar_12_scenarios/suite.toml", "mu": "0.85"}]
+}

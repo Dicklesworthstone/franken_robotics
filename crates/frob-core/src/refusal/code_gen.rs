@@ -37,26 +37,28 @@ pub enum RefusalCode {
     FrobRef507 = 507,
     /// FROB-REF-508 (§48.1): Candidate weight-space trigger fails cosmetic-twin invariance or false-triggers on physical-safe twins; pointer /operator/trigger
     FrobRef508 = 508,
-    /// FROB-REF-509 (§48.1): Requested latent-space Reynolds symmetry projection exceeds maximum empirical mirror intertwiner defect delta_eq on a pretrained non-equivariant backbone; pointer /symmetry/intertwiner_defect
+    /// FROB-REF-509 (§48.1): Requested symmetrization (ExactGroup, EmpiricalProcrustes, OutputReynolds) is unsupported for this head; reasons checked in order: undeclared-channel, chiral-channel, signed-representation-on-relu-layer, underdetermined, defect-over-tolerance; pointer /symmetry/channels/<name> or /symmetry/intertwiner_defect
     FrobRef509 = 509,
-    /// FROB-REF-510 (§48.1): Direct backbone weight edit requested while KILL-WSP-BRICK is active, restricting surgery to SafeResidualSlot and AnalyticalWeightCompile residual sub-heads; pointer /target_scope
+    /// FROB-REF-510 (§48.1): Direct backbone weight edit requested while KILL-WSP-BRICK is active in registries/gates.toml (recorded in docs/adr/ADR-KILL-WSP-BRICK-M3.md), restricting surgery to SafeResidualSlot and AnalyticalWeightCompile residual sub-heads; pointer /target_scope
     FrobRef510 = 510,
     /// FROB-REF-511 (§48.2): World-model checkpoint lacks an admitted model_license.toml declaration, carries an unapproved license class, or fails SHA-256/BLAKE3 manifest verification; pointer /model_dir/model_license.toml
     FrobRef511 = 511,
-    /// FROB-REF-512 (§48.2): World-model config (frob.worldmodel/1), head tensor shape contract, or frob.authorization/1 metadata is malformed or carries a non-false authorization flag; pointer /manifest
+    /// FROB-REF-512 (§48.2): World-model config (frob.worldmodel/1), head tensor shape contract, or frob.authorization/1 metadata is malformed or carries a non-false authorization flag; or a release fact needed by the verb is absent from the manifest (observed: absent), lacks a [source] entry, or disagrees with the worker describe answer; pointer /manifest or /manifest/<path>
     FrobRef512 = 512,
-    /// FROB-REF-513 (§48.2): Hermetic Track-A world-model worker (frob.wm.ipc/1) exited unexpectedly, violated E0 wall-time or memory watchdog, or returned malformed IPC framing; pointer /backend/worker
+    /// FROB-REF-513 (§48.2): Hermetic Track-A world-model worker (frob.wm.ipc/1) exited unexpectedly, violated E0 wall-time or memory watchdog, emitted malformed IPC framing, or failed bounded reader or job rules (object-dtype .npy, oversized prefix, traversal, compressed/duplicate .npz member, digest mismatch, unlisted output, or unknown job kind); pointer /backend/worker
     FrobRef513 = 513,
     /// FROB-REF-514 (§48.2): Repeated world-model inference on identical (ModelWeightId, VideoClipDigest, seed) diverged beyond declared D2 determinism tolerance; pointer /determinism/max_abs_diff
     FrobRef514 = 514,
-    /// FROB-REF-515 (§48.2): Input video clip or Sensorium rolling ring buffer has fewer frames than the world-model temporal window or mismatched FPS without an explicit pad policy; pointer /frames/count
+    /// FROB-REF-515 (§48.2): Input video clip or Sensorium rolling ring buffer has fewer frames than manifest input.num_frames, or mismatched input.fps_num/fps_den or input.frame_stride, without an explicit pad policy; pointer /frames/count
     FrobRef515 = 515,
-    /// FROB-REF-516 (§48.2): wm.decode-check invoked on a world-model checkpoint bundle that omits latent-to-video decoder weights; pointer /model/decoder
+    /// FROB-REF-516 (§48.2): wm.decode-check invoked on a world-model checkpoint bundle whose manifest declares decoder.has_video_decoder = false (an absent field raises FROB-REF-512); pointer /model/decoder
     FrobRef516 = 516,
     /// FROB-REF-517 (§48.2): Track-B native FrankenTorch layer or head outputs diverge from the Track-A G2 parity oracle beyond declared cosine-similarity or max-abs tolerance; pointer /parity/layer/<name>
     FrobRef517 = 517,
-    /// FROB-REF-518 (§48.2): Export bundle, trace, or refusal payload for a private-scoped real dashcam or Arena dataset attempted to embed raw image frames, EXIF/GPS PII, or unredacted host paths; pointer /export/redaction
+    /// FROB-REF-518 (§48.2): Export bundle, trace, or refusal payload for a private-scoped real dashcam or Arena dataset attempted to embed raw image frames, EXIF/GPS PII, unredacted host paths, or derived tensors (latents, activation caches, anchor covariance, delta-z, probes, or head weights; category private-derived-tensor); pointer /export/redaction
     FrobRef518 = 518,
+    /// FROB-REF-519 (§48.2): Offline render set (frob.wm.renderset/1) failed wm.render-set import or check; reasons checked in order: frame-count, label-misaligned, missing-identity, asset-licence, digest-mismatch, pair-noise-floor; pointer /renderset/<field>
+    FrobRef519 = 519,
     /// FROB-REF-561 (§35.11): Paired statistic requested with a D4 or unrecorded arm, or paired across device families without D1, at the numerics licence check (licence::check, N35-07). On eval.compare, pairing::admit first raises FROB-REF-542 for a D4 arm, different classes, or a D3 pair lacking decision equivalence; 561 covers an unrecorded class or an exact pairing the placement cannot license. On eval.detect, 561 covers a D4 or unrecorded arm. On eval.promote, 561 covers a fast-tier result and its re-evaluation paired across device families without D1, or arms that cannot be paired. On study.compare and eval.promote the stored-result evidence boundary raises FROB-REF-825 for D4 or unrecorded evidence; Arena study::admit raises FROB-REF-533. Pointer arm; observed class/profile or both device families; required both arms D2 on one family with current batch-independence record, D1 across families, or D3 with decision-equivalence record
     FrobRef561 = 561,
     /// FROB-REF-562 (§35.11): Attribution or counterfactual fork requested below class D2 (source run class D3, D4 or unrecorded, or device family batch-independence record not current) at fork or re-run admission (distinct from attribution-time fork-set failure FROB-REF-584); pointer source run; observed class and record age; required D2 with GATE-SPARK-15 current for the family
@@ -194,6 +196,7 @@ impl RefusalCode {
         Self::FrobRef516,
         Self::FrobRef517,
         Self::FrobRef518,
+        Self::FrobRef519,
         Self::FrobRef561,
         Self::FrobRef562,
         Self::FrobRef601,
@@ -295,6 +298,7 @@ impl RefusalCode {
             Self::FrobRef516 => "FROB-REF-516",
             Self::FrobRef517 => "FROB-REF-517",
             Self::FrobRef518 => "FROB-REF-518",
+            Self::FrobRef519 => "FROB-REF-519",
             Self::FrobRef561 => "FROB-REF-561",
             Self::FrobRef562 => "FROB-REF-562",
             Self::FrobRef601 => "FROB-REF-601",
@@ -380,6 +384,7 @@ impl RefusalCode {
             "FROB-REF-516" => Some(Self::FrobRef516),
             "FROB-REF-517" => Some(Self::FrobRef517),
             "FROB-REF-518" => Some(Self::FrobRef518),
+            "FROB-REF-519" => Some(Self::FrobRef519),
             "FROB-REF-561" => Some(Self::FrobRef561),
             "FROB-REF-562" => Some(Self::FrobRef562),
             "FROB-REF-601" => Some(Self::FrobRef601),

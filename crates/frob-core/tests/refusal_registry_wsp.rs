@@ -45,13 +45,21 @@ const WSP_CODES: &[(&str, RefusalCode, &str)] = &[
     (
         "FROB-REF-509",
         RefusalCode::FrobRef509,
-        "symmetry-intertwiner-defect",
+        "symmetrization-unsupported",
     ),
     (
         "FROB-REF-510",
         RefusalCode::FrobRef510,
         "wsp-backbone-banned-after-kill",
     ),
+];
+
+const ROW_509_REASONS_ORDERED: &[&str] = &[
+    "undeclared-channel",
+    "chiral-channel",
+    "signed-representation-on-relu-layer",
+    "underdetermined",
+    "defect-over-tolerance",
 ];
 
 fn repo_root() -> PathBuf {
@@ -156,35 +164,116 @@ fn wsp_family_exit_rule_rejects_wrong_exit() {
 }
 
 #[test]
+fn row_509_first_repair_names_output_reynolds() {
+    let reg = RefusalRegistry::load().expect("embedded registry loads");
+    let r509 = reg.row(RefusalCode::FrobRef509).unwrap();
+    assert!(
+        r509.repairs[0].contains("--symmetry-mode output-reynolds"),
+        "FROB-REF-509 first repair must name `--symmetry-mode output-reynolds`, got: {}",
+        r509.repairs[0]
+    );
+    assert!(
+        r509.repairs[0].contains('+'),
+        "FROB-REF-509 first repair must carry the plus-sign Reynolds formula"
+    );
+    for row in reg.rows() {
+        assert!(
+            !row.meaning.contains("output-antisym")
+                && row.repairs.iter().all(|r| !r.contains("output-antisym")),
+            "{} must not mention deprecated `output-antisym`",
+            row.code
+        );
+    }
+    let r510 = reg.row(RefusalCode::FrobRef510).unwrap();
+    assert!(
+        r510.meaning.contains("KILL-WSP-BRICK")
+            && r510.meaning.contains("docs/adr/ADR-KILL-WSP-BRICK-M3.md"),
+        "FROB-REF-510 must name KILL-WSP-BRICK and ADR-KILL-WSP-BRICK-M3.md"
+    );
+}
+
+#[test]
+fn row_509_reasons_in_check_order() {
+    let reg = RefusalRegistry::load().expect("embedded registry loads");
+    let r509 = reg.row(RefusalCode::FrobRef509).unwrap();
+    let mut last_idx = 0usize;
+    for reason in ROW_509_REASONS_ORDERED {
+        let pos = r509
+            .meaning
+            .find(reason)
+            .unwrap_or_else(|| panic!("FROB-REF-509 meaning missing reason `{reason}`"));
+        assert!(
+            pos >= last_idx,
+            "FROB-REF-509 reason `{reason}` appears out of check order"
+        );
+        last_idx = pos + reason.len();
+    }
+}
+
+#[test]
 fn wsp_fixtures_exist_and_admit() {
     let dir = wsp_fixtures_dir();
     let reg = RefusalRegistry::load().expect("embedded registry loads");
+
+    let check_sidecar =
+        |stem: &str, expected_code: &str, expected_slug: &str, expected_reason: Option<&str>| {
+            let sidecar_path = dir.join(format!("{stem}.sidecar.toml"));
+            let sidecar_bytes = fs::read(&sidecar_path)
+                .unwrap_or_else(|e| panic!("missing sidecar {}: {e}", sidecar_path.display()));
+            let tbl = toml::parse(&sidecar_bytes).expect("sidecar parses");
+            let mut f = Fields::new(tbl, "wsp-sidecar");
+            let sc_code = f.require_str("code").unwrap();
+            let sc_slug = f.require_str("slug").unwrap();
+            let sc_reason = f.opt_str("reason").unwrap();
+            let sc_fix = f.require_str("fixture").unwrap();
+            let sc_ptr = f.require_str("pointer").unwrap();
+            let sc_obs = f.require_str("observed").unwrap();
+            let sc_req = f.require_str("required").unwrap();
+            f.finish().unwrap();
+
+            assert_eq!(sc_code, expected_code);
+            assert_eq!(sc_slug, expected_slug);
+            if let Some(exp) = expected_reason {
+                assert_eq!(sc_reason.as_deref(), Some(exp), "{stem} reason mismatch");
+            }
+            assert!(sc_ptr.starts_with('/'));
+            assert!(!sc_obs.trim().is_empty());
+            assert!(!sc_req.trim().is_empty());
+            assert!(reg.lookup(&sc_code, "wsp-fixture").is_ok());
+
+            let fix_bytes = fs::read(dir.join(&sc_fix))
+                .unwrap_or_else(|e| panic!("missing fixture {sc_fix}: {e}"));
+            admit(&fix_bytes, &Limits::default())
+                .unwrap_or_else(|e| panic!("fixture {sc_fix} failed JSON admission: {e}"));
+        };
+
     for &(code_str, _variant, slug) in WSP_CODES {
         let num = code_str.trim_start_matches("FROB-REF-");
-        let sidecar_path = dir.join(format!("ref_{num}.sidecar.toml"));
-        let sidecar_bytes = fs::read(&sidecar_path)
-            .unwrap_or_else(|e| panic!("missing sidecar {}: {e}", sidecar_path.display()));
-        let tbl = toml::parse(&sidecar_bytes).expect("sidecar parses");
-        let mut f = Fields::new(tbl, "wsp-sidecar");
-        let sc_code = f.require_str("code").unwrap();
-        let sc_slug = f.require_str("slug").unwrap();
-        let sc_fix = f.require_str("fixture").unwrap();
-        let sc_ptr = f.require_str("pointer").unwrap();
-        let sc_obs = f.require_str("observed").unwrap();
-        let sc_req = f.require_str("required").unwrap();
-        f.finish().unwrap();
+        let exp_reason = if num == "509" {
+            Some("defect-over-tolerance")
+        } else {
+            None
+        };
+        check_sidecar(&format!("ref_{num}"), code_str, slug, exp_reason);
+    }
 
-        assert_eq!(sc_code, code_str);
-        assert_eq!(sc_slug, slug);
-        assert!(sc_ptr.starts_with('/'));
-        assert!(!sc_obs.trim().is_empty());
-        assert!(!sc_req.trim().is_empty());
-        assert!(reg.lookup(&sc_code, "wsp-fixture").is_ok());
-
-        let fix_bytes =
-            fs::read(dir.join(&sc_fix)).unwrap_or_else(|e| panic!("missing fixture {sc_fix}: {e}"));
-        admit(&fix_bytes, &Limits::default())
-            .unwrap_or_else(|e| panic!("fixture {sc_fix} failed JSON admission: {e}"));
+    for (stem, reason) in [
+        ("ref_509_undeclared_channel", "undeclared-channel"),
+        ("ref_509_chiral_channel", "chiral-channel"),
+        (
+            "ref_509_signed_representation_on_relu_layer",
+            "signed-representation-on-relu-layer",
+        ),
+        ("ref_509_underdetermined", "underdetermined"),
+        ("ref_509_defect_over_tolerance", "defect-over-tolerance"),
+        ("ref_509_precedence", "chiral-channel"),
+    ] {
+        check_sidecar(
+            stem,
+            "FROB-REF-509",
+            "symmetrization-unsupported",
+            Some(reason),
+        );
     }
 
     // Negative control: unknown refusal code FROB-REF-599 rejected by registry lookup.

@@ -1,0 +1,8 @@
+# synthetic: NWSP-REF FROB-REF-509 (underdetermined) fixture sidecar
+code = "FROB-REF-509"
+slug = "symmetrization-unsupported"
+reason = "underdetermined"
+fixture = "ref_509_underdetermined.json"
+pointer = "/symmetry/intertwiner_defect"
+observed = "fit_pairs=4,latent_dim=16"
+required = "fit_pairs>=latent_dim"

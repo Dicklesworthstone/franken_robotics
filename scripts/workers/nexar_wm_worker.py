@@ -233,7 +233,7 @@ def run_nexar_hf(req: dict, model_dir: str, device: str, *, model=None, output_n
         torch.cuda.manual_seed_all(seed)
     torch.use_deterministic_algorithms(True, warn_only=True)
 
-    frames = np.load(req["frames_npy"])
+    frames = np.load(req["frames_npy"], allow_pickle=False)
     out_dir = req["out_dir"]
     tap_layers = req.get("tap_layers", [])
     os.makedirs(out_dir, exist_ok=True)
@@ -265,9 +265,17 @@ def run_nexar_hf(req: dict, model_dir: str, device: str, *, model=None, output_n
         for h in hooks:
             h.remove()
 
+    speed_mps, collision_risk = _validate_nexar_outputs(
+        tap_layers,
+        captured,
+        float(getattr(outputs, "speed_mps", 0.0)),
+        float(getattr(outputs, "collision_risk", 0.0)),
+    )
+
     pending = []
     total_bytes = 0
-    for layer, arr in captured.items():
+    for layer in tap_layers:
+        arr = captured[layer]
         safe_name = output_names[layer] if output_names is not None else _safe_layer_filename(layer)
         if arr.nbytes > MAX_ARRAY_BYTES:
             raise WorkerError("output-quota-exceeded", "tap array exceeds byte limit")
@@ -282,8 +290,6 @@ def run_nexar_hf(req: dict, model_dir: str, device: str, *, model=None, output_n
         with open(os.path.join(out_dir, safe_name), "xb" if output_names is not None else "wb") as handle:
             handle.write(payload)
 
-    speed_mps = float(getattr(outputs, "speed_mps", 0.0))
-    collision_risk = float(getattr(outputs, "collision_risk", 0.0))
     return {
         "schema": "frob.wm.ipc/1",
         "model_mode": "nexar-hf",
@@ -295,6 +301,16 @@ def run_nexar_hf(req: dict, model_dir: str, device: str, *, model=None, output_n
             "sim_to_real_certified": False,
         },
     }
+
+
+def _validate_nexar_outputs(tap_layers, captured: dict, speed_mps: float, collision_risk: float):
+    """Verify every requested tap fired and scalar outputs are finite before writing files."""
+    for layer in tap_layers:
+        if layer not in captured:
+            raise WorkerError("worker-error", "requested tap layer produced no activation")
+    if not (math.isfinite(speed_mps) and math.isfinite(collision_risk)):
+        raise WorkerError("worker-error", "model produced non-finite scalar output")
+    return speed_mps, collision_risk
 
 
 class WorkerSession:

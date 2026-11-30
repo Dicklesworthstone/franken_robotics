@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.weights.xray.in/1",
+  "type": "object",
+  "x-frob-cli": {"positional": ["weight"]},
+  "required": ["weight", "spec"],
+  "properties": {
+    "weight": {"type": "string", "minLength": 1, "description": "Checkpoint path or WeightId."},
+    "spec": {"type": "string", "minLength": 1, "description": "JSON spec with failure/pass latent pairs and head tensor names."},
+    "top_k": {"type": "integer", "x-frob-int-type": "int53", "minimum": 1, "default": 4},
+    "cosmetic_twins": {"type": "string", "minLength": 1, "description": "Optional path to cosmetic-twin latent samples."}
+  },
+  "additionalProperties": false,
+  "examples": [{"weight": "head.safetensors", "spec": "xray.json"}]
+}

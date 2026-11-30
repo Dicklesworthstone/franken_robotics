@@ -12,6 +12,10 @@ use crate::{
 
 #[path = "verbs/sim_run.rs"]
 mod sim_run;
+#[path = "verbs/weights.rs"]
+mod weights;
+#[path = "verbs/wm.rs"]
+mod wm;
 
 /// Return the slice of verb entries present in the compiled static registry table.
 ///
@@ -28,5 +32,7 @@ pub fn handler_table() -> HandlerTable {
     let mut table = HandlerTable::new();
     operator::register(&mut table);
     sim_run::register(&mut table);
+    weights::register(&mut table);
+    wm::register(&mut table);
     table
 }

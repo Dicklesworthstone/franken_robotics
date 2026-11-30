@@ -1,0 +1,7 @@
+{
+  "fixture_kind": "synthetic",
+  "schema": "frob.wm.renderset/1",
+  "plan_frame_count": 32,
+  "observed_frame_count": 30,
+  "reason": "frame-count"
+}

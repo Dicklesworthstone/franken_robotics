@@ -1,0 +1,7 @@
+# synthetic: NWM-REF FROB-REF-518 case fixture (private-lineage derived tensor)
+code = "FROB-REF-518"
+slug = "wm-privacy-frame-leak"
+fixture = "ref_518_derived_tensor.json"
+pointer = "/export/redaction"
+observed = "private-derived-tensor"
+required = "digests and scalar metrics only (no private-derived tensors)"

@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.weights.inspect.out/1",
+  "type": "object",
+  "required": ["weight_id", "tensor_count", "total_params", "tensors", "execution_authorized", "hardware_safety_signoff", "sim_to_real_certified"],
+  "properties": {
+    "weight_id": {"type": "string", "pattern": "^w:[0-9a-f]{64}$"},
+    "tensor_count": {"type": "integer", "minimum": 0},
+    "total_params": {"type": "integer", "minimum": 0},
+    "tensors": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "dtype", "shape", "element_count"],
+        "properties": {
+          "name": {"type": "string", "minLength": 1},
+          "dtype": {"enum": ["F64", "F32", "BF16", "F16"]},
+          "shape": {"type": "array", "items": {"type": "integer", "minimum": 0}},
+          "element_count": {"type": "integer", "minimum": 0}
+        },
+        "additionalProperties": false
+      }
+    },
+    "execution_authorized": {"const": false},
+    "hardware_safety_signoff": {"const": false},
+    "sim_to_real_certified": {"const": false}
+  },
+  "additionalProperties": false,
+  "examples": [{
+    "weight_id": "w:0000000000000000000000000000000000000000000000000000000000000000",
+    "tensor_count": 1,
+    "total_params": 4,
+    "tensors": [{"name": "head.w1", "dtype": "F32", "shape": [2, 2], "element_count": 4}],
+    "execution_authorized": false,
+    "hardware_safety_signoff": false,
+    "sim_to_real_certified": false
+  }]
+}

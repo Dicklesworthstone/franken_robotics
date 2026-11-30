@@ -1,6 +1,7 @@
-# synthetic: NWSP-REF FROB-REF-509 (symmetry-intertwiner-defect) fixture sidecar
+# synthetic: NWSP-REF FROB-REF-509 (symmetrization-unsupported) fixture sidecar
 code = "FROB-REF-509"
-slug = "symmetry-intertwiner-defect"
+slug = "symmetrization-unsupported"
+reason = "defect-over-tolerance"
 fixture = "ref_509.json"
 pointer = "/symmetry/intertwiner_defect"
 observed = "defect=0.87"

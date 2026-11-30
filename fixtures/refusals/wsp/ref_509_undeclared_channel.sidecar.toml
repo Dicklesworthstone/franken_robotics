@@ -1,0 +1,8 @@
+# synthetic: NWSP-REF FROB-REF-509 (undeclared-channel) fixture sidecar
+code = "FROB-REF-509"
+slug = "symmetrization-unsupported"
+reason = "undeclared-channel"
+fixture = "ref_509_undeclared_channel.json"
+pointer = "/symmetry/channels/cam_front_feat"
+observed = "undeclared"
+required = "declared chirality for every input and output channel"

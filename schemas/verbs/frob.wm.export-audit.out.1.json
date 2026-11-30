@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.wm.export-audit.out/1",
+  "type": "object",
+  "required": ["schema", "bundle_digest", "out_dir", "dataset_scope", "execution_authorized", "hardware_safety_signoff", "sim_to_real_certified"],
+  "properties": {
+    "schema": {"const": "frob.nexar.audit/1"},
+    "bundle_digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "out_dir": {"type": "string", "minLength": 1},
+    "dataset_scope": {"type": "string", "minLength": 1},
+    "execution_authorized": {"const": false},
+    "hardware_safety_signoff": {"const": false},
+    "sim_to_real_certified": {"const": false}
+  },
+  "additionalProperties": false,
+  "examples": [{
+    "schema": "frob.nexar.audit/1",
+    "bundle_digest": "0000000000000000000000000000000000000000000000000000000000000000",
+    "out_dir": "./audit_out",
+    "dataset_scope": "synthetic",
+    "execution_authorized": false,
+    "hardware_safety_signoff": false,
+    "sim_to_real_certified": false
+  }]
+}

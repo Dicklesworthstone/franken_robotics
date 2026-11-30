@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.wm.probe-latent.in/1",
+  "type": "object",
+  "x-frob-cli": {"positional": ["model"]},
+  "required": ["model", "cache"],
+  "properties": {
+    "model": {"type": "string", "minLength": 1, "description": "ModelWeightId or model identifier."},
+    "mode": {"enum": ["decode", "causal", "domain-gap"], "default": "decode"},
+    "cache": {"type": "string", "minLength": 1, "description": "JSON probe dataset file containing clip-grouped latents and targets."},
+    "targets": {"type": "string", "minLength": 1, "description": "Comma-separated physical target variable names."},
+    "protocol": {"type": "string", "minLength": 1},
+    "split_by": {"type": "string", "minLength": 1, "default": "clip"},
+    "controls": {"type": "string", "minLength": 1}
+  },
+  "additionalProperties": false,
+  "examples": [{"model": "wm:0000000000000000000000000000000000000000000000000000000000000000", "cache": "probe.json", "targets": "speed,yaw_rate"}]
+}

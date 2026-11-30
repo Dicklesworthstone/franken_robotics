@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.weights.diff.out/1",
+  "type": "object",
+  "required": ["parent_weight_id", "child_weight_id", "params_modified", "params_total", "modified_fraction", "frobenius_norm_delta", "max_abs_delta", "added_tensors", "execution_authorized", "hardware_safety_signoff", "sim_to_real_certified"],
+  "properties": {
+    "parent_weight_id": {"type": "string", "pattern": "^w:[0-9a-f]{64}$"},
+    "child_weight_id": {"type": "string", "pattern": "^w:[0-9a-f]{64}$"},
+    "params_modified": {"type": "integer", "minimum": 0},
+    "params_total": {"type": "integer", "minimum": 0},
+    "modified_fraction": {"type": "number", "minimum": 0},
+    "frobenius_norm_delta": {"type": "number", "minimum": 0},
+    "max_abs_delta": {"type": "number", "minimum": 0},
+    "added_tensors": {"type": "array", "items": {"type": "string"}},
+    "execution_authorized": {"const": false},
+    "hardware_safety_signoff": {"const": false},
+    "sim_to_real_certified": {"const": false}
+  },
+  "additionalProperties": false,
+  "examples": [{
+    "parent_weight_id": "w:0000000000000000000000000000000000000000000000000000000000000000",
+    "child_weight_id": "w:1111111111111111111111111111111111111111111111111111111111111111",
+    "params_modified": 2,
+    "params_total": 16,
+    "modified_fraction": 0.125,
+    "frobenius_norm_delta": 0.05,
+    "max_abs_delta": 0.04,
+    "added_tensors": [],
+    "execution_authorized": false,
+    "hardware_safety_signoff": false,
+    "sim_to_real_certified": false
+  }]
+}

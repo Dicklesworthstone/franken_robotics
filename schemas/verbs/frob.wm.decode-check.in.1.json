@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.wm.decode-check.in/1",
+  "type": "object",
+  "x-frob-cli": {"positional": ["model"]},
+  "required": ["model", "clip", "perturbations"],
+  "properties": {
+    "model": {"type": "string", "minLength": 1},
+    "clip": {"type": "string", "minLength": 1},
+    "perturbations": {"type": "string", "minLength": 1}
+  },
+  "additionalProperties": false,
+  "examples": [{"model": "wm:0000000000000000000000000000000000000000000000000000000000000000", "clip": "clip.json", "perturbations": "p.json"}]
+}

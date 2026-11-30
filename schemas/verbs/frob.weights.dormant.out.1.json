@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.weights.dormant.out/1",
+  "type": "object",
+  "required": ["weight_id", "receipt_digest", "stratum_count", "dormant_indices", "execution_authorized", "hardware_safety_signoff", "sim_to_real_certified"],
+  "properties": {
+    "weight_id": {"type": "string", "pattern": "^w:[0-9a-f]{64}$"},
+    "receipt_digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "stratum_count": {"type": "integer", "minimum": 2},
+    "dormant_indices": {"type": "array", "items": {"type": "integer", "minimum": 0}},
+    "execution_authorized": {"const": false},
+    "hardware_safety_signoff": {"const": false},
+    "sim_to_real_certified": {"const": false}
+  },
+  "additionalProperties": false,
+  "examples": [{
+    "weight_id": "w:0000000000000000000000000000000000000000000000000000000000000000",
+    "receipt_digest": "0000000000000000000000000000000000000000000000000000000000000000",
+    "stratum_count": 2,
+    "dormant_indices": [3, 7],
+    "execution_authorized": false,
+    "hardware_safety_signoff": false,
+    "sim_to_real_certified": false
+  }]
+}

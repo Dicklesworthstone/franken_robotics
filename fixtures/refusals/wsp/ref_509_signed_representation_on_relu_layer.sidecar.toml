@@ -1,0 +1,8 @@
+# synthetic: NWSP-REF FROB-REF-509 (signed-representation-on-relu-layer) fixture sidecar
+code = "FROB-REF-509"
+slug = "symmetrization-unsupported"
+reason = "signed-representation-on-relu-layer"
+fixture = "ref_509_signed_representation_on_relu_layer.json"
+pointer = "/symmetry/intertwiner_defect"
+observed = "signed-representation-on-relu"
+required = "permutation representation on ReLU or odd activation (tanh/linear)"

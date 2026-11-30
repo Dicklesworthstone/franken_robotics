@@ -33,7 +33,7 @@ Layer 4, Rank 8 — Decision plane — Tier Frontier (`WP-82`, `ADR-WS-09`, `UWS
 - `FROB-REF-506` (`patch-conflict-detected`): Composed `.fwpatch` edits collide on overlapping non-orthogonal subspaces.
 - `FROB-REF-507` (`dormancy-regime-unverified`): `DormantNeuronInject` targets a neuron lacking a verified multi-regime dormancy receipt.
 - `FROB-REF-508` (`trigger-cosmetic-overfit`): Candidate WSP trigger fails cosmetic-twin invariance or false-triggers on physical-safe twins.
-- `FROB-REF-509` (`symmetry-intertwiner-defect`): Empirical visual-latent mirror intertwiner defect exceeds threshold without opting into `OutputAntisym`.
+- `FROB-REF-509` (`symmetrization-unsupported`): Requested symmetrization (`ExactGroup`, `EmpiricalProcrustes`, `OutputReynolds`) is unsupported for this head (checked in order: `undeclared-channel`, `chiral-channel`, `signed-representation-on-relu-layer`, `underdetermined`, `defect-over-tolerance`).
 - `FROB-REF-510` (`wsp-backbone-banned-after-kill`): Direct backbone edit attempted while `KILL-WSP-BRICK` is active.
 
 ## Determinism class

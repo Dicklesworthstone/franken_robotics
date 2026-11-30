@@ -1,0 +1,8 @@
+{
+  "fixture_kind": "synthetic",
+  "mode": "ExactGroup",
+  "channels": [
+    {"name": "cam_front_feat", "chirality": null},
+    {"name": "steer_cmd", "chirality": "antisymmetric"}
+  ]
+}

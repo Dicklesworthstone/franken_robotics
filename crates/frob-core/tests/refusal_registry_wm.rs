@@ -1,4 +1,4 @@
-//! `NWM-REF` refusal-registry tests (`FROB-REF-511`..`FROB-REF-518`, §48.2).
+//! `NWM-REF` refusal-registry tests (`FROB-REF-511`..`FROB-REF-519`, §48.2).
 
 use std::fs;
 use std::path::PathBuf;
@@ -60,6 +60,21 @@ const WM_CODES: &[(&str, RefusalCode, &str, RetryPolicy)] = &[
         "wm-privacy-frame-leak",
         RetryPolicy::AfterChange,
     ),
+    (
+        "FROB-REF-519",
+        RefusalCode::FrobRef519,
+        "wm-renderset-invalid",
+        RetryPolicy::AfterChange,
+    ),
+];
+
+const ROW_519_REASONS_ORDERED: &[&str] = &[
+    "frame-count",
+    "label-misaligned",
+    "missing-identity",
+    "asset-licence",
+    "digest-mismatch",
+    "pair-noise-floor",
 ];
 
 fn repo_root() -> PathBuf {
@@ -75,7 +90,7 @@ fn wm_fixtures_dir() -> PathBuf {
 }
 
 #[test]
-fn rows_511_to_518_present_and_sorted() {
+fn rows_511_to_519_present_and_sorted() {
     let reg = RefusalRegistry::load().expect("embedded registries/refusals.toml loads");
     let mut prev_num = 510u16;
     for &(code_str, variant, _slug, retry) in WM_CODES {
@@ -128,13 +143,60 @@ fn wm_repairs_ranked_and_privacy_safe() {
     }
     let r518 = reg.row(RefusalCode::FrobRef518).unwrap();
     assert!(
-        r518.meaning.contains("private") && r518.meaning.contains("EXIF/GPS"),
-        "FROB-REF-518 must explicitly guard private frames and EXIF/GPS PII"
+        r518.meaning.contains("private")
+            && r518.meaning.contains("EXIF/GPS")
+            && r518.meaning.contains("private-derived-tensor"),
+        "FROB-REF-518 must explicitly guard private frames, EXIF/GPS PII, and derived tensors"
     );
     assert!(
         r518.repairs.iter().any(|r| r.contains("--redact-private")),
         "FROB-REF-518 repairs must guide caller to --redact-private"
     );
+}
+
+#[test]
+fn row_519_reasons_in_check_order() {
+    let reg = RefusalRegistry::load().expect("embedded registry loads");
+    let r519 = reg.row(RefusalCode::FrobRef519).unwrap();
+    let mut last_idx = 0usize;
+    for reason in ROW_519_REASONS_ORDERED {
+        let pos = r519
+            .meaning
+            .find(reason)
+            .unwrap_or_else(|| panic!("FROB-REF-519 meaning missing reason `{reason}`"));
+        assert!(
+            pos >= last_idx,
+            "FROB-REF-519 reason `{reason}` appears out of check order"
+        );
+        last_idx = pos + reason.len();
+    }
+    assert_eq!(r519.raised_by, vec!["UWM-12".to_owned()]);
+}
+
+#[test]
+fn wm_widened_rows_cover_release_facts_and_derived_tensors() {
+    let reg = RefusalRegistry::load().expect("embedded registry loads");
+
+    let r512 = reg.row(RefusalCode::FrobRef512).unwrap();
+    assert!(r512.meaning.contains("absent"));
+    assert!(r512.meaning.contains("[source]"));
+    assert!(r512.meaning.contains("describe"));
+    assert!(r512.raised_by.iter().any(|s| s == "UWM-03"));
+    assert!(r512.raised_by.iter().any(|s| s == "UWM-10"));
+    assert!(!r512.raised_by.iter().any(|s| s == "UWM-06"));
+
+    let r514 = reg.row(RefusalCode::FrobRef514).unwrap();
+    assert!(r514.raised_by.iter().any(|s| s == "UWM-10"));
+
+    let r515 = reg.row(RefusalCode::FrobRef515).unwrap();
+    assert!(r515.raised_by.iter().any(|s| s == "UWM-10"));
+    assert!(
+        !r515.meaning.contains("16 frames"),
+        "FROB-REF-515 must not hardcode a literal frame count"
+    );
+
+    let r518 = reg.row(RefusalCode::FrobRef518).unwrap();
+    assert!(r518.meaning.contains("derived tensor"));
 }
 
 #[test]
@@ -167,6 +229,7 @@ fn wm_fixtures_exist_and_admit() {
         let mut f = Fields::new(tbl, "wm-sidecar");
         let sc_code = f.require_str("code").unwrap();
         let sc_slug = f.require_str("slug").unwrap();
+        let sc_reason = f.opt_str("reason").unwrap();
         let sc_fix = f.require_str("fixture").unwrap();
         let sc_ptr = f.require_str("pointer").unwrap();
         let sc_obs = f.require_str("observed").unwrap();
@@ -175,6 +238,9 @@ fn wm_fixtures_exist_and_admit() {
 
         assert_eq!(sc_code, code_str);
         assert_eq!(sc_slug, slug);
+        if num == "519" {
+            assert_eq!(sc_reason.as_deref(), Some("frame-count"));
+        }
         assert!(sc_ptr.starts_with('/'));
         assert!(!sc_obs.trim().is_empty());
         assert!(!sc_req.trim().is_empty());
@@ -188,4 +254,39 @@ fn wm_fixtures_exist_and_admit() {
 
     // Negative control: unknown refusal code FROB-REF-598 rejected by registry lookup.
     assert!(reg.lookup("FROB-REF-598", "negative-control").is_err());
+}
+
+#[test]
+fn wm_case_fixtures_admit() {
+    let dir = wm_fixtures_dir();
+    let reg = RefusalRegistry::load().expect("embedded registry loads");
+    for (stem, exp_code, exp_ptr, exp_obs) in [
+        (
+            "ref_512_absent_fact",
+            "FROB-REF-512",
+            "/manifest/input.num_frames",
+            "absent",
+        ),
+        (
+            "ref_518_derived_tensor",
+            "FROB-REF-518",
+            "/export/redaction",
+            "private-derived-tensor",
+        ),
+    ] {
+        let sidecar_bytes = fs::read(dir.join(format!("{stem}.sidecar.toml"))).unwrap();
+        let tbl = toml::parse(&sidecar_bytes).expect("case sidecar parses");
+        let mut f = Fields::new(tbl, "wm-case-sidecar");
+        assert_eq!(f.require_str("code").unwrap(), exp_code);
+        let _ = f.require_str("slug").unwrap();
+        let fix = f.require_str("fixture").unwrap();
+        assert_eq!(f.require_str("pointer").unwrap(), exp_ptr);
+        assert_eq!(f.require_str("observed").unwrap(), exp_obs);
+        assert!(!f.require_str("required").unwrap().trim().is_empty());
+        f.finish().unwrap();
+
+        assert!(reg.lookup(exp_code, "wm-case-fixture").is_ok());
+        let fix_bytes = fs::read(dir.join(&fix)).unwrap();
+        admit(&fix_bytes, &Limits::default()).unwrap();
+    }
 }

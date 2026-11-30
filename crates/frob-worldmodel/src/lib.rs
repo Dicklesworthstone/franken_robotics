@@ -13,6 +13,7 @@ pub mod license;
 pub mod npy;
 pub mod physics_audit;
 pub mod probe;
+pub mod renderset;
 pub mod scenarios;
 
 use std::fmt;
@@ -39,6 +40,10 @@ pub use probe::{
     TailHypothesisVerdict, YawEquivarianceReport, evaluate_yaw_equivariance_t1,
     fit_clip_grouped_ridge, solve_ridge_direct, split_samples_by_clip, summarize_r2_matrix,
     verify_no_clip_leakage,
+};
+pub use renderset::{
+    RenderAssetRecord, RenderFrameLabel, RenderSetCheckReceipt, RenderSetRecord, RendererIdentity,
+    check_renderset, compute_renderset_digest,
 };
 pub use scenarios::{
     ScenarioAuditResult, StressScenario, evaluate_scenario, evaluate_suite, load_scenario_suite,
@@ -70,9 +75,16 @@ pub enum WorldModelError {
         observed_cosine: f64,
         min_cosine: f64,
     },
-    /// `FROB-REF-518`: Private-scoped export attempted to leak raw frames, EXIF/GPS, or host paths.
-    /// Never echoes leaked values!
+    /// `FROB-REF-518`: Private-scoped export attempted to leak raw frames, EXIF/GPS, host paths,
+    /// or derived tensors (`private-derived-tensor`). Never echoes leaked values!
     PrivacyFrameLeak { pointer: String, category: String },
+    /// `FROB-REF-519`: Offline render set failed import or check in exact check order.
+    RenderSetInvalid {
+        reason: &'static str,
+        pointer: String,
+        observed: String,
+        required: String,
+    },
     /// Invalid physics audit trajectory input.
     PhysicsAuditInput { detail: String },
     /// Clip leakage between train and test splits in latent probing.
@@ -96,6 +108,7 @@ impl WorldModelError {
             Self::DecoderAbsent { .. } => "FROB-REF-516",
             Self::ParityExceeded { .. } => "FROB-REF-517",
             Self::PrivacyFrameLeak { .. } => "FROB-REF-518",
+            Self::RenderSetInvalid { .. } => "FROB-REF-519",
             Self::PhysicsAuditInput { .. }
             | Self::ProbeLeakage { .. }
             | Self::ProbeInput { .. } => "FROB-REF-512",
@@ -138,6 +151,15 @@ impl fmt::Display for WorldModelError {
             Self::PrivacyFrameLeak { pointer, category } => write!(
                 f,
                 "FROB-REF-518: private redaction violation at {pointer} (observed: {category})"
+            ),
+            Self::RenderSetInvalid {
+                reason,
+                pointer,
+                observed,
+                required,
+            } => write!(
+                f,
+                "FROB-REF-519: renderset invalid ({reason}) at {pointer}: observed {observed}, required {required}"
             ),
             Self::PhysicsAuditInput { detail } => {
                 write!(f, "FROB-REF-512: physics input: {detail}")
@@ -666,6 +688,7 @@ sys.stdout.buffer.write(struct.pack('<I', len(resp)) + resp)
             linked_patch_ids: Vec::new(),
             metadata: meta.clone(),
             contains_raw_frames: false,
+            contains_derived_tensors: false,
             redact_private: false,
         };
         let err = build_partner_audit_bundle(&leaking).unwrap_err();
@@ -789,6 +812,7 @@ sys.stdout.buffer.write(struct.pack('<I', len(resp)) + resp)
             linked_patch_ids: Vec::new(),
             metadata: meta.clone(),
             contains_raw_frames: false,
+            contains_derived_tensors: false,
             redact_private: false,
         };
         assert_eq!(
@@ -803,5 +827,122 @@ sys.stdout.buffer.write(struct.pack('<I', len(resp)) + resp)
         let out = build_partner_audit_bundle(&redacted).unwrap();
         assert!(!out.json_body.contains("/Users/alice"));
         assert!(out.json_body.contains("\\nline2\\t"));
+
+        // Private-derived tensor refuses FROB-REF-518 even when redact_private=true and raw frames absent.
+        let mut derived_leak = redacted;
+        derived_leak.contains_derived_tensors = true;
+        let err_derived = build_partner_audit_bundle(&derived_leak).unwrap_err();
+        assert_eq!(err_derived.refusal_code(), "FROB-REF-518");
+        assert!(matches!(
+            err_derived,
+            WorldModelError::PrivacyFrameLeak { ref category, .. } if category == "private-derived-tensor"
+        ));
+    }
+
+    #[test]
+    fn renderset_check_enforces_all_six_519_reasons_in_order() {
+        let frames = vec![
+            RenderFrameLabel {
+                frame_index: 0,
+                timestamp_ms: 0,
+                frame_digest_hex: "aa".repeat(32),
+            },
+            RenderFrameLabel {
+                frame_index: 1,
+                timestamp_ms: 200,
+                frame_digest_hex: "bb".repeat(32),
+            },
+        ];
+        let digest = compute_renderset_digest(&frames);
+        let valid = RenderSetRecord {
+            plan_frame_count: 2,
+            frames,
+            identity: RendererIdentity {
+                browser: "chromium-130".to_owned(),
+                gpu_vendor: "apple-m5".to_owned(),
+                shader_hash: "cc".repeat(32),
+                seed: 42,
+                same_host: true,
+            },
+            assets: vec![RenderAssetRecord {
+                asset_id: "road_wet_01".to_owned(),
+                licence_admitted: true,
+            }],
+            declared_set_digest_hex: digest.clone(),
+            pair_base_digests: Some(("dd".repeat(32), "dd".repeat(32))),
+        };
+        let receipt = check_renderset(&valid).unwrap();
+        assert_eq!(receipt.frame_count, 2);
+        assert_eq!(receipt.computed_set_digest_hex, digest);
+        assert!(receipt.is_data_not_observation);
+
+        // 1. frame-count beats everything else
+        let mut bad1 = valid.clone();
+        bad1.plan_frame_count = 3;
+        bad1.declared_set_digest_hex = "bad".to_owned();
+        assert!(matches!(
+            check_renderset(&bad1).unwrap_err(),
+            WorldModelError::RenderSetInvalid {
+                reason: "frame-count",
+                ..
+            }
+        ));
+
+        // 2. label-misaligned
+        let mut bad2 = valid.clone();
+        bad2.frames[1].timestamp_ms = 0;
+        assert!(matches!(
+            check_renderset(&bad2).unwrap_err(),
+            WorldModelError::RenderSetInvalid {
+                reason: "label-misaligned",
+                ..
+            }
+        ));
+
+        // 3. missing-identity
+        let mut bad3 = valid.clone();
+        bad3.identity.shader_hash = String::new();
+        assert!(matches!(
+            check_renderset(&bad3).unwrap_err(),
+            WorldModelError::RenderSetInvalid {
+                reason: "missing-identity",
+                ..
+            }
+        ));
+
+        // 4. asset-licence
+        let mut bad4 = valid.clone();
+        bad4.assets[0].licence_admitted = false;
+        assert!(matches!(
+            check_renderset(&bad4).unwrap_err(),
+            WorldModelError::RenderSetInvalid {
+                reason: "asset-licence",
+                ..
+            }
+        ));
+
+        // 5. digest-mismatch
+        let mut bad5 = valid.clone();
+        bad5.declared_set_digest_hex = "00".repeat(32);
+        assert!(matches!(
+            check_renderset(&bad5).unwrap_err(),
+            WorldModelError::RenderSetInvalid {
+                reason: "digest-mismatch",
+                ..
+            }
+        ));
+
+        // 6. pair-noise-floor
+        let mut bad6 = valid;
+        bad6.pair_base_digests = Some(("dd".repeat(32), "ee".repeat(32)));
+        let err6 = check_renderset(&bad6).unwrap_err();
+        assert_eq!(err6.refusal_code(), "FROB-REF-519");
+        assert!(matches!(
+            err6,
+            WorldModelError::RenderSetInvalid {
+                reason: "pair-noise-floor",
+                ..
+            }
+        ));
     }
 }

@@ -57,7 +57,7 @@ pub enum TailHypothesisVerdict {
     Promote,
     /// Residual in [5%, 25%]: partial/approximate equivariance; needs further evidence.
     Indeterminate,
-    /// Residual > 25%: latent space is nonlinearly twisted; use `OutputAntisym`.
+    /// Residual > 25%: latent space is nonlinearly twisted; use `OutputReynolds`.
     Retire,
 }
 

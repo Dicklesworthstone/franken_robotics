@@ -187,55 +187,127 @@ impl AnalyticalModuleKind {
                         context: "FrictionCircle requires finite mu * g > 0".to_owned(),
                     });
                 }
-                // Inner polygon radius r_in = radius * cos(pi / n) guarantees output norm <= mu*g.
+                // Exact Euclidean projection Pi_K onto the inscribed regular N-gon
+                // K = { a : n_k . a <= h, k = 0..N-1 } with h = mu * g * cos(pi / N)
+                // (vertices lie on the friction circle at radius mu * g; UWSP-03):
+                //
+                //   Pi_K(a) = a - sum_k lambda_k * n_k
+                //   lambda_k = ReLU(min(s_k, (s_k - c*s_{k+1})/(1-c^2), (s_k - c*s_{k-1})/(1-c^2)))
+                //   s_k = n_k . a - h,  c = cos(2*pi / N), indices mod N.
+                //
+                // Using min(x, y, z) = x - ReLU(x - y + ReLU(y - z)), this compiles exactly
+                // into 3 ReLU hidden layers of width (N + 4) plus a 2-output linear layer
+                // (for N = 16: 60 + 420 + 420 + 42 = 942 parameters, exact up to rounding).
                 let half_angle = std::f64::consts::PI / (n as f64);
-                let r_in = radius * half_angle.cos();
-                // Compile N facet half-space excess ReLUs: e_k = ReLU(cos_k * ax + sin_k * ay - r_in).
-                // Plus 4 linear-passthrough ReLUs (+ax, -ax, +ay, -ay).
-                let mut w1 = Vec::with_capacity((n + 4) * 2);
-                let mut b1 = Vec::with_capacity(n + 4);
-                let mut w2_x = Vec::with_capacity(n + 4);
-                let mut w2_y = Vec::with_capacity(n + 4);
-                // Scale factor 2 / n ensures exact radial projection of excess for isotropic facets.
-                let gain = 2.0 / (n as f64);
-                for k in 0..n {
-                    let theta = 2.0 * std::f64::consts::PI * (k as f64) / (n as f64);
-                    let ct = theta.cos();
-                    let st = theta.sin();
-                    w1.push(ct);
-                    w1.push(st);
-                    b1.push(-r_in);
-                    w2_x.push(-gain * ct);
-                    w2_y.push(-gain * st);
-                }
-                // Passthrough (+ax, -ax, +ay, -ay)
-                w1.extend_from_slice(&[1.0, 0.0, -1.0, 0.0, 0.0, 1.0, 0.0, -1.0]);
-                b1.extend_from_slice(&[0.0, 0.0, 0.0, 0.0]);
-                w2_x.extend_from_slice(&[1.0, -1.0, 0.0, 0.0]);
-                w2_y.extend_from_slice(&[0.0, 0.0, 1.0, -1.0]);
+                let h = radius * half_angle.cos();
+                let step = 2.0 * std::f64::consts::PI / (n as f64);
+                let c = step.cos();
+                let denom = 1.0 - c * c;
+                let normals: Vec<(f64, f64)> = (0..n)
+                    .map(|k| {
+                        let theta = (k as f64) * step;
+                        (theta.cos(), theta.sin())
+                    })
+                    .collect();
+                let width = n + 4;
 
-                let mut w2 = Vec::with_capacity(2 * (n + 4));
-                w2.extend_from_slice(&w2_x);
-                w2.extend_from_slice(&w2_y);
+                // Layer 1 (width x 2, ReLU):
+                //   u1[k] = ReLU(y_k - z_k) = ReLU((c / (1 - c^2)) * (n_{k-1} - n_{k+1}) . a)
+                //   p[0..4] = [ReLU(+ax), ReLU(-ax), ReLU(+ay), ReLU(-ay)]
+                let mut w1 = Vec::with_capacity(width * 2);
+                let b1 = vec![0.0_f64; width];
+                for k in 0..n {
+                    let (nx_prev, ny_prev) = normals[(k + n - 1) % n];
+                    let (nx_next, ny_next) = normals[(k + 1) % n];
+                    w1.push((c / denom) * (nx_prev - nx_next));
+                    w1.push((c / denom) * (ny_prev - ny_next));
+                }
+                w1.extend_from_slice(&[1.0, 0.0, -1.0, 0.0, 0.0, 1.0, 0.0, -1.0]);
+
+                // Layer 2 (width x width, ReLU):
+                //   u2[k] = ReLU((c / (1 - c^2)) * (n_{k+1} - c*n_k) . a - (c / (1 + c))*h + u1[k])
+                //   p[0..4] pass-through
+                let mut w2 = vec![0.0_f64; width * width];
+                let mut b2 = vec![0.0_f64; width];
+                let b2_val = -(c / (1.0 + c)) * h;
+                for k in 0..n {
+                    let (nx, ny) = normals[k];
+                    let (nx_next, ny_next) = normals[(k + 1) % n];
+                    let vx = (c / denom) * (nx_next - c * nx);
+                    let vy = (c / denom) * (ny_next - c * ny);
+                    let row = k * width;
+                    w2[row + k] = 1.0;
+                    w2[row + n] = vx;
+                    w2[row + n + 1] = -vx;
+                    w2[row + n + 2] = vy;
+                    w2[row + n + 3] = -vy;
+                    b2[k] = b2_val;
+                }
+                for j in 0..4 {
+                    w2[(n + j) * width + (n + j)] = 1.0;
+                }
+
+                // Layer 3 (width x width, ReLU):
+                //   lambda[k] = ReLU(n_k . a - h - u2[k])
+                //   p[0..4] pass-through
+                let mut w3 = vec![0.0_f64; width * width];
+                let mut b3 = vec![0.0_f64; width];
+                for k in 0..n {
+                    let (nx, ny) = normals[k];
+                    let row = k * width;
+                    w3[row + k] = -1.0;
+                    w3[row + n] = nx;
+                    w3[row + n + 1] = -nx;
+                    w3[row + n + 2] = ny;
+                    w3[row + n + 3] = -ny;
+                    b3[k] = -h;
+                }
+                for j in 0..4 {
+                    w3[(n + j) * width + (n + j)] = 1.0;
+                }
+
+                // Layer 4 (2 x width, Linear): a - sum_k lambda[k] * n_k
+                let mut w4 = vec![0.0_f64; 2 * width];
+                for k in 0..n {
+                    let (nx, ny) = normals[k];
+                    w4[k] = -nx;
+                    w4[width + k] = -ny;
+                }
+                w4[n] = 1.0;
+                w4[n + 1] = -1.0;
+                w4[width + n + 2] = 1.0;
+                w4[width + n + 3] = -1.0;
 
                 let l1 = DenseLayer {
-                    name: "friction_facets".to_owned(),
-                    weight: Matrix::from_vec(n + 4, 2, w1)?,
+                    name: "friction_diff".to_owned(),
+                    weight: Matrix::from_vec(width, 2, w1)?,
                     bias: b1,
                     activation: Activation::Relu,
                 };
                 let l2 = DenseLayer {
+                    name: "friction_min_inner".to_owned(),
+                    weight: Matrix::from_vec(width, width, w2)?,
+                    bias: b2,
+                    activation: Activation::Relu,
+                };
+                let l3 = DenseLayer {
+                    name: "friction_lambda".to_owned(),
+                    weight: Matrix::from_vec(width, width, w3)?,
+                    bias: b3,
+                    activation: Activation::Relu,
+                };
+                let l4 = DenseLayer {
                     name: "friction_project".to_owned(),
-                    weight: Matrix::from_vec(2, n + 4, w2)?,
+                    weight: Matrix::from_vec(2, width, w4)?,
                     bias: vec![0.0, 0.0],
                     activation: Activation::Linear,
                 };
                 Ok(CompiledPhysicsModule {
                     name: "friction-circle".to_owned(),
                     head: MlpHead {
-                        layers: vec![l1, l2],
+                        layers: vec![l1, l2, l3, l4],
                     },
-                    max_pwl_error_bound: radius - r_in,
+                    max_pwl_error_bound: radius - h,
                 })
             }
             Self::StoppingDistance {
@@ -326,13 +398,22 @@ impl AnalyticalModuleKind {
 /// radial normalization when outside the compiled inner polytope (guaranteed `<= mu * g`).
 #[must_use]
 pub fn apply_friction_circle_barrier(ax: f64, ay: f64, mu: f64, gravity_mps2: f64) -> (f64, f64) {
+    if !(ax.is_finite() && ay.is_finite() && mu.is_finite() && gravity_mps2.is_finite()) {
+        return (0.0, 0.0);
+    }
     let lim = mu * gravity_mps2;
-    let norm = (ax * ax + ay * ay).sqrt();
+    if !lim.is_finite() || lim <= 0.0 {
+        return (0.0, 0.0);
+    }
+    let norm = ax.hypot(ay);
+    if !norm.is_finite() {
+        return (0.0, 0.0);
+    }
     if norm <= lim || norm == 0.0 {
         (ax, ay)
     } else {
-        let s = lim / norm;
-        (ax * s, ay * s)
+        // Scale via unit direction `(ax / norm, ay / norm)` to avoid intermediate overflow.
+        ((ax / norm) * lim, (ay / norm) * lim)
     }
 }
 
@@ -1260,4 +1341,164 @@ where
         evaluations: evals,
         excision_restores_pass,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Independent exact Euclidean projection onto the inscribed regular `n`-gon
+    /// `K = { x : n_k . x <= h }` via nearest-point search over its `n` edges.
+    fn exact_ngon_projection(ax: f64, ay: f64, radius: f64, n: usize) -> (f64, f64) {
+        let h = radius * (std::f64::consts::PI / (n as f64)).cos();
+        let step = 2.0 * std::f64::consts::PI / (n as f64);
+        let normals: Vec<(f64, f64)> = (0..n)
+            .map(|k| {
+                let th = (k as f64) * step;
+                (th.cos(), th.sin())
+            })
+            .collect();
+        if normals
+            .iter()
+            .all(|&(nx, ny)| nx * ax + ny * ay <= h + 1e-14 * radius)
+        {
+            return (ax, ay);
+        }
+        let verts: Vec<(f64, f64)> = (0..n)
+            .map(|k| {
+                let (n0x, n0y) = normals[k];
+                let (n1x, n1y) = normals[(k + 1) % n];
+                let det = n0x * n1y - n0y * n1x;
+                (h * (n1y - n0y) / det, h * (n0x - n1x) / det)
+            })
+            .collect();
+        let mut best = (0.0, 0.0);
+        let mut best_d2 = f64::INFINITY;
+        for k in 0..n {
+            let (x0, y0) = verts[(k + n - 1) % n];
+            let (x1, y1) = verts[k];
+            let (dx, dy) = (x1 - x0, y1 - y0);
+            let t = (((ax - x0) * dx + (ay - y0) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+            let (px, py) = (x0 + t * dx, y0 + t * dy);
+            let d2 = (ax - px) * (ax - px) + (ay - py) * (ay - py);
+            if d2 < best_d2 {
+                best_d2 = d2;
+                best = (px, py);
+            }
+        }
+        best
+    }
+
+    #[test]
+    fn analytical_friction_circle_is_exact_projection_onto_16gon() {
+        let mu = 0.25;
+        let g = 9.80665;
+        let radius = mu * g;
+        let n = 16usize;
+        let h = radius * (std::f64::consts::PI / (n as f64)).cos();
+        let step = 2.0 * std::f64::consts::PI / (n as f64);
+
+        let compiled = AnalyticalModuleKind::FrictionCircle {
+            mu,
+            gravity_mps2: g,
+            facets: n,
+        }
+        .compile()
+        .unwrap();
+        assert_eq!(compiled.head.layers.len(), 4);
+        assert!((compiled.max_pwl_error_bound - (radius - h)).abs() < 1e-12);
+        let total_params: usize = compiled
+            .head
+            .layers
+            .iter()
+            .map(|l| l.weight.data.len() + l.bias.len())
+            .sum();
+        assert_eq!(total_params, 942);
+
+        // Sweep 1,008 (ax, ay) pairs (72 angles x 14 radii up to 3 * mu * g).
+        let radii = [
+            0.0, 0.25, 0.5, 0.85, 0.98, 0.999, 1.0, 1.02, 1.15, 1.4, 1.8, 2.2, 2.6, 3.0,
+        ];
+        for deg_idx in 0..72 {
+            let ang = 2.0 * std::f64::consts::PI * (deg_idx as f64) / 72.0;
+            for &mult in &radii {
+                let ax = mult * radius * ang.cos();
+                let ay = mult * radius * ang.sin();
+                let out = compiled.head.forward(&[ax, ay]).unwrap();
+                let (rx, ry) = exact_ngon_projection(ax, ay, radius, n);
+
+                // Every output lies in K and therefore has Euclidean norm <= mu * g.
+                for k in 0..n {
+                    let th = (k as f64) * step;
+                    assert!(
+                        th.cos() * out[0] + th.sin() * out[1] - h <= 1e-12 * radius,
+                        "facet {k} violated at ({ax}, {ay}): {out:?}"
+                    );
+                }
+                assert!(out[0].hypot(out[1]) <= radius + 1e-12);
+                assert!(
+                    (out[0] - rx).hypot(out[1] - ry) <= 1e-12 * radius.max(1.0),
+                    "projection mismatch at ({ax}, {ay}): got {out:?}, expected ({rx}, {ry})"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn analytical_friction_circle_far_field_bounded() {
+        let mu = 0.25;
+        let g = 9.80665;
+        let radius = mu * g;
+        let n = 16usize;
+        let h = radius * (std::f64::consts::PI / (n as f64)).cos();
+        let compiled = AnalyticalModuleKind::FrictionCircle {
+            mu,
+            gravity_mps2: g,
+            facets: n,
+        }
+        .compile()
+        .unwrap();
+
+        for &scale in &[1e3_f64, 1e6_f64] {
+            for idx in 0..64 {
+                let ang = 2.0 * std::f64::consts::PI * (idx as f64) / 64.0;
+                let ax = scale * radius * ang.cos();
+                let ay = scale * radius * ang.sin();
+                let out = compiled.head.forward(&[ax, ay]).unwrap();
+                let (rx, ry) = exact_ngon_projection(ax, ay, radius, n);
+                let norm = out[0].hypot(out[1]);
+                let tol = 1e-12 * scale * radius;
+                assert!(
+                    norm >= h - tol && norm <= radius + tol,
+                    "far-field norm {norm} outside [{h}, {radius}] at scale={scale} idx={idx}"
+                );
+                assert!(
+                    (out[0] - rx).hypot(out[1] - ry) <= tol,
+                    "far-field mismatch at scale={scale} idx={idx}: got {out:?}, expected ({rx}, {ry})"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn radial_friction_circle_barrier_handles_extreme_and_invalid_inputs() {
+        let mu = 0.25;
+        let g = 9.80665;
+        let radius = mu * g;
+
+        let (hx, hy) = apply_friction_circle_barrier(1e200, 1e200, mu, g);
+        assert!((hx.hypot(hy) - radius).abs() < 1e-12);
+        assert!((hx - hy).abs() < 1e-12);
+
+        assert_eq!(apply_friction_circle_barrier(5.0, 0.0, -0.2, g), (0.0, 0.0));
+        assert_eq!(apply_friction_circle_barrier(5.0, 0.0, 0.0, g), (0.0, 0.0));
+        assert_eq!(
+            apply_friction_circle_barrier(f64::NAN, 1.0, mu, g),
+            (0.0, 0.0)
+        );
+        assert_eq!(
+            apply_friction_circle_barrier(f64::INFINITY, 1.0, mu, g),
+            (0.0, 0.0)
+        );
+    }
 }

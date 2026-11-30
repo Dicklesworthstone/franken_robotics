@@ -1,0 +1,8 @@
+# synthetic: NWSP-REF FROB-REF-509 precedence (chiral-channel beats defect-over-tolerance)
+code = "FROB-REF-509"
+slug = "symmetrization-unsupported"
+reason = "chiral-channel"
+fixture = "ref_509_precedence.json"
+pointer = "/symmetry/channels/cam_front_rgb"
+observed = "chiral"
+required = "mirror image in Gamma_obs or declared rho relabeling"

@@ -152,6 +152,20 @@ fn wm_repairs_ranked_and_privacy_safe() {
         r518.repairs.iter().any(|r| r.contains("--redact-private")),
         "FROB-REF-518 repairs must guide caller to --redact-private"
     );
+
+    // Negative control (AC6): planted empty `repairs = []` on FROB-REF-513 fails validation.
+    let r513 = reg.row(RefusalCode::FrobRef513).unwrap();
+    let old_rep = format!(
+        "repairs = [{:?}, {:?}, {:?}]",
+        r513.repairs[0], r513.repairs[1], r513.repairs[2]
+    );
+    let empty_rep = EMBEDDED_REFUSALS_TOML.replace(&old_rep, "repairs = []");
+    assert_ne!(empty_rep, EMBEDDED_REFUSALS_TOML);
+    let bad = RefusalRegistry::from_bytes(empty_rep.as_bytes()).expect("parses syntactically");
+    assert!(matches!(
+        bad.validate_row_metadata(),
+        Err(RefusalRegistryError::EmptyRepairs { ref code }) if code == "FROB-REF-513"
+    ));
 }
 
 #[test]
@@ -190,9 +204,20 @@ fn wm_widened_rows_cover_release_facts_and_derived_tensors() {
 
     let r515 = reg.row(RefusalCode::FrobRef515).unwrap();
     assert!(r515.raised_by.iter().any(|s| s == "UWM-10"));
+    let has_literal_frame_count = |meaning: &str| meaning.contains("16 frames");
     assert!(
-        !r515.meaning.contains("16 frames"),
+        !has_literal_frame_count(&r515.meaning),
         "FROB-REF-515 must not hardcode a literal frame count"
+    );
+    // Negative control: planted literal `16 frames` in 515 meaning trips the guard.
+    let planted_515 = EMBEDDED_REFUSALS_TOML.replacen("manifest input.num_frames", "16 frames", 1);
+    assert_ne!(planted_515, EMBEDDED_REFUSALS_TOML);
+    let planted_reg =
+        RefusalRegistry::from_bytes(planted_515.as_bytes()).expect("planted 515 loads");
+    let planted_r515 = planted_reg.row(RefusalCode::FrobRef515).unwrap();
+    assert!(
+        has_literal_frame_count(&planted_r515.meaning),
+        "negative control: planted `16 frames` in 515 meaning must be detected"
     );
 
     let r518 = reg.row(RefusalCode::FrobRef518).unwrap();
@@ -213,6 +238,15 @@ fn wm_family_exit_rule_rejects_wrong_exit() {
     assert!(matches!(
         RefusalRegistry::from_bytes(planted.as_bytes()),
         Err(RefusalRegistryError::ExitMismatch { ref row, observed: 6, .. }) if row == "FROB-REF-513"
+    ));
+
+    // Negative control: planted duplicate code FROB-REF-511 fails load.
+    let dup = format!(
+        "{EMBEDDED_REFUSALS_TOML}\n[[refusal]]\ncode = \"FROB-REF-511\"\nmeaning = \"dup\"\ndefined_in = \"§48.2\"\nexit = 3\nretry = \"after-change\"\nrepairs = [\"r1\", \"r2\"]\nraised_by = [\"UWM-01\"]\n"
+    );
+    assert!(matches!(
+        RefusalRegistry::from_bytes(dup.as_bytes()),
+        Err(RefusalRegistryError::DuplicateRefusalCode { ref code, .. }) if code == "FROB-REF-511"
     ));
 }
 

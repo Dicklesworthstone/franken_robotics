@@ -26,7 +26,7 @@ The four jobs are:
 | Job | Inputs and parameters | Result |
 | --- | --- | --- |
 | `describe` | Empty `inputs` and `params` | Backend input, head, tap and initialization capabilities |
-| `infer` | One hash-checked NPY input; `seed`, `tap_layers`, `init`, `init_seed` | Predictions and a list of generated latent files |
+| `infer` | One hash-checked NPY input; `seed`, `tap_layers`, `init`, `init_seed` | Declared prediction heads and a list of generated latent and head files |
 | `infer-edit` | The `infer` input and parameters plus `tap`, `alpha`, and authenticated `edit` arrays | Predictions and read taps after a causal activation edit; live backend only |
 | `shutdown` | Empty `inputs` and `params` | Acknowledgement, model release and process exit |
 
@@ -55,7 +55,8 @@ canonical encoding of integers larger than the exact JSON integer range.
 
 Successful responses have `status: "ok"`, the original `job` and `job_id`,
 `model_mode`, constant-false authorization flags, and `outputs`. Each output
-has a scratch-relative `name`, `bytes` and `blake3`. Latent files are named
+has a scratch-relative `name`, `bytes` and `blake3`; this inventory includes
+every generated tap and declared-head file. Latent files are named
 `<job_id>.<tap-with-slashes-replaced-by-underscores>.npy`. Use a new job ID
 for each inference that writes files; existing files are never overwritten.
 The caller must check the response status before using predictions or files.
@@ -98,10 +99,56 @@ or `initialization: {"mode":"random","seed":"42"}`. Record this identity with
 the input digest, inference seed and model identity when comparing controls.
 The random seed is returned as a decimal string to preserve all 64 bits.
 
-The current live adapter requires scalar `speed_mps` and `collision_risk`
-outputs. Missing or non-finite heads and non-finite tap activations are refused
+Missing or non-finite required heads and non-finite tap activations are refused
 before files are published; absent heads are never interpreted as zero.
-Support for other release-declared head shapes remains separate integration work.
+
+## Declared prediction heads
+
+Persistent live jobs use the checkpoint configuration's `heads` declarations.
+Each head has a unique safe `name`, a `kind` (`speed`, `ego-path`,
+`collision-risk`, `trajectories`, `action` or `other`), and an exact
+`output_shape`. Optional `unit` and `frame` metadata must be strings.
+For example:
+
+```json
+{
+  "heads": [
+    {"name": "velocity", "kind": "speed", "output_shape": [], "unit": "m/s"},
+    {"name": "ego_path", "kind": "ego-path", "output_shape": [3, 2], "unit": "m"},
+    {"name": "candidates", "kind": "trajectories", "output_shape": [2, 4, 2], "unit": "m"}
+  ]
+}
+```
+
+Each name is a literal key or attribute of the model's forward result. The
+worker does not guess nested paths, squeeze dimensions, or assume a trajectory
+horizon or mode count. Values must be finite floating-point arrays or scalars
+with exactly the declared shape. Each head is serialized as a float64 NPY file
+named `<job_id>.head.<name>.npy`; a scalar declaration `[]` produces a scalar
+array, not a one-element vector.
+
+The response's `heads` map associates each logical name with
+`{"kind":"ego-path","shape":[3,2],"output":{"name":"...","bytes":176,"blake3":"..."}}`.
+The same file descriptors appear in `outputs`, after the tap outputs. Prediction
+arrays stay outside the JSON frame; the caller must verify their lengths and
+digests before loading them.
+
+At most 256 heads may be declared. Head and tap names share collision,
+case-folding and existing-file checks before inference. They also share the
+output quota, which counts complete serialized NPY files including headers.
+All requested outputs are validated and serialized before any are published.
+
+An explicit `"heads": []` declares a latent-only model and returns an empty
+`heads` map. An absent `heads` key preserves the legacy requirement for scalar
+`speed_mps` and `collision_risk`; a malformed present declaration is refused.
+The one-shot interface retains its existing scalar extraction and filenames.
+
+The optional JSON convenience fields `speed_mps` and `collision_risk` are
+emitted only for a unique eligible scalar declaration: kind `speed` with
+`unit: "m/s"`, or kind `collision-risk` with `unit: "1"`, respectively.
+Wrong or absent units, array-valued heads, and ambiguous scalar declarations
+omit the convenience field while retaining the generic head files. The worker
+does not invent values or perform implicit unit conversion.
 
 ## Causal activation edits
 
@@ -196,13 +243,26 @@ skip explicitly when the optional numerical dependencies are absent.
 and self-anchor controls, tokenwise anchors, cleanup, authenticated input
 consumption and bounded array handling using small real PyTorch networks.
 
+`test_nexar_wm_heads.py` checks scalar and multidimensional head shapes, array
+hashes, latent-only models, shared output quotas, name collisions, unit-aware
+scalar aliases, and edited trajectories using small real PyTorch networks.
+
+When Transformers and Safetensors are also installed,
+`test_nexar_wm_checkpoint.py` creates a small local checkpoint and exercises
+the real Hugging Face loaders through the shipped worker subprocess. It checks
+declared outputs, causal edits, random-weight repeatability, initialization
+switching and restoration of pretrained weights with network access disabled.
+It does not download or validate a released Nexar checkpoint.
+
 Live mode requires locally installed NumPy, PyTorch and Transformers, plus
 an admitted local checkpoint. Checkpoint code runs with `trust_remote_code`
 and must be reviewed by the launcher before use. The process supervisor
 remains responsible for the machine envelope and watchdog. Rust adoption of
-persistent jobs, manifest/description comparison, edited-cache keys, privacy
+persistent jobs and generic head arrays, manifest/description comparison,
+edited-cache keys, privacy
 mark joins, automatic edit self-check admission and the full causal audit
-pipeline remain separate work. The worker now supplies random-backbone controls
-and activation edits, but these do not close UWM-02 or UWM-08 or establish a
+pipeline remain separate work. The worker now supplies random-backbone controls,
+activation edits and declared prediction heads, but these do not close UWM-02
+or UWM-08 or establish a
 released model's physical capabilities. No release-specific preprocessing or
 head set is inferred from the Nexar name.

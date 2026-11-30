@@ -44,6 +44,8 @@ MAX_IPC_FRAME_BYTES = 16 * 1024 * 1024
 MAX_JOB_FRAME_BYTES = 1024 * 1024
 MAX_ARRAY_BYTES = 256 * 1024 * 1024
 MAX_NPY_HEADER_BYTES = 64 * 1024
+MAX_DECLARED_HEADS = 256
+HEAD_KINDS = frozenset(("speed", "ego-path", "collision-risk", "trajectories", "action", "other"))
 DEFAULT_OUTPUT_QUOTA_BYTES = 512 * 1024 * 1024
 MAX_OUTPUT_QUOTA_BYTES = 16 * 1024 * 1024 * 1024
 SCHEMA = "frob.wm.ipc/1"
@@ -308,6 +310,83 @@ def _read_npy_bytes(payload: bytes):
     return array
 
 
+def _declared_heads(model):
+    """None preserves legacy scalars; an explicit empty list means no heads."""
+    configuration = model.config.to_dict()
+    if not isinstance(configuration, dict):
+        raise WorkerError("invalid-configuration", "invalid model configuration")
+    if "heads" not in configuration:
+        return None
+    heads = configuration["heads"]
+    if not isinstance(heads, list) or len(heads) > MAX_DECLARED_HEADS:
+        raise WorkerError("invalid-configuration", "invalid declared head list")
+    declared, names = [], set()
+    for head in heads:
+        if not isinstance(head, dict) or not {"name", "kind", "output_shape"} <= set(head):
+            raise WorkerError("invalid-configuration", "head declaration is incomplete")
+        try:
+            name = _name(head["name"])
+        except WorkerError:
+            raise WorkerError("invalid-configuration", "invalid declared head name") from None
+        if name in names:
+            raise WorkerError("invalid-configuration", "declared head names are not unique")
+        names.add(name)
+        kind, shape = head["kind"], head["output_shape"]
+        if not isinstance(kind, str) or kind not in HEAD_KINDS:
+            raise WorkerError("invalid-configuration", "invalid declared head kind")
+        if not isinstance(shape, list) or len(shape) > 6:
+            raise WorkerError("invalid-configuration", "invalid declared head shape")
+        elements = 1
+        for dimension in shape:
+            if type(dimension) is not int or not 0 <= dimension <= 2**31:
+                raise WorkerError("invalid-configuration", "invalid declared head dimension")
+            elements *= dimension
+            if elements > MAX_ARRAY_BYTES // 8:
+                raise WorkerError("invalid-configuration", "declared head exceeds array bounds")
+        for field in ("unit", "frame"):
+            if field in head and not isinstance(head[field], str):
+                raise WorkerError("invalid-configuration", "invalid declared head metadata")
+        declared.append({**head, "output_shape": list(shape)})
+    return declared
+
+
+def _head_array(outputs, head):
+    """Resolve one literal output name and preserve its declared rank exactly."""
+    import numpy as np
+    import torch
+
+    try:
+        value = outputs[head["name"]] if isinstance(outputs, Mapping) else getattr(outputs, head["name"])
+    except (KeyError, AttributeError):
+        raise WorkerError("worker-error", "model omitted a declared head") from None
+    if torch.is_tensor(value):
+        if not value.is_floating_point():
+            raise WorkerError("worker-error", "declared head must contain floating values")
+        shape, elements = tuple(value.shape), value.numel()
+    elif isinstance(value, (np.ndarray, np.floating, float)):
+        value = np.asarray(value)
+        if value.dtype.kind != "f":
+            raise WorkerError("worker-error", "declared head must contain floating values")
+        shape, elements = value.shape, value.size
+    else:
+        raise WorkerError("worker-error", "declared head must contain floating values")
+    if shape != tuple(head["output_shape"]):
+        raise WorkerError("worker-error", "head shape does not match its declaration")
+    if elements * 8 > MAX_ARRAY_BYTES:
+        raise WorkerError("output-quota-exceeded", "head array exceeds byte limit")
+    if torch.is_tensor(value):
+        value = value.detach().to("cpu", dtype=torch.float64).numpy()
+    try:
+        with np.errstate(over="raise", invalid="raise"):
+            # Unlike ascontiguousarray, array(copy=True) retains scalar shape ().
+            array = np.array(value, dtype=np.float64, order="C", copy=True)
+    except (FloatingPointError, OverflowError):
+        raise WorkerError("worker-error", "head cannot be represented as finite f64") from None
+    if not np.isfinite(array).all():
+        raise WorkerError("worker-error", "model produced a non-finite head")
+    return array
+
+
 def _writable_taps(model) -> list[str]:
     """Only release-declared readable AND writable module outputs admit edits."""
     configuration = model.config.to_dict()
@@ -367,6 +446,7 @@ def _apply_activation_edit(tensor, edit):
 def run_nexar_hf(
     req: dict, model_dir: str, device: str, *,
     model=None, output_names=None, output_quota=None, frames=None, edit=None,
+    heads=None, head_output_names=None,
 ) -> dict:
     # Imported lazily so --mode synthetic needs zero external packages.
     import numpy as np
@@ -387,6 +467,11 @@ def run_nexar_hf(
         model = AutoModel.from_pretrained(model_dir, trust_remote_code=True, local_files_only=True)
         model.eval().to(device)
 
+    head_bytes = sum(math.prod(head["output_shape"]) * 8 for head in heads) if heads is not None else 0
+    capture_limit = output_quota if output_quota is not None else DEFAULT_OUTPUT_QUOTA_BYTES
+    if head_bytes > capture_limit:
+        raise WorkerError("output-quota-exceeded", "declared heads exceed output quota")
+    capture_limit -= head_bytes
     captured = {}
     hooks = []
     named = dict(model.named_modules())
@@ -434,7 +519,6 @@ def run_nexar_hf(
                             raise WorkerError("output-quota-exceeded", "tap array exceeds byte limit")
                         previous_bytes = captured[lname].nbytes if lname in captured else 0
                         next_bytes = captured_bytes - previous_bytes + tensor.numel() * 8
-                        capture_limit = output_quota if output_quota is not None else DEFAULT_OUTPUT_QUOTA_BYTES
                         if next_bytes > capture_limit:
                             raise WorkerError("output-quota-exceeded", "tap captures exceed quota")
                         captured[lname] = tensor.detach().to("cpu", dtype=torch.float64).clone().numpy()
@@ -456,46 +540,61 @@ def run_nexar_hf(
 
     if edit is not None and not edit_fired:
         raise WorkerError("worker-error", "write tap produced no activation")
-    speed_mps, collision_risk = _validate_nexar_outputs(
-        tap_layers,
-        captured,
-        _nexar_scalar(outputs, "speed_mps"),
-        _nexar_scalar(outputs, "collision_risk"),
-    )
+    for layer in tap_layers:
+        if layer not in captured:
+            raise WorkerError("worker-error", "requested tap layer produced no activation")
+    result = {
+        "schema": SCHEMA, "model_mode": "nexar-hf", "authorization": authorization(),
+    }
+    if heads is None:
+        speed_mps, collision_risk = _validate_nexar_outputs(
+            tap_layers, captured,
+            _nexar_scalar(outputs, "speed_mps"), _nexar_scalar(outputs, "collision_risk"),
+        )
+        result.update(speed_mps=speed_mps, collision_risk=collision_risk)
+    else:
+        result["heads"] = {}
 
     pending = []
     total_bytes = 0
-    for layer in tap_layers:
-        arr = captured[layer]
-        safe_name = output_names[layer] if output_names is not None else _safe_layer_filename(layer)
+
+    def enqueue(safe_name, arr):
+        nonlocal total_bytes
         if arr.nbytes > MAX_ARRAY_BYTES:
-            raise WorkerError("output-quota-exceeded", "tap array exceeds byte limit")
+            raise WorkerError("output-quota-exceeded", "output array exceeds byte limit")
         if not np.isfinite(arr).all():
-            raise WorkerError("worker-error", "model produced a non-finite activation")
+            raise WorkerError("worker-error", "model produced non-finite output values")
         buffer = io.BytesIO()
-        np.save(buffer, np.ascontiguousarray(arr, dtype=np.float64), allow_pickle=False)
+        np.save(buffer, arr, allow_pickle=False)
         payload = buffer.getvalue()
         if len(payload) > MAX_ARRAY_BYTES:
-            raise WorkerError("output-quota-exceeded", "serialized tap exceeds byte limit")
+            raise WorkerError("output-quota-exceeded", "serialized output exceeds byte limit")
         total_bytes += len(payload)
         if output_quota is not None and total_bytes > output_quota:
-            raise WorkerError("output-quota-exceeded", "tap outputs exceed quota")
+            raise WorkerError("output-quota-exceeded", "outputs exceed shared quota")
         pending.append((safe_name, payload))
+
+    for layer in tap_layers:
+        safe_name = output_names[layer] if output_names is not None else _safe_layer_filename(layer)
+        enqueue(safe_name, np.ascontiguousarray(captured[layer], dtype=np.float64))
+    if heads is not None:
+        aliases = {}
+        for alias, kind, unit in (("speed_mps", "speed", "m/s"), ("collision_risk", "collision-risk", "1")):
+            eligible = [head["name"] for head in heads if head["kind"] == kind
+                        and head.get("unit") == unit and head["output_shape"] == []]
+            if len(eligible) == 1:
+                aliases[eligible[0]] = alias
+        for head in heads:
+            array = _head_array(outputs, head)
+            enqueue(head_output_names[head["name"]], array)
+            result["heads"][head["name"]] = {"kind": head["kind"], "shape": list(array.shape)}
+            if head["name"] in aliases:
+                result[aliases[head["name"]]] = float(array.item())
     for safe_name, payload in pending:
         with open(os.path.join(out_dir, safe_name), "xb" if output_names is not None else "wb") as handle:
             handle.write(payload)
 
-    return {
-        "schema": "frob.wm.ipc/1",
-        "model_mode": "nexar-hf",
-        "speed_mps": speed_mps,
-        "collision_risk": collision_risk,
-        "authorization": {
-            "execution_authorized": False,
-            "hardware_safety_signoff": False,
-            "sim_to_real_certified": False,
-        },
-    }
+    return result
 
 
 def _validate_nexar_outputs(tap_layers, captured: dict, speed_mps: float, collision_risk: float):
@@ -574,11 +673,12 @@ class WorkerSession:
 
         model = self._model if self._model is not None else self._load_model()
         configuration = model.config.to_dict()
+        heads = _declared_heads(model)
         # These are release facts only when the checkpoint supplies them. Empty
         # entries let the launcher reject an incomplete handshake, not guess it.
         return {
             "input": configuration.get("input", {}),
-            "heads": configuration.get("heads", []),
+            "heads": heads if heads is not None else [],
             "taps": {"read": [name for name, _ in model.named_modules() if name], "write": _writable_taps(model)},
             "supports_random_init": callable(getattr(AutoModel, "from_config", None)),
         }
@@ -709,7 +809,6 @@ class WorkerSession:
         if not isinstance(layers, list) or len(layers) > 256:
             raise WorkerError("invalid-request", "invalid tap list")
         output_names = {}
-        folded_names = set()
         for layer in layers:
             if not isinstance(layer, str) or len(layer) > 128:
                 raise WorkerError("invalid-request", "invalid tap name")
@@ -718,12 +817,7 @@ class WorkerSession:
             except ValueError:
                 raise WorkerError("invalid-request", "invalid tap name") from None
             name = _name(f"{job_id}.{leaf}")
-            if name.casefold() in folded_names:
-                raise WorkerError("invalid-request", "tap output names collide")
-            folded_names.add(name.casefold())
             output_names[layer] = name
-            if os.path.lexists(self.scratch_dir / name):
-                raise WorkerError("output-exists", "an output file already exists")
         if len(inputs) != 1:
             raise WorkerError("invalid-request", "infer requires one named input with its BLAKE3 digest")
         frames_bytes, synthetic_digest, _ = self._verified_input(
@@ -736,6 +830,24 @@ class WorkerSession:
             "frames_npy": str(self.scratch_dir / input_name),
             "out_dir": str(self.scratch_dir), "seed": seed, "tap_layers": layers,
         }
+        model, heads, head_output_names = None, None, {}
+        if self.mode != "synthetic":
+            with redirect_stdout(sys.stderr):
+                model = self._load_model(init, init_seed)
+                heads = _declared_heads(model)
+            if heads is not None:
+                for head in heads:
+                    head_output_names[head["name"]] = _name(f"{job_id}.head.{head['name']}.npy")
+        # A single namespace covers both old tap names and new head files.
+        # Case-folding also makes the request safe on case-insensitive scratch.
+        all_output_names = [output_names[layer] for layer in layers] + list(head_output_names.values())
+        folded_names = set()
+        for name in all_output_names:
+            if name.casefold() in folded_names:
+                raise WorkerError("invalid-request", "output names collide")
+            folded_names.add(name.casefold())
+            if os.path.lexists(self.scratch_dir / name):
+                raise WorkerError("output-exists", "an output file already exists")
         if self.mode == "synthetic":
             array_bytes = len(_npy_f64_header((1, self.latent_dim))) + 8 * self.latent_dim
             if array_bytes > MAX_ARRAY_BYTES or array_bytes * len(layers) > quota:
@@ -748,8 +860,8 @@ class WorkerSession:
             with redirect_stdout(sys.stderr):
                 result = run_nexar_hf(
                     legacy_request, self.model_dir, self.device,
-                    model=self._load_model(init, init_seed), output_names=output_names, output_quota=quota,
-                    frames=frames, edit=edit,
+                    model=model, output_names=output_names, output_quota=quota,
+                    frames=frames, edit=edit, heads=heads, head_output_names=head_output_names,
                 )
         response.update(result)
         if edit is not None:
@@ -758,13 +870,16 @@ class WorkerSession:
         if init == "random":
             response["initialization"]["seed"] = str(init_seed)
         total = 0
-        for layer in layers:
-            name = output_names[layer]
+        head_by_output = {filename: name for name, filename in head_output_names.items()}
+        for name in all_output_names:
             digest, _, size = self._file_digests(name)
             total += size
             if total > quota:
-                raise WorkerError("output-quota-exceeded", "tap outputs exceed quota")
-            response["outputs"].append({"name": name, "bytes": size, "blake3": digest})
+                raise WorkerError("output-quota-exceeded", "outputs exceed shared quota")
+            descriptor = {"name": name, "bytes": size, "blake3": digest}
+            response["outputs"].append(descriptor)
+            if name in head_by_output:
+                response["heads"][head_by_output[name]]["output"] = descriptor
         return response
 
 

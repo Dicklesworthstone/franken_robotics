@@ -57,7 +57,10 @@ class TinyCausalModel(torch.nn.Module if torch is not None else object):
         self.config = types.SimpleNamespace(to_dict=lambda: {
             "taps": self.capabilities,
             "input": {"dtype": "<f8", "rank": 2},
-            "heads": [],
+            "heads": [
+                {"name": "speed_mps", "kind": "speed", "output_shape": [], "unit": "m/s"},
+                {"name": "collision_risk", "kind": "collision-risk", "output_shape": [], "unit": "1"},
+            ],
         })
         self.fail_forward = False
         self.skip_tap = False
@@ -148,7 +151,7 @@ class ActivationEditTests(unittest.TestCase):
         self.assert_no_hooks()
         downstream_only = self.session.handle(self.job("downstream-only", tap_layers=["downstream"]))
         self.assertEqual(downstream_only["speed_mps"], 6.0)
-        self.assertEqual(len(downstream_only["outputs"]), 1)
+        self.assertEqual(len(downstream_only["outputs"]), 3)
         np.testing.assert_array_equal(self.activation(downstream_only, "downstream"), [[6.0, 3.0]])
         self.assert_no_hooks()
 

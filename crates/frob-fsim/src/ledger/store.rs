@@ -734,8 +734,13 @@ impl FsqliteLedger {
         //    `PRAGMA user_version` BEFORE applying pragmas or migrating).
         let inner = FsLedger::open(path_str).map_err(|e| map_fs_ledger_err("open", e))?;
 
-        let lock_path = writer_lock_path(path);
         let lock_key = canonical_lock_key(path);
+        // A file symlink gives the same database a different caller-visible name.
+        // Use the resolved identity for the OS lock too: the process-local writer
+        // set alone cannot exclude another process opening the symlink spelling.
+        // Resolve after open so a newly created database has the same identity as
+        // later opens (including paths through a symlinked parent directory).
+        let lock_path = writer_lock_path(&lock_key);
 
         // 3. Read our M0 header READ-ONLY before writing anything.
         //    If the file holds a newer SchemaVersion, refuse immediately with

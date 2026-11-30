@@ -624,6 +624,131 @@ fn run_single_trial(
 mod ledger {
     use super::*;
 
+    #[cfg(unix)]
+    #[test]
+    fn symlink_writer_refused_across_processes() {
+        use std::os::unix::fs::symlink;
+        use std::sync::mpsc;
+        use std::thread;
+        use std::time::{Duration, Instant};
+
+        let dir = scratch_dir("writer-file-alias");
+        let db = dir.join("ledger.db");
+        let alias = dir.join("alias.db");
+        drop(
+            FsqliteLedger::open(&db, SchemaVersion::M0, OpenOptions::default())
+                .expect("create ledger"),
+        );
+        symlink("ledger.db", &alias).expect("create relative file symlink");
+        let busy_timeout = Duration::from_millis(200);
+        let mut ledger = FsqliteLedger::open(
+            &alias,
+            SchemaVersion::M0,
+            OpenOptions::default()
+                .with_create_if_missing(false)
+                .with_busy_timeout(busy_timeout),
+        )
+        .expect("open alias before the child holds a transaction");
+
+        // Reuse the crash probe's real writer and pause protocol. With one row
+        // and one transaction, this phase holds an uncommitted writer lock.
+        let seed = (0..100)
+            .find(|&s| {
+                matches!(
+                    kill_point_for_seed(s, 1, 1).phase,
+                    KillPhase::InsideAfterPut { .. }
+                )
+            })
+            .expect("seed corpus contains an inside-transaction pause");
+        let mut child = probe_command(&[
+            "--db",
+            db.to_str().expect("UTF-8 scratch path"),
+            "--seed",
+            &seed.to_string(),
+            "--txns",
+            "1",
+            "--rows",
+            "1",
+            "--mode",
+            "run-kill",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .expect("spawn writer process");
+        let _stdin = child.stdin.take().expect("keep probe pause pipe open");
+        let stdout = child.stdout.take().expect("probe stdout");
+        let mut child = ChildGuard::new(child);
+        let (sender, messages) = mpsc::channel();
+        let reader = thread::spawn(move || {
+            for line in BufReader::new(stdout).lines() {
+                match line {
+                    Ok(line) => {
+                        // libtest may prefix a line when output is uncaptured.
+                        if let Some((_, message)) = line.trim().split_once("AT_KILL ") {
+                            let _ = sender.send(Ok(message.to_owned()));
+                            return;
+                        }
+                    }
+                    Err(error) => {
+                        let _ = sender.send(Err(error.to_string()));
+                        return;
+                    }
+                }
+            }
+            let _ = sender.send(Err("writer exited before its pause".to_owned()));
+        });
+        let announcement = messages
+            .recv_timeout(Duration::from_secs(15))
+            .expect("writer must reach its pause within the timeout")
+            .expect("read writer pause");
+        assert_eq!(announcement, "1 inside-after-put:1");
+
+        let started = Instant::now();
+        let refusal = ledger
+            .begin()
+            .err()
+            .expect("file alias must not bypass another process's writer lock");
+        assert!(refusal.is_busy(), "expected Busy, got {refusal:?}");
+        assert!(refusal.is_retryable());
+        assert_eq!(refusal.context, "begin");
+        assert_eq!(refusal.upstream_reason, None);
+        assert!(refusal.detail.contains("single-writer lock"));
+        let elapsed = started.elapsed();
+        assert!(elapsed >= busy_timeout && elapsed < Duration::from_secs(5));
+
+        child.kill_and_wait().expect("kill and reap paused writer");
+        reader.join().expect("writer output reader");
+        let mut txn = ledger.begin().expect("OS releases lock after writer death");
+        assert_eq!(
+            txn.get(table_for_row(0), &row_key(seed, 1, 0))
+                .expect("read killed writer's row"),
+            None,
+            "uncommitted child row must remain absent"
+        );
+        txn.put(TableId::Run, b"after-kill", b"committed")
+            .expect("write after lock release");
+        assert_eq!(txn.commit().expect("commit after lock release").as_u64(), 1);
+        drop(ledger);
+        let reopened = FsqliteLedger::open(&db, SchemaVersion::M0, OpenOptions::default())
+            .expect("reopen through original filename");
+        assert_eq!(
+            reopened
+                .get_committed(TableId::Run, b"after-kill")
+                .expect("read committed row"),
+            Some(b"committed".to_vec())
+        );
+        assert!(reopened.integrity_check().expect("integrity check").is_clean());
+        assert!(
+            fs::symlink_metadata(&alias)
+                .expect("alias remains")
+                .file_type()
+                .is_symlink()
+        );
+        assert!(!dir.join("alias.db.frob-writer.lock").exists());
+    }
+
     #[test]
     #[ignore = "BD-009 gate command runs 100 forced-kill trials (seeds 0..99, 10 kills during recovery)"]
     fn forced_kill_100() {

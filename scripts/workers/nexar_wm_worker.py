@@ -15,7 +15,7 @@ Modes:
                      and saves `.npy` activation arrays to out_dir for Rust LatentCache ingestion.
 
 Without --serve the original one-request protocol remains supported. With --serve,
-the worker accepts describe/infer/shutdown jobs until shutdown or clean EOF. Jobs
+the worker accepts describe/infer/infer-edit/shutdown jobs until shutdown or clean EOF. Jobs
 use scratch-relative input names and BLAKE3 digests, never request-supplied host
 paths. BLAKE3 uses the checked-in, pure-stdlib implementation in
 tools/oracle/design_canon/blake3_ref.py; no Python packages are needed in synthetic
@@ -23,6 +23,7 @@ mode. Live checkpoint inference still requires its optional ML dependencies.
 """
 
 import argparse
+import ast
 from collections.abc import Mapping
 from contextlib import redirect_stdout
 import gc
@@ -42,6 +43,7 @@ import sys
 MAX_IPC_FRAME_BYTES = 16 * 1024 * 1024
 MAX_JOB_FRAME_BYTES = 1024 * 1024
 MAX_ARRAY_BYTES = 256 * 1024 * 1024
+MAX_NPY_HEADER_BYTES = 64 * 1024
 DEFAULT_OUTPUT_QUOTA_BYTES = 512 * 1024 * 1024
 MAX_OUTPUT_QUOTA_BYTES = 16 * 1024 * 1024 * 1024
 SCHEMA = "frob.wm.ipc/1"
@@ -251,7 +253,121 @@ def _nexar_scalar(outputs, name: str) -> float:
         raise WorkerError("worker-error", "model returned an invalid scalar head") from None
 
 
-def run_nexar_hf(req: dict, model_dir: str, device: str, *, model=None, output_names=None, output_quota=None) -> dict:
+def _read_npy_bytes(payload: bytes):
+    """Read only bounded numeric NPY v1/v2 bytes; never reopen an authenticated path."""
+    import numpy as np
+
+    if len(payload) > MAX_ARRAY_BYTES or len(payload) < 10 or payload[:6] != b"\x93NUMPY":
+        raise WorkerError("invalid-input", "array is not a bounded NPY file")
+    version = payload[6:8]
+    if version == b"\x01\x00":
+        prefix, header_size = 10, struct.unpack_from("<H", payload, 8)[0]
+    elif version == b"\x02\x00" and len(payload) >= 12:
+        prefix, header_size = 12, struct.unpack_from("<I", payload, 8)[0]
+    else:
+        raise WorkerError("invalid-input", "unsupported NPY version")
+    if not 0 < header_size <= MAX_NPY_HEADER_BYTES or prefix + header_size > len(payload):
+        raise WorkerError("invalid-input", "NPY header exceeds bounds")
+    raw_header = payload[prefix:prefix + header_size]
+    if not raw_header.endswith(b"\n"):
+        raise WorkerError("invalid-input", "invalid NPY header")
+    try:
+        syntax = ast.parse(raw_header.decode("latin1").strip(), mode="eval").body
+        if not isinstance(syntax, ast.Dict) or len(syntax.keys) != 3:
+            raise ValueError
+        keys = [ast.literal_eval(key) for key in syntax.keys]
+        if len(set(keys)) != 3 or set(keys) != {"descr", "fortran_order", "shape"}:
+            raise ValueError
+        header = ast.literal_eval(syntax)
+    except (ValueError, TypeError, SyntaxError, RecursionError):
+        raise WorkerError("invalid-input", "invalid NPY header") from None
+    dtype, shape = header["descr"], header["shape"]
+    if dtype not in ("<f4", "<f8") or type(header["fortran_order"]) is not bool:
+        raise WorkerError("invalid-input", "unsupported NPY dtype or layout")
+    if not isinstance(shape, tuple) or len(shape) > 6:
+        raise WorkerError("invalid-input", "NPY rank exceeds bounds")
+    elements = 1
+    itemsize = 4 if dtype == "<f4" else 8
+    for dimension in shape:
+        if type(dimension) is not int or not 0 <= dimension <= 2**31:
+            raise WorkerError("invalid-input", "NPY dimension exceeds bounds")
+        elements *= dimension
+        if elements > MAX_ARRAY_BYTES // itemsize:
+            raise WorkerError("invalid-input", "NPY shape exceeds byte limit")
+    offset = prefix + header_size
+    if offset + elements * itemsize != len(payload):
+        raise WorkerError("invalid-input", "NPY data length does not match its shape")
+    try:
+        array = np.frombuffer(payload, dtype=dtype, count=elements, offset=offset).reshape(
+            shape, order="F" if header["fortran_order"] else "C",
+        )
+    except (ValueError, OverflowError):
+        raise WorkerError("invalid-input", "NPY shape cannot be represented") from None
+    if not np.isfinite(array).all():
+        raise WorkerError("invalid-input", "array contains non-finite values")
+    return array
+
+
+def _writable_taps(model) -> list[str]:
+    """Only release-declared readable AND writable module outputs admit edits."""
+    configuration = model.config.to_dict()
+    taps = configuration.get("taps", {})
+    if not isinstance(taps, dict):
+        raise WorkerError("invalid-configuration", "invalid declared tap capabilities")
+    named = dict(model.named_modules())
+    declared = {}
+    for kind in ("read", "write"):
+        names = taps.get(kind, [])
+        if not isinstance(names, list) or any(not isinstance(name, str) or not name for name in names):
+            raise WorkerError("invalid-configuration", "invalid declared tap capabilities")
+        if len(names) != len(set(names)) or any(name not in named for name in names):
+            raise WorkerError("invalid-configuration", "declared tap module is unavailable")
+        declared[kind] = names
+    return [name for name in declared["write"] if name in declared["read"]]
+
+
+def _apply_activation_edit(tensor, edit):
+    """Evaluate h - alpha ((h-anchor) V) U^T in CPU f64 with bounded intermediates."""
+    import numpy as np
+    import torch
+
+    if not torch.is_tensor(tensor) or not tensor.is_floating_point() or not 1 <= tensor.ndim <= 6:
+        raise WorkerError("invalid-edit", "write tap must produce a floating activation")
+    u, v, anchor, alpha = edit["u"], edit["v"], edit["anchor"], edit["alpha"]
+    shape = tuple(tensor.shape)
+    d, k = u.shape
+    if shape[-1] != d or (anchor.shape != (d,) and anchor.shape != shape):
+        raise WorkerError("invalid-edit", "edit dimensions do not match the activation")
+    elements = tensor.numel()
+    if elements * 8 > MAX_ARRAY_BYTES or (elements // d) * k * 8 > MAX_ARRAY_BYTES:
+        raise WorkerError("invalid-edit", "edit intermediate exceeds byte limit")
+    if not torch.isfinite(tensor).all().item():
+        raise WorkerError("invalid-edit", "write tap contains non-finite values")
+    # A validated zero edit preserves the exact tensor, dtype, device and signed
+    # zeros. It also avoids 0 * overflow changing a mathematically zero update.
+    if alpha == 0 or not np.any(u) or not np.any(v):
+        return tensor
+    base = tensor.detach().to("cpu", dtype=torch.float64).numpy()
+    try:
+        with np.errstate(over="raise", invalid="raise", divide="raise"):
+            delta = (base - anchor) @ v
+            if not np.isfinite(delta).all():
+                raise FloatingPointError
+            updated = base - alpha * (delta @ u.T)
+            if not np.isfinite(updated).all():
+                raise FloatingPointError
+    except FloatingPointError:
+        raise WorkerError("invalid-edit", "edit produced non-finite values") from None
+    result = torch.from_numpy(np.ascontiguousarray(updated)).to(device=tensor.device, dtype=tensor.dtype)
+    if not torch.isfinite(result).all().item():
+        raise WorkerError("invalid-edit", "edit overflows the activation dtype")
+    return result
+
+
+def run_nexar_hf(
+    req: dict, model_dir: str, device: str, *,
+    model=None, output_names=None, output_quota=None, frames=None, edit=None,
+) -> dict:
     # Imported lazily so --mode synthetic needs zero external packages.
     import numpy as np
     import torch
@@ -260,7 +376,9 @@ def run_nexar_hf(req: dict, model_dir: str, device: str, *, model=None, output_n
     seed = _u64(req.get("seed", 0))
     _seed_nexar(seed)
 
-    frames = np.load(req["frames_npy"], allow_pickle=False)
+    if frames is None:
+        with open(req["frames_npy"], "rb") as handle:
+            frames = _read_npy_bytes(handle.read(MAX_ARRAY_BYTES + 1))
     out_dir = req["out_dir"]
     tap_layers = req.get("tap_layers", [])
     os.makedirs(out_dir, exist_ok=True)
@@ -272,15 +390,56 @@ def run_nexar_hf(req: dict, model_dir: str, device: str, *, model=None, output_n
     captured = {}
     hooks = []
     named = dict(model.named_modules())
+    edit_fired = False
+    captured_bytes = 0
+    hook_layers = list(tap_layers)
+    if edit is not None:
+        if edit["tap"] not in _writable_taps(model):
+            raise WorkerError("unsupported-edit", "tap is not declared readable and writable")
+        if edit["tap"] not in hook_layers:
+            hook_layers.append(edit["tap"])
     try:
-        for layer in tap_layers:
+        for layer in hook_layers:
             if layer not in named:
                 raise WorkerError("worker-error", "requested tap layer is unavailable")
 
             def _make_hook(lname: str):
                 def _hook(_mod, _inp, out):
-                    tensor = out[0] if isinstance(out, (tuple, list)) else out
-                    captured[lname] = tensor.detach().to("cpu", dtype=torch.float64).numpy()
+                    nonlocal edit_fired, captured_bytes
+                    sequence = isinstance(out, (tuple, list))
+                    if (
+                        sequence and type(out) not in (tuple, list)
+                        and edit is not None and lname == edit["tap"]
+                    ):
+                        raise WorkerError("worker-error", "write tap returned an unsupported sequence type")
+                    if sequence and not out:
+                        raise WorkerError("worker-error", "tap returned an empty output sequence")
+                    tensor = out[0] if sequence else out
+                    if not torch.is_tensor(tensor):
+                        raise WorkerError("worker-error", "tap did not return a tensor")
+                    replacement = None
+                    if edit is not None and lname == edit["tap"]:
+                        original_tensor = tensor
+                        tensor = _apply_activation_edit(tensor, edit)
+                        edit_fired = True
+                        if tensor is original_tensor:
+                            replacement = out
+                        elif sequence:
+                            values = [tensor, *out[1:]]
+                            replacement = tuple(values) if type(out) is tuple else values
+                        else:
+                            replacement = tensor
+                    if lname in tap_layers:
+                        if tensor.numel() * 8 > MAX_ARRAY_BYTES:
+                            raise WorkerError("output-quota-exceeded", "tap array exceeds byte limit")
+                        previous_bytes = captured[lname].nbytes if lname in captured else 0
+                        next_bytes = captured_bytes - previous_bytes + tensor.numel() * 8
+                        capture_limit = output_quota if output_quota is not None else DEFAULT_OUTPUT_QUOTA_BYTES
+                        if next_bytes > capture_limit:
+                            raise WorkerError("output-quota-exceeded", "tap captures exceed quota")
+                        captured[lname] = tensor.detach().to("cpu", dtype=torch.float64).clone().numpy()
+                        captured_bytes = next_bytes
+                    return replacement
                 return _hook
 
             hooks.append(named[layer].register_forward_hook(_make_hook(layer)))
@@ -288,13 +447,15 @@ def run_nexar_hf(req: dict, model_dir: str, device: str, *, model=None, output_n
         # Constructors may consume RNG state. The forward seed is independent
         # of the initialization seed and of earlier requests in this process.
         _seed_nexar(seed)
-        x = torch.from_numpy(frames).to(device)
+        x = torch.from_numpy(np.array(frames, copy=True, order="C")).to(device)
         with torch.no_grad():
             outputs = model(x)
     finally:
         for h in hooks:
             h.remove()
 
+    if edit is not None and not edit_fired:
+        raise WorkerError("worker-error", "write tap produced no activation")
     speed_mps, collision_risk = _validate_nexar_outputs(
         tap_layers,
         captured,
@@ -314,6 +475,8 @@ def run_nexar_hf(req: dict, model_dir: str, device: str, *, model=None, output_n
         buffer = io.BytesIO()
         np.save(buffer, np.ascontiguousarray(arr, dtype=np.float64), allow_pickle=False)
         payload = buffer.getvalue()
+        if len(payload) > MAX_ARRAY_BYTES:
+            raise WorkerError("output-quota-exceeded", "serialized tap exceeds byte limit")
         total_bytes += len(payload)
         if output_quota is not None and total_bytes > output_quota:
             raise WorkerError("output-quota-exceeded", "tap outputs exceed quota")
@@ -416,11 +579,11 @@ class WorkerSession:
         return {
             "input": configuration.get("input", {}),
             "heads": configuration.get("heads", []),
-            "taps": {"read": [name for name, _ in model.named_modules() if name], "write": []},
+            "taps": {"read": [name for name, _ in model.named_modules() if name], "write": _writable_taps(model)},
             "supports_random_init": callable(getattr(AutoModel, "from_config", None)),
         }
 
-    def _file_digests(self, name: str):
+    def _scratch_file(self, name: str, *, capture: bool = False):
         path = self.scratch_dir / _name(name)
         flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
         try:
@@ -437,20 +600,74 @@ class WorkerSession:
             blake3 = _blake3_module().Blake3Hasher()
             synthetic = hashlib.blake2b(digest_size=32)
             count = 0
+            retained = bytearray() if capture else None
             while chunk := handle.read(1024 * 1024):
                 count += len(chunk)
                 if count > MAX_ARRAY_BYTES:
                     raise WorkerError("invalid-input", "array exceeds file bounds")
                 blake3.update(chunk)
                 synthetic.update(chunk)
-        return blake3.finalize().hex(), synthetic.digest(), count
+                if retained is not None:
+                    retained.extend(chunk)
+        payload = bytes(retained) if retained is not None else None
+        return blake3.finalize().hex(), synthetic.digest(), count, payload
+
+    def _file_digests(self, name: str):
+        return self._scratch_file(name)[:3]
+
+    def _verified_input(self, descriptor, *, capture: bool = True):
+        if not isinstance(descriptor, dict) or set(descriptor) != {"name", "blake3"}:
+            raise WorkerError("invalid-request", "input requires a name and BLAKE3 digest")
+        name, expected = _name(descriptor["name"]), descriptor["blake3"]
+        if not isinstance(expected, str) or not re.fullmatch(r"[0-9a-f]{64}", expected):
+            raise WorkerError("invalid-request", "invalid input digest")
+        actual, synthetic, _, payload = self._scratch_file(name, capture=capture)
+        if actual != expected:
+            raise WorkerError("input-digest-mismatch", "input digest does not match")
+        return payload, synthetic, actual
+
+    def _load_edit(self, params: dict) -> dict:
+        import numpy as np
+
+        tap, alpha, descriptors = params.get("tap"), params.get("alpha"), params.get("edit")
+        if not isinstance(tap, str) or not tap or len(tap) > 128:
+            raise WorkerError("invalid-request", "invalid write tap name")
+        try:
+            _name(_safe_layer_filename(tap))
+        except ValueError:
+            raise WorkerError("invalid-request", "invalid write tap name") from None
+        if type(alpha) not in (int, float) or not 0 <= alpha <= 1:
+            raise WorkerError("invalid-request", "edit alpha must be finite and within zero and one")
+        alpha = float(alpha)
+        if not isinstance(descriptors, dict) or set(descriptors) != {"u", "v", "anchor"}:
+            raise WorkerError("invalid-request", "edit requires u, v and anchor inputs")
+        result = {"tap": tap, "alpha": alpha}
+        identity = {
+            "schema": "frob.wm.edit/1", "tap": tap,
+            "alpha_f64_le": struct.pack("<d", alpha).hex(),
+        }
+        for role in ("u", "v", "anchor"):
+            payload, _, digest = self._verified_input(descriptors[role])
+            array = _read_npy_bytes(payload)
+            if array.size * 8 > MAX_ARRAY_BYTES:
+                raise WorkerError("invalid-edit", "edit array exceeds f64 byte limit")
+            result[role] = np.asarray(array, dtype=np.float64)
+            identity[role] = digest
+        u, v, anchor = result["u"], result["v"], result["anchor"]
+        if u.ndim != 2 or v.ndim != 2 or u.shape != v.shape or any(d == 0 for d in u.shape):
+            raise WorkerError("invalid-edit", "edit factors must have the same nonempty matrix shape")
+        if not 1 <= anchor.ndim <= 6 or anchor.shape[-1] != u.shape[0] or not anchor.size:
+            raise WorkerError("invalid-edit", "edit anchor has an incompatible shape")
+        encoded = json.dumps(identity, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        result["blake3"] = _blake3_module().hash_hex(encoded)
+        return result
 
     def handle(self, request: dict) -> dict:
         allowed = {"schema", "job", "job_id", "inputs", "params", "output_quota_bytes"}
         if set(request) - allowed:
             raise WorkerError("invalid-request", "unknown job field")
         job = request.get("job")
-        if job not in ("describe", "infer", "shutdown"):
+        if job not in ("describe", "infer", "infer-edit", "shutdown"):
             raise WorkerError("unsupported-job", "job kind is not supported")
         job_id = _name(request.get("job_id"), limit=64)
         inputs = request.get("inputs", [])
@@ -464,7 +681,7 @@ class WorkerSession:
             "schema": SCHEMA, "job": job, "job_id": job_id, "status": "ok",
             "model_mode": self.mode, "authorization": authorization(), "outputs": [],
         }
-        if job != "infer":
+        if job not in ("infer", "infer-edit"):
             if inputs or params:
                 raise WorkerError("invalid-request", "this job accepts no inputs or parameters")
             if job == "describe":
@@ -474,7 +691,12 @@ class WorkerSession:
                 self.close()
             return response
 
-        if set(params) - {"seed", "tap_layers", "init", "init_seed"}:
+        allowed_params = {"seed", "tap_layers", "init", "init_seed"}
+        if job == "infer-edit":
+            if self.mode == "synthetic":
+                raise WorkerError("unsupported-job", "synthetic backend has no writable taps")
+            allowed_params.update(("tap", "alpha", "edit"))
+        if set(params) - allowed_params:
             raise WorkerError("invalid-request", "unknown inference parameter")
         seed = _u64(params.get("seed", 0))
         init_seed = _u64(params.get("init_seed", 0))
@@ -502,15 +724,14 @@ class WorkerSession:
             output_names[layer] = name
             if os.path.lexists(self.scratch_dir / name):
                 raise WorkerError("output-exists", "an output file already exists")
-        if len(inputs) != 1 or not isinstance(inputs[0], dict) or set(inputs[0]) != {"name", "blake3"}:
+        if len(inputs) != 1:
             raise WorkerError("invalid-request", "infer requires one named input with its BLAKE3 digest")
-        input_name = _name(inputs[0]["name"])
-        expected = inputs[0]["blake3"]
-        if not isinstance(expected, str) or not re.fullmatch(r"[0-9a-f]{64}", expected):
-            raise WorkerError("invalid-request", "invalid input digest")
-        actual, synthetic_digest, _ = self._file_digests(input_name)
-        if actual != expected:
-            raise WorkerError("input-digest-mismatch", "input digest does not match")
+        frames_bytes, synthetic_digest, _ = self._verified_input(
+            inputs[0], capture=self.mode != "synthetic",
+        )
+        input_name = inputs[0]["name"]
+        frames = _read_npy_bytes(frames_bytes) if frames_bytes is not None else None
+        edit = self._load_edit(params) if job == "infer-edit" else None
         legacy_request = {
             "frames_npy": str(self.scratch_dir / input_name),
             "out_dir": str(self.scratch_dir), "seed": seed, "tap_layers": layers,
@@ -528,8 +749,11 @@ class WorkerSession:
                 result = run_nexar_hf(
                     legacy_request, self.model_dir, self.device,
                     model=self._load_model(init, init_seed), output_names=output_names, output_quota=quota,
+                    frames=frames, edit=edit,
                 )
         response.update(result)
+        if edit is not None:
+            response["edit"] = {key: edit[key] for key in ("tap", "alpha", "blake3")}
         response["initialization"] = {"mode": init}
         if init == "random":
             response["initialization"]["seed"] = str(init_seed)
@@ -551,7 +775,7 @@ def _error_response(request, error: WorkerError) -> dict:
     if not isinstance(job_id, str) or not _NAME.fullmatch(job_id) or ".." in job_id:
         job_id = ""
     return {
-        "schema": SCHEMA, "job": job if job in ("describe", "infer", "shutdown") else "",
+        "schema": SCHEMA, "job": job if job in ("describe", "infer", "infer-edit", "shutdown") else "",
         "job_id": job_id, "status": error.status,
         "error": {"code": "FROB-REF-513", "message": str(error)},
         "authorization": authorization(), "outputs": [],
@@ -564,7 +788,7 @@ def main() -> int:
     parser.add_argument("--model-dir", default="", help="Local checkpoint directory under BIG_SCRATCH")
     parser.add_argument("--device", default="cpu", help="Torch device for nexar-hf mode (cpu|mps|cuda)")
     parser.add_argument("--latent-dim", type=int, default=16)
-    parser.add_argument("--serve", action="store_true", help="Serve framed describe/infer/shutdown jobs until shutdown or EOF")
+    parser.add_argument("--serve", action="store_true", help="Serve framed describe/infer/infer-edit/shutdown jobs until shutdown or EOF")
     parser.add_argument("--scratch-dir", default=".", help="Launcher-selected scratch directory for --serve jobs")
     args = parser.parse_args()
     if not 0 < args.latent_dim <= MAX_ARRAY_BYTES // 8:

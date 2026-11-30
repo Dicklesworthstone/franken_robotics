@@ -8,6 +8,8 @@ Layer 1, Rank 1 — Compute plane — Tier Solid (`BD-010`, ADR-MARROW-01, ADR-M
 
 The first BD-011 retraction slice implements `cay`, `cay_inv`, `dcay`, and `dcay_inv` for both groups, plus explicit four-chart recovery for logarithms and inverse Cayley maps.
 
+The exponential slice adds `dexp` and `dexp_inv` to the same `LieGroup` interface for both groups, with scalar-generic exponential maps as independent automatic-differentiation references.
+
 ## Inputs
 
 - Host `f64` group and algebra values represented directly by `fs-ga` types: `So3`, `Se3`, `So3Tangent`, `Twist`, `Wrench`, `Quat`, `Vec3`, `Motor`, `Mat3`, and `Mat6`.
@@ -18,8 +20,8 @@ The first BD-011 retraction slice implements `cay`, `cay_inv`, `dcay`, and `dcay
 
 - Group elements (`So3`, `Se3`), Lie-algebra elements (`So3Tangent`, `Twist`), dual elements (`Vec3`, `Wrench`), adjoint and coadjoint linear operators (`Mat3`, `Mat6`), and SI power pairings (`frob_core::qty::Power`).
 - Fallible operations (`compose`, `Se3::inverse`, `exp`, `try_from_quat_lie`, `from_parts_lie`, `try_from_motor_lie`, `rotate_vec`, `transform_point_lie`, `pullback_wrench`) return `Result<_, LieError>` carrying the underlying `fs_ga::GaError` cause without panicking or silently renormalizing.
-- `LieGroup::log`, `cay_inv`, and `dcay_inv` return chart-cut diagnostics when their requested local chart is outside its admitted domain. The inherent upstream `log` and `log_exact` retain their original parity semantics.
-- `frob_lie::reference` returns generic scalar arrays matching the `fs-ga` `f64` host path within 64 ULP on valid finite inputs. Cayley reference kernels also support forward AD and preserve raw quaternion sign during updates.
+- `LieGroup::log`, `cay_inv`, `dcay_inv`, and `dexp_inv` return chart-cut diagnostics when their requested local chart is outside its admitted domain. The inherent upstream `log` and `log_exact` retain their original parity semantics.
+- `frob_lie::reference` returns generic scalar arrays matching the `fs-ga` `f64` host path within 64 ULP on valid finite inputs. Cayley and exponential reference kernels support forward AD and preserve raw quaternion sign. Exponential references retain first and nested second derivatives at zero without evaluating `sqrt(0)` or dividing by a zero angle.
 
 ## Invariants
 
@@ -28,6 +30,9 @@ The first BD-011 retraction slice implements `cay`, `cay_inv`, `dcay`, and `dcay
 - **ADR-MARROW-05 (Infinitesimal coadjoint sign):** `ad*_xi = (ad_xi)^T` with no minus sign, satisfying `<ad*_xi mu, eta> = <mu, [xi, eta]>` identically: on `so(3)`, `coad_omega(mu) = mu x omega`; on `se(3)`, `coad_xi(pi, ell) = (pi x omega + ell x v, ell x omega)`.
 - **Deterministic double-cover sign rule:** `frob-lie` adopts `fs-ga`'s canonical hemisphere rule verbatim (negating when `w < 0` or `w == 0` with first non-zero of `(x, y, z)` negative, then clearing `-0.0` to `+0.0`) and never defines a second rule.
 - **Cayley convention:** `cay(omega) = normalize([2, omega])`; for SE(3), `p = (I - hat(omega)/2)^-1 v`. The differential is left-trivialized: `dcay_x(dx) = cay(x)^-1 D cay(x)[dx]`, with angular-first ordering.
+- **Exponential convention:** `dexp_x(dx) = exp(x)^-1 D exp(x)[dx]`, with angular-first ordering. This is `fs-ga`'s **right** Jacobian; `dexp(-x)` is its left Jacobian. The SO(3) host matrices retain upstream bits on admitted coordinates. SE(3) uses the closed block form `[[J, 0], [Q, J]]` and inverse `[[J^-1, 0], [-J^-1 Q J^-1, J^-1]]`; no translation-norm cutoff is inherited from the upstream series.
+- **Translation-linear coupling:** `Q` is the Frechet derivative of the SO(3) right Jacobian in the translation direction. Its three component contributions are combined independently, so a small representable component is not erased by scaling with an unrelated large one. Inverse block products precede multiplication by translation components.
+- **Exponential coefficient evaluation:** the reference maps and the SE(3) coupling use twelve-term even series through degree eleven in `theta^2` on `theta^2 <= 4`. Outside that interval they use deterministic elementary functions and normalized angular axes. SO(3) host differentials retain `fs-ga`'s coefficient policy. The reference maps remain raw mathematical kernels; production input and output admission belongs to the host methods.
 - **Explicit chart coordinates:** the four bases are identity and the three axial half-turns. A coordinate represents `b^-1 g`; restoring the original element multiplies by `b`. For SE(3), chart changes rotate the translation too. The largest absolute quaternion component chooses a chart with local angle at most `2*pi/3`, with deterministic tie order.
 - **Zero `unsafe` and zero stdout/stderr printing (L-7):** `#![forbid(unsafe_code)]`; pure compute-plane library.
 - **Release mutation guard (N38b-04):** Enabling `conformance` or any negative-control feature (`twist-swap`, `ad-inverse`, `bracket-swap`, `coadjoint-inverse`) fails compilation under release builds (`not(debug_assertions)`).
@@ -35,7 +40,9 @@ The first BD-011 retraction slice implements `cay`, `cay_inv`, `dcay`, and `dcay
 ## Refusals
 
 - Non-finite inputs, degenerate norms, and unit-norm or PGA-study-condition defects above `fs_ga::UNIT_TOLERANCE` (`4e-12`, with translation-relative tolerance beyond 1 m for `Se3`) are refused as `LieError::Host(GaError)` without panicking or silent renormalization.
-- `FROB-REF-213` (`LieError::ChartCut`) retains the original quaternion and optional translation, requested chart, margin, covering-chart mask, and suggested chart. `log` and `cay_inv` exclude rotations within `2^-20` radians of their chart cut; `dcay_inv` uses the `2^-10` conditioning margin. No operation silently switches charts.
+- `FROB-REF-213` (`LieError::ChartCut`) retains the original quaternion and optional translation, requested chart, margin, covering-chart mask, and suggested chart. `log` and `cay_inv` exclude rotations within `2^-20` radians of their chart cut; `dcay_inv` and `dexp_inv` use the `2^-10` conditioning margin. No operation silently switches charts.
+- `dexp_inv` also retains upstream `GaError::IllConditioned` refusals at nonzero full-turn singularities. It evaluates the original algebra coordinate, never `log(exp(x))`; an identity group element does not imply an invertible exponential differential.
+- Exponential differentials refuse non-finite coefficient intermediates or matrix outputs with `GaError::NonFinite`. In particular, an overflowing `theta^3` denominator in the pinned SO(3) implementation is detected before it can return a finite but incorrect matrix. This is an arithmetic evaluation limit, not a claim that the pose is singular.
 - Bare `cay` admits finite angular inputs without an integrator step-angle bound. Scaling avoids overflow in the angular norm. Non-finite or unrepresentable SE(3) outputs are refused through the host error; this is not a promise that every finite algebra input has a representable host pose.
 
 ## Determinism class
@@ -51,16 +58,18 @@ The first BD-011 retraction slice implements `cay`, `cay_inv`, `dcay`, and `dcay
 - Finite IEEE-754 binary64 coordinates.
 - Unit quaternions satisfying `| ||q||^2 - 1 | <= 4e-12` and unit PGA motors satisfying `fs-ga`'s unit/study tolerance (including translations up to `10^6` m verified in the `PO-MARROW-01` boundary set).
 - Non-finite or off-manifold inputs are outside the validity domain and are refused via `LieError::Host`.
+- The exponential differential host lane additionally requires representable `theta^2` and `theta^3` coefficient intermediates and a finite output matrix. Its translation domain has no fixed norm cutoff; pure translations, including mixed component scales, have the exact nilpotent form `I - ad_x/2` and inverse `I + ad_x/2` whenever the entries are representable.
 
 ## Oracles
 
 - **`frankensim-referee` (`fs-ga`):** Standalone capture binary `tools/oracle/marrow_fsga_capture` (linking `fs-ga`, `fs-rand`, and `fs-blake3`, never `frob-lie`) generates `tests/fixtures/oracle/marrow/po_marrow_01.frobfix` (1,000 records: 64 boundary cases + 936 Philox-seeded transforms with seed `0x4D41_5252_4F57_0001`). `tests/po_marrow_01.rs` asserts 0-ULP bit equality across all 1,000 records (`KA-256`).
 - **Analytic known answers:** `KA-193` (wrench push-forward moment arm) and `KA-229` (infinitesimal coadjoint components), plus exact integer-valued adjoint/coadjoint transpose identities.
 - **Cayley oracles:** exact rational quarter-turn and general SE(3) answers; independent `fs_ad::Dual64` derivatives of generic retractions; two-sided differential inversion; six-column body-frame finite differences; chart reconstruction, non-finite admission, and extreme finite-coordinate regressions.
+- **Exponential oracles:** an analytic screw motion; independent `fs_ad::Dual64` derivatives of generic exponential maps, including first and nested second derivatives at zero; SO(3) host bit parity and SE(3) series parity in its admitted range; two-sided differential inversion; exact 33 m and large-translation nilpotent answers; coefficient transition, chart-cut, full-turn singularity, mixed-scale translation, and arithmetic-overflow regressions.
 - **Unit-test conventions (`STD-TEST`):** [docs/testing/CONVENTIONS.md](../../docs/testing/CONVENTIONS.md) governs test placement, registry-bound naming, the no-mocks rule, and determinism lanes.
 
 ## Known gaps
 
-- Exponential differentials (`dexp` and inverse), the exact bounded Cayley step wrapper, and the full N13-08/N13-09 group-law and gate evidence remain in BD-011. The implemented retraction slice does not close the whole bead or establish those gates.
+- The exact bounded Cayley step wrapper and the full N13-08/N13-09 group-law and gate evidence remain in BD-011. The implemented retraction and exponential slices do not close the whole bead or establish those gates.
 - Additional groups (`SO(2)` in `BD-012`; `SE(2)`, `SE_2(3)`, `SE_{2+k}(3)`, products in `BD-045`; joint subgroups in `BD-046`), frame-typed wrappers (`BD-047`), reflections (`N13-02`), exact predicate classes (`N13-10`), and single-layout descriptions (`N13-12`) are out of scope for `BD-010`.
 - `fs_ad::Real` is implemented upstream for `f64` and `Dual<T, N>` only; `f32` testing in `BD-010` wraps `f32` locally in test code without modifying `../frankensim`.

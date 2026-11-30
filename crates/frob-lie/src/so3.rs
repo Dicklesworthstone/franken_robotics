@@ -116,6 +116,26 @@ impl LieGroup for So3 {
     }
 
     #[inline]
+    fn dexp(x: Self::Algebra) -> Result<Mat3, LieError> {
+        exponential_evaluation_domain(x)?;
+        finite_matrix(fs_ga::so3_right_jacobian(x)?, "So3::dexp")
+    }
+
+    #[inline]
+    fn dexp_inv(x: Self::Algebra) -> Result<Mat3, LieError> {
+        // Evaluate at x, not log(exp(x)): full turns have a singular
+        // exponential differential even though their group element is identity.
+        let inverse = exponential_inverse_matrix(x)?;
+        check_cut(
+            Self::exp(x)?,
+            None,
+            INVERSE_DIFFERENTIAL_CUT_MARGIN_RAD,
+            "So3::dexp_inv",
+        )?;
+        Ok(inverse)
+    }
+
+    #[inline]
     fn cay(x: Self::Algebra) -> Result<Self, LieError> {
         Self::try_from_quat(cayley_quaternion(x.angular)?).map_err(LieError::from)
     }
@@ -183,6 +203,37 @@ impl LieGroup for So3 {
             Self::matrix(self)
         }
     }
+}
+
+/// Preserve upstream inverse-Jacobian parity and genuine singularity refusals.
+/// SE(3) applies its own chart check so diagnostics retain the pose translation.
+pub(crate) fn exponential_inverse_matrix(x: So3Tangent) -> Result<Mat3, LieError> {
+    exponential_evaluation_domain(x)?;
+    finite_matrix(fs_ga::so3_right_jacobian_inverse(x)?, "So3::dexp_inv")
+}
+
+fn exponential_evaluation_domain(x: So3Tangent) -> Result<(), LieError> {
+    // The pinned host coefficient C divides by theta^3. An overflowing
+    // denominator can silently turn C into zero and return a finite but wrong
+    // Jacobian. Report this arithmetic limit, not a singular group element.
+    let squared = x.angular.dot(x.angular);
+    if !(squared * det::sqrt(squared)).is_finite() {
+        return Err(GaError::NonFinite {
+            context: "exponential differential coefficient denominator",
+            index: 0,
+        }
+        .into());
+    }
+    Ok(())
+}
+
+fn finite_matrix(matrix: Mat3, context: &'static str) -> Result<Mat3, LieError> {
+    for (index, value) in matrix.m.iter().enumerate() {
+        if !value.is_finite() {
+            return Err(GaError::NonFinite { context, index }.into());
+        }
+    }
+    Ok(matrix)
 }
 
 /// Normalize `[2, omega]` without squaring an unbounded angular coordinate.

@@ -13,6 +13,7 @@
 
 use frob_core::qty::Power;
 use fs_ga::{GaError, Mat3, Mat6, Motor, Se3, So3, So3Tangent, Twist, Vec3, Wrench};
+use fs_math::det;
 
 use crate::charts::{INVERSE_DIFFERENTIAL_CUT_MARGIN_RAD, LOG_CUT_MARGIN_RAD, check_cut};
 use crate::traits::{LieAlgebra, LieError, LieGroup};
@@ -197,6 +198,47 @@ impl LieGroup for Se3 {
         Ok(Self::log(self))
     }
 
+    fn dexp(x: Self::Algebra) -> Result<Mat6, LieError> {
+        finite_twist(x, "Se3::dexp")?;
+        let j = <So3 as LieGroup>::dexp(So3Tangent::new(x.angular))?;
+        let coupling = exponential_coupling(x.angular);
+        block_matrix(j, combine_coupling(coupling, x.linear), j, "Se3::dexp")
+    }
+
+    fn dexp_inv(x: Self::Algebra) -> Result<Mat6, LieError> {
+        finite_twist(x, "Se3::dexp_inv")?;
+        let angular = So3Tangent::new(x.angular);
+        let inverse = crate::so3::exponential_inverse_matrix(angular)?;
+        let rotation = So3::exp(angular)?;
+        match check_cut(
+            rotation,
+            None,
+            INVERSE_DIFFERENTIAL_CUT_MARGIN_RAD,
+            "Se3::dexp_inv",
+        ) {
+            Ok(()) => {}
+            Err(LieError::ChartCut(mut cut)) => {
+                // Construct the host pose only for the diagnostic. A regular
+                // differential need not materialize a large PGA translation.
+                let p = Self::exp(x)?.translation();
+                cut.translation = Some([p.x, p.y, p.z]);
+                return Err(LieError::ChartCut(cut));
+            }
+            Err(error) => return Err(error),
+        }
+        // Invert [[J, 0], [Q, J]] analytically. Apply both matrix products
+        // before introducing the translation components, avoiding intermediate
+        // overflow without normalizing away small but representable components.
+        let coupling = exponential_coupling(x.angular)
+            .map(|q| scale_matrix(inverse.compose(q).compose(inverse), -1.0));
+        block_matrix(
+            inverse,
+            combine_coupling(coupling, x.linear),
+            inverse,
+            "Se3::dexp_inv",
+        )
+    }
+
     fn cay(x: Self::Algebra) -> Result<Self, LieError> {
         finite_twist(x, "Se3::cay")?;
         let rotation = <So3 as LieGroup>::cay(So3Tangent::new(x.angular))?;
@@ -306,6 +348,126 @@ fn skew(v: Vec3) -> Mat3 {
     Mat3 {
         m: [0.0, -v.z, v.y, v.z, 0.0, -v.x, -v.y, v.x, 0.0],
     }
+}
+
+fn scale_matrix(matrix: Mat3, scale: f64) -> Mat3 {
+    Mat3 {
+        m: matrix.m.map(|value| value * scale),
+    }
+}
+
+/// Translation-linear basis of the lower-left block of dexp.
+///
+/// For W = hat(omega), V = hat(v), the block is the Frechet derivative of
+/// J_r(omega) = I - B W + C W^2 in direction v. This follows directly from
+/// applying the same analytic matrix function to [[W, 0], [V, W]]. It avoids
+/// a 6x6 power series and its artificial translation-norm admission limit.
+fn exponential_coupling(omega: Vec3) -> [Mat3; 3] {
+    let z = omega.dot(omega);
+    let (axis, b, c, d, e) = if z <= 4.0 {
+        // No sqrt or division by theta at zero. The derivative polynomials
+        // come from differentiating the same B and C series, not differencing
+        // nearly equal transcendental values.
+        let (b, db) = polynomial_and_derivative(&EXP_B, z);
+        let (c, dc) = polynomial_and_derivative(&EXP_C, z);
+        (omega, b, c, -2.0 * db, 2.0 * dc)
+    } else {
+        // Normalized-axis form: no powers of a large angular coordinate.
+        let theta = det::sqrt(z);
+        let inverse_theta = 1.0 / theta;
+        let sine = det::sin(theta);
+        let cosine = det::cos(theta);
+        let half_sine = det::sin(0.5 * theta);
+        let a = sine * inverse_theta;
+        let b = 2.0 * (half_sine * inverse_theta) * (half_sine * inverse_theta);
+        (
+            omega.scale(inverse_theta),
+            b,
+            (1.0 - a) * inverse_theta,
+            2.0 * b - a,
+            (3.0 * a - cosine - 2.0) * inverse_theta,
+        )
+    };
+    let wh = skew(axis);
+    let ww = wh.compose(wh);
+    let axis = [axis.x, axis.y, axis.z];
+    core::array::from_fn(|component| {
+        let mut unit = [0.0; 3];
+        unit[component] = 1.0;
+        let vh = skew(Vec3::new(unit[0], unit[1], unit[2]));
+        let radial = axis[component];
+        Mat3 {
+            m: core::array::from_fn(|i| {
+                let row = i / 3;
+                let col = i % 3;
+                // W V + V W = axis unit^T + unit axis^T - 2(axis.unit) I.
+                let symmetric = axis[row] * unit[col] + unit[row] * axis[col]
+                    - if row == col { 2.0 * radial } else { 0.0 };
+                sum3(
+                    -b * vh.m[i],
+                    c * symmetric,
+                    radial * (d * wh.m[i] + e * ww.m[i]),
+                )
+            }),
+        }
+    })
+}
+
+fn combine_coupling(basis: [Mat3; 3], linear: Vec3) -> Mat3 {
+    // A shared max-norm scale would erase, for example, the 1e-20 component
+    // of (1e308, 1e-20, 0). Sum the three independently scaled contributions.
+    Mat3 {
+        m: core::array::from_fn(|i| {
+            sum3(
+                basis[0].m[i] * linear.x,
+                basis[1].m[i] * linear.y,
+                basis[2].m[i] * linear.z,
+            )
+        }),
+    }
+}
+
+// B(z) = (1 - cos(sqrt(z))) / z, C(z) = (sqrt(z) - sin(sqrt(z))) / z^(3/2).
+// Twelve terms through z^11, used for |omega| <= 2. The first omitted terms
+// there are at most 4^12/26! < 4.2e-20 and 4^12/27! < 1.6e-21.
+const EXP_B: [f64; 12] = [
+    1.0 / 2.0,
+    -1.0 / 24.0,
+    1.0 / 720.0,
+    -1.0 / 40_320.0,
+    1.0 / 3_628_800.0,
+    -1.0 / 479_001_600.0,
+    1.0 / 87_178_291_200.0,
+    -1.0 / 20_922_789_888_000.0,
+    1.0 / 6_402_373_705_728_000.0,
+    -1.0 / 2_432_902_008_176_640_000.0,
+    1.0 / 1_124_000_727_777_607_680_000.0,
+    -1.0 / 620_448_401_733_239_439_360_000.0,
+];
+
+const EXP_C: [f64; 12] = [
+    1.0 / 6.0,
+    -1.0 / 120.0,
+    1.0 / 5040.0,
+    -1.0 / 362_880.0,
+    1.0 / 39_916_800.0,
+    -1.0 / 6_227_020_800.0,
+    1.0 / 1_307_674_368_000.0,
+    -1.0 / 355_687_428_096_000.0,
+    1.0 / 121_645_100_408_832_000.0,
+    -1.0 / 51_090_942_171_709_440_000.0,
+    1.0 / 25_852_016_738_884_976_640_000.0,
+    -1.0 / 15_511_210_043_330_985_984_000_000.0,
+];
+
+fn polynomial_and_derivative(coefficients: &[f64; 12], z: f64) -> (f64, f64) {
+    let mut value = coefficients[11];
+    let mut derivative = 0.0;
+    for index in (0..11).rev() {
+        derivative = derivative * z + value;
+        value = value * z + coefficients[index];
+    }
+    (value, derivative)
 }
 
 fn block_matrix(

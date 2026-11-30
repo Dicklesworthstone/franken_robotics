@@ -108,6 +108,17 @@ pub trait LieGroup: Copy + Sized {
     /// Use [`crate::charts::RotationChart`] to select a covering chart explicitly.
     fn log(self) -> Result<Self::Algebra, LieError>;
 
+    /// Left-trivialized exponential differential: `exp(x)^-1 D exp(x)[dx]`.
+    /// This is the body-perturbation Jacobian, named the *right* Jacobian in
+    /// `fs-ga`. The right-trivialized differential is `dexp(-x)`.
+    fn dexp(x: Self::Algebra) -> Result<<Self::Algebra as LieAlgebra>::Operator, LieError>;
+
+    /// Inverse of [`Self::dexp`] at the original algebra coordinate `x`.
+    /// Refuses both the inverse-differential chart margin around pi and the
+    /// genuine singularities at nonzero full turns. Coordinates are never
+    /// silently replaced by `log(exp(x))`.
+    fn dexp_inv(x: Self::Algebra) -> Result<<Self::Algebra as LieAlgebra>::Operator, LieError>;
+
     /// Bare Cayley retraction `cay: g -> G` (algebraic `+,-,*,/,sqrt`).
     /// This map does not impose the integrator's per-substep angle bound.
     fn cay(x: Self::Algebra) -> Result<Self, LieError>;

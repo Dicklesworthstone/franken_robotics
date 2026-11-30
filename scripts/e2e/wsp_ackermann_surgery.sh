@@ -20,7 +20,10 @@ TARGET_DIR="${RCH_TARGET_BASE:-${TMPDIR:-/tmp}}/frob-wsp-${E2E_RUN_ID}"
 mkdir -p "${TARGET_DIR}"
 
 e2e_step "stage1_adrs_and_fixtures" "Verify ADR-WSP-01..05 and FROB-REF-503..510 fixtures"
-for idx in 503 504 505 506 507 508 509 510; do
+for idx in 503 504 505 506 507 508 509 \
+           509_undeclared_channel 509_chiral_channel \
+           509_signed_representation_on_relu_layer 509_underdetermined \
+           509_defect_over_tolerance 509_precedence 510; do
   ok=0
   if [ -f "${E2E_REPO_ROOT}/fixtures/refusals/wsp/ref_${idx}.json" ] && \
      [ -f "${E2E_REPO_ROOT}/fixtures/refusals/wsp/ref_${idx}.sidecar.toml" ]; then

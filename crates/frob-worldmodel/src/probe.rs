@@ -6,7 +6,7 @@
 //! - Train-only feature standardization (mean/std fit strictly on train clips).
 //! - Exact `f64` thin-SVD ridge regression (`frob_weights::linalg::ridge_solve_svd`) over
 //!   `alpha in {1e-2, 1e-1, 1, 10, 1e2, 1e3}`.
-//! - Deterministic shuffled-target null control (`seed = 0x5EED_C7RL`).
+//! - Deterministic shuffled-target null control (`seed = 0x5EED_C7F1`).
 //! - Tail Hypothesis T1 local yaw Procrustes equivariance check (`frob_weights::project::fit_procrustes_intertwiner`).
 //!
 //! Determinism D0; zero `unsafe`.

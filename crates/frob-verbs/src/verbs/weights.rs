@@ -7,7 +7,6 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::Path;
 use std::sync::Arc;
 
 use frob_core::evidence::{
@@ -18,9 +17,11 @@ use frob_core::refusal::{Repair, RetryPolicy};
 use frob_weights::linalg::Matrix;
 use frob_weights::operators::{
     AnalyticalModuleKind, EditTargetScope, PatchContext, SurgicalOperator, WeightPatch,
-    apply_surgical_patch, bisect_patches, compose_patches,
+    apply_surgical_patch, bisect_patches, compose_patches, max_pairwise_cosine_overlap,
 };
-use frob_weights::project::{AnchorBank, SymmetryMode, ackermann_c2_group};
+use frob_weights::project::{
+    AnchorBank, SymmetryMode, ackermann_c2_group, fit_procrustes_intertwiner,
+};
 use frob_weights::safetensors::SafeTensorsArchive;
 use frob_weights::xray::{Activation, DenseLayer, MlpHead, compute_xray, scan_stratified_dormancy};
 use frob_weights::{TensorDtype, WeightsError, diff_checkpoints};
@@ -163,13 +164,13 @@ fn completed_envelope(verb: &str, body: &Tree) -> Result<Envelope, HandlerFault>
 }
 
 fn load_archive(path_str: &str, param: &str) -> Result<SafeTensorsArchive, HandlerFault> {
-    let bytes = fs::read(Path::new(path_str))
+    let bytes = fs::read(path_str)
         .map_err(|e| bad_arg(param, &format!("cannot read `{path_str}`: {e}")))?;
     SafeTensorsArchive::decode_and_verify(&bytes).map_err(weights_fault)
 }
 
 fn load_json_tree(path_str: &str, param: &str) -> Result<Tree, HandlerFault> {
-    let bytes = fs::read(Path::new(path_str))
+    let bytes = fs::read(path_str)
         .map_err(|e| bad_arg(param, &format!("cannot read `{path_str}`: {e}")))?;
     Tree::parse(&bytes)
         .map_err(|e| bad_arg(param, &format!("invalid JSON `{path_str}`: {}", e.message)))
@@ -201,12 +202,50 @@ fn tree_f64_matrix_rows(node: &Tree, field: &str) -> Result<Vec<Vec<f64>>, Handl
     Ok(rows)
 }
 
+fn opt_finite_f64(spec: &Tree, field: &str, default: f64) -> Result<f64, HandlerFault> {
+    match spec.get(field) {
+        None => Ok(default),
+        Some(node) => node
+            .as_f64()
+            .filter(|v| v.is_finite())
+            .ok_or_else(|| bad_arg(field, "expected finite number")),
+    }
+}
+
+fn opt_usize(spec: &Tree, field: &str, default: usize) -> Result<usize, HandlerFault> {
+    match spec.get(field) {
+        None => Ok(default),
+        Some(node) => node
+            .as_int53()
+            .and_then(|v| usize::try_from(v).ok())
+            .ok_or_else(|| bad_arg(field, "expected non-negative integer")),
+    }
+}
+
+fn parse_sign_vec(spec: &Tree, field: &str, default: &[f64]) -> Result<Vec<f64>, HandlerFault> {
+    let vals = match spec.get(field) {
+        None => default.to_vec(),
+        Some(node) => tree_f64_vec(node, field)?,
+    };
+    if vals.is_empty() || vals.iter().any(|&s| s != 1.0 && s != -1.0) {
+        return Err(bad_arg(
+            field,
+            "expected non-empty array of involution signs (+1 or -1)",
+        ));
+    }
+    Ok(vals)
+}
+
 fn matrix_from_rows(rows: &[Vec<f64>], field: &str) -> Result<Matrix, HandlerFault> {
     if rows.is_empty() || rows[0].is_empty() {
         return Err(bad_arg(field, "matrix must be non-empty"));
     }
     let cols = rows[0].len();
-    let mut flat = Vec::with_capacity(rows.len() * cols);
+    let cap = rows
+        .len()
+        .checked_mul(cols)
+        .ok_or_else(|| bad_arg(field, "matrix dimensions overflow usize"))?;
+    let mut flat = Vec::with_capacity(cap);
     for r in rows {
         if r.len() != cols {
             return Err(bad_arg(field, "ragged matrix rows"));
@@ -331,40 +370,24 @@ fn parse_operator(spec: &Tree) -> Result<SurgicalOperator, HandlerFault> {
                 .ok_or_else(|| bad_arg("spec", "missing `module_kind`"))?;
             let module = match mod_kind {
                 "TorqueThermalBarrier" => AnalyticalModuleKind::TorqueThermalBarrier {
-                    t_warn: spec.get("t_warn").and_then(Tree::as_f64).unwrap_or(75.0),
-                    t_max: spec.get("t_max").and_then(Tree::as_f64).unwrap_or(95.0),
-                    tau_max: spec.get("tau_max").and_then(Tree::as_f64).unwrap_or(40.0),
+                    t_warn: opt_finite_f64(spec, "t_warn", 75.0)?,
+                    t_max: opt_finite_f64(spec, "t_max", 95.0)?,
+                    tau_max: opt_finite_f64(spec, "tau_max", 40.0)?,
                 },
                 "AckermannSteerRate" => AnalyticalModuleKind::AckermannSteerRate {
-                    wheelbase_m: spec
-                        .get("wheelbase_m")
-                        .and_then(Tree::as_f64)
-                        .unwrap_or(2.8),
-                    delta_max_rad: spec
-                        .get("delta_max_rad")
-                        .and_then(Tree::as_f64)
-                        .unwrap_or(0.55),
-                    rate_max_rad_s: spec
-                        .get("rate_max_rad_s")
-                        .and_then(Tree::as_f64)
-                        .unwrap_or(0.5),
-                    dt_s: spec.get("dt_s").and_then(Tree::as_f64).unwrap_or(0.2),
+                    wheelbase_m: opt_finite_f64(spec, "wheelbase_m", 2.8)?,
+                    delta_max_rad: opt_finite_f64(spec, "delta_max_rad", 0.55)?,
+                    rate_max_rad_s: opt_finite_f64(spec, "rate_max_rad_s", 0.5)?,
+                    dt_s: opt_finite_f64(spec, "dt_s", 0.2)?,
                 },
                 "FrictionCircle" => AnalyticalModuleKind::FrictionCircle {
-                    mu: spec.get("mu").and_then(Tree::as_f64).unwrap_or(0.85),
-                    gravity_mps2: spec
-                        .get("gravity_mps2")
-                        .and_then(Tree::as_f64)
-                        .unwrap_or(9.80665),
-                    facets: spec
-                        .get("facets")
-                        .and_then(Tree::as_int53)
-                        .and_then(|v| usize::try_from(v).ok())
-                        .unwrap_or(16),
+                    mu: opt_finite_f64(spec, "mu", 0.85)?,
+                    gravity_mps2: opt_finite_f64(spec, "gravity_mps2", 9.80665)?,
+                    facets: opt_usize(spec, "facets", 16)?,
                 },
                 "StoppingDistance" => AnalyticalModuleKind::StoppingDistance {
-                    a_max_mps2: spec.get("a_max_mps2").and_then(Tree::as_f64).unwrap_or(8.0),
-                    d_min_m: spec.get("d_min_m").and_then(Tree::as_f64).unwrap_or(5.0),
+                    a_max_mps2: opt_finite_f64(spec, "a_max_mps2", 8.0)?,
+                    d_min_m: opt_finite_f64(spec, "d_min_m", 5.0)?,
                     v_knots: spec
                         .get("v_knots")
                         .map(|t| tree_f64_vec(t, "v_knots"))
@@ -520,38 +543,50 @@ fn xray(
         )?,
         "pass_traces",
     )?;
-    let head = if let (Some(w1_name), Some(b1_name)) = (
-        spec.get("w1_tensor").and_then(Tree::as_str),
-        spec.get("b1_tensor").and_then(Tree::as_str),
-    ) {
-        let w1 = archive
-            .tensors
-            .get(w1_name)
-            .ok_or_else(|| bad_arg("spec", &format!("tensor `{w1_name}` not in archive")))?;
-        let b1 = archive
-            .tensors
-            .get(b1_name)
-            .ok_or_else(|| bad_arg("spec", &format!("tensor `{b1_name}` not in archive")))?;
-        if w1.shape.len() != 2 {
-            return Err(bad_arg("spec", "w1 tensor must be 2D"));
-        }
-        let layer1 = DenseLayer {
-            name: w1_name.to_owned(),
-            weight: Matrix::from_vec(
-                w1.shape[0],
-                w1.shape[1],
-                w1.to_f64_vec().map_err(weights_fault)?,
-            )
-            .map_err(weights_fault)?,
-            bias: b1.to_f64_vec().map_err(weights_fault)?,
-            activation: Activation::Relu,
+    let head =
+        match (
+            spec.get("w1_tensor").and_then(Tree::as_str),
+            spec.get("b1_tensor").and_then(Tree::as_str),
+        ) {
+            (Some(w1_name), Some(b1_name)) => {
+                let w1 = archive.tensors.get(w1_name).ok_or_else(|| {
+                    bad_arg("spec", &format!("tensor `{w1_name}` not in archive"))
+                })?;
+                let b1 = archive.tensors.get(b1_name).ok_or_else(|| {
+                    bad_arg("spec", &format!("tensor `{b1_name}` not in archive"))
+                })?;
+                if w1.shape.len() != 2 {
+                    return Err(bad_arg("spec", "w1 tensor must be 2D"));
+                }
+                if b1.shape.len() != 1 || b1.shape[0] != w1.shape[0] {
+                    return Err(bad_arg(
+                        "spec",
+                        "b1 tensor must be 1D with length equal to w1 rows",
+                    ));
+                }
+                let layer1 = DenseLayer {
+                    name: w1_name.to_owned(),
+                    weight: Matrix::from_vec(
+                        w1.shape[0],
+                        w1.shape[1],
+                        w1.to_f64_vec().map_err(weights_fault)?,
+                    )
+                    .map_err(weights_fault)?,
+                    bias: b1.to_f64_vec().map_err(weights_fault)?,
+                    activation: Activation::Relu,
+                };
+                Some(MlpHead {
+                    layers: vec![layer1],
+                })
+            }
+            (None, None) => None,
+            _ => {
+                return Err(bad_arg(
+                    "spec",
+                    "w1_tensor and b1_tensor must either both be provided or both be omitted",
+                ));
+            }
         };
-        Some(MlpHead {
-            layers: vec![layer1],
-        })
-    } else {
-        None
-    };
 
     let dtype = archive
         .tensors
@@ -681,15 +716,26 @@ fn patch(
     let spec = load_json_tree(spec_path, "spec")?;
     let operator = parse_operator(&spec)?;
 
-    let target_scope = match spec.get("target_scope").and_then(Tree::as_str) {
-        Some("Backbone") => EditTargetScope::Backbone,
-        Some("ResidualSubHead") => EditTargetScope::ResidualSubHead,
-        _ => EditTargetScope::ActionHead,
+    let target_scope = match spec.get("target_scope") {
+        None => EditTargetScope::ActionHead,
+        Some(node) => match node.as_str() {
+            Some("ActionHead") => EditTargetScope::ActionHead,
+            Some("Backbone") => EditTargetScope::Backbone,
+            Some("ResidualSubHead") => EditTargetScope::ResidualSubHead,
+            _ => {
+                return Err(bad_arg(
+                    "target_scope",
+                    "expected `ActionHead`, `Backbone`, or `ResidualSubHead`",
+                ));
+            }
+        },
     };
-    let kill_active = spec
-        .get("kill_wsp_brick_active")
-        .and_then(Tree::as_bool)
-        .unwrap_or(false);
+    let kill_active = match spec.get("kill_wsp_brick_active") {
+        None => false,
+        Some(node) => node
+            .as_bool()
+            .ok_or_else(|| bad_arg("kill_wsp_brick_active", "expected boolean"))?,
+    };
 
     let anchor_bank = if let Some(ab_path) = req.args.get("anchor_bank").and_then(Tree::as_str) {
         let ab_doc = load_json_tree(ab_path, "anchor_bank")?;
@@ -712,48 +758,83 @@ fn patch(
     };
 
     let sym_mode = match req.args.get("symmetry_mode").and_then(Tree::as_str) {
+        None | Some("none") => None,
         Some("exact-group") => {
-            let in_signs = spec
-                .get("in_signs")
-                .map(|t| tree_f64_vec(t, "in_signs"))
-                .transpose()?
-                .unwrap_or_else(|| vec![-1.0, 1.0]);
-            let out_signs = spec
-                .get("out_signs")
-                .map(|t| tree_f64_vec(t, "out_signs"))
-                .transpose()?
-                .unwrap_or_else(|| vec![-1.0, 1.0, 1.0]);
+            let in_signs = parse_sign_vec(&spec, "in_signs", &[-1.0, 1.0])?;
+            let out_signs = parse_sign_vec(&spec, "out_signs", &[-1.0, 1.0, 1.0])?;
             Some(SymmetryMode::ExactGroup(ackermann_c2_group(
                 &in_signs, &out_signs,
             )))
         }
         Some("output-reynolds") => {
-            let out_signs = spec
-                .get("out_signs")
-                .map(|t| tree_f64_vec(t, "out_signs"))
-                .transpose()?
-                .unwrap_or_else(|| vec![-1.0, 1.0, 1.0]);
+            let out_signs = parse_sign_vec(&spec, "out_signs", &[-1.0, 1.0, 1.0])?;
             let mut rho = Matrix::zeros(out_signs.len(), out_signs.len());
             for (i, &s) in out_signs.iter().enumerate() {
                 rho.set(i, i, s);
             }
             Some(SymmetryMode::OutputReynolds { rho_out_flip: rho })
         }
-        _ => None,
+        Some("empirical-procrustes") => {
+            let z_pairs = matrix_from_rows(
+                &tree_f64_matrix_rows(
+                    spec.get("z_pairs").ok_or_else(|| {
+                        bad_arg(
+                            "spec",
+                            "symmetry_mode=empirical-procrustes requires `z_pairs` in spec",
+                        )
+                    })?,
+                    "z_pairs",
+                )?,
+                "z_pairs",
+            )?;
+            let z_flip_pairs = matrix_from_rows(
+                &tree_f64_matrix_rows(
+                    spec.get("z_flip_pairs").ok_or_else(|| {
+                        bad_arg(
+                            "spec",
+                            "symmetry_mode=empirical-procrustes requires `z_flip_pairs` in spec",
+                        )
+                    })?,
+                    "z_flip_pairs",
+                )?,
+                "z_flip_pairs",
+            )?;
+            if z_pairs.rows < z_pairs.cols {
+                return Err(weights_fault(WeightsError::SymmetrizationUnsupported {
+                    reason: "underdetermined",
+                    pointer: "/symmetry/intertwiner_defect".to_owned(),
+                    observed: format!("fit_pairs={},latent_dim={}", z_pairs.rows, z_pairs.cols),
+                    required: format!("fit_pairs>={}", z_pairs.cols),
+                }));
+            }
+            let intertwiner =
+                fit_procrustes_intertwiner(&z_pairs, &z_flip_pairs).map_err(weights_fault)?;
+            let out_signs = parse_sign_vec(&spec, "out_signs", &[-1.0, 1.0, 1.0])?;
+            let mut rho = Matrix::zeros(out_signs.len(), out_signs.len());
+            for (i, &s) in out_signs.iter().enumerate() {
+                rho.set(i, i, s);
+            }
+            let max_defect = opt_finite_f64(&spec, "max_defect", 0.05)?;
+            Some(SymmetryMode::EmpiricalProcrustes {
+                intertwiner,
+                rho_out_flip: rho,
+                max_defect,
+            })
+        }
+        Some(other) => {
+            return Err(bad_arg(
+                "symmetry_mode",
+                &format!("unsupported symmetry_mode `{other}`"),
+            ));
+        }
     };
 
     let ctx = PatchContext {
         target_scope,
         kill_wsp_brick_active: kill_active,
         anchor_bank: anchor_bank.as_ref(),
-        tikhonov_lambda: spec
-            .get("tikhonov_lambda")
-            .and_then(Tree::as_f64)
-            .unwrap_or(1e-3),
-        max_anchor_leakage: spec
-            .get("max_anchor_leakage")
-            .and_then(Tree::as_f64)
-            .unwrap_or(0.05),
+        tikhonov_lambda: opt_finite_f64(&spec, "tikhonov_lambda", 1e-3)?,
+        max_anchor_leakage: opt_finite_f64(&spec, "max_anchor_leakage", 0.05)?,
         symmetry: sym_mode.as_ref(),
         dormancy_receipt: None,
         cosmetic_failure_twins: None,
@@ -765,7 +846,7 @@ fn patch(
         apply_surgical_patch(&archive, &operator, &ctx).map_err(weights_fault)?;
     if let Some(dest) = out_path {
         let encoded = patched_archive.encode_canonical().map_err(weights_fault)?;
-        fs::write(Path::new(dest), &encoded)
+        fs::write(dest, encoded)
             .map_err(|e| bad_arg("out", &format!("failed to write `{dest}`: {e}")))?;
     }
     let ulp_ratio = wp
@@ -860,11 +941,12 @@ fn compose(
             "at least one patch spec path is required",
         ));
     }
+    let max_trigger_cosine = max_pairwise_cosine_overlap(&patch_objs).map_err(weights_fault)?;
     let (composed, merged_wp) =
         compose_patches(&archive, &patch_objs, max_cosine).map_err(weights_fault)?;
     if let Some(dest) = out_path {
         let encoded = composed.encode_canonical().map_err(weights_fault)?;
-        fs::write(Path::new(dest), &encoded)
+        fs::write(dest, encoded)
             .map_err(|e| bad_arg("out", &format!("failed to write `{dest}`: {e}")))?;
     }
     let mut members = vec![
@@ -889,7 +971,7 @@ fn compose(
                     .collect(),
             ),
         ),
-        ("max_trigger_cosine".into(), num_f64(0.0)?),
+        ("max_trigger_cosine".into(), num_f64(max_trigger_cosine)?),
         ("execution_authorized".into(), Tree::Bool(false)),
         ("hardware_safety_signoff".into(), Tree::Bool(false)),
         ("sim_to_real_certified".into(), Tree::Bool(false)),

@@ -966,13 +966,10 @@ pub fn apply_surgical_patch(
             }
             let mut delta_mat = u_sig.matmul(&v.transpose())?;
 
-            // Check 5: Tikhonov Soft Null-Space Projection P_lambda + leakage gate (`FROB-REF-505`).
+            // Check 5: Tikhonov Soft Null-Space Projection P_lambda (`UWSP-02`).
             if let Some(bank) = ctx.anchor_bank {
                 let proj = TikhonovProjector::from_anchor_bank(bank, ctx.tikhonov_lambda, 1e-12)?;
-                let (safe_mat, leak) =
-                    proj.project_and_check(&delta_mat, bank, ctx.max_anchor_leakage)?;
-                delta_mat = safe_mat;
-                max_anchor_leakage = leak;
+                delta_mat = proj.project(&delta_mat)?;
             }
 
             // Check 6: Dual Symmetry Projection (`FROB-REF-509`).
@@ -980,6 +977,13 @@ pub fn apply_surgical_patch(
                 let (sym_mat, sym_def) = apply_symmetry_projection(&delta_mat, sym)?;
                 delta_mat = sym_mat;
                 symmetry_defect = sym_def;
+            }
+
+            // Empirical anchor leakage gate (`FROB-REF-505`) runs on the final, symmetrized delta
+            // so symmetrization can never re-introduce unchecked leakage onto protected anchors.
+            if let Some(bank) = ctx.anchor_bank {
+                max_anchor_leakage =
+                    bank.check_linear_leakage(&delta_mat, ctx.max_anchor_leakage)?;
             }
 
             // Check 7: Dtype-Aware ULP Underflow Guard (`FROB-REF-504`).
@@ -1128,6 +1132,52 @@ fn operator_name(op: &SurgicalOperator) -> &'static str {
         SurgicalOperator::NeuronSteerClamp { .. } => "NeuronSteerClamp",
         SurgicalOperator::AnalyticalWeightCompile { .. } => "AnalyticalWeightCompile",
     }
+}
+
+/// Compute the maximum pairwise absolute cosine overlap across overlapping tensor deltas
+/// (and `1.0` if two patches collide on an appended tensor name) in `patches`.
+pub fn max_pairwise_cosine_overlap(patches: &[WeightPatch]) -> Result<f64, WeightsError> {
+    let mut worst = 0.0_f64;
+    for i in 0..patches.len() {
+        for j in (i + 1)..patches.len() {
+            for (name, (si, dti, di)) in &patches[i].tensor_deltas {
+                if let Some((sj, dtj, dj)) = patches[j].tensor_deltas.get(name) {
+                    if si != sj || dti != dtj || di.len() != dj.len() {
+                        return Err(WeightsError::ShapeMismatch {
+                            context: format!("compose_patches incompatible delta for `{name}`"),
+                            expected: si.clone(),
+                            observed: sj.clone(),
+                        });
+                    }
+                    let dot: f64 = di.iter().zip(dj.iter()).map(|(a, b)| a * b).sum();
+                    let ni = di.iter().map(|a| a * a).sum::<f64>().sqrt();
+                    let nj = dj.iter().map(|b| b * b).sum::<f64>().sqrt();
+                    if !dot.is_finite() || !ni.is_finite() || !nj.is_finite() {
+                        return Err(WeightsError::NonFinite {
+                            context: format!("compose_patches overlap for `{name}`"),
+                        });
+                    }
+                    if ni > 0.0 && nj > 0.0 {
+                        let cos = (dot / (ni * nj)).abs();
+                        if !cos.is_finite() {
+                            return Err(WeightsError::NonFinite {
+                                context: format!("compose_patches cosine for `{name}`"),
+                            });
+                        }
+                        if cos > worst {
+                            worst = cos;
+                        }
+                    }
+                }
+            }
+            for name in patches[i].appended_tensors.keys() {
+                if patches[j].appended_tensors.contains_key(name) {
+                    worst = worst.max(1.0);
+                }
+            }
+        }
+    }
+    Ok(worst)
 }
 
 /// Compose multiple `.fwpatch` objects onto a parent archive, checking pairwise
@@ -1500,5 +1550,98 @@ mod tests {
             apply_friction_circle_barrier(f64::INFINITY, 1.0, mu, g),
             (0.0, 0.0)
         );
+    }
+
+    #[test]
+    fn rank_k_leakage_505_checked_after_symmetry_projection_and_pairwise_cosine() {
+        let mut tensors = BTreeMap::new();
+        tensors.insert(
+            "w".to_owned(),
+            TensorData::from_f64(vec![1, 2], &[1.0, 1.0], TensorDtype::F64).unwrap(),
+        );
+        let parent = SafeTensorsArchive {
+            metadata: BTreeMap::new(),
+            tensors,
+        };
+
+        // Asymmetric anchor bank protecting only dim 0; delta edits only dim 1 (zero leakage
+        // before symmetry), then C2 swap mixes dim 1 into dim 0 (final leakage = 0.5).
+        let mut bank = AnchorBank::new(2);
+        bank.push_batch("asym", &[vec![1.0, 0.0]]).unwrap();
+        let swap = crate::project::GroupElementAction {
+            name: "swap".to_owned(),
+            rho_in: Matrix::from_vec(2, 2, vec![0.0, 1.0, 1.0, 0.0]).unwrap(),
+            rho_out: Matrix::identity(1),
+        };
+        let sym = SymmetryMode::ExactGroup(vec![
+            crate::project::GroupElementAction {
+                name: "id".to_owned(),
+                rho_in: Matrix::identity(2),
+                rho_out: Matrix::identity(1),
+            },
+            swap,
+        ]);
+        let op = SurgicalOperator::RankKCausalEdit {
+            tensor: "w".to_owned(),
+            u: Matrix::from_vec(1, 1, vec![1.0]).unwrap(),
+            sigma: vec![1.0],
+            v: Matrix::from_vec(2, 1, vec![0.0, 1.0]).unwrap(),
+        };
+
+        let tight_ctx = PatchContext {
+            target_scope: EditTargetScope::ActionHead,
+            kill_wsp_brick_active: false,
+            anchor_bank: Some(&bank),
+            tikhonov_lambda: 0.0,
+            max_anchor_leakage: 0.1,
+            symmetry: Some(&sym),
+            dormancy_receipt: None,
+            cosmetic_failure_twins: None,
+            physical_safe_twins: None,
+            min_cosmetic_margin: 0.05,
+        };
+        let err = apply_surgical_patch(&parent, &op, &tight_ctx).unwrap_err();
+        assert_eq!(err.refusal_code(), "FROB-REF-505");
+
+        let loose_ctx = PatchContext {
+            max_anchor_leakage: 1.0,
+            ..tight_ctx
+        };
+        let (_, wp) = apply_surgical_patch(&parent, &op, &loose_ctx).unwrap();
+        assert!(
+            (wp.max_anchor_leakage - 0.5).abs() < 1e-12,
+            "expected final post-symmetry leakage 0.5, got {}",
+            wp.max_anchor_leakage
+        );
+
+        // Pairwise cosine overlap reports exact 0.2 between (1, 0) and (0.2, sqrt(0.96)).
+        let no_ctx = PatchContext {
+            target_scope: EditTargetScope::ActionHead,
+            kill_wsp_brick_active: false,
+            anchor_bank: None,
+            tikhonov_lambda: 1e-3,
+            max_anchor_leakage: 1.0,
+            symmetry: None,
+            dormancy_receipt: None,
+            cosmetic_failure_twins: None,
+            physical_safe_twins: None,
+            min_cosmetic_margin: 0.05,
+        };
+        let op_a = SurgicalOperator::RankKCausalEdit {
+            tensor: "w".to_owned(),
+            u: Matrix::from_vec(1, 1, vec![1.0]).unwrap(),
+            sigma: vec![1.0],
+            v: Matrix::from_vec(2, 1, vec![1.0, 0.0]).unwrap(),
+        };
+        let op_b = SurgicalOperator::RankKCausalEdit {
+            tensor: "w".to_owned(),
+            u: Matrix::from_vec(1, 1, vec![1.0]).unwrap(),
+            sigma: vec![1.0],
+            v: Matrix::from_vec(2, 1, vec![0.2, 0.96_f64.sqrt()]).unwrap(),
+        };
+        let (_, pa) = apply_surgical_patch(&parent, &op_a, &no_ctx).unwrap();
+        let (_, pb) = apply_surgical_patch(&parent, &op_b, &no_ctx).unwrap();
+        let cos = max_pairwise_cosine_overlap(&[pa, pb]).unwrap();
+        assert!((cos - 0.2).abs() < 1e-12, "got cos={cos}");
     }
 }

@@ -22,6 +22,7 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use frob_core::evidence::{
     ClaimKind, ClaimProduct, DetClass, FlagSet, InputRef, RealityScope, Scope, TierMeet,
@@ -31,10 +32,10 @@ use frob_core::refusal::{Repair, RetryPolicy};
 use frob_weights::WeightId;
 use frob_worldmodel::{
     DEFAULT_ADMITTED_LICENSES, DEFAULT_RIDGE_ALPHAS, DatasetScope, FrameWindowInput,
-    FrameWindowSpec, PadPolicy, PartnerAuditBundleInput, PhysicsLawfulnessScore, ProbeSample,
-    RenderAssetRecord, RenderFrameLabel, RenderSetRecord, RendererIdentity, STANDARD_GRAVITY_MPS2,
-    SubprocessWorkerConfig, SubprocessWorldModel, SyntheticMockWorldModel, WmDeterminism,
-    WorldModelBackend, WorldModelError, build_partner_audit_bundle, check_renderset,
+    FrameWindowSpec, LatentProbeReport, PadPolicy, PartnerAuditBundleInput, PhysicsLawfulnessScore,
+    ProbeSample, RenderAssetRecord, RenderFrameLabel, RenderSetRecord, RendererIdentity,
+    STANDARD_GRAVITY_MPS2, SubprocessWorkerConfig, SubprocessWorldModel, SyntheticMockWorldModel,
+    WmDeterminism, WorldModelBackend, WorldModelError, build_partner_audit_bundle, check_renderset,
     evaluate_suite, fit_clip_grouped_ridge, load_and_verify_bundle, load_scenario_suite,
     split_samples_by_clip, write_bundle_to_dir,
 };
@@ -194,7 +195,7 @@ fn completed_envelope(verb: &str, body: &Tree, det: DetClass) -> Result<Envelope
 }
 
 fn load_json_tree(path_str: &str, param: &str) -> Result<Tree, HandlerFault> {
-    let bytes = fs::read(Path::new(path_str))
+    let bytes = fs::read(path_str)
         .map_err(|e| bad_arg(param, &format!("cannot read `{path_str}`: {e}")))?;
     Tree::parse(&bytes)
         .map_err(|e| bad_arg(param, &format!("invalid JSON `{path_str}`: {}", e.message)))
@@ -203,6 +204,44 @@ fn load_json_tree(path_str: &str, param: &str) -> Result<Tree, HandlerFault> {
 fn parse_u64_str(raw: &str, param: &str) -> Result<u64, HandlerFault> {
     raw.parse::<u64>()
         .map_err(|_| bad_arg(param, "expected unsigned 64-bit integer"))
+}
+
+fn opt_finite_f64(node: &Tree, field: &str, default: f64) -> Result<f64, HandlerFault> {
+    match node.get(field) {
+        None => Ok(default),
+        Some(v) => v
+            .as_f64()
+            .filter(|x| x.is_finite())
+            .ok_or_else(|| bad_arg(field, "expected finite number")),
+    }
+}
+
+fn resolve_worker_script() -> Option<PathBuf> {
+    let rel = Path::new("scripts/workers/nexar_wm_worker.py");
+    if rel.is_file() {
+        return Some(rel.to_path_buf());
+    }
+    if let Ok(cwd) = env::current_dir() {
+        for anc in cwd.ancestors() {
+            let cand = anc.join(rel);
+            if cand.is_file() {
+                return Some(cand);
+            }
+        }
+    }
+    let from_manifest = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(rel);
+    if from_manifest.is_file() {
+        return Some(from_manifest);
+    }
+    None
+}
+
+fn unique_cli_scratch_dir() -> PathBuf {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let n = SEQ.fetch_add(1, Ordering::Relaxed);
+    env::temp_dir().join(format!("frob-wm-cli-scratch-{}-{n}", std::process::id()))
 }
 
 fn load(
@@ -275,8 +314,14 @@ fn infer(
         .and_then(Tree::as_str)
         .unwrap_or("synthetic");
     let pad_policy = match req.args.get("pad_policy").and_then(Tree::as_str) {
+        None | Some("refuse-short") => PadPolicy::RefuseShort,
         Some("repeat-first") => PadPolicy::RepeatFirst,
-        _ => PadPolicy::RefuseShort,
+        Some(other) => {
+            return Err(bad_arg(
+                "pad_policy",
+                &format!("unsupported pad_policy `{other}`"),
+            ));
+        }
     };
     let tap_layers: Vec<String> = req
         .args
@@ -291,8 +336,15 @@ fn infer(
         })
         .unwrap_or_else(|| vec!["blocks.11".to_owned()]);
 
-    if backend_name == "track-b" {
-        return Err(unavailable_mode("backend", "track-b", "synthetic|track-a"));
+    match backend_name {
+        "synthetic" | "track-a" => {}
+        "track-b" => return Err(unavailable_mode("backend", "track-b", "synthetic|track-a")),
+        other => {
+            return Err(bad_arg(
+                "backend",
+                &format!("unsupported backend `{other}`"),
+            ));
+        }
     }
 
     let (model_id, spec, model_weight_id, latent_dim) = if Path::new(model_arg).is_dir() {
@@ -347,20 +399,51 @@ fn infer(
         .and_then(Tree::as_int53)
         .and_then(|v| u32::try_from(v).ok())
         .unwrap_or(spec.fps_den);
-    let frame_count = clip_doc
-        .get("frame_count")
-        .and_then(Tree::as_int53)
-        .and_then(|v| usize::try_from(v).ok())
-        .unwrap_or(spec.num_frames);
-    let frame_dim = clip_doc
-        .get("frame_dim")
-        .and_then(Tree::as_int53)
-        .and_then(|v| usize::try_from(v).ok())
-        .unwrap_or(latent_dim.max(8));
-
-    let frames: Vec<Vec<f64>> = (0..frame_count)
-        .map(|idx| (0..frame_dim).map(|j| ((idx + j) as f64) * 0.01).collect())
-        .collect();
+    const MAX_SYNTHETIC_FRAME_ELEMS: usize = 1_000_000;
+    let frames: Vec<Vec<f64>> = if let Some(frames_node) = clip_doc.get("frames") {
+        let arr = frames_node
+            .as_array()
+            .ok_or_else(|| bad_arg("clip", "`frames` must be a 2D array of finite numbers"))?;
+        let mut parsed = Vec::with_capacity(arr.len());
+        for row_node in arr {
+            let row = row_node
+                .as_array()
+                .ok_or_else(|| bad_arg("clip", "each frame row must be a JSON array"))?;
+            let mut vals = Vec::with_capacity(row.len());
+            for item in row {
+                let v = item
+                    .as_f64()
+                    .filter(|x| x.is_finite())
+                    .ok_or_else(|| bad_arg("clip", "frame values must be finite numbers"))?;
+                vals.push(v);
+            }
+            parsed.push(vals);
+        }
+        parsed
+    } else {
+        let frame_count = clip_doc
+            .get("frame_count")
+            .and_then(Tree::as_int53)
+            .and_then(|v| usize::try_from(v).ok())
+            .unwrap_or(spec.num_frames);
+        let frame_dim = clip_doc
+            .get("frame_dim")
+            .and_then(Tree::as_int53)
+            .and_then(|v| usize::try_from(v).ok())
+            .unwrap_or(latent_dim.max(8));
+        if frame_count
+            .checked_mul(frame_dim)
+            .is_none_or(|n| n > MAX_SYNTHETIC_FRAME_ELEMS)
+        {
+            return Err(bad_arg(
+                "clip",
+                "synthetic frame_count * frame_dim exceeds 1_000_000 element cap",
+            ));
+        }
+        (0..frame_count)
+            .map(|idx| (0..frame_dim).map(|j| ((idx + j) as f64) * 0.01).collect())
+            .collect()
+    };
     let clip = FrameWindowInput {
         clip_id,
         scope,
@@ -370,19 +453,18 @@ fn infer(
     };
 
     let (output, taps) = if backend_name == "track-a" {
-        let worker_script = Path::new("scripts/workers/nexar_wm_worker.py");
-        if !worker_script.is_file() {
-            return Err(wm_fault(WorldModelError::WorkerFault {
+        let worker_script = resolve_worker_script().ok_or_else(|| {
+            wm_fault(WorldModelError::WorkerFault {
                 detail: "scripts/workers/nexar_wm_worker.py not found in workspace".to_owned(),
-            }));
-        }
+            })
+        })?;
         let cache_dir = req
             .args
             .get("cache_dir")
             .and_then(Tree::as_str)
             .map(PathBuf::from)
             .unwrap_or_else(|| env::temp_dir().join("frob-wm-cli-cache"));
-        let scratch_dir = env::temp_dir().join("frob-wm-cli-scratch");
+        let scratch_dir = unique_cli_scratch_dir();
         let cfg = SubprocessWorkerConfig {
             program: "python3".to_owned(),
             args: vec![
@@ -396,7 +478,7 @@ fn infer(
             watchdog_timeout_ms: 15_000,
             verify_d2_tolerance: Some(1e-5),
         };
-        let worker = SubprocessWorldModel::new(cfg, &cache_dir).map_err(wm_fault)?;
+        let worker = SubprocessWorldModel::new(cfg, cache_dir).map_err(wm_fault)?;
         worker
             .infer_window(&clip, &tap_layers, seed)
             .map_err(wm_fault)?
@@ -674,10 +756,23 @@ fn export_audit(
         .unwrap_or(false);
 
     let mut metadata = BTreeMap::new();
-    if let Some(meta_obj) = doc.get("metadata").and_then(Tree::as_object) {
+    if let Some(meta_node) = doc.get("metadata") {
+        let meta_obj = meta_node
+            .as_object()
+            .ok_or_else(|| bad_arg("audit", "`metadata` must be a JSON object"))?;
         for (k, v) in meta_obj {
             if let Some(s) = v.as_str() {
                 metadata.insert(k.clone(), s.to_owned());
+            } else if dataset_scope.is_private() && !redact_private {
+                return Err(wm_fault(WorldModelError::PrivacyFrameLeak {
+                    pointer: format!("/export/metadata/{k}"),
+                    category: "private-non-string-metadata".to_owned(),
+                }));
+            } else {
+                return Err(bad_arg(
+                    "audit",
+                    &format!("metadata.{k} must be a JSON string"),
+                ));
             }
         }
     }
@@ -685,7 +780,31 @@ fn export_audit(
     let mut physics_scores = Vec::new();
     if let Some(sc_arr) = doc.get("physics_scores").and_then(Tree::as_array) {
         for item in sc_arr {
-            let mu = item.get("mu").and_then(Tree::as_f64).unwrap_or(0.85);
+            let mu = opt_finite_f64(item, "mu", 0.85)?;
+            if mu <= 0.0 {
+                return Err(bad_arg("audit", "physics_scores mu must be > 0"));
+            }
+            let max_curvature_limit_inv_m =
+                opt_finite_f64(item, "max_curvature_limit_inv_m", 0.25)?;
+            let observed_max_curvature_inv_m =
+                opt_finite_f64(item, "observed_max_curvature_inv_m", 0.0)?;
+            let max_curvature_violation_inv_m =
+                opt_finite_f64(item, "max_curvature_violation_inv_m", 0.0)?;
+            let observed_max_accel_norm_mps2 =
+                opt_finite_f64(item, "observed_max_accel_norm_mps2", 0.0)?;
+            let max_friction_violation_mps2 =
+                opt_finite_f64(item, "max_friction_violation_mps2", 0.0)?;
+            let mean_friction_violation_mps2 =
+                opt_finite_f64(item, "mean_friction_violation_mps2", 0.0)?;
+            let max_lateral_accel_mps2 = opt_finite_f64(item, "max_lateral_accel_mps2", 0.0)?;
+            let max_braking_decel_mps2 = opt_finite_f64(item, "max_braking_decel_mps2", 0.0)?;
+            let stopping_distance_shortfall_m =
+                opt_finite_f64(item, "stopping_distance_shortfall_m", 0.0)?;
+            let samples_evaluated = item
+                .get("samples_evaluated")
+                .and_then(Tree::as_int53)
+                .and_then(|v| usize::try_from(v).ok())
+                .unwrap_or(21);
             physics_scores.push(PhysicsLawfulnessScore {
                 trajectory_id: item
                     .get("trajectory_id")
@@ -695,24 +814,15 @@ fn export_audit(
                 mu,
                 gravity_mps2: STANDARD_GRAVITY_MPS2,
                 friction_limit_mps2: mu * STANDARD_GRAVITY_MPS2,
-                max_curvature_limit_inv_m: 0.25,
-                observed_max_curvature_inv_m: 0.0,
-                max_curvature_violation_inv_m: item
-                    .get("max_curvature_violation_inv_m")
-                    .and_then(Tree::as_f64)
-                    .unwrap_or(0.0),
-                observed_max_accel_norm_mps2: 0.0,
-                max_friction_violation_mps2: item
-                    .get("max_friction_violation_mps2")
-                    .and_then(Tree::as_f64)
-                    .unwrap_or(0.0),
-                mean_friction_violation_mps2: 0.0,
-                max_lateral_accel_mps2: 0.0,
-                max_braking_decel_mps2: 0.0,
-                stopping_distance_shortfall_m: item
-                    .get("stopping_distance_shortfall_m")
-                    .and_then(Tree::as_f64)
-                    .unwrap_or(0.0),
+                max_curvature_limit_inv_m,
+                observed_max_curvature_inv_m,
+                max_curvature_violation_inv_m,
+                observed_max_accel_norm_mps2,
+                max_friction_violation_mps2,
+                mean_friction_violation_mps2,
+                max_lateral_accel_mps2,
+                max_braking_decel_mps2,
+                stopping_distance_shortfall_m,
                 impossible_stop: item
                     .get("impossible_stop")
                     .and_then(Tree::as_bool)
@@ -725,20 +835,72 @@ fn export_audit(
                     .get("ackermann_infeasible")
                     .and_then(Tree::as_bool)
                     .unwrap_or(false),
-                samples_evaluated: 21,
+                samples_evaluated,
             });
         }
     }
 
-    let model_weight_id = WeightId::from_hex_str(&hash_blob(model.as_bytes()).to_hex())
-        .map_err(|e| bad_arg("model", &e.to_string()))?;
+    let mut probe_reports = Vec::new();
+    if let Some(probe_path) = req.args.get("probe").and_then(Tree::as_str) {
+        let probe_doc = load_json_tree(probe_path, "probe")?;
+        let reps = probe_doc
+            .get("reports")
+            .and_then(Tree::as_array)
+            .ok_or_else(|| bad_arg("probe", "probe report JSON missing `reports` array"))?;
+        for rep in reps {
+            probe_reports.push(LatentProbeReport {
+                layer_name: rep
+                    .get("layer")
+                    .and_then(Tree::as_str)
+                    .ok_or_else(|| bad_arg("probe", "probe report missing `layer`"))?
+                    .to_owned(),
+                variable_name: rep
+                    .get("variable")
+                    .and_then(Tree::as_str)
+                    .ok_or_else(|| bad_arg("probe", "probe report missing `variable`"))?
+                    .to_owned(),
+                unit: rep
+                    .get("unit")
+                    .and_then(Tree::as_str)
+                    .unwrap_or("")
+                    .to_owned(),
+                train_clips: rep
+                    .get("train_clips")
+                    .and_then(Tree::as_int53)
+                    .and_then(|v| usize::try_from(v).ok())
+                    .unwrap_or(0),
+                test_clips: rep
+                    .get("test_clips")
+                    .and_then(Tree::as_int53)
+                    .and_then(|v| usize::try_from(v).ok())
+                    .unwrap_or(0),
+                train_samples: 0,
+                test_samples: 0,
+                best_alpha: opt_finite_f64(rep, "best_alpha", 1.0)?,
+                held_out_r2: opt_finite_f64(rep, "held_out_r2", 0.0)?,
+                held_out_rmse: opt_finite_f64(rep, "held_out_rmse", 0.0)?,
+                shuffled_control_r2: opt_finite_f64(rep, "shuffled_control_r2", 0.0)?,
+                weights: Vec::new(),
+                intercept: 0.0,
+            });
+        }
+    }
+
+    let (model_id, model_weight_id) = if Path::new(model).is_dir() {
+        let loaded = load_and_verify_bundle(model, DEFAULT_ADMITTED_LICENSES).map_err(wm_fault)?;
+        (loaded.manifest.model_id, loaded.model_weight_id)
+    } else {
+        let wid = WeightId::from_hex_str(&hash_blob(model.as_bytes()).to_hex())
+            .map_err(|e| bad_arg("model", &e.to_string()))?;
+        (model.to_owned(), wid)
+    };
     let input = PartnerAuditBundleInput {
-        model_id: model.to_owned(),
+        model_id,
         model_weight_id,
         license_id,
         dataset_scope: dataset_scope.clone(),
         physics_scores,
-        probe_reports: Vec::new(),
+        probe_reports,
         yaw_t1_report: None,
         linked_patch_ids: Vec::new(),
         metadata,
@@ -858,11 +1020,30 @@ fn render_set(
         .and_then(Tree::as_str)
         .unwrap_or("")
         .to_owned();
-    let pair_base_digests = doc
-        .get("pair_base_digests")
-        .and_then(Tree::as_array)
-        .filter(|a| a.len() == 2)
-        .and_then(|a| Some((a[0].as_str()?.to_owned(), a[1].as_str()?.to_owned())));
+    let pair_base_digests = match doc.get("pair_base_digests") {
+        None | Some(Tree::Null) => None,
+        Some(node) => {
+            let arr = node.as_array().ok_or_else(|| {
+                bad_arg(
+                    "set",
+                    "`pair_base_digests` must be a 2-element array of hex strings",
+                )
+            })?;
+            if arr.len() != 2 {
+                return Err(bad_arg(
+                    "set",
+                    "`pair_base_digests` must contain exactly 2 digest strings",
+                ));
+            }
+            let first = arr[0]
+                .as_str()
+                .ok_or_else(|| bad_arg("set", "`pair_base_digests[0]` must be a string"))?;
+            let second = arr[1]
+                .as_str()
+                .ok_or_else(|| bad_arg("set", "`pair_base_digests[1]` must be a string"))?;
+            Some((first.to_owned(), second.to_owned()))
+        }
+    };
 
     let record = RenderSetRecord {
         plan_frame_count,

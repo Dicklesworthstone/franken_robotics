@@ -94,6 +94,44 @@ impl AnchorBank {
         }
         domain_hash_hex("frob.anchor_bank/1", &bytes)
     }
+
+    /// Check empirical linear leakage `max_j ||delta_w z_j||_2 <= max_leakage` (`FROB-REF-505`).
+    pub fn check_linear_leakage(
+        &self,
+        delta_w: &Matrix,
+        max_leakage: f64,
+    ) -> Result<f64, WeightsError> {
+        if !max_leakage.is_finite() || max_leakage < 0.0 {
+            return Err(WeightsError::NonFinite {
+                context: "AnchorBank::check_linear_leakage max_leakage".to_owned(),
+            });
+        }
+        if delta_w.data.iter().any(|x| !x.is_finite()) {
+            return Err(WeightsError::NonFinite {
+                context: "AnchorBank::check_linear_leakage delta_w".to_owned(),
+            });
+        }
+        let mut worst = 0.0_f64;
+        for z in &self.samples {
+            let y = delta_w.mul_vec(z)?;
+            let norm = y.iter().map(|v| v * v).sum::<f64>().sqrt();
+            if !norm.is_finite() {
+                return Err(WeightsError::NonFinite {
+                    context: "AnchorBank::check_linear_leakage leakage norm".to_owned(),
+                });
+            }
+            if norm > worst {
+                worst = norm;
+            }
+        }
+        if worst > max_leakage {
+            return Err(WeightsError::AnchorLeakageExceeded {
+                observed: worst,
+                required: max_leakage,
+            });
+        }
+        Ok(worst)
+    }
 }
 
 /// Tikhonov Soft Null-Space Projector `P_lambda = I - U diag(mu_i / (mu_i + lambda)) U^T`.
@@ -164,6 +202,17 @@ impl TikhonovProjector {
         })
     }
 
+    /// Project a linear weight delta `delta_w (m x d)` as `delta_w_safe = delta_w * P_lambda`.
+    pub fn project(&self, delta_w: &Matrix) -> Result<Matrix, WeightsError> {
+        let projected = delta_w.matmul(&self.matrix)?;
+        if projected.data.iter().any(|x| !x.is_finite()) {
+            return Err(WeightsError::NonFinite {
+                context: "TikhonovProjector::project projected delta".to_owned(),
+            });
+        }
+        Ok(projected)
+    }
+
     /// Project a linear weight delta `delta_w (m x d)` as `delta_w_safe = delta_w * P_lambda`,
     /// then check empirical linear leakage `max_j ||delta_w_safe z_j||_2 <= max_leakage` (`FROB-REF-505`).
     pub fn project_and_check(
@@ -172,36 +221,8 @@ impl TikhonovProjector {
         bank: &AnchorBank,
         max_leakage: f64,
     ) -> Result<(Matrix, f64), WeightsError> {
-        if !max_leakage.is_finite() || max_leakage < 0.0 {
-            return Err(WeightsError::NonFinite {
-                context: "TikhonovProjector::project_and_check max_leakage".to_owned(),
-            });
-        }
-        let projected = delta_w.matmul(&self.matrix)?;
-        if projected.data.iter().any(|x| !x.is_finite()) {
-            return Err(WeightsError::NonFinite {
-                context: "TikhonovProjector::project_and_check projected delta".to_owned(),
-            });
-        }
-        let mut worst = 0.0_f64;
-        for z in bank.samples() {
-            let y = projected.mul_vec(z)?;
-            let norm = y.iter().map(|v| v * v).sum::<f64>().sqrt();
-            if !norm.is_finite() {
-                return Err(WeightsError::NonFinite {
-                    context: "TikhonovProjector::project_and_check leakage norm".to_owned(),
-                });
-            }
-            if norm > worst {
-                worst = norm;
-            }
-        }
-        if worst > max_leakage {
-            return Err(WeightsError::AnchorLeakageExceeded {
-                observed: worst,
-                required: max_leakage,
-            });
-        }
+        let projected = self.project(delta_w)?;
+        let worst = bank.check_linear_leakage(&projected, max_leakage)?;
         Ok((projected, worst))
     }
 }

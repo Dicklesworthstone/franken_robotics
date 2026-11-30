@@ -77,11 +77,16 @@ pub fn compute_renderset_digest(frames: &[RenderFrameLabel]) -> String {
 pub fn check_renderset(record: &RenderSetRecord) -> Result<RenderSetCheckReceipt, WorldModelError> {
     // 1. frame-count
     if record.frames.len() != record.plan_frame_count || record.plan_frame_count == 0 {
+        let required = if record.plan_frame_count == 0 {
+            "frames>=1".to_owned()
+        } else {
+            format!("frames={}", record.plan_frame_count)
+        };
         return Err(WorldModelError::RenderSetInvalid {
             reason: "frame-count",
             pointer: "/renderset/frame_count".to_owned(),
             observed: format!("frames={}", record.frames.len()),
-            required: format!("frames={}", record.plan_frame_count),
+            required,
         });
     }
 
@@ -150,17 +155,22 @@ pub fn check_renderset(record: &RenderSetRecord) -> Result<RenderSetCheckReceipt
 
     // 6. pair-noise-floor
     if let Some((first, second)) = &record.pair_base_digests
-        && (!record.identity.same_host || first != second)
+        && (!record.identity.same_host
+            || first.trim().is_empty()
+            || second.trim().is_empty()
+            || first != second)
     {
         return Err(WorldModelError::RenderSetInvalid {
             reason: "pair-noise-floor",
             pointer: "/renderset/pair_noise_floor".to_owned(),
             observed: if !record.identity.same_host {
                 "same_host=false".to_owned()
+            } else if first.trim().is_empty() || second.trim().is_empty() {
+                "empty-pair-digest".to_owned()
             } else {
                 format!("{first}!={second}")
             },
-            required: "same_host=true and byte-identical base-frame re-render".to_owned(),
+            required: "same_host=true and non-empty byte-identical base-frame re-render".to_owned(),
         });
     }
 
@@ -169,4 +179,61 @@ pub fn check_renderset(record: &RenderSetRecord) -> Result<RenderSetCheckReceipt
         computed_set_digest_hex: computed,
         is_data_not_observation: true,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zero_plan_frame_count_reports_ge_1_and_empty_pair_digests_refuse() {
+        let empty = RenderSetRecord {
+            plan_frame_count: 0,
+            frames: Vec::new(),
+            identity: RendererIdentity {
+                browser: "chromium-130".to_owned(),
+                gpu_vendor: "apple-m5".to_owned(),
+                shader_hash: "cc".repeat(32),
+                seed: 1,
+                same_host: true,
+            },
+            assets: Vec::new(),
+            declared_set_digest_hex: String::new(),
+            pair_base_digests: None,
+        };
+        let err = check_renderset(&empty).unwrap_err();
+        assert!(matches!(
+            err,
+            WorldModelError::RenderSetInvalid {
+                reason: "frame-count",
+                ref observed,
+                ref required,
+                ..
+            } if observed == "frames=0" && required == "frames>=1"
+        ));
+
+        let frames = vec![RenderFrameLabel {
+            frame_index: 0,
+            timestamp_ms: 0,
+            frame_digest_hex: "aa".repeat(32),
+        }];
+        let digest = compute_renderset_digest(&frames);
+        let empty_pair = RenderSetRecord {
+            plan_frame_count: 1,
+            frames,
+            identity: empty.identity,
+            assets: Vec::new(),
+            declared_set_digest_hex: digest,
+            pair_base_digests: Some((String::new(), String::new())),
+        };
+        let err_pair = check_renderset(&empty_pair).unwrap_err();
+        assert!(matches!(
+            err_pair,
+            WorldModelError::RenderSetInvalid {
+                reason: "pair-noise-floor",
+                ref observed,
+                ..
+            } if observed == "empty-pair-digest"
+        ));
+    }
 }

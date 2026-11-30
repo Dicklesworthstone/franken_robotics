@@ -286,20 +286,44 @@ impl WorldModelBackend for SyntheticMockWorldModel {
             tap_layers,
         );
 
-        // Deterministic summary of frame content.
+        // Deterministic summary of frame content (reject non-finite pixels/features and avoid v*v overflow).
         let mut f_mean = 0.0_f64;
-        let mut f_energy = 0.0_f64;
+        let mut max_abs = 0.0_f64;
         let mut count = 0usize;
         for frame in &window {
             for &v in frame {
+                if !v.is_finite() {
+                    return Err(WorldModelError::ManifestCorrupt {
+                        detail: "clip frame contains non-finite value".to_owned(),
+                    });
+                }
                 f_mean += v;
-                f_energy += v * v;
+                let av = v.abs();
+                if av > max_abs {
+                    max_abs = av;
+                }
                 count += 1;
             }
         }
         let nf = count.max(1) as f64;
         f_mean /= nf;
-        let f_rms = (f_energy / nf).sqrt();
+        let f_rms = if max_abs == 0.0 {
+            0.0
+        } else {
+            let mut scaled_energy = 0.0_f64;
+            for frame in &window {
+                for &v in frame {
+                    let s = v / max_abs;
+                    scaled_energy += s * s;
+                }
+            }
+            max_abs * (scaled_energy / nf).sqrt()
+        };
+        if !f_mean.is_finite() || !f_rms.is_finite() {
+            return Err(WorldModelError::ManifestCorrupt {
+                detail: "clip frame statistics overflowed f64".to_owned(),
+            });
+        }
 
         let speed_mps = (5.0 + 10.0 * f_rms.clamp(0.0, 2.5)).min(35.0);
         let collision_risk = (0.5 * (1.0 + (f_mean - 0.5).tanh())).clamp(0.0, 1.0);
@@ -697,11 +721,23 @@ impl WorldModelBackend for SubprocessWorldModel {
             detail: e.to_string(),
         })?;
         let feat_dim = window[0].len();
-        let mut flat = Vec::with_capacity(window.len() * feat_dim);
+        let total_elems =
+            window
+                .len()
+                .checked_mul(feat_dim)
+                .ok_or_else(|| WorldModelError::ManifestCorrupt {
+                    detail: "window frame buffer element count overflow".to_owned(),
+                })?;
+        let mut flat = Vec::with_capacity(total_elems);
         for frame in &window {
             if frame.len() != feat_dim {
                 return Err(WorldModelError::ManifestCorrupt {
                     detail: "inconsistent per-frame vector length inside window".to_owned(),
+                });
+            }
+            if frame.iter().any(|v| !v.is_finite()) {
+                return Err(WorldModelError::ManifestCorrupt {
+                    detail: "clip frame contains non-finite value".to_owned(),
                 });
             }
             flat.extend_from_slice(frame);
@@ -770,7 +806,10 @@ impl WorldModelBackend for SubprocessWorldModel {
             cache_key_hex: key_hex.clone(),
             layers: layers1,
         };
-        let meta_json = format!(r#"{{"collision_risk":{risk1:.9},"speed_mps":{speed1:.9}}}"#);
+        let clean_risk = if risk1 == 0.0 { 0.0 } else { risk1 };
+        let clean_speed = if speed1 == 0.0 { 0.0 } else { speed1 };
+        let meta_json =
+            format!(r#"{{"collision_risk":{clean_risk:.9},"speed_mps":{clean_speed:.9}}}"#);
         self.cache.put(&key_hex, &meta_json, &bundle)?;
 
         Ok((
@@ -831,4 +870,43 @@ fn parse_ipc_speed_and_risk(json_bytes: &[u8]) -> Result<(f64, f64), WorldModelE
         });
     }
     Ok((speed_mps, collision_risk))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn synthetic_mock_rejects_non_finite_frames_and_handles_large_finite_frames() {
+        let spec = FrameWindowSpec {
+            num_frames: 2,
+            fps_num: 5,
+            fps_den: 1,
+            width: 4,
+            height: 4,
+            pad_policy: PadPolicy::RefuseShort,
+        };
+        let mock = SyntheticMockWorldModel::new(spec, 8);
+        let nan_clip = FrameWindowInput {
+            clip_id: "nan-clip".to_owned(),
+            scope: DatasetScope::Synthetic,
+            frames: vec![vec![0.0, f64::NAN], vec![1.0, 2.0]],
+            fps_num: 5,
+            fps_den: 1,
+        };
+        let err = mock.infer_window(&nan_clip, &[], 0).unwrap_err();
+        assert_eq!(err.refusal_code(), "FROB-REF-512");
+
+        // Extreme finite values (1e200) must not overflow v*v to Inf/NaN.
+        let big_clip = FrameWindowInput {
+            clip_id: "big-clip".to_owned(),
+            scope: DatasetScope::Synthetic,
+            frames: vec![vec![1e200, -1e200], vec![1e200, -1e200]],
+            fps_num: 5,
+            fps_den: 1,
+        };
+        let (out, _) = mock.infer_window(&big_clip, &[], 0).unwrap();
+        assert!(out.speed_mps.unwrap().is_finite());
+        assert!(out.collision_risk.unwrap().is_finite());
+    }
 }

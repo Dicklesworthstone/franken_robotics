@@ -137,6 +137,8 @@ pub fn build_partner_audit_bundle(
         });
     }
 
+    let clean_zero = |v: f64| if v == 0.0 { 0.0 } else { v };
+
     let scores_json: Vec<String> = input
         .physics_scores
         .iter()
@@ -145,11 +147,11 @@ pub fn build_partner_audit_bundle(
                 r#"{{"ackermann_infeasible":{},"impossible_stop":{},"max_curvature_violation_inv_m":{:.6},"max_friction_violation_mps2":{:.6},"mu":{:.4},"phantom_cornering":{},"stopping_distance_shortfall_m":{:.6},"trajectory_id":"{}"}}"#,
                 s.ackermann_infeasible,
                 s.impossible_stop,
-                s.max_curvature_violation_inv_m,
-                s.max_friction_violation_mps2,
-                s.mu,
+                clean_zero(s.max_curvature_violation_inv_m),
+                clean_zero(s.max_friction_violation_mps2),
+                clean_zero(s.mu),
                 s.phantom_cornering,
-                s.stopping_distance_shortfall_m,
+                clean_zero(s.stopping_distance_shortfall_m),
                 esc(&s.trajectory_id),
             )
         })
@@ -161,11 +163,11 @@ pub fn build_partner_audit_bundle(
         .map(|p| {
             format!(
                 r#"{{"best_alpha":{:.6},"held_out_r2":{:.6},"held_out_rmse":{:.6},"layer":"{}","shuffled_control_r2":{:.6},"test_clips":{},"train_clips":{},"unit":"{}","variable":"{}"}}"#,
-                p.best_alpha,
-                p.held_out_r2,
-                p.held_out_rmse,
+                clean_zero(p.best_alpha),
+                clean_zero(p.held_out_r2),
+                clean_zero(p.held_out_rmse),
                 esc(&p.layer_name),
-                p.shuffled_control_r2,
+                clean_zero(p.shuffled_control_r2),
                 p.test_clips,
                 p.train_clips,
                 esc(&p.unit),
@@ -178,9 +180,9 @@ pub fn build_partner_audit_bundle(
         Some(t1) => format!(
             r#"{{"layer":"{}","normalized_residual":{:.6},"verdict":"{:?}","yaw_delta_deg":{:.3}}}"#,
             esc(&t1.layer_name),
-            t1.normalized_residual,
+            clean_zero(t1.normalized_residual),
             t1.verdict,
-            t1.yaw_delta_deg
+            clean_zero(t1.yaw_delta_deg)
         ),
         None => "null".to_owned(),
     };

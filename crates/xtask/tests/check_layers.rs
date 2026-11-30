@@ -1207,6 +1207,107 @@ fn random_graph_property() {
     );
 }
 
+/// UBR-01 (ADR-WS-09): `frob-worldmodel` (L4 rank 9) may depend on `frob-weights` (L4 rank 8).
+#[test]
+fn worldmodel_depends_on_weights_allowed() {
+    let root = make_scratch_dir("worldmodel-on-weights");
+    write_workspace(&root, &["crates/*"], &[]);
+    write_crate(
+        &root,
+        "crates/frob-worldmodel",
+        "frob-worldmodel",
+        "4",
+        9,
+        "[dependencies]\nfrob-weights = { path = \"../frob-weights\" }\n",
+        "",
+    );
+    write_crate(&root, "crates/frob-weights", "frob-weights", "4", 8, "", "");
+
+    let outcome = check_layers(&root, &[WorkspaceRoot::core(&root)]).expect("check_layers");
+    assert!(
+        outcome.findings.is_empty(),
+        "frob-worldmodel -> frob-weights must pass: {:?}",
+        outcome.findings
+    );
+}
+
+/// UBR-01 negative control: the reverse edge `frob-weights -> frob-worldmodel` is refused with
+/// `L-1.rank`, and the CLI exits 2 with a valid report.
+#[test]
+fn weights_depends_on_worldmodel_refused_l1_rank() {
+    let root = make_scratch_dir("weights-on-worldmodel");
+    write_workspace(&root, &["crates/*"], &[]);
+    write_crate(
+        &root,
+        "crates/frob-weights",
+        "frob-weights",
+        "4",
+        8,
+        "[dependencies]\nfrob-worldmodel = { path = \"../frob-worldmodel\" }\n",
+        "",
+    );
+    write_crate(
+        &root,
+        "crates/frob-worldmodel",
+        "frob-worldmodel",
+        "4",
+        9,
+        "",
+        "",
+    );
+
+    let outcome = check_layers(&root, &[WorkspaceRoot::core(&root)]).expect("check_layers");
+    assert_eq!(rules_of(&outcome.findings), vec![RULE_L1_RANK]);
+    assert_eq!(
+        outcome.findings[0].subject,
+        "frob-weights -> frob-worldmodel"
+    );
+    assert_eq!(outcome.findings[0].path, "crates/frob-weights/Cargo.toml");
+
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let args = vec![
+        "check-layers".to_owned(),
+        "--root".to_owned(),
+        root.to_string_lossy().into_owned(),
+        "--json".to_owned(),
+    ];
+    let code = cli::run(TEST_COMMANDS, &args, &mut out, &mut err);
+    assert_eq!(code, ExitCode::from(EXIT_FINDINGS));
+    validate_report_json(&out).expect("valid frob.xtask.report/1");
+}
+
+/// UBR-01 negative control: a compute-plane crate (`frob-dyn`, L3) depending on
+/// `frob-worldmodel` (L4) is refused with `L-1.upward`.
+#[test]
+fn compute_plane_to_worldmodel_refused_l1_upward() {
+    let root = make_scratch_dir("dyn-on-worldmodel");
+    write_workspace(&root, &["crates/*"], &[]);
+    write_crate(
+        &root,
+        "crates/frob-dyn",
+        "frob-dyn",
+        "3",
+        3,
+        "[dependencies]\nfrob-worldmodel = { path = \"../frob-worldmodel\" }\n",
+        "",
+    );
+    write_crate(
+        &root,
+        "crates/frob-worldmodel",
+        "frob-worldmodel",
+        "4",
+        9,
+        "",
+        "",
+    );
+
+    let outcome = check_layers(&root, &[WorkspaceRoot::core(&root)]).expect("check_layers");
+    assert_eq!(rules_of(&outcome.findings), vec![RULE_L1_UPWARD]);
+    assert_eq!(outcome.findings[0].subject, "frob-dyn -> frob-worldmodel");
+    assert_eq!(outcome.findings[0].path, "crates/frob-dyn/Cargo.toml");
+}
+
 #[test]
 fn clean_tree_passes_check_layers() {
     let root = repo_root();

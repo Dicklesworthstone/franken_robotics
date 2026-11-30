@@ -342,3 +342,154 @@ fn live_weights_inspect_patch_and_diff_roundtrip() {
     assert_eq!(env_eval.exit().code(), 5);
     assert_eq!(env_eval.refusal_code(), Some("FROB-REF-724"));
 }
+
+#[cfg(feature = "handlers")]
+#[test]
+fn live_weights_compose_reports_real_cosine_and_procrustes_enforces_509() {
+    use std::fs;
+
+    use frob_verbs::dispatch::{
+        Dispatch, DispatchCx, Frame, InProcess, InputSchema, Pipeline, Request,
+    };
+    use frob_verbs::handlers::handler_table;
+    use frob_verbs::registry::lookup;
+    use frob_weights::TensorDtype;
+    use frob_weights::safetensors::{SafeTensorsArchive, TensorData};
+
+    let tmp = std::env::temp_dir().join(format!("frob_verbs_weights_reg_{}", std::process::id()));
+    let _ = fs::create_dir_all(&tmp);
+    let base_path = tmp.join("base.safetensors");
+    let mut tensors = BTreeMap::new();
+    tensors.insert(
+        "w".to_owned(),
+        TensorData::from_f64(vec![1, 2], &[1.0, 1.0], TensorDtype::F64).unwrap(),
+    );
+    let archive = SafeTensorsArchive {
+        tensors,
+        metadata: BTreeMap::new(),
+    };
+    fs::write(&base_path, archive.encode_canonical().unwrap()).unwrap();
+
+    let registry = embedded_registry().unwrap();
+    let mut schemas = BTreeMap::new();
+    for name in ["weights.compose", "weights.patch"] {
+        let entry = lookup(name).unwrap();
+        let raw = lookup_schema(entry.input_schema.as_str()).unwrap();
+        let merged = entry.input_schema_with_common_fields_json(raw).unwrap();
+        schemas.insert(
+            name.to_owned(),
+            InputSchema::compile_for(entry, &merged, registry).unwrap(),
+        );
+    }
+    let pipeline = Pipeline::new(VERBS.to_vec(), schemas, registry.clone());
+    let runner = InProcess::new(pipeline, handler_table());
+    let cx = DispatchCx::new();
+
+    let exec = |verb: &str, args: Tree| {
+        let mut stream = runner.submit(&cx, &Request::new(verb, args)).unwrap();
+        match stream.next_frame(&cx).unwrap().unwrap() {
+            Frame::Envelope(env) => env,
+            Frame::Progress(_) => panic!("unexpected progress frame"),
+        }
+    };
+
+    // 1. Compose two RankKCausalEdit patches with exact cosine overlap 0.2 (must NOT report 0.0!).
+    let p1 = tmp.join("p1.json");
+    let p2 = tmp.join("p2.json");
+    fs::write(
+        &p1,
+        br#"{"operator":"RankKCausalEdit","tensor":"w","u":[[1.0]],"sigma":[0.5],"v":[[1.0],[0.0]]}"#,
+    )
+    .unwrap();
+    fs::write(
+        &p2,
+        format!(
+            r#"{{"operator":"RankKCausalEdit","tensor":"w","u":[[1.0]],"sigma":[0.5],"v":[[0.2],[{}]]}}"#,
+            0.96_f64.sqrt()
+        ),
+    )
+    .unwrap();
+    let csv = format!("{},{}", p1.display(), p2.display());
+    let env_ok = exec(
+        "weights.compose",
+        Tree::Obj(vec![
+            (
+                "weight".into(),
+                Tree::Str(base_path.to_string_lossy().into_owned()),
+            ),
+            ("patches".into(), Tree::Str(csv.clone())),
+            ("max_cosine".into(), Tree::Str("0.25".into())),
+            ("idempotency_key".into(), Tree::Str("wc-reg-1".into())),
+        ]),
+    );
+    assert_eq!(
+        env_ok.exit().code(),
+        0,
+        "compose failed: {}",
+        env_ok.as_str()
+    );
+    let cos_val = env_ok
+        .tree()
+        .get("result")
+        .and_then(|r| r.get("max_trigger_cosine"))
+        .and_then(Tree::as_f64)
+        .expect("numeric max_trigger_cosine");
+    assert!(
+        (cos_val - 0.2).abs() < 1e-9,
+        "expected real cosine 0.2, got {cos_val}"
+    );
+
+    // Same pair refused with FROB-REF-506 when threshold is 0.1.
+    let env_506 = exec(
+        "weights.compose",
+        Tree::Obj(vec![
+            (
+                "weight".into(),
+                Tree::Str(base_path.to_string_lossy().into_owned()),
+            ),
+            ("patches".into(), Tree::Str(csv)),
+            ("max_cosine".into(), Tree::Str("0.1".into())),
+            ("idempotency_key".into(), Tree::Str("wc-reg-2".into())),
+        ]),
+    );
+    assert_eq!(env_506.exit().code(), 3);
+    assert_eq!(env_506.refusal_code(), Some("FROB-REF-506"));
+
+    // 2. Empirical Procrustes symmetry_mode enforces FROB-REF-509 on twisted pairs (never silently skipped).
+    let proc_spec = tmp.join("procrustes_bad.json");
+    fs::write(
+        &proc_spec,
+        br#"{
+            "operator":"RankKCausalEdit",
+            "tensor":"w",
+            "u":[[1.0]],
+            "sigma":[0.5],
+            "v":[[1.0],[0.0]],
+            "out_signs":[1.0],
+            "max_defect":0.05,
+            "z_pairs":[[1.0,0.0],[0.0,1.0],[1.0,1.0]],
+            "z_flip_pairs":[[0.2,0.9],[0.8,-0.1],[-0.5,0.4]]
+        }"#,
+    )
+    .unwrap();
+    let env_509 = exec(
+        "weights.patch",
+        Tree::Obj(vec![
+            (
+                "weight".into(),
+                Tree::Str(base_path.to_string_lossy().into_owned()),
+            ),
+            (
+                "spec".into(),
+                Tree::Str(proc_spec.to_string_lossy().into_owned()),
+            ),
+            (
+                "symmetry_mode".into(),
+                Tree::Str("empirical-procrustes".into()),
+            ),
+            ("idempotency_key".into(), Tree::Str("wp-reg-1".into())),
+        ]),
+    );
+    assert_eq!(env_509.exit().code(), 3, "got: {}", env_509.as_str());
+    assert_eq!(env_509.refusal_code(), Some("FROB-REF-509"));
+}

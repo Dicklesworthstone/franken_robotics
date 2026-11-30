@@ -277,3 +277,132 @@ fn live_wm_audit_physics_export_and_518_privacy_gate() {
     assert_eq!(env_rollout.exit().code(), 5);
     assert_eq!(env_rollout.refusal_code(), Some("FROB-REF-724"));
 }
+
+#[cfg(feature = "handlers")]
+#[test]
+fn live_wm_export_blocks_non_string_pii_wires_probe_and_renderset_validates_pair() {
+    use std::fs;
+
+    use frob_verbs::dispatch::{
+        Dispatch, DispatchCx, Frame, InProcess, InputSchema, Pipeline, Request,
+    };
+    use frob_verbs::handlers::handler_table;
+    use frob_verbs::registry::lookup;
+
+    let registry = embedded_registry().unwrap();
+    let mut schemas = BTreeMap::new();
+    for name in ["wm.export-audit", "wm.render-set"] {
+        let entry = lookup(name).unwrap();
+        let raw = lookup_schema(entry.input_schema.as_str()).unwrap();
+        let merged = entry.input_schema_with_common_fields_json(raw).unwrap();
+        schemas.insert(
+            name.to_owned(),
+            InputSchema::compile_for(entry, &merged, registry).unwrap(),
+        );
+    }
+    let pipeline = Pipeline::new(VERBS.to_vec(), schemas, registry.clone());
+    let runner = InProcess::new(pipeline, handler_table());
+    let cx = DispatchCx::new();
+
+    let exec = |verb: &str, args: Tree| {
+        let mut stream = runner.submit(&cx, &Request::new(verb, args)).unwrap();
+        match stream.next_frame(&cx).unwrap().unwrap() {
+            Frame::Envelope(env) => env,
+            Frame::Progress(_) => panic!("unexpected progress frame"),
+        }
+    };
+
+    let tmp = std::env::temp_dir().join(format!("frob_verbs_wm_reg_{}", std::process::id()));
+    let _ = fs::create_dir_all(&tmp);
+
+    // 1. Non-string metadata value in unredacted private:* export triggers FROB-REF-518 (never dropped).
+    let nested_pii = tmp.join("nested_pii.json");
+    let out_pii = tmp.join("out_pii");
+    fs::write(
+        &nested_pii,
+        br#"{"dataset_scope":"private:dashcam","metadata":{"gps":{"lat":37.77,"lon":-122.41}}}"#,
+    )
+    .unwrap();
+    let env_pii = exec(
+        "wm.export-audit",
+        Tree::Obj(vec![
+            ("model".into(), Tree::Str("nexar-1b".into())),
+            (
+                "audit".into(),
+                Tree::Str(nested_pii.to_string_lossy().into_owned()),
+            ),
+            (
+                "out".into(),
+                Tree::Str(out_pii.to_string_lossy().into_owned()),
+            ),
+            ("redact_private".into(), Tree::Bool(false)),
+            ("idempotency_key".into(), Tree::Str("wme-pii-1".into())),
+        ]),
+    );
+    assert_eq!(env_pii.exit().code(), 3, "got: {}", env_pii.as_str());
+    assert_eq!(env_pii.refusal_code(), Some("FROB-REF-518"));
+
+    // 2. --probe wires probe reports into exported audit.json.
+    let clean_in = tmp.join("clean_audit.json");
+    let probe_in = tmp.join("probe_reports.json");
+    let out_clean = tmp.join("out_clean");
+    fs::write(
+        &clean_in,
+        br#"{"dataset_scope":"synthetic","metadata":{"weather":"clear"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        &probe_in,
+        br#"{"reports":[{"layer":"blocks.11","variable":"speed","unit":"m/s","held_out_r2":0.91,"held_out_rmse":0.4,"shuffled_control_r2":0.01,"best_alpha":1.0,"train_clips":12,"test_clips":4}]}"#,
+    )
+    .unwrap();
+    let env_clean = exec(
+        "wm.export-audit",
+        Tree::Obj(vec![
+            ("model".into(), Tree::Str("nexar-1b".into())),
+            (
+                "audit".into(),
+                Tree::Str(clean_in.to_string_lossy().into_owned()),
+            ),
+            (
+                "probe".into(),
+                Tree::Str(probe_in.to_string_lossy().into_owned()),
+            ),
+            (
+                "out".into(),
+                Tree::Str(out_clean.to_string_lossy().into_owned()),
+            ),
+            ("idempotency_key".into(), Tree::Str("wme-probe-1".into())),
+        ]),
+    );
+    assert_eq!(
+        env_clean.exit().code(),
+        0,
+        "export with --probe failed: {}",
+        env_clean.as_str()
+    );
+    let exported_json = fs::read_to_string(out_clean.join("audit.json")).unwrap();
+    assert!(exported_json.contains("\"layer\":\"blocks.11\""));
+    assert!(exported_json.contains("\"held_out_r2\":0.910000"));
+
+    // 3. Malformed 1-element pair_base_digests in wm.render-set refuses FROB-REF-802 instead of skipping check 6.
+    let bad_rs = tmp.join("bad_pair_rs.json");
+    fs::write(
+        &bad_rs,
+        br#"{"plan_frame_count":1,"frames":[{"frame_index":0,"timestamp_ms":0,"frame_digest_hex":"aa"}],"identity":{"browser":"chromium","gpu_vendor":"m5","shader_hash":"bb","seed":1,"same_host":true},"assets":[],"declared_set_digest_hex":"deadbeef","pair_base_digests":["only_one"]}"#,
+    )
+    .unwrap();
+    let env_rs = exec(
+        "wm.render-set",
+        Tree::Obj(vec![
+            ("mode".into(), Tree::Str("check".into())),
+            (
+                "set".into(),
+                Tree::Str(bad_rs.to_string_lossy().into_owned()),
+            ),
+            ("idempotency_key".into(), Tree::Str("wmrs-bad-1".into())),
+        ]),
+    );
+    assert_eq!(env_rs.exit().code(), 3, "got: {}", env_rs.as_str());
+    assert_eq!(env_rs.refusal_code(), Some("FROB-REF-802"));
+}

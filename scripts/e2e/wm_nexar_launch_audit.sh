@@ -4,7 +4,7 @@
 # Verifies the Nexar 1B launch-day audit pipeline: Track-A frob.wm.ipc/1 worker protocol,
 # 12-scenario Euro NCAP/split-mu suite, KA-266 Ackermann + Coulomb friction-circle auditor,
 # leak-free clip-grouped SVD/ridge latent prober, Tail Hypothesis T1 Procrustes check,
-# privacy-redacted frob.nexar.audit/1 export, and FROB-REF-511..518 refusal fixtures.
+# privacy-redacted frob.nexar.audit/1 export, and FROB-REF-511..519 refusal fixtures.
 # Never deletes any file or directory (AGENTS.md Rule 6).
 # Bash 3.2 (macOS) and Linux compatible.
 
@@ -57,8 +57,8 @@ print("nexar_wm_worker.py synthetic IPC OK")
 PY
 e2e_assert_eq "nexar_worker_synthetic_ipc_exit" "${E2E_LAST_EXIT}" "0"
 
-e2e_step "stage2_refusal_fixtures" "Verify FROB-REF-511..518 fixtures and 12-scenario suite"
-for idx in 511 512 513 514 515 516 517 518; do
+e2e_step "stage2_refusal_fixtures" "Verify FROB-REF-511..519 fixtures and 12-scenario suite"
+for idx in 511 512 512_absent_fact 513 514 515 516 517 518 518_derived_tensor 519; do
   ok=0
   if [ -f "${E2E_REPO_ROOT}/fixtures/refusals/wm/ref_${idx}.json" ] && \
      [ -f "${E2E_REPO_ROOT}/fixtures/refusals/wm/ref_${idx}.sidecar.toml" ]; then

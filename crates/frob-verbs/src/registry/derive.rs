@@ -1364,7 +1364,7 @@ pub fn entry_schema_json() -> String {
                     it.object("properties", |ap| {
                         ap.object("capabilities", |c| str_array(c, 1, None))?;
                         ap.object("destructive", |d| d.str("type", "boolean"))?;
-                        ap.object("kind", |k| kind_enum(k))?;
+                        ap.object("kind", kind_enum)?;
                         ap.object("name", |n| {
                             n.str("pattern", "^[a-z][a-z0-9-]*$")?;
                             n.str("type", "string")
@@ -1387,7 +1387,7 @@ pub fn entry_schema_json() -> String {
                 c.str("type", "string")
             })?;
             p.object("conformance_only", |c| str_array(c, 1, None))?;
-            p.object("cost_model", |c| non_empty_str(c))?;
+            p.object("cost_model", non_empty_str)?;
             p.object("destructive", |d| d.str("type", "boolean"))?;
             p.object("estimable", |e| e.str("type", "boolean"))?;
             p.object("examples", |e| str_array(e, 1, Some(1)))?;
@@ -1402,9 +1402,9 @@ pub fn entry_schema_json() -> String {
                 m.str("type", "string")
             })?;
             p.object("idempotent", |i| i.str("type", "boolean"))?;
-            p.object("input_schema", |s| schema_id_str(s))?;
+            p.object("input_schema", schema_id_str)?;
             p.object("key_optional", |k| k.str("type", "boolean"))?;
-            p.object("kind", |k| kind_enum(k))?;
+            p.object("kind", kind_enum)?;
             p.object("name", |n| {
                 n.str(
                     "pattern",
@@ -1416,8 +1416,8 @@ pub fn entry_schema_json() -> String {
                 oc.object("additionalProperties", |ap| str_array(ap, 1, None))?;
                 oc.str("type", "object")
             })?;
-            p.object("output_schema", |s| schema_id_str(s))?;
-            p.object("owner", |ow| non_empty_str(ow))?;
+            p.object("output_schema", schema_id_str)?;
+            p.object("owner", non_empty_str)?;
             p.object("paginated", |pg| pg.str("type", "boolean"))?;
             p.object("params", |pm| {
                 pm.object("additionalProperties", |ap| {
@@ -1464,7 +1464,7 @@ pub fn entry_schema_json() -> String {
                 })?;
                 t.str("type", "string")
             })?;
-            p.object("use_when", |uw| non_empty_str(uw))?;
+            p.object("use_when", non_empty_str)?;
             p.object("wait", |wt| {
                 wt.bool("additionalProperties", false)?;
                 wt.object("properties", |wp| {

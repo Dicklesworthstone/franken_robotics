@@ -23,7 +23,9 @@ mode. Live checkpoint inference still requires its optional ML dependencies.
 """
 
 import argparse
+from collections.abc import Mapping
 from contextlib import redirect_stdout
+import gc
 import hashlib
 import importlib.util
 import io
@@ -31,6 +33,7 @@ import json
 import math
 import os
 from pathlib import Path
+import random
 import re
 import stat
 import struct
@@ -221,17 +224,41 @@ def run_synthetic(req: dict, latent_dim: int, *, frames_digest=None, output_name
     }
 
 
+def _seed_nexar(seed: int) -> None:
+    """Seed construction and inference separately, including custom checkpoint code."""
+    import numpy as np
+    import torch
+
+    random.seed(seed)
+    np.random.seed(seed % 2**32)
+    torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
+    torch.use_deterministic_algorithms(True)
+
+
+def _nexar_scalar(outputs, name: str) -> float:
+    """Missing heads are an adapter mismatch, never an observed zero."""
+    try:
+        value = outputs[name] if isinstance(outputs, Mapping) else getattr(outputs, name)
+    except (KeyError, AttributeError):
+        raise WorkerError("worker-error", "model omitted a required scalar head") from None
+    if value is None or isinstance(value, (bool, str, bytes)):
+        raise WorkerError("worker-error", "model returned an invalid scalar head")
+    try:
+        return float(value)
+    except (TypeError, ValueError, OverflowError):
+        raise WorkerError("worker-error", "model returned an invalid scalar head") from None
+
+
 def run_nexar_hf(req: dict, model_dir: str, device: str, *, model=None, output_names=None, output_quota=None) -> dict:
     # Imported lazily so --mode synthetic needs zero external packages.
     import numpy as np
     import torch
     from transformers import AutoModel
 
-    seed = int(req.get("seed", 0))
-    torch.manual_seed(seed)
-    if torch.cuda.is_available():
-        torch.cuda.manual_seed_all(seed)
-    torch.use_deterministic_algorithms(True, warn_only=True)
+    seed = _u64(req.get("seed", 0))
+    _seed_nexar(seed)
 
     frames = np.load(req["frames_npy"], allow_pickle=False)
     out_dir = req["out_dir"]
@@ -245,19 +272,22 @@ def run_nexar_hf(req: dict, model_dir: str, device: str, *, model=None, output_n
     captured = {}
     hooks = []
     named = dict(model.named_modules())
-    for layer in tap_layers:
-        if layer not in named:
-            raise KeyError(f"requested tap_layer `{layer}` not found in model modules")
-
-        def _make_hook(lname: str):
-            def _hook(_mod, _inp, out):
-                tensor = out[0] if isinstance(out, (tuple, list)) else out
-                captured[lname] = tensor.detach().to("cpu", dtype=torch.float64).numpy()
-            return _hook
-
-        hooks.append(named[layer].register_forward_hook(_make_hook(layer)))
-
     try:
+        for layer in tap_layers:
+            if layer not in named:
+                raise WorkerError("worker-error", "requested tap layer is unavailable")
+
+            def _make_hook(lname: str):
+                def _hook(_mod, _inp, out):
+                    tensor = out[0] if isinstance(out, (tuple, list)) else out
+                    captured[lname] = tensor.detach().to("cpu", dtype=torch.float64).numpy()
+                return _hook
+
+            hooks.append(named[layer].register_forward_hook(_make_hook(layer)))
+
+        # Constructors may consume RNG state. The forward seed is independent
+        # of the initialization seed and of earlier requests in this process.
+        _seed_nexar(seed)
         x = torch.from_numpy(frames).to(device)
         with torch.no_grad():
             outputs = model(x)
@@ -268,8 +298,8 @@ def run_nexar_hf(req: dict, model_dir: str, device: str, *, model=None, output_n
     speed_mps, collision_risk = _validate_nexar_outputs(
         tap_layers,
         captured,
-        float(getattr(outputs, "speed_mps", 0.0)),
-        float(getattr(outputs, "collision_risk", 0.0)),
+        _nexar_scalar(outputs, "speed_mps"),
+        _nexar_scalar(outputs, "collision_risk"),
     )
 
     pending = []
@@ -279,6 +309,8 @@ def run_nexar_hf(req: dict, model_dir: str, device: str, *, model=None, output_n
         safe_name = output_names[layer] if output_names is not None else _safe_layer_filename(layer)
         if arr.nbytes > MAX_ARRAY_BYTES:
             raise WorkerError("output-quota-exceeded", "tap array exceeds byte limit")
+        if not np.isfinite(arr).all():
+            raise WorkerError("worker-error", "model produced a non-finite activation")
         buffer = io.BytesIO()
         np.save(buffer, np.ascontiguousarray(arr, dtype=np.float64), allow_pickle=False)
         payload = buffer.getvalue()
@@ -323,19 +355,44 @@ class WorkerSession:
         self.latent_dim = latent_dim
         self.scratch_dir = Path(scratch_dir).resolve()
         self._model = None
+        self._model_key = None
 
     def close(self) -> None:
+        had_model = self._model is not None
         self._model = None
+        self._model_key = None
+        if had_model:
+            gc.collect()
 
-    def _load_model(self):
-        if self._model is None:
-            if not self.model_dir:
-                raise WorkerError("invalid-configuration", "live mode requires a local model directory")
-            from transformers import AutoModel
+    def _load_model(self, init: str = "pretrained", init_seed: int = 0):
+        if init not in ("pretrained", "random"):
+            raise WorkerError("invalid-request", "invalid initialization mode")
+        init_seed = _u64(init_seed)
+        key = (init, init_seed if init == "random" else None)
+        if self._model is not None and self._model_key == key:
+            return self._model
+        if not self.model_dir:
+            raise WorkerError("invalid-configuration", "live mode requires a local model directory")
+        from transformers import AutoConfig, AutoModel
 
-            self._model = AutoModel.from_pretrained(
+        if init == "random" and not callable(getattr(AutoModel, "from_config", None)):
+            raise WorkerError("unsupported-init", "random initialization is unavailable for this backend")
+        # At most one model is retained: release the old weights before any
+        # constructor runs. A failed construction leaves an empty, usable session.
+        self.close()
+        _seed_nexar(init_seed if init == "random" else 0)
+        if init == "random":
+            config = AutoConfig.from_pretrained(
                 self.model_dir, trust_remote_code=True, local_files_only=True,
-            ).eval().to(self.device)
+            )
+            _seed_nexar(init_seed)
+            model = AutoModel.from_config(config, trust_remote_code=True)
+        else:
+            model = AutoModel.from_pretrained(
+                self.model_dir, trust_remote_code=True, local_files_only=True,
+            )
+        self._model = model.eval().to(self.device)
+        self._model_key = key
         return self._model
 
     def describe(self) -> dict:
@@ -350,7 +407,9 @@ class WorkerSession:
                 "latent_dim": self.latent_dim,
                 "supports_random_init": False,
             }
-        model = self._load_model()
+        from transformers import AutoModel
+
+        model = self._model if self._model is not None else self._load_model()
         configuration = model.config.to_dict()
         # These are release facts only when the checkpoint supplies them. Empty
         # entries let the launcher reject an incomplete handshake, not guess it.
@@ -358,7 +417,7 @@ class WorkerSession:
             "input": configuration.get("input", {}),
             "heads": configuration.get("heads", []),
             "taps": {"read": [name for name, _ in model.named_modules() if name], "write": []},
-            "supports_random_init": False,
+            "supports_random_init": callable(getattr(AutoModel, "from_config", None)),
         }
 
     def _file_digests(self, name: str):
@@ -418,11 +477,11 @@ class WorkerSession:
         if set(params) - {"seed", "tap_layers", "init", "init_seed"}:
             raise WorkerError("invalid-request", "unknown inference parameter")
         seed = _u64(params.get("seed", 0))
-        _u64(params.get("init_seed", 0))
+        init_seed = _u64(params.get("init_seed", 0))
         init = params.get("init", "pretrained")
         if init not in ("pretrained", "random"):
             raise WorkerError("invalid-request", "invalid initialization mode")
-        if init == "random":
+        if init == "random" and self.mode == "synthetic":
             raise WorkerError("unsupported-init", "random initialization is unavailable for this backend")
         layers = params.get("tap_layers", [])
         if not isinstance(layers, list) or len(layers) > 256:
@@ -468,9 +527,12 @@ class WorkerSession:
             with redirect_stdout(sys.stderr):
                 result = run_nexar_hf(
                     legacy_request, self.model_dir, self.device,
-                    model=self._load_model(), output_names=output_names, output_quota=quota,
+                    model=self._load_model(init, init_seed), output_names=output_names, output_quota=quota,
                 )
         response.update(result)
+        response["initialization"] = {"mode": init}
+        if init == "random":
+            response["initialization"]["seed"] = str(init_seed)
         total = 0
         for layer in layers:
             name = output_names[layer]

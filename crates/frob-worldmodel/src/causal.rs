@@ -212,8 +212,8 @@ pub fn run_leace_erasure(
             detail: "target concept has zero variance".to_owned(),
         });
     }
-    for j in 0..d {
-        sigma_xy[j] *= inv_n;
+    for (j, xy) in sigma_xy.iter_mut().enumerate() {
+        *xy *= inv_n;
         for k in 0..d {
             let mut v = sigma_xx.get(j, k) * inv_n;
             if j == k {
@@ -249,8 +249,8 @@ pub fn run_leace_erasure(
     let mut m_mat = Matrix::zeros(d, 1);
     for i in 0..d {
         let mut acc = 0.0;
-        for j in 0..d {
-            acc += inv_sqrt_s.get(i, j) * sigma_xy[j];
+        for (j, &xy) in sigma_xy.iter().enumerate() {
+            acc += inv_sqrt_s.get(i, j) * xy;
         }
         m_mat.set(i, 0, acc);
     }
@@ -289,14 +289,14 @@ pub fn run_leace_erasure(
     // Apply P_leace to centered latents: z' = mean_x + P (z - mean_x).
     let mut erased = Vec::with_capacity(n);
     let mut diff_sq = 0.0;
-    for i in 0..n {
+    for z in latents {
         let mut z_new = vec![0.0; d];
         for r in 0..d {
             let mut acc = mean_x[r];
             for c in 0..d {
-                acc += projector.get(r, c) * (latents[i][c] - mean_x[c]);
+                acc += projector.get(r, c) * (z[c] - mean_x[c]);
             }
-            let delta = acc - latents[i][r];
+            let delta = acc - z[r];
             diff_sq += delta * delta;
             z_new[r] = acc;
         }
@@ -330,13 +330,11 @@ pub fn run_leace_erasure(
         *v /= q_norm;
     }
     let mut rand_erased = Vec::with_capacity(n);
-    for i in 0..n {
-        let dot: f64 = (0..d)
-            .map(|j| q_rand[j] * (latents[i][j] - mean_x[j]))
-            .sum();
+    for z in latents {
+        let dot: f64 = (0..d).map(|j| q_rand[j] * (z[j] - mean_x[j])).sum();
         let mut z_r = vec![0.0; d];
         for j in 0..d {
-            z_r[j] = latents[i][j] - dot * q_rand[j];
+            z_r[j] = z[j] - dot * q_rand[j];
         }
         rand_erased.push(z_r);
     }
@@ -365,6 +363,7 @@ pub fn run_leace_erasure(
 
 /// Run full causal probe: LEACE erasure + interchange intervention dose-response sweep on a
 /// linear action-head weight vector `head_weights` (`d`) + `head_bias`.
+#[allow(clippy::too_many_arguments)]
 pub fn run_causal_probe(
     latents: &[Vec<f64>],
     targets: &[f64],

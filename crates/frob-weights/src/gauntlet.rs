@@ -291,9 +291,9 @@ pub fn run_paired_betting_e_process(
     let mut num = BigNat::from_u64(1);
     let mut den = BigNat::from_u64(1);
     let mut prior_wins: i64 = 1;
-    let mut prior_total: i64 = 1;
 
-    for pair in outcomes {
+    for (idx, pair) in outcomes.iter().enumerate() {
+        let prior_total = (idx as i64) + 1;
         // Strictly predictable plug-in betting fraction in tenths (1..=8 -> 1/10..=4/5).
         let est_edge_tenths =
             (((2 * prior_wins - prior_total) * 8) / prior_total.max(1)).clamp(2, 8);
@@ -341,7 +341,6 @@ pub fn run_paired_betting_e_process(
             outcome: ExactRational::reduced_u128(u128::from(y_num), u128::from(y_den)),
         });
         prior_wins += win_inc;
-        prior_total += 1;
     }
 
     // Cancel any remaining shared factors from small primes up to 29 (all step_factor_den divide 20,

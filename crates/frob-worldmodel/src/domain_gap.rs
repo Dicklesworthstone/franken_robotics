@@ -513,7 +513,7 @@ pub fn evaluate_domain_gap(
 
     let equiv_ok =
         equivalence_ratio.map_or(mmd2_unbiased <= 0.15, |r| r <= 1.0 + equivalence_delta);
-    let rank_ok = spearman_rho.map_or(true, |rho| rho >= 0.7);
+    let rank_ok = spearman_rho.is_none_or(|rho| rho >= 0.7);
     let passed = equiv_ok && rank_ok;
 
     let preimage = format!(

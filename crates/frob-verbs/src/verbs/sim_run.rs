@@ -3,7 +3,6 @@
 use std::sync::Arc;
 
 use frob_core::refusal::{Repair, RetryPolicy};
-use frob_fsim::Group;
 
 use crate::dispatch::{HandlerTable, in_process::FnHandler};
 use crate::envelope::{HandlerFault, RefusalFields};
@@ -53,7 +52,8 @@ fn run(
     if req.common.estimate_only {
         return Err(unavailable("estimate_only", "true", "false"));
     }
-    frob_fsim::require(&[Group::Referee])
+    #[cfg(feature = "referee")]
+    frob_fsim::require(&[frob_fsim::Group::Referee])
         .map_err(|r| refused("FROB-REF-790", RefusalFields::of(&r)))?;
     #[cfg(feature = "referee")]
     return referee::execute(cx, req);
@@ -62,8 +62,43 @@ fn run(
         let _ = cx;
         Err(refused(
             "FROB-REF-790",
-            RefusalFields::of(&frob_fsim::group_absent_refusal(Group::Referee)),
+            RefusalFields::of(&referee_group_absent()),
         ))
+    }
+}
+
+/// `FROB-REF-790` for a build without the `referee` feature (UBR-03).
+///
+/// Such a build links neither `frob-fsim` nor `frob-chronicle`, so no airlock group is compiled
+/// into the verb layer: the fields are the ones `frob_fsim::group_absent_refusal(Group::Referee)`
+/// writes, with `observed = "none"`.
+#[cfg(not(feature = "referee"))]
+fn referee_group_absent() -> frob_core::refusal::Refusal {
+    frob_core::refusal::Refusal::new(
+        frob_core::refusal::RefusalCode::FrobRef790,
+        "airlock feature group `referee` is not compiled into this binary",
+        "foundation/referee/compiled",
+        "none",
+        "referee",
+        "airlock-group",
+        RetryPolicy::AfterChange,
+        Vec::new(),
+    )
+}
+
+#[cfg(all(test, not(feature = "referee")))]
+mod without_referee_tests {
+    use frob_core::refusal::{RefusalCode, RetryPolicy};
+
+    #[test]
+    fn sim_run_without_referee_feature_returns_790() {
+        let r = super::referee_group_absent();
+        assert_eq!(r.code, RefusalCode::FrobRef790);
+        assert_eq!(r.pointer, "foundation/referee/compiled");
+        assert_eq!(r.observed, "none");
+        assert_eq!(r.required, "referee");
+        assert_eq!(r.unit, "airlock-group");
+        assert_eq!(r.retry, RetryPolicy::AfterChange);
     }
 }
 

@@ -26,12 +26,13 @@ frob-core = { path = "../frob-core", features = ["test-support"] }
 frob-core = { path = "../frob-core" }
 
 [features]
-# UBR-03: keep volatile `frob-fsim/referee` opt-in (`--features referee`) so default
-# verb/operator/xtask/weights/worldmodel builds stay isolated from `../frankensim` churn.
+# UBR-03: the FrankenSim airlock (`frob-fsim`) and Chronicle (`frob-chronicle`, which enables the
+# fsim `ledger` group) are linked only by the opt-in `referee` feature, so default
+# verb/operator/xtask/weights/worldmodel builds compile no volatile `../frankensim` crate.
 default = ["handlers"]
 registry-only = []
-handlers = ["dep:frob-chronicle", "dep:frob-fsim", "dep:frob-weights", "dep:frob-worldmodel"]
-referee = ["handlers", "frob-fsim/referee"]
+handlers = ["dep:frob-weights", "dep:frob-worldmodel"]
+referee = ["handlers", "dep:frob-chronicle", "dep:frob-fsim", "frob-fsim/referee"]
 conformance = []
 # Planted defects for GATE-TETHER-03 and GATE-TETHER-02 negative controls (N32a-03, NJL-01); never enabled in a build.
 gauntlet-mutations = []

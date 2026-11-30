@@ -1666,5 +1666,5 @@ fn rollout(
         ("hardware_safety_signoff", Tree::Bool(false)),
         ("sim_to_real_certified", Tree::Bool(false)),
     ]);
-    completed_envelope("wm.rollout", &body, DetClass::D2Repeat)
+    completed_envelope("wm.rollout", &body, DetClass::D2PerBackend)
 }

@@ -1,0 +1,307 @@
+"""Real subprocess tests for the Track-A worker; all model data is synthetic.
+
+These tests exercise the shipped worker and its files, not a stand-in worker.
+They do not constitute verification of a released Nexar checkpoint.
+"""
+
+import importlib.util
+import json
+import os
+from pathlib import Path
+import select
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[3]
+WORKER = ROOT / "scripts/workers/nexar_wm_worker.py"
+BLAKE3_PATH = ROOT / "tools/oracle/design_canon/blake3_ref.py"
+SPEC = importlib.util.spec_from_file_location("worker_test_blake3", BLAKE3_PATH)
+BLAKE3 = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(BLAKE3)
+
+
+def frame(value):
+    body = json.dumps(value, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return struct.pack("<I", len(body)) + body
+
+
+def npy_bytes(values, shape):
+    """Construct an independent NPY v1 fixture using the public file layout."""
+    header = repr({"descr": "<f8", "fortran_order": False, "shape": shape})
+    header += " " * ((64 - (10 + len(header) + 1) % 64) % 64) + "\n"
+    encoded = header.encode("ascii")
+    return (
+        b"\x93NUMPY\x01\x00"
+        + struct.pack("<H", len(encoded))
+        + encoded
+        + struct.pack("<" + "d" * len(values), *values)
+    )
+
+
+class WorkerProtocolTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="frob-wm-protocol-")
+        self.addCleanup(self.temp.cleanup)
+        self.scratch = Path(self.temp.name)
+        self.frames = self.scratch / "frames.npy"
+        self.frames.write_bytes(npy_bytes([0.5] * 64, (16, 4)))
+        self.digest = BLAKE3.hash_hex(self.frames.read_bytes())
+
+    def start_worker(self, *extra):
+        proc = subprocess.Popen(
+            [
+                sys.executable,
+                str(WORKER),
+                "--mode", "synthetic",
+                "--serve",
+                "--scratch-dir", str(self.scratch),
+                *extra,
+            ],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            bufsize=0,
+        )
+
+        def cleanup():
+            if proc.poll() is None:
+                proc.kill()
+            proc.communicate(timeout=5)
+
+        self.addCleanup(cleanup)
+        return proc
+
+    def read_response(self, proc):
+        # This is a protocol deadline, not a latency gate. Allow cold process
+        # startup on a busy test host without allowing an unbounded pipe read.
+        deadline = time.monotonic() + 15
+
+        def read_exact(size):
+            result = bytearray()
+            while len(result) < size:
+                left = deadline - time.monotonic()
+                if left <= 0 or not select.select([proc.stdout], [], [], left)[0]:
+                    self.fail("worker did not return a complete framed response within 15s")
+                chunk = os.read(proc.stdout.fileno(), size - len(result))
+                if not chunk:
+                    detail = proc.stderr.read().decode("utf-8", errors="replace")
+                    self.fail("worker closed stdout before response: " + detail)
+                result.extend(chunk)
+            return bytes(result)
+
+        size = struct.unpack("<I", read_exact(4))[0]
+        self.assertLessEqual(size, 1024 * 1024)
+        raw = read_exact(size)
+        result = json.loads(raw)
+        self.assertEqual(raw, json.dumps(result, sort_keys=True, separators=(",", ":")).encode())
+        self.assertEqual(result["schema"], "frob.wm.ipc/1")
+        self.assertEqual(result["authorization"], {
+            "execution_authorized": False,
+            "hardware_safety_signoff": False,
+            "sim_to_real_certified": False,
+        })
+        return result
+
+    def request(self, proc, request):
+        proc.stdin.write(frame(request))
+        proc.stdin.flush()
+        return self.read_response(proc)
+
+    def job(self, kind="infer", job_id="window-1", **changes):
+        value = {
+            "schema": "frob.wm.ipc/1",
+            "job": kind,
+            "job_id": job_id,
+            "inputs": [{"name": "frames.npy", "blake3": self.digest}] if kind == "infer" else [],
+            "params": {
+                "seed": 42,
+                "tap_layers": ["block_mid", "block_final"],
+                "init": "pretrained",
+                "init_seed": 0,
+            } if kind == "infer" else {},
+            "output_quota_bytes": 1024 * 1024,
+        }
+        value.update(changes)
+        return value
+
+    def assert_refusal(self, response):
+        self.assertNotEqual(response["status"], "ok")
+        self.assertEqual(response["outputs"], [])
+        self.assertEqual(response["error"]["code"], "FROB-REF-513")
+        self.assertNotIn(str(self.scratch), json.dumps(response))
+
+    def test_ipc_describe_repeated_infer_and_shutdown_keep_one_process(self):
+        proc = self.start_worker()
+        description = self.request(proc, self.job("describe", "describe-1"))
+        self.assertEqual(description["status"], "ok")
+        self.assertEqual(description["model_mode"], "synthetic")
+        self.assertEqual(description["outputs"], [])
+        self.assertIn("heads", description["description"])
+        first = self.request(proc, self.job())
+        second = self.request(proc, self.job(job_id="window-2"))
+        for response in (first, second):
+            self.assertEqual(response["status"], "ok")
+            self.assertEqual(response["model_mode"], "synthetic")
+            self.assertIsNone(proc.poll())
+            self.assertGreater(response["speed_mps"], 0)
+            self.assertGreaterEqual(response["collision_risk"], 0)
+            self.assertLessEqual(response["collision_risk"], 1)
+            self.assertEqual(len(response["outputs"]), 2)
+            for output in response["outputs"]:
+                self.assertEqual(Path(output["name"]).name, output["name"])
+                data = (self.scratch / output["name"]).read_bytes()
+                self.assertEqual(output["bytes"], len(data))
+                self.assertEqual(output["blake3"], BLAKE3.hash_hex(data))
+                self.assertTrue(data.startswith(b"\x93NUMPY\x01\x00"))
+        self.assertEqual(first["speed_mps"], second["speed_mps"])
+        self.assertEqual(first["collision_risk"], second["collision_risk"])
+        self.assertEqual(
+            [item["blake3"] for item in first["outputs"]],
+            [item["blake3"] for item in second["outputs"]],
+        )
+        stopped = self.request(proc, self.job("shutdown", "stop-1"))
+        self.assertEqual(stopped["status"], "ok")
+        self.assertEqual(proc.wait(timeout=5), 0)
+        self.assertEqual(proc.stdout.read(), b"")
+
+    def test_ipc_legacy_one_shot_preserves_filenames_and_exits_with_open_stdin(self):
+        proc = subprocess.Popen(
+            [sys.executable, str(WORKER), "--mode", "synthetic"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0,
+        )
+
+        def cleanup():
+            if proc.poll() is None:
+                proc.kill()
+            proc.communicate(timeout=5)
+
+        self.addCleanup(cleanup)
+        out_dir = self.scratch / "legacy-output"
+        response = self.request(proc, {
+            "schema": "frob.wm.ipc/1",
+            "frames_npy": str(self.frames),
+            "out_dir": str(out_dir),
+            "seed": "18446744073709551615",
+            "tap_layers": ["encoder/block_0", "block_final"],
+        })
+        self.assertEqual(response["model_mode"], "synthetic")
+        self.assertEqual(proc.wait(timeout=5), 0)
+        self.assertTrue((out_dir / "encoder_block_0.npy").is_file())
+        self.assertTrue((out_dir / "block_final.npy").is_file())
+        self.assertEqual(proc.stdout.read(), b"")
+
+    def test_ipc_digest_mismatch_does_not_poison_following_request(self):
+        proc = self.start_worker()
+        response = self.request(proc, self.job(inputs=[{"name": "frames.npy", "blake3": "0" * 64}]))
+        self.assert_refusal(response)
+        self.assertEqual(response["status"], "input-digest-mismatch")
+        self.assertEqual(sorted(p.name for p in self.scratch.iterdir()), ["frames.npy"])
+        good = self.request(proc, self.job(job_id="good-after-mismatch"))
+        self.assertEqual(good["status"], "ok")
+
+    def test_ipc_quota_refuses_before_publishing_any_output(self):
+        proc = self.start_worker()
+        response = self.request(proc, self.job(output_quota_bytes=1))
+        self.assert_refusal(response)
+        self.assertEqual(sorted(p.name for p in self.scratch.iterdir()), ["frames.npy"])
+
+    def test_ipc_scratch_names_cannot_escape_or_select_symlinks(self):
+        proc = self.start_worker()
+        (self.scratch / "link.npy").symlink_to(self.frames)
+        for index, name in enumerate(("../frames.npy", "/tmp/frames.npy", "a/b.npy", "a\\b.npy", "..", "link.npy")):
+            with self.subTest(name=name):
+                response = self.request(proc, self.job(
+                    job_id=f"unsafe-{index}", inputs=[{"name": name, "blake3": self.digest}],
+                ))
+                self.assert_refusal(response)
+
+    def test_ipc_duplicate_output_names_are_refused_before_writing(self):
+        proc = self.start_worker()
+        for taps in (["block", "block"], ["a/b", "a_b"], ["Block", "block"]):
+            with self.subTest(taps=taps):
+                job = self.job(params={"seed": 42, "tap_layers": taps, "init": "pretrained", "init_seed": 0})
+                self.assert_refusal(self.request(proc, job))
+        self.assertEqual(sorted(p.name for p in self.scratch.iterdir()), ["frames.npy"])
+
+    def test_ipc_existing_outputs_are_not_overwritten(self):
+        proc = self.start_worker()
+        request = self.job()
+        first = self.request(proc, request)
+        self.assertEqual(first["status"], "ok")
+        paths = [self.scratch / item["name"] for item in first["outputs"]]
+        original = [p.read_bytes() for p in paths]
+        self.assert_refusal(self.request(proc, request))
+        self.assertEqual([p.read_bytes() for p in paths], original)
+
+    def test_ipc_seed_is_a_u64_not_a_lossy_float_or_bool(self):
+        proc = self.start_worker()
+        for value in (-1, 2**64, 1.5, True, "-1", "1.5", "18446744073709551616"):
+            with self.subTest(seed=value):
+                params = {"seed": value, "tap_layers": [], "init": "pretrained", "init_seed": 0}
+                self.assert_refusal(self.request(proc, self.job(params=params)))
+        for index, value in enumerate((0, 2**64 - 1, "18446744073709551615")):
+            params = {"seed": value, "tap_layers": [], "init": "pretrained", "init_seed": 0}
+            self.assertEqual(self.request(proc, self.job(job_id=f"valid-{index}", params=params))["status"], "ok")
+
+    def test_ipc_unknown_jobs_and_unavailable_random_initialization_are_explicit(self):
+        proc = self.start_worker()
+        for kind in ("shell", "infer-edit", "download"):
+            self.assert_refusal(self.request(proc, self.job(kind=kind)))
+        params = {"seed": 42, "tap_layers": [], "init": "random", "init_seed": 0}
+        self.assert_refusal(self.request(proc, self.job(params=params)))
+
+    def test_ipc_host_paths_are_not_accepted_by_persistent_protocol(self):
+        proc = self.start_worker()
+        legacy = {"schema": "frob.wm.ipc/1", "frames_npy": str(self.frames), "out_dir": str(self.scratch)}
+        self.assert_refusal(self.request(proc, legacy))
+        self.assert_refusal(self.request(proc, self.job(command="ignored-shell-command")))
+
+    def test_ipc_malformed_json_is_refused_then_stream_recovers(self):
+        proc = self.start_worker()
+        bodies = (
+            b"[]",
+            b"null",
+            b"\xff",
+            b'{"schema":"frob.wm.ipc/1","schema":"frob.wm.ipc/1"}',
+            b'{"schema":"frob.wm.ipc/1","params":{"seed":1,"\\u0073eed":2}}',
+            b'{"schema":"frob.wm.ipc/1","params":{"seed":NaN}}',
+        )
+        for body in bodies:
+            with self.subTest(body=body):
+                proc.stdin.write(struct.pack("<I", len(body)) + body)
+                proc.stdin.flush()
+                self.assert_refusal(self.read_response(proc))
+        self.assertEqual(self.request(proc, self.job("describe", "after-bad-json"))["status"], "ok")
+
+    def test_ipc_fragmented_frames_and_eof_work_without_shutdown(self):
+        proc = self.start_worker()
+        data = frame(self.job("describe", "fragmented"))
+        for piece in (data[:1], data[1:3], data[3:9], data[9:]):
+            proc.stdin.write(piece)
+            proc.stdin.flush()
+        self.assertEqual(self.read_response(proc)["status"], "ok")
+        proc.stdin.close()
+        proc.stdin = None
+        self.assertEqual(proc.wait(timeout=5), 0)
+        self.assertEqual(proc.stdout.read(), b"")
+
+    def test_ipc_fatal_framing_has_bounded_sanitized_errors(self):
+        for payload in (b"\x01\x00", struct.pack("<I", 1024 * 1024 + 1), struct.pack("<I", 9) + b"{}"):
+            with self.subTest(payload=payload):
+                proc = subprocess.run(
+                    [sys.executable, str(WORKER), "--serve", "--scratch-dir", str(self.scratch)],
+                    input=payload, capture_output=True, timeout=15,
+                )
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertEqual(proc.stdout, b"")
+                self.assertNotIn(b"Traceback", proc.stderr)
+                self.assertNotIn(str(self.scratch).encode(), proc.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -610,8 +610,14 @@ mod tests {
             .map(|s| vec![0.5 * (s[0][0] + s[1][0]), 0.0])
             .collect();
         let mmd_pool = unbiased_gaussian_mmd2(&p_pool, &q_pool, 1.0).unwrap();
+        let mmd_self = unbiased_gaussian_mmd2(&p_pool, &p_pool, 1.0).unwrap();
         let mmd_spatial = spatial_token_mmd2(&p_tok, &q_tok, 1.0).unwrap();
-        assert!(mmd_pool.abs() < 1e-9, "pooled should cancel: {mmd_pool}");
+        // Pooled representations are identical, so the U-statistic matches the exact
+        // self-MMD_u^2(P, P) = -(2/n)(1 - k_off) <= 0 while spatial tokens catch the shift.
+        assert!(
+            mmd_pool <= 0.0 && (mmd_pool - mmd_self).abs() < 1e-15,
+            "pooled should cancel identically to self-MMD^2: mmd_pool={mmd_pool} mmd_self={mmd_self}"
+        );
         assert!(
             mmd_spatial > 0.5,
             "spatial must catch localized shift: {mmd_spatial}"

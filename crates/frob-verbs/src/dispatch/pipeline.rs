@@ -880,8 +880,7 @@ fn common_arguments(common: &CommonArgs) -> Vec<(String, Tree)> {
         ),
         (
             "on_cancel",
-            (common.on_cancel == OnCancel::Cancel)
-                .then(|| Tree::Str("cancel_job".to_owned())),
+            (common.on_cancel == OnCancel::Cancel).then(|| Tree::Str("cancel_job".to_owned())),
         ),
         (
             "envelope_scope",
@@ -907,7 +906,9 @@ fn common_from_arguments(arguments: &Tree, controls: &BTreeSet<&str>) -> CommonA
         idempotency_key: string("idempotency_key"),
         budget: value("budget").cloned(),
         sync_wait_ms: value("sync_wait_ms").and_then(Tree::as_int53),
-        estimate_only: value("estimate_only").and_then(Tree::as_bool).unwrap_or(false),
+        estimate_only: value("estimate_only")
+            .and_then(Tree::as_bool)
+            .unwrap_or(false),
         on_cancel: match value("on_cancel").and_then(Tree::as_str) {
             Some("cancel_job") => OnCancel::Cancel,
             _ => OnCancel::Leave,

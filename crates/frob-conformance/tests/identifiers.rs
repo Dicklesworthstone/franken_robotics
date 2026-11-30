@@ -325,14 +325,14 @@ fn gate_and_open_code_counts() {
     assert!(gate_codes.contains("WM"));
     assert_eq!(gate_codes.len() - 1, 31);
 
-    // 31 open-question codes in the plan.
+    // 31 plan open-question codes + WSP + WM (ADR-WS-09) = 33.
     assert_eq!(
         open_codes.len(),
-        31,
-        "expected 31 open-question codes, got {}: {open_codes:?}",
+        33,
+        "expected 33 open-question codes (31 plan + WSP + WM), got {}: {open_codes:?}",
         open_codes.len()
     );
-    for expected in ["WS", "SAFE", "NUM", "PERF", "SUITE", "PROG"] {
+    for expected in ["WS", "SAFE", "NUM", "PERF", "SUITE", "PROG", "WSP", "WM"] {
         assert!(
             open_codes.contains(expected),
             "open codes must contain chapter code {expected}"

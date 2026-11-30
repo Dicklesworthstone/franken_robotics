@@ -247,6 +247,11 @@ impl LieGroup for Se3 {
         Self::from_parts(rotation, translation).map_err(LieError::from)
     }
 
+    #[inline]
+    fn cay_step(self, velocity: Self::Algebra, h: f64) -> Result<Self, LieError> {
+        crate::steps::se3_step(self, velocity, h)
+    }
+
     fn cay_inv(self) -> Result<Self::Algebra, LieError> {
         let rotation = self.rotation();
         let p = self.translation();

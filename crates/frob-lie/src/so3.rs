@@ -141,6 +141,11 @@ impl LieGroup for So3 {
     }
 
     #[inline]
+    fn cay_step(self, velocity: Self::Algebra, h: f64) -> Result<Self, LieError> {
+        crate::steps::so3_step(self, velocity, h)
+    }
+
+    #[inline]
     fn cay_inv(self) -> Result<Self::Algebra, LieError> {
         check_cut(self, None, LOG_CUT_MARGIN_RAD, "So3::cay_inv")?;
         let q = self.as_quat();

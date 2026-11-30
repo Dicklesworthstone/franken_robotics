@@ -9,6 +9,8 @@ use std::fmt;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u16)]
 pub enum RefusalCode {
+    /// FROB-REF-212 (§13.2): Cayley body-frame update exceeds the angular displacement bound: the exact value of (omega dot omega) * h^2 is greater than the stored binary64 constant nearest 0.04; returns a substep count and a substep duration that passes the same admission predicate
+    FrobRef212 = 212,
     /// FROB-REF-213 (§13.9): Logarithm, inverse Cayley map, or inverse differential requested within the stated margin of a rotation chart cut; returns the original element, margin, requested chart and covering charts
     FrobRef213 = 213,
     /// FROB-REF-247 (§35.11): Determinism class not attainable on requested placement (e.g. bit-equality replay on a D3 device family, or fork on a family without a current batch-independence record); admission-time check (distinct from snapshot restore across profiles FROB-REF-894); pointer verb and placement; observed attained class and record; required class and use
@@ -168,6 +170,7 @@ pub enum RefusalCode {
 impl RefusalCode {
     /// All registered refusal codes ordered by family, then numerically.
     pub const ALL: &'static [Self] = &[
+        Self::FrobRef212,
         Self::FrobRef213,
         Self::FrobRef247,
         Self::FrobRef248,
@@ -268,6 +271,7 @@ impl RefusalCode {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
+            Self::FrobRef212 => "FROB-REF-212",
             Self::FrobRef213 => "FROB-REF-213",
             Self::FrobRef247 => "FROB-REF-247",
             Self::FrobRef248 => "FROB-REF-248",
@@ -352,6 +356,7 @@ impl RefusalCode {
     #[must_use]
     pub fn parse(code: &str) -> Option<Self> {
         match code {
+            "FROB-REF-212" => Some(Self::FrobRef212),
             "FROB-REF-213" => Some(Self::FrobRef213),
             "FROB-REF-247" => Some(Self::FrobRef247),
             "FROB-REF-248" => Some(Self::FrobRef248),

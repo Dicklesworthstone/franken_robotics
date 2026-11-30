@@ -754,6 +754,52 @@ pub fn validate_bundle_value(
     // =========================================================================
     let q_bytes = offered_query_bytes.unwrap_or_else(|| query.bytes.as_bytes());
     validate_query_match(q_bytes, &claim_basic, &domain, &assumptions, &plant, limits)?;
+    if kind_row.status() == KindStatus::Enabled {
+        if kind_row.name() == "rational-ldlt" {
+            for key in ["equations_dag", "receipt"] {
+                if val.get("proof").and_then(|p| p.get(key)).is_some() {
+                    return Err(RuleRejection::new(
+                        RuleId::SchemaUnknownField,
+                        format!("proof.{key}"),
+                        "field is outside the rational-ldlt fixed-instance profile",
+                    ));
+                }
+            }
+        }
+        // An offered query must not replace the statement committed by the bundle.
+        // For implemented kinds compare the whole query, including its typed inputs.
+        validate_query_match(
+            query.bytes.as_bytes(),
+            &claim_basic,
+            &domain,
+            &assumptions,
+            &plant,
+            limits,
+        )?;
+        let embedded = parse_canonical(query.bytes.as_bytes(), limits).map_err(|e| {
+            RuleRejection::new(
+                RuleId::QueryMismatch,
+                "query.bytes",
+                format!("embedded query must be canonical JSON: {e}"),
+            )
+        })?;
+        if let Some(offered) = offered_query_bytes {
+            let offered = parse_non_canonical(offered, limits).map_err(|e| {
+                RuleRejection::new(
+                    RuleId::QueryMismatch,
+                    "query.bytes",
+                    format!("offered query is not valid JSON: {e}"),
+                )
+            })?;
+            if serialize_canonical(&offered) != serialize_canonical(&embedded) {
+                return Err(RuleRejection::new(
+                    RuleId::QueryMismatch,
+                    "query.bytes",
+                    "offered query differs from the complete embedded query",
+                ));
+            }
+        }
+    }
 
     // =========================================================================
     // RULE 5: Side conditions, typed fields, and format rules R1–R4
@@ -896,28 +942,48 @@ pub fn validate_bundle_value(
 
 /// Dispatch a validated bundle to its kind checker (step after generic rules 1–6).
 pub fn dispatch_validated(validated: &ValidatedBundle) -> crate::Verdict {
+    dispatch_validated_with_values(validated, &COMPILED_LIMITS).0
+}
+
+pub(crate) fn dispatch_validated_with_values(
+    validated: &ValidatedBundle,
+    limits: &Limits,
+) -> (crate::Verdict, Option<JsonValue>) {
     let (Some(row), Some(scope)) = (validated.kind_row, validated.scope) else {
         // Only reachable under `shortcut-accept-on-hashes` negative-control build.
-        return crate::Verdict::Accept;
+        return (crate::Verdict::Accept, None);
     };
-    match dispatch(row.name(), row.version(), scope) {
-        Ok(_checker) => crate::Verdict::Accept,
-        Err(CheckVerdict::Accept) => crate::Verdict::Accept,
-        Err(CheckVerdict::Reject {
+    let outcome = match dispatch(row.name(), row.version(), scope) {
+        Ok(checker) => checker.check_bundle(&validated.bundle, limits),
+        Err(verdict) => crate::kinds::registry::CheckOutcome {
+            verdict,
+            path: "proof.kind".to_string(),
+            recomputed_values: None,
+        },
+    };
+    let verdict = match outcome.verdict {
+        CheckVerdict::Accept => crate::Verdict::Accept,
+        CheckVerdict::Reject {
             rule,
             refusal,
             message,
             ..
-        }) => crate::Verdict::Reject {
+        } => crate::Verdict::Reject {
             rule: rule.as_str(),
             refusal,
-            path: "proof.kind".to_string(),
+            path: outcome.path,
             message,
         },
-        Err(CheckVerdict::Unsupported { kind, message, .. }) => {
+        CheckVerdict::Unsupported { kind, message, .. } => {
             crate::Verdict::Unsupported { kind, message }
         }
-    }
+    };
+    let values = if verdict.is_accept() {
+        outcome.recomputed_values
+    } else {
+        None
+    };
+    (verdict, values)
 }
 
 // ---------------------------------------------------------------------------

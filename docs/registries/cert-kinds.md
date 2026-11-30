@@ -2,7 +2,7 @@
 
 - **Registry version:** `frob.cert.kinds/1`
 - **Registered proof kinds:** `27`
-- **Enabled checkers in this build:** `0`
+- **Enabled checkers in this build:** `1`
 - **Determinism class:** `D0`
 - **Authority:** Generated directly from `crates/frob-cert/src/kinds/registry.rs` (`cargo run -p frob-cert --example kind_registry -- --doc`). Do not edit by hand.
 
@@ -11,7 +11,7 @@
 | Kind | Version | Cap | Tier | Scope | Status | Checker | Side Conditions | What the auditor recomputes |
 |---|---:|---|---|---|---|---|---|---|
 | `poly-identity` | 1 | Certified | S | kernel, analysis | `not-implemented` | BD-027 | - | Normal-form equality of two polynomial expressions over Q |
-| `rational-ldlt` | 1 | Certified | S | kernel, analysis | `not-implemented` | BD-027 | - | Exact LDL^T with positive pivots |
+| `rational-ldlt` | 1 | Certified | S | kernel, analysis | `enabled` | BD-027 | - | Exact LDL^T with positive pivots |
 | `interval-box` | 1 | Certified | F | mission | `not-implemented` | BD-132 | - | Outward-rounded enclosure of a constraint over a box (split set at most six parameters) |
 | `interval-root` | 1 | Certified | F | kernel, analysis | `not-implemented` | N12-16 | - | Existence and uniqueness of a root in a box |
 | `taylor-box` | 1 | Certified | F | mission | `not-implemented` | N12-16 | - | The enclosure of a constraint over a box by a Taylor model: remainder bound and range |

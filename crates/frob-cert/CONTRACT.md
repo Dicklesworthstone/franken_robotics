@@ -15,6 +15,7 @@
 
 - Library verdicts (`Verdict::Accept`, `Verdict::Reject { rule, refusal, path, message }`, `Verdict::Unsupported { kind, message }`) together with the canonical BLAKE3 digest, the compiled limits table, and the trusted-base statement.
 - Re-serialized canonical JSON bytes (byte-identical to any accepted canonical input; PO-LEMMA-01, KA-222).
+- Accepting `rational-ldlt` bundles include independently recomputed exact pivots in `AuditReport.recomputed_values` and the JSON report's `recomputed_values.pivots` array.
 - `frob-verify` text or JSON verdict report on stdout, optional canonical re-serialization to `--reserialize <path>`, and exit codes: `0` (all accepted), `2` (none rejected, at least one unsupported), `3` (any rejected, unreadable input, or usage error).
 
 ## 4. Invariants
@@ -24,7 +25,7 @@
 - **Process/network/environment isolation:** No use of `std::net`, `std::process::Command`, or environment-variable readers (`std::env::var*`, `std::env::current_dir`, `std::env::temp_dir`); library modules contain no `std::env` references at all.
 - **No floating point:** Neither `f32` nor `f64` appears anywhere in `frob-cert`. All arithmetic is exact arbitrary-precision integer/rational arithmetic or outward-rounded dyadic interval arithmetic (`frob-cert/dyadic-1`).
 - **Canonical uniqueness:** Accepted JSON inputs have no UTF-8 BOM, no insignificant whitespace, no trailing newline, unique decoded member names at every level, keys in ascending Unicode code-point order, minimal string escapes (`\"`, `\\`, `\u00XX` lowercase for `< 0x20`), and integers within `±(2^53 - 1)` only.
-- **Closed proof-kind dispatch:** Unknown or unregistered proof kinds are rejected (`kind.unknown`), never accepted on hash consistency alone.
+- **Closed proof-kind dispatch:** Unknown or unregistered proof kinds are rejected (`kind.unknown`), never accepted on hash consistency alone. An enabled checker executes after envelope validation; schema-less proof snippets cannot bypass the envelope or statement binding.
 - **Strict resource bounds:** Every integer operand/result above `16,384` bits, JSON depth above `64`, numeric count above `1,000,000`, or bundle file above `64 MiB` fails closed with `limits.exceeded`.
 
 ## 5. Refusals
@@ -34,6 +35,8 @@
 - `json.bom`, `json.syntax`, `json.duplicate-key`, `json.key-order`, `json.whitespace`, `json.escape`: canonical JSON violations.
 - `num.float-in-bundle`, `num.int-range`, `num.int-form`, `num.rational-form` (`FROB-REF-849`): malformed or non-exact certificate arithmetic (floating-point JSON numbers, integers outside `±(2^53 - 1)`, leading zeros, `-0`, non-reduced rationals, non-positive denominators, `"p/1"` slash form).
 - `kind.unknown`: bundle names an unknown or unregistered proof kind.
+- `rational-ldlt.check-failed`: the matrix is empty, nonsquare, asymmetric, or has a zero or negative exact pivot, or the requested matrix property is outside the checker payload's closed claim.
+- `query.mismatch`: an implemented proof's complete offered query differs from its embedded query, or its matrix statement/model does not match the checked payload and declared model.
 
 ## 6. Determinism Class
 
@@ -41,7 +44,7 @@
 
 ## 7. Evidence Class of Outputs
 
-The auditor produces **verdicts**, not claims. It does not run physics or attest that a real-world experiment occurred. When a proof-kind checker (added in downstream beads) accepts a bundle, the evidence class of that bundle is the class stated by the bundle capped by its proof kind's registry row. Every report states the trusted computing base: `frob-verify`, the Rust standard library, and the Rust compiler.
+The auditor produces **verdicts**, not claims. It does not run physics or attest that a real-world experiment occurred. When an implemented proof-kind checker accepts a bundle, the evidence class of that bundle is the class stated by the bundle capped by its proof kind's registry row. Every report states the trusted computing base: `frob-verify`, the Rust standard library, and the Rust compiler.
 
 ## 8. Validity Domain
 
@@ -50,18 +53,73 @@ The auditor produces **verdicts**, not claims. It does not run physics or attest
 - Outward-rounded dyadic intervals `m * 2^-p` (`frob-cert/dyadic-1`) for operations: addition, subtraction, negation, multiplication, division excluding zero, non-negative integer powers, non-negative square root, absolute value, minimum, and maximum.
 - Cryptographic BLAKE3 hashing in plain, keyed, and derive-key modes with arbitrary XOF output length.
 
+### Fixed-matrix `rational-ldlt` profile (BD-027, partial)
+
+Version 1 independently checks a nonempty symmetric rational matrix using exact
+LDL-transpose elimination without pivoting. Every pivot must be strictly positive.
+Zero pivots are rejected; this profile makes no semidefinite claim.
+
+The complete `frob.cert/1` envelope must use `claim.kind = "kernel-identity"`,
+`claim.quantifiers = []`, and `claim.horizon = "none"`, with no cost-bound,
+unresolved-mass, or auxiliary side-condition claims. Its class cannot exceed
+`Certified`, and all three no-authorization flags remain mandatory and false.
+`lineage.alpha_spend` must be empty. Alternate `proof.equations_dag` and
+`proof.receipt` fields are outside this profile and are rejected.
+
+The closed payload schema `frob.cert.payload.rational-ldlt/1` has required
+`claim` and `matrix` fields and optional `pivots`. For example:
+
+```json
+{"claim":"symmetric with positive pivots","matrix":[["2","1"],["1","2"]]}
+```
+
+Each matrix entry uses the strict slash-string encoding: a reduced `"p/q"` with
+positive denominator, or `"p"` for an integer. Rational-pair arrays and JSON
+numbers are not matrix entries. Optional supplied pivots must be a dimension-matched
+array of canonical rational strings. They are annotations: the checker recomputes
+all pivots and neither trusts nor copies the supplied values into its result.
+
+`query.bytes` must be canonical JSON with exactly the keys `assumptions`,
+`domain`, `model`, `policy_class`, `quantifiers`, `schema`, and `statement`.
+Its schema is `frob.kernel.query/1`; its model equals `plant.model`. The closed
+statement contains `schema = "frob.cert.payload.rational-ldlt/1"` and the exact
+`claim` and `matrix` from the payload. The generic envelope rules also compare
+quantifiers, domain, assumptions, and the policy-class digest. When an external
+query is supplied, its entire canonical value must equal the embedded query.
+These checks certify the supplied matrix property; deriving that matrix from a
+physical model, a theorem card, or an energy claim requires additional checkers.
+
+`proof.primitive_equations` must contain exactly, in order:
+
+1. `A = transpose(A)`
+2. `A = L*diag(d)*transpose(L)`
+3. `diag(L) = 1`
+4. `d > 0`
+
+The matrix dimension is at most `64`, bounding cubic exact elimination. Matrix
+entries plus optional pivot annotations count against the numeric-entry limit.
+Every arithmetic operation uses the independent bounded rational implementation;
+all parsed values and intermediate rational results also respect any tighter
+caller-supplied bit limit. Limit exhaustion rejects with `limits.exceeded`.
+For the example above, the recomputed pivot report is `["2","3/2"]`.
+
+The full envelope and arithmetic are checked by `audit_bytes`; Merkle membership
+for a collection remains the responsibility of `verify_bundle_set_bytes` and
+the CLI's existing bundle-set verification.
+
 ## 9. Oracles
 
 - **BLAKE3 (`KA-223`):** Official BLAKE3 published test vectors checked in under `tests/vectors/blake3_official_vectors.json` (plain, keyed, and derive-key modes with extended 131-byte output across all standard boundary input lengths).
 - **Exact arithmetic (`PO-AUGUR-02`):** Independent in-crate schoolbook reference implementation in `tests/` differential-tested across `10^6` seeded random operations and fixture certificate values.
 - **Interval outward rounding (`PO-AUGUR-03`):** Property tests verifying that exact rational results lie inside every computed dyadic enclosure and that each bound is within 1 ULP (`2^-p`) of the exact bound, plus the stance-dual worked case (`[14/3, 6]` vs `[47/10, 6]` at `2^-40`).
 - **Canonical round-trip (`KA-222`):** Byte-exact re-serialization and negative-control mutation builds (`nc-skip-key-order`, `nc-interval-mul-nearest`, `nc-dup-key-first-wins`).
+- **Rational LDLT (`BD-027`, partial):** `tests/rational_ldlt.rs` covers independent known answers, integer-built factorization oracles, permutations, nonpositive pivots, misleading producer annotations, strict encodings, resource limits, complete statement/query binding, and actual CLI verdicts and recomputed pivots.
 - **Cross-implementation oracles (downstream, `N12-10`):** Differential comparison in `frob-conformance` against `fs-blake3` and FrankenSymPy.
 - **Test and evidence conventions (`STD-TEST`):** All unit, property, negative-control, and end-to-end tests in `frob-cert` follow `docs/testing/CONVENTIONS.md`.
 
 ## 10. Known Gaps
 
-- The closed proof-kind registry (`frob.cert.kinds/1`, 27 kinds, `RuleId` catalogue, `FROB-REF-823` / `FROB-REF-834`, closed `claim.kind` scope table) is compiled in (`N12-02`), while individual proof-kind checkers (`BD-027`, `BD-132`, `N12-13`..`N12-19`, `N12p1-01`, `N12p2-02`, `BD-381`), full bundle schema validation (`N12-03`), and the expanded report/exit CLI (`N12-04`) land in downstream beads; unregistered kinds reject (`kind.unknown`), and registered `not-implemented` kinds return `unsupported`, never `accept`.
+- The closed proof-kind registry has 27 kinds and one enabled arithmetic checker: the fixed-matrix `rational-ldlt` profile above. Full generic envelope validation is present. The other 26 proof kinds remain `not-implemented` and return `unsupported`; unknown kinds reject. `BD-027` remains partial: polynomial identity checking, proposer-side proof production, and public proof verbs are still outstanding. Broader theorem-card and analysis applications of LDLT also require their own statement derivations.
 - Transcendental functions (`sin`, `cos`, `exp`, `log`) are intentionally outside the M0 interval set and yield `unsupported` unless rewritten in algebraic form by the producer.
 - Multiplication and division use straightforward schoolbook and Knuth Algorithm D routines (within the 12,000-line readability cap); asymptotically faster algorithms (e.g., Karatsuba) are deferred unless profiling shows a certificate budget breach.
 - The fourth clause of `GATE-WS-03` (corpus-wide verdict parity between standalone `frob-verify` and in-daemon `prove.verify`) is measured at M1 by `N25bp4-01`.

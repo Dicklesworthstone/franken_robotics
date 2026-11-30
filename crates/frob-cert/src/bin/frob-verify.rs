@@ -163,6 +163,7 @@ fn unreadable_report(rule: &'static str, message: String) -> AuditReport {
         claim_class: None,
         equations_reviewed: None,
         declared_merkle_root: None,
+        recomputed_values: None,
         verdict: Verdict::Reject {
             rule,
             refusal: None,
@@ -201,6 +202,9 @@ fn report_to_json_value(file_label: &str, report: &AuditReport) -> JsonValue {
     ));
     if let Some(kind) = &report.kind {
         entries.push(("kind".to_string(), JsonValue::Str(kind.clone())));
+    }
+    if let Some(values) = &report.recomputed_values {
+        entries.push(("recomputed_values".to_string(), values.clone()));
     }
     if let Some(schema) = &report.schema {
         entries.push(("schema".to_string(), JsonValue::Str(schema.clone())));

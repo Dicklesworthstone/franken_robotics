@@ -362,11 +362,33 @@ pub struct ProbeOutcome {
     pub verdict: CheckVerdict,
 }
 
+/// Detailed checker result, including values computed independently of the producer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckOutcome {
+    pub verdict: CheckVerdict,
+    pub path: String,
+    pub recomputed_values: Option<JsonValue>,
+}
+
 /// Trait implemented by every compiled proof-kind checker inside `frob-cert`.
 pub trait Checker: Send + Sync {
     fn kind(&self) -> &'static str;
     fn version(&self) -> u32;
+    /// Check the arithmetic payload. Bundle acceptance also requires statement binding.
     fn check(&self, payload: &JsonValue) -> CheckVerdict;
+
+    /// Check an already validated envelope and bind the arithmetic to its statement.
+    fn check_bundle(
+        &self,
+        bundle: &crate::schema::Bundle,
+        _limits: &crate::limits::Limits,
+    ) -> CheckOutcome {
+        CheckOutcome {
+            verdict: self.check(&bundle.proof.payload),
+            path: "proof.payload".to_string(),
+            recomputed_values: None,
+        }
+    }
 }
 
 const SCOPE_MISSION: &[Scope] = &[Scope::Mission];
@@ -405,7 +427,7 @@ pub const REGISTRY: &[KindRow] = &[
         recomputes: "Exact LDL^T with positive pivots",
         requires_side_conditions: &[],
         payload_schema: "frob.cert.payload.rational-ldlt/1",
-        status: KindStatus::NotImplemented,
+        status: KindStatus::Enabled,
     },
     KindRow {
         name: "interval-box",
@@ -894,6 +916,9 @@ fn dispatch_in_table(
                 row.name, row.version, row.checker_bead
             ),
         }),
+        KindStatus::Enabled if row.name == "rational-ldlt" && row.version == 1 => {
+            Ok(&super::rational_ldlt::CHECKER)
+        }
         KindStatus::Enabled => Err(CheckVerdict::Unsupported {
             kind: row.name.to_string(),
             version: row.version,

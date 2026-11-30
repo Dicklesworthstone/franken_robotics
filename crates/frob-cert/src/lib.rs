@@ -103,6 +103,8 @@ pub struct AuditReport {
     pub equations_reviewed: Option<bool>,
     /// Declared `lineage.merkle_root` when present on a validated `frob.cert/1` bundle.
     pub declared_merkle_root: Option<String>,
+    /// Exact values independently recomputed by an accepting proof-kind checker.
+    pub recomputed_values: Option<JsonValue>,
     /// Final verdict (`accept`, `reject`, or `unsupported`).
     pub verdict: Verdict,
     /// Compiled resource limits active during this audit.
@@ -148,6 +150,7 @@ pub fn audit_bytes_with_query(
                 claim_class: None,
                 equations_reviewed: None,
                 declared_merkle_root: None,
+                recomputed_values: None,
                 verdict: Verdict::Reject {
                     rule: e.rule,
                     refusal: e.refusal,
@@ -171,6 +174,7 @@ pub fn audit_bytes_with_query(
         .as_deref()
         .map(|s| blake3::domain_hash_hex(s, &canonical_bytes));
 
+    let mut recomputed_values = None;
     let (kind, claim_class, equations_reviewed, declared_merkle_root, verdict) = if canonical_only {
         (
             extract_kind(&parsed).ok().flatten(),
@@ -187,7 +191,8 @@ pub fn audit_bytes_with_query(
                 let rev = validated.bundle.review.as_ref().map(|r| r.equations_reviewed);
                 let mr = Some(validated.bundle.lineage.merkle_root.clone());
                 let k = Some(validated.bundle.proof.kind.clone());
-                let v = schema::dispatch_validated(&validated);
+                let (v, values) = schema::dispatch_validated_with_values(&validated, &limits);
+                recomputed_values = values;
                 (k, cc, rev, mr, v)
             }
             Err(rej) => (
@@ -216,6 +221,7 @@ pub fn audit_bytes_with_query(
         claim_class,
         equations_reviewed,
         declared_merkle_root,
+        recomputed_values,
         verdict,
         limits,
         interval_impl: INTERVAL_IMPL_ID,
@@ -402,7 +408,13 @@ fn dispatch_m0_kind(val: &JsonValue, schema: Option<&str>) -> (Option<String>, V
             }
 
             let verdict = match dispatch(&kind, version, scope) {
-                Ok(_checker) => Verdict::Accept,
+                Ok(_checker) => Verdict::Reject {
+                    rule: RuleId::SchemaMissingField.as_str(),
+                    refusal: None,
+                    path: "$.schema".to_string(),
+                    message: "enabled proof kinds require the complete frob.cert/1 bundle envelope"
+                        .to_string(),
+                },
                 Err(CheckVerdict::Accept) => Verdict::Accept,
                 Err(CheckVerdict::Reject {
                     rule,

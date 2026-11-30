@@ -1,0 +1,11 @@
+{
+  "missing_regime": "night_wet",
+  "neuron_indices": [
+    0
+  ],
+  "operator": "DormantNeuronInject",
+  "regimes_verified": [
+    "day_dry"
+  ],
+  "schema": "frob.weight.patch.in/1"
+}

@@ -1,0 +1,7 @@
+# synthetic: NWSP-REF FROB-REF-510 (wsp-backbone-banned-after-kill) fixture sidecar
+code = "FROB-REF-510"
+slug = "wsp-backbone-banned-after-kill"
+fixture = "ref_510.json"
+pointer = "/target_scope"
+observed = "target_scope=backbone"
+required = "target_scope=residual_slot_or_analytical"

@@ -1,0 +1,7 @@
+# synthetic: NWSP-REF FROB-REF-503 (weight-digest-mismatch) fixture sidecar
+code = "FROB-REF-503"
+slug = "weight-digest-mismatch"
+fixture = "ref_503.json"
+pointer = "/weight_id"
+observed = "b3:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+required = "b3:0000000000000000000000000000000000000000000000000000000000000000"

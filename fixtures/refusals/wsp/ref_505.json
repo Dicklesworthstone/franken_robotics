@@ -1,0 +1,6 @@
+{
+  "max_leakage": 0.142,
+  "schema": "frob.weight.project.in/1",
+  "tikhonov_lambda": 100.0,
+  "tolerance": 0.01
+}

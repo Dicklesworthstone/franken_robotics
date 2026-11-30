@@ -1,0 +1,518 @@
+//! Pure safe-Rust `f64` linear algebra for `frob-weights` and `frob-worldmodel`:
+//! dense matrices, `matmul`, exact Jacobi symmetric eigendecomposition, one-sided
+//! Jacobi SVD with canonicalized eigenvector/singular-vector signs (D2), and SVD ridge solve.
+
+use crate::WeightsError;
+
+/// Row-major dense `f64` matrix (`rows x cols`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Matrix {
+    pub rows: usize,
+    pub cols: usize,
+    pub data: Vec<f64>,
+}
+
+/// Result of symmetric eigendecomposition `A = V diag(values) V^T` (descending order).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SymEigen {
+    pub values: Vec<f64>,
+    /// Columns are unit eigenvectors (`n x n`), sign-canonicalized for determinism.
+    pub vectors: Matrix,
+}
+
+/// Thin SVD `A (m x n) = U (m x k) diag(s) Vt (k x n)` with `k = min(m, n)`, descending `s`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ThinSvd {
+    pub u: Matrix,
+    pub s: Vec<f64>,
+    pub vt: Matrix,
+}
+
+impl Matrix {
+    pub fn zeros(rows: usize, cols: usize) -> Self {
+        Self {
+            rows,
+            cols,
+            data: vec![0.0; rows.saturating_mul(cols)],
+        }
+    }
+
+    pub fn identity(n: usize) -> Self {
+        let mut m = Self::zeros(n, n);
+        for i in 0..n {
+            m.set(i, i, 1.0);
+        }
+        m
+    }
+
+    pub fn from_vec(rows: usize, cols: usize, data: Vec<f64>) -> Result<Self, WeightsError> {
+        if rows.checked_mul(cols) != Some(data.len()) {
+            return Err(WeightsError::ShapeMismatch {
+                context: "Matrix::from_vec".to_owned(),
+                expected: vec![rows, cols],
+                observed: vec![data.len()],
+            });
+        }
+        if data.iter().any(|x| !x.is_finite()) {
+            return Err(WeightsError::NonFinite {
+                context: "Matrix::from_vec".to_owned(),
+            });
+        }
+        Ok(Self { rows, cols, data })
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn get(&self, r: usize, c: usize) -> f64 {
+        self.data[r * self.cols + c]
+    }
+
+    #[inline]
+    pub fn set(&mut self, r: usize, c: usize, v: f64) {
+        self.data[r * self.cols + c] = v;
+    }
+
+    #[must_use]
+    pub fn transpose(&self) -> Self {
+        let mut out = Self::zeros(self.cols, self.rows);
+        for r in 0..self.rows {
+            for c in 0..self.cols {
+                out.set(c, r, self.get(r, c));
+            }
+        }
+        out
+    }
+
+    #[must_use]
+    pub fn frobenius_norm(&self) -> f64 {
+        self.data.iter().map(|x| x * x).sum::<f64>().sqrt()
+    }
+
+    pub fn add(&self, other: &Self) -> Result<Self, WeightsError> {
+        if self.rows != other.rows || self.cols != other.cols {
+            return Err(WeightsError::ShapeMismatch {
+                context: "Matrix::add".to_owned(),
+                expected: vec![self.rows, self.cols],
+                observed: vec![other.rows, other.cols],
+            });
+        }
+        let data = self
+            .data
+            .iter()
+            .zip(other.data.iter())
+            .map(|(a, b)| a + b)
+            .collect();
+        Ok(Self {
+            rows: self.rows,
+            cols: self.cols,
+            data,
+        })
+    }
+
+    pub fn sub(&self, other: &Self) -> Result<Self, WeightsError> {
+        if self.rows != other.rows || self.cols != other.cols {
+            return Err(WeightsError::ShapeMismatch {
+                context: "Matrix::sub".to_owned(),
+                expected: vec![self.rows, self.cols],
+                observed: vec![other.rows, other.cols],
+            });
+        }
+        let data = self
+            .data
+            .iter()
+            .zip(other.data.iter())
+            .map(|(a, b)| a - b)
+            .collect();
+        Ok(Self {
+            rows: self.rows,
+            cols: self.cols,
+            data,
+        })
+    }
+
+    #[must_use]
+    pub fn scale(&self, factor: f64) -> Self {
+        Self {
+            rows: self.rows,
+            cols: self.cols,
+            data: self.data.iter().map(|x| x * factor).collect(),
+        }
+    }
+
+    pub fn matmul(&self, rhs: &Self) -> Result<Self, WeightsError> {
+        if self.cols != rhs.rows {
+            return Err(WeightsError::ShapeMismatch {
+                context: "Matrix::matmul".to_owned(),
+                expected: vec![self.rows, self.cols],
+                observed: vec![rhs.rows, rhs.cols],
+            });
+        }
+        let mut out = Self::zeros(self.rows, rhs.cols);
+        for i in 0..self.rows {
+            for k in 0..self.cols {
+                let a = self.get(i, k);
+                if a == 0.0 {
+                    continue;
+                }
+                let out_row = &mut out.data[i * rhs.cols..(i + 1) * rhs.cols];
+                let rhs_row = &rhs.data[k * rhs.cols..(k + 1) * rhs.cols];
+                for j in 0..rhs.cols {
+                    out_row[j] += a * rhs_row[j];
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn mul_vec(&self, x: &[f64]) -> Result<Vec<f64>, WeightsError> {
+        if self.cols != x.len() {
+            return Err(WeightsError::ShapeMismatch {
+                context: "Matrix::mul_vec".to_owned(),
+                expected: vec![self.cols],
+                observed: vec![x.len()],
+            });
+        }
+        let mut y = vec![0.0; self.rows];
+        for i in 0..self.rows {
+            let row = &self.data[i * self.cols..(i + 1) * self.cols];
+            let mut acc = 0.0;
+            for j in 0..self.cols {
+                acc += row[j] * x[j];
+            }
+            y[i] = acc;
+        }
+        Ok(y)
+    }
+}
+
+/// Canonicalize the sign of a column vector so its largest-magnitude entry is positive (D2).
+pub fn canonicalize_sign(v: &mut [f64]) {
+    let mut best_idx = 0usize;
+    let mut best_abs = 0.0_f64;
+    for (i, &val) in v.iter().enumerate() {
+        let a = val.abs();
+        if a > best_abs + 1e-15 {
+            best_abs = a;
+            best_idx = i;
+        }
+    }
+    if best_abs > 0.0 && v[best_idx] < 0.0 {
+        for x in v.iter_mut() {
+            *x = -*x;
+        }
+    }
+    for x in v.iter_mut() {
+        if *x == 0.0 {
+            *x = 0.0; // clear -0.0
+        }
+    }
+}
+
+/// Exact cyclic Jacobi eigendecomposition for a real symmetric `n x n` matrix.
+///
+/// Symmetrizes `(A + A^T) / 2`, iterates Jacobi rotations until off-diagonal
+/// norm `< 1e-14`, sorts eigenvalues descending, and sign-canonicalizes eigenvectors.
+pub fn jacobi_symmetric_eigen(mat: &Matrix) -> Result<SymEigen, WeightsError> {
+    if mat.rows != mat.cols {
+        return Err(WeightsError::ShapeMismatch {
+            context: "jacobi_symmetric_eigen requires square matrix".to_owned(),
+            expected: vec![mat.rows, mat.rows],
+            observed: vec![mat.rows, mat.cols],
+        });
+    }
+    let n = mat.rows;
+    if n == 0 {
+        return Ok(SymEigen {
+            values: Vec::new(),
+            vectors: Matrix::zeros(0, 0),
+        });
+    }
+
+    let mut a = Matrix::zeros(n, n);
+    for i in 0..n {
+        for j in 0..n {
+            a.set(i, j, 0.5 * (mat.get(i, j) + mat.get(j, i)));
+        }
+    }
+    let mut v = Matrix::identity(n);
+
+    let max_sweeps = 128usize;
+    let eps = 1e-14_f64;
+
+    for _sweep in 0..max_sweeps {
+        let mut max_off = 0.0_f64;
+        for p in 0..n {
+            for q in (p + 1)..n {
+                let apq = a.get(p, q);
+                let abs_apq = apq.abs();
+                if abs_apq > max_off {
+                    max_off = abs_apq;
+                }
+                if abs_apq <= eps {
+                    continue;
+                }
+                let app = a.get(p, p);
+                let aqq = a.get(q, q);
+                let tau = (aqq - app) / (2.0 * apq);
+                let t = if tau >= 0.0 {
+                    1.0 / (tau + (1.0 + tau * tau).sqrt())
+                } else {
+                    -1.0 / (-tau + (1.0 + tau * tau).sqrt())
+                };
+                let c = 1.0 / (1.0 + t * t).sqrt();
+                let s = t * c;
+
+                a.set(p, p, app - t * apq);
+                a.set(q, q, aqq + t * apq);
+                a.set(p, q, 0.0);
+                a.set(q, p, 0.0);
+
+                for k in 0..n {
+                    if k != p && k != q {
+                        let akp = a.get(k, p);
+                        let akq = a.get(k, q);
+                        let np = c * akp - s * akq;
+                        let nq = s * akp + c * akq;
+                        a.set(k, p, np);
+                        a.set(p, k, np);
+                        a.set(k, q, nq);
+                        a.set(q, k, nq);
+                    }
+                    let vkp = v.get(k, p);
+                    let vkq = v.get(k, q);
+                    v.set(k, p, c * vkp - s * vkq);
+                    v.set(k, q, s * vkp + c * vkq);
+                }
+            }
+        }
+        if max_off <= eps {
+            break;
+        }
+    }
+
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by(|&i, &j| a.get(j, j).total_cmp(&a.get(i, i)).then_with(|| i.cmp(&j)));
+
+    let mut values = Vec::with_capacity(n);
+    let mut vectors = Matrix::zeros(n, n);
+    let mut col_buf = vec![0.0; n];
+    for (new_c, &old_c) in order.iter().enumerate() {
+        values.push(a.get(old_c, old_c));
+        for r in 0..n {
+            col_buf[r] = v.get(r, old_c);
+        }
+        canonicalize_sign(&mut col_buf);
+        for r in 0..n {
+            vectors.set(r, new_c, col_buf[r]);
+        }
+    }
+
+    Ok(SymEigen { values, vectors })
+}
+
+/// Thin SVD `A = U diag(s) Vt` via symmetric eigendecomposition on the smaller Gram matrix
+/// (or one-sided Jacobi refinement for full orthogonality on zero/small singular values).
+pub fn thin_svd(a: &Matrix) -> Result<ThinSvd, WeightsError> {
+    let m = a.rows;
+    let n = a.cols;
+    let k = m.min(n);
+    if k == 0 {
+        return Ok(ThinSvd {
+            u: Matrix::zeros(m, 0),
+            s: Vec::new(),
+            vt: Matrix::zeros(0, n),
+        });
+    }
+
+    if m >= n {
+        // Compute one-sided Jacobi SVD directly on columns of A (accurate down to tiny singular values).
+        one_sided_jacobi_svd_tall(a)
+    } else {
+        // Transpose to tall matrix A^T (n x m), compute SVD(A^T) = U_t diag(s) Vt_t,
+        // then A = Vt_t^T diag(s) U_t^T.
+        let at = a.transpose();
+        let svd_t = one_sided_jacobi_svd_tall(&at)?;
+        let u = svd_t.vt.transpose();
+        let vt = svd_t.u.transpose();
+        Ok(ThinSvd { u, s: svd_t.s, vt })
+    }
+}
+
+/// One-sided Jacobi SVD for `m >= n`: orthogonalizes columns of `B = A V` so `B = U diag(s)`.
+fn one_sided_jacobi_svd_tall(a: &Matrix) -> Result<ThinSvd, WeightsError> {
+    let m = a.rows;
+    let n = a.cols;
+    debug_assert!(m >= n);
+
+    let mut b = a.clone();
+    let mut v = Matrix::identity(n);
+
+    let tol = 1e-14_f64;
+    let max_sweeps = 128usize;
+
+    for _sweep in 0..max_sweeps {
+        let mut converged = true;
+        for p in 0..n {
+            for q in (p + 1)..n {
+                let mut alpha = 0.0_f64;
+                let mut beta = 0.0_f64;
+                let mut gamma = 0.0_f64;
+                for r in 0..m {
+                    let bp = b.get(r, p);
+                    let bq = b.get(r, q);
+                    alpha += bp * bp;
+                    beta += bq * bq;
+                    gamma += bp * bq;
+                }
+                let denom = (alpha * beta).sqrt();
+                if denom == 0.0 || gamma.abs() <= tol * denom {
+                    continue;
+                }
+                converged = false;
+                let zeta = (beta - alpha) / (2.0 * gamma);
+                let t = if zeta >= 0.0 {
+                    1.0 / (zeta + (1.0 + zeta * zeta).sqrt())
+                } else {
+                    -1.0 / (-zeta + (1.0 + zeta * zeta).sqrt())
+                };
+                let c = 1.0 / (1.0 + t * t).sqrt();
+                let s = c * t;
+
+                for r in 0..m {
+                    let bp = b.get(r, p);
+                    let bq = b.get(r, q);
+                    b.set(r, p, c * bp - s * bq);
+                    b.set(r, q, s * bp + c * bq);
+                }
+                for r in 0..n {
+                    let vp = v.get(r, p);
+                    let vq = v.get(r, q);
+                    v.set(r, p, c * vp - s * vq);
+                    v.set(r, q, s * vp + c * vq);
+                }
+            }
+        }
+        if converged {
+            break;
+        }
+    }
+
+    let mut norms = vec![0.0_f64; n];
+    for c in 0..n {
+        let mut sq = 0.0;
+        for r in 0..m {
+            let x = b.get(r, c);
+            sq += x * x;
+        }
+        norms[c] = sq.sqrt();
+    }
+
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by(|&i, &j| norms[j].total_cmp(&norms[i]).then_with(|| i.cmp(&j)));
+
+    let mut u = Matrix::zeros(m, n);
+    let mut vt = Matrix::zeros(n, n);
+    let mut s = Vec::with_capacity(n);
+    let mut u_col = vec![0.0; m];
+    let mut v_col = vec![0.0; n];
+
+    // Keep track of orthonormal columns built so far to complete any rank-deficient U columns cleanly.
+    let mut built_u: Vec<Vec<f64>> = Vec::with_capacity(n);
+
+    for (new_idx, &old_c) in order.iter().enumerate() {
+        let sigma = norms[old_c];
+        s.push(sigma);
+
+        for r in 0..n {
+            v_col[r] = v.get(r, old_c);
+        }
+        let v_before = v_col.clone();
+        canonicalize_sign(&mut v_col);
+        let flipped = v_col
+            .iter()
+            .zip(v_before.iter())
+            .any(|(a_val, b_val)| (a_val + b_val).abs() < 1e-12 && a_val.abs() > 1e-12);
+
+        if sigma > 1e-15 {
+            let sign = if flipped { -1.0 } else { 1.0 };
+            for r in 0..m {
+                u_col[r] = sign * (b.get(r, old_c) / sigma);
+            }
+        } else {
+            // Find an orthonormal basis vector via modified Gram-Schmidt against built_u.
+            u_col.fill(0.0);
+            for basis_idx in 0..m {
+                u_col.fill(0.0);
+                u_col[basis_idx] = 1.0;
+                for prev in &built_u {
+                    let dot: f64 = u_col.iter().zip(prev.iter()).map(|(x, y)| x * y).sum();
+                    for r in 0..m {
+                        u_col[r] -= dot * prev[r];
+                    }
+                }
+                let nrm: f64 = u_col.iter().map(|x| x * x).sum::<f64>().sqrt();
+                if nrm > 1e-8 {
+                    for x in &mut u_col {
+                        *x /= nrm;
+                    }
+                    break;
+                }
+            }
+        }
+        built_u.push(u_col.clone());
+        for r in 0..m {
+            u.set(r, new_idx, u_col[r]);
+        }
+        for c in 0..n {
+            vt.set(new_idx, c, v_col[c]);
+        }
+    }
+
+    Ok(ThinSvd { u, s, vt })
+}
+
+/// Exact SVD Ridge Regression solver: `w = argmin ||Z w - y||^2 + alpha ||w||^2`.
+///
+/// Uses `w = V diag(sigma_i / (sigma_i^2 + alpha)) U^T y`.
+pub fn ridge_solve_svd(z: &Matrix, y: &[f64], alpha: f64) -> Result<Vec<f64>, WeightsError> {
+    if z.rows != y.len() {
+        return Err(WeightsError::ShapeMismatch {
+            context: "ridge_solve_svd".to_owned(),
+            expected: vec![z.rows],
+            observed: vec![y.len()],
+        });
+    }
+    if !alpha.is_finite() || alpha < 0.0 {
+        return Err(WeightsError::NonFinite {
+            context: "ridge_solve_svd alpha".to_owned(),
+        });
+    }
+    let svd = thin_svd(z)?;
+    let k = svd.s.len();
+    let mut ut_y = vec![0.0; k];
+    for j in 0..k {
+        let mut dot = 0.0;
+        for i in 0..z.rows {
+            dot += svd.u.get(i, j) * y[i];
+        }
+        ut_y[j] = dot;
+    }
+    let mut scaled = vec![0.0; k];
+    for j in 0..k {
+        let sig = svd.s[j];
+        let denom = sig * sig + alpha;
+        scaled[j] = if denom > 0.0 {
+            (sig / denom) * ut_y[j]
+        } else {
+            0.0
+        };
+    }
+    let mut w = vec![0.0; z.cols];
+    for j in 0..k {
+        let factor = scaled[j];
+        for c in 0..z.cols {
+            w[c] += svd.vt.get(j, c) * factor;
+        }
+    }
+    Ok(w)
+}

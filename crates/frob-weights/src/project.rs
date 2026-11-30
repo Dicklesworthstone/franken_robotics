@@ -1,0 +1,384 @@
+//! Algebraic preservation projectors (`UWSP-02`):
+//! 1. Incremental Protected-Anchor Bank (`AnchorBank`) + Tikhonov Soft Null-Space Projector `P_lambda`
+//!    with empirical leakage gate (`FROB-REF-505`).
+//! 2. Dual Symmetry Projector: exact finite-group Reynolds averaging (`C2`, `C2xC2`),
+//!    empirical mirror-paired Procrustes intertwiner `R_flip` (`FROB-REF-509`), and
+//!    exact output-level paired anti-symmetrization (`OutputAntisym`).
+
+use frob_core::id::hash_blob;
+
+use crate::WeightsError;
+use crate::linalg::{Matrix, jacobi_symmetric_eigen, thin_svd};
+
+/// Incremental protected-anchor covariance accumulator (`C_0 = (1/N) sum z_j z_j^T`).
+///
+/// Appending every promoted patch's repaired MCW activations prevents later surgical
+/// patches from overwriting earlier fixes (incremental anchor monotonicity).
+#[derive(Debug, Clone, PartialEq)]
+pub struct AnchorBank {
+    pub dim: usize,
+    pub sample_count: usize,
+    /// Unnormalized sum `sum z_j z_j^T` (`dim x dim`) for numerically stable incremental updates.
+    gram_sum: Matrix,
+    /// Retained anchor vectors for empirical leakage checking (`FROB-REF-505`).
+    samples: Vec<Vec<f64>>,
+    /// Names of anchor batches accumulated so far.
+    pub batch_labels: Vec<String>,
+}
+
+impl AnchorBank {
+    pub fn new(dim: usize) -> Self {
+        Self {
+            dim,
+            sample_count: 0,
+            gram_sum: Matrix::zeros(dim, dim),
+            samples: Vec::new(),
+            batch_labels: Vec::new(),
+        }
+    }
+
+    /// Append a batch of anchor activation vectors (`N x dim`) to the protected bank.
+    pub fn push_batch(&mut self, label: &str, batch: &[Vec<f64>]) -> Result<(), WeightsError> {
+        for z in batch {
+            if z.len() != self.dim {
+                return Err(WeightsError::ShapeMismatch {
+                    context: format!("AnchorBank::push_batch({label})"),
+                    expected: vec![self.dim],
+                    observed: vec![z.len()],
+                });
+            }
+            if z.iter().any(|x| !x.is_finite()) {
+                return Err(WeightsError::NonFinite {
+                    context: format!("AnchorBank::push_batch({label})"),
+                });
+            }
+            for i in 0..self.dim {
+                let zi = z[i];
+                for j in 0..self.dim {
+                    let prev = self.gram_sum.get(i, j);
+                    self.gram_sum.set(i, j, prev + zi * z[j]);
+                }
+            }
+            self.samples.push(z.clone());
+            self.sample_count += 1;
+        }
+        self.batch_labels.push(label.to_owned());
+        Ok(())
+    }
+
+    #[must_use]
+    pub fn samples(&self) -> &[Vec<f64>] {
+        &self.samples
+    }
+
+    /// Mean second-moment matrix `C_0 = (1/N) sum z_j z_j^T`.
+    pub fn covariance(&self) -> Result<Matrix, WeightsError> {
+        if self.sample_count == 0 {
+            return Ok(Matrix::zeros(self.dim, self.dim));
+        }
+        Ok(self.gram_sum.scale(1.0 / (self.sample_count as f64)))
+    }
+
+    /// Content-addressed BLAKE3 digest of the bank's covariance and batch labels.
+    #[must_use]
+    pub fn digest_hex(&self) -> String {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&(self.dim as u64).to_le_bytes());
+        bytes.extend_from_slice(&(self.sample_count as u64).to_le_bytes());
+        for label in &self.batch_labels {
+            bytes.extend_from_slice(&(label.len() as u64).to_le_bytes());
+            bytes.extend_from_slice(label.as_bytes());
+        }
+        for &v in &self.gram_sum.data {
+            let clean = if v == 0.0 { 0.0 } else { v };
+            bytes.extend_from_slice(&clean.to_le_bytes());
+        }
+        hash_blob("frob.anchor_bank/1", &bytes).as_hex().to_owned()
+    }
+}
+
+/// Tikhonov Soft Null-Space Projector `P_lambda = I - U diag(mu_i / (mu_i + lambda)) U^T`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TikhonovProjector {
+    pub matrix: Matrix,
+    pub eigenvalues: Vec<f64>,
+    pub lambda: f64,
+    pub spectral_floor: f64,
+}
+
+impl TikhonovProjector {
+    /// Compute `P_lambda` from `AnchorBank` with damping `lambda >= 0.0`.
+    ///
+    /// When `lambda == 0.0`, reduces exactly to the hard orthogonal null-space projector
+    /// `U_perp U_perp^T` (zeroing modes with `mu_i > hard_zero_tol`).
+    pub fn from_anchor_bank(
+        bank: &AnchorBank,
+        lambda: f64,
+        hard_zero_tol: f64,
+    ) -> Result<Self, WeightsError> {
+        let cov = bank.covariance()?;
+        Self::from_covariance(&cov, lambda, hard_zero_tol)
+    }
+
+    /// Compute `P_lambda` directly from a symmetric covariance matrix `C_0`.
+    pub fn from_covariance(
+        cov: &Matrix,
+        lambda: f64,
+        hard_zero_tol: f64,
+    ) -> Result<Self, WeightsError> {
+        if !lambda.is_finite() || lambda < 0.0 {
+            return Err(WeightsError::NonFinite {
+                context: "TikhonovProjector lambda".to_owned(),
+            });
+        }
+        let eig = jacobi_symmetric_eigen(cov)?;
+        let n = eig.values.len();
+        let clamped: Vec<f64> = eig.values.iter().map(|&v| v.max(0.0)).collect();
+        let spectral_floor = clamped.last().copied().unwrap_or(0.0);
+
+        // P_lambda = U diag(w_i) U^T where w_i = lambda / (mu_i + lambda), or 1 if mu_i <= tol when lambda == 0.
+        let mut p = Matrix::zeros(n, n);
+        for k in 0..n {
+            let mu = clamped[k];
+            let weight = if lambda == 0.0 {
+                if mu > hard_zero_tol { 0.0 } else { 1.0 }
+            } else {
+                lambda / (mu + lambda)
+            };
+            if weight == 0.0 {
+                continue;
+            }
+            for i in 0..n {
+                let uik = eig.vectors.get(i, k);
+                for j in 0..n {
+                    let prev = p.get(i, j);
+                    p.set(i, j, prev + weight * uik * eig.vectors.get(j, k));
+                }
+            }
+        }
+        Ok(Self {
+            matrix: p,
+            eigenvalues: clamped,
+            lambda,
+            spectral_floor,
+        })
+    }
+
+    /// Project a linear weight delta `delta_w (m x d)` as `delta_w_safe = delta_w * P_lambda`,
+    /// then check empirical linear leakage `max_j ||delta_w_safe z_j||_2 <= max_leakage` (`FROB-REF-505`).
+    pub fn project_and_check(
+        &self,
+        delta_w: &Matrix,
+        bank: &AnchorBank,
+        max_leakage: f64,
+    ) -> Result<(Matrix, f64), WeightsError> {
+        let projected = delta_w.matmul(&self.matrix)?;
+        let mut worst = 0.0_f64;
+        for z in bank.samples() {
+            let y = projected.mul_vec(z)?;
+            let norm = y.iter().map(|v| v * v).sum::<f64>().sqrt();
+            if norm > worst {
+                worst = norm;
+            }
+        }
+        if worst > max_leakage {
+            return Err(WeightsError::AnchorLeakageExceeded {
+                observed: worst,
+                required: max_leakage,
+            });
+        }
+        Ok((projected, worst))
+    }
+}
+
+/// Exact group action pair `(rho_in(g), rho_out(g))` for finite-group Reynolds averaging.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GroupElementAction {
+    pub name: String,
+    /// Input representation `rho_in(g)` (`d x d`, orthogonal).
+    pub rho_in: Matrix,
+    /// Output representation `rho_out(g)` (`m x m`, orthogonal, so `rho_out^{-1} = rho_out^T`).
+    pub rho_out: Matrix,
+}
+
+/// Empirical mirror-paired Procrustes intertwiner `R_flip = argmin_{R^T R = I} ||Z R^T - Z_flip||_F`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProcrustesIntertwiner {
+    pub r_flip: Matrix,
+    /// Normalized equivariance defect `||Z R^T - Z_flip||_F / ||Z_flip||_F`.
+    pub equivariance_defect: f64,
+    /// Involution defect `||R^2 - I||_F / sqrt(d)`.
+    pub involution_defect: f64,
+}
+
+/// Symmetry enforcement strategy for `frob-weights` (`UWSP-02`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum SymmetryMode {
+    /// Exact finite-group Reynolds averaging over known `Marrow` coordinates (`C2`, `C2xC2`).
+    ExactGroup(Vec<GroupElementAction>),
+    /// Latent-space Reynolds averaging using an empirical Procrustes intertwiner `R_flip`,
+    /// refusing with `FROB-REF-509` if `intertwiner.equivariance_defect > max_defect`.
+    EmpiricalProcrustes {
+        intertwiner: ProcrustesIntertwiner,
+        rho_out_flip: Matrix,
+        max_defect: f64,
+    },
+    /// Exact output-level paired anti-symmetrization `f_sym(I) = 0.5 * (f(I) + rho_out^T f(I_flip))`
+    /// that guarantees exact morphological equivariance on any non-equivariant pretrained backbone.
+    OutputAntisym { rho_out_flip: Matrix },
+}
+
+/// Build the standard Ackermann `C2` sagittal mirror group (`[identity, flip]`) for
+/// signed diagonal input signs `in_signs` and output signs `out_signs` (`KA-270`).
+///
+/// For Ackermann outputs `[steer_rad, throttle, brake]`, `out_signs = [-1.0, 1.0, 1.0]`.
+pub fn ackermann_c2_group(in_signs: &[f64], out_signs: &[f64]) -> Vec<GroupElementAction> {
+    let d = in_signs.len();
+    let m = out_signs.len();
+    let mut flip_in = Matrix::zeros(d, d);
+    for (i, &s) in in_signs.iter().enumerate() {
+        flip_in.set(i, i, s);
+    }
+    let mut flip_out = Matrix::zeros(m, m);
+    for (i, &s) in out_signs.iter().enumerate() {
+        flip_out.set(i, i, s);
+    }
+    vec![
+        GroupElementAction {
+            name: "id".to_owned(),
+            rho_in: Matrix::identity(d),
+            rho_out: Matrix::identity(m),
+        },
+        GroupElementAction {
+            name: "sagittal_mirror".to_owned(),
+            rho_in: flip_in,
+            rho_out: flip_out,
+        },
+    ]
+}
+
+/// Fit the empirical orthogonal Procrustes mirror intertwiner `R_flip` mapping `Z -> Z_flip`
+/// (`Z` and `Z_flip` are `N x d` row-stacked paired visual latents).
+pub fn fit_procrustes_intertwiner(
+    z: &Matrix,
+    z_flip: &Matrix,
+) -> Result<ProcrustesIntertwiner, WeightsError> {
+    if z.rows != z_flip.rows || z.cols != z_flip.cols || z.rows == 0 || z.cols == 0 {
+        return Err(WeightsError::ShapeMismatch {
+            context: "fit_procrustes_intertwiner".to_owned(),
+            expected: vec![z.rows, z.cols],
+            observed: vec![z_flip.rows, z_flip.cols],
+        });
+    }
+    // Cross-covariance M = Z_flip^T Z (d x d); optimal orthogonal R satisfies R z_i ≈ z_flip_i -> R = U V^T.
+    let m_mat = z_flip.transpose().matmul(z)?;
+    let svd = thin_svd(&m_mat)?;
+    let r_flip = svd.u.matmul(&svd.vt)?;
+
+    let mapped = z.matmul(&r_flip.transpose())?;
+    let residual = mapped.sub(z_flip)?;
+    let denom = z_flip.frobenius_norm();
+    let equivariance_defect = if denom > 0.0 {
+        residual.frobenius_norm() / denom
+    } else {
+        0.0
+    };
+
+    let r_sq = r_flip.matmul(&r_flip)?;
+    let eye = Matrix::identity(z.cols);
+    let inv_diff = r_sq.sub(&eye)?;
+    let involution_defect = inv_diff.frobenius_norm() / (z.cols as f64).sqrt();
+
+    Ok(ProcrustesIntertwiner {
+        r_flip,
+        equivariance_defect,
+        involution_defect,
+    })
+}
+
+/// Apply Dual Symmetry Projection to a weight delta `delta_w (m x d)`.
+///
+/// Returns `(projected_delta, equivariance_defect)`. Refuses with `FROB-REF-509` if
+/// `EmpiricalProcrustes` exceeds `max_defect`.
+pub fn apply_symmetry_projection(
+    delta_w: &Matrix,
+    mode: &SymmetryMode,
+) -> Result<(Matrix, f64), WeightsError> {
+    match mode {
+        SymmetryMode::ExactGroup(elements) => {
+            if elements.is_empty() {
+                return Ok((delta_w.clone(), 0.0));
+            }
+            let mut acc = Matrix::zeros(delta_w.rows, delta_w.cols);
+            for g in elements {
+                // rho_out(g)^T * delta_w * rho_in(g)
+                let term = g.rho_out.transpose().matmul(delta_w)?.matmul(&g.rho_in)?;
+                acc = acc.add(&term)?;
+            }
+            let avg = acc.scale(1.0 / (elements.len() as f64));
+            let mut max_def = 0.0_f64;
+            for g in elements {
+                let lhs = g.rho_out.matmul(&avg)?;
+                let rhs = avg.matmul(&g.rho_in)?;
+                let d = lhs.sub(&rhs)?.frobenius_norm();
+                if d > max_def {
+                    max_def = d;
+                }
+            }
+            Ok((avg, max_def))
+        }
+        SymmetryMode::EmpiricalProcrustes {
+            intertwiner,
+            rho_out_flip,
+            max_defect,
+        } => {
+            if intertwiner.equivariance_defect > *max_defect {
+                return Err(WeightsError::SymmetryIntertwinerDefect {
+                    observed: intertwiner.equivariance_defect,
+                    required: *max_defect,
+                });
+            }
+            let group = vec![
+                GroupElementAction {
+                    name: "id".to_owned(),
+                    rho_in: Matrix::identity(delta_w.cols),
+                    rho_out: Matrix::identity(delta_w.rows),
+                },
+                GroupElementAction {
+                    name: "empirical_flip".to_owned(),
+                    rho_in: intertwiner.r_flip.clone(),
+                    rho_out: rho_out_flip.clone(),
+                },
+            ];
+            let (avg, _) = apply_symmetry_projection(delta_w, &SymmetryMode::ExactGroup(group))?;
+            Ok((avg, intertwiner.equivariance_defect))
+        }
+        SymmetryMode::OutputAntisym { .. } => {
+            // Output-level paired anti-symmetrization leaves raw weights uncorrupted and enforces
+            // exact equivariance at evaluation time via `eval_output_antisym`.
+            Ok((delta_w.clone(), 0.0))
+        }
+    }
+}
+
+/// Exact output-level paired anti-symmetrization:
+/// `f_sym(I) = 0.5 * (f(I) + rho_out(flip)^T * f(I_flip))`.
+pub fn eval_output_antisym(
+    out_orig: &[f64],
+    out_flip: &[f64],
+    rho_out_flip: &Matrix,
+) -> Result<Vec<f64>, WeightsError> {
+    if out_orig.len() != out_flip.len() || rho_out_flip.rows != out_orig.len() {
+        return Err(WeightsError::ShapeMismatch {
+            context: "eval_output_antisym".to_owned(),
+            expected: vec![rho_out_flip.rows],
+            observed: vec![out_orig.len(), out_flip.len()],
+        });
+    }
+    let unflipped = rho_out_flip.transpose().mul_vec(out_flip)?;
+    Ok(out_orig
+        .iter()
+        .zip(unflipped.iter())
+        .map(|(a, b)| 0.5 * (a + b))
+        .collect())
+}

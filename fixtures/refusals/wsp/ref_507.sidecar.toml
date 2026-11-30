@@ -1,0 +1,7 @@
+# synthetic: NWSP-REF FROB-REF-507 (dormancy-regime-unverified) fixture sidecar
+code = "FROB-REF-507"
+slug = "dormancy-regime-unverified"
+fixture = "ref_507.json"
+pointer = "/operator/neuron_indices"
+observed = "neuron=0:unverified-in-night_wet"
+required = "dormant-across-all-strata"

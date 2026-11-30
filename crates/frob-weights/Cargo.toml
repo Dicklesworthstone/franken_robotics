@@ -1,0 +1,19 @@
+[package]
+name = "frob-weights"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+description = "Algebraic Weight-Space Programming studio: SafeTensors content-addressed patching, Tikhonov null-space and Dual Symmetry projectors, stratified dormancy, and analytical physics compilers (WP-82)."
+
+[package.metadata.frob]
+layer = 4
+rank = 8
+
+[dependencies]
+frob-core = { path = "../frob-core" }
+
+[lints]
+workspace = true

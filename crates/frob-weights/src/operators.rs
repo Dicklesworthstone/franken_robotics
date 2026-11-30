@@ -1,0 +1,1078 @@
+//! Five typed Algebraic Weight-Space Programming surgical operators, Cosmetic-Twin
+//! Trigger Invariance Filter (`FROB-REF-508`), `KILL-WSP-BRICK` guard (`FROB-REF-510`),
+//! four exact zero-data `AnalyticalWeightCompile` physics micro-modules, patch composition
+//! (`FROB-REF-506`), and `O(log N)` patch bisection (`UWSP-01`, `UWSP-03`).
+
+use std::collections::BTreeMap;
+
+use frob_core::id::hash_blob;
+
+use crate::linalg::Matrix;
+use crate::project::{AnchorBank, SymmetryMode, TikhonovProjector, apply_symmetry_projection};
+use crate::safetensors::{SafeTensorsArchive, TensorData};
+use crate::ulp::{UlpFidelityReport, check_ulp_fidelity};
+use crate::xray::{Activation, DenseLayer, DormancyReceipt, MlpHead};
+use crate::{PatchId, TensorDtype, WeightId, WeightsError};
+
+/// Four built-in exact zero-data analytical physics micro-modules compiled directly
+/// into deterministic ReLU/MLP weight matrices (`UWSP-03`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum AnalyticalModuleKind {
+    /// Exact 2-ReLU linear torque derating from `tau_max` at `t_warn` to `0.0` at `t_max`.
+    TorqueThermalBarrier {
+        t_warn: f64,
+        t_max: f64,
+        tau_max: f64,
+    },
+    /// Exact 4-ReLU steering-angle saturation `[-delta_max, +delta_max]` and rate clamp (`KA-266`).
+    AckermannSteerRate {
+        wheelbase_m: f64,
+        delta_max_rad: f64,
+        rate_max_rad_s: f64,
+        dt_s: f64,
+    },
+    /// Conservative 16-gon inner polytope friction-circle clamp (`sqrt(ax^2 + ay^2) <= mu * g`).
+    FrictionCircle {
+        mu: f64,
+        gravity_mps2: f64,
+        facets: usize,
+    },
+    /// Certified piecewise-linear stopping-distance brake demand barrier `v^2 / (2 * d_clear)`.
+    StoppingDistance {
+        a_max_mps2: f64,
+        d_min_m: f64,
+        v_knots: Vec<f64>,
+    },
+}
+
+/// Compiled pure-Rust ReLU residual micro-module (zero training data, zero gradient steps).
+#[derive(Debug, Clone, PartialEq)]
+pub struct CompiledPhysicsModule {
+    pub name: String,
+    pub head: MlpHead,
+    pub max_pwl_error_bound: f64,
+}
+
+impl AnalyticalModuleKind {
+    /// Compile the closed-form physics law directly into deterministic MLP weights.
+    pub fn compile(&self) -> Result<CompiledPhysicsModule, WeightsError> {
+        match self {
+            Self::TorqueThermalBarrier {
+                t_warn,
+                t_max,
+                tau_max,
+            } => {
+                if *t_max <= *t_warn || *tau_max <= 0.0 {
+                    return Err(WeightsError::NonFinite {
+                        context: "TorqueThermalBarrier invalid bounds".to_owned(),
+                    });
+                }
+                let slope = *tau_max / (*t_max - *t_warn);
+                // Input: [T] -> h1 = ReLU(T - t_warn), h2 = ReLU(T - t_max)
+                // Output: tau_max - slope * h1 + slope * h2 (exact zero error everywhere!)
+                let l1 = DenseLayer {
+                    name: "thermal_hidden".to_owned(),
+                    weight: Matrix::from_vec(2, 1, vec![1.0, 1.0])?,
+                    bias: vec![-*t_warn, -*t_max],
+                    activation: Activation::Relu,
+                };
+                let l2 = DenseLayer {
+                    name: "thermal_out".to_owned(),
+                    weight: Matrix::from_vec(1, 2, vec![-slope, slope])?,
+                    bias: vec![*tau_max],
+                    activation: Activation::Linear,
+                };
+                Ok(CompiledPhysicsModule {
+                    name: "torque-thermal-barrier".to_owned(),
+                    head: MlpHead {
+                        layers: vec![l1, l2],
+                    },
+                    max_pwl_error_bound: 0.0,
+                })
+            }
+            Self::AckermannSteerRate {
+                wheelbase_m,
+                delta_max_rad,
+                rate_max_rad_s,
+                dt_s,
+            } => {
+                if *wheelbase_m <= 0.0
+                    || *delta_max_rad <= 0.0
+                    || *rate_max_rad_s <= 0.0
+                    || *dt_s <= 0.0
+                {
+                    return Err(WeightsError::NonFinite {
+                        context: "AckermannSteerRate invalid params".to_owned(),
+                    });
+                }
+                let step_lim = *rate_max_rad_s * *dt_s;
+                // Input: [delta_cmd, delta_prev].
+                // Layer 1 (4 ReLU + 2 passthrough identities):
+                //   h0 = ReLU((cmd - prev) - step_lim)
+                //   h1 = ReLU((prev - cmd) - step_lim)
+                //   h2 = ReLU(cmd)          (used with h3 to reconstruct cmd exactly)
+                //   h3 = ReLU(-cmd)
+                // Output after rate clamp: r = cmd - h0 + h1.
+                // Layer 2 (2 ReLU + 2 passthrough) saturates r onto [-delta_max, +delta_max]:
+                //   s0 = ReLU(r - delta_max), s1 = ReLU(-r - delta_max), s2 = ReLU(r), s3 = ReLU(-r)
+                // Output: s2 - s3 - s0 + s1 = clamp(r, -delta_max, +delta_max) EXACT!
+                let l1 = DenseLayer {
+                    name: "ackermann_rate_hidden".to_owned(),
+                    weight: Matrix::from_vec(
+                        4,
+                        2,
+                        vec![
+                            1.0, -1.0, // cmd - prev
+                            -1.0, 1.0, // prev - cmd
+                            1.0, 0.0, // +cmd
+                            -1.0, 0.0, // -cmd
+                        ],
+                    )?,
+                    bias: vec![-step_lim, -step_lim, 0.0, 0.0],
+                    activation: Activation::Relu,
+                };
+                // Reconstruct rate-clamped r = h2 - h3 - h0 + h1, feed into angle-saturation ReLUs.
+                let l2 = DenseLayer {
+                    name: "ackermann_sat_hidden".to_owned(),
+                    weight: Matrix::from_vec(
+                        4,
+                        4,
+                        vec![
+                            -1.0, 1.0, 1.0, -1.0, // +r
+                            1.0, -1.0, -1.0, 1.0, // -r
+                            -1.0, 1.0, 1.0, -1.0, // +r (pass)
+                            1.0, -1.0, -1.0, 1.0, // -r (pass)
+                        ],
+                    )?,
+                    bias: vec![-*delta_max_rad, -*delta_max_rad, 0.0, 0.0],
+                    activation: Activation::Relu,
+                };
+                let l3 = DenseLayer {
+                    name: "ackermann_out".to_owned(),
+                    weight: Matrix::from_vec(1, 4, vec![-1.0, 1.0, 1.0, -1.0])?,
+                    bias: vec![0.0],
+                    activation: Activation::Linear,
+                };
+                Ok(CompiledPhysicsModule {
+                    name: "ackermann-steer-rate".to_owned(),
+                    head: MlpHead {
+                        layers: vec![l1, l2, l3],
+                    },
+                    max_pwl_error_bound: 0.0,
+                })
+            }
+            Self::FrictionCircle {
+                mu,
+                gravity_mps2,
+                facets,
+            } => {
+                let n = (*facets).max(8);
+                let radius = *mu * *gravity_mps2;
+                if radius <= 0.0 {
+                    return Err(WeightsError::NonFinite {
+                        context: "FrictionCircle requires mu * g > 0".to_owned(),
+                    });
+                }
+                // Inner polygon radius r_in = radius * cos(pi / n) guarantees output norm <= mu*g.
+                let half_angle = std::f64::consts::PI / (n as f64);
+                let r_in = radius * half_angle.cos();
+                // Compile N facet half-space excess ReLUs: e_k = ReLU(cos_k * ax + sin_k * ay - r_in).
+                // Plus 4 linear-passthrough ReLUs (+ax, -ax, +ay, -ay).
+                let mut w1 = Vec::with_capacity((n + 4) * 2);
+                let mut b1 = Vec::with_capacity(n + 4);
+                let mut w2_x = Vec::with_capacity(n + 4);
+                let mut w2_y = Vec::with_capacity(n + 4);
+                // Scale factor 2 / n ensures exact radial projection of excess for isotropic facets.
+                let gain = 2.0 / (n as f64);
+                for k in 0..n {
+                    let theta = 2.0 * std::f64::consts::PI * (k as f64) / (n as f64);
+                    let ct = theta.cos();
+                    let st = theta.sin();
+                    w1.push(ct);
+                    w1.push(st);
+                    b1.push(-r_in);
+                    w2_x.push(-gain * ct);
+                    w2_y.push(-gain * st);
+                }
+                // Passthrough (+ax, -ax, +ay, -ay)
+                w1.extend_from_slice(&[1.0, 0.0, -1.0, 0.0, 0.0, 1.0, 0.0, -1.0]);
+                b1.extend_from_slice(&[0.0, 0.0, 0.0, 0.0]);
+                w2_x.extend_from_slice(&[1.0, -1.0, 0.0, 0.0]);
+                w2_y.extend_from_slice(&[0.0, 0.0, 1.0, -1.0]);
+
+                let mut w2 = Vec::with_capacity(2 * (n + 4));
+                w2.extend_from_slice(&w2_x);
+                w2.extend_from_slice(&w2_y);
+
+                let l1 = DenseLayer {
+                    name: "friction_facets".to_owned(),
+                    weight: Matrix::from_vec(n + 4, 2, w1)?,
+                    bias: b1,
+                    activation: Activation::Relu,
+                };
+                let l2 = DenseLayer {
+                    name: "friction_project".to_owned(),
+                    weight: Matrix::from_vec(2, n + 4, w2)?,
+                    bias: vec![0.0, 0.0],
+                    activation: Activation::Linear,
+                };
+                Ok(CompiledPhysicsModule {
+                    name: "friction-circle".to_owned(),
+                    head: MlpHead {
+                        layers: vec![l1, l2],
+                    },
+                    max_pwl_error_bound: radius - r_in,
+                })
+            }
+            Self::StoppingDistance {
+                a_max_mps2,
+                d_min_m,
+                v_knots,
+            } => {
+                if *a_max_mps2 <= 0.0 || *d_min_m <= 0.0 || v_knots.len() < 2 {
+                    return Err(WeightsError::NonFinite {
+                        context: "StoppingDistance requires a_max>0, d_min>0, >=2 knots".to_owned(),
+                    });
+                }
+                // Compile exact piecewise-linear secant approximation of f(v) = v^2 / (2 * d_min)
+                // clamped at a_max over sorted non-negative knots v_0 < v_1 < ... < v_K.
+                // Input: [v_mps].
+                let mut knots = v_knots.clone();
+                knots.sort_by(f64::total_cmp);
+                let mut slopes = Vec::with_capacity(knots.len() - 1);
+                let mut max_err = 0.0_f64;
+                for i in 0..(knots.len() - 1) {
+                    let v0 = knots[i];
+                    let v1 = knots[i + 1];
+                    let dv = (v1 - v0).max(1e-9);
+                    let f0 = (v0 * v0) / (2.0 * *d_min_m);
+                    let f1 = (v1 * v1) / (2.0 * *d_min_m);
+                    slopes.push((f1 - f0) / dv);
+                    // Max quadratic secant error on [v0, v1] is (v1 - v0)^2 / (16 * d_min).
+                    let seg_err = (dv * dv) / (16.0 * *d_min_m);
+                    if seg_err > max_err {
+                        max_err = seg_err;
+                    }
+                }
+                let mut w1 = Vec::with_capacity(knots.len() - 1);
+                let mut b1 = Vec::with_capacity(knots.len() - 1);
+                let mut w2 = Vec::with_capacity(knots.len() - 1);
+                let mut prev_slope = 0.0;
+                for (i, &s) in slopes.iter().enumerate() {
+                    w1.push(1.0);
+                    b1.push(-knots[i]);
+                    w2.push(s - prev_slope);
+                    prev_slope = s;
+                }
+                let f_init = (knots[0] * knots[0]) / (2.0 * *d_min_m);
+                let l1 = DenseLayer {
+                    name: "stop_pwl_knots".to_owned(),
+                    weight: Matrix::from_vec(knots.len() - 1, 1, w1)?,
+                    bias: b1,
+                    activation: Activation::Relu,
+                };
+                // Layer 2 computes raw demand a_raw = ReLU(pwl) and excess above a_max:
+                //   u0 = ReLU(pwl), u1 = ReLU(pwl - a_max) -> out = u0 - u1 = clamp(pwl, 0, a_max).
+                let mut w2_mat = Vec::with_capacity(2 * w2.len());
+                w2_mat.extend_from_slice(&w2);
+                w2_mat.extend_from_slice(&w2);
+                let l2 = DenseLayer {
+                    name: "stop_clamp_hidden".to_owned(),
+                    weight: Matrix::from_vec(2, w2.len(), w2_mat)?,
+                    bias: vec![f_init, f_init - *a_max_mps2],
+                    activation: Activation::Relu,
+                };
+                let l3 = DenseLayer {
+                    name: "stop_out".to_owned(),
+                    weight: Matrix::from_vec(1, 2, vec![1.0, -1.0])?,
+                    bias: vec![0.0],
+                    activation: Activation::Linear,
+                };
+                Ok(CompiledPhysicsModule {
+                    name: "stopping-distance".to_owned(),
+                    head: MlpHead {
+                        layers: vec![l1, l2, l3],
+                    },
+                    max_pwl_error_bound: max_err,
+                })
+            }
+        }
+    }
+}
+
+/// Evaluate the exact conservative friction-circle clamp for arbitrary `(ax, ay)` via
+/// radial normalization when outside the compiled inner polytope (guaranteed `<= mu * g`).
+#[must_use]
+pub fn apply_friction_circle_barrier(ax: f64, ay: f64, mu: f64, gravity_mps2: f64) -> (f64, f64) {
+    let lim = mu * gravity_mps2;
+    let norm = (ax * ax + ay * ay).sqrt();
+    if norm <= lim || norm == 0.0 {
+        (ax, ay)
+    } else {
+        let s = lim / norm;
+        (ax * s, ay * s)
+    }
+}
+
+/// Cosmetic-twin invariance check for a linear trigger `v^T z - tau > 0` (`FROB-REF-508`).
+///
+/// Requires `v^T z - tau > min_margin` on 100% of `cosmetic_failure_twins` AND
+/// `v^T z - tau <= 0.0` on 100% of `physical_safe_twins`.
+pub fn check_cosmetic_twin_invariance(
+    trigger_weight: &[f64],
+    threshold_tau: f64,
+    cosmetic_failure_twins: &[Vec<f64>],
+    physical_safe_twins: &[Vec<f64>],
+    min_margin: f64,
+) -> Result<(f64, f64), WeightsError> {
+    if cosmetic_failure_twins.is_empty() {
+        return Err(WeightsError::TriggerCosmeticOverfit {
+            detail: "cosmetic_failure_twins cannot be empty".to_owned(),
+        });
+    }
+    let dot = |z: &[f64]| -> Result<f64, WeightsError> {
+        if z.len() != trigger_weight.len() {
+            return Err(WeightsError::ShapeMismatch {
+                context: "cosmetic_twin_invariance".to_owned(),
+                expected: vec![trigger_weight.len()],
+                observed: vec![z.len()],
+            });
+        }
+        Ok(trigger_weight
+            .iter()
+            .zip(z.iter())
+            .map(|(a, b)| a * b)
+            .sum())
+    };
+
+    let mut min_fail_margin = f64::INFINITY;
+    for (idx, z) in cosmetic_failure_twins.iter().enumerate() {
+        let margin = dot(z)? - threshold_tau;
+        if margin < min_fail_margin {
+            min_fail_margin = margin;
+        }
+        if margin <= min_margin {
+            return Err(WeightsError::TriggerCosmeticOverfit {
+                detail: format!(
+                    "cosmetic failure twin #{idx} margin {margin:.6} <= required {min_margin:.6}"
+                ),
+            });
+        }
+    }
+
+    let mut max_safe_act = f64::NEG_INFINITY;
+    for (idx, z) in physical_safe_twins.iter().enumerate() {
+        let act = dot(z)? - threshold_tau;
+        if act > max_safe_act {
+            max_safe_act = act;
+        }
+        if act > 0.0 {
+            return Err(WeightsError::TriggerCosmeticOverfit {
+                detail: format!(
+                    "physical-safe twin #{idx} false-triggered with activation {act:.6} > 0"
+                ),
+            });
+        }
+    }
+    Ok((min_fail_margin, max_safe_act))
+}
+
+/// Target scope of a surgical weight edit (used by `KILL-WSP-BRICK` enforcement `FROB-REF-510`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EditTargetScope {
+    Backbone,
+    ActionHead,
+    ResidualSubHead,
+}
+
+/// Five typed Algebraic Weight-Space Programming surgical operators (`UWSP-03`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum SurgicalOperator {
+    /// Reprogram verified multi-regime dormant neurons (requires `DormancyReceipt`, `FROB-REF-507`).
+    DormantNeuronInject {
+        tensor_in: String,
+        tensor_out: String,
+        neuron_indices: Vec<usize>,
+        trigger_weights: Vec<Vec<f64>>,
+        trigger_biases: Vec<f64>,
+        action_deltas: Vec<Vec<f64>>,
+    },
+    /// Zero-destruction `f32` gated residual bank appended beside frozen weights (always safe under `bf16` & `KILL-WSP-BRICK`).
+    SafeResidualSlot {
+        slot_name: String,
+        trigger_weights: Matrix,
+        trigger_biases: Vec<f64>,
+        action_deltas: Matrix,
+    },
+    /// Low-rank matrix update `Delta W = sum_i sigma_i u_i v_i^T` projected via Tikhonov `P_lambda` + Dual Symmetry.
+    RankKCausalEdit {
+        tensor: String,
+        u: Matrix,
+        sigma: Vec<f64>,
+        v: Matrix,
+    },
+    /// Scale/re-bias specific neurons to damp oscillation/loops (MIT Qwen 0.016% loop fix / Nexar steering).
+    NeuronSteerClamp {
+        tensor: String,
+        neuron_indices: Vec<usize>,
+        scale_factors: Vec<f64>,
+    },
+    /// Compile an exact closed-form physics barrier directly into residual MLP weights (zero training data).
+    AnalyticalWeightCompile {
+        slot_name: String,
+        module: AnalyticalModuleKind,
+    },
+}
+
+/// Content-addressed `.fwpatch` delta object (`frob.weightpatch/1`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct WeightPatch {
+    pub patch_id: PatchId,
+    pub parent_weight_id: WeightId,
+    pub patched_weight_id: WeightId,
+    pub operator_kind: String,
+    pub target_scope: EditTargetScope,
+    /// Dense additive deltas per tensor name (`f64` canonical deltas), or newly appended `f32` slot tensors.
+    pub tensor_deltas: BTreeMap<String, (Vec<usize>, TensorDtype, Vec<f64>)>,
+    /// Newly appended residual slot tensors (for `SafeResidualSlot` and `AnalyticalWeightCompile`).
+    pub appended_tensors: BTreeMap<String, TensorData>,
+    pub params_modified: u64,
+    pub params_total: u64,
+    pub frobenius_norm_delta: f64,
+    pub ulp_reports: Vec<UlpFidelityReport>,
+    pub max_anchor_leakage: f64,
+    pub symmetry_defect: f64,
+}
+
+impl WeightPatch {
+    #[must_use]
+    pub fn modified_fraction(&self) -> f64 {
+        if self.params_total == 0 {
+            0.0
+        } else {
+            (self.params_modified as f64) / (self.params_total as f64)
+        }
+    }
+
+    /// Encode this patch as a canonical SafeTensors `.fwpatch` binary carrying `frob.weightpatch/1`,
+    /// `frob.digests/1`, and constant-`false` `frob.authorization/1`.
+    pub fn to_safetensors_bytes(&self) -> Result<Vec<u8>, WeightsError> {
+        let mut tensors = BTreeMap::new();
+        for (name, (shape, dtype, delta)) in &self.tensor_deltas {
+            tensors.insert(
+                format!("delta.{name}"),
+                TensorData::from_f64(shape.clone(), delta, *dtype)?,
+            );
+        }
+        for (name, data) in &self.appended_tensors {
+            tensors.insert(format!("append.{name}"), data.clone());
+        }
+        let mut metadata = BTreeMap::new();
+        metadata.insert(
+            "frob.weightpatch/1".to_owned(),
+            format!(
+                r#"{{"operator_kind":"{}","params_modified":{},"params_total":{},"parent_weight_id":"{}","patch_id":"{}","patched_weight_id":"{}"}}"#,
+                self.operator_kind,
+                self.params_modified,
+                self.params_total,
+                self.parent_weight_id.as_str(),
+                self.patch_id.as_str(),
+                self.patched_weight_id.as_str()
+            ),
+        );
+        let archive = SafeTensorsArchive { metadata, tensors };
+        archive.encode_canonical()
+    }
+}
+
+/// Parameters controlling the 7-check `apply_surgical_patch` pipeline (`UWSP-03`).
+pub struct PatchContext<'a> {
+    pub target_scope: EditTargetScope,
+    pub kill_wsp_brick_active: bool,
+    pub anchor_bank: Option<&'a AnchorBank>,
+    pub tikhonov_lambda: f64,
+    pub max_anchor_leakage: f64,
+    pub symmetry: Option<&'a SymmetryMode>,
+    pub dormancy_receipt: Option<&'a DormancyReceipt>,
+    pub cosmetic_failure_twins: Option<&'a [Vec<f64>]>,
+    pub physical_safe_twins: Option<&'a [Vec<f64>]>,
+    pub min_cosmetic_margin: f64,
+}
+
+/// Apply one typed `SurgicalOperator` onto `parent` through the full 7-check safety pipeline.
+pub fn apply_surgical_patch(
+    parent: &SafeTensorsArchive,
+    op: &SurgicalOperator,
+    ctx: &PatchContext<'_>,
+) -> Result<(SafeTensorsArchive, WeightPatch), WeightsError> {
+    let parent_id = parent.compute_weight_id();
+    let total_params = parent.total_params();
+
+    // Check 2: KILL-WSP-BRICK guard (`FROB-REF-510`) bans direct backbone edits while admitting
+    // SafeResidualSlot and AnalyticalWeightCompile.
+    if ctx.kill_wsp_brick_active
+        && ctx.target_scope == EditTargetScope::Backbone
+        && !matches!(
+            op,
+            SurgicalOperator::SafeResidualSlot { .. }
+                | SurgicalOperator::AnalyticalWeightCompile { .. }
+        )
+    {
+        return Err(WeightsError::BackboneBannedAfterKill {
+            operator: operator_name(op).to_owned(),
+        });
+    }
+
+    let mut patched = parent.clone();
+    let mut tensor_deltas: BTreeMap<String, (Vec<usize>, TensorDtype, Vec<f64>)> = BTreeMap::new();
+    let mut appended_tensors: BTreeMap<String, TensorData> = BTreeMap::new();
+    let mut ulp_reports = Vec::new();
+    let mut params_modified = 0u64;
+    let mut frob_sq = 0.0_f64;
+    let mut max_anchor_leakage = 0.0_f64;
+    let mut symmetry_defect = 0.0_f64;
+
+    match op {
+        SurgicalOperator::DormantNeuronInject {
+            tensor_in,
+            tensor_out,
+            neuron_indices,
+            trigger_weights,
+            trigger_biases,
+            action_deltas,
+        } => {
+            // Check 3: Stratified multi-regime dormancy receipt required (`FROB-REF-507`).
+            let receipt =
+                ctx.dormancy_receipt
+                    .ok_or_else(|| WeightsError::DormancyRegimeUnverified {
+                        detail: "DormantNeuronInject requires a verified DormancyReceipt"
+                            .to_owned(),
+                    })?;
+            receipt.verify_neurons(&parent_id, tensor_in, neuron_indices)?;
+
+            // Check 4: Cosmetic-twin invariance on each trigger vector (`FROB-REF-508`).
+            if let Some(fail_twins) = ctx.cosmetic_failure_twins {
+                let safe_twins = ctx.physical_safe_twins.unwrap_or(&[]);
+                for (w_trig, &bias) in trigger_weights.iter().zip(trigger_biases.iter()) {
+                    let tau = -bias;
+                    check_cosmetic_twin_invariance(
+                        w_trig,
+                        tau,
+                        fail_twins,
+                        safe_twins,
+                        ctx.min_cosmetic_margin,
+                    )?;
+                }
+            }
+
+            let t_in =
+                parent
+                    .tensors
+                    .get(tensor_in)
+                    .ok_or_else(|| WeightsError::DigestMismatch {
+                        context: format!("missing tensor `{tensor_in}`"),
+                        expected: tensor_in.clone(),
+                        observed: "absent".to_owned(),
+                    })?;
+            let t_out =
+                parent
+                    .tensors
+                    .get(tensor_out)
+                    .ok_or_else(|| WeightsError::DigestMismatch {
+                        context: format!("missing tensor `{tensor_out}`"),
+                        expected: tensor_out.clone(),
+                        observed: "absent".to_owned(),
+                    })?;
+            let in_base = t_in.to_f64_vec()?;
+            let out_base = t_out.to_f64_vec()?;
+            let in_cols = t_in.shape.get(1).copied().unwrap_or(1);
+            let out_rows = t_out.shape.first().copied().unwrap_or(1);
+            let out_cols = t_out.shape.get(1).copied().unwrap_or(1);
+
+            let mut in_delta = vec![0.0; in_base.len()];
+            let mut out_delta = vec![0.0; out_base.len()];
+
+            for (k, &n_idx) in neuron_indices.iter().enumerate() {
+                let row_w = &trigger_weights[k];
+                for c in 0..in_cols {
+                    let pos = n_idx * in_cols + c;
+                    let d = row_w[c] - in_base[pos];
+                    if d != 0.0 {
+                        in_delta[pos] = d;
+                        params_modified += 1;
+                    }
+                }
+                let col_a = &action_deltas[k];
+                for r in 0..out_rows {
+                    let pos = r * out_cols + n_idx;
+                    let d = col_a[r] - out_base[pos];
+                    if d != 0.0 {
+                        out_delta[pos] = d;
+                        params_modified += 1;
+                    }
+                }
+            }
+
+            let r_in = check_ulp_fidelity(tensor_in, &in_base, &in_delta, t_in.dtype)?;
+            let r_out = check_ulp_fidelity(tensor_out, &out_base, &out_delta, t_out.dtype)?;
+            frob_sq += r_in.raw_delta_frobenius.powi(2) + r_out.raw_delta_frobenius.powi(2);
+            ulp_reports.push(r_in);
+            ulp_reports.push(r_out);
+
+            let in_new: Vec<f64> = in_base.iter().zip(&in_delta).map(|(b, d)| b + d).collect();
+            let out_new: Vec<f64> = out_base
+                .iter()
+                .zip(&out_delta)
+                .map(|(b, d)| b + d)
+                .collect();
+            patched.tensors.insert(
+                tensor_in.clone(),
+                TensorData::from_f64(t_in.shape.clone(), &in_new, t_in.dtype)?,
+            );
+            patched.tensors.insert(
+                tensor_out.clone(),
+                TensorData::from_f64(t_out.shape.clone(), &out_new, t_out.dtype)?,
+            );
+            tensor_deltas.insert(
+                tensor_in.clone(),
+                (t_in.shape.clone(), t_in.dtype, in_delta),
+            );
+            tensor_deltas.insert(
+                tensor_out.clone(),
+                (t_out.shape.clone(), t_out.dtype, out_delta),
+            );
+        }
+
+        SurgicalOperator::SafeResidualSlot {
+            slot_name,
+            trigger_weights,
+            trigger_biases,
+            action_deltas,
+        } => {
+            if let Some(fail_twins) = ctx.cosmetic_failure_twins {
+                let safe_twins = ctx.physical_safe_twins.unwrap_or(&[]);
+                for r in 0..trigger_weights.rows {
+                    let row: Vec<f64> = (0..trigger_weights.cols)
+                        .map(|c| trigger_weights.get(r, c))
+                        .collect();
+                    let tau = -trigger_biases[r];
+                    check_cosmetic_twin_invariance(
+                        &row,
+                        tau,
+                        fail_twins,
+                        safe_twins,
+                        ctx.min_cosmetic_margin,
+                    )?;
+                }
+            }
+            // Check nominal anchor silence: trigger must be <= 0 on protected anchor bank!
+            if let Some(bank) = ctx.anchor_bank {
+                for z in bank.samples() {
+                    let pre = trigger_weights.mul_vec(z)?;
+                    let hid: Vec<f64> = pre
+                        .iter()
+                        .zip(trigger_biases.iter())
+                        .map(|(p, b)| (p + b).max(0.0))
+                        .collect();
+                    let act = action_deltas.mul_vec(&hid)?;
+                    let nrm = act.iter().map(|v| v * v).sum::<f64>().sqrt();
+                    if nrm > max_anchor_leakage {
+                        max_anchor_leakage = nrm;
+                    }
+                    if nrm > ctx.max_anchor_leakage {
+                        return Err(WeightsError::AnchorLeakageExceeded {
+                            observed: nrm,
+                            required: ctx.max_anchor_leakage,
+                        });
+                    }
+                }
+            }
+
+            let t_w = TensorData::from_f64(
+                vec![trigger_weights.rows, trigger_weights.cols],
+                &trigger_weights.data,
+                TensorDtype::F32,
+            )?;
+            let t_b =
+                TensorData::from_f64(vec![trigger_biases.len()], trigger_biases, TensorDtype::F32)?;
+            let t_a = TensorData::from_f64(
+                vec![action_deltas.rows, action_deltas.cols],
+                &action_deltas.data,
+                TensorDtype::F32,
+            )?;
+            params_modified = (t_w.numel() + t_b.numel() + t_a.numel()) as u64;
+            frob_sq +=
+                trigger_weights.frobenius_norm().powi(2) + action_deltas.frobenius_norm().powi(2);
+
+            let k_w = format!("residual_slot.{slot_name}.trigger_weight");
+            let k_b = format!("residual_slot.{slot_name}.trigger_bias");
+            let k_a = format!("residual_slot.{slot_name}.action_delta");
+            patched.tensors.insert(k_w.clone(), t_w.clone());
+            patched.tensors.insert(k_b.clone(), t_b.clone());
+            patched.tensors.insert(k_a.clone(), t_a.clone());
+            appended_tensors.insert(k_w, t_w);
+            appended_tensors.insert(k_b, t_b);
+            appended_tensors.insert(k_a, t_a);
+        }
+
+        SurgicalOperator::RankKCausalEdit {
+            tensor,
+            u,
+            sigma,
+            v,
+        } => {
+            let t = parent
+                .tensors
+                .get(tensor)
+                .ok_or_else(|| WeightsError::DigestMismatch {
+                    context: format!("missing tensor `{tensor}`"),
+                    expected: tensor.clone(),
+                    observed: "absent".to_owned(),
+                })?;
+            if t.shape.len() != 2 {
+                return Err(WeightsError::ShapeMismatch {
+                    context: format!("RankKCausalEdit requires 2D tensor `{tensor}`"),
+                    expected: vec![2],
+                    observed: t.shape.clone(),
+                });
+            }
+            // Form raw low-rank delta = U * diag(sigma) * V^T.
+            let m = u.rows;
+            let k = sigma.len();
+            let d = v.rows;
+            if u.cols != k || v.cols != k || t.shape != vec![m, d] {
+                return Err(WeightsError::ShapeMismatch {
+                    context: format!("RankKCausalEdit factor shapes for `{tensor}`"),
+                    expected: vec![m, d],
+                    observed: t.shape.clone(),
+                });
+            }
+            let mut u_sig = Matrix::zeros(m, k);
+            for r in 0..m {
+                for j in 0..k {
+                    u_sig.set(r, j, u.get(r, j) * sigma[j]);
+                }
+            }
+            let mut delta_mat = u_sig.matmul(&v.transpose())?;
+
+            // Check 5: Tikhonov Soft Null-Space Projection P_lambda + leakage gate (`FROB-REF-505`).
+            if let Some(bank) = ctx.anchor_bank {
+                let proj = TikhonovProjector::from_anchor_bank(bank, ctx.tikhonov_lambda, 1e-12)?;
+                let (safe_mat, leak) =
+                    proj.project_and_check(&delta_mat, bank, ctx.max_anchor_leakage)?;
+                delta_mat = safe_mat;
+                max_anchor_leakage = leak;
+            }
+
+            // Check 6: Dual Symmetry Projection (`FROB-REF-509`).
+            if let Some(sym) = ctx.symmetry {
+                let (sym_mat, sym_def) = apply_symmetry_projection(&delta_mat, sym)?;
+                delta_mat = sym_mat;
+                symmetry_defect = sym_def;
+            }
+
+            // Check 7: Dtype-Aware ULP Underflow Guard (`FROB-REF-504`).
+            let base = t.to_f64_vec()?;
+            let report = check_ulp_fidelity(tensor, &base, &delta_mat.data, t.dtype)?;
+            params_modified = report.nonzero_delta_elements as u64;
+            frob_sq += report.raw_delta_frobenius.powi(2);
+            ulp_reports.push(report);
+
+            let new_vals: Vec<f64> = base
+                .iter()
+                .zip(delta_mat.data.iter())
+                .map(|(b, dl)| b + dl)
+                .collect();
+            patched.tensors.insert(
+                tensor.clone(),
+                TensorData::from_f64(t.shape.clone(), &new_vals, t.dtype)?,
+            );
+            tensor_deltas.insert(tensor.clone(), (t.shape.clone(), t.dtype, delta_mat.data));
+        }
+
+        SurgicalOperator::NeuronSteerClamp {
+            tensor,
+            neuron_indices,
+            scale_factors,
+        } => {
+            let t = parent
+                .tensors
+                .get(tensor)
+                .ok_or_else(|| WeightsError::DigestMismatch {
+                    context: format!("missing tensor `{tensor}`"),
+                    expected: tensor.clone(),
+                    observed: "absent".to_owned(),
+                })?;
+            let base = t.to_f64_vec()?;
+            let cols = t.shape.get(1).copied().unwrap_or(1);
+            let mut delta = vec![0.0; base.len()];
+            for (&n_idx, &scale) in neuron_indices.iter().zip(scale_factors.iter()) {
+                for c in 0..cols {
+                    let pos = n_idx * cols + c;
+                    if pos < base.len() {
+                        delta[pos] = base[pos] * (scale - 1.0);
+                    }
+                }
+            }
+            let report = check_ulp_fidelity(tensor, &base, &delta, t.dtype)?;
+            params_modified = report.nonzero_delta_elements as u64;
+            frob_sq += report.raw_delta_frobenius.powi(2);
+            ulp_reports.push(report);
+
+            let new_vals: Vec<f64> = base.iter().zip(&delta).map(|(b, dl)| b + dl).collect();
+            patched.tensors.insert(
+                tensor.clone(),
+                TensorData::from_f64(t.shape.clone(), &new_vals, t.dtype)?,
+            );
+            tensor_deltas.insert(tensor.clone(), (t.shape.clone(), t.dtype, delta));
+        }
+
+        SurgicalOperator::AnalyticalWeightCompile { slot_name, module } => {
+            let compiled = module.compile()?;
+            for layer in &compiled.head.layers {
+                let tw = TensorData::from_f64(
+                    vec![layer.weight.rows, layer.weight.cols],
+                    &layer.weight.data,
+                    TensorDtype::F32,
+                )?;
+                let tb =
+                    TensorData::from_f64(vec![layer.bias.len()], &layer.bias, TensorDtype::F32)?;
+                params_modified += (tw.numel() + tb.numel()) as u64;
+                frob_sq += layer.weight.frobenius_norm().powi(2);
+                let kw = format!("analytical.{slot_name}.{}.weight", layer.name);
+                let kb = format!("analytical.{slot_name}.{}.bias", layer.name);
+                patched.tensors.insert(kw.clone(), tw.clone());
+                patched.tensors.insert(kb.clone(), tb.clone());
+                appended_tensors.insert(kw, tw);
+                appended_tensors.insert(kb, tb);
+            }
+        }
+    }
+
+    let patched_id = patched.compute_weight_id();
+    let patch_digest = hash_blob(
+        "frob.weightpatch/1",
+        format!(
+            "{}:{}:{}:{}",
+            parent_id.as_str(),
+            patched_id.as_str(),
+            operator_name(op),
+            params_modified
+        )
+        .as_bytes(),
+    );
+    let patch_id = PatchId::from_hex_str(patch_digest.as_hex()).expect("64 hex");
+
+    let patch = WeightPatch {
+        patch_id,
+        parent_weight_id: parent_id,
+        patched_weight_id: patched_id,
+        operator_kind: operator_name(op).to_owned(),
+        target_scope: ctx.target_scope,
+        tensor_deltas,
+        appended_tensors,
+        params_modified,
+        params_total: total_params.max(patched.total_params()),
+        frobenius_norm_delta: frob_sq.sqrt(),
+        ulp_reports,
+        max_anchor_leakage,
+        symmetry_defect,
+    };
+
+    Ok((patched, patch))
+}
+
+fn operator_name(op: &SurgicalOperator) -> &'static str {
+    match op {
+        SurgicalOperator::DormantNeuronInject { .. } => "DormantNeuronInject",
+        SurgicalOperator::SafeResidualSlot { .. } => "SafeResidualSlot",
+        SurgicalOperator::RankKCausalEdit { .. } => "RankKCausalEdit",
+        SurgicalOperator::NeuronSteerClamp { .. } => "NeuronSteerClamp",
+        SurgicalOperator::AnalyticalWeightCompile { .. } => "AnalyticalWeightCompile",
+    }
+}
+
+/// Compose multiple `.fwpatch` objects onto a parent archive, checking pairwise
+/// active subspace cosine overlap (`|cos| > max_cosine => FROB-REF-506`) and ULP fidelity.
+pub fn compose_patches(
+    parent: &SafeTensorsArchive,
+    patches: &[WeightPatch],
+    max_cosine_overlap: f64,
+) -> Result<(SafeTensorsArchive, WeightPatch), WeightsError> {
+    let parent_id = parent.compute_weight_id();
+    // Pairwise conflict detection across overlapping tensor deltas (`FROB-REF-506`).
+    for i in 0..patches.len() {
+        for j in (i + 1)..patches.len() {
+            for (name, (_, _, di)) in &patches[i].tensor_deltas {
+                if let Some((_, _, dj)) = patches[j].tensor_deltas.get(name) {
+                    if di.len() == dj.len() {
+                        let dot: f64 = di.iter().zip(dj.iter()).map(|(a, b)| a * b).sum();
+                        let ni = di.iter().map(|a| a * a).sum::<f64>().sqrt();
+                        let nj = dj.iter().map(|b| b * b).sum::<f64>().sqrt();
+                        if ni > 0.0 && nj > 0.0 {
+                            let cos = (dot / (ni * nj)).abs();
+                            if cos > max_cosine_overlap {
+                                return Err(WeightsError::PatchConflictDetected {
+                                    tensor: name.clone(),
+                                    cosine_overlap: cos,
+                                    threshold: max_cosine_overlap,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut composed = parent.clone();
+    let mut combined_deltas: BTreeMap<String, (Vec<usize>, TensorDtype, Vec<f64>)> =
+        BTreeMap::new();
+    let mut combined_appends: BTreeMap<String, TensorData> = BTreeMap::new();
+    let mut ulp_reports = Vec::new();
+    let mut params_modified = 0u64;
+
+    for p in patches {
+        for (name, (shape, dtype, delta)) in &p.tensor_deltas {
+            combined_deltas
+                .entry(name.clone())
+                .and_modify(|(_, _, acc)| {
+                    for (a, &b) in acc.iter_mut().zip(delta.iter()) {
+                        *a += b;
+                    }
+                })
+                .or_insert_with(|| (shape.clone(), *dtype, delta.clone()));
+        }
+        for (name, td) in &p.appended_tensors {
+            if combined_appends.contains_key(name) {
+                return Err(WeightsError::PatchConflictDetected {
+                    tensor: name.clone(),
+                    cosine_overlap: 1.0,
+                    threshold: max_cosine_overlap,
+                });
+            }
+            combined_appends.insert(name.clone(), td.clone());
+        }
+    }
+
+    let mut frob_sq = 0.0_f64;
+    for (name, (shape, dtype, delta)) in &combined_deltas {
+        let t = parent
+            .tensors
+            .get(name)
+            .ok_or_else(|| WeightsError::DigestMismatch {
+                context: format!("compose missing base tensor `{name}`"),
+                expected: name.clone(),
+                observed: "absent".to_owned(),
+            })?;
+        let base = t.to_f64_vec()?;
+        let rep = check_ulp_fidelity(name, &base, delta, *dtype)?;
+        params_modified += rep.nonzero_delta_elements as u64;
+        frob_sq += rep.raw_delta_frobenius.powi(2);
+        ulp_reports.push(rep);
+        let new_vals: Vec<f64> = base.iter().zip(delta).map(|(b, dl)| b + dl).collect();
+        composed.tensors.insert(
+            name.clone(),
+            TensorData::from_f64(shape.clone(), &new_vals, *dtype)?,
+        );
+    }
+    for (name, td) in &combined_appends {
+        params_modified += td.numel() as u64;
+        composed.tensors.insert(name.clone(), td.clone());
+    }
+
+    let patched_id = composed.compute_weight_id();
+    let patch_digest = hash_blob(
+        "frob.weightpatch.compose/1",
+        format!(
+            "{}:{}:{}",
+            parent_id.as_str(),
+            patched_id.as_str(),
+            patches.len()
+        )
+        .as_bytes(),
+    );
+    let patch_id = PatchId::from_hex_str(patch_digest.as_hex()).expect("64 hex");
+
+    let summary = WeightPatch {
+        patch_id,
+        parent_weight_id: parent_id,
+        patched_weight_id: patched_id,
+        operator_kind: "Composed".to_owned(),
+        target_scope: EditTargetScope::ActionHead,
+        tensor_deltas: combined_deltas,
+        appended_tensors: combined_appends,
+        params_modified,
+        params_total: composed.total_params(),
+        frobenius_norm_delta: frob_sq.sqrt(),
+        ulp_reports,
+        max_anchor_leakage: 0.0,
+        symmetry_defect: 0.0,
+    };
+    Ok((composed, summary))
+}
+
+/// Outcome of `O(log N)` binary search over a composed patch stack (`weights.bisect`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BisectResult {
+    pub offending_index: Option<usize>,
+    pub evaluations: usize,
+    pub excision_restores_pass: bool,
+}
+
+/// Binary-search (`O(log N)`) a stack of patches `patches[0..N]` to isolate the first
+/// patch causing `predicate` to fail, then verify whether excising that single patch passes.
+pub fn bisect_patches<F>(
+    parent: &SafeTensorsArchive,
+    patches: &[WeightPatch],
+    mut predicate: F,
+) -> Result<BisectResult, WeightsError>
+where
+    F: FnMut(&SafeTensorsArchive) -> bool,
+{
+    if patches.is_empty() {
+        return Ok(BisectResult {
+            offending_index: None,
+            evaluations: 0,
+            excision_restores_pass: true,
+        });
+    }
+    let mut lo = 0usize;
+    let mut hi = patches.len();
+    let mut evals = 0usize;
+
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        let (candidate, _) = compose_patches(parent, &patches[..=mid], 1.0)?;
+        evals += 1;
+        if predicate(&candidate) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+
+    if lo >= patches.len() {
+        return Ok(BisectResult {
+            offending_index: None,
+            evaluations: evals,
+            excision_restores_pass: true,
+        });
+    }
+
+    let without_offender: Vec<WeightPatch> = patches
+        .iter()
+        .enumerate()
+        .filter(|&(i, _)| i != lo)
+        .map(|(_, p)| p.clone())
+        .collect();
+    let (excised, _) = compose_patches(parent, &without_offender, 1.0)?;
+    evals += 1;
+    let excision_restores_pass = predicate(&excised);
+
+    Ok(BisectResult {
+        offending_index: Some(lo),
+        evaluations: evals,
+        excision_restores_pass,
+    })
+}

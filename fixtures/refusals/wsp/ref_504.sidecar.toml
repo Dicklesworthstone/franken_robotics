@@ -1,0 +1,7 @@
+# synthetic: NWSP-REF FROB-REF-504 (patch-ulp-underflow) fixture sidecar
+code = "FROB-REF-504"
+slug = "patch-ulp-underflow"
+fixture = "ref_504.json"
+pointer = "/tensors/head.w2/dtype"
+observed = "retained_ratio=0.0"
+required = "retained_ratio>=0.50"

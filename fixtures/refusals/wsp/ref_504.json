@@ -1,0 +1,8 @@
+{
+  "base_value": 1.0,
+  "delta": 0.0001,
+  "dtype": "BF16",
+  "retained_ratio": 0.0,
+  "schema": "frob.weight.patch.in/1",
+  "tensor": "head.w2"
+}

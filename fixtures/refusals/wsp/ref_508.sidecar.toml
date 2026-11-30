@@ -1,0 +1,7 @@
+# synthetic: NWSP-REF FROB-REF-508 (trigger-cosmetic-overfit) fixture sidecar
+code = "FROB-REF-508"
+slug = "trigger-cosmetic-overfit"
+fixture = "ref_508.json"
+pointer = "/operator/trigger"
+observed = "margin=-0.35"
+required = "margin>=0.05"

@@ -1,0 +1,6 @@
+{
+  "kill_wsp_brick_active": true,
+  "operator": "RankKCausalEdit",
+  "schema": "frob.weight.patch.in/1",
+  "target_scope": "backbone"
+}

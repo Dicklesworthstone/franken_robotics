@@ -1,0 +1,6 @@
+{
+  "observed_digest": "b3:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+  "reason": "tampered_payload_byte",
+  "schema": "frob.weight.inspect.in/1",
+  "weight_id": "b3:0000000000000000000000000000000000000000000000000000000000000000"
+}

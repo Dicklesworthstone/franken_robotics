@@ -1,0 +1,7 @@
+# synthetic: NWSP-REF FROB-REF-505 (anchor-leakage-exceeded) fixture sidecar
+code = "FROB-REF-505"
+slug = "anchor-leakage-exceeded"
+fixture = "ref_505.json"
+pointer = "/null_space/max_leakage"
+observed = "0.142"
+required = "<=0.01"

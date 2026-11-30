@@ -1,0 +1,7 @@
+# synthetic: NWSP-REF FROB-REF-506 (patch-conflict-detected) fixture sidecar
+code = "FROB-REF-506"
+slug = "patch-conflict-detected"
+fixture = "ref_506.json"
+pointer = "/patches/1"
+observed = "abs_cosine=0.992"
+required = "<=0.25"

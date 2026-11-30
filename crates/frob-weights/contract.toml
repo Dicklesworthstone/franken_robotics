@@ -1,0 +1,28 @@
+# Machine-readable crate contract for frob-weights (WP-82, ADR-WS-09).
+
+[crate]
+name = "frob-weights"
+layer = 4
+rank = 8
+plane = "decision"
+determinism = "D2"
+evidence = "Tested"
+gates = []
+refusals = [
+    "FROB-REF-503",
+    "FROB-REF-504",
+    "FROB-REF-505",
+    "FROB-REF-506",
+    "FROB-REF-507",
+    "FROB-REF-508",
+    "FROB-REF-509",
+    "FROB-REF-510",
+]
+
+[budgets]
+wall_ms = 500
+memory_mib = 256
+
+[safe_mode]
+on_budget = "reference-path"
+on_calibration = "reference-path"

@@ -73,6 +73,35 @@ Synthetic mode needs only Python's standard library and the checked-in
 It produces deterministic synthetic predictions and `[1, latent_dim]`
 arrays. These are test data, not physical or learned-model evidence.
 
+## Seeded random-backbone controls
+
+Live `nexar-hf` jobs accept `init: "random"` to construct the local checkpoint's
+architecture from its configuration with new random weights. `init_seed`
+determines those weights; `seed` independently determines inference randomness.
+The initialization seed is applied immediately before construction, and the
+inference seed is reapplied immediately before the forward pass. Strict PyTorch
+deterministic algorithms are enabled; an unsupported nondeterministic operation
+fails the job.
+
+The session retains one model at a time. Repeating the same initialization
+reuses it; changing mode or random initialization seed releases it and loads
+the requested model. Returning to `pretrained` reloads the local weights,
+so a random-control request never overwrites the pretrained checkpoint.
+`describe` preserves the resident model. Its `supports_random_init` field
+reports adapter support; the selected checkpoint must still support construction
+from its configuration. Synthetic mode reports this capability as unavailable
+because its hash-derived outputs are not a pretrained architecture.
+
+Successful inference responses include `initialization: {"mode":"pretrained"}`
+or `initialization: {"mode":"random","seed":"42"}`. Record this identity with
+the input digest, inference seed and model identity when comparing controls.
+The random seed is returned as a decimal string to preserve all 64 bits.
+
+The current live adapter requires scalar `speed_mps` and `collision_risk`
+outputs. Missing or non-finite heads and non-finite tap activations are refused
+before files are published; absent heads are never interpreted as zero.
+Support for other release-declared head shapes remains separate integration work.
+
 ## Existing one-shot caller
 
 Without `--serve`, the existing request form remains supported:
@@ -104,11 +133,19 @@ legacy compatibility, output hashes, collision checks, quotas and refusals.
 All model data is labelled synthetic. They do not validate a released
 checkpoint or satisfy the complete UWM gates.
 
+When NumPy and PyTorch are installed, `test_nexar_wm_torch.py` also executes
+small local neural networks to check random-weight reproducibility, independent
+forward seeds, model switching, failed-initialization recovery and hook cleanup.
+Only the Hugging Face loader factories are replaced in those tests; tensor
+operations, random initialization and forward hooks use PyTorch. These tests
+skip explicitly when the optional numerical dependencies are absent.
+
 Live mode requires locally installed NumPy, PyTorch and Transformers, plus
 an admitted local checkpoint. Checkpoint code runs with `trust_remote_code`
 and must be reviewed by the launcher before use. The process supervisor
 remains responsible for the machine envelope and watchdog. Rust adoption
 of persistent jobs, manifest/description comparison, the complete bounded
 array readers, seeded random-backbone controls and the full audit pipeline
-remain separate work. No release-specific preprocessing or head set is
+are not all wired through Rust yet; the worker now supplies the random-backbone
+control itself. The full audit pipeline remains separate work. No release-specific preprocessing or head set is
 inferred from the Nexar name.

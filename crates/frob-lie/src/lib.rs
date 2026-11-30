@@ -20,6 +20,7 @@ pub mod charts;
 pub mod reference;
 pub mod se3;
 pub mod so3;
+pub mod steps;
 pub mod traits;
 
 // ADR-MARROW-01: re-export `fs-ga` host representation directly; define no
@@ -36,4 +37,8 @@ pub const UNIT_TOLERANCE: f64 = 4.0e-12;
 pub use charts::{ChartCut, RotationChart};
 pub use se3::{Se3Ops, twist, wrench};
 pub use so3::So3Ops;
+pub use steps::{
+    CAYLEY_BOUND_SQUARED, CAYLEY_BOUND_SQUARED_BITS, CayleyBound, CayleySubdivisionLimit, cay_step,
+    cayley_admitted,
+};
 pub use traits::{LieAlgebra, LieError, LieGroup};

@@ -35,6 +35,16 @@ conflict = ["FROB-REF-803", "FROB-REF-804", "FROB-REF-809"]
 integrity = ["FROB-REF-810"]
 capability = []
 
+# Marrow per-substep Cayley admission (N13-REF, §13.2; implemented by BD-011).
+[[refusal]]
+code = "FROB-REF-212"
+meaning = "Cayley body-frame update exceeds the angular displacement bound: the exact value of (omega dot omega) * h^2 is greater than the stored binary64 constant nearest 0.04; returns a substep count and a substep duration that passes the same admission predicate"
+defined_in = "§13.2"
+exit = 3
+retry = "after-change"
+repairs = ["Substep by the returned count, admitting each proposed substep with the same predicate", "Use the exponential on a tier that provides it"]
+raised_by = ["BD-011", "BD-012", "N13-11", "N16a-11", "BD-157", "N16b-25"]
+
 # Marrow chart-cut refusal (N13-REF, §13.9; implemented by BD-011).
 [[refusal]]
 code = "FROB-REF-213"

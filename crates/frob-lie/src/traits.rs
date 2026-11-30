@@ -6,6 +6,7 @@ use frob_core::qty::Power;
 use fs_ga::GaError;
 
 use crate::charts::ChartCut;
+use crate::steps::{CayleyBound, CayleySubdivisionLimit};
 
 /// Error returned by fallible Lie-group operations in `frob-lie`.
 ///
@@ -18,6 +19,15 @@ pub enum LieError {
     Host(GaError),
     /// A local inverse was requested too close to its rotation chart cut.
     ChartCut(ChartCut),
+    /// A Cayley step exceeds its exact angular bound; an admitting subdivision
+    /// is included in the payload (`FROB-REF-212`).
+    CayleyBound(CayleyBound),
+    /// Time steps must be finite and nonnegative. Reverse motion is expressed
+    /// by negating the body velocity.
+    InvalidStep { step_seconds: f64 },
+    /// No representable `u64` subdivision count admits this angular step.
+    /// This is a planning-range limit, not a singular group element.
+    CayleySubdivisionLimit(CayleySubdivisionLimit),
     /// Operation declared in `BD-010` whose implementation lands in a later bead.
     DeferredOperation {
         op: &'static str,
@@ -31,7 +41,11 @@ impl LieError {
     pub const fn ga_error(self) -> Option<GaError> {
         match self {
             Self::Host(err) => Some(err),
-            Self::ChartCut(_) | Self::DeferredOperation { .. } => None,
+            Self::ChartCut(_)
+            | Self::CayleyBound(_)
+            | Self::InvalidStep { .. }
+            | Self::CayleySubdivisionLimit(_)
+            | Self::DeferredOperation { .. } => None,
         }
     }
 
@@ -40,7 +54,11 @@ impl LieError {
     pub const fn refusal_code(self) -> Option<&'static str> {
         match self {
             Self::ChartCut(_) => Some("FROB-REF-213"),
-            Self::Host(_) | Self::DeferredOperation { .. } => None,
+            Self::CayleyBound(_) => Some("FROB-REF-212"),
+            Self::Host(_)
+            | Self::InvalidStep { .. }
+            | Self::CayleySubdivisionLimit(_)
+            | Self::DeferredOperation { .. } => None,
         }
     }
 }
@@ -61,6 +79,20 @@ impl fmt::Display for LieError {
                 "FROB-REF-213: {} is within {} rad of the {:?} chart cut; use {:?}",
                 cut.operation, cut.margin_rad, cut.requested_chart, cut.suggested_chart
             ),
+            Self::CayleyBound(bound) => write!(
+                f,
+                "FROB-REF-212: Cayley angular step {} rad exceeds the stored squared bound; use {} substeps of {} s or an exponential step",
+                bound.omega_h, bound.substeps, bound.substep_seconds
+            ),
+            Self::InvalidStep { step_seconds } => write!(
+                f,
+                "Cayley time step must be finite and nonnegative, got {step_seconds} s"
+            ),
+            Self::CayleySubdivisionLimit(limit) => write!(
+                f,
+                "Cayley subdivision exceeds the supported planning range of {} substeps for a {} s interval",
+                limit.maximum_substeps, limit.step_seconds
+            ),
             Self::DeferredOperation { op, bead } => {
                 write!(f, "operation `{op}` is deferred to bead {bead}")
             }
@@ -72,7 +104,11 @@ impl std::error::Error for LieError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Host(err) => Some(err),
-            Self::ChartCut(_) | Self::DeferredOperation { .. } => None,
+            Self::ChartCut(_)
+            | Self::CayleyBound(_)
+            | Self::InvalidStep { .. }
+            | Self::CayleySubdivisionLimit(_)
+            | Self::DeferredOperation { .. } => None,
         }
     }
 }
@@ -108,9 +144,30 @@ pub trait LieGroup: Copy + Sized {
     /// Use [`crate::charts::RotationChart`] to select a covering chart explicitly.
     fn log(self) -> Result<Self::Algebra, LieError>;
 
+    /// Left-trivialized exponential differential: `exp(x)^-1 D exp(x)[dx]`.
+    /// This is the body-perturbation Jacobian, named the *right* Jacobian in
+    /// `fs-ga`. The right-trivialized differential is `dexp(-x)`.
+    fn dexp(x: Self::Algebra) -> Result<<Self::Algebra as LieAlgebra>::Operator, LieError>;
+
+    /// Inverse of [`Self::dexp`] at the original algebra coordinate `x`.
+    /// Refuses both the inverse-differential chart margin around pi and the
+    /// genuine singularities at nonzero full turns. Coordinates are never
+    /// silently replaced by `log(exp(x))`.
+    fn dexp_inv(x: Self::Algebra) -> Result<<Self::Algebra as LieAlgebra>::Operator, LieError>;
+
     /// Bare Cayley retraction `cay: g -> G` (algebraic `+,-,*,/,sqrt`).
     /// This map does not impose the integrator's per-substep angle bound.
     fn cay(x: Self::Algebra) -> Result<Self, LieError>;
+
+    /// Apply the body-velocity increment `self * cay(h * velocity)`.
+    ///
+    /// The finite, nonnegative time step is admitted only when the exact value
+    /// of `(omega_x^2 + omega_y^2 + omega_z^2) * h^2`, evaluated on the stored
+    /// binary64 inputs, is at most the stored [`crate::CAYLEY_BOUND_SQUARED`].
+    /// An oversized step returns an actionable [`CayleyBound`] without
+    /// clamping or automatically subdividing. A zero step returns `self`
+    /// unchanged after validating all velocity components.
+    fn cay_step(self, velocity: Self::Algebra, h: f64) -> Result<Self, LieError>;
 
     /// Inverse Cayley retraction, refusing near the principal rotation chart cut.
     fn cay_inv(self) -> Result<Self::Algebra, LieError>;

@@ -17,12 +17,11 @@ use frob_core::registry::refusals::RefusalRegistry;
 use crate::envelope::{
     Bound, Cost, Envelope, FixtureBinding, NextAction, RefusalFields, Schema, Tree, escape_ptr,
 };
-use crate::registry::{
-    Kind, MAX_MCP_WAIT_MS, ParamKind, VerbEntry, lookup_in, lookup_retired_verb,
-};
+use crate::registry::{Kind, ParamKind, VerbEntry, lookup_in, lookup_retired_verb};
 
 use super::{
-    DispatchError, FnCanonical, Request, ResolvedRequest, RunTier, SessionBudget, WireEnvelope,
+    CommonArgs, DispatchError, FnCanonical, OnCancel, Request, ResolvedRequest, RunTier,
+    SessionBudget, WireEnvelope,
 };
 
 /// Errors building a [`Pipeline`] or compiling a verb input schema.
@@ -78,11 +77,19 @@ impl InputSchema {
     /// list of key names), verifies every declared refusal code appears in `entry.refusals`
     /// and in `refusals`, strips `forbidden_keys` before passing the draft 2020-12 document
     /// to `envelope::Schema::compile`, and records top-level properties and defaults.
+    /// Common properties and their action restrictions are derived here as well, so
+    /// callers supplying a raw schema validate the same controls as the CLI.
     pub fn compile_for(
         entry: &VerbEntry,
         schema_json: &str,
         refusals: &RefusalRegistry,
     ) -> Result<Self, PipelineError> {
+        let schema_json = entry
+            .input_schema_with_common_fields_json(schema_json)
+            .map_err(|e| PipelineError::InvalidSchema {
+                verb: entry.name.to_owned(),
+                reason: e.to_string(),
+            })?;
         let mut doc =
             Tree::parse(schema_json.as_bytes()).map_err(|e| PipelineError::InvalidSchema {
                 verb: entry.name.to_owned(),
@@ -405,6 +412,13 @@ impl Pipeline {
         &self,
         req: &Request,
     ) -> Result<Result<&VerbEntry, WireEnvelope>, DispatchError> {
+        Ok(self.validate_arguments(req)?.map(|(entry, _)| entry))
+    }
+
+    fn validate_arguments(
+        &self,
+        req: &Request,
+    ) -> Result<Result<(&VerbEntry, Tree), WireEnvelope>, DispatchError> {
         // Step 1: Locate.
         let Some(entry) = lookup_in(&self.verbs, &req.verb) else {
             return Ok(Err(self.refusal_envelope(
@@ -469,7 +483,11 @@ impl Pipeline {
             )?));
         };
 
-        if let Some((code, pointer, observed)) = input_schema.first_forbidden_key(&req.args) {
+        let transport_args = Tree::Obj(common_arguments(&req.common));
+        if let Some((code, pointer, observed)) = input_schema
+            .first_forbidden_key(&req.args)
+            .or_else(|| input_schema.first_forbidden_key(&transport_args))
+        {
             return Ok(Err(self.refusal_envelope(
                 entry.name,
                 code,
@@ -492,37 +510,48 @@ impl Pipeline {
             )?));
         }
 
-        // Step 2c: `sync_wait_ms` bounds (`0..=30_000`, pointer `/sync_wait_ms`).
-        if let Some(ms) = req.common.sync_wait_ms {
-            if !(0..=MAX_MCP_WAIT_MS).contains(&ms) {
-                return Ok(Err(self.refusal_envelope(
-                    entry.name,
-                    "FROB-REF-802",
-                    RefusalFields {
-                        message: format!(
-                            "`sync_wait_ms` {ms} is outside the permitted range 0..={MAX_MCP_WAIT_MS}"
-                        ),
-                        pointer: "/sync_wait_ms".to_owned(),
-                        observed: ms.to_string(),
-                        required: format!("0..={MAX_MCP_WAIT_MS}"),
-                        unit: "ms".to_owned(),
-                        detail: None,
-                        affected_claims: Vec::new(),
-                        retry: RetryPolicy::AfterChange,
-                        repairs: vec![
-                            Repair::with_detail(
-                                format!("--sync-wait-ms {MAX_MCP_WAIT_MS}"),
-                                "Supply a sync_wait_ms within 0..=30000.",
+        // Step 2c: reconcile flat CLI/MCP controls and RPC common options, then
+        // validate the same combined object on every surface. Transport defaults
+        // (false/leave) are neutral; a non-default duplicate must agree.
+        let common_controls = common_control_names(entry);
+        let mut arguments = req.args.as_object().expect("checked object args").to_vec();
+        for (name, value) in transport_args.as_object().expect("common object") {
+            if let Some((_, flat)) = arguments.iter().find(|(key, _)| key == name) {
+                if !flat.same_value(value) {
+                    return Ok(Err(self.refusal_envelope(
+                        entry.name,
+                        "FROB-REF-802",
+                        RefusalFields {
+                            message: format!("conflicting common parameter `{name}`"),
+                            pointer: format!("/{name}"),
+                            observed: flat.to_canonical().map_or_else(
+                                |_| flat.type_name().to_owned(),
+                                |bytes| bytes.as_str().to_owned(),
                             ),
-                            Repair::new(format!("frob schema {}", entry.input_schema.as_str())),
-                        ],
-                    },
-                )?));
+                            required: value.to_canonical().map_or_else(
+                                |_| value.type_name().to_owned(),
+                                |bytes| bytes.as_str().to_owned(),
+                            ),
+                            unit: String::new(),
+                            detail: None,
+                            affected_claims: Vec::new(),
+                            retry: RetryPolicy::AfterChange,
+                            repairs: vec![Repair::with_detail(
+                                format!("frob schema {}", entry.input_schema.as_str()),
+                                "Use the same common option on both request representations.",
+                            )],
+                        },
+                    )?));
+                }
+            } else {
+                arguments.push((name.clone(), value.clone()));
             }
         }
+        let arguments = Tree::Obj(arguments);
 
-        // Step 2d: Schema validation (unknown/misspelt parameters, types, bounds).
-        if let Err(violations) = input_schema.validator.validate(&req.args) {
+        // Step 2d: schema validation includes control types, bounds, key lengths,
+        // and action applicability before controls leave the argument object.
+        if let Err(violations) = input_schema.validator.validate(&arguments) {
             let first = violations
                 .iter()
                 .find(|v| v.keyword.ends_with("/additionalProperties"))
@@ -533,7 +562,7 @@ impl Pipeline {
                 first.instance.clone()
             };
             let repairs = schema_violation_repairs(input_schema, &pointer);
-            let observed = value_at_pointer(&req.args, &pointer)
+            let observed = value_at_pointer(&arguments, &pointer)
                 .and_then(|t| t.to_canonical().ok())
                 .map_or_else(|| pointer.clone(), |c| c.as_str().to_owned());
             return Ok(Err(self.refusal_envelope(
@@ -556,7 +585,36 @@ impl Pipeline {
             )?));
         }
 
-        Ok(Ok(entry))
+        // A reserved name can also be a declared subsystem property: the
+        // session.open budget allocates a session, for example. Preserve such
+        // flat arguments and tolerate the CLI's matching legacy common copy.
+        // An unrelated transport-only control must not become a subsystem input.
+        for (name, _) in arguments.as_object().expect("argument object") {
+            let declared_subsystem = input_schema.property_names.contains(name);
+            let transport_only = transport_args.get(name).is_some() && req.args.get(name).is_none();
+            if is_common_control(name)
+                && !common_controls.contains(name.as_str())
+                && (!declared_subsystem || transport_only)
+            {
+                return Ok(Err(self.refusal_envelope(
+                    entry.name,
+                    "FROB-REF-802",
+                    RefusalFields {
+                        message: format!("common parameter `{name}` does not apply to this verb"),
+                        pointer: format!("/{name}"),
+                        observed: name.clone(),
+                        required: "a common parameter declared by the verb registry, or an explicit subsystem argument".to_owned(),
+                        unit: String::new(),
+                        detail: None,
+                        affected_claims: Vec::new(),
+                        retry: RetryPolicy::AfterChange,
+                        repairs: schema_violation_repairs(input_schema, &format!("/{name}")),
+                    },
+                )?));
+            }
+        }
+
+        Ok(Ok((entry, arguments)))
     }
 
     /// Run Steps 1 through 5: Locate, Validate, Authorize, Resolve, and Digest.
@@ -567,10 +625,12 @@ impl Pipeline {
         &self,
         req: &Request,
     ) -> Result<Result<ResolvedRequest, WireEnvelope>, DispatchError> {
-        let entry = match self.validate_request(req)? {
-            Ok(e) => e,
+        let (entry, arguments) = match self.validate_arguments(req)? {
+            Ok(validated) => validated,
             Err(env) => return Ok(Err(env)),
         };
+        let common_controls = common_control_names(entry);
+        let common_args = common_from_arguments(&arguments, &common_controls);
 
         let selected = if entry.actions.is_empty() {
             Ok(None)
@@ -644,15 +704,22 @@ impl Pipeline {
             .get(entry.name)
             .expect("validate_request verified schema presence");
 
-        let mut resolved_members: Vec<(String, Tree)> = req
-            .args
+        let mut resolved_members: Vec<(String, Tree)> = arguments
             .as_object()
             .expect("validate_request verified object args")
-            .to_vec();
+            .iter()
+            .filter(|(name, _)| !common_controls.contains(name.as_str()))
+            .cloned()
+            .collect();
 
         // Fill defaults only for properties admitted on the selected action.
         let common = entry.common_properties();
         for (def_name, def_val) in &input_schema.defaults {
+            // Controls have one representation. A missing CLI wait remains
+            // unbounded instead of acquiring the MCP-only schema wait default.
+            if common_controls.contains(def_name.as_str()) {
+                continue;
+            }
             if let Some(property) = common.iter().find(|p| p.name == def_name)
                 && !action.name.map_or(property.on_default, |name| {
                     property.actions.iter().any(|action| action == name)
@@ -725,7 +792,7 @@ impl Pipeline {
 
         // Step 5: Digest (canonical serialization covering verb, resolved args, `bound`
         // including every resolved fixture file digest, and semantic common options).
-        let digest = compute_request_digest(entry.name, &resolved_args, &bound, &req.common)?;
+        let digest = compute_request_digest(entry.name, &resolved_args, &bound, &common_args)?;
 
         let run_tier = determine_run_tier(entry, action.kind, &resolved_args, &self.run_tiers);
 
@@ -736,7 +803,7 @@ impl Pipeline {
             args: resolved_args,
             bound,
             fixtures,
-            common: req.common.clone(),
+            common: common_args,
             principal: req.auth.principal().to_owned(),
             session: req.session.clone(),
             auth: req.auth.clone(),
@@ -769,12 +836,94 @@ impl Pipeline {
     }
 }
 
+fn is_common_control(name: &str) -> bool {
+    matches!(
+        name,
+        "idempotency_key"
+            | "budget"
+            | "sync_wait_ms"
+            | "estimate_only"
+            | "on_cancel"
+            | "envelope_scope"
+    )
+}
+
+/// Reserved names belong to common controls only where the registry says so.
+/// Other verbs can use those names for their own subsystem inputs.
+fn common_control_names(entry: &VerbEntry) -> BTreeSet<&'static str> {
+    entry
+        .common_properties()
+        .into_iter()
+        .map(|property| property.name)
+        .filter(|name| is_common_control(name))
+        .collect()
+}
+
+/// CommonArgs has no presence bit for its boolean and cancellation defaults.
+/// False and Leave therefore act as neutral defaults, including after an RPC
+/// round trip; flat arguments can supply them. Every non-default transport
+/// value is explicit and must agree with a duplicate in the argument object.
+fn common_arguments(common: &CommonArgs) -> Vec<(String, Tree)> {
+    [
+        (
+            "idempotency_key",
+            common.idempotency_key.clone().map(Tree::Str),
+        ),
+        ("budget", common.budget.clone()),
+        (
+            "sync_wait_ms",
+            common.sync_wait_ms.map(|ms| Tree::Num(ms.to_string())),
+        ),
+        (
+            "estimate_only",
+            common.estimate_only.then_some(Tree::Bool(true)),
+        ),
+        (
+            "on_cancel",
+            (common.on_cancel == OnCancel::Cancel)
+                .then(|| Tree::Str("cancel_job".to_owned())),
+        ),
+        (
+            "envelope_scope",
+            common.envelope_scope.clone().map(Tree::Str),
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(name, value)| value.map(|value| (name.to_owned(), value)))
+    .collect()
+}
+
+/// Extract only after the combined argument object passed the derived schema.
+fn common_from_arguments(arguments: &Tree, controls: &BTreeSet<&str>) -> CommonArgs {
+    let value = |name: &str| {
+        if controls.contains(name) {
+            arguments.get(name)
+        } else {
+            None
+        }
+    };
+    let string = |name| value(name).and_then(Tree::as_str).map(str::to_owned);
+    CommonArgs {
+        idempotency_key: string("idempotency_key"),
+        budget: value("budget").cloned(),
+        sync_wait_ms: value("sync_wait_ms").and_then(Tree::as_int53),
+        estimate_only: value("estimate_only").and_then(Tree::as_bool).unwrap_or(false),
+        on_cancel: match value("on_cancel").and_then(Tree::as_str) {
+            Some("cancel_job") => OnCancel::Cancel,
+            _ => OnCancel::Leave,
+        },
+        envelope_scope: string("envelope_scope"),
+    }
+}
+
 /// Compute the step-5 canonical BLAKE3 request digest (`frob.request/1`).
 ///
-/// Covers `verb`, resolved `args`, `bound` (including every resolved fixture's file
-/// `digest`), and semantic `common` modifiers (`budget`, `envelope_scope`,
-/// `estimate_only`, `on_cancel`). Deliberately excludes `sync_wait_ms` (client wait
-/// window) and `idempotency_key` (the lookup key itself).
+/// Covers `verb`, resolved subsystem `args`, `bound` (including every resolved fixture's file
+/// `digest`), and admission modifiers (`budget`, `envelope_scope`). Per N32a-09,
+/// excludes the lookup key and delivery controls (`sync_wait_ms`, `on_cancel`,
+/// `estimate_only`): changing a wait or cancellation policy must find the same
+/// admitted job, and an estimate submits and binds nothing. The pipeline extracts
+/// the verb's common controls from `args` before calling this function.
 pub fn compute_request_digest(
     verb: &str,
     resolved_args: &Tree,
@@ -795,8 +944,7 @@ pub fn compute_request_digest(
                     Some(s) => co.str("envelope_scope", s)?,
                     None => co.null("envelope_scope")?,
                 }
-                co.bool("estimate_only", common.estimate_only)?;
-                co.str("on_cancel", common.on_cancel.as_str())
+                Ok(())
             })?;
             o.str("verb", verb)
         })

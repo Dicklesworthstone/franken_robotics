@@ -1613,7 +1613,7 @@ fn clean_tree_passes_check_deps() {
 fn xtask_tooling_allowlist_rejects_unpinned_unlisted_and_wrong_crate() {
     // Negative controls (UBR-02): xtask's tooling allowlist admits ONLY exact-pinned
     // `semver` (normal), `unicode-normalization` (normal), and `regex-lite` (dev) on `xtask`.
-    let fx = DepFixture::new("xtask-allowlist-neg");
+    let fx = SynthEnv::new("xtask-allowlist-neg");
     fx.add_reg_crate("semver", "1.0.28", "", false);
     fx.add_reg_crate("regex-lite", "0.1.9", "", false);
     fx.add_reg_crate("rand", "0.8.5", "", false);

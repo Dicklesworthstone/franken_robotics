@@ -414,7 +414,7 @@ pub const REGISTRY: &[KindRow] = &[
         recomputes: "Normal-form equality of two polynomial expressions over Q",
         requires_side_conditions: &[],
         payload_schema: "frob.cert.payload.poly-identity/1",
-        status: KindStatus::NotImplemented,
+        status: KindStatus::Enabled,
     },
     KindRow {
         name: "rational-ldlt",
@@ -916,6 +916,9 @@ fn dispatch_in_table(
                 row.name, row.version, row.checker_bead
             ),
         }),
+        KindStatus::Enabled if row.name == "poly-identity" && row.version == 1 => {
+            Ok(&super::poly_identity::CHECKER)
+        }
         KindStatus::Enabled if row.name == "rational-ldlt" && row.version == 1 => {
             Ok(&super::rational_ldlt::CHECKER)
         }

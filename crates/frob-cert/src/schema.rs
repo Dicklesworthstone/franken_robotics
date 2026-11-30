@@ -755,13 +755,13 @@ pub fn validate_bundle_value(
     let q_bytes = offered_query_bytes.unwrap_or_else(|| query.bytes.as_bytes());
     validate_query_match(q_bytes, &claim_basic, &domain, &assumptions, &plant, limits)?;
     if kind_row.status() == KindStatus::Enabled {
-        if kind_row.name() == "rational-ldlt" {
+        if matches!(kind_row.name(), "rational-ldlt" | "poly-identity") {
             for key in ["equations_dag", "receipt"] {
                 if val.get("proof").and_then(|p| p.get(key)).is_some() {
                     return Err(RuleRejection::new(
                         RuleId::SchemaUnknownField,
                         format!("proof.{key}"),
-                        "field is outside the rational-ldlt fixed-instance profile",
+                        "field is outside the implemented kernel proof profile",
                     ));
                 }
             }

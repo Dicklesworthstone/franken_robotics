@@ -664,7 +664,7 @@ fn enabled_registry_dispatch_really_executes_arithmetic() {
         }
     ));
     assert!(matches!(
-        dispatch("poly-identity", 1, Scope::Kernel),
+        dispatch("interval-root", 1, Scope::Kernel),
         Err(CheckVerdict::Unsupported { .. })
     ));
 }
@@ -713,7 +713,7 @@ fn cli_checks_real_bundles_reports_pivots_and_preserves_exit_codes() {
     set(
         field_mut(&mut unsupported, "proof"),
         "kind",
-        s("poly-identity"),
+        s("interval-root"),
     );
     fs::write(&unsupported_path, serialize_bundle(&mut unsupported)).unwrap();
     let other_query = embedded_query(&make_bundle(payload(&[&["3", "1"], &["1", "3"]])));

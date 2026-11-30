@@ -16,6 +16,7 @@
 - Library verdicts (`Verdict::Accept`, `Verdict::Reject { rule, refusal, path, message }`, `Verdict::Unsupported { kind, message }`) together with the canonical BLAKE3 digest, the compiled limits table, and the trusted-base statement.
 - Re-serialized canonical JSON bytes (byte-identical to any accepted canonical input; PO-LEMMA-01, KA-222).
 - Accepting `rational-ldlt` bundles include independently recomputed exact pivots in `AuditReport.recomputed_values` and the JSON report's `recomputed_values.pivots` array.
+- Accepting `poly-identity` bundles report the independently normalized term count, zero residual term count, variable count, and consumed work budget in `recomputed_values`.
 - `frob-verify` text or JSON verdict report on stdout, optional canonical re-serialization to `--reserialize <path>`, and exit codes: `0` (all accepted), `2` (none rejected, at least one unsupported), `3` (any rejected, unreadable input, or usage error).
 
 ## 4. Invariants
@@ -36,6 +37,7 @@
 - `num.float-in-bundle`, `num.int-range`, `num.int-form`, `num.rational-form` (`FROB-REF-849`): malformed or non-exact certificate arithmetic (floating-point JSON numbers, integers outside `±(2^53 - 1)`, leading zeros, `-0`, non-reduced rationals, non-positive denominators, `"p/1"` slash form).
 - `kind.unknown`: bundle names an unknown or unregistered proof kind.
 - `rational-ldlt.check-failed`: the matrix is empty, nonsquare, asymmetric, or has a zero or negative exact pivot, or the requested matrix property is outside the checker payload's closed claim.
+- `poly-identity.check-failed`: expression structure is invalid or exact normal forms differ; a failed identity reports a nonzero residual coefficient and its exponent vector.
 - `query.mismatch`: an implemented proof's complete offered query differs from its embedded query, or its matrix statement/model does not match the checked payload and declared model.
 
 ## 6. Determinism Class
@@ -107,6 +109,64 @@ The full envelope and arithmetic are checked by `audit_bytes`; Merkle membership
 for a collection remains the responsibility of `verify_bundle_set_bytes` and
 the CLI's existing bundle-set verification.
 
+### Plain polynomial `poly-identity` profile (BD-027, partial)
+
+Version 1 checks unconditional equality of two polynomial expression DAGs over
+exact rationals. It independently expands both sides to sparse maps from exponent
+vectors to nonzero coefficients. It accepts only exact equality of those maps;
+sampled evaluation and producer-supplied normal forms cannot establish acceptance.
+This certifies the declared algebraic identity. Extraction from a particular
+executable kernel remains a separate producer capability.
+
+The payload has exactly `variables`, `lhs`, and `rhs`. Variable names are unique,
+nonempty strings in an explicitly ordered list. Each expression has exactly
+`nodes` and `root`; `root` is a zero-based node index. Every referenced child index
+must be smaller than its parent index, even for nodes not reachable from the root.
+All nodes are validated and normalized. The following are the six closed node forms:
+
+| Operation | JSON node fields |
+|---|---|
+| Rational constant | `{"op":"const","value":"3/7"}`; integers use `"3"`, never `"3/1"` |
+| Declared variable | `{"name":"x","op":"var"}` |
+| Sum | `{"args":[0,1],"op":"sum"}`; nonempty argument list |
+| Product | `{"args":[0,1],"op":"product"}`; nonempty argument list |
+| Negation | `{"arg":0,"op":"neg"}` |
+| Nonnegative integer power | `{"arg":0,"exponent":2,"op":"pow"}` |
+
+This JSON representation is the auditor's documented input format. The existing
+producer `ExprDag` canonical binary encoding is a different representation; no
+automatic producer interoperability is asserted.
+
+The complete envelope uses `claim.kind = "kernel-identity"`, empty quantifiers,
+and horizon `"none"`. Assumptions, side conditions, required side conditions,
+and alpha spending must be empty; cost and mass claims are absent. The primitive
+equation list is exactly `["lhs = rhs over Q"]`. `relations` and `cofactors`
+payload fields are explicitly rejected, including empty lists. Alternate
+`proof.equations_dag` and `proof.receipt` fields are also rejected.
+
+The embedded query follows the same closed `frob.kernel.query/1` envelope as the
+matrix profile. Its model matches `plant.model`; its statement has exactly
+`schema = "frob.cert.payload.poly-identity/1"`, `variables`, `lhs`, and `rhs`,
+with those three payload fields reproduced exactly. The entire external offered
+query must match the embedded query canonically. Generic class and false-flag
+rules continue to apply before arithmetic.
+
+This bounded profile supports at most 64 variables, 4,096 nodes and 16,384 child
+references across both DAGs, total degree and power exponent 256, 16,384 terms in
+any normal form, and 65,536 cumulative cached terms across all nodes of both
+DAGs. Coefficients respect the compiled 16,384-bit cap and tighter caller limits.
+The generic numeric-entry budget also counts constants, roots, child references,
+and exponents.
+
+The work limit is 1,000,000 units. Every node, edge, sum, clone, and zero-product
+path consumes work. Multiplication charges its full term-pair count before
+performing the Cartesian product, even if terms subsequently cancel. Cloning
+cost grows with coefficient size; arithmetic cost grows quadratically in the
+larger operand's number of 64-bit words. Constant parsing is charged beforehand
+using a conservative decimal-length estimate. These caps intentionally support
+less than the plan's general million-term target and reject exhausted inputs with
+`limits.exceeded`.
+
 ## 9. Oracles
 
 - **BLAKE3 (`KA-223`):** Official BLAKE3 published test vectors checked in under `tests/vectors/blake3_official_vectors.json` (plain, keyed, and derive-key modes with extended 131-byte output across all standard boundary input lengths).
@@ -114,12 +174,13 @@ the CLI's existing bundle-set verification.
 - **Interval outward rounding (`PO-AUGUR-03`):** Property tests verifying that exact rational results lie inside every computed dyadic enclosure and that each bound is within 1 ULP (`2^-p`) of the exact bound, plus the stance-dual worked case (`[14/3, 6]` vs `[47/10, 6]` at `2^-40`).
 - **Canonical round-trip (`KA-222`):** Byte-exact re-serialization and negative-control mutation builds (`nc-skip-key-order`, `nc-interval-mul-nearest`, `nc-dup-key-first-wins`).
 - **Rational LDLT (`BD-027`, partial):** `tests/rational_ldlt.rs` covers independent known answers, integer-built factorization oracles, permutations, nonpositive pivots, misleading producer annotations, strict encodings, resource limits, complete statement/query binding, and actual CLI verdicts and recomputed pivots.
+- **Polynomial identities (`BD-027`, partial):** `tests/poly_identity.rs` covers the binomial identity and its coefficient mutant, the Hamilton quaternion product's multiplicative norm identity and its sign mutant, exact cancellation, variable renaming, malformed and unused cyclic nodes, bounded expansion/storage/work, query binding, and real CLI replay.
 - **Cross-implementation oracles (downstream, `N12-10`):** Differential comparison in `frob-conformance` against `fs-blake3` and FrankenSymPy.
 - **Test and evidence conventions (`STD-TEST`):** All unit, property, negative-control, and end-to-end tests in `frob-cert` follow `docs/testing/CONVENTIONS.md`.
 
 ## 10. Known Gaps
 
-- The closed proof-kind registry has 27 kinds and one enabled arithmetic checker: the fixed-matrix `rational-ldlt` profile above. Full generic envelope validation is present. The other 26 proof kinds remain `not-implemented` and return `unsupported`; unknown kinds reject. `BD-027` remains partial: polynomial identity checking, proposer-side proof production, and public proof verbs are still outstanding. Broader theorem-card and analysis applications of LDLT also require their own statement derivations.
+- The closed proof-kind registry has 27 kinds and two enabled arithmetic checkers: the fixed-matrix `rational-ldlt` and plain `poly-identity` profiles above. Full generic envelope validation is present. The other 25 proof kinds remain `not-implemented` and return `unsupported`; unknown kinds reject. `BD-027` remains partial: polynomial identities modulo relations, proposer-side proof production, and public proof verbs are still outstanding. Broader theorem-card and analysis applications also require their own statement derivations.
 - Transcendental functions (`sin`, `cos`, `exp`, `log`) are intentionally outside the M0 interval set and yield `unsupported` unless rewritten in algebraic form by the producer.
 - Multiplication and division use straightforward schoolbook and Knuth Algorithm D routines (within the 12,000-line readability cap); asymptotically faster algorithms (e.g., Karatsuba) are deferred unless profiling shows a certificate budget breach.
 - The fourth clause of `GATE-WS-03` (corpus-wide verdict parity between standalone `frob-verify` and in-daemon `prove.verify`) is measured at M1 by `N25bp4-01`.

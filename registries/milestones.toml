@@ -1,0 +1,147 @@
+# FrankenRobotics Milestone Registry (N40-06, §43, §43.1, §2.7, §33.7)
+# Schema: frob.milestones/1 (strict frob_core::registry::toml subset).
+#
+# A milestone is a set of demonstrations with recorded values, not a date.
+# First-wedge rationale: M1 is a design studio on the CPU referee tier with
+# the first mission slice, needing only three foundations (frankensim,
+# asupersync, frankensqlite). GPUs arrive at M2 on top of a working studio:
+#   1. The result is not in the step (answer semantics, checking, amendments
+#      are exercised at M1 on NS-13 and NS-22).
+#   2. The rival is measured while M1 is built (trj incumbent ledger).
+#   3. A CPU studio survives every GPU, symbolic, and proof admission failure.
+# Order of evidence: measure the rival (M0, M1); CPU mission slice (M1);
+# rank-agreement pilot (M3/M4); partial ten-fold gate (M3); tournament (M7).
+#
+# Planning estimates (`estimate_weeks`) are DESIGN inputs for BET-12 only;
+# they are not acceptance evidence and no gate threshold may cite them (RC-20).
+# Estimates change only by dated `[[amendment]]` records citing a re-plan ADR.
+# `started` and `exited` are filled at milestone exit by N40-05 from recorded
+# tracker and exit-record commits, never typed by hand (RC-21).
+
+schema = "frob.milestones/1"
+
+[[milestone]]
+id = "M0"
+name = "Spine and airlock"
+critical_path = true
+estimate_weeks = 2
+exit_observable = "The admission records, one kernel on three backends, and the incumbent phase ledger on `trj`"
+demonstrates = ["BET-04 (consumption by path)", "incumbent phase ledger on trj"]
+work_packages = ["WP-01", "WP-02", "WP-03", "WP-04", "WP-05", "WP-06", "WP-34", "WP-35", "WP-36", "WP-37"]
+needs = []
+stop_rule = "Re-plan before M1 if INT-FSIM-01 cannot pass within two weeks and the worker process also fails INT-FSIM-18. Rewrite the thesis chapter before funding work against it if the measured ledger puts the ceilings under 3 for every mission class. Drop a device family from M2 if the probe shows it can hold no controlled determinism class."
+started = ""
+exited = ""
+exit_record = ""
+
+[[milestone]]
+id = "M1"
+name = "Referee studio and first mission slice, CPU only"
+critical_path = true
+estimate_weeks = 5
+exit_observable = "NS-01, NS-07 and the docking scenario demonstrated; the schedule gate (BET-12) met"
+demonstrates = ["NS-01", "NS-07", "NS-22", "NS-13 (CPU)"]
+work_packages = ["WP-07", "WP-08", "WP-09", "WP-10", "WP-11", "WP-12", "WP-13", "WP-14", "WP-38", "WP-39", "WP-40", "WP-41", "WP-42", "WP-43"]
+needs = ["M0"]
+stop_rule = "The schedule gate (BET-12). Beyond it: re-plan the mission chapter before adding physics if a fresh agent cannot complete the docking and stance amendments of GATE-AUGUR-07 after one repair cycle. Re-plan the referee if its refusal rate leaves the sill fixture without a completed run."
+started = ""
+exited = ""
+exit_record = ""
+
+[[milestone]]
+id = "M2"
+name = "Batch, backends, families"
+critical_path = true
+estimate_weeks = 6
+exit_observable = "Kill decisions for the kernel toolchain, contact, Metal and mixed batches recorded as ADRs"
+demonstrates = ["NS-02", "NS-06", "NS-10", "NS-14", "NS-15"]
+work_packages = ["WP-15", "WP-16", "WP-17", "WP-18", "WP-19", "WP-20", "WP-21", "WP-22", "WP-44", "WP-45", "WP-46", "WP-47", "WP-48", "WP-49", "WP-50", "WP-51", "WP-52"]
+needs = ["M1"]
+stop_rule = "Stop feature work on the device tier and redo thesis arithmetic with measured rates if a physics row is below 0.33 of the incumbent after one optimization pass (KILL-PARITY). Re-plan legged strata if both fallbacks of KILL-CONTACT are exhausted. Fall back to the no-GPU variant if no device family holds batch-composition invariance."
+started = ""
+exited = ""
+exit_record = ""
+
+[[milestone]]
+id = "M3"
+name = "Places, tasks, adversaries, qualification"
+critical_path = true
+estimate_weeks = 6
+exit_observable = "The partial ten-fold gate (GATE-TENFOLD-06) recorded, whatever the ratio"
+demonstrates = ["NS-03", "NS-04", "NS-08", "NS-09", "NS-16", "NS-17"]
+work_packages = ["WP-23", "WP-24", "WP-25", "WP-26", "WP-27", "WP-53", "WP-54", "WP-55", "WP-56", "WP-57", "WP-58", "WP-59", "WP-60"]
+needs = ["M2"]
+stop_rule = "The partial gate decides by the rule written before it runs. A measured ratio under 3 on a mission class withdraws the speed claim for that class; under 3 on every class stops funding speed work and repositions on replay, qualification, certificates, and the evidence ledger. If GATE-QUAL-01 fails, fall back to fixed-n exact studies."
+started = ""
+exited = ""
+exit_record = ""
+
+[[milestone]]
+id = "M4"
+name = "Amortized control, co-design, mission queries at scale"
+critical_path = true
+estimate_weeks = 8
+exit_observable = "Rank agreement measured; the family-policy bets decided"
+demonstrates = ["NS-05", "NS-13", "NS-18", "NS-19", "NS-23"]
+work_packages = ["WP-28", "WP-29", "WP-30", "WP-61", "WP-62", "WP-63", "WP-64", "WP-65", "WP-66", "WP-67"]
+needs = ["M3"]
+stop_rule = "If KILL-RANK fires for every class and KILL-FAMILY fires as well, recompute ceilings with measured trained fraction, withdraw the speed claim on classes with ceiling under 3, and re-stratify M7 before sealing. Stop specialized GPU work in any cell where timing rules out the target."
+started = ""
+exited = ""
+exit_record = ""
+
+[[milestone]]
+id = "M5"
+name = "Proofs, reality, manufacture"
+critical_path = false
+estimate_weeks = 6
+exit_observable = "The Reality lane has a record or a recorded no-claim"
+demonstrates = ["NS-11", "NS-12", "NS-20", "NS-21"]
+work_packages = ["WP-31", "WP-32", "WP-68", "WP-69", "WP-70", "WP-71", "WP-72"]
+needs = ["M3"]
+stop_rule = "Nothing here stops the program: every lane has a fallback that ships under its own name and lanes stop singly. Stop funding Lemma beyond the coverage gate before M7 if no consumed certificate has changed a decision. Ground work beyond rehearsal waits if no dataset has been admitted."
+started = ""
+exited = ""
+exit_record = ""
+
+[[milestone]]
+id = "M6"
+name = "Frontier physics"
+critical_path = false
+estimate_weeks = "per-epic"
+exit_observable = "Per-epic plans and kill gates"
+demonstrates = ["BET-36 (Frontier half)", "per-epic acceptance stories"]
+work_packages = ["WP-33", "WP-73", "WP-74", "WP-75"]
+needs = ["M5"]
+stop_rule = "An epic stops when its pilot falsifier holds or its kill gate fires. The whole milestone pauses whenever M4 or M7 is slipping."
+started = ""
+exited = ""
+exit_record = ""
+
+[[milestone]]
+id = "M7"
+name = "The ten-fold tournament"
+critical_path = true
+estimate_weeks = 6
+exit_observable = "The measured ratio published with its phase ledger (GATE-TENFOLD-07)"
+demonstrates = ["NS-24"]
+work_packages = ["WP-76", "WP-77"]
+needs = ["M4"]
+stop_rule = "A tournament is not stopped by an interim number. It is voided and re-run only for a breach of protocol (a pin moved during freeze, sealed material read by an arm, or a rival arm changed after freeze). After publication positioning follows BET-13."
+started = ""
+exited = ""
+exit_record = ""
+
+[[milestone]]
+id = "M8"
+name = "Frontier delivery"
+critical_path = false
+estimate_weeks = "per-epic"
+exit_observable = "Per-epic plans and stop rules"
+demonstrates = ["per-epic acceptance stories"]
+work_packages = ["WP-78", "WP-79", "WP-80"]
+needs = ["M7"]
+stop_rule = "Per epic, by its stop rule. Pauses whenever M4 or M7 is slipping."
+started = ""
+exited = ""
+exit_record = ""

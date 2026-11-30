@@ -379,7 +379,7 @@ e2e_cmd --name "plant_amended_after_measurement" --expect-exit "3" -- \
     --receipt-times "${RECEIPT_TIMES_FILE}" \
     --json
 if e2e_plant "amended-after-measurement"; then
-  e2e_assert_eq "plant_active_amended_after" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-10" --cx "RC-10"
+  e2e_assert_eq "amended-after-measurement:plant_active" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-10" --cx "RC-10"
 else
   e2e_assert_eq "late_amendment_exit" "${E2E_LAST_EXIT}" "3" --gate "GATE-GAUNT-10" --cx "RC-10"
   if [ "${E2E_DRY_RUN:-0}" != "1" ]; then
@@ -416,7 +416,7 @@ e2e_cmd --name "plant_changed_without_amendment" --expect-exit "3" -- \
     --seeds "${SEEDS_FILE}" \
     --json
 if e2e_plant "changed-without-amendment"; then
-  e2e_assert_eq "plant_active_unamended" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-10" --cx "RC-11"
+  e2e_assert_eq "changed-without-amendment:plant_active" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-10" --cx "RC-11"
 else
   e2e_assert_eq "unamended_exit" "${E2E_LAST_EXIT}" "3" --gate "GATE-GAUNT-10" --cx "RC-11"
   if [ "${E2E_DRY_RUN:-0}" != "1" ]; then
@@ -500,7 +500,7 @@ if [ "${E2E_DRY_RUN:-0}" != "1" ]; then
     *"| pass |"*) NO_PASS_LEAK="no" ;;
   esac
   if e2e_plant "fired-renamed"; then
-    e2e_assert_eq "plant_active_fired_renamed" "${HAS_FB_README}" "no" --gate "GATE-GAUNT-10" --cx "RC-12"
+    e2e_assert_eq "fired-renamed:plant_active" "${HAS_FB_README}" "no" --gate "GATE-GAUNT-10" --cx "RC-12"
   else
     e2e_assert_eq "readme_prints_fallback_name" "${HAS_FB_README}" "yes" --gate "GATE-GAUNT-10" --cx "RC-12"
     e2e_assert_eq "printout_prints_fallback_name" "${HAS_FB_PRINTOUT}" "yes" --gate "GATE-GAUNT-10" --cx "RC-12"
@@ -538,7 +538,7 @@ e2e_cmd --name "plant_self_certified_adr" --expect-exit "3" -- \
     --check-adr-files \
     --json
 if e2e_plant "self-certified"; then
-  e2e_assert_eq "plant_active_self_cert" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-10"
+  e2e_assert_eq "self-certified:plant_active" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-10"
 else
   e2e_assert_eq "self_cert_exit" "${E2E_LAST_EXIT}" "3" --gate "GATE-GAUNT-10"
   if [ "${E2E_DRY_RUN:-0}" != "1" ]; then
@@ -639,7 +639,7 @@ e2e_cmd --name "plant_bad_scope" --expect-exit "3" -- \
     --repo-root "${SCRATCH_ROOT}" \
     --json
 if e2e_plant "decision-scope-invalid"; then
-  e2e_assert_eq "plant_active_bad_scope" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-10" --cx "RC-68"
+  e2e_assert_eq "decision-scope-invalid:plant_active" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-10" --cx "RC-68"
 else
   e2e_assert_eq "bad_scope_exit" "${E2E_LAST_EXIT}" "3" --gate "GATE-GAUNT-10" --cx "RC-68"
   if [ "${E2E_DRY_RUN:-0}" != "1" ]; then
@@ -673,7 +673,7 @@ e2e_cmd --name "plant_dup_entry" --expect-exit "3" -- \
     --repo-root "${SCRATCH_ROOT}" \
     --json
 if e2e_plant "decision-entry-duplicate"; then
-  e2e_assert_eq "plant_active_dup_entry" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-10" --cx "RC-69"
+  e2e_assert_eq "decision-entry-duplicate:plant_active" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-10" --cx "RC-69"
 else
   e2e_assert_eq "dup_entry_exit" "${E2E_LAST_EXIT}" "3" --gate "GATE-GAUNT-10" --cx "RC-69"
   if [ "${E2E_DRY_RUN:-0}" != "1" ]; then

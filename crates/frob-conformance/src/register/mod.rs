@@ -9,6 +9,7 @@
 
 pub mod counts;
 pub mod kill;
+pub mod milestones;
 pub mod print;
 pub mod record;
 pub mod row;
@@ -28,6 +29,12 @@ pub use kill::{
     kill_row_derived_state, kill_row_seed_hash, parse_introduce_inline_table,
     parse_iso_timestamp_key, parse_live_ids_file, render_readme_status_table,
     render_register_printout, verify_live_kill_ids,
+};
+pub use milestones::{
+    Estimate, EstimateAmendment, FixedEstimate, MILESTONES_PATH, MILESTONES_SCHEMA, MilestoneError,
+    MilestoneEvent, MilestoneId, MilestoneRegistry, MilestoneRow, REASON_EXIT_TIME_UNSUPPORTED,
+    REASON_THRESHOLD_CITES_WEEKS, RationalWeeks, milestone_names, sum_fixed_estimates,
+    threshold_cites_weeks,
 };
 pub use row::{
     BaseDocument, BaseKind, BaseRowError, Claim, GATES_SCHEMA, GateBase, KILL_FORBIDDEN_FIELDS,

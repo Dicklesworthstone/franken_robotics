@@ -18,6 +18,7 @@ use crate::reasons::HarnessReason;
 use crate::register::kill::{
     self, Amendment, KillDecision, KillMode, KillValidationContext, ScopeKind,
 };
+use crate::register::milestones::{REASON_THRESHOLD_CITES_WEEKS, threshold_cites_weeks};
 use crate::register::row::{
     BaseKind, Claim, GATES_SCHEMA, KILL_FORBIDDEN_FIELDS, Recorded, Status, parse_milestone_ord,
 };
@@ -990,6 +991,18 @@ fn validate_gate_row(
     }
 
     let threshold = g.threshold.as_deref().unwrap_or("");
+    if threshold_cites_weeks(threshold) {
+        out.push(Violation::schema(
+            REASON_THRESHOLD_CITES_WEEKS,
+            Some(g.id.clone()),
+            Some("threshold"),
+            format!(
+                "gate `{}` threshold illegally cites planning week counts or `estimate_weeks` (`RC-20`)",
+                g.id
+            ),
+            "Remove planning week counts and `estimate_weeks` from gate thresholds; estimates belong strictly in registries/milestones.toml",
+        ));
+    }
     for (pidx, part) in g.parts.iter().enumerate() {
         validate_part(g, part, pidx, threshold, all_gate_ids, ctx, out);
     }

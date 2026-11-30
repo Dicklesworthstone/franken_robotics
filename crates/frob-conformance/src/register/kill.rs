@@ -3136,6 +3136,8 @@ reads = []
         let due_m4 = due_kill_gates(&reg, "M4", &KillDueContext::default());
         assert_eq!(due_m4.len(), 1);
         assert_eq!(due_m4[0].gate_id, "KILL-LATE");
+        // An `exit` row with no decision at its exit is reported missing (acceptance 7).
+        assert_eq!(due_m4[0].status, KillDueStatus::Missing);
         assert!(due_kill_gates(&reg, "M3", &KillDueContext::default()).is_empty());
     }
 
@@ -3859,6 +3861,16 @@ decision = [
         let force = decisions_in_force(reg.get("KILL-SHORTGRAD").unwrap(), &reg);
         assert_eq!(force[&None].outcome, KillOutcome::Fired);
         assert_eq!(force[&None].reading, Some(DecisionReading::Final));
+        // The decided `exit` row is not missing at its exit (acceptance 7).
+        let due_m6 = due_kill_gates(&reg, "M6", &KillDueContext::default());
+        assert_eq!(due_m6.len(), 1);
+        assert_eq!(
+            due_m6[0].status,
+            KillDueStatus::Decided {
+                outcomes: vec![KillOutcome::NotFired, KillOutcome::Fired],
+                scopes_decided: vec![],
+            }
+        );
 
         // Duplicate M6 entry with no reading -> `decision-entry-duplicate` (RC-69).
         let dup = ok
@@ -3880,6 +3892,25 @@ decision = [
         let errs_adr = parse_and_validate_bytes(bad_adr.as_bytes(), "sg-bad-adr.toml", &ctx)
             .expect_err("retired docs/delivery/adr/ path must fail");
         assert!(errs_adr.iter().any(|v| v.reason == "decision-adr-path"));
+
+        // The canonical final path with no committed file -> `decision-adr-path`.
+        let bare = scratch_repo("second-final-no-file");
+        assert_eq!(
+            write_receipt(&bare, "receipts/gates", "{\"sg\":\"ok\"}\n"),
+            rhex
+        );
+        write_adr(&bare, "docs/adr/ADR-KILL-SHORTGRAD-M6.md");
+        let errs_file =
+            parse_and_validate_bytes(ok.as_bytes(), "sg-no-file.toml", &ctx_with_root(&bare))
+                .expect_err("final ADR naming no committed file must fail");
+        assert_eq!(errs_file.len(), 1, "{errs_file:?}");
+        assert_eq!(errs_file[0].reason, "decision-adr-path");
+        assert!(
+            errs_file[0]
+                .message
+                .contains("docs/adr/ADR-KILL-SHORTGRAD-M6-final.md"),
+            "{errs_file:?}"
+        );
     }
 
     #[test]

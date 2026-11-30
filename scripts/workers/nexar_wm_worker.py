@@ -13,17 +13,148 @@ Modes:
   --mode nexar-hf    Loads Nexar's 1B open-weights checkpoint from --model-dir (${BIG_SCRATCH}/nexar-1b)
                      with torch.use_deterministic_algorithms(True), hooks data-driven tap_layers,
                      and saves `.npy` activation arrays to out_dir for Rust LatentCache ingestion.
+
+Without --serve the original one-request protocol remains supported. With --serve,
+the worker accepts describe/infer/shutdown jobs until shutdown or clean EOF. Jobs
+use scratch-relative input names and BLAKE3 digests, never request-supplied host
+paths. BLAKE3 uses the checked-in, pure-stdlib implementation in
+tools/oracle/design_canon/blake3_ref.py; no Python packages are needed in synthetic
+mode. Live checkpoint inference still requires its optional ML dependencies.
 """
 
 import argparse
+from contextlib import redirect_stdout
 import hashlib
+import importlib.util
+import io
 import json
 import math
 import os
+from pathlib import Path
+import re
+import stat
 import struct
 import sys
 
 MAX_IPC_FRAME_BYTES = 16 * 1024 * 1024
+MAX_JOB_FRAME_BYTES = 1024 * 1024
+MAX_ARRAY_BYTES = 256 * 1024 * 1024
+DEFAULT_OUTPUT_QUOTA_BYTES = 512 * 1024 * 1024
+MAX_OUTPUT_QUOTA_BYTES = 16 * 1024 * 1024 * 1024
+SCHEMA = "frob.wm.ipc/1"
+_NAME = re.compile(r"[A-Za-z0-9_.-]{1,128}\Z")
+_BLAKE3 = None
+
+
+class WorkerError(Exception):
+    """A bounded protocol diagnostic which never includes an input value or path."""
+
+    def __init__(self, status: str, message: str):
+        super().__init__(message)
+        self.status = status
+
+
+def authorization() -> dict:
+    return {
+        "execution_authorized": False,
+        "hardware_safety_signoff": False,
+        "sim_to_real_certified": False,
+    }
+
+
+def _blake3_module():
+    global _BLAKE3
+    if _BLAKE3 is None:
+        path = Path(__file__).resolve().parents[2] / "tools/oracle/design_canon/blake3_ref.py"
+        spec = importlib.util.spec_from_file_location("frob_worker_blake3", path)
+        if spec is None or spec.loader is None:
+            raise WorkerError("worker-error", "BLAKE3 implementation is unavailable")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _BLAKE3 = module
+    return _BLAKE3
+
+
+def _name(value, *, limit: int = 128) -> str:
+    if (
+        not isinstance(value, str)
+        or len(value) > limit
+        or not _NAME.fullmatch(value)
+        or ".." in value
+        or value == "."
+    ):
+        raise WorkerError("invalid-request", "invalid scratch-relative name")
+    return value
+
+
+def _u64(value) -> int:
+    # The existing Rust canonical writer encodes integers above 2**53 as strings.
+    if isinstance(value, str) and re.fullmatch(r"0|[1-9][0-9]{0,19}", value):
+        value = int(value)
+    if type(value) is not int or not 0 <= value < 2**64:
+        raise WorkerError("invalid-request", "expected an unsigned 64-bit integer")
+    return value
+
+
+def _unique_object(pairs) -> dict:
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise WorkerError("invalid-request", "duplicate JSON object key")
+        result[key] = value
+    return result
+
+
+def _reject_constant(_value):
+    raise WorkerError("invalid-request", "non-finite JSON number")
+
+
+def _decode_request(payload: bytes) -> dict:
+    try:
+        request = json.loads(
+            payload.decode("utf-8"),
+            object_pairs_hook=_unique_object,
+            parse_constant=_reject_constant,
+        )
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError, ValueError):
+        raise WorkerError("invalid-request", "malformed JSON request") from None
+    if not isinstance(request, dict) or request.get("schema") != SCHEMA:
+        raise WorkerError("invalid-request", "expected a frob.wm.ipc/1 object")
+    return request
+
+
+def _read_exact(stream, size: int) -> bytes:
+    chunks = bytearray()
+    while len(chunks) < size:
+        chunk = stream.read(size - len(chunks))
+        if not chunk:
+            break
+        chunks.extend(chunk)
+    return bytes(chunks)
+
+
+def _read_frame(stream, *, cap: int, allow_eof: bool):
+    prefix = _read_exact(stream, 4)
+    if not prefix and allow_eof:
+        return None
+    if len(prefix) != 4:
+        raise WorkerError("invalid-frame", "missing 4-byte length prefix")
+    size = struct.unpack("<I", prefix)[0]
+    if size == 0 or size > cap:
+        raise WorkerError("invalid-frame", "request payload exceeds frame bounds")
+    payload = _read_exact(stream, size)
+    if len(payload) != size:
+        raise WorkerError("invalid-frame", "truncated request payload")
+    return payload
+
+
+def _write_frame(stream, response: dict, *, cap: int) -> None:
+    payload = json.dumps(response, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    if len(payload) > cap:
+        raise WorkerError("output-quota-exceeded", "response exceeds frame bounds")
+    stream.write(struct.pack("<I", len(payload)))
+    stream.write(payload)
+    stream.flush()
 
 
 def _safe_layer_filename(layer: str) -> str:
@@ -32,7 +163,7 @@ def _safe_layer_filename(layer: str) -> str:
     return layer.replace("/", "_") + ".npy"
 
 
-def write_npy_f64(path: str, shape: tuple, values: list[float]) -> None:
+def _npy_f64_header(shape: tuple) -> bytes:
     if len(shape) == 1:
         shape_str = f"({shape[0]},)"
     else:
@@ -40,10 +171,12 @@ def write_npy_f64(path: str, shape: tuple, values: list[float]) -> None:
     hdr = f"{{'descr': '<f8', 'fortran_order': False, 'shape': {shape_str}, }}"
     pad = (64 - ((10 + len(hdr) + 1) % 64)) % 64
     hdr_bytes = (hdr + " " * pad + "\n").encode("ascii")
-    with open(path, "wb") as f:
-        f.write(b"\x93NUMPY\x01\x00")
-        f.write(struct.pack("<H", len(hdr_bytes)))
-        f.write(hdr_bytes)
+    return b"\x93NUMPY\x01\x00" + struct.pack("<H", len(hdr_bytes)) + hdr_bytes
+
+
+def write_npy_f64(path: str, shape: tuple, values: list[float], *, exclusive: bool = False) -> None:
+    with open(path, "xb" if exclusive else "wb") as f:
+        f.write(_npy_f64_header(shape))
         f.write(struct.pack(f"<{len(values)}d", *values))
 
 
@@ -52,14 +185,14 @@ def read_npy_bytes_digest(path: str) -> bytes:
         return hashlib.blake2b(f.read(), digest_size=32).digest()
 
 
-def run_synthetic(req: dict, latent_dim: int) -> dict:
+def run_synthetic(req: dict, latent_dim: int, *, frames_digest=None, output_names=None) -> dict:
     frames_path = req["frames_npy"]
     out_dir = req["out_dir"]
     seed = int(req.get("seed", 0))
     tap_layers = req.get("tap_layers", [])
     os.makedirs(out_dir, exist_ok=True)
 
-    digest = read_npy_bytes_digest(frames_path)
+    digest = frames_digest if frames_digest is not None else read_npy_bytes_digest(frames_path)
     base_val = struct.unpack("<Q", digest[:8])[0] / float(2**64)
     speed_mps = round(5.0 + 20.0 * base_val, 6)
     collision_risk = round(0.05 + 0.85 * ((base_val * 3.17) % 1.0), 6)
@@ -69,8 +202,11 @@ def run_synthetic(req: dict, latent_dim: int) -> dict:
             math.sin(base_val * 6.2831853 + 0.31 * j + 0.17 * l_idx + 1e-4 * (seed & 0xFF))
             for j in range(latent_dim)
         ]
-        safe_name = _safe_layer_filename(layer)
-        write_npy_f64(os.path.join(out_dir, safe_name), (1, latent_dim), vals)
+        safe_name = output_names[layer] if output_names is not None else _safe_layer_filename(layer)
+        write_npy_f64(
+            os.path.join(out_dir, safe_name), (1, latent_dim), vals,
+            exclusive=output_names is not None,
+        )
 
     return {
         "schema": "frob.wm.ipc/1",
@@ -85,7 +221,7 @@ def run_synthetic(req: dict, latent_dim: int) -> dict:
     }
 
 
-def run_nexar_hf(req: dict, model_dir: str, device: str) -> dict:
+def run_nexar_hf(req: dict, model_dir: str, device: str, *, model=None, output_names=None, output_quota=None) -> dict:
     # Imported lazily so --mode synthetic needs zero external packages.
     import numpy as np
     import torch
@@ -102,8 +238,9 @@ def run_nexar_hf(req: dict, model_dir: str, device: str) -> dict:
     tap_layers = req.get("tap_layers", [])
     os.makedirs(out_dir, exist_ok=True)
 
-    model = AutoModel.from_pretrained(model_dir, trust_remote_code=True, local_files_only=True)
-    model.eval().to(device)
+    if model is None:
+        model = AutoModel.from_pretrained(model_dir, trust_remote_code=True, local_files_only=True)
+        model.eval().to(device)
 
     captured = {}
     hooks = []
@@ -128,9 +265,22 @@ def run_nexar_hf(req: dict, model_dir: str, device: str) -> dict:
         for h in hooks:
             h.remove()
 
+    pending = []
+    total_bytes = 0
     for layer, arr in captured.items():
-        safe_name = _safe_layer_filename(layer)
-        np.save(os.path.join(out_dir, safe_name), np.ascontiguousarray(arr, dtype=np.float64))
+        safe_name = output_names[layer] if output_names is not None else _safe_layer_filename(layer)
+        if arr.nbytes > MAX_ARRAY_BYTES:
+            raise WorkerError("output-quota-exceeded", "tap array exceeds byte limit")
+        buffer = io.BytesIO()
+        np.save(buffer, np.ascontiguousarray(arr, dtype=np.float64), allow_pickle=False)
+        payload = buffer.getvalue()
+        total_bytes += len(payload)
+        if output_quota is not None and total_bytes > output_quota:
+            raise WorkerError("output-quota-exceeded", "tap outputs exceed quota")
+        pending.append((safe_name, payload))
+    for safe_name, payload in pending:
+        with open(os.path.join(out_dir, safe_name), "xb" if output_names is not None else "wb") as handle:
+            handle.write(payload)
 
     speed_mps = float(getattr(outputs, "speed_mps", 0.0))
     collision_risk = float(getattr(outputs, "collision_risk", 0.0))
@@ -147,51 +297,251 @@ def run_nexar_hf(req: dict, model_dir: str, device: str) -> dict:
     }
 
 
+class WorkerSession:
+    """One launcher-selected backend, retained across bounded inference jobs."""
+
+    def __init__(self, mode: str, model_dir: str, device: str, latent_dim: int, scratch_dir: str):
+        self.mode = mode
+        self.model_dir = model_dir
+        self.device = device
+        self.latent_dim = latent_dim
+        self.scratch_dir = Path(scratch_dir).resolve()
+        self._model = None
+
+    def close(self) -> None:
+        self._model = None
+
+    def _load_model(self):
+        if self._model is None:
+            if not self.model_dir:
+                raise WorkerError("invalid-configuration", "live mode requires a local model directory")
+            from transformers import AutoModel
+
+            self._model = AutoModel.from_pretrained(
+                self.model_dir, trust_remote_code=True, local_files_only=True,
+            ).eval().to(self.device)
+        return self._model
+
+    def describe(self) -> dict:
+        if self.mode == "synthetic":
+            return {
+                "input": {"dtype": "<f8", "rank": 2},
+                "heads": [
+                    {"name": "speed_mps", "kind": "speed", "output_shape": []},
+                    {"name": "collision_risk", "kind": "collision-risk", "output_shape": []},
+                ],
+                "taps": {"read": [], "write": [], "arbitrary_read_names": True},
+                "latent_dim": self.latent_dim,
+                "supports_random_init": False,
+            }
+        model = self._load_model()
+        configuration = model.config.to_dict()
+        # These are release facts only when the checkpoint supplies them. Empty
+        # entries let the launcher reject an incomplete handshake, not guess it.
+        return {
+            "input": configuration.get("input", {}),
+            "heads": configuration.get("heads", []),
+            "taps": {"read": [name for name, _ in model.named_modules() if name], "write": []},
+            "supports_random_init": False,
+        }
+
+    def _file_digests(self, name: str):
+        path = self.scratch_dir / _name(name)
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        try:
+            # Do not follow a scratch symlink, or block opening a FIFO/device.
+            if path.is_symlink():
+                raise WorkerError("invalid-input", "array must be a regular scratch file")
+            fd = os.open(path, flags)
+        except OSError:
+            raise WorkerError("invalid-input", "array is unavailable in scratch") from None
+        with os.fdopen(fd, "rb") as handle:
+            info = os.fstat(handle.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_ARRAY_BYTES:
+                raise WorkerError("invalid-input", "array exceeds file bounds")
+            blake3 = _blake3_module().Blake3Hasher()
+            synthetic = hashlib.blake2b(digest_size=32)
+            count = 0
+            while chunk := handle.read(1024 * 1024):
+                count += len(chunk)
+                if count > MAX_ARRAY_BYTES:
+                    raise WorkerError("invalid-input", "array exceeds file bounds")
+                blake3.update(chunk)
+                synthetic.update(chunk)
+        return blake3.finalize().hex(), synthetic.digest(), count
+
+    def handle(self, request: dict) -> dict:
+        allowed = {"schema", "job", "job_id", "inputs", "params", "output_quota_bytes"}
+        if set(request) - allowed:
+            raise WorkerError("invalid-request", "unknown job field")
+        job = request.get("job")
+        if job not in ("describe", "infer", "shutdown"):
+            raise WorkerError("unsupported-job", "job kind is not supported")
+        job_id = _name(request.get("job_id"), limit=64)
+        inputs = request.get("inputs", [])
+        params = request.get("params", {})
+        if not isinstance(inputs, list) or not isinstance(params, dict):
+            raise WorkerError("invalid-request", "invalid inputs or parameters")
+        quota = request.get("output_quota_bytes", DEFAULT_OUTPUT_QUOTA_BYTES)
+        if type(quota) is not int or not 0 <= quota <= MAX_OUTPUT_QUOTA_BYTES:
+            raise WorkerError("invalid-request", "invalid output quota")
+        response = {
+            "schema": SCHEMA, "job": job, "job_id": job_id, "status": "ok",
+            "model_mode": self.mode, "authorization": authorization(), "outputs": [],
+        }
+        if job != "infer":
+            if inputs or params:
+                raise WorkerError("invalid-request", "this job accepts no inputs or parameters")
+            if job == "describe":
+                with redirect_stdout(sys.stderr):
+                    response["description"] = self.describe()
+            else:
+                self.close()
+            return response
+
+        if set(params) - {"seed", "tap_layers", "init", "init_seed"}:
+            raise WorkerError("invalid-request", "unknown inference parameter")
+        seed = _u64(params.get("seed", 0))
+        _u64(params.get("init_seed", 0))
+        init = params.get("init", "pretrained")
+        if init not in ("pretrained", "random"):
+            raise WorkerError("invalid-request", "invalid initialization mode")
+        if init == "random":
+            raise WorkerError("unsupported-init", "random initialization is unavailable for this backend")
+        layers = params.get("tap_layers", [])
+        if not isinstance(layers, list) or len(layers) > 256:
+            raise WorkerError("invalid-request", "invalid tap list")
+        output_names = {}
+        folded_names = set()
+        for layer in layers:
+            if not isinstance(layer, str) or len(layer) > 128:
+                raise WorkerError("invalid-request", "invalid tap name")
+            try:
+                leaf = _safe_layer_filename(layer)
+            except ValueError:
+                raise WorkerError("invalid-request", "invalid tap name") from None
+            name = _name(f"{job_id}.{leaf}")
+            if name.casefold() in folded_names:
+                raise WorkerError("invalid-request", "tap output names collide")
+            folded_names.add(name.casefold())
+            output_names[layer] = name
+            if os.path.lexists(self.scratch_dir / name):
+                raise WorkerError("output-exists", "an output file already exists")
+        if len(inputs) != 1 or not isinstance(inputs[0], dict) or set(inputs[0]) != {"name", "blake3"}:
+            raise WorkerError("invalid-request", "infer requires one named input with its BLAKE3 digest")
+        input_name = _name(inputs[0]["name"])
+        expected = inputs[0]["blake3"]
+        if not isinstance(expected, str) or not re.fullmatch(r"[0-9a-f]{64}", expected):
+            raise WorkerError("invalid-request", "invalid input digest")
+        actual, synthetic_digest, _ = self._file_digests(input_name)
+        if actual != expected:
+            raise WorkerError("input-digest-mismatch", "input digest does not match")
+        legacy_request = {
+            "frames_npy": str(self.scratch_dir / input_name),
+            "out_dir": str(self.scratch_dir), "seed": seed, "tap_layers": layers,
+        }
+        if self.mode == "synthetic":
+            array_bytes = len(_npy_f64_header((1, self.latent_dim))) + 8 * self.latent_dim
+            if array_bytes > MAX_ARRAY_BYTES or array_bytes * len(layers) > quota:
+                raise WorkerError("output-quota-exceeded", "tap outputs exceed quota")
+            result = run_synthetic(
+                legacy_request, self.latent_dim,
+                frames_digest=synthetic_digest, output_names=output_names,
+            )
+        else:
+            with redirect_stdout(sys.stderr):
+                result = run_nexar_hf(
+                    legacy_request, self.model_dir, self.device,
+                    model=self._load_model(), output_names=output_names, output_quota=quota,
+                )
+        response.update(result)
+        total = 0
+        for layer in layers:
+            name = output_names[layer]
+            digest, _, size = self._file_digests(name)
+            total += size
+            if total > quota:
+                raise WorkerError("output-quota-exceeded", "tap outputs exceed quota")
+            response["outputs"].append({"name": name, "bytes": size, "blake3": digest})
+        return response
+
+
+def _error_response(request, error: WorkerError) -> dict:
+    request = request if isinstance(request, dict) else {}
+    job = request.get("job")
+    job_id = request.get("job_id")
+    if not isinstance(job_id, str) or not _NAME.fullmatch(job_id) or ".." in job_id:
+        job_id = ""
+    return {
+        "schema": SCHEMA, "job": job if job in ("describe", "infer", "shutdown") else "",
+        "job_id": job_id, "status": error.status,
+        "error": {"code": "FROB-REF-513", "message": str(error)},
+        "authorization": authorization(), "outputs": [],
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="FrankenRobotics Track-A World Model IPC Worker")
     parser.add_argument("--mode", choices=["synthetic", "nexar-hf"], default="synthetic")
     parser.add_argument("--model-dir", default="", help="Local checkpoint directory under BIG_SCRATCH")
     parser.add_argument("--device", default="cpu", help="Torch device for nexar-hf mode (cpu|mps|cuda)")
     parser.add_argument("--latent-dim", type=int, default=16)
+    parser.add_argument("--serve", action="store_true", help="Serve framed describe/infer/shutdown jobs until shutdown or EOF")
+    parser.add_argument("--scratch-dir", default=".", help="Launcher-selected scratch directory for --serve jobs")
     args = parser.parse_args()
+    if not 0 < args.latent_dim <= MAX_ARRAY_BYTES // 8:
+        parser.error("--latent-dim must be positive and fit within the array limit")
+    if args.mode == "nexar-hf" and not args.model_dir:
+        parser.error("--model-dir is required for --mode nexar-hf")
+    if args.serve and not Path(args.scratch_dir).is_dir():
+        parser.error("--scratch-dir must be an existing directory")
 
-    raw_len = sys.stdin.buffer.read(4)
-    if len(raw_len) != 4:
-        sys.stderr.write("frob.wm.ipc/1: missing 4-byte length prefix\n")
-        return 2
-    payload_len = struct.unpack("<I", raw_len)[0]
-    if payload_len > MAX_IPC_FRAME_BYTES:
-        sys.stderr.write(
-            f"frob.wm.ipc/1: request payload {payload_len} exceeds cap {MAX_IPC_FRAME_BYTES}\n"
-        )
-        return 2
-    raw_req = sys.stdin.buffer.read(payload_len)
-    if len(raw_req) != payload_len:
-        sys.stderr.write("frob.wm.ipc/1: truncated request payload\n")
-        return 2
-
+    worker = WorkerSession(args.mode, args.model_dir, args.device, args.latent_dim, args.scratch_dir)
+    reader, writer = sys.stdin.buffer, sys.stdout.buffer
+    cap = MAX_JOB_FRAME_BYTES if args.serve else MAX_IPC_FRAME_BYTES
     try:
-        req = json.loads(raw_req.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        sys.stderr.write(f"frob.wm.ipc/1: malformed JSON request: {exc}\n")
-        return 2
-    if req.get("schema") != "frob.wm.ipc/1":
-        sys.stderr.write(f"frob.wm.ipc/1: unsupported schema {req.get('schema')}\n")
-        return 2
-
-    if args.mode == "synthetic":
-        resp = run_synthetic(req, args.latent_dim)
-    else:
-        if not args.model_dir:
-            sys.stderr.write("frob.wm.ipc/1: --model-dir required for --mode nexar-hf\n")
-            return 2
-        resp = run_nexar_hf(req, args.model_dir, args.device)
-
-    resp_bytes = json.dumps(resp, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    sys.stdout.buffer.write(struct.pack("<I", len(resp_bytes)))
-    sys.stdout.buffer.write(resp_bytes)
-    sys.stdout.buffer.flush()
-    return 0
+        while True:
+            try:
+                payload = _read_frame(reader, cap=cap, allow_eof=args.serve)
+            except WorkerError as error:
+                sys.stderr.write(f"{SCHEMA}: {error}\n")
+                return 2
+            if payload is None:
+                return 0
+            request = None
+            try:
+                request = _decode_request(payload)
+                if args.serve or "job" in request:
+                    if len(payload) > MAX_JOB_FRAME_BYTES:
+                        raise WorkerError("invalid-request", "job payload exceeds frame bounds")
+                    response = worker.handle(request)
+                else:
+                    # The current Rust launcher closes neither stdin nor the child
+                    # until after its one response. Do not wait for another frame.
+                    _u64(request.get("seed", 0))
+                    with redirect_stdout(sys.stderr):
+                        if args.mode == "synthetic":
+                            response = run_synthetic(request, args.latent_dim)
+                        else:
+                            response = run_nexar_hf(request, args.model_dir, args.device)
+                _write_frame(writer, response, cap=cap)
+            except (BrokenPipeError, EOFError):
+                return 2
+            except Exception as error:
+                if not isinstance(error, WorkerError):
+                    error = WorkerError("worker-error", "worker could not complete the request")
+                if not args.serve:
+                    sys.stderr.write(f"{SCHEMA}: {error}\n")
+                    return 2
+                try:
+                    _write_frame(writer, _error_response(request, error), cap=cap)
+                except (BrokenPipeError, OSError, WorkerError):
+                    return 2
+                continue
+            if not args.serve or request.get("job") == "shutdown":
+                return 0
+    finally:
+        worker.close()
 
 
 if __name__ == "__main__":

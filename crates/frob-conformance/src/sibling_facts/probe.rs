@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use frob_core::json::{self, Json, Limits};
+use frob_core::json::{self, Limits};
 
 use super::git::{RepoReader, normalize_rel};
 use super::regex::Regex;
@@ -901,24 +901,24 @@ fn probe_json_lock_entry(text: &str, target: &str) -> Option<String> {
         return None;
     }
     for array_key in ["libraries", "external_libs", "siblings", "packages", "libs"] {
-        if let Some(arr) = root.get(array_key).and_then(Json::as_array) {
+        if let Some(arr) = root.get(array_key).and_then(|v| v.as_array()) {
             let mut matches = Vec::new();
             for item in arr {
                 if item.as_object().is_some() {
                     let lib = item
                         .get("lib")
                         .or_else(|| item.get("name"))
-                        .and_then(Json::as_str);
+                        .and_then(|v| v.as_str());
                     if lib == Some(target) {
                         let ver = item
                             .get("version")
-                            .and_then(Json::as_str)
+                            .and_then(|v| v.as_str())
                             .unwrap_or("unknown");
                         let src = item
                             .get("git_head")
                             .or_else(|| item.get("rev"))
                             .or_else(|| item.get("source"))
-                            .and_then(Json::as_str)
+                            .and_then(|v| v.as_str())
                             .unwrap_or("path");
                         matches.push((ver.to_owned(), src.to_owned()));
                     }

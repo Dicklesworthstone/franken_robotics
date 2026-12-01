@@ -23,7 +23,7 @@ use frob_conformance::sibling_facts::{
     audit_pin_move, extract_consequence_refs, probe_all_with_options, run_cli,
     validate_suite_seeds, verify_append_only,
 };
-use frob_core::json::{self, Json, Limits};
+use frob_core::json::{self, Limits};
 
 static SCRATCH_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -1065,12 +1065,12 @@ consequence = "Foundation sheet fact for sheet filter test."
     let root = parsed.value();
     assert!(root.as_object().is_some(), "report is JSON object");
     assert_eq!(
-        root.get("schema").and_then(Json::as_str),
+        root.get("schema").and_then(|v| v.as_str()),
         Some(SIBLING_FACTS_REPORT_SCHEMA)
     );
     let facts = root
         .get("facts")
-        .and_then(Json::as_array)
+        .and_then(|v| v.as_array())
         .expect("facts array");
     assert_eq!(facts.len(), 2);
 
@@ -1090,11 +1090,11 @@ consequence = "Foundation sheet fact for sheet filter test."
     let suite_facts = suite_parsed
         .value()
         .get("facts")
-        .and_then(Json::as_array)
+        .and_then(|v| v.as_array())
         .expect("suite facts array");
     assert_eq!(suite_facts.len(), 1);
     assert_eq!(
-        suite_facts[0].get("id").and_then(Json::as_str),
+        suite_facts[0].get("id").and_then(|v| v.as_str()),
         Some("SF-FSIM-007")
     );
 

@@ -21,7 +21,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use frob_core::canon::{self, CanonError, Canonical, CanonicalBytes, Value};
-use frob_core::json::{self, Json, Limits};
+use frob_core::json::{self, Limits};
 use frob_core::registry::toml::{self, Fields, Spanned, Value as TomlValue};
 
 use crate::admission::{AdmissionRecord, AdmissionStatus, FactReread};
@@ -1030,7 +1030,7 @@ impl ProbeReceipt {
         if root.as_object().is_none() {
             return Err(LoadError::Validation("receipt root must be object".into()));
         }
-        let schema = root.get("schema").and_then(Json::as_str).unwrap_or("");
+        let schema = root.get("schema").and_then(|v| v.as_str()).unwrap_or("");
         if schema != "frob.stack-receipt/1" {
             return Err(LoadError::Validation(format!(
                 "expected receipt schema `frob.stack-receipt/1`, got `{schema}`"
@@ -1040,15 +1040,15 @@ impl ProbeReceipt {
         for (repo, pin) in &base.pins {
             fd_to_repo.insert(pin.fd.clone(), repo.clone());
         }
-        if let Some(sibs) = root.get("siblings").and_then(Json::as_array) {
+        if let Some(sibs) = root.get("siblings").and_then(|v| v.as_array()) {
             for sib in sibs {
                 if sib.as_object().is_none() {
                     continue;
                 }
-                let Some(fd) = sib.get("fd").and_then(Json::as_str) else {
+                let Some(fd) = sib.get("fd").and_then(|v| v.as_str()) else {
                     continue;
                 };
-                let Some(rev) = sib.get("rev").and_then(Json::as_str) else {
+                let Some(rev) = sib.get("rev").and_then(|v| v.as_str()) else {
                     continue;
                 };
                 if let Some(repo) = fd_to_repo.get(fd)

@@ -344,7 +344,8 @@ fn lemma_1_decided_without_admission_record_rejected() {
     .expect("write fake ADR");
 
     let raw = fs::read_to_string(real.join(OPEN_PATH)).expect("read registries/open.toml");
-    // Mutate only the first occurrence (OPEN-LEMMA-1 is row 0).
+    // Isolate OPEN-LEMMA-1 into a single-row register so this scratch-workspace test stays
+    // independent of unrelated `decided` rows added by N41-OPEN6/7.
     let marker = "id = \"OPEN-LEMMA-1\"";
     let idx = raw.find(marker).expect("OPEN-LEMMA-1 present");
     let next_row = raw[idx + marker.len()..]
@@ -353,7 +354,7 @@ fn lemma_1_decided_without_admission_record_rejected() {
     let mut lemma1_block = raw[idx..next_row].to_owned();
     lemma1_block = lemma1_block.replacen("status = \"open\"", "status = \"decided\"", 1);
     lemma1_block = lemma1_block.replacen("adr = \"\"", "adr = \"ADR-LEMMA-1-fake\"", 1);
-    let mutated = format!("{}{}{}", &raw[..idx], lemma1_block, &raw[next_row..]);
+    let mutated = format!("schema = \"frob.open/1\"\n\n[[open]]\n{lemma1_block}");
     fs::write(ws.join(OPEN_PATH), &mutated).expect("write mutated open.toml");
 
     let opts = LoadOptions {

@@ -401,7 +401,7 @@ fn spark_6_decided_without_fingerprint_record_rejected() {
     let mut spark6_block = raw[idx..next_row].to_owned();
     spark6_block = spark6_block.replacen("status = \"open\"", "status = \"decided\"", 1);
     spark6_block = spark6_block.replacen("adr = \"\"", "adr = \"ADR-SPARK-6-fake\"", 1);
-    let mutated = format!("{}{}{}", &raw[..idx], spark6_block, &raw[next_row..]);
+    let mutated = format!("schema = \"frob.open/1\"\n\n[[open]]\n{spark6_block}");
     fs::write(ws.join(OPEN_PATH), &mutated).expect("write mutated open.toml");
 
     let opts = LoadOptions {

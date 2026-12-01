@@ -431,7 +431,7 @@ fn kin_1_decided_without_frontier_record_rejected() {
     let mut kin1_block = raw[idx..next_row].to_owned();
     kin1_block = kin1_block.replacen("status = \"open\"", "status = \"decided\"", 1);
     kin1_block = kin1_block.replacen("adr = \"\"", "adr = \"ADR-KIN-1-fake\"", 1);
-    let mutated = format!("{}{}{}", &raw[..idx], kin1_block, &raw[next_row..]);
+    let mutated = format!("schema = \"frob.open/1\"\n\n[[open]]\n{kin1_block}");
     fs::write(ws.join(OPEN_PATH), &mutated).expect("write mutated open.toml");
 
     let opts = LoadOptions {
@@ -492,7 +492,7 @@ fn default_changed_without_adr_rejected() {
         .map_or(mutated.len(), |off| idx + marker.len() + off);
     let mut kin1_block = mutated[idx..next_row].to_owned();
     kin1_block = kin1_block.replacen("adr = \"\"", "adr = \"ADR-KIN-1-step\"", 1);
-    let with_adr = format!("{}{}{}", &mutated[..idx], kin1_block, &mutated[next_row..]);
+    let with_adr = format!("schema = \"frob.open/1\"\n\n[[open]]\n{kin1_block}");
 
     let opts_with_prev = LoadOptions {
         verify_records: true,

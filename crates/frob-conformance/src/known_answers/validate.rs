@@ -480,9 +480,23 @@ pub fn is_boundary_only(ctrl: &ControlCell) -> bool {
 /// Rejects any file other than `crates/frob-conformance/registry/known_answers.toml` whose
 /// file name matches `known_answers*.toml` or `known-answers*.toml`, or that is a `.toml`
 /// file under any directory named `known_answers` or `known-answers`.
+///
+/// Skips dot-directories (such as `.git`, `.beads`, and RCH's `.rch-tmp`), `target/`,
+/// `node_modules/`, and `std::env::temp_dir()` when it resolves to a proper subdirectory of
+/// `root` (matching `hypotheses::lint::lint_tree`).
 pub fn scan_second_files(root: &Path) -> Result<(), KaError> {
+    let temp_dir = std::env::temp_dir();
+    let canon_root = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let skip_tmp = {
+        let canon_td = fs::canonicalize(&temp_dir).unwrap_or_else(|_| temp_dir.clone());
+        if canon_td.starts_with(&canon_root) && canon_td != canon_root {
+            Some(canon_td)
+        } else {
+            None
+        }
+    };
     let mut hits = Vec::new();
-    scan_dir_recursive(root, root, &mut hits)?;
+    scan_dir_recursive(root, root, skip_tmp.as_deref(), &mut hits)?;
     hits.sort();
     if let Some(first) = hits.into_iter().next() {
         return Err(KaError::new(
@@ -497,7 +511,12 @@ pub fn scan_second_files(root: &Path) -> Result<(), KaError> {
     Ok(())
 }
 
-fn scan_dir_recursive(root: &Path, dir: &Path, hits: &mut Vec<String>) -> Result<(), KaError> {
+fn scan_dir_recursive(
+    root: &Path,
+    dir: &Path,
+    skip_tmp: Option<&Path>,
+    hits: &mut Vec<String>,
+) -> Result<(), KaError> {
     let read_dir = match fs::read_dir(dir) {
         Ok(rd) => rd,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
@@ -530,10 +549,15 @@ fn scan_dir_recursive(root: &Path, dir: &Path, hits: &mut Vec<String>) -> Result
         };
         let name = name_os.to_string_lossy();
         if path.is_dir() {
-            if matches!(name.as_ref(), ".git" | "target" | "node_modules") {
+            if name.starts_with('.') || matches!(name.as_ref(), "target" | "node_modules") {
                 continue;
             }
-            scan_dir_recursive(root, &path, hits)?;
+            if let Some(skip) = skip_tmp
+                && (path == skip || fs::canonicalize(&path).map(|c| c == skip).unwrap_or(false))
+            {
+                continue;
+            }
+            scan_dir_recursive(root, &path, skip_tmp, hits)?;
         } else if path.is_file() {
             let rel = path
                 .strip_prefix(root)
@@ -1398,4 +1422,53 @@ pub fn assert_plan_time_counts(rows: &[Row], report: &RegistryReport) -> Result<
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn scratch_ws(label: &str) -> PathBuf {
+        let base = std::env::var_os("BIG_SCRATCH")
+            .or_else(|| std::env::var_os("TMPDIR"))
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir = base
+            .join("frob-AzureCarp")
+            .join(format!("ka-validate-{label}-{nanos}"));
+        fs::create_dir_all(dir.join("crates/frob-conformance/registry"))
+            .expect("mkdir scratch registry");
+        fs::write(dir.join(KNOWN_ANSWERS_PATH), "schema = \"frob.ka/1\"\n")
+            .expect("write canonical known_answers.toml");
+        dir
+    }
+
+    #[test]
+    fn second_file_scan_skips_dot_dirs_like_rch_tmp() {
+        let ws = scratch_ws("skip-rch-tmp");
+        let rch_nested = ws.join(
+            ".rch-tmp/frob-n00-03-identifiers-base_selection-1/crates/frob-conformance/registry",
+        );
+        fs::create_dir_all(&rch_nested).expect("mkdir .rch-tmp nested");
+        fs::write(
+            rch_nested.join("known_answers.toml"),
+            "schema = \"frob.ka/1\"\n",
+        )
+        .expect("write .rch-tmp known_answers.toml");
+
+        scan_second_files(&ws).expect(".rch-tmp scratch copy must not trip KaSecondFile");
+
+        let real_second = ws.join("crates/frob-core/known_answers_extra.toml");
+        fs::create_dir_all(real_second.parent().expect("parent")).expect("mkdir frob-core");
+        fs::write(&real_second, "schema = \"frob.ka/1\"\n").expect("write real second file");
+
+        let err = scan_second_files(&ws).expect_err("real second file must still be refused");
+        assert_eq!(err.reason, Some(HarnessReason::KaSecondFile));
+        assert!(err.file.contains("known_answers_extra.toml"));
+    }
 }

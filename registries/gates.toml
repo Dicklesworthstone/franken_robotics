@@ -7775,6 +7775,194 @@ decided = "M2"
 mode = "pilot-before-funding"
 reads = ["PILOT-KIN-04"]
 
+[[gate]]
+id = "KILL-BASELINE"
+kind = "kill"
+section = "22.18"
+consumers = []
+trigger = "GATE-REFLEX-02 fails (BET-06)"
+fallback = "Baseline synthesis is limited to the morphology classes that pass; others report `not-synthesizable` and route to training"
+decided = "M3"
+mode = "exit"
+reads = ["GATE-REFLEX-02"]
+
+[[gate]]
+id = "KILL-ENERGY"
+kind = "kill"
+section = "22.18"
+consumers = []
+trigger = "An exceedance under the premises survives one repair cycle at GATE-SHIELD-01"
+fallback = "The claim is withdrawn; the monitor remains as an alarm of class `Estimated`"
+decided = "M4"
+mode = "exit"
+reads = ["GATE-SHIELD-01", "PILOT-C-31"]
+
+[[gate]]
+id = "KILL-GAIT"
+kind = "kill"
+section = "22.18"
+consumers = []
+trigger = "GATE-GAIT-03 fails"
+fallback = "Orbits serve stability diagnostics and warm starts only; the atlas keeps supplying clocks and reward references; no design is ranked by an orbit"
+decided = "M4"
+mode = "exit"
+reads = ["GATE-GAIT-03"]
+
+[[gate]]
+id = "KILL-MPC"
+kind = "kill"
+section = "22.18"
+consumers = []
+trigger = "GATE-REFLEX-06 fails after one repair cycle"
+fallback = "The sampling controller is kept as a single-world CPU debugging aid; demonstrations come from the baseline and from specialists"
+decided = "M4"
+mode = "exit"
+reads = ["GATE-REFLEX-06"]
+
+[[gate]]
+id = "KILL-RESIDUAL"
+kind = "kill"
+section = "22.18"
+consumers = []
+trigger = "The pilot's falsifier holds, or at M4 the residual rung needs more than 50% of a specialist's steps on the corpus"
+fallback = "The residual rung is removed; the baseline remains a behaviour-cloning warm start"
+decided = "M4"
+mode = "exit"
+reads = []
+
+[[gate]]
+id = "KILL-SHIELD"
+kind = "kill"
+section = "22.18"
+consumers = []
+trigger = "GATE-SHIELD-03 fails after one repair cycle"
+fallback = "The energy tier stays; barrier rows become reward penalties and alarms; nothing is called a shield"
+decided = "M4"
+mode = "exit"
+reads = ["GATE-SHIELD-03", "PILOT-C-31-shield"]
+
+[[gate]]
+id = "KILL-SKILL"
+kind = "kill"
+section = "22.18"
+consumers = []
+trigger = "GATE-REFLEX-09 fails"
+fallback = "Keep the exact layer and its witnesses; drop the learned residual"
+decided = "M8"
+mode = "exit"
+reads = ["GATE-REFLEX-09"]
+
+[[gate]]
+id = "KILL-TUBE"
+kind = "kill"
+section = "22.18"
+consumers = []
+trigger = "GATE-SHIELD-05 fails, or the pilot's falsifier holds"
+fallback = "No tables are built; reduced-order barriers cover those subsystems"
+decided = "M8"
+mode = "exit"
+reads = ["GATE-SHIELD-05", "PILOT-C-31-tube"]
+
+[[gate]]
+id = "KILL-ALTALGO"
+kind = "kill"
+section = "23.23"
+consumers = []
+trigger = "For any one of the other algorithms of §23.22, its pilot's falsifier holds"
+fallback = "That algorithm is not built; PPO under the rules of §23.6 remains the trainer"
+decided = "M4"
+mode = "pilot-before-funding"
+reads = ["PILOT-ALTALGO-01", "PILOT-ALTALGO-02", "PILOT-ALTALGO-03", "PILOT-ALTALGO-04", "PILOT-ALTALGO-05", "PILOT-ALTALGO-06"]
+scope_kind = "algorithm"
+
+[[gate]]
+id = "KILL-DISTILL"
+kind = "kill"
+section = "23.23"
+consumers = []
+trigger = "Students stay below 70% of their teachers' requirement pass rate after one repair cycle"
+fallback = "Distillation is limited to the privileged-teacher case; warm starts come from behaviour cloning only"
+decided = "M4"
+mode = "exit"
+reads = ["GATE-CORTEX-14", "PILOT-DISTILL-01"]
+
+[[gate]]
+id = "KILL-EQUIV"
+kind = "kill"
+section = "23.23"
+consumers = []
+trigger = "GATE-CORTEX-03 fails (BET-07)"
+fallback = "Symmetry is used for augmentation and metamorphic testing only"
+decided = "M4"
+mode = "exit"
+reads = ["GATE-CORTEX-03", "PILOT-EQUIV-01"]
+
+[[gate]]
+id = "KILL-FAMILY"
+kind = "kill"
+section = "23.23"
+consumers = []
+trigger = "At GATE-CORTEX-11, return with no adaptation below 70% of specialists on more than half of the held-out set and fine-tuning above 20% of specialist steps; or the pilot's falsifier holds"
+fallback = "No family policy: specialists with inheritance from the nearest parent, and the baseline screens"
+decided = "M4"
+mode = "exit"
+reads = ["GATE-CORTEX-11", "PILOT-FAMILY-01"]
+
+[[gate]]
+id = "KILL-GATREE"
+kind = "kill"
+section = "23.23"
+consumers = []
+trigger = "GATE-CORTEX-17 fails"
+fallback = "The plain morphology transformer remains; `fs-ga` features are not used in policies"
+decided = "M8"
+mode = "exit"
+reads = ["GATE-CORTEX-17", "PILOT-C-24"]
+
+[[gate]]
+id = "KILL-GYMADAPT"
+kind = "kill"
+section = "23.23"
+consumers = []
+trigger = "GATE-CORTEX-16 fails"
+fallback = "Rival stacks drive the environment through the job interface of §32 in whole rollouts, and the ten-fold test records the added latency in its phase ledger"
+decided = "M3"
+mode = "exit"
+reads = ["GATE-CORTEX-16", "PILOT-GYMADAPT-01"]
+
+[[gate]]
+id = "KILL-INHERIT"
+kind = "kill"
+section = "23.23"
+consumers = []
+trigger = "Median parameter-edit cost above 60% of from-scratch steps, or the inherited arm more than 5% worse in over 20% of edits"
+fallback = "Every child trains from the class prior or from scratch; the mapping table is kept for loading policies"
+decided = "M4"
+mode = "exit"
+reads = ["GATE-CORTEX-13", "PILOT-INHERIT-01"]
+
+[[gate]]
+id = "KILL-LEARNKERN"
+kind = "kill"
+section = "23.23"
+consumers = []
+trigger = "GATE-CORTEX-02 fails after one repair cycle, or GATE-CORTEX-05 is missed by more than two times after one optimization pass"
+fallback = "The forward pass stays on the device; rollout storage is read back once per rollout and the learner runs on FrankenTorch on the CPU, with the lost throughput disclosed"
+decided = "M2"
+mode = "exit"
+reads = ["GATE-CORTEX-02", "GATE-CORTEX-05"]
+
+[[gate]]
+id = "KILL-SPEC-REWARD"
+kind = "kill"
+section = "24.17"
+consumers = []
+trigger = "In the training pilot the arm with the added requirement term does not improve success over the shaped reward across five seeds"
+fallback = "Requirements stay acceptance metrics and search scores only; the added-term option leaves the task schema; margin-only training is offered only if it reaches 80% of the shaped arm's success"
+decided = "M3"
+mode = "exit"
+reads = []
+
 [[amendment]]
 id = "AMD-0001"
 gate = "KILL-SINEW-SEA"

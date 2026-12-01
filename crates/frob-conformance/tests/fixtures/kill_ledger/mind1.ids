@@ -1,0 +1,23 @@
+# synthetic
+#
+# N40-25 fallback ledger, group 3 (the mind, first part: Reflex with gaits and shields, Cortex, Arena): the
+# seventeen seeded kill gates, each with kill::kill_row_seed_hash (BLAKE3, frob.kill-seed/1) of its trigger and
+# fallback. Read by scripts/e2e/kill_gate_records.sh --live --ids and by
+# register::ledger::mind1::text_equals_seed. Derived from the bead's seeded text; nothing here is measured.
+KILL-BASELINE 8baadb88b93e7c9574d00ef2e9cdbd6b0fe78a5a8a6645f232c766fee573b3c3
+KILL-ENERGY dabfc6f49b629b21f57a95b2dca325ef539bd5bec00cb3ab30b283665282952f
+KILL-GAIT 8f61af42bdabc584df5a632023dff3b05c35d13c6c1930877df7465458b1d2b9
+KILL-MPC f46920202bea8779947b21b703b78c0c319a46a2679c4897b7697c182b1dd90b
+KILL-RESIDUAL 1924f89d50745fd06521249534946992a284fc5f2e55b0c3d78d67edc989ced6
+KILL-SHIELD b0497433d5ec0ce4b2f0274e79294c162648970acd10abefbac7d7cdddeeaea9
+KILL-SKILL 5c153b8678acca0addfd8054f1f5a1911adf7978c74dd021ff6ae8318731789c
+KILL-TUBE 74e8732a3d28f65a326f30f39d71d8c547263ce8824321f4a770a84b74168127
+KILL-ALTALGO e034cd550688221a61ba5419572c3735cf9560648db2e4956b5aed87f6430b5f
+KILL-DISTILL 33f56cab37b02b95fdc99c19226f40746b85137f27c3024faac884c98d475550
+KILL-EQUIV 92548eceb6a2057ff1c76f84ad8c08caf5a67dcfe3163fb159112682d972ea53
+KILL-FAMILY daad8d3f69427e607fc4f926df555ebdf327d939aa9dc18cbf96687f391f626c
+KILL-GATREE f8014327bae07b5a2bb525eaefb070aa85b11f3f73a100b4b03704320b6e5dbf
+KILL-GYMADAPT 618153b625a4717b8ce86627e5a45b1ed6090f6879546b33b174cf8c8e0ae84e
+KILL-INHERIT ae98c391902ebb24891bdd344b8350d7e8990f5f1e93b570f7b442d33cfa31ab
+KILL-LEARNKERN 1cc7bc3ac040f0240202e34abbacb966b6bfe8a7046080521166dbecdf5d4f7d
+KILL-SPEC-REWARD 83e3d058a5e6d2baf49451b5fa7c644d5dd68bac8daf0f09e34d84a9371bfb6a

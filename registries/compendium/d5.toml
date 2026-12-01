@@ -1,0 +1,121 @@
+# Mathematics compendium section D.5: Symmetry, similarity and counting (bead N12-45).
+#
+# Exact mathematical formulas, validity domains, oracle entry points, law tests,
+# and negative controls for Appendix D.5, §10 C-09/C-10/C-12/C-21/C-22, §13.5, §13.6, and §17.11.
+# Validated by crates/frob-conformance/tests/compendium_registry.rs and rendered
+# into docs/math/compendium.md by examples/compendium_doc.rs.
+
+schema = "frob.compendium.section/1"
+section = "D.5"
+title = "Symmetry, similarity and counting"
+expected_rows = 10
+
+[[row]]
+name = "Equivariance of the dynamics"
+statement = "f(ρ_X(g)·x, ρ_U(g)·u) = ρ_X(g)·f(x, u) for g ∈ Γ_mech"
+validity = "Exact reduction inside one world uses only Γ_obs intersected with the stabilizers of payload, boundary conditions and contact mode"
+used_in = ["C-09", "T-10"]
+oracle = "frob_conformance::compendium::d5::planar_two_body_step"
+tests = ["d5_equivariance_mirrored_fixture"]
+negative_control = "d5_wrong_parity_table_fails"
+carried_by = ["SPEC-C-09"]
+arithmetic = "exact-rational"
+
+[[row]]
+name = "Reynolds projection"
+statement = "W ↦ |Γ|⁻¹·Σ_g ρ_out(g)·W·ρ_in(g)⁻¹"
+validity = "Finite group, linear representations"
+used_in = ["C-09", "§13.5"]
+oracle = "frob_conformance::compendium::d5::reynolds_project"
+tests = ["d5_reynolds_idempotent_and_equivariant", "d5_reynolds_c2_example"]
+negative_control = "d5_nc_reynolds_no_inverse"
+carried_by = ["SPEC-C-09"]
+arithmetic = "exact-rational"
+
+[[row]]
+name = "Isotypic projector"
+statement = "P_χ = (d_χ/|Γ|)·Σ_g χ(g)*·ρ(g)"
+validity = "χ irreducible of degree d_χ"
+used_in = ["C-09", "§13.5"]
+oracle = "frob_conformance::compendium::d5::isotypic_projector"
+tests = ["d5_isotypic_projectors_resolve_identity", "d5_character_orthogonality_d3"]
+negative_control = "d5_nc_isotypic_omit_degree"
+carried_by = ["SPEC-C-09"]
+arithmetic = "exact-rational"
+
+[[row]]
+name = "Complex-type block"
+statement = "A complex-type pair of real irreducibles is parameterized by 2×2 blocks [[a, −b], [b, a]]"
+validity = "Occurs for Cₙ with n ≥ 3 and no mirror; no group in this plan has an irreducible of quaternionic type; exact over ℚ in a lattice basis and over ℚ(√3) in the orthonormal basis T = [[1, −½], [0, √3/2]]"
+used_in = ["C-09", "§13.5"]
+oracle = "frob_conformance::compendium::d5::c3_commutant_orthonormal_block"
+tests = ["d5_complex_type_block_c3"]
+negative_control = "d5_nc_complex_scalar_block_forced"
+carried_by = ["SPEC-C-09"]
+arithmetic = "exact-rational"
+
+[[row]]
+name = "H/K theorem"
+statement = "For a periodic orbit of an equivariant system, H/K is cyclic, with K the pointwise and H the setwise symmetries"
+validity = "Used as an enumeration rule for admissible gait types, not as a list of realized gaits"
+used_in = ["C-10", "T-25"]
+oracle = "frob_conformance::compendium::d5::enumerate_hk_pairs"
+tests = ["d5_hk_pairs_c2", "d5_hk_pairs_z4xz2"]
+negative_control = "d5_nc_hk_noncyclic_quotient"
+carried_by = ["SPEC-C-10"]
+arithmetic = "exact-integer"
+
+[[row]]
+name = "Max-plus eigenproblem"
+statement = "A ⊗ x = λ ⊗ x; λ is the maximum cycle mean of A"
+validity = "Irreducible A"
+used_in = ["C-10"]
+oracle = "frob_conformance::compendium::d5::maxplus_eigenvalue"
+tests = ["d5_maxplus_two_cycle_mean_4", "d5_maxplus_shift_invariance"]
+negative_control = "d5_nc_maxplus_max_entry"
+carried_by = ["SPEC-C-10"]
+arithmetic = "exact-rational"
+
+[[row]]
+name = "Similarity rescaling"
+statement = "Under factors (α_M, α_L, α_T) a quantity of dimension MᵃLᵇTᶜ scales by α_Mᵃ·α_Lᵇ·α_Tᶜ; the subgroup fixing gravity has α_L = λ, α_T = √λ; canonical scales are m₀, ℓ₀ and t₀ = √(ℓ₀/g); n quantities of dimensional rank r give n − r groups"
+validity = "Exact for dimensionally homogeneous kernels; with power-of-two factors the scaled run must match in every bit away from overflow and underflow. Every group must match for similarity"
+used_in = ["C-21", "T-09", "§17.11"]
+oracle = "frob_conformance::compendium::d5::dimensionless_group_count"
+tests = ["d5_pendulum_one_group", "d5_scaling_torque_lambda_4", "d5_delay_group_scaling", "d5_derived_scales"]
+negative_control = "d5_nc_similarity_geometric_only"
+carried_by = ["SPEC-C-21"]
+arithmetic = "exact-rational"
+
+[[row]]
+name = "Burnside counting"
+statement = "The number of distinct assignments of k types to slots X under Γ is |Γ|⁻¹·Σ_{g ∈ Γ} k^c(g), with c(g) the number of cycles of g on X"
+validity = "Γ is Γ_obs, never Γ_mech alone. The factor is at most |Γ|"
+used_in = ["C-22", "§13.6", "T-24"]
+oracle = "frob_conformance::compendium::d5::burnside_orbit_count"
+tests = ["d5_burnside_86185_500500_92"]
+negative_control = "d5_nc_burnside_mech_with_lidar"
+carried_by = ["SPEC-C-22"]
+arithmetic = "exact-integer"
+
+[[row]]
+name = "Wreath product"
+statement = "K ≀ H = K^|X| ⋊ H, of order |K|^|X|·|H|"
+validity = "K preserves the module's port invariants and H the decorated ports; both are checked first"
+used_in = ["C-22", "§13.6"]
+oracle = "frob_conformance::compendium::d5::wreath_product_orbit_count"
+tests = ["d5_wreath_order_8_count_6"]
+negative_control = "d5_nc_wreath_direct_product_overcounts"
+carried_by = ["SPEC-C-22"]
+arithmetic = "exact-integer"
+
+[[row]]
+name = "Kleene iteration"
+statement = "x₀ = ⊥, x_{k+1} = f(x_k) converges to the least fixed point"
+validity = "f monotone and continuous on a complete partial order"
+used_in = ["C-12", "T-12", "GB-03"]
+oracle = "frob_conformance::compendium::d5::kleene_lfp_chain_product"
+tests = ["d5_kleene_lfp_product_of_chains"]
+negative_control = "d5_kleene_nonmonotone_control"
+carried_by = ["SPEC-C-12"]
+arithmetic = "exact-integer"

@@ -77,6 +77,21 @@ Rows marked `Estimated` in D.3: Squeeze film, Pressure–sinkage and shear.
 
 Rows marked `compendium-only` in D.4: Motor envelope, Voltage limit and field weakening, Two-RC battery, Bus power ceiling, Four-quadrant transmission, Cost of transport, Froude number.
 
+## D.5 Symmetry, similarity and counting (10 rows)
+
+| Row | Statement | Used in | Validity | Oracle | Tests | Negative control | Carried by | Arithmetic |
+|---|---|---|---|---|---|---|---|---|
+| Equivariance of the dynamics | f(ρ_X(g)·x, ρ_U(g)·u) = ρ_X(g)·f(x, u) for g ∈ Γ_mech | C-09, T-10 | Exact reduction inside one world uses only Γ_obs intersected with the stabilizers of payload, boundary conditions and contact mode | `frob_conformance::compendium::d5::planar_two_body_step` | `d5_equivariance_mirrored_fixture` | `d5_wrong_parity_table_fails` | SPEC-C-09 | exact-rational |
+| Reynolds projection | W ↦ \|Γ\|⁻¹·Σ_g ρ_out(g)·W·ρ_in(g)⁻¹ | C-09, §13.5 | Finite group, linear representations | `frob_conformance::compendium::d5::reynolds_project` | `d5_reynolds_idempotent_and_equivariant`, `d5_reynolds_c2_example` | `d5_nc_reynolds_no_inverse` | SPEC-C-09 | exact-rational |
+| Isotypic projector | P_χ = (d_χ/\|Γ\|)·Σ_g χ(g)*·ρ(g) | C-09, §13.5 | χ irreducible of degree d_χ | `frob_conformance::compendium::d5::isotypic_projector` | `d5_isotypic_projectors_resolve_identity`, `d5_character_orthogonality_d3` | `d5_nc_isotypic_omit_degree` | SPEC-C-09 | exact-rational |
+| Complex-type block | A complex-type pair of real irreducibles is parameterized by 2×2 blocks [[a, −b], [b, a]] | C-09, §13.5 | Occurs for Cₙ with n ≥ 3 and no mirror; no group in this plan has an irreducible of quaternionic type; exact over ℚ in a lattice basis and over ℚ(√3) in the orthonormal basis T = [[1, −½], [0, √3/2]] | `frob_conformance::compendium::d5::c3_commutant_orthonormal_block` | `d5_complex_type_block_c3` | `d5_nc_complex_scalar_block_forced` | SPEC-C-09 | exact-rational |
+| H/K theorem | For a periodic orbit of an equivariant system, H/K is cyclic, with K the pointwise and H the setwise symmetries | C-10, T-25 | Used as an enumeration rule for admissible gait types, not as a list of realized gaits | `frob_conformance::compendium::d5::enumerate_hk_pairs` | `d5_hk_pairs_c2`, `d5_hk_pairs_z4xz2` | `d5_nc_hk_noncyclic_quotient` | SPEC-C-10 | exact-integer |
+| Max-plus eigenproblem | A ⊗ x = λ ⊗ x; λ is the maximum cycle mean of A | C-10 | Irreducible A | `frob_conformance::compendium::d5::maxplus_eigenvalue` | `d5_maxplus_two_cycle_mean_4`, `d5_maxplus_shift_invariance` | `d5_nc_maxplus_max_entry` | SPEC-C-10 | exact-rational |
+| Similarity rescaling | Under factors (α_M, α_L, α_T) a quantity of dimension MᵃLᵇTᶜ scales by α_Mᵃ·α_Lᵇ·α_Tᶜ; the subgroup fixing gravity has α_L = λ, α_T = √λ; canonical scales are m₀, ℓ₀ and t₀ = √(ℓ₀/g); n quantities of dimensional rank r give n − r groups | C-21, T-09, §17.11 | Exact for dimensionally homogeneous kernels; with power-of-two factors the scaled run must match in every bit away from overflow and underflow. Every group must match for similarity | `frob_conformance::compendium::d5::dimensionless_group_count` | `d5_pendulum_one_group`, `d5_scaling_torque_lambda_4`, `d5_delay_group_scaling`, `d5_derived_scales` | `d5_nc_similarity_geometric_only` | SPEC-C-21 | exact-rational |
+| Burnside counting | The number of distinct assignments of k types to slots X under Γ is \|Γ\|⁻¹·Σ_{g ∈ Γ} k^c(g), with c(g) the number of cycles of g on X | C-22, §13.6, T-24 | Γ is Γ_obs, never Γ_mech alone. The factor is at most \|Γ\| | `frob_conformance::compendium::d5::burnside_orbit_count` | `d5_burnside_86185_500500_92` | `d5_nc_burnside_mech_with_lidar` | SPEC-C-22 | exact-integer |
+| Wreath product | K ≀ H = K^\|X\| ⋊ H, of order \|K\|^\|X\|·\|H\| | C-22, §13.6 | K preserves the module's port invariants and H the decorated ports; both are checked first | `frob_conformance::compendium::d5::wreath_product_orbit_count` | `d5_wreath_order_8_count_6` | `d5_nc_wreath_direct_product_overcounts` | SPEC-C-22 | exact-integer |
+| Kleene iteration | x₀ = ⊥, x_{k+1} = f(x_k) converges to the least fixed point | C-12, T-12, GB-03 | f monotone and continuous on a complete partial order | `frob_conformance::compendium::d5::kleene_lfp_chain_product` | `d5_kleene_lfp_product_of_chains` | `d5_kleene_nonmonotone_control` | SPEC-C-12 | exact-integer |
+
 ## D.6 Missions, information and certificates (15 rows)
 
 | Row | Statement | Used in | Validity | Oracle | Tests | Negative control | Carried by | Arithmetic |
@@ -99,4 +114,4 @@ Rows marked `compendium-only` in D.4: Motor envelope, Voltage limit and field we
 
 ## Pending sections
 
-Sections not yet landed: D.2, D.5, D.7, D.8, D.9, D.10.
+Sections not yet landed: D.2, D.7, D.8, D.9, D.10.

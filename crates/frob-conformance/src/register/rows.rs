@@ -16,7 +16,9 @@ mod tests {
     use std::fs;
     use std::path::PathBuf;
 
-    use crate::register::print::{REGISTER_PRINTOUT_PATH, first_differing_line, print_register_bytes};
+    use crate::register::print::{
+        REGISTER_PRINTOUT_PATH, first_differing_line, print_register_bytes,
+    };
     use crate::register::row::Claim;
     use crate::register::validate::{
         GateRow, Kind, Register, ValidationContext, parse_register_bytes, validate,
@@ -160,10 +162,7 @@ mod tests {
                         )
                     })
                     .collect();
-                panic!(
-                    "registries/gates.toml does not load:\n{}",
-                    lines.join("\n")
-                );
+                panic!("registries/gates.toml does not load:\n{}", lines.join("\n"));
             }
         }
     }
@@ -219,7 +218,9 @@ mod tests {
                 exit = Some(m.to_owned());
                 continue;
             }
-            let m = exit.clone().expect("an identifier before the first exit header");
+            let m = exit
+                .clone()
+                .expect("an identifier before the first exit header");
             by_gate.entry(line.to_owned()).or_default().insert(m);
         }
         by_gate
@@ -240,21 +241,29 @@ mod tests {
             let parts = part_milestones(g);
             match listings.get(&g.id) {
                 Some(exits) if *exits != parts => {
-                    out.push(format!("{}: parts {parts:?} vs exits listing it {exits:?}", g.id));
+                    out.push(format!(
+                        "{}: parts {parts:?} vs exits listing it {exits:?}",
+                        g.id
+                    ));
                 }
                 Some(_) => {}
                 None if kind(g) == Kind::Convergence
                     && !g.recurring
                     && !LATE_ROWS.contains(&g.id.as_str()) =>
                 {
-                    out.push(format!("{}: listed at no exit but entered with parts {parts:?}", g.id));
+                    out.push(format!(
+                        "{}: listed at no exit but entered with parts {parts:?}",
+                        g.id
+                    ));
                 }
                 None => {}
             }
         }
         for id in listings.keys() {
             if !reg.gates.iter().any(|g| &g.id == id) {
-                out.push(format!("{id}: listed at an exit but absent from the register"));
+                out.push(format!(
+                    "{id}: listed at an exit but absent from the register"
+                ));
             }
         }
         out
@@ -292,17 +301,32 @@ mod tests {
         for (name, _, expected) in TABLES {
             let ids = counts.get(name).cloned().unwrap_or_default();
             if ids.len() != *expected {
-                wrong.push(format!("{name}: {} rows, expected {expected}: {ids:?}", ids.len()));
+                wrong.push(format!(
+                    "{name}: {} rows, expected {expected}: {ids:?}",
+                    ids.len()
+                ));
             }
         }
-        assert!(wrong.is_empty(), "row counts per table differ:\n{}", wrong.join("\n"));
+        assert!(
+            wrong.is_empty(),
+            "row counts per table differ:\n{}",
+            wrong.join("\n")
+        );
         let kinds: BTreeMap<String, usize> = reg.gates.iter().fold(BTreeMap::new(), |mut m, g| {
             *m.entry(kind(g).as_str().to_owned()).or_default() += 1;
             m
         });
         assert_eq!(kinds.get("admission"), Some(&37), "{kinds:?}");
-        assert_eq!(kinds.get("convergence"), Some(&(279 + LATE_ROWS.len())), "{kinds:?}");
-        assert_eq!(kinds.get("program"), Some(&14), "13 ten-fold rows and the schedule gate");
+        assert_eq!(
+            kinds.get("convergence"),
+            Some(&(279 + LATE_ROWS.len())),
+            "{kinds:?}"
+        );
+        assert_eq!(
+            kinds.get("program"),
+            Some(&14),
+            "13 ten-fold rows and the schedule gate"
+        );
     }
 
     #[test]
@@ -310,7 +334,9 @@ mod tests {
         let reg = register();
         let mut counts: BTreeMap<&'static str, usize> = BTreeMap::new();
         for g in compiled(&reg).filter(|g| kind(g) == Kind::Convergence) {
-            let claim = g.claim.unwrap_or_else(|| panic!("{}: convergence row without claim", g.id));
+            let claim = g
+                .claim
+                .unwrap_or_else(|| panic!("{}: convergence row without claim", g.id));
             *counts.entry(claim.as_str()).or_default() += 1;
         }
         let expected: BTreeMap<&str, usize> = [
@@ -373,7 +399,12 @@ mod tests {
                 .map(|g| g.id.as_str())
                 .collect()
         };
-        assert_eq!(multi(Kind::Convergence).len(), 40, "{:?}", multi(Kind::Convergence));
+        assert_eq!(
+            multi(Kind::Convergence).len(),
+            40,
+            "{:?}",
+            multi(Kind::Convergence)
+        );
         let mut admission = multi(Kind::Admission);
         admission.sort_unstable();
         assert_eq!(admission, ["INT-FDGR-01", "INT-FMCP-01", "INT-FSIM-07"]);
@@ -384,7 +415,10 @@ mod tests {
                 .map(|g| g.parts.iter().map(|p| p.milestone.clone()).collect())
                 .unwrap_or_default()
         };
-        assert_eq!(parts_of("GATE-LEMMA-03"), ["M1", "M2", "M3", "M4", "M5", "M8"]);
+        assert_eq!(
+            parts_of("GATE-LEMMA-03"),
+            ["M1", "M2", "M3", "M4", "M5", "M8"]
+        );
         assert_eq!(parts_of("GATE-ARENA-01"), ["M2", "M3", "M4"]);
         // Planted RC-08: a part moved to a later milestone is a mismatch naming the row.
         let mut planted = reg.clone();
@@ -461,7 +495,10 @@ mod tests {
         let bytes = gates_bytes();
         let fresh = print_register_bytes(&bytes).unwrap_or_else(|e| panic!("print_register: {e}"));
         let again = print_register_bytes(&bytes).unwrap_or_else(|e| panic!("print_register: {e}"));
-        assert_eq!(fresh, again, "the printout is byte-identical on a second generation");
+        assert_eq!(
+            fresh, again,
+            "the printout is byte-identical on a second generation"
+        );
         let committed = fs::read_to_string(repo_root().join(REGISTER_PRINTOUT_PATH))
             .unwrap_or_else(|e| panic!("read {REGISTER_PRINTOUT_PATH}: {e}"));
         if let Some((line, expected, actual)) = first_differing_line(&fresh, &committed) {
@@ -476,7 +513,11 @@ mod tests {
         lines[target] = &changed;
         let planted = lines.join("\n");
         let diff = first_differing_line(&fresh, &planted).expect("the changed copy differs");
-        assert_eq!(diff.0, target + 1, "the first differing line is the changed one");
+        assert_eq!(
+            diff.0,
+            target + 1,
+            "the first differing line is the changed one"
+        );
     }
 
     /// Rows whose `blocks_exit` disagrees with the sibling list, as `id: blocks_exit = …`.
@@ -504,7 +545,10 @@ mod tests {
             .find(|g| g.id == "INT-FTUI-01")
             .expect("INT-FTUI-01")
             .blocks_exit = true;
-        assert_eq!(sibling_mismatches(&planted), ["INT-FTUI-01: blocks_exit = true"]);
+        assert_eq!(
+            sibling_mismatches(&planted),
+            ["INT-FTUI-01: blocks_exit = true"]
+        );
     }
 
     /// The text of the row `id` (from its `[[gate]]` header to the next one), as the file holds it.
@@ -531,12 +575,18 @@ mod tests {
             reg.retired_ids.iter().any(|id| id == "INT-FSIM-12"),
             "INT-FSIM-12 is reserved: listed in retired_ids"
         );
-        assert!(reg.gates.iter().all(|g| g.id != "INT-FSIM-12"), "INT-FSIM-12 is absent");
+        assert!(
+            reg.gates.iter().all(|g| g.id != "INT-FSIM-12"),
+            "INT-FSIM-12 is absent"
+        );
         // A row INT-FSIM-12, written as a copy of INT-FSIM-11 under the reserved identifier,
         // fails the load with `reused-id`.
         let text = register_text();
-        let copy = row_block(&text, "INT-FSIM-11")
-            .replacen("id = \"INT-FSIM-11\"", "id = \"INT-FSIM-12\"", 1);
+        let copy = row_block(&text, "INT-FSIM-11").replacen(
+            "id = \"INT-FSIM-11\"",
+            "id = \"INT-FSIM-12\"",
+            1,
+        );
         let planted = load(format!("{text}\n{copy}").as_bytes());
         let violations = validate(&planted, &ValidationContext::default());
         assert!(
@@ -555,7 +605,11 @@ mod tests {
                 && g.section
                     .split('.')
                     .all(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()));
-            assert!(ok, "{}: section `{}` is not ^\\d+(\\.\\d+)*$", g.id, g.section);
+            assert!(
+                ok,
+                "{}: section `{}` is not ^\\d+(\\.\\d+)*$",
+                g.id, g.section
+            );
         }
     }
 
@@ -569,12 +623,16 @@ mod tests {
             "claim = [\"performance\", \"design-comparison\"]",
             1,
         );
-        assert_ne!(two, block, "GATE-ATEL-12 is entered with claim `performance`");
+        assert_ne!(
+            two, block,
+            "GATE-ATEL-12 is entered with claim `performance`"
+        );
         let err = parse_register_bytes(text.replacen(block, &two, 1).as_bytes(), "planted")
             .expect_err("two claims must fail the load");
         assert!(
-            err.iter().any(|v| v.gate_id.as_deref() == Some("GATE-ATEL-12")
-                && v.reason == "claim-not-one-of-seven"),
+            err.iter()
+                .any(|v| v.gate_id.as_deref() == Some("GATE-ATEL-12")
+                    && v.reason == "claim-not-one-of-seven"),
             "{err:?}"
         );
         // A second record for a gate, as a chapter bead entering its own row would write it,

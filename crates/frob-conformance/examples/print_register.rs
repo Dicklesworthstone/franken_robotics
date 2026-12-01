@@ -37,7 +37,9 @@ fn main() -> ExitCode {
         }
     }
     let (Some(file), Some(out)) = (file, out) else {
-        eprintln!("usage: print_register --file <gates.toml> --out <REGISTER.md> [--committed <REGISTER.md>]");
+        eprintln!(
+            "usage: print_register --file <gates.toml> --out <REGISTER.md> [--committed <REGISTER.md>]"
+        );
         return ExitCode::from(2);
     };
     let bytes = match fs::read(&file) {

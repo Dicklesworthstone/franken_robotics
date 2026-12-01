@@ -382,7 +382,14 @@ fn parse_gate_row(tbl: Table, idx: usize, file: &str) -> Result<GateRow, GateLoa
     }
 
     // Tolerate additive register fields owned by N38b-18 / N40-01.
-    for additive in ["kind", "consumers", "recurring", "needs", "blocks_exit", "sources"] {
+    for additive in [
+        "kind",
+        "consumers",
+        "recurring",
+        "needs",
+        "blocks_exit",
+        "sources",
+    ] {
         let _ = f.take(additive);
     }
 

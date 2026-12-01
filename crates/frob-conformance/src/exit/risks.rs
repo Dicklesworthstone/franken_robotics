@@ -951,7 +951,7 @@ pub fn parse_and_validate_bytes(
             e.to_string(),
         )
     })?;
-    let mut top = Fields::new(&root_tbl, "risks");
+    let mut top = Fields::new(root_tbl, "risks");
     let schema = top.require_str("schema").map_err(|e| {
         RiskLoadError::new(
             file,
@@ -1011,8 +1011,8 @@ pub fn parse_and_validate_bytes(
     let mut rows = Vec::with_capacity(raw_rows.len());
     let mut id_to_index = BTreeMap::new();
 
-    for (idx, val) in raw_rows.iter().enumerate() {
-        let Some(tbl) = val.as_table() else {
+    for (idx, val) in raw_rows.into_iter().enumerate() {
+        let Value::Table(tbl) = val.value else {
             return Err(RiskLoadError::new(
                 file,
                 Some(format!("risk[{idx}]")),
@@ -1057,7 +1057,7 @@ pub fn parse_and_validate_bytes(
 }
 
 fn parse_and_validate_row(
-    tbl: &Table,
+    tbl: Table,
     idx: usize,
     file: &str,
     known_gates: Option<&BTreeSet<String>>,
@@ -1218,8 +1218,8 @@ fn parse_and_validate_row(
 
     // Rule 3: upstream entries each require non-empty `interim_posture`.
     let mut upstream = Vec::with_capacity(upstream_raw.len());
-    for (u_idx, item) in upstream_raw.iter().enumerate() {
-        match item {
+    for (u_idx, item) in upstream_raw.into_iter().enumerate() {
+        match item.value {
             Value::Str(bare_id) => {
                 return Err(row_err(
                     3,
@@ -1280,8 +1280,8 @@ fn parse_and_validate_row(
     }
 
     // Rule 3: mitigations — non-empty, never a hope, never upstream-only.
-    let mitigation_slice = mitigation_raw.unwrap_or(&[]);
-    if mitigation_slice.is_empty() {
+    let mitigation_items = mitigation_raw.unwrap_or_default();
+    if mitigation_items.is_empty() {
         if !upstream.is_empty() {
             return Err(row_err(
                 3,
@@ -1298,9 +1298,9 @@ fn parse_and_validate_row(
         ));
     }
 
-    let mut mitigation = Vec::with_capacity(mitigation_slice.len());
-    for (m_idx, item) in mitigation_slice.iter().enumerate() {
-        let Some(mtbl) = item.as_table() else {
+    let mut mitigation = Vec::with_capacity(mitigation_items.len());
+    for (m_idx, item) in mitigation_items.into_iter().enumerate() {
+        let Value::Table(mtbl) = item.value else {
             return Err(row_err(
                 3,
                 HarnessReason::RiskHopeMitigation,
@@ -1423,7 +1423,7 @@ fn parse_and_validate_row(
         ));
     }
     for (d_idx, item) in detects_raw.iter().enumerate() {
-        let Some(d) = item.as_str() else {
+        let Some(d) = item.value.as_str() else {
             return Err(row_err(
                 4,
                 HarnessReason::RiskFieldInvalid,
@@ -1484,7 +1484,7 @@ fn parse_and_validate_row(
     // Rule 4: `beads` keys must exist in the tracker export and must not be superseded.
     let mut beads = Vec::with_capacity(beads_raw.len());
     for (b_idx, item) in beads_raw.iter().enumerate() {
-        let Some(b) = item.as_str() else {
+        let Some(b) = item.value.as_str() else {
             return Err(row_err(
                 4,
                 HarnessReason::RiskFieldInvalid,
@@ -1726,8 +1726,7 @@ pub fn validate_growth_and_retirement(
         .map(|r| r.number)
         .collect();
     new_nums.sort_unstable();
-    let mut expected = prev_max + 1;
-    for num in new_nums {
+    for (expected, num) in (prev_max + 1..).zip(new_nums) {
         if num != expected {
             return Err(RiskLoadError::new(
                 file,
@@ -1741,7 +1740,6 @@ pub fn validate_growth_and_retirement(
                 ),
             ));
         }
-        expected += 1;
     }
 
     Ok(())
@@ -1903,7 +1901,7 @@ fn load_known_gate_ids(root: &Path) -> Option<BTreeSet<String>> {
     for key in ["gate", "kill"] {
         if let Some(arr) = tbl.get(key).and_then(Value::as_array) {
             for v in arr {
-                if let Some(gt) = v.as_table()
+                if let Some(gt) = v.value.as_table()
                     && let Some(id) = gt.get("id").and_then(Value::as_str)
                 {
                     ids.insert(id.to_owned());
@@ -2010,7 +2008,7 @@ fn load_known_control_ids(root: &Path) -> Option<BTreeSet<String>> {
     let mut ids = BTreeSet::new();
     if let Some(arr) = tbl.get("control").and_then(Value::as_array) {
         for v in arr {
-            if let Some(ct) = v.as_table()
+            if let Some(ct) = v.value.as_table()
                 && let Some(id) = ct.get("id").and_then(Value::as_str)
             {
                 ids.insert(id.to_owned());
@@ -2073,7 +2071,7 @@ fn kill_gate_has_decision_record(root: &Path, kill_gate: &str, adr_ref: &str) ->
         for key in ["gate", "kill"] {
             if let Some(arr) = tbl.get(key).and_then(Value::as_array) {
                 for v in arr {
-                    if let Some(gt) = v.as_table()
+                    if let Some(gt) = v.value.as_table()
                         && gt.get("id").and_then(Value::as_str) == Some(kill_gate)
                     {
                         let has_decisions = gt
@@ -2201,7 +2199,7 @@ impl ReviewInput {
                 e.to_string(),
             )
         })?;
-        let mut top = Fields::new(&tbl, "risk_readings");
+        let mut top = Fields::new(tbl, "risk_readings");
         let schema = top.require_str("schema").map_err(|e| {
             RiskLoadError::new(
                 path.display().to_string(),
@@ -2258,7 +2256,7 @@ impl ReviewInput {
             .unwrap_or_default();
         let mut milestone_implementers = Vec::new();
         for v in impls_raw {
-            if let Some(s) = v.as_str() {
+            if let Some(s) = v.value.as_str() {
                 milestone_implementers.push(s.to_owned());
             }
         }
@@ -2286,7 +2284,7 @@ impl ReviewInput {
 
         let mut readings = BTreeMap::new();
         for v in rows_raw {
-            let Some(rtbl) = v.as_table() else {
+            let Value::Table(rtbl) = v.value else {
                 continue;
             };
             let mut rf = Fields::new(rtbl, "reading");
@@ -2760,7 +2758,7 @@ impl Canonical for RiskReviewEntry {
             o.str("id", &self.id)?;
             o.str("observed", &self.observed)?;
             match &self.outcome {
-                Some(oc) => o.field("outcome", oc)?,
+                Some(oc) => o.member_term("outcome", oc)?,
                 None => o.null("outcome")?,
             }
             o.bool("prefilled", self.prefilled)?;
@@ -2812,7 +2810,7 @@ impl Canonical for RiskReviewRecord {
             o.bool("blocked", self.is_blocked())?;
             o.array("blocks", |a| {
                 for b in &self.blocks {
-                    a.elem(b)?;
+                    a.push_term(b)?;
                 }
                 Ok(())
             })?;
@@ -2828,20 +2826,20 @@ impl Canonical for RiskReviewRecord {
             })?;
             o.array("entries", |a| {
                 for e in &self.entries {
-                    a.elem(e)?;
+                    a.push_term(e)?;
                 }
                 Ok(())
             })?;
             o.str("milestone", self.milestone.as_str())?;
             o.array("not_readable", |a| {
                 for nr in &self.not_readable {
-                    a.elem(nr)?;
+                    a.push_term(nr)?;
                 }
                 Ok(())
             })?;
             o.array("retired", |a| {
                 for ret in &self.retired {
-                    a.elem(ret)?;
+                    a.push_term(ret)?;
                 }
                 Ok(())
             })?;
@@ -3099,7 +3097,7 @@ pub fn write_risk_review_json(
             )
         })?;
     }
-    let mut bytes = to_canonical(rec).map_err(|e| {
+    let bytes = to_canonical(rec).map_err(|e| {
         RiskLoadError::new(
             &rel,
             None,
@@ -3108,8 +3106,8 @@ pub fn write_risk_review_json(
             format!("canonical encode error: {e}"),
         )
     })?;
-    bytes.push(b'\n');
-    fs::write(&out_path, bytes).map_err(|e| {
+    let payload = format!("{}\n", bytes.as_str());
+    fs::write(&out_path, payload.as_bytes()).map_err(|e| {
         RiskLoadError::new(
             &rel,
             None,
@@ -3162,7 +3160,9 @@ fn evaluate_gate_detector(root: &Path, gate_id: &str) -> Option<MechanicalPrefil
             continue;
         };
         for v in arr {
-            let Some(gt) = v.as_table() else { continue };
+            let Some(gt) = v.value.as_table() else {
+                continue;
+            };
             if gt.get("id").and_then(Value::as_str) != Some(gate_id) {
                 continue;
             }
@@ -3584,14 +3584,14 @@ impl Canonical for CheckSuccessJson<'_> {
             o.bool("cross", self.cross)?;
             o.array("errors", |a| {
                 for e in self.errors {
-                    a.elem(e)?;
+                    a.push_term(e)?;
                 }
                 Ok(())
             })?;
             o.bool("ok", self.errors.is_empty())?;
             o.int53("open_refs_checked", self.open_refs_checked as i64)?;
             o.int53("rows_checked", self.rows_checked as i64)?;
-            o.field("severity_tally", &self.tally)?;
+            o.member_term("severity_tally", &self.tally)?;
             Ok(())
         })
     }
@@ -3609,7 +3609,7 @@ impl Canonical for AttachedReviewJson<'_> {
             o.bool("blocked", self.rec.is_blocked())?;
             o.array("blocks", |a| {
                 for b in &self.rec.blocks {
-                    a.elem(b)?;
+                    a.push_term(b)?;
                 }
                 Ok(())
             })?;
@@ -3651,8 +3651,7 @@ impl Canonical for PrintoutJson<'_> {
 
 fn write_json_line<W: Write, T: Canonical>(out: &mut W, value: &T) -> Result<(), u8> {
     let bytes = to_canonical(value).map_err(|_| 1u8)?;
-    out.write_all(&bytes).map_err(|_| 1u8)?;
-    out.write_all(b"\n").map_err(|_| 1u8)?;
+    writeln!(out, "{}", bytes.as_str()).map_err(|_| 1u8)?;
     Ok(())
 }
 

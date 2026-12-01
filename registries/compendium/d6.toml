@@ -1,0 +1,177 @@
+# Mathematics compendium section D.6: Missions, information and certificates (bead N12-46).
+#
+# Exact reference oracles, validity domains, law tests, known answers, and
+# negative controls for Appendix D.6 and §10 (C-17..C-20, C-28, C-32, C-34, C-40).
+# Validated by crates/frob-conformance/tests/compendium_registry.rs and rendered
+# into docs/math/compendium.md by examples/compendium_doc.rs.
+
+schema = "frob.compendium.section/1"
+section = "D.6"
+title = "Missions, information and certificates"
+expected_rows = 15
+
+[[row]]
+name = "Feasible set of a mission query"
+statement = "F = { d ∈ D : ∃π ∈ Π_Y ∀w ∈ W, T(d, π, w) ≠ ∅ ∧ ∀τ ∈ T(d, π, w), A(τ) }"
+validity = "W is nonempty and declared before any candidate is tested; executions must progress; a solver failure is `unknown`"
+used_in = ["C-17", "T-23"]
+oracle = "frob_conformance::compendium::d6::mission_feasible_late_packet"
+tests = ["d6_quantifier_order_late_packet"]
+negative_control = "d6_nc_quantifier_order_per_world"
+carried_by = ["SPEC-C-17"]
+arithmetic = "exact-rational"
+
+[[row]]
+name = "Inner and outer sandwich"
+statement = "I ⊆ F ⊆ O. A union of proved inner cells is inner; a cell E leaves O only by a proof that E ∩ F = ∅; cells of O ∖ I are unresolved"
+validity = "Infeasible sample points do not eliminate their cell. F is not convex: the hull of two witnesses can contain an infeasible design"
+used_in = ["C-17", "C-32"]
+oracle = "frob_conformance::compendium::d6::shifted_feet_positive_pair_force"
+tests = ["d6_midpoint_infeasible_841_800"]
+negative_control = "d6_nc_inner_outer_convex_hull"
+carried_by = ["SPEC-C-17"]
+arithmetic = "exact-rational"
+
+[[row]]
+name = "Monotonicity and polarity"
+statement = "F is antitone in W and monotone in Π and in A ordered by implication; F(V) ⊆ ⋂_{w ∈ V} F({w})"
+validity = "The inclusion is strict where the controller cannot observe in time which world it is in"
+used_in = ["C-18", "T-23"]
+oracle = "frob_conformance::compendium::d6::polarity_evaluate_twelve_moves"
+tests = ["d6_polarity_twelve_moves_docking"]
+negative_control = "d6_nc_polarity_intersect_per_world"
+carried_by = ["SPEC-C-18"]
+arithmetic = "exact-rational"
+
+[[row]]
+name = "Design–world duality"
+statement = "For closed loops X and worlds V: V ⊆ X↑ exactly when X ⊆ V↓"
+validity = "Fixed controllers; an antitone Galois connection"
+used_in = ["C-18", "C-28"]
+oracle = "frob_conformance::compendium::d6::galois_closure"
+tests = ["d6_galois_connection_finite_relation"]
+negative_control = "d6_nc_galois_existential_controller"
+carried_by = ["SPEC-C-18", "SPEC-C-28"]
+arithmetic = "exact-rational"
+
+[[row]]
+name = "Docking boundary"
+statement = "Feasible first commands satisfy 1 − U ≤ p ≤ (U + ½)/2 for U ∈ [½, 1]; with the packet on time a robust causal policy exists exactly when ε < (U + ½)/4, equality excluded; with the packet late none exists"
+validity = "Unit mass, three unit ticks, hidden gain g ∈ {1, 2}, read error in [−ε, +ε]. A scalar model: no device timing follows from it"
+used_in = ["C-19", "T-23", "T-30"]
+oracle = "frob_conformance::compendium::d6::docking_boundary_grid"
+tests = ["d6_docking_grid_344_217_9", "d6_docking_witness_quarter_probe"]
+negative_control = "d6_nc_docking_equality_admitted"
+carried_by = ["SPEC-C-19"]
+arithmetic = "exact-rational"
+
+[[row]]
+name = "Two-world success cap"
+statement = "With equal priors and a reading of law P in one world and Q in the other, success is at most (1 + TV(P, Q))/2"
+validity = "A fixed experiment; stochastic packets"
+used_in = ["C-19"]
+oracle = "frob_conformance::compendium::d6::two_world_success_cap"
+tests = ["d6_two_world_cap_attained"]
+negative_control = "d6_nc_two_world_above_cap"
+carried_by = ["SPEC-C-19"]
+arithmetic = "exact-rational"
+
+[[row]]
+name = "Majority of repeated reads"
+statement = "n independent reads, each correct with probability q, give a correct majority with probability Σ_{k > n/2} C(n, k)·qᵏ·(1 − q)ⁿ⁻ᵏ: 27/32, 459/512 and 3807/4096 for q = ¾ and n = 3, 5, 7"
+validity = "Independence. Reads that share one fault bit stay at q"
+used_in = ["C-19"]
+oracle = "frob_conformance::compendium::d6::majority_independent_reads"
+tests = ["d6_majority_27_32_459_512_3807_4096"]
+negative_control = "d6_shared_fault_bit_stays_three_quarters"
+carried_by = ["SPEC-C-19"]
+arithmetic = "exact-rational"
+
+[[row]]
+name = "Observability Gramian"
+statement = "W = Σ_k Φ_kᵀ·H_kᵀ·R_k⁻¹·H_k·Φ_k; the index is the smallest singular value of W on the complement of the declared gauge, in whitened units"
+validity = "Local: full rank does not imply distinguishability, so a global ambiguity search runs beside it"
+used_in = ["C-20"]
+oracle = "frob_conformance::compendium::d6::range_observability_gramian_2d"
+tests = ["d6_range_anchor_ambiguity"]
+negative_control = "d6_nc_observability_local_rank_as_distinguishable"
+carried_by = ["SPEC-C-20"]
+arithmetic = "exact-rational"
+
+[[row]]
+name = "Region certificate"
+statement = "An outward-rounded enclosure [c](B) of a constraint c(θ) ≤ 0 on a box B: feasible if its upper end is at most 0, infeasible if its lower end is above 0, otherwise bisect"
+validity = "Per constraint, on boxes of about six parameters or fewer. After k bisections in n dimensions a uniform box keeps 2^(−k/n) of each side, so joint paving of twenty dimensions is out of reach"
+used_in = ["C-32"]
+oracle = "frob_conformance::compendium::d6::classify_region_enclosure"
+tests = ["d6_paving_side_fractions", "d6_enclosure_contains_samples"]
+negative_control = "d6_nc_region_inward_enclosure"
+carried_by = ["SPEC-C-32"]
+arithmetic = "tolerance"
+tolerance = "1e-6"
+
+[[row]]
+name = "Farkas witness"
+statement = "{x ≥ 0, M·x = r} is infeasible if some y has Mᵀy ≥ 0 and rᵀy < 0; for {x ∈ 𝒦, M·x = r} the witness has Mᵀy ∈ 𝒦* and rᵀy < 0"
+validity = "Checked in exact rationals; only a strict conic witness is accepted, otherwise `unknown`"
+used_in = ["C-32", "T-21"]
+oracle = "frob_conformance::compendium::d6::verify_farkas_witness"
+tests = ["d6_farkas_tiny_and_stance"]
+negative_control = "d6_nc_farkas_non_strict_witness"
+carried_by = ["SPEC-C-32"]
+arithmetic = "exact-rational"
+
+[[row]]
+name = "Stance family"
+statement = "With feet pᵢ = A·qᵢ + d, B = A⁻¹ and e = −B·d: Σ fᵢ = W, Σ qᵢ·fᵢ = B·P + e·W and 0 ≤ fᵢ ≤ cᵢ are linear in (B, e), c and f"
+validity = "Static, planar template, independently commanded forces; false for a passive suspension, which is why the authority model is a field"
+used_in = ["C-32", "T-22"]
+oracle = "frob_conformance::compendium::d6::stance_solve_vertices"
+tests = ["d6_stance_minimum_three_fourteenths", "d6_stance_passive_springs"]
+negative_control = "d6_nc_stance_support_polygon_only"
+carried_by = ["SPEC-C-32"]
+arithmetic = "exact-rational"
+
+[[row]]
+name = "Dominance by unreachability"
+statement = "B dominates A on a cell if the outcome pair (A succeeds, B fails) is unreachable over an enclosure of every joint execution of the product system on shared inputs"
+validity = "Shared inputs are coupled at physical coordinates; outcomes enclosed separately admit the impossible pair"
+used_in = ["C-40", "T-32"]
+oracle = "frob_conformance::compendium::d6::dominance_threshold_product"
+tests = ["d6_dominance_surface_parameter"]
+negative_control = "d6_nc_dominance_separate_enclosures"
+carried_by = ["SPEC-C-40"]
+arithmetic = "exact-rational"
+
+[[row]]
+name = "Smale's α-test"
+statement = "α(f, z) < (13 − 3√17)/4 ≈ 0.157671 proves that Newton's iteration from z converges quadratically to a root within twice the Newton step; reality needs the robust test α(f, z) < 0.03 with ‖z − Re z‖ < 1/(20·γ(f, z))"
+validity = "Evaluated in exact rationals; it proves a nearby nonsingular root and nothing about completeness"
+used_in = ["C-34", "T-34"]
+oracle = "frob_conformance::compendium::d6::smale_alpha_quadratic"
+tests = ["d6_alpha_test_sqrt2"]
+negative_control = "d6_nc_alpha_floating_residual"
+carried_by = ["SPEC-C-34"]
+arithmetic = "exact-rational"
+
+[[row]]
+name = "Three-pose dyad"
+statement = "The fixed pivot O is the circumcentre of the moving pivot's positions: 2·(Pᵢ − P₁)·O = ‖Pᵢ‖² − ‖P₁‖² for i = 2, 3"
+validity = "Degenerate when the three positions are collinear"
+used_in = ["C-34"]
+oracle = "frob_conformance::compendium::d6::three_pose_circumcentre"
+tests = ["d6_three_pose_circumcentre"]
+negative_control = "d6_nc_three_pose_collinear"
+carried_by = ["SPEC-C-34"]
+arithmetic = "exact-rational"
+
+[[row]]
+name = "Minimal failing ideal"
+statement = "Admissible sub-worlds are the order ideals of the edit set E; the search returns a failing ideal from which no single edit can be removed"
+validity = "1-minimal, not minimum; failure sets are not monotone; worst-case cost quadratic in |E|"
+used_in = ["C-28"]
+oracle = "frob_conformance::compendium::d6::find_minimal_failing_ideal"
+tests = ["d6_minimal_ideal_3_6", "d6_non_monotone_grease_rug"]
+negative_control = "d6_nc_minimal_ideal_not_minimum"
+carried_by = ["SPEC-C-28"]
+arithmetic = "exact-rational"

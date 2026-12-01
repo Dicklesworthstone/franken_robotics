@@ -1846,3 +1846,407 @@ adr = ""
 decision_digest = ""
 aliases = []
 confirmed_by_gate_register = false
+
+# ============================================================================
+# Part 8 (N41-OPEN8): Program (5), Gauntlet (8), Ten-fold (7, +2 aliases on OPEN-PROG-2)
+# ============================================================================
+
+[[open]]
+id = "OPEN-PROG-1"
+question = "Public or private repository, the licence file, and who outside the program can replicate the ten-fold result"
+owner = "Owner"
+default = "Private; the suite's licence file; the replication kit and `frob-verify` are the artifacts prepared for a third party"
+default_effect = "removes-claim"
+decided_by = { kind = "owner", ref = "Owner decision record ADR-OPEN-PROG-1 (N41-05); asked at M0 and again before the M7 pin freeze" }
+blocks = ["First push", "The pin freeze of M7"]
+deadline = "M0"
+asked_at = "M0"
+note = "Asked of the owner at M0 and again before the M7 pin freeze (enforced by N41-05's `require OPEN-PROG-1` check); default cost: a private repository cannot be independently confirmed"
+tracked_by = ""
+decision_bead = "N41-05"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-PROG-2"
+question = "The adjudicating simulator and the neutral party for the ten-fold test: which evaluator, independent of both arms, runs the acceptance batteries; who seals the suite, holds the receipts and releases them after both arms close"
+owner = "Owner"
+default = "A pinned incumbent CPU engine that neither arm trains in, run by a fresh-context session with no write access to either arm; ratios labelled `self-adjudicated`"
+default_effect = "labels-result"
+decided_by = { kind = "owner", ref = "Owner decision record ADR-OPEN-PROG-2 (N41-06; also settles aliases OPEN-TENFOLD-1 / N39b-26 and OPEN-TENFOLD-2 / N39b-27)" }
+blocks = ["The M3 partial gate", "The M7 tournament", "GATE-TENFOLD-05"]
+deadline = "M2"
+asked_at = "M1"
+note = "Asked of the owner at M1, one milestone before its M2 deadline (before any sealed world family exists); aliases OPEN-TENFOLD-1 (adjudicating simulator per stratum, GATE-TENFOLD-05, N39b-26; cross-home adjudication labelled where terrain, films or tracks cannot be represented) and OPEN-TENFOLD-2 (who the adjudicator is, N39b-27; every ratio labelled `self-adjudicated` pending external re-run); default cost: the words 'independently accepted' are not used for the result and the partial gate at M3 is a rehearsal"
+tracked_by = ""
+decision_bead = "N41-06"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = ["OPEN-TENFOLD-1", "OPEN-TENFOLD-2"]
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-PROG-3"
+question = "Whether the Gymnasium-compatible adapter ships as a supported binding"
+owner = "Owner"
+default = "Built and gated for the ten-fold test and for conformance only; not a supported public surface; no interpreter in any `frob` binary"
+default_effect = "removes-capability"
+decided_by = { kind = "owner", ref = "Owner decision record ADR-OPEN-PROG-3 (N41-07)" }
+blocks = ["M3"]
+deadline = "M3"
+asked_at = "M2"
+note = "Asked of the owner at M2, one milestone before its M3 deadline; default cost: external learning stacks have no supported route into the environment, and if the adapter fails its gate the rival drives whole rollouts through the job interface"
+tracked_by = ""
+decision_bead = "N41-07"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-PROG-4"
+question = "Approval of compute for the rank-agreement experiment (about forty per-design trainings in one morphology class; about 5 device-hours where specialists are reused and about 45 otherwise)"
+owner = "Owner"
+default = "Not run above the default envelope; cheap rungs are `uninformative`"
+default_effect = "labels-result"
+decided_by = { kind = "owner", ref = "Owner decision record ADR-OPEN-PROG-4 (N41-08)" }
+blocks = ["GATE-CORTEX-12", "GATE-ATEL-07"]
+deadline = "M1"
+asked_at = "M0"
+note = "Asked of the owner at M0, one milestone before its M1 deadline; default cost: the decisive early experiment of the program is late and the lever 'train few designs' stays a hypothesis"
+tracked_by = ""
+decision_bead = "N41-08"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-PROG-5"
+question = "The order in which admitted Moonshot items become active under the cap of four"
+owner = "Owner"
+default = "None before its pilot passes; then the order in which the frontier milestones list their epics"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "owner", ref = "Owner decision record ADR-OPEN-PROG-5 (N41-09)" }
+blocks = ["M6", "M8"]
+deadline = "M5"
+asked_at = "M4"
+note = "Asked of the owner at M4, one milestone before its M5 deadline; default cost: none on the critical path"
+tracked_by = ""
+decision_bead = "N41-09"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-GAUNT-1"
+question = "Which real-robot dataset, if any, is admitted to the Reality lane first, with what licence and provenance"
+owner = "Owner"
+default = "`reality: no-claim` everywhere; the second-simulator stand-in is labelled `synthetic`"
+default_effect = "removes-claim"
+decided_by = { kind = "owner", ref = "Owner decision packet N41-10 (with N38b-26)" }
+blocks = ["M5", "GATE-GROUND-10"]
+deadline = "M5"
+asked_at = "M4"
+note = "Asked of the owner at M4, one milestone before its M5 deadline; companion engineering bead N38b-26; default cost: no Reality claim and the first-real-cell gate stays an import lane"
+tracked_by = ""
+decision_bead = "N41-10"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-GAUNT-2"
+question = "Tolerances for the 133 known-answer rows printed `to set`"
+owner = "Each owning chapter"
+default = "The row is not counted as passing"
+default_effect = "removes-claim"
+decided_by = { kind = "gate", ref = "GATE-GAUNT-02 and each chapter's known-answer registry bead (N38b-27)" }
+blocks = ["GATE-GAUNT-02"]
+deadline = "per-row"
+asked_at = ""
+note = "Per-row deadline is the milestone of each row's owner section; N38b-27 and each chapter's known-answer registry bead carry their share"
+tracked_by = "known-answers:missing-tolerance"
+decision_bead = "N38b-27"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-GAUNT-3"
+question = "Negative controls for the 325 known-answer rows printed `none stated`, and mutations for the rows whose stated control is a boundary behaviour"
+owner = "Each owning chapter"
+default = "The row supports no gate"
+default_effect = "removes-claim"
+decided_by = { kind = "gate", ref = "GATE-GAUNT-01 and each chapter's known-answer registry bead (N38b-28)" }
+blocks = ["GATE-GAUNT-01"]
+deadline = "per-row"
+asked_at = ""
+note = "Per-row deadline is the milestone of each row's owner section; N38b-28 and each chapter's known-answer registry bead carry their share"
+tracked_by = "known-answers:missing-control"
+decision_bead = "N38b-28"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-GAUNT-4"
+question = "Which incumbent release is the development oracle, and which releases and container digests form the comparator set"
+owner = "The rival audit of the ten-fold test"
+default = "No development oracle: pilots that need dynamics before M1 wait for the CPU referee"
+default_effect = "removes-capability"
+decided_by = { kind = "adr", ref = "Decision record of N38b-35 (with N38a-04 and N38a-06)" }
+blocks = ["GATE-GAUNT-05", "Every pilot that needs dynamics before M1"]
+deadline = "M0"
+asked_at = "M0"
+note = "With N38a-04 and N38a-06"
+tracked_by = ""
+decision_bead = "N38b-35"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-GAUNT-5"
+question = "The Gauntlet's runtime budget per change, per night and per release on each machine"
+owner = "Performance program"
+default = "The `smoke` and `fixtures` tiers per change; everything else nightly"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "measurement", ref = "Gauntlet tier runtime budget measurement (N38b-36)" }
+blocks = ["The schedule of verification tiers G1 to G5"]
+deadline = "M1"
+asked_at = "M0"
+note = ""
+tracked_by = ""
+decision_bead = "N38b-36"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-GAUNT-6"
+question = "Reconciliation of the known-answer values flagged as inconsistent between a chapter and the suite"
+owner = "The lead; the owning chapters"
+default = "The row keeps the printed value and is flagged; the gate cites the derivation file"
+default_effect = "labels-result"
+decided_by = { kind = "adr", ref = "Reconciliation register and derivation files (N38b-61)" }
+blocks = ["Any gate that cites one of them"]
+deadline = "per-row"
+asked_at = ""
+note = "Per-row deadline is the milestone of the gate that cites each flagged known-answer row"
+tracked_by = "reconciliation:flagged-unreconciled"
+decision_bead = "N38b-61"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-GAUNT-7"
+question = "The scenario lists of the standard battery for wheeled, tracked, wheel-legged and manipulating classes"
+owner = "Arena with Kinesis"
+default = "The class has no fidelity claim until its battery is frozen"
+default_effect = "removes-claim"
+decided_by = { kind = "gate", ref = "GATE-FID-01 battery freeze (N38b-37, with N38a-20 which superseded N16b-01)" }
+blocks = ["GATE-FID-01 for wheeled, tracked, wheel-legged and manipulating classes"]
+deadline = "M2"
+asked_at = "M1"
+note = "With N38a-20, which superseded N16b-01"
+tracked_by = ""
+decision_bead = "N38b-37"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-GAUNT-8"
+question = "Whether 10⁴ scenarios per relation per tier per release is affordable for the metamorphic relations that need the referee"
+owner = "Performance program"
+default = "Referee relations run at 10³ and print the reduced count"
+default_effect = "labels-result"
+decided_by = { kind = "measurement", ref = "Metamorphic referee throughput benchmark for GATE-GAUNT-03 (N38b-38)" }
+blocks = ["GATE-GAUNT-03"]
+deadline = "M2"
+asked_at = "M1"
+note = ""
+tracked_by = ""
+decision_bead = "N38b-38"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-TENFOLD-3"
+question = "Who the rival advocates are, and their budget"
+owner = "Owner"
+default = "Agent sessions that have contributed nothing to FrankenRobotics, 40 device-hours per stratum, and the label `rival: internally advocated` on every result"
+default_effect = "labels-result"
+decided_by = { kind = "owner", ref = "Owner decision packet N41-15 (with N39b-28)" }
+blocks = ["GATE-TENFOLD-04"]
+deadline = "M2"
+asked_at = "M1"
+note = "Asked of the owner at M1, one milestone before its M2 deadline; companion engineering bead N39b-28; default cost: every ten-fold result carries the label 'rival: internally advocated' with a 40 device-hours per stratum budget"
+tracked_by = ""
+decision_bead = "N41-15"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-TENFOLD-4"
+question = "The compute envelope for the partial gate and the tournament: a campaign class for each run, and the pretraining class where an arm builds a standing asset"
+owner = "Owner"
+default = "Nothing above the default class runs, the gate is recorded as `not run`, and M3 does not exit"
+default_effect = "refuses"
+decided_by = { kind = "owner", ref = "Owner decision packet N41-15 (with N39b-29)" }
+blocks = ["GATE-TENFOLD-06", "GATE-TENFOLD-07"]
+deadline = "M2"
+asked_at = "M1"
+note = "Asked of the owner at M1 (early notice, two milestones before M3) and at M2; companion engineering bead N39b-29; default cost: M3 does not exit, which makes this the one default in the register that blocks a milestone and the reason it is asked two milestones early"
+tracked_by = ""
+decision_bead = "N41-15"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-TENFOLD-5"
+question = "The deadline H of each stratum"
+owner = "The adjudicator"
+default = "Three times the frozen rival's median development time, rounded up to half an hour, and raised until the horizon cap is at least 10"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "gate", ref = "GATE-TENFOLD-04 from the development suite (N39b-30)" }
+blocks = ["GATE-TENFOLD-04"]
+deadline = "M3"
+asked_at = "M2"
+note = "Decided at GATE-TENFOLD-04 from the development suite"
+tracked_by = ""
+decision_bead = "N39b-30"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-TENFOLD-6"
+question = "The agent model, its revision and its caps"
+owner = "Owner"
+default = "The agent the project itself is developed with at the gate's date, pinned; one agent only, with the result stated as conditional on it"
+default_effect = "labels-result"
+decided_by = { kind = "owner", ref = "Owner decision packet N41-15 (with N39b-31)" }
+blocks = ["Every freeze"]
+deadline = "M2"
+asked_at = "M1"
+note = "Asked of the owner at M1, one milestone before its M2 deadline; companion engineering bead N39b-31; default cost: one pinned development agent only, with every ten-fold result stated as conditional on it"
+tracked_by = ""
+decision_bead = "N41-15"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-TENFOLD-7"
+question = "Incumbent licences: whether each permits publishing a comparison, and what the kit may carry"
+owner = "Project lead"
+default = "Revisions and fetch instructions only; an incumbent whose licence forbids publication is replaced by the next strongest, and the replacement is printed"
+default_effect = "removes-capability"
+decided_by = { kind = "adr", ref = "Licence review decision record for GATE-TENFOLD-01 (N39b-32)" }
+blocks = ["GATE-TENFOLD-01"]
+deadline = "M0"
+asked_at = "M0"
+note = ""
+tracked_by = ""
+decision_bead = "N39b-32"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-TENFOLD-8"
+question = "Ratification of the thresholds 3 and 10, the guard floor 5, the tie factor 1.5, the margin 0.05 and the limit of four confirmatory cells"
+owner = "Owner"
+default = "As written"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "owner", ref = "Owner decision packet N41-15 (with N39b-33)" }
+blocks = ["The first suite hash"]
+deadline = "M2"
+asked_at = "M1"
+note = "Asked of the owner at M1, one milestone before its M2 deadline; companion engineering bead N39b-33; default cost: thresholds 3 and 10, guard floor 5, tie factor 1.5, margin 0.05, and limit of four confirmatory cells stand as written"
+tracked_by = ""
+decision_bead = "N41-15"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-TENFOLD-9"
+question = "Whether arm D, the product's own layer over an incumbent engine, is built"
+owner = "Tether lead"
+default = "Not built unless arm C ties on a stratum"
+default_effect = "removes-capability"
+decided_by = { kind = "adr", ref = "Carried in considerations of N39a-21 and N39b-07 (the arms epic is BD-430)" }
+blocks = ["nothing"]
+deadline = "none"
+asked_at = ""
+note = "Carried in considerations of N39a-21 and N39b-07 (the arms epic is BD-430)"
+tracked_by = ""
+decision_bead = ""
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false

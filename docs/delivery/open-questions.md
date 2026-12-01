@@ -4,7 +4,7 @@ Generated from `registries/open.toml` (`frob.open/1`); do not edit by hand.
 
 ## Summary
 
-- Rows: 91 (open=89, decided=0, defaulted=0, closed=2)
+- Rows: 111 (open=109, decided=0, defaulted=0, closed=2)
 
 ## ARENA
 
@@ -58,6 +58,19 @@ Generated from `registries/open.toml` (`frob.open/1`); do not edit by hand.
 |---|---|---|---|---|---|---|
 | OPEN-GAIT-1 | When the referee route for gait orbits is built | Compliant tiers only | Kinesis lead, with upstream | nothing; decided by adr: ADR-OPEN-GAIT-2 records OPEN-GAIT-1's default with OPEN-GAIT-2's answer (N22c-54) | open | N22c-54 |
 | OPEN-GAIT-2 | The norm and tolerance for impact-order sensitivity | The mass norm and 1% of the pre-impact speed | Reflex lead | blocks GATE-GAIT-02; decided by adr: ADR-OPEN-GAIT-2, written before GATE-GAIT-02 is measured (N22c-54) | open | N22c-54 |
+
+## GAUNT
+
+| Identifier | Question | Default | Owner | Blocks / Decided By | Status | Deciding Bead |
+|---|---|---|---|---|---|---|
+| OPEN-GAUNT-1 | Which real-robot dataset, if any, is admitted to the Reality lane first, with what licence and provenance | `reality: no-claim` everywhere; the second-simulator stand-in is labelled `synthetic` | Owner | blocks M5, GATE-GROUND-10; decided by owner: Owner decision packet N41-10 (with N38b-26) | open | N41-10 |
+| OPEN-GAUNT-2 | Tolerances for the 133 known-answer rows printed `to set` | The row is not counted as passing | Each owning chapter | blocks GATE-GAUNT-02; decided by gate: GATE-GAUNT-02 and each chapter's known-answer registry bead (N38b-27) | open | N38b-27 |
+| OPEN-GAUNT-3 | Negative controls for the 325 known-answer rows printed `none stated`, and mutations for the rows whose stated control is a boundary behaviour | The row supports no gate | Each owning chapter | blocks GATE-GAUNT-01; decided by gate: GATE-GAUNT-01 and each chapter's known-answer registry bead (N38b-28) | open | N38b-28 |
+| OPEN-GAUNT-4 | Which incumbent release is the development oracle, and which releases and container digests form the comparator set | No development oracle: pilots that need dynamics before M1 wait for the CPU referee | The rival audit of the ten-fold test | blocks GATE-GAUNT-05, Every pilot that needs dynamics before M1; decided by adr: Decision record of N38b-35 (with N38a-04 and N38a-06) | open | N38b-35 |
+| OPEN-GAUNT-5 | The Gauntlet's runtime budget per change, per night and per release on each machine | The `smoke` and `fixtures` tiers per change; everything else nightly | Performance program | blocks The schedule of verification tiers G1 to G5; decided by measurement: Gauntlet tier runtime budget measurement (N38b-36) | open | N38b-36 |
+| OPEN-GAUNT-6 | Reconciliation of the known-answer values flagged as inconsistent between a chapter and the suite | The row keeps the printed value and is flagged; the gate cites the derivation file | The lead; the owning chapters | blocks Any gate that cites one of them; decided by adr: Reconciliation register and derivation files (N38b-61) | open | N38b-61 |
+| OPEN-GAUNT-7 | The scenario lists of the standard battery for wheeled, tracked, wheel-legged and manipulating classes | The class has no fidelity claim until its battery is frozen | Arena with Kinesis | blocks GATE-FID-01 for wheeled, tracked, wheel-legged and manipulating classes; decided by gate: GATE-FID-01 battery freeze (N38b-37, with N38a-20 which superseded N16b-01) | open | N38b-37 |
+| OPEN-GAUNT-8 | Whether 10⁴ scenarios per relation per tier per release is affordable for the metamorphic relations that need the referee | Referee relations run at 10³ and print the reduced count | Performance program | blocks GATE-GAUNT-03; decided by measurement: Metamorphic referee throughput benchmark for GATE-GAUNT-03 (N38b-38) | open | N38b-38 |
 
 ## HAB
 
@@ -122,6 +135,16 @@ Generated from `registries/open.toml` (`frob.open/1`); do not edit by hand.
 | OPEN-PHYLUM-4 | Which incumbents and versions fill arms C and D of the head-to-head | None; the arms report not run | Gauntlet lead | blocks Phylum head-to-head arms C and D; decided by measurement: Frozen with the rival audit of the ten-fold test before any run | open | N17b-08 |
 | OPEN-PHYLUM-5 | Whether contact capacity needs its own bucket axis | No; one axis on degrees of freedom, with capacities from the largest member | Phylum lead | blocks M2 overflow and padding review; decided by measurement: Overflow and padding statistics at M2 | open | N17b-11 |
 
+## PROG
+
+| Identifier | Question | Default | Owner | Blocks / Decided By | Status | Deciding Bead |
+|---|---|---|---|---|---|---|
+| OPEN-PROG-1 | Public or private repository, the licence file, and who outside the program can replicate the ten-fold result | Private; the suite's licence file; the replication kit and `frob-verify` are the artifacts prepared for a third party | Owner | blocks First push, The pin freeze of M7; decided by owner: Owner decision record ADR-OPEN-PROG-1 (N41-05); asked at M0 and again before the M7 pin freeze | open | N41-05 |
+| OPEN-PROG-2 | The adjudicating simulator and the neutral party for the ten-fold test: which evaluator, independent of both arms, runs the acceptance batteries; who seals the suite, holds the receipts and releases them after both arms close | A pinned incumbent CPU engine that neither arm trains in, run by a fresh-context session with no write access to either arm; ratios labelled `self-adjudicated` | Owner | blocks The M3 partial gate, The M7 tournament, GATE-TENFOLD-05; decided by owner: Owner decision record ADR-OPEN-PROG-2 (N41-06; also settles aliases OPEN-TENFOLD-1 / N39b-26 and OPEN-TENFOLD-2 / N39b-27) | open | N41-06 |
+| OPEN-PROG-3 | Whether the Gymnasium-compatible adapter ships as a supported binding | Built and gated for the ten-fold test and for conformance only; not a supported public surface; no interpreter in any `frob` binary | Owner | blocks M3; decided by owner: Owner decision record ADR-OPEN-PROG-3 (N41-07) | open | N41-07 |
+| OPEN-PROG-4 | Approval of compute for the rank-agreement experiment (about forty per-design trainings in one morphology class; about 5 device-hours where specialists are reused and about 45 otherwise) | Not run above the default envelope; cheap rungs are `uninformative` | Owner | blocks GATE-CORTEX-12, GATE-ATEL-07; decided by owner: Owner decision record ADR-OPEN-PROG-4 (N41-08) | open | N41-08 |
+| OPEN-PROG-5 | The order in which admitted Moonshot items become active under the cap of four | None before its pilot passes; then the order in which the frontier milestones list their epics | Owner | blocks M6, M8; decided by owner: Owner decision record ADR-OPEN-PROG-5 (N41-09) | open | N41-09 |
+
 ## REFLEX
 
 | Identifier | Question | Default | Owner | Blocks / Decided By | Status | Deciding Bead |
@@ -176,6 +199,18 @@ Generated from `registries/open.toml` (`frob.open/1`); do not edit by hand.
 | OPEN-SPARK-4 | Whether the pinned cudarc exposes graph capture and the asynchronous pool calls, and if not whether the capsule may declare them | Preallocated transient buffers and per-launch submission, with the throughput cost disclosed | Spark lead | blocks INT-CUDA-01; decided by gate: INT-CUDA-01 | open | N21b-03 |
 | OPEN-SPARK-5 | What Spark does if the Metal gateway admission INT-FT-01 fails, or until the upstream work item FD-FT-01 lands; in the owner's words: whether a Metal binding of our own may be built before that item lands | Stay inside the gateway's limits and accept KILL-METAL's fallback; no Metal binding of our own without an owner decision | Owner | blocks KILL-METAL; decided by owner: Owner decision on Metal binding for KILL-METAL (N21b-09) | open | N21b-09 |
 | OPEN-SPARK-6 | Whether the two RTX 4090 of trj allow device-to-device access | Host-staged transfers of small statistics only | Spark lead | blocks GATE-SPARK-07; decided by gate: GATE-SPARK-07 | open | N21c-03 |
+
+## TENFOLD
+
+| Identifier | Question | Default | Owner | Blocks / Decided By | Status | Deciding Bead |
+|---|---|---|---|---|---|---|
+| OPEN-TENFOLD-3 | Who the rival advocates are, and their budget | Agent sessions that have contributed nothing to FrankenRobotics, 40 device-hours per stratum, and the label `rival: internally advocated` on every result | Owner | blocks GATE-TENFOLD-04; decided by owner: Owner decision packet N41-15 (with N39b-28) | open | N41-15 |
+| OPEN-TENFOLD-4 | The compute envelope for the partial gate and the tournament: a campaign class for each run, and the pretraining class where an arm builds a standing asset | Nothing above the default class runs, the gate is recorded as `not run`, and M3 does not exit | Owner | blocks GATE-TENFOLD-06, GATE-TENFOLD-07; decided by owner: Owner decision packet N41-15 (with N39b-29) | open | N41-15 |
+| OPEN-TENFOLD-5 | The deadline H of each stratum | Three times the frozen rival's median development time, rounded up to half an hour, and raised until the horizon cap is at least 10 | The adjudicator | blocks GATE-TENFOLD-04; decided by gate: GATE-TENFOLD-04 from the development suite (N39b-30) | open | N39b-30 |
+| OPEN-TENFOLD-6 | The agent model, its revision and its caps | The agent the project itself is developed with at the gate's date, pinned; one agent only, with the result stated as conditional on it | Owner | blocks Every freeze; decided by owner: Owner decision packet N41-15 (with N39b-31) | open | N41-15 |
+| OPEN-TENFOLD-7 | Incumbent licences: whether each permits publishing a comparison, and what the kit may carry | Revisions and fetch instructions only; an incumbent whose licence forbids publication is replaced by the next strongest, and the replacement is printed | Project lead | blocks GATE-TENFOLD-01; decided by adr: Licence review decision record for GATE-TENFOLD-01 (N39b-32) | open | N39b-32 |
+| OPEN-TENFOLD-8 | Ratification of the thresholds 3 and 10, the guard floor 5, the tie factor 1.5, the margin 0.05 and the limit of four confirmatory cells | As written | Owner | blocks The first suite hash; decided by owner: Owner decision packet N41-15 (with N39b-33) | open | N41-15 |
+| OPEN-TENFOLD-9 | Whether arm D, the product's own layer over an incumbent engine, is built | Not built unless arm C ties on a stratum | Tether lead | nothing; decided by adr: Carried in considerations of N39a-21 and N39b-07 (the arms epic is BD-430) | open | carried in considerations |
 
 ## TRAC
 

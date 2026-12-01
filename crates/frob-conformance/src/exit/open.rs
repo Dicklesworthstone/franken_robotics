@@ -2271,6 +2271,59 @@ pub fn check_region_certificate_allowed(
     ))
 }
 
+/// Claim check for `OPEN-PROG-2` (`N41-OPEN8`, §42.2; aliases `OPEN-TENFOLD-1`, `OPEN-TENFOLD-2`):
+/// while `OPEN-PROG-2` is not `decided`, ten-fold ratios are produced in a fresh-context session
+/// and labelled `self-adjudicated`, so wording a result `"independently accepted"` is refused.
+/// A register without the row fails closed too.
+pub fn check_independently_accepted_allowed(reg: &OpenRegister) -> Result<(), OpenLoadError> {
+    let status = reg.resolve("OPEN-PROG-2").map(|row| row.status);
+    if status == Some(OpenStatus::Decided) {
+        return Ok(());
+    }
+    Err(OpenLoadError::new(
+        OPEN_PATH,
+        Some("OPEN-PROG-2"),
+        2,
+        HarnessReason::OpenDefaultAddsClaim,
+        format!(
+            "a result worded \"independently accepted\" is refused while OPEN-PROG-2 is `{}` (default: fresh-context session, ratios labelled `self-adjudicated` and partial gate at M3 is a rehearsal)",
+            status.map_or("absent", OpenStatus::as_str)
+        ),
+    ))
+}
+
+/// Exit check for `OPEN-TENFOLD-4` (`N41-OPEN8`, `N41-15`, §42.2): the one default in the
+/// register that blocks a milestone exit (`GATE-TENFOLD-06` at M3).
+///
+/// The block clears only when `partial_gate_has_record` is `true` — either the strata that fit
+/// the default class have been measured and the others recorded `not run` with the reason (the
+/// rule of `N41-15`), or an approval has been recorded followed by the run. An approval with no
+/// gate record does not clear it.
+pub fn check_m3_exit_tenfold_4_allowed(
+    reg: &OpenRegister,
+    partial_gate_has_record: bool,
+) -> Result<(), OpenLoadError> {
+    if partial_gate_has_record {
+        return Ok(());
+    }
+    let status = reg.resolve("OPEN-TENFOLD-4").map(|row| row.status);
+    let detail = if status == Some(OpenStatus::Decided) {
+        "OPEN-TENFOLD-4 is `decided`, but GATE-TENFOLD-06 has no recorded strata (an approval with no gate record does not clear M3 exit)"
+    } else {
+        "OPEN-TENFOLD-4 is at its fail-closed default (nothing above the default class runs, GATE-TENFOLD-06 is recorded as `not run`, and M3 does not exit)"
+    };
+    Err(OpenLoadError::new(
+        OPEN_PATH,
+        Some("OPEN-TENFOLD-4"),
+        2,
+        HarnessReason::OpenDefaultBlocksExit,
+        format!(
+            "M3 exit blocked on GATE-TENFOLD-06 by OPEN-TENFOLD-4 (status `{}`): {detail}",
+            status.map_or("absent", OpenStatus::as_str)
+        ),
+    ))
+}
+
 fn read_removed_capability_from_adr(root: &Path, row: &OpenQuestionRow) -> String {
     if let Some(path) = resolve_adr_file(root, &row.adr)
         && let Ok(text) = fs::read_to_string(&path)

@@ -34,7 +34,8 @@ frob_disk_preflight "${E2E_WORK_DIR}" "1"
 
 MANIFEST="${E2E_REPO_ROOT}/Cargo.toml"
 TARGET_BASE="${RCH_TARGET_BASE:-${E2E_WORK_DIR}}/frob-plan-delta-${E2E_RUN_ID}"
-CARGO_DIR="${TARGET_BASE}/cargo"
+# A wrapper lane passes its shared target so the plain run and every plant run reuse one build.
+CARGO_DIR="${FROB_E2E_CARGO_TARGET_DIR:-${TARGET_BASE}/cargo}"
 mkdir -p "${CARGO_DIR}"
 
 ASTRA_DOC="COMPREHENSIVE_PLAN_FOR_FRANKEN_ROBOTICS__ASTRA.md"

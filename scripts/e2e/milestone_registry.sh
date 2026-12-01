@@ -37,7 +37,8 @@ MANIFEST="${E2E_REPO_ROOT}/Cargo.toml"
 MILESTONES_SRC="${E2E_REPO_ROOT}/registries/milestones.toml"
 GATES_SRC="${E2E_REPO_ROOT}/registries/gates.toml"
 TARGET_BASE="${RCH_TARGET_BASE:-${E2E_WORK_DIR}}/frob-milestone-registry-${E2E_RUN_ID}"
-CARGO_DIR="${TARGET_BASE}/cargo"
+# A wrapper lane passes its shared target so the plain run and every plant run reuse one build.
+CARGO_DIR="${FROB_E2E_CARGO_TARGET_DIR:-${TARGET_BASE}/cargo}"
 mkdir -p "${CARGO_DIR}"
 
 _combined_output() {
@@ -116,27 +117,35 @@ e2e_step "load_and_derived_quantities" "Run register::milestones unit suite and 
 
 SUBJECT_MILESTONES="${MILESTONES_SRC}"
 SUBJECT_GATES="${GATES_SRC}"
+# The assert that reads a planted subject carries the plant's name, so `run-all.sh --verify-plants`
+# can count the plant as caught (every failed assert must name the active plant).
+MS_PLANT_TAG=""
+GATES_PLANT_TAG=""
 if e2e_plant "tenth-row"; then
   SUBJECT_MILESTONES="${TENTH_ROW_TOML}"
+  MS_PLANT_TAG="tenth-row:"
 elif e2e_plant "duplicate-id"; then
   SUBJECT_MILESTONES="${DUP_ID_TOML}"
+  MS_PLANT_TAG="duplicate-id:"
 elif e2e_plant "threshold-cites-weeks"; then
   SUBJECT_GATES="${GATES_FIVE_WEEKS_TOML}"
+  GATES_PLANT_TAG="threshold-cites-weeks:"
 elif e2e_plant "hand-typed-exited"; then
   SUBJECT_MILESTONES="${HAND_TYPED_EXITED_TOML}"
+  MS_PLANT_TAG="hand-typed-exited:"
 fi
 
 e2e_cmd --name "cargo_test_milestones" --expect-exit "0,101" -- \
   env "CARGO_TARGET_DIR=${CARGO_DIR}" "CARGO_BUILD_BUILD_DIR=${CARGO_DIR}" \
   "FROB_MILESTONES_FILE=${SUBJECT_MILESTONES}" \
   cargo test --manifest-path "${MANIFEST}" --offline -j 1 -p frob-conformance --lib -- register::milestones::
-e2e_assert_eq "milestones_unit_suite_exit" "${E2E_LAST_EXIT}" "0"
+e2e_assert_eq "${MS_PLANT_TAG}milestones_unit_suite_exit" "${E2E_LAST_EXIT}" "0"
 
 e2e_cmd --name "validate_gates_no_weeks" --expect-exit "0,3" -- \
   env "CARGO_TARGET_DIR=${CARGO_DIR}" "CARGO_BUILD_BUILD_DIR=${CARGO_DIR}" \
   cargo run --manifest-path "${MANIFEST}" --offline -j 1 -p frob-conformance --example validate_register -- \
     --file "${SUBJECT_GATES}" --repo-root "${E2E_REPO_ROOT}" --json
-e2e_assert_eq "validate_gates_no_weeks_exit" "${E2E_LAST_EXIT}" "0"
+e2e_assert_eq "${GATES_PLANT_TAG}validate_gates_no_weeks_exit" "${E2E_LAST_EXIT}" "0"
 
 # Compute derived metrics directly from registries/milestones.toml and assert known answers.
 _derived="$(python3 - "${MILESTONES_SRC}" <<'PY'

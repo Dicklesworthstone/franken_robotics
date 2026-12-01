@@ -20,7 +20,9 @@ TARGET_DIR="${RCH_TARGET_BASE:-${TMPDIR:-/tmp}}/frob-wm-${E2E_RUN_ID}"
 mkdir -p "${TARGET_DIR}"
 
 e2e_step "stage1_worker_ipc_selftest" "Verify Track-A nexar_wm_worker.py frob.wm.ipc/1 protocol"
-e2e_cmd --name "nexar_worker_synthetic_ipc" -- python3 - "${E2E_REPO_ROOT}" "${E2E_WORK_DIR}/wm_ipc" <<'PY'
+# e2e_cmd runs its command with a null stdin, so the program is written to a file first.
+_py_nexar_worker_synthetic_ipc="${E2E_WORK_DIR}/nexar_worker_synthetic_ipc.py"
+cat >"${_py_nexar_worker_synthetic_ipc}" <<'PY'
 import json, os, struct, subprocess, sys
 
 repo = sys.argv[1]
@@ -55,6 +57,7 @@ assert os.path.isfile(os.path.join(out_dir, "block_mid.npy"))
 assert os.path.isfile(os.path.join(out_dir, "block_final.npy"))
 print("nexar_wm_worker.py synthetic IPC OK")
 PY
+e2e_cmd --name "nexar_worker_synthetic_ipc" -- python3 "${_py_nexar_worker_synthetic_ipc}" "${E2E_REPO_ROOT}" "${E2E_WORK_DIR}/wm_ipc"
 e2e_assert_eq "nexar_worker_synthetic_ipc_exit" "${E2E_LAST_EXIT}" "0"
 
 e2e_step "stage2_refusal_fixtures" "Verify FROB-REF-511..519 fixtures and 12-scenario suite"

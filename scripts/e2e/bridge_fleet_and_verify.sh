@@ -18,7 +18,9 @@ TARGET_DIR="${RCH_TARGET_BASE:-${TMPDIR:-/tmp}}/frob-ubr04-${E2E_RUN_ID}"
 mkdir -p "${TARGET_DIR}"
 
 e2e_step "stage1_policy_and_cycles" "Verify .beads/policy.yaml allow_bypass=false and 0 dep cycles"
-e2e_cmd --name "policy_allow_bypass_check" -- python3 - "${E2E_REPO_ROOT}" <<'PY'
+# e2e_cmd runs its command with a null stdin, so the program is written to a file first.
+_py_policy_allow_bypass_check="${E2E_WORK_DIR}/policy_allow_bypass_check.py"
+cat >"${_py_policy_allow_bypass_check}" <<'PY'
 import sys
 from pathlib import Path
 
@@ -27,6 +29,7 @@ assert "allow_bypass: false" in policy, "policy.yaml must keep allow_bypass: fal
 assert "allow_bypass: true" not in policy, "policy.yaml must never enable allow_bypass: true"
 print("policy allow_bypass=false verified")
 PY
+e2e_cmd --name "policy_allow_bypass_check" -- python3 "${_py_policy_allow_bypass_check}" "${E2E_REPO_ROOT}"
 e2e_assert_eq "policy_allow_bypass_check_exit" "${E2E_LAST_EXIT}" "0"
 
 e2e_cmd --name "br_dep_cycles" -- br dep cycles

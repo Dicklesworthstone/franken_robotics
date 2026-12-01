@@ -158,11 +158,14 @@ fn summarize_log(path: PathBuf) -> LogSummary {
     for line in text.lines() {
         let row = parse_strict(line).expect("parse skel_design_golden NDJSON row");
         match row.get("event").and_then(JsonValue::as_str) {
-            Some("start") => {
-                plant = row
-                    .get("plant")
-                    .and_then(JsonValue::as_str)
-                    .map(str::to_owned);
+            // Only the script-level start (empty `step`) carries `plant`; step starts do not.
+            Some("start") if row.get("step").and_then(JsonValue::as_str) == Some("") => {
+                plant = Some(
+                    row.get("plant")
+                        .and_then(JsonValue::as_str)
+                        .unwrap_or("")
+                        .to_owned(),
+                );
             }
             Some("assert") => match row.get("status").and_then(JsonValue::as_str) {
                 Some("pass") => passed_asserts += 1,

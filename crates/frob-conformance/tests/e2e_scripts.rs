@@ -276,6 +276,14 @@ fn audit_e2e_script(
             ));
             continue;
         }
+        // `frob-e2e run` starts the command with a null stdin (`Command::output`), so a
+        // here-document or here-string on an e2e_cmd line never reaches it: `python3 - <<'PY'`
+        // runs an empty program and exits 0, and the step passes without checking anything.
+        if matches!(cmd, "e2e_cmd" | "e2e_expect_caught") && trimmed.contains("<<") {
+            errors.push(format!(
+                "{script_name}:{lineno}: {cmd} with a here-document: the command runs with a null stdin, so the here-document never reaches it; write it to a file under E2E_WORK_DIR and pass the path"
+            ));
+        }
         let args = &toks[cmd_idx + 1..];
         match cmd {
             "e2e_cmd" => {
@@ -371,6 +379,9 @@ e2e_cmd \"bad_positional_name\" -- echo hi
 e2e_cmd --allow-fail echo hi
 e2e_assert_json \"claim\" \"/tmp/ev.json\" \"/claim\" \"known-answer\"
 e2e_assert_contains \"out\" \"needle\"
+e2e_cmd --name \"stdin_program\" -- python3 - <<'PY'
+print(1)
+PY
 ";
     let planted_errs = audit_e2e_script("planted.sh", planted_bad, &defined);
     assert!(
@@ -396,6 +407,12 @@ e2e_assert_contains \"out\" \"needle\"
     assert!(
         planted_errs.iter().any(|e| e.contains("e2e_assert_contains")),
         "must catch undefined helper e2e_assert_contains: {planted_errs:?}"
+    );
+    assert!(
+        planted_errs
+            .iter()
+            .any(|e| e.contains("planted.sh:8:") && e.contains("here-document")),
+        "must catch an e2e_cmd fed by a here-document: {planted_errs:?}"
     );
 
     // Every real script under scripts/e2e/*.sh must conform.

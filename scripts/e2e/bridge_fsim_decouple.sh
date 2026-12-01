@@ -29,7 +29,9 @@ TARGET_DIR="${FROB_E2E_CARGO_TARGET_DIR:-${RCH_TARGET_BASE:-${E2E_WORK_DIR}}/fro
 mkdir -p "${TARGET_DIR}"
 
 e2e_step "stage1_manifest_check" "Default features exclude referee; referee alone links frob-fsim and frob-chronicle"
-e2e_cmd --name "manifest_decouple_check" -- python3 - "${E2E_REPO_ROOT}" <<'PY'
+# e2e_cmd runs its command with a null stdin, so the program is written to a file first.
+_py_manifest_decouple_check="${E2E_WORK_DIR}/manifest_decouple_check.py"
+cat >"${_py_manifest_decouple_check}" <<'PY'
 import sys, tomllib
 from pathlib import Path
 
@@ -48,6 +50,7 @@ assert cli["features"]["referee"] == ["frob-verbs/referee"], cli["features"]["re
 assert cli["dependencies"]["frob-verbs"].get("default-features") is False
 print("UBR-03 manifest check OK")
 PY
+e2e_cmd --name "manifest_decouple_check" -- python3 "${_py_manifest_decouple_check}" "${E2E_REPO_ROOT}"
 e2e_assert_eq "manifest_decouple_check_exit" "${E2E_LAST_EXIT}" "0"
 
 e2e_step "stage2_xtask_tests" "Feature walk over declared metadata and the KILL-FSIM ledger test, with their planted controls"
@@ -58,16 +61,21 @@ e2e_assert_eq "xtask_fsim_decouple_tests_exit" "${E2E_LAST_EXIT}" "0"
 
 e2e_step "stage3_cargo_tree" "cargo tree of frob-verbs and frob-cli (default features) has no frob-fsim, frob-chronicle or fs-mbd"
 for pkg in frob-verbs frob-cli; do
-  tree_out="${E2E_WORK_DIR}/tree-${pkg}.txt"
+  # `cargo tree --output-file` is unstable; e2e_cmd keeps the command's stdout as an artifact.
   e2e_cmd --name "cargo_tree_${pkg}" -- \
     env "CARGO_TARGET_DIR=${TARGET_DIR}" \
     cargo tree --offline --manifest-path "${MANIFEST}" -p "${pkg}" -e normal,build \
-    --prefix none --format "{p}" --charset ascii --output-file "${tree_out}"
+    --prefix none --format "{p}" --charset ascii
   e2e_assert_eq "cargo_tree_${pkg}_exit" "${E2E_LAST_EXIT}" "0"
+  tree_out="${E2E_LAST_STDOUT}"
   hits=0
+  root_lines=0
   if [ -f "${tree_out}" ]; then
     hits="$(grep -cE '^(frob-fsim|frob-chronicle|fs-mbd|fs-mbd-material|fs-contact) ' "${tree_out}" || true)"
+    root_lines="$(head -n 1 "${tree_out}" | grep -c "^${pkg} v" || true)"
   fi
+  # The tree must be real (its first line is the package itself) before zero hits means anything.
+  e2e_assert_eq "cargo_tree_${pkg}_root_listed" "${root_lines}" "1"
   e2e_assert_eq "cargo_tree_${pkg}_airlock_edges" "${hits}" "0"
 done
 

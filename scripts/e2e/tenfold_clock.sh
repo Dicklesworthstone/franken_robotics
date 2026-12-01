@@ -429,7 +429,9 @@ e2e_assert_json "arm2_process_tree_gone" "/process_tree_gone" "true"
 ARM2_REC="$(e2e_get "/record_path")"
 
 # Independently confirm BOTH parent and grandchild PIDs from Arm 2 are dead!
-e2e_cmd --name verify_arm2_pids_dead -- python3 - "${ARM2_PIDS}" <<'PYEOF'
+# e2e_cmd runs its command with a null stdin, so the program is written to a file first.
+_py_verify_arm2_pids_dead="${E2E_WORK_DIR}/verify_arm2_pids_dead.py"
+cat >"${_py_verify_arm2_pids_dead}" <<'PYEOF'
 import os, pathlib, sys, time
 
 text = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8").strip()
@@ -464,6 +466,7 @@ if alive:
     sys.exit(1)
 print(f"verified dead pids={pids}")
 PYEOF
+e2e_cmd --name verify_arm2_pids_dead -- python3 "${_py_verify_arm2_pids_dead}" "${ARM2_PIDS}"
 e2e_assert_eq "arm2_parent_and_grandchild_dead" "${E2E_LAST_EXIT}" "0"
 
 e2e_cmd --name verify_arm2_record -- "${TENFOLD_BIN}" campaign verify "${ARM2_REC}"

@@ -68,8 +68,9 @@ p.write_bytes(bytes(b))
 PY
 fi
 
-e2e_cmd --name "${COMPARE_NAME}" -- \
-  python3 - "${ORACLE_DIR}" "${COMPARE_CORPUS}" "${REGEN_DIR}" <<'PY'
+# e2e_cmd runs its command with a null stdin, so the program is written to a file first.
+_py_compare_regenerated_expectations="${E2E_WORK_DIR}/compare_regenerated_expectations.py"
+cat >"${_py_compare_regenerated_expectations}" <<'PY'
 from pathlib import Path
 import re, sys
 
@@ -89,7 +90,7 @@ def parse_manifest(path: Path):
     rows = []
     for blk in text.split("[[case]]")[1:]:
         r = {}
-        for m in re.finditer(r'^\s*([a-z_]+)\s*=\s*"((?:[^"\\]|\\.)*)"\s*$', blk, flags=re.M):
+        for m in re.finditer(r'^\s*([a-z0-9_]+)\s*=\s*"((?:[^"\\]|\\.)*)"\s*$', blk, flags=re.M):
             r[m.group(1)] = m.group(2).replace('\\"', '"').replace("\\\\", "\\")
         if r:
             rows.append(r)
@@ -147,6 +148,7 @@ print(
 )
 sys.exit(1 if mismatches else 0)
 PY
+e2e_cmd --name "${COMPARE_NAME}" -- python3 "${_py_compare_regenerated_expectations}" "${ORACLE_DIR}" "${COMPARE_CORPUS}" "${REGEN_DIR}"
 e2e_assert_eq "${COMPARE_ASSERT}" "${E2E_LAST_EXIT}" "0"
 
 # ---------------------------------------------------------------------------

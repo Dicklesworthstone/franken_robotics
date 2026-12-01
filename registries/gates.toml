@@ -6958,6 +6958,340 @@ decided = "M5"
 mode = "pilot-before-funding"
 reads = ["PILOT-MARROW-03", "PILOT-C-03"]
 
+[[gate]]
+id = "KILL-AUGUR-ALIAS"
+kind = "kill"
+section = "25.27"
+consumers = []
+trigger = "Generated alias witnesses are contradicted by a permitted probe in more than 5% of audited cases"
+fallback = "Witnesses are labelled experiment-specific only; universal observability claims are refused"
+decided = "M3"
+mode = "exit"
+reads = ["PILOT-ALIAS-01", "GATE-AUGUR-10"]
+
+[[gate]]
+id = "KILL-AUGUR-CUTS"
+kind = "kill"
+section = "25.27"
+consumers = []
+trigger = "One false cut on the frozen catalog, or less than 70% of evaluation cost saved; or one quotient merge with different replayed traces"
+fallback = "Cuts off: exhaustive evaluation with the static screen as an ordering heuristic. Quotient off: memoize on full model identity only"
+decided = "M4"
+mode = "exit"
+reads = ["PILOT-CUTS-01", "PILOT-QUOTIENT-01"]
+scope_kind = "half"
+
+[[gate]]
+id = "KILL-AUGUR-DOMINANCE"
+kind = "kill"
+section = "25.27"
+consumers = []
+trigger = "One mislabelled joint outcome, or a conventional reachability tool closes the same cells at similar cost"
+fallback = "Paired comparison by replay under the studies of §24; the product lowering is kept only as the rule for space-indexed shared inputs"
+decided = "M4"
+mode = "exit"
+reads = ["PILOT-C-40", "GATE-AUGUR-16"]
+
+[[gate]]
+id = "KILL-AUGUR-FACILITY"
+kind = "kill"
+section = "25.27"
+consumers = []
+trigger = "The acceptance fixture fails to discriminate two strategies, or misses a seeded failure after one repair cycle"
+fallback = "Single-robot missions with priced world edits from §19; multi-robot composition is parked"
+decided = "M8"
+mode = "exit"
+reads = ["PILOT-FACILITY-01", "GATE-AUGUR-24"]
+
+[[gate]]
+id = "KILL-AUGUR-FALSECERT"
+kind = "kill"
+section = "25.27"
+consumers = []
+trigger = "One certificate accepted by `frob-verify` is shown false within its scope"
+fallback = "The procedure of §25.5.5; if the cause is the rule and not an implementation defect, the proof kind is removed and its cells become `Tested`"
+decided = "M1"
+mode = "standing"
+reads = ["PILOT-CERT-01", "GATE-AUGUR-01", "GATE-AUGUR-05", "GATE-AUGUR-06"]
+scope_kind = "proofkind"
+
+[[gate]]
+id = "KILL-AUGUR-LABELS"
+kind = "kill"
+section = "25.27"
+consumers = []
+trigger = "Deriving command sets costs more than labelling every part, or an inner set contains a failing command"
+fallback = "The query is kept for supplied sets through a conventional solver; extraction from contact is parked"
+decided = "M4"
+mode = "exit"
+reads = ["PILOT-LABELSET-01", "PILOT-LABELS-01", "GATE-AUGUR-19"]
+
+[[gate]]
+id = "KILL-AUGUR-PHASE"
+kind = "kill"
+section = "25.27"
+consumers = []
+trigger = "No proposed gait is admitted by a full rollout, or trajectory optimization finds every proposed gait at lower total cost"
+fallback = "A-09 remains a forward diagnostic; the inverse query and the atlas are parked"
+decided = "M6"
+mode = "exit"
+reads = ["PILOT-PHASE-01", "PILOT-PHASE-02", "GATE-AUGUR-20"]
+
+[[gate]]
+id = "KILL-AUGUR-PROBE"
+kind = "kill"
+section = "25.27"
+consumers = []
+trigger = "The generator never beats the programmed expert plus direct measurement at matched correctness on the coupled-layout experiment, or issues one false lower bound, or a certificate or a counterexample that depends on unshared values of a parameter declared shared passes the checker"
+fallback = "`experiment.suggest` ships the expert grid and the direct measurement; the experiment grammar is parked"
+decided = "M3"
+mode = "exit"
+reads = ["PILOT-PROBE-01", "GATE-AUGUR-11", "GATE-AUGUR-34"]
+
+[[gate]]
+id = "KILL-AUGUR-REGION"
+kind = "kill"
+section = "25.27"
+consumers = []
+trigger = "The pilot of §25.6 meets its falsifier (more than 90% undecided in the best arm, or more than 95% of decided volume from one monotone bound), or GATE-AUGUR-09 fails after one repair cycle"
+fallback = "Region certificates are removed; family answers use dual witnesses, monotone bounds and pointwise static analyses; untested regions are reported as sample coverage, `Estimated`"
+decided = "M3"
+mode = "exit"
+reads = ["PILOT-C-32", "GATE-AUGUR-09"]
+reread = ["M4"]
+
+[[gate]]
+id = "KILL-AUGUR-REUSE"
+kind = "kill"
+section = "25.27"
+consumers = []
+trigger = "One incorrectly inherited verdict from an implication rule"
+fallback = "That rule is removed; reuse falls back to the dependency-keyed memo graph of §28"
+decided = "M3"
+mode = "standing"
+reads = ["PILOT-REVALIDATE-01", "GATE-AUGUR-12"]
+
+[[gate]]
+id = "KILL-AUGUR-SEPARATE"
+kind = "kill"
+section = "25.27"
+consumers = []
+trigger = "Minimization changes the failure mechanism in more than 20% of planted cases, or a conventional scenario tool with the same generator matches the result at equal cost"
+fallback = "Ship the Nemesis search and minimization without the design-pair query; keep counterexamples as regressions"
+decided = "M3"
+mode = "exit"
+reads = ["PILOT-SEPARATE-01", "GATE-AUGUR-13"]
+
+[[gate]]
+id = "KILL-AUGUR-SYMEVENT"
+kind = "kill"
+section = "25.27"
+consumers = []
+trigger = "The identity cannot separate the symmetric fixture from its mutations, or amortization shows no reduction in decision time on either GPU"
+fallback = "Per-event finite differences; symmetry is used only on smooth kernels"
+decided = "M6"
+mode = "exit"
+reads = ["PILOT-SYMEVENT-01", "PILOT-SYMEVENT-02", "GATE-AUGUR-21"]
+
+[[gate]]
+id = "KILL-AUGUR-TIE"
+kind = "kill"
+section = "25.27"
+consumers = []
+trigger = "On the strata of the M3 partial gate that use §25, a short robust program over a conventional solver reaches the same checked scope at comparable turnaround"
+fallback = "Ship that program behind the same verbs, schema and checker; retire any claim of exclusive expressivity on those families; spend the research budget on the first mission the program cannot resolve"
+decided = "M3"
+mode = "exit"
+reads = ["PILOT-MISSION-01", "PILOT-INFOGAME-01", "GATE-AUGUR-02", "GATE-AUGUR-03", "GATE-AUGUR-04"]
+scope_kind = "cell"
+
+[[gate]]
+id = "KILL-AUGUR-TRANSPORT"
+kind = "kill"
+section = "25.27"
+consumers = []
+trigger = "The interface arm needs as many target trials as the conditioned policy, or reports coverage where the referee shows a fall"
+fallback = "Family policies and inheritance of §23; the wrench-coverage test is kept as a static analysis"
+decided = "M8"
+mode = "exit"
+reads = ["PILOT-TRANSPORT-01", "PILOT-TRANSPORT-02", "GATE-AUGUR-23"]
+
+[[gate]]
+id = "KILL-SYNTH-CODESIGN"
+kind = "kill"
+section = "25.27"
+consumers = []
+trigger = "The lane mis-ranks more than 20% of top designs against the referee, or prunes one independently feasible design"
+fallback = "Restrict to the closure analysis A-10 for actuator, battery and compute selection"
+decided = "M4"
+mode = "exit"
+reads = ["PILOT-CODESIGN-01", "GATE-AUGUR-17"]
+
+[[gate]]
+id = "KILL-SYNTH-CONT"
+kind = "kill"
+section = "25.27"
+consumers = []
+trigger = "More than 0.1% lost paths, an unflagged lost path, or a missed known count"
+fallback = "The exact lane plus multi-start CPU recovery; every result labelled `Partial`"
+decided = "M8"
+mode = "exit"
+reads = ["PILOT-C-34-cont", "GATE-AUGUR-22"]
+
+[[gate]]
+id = "KILL-SYNTH-LINKAGE"
+kind = "kill"
+section = "25.27"
+consumers = []
+trigger = "A certified linkage binds or changes circuit on the referee, or more than 25% of template instances exceed the caps"
+fallback = "Multi-start numerical optimization of linkage dimensions with the same circuit and clearance check, classed `Tested`"
+decided = "M4"
+mode = "exit"
+reads = ["PILOT-C-34", "GATE-AUGUR-17"]
+
+[[gate]]
+id = "KILL-SYNTH-TRAJOPT"
+kind = "kill"
+section = "25.27"
+consumers = []
+trigger = "GATE-AUGUR-18 fails, or solves exceed the budget at 12 degrees of freedom"
+fallback = "Continuous optimization of §28 with the baseline controller in the inner loop"
+decided = "M4"
+mode = "exit"
+reads = ["PILOT-TRAJOPT-01", "GATE-AUGUR-18"]
+
+[[gate]]
+id = "KILL-MCW"
+kind = "kill"
+section = "26.15"
+consumers = []
+trigger = "On unplanted failures fewer than half of shrunk worlds have at most three edits, or fewer than 90% replay"
+fallback = "Nemesis ships full failing worlds with replay and single-edit contrasts ranked by margin; the format stays"
+decided = "M3"
+mode = "exit"
+reads = ["GATE-NEMESIS-03"]
+
+[[gate]]
+id = "KILL-NEMESIS"
+kind = "kill"
+section = "26.15"
+consumers = []
+trigger = "GATE-NEMESIS-02 fails after one repair cycle"
+fallback = "The search methods are removed; Nemesis keeps the legality profile, the oracle, the guard and shrinking, applied to failures that card randomization finds"
+decided = "M3"
+mode = "exit"
+reads = ["GATE-NEMESIS-02"]
+
+[[gate]]
+id = "KILL-RARE"
+kind = "kill"
+section = "26.15"
+consumers = []
+trigger = "In the exploration pilot the gain is below 10 times at 10⁻⁵, or the coverage of any interval offered as a bound is below 85%, or a planted mode is missed in more than 20% of repetitions"
+fallback = "Crude nominal sampling with the binomial bound alone; splitting is removed; tilting is kept only inside `nemesis.search`"
+decided = "M3"
+mode = "exit"
+reads = ["PILOT-RARE-01", "GATE-NEMESIS-05"]
+
+[[gate]]
+id = "KILL-AUTOPSY"
+kind = "kill"
+section = "27.17"
+consumers = []
+trigger = "GATE-AUTOPSY-03 fails after one repair cycle: planted-cause accuracy below 90%, or the top factor changes in more than 30% of cases at 10⁻⁷"
+fallback = "Single-factor paired re-runs from the episode start, with first-anomaly ordering labelled `Estimated`; coalitions and Shapley summaries are removed"
+decided = "M3"
+mode = "exit"
+reads = ["GATE-AUTOPSY-03"]
+
+[[gate]]
+id = "KILL-ATLAS"
+kind = "kill"
+section = "28.23"
+consumers = []
+trigger = "The A-26 pilot of §28.4 fails"
+fallback = "A-26 is a descriptive report with no validity label"
+decided = "M4"
+mode = "exit"
+reads = ["PILOT-ATLAS-01"]
+
+[[gate]]
+id = "KILL-LADDER"
+kind = "kill"
+section = "28.23"
+consumers = []
+trigger = "GATE-ATEL-08 fails after one repair cycle"
+fallback = "The fixed halving table is the allocation rule; the audit lane is kept as measurement"
+decided = "M4"
+mode = "exit"
+reads = ["GATE-ATEL-08"]
+
+[[gate]]
+id = "KILL-RANK"
+kind = "kill"
+section = "28.23"
+consumers = ["16.17"]
+trigger = "GATE-ATEL-07 fails for every morphology class tested"
+fallback = "R1 is `uninformative` everywhere and every candidate that survives static analysis is scored on the higher rung; the ladder's claim shrinks to stopping and elimination among trained candidates; §39 records the lost factor"
+decided = "M4"
+mode = "exit"
+reads = ["GATE-ATEL-07"]
+
+[[gate]]
+id = "KILL-REUSE"
+kind = "kill"
+section = "28.23"
+consumers = []
+trigger = "Any unsafe reuse in GATE-ATEL-11, or grade 3 saves less than a fifth of the recheck cost grade 2 leaves"
+fallback = "Grades 1 and 2 only"
+decided = "M4"
+mode = "exit"
+reads = ["GATE-ATEL-11", "PILOT-REUSE-01"]
+
+[[gate]]
+id = "KILL-STATIC"
+kind = "kill"
+section = "28.23"
+consumers = []
+trigger = "GATE-ATEL-01 fails (BET-05)"
+fallback = "`design check` verdicts are downgraded to advisory lints and the pruning claim is withdrawn"
+decided = "M3"
+mode = "exit"
+reads = ["GATE-ATEL-01"]
+
+[[gate]]
+id = "KILL-VOI"
+kind = "kill"
+section = "28.23"
+consumers = []
+trigger = "GATE-ATEL-15 fails"
+fallback = "Value of information is a stop rule only; `experiment.suggest` lists proposals unranked by value"
+decided = "M4"
+mode = "exit"
+reads = ["GATE-ATEL-15"]
+
+[[gate]]
+id = "KILL-AUGUR-SOS"
+kind = "kill"
+section = "25.4"
+consumers = []
+trigger = "F1, F2 or F3 of the pilot PILOT-SOS-01 holds (F1: a negative fixture yields a certificate that passes the exact check; F2: fewer than 6 of the 8 positive fixtures yield an exactly checked certificate at the stated degrees and caps; F3: the sum-of-squares certificate needs fewer checker operations than the best conventional certificate on fewer than 2 of the 8 positive fixtures); or, after funding, on the families run at M4 fewer than one cell in a hundred attempted is decided by the proposer and not by bisection within the same budget"
+fallback = "No sum-of-squares proposer; polynomial cells go to per-constraint paving with interval and Taylor enclosures"
+decided = "M4"
+mode = "pilot-before-funding"
+reads = ["PILOT-SOS-01"]
+
+[[gate]]
+id = "KILL-AUGUR-FAMILYKERNEL"
+kind = "kill"
+section = "25.12"
+consumers = []
+trigger = "The one-tenth rule fails on the registered workflow of the pilot PILOT-FAMILYKERNEL-01: the unremovable time u exceeds one tenth of the baseline's time, or the ceiling C₁ = 1/(1 − f + f/r + h) is below the ratio a family kernel would be claimed to deliver"
+fallback = "No specialized CUDA or Metal family solver for that workflow; the work moves to the stage that holds the time"
+decided = "M4"
+mode = "pilot-before-funding"
+reads = ["PILOT-FAMILYKERNEL-01"]
+
 [[amendment]]
 id = "AMD-0001"
 gate = "KILL-SINEW-SEA"
@@ -6997,3 +7331,33 @@ new = "{ trigger = \"The falsifier of PILOT-MARROW-03 holds (an indefinite inter
 reason = "Pilots PILOT-MARROW-03 (N13-29) and PILOT-C-03 (N10a-13) test the one construction, affine-invariant steps on the inertia cone (§13.10 Frontier items), and share one fallback; neither names a kill gate. Trigger = the pilots' proposed wording, fallback = their fallback.ships. The verdicts are recorded by N13-29 and N10a-13. Entered by N40-23 (round-4 review note, slice S-05)."
 date = "2026-12-01T09:29:00Z"
 commit = "d32abad115e6cf87617a4b00509e2d8c658dd6c3"
+
+[[amendment]]
+id = "AMD-0005"
+gate = "KILL-AUGUR-PROBE"
+field = "trigger"
+old = "The generator never beats the programmed expert plus direct measurement at matched correctness on the coupled-layout experiment, or issues one false lower bound"
+new = "The generator never beats the programmed expert plus direct measurement at matched correctness on the coupled-layout experiment, or issues one false lower bound, or a certificate or a counterexample that depends on unshared values of a parameter declared shared passes the checker"
+reason = "The subsection on shared nuisance parameters (§25.38, added after the tables were compiled) gives KILL-AUGUR-PROBE one more trigger; its fallback is unchanged. Entered by N40-26 step 3, dated before any measurement of the gate; the M3 decision (N25c-16) reads the clause on the mutation results on file at M3."
+date = "2026-12-01T09:48:00Z"
+commit = "fa6086ebf55099e647db9e4e204a097a5271123b"
+
+[[amendment]]
+id = "AMD-0006"
+gate = "KILL-AUGUR-SOS"
+field = "introduce"
+old = ""
+new = "{ trigger = \"F1, F2 or F3 of the pilot PILOT-SOS-01 holds (F1: a negative fixture yields a certificate that passes the exact check; F2: fewer than 6 of the 8 positive fixtures yield an exactly checked certificate at the stated degrees and caps; F3: the sum-of-squares certificate needs fewer checker operations than the best conventional certificate on fewer than 2 of the 8 positive fixtures); or, after funding, on the families run at M4 fewer than one cell in a hundred attempted is decided by the proposer and not by bisection within the same budget\", fallback = \"No sum-of-squares proposer; polynomial cells go to per-constraint paving with interval and Taylor enclosures\", decided = \"M4\", mode = \"pilot-before-funding\", reads = [\"PILOT-SOS-01\"] }"
+reason = "Pilot PILOT-SOS-01 (N25a-30; sum-of-squares bounds, §25.4, mechanism of N25a-31) gives a falsifier and a fallback and no kill gate of the plan's table names it; the pilot register funds nothing on a to-register gate (N38a-09). Trigger = the pilot's falsifiers F1 to F3 and the post-funding reading, fallback = its fallback. Entered by N40-26 step 3a."
+date = "2026-12-01T09:48:00Z"
+commit = "fa6086ebf55099e647db9e4e204a097a5271123b"
+
+[[amendment]]
+id = "AMD-0007"
+gate = "KILL-AUGUR-FAMILYKERNEL"
+field = "introduce"
+old = ""
+new = "{ trigger = \"The one-tenth rule fails on the registered workflow of the pilot PILOT-FAMILYKERNEL-01: the unremovable time u exceeds one tenth of the baseline's time, or the ceiling C₁ = 1/(1 − f + f/r + h) is below the ratio a family kernel would be claimed to deliver\", fallback = \"No specialized CUDA or Metal family solver for that workflow; the work moves to the stage that holds the time\", decided = \"M4\", mode = \"pilot-before-funding\", reads = [\"PILOT-FAMILYKERNEL-01\"] }"
+reason = "Pilot PILOT-FAMILYKERNEL-01 (N25c-06; the one-tenth rule before a family kernel, §25.12, mechanism of N25c-07) gives a falsifier and a fallback and no kill gate of the plan's table names it; the pilot register funds nothing on a to-register gate (N38a-09). Trigger = the pilot's falsifier, fallback = its fallback. Entered by N40-26 step 3a."
+date = "2026-12-01T09:48:00Z"
+commit = "fa6086ebf55099e647db9e4e204a097a5271123b"

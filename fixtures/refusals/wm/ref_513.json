@@ -1,4 +1,5 @@
 {
+  "fixture_kind": "synthetic",
   "elapsed_ms": 5012,
   "event": "worker_exit",
   "exit_code": 137,

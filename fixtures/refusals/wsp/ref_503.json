@@ -1,4 +1,5 @@
 {
+  "fixture_kind": "synthetic",
   "observed_digest": "b3:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
   "reason": "tampered_payload_byte",
   "schema": "frob.weight.inspect.in/1",

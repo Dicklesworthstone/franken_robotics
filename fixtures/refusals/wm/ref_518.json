@@ -1,4 +1,5 @@
 {
+  "fixture_kind": "synthetic",
   "contains_raw_frame_blob": true,
   "dataset_scope": "private:nexar-dashcam",
   "redact_private": false,

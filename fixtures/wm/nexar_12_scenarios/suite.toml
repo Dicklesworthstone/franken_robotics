@@ -1,4 +1,4 @@
-# 12-Scenario Canonical Euro NCAP & Split-mu Stress Suite (UWM-02, WP-83).
+# synthetic: 12-Scenario Canonical Euro NCAP & Split-mu Stress Suite (UWM-02, WP-83).
 # Strict frob-core::registry::toml subset (exact decimal strings per N34p2-01).
 
 schema = "frob.wm.scenarios/1"

@@ -1,4 +1,5 @@
 {
+  "fixture_kind": "synthetic",
   "has_decoder_weights": false,
   "model_id": "nexar-wm-1b-encoder-only",
   "schema": "frob.wm.decode_check.in/1"

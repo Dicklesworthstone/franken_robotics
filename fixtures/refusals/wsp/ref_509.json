@@ -1,4 +1,5 @@
 {
+  "fixture_kind": "synthetic",
   "intertwiner_defect": 0.87,
   "max_defect": 0.1,
   "schema": "frob.weight.project.in/1",

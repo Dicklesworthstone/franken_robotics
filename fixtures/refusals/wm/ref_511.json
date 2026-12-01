@@ -1,4 +1,5 @@
 {
+  "fixture_kind": "synthetic",
   "license_status": "missing",
   "manifest_sha256_verified": false,
   "model_id": "nexar-wm-1b",

@@ -1,4 +1,5 @@
 {
+  "fixture_kind": "synthetic",
   "kill_wsp_brick_active": true,
   "operator": "RankKCausalEdit",
   "schema": "frob.weight.patch.in/1",

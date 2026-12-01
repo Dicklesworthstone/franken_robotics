@@ -1,4 +1,5 @@
 {
+  "fixture_kind": "synthetic",
   "cosmetic_twin_margin": -0.35,
   "min_margin": 0.05,
   "operator": "SafeResidualSlot",

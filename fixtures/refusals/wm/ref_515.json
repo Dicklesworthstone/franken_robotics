@@ -1,4 +1,5 @@
 {
+  "fixture_kind": "synthetic",
   "fps": 8,
   "frames_provided": 6,
   "frames_required": 16,

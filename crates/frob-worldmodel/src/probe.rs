@@ -213,6 +213,18 @@ pub fn fit_clip_grouped_ridge(
     let held_out_r2 = compute_r2(test_samples, &preds);
     let held_out_rmse = compute_mse(test_samples, &preds).sqrt();
 
+    // Un-standardize back into raw latent coordinates so callers computing
+    // `dot(report.weights, z) + report.intercept` obtain exact predictions:
+    //   y_hat = y_mean + sum_j w[j] * (z[j] - mean[j]) / std[j]
+    //         = (y_mean - sum_j (w[j]/std[j]) * mean[j]) + sum_j (w[j]/std[j]) * z[j].
+    let mut raw_weights = Vec::with_capacity(d);
+    let mut raw_intercept = intercept;
+    for ((&wj, &m), &sd) in w.iter().zip(mean.iter()).zip(std.iter()) {
+        let w_raw = wj / sd;
+        raw_weights.push(w_raw);
+        raw_intercept -= w_raw * m;
+    }
+
     // Shuffled-target negative control (deterministic Fisher-Yates on train targets).
     let mut shuffled_train = train_samples.to_vec();
     let mut targets: Vec<f64> = shuffled_train.iter().map(|s| s.target).collect();
@@ -236,8 +248,8 @@ pub fn fit_clip_grouped_ridge(
         held_out_r2,
         held_out_rmse,
         shuffled_control_r2,
-        weights: w,
-        intercept,
+        weights: raw_weights,
+        intercept: raw_intercept,
     })
 }
 
@@ -417,4 +429,59 @@ pub fn summarize_r2_matrix(
             .insert(r.variable_name.clone(), r.held_out_r2);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn probe_report_weights_and_intercept_predict_in_raw_latent_coordinates() {
+        // Non-zero-mean, non-unit-scale latents: y = 3.5 + 0.25 * z0 - 0.5 * z1.
+        let mut train = Vec::new();
+        for c in 0..8 {
+            for k in 0..4 {
+                let z0 = 100.0 + 20.0 * (c as f64) + 3.0 * (k as f64);
+                let z1 = -50.0 + 7.0 * (k as f64) - 2.0 * (c as f64);
+                let target = 3.5 + 0.25 * z0 - 0.5 * z1;
+                train.push(ProbeSample {
+                    clip_id: format!("train-{c}"),
+                    latent: vec![z0, z1],
+                    target,
+                });
+            }
+        }
+        let mut test = Vec::new();
+        for c in 0..3 {
+            for k in 0..3 {
+                let z0 = 115.0 + 18.0 * (c as f64) + 5.0 * (k as f64);
+                let z1 = -40.0 + 4.0 * (k as f64) - 3.0 * (c as f64);
+                let target = 3.5 + 0.25 * z0 - 0.5 * z1;
+                test.push(ProbeSample {
+                    clip_id: format!("test-{c}"),
+                    latent: vec![z0, z1],
+                    target,
+                });
+            }
+        }
+        let report =
+            fit_clip_grouped_ridge("enc/0", "speed_mps", "m/s", &train, &test, &[1e-6]).unwrap();
+        assert!(report.held_out_r2 > 0.9999);
+        for s in &test {
+            let raw_pred: f64 = report.intercept
+                + report
+                    .weights
+                    .iter()
+                    .zip(s.latent.iter())
+                    .map(|(w, z)| w * z)
+                    .sum::<f64>();
+            assert!(
+                (raw_pred - s.target).abs() < 1e-3,
+                "raw coordinate prediction {raw_pred} diverged from target {} (weights={:?}, intercept={})",
+                s.target,
+                report.weights,
+                report.intercept
+            );
+        }
+    }
 }

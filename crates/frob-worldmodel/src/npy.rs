@@ -7,12 +7,15 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use frob_core::id::Blake3;
 use frob_weights::domain_hash;
 use frob_weights::stride::{ByteStrides, NegativeStridePolicy};
 
 use crate::WorldModelError;
+
+static CACHE_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 const NPY_MAGIC: &[u8; 6] = b"\x93NUMPY";
 
@@ -87,6 +90,22 @@ impl NpyArray {
 
     /// Encode into canonical NumPy `.npy` v1.0 format (64-byte aligned header, C-contiguous).
     pub fn encode_npy(&self) -> Result<Vec<u8>, WorldModelError> {
+        let expected: usize = self
+            .shape
+            .iter()
+            .try_fold(1usize, |acc, &d| acc.checked_mul(d))
+            .ok_or_else(|| WorldModelError::ManifestCorrupt {
+                detail: "npy shape overflow".to_owned(),
+            })?;
+        if expected != self.data.len() {
+            return Err(WorldModelError::ManifestCorrupt {
+                detail: format!(
+                    "npy shape {:?} expects {expected} elements, got {}",
+                    self.shape,
+                    self.data.len()
+                ),
+            });
+        }
         let shape_tuple = match self.shape.len() {
             0 => "()".to_owned(),
             1 => format!("({},)", self.shape[0]),
@@ -133,7 +152,7 @@ impl NpyArray {
         Ok(out)
     }
 
-    /// Decode `.npy` v1.0 (or v2.0) bytes, translating explicit byte strides through
+    /// Decode `.npy` v1.0, v2.0, or v3.0 bytes, translating explicit byte strides through
     /// `frob_weights::stride::ByteStrides` (`BD-036`) to guarantee zero stride aliasing.
     pub fn decode_npy(bytes: &[u8]) -> Result<Self, WorldModelError> {
         if bytes.len() < 10 || &bytes[..6] != NPY_MAGIC {
@@ -142,12 +161,13 @@ impl NpyArray {
             });
         }
         let major = bytes[6];
-        let (hdr_len, hdr_start) = match major {
-            1 => (u16::from_le_bytes([bytes[8], bytes[9]]) as usize, 10usize),
-            2 => {
+        let minor = bytes[7];
+        let (hdr_len, hdr_start) = match (major, minor) {
+            (1, 0) => (u16::from_le_bytes([bytes[8], bytes[9]]) as usize, 10usize),
+            (2, 0) | (3, 0) => {
                 if bytes.len() < 12 {
                     return Err(WorldModelError::ManifestCorrupt {
-                        detail: "truncated .npy v2 header".to_owned(),
+                        detail: format!("truncated .npy v{major}.0 header"),
                     });
                 }
                 (
@@ -155,9 +175,9 @@ impl NpyArray {
                     12usize,
                 )
             }
-            other => {
+            (maj, min) => {
                 return Err(WorldModelError::ManifestCorrupt {
-                    detail: format!("unsupported .npy version {other}"),
+                    detail: format!("unsupported .npy version {maj}.{min}"),
                 });
             }
         };
@@ -355,9 +375,18 @@ fn extract_py_bool(hdr: &str, key: &str) -> Result<bool, WorldModelError> {
             detail: format!("npy header missing colon after `{key}`"),
         })?;
     let after = rest[colon + 1..].trim_start();
-    if after.starts_with("True") {
+    let has_boundary = |tail: &str| {
+        tail.as_bytes()
+            .first()
+            .is_none_or(|&b| !(b.is_ascii_alphanumeric() || b == b'_'))
+    };
+    if let Some(tail) = after.strip_prefix("True")
+        && has_boundary(tail)
+    {
         Ok(true)
-    } else if after.starts_with("False") {
+    } else if let Some(tail) = after.strip_prefix("False")
+        && has_boundary(tail)
+    {
         Ok(false)
     } else {
         Err(WorldModelError::ManifestCorrupt {
@@ -388,11 +417,18 @@ fn extract_py_shape(hdr: &str) -> Result<Vec<usize>, WorldModelError> {
     if inner.is_empty() {
         return Ok(Vec::new());
     }
-    let mut dims = Vec::new();
-    for part in inner.split(',') {
+    let parts: Vec<&str> = inner.split(',').collect();
+    let mut dims = Vec::with_capacity(parts.len());
+    for (idx, part) in parts.iter().enumerate() {
         let p = part.trim();
         if p.is_empty() {
-            continue;
+            // Permit only a single trailing comma after at least one dimension (e.g. `(16,)`).
+            if idx + 1 == parts.len() && !dims.is_empty() {
+                continue;
+            }
+            return Err(WorldModelError::ManifestCorrupt {
+                detail: format!("malformed empty slot in npy shape `({inner})`"),
+            });
         }
         let d: usize = p.parse().map_err(|e| WorldModelError::ManifestCorrupt {
             detail: format!("invalid npy shape dim `{p}`: {e}"),
@@ -489,9 +525,20 @@ impl LatentCache {
             context: format!("read cache output.json for {key_hex}"),
             detail: e.to_string(),
         })?;
+        let mut seen_fnames: BTreeMap<String, String> = BTreeMap::new();
         let mut layers = BTreeMap::new();
         for layer in tap_layers {
-            let p = dir.join(Self::sanitize_layer_filename(layer));
+            let fname = Self::sanitize_layer_filename(layer);
+            if let Some(prev) = seen_fnames.insert(fname.clone(), layer.clone())
+                && prev != *layer
+            {
+                return Err(WorldModelError::ManifestCorrupt {
+                    detail: format!(
+                        "tap layers `{prev}` and `{layer}` collide on cache file `{fname}`"
+                    ),
+                });
+            }
+            let p = dir.join(&fname);
             if !p.is_file() {
                 return Ok(None);
             }
@@ -518,14 +565,29 @@ impl LatentCache {
         bundle: &LatentTapBundle,
     ) -> Result<(), WorldModelError> {
         let dir = self.entry_dir(key_hex)?;
+        let mut seen_fnames: BTreeMap<String, &str> = BTreeMap::new();
+        for layer in bundle.layers.keys() {
+            let fname = Self::sanitize_layer_filename(layer);
+            if let Some(prev) = seen_fnames.insert(fname.clone(), layer.as_str())
+                && prev != layer.as_str()
+            {
+                return Err(WorldModelError::ManifestCorrupt {
+                    detail: format!(
+                        "tap layers `{prev}` and `{layer}` collide on cache file `{fname}`"
+                    ),
+                });
+            }
+        }
         fs::create_dir_all(&dir).map_err(|e| WorldModelError::Io {
             context: format!("create cache entry dir {}", dir.display()),
             detail: e.to_string(),
         })?;
+        let pid = std::process::id();
         for (layer, arr) in &bundle.layers {
             let bytes = arr.encode_npy()?;
             let fname = Self::sanitize_layer_filename(layer);
-            let tmp_path = dir.join(format!(".{fname}.tmp"));
+            let seq = CACHE_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+            let tmp_path = dir.join(format!(".{fname}.{pid}.{seq}.tmp"));
             let path = dir.join(&fname);
             fs::write(&tmp_path, &bytes).map_err(|e| WorldModelError::Io {
                 context: format!("write temp cached npy layer `{layer}`"),
@@ -536,7 +598,8 @@ impl LatentCache {
                 detail: e.to_string(),
             })?;
         }
-        let tmp_meta = dir.join(".output.json.tmp");
+        let seq = CACHE_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let tmp_meta = dir.join(format!(".output.json.{pid}.{seq}.tmp"));
         fs::write(&tmp_meta, output_json.as_bytes()).map_err(|e| WorldModelError::Io {
             context: format!("write temp cache output.json for {key_hex}"),
             detail: e.to_string(),
@@ -546,5 +609,91 @@ impl LatentCache {
             detail: e.to_string(),
         })?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encode_npy_rejects_mismatched_shape_and_data_len() {
+        let bad = NpyArray {
+            shape: vec![2, 3],
+            dtype: NpyDtype::F32,
+            data: vec![1.0, 2.0],
+        };
+        assert!(bad.encode_npy().is_err());
+    }
+
+    #[test]
+    fn decode_npy_handles_v3_and_rejects_bad_minor_bool_and_shape() {
+        // Valid v3.0 header (4-byte header len + UTF-8 dict).
+        let hdr = b"{'descr': '<f4', 'fortran_order': False, 'shape': (2,), }\n";
+        let mut v3 = Vec::new();
+        v3.extend_from_slice(NPY_MAGIC);
+        v3.push(3);
+        v3.push(0);
+        v3.extend_from_slice(&(hdr.len() as u32).to_le_bytes());
+        v3.extend_from_slice(hdr);
+        v3.extend_from_slice(&1.5f32.to_le_bytes());
+        v3.extend_from_slice(&(-2.0f32).to_le_bytes());
+        let decoded = NpyArray::decode_npy(&v3).expect("decode .npy v3.0");
+        assert_eq!(decoded.shape, vec![2]);
+        assert_eq!(decoded.data, vec![1.5, -2.0]);
+
+        // Non-zero minor version `(1, 1)` rejected.
+        let mut bad_minor = decoded.encode_npy().unwrap();
+        bad_minor[7] = 1;
+        assert!(NpyArray::decode_npy(&bad_minor).is_err());
+
+        // `Trueish` lacks token boundary -> rejected.
+        let bad_bool_hdr = b"{'descr': '<f4', 'fortran_order': Trueish, 'shape': (1,), }\n";
+        let mut bad_bool = Vec::new();
+        bad_bool.extend_from_slice(NPY_MAGIC);
+        bad_bool.extend_from_slice(&[1, 0]);
+        bad_bool.extend_from_slice(&(bad_bool_hdr.len() as u16).to_le_bytes());
+        bad_bool.extend_from_slice(bad_bool_hdr);
+        bad_bool.extend_from_slice(&0.0f32.to_le_bytes());
+        assert!(NpyArray::decode_npy(&bad_bool).is_err());
+
+        // Interior empty shape tuple slot `(2, , 3)` -> rejected.
+        let bad_shape_hdr = b"{'descr': '<f4', 'fortran_order': False, 'shape': (2, , 3), }\n";
+        let mut bad_shape = Vec::new();
+        bad_shape.extend_from_slice(NPY_MAGIC);
+        bad_shape.extend_from_slice(&[1, 0]);
+        bad_shape.extend_from_slice(&(bad_shape_hdr.len() as u16).to_le_bytes());
+        bad_shape.extend_from_slice(bad_shape_hdr);
+        assert!(NpyArray::decode_npy(&bad_shape).is_err());
+    }
+
+    #[test]
+    fn latent_cache_rejects_colliding_sanitized_layer_names() {
+        let dir = std::env::temp_dir().join(format!(
+            "frob-wm-cache-col-{}-{}",
+            std::process::id(),
+            CACHE_TMP_SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let cache = LatentCache::open(&dir).expect("open cache");
+        let key = LatentCache::compute_key("w:0", "abc", "16@5", &[]).to_hex();
+        let mut layers = BTreeMap::new();
+        layers.insert(
+            "a/b".to_owned(),
+            NpyArray::new(vec![1], NpyDtype::F32, vec![1.0]).unwrap(),
+        );
+        layers.insert(
+            "a_b".to_owned(),
+            NpyArray::new(vec![1], NpyDtype::F32, vec![2.0]).unwrap(),
+        );
+        let bundle = LatentTapBundle {
+            cache_key_hex: key.clone(),
+            layers,
+        };
+        assert!(cache.put(&key, "{}", &bundle).is_err());
+        assert!(
+            cache
+                .get(&key, &["a/b".to_owned(), "a_b".to_owned()])
+                .is_err()
+        );
     }
 }

@@ -26,6 +26,8 @@ use crate::npy::{LatentCache, LatentTapBundle, NpyArray, NpyDtype};
 
 /// Maximum `frob.wm.ipc/1` JSON frame payload size (`16 MiB`, bounded hostile-input guard).
 pub const MAX_IPC_FRAME_BYTES: usize = 16 * 1024 * 1024;
+/// Maximum `.npy` tap file size read back from a Track-A worker (`256 MiB`, `FROB-REF-513`).
+pub const MAX_WORKER_TAP_NPY_BYTES: usize = 256 * 1024 * 1024;
 const MAX_WORKER_STDERR_BYTES: usize = 1024 * 1024;
 const MAX_JSON_INT53: u64 = 9_007_199_254_740_991;
 
@@ -641,17 +643,81 @@ impl SubprocessWorldModel {
         let resp_bytes = &stdout_buf[4..];
         let (speed_mps, collision_risk) = parse_ipc_speed_and_risk(resp_bytes)?;
 
-        let mut layers = BTreeMap::new();
-        for layer in tap_layers {
-            let fname = format!("{}.npy", layer.replace('/', "_"));
-            let path = out_dir.join(&fname);
-            let bytes = fs::read(&path).map_err(|_| WorldModelError::WorkerFault {
-                detail: format!("Track-A worker omitted requested tap layer file `{fname}`"),
-            })?;
-            layers.insert(layer.clone(), NpyArray::decode_npy(&bytes)?);
-        }
+        let layers = read_worker_tap_layers(out_dir, tap_layers)?;
         Ok((speed_mps, collision_risk, layers))
     }
+}
+
+/// Bounded, symlink-safe `.npy` tap layer reader for Track-A subprocess output (`FROB-REF-513`).
+fn read_worker_tap_layers(
+    out_dir: &Path,
+    tap_layers: &[String],
+) -> Result<BTreeMap<String, NpyArray>, WorldModelError> {
+    let mut seen_fnames: BTreeMap<String, String> = BTreeMap::new();
+    let mut layers = BTreeMap::new();
+    for layer in tap_layers {
+        if layer.is_empty()
+            || layer.contains('\0')
+            || layer.contains('\\')
+            || layer
+                .split('/')
+                .any(|seg| seg.is_empty() || seg == "." || seg == "..")
+        {
+            return Err(WorldModelError::WorkerFault {
+                detail: format!("invalid tap layer name `{layer}`"),
+            });
+        }
+        let fname = format!("{}.npy", layer.replace('/', "_"));
+        if let Some(prev) = seen_fnames.insert(fname.clone(), layer.clone())
+            && prev != *layer
+        {
+            return Err(WorldModelError::WorkerFault {
+                detail: format!(
+                    "tap layers `{prev}` and `{layer}` collide on worker file `{fname}`"
+                ),
+            });
+        }
+        let path = out_dir.join(&fname);
+        let meta = fs::symlink_metadata(&path).map_err(|_| WorldModelError::WorkerFault {
+            detail: format!("Track-A worker omitted requested tap layer file `{fname}`"),
+        })?;
+        if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+            return Err(WorldModelError::WorkerFault {
+                detail: format!(
+                    "Track-A worker tap file `{fname}` must be a regular non-symlink file"
+                ),
+            });
+        }
+        if meta.len() > MAX_WORKER_TAP_NPY_BYTES as u64 {
+            return Err(WorldModelError::WorkerFault {
+                detail: format!(
+                    "Track-A worker tap file `{fname}` exceeds bounded cap ({} > {MAX_WORKER_TAP_NPY_BYTES} bytes)",
+                    meta.len()
+                ),
+            });
+        }
+        let file = fs::File::open(&path).map_err(|e| WorldModelError::WorkerFault {
+            detail: format!("failed opening Track-A worker tap file `{fname}`: {e}"),
+        })?;
+        let mut bytes = Vec::with_capacity(meta.len() as usize);
+        file.take(MAX_WORKER_TAP_NPY_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|e| WorldModelError::WorkerFault {
+                detail: format!("failed reading Track-A worker tap file `{fname}`: {e}"),
+            })?;
+        if bytes.len() > MAX_WORKER_TAP_NPY_BYTES {
+            return Err(WorldModelError::WorkerFault {
+                detail: format!(
+                    "Track-A worker tap file `{fname}` grew past bounded cap ({MAX_WORKER_TAP_NPY_BYTES} bytes)"
+                ),
+            });
+        }
+        let arr = NpyArray::decode_npy(&bytes).map_err(|e| WorldModelError::WorkerFault {
+            detail: format!("Track-A worker emitted malformed `.npy` tap `{fname}`: {e}"),
+        })?;
+        layers.insert(layer.clone(), arr);
+    }
+    Ok(layers)
 }
 
 impl WorldModelBackend for SubprocessWorldModel {
@@ -908,5 +974,53 @@ mod tests {
         let (out, _) = mock.infer_window(&big_clip, &[], 0).unwrap();
         assert!(out.speed_mps.unwrap().is_finite());
         assert!(out.collision_risk.unwrap().is_finite());
+    }
+
+    #[test]
+    fn worker_tap_reader_maps_corrupt_npy_and_collisions_to_worker_fault_513() {
+        static TEST_TAP_DIR_SEQ: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "frob-wm-tap-reader-{}-{}",
+            std::process::id(),
+            TEST_TAP_DIR_SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&dir).expect("create tap test dir");
+
+        // 1. Corrupt / object-dtype `.npy` from worker must surface as FROB-REF-513 (WorkerFault).
+        let bad_hdr = b"{'descr': '|O', 'fortran_order': False, 'shape': (1,), }\n";
+        let mut bad_npy = Vec::new();
+        bad_npy.extend_from_slice(b"\x93NUMPY\x01\x00");
+        bad_npy.extend_from_slice(&(bad_hdr.len() as u16).to_le_bytes());
+        bad_npy.extend_from_slice(bad_hdr);
+        fs::write(dir.join("enc_0.npy"), &bad_npy).expect("write bad npy");
+        let err = read_worker_tap_layers(&dir, &["enc/0".to_owned()]).unwrap_err();
+        assert_eq!(err.refusal_code(), "FROB-REF-513");
+
+        // 2. Colliding sanitized tap names (`a/b` vs `a_b`) must be refused as FROB-REF-513.
+        let valid = NpyArray::new(vec![2], NpyDtype::F32, vec![1.0, 2.0])
+            .unwrap()
+            .encode_npy()
+            .unwrap();
+        fs::write(dir.join("a_b.npy"), &valid).expect("write valid npy");
+        let col_err =
+            read_worker_tap_layers(&dir, &["a/b".to_owned(), "a_b".to_owned()]).unwrap_err();
+        assert_eq!(col_err.refusal_code(), "FROB-REF-513");
+
+        // 3. Path traversal in layer name must be refused as FROB-REF-513.
+        let trav_err = read_worker_tap_layers(&dir, &["../escape".to_owned()]).unwrap_err();
+        assert_eq!(trav_err.refusal_code(), "FROB-REF-513");
+
+        // 4. Symlinked tap file must be refused as FROB-REF-513.
+        #[cfg(unix)]
+        {
+            let link_path = dir.join("sym_tap.npy");
+            let _ = std::os::unix::fs::symlink(dir.join("a_b.npy"), &link_path);
+            let sym_err = read_worker_tap_layers(&dir, &["sym/tap".to_owned()]).unwrap_err();
+            assert_eq!(sym_err.refusal_code(), "FROB-REF-513");
+        }
+
+        // 5. Valid regular `.npy` tap decodes cleanly.
+        let ok = read_worker_tap_layers(&dir, &["a/b".to_owned()]).expect("decode valid tap");
+        assert_eq!(ok["a/b"].data, vec![1.0, 2.0]);
     }
 }

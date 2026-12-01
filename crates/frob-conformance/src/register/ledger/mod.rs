@@ -16,6 +16,7 @@ pub mod foundations;
 pub mod mind1;
 pub mod mind2;
 pub mod record;
+pub mod tenfold;
 
 /// One seeded ledger row: the text its kill record in `registries/gates.toml` must equal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

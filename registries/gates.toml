@@ -7963,6 +7963,92 @@ decided = "M3"
 mode = "exit"
 reads = []
 
+[[gate]]
+id = "KILL-TENFOLD-SPEED"
+kind = "kill"
+section = "39.18"
+consumers = []
+trigger = "On a confirmatory cell R̂ is below 3, or at the partial gate the futility monitor stops the cell"
+fallback = "The speed claim for that class is withdrawn from the thesis, the README and every report; speed-only work packages for the class are re-planned; the product is described for that class by the capabilities that do not depend on speed, and by its measured ratio"
+decided = "M3"
+mode = "exit"
+reads = ["GATE-TENFOLD-06", "GATE-TENFOLD-07"]
+reread = ["M7"]
+scope_kind = "cell"
+
+[[gate]]
+id = "KILL-TENFOLD-TIE"
+kind = "kill"
+section = "39.18"
+consumers = []
+trigger = "On a stratum, arm C reaches the same accepted scope with a restricted mean time within a factor of 1.5 of arm A's; or the composed incumbent's recovery ratio is at least 0.8 on elapsed time and on compute (bet BET-14)"
+fallback = "Say so; ship the layer over that engine for that stratum behind the same verbs, schemas and checker; keep engine work for the engine-internal gaps only (two documented: a mixed-topology batch with run-to-run replay, and the Metal tier; two unverified and checked before they are relied on: replay of one world outside its batch, and solver-internal certificates); spend the research budget on the first mission the program cannot resolve"
+decided = "M3"
+mode = "exit"
+reads = ["GATE-TENFOLD-06", "GATE-TENFOLD-07", "GATE-TENFOLD-13"]
+reread = ["M7"]
+scope_kind = "cell"
+
+[[gate]]
+id = "KILL-TENFOLD-CERT"
+kind = "kill"
+section = "39.18"
+consumers = []
+trigger = "One false certificate from an arm: a certificate that the arm submitted, that its declared checker accepted, and that the adjudicator's direct evaluation or any later audit shows false within its stated scope"
+fallback = "That arm is disqualified from the scoped claim: every cell of the gate in which it used that proof kind has no ratio for that arm, and the cell's verdict is `disqualified`. For arm A the proof kind is suspended, its cells fall to `Tested`, and KILL-AUGUR-FALSECERT decides whether the rule or its implementation was at fault"
+decided = "M3"
+mode = "standing"
+reads = ["GATE-TENFOLD-06", "GATE-TENFOLD-07", "KILL-AUGUR-FALSECERT"]
+
+[[gate]]
+id = "KILL-TENFOLD-LEAK"
+kind = "kill"
+section = "39.18"
+consumers = []
+trigger = "Any leak from sealed confirmation worlds: any read, by an arm's agent, tools or developers, of sealed content before the gate closes (a mission card before its clock starts, a sealed world address, a per-world outcome, a probe point, another arm's transcript)"
+fallback = "The affected cells are void for that arm and their families retired at once; if the extent cannot be bounded the whole gate is void and is re-run on a rotated suite. A leak is never repaired by excluding the affected runs and keeping the rest of the cell"
+decided = "M3"
+mode = "standing"
+reads = ["GATE-TENFOLD-04"]
+
+[[gate]]
+id = "KILL-TENFOLD-LEVER"
+kind = "kill"
+section = "39.18"
+consumers = []
+trigger = "A mechanism's removable cost is under 10% of the measured loop"
+fallback = "It is not funded as a speed lever (by the removal ceiling its whole effect is at most 1/0.9 = 1.11); it may be funded for trust, coverage or correctness with that reason written in its work package and no speed figure"
+decided = "M1"
+mode = "exit"
+reads = ["GATE-TENFOLD-02", "GATE-TENFOLD-09"]
+reread = ["M2"]
+
+[[gate]]
+id = "KILL-TENFOLD-ADJ"
+kind = "kill"
+section = "39.18"
+consumers = []
+trigger = "No neutral simulator passes adjudicator acceptance (GATE-TENFOLD-05) for a stratum"
+fallback = "Cross-home adjudication, labelled; if neither home referee can run the other arm's answers, the stratum is `descriptive`"
+decided = "M3"
+mode = "exit"
+reads = ["GATE-TENFOLD-05"]
+reread = ["M7"]
+scope_kind = "cell"
+
+[[gate]]
+id = "KILL-TENFOLD-REACH"
+kind = "kill"
+section = "39.18"
+consumers = []
+trigger = "A cell's pre-analysis fails a reachability condition: P(`ten-fold`) at least 0.8 at a true ratio of 15; P(`withdrawn`) at most 0.05 at a true ratio of 5; the guard reachable at its adjusted level; the horizon cap H ÷ RMT_A on the development suite at least 10"
+fallback = "The cell is opened as `descriptive` and says so before any sealed run; it is enlarged for the next gate"
+decided = "M3"
+mode = "exit"
+reads = ["GATE-TENFOLD-04", "GATE-TENFOLD-10"]
+reread = ["M7"]
+scope_kind = "cell"
+
 [[amendment]]
 id = "AMD-0001"
 gate = "KILL-SINEW-SEA"

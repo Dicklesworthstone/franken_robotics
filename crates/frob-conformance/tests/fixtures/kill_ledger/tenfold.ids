@@ -1,0 +1,13 @@
+# synthetic
+#
+# N40-28 fallback ledger of the ten-fold test: its seven kill gates, each with kill::kill_row_seed_hash
+# (BLAKE3, frob.kill-seed/1) of its trigger and fallback. Read by scripts/e2e/kill_gate_records.sh --live --ids
+# and by register::ledger::tenfold::text_equals_seed. Derived from the bead's seeded text; nothing here is
+# measured.
+KILL-TENFOLD-SPEED 80105991efc9bd454538c5895c991eba99395265bccc1f87313e32db15d51648
+KILL-TENFOLD-TIE 855731ccad5c3e1f158a7ec96131d672af56365a218a7c59735fa17344d9441d
+KILL-TENFOLD-CERT f549726e3e054ca7ffb27f0149ee2f9d73e9b5b70fb6f5b15ba013c8994f0f7e
+KILL-TENFOLD-LEAK aedb7893c5968230bb62aacd363e360e02172cff72450e7cb8a8d1b0cc678698
+KILL-TENFOLD-LEVER 9e4a0fe9426892870703fe2d50d3c81ead53fa9ad8694e882721bf8f05ebdd1b
+KILL-TENFOLD-ADJ b9c9a06a78f82b3eb4380589d2fc392da81da3685d7b9d212dc33a8f8038ac82
+KILL-TENFOLD-REACH 3eb4222d90c5e087c2a64d66176a2331947f13af0920950905668fd22469b15b

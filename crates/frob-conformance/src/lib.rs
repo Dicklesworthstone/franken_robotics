@@ -1,5 +1,8 @@
 //! Gauntlet verification crate for FrankenRobotics (`BD-025`, `STD-E2E`).
 //!
+//! - `bets`: bet register (`registry/bets.toml`, `frob.bets/1`), pre-registration check,
+//!   pure exact verdict function, decision record writer/validator, owner report, and README
+//!   bets table generator (`N00-28`, §4, §40.5, §43.12).
 //! - `compendium`: exact mathematical oracle library, registry validator, and doc renderer (`N12-41`).
 //! - `e2e`: `std`-only end-to-end log tooling (`STD-E2E`).
 //! - `exit`: milestone exit tooling and open-question register (`registries/open.toml`, `N41-03`).
@@ -55,6 +58,7 @@ compile_error!(
 );
 
 pub mod admission;
+pub mod bets;
 pub mod compendium;
 pub mod control_runner;
 pub mod controls;

@@ -68,6 +68,8 @@ pub enum OutputKind {
     WholeFile,
     /// Only the block between `<!-- status:begin -->` and `<!-- status:end -->` in `rel_path`.
     ReadmeStatusBlock,
+    /// Only the block between `<!-- bets:begin -->` and `<!-- bets:end -->` in `rel_path`.
+    ReadmeBetsBlock,
 }
 
 /// First-line or structural marker required on every generated output (`gen.marker-missing`).
@@ -79,6 +81,8 @@ pub enum ExpectedMarker {
     JsonGeneratedComment,
     /// Markdown file carrying `<!-- status:begin -->` and `<!-- status:end -->` markers.
     ReadmeStatusMarkers,
+    /// Markdown file carrying `<!-- bets:begin -->` and `<!-- bets:end -->` markers.
+    ReadmeBetsMarkers,
     /// `DEPENDENCY_ADMISSION.md` carrying the BD-002 header and `## Admission Status Table`.
     AdmissionDocHeader,
 }
@@ -218,6 +222,16 @@ pub const BUILTIN_GENERATORS: &[GeneratorRow] = &[
         output_globs: &["README.md"],
         mode: GeneratorMode::Regenerate,
         run: run_honest_status_table,
+    },
+    GeneratorRow {
+        name: "bets-table",
+        input_globs: &[
+            "crates/frob-conformance/registry/bets.toml",
+            "registries/gates.toml",
+        ],
+        output_globs: &["README.md"],
+        mode: GeneratorMode::Regenerate,
+        run: run_bets_table,
     },
     GeneratorRow {
         name: "gate-register-printout",
@@ -1570,5 +1584,71 @@ fn run_provenance_review_log(
         kind: OutputKind::WholeFile,
         marker: ExpectedMarker::LinePrefix("<!-- @generated"),
         bytes: md.into_bytes(),
+    }]))
+}
+
+// ============================================================================
+// Row 12: bets-table (`N00-28`, §4, §40.5, §43.12 -> `README.md` markers)
+// ============================================================================
+
+fn run_bets_table(
+    repo_root: &Path,
+    _inputs: &[PathBuf],
+) -> Result<GeneratorOutput, GeneratorError> {
+    let bets_rel = crate::bets::BETS_REGISTRY_PATH;
+    let gates_rel = crate::bets::GATES_REGISTRY_PATH;
+    let bets_path = repo_root.join(bets_rel);
+    let readme_path = repo_root.join("README.md");
+    let readme_has_marker = fs::read_to_string(&readme_path)
+        .ok()
+        .is_some_and(|text| text.contains(crate::bets::README_BETS_BEGIN));
+    if !bets_path.is_file() && !readme_has_marker {
+        return Ok(GeneratorOutput::Regenerated(Vec::new()));
+    }
+    let bets_bytes = fs::read(&bets_path).map_err(|e| GeneratorError {
+        rule: RULE_MISSING,
+        subject: "bets-table".to_owned(),
+        path: bets_rel.to_owned(),
+        message: format!("failed to read {bets_rel}: {e}"),
+        repair: "restore crates/frob-conformance/registry/bets.toml".to_owned(),
+    })?;
+    let gates_bytes = fs::read(repo_root.join(gates_rel)).map_err(|e| GeneratorError {
+        rule: RULE_MISSING,
+        subject: "bets-table".to_owned(),
+        path: gates_rel.to_owned(),
+        message: format!("failed to read {gates_rel}: {e}"),
+        repair: "restore registries/gates.toml".to_owned(),
+    })?;
+    let bets = crate::bets::BetRegister::from_bytes(&bets_bytes).map_err(|e| GeneratorError {
+        rule: RULE_DIFFERS,
+        subject: "bets-table".to_owned(),
+        path: bets_rel.to_owned(),
+        message: e.to_string(),
+        repair: "fix crates/frob-conformance/registry/bets.toml so it conforms to frob.bets/1"
+            .to_owned(),
+    })?;
+    let gates = crate::bets::GateSnapshot::from_bytes(&gates_bytes).map_err(|e| match e {
+        crate::bets::GateSnapshotError::InvalidStatus { gate_id, detail } => GeneratorError {
+            rule: RULE_STATUS_INVALID,
+            subject: gate_id,
+            path: gates_rel.to_owned(),
+            message: detail,
+            repair: "fix the invalid gate row in registries/gates.toml".to_owned(),
+        },
+        other => GeneratorError {
+            rule: RULE_STATUS_INVALID,
+            subject: "bets-table".to_owned(),
+            path: gates_rel.to_owned(),
+            message: other.to_string(),
+            repair: "fix registries/gates.toml so it conforms to frob.gates/1".to_owned(),
+        },
+    })?;
+    let report = crate::bets::status_report(&bets, &gates, None, None);
+    let block = crate::bets::render_readme_bets_table(&report, false);
+    Ok(GeneratorOutput::Regenerated(vec![GeneratedFile {
+        rel_path: "README.md".to_owned(),
+        kind: OutputKind::ReadmeBetsBlock,
+        marker: ExpectedMarker::ReadmeBetsMarkers,
+        bytes: block.into_bytes(),
     }]))
 }

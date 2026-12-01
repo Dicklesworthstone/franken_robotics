@@ -1,0 +1,1572 @@
+# FrankenRobotics bet register (schema frob.bets/1).
+#
+# The single authoritative register of the thirty-seven program bets (N00-28, §4, §40.5, §43.12).
+# Written strictly in the `frob-core::registry::toml` subset (N34p2-01): no floating-point TOML
+# literals (thresholds are exact decimal or rational strings), no multiline strings, no dotted keys.
+# Thresholds are TARGETs until a gate records a measured value and change afterwards only by a
+# dated `[[bet.amendment]]` written strictly before the measurement it governs.
+#
+# Readers:
+#   - `frob-conformance::bets` (`--example bets -- status --json`)
+#   - `xtask check-generated` (README bets table)
+#   - `N40-31` exit-state checks (reads `deciding_gates`, `kill_gates`, `no_kill_consequence`, `milestones`)
+
+schema = "frob.bets/1"
+
+[[bet]]
+id = "BET-01"
+name = "The algebra pays for itself"
+statement = "A Lie-typed, derived formulation gives competitive speed (within 1.3x of hand-tuned kernels) and removes whole classes of frame, sign, and unit bugs."
+tier = "Solid"
+thesis = false
+per_class = false
+classes = []
+arms = ["hand-tuned kernel for the same stage on the same backend within 4 ulp"]
+potency_controls = ["planted-frame-sign-unit-defects", "planted-2x-slowdown", "aa-null-timing"]
+fallback = { text = "Arithmetic is hand-written in Rust and the dialect and bound by differential tests; certificates fall back per KILL-LEMMA", kill_gate = "KILL-KIR" }
+no_kill_consequence = ""
+deciding_gates = ["GATE-SPARK-03"]
+kill_gates = ["KILL-KIR"]
+milestones = ["M2"]
+rolling = false
+hypotheses = ["H-04"]
+status = "untested"
+decision_record = ""
+preregistered_date = "2026-12-01"
+
+[[bet.falsifier]]
+id = "a"
+quantity = "derived_vs_hand_tuned_slowdown_upper95"
+comparator = ">"
+threshold = "1.3"
+unit = "ratio"
+source = "GATE-SPARK-03"
+description = "One-sided 95% upper bound of derived-to-hand-tuned kernel slowdown exceeds 1.3x after one optimization pass."
+
+[[bet.falsifier]]
+id = "b"
+quantity = "typed_vs_untyped_defect_rate_ratio"
+comparator = ">="
+threshold = "1"
+unit = "ratio"
+source = "GATE-SPARK-03"
+description = "Frame, sign, and unit defect rate in derived kernels is at least that of the untyped hand-written baseline when baseline defects > 0."
+
+[[bet]]
+id = "BET-02"
+name = "One source, three backends"
+statement = "Derived arithmetic plus a shared kernel dialect keeps batch-cpu, CUDA, and Metal inside declared determinism classes with stored disagreement records and batch-composition invariance."
+tier = "Solid"
+thesis = false
+per_class = true
+classes = ["cuda", "metal"]
+arms = ["batch-cpu reference in single precision"]
+potency_controls = ["planted-fma-contraction", "planted-cross-world-read", "planted-decision-bias-1-in-50"]
+fallback = { text = "That family is class D2 for itself and D3 against others, with the decision-level test of §35.4; a teleported world is a tolerance replay; cross-family comparisons are unpaired; the replay claim of §6 and §29 is reworded", kill_gate = "KILL-D1" }
+no_kill_consequence = ""
+deciding_gates = ["GATE-SPARK-01", "GATE-SPARK-02", "GATE-SPARK-15", "GATE-SPARK-16"]
+kill_gates = ["KILL-D1"]
+milestones = ["M0", "M2"]
+rolling = false
+hypotheses = []
+status = "untested"
+decision_record = ""
+preregistered_date = "2026-12-01"
+
+[[bet.falsifier]]
+id = "a"
+quantity = "cross_backend_disagreement_ulp"
+comparator = ">"
+threshold = "0"
+unit = "ulp"
+source = "GATE-SPARK-02"
+description = "Unexplained cross-backend floating disagreement above the D1 bit-equal envelope survives two repair cycles for a device family."
+
+[[bet.falsifier]]
+id = "b"
+quantity = "batch_invariance_mismatches"
+comparator = ">"
+threshold = "0"
+unit = "count"
+source = "GATE-SPARK-15"
+description = "Any world digest varies across co-tenancy, slot permutation, bucket capacity, or shard count."
+
+[[bet]]
+id = "BET-03"
+name = "Convex compliant contact"
+statement = "Convex compliant contact on the fast tiers, audited by the referee, tracks locomotion quantities closely enough and preserves finalist rankings under model-form checks."
+tier = "Solid"
+thesis = false
+per_class = false
+classes = []
+arms = ["hard-contact complementarity batch law"]
+potency_controls = ["planted-energy-creating-contact-exploit", "planted-pyramid-cone-winner", "planted-penetration-recovery-winner"]
+fallback = { text = "CL-2 becomes the default at a published lower throughput; if that also fails, locomotion claims are restricted to the referee tier and the fast tiers are labeled exploratory", kill_gate = "KILL-CONTACT" }
+no_kill_consequence = ""
+deciding_gates = ["GATE-FID-01", "GATE-FID-05"]
+kill_gates = ["KILL-CONTACT"]
+milestones = ["M2", "M3"]
+rolling = false
+hypotheses = []
+status = "untested"
+decision_record = ""
+preregistered_date = "2026-12-01"
+
+[[bet.falsifier]]
+id = "a"
+quantity = "fast_vs_referee_stance_impulse_p95_disagreement"
+comparator = ">"
+threshold = "0.12"
+unit = "fraction"
+source = "GATE-FID-01"
+description = "95th-percentile fast-tier vs referee disagreement exceeds the fidelity envelope (5% displacement, 8% energy/m, 12% stance impulse) after parameter mapping."
+
+[[bet.falsifier]]
+id = "b"
+quantity = "model_form_finalist_rank_flips"
+comparator = ">"
+threshold = "0"
+unit = "count"
+source = "GATE-FID-05"
+description = "Finalist ranking flips under the model-form rank check (alternative contact law, cone shape, halved/doubled stiffness, half step)."
+
+[[bet]]
+id = "BET-04"
+name = "FrankenSim by path"
+statement = "FrankenSim can be consumed by path dependency behind the frob-fsim airlock, stably on one pinned toolchain, with bounded upstream breakage."
+tier = "Solid"
+thesis = false
+per_class = false
+classes = []
+arms = ["pinned FrankenSim worker process behind the same airlock traits"]
+potency_controls = ["planted-five-foundation-defect-admission-tests"]
+fallback = { text = "(a) One pinned FrankenSim worker process per device exchanging whole jobs through the airlock traits. (b) Only if (a) fails INT-FSIM-18 or the pin can no longer be built: lift the minimal referee set with provenance headers and golden tests, and state lift-only", kill_gate = "KILL-FSIM" }
+no_kill_consequence = ""
+deciding_gates = ["INT-FSIM-01", "INT-TOOLCHAIN-01"]
+kill_gates = ["KILL-FSIM"]
+milestones = ["M0"]
+rolling = true
+hypotheses = []
+status = "untested"
+decision_record = ""
+preregistered_date = "2026-12-01"
+
+[[bet.falsifier]]
+id = "a"
+quantity = "int_fsim_01_digest_mismatches"
+comparator = ">"
+threshold = "0"
+unit = "count"
+source = "INT-FSIM-01"
+description = "Path-consumed FrankenSim fails cargo check or fails to reproduce the pinned G1 forward-dynamics digest within the machine envelope."
+
+[[bet.falsifier]]
+id = "b"
+quantity = "toolchain_matrix_failures"
+comparator = ">"
+threshold = "0"
+unit = "count"
+source = "INT-TOOLCHAIN-01"
+description = "Whole build graph fails to build and test on the pinned common toolchain."
+
+[[bet.falsifier]]
+id = "c"
+quantity = "upstream_breakage_working_day_fraction"
+comparator = ">"
+threshold = "0.20"
+unit = "fraction"
+source = "INT-FSIM-01"
+description = "Upstream FrankenSim breakage costs more than 20% of working days in any four-week window."
+
+[[bet]]
+id = "BET-05"
+name = "Static analysis"
+statement = "Pre-simulation static analyses (design check) predict simulated failures better than a mass-and-torque heuristic and never discard a true winner."
+tier = "Solid"
+thesis = false
+per_class = false
+classes = []
+arms = ["mass-and-torque static heuristic on the same design corpus"]
+potency_controls = ["planted-hard-winner", "sampled-discarded-strata", "planted-defective-and-sound-designs"]
+fallback = { text = "`design check` verdicts are downgraded to advisory lints and the pruning claim is withdrawn", kill_gate = "KILL-STATIC" }
+no_kill_consequence = ""
+deciding_gates = ["GATE-ATEL-01"]
+kill_gates = ["KILL-STATIC"]
+milestones = ["M3"]
+rolling = false
+hypotheses = []
+status = "untested"
+decision_record = ""
+preregistered_date = "2026-12-01"
+
+[[bet.falsifier]]
+id = "a"
+quantity = "design_check_roc_auc"
+comparator = "<"
+threshold = "0.80"
+unit = "auc"
+source = "GATE-ATEL-01"
+description = "Area under the ROC curve on the design corpus is below 0.80 (or less than 0.05 above the mass-and-torque heuristic)."
+
+[[bet.falsifier]]
+id = "b"
+quantity = "design_check_auc_margin_over_heuristic"
+comparator = "<"
+threshold = "0.05"
+unit = "auc"
+source = "GATE-ATEL-01"
+description = "Paired 95% lower bound of ROC-AUC gain over the mass-and-torque heuristic is below 0.05."
+
+[[bet.falsifier]]
+id = "c"
+quantity = "discarded_winners_count"
+comparator = ">"
+threshold = "0"
+unit = "count"
+source = "GATE-ATEL-01"
+description = "Blinded discard audit finds a true top-k design or planted winner discarded by static analysis."
+
+[[bet]]
+id = "BET-06"
+name = "Baseline controller"
+statement = "A baseline estimator and controller synthesized from the model per morphology class with no per-robot cost tuning makes at least 80% of well-formed designs traverse 5 m."
+tier = "Solid"
+thesis = false
+per_class = true
+classes = ["quadruped", "hexapod", "biped", "humanoid", "differential", "ackermann", "omnidirectional", "tracked", "hybrid", "arm-on-base"]
+arms = ["sampling controller with class-default costs on the same designs"]
+potency_controls = ["planted-control-relevant-defects-must-fail-traverse"]
+fallback = { text = "Baseline synthesis is limited to the morphology classes that pass; others report `not-synthesizable` and route to training", kill_gate = "KILL-BASELINE" }
+no_kill_consequence = ""
+deciding_gates = ["GATE-REFLEX-02"]
+kill_gates = ["KILL-BASELINE"]
+milestones = ["M3"]
+rolling = false
+hypotheses = []
+status = "untested"
+decision_record = ""
+preregistered_date = "2026-12-01"
+
+[[bet.falsifier]]
+id = "a"
+quantity = "baseline_traverse_fraction"
+comparator = "<"
+threshold = "0.80"
+unit = "fraction"
+source = "GATE-REFLEX-02"
+description = "Fewer than 80% of check-passing corpus designs traverse 5 m of flat ground under the synthesized baseline controller."
+
+[[bet]]
+id = "BET-07"
+name = "Symmetry and sample efficiency"
+statement = "Equivariant policies built from the design's computed symmetry group reach target return in at most 0.7x the steps of unconstrained policies and beat symmetry augmentation at equal compute."
+tier = "Solid"
+thesis = false
+per_class = false
+classes = []
+arms = ["unconstrained policy with symmetry augmentation"]
+potency_controls = ["off-centre-payload-refusal-FROB-REF-161", "planted-paired-advantage-detection"]
+fallback = { text = "Symmetry is used for augmentation and metamorphic testing only", kill_gate = "KILL-EQUIV" }
+no_kill_consequence = ""
+deciding_gates = ["GATE-CORTEX-03"]
+kill_gates = ["KILL-EQUIV"]
+milestones = ["M4"]
+rolling = false
+hypotheses = []
+status = "untested"
+decision_record = ""
+preregistered_date = "2026-12-01"
+
+[[bet.falsifier]]
+id = "a"
+quantity = "equivariant_vs_unconstrained_step_ratio"
+comparator = ">"
+threshold = "0.70"
+unit = "ratio"
+source = "GATE-CORTEX-03"
+description = "Equivariant policies need more than 0.70x the environment steps of unconstrained policies across ten paired seeds."
+
+[[bet.falsifier]]
+id = "b"
+quantity = "equivariant_vs_augmented_compute_ratio_upper95"
+comparator = ">="
+threshold = "1.0"
+unit = "ratio"
+source = "GATE-CORTEX-03"
+description = "Paired 95% interval of equivariant-to-augmented compute ratio includes or exceeds 1.0."
+
+[[bet]]
+id = "BET-08"
+name = "Single precision"
+statement = "Single-precision GPU physics with anchored coordinates, group updates, diagonal scaling, and guarded exact predicates passes the long-horizon precision and conditioning batteries."
+tier = "Solid"
+thesis = false
+per_class = false
+classes = []
+arms = ["batch-cpu in double precision on the same worlds"]
+potency_controls = ["unguarded-f32-65536-boundary-screen"]
+fallback = { text = "Double-float accumulators on the failing quantities; quantities that still fail are evaluated on batch-cpu and labelled as such on every result that used them", kill_gate = "" }
+no_kill_consequence = "None; the numerics fallback"
+deciding_gates = ["GATE-SPARK-05", "GATE-SPARK-18"]
+kill_gates = []
+milestones = ["M2"]
+rolling = false
+hypotheses = ["H-15"]
+status = "untested"
+decision_record = ""
+preregistered_date = "2026-12-01"
+
+[[bet.falsifier]]
+id = "a"
+quantity = "energy_ledger_relative_residual"
+comparator = ">"
+threshold = "0.0001"
+unit = "relative_error"
+source = "GATE-SPARK-05"
+description = "Long-horizon (10^6 steps, up to 1 km) energy-ledger relative residual exceeds 1e-4 or group-membership error exceeds 4 ulp."
+
+[[bet.falsifier]]
+id = "b"
+quantity = "guarded_predicate_exact_disagreements"
+comparator = ">"
+threshold = "0"
+unit = "count"
+source = "GATE-SPARK-18"
+description = "Any strict predicate decided in guarded single precision disagrees with exact integer evaluation or exceeds the 10*kappa2*u step bound."
+
+[[bet]]
+id = "BET-09"
+name = "Metal"
+statement = "Metal on the M5 Ultra Mac Studio is a real rollout tier reaching at least 25% of one RTX 4090 quadruped throughput at matched settings."
+tier = "Frontier"
+thesis = false
+per_class = false
+classes = []
+arms = ["Metal-capable incumbent on the M5 Ultra and one RTX 4090 at matched settings"]
+potency_controls = ["planted-constant-ratio-10-pairs", "aa-null-timing-1.02", "planted-throttled-build"]
+fallback = { text = "Metal becomes a development and replay tier; CUDA is the training tier; the Mac trains on `batch-cpu`", kill_gate = "KILL-METAL" }
+no_kill_consequence = ""
+deciding_gates = ["GATE-SPARK-04"]
+kill_gates = ["KILL-METAL"]
+milestones = ["M2"]
+rolling = false
+hypotheses = []
+status = "untested"
+decision_record = ""
+preregistered_date = "2026-12-01"
+
+[[bet.falsifier]]
+id = "a"
+quantity = "metal_throughput_ratio_vs_4090"
+comparator = "<"
+threshold = "0.25"
+unit = "ratio"
+source = "GATE-SPARK-04"
+description = "Paired lower bound of M5 Ultra Metal quadruped throughput is below 0.25 of one RTX 4090 at matched settings."
+
+[[bet]]
+id = "BET-10"
+name = "Structure for agents"
+statement = "Agents given the full structured studio surface reach an accepted design in at least 1.5x less restricted mean time than agents given only sim run and a scalar score at equal compute and tokens."
+tier = "Solid"
+thesis = false
+per_class = false
+classes = []
+arms = ["same agent with sim run and scalar score only", "same agent on the composed incumbent tool layer"]
+potency_controls = ["planted-defect-hidden-cause-turn-count-control"]
+fallback = { text = "The surface is reduced to the verbs that showed an effect; the rest are kept as audit tools and carry no speed claim", kill_gate = "" }
+no_kill_consequence = "None; the surface is reduced to the verbs that showed an effect"
+deciding_gates = ["GATE-ATEL-03", "GATE-TENFOLD-06"]
+kill_gates = []
+milestones = ["M3", "M4"]
+rolling = false
+hypotheses = []
+status = "untested"
+decision_record = ""
+preregistered_date = "2026-12-01"
+
+[[bet.falsifier]]
+id = "a"
+quantity = "surface_ab_speedup_lower95"
+comparator = "<="
+threshold = "1.5"
+unit = "ratio"
+source = "GATE-ATEL-03"
+description = "One-sided 95% lower bound on the ratio of restricted mean time (score-only vs full studio surface) fails to exceed 1.5."
+
+[[bet]]
+id = "BET-11"
+name = "Proof-carrying kernels"
+statement = "Offline-checkable algebraic instance certificates cover at least 80% of derived kernels within the symbolic tool's budgets."
+tier = "Solid"
+thesis = false
+per_class = false
+classes = []
+arms = ["exact-rational randomized identity tests recorded as Tested"]
+potency_controls = ["mutated-kernel-flipped-sign-dropped-term-must-fail-frob-verify"]
+fallback = { text = "Certificates become exact-rational randomized identity tests recorded as `Tested`; the word certificate leaves kernel manifests", kill_gate = "KILL-LEMMA" }
+no_kill_consequence = ""
+deciding_gates = ["GATE-LEMMA-01"]
+kill_gates = ["KILL-LEMMA"]
+milestones = ["M5"]
+rolling = false
+hypotheses = []
+status = "untested"
+decision_record = ""
+preregistered_date = "2026-12-01"
+
+[[bet.falsifier]]
+id = "a"
+quantity = "certified_derived_kernel_fraction"
+comparator = "<"
+threshold = "0.80"
+gate_threshold = "0.80"
+unit = "fraction"
+source = "GATE-LEMMA-01"
+description = "Replayable instance certificates cover fewer than 80% of derived kernels (KILL-LEMMA fires below 50%)."
+
+[[bet]]
+id = "BET-12"
+name = "Narrow purity"
+statement = "Building the core strictly on the owner's sibling suite without wrapping a foreign physics engine does not cause M0 plus M1 to exceed 10.5 weeks (1.5x of 7 estimated weeks) due to missing sibling primitives."
+tier = "Solid"
+thesis = false
+per_class = false
+classes = []
+arms = []
+potency_controls = ["fresh-context-schedule-attribution-audit"]
+fallback = { text = "Pause before M2 for a written re-plan ADR; M2 work-package funding records are refused until the re-plan ADR exists", kill_gate = "" }
+no_kill_consequence = "A written re-plan"
+deciding_gates = ["GATE-PROG-SCHEDULE"]
+kill_gates = []
+milestones = ["M1"]
+rolling = false
+hypotheses = []
+status = "untested"
+decision_record = ""
+preregistered_date = "2026-12-01"
+
+[[bet.falsifier]]
+id = "a"
+quantity = "qualifying_schedule_overrun_weeks"
+comparator = ">"
+threshold = "10.5"
+unit = "weeks"
+source = "GATE-PROG-SCHEDULE"
+description = "M0 plus M1 elapsed time T exceeds 10.5 weeks and T minus qualifying sibling-primitive blocked weeks B_q is at most 10.5 weeks (branch 2 of GATE-PROG-SCHEDULE)."
+
+[[bet]]
+id = "BET-13"
+name = "Ten-fold on the sealed suite"
+statement = "On at least one named stratum of the sealed mission suite, restricted mean time to an independently accepted answer is at least 10x shorter than the strongest composed rival."
+tier = "Solid"
+thesis = true
+per_class = true
+classes = ["legged-quadruped", "wheeled", "envelope", "sensing"]
+arms = ["strongest composed rival frozen after development tuning"]
+potency_controls = ["precomputed-lever-ceiling", "locked-rival-easy-wins-and-unresolved-missions", "hidden-consequential-edits"]
+fallback = { text = "The speed claim for that class is withdrawn from the thesis, the README and every report; speed-only work packages for the class are re-planned; the product is described for that class by the capabilities that do not depend on speed, and by its measured ratio", kill_gate = "KILL-TENFOLD-SPEED" }
+no_kill_consequence = ""
+deciding_gates = ["GATE-TENFOLD-06", "GATE-TENFOLD-07"]
+kill_gates = ["KILL-TENFOLD-SPEED"]
+milestones = ["M3", "M7"]
+rolling = false
+hypotheses = []
+status = "untested"
+decision_record = ""
+preregistered_date = "2026-12-01"
+
+[[bet.falsifier]]
+id = "a"
+quantity = "tenfold_ratio"
+comparator = "<"
+threshold = "3"
+gate_threshold = "10"
+unit = "ratio"
+source = "GATE-TENFOLD-06"
+description = "Measured ratio under 3 withdraws the speed claim for that class; 3 to 10 is published as measured without ten-fold; Held requires at least one stratum confirmed at ten-fold (>= 10)."
+
+[[bet]]
+id = "BET-14"
+name = "The mechanisms need this engine"
+statement = "A composed incumbent engine with our layer on top cannot match our accepted scope within a factor of 1.5 or recover at least 0.8 of the elapsed-time and compute savings."
+tier = "Solid"
+thesis = true
+per_class = true
+classes = ["legged-quadruped", "wheeled", "envelope", "sensing"]
+arms = ["composed incumbent arm C", "our layer over incumbent engine arm D"]
+potency_controls = ["pre-sealing-rival-reproduction-within-10pct", "locked-rival-easy-win-per-stratum"]
+fallback = { text = "Say so; ship the layer over that engine for that stratum behind the same verbs, schemas and checker; keep engine work for the engine-internal gaps only (two documented: a mixed-topology batch with run-to-run replay, and the Metal tier; two unverified and checked before they are relied on: replay of one world outside its batch, and solver-internal certificates); spend the research budget on the first mission the program cannot resolve", kill_gate = "KILL-TENFOLD-TIE" }
+no_kill_consequence = ""
+deciding_gates = ["GATE-TENFOLD-06", "GATE-TENFOLD-07", "GATE-TENFOLD-13"]
+kill_gates = ["KILL-TENFOLD-TIE", "KILL-AUGUR-TIE"]
+milestones = ["M3", "M7"]
+rolling = false
+hypotheses = ["H-19"]
+status = "untested"
+decision_record = ""
+preregistered_date = "2026-12-01"
+
+[[bet.falsifier]]
+id = "a"
+quantity = "composed_incumbent_time_ratio"
+comparator = "<="
+threshold = "1.5"
+unit = "ratio"
+source = "GATE-TENFOLD-06"
+description = "Composed-incumbent arm C reaches the same accepted scope within a factor of 1.5 of FrankenRobotics on a stratum."
+
+[[bet.falsifier]]
+id = "b"
+quantity = "incumbent_recovery_ratio"
+comparator = ">="
+threshold = "0.80"
+unit = "ratio"
+source = "GATE-TENFOLD-13"
+description = "Composed incumbent recovery ratio is at least 0.80 on elapsed time and on compute."
+
+[[bet]]
+id = "BET-15"
+name = "Family policies"
+statement = "One design-conditioned family policy per morphology class reaches at least 70% of specialist zero-shot return, preserves rank agreement (tau >= 0.7), and repays pretraining within break-even count."
+tier = "Frontier"
+thesis = false
+per_class = false
+classes = []
+arms = ["per-design PPO from the baseline warm start"]
+potency_controls = ["out-of-class-design-must-be-declined"]
+fallback = { text = "No family policy: specialists with inheritance from the nearest parent, and the baseline screens", kill_gate = "KILL-FAMILY" }
+no_kill_consequence = ""
+deciding_gates = ["GATE-CORTEX-11"]
+kill_gates = ["KILL-FAMILY"]
+milestones = ["M4"]
+rolling = false
+hypotheses = ["H-02"]
+status = "untested"
+decision_record = ""
+preregistered_date = "2026-12-01"
+
+[[bet.falsifier]]
+id = "a"
+quantity = "zero_shot_return_fraction_of_specialist"
+comparator = "<"
+threshold = "0.70"
+unit = "fraction"
+source = "GATE-CORTEX-11"
+description = "Median zero-shot return on held-out in-class designs is below 70% of per-design specialists."
+
+[[bet.falsifier]]
+id = "b"
+quantity = "family_policy_kendall_tau_lower95"
+comparator = "<"
+threshold = "0.70"
+unit = "tau"
+source = "GATE-CORTEX-11"
+description = "Lower 95% bound on Kendall tau between family-policy rung and specialists is below 0.70."
+
+[[bet]]
+id = "BET-16"
+name = "Inheritance"
+statement = "Fine-tuning a child policy from its parent via a typed-edit mapping reaches target return in at most 20% of from-scratch steps, beats raw checkpoint loading, and avoids plasticity loss across 10 generations."
+tier = "Frontier"
+thesis = false
+per_class = false
+classes = []
+arms = ["from-scratch training with baseline warm start", "raw-checkpoint warm start without mapping"]
+potency_controls = ["audit-twin-regression-reset-arm", "fixed-depth-reset-schedule-arm"]
+fallback = { text = "Every child trains from the class prior or from scratch; the mapping table is kept for loading policies", kill_gate = "KILL-INHERIT" }
+no_kill_consequence = ""
+deciding_gates = ["GATE-CORTEX-13"]
+kill_gates = ["KILL-INHERIT"]
+milestones = ["M4"]
+rolling = false
+hypotheses = ["H-21"]
+status = "untested"
+decision_record = ""
+preregistered_date = "2026-12-01"
+
+[[bet.falsifier]]
+id = "a"
+quantity = "parameter_edit_step_fraction_of_scratch"
+comparator = ">"
+threshold = "0.20"
+gate_threshold = "0.20"
+unit = "fraction"
+source = "GATE-CORTEX-13"
+description = "Median parameter-edit adaptation needs more than 20% of from-scratch steps (KILL-INHERIT fires above 60%)."
+
+[[bet.falsifier]]
+id = "b"
+quantity = "chain10_return_drop_fraction"
+comparator = ">"
+threshold = "0.05"
+unit = "fraction"
+source = "GATE-CORTEX-13"
+description = "After a chain of ten inherited generations final return drops more than 5% below a from-scratch control."
+
+[[bet]]
+id = "BET-17"
+name = "Rank agreement between rungs"
+statement = "Cheap evaluation rungs order candidate designs with Kendall tau lower bound at least 0.70 against trained promoted specialists without discarding the true winner."
+tier = "Frontier"
+thesis = true
+per_class = true
+classes = ["quadruped", "biped", "humanoid", "wheeled", "tracked", "hybrid"]
+arms = ["successive halving on a fixed schedule"]
+potency_controls = ["planted-winner-poorly-represented-by-cheap-rung", "sampled-discarded-strata", "planted-known-tau-populations"]
+fallback = { text = "R1 is `uninformative` everywhere and every candidate that survives static analysis is scored on the higher rung; the ladder's claim shrinks to stopping and elimination among trained candidates; §39 records the lost factor", kill_gate = "KILL-RANK" }
+no_kill_consequence = ""
+deciding_gates = ["GATE-REFLEX-04", "GATE-CORTEX-12", "GATE-ATEL-07"]
+kill_gates = ["KILL-RANK"]
+milestones = ["M3", "M4"]
+rolling = false
+hypotheses = ["H-22a"]
+status = "untested"
+decision_record = ""
+preregistered_date = "2026-12-01"
+
+[[bet.falsifier]]
+id = "a"
+quantity = "kendall_tau_lower_bound"
+comparator = "<"
+threshold = "0.70"
+unit = "tau"
+source = "GATE-ATEL-07"
+description = "Lower 95% bound on Kendall tau between cheap rung and trained-policy rung is below 0.70 (below 0.50 the rung is uninformative)."
+
+[[bet.falsifier]]
+id = "b"
+quantity = "winner_discarded_count"
+comparator = ">"
+threshold = "0"
+unit = "count"
+source = "GATE-REFLEX-04"
+description = "A cut sized from tau alone discards the higher rung's best design in the calibration set."
+
+[[bet]]
+id = "BET-18"
+name = "Mixed-topology batches"
+statement = "Topology-as-data mixed batches beat per-family templates, compete with the incumbent heterogeneous solver, hold at least 0.70 (kill below 0.50) of homogeneous rates in at most 8 buckets, and preserve single-design digests."
+tier = "Frontier"
+thesis = false
+per_class = false
+classes = []
+arms = ["per-family templates with lockable joints", "padding to largest robot", "incumbent heterogeneous solver"]
+potency_controls = ["admitting-variant-changes-no-other-world-digest", "planted-cross-world-read"]
+fallback = { text = "Per-family templates become the engine; cohorts are formed by exact tree with per-design parameter tables; the table-driven path remains for admission and preview on `batch-cpu`", kill_gate = "KILL-PHYLUM" }
+no_kill_consequence = ""
+deciding_gates = ["GATE-PHYLUM-02", "GATE-PHYLUM-03", "GATE-SPARK-10"]
+kill_gates = ["KILL-PHYLUM", "KILL-BUCKET"]
+milestones = ["M2"]
+rolling = false
+hypotheses = ["H-03"]
+status = "untested"
+decision_record = ""
+preregistered_date = "2026-12-01"
+
+[[bet.falsifier]]
+id = "a"
+quantity = "incumbent_loss_both_metrics_flag"
+comparator = ">="
+threshold = "1"
+unit = "flag"
+source = "GATE-PHYLUM-03"
+description = "Loses to the incumbent heterogeneous solver on both distinct designs x steps/s and edit-to-first-GPU-step time."
+
+[[bet.falsifier]]
+id = "b"
+quantity = "bucket_count_required"
+comparator = ">"
+threshold = "8"
+unit = "buckets"
+source = "GATE-SPARK-10"
+description = "More than eight size buckets are required to hold padding overhead within bound."
+
+[[bet.falsifier]]
+id = "c"
+quantity = "mixed_batch_ratio"
+comparator = "<"
+threshold = "0.50"
+gate_threshold = "0.70"
+unit = "ratio"
+source = "GATE-PHYLUM-03"
+description = "Mixed batch runs below 0.50 of the harmonic mean of homogeneous rates (GATE-PHYLUM-03 requires 0.70; values in [0.50, 0.70) yield GateFailedShort)."
+
+[[bet.falsifier]]
+id = "d"
+quantity = "mixed_cohort_digest_mismatches"
+comparator = ">"
+threshold = "0"
+unit = "count"
+source = "GATE-PHYLUM-02"
+description = "Any of the 512 designs in a mixed cohort fails to reproduce its single-design digests."
+
+[[bet]]
+id = "BET-19"
+name = "Mission queries"
+statement = "Mission queries over design families return witnessed inner/outer sets that beat point-by-point evaluation, survive amendment, and admit zero false certificates under frob-verify."
+tier = "Frontier"
+thesis = false
+per_class = false
+classes = []
+arms = ["expert with standard solvers", "point-by-point evaluation"]
+potency_controls = ["quantifier-order-fixture-forall-exists-vs-exists-forall", "mutated-certificate-corpus-60-and-200"]
+fallback = { text = "Ship that program behind the same verbs, schema and checker; retire any claim of exclusive expressivity on those families; spend the research budget on the first mission the program cannot resolve", kill_gate = "KILL-AUGUR-TIE" }
+no_kill_consequence = ""
+deciding_gates = ["GATE-AUGUR-01", "GATE-AUGUR-02", "GATE-AUGUR-03", "GATE-AUGUR-04", "GATE-AUGUR-05", "GATE-AUGUR-06", "GATE-AUGUR-07", "GATE-AUGUR-15", "GATE-TENFOLD-06"]
+kill_gates = ["KILL-AUGUR-TIE", "KILL-AUGUR-FALSECERT"]
+milestones = ["M1", "M3", "M4"]
+rolling = false
+hypotheses = []
+status = "untested"
+decision_record = ""
+preregistered_date = "2026-12-01"
+
+[[bet.falsifier]]
+id = "a"
+quantity = "matched_reducer_cost_ratio"
+comparator = "<="
+threshold = "1.5"
+unit = "ratio"
+source = "GATE-TENFOLD-06"
+description = "Matched conventional-solver reducer reaches the same witnessed family answer within a factor of 1.5 at equal checked scope."
+
+[[bet.falsifier]]
+id = "b"
+quantity = "false_certified_answers_count"
+comparator = ">"
+threshold = "0"
+unit = "count"
+source = "GATE-AUGUR-05"
+description = "Any answer accepted by offline auditor frob-verify is wrong on a locked case."
+
+[[bet]]
+id = "BET-20"
+name = "Region certificates"
+statement = "Per-constraint region certificates over about six split parameters resolve at least 50% of each constraint's sub-box volume within 10^4 boxes with zero contradictions."
+tier = "Frontier"
+thesis = false
+per_class = false
+classes = []
+arms = ["dense sampling with statistical labels"]
+potency_controls = ["midpoint-infeasible-counterexample-841-over-800", "registered-certificate-mutations"]
+fallback = { text = "Region certificates are removed; family answers use dual witnesses, monotone bounds and pointwise static analyses; untested regions are reported as sample coverage, `Estimated`", kill_gate = "KILL-AUGUR-REGION" }
+no_kill_consequence = ""
+deciding_gates = ["GATE-AUGUR-09"]
+kill_gates = ["KILL-AUGUR-REGION"]
+milestones = ["M3"]
+rolling = false
+hypotheses = ["H-06"]
+status = "untested"
+decision_record = ""
+preregistered_date = "2026-12-01"
+
+[[bet.falsifier]]
+id = "a"
+quantity = "decided_volume_fraction"
+comparator = "<"
+threshold = "0.50"
+unit = "fraction"
+source = "GATE-AUGUR-09"
+description = "Per-constraint region certificates decide less than 50% of sub-box volume within 10^4 boxes (unresolved band exceeds declared maximum)."
+
+[[bet.falsifier]]
+id = "b"
+quantity = "single_monotone_bound_share"
+comparator = ">"
+threshold = "0.95"
+unit = "fraction"
+source = "GATE-AUGUR-09"
+description = "A single monotone bound supplies more than 95% of decided volume."
+
+[[bet.falsifier]]
+id = "c"
+quantity = "false_region_certificate_admissions"
+comparator = ">"
+threshold = "0"
+unit = "count"
+source = "GATE-AUGUR-09"
+description = "Any registered mutation or point evaluation contradicts a certified inner box."
+
+[[bet]]
+id = "BET-21"
+name = "Blinded qualification"
+statement = "Blinded qualification with alpha-spending holds false-promotion rate at or below alpha across 500 adaptive retries while maintaining at least 0.80 power on planted true gains and zero firewall leaks."
+tier = "Solid"
+thesis = false
+per_class = false
+classes = []
+arms = ["unblinded repeated comparison at constant level"]
+potency_controls = ["unblinded-null-world-false-promotion-above-99pct", "planted-leak-path-firewall-audit"]
+fallback = { text = "Fixed-n exact confirmation with a hard cap on submissions per campaign; nothing is called qualified until the fallback is in force", kill_gate = "" }
+no_kill_consequence = "None; fixed-n exact confirmation with a cap on submissions"
+deciding_gates = ["GATE-QUAL-01", "GATE-QUAL-02"]
+kill_gates = []
+milestones = ["M3"]
+rolling = false
+hypotheses = []
+status = "untested"
+decision_record = ""
+preregistered_date = "2026-12-01"
+
+[[bet.falsifier]]
+id = "a"
+quantity = "false_promotion_campaigns_over_2000"
+comparator = ">"
+threshold = "123"
+unit = "count"
+source = "GATE-QUAL-01"
+description = "False-promotion count exceeds 123 of 2,000 no-signal campaigns (exact 1% binomial rejection threshold for alpha = 0.05)."
+
+[[bet.falsifier]]
+id = "b"
+quantity = "planted_gain_power"
+comparator = "<"
+threshold = "0.80"
+unit = "fraction"
+source = "GATE-QUAL-01"
+description = "Power to promote a planted true gain within 10 requests falls below 0.80."
+
+[[bet.falsifier]]
+id = "c"
+quantity = "firewall_sealed_field_leaks"
+comparator = ">"
+threshold = "0"
+unit = "count"
+source = "GATE-QUAL-02"
+description = "Any fuzzed read attempt exposes a sealed qualification field."
+
+[[bet]]
+id = "BET-22"
+name = "Minimal counterexample worlds"
+statement = "Adversarial search finds planted rare traps at least 3x faster than uniform randomization, attaches solvability witnesses to at least 70% of counterexamples, and shrinks worlds with bit-exact replay."
+tier = "Frontier"
+thesis = false
+per_class = false
+classes = []
+arms = ["uniform card randomization at equal compute", "scenario-language generator with the same monitors"]
+potency_controls = ["planted-3e-5-traps", "unsolvable-world-must-be-rejected", "planted-illegal-edits-refused"]
+fallback = { text = "The search methods are removed; Nemesis keeps the legality profile, the oracle, the guard and shrinking, applied to failures that card randomization finds", kill_gate = "KILL-NEMESIS" }
+no_kill_consequence = ""
+deciding_gates = ["GATE-NEMESIS-02", "GATE-NEMESIS-03"]
+kill_gates = ["KILL-NEMESIS", "KILL-MCW"]
+milestones = ["M3"]
+rolling = false
+hypotheses = ["H-07"]
+status = "untested"
+decision_record = ""
+preregistered_date = "2026-12-01"
+
+[[bet.falsifier]]
+id = "a"
+quantity = "trap_discovery_speedup_lower95"
+comparator = "<"
+threshold = "3"
+unit = "ratio"
+source = "GATE-NEMESIS-02"
+description = "Planted traps of probability <= 3e-5 are found less than 3x faster than uniform randomization."
+
+[[bet.falsifier]]
+id = "b"
+quantity = "solvability_witness_fraction"
+comparator = "<"
+threshold = "0.70"
+unit = "fraction"
+source = "GATE-NEMESIS-02"
+description = "Fewer than 70% of reported counterexamples carry a solvability witness."
+
+[[bet.falsifier]]
+id = "c"
+quantity = "shrunk_world_replay_mismatches"
+comparator = ">"
+threshold = "0"
+unit = "count"
+source = "GATE-NEMESIS-03"
+description = "Any shrunk minimal counterexample world fails to reproduce bit for bit."
+
+[[bet]]
+id = "BET-23"
+name = "Interventional autopsy"
+statement = "Forked interventional autopsy reaches at least 90% top-1 accuracy on planted causes, keeps placebo flip rates below 0.2 on at least half of failures, and cuts agent repair turns to at most one third."
+tier = "Solid"
+thesis = false
+per_class = false
+classes = []
+arms = ["first-anomaly log ordering", "agent with logs and explain alone"]
+potency_controls = ["null-fork-bit-exact-replay", "planted-single-causes", "planted-chaotic-and-no-cause-failures"]
+fallback = { text = "Single-factor paired re-runs from the episode start, with first-anomaly ordering labelled `Estimated`; coalitions and Shapley summaries are removed", kill_gate = "KILL-AUTOPSY" }
+no_kill_consequence = ""
+deciding_gates = ["GATE-AUTOPSY-03", "GATE-AUTOPSY-08"]
+kill_gates = ["KILL-AUTOPSY"]
+milestones = ["M3", "M4"]
+rolling = false
+hypotheses = ["H-08"]
+status = "untested"
+decision_record = ""
+preregistered_date = "2026-12-01"
+
+[[bet.falsifier]]
+id = "a"
+quantity = "planted_cause_top1_accuracy"
+comparator = "<"
+threshold = "0.90"
+unit = "fraction"
+source = "GATE-AUTOPSY-03"
+description = "Top-1 accuracy on 200 planted single causes is below 90%."
+
+[[bet.falsifier]]
+id = "b"
+quantity = "share_placebo_flip_rate_above_0_2"
+comparator = ">"
+threshold = "0.50"
+unit = "fraction"
+source = "GATE-AUTOPSY-03"
+description = "Placebo flip rate exceeds 0.20 on more than half of reference failing worlds."
+
+[[bet.falsifier]]
+id = "c"
+quantity = "autopsy_vs_logs_repair_turn_ratio"
+comparator = ">"
+threshold = "1/3"
+unit = "ratio"
+source = "GATE-AUTOPSY-08"
+description = "Agent with interventional autopsy needs more than one third of the serial repair turns of an agent with logs alone."
+
+[[bet]]
+id = "BET-24"
+name = "A requirement language"
+statement = "Typed temporal requirements agree bit-for-bit across all evaluators and outperform scalar reward thresholds on sealed-variant failure rates."
+tier = "Solid"
+thesis = false
+per_class = false
+classes = []
+arms = ["acceptance by scalar reward threshold"]
+potency_controls = ["reward-hacking-policy-passes-reward-fails-requirement"]
+fallback = { text = "Requirements stay acceptance metrics and search scores only; the added-term option leaves the task schema; margin-only training is offered only if it reaches 80% of the shaped arm's success", kill_gate = "KILL-SPEC-REWARD" }
+no_kill_consequence = ""
+deciding_gates = ["GATE-ARENA-03", "GATE-ARENA-09", "GATE-CORTEX-10"]
+kill_gates = ["KILL-SPEC-REWARD"]
+milestones = ["M1", "M3"]
+rolling = false
+hypotheses = ["H-13"]
+status = "untested"
+decision_record = ""
+preregistered_date = "2026-12-01"
+
+[[bet.falsifier]]
+id = "a"
+quantity = "monitor_evaluator_disagreements"
+comparator = ">"
+threshold = "0"
+unit = "count"
+source = "GATE-ARENA-03"
+description = "Requirement robustness disagrees with the reference monitor on any trace of the conformance corpus."
+
+[[bet.falsifier]]
+id = "b"
+quantity = "requirement_vs_reward_sealed_failure_rate_diff"
+comparator = ">="
+threshold = "0"
+unit = "fraction"
+source = "GATE-ARENA-09"
+description = "Designs accepted by requirement verdicts fail sealed variants at a rate no lower than designs accepted by a reward threshold."
+
+[[bet]]
+id = "BET-25"
+name = "An energy-budget safety tier"
+statement = "Contact-model-free energy budgets admit zero false mutations, and reduced-order shields keep at least 85% of unshielded return at no more than 5% step overhead with sound margins."
+tier = "Frontier"
+thesis = false
+per_class = false
+classes = []
+arms = ["unshielded policy trained with a penalty"]
+potency_controls = ["pre-slip-aliasing-fixture-GATE-SHIELD-06", "planted-unlisted-spring-refusal"]
+fallback = { text = "The energy tier stays; barrier rows become reward penalties and alarms; nothing is called a shield", kill_gate = "KILL-SHIELD" }
+no_kill_consequence = ""
+deciding_gates = ["GATE-SHIELD-01", "GATE-SHIELD-03"]
+kill_gates = ["KILL-ENERGY", "KILL-SHIELD"]
+milestones = ["M3", "M4"]
+rolling = false
+hypotheses = ["H-20"]
+status = "untested"
+decision_record = ""
+preregistered_date = "2026-12-01"
+
+[[bet.falsifier]]
+id = "a"
+quantity = "energy_budget_false_admissions"
+comparator = ">"
+threshold = "0"
+unit = "count"
+source = "GATE-SHIELD-01"
+description = "Any false admission on the energy-budget mutation corpus."
+
+[[bet.falsifier]]
+id = "b"
+quantity = "shielded_return_fraction"
+comparator = "<"
+threshold = "0.85"
+unit = "fraction"
+source = "GATE-SHIELD-03"
+description = "Shielded policy keeps less than 85% of unshielded return."
+
+[[bet.falsifier]]
+id = "c"
+quantity = "shield_step_time_overhead"
+comparator = ">"
+threshold = "0.05"
+unit = "fraction"
+source = "GATE-SHIELD-03"
+description = "Runtime shield adds more than 5% to step wall time."
+
+[[bet.falsifier]]
+id = "d"
+quantity = "in_envelope_violation_excess"
+comparator = ">"
+threshold = "0"
+unit = "fraction"
+source = "GATE-SHIELD-03"
+description = "Measured shield margin is violated beyond its stated rate."
+
+[[bet]]
+id = "BET-26"
+name = "Gait orbits as screening"
+statement = "Direct periodic-orbit solving and continuation provide a cheap screening signal (<= 10 min CPU median, >= 50% continuation success, tau >= 0.50) while refusing grazing and unstable orbits."
+tier = "Frontier"
+thesis = false
+per_class = false
+classes = []
+arms = ["baseline-controller rollouts without orbit analysis"]
+potency_controls = ["planted-grazing-and-unstable-orbits", "planted-transverse-instability"]
+fallback = { text = "Orbits serve stability diagnostics and warm starts only; the atlas keeps supplying clocks and reward references; no design is ranked by an orbit", kill_gate = "KILL-GAIT" }
+no_kill_consequence = ""
+deciding_gates = ["GATE-GAIT-01", "GATE-GAIT-03"]
+kill_gates = ["KILL-GAIT"]
+milestones = ["M4"]
+rolling = false
+hypotheses = ["H-05"]
+status = "untested"
+decision_record = ""
+preregistered_date = "2026-12-01"
+
+[[bet.falsifier]]
+id = "a"
+quantity = "median_orbit_solve_cpu_minutes"
+comparator = ">"
+threshold = "10"
+unit = "minutes"
+source = "GATE-GAIT-03"
+description = "Median orbit solve takes more than 10 minutes of CPU."
+
+[[bet.falsifier]]
+id = "b"
+quantity = "continuation_success_fraction"
+comparator = "<"
+threshold = "0.50"
+unit = "fraction"
+source = "GATE-GAIT-03"
+description = "Continuation succeeds on fewer than half of 10% design perturbations."
+
+[[bet.falsifier]]
+id = "c"
+quantity = "unfused_grazing_or_unstable_controls"
+comparator = ">"
+threshold = "0"
+unit = "count"
+source = "GATE-GAIT-01"
+description = "Any planted grazing or unstable orbit control case is not refused."
+
+[[bet.falsifier]]
+id = "d"
+quantity = "orbit_kendall_tau"
+comparator = "<"
+threshold = "0.50"
+unit = "tau"
+source = "GATE-GAIT-03"
+description = "Orbit cost-of-transport ranking fails Kendall tau >= 0.50 against specialists."
+
+[[bet]]
+id = "BET-27"
+name = "A sampling controller as fallback"
+statement = "A class-default sampling predictive controller traverses at least half of not-synthesizable designs within 1 GPU-min (quadruped) / 6 GPU-min (humanoid) per 20 s episode and aids distillation."
+tier = "Frontier"
+thesis = false
+per_class = false
+classes = []
+arms = ["training from scratch"]
+potency_controls = ["shuffled-label-distillation-control", "planted-acceptance-without-frozen-planner-refused"]
+fallback = { text = "The sampling controller is kept as a single-world CPU debugging aid; demonstrations come from the baseline and from specialists", kill_gate = "KILL-MPC" }
+no_kill_consequence = ""
+deciding_gates = ["GATE-REFLEX-06", "GATE-CORTEX-14"]
+kill_gates = ["KILL-MPC", "KILL-DISTILL"]
+milestones = ["M4"]
+rolling = false
+hypotheses = ["H-01"]
+status = "untested"
+decision_record = ""
+preregistered_date = "2026-12-01"
+
+[[bet.falsifier]]
+id = "a"
+quantity = "not_synthesizable_traverse_fraction"
+comparator = "<"
+threshold = "0.50"
+gate_threshold = "0.60"
+unit = "fraction"
+source = "GATE-REFLEX-06"
+description = "Fewer than 50% of not-synthesizable designs traverse the reference task under the sampling controller."
+
+[[bet.falsifier]]
+id = "b"
+quantity = "quadruped_20s_episode_gpu_minutes"
+comparator = ">"
+threshold = "1"
+unit = "gpu_minutes"
+source = "GATE-REFLEX-06"
+description = "Median 20 s quadruped episode exceeds 1 GPU-minute (or 6 GPU-minutes for humanoid)."
+
+[[bet.falsifier]]
+id = "c"
+quantity = "student_teacher_pass_rate_fraction"
+comparator = "<"
+threshold = "0.70"
+gate_threshold = "0.90"
+unit = "fraction"
+source = "GATE-CORTEX-14"
+description = "Distilled student falls below 70% of teacher requirement pass rate or fails to reduce training steps."
+
+[[bet]]
+id = "BET-28"
+name = "Calibration bands"
+statement = "Within one calibrated robot and task family, conformal Reality bands achieve nominal empirical coverage within finite-sample allowance, retire under drift, and are never issued for unbuilt designs."
+tier = "Frontier"
+thesis = false
+per_class = false
+classes = []
+arms = ["uncalibrated simulation with randomization ranges", "direct physical measurement"]
+potency_controls = ["omitted-law-fixture-triggers-alarm-or-refusal", "planted-drift-retirement-control"]
+fallback = { text = "Bands are withdrawn; reports print `reality: no-claim` with the raw residual table", kill_gate = "KILL-BAND" }
+no_kill_consequence = ""
+deciding_gates = ["GATE-GROUND-06", "GATE-GROUND-07", "GATE-GROUND-10"]
+kill_gates = ["KILL-BAND"]
+milestones = ["M5"]
+rolling = false
+hypotheses = ["H-14"]
+status = "untested"
+decision_record = ""
+preregistered_date = "2026-12-01"
+
+[[bet.falsifier]]
+id = "a"
+quantity = "coverage_shortfall_below_nominal"
+comparator = ">"
+threshold = "0.06"
+unit = "fraction"
+source = "GATE-GROUND-10"
+description = "Empirical coverage on held-out real episodes misses nominal by more than the finite-sample allowance (0.06 at n = 20)."
+
+[[bet.falsifier]]
+id = "b"
+quantity = "band_issued_after_exchangeability_alarm"
+comparator = ">"
+threshold = "0"
+unit = "count"
+source = "GATE-GROUND-07"
+description = "A calibration band is issued despite the exchangeability alarm firing."
+
+[[bet.falsifier]]
+id = "c"
+quantity = "band_issued_for_unbuilt_design"
+comparator = ">"
+threshold = "0"
+unit = "count"
+source = "GATE-GROUND-06"
+description = "A calibration band is issued for a design that was never built."
+
+[[bet]]
+id = "BET-29"
+name = "Generative structure"
+statement = "Load-informed topology optimization produces links at least 7% lighter than engineered reference parts at equal stiffness and fatigue margin while closing geometry round-trips and tolerance stacks."
+tier = "Frontier"
+thesis = false
+per_class = false
+classes = []
+arms = ["engineered reference part"]
+potency_controls = ["planted-overstress-located", "open-shell-and-overbound-refused", "mutated-flag-rejected"]
+fallback = { text = "Beam-rung sizing supplies mass and inertia feedback; three-dimensional optimization becomes an offline option or is dropped; A-15 is unaffected", kill_gate = "KILL-TOPOPT" }
+no_kill_consequence = ""
+deciding_gates = ["GATE-FOUNDRY-05", "GATE-FOUNDRY-08", "GATE-FOUNDRY-09"]
+kill_gates = ["KILL-TOPOPT", "KILL-TOLERANCE", "KILL-PACKET"]
+milestones = ["M5"]
+rolling = false
+hypotheses = ["H-12"]
+status = "untested"
+decision_record = ""
+preregistered_date = "2026-12-01"
+
+[[bet.falsifier]]
+id = "a"
+quantity = "link_mass_saving_fraction"
+comparator = "<"
+threshold = "0.07"
+gate_threshold = "0.15"
+unit = "fraction"
+source = "GATE-FOUNDRY-05"
+description = "Optimized reference links are less than 7% lighter than engineered reference parts at equal stiffness and fatigue margin."
+
+[[bet.falsifier]]
+id = "b"
+quantity = "packet_geometry_or_tolerance_failures"
+comparator = ">"
+threshold = "0"
+unit = "count"
+source = "GATE-FOUNDRY-09"
+description = "Build packet fails geometry round-trip or tolerance stack closure."
+
+[[bet]]
+id = "BET-30"
+name = "Equivariance under the observation-preserving subgroup"
+statement = "The observation-preserving subgroup Gamma_obs <= Gamma_mech is the right policy equivariance group on asymmetrically sensed robots, with M8 Moonshot rider for geometric-algebra tree policies."
+tier = "Frontier"
+thesis = false
+per_class = false
+classes = []
+arms = ["Gamma_mech-equivariant policy", "augmentation only", "plain morphology transformer"]
+potency_controls = ["24-planted-asymmetries-correct-breaker", "eight-registered-block-mutations"]
+fallback = { text = "Symmetry is used for augmentation and metamorphic testing only", kill_gate = "KILL-EQUIV" }
+no_kill_consequence = ""
+deciding_gates = ["GATE-MARROW-03", "GATE-MARROW-04", "GATE-CORTEX-03", "GATE-CORTEX-17"]
+kill_gates = ["KILL-EQUIV", "KILL-MARROW-BLOCKS", "KILL-GATREE"]
+milestones = ["M4", "M8"]
+rolling = false
+hypotheses = ["H-24"]
+status = "untested"
+decision_record = ""
+preregistered_date = "2026-12-01"
+
+[[bet.falsifier]]
+id = "a"
+quantity = "gamma_mech_vs_gamma_obs_return_diff_lower95"
+comparator = ">"
+threshold = "-0.02"
+unit = "fraction"
+source = "GATE-CORTEX-03"
+description = "On asymmetric sensing, Gamma_mech does not lose more than 2% return against Gamma_obs (paired lower bound above -0.02)."
+
+[[bet.falsifier]]
+id = "b"
+quantity = "gamma_obs_vs_unconstrained_step_ratio"
+comparator = ">"
+threshold = "0.70"
+unit = "ratio"
+source = "GATE-CORTEX-03"
+description = "Gamma_obs policy exceeds 0.70x the steps of an unconstrained policy."
+
+[[bet.falsifier]]
+id = "c"
+quantity = "gatree_vs_transformer_speedup"
+comparator = "<"
+threshold = "1.3"
+unit = "ratio"
+source = "GATE-CORTEX-17"
+description = "M8 Moonshot rider: geometric-algebra tree policy does not reach return threshold at least 1.3x faster than plain morphology transformer."
+
+[[bet]]
+id = "BET-31"
+name = "Campaign quotienting"
+statement = "Exact deduplication under Gamma_obs orbit representatives and mission-observable digests saves at least 5% of campaign dispatches with zero false equivalences and without losing the winner."
+tier = "Frontier"
+thesis = false
+per_class = false
+classes = []
+arms = ["same campaign with quotienting disabled"]
+potency_controls = ["planted-winner", "coupled-bus-non-merge-fixture", "lidar-and-equal-sum-x-controls"]
+fallback = { text = "Orbit representatives only; the digest is kept as a cache key with no claim", kill_gate = "KILL-QUOTIENT" }
+no_kill_consequence = ""
+deciding_gates = ["GATE-PHYLUM-01"]
+kill_gates = ["KILL-QUOTIENT"]
+milestones = ["M3"]
+rolling = false
+hypotheses = []
+status = "untested"
+decision_record = ""
+preregistered_date = "2026-12-01"
+
+[[bet.falsifier]]
+id = "a"
+quantity = "false_quotient_equivalences"
+comparator = ">"
+threshold = "0"
+unit = "count"
+source = "GATE-PHYLUM-01"
+description = "Any false equivalence where two designs in one class differ beyond determinism class."
+
+[[bet.falsifier]]
+id = "b"
+quantity = "top8_agreement_count"
+comparator = "<"
+threshold = "6"
+unit = "count"
+source = "GATE-PHYLUM-01"
+description = "Fewer than 6 of the top 8 designs agree with the unquotiented arm (or planted winner loses rank 1)."
+
+[[bet.falsifier]]
+id = "c"
+quantity = "digest_dispatch_saving_fraction"
+comparator = "<"
+threshold = "0.05"
+unit = "fraction"
+source = "GATE-PHYLUM-01"
+description = "Digest classes save less than 5% of dispatches on the campaign corpus."
+
+[[bet]]
+id = "BET-32"
+name = "Rare-failure bounds, for refutation and for estimates once failures are observed"
+statement = "Frozen-proposal defensive-mixture importance sampling keeps nominal coverage, >= 30% effective sample size, and at least 3x fewer episodes to refute a planted 1e-4 failure rate without falsely certifying absence."
+tier = "Solid"
+thesis = false
+per_class = false
+classes = []
+arms = ["crude Monte Carlo with an exact binomial bound"]
+potency_controls = ["planted-1e-4-and-1e-5-rates", "mis-centred-proposal-defensive-mixture", "non-nominal-episodes-refused"]
+fallback = { text = "Crude nominal sampling with the binomial bound alone; splitting is removed; tilting is kept only inside `nemesis.search`", kill_gate = "KILL-RARE" }
+no_kill_consequence = ""
+deciding_gates = ["GATE-NEMESIS-04", "GATE-NEMESIS-05"]
+kill_gates = ["KILL-RARE"]
+milestones = ["M3"]
+rolling = false
+hypotheses = ["H-07"]
+status = "untested"
+decision_record = ""
+preregistered_date = "2026-12-01"
+
+[[bet.falsifier]]
+id = "a"
+quantity = "upper_bound_empirical_coverage"
+comparator = "<"
+threshold = "0.95"
+unit = "fraction"
+source = "GATE-NEMESIS-04"
+description = "Empirical coverage of the 95% upper bound falls below nominal 0.95."
+
+[[bet.falsifier]]
+id = "b"
+quantity = "effective_sample_size_fraction"
+comparator = "<"
+threshold = "0.30"
+unit = "fraction"
+source = "GATE-NEMESIS-04"
+description = "Effective sample size falls below 30% on the reference family."
+
+[[bet.falsifier]]
+id = "c"
+quantity = "refutation_episode_speedup_vs_crude"
+comparator = "<"
+threshold = "3"
+unit = "ratio"
+source = "GATE-NEMESIS-05"
+description = "Refuting a planted 1e-4 failure rate requires fewer than 3x fewer episodes than crude sampling."
+
+[[bet]]
+id = "BET-33"
+name = "Revalidation"
+statement = "Dependency-directed revalidation answers which verdicts survive an edit with zero false reused verdicts and at most 20% unnecessary invalidations."
+tier = "Solid"
+thesis = false
+per_class = false
+classes = []
+arms = ["hermetic dependency graph with full recomputation of dependents"]
+potency_controls = ["stale-key-omitted-dependency-mutant"]
+fallback = { text = "Grades 1 and 2 only", kill_gate = "KILL-REUSE" }
+no_kill_consequence = ""
+deciding_gates = ["GATE-ATEL-11", "GATE-AUGUR-12", "GATE-PHYLUM-05"]
+kill_gates = ["KILL-REUSE", "KILL-AUGUR-REUSE"]
+milestones = ["M3", "M4"]
+rolling = false
+hypotheses = ["H-09"]
+status = "untested"
+decision_record = ""
+preregistered_date = "2026-12-01"
+
+[[bet.falsifier]]
+id = "a"
+quantity = "false_reused_verdicts_count"
+comparator = ">"
+threshold = "0"
+unit = "count"
+source = "GATE-ATEL-11"
+description = "Any false reused verdict on the sealed 30-amendment campaign."
+
+[[bet.falsifier]]
+id = "b"
+quantity = "unnecessary_invalidation_fraction"
+comparator = ">"
+threshold = "0.20"
+unit = "fraction"
+source = "GATE-AUGUR-12"
+description = "Unnecessary invalidations exceed 20% of unaffected verdicts."
+
+[[bet]]
+id = "BET-34"
+name = "Referee coverage"
+statement = "The CPU referee completes at least 90% of standard-battery decision scenes per robot class within promotion budget, and the sampled background referee covers at least 0.1% of GPU world-seconds."
+tier = "Solid"
+thesis = false
+per_class = true
+classes = ["quadruped", "biped", "humanoid", "wheeled", "tracked", "hybrid"]
+arms = ["strict double-precision CPU batch profile as named adjudicator"]
+potency_controls = ["thin-barrier-and-witness-migration-fixtures", "planted-single-kernel-and-tier-sensitive-defects"]
+fallback = { text = "The referee runs at promotion time only, plus an offline audit of sampled snapshots after each run", kill_gate = "KILL-SHADOW" }
+no_kill_consequence = ""
+deciding_gates = ["GATE-FID-03", "GATE-FID-07"]
+kill_gates = ["KILL-SHADOW"]
+milestones = ["M2", "M3"]
+rolling = false
+hypotheses = ["H-11"]
+status = "untested"
+decision_record = ""
+preregistered_date = "2026-12-01"
+
+[[bet.falsifier]]
+id = "a"
+quantity = "referee_battery_completion"
+comparator = "<"
+threshold = "0.90"
+unit = "fraction"
+source = "GATE-FID-03"
+description = "Referee completes fewer than 90% of standard-battery scenarios for a robot class."
+
+[[bet.falsifier]]
+id = "b"
+quantity = "sampled_referee_coverage_fraction"
+comparator = "<"
+threshold = "0.001"
+unit = "fraction"
+source = "GATE-FID-07"
+description = "Sampled background referee covers less than 0.1% (0.001) of GPU world-seconds."
+
+[[bet]]
+id = "BET-35"
+name = "Two machines"
+statement = "Orchestrating campaigns across the two-RTX-4090 Linux host and the M5 Ultra Mac Studio yields at least 1.3x speedup over the better single machine while transferring at most 1 GB per campaign-hour."
+tier = "Frontier"
+thesis = false
+per_class = false
+classes = []
+arms = ["two RTX 4090 Linux host alone"]
+potency_controls = ["planted-ratio-paired-harness", "aa-null-1.02", "planted-forbidden-transfer-refused"]
+fallback = { text = "The machines run standalone; jobs are assigned by the role table; the seeds-only rule stays", kill_gate = "KILL-FLEET" }
+no_kill_consequence = ""
+deciding_gates = ["GATE-SPARK-13"]
+kill_gates = ["KILL-FLEET"]
+milestones = ["M4"]
+rolling = false
+hypotheses = []
+status = "untested"
+decision_record = ""
+preregistered_date = "2026-12-01"
+
+[[bet.falsifier]]
+id = "a"
+quantity = "two_machine_speedup_lower95"
+comparator = "<"
+threshold = "1.3"
+unit = "ratio"
+source = "GATE-SPARK-13"
+description = "Paired lower bound of two-machine campaign speedup over the better single machine is below 1.3x."
+
+[[bet.falsifier]]
+id = "b"
+quantity = "inter_machine_transfer_gb_per_hour"
+comparator = ">"
+threshold = "1"
+unit = "gb_per_hour"
+source = "GATE-SPARK-13"
+description = "More than 1 GB per campaign-hour crosses between machines."
+
+[[bet]]
+id = "BET-36"
+name = "Living worlds"
+statement = "Contact-level film-friction laws, rigid proxies, and (at M6) advected films change outcomes and preserve coupled-model failures within step-time budgets."
+tier = "Solid+Frontier"
+thesis = false
+per_class = true
+classes = ["film-law", "rigid-proxies", "advected-films"]
+arms = ["static friction maps with constant-coefficient wet patches"]
+potency_controls = ["dry-limit-bit-identical-to-dry-contact", "non-conservative-advection-fails-mass-gate"]
+fallback = { text = "Static condition cards on the lockstep tiers; the law is kept on the transactional profiles for audits", kill_gate = "KILL-FILM" }
+no_kill_consequence = ""
+deciding_gates = ["GATE-TRAC-05", "GATE-HAB-06", "GATE-HAB-07"]
+kill_gates = ["KILL-FILM", "KILL-ADVECT", "KILL-LIVING"]
+milestones = ["M3", "M6"]
+rolling = false
+hypotheses = ["H-16"]
+status = "untested"
+decision_record = ""
+preregistered_date = "2026-12-01"
+
+[[bet.falsifier]]
+id = "a"
+quantity = "wet_floor_outcome_change_fraction"
+comparator = "<"
+threshold = "0.10"
+unit = "fraction"
+source = "GATE-HAB-06"
+description = "Film law changes fewer than 10% of episode outcomes on the wet-floor battery (or adds > 5% step time)."
+
+[[bet.falsifier]]
+id = "b"
+quantity = "film_law_step_time_overhead"
+comparator = ">"
+threshold = "0.05"
+unit = "fraction"
+source = "GATE-TRAC-05"
+description = "Film-friction law adds more than 5% to step wall time."
+
+[[bet.falsifier]]
+id = "c"
+quantity = "advected_vs_static_rank_correlation"
+comparator = ">="
+threshold = "0.95"
+unit = "tau"
+source = "GATE-HAB-07"
+description = "M6 Frontier: advected films leave spill-battery design rankings at correlation >= 0.95 with static patches (or add > 15% step cost)."
+
+[[bet]]
+id = "BET-37"
+name = "The building is a design variable"
+statement = "Small priced building-retrofit kits (<= 3 items) fix at least 30% of minimized building-attributed failures without violating cited dimensional norms."
+tier = "Frontier"
+thesis = false
+per_class = false
+classes = []
+arms = ["robot-only chassis redesign"]
+potency_controls = ["unfixable-failure-returns-bottleneck-no-kit", "wheel-and-ramp-closed-form-known-answer"]
+fallback = { text = "The catalog remains the edit vocabulary of Nemesis; the search verb is withdrawn", kill_gate = "KILL-RETROFIT" }
+no_kill_consequence = ""
+deciding_gates = ["GATE-HAB-11"]
+kill_gates = ["KILL-RETROFIT"]
+milestones = ["M3", "M4"]
+rolling = false
+hypotheses = []
+status = "untested"
+decision_record = ""
+preregistered_date = "2026-12-01"
+
+[[bet.falsifier]]
+id = "a"
+quantity = "retrofit_kit_fix_fraction"
+comparator = "<"
+threshold = "0.30"
+unit = "fraction"
+source = "GATE-HAB-11"
+description = "Kits of at most three items fix fewer than 30% of minimized failures on the retrofit corpus."
+
+[[bet.falsifier]]
+id = "b"
+quantity = "dimensional_norm_violations"
+comparator = ">"
+threshold = "0"
+unit = "count"
+source = "GATE-HAB-11"
+description = "Any accepted retrofit kit violates a dimensional norm from its cited source."

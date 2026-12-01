@@ -83,6 +83,7 @@ fn build_scratch_repo(tag: &str) -> PathBuf {
         "DEPENDENCY_ADMISSION.md",
         "crates/frob-core/src/refusal/code_gen.rs",
         "crates/frob-core/src/qty_gen.rs",
+        "crates/frob-conformance/registry/bets.toml",
         "crates/xtask/src/stack/lock.rs",
         "docs/generated/refusals.md",
         "docs/delivery/register/REGISTER.md",
@@ -460,6 +461,7 @@ determinism = \"D0\"\nsource_digest = \"b3:{kernel_hex}\"\ntargets = [\"cpu\"]\n
             "FrobRef802 = 803,",
         ),
         ("README.md", "Summary: ", "Summary: X"),
+        ("README.md", "Bets summary: ", "Bets summary: X"),
         (
             "docs/generated/refusals.md",
             "FROB-REF-8100",

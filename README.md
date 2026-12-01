@@ -419,6 +419,52 @@ say what a gate has recorded.
 Summary: 333 gates (open: 333, pass: 0, fail: 0, killed: 0, blocked: 0, no-claim: 0, superseded: 0)
 <!-- status:end -->
 
+The thirty-seven program bets below are generated from `crates/frob-conformance/registry/bets.toml` and `registries/gates.toml` by `cargo xtask check-generated --write` (N00-28).
+
+<!-- bets:begin -->
+| Bet | Capability | Verdict | Deciding gates | Next milestone | Fallback / Consequence |
+|---|---|---|---|---|---|
+| `BET-01` | The algebra pays for itself | Untested | `GATE-SPARK-03` (not-run) | M2 | Arithmetic is hand-written in Rust and the dialect and bound by differential tests; certificates fall back per KILL-LEMMA |
+| `BET-02` | One source, three backends | Untested | `GATE-SPARK-01` (not-run), `GATE-SPARK-02` (not-run), `GATE-SPARK-15` (not-run), `GATE-SPARK-16` (not-run) | M0 | That family is class D2 for itself and D3 against others, with the decision-level test of §35.4; a teleported world is a tolerance replay; cross-family comparisons are unpaired; the replay claim of §6 and §29 is reworded |
+| `BET-03` | Convex compliant contact | Untested | `GATE-FID-01` (not-run), `GATE-FID-05` (not-run) | M2 | CL-2 becomes the default at a published lower throughput; if that also fails, locomotion claims are restricted to the referee tier and the fast tiers are labeled exploratory |
+| `BET-04` | FrankenSim by path | Untested | `INT-FSIM-01` (not-run), `INT-TOOLCHAIN-01` (not-run) | M0 (then rolling) | (a) One pinned FrankenSim worker process per device exchanging whole jobs through the airlock traits. (b) Only if (a) fails INT-FSIM-18 or the pin can no longer be built: lift the minimal referee set with provenance headers and golden tests, and state lift-only |
+| `BET-05` | Static analysis | Untested | `GATE-ATEL-01` (not-run) | M3 | `design check` verdicts are downgraded to advisory lints and the pruning claim is withdrawn |
+| `BET-06` | Baseline controller | Untested | `GATE-REFLEX-02` (not-run) | M3 | Baseline synthesis is limited to the morphology classes that pass; others report `not-synthesizable` and route to training |
+| `BET-07` | Symmetry and sample efficiency | Untested | `GATE-CORTEX-03` (not-run) | M4 | Symmetry is used for augmentation and metamorphic testing only |
+| `BET-08` | Single precision | Untested | `GATE-SPARK-05` (not-run), `GATE-SPARK-18` (not-run) | M2 | None; the numerics fallback (Double-float accumulators on the failing quantities; quantities that still fail are evaluated on batch-cpu and labelled as such on every result that used them) |
+| `BET-09` | Metal | Untested | `GATE-SPARK-04` (not-run) | M2 | Metal becomes a development and replay tier; CUDA is the training tier; the Mac trains on `batch-cpu` |
+| `BET-10` | Structure for agents | Untested | `GATE-ATEL-03` (not-run), `GATE-TENFOLD-06` (not-run) | M3 | None; the surface is reduced to the verbs that showed an effect (The surface is reduced to the verbs that showed an effect; the rest are kept as audit tools and carry no speed claim) |
+| `BET-11` | Proof-carrying kernels | Untested | `GATE-LEMMA-01` (not-run) | M5 | Certificates become exact-rational randomized identity tests recorded as `Tested`; the word certificate leaves kernel manifests |
+| `BET-12` | Narrow purity | Untested | `GATE-PROG-SCHEDULE` (not-run) | M1 | A written re-plan (Pause before M2 for a written re-plan ADR; M2 work-package funding records are refused until the re-plan ADR exists) |
+| `BET-13` | Ten-fold on the sealed suite | Untested | `GATE-TENFOLD-06` (not-run), `GATE-TENFOLD-07` (not-run) | M3 | The speed claim for that class is withdrawn from the thesis, the README and every report; speed-only work packages for the class are re-planned; the product is described for that class by the capabilities that do not depend on speed, and by its measured ratio |
+| `BET-14` | The mechanisms need this engine | Untested | `GATE-TENFOLD-06` (not-run), `GATE-TENFOLD-07` (not-run), `GATE-TENFOLD-13` (not-run) | M3 | Say so; ship the layer over that engine for that stratum behind the same verbs, schemas and checker; keep engine work for the engine-internal gaps only (two documented: a mixed-topology batch with run-to-run replay, and the Metal tier; two unverified and checked before they are relied on: replay of one world outside its batch, and solver-internal certificates); spend the research budget on the first mission the program cannot resolve |
+| `BET-15` | Family policies | Untested | `GATE-CORTEX-11` (not-run) | M4 | No family policy: specialists with inheritance from the nearest parent, and the baseline screens |
+| `BET-16` | Inheritance | Untested | `GATE-CORTEX-13` (not-run) | M4 | Every child trains from the class prior or from scratch; the mapping table is kept for loading policies |
+| `BET-17` | Rank agreement between rungs | Untested | `GATE-REFLEX-04` (not-run), `GATE-CORTEX-12` (not-run), `GATE-ATEL-07` (not-run) | M3 | R1 is `uninformative` everywhere and every candidate that survives static analysis is scored on the higher rung; the ladder's claim shrinks to stopping and elimination among trained candidates; §39 records the lost factor |
+| `BET-18` | Mixed-topology batches | Untested | `GATE-PHYLUM-02` (not-run), `GATE-PHYLUM-03` (not-run), `GATE-SPARK-10` (not-run) | M2 | Per-family templates become the engine; cohorts are formed by exact tree with per-design parameter tables; the table-driven path remains for admission and preview on `batch-cpu` |
+| `BET-19` | Mission queries | Untested | `GATE-AUGUR-01` (not-run), `GATE-AUGUR-02` (not-run), `GATE-AUGUR-03` (not-run), `GATE-AUGUR-04` (not-run), `GATE-AUGUR-05` (not-run), `GATE-AUGUR-06` (not-run), `GATE-AUGUR-07` (not-run), `GATE-AUGUR-15` (not-run), `GATE-TENFOLD-06` (not-run) | M1 | Ship that program behind the same verbs, schema and checker; retire any claim of exclusive expressivity on those families; spend the research budget on the first mission the program cannot resolve |
+| `BET-20` | Region certificates | Untested | `GATE-AUGUR-09` (not-run) | M3 | Region certificates are removed; family answers use dual witnesses, monotone bounds and pointwise static analyses; untested regions are reported as sample coverage, `Estimated` |
+| `BET-21` | Blinded qualification | Untested | `GATE-QUAL-01` (not-run), `GATE-QUAL-02` (not-run) | M3 | None; fixed-n exact confirmation with a cap on submissions (Fixed-n exact confirmation with a hard cap on submissions per campaign; nothing is called qualified until the fallback is in force) |
+| `BET-22` | Minimal counterexample worlds | Untested | `GATE-NEMESIS-02` (not-run), `GATE-NEMESIS-03` (not-run) | M3 | The search methods are removed; Nemesis keeps the legality profile, the oracle, the guard and shrinking, applied to failures that card randomization finds |
+| `BET-23` | Interventional autopsy | Untested | `GATE-AUTOPSY-03` (not-run), `GATE-AUTOPSY-08` (not-run) | M3 | Single-factor paired re-runs from the episode start, with first-anomaly ordering labelled `Estimated`; coalitions and Shapley summaries are removed |
+| `BET-24` | A requirement language | Untested | `GATE-ARENA-03` (not-run), `GATE-ARENA-09` (not-run), `GATE-CORTEX-10` (not-run) | M1 | Requirements stay acceptance metrics and search scores only; the added-term option leaves the task schema; margin-only training is offered only if it reaches 80% of the shaped arm's success |
+| `BET-25` | An energy-budget safety tier | Untested | `GATE-SHIELD-01` (not-run), `GATE-SHIELD-03` (not-run) | M3 | The energy tier stays; barrier rows become reward penalties and alarms; nothing is called a shield |
+| `BET-26` | Gait orbits as screening | Untested | `GATE-GAIT-01` (not-run), `GATE-GAIT-03` (not-run) | M4 | Orbits serve stability diagnostics and warm starts only; the atlas keeps supplying clocks and reward references; no design is ranked by an orbit |
+| `BET-27` | A sampling controller as fallback | Untested | `GATE-REFLEX-06` (not-run), `GATE-CORTEX-14` (not-run) | M4 | The sampling controller is kept as a single-world CPU debugging aid; demonstrations come from the baseline and from specialists |
+| `BET-28` | Calibration bands | Untested | `GATE-GROUND-06` (not-run), `GATE-GROUND-07` (not-run), `GATE-GROUND-10` (not-run) | M5 | Bands are withdrawn; reports print `reality: no-claim` with the raw residual table |
+| `BET-29` | Generative structure | Untested | `GATE-FOUNDRY-05` (not-run), `GATE-FOUNDRY-08` (not-run), `GATE-FOUNDRY-09` (not-run) | M5 | Beam-rung sizing supplies mass and inertia feedback; three-dimensional optimization becomes an offline option or is dropped; A-15 is unaffected |
+| `BET-30` | Equivariance under the observation-preserving subgroup | Untested | `GATE-MARROW-03` (not-run), `GATE-MARROW-04` (not-run), `GATE-CORTEX-03` (not-run), `GATE-CORTEX-17` (not-run) | M4 | Symmetry is used for augmentation and metamorphic testing only |
+| `BET-31` | Campaign quotienting | Untested | `GATE-PHYLUM-01` (not-run) | M3 | Orbit representatives only; the digest is kept as a cache key with no claim |
+| `BET-32` | Rare-failure bounds, for refutation and for estimates once failures are observed | Untested | `GATE-NEMESIS-04` (not-run), `GATE-NEMESIS-05` (not-run) | M3 | Crude nominal sampling with the binomial bound alone; splitting is removed; tilting is kept only inside `nemesis.search` |
+| `BET-33` | Revalidation | Untested | `GATE-ATEL-11` (not-run), `GATE-AUGUR-12` (not-run), `GATE-PHYLUM-05` (not-run) | M3 | Grades 1 and 2 only |
+| `BET-34` | Referee coverage | Untested | `GATE-FID-03` (not-run), `GATE-FID-07` (not-run) | M2 | The referee runs at promotion time only, plus an offline audit of sampled snapshots after each run |
+| `BET-35` | Two machines | Untested | `GATE-SPARK-13` (not-run) | M4 | The machines run standalone; jobs are assigned by the role table; the seeds-only rule stays |
+| `BET-36` | Living worlds | Untested | `GATE-TRAC-05` (not-run), `GATE-HAB-06` (not-run), `GATE-HAB-07` (not-run) | M3 | Static condition cards on the lockstep tiers; the law is kept on the transactional profiles for audits |
+| `BET-37` | The building is a design variable | Untested | `GATE-HAB-11` (not-run) | M3 | The catalog remains the edit vocabulary of Nemesis; the search verb is withdrawn |
+
+Bets summary: 37 bets (untested: 37, held: 0, held-in-part: 0, falsified: 0, gate-failed-short: 0)
+<!-- bets:end -->
+
 ---
 
 ## TL;DR

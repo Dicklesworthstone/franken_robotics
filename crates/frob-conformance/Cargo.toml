@@ -34,6 +34,10 @@ name = "admission"
 path = "examples/admission.rs"
 
 [[example]]
+name = "bets"
+path = "examples/bets.rs"
+
+[[example]]
 name = "evidence_ledger"
 path = "examples/evidence_ledger.rs"
 

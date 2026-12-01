@@ -23,6 +23,8 @@ pub mod status_table;
 pub mod workspaces;
 
 // Share pure source with frob-conformance without linking the crate.
+#[path = "../../frob-conformance/src/bets.rs"]
+pub mod bets;
 #[path = "../../frob-conformance/src/register/print.rs"]
 mod conformance_register_print;
 #[path = "../../frob-conformance/src/e2e/json.rs"]

@@ -739,7 +739,12 @@ mod ledger {
                 .expect("read committed row"),
             Some(b"committed".to_vec())
         );
-        assert!(reopened.integrity_check().expect("integrity check").is_clean());
+        assert!(
+            reopened
+                .integrity_check()
+                .expect("integrity check")
+                .is_clean()
+        );
         assert!(
             fs::symlink_metadata(&alias)
                 .expect("alias remains")

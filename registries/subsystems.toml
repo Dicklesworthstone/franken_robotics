@@ -1,12 +1,12 @@
 # FrankenRobotics subsystem names, crate ownership, gate codes, and chapter codes (schema frob.subsystems/1).
 #
 # Twenty-three subsystems plus six chapter codes (WS, SAFE, NUM, PERF, SUITE, PROG)
-# and fourteen foundation admission gate codes (N00-03, §0.3, §0.5).
+# and fifteen admission gate codes: the foundations' and the siblings' (N00-03, N40-02, §0.3, §0.5).
 # Written strictly in the frob-core::registry::toml subset (N34p2-01).
 
 schema = "frob.subsystems/1"
 no_subsystem = ["frob-core", "frob-units"]
-admission_codes = ["ASUP", "CUDA", "FDGR", "FJAX", "FLN", "FMCP", "FNP", "FSIM", "FSQL", "FSYM", "FT", "FTUI", "FTX", "TOOLCHAIN"]
+admission_codes = ["ASUP", "CUDA", "F3D", "FDGR", "FJAX", "FLN", "FMCP", "FNP", "FSIM", "FSQL", "FSYM", "FT", "FTUI", "FTX", "TOOLCHAIN"]
 
 [[subsystem]]
 name = "Marrow"

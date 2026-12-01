@@ -208,6 +208,21 @@ pub fn run_se3_cayley_parity_host(_ctx: &mut Ctx) -> Outcome {
     }
 }
 
+/// `gates.toml` with its `[[gate]]` blocks in reverse order. A block runs from its header to the
+/// next one and carries the row's `[[gate.part]]` tables; text before the first block stays first.
+fn reverse_gate_blocks(text: &str) -> String {
+    let mut pieces = text.split("\n[[gate]]\n");
+    let mut out = pieces.next().unwrap_or("").to_owned();
+    let mut rows: Vec<&str> = pieces.collect();
+    rows.reverse();
+    for row in rows {
+        out.push_str("\n[[gate]]\n");
+        out.push_str(row.trim_end_matches('\n'));
+        out.push('\n');
+    }
+    out
+}
+
 /// G3 metamorphic entry: permuting `[[gate]]` row order leaves `controls::check_registry`
 /// report bit-identical (BD-025 / INV-GAUNT-02).
 pub fn run_gate_row_permutation_host(ctx: &mut Ctx) -> Outcome {
@@ -215,28 +230,13 @@ pub fn run_gate_row_permutation_host(ctx: &mut Ctx) -> Outcome {
         Ok(r) => r,
         Err(e) => return Outcome::fail(format!("load gates.toml: {e}")),
     };
-    let mut reversed_doc = String::from("schema = \"frob.gates/1\"\n");
-    for row in reg_a.all().iter().rev() {
-        reversed_doc.push_str(&format!(
-            "\n[[gate]]\nid = \"{}\"\nclaim = \"{}\"\nclaim_id = \"{}\"\nsection = \"{}\"\nthreshold = \"{}\"\nmilestone = \"{}\"\ntier = [{}]\ncontrols = [{}]\n",
-            row.id,
-            row.claim,
-            row.claim_id,
-            row.section,
-            row.threshold.replace('"', "\\\""),
-            row.milestone,
-            row.tier
-                .iter()
-                .map(|t| format!("\"{t}\""))
-                .collect::<Vec<_>>()
-                .join(", "),
-            row.controls
-                .iter()
-                .map(|c| format!("\"{c}\""))
-                .collect::<Vec<_>>()
-                .join(", "),
-        ));
-    }
+    // Reverse the file's own `[[gate]]` blocks, each with its `[[gate.part]]` tables, so every field
+    // and every part survives the permutation.
+    let text = match std::fs::read_to_string(ctx.workspace_root.join(GATES_PATH)) {
+        Ok(t) => t,
+        Err(e) => return Outcome::fail(format!("read gates.toml: {e}")),
+    };
+    let reversed_doc = reverse_gate_blocks(&text);
     let reg_b = match GateRegistry::parse_str(&reversed_doc, GATES_PATH) {
         Ok(r) => r,
         Err(e) => return Outcome::fail(format!("parse reversed gates.toml: {e}")),

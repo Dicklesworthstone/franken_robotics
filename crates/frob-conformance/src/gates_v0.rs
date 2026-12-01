@@ -216,6 +216,10 @@ impl GateRegistry {
             .opt_array("gate")
             .map_err(|e| GateLoadError::new(file, None, e.to_string()))?
             .unwrap_or_default();
+        // Tolerate additive register-layer top-level fields owned by N40-01.
+        for additive in ["retired_ids", "amendment"] {
+            let _ = top.take(additive);
+        }
         top.finish()
             .map_err(|e| GateLoadError::new(file, None, e.to_string()))?;
 
@@ -378,7 +382,7 @@ fn parse_gate_row(tbl: Table, idx: usize, file: &str) -> Result<GateRow, GateLoa
     }
 
     // Tolerate additive register fields owned by N38b-18 / N40-01.
-    for additive in ["kind", "consumers", "recurring", "needs"] {
+    for additive in ["kind", "consumers", "recurring", "needs", "blocks_exit", "sources"] {
         let _ = f.take(additive);
     }
 

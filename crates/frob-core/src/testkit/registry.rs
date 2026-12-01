@@ -263,6 +263,66 @@ fn check_append_only(file: &str, id: &str, prefix: &str, seen: &mut BTreeSet<Str
     Ok(())
 }
 
+const PLAN_TIME_KA_MAX: u64 = 835;
+
+fn check_ka_id(
+    file: &str,
+    id: &str,
+    seen_nums: &mut BTreeSet<u64>,
+    last_plan_time: &mut Option<u64>,
+    saw_post_plan: &mut bool,
+) -> Result<(), RegistryError> {
+    let rest = id
+        .strip_prefix("KA-")
+        .filter(|r| !r.is_empty() && r.bytes().all(|b| b.is_ascii_digit()))
+        .ok_or_else(|| {
+            RegistryError::new(
+                file,
+                Some(id),
+                format!("invalid id `{id}` (expected `KA-<digits>`)"),
+            )
+        })?;
+    let num: u64 = rest
+        .parse()
+        .map_err(|_| RegistryError::new(file, Some(id), "id number overflow"))?;
+    if num == 0 {
+        return Err(RegistryError::new(
+            file,
+            Some(id),
+            format!("invalid id `{id}` (number must be >= 1)"),
+        ));
+    }
+    if !seen_nums.insert(num) {
+        return Err(RegistryError::new(
+            file,
+            Some(id),
+            format!("duplicate id `{id}`"),
+        ));
+    }
+    if num <= PLAN_TIME_KA_MAX {
+        if *saw_post_plan {
+            return Err(RegistryError::new(
+                file,
+                Some(id),
+                format!("out-of-order plan-time id `{id}` after post-plan-time row"),
+            ));
+        }
+        if let Some(prev) = *last_plan_time
+            && num <= prev
+        {
+            return Err(RegistryError::new(
+                file,
+                Some(id),
+                format!("out-of-order id `{id}` after {prev}"),
+            ));
+        }
+        *last_plan_time = Some(num);
+    } else {
+        *saw_post_plan = true;
+    }
+    Ok(())
+}
+
 // ============================================================================
 // 1. KnownAnswers (`known_answers.toml`, N38a-12 + Review Notes 10 & 11)
 // ============================================================================
@@ -297,6 +357,31 @@ pub struct Row {
     pub printed: String, pub slug: String, pub safe: Option<Safe>,
 }
 
+impl Row {
+    /// Structural equality ignoring TOML source line/column spans inside `truth.value`.
+    #[must_use]
+    pub fn eq_values(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.section == other.section
+            && self.owner == other.owner
+            && self.fixture == other.fixture
+            && self.same_as == other.same_as
+            && self.case == other.case
+            && self.truth.kind == other.truth.kind
+            && self.truth.value.eq_values(&other.truth.value)
+            && self.tolerance == other.tolerance
+            && self.tier == other.tier
+            && self.sites == other.sites
+            && self.control == other.control
+            && self.derivation == other.derivation
+            && self.label == other.label
+            && self.due == other.due
+            && self.printed == other.printed
+            && self.slug == other.slug
+            && self.safe == other.safe
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct KnownAnswers { rows: Vec<Row> }
 
@@ -311,7 +396,11 @@ impl KnownAnswers {
 
     pub fn parse_bytes(bytes: &[u8], file: &str) -> Result<Self, RegistryError> {
         let tables = top_array(bytes, file, "known_answers", "ka")?;
-        let (mut rows, mut seen_ids, mut seen_slugs, mut last) = (Vec::with_capacity(tables.len()), BTreeSet::new(), BTreeSet::new(), None);
+        let mut rows = Vec::with_capacity(tables.len());
+        let mut seen_nums = BTreeSet::new();
+        let mut seen_slugs: BTreeMap<String, String> = BTreeMap::new();
+        let mut last_plan_time = None;
+        let mut saw_post_plan = false;
         for (i, tbl) in tables.into_iter().enumerate() {
             let rl = tbl.get("id").and_then(Value::as_str).filter(|s| !s.is_empty())
                 .or_else(|| tbl.get("slug").and_then(Value::as_str).filter(|s| !s.is_empty()))
@@ -320,8 +409,22 @@ impl KnownAnswers {
             let id = rf.req_str("id")?;
             let slug = rf.opt_str("slug")?.unwrap_or_default();
             if id.is_empty() && slug.is_empty() { return Err(rf.err("empty `id` and empty `slug`")); }
-            if !id.is_empty() { rf.check(check_append_only(file, &id, "KA-", &mut seen_ids, &mut last))?; }
-            if !slug.is_empty() && !seen_slugs.insert(slug.clone()) { return Err(rf.err(format!("duplicate slug `{slug}`"))); }
+            if !id.is_empty() {
+                rf.check(check_ka_id(
+                    file,
+                    &id,
+                    &mut seen_nums,
+                    &mut last_plan_time,
+                    &mut saw_post_plan,
+                ))?;
+            }
+            if !slug.is_empty()
+                && let Some(first) = seen_slugs.insert(slug.clone(), rl.clone())
+            {
+                return Err(rf.err(format!(
+                    "duplicate slug `{slug}` (first seen on `{first}`, repeated on `{rl}`)"
+                )));
+            }
             let section = rf.req_str("section")?;
             let owner = rf.opt_str("owner")?.unwrap_or_default();
             let fixture = rf.req_str("fixture")?;

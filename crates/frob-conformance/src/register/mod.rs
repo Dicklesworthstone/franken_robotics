@@ -13,6 +13,8 @@ pub mod milestones;
 pub mod print;
 pub mod record;
 pub mod row;
+#[cfg(test)]
+mod rows;
 pub mod validate;
 pub mod write;
 

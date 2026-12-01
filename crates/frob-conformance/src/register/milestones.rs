@@ -1339,8 +1339,10 @@ mod tests {
         if !reg.row(MilestoneId::M1).started.is_empty()
             || !reg.row(MilestoneId::M1).exited.is_empty()
         {
-            reg.times_supported(MilestoneId::M1, &events)
-                .expect("loaded M1 timestamps must be supported by recorded events");
+            // Display, not Debug: the message carries the refusal slug `exit-time-unsupported`.
+            if let Err(e) = reg.times_supported(MilestoneId::M1, &events) {
+                panic!("loaded M1 timestamps must be supported by recorded events: {e}");
+            }
         }
 
         reg.milestones[MilestoneId::M1.index()].started = "1111111 2027-01-04T00:00Z".to_owned();

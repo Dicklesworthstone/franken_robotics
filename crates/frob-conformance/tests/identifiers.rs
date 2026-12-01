@@ -142,7 +142,7 @@ fn registries_valid_and_exact_counts() {
         "subsystem table must contain all 23 subsystems from N00-03"
     );
     assert_eq!(subs.chapter_codes.len(), 6);
-    assert_eq!(subs.admission_codes.len(), 14);
+    assert_eq!(subs.admission_codes.len(), 15);
 }
 
 #[test]

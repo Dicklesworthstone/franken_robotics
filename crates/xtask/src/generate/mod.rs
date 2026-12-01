@@ -211,6 +211,13 @@ pub const BUILTIN_GENERATORS: &[GeneratorRow] = &[
         run: run_honest_status_table,
     },
     GeneratorRow {
+        name: "gate-register-printout",
+        input_globs: &["registries/gates.toml"],
+        output_globs: &["docs/delivery/register/REGISTER.md"],
+        mode: GeneratorMode::Regenerate,
+        run: run_gate_register_printout,
+    },
+    GeneratorRow {
         name: "kernel-arithmetic",
         input_globs: &["registries/kernels.toml"],
         output_globs: &["kernels/**"],
@@ -949,6 +956,36 @@ fn run_honest_status_table(
         kind: OutputKind::ReadmeStatusBlock,
         marker: ExpectedMarker::ReadmeStatusMarkers,
         bytes: block.into_bytes(),
+    }]))
+}
+
+/// The printed gate register (`N40-02`, step 7): `docs/delivery/register/REGISTER.md` is a pure
+/// function of `registries/gates.toml`, so the printed tables cannot drift from the data the exit
+/// reviews query.
+fn run_gate_register_printout(
+    repo_root: &Path,
+    _inputs: &[PathBuf],
+) -> Result<GeneratorOutput, GeneratorError> {
+    let gates_path = repo_root.join("registries/gates.toml");
+    let bytes = fs::read(&gates_path).map_err(|e| GeneratorError {
+        rule: RULE_MISSING,
+        subject: "gate-register-printout".to_owned(),
+        path: "registries/gates.toml".to_owned(),
+        message: format!("failed to read registries/gates.toml: {e}"),
+        repair: "restore registries/gates.toml".to_owned(),
+    })?;
+    let md = status_table::print_register_bytes(&bytes).map_err(|e| GeneratorError {
+        rule: RULE_STATUS_INVALID,
+        subject: e.context.clone(),
+        path: "registries/gates.toml".to_owned(),
+        message: e.to_string(),
+        repair: "fix the invalid gate row in registries/gates.toml".to_owned(),
+    })?;
+    Ok(GeneratorOutput::Regenerated(vec![GeneratedFile {
+        rel_path: status_table::REGISTER_PRINTOUT_PATH.to_owned(),
+        kind: OutputKind::WholeFile,
+        marker: ExpectedMarker::LinePrefix("<!-- @generated"),
+        bytes: md.into_bytes(),
     }]))
 }
 

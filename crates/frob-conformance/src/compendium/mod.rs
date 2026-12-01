@@ -5,6 +5,7 @@
 //! and no oracle value is regenerated from candidate production code.
 
 pub mod d1;
+pub mod d10;
 pub mod d3;
 pub mod d4;
 pub mod d5;

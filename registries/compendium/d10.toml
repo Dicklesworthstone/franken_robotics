@@ -1,0 +1,58 @@
+# Mathematics compendium section D.10: Structure and life (bead N12-50).
+#
+# Exact mathematical formulas, validity domains, oracle entry points, law tests,
+# and negative controls for Appendix D.10, C-35, §31.7, §31.8, §31.11, and §31.18.
+# Validated by crates/frob-conformance/tests/compendium_registry.rs and rendered
+# into docs/math/compendium.md by examples/compendium_doc.rs.
+
+schema = "frob.compendium.section/1"
+section = "D.10"
+title = "Structure and life"
+expected_rows = 4
+
+[[row]]
+name = "Compliance sensitivity"
+statement = "With K(ρ) = Σ ρ_eᵖ·K_e and c = FᵀU subject to K(ρ)·U = F: ∂c/∂ρ_e = −p·ρ_eᵖ⁻¹·u_eᵀ·K_e·u_e"
+validity = "Self-adjoint, so no extra solve; p = 3 (DESIGN); a density filter fixes the length scale"
+used_in = ["C-35", "§31.7"]
+oracle = "frob_conformance::compendium::d10::two_spring_compliance_sensitivity"
+tests = ["d10_compliance_sensitivity_two_springs", "d10_sensitivity_matches_central_difference", "d10_dimensions_homogeneous"]
+negative_control = "d10_wrong_sign_sensitivity_caught"
+carried_by = ["SPEC-C-35"]
+arithmetic = "exact-rational"
+
+[[row]]
+name = "Two-bar truss"
+statement = "At fixed stress the volume of a symmetric two-bar truss under an apex load is proportional to 1/(sin θ·cos θ), least at 45°"
+validity = "The known answer for sizing"
+used_in = ["C-35", "§31.18"]
+oracle = "frob_conformance::compendium::d10::two_bar_truss_volume"
+tests = ["d10_two_bar_minimum_at_45", "d10_two_bar_ratio_30_vs_45"]
+negative_control = "d10_nc_two_bar_stopped_at_30"
+carried_by = ["SPEC-C-35"]
+arithmetic = "tolerance"
+tolerance = "1e-9 mm^3 relative volume"
+
+[[row]]
+name = "Cumulative fatigue damage"
+statement = "D = Σ nᵢ/N(Sᵢ) over rainflow cycles, with N(S) = (S/S₀)⁻ᵐ (Basquin); failure is predicted at D = 1"
+validity = "Linear rule: ignores load order; open half-cycles are carried between windows; every cycle-capacity figure is Estimated"
+used_in = ["C-35", "§31.8"]
+oracle = "frob_conformance::compendium::d10::cumulative_fatigue_damage"
+tests = ["d10_damage_half_plus_sixteenth", "d10_basquin_life_scaling", "d10_rainflow_residue_window_split", "d10_rainflow_windows_equal_whole_history"]
+negative_control = "d10_dropped_residue_counts_none"
+carried_by = ["SPEC-C-35"]
+evidence_class = "Estimated"
+arithmetic = "exact-rational"
+
+[[row]]
+name = "Tolerance stacks and allocation"
+statement = "Worst case Σ |aᵢ|·tᵢ; statistical (Σ aᵢ²·tᵢ²)^½. Minimizing Σ kᵢ/tᵢ under a stack limit gives tᵢ ∝ (kᵢ/aᵢ²)^⅓ for the statistical stack and tᵢ ∝ (kᵢ/|aᵢ|)^½ for the worst case"
+validity = "First-order sensitivities aᵢ = ∂f/∂xᵢ; a zero first-order sensitivity needs the second-order term"
+used_in = ["C-35", "§31.11"]
+oracle = "frob_conformance::compendium::d10::allocate_tolerances"
+tests = ["d10_tolerance_statistical_allocation", "d10_tolerance_worst_case_allocation", "d10_zero_sensitivity_flagged"]
+negative_control = "d10_equal_tolerances_cost_more"
+carried_by = ["SPEC-C-35"]
+arithmetic = "tolerance"
+tolerance = "1e-6 mm"

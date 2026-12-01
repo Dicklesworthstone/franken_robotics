@@ -112,6 +112,17 @@ Rows marked `compendium-only` in D.4: Motor envelope, Voltage limit and field we
 | Three-pose dyad | The fixed pivot O is the circumcentre of the moving pivot's positions: 2·(Pᵢ − P₁)·O = ‖Pᵢ‖² − ‖P₁‖² for i = 2, 3 | C-34 | Degenerate when the three positions are collinear | `frob_conformance::compendium::d6::three_pose_circumcentre` | `d6_three_pose_circumcentre` | `d6_nc_three_pose_collinear` | SPEC-C-34 | exact-rational |
 | Minimal failing ideal | Admissible sub-worlds are the order ideals of the edit set E; the search returns a failing ideal from which no single edit can be removed | C-28 | 1-minimal, not minimum; failure sets are not monotone; worst-case cost quadratic in \|E\| | `frob_conformance::compendium::d6::find_minimal_failing_ideal` | `d6_minimal_ideal_3_6`, `d6_non_monotone_grease_rug` | `d6_nc_minimal_ideal_not_minimum` | SPEC-C-28 | exact-rational |
 
+## D.10 Structure and life (4 rows)
+
+| Row | Statement | Used in | Validity | Oracle | Tests | Negative control | Carried by | Arithmetic |
+|---|---|---|---|---|---|---|---|---|
+| Compliance sensitivity | With K(ρ) = Σ ρ_eᵖ·K_e and c = FᵀU subject to K(ρ)·U = F: ∂c/∂ρ_e = −p·ρ_eᵖ⁻¹·u_eᵀ·K_e·u_e | C-35, §31.7 | Self-adjoint, so no extra solve; p = 3 (DESIGN); a density filter fixes the length scale | `frob_conformance::compendium::d10::two_spring_compliance_sensitivity` | `d10_compliance_sensitivity_two_springs`, `d10_sensitivity_matches_central_difference`, `d10_dimensions_homogeneous` | `d10_wrong_sign_sensitivity_caught` | SPEC-C-35 | exact-rational |
+| Two-bar truss | At fixed stress the volume of a symmetric two-bar truss under an apex load is proportional to 1/(sin θ·cos θ), least at 45° | C-35, §31.18 | The known answer for sizing | `frob_conformance::compendium::d10::two_bar_truss_volume` | `d10_two_bar_minimum_at_45`, `d10_two_bar_ratio_30_vs_45` | `d10_nc_two_bar_stopped_at_30` | SPEC-C-35 | tolerance (1e-9 mm^3 relative volume) |
+| Cumulative fatigue damage | D = Σ nᵢ/N(Sᵢ) over rainflow cycles, with N(S) = (S/S₀)⁻ᵐ (Basquin); failure is predicted at D = 1 | C-35, §31.8 | Linear rule: ignores load order; open half-cycles are carried between windows; every cycle-capacity figure is Estimated | `frob_conformance::compendium::d10::cumulative_fatigue_damage` | `d10_damage_half_plus_sixteenth`, `d10_basquin_life_scaling`, `d10_rainflow_residue_window_split`, `d10_rainflow_windows_equal_whole_history` | `d10_dropped_residue_counts_none` | SPEC-C-35 | exact-rational |
+| Tolerance stacks and allocation | Worst case Σ \|aᵢ\|·tᵢ; statistical (Σ aᵢ²·tᵢ²)^½. Minimizing Σ kᵢ/tᵢ under a stack limit gives tᵢ ∝ (kᵢ/aᵢ²)^⅓ for the statistical stack and tᵢ ∝ (kᵢ/\|aᵢ\|)^½ for the worst case | C-35, §31.11 | First-order sensitivities aᵢ = ∂f/∂xᵢ; a zero first-order sensitivity needs the second-order term | `frob_conformance::compendium::d10::allocate_tolerances` | `d10_tolerance_statistical_allocation`, `d10_tolerance_worst_case_allocation`, `d10_zero_sensitivity_flagged` | `d10_equal_tolerances_cost_more` | SPEC-C-35 | tolerance (1e-6 mm) |
+
+Rows marked `Estimated` in D.10: Cumulative fatigue damage.
+
 ## Pending sections
 
-Sections not yet landed: D.2, D.7, D.8, D.9, D.10.
+Sections not yet landed: D.2, D.7, D.8, D.9.

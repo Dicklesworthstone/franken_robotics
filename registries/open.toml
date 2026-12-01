@@ -350,3 +350,327 @@ adr = ""
 decision_digest = ""
 aliases = []
 confirmed_by_gate_register = false
+
+# ============================================================================
+# Part 2 (N41-OPEN2): Kinesis (6), Phylum (5), Traction (5)
+# ============================================================================
+
+[[open]]
+id = "OPEN-KIN-1"
+question = "The default physics step and Newton iteration budget"
+owner = "Kinesis lead"
+default = "2 ms; 4 iterations with warm start"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "measurement", ref = "The fidelity-throughput frontier at M2" }
+blocks = ["M2 fidelity-throughput frontier"]
+deadline = "M2"
+asked_at = "M1"
+note = "If the default physics step moves from 2 ms, every performance row is restated with its new decimation before any gate cites it (OPEN-PERF-4)"
+tracked_by = ""
+decision_bead = "N16a-16"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-KIN-2"
+question = "Whether sleeping and islands are worth their complexity for single-robot worlds on lockstep tiers"
+owner = "Kinesis lead"
+default = "No; islands are always formed under a transactional profile"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "measurement", ref = "The M2 profile" }
+blocks = ["M2 profile"]
+deadline = "M2"
+asked_at = "M1"
+note = ""
+tracked_by = ""
+decision_bead = "N16c-07"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-KIN-3"
+question = "Final contact and row capacities per workload"
+owner = "Kinesis lead"
+default = "The capacity table of the batched step (quadruped C = 32, R = 160; humanoid C = 64, R = 320; and the other reference workloads); overflow is flagged and the caller chooses refuse, reset or continue-flagged"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "gate", ref = "GATE-KIN-07" }
+blocks = ["GATE-KIN-07"]
+deadline = "M2"
+asked_at = "M1"
+note = "Capacities of the two reference workloads are also asked as OPEN-SPARK-3"
+tracked_by = ""
+decision_bead = "N16a-15"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-KIN-4"
+question = "Which law the strict profile runs by default once the hard-contact law is admitted"
+owner = "Kinesis lead"
+default = "The compliant default law with located events; the hard-contact law as a named variant"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "gate", ref = "GATE-TRAC-09" }
+blocks = ["nothing"]
+deadline = "M5"
+asked_at = "M4"
+note = "Blocks nothing; decided with GATE-TRAC-09"
+tracked_by = ""
+decision_bead = "N16c-09"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-KIN-5"
+question = "L_max (event bracketing depth), E_max (events per physics interval) and the retry budget of the transactional step"
+owner = "Kinesis lead"
+default = "16, 64 and 3; exhaustion refuses"
+default_effect = "refuses"
+decided_by = { kind = "measurement", ref = "The refusal rate on the standard battery at M1" }
+blocks = ["M1 transactional step battery"]
+deadline = "M1"
+asked_at = "M0"
+note = ""
+tracked_by = ""
+decision_bead = "N16a-09"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-KIN-6"
+question = "The created-energy bound per law and step"
+owner = "Kinesis lead"
+default = "1% of actuator work per episode"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "gate", ref = "GATE-FID-01" }
+blocks = ["GATE-FID-01"]
+deadline = "M2"
+asked_at = "M1"
+note = "Re-baselined once with GATE-FID-01; N16c-11 records docs/adr/ADR-KIN-OPEN-6.md and BLAKE3 decision_digest locked in registries/open.lock for BD-212"
+tracked_by = ""
+decision_bead = "N16c-11"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-PHYLUM-1"
+question = "The registered default bucket set and the padding-waste limit"
+owner = "Phylum lead"
+default = "Buckets {12, 18, 24, 36, 48, 64} degrees of freedom and 25% waste; beyond that the planner refuses (FROB-REF-741)"
+default_effect = "refuses"
+decided_by = { kind = "pilot", ref = "The M1 pilot of padding overhead and bucket count" }
+blocks = ["M2 bucket set"]
+deadline = "M2"
+asked_at = "M1"
+note = "Cross-references OPEN-SPARK-3 (same bucket set {12, 18, 24, 36, 48, 64}); the M1 pilot may revise the set for both chapters at once"
+tracked_by = ""
+decision_bead = "N17b-11"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-PHYLUM-2"
+question = "Run length per model, 16 or 32 worlds"
+owner = "Phylum lead"
+default = "32 on CUDA; the device's reported execution width on Metal"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "measurement", ref = "The M2 profile" }
+blocks = ["M2 profile"]
+deadline = "M2"
+asked_at = "M1"
+note = ""
+tracked_by = ""
+decision_bead = "N17b-11"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-PHYLUM-3"
+question = "The compute envelope for the head-to-head and for pretraining populations"
+owner = "Owner"
+default = "The one-device, one-hour rule, which admits the pilot and not the full experiment"
+default_effect = "removes-capability"
+decided_by = { kind = "owner", ref = "Owner compute-envelope decision for GATE-PHYLUM-03 (N17b-07)" }
+blocks = ["GATE-PHYLUM-03"]
+deadline = "M2"
+asked_at = "M1"
+note = "Default caps compute to E0 one-device/one-hour; KILL-PHYLUM is decided on the pilot alone"
+tracked_by = ""
+decision_bead = "N17b-07"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-PHYLUM-4"
+question = "Which incumbents and versions fill arms C and D of the head-to-head"
+owner = "Gauntlet lead"
+default = "None; the arms report not run"
+default_effect = "removes-capability"
+decided_by = { kind = "measurement", ref = "Frozen with the rival audit of the ten-fold test before any run" }
+blocks = ["Phylum head-to-head arms C and D"]
+deadline = "M2"
+asked_at = "M1"
+note = ""
+tracked_by = ""
+decision_bead = "N17b-08"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-PHYLUM-5"
+question = "Whether contact capacity needs its own bucket axis"
+owner = "Phylum lead"
+default = "No; one axis on degrees of freedom, with capacities from the largest member"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "measurement", ref = "Overflow and padding statistics at M2" }
+blocks = ["M2 overflow and padding review"]
+deadline = "M2"
+asked_at = "M1"
+note = ""
+tracked_by = ""
+decision_bead = "N17b-11"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-TRAC-1"
+question = "Dense bricks or a sparse brick tree for interior scenes at 1 cm"
+owner = "Traction lead"
+default = "Dense bricks with a coarse outer level"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "measurement", ref = "Measured memory at M3" }
+blocks = ["M3 interior scene memory budget"]
+deadline = "M3"
+asked_at = "M2"
+note = ""
+tracked_by = ""
+decision_bead = "N18b-37"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-TRAC-2"
+question = "The source of the effective patch radius r_eff: sample geometry, a pressure assumption per material, or a card field"
+owner = "Traction lead"
+default = "2a/3 from sample geometry (uniform pressure on a disk of radius a), overridden by a card"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "gate", ref = "GATE-TRAC-04" }
+blocks = ["GATE-TRAC-04"]
+deadline = "M2"
+asked_at = "M1"
+note = ""
+tracked_by = ""
+decision_bead = "N18a-27"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-TRAC-3"
+question = "Provenance for film and soil cards: which measured tables are admitted"
+owner = "Project lead"
+default = "Generic ranges labelled assumed, which keep every result Estimated"
+default_effect = "labels-result"
+decided_by = { kind = "owner", ref = "Owner film and soil card provenance decision (N18b-36)" }
+blocks = ["Claims of realism for wet floors and soft ground"]
+deadline = "M4"
+asked_at = "M3"
+note = "Asked of the owner at M3, one milestone before its M4 deadline, with OPEN-SINEW-1 and OPEN-SENS-4; blocks claims of realism for wet floors and soft ground, not validity"
+tracked_by = ""
+decision_bead = "N18b-36"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-TRAC-4"
+question = "The admission bound on scaled stiffness κ·u for f32 tiers"
+owner = "Traction lead"
+default = "0.05"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "gate", ref = "GATE-TRAC-10" }
+blocks = ["GATE-TRAC-10"]
+deadline = "M2"
+asked_at = "M1"
+note = ""
+tracked_by = ""
+decision_bead = "N18bp4-01"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-TRAC-5"
+question = "Witness-migration tolerances: δ_w and the largest normal rotation transported"
+owner = "Traction lead"
+default = "The sample radius and 30°; beyond them, reset with an event"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "measurement", ref = "The sill fixture at M1 (GATE-TRAC-06)" }
+blocks = ["GATE-TRAC-06"]
+deadline = "M1"
+asked_at = "M0"
+note = "Decided on the sill fixture at M1 (referee sill rows of GATE-TRAC-06)"
+tracked_by = ""
+decision_bead = "N18b-38"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false

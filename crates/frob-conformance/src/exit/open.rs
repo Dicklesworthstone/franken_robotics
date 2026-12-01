@@ -910,22 +910,55 @@ pub fn parse_and_validate_bytes(
             ));
         }
 
-        // Check previous snapshot tombstone immutability if provided.
+        // Check previous snapshot immutability if provided:
+        // 1) Tombstoned (`closed`/`decided`) identifiers cannot be reopened or reused (rule 5).
+        // 2) A row's fail-closed default cannot change without a recorded ADR (N41-OPEN2, rule 4).
         if let Some(prev_reg) = &opts.previous
             && let Some(prev_row) = prev_reg.resolve(&row.id)
-            && matches!(prev_row.status, OpenStatus::Closed | OpenStatus::Decided)
-            && (row.status == OpenStatus::Open || row.question != prev_row.question)
         {
-            return Err(OpenLoadError::new(
-                file,
-                Some(&row.id),
-                5,
-                HarnessReason::OpenIdReused,
-                format!(
-                    "closed/decided identifier `{}` cannot be reopened or reused for a different question",
-                    row.id
-                ),
-            ));
+            if matches!(prev_row.status, OpenStatus::Closed | OpenStatus::Decided)
+                && (row.status == OpenStatus::Open || row.question != prev_row.question)
+            {
+                return Err(OpenLoadError::new(
+                    file,
+                    Some(&row.id),
+                    5,
+                    HarnessReason::OpenIdReused,
+                    format!(
+                        "closed/decided identifier `{}` cannot be reopened or reused for a different question",
+                        row.id
+                    ),
+                ));
+            }
+            if row.default != prev_row.default {
+                if row.adr.trim().is_empty() || row.adr == prev_row.adr {
+                    return Err(OpenLoadError::new(
+                        file,
+                        Some(&row.id),
+                        4,
+                        HarnessReason::OpenClosedWithoutRecord,
+                        format!(
+                            "default for `{}` changed without recording a new ADR (`{}` -> `{}`)",
+                            row.id, prev_row.default, row.default
+                        ),
+                    ));
+                }
+                if opts.verify_records
+                    && let Some(r) = root
+                    && resolve_adr_file(r, &row.adr).is_none()
+                {
+                    return Err(OpenLoadError::new(
+                        file,
+                        Some(&row.id),
+                        4,
+                        HarnessReason::OpenClosedWithoutRecord,
+                        format!(
+                            "default for `{}` changed but ADR `{}` does not exist under workspace root",
+                            row.id, row.adr
+                        ),
+                    ));
+                }
+            }
         }
 
         // Rule 5: aliases resolve to exactly one row and never collide with primary IDs.
@@ -976,11 +1009,67 @@ pub fn parse_and_validate_bytes(
         rows.push(row);
     }
 
+    // Cross-question invariant (N41-OPEN2, N41-OPEN3): when both OPEN-PHYLUM-1 and
+    // OPEN-SPARK-3 are present, their recorded bucket sets `{...}` must match exactly.
+    if let (Some(&phylum_idx), Some(&spark_idx)) = (
+        id_to_index.get("OPEN-PHYLUM-1"),
+        id_to_index.get("OPEN-SPARK-3"),
+    ) {
+        let phylum_buckets = extract_bucket_set(&rows[phylum_idx].default);
+        let spark_buckets = extract_bucket_set(&rows[spark_idx].default);
+        if phylum_buckets.is_none() || phylum_buckets != spark_buckets {
+            return Err(OpenLoadError::new(
+                file,
+                Some("OPEN-PHYLUM-1"),
+                1,
+                HarnessReason::OpenRuleBroken,
+                format!(
+                    "bucket set mismatch between OPEN-PHYLUM-1 ({phylum_buckets:?}) and OPEN-SPARK-3 ({spark_buckets:?})"
+                ),
+            ));
+        }
+    }
+
     Ok(OpenRegister {
         rows,
         alias_to_id,
         id_to_index,
     })
+}
+
+/// Extract the first brace-delimited positive integer bucket set `{n1, n2, ...}` from a
+/// question's `default` text (used by the `OPEN-PHYLUM-1` / `OPEN-SPARK-3` cross-check).
+#[must_use]
+pub fn extract_bucket_set(text: &str) -> Option<Vec<u32>> {
+    let mut rest = text;
+    while let Some(open) = rest.find('{') {
+        let after_open = &rest[open + 1..];
+        let Some(close) = after_open.find('}') else {
+            break;
+        };
+        let inside = &after_open[..close];
+        let mut nums = Vec::new();
+        let mut ok = true;
+        for part in inside.split(',') {
+            let trimmed = part.trim();
+            if trimmed.is_empty() {
+                ok = false;
+                break;
+            }
+            match trimmed.parse::<u32>() {
+                Ok(v) if v > 0 => nums.push(v),
+                _ => {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        if ok && !nums.is_empty() {
+            return Some(nums);
+        }
+        rest = &after_open[close + 1..];
+    }
+    None
 }
 
 fn parse_row(
@@ -1622,6 +1711,17 @@ fn load_tracker_bead_keys(root: &Path) -> Option<BTreeSet<String>> {
     {
         found_any = true;
         for line in text.lines() {
+            if let Some(status) = extract_json_str_field(line, "\"status\":\"")
+                && matches!(
+                    status.to_ascii_lowercase().as_str(),
+                    "superseded" | "wontfix" | "tombstone"
+                )
+            {
+                continue;
+            }
+            if line.contains("\"superseded\"") {
+                continue;
+            }
             if let Some(id) = extract_json_str_field(line, "\"id\":\"") {
                 keys.insert(id);
             }
@@ -1678,10 +1778,10 @@ fn validate_rule_7_decision_bead(
     verify_decision_beads: bool,
     current_milestone: Option<Milestone>,
 ) -> Result<(), OpenLoadError> {
-    if row.status == OpenStatus::Closed || row.is_non_blocking() {
-        return Ok(());
-    }
     if row.decision_bead.trim().is_empty() {
+        if row.status == OpenStatus::Closed || row.is_non_blocking() {
+            return Ok(());
+        }
         return Err(OpenLoadError::new(
             file,
             Some(&row.id),
@@ -1703,10 +1803,13 @@ fn validate_rule_7_decision_bead(
             7,
             HarnessReason::OpenNoDecisionBead,
             format!(
-                "decision_bead `{}` does not exist in tracker export",
+                "decision_bead `{}` does not exist (or is superseded) in tracker export",
                 row.decision_bead
             ),
         ));
+    }
+    if row.status == OpenStatus::Closed || row.is_non_blocking() {
+        return Ok(());
     }
     if row.pending_decision_bead
         && let (Some(cur), Some(asked)) = (current_milestone, row.effective_asked_at())

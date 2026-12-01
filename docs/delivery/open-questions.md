@@ -4,7 +4,7 @@ Generated from `registries/open.toml` (`frob.open/1`); do not edit by hand.
 
 ## Summary
 
-- Rows: 71 (open=70, decided=0, defaulted=0, closed=1)
+- Rows: 91 (open=89, decided=0, defaulted=0, closed=2)
 
 ## ARENA
 
@@ -15,6 +15,31 @@ Generated from `registries/open.toml` (`frob.open/1`); do not edit by hand.
 | OPEN-ARENA-3 | The size and composition of the sealed world families, and who holds `qual:admin` (the qualification administrator scope) | The owner alone opens and closes campaigns; one sealed family per task family, sized for 20 requests at 256 clusters; no result is called qualified until a family exists | Project lead | blocks GATE-QUAL-01; decided by owner: Owner-signed decision record on the holders of `qual:admin` and the family sizing, carried into config/qualification.toml (N24c-13) | open | N24c-13 |
 | OPEN-ARENA-4 | Whether fixture 2's quadruped is the reference template or a dedicated minimal body | The reference template at a pinned `DesignId` | Arena lead | blocks GATE-ARENA-06; decided by adr: Record naming option A or B from the four measured inputs, accepted by the Arena lead or the owner (N24c-14) | open | N24c-14 |
 | OPEN-ARENA-5 | The guard band for boundary atoms on each backend | 2⁻²¹, with CPU re-evaluation of every flagged atom | Spark lead | blocks The device half of GATE-ARENA-03; decided by measurement: Zero final errors on the 65,536-row screen and the atom corpus on every backend, recorded as the M2 part of GATE-ARENA-03 (N24c-15) | open | N24c-15 |
+
+## AUGUR
+
+| Identifier | Question | Default | Owner | Blocks / Decided By | Status | Deciding Bead |
+|---|---|---|---|---|---|---|
+| OPEN-AUGUR-1 | Whether mission-file predicates are written in the requirement language of task files or reference its terms by identifier | Reference by identifier, so that there is one grammar | Arena lead | blocks GATE-AUGUR-01; decided by adr: Decision record of N25d-42: predicates reference requirement terms by identifier | open | N25d-42 |
+| OPEN-AUGUR-2 | Whether the linear programs are solved exactly over ℚ or in floating point with rational reconstruction | Floating point in the cone solver, basis reconstruction over ℚ, exact check; a failed reconstruction leaves the cell unresolved | Augur lead | blocks GATE-AUGUR-02; decided by measurement: GATE-AUGUR-02, from the reconstruction failure rate (N25d-43) | open | N25d-43 |
+| OPEN-AUGUR-3 | The measured sparsity of the constraint-to-parameter graph for the robot classes, and the coupled dimension that linkage closure adds | Region certificates are refused above six parameters | Augur lead | blocks GATE-AUGUR-09; decided by measurement: The constraint-to-parameter graph of the robot classes (N25e-27), read at GATE-AUGUR-09 | open | N25b-08 |
+| OPEN-AUGUR-4 | Whether a quantifier-elimination or satisfiability-modulo-theories engine is a production dependency or only a comparator outside the product | Comparator only; in-tree elimination for small linear systems | Owner | blocks The partial ten-fold gate at M3, KILL-AUGUR-TIE; decided by owner: Owner decision record ADR-OPEN-AUGUR-4, before the suite hash of the M3 partial gate is fixed (N25d-45) | open | N25d-45 |
+| OPEN-AUGUR-5 | Sound reachable tubes for contact-rich full-order cells, which no sibling provides | Constructive inclusion is limited to static, quasi-static, finite-game and low-dimensional smooth cells; contact-rich cells stay unresolved with `Tested` trajectories | Augur lead | blocks Inclusion verdicts on contact-rich cells; decided by measurement: Census of unresolved cells by cause on the M3 and M4 mission fixtures, with the re-survey of sibling owners (N25d-44) | open | N25d-44 |
+| OPEN-AUGUR-6 | Where the standard-library-only checking code lives, and who writes bundles | Settled by architecture decision ADR-WS-02: `frob-cert` defines and reads the bundle, `frob-lemma` writes it, `frob-verbs` runs the check before an answer returns | none | nothing; decided by adr: ADR-WS-02 | closed (ADR-WS-02) | BD-027 |
+| OPEN-AUGUR-7 | The exit code of a mission query that stops on budget with certified cells | Exit 2 with `resolution-unmet`; the certified cells and the unresolved remainder are returned, each cell complete in itself | Tether lead | blocks The registry entry of `mission.synthesize` at M1; decided by adr: Decision record of N25d-46 on the exit code | open | N25d-46 |
+| OPEN-AUGUR-8 | Who reviews the primitive equations in a bundle, and whether that review is recorded in the bundle | Unreviewed bundles say so in their flags and cannot be cited under the Proof claim outside the plan's fixtures | Lemma lead | blocks Citing a bundle under the Proof claim; decided by adr: Decision record of N25b-02, with the fail-closed unreviewed marker | open | N25b-02 |
+| OPEN-AUGUR-9 | Whether version 1 of the mission file expresses several decision makers with separate histories | The field accepts one decision maker; more than one is refused until the fifth delivery slice | Augur lead | blocks M8 exit; decided by adr: Decision record of N25d-47 | open | N25d-47 |
+| OPEN-AUGUR-10 | The compute and calendar envelope for the Moonshot slices (facility co-design, shared-controller information, geometric-phase locomotion, symmetry at contact) | None is funded before its pilot passes | Owner | blocks The M6 epic, The M8 epic; decided by owner: Owner decision per Moonshot item from the N25d-49 brief, recorded through the program queue | open | N25d-49 |
+| OPEN-AUGUR-11 | Whether a measure on unresolved sets is standardized (volume in a named chart) | No measure; the caller supplies one in `resolution`, and probability mass is reported only under a supplied weighting | Augur lead | nothing; decided by adr: N25d-48 takes the decision, from the considerations of N25a-33 | open | N25d-48 |
+
+## AUTOPSY
+
+| Identifier | Question | Default | Owner | Blocks / Decided By | Status | Deciding Bead |
+|---|---|---|---|---|---|---|
+| OPEN-AUTOPSY-1 | Default replicate count and perturbation sizes | 8 replicates at 10⁻¹², and 8 at 10⁻⁷ for interventions that change the outcome | Autopsy lead | blocks The attribution pilot; decided by adr: Decision record of N27b-13, from the attribution pilot | open | N27b-13 |
+| OPEN-AUTOPSY-2 | Whether one-at-a-time contrasts suffice, which would make pairs optional | Singles and pairs | Autopsy lead | blocks GATE-AUTOPSY-03; decided by adr: Decision record of N27b-13 | open | N27b-13 |
+| OPEN-AUTOPSY-3 | Lyapunov exponents of our own controllers and policies on our tiers, which set the usable fork horizon | Leads of at most 2 s, with the growth of placebo separation reported in every attribution | Cortex lead | nothing; decided by measurement: Growth of placebo separation G(W) on reference closed loops (N27b-22) | open | N27b-22 |
+| OPEN-AUTOPSY-4 | The size of the snapshot reservoir on each device | Sized by the budget estimator; every other fork point is reconstructed by replay | Chronicle lead | nothing; decided by adr: Carried in the considerations of N27b-27 | open | N27b-27 |
 
 ## CORTEX
 
@@ -76,6 +101,16 @@ Generated from `registries/open.toml` (`frob.open/1`); do not edit by hand.
 | OPEN-MARROW-1 | Whether to canonicalize quaternion sign in stored state | No; state stays continuous and observations use sign-invariant features | Marrow lead | blocks GATE-MARROW-01; decided by gate: GATE-MARROW-01 | open | N13-09 |
 | OPEN-MARROW-2 | Whether exact field arithmetic extends to radial designs with n above 12 | No; such designs are symmetric by construction, and imported ones use the tolerance route with a Tested label | Marrow lead | nothing; decided by measurement: exact arithmetic benchmark | open | carried in considerations |
 | OPEN-MARROW-3 | Whether the exact fallback of guarded predicates may use 64-bit integers where a backend offers them | 32-bit limbs everywhere, so the three backends run the same integer program | Marrow lead | blocks GATE-MARROW-05; decided by gate: GATE-MARROW-05 | open | N13-31 |
+
+## NEMESIS
+
+| Identifier | Question | Default | Owner | Blocks / Decided By | Status | Deciding Bead |
+|---|---|---|---|---|---|---|
+| OPEN-NEMESIS-1 | Sources for the legality bounds of interiors | Bounds are `assumed`, and counterexamples say so | Project lead | blocks Claims that a counterexample is realistic; decided by owner: Owner decision on cited sources for the legality bounds of interiors (N26b-19; decided with OPEN-HAB-1, N19c-30) | open | N26b-19 |
+| OPEN-NEMESIS-2 | The distress score when the requirement margin is flat until shortly before failure | No splitting for that requirement; crude sampling | Nemesis lead | blocks GATE-NEMESIS-05; decided by measurement: Experiment choosing a distress score for flat-margin requirements (N26b-20), read at GATE-NEMESIS-05 | open | N26b-20 |
+| OPEN-NEMESIS-3 | The compute envelope for a 10⁻⁶ claim, which exceeds the one-hour job rule | Certify to 10⁻⁵ and report 10⁻⁶ as `Estimated` | Project lead | blocks Any certified rate below 10⁻⁵; decided by owner: Owner ruling on the envelope for a 10⁻⁶ certification, with the arithmetic at measured throughput (N26b-21) | open | N26b-21 |
+| OPEN-NEMESIS-4 | The sample caps of 10⁶ in the siblings `fs-eproc` and `fs-uq`, and the absence of splitting upstream | Our own exact binomial bound for larger counts; upstream work items FD-FSIM-18 and FD-FSIM-19 are open and no milestone waits on them | Airlock lead | nothing; decided by adr: Admission tests and interim decision of N26b-22 | open | N26b-22 |
+| OPEN-NEMESIS-5 | How a hard-world set is carried across a change of robot class or task version | A set belongs to one class and one task version; worlds are re-promoted before they enter another | Arena lead | nothing; decided by adr: Decision and re-promotion path of N26b-23 | open | N26b-23 |
 
 ## PHYLUM
 

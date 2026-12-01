@@ -2213,6 +2213,64 @@ pub fn check_qualified_claim_allowed(
     ))
 }
 
+/// Lowest failure rate certifiable while `OPEN-NEMESIS-3` is at its default (`N41-OPEN5`): 10⁻⁵.
+pub const NEMESIS_3_DEFAULT_LOWEST_CERTIFIED_RATE: f64 = 1e-5;
+
+/// Claim check for `OPEN-NEMESIS-3` (`N41-OPEN5`, §42.2): while the row is not `decided`, the
+/// default certifies down to 10⁻⁵ and reports lower rates as `Estimated`, so a certified
+/// failure rate below 10⁻⁵ is refused. A register without the row refuses too.
+pub fn check_certified_failure_rate_allowed(
+    reg: &OpenRegister,
+    certified_rate: f64,
+) -> Result<(), OpenLoadError> {
+    if certified_rate >= NEMESIS_3_DEFAULT_LOWEST_CERTIFIED_RATE {
+        return Ok(());
+    }
+    let status = reg.resolve("OPEN-NEMESIS-3").map(|row| row.status);
+    if status == Some(OpenStatus::Decided) {
+        return Ok(());
+    }
+    Err(OpenLoadError::new(
+        OPEN_PATH,
+        Some("OPEN-NEMESIS-3"),
+        2,
+        HarnessReason::OpenDefaultAddsClaim,
+        format!(
+            "a certified failure rate of {certified_rate:e} is refused while OPEN-NEMESIS-3 is `{}` (default: certify to 1e-5 and report lower rates as `Estimated`)",
+            status.map_or("absent", OpenStatus::as_str)
+        ),
+    ))
+}
+
+/// Most parameters a region certificate may span while `OPEN-AUGUR-3` is at its default
+/// (`N41-OPEN5`): six.
+pub const AUGUR_3_DEFAULT_MAX_REGION_PARAMETERS: usize = 6;
+
+/// Claim check for `OPEN-AUGUR-3` (`N41-OPEN5`): while the row is not `decided`, region
+/// certificates are refused above six parameters. A register without the row refuses too.
+pub fn check_region_certificate_allowed(
+    reg: &OpenRegister,
+    parameters: usize,
+) -> Result<(), OpenLoadError> {
+    if parameters <= AUGUR_3_DEFAULT_MAX_REGION_PARAMETERS {
+        return Ok(());
+    }
+    let status = reg.resolve("OPEN-AUGUR-3").map(|row| row.status);
+    if status == Some(OpenStatus::Decided) {
+        return Ok(());
+    }
+    Err(OpenLoadError::new(
+        OPEN_PATH,
+        Some("OPEN-AUGUR-3"),
+        2,
+        HarnessReason::OpenDefaultAddsClaim,
+        format!(
+            "a region certificate over {parameters} parameters is refused while OPEN-AUGUR-3 is `{}` (default: refused above {AUGUR_3_DEFAULT_MAX_REGION_PARAMETERS})",
+            status.map_or("absent", OpenStatus::as_str)
+        ),
+    ))
+}
+
 fn read_removed_capability_from_adr(root: &Path, row: &OpenQuestionRow) -> String {
     if let Some(path) = resolve_adr_file(root, &row.adr)
         && let Ok(text) = fs::read_to_string(&path)

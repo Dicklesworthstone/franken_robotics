@@ -112,6 +112,18 @@ Rows marked `compendium-only` in D.4: Motor envelope, Voltage limit and field we
 | Three-pose dyad | The fixed pivot O is the circumcentre of the moving pivot's positions: 2·(Pᵢ − P₁)·O = ‖Pᵢ‖² − ‖P₁‖² for i = 2, 3 | C-34 | Degenerate when the three positions are collinear | `frob_conformance::compendium::d6::three_pose_circumcentre` | `d6_three_pose_circumcentre` | `d6_nc_three_pose_collinear` | SPEC-C-34 | exact-rational |
 | Minimal failing ideal | Admissible sub-worlds are the order ideals of the edit set E; the search returns a failing ideal from which no single edit can be removed | C-28 | 1-minimal, not minimum; failure sets are not monotone; worst-case cost quadratic in \|E\| | `frob_conformance::compendium::d6::find_minimal_failing_ideal` | `d6_minimal_ideal_3_6`, `d6_non_monotone_grease_rug` | `d6_nc_minimal_ideal_not_minimum` | SPEC-C-28 | exact-rational |
 
+## D.7 Estimation, control and safety (7 rows)
+
+| Row | Statement | Used in | Validity | Oracle | Tests | Negative control | Carried by | Arithmetic |
+|---|---|---|---|---|---|---|---|---|
+| Invariant error | η = X̂⁻¹·X; for group-affine dynamics log η obeys a linear equation | C-13, §22.3 | Noise enters to first order; with biases and delays the filter is labelled imperfect-invariant | `frob_conformance::compendium::d7::so3_invariant_error_step` | `d7_invariant_error_state_independent_on_so3`, `d7_invariant_error_conjugated_log_linear` | `d7_additive_error_state_dependent` | SPEC-C-13 | exact-rational |
+| Attitude error | e_R = ½·(R_dᵀ·R − Rᵀ·R_d)^∨ | C-13 | Almost-global; excludes rotations by π from the target | `frob_conformance::compendium::d7::attitude_error_f64` | `d7_attitude_error_sin_theta`, `d7_attitude_error_zero_at_pi` | `d7_nc_attitude_error_near_pi` | SPEC-C-13 | tolerance (1e-12 rad) |
+| Requirement robustness | An atom ψ(x) ≥ 0 with declared scale s has ρ = ψ/s; conjunction is min, disjunction max, negation −ρ; G_[0,T] φ at time 0 equals H_[0,T] φ at time T | C-30, §24.5 | ρ > 0 implies satisfaction, ρ < 0 violation, ρ = 0 decides nothing; an uncovered window yields undetermined (§24.5) | `frob_conformance::compendium::d7::always_future_bruteforce` | `d7_robustness_sound_vs_boolean`, `d7_streaming_deque_equals_bruteforce`, `d7_unit_normalization_binding_atom`, `d7_bounded_future_equals_past_at_horizon` | `d7_truncated_window_undetermined` | SPEC-C-30 | exact-rational |
+| Energy budget | ½·m_cap·v² + ∫ max(P_elec, 0) dt + E_stored + E_gravity + E_other + E_reserve ≤ W_abs,min | C-31, §22.11, T-28 | Needs a physical guide with an absorber on every forward path; passive contact with any μ ≥ 0 only dissipates. Covers stops and guided contacts, not balance | `frob_conformance::compendium::d7::energy_budget_evaluate` | `d7_energy_budget_tray_cart`, `d7_energy_budget_cutoff_limits`, `d7_energy_sill_exclusion` | `d7_nc_energy_budget_without_gravity` | SPEC-C-31 | exact-rational |
+| Tube inclusion | R_mn((K_m ⊕ E) ∩ G_mn, D) ⊆ K_n ⊖ (−E) for every simultaneously enabled guard G_mn, for cells of measured states with true = measured + e, e ∈ E | C-31, §22.11 | Subsystems of at most four reduced states; the reduction is a monitored assumption | `frob_conformance::compendium::d7::tube_inclusion_holds_1d` | `d7_tube_inclusion_interval_fixture` | `d7_tube_erosion_sign` | SPEC-C-31 | exact-rational |
+| Single-row shield | u(λ) = clip(u_π + λ·R⁻¹·a, lo, hi) is piecewise linear in λ with at most 2n breakpoints; the answer is the least λ ≥ 0 with aᵀu(λ) ≥ b | C-31, §22.12 | Diagonal metric R; quantifier order ∃u ∀(w, e). Projecting and then clipping is wrong | `frob_conformance::compendium::d7::single_row_shield_exact` | `d7_shield_breakpoints_fixture`, `d7_shield_at_most_2n_breakpoints` | `d7_project_then_clip_is_wrong` | SPEC-C-31 | exact-rational |
+| Residual risk of a shield | Per episode at most E[N_breach]·δ₁ + P(N_alarm ≥ 1)·δ₂ + δ₃, with δ₂ the probability that an episode with at least one alarm ends in a violation | C-31, §22.12 | δ₁ needs independent hidden-state labels; the bound does not survive a shift that moves δ₁ | `frob_conformance::compendium::d7::residual_risk_evaluate` | `d7_residual_risk_bound_holds` | `d7_delta1_needs_independent_labels` | SPEC-C-31 | exact-rational |
+
 ## D.10 Structure and life (4 rows)
 
 | Row | Statement | Used in | Validity | Oracle | Tests | Negative control | Carried by | Arithmetic |
@@ -125,4 +137,4 @@ Rows marked `Estimated` in D.10: Cumulative fatigue damage.
 
 ## Pending sections
 
-Sections not yet landed: D.2, D.7, D.8, D.9.
+Sections not yet landed: D.2, D.8, D.9.

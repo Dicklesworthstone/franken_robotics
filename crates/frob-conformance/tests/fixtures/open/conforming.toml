@@ -1,3 +1,5 @@
+# synthetic
+#
 # Conforming fixture open-question register for N41-03 unit tests (exit_open.rs).
 # Copies real §42 question text for OPEN-CORTEX-1, the six priority questions,
 # the four settled-at-entry rows, the four gate-register-confirmed rows,

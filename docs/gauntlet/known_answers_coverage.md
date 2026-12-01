@@ -6,10 +6,16 @@ Authority: `crates/frob-conformance/registry/known_answers.toml`.
 
 | Chapter | KA rows | Numbers | No stated control | Tolerance to set |
 |---|---:|---|---:|---:|
-| **Total** | **0** | — | **0** | **0** |
+| Part 0. Document control | 2 | KA-001 to KA-002 | 0 | 1 |
+| §1 What exists, what is missing, what this is | 6 | KA-003 to KA-008 | 0 | 3 |
+| §2 The ten-fold thesis | 8 | KA-009 to KA-016 | 7 | 0 |
+| §4 Bets, each with its falsifier | 2 | KA-017 to KA-018 | 0 | 0 |
+| §7 North-Star scenarios | 8 | KA-019 to KA-026 | 7 | 0 |
+| §8 The seven claims and the claim product | 6 | KA-027 to KA-032 | 0 | 0 |
+| **Total** | **32** | KA-001 to KA-032 | **14** | **4** |
 
-By tier: G0 0 rows, G1 0, G2 0, G3 0, G4 0, G5 0 (sum 0).
+By tier: G0 7 rows, G1 25, G2 0, G3 0, G4 0, G5 0 (sum 32).
 
-By eligibility: eligible 0, obligation: tolerance 0, obligation: control 0, obligation: derivation 0, obligation: rerun 0, flagged: unreconciled 0, conditional 0.
+By eligibility: eligible 0, obligation: tolerance 4, obligation: control 28, obligation: derivation 0, obligation: rerun 0, flagged: unreconciled 0, conditional 0.
 
 Shared-fixture `same_as` links: total 0 (printed 0, registry-only 0).

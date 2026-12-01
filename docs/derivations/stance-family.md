@@ -1,0 +1,72 @@
++++
+[[row]]
+id = "KA-019"
+tests = ["ka_part0_8::stance_rows_recompute (N00-KA)", "stance_inner_set_bundle (NS-13)", "stance_verify_offline (BD-130)"]
+carrier = "NS-13, BD-130"
+owing = "N00p1-13"
+
+[[row]]
+id = "KA-020"
+tests = ["ka_part0_8::stance_rows_recompute (N00-KA)", "stance_exclusion_dual_witness (NS-13)", "stance_exclusion_verify_offline (BD-130)"]
+carrier = "NS-13, BD-130"
+owing = "N00p1-13"
+
+[[row]]
+id = "KA-021"
+tests = ["ka_part0_8::stance_rows_recompute (N00-KA)", "stance_quarter_meter_allocation (NS-13)"]
+carrier = "NS-13"
+owing = "N00p1-13"
+
+[[row]]
+id = "KA-022"
+tests = ["ka_part0_8::stance_rows_recompute (N00-KA)", "stance_passive_spring_revalidate (NS-13)"]
+carrier = "NS-13"
++++
+
+# North-Star Static-Stance Family (`stance-family`, KA-019 to KA-022)
+
+- **Authority:** §7 `NS-13`, Appendix M.5, `N00-KA`.
+
+## Problem geometry and equilibrium equations (DESIGN arithmetic)
+
+Four point feet lie at `(+a, +b)`, `(+a, −b)`, `(−a, +b)`, `(−a, −b)` with `a = 1/3 m` and free
+half-width `b > 0`. Total vertical load is `W = 400 N`; the centre of mass ranges over the rectangle
+`[−0.150, +0.150] m × [−0.075, +0.075] m` (worst-case corner `(x_c, y_c) = (3/20, 3/40) m`).
+Each foot's commanded normal force is bounded by `0 ≤ f_i ≤ 160 N`.
+
+Static equilibrium at the worst-case corner `(3/20, 3/40) m`:
+1. Vertical force: `f_1 + f_2 + f_3 + f_4 = 400`
+2. Pitch moment: `a·(f_1 + f_2 − f_3 − f_4) = 400·(3/20) = 60` ⇒ `f_1 + f_2 − f_3 − f_4 = 180`
+   ⇒ `f_1 + f_2 = 290`, `f_3 + f_4 = 110`.
+3. Roll moment: `b·(f_1 − f_2 + f_3 − f_4) = 400·(3/40) = 30` ⇒ `f_1 − f_2 + f_3 − f_4 = 30/b`
+   ⇒ `f_1 + f_3 = 200 + 15/b`, `f_2 + f_4 = 200 − 15/b`.
+
+Eliminating `f_2` and `f_3` yields the exact one-parameter family in `f_4`:
+
+```text
+f_1 = 90 + 15/b + f_4
+f_2 = 200 − 15/b − f_4
+f_3 = 110 − f_4
+f_4 = f_4
+```
+
+## Exact truths (`KA-019` to `KA-022`)
+
+- **`KA-019` (inner set, `b ≥ 3/14 m`):** Feasibility requires `f_4 ≥ 0` and `f_1 ≤ 160`, i.e.,
+  `90 + 15/b ≤ 160` ⇔ `15/b ≤ 70` ⇔ `30/b ≤ 140` ⇔ `b ≥ 3/14 m`.
+  At the boundary `b = 3/14 m` (`15/b = 70`), `f_4 = 0` is forced, giving the unique witness
+  `(160, 130, 110, 0) N` with zero reserve on two box constraints (`f_1 = 160`, `f_4 = 0`).
+- **`KA-020` (exclusion, `b < 3/14 m`):** For any `b < 3/14 m`, `f_1 = 90 + 15/b + f_4 ≥ 90 + 15/b > 160`,
+  certified by the LP dual vector witnessing `f_1 − f_4 = 90 + 15/b`. At `b = 0.20 m = 1/5 m`,
+  `min max_i f_i = 90 + 75 = 165 N > 160 N`.
+- **`KA-021` (commanded allocation at `b = 1/4 m`):** At `b = 1/4 m` (`15/b = 60`), choosing `f_4 = 5 N`
+  yields the interior witness `(155, 135, 105, 5) N`, satisfying all three equilibrium equations and
+  `0 ≤ f_i ≤ 160 N` with `5 N` reserve.
+- **`KA-022` (passive equal-spring amendment at `b = 1/4 m`):** Four identical linear springs under a rigid
+  deck produce the affine load distribution
+  `f(x_i, y_i) = W/4 + (M_y / (4 a²)) x_i + (M_x / (4 b²)) y_i = 100 ± 45 ± 30 N`, giving
+  `(175, 115, 85, 25) N`. Because `175 N > 160 N`, `result.revalidate` withdraws the earlier inner set.
+
+## Obligation status
+
+- `KA-019`, `KA-020`, `KA-021` have `control = none stated`; `N00p1-13` supplies their controls at M1.

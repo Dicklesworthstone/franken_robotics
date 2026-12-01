@@ -120,7 +120,7 @@ fn write_scratch_pilot(root: &Path, id: &str, status: &str) {
         work_package = \"WP-37\"\n\
         milestone = \"M0\"\n\
         protocol = {{ path = \"{proto_rel}\", blake3 = \"{ph}\", frozen = \"2026-11-24\", ledger_seq = \"10\" }}\n\
-        falsifier = \"measured value differs from printed plan-time figure\"\n\
+        falsifier = \"measured value differs in 1 or more cells from printed plan-time figure\"\n\
         ceiling = {{ statement = \"analytic ceiling\", value = \"2x\", basis = \"exact\" }}\n\
         fallback = {{ ships = \"exact fallback\", tier = \"S\", kill_gate = \"KILL-PT\" }}\n\
         cost = {{ cpu_core_h = \"1\", gpu_h = \"0\", wall_h = \"0.5\", envelope = \"default\" }}\n\

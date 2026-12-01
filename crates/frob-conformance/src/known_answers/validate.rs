@@ -1069,8 +1069,12 @@ fn validate_rows_inner(
         let deriv = deriv_cache.get(&deriv_key).and_then(Option::as_ref);
         let derivation_hash = deriv.map(|d| d.body_hash.clone());
 
-        // Conditional rows take precedence over every other field (`N38a-12` DESIGN).
-        if let Some(cond) = deriv.and_then(|d| d.front_matter.conditional_on.as_ref()) {
+        // Conditional rows take precedence over every other field (`N38a-12` DESIGN),
+        // provided the derivation file actually serves this row.
+        if let Some(cond) = deriv
+            .filter(|d| d.front_matter.serves_row(row))
+            .and_then(|d| d.front_matter.conditional_on.as_ref())
+        {
             let elig = Eligibility::Conditional(cond.raw.clone());
             eligibility_counts.conditional += 1;
             row_reports.push(RowReport {

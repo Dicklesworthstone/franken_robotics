@@ -119,6 +119,15 @@ fn d5_equivariance_mirrored_fixture() {
                 u: [r(-1, 3), r(7, 2)],
             },
         ),
+        (
+            PlanarTwoBodyState {
+                q: [r(1, 2), r(-1, 3)],
+                v: [r(-2, 3), r(3, 4)],
+            },
+            PlanarTwoBodyControl {
+                u: [r(2, 5), r(-5, 6)],
+            },
+        ),
     ];
 
     for (x, u) in &cases {
@@ -129,11 +138,13 @@ fn d5_equivariance_mirrored_fixture() {
         let rhs_m = planar_two_body_mass_matrix(&params, &mirror_q(&x.q));
         assert_eq!(lhs_m, rhs_m, "mass matrix must satisfy ρ M(q) ρᵀ = M(ρ q)");
 
-        // Step equivariance: f(ρ_X x, ρ_U u) == ρ_X f(x, u) across multiple steps.
+        // Step equivariance: f(ρ_X x, ρ_U u) == ρ_X f(x, u) across 2 composed exact-rational
+        // steps (kept at 2 steps because the nonlinear degree-11 rational map grows bit-length
+        // by ~11x per step in exact BigNat arithmetic).
         let mut x_orig = x.clone();
         let mut x_mir = mirror_state(x);
         let u_mir = mirror_control(u);
-        for _ in 0..4 {
+        for _ in 0..2 {
             x_orig = planar_two_body_step(&params, &x_orig, u);
             x_mir = planar_two_body_step(&params, &x_mir, &u_mir);
             assert_eq!(
@@ -179,7 +190,8 @@ fn d5_equivariance_mirrored_fixture() {
         "Equivariance of the dynamics",
         "frob_conformance::compendium::d5::planar_two_body_step",
         true,
-        "4-step mirror equivariance + inertia + axial (-P a) exact".into(),
+        "2-step mirror equivariance across 3 nonlinear states + inertia + axial (-P a) exact"
+            .into(),
         "f(rho_X x, rho_U u) == rho_X f(x, u) and rho M(q) rho^T == M(rho q)".into(),
         None,
         None,

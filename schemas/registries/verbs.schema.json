@@ -43,7 +43,7 @@
           "capabilities": { "type": "array", "items": { "type": "string", "minLength": 1 } },
           "input_schema": { "type": "string", "pattern": "^frob(\\.[a-z0-9-]+)+/[1-9][0-9]*$" },
           "output_schema": { "type": "string", "pattern": "^frob(\\.[a-z0-9-]+)+/[1-9][0-9]*$" },
-          "refusals": { "type": "array", "items": { "type": "string", "pattern": "^FROB-REF-[0-9]{3}$" } },
+          "refusals": { "type": "array", "items": { "type": "string", "pattern": "^FROB-REF-[1-9][0-9]{2,3}$" } },
           "idempotent": { "type": "boolean" },
           "cost_model": { "type": "string", "minLength": 1 },
           "first_milestone": { "type": "string", "enum": ["M0", "M1", "M2", "M3", "M4", "M5", "M6", "M7", "M8"] },

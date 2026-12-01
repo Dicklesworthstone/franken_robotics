@@ -1058,3 +1058,387 @@ adr = ""
 decision_digest = ""
 aliases = []
 confirmed_by_gate_register = false
+
+# ============================================================================
+# Part 4 (N41-OPEN4): Reflex (4), gaits (2), shields (2), Cortex (6), Arena (5)
+# ============================================================================
+
+[[open]]
+id = "OPEN-REFLEX-1"
+question = "Whether the predictive controller runs on device"
+owner = "Reflex lead"
+default = "The single-step program on every tier; the predictive controller on CPU tiers only until measured"
+default_effect = "removes-capability"
+decided_by = { kind = "measurement", ref = "End-state agreement, digest invariance, added step cost and memory per device family, measured against the CPU tiers (N22c-50)" }
+blocks = ["M3 exit"]
+deadline = "M3"
+asked_at = "M2"
+note = "Until the ADR exists, the predictive controller on a device tier is answered `not-synthesizable` (N22a-21)"
+tracked_by = ""
+decision_bead = "N22c-50"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-REFLEX-2"
+question = "The rank-agreement thresholds of GATE-REFLEX-04: the pair (0.7, 0.5) or the pair (0.6, 0.3)"
+owner = "Reflex lead"
+default = "The stricter pair (0.7 to select, 0.5 to discard), fixed before data; until the gate has run the baseline rung discards only"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "adr", ref = "ADR fixing the pair before the first rank-agreement measurement on the project's engine (N22c-51)" }
+blocks = ["GATE-REFLEX-04"]
+deadline = "M3"
+asked_at = "M2"
+note = "Default confirmed by the gate register: GATE-REFLEX-04 fixes 0.7 to select and 0.5 to discard before data; open only to new evidence"
+tracked_by = ""
+decision_bead = "N22c-51"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = true
+
+[[open]]
+id = "OPEN-REFLEX-3"
+question = "The learned residual's authority ρ per channel"
+owner = "Reflex lead"
+default = "0.3 of range"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "adr", ref = "ADR stating ρ, the saturation flag threshold and the evidence, before GATE-REFLEX-05's digests are recorded (N22c-52)" }
+blocks = ["GATE-REFLEX-05"]
+deadline = "M3"
+asked_at = "M2"
+note = ""
+tracked_by = ""
+decision_bead = "N22c-52"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-REFLEX-4"
+question = "Whether screening by the sampling controller needs a 4 ms planning step"
+owner = "Reflex lead"
+default = "20 ms, labelled in the controller identity, with results flagged `model-privileged`"
+default_effect = "labels-result"
+decided_by = { kind = "measurement", ref = "Paired comparison of the 20 ms and 4 ms planning steps, 90 episodes each (N22c-53)" }
+blocks = ["GATE-REFLEX-06"]
+deadline = "M4"
+asked_at = "M3"
+note = ""
+tracked_by = ""
+decision_bead = "N22c-53"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-GAIT-1"
+question = "When the referee route for gait orbits is built"
+owner = "Kinesis lead, with upstream"
+default = "Compliant tiers only"
+default_effect = "removes-capability"
+decided_by = { kind = "adr", ref = "ADR-OPEN-GAIT-2 records OPEN-GAIT-1's default with OPEN-GAIT-2's answer (N22c-54)" }
+blocks = ["nothing"]
+deadline = "M4"
+asked_at = "M3"
+note = "Nothing on the critical path waits on it; the deadline is the gait work's own milestone, and the decision bead is OPEN-GAIT-2's"
+tracked_by = ""
+decision_bead = "N22c-54"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-GAIT-2"
+question = "The norm and tolerance for impact-order sensitivity"
+owner = "Reflex lead"
+default = "The mass norm and 1% of the pre-impact speed"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "adr", ref = "ADR-OPEN-GAIT-2, written before GATE-GAIT-02 is measured (N22c-54)" }
+blocks = ["GATE-GAIT-02"]
+deadline = "M4"
+asked_at = "M3"
+note = ""
+tracked_by = ""
+decision_bead = "N22c-54"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-SHIELD-1"
+question = "Where absorber envelopes come from before any bench data exist"
+owner = "Sinew lead, with Ground"
+default = "`assumed` cards and `Estimated` claims"
+default_effect = "labels-result"
+decided_by = { kind = "adr", ref = "ADR-OPEN-SHIELD-1 naming the admitted sources and the envelope-forming rule (N22b-17)" }
+blocks = ["Any energy claim above `Estimated`"]
+deadline = "M4"
+asked_at = "M3"
+note = "Nothing in M4 waits on it; until decided an `assumed` absorber yields `Estimated` and a request for more is refused (FROB-REF-451)"
+tracked_by = ""
+decision_bead = "N22b-17"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-SHIELD-2"
+question = "The calibration level α and the per-episode violation budget of runtime shields"
+owner = "Owner"
+default = "α = 10⁻³ and a budget of 10⁻³ per episode"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "owner", ref = "Owner decision record ADR-OPEN-SHIELD-2, signed before the first gate episode of GATE-SHIELD-03 or GATE-SHIELD-04 (N22b-27)" }
+blocks = ["GATE-SHIELD-03", "GATE-SHIELD-04"]
+deadline = "M3"
+asked_at = "M2"
+note = "Asked of the owner at M2, one milestone before its M3 deadline, so that M4 work starts with the numbers fixed; default cost: calibration needs at least 999 episodes and stating the bound about 12,000 to 15,000 labelled episodes, and a shield whose stated bound exceeds the budget is not admitted and runs only as monitors and alarms"
+tracked_by = ""
+decision_bead = "N22b-27"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-CORTEX-1"
+question = "The compute envelope for family-policy pretraining"
+owner = "Owner"
+default = "No pretraining"
+default_effect = "removes-capability"
+decided_by = { kind = "owner", ref = "Owner decision on the pretraining envelope from the N23b-24 memo; the record's hash is the admission approval token" }
+blocks = ["GATE-CORTEX-11", "Every use of a family policy"]
+deadline = "M3"
+asked_at = "M2"
+note = "Asked of the owner at M2, one milestone before its M3 deadline; M4 needs the answer on its first day; proposal: one class (quadruped), 200 designs, at most 60 GPU-hours of pretraining and 40 for specialists, on the two-GPU machine; default cost: no family policy exists and M4 exits in its variant with specialists and inheritance"
+tracked_by = ""
+decision_bead = "N23b-24"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-CORTEX-2"
+question = "The default action law"
+owner = "Cortex lead"
+default = "`latent-then-limit`"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "measurement", ref = "Five paired seeds per action law on ordinary and tight bounds, recorded in the defaults file with the decision hash (N23b-25)" }
+blocks = ["GATE-CORTEX-07"]
+deadline = "M2"
+asked_at = "M1"
+note = "Until decided every training receipt states `action_law: latent-then-limit (default, OPEN-CORTEX-2 undecided)`"
+tracked_by = ""
+decision_bead = "N23b-25"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-CORTEX-3"
+question = "The reset schedule for lineages (depth k and audit rate m)"
+owner = "Cortex lead"
+default = "k = 5 and m = 8"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "adr", ref = "Record with the per-depth ratio table from the inheritance pilot's chain, or the provisional ratification of the default (N23a-29)" }
+blocks = ["GATE-CORTEX-13"]
+deadline = "M4"
+asked_at = "M3"
+note = ""
+tracked_by = ""
+decision_bead = "N23a-29"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-CORTEX-4"
+question = "The adapter's transport: shared device views, or one copy per step across a process boundary"
+owner = "Tether lead"
+default = "One charged copy per step"
+default_effect = "removes-capability"
+decided_by = { kind = "adr", ref = "ADR-OPEN-CORTEX-4, with the measured copy share on the reference task and the binding question OPEN-WS-5 (N23b-27)" }
+blocks = ["GATE-CORTEX-16"]
+deadline = "M3"
+asked_at = "M2"
+note = ""
+tracked_by = ""
+decision_bead = "N23b-27"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-CORTEX-5"
+question = "Default discount rates β and κ per task family"
+owner = "Arena lead"
+default = "β = 0.5025 /s and κ = 2.565 /s, which give γ = 0.99 and λ = 0.95 at 20 ms"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "adr", ref = "Discount rates recorded with OPEN-CORTEX-2's defaults file (N23b-25)" }
+blocks = ["nothing"]
+deadline = "none"
+asked_at = ""
+note = "With Δt = 0.02 s: γ = exp(−0.01005) = 0.99 and λ = exp(−0.0513) = 0.95"
+tracked_by = ""
+decision_bead = "N23b-25"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-CORTEX-6"
+question = "Whether the incumbent wall-clock of GATE-CORTEX-05 is re-measured on our card before M2"
+owner = "Spark lead"
+default = "The gate is recorded against the published figure, labelled `published-context`, until the re-measurement exists"
+default_effect = "labels-result"
+decided_by = { kind = "gate", ref = "GATE-SPARK-21 (incumbents measured under the disclosure block)" }
+blocks = ["Citing GATE-CORTEX-05 as passed"]
+deadline = "M2"
+asked_at = "M1"
+note = "Closed by GATE-SPARK-21; under the default a GATE-CORTEX-05 row whose comparator is `published` carries `published-context` and cannot be set to `pass`; decision record ADR-OPEN-CORTEX-6 (N23b-28)"
+tracked_by = ""
+decision_bead = "N23b-28"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-ARENA-1"
+question = "Which public task definitions to mirror for comparability"
+owner = "Arena lead"
+default = "The reward terms of the public velocity-tracking tasks, with no claim of score parity"
+default_effect = "removes-claim"
+decided_by = { kind = "adr", ref = "Record naming the mirrored public tasks with versions and licences, or that none is mirrored (N24c-16)" }
+blocks = ["M2 exit"]
+deadline = "M2"
+asked_at = "M1"
+note = ""
+tracked_by = ""
+decision_bead = "N24c-16"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-ARENA-2"
+question = "A permissively licensed hexapod reference model"
+owner = "Arena lead"
+default = "None; the template stands alone"
+default_effect = "removes-capability"
+decided_by = { kind = "adr", ref = "ADR-OPEN-ARENA-2 states the default or names an admitted model (N24c-16)" }
+blocks = ["M4 exit"]
+deadline = "M4"
+asked_at = "M3"
+note = ""
+tracked_by = ""
+decision_bead = "N24c-16"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-ARENA-3"
+question = "The size and composition of the sealed world families, and who holds `qual:admin` (the qualification administrator scope)"
+owner = "Project lead"
+default = "The owner alone opens and closes campaigns; one sealed family per task family, sized for 20 requests at 256 clusters; no result is called qualified until a family exists"
+default_effect = "removes-claim"
+decided_by = { kind = "owner", ref = "Owner-signed decision record on the holders of `qual:admin` and the family sizing, carried into config/qualification.toml (N24c-13)" }
+blocks = ["GATE-QUAL-01"]
+deadline = "M2"
+asked_at = "M1"
+note = "A question for the owner, asked at M1, one milestone before its M2 deadline, so that family generation can be built at M3; default cost: every campaign waits on the owner, claim families of one task family cannot run in parallel, and no result is called qualified until a sealed family exists"
+tracked_by = ""
+decision_bead = "N24c-13"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-ARENA-4"
+question = "Whether fixture 2's quadruped is the reference template or a dedicated minimal body"
+owner = "Arena lead"
+default = "The reference template at a pinned `DesignId`"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "adr", ref = "Record naming option A or B from the four measured inputs, accepted by the Arena lead or the owner (N24c-14)" }
+blocks = ["GATE-ARENA-06"]
+deadline = "M2"
+asked_at = "M1"
+note = ""
+tracked_by = ""
+decision_bead = "N24c-14"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-ARENA-5"
+question = "The guard band for boundary atoms on each backend"
+owner = "Spark lead"
+default = "2⁻²¹, with CPU re-evaluation of every flagged atom"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "measurement", ref = "Zero final errors on the 65,536-row screen and the atom corpus on every backend, recorded as the M2 part of GATE-ARENA-03 (N24c-15)" }
+blocks = ["The device half of GATE-ARENA-03"]
+deadline = "M2"
+asked_at = "M1"
+note = ""
+tracked_by = ""
+decision_bead = "N24c-15"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false

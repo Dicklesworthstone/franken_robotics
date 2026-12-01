@@ -2168,6 +2168,51 @@ pub fn check_device_claim_allowed(
     Ok(())
 }
 
+/// Owner-calendar claim check for `OPEN-CORTEX-1` (`N41-OPEN4`, §42.2): while `OPEN-CORTEX-1`
+/// is at its default of no pretraining (`open` or `defaulted`), no family policy exists, so a
+/// result labelled as coming from a family policy is refused. A register without the row
+/// refuses too: the question's state is unknown, and the default is what fails closed.
+pub fn check_family_policy_result_allowed(reg: &OpenRegister) -> Result<(), OpenLoadError> {
+    let status = reg.resolve("OPEN-CORTEX-1").map(|row| row.status);
+    if status == Some(OpenStatus::Decided) {
+        return Ok(());
+    }
+    Err(OpenLoadError::new(
+        OPEN_PATH,
+        Some("OPEN-CORTEX-1"),
+        2,
+        HarnessReason::OpenDefaultAddsClaim,
+        format!(
+            "a result labelled as from a family policy is refused while OPEN-CORTEX-1 is `{}` (default: no pretraining, so no family policy exists and M4 exits with specialists and inheritance)",
+            status.map_or("absent", OpenStatus::as_str)
+        ),
+    ))
+}
+
+/// Claim check for `OPEN-ARENA-3` (`N41-OPEN4`, §42.2): no result is called `qualified` until a
+/// sealed world family exists. The row's decision sizes the families and names the holders of
+/// `qual:admin`; it never makes a result qualified without one, so the check refuses whenever
+/// `sealed_families_on_record` is zero, whatever the row's status.
+pub fn check_qualified_claim_allowed(
+    reg: &OpenRegister,
+    sealed_families_on_record: usize,
+) -> Result<(), OpenLoadError> {
+    if sealed_families_on_record > 0 {
+        return Ok(());
+    }
+    let status = reg.resolve("OPEN-ARENA-3").map(|row| row.status);
+    Err(OpenLoadError::new(
+        OPEN_PATH,
+        Some("OPEN-ARENA-3"),
+        2,
+        HarnessReason::OpenDefaultAddsClaim,
+        format!(
+            "a result called `qualified` is refused with no sealed world family on record (OPEN-ARENA-3 is `{}`; no result is called qualified until a family exists)",
+            status.map_or("absent", OpenStatus::as_str)
+        ),
+    ))
+}
+
 fn read_removed_capability_from_adr(root: &Path, row: &OpenQuestionRow) -> String {
     if let Some(path) = resolve_adr_file(root, &row.adr)
         && let Ok(text) = fs::read_to_string(&path)

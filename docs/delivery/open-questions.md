@@ -4,7 +4,35 @@ Generated from `registries/open.toml` (`frob.open/1`); do not edit by hand.
 
 ## Summary
 
-- Rows: 52 (open=51, decided=0, defaulted=0, closed=1)
+- Rows: 71 (open=70, decided=0, defaulted=0, closed=1)
+
+## ARENA
+
+| Identifier | Question | Default | Owner | Blocks / Decided By | Status | Deciding Bead |
+|---|---|---|---|---|---|---|
+| OPEN-ARENA-1 | Which public task definitions to mirror for comparability | The reward terms of the public velocity-tracking tasks, with no claim of score parity | Arena lead | blocks M2 exit; decided by adr: Record naming the mirrored public tasks with versions and licences, or that none is mirrored (N24c-16) | open | N24c-16 |
+| OPEN-ARENA-2 | A permissively licensed hexapod reference model | None; the template stands alone | Arena lead | blocks M4 exit; decided by adr: ADR-OPEN-ARENA-2 states the default or names an admitted model (N24c-16) | open | N24c-16 |
+| OPEN-ARENA-3 | The size and composition of the sealed world families, and who holds `qual:admin` (the qualification administrator scope) | The owner alone opens and closes campaigns; one sealed family per task family, sized for 20 requests at 256 clusters; no result is called qualified until a family exists | Project lead | blocks GATE-QUAL-01; decided by owner: Owner-signed decision record on the holders of `qual:admin` and the family sizing, carried into config/qualification.toml (N24c-13) | open | N24c-13 |
+| OPEN-ARENA-4 | Whether fixture 2's quadruped is the reference template or a dedicated minimal body | The reference template at a pinned `DesignId` | Arena lead | blocks GATE-ARENA-06; decided by adr: Record naming option A or B from the four measured inputs, accepted by the Arena lead or the owner (N24c-14) | open | N24c-14 |
+| OPEN-ARENA-5 | The guard band for boundary atoms on each backend | 2⁻²¹, with CPU re-evaluation of every flagged atom | Spark lead | blocks The device half of GATE-ARENA-03; decided by measurement: Zero final errors on the 65,536-row screen and the atom corpus on every backend, recorded as the M2 part of GATE-ARENA-03 (N24c-15) | open | N24c-15 |
+
+## CORTEX
+
+| Identifier | Question | Default | Owner | Blocks / Decided By | Status | Deciding Bead |
+|---|---|---|---|---|---|---|
+| OPEN-CORTEX-1 | The compute envelope for family-policy pretraining | No pretraining | Owner | blocks GATE-CORTEX-11, Every use of a family policy; decided by owner: Owner decision on the pretraining envelope from the N23b-24 memo; the record's hash is the admission approval token | open | N23b-24 |
+| OPEN-CORTEX-2 | The default action law | `latent-then-limit` | Cortex lead | blocks GATE-CORTEX-07; decided by measurement: Five paired seeds per action law on ordinary and tight bounds, recorded in the defaults file with the decision hash (N23b-25) | open | N23b-25 |
+| OPEN-CORTEX-3 | The reset schedule for lineages (depth k and audit rate m) | k = 5 and m = 8 | Cortex lead | blocks GATE-CORTEX-13; decided by adr: Record with the per-depth ratio table from the inheritance pilot's chain, or the provisional ratification of the default (N23a-29) | open | N23a-29 |
+| OPEN-CORTEX-4 | The adapter's transport: shared device views, or one copy per step across a process boundary | One charged copy per step | Tether lead | blocks GATE-CORTEX-16; decided by adr: ADR-OPEN-CORTEX-4, with the measured copy share on the reference task and the binding question OPEN-WS-5 (N23b-27) | open | N23b-27 |
+| OPEN-CORTEX-5 | Default discount rates β and κ per task family | β = 0.5025 /s and κ = 2.565 /s, which give γ = 0.99 and λ = 0.95 at 20 ms | Arena lead | nothing; decided by adr: Discount rates recorded with OPEN-CORTEX-2's defaults file (N23b-25) | open | N23b-25 |
+| OPEN-CORTEX-6 | Whether the incumbent wall-clock of GATE-CORTEX-05 is re-measured on our card before M2 | The gate is recorded against the published figure, labelled `published-context`, until the re-measurement exists | Spark lead | blocks Citing GATE-CORTEX-05 as passed; decided by gate: GATE-SPARK-21 (incumbents measured under the disclosure block) | open | N23b-28 |
+
+## GAIT
+
+| Identifier | Question | Default | Owner | Blocks / Decided By | Status | Deciding Bead |
+|---|---|---|---|---|---|---|
+| OPEN-GAIT-1 | When the referee route for gait orbits is built | Compliant tiers only | Kinesis lead, with upstream | nothing; decided by adr: ADR-OPEN-GAIT-2 records OPEN-GAIT-1's default with OPEN-GAIT-2's answer (N22c-54) | open | N22c-54 |
+| OPEN-GAIT-2 | The norm and tolerance for impact-order sensitivity | The mass norm and 1% of the pre-impact speed | Reflex lead | blocks GATE-GAIT-02; decided by adr: ADR-OPEN-GAIT-2, written before GATE-GAIT-02 is measured (N22c-54) | open | N22c-54 |
 
 ## HAB
 
@@ -59,6 +87,15 @@ Generated from `registries/open.toml` (`frob.open/1`); do not edit by hand.
 | OPEN-PHYLUM-4 | Which incumbents and versions fill arms C and D of the head-to-head | None; the arms report not run | Gauntlet lead | blocks Phylum head-to-head arms C and D; decided by measurement: Frozen with the rival audit of the ten-fold test before any run | open | N17b-08 |
 | OPEN-PHYLUM-5 | Whether contact capacity needs its own bucket axis | No; one axis on degrees of freedom, with capacities from the largest member | Phylum lead | blocks M2 overflow and padding review; decided by measurement: Overflow and padding statistics at M2 | open | N17b-11 |
 
+## REFLEX
+
+| Identifier | Question | Default | Owner | Blocks / Decided By | Status | Deciding Bead |
+|---|---|---|---|---|---|---|
+| OPEN-REFLEX-1 | Whether the predictive controller runs on device | The single-step program on every tier; the predictive controller on CPU tiers only until measured | Reflex lead | blocks M3 exit; decided by measurement: End-state agreement, digest invariance, added step cost and memory per device family, measured against the CPU tiers (N22c-50) | open | N22c-50 |
+| OPEN-REFLEX-2 | The rank-agreement thresholds of GATE-REFLEX-04: the pair (0.7, 0.5) or the pair (0.6, 0.3) | The stricter pair (0.7 to select, 0.5 to discard), fixed before data; until the gate has run the baseline rung discards only | Reflex lead | blocks GATE-REFLEX-04; decided by adr: ADR fixing the pair before the first rank-agreement measurement on the project's engine (N22c-51) | open | N22c-51 |
+| OPEN-REFLEX-3 | The learned residual's authority ρ per channel | 0.3 of range | Reflex lead | blocks GATE-REFLEX-05; decided by adr: ADR stating ρ, the saturation flag threshold and the evidence, before GATE-REFLEX-05's digests are recorded (N22c-52) | open | N22c-52 |
+| OPEN-REFLEX-4 | Whether screening by the sampling controller needs a 4 ms planning step | 20 ms, labelled in the controller identity, with results flagged `model-privileged` | Reflex lead | blocks GATE-REFLEX-06; decided by measurement: Paired comparison of the 20 ms and 4 ms planning steps, 90 episodes each (N22c-53) | open | N22c-53 |
+
 ## SENS
 
 | Identifier | Question | Default | Owner | Blocks / Decided By | Status | Deciding Bead |
@@ -68,6 +105,13 @@ Generated from `registries/open.toml` (`frob.open/1`); do not edit by hand.
 | OPEN-SENS-3 | Whether observation age is a default policy input | Always in telemetry; given to a policy only when its schema declares it | Sensorium lead | blocks M3 latency-randomizing tasks; decided by measurement: M3 latency-randomizing tasks review (N20b-25) | open | N20b-25 |
 | OPEN-SENS-4 | Which sensor and optical cards ship with datasheet or measured fields | All assumed; Reality no-claim (FROB-REF-447) | Project lead | blocks Any Reality claim that depends on sensing; decided by owner: Owner sensor and optical card provenance decision (N20a-32) | open | N20a-32 |
 | OPEN-SENS-5 | Whether glass reports the stronger return or draws between returns | The stronger return, deterministic | Sensorium lead | blocks M5 optical glass return calibration; decided by measurement: A measured card for one depth camera and one lidar | open | N20b-27 |
+
+## SHIELD
+
+| Identifier | Question | Default | Owner | Blocks / Decided By | Status | Deciding Bead |
+|---|---|---|---|---|---|---|
+| OPEN-SHIELD-1 | Where absorber envelopes come from before any bench data exist | `assumed` cards and `Estimated` claims | Sinew lead, with Ground | blocks Any energy claim above `Estimated`; decided by adr: ADR-OPEN-SHIELD-1 naming the admitted sources and the envelope-forming rule (N22b-17) | open | N22b-17 |
+| OPEN-SHIELD-2 | The calibration level α and the per-episode violation budget of runtime shields | α = 10⁻³ and a budget of 10⁻³ per episode | Owner | blocks GATE-SHIELD-03, GATE-SHIELD-04; decided by owner: Owner decision record ADR-OPEN-SHIELD-2, signed before the first gate episode of GATE-SHIELD-03 or GATE-SHIELD-04 (N22b-27) | open | N22b-27 |
 
 ## SINEW
 

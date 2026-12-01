@@ -1136,6 +1136,7 @@ fn build_real_tree_scratch_copy(label: &str) -> PathBuf {
         "rust-toolchain.toml",
         "franken-stack.lock",
         "docs/generated/refusals.md",
+        "docs/delivery/register/REGISTER.md",
     ] {
         let src = real.join(file);
         if src.is_file() {

@@ -1,0 +1,138 @@
+# synthetic
+#
+# Conforming fixture risk register for N41-01 unit tests (exit_risks.rs).
+# Holds eight contiguous rows (RISK-01..RISK-08): at least one open row per
+# milestone M0..M5, one retired row (RISK-08), all five detector kinds
+# (check, gate, admission, ledger-query, review-listing), all three mitigation
+# kinds (mechanism, fallback, owner-default), and an upstream entry paired with
+# an interim_posture and a fallback.
+
+schema = "frob.risk/1"
+
+[[risk]]
+id = "RISK-01"
+title = "Dirty or off-pin sibling trees make a receipt unrepeatable"
+severity = "medium"
+owner = "Build lead"
+signal = "A drift class other than on-pin in check-stack at a gate run"
+detector = { kind = "check", ref = "xtask check-stack" }
+mitigation = [{ kind = "mechanism", text = "the resolution receipt hashes bytes", gate = "GATE-WS-01" }, { kind = "owner-default", open = "OPEN-SUITE-2", text = "no gate records a PASS on a dirty tree" }]
+upstream = []
+detects = ["GATE-WS-01"]
+beads = ["N33a-04", "BD-001"]
+planted = { slug = "risk-01-dirty-tree", text = "one modified file in a sibling during a gate run", due = "M0", state = "runnable", control = "NC-0001" }
+first_readable = "M0"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-02"
+title = "Toolchain train breaks a sibling or exceeds M0 budget"
+severity = "high"
+owner = "Build lead"
+signal = "A failing cell in the toolchain matrix at the M0 exit"
+detector = { kind = "gate", ref = "INT-TOOLCHAIN-01" }
+mitigation = [{ kind = "mechanism", text = "six-set toolchain matrix gates every pin move", gate = "INT-TOOLCHAIN-01" }, { kind = "fallback", text = "adopt pinned fallback toolchain via kill gate", kill_gate = "KILL-FSIM" }]
+upstream = [{ id = "FD-FSIM-01", interim_posture = "pin the last passing toolchain revision while upstream repairs" }]
+detects = ["INT-TOOLCHAIN-01", "KILL-FSIM"]
+beads = ["BD-001", "N41-01"]
+planted = { slug = "risk-02-toolchain-cell", text = "planted broken cell in the M0 toolchain matrix", due = "M0", state = "runnable", control = "NC-0002" }
+first_readable = "M0"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-03"
+title = "Admission record lacks re-read sibling facts at M1"
+severity = "high"
+owner = "Foundation lead"
+signal = "Sibling admission record fails or reports stale facts"
+detector = { kind = "admission", ref = "INT-FSIM-01" }
+mitigation = [{ kind = "mechanism", text = "admission records carry re-read facts", gate = "INT-FSIM-01" }]
+upstream = []
+detects = ["INT-FSIM-01"]
+beads = ["BD-025"]
+planted = { slug = "risk-03-stale-admission", text = "planted stale sibling admission record", due = "M1", state = "declared" }
+first_readable = "M1"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-04"
+title = "Fidelity ledger query reveals drift across contact tiers at M2"
+severity = "medium"
+owner = "Kinesis lead"
+signal = "Fidelity ledger drift metric exceeds M2 tolerance"
+detector = { kind = "ledger-query", ref = "fidelity.contact_creep" }
+mitigation = [{ kind = "mechanism", text = "M2 fidelity ledger enforces creep budget", gate = "GATE-KIN-01" }]
+upstream = []
+detects = ["GATE-KIN-01"]
+beads = ["BD-025"]
+planted = { slug = "risk-04-creep-drift", text = "planted creep exceedance in fidelity ledger", due = "M2", state = "declared" }
+first_readable = "M2"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-05"
+title = "Review-listing process drift goes unread at M3"
+severity = "medium"
+owner = "Program lead"
+signal = "Unresolved listing entry at M3 exit review"
+detector = { kind = "review-listing", ref = "exit-process-listing" }
+mitigation = [{ kind = "owner-default", open = "OPEN-TETHER-1", text = "fail-closed review listing requires explicit disposition" }]
+upstream = []
+detects = ["review-listing"]
+beads = ["N41-01"]
+planted = { slug = "risk-05-listing-drift", text = "planted unanswered review listing item", due = "M3", state = "declared" }
+first_readable = "M3"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-06"
+title = "Family policy fails to transfer across lineages at M4"
+severity = "high"
+owner = "Cortex lead"
+signal = "Transfer ratio below M4 gate threshold"
+detector = { kind = "gate", ref = "GATE-CORTEX-01" }
+mitigation = [{ kind = "fallback", text = "exit M4 with specialists and inheritance", kill_gate = "KILL-CORTEX" }]
+upstream = []
+detects = ["GATE-CORTEX-01", "KILL-CORTEX"]
+beads = ["N41-01"]
+planted = { slug = "risk-06-no-transfer", text = "planted zero-transfer policy run", due = "M4", state = "declared" }
+first_readable = "M4"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-07"
+title = "Large-memory formal proof work exceeds M5 host envelope"
+severity = "low"
+owner = "Lemma lead"
+signal = "Formal closure memory exceeds admitted envelope"
+detector = { kind = "check", ref = "xtask check-stack" }
+mitigation = [{ kind = "mechanism", text = "envelope admission bounds formal proof memory", gate = "GATE-WS-01" }]
+upstream = []
+detects = ["GATE-WS-01"]
+beads = ["BD-001"]
+planted = { slug = "risk-07-envelope-overrun", text = "planted proof closure over envelope cap", due = "M5", state = "declared" }
+first_readable = "M5"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-08"
+title = "Retired prototype risk kept as tombstone in register and printout"
+severity = "low"
+owner = "Workspace lead"
+signal = "Retired check no longer applicable"
+detector = { kind = "check", ref = "xtask check-layers" }
+mitigation = [{ kind = "mechanism", text = "retired once check-layers passed at M0", gate = "GATE-WS-01" }]
+upstream = []
+detects = ["GATE-WS-01"]
+beads = ["BD-001"]
+planted = { slug = "risk-08-retired-tombstone", text = "historical planted defect retained after retirement", due = "M0", state = "runnable", control = "NC-0001" }
+first_readable = "M0"
+status = "retired"
+retired_by = "GATE-WS-01"

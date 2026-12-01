@@ -62,6 +62,10 @@ name = "registry_report"
 path = "examples/registry_report.rs"
 
 [[example]]
+name = "risks"
+path = "examples/risks.rs"
+
+[[example]]
 name = "validate_register"
 path = "examples/validate_register.rs"
 
@@ -126,6 +130,10 @@ cx-262 = ["conformance"]
 # Never a default and never listed inside `gauntlet-mutations`; implies `gauntlet-mutations`
 # so release builds refuse it.
 plant-coadjoint-minus = ["gauntlet-mutations"]
+# Test-only mutant for N41-01 (X41-52): tallies only printed rows RISK-01..RISK-55
+# (dropping late rows RISK-56..RISK-59: 3 High, 1 Medium). Never a default and never
+# listed in `gauntlet-mutations`; implies `conformance` so release builds refuse it.
+severity-tally-printed-rows-only = ["conformance"]
 # Optional GPU device annexes; G0 and host G1 build with neither enabled.
 cuda = []
 metal = []

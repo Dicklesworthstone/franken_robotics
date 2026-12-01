@@ -1,0 +1,10 @@
+# FrankenRobotics risk register (schema frob.risk/1, N41-01, §41.3–§41.5).
+#
+# Starts schema-valid and empty at N41-01; the 59 rows (RISK-01..RISK-59:
+# 28 High, 29 Medium, 2 Low) are populated incrementally by N41-RISK1 through
+# N41-RISK4. Plain load enforces rules 1..5; `risks check --complete` verifies
+# the gap-free series and `risks check --cross` verifies every OPEN-* reference
+# against registries/open.toml.
+# Written strictly in the frob-core::registry::toml subset (N34p2-01).
+
+schema = "frob.risk/1"

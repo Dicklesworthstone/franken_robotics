@@ -44,17 +44,11 @@ if [ -n "${FROB_BETS_BIN:-}" ] && [ -x "${FROB_BETS_BIN}" ]; then
 elif [ -x "${CARGO_DIR}/debug/examples/bets" ]; then
   BETS_BIN="${CARGO_DIR}/debug/examples/bets"
 else
-  if command -v frob_envelope_run >/dev/null 2>&1; then
-    FROB_ENVELOPE_LOG_FILE="${E2E_WORK_DIR}/build_bets_envelope.ndjson" \
-      frob_envelope_run --class E0 -- \
-      env "CARGO_TARGET_DIR=${CARGO_DIR}" "CARGO_BUILD_BUILD_DIR=${CARGO_DIR}" \
-      cargo build --offline -j 1 -q --manifest-path "${MANIFEST}" \
-      -p frob-conformance --example bets
-  else
+  FROB_ENVELOPE_LOG_FILE="${E2E_WORK_DIR}/build_bets_envelope.ndjson" \
+    frob_envelope_run --class E0 -- \
     env "CARGO_TARGET_DIR=${CARGO_DIR}" "CARGO_BUILD_BUILD_DIR=${CARGO_DIR}" \
-      cargo build --offline -j 1 -q --manifest-path "${MANIFEST}" \
-      -p frob-conformance --example bets
-  fi
+    cargo build --offline -j 1 -q --manifest-path "${MANIFEST}" \
+    -p frob-conformance --example bets
   BETS_BIN="${CARGO_DIR}/debug/examples/bets"
 fi
 
@@ -80,7 +74,7 @@ dst.write_text(text.replace(old, new, 1), encoding="utf-8")
   CHECK_EXIT_ASSERT="empty-bet21-fallback:live_check_exit"
 fi
 
-e2e_cmd --name bets_live_check --expect-exit 0,1 -- \
+e2e_cmd --name bets_live_check --expect-exit 0,3 -- \
   "${BETS_BIN}" check --bets "${CHECK_BETS_PATH}" --gates "${LIVE_GATES}" --json
 e2e_assert_eq "${CHECK_EXIT_ASSERT}" "${E2E_LAST_EXIT}" "0"
 

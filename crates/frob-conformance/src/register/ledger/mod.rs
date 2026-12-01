@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 
 use crate::register::kill::{KillMode, SeededKillRow, kill_row_seed_hash};
 
+pub mod body;
 pub mod foundations;
 pub mod mind2;
 pub mod record;

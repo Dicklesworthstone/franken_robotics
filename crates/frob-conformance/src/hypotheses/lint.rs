@@ -19,11 +19,15 @@ pub const RULE_DEFERRED_AS_LEVER: &str = "hyp.deferred-as-lever";
 pub const RULE_UNLABELLED_NUMBER: &str = "hyp.unlabelled-number";
 
 /// Paths exempt from `hyp.banned-wording` / `hyp.deferred-as-lever` (killed-idea register
-/// and the hypothesis register itself, per `N00-10` step 3).
+/// and the hypothesis register itself, per `N00-10` step 3), and the generated printout of
+/// the gate register (`N40-02`): it prints `registries/gates.toml`, which is not an input of
+/// this lint, and a row's threshold states the test that settles a hypothesis (GATE-CORTEX-17
+/// for H-24), not a claim of it. Gate thresholds are the killed-idea lint's inputs.
 pub const EXEMPT_PATHS: &[&str] = &[
     "registries/killed_ideas.toml",
     "docs/decisions/killed-ideas.md",
     "crates/frob-conformance/registry/hypotheses.toml",
+    "docs/delivery/register/REGISTER.md",
 ];
 
 /// One wording-lint finding.

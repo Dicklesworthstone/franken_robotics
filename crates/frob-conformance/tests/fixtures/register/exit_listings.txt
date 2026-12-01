@@ -1,8 +1,11 @@
+# synthetic
+#
 # Gates listed at each milestone exit (N40-02): the gate column of the table "Gates with a part due at
 # this exit" of the milestone epics EPIC-M0 to EPIC-M8, one identifier per line under its exit. This is the
 # known answer of register::rows::tests::parts_equal_exits: every row of registries/gates.toml listed here
 # has exactly one [[gate.part]] per exit that lists it. Rows listed at no exit are the program rows, the
-# Gauntlet rows of BD-025 and GATE-GROUND-10 (no milestone).
+# Gauntlet rows of BD-025 and GATE-GROUND-10 (no milestone). Transcribed from the epics; nothing here is
+# measured. Kept under tests/fixtures/ (outside the oracle fixture scan of crates/frob-conformance/fixtures/).
 
 [M0]
 GATE-LEMMA-00

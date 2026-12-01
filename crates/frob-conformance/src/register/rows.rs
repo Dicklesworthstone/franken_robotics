@@ -25,7 +25,7 @@ mod tests {
     };
 
     /// Known answer of `parts_equal_exits`: the gate column of each milestone epic's table.
-    const EXIT_LISTINGS: &str = include_str!("../../fixtures/register/exit_listings.txt");
+    const EXIT_LISTINGS: &str = include_str!("../../tests/fixtures/register/exit_listings.txt");
 
     /// Rows of the late subsections already entered by BD-025 (the late rows are `N40-10`'s); they
     /// belong to no compiled table and are left out of the compiled counts.

@@ -754,11 +754,8 @@ fn risks_example_target() {
     );
     let review_file = root_ok.join("docs/delivery/exits/M0/risk-review.json");
     assert!(review_file.is_file(), "risk-review.json must be written");
-    let review_doc = admit(
-        &fs::read(&review_file).expect("read risk-review.json"),
-        &Limits::default(),
-    )
-    .expect("valid risk-review.json");
+    let review_bytes = fs::read(&review_file).expect("read risk-review.json");
+    let review_doc = admit(&review_bytes, &Limits::default()).expect("valid risk-review.json");
     assert_eq!(
         review_doc.value().get("schema").and_then(|v| v.as_str()),
         Some("frob.riskreview/1")

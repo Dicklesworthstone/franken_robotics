@@ -76,6 +76,7 @@ e2e_gate "GATE-GAUNT-10"
 
 MANIFEST="${E2E_REPO_ROOT}/Cargo.toml"
 COMMITTED_GATES="${E2E_REPO_ROOT}/registries/gates.toml"
+CARGO_DIR="${FROB_E2E_CARGO_TARGET_DIR:-${CARGO_TARGET_DIR:-${E2E_REPO_ROOT}/target}}"
 
 # ---------------------------------------------------------------------------
 # Live read-only mode (`--live --ids <file>`): close-time check for N40-23..N40-29
@@ -86,7 +87,7 @@ if [ "${LIVE_MODE}" -eq 1 ]; then
   e2e_assert_file "committed_gates_exists" "${COMMITTED_GATES}" --gate "GATE-GAUNT-10"
 
   e2e_cmd --name "validate_live_ids" --expect-exit "0,3" -- \
-    cargo run --manifest-path "${MANIFEST}" -p frob-conformance --example validate_register -- \
+    env "CARGO_TARGET_DIR=${CARGO_DIR}" cargo run --manifest-path "${MANIFEST}" -p frob-conformance --example validate_register -- \
       --file "${COMMITTED_GATES}" \
       --repo-root "${E2E_REPO_ROOT}" \
       --live-ids "${LIVE_IDS_FILE}" \
@@ -94,8 +95,8 @@ if [ "${LIVE_MODE}" -eq 1 ]; then
   e2e_assert_eq "live_ids_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-10"
   if [ "${E2E_DRY_RUN:-0}" != "1" ]; then
     e2e_assert_json "live_ids_ok" "/ok" "true" --gate "GATE-GAUNT-10"
-    e2e_metric "evidence_claim_known_answer" "1" "count" --observe --gate "GATE-GAUNT-10"
-    e2e_metric "evidence_tier_g0_host_d0_seed0" "0" "seed" --observe --gate "GATE-GAUNT-10"
+    e2e_metric "evidence_claim_known_answer" "1" "count" --observe
+    e2e_metric "evidence_tier_g0_host_d0_seed0" "0" "seed" --observe
   fi
   exit 0
 fi
@@ -298,7 +299,7 @@ EOF
 e2e_step "unit_tests" "Run frob-conformance register::kill unit tests (26 tests)"
 
 e2e_cmd --name "kill_unit_tests" -- \
-  cargo test --manifest-path "${MANIFEST}" -p frob-conformance --lib register::kill::
+  env "CARGO_TARGET_DIR=${CARGO_DIR}" cargo test --manifest-path "${MANIFEST}" -p frob-conformance --lib register::kill::
 e2e_assert_eq "kill_unit_tests_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-10"
 
 # ---------------------------------------------------------------------------
@@ -313,7 +314,7 @@ if [ "${E2E_DRY_RUN:-0}" != "1" ]; then
 fi
 
 e2e_cmd --name "validate_not_fired" -- \
-  cargo run --manifest-path "${MANIFEST}" -p frob-conformance --example validate_register -- \
+  env "CARGO_TARGET_DIR=${CARGO_DIR}" cargo run --manifest-path "${MANIFEST}" -p frob-conformance --example validate_register -- \
     --file "${REG_NOT_FIRED}" \
     --repo-root "${SCRATCH_ROOT}" \
     --controls "${CONTROLS_FILE}" \
@@ -371,8 +372,8 @@ date = "2027-03-05T12:00:00Z"
 commit = "${COMMIT_SHA}"
 EOF
 
-e2e_cmd --name "plant_amended_after_measurement" --expect-exit "3" -- \
-  cargo run --manifest-path "${MANIFEST}" -p frob-conformance --example validate_register -- \
+e2e_expect_caught "plant_amended_after_measurement" --gate "GATE-GAUNT-10" --cx "RC-10" -- \
+  env "CARGO_TARGET_DIR=${CARGO_DIR}" cargo run --manifest-path "${MANIFEST}" -p frob-conformance --example validate_register -- \
     --file "${REG_LATE_AMD}" \
     --repo-root "${SCRATCH_ROOT}" \
     --seeds "${SEEDS_FILE}" \
@@ -385,7 +386,7 @@ else
   if [ "${E2E_DRY_RUN:-0}" != "1" ]; then
     e2e_assert_json "late_amendment_reason" "/violations/0/reason" "amended-after-measurement" --gate "GATE-GAUNT-10" --cx "RC-10"
     e2e_assert_json "late_amendment_gate" "/violations/0/gate_id" "KILL-SYN-A" --gate "GATE-GAUNT-10" --cx "RC-10"
-    e2e_metric "amendment_after_receipt_delta_days" "4" "days" --observe --gate "GATE-GAUNT-10"
+    e2e_metric "amendment_after_receipt_delta_days" "4" "days" --observe
   fi
 fi
 
@@ -409,8 +410,8 @@ mode = "exit"
 reads = ["GATE-SYN-01"]
 EOF
 
-e2e_cmd --name "plant_changed_without_amendment" --expect-exit "3" -- \
-  cargo run --manifest-path "${MANIFEST}" -p frob-conformance --example validate_register -- \
+e2e_expect_caught "plant_changed_without_amendment" --gate "GATE-GAUNT-10" --cx "RC-11" -- \
+  env "CARGO_TARGET_DIR=${CARGO_DIR}" cargo run --manifest-path "${MANIFEST}" -p frob-conformance --example validate_register -- \
     --file "${REG_UNAMENDED}" \
     --repo-root "${SCRATCH_ROOT}" \
     --seeds "${SEEDS_FILE}" \
@@ -471,7 +472,7 @@ decision = { outcome = "fired", adr = "docs/adr/ADR-KILL-SYN-A-M1.md", date = "2
 EOF
 
 e2e_cmd --name "validate_fired_apply_decisions" -- \
-  cargo run --manifest-path "${MANIFEST}" -p frob-conformance --example validate_register -- \
+  env "CARGO_TARGET_DIR=${CARGO_DIR}" cargo run --manifest-path "${MANIFEST}" -p frob-conformance --example validate_register -- \
     --file "${REG_FIRED}" \
     --repo-root "${SCRATCH_ROOT}" \
     --controls "${CONTROLS_FILE}" \
@@ -530,8 +531,8 @@ reads = ["GATE-SYN-01"]
 decision = { outcome = "not-fired", adr = "docs/adr/ADR-KILL-SYN-A-M1.md", date = "2027-03-02", session = "s-impl-1", receipts = ["${RECEIPT_HEX}"] }
 EOF
 
-e2e_cmd --name "plant_self_certified_adr" --expect-exit "3" -- \
-  cargo run --manifest-path "${MANIFEST}" -p frob-conformance --example validate_register -- \
+e2e_expect_caught "plant_self_certified_adr" --gate "GATE-GAUNT-10" -- \
+  env "CARGO_TARGET_DIR=${CARGO_DIR}" cargo run --manifest-path "${MANIFEST}" -p frob-conformance --example validate_register -- \
     --file "${REG_SELF_CERT}" \
     --repo-root "${SCRATCH_ROOT}" \
     --implementers "s-impl-1,s-impl-2" \
@@ -588,7 +589,7 @@ decision = [
 EOF
 
 e2e_cmd --name "validate_scoped_and_final" -- \
-  cargo run --manifest-path "${MANIFEST}" -p frob-conformance --example validate_register -- \
+  env "CARGO_TARGET_DIR=${CARGO_DIR}" cargo run --manifest-path "${MANIFEST}" -p frob-conformance --example validate_register -- \
     --file "${REG_SCOPED_OK}" \
     --repo-root "${SCRATCH_ROOT}" \
     --check-adr-files \
@@ -633,8 +634,8 @@ reads = ["GATE-SYN-01"]
 decision = { outcome = "fired", scope = "family:cuda", adr = "docs/adr/ADR-KILL-SYN-B-M1.md", date = "2027-03-02", session = "s-review-1", receipts = ["${RECEIPT_HEX}"] }
 EOF
 
-e2e_cmd --name "plant_bad_scope" --expect-exit "3" -- \
-  cargo run --manifest-path "${MANIFEST}" -p frob-conformance --example validate_register -- \
+e2e_expect_caught "plant_bad_scope" --gate "GATE-GAUNT-10" --cx "RC-68" -- \
+  env "CARGO_TARGET_DIR=${CARGO_DIR}" cargo run --manifest-path "${MANIFEST}" -p frob-conformance --example validate_register -- \
     --file "${REG_BAD_SCOPE}" \
     --repo-root "${SCRATCH_ROOT}" \
     --json
@@ -667,8 +668,8 @@ decision = [
 ]
 EOF
 
-e2e_cmd --name "plant_dup_entry" --expect-exit "3" -- \
-  cargo run --manifest-path "${MANIFEST}" -p frob-conformance --example validate_register -- \
+e2e_expect_caught "plant_dup_entry" --gate "GATE-GAUNT-10" --cx "RC-69" -- \
+  env "CARGO_TARGET_DIR=${CARGO_DIR}" cargo run --manifest-path "${MANIFEST}" -p frob-conformance --example validate_register -- \
     --file "${REG_DUP_ENTRY}" \
     --repo-root "${SCRATCH_ROOT}" \
     --json
@@ -688,7 +689,7 @@ e2e_step "live_ids_self_test" "Exercise --live --ids check on synthetic register
 
 SYN_IDS_FILE="${SCRATCH_ROOT}/synthetic_ids.txt"
 e2e_cmd --name "dump_synthetic_seed_hashes" -- \
-  cargo run --manifest-path "${MANIFEST}" -p frob-conformance --example validate_register -- \
+  env "CARGO_TARGET_DIR=${CARGO_DIR}" cargo run --manifest-path "${MANIFEST}" -p frob-conformance --example validate_register -- \
     --file "${REG_BEFORE}" \
     --print-seed-hashes
 e2e_assert_eq "dump_seed_hashes_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-10"
@@ -701,7 +702,7 @@ fi
 
 # 7a. Clean synthetic register matches all three seed hashes -> exit 0.
 e2e_cmd --name "live_ids_syn_clean" -- \
-  cargo run --manifest-path "${MANIFEST}" -p frob-conformance --example validate_register -- \
+  env "CARGO_TARGET_DIR=${CARGO_DIR}" cargo run --manifest-path "${MANIFEST}" -p frob-conformance --example validate_register -- \
     --file "${REG_BEFORE}" \
     --live-ids "${SYN_IDS_FILE}" \
     --json
@@ -747,7 +748,7 @@ reads = ["GATE-SYN-01"]
 EOF
 
 e2e_cmd --name "live_ids_syn_missing_fb" --expect-exit "3" -- \
-  cargo run --manifest-path "${MANIFEST}" -p frob-conformance --example validate_register -- \
+  env "CARGO_TARGET_DIR=${CARGO_DIR}" cargo run --manifest-path "${MANIFEST}" -p frob-conformance --example validate_register -- \
     --file "${REG_MISSING_FB}" \
     --live-ids "${SYN_IDS_FILE}" \
     --json
@@ -799,7 +800,7 @@ reads = ["GATE-SYN-01"]
 EOF
 
 e2e_cmd --name "live_ids_syn_changed_trigger" --expect-exit "3" -- \
-  cargo run --manifest-path "${MANIFEST}" -p frob-conformance --example validate_register -- \
+  env "CARGO_TARGET_DIR=${CARGO_DIR}" cargo run --manifest-path "${MANIFEST}" -p frob-conformance --example validate_register -- \
     --file "${REG_CHANGED_TRIG}" \
     --live-ids "${SYN_IDS_FILE}" \
     --json
@@ -817,7 +818,7 @@ fi
 # Evidence block summary metrics (claim: known-answer, class: Tested, tier: G0:host, D0, seed 0)
 # ---------------------------------------------------------------------------
 if [ "${E2E_DRY_RUN:-0}" != "1" ]; then
-  e2e_metric "evidence_claim_known_answer" "1" "count" --observe --gate "GATE-GAUNT-10"
-  e2e_metric "evidence_class_tested" "1" "count" --observe --gate "GATE-GAUNT-10"
-  e2e_metric "evidence_tier_g0_host_d0_seed0" "0" "seed" --observe --gate "GATE-GAUNT-10"
+  e2e_metric "evidence_claim_known_answer" "1" "count" --observe
+  e2e_metric "evidence_class_tested" "1" "count" --observe
+  e2e_metric "evidence_tier_g0_host_d0_seed0" "0" "seed" --observe
 fi

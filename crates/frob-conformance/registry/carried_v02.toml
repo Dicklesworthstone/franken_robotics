@@ -1,0 +1,77 @@
+# Carried v0.2 known-answer list mapping (N38a-12, §38.6).
+# Every item from the shorter v0.2 known-answer list must map to at least one
+# registered KA row in Appendix M / known_answers.toml.
+
+schema = "frob.gauntlet.carried-v02/1"
+
+[[item]]
+id = "group-laws"
+title = "Group laws"
+rows = ["KA-239", "KA-240", "KA-241", "KA-242", "KA-243", "KA-244", "KA-245", "KA-246", "KA-247", "KA-248"]
+notes = "Marrow (§13.8) algebraic group, retraction, adjoint, coadjoint, pairing, subgroup, and reflection laws."
+
+[[item]]
+id = "cone-laws"
+title = "Cone laws"
+rows = ["KA-236", "KA-255"]
+notes = "Marrow (§13.7, §13.8) guarded second-order cone predicate and Moreau cone projection/decomposition laws."
+
+[[item]]
+id = "linkage-mobility"
+title = "Mobility of the Sarrus, Bennett and four-bar linkages"
+rows = ["KA-037", "KA-038", "KA-165"]
+notes = "Constructions C-01 (Sarrus and Bennett subgroup-lattice mobility) and C-34 (Grashof four-bar)."
+
+[[item]]
+id = "growth-vectors"
+title = "Growth vectors"
+rows = ["KA-058", "KA-266", "KA-267", "KA-268"]
+notes = "Construction C-07 rolling-constraint distribution growth vectors and §14.10 mobility bases."
+
+[[item]]
+id = "elroys-beanie"
+title = "Elroy's beanie"
+rows = ["KA-064"]
+notes = "Construction C-08 coaxial two-body zero-momentum geometric phase."
+
+[[item]]
+id = "pendulum-top-ballistic"
+title = "Pendulum, top and ballistic invariants"
+rows = ["KA-338", "KA-356", "KA-357", "KA-358"]
+notes = "Kinesis (§16.16, GATE-KIN-01) ballistic drop, pendulum period, symmetric-top precession, and C-04 ballistic invariants."
+
+[[item]]
+id = "contact-battery"
+title = "The contact battery"
+rows = ["KA-387", "KA-388", "KA-389", "KA-391", "KA-392", "KA-393", "KA-395", "KA-396", "KA-397"]
+notes = "Traction (§18.16) incline, rolling sphere/disk, box stack, drop, capsule-SDF, ring-on-cone, Painleve rod, spinning disk."
+
+[[item]]
+id = "motor-and-thermal-constants"
+title = "Motor and thermal constants"
+rows = ["KA-293", "KA-295", "KA-304", "KA-305", "KA-306", "KA-307", "KA-308", "KA-314", "KA-315"]
+notes = "Sinew (§15.5, §15.7, §15.8) port-Hamiltonian motor energy balance, winding thermal equilibrium/runaway, and voltage/speed limits."
+
+[[item]]
+id = "sensor-readings"
+title = "Sensor readings"
+rows = ["KA-465", "KA-466", "KA-467", "KA-468", "KA-469", "KA-470", "KA-475"]
+notes = "Sensorium (§20.20) depth camera, IMU rest/free-fall/spin/turntable, lidar pattern, and force-sensor impulse."
+
+[[item]]
+id = "mass-spiral-fixed-point"
+title = "The mass-spiral fixed point"
+rows = ["KA-077", "KA-262"]
+notes = "Construction C-12 Kleene budget fixed point and Skeleton (§14.5, GB-03) mass-spiral fill error."
+
+[[item]]
+id = "leg-ik-solution-counts"
+title = "Leg inverse-kinematics solution counts"
+rows = ["KA-074", "KA-166", "KA-655"]
+notes = "Constructions C-11 spatial 3R chain, C-34 continuation root counts, and Augur (§25.21.4) 6R inverse kinematics."
+
+[[item]]
+id = "ledger-closure-damped-pendulum"
+title = "Ledger closure for a damped pendulum"
+rows = ["KA-707"]
+notes = "Chronicle (§29.9, §29.19, GATE-CHRON-03) energy ledger closure for a damped pendulum."

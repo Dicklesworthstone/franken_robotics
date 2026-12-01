@@ -38,6 +38,10 @@ name = "evidence_ledger"
 path = "examples/evidence_ledger.rs"
 
 [[example]]
+name = "known_answers"
+path = "examples/known_answers.rs"
+
+[[example]]
 name = "open_questions"
 path = "examples/open_questions.rs"
 

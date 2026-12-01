@@ -13,6 +13,9 @@
 //! - `invariants`: shared invariant and proof-obligation ledger (`registries/invariants.toml`,
 //!   `frob.invariants/1`), Habitat `INV-HAB-01..10` and `PO-HAB-01..07` binding audit and
 //!   downgrade detector (`N19c-27`).
+//! - `known_answers`: known-answer registry validator, five rules, derivation files,
+//!   eligibility states, carried v0.2 list audit, and D0 Markdown printouts (`N38a-12`,
+//!   `GATE-GAUNT-02`).
 //! - `controls`: negative-control registry validator, serializer, and `GATE-GAUNT-01`
 //!   registry check (`BD-025`, `N38b-04`).
 //! - `control_runner`: negative-control runner for all five control kinds (`mutation`,
@@ -62,6 +65,7 @@ pub mod gates_v0;
 pub mod hypotheses;
 pub mod identifiers;
 pub mod invariants;
+pub mod known_answers;
 pub mod obligations;
 pub mod oracles;
 pub mod perf;

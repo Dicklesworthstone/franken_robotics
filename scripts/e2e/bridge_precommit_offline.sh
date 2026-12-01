@@ -69,7 +69,7 @@ for mf in "${E2E_REPO_ROOT}/Cargo.toml" "${E2E_REPO_ROOT}"/crates/*/Cargo.toml; 
     WS_COUNT=$((WS_COUNT + 1))
   fi
 done
-e2e_assert_ge "workspace_crates_enumerated" "${WS_COUNT}" "10"
+e2e_assert_num "workspace_crates_enumerated" "${WS_COUNT}" ">=" "10"
 
 # Scoped cargo fmt passes even with an unformatted [patch] sibling adjacent to the workspace.
 e2e_cmd --name "fmt_clean_with_unformatted_sibling" -- \

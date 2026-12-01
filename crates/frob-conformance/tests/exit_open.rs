@@ -999,24 +999,45 @@ fn printout_is_generated() {
     assert_eq!(err.reason, HarnessReason::OpenRuleBroken);
 }
 
-fn find_or_build_open_questions_example() -> PathBuf {
-    let exe = env::current_exe().expect("current test exe");
-    if let Some(target_debug_dir) = exe.parent().and_then(Path::parent) {
-        let candidate = target_debug_dir.join("examples").join(if cfg!(windows) {
-            "open_questions.exe"
-        } else {
-            "open_questions"
-        });
+fn find_existing_example(exe: &Path, bin_name: &str) -> Option<PathBuf> {
+    // Walk up from the test executable so both classic (`<target>/<profile>/deps/<bin>`)
+    // and nightly build-dir-new-layout (`<target>/<profile>/build/<pkg>/<hash>/out/<bin>`)
+    // resolve `<target>/<profile>/examples/<bin_name>`.
+    for ancestor in exe.ancestors().skip(1).take(6) {
+        let candidate = ancestor.join("examples").join(bin_name);
         if candidate.is_file() {
-            return candidate;
+            return Some(candidate);
         }
     }
+    if let Some(target_dir) = env::var_os("CARGO_TARGET_DIR") {
+        let base = PathBuf::from(target_dir);
+        for profile in ["debug", "release"] {
+            let candidate = base.join(profile).join("examples").join(bin_name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+fn find_or_build_open_questions_example() -> PathBuf {
+    let bin_name = if cfg!(windows) {
+        "open_questions.exe"
+    } else {
+        "open_questions"
+    };
+    let exe = env::current_exe().expect("current test exe");
+    if let Some(found) = find_existing_example(&exe, bin_name) {
+        return found;
+    }
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
-    let status = Command::new("cargo")
+    let output = Command::new("cargo")
         .args([
             "build",
             "--offline",
             "--quiet",
+            "--message-format=json",
             "--manifest-path",
             &manifest.to_string_lossy(),
             "-p",
@@ -1024,24 +1045,45 @@ fn find_or_build_open_questions_example() -> PathBuf {
             "--example",
             "open_questions",
         ])
-        .status()
+        .output()
         .expect("invoke cargo build for open_questions example");
-    assert!(status.success(), "building open_questions example failed");
-    let target_debug_dir = exe
-        .parent()
-        .and_then(Path::parent)
-        .expect("target debug dir");
-    let candidate = target_debug_dir.join("examples").join(if cfg!(windows) {
-        "open_questions.exe"
-    } else {
-        "open_questions"
-    });
     assert!(
-        candidate.is_file(),
-        "expected compiled example at {}",
-        candidate.display()
+        output.status.success(),
+        "building open_questions example failed: {}",
+        String::from_utf8_lossy(&output.stderr)
     );
-    candidate
+    for line in output.stdout.split(|&b| b == b'\n') {
+        if line.is_empty() {
+            continue;
+        }
+        let Ok(doc) = admit(line, &Limits::default()) else {
+            continue;
+        };
+        let val = doc.value();
+        if val.get("reason").and_then(|v| v.as_str()) != Some("compiler-artifact") {
+            continue;
+        }
+        if val
+            .get("target")
+            .and_then(|t| t.get("name"))
+            .and_then(|v| v.as_str())
+            != Some("open_questions")
+        {
+            continue;
+        }
+        if let Some(path) = val.get("executable").and_then(|v| v.as_str()) {
+            let candidate = PathBuf::from(path);
+            if candidate.is_file() {
+                return candidate;
+            }
+        }
+    }
+    find_existing_example(&exe, bin_name).unwrap_or_else(|| {
+        panic!(
+            "expected compiled open_questions example near {}",
+            exe.display()
+        )
+    })
 }
 
 #[test]

@@ -4,4 +4,65 @@
 
 Authority: `crates/frob-conformance/registry/known_answers.toml`.
 
-No rows registered yet (chapter `N<chapter>-KA` beads append rows to `crates/frob-conformance/registry/known_answers.toml`).
+## Part 0. Document control
+
+| KA | Where stated | The case | The truth | Tolerance | Tier | Negative control |
+|---|---|---|---|---|---|---|
+| KA-001 | §0.7 | Ceiling pre-check on the recorded solver comparison: a composed solver took 1.345× the time of a specialized one warm and 1.088× cold; the specialized batch held a residual of 575.7 µs the solver does not touch (parsing, assembly, checking, serialization, harness; not separately timed) | No solver could have shown more than about 1.46× (842.8 ÷ 575.7 = 8428/5757 = 1.4639…); a speed test whose claimed ratio exceeds its computed ceiling is refused before it is locked | `to set` | G1 · host | A claimed ratio above the ceiling submitted for locking, which must be refused |
+| KA-002 | §0.7 | Reachable verdicts of a frozen fixed-n rule with 64 pairs | Three of its four verdicts are reachable at n = 64; the fourth (a tie) is first reachable at 86 pairs | exact | G0 · host | A study that needs the fourth verdict at n = 64, which must be refused at admission |
+
+## §1 What exists, what is missing, what this is
+
+| KA | Where stated | The case | The truth | Tolerance | Tier | Negative control |
+|---|---|---|---|---|---|---|
+| KA-003 | §1.7 | `fs-mbd` `planar_drive`: heading 32 rad, wheel speeds differing by 6 × 10⁻¹³ m/s, one second of travel | Displacement about (0.834, 0.551) m, checked against an independent SE(2) exponential | `to set` | G1 · host | The reported defect: the routine returns zero translation; the test fails on a commit that has it and passes after the upstream fix |
+| KA-004 | §1.7 | `fs_g1_train::ppo_update`: two independently reset one-step episodes concatenated under a frozen policy | The second probability ratio stays 1 | `to set` | G1 · host | The reported defect: the ratio moves from 1 to 1.582459 |
+| KA-005 | §1.7 | `ppo_update` with a negative advantage | The clipped surrogate is applied on the correct side of the ratio | exact | G1 · host | The reported defect: the clip on the wrong side |
+| KA-006 | §1.7 | `ppo_update`: critic gradient into the shared bias | Non-zero, equal to the gradient of the squared-error objective | `to set` | G1 · host | The reported defect: a zero gradient |
+| KA-007 | §1.7 | Stride convention between `franken_numpy` and `frankentorch` | The converted stride reads 3 | exact | G1 · host | An unconverted stride, which reads 12 |
+| KA-008 | §1.7 | Sustained articulated contact while rolling around a sharp lip | The material witness and the contact frame both change, and the referee's transactional step migrates the witness | exact | G1 · referee | A step that assumes fixed material witnesses and a fixed frame |
+
+## §2 The ten-fold thesis
+
+| KA | Where stated | The case | The truth | Tolerance | Tier | Negative control |
+|---|---|---|---|---|---|---|
+| KA-009 | §2.1 | Completion cap: the candidate misses a fraction q of deadlines | R ≤ 1/q; at q = 12% the ratio cannot exceed 25/3 ≈ 8.33; at q = 1/8 it cannot show ten-fold (cap 8) | exact | G1 · host | none stated (N00-33) |
+| KA-010 | §2.3 | Engine-speed ceiling at fixed sample count, step share s | At most 1/(1 − s): about 7.7× at s = 0.87 (100/13), 6.7× at s = 0.85 (20/3), 1.9× at s = 0.46 (50/27), about 1.4× at s = 0.29 (100/71) | to the printed digits (1) | G1 · host | none stated (N00-33) |
+| KA-011 | §2.3 | Design-cycle ceiling: a 120 s cycle with no training | 3.0–3.5× against an incumbent quadruped cycle of 360–420 s; about 15× against a 30-minute humanoid run (1800/120) | exact | G1 · host | none stated (N00-33) |
+| KA-012 | §2.3 | One design per agent turn, agent latency t in both arms | At most (300 + t)/t: 6× at t = 60 s, 3.5× at t = 120 s; against 410 s of training (410 + t)/t: 7.83× and 4.42× | exact | G1 · host | none stated (N00-33) |
+| KA-013 | §2.3 | Compute per decision C ÷ (c + c_T·f), C = 410, c = 38, c_T = 410 GPU-s | 410/38 ≈ 10.79 at f = 0; ten needs f ≤ 3/410 ≈ 0.73%; no f reaches ten if c > 41 GPU-s | exact | G1 · host | none stated (N00-33) |
+| KA-014 | §2.3, D-10 | General bound, fraction f improved by r with overhead h | 1/(1 − f + f/r + h); 1/0.07425 ≈ 13.47 at f = 0.97, r = 40, h = 0.02; f = 0.85 with r infinite gives 20/3 < 10 | exact | G1 · host | A pruning ratio multiplied by a speedup measured on work the pruning already removed |
+| KA-015 | §2.2 | Pruning trivial failures: 16% of trained candidates degenerate | Trainings fall by at most 1/(1 − 0.16) = 25/21 ≈ 1.19× | exact | G1 · host | none stated (N00-33) |
+| KA-016 | §2.4 | Paired tier correction, tier correlation ρ, free fast-tier samples | Gain 1/(1 − ρ²): 1.96× at ρ = 0.7 (printed 2×), 3.05× at ρ = 0.82 (printed 3×), 10.26× at ρ = 0.95 (printed 10×) | exact | G1 · host | none stated (N00-33) |
+
+## §4 Bets, each with its falsifier
+
+| KA | Where stated | The case | The truth | Tolerance | Tier | Negative control |
+|---|---|---|---|---|---|---|
+| KA-017 | §4 BET-28 | Omitted-law fixture for calibration bands: a fixture with an omitted law passes every in-family residual check and reverses the decision (recorded pilot: 675 of 675 correct in class, 0 of 225 on the omitted law) | The exchangeability alarm fires or a refusal is returned; no band is issued on the omitted-law cases | exact | G1 · host | A band issued on the omitted-law cases |
+| KA-018 | §4 BET-08 | Boundary screen for strict predicates in single precision: 65,536 boundary cases | Unguarded comparison gives 452 false admissions and 23,438 false exclusions; under the guard with the exact fallback the screen ends with zero errors | exact | G1 · host, referee, strict, lockstep, cuda, metal | The unguarded single-precision comparison, which must show the errors |
+
+## §7 North-Star scenarios
+
+| KA | Where stated | The case | The truth | Tolerance | Tier | Negative control |
+|---|---|---|---|---|---|---|
+| KA-019 | §7 NS-13 | Stance, inner set | Every b ≥ 3/14 m is in the inner set, corner allocation (160, 130, 110, 0) N as witness; zero reserve on two constraints at the boundary; `frob-verify` re-checks the bundle offline in exact rational arithmetic | exact | G1 · auditor | none stated (bundle mutations exist elsewhere; N00p1-13) |
+| KA-020 | §7 NS-13 | Stance, exclusion | Every b < 3/14 m excluded with a dual vector as impossibility witness; at b = 0.20 m one foot would have to carry 165 N | exact | G1 · auditor | none stated (a perturbed multiplier; N00p1-13) |
+| KA-021 | §7 NS-13 | Stance at b = 1/4 m under commanded forces | Admitted with allocation (155, 135, 105, 5) N | exact | G1 · auditor | none stated (N00p1-13) |
+| KA-022 | §7 NS-13 | Stance amended to a passive equal-spring suspension, b = 1/4 m | Springs deliver (175, 115, 85, 25) N against the 160 N rating; `result.revalidate` withdraws the earlier inner set and says what must be re-solved | exact | G1 · host | An inner set carried across the amendment |
+| KA-023 | §7 NS-22 | Docking, packet on time, U = 3/4 | A first command of 1/4 identifies the gain and both worlds dock exactly (g = 1: commands 1/4, 1/2, −3/4; g = 2: 1/4, 0, −1/4) | exact | G1 · auditor | none stated (N00p1-13) |
+| KA-024 | §7 NS-22 | Docking, tolerable sensor error ε | Feasible exactly when ε < (U + 1/2)/4; choosing probe and feedback together raises the tolerable error from 1/8 to 5/16 on the same actuator | exact | G1 · auditor | none stated (equality at the boundary; N00p1-13) |
+| KA-025 | §7 NS-22 | Docking, packet late | No causal controller docks in both worlds | exact | G1 · auditor | none stated (N00p1-13) |
+| KA-026 | §7 NS-22 | Docking with a third gain 33/32 admitted | It aliases with gain 1 at an error radius of 1/64; exact docking becomes impossible; every label that was feasible reverses | exact | G1 · auditor | none stated (N00p1-13) |
+
+## §8 The seven claims and the claim product
+
+| KA | Where stated | The case | The truth | Tolerance | Tier | Negative control |
+|---|---|---|---|---|---|---|
+| KA-027 | §8.2 | A design comparison consuming a kernel with a Certified group-membership identity, a friction coefficient from a card field marked `assumed` (Estimated), and a paired anytime-valid study on the GPU tier under class D2 (Tested) | Design comparison of class Estimated; weakest input the friction field; tier GPU, so provisional until promoted; reality scope `no-claim` | exact | G0 · host | A product reported at the class of its strongest input |
+| KA-028 | §8.2 | Compile-fail tests on the claim-product type | Three things do not exist: a conversion from `ClaimProduct` into a Proved value; a setter for `class`; a public constructor taking a class | exact | G0 · host | A crate that adds any of the three, which must fail to compile |
+| KA-029 | §8.2 | `ClaimProduct::combine` | Class, tier and determinism take the weakest; scope the intersection; conditions the union; a quantifier-order mismatch is a refusal | exact | G0 · host | Parts with mismatched quantifier order, which must be refused |
+| KA-030 | §8.2 | `NoAuthorization` on every exported artifact | `execution_authorized`, `hardware_safety_signoff`, `sim_to_real_certified` each serialize as the JSON literal false; no constructor produces true | exact | G0 · auditor | A bundle with a flag missing or true, which the auditor must reject |
+| KA-031 | §8.3 rule 6 | A bundle whose assumptions are missing | `frob-verify` refuses it | exact | G0 · auditor | The bundle with its assumption list removed |
+| KA-032 | §8.3 rule 8 | Quantifier-order fixture: every build has a command that works and no single command works for all builds | "For every world, some controller works" and "one controller works for every world" receive different answers; evidence for the easier order is rejected; the auditor rejects a changed quantifier even when every hash is consistent | exact | G0 · auditor | Evidence for the easier order; a bundle with the quantifier changed and consistent hashes |
+

@@ -1,5 +1,582 @@
 # FrankenRobotics known-answer registry (schema frob.gauntlet.known-answers/1).
 # Single physical file (logical alias: registries/known_answers.toml).
 # Rows arrive with N38a-12 and chapter N<ch>-KA beads.
+# Rows KA-001 to KA-032 populated by N00-KA (document control through the claim product).
 
 schema = "frob.gauntlet.known-answers/1"
+
+[[ka]]
+id = "KA-001"
+section = "§0.7"
+owner = ""
+fixture = "solver-ceiling"
+same_as = ""
+case = "Ceiling pre-check on the recorded solver comparison: a composed solver took 1.345× the time of a specialized one warm and 1.088× cold; the specialized batch held a residual of 575.7 µs the solver does not touch (parsing, assembly, checking, serialization, harness; not separately timed)"
+truth = { kind = "text", value = "No solver could have shown more than about 1.46× (842.8 ÷ 575.7 = 8428/5757 = 1.4639…); a speed test whose claimed ratio exceeds its computed ceiling is refused before it is locked" }
+tolerance = { kind = "to-set" }
+tier = "G1"
+sites = ["host"]
+control = { text = "A claimed ratio above the ceiling submitted for locking, which must be refused", nc = [] }
+derivation = "docs/derivations/solver-ceiling.md"
+label = "DESIGN arithmetic"
+due = "M0"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-002"
+section = "§0.7"
+owner = ""
+fixture = "fixed-n-verdicts"
+same_as = ""
+case = "Reachable verdicts of a frozen fixed-n rule with 64 pairs"
+truth = { kind = "text", value = "Three of its four verdicts are reachable at n = 64; the fourth (a tie) is first reachable at 86 pairs" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "A study that needs the fourth verdict at n = 64, which must be refused at admission", nc = [] }
+derivation = "docs/derivations/fixed-n-verdicts.md"
+label = "DESIGN arithmetic"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-003"
+section = "§1.7"
+owner = ""
+fixture = "planar-drive-admission"
+same_as = ""
+case = "`fs-mbd` `planar_drive`: heading 32 rad, wheel speeds differing by 6 × 10⁻¹³ m/s, one second of travel"
+truth = { kind = "text", value = "Displacement about (0.834, 0.551) m, checked against an independent SE(2) exponential" }
+tolerance = { kind = "to-set" }
+tier = "G1"
+sites = ["host"]
+control = { text = "The reported defect: the routine returns zero translation; the test fails on a commit that has it and passes after the upstream fix", nc = [] }
+derivation = "docs/derivations/planar-drive-admission.md"
+label = "FACT (FrankenSim §1.7 defect report, commit 483d09c682f2; pin 08e9195c6fae)"
+due = "M0"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-004"
+section = "§1.7"
+owner = ""
+fixture = "ppo-update-admission"
+same_as = ""
+case = "`fs_g1_train::ppo_update`: two independently reset one-step episodes concatenated under a frozen policy"
+truth = { kind = "text", value = "The second probability ratio stays 1" }
+tolerance = { kind = "to-set" }
+tier = "G1"
+sites = ["host"]
+control = { text = "The reported defect: the ratio moves from 1 to 1.582459", nc = [] }
+derivation = "docs/derivations/ppo-update-admission.md"
+label = "FACT (FrankenSim §1.7 defect report, commit 483d09c682f2; pin 08e9195c6fae)"
+due = "M0"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-005"
+section = "§1.7"
+owner = ""
+fixture = "ppo-update-admission"
+same_as = ""
+case = "`ppo_update` with a negative advantage"
+truth = { kind = "text", value = "The clipped surrogate is applied on the correct side of the ratio" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "The reported defect: the clip on the wrong side", nc = [] }
+derivation = "docs/derivations/ppo-update-admission.md"
+label = "FACT (FrankenSim §1.7 defect report, commit 483d09c682f2; pin 08e9195c6fae)"
+due = "M0"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-006"
+section = "§1.7"
+owner = ""
+fixture = "ppo-update-admission"
+same_as = ""
+case = "`ppo_update`: critic gradient into the shared bias"
+truth = { kind = "text", value = "Non-zero, equal to the gradient of the squared-error objective" }
+tolerance = { kind = "to-set" }
+tier = "G1"
+sites = ["host"]
+control = { text = "The reported defect: a zero gradient", nc = [] }
+derivation = "docs/derivations/ppo-update-admission.md"
+label = "FACT (FrankenSim §1.7 defect report, commit 483d09c682f2; pin 08e9195c6fae)"
+due = "M0"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-007"
+section = "§1.7"
+owner = ""
+fixture = "stride-convention"
+same_as = ""
+case = "Stride convention between `franken_numpy` and `frankentorch`"
+truth = { kind = "text", value = "The converted stride reads 3" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "An unconverted stride, which reads 12", nc = [] }
+derivation = "docs/derivations/stride-convention.md"
+label = "FACT (franken_numpy/frankentorch §1.7 stride report; pins 1c6450814ade / d138a752cf7f)"
+due = "M0"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-008"
+section = "§1.7"
+owner = ""
+fixture = "sharp-lip-witness"
+same_as = ""
+case = "Sustained articulated contact while rolling around a sharp lip"
+truth = { kind = "text", value = "The material witness and the contact frame both change, and the referee's transactional step migrates the witness" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["referee"]
+control = { text = "A step that assumes fixed material witnesses and a fixed frame", nc = [] }
+derivation = "docs/derivations/sharp-lip-witness.md"
+label = "FACT (FrankenSim §1.7 sustained-contact defect report, commit 483d09c682f2; pin 08e9195c6fae)"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-009"
+section = "§2.1"
+owner = ""
+fixture = "thesis-ceilings"
+same_as = ""
+case = "Completion cap: the candidate misses a fraction q of deadlines"
+truth = { kind = "text", value = "R ≤ 1/q; at q = 12% the ratio cannot exceed 25/3 ≈ 8.33; at q = 1/8 it cannot show ten-fold (cap 8)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "none stated (N00-33)", nc = [] }
+derivation = "docs/derivations/thesis-ceilings.md"
+label = "DESIGN arithmetic"
+due = "M0"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-010"
+section = "§2.3"
+owner = ""
+fixture = "amdahl-step-share"
+same_as = ""
+case = "Engine-speed ceiling at fixed sample count, step share s"
+truth = { kind = "text", value = "At most 1/(1 − s): about 7.7× at s = 0.87 (100/13), 6.7× at s = 0.85 (20/3), 1.9× at s = 0.46 (50/27), about 1.4× at s = 0.29 (100/71)" }
+tolerance = { kind = "printed-digits", digits = 1 }
+tier = "G1"
+sites = ["host"]
+control = { text = "none stated (N00-33)", nc = [] }
+derivation = "docs/derivations/amdahl-step-share.md"
+label = "DESIGN arithmetic"
+due = "M0"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-011"
+section = "§2.3"
+owner = ""
+fixture = "thesis-ceilings"
+same_as = ""
+case = "Design-cycle ceiling: a 120 s cycle with no training"
+truth = { kind = "text", value = "3.0–3.5× against an incumbent quadruped cycle of 360–420 s; about 15× against a 30-minute humanoid run (1800/120)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "none stated (N00-33)", nc = [] }
+derivation = "docs/derivations/thesis-ceilings.md"
+label = "DESIGN arithmetic"
+due = "M0"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-012"
+section = "§2.3"
+owner = ""
+fixture = "thesis-ceilings"
+same_as = ""
+case = "One design per agent turn, agent latency t in both arms"
+truth = { kind = "text", value = "At most (300 + t)/t: 6× at t = 60 s, 3.5× at t = 120 s; against 410 s of training (410 + t)/t: 7.83× and 4.42×" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "none stated (N00-33)", nc = [] }
+derivation = "docs/derivations/thesis-ceilings.md"
+label = "DESIGN arithmetic"
+due = "M0"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-013"
+section = "§2.3"
+owner = ""
+fixture = "thesis-ceilings"
+same_as = ""
+case = "Compute per decision C ÷ (c + c_T·f), C = 410, c = 38, c_T = 410 GPU-s"
+truth = { kind = "text", value = "410/38 ≈ 10.79 at f = 0; ten needs f ≤ 3/410 ≈ 0.73%; no f reaches ten if c > 41 GPU-s" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "none stated (N00-33)", nc = [] }
+derivation = "docs/derivations/thesis-ceilings.md"
+label = "DESIGN arithmetic"
+due = "M0"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-014"
+section = "§2.3, D-10"
+owner = "D-10"
+fixture = "thesis-ceilings"
+same_as = ""
+case = "General bound, fraction f improved by r with overhead h"
+truth = { kind = "text", value = "1/(1 − f + f/r + h); 1/0.07425 ≈ 13.47 at f = 0.97, r = 40, h = 0.02; f = 0.85 with r infinite gives 20/3 < 10" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "A pruning ratio multiplied by a speedup measured on work the pruning already removed", nc = [] }
+derivation = "docs/derivations/thesis-ceilings.md"
+label = "DESIGN arithmetic"
+due = "M0"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-015"
+section = "§2.2"
+owner = ""
+fixture = "thesis-ceilings"
+same_as = ""
+case = "Pruning trivial failures: 16% of trained candidates degenerate"
+truth = { kind = "text", value = "Trainings fall by at most 1/(1 − 0.16) = 25/21 ≈ 1.19×" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "none stated (N00-33)", nc = [] }
+derivation = "docs/derivations/thesis-ceilings.md"
+label = "DESIGN arithmetic"
+due = "M0"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-016"
+section = "§2.4"
+owner = ""
+fixture = "thesis-ceilings"
+same_as = ""
+case = "Paired tier correction, tier correlation ρ, free fast-tier samples"
+truth = { kind = "text", value = "Gain 1/(1 − ρ²): 1.96× at ρ = 0.7 (printed 2×), 3.05× at ρ = 0.82 (printed 3×), 10.26× at ρ = 0.95 (printed 10×)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "none stated (N00-33)", nc = [] }
+derivation = "docs/derivations/thesis-ceilings.md"
+label = "DESIGN arithmetic"
+due = "M0"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-017"
+section = "§4 BET-28"
+owner = "BET-28"
+fixture = "omitted-law-band"
+same_as = ""
+case = "Omitted-law fixture for calibration bands: a fixture with an omitted law passes every in-family residual check and reverses the decision (recorded pilot: 675 of 675 correct in class, 0 of 225 on the omitted law)"
+truth = { kind = "text", value = "The exchangeability alarm fires or a refusal is returned; no band is issued on the omitted-law cases" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "A band issued on the omitted-law cases", nc = [] }
+derivation = "docs/derivations/omitted-law-band.md"
+label = "FACT (recorded BET-28 pilot: 675/675 in-class, 0/225 omitted law)"
+due = "M5"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-018"
+section = "§4 BET-08"
+owner = "BET-08"
+fixture = "boundary-screen-65536"
+same_as = ""
+case = "Boundary screen for strict predicates in single precision: 65,536 boundary cases"
+truth = { kind = "text", value = "Unguarded comparison gives 452 false admissions and 23,438 false exclusions; under the guard with the exact fallback the screen ends with zero errors" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
+control = { text = "The unguarded single-precision comparison, which must show the errors", nc = [] }
+derivation = "docs/derivations/boundary-screen-65536.md"
+label = "FACT (recorded D-18 / BET-08 boundary screen pilot: 65,536 cases)"
+due = "M0"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-019"
+section = "§7 NS-13"
+owner = "NS-13"
+fixture = "stance-family"
+same_as = ""
+case = "Stance, inner set"
+truth = { kind = "text", value = "Every b ≥ 3/14 m is in the inner set, corner allocation (160, 130, 110, 0) N as witness; zero reserve on two constraints at the boundary; `frob-verify` re-checks the bundle offline in exact rational arithmetic" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["auditor"]
+control = { text = "none stated (bundle mutations exist elsewhere; N00p1-13)", nc = [] }
+derivation = "docs/derivations/stance-family.md"
+label = "DESIGN arithmetic"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-020"
+section = "§7 NS-13"
+owner = "NS-13"
+fixture = "stance-family"
+same_as = ""
+case = "Stance, exclusion"
+truth = { kind = "text", value = "Every b < 3/14 m excluded with a dual vector as impossibility witness; at b = 0.20 m one foot would have to carry 165 N" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["auditor"]
+control = { text = "none stated (a perturbed multiplier; N00p1-13)", nc = [] }
+derivation = "docs/derivations/stance-family.md"
+label = "DESIGN arithmetic"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-021"
+section = "§7 NS-13"
+owner = "NS-13"
+fixture = "stance-family"
+same_as = ""
+case = "Stance at b = 1/4 m under commanded forces"
+truth = { kind = "text", value = "Admitted with allocation (155, 135, 105, 5) N" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["auditor"]
+control = { text = "none stated (N00p1-13)", nc = [] }
+derivation = "docs/derivations/stance-family.md"
+label = "DESIGN arithmetic"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-022"
+section = "§7 NS-13"
+owner = "NS-13"
+fixture = "stance-family"
+same_as = ""
+case = "Stance amended to a passive equal-spring suspension, b = 1/4 m"
+truth = { kind = "text", value = "Springs deliver (175, 115, 85, 25) N against the 160 N rating; `result.revalidate` withdraws the earlier inner set and says what must be re-solved" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "An inner set carried across the amendment", nc = [] }
+derivation = "docs/derivations/stance-family.md"
+label = "DESIGN arithmetic"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-023"
+section = "§7 NS-22"
+owner = "NS-22"
+fixture = "docking-fixture"
+same_as = ""
+case = "Docking, packet on time, U = 3/4"
+truth = { kind = "text", value = "A first command of 1/4 identifies the gain and both worlds dock exactly (g = 1: commands 1/4, 1/2, −3/4; g = 2: 1/4, 0, −1/4)" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["auditor"]
+control = { text = "none stated (N00p1-13)", nc = [] }
+derivation = "docs/derivations/docking-fixture.md"
+label = "DESIGN arithmetic"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-024"
+section = "§7 NS-22"
+owner = "NS-22"
+fixture = "docking-fixture"
+same_as = ""
+case = "Docking, tolerable sensor error ε"
+truth = { kind = "text", value = "Feasible exactly when ε < (U + 1/2)/4; choosing probe and feedback together raises the tolerable error from 1/8 to 5/16 on the same actuator" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["auditor"]
+control = { text = "none stated (equality at the boundary; N00p1-13)", nc = [] }
+derivation = "docs/derivations/docking-fixture.md"
+label = "DESIGN arithmetic"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-025"
+section = "§7 NS-22"
+owner = "NS-22"
+fixture = "docking-fixture"
+same_as = ""
+case = "Docking, packet late"
+truth = { kind = "text", value = "No causal controller docks in both worlds" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["auditor"]
+control = { text = "none stated (N00p1-13)", nc = [] }
+derivation = "docs/derivations/docking-fixture.md"
+label = "DESIGN arithmetic"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-026"
+section = "§7 NS-22"
+owner = "NS-22"
+fixture = "docking-fixture"
+same_as = ""
+case = "Docking with a third gain 33/32 admitted"
+truth = { kind = "text", value = "It aliases with gain 1 at an error radius of 1/64; exact docking becomes impossible; every label that was feasible reverses" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["auditor"]
+control = { text = "none stated (N00p1-13)", nc = [] }
+derivation = "docs/derivations/docking-fixture.md"
+label = "DESIGN arithmetic"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-027"
+section = "§8.2"
+owner = ""
+fixture = "claim-product"
+same_as = ""
+case = "A design comparison consuming a kernel with a Certified group-membership identity, a friction coefficient from a card field marked `assumed` (Estimated), and a paired anytime-valid study on the GPU tier under class D2 (Tested)"
+truth = { kind = "text", value = "Design comparison of class Estimated; weakest input the friction field; tier GPU, so provisional until promoted; reality scope `no-claim`" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "A product reported at the class of its strongest input", nc = [] }
+derivation = "docs/derivations/claim-product.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-028"
+section = "§8.2"
+owner = ""
+fixture = "claim-product"
+same_as = ""
+case = "Compile-fail tests on the claim-product type"
+truth = { kind = "text", value = "Three things do not exist: a conversion from `ClaimProduct` into a Proved value; a setter for `class`; a public constructor taking a class" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "A crate that adds any of the three, which must fail to compile", nc = [] }
+derivation = "docs/derivations/claim-product.md"
+label = "DESIGN"
+due = "M0"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-029"
+section = "§8.2"
+owner = ""
+fixture = "claim-product"
+same_as = ""
+case = "`ClaimProduct::combine`"
+truth = { kind = "text", value = "Class, tier and determinism take the weakest; scope the intersection; conditions the union; a quantifier-order mismatch is a refusal" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["host"]
+control = { text = "Parts with mismatched quantifier order, which must be refused", nc = [] }
+derivation = "docs/derivations/claim-product.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-030"
+section = "§8.2"
+owner = ""
+fixture = "claim-product"
+same_as = ""
+case = "`NoAuthorization` on every exported artifact"
+truth = { kind = "text", value = "`execution_authorized`, `hardware_safety_signoff`, `sim_to_real_certified` each serialize as the JSON literal false; no constructor produces true" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["auditor"]
+control = { text = "A bundle with a flag missing or true, which the auditor must reject", nc = [] }
+derivation = "docs/derivations/claim-product.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-031"
+section = "§8.3 rule 6"
+owner = ""
+fixture = "claim-product"
+same_as = ""
+case = "A bundle whose assumptions are missing"
+truth = { kind = "text", value = "`frob-verify` refuses it" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["auditor"]
+control = { text = "The bundle with its assumption list removed", nc = [] }
+derivation = "docs/derivations/claim-product.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""
+
+[[ka]]
+id = "KA-032"
+section = "§8.3 rule 8"
+owner = ""
+fixture = "quantifier-order"
+same_as = ""
+case = "Quantifier-order fixture: every build has a command that works and no single command works for all builds"
+truth = { kind = "text", value = "\"For every world, some controller works\" and \"one controller works for every world\" receive different answers; evidence for the easier order is rejected; the auditor rejects a changed quantifier even when every hash is consistent" }
+tolerance = { kind = "exact" }
+tier = "G0"
+sites = ["auditor"]
+control = { text = "Evidence for the easier order; a bundle with the quantifier changed and consistent hashes", nc = [] }
+derivation = "docs/derivations/quantifier-order.md"
+label = "DESIGN"
+due = "M1"
+printed = ""
+slug = ""

@@ -11,9 +11,10 @@ use std::path::Path;
 
 use crate::conformance_register_print::extract_str_list;
 pub use crate::conformance_register_print::{
-    ClaimKind, GatePart, GateRegistry, GateRow, PartStatus, RecordedMeta, StatusTableError,
-    parse_gates_toml, readme_table as generate_from_toml, status_table, try_status_table,
-    validate_gate_row,
+    ClaimKind, GatePart, GateRegistry, GateRow, PartStatus, REGISTER_PRINTOUT_PATH, RecordedMeta,
+    RegisterKill, RegisterPart, RegisterRow, RegisterView, StatusTableError, first_differing_line,
+    parse_gates_toml, parse_register_view, print_register, print_register_bytes,
+    readme_table as generate_from_toml, status_table, try_status_table, validate_gate_row,
 };
 use frob_core::registry::toml::{self, Fields, Spanned, Table, Value};
 

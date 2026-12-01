@@ -36,6 +36,10 @@ pub use milestones::{
     REASON_THRESHOLD_CITES_WEEKS, RationalWeeks, milestone_names, sum_fixed_estimates,
     threshold_cites_weeks,
 };
+pub use print::{
+    REGISTER_PRINTOUT_PATH, RegisterKill, RegisterPart, RegisterRow, RegisterView,
+    first_differing_line, parse_register_view, print_register, print_register_bytes,
+};
 pub use row::{
     BaseDocument, BaseKind, BaseRowError, Claim, GATES_SCHEMA, GateBase, KILL_FORBIDDEN_FIELDS,
     KindCounts, MeasuredFields, PartBase, Recorded, Status, parse_milestone_ord,

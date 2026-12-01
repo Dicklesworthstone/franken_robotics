@@ -2250,3 +2250,467 @@ adr = ""
 decision_digest = ""
 aliases = []
 confirmed_by_gate_register = false
+
+# ============================================================================
+# Part 7 (N41-OPEN7): Suite (6, 1 decided), Workspace (5), Numerics (4), Performance (4), Safety (4)
+# ============================================================================
+
+[[open]]
+id = "OPEN-SUITE-1"
+question = "Which asupersync version the whole graph resolves to"
+owner = "Build lead"
+default = "The one published version that the upstream work item FD-ASUP-01 aligns the siblings on; until it lands, whatever FrankenSim's pinned commit builds with (0.6.2 by path on the day of writing)"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "gate", ref = "INT-ASUP-01 (N33c-35)" }
+blocks = ["INT-ASUP-01"]
+deadline = "M0"
+asked_at = "M0"
+note = "Decided at admission gate INT-ASUP-01"
+tracked_by = ""
+decision_bead = "N33c-35"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-SUITE-2"
+question = "Decided by the owner on 2026-11-22 and kept as a recorded decision. The question was whether the core moves to a nightly at or above 1.100 so that `frob-mcp` may join the core graph"
+owner = "Owner"
+default = "Decision: one toolchain T for the whole build graph, chosen at INT-TOOLCHAIN-01 in the stated order of candidates; fastmcp_rust is brought onto T by FD-FMCP-01; `frob-mcp` is a member of the core graph and runs verbs in process. Cost: the upstream work of FD-FMCP-01 and FD-ASUP-01 at M0; KILL-MCP's fallbacks if INT-FMCP-01 cannot pass"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "owner", ref = "Owner decision on 2026-11-22 (docs/adr/ADR-OPEN-SUITE-2.md); confirmed by INT-TOOLCHAIN-01 and INT-FMCP-01 (N41-14)" }
+blocks = ["INT-TOOLCHAIN-01", "INT-FMCP-01"]
+deadline = "M0"
+asked_at = "M0"
+note = "Decided by the owner on 2026-11-22 (ADR-OPEN-SUITE-2); companion beads BD-031 and BD-023; confirmed at M0 by INT-TOOLCHAIN-01 and INT-FMCP-01; shares decision with OPEN-TETHER-1"
+tracked_by = ""
+decision_bead = "N41-14"
+pending_decision_bead = false
+status = "decided"
+adr = "docs/adr/ADR-OPEN-SUITE-2.md"
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-SUITE-3"
+question = "Whether a dirty asupersync checkout is acceptable for development builds between receipts"
+owner = "Owner"
+default = "Yes for development, with the tree hash in the receipt; no gate records a PASS"
+default_effect = "removes-claim"
+decided_by = { kind = "owner", ref = "Owner decision at INT-FSIM-01 (N33c-33)" }
+blocks = ["INT-FSIM-01"]
+deadline = "M0"
+asked_at = "M0"
+note = "Asked of the owner at M0 (decided at INT-FSIM-01); default cost: a gate run waits for a clean tree"
+tracked_by = ""
+decision_bead = "N33c-33"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-SUITE-4"
+question = "The alias set of `frob_core::qty`, and whether it stays within 64"
+owner = "Marrow lead"
+default = "The quantities used by the algebra, design, actuator, dynamics, mixed-batch and contact chapters only"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "gate", ref = "INT-TOOLCHAIN-01 (N33c-04)" }
+blocks = ["INT-TOOLCHAIN-01"]
+deadline = "M0"
+asked_at = "M0"
+note = "Decided at admission gate INT-TOOLCHAIN-01"
+tracked_by = ""
+decision_bead = "N33c-04"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-SUITE-5"
+question = "The budget for the cold build of the M1 closure on the build workers"
+owner = "Owner"
+default = "The machine envelope: one hour, 16 GiB, 8 cores"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "owner", ref = "Owner decision at INT-FSIM-01 (N33c-34)" }
+blocks = ["INT-FSIM-01"]
+deadline = "M0"
+asked_at = "M0"
+note = "Asked of the owner at M0 (decided at INT-FSIM-01); default cost: KILL-FSIM fires if the cold check exceeds the envelope"
+tracked_by = ""
+decision_bead = "N33c-34"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-SUITE-6"
+question = "Whether computational crates take asupersync's `Cx` or a capability-free token from `frob-core`"
+owner = "Tether lead"
+default = "`Cx` wherever cancellation is observed; the token only if INT-ASUP-01 fails after FD-ASUP-01 and a fallback splits the graph"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "gate", ref = "INT-ASUP-01 (N33c-35)" }
+blocks = ["INT-ASUP-01"]
+deadline = "M0"
+asked_at = "M0"
+note = "Decided at admission gate INT-ASUP-01"
+tracked_by = ""
+decision_bead = "N33c-35"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-WS-1"
+question = "The rank order inside layers 4 and 5, where the product chapters may need edges the crate map did not foresee"
+owner = "Build lead"
+default = "The order of the crate map; a change is an ADR"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "adr", ref = "Crate map ADR (N34-02; BD-003)" }
+blocks = ["The first contract of each crate"]
+deadline = "M1"
+asked_at = "M0"
+note = "Companion bead BD-003"
+tracked_by = ""
+decision_bead = "N34-02"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-WS-2"
+question = "Whether `frob-tui` stays in the core workspace or becomes an annex"
+owner = "Tether lead"
+default = "Core. If the admission INT-FTUI-01 shows that frankentui does not build on T, the remedy is an upstream change in frankentui or the toolchain train, with no dashboard until it lands"
+default_effect = "removes-capability"
+decided_by = { kind = "pilot", ref = "INT-FTUI-01 pilot (N33c-23; KILL-TUI N32b-31; dashboard BD-300)" }
+blocks = ["INT-FTUI-01"]
+deadline = "M3"
+asked_at = "M2"
+note = "Pilot N33c-23; KILL-TUI N32b-31; dashboard epic BD-300"
+tracked_by = ""
+decision_bead = "N33c-23"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-WS-3"
+question = "The stable release named in `frob-cert`'s toolchain file"
+owner = "Lemma lead"
+default = "The newest stable release on the day of its first commit, then moved only by ADR"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "adr", ref = "frob-cert toolchain file ADR (BD-026; N34-25)" }
+blocks = ["The first commit of `frob-cert`"]
+deadline = "M0"
+asked_at = "M0"
+note = "Companion bead N34-25"
+tracked_by = ""
+decision_bead = "BD-026"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-WS-4"
+question = "Whether the mission file format is owned by `frob-spec` or by `frob-mission`"
+owner = "Augur lead"
+default = "`frob-spec`, so that there is one parser for requirement terms"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "adr", ref = "Contract of frob-spec (N24a-01; N34-19)" }
+blocks = ["The contract of `frob-spec`"]
+deadline = "M1"
+asked_at = "M0"
+note = "Companion bead N34-19"
+tracked_by = ""
+decision_bead = "N24a-01"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-WS-5"
+question = "Whether the Gymnasium adapter binds in process or across a process boundary"
+owner = "Cortex lead"
+default = "Across a process boundary with shared array files, so that no interpreter is ever in a `frob` binary"
+default_effect = "removes-capability"
+decided_by = { kind = "adr", ref = "Gymnasium adapter contract (N23b-27)" }
+blocks = ["The adapter's contract"]
+deadline = "M3"
+asked_at = "M2"
+note = ""
+tracked_by = ""
+decision_bead = "N23b-27"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-NUM-1"
+question = "Whether an explicit fused multiply-add is ever admitted in batched kernels"
+owner = "Spark lead"
+default = "No"
+default_effect = "refuses"
+decided_by = { kind = "measurement", ref = "Probe record of fused rounding on each device family (seed BD-017; N21a-10; decision bead needed if reopened)" }
+blocks = ["nothing"]
+deadline = "none"
+asked_at = ""
+note = "Carried in considerations (seed BD-017; N21a-10; ban enforced by dialect lint FROB-REF-251; decision bead needed if reopened)"
+tracked_by = ""
+decision_bead = ""
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-NUM-2"
+question = "The decision-equivalence thresholds (1% discordant bound and 0.5% net rate) and the ensemble size"
+owner = "Spark lead"
+default = "As stated, frozen once at M2 with a written rationale"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "gate", ref = "GATE-SPARK-16 (N35-11)" }
+blocks = ["GATE-SPARK-16"]
+deadline = "M2"
+asked_at = "M1"
+note = "1% discordant bound and 0.5% net rate frozen once at M2 (GATE-SPARK-16)"
+tracked_by = ""
+decision_bead = "N35-11"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-NUM-3"
+question = "The cell side of anchored positions"
+owner = "Spark lead"
+default = "8 m, with the offset centred in [−4, 4) m"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "adr", ref = "Anchored position cell side contract (N21b-37; BD-157; confirmed by gate register)" }
+blocks = ["nothing"]
+deadline = "none"
+asked_at = ""
+note = "Confirmed by gate register (8 m cell side, [−4, 4) m centred offset; FROB-REF-249 single-step 16 m guard); companion bead BD-157; open only to new evidence"
+tracked_by = ""
+decision_bead = "N21b-37"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = true
+
+[[open]]
+id = "OPEN-NUM-4"
+question = "The limit for `Degraded: ill-conditioned` and the refinement count of the `stiff` profile"
+owner = "Spark lead"
+default = "Conditioning figure κ̂·u above 0.1; one refinement step"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "gate", ref = "GATE-SPARK-18 (N35-29; also N21b-38)" }
+blocks = ["GATE-SPARK-18"]
+deadline = "M2"
+asked_at = "M1"
+note = "Also N21b-38"
+tracked_by = ""
+decision_bead = "N35-29"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-PERF-1"
+question = "The tolerance ratio of 0.67 against the incumbent and the band below it"
+owner = "Performance lead"
+default = "As stated; below 0.33 KILL-PARITY fires"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "gate", ref = "GATE-SPARK-03 and KILL-PARITY (N36-24; confirmed by gate register)" }
+blocks = ["GATE-SPARK-03"]
+deadline = "M2"
+asked_at = "M1"
+note = "Confirmed by gate register (GATE-SPARK-03, KILL-PARITY 0.33 trigger and 0.33..0.67 defect band, registries/perf_targets.toml 0.67 ratio); open only to new evidence"
+tracked_by = ""
+decision_bead = "N36-24"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = true
+
+[[open]]
+id = "OPEN-PERF-2"
+question = "Which incumbent revisions and configurations are the comparators"
+owner = "Gauntlet lead"
+default = "The revisions in the source register, frozen by the ten-fold protocol before any paired run"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "gate", ref = "GATE-SPARK-21 (N36-25)" }
+blocks = ["GATE-SPARK-21"]
+deadline = "M0"
+asked_at = "M0"
+note = "Due at M0 because the denominator of the ten-fold ratio is measured at M0"
+tracked_by = ""
+decision_bead = "N36-25"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-PERF-3"
+question = "A credible energy source on each machine"
+owner = "Performance lead"
+default = "A named gap in every disclosure block"
+default_effect = "labels-result"
+decided_by = { kind = "adr", ref = "Carried in considerations of N36-13 (the disclosure block of the harness BD-216)" }
+blocks = ["nothing"]
+deadline = "none"
+asked_at = ""
+note = "Carried in considerations of N36-13 (the disclosure block of the harness BD-216)"
+tracked_by = ""
+decision_bead = ""
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-PERF-4"
+question = "How the reference performance rows are restated if the default physics step moves from 2 ms (OPEN-KIN-1)"
+owner = "Performance lead"
+default = "Every row is restated with its new decimation before any gate cites it"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "adr", ref = "Reference performance restatement rule (N36-26, with N16a-16)" }
+blocks = ["Every gate that cites the reference rows"]
+deadline = "M2"
+asked_at = "M1"
+note = "With N16a-16"
+tracked_by = ""
+decision_bead = "N36-26"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-SAFE-1"
+question = "Which weight layout and which policy architectures are on the allowlist at M2"
+owner = "Cortex lead"
+default = "The single layout and family of the learning chapter's reference policy"
+default_effect = "removes-capability"
+decided_by = { kind = "gate", ref = "GATE-SAFE-07 (N37-08)" }
+blocks = ["GATE-SAFE-07"]
+deadline = "M2"
+asked_at = "M1"
+note = ""
+tracked_by = ""
+decision_bead = "N37-08"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-SAFE-2"
+question = "Whether policy weights trained in a private or research-only scene inherit its mark and licence set"
+owner = "Owner"
+default = "They inherit both"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "owner", ref = "Owner decision record ADR-PROG-08 (N37-20; owner packet N41-11)" }
+blocks = ["GATE-SAFE-04", "GATE-SAFE-05"]
+deadline = "M2"
+asked_at = "M1"
+note = "Asked of the owner at M1, one milestone before its M2 deadline; owner packet N41-11; ADR-PROG-08; default cost: none beyond the default itself"
+tracked_by = ""
+decision_bead = "N37-20"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-SAFE-3"
+question = "Whether sandboxed custom reward terms are admitted, and in what sandbox"
+owner = "Owner"
+default = "Not admitted; the closed expression language only"
+default_effect = "refuses"
+decided_by = { kind = "owner", ref = "Owner decision record ADR-PROG-09 (N37-09; owner packet N41-11)" }
+blocks = ["M4"]
+deadline = "M4"
+asked_at = "M3"
+note = "Asked of the owner at M3, one milestone before its M4 deadline; owner packet N41-11; ADR-PROG-09; default cost: none beyond the default itself"
+tracked_by = ""
+decision_bead = "N37-09"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-SAFE-4"
+question = "Retention periods for job logs, idempotency keys and retired confirmation clusters"
+owner = "Owner"
+default = "Job logs and keys for 30 days; retired clusters sealed indefinitely"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "owner", ref = "Owner decision record ADR-PROG-10 (N37-30; owner packet N41-11)" }
+blocks = ["M3"]
+deadline = "M3"
+asked_at = "M2"
+note = "Asked of the owner at M2, one milestone before its M3 deadline; owner packet N41-11; ADR-PROG-10; default cost: none beyond the default itself"
+tracked_by = ""
+decision_bead = "N37-30"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false

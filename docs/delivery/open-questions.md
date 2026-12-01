@@ -4,7 +4,7 @@ Generated from `registries/open.toml` (`frob.open/1`); do not edit by hand.
 
 ## Summary
 
-- Rows: 111 (open=109, decided=0, defaulted=0, closed=2)
+- Rows: 134 (open=131, decided=1, defaulted=0, closed=2)
 
 ## ARENA
 
@@ -125,6 +125,24 @@ Generated from `registries/open.toml` (`frob.open/1`); do not edit by hand.
 | OPEN-NEMESIS-4 | The sample caps of 10⁶ in the siblings `fs-eproc` and `fs-uq`, and the absence of splitting upstream | Our own exact binomial bound for larger counts; upstream work items FD-FSIM-18 and FD-FSIM-19 are open and no milestone waits on them | Airlock lead | nothing; decided by adr: Admission tests and interim decision of N26b-22 | open | N26b-22 |
 | OPEN-NEMESIS-5 | How a hard-world set is carried across a change of robot class or task version | A set belongs to one class and one task version; worlds are re-promoted before they enter another | Arena lead | nothing; decided by adr: Decision and re-promotion path of N26b-23 | open | N26b-23 |
 
+## NUM
+
+| Identifier | Question | Default | Owner | Blocks / Decided By | Status | Deciding Bead |
+|---|---|---|---|---|---|---|
+| OPEN-NUM-1 | Whether an explicit fused multiply-add is ever admitted in batched kernels | No | Spark lead | nothing; decided by measurement: Probe record of fused rounding on each device family (seed BD-017; N21a-10; decision bead needed if reopened) | open | carried in considerations |
+| OPEN-NUM-2 | The decision-equivalence thresholds (1% discordant bound and 0.5% net rate) and the ensemble size | As stated, frozen once at M2 with a written rationale | Spark lead | blocks GATE-SPARK-16; decided by gate: GATE-SPARK-16 (N35-11) | open | N35-11 |
+| OPEN-NUM-3 | The cell side of anchored positions | 8 m, with the offset centred in [−4, 4) m | Spark lead | nothing; decided by adr: Anchored position cell side contract (N21b-37; BD-157; confirmed by gate register) | open | N21b-37 |
+| OPEN-NUM-4 | The limit for `Degraded: ill-conditioned` and the refinement count of the `stiff` profile | Conditioning figure κ̂·u above 0.1; one refinement step | Spark lead | blocks GATE-SPARK-18; decided by gate: GATE-SPARK-18 (N35-29; also N21b-38) | open | N35-29 |
+
+## PERF
+
+| Identifier | Question | Default | Owner | Blocks / Decided By | Status | Deciding Bead |
+|---|---|---|---|---|---|---|
+| OPEN-PERF-1 | The tolerance ratio of 0.67 against the incumbent and the band below it | As stated; below 0.33 KILL-PARITY fires | Performance lead | blocks GATE-SPARK-03; decided by gate: GATE-SPARK-03 and KILL-PARITY (N36-24; confirmed by gate register) | open | N36-24 |
+| OPEN-PERF-2 | Which incumbent revisions and configurations are the comparators | The revisions in the source register, frozen by the ten-fold protocol before any paired run | Gauntlet lead | blocks GATE-SPARK-21; decided by gate: GATE-SPARK-21 (N36-25) | open | N36-25 |
+| OPEN-PERF-3 | A credible energy source on each machine | A named gap in every disclosure block | Performance lead | nothing; decided by adr: Carried in considerations of N36-13 (the disclosure block of the harness BD-216) | open | carried in considerations |
+| OPEN-PERF-4 | How the reference performance rows are restated if the default physics step moves from 2 ms (OPEN-KIN-1) | Every row is restated with its new decimation before any gate cites it | Performance lead | blocks Every gate that cites the reference rows; decided by adr: Reference performance restatement rule (N36-26, with N16a-16) | open | N36-26 |
+
 ## PHYLUM
 
 | Identifier | Question | Default | Owner | Blocks / Decided By | Status | Deciding Bead |
@@ -153,6 +171,15 @@ Generated from `registries/open.toml` (`frob.open/1`); do not edit by hand.
 | OPEN-REFLEX-2 | The rank-agreement thresholds of GATE-REFLEX-04: the pair (0.7, 0.5) or the pair (0.6, 0.3) | The stricter pair (0.7 to select, 0.5 to discard), fixed before data; until the gate has run the baseline rung discards only | Reflex lead | blocks GATE-REFLEX-04; decided by adr: ADR fixing the pair before the first rank-agreement measurement on the project's engine (N22c-51) | open | N22c-51 |
 | OPEN-REFLEX-3 | The learned residual's authority ρ per channel | 0.3 of range | Reflex lead | blocks GATE-REFLEX-05; decided by adr: ADR stating ρ, the saturation flag threshold and the evidence, before GATE-REFLEX-05's digests are recorded (N22c-52) | open | N22c-52 |
 | OPEN-REFLEX-4 | Whether screening by the sampling controller needs a 4 ms planning step | 20 ms, labelled in the controller identity, with results flagged `model-privileged` | Reflex lead | blocks GATE-REFLEX-06; decided by measurement: Paired comparison of the 20 ms and 4 ms planning steps, 90 episodes each (N22c-53) | open | N22c-53 |
+
+## SAFE
+
+| Identifier | Question | Default | Owner | Blocks / Decided By | Status | Deciding Bead |
+|---|---|---|---|---|---|---|
+| OPEN-SAFE-1 | Which weight layout and which policy architectures are on the allowlist at M2 | The single layout and family of the learning chapter's reference policy | Cortex lead | blocks GATE-SAFE-07; decided by gate: GATE-SAFE-07 (N37-08) | open | N37-08 |
+| OPEN-SAFE-2 | Whether policy weights trained in a private or research-only scene inherit its mark and licence set | They inherit both | Owner | blocks GATE-SAFE-04, GATE-SAFE-05; decided by owner: Owner decision record ADR-PROG-08 (N37-20; owner packet N41-11) | open | N37-20 |
+| OPEN-SAFE-3 | Whether sandboxed custom reward terms are admitted, and in what sandbox | Not admitted; the closed expression language only | Owner | blocks M4; decided by owner: Owner decision record ADR-PROG-09 (N37-09; owner packet N41-11) | open | N37-09 |
+| OPEN-SAFE-4 | Retention periods for job logs, idempotency keys and retired confirmation clusters | Job logs and keys for 30 days; retired clusters sealed indefinitely | Owner | blocks M3; decided by owner: Owner decision record ADR-PROG-10 (N37-30; owner packet N41-11) | open | N37-30 |
 
 ## SENS
 
@@ -200,6 +227,17 @@ Generated from `registries/open.toml` (`frob.open/1`); do not edit by hand.
 | OPEN-SPARK-5 | What Spark does if the Metal gateway admission INT-FT-01 fails, or until the upstream work item FD-FT-01 lands; in the owner's words: whether a Metal binding of our own may be built before that item lands | Stay inside the gateway's limits and accept KILL-METAL's fallback; no Metal binding of our own without an owner decision | Owner | blocks KILL-METAL; decided by owner: Owner decision on Metal binding for KILL-METAL (N21b-09) | open | N21b-09 |
 | OPEN-SPARK-6 | Whether the two RTX 4090 of trj allow device-to-device access | Host-staged transfers of small statistics only | Spark lead | blocks GATE-SPARK-07; decided by gate: GATE-SPARK-07 | open | N21c-03 |
 
+## SUITE
+
+| Identifier | Question | Default | Owner | Blocks / Decided By | Status | Deciding Bead |
+|---|---|---|---|---|---|---|
+| OPEN-SUITE-1 | Which asupersync version the whole graph resolves to | The one published version that the upstream work item FD-ASUP-01 aligns the siblings on; until it lands, whatever FrankenSim's pinned commit builds with (0.6.2 by path on the day of writing) | Build lead | blocks INT-ASUP-01; decided by gate: INT-ASUP-01 (N33c-35) | open | N33c-35 |
+| OPEN-SUITE-2 | Decided by the owner on 2026-11-22 and kept as a recorded decision. The question was whether the core moves to a nightly at or above 1.100 so that `frob-mcp` may join the core graph | Decision: one toolchain T for the whole build graph, chosen at INT-TOOLCHAIN-01 in the stated order of candidates; fastmcp_rust is brought onto T by FD-FMCP-01; `frob-mcp` is a member of the core graph and runs verbs in process. Cost: the upstream work of FD-FMCP-01 and FD-ASUP-01 at M0; KILL-MCP's fallbacks if INT-FMCP-01 cannot pass | Owner | blocks INT-TOOLCHAIN-01, INT-FMCP-01; decided by owner: Owner decision on 2026-11-22 (docs/adr/ADR-OPEN-SUITE-2.md); confirmed by INT-TOOLCHAIN-01 and INT-FMCP-01 (N41-14) | decided (docs/adr/ADR-OPEN-SUITE-2.md) | N41-14 |
+| OPEN-SUITE-3 | Whether a dirty asupersync checkout is acceptable for development builds between receipts | Yes for development, with the tree hash in the receipt; no gate records a PASS | Owner | blocks INT-FSIM-01; decided by owner: Owner decision at INT-FSIM-01 (N33c-33) | open | N33c-33 |
+| OPEN-SUITE-4 | The alias set of `frob_core::qty`, and whether it stays within 64 | The quantities used by the algebra, design, actuator, dynamics, mixed-batch and contact chapters only | Marrow lead | blocks INT-TOOLCHAIN-01; decided by gate: INT-TOOLCHAIN-01 (N33c-04) | open | N33c-04 |
+| OPEN-SUITE-5 | The budget for the cold build of the M1 closure on the build workers | The machine envelope: one hour, 16 GiB, 8 cores | Owner | blocks INT-FSIM-01; decided by owner: Owner decision at INT-FSIM-01 (N33c-34) | open | N33c-34 |
+| OPEN-SUITE-6 | Whether computational crates take asupersync's `Cx` or a capability-free token from `frob-core` | `Cx` wherever cancellation is observed; the token only if INT-ASUP-01 fails after FD-ASUP-01 and a fallback splits the graph | Tether lead | blocks INT-ASUP-01; decided by gate: INT-ASUP-01 (N33c-35) | open | N33c-35 |
+
 ## TENFOLD
 
 | Identifier | Question | Default | Owner | Blocks / Decided By | Status | Deciding Bead |
@@ -221,4 +259,14 @@ Generated from `registries/open.toml` (`frob.open/1`); do not edit by hand.
 | OPEN-TRAC-3 | Provenance for film and soil cards: which measured tables are admitted | Generic ranges labelled assumed, which keep every result Estimated | Project lead | blocks Claims of realism for wet floors and soft ground; decided by owner: Owner film and soil card provenance decision (N18b-36) | open | N18b-36 |
 | OPEN-TRAC-4 | The admission bound on scaled stiffness κ·u for f32 tiers | 0.05 | Traction lead | blocks GATE-TRAC-10; decided by gate: GATE-TRAC-10 | open | N18bp4-01 |
 | OPEN-TRAC-5 | Witness-migration tolerances: δ_w and the largest normal rotation transported | The sample radius and 30°; beyond them, reset with an event | Traction lead | blocks GATE-TRAC-06; decided by measurement: The sill fixture at M1 (GATE-TRAC-06) | open | N18b-38 |
+
+## WS
+
+| Identifier | Question | Default | Owner | Blocks / Decided By | Status | Deciding Bead |
+|---|---|---|---|---|---|---|
+| OPEN-WS-1 | The rank order inside layers 4 and 5, where the product chapters may need edges the crate map did not foresee | The order of the crate map; a change is an ADR | Build lead | blocks The first contract of each crate; decided by adr: Crate map ADR (N34-02; BD-003) | open | N34-02 |
+| OPEN-WS-2 | Whether `frob-tui` stays in the core workspace or becomes an annex | Core. If the admission INT-FTUI-01 shows that frankentui does not build on T, the remedy is an upstream change in frankentui or the toolchain train, with no dashboard until it lands | Tether lead | blocks INT-FTUI-01; decided by pilot: INT-FTUI-01 pilot (N33c-23; KILL-TUI N32b-31; dashboard BD-300) | open | N33c-23 |
+| OPEN-WS-3 | The stable release named in `frob-cert`'s toolchain file | The newest stable release on the day of its first commit, then moved only by ADR | Lemma lead | blocks The first commit of `frob-cert`; decided by adr: frob-cert toolchain file ADR (BD-026; N34-25) | open | BD-026 |
+| OPEN-WS-4 | Whether the mission file format is owned by `frob-spec` or by `frob-mission` | `frob-spec`, so that there is one parser for requirement terms | Augur lead | blocks The contract of `frob-spec`; decided by adr: Contract of frob-spec (N24a-01; N34-19) | open | N24a-01 |
+| OPEN-WS-5 | Whether the Gymnasium adapter binds in process or across a process boundary | Across a process boundary with shared array files, so that no interpreter is ever in a `frob` binary | Cortex lead | blocks The adapter's contract; decided by adr: Gymnasium adapter contract (N23b-27) | open | N23b-27 |
 

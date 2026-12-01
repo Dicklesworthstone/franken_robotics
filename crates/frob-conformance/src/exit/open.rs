@@ -2324,6 +2324,69 @@ pub fn check_m3_exit_tenfold_4_allowed(
     ))
 }
 
+/// Claim check for `OPEN-SUITE-3` (`N41-OPEN7`, §42.2): a gate `PASS` recorded on a dirty
+/// sibling tree is always refused, whatever the status of `OPEN-SUITE-3` (`OPEN-SUITE-3` only
+/// governs whether development builds between receipts may use a dirty checkout).
+pub fn check_gate_pass_clean_tree_allowed(
+    reg: &OpenRegister,
+    sibling_tree_dirty: bool,
+) -> Result<(), OpenLoadError> {
+    if !sibling_tree_dirty {
+        return Ok(());
+    }
+    let status = reg.resolve("OPEN-SUITE-3").map(|row| row.status);
+    Err(OpenLoadError::new(
+        OPEN_PATH,
+        Some("OPEN-SUITE-3"),
+        2,
+        HarnessReason::OpenDefaultAddsClaim,
+        format!(
+            "a gate PASS on a dirty sibling tree is refused regardless of OPEN-SUITE-3 (status `{}`; no gate records a PASS on a dirty tree)",
+            status.map_or("absent", OpenStatus::as_str)
+        ),
+    ))
+}
+
+/// Claim check for `OPEN-NUM-1` (`N41-OPEN7`, §35.11, `FROB-REF-251`): while `OPEN-NUM-1` is
+/// not `decided`, explicit fused multiply-add in batched kernels is banned and refused by the
+/// dialect lint (`FROB-REF-251`). A register without the row fails closed too.
+pub fn check_explicit_fma_kernel_allowed(reg: &OpenRegister) -> Result<(), OpenLoadError> {
+    let status = reg.resolve("OPEN-NUM-1").map(|row| row.status);
+    if status == Some(OpenStatus::Decided) {
+        return Ok(());
+    }
+    Err(OpenLoadError::new(
+        OPEN_PATH,
+        Some("OPEN-NUM-1"),
+        2,
+        HarnessReason::OpenDefaultAddsClaim,
+        format!(
+            "a kernel with explicit fused multiply-add is refused by the dialect lint (FROB-REF-251) while OPEN-NUM-1 is `{}` (default: No)",
+            status.map_or("absent", OpenStatus::as_str)
+        ),
+    ))
+}
+
+/// Claim check for `OPEN-SAFE-3` (`N41-OPEN7`, §42.2): while `OPEN-SAFE-3` is not `decided`,
+/// custom reward terms in a sandbox are refused (closed expression language only). A register
+/// without the row fails closed too.
+pub fn check_sandboxed_reward_term_allowed(reg: &OpenRegister) -> Result<(), OpenLoadError> {
+    let status = reg.resolve("OPEN-SAFE-3").map(|row| row.status);
+    if status == Some(OpenStatus::Decided) {
+        return Ok(());
+    }
+    Err(OpenLoadError::new(
+        OPEN_PATH,
+        Some("OPEN-SAFE-3"),
+        2,
+        HarnessReason::OpenDefaultAddsClaim,
+        format!(
+            "a custom reward term in a sandbox is refused while OPEN-SAFE-3 is `{}` (default: not admitted; closed expression language only)",
+            status.map_or("absent", OpenStatus::as_str)
+        ),
+    ))
+}
+
 fn read_removed_capability_from_adr(root: &Path, row: &OpenQuestionRow) -> String {
     if let Some(path) = resolve_adr_file(root, &row.adr)
         && let Ok(text) = fs::read_to_string(&path)

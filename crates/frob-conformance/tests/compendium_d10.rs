@@ -151,7 +151,10 @@ fn d10_sensitivity_matches_central_difference() {
     let k2 = QtyQ::new(ri(11), Unit::StiffnessNPerMm);
     let rho1 = QtyQ::new(r(2, 3), Unit::Dimensionless);
     let rho2 = QtyQ::new(r(4, 5), Unit::Dimensionless);
-    let h = QtyQ::new(r(1, 10_000), Unit::Dimensionless);
+    // The central difference's truncation error is h^2 |c'''(rho)| / 6 with c = (F^2 / k) rho^-3: at rho = 2/3 and
+    // F^2 / k = 9/7 that is about 1.46e-6 at h = 1e-4 (above `tol`) and 1.46e-8 at h = 1e-5. The arithmetic is exact,
+    // so the step, not rounding, sets the error.
+    let h = QtyQ::new(r(1, 100_000), Unit::Dimensionless);
     let tol = r(1, 1_000_000);
 
     let analytic = two_spring_compliance_sensitivity(&load, &k1, &k2, &rho1, &rho2, 3)
@@ -173,7 +176,7 @@ fn d10_sensitivity_matches_central_difference() {
         "Compliance sensitivity",
         "frob_conformance::compendium::d10::two_spring_compliance_sensitivity",
         true,
-        "central difference at h=1e-4 agrees within 1e-6 N*mm for both springs".into(),
+        "central difference at h=1e-5 agrees within 1e-6 N*mm for both springs".into(),
         "|CD - analytic| < 1e-6 N*mm".into(),
         Some("1e-6 N*mm"),
         Some("N*mm"),

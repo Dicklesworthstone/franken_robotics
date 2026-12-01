@@ -190,12 +190,28 @@ pub fn load_and_verify_bundle(
                 });
             }
         };
-        if rel_name.contains("..") || Path::new(rel_name).is_absolute() {
+        if rel_name.is_empty()
+            || rel_name.contains('\0')
+            || rel_name.contains('\\')
+            || rel_name.contains("..")
+            || Path::new(rel_name).is_absolute()
+        {
             return Err(WorldModelError::LicenseUnverified {
                 detail: format!("files entry `{rel_name}` must be a relative path inside bundle"),
             });
         }
         let target_path = dir.join(rel_name);
+        let meta =
+            fs::symlink_metadata(&target_path).map_err(|_| WorldModelError::LicenseUnverified {
+                detail: format!("checksum-pinned file `{rel_name}` is missing from bundle"),
+            })?;
+        if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+            return Err(WorldModelError::LicenseUnverified {
+                detail: format!(
+                    "checksum-pinned file `{rel_name}` must be a regular non-symlink file"
+                ),
+            });
+        }
         let file_bytes =
             fs::read(&target_path).map_err(|_| WorldModelError::LicenseUnverified {
                 detail: format!("checksum-pinned file `{rel_name}` is missing from bundle"),
@@ -232,9 +248,9 @@ pub fn load_and_verify_bundle(
             detail: e.to_string(),
         })?;
     if schema != "frob.worldmodel/1" {
-        return Err(WorldModelError::ManifestCorrupt {
+        return Err(mf.fail(WorldModelError::ManifestCorrupt {
             detail: format!("expected schema `frob.worldmodel/1`, observed `{schema}`"),
-        });
+        }));
     }
     let model_id = mf
         .require_str("model_id")
@@ -242,69 +258,77 @@ pub fn load_and_verify_bundle(
             detail: e.to_string(),
         })?;
     if model_id != lic_model_id {
-        return Err(WorldModelError::ManifestCorrupt {
+        return Err(mf.fail(WorldModelError::ManifestCorrupt {
             detail: format!(
                 "manifest model_id `{model_id}` disagrees with license model_id `{lic_model_id}`"
             ),
-        });
+        }));
     }
     let backend_hint =
         mf.require_str("backend_hint")
             .map_err(|e| WorldModelError::ManifestCorrupt {
                 detail: e.to_string(),
             })?;
-    let num_frames = usize::try_from(mf.require_int("num_frames").map_err(|e| {
-        WorldModelError::ManifestCorrupt {
+    let num_frames_raw =
+        mf.require_int("num_frames")
+            .map_err(|e| WorldModelError::ManifestCorrupt {
+                detail: e.to_string(),
+            })?;
+    let Ok(num_frames) = usize::try_from(num_frames_raw) else {
+        return Err(mf.fail(WorldModelError::ManifestCorrupt {
+            detail: "num_frames must be positive".to_owned(),
+        }));
+    };
+    let fps_num_raw = mf
+        .require_int("fps_num")
+        .map_err(|e| WorldModelError::ManifestCorrupt {
             detail: e.to_string(),
-        }
-    })?)
-    .map_err(|_| WorldModelError::ManifestCorrupt {
-        detail: "num_frames must be positive".to_owned(),
-    })?;
-    let fps_num =
-        u32::try_from(
-            mf.require_int("fps_num")
-                .map_err(|e| WorldModelError::ManifestCorrupt {
-                    detail: e.to_string(),
-                })?,
-        )
-        .map_err(|_| WorldModelError::ManifestCorrupt {
+        })?;
+    let Ok(fps_num) = u32::try_from(fps_num_raw) else {
+        return Err(mf.fail(WorldModelError::ManifestCorrupt {
             detail: "fps_num must be positive".to_owned(),
+        }));
+    };
+    let fps_den_raw = mf
+        .require_int("fps_den")
+        .map_err(|e| WorldModelError::ManifestCorrupt {
+            detail: e.to_string(),
         })?;
-    let fps_den =
-        u32::try_from(
-            mf.require_int("fps_den")
-                .map_err(|e| WorldModelError::ManifestCorrupt {
-                    detail: e.to_string(),
-                })?,
-        )
-        .map_err(|_| WorldModelError::ManifestCorrupt {
+    let Ok(fps_den) = u32::try_from(fps_den_raw) else {
+        return Err(mf.fail(WorldModelError::ManifestCorrupt {
             detail: "fps_den must be positive".to_owned(),
-        })?;
-    let frame_width = u32::try_from(mf.require_int("frame_width").map_err(|e| {
-        WorldModelError::ManifestCorrupt {
-            detail: e.to_string(),
-        }
-    })?)
-    .map_err(|_| WorldModelError::ManifestCorrupt {
-        detail: "frame_width must be positive".to_owned(),
-    })?;
-    let frame_height = u32::try_from(mf.require_int("frame_height").map_err(|e| {
-        WorldModelError::ManifestCorrupt {
-            detail: e.to_string(),
-        }
-    })?)
-    .map_err(|_| WorldModelError::ManifestCorrupt {
-        detail: "frame_height must be positive".to_owned(),
-    })?;
-    let latent_dim = usize::try_from(mf.require_int("latent_dim").map_err(|e| {
-        WorldModelError::ManifestCorrupt {
-            detail: e.to_string(),
-        }
-    })?)
-    .map_err(|_| WorldModelError::ManifestCorrupt {
-        detail: "latent_dim must be positive".to_owned(),
-    })?;
+        }));
+    };
+    let frame_width_raw =
+        mf.require_int("frame_width")
+            .map_err(|e| WorldModelError::ManifestCorrupt {
+                detail: e.to_string(),
+            })?;
+    let Ok(frame_width) = u32::try_from(frame_width_raw) else {
+        return Err(mf.fail(WorldModelError::ManifestCorrupt {
+            detail: "frame_width must be positive".to_owned(),
+        }));
+    };
+    let frame_height_raw =
+        mf.require_int("frame_height")
+            .map_err(|e| WorldModelError::ManifestCorrupt {
+                detail: e.to_string(),
+            })?;
+    let Ok(frame_height) = u32::try_from(frame_height_raw) else {
+        return Err(mf.fail(WorldModelError::ManifestCorrupt {
+            detail: "frame_height must be positive".to_owned(),
+        }));
+    };
+    let latent_dim_raw =
+        mf.require_int("latent_dim")
+            .map_err(|e| WorldModelError::ManifestCorrupt {
+                detail: e.to_string(),
+            })?;
+    let Ok(latent_dim) = usize::try_from(latent_dim_raw) else {
+        return Err(mf.fail(WorldModelError::ManifestCorrupt {
+            detail: "latent_dim must be positive".to_owned(),
+        }));
+    };
     let has_decoder =
         mf.require_bool("has_decoder")
             .map_err(|e| WorldModelError::ManifestCorrupt {
@@ -320,12 +344,12 @@ pub fn load_and_verify_bundle(
         match sp.value {
             Value::Str(s) => tap_layers.push(s),
             other => {
-                return Err(WorldModelError::ManifestCorrupt {
+                return Err(mf.fail(WorldModelError::ManifestCorrupt {
                     detail: format!(
                         "tap_layers must contain strings, found {}",
                         other.type_name()
                     ),
-                });
+                }));
             }
         }
     }
@@ -499,4 +523,76 @@ fn looks_like_host_path(v: &str) -> bool {
     bytes
         .windows(3)
         .any(|w| w[0].is_ascii_alphabetic() && w[1] == b':' && w[2] == b'\\')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static LICENSE_TEST_SEQ: AtomicU64 = AtomicU64::new(0);
+
+    fn write_bundle(tag: &str, manifest_body: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "frob-wm-lic-{tag}-{}-{}",
+            std::process::id(),
+            LICENSE_TEST_SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&dir).expect("create bundle dir");
+        let w_bytes = b"dummy-weights";
+        let w_hex = domain_hash_hex("frob.wm.file/1", w_bytes);
+        fs::write(dir.join("weights.bin"), w_bytes).expect("write weights.bin");
+        let lic = format!(
+            "model_id = \"wm-test\"\nlicense_id = \"MIT\"\ncommercial_ok = true\nredistribution_ok = true\nsource_ref = \"synthetic\"\n\n[files]\n\"weights.bin\" = \"b3:{w_hex}\"\n"
+        );
+        fs::write(dir.join("model_license.toml"), lic).expect("write license");
+        fs::write(dir.join("model_manifest.toml"), manifest_body).expect("write manifest");
+        dir
+    }
+
+    #[test]
+    fn manifest_errors_return_512_without_fields_drop_panic() {
+        let base_manifest = concat!(
+            "schema = \"frob.worldmodel/1\"\n",
+            "model_id = \"wm-test\"\n",
+            "backend_hint = \"synthetic\"\n",
+            "num_frames = 16\n",
+            "fps_num = 5\n",
+            "fps_den = 1\n",
+            "frame_width = 64\n",
+            "frame_height = 64\n",
+            "latent_dim = 8\n",
+            "has_decoder = false\n",
+            "tap_layers = [\"enc/0\"]\n",
+            "[authorization]\n",
+            "execution_authorized = false\n",
+            "hardware_safety_signoff = false\n",
+            "sim_to_real_certified = false\n",
+        );
+
+        let d_bad_schema = write_bundle(
+            "bad-schema",
+            &base_manifest.replace("frob.worldmodel/1", "frob.worldmodel/999"),
+        );
+        let e1 = load_and_verify_bundle(&d_bad_schema, DEFAULT_ADMITTED_LICENSES).unwrap_err();
+        assert_eq!(e1.refusal_code(), "FROB-REF-512");
+
+        let d_bad_id = write_bundle("bad-id", &base_manifest.replace("wm-test", "wm-other"));
+        let e2 = load_and_verify_bundle(&d_bad_id, DEFAULT_ADMITTED_LICENSES).unwrap_err();
+        assert_eq!(e2.refusal_code(), "FROB-REF-512");
+
+        let d_neg_frames = write_bundle(
+            "neg-frames",
+            &base_manifest.replace("num_frames = 16", "num_frames = -4"),
+        );
+        let e3 = load_and_verify_bundle(&d_neg_frames, DEFAULT_ADMITTED_LICENSES).unwrap_err();
+        assert_eq!(e3.refusal_code(), "FROB-REF-512");
+
+        let d_bad_tap = write_bundle(
+            "bad-tap",
+            &base_manifest.replace("tap_layers = [\"enc/0\"]", "tap_layers = [123]"),
+        );
+        let e4 = load_and_verify_bundle(&d_bad_tap, DEFAULT_ADMITTED_LICENSES).unwrap_err();
+        assert_eq!(e4.refusal_code(), "FROB-REF-512");
+    }
 }

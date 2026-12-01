@@ -43,24 +43,26 @@ impl ExactRational {
     /// (rounding up for conservative upper-bound checks, or down for lower-bound checks).
     #[must_use]
     pub fn from_f64_ceil(val: f64, scale: u64) -> Self {
+        let s = scale.max(1);
         let clamped = if val.is_finite() && val > 0.0 {
             val
         } else {
             0.0
         };
-        let scaled = (clamped * scale as f64).ceil() as u128;
-        Self::reduced_u128(scaled, u128::from(scale))
+        let scaled = (clamped * s as f64).ceil() as u128;
+        Self::reduced_u128(scaled, u128::from(s))
     }
 
     #[must_use]
     pub fn from_f64_floor(val: f64, scale: u64) -> Self {
+        let s = scale.max(1);
         let clamped = if val.is_finite() && val > 0.0 {
             val
         } else {
             0.0
         };
-        let scaled = (clamped * scale as f64).floor() as u128;
-        Self::reduced_u128(scaled, u128::from(scale))
+        let scaled = (clamped * s as f64).floor() as u128;
+        Self::reduced_u128(scaled, u128::from(s))
     }
 
     #[must_use]
@@ -372,9 +374,15 @@ pub fn evaluate_gauntlet(req: &GauntletRequest) -> Result<GauntletEvalReport, We
     if !req.ulp_fidelity_ratio.is_finite()
         || !req.anchor_leakage.is_finite()
         || !req.eps_leak.is_finite()
+        || req.eps_leak < 0.0
         || !req.symmetry_defect.is_finite()
         || !req.eps_sym.is_finite()
+        || req.eps_sym < 0.0
         || !req.max_regression.is_finite()
+        || req.max_regression < 0.0
+        || !req.max_edit_dof_ratio.is_finite()
+        || req.max_edit_dof_ratio < 0.0
+        || !req.trigger_threshold.is_finite()
     {
         return Err(WeightsError::NonFinite {
             context: "gauntlet scalar bound".to_owned(),
@@ -539,22 +547,27 @@ pub fn evaluate_gauntlet(req: &GauntletRequest) -> Result<GauntletEvalReport, We
     };
 
     // Stage 4: Sealed held-out qualification (interim until BD-259 eval.qualify).
-    let (held_out_regression, stage4_passed) =
-        if req.held_out_outcomes.is_empty() || req.sealed_held_out_digest.len() != 64 {
-            (1.0, false)
-        } else {
-            let mut worse = 0usize;
-            for pair in &req.held_out_outcomes {
-                if !pair.patched_error.is_finite()
-                    || !pair.baseline_error.is_finite()
-                    || pair.patched_error > pair.baseline_error + 1e-12
-                {
-                    worse += 1;
-                }
+    let digest_valid = req.sealed_held_out_digest.len() == 64
+        && req
+            .sealed_held_out_digest
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    let (held_out_regression, stage4_passed) = if req.held_out_outcomes.is_empty() || !digest_valid
+    {
+        (1.0, false)
+    } else {
+        let mut worse = 0usize;
+        for pair in &req.held_out_outcomes {
+            if !pair.patched_error.is_finite()
+                || !pair.baseline_error.is_finite()
+                || pair.patched_error > pair.baseline_error + 1e-12
+            {
+                worse += 1;
             }
-            let reg = worse as f64 / req.held_out_outcomes.len() as f64;
-            (reg, reg <= req.max_regression)
-        };
+        }
+        let reg = worse as f64 / req.held_out_outcomes.len() as f64;
+        (reg, reg <= req.max_regression)
+    };
     let stage4 = StageVerdict {
         stage: 4,
         name: "blinded-held-out-qualification".to_owned(),
@@ -880,5 +893,21 @@ mod tests {
         assert!(!eval.stages[3].passed);
         let mut bank = AnchorBank::new(3);
         assert!(promote_gauntlet(&req, &eval, &mut bank, &[]).is_err());
+    }
+
+    #[test]
+    fn gauntlet_rejects_non_hex_sealed_digest_and_non_finite_dof_ratio() {
+        let mut bad_hex = sample_req();
+        bad_hex.sealed_held_out_digest = "z".repeat(64);
+        let eval = evaluate_gauntlet(&bad_hex).expect("eval");
+        assert!(!eval.passed);
+        assert!(!eval.stages[3].passed);
+
+        let mut bad_dof = sample_req();
+        bad_dof.max_edit_dof_ratio = f64::NAN;
+        assert!(evaluate_gauntlet(&bad_dof).is_err());
+
+        let zero_scale = ExactRational::from_f64_ceil(0.5, 0);
+        assert_eq!(zero_scale.den, "1");
     }
 }

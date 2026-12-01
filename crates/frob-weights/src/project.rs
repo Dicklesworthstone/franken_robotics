@@ -37,6 +37,8 @@ impl AnchorBank {
     }
 
     /// Append a batch of anchor activation vectors (`N x dim`) to the protected bank.
+    ///
+    /// Atomic on error: validates every vector in `batch` before mutating the bank.
     pub fn push_batch(&mut self, label: &str, batch: &[Vec<f64>]) -> Result<(), WeightsError> {
         for z in batch {
             if z.len() != self.dim {
@@ -51,6 +53,8 @@ impl AnchorBank {
                     context: format!("AnchorBank::push_batch({label})"),
                 });
             }
+        }
+        for z in batch {
             for i in 0..self.dim {
                 let zi = z[i];
                 for j in 0..self.dim {
@@ -416,11 +420,14 @@ pub fn fit_procrustes_intertwiner(
 
     let mapped = z.matmul(&r_flip.transpose())?;
     let residual = mapped.sub(z_flip)?;
+    let res_norm = residual.frobenius_norm();
     let denom = z_flip.frobenius_norm();
     let equivariance_defect = if denom > 0.0 {
-        residual.frobenius_norm() / denom
-    } else {
+        res_norm / denom
+    } else if res_norm == 0.0 {
         0.0
+    } else {
+        1.0
     };
 
     let r_sq = r_flip.matmul(&r_flip)?;
@@ -443,6 +450,11 @@ pub fn apply_symmetry_projection(
     delta_w: &Matrix,
     mode: &SymmetryMode,
 ) -> Result<(Matrix, f64), WeightsError> {
+    if delta_w.data.iter().any(|x| !x.is_finite()) {
+        return Err(WeightsError::NonFinite {
+            context: "apply_symmetry_projection delta_w".to_owned(),
+        });
+    }
     match mode {
         SymmetryMode::ExactGroup(elements) => {
             if elements.is_empty() {
@@ -450,6 +462,13 @@ pub fn apply_symmetry_projection(
             }
             let mut acc = Matrix::zeros(delta_w.rows, delta_w.cols);
             for g in elements {
+                if g.rho_in.data.iter().any(|x| !x.is_finite())
+                    || g.rho_out.data.iter().any(|x| !x.is_finite())
+                {
+                    return Err(WeightsError::NonFinite {
+                        context: format!("apply_symmetry_projection group element `{}`", g.name),
+                    });
+                }
                 // rho_out(g)^T * delta_w * rho_in(g)
                 let term = g.rho_out.transpose().matmul(delta_w)?.matmul(&g.rho_in)?;
                 acc = acc.add(&term)?;
@@ -543,4 +562,46 @@ pub fn eval_output_reynolds(
         .zip(unflipped.iter())
         .map(|(a, b)| 0.5 * (a + b))
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn anchor_bank_push_batch_is_atomic_on_mid_batch_error() {
+        let mut bank = AnchorBank::new(2);
+        bank.push_batch("good", &[vec![1.0, 2.0]]).unwrap();
+        let digest_before = bank.digest_hex();
+        let err = bank
+            .push_batch("partial-bad", &[vec![3.0, 4.0], vec![f64::NAN, 1.0]])
+            .unwrap_err();
+        assert!(matches!(err, WeightsError::NonFinite { .. }));
+        assert_eq!(bank.sample_count, 1);
+        assert_eq!(bank.samples().len(), 1);
+        assert_eq!(bank.batch_labels, vec!["good".to_owned()]);
+        assert_eq!(bank.digest_hex(), digest_before);
+    }
+
+    #[test]
+    fn fit_procrustes_intertwiner_flags_zero_flipped_latents_against_nonzero_input() {
+        let z = Matrix::from_vec(2, 2, vec![1.0, 2.0, 3.0, 4.0]).unwrap();
+        let z_zero = Matrix::zeros(2, 2);
+        let inter = fit_procrustes_intertwiner(&z, &z_zero).unwrap();
+        assert_eq!(inter.equivariance_defect, 1.0);
+
+        let inter_both_zero = fit_procrustes_intertwiner(&z_zero, &z_zero).unwrap();
+        assert_eq!(inter_both_zero.equivariance_defect, 0.0);
+    }
+
+    #[test]
+    fn apply_symmetry_projection_refuses_non_finite_delta_w() {
+        let bad = Matrix {
+            rows: 2,
+            cols: 2,
+            data: vec![f64::NAN, 0.0, 0.0, 1.0],
+        };
+        let group = ackermann_c2_group(&[-1.0, 1.0], &[-1.0, 1.0]);
+        assert!(apply_symmetry_projection(&bad, &SymmetryMode::ExactGroup(group)).is_err());
+    }
 }

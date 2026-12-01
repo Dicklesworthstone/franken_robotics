@@ -187,11 +187,21 @@ impl Matrix {
 
 /// Canonicalize the sign of a column vector so its largest-magnitude entry is positive (D2).
 pub fn canonicalize_sign(v: &mut [f64]) {
+    let max_abs = v.iter().map(|x| x.abs()).fold(0.0_f64, f64::max);
+    if max_abs == 0.0 || !max_abs.is_finite() {
+        for x in v.iter_mut() {
+            if *x == 0.0 {
+                *x = 0.0;
+            }
+        }
+        return;
+    }
+    let tie_tol = 1e-15 * max_abs;
     let mut best_idx = 0usize;
     let mut best_abs = 0.0_f64;
     for (i, &val) in v.iter().enumerate() {
         let a = val.abs();
-        if a > best_abs + 1e-15 {
+        if a > best_abs + tie_tol {
             best_abs = a;
             best_idx = i;
         }
@@ -234,15 +244,21 @@ pub fn jacobi_symmetric_eigen(mat: &Matrix) -> Result<SymEigen, WeightsError> {
     }
 
     let mut a = Matrix::zeros(n, n);
+    let mut scale = 0.0_f64;
     for i in 0..n {
         for j in 0..n {
-            a.set(i, j, 0.5 * (mat.get(i, j) + mat.get(j, i)));
+            let sym = 0.5 * (mat.get(i, j) + mat.get(j, i));
+            let abs_s = sym.abs();
+            if abs_s > scale {
+                scale = abs_s;
+            }
+            a.set(i, j, sym);
         }
     }
     let mut v = Matrix::identity(n);
 
     let max_sweeps = 128usize;
-    let eps = 1e-14_f64;
+    let eps = if scale > 0.0 { 1e-14 * scale } else { 0.0 };
 
     for _sweep in 0..max_sweeps {
         let mut max_off = 0.0_f64;
@@ -259,12 +275,13 @@ pub fn jacobi_symmetric_eigen(mat: &Matrix) -> Result<SymEigen, WeightsError> {
                 let app = a.get(p, p);
                 let aqq = a.get(q, q);
                 let tau = (aqq - app) / (2.0 * apq);
+                let hypot = tau.hypot(1.0);
                 let t = if tau >= 0.0 {
-                    1.0 / (tau + (1.0 + tau * tau).sqrt())
+                    1.0 / (tau + hypot)
                 } else {
-                    -1.0 / (-tau + (1.0 + tau * tau).sqrt())
+                    -1.0 / (-tau + hypot)
                 };
-                let c = 1.0 / (1.0 + t * t).sqrt();
+                let c = 1.0 / t.hypot(1.0);
                 let s = t * c;
 
                 a.set(p, p, app - t * apq);
@@ -380,12 +397,13 @@ fn one_sided_jacobi_svd_tall(a: &Matrix) -> Result<ThinSvd, WeightsError> {
                 }
                 converged = false;
                 let zeta = (beta - alpha) / (2.0 * gamma);
+                let hypot = zeta.hypot(1.0);
                 let t = if zeta >= 0.0 {
-                    1.0 / (zeta + (1.0 + zeta * zeta).sqrt())
+                    1.0 / (zeta + hypot)
                 } else {
-                    -1.0 / (-zeta + (1.0 + zeta * zeta).sqrt())
+                    -1.0 / (-zeta + hypot)
                 };
-                let c = 1.0 / (1.0 + t * t).sqrt();
+                let c = 1.0 / t.hypot(1.0);
                 let s = c * t;
 
                 for r in 0..m {
@@ -525,4 +543,31 @@ pub fn ridge_solve_svd(z: &Matrix, y: &[f64], alpha: f64) -> Result<Vec<f64>, We
         }
     }
     Ok(w)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn jacobi_symmetric_eigen_handles_tiny_scales_accurately() {
+        // Matrix 1e-18 * [[2, 1], [1, 2]] has eigenvalues 3e-18 and 1e-18.
+        let s = 1e-18_f64;
+        let a = Matrix::from_vec(2, 2, vec![2.0 * s, s, s, 2.0 * s]).unwrap();
+        let eig = jacobi_symmetric_eigen(&a).expect("tiny-scale eigen");
+        assert!((eig.values[0] - 3.0 * s).abs() < 1e-30);
+        assert!((eig.values[1] - s).abs() < 1e-30);
+        // Eigenvectors must be rotated (+1/sqrt(2), +1/sqrt(2)), not identity.
+        let inv_sqrt2 = std::f64::consts::FRAC_1_SQRT_2;
+        assert!((eig.vectors.get(0, 0).abs() - inv_sqrt2).abs() < 1e-12);
+        assert!((eig.vectors.get(1, 0).abs() - inv_sqrt2).abs() < 1e-12);
+    }
+
+    #[test]
+    fn canonicalize_sign_handles_tiny_vectors() {
+        let mut v = vec![-1e-20, -2e-20];
+        canonicalize_sign(&mut v);
+        assert!(v[1] > 0.0);
+        assert!(v[0] > 0.0);
+    }
 }

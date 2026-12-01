@@ -188,7 +188,10 @@ impl DormancyReceipt {
     ) -> Result<(), WeightsError> {
         let distinct_strata: BTreeSet<&str> =
             self.strata_names.iter().map(String::as_str).collect();
-        if distinct_strata.len() < 2
+        if self.schema != "frob.dormancy/1"
+            || !self.eps.is_finite()
+            || self.eps <= 0.0
+            || distinct_strata.len() < 2
             || &self.weight_id != expected_weight_id
             || self.layer_name != layer_name
             || self.compute_digest() != self.receipt_digest
@@ -216,17 +219,21 @@ impl DormancyReceipt {
     #[must_use]
     pub fn compute_digest(&self) -> String {
         let mut pre = Vec::new();
+        pre.extend_from_slice(&(self.schema.len() as u64).to_le_bytes());
         pre.extend_from_slice(self.schema.as_bytes());
-        pre.push(0);
+        pre.extend_from_slice(&(self.weight_id.as_str().len() as u64).to_le_bytes());
         pre.extend_from_slice(self.weight_id.as_str().as_bytes());
-        pre.push(0);
+        pre.extend_from_slice(&(self.layer_name.len() as u64).to_le_bytes());
         pre.extend_from_slice(self.layer_name.as_bytes());
-        pre.push(0);
-        pre.extend_from_slice(&self.eps.to_le_bytes());
+        let eps_clean = if self.eps == 0.0 { 0.0 } else { self.eps };
+        pre.extend_from_slice(&eps_clean.to_le_bytes());
+        pre.extend_from_slice(&(self.neuron_count as u64).to_le_bytes());
+        pre.extend_from_slice(&(self.strata_names.len() as u64).to_le_bytes());
         for s in &self.strata_names {
+            pre.extend_from_slice(&(s.len() as u64).to_le_bytes());
             pre.extend_from_slice(s.as_bytes());
-            pre.push(0);
         }
+        pre.extend_from_slice(&(self.safe_dormant_indices.len() as u64).to_le_bytes());
         for &idx in &self.safe_dormant_indices {
             pre.extend_from_slice(&(idx as u64).to_le_bytes());
         }
@@ -526,4 +533,25 @@ pub fn compute_xray(
         dormant_candidates,
         recommended_operator,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dormancy_receipt_digest_is_length_prefixed_and_enforces_schema() {
+        let wid = WeightId::from_hex_str(&"a".repeat(64)).unwrap();
+        let mut strata = BTreeMap::new();
+        strata.insert("dry".to_owned(), vec![vec![0.0, 0.5], vec![0.0, 0.6]]);
+        strata.insert("wet".to_owned(), vec![vec![0.0, 0.7], vec![0.0, 0.8]]);
+        let mut receipt = scan_stratified_dormancy(wid.clone(), "head", &strata, 1e-4).unwrap();
+        assert_eq!(receipt.safe_dormant_indices, vec![0]);
+        assert!(receipt.verify_neurons(&wid, "head", &[0]).is_ok());
+
+        // Tampering with schema must be rejected even if digest were recomputed.
+        receipt.schema = "frob.dormancy/999".to_owned();
+        receipt.receipt_digest = receipt.compute_digest();
+        assert!(receipt.verify_neurons(&wid, "head", &[0]).is_err());
+    }
 }

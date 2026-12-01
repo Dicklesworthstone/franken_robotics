@@ -113,6 +113,14 @@ pub fn unbiased_gaussian_mmd2(
             detail: "feature dimension mismatch in unbiased_gaussian_mmd2".to_owned(),
         });
     }
+    if p.iter()
+        .chain(q.iter())
+        .any(|r| r.iter().any(|v| !v.is_finite()))
+    {
+        return Err(WorldModelError::ProbeInput {
+            detail: "non-finite feature value in unbiased_gaussian_mmd2".to_owned(),
+        });
+    }
     let inv_2h2 = 1.0 / (2.0 * bandwidth_h * bandwidth_h);
     let mut k_pp = 0.0;
     for i in 0..n {
@@ -184,7 +192,25 @@ pub fn logistic_c2st(
             detail: "C2ST requires >= 4 samples per set".to_owned(),
         });
     }
+    if !l2_lambda.is_finite() || l2_lambda < 0.0 {
+        return Err(WorldModelError::ProbeInput {
+            detail: "l2_lambda must be finite and >= 0".to_owned(),
+        });
+    }
     let d = p[0].len();
+    if d == 0 || p.iter().any(|r| r.len() != d) || q.iter().any(|r| r.len() != d) {
+        return Err(WorldModelError::ProbeInput {
+            detail: "feature dimension mismatch in logistic_c2st".to_owned(),
+        });
+    }
+    if p.iter()
+        .chain(q.iter())
+        .any(|r| r.iter().any(|v| !v.is_finite()))
+    {
+        return Err(WorldModelError::ProbeInput {
+            detail: "non-finite feature value in logistic_c2st".to_owned(),
+        });
+    }
     let split_p = p.len() / 2;
     let split_q = q.len() / 2;
 
@@ -294,6 +320,11 @@ pub fn spearman_rank_correlation(x: &[f64], y: &[f64]) -> Result<f64, WorldModel
             detail: "Spearman correlation requires >= 2 paired values".to_owned(),
         });
     }
+    if x.iter().any(|v| !v.is_finite()) || y.iter().any(|v| !v.is_finite()) {
+        return Err(WorldModelError::ProbeInput {
+            detail: "Spearman correlation inputs must be finite".to_owned(),
+        });
+    }
     let rx = average_ranks(x);
     let ry = average_ranks(y);
     let mx = rx.iter().sum::<f64>() / n as f64;
@@ -327,6 +358,11 @@ pub fn brier_and_ece(
         return Err(WorldModelError::ProbeInput {
             detail: "brier_and_ece requires non-empty paired probs/outcomes and num_bins > 0"
                 .to_owned(),
+        });
+    }
+    if probs.iter().any(|v| !v.is_finite()) || outcomes.iter().any(|v| !v.is_finite()) {
+        return Err(WorldModelError::ProbeInput {
+            detail: "brier_and_ece inputs must be finite".to_owned(),
         });
     }
     let mut brier = 0.0;
@@ -368,7 +404,25 @@ pub fn fit_shrinkage_support(
             detail: "shrinkage support requires >= 4 reference samples".to_owned(),
         });
     }
+    if !shrinkage_alpha.is_finite() || !quantile.is_finite() {
+        return Err(WorldModelError::ProbeInput {
+            detail: "shrinkage_alpha and quantile must be finite".to_owned(),
+        });
+    }
     let d = real_samples[0].len();
+    if d == 0 || real_samples.iter().any(|r| r.len() != d) {
+        return Err(WorldModelError::ProbeInput {
+            detail: "shrinkage support samples must have non-zero uniform dimension".to_owned(),
+        });
+    }
+    if real_samples
+        .iter()
+        .any(|r| r.iter().any(|v| !v.is_finite()))
+    {
+        return Err(WorldModelError::ProbeInput {
+            detail: "shrinkage support samples must be finite".to_owned(),
+        });
+    }
     let alpha = shrinkage_alpha.clamp(1e-4, 1.0);
     let mut mean = vec![0.0; d];
     for row in real_samples {
@@ -448,6 +502,12 @@ pub fn fit_shrinkage_support(
 #[must_use]
 pub fn mahalanobis_sq(x: &[f64], mean: &[f64], inv_cov: &Matrix) -> f64 {
     let d = mean.len();
+    if x.len() != d || inv_cov.rows != d || inv_cov.cols != d {
+        return f64::INFINITY;
+    }
+    if x.iter().any(|v| !v.is_finite()) {
+        return f64::INFINITY;
+    }
     let mut sum = 0.0;
     for i in 0..d {
         let di = x[i] - mean[i];
@@ -457,14 +517,21 @@ pub fn mahalanobis_sq(x: &[f64], mean: &[f64], inv_cov: &Matrix) -> f64 {
         }
         sum += di * row_acc;
     }
-    sum.max(0.0)
+    if !sum.is_finite() {
+        f64::INFINITY
+    } else {
+        sum.max(0.0)
+    }
 }
 
 impl ShrinkageSupportModel {
     #[must_use]
     pub fn is_in_support(&self, x: &[f64]) -> bool {
-        x.len() == self.mean.len()
-            && mahalanobis_sq(x, &self.mean, &self.inv_covariance) <= self.threshold_sq
+        if x.len() != self.mean.len() || x.iter().any(|v| !v.is_finite()) {
+            return false;
+        }
+        let d2 = mahalanobis_sq(x, &self.mean, &self.inv_covariance);
+        d2.is_finite() && d2 <= self.threshold_sq
     }
 }
 
@@ -483,6 +550,11 @@ pub fn evaluate_domain_gap(
     ranking_real: Option<&[f64]>,
     ranking_render: Option<&[f64]>,
 ) -> Result<DomainGapReport, WorldModelError> {
+    if !equivalence_delta.is_finite() || equivalence_delta < 0.0 {
+        return Err(WorldModelError::ProbeInput {
+            detail: "equivalence_delta must be finite and >= 0".to_owned(),
+        });
+    }
     let h = match bandwidth_h_override {
         Some(v) => v,
         None => median_heuristic_bandwidth(real_latents)?,
@@ -633,5 +705,16 @@ mod tests {
         let support = fit_shrinkage_support(&real, 0.15, 0.95).unwrap();
         assert!(support.is_in_support(&[0.0, 0.0]));
         assert!(!support.is_in_support(&[10.0, 10.0]));
+        // Critical regression: NaN/Inf inputs must NEVER pass as in-support (`NaN.max(0.0) == 0.0` trap).
+        assert!(!support.is_in_support(&[f64::NAN, 0.0]));
+        assert!(!support.is_in_support(&[f64::INFINITY, 0.0]));
+        assert!(
+            mahalanobis_sq(&[f64::NAN, 0.0], &support.mean, &support.inv_covariance).is_infinite()
+        );
+
+        // Ragged/non-finite inputs must return Err(ProbeInput), never panic.
+        let ragged = vec![vec![1.0, 2.0], vec![1.0], vec![1.0, 2.0], vec![1.0, 2.0]];
+        assert!(fit_shrinkage_support(&ragged, 0.15, 0.95).is_err());
+        assert!(logistic_c2st(&ragged, &real[..4], 0.1).is_err());
     }
 }

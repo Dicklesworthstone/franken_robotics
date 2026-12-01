@@ -1179,7 +1179,7 @@ fn open_questions_example_target() {
             .value()
             .get("seven_limits")
             .and_then(|v| v.as_array())
-            .map(Vec::len),
+            .map(<[_]>::len),
         Some(7)
     );
     assert_eq!(
@@ -1187,7 +1187,7 @@ fn open_questions_example_target() {
             .value()
             .get("six_that_matter")
             .and_then(|v| v.as_array())
-            .map(Vec::len),
+            .map(<[_]>::len),
         Some(6)
     );
 

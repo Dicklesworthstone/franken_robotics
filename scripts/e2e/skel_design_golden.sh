@@ -28,6 +28,8 @@ e2e_init "skel_design_golden" "N14a-26"
 
 CORPUS_DIR="${E2E_REPO_ROOT}/crates/frob-conformance/fixtures/design_golden"
 ORACLE_DIR="${E2E_REPO_ROOT}/tools/oracle/design_canon"
+MANIFEST="${E2E_REPO_ROOT}/Cargo.toml"
+CARGO_DIR="${FROB_E2E_CARGO_TARGET_DIR:-${CARGO_TARGET_DIR:-${E2E_REPO_ROOT}/target}}"
 
 # ---------------------------------------------------------------------------
 # Step 1: selftest (BLAKE3 test vectors and reference self-tests)
@@ -48,8 +50,12 @@ e2e_cmd --name regenerate_into_scratch -- \
 e2e_assert_eq "regenerate_into_scratch_exit" "${E2E_LAST_EXIT}" "0"
 
 COMPARE_CORPUS="${CORPUS_DIR}"
+COMPARE_NAME="compare_regenerated_expectations"
+COMPARE_ASSERT="regenerate_byte_identical_exit"
 if e2e_plant "expected-byte-flip"; then
   COMPARE_CORPUS="${E2E_WORK_DIR}/planted_expected_flip"
+  COMPARE_NAME="expected-byte-flip:compare_regenerated_expectations"
+  COMPARE_ASSERT="expected-byte-flip:regenerate_byte_identical_exit"
   mkdir -p "${COMPARE_CORPUS}"
   cp "${CORPUS_DIR}"/*.fbot "${CORPUS_DIR}"/*.canon "${CORPUS_DIR}/manifest.toml" "${CORPUS_DIR}/PIN.txt" "${COMPARE_CORPUS}/"
   python3 - "${COMPARE_CORPUS}/10_qty_0_42m.canon" <<'PY'
@@ -62,7 +68,7 @@ p.write_bytes(bytes(b))
 PY
 fi
 
-e2e_cmd --name compare_regenerated_expectations -- \
+e2e_cmd --name "${COMPARE_NAME}" -- \
   python3 - "${ORACLE_DIR}" "${COMPARE_CORPUS}" "${REGEN_DIR}" <<'PY'
 from pathlib import Path
 import re, sys
@@ -141,14 +147,15 @@ print(
 )
 sys.exit(1 if mismatches else 0)
 PY
-e2e_assert_eq "regenerate_byte_identical_exit" "${E2E_LAST_EXIT}" "0"
+e2e_assert_eq "${COMPARE_ASSERT}" "${E2E_LAST_EXIT}" "0"
 
 # ---------------------------------------------------------------------------
 # Step 3: manifest (script hash, per-group counts, zero stray files)
 # ---------------------------------------------------------------------------
 e2e_step "manifest" "Validate manifest completeness, reference script hash, and per-group counts"
 e2e_cmd --name manifest_checks -- \
-  cargo test -p frob-conformance --test design_golden -- manifest_is_complete expectations_from_reference_only --nocapture
+  env "CARGO_TARGET_DIR=${CARGO_DIR}" \
+  cargo test --manifest-path "${MANIFEST}" -p frob-conformance --test design_golden -- manifest_is_complete expectations_from_reference_only --nocapture
 e2e_assert_eq "manifest_checks_exit" "${E2E_LAST_EXIT}" "0"
 
 _group_kv="$(python3 - "${CORPUS_DIR}/manifest.toml" <<'PY'
@@ -193,7 +200,8 @@ done <<< "${_group_kv}"
 # ---------------------------------------------------------------------------
 e2e_step "harness" "Run full design_golden Rust harness against reference and planted wrong canonicalizers"
 e2e_cmd --name design_golden_harness_suite -- \
-  cargo test -p frob-conformance --test design_golden -- --nocapture
+  env "CARGO_TARGET_DIR=${CARGO_DIR}" \
+  cargo test --manifest-path "${MANIFEST}" -p frob-conformance --test design_golden -- --nocapture
 e2e_assert_eq "design_golden_harness_suite_exit" "${E2E_LAST_EXIT}" "0"
 
 # Negative control: flip one byte in a scratch copy and require regeneration comparison to catch it.

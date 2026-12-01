@@ -5180,7 +5180,7 @@ section = "29.20"
 threshold = "Sampling and histograms: INV-CHRON-05 and -06 hold over 100 permutations, shard splits and co-tenancies on `batch-cpu`, CUDA and Metal; weighted estimates from the traced stratum recover a planted population mean inside the exact interval."
 milestone = "M2"
 tier = ["unassigned"]
-controls = []
+controls = ["NC-0413"]
 
 [[gate.part]]
 milestone = "M2"

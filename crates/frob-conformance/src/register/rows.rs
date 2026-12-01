@@ -365,8 +365,9 @@ mod tests {
                 .unwrap_or_else(|| panic!("{id}: absent"));
             assert_eq!(g.claim, Some(Claim::DesignComparison), "{id}");
         }
+        // 34 over the convergence rows; GATE-TENFOLD-13, a program row, also reads `design-comparison`.
         let all = compiled(&reg)
-            .filter(|g| g.claim == Some(Claim::DesignComparison))
+            .filter(|g| kind(g) == Kind::Convergence && g.claim == Some(Claim::DesignComparison))
             .count();
         assert_eq!(all, 34);
     }

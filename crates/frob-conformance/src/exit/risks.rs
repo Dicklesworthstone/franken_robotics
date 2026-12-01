@@ -1392,23 +1392,24 @@ fn parse_and_validate_row(
                     open: open_id,
                 });
             }
+            // Value-level rejections: `mf.fail` marks the table failed so its drop guard does not fire.
             "upstream" => {
-                return Err(row_err(
+                return Err(mf.fail(row_err(
                     3,
                     HarnessReason::RiskBareUpstream,
                     format!(
                         "mitigation[{m_idx}] has kind `upstream`; an upstream work item is never a mitigation by itself"
                     ),
-                ));
+                )));
             }
             other => {
-                return Err(row_err(
+                return Err(mf.fail(row_err(
                     3,
                     HarnessReason::RiskHopeMitigation,
                     format!(
                         "mitigation[{m_idx}] has forbidden kind `{other}` (expected mechanism | fallback | owner-default)"
                     ),
-                ));
+                )));
             }
         }
     }
@@ -2458,7 +2459,7 @@ impl ReviewInput {
                         FiredOutcome::Reason { text, evidence }
                     }
                     other => {
-                        return Err(RiskLoadError::new(
+                        return Err(of.fail(RiskLoadError::new(
                             path.display().to_string(),
                             Some(id),
                             1,
@@ -2466,7 +2467,7 @@ impl ReviewInput {
                             format!(
                                 "invalid outcome.kind `{other}` (expected kill-gate-decided | adr | reason)"
                             ),
-                        ));
+                        )));
                     }
                 };
                 Some(parsed)

@@ -23,5 +23,6 @@ gauntlet-mutations = { tier = "S" }
 conformance = { tier = "S" }
 cx-262 = { tier = "S" }
 plant-coadjoint-minus = { tier = "S" }
+severity-tally-printed-rows-only = { tier = "S" }
 cuda = { tier = "S" }
 metal = { tier = "S" }

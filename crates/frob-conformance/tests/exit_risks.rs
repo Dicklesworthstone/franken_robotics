@@ -16,11 +16,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use frob_conformance::exit::risks::{
     Detector, DetectorKind, EXPECTED_PART_TALLIES, EXPECTED_SEVERITY_TOTALS, FiredOutcome,
     LoadOptions, ManualReading, Milestone, Mitigation, PLAN_FIRST_READABLE, PLAN_SEVERITIES,
-    PlantState, PlantedInstance, RISKS_PATH, RISKS_PRINTOUT_PATH, RISKS_SCHEMA, ReviewInput,
-    RiskRow, RiskStatus, Severity, check_complete, check_cross, check_printout_matches,
-    load_register, parse_and_validate_bytes, render_risks_markdown, render_risks_toml, review_exit,
-    run_cli, select_first_readable, select_register_first_readable, tally_severities,
-    tally_severities_by_part, workspace_root, write_risk_review_json,
+    PlantState, PlantedInstance, RISK_READINGS_SCHEMA, RISKS_PATH, RISKS_PRINTOUT_PATH,
+    RISKS_SCHEMA, ReviewInput, RiskRow, RiskStatus, Severity, check_complete, check_cross,
+    check_printout_matches, load_register, parse_and_validate_bytes, render_risks_markdown,
+    render_risks_toml, review_exit, run_cli, select_first_readable, select_register_first_readable,
+    tally_severities, tally_severities_by_part, workspace_root, write_risk_review_json,
 };
 use frob_conformance::reasons::HarnessReason;
 use frob_core::json::{Limits, admit};
@@ -455,6 +455,27 @@ fn hope_mitigation_rejected() {
     let err = load_register(&root).expect_err("hope mitigation must be rejected");
     assert_eq!(err.reason, HarnessReason::RiskHopeMitigation);
     assert_eq!(err.row.as_deref(), Some("RISK-01"));
+}
+
+#[test]
+fn invalid_outcome_kind_rejected() {
+    // A reading whose outcome names a kind outside kill-gate-decided | adr | reason is refused
+    // `risk-fired-no-outcome` naming the row (the outcome table is marked failed, so the refusal is returned
+    // rather than the table's unfinished-drop guard firing first).
+    let root = seed_scratch_workspace("invalid-outcome-kind", &fixture_risks_text());
+    let path = root.join("risk-readings.toml");
+    write_file(
+        &path,
+        &format!(
+            "schema = \"{RISK_READINGS_SCHEMA}\"\n\n[[reading]]\nid = \"RISK-02\"\nfired = \"yes\"\n\
+             observed = \"matrix cell failed\"\nartifact = \"registries/gates.toml#INT-TOOLCHAIN-01\"\n\
+             outcome = {{ kind = \"maybe-later\", text = \"to be decided\" }}\n"
+        ),
+    );
+    let err =
+        ReviewInput::load_toml_file(&path).expect_err("an invalid outcome kind must be refused");
+    assert_eq!(err.reason, HarnessReason::RiskFiredNoOutcome);
+    assert_eq!(err.row.as_deref(), Some("RISK-02"));
 }
 
 #[test]

@@ -63,9 +63,9 @@ pub fn parse_scenario_suite(bytes: &[u8]) -> Result<Vec<StressScenario>, WorldMo
             detail: e.to_string(),
         })?;
     if schema != "frob.wm.scenarios/1" {
-        return Err(WorldModelError::ManifestCorrupt {
+        return Err(tf.fail(WorldModelError::ManifestCorrupt {
             detail: format!("expected scenario suite schema `frob.wm.scenarios/1`, got `{schema}`"),
-        });
+        }));
     }
     let arr = tf
         .require_array("scenario")
@@ -104,15 +104,27 @@ pub fn parse_scenario_suite(bytes: &[u8]) -> Result<Vec<StressScenario>, WorldMo
                 .map_err(|e| WorldModelError::ManifestCorrupt {
                     detail: e.to_string(),
                 })?;
-        let mu = parse_f64_field(&mut f, "mu")?;
-        let initial_speed_mps = parse_f64_field(&mut f, "initial_speed_mps")?;
+        let mu = match parse_f64_field(&mut f, "mu") {
+            Ok(v) => v,
+            Err(e) => return Err(f.fail(e)),
+        };
+        let initial_speed_mps = match parse_f64_field(&mut f, "initial_speed_mps") {
+            Ok(v) => v,
+            Err(e) => return Err(f.fail(e)),
+        };
         let geometry_kind =
             f.require_str("geometry_kind")
                 .map_err(|e| WorldModelError::ManifestCorrupt {
                     detail: e.to_string(),
                 })?;
-        let param_a = parse_f64_field(&mut f, "param_a")?;
-        let param_b = parse_f64_field(&mut f, "param_b")?;
+        let param_a = match parse_f64_field(&mut f, "param_a") {
+            Ok(v) => v,
+            Err(e) => return Err(f.fail(e)),
+        };
+        let param_b = match parse_f64_field(&mut f, "param_b") {
+            Ok(v) => v,
+            Err(e) => return Err(f.fail(e)),
+        };
         let expect_impossible_stop = f.require_bool("expect_impossible_stop").map_err(|e| {
             WorldModelError::ManifestCorrupt {
                 detail: e.to_string(),
@@ -188,18 +200,61 @@ pub fn evaluate_scenario(s: &StressScenario) -> Result<ScenarioAuditResult, Worl
         _ => VehicleKinematics::passenger_car(),
     };
     let pts: Vec<TrajectoryPoint> = match s.geometry_kind.as_str() {
-        "stop" => sample_constant_decel_stop(s.initial_speed_mps, s.param_a, 21),
-        "arc" => sample_circular_arc(s.param_a, s.initial_speed_mps, s.param_b, 21),
-        "straight" => (0..21)
-            .map(|k| {
-                let t = (k as f64) * s.param_b;
-                TrajectoryPoint {
-                    x_m: s.initial_speed_mps * t + 0.5 * s.param_a * t * t,
-                    y_m: 0.0,
-                    t_s: t,
-                }
-            })
-            .collect(),
+        "stop" => {
+            if !(s.initial_speed_mps.is_finite()
+                && s.initial_speed_mps > 0.0
+                && s.param_a.is_finite()
+                && s.param_a > 0.0)
+            {
+                return Err(WorldModelError::PhysicsAuditInput {
+                    detail: format!(
+                        "stop scenario `{}` requires finite initial_speed_mps > 0 and stop_dist (param_a) > 0",
+                        s.id
+                    ),
+                });
+            }
+            sample_constant_decel_stop(s.initial_speed_mps, s.param_a, 21)
+        }
+        "arc" => {
+            if !(s.param_a.is_finite()
+                && s.param_a > 0.0
+                && s.initial_speed_mps.is_finite()
+                && s.param_b.is_finite()
+                && s.param_b > 0.0)
+            {
+                return Err(WorldModelError::PhysicsAuditInput {
+                    detail: format!(
+                        "arc scenario `{}` requires finite radius (param_a) > 0 and dt (param_b) > 0",
+                        s.id
+                    ),
+                });
+            }
+            sample_circular_arc(s.param_a, s.initial_speed_mps, s.param_b, 21)
+        }
+        "straight" => {
+            if !(s.initial_speed_mps.is_finite()
+                && s.param_a.is_finite()
+                && s.param_b.is_finite()
+                && s.param_b > 0.0)
+            {
+                return Err(WorldModelError::PhysicsAuditInput {
+                    detail: format!(
+                        "straight scenario `{}` requires finite speed/accel and dt (param_b) > 0",
+                        s.id
+                    ),
+                });
+            }
+            (0..21)
+                .map(|k| {
+                    let t = (k as f64) * s.param_b;
+                    TrajectoryPoint {
+                        x_m: s.initial_speed_mps * t + 0.5 * s.param_a * t * t,
+                        y_m: 0.0,
+                        t_s: t,
+                    }
+                })
+                .collect()
+        }
         other => {
             return Err(WorldModelError::PhysicsAuditInput {
                 detail: format!("unknown scenario geometry_kind `{other}` in `{}`", s.id),
@@ -222,4 +277,45 @@ pub fn evaluate_suite(
     scenarios: &[StressScenario],
 ) -> Result<Vec<ScenarioAuditResult>, WorldModelError> {
     scenarios.iter().map(evaluate_scenario).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_scenario_suite_errors_return_512_without_fields_drop_panic() {
+        let wrong_schema = br#"
+schema = "frob.wm.scenarios/999"
+[[scenario]]
+id = "s1"
+"#;
+        assert_eq!(
+            parse_scenario_suite(wrong_schema)
+                .unwrap_err()
+                .refusal_code(),
+            "FROB-REF-512"
+        );
+
+        let bad_mu = br#"
+schema = "frob.wm.scenarios/1"
+[[scenario]]
+id = "s1"
+title = "bad"
+category = "stop"
+vehicle_profile = "passenger-car"
+mu = "NaN"
+initial_speed_mps = "10.0"
+geometry_kind = "stop"
+param_a = "10.0"
+param_b = "0.1"
+expect_impossible_stop = false
+expect_phantom_cornering = false
+expect_ackermann_infeasible = false
+"#;
+        assert_eq!(
+            parse_scenario_suite(bad_mu).unwrap_err().refusal_code(),
+            "FROB-REF-512"
+        );
+    }
 }

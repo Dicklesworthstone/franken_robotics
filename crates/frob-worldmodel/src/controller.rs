@@ -181,8 +181,44 @@ impl FrameRingBuffer {
         };
         let tick_counter = read_u64(41);
         let episode_id = read_u64(49);
-        let stored_frames = read_u64(57) as usize;
-        let feat_width = read_u64(65) as usize;
+        let stored_frames =
+            usize::try_from(read_u64(57)).map_err(|_| WorldModelError::ManifestCorrupt {
+                detail: "ring buffer checkpoint stored_frames overflow".to_owned(),
+            })?;
+        let feat_width =
+            usize::try_from(read_u64(65)).map_err(|_| WorldModelError::ManifestCorrupt {
+                detail: "ring buffer checkpoint feat_width overflow".to_owned(),
+            })?;
+        let mut rb = Self::new(
+            FrameWindowSpec {
+                num_frames,
+                fps_num,
+                fps_den,
+                width: width_px,
+                height: height_px,
+                pad_policy,
+            },
+            frame_stride,
+        )?;
+        let max_keep = rb
+            .spec
+            .num_frames
+            .saturating_mul(rb.frame_stride)
+            .max(rb.spec.num_frames);
+        if stored_frames > max_keep {
+            return Err(WorldModelError::ManifestCorrupt {
+                detail: format!(
+                    "ring buffer checkpoint has {stored_frames} frames exceeding capacity {max_keep}"
+                ),
+            });
+        }
+        if (stored_frames > 0 && feat_width == 0) || (stored_frames == 0 && feat_width > 0) {
+            return Err(WorldModelError::ManifestCorrupt {
+                detail: format!(
+                    "inconsistent ring buffer frame geometry: stored_frames={stored_frames}, feat_width={feat_width}"
+                ),
+            });
+        }
         let mut cursor = header_len;
         let needed = stored_frames
             .checked_mul(feat_width)
@@ -210,17 +246,6 @@ impl FrameRingBuffer {
             }
             frames.push(row);
         }
-        let mut rb = Self::new(
-            FrameWindowSpec {
-                num_frames,
-                fps_num,
-                fps_den,
-                width: width_px,
-                height: height_px,
-                pad_policy,
-            },
-            frame_stride,
-        )?;
         rb.frames = frames;
         rb.tick_counter = tick_counter;
         rb.episode_id = episode_id;
@@ -293,10 +318,23 @@ impl WorldModelController {
         head: DenseLayer,
         shield: ShieldLimits,
     ) -> Result<Self, WorldModelError> {
-        if head.weight.rows < 3 {
+        if head.weight.rows < 3 || head.weight.cols == 0 {
             return Err(WorldModelError::ManifestCorrupt {
-                detail: "Ackermann action head must have >= 3 output rows (steer, throttle, brake)"
+                detail: "Ackermann action head must have >= 3 output rows and >= 1 input col"
                     .to_owned(),
+            });
+        }
+        if !(shield.max_abs_steer_rad.is_finite()
+            && shield.max_abs_steer_rad >= 0.0
+            && shield.max_residual_steer_rad.is_finite()
+            && shield.max_residual_steer_rad >= 0.0
+            && shield.max_throttle.is_finite()
+            && shield.max_throttle >= 0.0
+            && shield.max_brake.is_finite()
+            && shield.max_brake >= 0.0)
+        {
+            return Err(WorldModelError::ManifestCorrupt {
+                detail: "ShieldLimits bounds must all be finite and >= 0".to_owned(),
             });
         }
         Ok(Self {
@@ -334,6 +372,15 @@ impl WorldModelController {
         frame: Vec<f64>,
         baseline: VehicleActionCmd,
     ) -> Result<ControllerTickOutput, WorldModelError> {
+        if !(baseline.steer_rad.is_finite()
+            && baseline.throttle.is_finite()
+            && baseline.brake.is_finite())
+        {
+            return Err(WorldModelError::WorkerFault {
+                detail: "baseline VehicleActionCmd must have finite steer, throttle, and brake"
+                    .to_owned(),
+            });
+        }
         self.ring.push_frame(frame)?;
         let window = self.ring.extract_window()?;
         let dim = self.head.weight.cols;
@@ -351,6 +398,11 @@ impl WorldModelController {
                 .map_err(|e| WorldModelError::WorkerFault {
                     detail: format!("action head forward failed: {e}"),
                 })?;
+        if raw_residual.len() < 3 || raw_residual[..3].iter().any(|v| !v.is_finite()) {
+            return Err(WorldModelError::WorkerFault {
+                detail: "action head returned fewer than 3 finite residual outputs".to_owned(),
+            });
+        }
 
         let mut intervened = false;
         let raw_res_steer = raw_residual[0];
@@ -470,14 +522,17 @@ pub struct DreamVsRefereeReport {
     pub per_horizon: Vec<HorizonMetric>,
 }
 
-fn wrap_angle(mut a: f64) -> f64 {
-    while a > std::f64::consts::PI {
-        a -= std::f64::consts::TAU;
+fn wrap_angle(a: f64) -> f64 {
+    if !a.is_finite() {
+        return 0.0;
     }
-    while a < -std::f64::consts::PI {
-        a += std::f64::consts::TAU;
+    let wrapped =
+        (a + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU) - std::f64::consts::PI;
+    if wrapped <= -std::f64::consts::PI {
+        std::f64::consts::PI
+    } else {
+        wrapped
     }
-    a
 }
 
 fn nearest_idx_at_time(traj: &[TrajectoryPoint], target_t: f64) -> Option<usize> {
@@ -553,15 +608,46 @@ pub fn evaluate_dream_vs_referee(
             detail: "tol_m and mu must be finite and > 0".to_owned(),
         });
     }
+    if horizons_s.iter().any(|h| !h.is_finite() || *h < 0.0) {
+        return Err(WorldModelError::PhysicsAuditInput {
+            detail: "horizons_s entries must be finite and >= 0".to_owned(),
+        });
+    }
+    for pt in referee_traj {
+        if !(pt.x_m.is_finite() && pt.y_m.is_finite() && pt.t_s.is_finite()) {
+            return Err(WorldModelError::PhysicsAuditInput {
+                detail: "referee_traj coordinates and timestamps must be finite".to_owned(),
+            });
+        }
+    }
+    if referee_traj.windows(2).any(|w| w[1].t_s < w[0].t_s) {
+        return Err(WorldModelError::PhysicsAuditInput {
+            detail: "referee_traj timestamps must be non-decreasing".to_owned(),
+        });
+    }
+    for (ci, cand) in candidates.iter().enumerate() {
+        if !cand.probability.is_finite() || cand.probability < 0.0 {
+            return Err(WorldModelError::PhysicsAuditInput {
+                detail: format!("candidate {ci} probability must be finite and >= 0"),
+            });
+        }
+        for w in &cand.waypoints {
+            if !(w[0].is_finite() && w[1].is_finite() && w[2].is_finite()) {
+                return Err(WorldModelError::PhysicsAuditInput {
+                    detail: format!("candidate {ci} waypoint contains non-finite values"),
+                });
+            }
+        }
+        if cand.waypoints.windows(2).any(|w| w[1][2] < w[0][2]) {
+            return Err(WorldModelError::PhysicsAuditInput {
+                detail: format!("candidate {ci} timestamps must be non-decreasing"),
+            });
+        }
+    }
 
     let cand_pts: Vec<Vec<TrajectoryPoint>> = candidates.iter().map(candidate_to_points).collect();
     let mut sorted_h = horizons_s.to_vec();
     sorted_h.sort_by(|a, b| a.total_cmp(b));
-    let total_prob: f64 = candidates
-        .iter()
-        .map(|c| c.probability.max(0.0))
-        .sum::<f64>()
-        .max(1e-12);
 
     let mut per_horizon = Vec::with_capacity(sorted_h.len());
     let mut trust_horizon_s = 0.0_f64;
@@ -589,17 +675,22 @@ pub fn evaluate_dream_vs_referee(
         let mut best_fde = f64::INFINITY;
         let mut best_cand_idx = 0usize;
         let mut best_pt_idx = 0usize;
-        let mut exp_fde = 0.0;
-        let mut any_covers_h = false;
+        let mut weighted_fde_sum = 0.0;
+        let mut covering_prob = 0.0;
+        let mut unweighted_fde_sum = 0.0;
+        let mut covering_count = 0usize;
 
         for (ci, pts) in cand_pts.iter().enumerate() {
             let Some(pi) = nearest_idx_at_time(pts, h) else {
                 continue;
             };
-            any_covers_h = true;
+            covering_count += 1;
             let cp = pts[pi];
-            let dist = ((cp.x_m - ref_pt.x_m).powi(2) + (cp.y_m - ref_pt.y_m).powi(2)).sqrt();
-            exp_fde += (candidates[ci].probability.max(0.0) / total_prob) * dist;
+            let dist = (cp.x_m - ref_pt.x_m).hypot(cp.y_m - ref_pt.y_m);
+            let p = candidates[ci].probability;
+            weighted_fde_sum += p * dist;
+            covering_prob += p;
+            unweighted_fde_sum += dist;
             if dist < best_fde {
                 best_fde = dist;
                 best_cand_idx = ci;
@@ -607,7 +698,7 @@ pub fn evaluate_dream_vs_referee(
             }
         }
 
-        if !any_covers_h {
+        if covering_count == 0 {
             per_horizon.push(HorizonMetric {
                 horizon_s: h,
                 status: "not-predicted".to_owned(),
@@ -622,6 +713,11 @@ pub fn evaluate_dream_vs_referee(
             violated = true;
             continue;
         }
+        let exp_fde = if covering_prob > 1e-12 {
+            weighted_fde_sum / covering_prob
+        } else {
+            unweighted_fde_sum / covering_count as f64
+        };
 
         let best_pts = &cand_pts[best_cand_idx];
         let prefix: Vec<TrajectoryPoint> = best_pts
@@ -804,5 +900,147 @@ mod tests {
             rep.trust_horizon_s
         );
         assert!((rep.per_horizon[1].best_of_k_fde_m.unwrap() - 0.8).abs() < 1e-6);
+    }
+
+    #[test]
+    fn load_state_rejects_zero_width_frames_and_excess_capacity_without_oom() {
+        let spec = FrameWindowSpec {
+            num_frames: 2,
+            fps_num: 10,
+            fps_den: 1,
+            width: 64,
+            height: 64,
+            pad_policy: PadPolicy::RefuseShort,
+        };
+        let rb = FrameRingBuffer::new(spec, 1).unwrap();
+        let mut crafted = rb.save_state();
+        // Patch stored_frames = 1_000_000_000 with feat_width = 0 -> must reject cleanly, never OOM.
+        crafted[57..65].copy_from_slice(&1_000_000_000u64.to_le_bytes());
+        crafted[65..73].copy_from_slice(&0u64.to_le_bytes());
+        assert_eq!(
+            FrameRingBuffer::load_state(&crafted)
+                .unwrap_err()
+                .refusal_code(),
+            "FROB-REF-512"
+        );
+        // Patch stored_frames = 1 with feat_width = 0 -> must reject cleanly, preventing step() % 0 panic.
+        crafted[57..65].copy_from_slice(&1u64.to_le_bytes());
+        assert_eq!(
+            FrameRingBuffer::load_state(&crafted)
+                .unwrap_err()
+                .refusal_code(),
+            "FROB-REF-512"
+        );
+    }
+
+    #[test]
+    fn controller_validates_shield_limits_and_refuses_non_finite_baseline() {
+        let head = DenseLayer {
+            name: "head".to_owned(),
+            weight: Matrix::from_vec(3, 2, vec![0.1; 6]).unwrap(),
+            bias: vec![0.0; 3],
+            activation: Activation::Linear,
+        };
+        let spec = FrameWindowSpec {
+            num_frames: 1,
+            fps_num: 10,
+            fps_den: 1,
+            width: 64,
+            height: 64,
+            pad_policy: PadPolicy::RefuseShort,
+        };
+        let bad_shield = ShieldLimits {
+            max_abs_steer_rad: -0.1,
+            ..ShieldLimits::default()
+        };
+        assert_eq!(
+            WorldModelController::new(
+                "wm:0".to_owned(),
+                "w:0".to_owned(),
+                spec.clone(),
+                1,
+                head.clone(),
+                bad_shield,
+            )
+            .unwrap_err()
+            .refusal_code(),
+            "FROB-REF-512"
+        );
+
+        let mut ctrl = WorldModelController::new(
+            "wm:0".to_owned(),
+            "w:0".to_owned(),
+            spec,
+            1,
+            head,
+            ShieldLimits::default(),
+        )
+        .unwrap();
+        let err = ctrl
+            .step(
+                vec![1.0, 2.0],
+                VehicleActionCmd {
+                    steer_rad: f64::NAN,
+                    throttle: 0.2,
+                    brake: 0.0,
+                },
+            )
+            .unwrap_err();
+        assert_eq!(err.refusal_code(), "FROB-REF-513");
+    }
+
+    #[test]
+    fn dream_vs_referee_normalizes_expected_fde_over_covering_candidates_and_rejects_nan() {
+        let kin = VehicleKinematics::passenger_car();
+        let ref_traj = vec![
+            TrajectoryPoint {
+                x_m: 0.0,
+                y_m: 0.0,
+                t_s: 0.0,
+            },
+            TrajectoryPoint {
+                x_m: 10.0,
+                y_m: 0.0,
+                t_s: 1.0,
+            },
+            TrajectoryPoint {
+                x_m: 20.0,
+                y_m: 0.0,
+                t_s: 2.0,
+            },
+        ];
+        // Candidate 0 covers only up to t=1.0; Candidate 1 covers t=2.0 with exact 2.0m offset.
+        let c_short = CandidateTrajectory {
+            mode_index: 0,
+            probability: 0.5,
+            waypoints: vec![[0.0, 0.0, 0.0], [10.0, 0.0, 1.0]],
+        };
+        let c_long = CandidateTrajectory {
+            mode_index: 1,
+            probability: 0.5,
+            waypoints: vec![[0.0, 0.0, 0.0], [10.0, 0.0, 1.0], [20.0, 2.0, 2.0]],
+        };
+        let rep = evaluate_dream_vs_referee(
+            "wm:test",
+            &[c_short, c_long],
+            &ref_traj,
+            &kin,
+            0.85,
+            &[1.0, 2.0],
+            5.0,
+        )
+        .unwrap();
+        // At h=2.0, only c_long covers h, so conditional expected FDE must be 2.0m (not 1.0m).
+        assert!((rep.per_horizon[1].expected_fde_m.unwrap() - 2.0).abs() < 1e-12);
+
+        let c_nan = CandidateTrajectory {
+            mode_index: 0,
+            probability: 1.0,
+            waypoints: vec![[0.0, 0.0, 0.0], [f64::NAN, 0.0, 1.0]],
+        };
+        assert!(
+            evaluate_dream_vs_referee("wm:test", &[c_nan], &ref_traj, &kin, 0.85, &[1.0], 1.0)
+                .is_err()
+        );
     }
 }

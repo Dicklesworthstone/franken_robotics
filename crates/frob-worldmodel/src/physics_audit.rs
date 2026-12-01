@@ -200,6 +200,15 @@ pub fn audit_trajectory(
 
     let friction_limit = mu * gravity_mps2;
     let kappa_max = vehicle.max_curvature_inv_m();
+    if !friction_limit.is_finite()
+        || friction_limit <= 0.0
+        || !kappa_max.is_finite()
+        || kappa_max <= 0.0
+    {
+        return Err(WorldModelError::PhysicsAuditInput {
+            detail: "derived friction_limit and kappa_max must be finite and > 0".to_owned(),
+        });
+    }
 
     let mut obs_max_kappa = 0.0_f64;
     let mut max_curv_viol = 0.0_f64;
@@ -233,8 +242,14 @@ pub fn audit_trajectory(
             0.5 * (interior_kappas[i] + interior_kappas[i + 1])
         };
         let arc = chord_to_arc_length(chord, seg_kappa);
+        let speed = arc / dt;
+        if !arc.is_finite() || !speed.is_finite() {
+            return Err(WorldModelError::PhysicsAuditInput {
+                detail: format!("non-finite arc length or speed on segment {i}"),
+            });
+        }
         total_arc_m += arc;
-        speeds.push(arc / dt);
+        speeds.push(speed);
         seg_dts.push(dt);
     }
 
@@ -242,6 +257,11 @@ pub fn audit_trajectory(
     for k in 1..(points.len() - 1) {
         let kappa = interior_kappas[k];
         let abs_k = kappa.abs();
+        if !abs_k.is_finite() {
+            return Err(WorldModelError::PhysicsAuditInput {
+                detail: format!("non-finite curvature at waypoint {k}"),
+            });
+        }
         if abs_k > obs_max_kappa {
             obs_max_kappa = abs_k;
         }
@@ -256,6 +276,12 @@ pub fn audit_trajectory(
         let dt_mid = 0.5 * (seg_dts[k - 1] + seg_dts[k]);
         let ax = (v_next - v_prev) / dt_mid;
         let ay = v_mid * v_mid * kappa;
+        let a_norm = ax.hypot(ay);
+        if !(ax.is_finite() && ay.is_finite() && a_norm.is_finite()) {
+            return Err(WorldModelError::PhysicsAuditInput {
+                detail: format!("non-finite acceleration at waypoint {k}"),
+            });
+        }
 
         if ay.abs() > max_lat_accel {
             max_lat_accel = ay.abs();
@@ -264,7 +290,6 @@ pub fn audit_trajectory(
             max_brake_decel = -ax;
         }
 
-        let a_norm = ax.hypot(ay);
         if a_norm > obs_max_accel {
             obs_max_accel = a_norm;
         }
@@ -361,4 +386,34 @@ pub fn sample_constant_decel_stop(
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn audit_trajectory_refuses_overflowing_kinematics_instead_of_reporting_lawful() {
+        let kin = VehicleKinematics::passenger_car();
+        let huge = vec![
+            TrajectoryPoint {
+                x_m: 0.0,
+                y_m: 0.0,
+                t_s: 0.0,
+            },
+            TrajectoryPoint {
+                x_m: 1e200,
+                y_m: 0.0,
+                t_s: 1e-200,
+            },
+            TrajectoryPoint {
+                x_m: 2e200,
+                y_m: 1e200,
+                t_s: 2e-200,
+            },
+        ];
+        let err = audit_trajectory("overflow", &huge, &kin, 0.85, STANDARD_GRAVITY_MPS2)
+            .expect_err("overflowing speed/accel must error instead of passing as lawful");
+        assert!(matches!(err, WorldModelError::PhysicsAuditInput { .. }));
+    }
 }

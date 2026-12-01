@@ -110,11 +110,22 @@ fn linear_r2_1d(
         });
     }
     let y_mean = targets.iter().sum::<f64>() / n as f64;
+    let mut x_sq_sum = 0.0;
+    for row in features {
+        for (j, &v) in row.iter().enumerate() {
+            let dx = v - x_mean[j];
+            x_sq_sum += dx * dx;
+        }
+    }
+    let x_scale = (x_sq_sum / ((n * d).max(1) as f64)).sqrt();
+    if !x_scale.is_finite() || x_scale == 0.0 {
+        return Ok(0.0);
+    }
     let mut x = Matrix::zeros(n, d);
     let mut y_centered = Vec::with_capacity(n);
     for i in 0..n {
         for j in 0..d {
-            x.set(i, j, features[i][j] - x_mean[j]);
+            x.set(i, j, (features[i][j] - x_mean[j]) / x_scale);
         }
         y_centered.push(targets[i] - y_mean);
     }
@@ -124,14 +135,14 @@ fn linear_r2_1d(
     for i in 0..n {
         let mut pred = y_mean;
         for j in 0..d {
-            pred += (features[i][j] - x_mean[j]) * w[j];
+            pred += ((features[i][j] - x_mean[j]) / x_scale) * w[j];
         }
         let err = targets[i] - pred;
         ss_res += err * err;
         let diff = targets[i] - y_mean;
         ss_tot += diff * diff;
     }
-    if ss_tot <= 1e-15 {
+    if ss_tot <= 1e-30 {
         Ok(0.0)
     } else {
         Ok(1.0 - ss_res / ss_tot)
@@ -212,12 +223,17 @@ pub fn run_leace_erasure(
             detail: "target concept has zero variance".to_owned(),
         });
     }
+    let mut max_diag = 0.0_f64;
+    for j in 0..d {
+        max_diag = max_diag.max((sigma_xx.get(j, j) * inv_n).abs());
+    }
+    let reg = (1e-10 * max_diag).max(1e-24);
     for (j, xy) in sigma_xy.iter_mut().enumerate() {
         *xy *= inv_n;
         for k in 0..d {
             let mut v = sigma_xx.get(j, k) * inv_n;
             if j == k {
-                v += 1e-10; // Minimal numerical regularization preserving exact erasure.
+                v += reg; // Scale-relative minimal regularization preserving exact erasure.
             }
             sigma_xx.set(j, k, v);
         }
@@ -231,8 +247,9 @@ pub fn run_leace_erasure(
     })?;
     let mut sqrt_s = Matrix::zeros(d, d);
     let mut inv_sqrt_s = Matrix::zeros(d, d);
+    let eig_floor = (1e-12 * max_diag).max(1e-24);
     for a in 0..d {
-        let lam = eig.values[a].max(1e-12);
+        let lam = eig.values[a].max(eig_floor);
         let s = lam.sqrt();
         let inv_s = 1.0 / s;
         for i in 0..d {
@@ -259,7 +276,7 @@ pub fn run_leace_erasure(
     })?;
     let mut erased_rank = 0usize;
     let mut u_orth = Matrix::zeros(d, d);
-    if !svd.s.is_empty() && svd.s[0] > 1e-12 {
+    if !svd.s.is_empty() && svd.s[0] > 1e-12 * var_y.sqrt().max(1e-12) {
         erased_rank = 1;
         for i in 0..d {
             for j in 0..d {
@@ -389,6 +406,18 @@ pub fn run_causal_probe(
             detail: "dose-response sweep requires >= 2 finite deltas".to_owned(),
         });
     }
+    if !slope_tolerance.is_finite() || slope_tolerance < 0.0 {
+        return Err(WorldModelError::ProbeInput {
+            detail: "slope_tolerance must be finite and >= 0".to_owned(),
+        });
+    }
+    if let Some(expected) = target_slope
+        && !expected.is_finite()
+    {
+        return Err(WorldModelError::ProbeInput {
+            detail: "target_slope must be finite when provided".to_owned(),
+        });
+    }
 
     let dir_norm = leace
         .encoding_direction
@@ -512,5 +541,43 @@ mod tests {
             report.observed_slope
         );
         assert!(report.causal_verdict_pass);
+    }
+
+    #[test]
+    fn causal_probe_rejects_non_finite_target_slope_and_handles_small_scale_latents() {
+        let mut rng = 123u64;
+        let mut latents = Vec::new();
+        let mut speed = Vec::new();
+        for i in 0..48 {
+            let v = -1.0 + 2.0 * (i as f64 / 47.0);
+            let mut z = vec![0.0; 4];
+            z[0] = 1e-6 * v + 1e-8 * rand_normal(&mut rng);
+            z[1] = -5e-7 * v + 1e-8 * rand_normal(&mut rng);
+            z[2] = 1e-6 * rand_normal(&mut rng);
+            z[3] = 1e-6 * rand_normal(&mut rng);
+            latents.push(z);
+            speed.push(v);
+        }
+        let head_w = vec![1e6, 0.0, 0.0, 0.0];
+        assert!(
+            run_causal_probe(
+                &latents,
+                &speed,
+                &head_w,
+                0.0,
+                &[-1.0, 1.0],
+                Some(f64::NAN),
+                0.1,
+                9,
+            )
+            .is_err()
+        );
+        let leace = run_leace_erasure(&latents, &speed, 9).expect("small-scale LEACE");
+        assert!(leace.r2_before > 0.95, "r2_before={}", leace.r2_before);
+        assert!(
+            leace.r2_after_leace.abs() < 1e-5,
+            "r2_after_leace={}",
+            leace.r2_after_leace
+        );
     }
 }

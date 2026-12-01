@@ -137,21 +137,32 @@ pub fn build_partner_audit_bundle(
         });
     }
 
-    let clean_zero = |v: f64| if v == 0.0 { 0.0 } else { v };
+    let fmt_dec = |v: f64, prec: usize| -> String {
+        let s = format!("{v:.prec$}");
+        // Strip negative sign from formatted zeros (e.g. `-1e-9` formatted as `-0.000000`),
+        // because canonical JSON admission (`frob_core::json::admit`) forbids `-0`.
+        if let Some(rest) = s.strip_prefix('-')
+            && rest.bytes().all(|b| b == b'0' || b == b'.')
+        {
+            rest.to_owned()
+        } else {
+            s
+        }
+    };
 
     let scores_json: Vec<String> = input
         .physics_scores
         .iter()
         .map(|s| {
             format!(
-                r#"{{"ackermann_infeasible":{},"impossible_stop":{},"max_curvature_violation_inv_m":{:.6},"max_friction_violation_mps2":{:.6},"mu":{:.4},"phantom_cornering":{},"stopping_distance_shortfall_m":{:.6},"trajectory_id":"{}"}}"#,
+                r#"{{"ackermann_infeasible":{},"impossible_stop":{},"max_curvature_violation_inv_m":{},"max_friction_violation_mps2":{},"mu":{},"phantom_cornering":{},"stopping_distance_shortfall_m":{},"trajectory_id":"{}"}}"#,
                 s.ackermann_infeasible,
                 s.impossible_stop,
-                clean_zero(s.max_curvature_violation_inv_m),
-                clean_zero(s.max_friction_violation_mps2),
-                clean_zero(s.mu),
+                fmt_dec(s.max_curvature_violation_inv_m, 6),
+                fmt_dec(s.max_friction_violation_mps2, 6),
+                fmt_dec(s.mu, 4),
                 s.phantom_cornering,
-                clean_zero(s.stopping_distance_shortfall_m),
+                fmt_dec(s.stopping_distance_shortfall_m, 6),
                 esc(&s.trajectory_id),
             )
         })
@@ -162,12 +173,12 @@ pub fn build_partner_audit_bundle(
         .iter()
         .map(|p| {
             format!(
-                r#"{{"best_alpha":{:.6},"held_out_r2":{:.6},"held_out_rmse":{:.6},"layer":"{}","shuffled_control_r2":{:.6},"test_clips":{},"train_clips":{},"unit":"{}","variable":"{}"}}"#,
-                clean_zero(p.best_alpha),
-                clean_zero(p.held_out_r2),
-                clean_zero(p.held_out_rmse),
+                r#"{{"best_alpha":{},"held_out_r2":{},"held_out_rmse":{},"layer":"{}","shuffled_control_r2":{},"test_clips":{},"train_clips":{},"unit":"{}","variable":"{}"}}"#,
+                fmt_dec(p.best_alpha, 6),
+                fmt_dec(p.held_out_r2, 6),
+                fmt_dec(p.held_out_rmse, 6),
                 esc(&p.layer_name),
-                clean_zero(p.shuffled_control_r2),
+                fmt_dec(p.shuffled_control_r2, 6),
                 p.test_clips,
                 p.train_clips,
                 esc(&p.unit),
@@ -178,11 +189,11 @@ pub fn build_partner_audit_bundle(
 
     let t1_json = match &input.yaw_t1_report {
         Some(t1) => format!(
-            r#"{{"layer":"{}","normalized_residual":{:.6},"verdict":"{:?}","yaw_delta_deg":{:.3}}}"#,
+            r#"{{"layer":"{}","normalized_residual":{},"verdict":"{:?}","yaw_delta_deg":{}}}"#,
             esc(&t1.layer_name),
-            clean_zero(t1.normalized_residual),
+            fmt_dec(t1.normalized_residual, 6),
             t1.verdict,
-            clean_zero(t1.yaw_delta_deg)
+            fmt_dec(t1.yaw_delta_deg, 3)
         ),
         None => "null".to_owned(),
     };
@@ -361,4 +372,50 @@ fn esc(s: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn export_audit_bundle_normalizes_tiny_negative_values_without_negative_zero_admission_error() {
+        let wid = WeightId::from_hex_str(&"ab".repeat(32)).unwrap();
+        let input = PartnerAuditBundleInput {
+            model_id: "wm:test".to_owned(),
+            model_weight_id: wid,
+            license_id: "Nexar-Open-Research-1.0".to_owned(),
+            dataset_scope: DatasetScope::Synthetic,
+            physics_scores: Vec::new(),
+            probe_reports: vec![LatentProbeReport {
+                layer_name: "blocks.11".to_owned(),
+                variable_name: "speed".to_owned(),
+                unit: "m/s".to_owned(),
+                train_clips: 4,
+                test_clips: 2,
+                train_samples: 16,
+                test_samples: 8,
+                best_alpha: 1.0,
+                held_out_r2: 0.92,
+                held_out_rmse: 0.1,
+                // Tiny negative R^2 formats as `-0.000000` if not normalized after rounding.
+                shuffled_control_r2: -1e-9,
+                weights: Vec::new(),
+                intercept: 0.0,
+            }],
+            yaw_t1_report: None,
+            linked_patch_ids: Vec::new(),
+            metadata: BTreeMap::new(),
+            contains_raw_frames: false,
+            contains_derived_tensors: false,
+            redact_private: false,
+        };
+        let bundle = build_partner_audit_bundle(&input).expect("tiny negative R^2 must admit");
+        assert!(!bundle.json_body.contains("-0.000000"));
+        assert!(
+            bundle
+                .json_body
+                .contains("\"shuffled_control_r2\":0.000000")
+        );
+    }
 }

@@ -503,6 +503,9 @@ pub struct KillDueItem {
     pub status: KillDueStatus,
     pub scope_kind: Option<ScopeKind>,
     pub requires_reread_line_in_adr: bool,
+    /// The kill gate in this row's `reads` whose `fired` or `not-reached` decision at this exit put the row
+    /// in the due list (`N40-23`: KILL-SKEL-PORT follows KILL-TREEOP); `None` when the row is due on its own.
+    pub follows: Option<String>,
 }
 
 /// Context for evaluating kill-gate due lists at a milestone exit.
@@ -2193,6 +2196,13 @@ pub fn due_kill_gates(
         if deferred_here_from_earlier {
             scheduled = true;
         }
+        // A row whose `reads` names another kill gate falls due at the exit where that gate's decision is
+        // `fired` or `not-reached`: the row's own trigger depends on it (`N40-23`, KILL-SKEL-PORT and
+        // KILL-TREEOP).
+        let follows = following_kill_decision(g, register, exit_milestone);
+        if follows.is_some() {
+            scheduled = true;
+        }
         if !scheduled {
             continue;
         }
@@ -2246,10 +2256,34 @@ pub fn due_kill_gates(
             status,
             scope_kind: g.kill.scope_kind,
             requires_reread_line_in_adr,
+            follows,
         });
     }
 
     items
+}
+
+/// The kill gate named in `g`'s `reads` whose decision at `exit_milestone` is `fired` or `not-reached`, if
+/// any. Such a decision puts `g`'s own decision in that exit's due list (`N40-23`).
+fn following_kill_decision(
+    g: &GateRow,
+    register: &Register,
+    exit_milestone: &str,
+) -> Option<String> {
+    g.kill.reads.iter().find_map(|read_id| {
+        let read = register
+            .get(read_id)
+            .filter(|r| r.is_kill() && r.id != g.id)?;
+        let read_decided = effective_decided_milestone(read, register);
+        read.kill
+            .decisions
+            .iter()
+            .any(|d| {
+                matches!(d.outcome, KillOutcome::Fired | KillOutcome::NotReached)
+                    && d.effective_exit(read_decided.as_deref()) == Some(exit_milestone)
+            })
+            .then(|| read.id.clone())
+    })
 }
 
 /// Propagate all in-force `fired` kill-gate decisions onto the register (`N40-03` step 7).

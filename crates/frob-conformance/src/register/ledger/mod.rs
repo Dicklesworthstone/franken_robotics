@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 
 use crate::register::kill::{KillMode, SeededKillRow, kill_row_seed_hash};
 
+pub mod foundations;
 pub mod record;
 
 /// One seeded ledger row: the text its kill record in `registries/gates.toml` must equal.

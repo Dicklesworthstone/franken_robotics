@@ -180,6 +180,9 @@ impl Canonical for ValidationReport<'_> {
                         a.push_object(|ko| {
                             ko.str("effective_decided", &item.effective_decided)?;
                             ko.str("exit", &item.exit)?;
+                            if let Some(ref follows) = item.follows {
+                                ko.str("follows", follows)?;
+                            }
                             ko.str("gate_id", &item.gate_id)?;
                             ko.str("mode", item.mode.as_str())?;
                             let status_str = match &item.status {

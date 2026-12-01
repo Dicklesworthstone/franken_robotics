@@ -12,6 +12,8 @@
 # full criterion is the defining bead's.
 # Kill rows (kind = "kill", N40-03 format) are the fallback ledger of §40.4: one group per bead,
 # N40-23 to N40-29, each row's trigger and fallback the group's seeded text byte for byte.
+# A kill row a ledger bead adds beyond the plan's tables is entered by an `introduce`
+# [[amendment]] (N40-03 step 4); the amendments are kept at the end of the file.
 # The README honest-status table and docs/delivery/register/REGISTER.md are
 # generated from this file and nothing else (INV-GAUNT-06, GATE-GAUNT-10).
 # Written strictly in the frob-core::registry::toml subset (N34p2-01).
@@ -6768,3 +6770,230 @@ fallback = "No dashboard; `job.list` and `session.show` carry the same numbers"
 decided = "M3"
 mode = "exit"
 reads = ["INT-FTUI-01", "GATE-TETHER-14"]
+
+[[gate]]
+id = "KILL-FSIM"
+kind = "kill"
+section = "33.8"
+consumers = []
+trigger = "INT-FSIM-01 cannot pass within two weeks of M0 effort, or its cold check exceeds the machine envelope, or upstream breakage exceeds 20% of working days in any four-week window (BET-04)"
+fallback = "(a) One pinned FrankenSim worker process per device exchanging whole jobs through the airlock traits. (b) Only if (a) fails INT-FSIM-18 or the pin can no longer be built: lift the minimal referee set with provenance headers and golden tests, and state lift-only"
+decided = "M0"
+mode = "rolling"
+reads = ["INT-FSIM-01", "INT-FSIM-18"]
+
+[[gate]]
+id = "KILL-FAMILYCERT"
+kind = "kill"
+section = "12.6"
+consumers = []
+trigger = "At the partial ten-fold gate no family certificate has decided a cell that the generic comparator of D-17 leaves undecided at equal cost"
+fallback = "Mission answers come from the generic solvers alone and still ship in the bundle format; the specialized projections are removed"
+decided = "M3"
+mode = "exit"
+reads = ["GATE-TENFOLD-06"]
+
+[[gate]]
+id = "KILL-LEMMA"
+kind = "kill"
+section = "12.6"
+consumers = []
+trigger = "GATE-LEMMA-01 below 50% after one repair cycle"
+fallback = "Certificates become exact-rational randomized identity tests recorded as `Tested`; the word certificate leaves kernel manifests"
+decided = "M5"
+mode = "exit"
+reads = ["GATE-LEMMA-01"]
+
+[[gate]]
+id = "KILL-REFLECT"
+kind = "kill"
+section = "12.6"
+consumers = []
+trigger = "GATE-LEMMA-05 fails after one repair cycle, or no reflector's closure avoids the blocked modules"
+fallback = "Instance certificates stay `Certified`; reflection is parked in Appendix C"
+decided = "M5"
+mode = "exit"
+reads = ["GATE-LEMMA-05"]
+
+[[gate]]
+id = "KILL-MARROW-BLOCKS"
+kind = "kill"
+section = "13.10"
+consumers = []
+trigger = "GATE-MARROW-04 fails after one repair cycle, or exact field arithmetic for n ≤ 12 exceeds its bit budget"
+fallback = "Equivariant layers by Reynolds projection in `f64` with an idempotence test, classed `Tested`; the free-parameter count is read from the projection's rank"
+decided = "M4"
+mode = "exit"
+reads = ["GATE-MARROW-04"]
+
+[[gate]]
+id = "KILL-MARROW-GUARD"
+kind = "kill"
+section = "13.10"
+consumers = []
+trigger = "Fallback rate above 10⁻² on the contact battery on either GPU backend, or the exact path cannot be made bit-identical across backends"
+fallback = "Strict predicates are evaluated exactly only on `strict` and the referee; GPU tiers mark worlds that came within E of a boundary and the sampled referee re-runs them"
+decided = "M2"
+mode = "exit"
+reads = ["GATE-MARROW-05"]
+
+[[gate]]
+id = "KILL-SKEL-ALIAS"
+kind = "kill"
+section = "14.15"
+consumers = []
+trigger = "Stage 8 returns a witness that a hand-built policy defeats, or decides fewer than half of the planted cases within budget"
+fallback = "Stage 8 becomes an advisory report built on A-14 coverage and refuses nothing"
+decided = "M3"
+mode = "exit"
+reads = ["GATE-SKEL-04"]
+
+[[gate]]
+id = "KILL-SKEL-PORT"
+kind = "kill"
+section = "14.15"
+consumers = []
+trigger = "PO-SKEL-04 fails, or the tree-operator route of §16 is not funded (KILL-TREEOP)"
+fallback = "No limb port packets; all dynamics go through the whole-model path"
+decided = "M5"
+mode = "exit"
+reads = ["PO-SKEL-04", "KILL-TREEOP"]
+
+[[gate]]
+id = "KILL-SKEL-SEXPR"
+kind = "kill"
+section = "14.15"
+consumers = []
+trigger = "INV-SKEL-04 cannot be held after one repair cycle"
+fallback = "The S-expression view is removed; JSON is the only syntax"
+decided = "M1"
+mode = "exit"
+reads = ["GATE-SKEL-05"]
+
+[[gate]]
+id = "KILL-SKEL-SUBST"
+kind = "kill"
+section = "14.15"
+consumers = []
+trigger = "A reused product differs from its recompiled value after one repair cycle, or leaf-local reuse saves less than 20% of compile time on the archetypes"
+fallback = "Every substitution is global; the memo graph keeps subterm reuse by content hash only"
+decided = "M1"
+mode = "exit"
+reads = ["GATE-SKEL-06"]
+
+[[gate]]
+id = "KILL-SINEW-AGE"
+kind = "kill"
+section = "15.14"
+consumers = []
+trigger = "The ageing law fails its pilot, or no card with ageing coefficients better than `assumed` exists when the lifecycle work of §31 is funded"
+fallback = "f_Q and f_R are user-set constants per scenario, with no evolution law"
+decided = "M6"
+mode = "pilot-before-funding"
+reads = []
+
+[[gate]]
+id = "KILL-SINEW-ROTOR"
+kind = "kill"
+section = "15.14"
+consumers = []
+trigger = "The hover known answer or the port balance fails, or the hybrid variant has no consumer when frontier physics is funded"
+fallback = "The rotor port and the variant are withdrawn"
+decided = "M6"
+mode = "exit"
+reads = []
+
+[[gate]]
+id = "KILL-SINEW-ROWS"
+kind = "kill"
+section = "15.14"
+consumers = []
+trigger = "With stiction rows on, the fast-tier solve needs more than 1.5 times the Newton iterations of the smooth-friction model on the contact battery, or throughput falls by more than 20%, after one repair cycle"
+fallback = "Throughput tiers apply regularized friction as a force; the rows stay on the referee and `strict`; smooth-model results carry a flag and the fidelity ledger measures the gap"
+decided = "M2"
+mode = "exit"
+reads = []
+
+[[gate]]
+id = "KILL-SINEW-SEA"
+kind = "kill"
+section = "15.9"
+consumers = []
+trigger = "The series-elastic pilot's falsifier holds (the stepped two-mass resonance differs by more than 1% from √(k·(J₁ + J₂)/(J₁·J₂)) at the referee step) and no remedy inside the referee's design passes"
+fallback = "Rigid transmissions with backlash rows; results flagged compliance not modelled"
+decided = "M6"
+mode = "pilot-before-funding"
+reads = []
+
+[[gate]]
+id = "KILL-MARROW-WREATH"
+kind = "kill"
+section = "13.6"
+consumers = []
+trigger = "A nested element fails the equivariance law in the pilot, or N13-26's simulator equivariance test fails after one repair cycle"
+fallback = "Flat Γ_obs tying; nested tying dropped without replacement and N13-26 closed unbuilt"
+decided = "M4"
+mode = "pilot-before-funding"
+reads = ["PILOT-MARROW-02"]
+
+[[gate]]
+id = "KILL-MARROW-LATTICE"
+kind = "kill"
+section = "13.10"
+consumers = []
+trigger = "One wrong mobility in the pilot (a decided lattice answer that differs from the exact rank at an admitted sample, or a number for Bennett)"
+fallback = "The rank of the constraint Jacobian at exact rational sample points (A-01's Solid method), the analysis saying `rank` as its method; the lattice branch is dropped without replacement"
+decided = "M1"
+mode = "pilot-before-funding"
+reads = ["PILOT-C-01"]
+
+[[gate]]
+id = "KILL-MARROW-INERTIA"
+kind = "kill"
+section = "13.10"
+consumers = []
+trigger = "The falsifier of PILOT-MARROW-03 holds (an indefinite intermediate at a tabulated geodesic point, or the transport identity violated), or the falsifier of PILOT-C-03 holds (no fewer infeasible iterates and no better recovery at equal data)"
+fallback = "Euclidean fit projected onto the cone (arm B of N10a-13), the equivalent of the log-Cholesky parameterization with a positivity test; the affine-invariant step is not built"
+decided = "M5"
+mode = "pilot-before-funding"
+reads = ["PILOT-MARROW-03", "PILOT-C-03"]
+
+[[amendment]]
+id = "AMD-0001"
+gate = "KILL-SINEW-SEA"
+field = "introduce"
+old = ""
+new = "{ trigger = \"The series-elastic pilot's falsifier holds (the stepped two-mass resonance differs by more than 1% from √(k·(J₁ + J₂)/(J₁·J₂)) at the referee step) and no remedy inside the referee's design passes\", fallback = \"Rigid transmissions with backlash rows; results flagged compliance not modelled\", decided = \"M6\", mode = \"pilot-before-funding\", reads = [] }"
+reason = "N15b-19's series-elastic pilot (Frontier actuator level, §15.9) gives a falsifier and a fallback and names no kill gate; the pilot register funds nothing on a to-register gate (N38a-09). Trigger = the pilot's falsifier, fallback = its fallback.ships. Decided by N15bp4-01. Entered by N40-23 step 1a."
+date = "2026-12-01T09:29:00Z"
+commit = "d32abad115e6cf87617a4b00509e2d8c658dd6c3"
+
+[[amendment]]
+id = "AMD-0002"
+gate = "KILL-MARROW-WREATH"
+field = "introduce"
+old = ""
+new = "{ trigger = \"A nested element fails the equivariance law in the pilot, or N13-26's simulator equivariance test fails after one repair cycle\", fallback = \"Flat Γ_obs tying; nested tying dropped without replacement and N13-26 closed unbuilt\", decided = \"M4\", mode = \"pilot-before-funding\", reads = [\"PILOT-MARROW-02\"] }"
+reason = "Pilot PILOT-MARROW-02 (wreath-product tying, N13-25, §13.10 Frontier items) gives a falsifier and a fallback and names no kill gate. Trigger = the pilot bead's proposed wording, fallback = its fallback.ships. The pilot's verdict is recorded by N13-25. Entered by N40-23 (round-4 review note, slice S-05)."
+date = "2026-12-01T09:29:00Z"
+commit = "d32abad115e6cf87617a4b00509e2d8c658dd6c3"
+
+[[amendment]]
+id = "AMD-0003"
+gate = "KILL-MARROW-LATTICE"
+field = "introduce"
+old = ""
+new = "{ trigger = \"One wrong mobility in the pilot (a decided lattice answer that differs from the exact rank at an admitted sample, or a number for Bennett)\", fallback = \"The rank of the constraint Jacobian at exact rational sample points (A-01's Solid method), the analysis saying `rank` as its method; the lattice branch is dropped without replacement\", decided = \"M1\", mode = \"pilot-before-funding\", reads = [\"PILOT-C-01\"] }"
+reason = "Pilot PILOT-C-01 (C-01 lattice mobility, N13-27, §13.10 Frontier items) gives a falsifier and a fallback and names no kill gate. Trigger and fallback = the pilot bead's proposed wording and fallback.ships. The pilot's verdict is recorded by N13-27. Entered by N40-23 (round-4 review note, slice S-05)."
+date = "2026-12-01T09:29:00Z"
+commit = "d32abad115e6cf87617a4b00509e2d8c658dd6c3"
+
+[[amendment]]
+id = "AMD-0004"
+gate = "KILL-MARROW-INERTIA"
+field = "introduce"
+old = ""
+new = "{ trigger = \"The falsifier of PILOT-MARROW-03 holds (an indefinite intermediate at a tabulated geodesic point, or the transport identity violated), or the falsifier of PILOT-C-03 holds (no fewer infeasible iterates and no better recovery at equal data)\", fallback = \"Euclidean fit projected onto the cone (arm B of N10a-13), the equivalent of the log-Cholesky parameterization with a positivity test; the affine-invariant step is not built\", decided = \"M5\", mode = \"pilot-before-funding\", reads = [\"PILOT-MARROW-03\", \"PILOT-C-03\"] }"
+reason = "Pilots PILOT-MARROW-03 (N13-29) and PILOT-C-03 (N10a-13) test the one construction, affine-invariant steps on the inertia cone (§13.10 Frontier items), and share one fallback; neither names a kill gate. Trigger = the pilots' proposed wording, fallback = their fallback.ships. The verdicts are recorded by N13-29 and N10a-13. Entered by N40-23 (round-4 review note, slice S-05)."
+date = "2026-12-01T09:29:00Z"
+commit = "d32abad115e6cf87617a4b00509e2d8c658dd6c3"

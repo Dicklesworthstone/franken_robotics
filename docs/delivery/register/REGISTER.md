@@ -12,8 +12,8 @@ Every threshold is a TARGET brief: the full criterion is the defining bead's, an
 | Admission | 37 | 41 |
 | Convergence | 282 | 329 |
 | Program | 14 | 26 |
-| Kill | 19 | 0 |
-| All | 352 | 396 |
+| Kill | 36 | 0 |
+| All | 369 | 396 |
 
 Gate statuses: open 333, pass 0, fail 0, killed 0, blocked 0, no-claim 0, superseded 0.
 
@@ -479,15 +479,32 @@ Foundations off every critical path: each gate is also the pilot of its item, an
 | KILL-CLOCK | GATE-GROUND-02 or -05 fails | Real logs are scored on time-free metrics only; no crossing time, latency or delay is reported | M5 | not decided | §30.22 |
 | KILL-DR | ρ_ep below 0.7 on 200 paired addresses in every stratum tested, or GATE-CHRON-09 coverage fails after one repair cycle | Promotion reports the label only, from referee episodes alone; the ledger keeps recording ρ_ep | M3 | not decided | §29.20 |
 | KILL-FAB | GATE-FOUNDRY-07 fails | Manufacturability findings become advisory lints; a packet records no manufacturability pass | M5 | not decided | §31.19 |
+| KILL-FAMILYCERT | At the partial ten-fold gate no family certificate has decided a cell that the generic comparator of D-17 leaves undecided at equal cost | Mission answers come from the generic solvers alone and still ship in the bundle format; the specialized projections are removed | M3 | not decided | §12.6 |
 | KILL-FIRMWARE | GATE-FOUNDRY-11 fails | Controller parameters, Q formats and the test-vector manifest only; no code | M8 | not decided | §31.19 |
+| KILL-FSIM | INT-FSIM-01 cannot pass within two weeks of M0 effort, or its cold check exceeds the machine envelope, or upstream breakage exceeds 20% of working days in any four-week window (BET-04) | (a) One pinned FrankenSim worker process per device exchanging whole jobs through the airlock traits. (b) Only if (a) fails INT-FSIM-18 or the pin can no longer be built: lift the minimal referee set with provenance headers and golden tests, and state lift-only | M0 | not decided | §33.8 |
 | KILL-GROUND | GATE-GROUND-04 fails after one repair cycle | No identification; Ground keeps admission, clocks, frozen predictions and bands on direct measurements with prior cards | M5 | not decided | §30.22 |
 | KILL-KIT | GATE-GROUND-09 fails | The kit ships as an archive of inputs, records and hashes, with no reproduction claim | M5 | not decided | §30.22 |
+| KILL-LEMMA | GATE-LEMMA-01 below 50% after one repair cycle | Certificates become exact-rational randomized identity tests recorded as `Tested`; the word certificate leaves kernel manifests | M5 | not decided | §12.6 |
 | KILL-LIFECYCLE | GATE-FOUNDRY-12 fails | Aged model variants at hand-specified wear states, with no time axis and no compression claim | M6 | not decided | §31.19 |
 | KILL-LOADS | GATE-FOUNDRY-02 fails after one repair cycle | Load cases are declared by hand from statics with a stated dynamic factor; spectra and fatigue read `no-claim` | M5 | not decided | §31.19 |
+| KILL-MARROW-BLOCKS | GATE-MARROW-04 fails after one repair cycle, or exact field arithmetic for n ≤ 12 exceeds its bit budget | Equivariant layers by Reynolds projection in `f64` with an idempotence test, classed `Tested`; the free-parameter count is read from the projection's rank | M4 | not decided | §13.10 |
+| KILL-MARROW-GUARD | Fallback rate above 10⁻² on the contact battery on either GPU backend, or the exact path cannot be made bit-identical across backends | Strict predicates are evaluated exactly only on `strict` and the referee; GPU tiers mark worlds that came within E of a boundary and the sampled referee re-runs them | M2 | not decided | §13.10 |
+| KILL-MARROW-INERTIA | The falsifier of PILOT-MARROW-03 holds (an indefinite intermediate at a tabulated geodesic point, or the transport identity violated), or the falsifier of PILOT-C-03 holds (no fewer infeasible iterates and no better recovery at equal data) | Euclidean fit projected onto the cone (arm B of N10a-13), the equivalent of the log-Cholesky parameterization with a positivity test; the affine-invariant step is not built | M5 | not decided | §13.10 |
+| KILL-MARROW-LATTICE | One wrong mobility in the pilot (a decided lattice answer that differs from the exact rank at an admitted sample, or a number for Bennett) | The rank of the constraint Jacobian at exact rational sample points (A-01's Solid method), the analysis saying `rank` as its method; the lattice branch is dropped without replacement | M1 | not decided | §13.10 |
+| KILL-MARROW-WREATH | A nested element fails the equivariance law in the pilot, or N13-26's simulator equivariance test fails after one repair cycle | Flat Γ_obs tying; nested tying dropped without replacement and N13-26 closed unbuilt | M4 | not decided | §13.6 |
 | KILL-MCP | INT-FMCP-01 cannot pass within the M0 budget after FD-FMCP-01 and FD-ASUP-01 have been attempted | Fallback 1: `frob-mcp` as its own workspace, talking to `frobd` over a local socket in newline-delimited JSON. Fallback 2: agents use the CLI, which is complete on its own (§33.13, §40.7) | M0 | not decided | §32.21 |
 | KILL-MCPTASKS | The pilot of §32.12.6 fails, or the protocol extension changes incompatibly | Job handles only | M3 | not decided | §32.21 |
 | KILL-PACKET | GATE-FOUNDRY-09 or -10 fails after one repair cycle | Parts list, mass properties and STL only; STEP and harness deferred | M5 | not decided | §31.19 |
 | KILL-PREEMPT | A resumed job's digest differs, or measured resume cost exceeds the quantum | Run to completion with the slot reserve only | M3 | not decided | §32.21 |
+| KILL-REFLECT | GATE-LEMMA-05 fails after one repair cycle, or no reflector's closure avoids the blocked modules | Instance certificates stay `Certified`; reflection is parked in Appendix C | M5 | not decided | §12.6 |
+| KILL-SINEW-AGE | The ageing law fails its pilot, or no card with ageing coefficients better than `assumed` exists when the lifecycle work of §31 is funded | f_Q and f_R are user-set constants per scenario, with no evolution law | M6 | not decided | §15.14 |
+| KILL-SINEW-ROTOR | The hover known answer or the port balance fails, or the hybrid variant has no consumer when frontier physics is funded | The rotor port and the variant are withdrawn | M6 | not decided | §15.14 |
+| KILL-SINEW-ROWS | With stiction rows on, the fast-tier solve needs more than 1.5 times the Newton iterations of the smooth-friction model on the contact battery, or throughput falls by more than 20%, after one repair cycle | Throughput tiers apply regularized friction as a force; the rows stay on the referee and `strict`; smooth-model results carry a flag and the fidelity ledger measures the gap | M2 | not decided | §15.14 |
+| KILL-SINEW-SEA | The series-elastic pilot's falsifier holds (the stepped two-mass resonance differs by more than 1% from √(k·(J₁ + J₂)/(J₁·J₂)) at the referee step) and no remedy inside the referee's design passes | Rigid transmissions with backlash rows; results flagged compliance not modelled | M6 | not decided | §15.9 |
+| KILL-SKEL-ALIAS | Stage 8 returns a witness that a hand-built policy defeats, or decides fewer than half of the planted cases within budget | Stage 8 becomes an advisory report built on A-14 coverage and refuses nothing | M3 | not decided | §14.15 |
+| KILL-SKEL-PORT | PO-SKEL-04 fails, or the tree-operator route of §16 is not funded (KILL-TREEOP) | No limb port packets; all dynamics go through the whole-model path | M5 | not decided | §14.15 |
+| KILL-SKEL-SEXPR | INV-SKEL-04 cannot be held after one repair cycle | The S-expression view is removed; JSON is the only syntax | M1 | not decided | §14.15 |
+| KILL-SKEL-SUBST | A reused product differs from its recompiled value after one repair cycle, or leaf-local reuse saves less than 20% of compile time on the archetypes | Every substitution is global; the memo graph keeps subterm reuse by content hash only | M1 | not decided | §14.15 |
 | KILL-SLOT | Any digest difference under co-tenancy, or GATE-TETHER-09's throughput or step-time limits fail after one optimization pass | `frobd --dispatch=per-job`: one environment per job, queued | M3 | not decided | §32.21 |
 | KILL-SOLVE | The ceiling of §32.6.2 is under 1.4-fold, or agents with `solve.run` do no better than agents driving the verbs | The prompts | M4 | not decided | §32.21 |
 | KILL-TOLERANCE | GATE-FOUNDRY-08 fails, or band-extreme checks fail on more than a fifth of features in the pilot | Worst-case boxes per interface | M5 | not decided | §31.19 |

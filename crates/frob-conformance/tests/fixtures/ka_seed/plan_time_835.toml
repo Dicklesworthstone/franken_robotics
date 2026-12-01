@@ -1,4 +1,4 @@
-# Plan-time Appendix M known-answer seed fixture (835 rows, KA-001 to KA-835).
+# oracle — Plan-time Appendix M known-answer seed fixture (835 rows, KA-001 to KA-835).
 # Generated from COMPREHENSIVE_PLAN_FOR_FRANKEN_ROBOTICS.md Appendix M for N38a-12
 # plan-time count assertions. Lives under tests/fixtures/ka_seed/ (never matching
 # known_answers*.toml or known-answers*.toml).

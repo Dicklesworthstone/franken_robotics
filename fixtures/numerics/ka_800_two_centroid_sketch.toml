@@ -1,0 +1,12 @@
+# synthetic
+# Negative-control fixture for NC-0413 (KA-800, N35-21, GATE-CHRON-07):
+# Two permutations of {0, 3, 5, 9} fed to a closest-pair two-centroid sketch
+# produce distinct summaries ((8/3, weight 3; 9, weight 1) vs (1.5, weight 2; 7, weight 2)),
+# whereas integer log-bin Hist14 produces identical bins {0:1, 4112:1, 4136:1, 4164:1}.
+
+schema = "frob.numerics.control/1"
+control_id = "NC-0413"
+seed_row = "KA-800"
+order_a = [0, 3, 5, 9]
+order_b = [0, 9, 5, 3]
+expected_hist14_bins = [0, 4112, 4136, 4164]

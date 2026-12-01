@@ -281,6 +281,95 @@
         "command": { "type": "string", "minLength": 1 },
         "why": { "type": "string", "minLength": 1 }
       }
+    },
+    "pos_u64_str": { "type": "string", "pattern": "^[1-9][0-9]*$" },
+    "nonneg_u64_str": { "type": "string", "pattern": "^(0|[1-9][0-9]*)$" },
+    "signed_int_str": { "type": "string", "pattern": "^-?(0|[1-9][0-9]*)$" },
+    "exact_decimal_str": { "type": "string", "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$" },
+    "pos_rational_str": { "type": "string", "pattern": "^[1-9][0-9]*/[1-9][0-9]*$" },
+    "hist14_quantile": {
+      "type": "object",
+      "required": ["lower", "upper", "bin", "rank", "n"],
+      "additionalProperties": false,
+      "properties": {
+        "lower": { "type": "number" },
+        "upper": { "type": "number" },
+        "bin": { "type": "integer", "minimum": 0, "maximum": 16383 },
+        "rank": { "$ref": "#/$defs/pos_u64_str" },
+        "n": { "$ref": "#/$defs/pos_u64_str" },
+        "excluded_non_finite": { "$ref": "#/$defs/nonneg_u64_str" }
+      }
+    },
+    "channel_quantile": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["p", "rank", "interval", "bin", "count_in_bin", "exact", "overflow"],
+          "additionalProperties": false,
+          "properties": {
+            "p": { "$ref": "#/$defs/pos_rational_str" },
+            "rank": { "$ref": "#/$defs/pos_u64_str" },
+            "interval": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": { "$ref": "#/$defs/exact_decimal_str" }
+            },
+            "bin": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": { "$ref": "#/$defs/signed_int_str" }
+            },
+            "count_in_bin": { "$ref": "#/$defs/nonneg_u64_str" },
+            "exact": { "type": "boolean" },
+            "overflow": { "const": "none" }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["p", "rank", "interval", "bin", "count_in_bin", "exact", "overflow"],
+          "additionalProperties": false,
+          "properties": {
+            "p": { "$ref": "#/$defs/pos_rational_str" },
+            "rank": { "$ref": "#/$defs/pos_u64_str" },
+            "interval": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "oneOf": [
+                  { "$ref": "#/$defs/exact_decimal_str" },
+                  { "type": "null" }
+                ]
+              },
+              "not": { "items": { "type": "null" } }
+            },
+            "bin": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "oneOf": [
+                  { "$ref": "#/$defs/signed_int_str" },
+                  { "type": "null" }
+                ]
+              },
+              "not": { "items": { "type": "null" } }
+            },
+            "count_in_bin": { "$ref": "#/$defs/nonneg_u64_str" },
+            "exact": { "type": "boolean" },
+            "overflow": { "enum": ["under", "over"] }
+          }
+        }
+      ]
+    },
+    "QuantileInterval": {
+      "description": "Interval-typed histogram quantile (N35-21, N35-28): admits strictly the Hist14 shape or the channel-histogram shape (N29a-13/N29a-15), never a scalar.",
+      "oneOf": [
+        { "$ref": "#/$defs/hist14_quantile" },
+        { "$ref": "#/$defs/channel_quantile" }
+      ]
     }
   }
 }

@@ -38,5 +38,9 @@ name = "testkit"
 path = "tests/testkit.rs"
 required-features = ["test-support"]
 
+[[example]]
+name = "hist_shards"
+path = "examples/hist_shards.rs"
+
 [lints]
 workspace = true

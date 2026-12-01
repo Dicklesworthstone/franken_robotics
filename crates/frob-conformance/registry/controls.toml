@@ -88,3 +88,15 @@ defect = "explicit Euler, current before wheel speed, at 0.5 ms"
 expect = "wheel-loop row reports spectral radius 1.497 where 0.9207 is true; the row fails"
 feature = "cx-262"
 due = "M1"
+
+[[control]]
+id = "NC-0413"
+seed = "KA-800"
+gate = ["GATE-CHRON-07"]
+kind = "planted-input"
+target = "frob-core::hist::two_centroid_sketch"
+defect = "closest-pair two-centroid quantile sketch whose summary depends on insertion order on {0, 3, 5, 9}"
+expect = "two-centroid sketch yields (8/3, weight 3; 9, weight 1) vs (1.5, weight 2; 7, weight 2); KA-800 order-invariance row fails"
+fixture = "fixtures/numerics/ka_800_two_centroid_sketch.toml"
+due = "M2"
+state = "runnable"

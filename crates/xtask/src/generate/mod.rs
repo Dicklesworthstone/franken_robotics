@@ -36,6 +36,8 @@ pub const FORMAT_SCHEMA_MARKER: &str = "@generated from registries/formats.toml,
 pub const QTY_GEN_MARKER: &str = "// @generated from registries/qty_aliases.toml, registries/qty_products.toml by xtask::generate::quantity_aliases_and_products (N33c-03); do not edit by hand.";
 
 const KERNEL_SCHEMA_PATH: &str = "schemas/frob.kernel.1.json";
+/// Hand-authored schema of the order-independent integer histogram (`N35-21`, `frob.hist14/1`).
+const HIST14_SCHEMA_PATH: &str = "schemas/frob.hist14.1.json";
 
 /// Verification mode for a [`GeneratorRow`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -181,6 +183,13 @@ pub const BUILTIN_GENERATORS: &[GeneratorRow] = &[
         output_globs: &[],
         mode: GeneratorMode::Authored,
         run: run_authored_kernel_schema,
+    },
+    GeneratorRow {
+        name: "authored-hist14-schema",
+        input_globs: &[HIST14_SCHEMA_PATH],
+        output_globs: &[],
+        mode: GeneratorMode::Authored,
+        run: run_authored_hist14_schema,
     },
     GeneratorRow {
         name: "stack-lock-schema",
@@ -615,14 +624,32 @@ fn run_authored_kernel_schema(
     repo_root: &Path,
     _inputs: &[PathBuf],
 ) -> Result<GeneratorOutput, GeneratorError> {
-    let schema_id = "frob.kernel/1";
+    run_authored_schema(repo_root, KERNEL_SCHEMA_PATH, "frob.kernel/1", "kernel")
+}
+
+fn run_authored_hist14_schema(
+    repo_root: &Path,
+    _inputs: &[PathBuf],
+) -> Result<GeneratorOutput, GeneratorError> {
+    run_authored_schema(repo_root, HIST14_SCHEMA_PATH, "frob.hist14/1", "hist14")
+}
+
+/// Check one hand-authored schema under `schemas/`: a regular file inside the directory that admits as JSON and
+/// declares `schema_id` as its `$id`. `label` names it in findings ("authored <label> schema").
+fn run_authored_schema(
+    repo_root: &Path,
+    rel_path: &str,
+    schema_id: &str,
+    label: &str,
+) -> Result<GeneratorOutput, GeneratorError> {
     let error = |rule, message| GeneratorError {
         rule,
         subject: schema_id.to_owned(),
-        path: KERNEL_SCHEMA_PATH.to_owned(),
+        path: rel_path.to_owned(),
         message,
-        repair: "restore the authored kernel schema under schemas/ with its matching `$id`"
-            .to_owned(),
+        repair: format!(
+            "restore the authored {label} schema under schemas/ with its matching `$id`"
+        ),
     };
     let root = fs::canonicalize(repo_root).map_err(|e| {
         error(
@@ -630,7 +657,7 @@ fn run_authored_kernel_schema(
             format!("failed to canonicalize repository root: {e}"),
         )
     })?;
-    let path = fs::canonicalize(root.join(KERNEL_SCHEMA_PATH)).map_err(|e| {
+    let path = fs::canonicalize(root.join(rel_path)).map_err(|e| {
         let rule = if e.kind() == std::io::ErrorKind::NotFound {
             RULE_MISSING
         } else {
@@ -638,25 +665,25 @@ fn run_authored_kernel_schema(
         };
         error(
             rule,
-            format!("failed to locate authored kernel schema: {e}"),
+            format!("failed to locate authored {label} schema: {e}"),
         )
     })?;
     if !path.starts_with(root.join("schemas")) || !path.is_file() {
         return Err(error(
             RULE_DIFFERS,
-            "authored kernel schema must resolve to a regular file inside schemas/".to_owned(),
+            format!("authored {label} schema must resolve to a regular file inside schemas/"),
         ));
     }
     let bytes = fs::read(path).map_err(|e| {
         error(
             RULE_DIFFERS,
-            format!("failed to read authored kernel schema: {e}"),
+            format!("failed to read authored {label} schema: {e}"),
         )
     })?;
     let admitted = admit(&bytes, &Limits::default()).map_err(|e| {
         error(
             RULE_DIFFERS,
-            format!("authored kernel schema failed JSON admission: {e}"),
+            format!("authored {label} schema failed JSON admission: {e}"),
         )
     })?;
     let declared_id = admitted
@@ -667,12 +694,10 @@ fn run_authored_kernel_schema(
     if declared_id != schema_id {
         return Err(error(
             RULE_DIFFERS,
-            format!("authored kernel schema `$id` `{declared_id}` does not match `{schema_id}`"),
+            format!("authored {label} schema `$id` `{declared_id}` does not match `{schema_id}`"),
         ));
     }
-    Ok(GeneratorOutput::Authored(vec![
-        KERNEL_SCHEMA_PATH.to_owned(),
-    ]))
+    Ok(GeneratorOutput::Authored(vec![rel_path.to_owned()]))
 }
 
 fn parse_verb_schema_ids(

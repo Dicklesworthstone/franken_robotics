@@ -500,7 +500,11 @@ impl MiniatureEnv {
 
         // Seed the authored schemas before check-generated materializes the generated ones.
         let real = repo_root();
-        for path in ["schemas/contract.schema.json", "schemas/frob.kernel.1.json"] {
+        for path in [
+            "schemas/contract.schema.json",
+            "schemas/frob.kernel.1.json",
+            "schemas/frob.hist14.1.json",
+        ] {
             copy_file(&real.join(path), &repo.join(path));
         }
         write_file(

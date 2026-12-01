@@ -2107,6 +2107,16 @@ pub fn due(root: &Path, reg: &OpenRegister, exit: Milestone) -> Result<DueReport
         }
     }
 
+    // Place the six highest-priority questions (`SIX_THAT_MATTER_IN_DUE_ORDER`:
+    // OPEN-SPARK-1, OPEN-SPARK-2, OPEN-PROG-4, OPEN-PROG-2, OPEN-CORTEX-1, OPEN-PROG-1)
+    // first in due order while preserving relative order for all other due rows (N41-OPEN3).
+    entries.sort_by_key(|e| {
+        SIX_THAT_MATTER_IN_DUE_ORDER
+            .iter()
+            .position(|p| p.id == e.id)
+            .unwrap_or(usize::MAX)
+    });
+
     let answered_count = entries
         .iter()
         .filter(|e| e.reading == DueReading::Answered)
@@ -2127,6 +2137,35 @@ pub fn due(root: &Path, reg: &OpenRegister, exit: Milestone) -> Result<DueReport
         defaulted_count,
         silent_count,
     })
+}
+
+/// Owner-calendar claim check for `OPEN-SPARK-1` (`N41-OPEN3`, §42.2): while `OPEN-SPARK-1`
+/// remains at its default (`open` or `defaulted`, i.e., ADR-SPARK-01 not yet ratified as
+/// `decided`), GPU results stay labelled `exploratory` and no `Performance` or `Parity`
+/// claim may rest on a device result.
+pub fn check_device_claim_allowed(
+    reg: &OpenRegister,
+    claim_kind: &str,
+) -> Result<(), OpenLoadError> {
+    let lower = claim_kind.trim().to_ascii_lowercase();
+    if lower != "performance" && lower != "parity" {
+        return Ok(());
+    }
+    if let Some(row) = reg.resolve("OPEN-SPARK-1")
+        && row.status != OpenStatus::Decided
+    {
+        return Err(OpenLoadError::new(
+            OPEN_PATH,
+            Some("OPEN-SPARK-1"),
+            2,
+            HarnessReason::OpenDefaultAddsClaim,
+            format!(
+                "device `{claim_kind}` claim is refused while OPEN-SPARK-1 is `{}` (default labels GPU results exploratory; ratify ADR-SPARK-01 first)",
+                row.status.as_str()
+            ),
+        ));
+    }
+    Ok(())
 }
 
 fn read_removed_capability_from_adr(root: &Path, row: &OpenQuestionRow) -> String {

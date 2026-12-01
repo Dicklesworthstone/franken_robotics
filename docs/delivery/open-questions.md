@@ -4,7 +4,20 @@ Generated from `registries/open.toml` (`frob.open/1`); do not edit by hand.
 
 ## Summary
 
-- Rows: 33 (open=32, decided=0, defaulted=0, closed=1)
+- Rows: 52 (open=51, decided=0, defaulted=0, closed=1)
+
+## HAB
+
+| Identifier | Question | Default | Owner | Blocks / Decided By | Status | Deciding Bead |
+|---|---|---|---|---|---|---|
+| OPEN-HAB-1 | Which published building and workplace norms supply the dimension distributions | Generic ranges labelled assumed; realism claims refused | Project lead | blocks GATE-HAB-02; decided by owner: Owner building and workplace norms decision (N19c-30; decided with OPEN-NEMESIS-1, N26b-19) | open | N19c-30 |
+| OPEN-HAB-2 | Whether bricks carry a one-sample apron, which removes neighbour lookups and costs 42% more memory | No apron; up to eight directory lookups for a query in a boundary cell (avoids 42% memory cost) | Spark lead | nothing; decided by measurement: The M2 profile | open | N19c-31 |
+| OPEN-HAB-3 | Default spacings and truncation distance (2 cm fine and 16 cm coarse, truncation 8 cm) against 1 cm interiors | 2 cm fine and 16 cm coarse spacings, truncation 8 cm (as stated) | Habitat lead | blocks M3 interior field memory and fidelity ledger; decided by measurement: Measured memory and the fidelity ledger at M3 | open | N19c-32 |
+| OPEN-HAB-4 | Sources for retrofit prices and legality constraints | Prices assumed; constraints marked unchecked in every report | Project lead | blocks Any claim about cost in a published report; decided by owner: Owner retrofit price and legality source decision (N19b-43) | open | N19b-43 |
+| OPEN-HAB-5 | Which reconstruction package and version is the import contract | The walkthrough twin package; the drone route when it publishes geometry | Habitat lead | blocks GATE-HAB-03; decided by owner: Owner reconstruction import contract decision for GATE-HAB-03 (N19c-09) | open | N19c-09 |
+| OPEN-HAB-6 | Whether contact with unknown space degrades the world or refuses the run | Degrade, exclude from metrics, count | Habitat lead | blocks M5 first real place; decided by measurement: M5 real-place ingestion review (N19c-10) | open | N19c-10 |
+| OPEN-HAB-7 | Whether scene breadth in training improves held-out success | The world bank serves evaluation | Habitat lead | blocks KILL-BANK-BREADTH; decided by measurement: The breadth experiment (16, 160 and 1,600 distinct homes at a fixed step budget) | open | N19c-26 |
+| OPEN-HAB-8 | Sources for film roughness, carried thickness and transfer fraction | assumed; outputs Estimated; Reality no-claim | Habitat lead | blocks Any Reality claim about slip on films; decided by measurement: Spill-pad import lane and film source verification (N19b-22) | open | N19b-22 |
 
 ## KIN
 
@@ -46,6 +59,16 @@ Generated from `registries/open.toml` (`frob.open/1`); do not edit by hand.
 | OPEN-PHYLUM-4 | Which incumbents and versions fill arms C and D of the head-to-head | None; the arms report not run | Gauntlet lead | blocks Phylum head-to-head arms C and D; decided by measurement: Frozen with the rival audit of the ten-fold test before any run | open | N17b-08 |
 | OPEN-PHYLUM-5 | Whether contact capacity needs its own bucket axis | No; one axis on degrees of freedom, with capacities from the largest member | Phylum lead | blocks M2 overflow and padding review; decided by measurement: Overflow and padding statistics at M2 | open | N17b-11 |
 
+## SENS
+
+| Identifier | Question | Default | Owner | Blocks / Decided By | Status | Deciding Bead |
+|---|---|---|---|---|---|---|
+| OPEN-SENS-1 | The default policy for clock events inside a step on throughput tiers | hold, with recorded lateness | Kinesis and Sensorium leads | blocks GATE-SENS-04; decided by gate: GATE-SENS-04 | open | N20a-12 |
+| OPEN-SENS-2 | The limit on the clock lattice and the menu of declared rationals for common device rates | Lattice denominator Q at most 2⁴⁰ | Sensorium lead | blocks M2 sensor clock lattice; decided by measurement: M2 clock-lattice review (N20b-24) | open | N20b-24 |
+| OPEN-SENS-3 | Whether observation age is a default policy input | Always in telemetry; given to a policy only when its schema declares it | Sensorium lead | blocks M3 latency-randomizing tasks; decided by measurement: M3 latency-randomizing tasks review (N20b-25) | open | N20b-25 |
+| OPEN-SENS-4 | Which sensor and optical cards ship with datasheet or measured fields | All assumed; Reality no-claim (FROB-REF-447) | Project lead | blocks Any Reality claim that depends on sensing; decided by owner: Owner sensor and optical card provenance decision (N20a-32) | open | N20a-32 |
+| OPEN-SENS-5 | Whether glass reports the stronger return or draws between returns | The stronger return, deterministic | Sensorium lead | blocks M5 optical glass return calibration; decided by measurement: A measured card for one depth camera and one lidar | open | N20b-27 |
+
 ## SINEW
 
 | Identifier | Question | Default | Owner | Blocks / Decided By | Status | Deciding Bead |
@@ -63,6 +86,17 @@ Generated from `registries/open.toml` (`frob.open/1`); do not edit by hand.
 | OPEN-SKEL-2 | Where card prices come from, and under what licence | Prices are assumed, the cost budget is advisory, and --strict-data refuses a cost verdict | Project lead | blocks M5 build packet; decided by owner: Owner data-source decision (N41-13) | open | N41-13 |
 | OPEN-SKEL-3 | How a task with continuous world parameters declares the finite family that preflight stage 8 searches | The task's own randomization grid, recorded in the witness | Arena lead | blocks preflight stage 8; decided by measurement: preflight stage 8 funding review (N14b-17) | open | N14b-17 |
 | OPEN-SKEL-4 | Whether the lattice fill needs anisotropy | Isotropic fraction only, with the assumption printed in the check report | Foundry lead | nothing; decided by measurement: Foundry lattice fabrication study | open | carried in considerations |
+
+## SPARK
+
+| Identifier | Question | Default | Owner | Blocks / Decided By | Status | Deciding Bead |
+|---|---|---|---|---|---|---|
+| OPEN-SPARK-1 | Owner ratification of the architecture decision that GPU backends live in annex workspaces with registered foreign-function capsules, outside the Franken-only core | An exploratory label on GPU results | Owner | blocks M2 exit; decided by owner: Owner ratification of ADR-SPARK-01 (N21c-34) | open | N21c-34 |
+| OPEN-SPARK-2 | The compute envelope for gate measurements and training campaigns (classes E0 to E3) | E0: FrankenSim's machine rule for CPU work (16 GiB, 8 cores, one hour), and one device for one hour per GPU job | Owner | blocks GATE-SPARK-03, GATE-SPARK-04, GATE-SPARK-20, GATE-SPARK-21; decided by owner: Owner compute envelope decision E0 to E3 (N21c-35) | open | N21c-35 |
+| OPEN-SPARK-3 | The bucket set and the capacities of each reference workload | Links {12, 18, 24, 36, 48, 64}, the same set as the mixed-batch chapter, and the capacities of the performance chapter's reference rows; the M1 pilot may revise the set for both chapters at once | Spark lead | blocks GATE-SPARK-10, M2 profile; decided by gate: GATE-SPARK-10; the M2 profile | open | N21b-18 |
+| OPEN-SPARK-4 | Whether the pinned cudarc exposes graph capture and the asynchronous pool calls, and if not whether the capsule may declare them | Preallocated transient buffers and per-launch submission, with the throughput cost disclosed | Spark lead | blocks INT-CUDA-01; decided by gate: INT-CUDA-01 | open | N21b-03 |
+| OPEN-SPARK-5 | What Spark does if the Metal gateway admission INT-FT-01 fails, or until the upstream work item FD-FT-01 lands; in the owner's words: whether a Metal binding of our own may be built before that item lands | Stay inside the gateway's limits and accept KILL-METAL's fallback; no Metal binding of our own without an owner decision | Owner | blocks KILL-METAL; decided by owner: Owner decision on Metal binding for KILL-METAL (N21b-09) | open | N21b-09 |
+| OPEN-SPARK-6 | Whether the two RTX 4090 of trj allow device-to-device access | Host-staged transfers of small statistics only | Spark lead | blocks GATE-SPARK-07; decided by gate: GATE-SPARK-07 | open | N21c-03 |
 
 ## TRAC
 

@@ -674,3 +674,387 @@ adr = ""
 decision_digest = ""
 aliases = []
 confirmed_by_gate_register = false
+
+# ============================================================================
+# Part 3 (N41-OPEN3): Habitat (8), Sensorium (5), Spark (6)
+# ============================================================================
+
+[[open]]
+id = "OPEN-HAB-1"
+question = "Which published building and workplace norms supply the dimension distributions"
+owner = "Project lead"
+default = "Generic ranges labelled assumed; realism claims refused"
+default_effect = "removes-claim"
+decided_by = { kind = "owner", ref = "Owner building and workplace norms decision (N19c-30; decided with OPEN-NEMESIS-1, N26b-19)" }
+blocks = ["GATE-HAB-02"]
+deadline = "M3"
+asked_at = "M2"
+note = "Asked of the owner at M2, one milestone before its M3 deadline; blocks GATE-HAB-02 for claims of realism, not for validity; decided together with OPEN-NEMESIS-1 (N26b-19); default cost: no claim about realism or cost in a published report and --strict-data refuses a cost verdict"
+tracked_by = ""
+decision_bead = "N19c-30"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-HAB-2"
+question = "Whether bricks carry a one-sample apron, which removes neighbour lookups and costs 42% more memory"
+owner = "Spark lead"
+default = "No apron; up to eight directory lookups for a query in a boundary cell (avoids 42% memory cost)"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "measurement", ref = "The M2 profile" }
+blocks = ["nothing"]
+deadline = "M2"
+asked_at = "M1"
+note = "Blocks nothing; decided by the M2 profile (moves 42% of scene memory)"
+tracked_by = ""
+decision_bead = "N19c-31"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-HAB-3"
+question = "Default spacings and truncation distance (2 cm fine and 16 cm coarse, truncation 8 cm) against 1 cm interiors"
+owner = "Habitat lead"
+default = "2 cm fine and 16 cm coarse spacings, truncation 8 cm (as stated)"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "measurement", ref = "Measured memory and the fidelity ledger at M3" }
+blocks = ["M3 interior field memory and fidelity ledger"]
+deadline = "M3"
+asked_at = "M2"
+note = ""
+tracked_by = ""
+decision_bead = "N19c-32"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-HAB-4"
+question = "Sources for retrofit prices and legality constraints"
+owner = "Project lead"
+default = "Prices assumed; constraints marked unchecked in every report"
+default_effect = "labels-result"
+decided_by = { kind = "owner", ref = "Owner retrofit price and legality source decision (N19b-43)" }
+blocks = ["Any claim about cost in a published report"]
+deadline = "M5"
+asked_at = "M4"
+note = "Asked of the owner at M4, one milestone before its M5 deadline; grouped with OPEN-SKEL-2, OPEN-HAB-1, OPEN-FOUNDRY-2; default cost: no claim about realism or cost in a published report and --strict-data refuses a cost verdict"
+tracked_by = ""
+decision_bead = "N19b-43"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-HAB-5"
+question = "Which reconstruction package and version is the import contract"
+owner = "Habitat lead"
+default = "The walkthrough twin package; the drone route when it publishes geometry"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "owner", ref = "Owner reconstruction import contract decision for GATE-HAB-03 (N19c-09)" }
+blocks = ["GATE-HAB-03"]
+deadline = "M5"
+asked_at = "M4"
+note = "Asked of the owner at M4, one milestone before its M5 deadline"
+tracked_by = ""
+decision_bead = "N19c-09"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-HAB-6"
+question = "Whether contact with unknown space degrades the world or refuses the run"
+owner = "Habitat lead"
+default = "Degrade, exclude from metrics, count"
+default_effect = "labels-result"
+decided_by = { kind = "measurement", ref = "M5 real-place ingestion review (N19c-10)" }
+blocks = ["M5 first real place"]
+deadline = "M5"
+asked_at = "M4"
+note = "M5, with the first real place"
+tracked_by = ""
+decision_bead = "N19c-10"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-HAB-7"
+question = "Whether scene breadth in training improves held-out success"
+owner = "Habitat lead"
+default = "The world bank serves evaluation"
+default_effect = "removes-capability"
+decided_by = { kind = "measurement", ref = "The breadth experiment (16, 160 and 1,600 distinct homes at a fixed step budget)" }
+blocks = ["KILL-BANK-BREADTH"]
+deadline = "M3"
+asked_at = "M2"
+note = "Decided alongside KILL-BANK-BREADTH by the breadth experiment (16, 160 and 1,600 distinct homes at a fixed step budget)"
+tracked_by = ""
+decision_bead = "N19c-26"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-HAB-8"
+question = "Sources for film roughness, carried thickness and transfer fraction"
+owner = "Habitat lead"
+default = "assumed; outputs Estimated; Reality no-claim"
+default_effect = "removes-claim"
+decided_by = { kind = "measurement", ref = "Spill-pad import lane and film source verification (N19b-22)" }
+blocks = ["Any Reality claim about slip on films"]
+deadline = "M5"
+asked_at = "M4"
+note = ""
+tracked_by = ""
+decision_bead = "N19b-22"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-SENS-1"
+question = "The default policy for clock events inside a step on throughput tiers"
+owner = "Kinesis and Sensorium leads"
+default = "hold, with recorded lateness"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "gate", ref = "GATE-SENS-04" }
+blocks = ["GATE-SENS-04"]
+deadline = "M2"
+asked_at = "M1"
+note = "GATE-SENS-04, for the choice of default only"
+tracked_by = ""
+decision_bead = "N20a-12"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-SENS-2"
+question = "The limit on the clock lattice and the menu of declared rationals for common device rates"
+owner = "Sensorium lead"
+default = "Lattice denominator Q at most 2⁴⁰"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "measurement", ref = "M2 clock-lattice review (N20b-24)" }
+blocks = ["M2 sensor clock lattice"]
+deadline = "M2"
+asked_at = "M1"
+note = ""
+tracked_by = ""
+decision_bead = "N20b-24"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-SENS-3"
+question = "Whether observation age is a default policy input"
+owner = "Sensorium lead"
+default = "Always in telemetry; given to a policy only when its schema declares it"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "measurement", ref = "M3 latency-randomizing tasks review (N20b-25)" }
+blocks = ["M3 latency-randomizing tasks"]
+deadline = "M3"
+asked_at = "M2"
+note = "M3, with the first tasks that randomize latency"
+tracked_by = ""
+decision_bead = "N20b-25"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-SENS-4"
+question = "Which sensor and optical cards ship with datasheet or measured fields"
+owner = "Project lead"
+default = "All assumed; Reality no-claim (FROB-REF-447)"
+default_effect = "removes-claim"
+decided_by = { kind = "owner", ref = "Owner sensor and optical card provenance decision (N20a-32)" }
+blocks = ["Any Reality claim that depends on sensing"]
+deadline = "M4"
+asked_at = "M3"
+note = "Asked of the owner at M3, one milestone before its M4 deadline, with OPEN-SINEW-1 and OPEN-TRAC-3; default cost: every result that depends on those cards stays Estimated and realism and Reality claims are refused"
+tracked_by = ""
+decision_bead = "N20a-32"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-SENS-5"
+question = "Whether glass reports the stronger return or draws between returns"
+owner = "Sensorium lead"
+default = "The stronger return, deterministic"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "measurement", ref = "A measured card for one depth camera and one lidar" }
+blocks = ["M5 optical glass return calibration"]
+deadline = "M5"
+asked_at = "M4"
+note = ""
+tracked_by = ""
+decision_bead = "N20b-27"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-SPARK-1"
+question = "Owner ratification of the architecture decision that GPU backends live in annex workspaces with registered foreign-function capsules, outside the Franken-only core"
+owner = "Owner"
+default = "An exploratory label on GPU results"
+default_effect = "labels-result"
+decided_by = { kind = "owner", ref = "Owner ratification of ADR-SPARK-01 (N21c-34)" }
+blocks = ["M2 exit"]
+deadline = "M0"
+asked_at = "M0"
+note = "Asked at M0; the default, if taken there, is what the M2 exit reads; default cost: no Performance or Parity claim rests on a device result and M2 exits in its no-GPU variant"
+tracked_by = ""
+decision_bead = "N21c-34"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-SPARK-2"
+question = "The compute envelope for gate measurements and training campaigns (classes E0 to E3)"
+owner = "Owner"
+default = "E0: FrankenSim's machine rule for CPU work (16 GiB, 8 cores, one hour), and one device for one hour per GPU job"
+default_effect = "removes-capability"
+decided_by = { kind = "owner", ref = "Owner compute envelope decision E0 to E3 (N21c-35)" }
+blocks = ["GATE-SPARK-03", "GATE-SPARK-04", "GATE-SPARK-20", "GATE-SPARK-21"]
+deadline = "M0"
+asked_at = "M0"
+note = "Asked at M0; the default binds from M1; default cost: the throughput and scaling gates, the head-to-head and every campaign cannot run as specified"
+tracked_by = ""
+decision_bead = "N21c-35"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-SPARK-3"
+question = "The bucket set and the capacities of each reference workload"
+owner = "Spark lead"
+default = "Links {12, 18, 24, 36, 48, 64}, the same set as the mixed-batch chapter, and the capacities of the performance chapter's reference rows; the M1 pilot may revise the set for both chapters at once"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "gate", ref = "GATE-SPARK-10; the M2 profile" }
+blocks = ["GATE-SPARK-10", "M2 profile"]
+deadline = "M2"
+asked_at = "M1"
+note = "Cross-references OPEN-PHYLUM-1 (same bucket set {12, 18, 24, 36, 48, 64}); the M1 pilot may revise the set for both chapters at once"
+tracked_by = ""
+decision_bead = "N21b-18"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-SPARK-4"
+question = "Whether the pinned cudarc exposes graph capture and the asynchronous pool calls, and if not whether the capsule may declare them"
+owner = "Spark lead"
+default = "Preallocated transient buffers and per-launch submission, with the throughput cost disclosed"
+default_effect = "removes-capability"
+decided_by = { kind = "gate", ref = "INT-CUDA-01" }
+blocks = ["INT-CUDA-01"]
+deadline = "M0"
+asked_at = "M0"
+note = ""
+tracked_by = ""
+decision_bead = "N21b-03"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-SPARK-5"
+question = "What Spark does if the Metal gateway admission INT-FT-01 fails, or until the upstream work item FD-FT-01 lands; in the owner's words: whether a Metal binding of our own may be built before that item lands"
+owner = "Owner"
+default = "Stay inside the gateway's limits and accept KILL-METAL's fallback; no Metal binding of our own without an owner decision"
+default_effect = "removes-capability"
+decided_by = { kind = "owner", ref = "Owner decision on Metal binding for KILL-METAL (N21b-09)" }
+blocks = ["KILL-METAL"]
+deadline = "M2"
+asked_at = "M1"
+note = "Applies if Metal gateway admission INT-FT-01 fails or until FD-FT-01 lands; default cost: the Mac may be a development and replay tier only"
+tracked_by = ""
+decision_bead = "N21b-09"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-SPARK-6"
+question = "Whether the two RTX 4090 of trj allow device-to-device access"
+owner = "Spark lead"
+default = "Host-staged transfers of small statistics only"
+default_effect = "removes-capability"
+decided_by = { kind = "gate", ref = "GATE-SPARK-07" }
+blocks = ["GATE-SPARK-07"]
+deadline = "M0"
+asked_at = "M0"
+note = "The hardware fingerprint (GATE-SPARK-07)"
+tracked_by = ""
+decision_bead = "N21c-03"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false

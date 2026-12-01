@@ -550,6 +550,27 @@ fn cortex_1_m3_walk() {
         fs::copy(real.join(rel), ws.join(rel)).unwrap_or_else(|e| panic!("copy {rel}: {e}"));
     }
     let live = load_register(&real).expect("load the live register");
+    for row in &live.rows {
+        let adr = row.adr.trim();
+        if adr.is_empty() {
+            continue;
+        }
+        let candidates = [
+            PathBuf::from(adr),
+            PathBuf::from("docs/adr").join(adr),
+            PathBuf::from("docs/adr").join(format!("{adr}.md")),
+        ];
+        if let Some(rel) = candidates.into_iter().find(|p| real.join(p).is_file()) {
+            let dst = ws.join(&rel);
+            if !dst.is_file() {
+                if let Some(parent) = dst.parent() {
+                    fs::create_dir_all(parent).expect("mkdir scratch ADR parent");
+                }
+                fs::copy(real.join(&rel), &dst)
+                    .unwrap_or_else(|e| panic!("copy {}: {e}", rel.display()));
+            }
+        }
+    }
     let beads: BTreeSet<&str> = live
         .rows
         .iter()

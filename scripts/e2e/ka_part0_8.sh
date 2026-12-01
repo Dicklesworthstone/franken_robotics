@@ -179,6 +179,16 @@ e2e_assert_eq "known_answers_printout_exit" "${E2E_LAST_EXIT}" "0"
 # ---------------------------------------------------------------------------
 e2e_step "validate_and_row_report" "Validate live known_answers.toml, emit per-row asserts, and check tier carriers"
 
+# Validate the live registry first so LIVE_VAL_JSON is always populated even under --plant swap-number.
+e2e_cmd --name "validate_live_json" --expect-exit "0" -- \
+  env "CARGO_TARGET_DIR=${CARGO_DIR}" "CARGO_BUILD_BUILD_DIR=${CARGO_DIR}" \
+  cargo run --manifest-path "${MANIFEST}" --offline -j 1 -p frob-conformance --example known_answers -- \
+    validate --root "${E2E_REPO_ROOT}" --file "${LIVE_TOML}" --json
+e2e_assert_eq "live_validate_baseline_exit" "${E2E_LAST_EXIT}" "0"
+
+LIVE_VAL_JSON="${SCRATCH}/live_validate.json"
+cp "${E2E_LAST_STDOUT}" "${LIVE_VAL_JSON}"
+
 SUBJECT_TOML="${LIVE_TOML}"
 SWAP_TAG=""
 if e2e_plant "swap-number"; then
@@ -186,14 +196,11 @@ if e2e_plant "swap-number"; then
   SWAP_TAG="swap-number:"
 fi
 
-e2e_cmd --name "validate_live_json" --expect-exit "0,101" -- \
+e2e_cmd --name "validate_subject_history" --expect-exit "0,101" -- \
   env "CARGO_TARGET_DIR=${CARGO_DIR}" "CARGO_BUILD_BUILD_DIR=${CARGO_DIR}" \
   cargo run --manifest-path "${MANIFEST}" --offline -j 1 -p frob-conformance --example known_answers -- \
-    validate --root "${E2E_REPO_ROOT}" --file "${SUBJECT_TOML}" --prev "${LIVE_TOML}" --json
+    validate --root "${E2E_REPO_ROOT}" --file "${SUBJECT_TOML}" --prev "${LIVE_TOML}" --no-second-file-scan --json
 e2e_assert_eq "${SWAP_TAG}live_validate_exit" "${E2E_LAST_EXIT}" "0"
-
-LIVE_VAL_JSON="${SCRATCH}/live_validate.json"
-cp "${E2E_LAST_STDOUT}" "${LIVE_VAL_JSON}"
 
 if e2e_plant "to-set-cited"; then
   e2e_cmd --name "plant_to_set_cited_active" --expect-exit "0,101" -- \

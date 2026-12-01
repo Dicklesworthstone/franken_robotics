@@ -1,0 +1,347 @@
+# Conforming fixture open-question register for N41-03 unit tests (exit_open.rs).
+# Copies real §42 question text for OPEN-CORTEX-1, the six priority questions,
+# the four settled-at-entry rows, the four gate-register-confirmed rows,
+# a non-blocking row (OPEN-MARROW-2), a decision-digest row (OPEN-KIN-6),
+# and a per-row question (OPEN-GAUNT-2).
+
+schema = "frob.open/1"
+
+[[open]]
+id = "OPEN-SKEL-1"
+question = "A text syntax for designs"
+owner = "Skeleton lead"
+default = "Closed by ADR-SKEL-02: JSON is canonical and the S-expression view is lossless and optional"
+default_effect = "none"
+decided_by = { kind = "adr", ref = "ADR-SKEL-02" }
+blocks = ["nothing"]
+deadline = "none"
+asked_at = ""
+note = "Closed; tombstoned"
+tracked_by = ""
+decision_bead = ""
+pending_decision_bead = false
+status = "closed"
+adr = "ADR-SKEL-02"
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-AUGUR-6"
+question = "Where the std-only checking code lives, and who writes bundles"
+owner = "Augur lead"
+default = "Settled by ADR-WS-02: frob-cert defines and reads the bundle, frob-lemma writes it, frob-verbs runs the check"
+default_effect = "none"
+decided_by = { kind = "adr", ref = "ADR-WS-02" }
+blocks = ["nothing"]
+deadline = "none"
+asked_at = ""
+note = "Settled; tombstoned"
+tracked_by = ""
+decision_bead = ""
+pending_decision_bead = false
+status = "closed"
+adr = "ADR-WS-02"
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-SUITE-2"
+question = "Whether the core moves to a nightly at or above 1.100 so that frob-mcp may join the core graph"
+owner = "Owner"
+default = "One toolchain T for the whole build graph; frob-mcp is a member of the core graph and runs verbs in process"
+default_effect = "none"
+decided_by = { kind = "owner", ref = "Owner decision 2026-11-22" }
+blocks = ["INT-TOOLCHAIN-01", "INT-FMCP-01"]
+deadline = "M0"
+asked_at = "M0"
+note = "Decided by the owner on 2026-11-22"
+tracked_by = ""
+decision_bead = "N41-14"
+pending_decision_bead = false
+status = "decided"
+adr = "ADR-SUITE-2-owner"
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-TETHER-1"
+question = "Whether frob-mcp can link handler crates in process"
+owner = "Tether lead"
+default = "frob-mcp is a member of the core graph and runs verbs in process once fastmcp_rust lands on T"
+default_effect = "none"
+decided_by = { kind = "owner", ref = "Decided with OPEN-SUITE-2" }
+blocks = ["INT-FMCP-01"]
+deadline = "M0"
+asked_at = "M0"
+note = "Decided with OPEN-SUITE-2"
+tracked_by = ""
+decision_bead = "N41-14"
+pending_decision_bead = false
+status = "decided"
+adr = "ADR-TETHER-1-owner"
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-SPARK-1"
+question = "Ratify ADR-SPARK-01: GPU backends live in annex workspaces with registered FFI capsules, outside the Franken-only core"
+owner = "Owner"
+default = "GPU results are labelled exploratory"
+default_effect = "labels-result"
+decided_by = { kind = "owner", ref = "Owner ratification of ADR-SPARK-01" }
+blocks = ["M2 exit"]
+deadline = "M0"
+asked_at = "M0"
+note = "Blocks M2 exit; M2 exits in its no-GPU variant at default"
+tracked_by = ""
+decision_bead = "N40-33"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-SPARK-2"
+question = "The compute envelope: ratify or amend classes E0 to E3"
+owner = "Owner"
+default = "E0: 16 GiB, 8 cores, one hour, one device"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "owner", ref = "Owner ratification of compute envelope" }
+blocks = ["GATE-SPARK-03", "GATE-SPARK-04", "GATE-SPARK-20", "GATE-SPARK-21"]
+deadline = "M0"
+asked_at = "M0"
+note = ""
+tracked_by = ""
+decision_bead = "N41-15"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-PROG-4"
+question = "Approval of compute for the rank-agreement experiment"
+owner = "Owner"
+default = "Not run above E0; cheap rungs are uninformative"
+default_effect = "removes-capability"
+decided_by = { kind = "owner", ref = "Owner decision OPEN-PROG-4" }
+blocks = ["GATE-CORTEX-12", "GATE-ATEL-07"]
+deadline = "M1"
+asked_at = "M0"
+note = "Pilot on incumbent tools is due at M3"
+tracked_by = ""
+decision_bead = "N41-08"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-PROG-2"
+question = "The adjudicating simulator and the neutral party for the ten-fold test"
+owner = "Owner"
+default = "A pinned incumbent CPU engine that neither arm trains in, run by a fresh-context session; ratios labelled self-adjudicated"
+default_effect = "labels-result"
+decided_by = { kind = "owner", ref = "Owner packet OPEN-PROG-2" }
+blocks = ["M3 partial gate", "M7 tournament"]
+deadline = "M2"
+asked_at = "M1"
+note = "Before any sealed world family exists"
+tracked_by = ""
+decision_bead = "N41-06"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = ["OPEN-TENFOLD-1", "OPEN-TENFOLD-2"]
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-CORTEX-1"
+question = "The compute envelope for pretraining family policies. The proposal is one class (quadruped), 200 designs, at most 60 GPU-hours of pretraining and 40 for specialists, on trj"
+owner = "Owner"
+default = "No pretraining"
+default_effect = "removes-capability"
+decided_by = { kind = "owner", ref = "Owner decision OPEN-CORTEX-1" }
+blocks = ["GATE-CORTEX-11"]
+deadline = "M3"
+asked_at = "M2"
+note = "Blocks GATE-CORTEX-11 and every use of a family policy"
+tracked_by = ""
+decision_bead = "N40-34"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-PROG-1"
+question = "Public or private repository, the licence file, and who outside the program can replicate the ten-fold result"
+owner = "Owner"
+default = "Private; the suite licence file; the replication kit and frob-verify are the artifacts prepared for a third party"
+default_effect = "removes-capability"
+decided_by = { kind = "owner", ref = "Owner decision OPEN-PROG-1" }
+blocks = ["First push", "M7 pin freeze"]
+deadline = "M0"
+asked_at = "M0"
+note = "First push; again before the pins are frozen for M7"
+tracked_by = ""
+decision_bead = "N41-05"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-KIN-1"
+question = "The default physics step and Newton iteration budget"
+owner = "Kinesis lead"
+default = "2 ms; 4 iterations with warm start"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "measurement", ref = "GATE-FID-01" }
+blocks = ["M2 frontier"]
+deadline = "M2"
+asked_at = "M1"
+note = ""
+tracked_by = ""
+decision_bead = "N16a-16"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-NUM-3"
+question = "The cell side of anchored positions"
+owner = "Spark lead"
+default = "8 m, with the offset centred in [-4, 4) m"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "measurement", ref = "anchored position cell probe" }
+blocks = ["nothing"]
+deadline = "none"
+asked_at = ""
+note = "Confirmed by gate register"
+tracked_by = ""
+decision_bead = ""
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = true
+
+[[open]]
+id = "OPEN-PERF-1"
+question = "The tolerance ratio of 0.67 and the band below it"
+owner = "Performance lead"
+default = "As stated; below 0.33 KILL-PARITY fires"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "gate", ref = "GATE-SPARK-03" }
+blocks = ["GATE-SPARK-03"]
+deadline = "M2"
+asked_at = "M1"
+note = "Confirmed by gate register"
+tracked_by = ""
+decision_bead = "N35-29"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = true
+
+[[open]]
+id = "OPEN-REFLEX-2"
+question = "The rank-agreement thresholds of GATE-REFLEX-04: the pair (0.7, 0.5) or the pair (0.6, 0.3)"
+owner = "Reflex lead"
+default = "The stricter pair, fixed before data; until the gate has run the baseline rung discards only"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "gate", ref = "GATE-REFLEX-04" }
+blocks = ["GATE-REFLEX-04"]
+deadline = "M3"
+asked_at = "M2"
+note = "Confirmed by gate register"
+tracked_by = ""
+decision_bead = "N35-11"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = true
+
+[[open]]
+id = "OPEN-ATEL-4"
+question = "Whether result.revalidate and mission.revalidate stay two verbs over one engine or become one verb"
+owner = "Tether lead"
+default = "Two verbs, one engine"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "adr", ref = "verb registry freeze at M3" }
+blocks = ["M3 verb registry freeze"]
+deadline = "M3"
+asked_at = "M2"
+note = "Confirmed by gate register"
+tracked_by = ""
+decision_bead = "N40-05"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = true
+
+[[open]]
+id = "OPEN-MARROW-2"
+question = "Whether exact field arithmetic extends to radial designs with n above 12"
+owner = "Marrow lead"
+default = "No; such designs are symmetric by construction, and imported ones use the tolerance route with a Tested label"
+default_effect = "labels-result"
+decided_by = { kind = "measurement", ref = "exact arithmetic benchmark" }
+blocks = ["nothing"]
+deadline = "none"
+asked_at = ""
+note = ""
+tracked_by = ""
+decision_bead = ""
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-GAUNT-2"
+question = "Known-answer rows still lacking a numeric tolerance"
+owner = "Gauntlet lead"
+default = "Rows without a tolerance are not counted as passing"
+default_effect = "removes-claim"
+decided_by = { kind = "gate", ref = "GATE-GAUNT-01" }
+blocks = ["GATE-GAUNT-01"]
+deadline = "per-row"
+asked_at = ""
+note = "Per-row obligation tracked against known-answer registry"
+tracked_by = "file:registries/open_obligations.toml"
+decision_bead = "N41-04"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false

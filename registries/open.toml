@@ -1,0 +1,9 @@
+# FrankenRobotics open-question register (schema frob.open/1, N41-03, §42).
+#
+# Starts schema-valid and empty at N41-03; the 161 rows (147 subsystem + program
+# and 14 adopted from Gauntlet and ten-fold) are populated incrementally by
+# N41-OPEN1 through N41-OPEN8. Plain load enforces rules 1..7 and 9;
+# `open_questions check --complete` enforces rule 8 (161 rows, 4 settled, 4 confirmed).
+# Written strictly in the frob-core::registry::toml subset (N34p2-01).
+
+schema = "frob.open/1"

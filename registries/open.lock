@@ -1,0 +1,8 @@
+# FrankenRobotics append-only open-question decision-digest lock (schema frob.open.lock/1, N41-03 rule 9).
+#
+# Generated from `registries/open.toml` by `open_questions`; do not edit by hand.
+# Holds the first `decision_digest` (64 lowercase hex BLAKE3) recorded for every
+# `decided` row that carried a digest. Append-only: removing or altering a locked
+# pair fails load and generated-file comparison.
+
+schema = "frob.open.lock/1"

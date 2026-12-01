@@ -2,6 +2,7 @@
 //!
 //! - `compendium`: exact mathematical oracle library, registry validator, and doc renderer (`N12-41`).
 //! - `e2e`: `std`-only end-to-end log tooling (`STD-E2E`).
+//! - `exit`: milestone exit tooling and open-question register (`registries/open.toml`, `N41-03`).
 //! - `gates_v0`: v0 reader for `registries/gates.toml` (`frob.gates/1`, `BD-025`).
 //! - `hypotheses`: hypothesis verdict register (`registry/hypotheses.toml`, `frob.hypothesis/1`),
 //!   append-only change rule, wording lint, scope binding, open disagreements, and
@@ -56,6 +57,7 @@ pub mod control_runner;
 pub mod controls;
 pub mod design_golden;
 pub mod e2e;
+pub mod exit;
 pub mod gates_v0;
 pub mod hypotheses;
 pub mod identifiers;

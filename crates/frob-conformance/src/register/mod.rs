@@ -9,6 +9,7 @@
 
 pub mod counts;
 pub mod kill;
+pub mod ledger;
 pub mod milestones;
 pub mod print;
 pub mod record;

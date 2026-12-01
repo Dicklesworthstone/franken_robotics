@@ -1082,6 +1082,7 @@ fn check_kill_gate_and_fund(
 
     if let Some(gate_reg) = gates
         && gate_reg.get(kg).is_none()
+        && !gate_reg.is_kill_gate(kg)
     {
         return MechanismVerdict::Blocked {
             reason: HarnessReason::KillGateToRegister,

@@ -190,11 +190,14 @@ mod tests {
             .map(|(name, _, _)| *name)
     }
 
-    /// The compiled rows: every row but the late rows of BD-025 and the schedule gate.
+    /// The compiled rows: every row but the late rows of BD-025, the schedule gate and the kill rows of the
+    /// fallback ledger (§40.4, `N40-23` to `N40-29`).
     fn compiled(reg: &Register) -> impl Iterator<Item = &GateRow> {
-        reg.gates
-            .iter()
-            .filter(|g| !LATE_ROWS.contains(&g.id.as_str()) && g.id != "GATE-PROG-SCHEDULE")
+        reg.gates.iter().filter(|g| {
+            !LATE_ROWS.contains(&g.id.as_str())
+                && g.id != "GATE-PROG-SCHEDULE"
+                && kind(g) != Kind::Kill
+        })
     }
 
     fn table_counts(reg: &Register) -> Result<BTreeMap<&'static str, Vec<String>>, String> {

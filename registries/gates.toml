@@ -10,6 +10,8 @@
 # INT-FSIM-12 is reserved and unused: it is listed in `retired_ids`, so a row
 # with that identifier fails the load. The thresholds are TARGET briefs; the
 # full criterion is the defining bead's.
+# Kill rows (kind = "kill", N40-03 format) are the fallback ledger of §40.4: one group per bead,
+# N40-23 to N40-29, each row's trigger and fallback the group's seeded text byte for byte.
 # The README honest-status table and docs/delivery/register/REGISTER.md are
 # generated from this file and nothing else (INV-GAUNT-06, GATE-GAUNT-10).
 # Written strictly in the frob-core::registry::toml subset (N34p2-01).
@@ -6556,3 +6558,213 @@ status = "not-run"
 measured = ""
 evidence = []
 recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "KILL-DR"
+kind = "kill"
+section = "29.20"
+consumers = ["16.17"]
+trigger = "ρ_ep below 0.7 on 200 paired addresses in every stratum tested, or GATE-CHRON-09 coverage fails after one repair cycle"
+fallback = "Promotion reports the label only, from referee episodes alone; the ledger keeps recording ρ_ep"
+decided = "M3"
+mode = "exit"
+reads = ["GATE-CHRON-09"]
+
+[[gate]]
+id = "KILL-ASBUILT"
+kind = "kill"
+section = "30.22"
+consumers = []
+trigger = "GATE-GROUND-08 fails"
+fallback = "Scans are not ingested; as-built data enters as scalar bench measurements, each a direct measurement of one card field"
+decided = "M5"
+mode = "exit"
+reads = ["GATE-GROUND-08"]
+
+[[gate]]
+id = "KILL-BAND"
+kind = "kill"
+section = "30.22"
+consumers = []
+trigger = "GATE-GROUND-06 or -07 fails"
+fallback = "Bands are withdrawn; reports print `reality: no-claim` with the raw residual table"
+decided = "M5"
+mode = "exit"
+reads = ["GATE-GROUND-06", "GATE-GROUND-07"]
+
+[[gate]]
+id = "KILL-CLOCK"
+kind = "kill"
+section = "30.22"
+consumers = []
+trigger = "GATE-GROUND-02 or -05 fails"
+fallback = "Real logs are scored on time-free metrics only; no crossing time, latency or delay is reported"
+decided = "M5"
+mode = "exit"
+reads = ["GATE-GROUND-02", "GATE-GROUND-05"]
+
+[[gate]]
+id = "KILL-GROUND"
+kind = "kill"
+section = "30.22"
+consumers = []
+trigger = "GATE-GROUND-04 fails after one repair cycle"
+fallback = "No identification; Ground keeps admission, clocks, frozen predictions and bands on direct measurements with prior cards"
+decided = "M5"
+mode = "exit"
+reads = ["GATE-GROUND-04"]
+
+[[gate]]
+id = "KILL-KIT"
+kind = "kill"
+section = "30.22"
+consumers = []
+trigger = "GATE-GROUND-09 fails"
+fallback = "The kit ships as an archive of inputs, records and hashes, with no reproduction claim"
+decided = "M5"
+mode = "exit"
+reads = ["GATE-GROUND-09"]
+
+[[gate]]
+id = "KILL-FAB"
+kind = "kill"
+section = "31.19"
+consumers = []
+trigger = "GATE-FOUNDRY-07 fails"
+fallback = "Manufacturability findings become advisory lints; a packet records no manufacturability pass"
+decided = "M5"
+mode = "exit"
+reads = ["GATE-FOUNDRY-07"]
+
+[[gate]]
+id = "KILL-FIRMWARE"
+kind = "kill"
+section = "31.19"
+consumers = []
+trigger = "GATE-FOUNDRY-11 fails"
+fallback = "Controller parameters, Q formats and the test-vector manifest only; no code"
+decided = "M8"
+mode = "exit"
+reads = ["GATE-FOUNDRY-11"]
+
+[[gate]]
+id = "KILL-LIFECYCLE"
+kind = "kill"
+section = "31.19"
+consumers = []
+trigger = "GATE-FOUNDRY-12 fails"
+fallback = "Aged model variants at hand-specified wear states, with no time axis and no compression claim"
+decided = "M6"
+mode = "exit"
+reads = ["GATE-FOUNDRY-12"]
+
+[[gate]]
+id = "KILL-LOADS"
+kind = "kill"
+section = "31.19"
+consumers = []
+trigger = "GATE-FOUNDRY-02 fails after one repair cycle"
+fallback = "Load cases are declared by hand from statics with a stated dynamic factor; spectra and fatigue read `no-claim`"
+decided = "M5"
+mode = "exit"
+reads = ["GATE-FOUNDRY-02"]
+
+[[gate]]
+id = "KILL-PACKET"
+kind = "kill"
+section = "31.19"
+consumers = []
+trigger = "GATE-FOUNDRY-09 or -10 fails after one repair cycle"
+fallback = "Parts list, mass properties and STL only; STEP and harness deferred"
+decided = "M5"
+mode = "exit"
+reads = ["GATE-FOUNDRY-09", "GATE-FOUNDRY-10"]
+
+[[gate]]
+id = "KILL-TOLERANCE"
+kind = "kill"
+section = "31.19"
+consumers = []
+trigger = "GATE-FOUNDRY-08 fails, or band-extreme checks fail on more than a fifth of features in the pilot"
+fallback = "Worst-case boxes per interface"
+decided = "M5"
+mode = "exit"
+reads = ["GATE-FOUNDRY-08"]
+
+[[gate]]
+id = "KILL-TOPOPT"
+kind = "kill"
+section = "31.19"
+consumers = []
+trigger = "GATE-FOUNDRY-05 fails: saving under 7%, no convergence, or over budget"
+fallback = "Beam-rung sizing supplies mass and inertia feedback; three-dimensional optimization becomes an offline option or is dropped; A-15 is unaffected"
+decided = "M5"
+mode = "exit"
+reads = ["GATE-FOUNDRY-05"]
+
+[[gate]]
+id = "KILL-MCP"
+kind = "kill"
+section = "32.21"
+consumers = []
+trigger = "INT-FMCP-01 cannot pass within the M0 budget after FD-FMCP-01 and FD-ASUP-01 have been attempted"
+fallback = "Fallback 1: `frob-mcp` as its own workspace, talking to `frobd` over a local socket in newline-delimited JSON. Fallback 2: agents use the CLI, which is complete on its own (§33.13, §40.7)"
+decided = "M0"
+mode = "rolling"
+reads = ["INT-FMCP-01", "FD-FMCP-01", "FD-ASUP-01"]
+reread = ["M1"]
+
+[[gate]]
+id = "KILL-MCPTASKS"
+kind = "kill"
+section = "32.21"
+consumers = []
+trigger = "The pilot of §32.12.6 fails, or the protocol extension changes incompatibly"
+fallback = "Job handles only"
+decided = "M3"
+mode = "exit"
+reads = []
+
+[[gate]]
+id = "KILL-PREEMPT"
+kind = "kill"
+section = "32.21"
+consumers = []
+trigger = "A resumed job's digest differs, or measured resume cost exceeds the quantum"
+fallback = "Run to completion with the slot reserve only"
+decided = "M3"
+mode = "exit"
+reads = ["GATE-TETHER-10"]
+
+[[gate]]
+id = "KILL-SLOT"
+kind = "kill"
+section = "32.21"
+consumers = ["21.11"]
+trigger = "Any digest difference under co-tenancy, or GATE-TETHER-09's throughput or step-time limits fail after one optimization pass"
+fallback = "`frobd --dispatch=per-job`: one environment per job, queued"
+decided = "M3"
+mode = "exit"
+reads = ["GATE-TETHER-09", "GATE-SPARK-15"]
+
+[[gate]]
+id = "KILL-SOLVE"
+kind = "kill"
+section = "32.21"
+consumers = []
+trigger = "The ceiling of §32.6.2 is under 1.4-fold, or agents with `solve.run` do no better than agents driving the verbs"
+fallback = "The prompts"
+decided = "M4"
+mode = "exit"
+reads = ["GATE-TETHER-13"]
+
+[[gate]]
+id = "KILL-TUI"
+kind = "kill"
+section = "32.21"
+consumers = []
+trigger = "FrankenTUI cannot be admitted with one asupersync package, or the snapshot tests cannot be made stable"
+fallback = "No dashboard; `job.list` and `session.show` carry the same numbers"
+decided = "M3"
+mode = "exit"
+reads = ["INT-FTUI-01", "GATE-TETHER-14"]

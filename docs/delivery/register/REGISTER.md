@@ -12,8 +12,8 @@ Every threshold is a TARGET brief: the full criterion is the defining bead's, an
 | Admission | 37 | 41 |
 | Convergence | 282 | 329 |
 | Program | 14 | 26 |
-| Kill | 0 | 0 |
-| All | 333 | 396 |
+| Kill | 19 | 0 |
+| All | 352 | 396 |
 
 Gate statuses: open 333, pass 0, fail 0, killed 0, blocked 0, no-claim 0, superseded 0.
 
@@ -472,7 +472,27 @@ Foundations off every critical path: each gate is also the pilot of its item, an
 
 ## Kill gates (§40.4)
 
-No kill rows are entered yet.
+| Kill gate | Trigger | Fallback | Decided | Decision in force | Defined in |
+|---|---|---|---|---|---|
+| KILL-ASBUILT | GATE-GROUND-08 fails | Scans are not ingested; as-built data enters as scalar bench measurements, each a direct measurement of one card field | M5 | not decided | §30.22 |
+| KILL-BAND | GATE-GROUND-06 or -07 fails | Bands are withdrawn; reports print `reality: no-claim` with the raw residual table | M5 | not decided | §30.22 |
+| KILL-CLOCK | GATE-GROUND-02 or -05 fails | Real logs are scored on time-free metrics only; no crossing time, latency or delay is reported | M5 | not decided | §30.22 |
+| KILL-DR | ρ_ep below 0.7 on 200 paired addresses in every stratum tested, or GATE-CHRON-09 coverage fails after one repair cycle | Promotion reports the label only, from referee episodes alone; the ledger keeps recording ρ_ep | M3 | not decided | §29.20 |
+| KILL-FAB | GATE-FOUNDRY-07 fails | Manufacturability findings become advisory lints; a packet records no manufacturability pass | M5 | not decided | §31.19 |
+| KILL-FIRMWARE | GATE-FOUNDRY-11 fails | Controller parameters, Q formats and the test-vector manifest only; no code | M8 | not decided | §31.19 |
+| KILL-GROUND | GATE-GROUND-04 fails after one repair cycle | No identification; Ground keeps admission, clocks, frozen predictions and bands on direct measurements with prior cards | M5 | not decided | §30.22 |
+| KILL-KIT | GATE-GROUND-09 fails | The kit ships as an archive of inputs, records and hashes, with no reproduction claim | M5 | not decided | §30.22 |
+| KILL-LIFECYCLE | GATE-FOUNDRY-12 fails | Aged model variants at hand-specified wear states, with no time axis and no compression claim | M6 | not decided | §31.19 |
+| KILL-LOADS | GATE-FOUNDRY-02 fails after one repair cycle | Load cases are declared by hand from statics with a stated dynamic factor; spectra and fatigue read `no-claim` | M5 | not decided | §31.19 |
+| KILL-MCP | INT-FMCP-01 cannot pass within the M0 budget after FD-FMCP-01 and FD-ASUP-01 have been attempted | Fallback 1: `frob-mcp` as its own workspace, talking to `frobd` over a local socket in newline-delimited JSON. Fallback 2: agents use the CLI, which is complete on its own (§33.13, §40.7) | M0 | not decided | §32.21 |
+| KILL-MCPTASKS | The pilot of §32.12.6 fails, or the protocol extension changes incompatibly | Job handles only | M3 | not decided | §32.21 |
+| KILL-PACKET | GATE-FOUNDRY-09 or -10 fails after one repair cycle | Parts list, mass properties and STL only; STEP and harness deferred | M5 | not decided | §31.19 |
+| KILL-PREEMPT | A resumed job's digest differs, or measured resume cost exceeds the quantum | Run to completion with the slot reserve only | M3 | not decided | §32.21 |
+| KILL-SLOT | Any digest difference under co-tenancy, or GATE-TETHER-09's throughput or step-time limits fail after one optimization pass | `frobd --dispatch=per-job`: one environment per job, queued | M3 | not decided | §32.21 |
+| KILL-SOLVE | The ceiling of §32.6.2 is under 1.4-fold, or agents with `solve.run` do no better than agents driving the verbs | The prompts | M4 | not decided | §32.21 |
+| KILL-TOLERANCE | GATE-FOUNDRY-08 fails, or band-extreme checks fail on more than a fifth of features in the pilot | Worst-case boxes per interface | M5 | not decided | §31.19 |
+| KILL-TOPOPT | GATE-FOUNDRY-05 fails: saving under 7%, no convergence, or over budget | Beam-rung sizing supplies mass and inertia feedback; three-dimensional optimization becomes an offline option or is dropped; A-15 is unaffected | M5 | not decided | §31.19 |
+| KILL-TUI | FrankenTUI cannot be admitted with one asupersync package, or the snapshot tests cannot be made stable | No dashboard; `job.list` and `session.show` carry the same numbers | M3 | not decided | §32.21 |
 
 ## Program gates (§40.5)
 

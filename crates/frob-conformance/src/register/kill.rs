@@ -466,6 +466,9 @@ pub struct KillValidationContext {
     pub previous_decisions: BTreeMap<String, Vec<KillDecision>>,
     /// Whether to require `adr` files to exist on disk under `repo_root` (default: true when `repo_root.is_some()`).
     pub check_adr_files_exist: bool,
+    /// Upstream state KILL-MCP's trigger reads (INT-FMCP-01, FD-FMCP-01, FD-ASUP-01), when the caller knows it:
+    /// with it, a `fired` entry for KILL-MCP before its trigger is met is refused (`N40-27`, RC-42).
+    pub mcp_upstream: Option<crate::register::ledger::record::McpUpstream>,
 }
 
 /// Status of one kill gate at a milestone exit in the due list (`N40-03` step 2 & step 3).
@@ -976,6 +979,12 @@ pub fn validate_kill_register(
             }
         }
     }
+
+    // Rules particular to rows of the fallback ledger's groups (`N40-23` to `N40-29`).
+    out.extend(crate::register::ledger::record::check_record_rows(
+        register,
+        ctx.kill.mcp_upstream.as_ref(),
+    ));
 }
 
 fn validate_single_kill_row(

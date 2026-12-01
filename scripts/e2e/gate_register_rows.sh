@@ -191,9 +191,10 @@ claims = {name: 0 for name, _ in CLAIMS}
 for row in text.split("\n[[gate]]\n")[1:]:
     head = row.split("[[gate.part]]")[0]
     gid = re.search(r'^id = "([^"]+)"', head, re.M).group(1)
-    if gid in LATE:
-        continue
     kind = re.search(r'^kind = "([^"]+)"', head, re.M)
+    # The kill rows of the fallback ledger (§40.4) belong to no table of the compiled register.
+    if gid in LATE or (kind and kind.group(1) == "kill"):
+        continue
     claim = re.search(r'^claim = "([^"]+)"', head, re.M)
     if gid.startswith("INT-"):
         tables["sibling_admission" if gid in SIBLINGS else "admission"] += 1

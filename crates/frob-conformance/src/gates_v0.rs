@@ -182,6 +182,9 @@ impl GateRow {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GateRegistry {
     rows: Vec<GateRow>,
+    /// Identifiers of the `kind = "kill"` rows (`N40-03` records): registered, but carrying no claim,
+    /// threshold or part, so they are not gate rows of this loader.
+    kill_ids: BTreeSet<String>,
 }
 
 impl GateRegistry {
@@ -225,6 +228,7 @@ impl GateRegistry {
 
         let mut rows = Vec::with_capacity(raw_gates.len());
         let mut seen_ids = BTreeSet::new();
+        let mut kill_ids = BTreeSet::new();
         for (idx, sp) in raw_gates.into_iter().enumerate() {
             let tbl = match sp.value {
                 Value::Table(t) => t,
@@ -236,6 +240,17 @@ impl GateRegistry {
                     ));
                 }
             };
+            if let Some(kill_id) = kill_row_id(&tbl) {
+                if !seen_ids.insert(kill_id.clone()) {
+                    return Err(GateLoadError::new(
+                        file,
+                        Some(&kill_id),
+                        format!("duplicate gate id `{kill_id}`"),
+                    ));
+                }
+                kill_ids.insert(kill_id);
+                continue;
+            }
             let row = parse_gate_row(tbl, idx, file)?;
             if !seen_ids.insert(row.id.clone()) {
                 return Err(GateLoadError::new(
@@ -246,7 +261,7 @@ impl GateRegistry {
             }
             rows.push(row);
         }
-        Ok(Self { rows })
+        Ok(Self { rows, kill_ids })
     }
 
     #[must_use]
@@ -268,6 +283,27 @@ impl GateRegistry {
     pub fn get(&self, id: &str) -> Option<&GateRow> {
         self.rows.iter().find(|g| g.id == id)
     }
+
+    /// True when `id` is a kill row of the register (`kind = "kill"`, or no kind and a `KILL-` identifier).
+    #[must_use]
+    pub fn is_kill_gate(&self, id: &str) -> bool {
+        self.kill_ids.contains(id)
+    }
+
+    /// Identifiers of the register's kill rows, in byte order.
+    pub fn kill_gate_ids(&self) -> impl Iterator<Item = &str> {
+        self.kill_ids.iter().map(String::as_str)
+    }
+}
+
+/// The identifier of a kill row (`kind = "kill"`, or no `kind` and a `KILL-` identifier), else `None`.
+fn kill_row_id(tbl: &Table) -> Option<String> {
+    let id = tbl.get("id").and_then(Value::as_str)?;
+    let is_kill = match tbl.get("kind").and_then(Value::as_str) {
+        Some(kind) => kind == "kill",
+        None => id.starts_with("KILL-"),
+    };
+    is_kill.then(|| id.to_owned())
 }
 
 /// Parse milestone string (`"M0"`..`"M8"`) to its ordinal number.
@@ -464,4 +500,52 @@ fn parse_recorded(tbl: Table, file: &str, label: &str) -> Result<Recorded, GateL
     };
     rf.finish().map_err(err)?;
     Ok(recorded)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ONE_GATE: &str = "schema = \"frob.gates/1\"\n\n[[gate]]\nid = \"GATE-GROUND-07\"\nclaim = \"reality\"\nclaim_id = \"ground.band\"\nsection = \"30.12\"\nthreshold = \"band covers\"\nmilestone = \"M5\"\ntier = [\"G1\"]\ncontrols = []\n";
+
+    fn kill_row(id: &str, kind: bool) -> String {
+        let kind_line = if kind { "kind = \"kill\"\n" } else { "" };
+        format!(
+            "\n[[gate]]\nid = \"{id}\"\n{kind_line}section = \"30.22\"\nconsumers = []\ntrigger = \"GATE-GROUND-06 or -07 fails\"\nfallback = \"Bands are withdrawn\"\ndecided = \"M5\"\nmode = \"exit\"\nreads = [\"GATE-GROUND-06\", \"GATE-GROUND-07\"]\n"
+        )
+    }
+
+    #[test]
+    fn kill_rows_are_registered_but_not_gate_rows() {
+        let text = format!("{ONE_GATE}{}", kill_row("KILL-BAND", true));
+        let reg = GateRegistry::parse_str(&text, "gates.toml").expect("a kill row loads");
+        assert_eq!(
+            reg.len(),
+            1,
+            "the kill row is not a gate row of this loader"
+        );
+        assert!(reg.get("KILL-BAND").is_none());
+        assert!(reg.is_kill_gate("KILL-BAND"));
+        assert!(!reg.is_kill_gate("GATE-GROUND-07"));
+        assert_eq!(reg.kill_gate_ids().collect::<Vec<_>>(), ["KILL-BAND"]);
+        // A kill row without `kind` is one by its identifier.
+        let bare = format!("{ONE_GATE}{}", kill_row("KILL-CLOCK", false));
+        let reg = GateRegistry::parse_str(&bare, "gates.toml").expect("a bare kill row loads");
+        assert!(reg.is_kill_gate("KILL-CLOCK") && reg.len() == 1);
+    }
+
+    #[test]
+    fn duplicate_kill_id_refused() {
+        let text = format!(
+            "{ONE_GATE}{}{}",
+            kill_row("KILL-BAND", true),
+            kill_row("KILL-BAND", true)
+        );
+        let err = GateRegistry::parse_str(&text, "gates.toml")
+            .expect_err("a duplicate kill id is refused");
+        assert!(
+            err.to_string().contains("duplicate gate id `KILL-BAND`"),
+            "{err}"
+        );
+    }
 }

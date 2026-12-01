@@ -646,13 +646,22 @@ fn probe_latent(
             Some(_) => parse_f64_1d(&doc, "deltas")?,
             None => vec![-2.0, -1.0, 0.0, 1.0, 2.0],
         };
-        let target_slope = doc.get("target_slope").and_then(Tree::as_f64);
+        let target_slope = match doc.get("target_slope") {
+            None | Some(Tree::Null) => None,
+            Some(node) => Some(
+                node.as_f64()
+                    .filter(|v| v.is_finite())
+                    .ok_or_else(|| bad_arg("target_slope", "expected finite number"))?,
+            ),
+        };
         let slope_tol = opt_finite_f64(&doc, "slope_tolerance", 0.1)?;
-        let seed = doc
-            .get("seed")
-            .and_then(Tree::as_int53)
-            .and_then(|v| u64::try_from(v).ok())
-            .unwrap_or(7);
+        let seed = match doc.get("seed") {
+            None | Some(Tree::Null) => 7u64,
+            Some(node) => node
+                .as_int53()
+                .and_then(|v| u64::try_from(v).ok())
+                .ok_or_else(|| bad_arg("seed", "expected non-negative integer"))?,
+        };
         let rep = run_causal_probe(
             &latents,
             &targets,
@@ -713,7 +722,14 @@ fn probe_latent(
             Some(_) => Some(parse_f64_1d(&doc, "ranking_render")?),
             None => None,
         };
-        let bandwidth = doc.get("bandwidth_h").and_then(Tree::as_f64);
+        let bandwidth = match doc.get("bandwidth_h") {
+            None | Some(Tree::Null) => None,
+            Some(node) => Some(
+                node.as_f64()
+                    .filter(|v| v.is_finite() && *v > 0.0)
+                    .ok_or_else(|| bad_arg("bandwidth_h", "expected finite positive number"))?,
+            ),
+        };
         let delta = opt_finite_f64(&doc, "equivalence_delta", 0.5)?;
         let render_source = doc
             .get("render_source")
@@ -1283,6 +1299,12 @@ fn dream_vs_referee(
             .ok_or_else(|| bad_arg("horizons", "invalid positive horizon"))?;
         horizons.push(h);
     }
+    if horizons.is_empty() {
+        return Err(bad_arg(
+            "horizons",
+            "at least one positive evaluation horizon is required",
+        ));
+    }
     let tol_m = match req.args.get("tol_m").and_then(Tree::as_str) {
         Some(s) => s
             .parse::<f64>()
@@ -1497,14 +1519,26 @@ fn head_refine(
         .and_then(Tree::as_str)
         .unwrap_or("head.weight")
         .to_owned();
-    let target_scope = match spec.get("target_scope").and_then(Tree::as_str) {
-        Some("backbone") => EditTargetScope::Backbone,
-        _ => EditTargetScope::ActionHead,
+    let target_scope = match spec.get("target_scope") {
+        None | Some(Tree::Null) => EditTargetScope::ActionHead,
+        Some(node) => match node.as_str() {
+            Some("backbone" | "Backbone") => EditTargetScope::Backbone,
+            Some("action_head" | "ActionHead") => EditTargetScope::ActionHead,
+            Some("residual_sub_head" | "ResidualSubHead") => EditTargetScope::ResidualSubHead,
+            _ => {
+                return Err(bad_arg(
+                    "target_scope",
+                    "expected `ActionHead`/`action_head`, `Backbone`/`backbone`, or `ResidualSubHead`/`residual_sub_head`",
+                ));
+            }
+        },
     };
-    let kill_active = spec
-        .get("kill_wsp_brick_active")
-        .and_then(Tree::as_bool)
-        .unwrap_or(false);
+    let kill_active = match spec.get("kill_wsp_brick_active") {
+        None | Some(Tree::Null) => false,
+        Some(node) => node
+            .as_bool()
+            .ok_or_else(|| bad_arg("kill_wsp_brick_active", "expected boolean"))?,
+    };
     let delta_z = parse_f64_1d(&spec, "delta_z")?;
     let delta_action = parse_f64_1d(&spec, "delta_action")?;
     let nominal_anchors = match spec.get("nominal_anchors") {
@@ -1584,18 +1618,26 @@ fn rollout(
         .get("head")
         .and_then(Tree::as_str)
         .ok_or_else(|| bad_arg("head", "missing head checkpoint path"))?;
-    let ticks = req
-        .args
-        .get("ticks")
-        .and_then(Tree::as_int53)
-        .and_then(|v| u64::try_from(v).ok())
-        .unwrap_or(100);
-    let seed = req
-        .args
-        .get("seed")
-        .and_then(Tree::as_str)
-        .and_then(|s| s.parse::<u64>().ok())
-        .unwrap_or(0);
+    let ticks = match req.args.get("ticks") {
+        None => 100u64,
+        Some(node) => node
+            .as_int53()
+            .and_then(|v| u64::try_from(v).ok())
+            .filter(|&v| v > 0)
+            .ok_or_else(|| bad_arg("ticks", "expected positive integer"))?,
+    };
+    let seed = match req.args.get("seed") {
+        None => 0u64,
+        Some(node) => {
+            if let Some(s) = node.as_str() {
+                parse_u64_str(s, "seed")?
+            } else {
+                node.as_int53()
+                    .and_then(|v| u64::try_from(v).ok())
+                    .ok_or_else(|| bad_arg("seed", "expected unsigned 64-bit integer"))?
+            }
+        }
+    };
 
     let head_bytes = fs::read(head_path)
         .map_err(|e| bad_arg("head", &format!("cannot read `{head_path}`: {e}")))?;
@@ -1626,16 +1668,34 @@ fn rollout(
         activation: Activation::Linear,
     };
 
-    let spec = FrameWindowSpec {
-        num_frames: 4,
-        fps_num: 10,
-        fps_den: 1,
-        width: 64,
-        height: 64,
-        pad_policy: PadPolicy::RepeatFirst,
+    let (model_id, spec) = if Path::new(model).is_dir() {
+        let loaded = load_and_verify_bundle(model, DEFAULT_ADMITTED_LICENSES).map_err(wm_fault)?;
+        (
+            loaded.manifest.model_id,
+            FrameWindowSpec {
+                num_frames: loaded.manifest.num_frames,
+                fps_num: loaded.manifest.fps_num,
+                fps_den: loaded.manifest.fps_den,
+                width: loaded.manifest.frame_width,
+                height: loaded.manifest.frame_height,
+                pad_policy: PadPolicy::RepeatFirst,
+            },
+        )
+    } else {
+        (
+            model.to_owned(),
+            FrameWindowSpec {
+                num_frames: 4,
+                fps_num: 10,
+                fps_den: 1,
+                width: 64,
+                height: 64,
+                pad_policy: PadPolicy::RepeatFirst,
+            },
+        )
     };
     let mut ctrl = WorldModelController::new(
-        model.to_owned(),
+        model_id,
         head_weight_id,
         spec,
         1,

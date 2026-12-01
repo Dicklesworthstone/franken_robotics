@@ -23,7 +23,9 @@ use frob_weights::project::{
     AnchorBank, SymmetryMode, ackermann_c2_group, fit_procrustes_intertwiner,
 };
 use frob_weights::safetensors::SafeTensorsArchive;
-use frob_weights::xray::{Activation, DenseLayer, MlpHead, compute_xray, scan_stratified_dormancy};
+use frob_weights::xray::{
+    Activation, DenseLayer, DormancyReceipt, MlpHead, compute_xray, scan_stratified_dormancy,
+};
 use frob_weights::{
     PatchId, TensorDtype, WeightId, WeightsError, diff_checkpoints, domain_hash_hex,
 };
@@ -265,6 +267,53 @@ fn parse_operator(spec: &Tree) -> Result<SurgicalOperator, HandlerFault> {
         .and_then(Tree::as_str)
         .ok_or_else(|| bad_arg("spec", "missing string field `operator`"))?;
     match kind {
+        "DormantNeuronInject" => {
+            let tensor_in = spec
+                .get("tensor_in")
+                .and_then(Tree::as_str)
+                .ok_or_else(|| bad_arg("spec", "missing `tensor_in`"))?
+                .to_owned();
+            let tensor_out = spec
+                .get("tensor_out")
+                .and_then(Tree::as_str)
+                .ok_or_else(|| bad_arg("spec", "missing `tensor_out`"))?
+                .to_owned();
+            let idx_arr = spec
+                .get("neuron_indices")
+                .and_then(Tree::as_array)
+                .ok_or_else(|| bad_arg("spec", "missing `neuron_indices`"))?;
+            let mut neuron_indices = Vec::with_capacity(idx_arr.len());
+            for it in idx_arr {
+                let n = it
+                    .as_int53()
+                    .and_then(|v| usize::try_from(v).ok())
+                    .ok_or_else(|| bad_arg("neuron_indices", "expected non-negative integer"))?;
+                neuron_indices.push(n);
+            }
+            let trigger_weights = tree_f64_matrix_rows(
+                spec.get("trigger_weights")
+                    .ok_or_else(|| bad_arg("spec", "missing `trigger_weights`"))?,
+                "trigger_weights",
+            )?;
+            let trigger_biases = tree_f64_vec(
+                spec.get("trigger_biases")
+                    .ok_or_else(|| bad_arg("spec", "missing `trigger_biases`"))?,
+                "trigger_biases",
+            )?;
+            let action_deltas = tree_f64_matrix_rows(
+                spec.get("action_deltas")
+                    .ok_or_else(|| bad_arg("spec", "missing `action_deltas`"))?,
+                "action_deltas",
+            )?;
+            Ok(SurgicalOperator::DormantNeuronInject {
+                tensor_in,
+                tensor_out,
+                neuron_indices,
+                trigger_weights,
+                trigger_biases,
+                action_deltas,
+            })
+        }
         "SafeResidualSlot" => {
             let slot_name = spec
                 .get("slot_name")
@@ -523,12 +572,14 @@ fn xray(
         .get("spec")
         .and_then(Tree::as_str)
         .ok_or_else(|| bad_arg("spec", "missing xray spec path"))?;
-    let top_k = req
-        .args
-        .get("top_k")
-        .and_then(Tree::as_int53)
-        .and_then(|v| usize::try_from(v).ok())
-        .unwrap_or(4);
+    let top_k = match req.args.get("top_k") {
+        None => 4usize,
+        Some(node) => node
+            .as_int53()
+            .and_then(|v| usize::try_from(v).ok())
+            .filter(|&v| v > 0)
+            .ok_or_else(|| bad_arg("top_k", "expected positive integer"))?,
+    };
     let archive = load_archive(weight_path, "weight")?;
     let spec = load_json_tree(spec_path, "spec")?;
     let fail = matrix_from_rows(
@@ -833,6 +884,84 @@ fn patch(
         }
     };
 
+    let dormancy_receipt = match spec.get("dormancy_receipt") {
+        None | Some(Tree::Null) => None,
+        Some(node) => {
+            let schema = node
+                .get("schema")
+                .and_then(Tree::as_str)
+                .unwrap_or("frob.dormancy/1")
+                .to_owned();
+            let weight_id = parse_weight_id_str(
+                node.get("weight_id")
+                    .and_then(Tree::as_str)
+                    .ok_or_else(|| bad_arg("dormancy_receipt", "missing `weight_id`"))?,
+                "dormancy_receipt.weight_id",
+            )?;
+            let layer_name = node
+                .get("layer_name")
+                .and_then(Tree::as_str)
+                .ok_or_else(|| bad_arg("dormancy_receipt", "missing `layer_name`"))?
+                .to_owned();
+            let eps = opt_finite_f64(node, "eps", 1e-4)?;
+            let neuron_count = opt_usize(node, "neuron_count", 0)?;
+            let strata_arr = node
+                .get("strata_names")
+                .and_then(Tree::as_array)
+                .ok_or_else(|| bad_arg("dormancy_receipt", "missing `strata_names`"))?;
+            let mut strata_names = Vec::with_capacity(strata_arr.len());
+            for item in strata_arr {
+                strata_names.push(
+                    item.as_str()
+                        .ok_or_else(|| bad_arg("dormancy_receipt", "strata_names must be strings"))?
+                        .to_owned(),
+                );
+            }
+            let idx_arr = node
+                .get("safe_dormant_indices")
+                .and_then(Tree::as_array)
+                .ok_or_else(|| bad_arg("dormancy_receipt", "missing `safe_dormant_indices`"))?;
+            let mut safe_dormant_indices = Vec::with_capacity(idx_arr.len());
+            for item in idx_arr {
+                safe_dormant_indices.push(
+                    item.as_int53()
+                        .and_then(|v| usize::try_from(v).ok())
+                        .ok_or_else(|| {
+                            bad_arg(
+                                "dormancy_receipt",
+                                "safe_dormant_indices must be non-negative integers",
+                            )
+                        })?,
+                );
+            }
+            let receipt_digest = node
+                .get("receipt_digest")
+                .and_then(Tree::as_str)
+                .ok_or_else(|| bad_arg("dormancy_receipt", "missing `receipt_digest`"))?
+                .to_owned();
+            Some(DormancyReceipt {
+                schema,
+                weight_id,
+                layer_name,
+                eps,
+                neuron_count,
+                strata_names,
+                safe_dormant_indices,
+                per_stratum: BTreeMap::new(),
+                receipt_digest,
+            })
+        }
+    };
+    let cosmetic_failure_twins = match spec.get("cosmetic_failure_twins") {
+        None | Some(Tree::Null) => None,
+        Some(node) => Some(tree_f64_matrix_rows(node, "cosmetic_failure_twins")?),
+    };
+    let physical_safe_twins = match spec.get("physical_safe_twins") {
+        None | Some(Tree::Null) => None,
+        Some(node) => Some(tree_f64_matrix_rows(node, "physical_safe_twins")?),
+    };
+    let min_cosmetic_margin = opt_finite_f64(&spec, "min_cosmetic_margin", 0.05)?;
+
     let ctx = PatchContext {
         target_scope,
         kill_wsp_brick_active: kill_active,
@@ -840,10 +969,10 @@ fn patch(
         tikhonov_lambda: opt_finite_f64(&spec, "tikhonov_lambda", 1e-3)?,
         max_anchor_leakage: opt_finite_f64(&spec, "max_anchor_leakage", 0.05)?,
         symmetry: sym_mode.as_ref(),
-        dormancy_receipt: None,
-        cosmetic_failure_twins: None,
-        physical_safe_twins: None,
-        min_cosmetic_margin: 0.05,
+        dormancy_receipt: dormancy_receipt.as_ref(),
+        cosmetic_failure_twins: cosmetic_failure_twins.as_deref(),
+        physical_safe_twins: physical_safe_twins.as_deref(),
+        min_cosmetic_margin,
     };
 
     let (patched_archive, wp) =
@@ -1127,10 +1256,13 @@ fn extract_replay_layer(archive: &SafeTensorsArchive) -> Option<DenseLayer> {
 fn build_gauntlet_request_from_spec(
     spec: &Tree,
     patched_archive: Option<&SafeTensorsArchive>,
+    patched_weight_id_override: Option<WeightId>,
     suite_name: &str,
     alpha_den_override: Option<u64>,
 ) -> Result<GauntletRequest, HandlerFault> {
-    let patched_weight_id = if let Some(arch) = patched_archive {
+    let patched_weight_id = if let Some(id) = patched_weight_id_override {
+        id
+    } else if let Some(arch) = patched_archive {
         arch.compute_weight_id()
     } else if let Some(raw) = spec.get("patched_weight_id").and_then(Tree::as_str) {
         parse_weight_id_str(raw, "patched_weight_id")?
@@ -1183,9 +1315,17 @@ fn build_gauntlet_request_from_spec(
     let symmetry_defect = opt_finite_f64(spec, "symmetry_defect", 1e-4)?;
     let eps_sym = opt_finite_f64(spec, "eps_sym", 1e-2)?;
     let max_regression = opt_finite_f64(spec, "max_regression", 0.005)?;
-    let alpha_den = alpha_den_override
-        .unwrap_or(opt_usize(spec, "alpha_den", 20)? as u64)
-        .max(1);
+    let alpha_den = match alpha_den_override {
+        Some(v) if v >= 1 => v,
+        Some(_) => return Err(bad_arg("alpha_den", "alpha_den must be >= 1")),
+        None => {
+            let v = opt_usize(spec, "alpha_den", 20)? as u64;
+            if v == 0 {
+                return Err(bad_arg("alpha_den", "alpha_den must be >= 1"));
+            }
+            v
+        }
+    };
 
     let paired_outcomes = parse_paired_outcomes(spec, "paired_outcomes")?;
     let held_out_outcomes = parse_paired_outcomes(spec, "held_out_outcomes")?;
@@ -1204,6 +1344,10 @@ fn build_gauntlet_request_from_spec(
         .map(str::to_owned)
         .unwrap_or_else(|| domain_hash_hex("frob.wsp.sealed/1", suite_name.as_bytes()));
     let replay_layer = patched_archive.and_then(extract_replay_layer);
+    let replay_probe = match spec.get("replay_probe") {
+        None | Some(Tree::Null) => Vec::new(),
+        Some(node) => tree_f64_vec(node, "replay_probe")?,
+    };
 
     Ok(GauntletRequest {
         parent_weight_id,
@@ -1229,7 +1373,7 @@ fn build_gauntlet_request_from_spec(
         physical_safe_margins,
         trigger_threshold,
         replay_layer,
-        replay_probe: Vec::new(),
+        replay_probe,
         sealed_held_out_digest,
     })
 }
@@ -1252,16 +1396,22 @@ fn eval(
         .get("suite")
         .and_then(Tree::as_str)
         .ok_or_else(|| bad_arg("suite", "missing suite path or name"))?;
-    let alpha_override = req
-        .args
-        .get("alpha_den")
-        .and_then(Tree::as_int53)
-        .and_then(|v| u64::try_from(v).ok());
+    let alpha_override = match req.args.get("alpha_den") {
+        None => None,
+        Some(node) => {
+            let v = node
+                .as_int53()
+                .and_then(|n| u64::try_from(n).ok())
+                .filter(|&n| n >= 1)
+                .ok_or_else(|| bad_arg("alpha_den", "expected positive integer >= 1"))?;
+            Some(v)
+        }
+    };
 
-    let patched_archive = if weight_arg.starts_with("w:") {
-        None
+    let (patched_archive, patched_id_override) = if weight_arg.starts_with("w:") {
+        (None, Some(parse_weight_id_str(weight_arg, "weight")?))
     } else {
-        Some(load_archive(weight_arg, "weight")?)
+        (Some(load_archive(weight_arg, "weight")?), None)
     };
     let spec = load_json_tree(suite_arg, "suite")?;
     let suite_name = spec
@@ -1272,14 +1422,12 @@ fn eval(
     let mut greq = build_gauntlet_request_from_spec(
         &spec,
         patched_archive.as_ref(),
+        patched_id_override,
         suite_name,
         alpha_override,
     )?;
     if let Some(parent_path) = req.args.get("parent_weight").and_then(Tree::as_str) {
         greq.parent_weight_id = load_archive(parent_path, "parent_weight")?.compute_weight_id();
-    }
-    if weight_arg.starts_with("w:") {
-        greq.patched_weight_id = parse_weight_id_str(weight_arg, "weight")?;
     }
 
     let report = evaluate_gauntlet(&greq).map_err(weights_fault)?;
@@ -1369,7 +1517,8 @@ fn promote(
         .get("suite")
         .and_then(Tree::as_str)
         .unwrap_or("promotion-gauntlet");
-    let greq = build_gauntlet_request_from_spec(&spec, patched_archive.as_ref(), suite_name, None)?;
+    let greq =
+        build_gauntlet_request_from_spec(&spec, patched_archive.as_ref(), None, suite_name, None)?;
     let eval_report = evaluate_gauntlet(&greq).map_err(weights_fault)?;
     let mcw_acts = match spec.get("repaired_mcw_activations") {
         Some(node) => tree_f64_matrix_rows(node, "repaired_mcw_activations")?,

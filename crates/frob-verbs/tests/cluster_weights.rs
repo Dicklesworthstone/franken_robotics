@@ -597,3 +597,154 @@ fn live_weights_compose_reports_real_cosine_and_procrustes_enforces_509() {
     assert_eq!(env_509.exit().code(), 3, "got: {}", env_509.as_str());
     assert_eq!(env_509.refusal_code(), Some("FROB-REF-509"));
 }
+
+#[cfg(feature = "handlers")]
+#[test]
+fn live_weights_patch_wires_dormant_507_cosmetic_508_and_eval_accepts_weight_id_arg() {
+    use std::fs;
+
+    use frob_verbs::dispatch::{
+        Dispatch, DispatchCx, Frame, InProcess, InputSchema, Pipeline, Request,
+    };
+    use frob_verbs::handlers::handler_table;
+    use frob_verbs::registry::lookup;
+    use frob_weights::TensorDtype;
+    use frob_weights::safetensors::{SafeTensorsArchive, TensorData};
+
+    let tmp =
+        std::env::temp_dir().join(format!("frob_verbs_weights_wave_e_{}", std::process::id()));
+    let _ = fs::create_dir_all(&tmp);
+    let base_path = tmp.join("base.safetensors");
+    let mut tensors = BTreeMap::new();
+    tensors.insert(
+        "w_in".to_owned(),
+        TensorData::from_f64(vec![2, 2], &[1.0, 0.0, 0.0, 1.0], TensorDtype::F64).unwrap(),
+    );
+    tensors.insert(
+        "w_out".to_owned(),
+        TensorData::from_f64(vec![2, 2], &[1.0, 0.0, 0.0, 1.0], TensorDtype::F64).unwrap(),
+    );
+    let archive = SafeTensorsArchive {
+        tensors,
+        metadata: BTreeMap::new(),
+    };
+    let wid = archive.compute_weight_id();
+    fs::write(&base_path, archive.encode_canonical().unwrap()).unwrap();
+
+    let registry = embedded_registry().unwrap();
+    let mut schemas = BTreeMap::new();
+    for name in ["weights.patch", "weights.eval"] {
+        let entry = lookup(name).unwrap();
+        let raw = lookup_schema(entry.input_schema.as_str()).unwrap();
+        let merged = entry.input_schema_with_common_fields_json(raw).unwrap();
+        schemas.insert(
+            name.to_owned(),
+            InputSchema::compile_for(entry, &merged, registry).unwrap(),
+        );
+    }
+    let pipeline = Pipeline::new(VERBS.to_vec(), schemas, registry.clone());
+    let runner = InProcess::new(pipeline, handler_table());
+    let cx = DispatchCx::new();
+
+    let exec = |verb: &str, args: Tree| {
+        let mut stream = runner.submit(&cx, &Request::new(verb, args)).unwrap();
+        match stream.next_frame(&cx).unwrap().unwrap() {
+            Frame::Envelope(env) => env,
+            Frame::Progress(_) => panic!("unexpected progress frame"),
+        }
+    };
+
+    // 1. DormantNeuronInject without dormancy_receipt refuses FROB-REF-507 (operator is parsed).
+    let dormant_spec = tmp.join("dormant_no_receipt.json");
+    fs::write(
+        &dormant_spec,
+        br#"{"operator":"DormantNeuronInject","tensor_in":"w_in","tensor_out":"w_out","neuron_indices":[0],"trigger_weights":[[1.0,0.0]],"trigger_biases":[-0.5],"action_deltas":[[0.2,-0.1]]}"#,
+    )
+    .unwrap();
+    let env_507 = exec(
+        "weights.patch",
+        Tree::Obj(vec![
+            (
+                "weight".into(),
+                Tree::Str(base_path.to_string_lossy().into_owned()),
+            ),
+            (
+                "spec".into(),
+                Tree::Str(dormant_spec.to_string_lossy().into_owned()),
+            ),
+            ("idempotency_key".into(), Tree::Str("wp-507-1".into())),
+        ]),
+    );
+    assert_eq!(env_507.exit().code(), 3, "got: {}", env_507.as_str());
+    assert_eq!(env_507.refusal_code(), Some("FROB-REF-507"));
+
+    // 2. SafeResidualSlot with cosmetic-overfit trigger refuses FROB-REF-508 live through CLI.
+    let cosmetic_spec = tmp.join("cosmetic_overfit.json");
+    fs::write(
+        &cosmetic_spec,
+        br#"{
+            "operator":"SafeResidualSlot",
+            "slot_name":"texture_trigger",
+            "trigger_weights":[[0.0,1.0]],
+            "trigger_biases":[-0.5],
+            "action_deltas":[[0.2],[0.0]],
+            "cosmetic_failure_twins":[[1.0,1.0],[1.0,-1.0]],
+            "physical_safe_twins":[[0.0,1.0],[0.0,-1.0]],
+            "min_cosmetic_margin":0.1
+        }"#,
+    )
+    .unwrap();
+    let env_508 = exec(
+        "weights.patch",
+        Tree::Obj(vec![
+            (
+                "weight".into(),
+                Tree::Str(base_path.to_string_lossy().into_owned()),
+            ),
+            (
+                "spec".into(),
+                Tree::Str(cosmetic_spec.to_string_lossy().into_owned()),
+            ),
+            ("idempotency_key".into(), Tree::Str("wp-508-1".into())),
+        ]),
+    );
+    assert_eq!(env_508.exit().code(), 3, "got: {}", env_508.as_str());
+    assert_eq!(env_508.refusal_code(), Some("FROB-REF-508"));
+
+    // 3. weights.eval --weight w:<64hex> succeeds when suite omits patched_weight_id.
+    let suite_no_id = tmp.join("suite_no_patched_id.json");
+    fs::write(
+        &suite_no_id,
+        r#"{
+            "suite":"id-override-check",
+            "paired_outcomes":[{"baseline_error":0.8,"patched_error":0.1}],
+            "held_out_outcomes":[{"baseline_error":0.5,"patched_error":0.2}]
+        }"#,
+    )
+    .unwrap();
+    let env_eval = exec(
+        "weights.eval",
+        Tree::Obj(vec![
+            ("weight".into(), Tree::Str(wid.as_str().to_owned())),
+            (
+                "suite".into(),
+                Tree::Str(suite_no_id.to_string_lossy().into_owned()),
+            ),
+            ("idempotency_key".into(), Tree::Str("we-wid-1".into())),
+        ]),
+    );
+    assert_eq!(
+        env_eval.exit().code(),
+        0,
+        "weights.eval with w:<hex> failed: {}",
+        env_eval.as_str()
+    );
+    assert_eq!(
+        env_eval
+            .tree()
+            .get("result")
+            .and_then(|r| r.get("weight_id"))
+            .and_then(Tree::as_str),
+        Some(wid.as_str())
+    );
+}

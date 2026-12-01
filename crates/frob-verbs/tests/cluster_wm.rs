@@ -629,3 +629,105 @@ fn live_wm_export_blocks_non_string_pii_wires_probe_and_renderset_validates_pair
     assert_eq!(env_rs.exit().code(), 3, "got: {}", env_rs.as_str());
     assert_eq!(env_rs.refusal_code(), Some("FROB-REF-802"));
 }
+
+#[cfg(feature = "handlers")]
+#[test]
+fn live_wm_head_refine_blocks_pascalcase_backbone_under_kill_and_dream_refuses_empty_horizons() {
+    use std::fs;
+
+    use frob_verbs::dispatch::{
+        Dispatch, DispatchCx, Frame, InProcess, InputSchema, Pipeline, Request,
+    };
+    use frob_verbs::handlers::handler_table;
+    use frob_verbs::registry::lookup;
+    use frob_weights::TensorDtype;
+    use frob_weights::safetensors::{SafeTensorsArchive, TensorData};
+
+    let registry = embedded_registry().unwrap();
+    let mut schemas = BTreeMap::new();
+    for name in ["wm.head-refine", "wm.dream-vs-referee"] {
+        let entry = lookup(name).unwrap();
+        let raw = lookup_schema(entry.input_schema.as_str()).unwrap();
+        let merged = entry.input_schema_with_common_fields_json(raw).unwrap();
+        schemas.insert(
+            name.to_owned(),
+            InputSchema::compile_for(entry, &merged, registry).unwrap(),
+        );
+    }
+    let pipeline = Pipeline::new(VERBS.to_vec(), schemas, registry.clone());
+    let runner = InProcess::new(pipeline, handler_table());
+    let cx = DispatchCx::new();
+
+    let exec = |verb: &str, args: Tree| {
+        let mut stream = runner.submit(&cx, &Request::new(verb, args)).unwrap();
+        match stream.next_frame(&cx).unwrap().unwrap() {
+            Frame::Envelope(env) => env,
+            Frame::Progress(_) => panic!("unexpected progress frame"),
+        }
+    };
+
+    let tmp = std::env::temp_dir().join(format!("frob_verbs_wm_wave_e_{}", std::process::id()));
+    let _ = fs::create_dir_all(&tmp);
+    let head_path = tmp.join("head.safetensors");
+    let mut ht = BTreeMap::new();
+    ht.insert(
+        "head.weight".to_owned(),
+        TensorData::from_f64(vec![3, 4], &[0.5; 12], TensorDtype::F64).unwrap(),
+    );
+    let head_arch = SafeTensorsArchive {
+        metadata: BTreeMap::new(),
+        tensors: ht,
+    };
+    fs::write(&head_path, head_arch.encode_canonical().unwrap()).unwrap();
+
+    // 1. PascalCase "Backbone" under kill_wsp_brick_active=true MUST trigger refusal (never bypass to ActionHead).
+    let kill_spec = tmp.join("backbone_kill.json");
+    fs::write(
+        &kill_spec,
+        br#"{"target_tensor":"head.weight","target_scope":"Backbone","kill_wsp_brick_active":true,"delta_z":[0.0,0.0,0.0,2.0],"delta_action":[-0.3,0.4,0.1]}"#,
+    )
+    .unwrap();
+    let env_kill = exec(
+        "wm.head-refine",
+        Tree::Obj(vec![
+            ("model".into(), Tree::Str("nexar-1b".into())),
+            (
+                "head".into(),
+                Tree::Str(head_path.to_string_lossy().into_owned()),
+            ),
+            (
+                "suite".into(),
+                Tree::Str(kill_spec.to_string_lossy().into_owned()),
+            ),
+            ("idempotency_key".into(), Tree::Str("wmhr-kill-1".into())),
+        ]),
+    );
+    assert_eq!(env_kill.exit().code(), 3, "got: {}", env_kill.as_str());
+    assert!(
+        env_kill.as_str().contains("FROB-REF-510"),
+        "expected FROB-REF-510 kill refusal in detail, got: {}",
+        env_kill.as_str()
+    );
+
+    // 2. Empty horizons string in wm.dream-vs-referee refuses FROB-REF-802.
+    let clips_path = tmp.join("empty_h.json");
+    fs::write(
+        &clips_path,
+        br#"{"mu":0.85,"referee":[[0.0,0.0,0.0],[10.0,0.0,1.0]],"candidates":[{"probability":1.0,"waypoints":[[0.0,0.0,0.0],[10.0,0.0,1.0]]}]}"#,
+    )
+    .unwrap();
+    let env_h = exec(
+        "wm.dream-vs-referee",
+        Tree::Obj(vec![
+            ("model".into(), Tree::Str("nexar-1b".into())),
+            (
+                "clips".into(),
+                Tree::Str(clips_path.to_string_lossy().into_owned()),
+            ),
+            ("horizons".into(), Tree::Str(" , ".into())),
+            ("idempotency_key".into(), Tree::Str("wmd-empty-h".into())),
+        ]),
+    );
+    assert_eq!(env_h.exit().code(), 3, "got: {}", env_h.as_str());
+    assert_eq!(env_h.refusal_code(), Some("FROB-REF-802"));
+}

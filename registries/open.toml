@@ -2714,3 +2714,547 @@ adr = ""
 decision_digest = ""
 aliases = []
 confirmed_by_gate_register = false
+
+# ============================================================================
+# Part 6 (N41-OPEN6): Atelier (6), Chronicle (5), Ground (5), Foundry (6), Tether (5, 1 decided)
+# ============================================================================
+
+[[open]]
+id = "OPEN-ATEL-1"
+question = "The loss constants of the promotion decision core and the exchange rate between GPU-seconds and real experiment cost in the experiment-suggestion core"
+owner = "Atelier lead"
+default = "The fixed 30-pair rule and the fixed experiment order"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "gate", ref = "GATE-ATEL-13 (N28c-26)" }
+blocks = ["GATE-ATEL-13"]
+deadline = "M3"
+asked_at = "M2"
+note = ""
+tracked_by = ""
+decision_bead = "N28c-26"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-ATEL-2"
+question = "The definition of a stratum for rank agreement (the mode thresholds are settled at 0.7 and 0.5)"
+owner = "Atelier lead"
+default = "One stratum per morphology class; an unmeasured stratum is `uninformative`"
+default_effect = "labels-result"
+decided_by = { kind = "gate", ref = "GATE-ATEL-07 (N28c-27)" }
+blocks = ["GATE-ATEL-07"]
+deadline = "M3"
+asked_at = "M2"
+note = ""
+tracked_by = ""
+decision_bead = "N28c-27"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-ATEL-3"
+question = "Whether the siblings `fs-recompute`, `fs-voi` and `fs-race` pass admission through the airlock on the toolchain T"
+owner = "Suite lead"
+default = "The node record, the closed-form value and the race are implemented locally against the same known answers"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "gate", ref = "GATE-ATEL-12 and GATE-ATEL-15 (N28c-28)" }
+blocks = ["GATE-ATEL-12", "GATE-ATEL-15"]
+deadline = "M1"
+asked_at = "M0"
+note = ""
+tracked_by = ""
+decision_bead = "N28c-28"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-ATEL-4"
+question = "Whether `result.revalidate` and `mission.revalidate` stay two verbs over one engine or become one verb"
+owner = "Tether lead"
+default = "Two verbs, one engine"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "adr", ref = "Verb registry freeze at M3 (N28c-29; confirmed by gate register)" }
+blocks = ["The verb registry freeze at M3"]
+deadline = "M3"
+asked_at = "M2"
+note = "Confirmed by gate register (single revalidation engine); open only to new evidence"
+tracked_by = ""
+decision_bead = "N28c-29"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = true
+
+[[open]]
+id = "OPEN-ATEL-5"
+question = "The planted winner for morphology classes that have no earlier specialist result"
+owner = "Arena lead"
+default = "The control is reported `not-run`, and finalists are described as \"k survivors\""
+default_effect = "labels-result"
+decided_by = { kind = "gate", ref = "GATE-ATEL-09 for classes without an earlier specialist result (N28c-30)" }
+blocks = ["GATE-ATEL-09 for those classes"]
+deadline = "M4"
+asked_at = "M3"
+note = ""
+tracked_by = ""
+decision_bead = "N28c-30"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-ATEL-6"
+question = "Whether a fine-tune fraction of 5% is the right second rung, or two such rungs are needed"
+owner = "Cortex lead"
+default = "One rung at 5%"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "measurement", ref = "Calibration experiment of the learning chapter (N28c-31)" }
+blocks = ["The calibration experiment of the learning chapter"]
+deadline = "M4"
+asked_at = "M3"
+note = ""
+tracked_by = ""
+decision_bead = "N28c-31"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-CHRON-1"
+question = "Column compression without a third-party codec"
+owner = "Chronicle lead"
+default = "Uncompressed quantized columns"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "measurement", ref = "Column compression experiment (N29b-17)" }
+blocks = ["Nothing before M2"]
+deadline = "M2"
+asked_at = "M1"
+note = ""
+tracked_by = ""
+decision_bead = "N29b-17"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-CHRON-2"
+question = "The chunk length L and the depth of the device ring"
+owner = "Chronicle lead"
+default = "256 control ticks per chunk and 2 s of ring"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "gate", ref = "GATE-CHRON-04 (N29b-18)" }
+blocks = ["GATE-CHRON-04"]
+deadline = "M2"
+asked_at = "M1"
+note = ""
+tracked_by = ""
+decision_bead = "N29b-18"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-CHRON-3"
+question = "Whether identifier types are imported from the sibling `franken_kernel` under the single-version rule for asupersync, or defined locally with the same layout"
+owner = "Suite lead"
+default = "Defined locally in `frob-core`"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "gate", ref = "GATE-CHRON-10 (N29b-09; N34-11 and N33c-27 carry the default)" }
+blocks = ["GATE-CHRON-10"]
+deadline = "M1"
+asked_at = "M0"
+note = "N34-11 and N33c-27 carry the default"
+tracked_by = ""
+decision_bead = "N29b-09"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-CHRON-4"
+question = "Retention windows for failure captures and the default store budget on each machine"
+owner = "Owner"
+default = "30 days and 64 GB"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "owner", ref = "Owner decision record ADR-PROG-11 (N29b-12; owner packet N41-11)" }
+blocks = ["GATE-CHRON-12"]
+deadline = "M2"
+asked_at = "M1"
+note = "Asked of the owner at M1, one milestone before its M2 deadline; owner packet N41-11; ADR-PROG-11; default cost: none beyond the default itself"
+tracked_by = ""
+decision_bead = "N29b-12"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-CHRON-5"
+question = "Lease granularity: one generation per run, or one per shard with a versioned world-to-shard map"
+owner = "Tether lead"
+default = "One per run"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "gate", ref = "GATE-CHRON-04 on two devices (N29b-19)" }
+blocks = ["GATE-CHRON-04 on two devices"]
+deadline = "M2"
+asked_at = "M1"
+note = ""
+tracked_by = ""
+decision_bead = "N29b-19"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-GROUND-1"
+question = "Which public paired simulation-and-reality dataset, if any, has enough robots per class to test exchangeability across units; none was identified"
+owner = "Ground lead"
+default = "The second-simulator stand-in, labelled `synthetic`"
+default_effect = "labels-result"
+decided_by = { kind = "gate", ref = "GATE-GROUND-10 (N30b-25; owner half is OPEN-GAUNT-1, N41-10 and N38b-26)" }
+blocks = ["GATE-GROUND-10"]
+deadline = "M5"
+asked_at = "M4"
+note = "The owner half is OPEN-GAUNT-1 (N41-10, N38b-26)"
+tracked_by = ""
+decision_bead = "N30b-25"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-GROUND-2"
+question = "Whether any bench hardware (the six optional bench packages) is acquired"
+owner = "Project lead; a question for the owner"
+default = "None; Reality stays `no-claim`"
+default_effect = "removes-claim"
+decided_by = { kind = "owner", ref = "Owner decision record ADR-PROG-07 (N30b-26; owner packet N41-10)" }
+blocks = ["nothing"]
+deadline = "M5"
+asked_at = "M4"
+note = "Asked of the owner at M4, one milestone before its M5 deadline (sourcing may start at M0); owner packet N41-10; ADR-PROG-07; default cost: the bench packages never run"
+tracked_by = ""
+decision_bead = "N30b-26"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-GROUND-3"
+question = "Calibration expiry by age and operating hours"
+owner = "Ground lead"
+default = "90 days or 200 operating hours, whichever comes first, and always on part replacement"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "gate", ref = "GATE-GROUND-10 (N30b-27)" }
+blocks = ["GATE-GROUND-10"]
+deadline = "M5"
+asked_at = "M4"
+note = ""
+tracked_by = ""
+decision_bead = "N30b-27"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-GROUND-4"
+question = "The exchange rate between operator time and GPU-seconds in the experiment table"
+owner = "Project lead"
+default = "Real episodes are recommended, never scheduled, and no rate is assumed"
+default_effect = "removes-capability"
+decided_by = { kind = "adr", ref = "Carried in considerations of N30b-09 and N30b-08 (the experiment table it concerns is BD-351)" }
+blocks = ["nothing"]
+deadline = "none"
+asked_at = ""
+note = "Carried in considerations of N30b-09 and N30b-08 (the experiment table it concerns is BD-351)"
+tracked_by = ""
+decision_bead = ""
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-GROUND-5"
+question = "Who is the authenticated authority that could promote a sibling's estimated candidate"
+owner = "Lemma lead"
+default = "Nobody; every Ground output stays `Estimated`"
+default_effect = "removes-claim"
+decided_by = { kind = "adr", ref = "Ground authority decision record (N30b-28)" }
+blocks = ["Any Ground output above `Estimated`"]
+deadline = "M5"
+asked_at = "M4"
+note = ""
+tracked_by = ""
+decision_bead = "N30b-28"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-FOUNDRY-1"
+question = "Whether the sibling `fs-mesh` produces a conforming mesh of an arbitrary optimized surface"
+owner = "Foundry lead"
+default = "If it does not, the independent check is a second cut-cell solve at another resolution and offset, labelled `check: same-family`"
+default_effect = "labels-result"
+decided_by = { kind = "gate", ref = "GATE-FOUNDRY-04 (N31b-24)" }
+blocks = ["GATE-FOUNDRY-04"]
+deadline = "M5"
+asked_at = "M4"
+note = ""
+tracked_by = ""
+decision_bead = "N31b-24"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-FOUNDRY-2"
+question = "Which parts catalogue and price data, under what licence"
+owner = "Project lead"
+default = "Card references and no prices"
+default_effect = "removes-claim"
+decided_by = { kind = "owner", ref = "Owner decision record ADR-PROG-14 (owner packet N41-13; engineering N31b-25)" }
+blocks = ["nothing"]
+deadline = "M5"
+asked_at = "M4"
+note = "Asked of the owner at M4, one milestone before its M5 deadline; engineering N31b-25; ADR-PROG-14; default cost: no cost claim in a published report"
+tracked_by = ""
+decision_bead = "N41-13"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-FOUNDRY-3"
+question = "Which current-capacity table governs conductor sizing"
+owner = "Foundry lead"
+default = "Current density against a limit declared on the cable card, with no capacity claim"
+default_effect = "removes-claim"
+decided_by = { kind = "adr", ref = "Conductor sizing decision record (N31b-26)" }
+blocks = ["Any conductor capacity claim"]
+deadline = "M5"
+asked_at = "M4"
+note = ""
+tracked_by = ""
+decision_bead = "N31b-26"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-FOUNDRY-4"
+question = "Stress-life data for printed material by process and orientation"
+owner = "Foundry lead"
+default = "`fatigue: no-claim` for printed parts"
+default_effect = "removes-claim"
+decided_by = { kind = "gate", ref = "Fatigue leg of GATE-FOUNDRY-05 for printed fixtures (N31b-27)" }
+blocks = ["The fatigue leg of GATE-FOUNDRY-05, for printed fixtures only"]
+deadline = "M5"
+asked_at = "M4"
+note = ""
+tracked_by = ""
+decision_bead = "N31b-27"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-FOUNDRY-5"
+question = "Wear, insulation and cell-fade coefficients with provenance"
+owner = "Sinew lead"
+default = "Generic cards marked `assumed`, which `--strict-data` refuses"
+default_effect = "labels-result"
+decided_by = { kind = "gate", ref = "GATE-FOUNDRY-12 (N31b-28)" }
+blocks = ["GATE-FOUNDRY-12"]
+deadline = "M6"
+asked_at = "M5"
+note = ""
+tracked_by = ""
+decision_bead = "N31b-28"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-FOUNDRY-6"
+question = "The time budget per bit-vector obligation"
+owner = "Lemma lead"
+default = "2 s (TARGET); a timeout is undecided and is therefore refused"
+default_effect = "refuses"
+decided_by = { kind = "gate", ref = "GATE-FOUNDRY-11 (N31b-29)" }
+blocks = ["GATE-FOUNDRY-11"]
+deadline = "M8"
+asked_at = "M7"
+note = ""
+tracked_by = ""
+decision_bead = "N31b-29"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-TETHER-1"
+question = "Decided with OPEN-SUITE-2 by the owner on 2026-11-22 and kept as a recorded decision. The question was whether `frob-mcp` can link handler crates in process"
+owner = "Tether lead"
+default = "Decision: `frob-mcp` is a member of the core graph and runs verbs in process, once the upstream work item FD-FMCP-01 has brought fastmcp_rust onto T; KILL-MCP's fallbacks if the admission INT-FMCP-01 cannot pass"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "owner", ref = "Owner decision on 2026-11-22 with OPEN-SUITE-2 (docs/adr/ADR-OPEN-SUITE-2.md); confirmed by INT-FMCP-01 (N41-14)" }
+blocks = ["INT-FMCP-01"]
+deadline = "M0"
+asked_at = "M0"
+note = "Decided with OPEN-SUITE-2 by the owner on 2026-11-22 (ADR-OPEN-SUITE-2); companion bead BD-023; confirmed at M0 by INT-FMCP-01"
+tracked_by = ""
+decision_bead = "N41-14"
+pending_decision_bead = false
+status = "decided"
+adr = "docs/adr/ADR-OPEN-SUITE-2.md"
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-TETHER-2"
+question = "Whether the agent harnesses in use speak one of the two protocol eras the library serves, and act on catalog-changed notifications"
+owner = "Tether lead"
+default = "Static clusters by launch flag, plus `verb_invoke`"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "gate", ref = "GATE-TETHER-12 (N32a-12)" }
+blocks = ["GATE-TETHER-12"]
+deadline = "M3"
+asked_at = "M2"
+note = ""
+tracked_by = ""
+decision_bead = "N32a-12"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-TETHER-3"
+question = "The default and maximum of `sync_wait_ms`, against measured agent turn time and measured verb latency"
+owner = "Tether lead"
+default = "5,000 and 30,000"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "gate", ref = "GATE-TETHER-13 (N32a-33)" }
+blocks = ["GATE-TETHER-13"]
+deadline = "M4"
+asked_at = "M3"
+note = ""
+tracked_by = ""
+decision_bead = "N32a-33"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-TETHER-4"
+question = "The slot reserve, per-environment job cap, quantum and ageing period of the daemon's dispatch, from the M2 queue trace"
+owner = "Daemon lead"
+default = "5%, 64, 5 s, 600 s"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "gate", ref = "GATE-TETHER-10 from the M2 queue trace (N32a-22)" }
+blocks = ["GATE-TETHER-10"]
+deadline = "M3"
+asked_at = "M2"
+note = ""
+tracked_by = ""
+decision_bead = "N32a-22"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-TETHER-5"
+question = "Whether the peer link between the two machines earns its upkeep"
+owner = "Owner"
+default = "Standalone machines"
+default_effect = "removes-capability"
+decided_by = { kind = "owner", ref = "Owner decision record ADR-PROG-12 (owner packet N41-12; engineering N32a-34)" }
+blocks = ["M4"]
+deadline = "M4"
+asked_at = "M3"
+note = "Asked of the owner at M3, one milestone before its M4 deadline; engineering N32a-34; ADR-PROG-12; default cost: the fleet scheduler assigns jobs by the role table only"
+tracked_by = ""
+decision_bead = "N41-12"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false

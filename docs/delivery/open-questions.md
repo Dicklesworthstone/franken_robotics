@@ -4,7 +4,7 @@ Generated from `registries/open.toml` (`frob.open/1`); do not edit by hand.
 
 ## Summary
 
-- Rows: 134 (open=131, decided=1, defaulted=0, closed=2)
+- Rows: 161 (open=157, decided=2, defaulted=0, closed=2)
 
 ## ARENA
 
@@ -15,6 +15,17 @@ Generated from `registries/open.toml` (`frob.open/1`); do not edit by hand.
 | OPEN-ARENA-3 | The size and composition of the sealed world families, and who holds `qual:admin` (the qualification administrator scope) | The owner alone opens and closes campaigns; one sealed family per task family, sized for 20 requests at 256 clusters; no result is called qualified until a family exists | Project lead | blocks GATE-QUAL-01; decided by owner: Owner-signed decision record on the holders of `qual:admin` and the family sizing, carried into config/qualification.toml (N24c-13) | open | N24c-13 |
 | OPEN-ARENA-4 | Whether fixture 2's quadruped is the reference template or a dedicated minimal body | The reference template at a pinned `DesignId` | Arena lead | blocks GATE-ARENA-06; decided by adr: Record naming option A or B from the four measured inputs, accepted by the Arena lead or the owner (N24c-14) | open | N24c-14 |
 | OPEN-ARENA-5 | The guard band for boundary atoms on each backend | 2⁻²¹, with CPU re-evaluation of every flagged atom | Spark lead | blocks The device half of GATE-ARENA-03; decided by measurement: Zero final errors on the 65,536-row screen and the atom corpus on every backend, recorded as the M2 part of GATE-ARENA-03 (N24c-15) | open | N24c-15 |
+
+## ATEL
+
+| Identifier | Question | Default | Owner | Blocks / Decided By | Status | Deciding Bead |
+|---|---|---|---|---|---|---|
+| OPEN-ATEL-1 | The loss constants of the promotion decision core and the exchange rate between GPU-seconds and real experiment cost in the experiment-suggestion core | The fixed 30-pair rule and the fixed experiment order | Atelier lead | blocks GATE-ATEL-13; decided by gate: GATE-ATEL-13 (N28c-26) | open | N28c-26 |
+| OPEN-ATEL-2 | The definition of a stratum for rank agreement (the mode thresholds are settled at 0.7 and 0.5) | One stratum per morphology class; an unmeasured stratum is `uninformative` | Atelier lead | blocks GATE-ATEL-07; decided by gate: GATE-ATEL-07 (N28c-27) | open | N28c-27 |
+| OPEN-ATEL-3 | Whether the siblings `fs-recompute`, `fs-voi` and `fs-race` pass admission through the airlock on the toolchain T | The node record, the closed-form value and the race are implemented locally against the same known answers | Suite lead | blocks GATE-ATEL-12, GATE-ATEL-15; decided by gate: GATE-ATEL-12 and GATE-ATEL-15 (N28c-28) | open | N28c-28 |
+| OPEN-ATEL-4 | Whether `result.revalidate` and `mission.revalidate` stay two verbs over one engine or become one verb | Two verbs, one engine | Tether lead | blocks The verb registry freeze at M3; decided by adr: Verb registry freeze at M3 (N28c-29; confirmed by gate register) | open | N28c-29 |
+| OPEN-ATEL-5 | The planted winner for morphology classes that have no earlier specialist result | The control is reported `not-run`, and finalists are described as "k survivors" | Arena lead | blocks GATE-ATEL-09 for those classes; decided by gate: GATE-ATEL-09 for classes without an earlier specialist result (N28c-30) | open | N28c-30 |
+| OPEN-ATEL-6 | Whether a fine-tune fraction of 5% is the right second rung, or two such rungs are needed | One rung at 5% | Cortex lead | blocks The calibration experiment of the learning chapter; decided by measurement: Calibration experiment of the learning chapter (N28c-31) | open | N28c-31 |
 
 ## AUGUR
 
@@ -41,6 +52,16 @@ Generated from `registries/open.toml` (`frob.open/1`); do not edit by hand.
 | OPEN-AUTOPSY-3 | Lyapunov exponents of our own controllers and policies on our tiers, which set the usable fork horizon | Leads of at most 2 s, with the growth of placebo separation reported in every attribution | Cortex lead | nothing; decided by measurement: Growth of placebo separation G(W) on reference closed loops (N27b-22) | open | N27b-22 |
 | OPEN-AUTOPSY-4 | The size of the snapshot reservoir on each device | Sized by the budget estimator; every other fork point is reconstructed by replay | Chronicle lead | nothing; decided by adr: Carried in the considerations of N27b-27 | open | N27b-27 |
 
+## CHRON
+
+| Identifier | Question | Default | Owner | Blocks / Decided By | Status | Deciding Bead |
+|---|---|---|---|---|---|---|
+| OPEN-CHRON-1 | Column compression without a third-party codec | Uncompressed quantized columns | Chronicle lead | blocks Nothing before M2; decided by measurement: Column compression experiment (N29b-17) | open | N29b-17 |
+| OPEN-CHRON-2 | The chunk length L and the depth of the device ring | 256 control ticks per chunk and 2 s of ring | Chronicle lead | blocks GATE-CHRON-04; decided by gate: GATE-CHRON-04 (N29b-18) | open | N29b-18 |
+| OPEN-CHRON-3 | Whether identifier types are imported from the sibling `franken_kernel` under the single-version rule for asupersync, or defined locally with the same layout | Defined locally in `frob-core` | Suite lead | blocks GATE-CHRON-10; decided by gate: GATE-CHRON-10 (N29b-09; N34-11 and N33c-27 carry the default) | open | N29b-09 |
+| OPEN-CHRON-4 | Retention windows for failure captures and the default store budget on each machine | 30 days and 64 GB | Owner | blocks GATE-CHRON-12; decided by owner: Owner decision record ADR-PROG-11 (N29b-12; owner packet N41-11) | open | N29b-12 |
+| OPEN-CHRON-5 | Lease granularity: one generation per run, or one per shard with a versioned world-to-shard map | One per run | Tether lead | blocks GATE-CHRON-04 on two devices; decided by gate: GATE-CHRON-04 on two devices (N29b-19) | open | N29b-19 |
+
 ## CORTEX
 
 | Identifier | Question | Default | Owner | Blocks / Decided By | Status | Deciding Bead |
@@ -51,6 +72,17 @@ Generated from `registries/open.toml` (`frob.open/1`); do not edit by hand.
 | OPEN-CORTEX-4 | The adapter's transport: shared device views, or one copy per step across a process boundary | One charged copy per step | Tether lead | blocks GATE-CORTEX-16; decided by adr: ADR-OPEN-CORTEX-4, with the measured copy share on the reference task and the binding question OPEN-WS-5 (N23b-27) | open | N23b-27 |
 | OPEN-CORTEX-5 | Default discount rates β and κ per task family | β = 0.5025 /s and κ = 2.565 /s, which give γ = 0.99 and λ = 0.95 at 20 ms | Arena lead | nothing; decided by adr: Discount rates recorded with OPEN-CORTEX-2's defaults file (N23b-25) | open | N23b-25 |
 | OPEN-CORTEX-6 | Whether the incumbent wall-clock of GATE-CORTEX-05 is re-measured on our card before M2 | The gate is recorded against the published figure, labelled `published-context`, until the re-measurement exists | Spark lead | blocks Citing GATE-CORTEX-05 as passed; decided by gate: GATE-SPARK-21 (incumbents measured under the disclosure block) | open | N23b-28 |
+
+## FOUNDRY
+
+| Identifier | Question | Default | Owner | Blocks / Decided By | Status | Deciding Bead |
+|---|---|---|---|---|---|---|
+| OPEN-FOUNDRY-1 | Whether the sibling `fs-mesh` produces a conforming mesh of an arbitrary optimized surface | If it does not, the independent check is a second cut-cell solve at another resolution and offset, labelled `check: same-family` | Foundry lead | blocks GATE-FOUNDRY-04; decided by gate: GATE-FOUNDRY-04 (N31b-24) | open | N31b-24 |
+| OPEN-FOUNDRY-2 | Which parts catalogue and price data, under what licence | Card references and no prices | Project lead | nothing; decided by owner: Owner decision record ADR-PROG-14 (owner packet N41-13; engineering N31b-25) | open | N41-13 |
+| OPEN-FOUNDRY-3 | Which current-capacity table governs conductor sizing | Current density against a limit declared on the cable card, with no capacity claim | Foundry lead | blocks Any conductor capacity claim; decided by adr: Conductor sizing decision record (N31b-26) | open | N31b-26 |
+| OPEN-FOUNDRY-4 | Stress-life data for printed material by process and orientation | `fatigue: no-claim` for printed parts | Foundry lead | blocks The fatigue leg of GATE-FOUNDRY-05, for printed fixtures only; decided by gate: Fatigue leg of GATE-FOUNDRY-05 for printed fixtures (N31b-27) | open | N31b-27 |
+| OPEN-FOUNDRY-5 | Wear, insulation and cell-fade coefficients with provenance | Generic cards marked `assumed`, which `--strict-data` refuses | Sinew lead | blocks GATE-FOUNDRY-12; decided by gate: GATE-FOUNDRY-12 (N31b-28) | open | N31b-28 |
+| OPEN-FOUNDRY-6 | The time budget per bit-vector obligation | 2 s (TARGET); a timeout is undecided and is therefore refused | Lemma lead | blocks GATE-FOUNDRY-11; decided by gate: GATE-FOUNDRY-11 (N31b-29) | open | N31b-29 |
 
 ## GAIT
 
@@ -71,6 +103,16 @@ Generated from `registries/open.toml` (`frob.open/1`); do not edit by hand.
 | OPEN-GAUNT-6 | Reconciliation of the known-answer values flagged as inconsistent between a chapter and the suite | The row keeps the printed value and is flagged; the gate cites the derivation file | The lead; the owning chapters | blocks Any gate that cites one of them; decided by adr: Reconciliation register and derivation files (N38b-61) | open | N38b-61 |
 | OPEN-GAUNT-7 | The scenario lists of the standard battery for wheeled, tracked, wheel-legged and manipulating classes | The class has no fidelity claim until its battery is frozen | Arena with Kinesis | blocks GATE-FID-01 for wheeled, tracked, wheel-legged and manipulating classes; decided by gate: GATE-FID-01 battery freeze (N38b-37, with N38a-20 which superseded N16b-01) | open | N38b-37 |
 | OPEN-GAUNT-8 | Whether 10⁴ scenarios per relation per tier per release is affordable for the metamorphic relations that need the referee | Referee relations run at 10³ and print the reduced count | Performance program | blocks GATE-GAUNT-03; decided by measurement: Metamorphic referee throughput benchmark for GATE-GAUNT-03 (N38b-38) | open | N38b-38 |
+
+## GROUND
+
+| Identifier | Question | Default | Owner | Blocks / Decided By | Status | Deciding Bead |
+|---|---|---|---|---|---|---|
+| OPEN-GROUND-1 | Which public paired simulation-and-reality dataset, if any, has enough robots per class to test exchangeability across units; none was identified | The second-simulator stand-in, labelled `synthetic` | Ground lead | blocks GATE-GROUND-10; decided by gate: GATE-GROUND-10 (N30b-25; owner half is OPEN-GAUNT-1, N41-10 and N38b-26) | open | N30b-25 |
+| OPEN-GROUND-2 | Whether any bench hardware (the six optional bench packages) is acquired | None; Reality stays `no-claim` | Project lead; a question for the owner | nothing; decided by owner: Owner decision record ADR-PROG-07 (N30b-26; owner packet N41-10) | open | N30b-26 |
+| OPEN-GROUND-3 | Calibration expiry by age and operating hours | 90 days or 200 operating hours, whichever comes first, and always on part replacement | Ground lead | blocks GATE-GROUND-10; decided by gate: GATE-GROUND-10 (N30b-27) | open | N30b-27 |
+| OPEN-GROUND-4 | The exchange rate between operator time and GPU-seconds in the experiment table | Real episodes are recommended, never scheduled, and no rate is assumed | Project lead | nothing; decided by adr: Carried in considerations of N30b-09 and N30b-08 (the experiment table it concerns is BD-351) | open | carried in considerations |
+| OPEN-GROUND-5 | Who is the authenticated authority that could promote a sibling's estimated candidate | Nobody; every Ground output stays `Estimated` | Lemma lead | blocks Any Ground output above `Estimated`; decided by adr: Ground authority decision record (N30b-28) | open | N30b-28 |
 
 ## HAB
 
@@ -249,6 +291,16 @@ Generated from `registries/open.toml` (`frob.open/1`); do not edit by hand.
 | OPEN-TENFOLD-7 | Incumbent licences: whether each permits publishing a comparison, and what the kit may carry | Revisions and fetch instructions only; an incumbent whose licence forbids publication is replaced by the next strongest, and the replacement is printed | Project lead | blocks GATE-TENFOLD-01; decided by adr: Licence review decision record for GATE-TENFOLD-01 (N39b-32) | open | N39b-32 |
 | OPEN-TENFOLD-8 | Ratification of the thresholds 3 and 10, the guard floor 5, the tie factor 1.5, the margin 0.05 and the limit of four confirmatory cells | As written | Owner | blocks The first suite hash; decided by owner: Owner decision packet N41-15 (with N39b-33) | open | N41-15 |
 | OPEN-TENFOLD-9 | Whether arm D, the product's own layer over an incumbent engine, is built | Not built unless arm C ties on a stratum | Tether lead | nothing; decided by adr: Carried in considerations of N39a-21 and N39b-07 (the arms epic is BD-430) | open | carried in considerations |
+
+## TETHER
+
+| Identifier | Question | Default | Owner | Blocks / Decided By | Status | Deciding Bead |
+|---|---|---|---|---|---|---|
+| OPEN-TETHER-1 | Decided with OPEN-SUITE-2 by the owner on 2026-11-22 and kept as a recorded decision. The question was whether `frob-mcp` can link handler crates in process | Decision: `frob-mcp` is a member of the core graph and runs verbs in process, once the upstream work item FD-FMCP-01 has brought fastmcp_rust onto T; KILL-MCP's fallbacks if the admission INT-FMCP-01 cannot pass | Tether lead | blocks INT-FMCP-01; decided by owner: Owner decision on 2026-11-22 with OPEN-SUITE-2 (docs/adr/ADR-OPEN-SUITE-2.md); confirmed by INT-FMCP-01 (N41-14) | decided (docs/adr/ADR-OPEN-SUITE-2.md) | N41-14 |
+| OPEN-TETHER-2 | Whether the agent harnesses in use speak one of the two protocol eras the library serves, and act on catalog-changed notifications | Static clusters by launch flag, plus `verb_invoke` | Tether lead | blocks GATE-TETHER-12; decided by gate: GATE-TETHER-12 (N32a-12) | open | N32a-12 |
+| OPEN-TETHER-3 | The default and maximum of `sync_wait_ms`, against measured agent turn time and measured verb latency | 5,000 and 30,000 | Tether lead | blocks GATE-TETHER-13; decided by gate: GATE-TETHER-13 (N32a-33) | open | N32a-33 |
+| OPEN-TETHER-4 | The slot reserve, per-environment job cap, quantum and ageing period of the daemon's dispatch, from the M2 queue trace | 5%, 64, 5 s, 600 s | Daemon lead | blocks GATE-TETHER-10; decided by gate: GATE-TETHER-10 from the M2 queue trace (N32a-22) | open | N32a-22 |
+| OPEN-TETHER-5 | Whether the peer link between the two machines earns its upkeep | Standalone machines | Owner | blocks M4; decided by owner: Owner decision record ADR-PROG-12 (owner packet N41-12; engineering N32a-34) | open | N41-12 |
 
 ## TRAC
 

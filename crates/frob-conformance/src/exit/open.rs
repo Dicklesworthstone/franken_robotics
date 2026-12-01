@@ -2387,6 +2387,54 @@ pub fn check_sandboxed_reward_term_allowed(reg: &OpenRegister) -> Result<(), Ope
     ))
 }
 
+/// Claim check for `OPEN-GROUND-5` (`N41-OPEN6`, §30.23): while `OPEN-GROUND-5` is not
+/// `decided`, no authenticated authority can promote a sibling's estimated candidate, so every
+/// Ground output stays at `Estimated` (or `no-claim`/`synthetic`); any label above `Estimated`
+/// is refused. A register without the row fails closed too.
+pub fn check_ground_output_promotion_allowed(
+    reg: &OpenRegister,
+    claimed_tier: &str,
+) -> Result<(), OpenLoadError> {
+    let lower = claimed_tier.trim().to_ascii_lowercase();
+    if matches!(lower.as_str(), "estimated" | "no-claim" | "synthetic") {
+        return Ok(());
+    }
+    let status = reg.resolve("OPEN-GROUND-5").map(|row| row.status);
+    if status == Some(OpenStatus::Decided) {
+        return Ok(());
+    }
+    Err(OpenLoadError::new(
+        OPEN_PATH,
+        Some("OPEN-GROUND-5"),
+        2,
+        HarnessReason::OpenDefaultAddsClaim,
+        format!(
+            "a Ground output labelled `{claimed_tier}` (above `Estimated`) is refused while OPEN-GROUND-5 is `{}` (default: nobody; every Ground output stays `Estimated`)",
+            status.map_or("absent", OpenStatus::as_str)
+        ),
+    ))
+}
+
+/// Claim check for `OPEN-FOUNDRY-4` (`N41-OPEN6`, §31.20): while `OPEN-FOUNDRY-4` is not
+/// `decided`, printed parts carry `fatigue: no-claim`, so any fatigue claim on a printed part
+/// is refused. A register without the row fails closed too.
+pub fn check_printed_part_fatigue_claim_allowed(reg: &OpenRegister) -> Result<(), OpenLoadError> {
+    let status = reg.resolve("OPEN-FOUNDRY-4").map(|row| row.status);
+    if status == Some(OpenStatus::Decided) {
+        return Ok(());
+    }
+    Err(OpenLoadError::new(
+        OPEN_PATH,
+        Some("OPEN-FOUNDRY-4"),
+        2,
+        HarnessReason::OpenDefaultAddsClaim,
+        format!(
+            "a fatigue claim on a printed part is refused while OPEN-FOUNDRY-4 is `{}` (default: `fatigue: no-claim` for printed parts)",
+            status.map_or("absent", OpenStatus::as_str)
+        ),
+    ))
+}
+
 fn read_removed_capability_from_adr(root: &Path, row: &OpenQuestionRow) -> String {
     if let Some(path) = resolve_adr_file(root, &row.adr)
         && let Ok(text) = fs::read_to_string(&path)

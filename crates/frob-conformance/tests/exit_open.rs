@@ -221,13 +221,22 @@ fn loads_fixture_registry() {
 #[test]
 fn partial_register_loads_without_rule_8() {
     // Plain load applies rules 1..7 and 9 only so N41-OPEN1..8 can land incrementally,
-    // including the committed empty seed registries/open.toml at N41-03.
-    let real = workspace_root();
-    let empty_reg = load_register(&real).expect("committed empty registries/open.toml must load");
+    // including an empty seed register and partial live workspace registers.
+    let empty_root = seed_scratch_workspace("empty-seed", "schema = \"frob.open/1\"\n");
+    let empty_reg = load_register(&empty_root).expect("empty seed registries/open.toml must load");
     assert_eq!(empty_reg.rows.len(), 0);
     let err = check_complete(&empty_reg).expect_err("empty register must fail rule 8");
     assert_eq!(err.rule, 8);
     assert_eq!(err.reason, HarnessReason::OpenRuleBroken);
+
+    let real = workspace_root();
+    let live_reg = load_register(&real).expect("committed registries/open.toml must load cleanly");
+    if live_reg.rows.len() < EXPECTED_TOTAL_ROWS {
+        let live_err =
+            check_complete(&live_reg).expect_err("partial live register must fail rule 8");
+        assert_eq!(live_err.rule, 8);
+        assert_eq!(live_err.reason, HarnessReason::OpenRuleBroken);
+    }
 
     let raw = fs::read_to_string(fixture_conforming_path()).expect("read conforming.toml");
     let root = seed_scratch_workspace("partial", &raw);

@@ -1,9 +1,352 @@
 # FrankenRobotics open-question register (schema frob.open/1, N41-03, §42).
 #
-# Starts schema-valid and empty at N41-03; the 161 rows (147 subsystem + program
-# and 14 adopted from Gauntlet and ten-fold) are populated incrementally by
-# N41-OPEN1 through N41-OPEN8. Plain load enforces rules 1..7 and 9;
-# `open_questions check --complete` enforces rule 8 (161 rows, 4 settled, 4 confirmed).
+# Populated incrementally by N41-OPEN1 through N41-OPEN8 (161 rows total: 147
+# subsystem + program and 14 adopted from Gauntlet and ten-fold). Plain load
+# enforces rules 1..7 and 9; `open_questions check --complete` enforces rule 8.
 # Written strictly in the frob-core::registry::toml subset (N34p2-01).
 
 schema = "frob.open/1"
+
+# ============================================================================
+# Part 1 (N41-OPEN1): Lemma (6), Marrow (3), Skeleton (4, 1 closed), Sinew (4)
+# ============================================================================
+
+[[open]]
+id = "OPEN-LEMMA-1"
+question = "Memory and time to re-check one theorem's closure with FrankenLean"
+owner = "Lemma lead"
+default = "Measure before any claim"
+default_effect = "removes-claim"
+decided_by = { kind = "gate", ref = "INT-FLN-01" }
+blocks = ["INT-FLN-01"]
+deadline = "M5"
+asked_at = "M4"
+note = "Admission gate INT-FLN-01 settles the closure budget"
+tracked_by = ""
+decision_bead = "N12-23"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-LEMMA-2"
+question = "Whether the reflectors' soundness theorems have closures that avoid the blocked Mathlib modules"
+owner = "Lemma lead"
+default = "Specifications are stated in elementary form, without analysis modules"
+default_effect = "removes-capability"
+decided_by = { kind = "gate", ref = "GATE-LEMMA-05" }
+blocks = ["GATE-LEMMA-05"]
+deadline = "M5"
+asked_at = "M4"
+note = ""
+tracked_by = ""
+decision_bead = "N12-26"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-LEMMA-3"
+question = "The cost of kernel evaluation on exact rationals at specimen size"
+owner = "Lemma lead"
+default = "Reflection is limited to specimens that fit the budget"
+default_effect = "removes-capability"
+decided_by = { kind = "gate", ref = "GATE-LEMMA-05" }
+blocks = ["GATE-LEMMA-05"]
+deadline = "M5"
+asked_at = "M4"
+note = ""
+tracked_by = ""
+decision_bead = "N12-27"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-LEMMA-4"
+question = "Whether one auditor is enough, or a family certificate needs a second independent checker (FrankenSim's fs-checker, or FrankenSymPy's capsule consumer for polynomial kinds)"
+owner = "Lemma lead"
+default = "One auditor with the mutation suite of GATE-LEMMA-03"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "gate", ref = "GATE-LEMMA-04" }
+blocks = ["GATE-LEMMA-04"]
+deadline = "M4"
+asked_at = "M3"
+note = "GATE-LEMMA-04 M4 repeated family-certificate part"
+tracked_by = ""
+decision_bead = "N12-29"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-LEMMA-5"
+question = "Whether certificates change any design decision"
+owner = "Lemma lead"
+default = "Counted in the phase ledger of the ten-fold test; if the count is zero, Lemma is evidence quality only and stays off the critical path"
+default_effect = "removes-claim"
+decided_by = { kind = "measurement", ref = "M7 tournament phase ledger" }
+blocks = ["M7 tournament"]
+deadline = "M7"
+asked_at = "M6"
+note = "Collected from M1 by the decision-effect ledger"
+tracked_by = ""
+decision_bead = "N12-12"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-LEMMA-6"
+question = "Whether the Mathlib module that holds the orbit-counting lemma of theorem card T-24 re-checks in FrankenLean at the pinned commit"
+owner = "Lemma lead"
+default = "Cited only after a recorded re-check; until then the count is Tested"
+default_effect = "labels-result"
+decided_by = { kind = "gate", ref = "GATE-LEMMA-02" }
+blocks = ["GATE-LEMMA-02"]
+deadline = "M5"
+asked_at = "M4"
+note = ""
+tracked_by = ""
+decision_bead = "N12-25"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-MARROW-1"
+question = "Whether to canonicalize quaternion sign in stored state"
+owner = "Marrow lead"
+default = "No; state stays continuous and observations use sign-invariant features"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "gate", ref = "GATE-MARROW-01" }
+blocks = ["GATE-MARROW-01"]
+deadline = "M1"
+asked_at = "M0"
+note = "GATE-MARROW-01 M1 complete law-table part"
+tracked_by = ""
+decision_bead = "N13-09"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-MARROW-2"
+question = "Whether exact field arithmetic extends to radial designs with n above 12"
+owner = "Marrow lead"
+default = "No; such designs are symmetric by construction, and imported ones use the tolerance route with a Tested label"
+default_effect = "labels-result"
+decided_by = { kind = "measurement", ref = "exact arithmetic benchmark" }
+blocks = ["nothing"]
+deadline = "none"
+asked_at = ""
+note = "Carried in considerations of N13-13 and BD-056"
+tracked_by = ""
+decision_bead = ""
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-MARROW-3"
+question = "Whether the exact fallback of guarded predicates may use 64-bit integers where a backend offers them"
+owner = "Marrow lead"
+default = "32-bit limbs everywhere, so the three backends run the same integer program"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "gate", ref = "GATE-MARROW-05" }
+blocks = ["GATE-MARROW-05"]
+deadline = "M2"
+asked_at = "M1"
+note = ""
+tracked_by = ""
+decision_bead = "N13-31"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-SKEL-1"
+question = "A text syntax for designs"
+owner = "Skeleton lead"
+default = "Closed by architecture decision ADR-SKEL-02: JSON is canonical and the S-expression view is lossless and optional"
+default_effect = "none"
+decided_by = { kind = "adr", ref = "ADR-SKEL-02" }
+blocks = ["nothing"]
+deadline = "none"
+asked_at = ""
+note = "Closed; tombstoned; the identifier is not reused; BD-057 carries the view"
+tracked_by = ""
+decision_bead = ""
+pending_decision_bead = false
+status = "closed"
+adr = "ADR-SKEL-02"
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-SKEL-2"
+question = "Where card prices come from, and under what licence"
+owner = "Project lead"
+default = "Prices are assumed, the cost budget is advisory, and --strict-data refuses a cost verdict"
+default_effect = "labels-result"
+decided_by = { kind = "owner", ref = "Owner data-source decision (N41-13)" }
+blocks = ["M5 build packet"]
+deadline = "M5"
+asked_at = "M4"
+note = "Asked of the owner with the other data-source questions; no gate before the build packet"
+tracked_by = ""
+decision_bead = "N41-13"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-SKEL-3"
+question = "How a task with continuous world parameters declares the finite family that preflight stage 8 searches"
+owner = "Arena lead"
+default = "The task's own randomization grid, recorded in the witness"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "measurement", ref = "preflight stage 8 funding review (N14b-17)" }
+blocks = ["preflight stage 8"]
+deadline = "M3"
+asked_at = "M2"
+note = "Before stage 8 is funded"
+tracked_by = ""
+decision_bead = "N14b-17"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-SKEL-4"
+question = "Whether the lattice fill needs anisotropy"
+owner = "Foundry lead"
+default = "Isotropic fraction only, with the assumption printed in the check report"
+default_effect = "removes-capability"
+decided_by = { kind = "measurement", ref = "Foundry lattice fabrication study" }
+blocks = ["nothing"]
+deadline = "none"
+asked_at = ""
+note = "Nothing before the fabrication work (none before M5); carried in considerations of BD-055"
+tracked_by = ""
+decision_bead = ""
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-SINEW-1"
+question = "Which real actuator parts ship in the catalogue, and under what data licence"
+owner = "Project lead"
+default = "Generic classes only"
+default_effect = "removes-capability"
+decided_by = { kind = "owner", ref = "Owner actuator catalogue decision (N15b-25)" }
+blocks = ["M4 actuator catalogue"]
+deadline = "M4"
+asked_at = "M3"
+note = "Asked of the owner at M3, one milestone before its M4 deadline, with the sensor-card and film-table questions; nothing before M4"
+tracked_by = ""
+decision_bead = "N15b-25"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-SINEW-2"
+question = "The default Stribeck shape and stiction velocity ε on batched tiers"
+owner = "Sinew lead"
+default = "The rational shape and ε = 10⁻³ rad/s, both overridable by a card"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "gate", ref = "GATE-SINEW-04" }
+blocks = ["GATE-SINEW-04"]
+deadline = "M2"
+asked_at = "M1"
+note = "GATE-SINEW-04 M2 batched-tiers part"
+tracked_by = ""
+decision_bead = "N15b-26"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-SINEW-3"
+question = "Whether iron loss is on by default at actuator level L2"
+owner = "Sinew lead"
+default = "On when the card gives coefficients; otherwise zero, with the flag iron loss not modelled on every result"
+default_effect = "labels-result"
+decided_by = { kind = "gate", ref = "GATE-SINEW-05" }
+blocks = ["GATE-SINEW-05"]
+deadline = "M1"
+asked_at = "M0"
+note = ""
+tracked_by = ""
+decision_bead = "N15b-27"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false
+
+[[open]]
+id = "OPEN-SINEW-4"
+question = "Whether the second polarization pair of the battery model on the referee is composed from existing FrankenSim circuit elements or needs an upstream change"
+owner = "Airlock lead"
+default = "Open the upstream work item (FD-FSIM-21); an in-house f64 reference until it lands"
+default_effect = "keeps-conservative-value"
+decided_by = { kind = "measurement", ref = "admission test for fs-phs" }
+blocks = ["fs-phs admission test"]
+deadline = "M1"
+asked_at = "M0"
+note = "Opens upstream work item FD-FSIM-21 if existing FrankenSim circuit elements are insufficient"
+tracked_by = ""
+decision_bead = "N15b-28"
+pending_decision_bead = false
+status = "open"
+adr = ""
+decision_digest = ""
+aliases = []
+confirmed_by_gate_register = false

@@ -329,21 +329,39 @@ impl AnalyticalModuleKind {
                     });
                 }
                 // Compile exact piecewise-linear secant approximation of f(v) = v^2 / (2 * d_min)
-                // clamped at a_max over sorted non-negative knots v_0 < v_1 < ... < v_K.
+                // clamped at a_max over sorted, strictly increasing non-negative knots v_0 < ... < v_K.
                 // Input: [v_mps].
                 let mut knots = v_knots.clone();
                 knots.sort_by(f64::total_cmp);
+                if knots.windows(2).any(|w| w[1] <= w[0]) {
+                    return Err(WeightsError::NonFinite {
+                        context: "StoppingDistance requires strictly distinct speed knots"
+                            .to_owned(),
+                    });
+                }
                 let mut slopes = Vec::with_capacity(knots.len() - 1);
                 let mut max_err = 0.0_f64;
                 for i in 0..(knots.len() - 1) {
                     let v0 = knots[i];
                     let v1 = knots[i + 1];
-                    let dv = (v1 - v0).max(1e-9);
+                    let dv = v1 - v0;
                     let f0 = (v0 * v0) / (2.0 * *d_min_m);
                     let f1 = (v1 * v1) / (2.0 * *d_min_m);
-                    slopes.push((f1 - f0) / dv);
-                    // Max quadratic secant error on [v0, v1] is (v1 - v0)^2 / (16 * d_min).
-                    let seg_err = (dv * dv) / (16.0 * *d_min_m);
+                    let slope = (f1 - f0) / dv;
+                    if !slope.is_finite() {
+                        return Err(WeightsError::NonFinite {
+                            context: "StoppingDistance secant slope overflow".to_owned(),
+                        });
+                    }
+                    slopes.push(slope);
+                    // Exact max quadratic secant error for f(v) = v^2 / (2 * d_min) on [v0, v1]:
+                    // f''(v) = 1 / d_min => sup |L(v) - f(v)| = f'' * dv^2 / 8 = dv^2 / (8 * d_min).
+                    let seg_err = (dv * dv) / (8.0 * *d_min_m);
+                    if !seg_err.is_finite() {
+                        return Err(WeightsError::NonFinite {
+                            context: "StoppingDistance error bound overflow".to_owned(),
+                        });
+                    }
                     if seg_err > max_err {
                         max_err = seg_err;
                     }
@@ -677,6 +695,11 @@ pub fn apply_surgical_patch(
                     ],
                 });
             }
+            if trigger_biases.iter().any(|b| !b.is_finite()) {
+                return Err(WeightsError::NonFinite {
+                    context: "DormantNeuronInject trigger_biases".to_owned(),
+                });
+            }
             let mut seen_neurons = BTreeSet::new();
             for &n_idx in neuron_indices {
                 if !seen_neurons.insert(n_idx) {
@@ -836,7 +859,17 @@ pub fn apply_surgical_patch(
             trigger_biases,
             action_deltas,
         } => {
-            if trigger_biases.len() != trigger_weights.rows
+            if slot_name.trim().is_empty() {
+                return Err(WeightsError::ShapeMismatch {
+                    context: "SafeResidualSlot slot_name cannot be empty".to_owned(),
+                    expected: vec![1],
+                    observed: vec![0],
+                });
+            }
+            if trigger_weights.rows == 0
+                || trigger_weights.cols == 0
+                || action_deltas.rows == 0
+                || trigger_biases.len() != trigger_weights.rows
                 || action_deltas.cols != trigger_weights.rows
             {
                 return Err(WeightsError::ShapeMismatch {
@@ -845,10 +878,25 @@ pub fn apply_surgical_patch(
                     observed: vec![trigger_biases.len(), action_deltas.cols],
                 });
             }
-            if trigger_biases.iter().any(|x| !x.is_finite()) {
+            if trigger_biases.iter().any(|x| !x.is_finite())
+                || trigger_weights.data.iter().any(|x| !x.is_finite())
+                || action_deltas.data.iter().any(|x| !x.is_finite())
+            {
                 return Err(WeightsError::NonFinite {
-                    context: format!("SafeResidualSlot `{slot_name}` trigger_biases"),
+                    context: format!("SafeResidualSlot `{slot_name}` weights/biases"),
                 });
+            }
+            let k_w = format!("residual_slot.{slot_name}.trigger_weight");
+            let k_b = format!("residual_slot.{slot_name}.trigger_bias");
+            let k_a = format!("residual_slot.{slot_name}.action_delta");
+            for key in [&k_w, &k_b, &k_a] {
+                if parent.tensors.contains_key(key) {
+                    return Err(WeightsError::PatchConflictDetected {
+                        tensor: key.clone(),
+                        cosine_overlap: 1.0,
+                        threshold: 0.0,
+                    });
+                }
             }
             if let Some(fail_twins) = ctx.cosmetic_failure_twins {
                 let safe_twins = ctx.physical_safe_twins.unwrap_or(&[]);
@@ -915,9 +963,6 @@ pub fn apply_surgical_patch(
             frob_sq +=
                 trigger_weights.frobenius_norm().powi(2) + action_deltas.frobenius_norm().powi(2);
 
-            let k_w = format!("residual_slot.{slot_name}.trigger_weight");
-            let k_b = format!("residual_slot.{slot_name}.trigger_bias");
-            let k_a = format!("residual_slot.{slot_name}.action_delta");
             patched.tensors.insert(k_w.clone(), t_w.clone());
             patched.tensors.insert(k_b.clone(), t_b.clone());
             patched.tensors.insert(k_a.clone(), t_a.clone());
@@ -958,10 +1003,24 @@ pub fn apply_surgical_patch(
                     observed: t.shape.clone(),
                 });
             }
+            if u.data.iter().any(|x| !x.is_finite())
+                || sigma.iter().any(|x| !x.is_finite())
+                || v.data.iter().any(|x| !x.is_finite())
+            {
+                return Err(WeightsError::NonFinite {
+                    context: format!("RankKCausalEdit factors for `{tensor}`"),
+                });
+            }
             let mut u_sig = Matrix::zeros(m, k);
             for r in 0..m {
                 for j in 0..k {
-                    u_sig.set(r, j, u.get(r, j) * sigma[j]);
+                    let prod = u.get(r, j) * sigma[j];
+                    if !prod.is_finite() {
+                        return Err(WeightsError::NonFinite {
+                            context: format!("RankKCausalEdit u * sigma overflow for `{tensor}`"),
+                        });
+                    }
+                    u_sig.set(r, j, prod);
                 }
             }
             let mut delta_mat = u_sig.matmul(&v.transpose())?;
@@ -1036,10 +1095,20 @@ pub fn apply_surgical_patch(
             let cols = t.shape[1];
             let base = t.to_f64_vec()?;
             let mut delta = vec![0.0; base.len()];
+            let mut seen_neurons = BTreeSet::new();
             for (&n_idx, &scale) in neuron_indices.iter().zip(scale_factors.iter()) {
                 if !scale.is_finite() {
                     return Err(WeightsError::NonFinite {
                         context: format!("NeuronSteerClamp `{tensor}` scale_factor"),
+                    });
+                }
+                if !seen_neurons.insert(n_idx) {
+                    return Err(WeightsError::ShapeMismatch {
+                        context: format!(
+                            "NeuronSteerClamp `{tensor}` duplicate neuron index {n_idx}"
+                        ),
+                        expected: vec![seen_neurons.len()],
+                        observed: vec![neuron_indices.len()],
                     });
                 }
                 if n_idx >= rows {
@@ -1053,7 +1122,13 @@ pub fn apply_surgical_patch(
                 }
                 for c in 0..cols {
                     let pos = n_idx * cols + c;
-                    delta[pos] = base[pos] * (scale - 1.0);
+                    let d = base[pos] * (scale - 1.0);
+                    if !d.is_finite() {
+                        return Err(WeightsError::NonFinite {
+                            context: format!("NeuronSteerClamp `{tensor}` delta overflow"),
+                        });
+                    }
+                    delta[pos] = d;
                 }
             }
             let report = check_ulp_fidelity(tensor, &base, &delta, t.dtype)?;
@@ -1070,8 +1145,26 @@ pub fn apply_surgical_patch(
         }
 
         SurgicalOperator::AnalyticalWeightCompile { slot_name, module } => {
+            if slot_name.trim().is_empty() {
+                return Err(WeightsError::ShapeMismatch {
+                    context: "AnalyticalWeightCompile slot_name cannot be empty".to_owned(),
+                    expected: vec![1],
+                    observed: vec![0],
+                });
+            }
             let compiled = module.compile()?;
             for layer in &compiled.head.layers {
+                let kw = format!("analytical.{slot_name}.{}.weight", layer.name);
+                let kb = format!("analytical.{slot_name}.{}.bias", layer.name);
+                for key in [&kw, &kb] {
+                    if parent.tensors.contains_key(key) {
+                        return Err(WeightsError::PatchConflictDetected {
+                            tensor: key.clone(),
+                            cosine_overlap: 1.0,
+                            threshold: 0.0,
+                        });
+                    }
+                }
                 let tw = TensorData::from_f64(
                     vec![layer.weight.rows, layer.weight.cols],
                     &layer.weight.data,
@@ -1081,8 +1174,6 @@ pub fn apply_surgical_patch(
                     TensorData::from_f64(vec![layer.bias.len()], &layer.bias, TensorDtype::F32)?;
                 params_modified += (tw.numel() + tb.numel()) as u64;
                 frob_sq += layer.weight.frobenius_norm().powi(2);
-                let kw = format!("analytical.{slot_name}.{}.weight", layer.name);
-                let kb = format!("analytical.{slot_name}.{}.bias", layer.name);
                 patched.tensors.insert(kw.clone(), tw.clone());
                 patched.tensors.insert(kb.clone(), tb.clone());
                 appended_tensors.insert(kw, tw);
@@ -1158,12 +1249,14 @@ pub fn max_pairwise_cosine_overlap(patches: &[WeightPatch]) -> Result<f64, Weigh
                         });
                     }
                     if ni > 0.0 && nj > 0.0 {
-                        let cos = (dot / (ni * nj)).abs();
-                        if !cos.is_finite() {
+                        let raw_cos = (dot / (ni * nj)).abs();
+                        if !raw_cos.is_finite() {
                             return Err(WeightsError::NonFinite {
                                 context: format!("compose_patches cosine for `{name}`"),
                             });
                         }
+                        // Clamp IEEE-754 rounding overshoot (e.g. 1.0 + 2e-16 on parallel vectors) to 1.0.
+                        let cos = raw_cos.min(1.0);
                         if cos > worst {
                             worst = cos;
                         }
@@ -1214,8 +1307,14 @@ pub fn compose_patches(
                         });
                     }
                     if ni > 0.0 && nj > 0.0 {
-                        let cos = (dot / (ni * nj)).abs();
-                        if !cos.is_finite() || cos > max_cosine_overlap {
+                        let raw_cos = (dot / (ni * nj)).abs();
+                        if !raw_cos.is_finite() {
+                            return Err(WeightsError::NonFinite {
+                                context: format!("compose_patches cosine for `{name}`"),
+                            });
+                        }
+                        let cos = raw_cos.min(1.0);
+                        if cos > max_cosine_overlap {
                             return Err(WeightsError::PatchConflictDetected {
                                 tensor: name.clone(),
                                 cosine_overlap: cos,
@@ -1643,5 +1742,121 @@ mod tests {
         let (_, pb) = apply_surgical_patch(&parent, &op_b, &no_ctx).unwrap();
         let cos = max_pairwise_cosine_overlap(&[pa, pb]).unwrap();
         assert!((cos - 0.2).abs() < 1e-12, "got cos={cos}");
+    }
+
+    #[test]
+    fn stopping_distance_error_bound_matches_exact_midpoint_and_rejects_duplicate_knots() {
+        let dup_err = AnalyticalModuleKind::StoppingDistance {
+            a_max_mps2: 8.0,
+            d_min_m: 10.0,
+            v_knots: vec![0.0, 5.0, 5.0, 10.0],
+        }
+        .compile()
+        .unwrap_err();
+        assert!(matches!(dup_err, WeightsError::NonFinite { .. }));
+
+        // On [12, 15] with d_min = 10, f(v) = v^2 / 20 has midpoint error (3^2)/(8*10) = 0.1125.
+        let compiled = AnalyticalModuleKind::StoppingDistance {
+            a_max_mps2: 20.0,
+            d_min_m: 10.0,
+            v_knots: vec![0.0, 12.0, 15.0],
+        }
+        .compile()
+        .unwrap();
+        // Widest segment is [0, 12] -> 144 / 80 = 1.8.
+        assert!((compiled.max_pwl_error_bound - 1.8).abs() < 1e-12);
+        let mid_6 = compiled.head.forward(&[6.0]).unwrap()[0];
+        let exact_6 = 36.0 / 20.0;
+        let err_6 = (mid_6 - exact_6).abs();
+        assert!((err_6 - 1.8).abs() < 1e-12, "got err_6={err_6}");
+        assert!(err_6 <= compiled.max_pwl_error_bound + 1e-12);
+    }
+
+    #[test]
+    fn compose_and_bisect_tolerate_parallel_vectors_without_ieee754_overshoot() {
+        let mut tensors = BTreeMap::new();
+        tensors.insert(
+            "w".to_owned(),
+            TensorData::from_f64(vec![1, 3], &[1.0, 1.0, 1.0], TensorDtype::F64).unwrap(),
+        );
+        let parent = SafeTensorsArchive {
+            metadata: BTreeMap::new(),
+            tensors,
+        };
+        let ctx = PatchContext {
+            target_scope: EditTargetScope::ActionHead,
+            kill_wsp_brick_active: false,
+            anchor_bank: None,
+            tikhonov_lambda: 1e-3,
+            max_anchor_leakage: 1.0,
+            symmetry: None,
+            dormancy_receipt: None,
+            cosmetic_failure_twins: None,
+            physical_safe_twins: None,
+            min_cosmetic_margin: 0.05,
+        };
+        // [1, 1, 1] has dot / (sqrt(3)*sqrt(3)) = 1.0000000000000002 in IEEE-754 before clamping.
+        let op = SurgicalOperator::RankKCausalEdit {
+            tensor: "w".to_owned(),
+            u: Matrix::from_vec(1, 1, vec![1.0]).unwrap(),
+            sigma: vec![0.5],
+            v: Matrix::from_vec(3, 1, vec![1.0, 1.0, 1.0]).unwrap(),
+        };
+        let (_, p1) = apply_surgical_patch(&parent, &op, &ctx).unwrap();
+        let (_, p2) = apply_surgical_patch(&parent, &op, &ctx).unwrap();
+        assert!(max_pairwise_cosine_overlap(&[p1.clone(), p2.clone()]).unwrap() <= 1.0);
+        assert!(compose_patches(&parent, &[p1.clone(), p2.clone()], 1.0).is_ok());
+
+        let bis = bisect_patches(&parent, &[p1, p2], |cand| {
+            cand.tensors["w"].to_f64_vec().unwrap()[0] < 1.8
+        })
+        .unwrap();
+        assert_eq!(bis.offending_index, Some(1));
+        assert!(bis.excision_restores_pass);
+    }
+
+    #[test]
+    fn operators_reject_duplicate_steer_neurons_and_slot_name_collisions() {
+        let mut tensors = BTreeMap::new();
+        tensors.insert(
+            "w".to_owned(),
+            TensorData::from_f64(vec![2, 2], &[1.0, 2.0, 3.0, 4.0], TensorDtype::F64).unwrap(),
+        );
+        let parent = SafeTensorsArchive {
+            metadata: BTreeMap::new(),
+            tensors,
+        };
+        let ctx = PatchContext {
+            target_scope: EditTargetScope::ActionHead,
+            kill_wsp_brick_active: false,
+            anchor_bank: None,
+            tikhonov_lambda: 1e-3,
+            max_anchor_leakage: 1.0,
+            symmetry: None,
+            dormancy_receipt: None,
+            cosmetic_failure_twins: None,
+            physical_safe_twins: None,
+            min_cosmetic_margin: 0.05,
+        };
+
+        let dup_steer = SurgicalOperator::NeuronSteerClamp {
+            tensor: "w".to_owned(),
+            neuron_indices: vec![0, 0],
+            scale_factors: vec![0.5, 0.8],
+        };
+        assert!(matches!(
+            apply_surgical_patch(&parent, &dup_steer, &ctx),
+            Err(WeightsError::ShapeMismatch { .. })
+        ));
+
+        let slot = SurgicalOperator::SafeResidualSlot {
+            slot_name: "dup_slot".to_owned(),
+            trigger_weights: Matrix::from_vec(1, 2, vec![1.0, 0.0]).unwrap(),
+            trigger_biases: vec![-1.0],
+            action_deltas: Matrix::from_vec(2, 1, vec![0.5, -0.5]).unwrap(),
+        };
+        let (once, _) = apply_surgical_patch(&parent, &slot, &ctx).unwrap();
+        let err = apply_surgical_patch(&once, &slot, &ctx).unwrap_err();
+        assert_eq!(err.refusal_code(), "FROB-REF-506");
     }
 }

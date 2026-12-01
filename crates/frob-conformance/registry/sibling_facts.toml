@@ -1,0 +1,427 @@
+# FrankenRobotics sibling fact registry (bead N33a-09, §33 preamble, §33.2–§33.4, §16.4).
+# Schema: frob.sibling-facts/1 (strict frob_core::registry::toml subset; no TOML floats).
+#
+# Identifiers (`SF-<REPO>-<nnn>`) are stable and append-only: never renumber or reuse.
+# Every row belongs to a `sheet` ("suite" from N33a-09, "foundation" from N00-16, etc.),
+# carries a non-empty `consequence`, and is re-read at the pinned commit through `git show` /
+# `git ls-tree` whenever a sibling checkout is dirty or off-pin.
+
+schema = "frob.sibling-facts/1"
+
+[[fact]]
+id = "SF-FSIM-001"
+repo = "frankensim"
+kind = "git-log-count"
+path = "crates/fs-mbd"
+window_days = 30
+read = { value = "409 commits on 17 distinct days", date = "2026-11-21", rev = "483d09c682f2" }
+cited_by = ["BET-04", "KILL-FSIM"]
+posture = "volatile FrankenSim crates stay behind frob-fsim airlock; pin-move churn is tracked beside N33a-10 breakage share"
+sheet = "suite"
+label = "FACT"
+consequence = "High churn in fs-mbd motivates the frob-fsim airlock (ADR-SUITE-01), BET-04 breakage tracking, and KILL-FSIM effort monitoring (N33a-10)."
+
+[[fact]]
+id = "SF-FSIM-002"
+repo = "frankensim"
+kind = "constant"
+path = "crates/fs-ports/src/component.rs"
+pattern = "pub const COMPONENT_CONTRACT_VERSION: u16 = (\\d+)"
+read = { value = "0", date = "2026-11-21", rev = "483d09c682f2" }
+cited_by = ["INT-FSIM-01", "ADR-SUITE-01"]
+posture = "PortSystem adapter isolates frob-fsim from unfrozen fs-ports component contract version 0"
+sheet = "suite"
+label = "FACT"
+consequence = "The PortSystem adapter (N33a-15) shields core crates while COMPONENT_CONTRACT_VERSION remains 0; a bump to >= 1 triggers adapter review."
+
+[[fact]]
+id = "SF-FSIM-003"
+repo = "frankensim"
+kind = "lock-entry"
+path = "constellation.lock"
+pattern = "asupersync"
+read = { value = "0.5.0 (7a0f2f55047c9405118d1717c74e51c27ec95196)", date = "2026-11-21", rev = "483d09c682f2" }
+cited_by = ["INT-ASUP-01", "INT-FSIM-01"]
+posture = "core workspace patches asupersync to ../asupersync and ignores stale sibling constellation.lock pins"
+sheet = "suite"
+label = "FACT"
+consequence = "FrankenSim constellation.lock lags Cargo.lock on asupersync; INT-ASUP-01 and INT-FSIM-01 require a single unified asupersync package."
+
+[[fact]]
+id = "SF-FSIM-004"
+repo = "frankensim"
+kind = "lock-entry"
+path = "Cargo.lock"
+pattern = "asupersync"
+read = { value = "0.6.2 (path)", date = "2026-11-21", rev = "483d09c682f2" }
+cited_by = ["INT-ASUP-01", "INT-FSIM-01"]
+posture = "core Cargo.toml [patch] aligns FrankenSim's path asupersync with the core workspace pin"
+sheet = "suite"
+label = "FACT"
+consequence = "FrankenSim resolves asupersync by path while its constellation.lock pins an older revision; INT-ASUP-01 verifies single-package resolution."
+
+[[fact]]
+id = "SF-FSIM-005"
+repo = "frankensim"
+kind = "attribute"
+path = "crates/fs-qty/src/lib.rs"
+pattern = "#!\\[feature\\(([^)]+)\\)\\]"
+read = { value = "generic_const_exprs", date = "2026-11-21", rev = "483d09c682f2" }
+cited_by = ["INT-TOOLCHAIN-01"]
+posture = "fs-qty is importable only in frob-core and frob-fsim so frob-units remains a cheap escape hatch if generic_const_exprs breaks"
+sheet = "suite"
+extra_sheets = ["foundation"]
+label = "FACT"
+consequence = "fs-qty requires nightly generic_const_exprs, tying workspace toolchain T (BD-031, INT-TOOLCHAIN-01) and motivating the frob-units escape hatch (N33a-12)."
+
+[[fact]]
+id = "SF-FSIM-006"
+repo = "frankensim"
+kind = "text-present"
+path = "crates/fs-la/build.rs"
+pattern = "FRANKENSIM_DEPGRAPH_RECEIPT"
+read = { value = "present", date = "2026-11-21", rev = "483d09c682f2" }
+cited_by = ["INT-FSIM-01"]
+posture = "core .cargo/config.toml sets FRANKENSIM_DEPGRAPH_SALT for dev builds; evidence builds pass FRANKENSIM_DEPGRAPH_RECEIPT (N33a-08)"
+sheet = "suite"
+label = "FACT"
+consequence = "fs-la/build.rs fails closed unless FRANKENSIM_DEPGRAPH_RECEIPT or FRANKENSIM_DEPGRAPH_SALT is set; N33a-08 and INT-FSIM-01 rely on its precedence."
+
+[[fact]]
+id = "SF-FSIM-007"
+repo = "frankensim"
+kind = "constant"
+path = "crates/fs-contact/src/sustained/solve.rs"
+pattern = "pub const MAX_CONTACTS: usize = (\\d+)"
+read = { value = "21", date = "2026-11-21", rev = "483d09c682f2" }
+cited_by = ["INT-FSIM-04", "INT-FSIM-07"]
+posture = "over-capacity contact sets refuse by name; capacity is a field of RefereeContact"
+sheet = "suite"
+extra_sheets = ["foundation"]
+label = "FACT"
+consequence = "The referee-coverage bet (BET-34) and the capacity field of RefereeContact in frob-fsim (N33a-14) lean on MAX_CONTACTS = 21."
+
+[[fact]]
+id = "SF-FSIM-008"
+repo = "frankensim"
+kind = "closure"
+path = "crates"
+scope = "other"
+crates = ["fs-mbd"]
+read = { value = "42 crates, 1570000 lines", date = "2026-11-21", rev = "483d09c682f2" }
+tolerance = "0.05"
+cited_by = ["INT-FSIM-01", "KILL-FSIM"]
+posture = "fs-mbd is confined behind frob-fsim feature referee so core crates never pull its 42-crate closure"
+sheet = "suite"
+label = "FACT"
+consequence = "fs-mbd compiles 42 other sibling crates (~1.57M library lines), driving cold-check cost under INT-FSIM-01 and KILL-FSIM."
+
+[[fact]]
+id = "SF-FSIM-009"
+repo = "frankensim"
+kind = "closure"
+path = "crates"
+scope = "total"
+crates = ["fs-mbd", "fs-mbd-material", "fs-contact", "fs-tribo", "fs-time", "fs-motion", "fs-ports", "fs-system", "fs-query", "fs-geom", "fs-rep-sdf", "fs-rep-mesh", "fs-rep-frep", "fs-scene", "fs-topo", "fs-io", "fs-ledger", "fs-session", "fs-package", "fs-recompute"]
+read = { value = "65 crates, 2060000 lines", date = "2026-11-21", rev = "483d09c682f2" }
+tolerance = "0.05"
+cited_by = ["INT-FSIM-01"]
+posture = "M1 default airlock features are restricted to referee, geometry, and ledger"
+sheet = "suite"
+label = "FACT"
+consequence = "The M1 airlock set (referee, geometry, ledger) pulls 65 crates (~2.06M lines), setting the INT-FSIM-01 cold-check budget."
+
+[[fact]]
+id = "SF-FSIM-010"
+repo = "frankensim"
+kind = "lock-entry"
+path = "Cargo.lock"
+pattern = "*"
+read = { value = "479 packages, 262 from registry", date = "2026-11-21", rev = "483d09c682f2" }
+cited_by = ["INT-FSIM-01"]
+posture = "core workspace tracks total and registry package counts in resolution receipts"
+sheet = "suite"
+label = "FACT"
+consequence = "FrankenSim's full Cargo.lock holds 479 packages (262 registry), bounding the dependency-footprint audit of INT-FSIM-01."
+
+[[fact]]
+id = "SF-FSIM-011"
+repo = "frankensim"
+kind = "lock-entry"
+path = "Cargo.lock"
+pattern = "nalgebra"
+read = { value = "0.35.0 (registry+https://github.com/rust-lang/crates.io-index)", date = "2026-11-21", rev = "483d09c682f2" }
+cited_by = ["INT-FSIM-01"]
+posture = "Franken-only describes direct core edges; transitive third-party crates from FrankenSim are recorded in INT-FSIM-01"
+sheet = "suite"
+label = "FACT"
+consequence = "Transitive nalgebra 0.35.0 in FrankenSim's closure clarifies that Franken-only governs direct edges, not hidden transitive crates."
+
+[[fact]]
+id = "SF-FSIM-012"
+repo = "frankensim"
+kind = "lock-entry"
+path = "Cargo.lock"
+pattern = "rayon"
+read = { value = "1.12.0 (registry+https://github.com/rust-lang/crates.io-index)", date = "2026-11-21", rev = "483d09c682f2" }
+cited_by = ["INT-FSIM-01"]
+posture = "rayon enters only transitively via FrankenSim; core execution uses asupersync"
+sheet = "suite"
+label = "FACT"
+consequence = "Transitive rayon 1.12.0 in FrankenSim's closure requires explicit admission tracking so core execution determinism stays isolated."
+
+[[fact]]
+id = "SF-FSIM-013"
+repo = "frankensim"
+kind = "line-count"
+path = "crates/fs-mbd"
+scope = "crate"
+read = { value = "291848", date = "2026-11-21", rev = "483d09c682f2" }
+tolerance = "0.05"
+cited_by = ["ADR-SUITE-01"]
+posture = "consume fs-mbd by path behind frob-fsim rather than forking or reimplementing 291k lines"
+sheet = "suite"
+label = "FACT"
+consequence = "fs-mbd's ~292k lines of Rust justify ADR-SUITE-01's consume-by-path airlock decision over reimplementation or forking."
+
+[[fact]]
+id = "SF-FSIM-014"
+repo = "frankensim"
+kind = "line-count"
+path = "crates/fs-contact"
+scope = "crate"
+read = { value = "146603", date = "2026-11-21", rev = "483d09c682f2" }
+tolerance = "0.05"
+cited_by = ["ADR-SUITE-01"]
+posture = "consume fs-contact by path behind frob-fsim rather than forking or reimplementing 146k lines"
+sheet = "suite"
+label = "FACT"
+consequence = "fs-contact's ~147k lines of Rust justify ADR-SUITE-01's consume-by-path referee decision."
+
+[[fact]]
+id = "SF-FSIM-015"
+repo = "frankensim"
+kind = "manifest-field"
+path = "crates/fs-control/Cargo.toml"
+pattern = "package.description"
+read = { value = "Sampled synchronous current control with physical three-phase voltage limits, actual-flux decoupling, and retryable anti-windup state.", date = "2026-11-21", rev = "483d09c682f2" }
+cited_by = ["INT-FSIM-01", "ADR-SUITE-01"]
+posture = "CurrentLoop adapter wraps fs-control solely for sampled motor current loops; whole-body control lives in FrankenRobotics"
+sheet = "suite"
+label = "FACT"
+consequence = "fs-control covers sampled motor current loops only, scoping the CurrentLoop adapter and keeping whole-body control in frob-control."
+
+[[fact]]
+id = "SF-FSIM-016"
+repo = "frankensim"
+kind = "text-absent"
+path = "crates/fs-mbd/src"
+pattern = "struct BatchedWorld|pub fn step_batch"
+read = { value = "not found at this commit", date = "2026-11-21", rev = "483d09c682f2" }
+cited_by = ["INT-FSIM-03"]
+posture = "FrankenRobotics builds its own batched Lie-algebraic rollout engine (frob-dyn) and uses fs-mbd strictly as single-instance f64 referee"
+sheet = "suite"
+label = "FACT"
+consequence = "fs-mbd lacks batched environments, scalar-generic differentiation, articulated adjoints, and built-in contact stepping; frob-dyn owns batched rollouts (INT-FSIM-03)."
+
+[[fact]]
+id = "SF-FSIM-017"
+repo = "frankensim"
+kind = "manifest-field"
+path = "crates/fs-g1-train/Cargo.toml"
+pattern = "dependencies.libm"
+read = { value = "0.2", date = "2026-11-21", rev = "483d09c682f2" }
+cited_by = ["ADR-SUITE-01"]
+posture = "standalone [workspace] crates consuming sibling path crates follow FrankenSim's own five out-of-workspace precedents including fs-g1-train"
+sheet = "suite"
+label = "FACT"
+consequence = "FrankenSim's standalone [workspace] precedents (including fs-g1-train depending only on libm) validate FrankenRobotics' separate-workspace annex design (ADR-SUITE-01)."
+
+[[fact]]
+id = "SF-FSIM-018"
+repo = "frankensim"
+kind = "text-present"
+path = "Cargo.toml"
+pattern = "Cargo ignores profile settings declared by path dependencies"
+read = { value = "present", date = "2026-11-21", rev = "483d09c682f2" }
+cited_by = ["INT-FSIM-01"]
+posture = "FrankenRobotics root Cargo.toml explicitly repeats [profile.dev.package.fsqlite*] opt-level = 1 overrides"
+sheet = "suite"
+label = "FACT"
+consequence = "Because Cargo does not propagate profiles from path dependencies, FrankenRobotics must mirror fsqlite profile overrides (INT-FSIM-01)."
+
+[[fact]]
+id = "SF-FSIM-019"
+repo = "frankensim"
+kind = "closure"
+path = "crates"
+scope = "delta"
+base_crates = ["fs-mbd", "fs-mbd-material", "fs-contact", "fs-tribo", "fs-time", "fs-motion", "fs-ports", "fs-system", "fs-query", "fs-geom", "fs-rep-sdf", "fs-rep-mesh", "fs-rep-frep", "fs-scene", "fs-topo", "fs-io", "fs-ledger", "fs-session", "fs-package", "fs-recompute"]
+crates = ["fs-spectral"]
+read = { value = "0 crates, 0 lines", date = "2026-11-21", rev = "483d09c682f2" }
+tolerance = "0.05"
+cited_by = ["INT-FSIM-01", "ADR-SUITE-01"]
+posture = "feature group spectral is isolated behind frob-fsim feature flags"
+sheet = "suite"
+label = "FACT"
+consequence = "Enabling spectral beyond the M1 set adds 0 additional crates to the FrankenSim compile closure (frob-fsim feature-group design)."
+
+[[fact]]
+id = "SF-FSIM-020"
+repo = "frankensim"
+kind = "closure"
+path = "crates"
+scope = "delta"
+base_crates = ["fs-mbd", "fs-mbd-material", "fs-contact", "fs-tribo", "fs-time", "fs-motion", "fs-ports", "fs-system", "fs-query", "fs-geom", "fs-rep-sdf", "fs-rep-mesh", "fs-rep-frep", "fs-scene", "fs-topo", "fs-io", "fs-ledger", "fs-session", "fs-package", "fs-recompute"]
+crates = ["fs-dfo", "fs-bo", "fs-ascent", "fs-archive", "fs-opt", "fs-sos", "fs-race", "fs-eproc", "fs-tropical", "fs-symmetry"]
+read = { value = "12 crates, 84000 lines", date = "2026-11-21", rev = "483d09c682f2" }
+tolerance = "0.05"
+cited_by = ["INT-FSIM-01", "ADR-SUITE-01"]
+posture = "feature group optimize is opt-in behind frob-fsim so M0/M1 builds avoid its +12 crates"
+sheet = "suite"
+label = "FACT"
+consequence = "Enabling optimize beyond the M1 set adds ~12 crates (~84k library lines), justifying the frob-fsim feature-group boundary."
+
+[[fact]]
+id = "SF-FSIM-021"
+repo = "frankensim"
+kind = "closure"
+path = "crates"
+scope = "delta"
+base_crates = ["fs-mbd", "fs-mbd-material", "fs-contact", "fs-tribo", "fs-time", "fs-motion", "fs-ports", "fs-system", "fs-query", "fs-geom", "fs-rep-sdf", "fs-rep-mesh", "fs-rep-frep", "fs-scene", "fs-topo", "fs-io", "fs-ledger", "fs-session", "fs-package", "fs-recompute"]
+crates = ["fs-uq", "fs-voi", "fs-surrogate", "fs-assimilate", "fs-robust", "fs-regime"]
+read = { value = "10 crates, 113000 lines", date = "2026-11-21", rev = "483d09c682f2" }
+tolerance = "0.05"
+cited_by = ["INT-FSIM-01", "ADR-SUITE-01"]
+posture = "feature group stats is opt-in behind frob-fsim so M0/M1 builds avoid its +10 crates"
+sheet = "suite"
+label = "FACT"
+consequence = "Enabling stats beyond the M1 set adds ~10 crates (~113k library lines), justifying the frob-fsim feature-group boundary."
+
+[[fact]]
+id = "SF-FSIM-022"
+repo = "frankensim"
+kind = "closure"
+path = "crates"
+scope = "delta"
+base_crates = ["fs-mbd", "fs-mbd-material", "fs-contact", "fs-tribo", "fs-time", "fs-motion", "fs-ports", "fs-system", "fs-query", "fs-geom", "fs-rep-sdf", "fs-rep-mesh", "fs-rep-frep", "fs-scene", "fs-topo", "fs-io", "fs-ledger", "fs-session", "fs-package", "fs-recompute"]
+crates = ["fs-em", "fs-thermal", "fs-control", "fs-phs", "fs-matdb"]
+read = { value = "2 crates, 151000 lines", date = "2026-11-21", rev = "483d09c682f2" }
+tolerance = "0.05"
+cited_by = ["INT-FSIM-01", "ADR-SUITE-01"]
+posture = "feature group actuation is opt-in behind frob-fsim"
+sheet = "suite"
+label = "FACT"
+consequence = "Enabling actuation beyond the M1 set adds ~2 crates (~151k library lines), justifying the frob-fsim feature-group boundary."
+
+[[fact]]
+id = "SF-FSIM-023"
+repo = "frankensim"
+kind = "closure"
+path = "crates"
+scope = "delta"
+base_crates = ["fs-mbd", "fs-mbd-material", "fs-contact", "fs-tribo", "fs-time", "fs-motion", "fs-ports", "fs-system", "fs-query", "fs-geom", "fs-rep-sdf", "fs-rep-mesh", "fs-rep-frep", "fs-scene", "fs-topo", "fs-io", "fs-ledger", "fs-session", "fs-package", "fs-recompute"]
+crates = ["fs-solid", "fs-topopt", "fs-topols", "fs-toleralloc", "fs-asbuilt", "fs-geocon", "fs-fab", "fs-adjoint"]
+read = { value = "13 crates, 412000 lines", date = "2026-11-21", rev = "483d09c682f2" }
+tolerance = "0.05"
+cited_by = ["INT-FSIM-01", "ADR-SUITE-01"]
+posture = "feature group structure is opt-in behind frob-fsim so M0/M1 builds avoid its +13 crates"
+sheet = "suite"
+label = "FACT"
+consequence = "Enabling structure beyond the M1 set adds ~13 crates (~412k library lines), justifying the frob-fsim feature-group boundary."
+
+[[fact]]
+id = "SF-FSIM-024"
+repo = "frankensim"
+kind = "closure"
+path = "crates"
+scope = "delta"
+base_crates = ["fs-mbd", "fs-mbd-material", "fs-contact", "fs-tribo", "fs-time", "fs-motion", "fs-ports", "fs-system", "fs-query", "fs-geom", "fs-rep-sdf", "fs-rep-mesh", "fs-rep-frep", "fs-scene", "fs-topo", "fs-io", "fs-ledger", "fs-session", "fs-package", "fs-recompute"]
+crates = ["fs-lbm", "fs-couple"]
+read = { value = "19 crates, 2310000 lines", date = "2026-11-21", rev = "483d09c682f2" }
+tolerance = "0.05"
+cited_by = ["INT-FSIM-01", "ADR-SUITE-01"]
+posture = "feature group multiphysics is opt-in behind frob-fsim so core builds avoid its +19 crates and ~2.31M lines"
+sheet = "suite"
+label = "FACT"
+consequence = "Enabling multiphysics beyond the M1 set adds ~19 crates (~2.31M library lines), making airlock feature gating essential."
+
+[[fact]]
+id = "SF-FSIM-025"
+repo = "frankensim"
+kind = "closure"
+path = "crates"
+scope = "total"
+crates = ["fs-ga", "fs-math", "fs-qty", "fs-rand", "fs-blake3", "fs-ivl", "fs-simd", "fs-exec", "fs-evidence", "fs-ad"]
+read = { value = "16 crates, 161000 lines", date = "2026-11-21", rev = "483d09c682f2" }
+tolerance = "0.05"
+cited_by = ["INT-FSIM-01", "ADR-SUITE-01"]
+posture = "rule L-2 exception admits only the ten bedrock-direct FrankenSim crates whose closure stays small and free of volatile physics"
+sheet = "suite"
+label = "FACT"
+consequence = "The ten bedrock-direct crates (N33a-12) compile in a 16-crate (~161k line) closure, justifying rule L-2's narrow direct-use exception."
+
+[[fact]]
+id = "SF-FSIM-026"
+repo = "frankensim"
+kind = "file-exists"
+path = "constellation.lock"
+read = { value = "exists", date = "2026-11-21", rev = "483d09c682f2" }
+cited_by = ["INT-FSIM-01"]
+posture = "dirty FrankenSim checkouts (32 modified paths at 483d09c682f2) are hashed into resolution receipts; fact probes read the pinned commit via git show"
+sheet = "suite"
+label = "FACT"
+consequence = "FrankenSim's own lock and frequently dirty worktree require resolution receipts (N33a-04) and git-show pin reads so dirty trees never corrupt facts."
+
+[[fact]]
+id = "SF-FSYM-001"
+repo = "frankensympy"
+kind = "text-present"
+path = "Cargo.toml"
+pattern = "\\.\\./franken_numpy-pin"
+read = { value = "present", date = "2026-11-21", rev = "bd69ba90e80f" }
+cited_by = ["INT-FSYM-01"]
+posture = "derive/frob-derive consumes individual fsym-* crates by path instead of the root frankensympy workspace while -pin dirs are referenced"
+sheet = "suite"
+label = "FACT"
+consequence = "frankensympy/Cargo.toml references absent ../franken_numpy-pin and ../frankenscipy-pin dirs, forcing derive/frob-derive to target individual fsym-* crates (INT-FSYM-01)."
+
+[[fact]]
+id = "SF-FT-001"
+repo = "frankentorch"
+kind = "symbol-exists"
+path = "crates/ft-core/src/lib.rs"
+pattern = "pub enum Device"
+read = { value = "defined at crates/ft-core/src/lib.rs", date = "2026-11-21", rev = "d138a752cf7f" }
+cited_by = ["INT-FT-02"]
+posture = "FrankenTorch tensors live on the host with Device::Metal and Device::Cuda as metadata tags; on-device learning kernels live in FrankenRobotics annexes"
+sheet = "suite"
+extra_sheets = ["foundation"]
+label = "FACT"
+consequence = "FrankenTorch's Device::Metal and Device::Cuda tags do not provide GPU tensor execution, so FrankenRobotics writes its own device kernels (INT-FT-02)."
+
+[[fact]]
+id = "SF-FNP-001"
+repo = "franken_numpy"
+kind = "text-present"
+path = "README.md"
+pattern = "UFuncArray"
+read = { value = "present", date = "2026-11-21", rev = "1c6450814ade" }
+cited_by = ["INT-FNP-01"]
+posture = "use franken_numpy for array interchange and f64 oracles outside hot paths; no GPU arrays or AD"
+sheet = "suite"
+label = "FACT"
+consequence = "franken_numpy targets heap-allocated f64 arrays without GPU or AD support, scoping it to interchange and oracles (INT-FNP-01)."
+
+[[fact]]
+id = "SF-F3D-001"
+repo = "franken_threed"
+kind = "text-absent"
+path = "tools/ingest"
+pattern = "pack_html"
+read = { value = "not found at this commit", date = "2026-11-21", rev = "879821489621" }
+cited_by = ["INT-F3D-01"]
+posture = "FrankenRobotics owns viewer HTML export until franken_threed single-file packaging is built and admitted"
+sheet = "suite"
+label = "FACT"
+consequence = "Single-file HTML packaging in franken_threed was not built at planning time; appearance of pack_html triggers posture review for INT-F3D-01."

@@ -43,6 +43,10 @@
 //! - `review_log`: specification provenance record (`docs/provenance/review_log.toml`),
 //!   deterministic `REVIEW_LOG.md` generator, pinned count checks, and append-only/discharge
 //!   verifier (`N00-05`).
+//! - `sibling_facts`: sibling fact registry (`registry/sibling_facts.toml`,
+//!   `frob.sibling-facts/1`), twelve probe kinds reading at pinned commits via `git show`,
+//!   report (`frob.sibling-facts.report/1`), `stale_fact` marking, posture reviews, and
+//!   pin-move disposition audit (`N33a-09`).
 //! - `tenfold`: ten-fold comparative benchmark harness skeleton, five harness records,
 //!   canonical bytes, append-only store, and dependency-free scorer boundary (`N39a-01`).
 //! - `tiers`: Gauntlet conformance tiers `G0`–`G5`, execution sites, deterministic selection
@@ -78,6 +82,7 @@ pub mod reasons;
 pub mod register;
 pub mod review_log;
 pub mod session_record;
+pub mod sibling_facts;
 pub mod tenfold;
 pub mod tiers;
 #[path = "../pilots/utility_bracket/mod.rs"]

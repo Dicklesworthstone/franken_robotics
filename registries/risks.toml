@@ -308,3 +308,294 @@ planted = { slug = "risk-57-exact-pin-optional-feature", text = "A second exact 
 first_readable = "M0"
 status = "open"
 retired_by = ""
+
+# ============================================================================
+# Part 2 (N41-RISK2): Thesis, ten-fold and program (15 rows)
+# Severity tally: 10 High, 5 Medium, 0 Low
+# ============================================================================
+
+[[risk]]
+id = "RISK-09"
+title = "`trj` (the two-GPU machine) is heavily loaded, so measurements are noisy and compiles slow"
+severity = "medium"
+owner = "Performance lead"
+signal = "The spread of A/A campaigns; the recorded host load in disclosure blocks"
+detector = { kind = "gate", ref = "GATE-SPARK-19" }
+mitigation = [
+  { kind = "mechanism", text = "The binary kernel cache; interleaved runs; admission by paired lower bound; the A/A known answer of GATE-SPARK-19", gate = "GATE-SPARK-19" }
+]
+upstream = []
+detects = ["GATE-SPARK-19"]
+beads = ["BD-216", "N38a-08", "BD-039"]
+planted = { slug = "risk-09-aa-background-load", text = "An A/A campaign with a synthetic background load in one arm: the spread exceeds the band and the measurement is not admitted.", due = "M2", state = "declared" }
+first_readable = "M2"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-10"
+title = "No compute envelope is approved, so the performance gates, the rank-agreement experiment and pretraining cannot run as specified"
+severity = "high"
+owner = "Owner"
+signal = "OPEN-SPARK-2 at class E0 when M1 opens"
+detector = { kind = "review-listing", ref = "OPEN-SPARK-2" }
+mitigation = [
+  { kind = "owner-default", text = "The classes E0 to E3 are proposed at M0; every package above E0 names its budget; job admission holds E0 in force (`FROB-REF-761` and `FROB-REF-704`, exit 4) and variants of M2 and M4 fit E0", open = "OPEN-SPARK-2" }
+]
+upstream = []
+detects = ["review-listing"]
+beads = ["N21c-35", "N44-01", "N44-02", "N36-20", "N40-33", "N40-34", "N40-35"]
+planted = { slug = "risk-10-unapproved-e2-envelope", text = "A run record of class E2 with no approval in a scratch copy of `registries/compute_envelope.toml` (N21c-35) is listed as over the envelope, and the M0 listing shows OPEN-SPARK-2 at class E0. Further observation, bound at M2: a job of class E2 submitted with no approval on record is refused before it starts (`FROB-REF-761`, exit 4; from M3 a daemon-queued job meets the size classifier first and is refused with `FROB-REF-704`, exit 4).", due = "M0", state = "declared" }
+first_readable = "M0"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-25"
+title = "The denominator of the ten-fold ratio is wrong: incumbents are faster, or their loop is shorter, than the composite assumed"
+severity = "high"
+owner = "Gauntlet lead"
+signal = "The M0 phase ledger (the published context is about 410 s to threshold on one RTX 4090, of which about 45 s is compilation)"
+detector = { kind = "gate", ref = "GATE-SPARK-21" }
+mitigation = [
+  { kind = "mechanism", text = "GATE-SPARK-21 before any mechanism is funded against the rival; the ceiling-first rule", gate = "GATE-SPARK-21" },
+  { kind = "owner-default", text = "Pinned comparator revisions frozen before any paired run under OPEN-PERF-2", open = "OPEN-PERF-2" }
+]
+upstream = []
+detects = ["GATE-SPARK-21", "GATE-TENFOLD-01", "GATE-TENFOLD-09"]
+beads = ["BD-039", "BD-040", "BD-142", "N40-12", "N40-18", "N00-17", "N00-09", "N41-23"]
+planted = { slug = "risk-25-ceiling-below-claim", text = "A funding record for a speed lever whose ceiling, computed from the measured ledger, is below its claimed ratio is refused.", due = "M0", state = "declared" }
+first_readable = "M0"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-26"
+title = "A short robust program over an incumbent engine reaches the same accepted answers in comparable time"
+severity = "high"
+owner = "Project lead"
+signal = "The composed arm within a factor of 1.5 on a stratum at the M3 partial gate"
+detector = { kind = "gate", ref = "GATE-TENFOLD-06" }
+mitigation = [
+  { kind = "fallback", text = "BET-14 and KILL-AUGUR-TIE: the layer ships over that engine for the stratum; research budget moves to the first mission the rival cannot resolve", kill_gate = "KILL-AUGUR-TIE" },
+  { kind = "fallback", text = "KILL-TENFOLD-TIE fires when arm C reaches the same accepted scope within a factor of 1.5 on restricted mean time", kill_gate = "KILL-TENFOLD-TIE" }
+]
+upstream = []
+detects = ["GATE-TENFOLD-06", "GATE-TENFOLD-13", "KILL-AUGUR-TIE", "KILL-TENFOLD-TIE"]
+beads = ["BET-14", "N25a-18", "N40-15", "N40-22", "BD-316", "BD-317"]
+planted = { slug = "risk-26-composed-arm-tie", text = "A synthetic partial-gate ledger with the composed arm at 1.3 times: the tie rule fires and the wording changes to the tie statement.", due = "M3", state = "declared" }
+first_readable = "M3"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-27"
+title = "Rank agreement between rungs is too low for cheap rungs to eliminate designs"
+severity = "high"
+owner = "Atelier lead"
+signal = "τ under 0.5 at the lower bound in the pilot (`selective` requires τ at least 0.7; `discard-only` from 0.5); verdict flips after finalist training"
+detector = { kind = "gate", ref = "GATE-ATEL-07" }
+mitigation = [
+  { kind = "mechanism", text = "GATE-REFLEX-04, GATE-CORTEX-12, and GATE-ATEL-07 enforce rung modes (`selective` at τ >= 0.7, `discard-only` from 0.5, `uninformative` below 0.5 or with no record) plus the audit lane", gate = "GATE-ATEL-07" },
+  { kind = "fallback", text = "KILL-RANK, with the lost factor recorded in the ten-fold report", kill_gate = "KILL-RANK" }
+]
+upstream = []
+detects = ["GATE-CORTEX-12", "GATE-ATEL-07", "GATE-REFLEX-04", "KILL-RANK"]
+beads = ["BD-145", "BD-310", "BD-328", "N28b-23", "N22c-51", "BET-17", "N41-08"]
+planted = { slug = "risk-27-uninformative-rung", text = "A rung with no rank-agreement record asked to select is refused; a synthetic ledger with τ = 0.4 puts the rung in `uninformative`.", due = "M3", state = "declared" }
+first_readable = "M3"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-28"
+title = "Family policies do not transfer, lose plasticity along lineages, or their pretraining is never approved"
+severity = "high"
+owner = "Cortex lead"
+signal = "OPEN-CORTEX-1 at its default; the pre-funding pilot (return with no adaptation under 70% of specialists); the ten-edit chain of GATE-CORTEX-13"
+detector = { kind = "gate", ref = "GATE-CORTEX-11" }
+mitigation = [
+  { kind = "fallback", text = "KILL-FAMILY and the variant of M4 with no family policy", kill_gate = "KILL-FAMILY" },
+  { kind = "fallback", text = "KILL-INHERIT and scheduled resets on the ten-edit chain of GATE-CORTEX-13", kill_gate = "KILL-INHERIT" },
+  { kind = "owner-default", text = "No pretraining unless approved under OPEN-CORTEX-1", open = "OPEN-CORTEX-1" }
+]
+upstream = []
+detects = ["GATE-CORTEX-11", "GATE-CORTEX-13", "KILL-FAMILY", "KILL-INHERIT"]
+beads = ["N23b-24", "N23a-26", "N23a-30", "BD-320", "BD-321", "BD-322", "N40-34", "BET-15", "BET-16"]
+planted = { slug = "risk-28-family-plasticity-control", text = "A family policy applied outside its class is refused; a ten-edit lineage with resets disabled fails the chain's control.", due = "M4", state = "declared" }
+first_readable = "M4"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-29"
+title = "Mixed batches lose to per-family templates or to an incumbent's mixed batch"
+severity = "medium"
+owner = "Phylum lead"
+signal = "The M1 pilot of padding overhead and bucket count; the share of the mutation corpus that the template arm expresses (at least 95% is the adverse signal)"
+detector = { kind = "gate", ref = "GATE-PHYLUM-03" }
+mitigation = [
+  { kind = "mechanism", text = "The head-to-head with outcomes declared in advance at GATE-PHYLUM-03; parameter variants within one topology are Solid and unaffected", gate = "GATE-PHYLUM-03" },
+  { kind = "fallback", text = "KILL-PHYLUM and KILL-BUCKET withdraw the mixed-batch differentiator if padding waste or template coverage fails", kill_gate = "KILL-PHYLUM" }
+]
+upstream = []
+detects = ["GATE-PHYLUM-03", "KILL-PHYLUM", "KILL-BUCKET"]
+beads = ["BD-144", "BD-185", "BD-186", "N17b-10", "N21b-19", "BET-18"]
+planted = { slug = "risk-29-bucket-fragmentation", text = "A synthetic design population that needs more than eight buckets to hold padding waste at or below 25%: the pilot reports the waste and the fragmentation refusal `FROB-REF-741` (exit 4), entered as adverse for KILL-PHYLUM. Further observation, bound at M2: a head-to-head record in which the template arm expresses 96% of the corpus and wins the first measure makes the pre-declared outcome rule fire KILL-PHYLUM and withdraw the mixed-batch differentiator.", due = "M1", state = "declared" }
+first_readable = "M1"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-30"
+title = "Engine throughput or training time lands below the parity band"
+severity = "high"
+owner = "Performance lead"
+signal = "A paired lower bound under 0.67 of the incumbent (KILL-PARITY fires below 0.33); GATE-CORTEX-05 above 1.25 times the incumbent"
+detector = { kind = "gate", ref = "GATE-SPARK-03" }
+mitigation = [
+  { kind = "fallback", text = "KILL-PARITY (fires below 0.33; between 0.33 and 0.67 recorded defect); the profile decides where effort goes", kill_gate = "KILL-PARITY" },
+  { kind = "fallback", text = "KILL-LEARNKERN if training time exceeds 1.25 times the incumbent at GATE-CORTEX-05", kill_gate = "KILL-LEARNKERN" }
+]
+upstream = []
+detects = ["GATE-SPARK-03", "GATE-CORTEX-05", "KILL-PARITY", "KILL-LEARNKERN"]
+beads = ["BD-217", "BD-218", "N23a-16", "N23b-33"]
+planted = { slug = "risk-30-parity-below-033", text = "A synthetic paired measurement at 0.30 of the incumbent makes the KILL-PARITY trigger evaluate to \"fires\".", due = "M2", state = "declared" }
+first_readable = "M2"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-33"
+title = "Breadth starves the spine: forty-three crates, nine milestones and more than four hundred gates spread a swarm thin"
+severity = "high"
+owner = "Project lead"
+signal = "Lines added to Frontier-only and Moonshot-only crates while a critical-path exit slips; more than four Moonshot items active; a work package funded without its pilot"
+detector = { kind = "gate", ref = "GATE-PROG-SCHEDULE" }
+mitigation = [
+  { kind = "mechanism", text = "Doctrine rule D-6 and the cap of four active Moonshot items; rule L-12 (features that select a tier are off by default); pilots before funding; the critical path; the schedule gate (BET-12)", gate = "GATE-PROG-SCHEDULE" },
+  { kind = "mechanism", text = "GATE-GAUNT-08 enforces tier-feature and pilot funding discipline", gate = "GATE-GAUNT-08" }
+]
+upstream = []
+detects = ["GATE-PROG-SCHEDULE", "GATE-GAUNT-08"]
+beads = ["N40-11", "N40-06", "N38a-09", "N40-05", "BET-12", "N34-03", "N41-09"]
+planted = { slug = "risk-33-fifth-moonshot-and-unpiloted-funding", text = "Activating a fifth Moonshot item is refused by the cap check; a work package marked funded with no pilot record is refused.", due = "M1", state = "declared" }
+first_readable = "M1"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-43"
+title = "Calibration data never arrives"
+severity = "medium"
+owner = "Owner"
+signal = "No admitted dataset when M5 opens (OPEN-GAUNT-1 and OPEN-GROUND-2 at their defaults)"
+detector = { kind = "gate", ref = "GATE-GROUND-01" }
+mitigation = [
+  { kind = "mechanism", text = "Reality is an import lane with a recorded `no-claim`; the synthetic rehearsal; bench packages that may be sourced from M0", gate = "GATE-GROUND-01" },
+  { kind = "owner-default", text = "Report prints `reality: no-claim` everywhere and any second-simulator stand-in is labelled `synthetic` under OPEN-GAUNT-1", open = "OPEN-GAUNT-1" },
+  { kind = "owner-default", text = "Without an admitted dataset, Reality stays `no-claim` under OPEN-GROUND-2", open = "OPEN-GROUND-2" }
+]
+upstream = []
+detects = ["GATE-GROUND-10", "GATE-GROUND-01"]
+beads = ["BD-397", "BD-139", "N41-10", "WP-69"]
+planted = { slug = "risk-43-reality-band-without-dataset", text = "A report that prints a Reality band with no admitted dataset is refused; the reality line prints `no-claim`.", due = "M1", state = "declared" }
+first_readable = "M1"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-46"
+title = "Scaling across two cards or two machines vanishes under transfer cost, or under vision workloads"
+severity = "medium"
+owner = "Spark lead"
+signal = "Strong scaling under 1.25 at GATE-SPARK-20; the fleet pilot"
+detector = { kind = "gate", ref = "GATE-SPARK-20" }
+mitigation = [
+  { kind = "fallback", text = "KILL-SHARD runs the two cards as independent lanes while keeping the 1.25 tolerance where synchronous sharding is used", kill_gate = "KILL-SHARD" },
+  { kind = "fallback", text = "KILL-FLEET isolates multi-machine transfer so only seeds, weights and receipts cross", kill_gate = "KILL-FLEET" }
+]
+upstream = []
+detects = ["GATE-SPARK-20", "KILL-SHARD", "KILL-FLEET"]
+beads = ["BD-199", "BD-370", "N21c-10", "N21c-11"]
+planted = { slug = "risk-46-scaling-1-1", text = "A synthetic scaling record of 1.1 makes the KILL-SHARD trigger evaluate to \"fires\".", due = "M2", state = "declared" }
+first_readable = "M2"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-51"
+title = "The tournament cannot confirm a true ratio of ten, for lack of power or because unfinished missions cap the ratio at 1/q (q the unresolved share)"
+severity = "high"
+owner = "Gauntlet lead"
+signal = "The power analysis before the suite is opened; the share of missions unresolved at the deadline in the M3 partial gate"
+detector = { kind = "gate", ref = "GATE-TENFOLD-10" }
+mitigation = [
+  { kind = "mechanism", text = "A pooled ratio whose pre-analysis is recorded before the suite is opened; a finite-suite result at 24 families and a population claim only at 32 or more; completion treated as a first-order goal", gate = "GATE-TENFOLD-10" },
+  { kind = "fallback", text = "KILL-TENFOLD-REACH opens any unreachable cell as `descriptive` before any sealed run", kill_gate = "KILL-TENFOLD-REACH" }
+]
+upstream = []
+detects = ["GATE-TENFOLD-10", "GATE-TENFOLD-04", "KILL-TENFOLD-REACH"]
+beads = ["N40-19", "N40-14", "N40-15"]
+planted = { slug = "risk-51-unreachable-cell-descriptive", text = "A pre-analysis for a cell whose confirmatory verdict is unreachable at its family count opens the cell as `descriptive` before any sealed run.", due = "M3", state = "declared" }
+first_readable = "M3"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-52"
+title = "No neutral party or independent evaluator is named, or the repository stays private, so nobody outside can confirm the result"
+severity = "medium"
+owner = "Owner"
+signal = "OPEN-PROG-1 and OPEN-PROG-2 at their defaults when the pins are frozen for M7"
+detector = { kind = "gate", ref = "GATE-TENFOLD-05" }
+mitigation = [
+  { kind = "mechanism", text = "The replication kit; `frob-verify` as a standalone binary; the label `self-adjudicated` on any ratio measured without a neutral party", gate = "GATE-TENFOLD-05" },
+  { kind = "fallback", text = "KILL-TENFOLD-ADJ enforces the `self-adjudicated` label when no neutral evaluator is named", kill_gate = "KILL-TENFOLD-ADJ" },
+  { kind = "owner-default", text = "Repository visibility and third-party artifact posture follow OPEN-PROG-1", open = "OPEN-PROG-1" },
+  { kind = "owner-default", text = "Neutral evaluator default posture follows OPEN-PROG-2", open = "OPEN-PROG-2" }
+]
+upstream = []
+detects = ["GATE-TENFOLD-05", "GATE-TENFOLD-08", "KILL-TENFOLD-ADJ"]
+beads = ["N41-05", "N41-06", "N40-17", "BD-432", "BD-026"]
+planted = { slug = "risk-52-wording-lint-self-adjudicated", text = "A report text containing \"independently accepted\" with no neutral party on record is refused by the wording lint.", due = "M3", state = "declared" }
+first_readable = "M3"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-53"
+title = "Owner decisions arrive after the gates they block"
+severity = "high"
+owner = "Owner"
+signal = "An open-question row in `registries/open.toml` at its default past its deadline"
+detector = { kind = "review-listing", ref = "registries/open.toml" }
+mitigation = [
+  { kind = "mechanism", text = "Fail-closed defaults in `registries/open.toml`; each question is asked one milestone early; variants that need no decision", gate = "GATE-GAUNT-10" }
+]
+upstream = []
+detects = ["review-listing"]
+beads = ["N40-35", "N41-03", "N40-33", "N40-34", "N40-32"]
+planted = { slug = "risk-53-overdue-open-question", text = "A register row past its deadline with no decision record and no default record blocks the exit.", due = "M0", state = "declared" }
+first_readable = "M0"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-59"
+title = "A rare slow mission is absent from the sealed sample, and a resampling interval certifies a ratio the population does not have"
+severity = "high"
+owner = "Gauntlet lead"
+signal = "The pre-analysis of the ten-fold test reports a family count below the count its registered bound needs; every sealed mission of an arm finishes near its fastest time"
+detector = { kind = "gate", ref = "GATE-TENFOLD-10" }
+mitigation = [
+  { kind = "mechanism", text = "The bounded paired contrast; the two result types (finite-suite at 24 families and population only at 32 or more); a stratum below the necessary count reports a finite-suite result", gate = "GATE-TENFOLD-10" },
+  { kind = "mechanism", text = "GATE-WS-07 (M3 row) enforces the rare-tail pre-analysis bound and rejects percentile bootstrap certification", gate = "GATE-WS-07" }
+]
+upstream = []
+detects = ["GATE-WS-07", "GATE-TENFOLD-10"]
+beads = ["N40-19", "N41-31"]
+planted = { slug = "risk-59-rare-tail-bootstrap-rejection", text = "The rare-tail arm of the pre-analysis: with a deadline of 1,000 s the rival always takes 20 s and the candidate takes 1 s on 99% of families and 999 s on 1% (population ratio 1.8215); a suite of 24 families misses the tail with probability 0.78568, and a population claim at 24 families is refused while a percentile bootstrap on that sample would report 20.", due = "M3", state = "declared" }
+first_readable = "M3"
+status = "open"
+retired_by = ""

@@ -1,0 +1,418 @@
+# Incumbent capability register and prior-art list (N00-13, §1 preamble, §1.1, §1.4, GATE-TENFOLD-01).
+#
+# Schema: frob.incumbent-audit/1
+# Every [[incumbent_capability]] row is a FACT about its pinned source at plan time;
+# its `consequence` is DESIGN. No incumbent GPU simulator was run at plan time (the
+# one executed incumbent check is CPU MuJoCo on the Mac, SRC-CHK-22). The M0 re-audit
+# (N00-14, with BD-039's harness) updates `status` and attaches `m0_record` per row.
+#
+# Status values:
+# - documented          (m0_record must be empty)
+# - reproduced-at-M0    (m0_record required)
+# - contradicted-at-M0  (m0_record required; triggers review of every id in `binds`)
+# - not-executable      (m0_record and not_executable_reason required)
+
+schema = "frob.incumbent-audit/1"
+
+[[incumbent_capability]]
+id = "IA-01"
+capability = "Training speed"
+documented = "A quadruped joystick policy trains in about 410 s on one RTX 4090 and about 325 s on two, compile time included (a figure read by eye, ± 20 s; the text says \"within 5 minutes\" on two). Humanoid policies train in under 15 to 30 minutes on two RTX 4090. A default rough-terrain humanoid run takes about 1 h on one RTX 4090 (derived from a published configuration and frame rate)"
+sources = ["SRC-PUB-016", "SRC-PUB-017", "SRC-PUB-018", "SRC-PUB-034", "SRC-PUB-062"]
+versions = ["MuJoCo Playground (arXiv:2502.08844)", "Isaac Lab 3.0.0", "mjlab nightly", "Rudin et al. (arXiv:2109.11978)"]
+how_read = "figure-by-eye"
+consequence = "The training rung is a parity requirement. Narrative denominators are minutes to about an hour"
+binds = ["GATE-TENFOLD-01", "GOAL-40"]
+status = "documented"
+m0_record = ""
+figures = [
+  { id = "FIG-IA01-QUAD-1GPU-410S", name = "Quadruped joystick training time (1 GPU)", value = "410", unit = "s", hardware = "1x RTX 4090", source = "SRC-PUB-016", how_read = "figure-by-eye", uncertainty = "± 20 s" },
+  { id = "FIG-IA01-QUAD-2GPU-325S", name = "Quadruped joystick training time (2 GPUs)", value = "325", unit = "s", hardware = "2x RTX 4090", source = "SRC-PUB-016", how_read = "figure-by-eye", uncertainty = "± 20 s" },
+  { id = "FIG-IA01-HUM-2GPU-15-30M", name = "Humanoid policy training time (2 GPUs)", value = "15-30", unit = "min", hardware = "2x RTX 4090", source = "SRC-PUB-034", how_read = "raw-text" },
+  { id = "FIG-IA01-HUM-ROUGH-1H", name = "Default rough-terrain humanoid run (1 GPU)", value = "1", unit = "h", hardware = "1x RTX 4090", source = "SRC-PUB-034", how_read = "derived" }
+]
+
+[[incumbent_capability]]
+id = "IA-02"
+capability = "Physics throughput"
+documented = "About 2.55 M humanoid (G1) world-steps/s at 8,192 worlds on an RTX 6000 Ada on flat ground, and 1.68 M on a heightfield. Physics-only 4.8 M physics steps/s for a quadruped at 4,096 environments on an RTX 5090, with 71% of the full environment step spent outside physics. CPU MuJoCo runs the classic humanoid at 650 k steps/s on an M3 Max and 1.8 M on 64 cores"
+sources = ["SRC-PUB-015", "SRC-PUB-018", "SRC-PUB-004", "SRC-CHK-22"]
+versions = ["MuJoCo 4.0.1", "MuJoCo Warp 4.0.1", "mjlab nightly"]
+how_read = "raw-text"
+consequence = "Throughput targets are ratios to the incumbent measured on `trj` under the disclosure block. No order-of-magnitude headroom per step is assumed anywhere"
+binds = ["GATE-TENFOLD-01", "GOAL-40"]
+status = "documented"
+m0_record = ""
+figures = [
+  { id = "FIG-IA02-G1-FLAT-2_55M", name = "Humanoid (G1) flat-ground physics throughput", value = "2.55", unit = "M world-steps/s", hardware = "RTX 6000 Ada (8,192 worlds)", source = "SRC-PUB-015", how_read = "raw-text" },
+  { id = "FIG-IA02-G1-HF-1_68M", name = "Humanoid (G1) heightfield physics throughput", value = "1.68", unit = "M world-steps/s", hardware = "RTX 6000 Ada (8,192 worlds)", source = "SRC-PUB-015", how_read = "raw-text" },
+  { id = "FIG-IA02-QUAD-4_8M", name = "Quadruped physics-only throughput", value = "4.8", unit = "M physics steps/s", hardware = "RTX 5090 (4,096 envs)", source = "SRC-PUB-018", how_read = "raw-text" },
+  { id = "FIG-IA02-NONPHYS-71PCT", name = "Share of full environment step outside physics", value = "71", unit = "%", hardware = "RTX 5090 (4,096 envs)", source = "SRC-PUB-018", how_read = "derived" },
+  { id = "FIG-IA02-CPU-M3MAX-650K", name = "CPU MuJoCo classic humanoid rate (M3 Max)", value = "650000", unit = "steps/s", hardware = "Apple M3 Max CPU", source = "SRC-PUB-004", how_read = "raw-text" },
+  { id = "FIG-IA02-CPU-64C-1_8M", name = "CPU MuJoCo classic humanoid rate (64-core)", value = "1.8", unit = "M steps/s", hardware = "64-core 3995WX CPU", source = "SRC-PUB-004", how_read = "raw-text" }
+]
+
+[[incumbent_capability]]
+id = "IA-03"
+capability = "Determinism"
+documented = "Opt-in bitwise run-to-run determinism on the same GPU model, driver, toolkit, build, model, inputs and step sequence: Newton 1.8.0 for five solvers; Isaac Lab 3.0.0 on PhysX for rigid bodies and articulations"
+sources = ["SRC-PUB-021", "SRC-PUB-025", "SRC-PUB-027", "SRC-PUB-030", "SRC-PUB-031"]
+versions = ["Newton 1.8.0", "Warp 1.19.0", "Isaac Lab 3.0.0"]
+how_read = "raw-text"
+consequence = "Deterministic GPU replay as such is not a differentiator"
+binds = ["GATE-TENFOLD-01"]
+status = "documented"
+m0_record = ""
+figures = [
+  { id = "FIG-IA03-NEWTON-DET-SOLVERS", name = "Newton solvers with opt-in bitwise determinism", value = "5", unit = "solvers", hardware = "GPU", source = "SRC-PUB-021", how_read = "raw-text" }
+]
+
+[[incumbent_capability]]
+id = "IA-04"
+capability = "Different robots in one batch"
+documented = "ManiSkill 3.0.1 merges articulations with different link and joint structures, padded to the largest. Newton 1.8.0 documents heterogeneous worlds for two solvers and labels the support experimental. One paper trains a single policy across three-, four- and five-legged bodies and reports the mixed batch at 86 k samples/s at 2,048 environments, 0.86 of the harmonic mean of its homogeneous rates"
+sources = ["SRC-PUB-040", "SRC-PUB-041", "SRC-PUB-022", "SRC-PUB-025", "SRC-PUB-026"]
+versions = ["ManiSkill 3.0.1", "Newton 1.8.0", "arXiv 2603.16536v1"]
+how_read = "raw-text"
+consequence = "Not a capability differentiator. Only two measured numbers can differentiate (N11)"
+binds = ["N11", "BET-18", "GATE-TENFOLD-01"]
+status = "documented"
+m0_record = ""
+figures = [
+  { id = "FIG-IA04-NEWTON-HETERO-SOLVERS", name = "Newton solvers with experimental heterogeneous worlds", value = "2", unit = "solvers", hardware = "GPU", source = "SRC-PUB-025", how_read = "raw-text" },
+  { id = "FIG-IA04-MIXED-86K", name = "Mixed-topology batch throughput (3-, 4-, 5-legged)", value = "86000", unit = "samples/s", hardware = "GPU (2,048 environments)", source = "SRC-PUB-026", how_read = "raw-text" },
+  { id = "FIG-IA04-MIXED-RATIO-0_86", name = "Mixed-batch ratio to harmonic mean of homogeneous rates", value = "0.86", unit = "ratio", hardware = "GPU (2,048 environments)", source = "SRC-PUB-026", how_read = "derived" }
+]
+
+[[incumbent_capability]]
+id = "IA-05"
+capability = "Per-world parameters and assets"
+documented = "MuJoCo Warp 4.0.1 documents batched model fields and per-world assets"
+sources = ["SRC-PUB-006", "SRC-PUB-007", "SRC-PUB-008", "SRC-PUB-014"]
+versions = ["MuJoCo Warp 4.0.1"]
+how_read = "raw-text"
+consequence = "Per-world parameter variants within one topology are parity, and are Solid here"
+binds = ["GATE-TENFOLD-01"]
+status = "documented"
+m0_record = ""
+
+[[incumbent_capability]]
+id = "IA-06"
+capability = "Structural editing"
+documented = "CPU MuJoCo's `mj_recompile` \"updates an existing mjModel and mjData pair in-place, while preserving the simulation state\", including adding or removing bodies during simulation. On the GPU a model edit needs a host compile and a new graph capture"
+sources = ["SRC-PUB-001", "SRC-PUB-003", "SRC-PUB-012"]
+versions = ["MuJoCo 4.0.1", "MuJoCo Warp 4.0.1"]
+how_read = "raw-text"
+consequence = "Editing structure is prior art on the CPU. No edit-to-first-GPU-step latency is published: a number to measure, not to assume"
+binds = ["GATE-TENFOLD-01", "GOAL-40"]
+status = "documented"
+m0_record = ""
+
+[[incumbent_capability]]
+id = "IA-07"
+capability = "Forking state"
+documented = "CPU MuJoCo copies integration state so that source and copy step identically, and its batch API is bit-identical at any thread count. No GPU fork verb was found"
+sources = ["SRC-PUB-001", "SRC-PUB-002", "SRC-PUB-003"]
+versions = ["MuJoCo 4.0.1"]
+how_read = "raw-text"
+consequence = "Counterfactual replay is established on the CPU"
+binds = ["GATE-TENFOLD-01"]
+status = "documented"
+m0_record = ""
+
+[[incumbent_capability]]
+id = "IA-08"
+capability = "Control with no training"
+documented = "Sampling-based predictive control with about 30 sampled trajectories and three iterations on a desktop CPU runs a real quadruped at 50 Hz, and a simulated humanoid with 60 to 70 samples. A GPU variant uses 2,048 samples. Each published controller uses cost weights chosen per task and robot"
+sources = ["SRC-PUB-063", "SRC-PUB-064", "SRC-PUB-065", "SRC-PUB-066"]
+versions = ["arXiv 2409.15610v1", "arXiv 2511.19204v3", "arXiv 2212.00541"]
+how_read = "raw-text"
+consequence = "\"No training needed\" is not a claim of this project. Baseline synthesis and sampling control have separate roles (BET-06, BET-27)"
+binds = ["BET-06", "BET-27", "GATE-TENFOLD-01"]
+status = "documented"
+m0_record = ""
+figures = [
+  { id = "FIG-IA08-CPU-SAMPLES-30", name = "CPU sampling MPC trajectories (quadruped)", value = "30", unit = "trajectories", hardware = "desktop CPU", source = "SRC-PUB-066", how_read = "raw-text" },
+  { id = "FIG-IA08-CPU-QUAD-50HZ", name = "CPU sampling MPC control frequency (real quadruped)", value = "50", unit = "Hz", hardware = "desktop CPU", source = "SRC-PUB-066", how_read = "raw-text" },
+  { id = "FIG-IA08-CPU-HUM-60-70", name = "CPU sampling MPC samples (simulated humanoid)", value = "60-70", unit = "samples", hardware = "desktop CPU", source = "SRC-PUB-066", how_read = "raw-text" },
+  { id = "FIG-IA08-GPU-SAMPLES-2048", name = "GPU sampling MPC sample count", value = "2048", unit = "samples", hardware = "GPU", source = "SRC-PUB-065", how_read = "raw-text" }
+]
+
+[[incumbent_capability]]
+id = "IA-09"
+capability = "Differentiability"
+documented = "Available in MJX on JAX, Brax, Newton and Genesis; gradient quality through contact was not audited"
+sources = ["SRC-PUB-004", "SRC-PUB-019", "SRC-PUB-037", "SRC-PUB-038"]
+versions = ["MuJoCo MJX 4.0.1", "Newton 1.8.0", "Genesis 1.4.7"]
+how_read = "raw-text"
+consequence = "Not a differentiator. Contact gradients remain deferred"
+binds = ["GATE-TENFOLD-01"]
+status = "documented"
+m0_record = ""
+
+[[incumbent_capability]]
+id = "IA-10"
+capability = "Actuator physics"
+documented = "MuJoCo's DC-motor actuator has optional inductance, cogging torque, thermal resistance variation, LuGre friction and a winding-temperature state, on the CPU and, in MuJoCo Warp 4.0.1, on the GPU"
+sources = ["SRC-PUB-001", "SRC-PUB-002", "SRC-PUB-014"]
+versions = ["MuJoCo 4.0.1", "MuJoCo Warp 4.0.1"]
+how_read = "raw-text"
+consequence = "Electrical and thermal actuator modelling is parity, not novelty"
+binds = ["GATE-TENFOLD-01"]
+status = "documented"
+m0_record = ""
+
+[[incumbent_capability]]
+id = "IA-11"
+capability = "One kernel source, several backends"
+documented = "Warp compiles one kernel source for CPU and CUDA. Genesis's compiler lowers one source to CUDA, ROCm, Metal, Vulkan, x86 and ARM64"
+sources = ["SRC-PUB-027", "SRC-PUB-028", "SRC-PUB-037", "SRC-PUB-038"]
+versions = ["Warp 1.19.0", "Genesis 1.4.7"]
+how_read = "raw-text"
+consequence = "Conceded. N1 claims only the derivation and the stored disagreement record"
+binds = ["N1", "GATE-TENFOLD-01"]
+status = "documented"
+m0_record = ""
+
+[[incumbent_capability]]
+id = "IA-12"
+capability = "Several solvers on one model"
+documented = "Newton documents a solver matrix over one model; Isaac Lab 3.0 introduces a multi-backend architecture over PhysX and Newton"
+sources = ["SRC-PUB-020", "SRC-PUB-025", "SRC-PUB-029", "SRC-PUB-034"]
+versions = ["Newton 1.8.0", "Isaac Lab 3.0.0"]
+how_read = "raw-text"
+consequence = "Conceded. N3 claims only the promotion rule"
+binds = ["N3", "GATE-TENFOLD-01"]
+status = "documented"
+m0_record = ""
+
+[[incumbent_capability]]
+id = "IA-13"
+capability = "Sequential comparison"
+documented = "Anytime-valid sequential comparison of two robot policies on binary, partial-credit and bounded continuous outcomes is published (arXiv 2603.13616). An earlier sequential test needs a maximum sample size fixed in advance (arXiv 2503.10966)"
+sources = ["SRC-PUB-129", "SRC-PUB-130"]
+versions = ["arXiv 2603.13616", "arXiv 2503.10966"]
+how_read = "raw-text"
+consequence = "N4 claims only the application to paired design comparisons inside the studio"
+binds = ["N4", "GATE-TENFOLD-01"]
+status = "documented"
+m0_record = ""
+
+[[incumbent_capability]]
+id = "IA-14"
+capability = "Certificates"
+documented = "Drake 1.58.0 certifies collision-free polytopes in configuration space with sum-of-squares programs"
+sources = ["SRC-PUB-042", "SRC-PUB-043", "SRC-PUB-044"]
+versions = ["Drake 1.58.0"]
+how_read = "raw-text"
+consequence = "Kinematic certificates are prior art. N5 is narrower and says so"
+binds = ["N5", "GATE-TENFOLD-01"]
+status = "documented"
+m0_record = ""
+
+[[incumbent_capability]]
+id = "IA-15"
+capability = "Apple GPU"
+documented = "Genesis 1.4.7 lowers kernels to Metal. No published rigid-body throughput on Apple silicon was found"
+sources = ["SRC-PUB-037", "SRC-PUB-038", "SRC-PUB-047", "SRC-PUB-048"]
+versions = ["Genesis 1.4.7"]
+how_read = "raw-text"
+consequence = "The Metal tier is a number, not a first (BET-09, N10)"
+binds = ["BET-09", "N10", "GATE-TENFOLD-01"]
+status = "documented"
+m0_record = ""
+
+[[incumbent_capability]]
+id = "IA-16"
+capability = "Interior scenes"
+documented = "Homes and kitchens (one project ships 2,500 or more kitchen scenes; others generate interiors from text or procedurally, with articulated fixtures). Two published retail-store generators. A warehouse builder that turns a 2D plan into a scene and has a headless interface"
+sources = ["SRC-PUB-162", "SRC-PUB-163", "SRC-PUB-164", "SRC-PUB-165", "SRC-PUB-166", "SRC-PUB-167", "SRC-PUB-035"]
+versions = ["Isaac Sim 6.2.0", "RoboCasa", "Infinigen", "HSSD", "HM3D"]
+how_read = "raw-text"
+consequence = "The interior goal claims the grammar system and the two archetypes for which no generator was found (N12)"
+binds = ["N12", "GATE-TENFOLD-01"]
+status = "documented"
+m0_record = ""
+figures = [
+  { id = "FIG-IA16-KITCHENS-2500", name = "Kitchen scenes shipped by RoboCasa", value = "2500", unit = "scenes", hardware = "n/a", source = "SRC-PUB-163", how_read = "raw-text" }
+]
+
+[[incumbent_capability]]
+id = "IA-17"
+capability = "Agent access"
+documented = "Isaac Sim 6.2.0 ships an MCP server for documentation lookup. A community server exposes 42 tools that drive the simulator"
+sources = ["SRC-PUB-035", "SRC-PUB-036"]
+versions = ["Isaac Sim 6.2.0"]
+how_read = "raw-text"
+consequence = "MCP access to a simulator is prior art. What remains is in N9"
+binds = ["N9", "GATE-TENFOLD-01"]
+status = "documented"
+m0_record = ""
+figures = [
+  { id = "FIG-IA17-COMMUNITY-MCP-42", name = "Tools exposed by community Isaac Sim MCP server", value = "42", unit = "tools", hardware = "n/a", source = "SRC-PUB-036", how_read = "raw-text" }
+]
+
+[[incumbent_capability]]
+id = "IA-18"
+capability = "One policy across bodies"
+documented = "One policy trained on 16 legged robots (1.6 × 10⁹ steps), on 50 robots (5 × 10⁹ steps, about 40 A100-hours) and on about 1,000 embodiments (over 2 × 10¹² steps on 160 GPUs for five days), with zero-shot transfer to withheld robots that resemble the training set"
+sources = ["SRC-PUB-071", "SRC-PUB-075", "SRC-PUB-072", "SRC-PUB-073"]
+versions = ["arXiv 2409.06366v4", "arXiv 2505.05753v2"]
+how_read = "raw-text"
+consequence = "Family policies per morphology class (BET-15). The third compute scale is out of reach of two cards"
+binds = ["BET-15", "GATE-TENFOLD-01"]
+status = "documented"
+m0_record = ""
+figures = [
+  { id = "FIG-IA18-16ROBOTS-1_6E9", name = "Cross-body policy steps on 16 legged robots", value = "1.6e9", unit = "steps", hardware = "GPU (16 robots)", source = "SRC-PUB-071", how_read = "raw-text" },
+  { id = "FIG-IA18-50ROBOTS-5E9", name = "Cross-body policy steps on 50 robots", value = "5e9", unit = "steps", hardware = "A100 (~40 A100-hours)", source = "SRC-PUB-071", how_read = "raw-text" },
+  { id = "FIG-IA18-1000EMB-2E12", name = "Cross-body policy steps on ~1,000 embodiments", value = "2e12", unit = "steps", hardware = "160 GPUs (5 days)", source = "SRC-PUB-075", how_read = "raw-text" }
+]
+
+[[incumbent_capability]]
+id = "IA-19"
+capability = "Population co-design"
+documented = "Sharing specialist policies across candidates cut co-design wall-clock by 67.4%, about 3.1×, in design spaces of at most four dimensions. Clustering similar morphologies explored about 780 times more designs with 78% fewer simulation steps, at slightly lower best fitness"
+sources = ["SRC-PUB-093", "SRC-PUB-092"]
+versions = ["arXiv 2606.07424", "arXiv 2505.21665"]
+how_read = "raw-text"
+consequence = "Order-of-magnitude gains are published for designs evaluated per unit of simulation, not for the time or the quality of the best design"
+binds = ["GATE-TENFOLD-01", "GOAL-40"]
+status = "documented"
+m0_record = ""
+figures = [
+  { id = "FIG-IA19-SHARE-67_4PCT", name = "Co-design wall-clock saved by sharing specialist policies", value = "67.4", unit = "%", hardware = "n/a", source = "SRC-PUB-093", how_read = "raw-text" },
+  { id = "FIG-IA19-SHARE-3_07X", name = "Derived speedup ratio from 67.4% wall-clock reduction", value = "3.07", unit = "times", hardware = "n/a", source = "SRC-PUB-093", how_read = "derived", uncertainty = "1/(1 - 0.674) = 3.06748..., printed about 3.1x" },
+  { id = "FIG-IA19-CLUSTER-780X", name = "Designs explored multiplier by clustering similar morphologies", value = "780", unit = "times more designs", hardware = "n/a", source = "SRC-PUB-092", how_read = "raw-text" },
+  { id = "FIG-IA19-CLUSTER-78PCT", name = "Simulation steps saved by clustering similar morphologies", value = "78", unit = "% fewer steps", hardware = "n/a", source = "SRC-PUB-092", how_read = "raw-text" }
+]
+
+[[incumbent_capability]]
+id = "IA-20"
+capability = "Agent-driven design loops"
+documented = "Published loops spend about an hour of reinforcement learning per round of 16 candidates on eight GPUs, and train 80 to 1,600 candidates per campaign at 7.5 to 30 GPU-minutes each"
+sources = ["SRC-PUB-069", "SRC-PUB-070"]
+versions = ["arXiv 2510.25850 (v2/v3)", "arXiv 1803.07055"]
+how_read = "raw-text"
+consequence = "This is the denominator of the ten-fold test"
+binds = ["GATE-TENFOLD-01", "GOAL-40"]
+status = "documented"
+m0_record = ""
+figures = [
+  { id = "FIG-IA20-ROUND-1H-16C-8GPU", name = "RL time per round of 16 candidates", value = "1", unit = "h/round", hardware = "8 GPUs (16 candidates/round)", source = "SRC-PUB-069", how_read = "raw-text" },
+  { id = "FIG-IA20-CAMPAIGN-80-1600", name = "Candidates trained per campaign", value = "80-1600", unit = "candidates", hardware = "8 GPUs", source = "SRC-PUB-069", how_read = "raw-text" },
+  { id = "FIG-IA20-CANDIDATE-30GPUMIN", name = "GPU-minutes per candidate at 1 h for 16 candidates on 8 GPUs", value = "30", unit = "GPU-minutes/candidate", hardware = "8 GPUs", source = "SRC-PUB-069", how_read = "derived", uncertainty = "8 * 60 / 16 = 30 GPU-minutes (top of 7.5-30 range)" }
+]
+
+[[incumbent_capability]]
+id = "IA-21"
+capability = "Co-design theory and search"
+documented = "Grammar-based robot search, monotone co-design theory and language-model design loops all exist"
+sources = ["SRC-PUB-121", "SRC-PUB-122", "SRC-PUB-125", "SRC-PUB-069"]
+versions = ["arXiv 1512.08055", "arXiv 2510.25850"]
+how_read = "raw-text"
+consequence = "None is open ground"
+binds = ["GATE-TENFOLD-01"]
+status = "documented"
+m0_record = ""
+
+# ==============================================================================
+# Prior-art list: what is already solved elsewhere and consumed/matched, never
+# claimed as new (N00-13 step 4; consumed by N00-15 claims lint).
+# ==============================================================================
+
+[[prior_art]]
+id = "PA-01"
+topic = "Linear-time articulated-body dynamics in spatial algebra and its Lie-group formulation"
+sources = ["SRC-REF-01", "SRC-REF-02"]
+patterns = ["articulated-body dynamics", "articulated body dynamics", "spatial algebra", "lie-group robot dynamics", "lie group robot dynamics"]
+
+[[prior_art]]
+id = "PA-02"
+topic = "Convex compliant contact scaling to thousands of GPU worlds"
+sources = ["SRC-REF-10", "SRC-PUB-015"]
+patterns = ["convex compliant contact", "convex contact", "compliant contact on gpu"]
+
+[[prior_art]]
+id = "PA-03"
+topic = "Lie-group and variational integrators with discrete conservation laws"
+sources = ["SRC-REF-06", "SRC-REF-07", "SRC-REF-17", "SRC-REF-18"]
+patterns = ["lie-group integrator", "lie group integrator", "variational integrator", "discrete conservation law"]
+
+[[prior_art]]
+id = "PA-04"
+topic = "Invariant filtering for legged state estimation"
+sources = ["SRC-REF-15"]
+patterns = ["invariant filter", "invariant filtering", "contact-aided invariant", "legged state estimation"]
+
+[[prior_art]]
+id = "PA-05"
+topic = "Morphological symmetry groups, equivariant policies and the symmetry classification of gaits"
+sources = ["SRC-PUB-097", "SRC-PUB-098", "SRC-REF-13"]
+patterns = ["morphological symmetry", "equivariant polic", "symmetry classification of gait"]
+
+[[prior_art]]
+id = "PA-06"
+topic = "Monotone co-design with guaranteed fixed points"
+sources = ["SRC-PUB-121", "SRC-PUB-122"]
+patterns = ["monotone co-design", "monotone codesign"]
+
+[[prior_art]]
+id = "PA-07"
+topic = "Grammar-based robot search and trajectory optimization with design variables"
+sources = ["SRC-PUB-123", "SRC-PUB-125"]
+patterns = ["grammar-based robot search", "grammar based robot search", "trajectory optimization with design variables"]
+
+[[prior_art]]
+id = "PA-08"
+topic = "Anytime-valid sequential inference"
+sources = ["SRC-PUB-129", "SRC-PUB-130"]
+patterns = ["anytime-valid sequential", "anytime valid sequential", "sequential comparison of robot policies"]
+
+[[prior_art]]
+id = "PA-09"
+topic = "Sampling-based predictive control of legged robots"
+sources = ["SRC-PUB-063", "SRC-PUB-066"]
+patterns = ["sampling-based predictive control", "sampling based predictive control", "sampling predictive control"]
+
+[[prior_art]]
+id = "PA-10"
+topic = "One policy across a class of bodies and policy sharing across candidates"
+sources = ["SRC-PUB-071", "SRC-PUB-093"]
+patterns = ["one policy across", "policy sharing across candidates", "cross-embodiment polic", "specialist policy sharing"]
+
+[[prior_art]]
+id = "PA-11"
+topic = "Certified collision-free regions"
+sources = ["SRC-PUB-042", "SRC-PUB-044"]
+patterns = ["certified collision-free region", "collision-free polytope", "collision free polytope"]
+
+[[prior_art]]
+id = "PA-12"
+topic = "Support-region and wrench-cone feasibility as linear programs"
+sources = ["SRC-REF-19", "SRC-REF-20"]
+patterns = ["support-region", "support region", "wrench-cone feasibility", "wrench cone feasibility", "static equilibrium with friction"]
+
+[[prior_art]]
+id = "PA-13"
+topic = "Exact family answers on small plants by standard means (lifted robust LP, projection, SAT, quantifier elimination)"
+sources = ["SRC-CHK-01", "SRC-CHK-06", "SRC-CHK-08"]
+patterns = ["lifted robust linear program", "quantifier elimination", "exact family answer"]
+
+[[prior_art]]
+id = "PA-14"
+topic = "Adaptive stress testing and importance sampling for rare failures"
+sources = ["SRC-PUB-131", "SRC-PUB-132", "SRC-PUB-133"]
+patterns = ["adaptive stress testing", "importance sampling for rare"]
+
+[[prior_art]]
+id = "PA-15"
+topic = "Delta debugging"
+sources = ["SRC-PUB-138", "SRC-PUB-139"]
+patterns = ["delta debugging"]
+
+[[prior_art]]
+id = "PA-16"
+topic = "Conformal prediction and topology optimization"
+sources = ["SRC-PUB-149", "SRC-PUB-150", "SRC-PUB-154"]
+patterns = ["conformal prediction", "topology optimization"]

@@ -17,6 +17,9 @@
 //! - `identifiers`: stable identifier prefix table (`registries/identifiers.toml`),
 //!   subsystem-to-crate map (`registries/subsystems.toml`), append-only tombstone lint,
 //!   and citation resolver (`N00-03`).
+//! - `incumbent_audit`: incumbent capability register (`registry/incumbent_audit.toml`,
+//!   `frob.incumbent-audit/1`, `IA-01`..`IA-21`), figure consistency checker, and prior-art
+//!   novelty-claim detector (`N00-13`, `GATE-TENFOLD-01`).
 //! - `invariants`: shared invariant and proof-obligation ledger (`registries/invariants.toml`,
 //!   `frob.invariants/1`), Habitat `INV-HAB-01..10` and `PO-HAB-01..07` binding audit and
 //!   downgrade detector (`N19c-27`).
@@ -82,6 +85,7 @@ pub mod exit;
 pub mod gates_v0;
 pub mod hypotheses;
 pub mod identifiers;
+pub mod incumbent_audit;
 pub mod invariants;
 pub mod known_answers;
 pub mod obligations;

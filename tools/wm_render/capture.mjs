@@ -2,12 +2,13 @@
 // Capture preplanned synthetic clips using the same scene and exporter as the offline preview.
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { mkdir, mkdtemp, readFile, rename, rm, rmdir, writeFile } from "node:fs/promises";
+import { link, lstat, mkdir, mkdtemp, readFile, rm, rmdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { buildPreview } from "./preview.mjs";
+import { verifyTtcPair } from "./crossing.mjs";
 
 const appearanceFactors = new Set(["actor_skin", "sun_elevation_deg", "surface_look", "fog_density"]);
 const digest = bytes => createHash("sha256").update(bytes).digest("hex");
@@ -18,7 +19,7 @@ async function hashFile(path) {
   return hash.digest("hex");
 }
 
-export function expandNuisancePairs(plan, base) {
+export function expandPairs(plan, base, planned = new Map()) {
   if (!Array.isArray(plan.variants) || plan.variants.length > 16)
     throw new Error("Expected at most 16 paired variants");
   const ids = new Set(["base"]);
@@ -28,6 +29,14 @@ export function expandNuisancePairs(plan, base) {
     if (typeof id !== "string" || !/^[a-z][a-z0-9-]{0,39}$/.test(id) || ids.has(id))
       throw new Error("Invalid or duplicate variant id");
     ids.add(id);
+    if (factor === "ttc") {
+      if (Object.keys(variant).length !== 3 || !planned.has(variant.clip))
+        throw new Error("A TTC pair needs an independently planned variant clip");
+      const clip = planned.get(variant.clip);
+      verifyTtcPair(base, clip);
+      clips.push({ id, kind: "physics", factor, baseValue: base.factors.ttc, value: clip.factors.ttc, clip });
+      continue;
+    }
     if (Object.keys(variant).some(key => !["id", "factor", "value"].includes(key)) ||
         !appearanceFactors.has(factor) || !Object.hasOwn(base.appearance, factor) ||
         value === base.appearance[factor] || typeof value !== typeof base.appearance[factor])
@@ -35,10 +44,13 @@ export function expandNuisancePairs(plan, base) {
     if (factor === "actor_skin" && (!base.frames.some(f => f.actors.length) ||
         value.toLowerCase() === base.appearance.actor_skin.toLowerCase()))
       throw new Error("An actor-skin pair needs a visible actor candidate and distinct colours");
-    clips.push({ id, factor, value, clip: { ...base, appearance: { ...base.appearance, [factor]: value } } });
+    clips.push({ id, kind: "nuisance", factor, baseValue: base.appearance[factor], value,
+      clip: { ...base, appearance: { ...base.appearance, [factor]: value } } });
   }
   return clips;
 }
+
+export { expandPairs as expandNuisancePairs };
 
 async function recordSession({ chromium, binary, sha256, pages, output, repeat }) {
   if (await hashFile(binary) !== sha256) throw new Error("Chromium binary SHA-256 changed before launch");
@@ -85,7 +97,14 @@ export async function captureSet({ plan, three, binary, sha256, out }) {
   if (typeof specification.base !== "string" || !specification.base)
     throw new Error("Expected the path of a preplanned base clip");
   const base = JSON.parse(await readFile(resolve(dirname(planPath), specification.base), "utf8"));
-  const clips = expandNuisancePairs(specification, base);
+  const planned = new Map();
+  if (!Array.isArray(specification.variants) || specification.variants.length > 16)
+    throw new Error("Expected at most 16 paired variants");
+  for (const variant of specification.variants) {
+    if (variant.factor === "ttc" && typeof variant.clip === "string" && !planned.has(variant.clip))
+      planned.set(variant.clip, JSON.parse(await readFile(resolve(dirname(planPath), variant.clip), "utf8")));
+  }
+  const clips = expandPairs(specification, base, planned);
   const { chromium } = await import(process.env.RENDERSET_PLAYWRIGHT || "playwright");
   const destination = resolve(out);
   const staging = await mkdtemp(join(dirname(destination), ".frob-render-"));
@@ -109,13 +128,13 @@ export async function captureSet({ plan, three, binary, sha256, out }) {
     if (!identical) throw new Error("Base frames differ across fresh sessions on this host");
 
     const recordings = [], pairs = [];
-    for (const [i, { id, factor, value }] of clips.entries()) {
+    for (const [i, { id, kind, factor, baseValue, value }] of clips.entries()) {
       const captured = run.captures[i], archive = id + ".tar";
       recordings.push({ id, archive, archive_sha256: await hashFile(join(staging, archive)),
         clip_sha256: captured.clip_sha256, frame_count: captured.frame_count });
       if (i) {
         const changed = captured.frames.filter((f, k) => f.sha256 !== baseManifest.frames[k].sha256);
-        pairs.push({ base: "base", variant: id, kind: "nuisance", factor, base_value: base.appearance[factor],
+        pairs.push({ base: "base", variant: id, kind, factor, base_value: baseValue,
           variant_value: value, different_png_frames: changed.map(f => f.frame_index) });
       }
     }
@@ -129,10 +148,25 @@ export async function captureSet({ plan, three, binary, sha256, out }) {
       repeated_base_frames: repeated.frames.map(f => f.sha256), recordings, pairs,
     };
     await writeFile(join(staging, "capture.json"), JSON.stringify(report, null, 2) + "\n");
-    // Claim a new output name exclusively, then publish the completed set together.
+    // Never replace a directory or existing member. Link the manifest last so a
+    // reader only sees a complete set when capture.json becomes visible.
     await mkdir(destination);
-    try { await rename(staging, destination); }
-    catch (err) { await rmdir(destination); throw err; }
+    const published = [];
+    try {
+      for (const name of [...recordings.map(r => r.archive), "capture.json"]) {
+        await link(join(staging, name), join(destination, name));
+        published.push(name);
+      }
+    } catch (err) {
+      for (const name of published) {
+        const target = join(destination, name);
+        const source = await lstat(join(staging, name));
+        const current = await lstat(target).catch(() => null);
+        if (current?.dev === source.dev && current.ino === source.ino) await rm(target);
+      }
+      await rmdir(destination).catch(e => { if (e.code !== "ENOTEMPTY" && e.code !== "ENOENT") throw e; });
+      throw err;
+    }
     return report;
   } finally {
     await rm(staging, { force: true, recursive: true });

@@ -9,6 +9,7 @@
 //! target `cargo run -p frob-conformance --example pilots -- ...`.
 
 pub mod complete;
+pub mod exposure;
 pub mod funding;
 pub mod printout;
 pub mod schema;

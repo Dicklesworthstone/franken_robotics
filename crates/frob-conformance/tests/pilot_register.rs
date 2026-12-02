@@ -2839,9 +2839,17 @@ fn gate_gaunt_08_scan_and_real_register() {
         "expected upper-tier work packages at M0, got {}",
         all.packages.len()
     );
-    assert_eq!(all.fundable_count, 0);
-    assert_eq!(all.partial_count, 0);
-    assert_eq!(all.refused_count, all.packages.len());
+    assert_eq!(
+        all.fundable_count + all.partial_count + all.refused_count,
+        all.packages.len(),
+        "funding partition must cover every upper-tier work package"
+    );
+    assert!(
+        all.refused_count >= 25,
+        "unpiloted upper-tier work packages must remain refused, got {} of {}",
+        all.refused_count,
+        all.packages.len()
+    );
 
     // GATE-GAUNT-08 scan catches any funded upper-tier package lacking a passing pilot
     let scan = scan_gate_gaunt_08(

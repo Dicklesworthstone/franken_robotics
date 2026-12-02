@@ -6,11 +6,11 @@ Generated from `crates/frob-conformance/registry/pilots.toml` (`frob.gauntlet.pi
 
 ## Summary
 
-- Pilots: 0 (Solid-required [S]: 0, Frontier [F]: 0, Moonshot [M]: 0)
-- Statuses: registered=0, running=0, reproduced=0, differs=0, falsifier-holds=0, falsifier-rejected=0, inconclusive=0, withdrawn=0, void=0
+- Pilots: 1 (Solid-required [S]: 0, Frontier [F]: 1, Moonshot [M]: 0)
+- Statuses: registered=0, running=0, reproduced=0, differs=0, falsifier-holds=0, falsifier-rejected=1, inconclusive=0, withdrawn=0, void=0
 
 ## Pilots
 
 | ID | Mechanism | Tier | Falsifier | Ceiling | Fallback | Status | Last Verdict |
 |---|---|---|---|---|---|---|---|
-| *(none registered yet)* | — | — | — | — | — | — | — |
+| PILOT-SENSE-01 | exposure integration: two or four sub-instants per row with the `mixed` mask | F | over 0.05 to 3.0 m/s (12 log steps) and exposures {2, 8, 16} ms, difference in mean depth error between midpoint and 4-sample integration < sigma_z (0.005 m) and difference in masked-pixel fraction < static baseline sampling variation (0.002206) | none on speed (changes what a perception policy must tolerate) | midpoint sampling [KILL-EXPOSURE] | falsifier-rejected | falsifier-rejected (host) |

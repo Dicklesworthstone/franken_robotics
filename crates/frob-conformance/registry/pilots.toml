@@ -15,3 +15,33 @@
 # deleted.
 
 schema = "frob.gauntlet.pilot/1"
+
+[[pilot]]
+id = "PILOT-SENSE-01"
+mechanism = "exposure integration: two or four sub-instants per row with the `mixed` mask"
+tier = "F"
+owner = "§20.7"
+bead = "N20a-25"
+work_package = "WP-49"
+milestone = "M2"
+gated_beads = ["N20a-26"]
+protocol = { path = "docs/pilots/sense-exposure-integration.md", blake3 = "blake3:f26e8ea16fb11c65a32f35292489d50cb20b2a86950e1a73cdc86dfcb285d380", frozen = "2026-12-02", ledger_seq = "0001" }
+falsifier = "over 0.05 to 3.0 m/s (12 log steps) and exposures {2, 8, 16} ms, difference in mean depth error between midpoint and 4-sample integration < sigma_z (0.005 m) and difference in masked-pixel fraction < static baseline sampling variation (0.002206)"
+ceiling = { statement = "changes what a perception policy must tolerate", value = "none on speed", basis = "§20.7: Frontier camera exposure integration models flying pixels at moving depth edges and claims no speed gain" }
+fallback = { ships = "midpoint sampling", tier = "S", kill_gate = "KILL-EXPOSURE" }
+cost = { cpu_core_h = "0.01", gpu_h = "0", wall_h = "0.01", envelope = "E0" }
+tool = { name = "frob-conformance::pilots::exposure", pin = "28bd271d", site = "host" }
+status = "falsifier-rejected"
+
+[[pilot.result]]
+date = "2026-12-02"
+ledger_seq = "0002"
+protocol_blake3 = "blake3:f26e8ea16fb11c65a32f35292489d50cb20b2a86950e1a73cdc86dfcb285d380"
+site = "host"
+environment = "host-d0-analytic"
+commands = ["FROB_TEST_SEED=0 cargo test -p frob-conformance --test pilot_exposure -- --nocapture"]
+values = [{ name = "band_width_10ms_0p1_1p0_3p0_px", observed = "0.6,6.0,18.0", expected = "0.6,6.0,18.0", kind = "known-answer" }, { name = "four_sample_mixed_10ms_1p0_px", observed = "9.000", expected = "9.000", kind = "known-answer" }, { name = "max_depth_error_diff_m", observed = "0.020990", expected = ">= 0.005000 (sigma_z assumed)", kind = "falsifier-check" }, { name = "max_mask_fraction_diff", observed = "0.067480", expected = ">= 0.002206 (static variation assumed)", kind = "falsifier-check" }, { name = "worked_b18_candidate_fraction", observed = "0.115625", expected = "74/640 (11.6%)", kind = "cost-estimate" }, { name = "worked_b18_two_subinstant_extra_rays", observed = "0.231250", expected = "<= 0.250000 (+23.1%)", kind = "cost-estimate" }, { name = "worked_b18_four_subinstant_extra_rays", observed = "0.462500", expected = "> 0.250000 (+46.3%)", kind = "cost-estimate" }, { name = "sweep_16ms_two_subinstant_extra_rays", observed = "0.368750", expected = "118/640 candidates x 2 (+36.9%)", kind = "cost-estimate" }, { name = "sweep_16ms_four_subinstant_extra_rays", observed = "0.737500", expected = "118/640 candidates x 4 (+73.8%)", kind = "cost-estimate" }]
+verdict = "falsifier-rejected"
+limits = ["sigma_z = 0.005 m and static baseline 2/640 (variation 0.002206) are assumed until a measured depth card lands", "default hazard-list speed range 0.05..3.0 m/s used because registries/hazards/ is not yet landed; re-open only by dated amendment if a faster task arrives", "paper-scale candidate-only ray cost estimate; KILL-EXPOSURE re-arms for measured device ray-stage ratio once N20a-26 exists"]
+receipt = "blake3:1c8f448c108970197ea912e967ef99fd05f6c4688ef7cb81ceee3d638c16a28c"
+synthetic = false

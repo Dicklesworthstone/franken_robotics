@@ -29,6 +29,7 @@ from units import (
     UnitError,
     canonicalize_quantity_string,
     parse_exact_magnitude,
+    resolve_unit,
     shortest_decimal,
 )
 
@@ -507,21 +508,30 @@ def _canon_vec3_axis(val: Any, ctx: str) -> List[Any]:
     return [_canon_exact_scalar_or_int53(x, f"{ctx}[{i}]") for i, x in enumerate(arr)]
 
 
-def _canon_frame(val: Any, ctx: str, mode: str) -> Dict[str, Any]:
+def _canon_rotation(val: Any, ctx: str, mode: str) -> Dict[str, Any]:
+    rot = _expect_obj(val, ctx)
+    _check_allowed_keys(rot, frozenset({"axis", "angle"}), ctx)
+    if "axis" not in rot or "angle" not in rot:
+        raise CanonRefusal("missing-field", f"{ctx}: rotation requires axis and angle")
+    return {
+        "axis": _canon_vec3_axis(rot["axis"], f"{ctx}.axis"),
+        "angle": _canon_qty(rot["angle"], f"{ctx}.angle", "angle", mode=mode),
+    }
+
+
+def _canon_frame(val: Any, ctx: str, mode: str, *, xyz_reader=None) -> Dict[str, Any]:
     obj = _expect_obj(val, ctx)
     _check_allowed_keys(obj, frozenset({"xyz", "rot"}), ctx)
     out: Dict[str, Any] = {}
     if "xyz" in obj:
-        out["xyz"] = _canon_vec3_qty(obj["xyz"], f"{ctx}.xyz", "length", mode)
+        if xyz_reader is None:
+            out["xyz"] = _canon_vec3_qty(obj["xyz"], f"{ctx}.xyz", "length", mode)
+        else:
+            out["xyz"] = xyz_reader(obj["xyz"], f"{ctx}.xyz", "length")
     else:
         out["xyz"] = ["0 m", "0 m", "0 m"]
     if "rot" in obj:
-        rot = _expect_obj(obj["rot"], f"{ctx}.rot")
-        _check_allowed_keys(rot, frozenset({"axis", "angle"}), f"{ctx}.rot")
-        out["rot"] = {
-            "axis": _canon_vec3_axis(rot["axis"], f"{ctx}.rot.axis"),
-            "angle": _canon_qty(rot["angle"], f"{ctx}.rot.angle", "angle", mode=mode),
-        }
+        out["rot"] = _canon_rotation(obj["rot"], f"{ctx}.rot", mode)
     elif mode != "no-defaults":
         out["rot"] = {
             "angle": DEFAULT_FRAME_ROT["angle"],
@@ -1184,8 +1194,95 @@ def _canon_lever(val: Any, ctx: str, mode: str) -> Dict[str, Any]:
     return out
 
 
+def _canon_init(val: Any, ctx: str, mode: str) -> List[Any]:
+    conditions = []
+    ids = set()
+    for i, item in enumerate(_expect_list(val, ctx)):
+        path = f"{ctx}[{i}]"
+        cond = _expect_obj(item, path)
+        _check_allowed_keys(cond, frozenset({"id", "param", "q", "qd", "base"}), path)
+        name = _expect_str(cond.get("id"), f"{path}.id")
+        if not name or name in ids:
+            raise CanonRefusal("invalid-value", f"{path}.id: expected a unique nonempty identifier")
+        ids.add(name)
+        if not cond.keys() & {"q", "qd", "base"}:
+            raise CanonRefusal("missing-field", f"{path}: expected q, qd or base")
+        conditions.append(_canon_initial_state(cond, path, mode))
+    return conditions
+
+
+def _canon_initial_state(cond: Dict[str, Any], path: str, mode: str) -> Dict[str, Any]:
+    # N14a-03. Identities are computed before joint instances are bound. Keep
+    # rotation windings and parameter offsets; never resolve a selected state here.
+    state = {"id": cond["id"]}
+    dimension = None
+    if "param" in cond:
+        spec = _expect_obj(cond["param"], f"{path}.param")
+        _check_allowed_keys(spec, frozenset({"dimension", "domain", "default"}), f"{path}.param")
+        dimension = _expect_str(spec.get("dimension"), f"{path}.param.dimension")
+        domain = _canon_interval(spec.get("domain"), f"{path}.param.domain", dimension, mode)
+        param = {"dimension": dimension, "domain": domain}
+        if "default" in spec:
+            param["default"] = _canon_qty(spec["default"], f"{path}.param.default", dimension, mode=mode)
+        state["param"] = param
+    slots = 0
+
+    def coordinate(value, at, dimensions):
+        nonlocal slots
+        is_slot = isinstance(value, dict) and "param" in value
+        if is_slot:
+            _check_allowed_keys(value, frozenset({"param"}), at)
+            if dimension not in dimensions:
+                reason = "invalid-value" if dimension is None else "unknown-unit"
+                raise CanonRefusal(reason, f"{at}: parameter does not match this coordinate")
+            slots += 1
+            return {"param": _canon_qty(value["param"], f"{at}.param", dimension, mode=mode)}
+        qty = _canon_qty(value, at, mode=mode)
+        token = (qty if isinstance(qty, str) else qty["value"]).split(" ")[1]
+        if resolve_unit(token).dimension not in dimensions:
+            raise CanonRefusal("unknown-unit", f"{at}: expected {' or '.join(dimensions)}")
+        return qty
+
+    def vector(value, at, dim):
+        items = _expect_list(value, at)
+        if len(items) != 3:
+            raise CanonRefusal("invalid-type", f"{at}: expected three components")
+        return [coordinate(v, f"{at}[{i}]", (dim,)) for i, v in enumerate(items)]
+
+    if "base" in cond:
+        base = _expect_obj(cond["base"], f"{path}.base")
+        _check_allowed_keys(base, frozenset({"pose", "twist"}), f"{path}.base")
+        pose = _canon_frame(base.get("pose"), f"{path}.base.pose", mode, xyz_reader=vector)
+        twist = _expect_obj(base.get("twist"), f"{path}.base.twist")
+        _check_allowed_keys(twist, frozenset({"angular", "linear"}), f"{path}.base.twist")
+        state["base"] = {"pose": pose, "twist": {
+            field: vector(twist.get(field), f"{path}.base.twist.{field}", dim)
+            for field, dim in (("angular", "angular_velocity"), ("linear", "linear_velocity"))
+        }}
+    for field in ("q", "qd"):
+        if field not in cond:
+            continue
+        joint_map = _expect_obj(cond[field], f"{path}.{field}")
+        values = {}
+        for joint, value in joint_map.items():
+            at = f"{path}.{field}.{joint}"
+            if field == "q" and isinstance(value, dict):
+                if "axis" in value or "angle" in value:
+                    values[joint] = _canon_rotation(value, at, mode)
+                else:
+                    values[joint] = _canon_frame(value, at, mode, xyz_reader=vector)
+            else:
+                dims = ("length", "angle") if field == "q" else ("linear_velocity", "angular_velocity")
+                values[joint] = [coordinate(v, f"{at}[{i}]", dims)
+                                 for i, v in enumerate(_expect_list(value, at))]
+        state[field] = values
+    if slots != int(dimension is not None):
+        raise CanonRefusal("invalid-value", f"{path}: a declared parameter requires exactly one scalar slot")
+    return state
+
+
 def _canon_generic_strict(val: Any, ctx: str, mode: str) -> Any:
-    """Generic strict canonicalizer for structured metadata subblocks (`init`, `reduced`, `prior`)."""
+    """Generic strict canonicalizer for structured metadata subblocks (`reduced`, `prior`)."""
     if isinstance(val, bool) or isinstance(val, str):
         return val
     if isinstance(val, RawNumber):
@@ -1298,7 +1395,7 @@ def canonicalize_document(doc: Any, mode: str = "ref") -> Dict[str, Any]:
         out["reduced"] = _canon_generic_strict(root["reduced"], "/reduced", mode)
 
     if "init" in root:
-        out["init"] = _canon_generic_strict(root["init"], "/init", mode)
+        out["init"] = _canon_init(root["init"], "/init", mode)
 
     return out
 

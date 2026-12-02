@@ -189,5 +189,55 @@ refused("invalid-type", limbs=joint("P", limits=["5 cm"]))
 refused("missing-field", limbs=joint("S", limits={"swing": "45 deg"}))
 refused("invalid-type", limbs=joint("S", limits={"swing": "45 deg", "twist": ["0 deg"]}))
 
-print("design_canon selftest: PASS (hash vectors, exact quantities, wire integers, dimensions, joint limits, JSON and key order)")
+# N14a-03's named drop and lifted-angle initial conditions, through the CLI.
+import subprocess
+
+def run_init(conditions):
+    raw = json.dumps({"schema": "frob.design/1", "name": "init-oracle", "init": conditions})
+    p = subprocess.run([sys.executable, canon.__file__], input=raw, text=True, capture_output=True)
+    assert p.returncode in (0, 3), p.stderr
+    return p.returncode, json.loads(p.stdout)
+
+def init_pair(variant):
+    xyz = ["0 mm", "0.0 m", {"param": "30 cm"}] if variant else ["0 m", "0 m", {"param": "0.3 m"}]
+    rot = {"axis": [0, 0, "2/2" if variant else 1], "angle": "90 deg" if variant else "1/4 turn"}
+    return [
+        {"id": "drop", "param": {"dimension": "length", "domain": ["0 cm", "100 cm"] if variant else ["0 m", "1 m"],
+                                 "default": "5 mm" if variant else "0.005 m"},
+         "base": {"pose": {"xyz": xyz}, "twist": {"angular": ["0 rad/s"] * 3,
+                  "linear": ["1 mm/s" if variant else "0.001 m/s"] * 3}}},
+        {"id": "wound", "q": {"joint": ["360 deg" if variant else "1 turn"], "ball": rot,
+                             "floating": {"xyz": ["10 cm" if variant else "0.1 m"] * 3, "rot": rot}},
+         "qd": {"slide": ["500 mm/s" if variant else "0.5 m/s"]}},
+    ]
+
+rc, reply = run_init(init_pair(False))
+assert rc == 0, reply
+assert (rc, reply) == run_init(init_pair(True))
+states = json.loads(bytes.fromhex(reply["canon_hex"]))["init"]
+assert states[0]["base"]["pose"]["xyz"][2] == {"param": "0.3 m"}
+assert states[0]["base"]["pose"]["rot"] == {"angle": "0 turn", "axis": [0, 0, 1]}
+assert states[1]["q"]["joint"] == ["1 turn"]
+assert states[1]["q"]["ball"]["angle"] == "1/4 turn"
+assert (rc, reply) == run_init(states)
+states[1]["q"]["joint"] = ["0 turn"]
+assert run_init(states)[1]["design_id"] != reply["design_id"]
+param = {"dimension": "length", "domain": ["0 m", "1 m"]}
+for invalid in (
+    [{"id": "a", "q": {}}, {"id": "a", "qd": {}}],
+    [{"id": "a", "base": {"pose": {}}}],
+    [{"id": "a", "q": {"j": ["1 kg"]}}],
+    [{"id": "a", "qd": {"j": ["1 m"]}}],
+    [{"id": "a", "q": {"ball": {"axis": [1, 0, 0]}}}],
+    [{"id": "a", "q": {"j": [1]}}],
+    [{"id": "a", "q": {"j": [{"param": "0 m"}]}}],
+    [{"id": "a", "q": {}, "param": param}],
+    [{"id": "a", "q": {"j": [{"param": "0 m"}, {"param": "0 m"}]}, "param": param}],
+    [{"id": "a", "q": {"j": [{"param": "0 turn"}]}, "param": param}],
+    [{"id": "a", "qd": {"j": [{"param": "0 m"}]}, "param": param}],
+):
+    status, bad = run_init(invalid)
+    assert status == 3 and bad["status"] == "refused", (invalid, bad)
+
+print("design_canon selftest: PASS (hash vectors, exact quantities, wire integers, dimensions, joint limits, named initial states, JSON and key order)")
 PY

@@ -442,6 +442,9 @@ say what a gate has recorded.
 | GATE-TRAC-10       | known-answer      | M2        | open                             | —            | —            |
 | GATE-TRAC-11       | known-answer      | M4        | open                             | —            | —            |
 | GATE-TRAC-12       | known-answer      | M2        | open                             | —            | —            |
+| GATE-WM-01         | known-answer      | M2        | open                             | —            | —            |
+| GATE-WM-02         | design-comparison | M6        | open                             | —            | —            |
+| GATE-WM-03         | parity            | M2        | open                             | —            | —            |
 | GATE-WS-01         | known-answer      | M0        | open                             | —            | —            |
 | GATE-WS-02         | known-answer      | M5        | open                             | —            | —            |
 | GATE-WS-03         | known-answer      | M1        | open                             | —            | —            |
@@ -451,6 +454,9 @@ say what a gate has recorded.
 | GATE-WS-07         | known-answer      | M3        | open                             | —            | —            |
 | GATE-WS-08         | known-answer      | M1        | open                             | —            | —            |
 | GATE-WS-09         | known-answer      | M2        | open                             | —            | —            |
+| GATE-WSP-01        | known-answer      | M0        | open                             | —            | —            |
+| GATE-WSP-02        | known-answer      | M0        | open                             | —            | —            |
+| GATE-WSP-03        | design-comparison | M3        | open                             | —            | —            |
 | INT-ASUP-01        | known-answer      | M0        | open                             | —            | —            |
 | INT-ASUP-02        | known-answer      | M2        | open                             | —            | —            |
 | INT-CUDA-01        | known-answer      | M0        | open                             | —            | —            |
@@ -489,7 +495,7 @@ say what a gate has recorded.
 | INT-FTX-01         | known-answer      | M6        | open                             | —            | —            |
 | INT-TOOLCHAIN-01   | known-answer      | M0        | open                             | —            | —            |
 
-Summary: 406 gates (open: 394, pass: 0, fail: 0, killed: 0, blocked: 12, no-claim: 0, superseded: 0)
+Summary: 412 gates (open: 400, pass: 0, fail: 0, killed: 0, blocked: 12, no-claim: 0, superseded: 0)
 <!-- status:end -->
 
 The thirty-seven program bets below are generated from `crates/frob-conformance/registry/bets.toml` and `registries/gates.toml` by `cargo xtask check-generated --write` (N00-28).
@@ -534,8 +540,10 @@ The thirty-seven program bets below are generated from `crates/frob-conformance/
 | `BET-35` | Two machines | Untested | `GATE-SPARK-13` (not-run) | M4 | The machines run standalone; jobs are assigned by the role table; the seeds-only rule stays |
 | `BET-36` | Living worlds | Untested | `GATE-TRAC-05` (not-run), `GATE-HAB-06` (not-run), `GATE-HAB-07` (not-run) | M3 | Static condition cards on the lockstep tiers; the law is kept on the transactional profiles for audits |
 | `BET-37` | The building is a design variable | Untested | `GATE-HAB-11` (not-run) | M3 | The catalog remains the edit vocabulary of Nemesis; the search verb is withdrawn |
+| `BET-WM-01` | Frozen Nexar video backbone sample efficiency | Untested | `GATE-WM-02` (not-run) | M6 | If clause A, B or C falsifies BET-WM-01: record Falsified in docs/adr/bet-wm-01-m6.md; keep Cortex RL / Reflex baseline controllers primary for closed-loop control, and restrict the partner's backbone to offline perception and risk-feature extraction and to the frob.nexar.audit/1 physics-lawfulness partner audit (UWM-02). If only clause D is true: record Falsified for the driving-pretraining statement; the wording changes to a pretrained frozen video encoder with the matched generic encoder named as an equal alternative. If KILL-WM-NATIVE fires: keep the Track-A airlocked worker permanently for the backbone while keeping action heads, X-rays, SVD/null-space projectors and WSP native in FrankenTorch / FrankenNumPy. |
+| `BET-WSP-01` | Algebraic Weight-Space Programming sequential failure repair | Untested | `GATE-WSP-01` (not-run), `GATE-WSP-02` (not-run), `GATE-WSP-03` (not-run) | M3 | the decision entry { outcome = "fired", adr = "docs/adr/ADR-KILL-WSP-BRICK-M3.md", date, session, receipts } on the kill row; `frob-weights::patch` reads the decision in force and enforces `FROB-REF-510`, banning all direct backbone/hidden-layer weight mutations and restricting `weights.patch` strictly to zero-destruction `SafeResidualSlot` and `AnalyticalWeightCompile` residual action sub-heads; broad distribution shifts go to gradient retraining of the head (`ADR-WSP-01` decision 3: broad shifts belong to gradient training): `N23a-14`'s warm start for a Cortex policy, and for a world-model driving head the partner's gradient head pipeline through `wm.head-refine` (`UWM-04`). |
 
-Bets summary: 37 bets (untested: 37, held: 0, held-in-part: 0, falsified: 0, gate-failed-short: 0)
+Bets summary: 39 bets (untested: 39, held: 0, held-in-part: 0, falsified: 0, gate-failed-short: 0)
 <!-- bets:end -->
 
 ---

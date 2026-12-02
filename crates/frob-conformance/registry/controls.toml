@@ -292,3 +292,16 @@ expect = "wide-count histogram disagrees with u64 CPU reference bin count and fa
 fixture = "fixtures/spark/nc_0429_u32_histogram_wrap.toml"
 due = "M2"
 state = "obligation"
+
+[[control]]
+id = "NC-0430"
+seed = ""
+gate = ["GATE-WM-01"]
+kind = "mutation"
+target = "UWM-01:npz-member-name-check"
+defect = "the member-name check is skipped, so a member named `../x.npy` is read"
+expect = "the `.npz` traversal row of GATE-WM-01 fails: the member is accepted where `FROB-REF-513` is required"
+feature = "nc-0430"
+due = "M0"
+permanent = true
+state = "obligation"

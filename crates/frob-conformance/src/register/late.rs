@@ -240,6 +240,16 @@ const TWO_COL_MILESTONE_TAILS: &[(&str, &str)] = &[
     ("GATE-GROUND-11", " M5."),
 ];
 
+/// The six Nexar convergence gates entered at M0 by `UWM-11`'s dated registration (`WP-83`, `WP-82`).
+pub const NEXAR_CONVERGENCE_IDS: &[&str] = &[
+    "GATE-WM-01",
+    "GATE-WM-02",
+    "GATE-WM-03",
+    "GATE-WSP-01",
+    "GATE-WSP-02",
+    "GATE-WSP-03",
+];
+
 /// Seeded and introduced row counts over `registries/gates.toml` (`N40-KA` R-22).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LateCounts {
@@ -876,9 +886,9 @@ mod tests {
     use crate::register::kill::{AmendmentField, ScopeKind};
     use crate::register::late::{
         COMPILED_KILLS_NAMED_BY_LATE, GAUNT_11_ADOPTED_ROWS, LATE_CONVERGENCE_IDS, LATE_KILL_IDS,
-        OWNER_CONFIRMED_TWO_CLAIM, check_name_collisions, check_no_truncated_brief,
-        check_one_claim_or_blocked, classify_two_claim_reading, late_counts as compute_late_counts,
-        late_kills_by_exit as compute_late_kills_by_exit,
+        NEXAR_CONVERGENCE_IDS, OWNER_CONFIRMED_TWO_CLAIM, check_name_collisions,
+        check_no_truncated_brief, check_one_claim_or_blocked, classify_two_claim_reading,
+        late_counts as compute_late_counts, late_kills_by_exit as compute_late_kills_by_exit,
         late_parts_by_exit as compute_late_parts_by_exit, resolve_neighbour_decided,
     };
     use crate::register::print::print_register_bytes;
@@ -969,16 +979,28 @@ mod tests {
         );
 
         let c = compute_late_counts(&reg);
+        let nexar_conv = NEXAR_CONVERGENCE_IDS
+            .iter()
+            .filter(|id| reg.get(id).is_some())
+            .count();
         assert_eq!(c.late_convergence, 76, "76 late convergence rows");
         assert_eq!(c.late_kill, 25, "25 late kill rows");
         assert_eq!(c.admission_total, 37, "32 admission + 5 sibling admission");
-        assert_eq!(c.convergence_total, 355, "279 compiled + 76 late");
+        assert_eq!(
+            c.convergence_total,
+            355 + nexar_conv,
+            "279 compiled + 76 late + {nexar_conv} Nexar (UWM-11)"
+        );
         assert_eq!(c.program_total, 14, "13 ten-fold + 1 schedule");
         assert_eq!(c.seeded_kill_total, 144, "119 compiled + 25 late");
-        assert_eq!(c.seeded_total, 550, "grand total 550 over seeded rows");
+        assert_eq!(
+            c.seeded_total,
+            550 + nexar_conv,
+            "grand total 550 plan seeded + {nexar_conv} Nexar convergence rows"
+        );
 
-        // Synthetic register over the 550 seeded rows + one further kill row entered by an
-        // `introduce` amendment still gives seeded_total = 550, with introduced = 1.
+        // Synthetic register over the non-introduced rows + one further kill row entered by an
+        // `introduce` amendment still gives seeded_total = 550 + nexar_conv, with introduced = 1.
         let intro_ids: BTreeSet<String> = reg
             .amendments
             .iter()
@@ -1001,7 +1023,7 @@ mod tests {
         )
         .expect("synthetic register with one introduced kill gate must load");
         let sc = compute_late_counts(&synth);
-        assert_eq!(sc.seeded_total, 550);
+        assert_eq!(sc.seeded_total, 550 + nexar_conv);
         assert_eq!(sc.seeded_kill_total, 144);
         assert_eq!(sc.introduced, 1);
 

@@ -9798,6 +9798,193 @@ decided = "M8"
 mode = "exit"
 reads = ["GATE-KIN-09"]
 
+
+[[gate]]
+id = "GATE-WM-01"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "GATE-WM-01"
+section = "33.3"
+consumers = []
+threshold = "the known-answer rows of the airlock, release-fact manifest, bounded readers, verb cluster and refusal rows (M0), of the controller (M1) and of the decode, fusion and repair loop (M2) recover their stated answers"
+milestone = "M0"
+recurring = false
+needs = "simulator"
+blocks_exit = true
+tier = ["G1:host"]
+controls = ["NC-0430"]
+
+[[gate.part]]
+milestone = "M0"
+scope = "airlock, release-fact manifest, bounded readers, verb cluster and refusal rows (UWM-01, UWM-02, VERBS-wm, NWM-REF); recorder: UWM-02"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate.part]]
+milestone = "M1"
+scope = "controller known-answer rows (UWM-03); recorder: UWM-03"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate.part]]
+milestone = "M2"
+scope = "decode, fusion and repair loop known-answer rows (UWM-04); recorder: UWM-04"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-WM-02"
+kind = "convergence"
+claim = "design-comparison"
+claim_id = "GATE-WM-02"
+section = "22.7"
+consumers = []
+threshold = "`BET-WM-01`'s clauses A to D as registered, on the arms' closed-loop rollouts"
+milestone = "M6"
+recurring = false
+needs = "simulator"
+blocks_exit = true
+tier = ["G1:host"]
+controls = []
+
+[[gate.part]]
+milestone = "M6"
+scope = "BET-WM-01 clauses A to D on closed-loop rollouts (gate-wm-02 stage); recorder: UWM-10"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-WM-03"
+kind = "convergence"
+claim = "parity"
+claim_id = "GATE-WM-03"
+section = "23.8"
+consumers = []
+threshold = "every tapped layer and head of Track B within `UWM-05`'s tolerance of the Track A oracle, and Track B p95 latency per input window at most 2× Track A p95 on the same host and window"
+milestone = "M2"
+recurring = false
+needs = "simulator"
+blocks_exit = true
+tier = ["G2:host"]
+controls = []
+
+[[gate.part]]
+milestone = "M2"
+scope = "Track B layer/head parity against Track A oracle and Track B p95 latency <= 2x Track A p95; recorder: UWM-05"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-WSP-01"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "GATE-WSP-01"
+section = "23.8"
+consumers = []
+threshold = "the store, reader, stride, ULP and projector hand cases of `UWSP-01` and `UWSP-02` recover their stated answers"
+milestone = "M0"
+recurring = false
+needs = "simulator"
+blocks_exit = true
+tier = ["G1:host"]
+controls = []
+
+[[gate.part]]
+milestone = "M0"
+scope = "store, reader, stride, ULP and projector hand cases of UWSP-01 and UWSP-02; recorder: UWSP-02"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-WSP-02"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "GATE-WSP-02"
+section = "23.8"
+consumers = []
+threshold = "the symmetry identities of `UWSP-02` and the analytical compilers and surgery benchmark of `UWSP-03` recover their stated answers"
+milestone = "M0"
+recurring = false
+needs = "simulator"
+blocks_exit = true
+tier = ["G1:host"]
+controls = []
+
+[[gate.part]]
+milestone = "M0"
+scope = "symmetry identities of UWSP-02 and analytical compilers and surgery benchmark of UWSP-03; recorder: UWSP-03"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-WSP-03"
+kind = "convergence"
+claim = "design-comparison"
+claim_id = "GATE-WSP-03"
+section = "24.13"
+consumers = []
+threshold = "the anti-bricking gauntlet promotes no planted bricking patch (M1), and `BET-WSP-01`'s clauses A to D hold as registered (M3)"
+milestone = "M1"
+recurring = false
+needs = "simulator"
+blocks_exit = true
+tier = ["G1:host"]
+controls = []
+
+[[gate.part]]
+milestone = "M1"
+scope = "anti-bricking gauntlet promotes no planted bricking patch (UWSP-04); recorder: UWSP-04"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate.part]]
+milestone = "M3"
+scope = "BET-WSP-01 clauses A to D on Nemesis-sourced failure modes (BET-WSP-01); recorder: BET-WSP-01"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "KILL-WM-NATIVE"
+kind = "kill"
+section = "23.8"
+consumers = []
+trigger = "Track B p95 latency per input window > 2× Track A p95 on the same host and window, or a G2 layer-parity failure, after one optimization pass"
+fallback = "keep the Track A worker for the backbone; heads, X-ray and weight-space math stay native"
+decided = "M6"
+mode = "exit"
+reads = ["GATE-WM-03"]
+decision = { outcome = "", adr = "", date = "", session = "", receipts = [] }
+
+[[gate]]
+id = "KILL-WSP-BRICK"
+kind = "kill"
+section = "24.13"
+consumers = []
+trigger = "null-space-projected WSP patches cause > 2.0% regression on blinded held-out qualification across >= 3 consecutive repair cycles, a repair cycle being one targeted mode's pass through `BET-WSP-01`'s step 4, ending with its `eval.qualify` reading (not `N40-03`'s 'one repair cycle', which is one re-measurement of a failed gate measurement)"
+fallback = "the decision entry `{ outcome = \"fired\", adr = \"docs/adr/ADR-KILL-WSP-BRICK-M3.md\", date, session, receipts }` on the kill row; `frob-weights::patch` reads the decision in force and enforces `FROB-REF-510`, banning all direct backbone/hidden-layer weight mutations and restricting `weights.patch` strictly to zero-destruction `SafeResidualSlot` and `AnalyticalWeightCompile` residual action sub-heads; broad distribution shifts go to gradient retraining of the head (`ADR-WSP-01` decision 3: broad shifts belong to gradient training): `N23a-14`'s warm start for a Cortex policy, and for a world-model driving head the partner's gradient head pipeline through `wm.head-refine` (`UWM-04`)."
+decided = "M3"
+mode = "exit"
+reads = ["GATE-WSP-03"]
+decision = { outcome = "", adr = "", date = "", session = "", receipts = [] }
+
 [[amendment]]
 id = "AMD-0001"
 gate = "KILL-SINEW-SEA"
@@ -9977,3 +10164,23 @@ new = "The parity part of GATE-KIN-11 fails on any archetype loop after one repa
 reason = "Four-bar closure elimination has a pre-funding pilot (PILOT-KIN-10, N16c-29) whose falsifier ends the mechanism before it is built (decided at point A by N16cp3-02). This amendment adds the pilot clause to KILL-LOOPELIM's trigger before any receipt of PILOT-KIN-10 or GATE-KIN-11, adding a way to stop and removing none (N40-29 step 3)."
 date = "2026-12-02T12:25:00Z"
 commit = "b9fb2996410018ef1481a8b5c9e7a0c7b4c55c17"
+
+[[amendment]]
+id = "AMD-0019"
+gate = "KILL-WM-NATIVE"
+field = "introduce"
+old = ""
+new = "{ trigger = \"Track B p95 latency per input window > 2× Track A p95 on the same host and window, or a G2 layer-parity failure, after one optimization pass\", fallback = \"keep the Track A worker for the backbone; heads, X-ray and weight-space math stay native\", decided = \"M6\", mode = \"exit\", reads = [\"GATE-WM-03\"] }"
+reason = "WP-83 (UWM-11): introduce KILL-WM-NATIVE at M0 before any GATE-WM-03 receipt so Track B native FrankenTorch parity/latency falls back cleanly to the Track A airlocked worker."
+date = "2026-12-02T13:55:00Z"
+commit = "cc91ab8ec8b0247a5e36617c33b7cd450efdee24"
+
+[[amendment]]
+id = "AMD-0020"
+gate = "KILL-WSP-BRICK"
+field = "introduce"
+old = ""
+new = "{ trigger = \"null-space-projected WSP patches cause > 2.0% regression on blinded held-out qualification across >= 3 consecutive repair cycles, a repair cycle being one targeted mode's pass through `BET-WSP-01`'s step 4, ending with its `eval.qualify` reading (not `N40-03`'s 'one repair cycle', which is one re-measurement of a failed gate measurement)\", fallback = \"the decision entry `{ outcome = \\\"fired\\\", adr = \\\"docs/adr/ADR-KILL-WSP-BRICK-M3.md\\\", date, session, receipts }` on the kill row; `frob-weights::patch` reads the decision in force and enforces `FROB-REF-510`, banning all direct backbone/hidden-layer weight mutations and restricting `weights.patch` strictly to zero-destruction `SafeResidualSlot` and `AnalyticalWeightCompile` residual action sub-heads; broad distribution shifts go to gradient retraining of the head (`ADR-WSP-01` decision 3: broad shifts belong to gradient training): `N23a-14`'s warm start for a Cortex policy, and for a world-model driving head the partner's gradient head pipeline through `wm.head-refine` (`UWM-04`).\", decided = \"M3\", mode = \"exit\", reads = [\"GATE-WSP-03\"] }"
+reason = "WP-82 (UWM-11): introduce KILL-WSP-BRICK at M0 before any GATE-WSP-03 receipt so null-space-projected WSP patches failing blinded qualification across >= 3 consecutive repair cycles activate FROB-REF-510."
+date = "2026-12-02T13:55:00Z"
+commit = "cc91ab8ec8b0247a5e36617c33b7cd450efdee24"

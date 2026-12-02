@@ -110,7 +110,10 @@ fn thirty_seven_bets() {
     let reg = load_live_bets();
     let base = reg.base_37_bets();
     assert_eq!(base.len(), BASE_BET_COUNT, "must load exactly 37 base bets");
-    assert_eq!(reg.all_bets().len(), BASE_BET_COUNT);
+    assert!(
+        reg.all_bets().len() >= BASE_BET_COUNT,
+        "all_bets() must include all 37 base bets plus any dated registrations"
+    );
 
     let expected_ids: Vec<String> = (1..=37).map(|n| format!("BET-{n:02}")).collect();
     let actual_ids: Vec<String> = base.iter().map(|b| b.id.clone()).collect();
@@ -124,26 +127,27 @@ fn thirty_seven_bets() {
         .collect();
     assert_eq!(thesis, THESIS_BET_IDS);
 
-    // A later dated-registration row (such as UWM-11's BET-WM-01) loads in all_bets()
-    // without being counted as one of the 37 base plan rows.
+    // A further dated-registration row loads in all_bets() without being counted as one of the
+    // 37 base plan rows (live bets.toml already carries UWM-11's BET-WM-01 and BET-WSP-01).
+    let live_total = reg.all_bets().len();
     let mut raw = fs::read_to_string(repo_root().join(BETS_REGISTRY_PATH)).expect("read bets.toml");
     raw.push_str(
         r#"
 [[bet]]
-id = "BET-WM-01"
-name = "Frozen Nexar visual world-model backbone"
-statement = "A frozen Nexar backbone + lightweight head reaches visual targets in <= 0.33x steps, FLOPs, and wall time."
+id = "BET-SYNTH-99"
+name = "Synthetic dated registration outside base 37"
+statement = "A synthetic dated registration reaches targets in <= 0.50x steps."
 tier = "Frontier"
 thesis = false
 per_class = false
 classes = []
-arms = ["from-scratch augmented visual encoder"]
-potency_controls = ["random-weight-backbone-control"]
-fallback = { text = "From-scratch visual encoder stays default", kill_gate = "KILL-WM-NATIVE" }
+arms = ["baseline arm"]
+potency_controls = ["to-register"]
+fallback = { text = "Baseline stays default", kill_gate = "KILL-WM-NATIVE" }
 no_kill_consequence = ""
-deciding_gates = ["GATE-WM-01"]
+deciding_gates = ["GATE-WM-02"]
 kill_gates = ["KILL-WM-NATIVE"]
-milestones = ["M4"]
+milestones = ["M6"]
 rolling = false
 hypotheses = []
 status = "untested"
@@ -154,23 +158,23 @@ registration_bead = "UWM-11"
 
 [[bet.falsifier]]
 id = "a"
-quantity = "nexar_vs_scratch_step_ratio"
+quantity = "synth_step_ratio"
 comparator = ">"
-threshold = "0.33"
+threshold = "0.50"
 unit = "ratio"
-source = "GATE-WM-01"
-description = "Frozen Nexar backbone fails to beat 0.33x from-scratch steps."
+source = "GATE-WM-02"
+description = "Synthetic arm fails to beat 0.50x baseline steps."
 "#,
     );
     let with_extra = BetRegister::from_bytes(raw.as_bytes()).expect("dated registration loads");
-    assert_eq!(with_extra.all_bets().len(), 38);
+    assert_eq!(with_extra.all_bets().len(), live_total + 1);
     assert_eq!(
         with_extra.base_37_bets().len(),
         37,
-        "dated registration BET-WM-01 must not count among base 37 plan rows"
+        "dated registration must not count among base 37 plan rows"
     );
-    assert!(with_extra.get("BET-WM-01").is_some());
-    assert!(!with_extra.get("BET-WM-01").unwrap().is_base_plan_bet());
+    assert!(with_extra.get("BET-SYNTH-99").is_some());
+    assert!(!with_extra.get("BET-SYNTH-99").unwrap().is_base_plan_bet());
 }
 
 // ============================================================================
@@ -218,8 +222,10 @@ fn gates_and_kill_gates_exist() {
 
     // At M0 before measurements arrive, every bet prints `Untested`.
     let report = status_report(&bets, &gates, None, None);
-    assert_eq!(report.summary.total, 37);
-    assert_eq!(report.summary.untested, 37);
+    let expected_total = bets.all_bets().len();
+    assert_eq!(report.summary.base_37, BASE_BET_COUNT);
+    assert_eq!(report.summary.total, expected_total);
+    assert_eq!(report.summary.untested, expected_total);
     assert_eq!(report.summary.held, 0);
     assert_eq!(report.summary.held_in_part, 0);
     assert_eq!(report.summary.falsified, 0);
@@ -1344,9 +1350,14 @@ fn cli_status_json_and_live_readme_bets_table_match() {
         summary.get("no_kill").and_then(|v| v.as_int53().ok()),
         Some(4)
     );
+    let expected_total = load_live_bets().all_bets().len() as i64;
+    assert_eq!(
+        summary.get("total").and_then(|v| v.as_int53().ok()),
+        Some(expected_total)
+    );
     assert_eq!(
         summary.get("untested").and_then(|v| v.as_int53().ok()),
-        Some(37)
+        Some(expected_total)
     );
 
     // Verify README.md `<!-- bets:begin -->..<!-- bets:end -->` equals generator output byte-for-byte.

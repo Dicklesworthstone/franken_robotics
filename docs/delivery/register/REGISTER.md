@@ -10,12 +10,12 @@ Every threshold is a TARGET brief: the full criterion is the defining bead's, an
 | Kind | Gates | Parts |
 |---|---|---|
 | Admission | 37 | 41 |
-| Convergence | 355 | 416 |
+| Convergence | 361 | 425 |
 | Program | 14 | 26 |
-| Kill | 158 | 0 |
-| All | 564 | 483 |
+| Kill | 160 | 0 |
+| All | 572 | 492 |
 
-Gate statuses: open 394, pass 0, fail 0, killed 0, blocked 12, no-claim 0, superseded 0.
+Gate statuses: open 400, pass 0, fail 0, killed 0, blocked 12, no-claim 0, superseded 0.
 
 ## Admission gates (§40.2)
 
@@ -543,6 +543,17 @@ Foundations off every critical path: each gate is also the pilot of its item, an
 | GATE-GAUNT-10 | known-answer | M0 (recurring: due again at every later exit) | M0: open | open | Status accounting: the README table equals a fresh generation from `gates.toml`; a planted self-certification and a planted PASS with an uncaught control are each refused | §38.15 |
 | GATE-GAUNT-11 | known-answer | M1 | M1 (first rows): open | open | Every row is reproduced at its tolerance (single-precision rows bit-exact on every backend; rational rows exact; the root row to four significant figures in exact rational evaluation of α and γ) and every negative control fails. | §38.18 |
 
+### Other convergence gates
+
+| Gate | Claim | Earliest | Parts | Status | Threshold, in brief | Defined in |
+|---|---|---|---|---|---|---|
+| GATE-WM-01 | known-answer | M0 | M0 (airlock, release-fact manifest, bounded readers, verb cluster and refusal rows (UWM-01, UWM-02, VERBS-wm, NWM-REF); recorder: UWM-02): open<br>M1 (controller known-answer rows (UWM-03); recorder: UWM-03): open<br>M2 (decode, fusion and repair loop known-answer rows (UWM-04); recorder: UWM-04): open | open | the known-answer rows of the airlock, release-fact manifest, bounded readers, verb cluster and refusal rows (M0), of the controller (M1) and of the decode, fusion and repair loop (M2) recover their stated answers | §33.3 |
+| GATE-WM-02 | design-comparison | M6 | M6 (BET-WM-01 clauses A to D on closed-loop rollouts (gate-wm-02 stage); recorder: UWM-10): open | open | `BET-WM-01`'s clauses A to D as registered, on the arms' closed-loop rollouts | §22.7 |
+| GATE-WM-03 | parity | M2 | M2 (Track B layer/head parity against Track A oracle and Track B p95 latency <= 2x Track A p95; recorder: UWM-05): open | open | every tapped layer and head of Track B within `UWM-05`'s tolerance of the Track A oracle, and Track B p95 latency per input window at most 2× Track A p95 on the same host and window | §23.8 |
+| GATE-WSP-01 | known-answer | M0 | M0 (store, reader, stride, ULP and projector hand cases of UWSP-01 and UWSP-02; recorder: UWSP-02): open | open | the store, reader, stride, ULP and projector hand cases of `UWSP-01` and `UWSP-02` recover their stated answers | §23.8 |
+| GATE-WSP-02 | known-answer | M0 | M0 (symmetry identities of UWSP-02 and analytical compilers and surgery benchmark of UWSP-03; recorder: UWSP-03): open | open | the symmetry identities of `UWSP-02` and the analytical compilers and surgery benchmark of `UWSP-03` recover their stated answers | §23.8 |
+| GATE-WSP-03 | design-comparison | M1 | M1 (anti-bricking gauntlet promotes no planted bricking patch (UWSP-04); recorder: UWSP-04): open<br>M3 (BET-WSP-01 clauses A to D on Nemesis-sourced failure modes (BET-WSP-01); recorder: BET-WSP-01): open | open | the anti-bricking gauntlet promotes no planted bricking patch (M1), and `BET-WSP-01`'s clauses A to D hold as registered (M3) | §24.13 |
+
 ## Kill gates (§40.4)
 
 | Kill gate | Trigger | Fallback | Decided | Decision in force | Defined in |
@@ -705,6 +716,8 @@ Foundations off every critical path: each gate is also the pilot of its item, an
 | KILL-VISIBILITY | GATE-SENS-17 fails on both counts, or the pilot attributes under a fifth of estimated-state failures to visibility or geometry | `sense.visibility` stays as a report and a stage-7 check; mounts are not optimizer variables | M4 | not decided | §20.24 |
 | KILL-VOI | GATE-ATEL-15 fails | Value of information is a stop rule only; `experiment.suggest` lists proposals unranked by value | M4 | not decided | §28.23 |
 | KILL-WEAKVAR | The comparison of the gate fails; or more than 90% of the volume of constraints that read more than six parameters stays unresolved at budget on the reference families | ADR-AUGUR-06 as first written: a constraint that reads more than six parameters receives no region certificate and is checked pointwise | M4 | not decided | §25.34 |
+| KILL-WM-NATIVE | Track B p95 latency per input window > 2× Track A p95 on the same host and window, or a G2 layer-parity failure, after one optimization pass | keep the Track A worker for the backbone; heads, X-ray and weight-space math stay native | M6 |  | §23.8 |
+| KILL-WSP-BRICK | null-space-projected WSP patches cause > 2.0% regression on blinded held-out qualification across >= 3 consecutive repair cycles, a repair cycle being one targeted mode's pass through `BET-WSP-01`'s step 4, ending with its `eval.qualify` reading (not `N40-03`'s 'one repair cycle', which is one re-measurement of a failed gate measurement) | the decision entry `{ outcome = "fired", adr = "docs/adr/ADR-KILL-WSP-BRICK-M3.md", date, session, receipts }` on the kill row; `frob-weights::patch` reads the decision in force and enforces `FROB-REF-510`, banning all direct backbone/hidden-layer weight mutations and restricting `weights.patch` strictly to zero-destruction `SafeResidualSlot` and `AnalyticalWeightCompile` residual action sub-heads; broad distribution shifts go to gradient retraining of the head (`ADR-WSP-01` decision 3: broad shifts belong to gradient training): `N23a-14`'s warm start for a Cortex policy, and for a world-model driving head the partner's gradient head pipeline through `wm.head-refine` (`UWM-04`). | M3 |  | §24.13 |
 
 ## Program gates (§40.5)
 
@@ -731,32 +744,32 @@ GATE-PROG-SCHEDULE is the schedule gate (BET-12).
 
 | Exit | Admission parts | Convergence parts | Program parts | All parts |
 |---|---|---|---|---|
-| M0 | 23 | 20 | 1 | 44 |
-| M1 | 4 | 72 | 3 | 79 |
-| M2 | 2 | 104 | 1 | 107 |
-| M3 | 6 | 102 | 8 | 116 |
+| M0 | 23 | 23 | 1 | 47 |
+| M1 | 4 | 74 | 3 | 81 |
+| M2 | 2 | 106 | 1 | 109 |
+| M3 | 6 | 103 | 8 | 117 |
 | M4 | 0 | 67 | 1 | 68 |
 | M5 | 4 | 29 | 1 | 34 |
-| M6 | 2 | 11 | 1 | 14 |
+| M6 | 2 | 12 | 1 | 15 |
 | M7 | 0 | 0 | 9 | 9 |
 | M8 | 0 | 11 | 1 | 12 |
-| All | 41 | 416 | 26 | 483 |
+| All | 41 | 425 | 26 | 492 |
 
 ### M0
 
-INT-TOOLCHAIN-01, INT-FSIM-01, INT-FSIM-02, INT-FSIM-03, INT-FSIM-04, INT-FSIM-05, INT-FSIM-06, INT-FSIM-07, INT-FSIM-08, INT-FSIM-09, INT-FSIM-10, INT-FSIM-11, INT-FSIM-18, INT-ASUP-01, INT-FSQL-01, INT-FT-01, INT-FT-02, INT-CUDA-01, INT-FSYM-01, INT-FSYM-02, INT-FMCP-01, INT-FNP-01, INT-FNP-02, GATE-LEMMA-00, GATE-LEMMA-06, GATE-MARROW-01, GATE-SPARK-00, GATE-SPARK-01, GATE-SPARK-07, GATE-SPARK-08, GATE-SPARK-21, GATE-TETHER-03, GATE-WS-01, GATE-WS-04, GATE-WS-05, GATE-WS-06, GATE-WS-07, GATE-WS-09, GATE-GAUNT-01, GATE-GAUNT-02, GATE-GAUNT-05, GATE-GAUNT-08, GATE-GAUNT-10, GATE-TENFOLD-01
+INT-TOOLCHAIN-01, INT-FSIM-01, INT-FSIM-02, INT-FSIM-03, INT-FSIM-04, INT-FSIM-05, INT-FSIM-06, INT-FSIM-07, INT-FSIM-08, INT-FSIM-09, INT-FSIM-10, INT-FSIM-11, INT-FSIM-18, INT-ASUP-01, INT-FSQL-01, INT-FT-01, INT-FT-02, INT-CUDA-01, INT-FSYM-01, INT-FSYM-02, INT-FMCP-01, INT-FNP-01, INT-FNP-02, GATE-LEMMA-00, GATE-LEMMA-06, GATE-MARROW-01, GATE-SPARK-00, GATE-SPARK-01, GATE-SPARK-07, GATE-SPARK-08, GATE-SPARK-21, GATE-TETHER-03, GATE-WS-01, GATE-WS-04, GATE-WS-05, GATE-WS-06, GATE-WS-07, GATE-WS-09, GATE-GAUNT-01, GATE-GAUNT-02, GATE-GAUNT-05, GATE-GAUNT-08, GATE-GAUNT-10, GATE-WM-01, GATE-WSP-01, GATE-WSP-02, GATE-TENFOLD-01
 
 ### M1
 
-INT-FSIM-07, INT-FSIM-16, INT-FSQL-02, INT-FMCP-01, GATE-LEMMA-03, GATE-LEMMA-04, GATE-MARROW-01, GATE-MARROW-02, GATE-MARROW-06, GATE-SKEL-01, GATE-SKEL-02, GATE-SKEL-03, GATE-SKEL-04, GATE-SKEL-05, GATE-SKEL-06, GATE-SKEL-07, GATE-SKEL-08, GATE-SKEL-11, GATE-SINEW-01, GATE-SINEW-02, GATE-SINEW-04, GATE-SINEW-05, GATE-SINEW-06, GATE-SINEW-07, GATE-SINEW-08, GATE-SINEW-10, GATE-KIN-01, GATE-KIN-02, GATE-KIN-04, GATE-FID-09, GATE-TRAC-01, GATE-TRAC-02, GATE-TRAC-06, GATE-TRAC-12, GATE-SENS-04, GATE-SENS-05, GATE-SENS-08, GATE-SENS-09, GATE-SENS-12, GATE-SPARK-21, GATE-REFLEX-01, GATE-REFLEX-03, GATE-ARENA-03, GATE-ARENA-04, GATE-ARENA-05, GATE-AUGUR-01, GATE-AUGUR-02, GATE-AUGUR-03, GATE-AUGUR-04, GATE-AUGUR-05, GATE-AUGUR-06, GATE-AUGUR-07, GATE-AUGUR-31, GATE-AUGUR-32, GATE-ATEL-02, GATE-ATEL-05, GATE-ATEL-06, GATE-ATEL-11, GATE-ATEL-12, GATE-CHRON-03, GATE-CHRON-04, GATE-CHRON-10, GATE-CHRON-11, GATE-CHRON-14, GATE-GROUND-01, GATE-TETHER-02, GATE-TETHER-07, GATE-SAFE-01, GATE-SAFE-08, GATE-SAFE-10, GATE-WS-02, GATE-WS-03, GATE-WS-08, GATE-GAUNT-04, GATE-GAUNT-09, GATE-GAUNT-11, GATE-PROG-SCHEDULE, GATE-TENFOLD-02, GATE-TENFOLD-09
+INT-FSIM-07, INT-FSIM-16, INT-FSQL-02, INT-FMCP-01, GATE-LEMMA-03, GATE-LEMMA-04, GATE-MARROW-01, GATE-MARROW-02, GATE-MARROW-06, GATE-SKEL-01, GATE-SKEL-02, GATE-SKEL-03, GATE-SKEL-04, GATE-SKEL-05, GATE-SKEL-06, GATE-SKEL-07, GATE-SKEL-08, GATE-SKEL-11, GATE-SINEW-01, GATE-SINEW-02, GATE-SINEW-04, GATE-SINEW-05, GATE-SINEW-06, GATE-SINEW-07, GATE-SINEW-08, GATE-SINEW-10, GATE-KIN-01, GATE-KIN-02, GATE-KIN-04, GATE-FID-09, GATE-TRAC-01, GATE-TRAC-02, GATE-TRAC-06, GATE-TRAC-12, GATE-SENS-04, GATE-SENS-05, GATE-SENS-08, GATE-SENS-09, GATE-SENS-12, GATE-SPARK-21, GATE-REFLEX-01, GATE-REFLEX-03, GATE-ARENA-03, GATE-ARENA-04, GATE-ARENA-05, GATE-AUGUR-01, GATE-AUGUR-02, GATE-AUGUR-03, GATE-AUGUR-04, GATE-AUGUR-05, GATE-AUGUR-06, GATE-AUGUR-07, GATE-AUGUR-31, GATE-AUGUR-32, GATE-ATEL-02, GATE-ATEL-05, GATE-ATEL-06, GATE-ATEL-11, GATE-ATEL-12, GATE-CHRON-03, GATE-CHRON-04, GATE-CHRON-10, GATE-CHRON-11, GATE-CHRON-14, GATE-GROUND-01, GATE-TETHER-02, GATE-TETHER-07, GATE-SAFE-01, GATE-SAFE-08, GATE-SAFE-10, GATE-WS-02, GATE-WS-03, GATE-WS-08, GATE-GAUNT-04, GATE-GAUNT-09, GATE-GAUNT-11, GATE-WM-01, GATE-WSP-03, GATE-PROG-SCHEDULE, GATE-TENFOLD-02, GATE-TENFOLD-09
 
 ### M2
 
-INT-ASUP-02, INT-FJAX-01 (does not block), GATE-LEMMA-03, GATE-MARROW-05, GATE-MARROW-06, GATE-SINEW-02, GATE-SINEW-03, GATE-SINEW-04, GATE-SINEW-09, GATE-KIN-03, GATE-KIN-04, GATE-KIN-05, GATE-KIN-06, GATE-KIN-07, GATE-KIN-08, GATE-KIN-11, GATE-KIN-12, GATE-KIN-13, GATE-FID-01, GATE-FID-03, GATE-FID-06, GATE-FID-07, GATE-PHYLUM-02, GATE-PHYLUM-03, GATE-PHYLUM-04, GATE-PHYLUM-09, GATE-TRAC-01, GATE-TRAC-03, GATE-TRAC-04, GATE-TRAC-06, GATE-TRAC-10, GATE-TRAC-12, GATE-HAB-01, GATE-HAB-13, GATE-HAB-16, GATE-SENS-01, GATE-SENS-02, GATE-SENS-03, GATE-SENS-04, GATE-SENS-05, GATE-SENS-06, GATE-SENS-12, GATE-SENS-13, GATE-SENS-15, GATE-SENS-18, GATE-SPARK-02, GATE-SPARK-03, GATE-SPARK-04, GATE-SPARK-05, GATE-SPARK-06, GATE-SPARK-09, GATE-SPARK-10, GATE-SPARK-11, GATE-SPARK-12, GATE-SPARK-15, GATE-SPARK-16, GATE-SPARK-18, GATE-SPARK-19, GATE-SPARK-20, GATE-SPARK-22, GATE-SPARK-23, GATE-REFLEX-01, GATE-CORTEX-01, GATE-CORTEX-02, GATE-CORTEX-05, GATE-CORTEX-06, GATE-CORTEX-07, GATE-CORTEX-08, GATE-CORTEX-09, GATE-CORTEX-18, GATE-CORTEX-19, GATE-CORTEX-20, GATE-ARENA-01, GATE-ARENA-04, GATE-ARENA-06, GATE-ARENA-08, GATE-ARENA-10, GATE-ARENA-14, GATE-AUTOPSY-01, GATE-AUTOPSY-02, GATE-AUTOPSY-07, GATE-ATEL-12, GATE-CHRON-01, GATE-CHRON-02, GATE-CHRON-03, GATE-CHRON-04, GATE-CHRON-05, GATE-CHRON-06, GATE-CHRON-07, GATE-CHRON-08, GATE-CHRON-11, GATE-CHRON-12, GATE-CHRON-13, GATE-CHRON-14, GATE-TETHER-04, GATE-TETHER-05, GATE-TETHER-06, GATE-TETHER-08, GATE-SAFE-06, GATE-SAFE-07, GATE-WS-06, GATE-WS-07, GATE-WS-09, GATE-GAUNT-03, GATE-GAUNT-06, GATE-GAUNT-07, GATE-TENFOLD-09
+INT-ASUP-02, INT-FJAX-01 (does not block), GATE-LEMMA-03, GATE-MARROW-05, GATE-MARROW-06, GATE-SINEW-02, GATE-SINEW-03, GATE-SINEW-04, GATE-SINEW-09, GATE-KIN-03, GATE-KIN-04, GATE-KIN-05, GATE-KIN-06, GATE-KIN-07, GATE-KIN-08, GATE-KIN-11, GATE-KIN-12, GATE-KIN-13, GATE-FID-01, GATE-FID-03, GATE-FID-06, GATE-FID-07, GATE-PHYLUM-02, GATE-PHYLUM-03, GATE-PHYLUM-04, GATE-PHYLUM-09, GATE-TRAC-01, GATE-TRAC-03, GATE-TRAC-04, GATE-TRAC-06, GATE-TRAC-10, GATE-TRAC-12, GATE-HAB-01, GATE-HAB-13, GATE-HAB-16, GATE-SENS-01, GATE-SENS-02, GATE-SENS-03, GATE-SENS-04, GATE-SENS-05, GATE-SENS-06, GATE-SENS-12, GATE-SENS-13, GATE-SENS-15, GATE-SENS-18, GATE-SPARK-02, GATE-SPARK-03, GATE-SPARK-04, GATE-SPARK-05, GATE-SPARK-06, GATE-SPARK-09, GATE-SPARK-10, GATE-SPARK-11, GATE-SPARK-12, GATE-SPARK-15, GATE-SPARK-16, GATE-SPARK-18, GATE-SPARK-19, GATE-SPARK-20, GATE-SPARK-22, GATE-SPARK-23, GATE-REFLEX-01, GATE-CORTEX-01, GATE-CORTEX-02, GATE-CORTEX-05, GATE-CORTEX-06, GATE-CORTEX-07, GATE-CORTEX-08, GATE-CORTEX-09, GATE-CORTEX-18, GATE-CORTEX-19, GATE-CORTEX-20, GATE-ARENA-01, GATE-ARENA-04, GATE-ARENA-06, GATE-ARENA-08, GATE-ARENA-10, GATE-ARENA-14, GATE-AUTOPSY-01, GATE-AUTOPSY-02, GATE-AUTOPSY-07, GATE-ATEL-12, GATE-CHRON-01, GATE-CHRON-02, GATE-CHRON-03, GATE-CHRON-04, GATE-CHRON-05, GATE-CHRON-06, GATE-CHRON-07, GATE-CHRON-08, GATE-CHRON-11, GATE-CHRON-12, GATE-CHRON-13, GATE-CHRON-14, GATE-TETHER-04, GATE-TETHER-05, GATE-TETHER-06, GATE-TETHER-08, GATE-SAFE-06, GATE-SAFE-07, GATE-WS-06, GATE-WS-07, GATE-WS-09, GATE-GAUNT-03, GATE-GAUNT-06, GATE-GAUNT-07, GATE-WM-01, GATE-WM-03, GATE-TENFOLD-09
 
 ### M3
 
-INT-FSIM-13, INT-FSIM-14, INT-FMCP-01, INT-FTUI-01 (does not block), INT-F3D-01 (does not block), INT-FDGR-01 (does not block), GATE-LEMMA-03, GATE-MARROW-03, GATE-SKEL-03, GATE-SKEL-04, GATE-SKEL-07, GATE-SKEL-09, GATE-FID-02, GATE-FID-04, GATE-FID-05, GATE-FID-08, GATE-PHYLUM-01, GATE-PHYLUM-05, GATE-PHYLUM-07, GATE-TRAC-05, GATE-TRAC-07, GATE-HAB-01, GATE-HAB-02, GATE-HAB-04, GATE-HAB-05, GATE-HAB-06, GATE-HAB-10, GATE-HAB-12, GATE-HAB-13, GATE-HAB-14, GATE-SENS-07, GATE-SENS-08, GATE-SENS-09, GATE-SENS-10, GATE-SENS-11, GATE-SENS-14, GATE-SENS-16, GATE-SPARK-17, GATE-REFLEX-01, GATE-REFLEX-02, GATE-REFLEX-04, GATE-REFLEX-05, GATE-REFLEX-11, GATE-CORTEX-04, GATE-CORTEX-10, GATE-CORTEX-12, GATE-CORTEX-15, GATE-CORTEX-16, GATE-CORTEX-21, GATE-ARENA-01, GATE-ARENA-02, GATE-ARENA-07, GATE-ARENA-09, GATE-ARENA-11, GATE-ARENA-12, GATE-ARENA-13, GATE-ARENA-14, GATE-ARENA-15, GATE-QUAL-01, GATE-QUAL-02, GATE-AUGUR-06, GATE-AUGUR-08, GATE-AUGUR-09, GATE-AUGUR-10, GATE-AUGUR-12, GATE-AUGUR-13, GATE-AUGUR-14, GATE-AUGUR-26, GATE-AUGUR-27, GATE-AUGUR-33, GATE-NEMESIS-01, GATE-NEMESIS-02, GATE-NEMESIS-03, GATE-NEMESIS-04, GATE-NEMESIS-05, GATE-NEMESIS-06, GATE-NEMESIS-08, GATE-AUTOPSY-03, GATE-AUTOPSY-04, GATE-AUTOPSY-05, GATE-AUTOPSY-06, GATE-AUTOPSY-09, GATE-ATEL-01, GATE-ATEL-04, GATE-ATEL-07, GATE-ATEL-08, GATE-ATEL-11, GATE-ATEL-13, GATE-ATEL-17, GATE-ATEL-19, GATE-CHRON-09, GATE-FOUNDRY-15, GATE-TETHER-01, GATE-TETHER-09, GATE-TETHER-10, GATE-TETHER-11, GATE-TETHER-12, GATE-TETHER-14, GATE-TETHER-15, GATE-TETHER-16, GATE-SAFE-02, GATE-SAFE-03, GATE-SAFE-04, GATE-SAFE-05, GATE-SAFE-09, GATE-WS-07, GATE-GAUNT-04, GATE-GAUNT-06, GATE-TENFOLD-03, GATE-TENFOLD-04, GATE-TENFOLD-05, GATE-TENFOLD-06, GATE-TENFOLD-09, GATE-TENFOLD-10, GATE-TENFOLD-11, GATE-TENFOLD-13
+INT-FSIM-13, INT-FSIM-14, INT-FMCP-01, INT-FTUI-01 (does not block), INT-F3D-01 (does not block), INT-FDGR-01 (does not block), GATE-LEMMA-03, GATE-MARROW-03, GATE-SKEL-03, GATE-SKEL-04, GATE-SKEL-07, GATE-SKEL-09, GATE-FID-02, GATE-FID-04, GATE-FID-05, GATE-FID-08, GATE-PHYLUM-01, GATE-PHYLUM-05, GATE-PHYLUM-07, GATE-TRAC-05, GATE-TRAC-07, GATE-HAB-01, GATE-HAB-02, GATE-HAB-04, GATE-HAB-05, GATE-HAB-06, GATE-HAB-10, GATE-HAB-12, GATE-HAB-13, GATE-HAB-14, GATE-SENS-07, GATE-SENS-08, GATE-SENS-09, GATE-SENS-10, GATE-SENS-11, GATE-SENS-14, GATE-SENS-16, GATE-SPARK-17, GATE-REFLEX-01, GATE-REFLEX-02, GATE-REFLEX-04, GATE-REFLEX-05, GATE-REFLEX-11, GATE-CORTEX-04, GATE-CORTEX-10, GATE-CORTEX-12, GATE-CORTEX-15, GATE-CORTEX-16, GATE-CORTEX-21, GATE-ARENA-01, GATE-ARENA-02, GATE-ARENA-07, GATE-ARENA-09, GATE-ARENA-11, GATE-ARENA-12, GATE-ARENA-13, GATE-ARENA-14, GATE-ARENA-15, GATE-QUAL-01, GATE-QUAL-02, GATE-AUGUR-06, GATE-AUGUR-08, GATE-AUGUR-09, GATE-AUGUR-10, GATE-AUGUR-12, GATE-AUGUR-13, GATE-AUGUR-14, GATE-AUGUR-26, GATE-AUGUR-27, GATE-AUGUR-33, GATE-NEMESIS-01, GATE-NEMESIS-02, GATE-NEMESIS-03, GATE-NEMESIS-04, GATE-NEMESIS-05, GATE-NEMESIS-06, GATE-NEMESIS-08, GATE-AUTOPSY-03, GATE-AUTOPSY-04, GATE-AUTOPSY-05, GATE-AUTOPSY-06, GATE-AUTOPSY-09, GATE-ATEL-01, GATE-ATEL-04, GATE-ATEL-07, GATE-ATEL-08, GATE-ATEL-11, GATE-ATEL-13, GATE-ATEL-17, GATE-ATEL-19, GATE-CHRON-09, GATE-FOUNDRY-15, GATE-TETHER-01, GATE-TETHER-09, GATE-TETHER-10, GATE-TETHER-11, GATE-TETHER-12, GATE-TETHER-14, GATE-TETHER-15, GATE-TETHER-16, GATE-SAFE-02, GATE-SAFE-03, GATE-SAFE-04, GATE-SAFE-05, GATE-SAFE-09, GATE-WS-07, GATE-GAUNT-04, GATE-GAUNT-06, GATE-WSP-03, GATE-TENFOLD-03, GATE-TENFOLD-04, GATE-TENFOLD-05, GATE-TENFOLD-06, GATE-TENFOLD-09, GATE-TENFOLD-10, GATE-TENFOLD-11, GATE-TENFOLD-13
 
 ### M4
 
@@ -768,7 +781,7 @@ INT-FSIM-15, INT-FLN-01, INT-FLN-02, INT-FDGR-01 (does not block), GATE-LEMMA-01
 
 ### M6
 
-INT-FSIM-17, INT-FTX-01 (does not block), GATE-KIN-10, GATE-TRAC-09, GATE-HAB-07, GATE-HAB-08, GATE-HAB-09, GATE-HAB-15, GATE-REFLEX-10, GATE-CORTEX-22, GATE-AUGUR-20, GATE-AUGUR-21, GATE-FOUNDRY-12, GATE-TENFOLD-09
+INT-FSIM-17, INT-FTX-01 (does not block), GATE-KIN-10, GATE-TRAC-09, GATE-HAB-07, GATE-HAB-08, GATE-HAB-09, GATE-HAB-15, GATE-REFLEX-10, GATE-CORTEX-22, GATE-AUGUR-20, GATE-AUGUR-21, GATE-FOUNDRY-12, GATE-WM-02, GATE-TENFOLD-09
 
 ### M7
 

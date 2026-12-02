@@ -1570,3 +1570,175 @@ threshold = "0"
 unit = "count"
 source = "GATE-HAB-11"
 description = "Any accepted retrofit kit violates a dimensional norm from its cited source."
+
+[[bet]]
+id = "BET-WM-01"
+name = "Frozen Nexar video backbone sample efficiency"
+statement = "On visually rich embodied driving and indoor navigation tasks, fitting a lightweight head over the partner's frozen, driving-pretrained video backbone (`frob-worldmodel`, `WP-83`) reaches the target task success on blinded held-out scenes in <= 0.33x the environment steps, <= 0.33x the FLOPs and <= 0.33x the wall time on the pre-registered host (a >= 3x reduction) of a from-scratch visual encoder trained with augmentation under the same learning paradigm and the same data; the advantage is due to the driving pretraining, not to pretraining in general; and physical lawfulness and closed-loop stability are not sacrificed."
+tier = "Frontier"
+thesis = false
+per_class = false
+classes = []
+arms = [
+  "(A) partner's frozen backbone + head",
+  "(B) from-scratch convolutional encoder with random-shift augmentation (DrQ-v2 / RAD style)",
+  "(C) generic pretrained frozen encoder matched in architecture and size (public V-JEPA2)",
+  "(D) privileged-state ceiling on referee state (BD-198)",
+  "baseline-alone reference through the same shield and limiter with no residual",
+]
+potency_controls = ["to-register"]
+fallback = { text = "If clause A, B or C falsifies BET-WM-01: record Falsified in docs/adr/bet-wm-01-m6.md; keep Cortex RL / Reflex baseline controllers primary for closed-loop control, and restrict the partner's backbone to offline perception and risk-feature extraction and to the frob.nexar.audit/1 physics-lawfulness partner audit (UWM-02). If only clause D is true: record Falsified for the driving-pretraining statement; the wording changes to a pretrained frozen video encoder with the matched generic encoder named as an equal alternative. If KILL-WM-NATIVE fires: keep the Track-A airlocked worker permanently for the backbone while keeping action heads, X-rays, SVD/null-space projectors and WSP native in FrankenTorch / FrankenNumPy.", kill_gate = "KILL-WM-NATIVE" }
+no_kill_consequence = ""
+deciding_gates = ["GATE-WM-02"]
+kill_gates = ["KILL-WM-NATIVE"]
+milestones = ["M6"]
+rolling = false
+hypotheses = []
+status = "untested"
+decision_record = "docs/adr/bet-wm-01-m6.md"
+preregistered_date = "2026-12-02"
+dated_registration = "2026-12-02"
+registration_bead = "UWM-11"
+
+[[bet.falsifier]]
+id = "a_steps"
+quantity = "arm_a_over_b_steps_to_attainment_upper95"
+comparator = ">"
+threshold = "0.33"
+unit = "ratio"
+source = "GATE-WM-02"
+description = "Clause A (steps): upper 95% paired bound of Arm A steps-to-attainment over Arm B exceeds 0.33."
+
+[[bet.falsifier]]
+id = "a_flops"
+quantity = "arm_a_over_b_flops_to_attainment_upper95"
+comparator = ">"
+threshold = "0.33"
+unit = "ratio"
+source = "GATE-WM-02"
+description = "Clause A (FLOPs): upper 95% paired bound of Arm A FLOPs over Arm B exceeds 0.33."
+
+[[bet.falsifier]]
+id = "a_wall_time"
+quantity = "arm_a_over_b_wall_time_upper95"
+comparator = ">"
+threshold = "0.33"
+unit = "ratio"
+source = "GATE-WM-02"
+description = "Clause A (wall time): upper 95% paired bound of Arm A wall time over Arm B on the pre-registered host exceeds 0.33."
+
+[[bet.falsifier]]
+id = "b_success"
+quantity = "arm_a_minus_b_blinded_success_iqm_lower95_pp"
+comparator = "<"
+threshold = "-5"
+unit = "percentage-points"
+source = "GATE-WM-02"
+description = "Clause B (peak quality parity): Arm A blinded held-out success IQM is more than 5 pp below Arm B at the lower confidence bound."
+
+[[bet.falsifier]]
+id = "b_physics"
+quantity = "arm_a_over_b_physics_violation_rate"
+comparator = ">"
+threshold = "2"
+unit = "ratio"
+source = "GATE-WM-02"
+description = "Clause B (physics lawfulness): Arm A shows > 2x Arm B physics-lawfulness violation rate (wm.audit-physics)."
+
+[[bet.falsifier]]
+id = "c_potency"
+quantity = "arm_a_minus_random_weight_control_success_pp"
+comparator = "<="
+threshold = "5"
+unit = "percentage-points"
+source = "GATE-WM-02"
+description = "Clause C (potency control): frozen random-weight backbone comes within 5 pp of Arm A blinded held-out success."
+
+[[bet.falsifier]]
+id = "d_driving_pretraining"
+quantity = "arm_c_over_a_steps_to_attainment_lower95"
+comparator = "<="
+threshold = "1.0"
+unit = "ratio"
+source = "GATE-WM-02"
+description = "Clause D (driving pretraining): paired lower bound of Arm C steps-to-attainment over Arm A is at or below 1.0 (or no matched public checkpoint exists)."
+
+[[bet]]
+id = "BET-WSP-01"
+name = "Algebraic Weight-Space Programming sequential failure repair"
+statement = "Algebraic Weight-Space Programming (`frob-weights`, `WP-82`) proposes that offline frontier coding agents — equipped with counterfactual latent X-Rays (delta z_t), Tikhonov Soft Null-Space Projectors P_lambda, Dual Symmetry Projectors, stratified dormancy receipts, cosmetic-twin filters, and typed surgical operators — can repair >= 10 distinct physical edge-case failure modes in a trained driving or robotics head with an edit of at most `max_edit_dof_ratio` of the head's parameters in degrees of freedom (DESIGN default 1%, frozen in the pilot row; new parameters of appended residual slots and compiled modules are capped and reported separately), lifting failure-mode pass rate by >= +40 percentage points while keeping regression on both nominal anchors and blinded held-out worlds <= 0.5% (at the 95% paired anytime-valid bound), using < 5% of the wall-clock/GPU compute required to fine-tune the head on new data."
+tier = "Frontier"
+thesis = false
+per_class = false
+classes = []
+arms = [
+  "competing gradient fine-tuning arm (N23a-14 warm-start PPO from parent weights at frozen budget)",
+  "nemesis.search baseline arm at equal budget (BD-273)",
+]
+potency_controls = ["to-register"]
+fallback = { text = "the decision entry { outcome = \"fired\", adr = \"docs/adr/ADR-KILL-WSP-BRICK-M3.md\", date, session, receipts } on the kill row; `frob-weights::patch` reads the decision in force and enforces `FROB-REF-510`, banning all direct backbone/hidden-layer weight mutations and restricting `weights.patch` strictly to zero-destruction `SafeResidualSlot` and `AnalyticalWeightCompile` residual action sub-heads; broad distribution shifts go to gradient retraining of the head (`ADR-WSP-01` decision 3: broad shifts belong to gradient training): `N23a-14`'s warm start for a Cortex policy, and for a world-model driving head the partner's gradient head pipeline through `wm.head-refine` (`UWM-04`).", kill_gate = "KILL-WSP-BRICK" }
+no_kill_consequence = ""
+deciding_gates = ["GATE-WSP-01", "GATE-WSP-02", "GATE-WSP-03"]
+kill_gates = ["KILL-WSP-BRICK"]
+milestones = ["M3"]
+rolling = false
+hypotheses = []
+status = "untested"
+decision_record = "docs/adr/bet-wsp-01-m3.md"
+preregistered_date = "2026-12-02"
+dated_registration = "2026-12-02"
+registration_bead = "UWM-11"
+
+[[bet.falsifier]]
+id = "a_lift"
+quantity = "mean_held_out_natural_pass_rate_lift_lower95_pp"
+comparator = "<"
+threshold = "40"
+unit = "percentage-points"
+source = "GATE-WSP-03"
+description = "Clause A (repair potency): mean pass-rate lift across >= 10 targeted failure modes on held-out natural instances is < +40 pp at the lower 95% paired anytime-valid bound."
+
+[[bet.falsifier]]
+id = "a_edit_dof"
+quantity = "stacked_edit_dof_over_params_total_ratio"
+comparator = ">"
+threshold = "0.01"
+unit = "ratio"
+source = "GATE-WSP-03"
+description = "Clause A (edit-size cap): stacked patches exceed max_edit_dof_ratio (DESIGN default 1% = 0.01 of head parameters in degrees of freedom)."
+
+[[bet.falsifier]]
+id = "a_modes"
+quantity = "distinct_targeted_failure_modes_repaired"
+comparator = "<"
+threshold = "10"
+unit = "count"
+source = "GATE-WSP-03"
+description = "Clause A (mode count): fewer than 10 distinct Nemesis-sourced failure modes repaired."
+
+[[bet.falsifier]]
+id = "b_regression"
+quantity = "blinded_held_out_qualification_regression_upper95_pct"
+comparator = ">"
+threshold = "0.5"
+unit = "percent"
+source = "GATE-WSP-03"
+description = "Clause B (non-regression): blinded held-out qualification pass rate regresses by > 0.5% (upper 95% paired bound) or nominal anchor deviation violates FROB-REF-505."
+
+[[bet.falsifier]]
+id = "c_compute"
+quantity = "wsp_repair_loop_over_finetune_compute_ratio"
+comparator = ">="
+threshold = "0.05"
+unit = "ratio"
+source = "GATE-WSP-03"
+description = "Clause C (compute advantage): total wall-time + compute of the WSP repair loop (X-Ray + patch + gauntlet) reaches or exceeds 5% (0.05) of the competing gradient fine-tuning arm."
+
+[[bet.falsifier]]
+id = "d_stacking"
+quantity = "earlier_repaired_modes_1_to_5_regression_pp"
+comparator = ">"
+threshold = "5"
+unit = "percentage-points"
+source = "GATE-WSP-03"
+description = "Clause D (sequential composition stability): stacking patches 1..10 causes earlier repaired failure modes (#1..#5) to regress by > 5 pp despite incremental AnchorBank protection."

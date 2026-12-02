@@ -31,6 +31,9 @@ mod tests {
     /// they belong to no compiled table and are left out of the compiled counts.
     const LATE_ROWS: &[&str] = crate::register::late::LATE_CONVERGENCE_IDS;
 
+    /// Nexar dated-registration convergence rows (`UWM-11`); outside the compiled plan tables.
+    const NEXAR_ROWS: &[&str] = crate::register::late::NEXAR_CONVERGENCE_IDS;
+
     /// The five sibling admission gates: off every critical path, never in an exit's due set.
     const SIBLING_GATES: &[&str] = &[
         "INT-F3D-01",
@@ -190,11 +193,12 @@ mod tests {
             .map(|(name, _, _)| *name)
     }
 
-    /// The compiled rows: every row but the late rows of BD-025, the schedule gate and the kill rows of the
-    /// fallback ledger (§40.4, `N40-23` to `N40-29`).
+    /// The compiled rows: every row but the late rows of BD-025, Nexar dated rows (`UWM-11`),
+    /// the schedule gate and the kill rows of the fallback ledger (§40.4, `N40-23` to `N40-29`).
     fn compiled(reg: &Register) -> impl Iterator<Item = &GateRow> {
         reg.gates.iter().filter(|g| {
             !LATE_ROWS.contains(&g.id.as_str())
+                && !NEXAR_ROWS.contains(&g.id.as_str())
                 && g.id != "GATE-PROG-SCHEDULE"
                 && kind(g) != Kind::Kill
         })
@@ -252,7 +256,8 @@ mod tests {
                 Some(_) => {}
                 None if kind(g) == Kind::Convergence
                     && !g.recurring
-                    && !LATE_ROWS.contains(&g.id.as_str()) =>
+                    && !LATE_ROWS.contains(&g.id.as_str())
+                    && !NEXAR_ROWS.contains(&g.id.as_str()) =>
                 {
                     out.push(format!(
                         "{}: listed at no exit but entered with parts {parts:?}",
@@ -320,9 +325,13 @@ mod tests {
             m
         });
         assert_eq!(kinds.get("admission"), Some(&37), "{kinds:?}");
+        let nexar_present = NEXAR_ROWS
+            .iter()
+            .filter(|id| reg.gates.iter().any(|g| g.id == **id))
+            .count();
         assert_eq!(
             kinds.get("convergence"),
-            Some(&(279 + LATE_ROWS.len())),
+            Some(&(279 + LATE_ROWS.len() + nexar_present)),
             "{kinds:?}"
         );
         assert_eq!(

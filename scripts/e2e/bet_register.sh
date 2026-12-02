@@ -85,6 +85,7 @@ e2e_assert_eq "live_status_exit" "${E2E_LAST_EXIT}" "0"
 LIVE_JSON="${E2E_WORK_DIR}/live_status.json"
 tail -n 1 "${E2E_LAST_STDOUT}" > "${LIVE_JSON}"
 
+LIVE_TOTAL="$(e2e_get --file "${LIVE_JSON}" "/summary/total")"
 LIVE_BASE37="$(e2e_get --file "${LIVE_JSON}" "/summary/base_37")"
 LIVE_THESIS="$(e2e_get --file "${LIVE_JSON}" "/summary/thesis")"
 LIVE_NOKILL="$(e2e_get --file "${LIVE_JSON}" "/summary/no_kill")"
@@ -94,7 +95,7 @@ LIVE_HIP="$(e2e_get --file "${LIVE_JSON}" "/summary/held_in_part")"
 LIVE_FALSIFIED="$(e2e_get --file "${LIVE_JSON}" "/summary/falsified")"
 
 e2e_metric "live_base_37" "${LIVE_BASE37}" "bets" "==" "37"
-e2e_metric "live_untested" "${LIVE_UNTESTED}" "bets" "==" "37"
+e2e_metric "live_untested" "${LIVE_UNTESTED}" "bets" "==" "${LIVE_TOTAL}"
 e2e_metric "live_held" "${LIVE_HELD}" "bets" "==" "0"
 e2e_metric "live_held_in_part" "${LIVE_HIP}" "bets" "==" "0"
 e2e_metric "live_falsified" "${LIVE_FALSIFIED}" "bets" "==" "0"
@@ -102,7 +103,7 @@ e2e_metric "live_falsified" "${LIVE_FALSIFIED}" "bets" "==" "0"
 e2e_assert_num "live_base_37_exact" "${LIVE_BASE37}" "==" "37"
 e2e_assert_num "live_thesis_exact" "${LIVE_THESIS}" "==" "3"
 e2e_assert_num "live_no_kill_exact" "${LIVE_NOKILL}" "==" "4"
-e2e_assert_num "live_all_untested_at_m0" "${LIVE_UNTESTED}" "==" "37"
+e2e_assert_num "live_all_untested_at_m0" "${LIVE_UNTESTED}" "==" "${LIVE_TOTAL}"
 e2e_assert_num "live_held_zero" "${LIVE_HELD}" "==" "0"
 e2e_assert_num "live_falsified_zero" "${LIVE_FALSIFIED}" "==" "0"
 
@@ -139,7 +140,7 @@ OPEN_UNTESTED="$(e2e_get --file "${OPEN_JSON}" "/summary/untested")"
 OPEN_HELD="$(e2e_get --file "${OPEN_JSON}" "/summary/held")"
 OPEN_FALSIFIED="$(e2e_get --file "${OPEN_JSON}" "/summary/falsified")"
 
-e2e_assert_num "scratch_open_untested_37" "${OPEN_UNTESTED}" "==" "37"
+e2e_assert_num "scratch_open_untested_all" "${OPEN_UNTESTED}" "==" "${LIVE_TOTAL}"
 e2e_assert_num "scratch_open_held_0" "${OPEN_HELD}" "==" "0"
 e2e_assert_num "scratch_open_falsified_0" "${OPEN_FALSIFIED}" "==" "0"
 
@@ -187,8 +188,9 @@ HELD_BET09_KIND="$(e2e_get --file "${HELD_JSON}" "/bets/8/verdict_kind")"
 
 e2e_metric "scratch_held_bets" "${HELD_COUNT}" "bets" --observe
 e2e_assert_num "${HELD_ASSERT}" "${HELD_COUNT}" "==" "1"
+EXPECTED_REMAINING="$((LIVE_TOTAL - 1))"
 if ! e2e_plant "pass-without-control"; then
-  e2e_assert_num "scratch_held_untested_36" "${HELD_UNTESTED}" "==" "36"
+  e2e_assert_num "scratch_held_untested_remaining" "${HELD_UNTESTED}" "==" "${EXPECTED_REMAINING}"
   e2e_assert_eq "scratch_held_bet09_kind" "${HELD_BET09_KIND}" "held"
 fi
 
@@ -239,7 +241,7 @@ KILLED_BET09_CAP="$(e2e_get --file "${KILLED_JSON}" "/bets/8/capability_name")"
 
 e2e_metric "scratch_killed_falsified" "${KILLED_FALSIFIED}" "bets" "==" "1"
 e2e_assert_num "scratch_killed_falsified_1" "${KILLED_FALSIFIED}" "==" "1"
-e2e_assert_num "scratch_killed_untested_36" "${KILLED_UNTESTED}" "==" "36"
+e2e_assert_num "scratch_killed_untested_remaining" "${KILLED_UNTESTED}" "==" "${EXPECTED_REMAINING}"
 e2e_assert_eq "scratch_killed_bet09_kind" "${KILLED_BET09_KIND}" "falsified"
 case "${KILLED_BET09_CAP}" in
   *"development and replay tier"*) CAP_HAS_FALLBACK="true" ;;

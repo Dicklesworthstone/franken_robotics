@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://frankenrobotics.dev/schemas/registries/decisions.schema.json",
+  "title": "FrankenRobotics Architecture Decision Registry (frob.decisions/1)",
+  "description": "Hand-authored schema for registries/decisions.toml (N21a-03; extended by N21c-34 for owner-ratified status transitions).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "decision"],
+  "properties": {
+    "schema": {
+      "type": "string",
+      "const": "frob.decisions/1"
+    },
+    "decision": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "doc", "status", "enforcement", "beads"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^ADR-[A-Z0-9-]+$"
+          },
+          "doc": {
+            "type": "string",
+            "pattern": "^docs/adr/ADR-[A-Za-z0-9._-]+\\.md$"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "accepted",
+              "unratified",
+              "ratified",
+              "ratified-amended",
+              "declined",
+              "superseded by"
+            ]
+          },
+          "owner_ratified": {
+            "type": "boolean"
+          },
+          "open_question": {
+            "type": "string",
+            "pattern": "^OPEN-[A-Z0-9-]+$"
+          },
+          "superseded_by": {
+            "type": "string",
+            "pattern": "^ADR-[A-Z0-9-]+$"
+          },
+          "date": {
+            "type": "string",
+            "description": "ISO-8601 date recorded when an owner decision leaves unratified (N21c-34)."
+          },
+          "reference": {
+            "type": "string",
+            "description": "Owner commit or record reference required when status leaves unratified (N21c-34)."
+          },
+          "amendments": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["bead", "summary"],
+              "properties": {
+                "bead": { "type": "string", "minLength": 1 },
+                "summary": { "type": "string", "minLength": 1 }
+              }
+            }
+          },
+          "enforcement": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "beads": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      }
+    }
+  }
+}

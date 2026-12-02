@@ -1,0 +1,86 @@
+# Architecture Decision Record Registry for FrankenRobotics (N21a-03, §21.2-§21.3).
+# Single authoritative decision record for ADR-SPARK-01..10 (including OPEN-SPARK-1).
+# Optional owner-ratification fields (`date`, `reference`, `amendments`) are populated
+# by owner-authored decision commits (N21c-34) when `status` leaves `unratified`.
+schema = "frob.decisions/1"
+
+[[decision]]
+id = "ADR-SPARK-01"
+doc = "docs/adr/ADR-SPARK-01.md"
+status = "unratified"
+owner_ratified = true
+open_question = "OPEN-SPARK-1"
+enforcement = ["INV-SPARK-01", "INV-SPARK-02", "GATE-SPARK-00"]
+beads = ["N21a-01", "N21a-02", "BD-014", "N21c-34", "N21a-27"]
+
+[[decision]]
+id = "ADR-SPARK-02"
+doc = "docs/adr/ADR-SPARK-02.md"
+status = "accepted"
+owner_ratified = false
+enforcement = ["FROB-REF-251", "PO-SPARK-01", "PO-SPARK-03", "GATE-SPARK-00", "GATE-SPARK-02", "KILL-KIR"]
+beads = ["BD-013", "BD-018", "N21a-10", "N21a-13", "N21a-16", "BD-221"]
+
+[[decision]]
+id = "ADR-SPARK-03"
+doc = "docs/adr/ADR-SPARK-03.md"
+status = "accepted"
+owner_ratified = false
+enforcement = ["FROB-REF-252", "PO-SPARK-02", "GATE-SPARK-08"]
+beads = ["BD-053", "BD-030", "N21a-17", "N21a-22"]
+
+[[decision]]
+id = "ADR-SPARK-04"
+doc = "docs/adr/ADR-SPARK-04.md"
+status = "accepted"
+owner_ratified = false
+enforcement = ["INV-SPARK-05", "FROB-REF-611", "GATE-SPARK-10", "GATE-SPARK-12", "GATE-SPARK-15", "KILL-BUCKET"]
+beads = ["BD-172", "BD-183", "BD-171", "BD-169", "BD-170", "BD-144", "N21b-41"]
+
+[[decision]]
+id = "ADR-SPARK-05"
+doc = "docs/adr/ADR-SPARK-05.md"
+status = "accepted"
+owner_ratified = false
+enforcement = ["INV-SPARK-07", "GATE-SPARK-09", "FROB-REF-604"]
+beads = ["BD-178"]
+
+[[decision]]
+id = "ADR-SPARK-06"
+doc = "docs/adr/ADR-SPARK-06.md"
+status = "accepted"
+owner_ratified = false
+enforcement = ["INV-SPARK-03", "INV-SPARK-06", "GATE-SPARK-07", "GATE-SPARK-11", "FROB-REF-612", "FROB-REF-614"]
+beads = ["BD-173", "BD-029"]
+
+[[decision]]
+id = "ADR-SPARK-07"
+doc = "docs/adr/ADR-SPARK-07.md"
+status = "accepted"
+owner_ratified = false
+enforcement = ["INV-SPARK-10", "FROB-REF-618", "GATE-SPARK-13", "KILL-FLEET"]
+beads = ["BD-370", "N21c-10", "N21c-11"]
+
+[[decision]]
+id = "ADR-SPARK-08"
+doc = "docs/adr/ADR-SPARK-08.md"
+status = "accepted"
+owner_ratified = false
+enforcement = ["INV-SPARK-09", "FROB-REF-613", "GATE-SPARK-14", "KILL-SPECIALIZE"]
+beads = ["BD-371", "N21c-17", "N21c-18"]
+
+[[decision]]
+id = "ADR-SPARK-09"
+doc = "docs/adr/ADR-SPARK-09.md"
+status = "accepted"
+owner_ratified = false
+enforcement = ["FROB-REF-251", "INT-FT-01", "GATE-SPARK-04", "GATE-SPARK-12", "KILL-METAL"]
+beads = ["BD-174", "BD-016", "BD-013", "N21b-04", "N21b-08", "N21b-09", "BD-217", "FD-FT-01"]
+
+[[decision]]
+id = "ADR-SPARK-10"
+doc = "docs/adr/ADR-SPARK-10.md"
+status = "accepted"
+owner_ratified = false
+enforcement = ["FROB-REF-609", "FROB-REF-251", "GATE-SPARK-02", "KILL-D1"]
+beads = ["N21a-21", "N21b-36", "BD-017", "BD-176"]

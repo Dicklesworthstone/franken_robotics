@@ -18,6 +18,16 @@ translational rows in world XYZ order. D is explicitly supplied diagnostic
 stiffness in N/m; it is independent of MuJoCo's regularized contact solver.
 The program uses the pinned external engine and records observations under
 its native digest. It does not make a referee or pilot reproduction claim.
+
+To solve for static loads, add "vertical_force_caps_N" (a name-to-newton
+map) to the survey and pass --static-support. The go2_home.json example has
+illustrative 80 N caps. With SciPy installed, each exported pose includes a static_support
+result. The calculation holds the pose at zero speed and balances gravity and
+model passive loads with bounded motors and nonnegative reactions directed
+along world +Z at the selected material points. Each point is assumed to rest
+on its own horizontal support. No reaction from friction, joint stops or
+additional contacts is credited. Peak utilization minimizes the largest
+fraction of a foot or motor limit. Capacities are supplied model assumptions.
 """
 
 import argparse
@@ -42,7 +52,7 @@ def vector(values, size, name):
     return array
 
 
-def export(model_path, survey_path, output):
+def export(model_path, survey_path, output, *, static_support=False):
     import mujoco
 
     version, digest = verify_engine(mujoco)
@@ -71,6 +81,15 @@ def export(model_path, survey_path, output):
     profile = survey["stiffness_N_per_m"]
     if not isinstance(profile, dict) or not profile:
         raise ValueError("a nonempty map of site stiffnesses is required")
+    if static_support:
+        from static_support import solve_static_support
+
+        caps = survey.get("vertical_force_caps_N")
+        if not isinstance(caps, dict) or set(caps) != set(profile):
+            raise ValueError("vertical_force_caps_N must have the same stance names as stiffness_N_per_m")
+        if any(type(value) not in (int, float) or not np.isfinite(float(value)) or value < 0
+               for value in caps.values()):
+            raise ValueError("vertical force capacities must be finite nonnegative numbers in newtons")
     points = survey.get("stance_points", {})
     if not isinstance(points, dict) or not points.keys() <= profile.keys():
         raise ValueError("material stance points must have stiffness entries")
@@ -143,11 +162,13 @@ def export(model_path, survey_path, output):
             mujoco.mj_fullM(model, mass, data.qM)
             jacobian = np.empty((3 * len(stance), model.nv))
             positions = []
+            bodies = []
             for i, name in enumerate(stance):
                 kind, frame, offset = frames[name]
                 rows = jacobian[3*i:3*i+3]
                 if kind == "site":
                     position = data.site_xpos[frame]
+                    body = model.site_bodyid[frame]
                     mujoco.mj_jacSite(model, data, rows, None, frame)
                 else:
                     if kind == "geom":
@@ -158,9 +179,13 @@ def export(model_path, survey_path, output):
                     position = origin + rotation.reshape(3, 3) @ offset
                     mujoco.mj_jac(model, data, rows, None, position, body)
                 positions.append(position.tolist())
+                bodies.append(body)
             record = dict(header, pose=index, qpos=normalized.tolist(), stance=stance,
                           stance_world_m=positions, M=mass.tolist(), J=jacobian.tolist(),
                           D=[k for name in stance for k in stiffness[name]])
+            if static_support:
+                record["static_support"] = solve_static_support(
+                    mujoco, model, data, stance, caps, positions, bodies, jacobian)
             if material:
                 record["stance_points"] = material
             if "keyframe" in pose:
@@ -177,9 +202,10 @@ def main():
     parser.add_argument("model", type=Path)
     parser.add_argument("survey", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--static-support", action="store_true", help="solve for vertical foot loads and motor controls")
     args = parser.parse_args()
     try:
-        export(args.model, args.survey, args.output)
+        export(args.model, args.survey, args.output, static_support=args.static_support)
     except (ImportError, KeyError, TypeError, ValueError, OverflowError, OSError) as exc:
         parser.exit(2, f"MuJoCo pose export: {exc}\n")
 

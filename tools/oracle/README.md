@@ -24,7 +24,17 @@ Every capture script under `tools/oracle/`:
 
 ## MuJoCo reference robot captures
 
-The Go2 model record in `models.toml` names the model commit and the SHA-256 of its licence. On Linux x86-64 with Python 3.12 and the registered MuJoCo 3.2.7 native library, run these commands from the repository root. The model checkout can be at a different revision as long as it contains the recorded commit. The scripts read the model and its meshes from that Git object.
+The records in `models.toml` name each model commit and the SHA-256 of its licence. On Linux x86-64 with Python 3.12 and the registered MuJoCo 3.2.7 native library, run these commands from the repository root. The model checkout can be at a different revision as long as it contains the recorded commit. The scripts read the model and its meshes from that Git object.
+
+| `--robot` | Reference body | Compiled robot bodies | Velocity coordinates |
+|---|---|---:|---:|
+| `go2` | Unitree Go2 quadruped | 13 | 18 |
+| `h1` | Unitree H1 humanoid | 20 | 25 |
+| `stretch3` | Hello Robot Stretch 3 differential-drive mobile manipulator | 37 | 26 |
+| `tiago` | PAL TIAGo single arm, two driven wheels and casters | 23 | 28 |
+| `tiago-dual` | PAL TIAGo++ dual arm, four-wheel omnidirectional base | 26 | 31 |
+
+Stretch 3 uses its original upstream release, which supports the pinned engine. Newer versions of its mesh description require MuJoCo 3.3.0. For the PAL robots, the entries are the motor variants including their shared robot files. These captures cover link geometry and contact-free mechanics. Wheel traction and roller contact require separate experiments.
 
 ```bash
 git clone --filter=blob:none --no-checkout https://github.com/google-deepmind/mujoco_menagerie.git ../menagerie
@@ -35,6 +45,8 @@ python "$oracle/sample_configs.py" "${model[@]}" --seed 19 --count 10000 \
     --velocity-limit 1 --force-limit 2 --out "$out/configs.19.bin"
 python "$oracle/capture_fk.py" "${model[@]}" --configs "$out/configs.19.bin" --out "$out/fk.fixture"
 python "$oracle/capture_fd.py" "${model[@]}" --configs "$out/configs.19.bin" --out "$out/fd.fixture"
+python scripts/admission/check_robot_dynamics.py --checkout ../menagerie --robot go2 \
+    --configs "$out/configs.19.bin" --fk "$out/fk.fixture" --fd "$out/fd.fixture"
 ```
 
 Each file begins with one UTF-8 JSON line followed by a dense little-endian binary64 payload. Configuration rows contain `qpos`, `qvel`, then generalized applied force in native coordinate order. Velocity and force limits accept either one absolute bound or one per velocity coordinate. Free-base translations and unbounded slides stay at their model reference values. Free orientations are sampled uniformly on SO(3), limited scalar joints within their declared intervals, and unbounded hinges over one turn. The seed fixes the stream and the binary file fixes the inputs for both captures.

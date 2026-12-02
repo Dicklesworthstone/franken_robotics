@@ -50,6 +50,22 @@ fn pilots_printout_detects_hand_edit() {
         .expect("create registry dir");
     fs::create_dir_all(scratch.join("docs/delivery")).expect("create delivery dir");
     fs::copy(root.join(PILOTS_PATH), scratch.join(PILOTS_PATH)).expect("copy pilots.toml");
+    // Mirror any committed pilot receipts and protocol files referenced by live pilots.toml.
+    for rel_dir in ["receipts/pilots", "docs/pilots"] {
+        let src_dir = root.join(rel_dir);
+        if src_dir.is_dir() {
+            let dst_dir = scratch.join(rel_dir);
+            fs::create_dir_all(&dst_dir).expect("create mirrored pilot dir");
+            for entry in fs::read_dir(&src_dir).expect("read pilot dir").flatten() {
+                let path = entry.path();
+                if path.is_file()
+                    && let Some(name) = path.file_name()
+                {
+                    fs::copy(&path, dst_dir.join(name)).expect("copy pilot artifact");
+                }
+            }
+        }
+    }
 
     let reg = load_register(&scratch).expect("load copied register");
     let valid = render_pilots_markdown(&reg, Some(&scratch), None);

@@ -8,3 +8,303 @@
 # Written strictly in the frob-core::registry::toml subset (N34p2-01).
 
 schema = "frob.risk/1"
+
+# ============================================================================
+# Part 1 (N41-RISK1): Foundations, toolchain, build and workspace (15 rows)
+# Severity tally: 7 High, 6 Medium, 2 Low
+# ============================================================================
+
+[[risk]]
+id = "RISK-01"
+title = "FrankenSim API churn in `fs-mbd` and the `Component` trait. Context (FACT): 409 commits touched `fs-mbd` in thirty days; the component contract version is 0"
+severity = "high"
+owner = "Airlock lead"
+signal = "Adapter changes per pin move; the upstream breakage share (above 20% of working days in a four-week window is the trigger of BET-04). Detector: the compatibility train log"
+detector = { kind = "ledger-query", ref = "compatibility-train-log" }
+mitigation = [
+  { kind = "mechanism", text = "Airlock (volatile types named in one crate), pinned commit, and compatibility train", gate = "INT-FSIM-01" },
+  { kind = "fallback", text = "KILL-FSIM with the worker process first and the lift second", kill_gate = "KILL-FSIM" }
+]
+upstream = [
+  { id = "FD-FSIM-08", interim_posture = "Airlock isolates volatile fs-mbd and Component types behind a pinned commit and compatibility train; KILL-FSIM falls back to the worker process first and the lift second" }
+]
+detects = ["KILL-FSIM"]
+beads = ["BD-006", "BD-007", "N33a-11", "N33b-04", "N33a-10", "N33b-05", "BD-038", "FD-FSIM-08", "BET-04"]
+planted = { slug = "risk-01-airlock-rename", text = "A scratch sibling commit that renames a symbol the airlock uses: the adapter-change count rises by one and the train log records a breaking day.", due = "M0", state = "declared" }
+first_readable = "M0"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-02"
+title = "The toolchain train costs more than M0 allows, or breaks a sibling. One toolchain T serves the whole build graph and the siblings start apart: four nightlies and one stable release are in play; fastmcp_rust declares a minimum of 1.100 where FrankenSim pins a 1.99 nightly (FACT)"
+severity = "high"
+owner = "Build lead"
+signal = "A failing cell in the matrix of INT-TOOLCHAIN-01; FD-FMCP-01 still open at the M0 exit review"
+detector = { kind = "admission", ref = "INT-TOOLCHAIN-01" }
+mitigation = [
+  { kind = "mechanism", text = "T chosen in order: candidate (a) the suite's common nightly, candidate (b) FrankenSim's present pin if FrankenSim cannot yet build on (a); afterwards T moves only by a toolchain train followed by the admission and parity gates", gate = "INT-TOOLCHAIN-01" },
+  { kind = "fallback", text = "KILL-MCP's fallbacks if INT-FMCP-01 cannot pass on T", kill_gate = "KILL-MCP" }
+]
+upstream = [
+  { id = "FD-FMCP-01", interim_posture = "Toolchain T is chosen at INT-TOOLCHAIN-01 with candidate (b) fallback; KILL-MCP's fallbacks ship if INT-FMCP-01 cannot pass at M0" }
+]
+detects = ["INT-TOOLCHAIN-01", "INT-FMCP-01", "KILL-MCP"]
+beads = ["BD-031", "N33c-01", "N33c-08", "NF-02", "NF-03", "NF-04", "NF-05", "BD-023", "FD-FMCP-01", "BD-044", "N41-20"]
+planted = { slug = "risk-02-toolchain-cell", text = "A toolchain file naming a nightly on which one build set fails: its matrix cell is recorded failing and the exit check lists it.", due = "M0", state = "declared" }
+first_readable = "M0"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-03"
+title = "Two asupersync versions in one build. Three siblings still pin 0.5.0 (FACT)"
+severity = "high"
+owner = "Build lead"
+signal = "`cargo tree -d` at INT-ASUP-01 shows two packages"
+detector = { kind = "admission", ref = "INT-ASUP-01" }
+mitigation = [
+  { kind = "mechanism", text = "`check-deps` forbids 0.5.0 and the frankentui executor feature so those siblings never enter a graph", gate = "GATE-WS-01" },
+  { kind = "mechanism", text = "INT-ASUP-01 verifies one published asupersync version across the consumed siblings", gate = "INT-ASUP-01" },
+  { kind = "fallback", text = "KILL-MCP's first fallback if a surface still brings a second package", kill_gate = "KILL-MCP" }
+]
+upstream = [
+  { id = "FD-ASUP-01", interim_posture = "`check-deps` forbids 0.5.0 and the frankentui executor feature so diverging siblings stay out of the graph; KILL-MCP's first fallback isolates any surface bringing a second package" }
+]
+detects = ["INT-ASUP-01", "GATE-WS-01"]
+beads = ["BD-008", "FD-ASUP-01", "N34-03", "N33c-09", "N33c-29", "BD-003"]
+planted = { slug = "risk-03-duplicate-asupersync", text = "A seeded second asupersync version in a scratch manifest fails `check-deps` and `check-stack`.", due = "M0", state = "declared" }
+first_readable = "M0"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-16"
+title = "Lean work needs a large-memory Linux host"
+severity = "low"
+owner = "Lemma lead"
+signal = "The closure size, memory and time measured at INT-FLN-01"
+detector = { kind = "admission", ref = "INT-FLN-01" }
+mitigation = [
+  { kind = "owner-default", text = "Measure first: no claim before the INT-FLN-01 measurement", open = "OPEN-LEMMA-1" },
+  { kind = "owner-default", text = "Specifications stated in elementary form without analysis modules", open = "OPEN-LEMMA-2" },
+  { kind = "mechanism", text = "INT-FLN-01 measures closure size, memory and time before any Lemma claim", gate = "INT-FLN-01" }
+]
+upstream = []
+detects = ["INT-FLN-01", "GATE-LEMMA-05"]
+beads = ["BD-380", "N12-23", "N12-26"]
+planted = { slug = "risk-16-lemma-memory-cap", text = "A re-check job run under a 1 GiB memory cap must end as \"budget exceeded\", never as a pass.", due = "M5", state = "declared" }
+first_readable = "M5"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-18"
+title = "Crate scope caps are exceeded early"
+severity = "medium"
+owner = "Project lead"
+signal = "A crate at 115% of its line cap in `check-contracts`"
+detector = { kind = "check", ref = "xtask check-contracts" }
+mitigation = [
+  { kind = "mechanism", text = "The scope conversation at 115%; an ADR raises the cap or moves a mechanism; no silent growth (line counts are caps, never schedules)", gate = "GATE-WS-01" }
+]
+upstream = []
+detects = ["GATE-WS-01"]
+beads = ["N34-08", "N34-02", "BD-004"]
+planted = { slug = "risk-18-crate-cap-overrun", text = "A scratch crate padded past 115% of its cap fails `check-contracts` with the crate named.", due = "M0", state = "declared" }
+first_readable = "M0"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-19"
+title = "The viewer drifts outside FrankenThreeD's admitted subset. FrankenThreeD has no single-file packaging, so the HTML export is ours (FACT)"
+severity = "low"
+owner = "Viewer lead"
+signal = "The admission test INT-F3D-01"
+detector = { kind = "admission", ref = "INT-F3D-01" }
+mitigation = [
+  { kind = "mechanism", text = "Admission test INT-F3D-01 gates FrankenThreeD usage while plain Three.js is the fallback and is always built", gate = "INT-F3D-01" }
+]
+upstream = [
+  { id = "FD-F3D-01", interim_posture = "Plain Three.js single-file HTML export is the fallback and is always built" }
+]
+detects = ["INT-F3D-01"]
+beads = ["BD-300", "N33c-24", "FD-F3D-01"]
+planted = { slug = "risk-19-viewer-outside-subset", text = "A viewer page that calls an interface outside the admitted subset fails the admission test while the plain bundle still builds.", due = "M3", state = "declared" }
+first_readable = "M3"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-20"
+title = "Upstream work costs more than planned, or is done in the wrong order: an upstream work item that a switch-over needs is still open when its milestone exits"
+severity = "medium"
+owner = "Project lead"
+signal = "An upstream work item older than two milestones with no change of state; a P0 item still open at the M0 exit review. Detector: `registries/upstream.toml` ages"
+detector = { kind = "review-listing", ref = "registries/upstream.toml ages" }
+mitigation = [
+  { kind = "mechanism", text = "Every upstream work item has an interim posture that ships and a switch-over rule; no milestone waits on one landing; P0 items are done at M0 and the rest are ordered by priority in this program's queue", gate = "GATE-WS-01" },
+  { kind = "owner-default", text = "Fail-closed interim postures ship while P0 upstream alignment items are resolved at M0", open = "OPEN-SUITE-1" }
+]
+upstream = []
+detects = ["review-listing"]
+beads = ["BD-037", "N33b-08", "BD-008", "BD-023", "BD-044"]
+planted = { slug = "risk-20-stale-upstream-record", text = "A registry record whose state has not changed for two milestones is listed as stale by the exit check.", due = "M0", state = "declared" }
+first_readable = "M0"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-21"
+title = "The `fs-qty` coupling ties the whole build graph to nightlies on which an incomplete compiler feature (`generic_const_exprs`) still builds one crate"
+severity = "high"
+owner = "Build lead"
+signal = "The `fs-qty` row of the INT-TOOLCHAIN-01 matrix after a pin move or a toolchain train"
+detector = { kind = "admission", ref = "INT-TOOLCHAIN-01" }
+mitigation = [
+  { kind = "mechanism", text = "Quantities reach every crate through `frob_core::qty` only; the `frob-units` escape hatch serves as the fallback if `fs-qty` fails a toolchain matrix cell", gate = "INT-TOOLCHAIN-01" }
+]
+upstream = [
+  { id = "FD-FSIM-15", interim_posture = "Quantities enter every crate exclusively through `frob_core::qty`, keeping the `frob-units` escape hatch ready as the fallback" },
+  { id = "FD-FSIM-31", interim_posture = "Quantities enter every crate exclusively through `frob_core::qty`, keeping the `frob-units` escape hatch ready as the fallback" }
+]
+detects = ["INT-TOOLCHAIN-01"]
+beads = ["BD-031", "N33c-02", "N33c-03", "N33c-05", "N33c-06", "BD-005", "FD-FSIM-15", "FD-FSIM-31"]
+planted = { slug = "risk-21-fs-qty-escape-hatch", text = "A direct `fs_qty` import outside `frob-core` and `frob-fsim` fails `check-deps`; a matrix cell with `fs-qty` failing triggers the escape-hatch decision rule.", due = "M0", state = "declared" }
+first_readable = "M0"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-22"
+title = "The FrankenSim closure makes builds slow and makes the lift expensive: the M1 set compiles 65 crates and about 2.06 million lines (FACT)"
+severity = "high"
+owner = "Airlock lead"
+signal = "Cold check time and peak memory at INT-FSIM-01 against the machine envelope (one hour, 16 GiB, 8 cores)"
+detector = { kind = "admission", ref = "INT-FSIM-01" }
+mitigation = [
+  { kind = "mechanism", text = "Feature groups in the airlock and the worker process before any lift (INT-FSIM-18)", gate = "INT-FSIM-18" },
+  { kind = "fallback", text = "KILL-FSIM fires if the cold check exceeds the machine envelope", kill_gate = "KILL-FSIM" },
+  { kind = "owner-default", text = "Cold-build budget governed by the machine envelope (one hour, 16 GiB, 8 cores) under OPEN-SUITE-5", open = "OPEN-SUITE-5" }
+]
+upstream = []
+detects = ["INT-FSIM-01", "INT-FSIM-18", "KILL-FSIM"]
+beads = ["BD-006", "N33a-11", "BD-038", "N33c-12", "N33c-34", "N33a-10", "N33b-05"]
+planted = { slug = "risk-22-cold-check-over-envelope", text = "A synthetic admission record with a cold check over the envelope makes the KILL-FSIM trigger evaluate to \"fires\".", due = "M0", state = "declared" }
+first_readable = "M0"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-23"
+title = "Dirty or off-pin sibling trees make a receipt unrepeatable"
+severity = "medium"
+owner = "Build lead"
+signal = "A drift class other than on-pin in `check-stack` at a gate run"
+detector = { kind = "check", ref = "xtask check-stack" }
+mitigation = [
+  { kind = "mechanism", text = "The resolution receipt hashes bytes and the compatibility train keeps sibling pins repeatable", gate = "GATE-WS-01" },
+  { kind = "owner-default", text = "Dirty is acceptable for development only with tree hash in the receipt; no gate records a PASS on a dirty tree", open = "OPEN-SUITE-3" }
+]
+upstream = []
+detects = ["GATE-WS-01"]
+beads = ["N33a-04", "N33a-05", "N38b-19", "N33c-30", "N33c-33"]
+planted = { slug = "risk-23-dirty-sibling-tree", text = "A sibling checkout with one modified file during a gate run: the receipt records `dirty: true` with the tree hash and the class `drift` (sub-reason `dirty`), and the gate recorder refuses the PASS.", due = "M0", state = "declared" }
+first_readable = "M0"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-24"
+title = "A reported foundation defect is relied on before it is rechecked (the PPO update, the planar drive, the stride convention, fixed contact witnesses)"
+severity = "high"
+owner = "Airlock lead"
+signal = "A known answer, an oracle or a baseline that cites one of those modules before its admission test has passed"
+detector = { kind = "admission", ref = "INT-FSIM-05" }
+mitigation = [
+  { kind = "mechanism", text = "INT-FSIM-05, -06, -07 and INT-FNP-02 recheck each defect against independent formulas; our own PPO passes the same three probes first; witness migration sits above the airlock; an admission is never inherited", gate = "INT-FSIM-05" }
+]
+upstream = []
+detects = ["INT-FSIM-05", "INT-FSIM-06", "INT-FSIM-07", "INT-FNP-02"]
+beads = ["BD-033", "BD-034", "BD-035", "BD-036", "FDEF-01", "FDEF-02", "FDEF-03", "FDEF-04", "N40-07", "N33a-07"]
+planted = { slug = "risk-24-unadmitted-module-citation", text = "A known-answer row that cites an unadmitted module is rejected by the dependency firewall.", due = "M0", state = "declared" }
+first_readable = "M0"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-54"
+title = "The plan and the registries drift apart"
+severity = "medium"
+owner = "Project lead"
+signal = "An identifier defined twice; a chapter threshold that differs from the gate register"
+detector = { kind = "gate", ref = "GATE-GAUNT-10" }
+mitigation = [
+  { kind = "mechanism", text = "The gate register governs; registries and status tables are generated; the delivery log is not kept in the plan file", gate = "GATE-GAUNT-10" }
+]
+upstream = []
+detects = ["GATE-GAUNT-10"]
+beads = ["N40-09", "N40-02", "N00-03", "BD-004"]
+planted = { slug = "risk-54-duplicate-id-and-threshold-drift", text = "A scratch registry in which one identifier is defined twice: both definitions are reported by the identifier lint (N00-03). Further observation, bound at M1: a scratch chapter-threshold file in which one threshold differs from the gate register is reported by the agreement lint (N40-09), naming the gate register's value as governing.", due = "M0", state = "declared" }
+first_readable = "M0"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-55"
+title = "An upstream change collides with other agents working in the same sibling repository: overlapping edits to one file, a head that moves under a half-made change, or a reservation conflict that stalls the item"
+severity = "medium"
+owner = "Project lead"
+signal = "A file-reservation conflict in Agent Mail on a sibling path; an upstream work item whose sibling bead changes state without its bead here"
+detector = { kind = "review-listing", ref = "exit-review-upstream-listing" }
+mitigation = [
+  { kind = "mechanism", text = "File reservations through Agent Mail before any edit in a sibling; the sibling's own AGENTS.md and coordination rules; small additive changes that land on the sibling's main through its own gates; the interim posture ships meanwhile", gate = "GATE-WS-01" }
+]
+upstream = []
+detects = ["review-listing"]
+beads = ["BD-037", "N33c-30", "N33b-08", "NF-06"]
+planted = { slug = "risk-55-mirror-drift-and-unreserved-edit", text = "A mirrored bead whose state differs from its bead here is listed by the mirror check; a rehearsal edit without a reservation is refused by the train script.", due = "M0", state = "declared" }
+first_readable = "M0"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-56"
+title = "A dependency feature changes canonical bytes: a sibling that enters the build graph switches the JSON library to insertion-ordered maps or to another number representation, and digests of unchanged artifacts move"
+severity = "high"
+owner = "Workspace lead"
+signal = "`xtask check-deps` reports a unified feature set of the JSON library that differs from the stack lock; a golden digest changes with no change to its artifact"
+detector = { kind = "check", ref = "xtask check-deps" }
+mitigation = [
+  { kind = "mechanism", text = "Canonical bytes come only from this project's writer; the four-way feature build; the stack lock records the feature set", gate = "GATE-WS-07" },
+  { kind = "mechanism", text = "Canonical serializer independence verified by golden corpus digests", gate = "GATE-WS-05" }
+]
+upstream = []
+detects = ["GATE-WS-07", "GATE-WS-05"]
+beads = ["N34-04", "N34-18", "N34-21", "N41-02"]
+planted = { slug = "risk-56-json-feature-canonical-bytes", text = "A dummy dependency that enables the two library features: `check-deps` reports the feature set, and the golden corpus digest is unchanged because the writer does not use library maps.", due = "M0", state = "declared" }
+first_readable = "M0"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-57"
+title = "An exact version pin in a sibling blocks an oracle: two siblings require different exact versions of one package, so they cannot share a build graph"
+severity = "medium"
+owner = "Suite lead"
+signal = "Dependency resolution reports two exact requirements on one package; the admission gate of the oracle cannot build"
+detector = { kind = "gate", ref = "GATE-WS-07" }
+mitigation = [
+  { kind = "mechanism", text = "The oracle runs as a worker process in its own workspace so exact version pins never block the core graph; resolution is checked with every optional feature group enabled", gate = "GATE-WS-07" }
+]
+upstream = [
+  { id = "FD-FTX-01", interim_posture = "The oracle runs as a worker process in its own workspace while the upstream pin move lands" },
+  { id = "FD-F3D-01", interim_posture = "The viewer runs on its plain Three.js fallback or isolated workspace while the upstream pin move lands" }
+]
+detects = ["GATE-WS-07", "INT-FTX-01"]
+beads = ["N33c-38", "N33c-28", "FD-FTX-01", "FD-F3D-01", "N41-02"]
+planted = { slug = "risk-57-exact-pin-optional-feature", text = "A second exact pin on one package behind an optional feature: resolution with every feature group enabled fails on it, although the default build resolves.", due = "M0", state = "declared" }
+first_readable = "M0"
+status = "open"
+retired_by = ""

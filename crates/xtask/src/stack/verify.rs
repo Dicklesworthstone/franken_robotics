@@ -25,9 +25,11 @@ use crate::report::FactValue;
 use crate::stack::admission::{
     self, ADMISSION_KIND_TO_RULE, RULE_ADMISSION, RULE_ADMISSION_RECORD,
 };
+use crate::stack::firewall::{self, FirewallLockHook, RULE_FIREWALL};
 use crate::stack::guard;
 use crate::stack::lifts;
-use crate::stack::lock::{self, GateRef, GitRev, StackLock};
+use crate::stack::lock::{self, GateRef, GitRev, LockHook, StackLock};
+use crate::stack::posture::Milestone;
 use crate::stack::receipt::{
     self, DriftClass, DriftReason, OwnLockEntry, ReceiptError, SiblingEntry, StackReceipt,
     WORKSPACES,
@@ -70,6 +72,7 @@ pub const OWNED_RULES: &[&str] = &[
     RULE_ENV,
     RULE_ADMISSION,
     RULE_ADMISSION_RECORD,
+    RULE_FIREWALL,
 ];
 
 /// Authoritative kind-to-rule mapping: every kind belongs to exactly one `stack.*` identifier.
@@ -94,6 +97,7 @@ pub const KIND_TO_RULE: &[(&str, &str)] = &[
     ("invalid-tier", RULE_LOCK_SCHEMA),
     ("invalid-milestone", RULE_LOCK_SCHEMA),
     ("conflicting-firewall-milestone", RULE_LOCK_SCHEMA),
+    ("missing-firewall-field", RULE_LOCK_SCHEMA),
     ("invalid-admission-gate", RULE_LOCK_SCHEMA),
     ("invalid-git-rev", RULE_LOCK_SCHEMA),
     ("invalid-path", RULE_LOCK_SCHEMA),
@@ -151,6 +155,12 @@ pub const KIND_TO_RULE: &[(&str, &str)] = &[
     ("measured-missing", RULE_ADMISSION_RECORD),
     ("hash-mismatch", RULE_ADMISSION_RECORD),
     ("parse-error", RULE_ADMISSION_RECORD),
+    ("firewall.missing-admission-gate", RULE_FIREWALL),
+    ("firewall.m1-required-set", RULE_FIREWALL),
+    ("firewall.critical-path-mismatch", RULE_FIREWALL),
+    ("firewall.last-five-required", RULE_FIREWALL),
+    ("firewall.parenthesized-required", RULE_FIREWALL),
+    ("firewall.gates-parse", RULE_FIREWALL),
 ];
 
 /// Reason accepted by `--write-receipt --reason <reason>`.
@@ -174,12 +184,31 @@ impl WriteReason {
     }
 }
 
+/// Output report mode selected via `cargo xtask check-stack --report <mode>` (`N33b-01`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReportMode {
+    Firewall,
+}
+
+impl ReportMode {
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        match raw {
+            "firewall" => Ok(Self::Firewall),
+            other => Err(format!(
+                "invalid `--report` value `{other}` (expected `firewall`)"
+            )),
+        }
+    }
+}
+
 /// Parsed CLI options for `cargo xtask check-stack`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct CheckStackArgs {
     pub write_receipt: bool,
     pub reason: Option<WriteReason>,
     pub gate: Option<GateRef>,
+    pub report: Option<ReportMode>,
+    pub milestone: Option<Milestone>,
 }
 
 /// Optional inputs supplied by callers/tests (e.g. admitted gates from `N33a-07`).
@@ -223,6 +252,19 @@ impl KindRecord {
 /// CLI handler registered in `src/main.rs`'s static `COMMANDS` array.
 pub fn run_command(ctx: &CheckContext) -> Result<CheckOutcome, CheckError> {
     let parsed = parse_check_stack_args(&ctx.extra_args).map_err(CheckError::Usage)?;
+    if let Some(ReportMode::Firewall) = parsed.report {
+        let milestone = match parsed.milestone {
+            Some(m) => Some(m),
+            None => match std::env::var("FROB_MILESTONE") {
+                Ok(raw) if !raw.trim().is_empty() => Some(
+                    Milestone::parse(raw.trim(), "FROB_MILESTONE")
+                        .map_err(|e| CheckError::Usage(e.message))?,
+                ),
+                _ => None,
+            },
+        };
+        return firewall::run_firewall_report(&ctx.repo_root, milestone);
+    }
     if parsed.write_receipt {
         run_write_receipt(&ctx.repo_root, &VerifyOptions::default())
     } else {
@@ -230,7 +272,8 @@ pub fn run_command(ctx: &CheckContext) -> Result<CheckOutcome, CheckError> {
     }
 }
 
-/// Parse `check-stack`-specific flags (`--write-receipt`, `--reason`, `--gate`).
+/// Parse `check-stack`-specific flags (`--write-receipt`, `--reason`, `--gate`,
+/// `--report`, `--milestone`).
 pub fn parse_check_stack_args(extra: &[String]) -> Result<CheckStackArgs, String> {
     let mut out = CheckStackArgs::default();
     let mut i = 0usize;
@@ -264,12 +307,36 @@ pub fn parse_check_stack_args(extra: &[String]) -> Result<CheckStackArgs, String
             let gate = GateRef::parse(val, "--gate").map_err(|e| e.message)?;
             out.gate = Some(gate);
             i += 1;
+        } else if arg == "--report" {
+            let Some(val) = extra.get(i + 1) else {
+                return Err("`--report` requires a mode (e.g. firewall)".to_owned());
+            };
+            out.report = Some(ReportMode::parse(val)?);
+            i += 2;
+        } else if let Some(val) = arg.strip_prefix("--report=") {
+            out.report = Some(ReportMode::parse(val)?);
+            i += 1;
+        } else if arg == "--milestone" {
+            let Some(val) = extra.get(i + 1) else {
+                return Err("`--milestone` requires a milestone M0..M8".to_owned());
+            };
+            out.milestone = Some(Milestone::parse(val, "--milestone").map_err(|e| e.message)?);
+            i += 2;
+        } else if let Some(val) = arg.strip_prefix("--milestone=") {
+            out.milestone = Some(Milestone::parse(val, "--milestone").map_err(|e| e.message)?);
+            i += 1;
         } else {
             return Err(format!("unknown check-stack flag `{arg}`"));
         }
     }
     if (out.reason.is_some() || out.gate.is_some()) && !out.write_receipt {
         return Err("`--reason` and `--gate` require `--write-receipt`".to_owned());
+    }
+    if out.write_receipt && out.report.is_some() {
+        return Err("`--report` cannot be combined with `--write-receipt`".to_owned());
+    }
+    if out.milestone.is_some() && out.report.is_none() {
+        return Err("`--milestone` requires `--report firewall`".to_owned());
     }
     Ok(out)
 }
@@ -356,8 +423,13 @@ pub fn verify_repo(repo_root: &Path, opts: &VerifyOptions) -> Result<CheckOutcom
     let mut failing: Vec<(Finding, KindRecord)> = Vec::new();
     let mut informational: Vec<KindRecord> = Vec::new();
 
-    // 1. Load stack lock + run state-dependent admission rules.
-    let stack_lock = match lock::load(&lock_path) {
+    // 1. Load stack lock + run firewall lock hook when populated + state-dependent admission rules.
+    let stack_lock = match lock::load(&lock_path).and_then(|l| {
+        if firewall::any_row_has_firewall_fields(&l) {
+            FirewallLockHook.validate(&l)?;
+        }
+        Ok(l)
+    }) {
         Ok(l) => l,
         Err(err) => {
             failing.push((
@@ -1590,7 +1662,7 @@ fn blake3_file(path: &Path) -> Result<String, String> {
     Ok(hasher.finalize().to_hex())
 }
 
-fn bytes_to_lower_hex(bytes: &[u8; 32]) -> String {
+pub(crate) fn bytes_to_lower_hex(bytes: &[u8; 32]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut s = String::with_capacity(64);
     for &b in bytes {

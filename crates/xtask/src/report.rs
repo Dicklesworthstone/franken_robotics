@@ -358,6 +358,17 @@ impl CheckReport {
                 }
             }
         }
+        if matches!(
+            self.facts.get("schema"),
+            Some(FactValue::Str(s)) if s == "frob.check-stack.firewall/1"
+        ) && let Some(FactValue::Str(rendered)) = self.facts.get("rendered_report")
+            && !rendered.is_empty()
+        {
+            out.push_str(rendered);
+            if !rendered.ends_with('\n') {
+                out.push('\n');
+            }
+        }
         if let (Some(FactValue::Array(crates)), Some(FactValue::Object(ws_total))) =
             (self.facts.get("crates"), self.facts.get("workspace_total"))
         {

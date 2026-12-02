@@ -39,6 +39,9 @@ receipt = "d3b0885b1d5bfbe09039a84ae190c40fce4ad3b0b81b5c28bf946201987462d4"
 fallback = "KILL-FSIM: (a) pinned worker process exchanging whole jobs; (b) lift the minimal referee set."
 first_needed = "M0"
 critical_path = true
+required_at = ["M1", "M2", "M3", "M4", "M5", "M6"]
+optional_at = []
+firewall_cells = { M0 = "admit; file tests", M1 = "referee, geometry, ledger, memo store; the statistics the two study types use (admitted when first used)", M2 = "parity oracle", M3 = "optimizers, racing, statistics, spectral", M4 = "optimizers, archive, surrogates", M5 = "structural, variational, as-built, manufacture", M6 = "multiphysics bridge", M7 = "frozen pin" }
 
 [[foundation]]
 id = "FD-ASUP"
@@ -54,6 +57,9 @@ receipt = "d3b0885b1d5bfbe09039a84ae190c40fce4ad3b0b81b5c28bf946201987462d4"
 fallback = "A surface that still brings a second package moves to its own workspace (for the MCP server: KILL-MCP fallback 1)."
 first_needed = "M0"
 critical_path = true
+required_at = ["M1", "M2", "M3"]
+optional_at = []
+firewall_cells = { M0 = "admit; one version (FD-ASUP-01)", M1 = "jobs; lab runtime for the job protocol", M2 = "device jobs", M3 = "daemon, MCP", M7 = "frozen pin" }
 
 [[foundation]]
 id = "FD-FSQL"
@@ -67,6 +73,9 @@ receipt = "d3b0885b1d5bfbe09039a84ae190c40fce4ad3b0b81b5c28bf946201987462d4"
 fallback = "An append-only JSON-lines ledger with the same schema; LRU eviction."
 first_needed = "M0"
 critical_path = true
+required_at = ["M1", "M3"]
+optional_at = []
+firewall_cells = { M0 = "admit", M1 = "ledger", M3 = "qualification ledger" }
 
 [[foundation.uses]]
 posture = "consume"
@@ -101,6 +110,9 @@ receipt = "d3b0885b1d5bfbe09039a84ae190c40fce4ad3b0b81b5c28bf946201987462d4"
 fallback = "The annex binds objc2-metal directly (needs an owner decision); the CPU trainer uses the in-house kernels on batch-cpu."
 first_needed = "M0"
 note = "frankentorch tensors live on the host. Device::Metal and Device::Cuda are tags, and ft-nn and ft-autograd run on the CPU (reported from source reading; re-read at INT-FT-02). A device tag earns no GPU operator coverage; on-device learning kernels are written in this project in the shared kernel dialect."
+required_at = ["M2", "M4"]
+optional_at = []
+firewall_cells = { M0 = "admit (Metal)", M2 = "Metal backend, gradient oracle", M4 = "policy interchange" }
 
 [[foundation.uses]]
 posture = "consume"
@@ -126,6 +138,9 @@ admission_gate = "INT-CUDA-01"
 receipt = "d3b0885b1d5bfbe09039a84ae190c40fce4ad3b0b81b5c28bf946201987462d4"
 fallback = "None needed for CPU and Metal; the CUDA tier is absent."
 first_needed = "M0"
+required_at = ["M2"]
+optional_at = []
+firewall_cells = { M0 = "admit", M2 = "CUDA backend" }
 
 [[foundation]]
 id = "FD-FNP"
@@ -139,6 +154,9 @@ receipt = "d3b0885b1d5bfbe09039a84ae190c40fce4ad3b0b81b5c28bf946201987462d4"
 fallback = "Plain binary columns; drop the oracle."
 first_needed = "M0"
 note = "At this pin, fnp-ufunc stores arithmetic values in Vec<f64>. fnp-dtype also has native F32 storage, and fnp-linalg offers fixed-size f64 routines such as solve_2x2. GPU arrays and automatic differentiation are out of scope. Use franken_numpy for interchange and as an oracle, outside hot paths. Its NdLayout uses signed byte strides, while FrankenTorch's TensorMeta uses unsigned element strides, requiring a typed converter at the boundary (BD-036)."
+required_at = ["M2"]
+optional_at = ["M1", "M3"]
+firewall_cells = { M0 = "admit", M1 = "(array export)", M2 = "small-matrix oracle", M3 = "(Gymnasium adapter)" }
 
 [[foundation.uses]]
 posture = "consume"
@@ -166,6 +184,9 @@ confined_to = ["frob-conformance"]
 admission_gate = "INT-FSIM-01"
 fallback = "Drop the cross-checks."
 first_needed = "M1"
+required_at = []
+optional_at = ["M1"]
+firewall_cells = { M1 = "(reference integrators)" }
 
 [[foundation]]
 id = "FD-FSYM"
@@ -178,6 +199,9 @@ receipt = "d3b0885b1d5bfbe09039a84ae190c40fce4ad3b0b81b5c28bf946201987462d4"
 fallback = "KILL-KIR, KILL-LEMMA."
 first_needed = "M0"
 note = "The pinned frankensympy workspace requires two sibling pin directories (../franken_numpy-pin and ../frankenscipy-pin) that are absent from the standard checkout and selects a different nightly (frankensympy/Cargo.toml:96-97, frankensympy/rust-toolchain.toml). The derive/ annex is to depend on individual fsym-* crates by path and build on T without its own toolchain file. The toolchain train moves FrankenSymPy to T."
+required_at = ["M2", "M4", "M5"]
+optional_at = ["M1"]
+firewall_cells = { M0 = "admit", M1 = "(certificates for M0 kernels)", M2 = "derived kernels", M4 = "exact synthesis lane", M5 = "coverage gate" }
 
 [[foundation.uses]]
 posture = "build-time"
@@ -209,6 +233,9 @@ toolchain = "nightly-2026-08-31"
 admission_gate = "INT-FLN-01..02"
 fallback = "Stock Lean alone, recorded as a single-kernel check."
 first_needed = "M5"
+required_at = ["M5"]
+optional_at = []
+firewall_cells = { M5 = "capsules; reflection [F]" }
 
 [[foundation.uses]]
 posture = "subprocess"
@@ -237,6 +264,9 @@ admission_gate = "INT-FMCP-01"
 receipt = "d3b0885b1d5bfbe09039a84ae190c40fce4ad3b0b81b5c28bf946201987462d4"
 fallback = "KILL-MCP."
 first_needed = "M0"
+required_at = ["M3", "M4"]
+optional_at = ["M1", "M7"]
+firewall_cells = { M0 = "bring onto T (FD-FMCP-01); admit", M1 = "(MCP for M1 verbs)", M3 = "full MCP", M4 = "mission tools", M7 = "(rival access)" }
 
 [[foundation]]
 id = "FD-FTUI"
@@ -248,6 +278,9 @@ toolchain = "nightly-2026-08-31"
 admission_gate = "INT-FTUI-01"
 fallback = "No dashboard; line-delimited JSON job events."
 first_needed = "M3"
+required_at = []
+optional_at = ["M3"]
+firewall_cells = { M3 = "(dashboard)" }
 
 [[foundation.uses]]
 posture = "consume"
@@ -266,6 +299,9 @@ admission_gate = "INT-F3D-01"
 fallback = "A plain Three.js bundle."
 first_needed = "M3"
 note = "At this pin, franken_threed's --pack-html embeds the static resource graph in one self-contained HTML file. Application-created networking and host services remain external (tools/ingest/cli.mjs, tools/ingest/pack_html.mjs). FrankenRobotics owns the viewer's HTML export build step."
+required_at = []
+optional_at = ["M3"]
+firewall_cells = { M3 = "(renderer route)" }
 
 [[foundation.uses]]
 posture = "pattern"
@@ -290,6 +326,9 @@ toolchain = "nightly-2026-08-31"
 admission_gate = "INT-FDGR-01"
 fallback = "Mesh and point-cloud import through fs-io, scale declared by the operator."
 first_needed = "M3"
+required_at = []
+optional_at = ["M3", "M5"]
+firewall_cells = { M3 = "(schema fixtures)", M5 = "(scan import)" }
 
 [[foundation.uses]]
 posture = "pattern"
@@ -313,6 +352,9 @@ toolchain = "nightly-2026-08-31"
 admission_gate = "INT-FJAX-01"
 fallback = "Common-subexpression elimination only."
 first_needed = "M2"
+required_at = []
+optional_at = ["M2"]
+firewall_cells = {}
 
 [[foundation.uses]]
 posture = "pattern"
@@ -330,6 +372,9 @@ toolchain = "nightly-2026-08-31"
 admission_gate = "INT-ASUP-01"
 fallback = "Local identifier types with the same text form."
 first_needed = "M1"
+required_at = []
+optional_at = []
+firewall_cells = {}
 
 [[foundation.uses]]
 posture = "pattern"
@@ -354,6 +399,9 @@ toolchain = "nightly-2026-08-31"
 admission_gate = "INT-FTX-01"
 fallback = "No cloth tier; rigid proxies."
 first_needed = "M6"
+required_at = []
+optional_at = ["M6"]
+firewall_cells = { M6 = "(cloth oracle [M])" }
 
 [[foundation.uses]]
 posture = "subprocess"
@@ -370,6 +418,9 @@ toolchain = "1.99.0"
 admission_gate = "none"
 fallback = "No firmware export."
 first_needed = "M8"
+required_at = []
+optional_at = ["M8"]
+firewall_cells = { M8 = "(pattern [M])" }
 
 [[foundation.uses]]
 posture = "pattern"
@@ -386,6 +437,9 @@ toolchain = "nightly-2026-08-31"
 admission_gate = "none"
 fallback = "none"
 first_needed = "M5"
+required_at = []
+optional_at = []
+firewall_cells = {}
 
 [[foundation.uses]]
 posture = "pattern"

@@ -18,6 +18,7 @@
 
 pub mod admission;
 pub mod build_identity;
+pub mod firewall;
 pub mod guard;
 pub mod ledger;
 pub mod lifts;

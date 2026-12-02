@@ -20,3 +20,877 @@
 # - NAB-22..31: append-only [[family.history]] milestone-exit re-score sweeps
 
 schema = "frob.evmatrix/1"
+
+# ==============================================================================
+# Table 2: Adopted or Admitted, Frontier and Moonshot (NAB-19, Appendix C.1.2)
+# 59 rows (EV-F01 .. EV-F59), sorted descending by score (12.0 down to 0.6).
+# 16 rows score < 2.0 (14 with tier M; 2 with non-empty needed_by: EV-F44, EV-F48).
+# 55 rows name at least one kill gate; 4 rows have none (EV-F02, EV-F40, EV-F51, EV-F52).
+# 15 rows list 16 Moonshot queue items (MQ-01..04, MQ-09..20; NAB-21 step 8).
+# ==============================================================================
+
+[[family]]
+id = "EV-F01"
+table = "frontier-moonshot"
+family = "Gymnasium-compatible adapter"
+where = ["§23.18", "GATE-CORTEX-16"]
+impact = 3
+confidence = 4
+effort = 1
+score = "12.0"
+decision = "adopted"
+tiers = ["F"]
+decision_text = "Adopted [F]; KILL-GYMADAPT"
+kill_gates = ["KILL-GYMADAPT"]
+gates = ["GATE-CORTEX-16"]
+
+[[family]]
+id = "EV-F02"
+table = "frontier-moonshot"
+family = "Max-plus gait timing"
+where = ["C-10", "§22.9"]
+impact = 3
+confidence = 4
+effort = 1
+score = "12.0"
+decision = "adopted"
+tiers = ["F"]
+decision_text = "Adopted [F]"
+
+[[family]]
+id = "EV-F03"
+table = "frontier-moonshot"
+family = "Monotone co-design: closure analysis and catalog lane"
+where = ["C-12", "A-10, §28.4", "§25.21.1"]
+impact = 4
+confidence = 4
+effort = 2
+score = "8.0"
+decision = "adopted"
+tiers = ["F", "S"]
+decision_text = "Adopted: the closure analysis A-10 runs in `design check` [S]; Pareto antichains over catalogs are [F]; KILL-SYNTH-CODESIGN"
+kill_gates = ["KILL-SYNTH-CODESIGN"]
+
+[[family]]
+id = "EV-F04"
+table = "frontier-moonshot"
+family = "Composition over typed ports (the wiring diagram of version 0.2) as a thin data structure"
+where = ["C-12", "§14.6"]
+impact = 3
+confidence = 4
+effort = 2
+score = "6.0"
+decision = "adopted"
+tiers = ["F"]
+decision_text = "Adopted [F], kept thin: one data structure and five functors; KILL-SKEL-SUBST"
+kill_gates = ["KILL-SKEL-SUBST"]
+carried = true
+
+[[family]]
+id = "EV-F05"
+table = "frontier-moonshot"
+family = "Inheritance of a policy along design edits"
+where = ["C-23", "§23.12", "GATE-CORTEX-13"]
+impact = 4
+confidence = 3
+effort = 2
+score = "6.0"
+decision = "adopted"
+tiers = ["F"]
+decision_text = "Adopted [F] for parameter edits by default, with scheduled resets; KILL-INHERIT"
+kill_gates = ["KILL-INHERIT"]
+gates = ["GATE-CORTEX-13"]
+
+[[family]]
+id = "EV-F06"
+table = "frontier-moonshot"
+family = "Sampled background referee with a reported coverage figure"
+where = ["§16.11", "GATE-FID-07"]
+impact = 3
+confidence = 4
+effort = 2
+score = "6.0"
+decision = "adopted"
+tiers = ["F"]
+decision_text = "Adopted [F]; KILL-SHADOW"
+kill_gates = ["KILL-SHADOW"]
+gates = ["GATE-FID-07"]
+
+[[family]]
+id = "EV-F07"
+table = "frontier-moonshot"
+family = "Baseline controller synthesis per morphology class"
+where = ["C-13", "§22.4", "BET-06"]
+impact = 5
+confidence = 3
+effort = 3
+score = "5.0"
+decision = "adopted"
+tiers = ["F"]
+decision_text = "Adopted [F] across morphologies; KILL-BASELINE routes failing classes to training"
+kill_gates = ["KILL-BASELINE"]
+bets = ["BET-06"]
+
+[[family]]
+id = "EV-F08"
+table = "frontier-moonshot"
+family = "Rank agreement between rungs, the ladder allocation and conformal survivor sets"
+where = ["C-26", "§16.9, §28.9, §28.10"]
+impact = 5
+confidence = 3
+effort = 3
+score = "5.0"
+decision = "adopted"
+tiers = ["F"]
+decision_text = "Adopted [F]; the decisive early experiment; KILL-RANK, KILL-LADDER"
+kill_gates = ["KILL-RANK", "KILL-LADDER"]
+
+[[family]]
+id = "EV-F09"
+table = "frontier-moonshot"
+family = "Gait atlas from symmetry"
+where = ["C-10", "§22.9", "A-04"]
+impact = 3
+confidence = 3
+effort = 2
+score = "4.5"
+decision = "adopted"
+tiers = ["F"]
+decision_text = "Adopted [F]; KILL-GAIT"
+kill_gates = ["KILL-GAIT"]
+
+[[family]]
+id = "EV-F10"
+table = "frontier-moonshot"
+family = "Assumption lattice and verdict polarity"
+where = ["C-18", "§25.8, §28.13"]
+impact = 3
+confidence = 3
+effort = 2
+score = "4.5"
+decision = "adopted"
+tiers = ["F"]
+decision_text = "Adopted [F]; KILL-AUGUR-REUSE; fallback, recompute from the dependency closure"
+kill_gates = ["KILL-AUGUR-REUSE"]
+
+[[family]]
+id = "EV-F11"
+table = "frontier-moonshot"
+family = "Campaign quotienting by symmetry orbits and mission observables"
+where = ["C-22", "§17.11, §28.15"]
+impact = 3
+confidence = 3
+effort = 2
+score = "4.5"
+decision = "adopted"
+tiers = ["F", "S"]
+decision_text = "[S] for orbit enumeration and counting; [F] for wreath products and the projection quotient; KILL-QUOTIENT, KILL-AUGUR-CUTS"
+kill_gates = ["KILL-QUOTIENT", "KILL-AUGUR-CUTS"]
+
+[[family]]
+id = "EV-F12"
+table = "frontier-moonshot"
+family = "Retrofit catalog: priced edits of the world as repairs"
+where = ["§19.12", "GATE-HAB-11"]
+impact = 3
+confidence = 3
+effort = 2
+score = "4.5"
+decision = "adopted"
+tiers = ["F"]
+decision_text = "Adopted [F]; KILL-RETROFIT"
+kill_gates = ["KILL-RETROFIT"]
+gates = ["GATE-HAB-11"]
+
+[[family]]
+id = "EV-F13"
+table = "frontier-moonshot"
+family = "Division of labour between the two machines, and the fleet scheduler"
+where = ["§21.17", "GATE-SPARK-13"]
+impact = 3
+confidence = 3
+effort = 2
+score = "4.5"
+decision = "adopted"
+tiers = ["F"]
+decision_text = "Adopted [F]; KILL-FLEET"
+kill_gates = ["KILL-FLEET"]
+gates = ["GATE-SPARK-13"]
+
+[[family]]
+id = "EV-F14"
+table = "frontier-moonshot"
+family = "Coupled fidelity estimators: control variate, multilevel, doubly robust correction"
+where = ["C-25", "§16.8, §29.11"]
+impact = 4
+confidence = 3
+effort = 3
+score = "4.0"
+decision = "adopted"
+tiers = ["F", "S"]
+decision_text = "[S] as mathematics; [F] across contact-rich tiers; KILL-DR"
+kill_gates = ["KILL-DR"]
+
+[[family]]
+id = "EV-F15"
+table = "frontier-moonshot"
+family = "Minimal counterexample worlds"
+where = ["C-28", "§26.7", "`.fmcw`"]
+impact = 4
+confidence = 3
+effort = 3
+score = "4.0"
+decision = "adopted"
+tiers = ["F"]
+decision_text = "Adopted [F]; KILL-MCW"
+kill_gates = ["KILL-MCW"]
+
+[[family]]
+id = "EV-F16"
+table = "frontier-moonshot"
+family = "Energy-budget safety tier and runtime shields"
+where = ["C-31", "§22.11, §22.12"]
+impact = 4
+confidence = 3
+effort = 3
+score = "4.0"
+decision = "adopted"
+tiers = ["F"]
+decision_text = "Adopted [F], class Tested; KILL-ENERGY, KILL-SHIELD"
+kill_gates = ["KILL-ENERGY", "KILL-SHIELD"]
+
+[[family]]
+id = "EV-F17"
+table = "frontier-moonshot"
+family = "Clearance complexes certified from both sides"
+where = ["C-33", "§19.11", "A-18"]
+impact = 4
+confidence = 3
+effort = 3
+score = "4.0"
+decision = "adopted"
+tiers = ["F"]
+decision_text = "Adopted [F]; KILL-FCLEAR"
+kill_gates = ["KILL-FCLEAR"]
+
+[[family]]
+id = "EV-F18"
+table = "frontier-moonshot"
+family = "Observation-alias impossibility witnesses, label counts and schedule classes"
+where = ["C-19", "§20.12, §25.10, §25.18"]
+impact = 4
+confidence = 3
+effort = 3
+score = "4.0"
+decision = "adopted"
+tiers = ["F"]
+decision_text = "Adopted [F]; KILL-ALIAS, KILL-AUGUR-ALIAS, KILL-SKEL-ALIAS"
+kill_gates = ["KILL-ALIAS", "KILL-AUGUR-ALIAS", "KILL-SKEL-ALIAS"]
+
+[[family]]
+id = "EV-F19"
+table = "frontier-moonshot"
+family = "Family certificates in the `.frobcert` bundle"
+where = ["§12.2, §12.4, §25.5"]
+impact = 4
+confidence = 3
+effort = 3
+score = "4.0"
+decision = "adopted"
+tiers = ["F"]
+decision_text = "Adopted [F]; KILL-FAMILYCERT, KILL-AUGUR-FALSECERT"
+kill_gates = ["KILL-FAMILYCERT", "KILL-AUGUR-FALSECERT"]
+
+[[family]]
+id = "EV-F20"
+table = "frontier-moonshot"
+family = "Sampling controller as a fallback and a source of demonstrations"
+where = ["§22.8", "BET-27"]
+impact = 3
+confidence = 4
+effort = 3
+score = "4.0"
+decision = "adopted"
+tiers = ["F"]
+decision_text = "Adopted [F]; never a stand-in evaluator for a trained policy; KILL-MPC"
+kill_gates = ["KILL-MPC"]
+bets = ["BET-27"]
+
+[[family]]
+id = "EV-F21"
+table = "frontier-moonshot"
+family = "Mission queries with inner and outer design sets"
+where = ["C-17", "§25.3 to §25.5"]
+impact = 5
+confidence = 3
+effort = 4
+score = "3.8"
+decision = "adopted"
+tiers = ["F"]
+decision_text = "Adopted [F]; first slice on the CPU at M1; KILL-AUGUR-TIE, KILL-FAMILYCERT"
+kill_gates = ["KILL-AUGUR-TIE", "KILL-FAMILYCERT"]
+
+[[family]]
+id = "EV-F22"
+table = "frontier-moonshot"
+family = "Family policies per morphology class"
+where = ["C-23", "§23.11", "GATE-CORTEX-11"]
+impact = 5
+confidence = 3
+effort = 4
+score = "3.8"
+decision = "adopted"
+tiers = ["F"]
+decision_text = "Adopted [F]; KILL-FAMILY; needs an owner-approved compute envelope"
+kill_gates = ["KILL-FAMILY"]
+gates = ["GATE-CORTEX-11"]
+
+[[family]]
+id = "EV-F23"
+table = "frontier-moonshot"
+family = "Mixed-topology model variants in padded size buckets"
+where = ["§17.4, §17.5, §21.11", "BET-18"]
+impact = 5
+confidence = 3
+effort = 4
+score = "3.8"
+decision = "adopted"
+tiers = ["F"]
+decision_text = "Adopted [F]; KILL-PHYLUM, KILL-BUCKET"
+kill_gates = ["KILL-PHYLUM", "KILL-BUCKET"]
+bets = ["BET-18"]
+
+[[family]]
+id = "EV-F24"
+table = "frontier-moonshot"
+family = "Slot-level episode dispatch in the daemon"
+where = ["§21.11, §32.11", "DC-09"]
+impact = 5
+confidence = 3
+effort = 4
+score = "3.8"
+decision = "adopted"
+tiers = ["F"]
+decision_text = "Adopted; KILL-SLOT falls back to one environment per job"
+kill_gates = ["KILL-SLOT"]
+
+[[family]]
+id = "EV-F25"
+table = "frontier-moonshot"
+family = "Equivariant networks under the observation-preserving subgroup"
+where = ["C-09", "§13.5, §23.13"]
+impact = 3
+confidence = 3
+effort = 3
+score = "3.0"
+decision = "adopted"
+tiers = ["F"]
+decision_text = "Adopted [F]; KILL-EQUIV, KILL-MARROW-BLOCKS"
+kill_gates = ["KILL-EQUIV", "KILL-MARROW-BLOCKS"]
+
+[[family]]
+id = "EV-F26"
+table = "frontier-moonshot"
+family = "Derived kernels with dimension typing"
+where = ["C-14", "§21.6, §21.7"]
+impact = 4
+confidence = 3
+effort = 4
+score = "3.0"
+decision = "adopted"
+tiers = ["F"]
+decision_text = "Adopted [F] for correctness, derivatives and certificates; as throughput capped near 1.2; KILL-KIR"
+kill_gates = ["KILL-KIR"]
+
+[[family]]
+id = "EV-F27"
+table = "frontier-moonshot"
+family = "Instance certificates"
+where = ["C-14", "§12.4"]
+impact = 3
+confidence = 3
+effort = 3
+score = "3.0"
+decision = "adopted"
+tiers = ["F"]
+decision_text = "Adopted [F]; KILL-LEMMA"
+kill_gates = ["KILL-LEMMA"]
+
+[[family]]
+id = "EV-F28"
+table = "frontier-moonshot"
+family = "Hybrid gait orbits: saltation, return maps, labeled derivatives, continuation in design parameters"
+where = ["C-16", "§16, §22.9", "A-04"]
+impact = 3
+confidence = 3
+effort = 3
+score = "3.0"
+decision = "adopted"
+tiers = ["F"]
+decision_text = "Adopted [F], labeled screening; KILL-GAIT"
+kill_gates = ["KILL-GAIT"]
+
+[[family]]
+id = "EV-F29"
+table = "frontier-moonshot"
+family = "Region certificates and dual witnesses of infeasibility"
+where = ["C-32", "§25.6"]
+impact = 3
+confidence = 3
+effort = 3
+score = "3.0"
+decision = "adopted"
+tiers = ["F"]
+decision_text = "Adopted [F] on sub-boxes of about six parameters or fewer; KILL-AUGUR-REGION"
+kill_gates = ["KILL-AUGUR-REGION"]
+
+[[family]]
+id = "EV-F30"
+table = "frontier-moonshot"
+family = "Bounded exact linkage synthesis"
+where = ["C-34, lane 1", "§25.21.3"]
+impact = 3
+confidence = 3
+effort = 3
+score = "3.0"
+decision = "adopted"
+tiers = ["F"]
+decision_text = "Adopted [F]; KILL-SYNTH-LINKAGE"
+kill_gates = ["KILL-SYNTH-LINKAGE"]
+
+[[family]]
+id = "EV-F31"
+table = "frontier-moonshot"
+family = "Trajectory optimization with design variables, as local refinement"
+where = ["§25.21.2", "GATE-AUGUR-18"]
+impact = 3
+confidence = 3
+effort = 3
+score = "3.0"
+decision = "adopted"
+tiers = ["F"]
+decision_text = "Adopted [F]; KILL-SYNTH-TRAJOPT"
+kill_gates = ["KILL-SYNTH-TRAJOPT"]
+gates = ["GATE-AUGUR-18"]
+
+[[family]]
+id = "EV-F32"
+table = "frontier-moonshot"
+family = "Calibration against reality, and conformal bands per calibrated cell"
+where = ["§30.6 to §30.13", "DC-07"]
+impact = 4
+confidence = 3
+effort = 4
+score = "3.0"
+decision = "adopted"
+tiers = ["F"]
+decision_text = "Adopted [F] as an import lane that is mostly `no-claim`; KILL-GROUND, KILL-BAND"
+kill_gates = ["KILL-GROUND", "KILL-BAND"]
+
+[[family]]
+id = "EV-F33"
+table = "frontier-moonshot"
+family = "Paired finite-difference design gradients over short horizons"
+where = ["§17.13, §28.8"]
+impact = 3
+confidence = 2
+effort = 2
+score = "3.0"
+decision = "adopted"
+tiers = ["F"]
+decision_text = "Adopted [F]; KILL-FDGRAD"
+kill_gates = ["KILL-FDGRAD"]
+
+[[family]]
+id = "EV-F34"
+table = "frontier-moonshot"
+family = "Design-family lanes under the bound 1/(1 − f + f/r + h)"
+where = ["§17.6, §36.5"]
+impact = 2
+confidence = 3
+effort = 2
+score = "3.0"
+decision = "adopted"
+tiers = ["F"]
+decision_text = "Adopted [F], with a ceiling of 1.10 to 1.32 stated first; KILL-FAMILYLANE"
+kill_gates = ["KILL-FAMILYLANE"]
+
+[[family]]
+id = "EV-F35"
+table = "frontier-moonshot"
+family = "Payload slosh by an equivalent mechanical model"
+where = ["§19.10.4"]
+impact = 2
+confidence = 3
+effort = 2
+score = "3.0"
+decision = "adopted"
+tiers = ["F"]
+decision_text = "Adopted [F]; KILL-SLOSH"
+kill_gates = ["KILL-SLOSH"]
+
+[[family]]
+id = "EV-F36"
+table = "frontier-moonshot"
+family = "Articulated cord and rug proxies"
+where = ["§19.10.5"]
+impact = 2
+confidence = 3
+effort = 2
+score = "3.0"
+decision = "adopted"
+tiers = ["F"]
+decision_text = "Adopted [F]; KILL-PROXY"
+kill_gates = ["KILL-PROXY"]
+
+[[family]]
+id = "EV-F37"
+table = "frontier-moonshot"
+family = "Trapezoidal variational step (the variational articulated integrator of version 0.2)"
+where = ["C-36, C-05", "§16.7"]
+impact = 3
+confidence = 3
+effort = 4
+score = "2.3"
+decision = "adopted"
+tiers = ["F", "S"]
+decision_text = "Adopted [F] at M5 in the referee and the `strict` profile; KILL-VARIATIONAL; the nonholonomic rows of C-36 are [S]"
+kill_gates = ["KILL-VARIATIONAL"]
+carried = true
+
+[[family]]
+id = "EV-F38"
+table = "frontier-moonshot"
+family = "Topology optimization, fatigue, tolerance allocation and the build packet"
+where = ["C-35", "§31.5 to §31.12"]
+impact = 3
+confidence = 3
+effort = 4
+score = "2.3"
+decision = "adopted"
+tiers = ["F"]
+decision_text = "Adopted [F] for output quality, not counted in the thesis of §2; KILL-TOPOPT, KILL-LOADS, KILL-TOLERANCE, KILL-PACKET"
+kill_gates = ["KILL-TOPOPT", "KILL-LOADS", "KILL-TOLERANCE", "KILL-PACKET"]
+
+[[family]]
+id = "EV-F39"
+table = "frontier-moonshot"
+family = "Hard-contact batch law CL-H"
+where = ["§18.5", "GATE-TRAC-09"]
+impact = 3
+confidence = 3
+effort = 4
+score = "2.3"
+decision = "adopted"
+tiers = ["F", "S"]
+decision_text = "[S] as the referee's written specification; [F] as a batch law; KILL-HARDCONTACT"
+kill_gates = ["KILL-HARDCONTACT"]
+gates = ["GATE-TRAC-09"]
+
+[[family]]
+id = "EV-F40"
+table = "frontier-moonshot"
+family = "Connection-curvature oracle"
+where = ["C-08", "A-09, §28.4", "§25.19"]
+impact = 2
+confidence = 3
+effort = 3
+score = "2.0"
+decision = "adopted"
+tiers = ["F"]
+decision_text = "Adopted [F], narrowed to kinematic locomotors and shape-changers; not a wheel-layout test (KI-21); among the first items to be cut; rescored from 3.0"
+killed_idea = ["KI-21"]
+carried = true
+rescored_from = "3.0"
+
+[[family]]
+id = "EV-F41"
+table = "frontier-moonshot"
+family = "Dominance as unreachability in a product system"
+where = ["C-40", "§25.16"]
+impact = 3
+confidence = 2
+effort = 3
+score = "2.0"
+decision = "adopted"
+tiers = ["F"]
+decision_text = "Adopted [F]; KILL-AUGUR-DOMINANCE"
+kill_gates = ["KILL-AUGUR-DOMINANCE"]
+
+[[family]]
+id = "EV-F42"
+table = "frontier-moonshot"
+family = "Robot-advected film fields"
+where = ["§19.10.3"]
+impact = 3
+confidence = 2
+effort = 3
+score = "2.0"
+decision = "adopted"
+tiers = ["F"]
+decision_text = "Adopted [F] at M6; KILL-ADVECT"
+kill_gates = ["KILL-ADVECT"]
+
+[[family]]
+id = "EV-F43"
+table = "frontier-moonshot"
+family = "Rotor port for flight"
+where = ["§14.10, §15.4"]
+impact = 2
+confidence = 3
+effort = 3
+score = "2.0"
+decision = "admitted"
+tiers = ["M"]
+decision_text = "Admitted [M]; KILL-SINEW-ROTOR; queued (the Moonshot queue)"
+kill_gates = ["KILL-SINEW-ROTOR"]
+queue = ["MQ-03"]
+
+[[family]]
+id = "EV-F44"
+table = "frontier-moonshot"
+family = "Tree-operator route for mechanisms above 64 degrees of freedom"
+where = ["§16.6"]
+impact = 3
+confidence = 2
+effort = 4
+score = "1.5"
+decision = "adopted"
+tiers = ["F"]
+decision_text = "Adopted [F] because hybrids above 64 degrees of freedom need it; KILL-TREEOP keeps the dense factor and the cap"
+kill_gates = ["KILL-TREEOP"]
+needed_by = "hybrid robots above 64 degrees of freedom cannot use the dense factor; KILL-TREEOP keeps the dense factor and the cap"
+
+[[family]]
+id = "EV-F45"
+table = "frontier-moonshot"
+family = "Skill transport: through a physical interface, and by a learned residual"
+where = ["§22.10, §25.11", "GATE-REFLEX-09, GATE-AUGUR-23"]
+impact = 3
+confidence = 2
+effort = 4
+score = "1.5"
+decision = "admitted"
+tiers = ["M"]
+decision_text = "Admitted [M]; KILL-SKILL, KILL-AUGUR-TRANSPORT; queued"
+kill_gates = ["KILL-SKILL", "KILL-AUGUR-TRANSPORT"]
+gates = ["GATE-REFLEX-09", "GATE-AUGUR-23"]
+queue = ["MQ-16", "MQ-17"]
+
+[[family]]
+id = "EV-F46"
+table = "frontier-moonshot"
+family = "Symmetry at the instant of contact, amortized per family"
+where = ["§25.20", "GATE-AUGUR-21"]
+impact = 2
+confidence = 2
+effort = 3
+score = "1.3"
+decision = "adopted"
+tiers = ["F", "M"]
+decision_text = "[F] as a test; [M] as an amortization; KILL-AUGUR-SYMEVENT"
+kill_gates = ["KILL-AUGUR-SYMEVENT"]
+gates = ["GATE-AUGUR-21"]
+queue = ["MQ-10"]
+
+[[family]]
+id = "EV-F47"
+table = "frontier-moonshot"
+family = "Reachable-set tables for small subsystems"
+where = ["§22.12.5", "GATE-SHIELD-05"]
+impact = 2
+confidence = 2
+effort = 3
+score = "1.3"
+decision = "admitted"
+tiers = ["M"]
+decision_text = "Admitted [M]; KILL-TUBE; queued"
+kill_gates = ["KILL-TUBE"]
+gates = ["GATE-SHIELD-05"]
+queue = ["MQ-18"]
+
+[[family]]
+id = "EV-F48"
+table = "frontier-moonshot"
+family = "Kernel reflection"
+where = ["§12.4", "T-35", "GATE-LEMMA-05"]
+impact = 2
+confidence = 2
+effort = 4
+score = "1.0"
+decision = "adopted"
+tiers = ["F"]
+decision_text = "[F] pilot at M5, kept because it is the one route from an instance certificate to class Proved; KILL-REFLECT parks it in the parked, deferred or rejected table"
+kill_gates = ["KILL-REFLECT"]
+gates = ["GATE-LEMMA-05"]
+needed_by = "it is the one route from an instance certificate to evidence class Proved; KILL-REFLECT parks it"
+
+[[family]]
+id = "EV-F49"
+table = "frontier-moonshot"
+family = "Geometric-algebra policy on the kinematic tree"
+where = ["C-24", "§23.14", "GATE-CORTEX-17"]
+impact = 2
+confidence = 2
+effort = 4
+score = "1.0"
+decision = "admitted"
+tiers = ["M"]
+decision_text = "Admitted [M], with a ceiling of 1.3 stated first; KILL-GATREE; queued"
+kill_gates = ["KILL-GATREE"]
+gates = ["GATE-CORTEX-17"]
+queue = ["MQ-19"]
+
+[[family]]
+id = "EV-F50"
+table = "frontier-moonshot"
+family = "Numerical continuation for linkage synthesis, on the CPU"
+where = ["C-34, lane 2", "§25.21.4"]
+impact = 2
+confidence = 2
+effort = 4
+score = "1.0"
+decision = "admitted"
+tiers = ["M"]
+decision_text = "Admitted [M]; KILL-SYNTH-CONT; queued"
+kill_gates = ["KILL-SYNTH-CONT"]
+queue = ["MQ-14"]
+
+[[family]]
+id = "EV-F51"
+table = "frontier-moonshot"
+family = "Study-quadric mechanism synthesis"
+where = ["C-11", "piloted with C-34"]
+impact = 2
+confidence = 2
+effort = 4
+score = "1.0"
+decision = "admitted"
+tiers = ["M"]
+decision_text = "Admitted [M]; queued behind the continuation lane"
+queue = ["MQ-15"]
+
+[[family]]
+id = "EV-F52"
+table = "frontier-moonshot"
+family = "Tactile hands: micro-patch contact pads"
+where = ["§14.10, §18.17"]
+impact = 2
+confidence = 2
+effort = 4
+score = "1.0"
+decision = "admitted"
+tiers = ["M"]
+decision_text = "Admitted [M]; fallback, one patch per pad; queued"
+queue = ["MQ-04"]
+
+[[family]]
+id = "EV-F53"
+table = "frontier-moonshot"
+family = "Firmware export of fixed-point controllers"
+where = ["§31.13", "GATE-FOUNDRY-11"]
+impact = 2
+confidence = 2
+effort = 4
+score = "1.0"
+decision = "admitted"
+tiers = ["M"]
+decision_text = "Admitted [M]; KILL-FIRMWARE; queued"
+kill_gates = ["KILL-FIRMWARE"]
+gates = ["GATE-FOUNDRY-11"]
+queue = ["MQ-13"]
+
+[[family]]
+id = "EV-F54"
+table = "frontier-moonshot"
+family = "Lifecycle compression"
+where = ["§31.14", "GATE-FOUNDRY-12"]
+impact = 2
+confidence = 2
+effort = 4
+score = "1.0"
+decision = "admitted"
+tiers = ["M"]
+decision_text = "Admitted [M]; KILL-LIFECYCLE; queued"
+kill_gates = ["KILL-LIFECYCLE"]
+gates = ["GATE-FOUNDRY-12"]
+queue = ["MQ-12"]
+
+[[family]]
+id = "EV-F55"
+table = "frontier-moonshot"
+family = "Shape-space atlas for locomotion by geometric phase"
+where = ["§25.19", "GATE-AUGUR-20"]
+impact = 2
+confidence = 2
+effort = 4
+score = "1.0"
+decision = "adopted"
+tiers = ["F", "M"]
+decision_text = "[F] on kinematic fixtures; the atlas is [M]; KILL-AUGUR-PHASE"
+kill_gates = ["KILL-AUGUR-PHASE"]
+gates = ["GATE-AUGUR-20"]
+queue = ["MQ-09"]
+
+[[family]]
+id = "EV-F56"
+table = "frontier-moonshot"
+family = "Label minimization from contact for a shared controller"
+where = ["§25.18", "GATE-AUGUR-19"]
+impact = 2
+confidence = 2
+effort = 4
+score = "1.0"
+decision = "adopted"
+tiers = ["F", "M"]
+decision_text = "[F] on supplied sets; [M] from contact; KILL-AUGUR-LABELS"
+kill_gates = ["KILL-AUGUR-LABELS"]
+gates = ["GATE-AUGUR-19"]
+queue = ["MQ-11"]
+
+[[family]]
+id = "EV-F57"
+table = "frontier-moonshot"
+family = "Fused per-world step kernel"
+where = ["§21.18"]
+impact = 3
+confidence = 1
+effort = 3
+score = "1.0"
+decision = "admitted"
+tiers = ["M"]
+decision_text = "Admitted [M]; the sign of the benefit is unproven; KILL-MEGA; queued"
+kill_gates = ["KILL-MEGA"]
+queue = ["MQ-01"]
+
+[[family]]
+id = "EV-F58"
+table = "frontier-moonshot"
+family = "Coupled multiphysics islands: free-surface fluid, implicit cloth, Cosserat rod, on the CPU referee for finalists"
+where = ["§19.10.6, §19.10.7", "GATE-HAB-09"]
+impact = 2
+confidence = 2
+effort = 5
+score = "0.8"
+decision = "admitted"
+tiers = ["M"]
+decision_text = "Admitted [M]; funded only if the proxy-adequacy pilot shows that proxies miss failures; KILL-LIVING"
+kill_gates = ["KILL-LIVING"]
+gates = ["GATE-HAB-09"]
+queue = ["MQ-02"]
+
+[[family]]
+id = "EV-F59"
+table = "frontier-moonshot"
+family = "Facility co-design and multi-robot handoff"
+where = ["§25.17", "GATE-AUGUR-24"]
+impact = 3
+confidence = 1
+effort = 5
+score = "0.6"
+decision = "admitted"
+tiers = ["M"]
+decision_text = "Admitted [M]; KILL-AUGUR-FACILITY; queued"
+kill_gates = ["KILL-AUGUR-FACILITY"]
+gates = ["GATE-AUGUR-24"]
+queue = ["MQ-20"]

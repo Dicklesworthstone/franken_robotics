@@ -1,6 +1,6 @@
 #![deny(unsafe_code)]
 
-//! Unit and conformance tests for `registries/ev_matrix.toml` (`NAB-17`, Appendix C.1).
+//! Unit and conformance tests for `registries/ev_matrix.toml` (`NAB-17`, `NAB-19`, Appendix C.1).
 //!
 //! Covers all eleven tests named in the `NAB-17` test plan:
 //! - `score_examples`
@@ -14,6 +14,9 @@
 //! - `history_unlocks_frozen_copy`
 //! - `history_edited_against_base`
 //! - `print_summary`
+//!
+//! Module `frontier_moonshot` covers all twelve tests named in the `NAB-19` test plan
+//! (`EV-F01`..`EV-F59` and all negative controls).
 //!
 //! Never deletes files or directories (COMMON.md 9b).
 
@@ -1415,4 +1418,485 @@ fn validate_summary_json(bytes: &[u8]) {
         actual_keys, allowed,
         "summary JSON must match exact NAB-17 key set"
     );
+}
+
+mod frontier_moonshot {
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::fs;
+    use std::path::PathBuf;
+
+    use frob_conformance::ev_matrix::{
+        EV_FIXTURES_DIR_REL, EvFindingCode, EvLintContext, lint_repo, lint_str,
+        load_context_from_repo, parse_frozen_table_tsv,
+    };
+    use frob_core::registry::ev_matrix::{
+        self, EV_MATRIX_REL, EvDecision, EvMatrix, EvTable, EvTier, FamilyRow,
+    };
+
+    fn root() -> PathBuf {
+        super::repo_root()
+    }
+
+    fn load_live_matrix() -> EvMatrix {
+        let path = root().join(EV_MATRIX_REL);
+        ev_matrix::load(&path).expect("registries/ev_matrix.toml must load cleanly")
+    }
+
+    fn fm_rows(matrix: &EvMatrix) -> Vec<&FamilyRow> {
+        matrix
+            .families_in_table(EvTable::FrontierMoonshot)
+            .collect()
+    }
+
+    fn load_frozen_fm() -> Vec<frob_conformance::ev_matrix::FrozenRow> {
+        let path = root()
+            .join(EV_FIXTURES_DIR_REL)
+            .join("frontier_moonshot.tsv");
+        let src = fs::read_to_string(&path).expect("frontier_moonshot.tsv must be readable");
+        parse_frozen_table_tsv(&src, EvTable::FrontierMoonshot, &path.display().to_string())
+            .expect("frontier_moonshot.tsv must parse cleanly")
+    }
+
+    #[test]
+    fn count_is_59() {
+        let matrix = load_live_matrix();
+        let rows = fm_rows(&matrix);
+        assert_eq!(
+            rows.len(),
+            59,
+            "frontier-moonshot table must hold exactly 59 rows"
+        );
+        let expected_ids: Vec<String> = (1..=59).map(|i| format!("EV-F{i:02}")).collect();
+        let actual_ids: Vec<String> = rows.iter().map(|r| r.id.clone()).collect();
+        assert_eq!(actual_ids, expected_ids);
+
+        let report = lint_repo(&root()).expect("lint live repo");
+        assert!(
+            report.is_clean(),
+            "live registries/ev_matrix.toml must pass all NAB-17 lints cleanly, got: {:?}",
+            report.findings
+        );
+        assert_eq!(report.summary.families.frontier_moonshot, 59);
+    }
+
+    #[test]
+    fn order_matches_frozen_list() {
+        let matrix = load_live_matrix();
+        let rows = fm_rows(&matrix);
+        let frozen = load_frozen_fm();
+        assert_eq!(frozen.len(), 59);
+        assert_eq!(rows.len(), frozen.len());
+
+        for (row, frow) in rows.iter().zip(frozen.iter()) {
+            assert_eq!(row.id, frow.id, "row order mismatch at {}", row.id);
+            assert_eq!(
+                row.family, frow.family,
+                "family name mismatch at {}",
+                row.id
+            );
+            assert_eq!(
+                row.where_refs.join("; "),
+                frow.where_col,
+                "where column mismatch at {}",
+                row.id
+            );
+        }
+    }
+
+    #[test]
+    fn scores() {
+        let matrix = load_live_matrix();
+        let rows = fm_rows(&matrix);
+        assert_eq!(rows.len(), 59);
+
+        // Every printed score equals derived half-away-from-zero score; table sorted descending.
+        for row in &rows {
+            assert_eq!(
+                row.score,
+                row.derived_score(),
+                "{} printed score differs from derived",
+                row.id
+            );
+        }
+        for pair in rows.windows(2) {
+            assert!(
+                pair[1].derived_score_tenths() <= pair[0].derived_score_tenths(),
+                "frontier-moonshot unsorted: {} ({}) precedes {} ({})",
+                pair[0].id,
+                pair[0].score,
+                pair[1].id,
+                pair[1].score
+            );
+        }
+
+        // First two rows score 12.0; last row scores 0.6.
+        assert_eq!(rows[0].score, "12.0");
+        assert_eq!(rows[1].score, "12.0");
+        assert_eq!(rows[58].score, "0.6");
+
+        // Six spot values named in NAB-19 test plan.
+        let spot_cases: [(&str, (u8, u8, u8), &str); 6] = [
+            ("EV-F07", (5, 3, 3), "5.0"),
+            ("EV-F21", (5, 3, 4), "3.8"),
+            ("EV-F37", (3, 3, 4), "2.3"),
+            ("EV-F58", (2, 2, 5), "0.8"),
+            ("EV-F59", (3, 1, 5), "0.6"),
+            ("EV-F57", (3, 1, 3), "1.0"),
+        ];
+        for (id, (imp, conf, eff), expected_score) in spot_cases {
+            let row = matrix.family_by_id(id).expect("expected spot family row");
+            assert_eq!(
+                (row.impact, row.confidence, row.effort),
+                (imp, conf, eff),
+                "factors mismatch on {id}"
+            );
+            assert_eq!(row.score, expected_score, "score mismatch on {id}");
+            assert_eq!(row.derived_score(), expected_score);
+        }
+    }
+
+    #[test]
+    fn sixteen_below_two() {
+        let matrix = load_live_matrix();
+        let rows = fm_rows(&matrix);
+
+        let below_two: Vec<&FamilyRow> = rows.into_iter().filter(|r| r.is_below_two()).collect();
+        assert_eq!(below_two.len(), 16, "exactly 16 rows must score below 2.0");
+        let expected_ids: Vec<String> = (44..=59).map(|i| format!("EV-F{i:02}")).collect();
+        let actual_ids: Vec<String> = below_two.iter().map(|r| r.id.clone()).collect();
+        assert_eq!(actual_ids, expected_ids);
+
+        let mut moonshot_count = 0usize;
+        let mut needed_by_ids = Vec::new();
+        for row in &below_two {
+            if row.tiers.contains(&EvTier::M) {
+                moonshot_count += 1;
+            } else {
+                assert!(
+                    !row.needed_by.trim().is_empty(),
+                    "{} below 2.0 without tier M must carry non-empty needed_by",
+                    row.id
+                );
+                needed_by_ids.push(row.id.as_str());
+            }
+        }
+        assert_eq!(moonshot_count, 14);
+        assert_eq!(needed_by_ids, vec!["EV-F44", "EV-F48"]);
+
+        // Negative control: an [F]-only row at 1.5 with no `needed_by` fails `ev.below-two-unjustified`.
+        let bad = r#"schema = "frob.evmatrix/1"
+
+[[family]]
+id = "EV-F44"
+table = "frontier-moonshot"
+family = "Tree-operator route without justification"
+where = ["§16.6"]
+impact = 3
+confidence = 2
+effort = 4
+score = "1.5"
+decision = "adopted"
+tiers = ["F"]
+decision_text = "Adopted [F]; KILL-TREEOP"
+kill_gates = ["KILL-TREEOP"]
+"#;
+        let mut ctx = EvLintContext::default();
+        ctx.known_kill_gates.insert("KILL-TREEOP".to_owned());
+        let rep = lint_str(bad, "below_two_bad.toml", &ctx).expect("lint bad fixture");
+        assert!(
+            rep.has_finding(EvFindingCode::BelowTwoUnjustified),
+            "F-only row at 1.5 without needed_by must emit ev.below-two-unjustified"
+        );
+    }
+
+    #[test]
+    fn kill_gate_rows_are_55() {
+        let matrix = load_live_matrix();
+        let rows = fm_rows(&matrix);
+
+        let with_kg: Vec<&FamilyRow> = rows
+            .into_iter()
+            .filter(|r| !r.kill_gates.is_empty())
+            .collect();
+        assert_eq!(
+            with_kg.len(),
+            55,
+            "55 rows must name at least one kill gate"
+        );
+
+        let report = lint_repo(&root()).expect("lint live repo");
+        assert!(
+            !report.has_finding(EvFindingCode::KillGateUnknown),
+            "every named kill gate must resolve in gates.toml or kill_gates.tsv, got: {:?}",
+            report.findings
+        );
+        assert_eq!(report.summary.kill_gates_unresolved, 0);
+
+        // Negative control: renaming a kill gate to a name in neither gates.toml nor kill_gates.tsv
+        // triggers `ev.kill-gate-unknown` immediately.
+        let live_ctx = load_context_from_repo(&root()).expect("load repo lint context");
+        let bad_kg = r#"schema = "frob.evmatrix/1"
+
+[[family]]
+id = "EV-F01"
+table = "frontier-moonshot"
+family = "Gymnasium-compatible adapter"
+where = ["§23.18", "GATE-CORTEX-16"]
+impact = 3
+confidence = 4
+effort = 1
+score = "12.0"
+decision = "adopted"
+tiers = ["F"]
+decision_text = "Adopted [F]; KILL-GYMADAPT"
+kill_gates = ["KILL-NONEXISTENT-999"]
+"#;
+        let rep = lint_str(bad_kg, "bad_kg.toml", &live_ctx).expect("lint bad kill gate");
+        assert!(
+            rep.has_finding(EvFindingCode::KillGateUnknown),
+            "unknown kill gate must emit ev.kill-gate-unknown at once"
+        );
+    }
+
+    #[test]
+    fn rows_without_kill_gate_are_four() {
+        let matrix = load_live_matrix();
+        let without_kg: Vec<&str> = fm_rows(&matrix)
+            .into_iter()
+            .filter(|r| r.kill_gates.is_empty())
+            .map(|r| r.id.as_str())
+            .collect();
+        assert_eq!(
+            without_kg,
+            vec!["EV-F02", "EV-F40", "EV-F51", "EV-F52"],
+            "exact four rows without a kill gate must be EV-F02, EV-F40, EV-F51, EV-F52"
+        );
+    }
+
+    #[test]
+    fn tiers() {
+        let matrix = load_live_matrix();
+        for id in ["EV-F03", "EV-F11", "EV-F14", "EV-F37", "EV-F39"] {
+            let row = matrix.family_by_id(id).expect("split F/S row");
+            assert_eq!(
+                row.tiers,
+                vec![EvTier::F, EvTier::S],
+                "{id} must have tiers [\"F\", \"S\"]"
+            );
+        }
+        for id in ["EV-F46", "EV-F55", "EV-F56"] {
+            let row = matrix.family_by_id(id).expect("split F/M row");
+            assert_eq!(
+                row.tiers,
+                vec![EvTier::F, EvTier::M],
+                "{id} must have tiers [\"F\", \"M\"]"
+            );
+        }
+        let f24 = matrix.family_by_id("EV-F24").expect("EV-F24");
+        assert_eq!(f24.tiers, vec![EvTier::F], "EV-F24 must have tiers [\"F\"]");
+    }
+
+    #[test]
+    fn admitted_rows_are_queued() {
+        let matrix = load_live_matrix();
+        let admitted: Vec<&FamilyRow> = fm_rows(&matrix)
+            .into_iter()
+            .filter(|r| r.decision == EvDecision::Admitted)
+            .collect();
+        assert_eq!(
+            admitted.len(),
+            12,
+            "exactly 12 rows must have decision=admitted"
+        );
+        let expected_admitted: Vec<&str> = vec![
+            "EV-F43", "EV-F45", "EV-F47", "EV-F49", "EV-F50", "EV-F51", "EV-F52", "EV-F53",
+            "EV-F54", "EV-F57", "EV-F58", "EV-F59",
+        ];
+        let actual_admitted: Vec<&str> = admitted.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(actual_admitted, expected_admitted);
+        for row in &admitted {
+            assert!(
+                !row.queue.is_empty(),
+                "admitted row {} must carry non-empty queue",
+                row.id
+            );
+            assert_eq!(
+                row.tiers,
+                vec![EvTier::M],
+                "admitted row {} must have tiers [\"M\"]",
+                row.id
+            );
+        }
+
+        // Negative control: an `admitted` row with empty `queue` emits `ev.queue-mismatch`.
+        let bad = r#"schema = "frob.evmatrix/1"
+
+[[family]]
+id = "EV-F43"
+table = "frontier-moonshot"
+family = "Rotor port for flight"
+where = ["§14.10", "§15.4"]
+impact = 2
+confidence = 3
+effort = 3
+score = "2.0"
+decision = "admitted"
+tiers = ["M"]
+decision_text = "Admitted [M]; KILL-SINEW-ROTOR; queued (the Moonshot queue)"
+kill_gates = ["KILL-SINEW-ROTOR"]
+queue = []
+"#;
+        let mut ctx = EvLintContext::default();
+        ctx.known_kill_gates.insert("KILL-SINEW-ROTOR".to_owned());
+        let rep = lint_str(bad, "admitted_empty_queue.toml", &ctx).expect("lint bad admitted");
+        assert!(
+            rep.has_finding(EvFindingCode::QueueMismatch),
+            "admitted row with empty queue must emit ev.queue-mismatch"
+        );
+    }
+
+    #[test]
+    fn queue_lists() {
+        let matrix = load_live_matrix();
+        let expected: BTreeMap<&str, Vec<&str>> = BTreeMap::from([
+            ("EV-F43", vec!["MQ-03"]),
+            ("EV-F45", vec!["MQ-16", "MQ-17"]),
+            ("EV-F46", vec!["MQ-10"]),
+            ("EV-F47", vec!["MQ-18"]),
+            ("EV-F49", vec!["MQ-19"]),
+            ("EV-F50", vec!["MQ-14"]),
+            ("EV-F51", vec!["MQ-15"]),
+            ("EV-F52", vec!["MQ-04"]),
+            ("EV-F53", vec!["MQ-13"]),
+            ("EV-F54", vec!["MQ-12"]),
+            ("EV-F55", vec!["MQ-09"]),
+            ("EV-F56", vec!["MQ-11"]),
+            ("EV-F57", vec!["MQ-01"]),
+            ("EV-F58", vec!["MQ-02"]),
+            ("EV-F59", vec!["MQ-20"]),
+        ]);
+        assert_eq!(expected.len(), 15);
+        let total_items: usize = expected.values().map(Vec::len).sum();
+        assert_eq!(total_items, 16);
+
+        for row in fm_rows(&matrix) {
+            let actual: Vec<&str> = row.queue.iter().map(String::as_str).collect();
+            let exp = expected.get(row.id.as_str()).cloned().unwrap_or_default();
+            assert_eq!(
+                actual, exp,
+                "queue mismatch on {} (expected {:?}, got {:?})",
+                row.id, exp, actual
+            );
+        }
+    }
+
+    #[test]
+    fn rescored_row() {
+        let matrix = load_live_matrix();
+        let f40 = matrix
+            .family_by_id("EV-F40")
+            .expect("EV-F40 connection-curvature oracle");
+        assert!(f40.family.contains("Connection-curvature oracle"));
+        assert!(f40.carried, "EV-F40 must have carried = true");
+        assert_eq!(f40.rescored_from, "3.0");
+        assert_eq!(f40.score, "2.0");
+        assert_eq!(f40.killed_idea, vec!["KI-21".to_owned()]);
+
+        // Carried = true for EV-F04, EV-F37, EV-F40 only (NAB-19 transcription rule).
+        let carried_ids: BTreeSet<&str> = fm_rows(&matrix)
+            .into_iter()
+            .filter(|r| r.carried)
+            .map(|r| r.id.as_str())
+            .collect();
+        assert_eq!(carried_ids, BTreeSet::from(["EV-F04", "EV-F37", "EV-F40"]));
+    }
+
+    #[test]
+    fn split_tier_rows_sit_in_table_of_larger_part() {
+        let matrix = load_live_matrix();
+        let split_rows: Vec<&FamilyRow> = fm_rows(&matrix)
+            .into_iter()
+            .filter(|r| r.tiers.len() > 1)
+            .collect();
+        let split_ids: Vec<&str> = split_rows.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(
+            split_ids,
+            vec![
+                "EV-F03", "EV-F11", "EV-F14", "EV-F37", "EV-F39", "EV-F46", "EV-F55", "EV-F56"
+            ]
+        );
+        for row in split_rows {
+            assert_eq!(row.table, EvTable::FrontierMoonshot);
+            assert_eq!(
+                row.tiers[0],
+                EvTier::F,
+                "split-tier row {} in frontier-moonshot must list leading tier F first",
+                row.id
+            );
+        }
+
+        let report = lint_repo(&root()).expect("lint live repo");
+        assert!(
+            !report.has_finding(EvFindingCode::TierTableMismatch),
+            "no row may trigger ev.tier-table-mismatch: {:?}",
+            report.findings
+        );
+    }
+
+    #[test]
+    fn decision_text_frozen() {
+        let matrix = load_live_matrix();
+        let frozen = load_frozen_fm();
+        let frozen_by_id: BTreeMap<&str, &frob_conformance::ev_matrix::FrozenRow> =
+            frozen.iter().map(|r| (r.id.as_str(), r)).collect();
+
+        for row in fm_rows(&matrix) {
+            let frow = frozen_by_id
+                .get(row.id.as_str())
+                .expect("every EV-F row must appear in frontier_moonshot.tsv");
+            if row.history.is_empty() {
+                assert_eq!(
+                    (row.impact, row.confidence, row.effort),
+                    (frow.impact, frow.confidence, frow.effort),
+                    "factors drifted silently on {}",
+                    row.id
+                );
+                assert_eq!(
+                    row.score, frow.score,
+                    "score drifted silently on {}",
+                    row.id
+                );
+                assert_eq!(
+                    row.decision_text, frow.decision_text,
+                    "decision_text drifted silently on {}",
+                    row.id
+                );
+            }
+        }
+
+        // Negative control: altering decision_text without a history entry emits `ev.carried-changed-silently`.
+        let mut ctx = load_context_from_repo(&root()).expect("load repo context");
+        ctx.base_matrix = None;
+        let altered = r#"schema = "frob.evmatrix/1"
+
+[[family]]
+id = "EV-F01"
+table = "frontier-moonshot"
+family = "Gymnasium-compatible adapter"
+where = ["§23.18", "GATE-CORTEX-16"]
+impact = 3
+confidence = 4
+effort = 1
+score = "12.0"
+decision = "adopted"
+tiers = ["F"]
+decision_text = "Adopted [F] silently edited; KILL-GYMADAPT"
+kill_gates = ["KILL-GYMADAPT"]
+"#;
+        let rep = lint_str(altered, "silent_edit.toml", &ctx).expect("lint silent edit");
+        assert!(
+            rep.has_finding(EvFindingCode::CarriedChangedSilently),
+            "silently editing decision_text without history must emit ev.carried-changed-silently"
+        );
+    }
 }

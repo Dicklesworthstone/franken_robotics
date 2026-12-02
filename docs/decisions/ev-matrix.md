@@ -18,8 +18,65 @@ Upper-tier mechanisms adopted or admitted with paper-scale pilots and kill gates
 
 | ID | Family | Where | Impact | Confidence | Effort | Score | Decision |
 |---|---|---|---|---|---|---|---|
-
-_No rows recorded yet._
+| EV-F01 | Gymnasium-compatible adapter | §23.18; GATE-CORTEX-16 | 3 | 4 | 1 | 12.0 | Adopted [F]; KILL-GYMADAPT |
+| EV-F02 | Max-plus gait timing | C-10; §22.9 | 3 | 4 | 1 | 12.0 | Adopted [F] |
+| EV-F03 | Monotone co-design: closure analysis and catalog lane | C-12; A-10, §28.4; §25.21.1 | 4 | 4 | 2 | 8.0 | Adopted: the closure analysis A-10 runs in `design check` [S]; Pareto antichains over catalogs are [F]; KILL-SYNTH-CODESIGN |
+| EV-F04 | Composition over typed ports (the wiring diagram of version 0.2) as a thin data structure | C-12; §14.6 | 3 | 4 | 2 | 6.0 | Adopted [F], kept thin: one data structure and five functors; KILL-SKEL-SUBST |
+| EV-F05 | Inheritance of a policy along design edits | C-23; §23.12; GATE-CORTEX-13 | 4 | 3 | 2 | 6.0 | Adopted [F] for parameter edits by default, with scheduled resets; KILL-INHERIT |
+| EV-F06 | Sampled background referee with a reported coverage figure | §16.11; GATE-FID-07 | 3 | 4 | 2 | 6.0 | Adopted [F]; KILL-SHADOW |
+| EV-F07 | Baseline controller synthesis per morphology class | C-13; §22.4; BET-06 | 5 | 3 | 3 | 5.0 | Adopted [F] across morphologies; KILL-BASELINE routes failing classes to training |
+| EV-F08 | Rank agreement between rungs, the ladder allocation and conformal survivor sets | C-26; §16.9, §28.9, §28.10 | 5 | 3 | 3 | 5.0 | Adopted [F]; the decisive early experiment; KILL-RANK, KILL-LADDER |
+| EV-F09 | Gait atlas from symmetry | C-10; §22.9; A-04 | 3 | 3 | 2 | 4.5 | Adopted [F]; KILL-GAIT |
+| EV-F10 | Assumption lattice and verdict polarity | C-18; §25.8, §28.13 | 3 | 3 | 2 | 4.5 | Adopted [F]; KILL-AUGUR-REUSE; fallback, recompute from the dependency closure |
+| EV-F11 | Campaign quotienting by symmetry orbits and mission observables | C-22; §17.11, §28.15 | 3 | 3 | 2 | 4.5 | [S] for orbit enumeration and counting; [F] for wreath products and the projection quotient; KILL-QUOTIENT, KILL-AUGUR-CUTS |
+| EV-F12 | Retrofit catalog: priced edits of the world as repairs | §19.12; GATE-HAB-11 | 3 | 3 | 2 | 4.5 | Adopted [F]; KILL-RETROFIT |
+| EV-F13 | Division of labour between the two machines, and the fleet scheduler | §21.17; GATE-SPARK-13 | 3 | 3 | 2 | 4.5 | Adopted [F]; KILL-FLEET |
+| EV-F14 | Coupled fidelity estimators: control variate, multilevel, doubly robust correction | C-25; §16.8, §29.11 | 4 | 3 | 3 | 4.0 | [S] as mathematics; [F] across contact-rich tiers; KILL-DR |
+| EV-F15 | Minimal counterexample worlds | C-28; §26.7; `.fmcw` | 4 | 3 | 3 | 4.0 | Adopted [F]; KILL-MCW |
+| EV-F16 | Energy-budget safety tier and runtime shields | C-31; §22.11, §22.12 | 4 | 3 | 3 | 4.0 | Adopted [F], class Tested; KILL-ENERGY, KILL-SHIELD |
+| EV-F17 | Clearance complexes certified from both sides | C-33; §19.11; A-18 | 4 | 3 | 3 | 4.0 | Adopted [F]; KILL-FCLEAR |
+| EV-F18 | Observation-alias impossibility witnesses, label counts and schedule classes | C-19; §20.12, §25.10, §25.18 | 4 | 3 | 3 | 4.0 | Adopted [F]; KILL-ALIAS, KILL-AUGUR-ALIAS, KILL-SKEL-ALIAS |
+| EV-F19 | Family certificates in the `.frobcert` bundle | §12.2, §12.4, §25.5 | 4 | 3 | 3 | 4.0 | Adopted [F]; KILL-FAMILYCERT, KILL-AUGUR-FALSECERT |
+| EV-F20 | Sampling controller as a fallback and a source of demonstrations | §22.8; BET-27 | 3 | 4 | 3 | 4.0 | Adopted [F]; never a stand-in evaluator for a trained policy; KILL-MPC |
+| EV-F21 | Mission queries with inner and outer design sets | C-17; §25.3 to §25.5 | 5 | 3 | 4 | 3.8 | Adopted [F]; first slice on the CPU at M1; KILL-AUGUR-TIE, KILL-FAMILYCERT |
+| EV-F22 | Family policies per morphology class | C-23; §23.11; GATE-CORTEX-11 | 5 | 3 | 4 | 3.8 | Adopted [F]; KILL-FAMILY; needs an owner-approved compute envelope |
+| EV-F23 | Mixed-topology model variants in padded size buckets | §17.4, §17.5, §21.11; BET-18 | 5 | 3 | 4 | 3.8 | Adopted [F]; KILL-PHYLUM, KILL-BUCKET |
+| EV-F24 | Slot-level episode dispatch in the daemon | §21.11, §32.11; DC-09 | 5 | 3 | 4 | 3.8 | Adopted; KILL-SLOT falls back to one environment per job |
+| EV-F25 | Equivariant networks under the observation-preserving subgroup | C-09; §13.5, §23.13 | 3 | 3 | 3 | 3.0 | Adopted [F]; KILL-EQUIV, KILL-MARROW-BLOCKS |
+| EV-F26 | Derived kernels with dimension typing | C-14; §21.6, §21.7 | 4 | 3 | 4 | 3.0 | Adopted [F] for correctness, derivatives and certificates; as throughput capped near 1.2; KILL-KIR |
+| EV-F27 | Instance certificates | C-14; §12.4 | 3 | 3 | 3 | 3.0 | Adopted [F]; KILL-LEMMA |
+| EV-F28 | Hybrid gait orbits: saltation, return maps, labeled derivatives, continuation in design parameters | C-16; §16, §22.9; A-04 | 3 | 3 | 3 | 3.0 | Adopted [F], labeled screening; KILL-GAIT |
+| EV-F29 | Region certificates and dual witnesses of infeasibility | C-32; §25.6 | 3 | 3 | 3 | 3.0 | Adopted [F] on sub-boxes of about six parameters or fewer; KILL-AUGUR-REGION |
+| EV-F30 | Bounded exact linkage synthesis | C-34, lane 1; §25.21.3 | 3 | 3 | 3 | 3.0 | Adopted [F]; KILL-SYNTH-LINKAGE |
+| EV-F31 | Trajectory optimization with design variables, as local refinement | §25.21.2; GATE-AUGUR-18 | 3 | 3 | 3 | 3.0 | Adopted [F]; KILL-SYNTH-TRAJOPT |
+| EV-F32 | Calibration against reality, and conformal bands per calibrated cell | §30.6 to §30.13; DC-07 | 4 | 3 | 4 | 3.0 | Adopted [F] as an import lane that is mostly `no-claim`; KILL-GROUND, KILL-BAND |
+| EV-F33 | Paired finite-difference design gradients over short horizons | §17.13, §28.8 | 3 | 2 | 2 | 3.0 | Adopted [F]; KILL-FDGRAD |
+| EV-F34 | Design-family lanes under the bound 1/(1 − f + f/r + h) | §17.6, §36.5 | 2 | 3 | 2 | 3.0 | Adopted [F], with a ceiling of 1.10 to 1.32 stated first; KILL-FAMILYLANE |
+| EV-F35 | Payload slosh by an equivalent mechanical model | §19.10.4 | 2 | 3 | 2 | 3.0 | Adopted [F]; KILL-SLOSH |
+| EV-F36 | Articulated cord and rug proxies | §19.10.5 | 2 | 3 | 2 | 3.0 | Adopted [F]; KILL-PROXY |
+| EV-F37 | Trapezoidal variational step (the variational articulated integrator of version 0.2) | C-36, C-05; §16.7 | 3 | 3 | 4 | 2.3 | Adopted [F] at M5 in the referee and the `strict` profile; KILL-VARIATIONAL; the nonholonomic rows of C-36 are [S] |
+| EV-F38 | Topology optimization, fatigue, tolerance allocation and the build packet | C-35; §31.5 to §31.12 | 3 | 3 | 4 | 2.3 | Adopted [F] for output quality, not counted in the thesis of §2; KILL-TOPOPT, KILL-LOADS, KILL-TOLERANCE, KILL-PACKET |
+| EV-F39 | Hard-contact batch law CL-H | §18.5; GATE-TRAC-09 | 3 | 3 | 4 | 2.3 | [S] as the referee's written specification; [F] as a batch law; KILL-HARDCONTACT |
+| EV-F40 | Connection-curvature oracle | C-08; A-09, §28.4; §25.19 | 2 | 3 | 3 | 2.0 | Adopted [F], narrowed to kinematic locomotors and shape-changers; not a wheel-layout test (KI-21); among the first items to be cut; rescored from 3.0 |
+| EV-F41 | Dominance as unreachability in a product system | C-40; §25.16 | 3 | 2 | 3 | 2.0 | Adopted [F]; KILL-AUGUR-DOMINANCE |
+| EV-F42 | Robot-advected film fields | §19.10.3 | 3 | 2 | 3 | 2.0 | Adopted [F] at M6; KILL-ADVECT |
+| EV-F43 | Rotor port for flight | §14.10, §15.4 | 2 | 3 | 3 | 2.0 | Admitted [M]; KILL-SINEW-ROTOR; queued (the Moonshot queue) |
+| EV-F44 | Tree-operator route for mechanisms above 64 degrees of freedom | §16.6 | 3 | 2 | 4 | 1.5 | Adopted [F] because hybrids above 64 degrees of freedom need it; KILL-TREEOP keeps the dense factor and the cap |
+| EV-F45 | Skill transport: through a physical interface, and by a learned residual | §22.10, §25.11; GATE-REFLEX-09, GATE-AUGUR-23 | 3 | 2 | 4 | 1.5 | Admitted [M]; KILL-SKILL, KILL-AUGUR-TRANSPORT; queued |
+| EV-F46 | Symmetry at the instant of contact, amortized per family | §25.20; GATE-AUGUR-21 | 2 | 2 | 3 | 1.3 | [F] as a test; [M] as an amortization; KILL-AUGUR-SYMEVENT |
+| EV-F47 | Reachable-set tables for small subsystems | §22.12.5; GATE-SHIELD-05 | 2 | 2 | 3 | 1.3 | Admitted [M]; KILL-TUBE; queued |
+| EV-F48 | Kernel reflection | §12.4; T-35; GATE-LEMMA-05 | 2 | 2 | 4 | 1.0 | [F] pilot at M5, kept because it is the one route from an instance certificate to class Proved; KILL-REFLECT parks it in the parked, deferred or rejected table |
+| EV-F49 | Geometric-algebra policy on the kinematic tree | C-24; §23.14; GATE-CORTEX-17 | 2 | 2 | 4 | 1.0 | Admitted [M], with a ceiling of 1.3 stated first; KILL-GATREE; queued |
+| EV-F50 | Numerical continuation for linkage synthesis, on the CPU | C-34, lane 2; §25.21.4 | 2 | 2 | 4 | 1.0 | Admitted [M]; KILL-SYNTH-CONT; queued |
+| EV-F51 | Study-quadric mechanism synthesis | C-11; piloted with C-34 | 2 | 2 | 4 | 1.0 | Admitted [M]; queued behind the continuation lane |
+| EV-F52 | Tactile hands: micro-patch contact pads | §14.10, §18.17 | 2 | 2 | 4 | 1.0 | Admitted [M]; fallback, one patch per pad; queued |
+| EV-F53 | Firmware export of fixed-point controllers | §31.13; GATE-FOUNDRY-11 | 2 | 2 | 4 | 1.0 | Admitted [M]; KILL-FIRMWARE; queued |
+| EV-F54 | Lifecycle compression | §31.14; GATE-FOUNDRY-12 | 2 | 2 | 4 | 1.0 | Admitted [M]; KILL-LIFECYCLE; queued |
+| EV-F55 | Shape-space atlas for locomotion by geometric phase | §25.19; GATE-AUGUR-20 | 2 | 2 | 4 | 1.0 | [F] on kinematic fixtures; the atlas is [M]; KILL-AUGUR-PHASE |
+| EV-F56 | Label minimization from contact for a shared controller | §25.18; GATE-AUGUR-19 | 2 | 2 | 4 | 1.0 | [F] on supplied sets; [M] from contact; KILL-AUGUR-LABELS |
+| EV-F57 | Fused per-world step kernel | §21.18 | 3 | 1 | 3 | 1.0 | Admitted [M]; the sign of the benefit is unproven; KILL-MEGA; queued |
+| EV-F58 | Coupled multiphysics islands: free-surface fluid, implicit cloth, Cosserat rod, on the CPU referee for finalists | §19.10.6, §19.10.7; GATE-HAB-09 | 2 | 2 | 5 | 0.8 | Admitted [M]; funded only if the proxy-adequacy pilot shows that proxies miss failures; KILL-LIVING |
+| EV-F59 | Facility co-design and multi-robot handoff | §25.17; GATE-AUGUR-24 | 3 | 1 | 5 | 0.6 | Admitted [M]; KILL-AUGUR-FACILITY; queued |
 
 ## Parked, Deferred or Rejected
 

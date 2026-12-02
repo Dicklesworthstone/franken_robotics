@@ -28,6 +28,16 @@ along world +Z at the selected material points. Each point is assumed to rest
 on its own horizontal support. No reaction from friction, joint stops or
 additional contacts is credited. Peak utilization minimizes the largest
 fraction of a foot or motor limit. Capacities are supplied model assumptions.
+To require a common floor, pass --support-plane-z METRES. Each selected foot
+must be within one micrometre of that world Z before it can carry a load.
+
+Use --payload-at-site NAME to maximize the additional point mass carried at
+an MJCF site under model gravity. This also runs the unloaded support check.
+From the repository root, with the pinned Menagerie Go2 checkout:
+  python tools/oracle/rerun/export_mujoco_poses.py ../menagerie/unitree_go2/go2.xml \
+    tools/oracle/rerun/examples/go2_home.json /tmp/go2-loaded --payload-at-site imu
+See static_support.payload_capacity in the output. The result gives the loaded
+foot forces, motor commands and a numerical upper bound at the same pose.
 """
 
 import argparse
@@ -52,7 +62,7 @@ def vector(values, size, name):
     return array
 
 
-def export(model_path, survey_path, output, *, static_support=False):
+def export(model_path, survey_path, output, *, static_support=False, payload_site=None, support_plane_z=None):
     import mujoco
 
     version, digest = verify_engine(mujoco)
@@ -81,9 +91,12 @@ def export(model_path, survey_path, output, *, static_support=False):
     profile = survey["stiffness_N_per_m"]
     if not isinstance(profile, dict) or not profile:
         raise ValueError("a nonempty map of site stiffnesses is required")
+    static_support = static_support or payload_site is not None or support_plane_z is not None
     if static_support:
         from static_support import solve_static_support
 
+        if support_plane_z is not None and not np.isfinite(support_plane_z):
+            raise ValueError("support plane height must be finite")
         caps = survey.get("vertical_force_caps_N")
         if not isinstance(caps, dict) or set(caps) != set(profile):
             raise ValueError("vertical_force_caps_N must have the same stance names as stiffness_N_per_m")
@@ -184,8 +197,14 @@ def export(model_path, survey_path, output, *, static_support=False):
                           stance_world_m=positions, M=mass.tolist(), J=jacobian.tolist(),
                           D=[k for name in stance for k in stiffness[name]])
             if static_support:
+                if support_plane_z is not None:
+                    for name, point in zip(stance, positions):
+                        if abs(point[2] - support_plane_z) > 1e-6:
+                            raise ValueError(f"pose {index}: {name} at z={point[2]} m misses the support plane")
                 record["static_support"] = solve_static_support(
-                    mujoco, model, data, stance, caps, positions, bodies, jacobian)
+                    mujoco, model, data, stance, caps, positions, bodies, jacobian, payload_site)
+                if support_plane_z is not None:
+                    record["static_support"].update(support_plane_z_m=support_plane_z, plane_tolerance_m=1e-6)
             if material:
                 record["stance_points"] = material
             if "keyframe" in pose:
@@ -203,9 +222,12 @@ def main():
     parser.add_argument("survey", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--static-support", action="store_true", help="solve for vertical foot loads and motor controls")
+    parser.add_argument("--payload-at-site", metavar="NAME", help="maximize static payload mass at a named MJCF site")
+    parser.add_argument("--support-plane-z", type=float, metavar="METRES", help="require all supports at this world Z")
     args = parser.parse_args()
     try:
-        export(args.model, args.survey, args.output, static_support=args.static_support)
+        export(args.model, args.survey, args.output, static_support=args.static_support,
+               payload_site=args.payload_at_site, support_plane_z=args.support_plane_z)
     except (ImportError, KeyError, TypeError, ValueError, OverflowError, OSError) as exc:
         parser.exit(2, f"MuJoCo pose export: {exc}\n")
 

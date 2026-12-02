@@ -19,13 +19,13 @@ def tray(width):
                                          ('RL', -1, 1), ('RR', -1, -1)])
     return f"""<mujoco><option gravity="0 0 -10"/><worldbody><body name="tray">
       <freejoint/><inertial pos=".15 .075 0" mass="40" diaginertia="1 1 1"/>
-      {sites}</body></worldbody>
+      {sites}<site name="counterbalance" pos="-.25 -.125 0"/></body></worldbody>
       <keyframe><key name="pose" qvel="6 -3 2 1 3 -2"/></keyframe></mujoco>"""
 
 
 def arm(motor):
     return f"""<mujoco><option gravity="0 0 -10"/><worldbody><body name="arm">
-      <joint name="shoulder" axis="0 1 0"/><site name="base"/>
+      <joint name="shoulder" axis="0 1 0"/><site name="base"/><site name="load" pos="1 0 0"/>
       <inertial pos="1 0 0" mass="2" diaginertia="1 1 1"/></body></worldbody>
       <actuator>{motor}</actuator>
       <keyframe><key name="pose" qvel="8" ctrl="1"/></keyframe></mujoco>"""
@@ -49,10 +49,10 @@ class SupportTests(unittest.TestCase):
         survey.write_text(json.dumps(recipe))
         return xml, survey
 
-    def solve(self, model, caps, name):
+    def solve(self, model, caps, name, payload_site=None):
         xml, survey = self.inputs(model, caps)
         out = self.root / name
-        export(xml, survey, out, static_support=True)
+        export(xml, survey, out, static_support=True, payload_site=payload_site)
         return json.loads((out / "pose-0.json").read_text())["static_support"]
 
     def test_exact_stance_boundary_and_support_polygon_counterexample(self):
@@ -98,3 +98,58 @@ class SupportTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "nonnegative"):
             export(xml, survey, out, static_support=True)
         self.assertFalse(out.exists())
+
+    def test_payload_weight_and_moment_with_independent_capacity_bound(self):
+        caps = dict.fromkeys(("FL", "FR", "RL", "RR"), 160)
+        result = self.solve(tray(.25), caps, "loaded", "counterbalance")
+        loaded = result["payload_capacity"]
+        self.assertEqual(loaded["status"], "bounded")
+        # An extra 24 kg at (-.25,-.125) moves the system COM to (0,0).
+        # Every foot then carries 160 N. Any larger load exceeds total capacity.
+        self.assertAlmostEqual(loaded["max_additional_mass_kg"], 24)
+        self.assertAlmostEqual(loaded["dual_upper_bound_kg"], 24)
+        for load in loaded["normal_load_N"].values():
+            self.assertAlmostEqual(load, 160)
+        np.testing.assert_allclose(loaded["generalized_balance_residual"], 0, atol=2e-13)
+        self.assertAlmostEqual(sum(result["normal_load_N"].values()), 400)
+        # Moving the same load to the front left foot exhausts that foot sooner.
+        shifted = self.solve(tray(.25), caps, "shifted", "FL")["payload_capacity"]
+        # With COM fixed relative to the tray, FL-RR=150 N before loading.
+        # Each new kilogram at FL adds 10 N to that difference.
+        self.assertAlmostEqual(shifted["max_additional_mass_kg"], 1)
+        self.assertAlmostEqual(shifted["dual_upper_bound_kg"], 1)
+        self.assertAlmostEqual(shifted["normal_load_N"]["FL"], 160)
+        self.assertAlmostEqual(shifted["normal_load_N"]["RR"], 0)
+
+    def test_payload_motor_bottleneck_unbounded_pivot_and_unknown_site(self):
+        motor = '<motor name="lift" joint="shoulder" gear="-2" ctrlrange="-11 11"/>'
+        model = arm(motor)
+        cap = self.solve(model, {"base": 0}, "tip", "load")["payload_capacity"]
+        # 22 Nm shaft authority - 20 Nm arm weight, at g=10 and a 1 m lever.
+        self.assertAlmostEqual(cap["max_additional_mass_kg"], .2)
+        self.assertAlmostEqual(cap["dual_upper_bound_kg"], .2)
+        self.assertAlmostEqual(cap["motors"][0]["ctrl"], 11)
+        self.assertEqual(self.solve(model, {"base": 0}, "pivot", "base")["payload_capacity"]["status"],
+                         "unbounded")
+        with self.assertRaisesRegex(ValueError, "unknown payload site"):
+            self.solve(model, {"base": 0}, "bad-site", "absent")
+        self.assertFalse((self.root / "bad-site").exists())
+        inadequate = arm(motor.replace("-11 11", "-9 9"))
+        self.assertEqual(self.solve(inadequate, {"base": 0}, "no-start", "load")["payload_capacity"]["status"],
+                         "baseline-infeasible")
+        no_gravity = model.replace('gravity="0 0 -10"', 'gravity="0 0 0"')
+        with self.assertRaisesRegex(ValueError, "enabled gravity"):
+            self.solve(no_gravity, {"base": 0}, "no-gravity", "load")
+
+    def test_declared_ground_plane_rejects_an_airborne_foot(self):
+        caps = dict.fromkeys(("FL", "FR", "RL", "RR"), 160)
+        xml, survey = self.inputs(tray(.25), caps)
+        out = self.root / "on-ground"
+        export(xml, survey, out, support_plane_z=0)
+        result = json.loads((out / "pose-0.json").read_text())["static_support"]
+        self.assertEqual(result["support_plane_z_m"], 0)
+        airborne = tray(.25).replace(f'{1/3} 0.25 0"', f'{1/3} 0.25 0.01"', 1)
+        xml, survey = self.inputs(airborne, caps)
+        with self.assertRaisesRegex(ValueError, "FL.*support plane"):
+            export(xml, survey, self.root / "partly-airborne", support_plane_z=0, payload_site="counterbalance")
+        self.assertFalse((self.root / "partly-airborne").exists())

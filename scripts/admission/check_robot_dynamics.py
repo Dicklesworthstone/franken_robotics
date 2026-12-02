@@ -47,16 +47,54 @@ def transport(offset, omega, alpha):
 
 
 def check_model(model):
-    if (model.ntendon or model.nplugin or model.nflex or np.any(model.body_mocapid >= 0)
-            or np.any(model.body_gravcomp) or model.opt.density or model.opt.viscosity):
-        raise ValueError("independent rigid-link check excludes tendons, plugins, flex, mocap, "
-                         "gravity compensation and fluid forces")
+    # With constraints and actuation disabled, a tendon transmits load only
+    # through its own passive spring/damper on the pinned 3.2.7 release.
+    if np.any(model.tendon_stiffness) or np.any(model.tendon_damping):
+        raise ValueError("independent rigid-link check excludes tendon spring or damping forces")
+    if np.any(model.body_gravcomp) and np.any(model.jnt_actgravcomp):
+        raise ValueError("independent rigid-link check excludes actuator-routed gravity compensation")
+    if (model.nplugin or model.nflex or np.any(model.body_mocapid >= 0)
+            or model.opt.density or model.opt.viscosity):
+        raise ValueError("independent rigid-link check excludes plugins, flex, mocap and fluid forces")
     for j, kind in enumerate(model.jnt_type):
         if kind in (mujoco.mjtJoint.mjJNT_FREE, mujoco.mjtJoint.mjJNT_BALL) and model.jnt_stiffness[j]:
             raise ValueError("independent rigid-link check excludes quaternion joint springs")
 
 
-def reconstruct(model, q, v, accel):
+def project_mass(model, pos, rot, axes, origins, mass_matrix):
+    """Sum kinetic-energy Hessians of links and joint rotors in velocity coordinates."""
+    mass_matrix[:] = np.diag(model.dof_armature)
+    for b in range(1, model.nbody):
+        com = pos[b] + rotate(rot[b], model.body_ipos[b])
+        linear = np.zeros((len(com), model.nv, 3))
+        angular = np.zeros_like(linear)
+        # Each ancestor joint contributes its motion at the mass centre of b.
+        ancestor = b
+        while ancestor:
+            first = model.body_jntadr[ancestor]
+            for j in range(first, first + model.body_jntnum[ancestor]):
+                vi, kind = model.jnt_dofadr[j], model.jnt_type[j]
+                if kind == mujoco.mjtJoint.mjJNT_SLIDE:
+                    linear[:, vi] = axes[j]
+                    continue
+                if kind == mujoco.mjtJoint.mjJNT_HINGE:
+                    directions = axes[j][:, None, :]
+                else:
+                    if kind == mujoco.mjtJoint.mjJNT_FREE:
+                        linear[:, vi:vi+3] = np.eye(3)
+                        vi += 3
+                    directions = rotate(axes[j][:, None, :], np.eye(3))
+                columns = slice(vi, vi + directions.shape[1])
+                angular[:, columns] = directions
+                linear[:, columns] = np.cross(directions, (com - origins[j])[:, None, :])
+            ancestor = model.body_parentid[ancestor]
+        inertia_frame = multiply(rot[b], model.body_iquat[b])
+        principal = unrotate(inertia_frame[:, None, :], angular)
+        mass_matrix += (model.body_mass[b] * (linear @ linear.transpose(0, 2, 1))
+                        + (principal * model.body_inertia[b]) @ principal.transpose(0, 2, 1))
+
+
+def reconstruct(model, q, v, accel, *, mass_matrix=None):
     """Body poses and generalized force for supplied accelerations, in native coordinates."""
     count = len(q)
     pos = np.zeros((model.nbody, count, 3))
@@ -128,12 +166,18 @@ def reconstruct(model, q, v, accel):
 
         pos[b], rot[b], omega[b], alpha[b], linear_acc[b] = p, orientation, w, dw, a
         r = rotate(orientation, model.body_ipos[b])
-        force[b] = model.body_mass[b] * (a + transport(r, w, dw) - gravity)
+        # MuJoCo's passive compensation applies a force opposite gravity at
+        # this body's centre of mass. It also changes the loads at ancestor joints.
+        effective_gravity = (1 - model.body_gravcomp[b])*gravity if passive else gravity
+        force[b] = model.body_mass[b] * (a + transport(r, w, dw) - effective_gravity)
         inertia_frame = multiply(orientation, model.body_iquat[b])
         inertia = model.body_inertia[b]
         angular_momentum = rotate(inertia_frame, inertia * unrotate(inertia_frame, w))
         moment[b] = (np.cross(r, force[b]) + np.cross(w, angular_momentum)
                      + rotate(inertia_frame, inertia * unrotate(inertia_frame, dw)))
+
+    if mass_matrix is not None:
+        project_mass(model, pos, rot, axes, origins, mass_matrix)
 
     # Gather descendant wrenches, shifting each moment to the joint or parent origin.
     for b in reversed(range(1, model.nbody)):
@@ -191,11 +235,19 @@ def compare(model, states, fk, fd):
     poses = fk.reshape(len(states), model.nbody-1, 7)
     maxima = {}
     limits = {"position_m": 1e-9, "orientation_rad": 1e-9, "quaternion_norm": 1e-12,
-              "generalized_force_scaled": 1e-9}
-    for start in range(0, len(states), 256):
-        stop = min(len(states), start + 256)
+              "generalized_force_scaled": 1e-9, "acceleration_scaled": 1e-9}
+    # Cap the dense mass block at 16 MiB even for larger mechanisms.
+    chunk = max(1, min(256, 2**21 // (model.nv * model.nv)))
+    failing_states = {key: 0 for key in limits}
+    for start in range(0, len(states), chunk):
+        stop = min(len(states), start + chunk)
         q, v, applied = np.split(states[start:stop], [model.nq, model.nq + model.nv], axis=1)
-        pos, rot, required = reconstruct(model, q, v, fd[start:stop])
+        mass = np.empty((len(q), model.nv, model.nv))
+        pos, rot, bias = reconstruct(model, q, v, np.zeros_like(v), mass_matrix=mass)
+        # Predict acceleration from the frozen state and applied force alone.
+        predicted = np.linalg.solve(mass, (applied-bias)[..., None])[..., 0]
+        recorded = fd[start:stop]
+        required = reconstruct(model, q, v, recorded)[2]
         captured = poses[start:stop]
         quat = captured[:, :, 3:]
         # q and -q describe the same rotation. The chord is well-conditioned at zero.
@@ -205,16 +257,23 @@ def compare(model, states, fk, fd):
             "orientation_rad": 4*np.arcsin(np.minimum(1, chord / 2)),
             "quaternion_norm": np.abs(np.linalg.norm(quat, axis=2) - 1),
             "generalized_force_scaled": np.abs(required-applied) / np.maximum(1, np.abs(applied)),
+            "acceleration_scaled": np.abs(recorded-predicted) / np.maximum(1, np.abs(recorded)),
         }
         for key, err in errors.items():
             if not np.isfinite(err).all():
                 raise ValueError(f"nonfinite {key} in independent calculation")
+            failing_states[key] += int(np.count_nonzero(np.any(err > limits[key], axis=1)))
             i, k = np.unravel_index(np.argmax(err), err.shape)
             value = float(err[i, k])
             if key not in maxima or value > maxima[key]["error"]:
-                location = {"dof": int(k)} if key == "generalized_force_scaled" else {"body_id": int(k+1)}
+                location = {"dof": int(k)} if key in ("generalized_force_scaled", "acceleration_scaled") else {"body_id": int(k+1)}
                 maxima[key] = dict(error=value, limit=limits[key], state=int(start+i), **location)
-    return dict(states=len(states), maxima=maxima, passed=all(r["error"] <= r["limit"] for r in maxima.values()))
+                if key == "acceleration_scaled":
+                    maxima[key].update(joint=model.joint(model.dof_jntid[k]).name,
+                                       recorded=float(recorded[i,k]), predicted=float(predicted[i,k]),
+                                       mass_condition_2=float(np.linalg.cond(mass[i])))
+    return dict(states=len(states), maxima=maxima, failing_states=failing_states,
+                passed=not any(failing_states.values()))
 
 
 def main():
@@ -233,7 +292,9 @@ def main():
                             len(states), version, binary_digest)
     result = compare(model, states, load("fk"), load("fd"))
     result.update(robot=row["name"], model_commit=row["commit"], configs_sha256=config_digest,
-                  native_sha256=binary_digest, units="force residual per dof / max(1 N or N m, |applied|)")
+                  native_sha256=binary_digest,
+                  generalized_force_scaling="per DOF / max(1 N or N m, |applied|)",
+                  acceleration_scaling="per DOF / max(1 m/s² or rad/s², |recorded|)")
     print(json.dumps(result, sort_keys=True, allow_nan=False))
     return 0 if result["passed"] else 1
 

@@ -58,6 +58,7 @@ class RigidLinkMechanics(unittest.TestCase):
         result = check.compare(self.model, self.states, fk, self.fd)
         self.assertTrue(result["passed"], result)
         self.assertLess(result["maxima"]["generalized_force_scaled"]["error"], 1e-10)
+        self.assertLess(result["maxima"]["acceleration_scaled"]["error"], 1e-10)
 
     def test_physical_faults_are_localized_to_record_and_body_or_dof(self):
         row = 277
@@ -68,10 +69,12 @@ class RigidLinkMechanics(unittest.TestCase):
         fd[row, 2] += .5
         result = check.compare(self.model, self.states, fk, fd)
         self.assertFalse(result["passed"])
-        for metric in ("position_m", "orientation_rad", "generalized_force_scaled"):
+        for metric in ("position_m", "orientation_rad", "generalized_force_scaled", "acceleration_scaled"):
             self.assertEqual(result["maxima"][metric]["state"], row)
             self.assertGreater(result["maxima"][metric]["error"], 1e-4)
         self.assertEqual(result["maxima"]["position_m"]["body_id"], 2)
+        self.assertEqual(result["maxima"]["acceleration_scaled"]["dof"], 2)
+        self.assertEqual(result["failing_states"]["acceleration_scaled"], 1)
 
     def test_closed_form_pendulum(self):
         model = mujoco.MjModel.from_xml_string("""<mujoco><worldbody><body>
@@ -80,8 +83,24 @@ class RigidLinkMechanics(unittest.TestCase):
             </body></worldbody></mujoco>""")
         q, v, a = self.states[:4, :1], self.states[:4, -2:-1], self.states[:4, -1:]
         q = q + [[0], [.4], [-1.7], [2.3]]
-        _, _, force = check.reconstruct(model, q, v, a)
+        mass = np.empty((len(q), 1, 1))
+        _, _, force = check.reconstruct(model, q, v, a, mass_matrix=mass)
         np.testing.assert_allclose(force, 2.3*a + .3*v - 19.62*np.cos(q), atol=4e-14)
+        np.testing.assert_allclose(mass, 2.3, atol=2e-15)
+
+    def test_coupled_mass_matrix_against_native(self):
+        model = self.model
+        q = self.states[:6, :model.nq]
+        vel = np.zeros((len(q), model.nv))
+        mass = np.empty((len(q), model.nv, model.nv))
+        check.reconstruct(model, q, vel, vel, mass_matrix=mass)
+        data = mujoco.MjData(model)
+        for position, matrix in zip(q, mass):
+            data.qpos[:] = position
+            mujoco.mj_forward(model, data)
+            actual = np.empty_like(matrix)
+            mujoco.mj_fullM(model, actual, data.qM)
+            np.testing.assert_allclose(matrix, actual, rtol=1e-12, atol=1e-13)
 
     def test_read_rejects_other_inputs_and_damaged_payload(self):
         row = dict(name="robot", commit="a"*40)
@@ -106,11 +125,40 @@ class RigidLinkMechanics(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "layout"):
                 read(body)
 
-    def test_unsupported_passive_forces(self):
-        model = mujoco.MjModel.from_xml_string(MODEL)
-        model.body_gravcomp[-1] = 1
-        with self.assertRaisesRegex(ValueError, "gravity compensation"):
+    def test_fractional_and_full_passive_gravity_compensation(self):
+        # mjModel counts gravcomp bodies at compile time.
+        xml = MODEL.replace('name="elbow"', 'name="elbow" gravcomp="0.3"')
+        xml = xml.replace('name="last"', 'name="last" gravcomp="1"')
+        model = mujoco.MjModel.from_xml_string(xml)
+        capture_fd.layout(model)
+        data = mujoco.MjData(model)
+        states = self.states[:19]
+        for disabled in (False, True):
+            if disabled:
+                model.opt.disableflags |= int(mujoco.mjtDisableBit.mjDSBL_PASSIVE)
+            fd = np.array([capture_fd.accelerations(model, data, s).copy() for s in states])
+            result = check.compare(model, states, self.fk[:len(states)], fd)
+            self.assertTrue(result["passed"], result)
+        model.jnt_actgravcomp[-1] = 1
+        with self.assertRaisesRegex(ValueError, "actuator-routed gravity compensation"):
             check.check_model(model)
+
+    def test_force_free_actuator_tendon_and_passive_tendon_refusal(self):
+        xml = MODEL.replace("</mujoco>", """<tendon><fixed name="transmission">
+          <joint joint="pin" coef="1"/><joint joint="slider" coef="-.5"/>
+        </fixed></tendon><actuator><motor tendon="transmission"/></actuator></mujoco>""")
+        model = mujoco.MjModel.from_xml_string(xml)
+        capture_fd.layout(model)  # Contact-free fixture disables actuators and constraints.
+        data = mujoco.MjData(model)
+        states = self.states[:19]
+        fd = np.array([capture_fd.accelerations(model, data, s).copy() for s in states])
+        result = check.compare(model, states, self.fk[:len(states)], fd)
+        self.assertTrue(result["passed"], result)
+        for field in (model.tendon_damping, model.tendon_stiffness):
+            field[0] = 1
+            with self.assertRaisesRegex(ValueError, "tendon spring or damping"):
+                check.check_model(model)
+            field[0] = 0
 
 
 if __name__ == "__main__":

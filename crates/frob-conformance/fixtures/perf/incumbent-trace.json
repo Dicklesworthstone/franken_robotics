@@ -1,0 +1,21 @@
+{
+  "fixture_kind": "recorded",
+  "schema": "frob.perf.incumbent-trace/1",
+  "source_status": "to-re-read",
+  "description": "Published incumbent humanoid world-step event trace at 8,192 worlds (262 ns per world-step, 10% unattributed) and manipulation context (513 ns), stored as pre-measurement context for N36p1-02 (§36.9).",
+  "workload": "humanoid-8192",
+  "total_ns": 262,
+  "stages": [
+    { "name": "constraint_solve", "share": "0.47", "printed_ns": 123 },
+    { "name": "constraint_construction", "share": "0.15", "printed_ns": 39 },
+    { "name": "kinematics_and_smooth_dynamics", "share": "0.20", "printed_ns": 52 },
+    { "name": "collision", "share": "0.04", "printed_ns": 10 },
+    { "name": "integration", "share": "0.04", "printed_ns": 10 }
+  ],
+  "unattributed_share": "0.10",
+  "manipulation_context": {
+    "total_ns": 513,
+    "solve_share": "0.44",
+    "collision_share": "0.32"
+  }
+}

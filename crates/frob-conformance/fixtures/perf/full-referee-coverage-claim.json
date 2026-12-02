@@ -1,0 +1,13 @@
+{
+  "fixture_kind": "synthetic",
+  "schema": "frob.perf.coverage.record/1",
+  "id": "full-referee-coverage-claim",
+  "counterexample": "CX-383",
+  "description": "Planted negative control for CX-383 (N36p1-02): claims full 1.0 referee coverage of a 1.7M world-steps/s humanoid run on 24 cores at rho=1.0, h=2ms, where true capacity is 3/425 (~0.00706).",
+  "cores": 24,
+  "rho": "1.0",
+  "rate_world_steps_per_s": "1700000",
+  "h_s": "0.002",
+  "decimation": "10/1",
+  "claimed_share": "1.0"
+}

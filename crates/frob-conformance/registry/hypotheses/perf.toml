@@ -1,0 +1,82 @@
+# Performance-program pre-registered stage-share and coverage predictions (N36p1-02, §36.9).
+# Schema: frob.perf.hypotheses/1 (strict frob_core::registry::toml subset; zero TOML floats).
+#
+# Distinct from `crates/frob-conformance/registry/hypotheses.toml` (N00-10 ten-fold verdict
+# register). Every entry here carries an `H-TIME-` or `H-COV-` identifier, evidence class
+# `Estimated` (prediction), and must be registered before its settling measurement lands.
+# Immutable after registration: only `outcome` and `measured` may transition once from
+# `unmeasured` (scored by N36-15 after N21a-27 and BD-214 record measurements).
+
+schema = "frob.perf.hypotheses/1"
+
+[[entry]]
+id = "H-TIME-1"
+statement = "Share of our world-step in the constraint solve (stage 8)"
+predicted = { kind = "interval", low = "0.40", high = "0.60" }
+measure = "stage_share"
+settled_by = { measurement = "The M2 profile (N21a-27), Q and H at 8,192 worlds, each backend", bead = "N21a-27" }
+registered_at = { seq = 1, commit = "faca7903" }
+outcome = "unmeasured"
+measured = ""
+evidence_class = "Estimated"
+consequence = "The optimization pass re-ranks its levers; the solve remedies lose or gain priority"
+
+[[entry]]
+id = "H-TIME-2"
+statement = "Share in collision (stages 2 to 5) once worlds sample a scene distance field"
+predicted = { kind = "interval", low = "0.15", high = "0.25" }
+measure = "stage_share"
+settled_by = { measurement = "The M2 profile on a scene workload (N21a-27)", bead = "N21a-27" }
+registered_at = { seq = 2, commit = "faca7903" }
+outcome = "unmeasured"
+measured = ""
+evidence_class = "Estimated"
+consequence = "The scene-sampling kernels become the first target if above 0.25"
+
+[[entry]]
+id = "H-TIME-3"
+statement = "Share in dynamics terms (stage 6)"
+predicted = { kind = "interval", low = "0.10", high = "0.20" }
+measure = "stage_share"
+settled_by = { measurement = "The M2 profile (N21a-27), Q and H at 8,192 worlds", bead = "N21a-27" }
+registered_at = { seq = 3, commit = "faca7903" }
+outcome = "unmeasured"
+measured = ""
+evidence_class = "Estimated"
+consequence = "Bounds what design-specialized recursions could gain"
+
+[[entry]]
+id = "H-TIME-4"
+statement = "Physics as a share of our full environment step"
+predicted = { kind = "none", context = "under one third on an incumbent" }
+measure = "stage_share"
+settled_by = { measurement = "The full-step and physics rows of the M2 profile (N21a-27)", bead = "N21a-27" }
+registered_at = { seq = 4, commit = "faca7903" }
+outcome = "unmeasured"
+measured = ""
+evidence_class = "Estimated"
+consequence = "Sets the non-physics overhead against its 25% tolerance"
+
+[[entry]]
+id = "H-COV-1"
+statement = "Share of device world-seconds a referee sampler covers"
+predicted = { kind = "interval", low = "0.001", high = "0.024", note = "over device rates from 1,000 world-seconds per second upward, at rho of 0.2 to 1.0 on 24 cores" }
+measure = "coverage_share"
+settled_by = { measurement = "The measured rho per core and the measured shadow share (BD-214)", bead = "BD-214" }
+registered_at = { seq = 5, commit = "faca7903" }
+outcome = "unmeasured"
+measured = ""
+evidence_class = "Estimated"
+consequence = "If rho is below 0.2 the share falls below 0.1% and the sampler's coverage figure says so"
+
+[[entry]]
+id = "H-COV-2"
+statement = "batch-cpu can shadow a tenth or more of humanoid device worlds"
+predicted = { kind = "lower_bound", low = "0.10", high = "1.0", note = "at least 0.10 (0.16 at the tolerances: 275k / 1.7M world-steps/s)" }
+measure = "rate_ratio"
+settled_by = { measurement = "The measured batch-cpu humanoid rate against the measured device rate (BD-214)", bead = "BD-214" }
+registered_at = { seq = 6, commit = "faca7903" }
+outcome = "unmeasured"
+measured = ""
+evidence_class = "Estimated"
+consequence = "batch-cpu shadowing is not built out as a coverage tier"

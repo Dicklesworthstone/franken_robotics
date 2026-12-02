@@ -50,6 +50,10 @@ name = "open_questions"
 path = "examples/open_questions.rs"
 
 [[example]]
+name = "perf"
+path = "examples/perf.rs"
+
+[[example]]
 name = "pilots"
 path = "examples/pilots.rs"
 

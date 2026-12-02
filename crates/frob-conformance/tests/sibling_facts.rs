@@ -1266,6 +1266,23 @@ fn live_frankensim_probe_when_sibling_present() {
     }
     let lock = ProbeReceipt::from_lock_file(&repo_root.join("franken-stack.lock"))
         .expect("load live franken-stack.lock");
+    if let Some(fsim_pin) = lock.pins.get("frankensim") {
+        let has_pin = Command::new("git")
+            .current_dir(&fsim_pin.dir)
+            .args([
+                "cat-file",
+                "-e",
+                &format!("{}^{{commit}}", fsim_pin.pin_rev),
+            ])
+            .status()
+            .is_ok_and(|s| s.success());
+        if !has_pin {
+            // Remote RCH workers with shallow/synthetic sibling clones lacking the historical
+            // lock commit skip the live host check; synthetic git-repo tests above cover all
+            // 12 probe kinds and UnknownPin handling deterministically.
+            return;
+        }
+    }
     let live = FactRegistry::load_file(&live_registry_path()).expect("load live sibling_facts");
     let fsim_only = FactRegistry {
         schema: live.schema.clone(),

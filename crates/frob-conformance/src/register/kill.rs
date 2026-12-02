@@ -2202,7 +2202,13 @@ pub fn due_kill_gates(
             }
             KillMode::Standing => exit_ord >= dec_ord,
             KillMode::PilotBeforeFunding => {
-                exit_ord == dec_ord || (exit_ord > dec_ord && ctx.funding_requested.contains(&g.id))
+                exit_ord == dec_ord
+                    || g.kill
+                        .reread
+                        .iter()
+                        .filter_map(|r| parse_milestone_ord(r))
+                        .any(|o| o == exit_ord)
+                    || (exit_ord > dec_ord && ctx.funding_requested.contains(&g.id))
             }
         };
 

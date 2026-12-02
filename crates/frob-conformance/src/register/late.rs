@@ -602,22 +602,54 @@ pub fn check_no_truncated_brief(register: &Register, plan_text: &str) -> Vec<Str
         let actual_t = g.kill.trigger.as_deref().unwrap_or("");
         let actual_f = g.kill.fallback.as_deref().unwrap_or("");
         match extract_kill_texts_from_plan(kid, &g.section, &plan_lines, &sec_map) {
-            Ok((exp_t, exp_f)) => {
-                if actual_t != exp_t {
-                    findings.push(format!(
-                        "{kid}: trigger differs from defining §{} statement (RC-34; len {} vs {})",
-                        g.section,
-                        actual_t.len(),
-                        exp_t.len()
-                    ));
+            Ok((mut exp_t, mut exp_f)) => {
+                // Replay any committed trigger/fallback amendments starting from the full defining
+                // subsection text (e.g. KILL-LOOPELIM's AMD-0018 adding the pilot clause, N40-29).
+                let mut replay_ok = true;
+                for amd in register.amendments.iter().filter(|a| a.gate == kid) {
+                    match amd.field {
+                        AmendmentField::Trigger => {
+                            if amd.old != exp_t {
+                                findings.push(format!(
+                                    "{kid}: trigger amendment `{}` `old` differs from defining §{} statement (RC-34)",
+                                    amd.id, g.section
+                                ));
+                                replay_ok = false;
+                                break;
+                            }
+                            exp_t = amd.new.clone();
+                        }
+                        AmendmentField::Fallback => {
+                            if amd.old != exp_f {
+                                findings.push(format!(
+                                    "{kid}: fallback amendment `{}` `old` differs from defining §{} statement (RC-34)",
+                                    amd.id, g.section
+                                ));
+                                replay_ok = false;
+                                break;
+                            }
+                            exp_f = amd.new.clone();
+                        }
+                        _ => {}
+                    }
                 }
-                if actual_f != exp_f {
-                    findings.push(format!(
-                        "{kid}: fallback differs from defining §{} statement (RC-34; len {} vs {})",
-                        g.section,
-                        actual_f.len(),
-                        exp_f.len()
-                    ));
+                if replay_ok {
+                    if actual_t != exp_t {
+                        findings.push(format!(
+                            "{kid}: trigger differs from defining §{} statement (RC-34; len {} vs {})",
+                            g.section,
+                            actual_t.len(),
+                            exp_t.len()
+                        ));
+                    }
+                    if actual_f != exp_f {
+                        findings.push(format!(
+                            "{kid}: fallback differs from defining §{} statement (RC-34; len {} vs {})",
+                            g.section,
+                            actual_f.len(),
+                            exp_f.len()
+                        ));
+                    }
                 }
             }
             Err(e) => findings.push(format!("{kid}: {e}")),

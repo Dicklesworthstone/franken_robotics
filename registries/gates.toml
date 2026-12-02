@@ -9537,18 +9537,19 @@ trigger = "the pilot's falsifier holds; or the measured lower bound is below 1.1
 fallback = "the masked lockstep solve of §16.6 alone, with the ℓ counters kept in the disclosure block of §36.7."
 decided = "M2"
 mode = "pilot-before-funding"
-reads = ["GATE-KIN-08"]
+reads = ["PILOT-KIN-13", "GATE-KIN-08"]
 
 [[gate]]
 id = "KILL-LOOPELIM"
 kind = "kill"
 section = "16.22"
 consumers = []
-trigger = "The parity part of GATE-KIN-11 fails on any archetype loop after one repair cycle; or the recognizer matches fewer than half of the closures in the archetype library"
+trigger = "The parity part of GATE-KIN-11 fails on any archetype loop after one repair cycle; or the recognizer matches fewer than half of the closures in the archetype library; or the pilot's falsifier holds"
 fallback = "Compliant equality rows on the lockstep tiers and bilateral rows under the transactional profiles, as in §16.12"
 decided = "M2"
-mode = "exit"
-reads = ["GATE-KIN-11"]
+mode = "pilot-before-funding"
+reads = ["PILOT-KIN-10", "GATE-KIN-11"]
+reread = ["M3"]
 
 [[gate]]
 id = "KILL-ANCESTOR"
@@ -9559,7 +9560,7 @@ trigger = "The pilot's falsifier holds; or the device gain is below 1.15 on the 
 fallback = "The dense path for 18 to about 60 coordinates as in §16.6; the tree route only where KILL-TREEOP leaves it"
 decided = "M2"
 mode = "pilot-before-funding"
-reads = ["GATE-KIN-12", "KILL-TREEOP"]
+reads = ["PILOT-KIN-11", "GATE-KIN-12", "KILL-TREEOP"]
 
 [[gate]]
 id = "KILL-LIMBKERNEL"
@@ -9570,7 +9571,8 @@ trigger = "the pilot's falsifier holds; or coverage is below 80% with 16 archety
 fallback = "the table-driven kernel for every design, per-design specialization for survivors under §17.9's own gate, and the limb port interface kept for the tree-operator route and the per-limb caches of §14.6."
 decided = "M2"
 mode = "pilot-before-funding"
-reads = ["GATE-PHYLUM-09"]
+reads = ["PILOT-LIMBKERNEL-01", "GATE-PHYLUM-09"]
+reread = ["M3"]
 
 [[gate]]
 id = "KILL-MPCRECORD"
@@ -9626,6 +9628,7 @@ fallback = "ADR-AUTOPSY-04 as first written: attribution in double precision onl
 decided = "M3"
 mode = "exit"
 reads = ["GATE-AUTOPSY-09"]
+scope_kind = "backend"
 
 [[gate]]
 id = "KILL-REPLAYPACK"
@@ -9658,7 +9661,7 @@ trigger = "GATE-SENS-17 fails on both counts, or the pilot attributes under a fi
 fallback = "`sense.visibility` stays as a report and a stage-7 check; mounts are not optimizer variables"
 decided = "M4"
 mode = "exit"
-reads = ["GATE-SENS-17"]
+reads = ["PILOT-SENSE-02", "GATE-SENS-17"]
 
 [[gate]]
 id = "KILL-AUGUR-BRACKET"
@@ -9703,7 +9706,7 @@ trigger = "The pilot shows no crossing; or at GATE-ATEL-18 regret at equal compu
 fallback = "Fixed-budget scores, with the saturation index printed as a description and no escalation rule"
 decided = "M4"
 mode = "pilot-before-funding"
-reads = ["GATE-ATEL-18"]
+reads = ["PILOT-BUDGETCURVE-01", "GATE-ATEL-18"]
 
 [[gate]]
 id = "KILL-FREEPERIOD"
@@ -9725,7 +9728,7 @@ trigger = "the pilot's falsifier holds after one repair cycle, or cycle enumerat
 fallback = "no switching verdict is issued; multi-mode gaits are tested by finite-disturbance recovery over sampled admitted sequences, class `Tested`, and the per-mode multipliers carry the flag `single-mode-only`."
 decided = "M4"
 mode = "pilot-before-funding"
-reads = ["GATE-GAIT-05"]
+reads = ["PILOT-STRIDESEQ-01", "GATE-GAIT-05"]
 
 [[gate]]
 id = "KILL-COUPLING"
@@ -9749,7 +9752,7 @@ trigger = "the pilot's falsifier fires; or GATE-KIN-10 fails after one repair cy
 fallback = "the paired stencil of §17.13 where its own gate holds, otherwise rank-based search; the response batches of §18.5 keep supplying adjoint columns at a single state."
 decided = "M6"
 mode = "pilot-before-funding"
-reads = ["GATE-KIN-10"]
+reads = ["PILOT-KIN-14", "GATE-KIN-10"]
 
 [[gate]]
 id = "KILL-FARFIELD"
@@ -9760,7 +9763,7 @@ trigger = "one digest mismatch that survives a repair cycle; or the pilot's fals
 fallback = "the full-replay forks of §27.3, which are exact and need no dependency tracking."
 decided = "M6"
 mode = "pilot-before-funding"
-reads = ["GATE-HAB-15"]
+reads = ["PILOT-FARFIELD-01", "GATE-HAB-15"]
 
 [[gate]]
 id = "KILL-SOILLIFT"
@@ -9771,7 +9774,7 @@ trigger = "the pilot's falsifier holds; or more than 1% of calibration trajector
 fallback = "`mpc-sample` on the compiled model, as §22.8 specifies; no lifted model is offered for any other regime."
 decided = "M6"
 mode = "pilot-before-funding"
-reads = ["GATE-REFLEX-10"]
+reads = ["PILOT-SOILLIFT-01", "GATE-REFLEX-10"]
 
 [[gate]]
 id = "KILL-SHORTGRAD"
@@ -9782,7 +9785,7 @@ trigger = "The pilot's falsifier fires, or the gate fails after one repair cycle
 fallback = "PPO with the paired stencil of §17.13 where that passes its own gate; otherwise derivative-free search over φ"
 decided = "M6"
 mode = "pilot-before-funding"
-reads = ["GATE-CORTEX-22"]
+reads = ["PILOT-SHORTGRAD-01", "GATE-CORTEX-22"]
 
 [[gate]]
 id = "KILL-INTERACT"
@@ -9964,3 +9967,13 @@ new = "Planted single causes: the planted factor ranks first in at least 90% of 
 reason = "Subsection §27.19 (The single-precision attribution lane; GATE-AUTOPSY-09) amends GATE-AUTOPSY-03 before any measurement to link the single-precision <= 1 s lane clause explicitly to GATE-AUTOPSY-09 (N40-10 step 4)."
 date = "2026-12-02T09:15:00Z"
 commit = "69ff5364c5f1c3db1d4b1a02f30cce848ffd5431"
+
+[[amendment]]
+id = "AMD-0018"
+gate = "KILL-LOOPELIM"
+field = "trigger"
+old = "The parity part of GATE-KIN-11 fails on any archetype loop after one repair cycle; or the recognizer matches fewer than half of the closures in the archetype library"
+new = "The parity part of GATE-KIN-11 fails on any archetype loop after one repair cycle; or the recognizer matches fewer than half of the closures in the archetype library; or the pilot's falsifier holds"
+reason = "Four-bar closure elimination has a pre-funding pilot (PILOT-KIN-10, N16c-29) whose falsifier ends the mechanism before it is built (decided at point A by N16cp3-02). This amendment adds the pilot clause to KILL-LOOPELIM's trigger before any receipt of PILOT-KIN-10 or GATE-KIN-11, adding a way to stop and removing none (N40-29 step 3)."
+date = "2026-12-02T12:25:00Z"
+commit = "b9fb2996410018ef1481a8b5c9e7a0c7b4c55c17"

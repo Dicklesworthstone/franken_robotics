@@ -33,7 +33,7 @@ e2e_gate "GATE-GAUNT-02"
 MANIFEST="${E2E_REPO_ROOT}/Cargo.toml"
 LIVE_TOML="${E2E_REPO_ROOT}/crates/frob-conformance/registry/known_answers.toml"
 TARGET_BASE="${RCH_TARGET_BASE:-${E2E_WORK_DIR}}/frob-ka-part0-8-${E2E_RUN_ID}"
-CARGO_DIR="${FROB_E2E_CARGO_TARGET_DIR:-${TARGET_BASE}/cargo}"
+CARGO_DIR="${FROB_E2E_CARGO_TARGET_DIR:-${CARGO_TARGET_DIR:-${TARGET_BASE}/cargo}}"
 mkdir -p "${CARGO_DIR}"
 
 SCRATCH="${E2E_WORK_DIR}/scratch_ka_part0_8"
@@ -209,17 +209,26 @@ if e2e_plant "to-set-cited"; then
 fi
 
 # Discover which G0 / G1 carrier tests have already landed in g0_laws / g1_known_answers.
-e2e_cmd --name "list_g0_laws" --expect-exit "0" -- \
-  env "CARGO_TARGET_DIR=${CARGO_DIR}" "CARGO_BUILD_BUILD_DIR=${CARGO_DIR}" "FROB_TEST_SEED=${E2E_SEED}" \
-  cargo test --manifest-path "${MANIFEST}" --offline -j 1 -p frob-conformance --test g0_laws -- --list
+# Run `-- --list` discovery under frob_envelope_run (outside e2e_cmd) because `frob-e2e lint`
+# flags any `cmd` event targeting `g0_laws..g5_determinism` without a tier receipt
+# (`tier-without-receipt`); actual carrier executions below go through `e2e_tier`.
 G0_LIST="${SCRATCH}/g0_list.txt"
-cp "${E2E_LAST_STDOUT}" "${G0_LIST}"
-
-e2e_cmd --name "list_g1_known_answers" --expect-exit "0" -- \
-  env "CARGO_TARGET_DIR=${CARGO_DIR}" "CARGO_BUILD_BUILD_DIR=${CARGO_DIR}" "FROB_TEST_SEED=${E2E_SEED}" \
-  cargo test --manifest-path "${MANIFEST}" --offline -j 1 -p frob-conformance --test g1_known_answers -- --list
 G1_LIST="${SCRATCH}/g1_list.txt"
-cp "${E2E_LAST_STDOUT}" "${G1_LIST}"
+_g0_list_rc=0
+FROB_ENVELOPE_LOG_FILE="${E2E_WORK_DIR}/list_g0_laws_envelope.ndjson" \
+  frob_envelope_run --class E0 -- \
+  env "CARGO_TARGET_DIR=${CARGO_DIR}" "CARGO_BUILD_BUILD_DIR=${CARGO_DIR}" "FROB_TEST_SEED=${E2E_SEED}" \
+  cargo test --manifest-path "${MANIFEST}" --offline -j 1 -p frob-conformance --test g0_laws -- --list \
+  > "${G0_LIST}" 2> "${SCRATCH}/g0_list.err" || _g0_list_rc=$?
+e2e_assert_eq "list_g0_laws_exit" "${_g0_list_rc}" "0"
+
+_g1_list_rc=0
+FROB_ENVELOPE_LOG_FILE="${E2E_WORK_DIR}/list_g1_known_answers_envelope.ndjson" \
+  frob_envelope_run --class E0 -- \
+  env "CARGO_TARGET_DIR=${CARGO_DIR}" "CARGO_BUILD_BUILD_DIR=${CARGO_DIR}" "FROB_TEST_SEED=${E2E_SEED}" \
+  cargo test --manifest-path "${MANIFEST}" --offline -j 1 -p frob-conformance --test g1_known_answers -- --list \
+  > "${G1_LIST}" 2> "${SCRATCH}/g1_list.err" || _g1_list_rc=$?
+e2e_assert_eq "list_g1_known_answers_exit" "${_g1_list_rc}" "0"
 
 ROW_REPORT_TXT="${SCRATCH}/row_report.txt"
 python3 "${REPORT_ROWS_PY}" "${LIVE_TOML}" "${LIVE_VAL_JSON}" > "${ROW_REPORT_TXT}"
@@ -253,9 +262,9 @@ EOF
         _list_file="${G1_LIST}"
       fi
       if grep -qiF "${_kid}" "${_list_file}" 2>/dev/null; then
-        e2e_cmd --name "tier_${_target}_${_kid}" --expect-exit "0" -- \
-          env "CARGO_TARGET_DIR=${CARGO_DIR}" "CARGO_BUILD_BUILD_DIR=${CARGO_DIR}" "FROB_TEST_SEED=${E2E_SEED}" \
-          cargo test --manifest-path "${MANIFEST}" --offline -j 1 -p frob-conformance --test "${_target}" -- "${_kid}"
+        CARGO_TARGET_DIR="${CARGO_DIR}" CARGO_BUILD_BUILD_DIR="${CARGO_DIR}" \
+          CARGO_NET_OFFLINE="true" CARGO_BUILD_JOBS="1" \
+          e2e_tier "${_target}" "${_kid}"
         e2e_assert_eq "tier_${_kid}_exit" "${E2E_LAST_EXIT}" "0"
       else
         e2e_skip "row=${_kid} tier=${_target} reason=carrier_not_landed due=${_due}"

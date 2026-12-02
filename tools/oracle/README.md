@@ -52,3 +52,15 @@ python scripts/admission/check_robot_dynamics.py --checkout ../menagerie --robot
 Each file begins with one UTF-8 JSON line followed by a dense little-endian binary64 payload. Configuration rows contain `qpos`, `qvel`, then generalized applied force in native coordinate order. Velocity and force limits accept either one absolute bound or one per velocity coordinate. Free-base translations and unbounded slides stay at their model reference values. Free orientations are sampled uniformly on SO(3), limited scalar joints within their declared intervals, and unbounded hinges over one turn. The seed fixes the stream and the binary file fixes the inputs for both captures.
 
 FK rows contain one position and one wxyz orientation per robot body in body-ID order. FD rows contain accelerations per velocity coordinate, including gravity and model passive forces, with contacts, constraints and actuators disabled. The fixture headers give the column layout, units, model commit, input and code hashes, engine digest and admission status. Scratch captures are available while the oracle is undergoing admission. Publishing fixtures under `tests/fixtures/oracle/` requires the admitted registry row.
+
+## Contact trajectories
+
+Capture the two N18a-20 reference experiments using the same pinned engine. Each fixture contains 1,001 samples at 1 ms intervals, from release through rest. At every sample the ground reaction, depth, contact count, body position and linear velocity refer to the same instant. Forces are in world coordinates and act on the moving body.
+
+```sh
+out=$(mktemp -d)
+python tools/oracle/mujoco-c-f64/capture_contact.py --case box-slide --pin 3.2.7 --out "$out/box.fixture"
+python tools/oracle/mujoco-c-f64/capture_contact.py --case sphere-rest --pin 3.2.7 --out "$out/sphere.fixture"
+```
+
+The 1 kg box slides diagonally from 2 m/s on a surface with friction coefficient 0.8. The pinned solver intermittently separates the box from the plane after release. Its 40–160 ms deceleration is 8.040 m/s², outside the 1% target around μg = 7.848 m/s². The recorded contact impulse explains the velocity change. Full travel is 0.25410 m, within 0.3% of the constant-load prediction. The header reports both measurements so comparisons can distinguish them. In the second scene, the 2 kg sphere falls 50 mm before contact. Its settled penetration is 0.3924 mm at 19.62 N. Both are solver references for comparison with another implementation.

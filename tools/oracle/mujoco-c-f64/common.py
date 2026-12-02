@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -102,6 +103,44 @@ def model_key(row):
     return {k: row[k] for k in ("name", "commit", "path", "entry")}
 
 
+def publication(path, canonical_path):
+    """Return the registry status, enforcing admission for repository outputs."""
+    oracle = next(r for r in tomllib.loads(REGISTER.read_text())["oracle"] if r["id"] == "mujoco-c-f64")
+    status = oracle["admission"]["status"]
+    if path.resolve().is_relative_to(FIXTURES.resolve()):
+        if status != "admitted":
+            raise ValueError("repository fixture publication requires an admitted oracle; use scratch for a trial capture")
+        if canonical_path is None or path.resolve() != canonical_path.resolve():
+            raise ValueError("repository fixtures require the canonical input and filename")
+    return status
+
+
+def write_capture(path, header, payload):
+    def write():
+        payload.seek(0)
+        with new_file(path) as output:
+            output.write(line(header))
+            shutil.copyfileobj(payload, output, length=1024 * 1024)
+
+    if path.resolve().is_relative_to(FIXTURES.resolve()):
+        import fcntl
+        with (FIXTURES / "CAPTURES.log").open("ab+") as log:
+            fcntl.flock(log, fcntl.LOCK_EX)
+            write()
+            start = log.seek(0, os.SEEK_END)
+            try:
+                log.write(line({"path": str(path.resolve().relative_to(FIXTURES.resolve())),
+                                "data_sha256": header["data_sha256"], "pin": header["pin"],
+                                "captured": header["captured"]}))
+                log.flush()
+            except OSError:
+                log.truncate(start)
+                path.unlink()
+                raise
+    else:
+        write()
+
+
 def load_states(path, model, row):
     width = model.nq + 2 * model.nv
     with path.open("rb") as handle:
@@ -137,15 +176,9 @@ def capture(args, script, fixture_kind, layout, evaluate):
     version, native_digest = checked_version(args.pin)
     model, row, model_hash = load_robot(args)
     states, config_hash = load_states(args.configs, model, row)
-    oracle = next(r for r in tomllib.loads(REGISTER.read_text())["oracle"] if r["id"] == "mujoco-c-f64")
-    published = args.out.resolve().is_relative_to(FIXTURES.resolve())
-    if published:
-        if oracle["admission"]["status"] != "admitted":
-            raise ValueError("repository fixture publication requires an admitted oracle; use scratch for a trial capture")
-        name = f"{fixture_kind}.{version}.{row['commit'][:12]}.fixture"
-        expected = (FIXTURES / args.robot / name).resolve()
-        if args.models.resolve() != MODELS.resolve() or args.out.resolve() != expected:
-            raise ValueError("repository fixtures require the canonical model record and filename")
+    name = f"{fixture_kind}.{version}.{row['commit'][:12]}.fixture"
+    expected = FIXTURES / args.robot / name if args.models.resolve() == MODELS.resolve() else None
+    status = publication(args.out, expected)
     columns, conventions = layout(model)
     data = mujoco.MjData(model)
     with tempfile.TemporaryFile() as payload:
@@ -163,7 +196,7 @@ def capture(args, script, fixture_kind, layout, evaluate):
         header = {
             "schema": "frob.oracle.fixture/1", "oracle": "mujoco-c-f64", "kind": "oracle",
             "fixture_kind": fixture_kind, "robot": args.robot, "pin": version, "native_sha256": native_digest,
-            "admission_at_capture": oracle["admission"]["status"], "claim": "parity",
+            "admission_at_capture": status, "claim": "parity",
             "captured": datetime.now(timezone.utc).date().isoformat(), "count": len(states),
             "model_commit": row["commit"], "model_licence": {"spdx": row["spdx"], "text_sha256": row["text_sha256"]},
             "environment": {"system": platform.system(), "machine": platform.machine(), "numpy": np.__version__},
@@ -174,31 +207,7 @@ def capture(args, script, fixture_kind, layout, evaluate):
             "tolerance_note": "Binary64 reference values; consuming parity tests define tolerances.",
             "data_sha256": hasher.hexdigest(),
         }
-        payload.seek(0)
-        def write_fixture(output):
-            output.write(line(header))
-            while chunk := payload.read(1024 * 1024):
-                output.write(chunk)
-        if published:
-            import fcntl
-            # Serialize a fixture and its append-only publication record.
-            with (FIXTURES / "CAPTURES.log").open("ab+") as log:
-                fcntl.flock(log, fcntl.LOCK_EX)
-                with new_file(args.out) as output:
-                    write_fixture(output)
-                start = log.seek(0, os.SEEK_END)
-                try:
-                    log.write(line({"path": str(args.out.resolve().relative_to(FIXTURES.resolve())),
-                                    "data_sha256": header["data_sha256"], "pin": version,
-                                    "captured": header["captured"]}))
-                    log.flush()
-                except OSError:
-                    log.truncate(start)
-                    args.out.unlink()
-                    raise
-        else:
-            with new_file(args.out) as output:
-                write_fixture(output)
+        write_capture(args.out, header, payload)
     print(header["data_sha256"])
 
 

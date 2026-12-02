@@ -937,6 +937,33 @@ fn validate_gate_row(
         ));
     }
 
+    // Name-collision guard (`N40-10` step 5, RC-35): KILL-EXPODOMAIN is Arena's (§24.22),
+    // not Sensorium's KILL-EXPOSURE (§20.21).
+    if g.id == "KILL-EXPODOMAIN" && g.section != "24.22" {
+        out.push(Violation::schema(
+            "kill-name-collision",
+            Some(g.id.clone()),
+            Some("section"),
+            format!(
+                "KILL-EXPODOMAIN belongs to Arena (§24.22), not §{} (KILL-EXPOSURE is Sensorium's §20.21; RC-35)",
+                g.section
+            ),
+            "set KILL-EXPODOMAIN `section` to \"24.22\" or use KILL-EXPOSURE for Sensorium §20.21",
+        ));
+    }
+    if g.id == "KILL-EXPOSURE" && g.section != "20.21" {
+        out.push(Violation::schema(
+            "kill-name-collision",
+            Some(g.id.clone()),
+            Some("section"),
+            format!(
+                "KILL-EXPOSURE belongs to Sensorium (§20.21), not §{} (KILL-EXPODOMAIN is Arena's §24.22; RC-35)",
+                g.section
+            ),
+            "set KILL-EXPOSURE `section` to \"20.21\" or use KILL-EXPODOMAIN for Arena §24.22",
+        ));
+    }
+
     // Kill rows measure nothing (rule 3 does not apply to kill rows).
     if g.is_kill() {
         return;

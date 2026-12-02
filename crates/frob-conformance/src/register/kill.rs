@@ -1021,6 +1021,23 @@ fn validate_single_kill_row(
 
     let eff_decided = effective_decided_milestone(g, register);
 
+    // Every committed late-subsection kill row must carry an explicit `decided` milestone (`N40-10`
+    // step 3, RC-43), and no kill row may lack both an explicit `decided` and a neighbour milestone.
+    if kf.decided.as_deref().is_none_or(|s| s.trim().is_empty())
+        && (crate::register::late::LATE_KILL_IDS.contains(&g.id.as_str()) || eff_decided.is_none())
+    {
+        out.push(Violation::schema(
+            "kill-missing-decided",
+            Some(g.id.clone()),
+            Some("decided"),
+            format!(
+                "kill row `{}` has no `decided` milestone (RC-43)",
+                g.id
+            ),
+            "set `decided` to the decision exit milestone (M0..M8) fixed by the defining row or neighbour rule",
+        ));
+    }
+
     // `reread` exits must each be strictly later than `decided`.
     if let Some(ref dec_m) = eff_decided
         && let Some(dec_ord) = parse_milestone_ord(dec_m)

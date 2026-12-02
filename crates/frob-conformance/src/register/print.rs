@@ -982,6 +982,7 @@ pub struct RegisterRow {
     /// `None` only on kill rows.
     pub claim: Option<ClaimKind>,
     pub section: String,
+    pub consumers: Vec<String>,
     pub threshold: String,
     pub milestone: String,
     pub recurring: bool,
@@ -1029,7 +1030,7 @@ const PRINT_CONVERGENCE_TABLES: &[(&str, &[&str])] = &[
     ("Tether (§32)", &["TETHER"]),
     ("Safety, security and privacy (§37)", &["SAFE"]),
     ("Workspace (§34)", &["WS"]),
-    ("Gauntlet (§38)", &["GAUNT"]),
+    ("Verification program (§38)", &["GAUNT"]),
 ];
 
 /// Foundation order of the admission tables (§40.2).
@@ -1218,6 +1219,19 @@ pub fn parse_register_view(bytes: &[u8]) -> Result<RegisterView, StatusTableErro
             None => inferred_kind(&id).to_owned(),
         };
         let section = view_str(tbl, "section", &ctx)?.unwrap_or("").to_owned();
+        let consumers = match tbl.get("consumers") {
+            None => Vec::new(),
+            Some(Value::Array(citems)) => extract_str_list(citems, "consumers", &ctx, true)?,
+            Some(other) => {
+                return Err(StatusTableError::new(
+                    &ctx,
+                    format!(
+                        "`consumers` expected array of strings, found {}",
+                        other.type_name()
+                    ),
+                ));
+            }
+        };
 
         if kind == "kill" {
             let decided = match view_str(tbl, "decided", &ctx)? {
@@ -1235,6 +1249,7 @@ pub fn parse_register_view(bytes: &[u8]) -> Result<RegisterView, StatusTableErro
                 kind,
                 claim: None,
                 section,
+                consumers,
                 threshold: String::new(),
                 milestone: decided,
                 recurring: false,
@@ -1281,6 +1296,7 @@ pub fn parse_register_view(bytes: &[u8]) -> Result<RegisterView, StatusTableErro
             kind,
             claim: Some(claim),
             section,
+            consumers,
             threshold: view_str(tbl, "threshold", &ctx)?.unwrap_or("").to_owned(),
             milestone,
             recurring: view_bool(tbl, "recurring", &ctx)?.unwrap_or(false),
@@ -1410,15 +1426,32 @@ fn push_gate_table(out: &mut String, rows: &[&RegisterRow]) {
         let status =
             latest_register_part(row).map_or_else(|| "open".to_owned(), register_part_label);
         let claim = row.claim.map_or("—", ClaimKind::as_str);
+        let defined_in = if row.consumers.is_empty() {
+            format!("§{}", row.section)
+        } else {
+            let comps = row
+                .consumers
+                .iter()
+                .map(|c| {
+                    if c.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+                        format!("§{c}")
+                    } else {
+                        c.clone()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("§{} (complement: {comps})", row.section)
+        };
         out.push_str(&format!(
-            "| {} | {} | {} | {} | {} | {} | §{} |\n",
+            "| {} | {} | {} | {} | {} | {} | {} |\n",
             escape_md_cell(&row.id),
             escape_md_cell(claim),
             escape_md_cell(&earliest),
             escape_md_cell(&parts),
             escape_md_cell(&status),
             escape_md_cell(&row.threshold),
-            escape_md_cell(&row.section),
+            escape_md_cell(&defined_in),
         ));
     }
 }

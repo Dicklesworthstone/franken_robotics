@@ -83,7 +83,7 @@ kind = "convergence"
 claim = "known-answer"
 claim_id = "INV-GAUNT-06"
 section = "38.15"
-threshold = "Status accounting: the README table equals a fresh generation from gates.toml; a planted self-certification and a planted PASS with an uncaught control are each refused"
+threshold = "Status accounting: the README table equals a fresh generation from `gates.toml`; a planted self-certification and a planted PASS with an uncaught control are each refused"
 milestone = "M0"
 recurring = true
 tier = ["G0:host"]
@@ -3505,7 +3505,8 @@ kind = "convergence"
 claim = "performance"
 claim_id = "GATE-CORTEX-05"
 section = "23.23"
-threshold = "Wall-clock to the return threshold of GATE-CORTEX-01 on one RTX 4090 is at most 1.25 times an incumbent's wall-clock for the comparable task, re-measured on the same card under the disclosure block of §36. Published context: about 410 s. This is parity, not advantage."
+consumers = ["23.27"]
+threshold = "Wall-clock to the return threshold of GATE-CORTEX-01 on one RTX 4090 is at most 1.25 times an incumbent's wall-clock for the comparable task, re-measured on the same card under the disclosure block of §36. Published context: about 410 s. This is parity, not advantage. Every figure of the form \"time to a target\", including this gate's wall-clock to the return threshold, is an attainment claim that needs error control over every evaluation look that could have produced the crossing; a recorded score crossing alone is a descriptive event (its own gate is GATE-CORTEX-20)."
 milestone = "M2"
 tier = ["unassigned"]
 controls = []
@@ -4580,7 +4581,8 @@ kind = "convergence"
 claim = "known-answer"
 claim_id = "GATE-AUTOPSY-03"
 section = "27.17"
-threshold = "Planted single causes: the planted factor ranks first in at least 90% of 200 failures in double precision, and in the single-precision lane for windows of at most 1 s, and the top factor changes in at most 30% of cases under 10⁻⁷ perturbation; the agreement between ten one-at-a-time forks and the full coalition table is recorded."
+consumers = ["27.19"]
+threshold = "Planted single causes: the planted factor ranks first in at least 90% of 200 failures in double precision, and in the single-precision lane for windows of at most 1 s (GATE-AUTOPSY-09 gates that lane), and the top factor changes in at most 30% of cases under 10⁻⁷ perturbation; the agreement between ten one-at-a-time forks and the full coalition table is recorded."
 milestone = "M3"
 tier = ["unassigned"]
 controls = []
@@ -5705,6 +5707,7 @@ kind = "convergence"
 claim = "design-comparison"
 claim_id = "GATE-TETHER-01"
 section = "32.21"
+consumers = ["32.23"]
 threshold = "A fresh agent given only `robot-docs` completes 20 scripted studio tasks with at least 18 correct and no budget violation."
 milestone = "M3"
 tier = ["unassigned"]
@@ -5921,6 +5924,7 @@ kind = "convergence"
 claim = "design-comparison"
 claim_id = "GATE-TETHER-13"
 section = "32.21"
+consumers = ["32.23"]
 threshold = "A fresh agent with only `robot-docs` completes 10 scripted tasks of the mission session with at least 9 correct, no budget violation and no instruction taken from a poisoned import. Second arm: with `solve.run`, serial turns per accepted design fall by the pre-registered factor or KILL-SOLVE fires."
 milestone = "M4"
 tier = ["unassigned"]
@@ -8049,6 +8053,1748 @@ reads = ["GATE-TENFOLD-04", "GATE-TENFOLD-10"]
 reread = ["M7"]
 scope_kind = "cell"
 
+# -----------------------------------------------------------------------------
+# Late-subsection convergence gates (N40-10, §40.8 and §40.9: 73 added here;
+# GATE-GAUNT-05, -08 and -10 entered earlier by BD-025 -> 76 total)
+# -----------------------------------------------------------------------------
+
+[[gate]]
+id = "GATE-WS-05"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "GATE-WS-05"
+section = "34.14"
+threshold = "A golden corpus of 10³ artifacts, including duplicates that differ only by escapes at depths 1 to 8, integers at 2⁵³ ± 1, non-printable identifiers, and decimals whose nearest double differs between parsers: every duplicate and every bad identifier is refused on both surfaces before a job identifier exists; canonical digests are identical across the four feature combinations; the mutant writer that serializes a library map fails under `preserve_order`."
+milestone = "M0"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M0"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-WS-06"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "GATE-WS-06"
+section = "33.17"
+threshold = "The mixed-wrench probe passes and its unconverted mutant fails; the planted sampler is rejected by rule P-12; `xtask check-deps` reports exactly one `serde_json` version per binary and fails a graph that adds `ftx-drape` to the core workspace; the Metal language version and the 64-bit atomic probe are recorded in the fingerprint."
+milestone = "M0"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M0"
+scope = "all rows but the sampler row"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate.part]]
+milestone = "M2"
+scope = "the sampler row"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-WS-07"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "GATE-WS-07"
+section = "41.5"
+threshold = "Each of the four planted instances raises its named signal in 100 of 100 runs; `xtask check-deps` resolves the graph with every feature group enabled and fails on the planted second pin; no row of the register lacks a planted instance."
+milestone = "M0"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M0"
+scope = "the two build rows"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate.part]]
+milestone = "M2"
+scope = "the sampler row"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate.part]]
+milestone = "M3"
+scope = "the suite row"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-WS-09"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "GATE-WS-09"
+section = "33.18"
+threshold = "Each of the six admission tests is recorded at the pin with its result: the roll-up of 31.96314202 kg; the refusal at 33 m and the agreement at 1 m to 10⁻¹², with the closed form returning ∓16.5 m; the signed motion witness for both transformer entry points; the arc fixture; the two `fs-sos` probes compared with exact evaluation; the two-plane ray fixture. A probe that now passes upstream is recorded as fixed and its interim posture is reviewed."
+milestone = "M0"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M0"
+scope = "all rows but rows 12 and 14"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate.part]]
+milestone = "M2"
+scope = "rows 12 and 14"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-GAUNT-02"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "GATE-GAUNT-02"
+section = "38.15"
+threshold = "Every row of Appendix M that is due at the milestone passes on its tier inside its tolerance, with a derivation file; no row with tolerance `to set` or control `none stated` is counted; the count of such rows is printed and is zero by M3 for rows due by M3"
+milestone = "M0"
+recurring = true
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M0"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-MARROW-06"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "GATE-MARROW-06"
+section = "13.11"
+threshold = "The spring fixture is exact to 10⁻¹² in double precision on the referee and within 10⁻⁵ relative on device tiers; snapshot, restore and teleport preserve k on 10⁴ random states; the mutant that omits k from the snapshot is caught by an energy jump of π² J; `sense.alias` returns the witness for a single-turn encoder and none for a multi-turn encoder."
+milestone = "M1"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M1"
+scope = "the referee rows"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate.part]]
+milestone = "M2"
+scope = "the device, teleport, fork and reset-cache rows"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-SKEL-11"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "GATE-SKEL-11"
+section = "14.17"
+threshold = "On 10³ random trees with fixed joints the folded model's mass, first moment and pseudo-inertia equal the sums over the unfolded links exactly in rationals and to 10⁻¹² relative in double precision; forward dynamics of the folded model and of the unfolded model with the joints held as constraints on the referee agree to 10⁻⁹; every named attachment resolves to the same world pose at 100 random configurations. The hand case is exact, and the mutant without the offset term fails it. The `g1-reduced-30` profile reports its omissions, sums to 31.96314202 kg, and the 320 N fixture passes on it and fails on the full import."
+milestone = "M1"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M1"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-SINEW-10"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "GATE-SINEW-10"
+section = "15.15"
+threshold = "The one-rotor table is exact: the envelope has one generator (1, 1) N·m, the command (1, −1) N·m is refused as outside the image, the reflected inertia is [[1, 1], [1, 1]] and the two energies are 0 J and 2 J; the diagonal mutant reports 1 J twice and fails. For 10³ random couplings with up to four motors and six joints the power τ_jointᵀ·q̇ equals τ_motorᵀ·θ̇ to 10⁻¹², and the mass matrix with pulled-back rotors equals the mass matrix of the model with explicit rotor coordinates to 10⁻¹⁰. The signed motion witness passes on every card of the catalog and fails on each card with its ratio negated."
+milestone = "M1"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M1"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-TRAC-12"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "GATE-TRAC-12"
+section = "18.20"
+threshold = "The arc fixture is detected on 1,000 of 1,000 seeded variants (radius 0.2 to 2 m, angle up to π, sphere radius 1 to 10 cm, an obstacle on the arc and outside the padded chord); the chord-only mutant fails the gate. On 10⁴ random two- and three-joint sweeps the bound of the second item contains 1,000 sampled path points per sweep with no exception. In the tunnelling audit (`contact.audit`) no missed contact is attributed to a broad-phase rejection."
+milestone = "M1"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M1"
+scope = "on the referee"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate.part]]
+milestone = "M2"
+scope = "on the transactional batch profile"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-AUGUR-31"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "GATE-AUGUR-31"
+section = "25.35"
+threshold = "Through the public verb the stance family returns 3/14 m under `adjustable` with the bilinear law, 1/2 m under `affine` with the symmetric law and a matching dual, and an exclusion for every b under `constant`. The bilinear law evaluated on a 121 × 61 grid of loads meets every balance equation and rating in exact rationals. The four vertex witnesses relabelled `affine` are rejected by `frob-verify`, and so is a certificate with no law object."
+milestone = "M1"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M1"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-AUGUR-32"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "GATE-AUGUR-32"
+section = "25.36"
+threshold = "Through the public verbs: δ = 1/50 is excluded with the alias pair and the partition of the probe axis; δ = 1/40 is included with p = 5/8; the minimum is returned as the root of 16·δ² + 41·δ − 1 with an enclosure no wider than 10⁻⁹ m and `attained: true`. The witness policy passes the 133,185 exact cases on the raw dynamics. A screen compiled for the gain set {1, 2} is refused on the interval [1, 2]."
+milestone = "M1"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M1"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-CHRON-14"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "GATE-CHRON-14"
+section = "29.22"
+threshold = "The three fixtures at 32, 64 and 2,000 Hz on `referee` and `strict`: constitutive dissipation of the resting block is exactly 0; sliding heat is within 0.1% of 4 W; impact loss is within 10⁻⁹ J of 2 J; a mutant that feeds algorithmic exchange into the film temperature is caught, because its temperature rise differs between 32 and 64 Hz by a factor of 2."
+milestone = "M1"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M1"
+scope = "on the referee"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate.part]]
+milestone = "M2"
+scope = "on the batch tiers"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-WS-08"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "GATE-WS-08"
+section = "47.4"
+threshold = "A release manifest with four planted cells is rejected on each: a device cell backed only by a CPU receipt; a device cell whose receipt records a fallback on one stage; a comparison cell whose incumbent figure is published and not re-measured; a cell whose study ended `inconclusive` and is listed as a capability."
+milestone = "M1"
+recurring = true
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M1"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-FID-09"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "GATE-FID-09"
+section = "38.17"
+threshold = "Every row is reproduced at its tolerance (times to 0.1 s; sinkage to 10⁻⁵ m in double precision; counts exact; admissions exact) and every negative control fails."
+milestone = "M1"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M1"
+scope = "rows 1, 3 and 5"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate.part]]
+milestone = "M4"
+scope = "row 2"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate.part]]
+milestone = "M8"
+scope = "row 4, with the continuation lane"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-GAUNT-04"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "GATE-GAUNT-04"
+section = "38.15"
+threshold = "Certifiers: every row of §38.12 meets its threshold; the certificate mutation corpus holds at least 1,000 mutants per proof kind with zero accepted"
+milestone = "M1"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M1"
+scope = "the checker"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate.part]]
+milestone = "M3"
+scope = "the lanes"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-GAUNT-09"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "GATE-GAUNT-09"
+section = "38.15"
+threshold = "Experiment form: every registered method experiment has the six parts of §38.4; the harness passes PO-GAUNT-01; a planted experiment with an unreachable verdict is refused"
+milestone = "M1"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M1"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-GAUNT-11"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "GATE-GAUNT-11"
+section = "38.18"
+threshold = "Every row is reproduced at its tolerance (single-precision rows bit-exact on every backend; rational rows exact; the root row to four significant figures in exact rational evaluation of α and γ) and every negative control fails."
+milestone = "M1"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M1"
+scope = "first rows"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-KIN-08"
+kind = "convergence"
+claim = "performance"
+claim_id = "GATE-KIN-08"
+section = "16.19"
+threshold = "Digests identical to the masked path on 1,000 episodes per backend under 100 random co-tenancies and queue capacities; overflow to the general lane at most 1% of world-steps on the standard battery; a mixed cohort with queues reaches at least 0.70 of its weighted homogeneous throughput; the 95% lower bound of the paired whole-step ratio against the masked path is at least 1.15 at the batch size named in the receipt."
+milestone = "M2"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M2"
+status = "blocked"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+detail = "claim-reading: N16c-05"
+
+[[gate]]
+id = "GATE-KIN-11"
+kind = "convergence"
+claim = "parity"
+claim_id = "GATE-KIN-11"
+section = "16.22"
+threshold = "The four known answers to 10⁻¹⁰ rad in double precision; reduced-coordinate forward dynamics within 10⁻⁹ relative of the bilateral-row solution on `referee` over 2 s; on the lockstep tiers in single precision the loop residual stays below 10⁻⁶ m for 10⁶ steps; the crossed-branch mutant and a loop driven through its toggle are both refused"
+milestone = "M2"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M2"
+status = "blocked"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+detail = "claim-reading: N16c-05"
+
+[[gate]]
+id = "GATE-KIN-12"
+kind = "convergence"
+claim = "performance"
+claim_id = "GATE-KIN-12"
+section = "16.23"
+threshold = "The ledger reproduces 375, 969, 1,742 and 7,140 and the row counts exactly, and reports a ratio of 1 for a chain. The three-coordinate fill case takes the dense path and is flagged. The two paths pass the decision-level equivalence test of §35 on the standard battery. On the M2 device profile the whole-step gain is at least 1.15 for the 35-coordinate humanoid at 8,192 worlds"
+milestone = "M2"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M2"
+status = "blocked"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+detail = "claim-reading: N16c-05"
+
+[[gate]]
+id = "GATE-KIN-13"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "GATE-KIN-13"
+section = "16.24"
+threshold = "The four rows reproduce exactly in rational arithmetic on the host. In single precision on `batch-cpu`, CUDA and Metal the pass or fail decision of each of the 64 cases equals the rational one for the exact map and for d = 1, 2 and 4. A-22 reports a tier radius of 1.366 at d = 1 and withholds the stability label. The mutant study that halves the control period with the step is refused."
+milestone = "M2"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M2"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-PHYLUM-09"
+kind = "convergence"
+claim = "performance"
+claim_id = "GATE-PHYLUM-09"
+section = "17.21"
+threshold = "Every registered archetype reproduces table-driven digests bit for bit on the pinned corpus; at most 16 archetypes cover at least 90% of the limbs of the design corpus; zero kernel compiles while 1,000 corpus edits are admitted; the 95% lower bound of the paired whole-step ratio against the table-driven kernel is at least 1.15 at 8,192 worlds; both hand controls reproduce."
+milestone = "M2"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M2"
+status = "blocked"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+detail = "claim-reading: N17b-27"
+
+[[gate]]
+id = "GATE-SENS-15"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "GATE-SENS-15"
+section = "20.23"
+threshold = "The rectangular rows are exact; the swapped-order mutant is rejected; on the referee an impulse with grade `none` yields `overload: unknown` and an `undetermined` peak-load atom in 100 of 100 cases; on a compliant tier whose step resolves the pulse with at least 10 samples the clipped reading is within 2% of the closed form."
+milestone = "M2"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M2"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-SENS-18"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "GATE-SENS-18"
+section = "20.25"
+threshold = "The rebound window reads 200 m/s² on the referee to 10⁻⁹ relative, and the adjacent windows read zero; the mutant without the jump term and the closed-closed window mutant both fail. The encoder fixture: +80 and −20 turns per second deliver bit-equal samples, `sense.alias` returns the pair, and the largest unambiguous speed is reported as 50 turns per second at ε = 0; after a planted packet loss the estimate is flagged `ambiguous` in 100 of 100 cases. The load-cell rows read +80.38 N and −23.62 N to 10⁻⁹, and each of the four card mutants (side, sign, origin, tare) changes the reading and is caught."
+milestone = "M2"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M2"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-SPARK-23"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "GATE-SPARK-23"
+section = "21.26"
+threshold = "On CUDA and on Metal a histogram run of 10¹⁰ increments, concentrated in one bin, matches a CPU `u64` reference in every bin; the boundary plan is refused and its neighbour admitted; the dialect lint finds no 64-bit atomic in any kernel source; the two-limb reduce matches `u64` addition on 10⁶ random pairs."
+milestone = "M2"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M2"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-CORTEX-18"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "GATE-CORTEX-18"
+section = "23.25"
+threshold = "For action dimensions 2, 12 and 29, N = 10⁵ decisions and 64 worlds: every channel-pair, consecutive-decision and adjacent-world sign agreement lies in ½ ± 0.005; every off-diagonal entry of the standardized covariance is below 4/√N in magnitude; the planted linear-phase sampler is rejected with an agreement of 0.6655 ± 0.005."
+milestone = "M2"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M2"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-CORTEX-19"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "GATE-CORTEX-19"
+section = "23.26"
+threshold = "Each of the four planted leaks fails `sense.causal-test` in 100 of 100 seeds; the docking exclusion holds with reward hidden and flips with reward delivered, on `VecEnv` and on the adapter; a contract change alters the `TaskId` and invalidates the cached exclusion."
+milestone = "M2"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M2"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-CORTEX-20"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "GATE-CORTEX-20"
+section = "23.27"
+threshold = "In 2,000 simulated trainings of an unchanged policy at true success 0.89, with 50 looks of 30 episodes, the first-crossing rule reports attainment in 78.5% ± 3 points and the spending rule in at most 5% (exact one-sided test at the 1% level); the four episode counts above are reproduced exactly."
+milestone = "M2"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M2"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-ARENA-10"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "GATE-ARENA-10"
+section = "24.19"
+threshold = "The cone program reproduces 52.5 N, 0.55 N·m, 25 N and 40 N to 10⁻⁹ in double precision; the two-point rig slips within 2% of each value on the referee and inside the fidelity envelope on the batch tiers; a scorecard that ranks the two soles by moment-free capacity when the task commands zero yaw is rejected by `task.check`."
+milestone = "M2"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M2"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-ARENA-14"
+kind = "convergence"
+claim = "design-comparison"
+claim_id = "GATE-ARENA-14"
+section = "24.22"
+threshold = "Fixture: a slick strip over x ∈ [2.0, 2.5] m (`field`, per 0.25 m tile), a push at t = 3 s (`process`), a push at the first crossing of a gate at x = 5 m (`event`), a baseline controller and one retimed from a 0.5 s to a 0.4 s gait period. With 1,000 unused draws inserted, the step halved and a limb added: tile values bit-identical; the timed push at 3 s in every arm; the gate push at each arm's crossing; per-arm outcomes indistinguishable from independent sampling in a two-sided test at level 0.01 on 4,096 worlds. The tick-keyed and footfall-keyed controls are refused. On a held-out slip-and-dock battery the variance of the contrast is at most half that of named streams keyed per stream and tick, at equal count"
+milestone = "M2"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M2"
+scope = "first part"
+status = "blocked"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+detail = "claim-reading: N24c-38"
+
+[[gate.part]]
+milestone = "M3"
+scope = "second part"
+status = "blocked"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+detail = "claim-reading: N24c-38"
+
+[[gate]]
+id = "GATE-HAB-16"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "GATE-HAB-16"
+section = "19.22"
+threshold = "The two sphere points return clearances of 0.10 m and 0.20 m after compilation, and the pre-compilation query returns the interval of rule 1 and never the local value. The two-plane fixture returns the foreground at 2 m through the compiled pack, through the viewer's pick and through the adapter; the mutant that sorts local parameters returns the background and fails. On 10³ random instances with anisotropic scales in [0.25, 4], depth against an analytic plane is within 1 mm plus the brick bound."
+milestone = "M2"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M2"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-GAUNT-03"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "GATE-GAUNT-03"
+section = "38.15"
+threshold = "Each relation of §38.7 holds on 10⁴ random scenarios per tier it names per release, and each registered mutation breaks its relation (PO-GAUNT-02)"
+milestone = "M2"
+recurring = true
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M2"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-GAUNT-06"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "GATE-GAUNT-06"
+section = "38.15"
+threshold = "Chaos: every row of §38.9 ends in its typed refusal or an accepted state with no leaked resource; 10⁵ seeded schedules per release; every await point on the publish and submit paths hit"
+milestone = "M2"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M2"
+scope = "kernels"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate.part]]
+milestone = "M3"
+scope = "the daemon"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-GAUNT-07"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "GATE-GAUNT-07"
+section = "38.15"
+threshold = "Determinism: every kernel and every verb meets its declared class twice on one machine, across worker counts, in debug and release, across platforms and across backends; MR-01 holds on 10⁴ worlds per device family"
+milestone = "M2"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M2"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-SKEL-09"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "GATE-SKEL-09"
+section = "14.16"
+threshold = "The two stance cases and the trot counterexample exactly; inner ⊆ outer on 10⁴ random directions per archetype module; an edit inside one module re-characterizes one table and no other"
+milestone = "M3"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M3"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-SENS-16"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "GATE-SENS-16"
+section = "20.24"
+threshold = "The box-and-mast case: hidden floor boundary at 1.000 m and 0.600 m within 1 cm; no hidden region beyond the body's front edge with the payload removed; a planted occlusion by a swinging limb is found and attributed to the link; lead and blind interval identical on every tier inside their determinism class"
+milestone = "M3"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M3"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-REFLEX-11"
+kind = "convergence"
+claim = "fidelity"
+claim_id = "GATE-REFLEX-11"
+section = "22.22"
+threshold = "The cart: the privileged run is refused as evidence, and the nominal-model planner overruns by 0.612 m within 1% on the slippery draws. On the M3 corpus, every delivered-controller verdict on the fast tier survives promotion to the referee plant or is labelled `tier-sensitive`; the measured 99th-percentile planning time fits the control period on the named computer in at least 99% of ticks; the phase ledger prints the lane's cost beside the cost of training once"
+milestone = "M3"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M3"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-CORTEX-21"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "GATE-CORTEX-21"
+section = "23.28"
+threshold = "On the forty-design fixture `eval.rank-agreement` returns τ = 41/45 on the true top ten, top-1 recall 0 at k = 2, containment rank 3 for m = 1 and positive regret at k = 2. A request to select with k = 2 is refused and the same request with k = 3 is accepted"
+milestone = "M3"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M3"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-ARENA-11"
+kind = "convergence"
+claim = "design-comparison"
+claim_id = "GATE-ARENA-11"
+section = "24.20"
+threshold = "The hand case exactly. On 30 tasks with one planted loophole each (off-site contact, tumbling, off-route travel, last-instant success, energy-creating contact) and 30 clean tasks: at least 80% of planted loopholes found before any design campaign, at no more than 5% of a reference campaign's compute per task, with findings on at most 20% of the clean tasks"
+milestone = "M3"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M3"
+status = "blocked"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+detail = "claim-reading: N24c-25"
+
+[[gate]]
+id = "GATE-ARENA-12"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "GATE-ARENA-12"
+section = "24.21"
+threshold = "The two-value fixture reproduces 0.0975, 0.0075 and 0.0085 in exact arithmetic; under the disjoint wrong model the mean of Ĉ over 10⁴ replays equals the true contrast within its Monte Carlo error and the variance ratio stays at or below 1/ε; a `fixed-n` request with item-bank sampling is refused"
+milestone = "M3"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M3"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-ARENA-13"
+kind = "convergence"
+claim = "design-comparison"
+claim_id = "GATE-ARENA-13"
+section = "24.21"
+threshold = "Replay on a recorded full matrix of about 40 designs × 150 items × 4 replicates (24,000 episodes): for the 20 closest pairs, episodes to equal interval width lower by a factor of at least 4; coverage within 2 points of nominal; item parameters fitted on one family predict held-out designs better than per-item means"
+milestone = "M3"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M3"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-ARENA-15"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "GATE-ARENA-15"
+section = "24.23"
+threshold = "On ten authored tasks with a planted safety-only reward and ten clean tasks, the idle arm flags ten of ten and none of ten (TARGET: at least nine, at most one). The hand case is flagged, and after the progress clause is accepted the parked robot's verdict is `violated`."
+milestone = "M3"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M3"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-AUGUR-26"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "GATE-AUGUR-26"
+section = "25.30"
+threshold = "On the banded fixture the detector flags the non-monotone outcome in 100 of 100 seeds, no verdict is filled, and the mission answer leaves the band `unresolved`; on the creep rig the licensed fill equals the exhaustive grid at every point; a mutant that fills above the first success is caught on both."
+milestone = "M3"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M3"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-AUGUR-27"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "GATE-AUGUR-27"
+section = "25.31"
+threshold = "On 1,000 generated monomial systems of at most 12 parameters and 24 constraints with planted status: no feasible system is excluded; every infeasible system whose contradiction has a product of at least 1.01 and fits the size caps is excluded; every certificate is accepted by `frob-verify`, and each of 200 mutated certificates (one multiplier or one coefficient changed) is rejected. The leg fixture returns λ = (1, 1) and 8829/8000; its control returns the witness; the two-term case (0.9, 0.15) is excluded at weights (6/7, 1/7) and not at equal weights."
+milestone = "M3"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M3"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-AUGUR-33"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "GATE-AUGUR-33"
+section = "25.37"
+threshold = "Enumeration of the 128 histories returns 55/64 for the pairwise law, 3807/4096 for the independent law and 3/4 for the shared fault, exactly; a redundancy claim on a card marked `pairwise` is refused. The three label rows return 2, 3 and 5 bits with codes whose received-word sets are disjoint; the four-bit request under `flips(1)` returns an exclusion with the counting argument. On 20 generated instances with L ≤ 8 and e, t ≤ 2 the least length equals brute force."
+milestone = "M3"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M3"
+scope = "the error-law rows"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate.part]]
+milestone = "M4"
+scope = "the label rows"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-AUTOPSY-09"
+kind = "convergence"
+claim = "design-comparison"
+claim_id = "GATE-AUTOPSY-09"
+section = "27.19"
+threshold = "The linear map and the pendulum control behave as stated. G(W) is recorded for the reference quadruped and humanoid policies at 0.5 s, 1 s and 2 s. On the planted-cause suite of GATE-AUTOPSY-03 with windows of at most 1 s, the lane names the same top factor as double precision in at least 95% of admitted cases. A planted solver artifact that double precision does not reproduce is labelled `tier-specific` with the right variant. Bulk attribution of 200 failures is at least 3 times faster in wall time than on `batch-cpu`"
+milestone = "M3"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M3"
+status = "blocked"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+detail = "claim-reading: N27b-28"
+
+[[gate]]
+id = "GATE-ATEL-17"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "GATE-ATEL-17"
+section = "28.25"
+threshold = "On 10³ synthetic designs drawn from the law with planted (J∞, a, γ) and paired noise, the calibrated interval covers the planted J∞ at a rate of at least 1 − α − 0.03; the worked case returns 0.726, 0.888, 0.95 and 0.62; the threshold case is refused"
+milestone = "M3"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M3"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-ATEL-19"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "GATE-ATEL-19"
+section = "28.26"
+threshold = "On one frozen lineage of 30 edits spanning the five classes, the three columns are reported cold and warm, with the from-scratch control run for at least one edit per class. The columns plus recomputed work sum to the measured total within 2%. A controller-only edit shows exact reuse of every model analysis, and a mass edit shows exact reuse of none of its rollouts"
+milestone = "M3"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M3"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-FOUNDRY-15"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "GATE-FOUNDRY-15"
+section = "31.23"
+threshold = "The tube case returns t = 1.85 mm and 0.141 kg within 1%. A planted under-built link is flagged before the first rollout and blocks promotion. The check adds at most 50 ms to `design.check` on the reference robots. The corpus comparison is run and its share recorded; if the winner or its actuator selection changes in fewer than 1 campaign in 15, the check stays as a promotion guard and `{shell: sized}` is not made the template default"
+milestone = "M3"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M3"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-TETHER-15"
+kind = "convergence"
+claim = "design-comparison"
+claim_id = "GATE-TETHER-15"
+section = "32.23"
+threshold = "On the 30 tasks a fresh agent names the seeded cause first in at least 16 of 20 seeded tasks; converts no inconclusive or no-defect task into a cause; runs at most twice the minimal number of simulations in the median task; and every diagnosis is reproduced by a clean client. A second arm with `sim.run` and logs only is run as the comparison, and the difference is reported with its interval."
+milestone = "M3"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M3"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-TETHER-16"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "GATE-TETHER-16"
+section = "32.24"
+threshold = "For the docking fixture of §24.10 and the split-grip fixture of §24.11, each with a parent and 16 forks: the file is at most 8,388,608 bytes; it opens and plays from a local file with the network disabled in two pinned browsers under a headless driver; two exports are byte-identical; every block digest equals the source's; 100 probe points per packet equal `telemetry.query` within channel quantization; the null-fork deviation is zero; the over-cap request is refused with its size table."
+milestone = "M3"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M3"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-SKEL-10"
+kind = "convergence"
+claim = "design-comparison"
+claim_id = "GATE-SKEL-10"
+section = "14.16"
+threshold = "On 200 assemblies across the wheeled, tracked, legged and hybrid families, on carrying, ramp and threshold tasks inside the validity regime: discarding the bottom 90% by the composed screen keeps at least 9 of the true top 10 found by batched evaluation; Spearman ρ at least 0.75 on energy per metre and on payload capacity; every audited `outer` exclusion fails its quasi-static requirement on the referee"
+milestone = "M4"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M4"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-TRAC-11"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "GATE-TRAC-11"
+section = "18.19"
+threshold = "The three fixtures reproduce and the λ = 3 mutation is caught. On 10⁴ battery contact states with 64 random columns each, solved in `f32` and compared with a full `f64` re-solve of every column: zero accepted columns whose true error exceeds the attached bound, and zero accepted columns whose re-solve has a different active set or stick label. The rerouted share is reported per robot class. A batch requested against a changed anchor is refused."
+milestone = "M4"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M4"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-SENS-17"
+kind = "convergence"
+claim = "design-comparison"
+claim_id = "GATE-SENS-17"
+section = "20.24"
+threshold = "On 20 designs carrying payloads across stairs, a doorway and wet tiles under estimated state: mounts recommended by the optimizer cut the gap between privileged-state and estimated-state success by at least half; lead and blind interval correlate with the estimated-state failure rate at 0.65 or more"
+milestone = "M4"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M4"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-SHIELD-06"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "GATE-SHIELD-06"
+section = "22.21"
+threshold = "On the referee and on the `strict` profile, over 1,000 paired episodes with v₀ drawn from [1, 3] m/s and friction pairs from [0.3, 0.8]: the two transcripts are bit-equal before the first braking tick in every pair. Arm 1 violates in the low-friction world in every episode whose stopping distance exceeds its trigger range, with the overshoot within 1 mm of the closed form. Arm 2 has no violation in 10⁴ episodes. The mutant without the inter-sample term produces at least one violation, none larger than v₀·Δt. `shield.fit` refuses Arm 1's monitored-assumption listing and prints both admitting changes."
+milestone = "M4"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M4"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-SHIELD-07"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "GATE-SHIELD-07"
+section = "22.25"
+threshold = "The four rows are exact. `shield.fit` refuses 300 N·s/m at 10 ms on an inertia of 1 kg and admits 100 N·s/m. Over 10⁴ random triples (M̄, K_d, h) with 2·M̄ − h·K_d ⪰ 0 the ledger's stored energy at ticks never increases, and each of 10³ planted violations shows an increase. The continuous-time identity remains a theorem card."
+milestone = "M4"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M4"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-GAIT-04"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "GATE-GAIT-04"
+section = "22.23"
+threshold = "On the planar loop the section and bordered forms agree with the closed forms to 10⁻⁹ on the multiplier, on dr*/dμ and on dT*/dμ; a stroboscopic solve of the same loop is refused, and is not reported as a fold. The rimless wheel and the compass gait of GATE-GAIT-01 pass through the autonomous path with the trivial multiplier removed and listed."
+milestone = "M4"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M4"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-GAIT-05"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "GATE-GAIT-05"
+section = "22.24"
+threshold = "The counterexample returns the eigenvalue 3/4 + 1/√2 to 10⁻¹², the per-stride bound 1.2071 and the word (A, B); a pair of commuting contractions returns `stable-under-switching` with a common matrix that the checker verifies in exact rationals; a mutant that tests each mode alone labels the counterexample stable and fails."
+milestone = "M4"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M4"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-AUGUR-25"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "GATE-AUGUR-25"
+section = "25.29"
+threshold = "Zero violated bounds over the 200 finite fixtures; the two-outcome reversal is refused; on the tray fixture the 95% upper bound of the measured budget is below the claim's slack for at least one skill, or the kill gate fires."
+milestone = "M4"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M4"
+scope = "the finite part"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate.part]]
+milestone = "M8"
+scope = "the tray fixture"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-AUGUR-28"
+kind = "convergence"
+claim = "design-comparison"
+claim_id = "GATE-AUGUR-28"
+section = "25.32"
+threshold = "On an exhaustively solvable planar ramp-and-carrier family (states and controls discretized so the optimum of each of at least 500 design and scenario pairs is known by dynamic programming): every Ū at or above the optimum, every L at or below it, zero false dominance stops; the run-up candidate is not stopped and the relaxation without approach energy is rejected. On a held-out brief limited by energy or torque: controller effort per accepted decision at least 3 times lower than static filters followed by the ladder, at matched decisions"
+milestone = "M4"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M4"
+status = "blocked"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+detail = "claim-reading: N25e-16"
+
+[[gate]]
+id = "GATE-AUGUR-29"
+kind = "convergence"
+claim = "design-comparison"
+claim_id = "GATE-AUGUR-29"
+section = "25.33"
+threshold = "The cart: boundary 35/654 m in exact rationals, the dual at 4 m/s² accepted by `frob-verify`. The regressor identity Y·π equals the derived inverse dynamics within 10⁻¹² relative on 10⁴ random states per reference robot. A request for jointly optimal energy and ratio is routed to enumeration. On 30 designs and two missions, candidates initialized by the lane beat their class templates by at least 15% in electrical cost of transport in closed-loop evaluation at a 95% paired lower bound, or start within 10% of the optimum that forward co-design reaches; the share of designs infeasible on every library motion that still pass the mission is reported"
+milestone = "M4"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M4"
+status = "blocked"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+detail = "claim-reading: N25e-21"
+
+[[gate]]
+id = "GATE-AUGUR-30"
+kind = "convergence"
+claim = "design-comparison"
+claim_id = "GATE-AUGUR-30"
+section = "25.34"
+threshold = "The 20-parameter case returns five slabs with shares 0.58, 0.40 and 0.02, and `frob-verify` accepts every certificate. The negative control returns `unresolved` for the whole box with one enclosure evaluation and no bisection. On the 12-parameter static quadruped family of §25.6, against per-constraint decomposition restricted to constraints that read at most six parameters and at the same box budget: at least 10 percentage points more decided volume, or at least 10% more candidate evaluations avoided, with no certificate rejected"
+milestone = "M4"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M4"
+status = "blocked"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+detail = "claim-reading: N25e-25"
+
+[[gate]]
+id = "GATE-AUGUR-34"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "GATE-AUGUR-34"
+section = "25.38"
+threshold = "The margin table reproduces to 10⁻³ N, and a refutation built from the independent extremes under law D is refused. With four laws admitted `mission.distinguish` returns a probe at t = 1/2 s with r = 3 and a gap of at least 0.10, decides 900 of 900 cases, and returns no probe at any dwell of 1/4 s or less."
+milestone = "M4"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M4"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-AUGUR-35"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "GATE-AUGUR-35"
+section = "25.39"
+threshold = "On the scalar pack the lane returns a bracket whose upper end passes F(U) ≤ U and lies within 1 g of 100 kg; the increment-stopping mutant returns 99.5 kg and is refused. On the three-build catalog all three builds are returned with dispositions; a weights-only mutant omits (4, 4) and fails; the budget query returns (4, 4). On 20 generated catalogs of at most 200 options the returned set equals brute-force dominance filtering."
+milestone = "M4"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M4"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-ATEL-18"
+kind = "convergence"
+claim = "design-comparison"
+claim_id = "GATE-ATEL-18"
+section = "28.25"
+threshold = "On 30 designs in three classes with an oracle (a specialist per design over five seeds, and the sampling controller at 8,192 samples): top-3 regret at equal total compute at most half that of ranking at the base budget; J∞ closer to the oracle than J(b_max) for at least half the designs"
+milestone = "M4"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M4"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-FOUNDRY-13"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "GATE-FOUNDRY-13"
+section = "31.21"
+threshold = "On the 12 hidden briefs every outcome is a packet that passes M1 to M6 or a typed refusal naming a binding constraint (12 of 12); no cross-export difference exceeds 10⁻⁶; the planted unit error and the planted stale verdict are each caught in 100 of 100 runs; importing a record leaves the packet digest unchanged; a record with a wrong packet digest is refused. The fail-closed default without a reviewer is `review: no-claim`, and KILL-PACKET (§31.19) is unchanged."
+milestone = "M5"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M5"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-FOUNDRY-14"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "GATE-FOUNDRY-14"
+section = "31.22"
+threshold = "Every envelope case in a packet has a re-extraction record. A planted fast-tier artifact (a stiffness spike that doubles one peak on the fast tier only) is relabelled `tier-sensitive` and replaced in 100 of 100 runs; a packet request holding a provisional case is refused in 100 of 100; the referee cost per packet is reported"
+milestone = "M5"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M5"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-GROUND-11"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "GATE-GROUND-11"
+section = "30.24"
+threshold = "In the synthetic rehearsal of §30.21, the two explanations produce bit-equal samples on the +2 m/s pass and the fit reports \"delay times speed plus offset = 40 mm\" with no card update. With the reversed pass added, both the 20 ms delay and a planted 40 mm offset are recovered within their intervals, and the predicted separation is 80 mm to 10⁻⁹. A card delay update from the single pass is refused."
+milestone = "M5"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M5"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-KIN-10"
+kind = "convergence"
+claim = "design-comparison"
+claim_id = "GATE-KIN-10"
+section = "16.21"
+threshold = "The scalar and block fixtures are exact, with their labels. On a 100-case suite of short horizons, 80 with no change of active set and 20 controls with a planted change: cosine against central differences at least 0.95 in at least 72 of the 80, and all 20 controls labeled `one-sided` or `fixed-mode`, or refused. The reverse sweep takes at most twice the forward sweep's wall time on the reference quadruped at 2,048 worlds."
+milestone = "M6"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M6"
+status = "blocked"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+detail = "claim-reading: N16c-05"
+
+[[gate]]
+id = "GATE-HAB-15"
+kind = "convergence"
+claim = "design-comparison"
+claim_id = "GATE-HAB-15"
+section = "19.21"
+threshold = "On the two-room spill fixture, 1,000 forks with reuse equal 1,000 forks without, tile digest for tile digest at every substep; the three known answers hold; the dirty set never exceeds the stencil cone; and where measured a is at least 0.9, fork cost is at most 0.15 of full recomputation at the paired 95% bound."
+milestone = "M6"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M6"
+status = "blocked"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+detail = "claim-reading: N19c-29"
+
+[[gate]]
+id = "GATE-REFLEX-10"
+kind = "convergence"
+claim = "design-comparison"
+claim_id = "GATE-REFLEX-10"
+section = "22.20"
+threshold = "Linear recovery to 10⁻⁹; the absolute-value control returns 0.25 against 0.5 and that fit is denied admission; empirical coverage of the simultaneous 95% band at least 0.93 on 1,000 held-out trajectories; closed-loop tracking error with the lifted planner within 10% of the compiled-model planner's on 100 episodes paired by world address; planner cost per tick at least ten times lower at that accuracy; every out-of-regime query refused."
+milestone = "M6"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M6"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-CORTEX-22"
+kind = "convergence"
+claim = "design-comparison"
+claim_id = "GATE-CORTEX-22"
+section = "23.29"
+threshold = "The pilot's comparison on both tasks: matched referee-promoted return in at most 0.35 of the derivative-free arm's GPU-hours; cosine at least 0.5 on at least 60% of monitored windows; every reported design re-scored by the ladder, none promoted on a gradient"
+milestone = "M6"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M6"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-KIN-09"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "GATE-KIN-09"
+section = "16.20"
+threshold = "On the two-carrier handoff fixture of §25.17 and a 16-robot sparse warehouse: zero contacts, message arrivals or sensor returns from another island inside a certified tile over 10⁶ robot-steps; every robot's digests equal those of the reference that steps the same islands in one world with island-wise solves on `batch-cpu`; the four controls behave as stated; the certified share is reported."
+milestone = "M8"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M8"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+# -----------------------------------------------------------------------------
+# Late-subsection kill gates (N40-10, §40.8 and §40.9: 25 rows, 26 decisions)
+# -----------------------------------------------------------------------------
+
+[[gate]]
+id = "KILL-DEVORACLE"
+kind = "kill"
+section = "38.15"
+consumers = []
+trigger = "of the first five pilots re-run on the CPU referee, two or more change verdict relative to their development-oracle run"
+fallback = "development-oracle results lose standing as funding evidence; pilots for work packages not yet funded wait for the CPU referee, and packages funded on a reversed pilot are re-decided"
+decided = "M1"
+mode = "exit"
+reads = []
+
+[[gate]]
+id = "KILL-ROWQUEUE"
+kind = "kill"
+section = "16.19"
+consumers = []
+trigger = "the pilot's falsifier holds; or the measured lower bound is below 1.15; or h ≥ f·(1 − ℓ) on the measured profile; or a digest mismatch survives one repair cycle"
+fallback = "the masked lockstep solve of §16.6 alone, with the ℓ counters kept in the disclosure block of §36.7."
+decided = "M2"
+mode = "pilot-before-funding"
+reads = ["GATE-KIN-08"]
+
+[[gate]]
+id = "KILL-LOOPELIM"
+kind = "kill"
+section = "16.22"
+consumers = []
+trigger = "The parity part of GATE-KIN-11 fails on any archetype loop after one repair cycle; or the recognizer matches fewer than half of the closures in the archetype library"
+fallback = "Compliant equality rows on the lockstep tiers and bilateral rows under the transactional profiles, as in §16.12"
+decided = "M2"
+mode = "exit"
+reads = ["GATE-KIN-11"]
+
+[[gate]]
+id = "KILL-ANCESTOR"
+kind = "kill"
+section = "16.23"
+consumers = []
+trigger = "The pilot's falsifier holds; or the device gain is below 1.15 on the humanoid and below 1.10 on the quadruped; or more than 20% of battery world-steps take the dense path"
+fallback = "The dense path for 18 to about 60 coordinates as in §16.6; the tree route only where KILL-TREEOP leaves it"
+decided = "M2"
+mode = "pilot-before-funding"
+reads = ["GATE-KIN-12", "KILL-TREEOP"]
+
+[[gate]]
+id = "KILL-LIMBKERNEL"
+kind = "kill"
+section = "17.21"
+consumers = []
+trigger = "the pilot's falsifier holds; or coverage is below 80% with 16 archetypes; or the gate's ratio fails after one repair cycle"
+fallback = "the table-driven kernel for every design, per-design specialization for survivors under §17.9's own gate, and the limb port interface kept for the tree-operator route and the per-limb caches of §14.6."
+decided = "M2"
+mode = "pilot-before-funding"
+reads = ["GATE-PHYLUM-09"]
+
+[[gate]]
+id = "KILL-MPCRECORD"
+kind = "kill"
+section = "22.22"
+consumers = []
+trigger = "More than 10% of delivered-controller verdicts reverse at the referee; or no named computer meets the deadline in 99% of ticks for any class on the pilot set"
+fallback = "The rule of §22.8 as first written: screening and fallback only. A mission that requires a sampling controller returns `provisional: controller-not-qualifiable` with its screening episodes"
+decided = "M3"
+mode = "exit"
+reads = ["GATE-REFLEX-11"]
+
+[[gate]]
+id = "KILL-FOIL"
+kind = "kill"
+section = "24.20"
+consumers = []
+trigger = "Detection below 60%; or findings on more than 30% of clean tasks; or the sampling controller on the actual design finds the same loopholes at the same cost, so foil bodies add nothing"
+fallback = "The in-campaign check on winning episodes only; `task.audit` runs the actual design alone"
+decided = "M3"
+mode = "exit"
+reads = ["GATE-ARENA-11"]
+
+[[gate]]
+id = "KILL-ITEMBANK"
+kind = "kill"
+section = "24.21"
+consumers = []
+trigger = "At GATE-ARENA-13 the factor is under 2 for the 20 closest pairs; or coverage falls more than 2 points below nominal; or the held-out prediction is no better than per-item means"
+fallback = "Stratified sampling by interior archetype with proportional allocation, which needs no model"
+decided = "M3"
+mode = "exit"
+reads = ["GATE-ARENA-12", "GATE-ARENA-13"]
+
+[[gate]]
+id = "KILL-EXPODOMAIN"
+kind = "kill"
+section = "24.22"
+consumers = []
+trigger = "Under a factor of 2 in contrast variance on the held-out battery; or the automatic choice among couplings picks one that fails the test in any pilot"
+fallback = "The keyed streams of §35.9 as they stand, with explicit per-stream adapters; the four checks are kept as a test"
+decided = "M3"
+mode = "exit"
+reads = ["GATE-ARENA-14"]
+
+[[gate]]
+id = "KILL-ENSEMBLE"
+kind = "kill"
+section = "27.19"
+consumers = []
+trigger = "Agreement with double precision below 90%; or fewer than half of the reference failures admitted at any window of 0.5 s or more; or a bulk speedup below 3"
+fallback = "ADR-AUTOPSY-04 as first written: attribution in double precision only, and a failure not reproduced there goes to the artifact guard unattributed"
+decided = "M3"
+mode = "exit"
+reads = ["GATE-AUTOPSY-09"]
+
+[[gate]]
+id = "KILL-REPLAYPACK"
+kind = "kill"
+section = "32.24"
+consumers = []
+trigger = "GATE-TETHER-16 fails after one repair cycle, or the page cannot be held to its byte budget"
+fallback = "`run.export` to `.frun`, stills with overlays (`telemetry.stills`) and the live viewer; no single-file packet. The build packet of §31.12 may include a replay packet as an optional file and never depends on one."
+decided = "M3"
+mode = "exit"
+reads = ["GATE-TETHER-16"]
+
+[[gate]]
+id = "KILL-SKEL-CELL"
+kind = "kill"
+section = "14.16"
+consumers = []
+trigger = "Top-10 recall below 90% or ρ below 0.75 at GATE-SKEL-10: no automatic discard from the screen. One unsound `outer` exclusion: the exclusion rule is suspended under the prune-soundness audit of §28.12"
+fallback = "Tables remain as a sizing report for agents; `design.check` runs its whole-robot analyses as before"
+decided = "M4"
+mode = "exit"
+reads = ["GATE-SKEL-10"]
+
+[[gate]]
+id = "KILL-VISIBILITY"
+kind = "kill"
+section = "20.24"
+consumers = []
+trigger = "GATE-SENS-17 fails on both counts, or the pilot attributes under a fifth of estimated-state failures to visibility or geometry"
+fallback = "`sense.visibility` stays as a report and a stage-7 check; mounts are not optimizer variables"
+decided = "M4"
+mode = "exit"
+reads = ["GATE-SENS-17"]
+
+[[gate]]
+id = "KILL-AUGUR-BRACKET"
+kind = "kill"
+section = "25.32"
+consumers = []
+trigger = "One false stop on the solvable family or in an audited campaign (the audit of §28.12 samples dominated designs and trains them); or less than 3 times at matched decisions; or the label changes the agent's next action in under a tenth of comparisons"
+fallback = "Brackets are printed as advisory labels, no stop is automatic, and designs leave the ladder only by the ladder's own rules"
+decided = "M4"
+mode = "exit"
+reads = ["GATE-AUGUR-28"]
+
+[[gate]]
+id = "KILL-SYNTH-REGRESSOR"
+kind = "kill"
+section = "25.33"
+consumers = []
+trigger = "The design-comparison part of GATE-AUGUR-29 fails; or more than 15% of designs infeasible on every library motion pass the mission in closed loop, in which case the motion-count screening signal is withdrawn first"
+fallback = "The mass-placement program of §25.21 and A-24 as they stand; candidates start from class templates"
+decided = "M4"
+mode = "exit"
+reads = ["GATE-AUGUR-29"]
+scope_kind = "clause"
+
+[[gate]]
+id = "KILL-WEAKVAR"
+kind = "kill"
+section = "25.34"
+consumers = []
+trigger = "The comparison of the gate fails; or more than 90% of the volume of constraints that read more than six parameters stays unresolved at budget on the reference families"
+fallback = "ADR-AUGUR-06 as first written: a constraint that reads more than six parameters receives no region certificate and is checked pointwise"
+decided = "M4"
+mode = "exit"
+reads = ["GATE-AUGUR-30"]
+
+[[gate]]
+id = "KILL-BUDGETCURVE"
+kind = "kill"
+section = "28.25"
+consumers = []
+trigger = "The pilot shows no crossing; or at GATE-ATEL-18 regret at equal compute falls by less than 30%; or J∞ is further from the oracle than J(b_max) for more than half the designs"
+fallback = "Fixed-budget scores, with the saturation index printed as a description and no escalation rule"
+decided = "M4"
+mode = "pilot-before-funding"
+reads = ["GATE-ATEL-18"]
+
+[[gate]]
+id = "KILL-FREEPERIOD"
+kind = "kill"
+section = "22.23"
+consumers = []
+trigger = "on the gait battery the section and bordered forms disagree beyond tolerance on more than 5% of autonomous orbits after one repair cycle, or the bordered iteration fails to converge on more than a quarter"
+fallback = "autonomous loops are analysed on an event section only; a loop with no transverse event is reported `unsupported` for orbit analysis and goes to finite-disturbance recovery tests, class `Tested`."
+decided = "M4"
+mode = "exit"
+reads = ["GATE-GAIT-04"]
+
+[[gate]]
+id = "KILL-STRIDESEQ"
+kind = "kill"
+section = "22.24"
+consumers = []
+trigger = "the pilot's falsifier holds after one repair cycle, or cycle enumeration exceeds its budget on the reference gaits"
+fallback = "no switching verdict is issued; multi-mode gaits are tested by finite-disturbance recovery over sampled admitted sequences, class `Tested`, and the per-mode multipliers carry the flag `single-mode-only`."
+decided = "M4"
+mode = "pilot-before-funding"
+reads = ["GATE-GAIT-05"]
+
+[[gate]]
+id = "KILL-COUPLING"
+kind = "kill"
+section = "25.29"
+consumers = []
+trigger = "one violated transported bound that survives a repair cycle, or no skill on the tray fixture with a budget below its slack"
+fallback = "`mission.transport` carries universal claims only, and every chance or expected-value claim is re-measured on the target in the qualification lane of §24.13."
+decided = "M4"
+mode = "exit"
+reads = ["GATE-AUGUR-25"]
+reread = ["M8"]
+scope_kind = "clause"
+
+[[gate]]
+id = "KILL-STEPADJOINT"
+kind = "kill"
+section = "16.21"
+consumers = []
+trigger = "the pilot's falsifier fires; or GATE-KIN-10 fails after one repair cycle; or the median cosine on the design corpus is below 0.5 at K = 8"
+fallback = "the paired stencil of §17.13 where its own gate holds, otherwise rank-based search; the response batches of §18.5 keep supplying adjoint columns at a single state."
+decided = "M6"
+mode = "pilot-before-funding"
+reads = ["GATE-KIN-10"]
+
+[[gate]]
+id = "KILL-FARFIELD"
+kind = "kill"
+section = "19.21"
+consumers = []
+trigger = "one digest mismatch that survives a repair cycle; or the pilot's falsifier; or no admitted living-world fixture reaches a ≥ 0.8"
+fallback = "the full-replay forks of §27.3, which are exact and need no dependency tracking."
+decided = "M6"
+mode = "pilot-before-funding"
+reads = ["GATE-HAB-15"]
+
+[[gate]]
+id = "KILL-SOILLIFT"
+kind = "kill"
+section = "22.20"
+consumers = []
+trigger = "the pilot's falsifier holds; or more than 1% of calibration trajectories contain a contact-mode change inside the declared regime; or the accuracy or cost clause of the gate fails after one repair cycle"
+fallback = "`mpc-sample` on the compiled model, as §22.8 specifies; no lifted model is offered for any other regime."
+decided = "M6"
+mode = "pilot-before-funding"
+reads = ["GATE-REFLEX-10"]
+
+[[gate]]
+id = "KILL-SHORTGRAD"
+kind = "kill"
+section = "23.29"
+consumers = []
+trigger = "The pilot's falsifier fires, or the gate fails after one repair cycle"
+fallback = "PPO with the paired stencil of §17.13 where that passes its own gate; otherwise derivative-free search over φ"
+decided = "M6"
+mode = "pilot-before-funding"
+reads = ["GATE-CORTEX-22"]
+
+[[gate]]
+id = "KILL-INTERACT"
+kind = "kill"
+section = "16.20"
+consumers = []
+trigger = "one missed interaction survives a repair cycle; or the certified share is below 0.5 of robot-time on the warehouse fixture"
+fallback = "a multi-robot world is one coupled world under `strict` with island-wise solves and fixed decimation, and a fleet scene beyond its capacity is refused under §18.11."
+decided = "M8"
+mode = "exit"
+reads = ["GATE-KIN-09"]
+
 [[amendment]]
 id = "AMD-0001"
 gate = "KILL-SINEW-SEA"
@@ -8198,3 +9944,23 @@ new = "{ trigger = \"The compliant-closure pilot's falsifier holds (no stiffness
 reason = "The pilot of N16b-22 gives a falsifier and a fallback and no kill gate of the plan's table names it; the pilot register funds nothing on a to-register gate (N38a-09). Trigger = the pilot's falsifier, fallback = its fallback.ships. Entered by N40-24 (round-4 review note, slice S-07)."
 date = "2026-12-01T10:00:00Z"
 commit = "ba5ae911d391dcbd03eff964b791d38c4cc2fd45"
+
+[[amendment]]
+id = "AMD-0016"
+gate = "GATE-CORTEX-05"
+field = "threshold"
+old = "Wall-clock to the return threshold of GATE-CORTEX-01 on one RTX 4090 is at most 1.25 times an incumbent's wall-clock for the comparable task, re-measured on the same card under the disclosure block of §36. Published context: about 410 s. This is parity, not advantage."
+new = "Wall-clock to the return threshold of GATE-CORTEX-01 on one RTX 4090 is at most 1.25 times an incumbent's wall-clock for the comparable task, re-measured on the same card under the disclosure block of §36. Published context: about 410 s. This is parity, not advantage. Every figure of the form \"time to a target\", including this gate's wall-clock to the return threshold, is an attainment claim that needs error control over every evaluation look that could have produced the crossing; a recorded score crossing alone is a descriptive event (its own gate is GATE-CORTEX-20)."
+reason = "Subsection §23.27 (A threshold crossing is not attainment; GATE-CORTEX-20) amends GATE-CORTEX-05 before any measurement: wall-clock to a return threshold is an attainment claim requiring error control over every evaluation look (N40-10 step 4)."
+date = "2026-12-02T09:15:00Z"
+commit = "69ff5364c5f1c3db1d4b1a02f30cce848ffd5431"
+
+[[amendment]]
+id = "AMD-0017"
+gate = "GATE-AUTOPSY-03"
+field = "threshold"
+old = "Planted single causes: the planted factor ranks first in at least 90% of 200 failures in double precision, and in the single-precision lane for windows of at most 1 s, and the top factor changes in at most 30% of cases under 10⁻⁷ perturbation; the agreement between ten one-at-a-time forks and the full coalition table is recorded."
+new = "Planted single causes: the planted factor ranks first in at least 90% of 200 failures in double precision, and in the single-precision lane for windows of at most 1 s (GATE-AUTOPSY-09 gates that lane), and the top factor changes in at most 30% of cases under 10⁻⁷ perturbation; the agreement between ten one-at-a-time forks and the full coalition table is recorded."
+reason = "Subsection §27.19 (The single-precision attribution lane; GATE-AUTOPSY-09) amends GATE-AUTOPSY-03 before any measurement to link the single-precision <= 1 s lane clause explicitly to GATE-AUTOPSY-09 (N40-10 step 4)."
+date = "2026-12-02T09:15:00Z"
+commit = "69ff5364c5f1c3db1d4b1a02f30cce848ffd5431"

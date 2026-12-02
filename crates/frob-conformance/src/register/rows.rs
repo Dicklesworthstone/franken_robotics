@@ -27,9 +27,9 @@ mod tests {
     /// Known answer of `parts_equal_exits`: the gate column of each milestone epic's table.
     const EXIT_LISTINGS: &str = include_str!("../../tests/fixtures/register/exit_listings.txt");
 
-    /// Rows of the late subsections already entered by BD-025 (the late rows are `N40-10`'s); they
-    /// belong to no compiled table and are left out of the compiled counts.
-    const LATE_ROWS: &[&str] = &["GATE-GAUNT-05", "GATE-GAUNT-08", "GATE-GAUNT-10"];
+    /// Rows of the late subsections (`N40-10`, including the three already entered by BD-025);
+    /// they belong to no compiled table and are left out of the compiled counts.
+    const LATE_ROWS: &[&str] = crate::register::late::LATE_CONVERGENCE_IDS;
 
     /// The five sibling admission gates: off every critical path, never in an exit's due set.
     const SIBLING_GATES: &[&str] = &[

@@ -9,6 +9,7 @@
 
 pub mod counts;
 pub mod kill;
+pub mod late;
 pub mod ledger;
 pub mod milestones;
 pub mod print;
@@ -32,6 +33,12 @@ pub use kill::{
     kill_row_derived_state, kill_row_seed_hash, parse_introduce_inline_table,
     parse_iso_timestamp_key, parse_live_ids_file, render_readme_status_table,
     render_register_printout, verify_live_kill_ids,
+};
+pub use late::{
+    COMPILED_KILLS_NAMED_BY_LATE, GAUNT_11_ADOPTED_ROWS, LATE_CONVERGENCE_IDS, LATE_KILL_IDS,
+    LateCounts, TwoClaimDecision, check_name_collisions, check_no_truncated_brief,
+    check_one_claim_or_blocked, classify_two_claim_reading, late_counts, late_kills_by_exit,
+    late_parts_by_exit, resolve_neighbour_decided,
 };
 pub use milestones::{
     Estimate, EstimateAmendment, FixedEstimate, MILESTONES_PATH, MILESTONES_SCHEMA, MilestoneError,

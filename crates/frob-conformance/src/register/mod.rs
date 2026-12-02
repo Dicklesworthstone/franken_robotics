@@ -17,6 +17,7 @@ pub mod record;
 pub mod row;
 #[cfg(test)]
 mod rows;
+pub mod spark;
 pub mod validate;
 pub mod write;
 
@@ -53,6 +54,14 @@ pub use print::{
 pub use row::{
     BaseDocument, BaseKind, BaseRowError, Claim, GATES_SCHEMA, GateBase, KILL_FORBIDDEN_FIELDS,
     KindCounts, MeasuredFields, PartBase, Recorded, Status, parse_milestone_ord,
+};
+pub use spark::{
+    MECHANISM_TABLE_END, MECHANISM_TABLE_START, SPARK_CONTRACT_MD_REL, SPARK_CONTRACT_TOML_REL,
+    SPARK_GATE_IDS, SPARK_GATE_SPECS, SPARK_KILL_IDS, SPARK_KILL_SPECS, SPARK_MECHANISMS,
+    SparkFinding, SparkFindingKind, SparkGateSpec, SparkGateStatusRow, SparkKillSpec,
+    SparkKillStatusRow, SparkMechanismRow, SparkStatusReport, check_spark_register,
+    extract_mechanism_register_block, load_spark_declarations, render_mechanism_register_markdown,
+    spark_gate_spec, spark_kill_spec, spark_rows_due_at,
 };
 pub use validate::{
     ADDITIVE_TOP_TABLES, AdmissionFields, COMPILED_RECURRING_GATES, GateRow, KillFields, Kind,

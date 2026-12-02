@@ -95,6 +95,28 @@ Hold the shared C-dialect kernel data (`dialect/prelude_cuda.h`, `dialect/prelud
 - Planted negative controls: bad-dialect fixtures under `tests/fixtures/bad_dialect/`, undeclared write alias, mismatched `BufferSet` allocation/type, missing `FootprintEvidence::KirProgram` evidence, twelve independent `AE-01`..`AE-12` field deletions, unwritten output `read_back`, cancelled-before-launch output withholding, and a real multi-threaded arrival-order worker mutant.
 - Unit-test conventions (`STD-TEST`): [docs/testing/CONVENTIONS.md](../../docs/testing/CONVENTIONS.md) governs test placement, registry-bound naming, the no-mocks rule, and determinism lanes.
 
+### Spark Mechanism Register (`N21c-32`, generated from `frob_conformance::register::spark`)
+
+<!-- frob:spark-mechanisms:start -->
+| Mechanism | Owner | Verb(s) | Test | Gate(s) | Kill gate |
+|---|---|---|---|---|---|
+| Shared-dialect skeletons | `frob-kernels`, annexes | `spark.check` | one source, three backends | `GATE-SPARK-00`, `GATE-SPARK-02` | — |
+| Derived arithmetic and the IR | `frob-kir`, `derive/frob-derive` | `prove.kernel` | emitted Rust against the symbolic system and dual numbers | `GATE-SPARK-02` | `KILL-KIR` |
+| Exact and guarded kernels | `frob-kernels`, annexes | `spark.probe` | boundary corpus | `GATE-SPARK-08` | — |
+| CUDA backend, graphs, pools | `frob-spark-cuda` | `spark.precompile`, `sim.run` | capture and leak counters | `GATE-SPARK-03`, `GATE-SPARK-12` | — |
+| Metal backend, readback rules | `frob-spark-metal` | `sim.run` | commit fence under faults | `GATE-SPARK-04`, `GATE-SPARK-12` | `KILL-METAL` |
+| Arena, leases, kernel cache | `frob-kernels`, annexes | `spark.cache`, `spark.place` | flat allocation, cache controls | `GATE-SPARK-11` | — |
+| Variants and buckets | `frob-phylum`, annexes | `sim.run`, `spark.place` | slot and capacity invariance | `GATE-SPARK-10`, `GATE-SPARK-15` | `KILL-BUCKET` |
+| Slot dispatch | `frobd` (daemon) | `job.*` | co-tenancy digests | `GATE-SPARK-15` | `KILL-SLOT` |
+| Placement planner and receipts | `frob-kernels`, `frob-verbs` | `spark.place` | withheld kernel | `GATE-SPARK-09` | — |
+| CPU-versus-device check | `frob-kernels`, `frob-verbs` | `spark.check` | planted divergence | `GATE-SPARK-02` | `KILL-D1` |
+| Hardware fingerprint | `frob-kernels`, `frob-verbs` | `spark.fingerprint`, `spark.devices` | repeatability | `GATE-SPARK-07` | — |
+| Roles and seeds-only transfer | `frob-fleet`, `frob-verbs` | `fleet.status` | scene identity across machines | `GATE-SPARK-13` | — |
+| Fleet scheduler | `frob-fleet`, `frob-verbs` | `fleet.plan` | phase-ledger pilot | `GATE-SPARK-13` | `KILL-FLEET` |
+| Specialized kernels | `frob-kernels`, annexes | `spark.precompile` | bit identity | `GATE-SPARK-14` | `KILL-SPECIALIZE` |
+| Fused step kernel | `frob-spark-cuda`, `frob-spark-metal` | `sim.run` (flag) | digests unchanged; the pilot | — | `KILL-MEGA` |
+<!-- frob:spark-mechanisms:end -->
+
 ## Known gaps
 
 - Wiring `frob_kernels::manifest::DoctorKernelsReport` into `frob doctor --section kernels` (`BD-022` doctor plugin hookup).

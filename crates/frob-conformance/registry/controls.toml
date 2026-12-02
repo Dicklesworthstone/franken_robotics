@@ -100,3 +100,195 @@ expect = "two-centroid sketch yields (8/3, weight 3; 9, weight 1) vs (1.5, weigh
 fixture = "fixtures/numerics/ka_800_two_centroid_sketch.toml"
 due = "M2"
 state = "runnable"
+
+[[control]]
+id = "NC-0414"
+seed = "GATE-SPARK-00"
+gate = ["GATE-SPARK-00"]
+kind = "planted-input"
+target = "N21c-30:spark-00-prelude-contraction-on"
+defect = "shared-dialect prelude with floating-point contraction enabled on K-cay-step"
+expect = "K-cay-step cross-backend check diverges from CPU reference and fails GATE-SPARK-00"
+fixture = "fixtures/spark/nc_0414_prelude_contraction_on.toml"
+due = "M0"
+state = "obligation"
+
+[[control]]
+id = "NC-0415"
+seed = "GATE-SPARK-01"
+gate = ["GATE-SPARK-01"]
+kind = "planted-input"
+target = "N21c-30:spark-01-fused-contraction-detector"
+defect = "fused multiply-add form in contraction detector (1 + 2^-12)^2 - (1 + 2^-11)"
+expect = "contraction detector yields 2^-24 instead of 0 and fails GATE-SPARK-01"
+fixture = "fixtures/spark/nc_0415_fused_contraction_detector.toml"
+due = "M0"
+state = "obligation"
+
+[[control]]
+id = "NC-0416"
+seed = "GATE-SPARK-02"
+gate = ["GATE-SPARK-02"]
+kind = "planted-input"
+target = "N21c-31:spark-02-kernel-sign-divergence"
+defect = "planted 5-ulp perturbation on a device kernel output relative to batch-cpu reference"
+expect = "spark.check reports >4 ulp divergence and fails GATE-SPARK-02"
+fixture = "fixtures/spark/nc_0416_kernel_sign_divergence.toml"
+due = "M2"
+state = "obligation"
+
+[[control]]
+id = "NC-0417"
+seed = "GATE-SPARK-03"
+gate = ["GATE-SPARK-03"]
+kind = "planted-input"
+target = "N21c-31:spark-03-missing-disclosure-block"
+defect = "CUDA throughput benchmark row omitting the paired lower bound and disclosure block"
+expect = "throughput row validation fails GATE-SPARK-03 citing missing disclosure"
+fixture = "fixtures/spark/nc_0417_missing_disclosure_block.toml"
+due = "M2"
+state = "obligation"
+
+[[control]]
+id = "NC-0418"
+seed = "GATE-SPARK-04"
+gate = ["GATE-SPARK-04"]
+kind = "planted-input"
+target = "N21c-31:spark-04-metal-below-25pct"
+defect = "planted Metal throughput measurement at 20 percent of matched RTX 4090 rate"
+expect = "ratio 0.20 falls below 0.25 floor and fails GATE-SPARK-04"
+fixture = "fixtures/spark/nc_0418_metal_below_25pct.toml"
+due = "M2"
+state = "obligation"
+
+[[control]]
+id = "NC-0419"
+seed = "GATE-SPARK-05"
+gate = ["GATE-SPARK-05"]
+kind = "planted-input"
+target = "N21c-31:spark-05-unanchored-1km-drift"
+defect = "unanchored world coordinates at 1 km from origin losing f32 mantissa precision"
+expect = "precision battery exceeds 4 ulp group-membership or 1e-4 energy residual and fails GATE-SPARK-05"
+fixture = "fixtures/spark/nc_0419_unanchored_1km_drift.toml"
+due = "M2"
+state = "obligation"
+
+[[control]]
+id = "NC-0420"
+seed = "GATE-SPARK-06"
+gate = ["GATE-SPARK-06"]
+kind = "planted-input"
+target = "N21c-31:spark-06-leaked-device-pool-on-cancel"
+defect = "injected cancellation leaving an unreleased device allocation and synthetic drain report"
+expect = "fault-injection check detects leaked bytes > 0 and fails GATE-SPARK-06"
+fixture = "fixtures/spark/nc_0420_leaked_device_pool.toml"
+due = "M2"
+state = "obligation"
+
+[[control]]
+id = "NC-0421"
+seed = "GATE-SPARK-07"
+gate = ["GATE-SPARK-07"]
+kind = "planted-input"
+target = "N21c-30:spark-07-unexplained-missing-field"
+defect = "hardware fingerprint omitting a discrete field without unavailable reason"
+expect = "fingerprint completeness check reports missing field and fails GATE-SPARK-07"
+fixture = "fixtures/spark/nc_0421_missing_fingerprint_field.toml"
+due = "M0"
+state = "obligation"
+
+[[control]]
+id = "NC-0422"
+seed = "GATE-SPARK-08"
+gate = ["GATE-SPARK-08"]
+kind = "planted-input"
+target = "N21c-30:spark-08-bare-f32-strict-predicate"
+defect = "bare f32 comparison on strict predicate 2^24 < 2^24 + 1 and boundary tie corpus"
+expect = "bare f32 kernel answers false on 2^24 < 2^24 + 1 and mislabels boundary rows, failing GATE-SPARK-08"
+fixture = "fixtures/spark/nc_0422_bare_f32_strict_predicate.toml"
+due = "M0"
+state = "obligation"
+
+[[control]]
+id = "NC-0423"
+seed = "GATE-SPARK-09"
+gate = ["GATE-SPARK-09"]
+kind = "planted-input"
+target = "N21c-31:spark-09-silent-cpu-fallback-on-strict"
+defect = "placement planner silently falling back to CPU when a strict device kernel is withheld"
+expect = "strict-placement audit observes worlds_stepped > 0 instead of typed refusal and fails GATE-SPARK-09"
+fixture = "fixtures/spark/nc_0423_silent_cpu_fallback.toml"
+due = "M2"
+state = "obligation"
+
+[[control]]
+id = "NC-0424"
+seed = "GATE-SPARK-10"
+gate = ["GATE-SPARK-10"]
+kind = "planted-input"
+target = "N21c-31:spark-10-slot-admission-cross-contamination"
+defect = "admitting a new variant into a free slot perturbs a neighbouring world digest"
+expect = "slot-invariance check observes digest mismatch on unchanged world and fails GATE-SPARK-10"
+fixture = "fixtures/spark/nc_0424_slot_cross_contamination.toml"
+due = "M2"
+state = "obligation"
+
+[[control]]
+id = "NC-0425"
+seed = "GATE-SPARK-11"
+gate = ["GATE-SPARK-11"]
+kind = "planted-input"
+target = "N21c-31:spark-11-warm-cache-recompile"
+defect = "warm start invoking device compiler or growing allocated device bytes across steps"
+expect = "cache control observes compiler_invocations > 0 and fails GATE-SPARK-11"
+fixture = "fixtures/spark/nc_0425_warm_cache_recompile.toml"
+due = "M2"
+state = "obligation"
+
+[[control]]
+id = "NC-0426"
+seed = "GATE-SPARK-12"
+gate = ["GATE-SPARK-12"]
+kind = "planted-input"
+target = "N21c-31:spark-12-missing-commit-fence"
+defect = "omitted readback commit fence allowing host snapshot to observe stale epoch digest"
+expect = "commit-fence audit detects epoch digest mismatch under fault injection and fails GATE-SPARK-12"
+fixture = "fixtures/spark/nc_0426_missing_commit_fence.toml"
+due = "M2"
+state = "obligation"
+
+[[control]]
+id = "NC-0427"
+seed = "GATE-SPARK-13"
+gate = ["GATE-SPARK-13"]
+kind = "planted-input"
+target = "N21c-31:spark-13-forbidden-state-transfer"
+defect = "fleet campaign shipping full simulation state instead of seeds-only transfer class"
+expect = "fleet transfer audit detects forbidden transfer class and >1 GB/hour, failing GATE-SPARK-13"
+fixture = "fixtures/spark/nc_0427_forbidden_state_transfer.toml"
+due = "M4"
+state = "obligation"
+
+[[control]]
+id = "NC-0428"
+seed = "GATE-SPARK-14"
+gate = ["GATE-SPARK-14"]
+kind = "planted-input"
+target = "N21c-31:spark-14-specialized-reassociation"
+defect = "specialized kernel reassociating sums so output differs by 1 ulp from generic kernel"
+expect = "bit-identity check reports 1 ulp mismatch against generic kernel and fails GATE-SPARK-14"
+fixture = "fixtures/spark/nc_0428_specialized_reassociation.toml"
+due = "M4"
+state = "obligation"
+
+[[control]]
+id = "NC-0429"
+seed = "GATE-SPARK-23"
+gate = ["GATE-SPARK-23"]
+kind = "planted-input"
+target = "N21c-31:spark-23-single-u32-histogram-wrap"
+defect = "single 32-bit histogram counter wrapping on 10^10 increments concentrated in one bin"
+expect = "wide-count histogram disagrees with u64 CPU reference bin count and fails GATE-SPARK-23"
+fixture = "fixtures/spark/nc_0429_u32_histogram_wrap.toml"
+due = "M2"
+state = "obligation"

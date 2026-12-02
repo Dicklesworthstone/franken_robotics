@@ -2673,8 +2673,8 @@ claim_id = "GATE-SPARK-00"
 section = "21.24"
 threshold = "One dialect source for `K-cay-step` compiles and runs on CUDA (`trj`) and on Metal (this Mac) and matches the Rust reference inside its class."
 milestone = "M0"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host", "G1:cuda", "G1:metal"]
+controls = ["NC-0414"]
 
 [[gate.part]]
 milestone = "M0"
@@ -2691,8 +2691,8 @@ claim_id = "GATE-SPARK-01"
 section = "21.24"
 threshold = "IEEE probe per device family: exhaustive bit comparison of `f32` square root and reciprocal over all 2³² inputs; 10⁹ sampled operand pairs for +, −, ×, ÷ with subnormal and overflow edges; the contraction detector; subnormal and NaN behaviour recorded. The outcome sets each device's best attainable determinism class."
 milestone = "M0"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:cuda", "G1:metal"]
+controls = ["NC-0415"]
 
 [[gate.part]]
 milestone = "M0"
@@ -2709,8 +2709,8 @@ claim_id = "GATE-SPARK-02"
 section = "21.24"
 threshold = "Every M2 kernel and the full step agree between `batch-cpu` (`f32`) and each device inside the declared class: bit-equal for class D1; for class D3 at most 4 ulp per kernel output, statistical equivalence of 1,000-step rollouts, and the decision-level test of §35.4."
 milestone = "M2"
-tier = ["unassigned"]
-controls = []
+tier = ["G2:cuda", "G2:metal"]
+controls = ["NC-0416"]
 
 [[gate.part]]
 milestone = "M2"
@@ -2727,8 +2727,8 @@ claim_id = "GATE-SPARK-03"
 section = "21.24"
 threshold = "CUDA rows of §36.3 inside their tolerances, with the disclosure block and the paired lower bound of §36.6."
 milestone = "M2"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:cuda"]
+controls = ["NC-0417"]
 
 [[gate.part]]
 milestone = "M2"
@@ -2745,8 +2745,8 @@ claim_id = "GATE-SPARK-04"
 section = "21.24"
 threshold = "Metal throughput at least 25% of one RTX 4090 at matched settings on this M5 Ultra (BET-09), reported beside an incumbent with a Metal path measured on the same machine."
 milestone = "M2"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:metal"]
+controls = ["NC-0418"]
 
 [[gate.part]]
 milestone = "M2"
@@ -2763,8 +2763,8 @@ claim_id = "GATE-SPARK-05"
 section = "21.24"
 threshold = "Precision battery: over 10⁶ steps, group-membership error within 4 ulp, closure and contact violations inside their envelopes, energy-ledger residual under 10⁻⁴ relative, at distances up to 1 km from the origin."
 milestone = "M2"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:cuda", "G1:metal"]
+controls = ["NC-0419"]
 
 [[gate.part]]
 milestone = "M2"
@@ -2781,8 +2781,8 @@ claim_id = "GATE-SPARK-06"
 section = "21.24"
 threshold = "Cancellation and fault injection: every injected fault yields its typed refusal, no leaked device memory after 10³ cancel cycles, and the drain report is executor-minted."
 milestone = "M2"
-tier = ["unassigned"]
-controls = []
+tier = ["G4:cuda", "G4:metal"]
+controls = ["NC-0420"]
 
 [[gate.part]]
 milestone = "M2"
@@ -2799,8 +2799,8 @@ claim_id = "GATE-SPARK-07"
 section = "21.24"
 threshold = "Fingerprints of both machines are complete (every field measured, or `unavailable` with a reason), repeatable (two runs agree on every discrete field and within 5% on every rate), and reproduce the starting values of §21.16."
 milestone = "M0"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:cuda", "G1:metal"]
+controls = ["NC-0421"]
 
 [[gate.part]]
 milestone = "M0"
@@ -2817,8 +2817,8 @@ claim_id = "GATE-SPARK-08"
 section = "21.24"
 threshold = "Exact and guarded kernels pass the boundary corpus and the strict-predicate case on `batch-cpu`, both RTX 4090 and Metal, with identical bytes; the guarded kernel's fallback fraction is reported."
 milestone = "M0"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host", "G1:cuda", "G1:metal"]
+controls = ["NC-0422"]
 
 [[gate.part]]
 milestone = "M0"
@@ -2835,8 +2835,8 @@ claim_id = "GATE-SPARK-09"
 section = "21.24"
 threshold = "For every stage, withholding its device kernel under a strict request yields the refusal with zero worlds stepped; receipt counters for transfers and synchronizations match an instrumented shim within one count."
 milestone = "M2"
-tier = ["unassigned"]
-controls = []
+tier = ["G4:cuda", "G4:metal"]
+controls = ["NC-0423"]
 
 [[gate.part]]
 milestone = "M2"
@@ -2853,8 +2853,8 @@ claim_id = "GATE-SPARK-10"
 section = "21.24"
 threshold = "Per-world parameter variants cost at most 5% at 8,192 worlds; 256 topology variants of one bucket run on one captured graph with zero compiles after warm-up; a mixed batch of three body plans reaches at least 0.70 of the harmonic mean of its homogeneous rates; admitting a variant changes no other world's digest."
 milestone = "M2"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:cuda", "G1:metal", "G5:cuda", "G5:metal"]
+controls = ["NC-0424"]
 
 [[gate.part]]
 milestone = "M2"
@@ -2871,8 +2871,8 @@ claim_id = "GATE-SPARK-11"
 section = "21.24"
 threshold = "Allocated device bytes are flat over 10⁶ steps; a warm start loads every kernel with zero compiler invocations; each cache control of §21.23 is caught."
 milestone = "M2"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:cuda", "G1:metal"]
+controls = ["NC-0425"]
 
 [[gate.part]]
 milestone = "M2"
@@ -2889,8 +2889,8 @@ claim_id = "GATE-SPARK-12"
 section = "21.24"
 threshold = "Zero graph captures after warm-up and zero synchronizations inside a chunk; no pool memory leaked after 10³ cancel cycles; 10⁵ snapshot reads each match the digest emitted for their epoch; the commit-fence known answer holds under 10³ injected faults."
 milestone = "M2"
-tier = ["unassigned"]
-controls = []
+tier = ["G4:cuda", "G4:metal", "G5:cuda", "G5:metal"]
+controls = ["NC-0426"]
 
 [[gate.part]]
 milestone = "M2"
@@ -2907,8 +2907,8 @@ claim_id = "GATE-SPARK-13"
 section = "21.24"
 threshold = "[F] On the standard campaign, the paired lower bound of the speedup of two machines over the better single machine is at least 1.3; at most 1 GB crosses per campaign-hour; no forbidden transfer class crosses."
 milestone = "M4"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:cuda", "G1:metal"]
+controls = ["NC-0427"]
 
 [[gate.part]]
 milestone = "M4"
@@ -2925,8 +2925,8 @@ claim_id = "GATE-SPARK-14"
 section = "21.24"
 threshold = "[F] A specialized kernel is bit-identical to its generic kernel and at least 1.2 times as fast on the whole step, with compile time at most 60 s."
 milestone = "M4"
-tier = ["unassigned"]
-controls = []
+tier = ["G5:cuda", "G5:metal"]
+controls = ["NC-0428"]
 
 [[gate.part]]
 milestone = "M4"
@@ -8593,8 +8593,8 @@ claim_id = "GATE-SPARK-23"
 section = "21.26"
 threshold = "On CUDA and on Metal a histogram run of 10¹⁰ increments, concentrated in one bin, matches a CPU `u64` reference in every bin; the boundary plan is refused and its neighbour admitted; the dialect lint finds no 64-bit atomic in any kernel source; the two-limb reduce matches `u64` addition on 10⁶ random pairs."
 milestone = "M2"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host", "G1:cuda", "G1:metal"]
+controls = ["NC-0429"]
 
 [[gate.part]]
 milestone = "M2"

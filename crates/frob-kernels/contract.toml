@@ -1,4 +1,4 @@
-# Machine-readable crate contract for frob-kernels (BD-013, N34-08).
+# Machine-readable crate contract for frob-kernels (BD-013, N34-08, N21c-32).
 
 [crate]
 name = "frob-kernels"
@@ -7,7 +7,25 @@ rank = 1
 plane = "compute"
 determinism = "D0"
 evidence = "Tested"
-gates = []
+gates = [
+    "GATE-SPARK-00",
+    "GATE-SPARK-01",
+    "GATE-SPARK-02",
+    "GATE-SPARK-03",
+    "GATE-SPARK-04",
+    "GATE-SPARK-05",
+    "GATE-SPARK-06",
+    "GATE-SPARK-07",
+    "GATE-SPARK-08",
+    "GATE-SPARK-09",
+    "GATE-SPARK-10",
+    "GATE-SPARK-11",
+    "GATE-SPARK-12",
+    "GATE-SPARK-13",
+    "GATE-SPARK-14",
+    "GATE-SPARK-23",
+    "KILL-SLOT",
+]
 refusals = ["FROB-REF-251", "FROB-REF-601", "FROB-REF-603", "FROB-REF-606", "FROB-REF-802", "FROB-REF-990"]
 
 [budgets]
@@ -17,3 +35,159 @@ memory_mib = 64
 [safe_mode]
 on_budget = "reference-path"
 on_calibration = "reference-path"
+
+[[gate]]
+id = "GATE-SPARK-00"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M0: whole"]
+threshold_numbers = []
+criterion = "One dialect source for `K-cay-step` compiles and runs on CUDA (`trj`) and on Metal (the Mac) and matches the Rust reference inside its class."
+measured_by = ["BD-020"]
+
+[[gate]]
+id = "GATE-SPARK-01"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M0: whole"]
+threshold_numbers = ["4294967296", "1000000000"]
+criterion = "IEEE probe per device family: exhaustive bit comparison of `f32` square root and reciprocal over all 2^32 inputs; 10^9 sampled operand pairs for +, -, *, / including subnormal and overflow edges; the contraction detector; subnormal and NaN behaviour recorded. The outcome sets each device's best attainable determinism class."
+measured_by = ["BD-017", "N21b-40"]
+kill = "KILL-D1"
+
+[[gate]]
+id = "GATE-SPARK-02"
+role = "owner"
+claim = "fidelity"
+milestone_parts = ["M2: whole"]
+threshold_numbers = ["4", "1000"]
+criterion = "Every M2 kernel and the full step agree between `batch-cpu` (`f32`) and each device inside the declared class: bit-equal for class D1; for class D3 at most 4 ulp per kernel output, statistical equivalence of 1,000-step rollouts, and the decision-level test."
+measured_by = ["BD-176", "BD-177", "N21b-35"]
+kill = "KILL-D1"
+
+[[gate]]
+id = "GATE-SPARK-03"
+role = "owner"
+claim = "performance"
+milestone_parts = ["M2: whole"]
+threshold_numbers = []
+criterion = "The CUDA throughput rows inside their tolerances, with the disclosure block and the paired lower bound."
+measured_by = ["BD-217"]
+
+[[gate]]
+id = "GATE-SPARK-04"
+role = "owner"
+claim = "performance"
+milestone_parts = ["M2: whole"]
+threshold_numbers = ["0.25"]
+criterion = "Metal throughput at least 25% of one RTX 4090 at matched settings on the M5 Ultra (BET-09), reported beside an incumbent with a Metal path measured on the same machine."
+measured_by = ["BD-217"]
+kill = "KILL-METAL"
+bet = "BET-09"
+
+[[gate]]
+id = "GATE-SPARK-05"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M2: whole"]
+threshold_numbers = ["1000000", "4", "0.0001", "1"]
+criterion = "Precision battery: over 10^6 steps, group-membership error within 4 ulp, closure and contact violations inside their envelopes, energy-ledger residual under 10^-4 relative, at distances up to 1 km from the origin."
+measured_by = ["BD-179", "N21bp2-01"]
+
+[[gate]]
+id = "GATE-SPARK-06"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M2: whole"]
+threshold_numbers = ["1000"]
+criterion = "Cancellation and fault injection: every injected fault yields its typed refusal, no leaked device memory after 10^3 cancel cycles, and the drain report is executor-minted."
+measured_by = ["BD-175", "N21b-25"]
+
+[[gate]]
+id = "GATE-SPARK-07"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M0: whole"]
+threshold_numbers = ["0.05"]
+criterion = "Fingerprints of both machines are complete (every field measured, or `unavailable` with a reason), repeatable (two runs agree on every discrete field and within 5% on every rate), and reproduce the starting values."
+measured_by = ["BD-029", "N21c-06"]
+
+[[gate]]
+id = "GATE-SPARK-08"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M0: whole"]
+threshold_numbers = []
+criterion = "Exact and guarded kernels pass the boundary corpus and the strict-predicate case on `batch-cpu`, both RTX 4090 and Metal, with identical bytes; the guarded kernel's fallback fraction is reported."
+measured_by = ["BD-030", "N21b-40"]
+
+[[gate]]
+id = "GATE-SPARK-09"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M2: whole"]
+threshold_numbers = ["0", "1"]
+criterion = "For every stage, withholding its device kernel under a strict request yields the refusal with zero worlds stepped; receipt counters for transfers and synchronizations match an instrumented shim within one count."
+measured_by = ["BD-178", "N21b-31"]
+
+[[gate]]
+id = "GATE-SPARK-10"
+role = "owner"
+claim = "performance"
+milestone_parts = ["M2: whole"]
+threshold_numbers = ["0.05", "8192", "256", "0.70"]
+criterion = "Per-world parameter variants cost at most 5% against identical worlds at 8,192 worlds; 256 topology variants of one bucket run on one captured graph with zero compiles after warm-up; a mixed batch of three body plans reaches at least 0.70 of the harmonic mean of its homogeneous rates; admitting a variant into a free slot changes no other world's digest."
+measured_by = ["BD-183"]
+kill = "KILL-BUCKET"
+
+[[gate]]
+id = "GATE-SPARK-11"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M2: whole"]
+threshold_numbers = ["1000000", "0"]
+criterion = "Allocated device bytes are flat over 10^6 steps; a warm start loads every kernel with zero compiler invocations; each cache control is caught."
+measured_by = ["BD-173", "N21b-14"]
+
+[[gate]]
+id = "GATE-SPARK-12"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M2: whole"]
+threshold_numbers = ["0", "1000", "100000"]
+criterion = "Zero graph captures after warm-up and zero synchronizations inside a chunk; no pool memory leaked after 10^3 cancel cycles; 10^5 snapshot reads each match the digest emitted for their epoch; the commit-fence known answer holds under 10^3 injected faults."
+measured_by = ["BD-172", "BD-174", "N21b-26"]
+
+[[gate]]
+id = "GATE-SPARK-13"
+role = "owner"
+claim = "performance"
+milestone_parts = ["M4: whole"]
+threshold_numbers = ["1.3", "1"]
+criterion = "[F] On the standard campaign, the paired lower bound of the speedup of two machines over the better single machine is at least 1.3; at most 1 GB crosses per campaign-hour; no forbidden transfer class crosses."
+measured_by = ["BD-370"]
+kill = "KILL-FLEET"
+
+[[gate]]
+id = "GATE-SPARK-14"
+role = "owner"
+claim = "performance"
+milestone_parts = ["M4: whole"]
+threshold_numbers = ["1.2", "60"]
+criterion = "[F] A specialized kernel is bit-identical to its generic kernel and at least 1.2 times as fast on the whole step, with compile time at most 60 s."
+measured_by = ["BD-371"]
+kill = "KILL-SPECIALIZE"
+
+[[gate]]
+id = "GATE-SPARK-23"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M2: whole"]
+threshold_numbers = ["10000000000", "1000000"]
+criterion = "On CUDA and on Metal a histogram run of 10^10 increments, concentrated in one bin, matches a CPU `u64` reference in every bin; the boundary plan is refused and its neighbour admitted; the dialect lint finds no 64-bit atomic in any kernel source; the two-limb reduce matches `u64` addition on 10^6 random pairs."
+measured_by = ["N21c-43"]
+
+[[gate]]
+id = "KILL-SLOT"
+role = "consumer"
+notes = "Daemon chapter owns KILL-SLOT (decided by BD-295); Spark's batch-invariance gate GATE-SPARK-15 tests co-tenancy digest equality at kernel level as a precondition."

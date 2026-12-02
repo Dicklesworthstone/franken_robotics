@@ -173,3 +173,38 @@ Harness records and scorer outputs carry evidence class **`Tested`** (never `Cer
 ### 10. Known Gaps
 
 - At skeleton commit (`N39a-01`), domain-specific fields and runtime workflows for mission cards (`N39a-05`), freeze manifests (`N39a-18`), full phase attribution & 2% closure (`N39a-23`, `N39a-24`), receipts (`N39a-09`), full reports (`N39a-36`), roles/sealing (`N39a-02`, `N39a-15`), strata/grid (`N39a-12`), bootstrap/verdict statistics (`N39a-27`..`N39a-37`), and the full `N39-REF` refusal registry binding are staged as empty boundary-clean skeleton modules owned by their respective beads.
+
+---
+
+## Worked-Card Goldens (`NEG-01`, `frob.card/1`)
+
+The worked-card golden subsystem (`src/cards.rs`, test target `tests/cards/mod.rs`, index `registries/cards/INDEX.toml`, card files `registries/cards/GB-nn.toml`; owned by `NEG-01`, Appendix E) turns the 41 worked arithmetic cards (`GB-01` through `GB-41`) into machine-verified DESIGN goldens so printed chapter numbers cannot drift from their defining formulas.
+
+### 1. Format (`frob.card/1`) and Validation Rules
+
+- **Location & Index:** Card files live at `registries/cards/GB-nn.toml` (with `id` equal to the file stem). `registries/cards/INDEX.toml` (`frob.cards.index/1`) lists all 41 IDs and their milestone schedule (M0: 5, M1: 13, M2: 8, M3: 8, M4: 5, M5: 2; cumulative 5, 18, 26, 34, 39, 41). A card's `first_milestone` may never precede its index milestone.
+- **Exact String Numbers (Rule 1):** Every numeric input, output, and tolerance is written as a string (`"0.20"`, `"5/16"`, `"3125e-4"`) and parsed into `frob-cert`'s exact reduced `Rational`. TOML float literals are refused with `CardErrorKind::FloatLiteral` naming the offending field.
+- **Tolerance Kinds (Rule 2):** `exact` (rational/integer/token equality), `count` (integer equality), `bits` (IEEE-754 bit equality in stated `width` `32` or `64`, distinguishing `+0.0` from `-0.0`), `rel`, and `abs`.
+- **Printed Figure Verification (Rule 3):** Every scalar output not marked `unprinted = true` carries a bare decimal `printed` string (no commas, no `%`, no prose) verified by exact round-half-to-even at the significant-digit count of `printed` (trailing zeros of an integer without a decimal point are not significant unless `printed_sig = n` overrides).
+- **FACT Re-Read Rule (Rule 4):** Every `[[input]]` tagged `FACT` requires a non-empty `source` and `reread` (`pending` or a dated reading mark). Any card with a pending `FACT` input reports `citable = false` while its arithmetic still runs.
+- **Planted Controls (Rule 5):** Every card declares at least one `[[control]]` entry (`name`, `defect`, `expect`); missing controls fail with `CardErrorKind::MissingControl`.
+- **Value Kinds (Rule 7):** Outputs support exact scalars, tokens (`tol_kind = "exact"`, `unprinted = true`), hex bit patterns (`"0x3F800000"`, `width = 32 | 64`, `tol_kind = "bits"`, `unprinted = true`), vectors (`["160", "130", "110", "0"]`), and rectangular matrices (`[["-0.8", "0"], ["8.829", "-0.8"]]`). Setting both `unprinted = true` and `printed`, or neither, is refused.
+- **Surface Entries (Rule 8):** Optional `[[surface]]` rows name a `verb`, `first_milestone`, `args`, `map`, and optional `expect = { exit, refusal }` for `NEG-02` (`scripts/e2e/worked_cards.sh`).
+
+### 2. Two Lanes and Milestone-Gated Status (`status()`)
+
+- **Lane A (`gb_nn_reference`):** Recomputes the card's equation from its inputs in exact rationals (or `f64` for non-exact closed forms) with zero calls to the owning crate.
+- **Lane B (`gb_nn_mechanism`):** Calls the owning crate's public API (and in-process verb handlers where declared) on the same inputs. Before `first_milestone`, Lane B — and each `[[mechanism]]` or `[[surface]]` entry whose own `first_milestone` exceeds the build milestone — is gated out and reported `not run (Mn)`, never `pass`.
+- **Controls (`gb_nn_controls`):** Evaluates every planted defect in Lane A arithmetic and requires it to differ from the golden beyond tolerance.
+- **Status JSON (`frob.cards.status/1`):** `status()` / `status_for_cards()` / `status_json()` emit canonical D0 JSON separating `pass`, `fail`, and `not run` counts for lanes, mechanisms, and surfaces, alongside `citable` and `controls_caught`.
+
+### 3. Coverage Lint (`cards_registry_complete`)
+
+`lint_cards_registry` / `cards_registry_complete` enforces:
+1. No `.toml` card file outside `INDEX.toml` (`GB-42.toml` fails `extra-card-file`).
+2. `id` equals file stem, `owner_crate` is a workspace member, and `first_milestone >= index_milestone`.
+3. Every present card has `#[test]` functions matching `gb_nn_reference*`, `gb_nn_mechanism*`, and `gb_nn_controls*` in `crates/frob-conformance/tests/cards/`, and no orphan test names a missing card file.
+4. Missing cards are reported by ID with their index milestone; setting `FROB_CARDS_EXPECT_THROUGH=Mn` fails the lint naming every missing card whose index milestone is `<= Mn`.
+
+Evidence class: Claim kind **Known answer**, class **Tested** (never Reality, Parity, or Performance), tier `G0` (exact integer/rational) or `G1 · host`, determinism **D0**.
+

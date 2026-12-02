@@ -1,0 +1,168 @@
+# Worked-Card Golden Index for FrankenRobotics (NEG-01, Appendix E).
+# Lists all 41 worked cards (GB-01 through GB-41) and the milestone of each card bead.
+# Cumulative counts by milestone: M0=5, M1=18, M2=26, M3=34, M4=39, M5=41.
+schema = "frob.cards.index/1"
+
+[[card]]
+id = "GB-01"
+milestone = "M0"
+
+[[card]]
+id = "GB-02"
+milestone = "M1"
+
+[[card]]
+id = "GB-03"
+milestone = "M1"
+
+[[card]]
+id = "GB-04"
+milestone = "M2"
+
+[[card]]
+id = "GB-05"
+milestone = "M1"
+
+[[card]]
+id = "GB-06"
+milestone = "M1"
+
+[[card]]
+id = "GB-07"
+milestone = "M2"
+
+[[card]]
+id = "GB-08"
+milestone = "M0"
+
+[[card]]
+id = "GB-09"
+milestone = "M0"
+
+[[card]]
+id = "GB-10"
+milestone = "M1"
+
+[[card]]
+id = "GB-11"
+milestone = "M1"
+
+[[card]]
+id = "GB-12"
+milestone = "M1"
+
+[[card]]
+id = "GB-13"
+milestone = "M1"
+
+[[card]]
+id = "GB-14"
+milestone = "M3"
+
+[[card]]
+id = "GB-15"
+milestone = "M3"
+
+[[card]]
+id = "GB-16"
+milestone = "M2"
+
+[[card]]
+id = "GB-17"
+milestone = "M2"
+
+[[card]]
+id = "GB-18"
+milestone = "M0"
+
+[[card]]
+id = "GB-19"
+milestone = "M1"
+
+[[card]]
+id = "GB-20"
+milestone = "M2"
+
+[[card]]
+id = "GB-21"
+milestone = "M3"
+
+[[card]]
+id = "GB-22"
+milestone = "M2"
+
+[[card]]
+id = "GB-23"
+milestone = "M1"
+
+[[card]]
+id = "GB-24"
+milestone = "M1"
+
+[[card]]
+id = "GB-25"
+milestone = "M0"
+
+[[card]]
+id = "GB-26"
+milestone = "M4"
+
+[[card]]
+id = "GB-27"
+milestone = "M4"
+
+[[card]]
+id = "GB-28"
+milestone = "M4"
+
+[[card]]
+id = "GB-29"
+milestone = "M3"
+
+[[card]]
+id = "GB-30"
+milestone = "M1"
+
+[[card]]
+id = "GB-31"
+milestone = "M1"
+
+[[card]]
+id = "GB-32"
+milestone = "M3"
+
+[[card]]
+id = "GB-33"
+milestone = "M3"
+
+[[card]]
+id = "GB-34"
+milestone = "M3"
+
+[[card]]
+id = "GB-35"
+milestone = "M4"
+
+[[card]]
+id = "GB-36"
+milestone = "M4"
+
+[[card]]
+id = "GB-37"
+milestone = "M5"
+
+[[card]]
+id = "GB-38"
+milestone = "M5"
+
+[[card]]
+id = "GB-39"
+milestone = "M3"
+
+[[card]]
+id = "GB-40"
+milestone = "M2"
+
+[[card]]
+id = "GB-41"
+milestone = "M2"

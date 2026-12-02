@@ -3,6 +3,10 @@
 //! - `bets`: bet register (`registry/bets.toml`, `frob.bets/1`), pre-registration check,
 //!   pure exact verdict function, decision record writer/validator, owner report, and README
 //!   bets table generator (`N00-28`, §4, §40.5, §43.12).
+//! - `cards`: worked-card golden loader (`registries/cards/GB-nn.toml`, `frob.card/1`),
+//!   exact rational parsing, round-half-to-even printed-value verification, tolerance kinds,
+//!   two-lane milestone-gated status reporting (`status()`), and `cards_registry_complete`
+//!   coverage lint (`NEG-01`, Appendix E).
 //! - `compendium`: exact mathematical oracle library, registry validator, and doc renderer (`N12-41`).
 //! - `e2e`: `std`-only end-to-end log tooling (`STD-E2E`).
 //! - `exit`: milestone exit tooling and open-question register (`registries/open.toml`, `N41-03`).
@@ -65,6 +69,7 @@ compile_error!(
 
 pub mod admission;
 pub mod bets;
+pub mod cards;
 pub mod compendium;
 pub mod control_runner;
 pub mod controls;

@@ -116,6 +116,10 @@ path = "tests/g5_determinism.rs"
 harness = false
 
 [[test]]
+name = "cards"
+path = "tests/cards/mod.rs"
+
+[[test]]
 name = "pilot_utility_bracket"
 path = "pilots/utility_bracket/tests.rs"
 

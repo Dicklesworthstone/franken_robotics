@@ -898,7 +898,7 @@ licence = "n/a"
 [[source]]
 id = "SRC-REC-05"
 kind = "planning-record"
-topic = "reproduction-archive"
+topic = "planning records"
 title = "Plan-time reproduction archive (planning/astra-10x-reproduction.zip)"
 locator = "planning/astra-10x-reproduction.zip"
 read_on = "2026-11-22"
@@ -2113,6 +2113,3175 @@ cited_in = ["§22.11"]
   [[source.reading]]
   mark = "M"
   covers = "published technical specification for collaborative robots stating transient contact limits through transferred energy; named as context only with no conformity assessed against it"
+
+# ==============================================================================
+# Local sources read at plan time (NAB-11, Appendix H.2: 195 local + 1 machine + 4 planning records)
+# ==============================================================================
+
+[[source]]
+id = "SRC-LOC-001"
+kind = "local"
+topic = "frankensim plans and repository files"
+title = "FrankenSim comprehensive plan"
+locator = "frankensim:COMPREHENSIVE_PLAN_FOR_FRANKENSIM.md"
+repo = "frankensim"
+role = "document"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-002"
+kind = "local"
+topic = "frankensim plans and repository files"
+title = "FrankenSim plan addendum"
+locator = "frankensim:COMPREHENSIVE_ADDENDUM_TO_FRANKENSIM_PLAN.md"
+repo = "frankensim"
+role = "document"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-003"
+kind = "local"
+topic = "frankensim plans and repository files"
+title = "FrankenSim bridge plan"
+locator = "frankensim:COMPREHENSIVE_BRIDGE_PLAN_FOR_FRANKENSIM.md"
+repo = "frankensim"
+role = "document"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-004"
+kind = "local"
+topic = "frankensim plans and repository files"
+title = "FrankenSim new-domains extension plan"
+locator = "frankensim:COMPREHENSIVE_PLAN_TO_EXTEND_FRANKENSIM_TO_NEW_DOMAINS.md"
+repo = "frankensim"
+role = "document"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-005"
+kind = "local"
+topic = "frankensim plans and repository files"
+title = "FrankenSim real-time Wright Flyer plan"
+locator = "frankensim:COMPREHENSIVE_PLAN_FOR_REAL_TIME_WRIGHT_FLYER_SIM_WITH_FRANKENSIM.md"
+repo = "frankensim"
+role = "document"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-006"
+kind = "local"
+topic = "frankensim plans and repository files"
+title = "FrankenSim AGENTS.md"
+locator = "frankensim:AGENTS.md"
+repo = "frankensim"
+role = "document"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-007"
+kind = "local"
+topic = "frankensim plans and repository files"
+title = "FrankenSim README.md"
+locator = "frankensim:README.md"
+repo = "frankensim"
+role = "document"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-008"
+kind = "local"
+topic = "frankensim plans and repository files"
+title = "FrankenSim accelerator doctrine"
+locator = "frankensim:docs/ACCELERATOR_DOCTRINE.md"
+repo = "frankensim"
+role = "document"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-009"
+kind = "local"
+topic = "frankensim plans and repository files"
+title = "FrankenSim workspace Cargo.toml"
+locator = "frankensim:Cargo.toml"
+repo = "frankensim"
+role = "build-fact"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-010"
+kind = "local"
+topic = "frankensim plans and repository files"
+title = "FrankenSim workspace Cargo.lock"
+locator = "frankensim:Cargo.lock"
+repo = "frankensim"
+role = "build-fact"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-011"
+kind = "local"
+topic = "frankensim plans and repository files"
+title = "FrankenSim rust-toolchain.toml"
+locator = "frankensim:rust-toolchain.toml"
+repo = "frankensim"
+role = "build-fact"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-012"
+kind = "local"
+topic = "frankensim plans and repository files"
+title = "FrankenSim constellation.lock"
+locator = "frankensim:constellation.lock"
+repo = "frankensim"
+role = "build-fact"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-013"
+kind = "local"
+topic = "frankensim plans and repository files"
+title = "FrankenSim capability-maturity.json"
+locator = "frankensim:capability-maturity.json"
+repo = "frankensim"
+role = "document"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-014"
+kind = "local"
+topic = "frankensim plans and repository files"
+title = "FrankenSim unsafe-capsules.json"
+locator = "frankensim:unsafe-capsules.json"
+repo = "frankensim"
+role = "document"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-015"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-ga lie.rs"
+locator = "frankensim:crates/fs-ga/src/lie.rs"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-016"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-ga lie_differential.rs"
+locator = "frankensim:crates/fs-ga/src/lie_differential.rs"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-017"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-ga lie_opt.rs"
+locator = "frankensim:crates/fs-ga/src/lie_opt.rs"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-018"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-mbd articulated.rs"
+locator = "frankensim:crates/fs-mbd/src/articulated.rs"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-019"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-mbd articulated/generalized.rs"
+locator = "frankensim:crates/fs-mbd/src/articulated/generalized.rs"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-020"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-mbd articulated/point_motion.rs"
+locator = "frankensim:crates/fs-mbd/src/articulated/point_motion.rs"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-021"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-mbd point_motion.rs"
+locator = "frankensim:crates/fs-mbd/src/point_motion.rs"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-022"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-mbd robot_models.rs"
+locator = "frankensim:crates/fs-mbd/src/robot_models.rs"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-023"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-mbd planar_drive.rs"
+locator = "frankensim:crates/fs-mbd/src/planar_drive.rs"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "lines 117–133"
+
+[[source]]
+id = "SRC-LOC-024"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-mbd articulated_contacts.rs"
+locator = "frankensim:crates/fs-mbd/src/articulated_contacts.rs"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-025"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-mbd articulated_contacts/step.rs"
+locator = "frankensim:crates/fs-mbd/src/articulated_contacts/step.rs"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-026"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-mbd articulated_contacts/step/sustained.rs"
+locator = "frankensim:crates/fs-mbd/src/articulated_contacts/step/sustained.rs"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-027"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-mbd module tri_wheel_cluster"
+locator = "frankensim:crates/fs-mbd"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "module tri_wheel_cluster, as read"
+
+[[source]]
+id = "SRC-LOC-028"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-mbd CONTRACT.md"
+locator = "frankensim:crates/fs-mbd/CONTRACT.md"
+repo = "frankensim"
+role = "document"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-029"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-mbd-material geometry.rs"
+locator = "frankensim:crates/fs-mbd-material/src/geometry.rs"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-030"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-contact CONTRACT.md"
+locator = "frankensim:crates/fs-contact/CONTRACT.md"
+repo = "frankensim"
+role = "document"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-031"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-contact broad_phase.rs"
+locator = "frankensim:crates/fs-contact/src/broad_phase.rs"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-032"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-contact sustained/solve.rs"
+locator = "frankensim:crates/fs-contact/src/sustained/solve.rs"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "line 26"
+
+[[source]]
+id = "SRC-LOC-033"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-contact module frictional_multicontact"
+locator = "frankensim:crates/fs-contact"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "module frictional_multicontact, as read"
+
+[[source]]
+id = "SRC-LOC-034"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-contact module certified_ccd"
+locator = "frankensim:crates/fs-contact"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "module certified_ccd, as read"
+
+[[source]]
+id = "SRC-LOC-035"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-time hybrid_sensitivity.rs"
+locator = "frankensim:crates/fs-time/src/hybrid_sensitivity.rs"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-036"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-query convex.rs"
+locator = "frankensim:crates/fs-query/src/convex.rs"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-037"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-scene lib.rs"
+locator = "frankensim:crates/fs-scene/src/lib.rs"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-038"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-tribo lib.rs"
+locator = "frankensim:crates/fs-tribo/src/lib.rs"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-039"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-tribo stribeck_friction.rs"
+locator = "frankensim:crates/fs-tribo/src/stribeck_friction.rs"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-040"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-orbit crate"
+locator = "frankensim:crates/fs-orbit"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "crate surface, as read"
+
+[[source]]
+id = "SRC-LOC-041"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-spectral floquet.rs"
+locator = "frankensim:crates/fs-spectral/src/floquet.rs"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-042"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-symmetry lib.rs"
+locator = "frankensim:crates/fs-symmetry/src/lib.rs"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-043"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-ports component.rs"
+locator = "frankensim:crates/fs-ports/src/component.rs"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "line 52"
+
+[[source]]
+id = "SRC-LOC-044"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-phs interconnection.rs"
+locator = "frankensim:crates/fs-phs/src/interconnection.rs"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-045"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-phs circuit.rs"
+locator = "frankensim:crates/fs-phs/src/circuit.rs"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-046"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-phs circuit/battery.rs"
+locator = "frankensim:crates/fs-phs/src/circuit/battery.rs"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-047"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-control Cargo.toml"
+locator = "frankensim:crates/fs-control/Cargo.toml"
+repo = "frankensim"
+role = "build-fact"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-048"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-control synchronous.rs"
+locator = "frankensim:crates/fs-control/src/synchronous.rs"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-049"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-control thermal.rs"
+locator = "frankensim:crates/fs-control/src/thermal.rs"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-050"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-em winding.rs"
+locator = "frankensim:crates/fs-em/src/winding.rs"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-051"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-matdb lib.rs"
+locator = "frankensim:crates/fs-matdb/src/lib.rs"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-052"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-qty lib.rs"
+locator = "frankensim:crates/fs-qty/src/lib.rs"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "lines 20–21"
+
+[[source]]
+id = "SRC-LOC-053"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-qty parse.rs"
+locator = "frankensim:crates/fs-qty/src/parse.rs"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-054"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-ir lib.rs"
+locator = "frankensim:crates/fs-ir/src/lib.rs"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-055"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-eproc CONTRACT.md"
+locator = "frankensim:crates/fs-eproc/CONTRACT.md"
+repo = "frankensim"
+role = "document"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-056"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-eproc bernoulli.rs"
+locator = "frankensim:crates/fs-eproc/src/bernoulli.rs"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-057"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-eproc hardening.rs"
+locator = "frankensim:crates/fs-eproc/src/hardening.rs"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-058"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-eproc conformal_shift_receipt.rs"
+locator = "frankensim:crates/fs-eproc/tests/conformal_shift_receipt.rs"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-059"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-race CONTRACT.md"
+locator = "frankensim:crates/fs-race/CONTRACT.md"
+repo = "frankensim"
+role = "document"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-060"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-race battery.rs"
+locator = "frankensim:crates/fs-race/tests/battery.rs"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-061"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-voi CONTRACT.md"
+locator = "frankensim:crates/fs-voi/CONTRACT.md"
+repo = "frankensim"
+role = "document"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-062"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-uq mlmc.rs"
+locator = "frankensim:crates/fs-uq/src/mlmc.rs"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-063"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-uq product_importance.rs"
+locator = "frankensim:crates/fs-uq/src/product_importance.rs"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-064"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-uq product_importance/proposal.rs"
+locator = "frankensim:crates/fs-uq/src/product_importance/proposal.rs"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-065"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-uq product_shapley.rs"
+locator = "frankensim:crates/fs-uq/src/product_shapley.rs"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-066"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-uq module product_mlmc_allocation"
+locator = "frankensim:crates/fs-uq"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "module product_mlmc_allocation, as read"
+
+[[source]]
+id = "SRC-LOC-067"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-uq module product_control_variate"
+locator = "frankensim:crates/fs-uq"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "module product_control_variate, as read"
+
+[[source]]
+id = "SRC-LOC-068"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-uq module product_copula"
+locator = "frankensim:crates/fs-uq"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "module product_copula, as read"
+
+[[source]]
+id = "SRC-LOC-069"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-archive crate"
+locator = "frankensim:crates/fs-archive"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "crate surface, as read"
+
+[[source]]
+id = "SRC-LOC-070"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-bo crate"
+locator = "frankensim:crates/fs-bo"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "crate surface, as read"
+
+[[source]]
+id = "SRC-LOC-071"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-dfo crate"
+locator = "frankensim:crates/fs-dfo"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "crate surface, as read"
+
+[[source]]
+id = "SRC-LOC-072"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-ascent crate"
+locator = "frankensim:crates/fs-ascent"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "crate surface, as read"
+
+[[source]]
+id = "SRC-LOC-073"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-recompute CONTRACT.md"
+locator = "frankensim:crates/fs-recompute/CONTRACT.md"
+repo = "frankensim"
+role = "document"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-074"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-package crate"
+locator = "frankensim:crates/fs-package"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "crate surface, as read"
+
+[[source]]
+id = "SRC-LOC-075"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-checker crate"
+locator = "frankensim:crates/fs-checker"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "crate surface, as read"
+
+[[source]]
+id = "SRC-LOC-076"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-sos lib.rs"
+locator = "frankensim:crates/fs-sos/src/lib.rs"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-077"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-sos roa.rs"
+locator = "frankensim:crates/fs-sos/src/roa.rs"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-078"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-ivl crate"
+locator = "frankensim:crates/fs-ivl"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "crate surface, as read"
+
+[[source]]
+id = "SRC-LOC-079"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-regime crate"
+locator = "frankensim:crates/fs-regime"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "crate surface, as read"
+
+[[source]]
+id = "SRC-LOC-080"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-adjoint crate"
+locator = "frankensim:crates/fs-adjoint"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "crate surface, as read"
+
+[[source]]
+id = "SRC-LOC-081"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-ad ift.rs"
+locator = "frankensim:crates/fs-ad/src/ift.rs"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-082"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-ad gradcheck.rs"
+locator = "frankensim:crates/fs-ad/src/gradcheck.rs"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-083"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-surrogate crate"
+locator = "frankensim:crates/fs-surrogate"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "crate surface, as read"
+
+[[source]]
+id = "SRC-LOC-084"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-assimilate crate"
+locator = "frankensim:crates/fs-assimilate"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "crate surface, as read"
+
+[[source]]
+id = "SRC-LOC-085"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-asbuilt crate"
+locator = "frankensim:crates/fs-asbuilt"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "crate surface, as read"
+
+[[source]]
+id = "SRC-LOC-086"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-topopt crate"
+locator = "frankensim:crates/fs-topopt"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "crate surface, as read"
+
+[[source]]
+id = "SRC-LOC-087"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-topols crate"
+locator = "frankensim:crates/fs-topols"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "crate surface, as read"
+
+[[source]]
+id = "SRC-LOC-088"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-toleralloc crate"
+locator = "frankensim:crates/fs-toleralloc"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "crate surface, as read"
+
+[[source]]
+id = "SRC-LOC-089"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-geocon crate"
+locator = "frankensim:crates/fs-geocon"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "crate surface, as read"
+
+[[source]]
+id = "SRC-LOC-090"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-fab crate"
+locator = "frankensim:crates/fs-fab"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "crate surface, as read"
+
+[[source]]
+id = "SRC-LOC-091"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-io crate"
+locator = "frankensim:crates/fs-io"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "crate surface, as read"
+
+[[source]]
+id = "SRC-LOC-092"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-mesh crate"
+locator = "frankensim:crates/fs-mesh"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "crate surface, as read"
+
+[[source]]
+id = "SRC-LOC-093"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-solid rod.rs"
+locator = "frankensim:crates/fs-solid/src/rod.rs"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-094"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-material crate"
+locator = "frankensim:crates/fs-material"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "crate surface, as read"
+
+[[source]]
+id = "SRC-LOC-095"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-lbm lib.rs"
+locator = "frankensim:crates/fs-lbm/src/lib.rs"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-096"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-couple crate"
+locator = "frankensim:crates/fs-couple"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "crate surface, as read"
+
+[[source]]
+id = "SRC-LOC-097"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-la build.rs"
+locator = "frankensim:crates/fs-la/build.rs"
+repo = "frankensim"
+role = "build-fact"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-098"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-exec Cargo.toml"
+locator = "frankensim:crates/fs-exec/Cargo.toml"
+repo = "frankensim"
+role = "build-fact"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-099"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-tilelang lib.rs"
+locator = "frankensim:crates/fs-tilelang/src/lib.rs"
+repo = "frankensim"
+role = "linked-candidate"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-100"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-conform crate (converter-conformance kit, not conformal prediction)"
+locator = "frankensim:crates/fs-conform"
+repo = "frankensim"
+role = "pattern"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "crate surface, as read (a converter-conformance kit, not conformal prediction)"
+
+[[source]]
+id = "SRC-LOC-101"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-g1-train ppo.rs (defect report, never linked)"
+locator = "frankensim:crates/fs-g1-train/src/ppo.rs"
+repo = "frankensim"
+role = "defect-report"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "lines 253–345"
+
+[[source]]
+id = "SRC-LOC-102"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-g1-train standin_env.rs (defect report, never linked)"
+locator = "frankensim:crates/fs-g1-train/src/standin_env.rs"
+repo = "frankensim"
+role = "defect-report"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-103"
+kind = "local"
+topic = "frankensim crates"
+title = "fs-cmaes-viz-wasm g1_walking.rs (defect report, never linked)"
+locator = "frankensim:crates/fs-cmaes-viz-wasm/src/g1_walking.rs"
+repo = "frankensim"
+role = "defect-report"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-104"
+kind = "local"
+topic = "frankensim crates"
+title = "instrument-lab render-gpu README.md"
+locator = "frankensim:apps/instrument-lab/render-gpu/README.md"
+repo = "frankensim"
+role = "document"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-105"
+kind = "local"
+topic = "frankensim crates"
+title = "instrument-lab render-gpu-piano kernel.h"
+locator = "frankensim:apps/instrument-lab/render-gpu-piano/src/kernel.h"
+repo = "frankensim"
+role = "pattern"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-106"
+kind = "local"
+topic = "frankensim crates"
+title = "instrument-lab render-gpu-piano cuda.rs"
+locator = "frankensim:apps/instrument-lab/render-gpu-piano/src/cuda.rs"
+repo = "frankensim"
+role = "pattern"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-107"
+kind = "local"
+topic = "frankensim crates"
+title = "instrument-lab render-gpu-piano metal.rs"
+locator = "frankensim:apps/instrument-lab/render-gpu-piano/src/metal.rs"
+repo = "frankensim"
+role = "pattern"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-108"
+kind = "local"
+topic = "frankensim crates"
+title = "instrument-lab render-gpu-piano emulate.rs"
+locator = "frankensim:apps/instrument-lab/render-gpu-piano/src/emulate.rs"
+repo = "frankensim"
+role = "pattern"
+commit = "483d09c682"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-109"
+kind = "local"
+topic = "frankentorch"
+title = "ft-kernel-metal compute.rs"
+locator = "frankentorch:crates/ft-kernel-metal/src/compute.rs"
+repo = "frankentorch"
+role = "linked-candidate"
+commit = "8165d6a18028"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-110"
+kind = "local"
+topic = "frankentorch"
+title = "ft-kernel-metal lib.rs"
+locator = "frankentorch:crates/ft-kernel-metal/src/lib.rs"
+repo = "frankentorch"
+role = "linked-candidate"
+commit = "8165d6a18028"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-111"
+kind = "local"
+topic = "frankentorch"
+title = "ft-kernel-metal Cargo.toml"
+locator = "frankentorch:crates/ft-kernel-metal/Cargo.toml"
+repo = "frankentorch"
+role = "build-fact"
+commit = "8165d6a18028"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-112"
+kind = "local"
+topic = "frankentorch"
+title = "ft-core lib.rs"
+locator = "frankentorch:crates/ft-core/src/lib.rs"
+repo = "frankentorch"
+role = "linked-candidate"
+commit = "8165d6a18028"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "lines 397 and 2460"
+
+[[source]]
+id = "SRC-LOC-113"
+kind = "local"
+topic = "frankentorch"
+title = "ft-api crate"
+locator = "frankentorch:crates/ft-api"
+repo = "frankentorch"
+role = "linked-candidate"
+commit = "8165d6a18028"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "crate surface, as read"
+
+[[source]]
+id = "SRC-LOC-114"
+kind = "local"
+topic = "frankentorch"
+title = "ft-dispatch crate"
+locator = "frankentorch:crates/ft-dispatch"
+repo = "frankentorch"
+role = "linked-candidate"
+commit = "8165d6a18028"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "crate surface, as read"
+
+[[source]]
+id = "SRC-LOC-115"
+kind = "local"
+topic = "frankentorch"
+title = "ft-nn crate"
+locator = "frankentorch:crates/ft-nn"
+repo = "frankentorch"
+role = "linked-candidate"
+commit = "8165d6a18028"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "crate surface, as read"
+
+[[source]]
+id = "SRC-LOC-116"
+kind = "local"
+topic = "frankentorch"
+title = "ft-optim crate"
+locator = "frankentorch:crates/ft-optim"
+repo = "frankentorch"
+role = "linked-candidate"
+commit = "8165d6a18028"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "crate surface, as read"
+
+[[source]]
+id = "SRC-LOC-117"
+kind = "local"
+topic = "frankentorch"
+title = "ft-serialize crate"
+locator = "frankentorch:crates/ft-serialize"
+repo = "frankentorch"
+role = "linked-candidate"
+commit = "8165d6a18028"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "crate surface, as read"
+
+[[source]]
+id = "SRC-LOC-118"
+kind = "local"
+topic = "frankentorch"
+title = "ft-autograd crate"
+locator = "frankentorch:crates/ft-autograd"
+repo = "frankentorch"
+role = "linked-candidate"
+commit = "8165d6a18028"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "crate surface, as read"
+
+[[source]]
+id = "SRC-LOC-119"
+kind = "local"
+topic = "frankentorch"
+title = "FrankenTorch FEATURE_PARITY.md"
+locator = "frankentorch:docs/planning/FEATURE_PARITY.md"
+repo = "frankentorch"
+role = "document"
+commit = "8165d6a18028"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-120"
+kind = "local"
+topic = "franken_numpy"
+title = "fnp-ndarray lib.rs"
+locator = "franken_numpy:crates/fnp-ndarray/src/lib.rs"
+repo = "franken_numpy"
+role = "linked-candidate"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "lines 258 and 390"
+
+[[source]]
+id = "SRC-LOC-121"
+kind = "local"
+topic = "franken_numpy"
+title = "fnp-io crate"
+locator = "franken_numpy:crates/fnp-io"
+repo = "franken_numpy"
+role = "linked-candidate"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "crate surface, as read"
+
+[[source]]
+id = "SRC-LOC-122"
+kind = "local"
+topic = "franken_numpy"
+title = "fnp-linalg crate"
+locator = "franken_numpy:crates/fnp-linalg"
+repo = "franken_numpy"
+role = "linked-candidate"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "crate surface, as read"
+
+[[source]]
+id = "SRC-LOC-123"
+kind = "local"
+topic = "franken_numpy"
+title = "franken_numpy README and manifests"
+locator = "franken_numpy:"
+repo = "franken_numpy"
+role = "document"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "README and manifests"
+
+[[source]]
+id = "SRC-LOC-124"
+kind = "local"
+topic = "frankensympy"
+title = "FrankenSymPy README.md"
+locator = "frankensympy:README.md"
+repo = "frankensympy"
+role = "document"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-125"
+kind = "local"
+topic = "frankensympy"
+title = "FrankenSymPy comprehensive plan"
+locator = "frankensympy:COMPREHENSIVE_PLAN_FOR_FRANKENSYMPY.md"
+repo = "frankensympy"
+role = "document"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-126"
+kind = "local"
+topic = "frankensympy"
+title = "FrankenSymPy Cargo.toml"
+locator = "frankensympy:Cargo.toml"
+repo = "frankensympy"
+role = "build-fact"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "lines 95–96"
+
+[[source]]
+id = "SRC-LOC-127"
+kind = "local"
+topic = "frankensympy"
+title = "FrankenSymPy rust-toolchain.toml"
+locator = "frankensympy:rust-toolchain.toml"
+repo = "frankensympy"
+role = "build-fact"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-128"
+kind = "local"
+topic = "frankensympy"
+title = "fsym-calculus sparse_jacobian.rs"
+locator = "frankensympy:crates/fsym-calculus/src/sparse_jacobian.rs"
+repo = "frankensympy"
+role = "linked-candidate"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-129"
+kind = "local"
+topic = "frankensympy"
+title = "fsym-calculus compile.rs"
+locator = "frankensympy:crates/fsym-calculus/src/compile.rs"
+repo = "frankensympy"
+role = "linked-candidate"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-130"
+kind = "local"
+topic = "frankensympy"
+title = "fsym-formal checker.rs"
+locator = "frankensympy:crates/fsym-formal/src/checker.rs"
+repo = "frankensympy"
+role = "linked-candidate"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-131"
+kind = "local"
+topic = "frankensympy"
+title = "fsym-formal envelope.rs"
+locator = "frankensympy:crates/fsym-formal/src/envelope.rs"
+repo = "frankensympy"
+role = "linked-candidate"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-132"
+kind = "local"
+topic = "frankensympy"
+title = "fsym-solvers real_rur.rs"
+locator = "frankensympy:crates/fsym-solvers/src/real_rur.rs"
+repo = "frankensympy"
+role = "linked-candidate"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-133"
+kind = "local"
+topic = "frankensympy"
+title = "fsym-polys groebner.rs"
+locator = "frankensympy:crates/fsym-polys/src/groebner.rs"
+repo = "frankensympy"
+role = "linked-candidate"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-134"
+kind = "local"
+topic = "franken_lean"
+title = "FrankenLean README.md"
+locator = "franken_lean:README.md"
+repo = "franken_lean"
+role = "document"
+commit = "4426f8ea7"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-135"
+kind = "local"
+topic = "franken_lean"
+title = "FrankenLean IMPLEMENTATION_STATUS.md"
+locator = "franken_lean:IMPLEMENTATION_STATUS.md"
+repo = "franken_lean"
+role = "document"
+commit = "4426f8ea7"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-136"
+kind = "local"
+topic = "franken_lean"
+title = "FrankenLean CERTIFICATE_FORMAT.md"
+locator = "franken_lean:CERTIFICATE_FORMAT.md"
+repo = "franken_lean"
+role = "document"
+commit = "4426f8ea7"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-137"
+kind = "local"
+topic = "franken_lean"
+title = "FrankenLean CARTRIDGE_FORMAT.md"
+locator = "franken_lean:CARTRIDGE_FORMAT.md"
+repo = "franken_lean"
+role = "document"
+commit = "4426f8ea7"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-138"
+kind = "local"
+topic = "franken_lean"
+title = "FrankenLean SUITE.lock"
+locator = "franken_lean:SUITE.lock"
+repo = "franken_lean"
+role = "build-fact"
+commit = "4426f8ea7"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-139"
+kind = "local"
+topic = "franken_lean"
+title = "FrankenLean S26 conformance receipt"
+locator = "franken_lean:"
+repo = "franken_lean"
+role = "document"
+commit = "4426f8ea7"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "S26 conformance receipt (per-module results)"
+
+[[source]]
+id = "SRC-LOC-140"
+kind = "local"
+topic = "franken_lean"
+title = "fln-checker admit.rs"
+locator = "franken_lean:crates/fln-checker/src/admit.rs"
+repo = "franken_lean"
+role = "linked-candidate"
+commit = "4426f8ea7"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-141"
+kind = "local"
+topic = "franken_lean"
+title = "fln-checker policy.rs"
+locator = "franken_lean:crates/fln-checker/src/policy.rs"
+repo = "franken_lean"
+role = "linked-candidate"
+commit = "4426f8ea7"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-142"
+kind = "local"
+topic = "franken_lean"
+title = "fln-kernel lib.rs"
+locator = "franken_lean:crates/fln-kernel/src/lib.rs"
+repo = "franken_lean"
+role = "linked-candidate"
+commit = "4426f8ea7"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-143"
+kind = "local"
+topic = "franken_lean"
+title = "fln-verdict crate"
+locator = "franken_lean:crates/fln-verdict"
+repo = "franken_lean"
+role = "linked-candidate"
+commit = "4426f8ea7"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "crate surface, as read"
+
+[[source]]
+id = "SRC-LOC-144"
+kind = "local"
+topic = "franken_lean"
+title = "fln-anvil crate"
+locator = "franken_lean:crates/fln-anvil"
+repo = "franken_lean"
+role = "linked-candidate"
+commit = "4426f8ea7"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "crate surface, as read"
+
+[[source]]
+id = "SRC-LOC-145"
+kind = "local"
+topic = "fastmcp_rust"
+title = "fastmcp_rust Cargo.toml"
+locator = "fastmcp_rust:Cargo.toml"
+repo = "fastmcp_rust"
+role = "build-fact"
+commit = "117388bc"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-146"
+kind = "local"
+topic = "fastmcp_rust"
+title = "fastmcp_rust rust-toolchain.toml"
+locator = "fastmcp_rust:rust-toolchain.toml"
+repo = "fastmcp_rust"
+role = "build-fact"
+commit = "117388bc"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-147"
+kind = "local"
+topic = "fastmcp_rust"
+title = "fastmcp_rust LICENSE"
+locator = "fastmcp_rust:LICENSE"
+repo = "fastmcp_rust"
+role = "document"
+commit = "117388bc"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-148"
+kind = "local"
+topic = "fastmcp_rust"
+title = "fastmcp_rust README.md"
+locator = "fastmcp_rust:README.md"
+repo = "fastmcp_rust"
+role = "document"
+commit = "117388bc"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-149"
+kind = "local"
+topic = "fastmcp_rust"
+title = "fastmcp_rust UPGRADE_LOG.md"
+locator = "fastmcp_rust:UPGRADE_LOG.md"
+repo = "fastmcp_rust"
+role = "document"
+commit = "117388bc"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-150"
+kind = "local"
+topic = "fastmcp_rust"
+title = "fastmcp lib.rs"
+locator = "fastmcp_rust:crates/fastmcp/src/lib.rs"
+repo = "fastmcp_rust"
+role = "linked-candidate"
+commit = "117388bc"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-151"
+kind = "local"
+topic = "fastmcp_rust"
+title = "fastmcp-macros lib.rs"
+locator = "fastmcp_rust:crates/fastmcp-macros/src/lib.rs"
+repo = "fastmcp_rust"
+role = "linked-candidate"
+commit = "117388bc"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-152"
+kind = "local"
+topic = "fastmcp_rust"
+title = "fastmcp-server handler.rs"
+locator = "fastmcp_rust:crates/fastmcp-server/src/handler.rs"
+repo = "fastmcp_rust"
+role = "linked-candidate"
+commit = "117388bc"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-153"
+kind = "local"
+topic = "fastmcp_rust"
+title = "fastmcp-server builder.rs"
+locator = "fastmcp_rust:crates/fastmcp-server/src/builder.rs"
+repo = "fastmcp_rust"
+role = "linked-candidate"
+commit = "117388bc"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-154"
+kind = "local"
+topic = "fastmcp_rust"
+title = "fastmcp-server router.rs"
+locator = "fastmcp_rust:crates/fastmcp-server/src/router.rs"
+repo = "fastmcp_rust"
+role = "linked-candidate"
+commit = "117388bc"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-155"
+kind = "local"
+topic = "fastmcp_rust"
+title = "fastmcp-server lib.rs"
+locator = "fastmcp_rust:crates/fastmcp-server/src/lib.rs"
+repo = "fastmcp_rust"
+role = "linked-candidate"
+commit = "117388bc"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-156"
+kind = "local"
+topic = "fastmcp_rust"
+title = "fastmcp-protocol types.rs"
+locator = "fastmcp_rust:crates/fastmcp-protocol/src/types.rs"
+repo = "fastmcp_rust"
+role = "linked-candidate"
+commit = "117388bc"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-157"
+kind = "local"
+topic = "fastmcp_rust"
+title = "fastmcp-protocol messages.rs"
+locator = "fastmcp_rust:crates/fastmcp-protocol/src/messages.rs"
+repo = "fastmcp_rust"
+role = "linked-candidate"
+commit = "117388bc"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-158"
+kind = "local"
+topic = "fastmcp_rust"
+title = "fastmcp-core context.rs"
+locator = "fastmcp_rust:crates/fastmcp-core/src/context.rs"
+repo = "fastmcp_rust"
+role = "linked-candidate"
+commit = "117388bc"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-159"
+kind = "local"
+topic = "fastmcp_rust"
+title = "fastmcp-transport lib.rs"
+locator = "fastmcp_rust:crates/fastmcp-transport/src/lib.rs"
+repo = "fastmcp_rust"
+role = "linked-candidate"
+commit = "117388bc"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-160"
+kind = "local"
+topic = "mcp_agent_mail_rust"
+title = "mcp_agent_mail_rust Cargo.toml"
+locator = "mcp_agent_mail_rust:Cargo.toml"
+repo = "mcp_agent_mail_rust"
+role = "build-fact"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-161"
+kind = "local"
+topic = "mcp_agent_mail_rust"
+title = "mcp_agent_mail_rust Cargo.lock"
+locator = "mcp_agent_mail_rust:Cargo.lock"
+repo = "mcp_agent_mail_rust"
+role = "build-fact"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-162"
+kind = "local"
+topic = "mcp_agent_mail_rust"
+title = "mcp-agent-mail-server lib.rs"
+locator = "mcp_agent_mail_rust:crates/mcp-agent-mail-server/src/lib.rs"
+repo = "mcp_agent_mail_rust"
+role = "pattern"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-163"
+kind = "local"
+topic = "mcp_agent_mail_rust"
+title = "mcp-agent-mail-tools lib.rs"
+locator = "mcp_agent_mail_rust:crates/mcp-agent-mail-tools/src/lib.rs"
+repo = "mcp_agent_mail_rust"
+role = "pattern"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-164"
+kind = "local"
+topic = "mcp_agent_mail_rust"
+title = "mcp-agent-mail-tools resources.rs"
+locator = "mcp_agent_mail_rust:crates/mcp-agent-mail-tools/src/resources.rs"
+repo = "mcp_agent_mail_rust"
+role = "pattern"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-165"
+kind = "local"
+topic = "mcp_agent_mail_rust"
+title = "mcp-agent-mail-tools idempotency.rs"
+locator = "mcp_agent_mail_rust:crates/mcp-agent-mail-tools/src/idempotency.rs"
+repo = "mcp_agent_mail_rust"
+role = "pattern"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-166"
+kind = "local"
+topic = "mcp_agent_mail_rust"
+title = "mcp-agent-mail-tools messaging.rs"
+locator = "mcp_agent_mail_rust:crates/mcp-agent-mail-tools/src/messaging.rs"
+repo = "mcp_agent_mail_rust"
+role = "pattern"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-167"
+kind = "local"
+topic = "asupersync"
+title = "asupersync README and manifests"
+locator = "asupersync:"
+repo = "asupersync"
+role = "document"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "README and manifests"
+
+[[source]]
+id = "SRC-LOC-168"
+kind = "local"
+topic = "asupersync"
+title = "asupersync src/lab/"
+locator = "asupersync:src/lab/"
+repo = "asupersync"
+role = "linked-candidate"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-169"
+kind = "local"
+topic = "asupersync"
+title = "asupersync src/lab/runtime.rs"
+locator = "asupersync:src/lab/runtime.rs"
+repo = "asupersync"
+role = "linked-candidate"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-170"
+kind = "local"
+topic = "asupersync"
+title = "asupersync src/lab/conformal.rs"
+locator = "asupersync:src/lab/conformal.rs"
+repo = "asupersync"
+role = "linked-candidate"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-171"
+kind = "local"
+topic = "asupersync"
+title = "asupersync franken_kernel/src/lib.rs"
+locator = "asupersync:franken_kernel/src/lib.rs"
+repo = "asupersync"
+role = "linked-candidate"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-172"
+kind = "local"
+topic = "other siblings"
+title = "frankensqlite fsqlite-pager s3_fifo.rs"
+locator = "frankensqlite:crates/fsqlite-pager/src/s3_fifo.rs"
+repo = "frankensqlite"
+role = "pattern"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-173"
+kind = "local"
+topic = "other siblings"
+title = "frankenscipy fsci-opt linprog.rs"
+locator = "frankenscipy:crates/fsci-opt/src/linprog.rs"
+repo = "frankenscipy"
+role = "linked-candidate"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-174"
+kind = "local"
+topic = "other siblings"
+title = "frankenscipy fsci-opt README"
+locator = "frankenscipy:crates/fsci-opt"
+repo = "frankenscipy"
+role = "document"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "README"
+
+[[source]]
+id = "SRC-LOC-175"
+kind = "local"
+topic = "other siblings"
+title = "frankentui README.md"
+locator = "frankentui:README.md"
+repo = "frankentui"
+role = "document"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-176"
+kind = "local"
+topic = "other siblings"
+title = "frankentui ftui-runtime Cargo.toml"
+locator = "frankentui:crates/ftui-runtime/Cargo.toml"
+repo = "frankentui"
+role = "build-fact"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "lines 56 and 81"
+
+[[source]]
+id = "SRC-LOC-177"
+kind = "local"
+topic = "other siblings"
+title = "franken_threed comprehensive plan"
+locator = "franken_threed:COMPREHENSIVE_PLAN_FOR_THE_DESIGN_OF_FRANKENTHREED.md"
+repo = "franken_threed"
+role = "document"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-178"
+kind = "local"
+topic = "other siblings"
+title = "franken_threed README.md"
+locator = "franken_threed:README.md"
+repo = "franken_threed"
+role = "document"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-179"
+kind = "local"
+topic = "other siblings"
+title = "franken_threed DEPENDENCY_ADMISSION.md"
+locator = "franken_threed:DEPENDENCY_ADMISSION.md"
+repo = "franken_threed"
+role = "document"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-180"
+kind = "local"
+topic = "other siblings"
+title = "franken_threed Cargo.toml"
+locator = "franken_threed:Cargo.toml"
+repo = "franken_threed"
+role = "build-fact"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-181"
+kind = "local"
+topic = "other siblings"
+title = "franken_threed f3d-runtime Cargo.toml"
+locator = "franken_threed:crates/f3d-runtime/Cargo.toml"
+repo = "franken_threed"
+role = "build-fact"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-182"
+kind = "local"
+topic = "other siblings"
+title = "frankenjax fj-egraph crate"
+locator = "frankenjax:crates/fj-egraph"
+repo = "frankenjax"
+role = "pattern"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "crate surface, as read"
+
+[[source]]
+id = "SRC-LOC-183"
+kind = "local"
+topic = "other siblings"
+title = "frankenjax fj-egraph README"
+locator = "frankenjax:crates/fj-egraph"
+repo = "frankenjax"
+role = "document"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "README"
+
+[[source]]
+id = "SRC-LOC-184"
+kind = "local"
+topic = "other siblings"
+title = "franken_textiles comprehensive plan"
+locator = "franken_textiles:COMPREHENSIVE_PLAN_FOR_THE_DESIGN_OF_FRANKENTEXTILES.md"
+repo = "franken_textiles"
+role = "document"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-185"
+kind = "local"
+topic = "other siblings"
+title = "franken_textiles AGENTS.md"
+locator = "franken_textiles:AGENTS.md"
+repo = "franken_textiles"
+role = "document"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-186"
+kind = "local"
+topic = "other siblings"
+title = "franken_textiles README.md"
+locator = "franken_textiles:README.md"
+repo = "franken_textiles"
+role = "document"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-187"
+kind = "local"
+topic = "other siblings"
+title = "franken_textiles ftx-drape crate"
+locator = "franken_textiles:crates/ftx-drape"
+repo = "franken_textiles"
+role = "pattern"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "crate surface, as read"
+
+[[source]]
+id = "SRC-LOC-188"
+kind = "local"
+topic = "other siblings"
+title = "franken_mining comprehensive plan"
+locator = "franken_mining:COMPREHENSIVE_PLAN_FOR_THE_DESIGN_OF_FRANKENMINING.md"
+repo = "franken_mining"
+role = "document"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-189"
+kind = "local"
+topic = "other siblings"
+title = "franken_mining AGENTS.md"
+locator = "franken_mining:AGENTS.md"
+repo = "franken_mining"
+role = "document"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-190"
+kind = "local"
+topic = "other siblings"
+title = "franken_mining franken-stack.lock"
+locator = "franken_mining:franken-stack.lock"
+repo = "franken_mining"
+role = "build-fact"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-191"
+kind = "local"
+topic = "other siblings"
+title = "franken_firmware toolchain file"
+locator = "franken_firmware:"
+repo = "franken_firmware"
+role = "build-fact"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "toolchain file"
+
+[[source]]
+id = "SRC-LOC-192"
+kind = "local"
+topic = "other siblings"
+title = "franken_drone_geometry_reconstruction status file and schemas"
+locator = "franken_drone_geometry_reconstruction:"
+repo = "franken_drone_geometry_reconstruction"
+role = "document"
+commit = "db45703afc5e"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "status file and schemas"
+
+[[source]]
+id = "SRC-LOC-193"
+kind = "local"
+topic = "other siblings"
+title = "franken_surveillance_system BLENDER_TWIN_INTEGRATION_PLAN.md"
+locator = "franken_surveillance_system:BLENDER_TWIN_INTEGRATION_PLAN.md"
+repo = "franken_surveillance_system"
+role = "document"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-194"
+kind = "local"
+topic = "workspace rules"
+title = "Workspace root AGENTS.md"
+locator = "~/AGENTS.md"
+repo = ""
+role = "document"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+[[source]]
+id = "SRC-LOC-195"
+kind = "local"
+topic = "workspace rules"
+title = "Projects root AGENTS.md"
+locator = "~/projects/AGENTS.md"
+repo = ""
+role = "document"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+
+# --- Machine record (SRC-MACH-01) ---
+
+[[source]]
+id = "SRC-MACH-01"
+kind = "machine"
+topic = "this machine"
+title = "Development machine hardware profile (Apple M5 Ultra)"
+locator = "host:m5-ultra"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "sysctl, system_profiler, and Metal device query on this Apple M5 Ultra (core counts, memory size, and two Metal limits only; bandwidths, launch costs, and compile times are unverified in NAB-14)"
+  figures = [
+    { name = "cpu_cores", value = "36", unit = "cores", hardware = "Apple M5 Ultra", how = "executed" },
+    { name = "gpu_cores", value = "80", unit = "GPU cores", hardware = "Apple M5 Ultra", how = "executed" },
+    { name = "metal_version", value = "4", unit = "Metal version", hardware = "Apple M5 Ultra", how = "executed" },
+    { name = "unified_memory", value = "256", unit = "GB", hardware = "Apple M5 Ultra", how = "executed" },
+    { name = "metal_working_set_limit", value = "about 222.7", unit = "GiB", hardware = "Apple M5 Ultra (Metal 4)", how = "executed" },
+    { name = "metal_largest_single_buffer", value = "about 167.0", unit = "GiB", hardware = "Apple M5 Ultra (Metal 4)", how = "executed" }
+  ]
+
+# --- Planning records (SRC-REC-01..SRC-REC-04; SRC-REC-05 above carries archive revisions and limits) ---
+
+[[source]]
+id = "SRC-REC-01"
+kind = "planning-record"
+topic = "planning records"
+title = "Verdict register of 24 hypotheses and 23 evidence packs"
+locator = "planning/fable/brenner/deliverables/VERDICT_REGISTER.md"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "verdict register of 24 hypotheses and its 23 evidence packs under planning/fable/brenner/evidence/packs"
+  figures = [
+    { name = "hypotheses_total", value = "24", unit = "hypotheses", hardware = "n/a", how = "raw-text" },
+    { name = "evidence_packs_total", value = "23", unit = "packs", hardware = "n/a", how = "raw-text" }
+  ]
+
+[[source]]
+id = "SRC-REC-02"
+kind = "planning-record"
+topic = "planning records"
+title = "Two independent claim audits (76 claims audited, 18 pending)"
+locator = "planning/fable/mor/MOR_CLAIMS_AUDITED.jsonl"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "two independent audits of 76 claims (36 in the first; 40 of 58 in the second, with 18 left pending)"
+  figures = [
+    { name = "claims_audited_total", value = "76", unit = "claims", hardware = "n/a", how = "raw-text" },
+    { name = "first_audit_claims", value = "36", unit = "claims", hardware = "n/a", how = "raw-text" },
+    { name = "second_audit_audited", value = "40", unit = "claims", hardware = "n/a", how = "raw-text" },
+    { name = "second_audit_total", value = "58", unit = "claims", hardware = "n/a", how = "raw-text" },
+    { name = "second_audit_pending", value = "18", unit = "claims", hardware = "n/a", how = "raw-text" }
+  ]
+
+[[source]]
+id = "SRC-REC-03"
+kind = "planning-record"
+topic = "planning records"
+title = "Harvest of 18 primitive matches"
+locator = "planning/fable/graveyard/GRAVEYARD_HARVEST.md"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "harvest of 18 primitive matches against anticipated hot spots"
+  figures = [
+    { name = "primitive_matches", value = "18", unit = "matches", hardware = "n/a", how = "raw-text" }
+  ]
+
+[[source]]
+id = "SRC-REC-04"
+kind = "planning-record"
+topic = "planning records"
+title = "Compilation of eight decision families"
+locator = "planning/fable/artifact/ARTIFACT_COMPILATION.md"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "compilation of eight mathematical decision families (DC-01 to DC-11)"
+  figures = [
+    { name = "decision_families", value = "8", unit = "families", hardware = "n/a", how = "raw-text" }
+  ]
 
 # ==============================================================================
 # What was not verified, and was not relied on (NAB-14, Appendix H.6: NV-01..NV-13)

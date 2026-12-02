@@ -8,13 +8,13 @@ An external number is a FACT about its source, never about FrankenRobotics. Ever
 
 | Kind | Sources |
 |---|---:|
-| `local` | 0 |
+| `local` | 195 |
 | `public` | 61 |
 | `reference` | 43 |
 | `plan-check` | 25 |
-| `machine` | 0 |
-| `planning-record` | 1 |
-| **Total** | **130** |
+| `machine` | 1 |
+| `planning-record` | 5 |
+| **Total** | **330** |
 
 ## Counts by Topic
 
@@ -24,19 +24,31 @@ An external number is a FACT about its source, never about FrankenRobotics. Ever
 | `Genesis, ManiSkill, Drake` | 8 |
 | `MuJoCo, MJX, MuJoCo Warp, Playground, mjlab` | 18 |
 | `Newton, Warp, Isaac Lab, Isaac Sim` | 18 |
+| `asupersync` | 5 |
+| `fastmcp_rust` | 15 |
+| `franken_lean` | 11 |
+| `franken_numpy` | 4 |
+| `frankensim crates` | 94 |
+| `frankensim plans and repository files` | 14 |
+| `frankensympy` | 10 |
+| `frankentorch` | 11 |
+| `mcp_agent_mail_rust` | 7 |
+| `other siblings` | 22 |
 | `plan-time-checks` | 25 |
-| `reproduction-archive` | 1 |
+| `planning records` | 5 |
 | `standard-references-carried` | 18 |
 | `standard-references-control` | 1 |
 | `standard-references-mission-and-synthesis` | 14 |
 | `standard-references-numerics` | 4 |
 | `standard-references-scene-and-sensing` | 6 |
+| `this machine` | 1 |
+| `workspace rules` | 2 |
 
 ## Counts by Effective Mark
 
 | Effective Mark | Readings | Sources (Weakest) |
 |---|---:|---:|
-| `P` | 51 | 48 |
+| `P` | 251 | 248 |
 | `S` (incl. 29 raw `F`) | 39 | 39 |
 | `R` | 0 | 0 |
 | `M` | 43 | 43 |
@@ -133,6 +145,201 @@ An external number is a FACT about its source, never about FrankenRobotics. Ever
 - `SRC-CHK-23` (mark `P`): PC-23: Metal working-set limit and largest buffer on this Mac (script not retained)
 - `SRC-CHK-24` (mark `P`): PC-24: thermal card, shell masses and gyration radii, orbit counts, voltage closed forms, bus ceiling, gear fixture, backlash impact, single-precision predicate (followups/mechanics_round.py, measurement_round.py, contact_work.py)
 - `SRC-CHK-25` (mark `P`): PC-25: stance family of L.4 in exact rationals on an 81 x 31 grid against closed form; paving of L.4; binomial bounds of L.9
+- `SRC-LOC-001` (mark `P`): whole file
+- `SRC-LOC-002` (mark `P`): whole file
+- `SRC-LOC-003` (mark `P`): whole file
+- `SRC-LOC-004` (mark `P`): whole file
+- `SRC-LOC-005` (mark `P`): whole file
+- `SRC-LOC-006` (mark `P`): whole file
+- `SRC-LOC-007` (mark `P`): whole file
+- `SRC-LOC-008` (mark `P`): whole file
+- `SRC-LOC-009` (mark `P`): whole file
+- `SRC-LOC-010` (mark `P`): whole file
+- `SRC-LOC-011` (mark `P`): whole file
+- `SRC-LOC-012` (mark `P`): whole file
+- `SRC-LOC-013` (mark `P`): whole file
+- `SRC-LOC-014` (mark `P`): whole file
+- `SRC-LOC-015` (mark `P`): whole file
+- `SRC-LOC-016` (mark `P`): whole file
+- `SRC-LOC-017` (mark `P`): whole file
+- `SRC-LOC-018` (mark `P`): whole file
+- `SRC-LOC-019` (mark `P`): whole file
+- `SRC-LOC-020` (mark `P`): whole file
+- `SRC-LOC-021` (mark `P`): whole file
+- `SRC-LOC-022` (mark `P`): whole file
+- `SRC-LOC-023` (mark `P`): lines 117–133
+- `SRC-LOC-024` (mark `P`): whole file
+- `SRC-LOC-025` (mark `P`): whole file
+- `SRC-LOC-026` (mark `P`): whole file
+- `SRC-LOC-027` (mark `P`): module tri_wheel_cluster, as read
+- `SRC-LOC-028` (mark `P`): whole file
+- `SRC-LOC-029` (mark `P`): whole file
+- `SRC-LOC-030` (mark `P`): whole file
+- `SRC-LOC-031` (mark `P`): whole file
+- `SRC-LOC-032` (mark `P`): line 26
+- `SRC-LOC-033` (mark `P`): module frictional_multicontact, as read
+- `SRC-LOC-034` (mark `P`): module certified_ccd, as read
+- `SRC-LOC-035` (mark `P`): whole file
+- `SRC-LOC-036` (mark `P`): whole file
+- `SRC-LOC-037` (mark `P`): whole file
+- `SRC-LOC-038` (mark `P`): whole file
+- `SRC-LOC-039` (mark `P`): whole file
+- `SRC-LOC-040` (mark `P`): crate surface, as read
+- `SRC-LOC-041` (mark `P`): whole file
+- `SRC-LOC-042` (mark `P`): whole file
+- `SRC-LOC-043` (mark `P`): line 52
+- `SRC-LOC-044` (mark `P`): whole file
+- `SRC-LOC-045` (mark `P`): whole file
+- `SRC-LOC-046` (mark `P`): whole file
+- `SRC-LOC-047` (mark `P`): whole file
+- `SRC-LOC-048` (mark `P`): whole file
+- `SRC-LOC-049` (mark `P`): whole file
+- `SRC-LOC-050` (mark `P`): whole file
+- `SRC-LOC-051` (mark `P`): whole file
+- `SRC-LOC-052` (mark `P`): lines 20–21
+- `SRC-LOC-053` (mark `P`): whole file
+- `SRC-LOC-054` (mark `P`): whole file
+- `SRC-LOC-055` (mark `P`): whole file
+- `SRC-LOC-056` (mark `P`): whole file
+- `SRC-LOC-057` (mark `P`): whole file
+- `SRC-LOC-058` (mark `P`): whole file
+- `SRC-LOC-059` (mark `P`): whole file
+- `SRC-LOC-060` (mark `P`): whole file
+- `SRC-LOC-061` (mark `P`): whole file
+- `SRC-LOC-062` (mark `P`): whole file
+- `SRC-LOC-063` (mark `P`): whole file
+- `SRC-LOC-064` (mark `P`): whole file
+- `SRC-LOC-065` (mark `P`): whole file
+- `SRC-LOC-066` (mark `P`): module product_mlmc_allocation, as read
+- `SRC-LOC-067` (mark `P`): module product_control_variate, as read
+- `SRC-LOC-068` (mark `P`): module product_copula, as read
+- `SRC-LOC-069` (mark `P`): crate surface, as read
+- `SRC-LOC-070` (mark `P`): crate surface, as read
+- `SRC-LOC-071` (mark `P`): crate surface, as read
+- `SRC-LOC-072` (mark `P`): crate surface, as read
+- `SRC-LOC-073` (mark `P`): whole file
+- `SRC-LOC-074` (mark `P`): crate surface, as read
+- `SRC-LOC-075` (mark `P`): crate surface, as read
+- `SRC-LOC-076` (mark `P`): whole file
+- `SRC-LOC-077` (mark `P`): whole file
+- `SRC-LOC-078` (mark `P`): crate surface, as read
+- `SRC-LOC-079` (mark `P`): crate surface, as read
+- `SRC-LOC-080` (mark `P`): crate surface, as read
+- `SRC-LOC-081` (mark `P`): whole file
+- `SRC-LOC-082` (mark `P`): whole file
+- `SRC-LOC-083` (mark `P`): crate surface, as read
+- `SRC-LOC-084` (mark `P`): crate surface, as read
+- `SRC-LOC-085` (mark `P`): crate surface, as read
+- `SRC-LOC-086` (mark `P`): crate surface, as read
+- `SRC-LOC-087` (mark `P`): crate surface, as read
+- `SRC-LOC-088` (mark `P`): crate surface, as read
+- `SRC-LOC-089` (mark `P`): crate surface, as read
+- `SRC-LOC-090` (mark `P`): crate surface, as read
+- `SRC-LOC-091` (mark `P`): crate surface, as read
+- `SRC-LOC-092` (mark `P`): crate surface, as read
+- `SRC-LOC-093` (mark `P`): whole file
+- `SRC-LOC-094` (mark `P`): crate surface, as read
+- `SRC-LOC-095` (mark `P`): whole file
+- `SRC-LOC-096` (mark `P`): crate surface, as read
+- `SRC-LOC-097` (mark `P`): whole file
+- `SRC-LOC-098` (mark `P`): whole file
+- `SRC-LOC-099` (mark `P`): whole file
+- `SRC-LOC-100` (mark `P`): crate surface, as read (a converter-conformance kit, not conformal prediction)
+- `SRC-LOC-101` (mark `P`): lines 253–345
+- `SRC-LOC-102` (mark `P`): whole file
+- `SRC-LOC-103` (mark `P`): whole file
+- `SRC-LOC-104` (mark `P`): whole file
+- `SRC-LOC-105` (mark `P`): whole file
+- `SRC-LOC-106` (mark `P`): whole file
+- `SRC-LOC-107` (mark `P`): whole file
+- `SRC-LOC-108` (mark `P`): whole file
+- `SRC-LOC-109` (mark `P`): whole file
+- `SRC-LOC-110` (mark `P`): whole file
+- `SRC-LOC-111` (mark `P`): whole file
+- `SRC-LOC-112` (mark `P`): lines 397 and 2460
+- `SRC-LOC-113` (mark `P`): crate surface, as read
+- `SRC-LOC-114` (mark `P`): crate surface, as read
+- `SRC-LOC-115` (mark `P`): crate surface, as read
+- `SRC-LOC-116` (mark `P`): crate surface, as read
+- `SRC-LOC-117` (mark `P`): crate surface, as read
+- `SRC-LOC-118` (mark `P`): crate surface, as read
+- `SRC-LOC-119` (mark `P`): whole file
+- `SRC-LOC-120` (mark `P`): lines 258 and 390
+- `SRC-LOC-121` (mark `P`): crate surface, as read
+- `SRC-LOC-122` (mark `P`): crate surface, as read
+- `SRC-LOC-123` (mark `P`): README and manifests
+- `SRC-LOC-124` (mark `P`): whole file
+- `SRC-LOC-125` (mark `P`): whole file
+- `SRC-LOC-126` (mark `P`): lines 95–96
+- `SRC-LOC-127` (mark `P`): whole file
+- `SRC-LOC-128` (mark `P`): whole file
+- `SRC-LOC-129` (mark `P`): whole file
+- `SRC-LOC-130` (mark `P`): whole file
+- `SRC-LOC-131` (mark `P`): whole file
+- `SRC-LOC-132` (mark `P`): whole file
+- `SRC-LOC-133` (mark `P`): whole file
+- `SRC-LOC-134` (mark `P`): whole file
+- `SRC-LOC-135` (mark `P`): whole file
+- `SRC-LOC-136` (mark `P`): whole file
+- `SRC-LOC-137` (mark `P`): whole file
+- `SRC-LOC-138` (mark `P`): whole file
+- `SRC-LOC-139` (mark `P`): S26 conformance receipt (per-module results)
+- `SRC-LOC-140` (mark `P`): whole file
+- `SRC-LOC-141` (mark `P`): whole file
+- `SRC-LOC-142` (mark `P`): whole file
+- `SRC-LOC-143` (mark `P`): crate surface, as read
+- `SRC-LOC-144` (mark `P`): crate surface, as read
+- `SRC-LOC-145` (mark `P`): whole file
+- `SRC-LOC-146` (mark `P`): whole file
+- `SRC-LOC-147` (mark `P`): whole file
+- `SRC-LOC-148` (mark `P`): whole file
+- `SRC-LOC-149` (mark `P`): whole file
+- `SRC-LOC-150` (mark `P`): whole file
+- `SRC-LOC-151` (mark `P`): whole file
+- `SRC-LOC-152` (mark `P`): whole file
+- `SRC-LOC-153` (mark `P`): whole file
+- `SRC-LOC-154` (mark `P`): whole file
+- `SRC-LOC-155` (mark `P`): whole file
+- `SRC-LOC-156` (mark `P`): whole file
+- `SRC-LOC-157` (mark `P`): whole file
+- `SRC-LOC-158` (mark `P`): whole file
+- `SRC-LOC-159` (mark `P`): whole file
+- `SRC-LOC-160` (mark `P`): whole file
+- `SRC-LOC-161` (mark `P`): whole file
+- `SRC-LOC-162` (mark `P`): whole file
+- `SRC-LOC-163` (mark `P`): whole file
+- `SRC-LOC-164` (mark `P`): whole file
+- `SRC-LOC-165` (mark `P`): whole file
+- `SRC-LOC-166` (mark `P`): whole file
+- `SRC-LOC-167` (mark `P`): README and manifests
+- `SRC-LOC-168` (mark `P`): whole file
+- `SRC-LOC-169` (mark `P`): whole file
+- `SRC-LOC-170` (mark `P`): whole file
+- `SRC-LOC-171` (mark `P`): whole file
+- `SRC-LOC-172` (mark `P`): whole file
+- `SRC-LOC-173` (mark `P`): whole file
+- `SRC-LOC-174` (mark `P`): README
+- `SRC-LOC-175` (mark `P`): whole file
+- `SRC-LOC-176` (mark `P`): lines 56 and 81
+- `SRC-LOC-177` (mark `P`): whole file
+- `SRC-LOC-178` (mark `P`): whole file
+- `SRC-LOC-179` (mark `P`): whole file
+- `SRC-LOC-180` (mark `P`): whole file
+- `SRC-LOC-181` (mark `P`): whole file
+- `SRC-LOC-182` (mark `P`): crate surface, as read
+- `SRC-LOC-183` (mark `P`): README
+- `SRC-LOC-184` (mark `P`): whole file
+- `SRC-LOC-185` (mark `P`): whole file
+- `SRC-LOC-186` (mark `P`): whole file
+- `SRC-LOC-187` (mark `P`): crate surface, as read
+- `SRC-LOC-188` (mark `P`): whole file
+- `SRC-LOC-189` (mark `P`): whole file
+- `SRC-LOC-190` (mark `P`): whole file
+- `SRC-LOC-191` (mark `P`): toolchain file
+- `SRC-LOC-192` (mark `P`): status file and schemas
+- `SRC-LOC-193` (mark `P`): whole file
+- `SRC-LOC-194` (mark `P`): whole file
+- `SRC-LOC-195` (mark `P`): whole file
 - `SRC-PUB-005` (mark `F`): MJX documentation reStructuredText source
 - `SRC-PUB-006` (mark `F`): MuJoCo Warp repository landing page
 - `SRC-PUB-007` (mark `F`): MuJoCo Warp documentation index

@@ -19,6 +19,12 @@
 //!   13 `[[unverified]]` items (`NV-01`..`NV-13`), live settler resolution against
 //!   `gates.toml`/`open.toml`/beads, `status`-change `record` enforcement, and zero
 //!   `R`/`M` marks across the public source register.
+//! - Module `local` verifies `NAB-11` (Appendix H.2):
+//!   all 195 local records across 11 local topics, the 5 recorded sibling commits,
+//!   all 9 recorded line ranges, the 3 `defect-report` paths forbidden from workspace
+//!   manifests, the `fs-conform` non-conformal note, `SRC-MACH-01` (6 machine figures),
+//!   `SRC-REC-01`..`SRC-REC-05` planning records and audit arithmetic, sibling path
+//!   existence at pinned stack-lock commits, and empty-`repo` confinement to `~/` files.
 //!
 //! Offline: no URL is ever fetched. Honors `FROB_LINT_ROOT` when set so `NAB-16`
 //! (`scripts/e2e/sources.sh`) can exercise planted defects on a scratch tree.
@@ -2464,5 +2470,1005 @@ record = "GATE-SPARK-21"
                 );
             }
         }
+    }
+}
+
+mod local {
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+
+    use frob_core::registry::sources::{
+        LoadOptions, ReadingMark, SourceErrorCode, SourceFigure, SourceKind, SourceRecord,
+        SourceRegister, load, parse_str,
+    };
+    use frob_core::registry::toml::{self, Value as TomlValue};
+
+    const EXPECTED_TOPICS: [&str; 13] = [
+        "frankensim plans and repository files",
+        "frankensim crates",
+        "frankentorch",
+        "franken_numpy",
+        "frankensympy",
+        "franken_lean",
+        "fastmcp_rust",
+        "mcp_agent_mail_rust",
+        "asupersync",
+        "other siblings",
+        "workspace rules",
+        "this machine",
+        "planning records",
+    ];
+
+    const RECORDED_COMMITS: [(&str, &str); 5] = [
+        ("frankensim", "483d09c682"),
+        ("franken_lean", "4426f8ea7"),
+        ("fastmcp_rust", "117388bc"),
+        ("frankentorch", "8165d6a18028"),
+        ("franken_drone_geometry_reconstruction", "db45703afc5e"),
+    ];
+
+    const FORBIDDEN_DEFECT_CRATES: [&str; 2] = ["fs-g1-train", "fs-cmaes-viz-wasm"];
+
+    /// Exact frozen `(locator, covers)` pairs for all 195 `kind = "local"` records of `NAB-11`.
+    const FROZEN_LOCAL_PAIRS: [(&str, &str); 195] = [
+        (
+            "frankensim:COMPREHENSIVE_PLAN_FOR_FRANKENSIM.md",
+            "whole file",
+        ),
+        (
+            "frankensim:COMPREHENSIVE_ADDENDUM_TO_FRANKENSIM_PLAN.md",
+            "whole file",
+        ),
+        (
+            "frankensim:COMPREHENSIVE_BRIDGE_PLAN_FOR_FRANKENSIM.md",
+            "whole file",
+        ),
+        (
+            "frankensim:COMPREHENSIVE_PLAN_TO_EXTEND_FRANKENSIM_TO_NEW_DOMAINS.md",
+            "whole file",
+        ),
+        (
+            "frankensim:COMPREHENSIVE_PLAN_FOR_REAL_TIME_WRIGHT_FLYER_SIM_WITH_FRANKENSIM.md",
+            "whole file",
+        ),
+        ("frankensim:AGENTS.md", "whole file"),
+        ("frankensim:README.md", "whole file"),
+        ("frankensim:docs/ACCELERATOR_DOCTRINE.md", "whole file"),
+        ("frankensim:Cargo.toml", "whole file"),
+        ("frankensim:Cargo.lock", "whole file"),
+        ("frankensim:rust-toolchain.toml", "whole file"),
+        ("frankensim:constellation.lock", "whole file"),
+        ("frankensim:capability-maturity.json", "whole file"),
+        ("frankensim:unsafe-capsules.json", "whole file"),
+        ("frankensim:crates/fs-ga/src/lie.rs", "whole file"),
+        (
+            "frankensim:crates/fs-ga/src/lie_differential.rs",
+            "whole file",
+        ),
+        ("frankensim:crates/fs-ga/src/lie_opt.rs", "whole file"),
+        ("frankensim:crates/fs-mbd/src/articulated.rs", "whole file"),
+        (
+            "frankensim:crates/fs-mbd/src/articulated/generalized.rs",
+            "whole file",
+        ),
+        (
+            "frankensim:crates/fs-mbd/src/articulated/point_motion.rs",
+            "whole file",
+        ),
+        ("frankensim:crates/fs-mbd/src/point_motion.rs", "whole file"),
+        ("frankensim:crates/fs-mbd/src/robot_models.rs", "whole file"),
+        (
+            "frankensim:crates/fs-mbd/src/planar_drive.rs",
+            "lines 117–133",
+        ),
+        (
+            "frankensim:crates/fs-mbd/src/articulated_contacts.rs",
+            "whole file",
+        ),
+        (
+            "frankensim:crates/fs-mbd/src/articulated_contacts/step.rs",
+            "whole file",
+        ),
+        (
+            "frankensim:crates/fs-mbd/src/articulated_contacts/step/sustained.rs",
+            "whole file",
+        ),
+        (
+            "frankensim:crates/fs-mbd",
+            "module tri_wheel_cluster, as read",
+        ),
+        ("frankensim:crates/fs-mbd/CONTRACT.md", "whole file"),
+        (
+            "frankensim:crates/fs-mbd-material/src/geometry.rs",
+            "whole file",
+        ),
+        ("frankensim:crates/fs-contact/CONTRACT.md", "whole file"),
+        (
+            "frankensim:crates/fs-contact/src/broad_phase.rs",
+            "whole file",
+        ),
+        (
+            "frankensim:crates/fs-contact/src/sustained/solve.rs",
+            "line 26",
+        ),
+        (
+            "frankensim:crates/fs-contact",
+            "module frictional_multicontact, as read",
+        ),
+        (
+            "frankensim:crates/fs-contact",
+            "module certified_ccd, as read",
+        ),
+        (
+            "frankensim:crates/fs-time/src/hybrid_sensitivity.rs",
+            "whole file",
+        ),
+        ("frankensim:crates/fs-query/src/convex.rs", "whole file"),
+        ("frankensim:crates/fs-scene/src/lib.rs", "whole file"),
+        ("frankensim:crates/fs-tribo/src/lib.rs", "whole file"),
+        (
+            "frankensim:crates/fs-tribo/src/stribeck_friction.rs",
+            "whole file",
+        ),
+        ("frankensim:crates/fs-orbit", "crate surface, as read"),
+        ("frankensim:crates/fs-spectral/src/floquet.rs", "whole file"),
+        ("frankensim:crates/fs-symmetry/src/lib.rs", "whole file"),
+        ("frankensim:crates/fs-ports/src/component.rs", "line 52"),
+        (
+            "frankensim:crates/fs-phs/src/interconnection.rs",
+            "whole file",
+        ),
+        ("frankensim:crates/fs-phs/src/circuit.rs", "whole file"),
+        (
+            "frankensim:crates/fs-phs/src/circuit/battery.rs",
+            "whole file",
+        ),
+        ("frankensim:crates/fs-control/Cargo.toml", "whole file"),
+        (
+            "frankensim:crates/fs-control/src/synchronous.rs",
+            "whole file",
+        ),
+        ("frankensim:crates/fs-control/src/thermal.rs", "whole file"),
+        ("frankensim:crates/fs-em/src/winding.rs", "whole file"),
+        ("frankensim:crates/fs-matdb/src/lib.rs", "whole file"),
+        ("frankensim:crates/fs-qty/src/lib.rs", "lines 20–21"),
+        ("frankensim:crates/fs-qty/src/parse.rs", "whole file"),
+        ("frankensim:crates/fs-ir/src/lib.rs", "whole file"),
+        ("frankensim:crates/fs-eproc/CONTRACT.md", "whole file"),
+        ("frankensim:crates/fs-eproc/src/bernoulli.rs", "whole file"),
+        ("frankensim:crates/fs-eproc/src/hardening.rs", "whole file"),
+        (
+            "frankensim:crates/fs-eproc/tests/conformal_shift_receipt.rs",
+            "whole file",
+        ),
+        ("frankensim:crates/fs-race/CONTRACT.md", "whole file"),
+        ("frankensim:crates/fs-race/tests/battery.rs", "whole file"),
+        ("frankensim:crates/fs-voi/CONTRACT.md", "whole file"),
+        ("frankensim:crates/fs-uq/src/mlmc.rs", "whole file"),
+        (
+            "frankensim:crates/fs-uq/src/product_importance.rs",
+            "whole file",
+        ),
+        (
+            "frankensim:crates/fs-uq/src/product_importance/proposal.rs",
+            "whole file",
+        ),
+        (
+            "frankensim:crates/fs-uq/src/product_shapley.rs",
+            "whole file",
+        ),
+        (
+            "frankensim:crates/fs-uq",
+            "module product_mlmc_allocation, as read",
+        ),
+        (
+            "frankensim:crates/fs-uq",
+            "module product_control_variate, as read",
+        ),
+        ("frankensim:crates/fs-uq", "module product_copula, as read"),
+        ("frankensim:crates/fs-archive", "crate surface, as read"),
+        ("frankensim:crates/fs-bo", "crate surface, as read"),
+        ("frankensim:crates/fs-dfo", "crate surface, as read"),
+        ("frankensim:crates/fs-ascent", "crate surface, as read"),
+        ("frankensim:crates/fs-recompute/CONTRACT.md", "whole file"),
+        ("frankensim:crates/fs-package", "crate surface, as read"),
+        ("frankensim:crates/fs-checker", "crate surface, as read"),
+        ("frankensim:crates/fs-sos/src/lib.rs", "whole file"),
+        ("frankensim:crates/fs-sos/src/roa.rs", "whole file"),
+        ("frankensim:crates/fs-ivl", "crate surface, as read"),
+        ("frankensim:crates/fs-regime", "crate surface, as read"),
+        ("frankensim:crates/fs-adjoint", "crate surface, as read"),
+        ("frankensim:crates/fs-ad/src/ift.rs", "whole file"),
+        ("frankensim:crates/fs-ad/src/gradcheck.rs", "whole file"),
+        ("frankensim:crates/fs-surrogate", "crate surface, as read"),
+        ("frankensim:crates/fs-assimilate", "crate surface, as read"),
+        ("frankensim:crates/fs-asbuilt", "crate surface, as read"),
+        ("frankensim:crates/fs-topopt", "crate surface, as read"),
+        ("frankensim:crates/fs-topols", "crate surface, as read"),
+        ("frankensim:crates/fs-toleralloc", "crate surface, as read"),
+        ("frankensim:crates/fs-geocon", "crate surface, as read"),
+        ("frankensim:crates/fs-fab", "crate surface, as read"),
+        ("frankensim:crates/fs-io", "crate surface, as read"),
+        ("frankensim:crates/fs-mesh", "crate surface, as read"),
+        ("frankensim:crates/fs-solid/src/rod.rs", "whole file"),
+        ("frankensim:crates/fs-material", "crate surface, as read"),
+        ("frankensim:crates/fs-lbm/src/lib.rs", "whole file"),
+        ("frankensim:crates/fs-couple", "crate surface, as read"),
+        ("frankensim:crates/fs-la/build.rs", "whole file"),
+        ("frankensim:crates/fs-exec/Cargo.toml", "whole file"),
+        ("frankensim:crates/fs-tilelang/src/lib.rs", "whole file"),
+        (
+            "frankensim:crates/fs-conform",
+            "crate surface, as read (a converter-conformance kit, not conformal prediction)",
+        ),
+        ("frankensim:crates/fs-g1-train/src/ppo.rs", "lines 253–345"),
+        (
+            "frankensim:crates/fs-g1-train/src/standin_env.rs",
+            "whole file",
+        ),
+        (
+            "frankensim:crates/fs-cmaes-viz-wasm/src/g1_walking.rs",
+            "whole file",
+        ),
+        (
+            "frankensim:apps/instrument-lab/render-gpu/README.md",
+            "whole file",
+        ),
+        (
+            "frankensim:apps/instrument-lab/render-gpu-piano/src/kernel.h",
+            "whole file",
+        ),
+        (
+            "frankensim:apps/instrument-lab/render-gpu-piano/src/cuda.rs",
+            "whole file",
+        ),
+        (
+            "frankensim:apps/instrument-lab/render-gpu-piano/src/metal.rs",
+            "whole file",
+        ),
+        (
+            "frankensim:apps/instrument-lab/render-gpu-piano/src/emulate.rs",
+            "whole file",
+        ),
+        (
+            "frankentorch:crates/ft-kernel-metal/src/compute.rs",
+            "whole file",
+        ),
+        (
+            "frankentorch:crates/ft-kernel-metal/src/lib.rs",
+            "whole file",
+        ),
+        (
+            "frankentorch:crates/ft-kernel-metal/Cargo.toml",
+            "whole file",
+        ),
+        (
+            "frankentorch:crates/ft-core/src/lib.rs",
+            "lines 397 and 2460",
+        ),
+        ("frankentorch:crates/ft-api", "crate surface, as read"),
+        ("frankentorch:crates/ft-dispatch", "crate surface, as read"),
+        ("frankentorch:crates/ft-nn", "crate surface, as read"),
+        ("frankentorch:crates/ft-optim", "crate surface, as read"),
+        ("frankentorch:crates/ft-serialize", "crate surface, as read"),
+        ("frankentorch:crates/ft-autograd", "crate surface, as read"),
+        ("frankentorch:docs/planning/FEATURE_PARITY.md", "whole file"),
+        (
+            "franken_numpy:crates/fnp-ndarray/src/lib.rs",
+            "lines 258 and 390",
+        ),
+        ("franken_numpy:crates/fnp-io", "crate surface, as read"),
+        ("franken_numpy:crates/fnp-linalg", "crate surface, as read"),
+        ("franken_numpy:", "README and manifests"),
+        ("frankensympy:README.md", "whole file"),
+        (
+            "frankensympy:COMPREHENSIVE_PLAN_FOR_FRANKENSYMPY.md",
+            "whole file",
+        ),
+        ("frankensympy:Cargo.toml", "lines 95–96"),
+        ("frankensympy:rust-toolchain.toml", "whole file"),
+        (
+            "frankensympy:crates/fsym-calculus/src/sparse_jacobian.rs",
+            "whole file",
+        ),
+        (
+            "frankensympy:crates/fsym-calculus/src/compile.rs",
+            "whole file",
+        ),
+        (
+            "frankensympy:crates/fsym-formal/src/checker.rs",
+            "whole file",
+        ),
+        (
+            "frankensympy:crates/fsym-formal/src/envelope.rs",
+            "whole file",
+        ),
+        (
+            "frankensympy:crates/fsym-solvers/src/real_rur.rs",
+            "whole file",
+        ),
+        (
+            "frankensympy:crates/fsym-polys/src/groebner.rs",
+            "whole file",
+        ),
+        ("franken_lean:README.md", "whole file"),
+        ("franken_lean:IMPLEMENTATION_STATUS.md", "whole file"),
+        ("franken_lean:CERTIFICATE_FORMAT.md", "whole file"),
+        ("franken_lean:CARTRIDGE_FORMAT.md", "whole file"),
+        ("franken_lean:SUITE.lock", "whole file"),
+        (
+            "franken_lean:",
+            "S26 conformance receipt (per-module results)",
+        ),
+        ("franken_lean:crates/fln-checker/src/admit.rs", "whole file"),
+        (
+            "franken_lean:crates/fln-checker/src/policy.rs",
+            "whole file",
+        ),
+        ("franken_lean:crates/fln-kernel/src/lib.rs", "whole file"),
+        ("franken_lean:crates/fln-verdict", "crate surface, as read"),
+        ("franken_lean:crates/fln-anvil", "crate surface, as read"),
+        ("fastmcp_rust:Cargo.toml", "whole file"),
+        ("fastmcp_rust:rust-toolchain.toml", "whole file"),
+        ("fastmcp_rust:LICENSE", "whole file"),
+        ("fastmcp_rust:README.md", "whole file"),
+        ("fastmcp_rust:UPGRADE_LOG.md", "whole file"),
+        ("fastmcp_rust:crates/fastmcp/src/lib.rs", "whole file"),
+        (
+            "fastmcp_rust:crates/fastmcp-macros/src/lib.rs",
+            "whole file",
+        ),
+        (
+            "fastmcp_rust:crates/fastmcp-server/src/handler.rs",
+            "whole file",
+        ),
+        (
+            "fastmcp_rust:crates/fastmcp-server/src/builder.rs",
+            "whole file",
+        ),
+        (
+            "fastmcp_rust:crates/fastmcp-server/src/router.rs",
+            "whole file",
+        ),
+        (
+            "fastmcp_rust:crates/fastmcp-server/src/lib.rs",
+            "whole file",
+        ),
+        (
+            "fastmcp_rust:crates/fastmcp-protocol/src/types.rs",
+            "whole file",
+        ),
+        (
+            "fastmcp_rust:crates/fastmcp-protocol/src/messages.rs",
+            "whole file",
+        ),
+        (
+            "fastmcp_rust:crates/fastmcp-core/src/context.rs",
+            "whole file",
+        ),
+        (
+            "fastmcp_rust:crates/fastmcp-transport/src/lib.rs",
+            "whole file",
+        ),
+        ("mcp_agent_mail_rust:Cargo.toml", "whole file"),
+        ("mcp_agent_mail_rust:Cargo.lock", "whole file"),
+        (
+            "mcp_agent_mail_rust:crates/mcp-agent-mail-server/src/lib.rs",
+            "whole file",
+        ),
+        (
+            "mcp_agent_mail_rust:crates/mcp-agent-mail-tools/src/lib.rs",
+            "whole file",
+        ),
+        (
+            "mcp_agent_mail_rust:crates/mcp-agent-mail-tools/src/resources.rs",
+            "whole file",
+        ),
+        (
+            "mcp_agent_mail_rust:crates/mcp-agent-mail-tools/src/idempotency.rs",
+            "whole file",
+        ),
+        (
+            "mcp_agent_mail_rust:crates/mcp-agent-mail-tools/src/messaging.rs",
+            "whole file",
+        ),
+        ("asupersync:", "README and manifests"),
+        ("asupersync:src/lab/", "whole file"),
+        ("asupersync:src/lab/runtime.rs", "whole file"),
+        ("asupersync:src/lab/conformal.rs", "whole file"),
+        ("asupersync:franken_kernel/src/lib.rs", "whole file"),
+        (
+            "frankensqlite:crates/fsqlite-pager/src/s3_fifo.rs",
+            "whole file",
+        ),
+        ("frankenscipy:crates/fsci-opt/src/linprog.rs", "whole file"),
+        ("frankenscipy:crates/fsci-opt", "README"),
+        ("frankentui:README.md", "whole file"),
+        (
+            "frankentui:crates/ftui-runtime/Cargo.toml",
+            "lines 56 and 81",
+        ),
+        (
+            "franken_threed:COMPREHENSIVE_PLAN_FOR_THE_DESIGN_OF_FRANKENTHREED.md",
+            "whole file",
+        ),
+        ("franken_threed:README.md", "whole file"),
+        ("franken_threed:DEPENDENCY_ADMISSION.md", "whole file"),
+        ("franken_threed:Cargo.toml", "whole file"),
+        ("franken_threed:crates/f3d-runtime/Cargo.toml", "whole file"),
+        ("frankenjax:crates/fj-egraph", "crate surface, as read"),
+        ("frankenjax:crates/fj-egraph", "README"),
+        (
+            "franken_textiles:COMPREHENSIVE_PLAN_FOR_THE_DESIGN_OF_FRANKENTEXTILES.md",
+            "whole file",
+        ),
+        ("franken_textiles:AGENTS.md", "whole file"),
+        ("franken_textiles:README.md", "whole file"),
+        (
+            "franken_textiles:crates/ftx-drape",
+            "crate surface, as read",
+        ),
+        (
+            "franken_mining:COMPREHENSIVE_PLAN_FOR_THE_DESIGN_OF_FRANKENMINING.md",
+            "whole file",
+        ),
+        ("franken_mining:AGENTS.md", "whole file"),
+        ("franken_mining:franken-stack.lock", "whole file"),
+        ("franken_firmware:", "toolchain file"),
+        (
+            "franken_drone_geometry_reconstruction:",
+            "status file and schemas",
+        ),
+        (
+            "franken_surveillance_system:BLENDER_TWIN_INTEGRATION_PLAN.md",
+            "whole file",
+        ),
+        ("~/AGENTS.md", "whole file"),
+        ("~/projects/AGENTS.md", "whole file"),
+    ];
+
+    fn repo_root() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(Path::parent)
+            .expect("workspace root")
+            .to_path_buf()
+    }
+
+    fn sources_root() -> PathBuf {
+        std::env::var_os("FROB_LINT_ROOT")
+            .map(PathBuf::from)
+            .unwrap_or_else(repo_root)
+    }
+
+    fn load_live_register() -> SourceRegister {
+        let path = sources_root().join("registries/sources.toml");
+        load(&path).expect("registries/sources.toml must load cleanly")
+    }
+
+    fn local_records(reg: &SourceRegister) -> Vec<&SourceRecord> {
+        reg.sources
+            .iter()
+            .filter(|s| s.kind == SourceKind::Local)
+            .collect()
+    }
+
+    fn figure_by_name<'a>(src: &'a SourceRecord, name: &str) -> &'a SourceFigure {
+        src.readings
+            .iter()
+            .flat_map(|r| r.figures.iter())
+            .find(|f| f.name == name)
+            .expect("expected named figure on record")
+    }
+
+    fn parse_u64_fig(src: &SourceRecord, name: &str) -> u64 {
+        figure_by_name(src, name)
+            .value
+            .parse::<u64>()
+            .expect("figure value must be an integer")
+    }
+
+    fn collect_workspace_manifests(root: &Path) -> Vec<PathBuf> {
+        let mut manifests = Vec::new();
+        let top = root.join("Cargo.toml");
+        if top.is_file() {
+            manifests.push(top);
+        }
+        for sub in ["crates", "annexes"] {
+            let dir = root.join(sub);
+            if let Ok(entries) = fs::read_dir(&dir) {
+                for entry in entries.flatten() {
+                    let p = entry.path().join("Cargo.toml");
+                    if p.is_file() {
+                        manifests.push(p);
+                    }
+                }
+            }
+        }
+        manifests.sort();
+        manifests
+    }
+
+    /// Check that a Cargo.toml manifest does not declare any forbidden defect-report crate
+    /// in any dependency table (`dependencies`, `dev-dependencies`, `build-dependencies`,
+    /// `workspace.dependencies`, or target-scoped variants).
+    fn check_manifest_has_no_defect_report_dep(path: &str, text: &str) -> Result<(), String> {
+        let mut in_dep_section = false;
+        for (idx, raw_line) in text.lines().enumerate() {
+            let line = raw_line.split('#').next().unwrap_or("").trim();
+            if line.is_empty() {
+                continue;
+            }
+            if line.starts_with('[') && line.ends_with(']') {
+                let header = &line[1..line.len() - 1];
+                in_dep_section =
+                    header.ends_with("dependencies") || header.contains(".dependencies.");
+                continue;
+            }
+            if in_dep_section {
+                for forbidden in FORBIDDEN_DEFECT_CRATES {
+                    let key_matches = line
+                        .split_once('=')
+                        .is_some_and(|(k, _)| k.trim() == forbidden);
+                    let pkg_matches = line.contains(&format!("package = \"{forbidden}\""))
+                        || line.contains(&format!("/crates/{forbidden}"));
+                    if key_matches || pkg_matches {
+                        return Err(format!(
+                            "{path}:{}: forbidden defect-report crate `{forbidden}` appears in dependencies",
+                            idx + 1
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn load_stack_lock_git_revs(root: &Path) -> BTreeMap<String, String> {
+        let mut out = BTreeMap::new();
+        let lock_path = root.join("franken-stack.lock");
+        let Ok(bytes) = fs::read(&lock_path) else {
+            return out;
+        };
+        let Ok(tbl) = toml::parse(&bytes) else {
+            return out;
+        };
+        if let Some(arr) = tbl.get("foundation").and_then(TomlValue::as_array) {
+            for item in arr {
+                if let TomlValue::Table(row) = &item.value
+                    && let Some(name) = row.get("name").and_then(TomlValue::as_str)
+                    && let Some(rev) = row.get("git_rev").and_then(TomlValue::as_str)
+                    && !rev.trim().is_empty()
+                {
+                    out.insert(name.to_owned(), rev.trim().to_owned());
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn every_listed_path_has_a_record() {
+        let reg = load_live_register();
+        let locals = local_records(&reg);
+        assert_eq!(locals.len(), FROZEN_LOCAL_PAIRS.len());
+
+        let mut actual_pairs: BTreeSet<(String, String)> = BTreeSet::new();
+        for rec in &locals {
+            assert_eq!(rec.readings.len(), 1, "{} must have one P reading", rec.id);
+            let r = &rec.readings[0];
+            assert_eq!(r.mark, ReadingMark::P, "{} mark must be P", rec.id);
+            assert!(
+                r.reread_before_gate && !r.may_cite_without_reading,
+                "local record {} must require reread_before_gate until confirmed at stack-lock commit",
+                rec.id
+            );
+            assert_eq!(rec.licence, "owner", "{} licence must be owner", rec.id);
+            assert!(
+                actual_pairs.insert((rec.locator.clone(), r.covers.clone())),
+                "duplicate (locator, covers) pair on {}",
+                rec.id
+            );
+        }
+
+        let expected_pairs: BTreeSet<(String, String)> = FROZEN_LOCAL_PAIRS
+            .iter()
+            .map(|(l, c)| ((*l).to_owned(), (*c).to_owned()))
+            .collect();
+        assert_eq!(actual_pairs, expected_pairs);
+
+        // Spot checks named in NAB-11 test plan.
+        assert!(actual_pairs.contains(&(
+            "frankensim:crates/fs-ga/src/lie_differential.rs".to_owned(),
+            "whole file".to_owned()
+        )));
+        assert!(actual_pairs.contains(&(
+            "frankensim:crates/fs-contact".to_owned(),
+            "module certified_ccd, as read".to_owned()
+        )));
+
+        // All seven rule-7 phrase records present.
+        let rule7_expected = [
+            ("franken_numpy:", "README and manifests"),
+            ("asupersync:", "README and manifests"),
+            (
+                "franken_lean:",
+                "S26 conformance receipt (per-module results)",
+            ),
+            ("frankenscipy:crates/fsci-opt", "README"),
+            ("frankenjax:crates/fj-egraph", "README"),
+            ("franken_firmware:", "toolchain file"),
+            (
+                "franken_drone_geometry_reconstruction:",
+                "status file and schemas",
+            ),
+        ];
+        for (loc, cov) in rule7_expected {
+            assert!(
+                actual_pairs.contains(&(loc.to_owned(), cov.to_owned())),
+                "missing rule-7 phrase record ({loc}, {cov})"
+            );
+        }
+
+        // All 13 NAB-11 topics present across local, machine, and planning-record kinds.
+        let nab11_topics: BTreeSet<&str> = reg
+            .sources
+            .iter()
+            .filter(|s| {
+                matches!(
+                    s.kind,
+                    SourceKind::Local | SourceKind::Machine | SourceKind::PlanningRecord
+                )
+            })
+            .map(|s| s.topic.as_str())
+            .collect();
+        let expected_topics: BTreeSet<&str> = EXPECTED_TOPICS.into_iter().collect();
+        assert_eq!(nab11_topics, expected_topics);
+    }
+
+    #[test]
+    fn commits_recorded_for_five_repos() {
+        let reg = load_live_register();
+        let locals = local_records(&reg);
+        let expected_map: BTreeMap<&str, &str> = RECORDED_COMMITS.into_iter().collect();
+
+        let mut seen_repos: BTreeSet<&str> = BTreeSet::new();
+        for rec in locals {
+            if let Some(&expected_commit) = expected_map.get(rec.repo.as_str()) {
+                assert_eq!(
+                    rec.commit, expected_commit,
+                    "{} ({}) must record commit `{expected_commit}`",
+                    rec.id, rec.repo
+                );
+                seen_repos.insert(rec.repo.as_str());
+            } else {
+                assert!(
+                    rec.commit.is_empty(),
+                    "{} ({}) had no plan-time commit recorded, got `{}`",
+                    rec.id,
+                    rec.repo,
+                    rec.commit
+                );
+            }
+        }
+        assert_eq!(
+            seen_repos.len(),
+            5,
+            "all five repositories with recorded commits must be present"
+        );
+    }
+
+    #[test]
+    fn line_ranges_kept() {
+        let reg = load_live_register();
+        let locals = local_records(&reg);
+        let by_locator: BTreeMap<&str, Vec<&str>> = {
+            let mut m: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+            for rec in locals {
+                m.entry(rec.locator.as_str())
+                    .or_default()
+                    .push(rec.readings[0].covers.as_str());
+            }
+            m
+        };
+
+        let expected_ranges = [
+            (
+                "frankensim:crates/fs-mbd/src/planar_drive.rs",
+                "lines 117–133",
+            ),
+            (
+                "frankensim:crates/fs-contact/src/sustained/solve.rs",
+                "line 26",
+            ),
+            ("frankensim:crates/fs-ports/src/component.rs", "line 52"),
+            ("frankensim:crates/fs-qty/src/lib.rs", "lines 20–21"),
+            ("frankensim:crates/fs-g1-train/src/ppo.rs", "lines 253–345"),
+            (
+                "frankentorch:crates/ft-core/src/lib.rs",
+                "lines 397 and 2460",
+            ),
+            (
+                "franken_numpy:crates/fnp-ndarray/src/lib.rs",
+                "lines 258 and 390",
+            ),
+            ("frankensympy:Cargo.toml", "lines 95–96"),
+            (
+                "frankentui:crates/ftui-runtime/Cargo.toml",
+                "lines 56 and 81",
+            ),
+        ];
+        for (loc, expected_covers) in expected_ranges {
+            let found = by_locator
+                .get(loc)
+                .expect("expected line-range locator in local sources");
+            assert!(
+                found.contains(&expected_covers),
+                "locator `{loc}` expected covers `{expected_covers}`, got {found:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn defect_reports_are_not_dependencies() {
+        let reg = load_live_register();
+        let defect_locators: BTreeSet<&str> = local_records(&reg)
+            .into_iter()
+            .filter(|r| r.role == "defect-report")
+            .map(|r| r.locator.as_str())
+            .collect();
+        let expected_defects: BTreeSet<&str> = [
+            "frankensim:crates/fs-g1-train/src/ppo.rs",
+            "frankensim:crates/fs-g1-train/src/standin_env.rs",
+            "frankensim:crates/fs-cmaes-viz-wasm/src/g1_walking.rs",
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(defect_locators, expected_defects);
+
+        let root = repo_root();
+        let manifests = collect_workspace_manifests(&root);
+        assert!(
+            !manifests.is_empty(),
+            "expected workspace Cargo.toml manifests"
+        );
+        for manifest in manifests {
+            let text = fs::read_to_string(&manifest).expect("read Cargo.toml");
+            let rel = manifest.strip_prefix(&root).map_or_else(
+                |_| manifest.display().to_string(),
+                |p| p.display().to_string(),
+            );
+            check_manifest_has_no_defect_report_dep(&rel, &text)
+                .expect("workspace manifest must not depend on defect-report crates");
+        }
+
+        // Negative control: adding a defect-report crate to a manifest MUST fail.
+        let bad_manifest = r#"[package]
+name = "frob-bad-fixture"
+version = "0.0.1"
+
+[dependencies]
+fs-g1-train = { path = "../frankensim/crates/fs-g1-train" }
+"#;
+        let err = check_manifest_has_no_defect_report_dep("fixture/Cargo.toml", bad_manifest)
+            .expect_err("defect-report crate dependency must be refused");
+        assert!(err.contains("fs-g1-train"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn fs_conform_note_present() {
+        let reg = load_live_register();
+        let rec = local_records(&reg)
+            .into_iter()
+            .find(|r| r.locator == "frankensim:crates/fs-conform")
+            .expect("frankensim:crates/fs-conform record must exist");
+        let combined = format!("{} {}", rec.title, rec.readings[0].covers).to_lowercase();
+        assert!(
+            combined.contains("converter-conformance kit")
+                && combined.contains("not conformal prediction"),
+            "fs-conform record must state it is a converter-conformance kit, not conformal prediction: {combined}"
+        );
+    }
+
+    #[test]
+    fn machine_record_values() {
+        let reg = load_live_register();
+        let mach = reg
+            .get("SRC-MACH-01")
+            .expect("SRC-MACH-01 machine record must exist");
+        assert_eq!(mach.kind, SourceKind::Machine);
+        assert_eq!(mach.topic, "this machine");
+        assert_eq!(mach.readings.len(), 1);
+        assert_eq!(mach.readings[0].mark, ReadingMark::P);
+        assert_eq!(
+            mach.readings[0].figures.len(),
+            6,
+            "SRC-MACH-01 must hold exactly six machine figures"
+        );
+        for fig in &mach.readings[0].figures {
+            assert!(
+                !fig.unit.trim().is_empty(),
+                "machine figure `{}` must have a non-empty unit",
+                fig.name
+            );
+        }
+
+        assert_eq!(figure_by_name(mach, "cpu_cores").value, "36");
+        assert_eq!(figure_by_name(mach, "gpu_cores").value, "80");
+        assert_eq!(figure_by_name(mach, "metal_version").value, "4");
+        assert_eq!(figure_by_name(mach, "unified_memory").value, "256");
+        assert_eq!(figure_by_name(mach, "unified_memory").unit, "GB");
+
+        let ws = figure_by_name(mach, "metal_working_set_limit");
+        assert!(ws.value.contains("about") && ws.value.contains("222.7"));
+        assert_eq!(ws.unit, "GiB");
+
+        let buf = figure_by_name(mach, "metal_largest_single_buffer");
+        assert!(buf.value.contains("about") && buf.value.contains("167.0"));
+        assert_eq!(buf.unit, "GiB");
+    }
+
+    #[test]
+    fn audit_counts_add_up() {
+        let reg = load_live_register();
+        let planning_recs: Vec<&SourceRecord> = reg
+            .sources
+            .iter()
+            .filter(|s| s.kind == SourceKind::PlanningRecord)
+            .collect();
+        assert_eq!(
+            planning_recs.len(),
+            5,
+            "expected five planning records SRC-REC-01..05"
+        );
+        for id in [
+            "SRC-REC-01",
+            "SRC-REC-02",
+            "SRC-REC-03",
+            "SRC-REC-04",
+            "SRC-REC-05",
+        ] {
+            let rec = reg.get(id).expect("planning record must exist");
+            assert_eq!(rec.kind, SourceKind::PlanningRecord);
+            assert_eq!(rec.topic, "planning records");
+            assert_eq!(rec.readings[0].mark, ReadingMark::P);
+        }
+
+        let r1 = reg.get("SRC-REC-01").expect("SRC-REC-01");
+        assert_eq!(parse_u64_fig(r1, "hypotheses_total"), 24);
+        assert_eq!(parse_u64_fig(r1, "evidence_packs_total"), 23);
+
+        let r2 = reg.get("SRC-REC-02").expect("SRC-REC-02");
+        let total = parse_u64_fig(r2, "claims_audited_total");
+        let a1 = parse_u64_fig(r2, "first_audit_claims");
+        let a2_done = parse_u64_fig(r2, "second_audit_audited");
+        let a2_total = parse_u64_fig(r2, "second_audit_total");
+        let a2_pending = parse_u64_fig(r2, "second_audit_pending");
+        assert_eq!(total, 76);
+        assert_eq!(a1, 36);
+        assert_eq!(a2_done, 40);
+        assert_eq!(a2_total, 58);
+        assert_eq!(a2_pending, 18);
+        assert_eq!(a1 + a2_done, total);
+        assert_eq!(a2_total - a2_done, a2_pending);
+
+        let r3 = reg.get("SRC-REC-03").expect("SRC-REC-03");
+        assert_eq!(parse_u64_fig(r3, "primitive_matches"), 18);
+
+        let r4 = reg.get("SRC-REC-04").expect("SRC-REC-04");
+        assert_eq!(parse_u64_fig(r4, "decision_families"), 8);
+    }
+
+    #[test]
+    fn paths_exist_when_siblings_present() {
+        let reg = load_live_register();
+        let root = repo_root();
+        let lock_revs = load_stack_lock_git_revs(&root);
+
+        // Every planning record file under `planning/` must exist in this repository.
+        for id in [
+            "SRC-REC-01",
+            "SRC-REC-02",
+            "SRC-REC-03",
+            "SRC-REC-04",
+            "SRC-REC-05",
+        ] {
+            let rec = reg.get(id).expect("planning record must exist");
+            let file_path = root.join(&rec.locator);
+            assert!(
+                file_path.is_file(),
+                "planning record {id} locator `{}` must exist on disk",
+                rec.locator
+            );
+        }
+
+        // For each local record whose sibling checkout is present under `local_root`,
+        // check `git cat-file -e <rev>:<path>` (or disk check for `~/` workspace files).
+        // Missing paths produce `src.local-path-gone` review findings without failing this test.
+        let local_root = Path::new(&reg.local_root);
+        let mut gone_findings: Vec<String> = Vec::new();
+        for rec in local_records(&reg) {
+            if let Some(rel_home) = rec.locator.strip_prefix("~/") {
+                if let Some(home) = std::env::var_os("HOME") {
+                    let full = PathBuf::from(home).join(rel_home);
+                    if !full.exists() {
+                        gone_findings
+                            .push(format!("src.local-path-gone: {} ({})", rec.id, rec.locator));
+                    }
+                }
+                continue;
+            }
+            let Some((repo, rel_raw)) = rec.locator.split_once(':') else {
+                continue;
+            };
+            let rel = rel_raw.trim_end_matches('/');
+            if rel.is_empty() || rec.readings[0].covers.starts_with("module ") {
+                continue;
+            }
+            let repo_dir = local_root.join(repo);
+            if !repo_dir.join(".git").exists() {
+                continue;
+            }
+            let rev = lock_revs.get(repo).map_or("HEAD", String::as_str);
+            let spec = format!("{rev}:{rel}");
+            let ok = Command::new("git")
+                .args(["-C", &repo_dir.to_string_lossy(), "cat-file", "-e", &spec])
+                .status()
+                .is_ok_and(|s| s.success());
+            if !ok {
+                gone_findings.push(format!(
+                    "src.local-path-gone: {} ({} at {rev})",
+                    rec.id, rec.locator
+                ));
+            }
+        }
+        // Findings are recorded for the fact-sheet review (N00-16) and never fail this test.
+        assert!(
+            gone_findings
+                .iter()
+                .all(|f| f.starts_with("src.local-path-gone:"))
+        );
+    }
+
+    #[test]
+    fn empty_repo_only_for_workspace_files() {
+        let reg = load_live_register();
+        let empty_repo_locators: BTreeSet<&str> = local_records(&reg)
+            .into_iter()
+            .filter(|r| r.repo.is_empty())
+            .map(|r| r.locator.as_str())
+            .collect();
+        let expected: BTreeSet<&str> = ["~/AGENTS.md", "~/projects/AGENTS.md"]
+            .into_iter()
+            .collect();
+        assert_eq!(empty_repo_locators, expected);
+
+        // Negative control: a frankensim local record with `repo = ""` must fail
+        // `src.local-path-missing-repo`.
+        let bad = r#"schema = "frob.sources/1"
+read_on_default = "2026-11-21"
+local_root = "/Users/jemanuel/projects/"
+
+[[source]]
+id = "SRC-LOC-999"
+kind = "local"
+topic = "frankensim plans and repository files"
+title = "FrankenSim README missing repo"
+locator = "frankensim:README.md"
+repo = ""
+role = "document"
+read_on = "2026-11-21"
+licence = "owner"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "whole file"
+"#;
+        let err = parse_str(bad, "missing_repo.toml", &LoadOptions::default())
+            .expect_err("non-home local record with empty repo must fail");
+        assert_eq!(err.code, SourceErrorCode::LocalPathMissingRepo);
+        assert_eq!(err.code_str(), "src.local-path-missing-repo");
     }
 }

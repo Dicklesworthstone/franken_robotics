@@ -15,6 +15,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 
 python3 - "${SCRIPT_DIR}" <<'PY'
 from fractions import Fraction
+import json
 import sys
 
 sys.path.insert(0, sys.argv[1])
@@ -98,5 +99,62 @@ b2 = canon.serialize_canonical({"a": 2, "b": 1}, mode="ref")
 assert b1 == b2 == b'{"a":2,"b":1}'
 assert blake3_ref.design_id(b1) == blake3_ref.design_id(b2)
 
-print("design_canon selftest: PASS (blake3 vectors, shortest_decimal, turn_ratio, duplicate-key, escapes, code-point order)")
+# Wire types and dimensions from §14.4 must hold all the way to the DesignId.
+def design(**blocks):
+    document = {"schema": "frob.design/1", "name": "wire-types", **blocks}
+    return canon.canonicalize_bytes(json.dumps(document).encode())
+
+
+def refused(reason, **blocks):
+    try:
+        design(**blocks)
+    except canon.CanonRefusal as exc:
+        assert exc.reason == reason, (exc.reason, exc.detail)
+    else:
+        raise AssertionError(f"expected {reason} for {blocks}")
+
+
+def axis(x):
+    return {"chain": [{"joint": {"class": "R", "axis": [x, 0, 0]}}]}
+
+
+for equivalent in ["1", "+01.00", "2/2"]:
+    assert design(limbs=axis(equivalent)) == design(limbs=axis(1))
+assert design(limbs=axis("0.25")) == design(limbs=axis("1/4"))
+for key in ["serial", "radial"]:
+    attrs = {"of": {"chain": []}}
+    if key == "radial":
+        attrs["axis"] = "z"
+    def count(value):
+        return {key: value, **attrs}
+    assert design(limbs=count("7")) == design(limbs=count(7))
+    a = design(limbs=count("9007199254740992"))
+    b = design(limbs=count("9007199254740993"))
+    assert a[1] != b[1]
+    assert json.loads(b[0])["limbs"][key] == "9007199254740993"
+    assert canon.canonicalize_bytes(b[0]) == b
+    refused("wide-integer-as-number", limbs=count(9007199254740992))
+    refused("invalid-value", limbs=count("3/2"))
+
+def gearing(**settings):
+    return {"chain": [{"transmission": {"gear": settings}}]}
+
+
+assert design(limbs=gearing(ratio="0.5")) == design(limbs=gearing(ratio="1/2"))
+for settings in [
+    {"ratio": "2 m"},
+    {"ratio": {"value": "2", "uncertainty": "1 m"}},
+    {"efficiency": "1 W"},
+    {"efficiency": ["0.9", "0.8 N"]},
+]:
+    refused("unknown-unit", limbs=gearing(**settings))
+refused("unknown-unit", root={"fill": {"lattice": "1/2 m"}})
+refused("unknown-unit", limbs={"scale": "2 m", "of": {"chain": []}})
+# Lever bounds can still be lengths, and an annotated ratio can have scalar uncertainty.
+assert design(levers=[{"bounds": ["1 cm", "2 cm"]}]) == design(levers=[{"bounds": ["0.01 m", "0.02 m"]}])
+assert design(limbs=gearing(ratio={"value": "2", "uncertainty": "1/8"})) == design(
+    limbs=gearing(ratio={"value": "2", "uncertainty": "0.125"})
+)
+
+print("design_canon selftest: PASS (hash vectors, exact quantities, wire integers, field dimensions, JSON and key order)")
 PY

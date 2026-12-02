@@ -50,7 +50,7 @@ VALID_MIRROR_PLANES = frozenset({"xy", "xz", "yz"})
 VALID_RADIAL_AXES = frozenset({"x", "y", "z"})
 
 HEX64_RE = re.compile(r"^b3:[0-9a-f]{64}$")
-INT_LEXEME_RE = re.compile(r"^-?(?:0|[1-9]\d*)$")
+INT_LEXEME_RE = re.compile(r"-?(?:0|[1-9][0-9]*)")
 
 # Explicit table of the five written-out non-physics defaults (step 4, N14a-26 / BD-054 / BD-055).
 DEFAULT_JOINT_ORIGIN: Dict[str, Any] = {
@@ -336,20 +336,35 @@ def _check_allowed_keys(obj: Dict[str, Any], allowed: frozenset[str], ctx: str) 
             raise CanonRefusal("unknown-field", f"{ctx}: unknown member `{k}`")
 
 
+def _small_integer(text: str) -> Optional[int]:
+    """Return the safe JSON integer, or None if its magnitude requires a string."""
+    if len(text.lstrip("-")) > len(str(MAX_SAFE_INT53)):
+        return None
+    number = int(text)
+    return number if abs(number) <= MAX_SAFE_INT53 else None
+
+
 def _expect_int53(val: Any, ctx: str) -> int:
     if not isinstance(val, RawNumber):
         raise CanonRefusal("invalid-type", f"{ctx}: expected JSON integer")
-    if not INT_LEXEME_RE.match(val.lexeme):
+    if not INT_LEXEME_RE.fullmatch(val.lexeme):
         raise CanonRefusal("bare-number-for-quantity", f"{ctx}: non-integer JSON number `{val.lexeme}`")
-    iv = int(val.lexeme)
-    if iv == 0:
-        return 0
-    if abs(iv) > MAX_SAFE_INT53:
+    iv = _small_integer(val.lexeme)
+    if iv is None:
         raise CanonRefusal(
             "wide-integer-as-number",
-            f"{ctx}: integer {iv} exceeds +/-{MAX_SAFE_INT53}; must travel as string",
+            f"{ctx}: integer exceeds +/-{MAX_SAFE_INT53}; must travel as string",
         )
     return iv
+
+
+def _canon_integer(val: Any, ctx: str) -> Any:
+    if isinstance(val, str):
+        if not INT_LEXEME_RE.fullmatch(val):
+            raise CanonRefusal("invalid-value", f"{ctx}: expected an integer string")
+        small = _small_integer(val)
+        return val if small is None else small
+    return _expect_int53(val, ctx)
 
 
 def _canon_exact_scalar_or_int53(val: Any, ctx: str) -> Any:
@@ -357,12 +372,14 @@ def _canon_exact_scalar_or_int53(val: Any, ctx: str) -> Any:
     if isinstance(val, RawNumber):
         return _expect_int53(val, ctx)
     if isinstance(val, str):
+        if INT_LEXEME_RE.fullmatch(val):
+            return _canon_integer(val, ctx)
         try:
             frac = parse_exact_magnitude(val)
         except UnitError as exc:
             raise CanonRefusal(exc.reason_class, f"{ctx}: {exc.detail}") from exc
         if frac.denominator == 1:
-            return str(frac.numerator)
+            return frac.numerator if abs(frac.numerator) <= MAX_SAFE_INT53 else str(frac.numerator)
         return f"{frac.numerator}/{frac.denominator}"
     raise CanonRefusal("invalid-type", f"{ctx}: expected integer or exact rational string")
 
@@ -450,7 +467,7 @@ def _canon_qty(
             try:
                 unc_canon, _ = canonicalize_quantity_string(
                     u_str,
-                    dim if dim != "dimensionless" else None,
+                    dim,
                     allow_dimensionless=(dim == "dimensionless"),
                     temp_is_diff=(dim == "temperature"),
                     mode=mode,
@@ -569,7 +586,7 @@ def _canon_fill(val: Any, ctx: str, mode: str) -> Any:
     if k == "shell":
         return {"shell": _canon_qty(v, f"{ctx}.shell", "length", mode=mode)}
     if k == "lattice":
-        return {"lattice": _canon_qty(v, f"{ctx}.lattice", None, allow_dimensionless=True, mode=mode)}
+        return {"lattice": _canon_qty(v, f"{ctx}.lattice", "dimensionless", allow_dimensionless=True, mode=mode)}
     if k == "solid":
         inner = _expect_obj(v, f"{ctx}.solid")
         _check_allowed_keys(inner, frozenset({"intended"}), f"{ctx}.solid")
@@ -791,18 +808,20 @@ def _canon_transmission(val: Any, ctx: str, mode: str) -> Dict[str, Any]:
     t_out: Dict[str, Any] = {}
     if "ratio" in t_obj:
         t_out["ratio"] = _canon_qty(
-            t_obj["ratio"], f"{ctx}.{kind}.ratio", None, allow_dimensionless=True, mode=mode
+            t_obj["ratio"], f"{ctx}.{kind}.ratio",
+            "dimensionless" if kind in ("gear", "belt") else None,
+            allow_dimensionless=True, mode=mode,
         )
     if "efficiency" in t_obj:
         eff = t_obj["efficiency"]
         if isinstance(eff, list):
             t_out["efficiency"] = [
-                _canon_qty(x, f"{ctx}.{kind}.efficiency[{i}]", None, allow_dimensionless=True, mode=mode)
+                _canon_qty(x, f"{ctx}.{kind}.efficiency[{i}]", "dimensionless", allow_dimensionless=True, mode=mode)
                 for i, x in enumerate(eff)
             ]
         else:
             t_out["efficiency"] = _canon_qty(
-                eff, f"{ctx}.{kind}.efficiency", None, allow_dimensionless=True, mode=mode
+                eff, f"{ctx}.{kind}.efficiency", "dimensionless", allow_dimensionless=True, mode=mode
             )
     if "backlash" in t_obj:
         t_out["backlash"] = _canon_qty(t_obj["backlash"], f"{ctx}.{kind}.backlash", None, mode=mode)
@@ -888,7 +907,7 @@ def _canon_constructor(val: Any, ctx: str, mode: str) -> Any:
 
     if "radial" in obj:
         _check_allowed_keys(obj, frozenset({"radial", "axis", "of"}), ctx)
-        out["radial"] = _expect_int53(obj["radial"], f"{ctx}.radial")
+        out["radial"] = _canon_integer(obj["radial"], f"{ctx}.radial")
         ax = obj["axis"]
         if isinstance(ax, str):
             if ax not in VALID_RADIAL_AXES:
@@ -906,7 +925,7 @@ def _canon_constructor(val: Any, ctx: str, mode: str) -> Any:
 
     if "serial" in obj:
         _check_allowed_keys(obj, frozenset({"serial", "of"}), ctx)
-        out["serial"] = _expect_int53(obj["serial"], f"{ctx}.serial")
+        out["serial"] = _canon_integer(obj["serial"], f"{ctx}.serial")
         of_val = obj["of"]
         if isinstance(of_val, dict) and any(
             k in of_val for k in ("joint", "body", "foot", "wheel", "track")
@@ -919,7 +938,7 @@ def _canon_constructor(val: Any, ctx: str, mode: str) -> Any:
     if "scale" in obj:
         _check_allowed_keys(obj, frozenset({"scale", "of"}), ctx)
         out["scale"] = _canon_qty(
-            obj["scale"], f"{ctx}.scale", None, allow_dimensionless=True, mode=mode
+            obj["scale"], f"{ctx}.scale", "dimensionless", allow_dimensionless=True, mode=mode
         )
         out["of"] = _canon_constructor(obj["of"], f"{ctx}.of", mode)
         return out

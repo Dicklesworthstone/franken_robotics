@@ -11,6 +11,7 @@
 pub mod complete;
 pub mod exposure;
 pub mod funding;
+pub mod plan_time;
 pub mod printout;
 pub mod schema;
 pub mod validate;
@@ -39,10 +40,28 @@ pub use funding::{
     fundable_mechanism_in, fundable_package_in, moonshots_running_by_milestone,
     pilot_result_supports_gate, rerun_status_in, resolve_fallback, scan_gate_gaunt_08,
 };
+pub use plan_time::{
+    ARCHIVE_SOURCE_ID, AppendResultOutcome, CITED_ARCHIVE_BYTES, CITED_ARCHIVE_COMMIT,
+    CITED_ARCHIVE_SHA256, EXPECTED_RERUN_OWNERS, ExactRat, FOURTH_LIMIT_ROWS, FOURTH_LIMIT_TEXT,
+    HEADER_DISCLAIMER, NINE_REVIEW_GROUPS, PLAN_CHECK_SOURCE_IDS, PLAN_TIME_ALL_IDS,
+    PLAN_TIME_SUPPLEMENTARY_IDS, PLAN_TIME_TWENTY_IDS, PlanTimeFinding, PlanTimeLedgerReport,
+    PlanTimeRecordStatus, RECEIPT_NOT_IN_RECORD, RECEIPT_SCRIPT_NOT_RETAINED, RECEIPT_UNAVAILABLE,
+    RULE_EXPECTED_DIFFERS_FROM_SOURCE, RerunStatusQuery, ResultEvaluation, SOURCES_PATH,
+    SourceAgreementMismatch, ValueMismatch, WORKING_TREE_ARCHIVE_BYTES,
+    WORKING_TREE_ARCHIVE_COMMIT, WORKING_TREE_ARCHIVE_SHA256, append_plan_time_result,
+    band_from_trial_ratios, canonical_rerun_owner, check_ledger_and_sources_agree,
+    check_ledger_and_sources_agree_in, check_plan_time_ledger, derive_plan_time_status,
+    equal_to_printed_digits, evaluate_result_against_expected, exact_values_equal,
+    extract_common_limits, is_plan_check_source_id, load_common_limits, observed_matches_expected,
+    parse_exact_rat, query_rerun_status_in, query_source_status_in, recompute_timing_ceiling,
+    recompute_timing_ceiling_f64, record_uses_archive, render_plan_time_report,
+    required_limits_for_record, result_is_cited_revision, result_is_working_tree_revision,
+    status_of_source_in, value_in_band_f64,
+};
 pub use printout::{check_printout_matches, render_pilots_markdown};
 pub use schema::{
-    CONVENTION_15_RULE, CeilingSpec, CostSpec, ExpectedPilotRow, FallbackAlso, FallbackSpec,
-    MOONSHOT_RUNNING_CAP, PILOTS_EXPECTED_PATH, PILOTS_EXPECTED_SCHEMA, PILOTS_PATH,
+    CONVENTION_15_RULE, CeilingSpec, CostSpec, ExpectedPilotRow, ExpectedValue, FallbackAlso,
+    FallbackSpec, MOONSHOT_RUNNING_CAP, PILOTS_EXPECTED_PATH, PILOTS_EXPECTED_SCHEMA, PILOTS_PATH,
     PILOTS_PRINTOUT_PATH, PILOTS_SCHEMA, PilotLoadError, PilotRecord, PilotRegister, PilotResult,
     PilotSite, PilotStatus, PilotTier, PilotsExpected, ProtocolSpec, RECEIPTS_PILOTS_DIR,
     ResultValue, ToolSpec, is_plan_time_ledger_id, is_valid_pilot_id, load_pilots_expected,
@@ -93,6 +112,17 @@ pub fn rerun_status(id: &str) -> Option<RerunStatus> {
     let root = workspace_root();
     let reg = load_register(&root).ok()?;
     rerun_status_in(&reg, id, Some(&root), None)
+}
+
+/// Live derived re-run status of a `SRC-CHK-nn` plan-check source id at the active
+/// workspace (`N38a-10`). Fails closed to [`RerunStatus::NotRun`] for any uncovered id.
+#[must_use]
+pub fn status_of_source(source_id: &str) -> RerunStatus {
+    let root = workspace_root();
+    let Ok(reg) = load_register(&root) else {
+        return RerunStatus::NotRun;
+    };
+    status_of_source_in(&reg, source_id, Some(&root), None)
 }
 
 /// Funding rule for one mechanism in one work package at the active workspace.
@@ -205,7 +235,7 @@ pub fn run_cli<W1: Write, W2: Write>(
     let Some(sub) = args.first().map(String::as_str) else {
         let _ = writeln!(
             stderr,
-            "usage: pilots <fundable|complete|check|set-status|printout|hash> [options]"
+            "usage: pilots <fundable|complete|check|set-status|printout|hash|append-result|rerun-status|plan-time-report> [options]"
         );
         return Err(3);
     };
@@ -217,10 +247,13 @@ pub fn run_cli<W1: Write, W2: Write>(
         "set-status" => cli_set_status(&args[1..], stdout, stderr),
         "printout" => cli_printout(&args[1..], stdout, stderr),
         "hash" => cli_hash(&args[1..], stdout, stderr),
+        "append-result" => cli_append_result(&args[1..], stdout, stderr),
+        "rerun-status" => cli_rerun_status(&args[1..], stdout, stderr),
+        "plan-time-report" => cli_plan_time_report(&args[1..], stdout, stderr),
         "-h" | "--help" | "help" => {
             let _ = writeln!(
                 stdout,
-                "usage:\n  pilots fundable (--all | --package <WP-nn> | --bead <key>) [--json] [--require-fundable] [--root <dir>]\n  pilots complete [--json] [--root <dir>]\n  pilots check [--prev <path>] [--json] [--root <dir>]\n  pilots set-status --id <PILOT-ID> --status <status> [--milestone <Mn>] [--write] [--json] [--root <dir>]\n  pilots printout [--write | --check] [--root <dir>]\n  pilots hash <path>"
+                "usage:\n  pilots fundable (--all | --package <WP-nn> | --bead <key>) [--json] [--require-fundable] [--root <dir>]\n  pilots complete [--json] [--root <dir>]\n  pilots check [--prev <path>] [--json] [--root <dir>]\n  pilots set-status --id <PILOT-ID> --status <status> [--milestone <Mn>] [--write] [--json] [--root <dir>]\n  pilots printout [--write | --check] [--root <dir>]\n  pilots hash <path>\n  pilots append-result <record> --result <file.json> [--registry <path>] [--root <dir>] [--json]\n  pilots rerun-status <record|SRC-CHK-nn> [--json] [--registry <path>] [--root <dir>]\n  pilots plan-time-report [--check-complete] [--require-all-rerun] [--cross] [--json] [--registry <path>] [--root <dir>]"
             );
             Ok(())
         }
@@ -713,6 +746,306 @@ fn cli_hash<W1: Write, W2: Write>(
         }
     };
     let _ = writeln!(stdout, "{}", hash_blob(&bytes).to_hex());
+    Ok(())
+}
+
+fn load_register_from_path_or_root(
+    registry_arg: Option<&Path>,
+    root: &Path,
+) -> Result<(PilotRegister, PathBuf, PathBuf), PilotLoadError> {
+    if let Some(reg_path) = registry_arg {
+        let bytes = fs::read(reg_path).map_err(|e| {
+            PilotLoadError::parse(
+                reg_path.to_string_lossy().as_ref(),
+                None,
+                format!("read failed: {e}"),
+            )
+        })?;
+        let receipt_root = reg_path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(root)
+            .to_path_buf();
+        let reg = parse_and_validate(
+            &bytes,
+            &reg_path.to_string_lossy(),
+            LoadOptions::default().with_receipt_checks(false),
+        )?;
+        Ok((reg, reg_path.to_path_buf(), receipt_root))
+    } else {
+        let reg = load_register(root)?;
+        Ok((reg, root.join(PILOTS_PATH), root.to_path_buf()))
+    }
+}
+
+fn cli_append_result<W1: Write, W2: Write>(
+    args: &[String],
+    stdout: &mut W1,
+    stderr: &mut W2,
+) -> Result<(), u8> {
+    let mut record: Option<String> = None;
+    let mut result_path: Option<PathBuf> = None;
+    let mut registry_arg: Option<PathBuf> = None;
+    let mut root_arg: Option<PathBuf> = None;
+    let mut as_json = false;
+
+    let mut i = 0usize;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--result" => {
+                i += 1;
+                result_path = args.get(i).map(PathBuf::from);
+            }
+            "--registry" => {
+                i += 1;
+                registry_arg = args.get(i).map(PathBuf::from);
+            }
+            "--root" => {
+                i += 1;
+                root_arg = args.get(i).map(PathBuf::from);
+            }
+            "--json" => as_json = true,
+            arg if !arg.starts_with('-') && record.is_none() => {
+                record = Some(arg.to_owned());
+            }
+            other => {
+                let _ = writeln!(stderr, "pilots append-result: unknown option `{other}`");
+                return Err(3);
+            }
+        }
+        i += 1;
+    }
+
+    let Some(record_id) = record else {
+        let _ = writeln!(stderr, "pilots append-result: missing <record>");
+        return Err(3);
+    };
+    let Some(res_file) = result_path else {
+        let _ = writeln!(
+            stderr,
+            "pilots append-result: missing `--result <file.json>`"
+        );
+        return Err(3);
+    };
+    let json_bytes = match fs::read(&res_file) {
+        Ok(b) => b,
+        Err(e) => {
+            let _ = writeln!(
+                stderr,
+                "pilots append-result: read `{}` failed: {e}",
+                res_file.display()
+            );
+            return Err(101);
+        }
+    };
+
+    let root = root_arg.unwrap_or_else(workspace_root);
+    let (mut reg, reg_path, receipt_root) =
+        match load_register_from_path_or_root(registry_arg.as_deref(), &root) {
+            Ok(v) => v,
+            Err(e) => {
+                let _ = writeln!(stderr, "{e}");
+                return Err(101);
+            }
+        };
+
+    let outcome =
+        match append_plan_time_result(&mut reg, &record_id, &json_bytes, &root, &receipt_root) {
+            Ok(o) => o,
+            Err(e) => {
+                let _ = writeln!(stderr, "{e}");
+                return Err(101);
+            }
+        };
+
+    if let Err(e) = fs::write(&reg_path, reg.to_canonical_toml()) {
+        let _ = writeln!(
+            stderr,
+            "pilots append-result: write `{}` failed: {e}",
+            reg_path.display()
+        );
+        return Err(101);
+    }
+
+    if as_json {
+        emit_canon(stdout, &outcome)?;
+    } else if outcome.mismatches.is_empty() && outcome.missing_expected.is_empty() {
+        match &outcome.note {
+            Some(note) => {
+                let _ = writeln!(stdout, "{} ({note})", outcome.derived_status.as_str());
+            }
+            None => {
+                let _ = writeln!(stdout, "{}", outcome.derived_status.as_str());
+            }
+        }
+    } else {
+        let _ = writeln!(
+            stdout,
+            "{} ({})",
+            outcome.derived_status.as_str(),
+            outcome.mismatches.join("; ")
+        );
+    }
+    Ok(())
+}
+
+fn cli_rerun_status<W1: Write, W2: Write>(
+    args: &[String],
+    stdout: &mut W1,
+    stderr: &mut W2,
+) -> Result<(), u8> {
+    let mut id: Option<String> = None;
+    let mut registry_arg: Option<PathBuf> = None;
+    let mut root_arg: Option<PathBuf> = None;
+    let mut as_json = false;
+
+    let mut i = 0usize;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--json" => as_json = true,
+            "--registry" => {
+                i += 1;
+                registry_arg = args.get(i).map(PathBuf::from);
+            }
+            "--root" => {
+                i += 1;
+                root_arg = args.get(i).map(PathBuf::from);
+            }
+            arg if !arg.starts_with('-') && id.is_none() => {
+                id = Some(arg.to_owned());
+            }
+            other => {
+                let _ = writeln!(stderr, "pilots rerun-status: unknown option `{other}`");
+                return Err(3);
+            }
+        }
+        i += 1;
+    }
+
+    let Some(query_id) = id else {
+        let _ = writeln!(stderr, "pilots rerun-status: missing <record|SRC-CHK-nn>");
+        return Err(3);
+    };
+
+    let root = root_arg.unwrap_or_else(workspace_root);
+    let (reg, _, receipt_root) =
+        match load_register_from_path_or_root(registry_arg.as_deref(), &root) {
+            Ok(v) => v,
+            Err(e) => {
+                let _ = writeln!(stderr, "{e}");
+                return Err(101);
+            }
+        };
+
+    let Some(query) = query_rerun_status_in(&reg, &query_id, Some(&receipt_root), None) else {
+        let _ = writeln!(
+            stderr,
+            "{}",
+            HarnessReason::PlanTimeRecordUnknown.format_failure_line(&format!(
+                "`{query_id}` is neither a registered pilot record nor a SRC-CHK-nn source id"
+            ))
+        );
+        return Err(3);
+    };
+
+    if as_json {
+        emit_canon(stdout, &query)?;
+    } else {
+        let _ = writeln!(
+            stdout,
+            "{} status={} results={} cited_revision_run={}",
+            query.query,
+            query.status.as_str(),
+            query.results,
+            query.cited_revision_run
+        );
+    }
+    Ok(())
+}
+
+fn cli_plan_time_report<W1: Write, W2: Write>(
+    args: &[String],
+    stdout: &mut W1,
+    stderr: &mut W2,
+) -> Result<(), u8> {
+    let mut check_complete = false;
+    let mut require_all_rerun = false;
+    let mut check_cross = false;
+    let mut as_json = false;
+    let mut registry_arg: Option<PathBuf> = None;
+    let mut root_arg: Option<PathBuf> = None;
+
+    let mut i = 0usize;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--check-complete" => check_complete = true,
+            "--require-all-rerun" => require_all_rerun = true,
+            "--cross" => check_cross = true,
+            "--json" => as_json = true,
+            "--registry" => {
+                i += 1;
+                registry_arg = args.get(i).map(PathBuf::from);
+            }
+            "--root" => {
+                i += 1;
+                root_arg = args.get(i).map(PathBuf::from);
+            }
+            other => {
+                let _ = writeln!(stderr, "pilots plan-time-report: unknown option `{other}`");
+                return Err(3);
+            }
+        }
+        i += 1;
+    }
+
+    let root = root_arg.unwrap_or_else(workspace_root);
+    let (reg, _, _) = match load_register_from_path_or_root(registry_arg.as_deref(), &root) {
+        Ok(v) => v,
+        Err(e) => {
+            let _ = writeln!(stderr, "{e}");
+            return Err(101);
+        }
+    };
+
+    let mut report = match check_plan_time_ledger(&reg, &root, require_all_rerun) {
+        Ok(r) => r,
+        Err(e) => {
+            let _ = writeln!(stderr, "{e}");
+            return Err(101);
+        }
+    };
+
+    if check_cross || check_complete {
+        match check_ledger_and_sources_agree(&reg, &root) {
+            Ok(mismatches) => {
+                for mm in mismatches {
+                    report.findings.push(PlanTimeFinding {
+                        record_id: Some(mm.record_id.clone()),
+                        reason: None,
+                        rule: mm.rule.clone(),
+                        detail: mm.to_string(),
+                    });
+                }
+            }
+            Err(e) => {
+                let _ = writeln!(stderr, "{e}");
+                return Err(101);
+            }
+        }
+    }
+
+    if as_json {
+        emit_canon(stdout, &report)?;
+    } else {
+        let _ = write!(stdout, "{}", render_plan_time_report(&report));
+    }
+
+    if (check_complete || require_all_rerun || check_cross) && !report.is_ok() {
+        for fnd in &report.findings {
+            let _ = writeln!(stderr, "{fnd}");
+        }
+        return Err(101);
+    }
     Ok(())
 }
 

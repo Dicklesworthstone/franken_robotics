@@ -323,6 +323,25 @@ pub struct ResultValue {
     pub kind: String,
 }
 
+/// One typed expected value on a plan-time ledger record (`N38a-10`, `[[pilot]].expected`).
+///
+/// Closed `kind` values:
+/// - `"exact"`: exact integer, exact rational (`p/q`), boolean, or verbatim string equality.
+/// - `"printed-digits"`: numeric equality to the printed decimal digits of `value`.
+/// - `"band"`: inclusive `[min, max]` interval derived from receipt per-trial spread.
+/// - `"range"`: inclusive `[min, max]` containment (single value or sub-range).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExpectedValue {
+    pub name: String,
+    pub value: String,
+    pub kind: String,
+    pub min: Option<String>,
+    pub max: Option<String>,
+    pub unit: Option<String>,
+    /// Optional `SRC-CHK-nn:<figure_name>` cross-reference into `registries/sources.toml`.
+    pub source_ref: Option<String>,
+}
+
 /// One appended, immutable `[[pilot.result]]` record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PilotResult {
@@ -339,6 +358,18 @@ pub struct PilotResult {
     pub synthetic: bool,
     /// Optional decisive-criterion note explaining what would resolve an `inconclusive` verdict.
     pub decisive_note: Option<String>,
+    /// Optional appending bead key for plan-time re-run records (`N38a-10`).
+    pub bead: Option<String>,
+    /// Optional git commit SHA of the re-run (`N38a-10` reproduction rule).
+    pub commit: Option<String>,
+    /// Optional hardware fingerprint of the re-run host/device (`N38a-10`).
+    pub hardware_fingerprint: Option<String>,
+    /// Optional RNG/execution seed of the re-run (`N38a-10`).
+    pub seed: Option<String>,
+    /// Optional archive revision commit run (`a635b91` cited or `47e8e89` working-tree, `N38a-10`).
+    pub archive_revision: Option<String>,
+    /// Optional archive SHA-256 digest run (`N38a-10`).
+    pub archive_digest: Option<String>,
 }
 
 impl PilotResult {
@@ -389,6 +420,28 @@ pub struct PilotRecord {
     pub status: PilotStatus,
     pub plan_time_records: Vec<String>,
     pub integrated_gate: Option<String>,
+    /// True for records in the plan-time pilot ledger block (`N38a-10`, §38.5).
+    pub plan_time: bool,
+    /// Plan-time ledger set (`"§38.5"` for rows 01..20, `"supplementary"` for S1..S4).
+    pub set: Option<String>,
+    /// Record-level synthetic marker (`synthetic = true` on plan-time seed records).
+    pub synthetic: Option<bool>,
+    /// Primary re-run owner bead key (`N38a-10`, e.g. `"BD-041"`, `"N38a-11"`).
+    pub rerun_owner: Option<String>,
+    /// All re-run owners parsed from `rerun_owner` (more than one fails `unexpected-owner`).
+    pub rerun_owners: Vec<String>,
+    /// Review group mapping (`N38a-10` nine-row table, `"thesis results"`, `"scripts not retained"`, or `"none"`).
+    pub review_group: Option<String>,
+    /// What this plan-time pilot supports (`N38a-10`).
+    pub supports: Option<String>,
+    /// `SRC-CHK-nn` identifiers of `registries/sources.toml` governed by this record (`N38a-10`).
+    pub covers: Vec<String>,
+    /// Digest of the check's receipt in `SRC-REC-05` or one of the `none:` / `unavailable` reasons.
+    pub bundle_receipt: Option<String>,
+    /// Additional limits of record beyond the three common `SRC-REC-05` limits (`N38a-10`).
+    pub limits_extra: Vec<String>,
+    /// Typed expected values recorded before re-run (`N38a-10`).
+    pub expected: Vec<ExpectedValue>,
     pub results: Vec<PilotResult>,
 }
 
@@ -580,6 +633,75 @@ impl PilotRegister {
             if let Some(ref gate) = p.integrated_gate {
                 push_kv_str(&mut out, "integrated_gate", gate);
             }
+            if p.plan_time {
+                out.push_str("plan_time = true\n");
+            }
+            if let Some(ref set) = p.set {
+                push_kv_str(&mut out, "set", set);
+            }
+            if let Some(syn) = p.synthetic {
+                out.push_str("synthetic = ");
+                out.push_str(if syn { "true\n" } else { "false\n" });
+            }
+            if p.rerun_owners.len() > 1 {
+                out.push_str("rerun_owner = ");
+                push_toml_str_array(&mut out, &p.rerun_owners);
+                out.push('\n');
+            } else if let Some(ref owner) = p.rerun_owner {
+                push_kv_str(&mut out, "rerun_owner", owner);
+            }
+            if let Some(ref grp) = p.review_group {
+                push_kv_str(&mut out, "review_group", grp);
+            }
+            if let Some(ref sup) = p.supports {
+                push_kv_str(&mut out, "supports", sup);
+            }
+            if !p.covers.is_empty() || p.plan_time {
+                out.push_str("covers = ");
+                push_toml_str_array(&mut out, &p.covers);
+                out.push('\n');
+            }
+            if let Some(ref br) = p.bundle_receipt {
+                push_kv_str(&mut out, "bundle_receipt", br);
+            }
+            if !p.limits_extra.is_empty() {
+                out.push_str("limits_extra = ");
+                push_toml_str_array(&mut out, &p.limits_extra);
+                out.push('\n');
+            }
+            if !p.expected.is_empty() {
+                out.push_str("expected = [\n");
+                for (i, ev) in p.expected.iter().enumerate() {
+                    out.push_str("  { name = ");
+                    push_toml_str(&mut out, &ev.name);
+                    out.push_str(", value = ");
+                    push_toml_str(&mut out, &ev.value);
+                    out.push_str(", kind = ");
+                    push_toml_str(&mut out, &ev.kind);
+                    if let Some(ref mn) = ev.min {
+                        out.push_str(", min = ");
+                        push_toml_str(&mut out, mn);
+                    }
+                    if let Some(ref mx) = ev.max {
+                        out.push_str(", max = ");
+                        push_toml_str(&mut out, mx);
+                    }
+                    if let Some(ref unit) = ev.unit {
+                        out.push_str(", unit = ");
+                        push_toml_str(&mut out, unit);
+                    }
+                    if let Some(ref sref) = ev.source_ref {
+                        out.push_str(", source_ref = ");
+                        push_toml_str(&mut out, sref);
+                    }
+                    if i + 1 < p.expected.len() {
+                        out.push_str(" },\n");
+                    } else {
+                        out.push_str(" }\n");
+                    }
+                }
+                out.push_str("]\n");
+            }
 
             for r in &p.results {
                 out.push_str("\n[[pilot.result]]\n");
@@ -621,6 +743,24 @@ impl PilotRegister {
                 out.push('\n');
                 if let Some(ref note) = r.decisive_note {
                     push_kv_str(&mut out, "decisive_note", note);
+                }
+                if let Some(ref bead) = r.bead {
+                    push_kv_str(&mut out, "bead", bead);
+                }
+                if let Some(ref commit) = r.commit {
+                    push_kv_str(&mut out, "commit", commit);
+                }
+                if let Some(ref fp) = r.hardware_fingerprint {
+                    push_kv_str(&mut out, "hardware_fingerprint", fp);
+                }
+                if let Some(ref seed) = r.seed {
+                    push_kv_str(&mut out, "seed", seed);
+                }
+                if let Some(ref rev) = r.archive_revision {
+                    push_kv_str(&mut out, "archive_revision", rev);
+                }
+                if let Some(ref dig) = r.archive_digest {
+                    push_kv_str(&mut out, "archive_digest", dig);
                 }
             }
         }
@@ -952,6 +1092,57 @@ fn parse_pilot_row(tbl: Table, idx: usize, file: &str) -> Result<PilotRecord, Pi
     };
     let integrated_gate = f.opt_str("integrated_gate").map_err(perr)?;
 
+    // Plan-time ledger fields (N38a-10, optional on non-plan-time pilots).
+    let plan_time = f.opt_bool("plan_time").map_err(perr)?.unwrap_or(false);
+    let set = f.opt_str("set").map_err(perr)?;
+    let synthetic = f.opt_bool("synthetic").map_err(perr)?;
+    let (rerun_owner, rerun_owners) = match f.take("rerun_owner") {
+        None => (None, Vec::new()),
+        Some(sp) => match sp.value {
+            Value::Str(s) => {
+                let owners: Vec<String> = s
+                    .split([',', ';', '+'])
+                    .map(str::trim)
+                    .filter(|t| !t.is_empty())
+                    .map(str::to_owned)
+                    .collect();
+                let primary = owners.first().cloned().or(Some(s));
+                (primary, owners)
+            }
+            Value::Array(items) => {
+                let owners =
+                    parse_str_list(file, &id, "rerun_owner", items).map_err(|e| f.fail(e))?;
+                let primary = owners.first().cloned();
+                (primary, owners)
+            }
+            other => {
+                return Err(f.fail(PilotLoadError::parse(
+                    file,
+                    Some(id.clone()),
+                    format!(
+                        "`rerun_owner` expected string or string array, found {}",
+                        other.type_name()
+                    ),
+                )));
+            }
+        },
+    };
+    let review_group = f.opt_str("review_group").map_err(perr)?;
+    let supports = f.opt_str("supports").map_err(perr)?;
+    let covers = match f.opt_array("covers").map_err(perr)? {
+        Some(items) => parse_str_list(file, &id, "covers", items).map_err(|e| f.fail(e))?,
+        None => Vec::new(),
+    };
+    let bundle_receipt = f.opt_str("bundle_receipt").map_err(perr)?;
+    let limits_extra = match f.opt_array("limits_extra").map_err(perr)? {
+        Some(items) => parse_str_list(file, &id, "limits_extra", items).map_err(|e| f.fail(e))?,
+        None => Vec::new(),
+    };
+    let expected = match f.opt_array("expected").map_err(perr)? {
+        Some(items) => parse_expected_list(file, &id, items).map_err(|e| f.fail(e))?,
+        None => Vec::new(),
+    };
+
     let raw_results = f.opt_array("result").map_err(perr)?.unwrap_or_default();
     let mut results = Vec::with_capacity(raw_results.len());
     for (ridx, sp) in raw_results.into_iter().enumerate() {
@@ -992,6 +1183,17 @@ fn parse_pilot_row(tbl: Table, idx: usize, file: &str) -> Result<PilotRecord, Pi
         status,
         plan_time_records,
         integrated_gate,
+        plan_time,
+        set,
+        synthetic,
+        rerun_owner,
+        rerun_owners,
+        review_group,
+        supports,
+        covers,
+        bundle_receipt,
+        limits_extra,
+        expected,
         results,
     })
 }
@@ -1247,6 +1449,12 @@ fn parse_result(
     let receipt = f.require_str("receipt").map_err(perr)?;
     let synthetic = f.require_bool("synthetic").map_err(perr)?;
     let decisive_note = f.opt_str("decisive_note").map_err(perr)?;
+    let bead = f.opt_str("bead").map_err(perr)?;
+    let commit = f.opt_str("commit").map_err(perr)?;
+    let hardware_fingerprint = f.opt_str("hardware_fingerprint").map_err(perr)?;
+    let seed = f.opt_str("seed").map_err(perr)?;
+    let archive_revision = f.opt_str("archive_revision").map_err(perr)?;
+    let archive_digest = f.opt_str("archive_digest").map_err(perr)?;
 
     f.finish().map_err(perr)?;
 
@@ -1263,7 +1471,65 @@ fn parse_result(
         receipt,
         synthetic,
         decisive_note,
+        bead,
+        commit,
+        hardware_fingerprint,
+        seed,
+        archive_revision,
+        archive_digest,
     })
+}
+
+fn parse_expected_list(
+    file: &str,
+    id: &str,
+    items: Vec<Spanned<Value>>,
+) -> Result<Vec<ExpectedValue>, PilotLoadError> {
+    let mut out = Vec::with_capacity(items.len());
+    for (eidx, sp) in items.into_iter().enumerate() {
+        let etbl = match sp.value {
+            Value::Table(t) => t,
+            other => {
+                return Err(PilotLoadError::parse(
+                    file,
+                    Some(id.to_owned()),
+                    format!(
+                        "`expected[{eidx}]` expected table, found {}",
+                        other.type_name()
+                    ),
+                ));
+            }
+        };
+        let mut ef = Fields::new(etbl, format!("pilot[{id}].expected[{eidx}]"));
+        let perr = |e: TomlError| PilotLoadError::parse(file, Some(id.to_owned()), e.to_string());
+        let name = ef.require_str("name").map_err(perr)?;
+        let value = ef.require_str("value").map_err(perr)?;
+        let kind = ef.require_str("kind").map_err(perr)?;
+        if !matches!(kind.as_str(), "exact" | "printed-digits" | "band" | "range") {
+            return Err(ef.fail(PilotLoadError::parse(
+                file,
+                Some(id.to_owned()),
+                format!(
+                    "`expected[{eidx}].kind` `{kind}` must be one of exact | printed-digits | band | range"
+                ),
+            )));
+        }
+        let min = ef.opt_str("min").map_err(perr)?;
+        let max = ef.opt_str("max").map_err(perr)?;
+        let unit = ef.opt_str("unit").map_err(perr)?;
+        let source_ref = ef.opt_str("source_ref").map_err(perr)?;
+        ef.finish().map_err(perr)?;
+        out.push(ExpectedValue {
+            name,
+            value,
+            kind,
+            min,
+            max,
+            unit,
+            source_ref,
+        });
+    }
+    Ok(out)
 }
 
 /// Load and validate `crates/frob-conformance/registry/pilots_expected.toml` under `root`.

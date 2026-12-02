@@ -45,3 +45,796 @@ verdict = "falsifier-rejected"
 limits = ["sigma_z = 0.005 m and static baseline 2/640 (variation 0.002206) are assumed until a measured depth card lands", "default hazard-list speed range 0.05..3.0 m/s used because registries/hazards/ is not yet landed; re-open only by dated amendment if a faster task arrives", "paper-scale candidate-only ray cost estimate; KILL-EXPOSURE re-arms for measured device ray-stage ratio once N20a-26 exists"]
 receipt = "blake3:1c8f448c108970197ea912e967ef99fd05f6c4688ef7cb81ceee3d638c16a28c"
 synthetic = false
+
+
+# ==============================================================================
+# Plan-time pilot ledger (N38a-10, §38.5, GATE-GAUNT-08, Appendix H.5)
+# Twenty recorded plan-time pilots (PILOT-PT-01..20) + four supplementary
+# records (PILOT-PT-S1..S4). All seeded with status = "registered", synthetic = true.
+# Three common limits live on SRC-REC-05 in registries/sources.toml (NAB-15) and are
+# copied verbatim into every appended [[pilot.result]] alongside limits_extra.
+# ==============================================================================
+
+[[pilot]]
+id = "PILOT-PT-01"
+mechanism = "plan-time pilot 01: Static stance family"
+tier = "S"
+required_by = "§38.5"
+owner = "§38.5"
+bead = "BD-042"
+work_package = "WP-37"
+milestone = "M0"
+protocol = { path = "docs/pilots/plan-time-ledger.md", blake3 = "blake3:ed743954eb706a14fdf3a3bd68ad93b94a2be8b3befcd83def05f9db0dc28a83", frozen = "2026-11-22", ledger_seq = "0001" }
+falsifier = "any exact count or rational among the 9 recorded static-stance values differs on re-run from cited archive revision a635b91"
+ceiling = { statement = "The family query is sound; it has no speed advantage over a standard lifted program", value = "none on speed", basis = "§38.5 plan-time pilot 01 (mor/repro/P01-inverse.py)" }
+fallback = { ships = "reopen supported hypothesis through append-only register and block citing gates until reconciled", tier = "S", kill_gate = "GATE-GAUNT-08" }
+cost = { cpu_core_h = "0.05", gpu_h = "0", wall_h = "0.05", envelope = "E0" }
+tool = { name = "SRC-REC-05:mor/repro/P01-inverse.py", pin = "a635b91", site = "host" }
+status = "registered"
+plan_time = true
+set = "§38.5"
+synthetic = true
+rerun_owner = "BD-042"
+review_group = "Stance family"
+supports = "The family-answer fixture of the mission engine"
+covers = ["SRC-CHK-01"]
+bundle_receipt = "sha256:2d9a11b6b911697fe5819e9aaaef08502ec256e5571508a2bc6867d5578fa95f"
+limits_extra = ["The integrated interface remains a hypothesis: the pilots establish that individual witness types can be computed; none runs a combined agent interface, certifies an acquired physical capability, or measures authoring cost."]
+expected = [
+  { name = "states_agreed", value = "11520", kind = "exact", unit = "states", source_ref = "SRC-CHK-01:states_agreed" },
+  { name = "states_total", value = "11520", kind = "exact", unit = "states", source_ref = "SRC-CHK-01:states_total" },
+  { name = "feasible_allocations", value = "2254", kind = "exact", unit = "allocations" },
+  { name = "bodies_covering_mission", value = "114", kind = "exact", unit = "bodies" },
+  { name = "bodies_total", value = "2304", kind = "exact", unit = "bodies" },
+  { name = "solver_spot_checks_agreed", value = "102", kind = "exact", unit = "checks" },
+  { name = "solver_spot_checks_total", value = "102", kind = "exact", unit = "checks" },
+  { name = "half_width", value = "3/14", kind = "exact", unit = "m", source_ref = "SRC-CHK-01:half_width" },
+  { name = "weak_screen_false_accepts", value = "1596", kind = "exact", unit = "bodies", source_ref = "SRC-CHK-01:weak_screen_false_accepts" }
+]
+
+[[pilot]]
+id = "PILOT-PT-02"
+mechanism = "plan-time pilot 02: Stance falsifier"
+tier = "S"
+required_by = "§38.5"
+owner = "§38.5"
+bead = "BD-042"
+work_package = "WP-37"
+milestone = "M0"
+protocol = { path = "docs/pilots/plan-time-ledger.md", blake3 = "blake3:ed743954eb706a14fdf3a3bd68ad93b94a2be8b3befcd83def05f9db0dc28a83", frozen = "2026-11-22", ledger_seq = "0001" }
+falsifier = "any of the 6 exact spring loads, foot rating, or active peak force differs on re-run from cited archive revision a635b91"
+ceiling = { statement = "The authority model is part of the claim", value = "none on speed", basis = "§38.5 plan-time pilot 02 (mor/repro/P01-inverse.py)" }
+fallback = { ships = "reopen supported hypothesis through append-only register and block citing gates until reconciled", tier = "S", kill_gate = "GATE-GAUNT-08" }
+cost = { cpu_core_h = "0.02", gpu_h = "0", wall_h = "0.02", envelope = "E0" }
+tool = { name = "SRC-REC-05:mor/repro/P01-inverse.py", pin = "a635b91", site = "host" }
+status = "registered"
+plan_time = true
+set = "§38.5"
+synthetic = true
+rerun_owner = "BD-042"
+review_group = "Stance family"
+supports = "The family-answer fixture of the mission engine"
+covers = ["SRC-CHK-02"]
+bundle_receipt = "sha256:2d9a11b6b911697fe5819e9aaaef08502ec256e5571508a2bc6867d5578fa95f"
+limits_extra = ["The integrated interface remains a hypothesis: the pilots establish that individual witness types can be computed; none runs a combined agent interface, certifies an acquired physical capability, or measures authoring cost."]
+expected = [
+  { name = "spring_load_1", value = "175", kind = "exact", unit = "N", source_ref = "SRC-CHK-02:spring_load_1" },
+  { name = "spring_load_2", value = "115", kind = "exact", unit = "N", source_ref = "SRC-CHK-02:spring_load_2" },
+  { name = "spring_load_3", value = "85", kind = "exact", unit = "N", source_ref = "SRC-CHK-02:spring_load_3" },
+  { name = "spring_load_4", value = "25", kind = "exact", unit = "N", source_ref = "SRC-CHK-02:spring_load_4" },
+  { name = "foot_rating", value = "160", kind = "exact", unit = "N", source_ref = "SRC-CHK-02:foot_rating" },
+  { name = "active_allocation_peak", value = "155", kind = "exact", unit = "N" }
+]
+
+[[pilot]]
+id = "PILOT-PT-03"
+mechanism = "plan-time pilot 03: Material probe"
+tier = "S"
+required_by = "§38.5"
+owner = "§38.5"
+bead = "BD-043"
+work_package = "WP-37"
+milestone = "M0"
+protocol = { path = "docs/pilots/plan-time-ledger.md", blake3 = "blake3:ed743954eb706a14fdf3a3bd68ad93b94a2be8b3befcd83def05f9db0dc28a83", frozen = "2026-11-22", ledger_seq = "0001" }
+falsifier = "any of the 6 exact case counts (675/675, 0/225, 900/900) differs on re-run from cited archive revision a635b91"
+ceiling = { statement = "Probe verdicts are conditional; direct measurement is always admitted", value = "none on speed", basis = "§38.5 plan-time pilot 03 (mor/repro/P02-identification.py)" }
+fallback = { ships = "reopen supported hypothesis through append-only register and block citing gates until reconciled", tier = "S", kill_gate = "GATE-GAUNT-08" }
+cost = { cpu_core_h = "0.02", gpu_h = "0", wall_h = "0.02", envelope = "E0" }
+tool = { name = "SRC-REC-05:mor/repro/P02-identification.py", pin = "a635b91", site = "host" }
+status = "registered"
+plan_time = true
+set = "§38.5"
+synthetic = true
+rerun_owner = "BD-043"
+review_group = "Material probe"
+supports = "A probe that is perfect in class can reverse on held-out cases"
+covers = ["SRC-CHK-03"]
+bundle_receipt = "sha256:d17ea311d8d772b2d9e6568f502f6397ce54da1de70f549bf03880b546ad3d51"
+limits_extra = ["The integrated interface remains a hypothesis: the pilots establish that individual witness types can be computed; none runs a combined agent interface, certifies an acquired physical capability, or measures authoring cost."]
+expected = [
+  { name = "in_class_correct", value = "675", kind = "exact", unit = "cases", source_ref = "SRC-CHK-03:in_class_correct" },
+  { name = "in_class_total", value = "675", kind = "exact", unit = "cases", source_ref = "SRC-CHK-03:in_class_total" },
+  { name = "withheld_law_correct", value = "0", kind = "exact", unit = "cases", source_ref = "SRC-CHK-03:withheld_law_correct" },
+  { name = "withheld_law_total", value = "225", kind = "exact", unit = "cases", source_ref = "SRC-CHK-03:withheld_law_total" },
+  { name = "direct_dwell_correct", value = "900", kind = "exact", unit = "cases", source_ref = "SRC-CHK-03:direct_dwell_correct" },
+  { name = "total_cases", value = "900", kind = "exact", unit = "cases", source_ref = "SRC-CHK-03:total_cases" }
+]
+
+[[pilot]]
+id = "PILOT-PT-04"
+mechanism = "plan-time pilot 04: Pad family"
+tier = "S"
+required_by = "§38.5"
+owner = "§38.5"
+bead = "BD-043"
+work_package = "WP-37"
+milestone = "M0"
+protocol = { path = "docs/pilots/plan-time-ledger.md", blake3 = "blake3:ed743954eb706a14fdf3a3bd68ad93b94a2be8b3befcd83def05f9db0dc28a83", frozen = "2026-11-22", ledger_seq = "0001" }
+falsifier = "any of the 4 recorded masses or force bounds (75 N, 300 g, 240 g, 73.79 N) differs on re-run from cited archive revision a635b91"
+ceiling = { statement = "Certificates are bound to their reading set", value = "none on speed", basis = "§38.5 plan-time pilot 04 (mor/repro/P02-identification-family.py)" }
+fallback = { ships = "reopen supported hypothesis through append-only register and block citing gates until reconciled", tier = "S", kill_gate = "GATE-GAUNT-08" }
+cost = { cpu_core_h = "0.02", gpu_h = "0", wall_h = "0.02", envelope = "E0" }
+tool = { name = "SRC-REC-05:mor/repro/P02-identification-family.py", pin = "a635b91", site = "host" }
+status = "registered"
+plan_time = true
+set = "§38.5"
+synthetic = true
+rerun_owner = "BD-043"
+review_group = "none"
+supports = "Certificates are bound to their reading set"
+covers = ["SRC-CHK-04"]
+bundle_receipt = "sha256:7660c6654eca8c42997d4402c48c28d3753b08136d5957e0deb3ae58d3953705"
+limits_extra = ["The integrated interface remains a hypothesis: the pilots establish that individual witness types can be computed; none runs a combined agent interface, certifies an acquired physical capability, or measures authoring cost."]
+expected = [
+  { name = "target_pull", value = "75", kind = "exact", unit = "N", source_ref = "SRC-CHK-04:target_pull" },
+  { name = "min_mass_v", value = "300", kind = "exact", unit = "g", source_ref = "SRC-CHK-04:min_mass_v" },
+  { name = "min_mass_p", value = "240", kind = "exact", unit = "g", source_ref = "SRC-CHK-04:min_mass_p" },
+  { name = "admitted_reading_bound", value = "73.79", kind = "printed-digits", unit = "N", source_ref = "SRC-CHK-04:admitted_reading_bound" }
+]
+
+[[pilot]]
+id = "PILOT-PT-05"
+mechanism = "plan-time pilot 05: Sensor aliasing"
+tier = "S"
+required_by = "§38.5"
+owner = "§38.5"
+bead = "BD-043"
+work_package = "WP-37"
+milestone = "M0"
+protocol = { path = "docs/pilots/plan-time-ledger.md", blake3 = "blake3:ed743954eb706a14fdf3a3bd68ad93b94a2be8b3befcd83def05f9db0dc28a83", frozen = "2026-11-22", ledger_seq = "0001" }
+falsifier = "any of the 6 exact rational probabilities or expected read counts (27/32, 459/512, 3807/4096, 3/4, 9/10, 16/5) differs on re-run"
+ceiling = { statement = "Error dependence and deadlines decide sensor budgets", value = "none on speed", basis = "§38.5 plan-time pilot 05 (mor/repro/P03-sensor.py)" }
+fallback = { ships = "reopen supported hypothesis through append-only register and block citing gates until reconciled", tier = "S", kill_gate = "GATE-GAUNT-08" }
+cost = { cpu_core_h = "0.02", gpu_h = "0", wall_h = "0.02", envelope = "E0" }
+tool = { name = "SRC-REC-05:mor/repro/P03-sensor.py", pin = "a635b91", site = "host" }
+status = "registered"
+plan_time = true
+set = "§38.5"
+synthetic = true
+rerun_owner = "BD-043"
+review_group = "Sensor alias"
+supports = "Observation aliasing bounds what a better body can do"
+covers = ["SRC-CHK-05"]
+bundle_receipt = "sha256:e3ba4fcefd34df393e5c6ba4c8a527bcf55cecd22a6605911501f794c767d417"
+limits_extra = ["The integrated interface remains a hypothesis: the pilots establish that individual witness types can be computed; none runs a combined agent interface, certifies an acquired physical capability, or measures authoring cost."]
+expected = [
+  { name = "bayes_success_3_reads", value = "27/32", kind = "exact", unit = "probability", source_ref = "SRC-CHK-05:bayes_success_3_reads" },
+  { name = "bayes_success_5_reads", value = "459/512", kind = "exact", unit = "probability", source_ref = "SRC-CHK-05:bayes_success_5_reads" },
+  { name = "bayes_success_7_reads", value = "3807/4096", kind = "exact", unit = "probability", source_ref = "SRC-CHK-05:bayes_success_7_reads" },
+  { name = "shared_error_bit_success", value = "3/4", kind = "exact", unit = "probability", source_ref = "SRC-CHK-05:shared_error_bit_success" },
+  { name = "stop_at_gap_two_success", value = "9/10", kind = "exact", unit = "probability" },
+  { name = "stop_at_gap_two_expected_reads", value = "16/5", kind = "exact", unit = "reads" }
+]
+
+[[pilot]]
+id = "PILOT-PT-06"
+mechanism = "plan-time pilot 06: Docking, two gains"
+tier = "S"
+required_by = "§38.5"
+owner = "§38.5"
+bead = "BD-041"
+work_package = "WP-37"
+milestone = "M0"
+protocol = { path = "docs/pilots/plan-time-ledger.md", blake3 = "blake3:ed743954eb706a14fdf3a3bd68ad93b94a2be8b3befcd83def05f9db0dc28a83", frozen = "2026-11-22", ledger_seq = "0001" }
+falsifier = "any of the 561 grid cells or 51 linear programs differs from exact counts (344 admitted, 217 excluded, 9 boundary, 561 LP agreement, 561 late excluded)"
+ceiling = { statement = "Observation timing decides feasibility; a scenario tree gets the same answer", value = "none on speed", basis = "§38.5 plan-time pilot 06 (mor/repro/P05-docking-family.py)" }
+fallback = { ships = "reopen supported hypothesis through append-only register and block citing gates until reconciled", tier = "S", kill_gate = "GATE-GAUNT-08" }
+cost = { cpu_core_h = "0.02", gpu_h = "0", wall_h = "0.02", envelope = "E0" }
+tool = { name = "SRC-REC-05:mor/repro/P05-docking-family.py", pin = "a635b91", site = "host" }
+status = "registered"
+plan_time = true
+set = "§38.5"
+synthetic = true
+rerun_owner = "BD-041"
+review_group = "Docking"
+supports = "The docking fixture"
+covers = ["SRC-CHK-06"]
+bundle_receipt = "sha256:d88617c6e251c4dba27c8531a2f49496a5e6dde92cf4320edbf925a7bca932fa"
+limits_extra = ["The integrated interface remains a hypothesis: the pilots establish that individual witness types can be computed; none runs a combined agent interface, certifies an acquired physical capability, or measures authoring cost."]
+expected = [
+  { name = "boundary_formula", value = "ε < (U + 1/2)/4", kind = "exact", unit = "n/a", source_ref = "SRC-CHK-06:boundary_formula" },
+  { name = "cells_total", value = "561", kind = "exact", unit = "cells", source_ref = "SRC-CHK-06:cells_total" },
+  { name = "cells_admitted", value = "344", kind = "exact", unit = "cells", source_ref = "SRC-CHK-06:cells_admitted" },
+  { name = "cells_excluded", value = "217", kind = "exact", unit = "cells", source_ref = "SRC-CHK-06:cells_excluded" },
+  { name = "cells_on_boundary", value = "9", kind = "exact", unit = "cells", source_ref = "SRC-CHK-06:cells_on_boundary" },
+  { name = "lp_cells_agreed", value = "561", kind = "exact", unit = "cells" },
+  { name = "late_packet_cells_excluded", value = "561", kind = "exact", unit = "cells" },
+  { name = "lp_checks_agreed", value = "51", kind = "exact", unit = "linear programs", source_ref = "SRC-CHK-06:lp_checks_agreed" }
+]
+
+[[pilot]]
+id = "PILOT-PT-07"
+mechanism = "plan-time pilot 07: Docking, three gains"
+tier = "S"
+required_by = "§38.5"
+owner = "§38.5"
+bead = "BD-041"
+work_package = "WP-37"
+milestone = "M0"
+protocol = { path = "docs/pilots/plan-time-ledger.md", blake3 = "blake3:ed743954eb706a14fdf3a3bd68ad93b94a2be8b3befcd83def05f9db0dc28a83", frozen = "2026-11-22", ledger_seq = "0001" }
+falsifier = "gain 33/32 becomes satisfiable, worst error drops below 1/65 m, or fewer than 34,590 of 34,590 positive labels reverse"
+ceiling = { statement = "Certificates are bound to the declared hypothesis support; a finite tolerance is part of the mission", value = "none on speed", basis = "§38.5 plan-time pilot 07 (followups/docking_support.py)" }
+fallback = { ships = "reopen supported hypothesis through append-only register and block citing gates until reconciled", tier = "S", kill_gate = "GATE-GAUNT-08" }
+cost = { cpu_core_h = "0.02", gpu_h = "0", wall_h = "0.02", envelope = "E0" }
+tool = { name = "SRC-REC-05:followups/docking_support.py", pin = "a635b91", site = "host" }
+status = "registered"
+plan_time = true
+set = "§38.5"
+synthetic = true
+rerun_owner = "BD-041"
+review_group = "Docking with three gains"
+supports = "A finite tolerance is part of the mission"
+covers = ["SRC-CHK-07"]
+bundle_receipt = "sha256:32e9f60edcfc93cc0e3dfd6648d5d230088066d7fd3daa1df7e838c91acaf1ba"
+limits_extra = ["The integrated interface remains a hypothesis: the pilots establish that individual witness types can be computed; none runs a combined agent interface, certifies an acquired physical capability, or measures authoring cost."]
+expected = [
+  { name = "added_gain", value = "33/32", kind = "exact", unit = "dimensionless", source_ref = "SRC-CHK-07:added_gain" },
+  { name = "exact_docking_satisfiable", value = "false", kind = "exact", unit = "n/a", source_ref = "SRC-CHK-07:exact_docking_satisfiable" },
+  { name = "worst_error_lower_bound", value = "1/65", kind = "exact", unit = "m" },
+  { name = "positive_labels_reversed_per_grid", value = "34590", kind = "exact", unit = "labels", source_ref = "SRC-CHK-07:positive_labels_reversed_per_grid" },
+  { name = "positive_labels_total_per_grid", value = "34590", kind = "exact", unit = "labels" }
+]
+
+[[pilot]]
+id = "PILOT-PT-08"
+mechanism = "plan-time pilot 08: Pusher"
+tier = "S"
+required_by = "§38.5"
+owner = "§38.5"
+bead = "BD-043"
+work_package = "WP-37"
+milestone = "M0"
+protocol = { path = "docs/pilots/plan-time-ledger.md", blake3 = "blake3:ed743954eb706a14fdf3a3bd68ad93b94a2be8b3befcd83def05f9db0dc28a83", frozen = "2026-11-22", ledger_seq = "0001" }
+falsifier = "fewer than 20 of 20 intervals match, fewer than 6 of 6 corrupted certificates are rejected, or warm/cold median ratio lies outside the 9-trial receipt band"
+ceiling = { statement = "The speed gate failed; no new kind of answer on this plant", value = "none on speed", basis = "§38.5 plan-time pilot 08 (pusher/pilot.py; warm band [1.197349, 1.424078], cold band [0.743024, 1.494445] from pusher/PILOT_RUN.json)" }
+fallback = { ships = "reopen supported hypothesis through append-only register and block citing gates until reconciled", tier = "S", kill_gate = "GATE-GAUNT-08" }
+cost = { cpu_core_h = "0.05", gpu_h = "0", wall_h = "0.05", envelope = "E0" }
+tool = { name = "SRC-REC-05:pusher/pilot.py", pin = "a635b91", site = "host" }
+status = "registered"
+plan_time = true
+set = "§38.5"
+synthetic = true
+rerun_owner = "BD-043"
+review_group = "Solver pilot (pusher)"
+supports = "Compute the ceiling before a speed test"
+covers = ["SRC-CHK-08"]
+bundle_receipt = "sha256:00357900c79de7bfdab3f3ba3e1502fc6bc69205c5891963d1fc173182c8ab06"
+limits_extra = ["The integrated interface remains a hypothesis: the pilots establish that individual witness types can be computed; none runs a combined agent interface, certifies an acquired physical capability, or measures authoring cost."]
+expected = [
+  { name = "intervals_matched_per_arm", value = "20", kind = "exact", unit = "intervals", source_ref = "SRC-CHK-08:intervals_matched_per_arm" },
+  { name = "intervals_total_per_arm", value = "20", kind = "exact", unit = "intervals", source_ref = "SRC-CHK-08:intervals_total_per_arm" },
+  { name = "bad_certificates_rejected", value = "6", kind = "exact", unit = "certificates", source_ref = "SRC-CHK-08:bad_certificates_rejected" },
+  { name = "bad_certificates_total", value = "6", kind = "exact", unit = "certificates", source_ref = "SRC-CHK-08:bad_certificates_total" },
+  { name = "median_time_ratio_warm", value = "1.345", kind = "band", min = "1.197349", max = "1.424078", unit = "ratio", source_ref = "SRC-CHK-08:median_time_ratio_warm" },
+  { name = "median_time_ratio_cold", value = "1.088", kind = "band", min = "0.743024", max = "1.494445", unit = "ratio", source_ref = "SRC-CHK-08:median_time_ratio_cold" }
+]
+
+[[pilot]]
+id = "PILOT-PT-09"
+mechanism = "plan-time pilot 09: Pusher audit"
+tier = "S"
+required_by = "§38.5"
+owner = "§38.5"
+bead = "BD-043"
+work_package = "WP-37"
+milestone = "M0"
+protocol = { path = "docs/pilots/plan-time-ledger.md", blake3 = "blake3:ed743954eb706a14fdf3a3bd68ad93b94a2be8b3befcd83def05f9db0dc28a83", frozen = "2026-11-22", ledger_seq = "0001" }
+falsifier = "QE direct count differs from 8 of 12 or recomputed ceiling (composed_full_median / non_solver_residual) differs from recorded 1.4640"
+ceiling = { statement = "The speed test had no power: the origin of the ceiling-first rule", value = "1.4640", basis = "§38.5 plan-time pilot 09: 842.8 / 575.7 = 1.4640 (withdrawn 1.345 / 0.94 = 1.43 rejected)" }
+fallback = { ships = "reopen supported hypothesis through append-only register and block citing gates until reconciled", tier = "S", kill_gate = "GATE-GAUNT-08" }
+cost = { cpu_core_h = "0.05", gpu_h = "0", wall_h = "0.05", envelope = "E0" }
+tool = { name = "SRC-REC-05:pusher/audit_pilot/timing_ceiling.py", pin = "a635b91", site = "host" }
+status = "registered"
+plan_time = true
+set = "§38.5"
+synthetic = true
+rerun_owner = "BD-043"
+review_group = "Solver pilot (pusher)"
+supports = "Compute the ceiling before a speed test"
+covers = ["SRC-CHK-09"]
+bundle_receipt = "sha256:bb73ac040b895a062eaca0c8cf23e8b3dfcbd61d690340965605e63d5219f5d9"
+limits_extra = ["The integrated interface remains a hypothesis: the pilots establish that individual witness types can be computed; none runs a combined agent interface, certifies an acquired physical capability, or measures authoring cost."]
+expected = [
+  { name = "specialized_full_median", value = "610.1", kind = "printed-digits", unit = "µs", source_ref = "SRC-CHK-09:specialized_full_median" },
+  { name = "specialized_solve_only_median", value = "34.4", kind = "printed-digits", unit = "µs", source_ref = "SRC-CHK-09:specialized_solve_only_median" },
+  { name = "non_solver_residual", value = "575.7", kind = "printed-digits", unit = "µs", source_ref = "SRC-CHK-09:non_solver_residual" },
+  { name = "composed_full_median", value = "842.8", kind = "printed-digits", unit = "µs", source_ref = "SRC-CHK-09:composed_full_median" },
+  { name = "zero_cost_solver_ceiling_warm", value = "1.4640", kind = "printed-digits", unit = "ratio", source_ref = "SRC-CHK-09:zero_cost_solver_ceiling_warm" },
+  { name = "qe_direct_queries_answered", value = "8", kind = "exact", unit = "queries" },
+  { name = "qe_direct_queries_total", value = "12", kind = "exact", unit = "queries" }
+]
+
+[[pilot]]
+id = "PILOT-PT-10"
+mechanism = "plan-time pilot 10: Labels and deadlines"
+tier = "S"
+required_by = "§38.5"
+owner = "§38.5"
+bead = "BD-043"
+work_package = "WP-37"
+milestone = "M0"
+protocol = { path = "docs/pilots/plan-time-ledger.md", blake3 = "blake3:ed743954eb706a14fdf3a3bd68ad93b94a2be8b3befcd83def05f9db0dc28a83", frozen = "2026-11-22", ledger_seq = "0001" }
+falsifier = "any exact frontier width (3/32, 7/32, 11/32, 3/32 mm) or satisfiability verdict (1 unsat, 2 sat) differs on re-run"
+ceiling = { statement = "Deadlines change feasibility; ordinary elimination answers the query", value = "none on speed", basis = "§38.5 plan-time pilot 10 (information/deadline_check.py)" }
+fallback = { ships = "reopen supported hypothesis through append-only register and block citing gates until reconciled", tier = "S", kill_gate = "GATE-GAUNT-08" }
+cost = { cpu_core_h = "0.02", gpu_h = "0", wall_h = "0.02", envelope = "E0" }
+tool = { name = "SRC-REC-05:information/deadline_check.py", pin = "a635b91", site = "host" }
+status = "registered"
+plan_time = true
+set = "§38.5"
+synthetic = true
+rerun_owner = "BD-043"
+review_group = "Reuse and deadline"
+supports = "Memoization is hygiene, not a lever"
+covers = ["SRC-CHK-10"]
+bundle_receipt = "sha256:4eb43450b6da6c2e880756ad05c5ed80c6a4862bf508a355737eeb6cff1382de"
+limits_extra = ["The integrated interface remains a hypothesis: the pilots establish that individual witness types can be computed; none runs a combined agent interface, certifies an acquired physical capability, or measures authoring cost."]
+expected = [
+  { name = "frontier_1_early_label", value = "3/32", kind = "exact", unit = "mm", source_ref = "SRC-CHK-10:frontier_1_early_label" },
+  { name = "frontier_2_early_labels", value = "7/32", kind = "exact", unit = "mm", source_ref = "SRC-CHK-10:frontier_2_early_labels" },
+  { name = "frontier_3_early_labels", value = "11/32", kind = "exact", unit = "mm", source_ref = "SRC-CHK-10:frontier_3_early_labels" },
+  { name = "frontier_late_label", value = "3/32", kind = "exact", unit = "mm" },
+  { name = "one_label_satisfiable", value = "false", kind = "exact", unit = "n/a", source_ref = "SRC-CHK-10:one_label_satisfiable" },
+  { name = "two_labels_satisfiable", value = "true", kind = "exact", unit = "n/a", source_ref = "SRC-CHK-10:two_labels_satisfiable" }
+]
+
+[[pilot]]
+id = "PILOT-PT-11"
+mechanism = "plan-time pilot 11: Decision reuse"
+tier = "S"
+required_by = "§38.5"
+owner = "§38.5"
+bead = "BD-043"
+work_package = "WP-37"
+milestone = "M0"
+protocol = { path = "docs/pilots/plan-time-ledger.md", blake3 = "blake3:ed743954eb706a14fdf3a3bd68ad93b94a2be8b3befcd83def05f9db0dc28a83", frozen = "2026-11-22", ledger_seq = "0001" }
+falsifier = "edit states differ from 4, pair evaluations differ from 3, reductions differ from 2, or omitted dependency fails to inherit a stale promotion"
+ceiling = { statement = "No reuse advantage over a correctly keyed graph", value = "none on speed", basis = "§38.5 plan-time pilot 11 (information/reuse_check.py)" }
+fallback = { ships = "reopen supported hypothesis through append-only register and block citing gates until reconciled", tier = "S", kill_gate = "GATE-GAUNT-08" }
+cost = { cpu_core_h = "0.02", gpu_h = "0", wall_h = "0.02", envelope = "E0" }
+tool = { name = "SRC-REC-05:information/reuse_check.py", pin = "a635b91", site = "host" }
+status = "registered"
+plan_time = true
+set = "§38.5"
+synthetic = true
+rerun_owner = "BD-043"
+review_group = "Reuse and deadline"
+supports = "Memoization is hygiene, not a lever"
+covers = ["SRC-CHK-11"]
+bundle_receipt = "sha256:868d30b7ca83d1612e8280db8a8f25eb7ef0bf8b3192e9032f1ce27ef53c7f27"
+limits_extra = ["The integrated interface remains a hypothesis: the pilots establish that individual witness types can be computed; none runs a combined agent interface, certifies an acquired physical capability, or measures authoring cost."]
+expected = [
+  { name = "edit_states", value = "4", kind = "exact", unit = "states", source_ref = "SRC-CHK-11:edit_states" },
+  { name = "pair_evaluations", value = "3", kind = "exact", unit = "evaluations" },
+  { name = "reductions", value = "2", kind = "exact", unit = "reductions" },
+  { name = "comparator_outcome", value = "tie", kind = "exact", unit = "n/a", source_ref = "SRC-CHK-11:comparator_outcome" },
+  { name = "omitted_dependency_inherits_stale_promotion", value = "true", kind = "exact", unit = "n/a", source_ref = "SRC-CHK-11:omitted_dependency_inherits_stale_promotion" }
+]
+
+[[pilot]]
+id = "PILOT-PT-12"
+mechanism = "plan-time pilot 12: Shared bus"
+tier = "S"
+required_by = "§38.5"
+owner = "§38.5"
+bead = "BD-043"
+work_package = "WP-37"
+milestone = "M0"
+protocol = { path = "docs/pilots/plan-time-ledger.md", blake3 = "blake3:ed743954eb706a14fdf3a3bd68ad93b94a2be8b3befcd83def05f9db0dc28a83", frozen = "2026-11-22", ledger_seq = "0001" }
+falsifier = "one-tick schedules differ from 0, two-tick schedules differ from 2, or additive peak rule ceases to prune falsely"
+ceiling = { statement = "A negative control for contract compilers", value = "none on speed", basis = "§38.5 plan-time pilot 12 (information/contract_bus_check.py)" }
+fallback = { ships = "reopen supported hypothesis through append-only register and block citing gates until reconciled", tier = "S", kill_gate = "GATE-GAUNT-08" }
+cost = { cpu_core_h = "0.02", gpu_h = "0", wall_h = "0.02", envelope = "E0" }
+tool = { name = "SRC-REC-05:information/contract_bus_check.py", pin = "a635b91", site = "host" }
+status = "registered"
+plan_time = true
+set = "§38.5"
+synthetic = true
+rerun_owner = "BD-043"
+review_group = "none"
+supports = "A negative control for contract compilers"
+covers = ["SRC-CHK-12"]
+bundle_receipt = "sha256:fe8eb8eead3d48675205b1978ddd31319df603d957263cca2edaec46eb4646d8"
+limits_extra = ["The integrated interface remains a hypothesis: the pilots establish that individual witness types can be computed; none runs a combined agent interface, certifies an acquired physical capability, or measures authoring cost."]
+expected = [
+  { name = "one_tick_schedules", value = "0", kind = "exact", unit = "schedules", source_ref = "SRC-CHK-12:one_tick_schedules" },
+  { name = "two_tick_schedules", value = "2", kind = "exact", unit = "schedules", source_ref = "SRC-CHK-12:two_tick_schedules" },
+  { name = "additive_peak_rule_falsely_prunes", value = "true", kind = "exact", unit = "n/a", source_ref = "SRC-CHK-12:additive_peak_rule_falsely_prunes" }
+]
+
+[[pilot]]
+id = "PILOT-PT-13"
+mechanism = "plan-time pilot 13: Fixed-n rule"
+tier = "S"
+required_by = "§38.5"
+owner = "§38.5"
+bead = "N38a-11"
+work_package = "WP-37"
+milestone = "M0"
+protocol = { path = "docs/pilots/plan-time-ledger.md", blake3 = "blake3:ed743954eb706a14fdf3a3bd68ad93b94a2be8b3befcd83def05f9db0dc28a83", frozen = "2026-11-22", ledger_seq = "0001" }
+falsifier = "any exact count at n = 64 (2145 total, 521 prefer, 521 inferior, 0 ties, 1103 inconclusive) or first tie n = 86 differs on re-run"
+ceiling = { statement = "Reachability pre-analysis is mandatory", value = "none on speed", basis = "§38.5 plan-time pilot 13 (sill/promotion_rule.py)" }
+fallback = { ships = "reopen supported hypothesis through append-only register and block citing gates until reconciled", tier = "S", kill_gate = "GATE-GAUNT-08" }
+cost = { cpu_core_h = "0.02", gpu_h = "0", wall_h = "0.02", envelope = "E0" }
+tool = { name = "SRC-REC-05:sill/promotion_rule.py", pin = "a635b91", site = "host" }
+status = "registered"
+plan_time = true
+set = "§38.5"
+synthetic = true
+rerun_owner = "N38a-11"
+review_group = "thesis results"
+supports = "Reachable verdicts of the frozen fixed-n rule"
+covers = ["SRC-CHK-18"]
+bundle_receipt = "sha256:477322338d57907267b47674a115625c9da23d17c864d98de3552b2725cf54e5"
+expected = [
+  { name = "sample_size_n", value = "64", kind = "exact", unit = "pairs", source_ref = "SRC-CHK-18:sample_size_n" },
+  { name = "count_pairs_total", value = "2145", kind = "exact", unit = "pairs", source_ref = "SRC-CHK-18:count_pairs_total" },
+  { name = "verdict_promote", value = "521", kind = "exact", unit = "pairs", source_ref = "SRC-CHK-18:verdict_promote" },
+  { name = "verdict_inferior", value = "521", kind = "exact", unit = "pairs", source_ref = "SRC-CHK-18:verdict_inferior" },
+  { name = "verdict_tie", value = "0", kind = "exact", unit = "pairs", source_ref = "SRC-CHK-18:verdict_tie" },
+  { name = "verdict_inconclusive", value = "1103", kind = "exact", unit = "pairs", source_ref = "SRC-CHK-18:verdict_inconclusive" },
+  { name = "tie_first_reachable_n", value = "86", kind = "exact", unit = "pairs", source_ref = "SRC-CHK-18:tie_first_reachable_n" }
+]
+
+[[pilot]]
+id = "PILOT-PT-14"
+mechanism = "plan-time pilot 14: Draft ten-fold rule"
+tier = "S"
+required_by = "§38.5"
+owner = "§38.5"
+bead = "N38a-11"
+work_package = "WP-37"
+milestone = "M0"
+protocol = { path = "docs/pilots/plan-time-ledger.md", blake3 = "blake3:ed743954eb706a14fdf3a3bd68ad93b94a2be8b3befcd83def05f9db0dc28a83", frozen = "2026-11-22", ledger_seq = "0001" }
+falsifier = "maximum confirmation rate over the simulated grid at true ratio 10 exceeds 0.18"
+ceiling = { statement = "The ten-fold decision rule was rewritten", value = "none on speed", basis = "§38.5 plan-time pilot 14 (sill/independent-audit.md; bound <= 0.18)" }
+fallback = { ships = "reopen supported hypothesis through append-only register and block citing gates until reconciled", tier = "S", kill_gate = "GATE-GAUNT-08" }
+cost = { cpu_core_h = "0.02", gpu_h = "0", wall_h = "0.02", envelope = "E0" }
+tool = { name = "SRC-REC-05:sill/independent-audit.md", pin = "a635b91", site = "host" }
+status = "registered"
+plan_time = true
+set = "§38.5"
+synthetic = true
+rerun_owner = "N38a-11"
+review_group = "thesis results"
+supports = "Power of the draft ten-fold rule"
+covers = ["SRC-CHK-19"]
+bundle_receipt = "sha256:465b4dd40e6b8ef0722206f3db67db987c877cf20f4515f92872cdb548ada56a"
+expected = [
+  { name = "confirmation_rate_upper_bound", value = "0.18", kind = "range", min = "0", max = "0.18", unit = "probability", source_ref = "SRC-CHK-19:confirmation_rate_upper_bound" },
+  { name = "true_ratio", value = "10", kind = "exact", unit = "ratio", source_ref = "SRC-CHK-19:true_ratio" }
+]
+
+[[pilot]]
+id = "PILOT-PT-15"
+mechanism = "plan-time pilot 15: Boundary screen"
+tier = "S"
+required_by = "§38.5"
+owner = "§38.5"
+bead = "BD-030"
+work_package = "WP-37"
+milestone = "M0"
+protocol = { path = "docs/pilots/plan-time-ledger.md", blake3 = "blake3:ed743954eb706a14fdf3a3bd68ad93b94a2be8b3befcd83def05f9db0dc28a83", frozen = "2026-11-22", ledger_seq = "0001" }
+falsifier = "any error count across 65,536 rows on M5 Ultra and RTX 4090 differs from 452 false admissions, 23,438 false exclusions, 0 guarded errors, or 0 exact-integer errors"
+ceiling = { statement = "Strict predicates need exact or guarded kernels", value = "none on speed", basis = "§38.5 plan-time pilot 15 (native/metal/run.py and native/cuda/)" }
+fallback = { ships = "reopen supported hypothesis through append-only register and block citing gates until reconciled", tier = "S", kill_gate = "GATE-GAUNT-08" }
+cost = { cpu_core_h = "0.05", gpu_h = "0.05", wall_h = "0.05", envelope = "E0" }
+tool = { name = "SRC-REC-05:native/metal/run.py", pin = "a635b91", site = "host" }
+status = "registered"
+plan_time = true
+set = "§38.5"
+synthetic = true
+rerun_owner = "BD-030"
+review_group = "Integer predicates on devices"
+supports = "Exact-integer kernels for strict predicates"
+covers = ["SRC-CHK-14"]
+bundle_receipt = "sha256:9fddf3ac0fcf4ea583b959e66f7783e01adb39b4adefa05b931242cac8b0ed7d"
+limits_extra = ["The integrated interface remains a hypothesis: the pilots establish that individual witness types can be computed; none runs a combined agent interface, certifies an acquired physical capability, or measures authoring cost."]
+expected = [
+  { name = "rows_total", value = "65536", kind = "exact", unit = "rows", source_ref = "SRC-CHK-14:rows_total" },
+  { name = "unguarded_f32_false_admissions", value = "452", kind = "exact", unit = "rows", source_ref = "SRC-CHK-14:unguarded_f32_false_admissions" },
+  { name = "unguarded_f32_false_exclusions", value = "23438", kind = "exact", unit = "rows", source_ref = "SRC-CHK-14:unguarded_f32_false_exclusions" },
+  { name = "guarded_fallback_final_errors", value = "0", kind = "exact", unit = "rows", source_ref = "SRC-CHK-14:guarded_fallback_final_errors" },
+  { name = "exact_integer_errors", value = "0", kind = "exact", unit = "rows", source_ref = "SRC-CHK-14:exact_integer_errors" }
+]
+
+[[pilot]]
+id = "PILOT-PT-16"
+mechanism = "plan-time pilot 16: Static against dynamic sill"
+tier = "S"
+required_by = "§38.5"
+owner = "§38.5"
+bead = "BD-043"
+work_package = "WP-37"
+milestone = "M0"
+protocol = { path = "docs/pilots/plan-time-ledger.md", blake3 = "blake3:ed743954eb706a14fdf3a3bd68ad93b94a2be8b3befcd83def05f9db0dc28a83", frozen = "2026-11-22", ledger_seq = "0001" }
+falsifier = "any exact case count out of 156 differs from 94 agree (7 pass both, 87 fail both) and 62 static rejections succeeding dynamically"
+ceiling = { statement = "A static rejection is a candidate for a dynamic test", value = "none on speed", basis = "§38.5 plan-time pilot 16 (sill/planar_sill_pilot.py)" }
+fallback = { ships = "reopen supported hypothesis through append-only register and block citing gates until reconciled", tier = "S", kill_gate = "GATE-GAUNT-08" }
+cost = { cpu_core_h = "0.05", gpu_h = "0", wall_h = "0.05", envelope = "E0" }
+tool = { name = "SRC-REC-05:sill/planar_sill_pilot.py", pin = "a635b91", site = "host" }
+status = "registered"
+plan_time = true
+set = "§38.5"
+synthetic = true
+rerun_owner = "BD-043"
+review_group = "Sill, planar and static"
+supports = "Model form changes rankings"
+covers = ["SRC-CHK-15"]
+bundle_receipt = "sha256:165d5ea4c96863a37ef0ee4f91e7db66b0c7844509119a14965a5d5dfb4d0c0b"
+limits_extra = ["The integrated interface remains a hypothesis: the pilots establish that individual witness types can be computed; none runs a combined agent interface, certifies an acquired physical capability, or measures authoring cost."]
+expected = [
+  { name = "cases_total", value = "156", kind = "exact", unit = "cases", source_ref = "SRC-CHK-15:cases_total" },
+  { name = "cases_agree", value = "94", kind = "exact", unit = "cases", source_ref = "SRC-CHK-15:cases_agree" },
+  { name = "cases_pass_both", value = "7", kind = "exact", unit = "cases" },
+  { name = "cases_fail_both", value = "87", kind = "exact", unit = "cases" },
+  { name = "static_rejections_succeed_dynamically", value = "62", kind = "exact", unit = "cases", source_ref = "SRC-CHK-15:static_rejections_succeed_dynamically" }
+]
+
+[[pilot]]
+id = "PILOT-PT-17"
+mechanism = "plan-time pilot 17: Wheel-loop feedforward"
+tier = "S"
+required_by = "§38.5"
+owner = "§38.5"
+bead = "N38a-11"
+work_package = "WP-37"
+milestone = "M0"
+protocol = { path = "docs/pilots/plan-time-ledger.md", blake3 = "blake3:ed743954eb706a14fdf3a3bd68ad93b94a2be8b3befcd83def05f9db0dc28a83", frozen = "2026-11-22", ledger_seq = "0001" }
+falsifier = "one-tick spectral radii differ from printed digits 1.4820 and 0.9207, or changed task labels differ from 24 of 156"
+ceiling = { statement = "The hold is modelled exactly", value = "none on speed", basis = "§38.5 plan-time pilot 17 (followups/wheel_sample.py and sill/winding-law-sensitivity.tsv)" }
+fallback = { ships = "reopen supported hypothesis through append-only register and block citing gates until reconciled", tier = "S", kill_gate = "GATE-GAUNT-08" }
+cost = { cpu_core_h = "0.02", gpu_h = "0", wall_h = "0.02", envelope = "E0" }
+tool = { name = "SRC-REC-05:followups/wheel_sample.py", pin = "a635b91", site = "host" }
+status = "registered"
+plan_time = true
+set = "§38.5"
+synthetic = true
+rerun_owner = "N38a-11"
+review_group = "Sill, planar and static"
+supports = "Model form changes rankings"
+covers = ["SRC-CHK-16", "SRC-CHK-17"]
+bundle_receipt = "sha256:5ab53e5e6a6f77cd97b951e95c8c6fdf625f140f2e85eb8a270cd428284a8e42"
+expected = [
+  { name = "spectral_radius_target_current_ff", value = "1.4820", kind = "printed-digits", unit = "dimensionless", source_ref = "SRC-CHK-16:spectral_radius_target_current_ff" },
+  { name = "spectral_radius_measured_current_ff", value = "0.9207", kind = "printed-digits", unit = "dimensionless", source_ref = "SRC-CHK-16:spectral_radius_measured_current_ff" },
+  { name = "labels_changed", value = "24", kind = "exact", unit = "labels", source_ref = "SRC-CHK-17:labels_changed" },
+  { name = "labels_total", value = "156", kind = "exact", unit = "labels", source_ref = "SRC-CHK-17:labels_total" }
+]
+
+[[pilot]]
+id = "PILOT-PT-18"
+mechanism = "plan-time pilot 18: Rotor inertia and cadence"
+tier = "S"
+required_by = "§38.5"
+owner = "§38.5"
+bead = "N38a-11"
+work_package = "WP-37"
+milestone = "M0"
+protocol = { path = "docs/pilots/plan-time-ledger.md", blake3 = "blake3:ed743954eb706a14fdf3a3bd68ad93b94a2be8b3befcd83def05f9db0dc28a83", frozen = "2026-11-22", ledger_seq = "0001" }
+falsifier = "success fractions differ from printed digits 0.093 and 0.780 at 100 Hz with zero rotor inertia, or 1.000 and 1.000 at 1 kHz or with added inertia"
+ceiling = { statement = "A comparison pins rotor inertia and controller rate", value = "none on speed", basis = "§38.5 plan-time pilot 18 (sill/sensitivity/pilot_1khz.out and pilot_rotor.out)" }
+fallback = { ships = "reopen supported hypothesis through append-only register and block citing gates until reconciled", tier = "S", kill_gate = "GATE-GAUNT-08" }
+cost = { cpu_core_h = "0.05", gpu_h = "0", wall_h = "0.05", envelope = "E0" }
+tool = { name = "SRC-REC-05:sill/planar_sill_pilot.py", pin = "a635b91", site = "host" }
+status = "registered"
+plan_time = true
+set = "§38.5"
+synthetic = true
+rerun_owner = "N38a-11"
+review_group = "none"
+supports = "A comparison pins rotor inertia and controller rate"
+covers = []
+bundle_receipt = "sha256:22770079d3fcc0d152920132d56856c783748e58ede5e0a15822a1181ab32237"
+expected = [
+  { name = "success_100hz_zero_inertia_low", value = "0.093", kind = "printed-digits", unit = "fraction" },
+  { name = "success_100hz_zero_inertia_high", value = "0.780", kind = "printed-digits", unit = "fraction" },
+  { name = "success_1khz_or_inertia_low", value = "1.000", kind = "printed-digits", unit = "fraction" },
+  { name = "success_1khz_or_inertia_high", value = "1.000", kind = "printed-digits", unit = "fraction" }
+]
+
+[[pilot]]
+id = "PILOT-PT-19"
+mechanism = "plan-time pilot 19: Half-precision conditioning"
+tier = "S"
+required_by = "§38.5"
+owner = "§38.5"
+bead = "N38a-11"
+work_package = "WP-37"
+milestone = "M0"
+protocol = { path = "docs/pilots/plan-time-ledger.md", blake3 = "blake3:ed743954eb706a14fdf3a3bd68ad93b94a2be8b3befcd83def05f9db0dc28a83", frozen = "2026-11-22", ledger_seq = "0001" }
+falsifier = "kappa*u >= 1 share lies outside 37 to 64% or refinement failure share lies outside 9 to 18% on re-created conditioning program"
+ceiling = { statement = "Tensor-core half precision is rejected", value = "none on speed", basis = "§38.5 plan-time pilot 19 (re-created once by N38a-11 in tools/oracle/rerun/contact_conditioning.py)" }
+fallback = { ships = "reopen supported hypothesis through append-only register and block citing gates until reconciled", tier = "S", kill_gate = "GATE-GAUNT-08" }
+cost = { cpu_core_h = "0.05", gpu_h = "0", wall_h = "0.05", envelope = "E0" }
+tool = { name = "tools/oracle/rerun/contact_conditioning.py", pin = "N38a-11", site = "host" }
+status = "registered"
+plan_time = true
+set = "§38.5"
+synthetic = true
+rerun_owner = "N38a-11"
+review_group = "scripts not retained"
+supports = "Tensor-core half precision is rejected"
+covers = ["SRC-CHK-20"]
+bundle_receipt = "none: script not retained"
+expected = [
+  { name = "unit_roundoff_f16", value = "1/2048", kind = "exact", unit = "dimensionless", source_ref = "SRC-CHK-20:unit_roundoff_f16" },
+  { name = "kappa_u_ge_1_share_pct", value = "37 to 64%", kind = "range", min = "37", max = "64", unit = "%" },
+  { name = "refinement_fails_share_pct", value = "9 to 18%", kind = "range", min = "9", max = "18", unit = "%" }
+]
+
+[[pilot]]
+id = "PILOT-PT-20"
+mechanism = "plan-time pilot 20: Humanoid conditioning"
+tier = "S"
+required_by = "§38.5"
+owner = "§38.5"
+bead = "N38a-11"
+work_package = "WP-37"
+milestone = "M0"
+protocol = { path = "docs/pilots/plan-time-ledger.md", blake3 = "blake3:ed743954eb706a14fdf3a3bd68ad93b94a2be8b3befcd83def05f9db0dc28a83", frozen = "2026-11-22", ledger_seq = "0001" }
+falsifier = "pose count differs from 201 or contact-Hessian kappa_2 ranges lie outside 3e4..1e5 raw / 2e3..9e3 scaled (default) or 2e6..3e6 raw / 2e5..5e5 scaled (near-rigid)"
+ceiling = { statement = "Guarded single precision with scaling", value = "none on speed", basis = "§38.5 plan-time pilot 20 (re-created once by N38a-11 in tools/oracle/rerun/contact_conditioning.py)" }
+fallback = { ships = "reopen supported hypothesis through append-only register and block citing gates until reconciled", tier = "S", kill_gate = "GATE-GAUNT-08" }
+cost = { cpu_core_h = "0.05", gpu_h = "0", wall_h = "0.05", envelope = "E0" }
+tool = { name = "tools/oracle/rerun/contact_conditioning.py", pin = "N38a-11", site = "host" }
+status = "registered"
+plan_time = true
+set = "§38.5"
+synthetic = true
+rerun_owner = "N38a-11"
+review_group = "scripts not retained"
+supports = "Guarded single precision with scaling"
+covers = ["SRC-CHK-21"]
+bundle_receipt = "none: script not retained"
+expected = [
+  { name = "poses_total", value = "201", kind = "exact", unit = "poses", source_ref = "SRC-CHK-21:poses_total" },
+  { name = "kappa2_raw_min", value = "30000", kind = "exact", unit = "dimensionless", source_ref = "SRC-CHK-21:kappa2_raw_min" },
+  { name = "kappa2_raw_max", value = "100000", kind = "exact", unit = "dimensionless", source_ref = "SRC-CHK-21:kappa2_raw_max" },
+  { name = "kappa2_scaled_min", value = "2000", kind = "exact", unit = "dimensionless", source_ref = "SRC-CHK-21:kappa2_scaled_min" },
+  { name = "kappa2_scaled_max", value = "9000", kind = "exact", unit = "dimensionless", source_ref = "SRC-CHK-21:kappa2_scaled_max" },
+  { name = "kappa2_raw_default_impedance", value = "30000 to 100000", kind = "range", min = "30000", max = "100000", unit = "dimensionless" },
+  { name = "kappa2_scaled_default_impedance", value = "2000 to 9000", kind = "range", min = "2000", max = "9000", unit = "dimensionless" },
+  { name = "kappa2_raw_near_rigid", value = "2000000 to 3000000", kind = "range", min = "2000000", max = "3000000", unit = "dimensionless" },
+  { name = "kappa2_scaled_near_rigid", value = "200000 to 500000", kind = "range", min = "200000", max = "500000", unit = "dimensionless" }
+]
+
+[[pilot]]
+id = "PILOT-PT-S1"
+mechanism = "plan-time supplementary S1: CPU reference rate on the Mac, double precision (quadruped/humanoid wording recorded)"
+tier = "S"
+required_by = "§38.5"
+owner = "§38.5"
+bead = "N00-35"
+work_package = "WP-37"
+milestone = "M0"
+protocol = { path = "docs/pilots/plan-time-ledger.md", blake3 = "blake3:ed743954eb706a14fdf3a3bd68ad93b94a2be8b3befcd83def05f9db0dc28a83", frozen = "2026-11-22", ledger_seq = "0001" }
+falsifier = "measured per-core double-precision reference rate lies outside band 0.2 to 1.0 times real time per core"
+ceiling = { statement = "Sampled, never always-on, referee coverage", value = "none on speed", basis = "§38.5 supplementary S1: ~410,000 steps/s quadruped at 2 ms on 36 threads (review record also wrote humanoid; re-run records which model ran)" }
+fallback = { ships = "reopen supported hypothesis through append-only register and block citing gates until reconciled", tier = "S", kill_gate = "GATE-GAUNT-08" }
+cost = { cpu_core_h = "0.05", gpu_h = "0", wall_h = "0.05", envelope = "E0" }
+tool = { name = "N00-35-cpu-ref-rate", pin = "N00-35", site = "host" }
+status = "registered"
+plan_time = true
+set = "supplementary"
+synthetic = true
+rerun_owner = "N00-35"
+review_group = "scripts not retained"
+supports = "Sampled, never always-on, referee coverage"
+covers = ["SRC-CHK-22"]
+bundle_receipt = "none: script not retained"
+expected = [
+  { name = "cpu_incumbent_rate", value = "410000", kind = "printed-digits", unit = "steps/s", source_ref = "SRC-CHK-22:cpu_incumbent_rate" },
+  { name = "per_core_realtime_ratio", value = "0.2 to 1.0", kind = "range", min = "0.2", max = "1.0", unit = "x realtime/core" }
+]
+
+[[pilot]]
+id = "PILOT-PT-S2"
+mechanism = "plan-time supplementary S2: Metal working-set limit and largest single buffer on the Mac"
+tier = "S"
+required_by = "§38.5"
+owner = "§38.5"
+bead = "N00-35"
+work_package = "WP-37"
+milestone = "M0"
+protocol = { path = "docs/pilots/plan-time-ledger.md", blake3 = "blake3:ed743954eb706a14fdf3a3bd68ad93b94a2be8b3befcd83def05f9db0dc28a83", frozen = "2026-11-22", ledger_seq = "0001" }
+falsifier = "queried Metal working-set limit or largest buffer differs from printed digits 222.7 GiB and 167.0 GiB (GiB = 2^30 bytes)"
+ceiling = { statement = "The device memory budget", value = "none on speed", basis = "§38.5 supplementary S2 (Apple M5 Ultra Metal device query)" }
+fallback = { ships = "reopen supported hypothesis through append-only register and block citing gates until reconciled", tier = "S", kill_gate = "GATE-GAUNT-08" }
+cost = { cpu_core_h = "0.01", gpu_h = "0.01", wall_h = "0.01", envelope = "E0" }
+tool = { name = "N00-35-metal-memory-query", pin = "N00-35", site = "host" }
+status = "registered"
+plan_time = true
+set = "supplementary"
+synthetic = true
+rerun_owner = "N00-35"
+review_group = "scripts not retained"
+supports = "The device memory budget"
+covers = ["SRC-CHK-23"]
+bundle_receipt = "none: script not retained"
+expected = [
+  { name = "metal_working_set_limit", value = "222.7", kind = "printed-digits", unit = "GiB", source_ref = "SRC-CHK-23:metal_working_set_limit" },
+  { name = "metal_largest_buffer", value = "167.0", kind = "printed-digits", unit = "GiB", source_ref = "SRC-CHK-23:metal_largest_buffer" }
+]
+
+[[pilot]]
+id = "PILOT-PT-S3"
+mechanism = "plan-time supplementary S3: Admission fixtures of the mission-query subsystem (followups/r2_contracts.py and followups/r4_contracts.py)"
+tier = "S"
+required_by = "§38.5"
+owner = "§38.5"
+bead = "BD-043"
+work_package = "WP-37"
+milestone = "M0"
+protocol = { path = "docs/pilots/plan-time-ledger.md", blake3 = "blake3:ed743954eb706a14fdf3a3bd68ad93b94a2be8b3befcd83def05f9db0dc28a83", frozen = "2026-11-22", ledger_seq = "0001" }
+falsifier = "either driver exits non-zero, fewer than 6 named counterexample cases appear, or working-tree printed output differs by a single byte from cited revision a635b91"
+ceiling = { statement = "The admission rows of the mission-query language", value = "none on speed", basis = "§38.5 supplementary S3 (SRC-REC-05:followups/r2_contracts.py and r4_contracts.py)" }
+fallback = { ships = "reopen supported hypothesis through append-only register and block citing gates until reconciled", tier = "S", kill_gate = "GATE-GAUNT-08" }
+cost = { cpu_core_h = "0.02", gpu_h = "0", wall_h = "0.02", envelope = "E0" }
+tool = { name = "SRC-REC-05:followups/r2_contracts.py", pin = "a635b91", site = "host" }
+status = "registered"
+plan_time = true
+set = "supplementary"
+synthetic = true
+rerun_owner = "BD-043"
+review_group = "none"
+supports = "The admission rows of the mission-query language"
+covers = ["SRC-CHK-13"]
+bundle_receipt = "sha256:df20459202096beff596d3868a41db13149696923818a5bb682a77e572eca35a"
+limits_extra = ["The integrated interface remains a hypothesis: the pilots establish that individual witness types can be computed; none runs a combined agent interface, certifies an acquired physical capability, or measures authoring cost."]
+expected = [
+  { name = "drivers_exit_zero", value = "true", kind = "exact", unit = "n/a" },
+  { name = "named_counterexample_cases", value = "6", kind = "exact", unit = "cases" },
+  { name = "counterexamples_printed", value = "all", kind = "exact", unit = "n/a", source_ref = "SRC-CHK-13:counterexamples_printed" },
+  { name = "cited_output_byte_equal", value = "true", kind = "exact", unit = "n/a" }
+]
+
+[[pilot]]
+id = "PILOT-PT-S4"
+mechanism = "plan-time supplementary S4: Held-command device pilot (rational referee vs native f32 on Metal and RTX 4090, 3 x 64 cases)"
+tier = "S"
+required_by = "§38.5"
+owner = "§38.5"
+bead = "N16c-45"
+work_package = "WP-37"
+milestone = "M2"
+protocol = { path = "docs/pilots/plan-time-ledger.md", blake3 = "blake3:ed743954eb706a14fdf3a3bd68ad93b94a2be8b3befcd83def05f9db0dc28a83", frozen = "2026-11-22", ledger_seq = "0001" }
+falsifier = "fewer than 192 of 192 pass-or-fail decisions agree with the rational referee or fewer than 192 (3 x 64) device terminal states equal independently reconstructed f32 terminal states byte for byte"
+ceiling = { statement = "The device clause of the held-command gate GATE-KIN-13", value = "none on speed", basis = "§38.5 supplementary S4 (due at M2 with GATE-KIN-13; not counted in M0 n-of-20 summary)" }
+fallback = { ships = "reopen supported hypothesis through append-only register and block citing gates until reconciled", tier = "S", kill_gate = "GATE-KIN-13" }
+cost = { cpu_core_h = "0.05", gpu_h = "0.05", wall_h = "0.05", envelope = "E0" }
+tool = { name = "N16c-45-held-command-device", pin = "N16c-45", site = "host" }
+status = "registered"
+plan_time = true
+set = "supplementary"
+synthetic = true
+rerun_owner = "N16c-45"
+review_group = "none"
+supports = "The device clause of the held-command gate GATE-KIN-13"
+covers = []
+bundle_receipt = "none: not in the plan-time record"
+expected = [
+  { name = "decisions_agreed_per_device", value = "192", kind = "exact", unit = "decisions" },
+  { name = "decisions_total_per_device", value = "192", kind = "exact", unit = "decisions" },
+  { name = "terminal_states_byte_equal_per_device", value = "192", kind = "exact", unit = "states" }
+]

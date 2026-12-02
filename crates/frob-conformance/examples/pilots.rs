@@ -1,6 +1,6 @@
 #![deny(unsafe_code)]
 
-//! CLI driver for the Gauntlet pilot register (`N38a-09`, `GATE-GAUNT-08`).
+//! CLI driver for the Gauntlet pilot register (`N38a-09`, `N38a-10`, `GATE-GAUNT-08`).
 //!
 //! Usage:
 //!   cargo run -p frob-conformance --example pilots -- fundable --all --json
@@ -11,6 +11,9 @@
 //!   cargo run -p frob-conformance --example pilots -- set-status --id <PILOT-ID> --status <status>
 //!   cargo run -p frob-conformance --example pilots -- printout [--write | --check]
 //!   cargo run -p frob-conformance --example pilots -- hash <path>
+//!   cargo run -p frob-conformance --example pilots -- append-result <record> --result <file.json> [--registry <path>]
+//!   cargo run -p frob-conformance --example pilots -- rerun-status <record|SRC-CHK-nn> --json [--registry <path>]
+//!   cargo run -p frob-conformance --example pilots -- plan-time-report [--check-complete] [--require-all-rerun] [--cross] [--json] [--registry <path>]
 
 use std::env;
 use std::io;

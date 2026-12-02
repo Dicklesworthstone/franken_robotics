@@ -711,6 +711,11 @@ pub fn rerun_status_in(
     previous: Option<&PilotRegister>,
 ) -> Option<RerunStatus> {
     let rec = reg.get(id)?;
+    if rec.plan_time {
+        return Some(
+            crate::pilots::plan_time::derive_plan_time_status(rec, root, previous).rerun_status,
+        );
+    }
     let eff = effective_status(rec, root, previous);
     Some(match eff {
         PilotStatus::Reproduced => RerunStatus::Reproduced,
@@ -1194,9 +1199,9 @@ pub fn fundable_package_in(
 ) -> PackageFunding {
     let mut mech_names: BTreeSet<String> = BTreeSet::new();
 
-    // 1. Every mechanism with a record in `pilots.toml` for this package (including tier S).
+    // 1. Every non-plan-time mechanism with a record in `pilots.toml` for this package (including tier S).
     for rec in &reg.pilots {
-        if rec.work_package == work_package {
+        if !rec.plan_time && rec.work_package == work_package {
             mech_names.insert(rec.mechanism.clone());
         }
     }
@@ -1480,7 +1485,7 @@ pub fn fundable_all_in(
 ) -> AllPackagesFunding {
     let mut all_wps: BTreeSet<String> = ws.upper_tier_packages.keys().cloned().collect();
     for rec in &reg.pilots {
-        if !rec.work_package.trim().is_empty() {
+        if !rec.plan_time && !rec.work_package.trim().is_empty() {
             all_wps.insert(rec.work_package.clone());
         }
     }

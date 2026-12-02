@@ -10,6 +10,7 @@ use std::fs;
 use std::path::Path;
 
 use crate::pilots::funding::StatusCounts;
+use crate::pilots::plan_time::HEADER_DISCLAIMER;
 use crate::pilots::schema::{
     CONVENTION_15_RULE, PILOTS_PATH, PILOTS_PRINTOUT_PATH, PILOTS_SCHEMA, PilotRegister, PilotSite,
     PilotTier,
@@ -34,6 +35,11 @@ pub fn render_pilots_markdown(
         "Generated from `{PILOTS_PATH}` (`{PILOTS_SCHEMA}`); do not edit by hand.\n\n"
     ));
     out.push_str(&format!("**Convention 15:** {CONVENTION_15_RULE}\n\n"));
+    if reg.pilots.iter().any(|p| p.plan_time) {
+        out.push_str(&format!(
+            "**Plan-time ledger limit:** {HEADER_DISCLAIMER}\n\n"
+        ));
+    }
     out.push_str("## Summary\n\n");
     out.push_str(&format!(
         "- Pilots: {} (Solid-required [S]: {tier_s}, Frontier [F]: {tier_f}, Moonshot [M]: {tier_m})\n",

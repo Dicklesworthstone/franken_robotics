@@ -9,6 +9,7 @@
 //! D0, zero `unsafe`, prints nothing (rule L-7), never deletes files.
 
 pub mod admission_doc;
+pub mod ev_matrix;
 pub mod glossary;
 pub mod sources_summary;
 
@@ -293,6 +294,13 @@ pub const BUILTIN_GENERATORS: &[GeneratorRow] = &[
         output_globs: &[sources_summary::SOURCES_MD_REL],
         mode: GeneratorMode::Regenerate,
         run: sources_summary::run_sources_summary,
+    },
+    GeneratorRow {
+        name: "ev-matrix",
+        input_globs: &[ev_matrix::EV_MATRIX_TOML_REL],
+        output_globs: &[ev_matrix::EV_MATRIX_MD_REL],
+        mode: GeneratorMode::Regenerate,
+        run: ev_matrix::run_ev_matrix,
     },
 ];
 

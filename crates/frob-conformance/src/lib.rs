@@ -70,6 +70,7 @@ pub mod control_runner;
 pub mod controls;
 pub mod design_golden;
 pub mod e2e;
+pub mod ev_matrix;
 pub mod exit;
 pub mod gates_v0;
 pub mod hypotheses;

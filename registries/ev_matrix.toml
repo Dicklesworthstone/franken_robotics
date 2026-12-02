@@ -1,0 +1,22 @@
+# Expected-value matrix and Moonshot queue registry (NAB-17, Appendix C.1).
+#
+# Schema: frob.evmatrix/1 (JSON Schema: schemas/registries/ev_matrix.schema.json)
+# Generated printout: docs/decisions/ev-matrix.md (via `cargo xtask check-generated --generator ev-matrix --write`).
+#
+# Labels that hold throughout this matrix and the killed-idea register:
+# - Every score is a DESIGN judgment: Score = (Impact * Confidence) / Effort,
+#   each integer in 1..=5, rounded half away from zero to one decimal.
+# - Figures quoted from publications, sibling code, or planning pilots are FACT
+#   entries in registries/sources.toml and are re-read or re-run before a gate cites them.
+# - Arithmetic on stated assumptions is DESIGN arithmetic, not a measurement.
+# - Ranges in "survives" lines and ceilings quoted in decisions are HYPOTHESES until
+#   a named gate records a measurement; every threshold is a TARGET.
+#
+# Populated by:
+# - NAB-18: 41 Solid families (EV-S01 .. EV-S41, table = "solid")
+# - NAB-19: 59 Frontier and Moonshot families (EV-F01 .. EV-F59, table = "frontier-moonshot")
+# - NAB-20: 43 parked, deferred, or rejected families (EV-P01 .. EV-P43, table = "parked")
+# - NAB-21: 21 Moonshot queue records (MQ-01 .. MQ-21, [[moonshot_queue]])
+# - NAB-22..31: append-only [[family.history]] milestone-exit re-score sweeps
+
+schema = "frob.evmatrix/1"

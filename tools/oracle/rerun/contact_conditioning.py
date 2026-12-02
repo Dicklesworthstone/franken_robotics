@@ -5,7 +5,9 @@ Run `python contact_conditioning.py path/to/pose*.json` with NumPy and mpmath.
 Each JSON file holds one pose with M (inertia matrix), J (contact rows), D
 (stiffness diagonal), robot, model_digest, source, seed, pose (integer index),
 and impedance ("default" or "near-rigid"). Source is "development-oracle" or
-"referee:fs_mbd@<commit>". Groups are never pooled across models or pins.
+"referee:fs_mbd@<commit>". Diagnostic exports from the external MuJoCo engine
+use "mujoco-c-f64@<native sha256>" and carry a stiffness-profile digest.
+Groups are never pooled across models, engine pins or supplied MuJoCo profiles.
 Output is a survey of the supplied poses. It does not register a pilot or gate.
 """
 
@@ -155,14 +157,21 @@ def read_groups(paths):
             robot, digest, source, seed, impedance = key
             if not isinstance(robot, str) or not robot or not isinstance(digest, str) or not digest:
                 raise ValueError("robot and model_digest are required")
-            if not isinstance(source, str) or not re.fullmatch(r"(development-oracle|referee:fs_mbd@[a-f0-9]{40})", source):
+            if not isinstance(source, str) or not re.fullmatch(
+                r"development-oracle|referee:fs_mbd@[a-f0-9]{40}|mujoco-c-f64@[a-f0-9]{64}", source
+            ):
                 raise ValueError("invalid dynamics source")
+            profile = None
+            if source.startswith("mujoco-c-f64@"):
+                profile = pose.get("stiffness_profile_sha256")
+                if not isinstance(profile, str) or not re.fullmatch(r"[a-f0-9]{64}", profile):
+                    raise ValueError("invalid MuJoCo stiffness profile digest")
             if impedance not in RECORDED_G1_RANGES:
                 raise ValueError("unknown impedance")
             index = pose["pose"]
             if any(type(x) is not int or x < 0 for x in (index, seed)):
                 raise ValueError("pose index and seed must be nonnegative integers")
-            samples = groups.setdefault(key, {})
+            samples = groups.setdefault((*key, profile), {})
             if index in samples:
                 raise ValueError(f"duplicate pose {index}")
             raw_h, scaled_h = contact_hessian(pose["M"], pose["J"], pose["D"])
@@ -180,9 +189,11 @@ def read_groups(paths):
 
 
 def summarize(key, samples):
-    robot, digest, source, seed, impedance = key
+    robot, digest, source, seed, impedance, profile = key
     poses = [dict(pose=k, **samples[k]) for k in sorted(samples)]
     result = dict(robot=robot, model_digest=digest, source=source, seed=seed, impedance=impedance, poses=poses)
+    if profile is not None:
+        result["stiffness_profile_sha256"] = profile
     count = len(poses)
     for flag in ("fails_outright", "not_converged_in_5"):
         result[flag] = sum(p[flag] for p in poses) / count
@@ -203,10 +214,10 @@ def summarize(key, samples):
         summary["unit_roundoff_risk_share"] = {
             name: sum(p[kind] * u >= 1 for p in poses) / count for name, u in UNIT_ROUNDOFF.items()
         }
-        if robot == "g1-reduced-30" and count == 201:
+        if profile is None and robot == "g1-reduced-30" and count == 201:
             summary["row20_comparison"] = compare(extent, RECORDED_G1_RANGES[impedance][kind])
         result[kind] = summary
-    if impedance == "default" and count >= 200:
+    if profile is None and impedance == "default" and count >= 200:
         half_share = result["scaled"]["unit_roundoff_risk_share"]["half"]
         result["row19_share_within_recorded_range"] = {
             "scaled_half_risk": 0.37 <= half_share <= 0.64,

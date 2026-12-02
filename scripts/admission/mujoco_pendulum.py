@@ -8,15 +8,14 @@ probe does not update the registry or create fixtures.
 """
 
 import argparse
-import hashlib
 import json
 import math
 from pathlib import Path
 import sys
-import tomllib
 
 
-REGISTER = Path(__file__).resolve().parents[2] / "crates/frob-conformance/registry/oracles.toml"
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/oracle/mujoco-c-f64"))
+from engine_pin import registered_pin, verify_engine
 THETA = 0.01
 TOLERANCE = 1e-4
 
@@ -54,19 +53,7 @@ def measure(engine, gravity):
 
 
 def observe(engine, pin):
-    version = engine.mj_versionString()
-    if version != pin["value"] or engine.__version__ != version:
-        raise ValueError(f"expected MuJoCo {pin['value']}, got native {version}, bindings {engine.__version__}")
-    root = Path(engine.__file__).parent
-    # Official Linux, Windows and macOS wheel layouts.
-    libraries = [root / f"libmujoco.so.{version}", root / "mujoco.dll",
-                 root / f"libmujoco.{version}.dylib", root / "mujoco.framework/Versions/A/mujoco"]
-    library = next((p for p in libraries if p.is_file()), None)
-    if library is None:
-        raise ValueError("could not locate native MuJoCo library in the installed wheel")
-    digest = hashlib.sha256(library.read_bytes()).hexdigest()
-    if pin["sha256"] and pin["sha256"] != digest:
-        raise ValueError(f"MuJoCo binary mismatch: expected {pin['sha256']}, got {digest}")
+    version, digest = verify_engine(engine, pin=pin)
     nominal, control = measure(engine, 9.81), measure(engine, 9.80)
     target = period_prediction(9.81)
     nominal_mean = math.fsum(nominal) / len(nominal)
@@ -89,10 +76,7 @@ def main():
     try:
         import mujoco
 
-        with REGISTER.open("rb") as registry:
-            rows = tomllib.load(registry)["oracle"]
-        pin = next(row["pin"] for row in rows if row["id"] == "mujoco-c-f64")
-        result = observe(mujoco, pin)
+        result = observe(mujoco, registered_pin())
     except (ImportError, OSError, ValueError) as exc:
         parser.exit(2, f"MuJoCo admission: {exc}\n")
     print(json.dumps(result, sort_keys=True, allow_nan=False))

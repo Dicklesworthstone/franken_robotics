@@ -5,6 +5,50 @@ airlock. Its persistent job interface is a partial implementation of the
 `UWM-01` and `UWM-02` staging beads. The current Rust `SubprocessWorldModel`
 still uses the compatible one-shot interface described below.
 
+## Rust checkpoint inference
+
+`wm.infer` with `backend: "track-a"` loads an admitted local checkpoint
+directory through `--mode nexar-hf`. The directory's manifest supplies the
+frame window and default read taps. Its license file must pin every runtime
+file, including `config.json`, `model_manifest.toml`, checkpoint weights and
+local Python code. External-repository `auto_map` references are refused.
+
+For a prepared video tensor, the clip descriptor can name a numeric NPY file:
+
+```json
+{
+  "clip_id": "window-001",
+  "dataset_scope": "public",
+  "fps_num": 8,
+  "fps_den": 1,
+  "frames_npy": "window.npy",
+  "frame_axis": 1
+}
+```
+
+Relative NPY paths are resolved beside the clip descriptor. `frame_axis`
+explicitly identifies the temporal dimension: axis 1 is appropriate for an
+already prepared `[batch, time, channels, height, width]` tensor. The array
+must contain exactly the manifest's frame count at that axis and match its
+frame rate. The Rust launcher preserves all axes and the float32 or float64
+dtype; it does not infer a layout, normalize pixels, crop, resize, pad or
+truncate a prepared tensor. The worker then checks the checkpoint's declared
+input contract. Files must be regular, finite numeric NPY arrays with rank
+one through six and fit the 256 MiB serialized input limit.
+
+Use either `frames_npy` with `frame_axis` or the existing two-dimensional
+`frames` field. Generated `frame_count`/`frame_dim` fixtures require an
+explicitly synthetic model and synthetic dataset scope. Track-A synthetic
+fixtures use model names such as `synthetic:worker-protocol`; other symbolic
+names cannot silently fall back to synthetic checkpoint results.
+
+Inference results include the actual `model_weight_id`, `synthetic_label`,
+`cache_hit`, `latent_cache_key` and `padded_window`. Cache identity includes
+the input contents and tensor interpretation, seed, ordered taps, worker
+identity and dataset scope. The one-shot Rust interface still requires the
+scalar speed and collision-risk heads; generic declared heads use the
+persistent Python interface below.
+
 ## Persistent jobs
 
 The launcher creates a private scratch directory, stages the input arrays,

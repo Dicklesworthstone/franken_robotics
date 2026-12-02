@@ -8,6 +8,7 @@
 use std::collections::BTreeMap;
 use std::env;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -28,13 +29,14 @@ use frob_worldmodel::domain_gap::evaluate_domain_gap;
 use frob_worldmodel::refine::{HeadRefineRequest, run_decode_check, run_head_refine};
 use frob_worldmodel::{
     CandidateTrajectory, DEFAULT_ADMITTED_LICENSES, DEFAULT_RIDGE_ALPHAS, DatasetScope,
-    FrameWindowInput, FrameWindowSpec, LatentProbeReport, LoadedWorldModel, PadPolicy,
-    PartnerAuditBundleInput, PhysicsLawfulnessScore, ProbeSample, RenderAssetRecord,
-    RenderFrameLabel, RenderSetRecord, RendererIdentity, STANDARD_GRAVITY_MPS2,
-    SubprocessWorkerConfig, SubprocessWorldModel, SyntheticMockWorldModel, TrajectoryPoint,
-    VehicleKinematics, WmDeterminism, WorldModelBackend, WorldModelError,
-    build_partner_audit_bundle, check_renderset, evaluate_suite, fit_clip_grouped_ridge,
-    load_and_verify_bundle, load_scenario_suite, split_samples_by_clip, write_bundle_to_dir,
+    FrameWindowInput, FrameWindowSpec, LatentProbeReport, LoadedWorldModel,
+    MAX_PREPARED_TENSOR_BYTES, NpyArray, PadPolicy, PartnerAuditBundleInput,
+    PhysicsLawfulnessScore, PreparedTensorWindow, ProbeSample, RenderAssetRecord, RenderFrameLabel,
+    RenderSetRecord, RendererIdentity, STANDARD_GRAVITY_MPS2, SubprocessWorkerConfig,
+    SubprocessWorldModel, SyntheticMockWorldModel, TrajectoryPoint, VehicleKinematics,
+    WmDeterminism, WorldModelBackend, WorldModelError, build_partner_audit_bundle, check_renderset,
+    evaluate_suite, fit_clip_grouped_ridge, load_and_verify_bundle, load_scenario_suite,
+    split_samples_by_clip, write_bundle_to_dir,
 };
 
 use crate::dispatch::{
@@ -436,6 +438,182 @@ fn inference_worker_args(worker_script: &Path, model: &InferenceModel) -> Vec<St
     args
 }
 
+enum InferenceInput {
+    Frames(FrameWindowInput),
+    Prepared(PreparedTensorWindow),
+}
+
+fn clip_fps(clip: &Tree, field: &str, default: u32) -> Result<u32, HandlerFault> {
+    match clip.get(field) {
+        None => Ok(default),
+        Some(value) => value
+            .as_int53()
+            .and_then(|value| u32::try_from(value).ok())
+            .filter(|&value| value > 0)
+            .ok_or_else(|| bad_arg("clip", &format!("{field} must be a positive u32 integer"))),
+    }
+}
+
+fn read_prepared_tensor(clip_path: &str, name: &str) -> Result<NpyArray, HandlerFault> {
+    let invalid = || {
+        bad_arg(
+            "clip",
+            "frames_npy must name a readable regular NPY file no larger than 256 MiB",
+        )
+    };
+    let parent = Path::new(clip_path)
+        .parent()
+        .unwrap_or_else(|| Path::new("."));
+    let path = parent.join(name);
+    let metadata = fs::symlink_metadata(&path).map_err(|_| invalid())?;
+    if !metadata.file_type().is_file() || metadata.len() > MAX_PREPARED_TENSOR_BYTES as u64 {
+        return Err(invalid());
+    }
+    let file = fs::File::open(&path).map_err(|_| invalid())?;
+    let opened = file.metadata().map_err(|_| invalid())?;
+    if !opened.is_file() || opened.len() > MAX_PREPARED_TENSOR_BYTES as u64 {
+        return Err(invalid());
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_PREPARED_TENSOR_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| invalid())?;
+    if bytes.len() > MAX_PREPARED_TENSOR_BYTES || bytes.len() as u64 != opened.len() {
+        return Err(invalid());
+    }
+    // Decode the captured bytes. The backend stages their admitted tensor, never
+    // reopens the caller's file after validation.
+    NpyArray::decode_npy(&bytes).map_err(wm_fault)
+}
+
+fn inference_input(
+    clip_path: &str,
+    clip_doc: &Tree,
+    model: &InferenceModel,
+    backend_name: &str,
+) -> Result<InferenceInput, HandlerFault> {
+    let clip_id = clip_doc
+        .get("clip_id")
+        .and_then(Tree::as_str)
+        .unwrap_or("clip_0")
+        .to_owned();
+    let scope_raw = match clip_doc.get("dataset_scope") {
+        None => "synthetic",
+        Some(value) => value
+            .as_str()
+            .ok_or_else(|| bad_arg("clip", "dataset_scope must be a string"))?,
+    };
+    let scope = DatasetScope::parse(scope_raw).map_err(wm_fault)?;
+    let fps_num = clip_fps(clip_doc, "fps_num", model.spec.fps_num)?;
+    let fps_den = clip_fps(clip_doc, "fps_den", model.spec.fps_den)?;
+
+    if let Some(tensor_path) = clip_doc.get("frames_npy") {
+        if ["frames", "frame_count", "frame_dim"]
+            .iter()
+            .any(|field| clip_doc.get(field).is_some())
+        {
+            return Err(bad_arg(
+                "clip",
+                "frames_npy is exclusive with frames, frame_count, and frame_dim",
+            ));
+        }
+        if backend_name != "track-a" {
+            return Err(bad_arg(
+                "backend",
+                "prepared NPY tensor inputs require track-a",
+            ));
+        }
+        let name = tensor_path
+            .as_str()
+            .filter(|name| !name.is_empty())
+            .ok_or_else(|| bad_arg("clip", "frames_npy must name a local NPY file"))?;
+        let frame_axis = clip_doc
+            .get("frame_axis")
+            .and_then(Tree::as_int53)
+            .and_then(|axis| usize::try_from(axis).ok())
+            .ok_or_else(|| {
+                bad_arg(
+                    "clip",
+                    "frames_npy requires an explicit non-negative integer frame_axis",
+                )
+            })?;
+        return Ok(InferenceInput::Prepared(PreparedTensorWindow {
+            clip_id,
+            scope,
+            tensor: read_prepared_tensor(clip_path, name)?,
+            frame_axis,
+            fps_num,
+            fps_den,
+        }));
+    }
+    if clip_doc.get("frame_axis").is_some() {
+        return Err(bad_arg("clip", "frame_axis requires frames_npy"));
+    }
+
+    const MAX_SYNTHETIC_FRAME_ELEMS: usize = 1_000_000;
+    let frames: Vec<Vec<f64>> = if let Some(frames_node) = clip_doc.get("frames") {
+        let arr = frames_node
+            .as_array()
+            .ok_or_else(|| bad_arg("clip", "`frames` must be a 2D array of finite numbers"))?;
+        let mut parsed = Vec::with_capacity(arr.len());
+        for row_node in arr {
+            let row = row_node
+                .as_array()
+                .ok_or_else(|| bad_arg("clip", "each frame row must be a JSON array"))?;
+            let mut vals = Vec::with_capacity(row.len());
+            for item in row {
+                let v = item
+                    .as_f64()
+                    .filter(|x| x.is_finite())
+                    .ok_or_else(|| bad_arg("clip", "frame values must be finite numbers"))?;
+                vals.push(v);
+            }
+            parsed.push(vals);
+        }
+        parsed
+    } else {
+        if model.worker_model_dir.is_some() || scope != DatasetScope::Synthetic {
+            return Err(bad_arg(
+                "clip",
+                "explicit frames or frames_npy are required for checkpoint inference and non-synthetic datasets",
+            ));
+        }
+        let dimension = |field: &str, default: usize| -> Result<usize, HandlerFault> {
+            match clip_doc.get(field) {
+                None => Ok(default),
+                Some(value) => value
+                    .as_int53()
+                    .and_then(|value| usize::try_from(value).ok())
+                    .filter(|&value| value > 0)
+                    .ok_or_else(|| {
+                        bad_arg("clip", &format!("{field} must be a positive usize integer"))
+                    }),
+            }
+        };
+        let frame_count = dimension("frame_count", model.spec.num_frames)?;
+        let frame_dim = dimension("frame_dim", model.latent_dim.max(8))?;
+        if frame_count
+            .checked_mul(frame_dim)
+            .is_none_or(|n| n > MAX_SYNTHETIC_FRAME_ELEMS)
+        {
+            return Err(bad_arg(
+                "clip",
+                "synthetic frame_count * frame_dim exceeds 1_000_000 element cap",
+            ));
+        }
+        (0..frame_count)
+            .map(|idx| (0..frame_dim).map(|j| ((idx + j) as f64) * 0.01).collect())
+            .collect()
+    };
+    Ok(InferenceInput::Frames(FrameWindowInput {
+        clip_id,
+        scope,
+        frames,
+        fps_num,
+        fps_den,
+    }))
+}
+
 #[cfg(test)]
 mod inference_admission_tests {
     use super::*;
@@ -755,6 +933,350 @@ mod inference_admission_tests {
             different_seed.get("latent_cache_key")
         );
     }
+    fn video_tensor(shape: Vec<usize>, dtype: frob_worldmodel::NpyDtype) -> NpyArray {
+        let count: usize = shape.iter().product();
+        NpyArray::new(shape, dtype, (0..count).map(|n| n as f64 * 0.25).collect()).unwrap()
+    }
+
+    fn prepared_clip(tensor: &NpyArray, descriptor: &[u8]) -> PathBuf {
+        let path = clip_file(descriptor);
+        fs::write(
+            path.parent().unwrap().join("video.npy"),
+            tensor.encode_npy().unwrap(),
+        )
+        .unwrap();
+        path
+    }
+
+    fn prepared_request(clip: &Path, cache: &Path, backend: &str) -> crate::dispatch::WireEnvelope {
+        infer_request(vec![
+            ("model", Tree::Str("synthetic:prepared-video".to_owned())),
+            ("backend", Tree::Str(backend.to_owned())),
+            ("clip", Tree::Str(clip.to_str().unwrap().to_owned())),
+            ("cache_dir", Tree::Str(cache.to_str().unwrap().to_owned())),
+            // Prepared windows must remain exact even with this legacy policy.
+            ("pad_policy", Tree::Str("repeat-first".to_owned())),
+        ])
+    }
+
+    const VIDEO_DESCRIPTOR: &[u8] = br#"{"clip_id":"video","dataset_scope":"synthetic","frames_npy":"video.npy","frame_axis":1,"fps_num":5,"fps_den":1}"#;
+
+    #[test]
+    fn prepared_rank_five_f32_dispatch_preserves_dtype_shape_and_cache_identity() {
+        use frob_worldmodel::NpyDtype;
+
+        let tensor = video_tensor(vec![1, 16, 3, 2, 2], NpyDtype::F32);
+        let clip = prepared_clip(&tensor, VIDEO_DESCRIPTOR);
+        let cache = unique_cli_scratch_dir().join("cache");
+        let first = prepared_request(&clip, &cache, "track-a");
+        let second = prepared_request(&clip, &cache, "track-a");
+        for answer in [&first, &second] {
+            assert_eq!(answer.exit().code(), 0, "{}", answer.as_str());
+            let result = answer.tree().get("result").unwrap();
+            assert_eq!(
+                result.get("synthetic_label").and_then(Tree::as_bool),
+                Some(true)
+            );
+            assert_eq!(
+                result.get("padded_window").and_then(Tree::as_bool),
+                Some(false)
+            );
+        }
+        let first_result = first.tree().get("result").unwrap();
+        let second_result = second.tree().get("result").unwrap();
+        assert_eq!(
+            first_result.get("cache_hit").and_then(Tree::as_bool),
+            Some(false)
+        );
+        assert_eq!(
+            second_result.get("cache_hit").and_then(Tree::as_bool),
+            Some(true)
+        );
+        for field in [
+            "predicted_speed_mps",
+            "collision_risk_prob",
+            "clip_digest",
+            "latent_cache_key",
+            "model_weight_id",
+            "tapped_layers",
+        ] {
+            assert_eq!(first_result.get(field), second_result.get(field), "{field}");
+        }
+
+        // Check the admitted tensor and its identity independently. The shipped
+        // worker supplies the cold and warm predictions above.
+        let admitted = read_prepared_tensor(clip.to_str().unwrap(), "video.npy").unwrap();
+        assert_eq!(admitted, tensor);
+        let model = resolve_inference_model(
+            "synthetic:prepared-video",
+            "track-a",
+            PadPolicy::RepeatFirst,
+        )
+        .unwrap();
+        let (_, expected_digest) = PreparedTensorWindow {
+            clip_id: "video".to_owned(),
+            scope: DatasetScope::Synthetic,
+            tensor: tensor.clone(),
+            frame_axis: 1,
+            fps_num: 5,
+            fps_den: 1,
+        }
+        .prepare(&model.spec)
+        .unwrap();
+        assert_eq!(
+            first_result.get("clip_digest").and_then(Tree::as_str),
+            Some(expected_digest.as_str())
+        );
+
+        let mut reshaped = tensor.clone();
+        reshaped.shape = vec![1, 16, 2, 3, 2];
+        let mut widened = tensor.clone();
+        widened.dtype = NpyDtype::F64;
+        let private_descriptor = br#"{"clip_id":"video","dataset_scope":"private:dashcam","frames_npy":"video.npy","frame_axis":1,"fps_num":5,"fps_den":1}"#;
+        for (changed, descriptor) in [
+            (&reshaped, VIDEO_DESCRIPTOR),
+            (&widened, VIDEO_DESCRIPTOR),
+            (&tensor, private_descriptor.as_slice()),
+        ] {
+            let changed_clip = prepared_clip(changed, descriptor);
+            let answer = prepared_request(&changed_clip, &cache, "track-a");
+            assert_eq!(answer.exit().code(), 0, "{}", answer.as_str());
+            let result = answer.tree().get("result").unwrap();
+            assert_eq!(result.get("cache_hit").and_then(Tree::as_bool), Some(false));
+            assert_ne!(
+                first_result.get("latent_cache_key"),
+                result.get("latent_cache_key")
+            );
+        }
+
+        // File location is not tensor identity: an identical captured tensor
+        // beside another descriptor reuses the original entry.
+        let copied = prepared_clip(&tensor, VIDEO_DESCRIPTOR);
+        let answer = prepared_request(&copied, &cache, "track-a");
+        assert_eq!(answer.exit().code(), 0, "{}", answer.as_str());
+        assert_eq!(
+            answer
+                .tree()
+                .get("result")
+                .unwrap()
+                .get("cache_hit")
+                .and_then(Tree::as_bool),
+            Some(true)
+        );
+    }
+
+    #[test]
+    fn prepared_dispatch_requires_explicit_axis_and_exclusive_input_source() {
+        let tensor = video_tensor(vec![1, 16, 3, 2, 2], frob_worldmodel::NpyDtype::F32);
+        let cache = unique_cli_scratch_dir().join("cache");
+        let cases: &[(&[u8], &str)] = &[
+            (br#"{"frames_npy":"video.npy"}"#, "frame_axis"),
+            (
+                br#"{"frames_npy":"video.npy","frame_axis":"1"}"#,
+                "frame_axis",
+            ),
+            (
+                br#"{"frames_npy":"video.npy","frame_axis":true}"#,
+                "frame_axis",
+            ),
+            (
+                br#"{"frames_npy":"video.npy","frame_axis":-1}"#,
+                "frame_axis",
+            ),
+            (
+                br#"{"frames_npy":"video.npy","frame_axis":1.5}"#,
+                "frame_axis",
+            ),
+            (
+                br#"{"frames_npy":"video.npy","frame_axis":1,"frames":[[1]]}"#,
+                "exclusive",
+            ),
+            (
+                br#"{"frames_npy":"video.npy","frame_axis":1,"frame_count":16}"#,
+                "exclusive",
+            ),
+            (
+                br#"{"frames_npy":"video.npy","frame_axis":1,"frame_dim":12}"#,
+                "exclusive",
+            ),
+            (
+                br#"{"frame_axis":1,"frame_count":16,"frame_dim":12}"#,
+                "requires frames_npy",
+            ),
+        ];
+        for &(descriptor, expected) in cases {
+            let clip = prepared_clip(&tensor, descriptor);
+            let answer = prepared_request(&clip, &cache, "track-a");
+            assert_eq!(
+                answer.refusal_code(),
+                Some("FROB-REF-802"),
+                "{}",
+                answer.as_str()
+            );
+            assert!(answer.as_str().contains(expected), "{}", answer.as_str());
+        }
+    }
+
+    #[test]
+    fn supplied_frame_rates_are_never_silently_replaced_by_manifest_defaults() {
+        let tensor = video_tensor(vec![1, 16, 3, 2, 2], frob_worldmodel::NpyDtype::F32);
+        let cache = unique_cli_scratch_dir().join("cache");
+        for (field, value) in [
+            ("fps_num", r#""5""#),
+            ("fps_num", "true"),
+            ("fps_num", "null"),
+            ("fps_num", "-1"),
+            ("fps_num", "0"),
+            ("fps_num", "1.5"),
+            ("fps_num", "4294967296"),
+            ("fps_den", r#""1""#),
+            ("fps_den", "0"),
+        ] {
+            let descriptor =
+                format!(r#"{{"frames_npy":"video.npy","frame_axis":1,"{field}":{value}}}"#);
+            let clip = prepared_clip(&tensor, descriptor.as_bytes());
+            let answer = prepared_request(&clip, &cache, "track-a");
+            assert_eq!(
+                answer.refusal_code(),
+                Some("FROB-REF-802"),
+                "{}",
+                answer.as_str()
+            );
+            assert!(answer.as_str().contains(field), "{}", answer.as_str());
+        }
+    }
+
+    #[test]
+    fn generated_fixtures_refuse_zero_or_malformed_dimensions_before_allocation() {
+        let descriptors: &[&[u8]] = &[
+            br#"{"dataset_scope":"synthetic","frame_count":9007199254740991,"frame_dim":0}"#,
+            br#"{"dataset_scope":"synthetic","frame_count":0,"frame_dim":4}"#,
+            br#"{"dataset_scope":"synthetic","frame_count":16,"frame_dim":"4"}"#,
+            br#"{"dataset_scope":"synthetic","frame_count":"16","frame_dim":4}"#,
+            br#"{"dataset_scope":"synthetic","frame_count":true,"frame_dim":4}"#,
+            br#"{"dataset_scope":"synthetic","frame_count":16,"frame_dim":null}"#,
+            br#"{"dataset_scope":"synthetic","frame_count":16,"frame_dim":-1}"#,
+            br#"{"dataset_scope":"synthetic","frame_count":16,"frame_dim":1.5}"#,
+            br#"{"dataset_scope":"synthetic","frame_count":9007199254740991,"frame_dim":1}"#,
+        ];
+        for &descriptor in descriptors {
+            let clip = clip_file(descriptor);
+            let answer = infer_request(vec![
+                ("model", Tree::Str("synthetic:bounded-fixture".to_owned())),
+                ("backend", Tree::Str("synthetic".to_owned())),
+                ("clip", Tree::Str(clip.to_str().unwrap().to_owned())),
+            ]);
+            assert_eq!(
+                answer.refusal_code(),
+                Some("FROB-REF-802"),
+                "{}",
+                answer.as_str()
+            );
+        }
+    }
+
+    #[test]
+    fn prepared_dispatch_refuses_nonfinite_frames_and_inexact_temporal_contracts() {
+        let tensor = video_tensor(vec![1, 16, 3, 2, 2], frob_worldmodel::NpyDtype::F32);
+        let cache = unique_cli_scratch_dir().join("cache");
+        let mut nonfinite = tensor.clone();
+        nonfinite.data[0] = f64::NAN;
+        let clip = prepared_clip(&nonfinite, VIDEO_DESCRIPTOR);
+        let answer = prepared_request(&clip, &cache, "track-a");
+        assert_eq!(
+            answer.refusal_code(),
+            Some("FROB-REF-512"),
+            "{}",
+            answer.as_str()
+        );
+
+        let mismatched_fps =
+            br#"{"frames_npy":"video.npy","frame_axis":1,"fps_num":6,"fps_den":1}"#;
+        let clip = prepared_clip(&tensor, mismatched_fps);
+        let answer = prepared_request(&clip, &cache, "track-a");
+        assert_eq!(
+            answer.refusal_code(),
+            Some("FROB-REF-515"),
+            "{}",
+            answer.as_str()
+        );
+
+        for frames in [15, 17] {
+            let tensor = video_tensor(vec![1, frames, 3, 2, 2], frob_worldmodel::NpyDtype::F32);
+            let clip = prepared_clip(&tensor, VIDEO_DESCRIPTOR);
+            let answer = prepared_request(&clip, &cache, "track-a");
+            assert_eq!(
+                answer.refusal_code(),
+                Some("FROB-REF-515"),
+                "{}",
+                answer.as_str()
+            );
+        }
+    }
+
+    #[test]
+    fn prepared_dispatch_refuses_nonregular_and_oversized_files_before_reading() {
+        let cache = unique_cli_scratch_dir().join("cache");
+        let directory = clip_file(br#"{"frames_npy":".","frame_axis":1}"#);
+        let answer = prepared_request(&directory, &cache, "track-a");
+        assert_eq!(
+            answer.refusal_code(),
+            Some("FROB-REF-802"),
+            "{}",
+            answer.as_str()
+        );
+
+        let oversized = clip_file(VIDEO_DESCRIPTOR);
+        fs::File::create(oversized.parent().unwrap().join("video.npy"))
+            .unwrap()
+            .set_len(MAX_PREPARED_TENSOR_BYTES as u64 + 1)
+            .unwrap();
+        let answer = prepared_request(&oversized, &cache, "track-a");
+        assert_eq!(
+            answer.refusal_code(),
+            Some("FROB-REF-802"),
+            "{}",
+            answer.as_str()
+        );
+        assert!(answer.as_str().contains("256 MiB"));
+
+        #[cfg(unix)]
+        {
+            let link = clip_file(VIDEO_DESCRIPTOR);
+            let target = link.parent().unwrap().join("target.npy");
+            fs::write(
+                &target,
+                video_tensor(vec![1, 16, 3, 2, 2], frob_worldmodel::NpyDtype::F32)
+                    .encode_npy()
+                    .unwrap(),
+            )
+            .unwrap();
+            std::os::unix::fs::symlink("target.npy", link.parent().unwrap().join("video.npy"))
+                .unwrap();
+            let answer = prepared_request(&link, &cache, "track-a");
+            assert_eq!(
+                answer.refusal_code(),
+                Some("FROB-REF-802"),
+                "{}",
+                answer.as_str()
+            );
+        }
+    }
+
+    #[test]
+    fn in_process_synthetic_does_not_flatten_prepared_tensor_inputs() {
+        let tensor = video_tensor(vec![1, 16, 3, 2, 2], frob_worldmodel::NpyDtype::F32);
+        let clip = prepared_clip(&tensor, VIDEO_DESCRIPTOR);
+        let cache = unique_cli_scratch_dir().join("cache");
+        let answer = prepared_request(&clip, &cache, "synthetic");
+        assert_eq!(
+            answer.refusal_code(),
+            Some("FROB-REF-802"),
+            "{}",
+            answer.as_str()
+        );
+        assert!(answer.as_str().contains("require track-a"));
+    }
 }
 
 fn load(
@@ -874,84 +1396,7 @@ fn infer(
     }
 
     let clip_doc = load_json_tree(clip_path, "clip")?;
-    let clip_id = clip_doc
-        .get("clip_id")
-        .and_then(Tree::as_str)
-        .unwrap_or("clip_0")
-        .to_owned();
-    let scope_raw = clip_doc
-        .get("dataset_scope")
-        .and_then(Tree::as_str)
-        .unwrap_or("synthetic");
-    let scope = DatasetScope::parse(scope_raw).map_err(wm_fault)?;
-    let fps_num = clip_doc
-        .get("fps_num")
-        .and_then(Tree::as_int53)
-        .and_then(|v| u32::try_from(v).ok())
-        .unwrap_or(model.spec.fps_num);
-    let fps_den = clip_doc
-        .get("fps_den")
-        .and_then(Tree::as_int53)
-        .and_then(|v| u32::try_from(v).ok())
-        .unwrap_or(model.spec.fps_den);
-    const MAX_SYNTHETIC_FRAME_ELEMS: usize = 1_000_000;
-    let frames: Vec<Vec<f64>> = if let Some(frames_node) = clip_doc.get("frames") {
-        let arr = frames_node
-            .as_array()
-            .ok_or_else(|| bad_arg("clip", "`frames` must be a 2D array of finite numbers"))?;
-        let mut parsed = Vec::with_capacity(arr.len());
-        for row_node in arr {
-            let row = row_node
-                .as_array()
-                .ok_or_else(|| bad_arg("clip", "each frame row must be a JSON array"))?;
-            let mut vals = Vec::with_capacity(row.len());
-            for item in row {
-                let v = item
-                    .as_f64()
-                    .filter(|x| x.is_finite())
-                    .ok_or_else(|| bad_arg("clip", "frame values must be finite numbers"))?;
-                vals.push(v);
-            }
-            parsed.push(vals);
-        }
-        parsed
-    } else {
-        if !synthetic || scope != DatasetScope::Synthetic {
-            return Err(bad_arg(
-                "clip",
-                "explicit frames are required for checkpoint inference and non-synthetic datasets",
-            ));
-        }
-        let frame_count = clip_doc
-            .get("frame_count")
-            .and_then(Tree::as_int53)
-            .and_then(|v| usize::try_from(v).ok())
-            .unwrap_or(model.spec.num_frames);
-        let frame_dim = clip_doc
-            .get("frame_dim")
-            .and_then(Tree::as_int53)
-            .and_then(|v| usize::try_from(v).ok())
-            .unwrap_or(model.latent_dim.max(8));
-        if frame_count
-            .checked_mul(frame_dim)
-            .is_none_or(|n| n > MAX_SYNTHETIC_FRAME_ELEMS)
-        {
-            return Err(bad_arg(
-                "clip",
-                "synthetic frame_count * frame_dim exceeds 1_000_000 element cap",
-            ));
-        }
-        (0..frame_count)
-            .map(|idx| (0..frame_dim).map(|j| ((idx + j) as f64) * 0.01).collect())
-            .collect()
-    };
-    let clip = FrameWindowInput {
-        clip_id,
-        scope,
-        frames,
-        fps_num,
-        fps_den,
-    };
+    let clip = inference_input(clip_path, &clip_doc, &model, backend_name)?;
 
     let (output, taps) = if backend_name == "track-a" {
         let worker_script = resolve_worker_script().ok_or_else(|| {
@@ -976,13 +1421,23 @@ fn infer(
             verify_d2_tolerance: Some(1e-5),
         };
         let worker = SubprocessWorldModel::new(cfg, cache_dir).map_err(wm_fault)?;
-        worker
-            .infer_window(&clip, &tap_layers, seed)
-            .map_err(wm_fault)?
+        match &clip {
+            InferenceInput::Frames(frames) => worker.infer_window(frames, &tap_layers, seed),
+            InferenceInput::Prepared(tensor) => {
+                worker.infer_prepared_window(tensor, &tap_layers, seed)
+            }
+        }
+        .map_err(wm_fault)?
     } else {
+        let InferenceInput::Frames(frames) = &clip else {
+            return Err(bad_arg(
+                "backend",
+                "prepared NPY tensor inputs require track-a",
+            ));
+        };
         let backend = SyntheticMockWorldModel::new(model.spec, model.latent_dim);
         backend
-            .infer_window(&clip, &tap_layers, seed)
+            .infer_window(frames, &tap_layers, seed)
             .map_err(wm_fault)?
     };
 

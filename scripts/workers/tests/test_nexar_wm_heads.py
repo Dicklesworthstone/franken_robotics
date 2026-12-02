@@ -390,20 +390,39 @@ class DeclaredHeadTests(unittest.TestCase):
                                  (self.scratch / original["name"]).read_bytes())
         self.assert_no_hooks()
 
-    def test_legacy_one_shot_keeps_original_scalars_and_filenames(self):
-        self.model.configuration["heads"] = []
-        self.model.legacy_aliases = True
-        output = self.scratch / "legacy"
-        response = WORKER.run_nexar_hf(
-            {"frames_npy": str(self.scratch / self.frames["name"]),
-             "out_dir": str(output), "seed": 7, "tap_layers": ["tap"]},
-            "tiny-local-model", "cpu", model=self.model,
-        )
-        self.assertEqual(response["speed_mps"], 2.0)
-        self.assertEqual(response["collision_risk"], 0.6)
-        self.assertNotIn("heads", response)
-        self.assertEqual(sorted(path.name for path in output.iterdir()), ["tap.npy"])
-        np.testing.assert_array_equal(np.load(output / "tap.npy", allow_pickle=False), [[1.0, 2.0]])
+    def test_one_shot_returns_launcher_scalars_and_tap_files_for_both_head_layouts(self):
+        declarations = self.model.configuration["heads"]
+        for layout in ("legacy", "declared"):
+            with self.subTest(layout=layout):
+                self.model.legacy_aliases = layout == "legacy"
+                self.model.configuration["heads"] = [] if layout == "legacy" else declarations
+                output = self.scratch / layout
+                response = WORKER.run_nexar_hf(
+                    {"frames_npy": str(self.scratch / self.frames["name"]),
+                     "out_dir": str(output), "seed": 7, "tap_layers": ["tap"]},
+                    "tiny-local-model", "cpu", model=self.model,
+                )
+                self.assertEqual(response["speed_mps"], 2.0)
+                self.assertEqual(response["collision_risk"], 0.6)
+                self.assertNotIn("heads", response)
+                self.assertEqual([path.name for path in output.iterdir()], ["tap.npy"])
+                np.testing.assert_array_equal(np.load(output / "tap.npy", allow_pickle=False), [[1.0, 2.0]])
+
+    def test_one_shot_rejects_ambiguous_or_incompatible_declared_scalars(self):
+        speed, risk = self.model.configuration["heads"][:2]
+        for heads in ([speed], [speed, risk, dict(speed, name="other")],
+                      [dict(speed, unit="km/h"), risk], [speed, dict(risk, output_shape=[1])]):
+            self.model.configuration["heads"] = heads
+            output = self.scratch / "invalid"
+            with self.subTest(heads=heads), self.assertRaises(WORKER.WorkerError) as caught:
+                WORKER.run_nexar_hf(
+                    {"frames_npy": str(self.scratch / self.frames["name"]),
+                     "out_dir": str(output), "tap_layers": ["tap"]},
+                    "tiny-local-model", "cpu", model=self.model,
+                )
+            self.assertEqual(caught.exception.status, "invalid-configuration")
+            self.assertEqual(self.model.forward_calls, 0)
+            self.assertFalse(list(output.iterdir()))
 
 
 if __name__ == "__main__":

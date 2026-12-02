@@ -350,6 +350,17 @@ def _declared_heads(model):
     return declared
 
 
+def _scalar_aliases(heads):
+    """Scalar fields the Rust launcher can consume, keyed by checkpoint output name."""
+    aliases = {}
+    for alias, kind, unit in (("speed_mps", "speed", "m/s"), ("collision_risk", "collision-risk", "1")):
+        eligible = [head for head in heads if head["kind"] == kind
+                    and head.get("unit") == unit and head["output_shape"] == []]
+        if len(eligible) == 1:
+            aliases[eligible[0]["name"]] = alias
+    return aliases
+
+
 def _head_array(outputs, head):
     """Resolve one literal output name and preserve its declared rank exactly."""
     import numpy as np
@@ -467,6 +478,13 @@ def run_nexar_hf(
         model = AutoModel.from_pretrained(model_dir, trust_remote_code=True, local_files_only=True)
         model.eval().to(device)
 
+    # The one-shot Rust launcher needs exactly two scalars. Resolve their
+    # release names without writing the persistent protocol's head sidecars.
+    declarations = _declared_heads(model) if heads is None and output_names is None else heads
+    aliases = _scalar_aliases(declarations or [])
+    if heads is None and declarations and len(aliases) != 2:
+        raise WorkerError("invalid-configuration", "one-shot inference requires unique scalar speed and risk heads")
+
     head_bytes = sum(math.prod(head["output_shape"]) * 8 for head in heads) if heads is not None else 0
     capture_limit = output_quota if output_quota is not None else DEFAULT_OUTPUT_QUOTA_BYTES
     if head_bytes > capture_limit:
@@ -547,9 +565,15 @@ def run_nexar_hf(
         "schema": SCHEMA, "model_mode": "nexar-hf", "authorization": authorization(),
     }
     if heads is None:
+        if declarations:
+            scalars = {
+                aliases[head["name"]]: _head_array(outputs, head).item()
+                for head in declarations if head["name"] in aliases
+            }
+        else:
+            scalars = {name: _nexar_scalar(outputs, name) for name in ("speed_mps", "collision_risk")}
         speed_mps, collision_risk = _validate_nexar_outputs(
-            tap_layers, captured,
-            _nexar_scalar(outputs, "speed_mps"), _nexar_scalar(outputs, "collision_risk"),
+            tap_layers, captured, scalars["speed_mps"], scalars["collision_risk"],
         )
         result.update(speed_mps=speed_mps, collision_risk=collision_risk)
     else:
@@ -578,12 +602,6 @@ def run_nexar_hf(
         safe_name = output_names[layer] if output_names is not None else _safe_layer_filename(layer)
         enqueue(safe_name, np.ascontiguousarray(captured[layer], dtype=np.float64))
     if heads is not None:
-        aliases = {}
-        for alias, kind, unit in (("speed_mps", "speed", "m/s"), ("collision_risk", "collision-risk", "1")):
-            eligible = [head["name"] for head in heads if head["kind"] == kind
-                        and head.get("unit") == unit and head["output_shape"] == []]
-            if len(eligible) == 1:
-                aliases[eligible[0]] = alias
         for head in heads:
             array = _head_array(outputs, head)
             enqueue(head_output_names[head["name"]], array)

@@ -8,9 +8,11 @@ adapter integration, not behavior of a released Nexar model.
 
 import importlib
 import importlib.util
+import json
 import os
 from pathlib import Path
 import subprocess
+import struct
 import sys
 import tempfile
 import textwrap
@@ -233,6 +235,7 @@ class LocalCheckpointWorkerTests(unittest.TestCase):
         self.assertEqual(base["speed_mps"], 2.0)
         self.assertEqual(base["collision_risk"], 0.25)
 
+
         edited = self.request(proc, self.job(
             "edited", kind="infer-edit",
             edit={"tap": "tap", "alpha": 1.0, "edit": {"u": u, "v": v, "anchor": anchor}},
@@ -277,6 +280,26 @@ class LocalCheckpointWorkerTests(unittest.TestCase):
         self.assertEqual(proc.wait(timeout=5), 0)
         self.assertEqual(proc.stdout.read(), b"")
         self.assertNotIn(b"Traceback", proc.stderr.read())
+
+        # Use the same request and flags as SubprocessWorldModel::run_worker_once.
+        # This checkpoint exposes ego_speed and risk under release-specific names.
+        one_shot_dir = self.scratch / "one-shot"
+        completed = subprocess.run(
+            [sys.executable, str(protocol.WORKER), "--mode", "nexar-hf",
+             "--model-dir", str(checkpoint), "--device", "cpu"],
+            input=protocol.frame({
+                "schema": "frob.wm.ipc/1", "frames_npy": str(self.scratch / self.frames["name"]),
+                "out_dir": str(one_shot_dir), "seed": 41, "tap_layers": ["tap"],
+            }), capture_output=True, check=True, timeout=45, env=environment,
+        )
+        size, = struct.unpack("<I", completed.stdout[:4])
+        self.assertEqual(size, len(completed.stdout) - 4)
+        one_shot = json.loads(completed.stdout[4:])
+        for field in ("speed_mps", "collision_risk", "authorization"):
+            self.assertEqual(one_shot[field], base[field])
+        self.assertNotIn("heads", one_shot)
+        self.assertEqual([p.name for p in one_shot_dir.iterdir()], ["tap.npy"])
+        self.assertEqual((one_shot_dir / "tap.npy").read_bytes(), (self.scratch / "base.tap.npy").read_bytes())
 
 
 if __name__ == "__main__":

@@ -33,6 +33,7 @@ use frob_weights::{WeightId, domain_hash_hex};
 use crate::WorldModelError;
 use crate::license::DatasetScope;
 use crate::npy::{LatentCache, LatentTapBundle, NpyArray, NpyDtype};
+use crate::tensor::{MAX_PREPARED_TENSOR_BYTES, PreparedTensorWindow, encode_prepared_tensor};
 
 /// Maximum `frob.wm.ipc/1` JSON frame payload size (`16 MiB`, bounded hostile-input guard).
 pub const MAX_IPC_FRAME_BYTES: usize = 16 * 1024 * 1024;
@@ -644,36 +645,61 @@ impl SubprocessWorldModel {
     }
 }
 
-impl WorldModelBackend for SubprocessWorldModel {
-    fn backend_id(&self) -> &str {
-        "track-a-subprocess-ipc/1"
-    }
+struct MaterializedWindow {
+    clip_digest: String,
+    scope: DatasetScope,
+    frames_npy: Vec<u8>,
+    padded: bool,
+}
 
-    fn model_weight_id(&self) -> &WeightId {
-        &self.config.model_weight_id
-    }
-
-    fn window_spec(&self) -> &FrameWindowSpec {
-        &self.config.window_spec
-    }
-
-    fn infer_window(
+impl SubprocessWorldModel {
+    /// Run an already prepared tensor without changing its axes, dtype or temporal extent.
+    ///
+    /// The explicit temporal axis and exact frame rate/count are validated before
+    /// cache lookup or worker execution. Shape, dtype, scope and interpretation are
+    /// bound into the input identity, and prepared tensors are never padded.
+    pub fn infer_prepared_window(
         &self,
-        clip: &FrameWindowInput,
+        clip: &PreparedTensorWindow,
         tap_layers: &[String],
         seed: u64,
     ) -> Result<(WorldModelOutput, Option<LatentTapBundle>), WorldModelError> {
         let t0 = Instant::now();
+        let (frames_npy, clip_digest) = clip.prepare(&self.config.window_spec)?;
+        self.infer_materialized_window(
+            MaterializedWindow {
+                clip_digest,
+                scope: clip.scope.clone(),
+                frames_npy,
+                padded: false,
+            },
+            tap_layers,
+            seed,
+            t0,
+        )
+    }
+
+    fn infer_materialized_window(
+        &self,
+        input: MaterializedWindow,
+        tap_layers: &[String],
+        seed: u64,
+        t0: Instant,
+    ) -> Result<(WorldModelOutput, Option<LatentTapBundle>), WorldModelError> {
         validate_tap_layers(tap_layers)?;
-        let (window, padded) = clip.materialize_window(&self.config.window_spec)?;
-        let clip_digest = clip.clip_digest_hex();
+        let MaterializedWindow {
+            clip_digest,
+            scope,
+            frames_npy,
+            padded,
+        } = input;
         let cache_key = LatentCache::compute_inference_key(
             self.config.model_weight_id.as_str(),
             &clip_digest,
             &self.config.window_spec.descriptor(),
             tap_layers,
             seed,
-            &self.inference_identity(&clip.scope)?,
+            &self.inference_identity(&scope)?,
         );
         let key_hex = cache_key.to_hex();
 
@@ -730,31 +756,8 @@ impl WorldModelBackend for SubprocessWorldModel {
             context: "create ipc call dir".to_owned(),
             detail: e.to_string(),
         })?;
-        let feat_dim = window[0].len();
-        let total_elems =
-            window
-                .len()
-                .checked_mul(feat_dim)
-                .ok_or_else(|| WorldModelError::ManifestCorrupt {
-                    detail: "window frame buffer element count overflow".to_owned(),
-                })?;
-        let mut flat = Vec::with_capacity(total_elems);
-        for frame in &window {
-            if frame.len() != feat_dim {
-                return Err(WorldModelError::ManifestCorrupt {
-                    detail: "inconsistent per-frame vector length inside window".to_owned(),
-                });
-            }
-            if frame.iter().any(|v| !v.is_finite()) {
-                return Err(WorldModelError::ManifestCorrupt {
-                    detail: "clip frame contains non-finite value".to_owned(),
-                });
-            }
-            flat.extend_from_slice(frame);
-        }
-        let frames_arr = NpyArray::new(vec![window.len(), feat_dim], NpyDtype::F64, flat)?;
         let frames_path = call_dir.join("frames.npy");
-        fs::write(&frames_path, frames_arr.encode_npy()?).map_err(|e| WorldModelError::Io {
+        fs::write(&frames_path, &frames_npy).map_err(|e| WorldModelError::Io {
             context: "write frames.npy".to_owned(),
             detail: e.to_string(),
         })?;
@@ -848,6 +851,92 @@ impl WorldModelBackend for SubprocessWorldModel {
                 Some(bundle)
             },
         ))
+    }
+}
+
+impl WorldModelBackend for SubprocessWorldModel {
+    fn backend_id(&self) -> &str {
+        "track-a-subprocess-ipc/1"
+    }
+
+    fn model_weight_id(&self) -> &WeightId {
+        &self.config.model_weight_id
+    }
+
+    fn window_spec(&self) -> &FrameWindowSpec {
+        &self.config.window_spec
+    }
+
+    fn infer_window(
+        &self,
+        clip: &FrameWindowInput,
+        tap_layers: &[String],
+        seed: u64,
+    ) -> Result<(WorldModelOutput, Option<LatentTapBundle>), WorldModelError> {
+        let t0 = Instant::now();
+        let required = self.config.window_spec.num_frames;
+        let observed = clip.frames.len();
+        // Admission precedes materialize_window: RepeatFirst must not clone a
+        // tiny source into an unbounded allocation before the NPY size check.
+        if required > 0
+            && observed > 0
+            && (observed >= required
+                || self.config.window_spec.pad_policy == PadPolicy::RepeatFirst)
+        {
+            let selected = &clip.frames[observed.saturating_sub(required)..];
+            let feature_dim = selected[0].len();
+            if feature_dim == 0
+                || selected.iter().any(|frame| frame.len() != feature_dim)
+                || required
+                    .checked_mul(feature_dim)
+                    .and_then(|count| count.checked_mul(8))
+                    .is_none_or(|bytes| bytes > MAX_PREPARED_TENSOR_BYTES)
+            {
+                return Err(WorldModelError::ManifestCorrupt {
+                    detail:
+                        "materialized frame window has inconsistent, empty or oversized dimensions"
+                            .to_owned(),
+                });
+            }
+        }
+        let (window, padded) = clip.materialize_window(&self.config.window_spec)?;
+        let feat_dim = window[0].len();
+        let total_elems =
+            window
+                .len()
+                .checked_mul(feat_dim)
+                .ok_or_else(|| WorldModelError::ManifestCorrupt {
+                    detail: "window frame buffer element count overflow".to_owned(),
+                })?;
+        if total_elems
+            .checked_mul(8)
+            .is_none_or(|n| n > MAX_PREPARED_TENSOR_BYTES)
+        {
+            return Err(WorldModelError::ManifestCorrupt {
+                detail: "window frame buffer exceeds the 256 MiB input limit".to_owned(),
+            });
+        }
+        let mut flat = Vec::with_capacity(total_elems);
+        for frame in &window {
+            if frame.len() != feat_dim {
+                return Err(WorldModelError::ManifestCorrupt {
+                    detail: "inconsistent per-frame vector length inside window".to_owned(),
+                });
+            }
+            flat.extend_from_slice(frame);
+        }
+        let frames = NpyArray::new(vec![window.len(), feat_dim], NpyDtype::F64, flat)?;
+        self.infer_materialized_window(
+            MaterializedWindow {
+                clip_digest: clip.clip_digest_hex(),
+                scope: clip.scope.clone(),
+                frames_npy: encode_prepared_tensor(&frames)?,
+                padded,
+            },
+            tap_layers,
+            seed,
+            t0,
+        )
     }
 }
 
@@ -1042,34 +1131,35 @@ fn run_supervised_worker(
         let mut stderr_bytes = None;
         loop {
             let remaining = deadline_remaining(deadline).map_err(|e| fault("watchdog", e))?;
-            if stdout_bytes.is_none() {
-                if let Some(result) = stdout_reader.try_join() {
-                    stdout_bytes = Some(result.map_err(|e| fault("stdout read", e))?);
-                }
+            if stdout_bytes.is_none()
+                && let Some(result) = stdout_reader.try_join()
+            {
+                stdout_bytes = Some(result.map_err(|e| fault("stdout read", e))?);
             }
-            if stderr_bytes.is_none() {
-                if let Some(result) = stderr_reader.try_join() {
-                    stderr_bytes = Some(result.map_err(|e| fault("stderr read", e))?);
-                }
+            if stderr_bytes.is_none()
+                && let Some(result) = stderr_reader.try_join()
+            {
+                stderr_bytes = Some(result.map_err(|e| fault("stderr read", e))?);
             }
-            if status.is_none() {
-                if let Some(exited) = worker.child.try_wait().map_err(|e| fault("wait", e))? {
-                    status = Some(exited);
-                    // Descendants have no independent job lifetime. Terminating the
-                    // worker's own group also closes their inherited output handles.
-                    worker
-                        .stop_group()
-                        .map_err(|e| fault("process-group cleanup", e))?;
-                }
+            if status.is_none()
+                && let Some(exited) = worker.child.try_wait().map_err(|e| fault("wait", e))?
+            {
+                status = Some(exited);
+                // Descendants have no independent job lifetime. Terminating the
+                // worker's own group also closes their inherited output handles.
+                worker
+                    .stop_group()
+                    .map_err(|e| fault("process-group cleanup", e))?;
             }
-            if let Some(exited) = status {
-                if stdout_bytes.is_some() && stderr_bytes.is_some() {
-                    return Ok((
-                        exited,
-                        stdout_bytes.take().expect("checked stdout completion"),
-                        stderr_bytes.take().expect("checked stderr completion"),
-                    ));
-                }
+            if let Some(exited) = status
+                && stdout_bytes.is_some()
+                && stderr_bytes.is_some()
+            {
+                return Ok((
+                    exited,
+                    stdout_bytes.take().expect("checked stdout completion"),
+                    stderr_bytes.take().expect("checked stderr completion"),
+                ));
             }
             std::thread::sleep(remaining.min(Duration::from_millis(5)));
         }
@@ -1498,6 +1588,23 @@ time.sleep(5)
             fps_num: 8,
             fps_den: 1,
         }
+    }
+
+    #[test]
+    fn oversized_repeat_first_window_is_refused_before_materialization() {
+        let root = test_root("bounded-window");
+        let mut backend = test_backend(&root, &root.join("unused.py"));
+        backend.config.window_spec.num_frames = usize::MAX;
+        backend.config.window_spec.pad_policy = PadPolicy::RepeatFirst;
+        for frame in [vec![1.0], Vec::new()] {
+            let mut clip = test_clip();
+            clip.frames = vec![frame];
+            assert!(matches!(
+                backend.infer_window(&clip, &[], 0),
+                Err(WorldModelError::ManifestCorrupt { .. })
+            ));
+        }
+        assert_eq!(backend.worker_invocations(), 0);
     }
 
     #[test]

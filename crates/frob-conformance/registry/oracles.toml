@@ -20,7 +20,7 @@ held_out = ""
 [[oracle]]
 id = "mujoco-c-f64"
 posture = "out-of-process"
-pin = { kind = "release", value = "3.2.7", sha256 = "", licence = "Apache-2.0" }
+pin = { kind = "release", value = "3.2.7", sha256 = "848a26ad3daccac3a56d7269ac68167ed3497f048223f8720f4e56eb432eb6c6", licence = "Apache-2.0" }
 admission = { test = "g2:mujoco-pendulum-period", control = "NC-0002", status = "not-admitted", date = "" }
 roles = ["parity:contact-free-dynamics", "import-fixtures"]
 family = ""
@@ -142,3 +142,12 @@ admission = { test = "g2:int-fsim-01-g1-digest", control = "NC-0002", status = "
 roles = ["parity:batched-kinematics-dynamics", "referee"]
 family = "frankensim-referee"
 held_out = ""
+
+[[pin_move]]
+oracle = "mujoco-c-f64"
+from = "3.2.7"
+to = "3.2.7"
+date = "2026-12-02"
+reason = "Pin the Linux x86_64 native library used for the pendulum period and gravity control runs."
+by = "Codex"
+fixtures_recaptured = []

@@ -1,0 +1,266 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://frankenrobotics.local/schemas/registries/sources.schema.json",
+  "title": "FrankenRobotics Source Register (frob.sources/1)",
+  "type": "object",
+  "required": ["schema", "read_on_default", "local_root"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": "frob.sources/1"
+    },
+    "read_on_default": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+      "description": "Default ISO date (YYYY-MM-DD) for plan-time source readings."
+    },
+    "local_root": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Single absolute prefix of local locators (rewritten alone in a replication kit)."
+    },
+    "source": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "kind", "topic", "title", "reading"],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^SRC-(LOC|PUB|REF|CHK|MACH|REC)-[0-9]{2,}$",
+            "description": "Stable source identifier; never renumbered and never reused after tombstone."
+          },
+          "kind": {
+            "type": "string",
+            "enum": ["local", "public", "reference", "plan-check", "machine", "planning-record"]
+          },
+          "topic": {
+            "type": "string",
+            "minLength": 1
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "locator": {
+            "type": "string",
+            "default": "",
+            "description": "URL, '<repo>:<path>' under local_root, '~/<path>' for owner home rule files (round-4 note 1), or '' with unlocated=true."
+          },
+          "repo": {
+            "type": "string",
+            "default": "",
+            "description": "Sibling repository name for kind='local'; required non-empty unless locator begins with '~/'."
+          },
+          "role": {
+            "type": "string",
+            "default": "",
+            "enum": ["", "linked-candidate", "document", "build-fact", "defect-report", "pattern"],
+            "description": "Local sources only (NAB-11); empty string for other kinds."
+          },
+          "commit": {
+            "type": "string",
+            "default": ""
+          },
+          "version": {
+            "type": "string",
+            "default": ""
+          },
+          "read_on": {
+            "type": "string",
+            "default": ""
+          },
+          "licence": {
+            "type": "string",
+            "default": "unknown",
+            "description": "SPDX identifier, 'owner', 'n/a', or 'unknown'."
+          },
+          "licence_verified": {
+            "type": "boolean",
+            "default": false
+          },
+          "unlocated": {
+            "type": "boolean",
+            "default": false
+          },
+          "locator_derived": {
+            "type": "boolean",
+            "default": false
+          },
+          "group": {
+            "type": "string",
+            "default": "",
+            "enum": ["", "carried", "mission-and-synthesis", "numerics", "scene-and-sensing", "control"],
+            "description": "Reference records only (NAB-14); empty string for other kinds."
+          },
+          "context_only": {
+            "type": "boolean",
+            "default": false
+          },
+          "cited_in": {
+            "type": "array",
+            "default": [],
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "scripts_retained": {
+            "type": "boolean",
+            "default": true
+          },
+          "revisions": {
+            "type": "array",
+            "default": [],
+            "items": {
+              "type": "object",
+              "required": ["commit", "bytes", "sha256"],
+              "additionalProperties": false,
+              "properties": {
+                "commit": { "type": "string", "minLength": 1 },
+                "bytes": { "type": "integer", "minimum": 0 },
+                "sha256": { "type": "string", "minLength": 1 },
+                "entries": { "type": "integer", "minimum": 0, "default": 0 }
+              }
+            }
+          },
+          "cited_revision": {
+            "type": "string",
+            "default": ""
+          },
+          "limits": {
+            "type": "array",
+            "default": [],
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "reading": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": ["mark", "covers"],
+              "additionalProperties": false,
+              "properties": {
+                "mark": {
+                  "type": "string",
+                  "enum": ["P", "S", "F", "R", "M", "U"]
+                },
+                "covers": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "supports": {
+                  "type": "array",
+                  "default": [],
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "figures": {
+                  "type": "array",
+                  "default": [],
+                  "items": {
+                    "type": "object",
+                    "required": ["name", "value", "how"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "name": { "type": "string", "minLength": 1 },
+                      "value": { "type": "string", "minLength": 1 },
+                      "unit": { "type": "string", "default": "" },
+                      "hardware": { "type": "string", "default": "" },
+                      "how": {
+                        "type": "string",
+                        "enum": ["raw-text", "figure-by-eye", "derived", "executed"]
+                      },
+                      "uncertainty": { "type": "string", "default": "" }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "reread": {
+            "type": "array",
+            "default": [],
+            "items": {
+              "type": "object",
+              "required": ["result"],
+              "additionalProperties": false,
+              "properties": {
+                "date": { "type": "string", "default": "" },
+                "session": { "type": "string", "default": "" },
+                "at_version": { "type": "string", "default": "" },
+                "result": {
+                  "type": "string",
+                  "enum": ["confirmed", "corrected", "not-found", "changed"]
+                },
+                "note": { "type": "string", "default": "" },
+                "record": { "type": "string", "default": "" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "unverified": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "statement", "why", "status"],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^NV-[0-9]{2,}$"
+          },
+          "statement": { "type": "string", "minLength": 1 },
+          "why": { "type": "string", "minLength": 1 },
+          "measured_by": {
+            "type": "array",
+            "default": [],
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "status": {
+            "type": "string",
+            "enum": ["unverified", "measured", "read", "withdrawn"]
+          },
+          "record": { "type": "string", "default": "" }
+        }
+      }
+    },
+    "tombstone": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "reason"],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^SRC-(LOC|PUB|REF|CHK|MACH|REC)-[0-9]{2,}$"
+          },
+          "reason": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "history": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "reread_digests": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        }
+      }
+    }
+  }
+}

@@ -323,6 +323,76 @@ fn run_check_with_known_owners(
                                 });
                             }
                         }
+                        OutputKind::SourcesSummaryBlock => {
+                            let expected_block = String::from_utf8(gf.bytes).map_err(|e| {
+                                CheckError::Fault(format!("non-UTF-8 sources summary block: {e}"))
+                            })?;
+                            if !abs.is_file() {
+                                findings.push(Finding {
+                                    rule: RULE_MISSING,
+                                    subject: row.name.to_owned(),
+                                    path: gf.rel_path.clone(),
+                                    line: None,
+                                    message: format!(
+                                        "target file `{}` is missing for generator `{}`",
+                                        gf.rel_path, row.name
+                                    ),
+                                    repair: "restore docs/SOURCES.md with `<!-- sources-summary:begin -->` and `<!-- sources-summary:end -->` markers".to_owned(),
+                                });
+                                continue;
+                            }
+                            let doc_text = fs::read_to_string(&abs).map_err(|e| {
+                                CheckError::Fault(format!("failed reading `{}`: {e}", gf.rel_path))
+                            })?;
+                            let Ok((before, actual_block, after, first_inner_line)) =
+                                crate::generate::sources_summary::split_sources_summary_block(
+                                    &doc_text,
+                                )
+                            else {
+                                findings.push(Finding {
+                                    rule: RULE_MARKER_MISSING,
+                                    subject: row.name.to_owned(),
+                                    path: gf.rel_path.clone(),
+                                    line: Some(1),
+                                    message: format!(
+                                        "`{}` is missing valid `<!-- sources-summary:begin -->` / `<!-- sources-summary:end -->` markers",
+                                        gf.rel_path
+                                    ),
+                                    repair: "restore the `<!-- sources-summary:begin -->` and `<!-- sources-summary:end -->` markers in docs/SOURCES.md".to_owned(),
+                                });
+                                continue;
+                            };
+                            if write_mode {
+                                let mut updated = String::with_capacity(
+                                    before.len() + expected_block.len() + after.len(),
+                                );
+                                updated.push_str(before);
+                                updated.push_str(&expected_block);
+                                updated.push_str(after);
+                                atomic_write_bytes(&abs, updated.as_bytes()).map_err(|e| {
+                                    CheckError::Fault(format!(
+                                        "failed writing `{}`: {e}",
+                                        gf.rel_path
+                                    ))
+                                })?;
+                                written_files.push(gf.rel_path.clone());
+                            } else if actual_block != expected_block {
+                                let offset = first_diff_offset_str(actual_block, &expected_block);
+                                let line_no =
+                                    u32::try_from(first_inner_line + offset).unwrap_or(u32::MAX);
+                                findings.push(Finding {
+                                    rule: RULE_DIFFERS,
+                                    subject: row.name.to_owned(),
+                                    path: gf.rel_path.clone(),
+                                    line: Some(line_no),
+                                    message: format!(
+                                        "generated sources summary block in `{}` differs from registries/sources.toml at line {line_no}",
+                                        gf.rel_path
+                                    ),
+                                    repair: "do not edit the docs/SOURCES.md summary block by hand; run `cargo xtask check-generated --generator sources-summary --write`".to_owned(),
+                                });
+                            }
+                        }
                     }
                 }
             }
@@ -505,6 +575,9 @@ fn has_expected_marker(bytes: &[u8], marker: &ExpectedMarker) -> bool {
             status_table::split_readme_status_block(text).is_ok()
         }
         ExpectedMarker::ReadmeBetsMarkers => crate::bets::split_readme_bets_block(text).is_ok(),
+        ExpectedMarker::SourcesSummaryMarkers => {
+            crate::generate::sources_summary::split_sources_summary_block(text).is_ok()
+        }
         ExpectedMarker::AdmissionDocHeader => {
             text.starts_with(admission_doc::FIRST_COMMIT_HEADER)
                 && text.contains(admission_doc::STATUS_TABLE_HEADING)

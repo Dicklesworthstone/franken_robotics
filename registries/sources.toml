@@ -1,0 +1,8 @@
+# Source register for FrankenRobotics (NAB-09, Appendix H).
+# Records are populated by NAB-11 through NAB-15.
+schema = "frob.sources/1"
+read_on_default = "2026-11-21"
+local_root = "/Users/jemanuel/projects/"
+
+[history]
+reread_digests = []

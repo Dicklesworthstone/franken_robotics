@@ -10,6 +10,7 @@
 
 pub mod admission_doc;
 pub mod glossary;
+pub mod sources_summary;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -71,6 +72,8 @@ pub enum OutputKind {
     ReadmeStatusBlock,
     /// Only the block between `<!-- bets:begin -->` and `<!-- bets:end -->` in `rel_path`.
     ReadmeBetsBlock,
+    /// Only the block between `<!-- sources-summary:begin -->` and `<!-- sources-summary:end -->` in `rel_path`.
+    SourcesSummaryBlock,
 }
 
 /// First-line or structural marker required on every generated output (`gen.marker-missing`).
@@ -84,6 +87,8 @@ pub enum ExpectedMarker {
     ReadmeStatusMarkers,
     /// Markdown file carrying `<!-- bets:begin -->` and `<!-- bets:end -->` markers.
     ReadmeBetsMarkers,
+    /// Markdown file carrying `<!-- sources-summary:begin -->` and `<!-- sources-summary:end -->` markers.
+    SourcesSummaryMarkers,
     /// `DEPENDENCY_ADMISSION.md` carrying the BD-002 header and `## Admission Status Table`.
     AdmissionDocHeader,
 }
@@ -281,6 +286,13 @@ pub const BUILTIN_GENERATORS: &[GeneratorRow] = &[
         output_globs: &[glossary::GLOSSARY_MD_REL],
         mode: GeneratorMode::Regenerate,
         run: glossary::run_glossary,
+    },
+    GeneratorRow {
+        name: "sources-summary",
+        input_globs: &[sources_summary::SOURCES_TOML_REL],
+        output_globs: &[sources_summary::SOURCES_MD_REL],
+        mode: GeneratorMode::Regenerate,
+        run: sources_summary::run_sources_summary,
     },
 ];
 

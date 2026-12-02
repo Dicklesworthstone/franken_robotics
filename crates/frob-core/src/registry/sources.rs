@@ -756,10 +756,10 @@ fn parse_figures(
                 format!("source `{source_id}`: figures[{idx}] invalid `how = \"{how_str}\"`"),
             ));
         };
-        if name.trim().is_empty() || value.trim().is_empty() {
+        if name.trim().is_empty() {
             return Err(SourceRegistryError::schema(
                 file,
-                format!("source `{source_id}`: figures[{idx}] name and value must be non-empty"),
+                format!("source `{source_id}`: figures[{idx}] name must be non-empty"),
             ));
         }
         out.push(SourceFigure {

@@ -25,6 +25,15 @@
 //!   manifests, the `fs-conform` non-conformal note, `SRC-MACH-01` (6 machine figures),
 //!   `SRC-REC-01`..`SRC-REC-05` planning records and audit arithmetic, sibling path
 //!   existence at pinned stack-lock commits, and empty-`repo` confinement to `~/` files.
+//! - Module `public_research` verifies `NAB-13` (Appendix H.3, topics 5–13):
+//!   all 106 public research records (`SRC-PUB-062`..`SRC-PUB-167`: 98 verbatim URLs,
+//!   4 derived arXiv records, 1 derived scheme-less dial-mpc record, 3 unlocated records),
+//!   exact per-topic URL/reading counts, 102 brackets -> 110 readings (18 P, 66 F, 24 S,
+//!   2 U) and combined public totals (147 URLs, 163 brackets, 174 readings, 0 R/M),
+//!   shared-bracket copies, the two uncitable `U` sources, frozen marks & negative
+//!   controls, versioned readings on `arXiv 2510.25850` (`#minutes-and-dollars` v2 only),
+//!   all 7 typed figures including `1/(1 - 0.674) = 3.07` (`how = "derived"`), unverified
+//!   asset-collection licences, and fabricated-URL refusal.
 //!
 //! Offline: no URL is ever fetched. Honors `FROB_LINT_ROOT` when set so `NAB-16`
 //! (`scripts/e2e/sources.sh`) can exercise planted defects on a scratch tree.
@@ -3470,5 +3479,1082 @@ licence = "owner"
             .expect_err("non-home local record with empty repo must fail");
         assert_eq!(err.code, SourceErrorCode::LocalPathMissingRepo);
         assert_eq!(err.code_str(), "src.local-path-missing-repo");
+    }
+}
+
+mod public_research {
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    use frob_core::registry::sources::{
+        EffectiveMark, FigureHow, LoadOptions, Reading, ReadingMark, RereadEntry, RereadResult,
+        SourceKind, SourceRecord, SourceRegister, load, parse_str, reread_digest,
+    };
+
+    const TOPIC_1: &str = "Training time, sampling control and agent-driven design loops";
+    const TOPIC_2: &str = "Family policies, inheritance, rank agreement and population co-design";
+    const TOPIC_3: &str = "Symmetry, equivariance and geometric-algebra policies";
+    const TOPIC_4: &str = "Gait orbits, continuation and certificates for control";
+    const TOPIC_5: &str = "Mission queries, co-design, synthesis and region certificates";
+    const TOPIC_6: &str = "Studies, rare events, requirements and attribution";
+    const TOPIC_7: &str = "Reality, calibration, structure and living worlds";
+    const TOPIC_8: &str = "Estimation and gradients through contact";
+    const TOPIC_9: &str = "Robot models and scene assets";
+
+    const TOPICS: [&str; 9] = [
+        TOPIC_1, TOPIC_2, TOPIC_3, TOPIC_4, TOPIC_5, TOPIC_6, TOPIC_7, TOPIC_8, TOPIC_9,
+    ];
+
+    /// Frozen verbatim URL list from `NAB-13` (98 URLs: 7, 25, 10, 13, 8, 14, 12, 4, 5).
+    const FROZEN_URLS: &[(&str, &str)] = &[
+        // Topic 1 (7)
+        (TOPIC_1, "https://arxiv.org/pdf/2109.11978"),
+        (TOPIC_1, "https://arxiv.org/html/2409.15610v1"),
+        (TOPIC_1, "https://arxiv.org/html/2511.19204v3"),
+        (TOPIC_1, "https://ar5iv.labs.arxiv.org/html/2212.00541"),
+        (TOPIC_1, "https://arxiv.org/html/2409.10469v1"),
+        (TOPIC_1, "https://arxiv.org/abs/2610.14064"),
+        (TOPIC_1, "https://arxiv.org/abs/1803.07055"),
+        // Topic 2 (25)
+        (TOPIC_2, "https://arxiv.org/html/2409.06366v4"),
+        (TOPIC_2, "https://arxiv.org/abs/2610.07597"),
+        (TOPIC_2, "https://arxiv.org/html/2508.03660"),
+        (TOPIC_2, "https://ar5iv.labs.arxiv.org/html/2203.11931"),
+        (TOPIC_2, "https://arxiv.org/html/2505.05753v2"),
+        (TOPIC_2, "https://arxiv.org/html/2509.23745v1"),
+        (TOPIC_2, "https://arxiv.org/html/2602.05791v3"),
+        (TOPIC_2, "https://arxiv.org/abs/2507.22653v2"),
+        (TOPIC_2, "https://ar5iv.labs.arxiv.org/html/2207.11773"),
+        (TOPIC_2, "https://arxiv.org/html/2512.00971"),
+        (TOPIC_2, "https://www.arxiv.org/abs/2510.08768"),
+        (
+            TOPIC_2,
+            "https://pmc.ncbi.nlm.nih.gov/articles/PMC11338828/",
+        ),
+        (TOPIC_2, "https://arxiv.org/html/2604.15854"),
+        (TOPIC_2, "https://arxiv.org/html/2309.13099"),
+        (TOPIC_2, "https://arxiv.org/html/2608.23100"),
+        (TOPIC_2, "https://arxiv.org/html/2606.00702"),
+        (TOPIC_2, "https://arxiv.org/abs/2502.10862"),
+        (TOPIC_2, "https://ar5iv.labs.arxiv.org/html/2003.04276"),
+        (TOPIC_2, "https://arxiv.org/html/2503.05696v4"),
+        (TOPIC_2, "https://arxiv.org/abs/2210.02750"),
+        (TOPIC_2, "https://arxiv.org/html/2505.21665"),
+        (TOPIC_2, "https://arxiv.org/abs/2606.07424"),
+        (TOPIC_2, "https://arxiv.org/html/2411.16206v2"),
+        (TOPIC_2, "https://arxiv.org/abs/2310.15418"),
+        (TOPIC_2, "https://arxiv.org/html/2410.10674v1"),
+        // Topic 3 (10)
+        (TOPIC_3, "https://arxiv.org/abs/2402.15552"),
+        (TOPIC_3, "https://www.doi.org/10.1038/44416"),
+        (TOPIC_3, "https://arxiv.org/html/2507.05695v4"),
+        (TOPIC_3, "https://ar5iv.labs.arxiv.org/html/2010.01856"),
+        (TOPIC_3, "https://ar5iv.labs.arxiv.org/html/2408.06316"),
+        (TOPIC_3, "https://ar5iv.labs.arxiv.org/html/2305.18951"),
+        (TOPIC_3, "https://arxiv.org/html/2410.23179v2"),
+        (TOPIC_3, "https://arxiv.org/html/2403.17320"),
+        (TOPIC_3, "https://arxiv.org/abs/2305.18415"),
+        (TOPIC_3, "https://arxiv.org/html/2512.00727v1"),
+        // Topic 4 (13)
+        (TOPIC_4, "https://arxiv.org/pdf/1807.06614"),
+        (TOPIC_4, "https://arxiv.org/pdf/1909.08124"),
+        (TOPIC_4, "https://arxiv.org/pdf/2410.09512"),
+        (TOPIC_4, "https://arxiv.org/pdf/1809.07279"),
+        (TOPIC_4, "https://arxiv.org/pdf/1909.08560"),
+        (
+            TOPIC_4,
+            "https://groups.csail.mit.edu/robotics-center/public_papers/Majumdar14a.pdf",
+        ),
+        (TOPIC_4, "https://arxiv.org/pdf/1010.2247"),
+        (TOPIC_4, "https://arxiv.org/pdf/1601.04037"),
+        (TOPIC_4, "https://arxiv.org/pdf/2404.07956"),
+        (TOPIC_4, "https://arxiv.org/pdf/2006.09921"),
+        (TOPIC_4, "https://arxiv.org/pdf/1909.09693"),
+        (TOPIC_4, "https://arxiv.org/pdf/2011.00032"),
+        (TOPIC_4, "https://arxiv.org/pdf/2109.09047"),
+        // Topic 5 (8)
+        (TOPIC_5, "https://arxiv.org/abs/1512.08055"),
+        (TOPIC_5, "https://arxiv.org/pdf/1512.08055"),
+        (TOPIC_5, "https://arxiv.org/pdf/2011.10756"),
+        (TOPIC_5, "https://arxiv.org/pdf/2103.04660"),
+        (
+            TOPIC_5,
+            "https://la.disneyresearch.com/wp-content/uploads/Joint-Optimization-of-Robot-Design-and-Motion-Parameters-using-the-Implicit-Function-Theorem-Paper.pdf",
+        ),
+        (TOPIC_5, "https://arxiv.org/pdf/0705.1284"),
+        (
+            TOPIC_5,
+            "https://ptolemy.berkeley.edu/projects/robotics/~ronf/PAPERS/mplecnik-idetc16.pdf",
+        ),
+        (TOPIC_5, "https://arxiv.org/abs/math/9803150"),
+        // Topic 6 (14)
+        (TOPIC_6, "https://arxiv.org/html/2405.15771v2"),
+        (TOPIC_6, "https://ar5iv.labs.arxiv.org/html/2008.10581"),
+        (TOPIC_6, "https://arxiv.org/abs/1811.00145"),
+        (TOPIC_6, "https://arxiv.org/pdf/2003.07739"),
+        (TOPIC_6, "https://arxiv.org/abs/1505.02674"),
+        (TOPIC_6, "https://ar5iv.arxiv.org/html/2204.04483"),
+        (TOPIC_6, "https://arxiv.org/html/2312.04528v2"),
+        (TOPIC_6, "https://ar5iv.arxiv.org/html/2201.09863"),
+        (TOPIC_6, "https://ar5iv.labs.arxiv.org/html/2302.14545"),
+        (TOPIC_6, "https://arxiv.org/abs/2510.00225"),
+        (TOPIC_6, "https://ar5iv.labs.arxiv.org/html/2110.00339"),
+        (TOPIC_6, "https://ar5iv.labs.arxiv.org/html/2111.12679"),
+        (TOPIC_6, "https://ar5iv.labs.arxiv.org/html/2305.07766"),
+        (TOPIC_6, "https://arxiv.org/abs/2607.00442"),
+        // Topic 7 (12)
+        (TOPIC_7, "https://arxiv.org/abs/2604.10351"),
+        (TOPIC_7, "https://arxiv.org/abs/2503.01255"),
+        (TOPIC_7, "https://arxiv.org/abs/2508.02194"),
+        (TOPIC_7, "https://arxiv.org/abs/2509.06342"),
+        (TOPIC_7, "https://arxiv.org/abs/2107.07511"),
+        (TOPIC_7, "https://arxiv.org/html/2107.07511v6"),
+        (TOPIC_7, "https://arxiv.org/abs/2510.04354"),
+        (TOPIC_7, "https://suresim-robot-eval.github.io"),
+        (TOPIC_7, "https://arxiv.org/abs/2202.13415"),
+        (TOPIC_7, "https://arxiv.org/html/2606.26643v1"),
+        (TOPIC_7, "https://www.atlantis-press.com/article/15203.pdf"),
+        (TOPIC_7, "https://arxiv.org/abs/2509.19105"),
+        // Topic 8 (4)
+        (TOPIC_8, "https://arxiv.org/abs/1410.1465"),
+        (TOPIC_8, "https://arxiv.org/abs/2010.14666"),
+        (TOPIC_8, "https://arxiv.org/abs/2202.00817"),
+        (TOPIC_8, "https://arxiv.org/abs/2109.05143"),
+        // Topic 9 (5)
+        (
+            TOPIC_9,
+            "https://github.com/google-deepmind/mujoco_menagerie",
+        ),
+        (TOPIC_9, "https://github.com/princeton-vl/infinigen"),
+        (TOPIC_9, "https://github.com/robocasa/robocasa"),
+        (TOPIC_9, "https://huggingface.co/datasets/hssd/hssd-hab"),
+        (TOPIC_9, "https://aihabitat.org/datasets/hm3d/"),
+    ];
+
+    /// Four bare arXiv identifiers printed in `NAB-13` (derived to `https://arxiv.org/abs/<id>`).
+    const FROZEN_DERIVED_ARXIV_IDS: &[(&str, &str)] = &[
+        (TOPIC_1, "2510.25850"),
+        (TOPIC_2, "2611.02462"),
+        (TOPIC_6, "2603.13616"),
+        (TOPIC_6, "2503.10966"),
+    ];
+
+    /// Single scheme-less address printed in `NAB-13` (derived by prefixing `https://`).
+    const FROZEN_DERIVED_SCHEMELESS: (&str, &str) = (
+        TOPIC_1,
+        "raw.githubusercontent.com/LeCAR-Lab/dial-mpc/main/dial_mpc/examples/",
+    );
+
+    /// Five asset collections in topic 9 whose licences remain unverified at plan time.
+    const ASSET_COLLECTIONS: &[&str] = &[
+        "https://github.com/google-deepmind/mujoco_menagerie",
+        "https://github.com/princeton-vl/infinigen",
+        "https://github.com/robocasa/robocasa",
+        "https://huggingface.co/datasets/hssd/hssd-hab",
+        "https://aihabitat.org/datasets/hm3d/",
+    ];
+
+    #[derive(Debug, Clone)]
+    struct FrozenMarkRow {
+        source_id: String,
+        topic: String,
+        reading_index: usize,
+        bracket_id: String,
+        bracket_mark: ReadingMark,
+        reading_mark: ReadingMark,
+        locator: String,
+    }
+
+    fn repo_root() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(Path::parent)
+            .expect("workspace root")
+            .to_path_buf()
+    }
+
+    fn sources_root() -> PathBuf {
+        std::env::var_os("FROB_LINT_ROOT")
+            .map(PathBuf::from)
+            .unwrap_or_else(repo_root)
+    }
+
+    fn load_live_register() -> SourceRegister {
+        let path = sources_root().join("registries/sources.toml");
+        load(&path).expect("registries/sources.toml must load cleanly")
+    }
+
+    fn load_frozen_tsv(rel_path: &str) -> Vec<FrozenMarkRow> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(rel_path);
+        let text = fs::read_to_string(&path).expect("frozen marks TSV must be readable");
+        let mut rows = Vec::new();
+        for (line_no, raw_line) in text.lines().enumerate() {
+            let line = raw_line.trim_end_matches('\r');
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let cols: Vec<&str> = line.split('\t').collect();
+            assert_eq!(
+                cols.len(),
+                7,
+                "{}:{}: expected 7 tab-separated columns, got {}",
+                path.display(),
+                line_no + 1,
+                cols.len()
+            );
+            let reading_index = cols[2]
+                .parse::<usize>()
+                .expect("reading_index column must be an integer");
+            let bracket_mark =
+                ReadingMark::parse(cols[4]).expect("bracket_mark column must be a valid mark");
+            let reading_mark =
+                ReadingMark::parse(cols[5]).expect("reading_mark column must be a valid mark");
+            rows.push(FrozenMarkRow {
+                source_id: cols[0].to_owned(),
+                topic: cols[1].to_owned(),
+                reading_index,
+                bracket_id: cols[3].to_owned(),
+                bracket_mark,
+                reading_mark,
+                locator: cols[6].to_owned(),
+            });
+        }
+        rows
+    }
+
+    fn load_frozen_marks() -> Vec<FrozenMarkRow> {
+        load_frozen_tsv("tests/fixtures/sources/public_research_marks.tsv")
+    }
+
+    fn topic_sources(reg: &SourceRegister) -> Vec<&SourceRecord> {
+        reg.sources
+            .iter()
+            .filter(|s| TOPICS.contains(&s.topic.as_str()))
+            .collect()
+    }
+
+    fn find_by_locator<'a>(reg: &'a SourceRegister, locator: &str) -> &'a SourceRecord {
+        topic_sources(reg)
+            .into_iter()
+            .find(|s| s.locator == locator)
+            .expect("expected NAB-13 source locator in register")
+    }
+
+    fn is_src_pub_nnn(id: &str) -> bool {
+        let Some(num) = id.strip_prefix("SRC-PUB-") else {
+            return false;
+        };
+        num.len() == 3 && num.bytes().all(|b| b.is_ascii_digit())
+    }
+
+    fn check_marks_match_frozen_list(
+        reg: &SourceRegister,
+        frozen: &[FrozenMarkRow],
+    ) -> Result<(), String> {
+        for row in frozen {
+            let Some(src) = reg.get(&row.source_id) else {
+                return Err(format!("missing frozen source `{}`", row.source_id));
+            };
+            if src.topic != row.topic {
+                return Err(format!(
+                    "source `{}` topic mismatch: expected `{}`, got `{}`",
+                    row.source_id, row.topic, src.topic
+                ));
+            }
+            if !row.locator.is_empty() && src.locator != row.locator {
+                return Err(format!(
+                    "source `{}` locator mismatch: frozen `{}`, found `{}`",
+                    row.source_id, row.locator, src.locator
+                ));
+            }
+            let Some(reading) = src.readings.get(row.reading_index) else {
+                return Err(format!(
+                    "source `{}` missing reading[{}]",
+                    row.source_id, row.reading_index
+                ));
+            };
+            if reading.mark == row.reading_mark {
+                continue;
+            }
+            let actual_rank = reading.mark.effective().weakness_rank();
+            let frozen_rank = row.reading_mark.effective().weakness_rank();
+            if actual_rank < frozen_rank {
+                let has_confirmed_reread = src
+                    .rereads
+                    .iter()
+                    .any(|rr| rr.result == RereadResult::Confirmed);
+                if !has_confirmed_reread {
+                    return Err(format!(
+                        "source `{}` reading[{}] raised mark from {} to {} without a confirmed reread entry",
+                        row.source_id,
+                        row.reading_index,
+                        row.reading_mark.as_str(),
+                        reading.mark.as_str()
+                    ));
+                }
+            } else {
+                return Err(format!(
+                    "source `{}` reading[{}] mark drift: frozen {}, found {}",
+                    row.source_id,
+                    row.reading_index,
+                    row.reading_mark.as_str(),
+                    reading.mark.as_str()
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn check_no_url_is_fabricated(reg: &SourceRegister) -> Result<(), String> {
+        let verbatim_allowed: BTreeSet<&str> = FROZEN_URLS.iter().map(|(_, u)| *u).collect();
+        let mut derived_allowed: BTreeSet<String> = FROZEN_DERIVED_ARXIV_IDS
+            .iter()
+            .map(|(_, id)| format!("https://arxiv.org/abs/{id}"))
+            .collect();
+        derived_allowed.insert(format!("https://{}", FROZEN_DERIVED_SCHEMELESS.1));
+
+        for src in topic_sources(reg) {
+            if src.unlocated {
+                if !src.locator.is_empty() {
+                    return Err(format!(
+                        "unlocated source `{}` must have empty locator, got `{}`",
+                        src.id, src.locator
+                    ));
+                }
+                continue;
+            }
+            if src.locator_derived {
+                if !derived_allowed.contains(src.locator.as_str()) {
+                    return Err(format!(
+                        "source `{}` has derived locator `{}` not built from NAB-13 text",
+                        src.id, src.locator
+                    ));
+                }
+            } else if !verbatim_allowed.contains(src.locator.as_str()) {
+                return Err(format!(
+                    "source `{}` has fabricated or unrecognized URL `{}`",
+                    src.id, src.locator
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Resolve a fragment citation (e.g., `#minutes-and-dollars`) against a versioned source
+    /// record, optionally constrained to `requested_version`. Fails if zero or multiple readings
+    /// match, or if the matched reading's `version` does not equal `requested_version`.
+    fn resolve_versioned_citation<'a>(
+        src: &'a SourceRecord,
+        fragment: &str,
+        requested_version: Option<&str>,
+    ) -> Result<&'a Reading, String> {
+        let bare = fragment.trim().trim_start_matches('#').to_lowercase();
+        let spaced = bare.replace('-', " ");
+        let matches: Vec<&Reading> = src
+            .readings
+            .iter()
+            .filter(|r| {
+                let c = r.covers.to_lowercase();
+                c.contains(&bare) || c.contains(&spaced)
+            })
+            .collect();
+        if matches.is_empty() {
+            return Err(format!(
+                "source `{}` has no reading matching `{fragment}`",
+                src.id
+            ));
+        }
+        if matches.len() > 1 {
+            return Err(format!(
+                "source `{}` has ambiguous readings ({}) matching `{fragment}`",
+                src.id,
+                matches.len()
+            ));
+        }
+        let reading = matches[0];
+        if reading.version.trim().is_empty() {
+            return Err(format!(
+                "source `{}` reading for `{fragment}` is missing explicit version",
+                src.id
+            ));
+        }
+        if let Some(req) = requested_version
+            && reading.version != req
+        {
+            return Err(format!(
+                "source `{}` citation `{fragment}` lives in version `{}`, not requested version `{req}`",
+                src.id, reading.version
+            ));
+        }
+        Ok(reading)
+    }
+
+    #[test]
+    fn ninety_eight_urls() {
+        let reg = load_live_register();
+        let srcs = topic_sources(&reg);
+
+        let mut actual_urls: BTreeSet<String> = BTreeSet::new();
+        for s in &srcs {
+            assert_eq!(s.kind, SourceKind::Public, "{} must have kind=public", s.id);
+            assert!(
+                is_src_pub_nnn(&s.id),
+                "{} must match SRC-PUB-nnn format",
+                s.id
+            );
+            assert_eq!(
+                s.read_on, "2026-11-21",
+                "{} must have read_on=2026-11-21",
+                s.id
+            );
+            if !s.locator_derived && !s.unlocated {
+                assert!(
+                    !s.locator.is_empty(),
+                    "{} is neither derived nor unlocated so locator must be non-empty",
+                    s.id
+                );
+                assert!(
+                    actual_urls.insert(s.locator.clone()),
+                    "duplicate verbatim URL `{}` on {}",
+                    s.locator,
+                    s.id
+                );
+            }
+        }
+
+        let frozen_set: BTreeSet<String> =
+            FROZEN_URLS.iter().map(|(_, u)| (*u).to_owned()).collect();
+        assert_eq!(frozen_set.len(), 98);
+        assert_eq!(actual_urls.len(), 98);
+        assert_eq!(actual_urls, frozen_set);
+    }
+
+    #[test]
+    fn record_count_is_106() {
+        let reg = load_live_register();
+        let srcs = topic_sources(&reg);
+        assert_eq!(srcs.len(), 106, "nine NAB-13 topics must hold 106 records");
+
+        let mut url_records = 0usize;
+        let mut derived_arxiv = Vec::new();
+        let mut derived_schemeless = Vec::new();
+        let mut unlocated_records = Vec::new();
+
+        for s in &srcs {
+            match (s.locator_derived, s.unlocated) {
+                (false, false) => url_records += 1,
+                (true, false) => {
+                    if s.locator.starts_with("https://arxiv.org/abs/") {
+                        derived_arxiv.push(s);
+                    } else {
+                        derived_schemeless.push(s);
+                    }
+                }
+                (false, true) => {
+                    assert!(
+                        s.locator.is_empty(),
+                        "unlocated {} must have empty locator",
+                        s.id
+                    );
+                    unlocated_records.push(s);
+                }
+                (true, true) => {
+                    assert!(
+                        !(s.locator_derived && s.unlocated),
+                        "{} cannot be both locator_derived and unlocated",
+                        s.id
+                    );
+                }
+            }
+        }
+
+        assert_eq!(url_records, 98, "98 verbatim URL records");
+        assert_eq!(derived_arxiv.len(), 4, "4 derived arXiv records");
+        assert_eq!(
+            derived_schemeless.len(),
+            1,
+            "1 derived scheme-less dial-mpc record"
+        );
+        let dial_mpc = derived_schemeless[0];
+        assert_eq!(
+            dial_mpc.locator,
+            format!("https://{}", FROZEN_DERIVED_SCHEMELESS.1)
+        );
+        assert_eq!(dial_mpc.topic, TOPIC_1);
+        assert_eq!(dial_mpc.readings.len(), 1);
+        assert_eq!(dial_mpc.readings[0].mark, ReadingMark::P);
+
+        assert_eq!(unlocated_records.len(), 3, "3 unlocated records");
+        let unlocated_titles: Vec<&str> =
+            unlocated_records.iter().map(|r| r.title.as_str()).collect();
+        assert!(
+            unlocated_titles
+                .iter()
+                .any(|t| t.to_lowercase().contains("symmetry library") && t.contains("README")),
+            "unlocated records must include a symmetry library's README"
+        );
+        assert!(unlocated_titles.iter().any(|t| t.contains("RoboBenchMart")));
+        assert!(unlocated_titles.iter().any(|t| t.contains("MarketGen")));
+    }
+
+    #[test]
+    fn per_topic_url_counts() {
+        let reg = load_live_register();
+        let srcs = topic_sources(&reg);
+
+        let mut urls_by_topic: BTreeMap<&str, usize> = BTreeMap::new();
+        for s in &srcs {
+            if !s.locator_derived && !s.unlocated {
+                *urls_by_topic.entry(s.topic.as_str()).or_insert(0) += 1;
+            }
+        }
+
+        let expected: [(&str, usize); 9] = [
+            (TOPIC_1, 7),
+            (TOPIC_2, 25),
+            (TOPIC_3, 10),
+            (TOPIC_4, 13),
+            (TOPIC_5, 8),
+            (TOPIC_6, 14),
+            (TOPIC_7, 12),
+            (TOPIC_8, 4),
+            (TOPIC_9, 5),
+        ];
+        for (topic, count) in expected {
+            assert_eq!(
+                urls_by_topic.get(topic).copied().unwrap_or(0),
+                count,
+                "URL count mismatch for topic `{topic}`"
+            );
+        }
+        let sum: usize = urls_by_topic.values().sum();
+        assert_eq!(sum, 98);
+    }
+
+    #[test]
+    fn mark_counts() {
+        let reg = load_live_register();
+        let srcs = topic_sources(&reg);
+
+        let mut readings_by_topic: BTreeMap<&str, usize> = BTreeMap::new();
+        let mut reading_marks: BTreeMap<&str, usize> = BTreeMap::new();
+        let mut total_readings = 0usize;
+
+        for s in &srcs {
+            for r in &s.readings {
+                total_readings += 1;
+                *readings_by_topic.entry(s.topic.as_str()).or_insert(0) += 1;
+                *reading_marks.entry(r.mark.as_str()).or_insert(0) += 1;
+                if r.mark == ReadingMark::P {
+                    assert!(r.may_cite_without_reading && !r.reread_before_gate);
+                } else {
+                    assert!(!r.may_cite_without_reading && r.reread_before_gate);
+                }
+            }
+        }
+
+        assert_eq!(total_readings, 110);
+        let expected_per_topic: [(&str, usize); 9] = [
+            (TOPIC_1, 11),
+            (TOPIC_2, 28),
+            (TOPIC_3, 11),
+            (TOPIC_4, 13),
+            (TOPIC_5, 8),
+            (TOPIC_6, 16),
+            (TOPIC_7, 12),
+            (TOPIC_8, 4),
+            (TOPIC_9, 7),
+        ];
+        for (topic, expected_cnt) in expected_per_topic {
+            assert_eq!(
+                readings_by_topic.get(topic).copied().unwrap_or(0),
+                expected_cnt,
+                "reading count mismatch for topic `{topic}`"
+            );
+        }
+        assert_eq!(reading_marks.get("P").copied().unwrap_or(0), 18);
+        assert_eq!(reading_marks.get("F").copied().unwrap_or(0), 66);
+        assert_eq!(reading_marks.get("S").copied().unwrap_or(0), 24);
+        assert_eq!(reading_marks.get("U").copied().unwrap_or(0), 2);
+        assert_eq!(reading_marks.get("R").copied().unwrap_or(0), 0);
+        assert_eq!(reading_marks.get("M").copied().unwrap_or(0), 0);
+
+        // Frozen plan-time bracket list: 102 brackets with 15 P, 63 F, 22 S, 2 U.
+        let frozen = load_frozen_marks();
+        assert_eq!(frozen.len(), 110, "frozen TSV must list all 110 readings");
+        let mut seen_brackets: BTreeMap<String, (&str, ReadingMark)> = BTreeMap::new();
+        for row in &frozen {
+            if let Some((prev_topic, prev_mark)) = seen_brackets.get(&row.bracket_id) {
+                assert_eq!(*prev_topic, row.topic.as_str());
+                assert_eq!(*prev_mark, row.bracket_mark);
+            } else {
+                let topic_static = TOPICS
+                    .iter()
+                    .copied()
+                    .find(|&t| t == row.topic)
+                    .expect("known NAB-13 topic");
+                seen_brackets.insert(row.bracket_id.clone(), (topic_static, row.bracket_mark));
+            }
+        }
+        assert_eq!(seen_brackets.len(), 102);
+        let mut bracket_marks: BTreeMap<&str, usize> = BTreeMap::new();
+        for (_, mark) in seen_brackets.values() {
+            *bracket_marks.entry(mark.as_str()).or_insert(0) += 1;
+        }
+        assert_eq!(bracket_marks.get("P").copied().unwrap_or(0), 15);
+        assert_eq!(bracket_marks.get("F").copied().unwrap_or(0), 63);
+        assert_eq!(bracket_marks.get("S").copied().unwrap_or(0), 22);
+        assert_eq!(bracket_marks.get("U").copied().unwrap_or(0), 2);
+
+        // Combined NAB-12 + NAB-13 public register known answers:
+        // 167 public records, 147 verbatim URLs, 163 brackets (39 P, 92 F, 30 S, 2 U),
+        // 174 readings (43 P, 95 F, 34 S, 2 U), and 0 R or M readings.
+        let all_public: Vec<&SourceRecord> = reg
+            .sources
+            .iter()
+            .filter(|s| s.kind == SourceKind::Public)
+            .collect();
+        assert_eq!(all_public.len(), 167);
+        let all_verbatim_urls = all_public
+            .iter()
+            .filter(|s| !s.locator_derived && !s.unlocated)
+            .count();
+        assert_eq!(all_verbatim_urls, 147);
+        let mut all_pub_marks: BTreeMap<&str, usize> = BTreeMap::new();
+        let mut all_pub_readings = 0usize;
+        for s in &all_public {
+            for r in &s.readings {
+                all_pub_readings += 1;
+                *all_pub_marks.entry(r.mark.as_str()).or_insert(0) += 1;
+            }
+        }
+        assert_eq!(all_pub_readings, 174);
+        assert_eq!(all_pub_marks.get("P").copied().unwrap_or(0), 43);
+        assert_eq!(all_pub_marks.get("F").copied().unwrap_or(0), 95);
+        assert_eq!(all_pub_marks.get("S").copied().unwrap_or(0), 34);
+        assert_eq!(all_pub_marks.get("U").copied().unwrap_or(0), 2);
+        assert_eq!(all_pub_marks.get("R").copied().unwrap_or(0), 0);
+        assert_eq!(all_pub_marks.get("M").copied().unwrap_or(0), 0);
+
+        let engines_frozen = load_frozen_tsv("tests/fixtures/sources/public_engines_marks.tsv");
+        let mut combined_brackets: BTreeMap<String, ReadingMark> = BTreeMap::new();
+        for row in engines_frozen.iter().chain(frozen.iter()) {
+            combined_brackets
+                .entry(row.bracket_id.clone())
+                .or_insert(row.bracket_mark);
+        }
+        assert_eq!(combined_brackets.len(), 163);
+        let mut cb_marks: BTreeMap<&str, usize> = BTreeMap::new();
+        for m in combined_brackets.values() {
+            *cb_marks.entry(m.as_str()).or_insert(0) += 1;
+        }
+        assert_eq!(cb_marks.get("P").copied().unwrap_or(0), 39);
+        assert_eq!(cb_marks.get("F").copied().unwrap_or(0), 92);
+        assert_eq!(cb_marks.get("S").copied().unwrap_or(0), 30);
+        assert_eq!(cb_marks.get("U").copied().unwrap_or(0), 2);
+    }
+
+    #[test]
+    fn shared_bracket_copies() {
+        let reg = load_live_register();
+
+        // 1. abs and pdf records of 1512.08055 each hold one F reading.
+        let abs_1512 = find_by_locator(&reg, "https://arxiv.org/abs/1512.08055");
+        let pdf_1512 = find_by_locator(&reg, "https://arxiv.org/pdf/1512.08055");
+        assert_ne!(abs_1512.id, pdf_1512.id);
+        assert_eq!(abs_1512.readings.len(), 1);
+        assert_eq!(pdf_1512.readings.len(), 1);
+        assert_eq!(abs_1512.readings[0].mark, ReadingMark::F);
+        assert_eq!(pdf_1512.readings[0].mark, ReadingMark::F);
+
+        // 2. abs and html records of 2107.07511 each hold one S reading.
+        let abs_2107 = find_by_locator(&reg, "https://arxiv.org/abs/2107.07511");
+        let html_2107 = find_by_locator(&reg, "https://arxiv.org/html/2107.07511v6");
+        assert_ne!(abs_2107.id, html_2107.id);
+        assert_eq!(abs_2107.readings.len(), 1);
+        assert_eq!(html_2107.readings.len(), 1);
+        assert_eq!(abs_2107.readings[0].mark, ReadingMark::S);
+        assert_eq!(html_2107.readings[0].mark, ReadingMark::S);
+
+        // 3. bare arXiv 2603.13616 and 2503.10966 each hold one P reading (derived locators).
+        let seq_a = find_by_locator(&reg, "https://arxiv.org/abs/2603.13616");
+        let seq_b = find_by_locator(&reg, "https://arxiv.org/abs/2503.10966");
+        assert!(seq_a.locator_derived && seq_b.locator_derived);
+        assert_eq!(seq_a.readings.len(), 1);
+        assert_eq!(seq_b.readings.len(), 1);
+        assert_eq!(seq_a.readings[0].mark, ReadingMark::P);
+        assert_eq!(seq_b.readings[0].mark, ReadingMark::P);
+
+        // 4. RoboBenchMart and MarketGen are two unlocated records, each with one P reading covering "abstract".
+        let srcs = topic_sources(&reg);
+        let rbm = srcs
+            .iter()
+            .find(|s| s.title.contains("RoboBenchMart"))
+            .expect("RoboBenchMart record");
+        let mg = srcs
+            .iter()
+            .find(|s| s.title.contains("MarketGen"))
+            .expect("MarketGen record");
+        assert_ne!(rbm.id, mg.id);
+        assert!(rbm.unlocated && rbm.locator.is_empty());
+        assert!(mg.unlocated && mg.locator.is_empty());
+        assert_eq!(rbm.readings.len(), 1);
+        assert_eq!(mg.readings.len(), 1);
+        assert_eq!(rbm.readings[0].mark, ReadingMark::P);
+        assert_eq!(mg.readings[0].mark, ReadingMark::P);
+        assert_eq!(rbm.readings[0].covers, "abstract");
+        assert_eq!(mg.readings[0].covers, "abstract");
+    }
+
+    #[test]
+    fn u_sources_are_two() {
+        let reg = load_live_register();
+        let u_locators: BTreeSet<&str> = topic_sources(&reg)
+            .into_iter()
+            .filter(|s| s.readings.iter().any(|r| r.mark == ReadingMark::U))
+            .map(|s| s.locator.as_str())
+            .collect();
+        let expected: BTreeSet<&str> = [
+            "https://arxiv.org/abs/2610.14064",
+            "https://arxiv.org/abs/2202.13415",
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(u_locators.len(), 2);
+        assert_eq!(u_locators, expected);
+    }
+
+    #[test]
+    fn u_source_is_never_citable() {
+        let reg = load_live_register();
+        for locator in [
+            "https://arxiv.org/abs/2610.14064",
+            "https://arxiv.org/abs/2202.13415",
+        ] {
+            let src = find_by_locator(&reg, locator);
+            assert_eq!(src.weakest_mark, EffectiveMark::U);
+            assert_eq!(src.readings.len(), 1);
+            let r = &src.readings[0];
+            assert_eq!(r.mark, ReadingMark::U);
+            assert_eq!(r.effective_mark, EffectiveMark::U);
+            assert!(
+                !r.may_cite_without_reading,
+                "U source `{}` must have may_cite_without_reading=false",
+                src.id
+            );
+            assert!(
+                r.reread_before_gate,
+                "U source `{}` must have reread_before_gate=true",
+                src.id
+            );
+        }
+    }
+
+    #[test]
+    fn marks_match_frozen_list() {
+        let reg = load_live_register();
+        let frozen = load_frozen_marks();
+        check_marks_match_frozen_list(&reg, &frozen)
+            .expect("live NAB-13 marks must match frozen plan-time bracket list");
+
+        // Negative control: raising a U source to S without a `reread` entry must fail.
+        let u_src = find_by_locator(&reg, "https://arxiv.org/abs/2610.14064");
+        let u_row = frozen
+            .iter()
+            .find(|r| r.source_id == u_src.id)
+            .expect("frozen row for U source");
+        let mutated_u_to_s = format!(
+            r#"schema = "frob.sources/1"
+read_on_default = "2026-11-21"
+local_root = "/Users/jemanuel/projects/"
+
+[[source]]
+id = "{id}"
+kind = "public"
+topic = "{topic}"
+title = "arXiv 2610.14064"
+locator = "https://arxiv.org/abs/2610.14064"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "S"
+  covers = "silently upgraded from U to S without reread"
+"#,
+            id = u_src.id,
+            topic = TOPIC_1
+        );
+        let parsed_bad = parse_str(&mutated_u_to_s, "u_to_s_bad.toml", &LoadOptions::default())
+            .expect("mutated U->S TOML parses structurally");
+        let err = check_marks_match_frozen_list(&parsed_bad, std::slice::from_ref(u_row))
+            .expect_err("raising U to S without a reread entry must fail marks_match_frozen_list");
+        assert!(
+            err.contains("without a confirmed reread entry"),
+            "unexpected error: {err}"
+        );
+
+        // Positive control: adding a confirmed reread entry with matching digest allows raising U -> P.
+        let rr = RereadEntry {
+            date: "2026-12-02".to_owned(),
+            session: "session:nab13-test".to_owned(),
+            at_version: "v1".to_owned(),
+            result: RereadResult::Confirmed,
+            note: "read primary text directly".to_owned(),
+            record: "ledger:r-u-check".to_owned(),
+        };
+        let digest = reread_digest(&u_src.id, &rr);
+        let upgraded_ok = format!(
+            r#"{mutated_u_to_s}
+  [[source.reread]]
+  date = "2026-12-02"
+  session = "session:nab13-test"
+  at_version = "v1"
+  result = "confirmed"
+  note = "read primary text directly"
+  record = "ledger:r-u-check"
+
+[history]
+reread_digests = ["{digest}"]
+"#
+        );
+        let parsed_ok = parse_str(&upgraded_ok, "u_to_s_ok.toml", &LoadOptions::default())
+            .expect("upgraded TOML with confirmed reread parses cleanly");
+        check_marks_match_frozen_list(&parsed_ok, std::slice::from_ref(u_row))
+            .expect("confirmed reread must allow raising mark above frozen U");
+    }
+
+    #[test]
+    fn versioned_readings_do_not_merge() {
+        let reg = load_live_register();
+        let src = find_by_locator(&reg, "https://arxiv.org/abs/2510.25850");
+        assert!(src.locator_derived);
+        assert_eq!(
+            src.readings.len(),
+            2,
+            "arXiv 2510.25850 must keep separate version 2 and version 3 readings"
+        );
+
+        let versions: BTreeSet<&str> = src.readings.iter().map(|r| r.version.as_str()).collect();
+        assert_eq!(versions, BTreeSet::from(["2", "3"]));
+        for r in &src.readings {
+            assert_eq!(r.mark, ReadingMark::P);
+        }
+
+        // `#minutes-and-dollars` resolves uniquely to version 2.
+        let r_dollars = resolve_versioned_citation(src, "#minutes-and-dollars", None)
+            .expect("#minutes-and-dollars must resolve uniquely");
+        assert_eq!(r_dollars.version, "2");
+        let r_dollars_v2 = resolve_versioned_citation(src, "#minutes-and-dollars", Some("2"))
+            .expect("#minutes-and-dollars must resolve against version 2");
+        assert_eq!(r_dollars_v2.version, "2");
+
+        // `#per-round-wall-clock` resolves uniquely to version 3.
+        let r_wall = resolve_versioned_citation(src, "#per-round-wall-clock", Some("3"))
+            .expect("#per-round-wall-clock must resolve against version 3");
+        assert_eq!(r_wall.version, "3");
+
+        // Negative control 1: citing `#minutes-and-dollars` against version 3 MUST fail.
+        let err_v3 = resolve_versioned_citation(src, "#minutes-and-dollars", Some("3"))
+            .expect_err("dollars figure cited against version 3 must fail");
+        assert!(
+            err_v3.contains("version `2`, not requested version `3`"),
+            "unexpected error: {err_v3}"
+        );
+
+        // Negative control 2: merging both claims onto one reading without distinct versions fails.
+        let merged = format!(
+            r#"schema = "frob.sources/1"
+read_on_default = "2026-11-21"
+local_root = "/Users/jemanuel/projects/"
+
+[[source]]
+id = "SRC-PUB-069"
+kind = "public"
+topic = "{TOPIC_1}"
+title = "arXiv 2510.25850 merged"
+locator = "https://arxiv.org/abs/2510.25850"
+locator_derived = true
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "P"
+  version = "3"
+  covers = "per-round wall-clock and minutes-and-dollars figure merged into v3"
+"#
+        );
+        let parsed = parse_str(&merged, "merged_v3.toml", &LoadOptions::default())
+            .expect("merged fixture parses structurally");
+        let bad_src = parsed.get("SRC-PUB-069").expect("SRC-PUB-069");
+        let err_merged = resolve_versioned_citation(bad_src, "#minutes-and-dollars", Some("2"))
+            .expect_err("merged v3 reading must not satisfy version 2 citation");
+        assert!(err_merged.contains("version `3`, not requested version `2`"));
+    }
+
+    #[test]
+    fn derived_ratio() {
+        let reg = load_live_register();
+
+        // Verify 1/(1 - 0.674) = 3.06748... stored as 3.07 with how = "derived" on arXiv 2606.07424.
+        let src_share = find_by_locator(&reg, "https://arxiv.org/abs/2606.07424");
+        assert_eq!(src_share.readings.len(), 1);
+        assert_eq!(src_share.readings[0].mark, ReadingMark::P);
+        let figs = &src_share.readings[0].figures;
+        let raw_pct = figs
+            .iter()
+            .find(|f| f.value == "67.4")
+            .expect("67.4% raw-text figure on arXiv 2606.07424");
+        assert_eq!(raw_pct.how, FigureHow::RawText);
+        assert_eq!(raw_pct.unit, "%");
+
+        let ratio_fig = figs
+            .iter()
+            .find(|f| f.value == "3.07")
+            .expect("3.07 derived ratio figure on arXiv 2606.07424");
+        assert_eq!(ratio_fig.how, FigureHow::Derived);
+        let pct_val: f64 = raw_pct.value.parse().expect("67.4 parses as f64");
+        let computed = 1.0 / (1.0 - pct_val / 100.0);
+        assert!(
+            (computed - 3.067_484_662_576_687).abs() < 1e-12,
+            "1/(1 - 0.674) must equal 3.06748..., got {computed}"
+        );
+        assert_eq!(format!("{computed:.2}"), ratio_fig.value);
+
+        // Verify the remaining six table rows are all typed figures on their exact sources.
+        let src_cluster = find_by_locator(&reg, "https://arxiv.org/html/2505.21665");
+        assert_eq!(src_cluster.readings[0].mark, ReadingMark::P);
+        assert!(
+            src_cluster.readings[0]
+                .figures
+                .iter()
+                .any(|f| f.value.contains("780"))
+        );
+        assert!(
+            src_cluster.readings[0]
+                .figures
+                .iter()
+                .any(|f| f.value == "78")
+        );
+
+        let src_acc = find_by_locator(&reg, "https://ar5iv.labs.arxiv.org/html/2305.07766");
+        assert_eq!(src_acc.readings[0].mark, ReadingMark::S);
+        assert!(
+            src_acc.readings[0]
+                .figures
+                .iter()
+                .any(|f| f.value == "77.7" && f.unit.contains("300"))
+        );
+
+        let src_abs = find_by_locator(&reg, "https://arxiv.org/abs/2604.10351");
+        assert_eq!(src_abs.readings[0].mark, ReadingMark::P);
+        assert!(
+            src_abs.readings[0]
+                .figures
+                .iter()
+                .any(|f| f.value.contains("46%") && f.value.contains("75%"))
+        );
+
+        // Three "as in the paper" rows leave `value` empty (`""`) for the first re-read to fill.
+        for (locator, expected_fig_name) in [
+            (
+                "https://arxiv.org/html/2409.06366v4",
+                "robot_and_step_counts",
+            ),
+            (
+                "https://arxiv.org/html/2505.05753v2",
+                "step_and_device_counts",
+            ),
+            (
+                "https://arxiv.org/html/2511.19204v3",
+                "hardware_and_sample_counts",
+            ),
+        ] {
+            let s = find_by_locator(&reg, locator);
+            let p_reading = s
+                .readings
+                .iter()
+                .find(|r| r.mark == ReadingMark::P)
+                .expect("split source must have a P reading");
+            let fig = p_reading
+                .figures
+                .iter()
+                .find(|f| f.name == expected_fig_name)
+                .expect("typed figure row must exist on P reading");
+            assert_eq!(
+                fig.value, "",
+                "{locator} figure `{expected_fig_name}` must leave value empty for first re-read"
+            );
+            assert_eq!(fig.how, FigureHow::RawText);
+        }
+    }
+
+    #[test]
+    fn asset_licences_unverified() {
+        let reg = load_live_register();
+        let asset_set: BTreeSet<&str> = ASSET_COLLECTIONS.iter().copied().collect();
+        let mut seen_assets: BTreeSet<&str> = BTreeSet::new();
+
+        for s in topic_sources(&reg) {
+            if asset_set.contains(s.locator.as_str()) {
+                seen_assets.insert(s.locator.as_str());
+                assert_eq!(s.topic, TOPIC_9);
+                assert_eq!(
+                    s.licence, "unknown",
+                    "asset collection {} must carry licence=\"unknown\"",
+                    s.id
+                );
+                assert!(
+                    !s.licence_verified,
+                    "asset collection {} must carry licence_verified=false",
+                    s.id
+                );
+            } else {
+                assert_eq!(
+                    s.licence, "n/a",
+                    "non-asset NAB-13 record {} must carry licence=\"n/a\"",
+                    s.id
+                );
+            }
+        }
+        assert_eq!(seen_assets.len(), 5);
+        assert_eq!(seen_assets, asset_set);
+    }
+
+    #[test]
+    fn no_url_is_fabricated() {
+        let reg = load_live_register();
+        check_no_url_is_fabricated(&reg)
+            .expect("every NAB-13 URL must appear verbatim or derive from NAB-13 text");
+
+        // Negative control: a fabricated URL in a NAB-13 topic fails check_no_url_is_fabricated.
+        let fabricated = format!(
+            r#"schema = "frob.sources/1"
+read_on_default = "2026-11-21"
+local_root = "/Users/jemanuel/projects/"
+
+[[source]]
+id = "SRC-PUB-999"
+kind = "public"
+topic = "{TOPIC_8}"
+title = "Fabricated contact paper"
+locator = "https://arxiv.org/abs/9999.99999"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "invented URL"
+"#
+        );
+        let parsed = parse_str(
+            &fabricated,
+            "fabricated_nab13.toml",
+            &LoadOptions::default(),
+        )
+        .expect("fabricated fixture parses structurally");
+        let err = check_no_url_is_fabricated(&parsed)
+            .expect_err("fabricated URL must fail no_url_is_fabricated");
+        assert!(err.contains("fabricated or unrecognized URL"));
     }
 }

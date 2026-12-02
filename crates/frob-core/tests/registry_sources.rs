@@ -767,4 +767,41 @@ licence = "n/a"
     let rec_ver = reg_ver.get("SRC-PUB-021").expect("SRC-PUB-021");
     assert_eq!(rec_ver.readings[0].version, "");
     assert_eq!(rec_ver.readings[1].version, "1.8.0");
+
+    // 8. Typed figure with empty `value = ""` loads cleanly (NAB-13: value filled on first re-read),
+    // while empty `name = ""` still fails schema validation.
+    let empty_fig_val = format!(
+        r#"{HEADER}
+[[source]]
+id = "SRC-PUB-064"
+kind = "public"
+topic = "Training time, sampling control and agent-driven design loops"
+title = "arXiv 2511.19204v3"
+locator = "https://arxiv.org/html/2511.19204v3"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "hardware and sample counts"
+  figures = [
+    {{ name = "hardware_and_sample_counts", value = "", unit = "count", hardware = "n/a", how = "raw-text" }}
+  ]
+"#
+    );
+    let reg_empty_val = load(&write_temp_sources("empty-fig-value", &empty_fig_val))
+        .expect("empty figure value loads cleanly for NAB-13");
+    let fig = &reg_empty_val
+        .get("SRC-PUB-064")
+        .expect("SRC-PUB-064")
+        .readings[0]
+        .figures[0];
+    assert_eq!(fig.name, "hardware_and_sample_counts");
+    assert_eq!(fig.value, "");
+    let empty_fig_name = empty_fig_val.replace("hardware_and_sample_counts", "");
+    assert_eq!(
+        load(&write_temp_sources("empty-fig-name", &empty_fig_name))
+            .unwrap_err()
+            .code,
+        SourceErrorCode::Schema
+    );
 }

@@ -174,7 +174,7 @@
                     "additionalProperties": false,
                     "properties": {
                       "name": { "type": "string", "minLength": 1 },
-                      "value": { "type": "string", "minLength": 1 },
+                      "value": { "type": "string", "description": "Figure value string; empty when plan-time record named what was read without restating the value (filled on first re-read)." },
                       "unit": { "type": "string", "default": "" },
                       "hardware": { "type": "string", "default": "" },
                       "how": {

@@ -9,21 +9,30 @@ An external number is a FACT about its source, never about FrankenRobotics. Ever
 | Kind | Sources |
 |---|---:|
 | `local` | 195 |
-| `public` | 61 |
+| `public` | 167 |
 | `reference` | 43 |
 | `plan-check` | 25 |
 | `machine` | 1 |
 | `planning-record` | 5 |
-| **Total** | **330** |
+| **Total** | **436** |
 
 ## Counts by Topic
 
 | Topic | Sources |
 |---|---:|
+| `Estimation and gradients through contact` | 4 |
+| `Family policies, inheritance, rank agreement and population co-design` | 26 |
 | `GPU toolchains, arithmetic and hardware` | 17 |
+| `Gait orbits, continuation and certificates for control` | 13 |
 | `Genesis, ManiSkill, Drake` | 8 |
+| `Mission queries, co-design, synthesis and region certificates` | 8 |
 | `MuJoCo, MJX, MuJoCo Warp, Playground, mjlab` | 18 |
 | `Newton, Warp, Isaac Lab, Isaac Sim` | 18 |
+| `Reality, calibration, structure and living worlds` | 12 |
+| `Robot models and scene assets` | 7 |
+| `Studies, rare events, requirements and attribution` | 16 |
+| `Symmetry, equivariance and geometric-algebra policies` | 11 |
+| `Training time, sampling control and agent-driven design loops` | 9 |
 | `asupersync` | 5 |
 | `fastmcp_rust` | 15 |
 | `franken_lean` | 11 |
@@ -48,11 +57,11 @@ An external number is a FACT about its source, never about FrankenRobotics. Ever
 
 | Effective Mark | Readings | Sources (Weakest) |
 |---|---:|---:|
-| `P` | 251 | 248 |
-| `S` (incl. 29 raw `F`) | 39 | 39 |
+| `P` | 269 | 262 |
+| `S` (incl. 95 raw `F`) | 129 | 129 |
 | `R` | 0 | 0 |
 | `M` | 43 | 43 |
-| `U` | 0 | 0 |
+| `U` | 2 | 2 |
 
 ## Unlocated Sources
 
@@ -72,6 +81,9 @@ An external number is a FACT about its source, never about FrankenRobotics. Ever
 - `SRC-PUB-041`: ManiSkill advanced.md at v3.0.1
 - `SRC-PUB-044`: Drake header at v1.58.0
 - `SRC-PUB-052`: Apple support page 128107
+- `SRC-PUB-099`: A symmetry library's README
+- `SRC-PUB-166`: RoboBenchMart (retail-scene generator)
+- `SRC-PUB-167`: MarketGen (retail-scene generator)
 - `SRC-REF-01`: Featherstone, Rigid Body Dynamics Algorithms
 - `SRC-REF-02`: Park, Bobrow and Ploen on Lie-group robot dynamics
 - `SRC-REF-03`: Murray, Li and Sastry
@@ -379,6 +391,98 @@ An external number is a FACT about its source, never about FrankenRobotics. Ever
 - `SRC-PUB-059` (mark `F`): arXiv:2109.06976 PDF
 - `SRC-PUB-060` (mark `F`): Giftthaler et al. PDF
 - `SRC-PUB-061` (mark `F`): Rosa and Lynch PDF
+- `SRC-PUB-062` (mark `F`): massively parallel locomotion training time (Rudin et al.)
+- `SRC-PUB-063` (mark `S`): sampling-based model predictive control overview
+- `SRC-PUB-065` (mark `S`): elsewhere
+- `SRC-PUB-067` (mark `S`): sampling control benchmarks
+- `SRC-PUB-068` (mark `U`): no reading mark recorded at plan time
+- `SRC-PUB-070` (mark `F`): evolutionary and RL training budgets
+- `SRC-PUB-071` (mark `F`): elsewhere
+- `SRC-PUB-072` (mark `S`): cross-embodiment policy transfer
+- `SRC-PUB-073` (mark `F`): multi-morphology family policy
+- `SRC-PUB-074` (mark `F`): morphology-conditioned control policy
+- `SRC-PUB-075` (mark `F`): elsewhere
+- `SRC-PUB-076` (mark `F`): cross-morphology transfer
+- `SRC-PUB-077` (mark `F`): family policy architecture
+- `SRC-PUB-078` (mark `F`): policy inheritance across bodies
+- `SRC-PUB-079` (mark `F`): morphology transfer and co-design
+- `SRC-PUB-080` (mark `F`): family policy scaling
+- `SRC-PUB-081` (mark `F`): policy transfer and rank agreement
+- `SRC-PUB-083` (mark `F`): loss of plasticity in continual learning
+- `SRC-PUB-084` (mark `F`): plasticity and policy inheritance
+- `SRC-PUB-085` (mark `F`): plasticity and fine-tuning dynamics
+- `SRC-PUB-086` (mark `F`): continual adaptation across designs
+- `SRC-PUB-087` (mark `F`): population co-design
+- `SRC-PUB-088` (mark `F`): co-design rank agreement
+- `SRC-PUB-089` (mark `F`): population-based morphology and control co-design
+- `SRC-PUB-090` (mark `F`): population co-design search
+- `SRC-PUB-091` (mark `F`): co-design evaluation surrogates
+- `SRC-PUB-094` (mark `F`): population policy reuse
+- `SRC-PUB-095` (mark `F`): co-design search and policy transfer
+- `SRC-PUB-096` (mark `S`): chaos in learned continuous control
+- `SRC-PUB-097` (mark `F`): morphological symmetry in robot learning
+- `SRC-PUB-098` (mark `F`): symmetry and gait classification
+- `SRC-PUB-100` (mark `F`): equivariant policy architecture
+- `SRC-PUB-101` (mark `F`): equivariant reinforcement learning
+- `SRC-PUB-102` (mark `F`): symmetry-aware robot control
+- `SRC-PUB-103` (mark `F`): geometric-algebra neural networks
+- `SRC-PUB-104` (mark `F`): geometric-algebra policy representations
+- `SRC-PUB-105` (mark `F`): equivariant continuous control
+- `SRC-PUB-106` (mark `F`): geometric algebra equivariance
+- `SRC-PUB-107` (mark `F`): equivariant policies on articulated robots
+- `SRC-PUB-108` (mark `F`): hybrid zero dynamics gait optimization (Hereid et al.)
+- `SRC-PUB-109` (mark `F`): gait library optimization (Ma, Hamed, Ames)
+- `SRC-PUB-110` (mark `F`): numerical continuation of gait orbits (Raff, Flaßkamp, Remy)
+- `SRC-PUB-111` (mark `F`): bipedal gait generation and feedback control (Gong et al.)
+- `SRC-PUB-112` (mark `F`): quadruped dynamic locomotion orbits (Ma and Ames)
+- `SRC-PUB-113` (mark `F`): funnel libraries and SOS stability certificates
+- `SRC-PUB-114` (mark `F`): Lyapunov and region-of-attraction certificates
+- `SRC-PUB-115` (mark `F`): polynomial control certificates
+- `SRC-PUB-116` (mark `F`): verified control certificates
+- `SRC-PUB-117` (mark `F`): control barrier and stability certificates
+- `SRC-PUB-118` (mark `F`): neural Lyapunov / control certificates
+- `SRC-PUB-119` (mark `F`): barrier certificate synthesis
+- `SRC-PUB-120` (mark `F`): contraction and certificate verification
+- `SRC-PUB-121` (mark `F`): monotone co-design (abstract record; shared bracket with PDF)
+- `SRC-PUB-122` (mark `F`): monotone co-design (PDF record; shared bracket with abstract)
+- `SRC-PUB-123` (mark `F`): co-design and task-space synthesis
+- `SRC-PUB-124` (mark `F`): mission query and region certificates
+- `SRC-PUB-125` (mark `F`): in part (joint design and motion optimization via IFT)
+- `SRC-PUB-126` (mark `F`): workspace and region certification (Chablat, Wenger, Merlet)
+- `SRC-PUB-127` (mark `F`): linkage kinematic synthesis (Plecnik and Fearing)
+- `SRC-PUB-128` (mark `F`): linkage universality theorem
+- `SRC-PUB-131` (mark `S`): rare-event evaluation in robotics
+- `SRC-PUB-132` (mark `S`): adaptive importance sampling for rare events
+- `SRC-PUB-133` (mark `S`): rare-event risk estimation
+- `SRC-PUB-135` (mark `S`): rare-event failure estimation
+- `SRC-PUB-136` (mark `S`): causal models of robot failures
+- `SRC-PUB-137` (mark `S`): temporal requirements and monitoring
+- `SRC-PUB-138` (mark `S`): requirements and falsification studies
+- `SRC-PUB-139` (mark `S`): failure attribution and requirements
+- `SRC-PUB-140` (mark `S`): statistical study methodology
+- `SRC-PUB-141` (mark `S`): statistical evaluation of RL policies
+- `SRC-PUB-142` (mark `S`): variance reduction and attribution
+- `SRC-PUB-143` (mark `S`): 77.7% accuracy over 300 samples
+- `SRC-PUB-144` (mark `S`): study attribution and diagnostics
+- `SRC-PUB-146` (mark `F`): sim-to-real calibration
+- `SRC-PUB-147` (mark `F`): sim-to-real structural transfer
+- `SRC-PUB-148` (mark `F`): calibration and reality-gap evaluation
+- `SRC-PUB-149` (mark `S`): conformal prediction (abstract record; shared bracket with HTML v6)
+- `SRC-PUB-150` (mark `S`): conformal prediction (HTML v6 record; shared bracket with abstract)
+- `SRC-PUB-151` (mark `S`): calibration bounds
+- `SRC-PUB-152` (mark `S`): simulation-to-reality evaluation protocol
+- `SRC-PUB-153` (mark `U`): no reading mark recorded at plan time
+- `SRC-PUB-154` (mark `S`): structural topology and world simulation
+- `SRC-PUB-156` (mark `S`): living worlds and persistent environments
+- `SRC-PUB-157` (mark `F`): state estimation through contact
+- `SRC-PUB-158` (mark `F`): differentiable physics through contact
+- `SRC-PUB-159` (mark `F`): gradients through rigid-body contact
+- `SRC-PUB-160` (mark `F`): contact smoothing and gradient estimation
+- `SRC-PUB-161` (mark `F`): robot model asset collection (licence unverified at plan time)
+- `SRC-PUB-162` (mark `F`): procedural 3D scene generator and asset collection (licence unverified at plan time)
+- `SRC-PUB-163` (mark `F`): household simulation scenes and asset collection (licence unverified at plan time)
+- `SRC-PUB-164` (mark `F`): Habitat Synthetic Scenes Dataset (licence unverified at plan time)
+- `SRC-PUB-165` (mark `F`): Habitat-Matterport 3D scene dataset (licence unverified at plan time)
 - `SRC-REF-01` (mark `M`): spatial-algebra rigid-body dynamics algorithms (ABA, RNEA, CRBA)
 - `SRC-REF-02` (mark `M`): Lie-group formulation of rigid-body robot dynamics
 - `SRC-REF-03` (mark `M`): screw theory, product of exponentials, and robotic manipulation kinematics and dynamics

@@ -1,0 +1,115 @@
+# Frozen plan-time bracket and reading marks for NAB-13 (Appendix H.3, topics 5-13).
+# Columns (tab-separated): source_id, topic, reading_index, bracket_id, bracket_mark, reading_mark, locator
+# Counts: 98 URLs (7, 25, 10, 13, 8, 14, 12, 4, 5), 4 derived arXiv, 1 derived scheme-less, 3 unlocated (106 records);
+# 102 brackets (15 P, 63 F, 22 S, 2 U); 110 readings (11, 28, 11, 13, 8, 16, 12, 4, 7: 18 P, 66 F, 24 S, 2 U).
+# A stronger mark in registries/sources.toml is accepted only with an append-only [[source.reread]] with result = "confirmed".
+SRC-PUB-062	Training time, sampling control and agent-driven design loops	0	R001	F	F	https://arxiv.org/pdf/2109.11978
+SRC-PUB-063	Training time, sampling control and agent-driven design loops	0	R002	S	S	https://arxiv.org/html/2409.15610v1
+SRC-PUB-064	Training time, sampling control and agent-driven design loops	0	R003	P	P	https://raw.githubusercontent.com/LeCAR-Lab/dial-mpc/main/dial_mpc/examples/
+SRC-PUB-065	Training time, sampling control and agent-driven design loops	0	R004	P	P	https://arxiv.org/html/2511.19204v3
+SRC-PUB-065	Training time, sampling control and agent-driven design loops	1	R004	P	S	https://arxiv.org/html/2511.19204v3
+SRC-PUB-066	Training time, sampling control and agent-driven design loops	0	R005	P	P	https://ar5iv.labs.arxiv.org/html/2212.00541
+SRC-PUB-067	Training time, sampling control and agent-driven design loops	0	R006	S	S	https://arxiv.org/html/2409.10469v1
+SRC-PUB-068	Training time, sampling control and agent-driven design loops	0	R007	U	U	https://arxiv.org/abs/2610.14064
+SRC-PUB-069	Training time, sampling control and agent-driven design loops	0	R008	P	P	https://arxiv.org/abs/2510.25850
+SRC-PUB-069	Training time, sampling control and agent-driven design loops	1	R008	P	P	https://arxiv.org/abs/2510.25850
+SRC-PUB-070	Training time, sampling control and agent-driven design loops	0	R009	F	F	https://arxiv.org/abs/1803.07055
+SRC-PUB-071	Family policies, inheritance, rank agreement and population co-design	0	R010	P	P	https://arxiv.org/html/2409.06366v4
+SRC-PUB-071	Family policies, inheritance, rank agreement and population co-design	1	R010	P	F	https://arxiv.org/html/2409.06366v4
+SRC-PUB-072	Family policies, inheritance, rank agreement and population co-design	0	R011	S	S	https://arxiv.org/abs/2610.07597
+SRC-PUB-073	Family policies, inheritance, rank agreement and population co-design	0	R012	F	F	https://arxiv.org/html/2508.03660
+SRC-PUB-074	Family policies, inheritance, rank agreement and population co-design	0	R013	F	F	https://ar5iv.labs.arxiv.org/html/2203.11931
+SRC-PUB-075	Family policies, inheritance, rank agreement and population co-design	0	R014	P	P	https://arxiv.org/html/2505.05753v2
+SRC-PUB-075	Family policies, inheritance, rank agreement and population co-design	1	R014	P	F	https://arxiv.org/html/2505.05753v2
+SRC-PUB-076	Family policies, inheritance, rank agreement and population co-design	0	R015	F	F	https://arxiv.org/html/2509.23745v1
+SRC-PUB-077	Family policies, inheritance, rank agreement and population co-design	0	R016	F	F	https://arxiv.org/html/2602.05791v3
+SRC-PUB-078	Family policies, inheritance, rank agreement and population co-design	0	R017	F	F	https://arxiv.org/abs/2507.22653v2
+SRC-PUB-079	Family policies, inheritance, rank agreement and population co-design	0	R018	F	F	https://ar5iv.labs.arxiv.org/html/2207.11773
+SRC-PUB-080	Family policies, inheritance, rank agreement and population co-design	0	R019	F	F	https://arxiv.org/html/2512.00971
+SRC-PUB-081	Family policies, inheritance, rank agreement and population co-design	0	R020	F	F	https://www.arxiv.org/abs/2510.08768
+SRC-PUB-082	Family policies, inheritance, rank agreement and population co-design	0	R021	P	P	https://arxiv.org/abs/2611.02462
+SRC-PUB-083	Family policies, inheritance, rank agreement and population co-design	0	R022	F	F	https://pmc.ncbi.nlm.nih.gov/articles/PMC11338828/
+SRC-PUB-084	Family policies, inheritance, rank agreement and population co-design	0	R023	F	F	https://arxiv.org/html/2604.15854
+SRC-PUB-085	Family policies, inheritance, rank agreement and population co-design	0	R024	F	F	https://arxiv.org/html/2309.13099
+SRC-PUB-086	Family policies, inheritance, rank agreement and population co-design	0	R025	F	F	https://arxiv.org/html/2608.23100
+SRC-PUB-087	Family policies, inheritance, rank agreement and population co-design	0	R026	F	F	https://arxiv.org/html/2606.00702
+SRC-PUB-088	Family policies, inheritance, rank agreement and population co-design	0	R027	F	F	https://arxiv.org/abs/2502.10862
+SRC-PUB-089	Family policies, inheritance, rank agreement and population co-design	0	R028	F	F	https://ar5iv.labs.arxiv.org/html/2003.04276
+SRC-PUB-090	Family policies, inheritance, rank agreement and population co-design	0	R029	F	F	https://arxiv.org/html/2503.05696v4
+SRC-PUB-091	Family policies, inheritance, rank agreement and population co-design	0	R030	F	F	https://arxiv.org/abs/2210.02750
+SRC-PUB-092	Family policies, inheritance, rank agreement and population co-design	0	R031	P	P	https://arxiv.org/html/2505.21665
+SRC-PUB-093	Family policies, inheritance, rank agreement and population co-design	0	R032	P	P	https://arxiv.org/abs/2606.07424
+SRC-PUB-094	Family policies, inheritance, rank agreement and population co-design	0	R033	F	F	https://arxiv.org/html/2411.16206v2
+SRC-PUB-095	Family policies, inheritance, rank agreement and population co-design	0	R034	F	F	https://arxiv.org/abs/2310.15418
+SRC-PUB-096	Family policies, inheritance, rank agreement and population co-design	0	R035	S	S	https://arxiv.org/html/2410.10674v1
+SRC-PUB-097	Symmetry, equivariance and geometric-algebra policies	0	R036	F	F	https://arxiv.org/abs/2402.15552
+SRC-PUB-098	Symmetry, equivariance and geometric-algebra policies	0	R037	F	F	https://www.doi.org/10.1038/44416
+SRC-PUB-099	Symmetry, equivariance and geometric-algebra policies	0	R038	P	P	
+SRC-PUB-100	Symmetry, equivariance and geometric-algebra policies	0	R039	F	F	https://arxiv.org/html/2507.05695v4
+SRC-PUB-101	Symmetry, equivariance and geometric-algebra policies	0	R040	F	F	https://ar5iv.labs.arxiv.org/html/2010.01856
+SRC-PUB-102	Symmetry, equivariance and geometric-algebra policies	0	R041	F	F	https://ar5iv.labs.arxiv.org/html/2408.06316
+SRC-PUB-103	Symmetry, equivariance and geometric-algebra policies	0	R042	F	F	https://ar5iv.labs.arxiv.org/html/2305.18951
+SRC-PUB-104	Symmetry, equivariance and geometric-algebra policies	0	R043	F	F	https://arxiv.org/html/2410.23179v2
+SRC-PUB-105	Symmetry, equivariance and geometric-algebra policies	0	R044	F	F	https://arxiv.org/html/2403.17320
+SRC-PUB-106	Symmetry, equivariance and geometric-algebra policies	0	R045	F	F	https://arxiv.org/abs/2305.18415
+SRC-PUB-107	Symmetry, equivariance and geometric-algebra policies	0	R046	F	F	https://arxiv.org/html/2512.00727v1
+SRC-PUB-108	Gait orbits, continuation and certificates for control	0	R047	F	F	https://arxiv.org/pdf/1807.06614
+SRC-PUB-109	Gait orbits, continuation and certificates for control	0	R048	F	F	https://arxiv.org/pdf/1909.08124
+SRC-PUB-110	Gait orbits, continuation and certificates for control	0	R049	F	F	https://arxiv.org/pdf/2410.09512
+SRC-PUB-111	Gait orbits, continuation and certificates for control	0	R050	F	F	https://arxiv.org/pdf/1809.07279
+SRC-PUB-112	Gait orbits, continuation and certificates for control	0	R051	F	F	https://arxiv.org/pdf/1909.08560
+SRC-PUB-113	Gait orbits, continuation and certificates for control	0	R052	F	F	https://groups.csail.mit.edu/robotics-center/public_papers/Majumdar14a.pdf
+SRC-PUB-114	Gait orbits, continuation and certificates for control	0	R053	F	F	https://arxiv.org/pdf/1010.2247
+SRC-PUB-115	Gait orbits, continuation and certificates for control	0	R054	F	F	https://arxiv.org/pdf/1601.04037
+SRC-PUB-116	Gait orbits, continuation and certificates for control	0	R055	F	F	https://arxiv.org/pdf/2404.07956
+SRC-PUB-117	Gait orbits, continuation and certificates for control	0	R056	F	F	https://arxiv.org/pdf/2006.09921
+SRC-PUB-118	Gait orbits, continuation and certificates for control	0	R057	F	F	https://arxiv.org/pdf/1909.09693
+SRC-PUB-119	Gait orbits, continuation and certificates for control	0	R058	F	F	https://arxiv.org/pdf/2011.00032
+SRC-PUB-120	Gait orbits, continuation and certificates for control	0	R059	F	F	https://arxiv.org/pdf/2109.09047
+SRC-PUB-121	Mission queries, co-design, synthesis and region certificates	0	R060	F	F	https://arxiv.org/abs/1512.08055
+SRC-PUB-122	Mission queries, co-design, synthesis and region certificates	0	R060	F	F	https://arxiv.org/pdf/1512.08055
+SRC-PUB-123	Mission queries, co-design, synthesis and region certificates	0	R061	F	F	https://arxiv.org/pdf/2011.10756
+SRC-PUB-124	Mission queries, co-design, synthesis and region certificates	0	R062	F	F	https://arxiv.org/pdf/2103.04660
+SRC-PUB-125	Mission queries, co-design, synthesis and region certificates	0	R063	F	F	https://la.disneyresearch.com/wp-content/uploads/Joint-Optimization-of-Robot-Design-and-Motion-Parameters-using-the-Implicit-Function-Theorem-Paper.pdf
+SRC-PUB-126	Mission queries, co-design, synthesis and region certificates	0	R064	F	F	https://arxiv.org/pdf/0705.1284
+SRC-PUB-127	Mission queries, co-design, synthesis and region certificates	0	R065	F	F	https://ptolemy.berkeley.edu/projects/robotics/~ronf/PAPERS/mplecnik-idetc16.pdf
+SRC-PUB-128	Mission queries, co-design, synthesis and region certificates	0	R066	F	F	https://arxiv.org/abs/math/9803150
+SRC-PUB-129	Studies, rare events, requirements and attribution	0	R067	P	P	https://arxiv.org/abs/2603.13616
+SRC-PUB-130	Studies, rare events, requirements and attribution	0	R067	P	P	https://arxiv.org/abs/2503.10966
+SRC-PUB-131	Studies, rare events, requirements and attribution	0	R068	S	S	https://arxiv.org/html/2405.15771v2
+SRC-PUB-132	Studies, rare events, requirements and attribution	0	R069	S	S	https://ar5iv.labs.arxiv.org/html/2008.10581
+SRC-PUB-133	Studies, rare events, requirements and attribution	0	R070	S	S	https://arxiv.org/abs/1811.00145
+SRC-PUB-134	Studies, rare events, requirements and attribution	0	R071	P	P	https://arxiv.org/pdf/2003.07739
+SRC-PUB-135	Studies, rare events, requirements and attribution	0	R072	S	S	https://arxiv.org/abs/1505.02674
+SRC-PUB-136	Studies, rare events, requirements and attribution	0	R073	S	S	https://ar5iv.arxiv.org/html/2204.04483
+SRC-PUB-137	Studies, rare events, requirements and attribution	0	R074	S	S	https://arxiv.org/html/2312.04528v2
+SRC-PUB-138	Studies, rare events, requirements and attribution	0	R075	S	S	https://ar5iv.arxiv.org/html/2201.09863
+SRC-PUB-139	Studies, rare events, requirements and attribution	0	R076	S	S	https://ar5iv.labs.arxiv.org/html/2302.14545
+SRC-PUB-140	Studies, rare events, requirements and attribution	0	R077	S	S	https://arxiv.org/abs/2510.00225
+SRC-PUB-141	Studies, rare events, requirements and attribution	0	R078	S	S	https://ar5iv.labs.arxiv.org/html/2110.00339
+SRC-PUB-142	Studies, rare events, requirements and attribution	0	R079	S	S	https://ar5iv.labs.arxiv.org/html/2111.12679
+SRC-PUB-143	Studies, rare events, requirements and attribution	0	R080	S	S	https://ar5iv.labs.arxiv.org/html/2305.07766
+SRC-PUB-144	Studies, rare events, requirements and attribution	0	R081	S	S	https://arxiv.org/abs/2607.00442
+SRC-PUB-145	Reality, calibration, structure and living worlds	0	R082	P	P	https://arxiv.org/abs/2604.10351
+SRC-PUB-146	Reality, calibration, structure and living worlds	0	R083	F	F	https://arxiv.org/abs/2503.01255
+SRC-PUB-147	Reality, calibration, structure and living worlds	0	R084	F	F	https://arxiv.org/abs/2508.02194
+SRC-PUB-148	Reality, calibration, structure and living worlds	0	R085	F	F	https://arxiv.org/abs/2509.06342
+SRC-PUB-149	Reality, calibration, structure and living worlds	0	R086	S	S	https://arxiv.org/abs/2107.07511
+SRC-PUB-150	Reality, calibration, structure and living worlds	0	R086	S	S	https://arxiv.org/html/2107.07511v6
+SRC-PUB-151	Reality, calibration, structure and living worlds	0	R087	S	S	https://arxiv.org/abs/2510.04354
+SRC-PUB-152	Reality, calibration, structure and living worlds	0	R088	S	S	https://suresim-robot-eval.github.io
+SRC-PUB-153	Reality, calibration, structure and living worlds	0	R089	U	U	https://arxiv.org/abs/2202.13415
+SRC-PUB-154	Reality, calibration, structure and living worlds	0	R090	S	S	https://arxiv.org/html/2606.26643v1
+SRC-PUB-155	Reality, calibration, structure and living worlds	0	R091	P	P	https://www.atlantis-press.com/article/15203.pdf
+SRC-PUB-156	Reality, calibration, structure and living worlds	0	R092	S	S	https://arxiv.org/abs/2509.19105
+SRC-PUB-157	Estimation and gradients through contact	0	R093	F	F	https://arxiv.org/abs/1410.1465
+SRC-PUB-158	Estimation and gradients through contact	0	R094	F	F	https://arxiv.org/abs/2010.14666
+SRC-PUB-159	Estimation and gradients through contact	0	R095	F	F	https://arxiv.org/abs/2202.00817
+SRC-PUB-160	Estimation and gradients through contact	0	R096	F	F	https://arxiv.org/abs/2109.05143
+SRC-PUB-161	Robot models and scene assets	0	R097	F	F	https://github.com/google-deepmind/mujoco_menagerie
+SRC-PUB-162	Robot models and scene assets	0	R098	F	F	https://github.com/princeton-vl/infinigen
+SRC-PUB-163	Robot models and scene assets	0	R099	F	F	https://github.com/robocasa/robocasa
+SRC-PUB-164	Robot models and scene assets	0	R100	F	F	https://huggingface.co/datasets/hssd/hssd-hab
+SRC-PUB-165	Robot models and scene assets	0	R101	F	F	https://aihabitat.org/datasets/hm3d/
+SRC-PUB-166	Robot models and scene assets	0	R102	P	P	
+SRC-PUB-167	Robot models and scene assets	0	R102	P	P	

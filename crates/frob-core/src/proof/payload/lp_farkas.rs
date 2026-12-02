@@ -30,12 +30,16 @@ impl DualVector {
             Self::Constant(v) => {
                 enc.tag(b"dual_const");
                 enc.usize(v.len());
-                for &r in v { r.encode_canonical(enc); }
+                for &r in v {
+                    r.encode_canonical(enc);
+                }
             }
             Self::RationalInChart(v) => {
                 enc.tag(b"dual_chart");
                 enc.usize(v.len());
-                for d in v { d.encode_canonical(enc); }
+                for d in v {
+                    d.encode_canonical(enc);
+                }
             }
         }
     }
@@ -61,7 +65,8 @@ impl LpFarkasPayload {
         if self.unit.as_str() != "N" || self.frame.origin().trim().is_empty() {
             return Err(ProofError::InvalidPayload {
                 kind,
-                detail: "the normalized force relaxation requires newtons and a named frame".to_owned(),
+                detail: "the normalized force relaxation requires newtons and a named frame"
+                    .to_owned(),
             });
         }
         if self.matrix_a.is_empty() {
@@ -106,7 +111,9 @@ impl LpFarkasPayload {
             });
         }
         if self.sign_proof.trim().is_empty() {
-            return Err(ProofError::EmptyIdentifier { field: "lp_farkas.sign_proof" });
+            return Err(ProofError::EmptyIdentifier {
+                field: "lp_farkas.sign_proof",
+            });
         }
         Ok(())
     }
@@ -116,18 +123,25 @@ impl LpFarkasPayload {
         enc.usize(self.matrix_a.len());
         for row in &self.matrix_a {
             enc.usize(row.len());
-            for &r in row { r.encode_canonical(enc); }
+            for &r in row {
+                r.encode_canonical(enc);
+            }
         }
         enc.usize(self.rhs_w.len());
         for rhs in &self.rhs_w {
             rhs.encode_canonical(enc);
         }
         enc.usize(self.capacities.len());
-        for &r in &self.capacities { r.encode_canonical(enc); }
+        for &r in &self.capacities {
+            r.encode_canonical(enc);
+        }
         self.dual_y.encode_canonical(enc);
         enc.str(&self.sign_proof);
         match &self.sign_proof_dag {
-            Some(d) => { enc.bool(true); d.encode_canonical(enc); }
+            Some(d) => {
+                enc.bool(true);
+                d.encode_canonical(enc);
+            }
             None => enc.bool(false),
         }
         self.unit.encode_canonical(enc);

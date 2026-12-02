@@ -27,11 +27,17 @@ impl SampleCoveragePayload {
             });
         }
         if self.method.trim().is_empty() {
-            return Err(ProofError::EmptyIdentifier { field: "sample_coverage.method" });
+            return Err(ProofError::EmptyIdentifier {
+                field: "sample_coverage.method",
+            });
         }
         let z = Ratio::zero();
         let one = Ratio::one();
-        if self.bound_ratio < z || self.bound_ratio > one || self.confidence < z || self.confidence > one {
+        if self.bound_ratio < z
+            || self.bound_ratio > one
+            || self.confidence < z
+            || self.confidence > one
+        {
             return Err(ProofError::InvalidPayload {
                 kind,
                 detail: "bound_ratio and confidence must lie in [0, 1]".to_owned(),

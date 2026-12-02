@@ -47,7 +47,10 @@ impl InversionRow {
     /// Final identifier segment of [`Self::trait_path`] (e.g. `"EvidenceSink"`).
     #[must_use]
     pub fn trait_name(&self) -> &'static str {
-        self.trait_path.rsplit("::").next().unwrap_or(self.trait_path)
+        self.trait_path
+            .rsplit("::")
+            .next()
+            .unwrap_or(self.trait_path)
     }
 
     /// True when `crate_name` may implement this inversion trait (the defining crate
@@ -355,7 +358,10 @@ fn parse_impl_trait_name(tokens: &[Token], impl_idx: usize) -> Option<String> {
 
     // Skip optional higher-ranked trait bound `for<...>` (e.g. `impl for<'a> Trait for Type`).
     if matches!(tokens.get(j).map(|t| &t.kind), Some(TokKind::Ident(w)) if w == "for")
-        && matches!(tokens.get(j + 1).map(|t| &t.kind), Some(TokKind::Punct('<')))
+        && matches!(
+            tokens.get(j + 1).map(|t| &t.kind),
+            Some(TokKind::Punct('<'))
+        )
     {
         j = skip_angle_group(tokens, j + 1)?;
     }

@@ -59,7 +59,10 @@ impl ExprDag {
                         });
                     }
                 }
-                ExprNode::Sum(cs) | ExprNode::Product(cs) | ExprNode::Min(cs) | ExprNode::Max(cs) => {
+                ExprNode::Sum(cs)
+                | ExprNode::Product(cs)
+                | ExprNode::Min(cs)
+                | ExprNode::Max(cs) => {
                     if cs.is_empty() {
                         return Err(ProofError::InvalidExprDag {
                             detail: format!("variadic node {idx} has zero children"),
@@ -68,7 +71,10 @@ impl ExprDag {
                     for c in cs {
                         if c.0 >= idx {
                             return Err(ProofError::InvalidExprDag {
-                                detail: format!("node {idx} references non-preceding child {}", c.0),
+                                detail: format!(
+                                    "node {idx} references non-preceding child {}",
+                                    c.0
+                                ),
                             });
                         }
                     }
@@ -155,11 +161,17 @@ impl ExprDag {
             ExprNode::Const(r) => CanonNode::Const(*r),
             ExprNode::Var { name, unit } => CanonNode::Var(name.clone(), unit.as_str().to_owned()),
             ExprNode::Sum(cs) => {
-                let kids = cs.iter().map(|c| self.canon_visit(c.0, memo, intern, out)).collect();
+                let kids = cs
+                    .iter()
+                    .map(|c| self.canon_visit(c.0, memo, intern, out))
+                    .collect();
                 CanonNode::Sum(kids)
             }
             ExprNode::Product(cs) => {
-                let kids = cs.iter().map(|c| self.canon_visit(c.0, memo, intern, out)).collect();
+                let kids = cs
+                    .iter()
+                    .map(|c| self.canon_visit(c.0, memo, intern, out))
+                    .collect();
                 CanonNode::Product(kids)
             }
             ExprNode::Neg(a) => CanonNode::Neg(self.canon_visit(a.0, memo, intern, out)),
@@ -172,11 +184,17 @@ impl ExprDag {
             ExprNode::Sqrt(a) => CanonNode::Sqrt(self.canon_visit(a.0, memo, intern, out)),
             ExprNode::Abs(a) => CanonNode::Abs(self.canon_visit(a.0, memo, intern, out)),
             ExprNode::Min(cs) => {
-                let kids = cs.iter().map(|c| self.canon_visit(c.0, memo, intern, out)).collect();
+                let kids = cs
+                    .iter()
+                    .map(|c| self.canon_visit(c.0, memo, intern, out))
+                    .collect();
                 CanonNode::Min(kids)
             }
             ExprNode::Max(cs) => {
-                let kids = cs.iter().map(|c| self.canon_visit(c.0, memo, intern, out)).collect();
+                let kids = cs
+                    .iter()
+                    .map(|c| self.canon_visit(c.0, memo, intern, out))
+                    .collect();
                 CanonNode::Max(kids)
             }
         };
@@ -223,27 +241,52 @@ impl CanonNode {
             Self::Sum(cs) => {
                 enc.tag(b"sum");
                 enc.usize(cs.len());
-                for &c in cs { enc.usize(c); }
+                for &c in cs {
+                    enc.usize(c);
+                }
             }
             Self::Product(cs) => {
                 enc.tag(b"prod");
                 enc.usize(cs.len());
-                for &c in cs { enc.usize(c); }
+                for &c in cs {
+                    enc.usize(c);
+                }
             }
-            Self::Neg(a) => { enc.tag(b"neg"); enc.usize(*a); }
-            Self::Quotient(a, b) => { enc.tag(b"quot"); enc.usize(*a); enc.usize(*b); }
-            Self::Pow(a, e) => { enc.tag(b"pow"); enc.usize(*a); enc.u32(*e); }
-            Self::Sqrt(a) => { enc.tag(b"sqrt"); enc.usize(*a); }
-            Self::Abs(a) => { enc.tag(b"abs"); enc.usize(*a); }
+            Self::Neg(a) => {
+                enc.tag(b"neg");
+                enc.usize(*a);
+            }
+            Self::Quotient(a, b) => {
+                enc.tag(b"quot");
+                enc.usize(*a);
+                enc.usize(*b);
+            }
+            Self::Pow(a, e) => {
+                enc.tag(b"pow");
+                enc.usize(*a);
+                enc.u32(*e);
+            }
+            Self::Sqrt(a) => {
+                enc.tag(b"sqrt");
+                enc.usize(*a);
+            }
+            Self::Abs(a) => {
+                enc.tag(b"abs");
+                enc.usize(*a);
+            }
             Self::Min(cs) => {
                 enc.tag(b"min");
                 enc.usize(cs.len());
-                for &c in cs { enc.usize(c); }
+                for &c in cs {
+                    enc.usize(c);
+                }
             }
             Self::Max(cs) => {
                 enc.tag(b"max");
                 enc.usize(cs.len());
-                for &c in cs { enc.usize(c); }
+                for &c in cs {
+                    enc.usize(c);
+                }
             }
         }
     }
@@ -272,7 +315,10 @@ impl ExprBuilder {
     }
 
     pub fn var(&mut self, name: impl Into<String>, unit: Unit) -> NodeId {
-        self.push(ExprNode::Var { name: name.into(), unit })
+        self.push(ExprNode::Var {
+            name: name.into(),
+            unit,
+        })
     }
 
     pub fn sum(&mut self, items: Vec<NodeId>) -> NodeId {
@@ -327,7 +373,9 @@ impl Equation {
     pub fn new(text: impl Into<String>, dag: ExprDag) -> Result<Self, ProofError> {
         let text = text.into();
         if text.trim().is_empty() {
-            return Err(ProofError::EmptyIdentifier { field: "equation.text" });
+            return Err(ProofError::EmptyIdentifier {
+                field: "equation.text",
+            });
         }
         Ok(Self { text, dag })
     }

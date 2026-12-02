@@ -16,7 +16,9 @@ impl ProductUnreachablePayload {
     pub fn validate_shape(&self) -> Result<(), ProofError> {
         let kind = "product-unreachable";
         if self.outcome_a.trim().is_empty() || self.outcome_b.trim().is_empty() {
-            return Err(ProofError::EmptyIdentifier { field: "product_unreachable.outcome" });
+            return Err(ProofError::EmptyIdentifier {
+                field: "product_unreachable.outcome",
+            });
         }
         if self.joint_enclosure.is_empty() {
             return Err(ProofError::InvalidPayload {
@@ -25,7 +27,9 @@ impl ProductUnreachablePayload {
             });
         }
         if self.coverage_argument.trim().is_empty() {
-            return Err(ProofError::EmptyIdentifier { field: "product_unreachable.coverage_argument" });
+            return Err(ProofError::EmptyIdentifier {
+                field: "product_unreachable.coverage_argument",
+            });
         }
         Ok(())
     }
@@ -35,7 +39,9 @@ impl ProductUnreachablePayload {
         enc.str(&self.outcome_a);
         enc.str(&self.outcome_b);
         enc.usize(self.joint_enclosure.len());
-        for iv in &self.joint_enclosure { iv.encode_canonical(enc); }
+        for iv in &self.joint_enclosure {
+            iv.encode_canonical(enc);
+        }
         enc.str(&self.coverage_argument);
     }
 }

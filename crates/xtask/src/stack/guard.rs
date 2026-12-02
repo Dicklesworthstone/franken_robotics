@@ -157,8 +157,7 @@ mod tests {
     };
 
     const SAMPLE_REV: &str = "d02ad9c170d5932667d15359cd362d3198ac4806";
-    const SAMPLE_HASH: &str =
-        "d3b0885b1d5bfbe09039a84ae190c40fce4ad3b0b81b5c28bf946201987462d4";
+    const SAMPLE_HASH: &str = "d3b0885b1d5bfbe09039a84ae190c40fce4ad3b0b81b5c28bf946201987462d4";
 
     fn fresh_dir(tag: &str) -> PathBuf {
         static CTR: AtomicU64 = AtomicU64::new(0);
@@ -274,10 +273,7 @@ mod tests {
     #[test]
     fn guard_refuses_asupersync_duplicate() {
         let mut with_asup = clean_sample_receipt();
-        with_asup.duplicates = vec![
-            "asupersync 0.5.0".to_owned(),
-            "asupersync 0.6.2".to_owned(),
-        ];
+        with_asup.duplicates = vec!["asupersync 0.5.0".to_owned(), "asupersync 0.6.2".to_owned()];
         let p = store_receipt("asup_dup", &with_asup);
         let err = may_record_pass(&p).expect_err("asupersync duplicate must be refused");
         assert_eq!(err.reason, GUARD_REASON_DIRTY_STACK);

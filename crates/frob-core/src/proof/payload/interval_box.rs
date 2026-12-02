@@ -60,9 +60,13 @@ impl IntervalBoxPayload {
         enc.tag(b"payload:interval-box");
         enc.blake3(self.expr_digest);
         enc.usize(self.box_bounds.len());
-        for b in &self.box_bounds { b.encode_canonical(enc); }
+        for b in &self.box_bounds {
+            b.encode_canonical(enc);
+        }
         enc.usize(self.split_set.len());
-        for v in &self.split_set { v.encode_canonical(enc); }
+        for v in &self.split_set {
+            v.encode_canonical(enc);
+        }
         self.enclosure.encode_canonical(enc);
         enc.str(self.outcome.as_str());
     }

@@ -22,7 +22,9 @@ pub use conic_farkas::ConicFarkasPayload;
 pub use finite_game::{Comparator, FiniteGamePayload};
 pub use interval_box::{BoxOutcome, IntervalBoxPayload};
 pub use lp_farkas::{DualVector, LpFarkasPayload};
-pub use lp_primal::{CellEndForces, LoadVertexWitness, LpLaw, LpPrimalPayload, vertex_force_values};
+pub use lp_primal::{
+    CellEndForces, LoadVertexWitness, LpLaw, LpPrimalPayload, vertex_force_values,
+};
 pub use monotone_transport::MonotoneTransportPayload;
 pub use partition::{PartitionCell, PartitionPayload};
 pub use product_unreachable::ProductUnreachablePayload;

@@ -15,29 +15,15 @@ use std::fmt;
 
 use crate::crate_map::{CRATE_MAP, Layer};
 use crate::stack::lock::{Foundation, StackLock};
-use crate::stack::posture::{BEDROCK_DIRECT_CRATES, DepSpec, EdgeKind, Posture, Tier, edge_allowed};
+use crate::stack::posture::{
+    BEDROCK_DIRECT_CRATES, DepSpec, EdgeKind, Posture, Tier, edge_allowed,
+};
 
 /// Complete closed set of the eighteen foundation identifiers (`§33.4`, `N33a-02`),
 /// sorted canonically.
 pub const EXPECTED_FOUNDATION_IDS: &[&str] = &[
-    "FD-ASUP",
-    "FD-CUDA",
-    "FD-F3D",
-    "FD-FDGR",
-    "FD-FFW",
-    "FD-FJAX",
-    "FD-FKER",
-    "FD-FLN",
-    "FD-FMCP",
-    "FD-FNP",
-    "FD-FSCI",
-    "FD-FSIM",
-    "FD-FSQL",
-    "FD-FSS",
-    "FD-FSYM",
-    "FD-FT",
-    "FD-FTUI",
-    "FD-FTX",
+    "FD-ASUP", "FD-CUDA", "FD-F3D", "FD-FDGR", "FD-FFW", "FD-FJAX", "FD-FKER", "FD-FLN", "FD-FMCP",
+    "FD-FNP", "FD-FSCI", "FD-FSIM", "FD-FSQL", "FD-FSS", "FD-FSYM", "FD-FT", "FD-FTUI", "FD-FTX",
 ];
 
 /// The three M1 critical-path foundations (`§33.4`, `N33a-02`).
@@ -77,7 +63,11 @@ impl LedgerError {
 
 impl fmt::Display for LedgerError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "row `{}` field `{}`: {}", self.row, self.field, self.message)
+        write!(
+            f,
+            "row `{}` field `{}`: {}",
+            self.row, self.field, self.message
+        )
     }
 }
 
@@ -140,7 +130,9 @@ pub fn validate_confinement_token(
         return Err(LedgerError::new(
             row_id,
             "confined_to",
-            format!("directory token `{token}` must be a clean repository-relative path ending in `/`"),
+            format!(
+                "directory token `{token}` must be a clean repository-relative path ending in `/`"
+            ),
         ));
     }
 
@@ -259,7 +251,10 @@ pub fn validate_ledger(lock: &StackLock) -> Result<(), Vec<LedgerError>> {
                 errors.push(LedgerError::new(
                     id,
                     "admission_gate",
-                    format!("expected `admission_gate = \"none\"`, found `{}`", row.admission_gate),
+                    format!(
+                        "expected `admission_gate = \"none\"`, found `{}`",
+                        row.admission_gate
+                    ),
                 ));
             }
         } else if row.admission_gate.is_none() {
@@ -311,11 +306,7 @@ pub fn validate_ledger(lock: &StackLock) -> Result<(), Vec<LedgerError>> {
             }
         }
 
-        if HONEST_NOTE_IDS.contains(&id)
-            && row
-                .note
-                .as_deref()
-                .is_none_or(|n| n.trim().is_empty())
+        if HONEST_NOTE_IDS.contains(&id) && row.note.as_deref().is_none_or(|n| n.trim().is_empty())
         {
             errors.push(LedgerError::new(
                 id,
@@ -398,7 +389,8 @@ mod tests {
     }
 
     fn load_repo_lock() -> StackLock {
-        lock::load(&repo_lock_path()).expect("committed franken-stack.lock must parse under N33a-03")
+        lock::load(&repo_lock_path())
+            .expect("committed franken-stack.lock must parse under N33a-03")
     }
 
     #[test]
@@ -425,7 +417,8 @@ mod tests {
              fallback = \"none\"\n\
              first_needed = \"M2\"\n"
         );
-        let parsed = parse_bytes(with_nineteenth.as_bytes()).expect("19th row parses syntactically");
+        let parsed =
+            parse_bytes(with_nineteenth.as_bytes()).expect("19th row parses syntactically");
         let errs = validate_ledger(&parsed).expect_err("19th row must fail 18-row ledger check");
         assert!(
             errs.iter().any(|e| e.row == "FD-FNX" && e.field == "id"),
@@ -458,22 +451,39 @@ mod tests {
 
         // Verify the four honest notes are present and mention their key facts.
         let fnp = lock.foundation("FD-FNP").expect("FD-FNP");
-        assert!(fnp.note.as_deref().is_some_and(|n| n.contains("f64") && n.contains("stride")));
+        assert!(
+            fnp.note
+                .as_deref()
+                .is_some_and(|n| n.contains("f64") && n.contains("stride"))
+        );
 
         let fsym = lock.foundation("FD-FSYM").expect("FD-FSYM");
-        assert!(fsym.note.as_deref().is_some_and(|n| n.contains("franken_numpy-pin") && n.contains("derive/")));
+        assert!(
+            fsym.note
+                .as_deref()
+                .is_some_and(|n| n.contains("franken_numpy-pin") && n.contains("derive/"))
+        );
 
         let ft = lock.foundation("FD-FT").expect("FD-FT");
-        assert!(ft.note.as_deref().is_some_and(|n| n.contains("Device::Metal") && n.contains("CPU")));
+        assert!(
+            ft.note
+                .as_deref()
+                .is_some_and(|n| n.contains("Device::Metal") && n.contains("CPU"))
+        );
 
         let f3d = lock.foundation("FD-F3D").expect("FD-F3D");
-        assert!(f3d.note.as_deref().is_some_and(|n| n.contains("self-contained") && n.contains("HTML")));
+        assert!(
+            f3d.note
+                .as_deref()
+                .is_some_and(|n| n.contains("self-contained") && n.contains("HTML"))
+        );
     }
 
     #[test]
     fn ledger_confinement_matches_crate_map() {
         let lock = load_repo_lock();
-        validate_confinement(&lock).expect("all confined_to tokens match the four forms and CRATE_MAP");
+        validate_confinement(&lock)
+            .expect("all confined_to tokens match the four forms and CRATE_MAP");
 
         // Negative control 1: unknown crate name is refused.
         assert!(
@@ -516,7 +526,10 @@ mod tests {
         .expect("parses syntactically");
         let errs = validate_confinement(&empty_consume)
             .expect_err("consume with empty confined_to must be refused");
-        assert!(errs.iter().any(|e| e.row == "FD-TEST" && e.field == "confined_to"));
+        assert!(
+            errs.iter()
+                .any(|e| e.row == "FD-TEST" && e.field == "confined_to")
+        );
     }
 
     #[test]
@@ -533,7 +546,11 @@ mod tests {
 
         // No row whose uses are [F] or [M] carries critical_path = true.
         for row in &lock.foundations {
-            if row.uses.iter().all(|u| matches!(u.tier, Tier::Frontier | Tier::Moonshot)) {
+            if row
+                .uses
+                .iter()
+                .all(|u| matches!(u.tier, Tier::Frontier | Tier::Moonshot))
+            {
                 assert!(
                     !row.critical_path,
                     "Frontier/Moonshot row `{}` must not be critical_path",

@@ -191,13 +191,29 @@ impl fmt::Display for ExactRational {
 /// Error returned when constructing typed performance units or rates.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UnitsError {
-    InvalidDecimation { reason: String },
-    InvalidSettings { reason: String },
-    ScopeInclusionMismatch { scope: StepScope, inclusion: Inclusion },
-    SettingsMismatch { reason: String },
-    InvalidWallTime { reason: String },
-    InvalidCounts { reason: String },
-    UnsupportedConversion { from: RateUnit, to: StepUnit },
+    InvalidDecimation {
+        reason: String,
+    },
+    InvalidSettings {
+        reason: String,
+    },
+    ScopeInclusionMismatch {
+        scope: StepScope,
+        inclusion: Inclusion,
+    },
+    SettingsMismatch {
+        reason: String,
+    },
+    InvalidWallTime {
+        reason: String,
+    },
+    InvalidCounts {
+        reason: String,
+    },
+    UnsupportedConversion {
+        from: RateUnit,
+        to: StepUnit,
+    },
     ArithmeticOverflow,
 }
 
@@ -278,7 +294,9 @@ impl Decimation {
         let rd = den_wide / g;
         if rn < rd {
             return Err(UnitsError::InvalidDecimation {
-                reason: format!("control period {control_period_s} is shorter than physics step {h_s}"),
+                reason: format!(
+                    "control period {control_period_s} is shorter than physics step {h_s}"
+                ),
             });
         }
         let num = u32::try_from(rn).map_err(|_| UnitsError::ArithmeticOverflow)?;
@@ -654,7 +672,9 @@ impl StepCounts {
         let valid = total
             .checked_sub(excluded)
             .ok_or_else(|| UnitsError::InvalidCounts {
-                reason: format!("degraded ({degraded}) + faulted ({faulted}) exceeds total ({total})"),
+                reason: format!(
+                    "degraded ({degraded}) + faulted ({faulted}) exceeds total ({total})"
+                ),
             })?;
         Ok(Self {
             valid,
@@ -672,11 +692,7 @@ impl StepCounts {
     }
 }
 
-fn write_u64_json_field(
-    o: &mut canon::Object<'_>,
-    key: &str,
-    v: u64,
-) -> Result<(), CanonError> {
+fn write_u64_json_field(o: &mut canon::Object<'_>, key: &str, v: u64) -> Result<(), CanonError> {
     if v <= INT53_MAX as u64 {
         o.int53(key, v as i64)
     } else {
@@ -1181,10 +1197,7 @@ pub fn check_group_ordering(key: &HardwareKey, rates: &[Rate]) -> Result<(), Ord
 }
 
 #[allow(clippy::result_large_err)]
-fn check_group_ordering_refs(
-    key: &HardwareKey,
-    rates: &[&Rate],
-) -> Result<(), OrderingViolation> {
+fn check_group_ordering_refs(key: &HardwareKey, rates: &[&Rate]) -> Result<(), OrderingViolation> {
     let mut training = Vec::new();
     let mut full = Vec::new();
     let mut physics = Vec::new();
@@ -1805,14 +1818,7 @@ pub fn parse_rate_at(node: &Spanned<'_>, base_pointer: &str) -> Result<Rate, Rat
                 }
             };
             Rate::steps(
-                step_unit,
-                decimation,
-                h,
-                scope,
-                inclusion,
-                settings,
-                counts,
-                wall_s,
+                step_unit, decimation, h, scope, inclusion, settings, counts, wall_s,
             )
             .map_err(|e| {
                 schema_err(
@@ -2084,7 +2090,12 @@ mod tests {
     #[test]
     fn ordering_accepts_consistent_triple() {
         let key = key_trj_q();
-        let physics = rate_env(400_000, 1.0, StepScope::PhysicsOnly, Inclusion::physics_only());
+        let physics = rate_env(
+            400_000,
+            1.0,
+            StepScope::PhysicsOnly,
+            Inclusion::physics_only(),
+        );
         let full = rate_env(
             340_000,
             1.0,
@@ -2099,7 +2110,12 @@ mod tests {
     #[test]
     fn ordering_rejects_equal_scope_mismatch() {
         let key = key_trj_q();
-        let physics = rate_env(400_000, 1.0, StepScope::PhysicsOnly, Inclusion::physics_only());
+        let physics = rate_env(
+            400_000,
+            1.0,
+            StepScope::PhysicsOnly,
+            Inclusion::physics_only(),
+        );
         let full = rate_env(
             400_001,
             1.0,
@@ -2139,7 +2155,8 @@ mod tests {
                 }
             ]
         }"#;
-        let err = parse_rates_json(raw).expect_err("missing decimation must fail schema validation");
+        let err =
+            parse_rates_json(raw).expect_err("missing decimation must fail schema validation");
         assert_eq!(err.kind, RateSchemaErrorKind::MissingDecimation);
         assert_eq!(err.pointer, "rates[0].decimation");
         assert_eq!(err.repair, MISSING_DECIMATION_REPAIR);
@@ -2622,8 +2639,11 @@ mod tests {
         };
 
         // Derived triple must always pass INV-PERF-01.
-        check_group_ordering(&key, &[mk_phys(wall_phys), mk_full(wall_full), mk_train(wall_train)])
-            .map_err(|e| format!("valid derived triple failed: {e}"))?;
+        check_group_ordering(
+            &key,
+            &[mk_phys(wall_phys), mk_full(wall_full), mk_train(wall_train)],
+        )
+        .map_err(|e| format!("valid derived triple failed: {e}"))?;
 
         // Swapping physics and full fails iff t_over_us > 0.
         let swap_pf = check_group_ordering(
@@ -2655,7 +2675,9 @@ mod tests {
             &[mk_phys(wall_train), mk_full(wall_full), mk_train(wall_phys)],
         );
         if (t_over_us + t_learn_us) > 0 && swap_pt.is_ok() {
-            return Err("swapping physics and training passed despite overhead+learner > 0".to_owned());
+            return Err(
+                "swapping physics and training passed despite overhead+learner > 0".to_owned(),
+            );
         }
         if t_over_us == 0 && t_learn_us == 0 && swap_pt.is_err() {
             return Err("swapping equal physics and training failed".to_owned());
@@ -2679,14 +2701,18 @@ mod tests {
                 .wrapping_mul(6_364_136_223_846_793_005)
                 .wrapping_add(1_442_695_040_888_963_407);
             let t_learn = if case % 10 == 0 { 0 } else { state % 10_000 };
-            assert_eq!(verify_ordering_triple(t_phys, t_over, t_learn, case), Ok(()));
+            assert_eq!(
+                verify_ordering_triple(t_phys, t_over, t_learn, case),
+                Ok(())
+            );
         }
     }
 
     #[cfg(feature = "test-support")]
     #[test]
     fn prop_inv_perf_01_testkit_runner() {
-        let runner = crate::testkit::prop::Runner::new("frob-core", "perf::units::inv_perf_01", 256);
+        let runner =
+            crate::testkit::prop::Runner::new("frob-core", "perf::units::inv_perf_01", 256);
         let boundaries = [
             ((1u64, 0u64), (0u64, 0u32)),
             ((1u64, 1u64), (0u64, 3u32)),

@@ -55,11 +55,26 @@ pub enum AssumptionValue {
 impl AssumptionValue {
     pub fn encode_canonical(&self, enc: &mut CanonicalEncoder) {
         match self {
-            Self::Ratio(r) => { enc.tag(b"av_rat"); r.encode_canonical(enc); }
-            Self::Interval(iv) => { enc.tag(b"av_iv"); iv.encode_canonical(enc); }
-            Self::Text(s) => { enc.tag(b"av_txt"); enc.str(s); }
-            Self::Bool(b) => { enc.tag(b"av_bool"); enc.bool(*b); }
-            Self::Digest(d) => { enc.tag(b"av_b3"); enc.blake3(*d); }
+            Self::Ratio(r) => {
+                enc.tag(b"av_rat");
+                r.encode_canonical(enc);
+            }
+            Self::Interval(iv) => {
+                enc.tag(b"av_iv");
+                iv.encode_canonical(enc);
+            }
+            Self::Text(s) => {
+                enc.tag(b"av_txt");
+                enc.str(s);
+            }
+            Self::Bool(b) => {
+                enc.tag(b"av_bool");
+                enc.bool(*b);
+            }
+            Self::Digest(d) => {
+                enc.tag(b"av_b3");
+                enc.blake3(*d);
+            }
         }
     }
 }
@@ -82,9 +97,16 @@ impl Assumption {
     ) -> Result<Self, ProofError> {
         let id = id.into();
         if id.trim().is_empty() {
-            return Err(ProofError::EmptyIdentifier { field: "assumption.id" });
+            return Err(ProofError::EmptyIdentifier {
+                field: "assumption.id",
+            });
         }
-        Ok(Self { id, value, axis, survives })
+        Ok(Self {
+            id,
+            value,
+            axis,
+            survives,
+        })
     }
 
     #[must_use]
@@ -124,7 +146,9 @@ impl FieldPath {
     pub fn new(path: impl Into<String>) -> Result<Self, ProofError> {
         let path = path.into();
         if path.trim().is_empty() {
-            return Err(ProofError::EmptyIdentifier { field: "field_path" });
+            return Err(ProofError::EmptyIdentifier {
+                field: "field_path",
+            });
         }
         Ok(Self(path))
     }
@@ -164,7 +188,9 @@ impl ImplicitDep {
             | Self::Card(s)
             | Self::ModelVersion(s) => {
                 if s.trim().is_empty() {
-                    Err(ProofError::EmptyIdentifier { field: "implicit_dep" })
+                    Err(ProofError::EmptyIdentifier {
+                        field: "implicit_dep",
+                    })
                 } else {
                     Ok(())
                 }
@@ -174,14 +200,38 @@ impl ImplicitDep {
 
     pub fn encode_canonical(&self, enc: &mut CanonicalEncoder) {
         match self {
-            Self::NoiseModel(s) => { enc.tag(b"imp_noise"); enc.str(s); }
-            Self::GravityFrame(f) => { enc.tag(b"imp_grav"); f.encode_canonical(enc); }
-            Self::CalibratedRenderer(s) => { enc.tag(b"imp_rend"); enc.str(s); }
-            Self::TorqueDerating(s) => { enc.tag(b"imp_derate"); enc.str(s); }
-            Self::PreprocessingGraph(s) => { enc.tag(b"imp_prep"); enc.str(s); }
-            Self::Clock(s) => { enc.tag(b"imp_clock"); enc.str(s); }
-            Self::Card(s) => { enc.tag(b"imp_card"); enc.str(s); }
-            Self::ModelVersion(s) => { enc.tag(b"imp_mver"); enc.str(s); }
+            Self::NoiseModel(s) => {
+                enc.tag(b"imp_noise");
+                enc.str(s);
+            }
+            Self::GravityFrame(f) => {
+                enc.tag(b"imp_grav");
+                f.encode_canonical(enc);
+            }
+            Self::CalibratedRenderer(s) => {
+                enc.tag(b"imp_rend");
+                enc.str(s);
+            }
+            Self::TorqueDerating(s) => {
+                enc.tag(b"imp_derate");
+                enc.str(s);
+            }
+            Self::PreprocessingGraph(s) => {
+                enc.tag(b"imp_prep");
+                enc.str(s);
+            }
+            Self::Clock(s) => {
+                enc.tag(b"imp_clock");
+                enc.str(s);
+            }
+            Self::Card(s) => {
+                enc.tag(b"imp_card");
+                enc.str(s);
+            }
+            Self::ModelVersion(s) => {
+                enc.tag(b"imp_mver");
+                enc.str(s);
+            }
         }
     }
 }
@@ -203,7 +253,10 @@ impl Support {
 
     #[must_use]
     pub const fn empty() -> Self {
-        Self { fields: Vec::new(), implicit: Vec::new() }
+        Self {
+            fields: Vec::new(),
+            implicit: Vec::new(),
+        }
     }
 
     #[must_use]

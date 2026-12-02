@@ -209,23 +209,19 @@ impl Rational {
 }
 
 fn parse_positive_decimal(part: &str, full: &str) -> Result<u64, WorkloadError> {
-    if part.is_empty()
-        || !part.bytes().all(|b| b.is_ascii_digit())
-        || part.starts_with('0')
-    {
+    if part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()) || part.starts_with('0') {
         return Err(WorkloadError::InvalidField {
             table: "rational".to_owned(),
             field: "value".to_owned(),
-            reason: format!(
-                "invalid positive decimal component `{part}` in rational `{full}`"
-            ),
+            reason: format!("invalid positive decimal component `{part}` in rational `{full}`"),
         });
     }
-    part.parse::<u64>().map_err(|_| WorkloadError::InvalidField {
-        table: "rational".to_owned(),
-        field: "value".to_owned(),
-        reason: format!("integer component `{part}` out of u64 range in `{full}`"),
-    })
+    part.parse::<u64>()
+        .map_err(|_| WorkloadError::InvalidField {
+            table: "rational".to_owned(),
+            field: "value".to_owned(),
+            reason: format!("integer component `{part}` out of u64 range in `{full}`"),
+        })
 }
 
 impl fmt::Display for Rational {
@@ -292,10 +288,12 @@ impl WorkloadId {
 
     /// Parse `b3:<64 lower-case hex digits>`.
     pub fn parse(s: &str) -> Result<Self, IdError> {
-        let hex = s.strip_prefix(Self::PREFIX).ok_or_else(|| IdError::InvalidPrefix {
-            expected: Self::PREFIX,
-            input: s.to_owned(),
-        })?;
+        let hex = s
+            .strip_prefix(Self::PREFIX)
+            .ok_or_else(|| IdError::InvalidPrefix {
+                expected: Self::PREFIX,
+                input: s.to_owned(),
+            })?;
         Self::from_hex(hex)
     }
 }
@@ -369,10 +367,12 @@ impl SettingId {
 
     /// Parse `b3:<64 lower-case hex digits>`.
     pub fn parse(s: &str) -> Result<Self, IdError> {
-        let hex = s.strip_prefix(Self::PREFIX).ok_or_else(|| IdError::InvalidPrefix {
-            expected: Self::PREFIX,
-            input: s.to_owned(),
-        })?;
+        let hex = s
+            .strip_prefix(Self::PREFIX)
+            .ok_or_else(|| IdError::InvalidPrefix {
+                expected: Self::PREFIX,
+                input: s.to_owned(),
+            })?;
         Self::from_hex(hex)
     }
 }
@@ -706,9 +706,9 @@ impl WorkloadRegistry {
         workload: &str,
         kind: SettingKind,
     ) -> Option<&ComparatorSetting> {
-        self.settings.iter().find(|s| {
-            s.comparator == comparator && s.workload == workload && s.kind == kind
-        })
+        self.settings
+            .iter()
+            .find(|s| s.comparator == comparator && s.workload == workload && s.kind == kind)
     }
 
     /// Return all setting records targeting `workload`.
@@ -792,7 +792,10 @@ impl fmt::Display for WorkloadError {
             Self::Io { path, message } => write!(f, "failed to read `{path}`: {message}"),
             Self::Toml(err) => write!(f, "TOML parse error: {err}"),
             Self::UnsupportedSchema { expected, found } => {
-                write!(f, "unsupported workload schema `{found}` (expected `{expected}`)")
+                write!(
+                    f,
+                    "unsupported workload schema `{found}` (expected `{expected}`)"
+                )
             }
             Self::InvalidField {
                 table,
@@ -951,7 +954,8 @@ fn parse_workload_table(
         None => None,
     };
 
-    let h_s = Rational::parse(&h_s_raw).map_err(|err| remap_table_field(err, table_label, "h_s"))?;
+    let h_s =
+        Rational::parse(&h_s_raw).map_err(|err| remap_table_field(err, table_label, "h_s"))?;
     let newton_iterations =
         convert_positive_u32(newton_iterations_raw, table_label, "newton_iterations")?;
     let decimation = Rational::parse(&decimation_raw)
@@ -996,7 +1000,8 @@ fn parse_setting_table(label: &str, tbl: Table) -> Result<ComparatorSetting, Wor
 
     let comparator = check_non_empty_str(comparator_raw, label, "comparator")?;
     let workload = check_non_empty_str(workload_raw, label, "workload")?;
-    let kind = SettingKind::parse(&kind_raw).map_err(|err| remap_table_field(err, label, "kind"))?;
+    let kind =
+        SettingKind::parse(&kind_raw).map_err(|err| remap_table_field(err, label, "kind"))?;
     let h_s = Rational::parse(&h_s_raw).map_err(|err| remap_table_field(err, label, "h_s"))?;
     let decimation = Rational::parse(&decimation_raw)
         .map_err(|err| remap_table_field(err, label, "decimation"))?;
@@ -1155,9 +1160,15 @@ mod tests {
         let file_q = reg.get("Q").expect("Q in committed registry");
         let file_h = reg.get("H").expect("H in committed registry");
 
-        assert_eq!(file_q.canonical_bytes().unwrap().as_str(), PINNED_Q_CANONICAL_JSON);
+        assert_eq!(
+            file_q.canonical_bytes().unwrap().as_str(),
+            PINNED_Q_CANONICAL_JSON
+        );
         assert_eq!(file_q.id().unwrap().to_hex(), PINNED_Q_WORKLOAD_ID_HEX);
-        assert_eq!(file_h.canonical_bytes().unwrap().as_str(), PINNED_H_CANONICAL_JSON);
+        assert_eq!(
+            file_h.canonical_bytes().unwrap().as_str(),
+            PINNED_H_CANONICAL_JSON
+        );
         assert_eq!(file_h.id().unwrap().to_hex(), PINNED_H_WORKLOAD_ID_HEX);
         assert_ne!(file_q.id().unwrap(), file_h.id().unwrap());
     }
@@ -1258,7 +1269,10 @@ mod tests {
         seen_ids.insert(base_id);
         for (label, mutated) in &mutations {
             let id = mutated.id().expect("mutated id");
-            assert_ne!(id, base_id, "single-field edit `{label}` must change WorkloadId");
+            assert_ne!(
+                id, base_id,
+                "single-field edit `{label}` must change WorkloadId"
+            );
             assert!(
                 seen_ids.insert(id),
                 "single-field edit `{label}` collided with another mutation's WorkloadId"
@@ -1479,7 +1493,9 @@ status = "default"
         assert!(d.is_integer());
         assert_eq!(h.checked_mul(d), Some(CONTROL_PERIOD_20MS));
 
-        for bad in ["", "0/1", "1/0", "2/1000", "10/2", "-1/500", "+1/500", "01/500", "1/500/2"] {
+        for bad in [
+            "", "0/1", "1/0", "2/1000", "10/2", "-1/500", "+1/500", "01/500", "1/500/2",
+        ] {
             assert!(Rational::parse(bad).is_err(), "expected error for `{bad}`");
         }
     }

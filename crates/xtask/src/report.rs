@@ -135,9 +135,8 @@ pub struct CheckReport {
 
 impl Canonical for CheckReport {
     fn write(&self, w: Value<'_>) -> Result<(), CanonError> {
-        let elapsed = i64::try_from(self.elapsed_ms).map_err(|_| CanonError::Int53OutOfRange {
-            value: i64::MAX,
-        })?;
+        let elapsed = i64::try_from(self.elapsed_ms)
+            .map_err(|_| CanonError::Int53OutOfRange { value: i64::MAX })?;
         w.object(|obj| {
             obj.str("schema", &self.schema)?;
             obj.str("check", &self.check)?;
@@ -309,17 +308,36 @@ impl CheckReport {
                 let _ = writeln!(out, "siblings ({}):", sibs.len());
                 for item in sibs {
                     if let FactValue::Object(m) = item {
-                        let fd = match m.get("fd") { Some(FactValue::Str(s)) => s.as_str(), _ => "?" };
-                        let rev = match m.get("rev") { Some(FactValue::Str(s)) => s.as_str(), _ => "?" };
-                        let cls = match m.get("class") { Some(FactValue::Str(s)) => s.as_str(), _ => "?" };
-                        let reason = match m.get("reason") { Some(FactValue::Str(s)) => Some(s.as_str()), _ => None };
-                        let dirty = match m.get("dirty") { Some(FactValue::Bool(b)) => *b, _ => false };
+                        let fd = match m.get("fd") {
+                            Some(FactValue::Str(s)) => s.as_str(),
+                            _ => "?",
+                        };
+                        let rev = match m.get("rev") {
+                            Some(FactValue::Str(s)) => s.as_str(),
+                            _ => "?",
+                        };
+                        let cls = match m.get("class") {
+                            Some(FactValue::Str(s)) => s.as_str(),
+                            _ => "?",
+                        };
+                        let reason = match m.get("reason") {
+                            Some(FactValue::Str(s)) => Some(s.as_str()),
+                            _ => None,
+                        };
+                        let dirty = match m.get("dirty") {
+                            Some(FactValue::Bool(b)) => *b,
+                            _ => false,
+                        };
                         match reason {
                             Some(r) => {
-                                let _ = writeln!(out, "  {fd}  rev={rev}  class={cls}:{r}  dirty={dirty}");
+                                let _ = writeln!(
+                                    out,
+                                    "  {fd}  rev={rev}  class={cls}:{r}  dirty={dirty}"
+                                );
                             }
                             None => {
-                                let _ = writeln!(out, "  {fd}  rev={rev}  class={cls}  dirty={dirty}");
+                                let _ =
+                                    writeln!(out, "  {fd}  rev={rev}  class={cls}  dirty={dirty}");
                             }
                         }
                     }
@@ -328,7 +346,10 @@ impl CheckReport {
             if let Some(FactValue::Array(dups)) = self.facts.get("duplicates") {
                 let list: Vec<&str> = dups
                     .iter()
-                    .filter_map(|v| match v { FactValue::Str(s) => Some(s.as_str()), _ => None })
+                    .filter_map(|v| match v {
+                        FactValue::Str(s) => Some(s.as_str()),
+                        _ => None,
+                    })
                     .collect();
                 if list.is_empty() {
                     out.push_str("duplicates: (none)\n");
@@ -421,7 +442,9 @@ pub fn validate_report_json(raw: &[u8]) -> Result<(), String> {
         .and_then(|v| v.as_str())
         .ok_or_else(|| "`schema` must be a string".to_owned())?;
     if schema != REPORT_SCHEMA {
-        return Err(format!("`schema` must be `{REPORT_SCHEMA}`, got `{schema}`"));
+        return Err(format!(
+            "`schema` must be `{REPORT_SCHEMA}`, got `{schema}`"
+        ));
     }
 
     let check = root

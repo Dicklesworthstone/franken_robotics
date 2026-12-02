@@ -278,7 +278,10 @@ impl MetadataLoadError {
     /// True when the error should exit 3 (usage/offline-cache error) rather than a tool fault.
     #[must_use]
     pub const fn is_usage_error(&self) -> bool {
-        matches!(self, Self::MissingManifest(_) | Self::OfflineNeedsFetch { .. })
+        matches!(
+            self,
+            Self::MissingManifest(_) | Self::OfflineNeedsFetch { .. }
+        )
     }
 
     #[must_use]
@@ -295,7 +298,10 @@ impl fmt::Display for MetadataLoadError {
         match self {
             Self::MissingManifest(p) => write!(f, "workspace manifest not found: {}", p.display()),
             Self::OfflineNeedsFetch { detail } => {
-                write!(f, "cargo metadata requires network/cache ({OFFLINE_FETCH_REPAIR}): {detail}")
+                write!(
+                    f,
+                    "cargo metadata requires network/cache ({OFFLINE_FETCH_REPAIR}): {detail}"
+                )
             }
             Self::ResolutionConflict { detail } => {
                 write!(f, "cargo metadata resolution conflict: {detail}")
@@ -391,11 +397,22 @@ pub fn run_cargo_tree_package_depth(
 ) -> Result<String, String> {
     let manifest_path = ws.manifest_path();
     if !manifest_path.is_file() {
-        return Err(format!("workspace manifest not found: {}", manifest_path.display()));
+        return Err(format!(
+            "workspace manifest not found: {}",
+            manifest_path.display()
+        ));
     }
     let mut cmd = Command::new("cargo");
     cmd.current_dir(&ws.root_dir);
-    cmd.args(["tree", "-p", pkg_name, "-e", "normal,build", "--prefix", "depth"]);
+    cmd.args([
+        "tree",
+        "-p",
+        pkg_name,
+        "-e",
+        "normal,build",
+        "--prefix",
+        "depth",
+    ]);
     if all_features {
         cmd.arg("--all-features");
     }
@@ -511,7 +528,9 @@ pub fn parse_declared_metadata_json(
         let manifest_str = pkg_node
             .get("manifest_path")
             .and_then(|v| v.as_str())
-            .ok_or_else(|| MetadataLoadError::Schema("package missing string `manifest_path`".to_owned()))?;
+            .ok_or_else(|| {
+                MetadataLoadError::Schema("package missing string `manifest_path`".to_owned())
+            })?;
         let manifest_path = PathBuf::from(manifest_str);
         let pkg_dir = manifest_path.parent().unwrap_or(Path::new("."));
         let rel_dir = relative_dir_inside(&canon_repo, pkg_dir)
@@ -597,7 +616,9 @@ pub fn parse_resolved_metadata_json(
         let manifest_str = pkg_node
             .get("manifest_path")
             .and_then(|v| v.as_str())
-            .ok_or_else(|| MetadataLoadError::Schema("package missing string `manifest_path`".to_owned()))?;
+            .ok_or_else(|| {
+                MetadataLoadError::Schema("package missing string `manifest_path`".to_owned())
+            })?;
         let manifest_path = PathBuf::from(manifest_str);
         let pkg_dir = manifest_path.parent().unwrap_or(Path::new("."));
         let rel_dir = relative_dir_inside(&canon_repo, pkg_dir);
@@ -716,9 +737,9 @@ fn parse_workspace_member_ids(root_obj: &Json<'_>) -> Result<BTreeSet<String>, M
         .ok_or_else(|| MetadataLoadError::Schema("missing array `workspace_members`".to_owned()))?;
     let mut member_ids = BTreeSet::new();
     for item in member_ids_arr {
-        let id = item
-            .as_str()
-            .ok_or_else(|| MetadataLoadError::Schema("non-string entry in `workspace_members`".to_owned()))?;
+        let id = item.as_str().ok_or_else(|| {
+            MetadataLoadError::Schema("non-string entry in `workspace_members`".to_owned())
+        })?;
         member_ids.insert(id.to_owned());
     }
     Ok(member_ids)
@@ -768,7 +789,9 @@ fn parse_deps_array(
     let deps_arr = pkg_node
         .get("dependencies")
         .and_then(|v| v.as_array())
-        .ok_or_else(|| MetadataLoadError::Schema("package missing array `dependencies`".to_owned()))?;
+        .ok_or_else(|| {
+            MetadataLoadError::Schema("package missing array `dependencies`".to_owned())
+        })?;
     let mut dependencies = Vec::with_capacity(deps_arr.len());
     for dep_node in deps_arr {
         dependencies.push(parse_dep_json(canon_repo, dep_node)?);
@@ -793,7 +816,10 @@ fn parse_dep_kind_value(
     }
 }
 
-fn parse_dep_json(canon_repo: &Path, dep_node: &Json<'_>) -> Result<DeclaredDep, MetadataLoadError> {
+fn parse_dep_json(
+    canon_repo: &Path,
+    dep_node: &Json<'_>,
+) -> Result<DeclaredDep, MetadataLoadError> {
     let name = dep_node
         .get("name")
         .and_then(|v| v.as_str())
@@ -964,13 +990,10 @@ pub fn sibling_relative_path(canon_repo: &Path, target: &Path) -> Option<String>
     // when Cargo emits the lexical sibling path without dereferencing the symlink.
     if let Some(canon_parent) = canon_repo.parent() {
         let cleaned_target = lexical_clean(target);
-        let lexical_stripped = cleaned_target
-            .strip_prefix(canon_parent)
-            .ok()
-            .or_else(|| {
-                let stripped_priv = canon_parent.strip_prefix("/private").ok()?;
-                cleaned_target.strip_prefix(stripped_priv).ok()
-            });
+        let lexical_stripped = cleaned_target.strip_prefix(canon_parent).ok().or_else(|| {
+            let stripped_priv = canon_parent.strip_prefix("/private").ok()?;
+            cleaned_target.strip_prefix(stripped_priv).ok()
+        });
         if let Some(rel_under_parent) = lexical_stripped {
             let repo_name = canon_repo.file_name();
             let first_comp = rel_under_parent.components().next();
@@ -1027,5 +1050,7 @@ pub fn normalize_rel_path(path: &Path) -> String {
 
 #[must_use]
 pub fn normalize_rel_str(raw: &str) -> String {
-    raw.trim_start_matches("./").trim_end_matches('/').to_owned()
+    raw.trim_start_matches("./")
+        .trim_end_matches('/')
+        .to_owned()
 }

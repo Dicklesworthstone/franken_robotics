@@ -53,7 +53,11 @@ impl PostureError {
 
 impl fmt::Display for PostureError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "row `{}` field `{}`: {}", self.row, self.field, self.message)
+        write!(
+            f,
+            "row `{}` field `{}`: {}",
+            self.row, self.field, self.message
+        )
     }
 }
 
@@ -974,8 +978,8 @@ posture = "consume"
 purpose = "Metal gateway"
 confined_to = ["spark/frob-spark-metal"]
 "#;
-        let parsed_none =
-            parse_uses_toml(without_first_needed, "FD-FT").expect("use without first_needed must parse");
+        let parsed_none = parse_uses_toml(without_first_needed, "FD-FT")
+            .expect("use without first_needed must parse");
         assert_eq!(parsed_none.len(), 1);
         assert_eq!(parsed_none[0].first_needed, None);
         assert_eq!(parsed_none[0].tier, Tier::Solid);
@@ -989,7 +993,10 @@ first_needed = "M9"
 "#;
         let err = parse_uses_toml(bad_m9, "FD-FT").expect_err("first_needed = M9 must fail");
         let msg = err.to_string();
-        assert!(msg.contains("FD-FT"), "error must name row identifier: {msg}");
+        assert!(
+            msg.contains("FD-FT"),
+            "error must name row identifier: {msg}"
+        );
         assert!(msg.contains("M9"), "error must mention M9: {msg}");
     }
 
@@ -998,8 +1005,14 @@ first_needed = "M9"
         let err = Posture::parse("vendored", "FD-BOGUS")
             .expect_err("unknown posture `vendored` must fail");
         let msg = err.to_string();
-        assert!(msg.contains("FD-BOGUS"), "error must name row identifier: {msg}");
-        assert!(msg.contains("vendored"), "error must name unknown posture: {msg}");
+        assert!(
+            msg.contains("FD-BOGUS"),
+            "error must name row identifier: {msg}"
+        );
+        assert!(
+            msg.contains("vendored"),
+            "error must name unknown posture: {msg}"
+        );
 
         let toml_err = parse_uses_toml(
             br#"
@@ -1021,24 +1034,64 @@ confined_to = ["frob-core"]
     fn edge_rules() {
         let consume_spec = DepSpec::registry("=0.6.2", false).with_row_version("=0.6.2");
         let u_consume = make_use(Posture::Consume, &["frob-chronicle"]);
-        assert!(edge_allowed(&u_consume, "frob-chronicle", EdgeKind::Normal, &consume_spec));
-        assert!(!edge_allowed(&u_consume, "frob-arena", EdgeKind::Normal, &consume_spec));
+        assert!(edge_allowed(
+            &u_consume,
+            "frob-chronicle",
+            EdgeKind::Normal,
+            &consume_spec
+        ));
+        assert!(!edge_allowed(
+            &u_consume,
+            "frob-arena",
+            EdgeKind::Normal,
+            &consume_spec
+        ));
 
         let oracle_spec = DepSpec::registry("=0.5.1", false);
         let u_oracle = make_use(Posture::Oracle, &["frob-conformance"]);
-        assert!(edge_allowed(&u_oracle, "frob-conformance", EdgeKind::Dev, &oracle_spec));
-        assert!(!edge_allowed(&u_oracle, "frob-conformance", EdgeKind::Normal, &oracle_spec));
-        assert!(!edge_allowed(&u_oracle, "frob-conformance", EdgeKind::Build, &oracle_spec));
-        assert!(!edge_allowed(&u_oracle, "frob-chronicle", EdgeKind::Dev, &oracle_spec));
+        assert!(edge_allowed(
+            &u_oracle,
+            "frob-conformance",
+            EdgeKind::Dev,
+            &oracle_spec
+        ));
+        assert!(!edge_allowed(
+            &u_oracle,
+            "frob-conformance",
+            EdgeKind::Normal,
+            &oracle_spec
+        ));
+        assert!(!edge_allowed(
+            &u_oracle,
+            "frob-conformance",
+            EdgeKind::Build,
+            &oracle_spec
+        ));
+        assert!(!edge_allowed(
+            &u_oracle,
+            "frob-chronicle",
+            EdgeKind::Dev,
+            &oracle_spec
+        ));
 
         let u_pattern = make_use(Posture::Pattern, &["any"]);
         for kind in [EdgeKind::Normal, EdgeKind::Build, EdgeKind::Dev] {
-            assert!(!edge_allowed(&u_pattern, "frob-conformance", kind, &consume_spec));
+            assert!(!edge_allowed(
+                &u_pattern,
+                "frob-conformance",
+                kind,
+                &consume_spec
+            ));
         }
 
         let u_subprocess = make_use(Posture::Subprocess, &["any"]);
         for kind in [EdgeKind::Normal, EdgeKind::Build, EdgeKind::Dev] {
-            assert!(!edge_allowed(&u_subprocess, "frob-fsim", kind, &consume_spec));
+            assert!(!edge_allowed(
+                &u_subprocess,
+                "frob-fsim",
+                kind,
+                &consume_spec
+            ));
         }
 
         let u_lift = make_use(Posture::Lift, &["frob-fsim"]);
@@ -1048,11 +1101,36 @@ confined_to = ["frob-core"]
 
         let build_spec = DepSpec::path("../frankensympy", false).with_row_path("../frankensympy");
         let u_build = make_use(Posture::BuildTime, &["derive/"]);
-        assert!(edge_allowed(&u_build, "derive/frob-derive", EdgeKind::Normal, &build_spec));
-        assert!(edge_allowed(&u_build, "derive/frob-derive", EdgeKind::Build, &build_spec));
-        assert!(!edge_allowed(&u_build, "frob-dyn", EdgeKind::Normal, &build_spec));
-        assert!(!edge_allowed(&u_build, "frob-core", EdgeKind::Build, &build_spec));
-        assert!(!edge_allowed(&u_build, "crates/frob-dyn", EdgeKind::Normal, &build_spec));
+        assert!(edge_allowed(
+            &u_build,
+            "derive/frob-derive",
+            EdgeKind::Normal,
+            &build_spec
+        ));
+        assert!(edge_allowed(
+            &u_build,
+            "derive/frob-derive",
+            EdgeKind::Build,
+            &build_spec
+        ));
+        assert!(!edge_allowed(
+            &u_build,
+            "frob-dyn",
+            EdgeKind::Normal,
+            &build_spec
+        ));
+        assert!(!edge_allowed(
+            &u_build,
+            "frob-core",
+            EdgeKind::Build,
+            &build_spec
+        ));
+        assert!(!edge_allowed(
+            &u_build,
+            "crates/frob-dyn",
+            EdgeKind::Normal,
+            &build_spec
+        ));
     }
 
     #[test]
@@ -1060,44 +1138,99 @@ confined_to = ["frob-core"]
         let u_consume = make_use(Posture::Consume, &["frob-chronicle"]);
 
         let exact_off = DepSpec::registry("=0.6.2", false).with_row_version("=0.6.2");
-        assert!(edge_allowed(&u_consume, "frob-chronicle", EdgeKind::Normal, &exact_off));
+        assert!(edge_allowed(
+            &u_consume,
+            "frob-chronicle",
+            EdgeKind::Normal,
+            &exact_off
+        ));
 
         let caret_explicit = DepSpec::registry("^0.6", false).with_row_version("=0.6.2");
-        assert!(!edge_allowed(&u_consume, "frob-chronicle", EdgeKind::Normal, &caret_explicit));
+        assert!(!edge_allowed(
+            &u_consume,
+            "frob-chronicle",
+            EdgeKind::Normal,
+            &caret_explicit
+        ));
 
         // Bare "0.6.2" is a caret requirement by Cargo's reading and must be refused.
         let caret_implicit = DepSpec::registry("0.6.2", false).with_row_version("=0.6.2");
-        assert!(!edge_allowed(&u_consume, "frob-chronicle", EdgeKind::Normal, &caret_implicit));
+        assert!(!edge_allowed(
+            &u_consume,
+            "frob-chronicle",
+            EdgeKind::Normal,
+            &caret_implicit
+        ));
 
         let default_feats_on = DepSpec::registry("=0.6.2", true).with_row_version("=0.6.2");
-        assert!(!edge_allowed(&u_consume, "frob-chronicle", EdgeKind::Normal, &default_feats_on));
+        assert!(!edge_allowed(
+            &u_consume,
+            "frob-chronicle",
+            EdgeKind::Normal,
+            &default_feats_on
+        ));
 
         let wrong_exact = DepSpec::registry("=0.6.3", false).with_row_version("=0.6.2");
-        assert!(!edge_allowed(&u_consume, "frob-chronicle", EdgeKind::Normal, &wrong_exact));
+        assert!(!edge_allowed(
+            &u_consume,
+            "frob-chronicle",
+            EdgeKind::Normal,
+            &wrong_exact
+        ));
 
         let u_path = make_use(Posture::ConsumePath, &["frob-fsim"]);
-        let good_path = DepSpec::path("../frankensim/crates/fs-ga", false)
-            .with_row_path("../frankensim");
-        assert!(edge_allowed(&u_path, "frob-fsim", EdgeKind::Normal, &good_path));
+        let good_path =
+            DepSpec::path("../frankensim/crates/fs-ga", false).with_row_path("../frankensim");
+        assert!(edge_allowed(
+            &u_path,
+            "frob-fsim",
+            EdgeKind::Normal,
+            &good_path
+        ));
 
         let good_root_path = DepSpec::path("../frankensim", false).with_row_path("../frankensim");
-        assert!(edge_allowed(&u_path, "frob-fsim", EdgeKind::Normal, &good_root_path));
+        assert!(edge_allowed(
+            &u_path,
+            "frob-fsim",
+            EdgeKind::Normal,
+            &good_root_path
+        ));
 
-        let path_default_on = DepSpec::path("../frankensim/crates/fs-ga", true)
-            .with_row_path("../frankensim");
-        assert!(!edge_allowed(&u_path, "frob-fsim", EdgeKind::Normal, &path_default_on));
+        let path_default_on =
+            DepSpec::path("../frankensim/crates/fs-ga", true).with_row_path("../frankensim");
+        assert!(!edge_allowed(
+            &u_path,
+            "frob-fsim",
+            EdgeKind::Normal,
+            &path_default_on
+        ));
 
         let git_source = DepSpec::git("https://github.com/example/frankensim.git", false)
             .with_row_path("../frankensim");
-        assert!(!edge_allowed(&u_path, "frob-fsim", EdgeKind::Normal, &git_source));
+        assert!(!edge_allowed(
+            &u_path,
+            "frob-fsim",
+            EdgeKind::Normal,
+            &git_source
+        ));
 
-        let other_path = DepSpec::path("../frankensqlite/crates/fsqlite", false)
-            .with_row_path("../frankensim");
-        assert!(!edge_allowed(&u_path, "frob-fsim", EdgeKind::Normal, &other_path));
+        let other_path =
+            DepSpec::path("../frankensqlite/crates/fsqlite", false).with_row_path("../frankensim");
+        assert!(!edge_allowed(
+            &u_path,
+            "frob-fsim",
+            EdgeKind::Normal,
+            &other_path
+        ));
 
         let mut path_with_version = good_path;
         path_with_version.version = Some("=0.1.0".to_owned());
-        assert!(!edge_allowed(&u_path, "frob-fsim", EdgeKind::Normal, &path_with_version));
+        assert!(!edge_allowed(
+            &u_path,
+            "frob-fsim",
+            EdgeKind::Normal,
+            &path_with_version
+        ));
     }
 
     #[test]
@@ -1133,10 +1266,30 @@ confined_to = ["frob-core"]
 
         // Verify the distinct postures enforce distinct rules on the same sibling.
         let spec = DepSpec::registry("=0.5.1", false).with_row_version("=0.5.1");
-        assert!(edge_allowed(&reparsed[0], "frob-chronicle", EdgeKind::Normal, &spec));
-        assert!(!edge_allowed(&reparsed[1], "frob-chronicle", EdgeKind::Normal, &spec));
-        assert!(edge_allowed(&reparsed[2], "frob-conformance", EdgeKind::Dev, &spec));
-        assert!(!edge_allowed(&reparsed[2], "frob-conformance", EdgeKind::Normal, &spec));
+        assert!(edge_allowed(
+            &reparsed[0],
+            "frob-chronicle",
+            EdgeKind::Normal,
+            &spec
+        ));
+        assert!(!edge_allowed(
+            &reparsed[1],
+            "frob-chronicle",
+            EdgeKind::Normal,
+            &spec
+        ));
+        assert!(edge_allowed(
+            &reparsed[2],
+            "frob-conformance",
+            EdgeKind::Dev,
+            &spec
+        ));
+        assert!(!edge_allowed(
+            &reparsed[2],
+            "frob-conformance",
+            EdgeKind::Normal,
+            &spec
+        ));
     }
 
     #[test]

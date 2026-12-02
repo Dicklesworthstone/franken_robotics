@@ -22,7 +22,9 @@ use frob_core::registry::toml::{self, Value as TomlValue};
 use crate::cli::{CheckContext, CheckError, CheckOutcome};
 use crate::crate_map::Finding;
 use crate::report::FactValue;
-use crate::stack::admission::{self, ADMISSION_KIND_TO_RULE, RULE_ADMISSION, RULE_ADMISSION_RECORD};
+use crate::stack::admission::{
+    self, ADMISSION_KIND_TO_RULE, RULE_ADMISSION, RULE_ADMISSION_RECORD,
+};
 use crate::stack::guard;
 use crate::stack::lifts;
 use crate::stack::lock::{self, GateRef, GitRev, StackLock};
@@ -209,7 +211,9 @@ impl KindRecord {
         );
         map.insert(
             "class".to_owned(),
-            self.class.as_deref().map_or(FactValue::Null, FactValue::str),
+            self.class
+                .as_deref()
+                .map_or(FactValue::Null, FactValue::str),
         );
         map.insert("fails".to_owned(), FactValue::Bool(self.fails));
         FactValue::Object(map)
@@ -237,7 +241,10 @@ pub fn parse_check_stack_args(extra: &[String]) -> Result<CheckStackArgs, String
             i += 1;
         } else if arg == "--reason" {
             let Some(val) = extra.get(i + 1) else {
-                return Err("`--reason` requires a value (admission, pin-move, or toolchain-train)".to_owned());
+                return Err(
+                    "`--reason` requires a value (admission, pin-move, or toolchain-train)"
+                        .to_owned(),
+                );
             };
             out.reason = Some(WriteReason::parse(val)?);
             i += 2;
@@ -246,7 +253,9 @@ pub fn parse_check_stack_args(extra: &[String]) -> Result<CheckStackArgs, String
             i += 1;
         } else if arg == "--gate" {
             let Some(val) = extra.get(i + 1) else {
-                return Err("`--gate` requires an admission gate identifier (e.g. INT-FSIM-01)".to_owned());
+                return Err(
+                    "`--gate` requires an admission gate identifier (e.g. INT-FSIM-01)".to_owned(),
+                );
             };
             let gate = GateRef::parse(val, "--gate").map_err(|e| e.message)?;
             out.gate = Some(gate);
@@ -293,18 +302,7 @@ pub fn run_write_receipt(
                 class: None,
                 fails: true,
             };
-            let facts = build_facts(
-                None,
-                None,
-                &[],
-                None,
-                None,
-                &[],
-                &[],
-                &[kind],
-                false,
-                None,
-            );
+            let facts = build_facts(None, None, &[], None, None, &[], &[], &[kind], false, None);
             return Ok(CheckOutcome {
                 findings: vec![finding],
                 facts,
@@ -612,17 +610,18 @@ pub fn verify_repo(repo_root: &Path, opts: &VerifyOptions) -> Result<CheckOutcom
     }
 
     // Root repeated settings: patches, profile overrides, build_env.
-    let (cur_patches, patch_paths_by_crate, cur_profiles) = match fs::read(repo_root.join("Cargo.toml"))
-        .ok()
-        .and_then(|b| toml::parse(&b).ok())
-    {
-        Some(tbl) => {
-            let (p, map) = receipt::parse_patches(&tbl).unwrap_or_default();
-            let prof = receipt::parse_profile_overrides(&tbl);
-            (p, map, prof)
-        }
-        None => (Vec::new(), BTreeMap::new(), Vec::new()),
-    };
+    let (cur_patches, patch_paths_by_crate, cur_profiles) =
+        match fs::read(repo_root.join("Cargo.toml"))
+            .ok()
+            .and_then(|b| toml::parse(&b).ok())
+        {
+            Some(tbl) => {
+                let (p, map) = receipt::parse_patches(&tbl).unwrap_or_default();
+                let prof = receipt::parse_profile_overrides(&tbl);
+                (p, map, prof)
+            }
+            None => (Vec::new(), BTreeMap::new(), Vec::new()),
+        };
     let cur_build_env = receipt::parse_build_env(repo_root).unwrap_or_default();
 
     if let Some(nr) = &newest_receipt {
@@ -806,13 +805,8 @@ pub fn verify_repo(repo_root: &Path, opts: &VerifyOptions) -> Result<CheckOutcom
                 .filter(|s| !s.is_empty())
         {
             let salt_key = frob_core::stack::build_identity::ENV_SALT;
-            let cfg_claims = cur_build_env
-                .get(salt_key)
-                .is_some_and(|v| v == sib_salt);
-            let lock_claims = row
-                .build_env
-                .get(salt_key)
-                .is_some_and(|v| v == sib_salt);
+            let cfg_claims = cur_build_env.get(salt_key).is_some_and(|v| v == sib_salt);
+            let lock_claims = row.build_env.get(salt_key).is_some_and(|v| v == sib_salt);
             if cfg_claims || lock_claims {
                 let path = if cfg_claims {
                     ".cargo/config.toml"
@@ -876,7 +870,8 @@ pub fn verify_repo(repo_root: &Path, opts: &VerifyOptions) -> Result<CheckOutcom
                             fails: true,
                         },
                     ));
-                    let sibs = inspect_siblings_fallback(repo_root, &stack_lock, &patch_paths_by_crate);
+                    let sibs =
+                        inspect_siblings_fallback(repo_root, &stack_lock, &patch_paths_by_crate);
                     (None, sibs, Vec::new(), false)
                 }
             }
@@ -980,9 +975,10 @@ pub fn verify_repo(repo_root: &Path, opts: &VerifyOptions) -> Result<CheckOutcom
             if let Some(rs) = rec_sib {
                 if cs.rev != rs.rev {
                     let sib_dir = resolve_sibling_dir(repo_root, row, &patch_paths_by_crate);
-                    let move_class = sib_dir
-                        .as_deref()
-                        .map_or_else(|| "unknown-pin".to_owned(), |d| classify_commit_move(d, &rs.rev, &cs.rev));
+                    let move_class = sib_dir.as_deref().map_or_else(
+                        || "unknown-pin".to_owned(),
+                        |d| classify_commit_move(d, &rs.rev, &cs.rev),
+                    );
                     failing.push((
                         Finding {
                             rule: RULE_SIBLING,
@@ -1052,7 +1048,9 @@ pub fn verify_repo(repo_root: &Path, opts: &VerifyOptions) -> Result<CheckOutcom
                             .as_ref()
                             .map_or_else(|| fd.to_owned(), |p| p.as_str().to_owned()),
                         line: None,
-                        message: format!("dirty-changed: `{fd}` is dirty with no matching receipt entry"),
+                        message: format!(
+                            "dirty-changed: `{fd}` is dirty with no matching receipt entry"
+                        ),
                         repair: "record a resolution receipt with `--write-receipt`".to_owned(),
                     },
                     KindRecord {
@@ -1245,7 +1243,10 @@ fn build_facts(
     wrote_receipt: Option<&str>,
 ) -> BTreeMap<String, FactValue> {
     let mut facts = BTreeMap::new();
-    facts.insert("schema".to_owned(), FactValue::str(CHECK_STACK_FACTS_SCHEMA));
+    facts.insert(
+        "schema".to_owned(),
+        FactValue::str(CHECK_STACK_FACTS_SCHEMA),
+    );
     facts.insert(
         "toolchain".to_owned(),
         toolchain.map_or(FactValue::Null, FactValue::str),
@@ -1260,10 +1261,7 @@ fn build_facts(
         .map(|row| {
             let mut m = BTreeMap::new();
             m.insert("fd".to_owned(), FactValue::str(row.id.as_str()));
-            let posture = row
-                .uses
-                .first()
-                .map_or("unknown", |u| u.posture.as_str());
+            let posture = row.uses.first().map_or("unknown", |u| u.posture.as_str());
             m.insert("posture".to_owned(), FactValue::str(posture));
             FactValue::Object(m)
         })
@@ -1286,7 +1284,10 @@ fn build_facts(
         "kinds".to_owned(),
         FactValue::Array(kinds.iter().map(KindRecord::to_fact).collect()),
     );
-    facts.insert("may_record_pass".to_owned(), FactValue::Bool(may_record_pass));
+    facts.insert(
+        "may_record_pass".to_owned(),
+        FactValue::Bool(may_record_pass),
+    );
     facts.insert(
         "wrote_receipt".to_owned(),
         wrote_receipt.map_or(FactValue::Null, FactValue::str),
@@ -1346,14 +1347,20 @@ fn load_newest_receipt(
         }
     };
 
-    if raw_head.len() != 64 || !raw_head.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f')) {
+    if raw_head.len() != 64
+        || !raw_head
+            .bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+    {
         failing.push((
             Finding {
                 rule: RULE_RECEIPT_MISSING,
                 subject: "receipts/HEAD".to_owned(),
                 path: "receipts/HEAD".to_owned(),
                 line: None,
-                message: format!("no-receipt: `receipts/HEAD` does not contain a 64-hex hash (`{raw_head}`)"),
+                message: format!(
+                    "no-receipt: `receipts/HEAD` does not contain a 64-hex hash (`{raw_head}`)"
+                ),
                 repair: "run `cargo xtask check-stack --write-receipt` to rewrite receipts/HEAD"
                     .to_owned(),
             },
@@ -1376,9 +1383,12 @@ fn load_newest_receipt(
                 subject: raw_head.clone(),
                 path: format!("receipts/{raw_head}.json"),
                 line: None,
-                message: format!("no-receipt: `receipts/HEAD` points to missing file `receipts/{raw_head}.json`"),
-                repair: "restore the cited receipt or run `cargo xtask check-stack --write-receipt`"
-                    .to_owned(),
+                message: format!(
+                    "no-receipt: `receipts/HEAD` points to missing file `receipts/{raw_head}.json`"
+                ),
+                repair:
+                    "restore the cited receipt or run `cargo xtask check-stack --write-receipt`"
+                        .to_owned(),
             },
             KindRecord {
                 rule: RULE_RECEIPT_MISSING,
@@ -1554,10 +1564,7 @@ fn atomic_write_line(dest: &Path, value: &str) -> Result<(), String> {
     }
     static SEQ: AtomicU64 = AtomicU64::new(0);
     let seq = SEQ.fetch_add(1, Ordering::Relaxed);
-    let name = dest
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("file");
+    let name = dest.file_name().and_then(|n| n.to_str()).unwrap_or("file");
     let tmp = dest.with_file_name(format!(".{name}-{}-{seq}.tmp", std::process::id()));
     let mut f = File::create(&tmp).map_err(|e| format!("create temp: {e}"))?;
     let payload = format!("{value}\n");
@@ -1747,8 +1754,11 @@ mod tests {
             "[package]\nname = \"frob-conformance\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nsib-fsim = { path = \"../../../frankensim\" }\n",
         )
         .expect("conformance manifest");
-        fs::write(repo.join("crates/frob-conformance/src/lib.rs"), "pub fn v() -> u32 { sib_fsim::V }\n")
-            .expect("conformance lib");
+        fs::write(
+            repo.join("crates/frob-conformance/src/lib.rs"),
+            "pub fn v() -> u32 { sib_fsim::V }\n",
+        )
+        .expect("conformance lib");
         // The lock Cargo itself writes for this graph: the patch points at the same path the crate
         // depends on, so it is not unused and Cargo emits no `[[patch.unused]]` (one here made
         // `cargo metadata --locked` refuse "cannot update the lock file" in every verify test).
@@ -1781,7 +1791,8 @@ confined_to = [\"frob-conformance\"]\nadmission_gate = \"INT-FSIM-01\"\nfallback
         git_fixture(&repo, &["commit", "-q", "-m", "init"]);
 
         // Write initial receipt, HEAD, and LOCK_DIGEST via `--write-receipt`.
-        let out = run_write_receipt(&repo, &VerifyOptions::default()).expect("write initial receipt");
+        let out =
+            run_write_receipt(&repo, &VerifyOptions::default()).expect("write initial receipt");
         let receipt_hash = match out.facts.get("wrote_receipt") {
             Some(FactValue::Str(s)) => s.clone(),
             other => panic!("expected wrote_receipt hash, got {other:?}"),
@@ -1822,10 +1833,22 @@ confined_to = [\"frob-conformance\"]\nadmission_gate = \"INT-FSIM-01\"\nfallback
         arr.iter()
             .filter_map(|v| match v {
                 FactValue::Object(m) => {
-                    let rule = match m.get("rule") { Some(FactValue::Str(s)) => s.clone(), _ => return None };
-                    let kind = match m.get("kind") { Some(FactValue::Str(s)) => s.clone(), _ => return None };
-                    let class = match m.get("class") { Some(FactValue::Str(s)) => Some(s.clone()), _ => None };
-                    let fails = match m.get("fails") { Some(FactValue::Bool(b)) => *b, _ => false };
+                    let rule = match m.get("rule") {
+                        Some(FactValue::Str(s)) => s.clone(),
+                        _ => return None,
+                    };
+                    let kind = match m.get("kind") {
+                        Some(FactValue::Str(s)) => s.clone(),
+                        _ => return None,
+                    };
+                    let class = match m.get("class") {
+                        Some(FactValue::Str(s)) => Some(s.clone()),
+                        _ => None,
+                    };
+                    let fails = match m.get("fails") {
+                        Some(FactValue::Bool(b)) => *b,
+                        _ => false,
+                    };
                     Some((rule, kind, class, fails))
                 }
                 _ => None,
@@ -1851,7 +1874,12 @@ confined_to = [\"frob-conformance\"]\nadmission_gate = \"INT-FSIM-01\"\nfallback
         files.sort();
         let mut h = fs_blake3::Blake3::new();
         for p in files {
-            h.update(p.strip_prefix(dir).expect("strip").to_string_lossy().as_bytes());
+            h.update(
+                p.strip_prefix(dir)
+                    .expect("strip")
+                    .to_string_lossy()
+                    .as_bytes(),
+            );
             h.update(&[0]);
             if let Ok(b) = fs::read(&p) {
                 h.update(&b);
@@ -1901,10 +1929,21 @@ confined_to = [\"frob-conformance\"]\nadmission_gate = \"INT-FSIM-01\"\nfallback
         let outcome = verify_repo(&fx.repo, &VerifyOptions::default()).expect("verify");
         #[cfg(unix)]
         set_tree_writable(&fx.sib, true);
-        assert_eq!(before, digest_tree(&fx.sib), "sibling must be byte-identical");
+        assert_eq!(
+            before,
+            digest_tree(&fx.sib),
+            "sibling must be byte-identical"
+        );
 
-        assert!(outcome.findings.is_empty(), "expected clean, got {:?}", outcome.findings);
-        assert_eq!(outcome.facts.get("may_record_pass"), Some(&FactValue::Bool(true)));
+        assert!(
+            outcome.findings.is_empty(),
+            "expected clean, got {:?}",
+            outcome.findings
+        );
+        assert_eq!(
+            outcome.facts.get("may_record_pass"),
+            Some(&FactValue::Bool(true))
+        );
     }
 
     fn plant_missing_workspace_member(repo: &Path) -> String {
@@ -1914,7 +1953,10 @@ confined_to = [\"frob-conformance\"]\nadmission_gate = \"INT-FSIM-01\"\nfallback
             "members = [\"crates/frob-conformance\"]",
             "members = [\"crates/frob-conformance\", \"crates/missing-member\"]",
         );
-        assert_ne!(broken, original, "fixture must have the expected workspace member");
+        assert_ne!(
+            broken, original,
+            "fixture must have the expected workspace member"
+        );
         fs::write(path, broken).expect("plant missing workspace member");
         original
     }
@@ -1972,7 +2014,8 @@ confined_to = [\"frob-conformance\"]\nadmission_gate = \"INT-FSIM-01\"\nfallback
 
         // Repairing the manifest must recover without writing a new receipt.
         fs::write(fx.repo.join("Cargo.toml"), original_manifest).expect("restore manifest");
-        let recovered = verify_repo(&fx.repo, &VerifyOptions::default()).expect("verify repaired graph");
+        let recovered =
+            verify_repo(&fx.repo, &VerifyOptions::default()).expect("verify repaired graph");
         assert!(recovered.findings.is_empty(), "{:?}", recovered.findings);
         assert_eq!(
             recovered.facts.get("may_record_pass"),
@@ -1988,8 +2031,7 @@ confined_to = [\"frob-conformance\"]\nadmission_gate = \"INT-FSIM-01\"\nfallback
     fn verify_resolution_failure_preserves_sibling_diagnostics() {
         let fx = build_clean_fixture("resolution_failure_dirty_sibling");
         let _ = plant_missing_workspace_member(&fx.repo);
-        fs::write(fx.sib.join("src/lib.rs"), "pub const V: u32 = 99;\n")
-            .expect("dirty sibling");
+        fs::write(fx.sib.join("src/lib.rs"), "pub const V: u32 = 99;\n").expect("dirty sibling");
         let before = digest_tree(&fx.base);
 
         let outcome = verify_repo(&fx.repo, &VerifyOptions::default()).expect("verify");
@@ -2004,7 +2046,11 @@ confined_to = [\"frob-conformance\"]\nadmission_gate = \"INT-FSIM-01\"\nfallback
             outcome.facts.get("may_record_pass"),
             Some(&FactValue::Bool(false))
         );
-        assert_eq!(before, digest_tree(&fx.base), "fallback must remain read-only");
+        assert_eq!(
+            before,
+            digest_tree(&fx.base),
+            "fallback must remain read-only"
+        );
     }
 
     #[test]
@@ -2012,8 +2058,11 @@ confined_to = [\"frob-conformance\"]\nadmission_gate = \"INT-FSIM-01\"\nfallback
         let fx = build_clean_fixture("current_dirty_repo");
         let source_path = fx.repo.join("crates/frob-conformance/src/lib.rs");
         let original_source = fs::read_to_string(&source_path).expect("read tracked source");
-        fs::write(&source_path, format!("{original_source}// local source edit\n"))
-            .expect("dirty current repository");
+        fs::write(
+            &source_path,
+            format!("{original_source}// local source edit\n"),
+        )
+        .expect("dirty current repository");
         let before = digest_tree(&fx.base);
         let receipt_path = fx
             .repo
@@ -2034,10 +2083,15 @@ confined_to = [\"frob-conformance\"]\nadmission_gate = \"INT-FSIM-01\"\nfallback
             outcome.facts.get("may_record_pass"),
             Some(&FactValue::Bool(false))
         );
-        assert_eq!(before, digest_tree(&fx.base), "verification must remain read-only");
+        assert_eq!(
+            before,
+            digest_tree(&fx.base),
+            "verification must remain read-only"
+        );
 
         fs::write(&source_path, original_source).expect("restore tracked source");
-        let recovered = verify_repo(&fx.repo, &VerifyOptions::default()).expect("verify clean tree");
+        let recovered =
+            verify_repo(&fx.repo, &VerifyOptions::default()).expect("verify clean tree");
         assert_eq!(
             recovered.facts.get("may_record_pass"),
             Some(&FactValue::Bool(true))
@@ -2053,12 +2107,20 @@ confined_to = [\"frob-conformance\"]\nadmission_gate = \"INT-FSIM-01\"\nfallback
 
         let outcome = verify_repo(&fx.repo, &VerifyOptions::default()).expect("verify");
         assert!(outcome.findings.iter().any(|f| f.rule == RULE_LOCKFILE));
-        assert!(kinds_from(&outcome).iter().any(|(r, k, _, fl)| r == RULE_LOCKFILE && k == "lockfile-changed" && *fl));
+        assert!(
+            kinds_from(&outcome)
+                .iter()
+                .any(|(r, k, _, fl)| r == RULE_LOCKFILE && k == "lockfile-changed" && *fl)
+        );
 
         // After --write-receipt, verify passes again.
         let _ = run_write_receipt(&fx.repo, &VerifyOptions::default()).expect("rewrite receipt");
         let after = verify_repo(&fx.repo, &VerifyOptions::default()).expect("re-verify");
-        assert!(after.findings.is_empty(), "after --write-receipt expected clean: {:?}", after.findings);
+        assert!(
+            after.findings.is_empty(),
+            "after --write-receipt expected clean: {:?}",
+            after.findings
+        );
     }
 
     #[test]
@@ -2071,7 +2133,11 @@ confined_to = [\"frob-conformance\"]\nadmission_gate = \"INT-FSIM-01\"\nfallback
         .expect("edit toolchain");
         let outcome = verify_repo(&fx.repo, &VerifyOptions::default()).expect("verify");
         assert!(outcome.findings.iter().any(|f| f.rule == RULE_TOOLCHAIN));
-        assert!(kinds_from(&outcome).iter().any(|(r, k, _, fl)| r == RULE_TOOLCHAIN && k == "toolchain-changed" && *fl));
+        assert!(
+            kinds_from(&outcome)
+                .iter()
+                .any(|(r, k, _, fl)| r == RULE_TOOLCHAIN && k == "toolchain-changed" && *fl)
+        );
     }
 
     #[test]
@@ -2082,7 +2148,10 @@ confined_to = [\"frob-conformance\"]\nadmission_gate = \"INT-FSIM-01\"\nfallback
         assert!(
             kinds_from(&outcome)
                 .iter()
-                .any(|(r, k, cls, fl)| r == RULE_SIBLING && k == "sibling-moved" && cls.as_deref() == Some("fast-forward") && *fl),
+                .any(|(r, k, cls, fl)| r == RULE_SIBLING
+                    && k == "sibling-moved"
+                    && cls.as_deref() == Some("fast-forward")
+                    && *fl),
             "expected sibling-moved fast-forward, got {:?}",
             kinds_from(&outcome)
         );
@@ -2096,7 +2165,10 @@ confined_to = [\"frob-conformance\"]\nadmission_gate = \"INT-FSIM-01\"\nfallback
         assert!(
             kinds_from(&outcome)
                 .iter()
-                .any(|(r, k, cls, fl)| r == RULE_SIBLING && k == "sibling-moved" && cls.as_deref() == Some("retreated") && *fl),
+                .any(|(r, k, cls, fl)| r == RULE_SIBLING
+                    && k == "sibling-moved"
+                    && cls.as_deref() == Some("retreated")
+                    && *fl),
             "expected sibling-moved retreated, got {:?}",
             kinds_from(&outcome)
         );
@@ -2111,7 +2183,10 @@ confined_to = [\"frob-conformance\"]\nadmission_gate = \"INT-FSIM-01\"\nfallback
         assert!(
             kinds_from(&outcome)
                 .iter()
-                .any(|(r, k, cls, fl)| r == RULE_SIBLING && k == "sibling-moved" && cls.as_deref() == Some("diverged") && *fl),
+                .any(|(r, k, cls, fl)| r == RULE_SIBLING
+                    && k == "sibling-moved"
+                    && cls.as_deref() == Some("diverged")
+                    && *fl),
             "expected sibling-moved diverged, got {:?}",
             kinds_from(&outcome)
         );
@@ -2121,15 +2196,23 @@ confined_to = [\"frob-conformance\"]\nadmission_gate = \"INT-FSIM-01\"\nfallback
     fn verify_dirty_unchanged_is_dev_ok() {
         let fx = build_clean_fixture("dirty_unchanged");
         fs::write(fx.sib.join("src/lib.rs"), "pub const V: u32 = 42;\n").expect("dirty edit");
-        let _ = run_write_receipt(&fx.repo, &VerifyOptions::default()).expect("record dirty receipt");
+        let _ =
+            run_write_receipt(&fx.repo, &VerifyOptions::default()).expect("record dirty receipt");
 
         let (code, stdout, _) = run_cli_json(&fx.repo, &[]);
-        assert_eq!(code, ExitCode::from(EXIT_OK), "dirty-unchanged must exit 0: {stdout}");
+        assert_eq!(
+            code,
+            ExitCode::from(EXIT_OK),
+            "dirty-unchanged must exit 0: {stdout}"
+        );
         assert!(validate_report_json(stdout.as_bytes()).is_ok());
 
         let outcome = verify_repo(&fx.repo, &VerifyOptions::default()).expect("verify");
         assert!(outcome.findings.is_empty());
-        assert_eq!(outcome.facts.get("may_record_pass"), Some(&FactValue::Bool(false)));
+        assert_eq!(
+            outcome.facts.get("may_record_pass"),
+            Some(&FactValue::Bool(false))
+        );
         assert!(
             kinds_from(&outcome)
                 .iter()
@@ -2170,11 +2253,20 @@ confined_to = [\"frob-conformance\"]\nadmission_gate = \"INT-FSIM-01\"\nfallback
             ]),
         };
         let outcome = verify_repo(&fx.repo, &opts).expect("verify");
-        assert!(outcome.findings.is_empty(), "duplicates must not be check-stack findings");
-        assert_eq!(outcome.facts.get("may_record_pass"), Some(&FactValue::Bool(false)));
+        assert!(
+            outcome.findings.is_empty(),
+            "duplicates must not be check-stack findings"
+        );
+        assert_eq!(
+            outcome.facts.get("may_record_pass"),
+            Some(&FactValue::Bool(false))
+        );
         assert_eq!(
             outcome.facts.get("duplicates"),
-            Some(&FactValue::str_array(["asupersync 0.5.0", "asupersync 0.6.2"]))
+            Some(&FactValue::str_array([
+                "asupersync 0.5.0",
+                "asupersync 0.6.2"
+            ]))
         );
     }
 
@@ -2188,13 +2280,23 @@ confined_to = [\"frob-conformance\"]\nadmission_gate = \"INT-FSIM-01\"\nfallback
         fs::write(&lock_path, orig.replace(&fx.sib_c2, &fx.sib_c3)).expect("edit git_rev");
         let o1 = verify_repo(&fx.repo, &VerifyOptions::default()).expect("verify 1");
         let k1 = kinds_from(&o1);
-        assert!(k1.iter().any(|(r, k, _, fl)| r == RULE_PIN && k == "lock-edited" && *fl));
-        assert!(k1.iter().any(|(r, k, _, fl)| r == RULE_PIN && k == "off-pin" && *fl));
+        assert!(
+            k1.iter()
+                .any(|(r, k, _, fl)| r == RULE_PIN && k == "lock-edited" && *fl)
+        );
+        assert!(
+            k1.iter()
+                .any(|(r, k, _, fl)| r == RULE_PIN && k == "off-pin" && *fl)
+        );
 
         // Subcase 2: edit features -> stack.pin lock-edited.
         fs::write(&lock_path, orig.replace("\"ledger\"", "\"stats\"")).expect("edit features");
         let o2 = verify_repo(&fx.repo, &VerifyOptions::default()).expect("verify 2");
-        assert!(kinds_from(&o2).iter().any(|(r, k, _, fl)| r == RULE_PIN && k == "lock-edited" && *fl));
+        assert!(
+            kinds_from(&o2)
+                .iter()
+                .any(|(r, k, _, fl)| r == RULE_PIN && k == "lock-edited" && *fl)
+        );
     }
 
     #[test]
@@ -2202,7 +2304,8 @@ confined_to = [\"frob-conformance\"]\nadmission_gate = \"INT-FSIM-01\"\nfallback
         let fx = build_clean_fixture("lf_missing");
         let aside = fx.base.join("aside");
         fs::create_dir_all(&aside).expect("mkdir aside");
-        fs::rename(fx.repo.join("Cargo.lock"), aside.join("Cargo.lock")).expect("move Cargo.lock aside");
+        fs::rename(fx.repo.join("Cargo.lock"), aside.join("Cargo.lock"))
+            .expect("move Cargo.lock aside");
 
         let outcome = verify_repo(&fx.repo, &VerifyOptions::default()).expect("verify");
         assert!(
@@ -2215,7 +2318,10 @@ confined_to = [\"frob-conformance\"]\nadmission_gate = \"INT-FSIM-01\"\nfallback
     #[test]
     fn receipt_name_mismatch_fails() {
         let fx = build_clean_fixture("tamper");
-        let rp = fx.repo.join("receipts").join(format!("{}.json", fx.receipt_hash));
+        let rp = fx
+            .repo
+            .join("receipts")
+            .join(format!("{}.json", fx.receipt_hash));
         let mut bytes = fs::read(&rp).expect("read receipt");
         bytes.push(b' ');
         fs::write(&rp, bytes).expect("tamper");
@@ -2299,15 +2405,33 @@ confined_to = [\"frob-conformance\"]\nadmission_gate = \"INT-FSIM-01\"\nfallback
 
         let adm = admit(stdout.as_bytes(), &Limits::default()).expect("admit report");
         let root = adm.value();
-        assert_eq!(root.get("check").and_then(|v| v.as_str()), Some("check-stack"));
-        let findings = root.get("findings").and_then(|v| v.as_array()).expect("findings");
-        assert_eq!(findings[0].get("rule").and_then(|v| v.as_str()), Some(RULE_PIN));
+        assert_eq!(
+            root.get("check").and_then(|v| v.as_str()),
+            Some("check-stack")
+        );
+        let findings = root
+            .get("findings")
+            .and_then(|v| v.as_array())
+            .expect("findings");
+        assert_eq!(
+            findings[0].get("rule").and_then(|v| v.as_str()),
+            Some(RULE_PIN)
+        );
 
         let facts = root.get("facts").expect("facts");
-        let kinds = facts.get("kinds").and_then(|v| v.as_array()).expect("kinds");
-        assert_eq!(kinds[0].get("kind").and_then(|v| v.as_str()), Some("lock-edited"));
+        let kinds = facts
+            .get("kinds")
+            .and_then(|v| v.as_array())
+            .expect("kinds");
+        assert_eq!(
+            kinds[0].get("kind").and_then(|v| v.as_str()),
+            Some("lock-edited")
+        );
 
-        let fds = facts.get("foundations").and_then(|v| v.as_array()).expect("foundations");
+        let fds = facts
+            .get("foundations")
+            .and_then(|v| v.as_array())
+            .expect("foundations");
         assert_eq!(fds.len(), 2);
         let fd_ids: BTreeSet<&str> = fds
             .iter()
@@ -2323,11 +2447,18 @@ confined_to = [\"frob-conformance\"]\nadmission_gate = \"INT-FSIM-01\"\nfallback
         let c1 = fs::read_to_string(fx1.repo.join("Cargo.toml")).expect("read");
         fs::write(
             fx1.repo.join("Cargo.toml"),
-            c1.replace("[patch.crates-io]\nsib-fsim = { path = \"../frankensim\" }\n", ""),
+            c1.replace(
+                "[patch.crates-io]\nsib-fsim = { path = \"../frankensim\" }\n",
+                "",
+            ),
         )
         .expect("drop patch");
         let o1 = verify_repo(&fx1.repo, &VerifyOptions::default()).expect("verify 1");
-        assert!(kinds_from(&o1).iter().any(|(r, k, _, fl)| r == RULE_PATCH && k == "patch-missing" && *fl));
+        assert!(
+            kinds_from(&o1)
+                .iter()
+                .any(|(r, k, _, fl)| r == RULE_PATCH && k == "patch-missing" && *fl)
+        );
 
         // Subcase 2: missing [profile.dev.package.fsqlite] override.
         let fx2 = build_clean_fixture("missing_prof");
@@ -2338,13 +2469,21 @@ confined_to = [\"frob-conformance\"]\nadmission_gate = \"INT-FSIM-01\"\nfallback
         )
         .expect("drop profile");
         let o2 = verify_repo(&fx2.repo, &VerifyOptions::default()).expect("verify 2");
-        assert!(kinds_from(&o2).iter().any(|(r, k, _, fl)| r == RULE_PROFILE && k == "profile-override-missing" && *fl));
+        assert!(
+            kinds_from(&o2)
+                .iter()
+                .any(|(r, k, _, fl)| r == RULE_PROFILE && k == "profile-override-missing" && *fl)
+        );
 
         // Subcase 3: missing .cargo/config.toml [env] variable.
         let fx3 = build_clean_fixture("missing_env");
         fs::write(fx3.repo.join(".cargo/config.toml"), "[env]\n").expect("drop env");
         let o3 = verify_repo(&fx3.repo, &VerifyOptions::default()).expect("verify 3");
-        assert!(kinds_from(&o3).iter().any(|(r, k, _, fl)| r == RULE_ENV && k == "build-env-missing" && *fl));
+        assert!(
+            kinds_from(&o3)
+                .iter()
+                .any(|(r, k, _, fl)| r == RULE_ENV && k == "build-env-missing" && *fl)
+        );
     }
 
     #[test]
@@ -2411,11 +2550,15 @@ confined_to = [\"frob-conformance\"]\nadmission_gate = \"INT-FSIM-01\"\nfallback
         let receipts_dir = fx.repo.join("receipts");
 
         assert_eq!(
-            fs::read_to_string(receipts_dir.join("HEAD")).expect("HEAD").trim(),
+            fs::read_to_string(receipts_dir.join("HEAD"))
+                .expect("HEAD")
+                .trim(),
             fx.receipt_hash
         );
         assert_eq!(
-            fs::read_to_string(receipts_dir.join("LOCK_DIGEST")).expect("LOCK_DIGEST").trim(),
+            fs::read_to_string(receipts_dir.join("LOCK_DIGEST"))
+                .expect("LOCK_DIGEST")
+                .trim(),
             expected_lock_digest
         );
 
@@ -2433,20 +2576,30 @@ confined_to = [\"frob-conformance\"]\nadmission_gate = \"INT-FSIM-01\"\nfallback
         #[cfg(unix)]
         set_tree_writable(&fx.sib, true);
         assert_eq!(sib_before, digest_tree(&fx.sib));
-        assert_eq!(out.facts.get("wrote_receipt"), Some(&FactValue::str(&fx.receipt_hash)));
+        assert_eq!(
+            out.facts.get("wrote_receipt"),
+            Some(&FactValue::str(&fx.receipt_hash))
+        );
 
         let json_count = fs::read_dir(&receipts_dir)
             .expect("read_dir")
             .flatten()
             .filter(|e| e.path().extension().and_then(|x| x.to_str()) == Some("json"))
             .count();
-        assert_eq!(json_count, 1, "must not write a second receipt on unchanged bootstrap tree");
         assert_eq!(
-            fs::read_to_string(receipts_dir.join("HEAD")).expect("HEAD2").trim(),
+            json_count, 1,
+            "must not write a second receipt on unchanged bootstrap tree"
+        );
+        assert_eq!(
+            fs::read_to_string(receipts_dir.join("HEAD"))
+                .expect("HEAD2")
+                .trim(),
             fx.receipt_hash
         );
         assert_eq!(
-            fs::read_to_string(receipts_dir.join("LOCK_DIGEST")).expect("LD2").trim(),
+            fs::read_to_string(receipts_dir.join("LOCK_DIGEST"))
+                .expect("LD2")
+                .trim(),
             expected_lock_digest
         );
 
@@ -2471,11 +2624,15 @@ confined_to = [\"frob-conformance\"]\nadmission_gate = \"INT-FSIM-01\"\nfallback
         // Simulated crash leaving a stray temp file leaves HEAD & LOCK_DIGEST intact.
         fs::write(receipts_dir.join(".HEAD-crash.tmp"), "corrupt\n").expect("stray tmp");
         assert_eq!(
-            fs::read_to_string(receipts_dir.join("HEAD")).expect("HEAD3").trim(),
+            fs::read_to_string(receipts_dir.join("HEAD"))
+                .expect("HEAD3")
+                .trim(),
             fx.receipt_hash
         );
         assert_eq!(
-            fs::read_to_string(receipts_dir.join("LOCK_DIGEST")).expect("LD3").trim(),
+            fs::read_to_string(receipts_dir.join("LOCK_DIGEST"))
+                .expect("LD3")
+                .trim(),
             expected_lock_digest
         );
     }

@@ -40,6 +40,8 @@ impl PartitionPayload {
         enc.tag(b"payload:partition");
         self.region.encode_canonical(enc);
         enc.usize(self.sub_cells.len());
-        for sc in &self.sub_cells { sc.encode_canonical(enc); }
+        for sc in &self.sub_cells {
+            sc.encode_canonical(enc);
+        }
     }
 }

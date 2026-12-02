@@ -28,7 +28,9 @@ impl SosMultiplier {
         enc.usize(self.gram.len());
         for row in &self.gram {
             enc.usize(row.len());
-            for &r in row { r.encode_canonical(enc); }
+            for &r in row {
+                r.encode_canonical(enc);
+            }
         }
     }
 }
@@ -67,18 +69,26 @@ impl SosGramPayload {
     pub fn encode_canonical(&self, enc: &mut CanonicalEncoder) {
         enc.tag(b"payload:sos-gram");
         enc.usize(self.box_bounds.len());
-        for b in &self.box_bounds { b.encode_canonical(enc); }
+        for b in &self.box_bounds {
+            b.encode_canonical(enc);
+        }
         enc.usize(self.monomial_basis.len());
         for m in &self.monomial_basis {
             enc.usize(m.len());
-            for &e in m { enc.u32(e); }
+            for &e in m {
+                enc.u32(e);
+            }
         }
         enc.usize(self.gram_matrix.len());
         for row in &self.gram_matrix {
             enc.usize(row.len());
-            for &r in row { r.encode_canonical(enc); }
+            for &r in row {
+                r.encode_canonical(enc);
+            }
         }
         enc.usize(self.multipliers.len());
-        for mult in &self.multipliers { mult.encode_canonical(enc); }
+        for mult in &self.multipliers {
+            mult.encode_canonical(enc);
+        }
     }
 }

@@ -25,27 +25,37 @@ impl Unit {
 
     #[must_use]
     pub fn meters() -> Self {
-        Self { symbol: "m".to_owned() }
+        Self {
+            symbol: "m".to_owned(),
+        }
     }
 
     #[must_use]
     pub fn newtons() -> Self {
-        Self { symbol: "N".to_owned() }
+        Self {
+            symbol: "N".to_owned(),
+        }
     }
 
     #[must_use]
     pub fn newton_meters() -> Self {
-        Self { symbol: "N·m".to_owned() }
+        Self {
+            symbol: "N·m".to_owned(),
+        }
     }
 
     #[must_use]
     pub fn seconds() -> Self {
-        Self { symbol: "s".to_owned() }
+        Self {
+            symbol: "s".to_owned(),
+        }
     }
 
     #[must_use]
     pub fn dimensionless() -> Self {
-        Self { symbol: "1".to_owned() }
+        Self {
+            symbol: "1".to_owned(),
+        }
     }
 
     #[must_use]
@@ -140,9 +150,16 @@ impl FrameSpec {
     ) -> Result<Self, ProofError> {
         let origin = origin.into();
         if origin.trim().is_empty() {
-            return Err(ProofError::EmptyIdentifier { field: "frame.origin" });
+            return Err(ProofError::EmptyIdentifier {
+                field: "frame.origin",
+            });
         }
-        Ok(Self { origin, axes, handedness, sign_convention })
+        Ok(Self {
+            origin,
+            axes,
+            handedness,
+            sign_convention,
+        })
     }
 
     /// Standard right-handed `+z` up world/base support frame.
@@ -263,7 +280,14 @@ pub struct TypedMoment3<Tag> {
 impl<Tag> TypedMoment3<Tag> {
     #[must_use]
     pub const fn new(x: Ratio, y: Ratio, z: Ratio, unit: Unit, frame: FrameSpec) -> Self {
-        Self { x, y, z, unit, frame, _tag: PhantomData }
+        Self {
+            x,
+            y,
+            z,
+            unit,
+            frame,
+            _tag: PhantomData,
+        }
     }
 
     #[must_use]
@@ -374,12 +398,16 @@ pub struct OrderedPorts {
 impl OrderedPorts {
     pub fn new(ports: Vec<PortId>) -> Result<Self, ProofError> {
         if ports.is_empty() {
-            return Err(ProofError::EmptyIdentifier { field: "ordered_ports" });
+            return Err(ProofError::EmptyIdentifier {
+                field: "ordered_ports",
+            });
         }
         let mut seen = BTreeSet::new();
         for p in &ports {
             if !seen.insert(p.as_str()) {
-                return Err(ProofError::DuplicatePort { port: p.as_str().to_owned() });
+                return Err(ProofError::DuplicatePort {
+                    port: p.as_str().to_owned(),
+                });
             }
         }
         Ok(Self { ports })
@@ -444,7 +472,12 @@ impl PortForceVector {
                 observed: values.len(),
             });
         }
-        Ok(Self { ports, values, unit, frame })
+        Ok(Self {
+            ports,
+            values,
+            unit,
+            frame,
+        })
     }
 
     #[must_use]

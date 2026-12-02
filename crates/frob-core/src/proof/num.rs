@@ -13,18 +13,46 @@ use crate::id::{Blake3, hash_blob};
 pub enum ProofError {
     ZeroDenominator,
     RatioOverflow,
-    InvalidInterval { detail: String },
-    EmptyIdentifier { field: &'static str },
-    DuplicatePort { port: String },
-    PortLengthMismatch { expected: usize, observed: usize },
-    InvalidCell { detail: String },
+    InvalidInterval {
+        detail: String,
+    },
+    EmptyIdentifier {
+        field: &'static str,
+    },
+    DuplicatePort {
+        port: String,
+    },
+    PortLengthMismatch {
+        expected: usize,
+        observed: usize,
+    },
+    InvalidCell {
+        detail: String,
+    },
     EmptyPrefix,
-    KindPayloadMismatch { declared: &'static str, payload: &'static str },
-    VerdictKindMismatch { kind: &'static str, expected_polarity: &'static str },
-    ClassExceedsKindCap { kind: &'static str, requested: &'static str, max_allowed: &'static str },
-    EmptySupport { kind: &'static str },
-    InvalidPayload { kind: &'static str, detail: String },
-    InvalidExprDag { detail: String },
+    KindPayloadMismatch {
+        declared: &'static str,
+        payload: &'static str,
+    },
+    VerdictKindMismatch {
+        kind: &'static str,
+        expected_polarity: &'static str,
+    },
+    ClassExceedsKindCap {
+        kind: &'static str,
+        requested: &'static str,
+        max_allowed: &'static str,
+    },
+    EmptySupport {
+        kind: &'static str,
+    },
+    InvalidPayload {
+        kind: &'static str,
+        detail: String,
+    },
+    InvalidExprDag {
+        detail: String,
+    },
 }
 
 impl fmt::Display for ProofError {
@@ -33,26 +61,54 @@ impl fmt::Display for ProofError {
             Self::ZeroDenominator => f.write_str("rational denominator cannot be zero"),
             Self::RatioOverflow => f.write_str("exact rational numerator is out of range"),
             Self::InvalidInterval { detail } => write!(f, "invalid interval: {detail}"),
-            Self::EmptyIdentifier { field } => write!(f, "identifier field `{field}` cannot be empty"),
-            Self::DuplicatePort { port } => write!(f, "duplicate port `{port}` in ordered port list"),
+            Self::EmptyIdentifier { field } => {
+                write!(f, "identifier field `{field}` cannot be empty")
+            }
+            Self::DuplicatePort { port } => {
+                write!(f, "duplicate port `{port}` in ordered port list")
+            }
             Self::PortLengthMismatch { expected, observed } => {
-                write!(f, "port vector length mismatch: expected {expected}, observed {observed}")
+                write!(
+                    f,
+                    "port vector length mismatch: expected {expected}, observed {observed}"
+                )
             }
             Self::InvalidCell { detail } => write!(f, "invalid cell: {detail}"),
             Self::EmptyPrefix => f.write_str("establishes.prefix must contain at least one binder"),
             Self::KindPayloadMismatch { declared, payload } => {
-                write!(f, "proof kind `{declared}` does not match payload kind `{payload}`")
+                write!(
+                    f,
+                    "proof kind `{declared}` does not match payload kind `{payload}`"
+                )
             }
-            Self::VerdictKindMismatch { kind, expected_polarity } => {
-                write!(f, "proof kind `{kind}` cannot establish `{expected_polarity}`")
+            Self::VerdictKindMismatch {
+                kind,
+                expected_polarity,
+            } => {
+                write!(
+                    f,
+                    "proof kind `{kind}` cannot establish `{expected_polarity}`"
+                )
             }
-            Self::ClassExceedsKindCap { kind, requested, max_allowed } => {
-                write!(f, "proof kind `{kind}` supports class at most `{max_allowed}`, got `{requested}`")
+            Self::ClassExceedsKindCap {
+                kind,
+                requested,
+                max_allowed,
+            } => {
+                write!(
+                    f,
+                    "proof kind `{kind}` supports class at most `{max_allowed}`, got `{requested}`"
+                )
             }
             Self::EmptySupport { kind } => {
-                write!(f, "proof kind `{kind}` requires non-empty dependency support")
+                write!(
+                    f,
+                    "proof kind `{kind}` requires non-empty dependency support"
+                )
             }
-            Self::InvalidPayload { kind, detail } => write!(f, "invalid `{kind}` payload: {detail}"),
+            Self::InvalidPayload { kind, detail } => {
+                write!(f, "invalid `{kind}` payload: {detail}")
+            }
             Self::InvalidExprDag { detail } => write!(f, "invalid expression DAG: {detail}"),
         }
     }
@@ -92,7 +148,10 @@ impl Ratio {
         } else {
             i128::try_from(rn).map_err(|_| ProofError::RatioOverflow)?
         };
-        Ok(Self { num: signed_num, den: rd })
+        Ok(Self {
+            num: signed_num,
+            den: rd,
+        })
     }
 
     #[must_use]
@@ -161,8 +220,18 @@ impl Ord for Ratio {
         match (self.num < 0, other.num < 0) {
             (true, false) => Ordering::Less,
             (false, true) => Ordering::Greater,
-            (false, false) => cmp_mul_u128(self.num.unsigned_abs(), other.den, other.num.unsigned_abs(), self.den),
-            (true, true) => cmp_mul_u128(other.num.unsigned_abs(), self.den, self.num.unsigned_abs(), other.den),
+            (false, false) => cmp_mul_u128(
+                self.num.unsigned_abs(),
+                other.den,
+                other.num.unsigned_abs(),
+                self.den,
+            ),
+            (true, true) => cmp_mul_u128(
+                other.num.unsigned_abs(),
+                self.den,
+                self.num.unsigned_abs(),
+                other.den,
+            ),
         }
     }
 }
@@ -230,7 +299,9 @@ impl Interval {
     ) -> Result<Self, ProofError> {
         let impl_id = impl_id.into();
         if impl_id.trim().is_empty() {
-            return Err(ProofError::EmptyIdentifier { field: "interval.impl_id" });
+            return Err(ProofError::EmptyIdentifier {
+                field: "interval.impl_id",
+            });
         }
         if precision_bits == 0 {
             return Err(ProofError::InvalidInterval {
@@ -242,7 +313,12 @@ impl Interval {
                 detail: format!("lower bound {lo} exceeds upper bound {hi}"),
             });
         }
-        Ok(Self { lo, hi, impl_id, precision_bits })
+        Ok(Self {
+            lo,
+            hi,
+            impl_id,
+            precision_bits,
+        })
     }
 
     #[must_use]
@@ -285,7 +361,9 @@ pub struct CanonicalEncoder {
 impl CanonicalEncoder {
     #[must_use]
     pub fn new() -> Self {
-        Self { buf: Vec::with_capacity(256) }
+        Self {
+            buf: Vec::with_capacity(256),
+        }
     }
 
     pub fn tag(&mut self, tag: &[u8]) {

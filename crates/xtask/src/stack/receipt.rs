@@ -65,7 +65,9 @@ impl DriftClass {
             "on-pin" => Ok(Self::OnPin),
             "stale-lock" => Ok(Self::StaleLock),
             "drift" => Ok(Self::Drift),
-            other => Err(ReceiptError::InvalidReceipt(format!("unknown drift class `{other}`"))),
+            other => Err(ReceiptError::InvalidReceipt(format!(
+                "unknown drift class `{other}`"
+            ))),
         }
     }
 }
@@ -110,7 +112,9 @@ impl DriftReason {
             "retreated" => Ok(Self::Retreated),
             "diverged" => Ok(Self::Diverged),
             "unknown-pin" => Ok(Self::UnknownPin),
-            other => Err(ReceiptError::InvalidReceipt(format!("unknown drift reason `{other}`"))),
+            other => Err(ReceiptError::InvalidReceipt(format!(
+                "unknown drift reason `{other}`"
+            ))),
         }
     }
 }
@@ -186,10 +190,22 @@ pub enum ReceiptError {
     Toml(String),
     Json(String),
     Canon(String),
-    AbsolutePatchPath { entry: String, path: String },
-    MachinePathLeak { field: String, value: String },
-    HashMismatch { expected: String, actual: String },
-    ToolchainMismatch { toolchain_file: String, stack_lock: String },
+    AbsolutePatchPath {
+        entry: String,
+        path: String,
+    },
+    MachinePathLeak {
+        field: String,
+        value: String,
+    },
+    HashMismatch {
+        expected: String,
+        actual: String,
+    },
+    ToolchainMismatch {
+        toolchain_file: String,
+        stack_lock: String,
+    },
     InvalidReceipt(String),
 }
 
@@ -208,13 +224,19 @@ impl fmt::Display for ReceiptError {
                 "absolute or invalid patch path refused for `{entry}`: `{path}` (must be repository-relative)"
             ),
             Self::MachinePathLeak { field, value } => {
-                write!(f, "machine path leaked into receipt at `{field}`: `{value}`")
+                write!(
+                    f,
+                    "machine path leaked into receipt at `{field}`: `{value}`"
+                )
             }
             Self::HashMismatch { expected, actual } => write!(
                 f,
                 "receipt BLAKE3 hash mismatch: expected `{expected}`, computed `{actual}`"
             ),
-            Self::ToolchainMismatch { toolchain_file, stack_lock } => write!(
+            Self::ToolchainMismatch {
+                toolchain_file,
+                stack_lock,
+            } => write!(
                 f,
                 "toolchain mismatch: rust-toolchain.toml has `{toolchain_file}`, franken-stack.lock has `{stack_lock}`"
             ),
@@ -438,7 +460,10 @@ pub fn tree_hash(repo_dir: &Path) -> Result<String, ReceiptError> {
 
         if meta.file_type().is_symlink() {
             let target = fs::read_link(&full).map_err(|e| {
-                ReceiptError::Io(format!("readlink `{}`: {e}", String::from_utf8_lossy(rel_bytes)))
+                ReceiptError::Io(format!(
+                    "readlink `{}`: {e}",
+                    String::from_utf8_lossy(rel_bytes)
+                ))
             })?;
             let target_bytes = os_str_to_bytes(target.as_os_str())?;
             hasher.update(&[0x00]);
@@ -458,7 +483,10 @@ pub fn tree_hash(repo_dir: &Path) -> Result<String, ReceiptError> {
             }
             let exec_byte = u8::from(mode == b"100755");
             let mut file = File::open(&full).map_err(|e| {
-                ReceiptError::Io(format!("open `{}`: {e}", String::from_utf8_lossy(rel_bytes)))
+                ReceiptError::Io(format!(
+                    "open `{}`: {e}",
+                    String::from_utf8_lossy(rel_bytes)
+                ))
             })?;
             let size = meta.len();
             hasher.update(&[exec_byte]);
@@ -466,9 +494,14 @@ pub fn tree_hash(repo_dir: &Path) -> Result<String, ReceiptError> {
 
             let mut remaining = size;
             while remaining > 0 {
-                let to_read = usize::try_from(remaining).unwrap_or(chunk_buf.len()).min(chunk_buf.len());
+                let to_read = usize::try_from(remaining)
+                    .unwrap_or(chunk_buf.len())
+                    .min(chunk_buf.len());
                 let n = file.read(&mut chunk_buf[..to_read]).map_err(|e| {
-                    ReceiptError::Io(format!("read `{}`: {e}", String::from_utf8_lossy(rel_bytes)))
+                    ReceiptError::Io(format!(
+                        "read `{}`: {e}",
+                        String::from_utf8_lossy(rel_bytes)
+                    ))
                 })?;
                 if n == 0 {
                     return Err(ReceiptError::Io(format!(
@@ -688,8 +721,12 @@ fn parse_own_lock_entries(sib_dir: &Path) -> Result<Option<OwnLockSummary>, Rece
         let mut entries = Vec::new();
         if let Some(arr) = tbl.get("foundation").and_then(TomlValue::as_array) {
             for sp in arr {
-                let Some(row) = sp.value.as_table() else { continue };
-                let Some(rel) = row.get("path").and_then(TomlValue::as_str) else { continue };
+                let Some(row) = sp.value.as_table() else {
+                    continue;
+                };
+                let Some(rel) = row.get("path").and_then(TomlValue::as_str) else {
+                    continue;
+                };
                 let validated = validate_rel_path("sibling franken-stack.lock", rel)?;
                 let dep_name = validated
                     .strip_prefix("../")
@@ -724,7 +761,9 @@ pub fn parse_patches(
         return Ok((patches, by_crate));
     };
     for (src_name, src_sp) in patch_tbl.iter() {
-        let Some(entries) = src_sp.value.as_table() else { continue };
+        let Some(entries) = src_sp.value.as_table() else {
+            continue;
+        };
         for (dep_name, spec_sp) in entries.iter() {
             let label = format!("patch.{src_name}.{dep_name}");
             match &spec_sp.value {
@@ -755,10 +794,16 @@ pub fn parse_profile_overrides(cargo_toml: &Table) -> Vec<String> {
     };
     let mut fsqlite_dev_opt1 = false;
     for (prof_name, prof_sp) in profiles.iter() {
-        let Some(prof_tbl) = prof_sp.value.as_table() else { continue };
-        let Some(pkgs) = prof_tbl.get("package").and_then(TomlValue::as_table) else { continue };
+        let Some(prof_tbl) = prof_sp.value.as_table() else {
+            continue;
+        };
+        let Some(pkgs) = prof_tbl.get("package").and_then(TomlValue::as_table) else {
+            continue;
+        };
         for (pkg_name, pkg_sp) in pkgs.iter() {
-            let Some(pkg_tbl) = pkg_sp.value.as_table() else { continue };
+            let Some(pkg_tbl) = pkg_sp.value.as_table() else {
+                continue;
+            };
             if prof_name == "dev"
                 && (pkg_name == "fsqlite" || pkg_name.starts_with("fsqlite-"))
                 && pkg_tbl.len() == 1
@@ -827,12 +872,8 @@ pub fn parse_build_env_with_receipt(
     let salt = out
         .get(frob_core::stack::build_identity::ENV_SALT)
         .map(String::as_str);
-    frob_core::stack::build_identity::resolve_mode(
-        salt,
-        Some(receipt_val),
-        receipt_wins_when_both,
-    )
-    .map_err(|e| ReceiptError::InvalidReceipt(e.to_string()))?;
+    frob_core::stack::build_identity::resolve_mode(salt, Some(receipt_val), receipt_wins_when_both)
+        .map_err(|e| ReceiptError::InvalidReceipt(e.to_string()))?;
     out.insert(
         frob_core::stack::build_identity::ENV_RECEIPT.to_owned(),
         receipt_val.to_owned(),
@@ -847,14 +888,23 @@ pub fn parse_duplicates(tree_d_stdout: &[u8]) -> Vec<String> {
     let text = String::from_utf8_lossy(tree_d_stdout);
     let mut seen: BTreeSet<(bool, String, String)> = BTreeSet::new();
     for line in text.lines() {
-        let Some(first_ch) = line.chars().next() else { continue };
+        let Some(first_ch) = line.chars().next() else {
+            continue;
+        };
         if first_ch.is_whitespace() || matches!(first_ch, '├' | '└' | '│' | '(') {
             continue;
         }
         let mut toks = line.split_whitespace();
-        let (Some(name), Some(ver_tok)) = (toks.next(), toks.next()) else { continue };
-        let Some(ver) = ver_tok.strip_prefix('v') else { continue };
-        if !name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')) {
+        let (Some(name), Some(ver_tok)) = (toks.next(), toks.next()) else {
+            continue;
+        };
+        let Some(ver) = ver_tok.strip_prefix('v') else {
+            continue;
+        };
+        if !name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        {
             continue;
         }
         if !ver.bytes().next().is_some_and(|b| b.is_ascii_digit()) || !ver.contains('.') {
@@ -862,7 +912,9 @@ pub fn parse_duplicates(tree_d_stdout: &[u8]) -> Vec<String> {
         }
         seen.insert((name != "asupersync", name.to_owned(), ver.to_owned()));
     }
-    seen.into_iter().map(|(_, n, v)| format!("{n} {v}")).collect()
+    seen.into_iter()
+        .map(|(_, n, v)| format!("{n} {v}"))
+        .collect()
 }
 
 fn parse_cargo_lock_counts(lock_path: &Path) -> Result<(i64, i64), ReceiptError> {
@@ -910,7 +962,9 @@ pub fn build_receipt(
         .and_then(TomlValue::as_str)
         .filter(|s| !s.is_empty())
         .ok_or_else(|| {
-            ReceiptError::InvalidReceipt("rust-toolchain.toml missing [toolchain].channel".to_owned())
+            ReceiptError::InvalidReceipt(
+                "rust-toolchain.toml missing [toolchain].channel".to_owned(),
+            )
         })?;
     if tc_channel != stack_lock.toolchain.as_str() {
         return Err(ReceiptError::ToolchainMismatch {
@@ -939,7 +993,11 @@ pub fn build_receipt(
 
     let repo_rev = head_rev(root_dir)?;
     let repo_dirty = is_dirty_tracked(root_dir)?;
-    let repo_tree_hash = if repo_dirty { Some(tree_hash(root_dir)?) } else { None };
+    let repo_tree_hash = if repo_dirty {
+        Some(tree_hash(root_dir)?)
+    } else {
+        None
+    };
 
     let mut lockfiles = Vec::new();
     let mut commands = Vec::new();
@@ -972,7 +1030,10 @@ pub fn build_receipt(
 
         // Verify lockfile consistency through PATH `cargo` (never absolute path).
         let (metadata, _) = run_cargo_ro(
-            root_dir, &ws_dir, ws_rel, &["metadata", "--format-version", "1"],
+            root_dir,
+            &ws_dir,
+            ws_rel,
+            &["metadata", "--format-version", "1"],
         )?;
         commands.push(metadata);
 
@@ -985,8 +1046,12 @@ pub fn build_receipt(
             registry,
         });
 
-        let (tree, stdout) =
-            run_cargo_ro(root_dir, &ws_dir, ws_rel, &["tree", "-d", "--target", "all"])?;
+        let (tree, stdout) = run_cargo_ro(
+            root_dir,
+            &ws_dir,
+            ws_rel,
+            &["tree", "-d", "--target", "all"],
+        )?;
         commands.push(tree);
         for dup in parse_duplicates(&stdout) {
             let not_asup = !dup.starts_with("asupersync ");
@@ -1017,7 +1082,11 @@ pub fn build_receipt(
 
         let rev = head_rev(&sib_dir)?;
         let dirty = is_dirty_tracked(&sib_dir)?;
-        let sib_tree_hash = if dirty { Some(tree_hash(&sib_dir)?) } else { None };
+        let sib_tree_hash = if dirty {
+            Some(tree_hash(&sib_dir)?)
+        } else {
+            None
+        };
         let pin_str = row.git_rev.as_ref().map(GitRev::as_str);
         let own_lock = classify_sibling_own_lock(&sib_dir, pin_str)?;
 
@@ -1082,8 +1151,13 @@ pub fn write_receipt(
         .and_then(|()| f.sync_all())
         .map_err(|e| ReceiptError::Io(format!("write/sync temp `{}`: {e}", tmp.display())))?;
     drop(f);
-    fs::rename(&tmp, &dest)
-        .map_err(|e| ReceiptError::Io(format!("rename `{}` -> `{}`: {e}", tmp.display(), dest.display())))?;
+    fs::rename(&tmp, &dest).map_err(|e| {
+        ReceiptError::Io(format!(
+            "rename `{}` -> `{}`: {e}",
+            tmp.display(),
+            dest.display()
+        ))
+    })?;
     Ok((dest, digest))
 }
 
@@ -1093,10 +1167,9 @@ pub fn write_receipt(
 pub fn load_and_verify_receipt(
     path: &Path,
 ) -> Result<(StackReceipt, CanonicalBytes, String), ReceiptError> {
-    let fname = path
-        .file_name()
-        .and_then(OsStr::to_str)
-        .ok_or_else(|| ReceiptError::InvalidReceipt("receipt path has no UTF-8 filename".to_owned()))?;
+    let fname = path.file_name().and_then(OsStr::to_str).ok_or_else(|| {
+        ReceiptError::InvalidReceipt("receipt path has no UTF-8 filename".to_owned())
+    })?;
     let expected = fname.strip_suffix(".json").ok_or_else(|| {
         ReceiptError::InvalidReceipt(format!("receipt filename `{fname}` must end with `.json`"))
     })?;
@@ -1128,17 +1201,29 @@ pub fn load_and_verify_receipt(
 // ============================================================================
 
 fn decode_receipt_json(val: &Json<'_>) -> Result<StackReceipt, ReceiptError> {
-    let obj = val
-        .as_object()
-        .ok_or_else(|| ReceiptError::InvalidReceipt("receipt root must be JSON object".to_owned()))?;
+    let obj = val.as_object().ok_or_else(|| {
+        ReceiptError::InvalidReceipt("receipt root must be JSON object".to_owned())
+    })?;
     const EXPECTED_KEYS: &[&str] = &[
-        "build_env", "commands", "duplicates", "lockfiles", "patches",
-        "profile_overrides", "repo_dirty", "repo_rev", "repo_tree_hash",
-        "schema", "siblings", "toolchain",
+        "build_env",
+        "commands",
+        "duplicates",
+        "lockfiles",
+        "patches",
+        "profile_overrides",
+        "repo_dirty",
+        "repo_rev",
+        "repo_tree_hash",
+        "schema",
+        "siblings",
+        "toolchain",
     ];
     for m in obj {
         if !EXPECTED_KEYS.contains(&m.name.as_str()) {
-            return Err(ReceiptError::InvalidReceipt(format!("unknown receipt field `{}`", m.name)));
+            return Err(ReceiptError::InvalidReceipt(format!(
+                "unknown receipt field `{}`",
+                m.name
+            )));
         }
     }
 
@@ -1162,10 +1247,9 @@ fn decode_receipt_json(val: &Json<'_>) -> Result<StackReceipt, ReceiptError> {
         .and_then(|v| v.as_object())
         .ok_or_else(|| ReceiptError::InvalidReceipt("missing or invalid `build_env`".to_owned()))?;
     for m in env_members {
-        let s = m
-            .value
-            .as_str()
-            .ok_or_else(|| ReceiptError::InvalidReceipt(format!("build_env.`{}` must be string", m.name)))?;
+        let s = m.value.as_str().ok_or_else(|| {
+            ReceiptError::InvalidReceipt(format!("build_env.`{}` must be string", m.name))
+        })?;
         build_env.insert(m.name.clone(), s.to_owned());
     }
 
@@ -1183,7 +1267,9 @@ fn decode_receipt_json(val: &Json<'_>) -> Result<StackReceipt, ReceiptError> {
             hash: opt_json_str(ol, "hash")?,
             agrees: req_json_bool(ol, "agrees")?,
             class: DriftClass::parse(&req_json_str(ol, "class")?)?,
-            reason: opt_json_str(ol, "reason")?.map(|s| DriftReason::parse(&s)).transpose()?,
+            reason: opt_json_str(ol, "reason")?
+                .map(|s| DriftReason::parse(&s))
+                .transpose()?,
         };
         siblings.push(SiblingEntry {
             fd: req_json_str(item, "fd")?,
@@ -1278,9 +1364,9 @@ fn req_json_str_vec(obj: &Json<'_>, key: &str) -> Result<Vec<String>, ReceiptErr
         .ok_or_else(|| ReceiptError::InvalidReceipt(format!("missing/non-array `{key}`")))?;
     arr.iter()
         .map(|it| {
-            it.as_str()
-                .map(ToOwned::to_owned)
-                .ok_or_else(|| ReceiptError::InvalidReceipt(format!("`{key}` element must be string")))
+            it.as_str().map(ToOwned::to_owned).ok_or_else(|| {
+                ReceiptError::InvalidReceipt(format!("`{key}` element must be string"))
+            })
         })
         .collect()
 }
@@ -1341,11 +1427,19 @@ fn scan_no_machine_paths(receipt: &StackReceipt) -> Result<(), ReceiptError> {
 
     check("schema", &receipt.schema)?;
     check("repo_rev", &receipt.repo_rev)?;
-    if let Some(h) = &receipt.repo_tree_hash { check("repo_tree_hash", h)?; }
+    if let Some(h) = &receipt.repo_tree_hash {
+        check("repo_tree_hash", h)?;
+    }
     check("toolchain", &receipt.toolchain)?;
-    for p in &receipt.patches { check("patches", p)?; }
-    for ov in &receipt.profile_overrides { check("profile_overrides", ov)?; }
-    for d in &receipt.duplicates { check("duplicates", d)?; }
+    for p in &receipt.patches {
+        check("patches", p)?;
+    }
+    for ov in &receipt.profile_overrides {
+        check("profile_overrides", ov)?;
+    }
+    for d in &receipt.duplicates {
+        check("duplicates", d)?;
+    }
     for (k, v) in &receipt.build_env {
         check("build_env.key", k)?;
         check("build_env.val", v)?;
@@ -1355,16 +1449,26 @@ fn scan_no_machine_paths(receipt: &StackReceipt) -> Result<(), ReceiptError> {
         check("lockfiles.hash", &lf.hash)?;
     }
     for cmd in &receipt.commands {
-        for arg in &cmd.argv { check("commands.argv", arg)?; }
+        for arg in &cmd.argv {
+            check("commands.argv", arg)?;
+        }
         check("commands.output_hash", &cmd.output_hash)?;
     }
     for sib in &receipt.siblings {
         check("siblings.fd", &sib.fd)?;
         check("siblings.rev", &sib.rev)?;
-        if let Some(h) = &sib.tree_hash { check("siblings.tree_hash", h)?; }
-        for f in &sib.features { check("siblings.features", f)?; }
-        if let Some(f) = &sib.own_lock.file { check("siblings.own_lock.file", f)?; }
-        if let Some(h) = &sib.own_lock.hash { check("siblings.own_lock.hash", h)?; }
+        if let Some(h) = &sib.tree_hash {
+            check("siblings.tree_hash", h)?;
+        }
+        for f in &sib.features {
+            check("siblings.features", f)?;
+        }
+        if let Some(f) = &sib.own_lock.file {
+            check("siblings.own_lock.file", f)?;
+        }
+        if let Some(h) = &sib.own_lock.hash {
+            check("siblings.own_lock.hash", h)?;
+        }
     }
     Ok(())
 }
@@ -1501,7 +1605,9 @@ fn toml_scalar_display(v: &TomlValue) -> String {
 }
 
 fn is_lower_hex(s: &str, len: usize) -> bool {
-    s.len() == len && s.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+    s.len() == len
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
 }
 
 fn git_ro(repo_dir: &Path, args: &[&str]) -> Result<Vec<u8>, ReceiptError> {
@@ -1545,7 +1651,9 @@ fn head_rev(repo_dir: &Path) -> Result<String, ReceiptError> {
         .trim()
         .to_owned();
     if !is_lower_hex(&rev, 40) {
-        return Err(ReceiptError::Git(format!("HEAD is not 40-hex commit: `{rev}`")));
+        return Err(ReceiptError::Git(format!(
+            "HEAD is not 40-hex commit: `{rev}`"
+        )));
     }
     Ok(rev)
 }
@@ -1715,8 +1823,11 @@ mod tests {
             "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nsib-crate = { path = \"../../../sib_crate\" }\n",
         )
         .expect("app Cargo.toml");
-        fs::write(repo_dir.join("crates/app/src/lib.rs"), "pub fn v() -> u32 { sib_crate::X }\n")
-            .expect("app lib.rs");
+        fs::write(
+            repo_dir.join("crates/app/src/lib.rs"),
+            "pub fn v() -> u32 { sib_crate::X }\n",
+        )
+        .expect("app lib.rs");
         // The lock Cargo itself writes for this graph: the patch points at the same path the app
         // depends on, so it is not unused and Cargo emits no `[[patch.unused]]` (one here made
         // `cargo metadata --locked` refuse "cannot update the lock file" in every receipt test).
@@ -1838,7 +1949,10 @@ admission_gate = \"INT-SIB-01\"\nfallback = \"synthetic fallback\"\n"
         // Move tracked file outside the repo (simulates working-tree deletion without deleting any file).
         fs::rename(repo.join("run.sh"), aside.join("run.sh")).expect("move aside");
         let h_deleted = tree_hash(&repo).expect("deleted");
-        assert_ne!(h_normal, h_deleted, "tracked deletion must change tree_hash");
+        assert_ne!(
+            h_normal, h_deleted,
+            "tracked deletion must change tree_hash"
+        );
 
         // Verify empty file hashes differently from a deleted file (0x00+len0 vs 0xFF).
         fs::write(repo.join("run.sh"), "").expect("empty file");
@@ -1862,7 +1976,10 @@ admission_gate = \"INT-SIB-01\"\nfallback = \"synthetic fallback\"\n"
     #[test]
     fn drift_on_pin() {
         let (dir, _, _, c3) = make_three_commit_history("drift_on_pin");
-        assert_eq!(classify_checkout(&dir, Some(&c3)).expect("classify"), (DriftClass::OnPin, None));
+        assert_eq!(
+            classify_checkout(&dir, Some(&c3)).expect("classify"),
+            (DriftClass::OnPin, None)
+        );
     }
 
     #[test]
@@ -1966,12 +2083,17 @@ admission_gate = \"INT-SIB-01\"\nfallback = \"synthetic fallback\"\n"
         // Also round-trip the committed bootstrap receipt through frob_core::canon
         // and verify committed franken-stack.lock rows cite its hash.
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let boot_path = root.join(
-            "receipts/d3b0885b1d5bfbe09039a84ae190c40fce4ad3b0b81b5c28bf946201987462d4.json",
-        );
+        let boot_path = root
+            .join("receipts/d3b0885b1d5bfbe09039a84ae190c40fce4ad3b0b81b5c28bf946201987462d4.json");
         let (boot, boot_canon, boot_hex) = load_and_verify_receipt(&boot_path).expect("bootstrap");
-        assert_eq!(boot_hex, "d3b0885b1d5bfbe09039a84ae190c40fce4ad3b0b81b5c28bf946201987462d4");
-        assert_eq!(canon::to_canonical(&boot).expect("re-canon").as_bytes(), boot_canon.as_bytes());
+        assert_eq!(
+            boot_hex,
+            "d3b0885b1d5bfbe09039a84ae190c40fce4ad3b0b81b5c28bf946201987462d4"
+        );
+        assert_eq!(
+            canon::to_canonical(&boot).expect("re-canon").as_bytes(),
+            boot_canon.as_bytes()
+        );
         let repo_lock = lock::load(&root.join("franken-stack.lock")).expect("repo stack lock");
         assert!(
             repo_lock
@@ -2060,10 +2182,18 @@ admission_gate = \"INT-SIB-01\"\nfallback = \"synthetic fallback\"\n"
         #[cfg(unix)]
         set_tree_writable(&sib_a, true);
         let after_sib_digest = digest_entire_dir_including_git(&sib_a);
-        assert_eq!(before_sib_digest, after_sib_digest, "sibling checkout must remain byte-identical");
+        assert_eq!(
+            before_sib_digest, after_sib_digest,
+            "sibling checkout must remain byte-identical"
+        );
 
-        let (_, bytes_b, hash_b) = build_receipt(&repo_b, &repo_b.join("franken-stack.lock")).expect("b");
-        assert_eq!(bytes_a.as_bytes(), bytes_b.as_bytes(), "receipt must be path-independent");
+        let (_, bytes_b, hash_b) =
+            build_receipt(&repo_b, &repo_b.join("franken-stack.lock")).expect("b");
+        assert_eq!(
+            bytes_a.as_bytes(),
+            bytes_b.as_bytes(),
+            "receipt must be path-independent"
+        );
         assert_eq!(hash_a, hash_b);
 
         let text = std::str::from_utf8(bytes_a.as_bytes()).expect("utf8");
@@ -2077,7 +2207,10 @@ admission_gate = \"INT-SIB-01\"\nfallback = \"synthetic fallback\"\n"
         }
         for patch in &receipt_a.patches {
             let rhs = patch.split(" -> ").nth(1).unwrap_or(patch);
-            assert!(!rhs.starts_with('/'), "patch path must not begin with '/': {patch}");
+            assert!(
+                !rhs.starts_with('/'),
+                "patch path must not begin with '/': {patch}"
+            );
         }
     }
 
@@ -2092,10 +2225,9 @@ admission_gate = \"INT-SIB-01\"\nfallback = \"synthetic fallback\"\n"
             "expected AbsolutePatchPath naming entry, got {err:?}"
         );
 
-        let good_toml = toml::parse(
-            b"[patch.crates-io]\nasupersync = { path = \"../asupersync\" }\n",
-        )
-        .expect("parse good patch");
+        let good_toml =
+            toml::parse(b"[patch.crates-io]\nasupersync = { path = \"../asupersync\" }\n")
+                .expect("parse good patch");
         let (patches, _) = parse_patches(&good_toml).expect("relative patch");
         assert_eq!(patches, vec!["asupersync -> ../asupersync"]);
     }
@@ -2143,7 +2275,10 @@ admission_gate = \"INT-SIB-01\"\nfallback = \"synthetic fallback\"\n"
             None,
             "canonical JSON must have no whitespace outside strings: {text}"
         );
-        assert!(!text.ends_with('\n'), "canonical JSON must have no trailing newline");
+        assert!(
+            !text.ends_with('\n'),
+            "canonical JSON must have no trailing newline"
+        );
 
         let admitted = json::admit(bytes.as_bytes(), &Limits::default()).expect("admit");
         fn assert_sorted(v: &Json<'_>) {
@@ -2239,7 +2374,8 @@ asupersync v0.5.0\n\
     fn receipt_store_is_content_addressed() {
         let base = fresh_dir("store_cas");
         let (repo, _, _) = build_synthetic_stack(&base, "../sib_crate");
-        let (_, bytes, digest) = build_receipt(&repo, &repo.join("franken-stack.lock")).expect("build");
+        let (_, bytes, digest) =
+            build_receipt(&repo, &repo.join("franken-stack.lock")).expect("build");
         let store = base.join("receipts");
 
         let (p1, h1) = write_receipt(&store, &bytes).expect("write 1");
@@ -2249,7 +2385,10 @@ asupersync v0.5.0\n\
         assert_eq!(h2, digest);
 
         let count = fs::read_dir(&store).expect("read_dir").count();
-        assert_eq!(count, 1, "writing identical receipt twice must create one file");
+        assert_eq!(
+            count, 1,
+            "writing identical receipt twice must create one file"
+        );
 
         let (_, _, verified_hex) = load_and_verify_receipt(&p1).expect("verify intact");
         assert_eq!(verified_hex, digest);
@@ -2257,6 +2396,9 @@ asupersync v0.5.0\n\
         // Truncate existing receipt file and confirm re-hashing on read detects it.
         fs::write(&p1, &bytes.as_bytes()[..32]).expect("truncate");
         let err = load_and_verify_receipt(&p1).expect_err("truncated receipt must fail");
-        assert!(matches!(err, ReceiptError::HashMismatch { .. }), "got {err:?}");
+        assert!(
+            matches!(err, ReceiptError::HashMismatch { .. }),
+            "got {err:?}"
+        );
     }
 }

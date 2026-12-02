@@ -26,12 +26,17 @@ impl MonotoneTransportPayload {
             if *sign != -1 && *sign != 1 {
                 return Err(ProofError::InvalidPayload {
                     kind,
-                    detail: format!("direction sign for `{}` must be -1 or +1, got {sign}", v.as_str()),
+                    detail: format!(
+                        "direction sign for `{}` must be -1 or +1, got {sign}",
+                        v.as_str()
+                    ),
                 });
             }
         }
         if self.model_stratum.trim().is_empty() {
-            return Err(ProofError::EmptyIdentifier { field: "monotone_transport.model_stratum" });
+            return Err(ProofError::EmptyIdentifier {
+                field: "monotone_transport.model_stratum",
+            });
         }
         Ok(())
     }
@@ -49,7 +54,9 @@ impl MonotoneTransportPayload {
             iv.encode_canonical(enc);
         }
         enc.usize(self.source_certificates.len());
-        for p in &self.source_certificates { p.encode_canonical(enc); }
+        for p in &self.source_certificates {
+            p.encode_canonical(enc);
+        }
         enc.str(&self.model_stratum);
     }
 }

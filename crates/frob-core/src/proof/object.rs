@@ -120,7 +120,9 @@ impl ProofObject {
 
         #[cfg(not(feature = "nc-allow-empty-support"))]
         if kind != ProofKind::Partition && support.is_empty() {
-            return Err(ProofError::EmptySupport { kind: kind.as_str() });
+            return Err(ProofError::EmptySupport {
+                kind: kind.as_str(),
+            });
         }
 
         Ok(Self {

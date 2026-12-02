@@ -45,7 +45,9 @@ impl SymmetryTransportPayload {
             || self.world_set_invariant.trim().is_empty()
             || self.policy_class_invariant.trim().is_empty()
         {
-            return Err(ProofError::EmptyIdentifier { field: "symmetry_transport.invariant" });
+            return Err(ProofError::EmptyIdentifier {
+                field: "symmetry_transport.invariant",
+            });
         }
         Ok(())
     }

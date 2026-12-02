@@ -118,10 +118,8 @@ impl ProofKind {
 
     /// Mission-scope kinds already registered in `frob.cert.kinds/1` whose proof-object
     /// variants and payloads land in later beads (`N25e-10` and `N22b-14`).
-    pub const PENDING_MISSION_KINDS: &'static [&'static str] = &[
-        "monomial-product",
-        "energy-budget",
-    ];
+    pub const PENDING_MISSION_KINDS: &'static [&'static str] =
+        &["monomial-product", "energy-budget"];
 
     /// Canonical registry string name matching `docs/registries/cert-kinds.md`.
     #[must_use]
@@ -198,10 +196,9 @@ impl ProofKind {
     pub const fn allows_polarity(self, polarity: CellPolarity) -> bool {
         match self {
             Self::LpPrimal | Self::FiniteGame => matches!(polarity, CellPolarity::Inner),
-            Self::LpFarkas
-            | Self::ConicFarkas
-            | Self::AliasPair
-            | Self::ProductUnreachable => matches!(polarity, CellPolarity::Excluded),
+            Self::LpFarkas | Self::ConicFarkas | Self::AliasPair | Self::ProductUnreachable => {
+                matches!(polarity, CellPolarity::Excluded)
+            }
             Self::IntervalBox
             | Self::TaylorBox
             | Self::SosGram

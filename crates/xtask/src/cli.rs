@@ -149,7 +149,10 @@ pub fn parse_args(
     };
 
     if !root.is_dir() {
-        return Err(format!("`--root` directory does not exist: {}", root.display()));
+        return Err(format!(
+            "`--root` directory does not exist: {}",
+            root.display()
+        ));
     }
 
     Ok((

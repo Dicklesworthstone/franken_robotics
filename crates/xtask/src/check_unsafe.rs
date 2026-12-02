@@ -39,7 +39,9 @@ use frob_core::registry::toml::{self, Fields, Spanned, Table, Value};
 
 use crate::cli::{CheckContext, CheckError, CheckOutcome};
 use crate::crate_map::Finding;
-use crate::metadata::{WorkspaceKind, WorkspaceRoot, canonical_or_clean, normalize_rel_path, normalize_rel_str};
+use crate::metadata::{
+    WorkspaceKind, WorkspaceRoot, canonical_or_clean, normalize_rel_path, normalize_rel_str,
+};
 use crate::report::FactValue;
 
 /// Rule 1: root `[workspace.lints.rust]` lacks `unsafe_code = "deny"` or a core file allows `unsafe_code`.
@@ -238,7 +240,10 @@ pub fn check_unsafe_with_doorways(
     }
 
     let root_manifest_text = fs::read_to_string(&root_manifest_path).map_err(|e| {
-        CheckError::Fault(format!("failed reading {}: {e}", root_manifest_path.display()))
+        CheckError::Fault(format!(
+            "failed reading {}: {e}",
+            root_manifest_path.display()
+        ))
     })?;
     let root_manifest = parse_cargo_manifest(&root_manifest_text);
 
@@ -272,9 +277,8 @@ pub fn check_unsafe_with_doorways(
         let raw_bytes = fs::read(&capsules_path).map_err(|e| {
             CheckError::Fault(format!("failed reading {}: {e}", capsules_path.display()))
         })?;
-        parse_capsules_toml(&raw_bytes).map_err(|e| {
-            CheckError::Fault(format!("invalid registries/capsules.toml: {e}"))
-        })?
+        parse_capsules_toml(&raw_bytes)
+            .map_err(|e| CheckError::Fault(format!("invalid registries/capsules.toml: {e}")))?
     } else {
         Vec::new()
     };
@@ -294,7 +298,10 @@ pub fn check_unsafe_with_doorways(
             continue;
         }
         let text = fs::read_to_string(&annex_file.abs_path).map_err(|e| {
-            CheckError::Fault(format!("failed reading {}: {e}", annex_file.abs_path.display()))
+            CheckError::Fault(format!(
+                "failed reading {}: {e}",
+                annex_file.abs_path.display()
+            ))
         })?;
         let tokens = tokenize_rust(&text);
         let unsafe_lines = find_unsafe_keyword_lines(&tokens);
@@ -509,10 +516,7 @@ fn build_facts(
         "core_crates_checked".to_owned(),
         FactValue::int_usize(core_crates_checked),
     );
-    facts.insert(
-        "totals_per_annex".to_owned(),
-        FactValue::Object(annex_map),
-    );
+    facts.insert("totals_per_annex".to_owned(), FactValue::Object(annex_map));
     facts
 }
 
@@ -688,7 +692,10 @@ fn discover_core_crates(
             })?;
             for entry_res in entries {
                 let entry = entry_res.map_err(|e| {
-                    CheckError::Fault(format!("failed reading dir entry in {}: {e}", parent.display()))
+                    CheckError::Fault(format!(
+                        "failed reading dir entry in {}: {e}",
+                        parent.display()
+                    ))
                 })?;
                 let child = entry.path();
                 if !child.is_dir() {
@@ -722,7 +729,9 @@ fn discover_core_crates(
     // If root manifest itself is also a package (non-virtual workspace), include it too.
     if root_manifest.package_name.is_some() {
         let rel = rel_inside_or_fallback(&canon_repo, core_root);
-        crate_dirs.entry(rel).or_insert_with(|| core_root.to_path_buf());
+        crate_dirs
+            .entry(rel)
+            .or_insert_with(|| core_root.to_path_buf());
     }
 
     let mut out = Vec::with_capacity(crate_dirs.len());
@@ -799,12 +808,14 @@ fn resolve_bin_roots(
 
     let bin_dir = crate_dir.join("src").join("bin");
     if bin_dir.is_dir() {
-        let entries = fs::read_dir(&bin_dir).map_err(|e| {
-            CheckError::Fault(format!("failed reading {}: {e}", bin_dir.display()))
-        })?;
+        let entries = fs::read_dir(&bin_dir)
+            .map_err(|e| CheckError::Fault(format!("failed reading {}: {e}", bin_dir.display())))?;
         for entry_res in entries {
             let entry = entry_res.map_err(|e| {
-                CheckError::Fault(format!("failed reading dir entry in {}: {e}", bin_dir.display()))
+                CheckError::Fault(format!(
+                    "failed reading dir entry in {}: {e}",
+                    bin_dir.display()
+                ))
             })?;
             let path = entry.path();
             if path.is_file() && path.extension().and_then(|s| s.to_str()) == Some("rs") {
@@ -872,7 +883,10 @@ fn collect_rs_files(
     let mut paths: Vec<PathBuf> = Vec::new();
     for entry_res in entries {
         let entry = entry_res.map_err(|e| {
-            CheckError::Fault(format!("failed reading dir entry in {}: {e}", dir.display()))
+            CheckError::Fault(format!(
+                "failed reading dir entry in {}: {e}",
+                dir.display()
+            ))
         })?;
         paths.push(entry.path());
     }
@@ -933,7 +947,9 @@ fn check_root_unsafe_lint(root_manifest: &ParsedCargoManifest, findings: &mut Ve
                 message: format!(
                     "[workspace.lints.rust] sets unsafe_code = \"{level}\", expected \"deny\""
                 ),
-                repair: "set `unsafe_code = \"deny\"` under `[workspace.lints.rust]` in `Cargo.toml`".to_owned(),
+                repair:
+                    "set `unsafe_code = \"deny\"` under `[workspace.lints.rust]` in `Cargo.toml`"
+                        .to_owned(),
             });
         }
         None => {
@@ -943,7 +959,9 @@ fn check_root_unsafe_lint(root_manifest: &ParsedCargoManifest, findings: &mut Ve
                 path: "Cargo.toml".to_owned(),
                 line: None,
                 message: "[workspace.lints.rust] is missing `unsafe_code = \"deny\"`".to_owned(),
-                repair: "add `[workspace.lints.rust]\\nunsafe_code = \"deny\"` to root `Cargo.toml`".to_owned(),
+                repair:
+                    "add `[workspace.lints.rust]\\nunsafe_code = \"deny\"` to root `Cargo.toml`"
+                        .to_owned(),
             });
         }
     }
@@ -954,8 +972,7 @@ fn check_core_crate(
     doorways: &[DoorwaySite],
     findings: &mut Vec<Finding>,
 ) -> Result<(), CheckError> {
-    let is_frob_cert =
-        crate_info.name == "frob-cert" || crate_info.rel_dir == "crates/frob-cert";
+    let is_frob_cert = crate_info.name == "frob-cert" || crate_info.rel_dir == "crates/frob-cert";
 
     // Rule 10 (manifest half): every core crate except standalone `frob-cert` (ADR-WS-02)
     // must inherit `[lints] workspace = true`.
@@ -1243,9 +1260,8 @@ fn check_safety_doc(
         return Ok(());
     }
 
-    let doc_text = fs::read_to_string(&abs_doc).map_err(|e| {
-        CheckError::Fault(format!("failed reading {}: {e}", abs_doc.display()))
-    })?;
+    let doc_text = fs::read_to_string(&abs_doc)
+        .map_err(|e| CheckError::Fault(format!("failed reading {}: {e}", abs_doc.display())))?;
     let parsed = parse_markdown_sections(&doc_text);
 
     for &required in SAFETY_DOC_SECTIONS {
@@ -1497,7 +1513,11 @@ fn split_safe_api_item(item: &str) -> (Option<&str>, &str) {
         let ty_name = parts[parts.len() - 2].trim();
         // If `ty_name` begins with an uppercase ASCII letter, treat as `Type::method`;
         // otherwise treat as `module::free_fn`.
-        if ty_name.chars().next().is_some_and(|c| c.is_ascii_uppercase()) {
+        if ty_name
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_uppercase())
+        {
             (Some(ty_name), fn_name)
         } else {
             (None, fn_name)
@@ -1588,8 +1608,7 @@ fn extract_fn_decls(tokens: &[Token]) -> Vec<ParsedFnDecl> {
                     let (in_valid_scope, impl_type, in_extern) = classify_fn_scope(&scopes);
                     if in_valid_scope {
                         let is_unsafe = in_extern || has_preceding_unsafe_modifier(tokens, i);
-                        let (returns_raw_pointer, next_idx) =
-                            inspect_fn_return_type(tokens, i + 2);
+                        let (returns_raw_pointer, next_idx) = inspect_fn_return_type(tokens, i + 2);
                         decls.push(ParsedFnDecl {
                             impl_type,
                             name: fn_name.clone(),
@@ -1669,18 +1688,14 @@ fn parse_impl_target_type(tokens: &[Token], start: usize) -> Option<(String, usi
                     end_type_idx = Some(j);
                 }
             }
-            TokenKind::Punct('{')
-                if depth_angle == 0 && depth_paren == 0 && depth_bracket == 0 =>
-            {
+            TokenKind::Punct('{') if depth_angle == 0 && depth_paren == 0 && depth_bracket == 0 => {
                 if end_type_idx.is_none() {
                     end_type_idx = Some(j);
                 }
                 brace_idx = Some(j);
                 break;
             }
-            TokenKind::Punct(';')
-                if depth_angle == 0 && depth_paren == 0 && depth_bracket == 0 =>
-            {
+            TokenKind::Punct(';') if depth_angle == 0 && depth_paren == 0 && depth_bracket == 0 => {
                 return None;
             }
             _ => {}
@@ -1741,7 +1756,10 @@ fn inspect_fn_return_type(tokens: &[Token], start: usize) -> (bool, usize) {
 
     // Check for return arrow `->`
     let has_arrow = matches!(
-        (tokens.get(i).map(|t| &t.kind), tokens.get(i + 1).map(|t| &t.kind)),
+        (
+            tokens.get(i).map(|t| &t.kind),
+            tokens.get(i + 1).map(|t| &t.kind)
+        ),
         (Some(TokenKind::Punct('-')), Some(TokenKind::Punct('>')))
     );
     if !has_arrow {
@@ -1930,7 +1948,9 @@ fn tokenize_rust(src: &str) -> Vec<Token> {
 
         // Raw string literals `r"..."`, `r#"..."#`, `br#"..."#`, `cr#"..."#`,
         // byte/C string literals `b"..."`, `c"..."`, byte char `b'...'`, raw ident `r#ident`.
-        if let Some((kind, next_i, tok_line)) = try_prefixed_literal_or_raw_ident(src, bytes, i, &mut line) {
+        if let Some((kind, next_i, tok_line)) =
+            try_prefixed_literal_or_raw_ident(src, bytes, i, &mut line)
+        {
             if let Some(k) = kind {
                 tokens.push(Token {
                     kind: k,
@@ -2181,7 +2201,10 @@ fn parse_lint_directives(tokens: &[Token]) -> Vec<LintDirective> {
                     (Some(TokenKind::Punct('!')), Some(TokenKind::Punct('[')))
                 ) {
                     (true, i + 2)
-                } else if matches!(tokens.get(i + 1).map(|t| &t.kind), Some(TokenKind::Punct('['))) {
+                } else if matches!(
+                    tokens.get(i + 1).map(|t| &t.kind),
+                    Some(TokenKind::Punct('['))
+                ) {
                     (false, i + 1)
                 } else {
                     i += 1;
@@ -2191,7 +2214,13 @@ fn parse_lint_directives(tokens: &[Token]) -> Vec<LintDirective> {
                 let end_idx = skip_balanced(tokens, bracket_idx, '[', ']');
                 if end_idx > bracket_idx + 1 {
                     let inner_slice = &tokens[bracket_idx + 1..end_idx - 1];
-                    extract_lints_from_meta(inner_slice, is_inner, brace_depth, attr_line, &mut out);
+                    extract_lints_from_meta(
+                        inner_slice,
+                        is_inner,
+                        brace_depth,
+                        attr_line,
+                        &mut out,
+                    );
                 }
                 i = end_idx;
             }
@@ -2234,7 +2263,10 @@ fn extract_lints_from_meta(
         return;
     }
 
-    if matches!(head.as_str(), "allow" | "warn" | "expect" | "deny" | "forbid") {
+    if matches!(
+        head.as_str(),
+        "allow" | "warn" | "expect" | "deny" | "forbid"
+    ) {
         for item in split_top_level_commas(args) {
             if item.is_empty() {
                 continue;
@@ -2271,9 +2303,7 @@ fn split_top_level_commas(tokens: &[Token]) -> Vec<&[Token]> {
             TokenKind::Punct(']') => depth_bracket = depth_bracket.saturating_sub(1),
             TokenKind::Punct('{') => depth_brace += 1,
             TokenKind::Punct('}') => depth_brace = depth_brace.saturating_sub(1),
-            TokenKind::Punct(',')
-                if depth_paren == 0 && depth_bracket == 0 && depth_brace == 0 =>
-            {
+            TokenKind::Punct(',') if depth_paren == 0 && depth_bracket == 0 && depth_brace == 0 => {
                 parts.push(&tokens[start..idx]);
                 start = idx + 1;
             }

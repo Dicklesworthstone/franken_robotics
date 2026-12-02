@@ -36,7 +36,9 @@ use frob_core::registry::toml::{self, Value as TomlValue};
 
 use crate::metadata::{self, DepKind, ResolvedWorkspace, WorkspaceRoot};
 use crate::stack::guard;
-use crate::stack::lock::{self, FSIM_AIRLOCK_FEATURE_GROUPS, Foundation, GateRef, GitRev, StackLock};
+use crate::stack::lock::{
+    self, FSIM_AIRLOCK_FEATURE_GROUPS, Foundation, GateRef, GitRev, StackLock,
+};
 use crate::stack::posture::BEDROCK_DIRECT_CRATES;
 use crate::stack::receipt::{self, DriftClass, DriftReason, StackReceipt, WORKSPACES};
 
@@ -83,7 +85,14 @@ pub struct AdmissionGateSpec {
 
 /// Complete closed catalog of the 37 admission gates of `§33.6` (`INT-FSIM-12` is reserved/unused).
 pub const ADMISSION_GATES: &[AdmissionGateSpec] = &[
-    AdmissionGateSpec { id: "INT-TOOLCHAIN-01", foundation: "WORKSPACE", own_crates: &[], own_groups: &[], own_tool: None, required_thresholds: &[] },
+    AdmissionGateSpec {
+        id: "INT-TOOLCHAIN-01",
+        foundation: "WORKSPACE",
+        own_crates: &[],
+        own_groups: &[],
+        own_tool: None,
+        required_thresholds: &[],
+    },
     AdmissionGateSpec {
         id: "INT-FSIM-01",
         foundation: "FD-FSIM",
@@ -92,42 +101,287 @@ pub const ADMISSION_GATES: &[AdmissionGateSpec] = &[
         own_tool: None,
         required_thresholds: &[("cold_check_s", "s")],
     },
-    AdmissionGateSpec { id: "INT-FSIM-02", foundation: "FD-FSIM", own_crates: &["fs-ga"], own_groups: &[], own_tool: None, required_thresholds: &[] },
-    AdmissionGateSpec { id: "INT-FSIM-03", foundation: "FD-FSIM", own_crates: &["fs-mbd"], own_groups: &[], own_tool: None, required_thresholds: &[] },
-    AdmissionGateSpec { id: "INT-FSIM-04", foundation: "FD-FSIM", own_crates: &["fs-contact"], own_groups: &[], own_tool: None, required_thresholds: &[] },
-    AdmissionGateSpec { id: "INT-FSIM-05", foundation: "FD-FSIM", own_crates: &["fs-mbd"], own_groups: &[], own_tool: None, required_thresholds: &[] },
-    AdmissionGateSpec { id: "INT-FSIM-06", foundation: "FD-FSIM", own_crates: &["fs-g1-train"], own_groups: &[], own_tool: None, required_thresholds: &[] },
-    AdmissionGateSpec { id: "INT-FSIM-07", foundation: "FD-FSIM", own_crates: &["fs-contact"], own_groups: &[], own_tool: None, required_thresholds: &[] },
-    AdmissionGateSpec { id: "INT-FSIM-08", foundation: "FD-FSIM", own_crates: &["fs-time"], own_groups: &[], own_tool: None, required_thresholds: &[] },
-    AdmissionGateSpec { id: "INT-FSIM-09", foundation: "FD-FSIM", own_crates: &["fs-matdb", "fs-phs", "fs-tribo"], own_groups: &[], own_tool: None, required_thresholds: &[] },
-    AdmissionGateSpec { id: "INT-FSIM-10", foundation: "FD-FSIM", own_crates: &["fs-query"], own_groups: &[], own_tool: None, required_thresholds: &[] },
-    AdmissionGateSpec { id: "INT-FSIM-11", foundation: "FD-FSIM", own_crates: &["fs-mbd"], own_groups: &[], own_tool: None, required_thresholds: &[] },
+    AdmissionGateSpec {
+        id: "INT-FSIM-02",
+        foundation: "FD-FSIM",
+        own_crates: &["fs-ga"],
+        own_groups: &[],
+        own_tool: None,
+        required_thresholds: &[],
+    },
+    AdmissionGateSpec {
+        id: "INT-FSIM-03",
+        foundation: "FD-FSIM",
+        own_crates: &["fs-mbd"],
+        own_groups: &[],
+        own_tool: None,
+        required_thresholds: &[],
+    },
+    AdmissionGateSpec {
+        id: "INT-FSIM-04",
+        foundation: "FD-FSIM",
+        own_crates: &["fs-contact"],
+        own_groups: &[],
+        own_tool: None,
+        required_thresholds: &[],
+    },
+    AdmissionGateSpec {
+        id: "INT-FSIM-05",
+        foundation: "FD-FSIM",
+        own_crates: &["fs-mbd"],
+        own_groups: &[],
+        own_tool: None,
+        required_thresholds: &[],
+    },
+    AdmissionGateSpec {
+        id: "INT-FSIM-06",
+        foundation: "FD-FSIM",
+        own_crates: &["fs-g1-train"],
+        own_groups: &[],
+        own_tool: None,
+        required_thresholds: &[],
+    },
+    AdmissionGateSpec {
+        id: "INT-FSIM-07",
+        foundation: "FD-FSIM",
+        own_crates: &["fs-contact"],
+        own_groups: &[],
+        own_tool: None,
+        required_thresholds: &[],
+    },
+    AdmissionGateSpec {
+        id: "INT-FSIM-08",
+        foundation: "FD-FSIM",
+        own_crates: &["fs-time"],
+        own_groups: &[],
+        own_tool: None,
+        required_thresholds: &[],
+    },
+    AdmissionGateSpec {
+        id: "INT-FSIM-09",
+        foundation: "FD-FSIM",
+        own_crates: &["fs-matdb", "fs-phs", "fs-tribo"],
+        own_groups: &[],
+        own_tool: None,
+        required_thresholds: &[],
+    },
+    AdmissionGateSpec {
+        id: "INT-FSIM-10",
+        foundation: "FD-FSIM",
+        own_crates: &["fs-query"],
+        own_groups: &[],
+        own_tool: None,
+        required_thresholds: &[],
+    },
+    AdmissionGateSpec {
+        id: "INT-FSIM-11",
+        foundation: "FD-FSIM",
+        own_crates: &["fs-mbd"],
+        own_groups: &[],
+        own_tool: None,
+        required_thresholds: &[],
+    },
     // INT-FSIM-12 is reserved and unused (§33.6).
-    AdmissionGateSpec { id: "INT-FSIM-13", foundation: "FD-FSIM", own_crates: &[], own_groups: &["spectral"], own_tool: None, required_thresholds: &[] },
-    AdmissionGateSpec { id: "INT-FSIM-14", foundation: "FD-FSIM", own_crates: &[], own_groups: &["stats"], own_tool: None, required_thresholds: &[] },
-    AdmissionGateSpec { id: "INT-FSIM-15", foundation: "FD-FSIM", own_crates: &[], own_groups: &["structure"], own_tool: None, required_thresholds: &[] },
-    AdmissionGateSpec { id: "INT-FSIM-16", foundation: "FD-FSIM", own_crates: &["fs-recompute"], own_groups: &[], own_tool: None, required_thresholds: &[] },
-    AdmissionGateSpec { id: "INT-FSIM-17", foundation: "FD-FSIM", own_crates: &[], own_groups: &["multiphysics"], own_tool: None, required_thresholds: &[] },
-    AdmissionGateSpec { id: "INT-FSIM-18", foundation: "FD-FSIM", own_crates: &[], own_groups: &[], own_tool: Some("frob-fsim-worker"), required_thresholds: &[] },
-    AdmissionGateSpec { id: "INT-ASUP-01", foundation: "FD-ASUP", own_crates: &["asupersync"], own_groups: &[], own_tool: None, required_thresholds: &[] },
-    AdmissionGateSpec { id: "INT-ASUP-02", foundation: "FD-ASUP", own_crates: &["asupersync"], own_groups: &[], own_tool: None, required_thresholds: &[] },
-    AdmissionGateSpec { id: "INT-FSQL-01", foundation: "FD-FSQL", own_crates: &["fsqlite"], own_groups: &[], own_tool: None, required_thresholds: &[] },
-    AdmissionGateSpec { id: "INT-FSQL-02", foundation: "FD-FSQL", own_crates: &["fsqlite"], own_groups: &[], own_tool: None, required_thresholds: &[] },
-    AdmissionGateSpec { id: "INT-FT-01", foundation: "FD-FT", own_crates: &["ft-kernel-metal"], own_groups: &[], own_tool: None, required_thresholds: &[] },
-    AdmissionGateSpec { id: "INT-FT-02", foundation: "FD-FT", own_crates: &["ft-kernel-metal"], own_groups: &[], own_tool: None, required_thresholds: &[] },
-    AdmissionGateSpec { id: "INT-CUDA-01", foundation: "FD-CUDA", own_crates: &["cudarc"], own_groups: &[], own_tool: None, required_thresholds: &[] },
-    AdmissionGateSpec { id: "INT-FSYM-01", foundation: "FD-FSYM", own_crates: &["fsym-core"], own_groups: &[], own_tool: None, required_thresholds: &[] },
-    AdmissionGateSpec { id: "INT-FSYM-02", foundation: "FD-FSYM", own_crates: &["fsym-core"], own_groups: &[], own_tool: None, required_thresholds: &[] },
-    AdmissionGateSpec { id: "INT-FLN-01", foundation: "FD-FLN", own_crates: &[], own_groups: &[], own_tool: Some("fln"), required_thresholds: &[] },
-    AdmissionGateSpec { id: "INT-FLN-02", foundation: "FD-FLN", own_crates: &[], own_groups: &[], own_tool: Some("fln"), required_thresholds: &[] },
-    AdmissionGateSpec { id: "INT-FMCP-01", foundation: "FD-FMCP", own_crates: &["fastmcp"], own_groups: &[], own_tool: None, required_thresholds: &[] },
-    AdmissionGateSpec { id: "INT-FNP-01", foundation: "FD-FNP", own_crates: &["fnp-io"], own_groups: &[], own_tool: None, required_thresholds: &[] },
-    AdmissionGateSpec { id: "INT-FNP-02", foundation: "FD-FNP", own_crates: &["fnp-io"], own_groups: &[], own_tool: None, required_thresholds: &[] },
-    AdmissionGateSpec { id: "INT-FTUI-01", foundation: "FD-FTUI", own_crates: &["ftui"], own_groups: &[], own_tool: None, required_thresholds: &[] },
-    AdmissionGateSpec { id: "INT-F3D-01", foundation: "FD-F3D", own_crates: &[], own_groups: &[], own_tool: Some("franken_threed"), required_thresholds: &[] },
-    AdmissionGateSpec { id: "INT-FDGR-01", foundation: "FD-FDGR", own_crates: &[], own_groups: &[], own_tool: Some("fdgr"), required_thresholds: &[] },
-    AdmissionGateSpec { id: "INT-FJAX-01", foundation: "FD-FJAX", own_crates: &[], own_groups: &[], own_tool: None, required_thresholds: &[] },
-    AdmissionGateSpec { id: "INT-FTX-01", foundation: "FD-FTX", own_crates: &[], own_groups: &[], own_tool: Some("ftx-drape"), required_thresholds: &[] },
+    AdmissionGateSpec {
+        id: "INT-FSIM-13",
+        foundation: "FD-FSIM",
+        own_crates: &[],
+        own_groups: &["spectral"],
+        own_tool: None,
+        required_thresholds: &[],
+    },
+    AdmissionGateSpec {
+        id: "INT-FSIM-14",
+        foundation: "FD-FSIM",
+        own_crates: &[],
+        own_groups: &["stats"],
+        own_tool: None,
+        required_thresholds: &[],
+    },
+    AdmissionGateSpec {
+        id: "INT-FSIM-15",
+        foundation: "FD-FSIM",
+        own_crates: &[],
+        own_groups: &["structure"],
+        own_tool: None,
+        required_thresholds: &[],
+    },
+    AdmissionGateSpec {
+        id: "INT-FSIM-16",
+        foundation: "FD-FSIM",
+        own_crates: &["fs-recompute"],
+        own_groups: &[],
+        own_tool: None,
+        required_thresholds: &[],
+    },
+    AdmissionGateSpec {
+        id: "INT-FSIM-17",
+        foundation: "FD-FSIM",
+        own_crates: &[],
+        own_groups: &["multiphysics"],
+        own_tool: None,
+        required_thresholds: &[],
+    },
+    AdmissionGateSpec {
+        id: "INT-FSIM-18",
+        foundation: "FD-FSIM",
+        own_crates: &[],
+        own_groups: &[],
+        own_tool: Some("frob-fsim-worker"),
+        required_thresholds: &[],
+    },
+    AdmissionGateSpec {
+        id: "INT-ASUP-01",
+        foundation: "FD-ASUP",
+        own_crates: &["asupersync"],
+        own_groups: &[],
+        own_tool: None,
+        required_thresholds: &[],
+    },
+    AdmissionGateSpec {
+        id: "INT-ASUP-02",
+        foundation: "FD-ASUP",
+        own_crates: &["asupersync"],
+        own_groups: &[],
+        own_tool: None,
+        required_thresholds: &[],
+    },
+    AdmissionGateSpec {
+        id: "INT-FSQL-01",
+        foundation: "FD-FSQL",
+        own_crates: &["fsqlite"],
+        own_groups: &[],
+        own_tool: None,
+        required_thresholds: &[],
+    },
+    AdmissionGateSpec {
+        id: "INT-FSQL-02",
+        foundation: "FD-FSQL",
+        own_crates: &["fsqlite"],
+        own_groups: &[],
+        own_tool: None,
+        required_thresholds: &[],
+    },
+    AdmissionGateSpec {
+        id: "INT-FT-01",
+        foundation: "FD-FT",
+        own_crates: &["ft-kernel-metal"],
+        own_groups: &[],
+        own_tool: None,
+        required_thresholds: &[],
+    },
+    AdmissionGateSpec {
+        id: "INT-FT-02",
+        foundation: "FD-FT",
+        own_crates: &["ft-kernel-metal"],
+        own_groups: &[],
+        own_tool: None,
+        required_thresholds: &[],
+    },
+    AdmissionGateSpec {
+        id: "INT-CUDA-01",
+        foundation: "FD-CUDA",
+        own_crates: &["cudarc"],
+        own_groups: &[],
+        own_tool: None,
+        required_thresholds: &[],
+    },
+    AdmissionGateSpec {
+        id: "INT-FSYM-01",
+        foundation: "FD-FSYM",
+        own_crates: &["fsym-core"],
+        own_groups: &[],
+        own_tool: None,
+        required_thresholds: &[],
+    },
+    AdmissionGateSpec {
+        id: "INT-FSYM-02",
+        foundation: "FD-FSYM",
+        own_crates: &["fsym-core"],
+        own_groups: &[],
+        own_tool: None,
+        required_thresholds: &[],
+    },
+    AdmissionGateSpec {
+        id: "INT-FLN-01",
+        foundation: "FD-FLN",
+        own_crates: &[],
+        own_groups: &[],
+        own_tool: Some("fln"),
+        required_thresholds: &[],
+    },
+    AdmissionGateSpec {
+        id: "INT-FLN-02",
+        foundation: "FD-FLN",
+        own_crates: &[],
+        own_groups: &[],
+        own_tool: Some("fln"),
+        required_thresholds: &[],
+    },
+    AdmissionGateSpec {
+        id: "INT-FMCP-01",
+        foundation: "FD-FMCP",
+        own_crates: &["fastmcp"],
+        own_groups: &[],
+        own_tool: None,
+        required_thresholds: &[],
+    },
+    AdmissionGateSpec {
+        id: "INT-FNP-01",
+        foundation: "FD-FNP",
+        own_crates: &["fnp-io"],
+        own_groups: &[],
+        own_tool: None,
+        required_thresholds: &[],
+    },
+    AdmissionGateSpec {
+        id: "INT-FNP-02",
+        foundation: "FD-FNP",
+        own_crates: &["fnp-io"],
+        own_groups: &[],
+        own_tool: None,
+        required_thresholds: &[],
+    },
+    AdmissionGateSpec {
+        id: "INT-FTUI-01",
+        foundation: "FD-FTUI",
+        own_crates: &["ftui"],
+        own_groups: &[],
+        own_tool: None,
+        required_thresholds: &[],
+    },
+    AdmissionGateSpec {
+        id: "INT-F3D-01",
+        foundation: "FD-F3D",
+        own_crates: &[],
+        own_groups: &[],
+        own_tool: Some("franken_threed"),
+        required_thresholds: &[],
+    },
+    AdmissionGateSpec {
+        id: "INT-FDGR-01",
+        foundation: "FD-FDGR",
+        own_crates: &[],
+        own_groups: &[],
+        own_tool: Some("fdgr"),
+        required_thresholds: &[],
+    },
+    AdmissionGateSpec {
+        id: "INT-FJAX-01",
+        foundation: "FD-FJAX",
+        own_crates: &[],
+        own_groups: &[],
+        own_tool: None,
+        required_thresholds: &[],
+    },
+    AdmissionGateSpec {
+        id: "INT-FTX-01",
+        foundation: "FD-FTX",
+        own_crates: &[],
+        own_groups: &[],
+        own_tool: Some("ftx-drape"),
+        required_thresholds: &[],
+    },
 ];
 
 /// Look up an admission gate specification by identifier.
@@ -252,7 +506,10 @@ impl ToolSpec {
     pub fn is_pinned(&self) -> bool {
         !self.name.is_empty()
             && self.rev.as_deref().is_some_and(|r| is_lower_hex(r, 40))
-            && self.binary_hash.as_deref().is_some_and(|h| is_lower_hex(h, 64))
+            && self
+                .binary_hash
+                .as_deref()
+                .is_some_and(|h| is_lower_hex(h, 64))
     }
 }
 
@@ -427,7 +684,9 @@ impl AdmissionStatus {
             "killed" => Ok(Self::Killed),
             other => Err(AdmissionParseError::new(
                 "status",
-                format!("unknown admission status `{other}` (expected pass, fail, not-run, killed)"),
+                format!(
+                    "unknown admission status `{other}` (expected pass, fail, not-run, killed)"
+                ),
             )),
         }
     }
@@ -570,8 +829,7 @@ impl AdmissionRecord {
                 ),
             ));
         }
-        canon::to_canonical(self)
-            .map_err(|e| AdmissionParseError::new("canon", e.to_string()))
+        canon::to_canonical(self).map_err(|e| AdmissionParseError::new("canon", e.to_string()))
     }
 
     /// Plain BLAKE3 lowercase hex digest of the canonical record bytes (its filename stem).
@@ -641,7 +899,11 @@ impl AdmissionParseError {
 
 impl fmt::Display for AdmissionParseError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "admission parse error at `{}`: {}", self.field, self.message)
+        write!(
+            f,
+            "admission parse error at `{}`: {}",
+            self.field, self.message
+        )
     }
 }
 
@@ -809,10 +1071,7 @@ pub fn load_record_file(
     abs_path: &Path,
 ) -> Result<StoredAdmission, AdmissionFinding> {
     let rel_path = rel_posix(repo_root, abs_path);
-    let fname = abs_path
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or("");
+    let fname = abs_path.file_name().and_then(|s| s.to_str()).unwrap_or("");
     let stem = fname.strip_suffix(".json").unwrap_or(fname).to_owned();
     let bytes = fs::read(abs_path).map_err(|e| AdmissionFinding {
         rule: RULE_ADMISSION_RECORD,
@@ -919,7 +1178,8 @@ pub fn validate(
                 "record filename stem `{}` does not match content BLAKE3 `{}`",
                 stored.stem, stored.hash
             ),
-            repair: "restore the untampered admission record file named by its BLAKE3 hash".to_owned(),
+            repair: "restore the untampered admission record file named by its BLAKE3 hash"
+                .to_owned(),
             fd: fd_opt.clone(),
             fails: true,
         });
@@ -977,7 +1237,8 @@ pub fn validate(
                             "could not read `{lock_rel}` at commit `{}`: {detail}",
                             rec.repo_rev
                         ),
-                        repair: "ensure the workspace Cargo.lock is committed at repo_rev".to_owned(),
+                        repair: "ensure the workspace Cargo.lock is committed at repo_rev"
+                            .to_owned(),
                         fd: fd_opt.clone(),
                         fails: true,
                     });
@@ -994,7 +1255,8 @@ pub fn validate(
                 "cited repo_rev `{}` is absent from local git history",
                 rec.repo_rev
             ),
-            repair: "fetch full git history or record the admission against a reachable commit".to_owned(),
+            repair: "fetch full git history or record the admission against a reachable commit"
+                .to_owned(),
             fd: fd_opt.clone(),
             fails: true,
         });
@@ -1003,7 +1265,9 @@ pub fn validate(
     // Rule 2 (`receipt-missing`): `stack_receipt` names an intact file under `receipts/`
     // whose entry for `foundation` has `rev == sibling_rev`.
     let receipt_hex = rec.stack_receipt_hex();
-    let receipt_path = repo_root.join("receipts").join(format!("{receipt_hex}.json"));
+    let receipt_path = repo_root
+        .join("receipts")
+        .join(format!("{receipt_hex}.json"));
     let loaded_receipt: Option<StackReceipt> = if !receipt_path.is_file() {
         findings.push(AdmissionFinding {
             rule: RULE_ADMISSION_RECORD,
@@ -1014,7 +1278,8 @@ pub fn validate(
                 "cited stack_receipt `{}` names no file at `receipts/{receipt_hex}.json`",
                 rec.stack_receipt
             ),
-            repair: "commit the resolution receipt under receipts/ before recording an admission".to_owned(),
+            repair: "commit the resolution receipt under receipts/ before recording an admission"
+                .to_owned(),
             fd: fd_opt.clone(),
             fails: true,
         });
@@ -1093,7 +1358,8 @@ pub fn validate(
                 "cited output blob `receipts/outputs/{}.txt` does not exist",
                 rec.output_hash
             ),
-            repair: "store the full command output under receipts/outputs/<output_hash>.txt".to_owned(),
+            repair: "store the full command output under receipts/outputs/<output_hash>.txt"
+                .to_owned(),
             fd: fd_opt.clone(),
             fails: true,
         });
@@ -1421,8 +1687,8 @@ pub fn never_inherited(
             .collect();
         covering_records.insert(used.target.clone(), refs);
 
-        let fails = !used.gate_test_only
-            && !(used.bedrock_bootstrap_only && !admissions_dir_present);
+        let fails =
+            !used.gate_test_only && !(used.bedrock_bootstrap_only && !admissions_dir_present);
 
         if matching.is_empty() {
             let subject = match &used.target {
@@ -1506,15 +1772,16 @@ pub fn enumerate_active_uses(
         } else {
             WorkspaceRoot::annex(ws_name, ws_rel, &ws_dir)
         };
-        let resolved = metadata::load_resolved_metadata(repo_root, &ws)
-            .map_err(|e| format!("failed loading resolved metadata for workspace `{ws_name}`: {e}"))?;
+        let resolved = metadata::load_resolved_metadata(repo_root, &ws).map_err(|e| {
+            format!("failed loading resolved metadata for workspace `{ws_name}`: {e}")
+        })?;
         collect_uses_from_resolved(&resolved, stack_lock, &mut by_target);
     }
 
     let mut out = Vec::with_capacity(by_target.len());
     for (target, consumers) in by_target {
-        let gate_test_only = !consumers.is_empty()
-            && consumers.iter().all(|c| is_gate_test_crate(c));
+        let gate_test_only =
+            !consumers.is_empty() && consumers.iter().all(|c| is_gate_test_crate(c));
         let bedrock_bootstrap_only = matches!(
             &target,
             UseTarget::Crate { crate_name, .. } if BEDROCK_DIRECT_CRATES.contains(&crate_name.as_str())
@@ -1660,7 +1927,9 @@ pub fn status(repo_root: &Path) -> Result<StackAdmissionStatus, String> {
 
     let loaded_sr = newest_stack_receipt.as_deref().and_then(|h| {
         let p = receipts_dir.join(format!("{h}.json"));
-        receipt::load_and_verify_receipt(&p).ok().map(|(sr, _, _)| sr)
+        receipt::load_and_verify_receipt(&p)
+            .ok()
+            .map(|(sr, _, _)| sr)
     });
 
     let (records, _) = load_all_records(repo_root);
@@ -1707,7 +1976,9 @@ pub fn status(repo_root: &Path) -> Result<StackAdmissionStatus, String> {
         let (drift_class, drift_reason) = loaded_sr
             .as_ref()
             .and_then(|sr| sr.siblings.iter().find(|s| s.fd == fd))
-            .map_or((None, None), |s| (Some(s.own_lock.class), s.own_lock.reason));
+            .map_or((None, None), |s| {
+                (Some(s.own_lock.class), s.own_lock.reason)
+            });
 
         // Expand gate range or collect all ADMISSION_GATES belonging to this foundation.
         let gate_ids = gates_for_foundation(row);
@@ -1778,9 +2049,9 @@ fn gates_for_foundation(row: &Foundation) -> Vec<String> {
 // ============================================================================
 
 fn decode_admission_json(root: &Json<'_>) -> Result<AdmissionRecord, AdmissionParseError> {
-    let members = root
-        .as_object()
-        .ok_or_else(|| AdmissionParseError::new("<root>", "admission record must be a JSON object"))?;
+    let members = root.as_object().ok_or_else(|| {
+        AdmissionParseError::new("<root>", "admission record must be a JSON object")
+    })?;
 
     const ALLOWED_KEYS: &[&str] = &[
         "command",
@@ -1879,7 +2150,10 @@ fn decode_admission_json(root: &Json<'_>) -> Result<AdmissionRecord, AdmissionPa
         v if v.is_null() => None,
         v => {
             let s = v.as_str().ok_or_else(|| {
-                AdmissionParseError::new("sibling_rev", "`sibling_rev` must be 40-hex string or null")
+                AdmissionParseError::new(
+                    "sibling_rev",
+                    "`sibling_rev` must be 40-hex string or null",
+                )
             })?;
             if !is_lower_hex(s, 40) {
                 return Err(AdmissionParseError::new(
@@ -1893,7 +2167,10 @@ fn decode_admission_json(root: &Json<'_>) -> Result<AdmissionRecord, AdmissionPa
 
     let toolchain = req_str(root, "toolchain")?;
     if toolchain.trim().is_empty() {
-        return Err(AdmissionParseError::new("toolchain", "`toolchain` must be non-empty"));
+        return Err(AdmissionParseError::new(
+            "toolchain",
+            "`toolchain` must be non-empty",
+        ));
     }
 
     // `harness_receipt` key is REQUIRED on every record (`null` or 64-hex string; any other value or omission is a parse error).
@@ -1924,7 +2201,10 @@ fn decode_admission_json(root: &Json<'_>) -> Result<AdmissionRecord, AdmissionPa
 
     let command = req_str_vec(root, "command")?;
     if command.is_empty() {
-        return Err(AdmissionParseError::new("command", "`command` must be non-empty"));
+        return Err(AdmissionParseError::new(
+            "command",
+            "`command` must be non-empty",
+        ));
     }
 
     let exit = root
@@ -1960,10 +2240,9 @@ fn decode_admission_json(root: &Json<'_>) -> Result<AdmissionRecord, AdmissionPa
         root.get("controls")
             .ok_or_else(|| AdmissionParseError::new("controls", "missing required `controls`"))?,
     )?;
-    let facts_reread = decode_facts_vec(
-        root.get("facts_reread")
-            .ok_or_else(|| AdmissionParseError::new("facts_reread", "missing required `facts_reread`"))?,
-    )?;
+    let facts_reread = decode_facts_vec(root.get("facts_reread").ok_or_else(|| {
+        AdmissionParseError::new("facts_reread", "missing required `facts_reread`")
+    })?)?;
 
     let status = AdmissionStatus::parse(&req_str(root, "status")?)?;
     let host = decode_host(
@@ -2021,7 +2300,10 @@ fn decode_covers(node: &Json<'_>) -> Result<AdmissionCovers, AdmissionParseError
         v if v.as_str().is_some() => {
             let name = v.as_str().unwrap_or_default();
             if name.trim().is_empty() {
-                return Err(AdmissionParseError::new("covers.tool", "`covers.tool` must be non-empty"));
+                return Err(AdmissionParseError::new(
+                    "covers.tool",
+                    "`covers.tool` must be non-empty",
+                ));
             }
             Some(ToolSpec {
                 name: name.to_owned(),
@@ -2055,7 +2337,11 @@ fn decode_covers(node: &Json<'_>) -> Result<AdmissionCovers, AdmissionParseError
             ));
         }
     };
-    Ok(AdmissionCovers { crates, groups, tool })
+    Ok(AdmissionCovers {
+        crates,
+        groups,
+        tool,
+    })
 }
 
 fn decode_measured_vec(node: &Json<'_>) -> Result<Vec<MeasuredEntry>, AdmissionParseError> {
@@ -2069,7 +2355,10 @@ fn decode_measured_vec(node: &Json<'_>) -> Result<Vec<MeasuredEntry>, AdmissionP
             .as_object()
             .ok_or_else(|| AdmissionParseError::new(&ctx, "measured item must be object"))?;
         for m in obj {
-            if !matches!(m.name.as_str(), "name" | "value" | "unit" | "threshold" | "relation") {
+            if !matches!(
+                m.name.as_str(),
+                "name" | "value" | "unit" | "threshold" | "relation"
+            ) {
                 return Err(AdmissionParseError::new(
                     &ctx,
                     format!("unknown field `{}` in measured entry", m.name),
@@ -2145,9 +2434,9 @@ fn decode_controls_vec(node: &Json<'_>) -> Result<Vec<ControlResult>, AdmissionP
 }
 
 fn decode_facts_vec(node: &Json<'_>) -> Result<Vec<FactReread>, AdmissionParseError> {
-    let arr = node
-        .as_array()
-        .ok_or_else(|| AdmissionParseError::new("facts_reread", "`facts_reread` must be JSON array"))?;
+    let arr = node.as_array().ok_or_else(|| {
+        AdmissionParseError::new("facts_reread", "`facts_reread` must be JSON array")
+    })?;
     let mut out = Vec::with_capacity(arr.len());
     for (idx, item) in arr.iter().enumerate() {
         let ctx = format!("facts_reread[{idx}]");
@@ -2232,10 +2521,9 @@ fn opt_nullable_str(obj: &Json<'_>, key: &str) -> Result<Option<String>, Admissi
     match obj.get(key) {
         None => Ok(None),
         Some(v) if v.is_null() => Ok(None),
-        Some(v) => v
-            .as_str()
-            .map(|s| Some(s.to_owned()))
-            .ok_or_else(|| AdmissionParseError::new(key, format!("`{key}` must be string or null"))),
+        Some(v) => v.as_str().map(|s| Some(s.to_owned())).ok_or_else(|| {
+            AdmissionParseError::new(key, format!("`{key}` must be string or null"))
+        }),
     }
 }
 
@@ -2246,9 +2534,9 @@ fn req_str_vec(obj: &Json<'_>, key: &str) -> Result<Vec<String>, AdmissionParseE
         .ok_or_else(|| AdmissionParseError::new(key, format!("missing or non-array `{key}`")))?;
     arr.iter()
         .map(|it| {
-            it.as_str()
-                .map(ToOwned::to_owned)
-                .ok_or_else(|| AdmissionParseError::new(key, format!("`{key}` element must be string")))
+            it.as_str().map(ToOwned::to_owned).ok_or_else(|| {
+                AdmissionParseError::new(key, format!("`{key}` element must be string"))
+            })
         })
         .collect()
 }
@@ -2261,16 +2549,20 @@ fn is_valid_gate_id(gate: &str) -> bool {
     if let Some(rest) = gate.strip_prefix("INT-") {
         let parts: Vec<&str> = rest.split('-').collect();
         return parts.len() >= 2
-            && parts[..parts.len() - 1]
-                .iter()
-                .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()))
+            && parts[..parts.len() - 1].iter().all(|p| {
+                !p.is_empty()
+                    && p.bytes()
+                        .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+            })
             && !parts[parts.len() - 1].is_empty()
             && parts[parts.len() - 1].bytes().all(|b| b.is_ascii_digit());
     }
     if let Some(rest) = gate.strip_prefix("ADMIT-") {
         return !rest.is_empty()
             && rest.split('-').all(|p| {
-                !p.is_empty() && p.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+                !p.is_empty()
+                    && p.bytes()
+                        .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
             });
     }
     false
@@ -2281,12 +2573,17 @@ fn is_valid_foundation_id(fd: &str) -> bool {
         return true;
     }
     fd.strip_prefix("FD-").is_some_and(|rest| {
-        !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+        !rest.is_empty()
+            && rest
+                .bytes()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
     })
 }
 
 fn is_lower_hex(s: &str, len: usize) -> bool {
-    s.len() == len && s.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+    s.len() == len
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
 }
 
 fn workspace_lockfile_rel(ws_name: &str) -> String {
@@ -2423,7 +2720,15 @@ mod tests {
         let sib = base.join("frankensim");
         fs::create_dir_all(sib.join("crates/fs-mbd/src")).expect("mkdir sib");
         git_fixture(&sib, &["init", "-q", "-b", "main"]);
-        for name in ["fs-ga", "fs-mbd", "fs-contact", "fs-time", "fs-query", "fs-uq", "fs-mesh"] {
+        for name in [
+            "fs-ga",
+            "fs-mbd",
+            "fs-contact",
+            "fs-time",
+            "fs-query",
+            "fs-uq",
+            "fs-mesh",
+        ] {
             let cdir = sib.join("crates").join(name);
             fs::create_dir_all(cdir.join("src")).expect("crate src");
             fs::write(
@@ -2488,8 +2793,11 @@ fs-uq = { path = \"../../../frankensim/crates/fs-uq\", optional = true }\n\
 fs-mesh = { path = \"../../../frankensim/crates/fs-mesh\", optional = true }\n",
         )
         .expect("frob-fsim manifest");
-        fs::write(repo.join("crates/frob-fsim/src/lib.rs"), "pub const V: u32 = fs_ga::OK;\n")
-            .expect("frob-fsim lib");
+        fs::write(
+            repo.join("crates/frob-fsim/src/lib.rs"),
+            "pub const V: u32 = fs_ga::OK;\n",
+        )
+        .expect("frob-fsim lib");
         fs::write(
             repo.join("Cargo.lock"),
             "# This file is automatically @generated by Cargo.\nversion = 4\n\n\
@@ -2505,8 +2813,11 @@ fs-mesh = { path = \"../../../frankensim/crates/fs-mesh\", optional = true }\n",
         )
         .expect("Cargo.lock");
         fs::create_dir_all(repo.join("registries")).expect("registries");
-        fs::write(repo.join("registries/lifts.toml"), "schema = \"frob.lifts/1\"\n")
-            .expect("lifts");
+        fs::write(
+            repo.join("registries/lifts.toml"),
+            "schema = \"frob.lifts/1\"\n",
+        )
+        .expect("lifts");
         fs::write(
             repo.join("franken-stack.lock"),
             format!(
@@ -2537,7 +2848,8 @@ confined_to = [\"frob-learn\"]\nadmission_gate = \"INT-FT-01..02\"\nfallback = \
         let output_hash = fs_blake3::hash_bytes(output_bytes).to_hex();
         fs::create_dir_all(repo.join("receipts/outputs")).expect("outputs dir");
         fs::write(
-            repo.join("receipts/outputs").join(format!("{output_hash}.txt")),
+            repo.join("receipts/outputs")
+                .join(format!("{output_hash}.txt")),
             output_bytes,
         )
         .expect("write output blob");
@@ -2637,7 +2949,10 @@ confined_to = [\"frob-learn\"]\nadmission_gate = \"INT-FT-01..02\"\nfallback = \
 
         let stack_lock = lock::load(&fx.repo.join("franken-stack.lock")).expect("lock");
         let findings = validate(&fx.repo, &stored, &stack_lock);
-        assert!(findings.is_empty(), "expected valid record, got {findings:?}");
+        assert!(
+            findings.is_empty(),
+            "expected valid record, got {findings:?}"
+        );
     }
 
     #[test]
@@ -2649,7 +2964,9 @@ confined_to = [\"frob-learn\"]\nadmission_gate = \"INT-FT-01..02\"\nfallback = \
         let stack_lock = lock::load(&fx.repo.join("franken-stack.lock")).expect("lock");
         let findings = validate(&fx.repo, &stored, &stack_lock);
         assert!(
-            findings.iter().any(|f| f.rule == RULE_ADMISSION_RECORD && f.kind == "lockfile-lacks-foundation"),
+            findings
+                .iter()
+                .any(|f| f.rule == RULE_ADMISSION_RECORD && f.kind == "lockfile-lacks-foundation"),
             "expected lockfile-lacks-foundation, got {findings:?}"
         );
     }
@@ -2663,7 +2980,9 @@ confined_to = [\"frob-learn\"]\nadmission_gate = \"INT-FT-01..02\"\nfallback = \
         let stack_lock = lock::load(&fx.repo.join("franken-stack.lock")).expect("lock");
         let findings = validate(&fx.repo, &stored, &stack_lock);
         assert!(
-            findings.iter().any(|f| f.rule == RULE_ADMISSION_RECORD && f.kind == "receipt-missing"),
+            findings
+                .iter()
+                .any(|f| f.rule == RULE_ADMISSION_RECORD && f.kind == "receipt-missing"),
             "expected receipt-missing, got {findings:?}"
         );
     }
@@ -2683,7 +3002,9 @@ confined_to = [\"frob-learn\"]\nadmission_gate = \"INT-FT-01..02\"\nfallback = \
         // Subcase 2: existing output file whose bytes do not hash to its name.
         let bad_hash = "d".repeat(64);
         fs::write(
-            fx.repo.join("receipts/outputs").join(format!("{bad_hash}.txt")),
+            fx.repo
+                .join("receipts/outputs")
+                .join(format!("{bad_hash}.txt")),
             b"tampered output",
         )
         .expect("write bad output");
@@ -2727,12 +3048,23 @@ confined_to = [\"frob-learn\"]\nadmission_gate = \"INT-FT-01..02\"\nfallback = \
         let mut rec1 = valid_fsim01_record(&fx);
         rec1.controls.clear();
         let s1 = store_record(&fx.repo, &rec1);
-        assert!(validate(&fx.repo, &s1, &stack_lock).iter().any(|f| f.kind == "pass-without-control"));
+        assert!(
+            validate(&fx.repo, &s1, &stack_lock)
+                .iter()
+                .any(|f| f.kind == "pass-without-control")
+        );
 
         let mut rec2 = valid_fsim01_record(&fx);
-        rec2.controls.push(ControlResult { id: "NC-MISSED".to_owned(), caught: false });
+        rec2.controls.push(ControlResult {
+            id: "NC-MISSED".to_owned(),
+            caught: false,
+        });
         let s2 = store_record(&fx.repo, &rec2);
-        assert!(validate(&fx.repo, &s2, &stack_lock).iter().any(|f| f.kind == "pass-without-control"));
+        assert!(
+            validate(&fx.repo, &s2, &stack_lock)
+                .iter()
+                .any(|f| f.kind == "pass-without-control")
+        );
     }
 
     #[test]
@@ -2762,11 +3094,19 @@ confined_to = [\"frob-learn\"]\nadmission_gate = \"INT-FT-01..02\"\nfallback = \
         rec_bare.covers = AdmissionCovers {
             crates: Vec::new(),
             groups: Vec::new(),
-            tool: Some(ToolSpec { name: "fln".to_owned(), rev: None, binary_hash: None }),
+            tool: Some(ToolSpec {
+                name: "fln".to_owned(),
+                rev: None,
+                binary_hash: None,
+            }),
         };
         rec_bare.sibling_rev = None;
         let s_bare = store_record(&fx.repo, &rec_bare);
-        assert!(validate(&fx.repo, &s_bare, &stack_lock).iter().any(|f| f.kind == "tool-unpinned"));
+        assert!(
+            validate(&fx.repo, &s_bare, &stack_lock)
+                .iter()
+                .any(|f| f.kind == "tool-unpinned")
+        );
 
         // Has rev, missing binary_hash -> tool-unpinned.
         let mut rec_no_bin = rec_bare.clone();
@@ -2776,7 +3116,11 @@ confined_to = [\"frob-learn\"]\nadmission_gate = \"INT-FT-01..02\"\nfallback = \
             binary_hash: None,
         });
         let s_nobin = store_record(&fx.repo, &rec_no_bin);
-        assert!(validate(&fx.repo, &s_nobin, &stack_lock).iter().any(|f| f.kind == "tool-unpinned"));
+        assert!(
+            validate(&fx.repo, &s_nobin, &stack_lock)
+                .iter()
+                .any(|f| f.kind == "tool-unpinned")
+        );
 
         // Both rev and binary_hash -> valid (zero findings).
         let mut rec_ok = rec_bare;
@@ -2787,7 +3131,10 @@ confined_to = [\"frob-learn\"]\nadmission_gate = \"INT-FT-01..02\"\nfallback = \
         });
         let s_ok = store_record(&fx.repo, &rec_ok);
         let findings_ok = validate(&fx.repo, &s_ok, &stack_lock);
-        assert!(findings_ok.is_empty(), "expected pinned tool valid, got {findings_ok:?}");
+        assert!(
+            findings_ok.is_empty(),
+            "expected pinned tool valid, got {findings_ok:?}"
+        );
     }
 
     #[test]
@@ -2799,7 +3146,8 @@ confined_to = [\"frob-learn\"]\nadmission_gate = \"INT-FT-01..02\"\nfallback = \
         let rec = valid_fsim01_record(&fx);
         let raw_json = rec.to_canonical_bytes().expect("canon").as_str().to_owned();
         let no_val = raw_json.replace(",\"value\":42", "");
-        let parsed = AdmissionRecord::from_json_bytes(no_val.as_bytes()).expect("parses with missing value");
+        let parsed =
+            AdmissionRecord::from_json_bytes(no_val.as_bytes()).expect("parses with missing value");
         assert!(parsed.measured[0].value.is_none());
         let s = store_record(&fx.repo, &parsed);
         let findings = validate(&fx.repo, &s, &stack_lock);
@@ -2820,7 +3168,10 @@ confined_to = [\"frob-learn\"]\nadmission_gate = \"INT-FT-01..02\"\nfallback = \
         }];
         let s_fu = store_record(&fx.repo, &first_use);
         let f_fu = validate(&fx.repo, &s_fu, &stack_lock);
-        assert!(f_fu.is_empty(), "first-use record should validate cleanly: {f_fu:?}");
+        assert!(
+            f_fu.is_empty(),
+            "first-use record should validate cleanly: {f_fu:?}"
+        );
 
         // Subcase 3 (Review Note 5): rowless third-party gate ADMIT-CAP-STD with no thresholds.
         let mut third_party = valid_fsim01_record(&fx);
@@ -2830,7 +3181,10 @@ confined_to = [\"frob-learn\"]\nadmission_gate = \"INT-FT-01..02\"\nfallback = \
         third_party.measured.clear();
         let s_tp = store_record(&fx.repo, &third_party);
         let f_tp = validate(&fx.repo, &s_tp, &stack_lock);
-        assert!(f_tp.is_empty(), "ADMIT-CAP-STD with no thresholds should validate: {f_tp:?}");
+        assert!(
+            f_tp.is_empty(),
+            "ADMIT-CAP-STD with no thresholds should validate: {f_tp:?}"
+        );
     }
 
     #[test]
@@ -2850,7 +3204,10 @@ confined_to = [\"frob-learn\"]\nadmission_gate = \"INT-FT-01..02\"\nfallback = \
 
         // 64-hex -> parses.
         let p_hex = AdmissionRecord::from_json_bytes(raw.as_bytes()).expect("64-hex parses");
-        assert_eq!(p_hex.harness_receipt.as_deref(), Some("a".repeat(64).as_str()));
+        assert_eq!(
+            p_hex.harness_receipt.as_deref(),
+            Some("a".repeat(64).as_str())
+        );
 
         // Invalid string -> parse error.
         let bad = raw.replace(&format!("\"{}\"", "a".repeat(64)), "\"not-hex\"");
@@ -2869,7 +3226,10 @@ confined_to = [\"frob-learn\"]\nadmission_gate = \"INT-FT-01..02\"\nfallback = \
             findings.iter().any(|f| f.kind == "commit-unreachable"),
             "expected commit-unreachable, got {findings:?}"
         );
-        assert!(!admitted_gates(&fx.repo, &stack_lock).contains(&GateRef::parse("INT-FSIM-01", "t").expect("g")));
+        assert!(
+            !admitted_gates(&fx.repo, &stack_lock)
+                .contains(&GateRef::parse("INT-FSIM-01", "t").expect("g"))
+        );
     }
 
     #[test]
@@ -2929,7 +3289,9 @@ confined_to = [\"frob-learn\"]\nadmission_gate = \"INT-FT-01..02\"\nfallback = \
             );
             assert!(verify::OWNED_RULES.contains(&rule));
             assert!(
-                verify::KIND_TO_RULE.iter().any(|&(k, r)| k == kind && r == rule),
+                verify::KIND_TO_RULE
+                    .iter()
+                    .any(|&(k, r)| k == kind && r == rule),
                 "kind `{kind}` -> `{rule}` must be registered in verify::KIND_TO_RULE"
             );
         }
@@ -2941,22 +3303,35 @@ confined_to = [\"frob-learn\"]\nadmission_gate = \"INT-FT-01..02\"\nfallback = \
         // Enable `stats` in frob-fsim default features and commit.
         let mpath = fx.repo.join("crates/frob-fsim/Cargo.toml");
         let mtxt = fs::read_to_string(&mpath).expect("read");
-        fs::write(&mpath, mtxt.replace("default = [\"referee\"]", "default = [\"referee\", \"stats\"]"))
-            .expect("enable stats");
+        fs::write(
+            &mpath,
+            mtxt.replace(
+                "default = [\"referee\"]",
+                "default = [\"referee\", \"stats\"]",
+            ),
+        )
+        .expect("enable stats");
         git_fixture(&fx.repo, &["add", "."]);
         git_fixture(&fx.repo, &["commit", "-q", "-m", "enable stats"]);
-        let _ = verify::run_write_receipt(&fx.repo, &verify::VerifyOptions::default()).expect("receipt");
+        let _ = verify::run_write_receipt(&fx.repo, &verify::VerifyOptions::default())
+            .expect("receipt");
 
         // Record covers referee, geometry, ledger — NOT stats.
         let mut rec = valid_fsim01_record(&fx);
-        rec.covers.groups = vec!["referee".to_owned(), "geometry".to_owned(), "ledger".to_owned()];
+        rec.covers.groups = vec![
+            "referee".to_owned(),
+            "geometry".to_owned(),
+            "ledger".to_owned(),
+        ];
         let _ = store_record(&fx.repo, &rec);
 
         let stack_lock = lock::load(&fx.repo.join("franken-stack.lock")).expect("lock");
         let rep = never_inherited(&fx.repo, &stack_lock, None).expect("never_inherited");
         assert!(
             rep.findings.iter().any(|f| {
-                f.rule == RULE_ADMISSION && f.kind == "unadmitted-use" && f.subject.contains("stats")
+                f.rule == RULE_ADMISSION
+                    && f.kind == "unadmitted-use"
+                    && f.subject.contains("stats")
             }),
             "expected unadmitted-use for stats, got {:?}",
             rep.findings
@@ -2982,17 +3357,29 @@ confined_to = [\"frob-learn\"]\nadmission_gate = \"INT-FT-01..02\"\nfallback = \
         // Now enable `structure` (which activates `dep:fs-mesh`).
         let mpath = fx.repo.join("crates/frob-fsim/Cargo.toml");
         let mtxt = fs::read_to_string(&mpath).expect("read");
-        fs::write(&mpath, mtxt.replace("default = [\"referee\"]", "default = [\"referee\", \"structure\"]"))
-            .expect("enable structure");
+        fs::write(
+            &mpath,
+            mtxt.replace(
+                "default = [\"referee\"]",
+                "default = [\"referee\", \"structure\"]",
+            ),
+        )
+        .expect("enable structure");
 
         let rep_after = never_inherited(&fx.repo, &stack_lock, None).expect("after");
         assert!(
-            rep_after.findings.iter().any(|f| f.kind == "unadmitted-use" && f.subject.contains("structure")),
+            rep_after
+                .findings
+                .iter()
+                .any(|f| f.kind == "unadmitted-use" && f.subject.contains("structure")),
             "expected unadmitted-use for group structure, got {:?}",
             rep_after.findings
         );
         assert!(
-            rep_after.findings.iter().any(|f| f.kind == "unadmitted-use" && f.subject.contains("fs-mesh")),
+            rep_after
+                .findings
+                .iter()
+                .any(|f| f.kind == "unadmitted-use" && f.subject.contains("fs-mesh")),
             "expected unadmitted-use for crate fs-mesh, got {:?}",
             rep_after.findings
         );
@@ -3014,7 +3401,9 @@ confined_to = [\"frob-learn\"]\nadmission_gate = \"INT-FT-01..02\"\nfallback = \
         let stack_lock = lock::load(&lock_path).expect("reload lock");
         let rep = never_inherited(&fx.repo, &stack_lock, None).expect("never_inherited");
         assert!(
-            rep.findings.iter().any(|f| f.rule == RULE_ADMISSION && f.kind == "admission-stale"),
+            rep.findings
+                .iter()
+                .any(|f| f.rule == RULE_ADMISSION && f.kind == "admission-stale"),
             "expected admission-stale after pin move, got {:?}",
             rep.findings
         );
@@ -3047,7 +3436,8 @@ ft-nn = { path = \"../../../frankentorch/crates/ft-nn\" }\n",
         git_fixture(&fx.repo, &["add", "."]);
         git_fixture(&fx.repo, &["commit", "-q", "-m", "add ft-nn"]);
         let new_repo_rev = git_fixture(&fx.repo, &["rev-parse", "HEAD"]);
-        let out = verify::run_write_receipt(&fx.repo, &verify::VerifyOptions::default()).expect("receipt");
+        let out = verify::run_write_receipt(&fx.repo, &verify::VerifyOptions::default())
+            .expect("receipt");
         let new_sr = match out.facts.get("wrote_receipt") {
             Some(crate::report::FactValue::Str(s)) => s.clone(),
             other => panic!("got {other:?}"),
@@ -3073,7 +3463,9 @@ ft-nn = { path = \"../../../frankentorch/crates/ft-nn\" }\n",
 
         let rep = never_inherited(&fx.repo, &stack_lock, None).expect("never_inherited");
         assert!(
-            rep.findings.iter().any(|f| f.kind == "unadmitted-use" && f.subject.contains("ft-nn")),
+            rep.findings
+                .iter()
+                .any(|f| f.kind == "unadmitted-use" && f.subject.contains("ft-nn")),
             "INT-FT-01 covering ft-kernel-metal must not widen to ft-nn: {:?}",
             rep.findings
         );
@@ -3087,7 +3479,11 @@ ft-nn = { path = \"../../../frankentorch/crates/ft-nn\" }\n",
         // Store two passing records covering `stats` with distinct dates.
         let mut r1 = valid_fsim01_record(&fx);
         r1.gate = "INT-FSIM-14".to_owned();
-        r1.covers = AdmissionCovers { crates: Vec::new(), groups: vec!["stats".to_owned()], tool: None };
+        r1.covers = AdmissionCovers {
+            crates: Vec::new(),
+            groups: vec!["stats".to_owned()],
+            tool: None,
+        };
         r1.recorded.date = "2026-11-20T00:00:00Z".to_owned();
         let s1 = store_record(&fx.repo, &r1);
 
@@ -3102,7 +3498,11 @@ ft-nn = { path = \"../../../frankentorch/crates/ft-nn\" }\n",
         let rep = never_inherited(&fx.repo, &stack_lock, Some(std::slice::from_ref(&target)))
             .expect("restricted");
         assert_eq!(rep.uses.len(), 1);
-        assert!(rep.findings.is_empty(), "stats is covered: {:?}", rep.findings);
+        assert!(
+            rep.findings.is_empty(),
+            "stats is covered: {:?}",
+            rep.findings
+        );
         let covering = rep.covering_records.get(&target).expect("covering");
         assert_eq!(covering.len(), 2);
         assert_eq!(covering[0].hash, s1.hash, "oldest record must come first");
@@ -3134,7 +3534,10 @@ ft-nn = { path = \"../../../frankentorch/crates/ft-nn\" }\n",
         let stored = store_record(&fx.repo, &rec);
 
         let st = status(&fx.repo).expect("status");
-        assert_eq!(st.newest_stack_receipt.as_deref(), Some(fx.receipt_hash.as_str()));
+        assert_eq!(
+            st.newest_stack_receipt.as_deref(),
+            Some(fx.receipt_hash.as_str())
+        );
         assert_eq!(st.foundations.len(), 18, "must list all 18 foundations");
 
         let fsim = st

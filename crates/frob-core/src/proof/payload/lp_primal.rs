@@ -21,17 +21,23 @@ impl LpLaw {
             Self::MultilinearVertex { vars } => {
                 enc.tag(b"multilinear-vertex");
                 enc.usize(vars.len());
-                for v in vars { v.encode_canonical(enc); }
+                for v in vars {
+                    v.encode_canonical(enc);
+                }
             }
             Self::Barycentric { vars } => {
                 enc.tag(b"barycentric");
                 enc.usize(vars.len());
-                for v in vars { v.encode_canonical(enc); }
+                for v in vars {
+                    v.encode_canonical(enc);
+                }
             }
             Self::Affine { vars } => {
                 enc.tag(b"affine");
                 enc.usize(vars.len());
-                for v in vars { v.encode_canonical(enc); }
+                for v in vars {
+                    v.encode_canonical(enc);
+                }
             }
             Self::Constant => enc.tag(b"constant"),
         }
@@ -106,10 +112,14 @@ impl LpPrimalPayload {
             });
         }
         if self.authority.trim().is_empty() {
-            return Err(ProofError::EmptyIdentifier { field: "lp_primal.authority" });
+            return Err(ProofError::EmptyIdentifier {
+                field: "lp_primal.authority",
+            });
         }
         if self.law_class.trim().is_empty() {
-            return Err(ProofError::EmptyIdentifier { field: "lp_primal.law_class" });
+            return Err(ProofError::EmptyIdentifier {
+                field: "lp_primal.law_class",
+            });
         }
         if self.vertices.is_empty() && self.cell_end_forces.is_empty() {
             return Err(ProofError::InvalidPayload {
@@ -126,7 +136,9 @@ impl LpPrimalPayload {
             }
         }
         for c in &self.cell_end_forces {
-            if c.lower_end_forces.ports() != &self.ports || c.upper_end_forces.ports() != &self.ports {
+            if c.lower_end_forces.ports() != &self.ports
+                || c.upper_end_forces.ports() != &self.ports
+            {
                 return Err(ProofError::InvalidPayload {
                     kind,
                     detail: "cell-end forces port order must match payload ports".to_owned(),
@@ -136,9 +148,11 @@ impl LpPrimalPayload {
         let force_in_frame =
             |f: &PortForceVector| f.unit().as_str() == "N" && f.frame() == &self.frame;
         if self.frame.origin().trim().is_empty()
-            || self.contact_coords.iter().flatten().any(|q| {
-                q.unit().as_str() != "m" || q.frame() != Some(&self.frame)
-            })
+            || self
+                .contact_coords
+                .iter()
+                .flatten()
+                .any(|q| q.unit().as_str() != "m" || q.frame() != Some(&self.frame))
             || !force_in_frame(&self.capacities)
             || self.vertices.iter().any(|v| {
                 v.load_weight.unit().as_str() != "N"

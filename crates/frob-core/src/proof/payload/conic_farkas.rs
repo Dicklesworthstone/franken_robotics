@@ -33,9 +33,13 @@ impl ConicFarkasPayload {
     pub fn encode_canonical(&self, enc: &mut CanonicalEncoder) {
         enc.tag(b"payload:conic-farkas");
         enc.usize(self.dual_y.len());
-        for &r in &self.dual_y { r.encode_canonical(enc); }
+        for &r in &self.dual_y {
+            r.encode_canonical(enc);
+        }
         enc.usize(self.cone_dims.len());
-        for &d in &self.cone_dims { enc.usize(d); }
+        for &d in &self.cone_dims {
+            enc.usize(d);
+        }
         self.separation_margin.encode_canonical(enc);
         self.unit.encode_canonical(enc);
     }

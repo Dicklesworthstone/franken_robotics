@@ -15,7 +15,9 @@ pub struct StageLink {
 impl StageLink {
     pub fn validate_shape(&self) -> Result<(), ProofError> {
         if self.from_stage.trim().is_empty() || self.to_stage.trim().is_empty() {
-            return Err(ProofError::EmptyIdentifier { field: "composition.stage" });
+            return Err(ProofError::EmptyIdentifier {
+                field: "composition.stage",
+            });
         }
         Ok(())
     }
@@ -40,7 +42,9 @@ pub struct LedgerEntry {
 impl LedgerEntry {
     pub fn validate_shape(&self) -> Result<(), ProofError> {
         if self.name.trim().is_empty() {
-            return Err(ProofError::EmptyIdentifier { field: "composition.ledger.name" });
+            return Err(ProofError::EmptyIdentifier {
+                field: "composition.ledger.name",
+            });
         }
         if self.spent.is_neg() || self.limit.is_neg() {
             return Err(ProofError::InvalidPayload {
@@ -76,19 +80,31 @@ impl CompositionPayload {
                 detail: "stage_links must be non-empty".to_owned(),
             });
         }
-        for s in &self.stage_links { s.validate_shape()?; }
-        for c in &self.clock_ledger { c.validate_shape()?; }
-        for r in &self.resource_ledger { r.validate_shape()?; }
+        for s in &self.stage_links {
+            s.validate_shape()?;
+        }
+        for c in &self.clock_ledger {
+            c.validate_shape()?;
+        }
+        for r in &self.resource_ledger {
+            r.validate_shape()?;
+        }
         Ok(())
     }
 
     pub fn encode_canonical(&self, enc: &mut CanonicalEncoder) {
         enc.tag(b"payload:composition");
         enc.usize(self.stage_links.len());
-        for s in &self.stage_links { s.encode_canonical(enc); }
+        for s in &self.stage_links {
+            s.encode_canonical(enc);
+        }
         enc.usize(self.clock_ledger.len());
-        for c in &self.clock_ledger { c.encode_canonical(enc); }
+        for c in &self.clock_ledger {
+            c.encode_canonical(enc);
+        }
         enc.usize(self.resource_ledger.len());
-        for r in &self.resource_ledger { r.encode_canonical(enc); }
+        for r in &self.resource_ledger {
+            r.encode_canonical(enc);
+        }
     }
 }

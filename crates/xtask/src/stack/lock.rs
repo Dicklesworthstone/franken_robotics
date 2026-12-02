@@ -22,8 +22,15 @@ pub const STACK_LOCK_SCHEMA: &str = "frob.stack-lock/1";
 
 /// Valid FrankenSim (`FD-FSIM`) airlock feature-group names (`§33.5`, rule 7).
 pub const FSIM_AIRLOCK_FEATURE_GROUPS: &[&str] = &[
-    "referee", "geometry", "ledger", "optimize", "stats",
-    "spectral", "actuation", "structure", "multiphysics",
+    "referee",
+    "geometry",
+    "ledger",
+    "optimize",
+    "stats",
+    "spectral",
+    "actuation",
+    "structure",
+    "multiphysics",
 ];
 
 /// Default FrankenSim airlock feature-group list compiled by default (rule 7).
@@ -31,15 +38,35 @@ pub const FSIM_DEFAULT_FEATURES: &[&str] = &["referee", "geometry", "ledger"];
 
 /// Closed top-level keys accepted by `frob.stack-lock/1`.
 pub const TOP_LEVEL_KEYS: &[&str] = &[
-    "toolchain", "foundation", "freeze", "json_library", "auditor",
+    "toolchain",
+    "foundation",
+    "freeze",
+    "json_library",
+    "auditor",
 ];
 
 /// Closed `[[foundation]]` row keys accepted by `frob.stack-lock/1`.
 pub const FOUNDATION_KEYS: &[&str] = &[
-    "id", "name", "posture", "uses", "path", "git_rev", "version", "toolchain",
-    "features", "build_env", "confined_to", "admission_gate", "receipt",
-    "fallback", "first_needed", "critical_path", "note",
-    "required_at", "optional_at", "firewall_cells",
+    "id",
+    "name",
+    "posture",
+    "uses",
+    "path",
+    "git_rev",
+    "version",
+    "toolchain",
+    "features",
+    "build_env",
+    "confined_to",
+    "admission_gate",
+    "receipt",
+    "fallback",
+    "first_needed",
+    "critical_path",
+    "note",
+    "required_at",
+    "optional_at",
+    "firewall_cells",
 ];
 
 /// Closed keys accepted inside each `[[foundation.uses]]` entry.
@@ -71,13 +98,23 @@ impl LockError {
         key: impl Into<String>,
         message: impl Into<String>,
     ) -> Self {
-        Self { rule, kind, row: row.into(), key: key.into(), message: message.into() }
+        Self {
+            rule,
+            kind,
+            row: row.into(),
+            key: key.into(),
+            message: message.into(),
+        }
     }
 }
 
 impl fmt::Display for LockError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "rule {} ({}) in `{}` key `{}`: {}", self.rule, self.kind, self.row, self.key, self.message)
+        write!(
+            f,
+            "rule {} ({}) in `{}` key `{}`: {}",
+            self.rule, self.kind, self.row, self.key, self.message
+        )
     }
 }
 
@@ -129,44 +166,82 @@ impl Channel {
         if is_valid_nightly_channel(raw) || is_valid_stable_channel(raw) {
             Ok(Self(raw.to_owned()))
         } else {
-            Err(LockError::new(9, "invalid-toolchain", row, key,
-                format!("invalid toolchain `{raw}` (expected `nightly-YYYY-MM-DD` or stable `MAJOR.MINOR[.PATCH]`)")))
+            Err(LockError::new(
+                9,
+                "invalid-toolchain",
+                row,
+                key,
+                format!(
+                    "invalid toolchain `{raw}` (expected `nightly-YYYY-MM-DD` or stable `MAJOR.MINOR[.PATCH]`)"
+                ),
+            ))
         }
     }
 
     #[must_use]
-    pub fn is_nightly(&self) -> bool { self.0.starts_with("nightly-") }
+    pub fn is_nightly(&self) -> bool {
+        self.0.starts_with("nightly-")
+    }
 
     #[must_use]
-    pub fn is_stable(&self) -> bool { !self.is_nightly() }
+    pub fn is_stable(&self) -> bool {
+        !self.is_nightly()
+    }
 }
 
 impl FdId {
     pub fn parse(raw: &str, row: &str) -> Result<Self, LockError> {
         let ok = raw.strip_prefix("FD-").is_some_and(|rest| {
-            !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+            !rest.is_empty()
+                && rest
+                    .bytes()
+                    .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
         });
         if ok {
             Ok(Self(raw.to_owned()))
         } else {
-            Err(LockError::new(2, "invalid-id", row, "id",
-                format!("invalid foundation id `{raw}` (expected `FD-` + upper-case letters/digits)")))
+            Err(LockError::new(
+                2,
+                "invalid-id",
+                row,
+                "id",
+                format!(
+                    "invalid foundation id `{raw}` (expected `FD-` + upper-case letters/digits)"
+                ),
+            ))
         }
     }
 }
 
 impl RelPath {
     pub fn parse(raw: &str, row: &str) -> Result<Self, LockError> {
-        let bad_prefix = raw.is_empty() || raw.starts_with('/') || raw.starts_with('~')
-            || raw.contains('\\') || raw.contains("://")
+        let bad_prefix = raw.is_empty()
+            || raw.starts_with('/')
+            || raw.starts_with('~')
+            || raw.contains('\\')
+            || raw.contains("://")
             || raw.bytes().any(|b| b < 0x20 || b == 0x7F);
         let Some(rest) = (!bad_prefix).then(|| raw.strip_prefix("../")).flatten() else {
-            return Err(LockError::new(4, "invalid-path", row, "path",
-                format!("path `{raw}` must be a relative sibling path starting with `../`")));
+            return Err(LockError::new(
+                4,
+                "invalid-path",
+                row,
+                "path",
+                format!("path `{raw}` must be a relative sibling path starting with `../`"),
+            ));
         };
-        if rest.is_empty() || rest.split('/').any(|s| s.is_empty() || s == "." || s == "..") {
-            return Err(LockError::new(4, "invalid-path", row, "path",
-                format!("path `{raw}` must contain no empty, `.`, or `..` component after `../`")));
+        if rest.is_empty()
+            || rest
+                .split('/')
+                .any(|s| s.is_empty() || s == "." || s == "..")
+        {
+            return Err(LockError::new(
+                4,
+                "invalid-path",
+                row,
+                "path",
+                format!("path `{raw}` must contain no empty, `.`, or `..` component after `../`"),
+            ));
         }
         Ok(Self(raw.to_owned()))
     }
@@ -186,22 +261,36 @@ impl GitRev {
         } else if is_lower_hex(raw, 40) {
             Ok(Self::Commit(raw.to_owned()))
         } else {
-            Err(LockError::new(3, "invalid-git-rev", row, "git_rev",
-                format!("invalid git_rev `{raw}` (expected 40 lower-case hex digits or `unadmitted`)")))
+            Err(LockError::new(
+                3,
+                "invalid-git-rev",
+                row,
+                "git_rev",
+                format!(
+                    "invalid git_rev `{raw}` (expected 40 lower-case hex digits or `unadmitted`)"
+                ),
+            ))
         }
     }
 
     #[must_use]
     pub fn as_str(&self) -> &str {
-        match self { Self::Commit(h) => h.as_str(), Self::Unadmitted => "unadmitted" }
+        match self {
+            Self::Commit(h) => h.as_str(),
+            Self::Unadmitted => "unadmitted",
+        }
     }
 
     #[must_use]
-    pub const fn is_unadmitted(&self) -> bool { matches!(self, Self::Unadmitted) }
+    pub const fn is_unadmitted(&self) -> bool {
+        matches!(self, Self::Unadmitted)
+    }
 }
 
 impl fmt::Display for GitRev {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { f.write_str(self.as_str()) }
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
 }
 
 impl ExactVersion {
@@ -209,8 +298,13 @@ impl ExactVersion {
         if is_exact_semver(raw) {
             Ok(Self(raw.to_owned()))
         } else {
-            Err(LockError::new(6, "invalid-version", row, "version",
-                format!("version `{raw}` must be an exact pin `=MAJOR.MINOR.PATCH`")))
+            Err(LockError::new(
+                6,
+                "invalid-version",
+                row,
+                "version",
+                format!("version `{raw}` must be an exact pin `=MAJOR.MINOR.PATCH`"),
+            ))
         }
     }
 }
@@ -220,22 +314,41 @@ impl GateRef {
         if raw == "none" || is_valid_int_gate_ref(raw) {
             Ok(Self(raw.to_owned()))
         } else {
-            Err(LockError::new(1, "invalid-admission-gate", row, "admission_gate",
-                format!("invalid admission_gate `{raw}` (expected `INT-<GROUP>-<NN>[..<MM>]` or `none`)")))
+            Err(LockError::new(
+                1,
+                "invalid-admission-gate",
+                row,
+                "admission_gate",
+                format!(
+                    "invalid admission_gate `{raw}` (expected `INT-<GROUP>-<NN>[..<MM>]` or `none`)"
+                ),
+            ))
         }
     }
 
     #[must_use]
-    pub fn is_none(&self) -> bool { self.0 == "none" }
+    pub fn is_none(&self) -> bool {
+        self.0 == "none"
+    }
 
     /// Return `true` when this gate ref (or any gate within its numeric range) is in `admitted`.
     #[must_use]
     pub fn is_admitted_in(&self, admitted: &BTreeSet<Self>) -> bool {
-        if self.is_none() { return false; }
-        if admitted.contains(self) { return true; }
-        let Some((left, right)) = self.0.split_once("..") else { return false; };
-        let Some((prefix, start_s)) = left.rsplit_once('-') else { return false; };
-        let (Ok(start), Ok(end)) = (start_s.parse::<u32>(), right.parse::<u32>()) else { return false; };
+        if self.is_none() {
+            return false;
+        }
+        if admitted.contains(self) {
+            return true;
+        }
+        let Some((left, right)) = self.0.split_once("..") else {
+            return false;
+        };
+        let Some((prefix, start_s)) = left.rsplit_once('-') else {
+            return false;
+        };
+        let (Ok(start), Ok(end)) = (start_s.parse::<u32>(), right.parse::<u32>()) else {
+            return false;
+        };
         let width = start_s.len();
         admitted.iter().any(|c| {
             c.0.strip_prefix(prefix)
@@ -254,8 +367,13 @@ impl Blake3Hex {
         if is_lower_hex(raw, 64) {
             Ok(Self(raw.to_owned()))
         } else {
-            Err(LockError::new(10, "invalid-receipt", row, key,
-                format!("invalid receipt `{raw}` (expected 64 lower-case hex digits)")))
+            Err(LockError::new(
+                10,
+                "invalid-receipt",
+                row,
+                key,
+                format!("invalid receipt `{raw}` (expected 64 lower-case hex digits)"),
+            ))
         }
     }
 }
@@ -315,7 +433,9 @@ pub struct Foundation {
 impl Foundation {
     #[must_use]
     pub fn requires_sibling_path(&self) -> bool {
-        self.uses.iter().any(|u| matches!(u.posture, Posture::ConsumePath | Posture::BuildTime))
+        self.uses
+            .iter()
+            .any(|u| matches!(u.posture, Posture::ConsumePath | Posture::BuildTime))
     }
 
     #[must_use]
@@ -342,7 +462,13 @@ pub trait LockHook {
 /// Load and strictly validate `franken-stack.lock` from `path` (reads no record or dir).
 pub fn load(path: &Path) -> Result<StackLock, LockError> {
     let bytes = fs::read(path).map_err(|err| {
-        LockError::new(0, "io-error", "<root>", "file", format!("failed to read `{}`: {err}", path.display()))
+        LockError::new(
+            0,
+            "io-error",
+            "<root>",
+            "file",
+            format!("failed to read `{}`: {err}", path.display()),
+        )
     })?;
     parse_bytes(&bytes)
 }
@@ -350,7 +476,9 @@ pub fn load(path: &Path) -> Result<StackLock, LockError> {
 /// Load `franken-stack.lock` from `path` and run all supplied extension hooks.
 pub fn load_with_hooks(path: &Path, hooks: &[&dyn LockHook]) -> Result<StackLock, LockError> {
     let lock = load(path)?;
-    for hook in hooks { hook.validate(&lock)?; }
+    for hook in hooks {
+        hook.validate(&lock)?;
+    }
     Ok(lock)
 }
 
@@ -359,18 +487,36 @@ pub fn parse_bytes(bytes: &[u8]) -> Result<StackLock, LockError> {
     let root = toml::parse(bytes).map_err(|e| toml_err_to_lock(e, "<root>", "toml"))?;
     let mut fields = Fields::new(root, "<root>");
 
-    let raw_toolchain = fields.opt_str("toolchain").map_err(|e| toml_err_to_lock(e, "<root>", "toolchain"))?;
-    let raw_foundations = fields.opt_array("foundation").map_err(|e| toml_err_to_lock(e, "<root>", "foundation"))?;
-    let raw_freeze = fields.opt_table("freeze").map_err(|e| toml_err_to_lock(e, "<root>", "freeze"))?;
-    let raw_json_library = fields.opt_table("json_library").map_err(|e| toml_err_to_lock(e, "<root>", "json_library"))?;
-    let raw_auditor = fields.opt_table("auditor").map_err(|e| toml_err_to_lock(e, "<root>", "auditor"))?;
+    let raw_toolchain = fields
+        .opt_str("toolchain")
+        .map_err(|e| toml_err_to_lock(e, "<root>", "toolchain"))?;
+    let raw_foundations = fields
+        .opt_array("foundation")
+        .map_err(|e| toml_err_to_lock(e, "<root>", "foundation"))?;
+    let raw_freeze = fields
+        .opt_table("freeze")
+        .map_err(|e| toml_err_to_lock(e, "<root>", "freeze"))?;
+    let raw_json_library = fields
+        .opt_table("json_library")
+        .map_err(|e| toml_err_to_lock(e, "<root>", "json_library"))?;
+    let raw_auditor = fields
+        .opt_table("auditor")
+        .map_err(|e| toml_err_to_lock(e, "<root>", "auditor"))?;
 
     // Finish Fields BEFORE domain checks so unknown keys/tables always report rule 1.
-    fields.finish().map_err(|e| finish_err_to_rule1(e, "<root>"))?;
+    fields
+        .finish()
+        .map_err(|e| finish_err_to_rule1(e, "<root>"))?;
 
-    let tc_str = raw_toolchain.ok_or_else(|| LockError::new(
-        9, "missing-toolchain", "<root>", "toolchain", "missing required top-level `toolchain` key naming T",
-    ))?;
+    let tc_str = raw_toolchain.ok_or_else(|| {
+        LockError::new(
+            9,
+            "missing-toolchain",
+            "<root>",
+            "toolchain",
+            "missing required top-level `toolchain` key naming T",
+        )
+    })?;
     let toolchain = Channel::parse(&tc_str, "<root>", "toolchain")?;
     let auditor = raw_auditor.map(parse_auditor_table).transpose()?;
     let freeze = raw_freeze.map(parse_freeze_table).transpose()?;
@@ -385,17 +531,37 @@ pub fn parse_bytes(bytes: &[u8]) -> Result<StackLock, LockError> {
         for (idx, sp) in items.into_iter().enumerate() {
             let fallback_row = format!("foundation[{idx}]");
             let Value::Table(tbl) = sp.value else {
-                return Err(LockError::new(1, "invalid-row", fallback_row, "foundation",
-                    format!("foundation[{idx}] at {}:{}: expected table, found {}", sp.line, sp.column, sp.value.type_name())));
+                return Err(LockError::new(
+                    1,
+                    "invalid-row",
+                    fallback_row,
+                    "foundation",
+                    format!(
+                        "foundation[{idx}] at {}:{}: expected table, found {}",
+                        sp.line,
+                        sp.column,
+                        sp.value.type_name()
+                    ),
+                ));
             };
             let row = parse_foundation_row(tbl, &fallback_row)?;
             if !seen_ids.insert(row.id.as_str().to_owned()) {
-                return Err(LockError::new(2, "duplicate-id", row.id.as_str(), "id",
-                    format!("duplicate foundation id `{}`", row.id)));
+                return Err(LockError::new(
+                    2,
+                    "duplicate-id",
+                    row.id.as_str(),
+                    "id",
+                    format!("duplicate foundation id `{}`", row.id),
+                ));
             }
             if !seen_names.insert(row.name.nfc().collect::<String>()) {
-                return Err(LockError::new(2, "duplicate-name", row.id.as_str(), "name",
-                    format!("duplicate foundation name `{}`", row.name)));
+                return Err(LockError::new(
+                    2,
+                    "duplicate-name",
+                    row.id.as_str(),
+                    "name",
+                    format!("duplicate foundation name `{}`", row.name),
+                ));
             }
             foundations.push(row);
         }
@@ -430,9 +596,14 @@ pub fn parse_bytes(bytes: &[u8]) -> Result<StackLock, LockError> {
 }
 
 /// Parse raw `franken-stack.lock` bytes and run all supplied extension hooks.
-pub fn parse_bytes_with_hooks(bytes: &[u8], hooks: &[&dyn LockHook]) -> Result<StackLock, LockError> {
+pub fn parse_bytes_with_hooks(
+    bytes: &[u8],
+    hooks: &[&dyn LockHook],
+) -> Result<StackLock, LockError> {
     let lock = parse_bytes(bytes)?;
-    for hook in hooks { hook.validate(&lock)?; }
+    for hook in hooks {
+        hook.validate(&lock)?;
+    }
     Ok(lock)
 }
 
@@ -483,15 +654,27 @@ impl StackLock {
             out.push_str("\n[[foundation]]\n");
             push_kv_str(&mut out, "id", row.id.as_str());
             push_kv_str(&mut out, "name", &row.name);
-            if let Some(p) = &row.path { push_kv_str(&mut out, "path", p.as_str()); }
-            if let Some(r) = &row.git_rev { push_kv_str(&mut out, "git_rev", r.as_str()); }
-            if let Some(v) = &row.version { push_kv_str(&mut out, "version", v.as_str()); }
-            if let Some(t) = &row.toolchain { push_kv_str(&mut out, "toolchain", t.as_str()); }
-            if !row.features.is_empty() { push_kv_str_arr(&mut out, "features", &row.features); }
+            if let Some(p) = &row.path {
+                push_kv_str(&mut out, "path", p.as_str());
+            }
+            if let Some(r) = &row.git_rev {
+                push_kv_str(&mut out, "git_rev", r.as_str());
+            }
+            if let Some(v) = &row.version {
+                push_kv_str(&mut out, "version", v.as_str());
+            }
+            if let Some(t) = &row.toolchain {
+                push_kv_str(&mut out, "toolchain", t.as_str());
+            }
+            if !row.features.is_empty() {
+                push_kv_str_arr(&mut out, "features", &row.features);
+            }
             if !row.build_env.is_empty() {
                 out.push_str("build_env = { ");
                 for (i, (k, v)) in row.build_env.iter().enumerate() {
-                    if i > 0 { out.push_str(", "); }
+                    if i > 0 {
+                        out.push_str(", ");
+                    }
                     push_toml_key(&mut out, k);
                     out.push_str(" = ");
                     push_toml_str(&mut out, v);
@@ -499,19 +682,33 @@ impl StackLock {
                 out.push_str(" }\n");
             }
             push_kv_str(&mut out, "admission_gate", row.admission_gate.as_str());
-            if let Some(r) = &row.receipt { push_kv_str(&mut out, "receipt", r.as_str()); }
+            if let Some(r) = &row.receipt {
+                push_kv_str(&mut out, "receipt", r.as_str());
+            }
             push_kv_str(&mut out, "fallback", &row.fallback);
-            if let Some(m) = row.first_needed { push_kv_str(&mut out, "first_needed", m.as_str()); }
-            if row.critical_path { out.push_str("critical_path = true\n"); }
-            if let Some(n) = &row.note { push_kv_str(&mut out, "note", n); }
-            if let Some(req) = &row.required_at { push_kv_milestone_arr(&mut out, "required_at", req); }
-            if let Some(opt) = &row.optional_at { push_kv_milestone_arr(&mut out, "optional_at", opt); }
+            if let Some(m) = row.first_needed {
+                push_kv_str(&mut out, "first_needed", m.as_str());
+            }
+            if row.critical_path {
+                out.push_str("critical_path = true\n");
+            }
+            if let Some(n) = &row.note {
+                push_kv_str(&mut out, "note", n);
+            }
+            if let Some(req) = &row.required_at {
+                push_kv_milestone_arr(&mut out, "required_at", req);
+            }
+            if let Some(opt) = &row.optional_at {
+                push_kv_milestone_arr(&mut out, "optional_at", opt);
+            }
             if let Some(cells) = &row.firewall_cells {
                 out.push_str("firewall_cells = {");
                 if !cells.is_empty() {
                     out.push(' ');
                     for (i, (m, txt)) in cells.iter().enumerate() {
-                        if i > 0 { out.push_str(", "); }
+                        if i > 0 {
+                            out.push_str(", ");
+                        }
                         out.push_str(m.as_str());
                         out.push_str(" = ");
                         push_toml_str(&mut out, txt);
@@ -526,7 +723,9 @@ impl StackLock {
                 push_kv_str(&mut out, "purpose", &u.purpose);
                 push_kv_str_arr(&mut out, "confined_to", &u.confined_to);
                 push_kv_str(&mut out, "tier", u.tier.as_str());
-                if let Some(m) = u.first_needed { push_kv_str(&mut out, "first_needed", m.as_str()); }
+                if let Some(m) = u.first_needed {
+                    push_kv_str(&mut out, "first_needed", m.as_str());
+                }
             }
         }
         out.into_bytes()
@@ -542,7 +741,11 @@ impl StackLock {
     ///
     /// A row `toolchain` differing from top-level `T` is never a `LockError` (rule 9).
     #[must_use]
-    pub fn check_admitted(&self, admitted: &BTreeSet<GateRef>, receipts_dir: &Path) -> Vec<LockError> {
+    pub fn check_admitted(
+        &self,
+        admitted: &BTreeSet<GateRef>,
+        receipts_dir: &Path,
+    ) -> Vec<LockError> {
         let mut errors = Vec::new();
         for row in &self.foundations {
             if row.admission_gate.is_admitted_in(admitted) {
@@ -560,10 +763,18 @@ impl StackLock {
             }
             if let Some(rec) = &row.receipt {
                 let hex = rec.as_str();
-                if !receipts_dir.join(format!("{hex}.json")).is_file() && !receipts_dir.join(hex).is_file() {
+                if !receipts_dir.join(format!("{hex}.json")).is_file()
+                    && !receipts_dir.join(hex).is_file()
+                {
                     errors.push(LockError::new(
-                        10, "missing-receipt-file", row.id.as_str(), "receipt",
-                        format!("receipt `{hex}` names no file under `{}` (expected `{hex}.json`)", receipts_dir.display()),
+                        10,
+                        "missing-receipt-file",
+                        row.id.as_str(),
+                        "receipt",
+                        format!(
+                            "receipt `{hex}` names no file under `{}` (expected `{hex}.json`)",
+                            receipts_dir.display()
+                        ),
                     ));
                 }
             }
@@ -579,7 +790,9 @@ pub fn json_schema() -> Vec<u8> {
     let join_quoted = |xs: &[&str]| {
         let mut s = String::new();
         for (i, x) in xs.iter().enumerate() {
-            if i > 0 { s.push_str(", "); }
+            if i > 0 {
+                s.push_str(", ");
+            }
             s.push('"');
             s.push_str(x);
             s.push('"');
@@ -768,53 +981,133 @@ fn exact_version_pattern() -> String {
 
 fn parse_auditor_table(table: Table) -> Result<AuditorTable, LockError> {
     let mut f = Fields::new(table, "auditor");
-    let raw_stable = f.opt_str("stable").map_err(|e| toml_err_to_lock(e, "auditor", "stable"))?;
+    let raw_stable = f
+        .opt_str("stable")
+        .map_err(|e| toml_err_to_lock(e, "auditor", "stable"))?;
     f.finish().map_err(|e| finish_err_to_rule1(e, "auditor"))?;
-    let s = raw_stable.ok_or_else(|| LockError::new(1, "missing-field", "auditor", "stable", "missing `[auditor].stable`"))?;
+    let s = raw_stable.ok_or_else(|| {
+        LockError::new(
+            1,
+            "missing-field",
+            "auditor",
+            "stable",
+            "missing `[auditor].stable`",
+        )
+    })?;
     let stable = Channel::parse(&s, "auditor", "stable")?;
     if !stable.is_stable() {
-        return Err(LockError::new(9, "invalid-toolchain", "auditor", "stable",
-            format!("`[auditor].stable` must be a stable channel, not `{stable}`")));
+        return Err(LockError::new(
+            9,
+            "invalid-toolchain",
+            "auditor",
+            "stable",
+            format!("`[auditor].stable` must be a stable channel, not `{stable}`"),
+        ));
     }
     Ok(AuditorTable { stable })
 }
 
 fn parse_freeze_table(table: Table) -> Result<FreezeTable, LockError> {
     let mut f = Fields::new(table, "freeze");
-    let campaign = f.opt_str("campaign").map_err(|e| toml_err_to_lock(e, "freeze", "campaign"))?;
-    let receipt = f.opt_str("receipt").map_err(|e| toml_err_to_lock(e, "freeze", "receipt"))?;
-    let opened = f.opt_str("opened").map_err(|e| toml_err_to_lock(e, "freeze", "opened"))?;
-    let closed = f.opt_str("closed").map_err(|e| toml_err_to_lock(e, "freeze", "closed"))?;
-    let reason = f.opt_str("reason").map_err(|e| toml_err_to_lock(e, "freeze", "reason"))?;
+    let campaign = f
+        .opt_str("campaign")
+        .map_err(|e| toml_err_to_lock(e, "freeze", "campaign"))?;
+    let receipt = f
+        .opt_str("receipt")
+        .map_err(|e| toml_err_to_lock(e, "freeze", "receipt"))?;
+    let opened = f
+        .opt_str("opened")
+        .map_err(|e| toml_err_to_lock(e, "freeze", "opened"))?;
+    let closed = f
+        .opt_str("closed")
+        .map_err(|e| toml_err_to_lock(e, "freeze", "closed"))?;
+    let reason = f
+        .opt_str("reason")
+        .map_err(|e| toml_err_to_lock(e, "freeze", "reason"))?;
     f.finish().map_err(|e| finish_err_to_rule1(e, "freeze"))?;
 
     let campaign = require_non_empty(campaign, "freeze", "campaign", 1)?;
-    let receipt_s = receipt.ok_or_else(|| LockError::new(10, "missing-receipt", "freeze", "receipt", "missing `[freeze].receipt`"))?;
+    let receipt_s = receipt.ok_or_else(|| {
+        LockError::new(
+            10,
+            "missing-receipt",
+            "freeze",
+            "receipt",
+            "missing `[freeze].receipt`",
+        )
+    })?;
     let receipt = Blake3Hex::parse(&receipt_s, "freeze", "receipt")?;
     let opened = require_non_empty(opened, "freeze", "opened", 1)?;
-    let closed = closed.ok_or_else(|| LockError::new(1, "missing-field", "freeze", "closed", "missing `[freeze].closed`"))?;
+    let closed = closed.ok_or_else(|| {
+        LockError::new(
+            1,
+            "missing-field",
+            "freeze",
+            "closed",
+            "missing `[freeze].closed`",
+        )
+    })?;
     let reason = require_non_empty(reason, "freeze", "reason", 1)?;
-    Ok(FreezeTable { campaign, receipt, opened, closed, reason })
+    Ok(FreezeTable {
+        campaign,
+        receipt,
+        opened,
+        closed,
+        reason,
+    })
 }
 
 fn parse_json_library_table(table: Table) -> Result<JsonLibraryTable, LockError> {
     let mut f = Fields::new(table, "json_library");
-    let package = f.opt_str("package").map_err(|e| toml_err_to_lock(e, "json_library", "package"))?;
-    let version = f.opt_str("version").map_err(|e| toml_err_to_lock(e, "json_library", "version"))?;
-    let allowed = f.opt_array("allowed_in").map_err(|e| toml_err_to_lock(e, "json_library", "allowed_in"))?;
-    let raw_feats = f.opt_table("features").map_err(|e| toml_err_to_lock(e, "json_library", "features"))?;
-    f.finish().map_err(|e| finish_err_to_rule1(e, "json_library"))?;
+    let package = f
+        .opt_str("package")
+        .map_err(|e| toml_err_to_lock(e, "json_library", "package"))?;
+    let version = f
+        .opt_str("version")
+        .map_err(|e| toml_err_to_lock(e, "json_library", "version"))?;
+    let allowed = f
+        .opt_array("allowed_in")
+        .map_err(|e| toml_err_to_lock(e, "json_library", "allowed_in"))?;
+    let raw_feats = f
+        .opt_table("features")
+        .map_err(|e| toml_err_to_lock(e, "json_library", "features"))?;
+    f.finish()
+        .map_err(|e| finish_err_to_rule1(e, "json_library"))?;
 
     let package = require_non_empty(package, "json_library", "package", 1)?;
     let version = require_non_empty(version, "json_library", "version", 1)?;
-    let allowed_items = allowed.ok_or_else(|| LockError::new(1, "missing-field", "json_library", "allowed_in", "missing `allowed_in`"))?;
+    let allowed_items = allowed.ok_or_else(|| {
+        LockError::new(
+            1,
+            "missing-field",
+            "json_library",
+            "allowed_in",
+            "missing `allowed_in`",
+        )
+    })?;
     let allowed_in = parse_non_empty_str_vec(allowed_items, "json_library", "allowed_in", 1)?;
-    let feats_tbl = raw_feats.ok_or_else(|| LockError::new(1, "missing-field", "json_library", "features", "missing `[json_library.features]`"))?;
+    let feats_tbl = raw_feats.ok_or_else(|| {
+        LockError::new(
+            1,
+            "missing-field",
+            "json_library",
+            "features",
+            "missing `[json_library.features]`",
+        )
+    })?;
     let mut features = BTreeMap::new();
     for (bin, sp) in feats_tbl.into_inner() {
         let Value::Array(arr) = sp.value else {
-            return Err(LockError::new(1, "invalid-field-type", "json_library.features", &bin,
-                format!("expected array of feature names, found {}", sp.value.type_name())));
+            return Err(LockError::new(
+                1,
+                "invalid-field-type",
+                "json_library.features",
+                &bin,
+                format!(
+                    "expected array of feature names, found {}",
+                    sp.value.type_name()
+                ),
+            ));
         };
         let values = parse_non_empty_str_vec(arr, "json_library.features", &bin, 1)?;
         if features.insert(bin.nfc().collect(), values).is_some() {
@@ -827,80 +1120,182 @@ fn parse_json_library_table(table: Table) -> Result<JsonLibraryTable, LockError>
             ));
         }
     }
-    Ok(JsonLibraryTable { package, version, allowed_in, features })
+    Ok(JsonLibraryTable {
+        package,
+        version,
+        allowed_in,
+        features,
+    })
 }
 
 fn parse_foundation_row(table: Table, fallback_row: &str) -> Result<Foundation, LockError> {
     let mut f = Fields::new(table, fallback_row);
-    let raw_id = f.opt_str("id").map_err(|e| toml_err_to_lock(e, fallback_row, "id"))?;
+    let raw_id = f
+        .opt_str("id")
+        .map_err(|e| toml_err_to_lock(e, fallback_row, "id"))?;
     let row = raw_id.as_deref().unwrap_or(fallback_row).to_owned();
 
-    let raw_name = f.opt_str("name").map_err(|e| toml_err_to_lock(e, &row, "name"))?;
-    let raw_posture = f.opt_str("posture").map_err(|e| toml_err_to_lock(e, &row, "posture"))?;
-    let raw_uses = f.opt_array("uses").map_err(|e| toml_err_to_lock(e, &row, "uses"))?;
-    let raw_path = f.opt_str("path").map_err(|e| toml_err_to_lock(e, &row, "path"))?;
-    let raw_git_rev = f.opt_str("git_rev").map_err(|e| toml_err_to_lock(e, &row, "git_rev"))?;
-    let raw_version = f.opt_str("version").map_err(|e| toml_err_to_lock(e, &row, "version"))?;
-    let raw_toolchain = f.opt_str("toolchain").map_err(|e| toml_err_to_lock(e, &row, "toolchain"))?;
-    let raw_features = f.opt_array("features").map_err(|e| toml_err_to_lock(e, &row, "features"))?;
-    let raw_build_env = f.opt_table("build_env").map_err(|e| toml_err_to_lock(e, &row, "build_env"))?;
-    let raw_confined_to = f.opt_array("confined_to").map_err(|e| toml_err_to_lock(e, &row, "confined_to"))?;
-    let raw_gate = f.opt_str("admission_gate").map_err(|e| toml_err_to_lock(e, &row, "admission_gate"))?;
-    let raw_receipt = f.opt_str("receipt").map_err(|e| toml_err_to_lock(e, &row, "receipt"))?;
-    let raw_fallback = f.opt_str("fallback").map_err(|e| toml_err_to_lock(e, &row, "fallback"))?;
-    let raw_first_needed = f.opt_str("first_needed").map_err(|e| toml_err_to_lock(e, &row, "first_needed"))?;
-    let raw_critical_path = f.opt_bool("critical_path").map_err(|e| toml_err_to_lock(e, &row, "critical_path"))?;
-    let raw_note = f.opt_str("note").map_err(|e| toml_err_to_lock(e, &row, "note"))?;
-    let raw_required_at = f.opt_array("required_at").map_err(|e| toml_err_to_lock(e, &row, "required_at"))?;
-    let raw_optional_at = f.opt_array("optional_at").map_err(|e| toml_err_to_lock(e, &row, "optional_at"))?;
-    let raw_fw_cells = f.opt_table("firewall_cells").map_err(|e| toml_err_to_lock(e, &row, "firewall_cells"))?;
+    let raw_name = f
+        .opt_str("name")
+        .map_err(|e| toml_err_to_lock(e, &row, "name"))?;
+    let raw_posture = f
+        .opt_str("posture")
+        .map_err(|e| toml_err_to_lock(e, &row, "posture"))?;
+    let raw_uses = f
+        .opt_array("uses")
+        .map_err(|e| toml_err_to_lock(e, &row, "uses"))?;
+    let raw_path = f
+        .opt_str("path")
+        .map_err(|e| toml_err_to_lock(e, &row, "path"))?;
+    let raw_git_rev = f
+        .opt_str("git_rev")
+        .map_err(|e| toml_err_to_lock(e, &row, "git_rev"))?;
+    let raw_version = f
+        .opt_str("version")
+        .map_err(|e| toml_err_to_lock(e, &row, "version"))?;
+    let raw_toolchain = f
+        .opt_str("toolchain")
+        .map_err(|e| toml_err_to_lock(e, &row, "toolchain"))?;
+    let raw_features = f
+        .opt_array("features")
+        .map_err(|e| toml_err_to_lock(e, &row, "features"))?;
+    let raw_build_env = f
+        .opt_table("build_env")
+        .map_err(|e| toml_err_to_lock(e, &row, "build_env"))?;
+    let raw_confined_to = f
+        .opt_array("confined_to")
+        .map_err(|e| toml_err_to_lock(e, &row, "confined_to"))?;
+    let raw_gate = f
+        .opt_str("admission_gate")
+        .map_err(|e| toml_err_to_lock(e, &row, "admission_gate"))?;
+    let raw_receipt = f
+        .opt_str("receipt")
+        .map_err(|e| toml_err_to_lock(e, &row, "receipt"))?;
+    let raw_fallback = f
+        .opt_str("fallback")
+        .map_err(|e| toml_err_to_lock(e, &row, "fallback"))?;
+    let raw_first_needed = f
+        .opt_str("first_needed")
+        .map_err(|e| toml_err_to_lock(e, &row, "first_needed"))?;
+    let raw_critical_path = f
+        .opt_bool("critical_path")
+        .map_err(|e| toml_err_to_lock(e, &row, "critical_path"))?;
+    let raw_note = f
+        .opt_str("note")
+        .map_err(|e| toml_err_to_lock(e, &row, "note"))?;
+    let raw_required_at = f
+        .opt_array("required_at")
+        .map_err(|e| toml_err_to_lock(e, &row, "required_at"))?;
+    let raw_optional_at = f
+        .opt_array("optional_at")
+        .map_err(|e| toml_err_to_lock(e, &row, "optional_at"))?;
+    let raw_fw_cells = f
+        .opt_table("firewall_cells")
+        .map_err(|e| toml_err_to_lock(e, &row, "firewall_cells"))?;
 
     // Rule 1: refuse unknown keys before domain checks so typos like `psture` name themselves.
     f.finish().map_err(|e| finish_err_to_rule1(e, &row))?;
 
-    let id_str = raw_id.ok_or_else(|| LockError::new(2, "missing-id", &row, "id", "missing required `id`"))?;
+    let id_str = raw_id
+        .ok_or_else(|| LockError::new(2, "missing-id", &row, "id", "missing required `id`"))?;
     let id = FdId::parse(&id_str, &row)?;
     let name = require_non_empty(raw_name, id.as_str(), "name", 2)?;
 
     let uses = match (raw_posture, raw_uses, raw_confined_to) {
-        (Some(_), Some(_), _) => return Err(LockError::new(1, "unknown-field", id.as_str(), "posture",
-            "row cannot specify both `posture` and `uses`")),
-        (None, Some(_), Some(_)) => return Err(LockError::new(1, "unknown-field", id.as_str(), "confined_to",
-            "row cannot specify row-level `confined_to` beside `uses`")),
+        (Some(_), Some(_), _) => {
+            return Err(LockError::new(
+                1,
+                "unknown-field",
+                id.as_str(),
+                "posture",
+                "row cannot specify both `posture` and `uses`",
+            ));
+        }
+        (None, Some(_), Some(_)) => {
+            return Err(LockError::new(
+                1,
+                "unknown-field",
+                id.as_str(),
+                "confined_to",
+                "row cannot specify row-level `confined_to` beside `uses`",
+            ));
+        }
         (Some(p_str), None, opt_conf) => {
-            let posture = Posture::parse(&p_str, id.as_str())
-                .map_err(|e| LockError::new(1, "invalid-posture", id.as_str(), "posture", e.message))?;
+            let posture = Posture::parse(&p_str, id.as_str()).map_err(|e| {
+                LockError::new(1, "invalid-posture", id.as_str(), "posture", e.message)
+            })?;
             let confined_to = match opt_conf {
                 Some(items) => parse_non_empty_str_vec(items, id.as_str(), "confined_to", 1)?,
                 None => Vec::new(),
             };
-            vec![Use { posture, purpose: String::new(), confined_to, tier: Tier::Solid, first_needed: None }]
+            vec![Use {
+                posture,
+                purpose: String::new(),
+                confined_to,
+                tier: Tier::Solid,
+                first_needed: None,
+            }]
         }
         (None, Some(items), None) => {
             if items.is_empty() {
-                return Err(LockError::new(1, "empty-uses", id.as_str(), "uses", "`uses` must be non-empty"));
+                return Err(LockError::new(
+                    1,
+                    "empty-uses",
+                    id.as_str(),
+                    "uses",
+                    "`uses` must be non-empty",
+                ));
             }
             parse_lock_uses_array(items, id.as_str())?
         }
-        (None, None, _) => return Err(LockError::new(1, "missing-posture", id.as_str(), "posture",
-            "missing required `posture` or `[[foundation.uses]]`")),
+        (None, None, _) => {
+            return Err(LockError::new(
+                1,
+                "missing-posture",
+                id.as_str(),
+                "posture",
+                "missing required `posture` or `[[foundation.uses]]`",
+            ));
+        }
     };
 
     let confined_to = derive_row_confined_to(&uses);
-    let path = raw_path.map(|p| RelPath::parse(&p, id.as_str())).transpose()?;
-    let git_rev = raw_git_rev.map(|r| GitRev::parse(&r, id.as_str())).transpose()?;
-    let version = raw_version.map(|v| ExactVersion::parse(&v, id.as_str())).transpose()?;
+    let path = raw_path
+        .map(|p| RelPath::parse(&p, id.as_str()))
+        .transpose()?;
+    let git_rev = raw_git_rev
+        .map(|r| GitRev::parse(&r, id.as_str()))
+        .transpose()?;
+    let version = raw_version
+        .map(|v| ExactVersion::parse(&v, id.as_str()))
+        .transpose()?;
 
-    if uses.iter().any(|u| matches!(u.posture, Posture::ConsumePath | Posture::BuildTime)) && path.is_none() {
-        return Err(LockError::new(5, "missing-path", id.as_str(), "path",
-            "`consume-path` / `build-time` requires a relative sibling `path`"));
+    if uses
+        .iter()
+        .any(|u| matches!(u.posture, Posture::ConsumePath | Posture::BuildTime))
+        && path.is_none()
+    {
+        return Err(LockError::new(
+            5,
+            "missing-path",
+            id.as_str(),
+            "path",
+            "`consume-path` / `build-time` requires a relative sibling `path`",
+        ));
     }
     if uses.iter().any(|u| u.posture == Posture::Consume) && version.is_none() {
-        return Err(LockError::new(6, "missing-version", id.as_str(), "version",
-            "registry `consume` requires an exact `version` pin"));
+        return Err(LockError::new(
+            6,
+            "missing-version",
+            id.as_str(),
+            "version",
+            "registry `consume` requires an exact `version` pin",
+        ));
     }
 
-    let toolchain = raw_toolchain.map(|t| Channel::parse(&t, id.as_str(), "toolchain")).transpose()?;
+    let toolchain = raw_toolchain
+        .map(|t| Channel::parse(&t, id.as_str(), "toolchain"))
+        .transpose()?;
     let features = match raw_features {
         Some(items) => parse_non_empty_str_vec(items, id.as_str(), "features", 7)?,
         None => Vec::new(),
@@ -908,8 +1303,16 @@ fn parse_foundation_row(table: Table, fallback_row: &str) -> Result<Foundation, 
     if id.as_str() == "FD-FSIM" {
         for feat in &features {
             if !FSIM_AIRLOCK_FEATURE_GROUPS.contains(&feat.as_str()) {
-                return Err(LockError::new(7, "invalid-fsim-feature", id.as_str(), "features",
-                    format!("unknown FD-FSIM airlock feature group `{feat}` (allowed: {})", FSIM_AIRLOCK_FEATURE_GROUPS.join(", "))));
+                return Err(LockError::new(
+                    7,
+                    "invalid-fsim-feature",
+                    id.as_str(),
+                    "features",
+                    format!(
+                        "unknown FD-FSIM airlock feature group `{feat}` (allowed: {})",
+                        FSIM_AIRLOCK_FEATURE_GROUPS.join(", ")
+                    ),
+                ));
             }
         }
     }
@@ -918,36 +1321,89 @@ fn parse_foundation_row(table: Table, fallback_row: &str) -> Result<Foundation, 
         Some(tbl) => parse_build_env(tbl, id.as_str())?,
         None => BTreeMap::new(),
     };
-    let gate_s = raw_gate.ok_or_else(|| LockError::new(1, "missing-field", id.as_str(), "admission_gate", "missing `admission_gate`"))?;
+    let gate_s = raw_gate.ok_or_else(|| {
+        LockError::new(
+            1,
+            "missing-field",
+            id.as_str(),
+            "admission_gate",
+            "missing `admission_gate`",
+        )
+    })?;
     let admission_gate = GateRef::parse(&gate_s, id.as_str())?;
-    let receipt = raw_receipt.map(|r| Blake3Hex::parse(&r, id.as_str(), "receipt")).transpose()?;
+    let receipt = raw_receipt
+        .map(|r| Blake3Hex::parse(&r, id.as_str(), "receipt"))
+        .transpose()?;
 
     let fallback = match raw_fallback {
         Some(fb) if !fb.trim().is_empty() => fb,
-        _ => return Err(LockError::new(11, "empty-fallback", id.as_str(), "fallback",
-            "every foundation row requires a non-empty `fallback`")),
+        _ => {
+            return Err(LockError::new(
+                11,
+                "empty-fallback",
+                id.as_str(),
+                "fallback",
+                "every foundation row requires a non-empty `fallback`",
+            ));
+        }
     };
 
     let first_needed = raw_first_needed
-        .map(|m| Milestone::parse(&m, id.as_str()).map_err(|e| LockError::new(1, "invalid-milestone", id.as_str(), "first_needed", e.message)))
+        .map(|m| {
+            Milestone::parse(&m, id.as_str()).map_err(|e| {
+                LockError::new(
+                    1,
+                    "invalid-milestone",
+                    id.as_str(),
+                    "first_needed",
+                    e.message,
+                )
+            })
+        })
         .transpose()?;
-    let required_at = raw_required_at.map(|items| parse_milestone_vec(items, id.as_str(), "required_at")).transpose()?;
-    let optional_at = raw_optional_at.map(|items| parse_milestone_vec(items, id.as_str(), "optional_at")).transpose()?;
+    let required_at = raw_required_at
+        .map(|items| parse_milestone_vec(items, id.as_str(), "required_at"))
+        .transpose()?;
+    let optional_at = raw_optional_at
+        .map(|items| parse_milestone_vec(items, id.as_str(), "optional_at"))
+        .transpose()?;
     if let (Some(req), Some(opt)) = (&required_at, &optional_at) {
         for m in req {
             if opt.contains(m) {
-                return Err(LockError::new(1, "conflicting-firewall-milestone", id.as_str(), "optional_at",
-                    format!("milestone `{m}` cannot be in both `required_at` and `optional_at`")));
+                return Err(LockError::new(
+                    1,
+                    "conflicting-firewall-milestone",
+                    id.as_str(),
+                    "optional_at",
+                    format!("milestone `{m}` cannot be in both `required_at` and `optional_at`"),
+                ));
             }
         }
     }
-    let firewall_cells = raw_fw_cells.map(|tbl| parse_firewall_cells(tbl, id.as_str())).transpose()?;
+    let firewall_cells = raw_fw_cells
+        .map(|tbl| parse_firewall_cells(tbl, id.as_str()))
+        .transpose()?;
 
     Ok(Foundation {
-        id, name, uses, path, git_rev, version, toolchain, features, build_env,
-        confined_to, admission_gate, receipt, fallback, first_needed,
+        id,
+        name,
+        uses,
+        path,
+        git_rev,
+        version,
+        toolchain,
+        features,
+        build_env,
+        confined_to,
+        admission_gate,
+        receipt,
+        fallback,
+        first_needed,
         critical_path: raw_critical_path.unwrap_or(false),
-        note: raw_note, required_at, optional_at, firewall_cells,
+        note: raw_note,
+        required_at,
+        optional_at,
+        firewall_cells,
     })
 }
 
@@ -956,32 +1412,61 @@ fn parse_lock_uses_array(items: Vec<Spanned<Value>>, row: &str) -> Result<Vec<Us
     for (idx, sp) in items.into_iter().enumerate() {
         let entry = format!("{row}.uses[{idx}]");
         let Value::Table(tbl) = sp.value else {
-            return Err(LockError::new(1, "invalid-use-entry", &entry, "uses",
-                format!("expected table, found {}", sp.value.type_name())));
+            return Err(LockError::new(
+                1,
+                "invalid-use-entry",
+                &entry,
+                "uses",
+                format!("expected table, found {}", sp.value.type_name()),
+            ));
         };
         let mut f = Fields::new(tbl, &entry);
-        let raw_posture = f.opt_str("posture").map_err(|e| toml_err_to_lock(e, &entry, "posture"))?;
-        let raw_purpose = f.opt_str("purpose").map_err(|e| toml_err_to_lock(e, &entry, "purpose"))?;
-        let raw_conf = f.opt_array("confined_to").map_err(|e| toml_err_to_lock(e, &entry, "confined_to"))?;
-        let raw_tier = f.opt_str("tier").map_err(|e| toml_err_to_lock(e, &entry, "tier"))?;
-        let raw_fn = f.opt_str("first_needed").map_err(|e| toml_err_to_lock(e, &entry, "first_needed"))?;
+        let raw_posture = f
+            .opt_str("posture")
+            .map_err(|e| toml_err_to_lock(e, &entry, "posture"))?;
+        let raw_purpose = f
+            .opt_str("purpose")
+            .map_err(|e| toml_err_to_lock(e, &entry, "purpose"))?;
+        let raw_conf = f
+            .opt_array("confined_to")
+            .map_err(|e| toml_err_to_lock(e, &entry, "confined_to"))?;
+        let raw_tier = f
+            .opt_str("tier")
+            .map_err(|e| toml_err_to_lock(e, &entry, "tier"))?;
+        let raw_fn = f
+            .opt_str("first_needed")
+            .map_err(|e| toml_err_to_lock(e, &entry, "first_needed"))?;
         f.finish().map_err(|e| finish_err_to_rule1(e, &entry))?;
 
-        let p_s = raw_posture.ok_or_else(|| LockError::new(1, "missing-posture", &entry, "posture", "missing `posture`"))?;
-        let posture = Posture::parse(&p_s, &entry).map_err(|e| LockError::new(1, "invalid-posture", &entry, "posture", e.message))?;
+        let p_s = raw_posture.ok_or_else(|| {
+            LockError::new(1, "missing-posture", &entry, "posture", "missing `posture`")
+        })?;
+        let posture = Posture::parse(&p_s, &entry)
+            .map_err(|e| LockError::new(1, "invalid-posture", &entry, "posture", e.message))?;
         let tier = match raw_tier.as_deref() {
-            Some(t) => Tier::parse(t, &entry).map_err(|e| LockError::new(1, "invalid-tier", &entry, "tier", e.message))?,
+            Some(t) => Tier::parse(t, &entry)
+                .map_err(|e| LockError::new(1, "invalid-tier", &entry, "tier", e.message))?,
             None => Tier::Solid,
         };
         let first_needed = raw_fn
             .as_deref()
-            .map(|m| Milestone::parse(m, &entry).map_err(|e| LockError::new(1, "invalid-milestone", &entry, "first_needed", e.message)))
+            .map(|m| {
+                Milestone::parse(m, &entry).map_err(|e| {
+                    LockError::new(1, "invalid-milestone", &entry, "first_needed", e.message)
+                })
+            })
             .transpose()?;
         let confined_to = match raw_conf {
             Some(c) => parse_non_empty_str_vec(c, &entry, "confined_to", 1)?,
             None => Vec::new(),
         };
-        out.push(Use { posture, purpose: raw_purpose.unwrap_or_default(), confined_to, tier, first_needed });
+        out.push(Use {
+            posture,
+            purpose: raw_purpose.unwrap_or_default(),
+            confined_to,
+            tier,
+            first_needed,
+        });
     }
     Ok(out)
 }
@@ -993,7 +1478,9 @@ fn derive_row_confined_to(uses: &[Use]) -> Vec<String> {
     let mut out = Vec::new();
     for u in uses {
         for name in &u.confined_to {
-            if !out.contains(name) { out.push(name.clone()); }
+            if !out.contains(name) {
+                out.push(name.clone());
+            }
         }
     }
     out
@@ -1003,118 +1490,238 @@ fn parse_build_env(table: Table, row: &str) -> Result<BTreeMap<String, String>, 
     let mut out = BTreeMap::new();
     for (k, sp) in table.into_inner() {
         if !is_upper_env_ident(&k) {
-            return Err(LockError::new(8, "invalid-build-env", row, "build_env",
-                format!("build_env key `{k}` must match `[A-Z][A-Z0-9_]*`")));
+            return Err(LockError::new(
+                8,
+                "invalid-build-env",
+                row,
+                "build_env",
+                format!("build_env key `{k}` must match `[A-Z][A-Z0-9_]*`"),
+            ));
         }
         let Value::Str(val) = sp.value else {
-            return Err(LockError::new(8, "invalid-build-env", row, "build_env",
-                format!("build_env `{k}` must be a string, found {}", sp.value.type_name())));
+            return Err(LockError::new(
+                8,
+                "invalid-build-env",
+                row,
+                "build_env",
+                format!(
+                    "build_env `{k}` must be a string, found {}",
+                    sp.value.type_name()
+                ),
+            ));
         };
         if !val.bytes().all(|b| (0x20..=0x7E).contains(&b)) {
-            return Err(LockError::new(8, "invalid-build-env", row, "build_env",
-                format!("build_env `{k}` value must be printable ASCII (0x20..=0x7E)")));
+            return Err(LockError::new(
+                8,
+                "invalid-build-env",
+                row,
+                "build_env",
+                format!("build_env `{k}` value must be printable ASCII (0x20..=0x7E)"),
+            ));
         }
         out.insert(k, val);
     }
     Ok(out)
 }
 
-fn parse_milestone_vec(items: Vec<Spanned<Value>>, row: &str, key: &str) -> Result<Vec<Milestone>, LockError> {
-    items.into_iter().enumerate().map(|(i, sp)| {
-        let Some(s) = sp.value.as_str() else {
-            return Err(LockError::new(1, "invalid-milestone", row, key,
-                format!("{key}[{i}]: expected milestone string, found {}", sp.value.type_name())));
-        };
-        Milestone::parse(s, row).map_err(|e| LockError::new(1, "invalid-milestone", row, key, e.message))
-    }).collect()
+fn parse_milestone_vec(
+    items: Vec<Spanned<Value>>,
+    row: &str,
+    key: &str,
+) -> Result<Vec<Milestone>, LockError> {
+    items
+        .into_iter()
+        .enumerate()
+        .map(|(i, sp)| {
+            let Some(s) = sp.value.as_str() else {
+                return Err(LockError::new(
+                    1,
+                    "invalid-milestone",
+                    row,
+                    key,
+                    format!(
+                        "{key}[{i}]: expected milestone string, found {}",
+                        sp.value.type_name()
+                    ),
+                ));
+            };
+            Milestone::parse(s, row)
+                .map_err(|e| LockError::new(1, "invalid-milestone", row, key, e.message))
+        })
+        .collect()
 }
 
 fn parse_firewall_cells(table: Table, row: &str) -> Result<BTreeMap<Milestone, String>, LockError> {
     let mut out = BTreeMap::new();
     for (k, sp) in table.into_inner() {
-        let m = Milestone::parse(&k, row)
-            .map_err(|e| LockError::new(1, "invalid-milestone", row, "firewall_cells", e.message))?;
+        let m = Milestone::parse(&k, row).map_err(|e| {
+            LockError::new(1, "invalid-milestone", row, "firewall_cells", e.message)
+        })?;
         let Value::Str(s) = sp.value else {
-            return Err(LockError::new(1, "invalid-field-type", row, "firewall_cells",
-                format!("firewall_cells.{k}: expected string, found {}", sp.value.type_name())));
+            return Err(LockError::new(
+                1,
+                "invalid-field-type",
+                row,
+                "firewall_cells",
+                format!(
+                    "firewall_cells.{k}: expected string, found {}",
+                    sp.value.type_name()
+                ),
+            ));
         };
         out.insert(m, s);
     }
     Ok(out)
 }
 
-fn parse_non_empty_str_vec(items: Vec<Spanned<Value>>, row: &str, key: &str, rule: u8) -> Result<Vec<String>, LockError> {
-    items.into_iter().enumerate().map(|(i, sp)| {
-        let Some(s) = sp.value.as_str() else {
-            return Err(LockError::new(rule, "invalid-field-type", row, key,
-                format!("{key}[{i}]: expected string, found {}", sp.value.type_name())));
-        };
-        if s.trim().is_empty() {
-            return Err(LockError::new(rule, "empty-string-entry", row, key, format!("{key}[{i}] must be non-empty")));
-        }
-        Ok(s.to_owned())
-    }).collect()
+fn parse_non_empty_str_vec(
+    items: Vec<Spanned<Value>>,
+    row: &str,
+    key: &str,
+    rule: u8,
+) -> Result<Vec<String>, LockError> {
+    items
+        .into_iter()
+        .enumerate()
+        .map(|(i, sp)| {
+            let Some(s) = sp.value.as_str() else {
+                return Err(LockError::new(
+                    rule,
+                    "invalid-field-type",
+                    row,
+                    key,
+                    format!(
+                        "{key}[{i}]: expected string, found {}",
+                        sp.value.type_name()
+                    ),
+                ));
+            };
+            if s.trim().is_empty() {
+                return Err(LockError::new(
+                    rule,
+                    "empty-string-entry",
+                    row,
+                    key,
+                    format!("{key}[{i}] must be non-empty"),
+                ));
+            }
+            Ok(s.to_owned())
+        })
+        .collect()
 }
 
-fn require_non_empty(val: Option<String>, row: &str, key: &str, rule: u8) -> Result<String, LockError> {
+fn require_non_empty(
+    val: Option<String>,
+    row: &str,
+    key: &str,
+    rule: u8,
+) -> Result<String, LockError> {
     match val {
         Some(s) if !s.trim().is_empty() => Ok(s),
-        Some(_) => Err(LockError::new(rule, "empty-field", row, key, format!("`{key}` must be non-empty"))),
-        None => Err(LockError::new(rule, "missing-field", row, key, format!("missing required `{key}`"))),
+        Some(_) => Err(LockError::new(
+            rule,
+            "empty-field",
+            row,
+            key,
+            format!("`{key}` must be non-empty"),
+        )),
+        None => Err(LockError::new(
+            rule,
+            "missing-field",
+            row,
+            key,
+            format!("missing required `{key}`"),
+        )),
     }
 }
 
 fn finish_err_to_rule1(err: TomlError, row: &str) -> LockError {
     match &err.kind {
-        TomlErrorKind::UnknownKey { key, .. } => LockError::new(1, "unknown-field", row, key.clone(), err.to_string()),
+        TomlErrorKind::UnknownKey { key, .. } => {
+            LockError::new(1, "unknown-field", row, key.clone(), err.to_string())
+        }
         _ => LockError::new(1, "unknown-field", row, "unknown", err.to_string()),
     }
 }
 
 fn toml_err_to_lock(err: TomlError, row: &str, default_key: &str) -> LockError {
     match &err.kind {
-        TomlErrorKind::UnknownKey { key, .. } => LockError::new(1, "unknown-field", row, key.clone(), err.to_string()),
+        TomlErrorKind::UnknownKey { key, .. } => {
+            LockError::new(1, "unknown-field", row, key.clone(), err.to_string())
+        }
         TomlErrorKind::TypeMismatch { key, .. } => {
             let rule = match key.as_str() {
-                "git_rev" => 3, "path" => 4, "version" => 6, "features" => 7,
-                "build_env" => 8, "toolchain" => 9, "receipt" => 10, "fallback" => 11,
+                "git_rev" => 3,
+                "path" => 4,
+                "version" => 6,
+                "features" => 7,
+                "build_env" => 8,
+                "toolchain" => 9,
+                "receipt" => 10,
+                "fallback" => 11,
                 _ => 1,
             };
-            LockError::new(rule, "invalid-field-type", row, key.clone(), err.to_string())
+            LockError::new(
+                rule,
+                "invalid-field-type",
+                row,
+                key.clone(),
+                err.to_string(),
+            )
         }
         _ => LockError::new(0, "toml-syntax", row, default_key, err.to_string()),
     }
 }
 
 fn is_lower_hex(s: &str, len: usize) -> bool {
-    s.len() == len && s.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+    s.len() == len
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
 }
 
 fn is_upper_env_ident(s: &str) -> bool {
     s.as_bytes().split_first().is_some_and(|(&f, r)| {
-        f.is_ascii_uppercase() && r.iter().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || *b == b'_')
+        f.is_ascii_uppercase()
+            && r.iter()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || *b == b'_')
     })
 }
 
 fn is_valid_nightly_channel(s: &str) -> bool {
-    let Some(date) = s.strip_prefix("nightly-") else { return false; };
-    let mut parts = date.split('-');
-    let (Some(ys), Some(ms), Some(ds), None) = (parts.next(), parts.next(), parts.next(), parts.next()) else {
+    let Some(date) = s.strip_prefix("nightly-") else {
         return false;
     };
-    if ys.len() != 4 || ms.len() != 2 || ds.len() != 2 { return false; }
+    let mut parts = date.split('-');
+    let (Some(ys), Some(ms), Some(ds), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return false;
+    };
+    if ys.len() != 4 || ms.len() != 2 || ds.len() != 2 {
+        return false;
+    }
     if ![ys, ms, ds]
         .iter()
         .all(|part| part.bytes().all(|b| b.is_ascii_digit()))
     {
         return false;
     }
-    let (Ok(y), Ok(m), Ok(d)) = (ys.parse::<u32>(), ms.parse::<u32>(), ds.parse::<u32>()) else { return false; };
-    if y < 1970 || !(1..=12).contains(&m) { return false; }
+    let (Ok(y), Ok(m), Ok(d)) = (ys.parse::<u32>(), ms.parse::<u32>(), ds.parse::<u32>()) else {
+        return false;
+    };
+    if y < 1970 || !(1..=12).contains(&m) {
+        return false;
+    }
     let max_d = match m {
         1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
         4 | 6 | 9 | 11 => 30,
-        2 => if (y % 4 == 0 && y % 100 != 0) || (y % 400 == 0) { 29 } else { 28 },
+        2 => {
+            if (y % 4 == 0 && y % 100 != 0) || (y % 400 == 0) {
+                29
+            } else {
+                28
+            }
+        }
         _ => return false,
     };
     (1..=max_d).contains(&d)
@@ -1122,28 +1729,57 @@ fn is_valid_nightly_channel(s: &str) -> bool {
 
 fn is_valid_stable_channel(s: &str) -> bool {
     let mut p = s.split('.');
-    let (Some(a), Some(b), c, None) = (p.next(), p.next(), p.next(), p.next()) else { return false; };
-    let dec = |x: &str| !x.is_empty() && x.bytes().all(|ch| ch.is_ascii_digit()) && (x.len() == 1 || !x.starts_with('0'));
+    let (Some(a), Some(b), c, None) = (p.next(), p.next(), p.next(), p.next()) else {
+        return false;
+    };
+    let dec = |x: &str| {
+        !x.is_empty()
+            && x.bytes().all(|ch| ch.is_ascii_digit())
+            && (x.len() == 1 || !x.starts_with('0'))
+    };
     dec(a) && dec(b) && c.is_none_or(dec)
 }
 
 fn is_valid_int_gate_ref(raw: &str) -> bool {
-    let Some(after) = raw.strip_prefix("INT-") else { return false; };
-    let (base, range_end) = match after.split_once("..") { Some((l, r)) => (l, Some(r)), None => (after, None) };
-    if base.contains("..") { return false; }
-    let Some((grp, start_s)) = base.rsplit_once('-') else { return false; };
-    let grp_ok = !grp.is_empty() && grp.split('-')
-        .all(|seg| !seg.is_empty() && seg.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()));
-    if !grp_ok || start_s.is_empty() || !start_s.bytes().all(|b| b.is_ascii_digit()) { return false; }
+    let Some(after) = raw.strip_prefix("INT-") else {
+        return false;
+    };
+    let (base, range_end) = match after.split_once("..") {
+        Some((l, r)) => (l, Some(r)),
+        None => (after, None),
+    };
+    if base.contains("..") {
+        return false;
+    }
+    let Some((grp, start_s)) = base.rsplit_once('-') else {
+        return false;
+    };
+    let grp_ok = !grp.is_empty()
+        && grp.split('-').all(|seg| {
+            !seg.is_empty()
+                && seg
+                    .bytes()
+                    .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+        });
+    if !grp_ok || start_s.is_empty() || !start_s.bytes().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
     match range_end {
         None => true,
-        Some(end_s) => !end_s.is_empty() && end_s.bytes().all(|b| b.is_ascii_digit())
-            && matches!((start_s.parse::<u32>(), end_s.parse::<u32>()), (Ok(a), Ok(b)) if b >= a),
+        Some(end_s) => {
+            !end_s.is_empty()
+                && end_s.bytes().all(|b| b.is_ascii_digit())
+                && matches!((start_s.parse::<u32>(), end_s.parse::<u32>()), (Ok(a), Ok(b)) if b >= a)
+        }
     }
 }
 
 fn push_toml_key(out: &mut String, key: &str) {
-    if !key.is_empty() && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') {
+    if !key.is_empty()
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    {
         out.push_str(key);
     } else {
         push_toml_str(out, key);
@@ -1159,7 +1795,9 @@ fn push_toml_str(out: &mut String, s: &str) {
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 || (c as u32) == 0x7F => out.push_str(&format!("\\u{:04X}", c as u32)),
+            c if (c as u32) < 0x20 || (c as u32) == 0x7F => {
+                out.push_str(&format!("\\u{:04X}", c as u32))
+            }
             c => out.push(c),
         }
     }
@@ -1176,7 +1814,9 @@ fn push_kv_str(out: &mut String, key: &str, val: &str) {
 fn push_toml_str_array(out: &mut String, items: &[String]) {
     out.push('[');
     for (i, it) in items.iter().enumerate() {
-        if i > 0 { out.push_str(", "); }
+        if i > 0 {
+            out.push_str(", ");
+        }
         push_toml_str(out, it);
     }
     out.push(']');
@@ -1193,7 +1833,9 @@ fn push_kv_milestone_arr(out: &mut String, key: &str, items: &[Milestone]) {
     out.push_str(key);
     out.push_str(" = [");
     for (i, m) in items.iter().enumerate() {
-        if i > 0 { out.push_str(", "); }
+        if i > 0 {
+            out.push_str(", ");
+        }
         push_toml_str(out, m.as_str());
     }
     out.push_str("]\n");
@@ -1259,53 +1901,105 @@ fallback = \"FD-ASUP-01 aligns the siblings; KILL-MCP fallback 1.\"\n"
         let fsim = lock.foundation("FD-FSIM").expect("FD-FSIM exists");
         assert_eq!(fsim.features, vec!["referee", "geometry", "ledger"]);
         assert_eq!(fsim.build_env.len(), 1);
-        assert_eq!(fsim.build_env.get("FRANKENSIM_DEPGRAPH_SALT").map(String::as_str), Some("franken-robotics-dev-v1"));
+        assert_eq!(
+            fsim.build_env
+                .get("FRANKENSIM_DEPGRAPH_SALT")
+                .map(String::as_str),
+            Some("franken-robotics-dev-v1")
+        );
         assert_eq!(fsim.first_needed, None);
         assert!(!fsim.critical_path);
 
         let asup = lock.foundation("FD-ASUP").expect("FD-ASUP exists");
-        assert_eq!(asup.version.as_ref().map(ExactVersion::as_str), Some("=0.7.0"));
+        assert_eq!(
+            asup.version.as_ref().map(ExactVersion::as_str),
+            Some("=0.7.0")
+        );
         assert_eq!(asup.first_needed, None);
         assert!(!asup.critical_path);
 
-        let repo_lock = load(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../franken-stack.lock"))
-            .expect("committed repo franken-stack.lock parses");
+        let repo_lock =
+            load(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../franken-stack.lock"))
+                .expect("committed repo franken-stack.lock parses");
         assert!(repo_lock.foundation("FD-FSIM").is_some());
     }
 
     #[test]
     fn lock_rejects_unknown_field() {
-        let err = parse_bytes(template_toml().replace("posture = \"consume\"", "psture = \"consume\"").as_bytes())
-            .expect_err("psture must fail");
-        assert_eq!((err.rule, err.kind, err.key.as_str(), err.row.as_str()), (1, "unknown-field", "psture", "FD-ASUP"));
+        let err = parse_bytes(
+            template_toml()
+                .replace("posture = \"consume\"", "psture = \"consume\"")
+                .as_bytes(),
+        )
+        .expect_err("psture must fail");
+        assert_eq!(
+            (err.rule, err.kind, err.key.as_str(), err.row.as_str()),
+            (1, "unknown-field", "psture", "FD-ASUP")
+        );
     }
 
     #[test]
     fn lock_rejects_unknown_table() {
-        let err = parse_bytes(format!("{}\n[audit]\nstable = \"1.85.0\"\n", template_toml()).as_bytes())
-            .expect_err("[audit] must fail");
-        assert_eq!((err.rule, err.kind, err.key.as_str()), (1, "unknown-field", "audit"));
+        let err =
+            parse_bytes(format!("{}\n[audit]\nstable = \"1.85.0\"\n", template_toml()).as_bytes())
+                .expect_err("[audit] must fail");
+        assert_eq!(
+            (err.rule, err.kind, err.key.as_str()),
+            (1, "unknown-field", "audit")
+        );
 
-        let err2 = parse_bytes(format!("{}\n[auditor]\nstable = \"1.85.0\"\nextra = \"x\"\n", template_toml()).as_bytes())
-            .expect_err("[auditor] extra key must fail");
-        assert_eq!((err2.rule, err2.row.as_str(), err2.key.as_str()), (1, "auditor", "extra"));
+        let err2 = parse_bytes(
+            format!(
+                "{}\n[auditor]\nstable = \"1.85.0\"\nextra = \"x\"\n",
+                template_toml()
+            )
+            .as_bytes(),
+        )
+        .expect_err("[auditor] extra key must fail");
+        assert_eq!(
+            (err2.rule, err2.row.as_str(), err2.key.as_str()),
+            (1, "auditor", "extra")
+        );
 
-        let err3 = parse_bytes(format!("{}\n[auditor]\nchannel = \"1.85.0\"\n", template_toml()).as_bytes())
-            .expect_err("[auditor] wrong key must fail");
+        let err3 = parse_bytes(
+            format!("{}\n[auditor]\nchannel = \"1.85.0\"\n", template_toml()).as_bytes(),
+        )
+        .expect_err("[auditor] wrong key must fail");
         assert_eq!((err3.rule, err3.key.as_str()), (1, "channel"));
     }
 
     #[test]
     fn lock_rejects_short_rev() {
-        let err = parse_bytes(template_toml().replace(SAMPLE_REV, "483d09c682f2").as_bytes())
-            .expect_err("12-hex rev must fail");
-        assert_eq!((err.rule, err.key.as_str(), err.row.as_str()), (3, "git_rev", "FD-FSIM"));
-        assert_eq!(parse_bytes(template_toml().replace(SAMPLE_REV, &SAMPLE_REV.to_ascii_uppercase()).as_bytes()).unwrap_err().rule, 3);
+        let err = parse_bytes(
+            template_toml()
+                .replace(SAMPLE_REV, "483d09c682f2")
+                .as_bytes(),
+        )
+        .expect_err("12-hex rev must fail");
+        assert_eq!(
+            (err.rule, err.key.as_str(), err.row.as_str()),
+            (3, "git_rev", "FD-FSIM")
+        );
+        assert_eq!(
+            parse_bytes(
+                template_toml()
+                    .replace(SAMPLE_REV, &SAMPLE_REV.to_ascii_uppercase())
+                    .as_bytes()
+            )
+            .unwrap_err()
+            .rule,
+            3
+        );
     }
 
     #[test]
     fn lock_rejects_absolute_path() {
-        for bad in ["/Users/x/frankensim", "~/frankensim", "../a/../frankensim", "frankensim"] {
+        for bad in [
+            "/Users/x/frankensim",
+            "~/frankensim",
+            "../a/../frankensim",
+            "frankensim",
+        ] {
             let err = parse_bytes(template_toml().replace("../frankensim", bad).as_bytes())
                 .expect_err("bad path must fail");
             assert_eq!((err.rule, err.key.as_str()), (4, "path"));
@@ -1324,53 +2018,93 @@ fallback = \"FD-ASUP-01 aligns the siblings; KILL-MCP fallback 1.\"\n"
     #[test]
     fn lock_rejects_unknown_group() {
         for bad in ["fluid", "harness"] {
-            let err = parse_bytes(template_toml().replace("\"ledger\"", &format!("\"{bad}\"")).as_bytes())
-                .expect_err("unknown feature group must fail");
-            assert_eq!((err.rule, err.key.as_str(), err.row.as_str()), (7, "features", "FD-FSIM"));
+            let err = parse_bytes(
+                template_toml()
+                    .replace("\"ledger\"", &format!("\"{bad}\""))
+                    .as_bytes(),
+            )
+            .expect_err("unknown feature group must fail");
+            assert_eq!(
+                (err.rule, err.key.as_str(), err.row.as_str()),
+                (7, "features", "FD-FSIM")
+            );
         }
     }
 
     #[test]
     fn lock_rejects_duplicate_id() {
-        let dup_id = format!("{}\n[[foundation]]\nid = \"FD-ASUP\"\nname = \"other\"\nposture = \"pattern\"\nadmission_gate = \"none\"\nfallback = \"none\"\n", template_toml());
+        let dup_id = format!(
+            "{}\n[[foundation]]\nid = \"FD-ASUP\"\nname = \"other\"\nposture = \"pattern\"\nadmission_gate = \"none\"\nfallback = \"none\"\n",
+            template_toml()
+        );
         let e1 = parse_bytes(dup_id.as_bytes()).expect_err("dup id");
         assert_eq!((e1.rule, e1.key.as_str()), (2, "id"));
 
-        let dup_name = format!("{}\n[[foundation]]\nid = \"FD-OTHER\"\nname = \"asupersync\"\nposture = \"pattern\"\nadmission_gate = \"none\"\nfallback = \"none\"\n", template_toml());
+        let dup_name = format!(
+            "{}\n[[foundation]]\nid = \"FD-OTHER\"\nname = \"asupersync\"\nposture = \"pattern\"\nadmission_gate = \"none\"\nfallback = \"none\"\n",
+            template_toml()
+        );
         let e2 = parse_bytes(dup_name.as_bytes()).expect_err("dup name");
         assert_eq!((e2.rule, e2.key.as_str()), (2, "name"));
     }
 
     #[test]
     fn lock_requires_path_and_version() {
-        let e1 = parse_bytes(template_toml().replace("path = \"../frankensim\"\n", "").as_bytes())
-            .expect_err("consume-path without path");
+        let e1 = parse_bytes(
+            template_toml()
+                .replace("path = \"../frankensim\"\n", "")
+                .as_bytes(),
+        )
+        .expect_err("consume-path without path");
         assert_eq!((e1.rule, e1.key.as_str()), (5, "path"));
 
-        let e2 = parse_bytes(template_toml().replace("version = \"=0.7.0\"\n", "").as_bytes())
-            .expect_err("consume without version");
+        let e2 = parse_bytes(
+            template_toml()
+                .replace("version = \"=0.7.0\"\n", "")
+                .as_bytes(),
+        )
+        .expect_err("consume without version");
         assert_eq!((e2.rule, e2.key.as_str()), (6, "version"));
     }
 
     #[test]
     fn lock_rejects_bad_build_env() {
-        let e1 = parse_bytes(template_toml().replace("FRANKENSIM_DEPGRAPH_SALT", "frankensim_salt").as_bytes())
-            .expect_err("lower-case build_env key");
+        let e1 = parse_bytes(
+            template_toml()
+                .replace("FRANKENSIM_DEPGRAPH_SALT", "frankensim_salt")
+                .as_bytes(),
+        )
+        .expect_err("lower-case build_env key");
         assert_eq!((e1.rule, e1.key.as_str()), (8, "build_env"));
 
-        let e2 = parse_bytes(template_toml().replace("franken-robotics-dev-v1", "bad\\tvalue").as_bytes())
-            .expect_err("tab in build_env value");
+        let e2 = parse_bytes(
+            template_toml()
+                .replace("franken-robotics-dev-v1", "bad\\tvalue")
+                .as_bytes(),
+        )
+        .expect_err("tab in build_env value");
         assert_eq!((e2.rule, e2.key.as_str()), (8, "build_env"));
     }
 
     #[test]
     fn lock_rejects_empty_fallback() {
-        let e1 = parse_bytes(template_toml().replace("FD-ASUP-01 aligns the siblings; KILL-MCP fallback 1.", "").as_bytes())
-            .expect_err("empty fallback");
+        let e1 = parse_bytes(
+            template_toml()
+                .replace("FD-ASUP-01 aligns the siblings; KILL-MCP fallback 1.", "")
+                .as_bytes(),
+        )
+        .expect_err("empty fallback");
         assert_eq!((e1.rule, e1.key.as_str()), (11, "fallback"));
 
-        let e2 = parse_bytes(template_toml().replace("fallback = \"FD-ASUP-01 aligns the siblings; KILL-MCP fallback 1.\"\n", "").as_bytes())
-            .expect_err("missing fallback");
+        let e2 = parse_bytes(
+            template_toml()
+                .replace(
+                    "fallback = \"FD-ASUP-01 aligns the siblings; KILL-MCP fallback 1.\"\n",
+                    "",
+                )
+                .as_bytes(),
+        )
+        .expect_err("missing fallback");
         assert_eq!((e2.rule, e2.key.as_str()), (11, "fallback"));
     }
 
@@ -1379,7 +2113,14 @@ fallback = \"FD-ASUP-01 aligns the siblings; KILL-MCP fallback 1.\"\n"
         let tmpl = parse_bytes(template_toml().as_bytes()).expect("template");
         let fsim = tmpl.foundation("FD-FSIM").expect("FD-FSIM");
         assert_eq!(fsim.uses.len(), 1);
-        assert_eq!((fsim.uses[0].posture, fsim.uses[0].purpose.as_str(), fsim.uses[0].tier), (Posture::ConsumePath, "", Tier::Solid));
+        assert_eq!(
+            (
+                fsim.uses[0].posture,
+                fsim.uses[0].purpose.as_str(),
+                fsim.uses[0].tier
+            ),
+            (Posture::ConsumePath, "", Tier::Solid)
+        );
         assert_eq!((fsim.first_needed, fsim.critical_path), (None, false));
 
         let sub = "toolchain = \"nightly-2026-08-31\"\n\n[[foundation]]\nid = \"FD-FSQL\"\nname = \"frankensqlite\"\nversion = \"=0.5.1\"\nadmission_gate = \"INT-FSQL-01\"\nfallback = \"JSONL ledger\"\n\n\
@@ -1402,12 +2143,24 @@ uses = [\n\
         assert_eq!(fsql.uses.len(), 3);
         assert_eq!(fsql.uses[2].first_needed, Some(Milestone::M2));
 
-        let mix_p = parse_bytes(sub.replace("version = \"=0.5.1\"", "version = \"=0.5.1\"\nposture = \"consume\"").as_bytes())
-            .expect_err("posture + uses must fail");
+        let mix_p = parse_bytes(
+            sub.replace(
+                "version = \"=0.5.1\"",
+                "version = \"=0.5.1\"\nposture = \"consume\"",
+            )
+            .as_bytes(),
+        )
+        .expect_err("posture + uses must fail");
         assert_eq!((mix_p.rule, mix_p.key.as_str()), (1, "posture"));
 
-        let mix_c = parse_bytes(sub.replace("version = \"=0.5.1\"", "version = \"=0.5.1\"\nconfined_to = [\"frob-chronicle\"]").as_bytes())
-            .expect_err("confined_to + uses must fail");
+        let mix_c = parse_bytes(
+            sub.replace(
+                "version = \"=0.5.1\"",
+                "version = \"=0.5.1\"\nconfined_to = [\"frob-chronicle\"]",
+            )
+            .as_bytes(),
+        )
+        .expect_err("confined_to + uses must fail");
         assert_eq!((mix_c.rule, mix_c.key.as_str()), (1, "confined_to"));
     }
 
@@ -1426,11 +2179,32 @@ uses = [\n\
 
     #[test]
     fn lock_digest_sees_pin_change() {
-        let base = parse_bytes(template_toml().as_bytes()).expect("base").digest();
+        let base = parse_bytes(template_toml().as_bytes())
+            .expect("base")
+            .digest();
         let flipped = format!("{}7", &SAMPLE_REV[..39]);
-        assert_ne!(base, parse_bytes(template_toml().replace(SAMPLE_REV, &flipped).as_bytes()).expect("rev").digest());
-        assert_ne!(base, parse_bytes(template_toml().replace("dev-v1", "dev-v2").as_bytes()).expect("env").digest());
-        assert_ne!(base, parse_bytes(template_toml().replacen("nightly-2026-08-31", "nightly-2026-09-01", 1).as_bytes()).expect("tc").digest());
+        assert_ne!(
+            base,
+            parse_bytes(template_toml().replace(SAMPLE_REV, &flipped).as_bytes())
+                .expect("rev")
+                .digest()
+        );
+        assert_ne!(
+            base,
+            parse_bytes(template_toml().replace("dev-v1", "dev-v2").as_bytes())
+                .expect("env")
+                .digest()
+        );
+        assert_ne!(
+            base,
+            parse_bytes(
+                template_toml()
+                    .replacen("nightly-2026-08-31", "nightly-2026-09-01", 1)
+                    .as_bytes()
+            )
+            .expect("tc")
+            .digest()
+        );
     }
 
     #[test]
@@ -1515,14 +2289,27 @@ uses = [\n\
         fn keys_of(m: &BTreeMap<String, mini_json::Val>) -> BTreeSet<&str> {
             m.keys().map(String::as_str).collect()
         }
-        assert_eq!(keys_of(schema.get_obj("properties").expect("top props")), TOP_LEVEL_KEYS.iter().copied().collect());
+        assert_eq!(
+            keys_of(schema.get_obj("properties").expect("top props")),
+            TOP_LEVEL_KEYS.iter().copied().collect()
+        );
         let defs = schema.get_obj("$defs").expect("$defs");
         for (def, expected) in [
-            ("foundation", FOUNDATION_KEYS), ("use_entry", USE_KEYS),
-            ("auditor", AUDITOR_KEYS), ("freeze", FREEZE_KEYS), ("json_library", JSON_LIBRARY_KEYS),
+            ("foundation", FOUNDATION_KEYS),
+            ("use_entry", USE_KEYS),
+            ("auditor", AUDITOR_KEYS),
+            ("freeze", FREEZE_KEYS),
+            ("json_library", JSON_LIBRARY_KEYS),
         ] {
-            let props = defs.get(def).and_then(|v| v.get_obj("properties")).expect("def props");
-            assert_eq!(keys_of(props), expected.iter().copied().collect(), "mismatch in {def}");
+            let props = defs
+                .get(def)
+                .and_then(|v| v.get_obj("properties"))
+                .expect("def props");
+            assert_eq!(
+                keys_of(props),
+                expected.iter().copied().collect(),
+                "mismatch in {def}"
+            );
         }
 
         let tmpl_json = toml_table_to_json(&toml::parse(template_toml().as_bytes()).expect("toml"));
@@ -1530,8 +2317,12 @@ uses = [\n\
 
         let bad_toml = template_toml().replace("posture = \"consume\"", "psture = \"consume\"");
         let bad_json = toml_table_to_json(&toml::parse(bad_toml.as_bytes()).expect("bad toml"));
-        let err = mini_json::validate(&bad_json, &schema, &schema).expect_err("psture must fail schema");
-        assert!(err.contains("psture"), "schema error must mention psture: {err}");
+        let err =
+            mini_json::validate(&bad_json, &schema, &schema).expect_err("psture must fail schema");
+        assert!(
+            err.contains("psture"),
+            "schema error must mention psture: {err}"
+        );
     }
 
     #[test]
@@ -1590,7 +2381,8 @@ uses = [\n\
 
     #[test]
     fn lock_unadmitted_rev_depends_on_admitted_set() {
-        let lock = parse_bytes(template_toml().replace(SAMPLE_REV, "unadmitted").as_bytes()).expect("unadmitted loads");
+        let lock = parse_bytes(template_toml().replace(SAMPLE_REV, "unadmitted").as_bytes())
+            .expect("unadmitted loads");
         let dir = fresh_scratch_dir("unadmitted");
         fs::write(dir.join(format!("{SAMPLE_RECEIPT}.json")), "{}\n").expect("write receipt");
 
@@ -1599,15 +2391,22 @@ uses = [\n\
         admitted.insert(GateRef::parse("INT-FSIM-01", "FD-FSIM").expect("gate"));
         let errs = lock.check_admitted(&admitted, &dir);
         assert_eq!(errs.len(), 1);
-        assert_eq!((errs[0].rule, errs[0].row.as_str(), errs[0].key.as_str()), (5, "FD-FSIM", "git_rev"));
+        assert_eq!(
+            (errs[0].rule, errs[0].row.as_str(), errs[0].key.as_str()),
+            (5, "FD-FSIM", "git_rev")
+        );
 
-        let err = parse_bytes(template_toml().replace(SAMPLE_REV, "pending").as_bytes()).expect_err("pending fails");
+        let err = parse_bytes(template_toml().replace(SAMPLE_REV, "pending").as_bytes())
+            .expect_err("pending fails");
         assert_eq!((err.rule, err.key.as_str()), (3, "git_rev"));
     }
 
     #[test]
     fn lock_row_toolchain_may_differ_from_t() {
-        let off = template_toml().replace("toolchain = \"nightly-2026-08-31\"\nfeatures =", "toolchain = \"nightly-2026-07-06\"\nfeatures =");
+        let off = template_toml().replace(
+            "toolchain = \"nightly-2026-08-31\"\nfeatures =",
+            "toolchain = \"nightly-2026-07-06\"\nfeatures =",
+        );
         let lock = parse_bytes(off.as_bytes()).expect("off-T row loads");
         let dir = fresh_scratch_dir("off_t");
         fs::write(dir.join(format!("{SAMPLE_RECEIPT}.json")), "{}\n").expect("write receipt");
@@ -1633,11 +2432,23 @@ uses = [\n\
         let dir = fresh_scratch_dir("receipt");
         let errs = lock.check_admitted(&BTreeSet::new(), &dir);
         assert_eq!(errs.len(), 1);
-        assert_eq!((errs[0].rule, errs[0].row.as_str(), errs[0].key.as_str()), (10, "FD-FSIM", "receipt"));
+        assert_eq!(
+            (errs[0].rule, errs[0].row.as_str(), errs[0].key.as_str()),
+            (10, "FD-FSIM", "receipt")
+        );
 
         fs::write(dir.join(format!("{SAMPLE_RECEIPT}.json")), "{}\n").expect("create receipt");
         assert!(lock.check_admitted(&BTreeSet::new(), &dir).is_empty());
-        assert_eq!(parse_bytes(template_toml().replace(SAMPLE_RECEIPT, "deadbeef").as_bytes()).unwrap_err().rule, 10);
+        assert_eq!(
+            parse_bytes(
+                template_toml()
+                    .replace(SAMPLE_RECEIPT, "deadbeef")
+                    .as_bytes()
+            )
+            .unwrap_err()
+            .rule,
+            10
+        );
     }
 
     #[test]
@@ -1646,8 +2457,13 @@ uses = [\n\
         let channels = ["nightly-2026-07-06", "nightly-2026-08-31", "1.85.0", "1.86"];
 
         for case in 0..1000u32 {
-            let mut doc = format!("# case {case}\ntoolchain = \"{}\"\n", channels[rng.range(channels.len())]);
-            if rng.coin() { doc.push_str("\n[auditor]\nstable = \"1.85.0\"\n"); }
+            let mut doc = format!(
+                "# case {case}\ntoolchain = \"{}\"\n",
+                channels[rng.range(channels.len())]
+            );
+            if rng.coin() {
+                doc.push_str("\n[auditor]\nstable = \"1.85.0\"\n");
+            }
             if rng.coin() {
                 doc.push_str(&format!(
                     "\n[freeze]\ncampaign = \"C-{case}\"\nreceipt = \"{}\"\nopened = \"{}\"\nclosed = \"\"\nreason = \"m7\"\n",
@@ -1659,41 +2475,107 @@ uses = [\n\
             }
             let n = 1 + rng.range(5);
             let mut ids: Vec<String> = (0..n)
-                .map(|i| if i == 0 && rng.coin() { "FD-FSIM".to_owned() } else { format!("FD-R{case}N{i}") })
+                .map(|i| {
+                    if i == 0 && rng.coin() {
+                        "FD-FSIM".to_owned()
+                    } else {
+                        format!("FD-R{case}N{i}")
+                    }
+                })
                 .collect();
-            for i in (1..ids.len()).rev() { let j = rng.range(i + 1); ids.swap(i, j); }
+            for i in (1..ids.len()).rev() {
+                let j = rng.range(i + 1);
+                ids.swap(i, j);
+            }
 
             for (idx, id) in ids.iter().enumerate() {
                 let is_fsim = id == "FD-FSIM";
-                let name = if is_fsim { "frankensim".to_owned() } else { format!("sib_{case}_{idx}") };
-                let p = if is_fsim { Posture::ConsumePath } else { Posture::ALL[rng.range(Posture::ALL.len())] };
-                doc.push_str(&format!("\n[[foundation]]\nid = \"{id}\"\nname = \"{name}\"\n"));
+                let name = if is_fsim {
+                    "frankensim".to_owned()
+                } else {
+                    format!("sib_{case}_{idx}")
+                };
+                let p = if is_fsim {
+                    Posture::ConsumePath
+                } else {
+                    Posture::ALL[rng.range(Posture::ALL.len())]
+                };
+                doc.push_str(&format!(
+                    "\n[[foundation]]\nid = \"{id}\"\nname = \"{name}\"\n"
+                ));
                 if matches!(p, Posture::ConsumePath | Posture::BuildTime) || rng.coin() {
                     doc.push_str(&format!("path = \"../{name}\"\n"));
                 }
                 if rng.coin() {
-                    let rev = if rng.coin() { rng.hex(40) } else { "unadmitted".to_owned() };
+                    let rev = if rng.coin() {
+                        rng.hex(40)
+                    } else {
+                        "unadmitted".to_owned()
+                    };
                     doc.push_str(&format!("git_rev = \"{rev}\"\n"));
                 }
                 if p == Posture::Consume {
-                    doc.push_str(&format!("version = \"={}.{}.{}\"\n", rng.range(3), rng.range(20), rng.range(10)));
+                    doc.push_str(&format!(
+                        "version = \"={}.{}.{}\"\n",
+                        rng.range(3),
+                        rng.range(20),
+                        rng.range(10)
+                    ));
                 }
-                if rng.coin() { doc.push_str(&format!("toolchain = \"{}\"\n", channels[rng.range(channels.len())])); }
+                if rng.coin() {
+                    doc.push_str(&format!(
+                        "toolchain = \"{}\"\n",
+                        channels[rng.range(channels.len())]
+                    ));
+                }
                 if is_fsim && rng.coin() {
-                    let g: Vec<String> = FSIM_AIRLOCK_FEATURE_GROUPS.iter().take(1 + rng.range(4)).map(|x| format!("\"{x}\"")).collect();
+                    let g: Vec<String> = FSIM_AIRLOCK_FEATURE_GROUPS
+                        .iter()
+                        .take(1 + rng.range(4))
+                        .map(|x| format!("\"{x}\""))
+                        .collect();
                     doc.push_str(&format!("features = [{}]\n", g.join(", ")));
                 }
-                if rng.coin() { doc.push_str(&format!("build_env = {{ SALT_{idx} = \"v-{case}\" }}\n")); }
-                doc.push_str(&format!("admission_gate = \"{}\"\n", if rng.coin() { format!("INT-G{idx}-01") } else { "none".to_owned() }));
-                if rng.coin() { doc.push_str(&format!("receipt = \"{}\"\n", rng.hex(64))); }
+                if rng.coin() {
+                    doc.push_str(&format!("build_env = {{ SALT_{idx} = \"v-{case}\" }}\n"));
+                }
+                doc.push_str(&format!(
+                    "admission_gate = \"{}\"\n",
+                    if rng.coin() {
+                        format!("INT-G{idx}-01")
+                    } else {
+                        "none".to_owned()
+                    }
+                ));
+                if rng.coin() {
+                    doc.push_str(&format!("receipt = \"{}\"\n", rng.hex(64)));
+                }
                 doc.push_str(&format!("fallback = \"fb {id}\"\n"));
-                if rng.coin() { doc.push_str(&format!("first_needed = \"{}\"\n", Milestone::ALL[rng.range(9)].as_str())); }
-                if rng.coin() { doc.push_str(&format!("critical_path = {}\n", rng.coin())); }
-                if rng.coin() { doc.push_str(&format!("note = \"n {case}\"\n")); }
-                if rng.coin() { doc.push_str("required_at = [\"M1\"]\noptional_at = [\"M2\"]\nfirewall_cells = { M0 = \"admit\" }\n"); }
+                if rng.coin() {
+                    doc.push_str(&format!(
+                        "first_needed = \"{}\"\n",
+                        Milestone::ALL[rng.range(9)].as_str()
+                    ));
+                }
+                if rng.coin() {
+                    doc.push_str(&format!("critical_path = {}\n", rng.coin()));
+                }
+                if rng.coin() {
+                    doc.push_str(&format!("note = \"n {case}\"\n"));
+                }
+                if rng.coin() {
+                    doc.push_str("required_at = [\"M1\"]\noptional_at = [\"M2\"]\nfirewall_cells = { M0 = \"admit\" }\n");
+                }
 
                 if !is_fsim && rng.coin() {
-                    let p2 = if matches!(p, Posture::Consume | Posture::ConsumePath | Posture::BuildTime) { Posture::Pattern } else { Posture::Oracle };
+                    let p2 = if matches!(
+                        p,
+                        Posture::Consume | Posture::ConsumePath | Posture::BuildTime
+                    ) {
+                        Posture::Pattern
+                    } else {
+                        Posture::Oracle
+                    };
                     if rng.coin() {
                         doc.push_str(&format!(
                             "uses = [{{ posture = \"{}\", purpose = \"a\", confined_to = [\"frob-core\"], tier = \"solid\" }}, {{ posture = \"{}\", purpose = \"b\", confined_to = [\"frob-conformance\"], tier = \"frontier\", first_needed = \"M2\" }}]\n",
@@ -1707,14 +2589,20 @@ uses = [\n\
                     }
                 } else {
                     doc.push_str(&format!("posture = \"{}\"\n", p.as_str()));
-                    if rng.coin() { doc.push_str("confined_to = [\"frob-fsim\"]\n"); }
+                    if rng.coin() {
+                        doc.push_str("confined_to = [\"frob-fsim\"]\n");
+                    }
                 }
             }
 
             let parsed = parse_bytes(doc.as_bytes()).unwrap_or_else(|e| panic!("case {case}: {e}"));
             let c1 = parsed.canonical_bytes();
             let reparsed = parse_bytes(&c1).unwrap_or_else(|e| panic!("case {case} reparse: {e}"));
-            assert_eq!(c1, reparsed.canonical_bytes(), "idempotence failed on case {case}");
+            assert_eq!(
+                c1,
+                reparsed.canonical_bytes(),
+                "idempotence failed on case {case}"
+            );
             assert_eq!(parsed, reparsed);
             assert_eq!(parsed.digest(), reparsed.digest());
         }
@@ -1722,9 +2610,20 @@ uses = [\n\
 
     struct XorShift64(u64);
     impl XorShift64 {
-        fn next(&mut self) -> u64 { let mut x = self.0; x ^= x << 13; x ^= x >> 7; x ^= x << 17; self.0 = x; x }
-        fn range(&mut self, n: usize) -> usize { (self.next() as usize) % n }
-        fn coin(&mut self) -> bool { (self.next() & 1) == 1 }
+        fn next(&mut self) -> u64 {
+            let mut x = self.0;
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            self.0 = x;
+            x
+        }
+        fn range(&mut self, n: usize) -> usize {
+            (self.next() as usize) % n
+        }
+        fn coin(&mut self) -> bool {
+            (self.next() & 1) == 1
+        }
         fn hex(&mut self, len: usize) -> String {
             const H: &[u8; 16] = b"0123456789abcdef";
             (0..len).map(|_| H[self.range(16)] as char).collect()
@@ -1732,14 +2631,20 @@ uses = [\n\
     }
 
     fn toml_table_to_json(tbl: &Table) -> mini_json::Val {
-        mini_json::Val::Obj(tbl.iter().map(|(k, sp)| (k.clone(), toml_val_to_json(&sp.value))).collect())
+        mini_json::Val::Obj(
+            tbl.iter()
+                .map(|(k, sp)| (k.clone(), toml_val_to_json(&sp.value)))
+                .collect(),
+        )
     }
     fn toml_val_to_json(val: &Value) -> mini_json::Val {
         match val {
             Value::Str(s) => mini_json::Val::Str(s.clone()),
             Value::Int(i) => mini_json::Val::Int(*i),
             Value::Bool(b) => mini_json::Val::Bool(*b),
-            Value::Array(a) => mini_json::Val::Arr(a.iter().map(|sp| toml_val_to_json(&sp.value)).collect()),
+            Value::Array(a) => {
+                mini_json::Val::Arr(a.iter().map(|sp| toml_val_to_json(&sp.value)).collect())
+            }
             Value::Table(t) => toml_table_to_json(t),
         }
     }
@@ -1748,27 +2653,72 @@ uses = [\n\
         use std::collections::BTreeMap;
 
         #[derive(Debug, Clone, PartialEq, Eq)]
-        pub enum Val { Null, Bool(bool), Int(i64), Str(String), Arr(Vec<Val>), Obj(BTreeMap<String, Val>) }
+        pub enum Val {
+            Null,
+            Bool(bool),
+            Int(i64),
+            Str(String),
+            Arr(Vec<Val>),
+            Obj(BTreeMap<String, Val>),
+        }
         impl Val {
             pub fn get_obj(&self, k: &str) -> Option<&BTreeMap<String, Val>> {
-                if let Self::Obj(m) = self && let Some(Self::Obj(sub)) = m.get(k) { Some(sub) } else { None }
+                if let Self::Obj(m) = self
+                    && let Some(Self::Obj(sub)) = m.get(k)
+                {
+                    Some(sub)
+                } else {
+                    None
+                }
             }
-            fn as_str(&self) -> Option<&str> { if let Self::Str(s) = self { Some(s) } else { None } }
-            fn as_arr(&self) -> Option<&[Val]> { if let Self::Arr(a) = self { Some(a) } else { None } }
-            fn as_obj(&self) -> Option<&BTreeMap<String, Val>> { if let Self::Obj(m) = self { Some(m) } else { None } }
+            fn as_str(&self) -> Option<&str> {
+                if let Self::Str(s) = self {
+                    Some(s)
+                } else {
+                    None
+                }
+            }
+            fn as_arr(&self) -> Option<&[Val]> {
+                if let Self::Arr(a) = self {
+                    Some(a)
+                } else {
+                    None
+                }
+            }
+            fn as_obj(&self) -> Option<&BTreeMap<String, Val>> {
+                if let Self::Obj(m) = self {
+                    Some(m)
+                } else {
+                    None
+                }
+            }
         }
 
         pub fn parse(input: &str) -> Result<Val, String> {
-            let mut p = P { b: input.as_bytes(), i: 0 };
+            let mut p = P {
+                b: input.as_bytes(),
+                i: 0,
+            };
             let v = p.val()?;
             p.ws();
-            if p.i < p.b.len() { return Err(format!("trailing bytes at {}", p.i)); }
+            if p.i < p.b.len() {
+                return Err(format!("trailing bytes at {}", p.i));
+            }
             Ok(v)
         }
-        struct P<'a> { b: &'a [u8], i: usize }
+        struct P<'a> {
+            b: &'a [u8],
+            i: usize,
+        }
         impl<'a> P<'a> {
-            fn peek(&self) -> Option<u8> { self.b.get(self.i).copied() }
-            fn ws(&mut self) { while matches!(self.peek(), Some(b' ' | b'\t' | b'\n' | b'\r')) { self.i += 1; } }
+            fn peek(&self) -> Option<u8> {
+                self.b.get(self.i).copied()
+            }
+            fn ws(&mut self) {
+                while matches!(self.peek(), Some(b' ' | b'\t' | b'\n' | b'\r')) {
+                    self.i += 1;
+                }
+            }
             fn val(&mut self) -> Result<Val, String> {
                 self.ws();
                 match self.peek() {
@@ -1783,17 +2733,31 @@ uses = [\n\
                 }
             }
             fn lit(&mut self, lit: &[u8], v: Val) -> Result<Val, String> {
-                if self.b.get(self.i..self.i + lit.len()) == Some(lit) { self.i += lit.len(); Ok(v) }
-                else { Err(format!("expected literal at {}", self.i)) }
+                if self.b.get(self.i..self.i + lit.len()) == Some(lit) {
+                    self.i += lit.len();
+                    Ok(v)
+                } else {
+                    Err(format!("expected literal at {}", self.i))
+                }
             }
             fn int(&mut self) -> Result<Val, String> {
                 let s = self.i;
-                if self.peek() == Some(b'-') { self.i += 1; }
-                while self.peek().is_some_and(|c| c.is_ascii_digit()) { self.i += 1; }
-                std::str::from_utf8(&self.b[s..self.i]).map_err(|e| e.to_string())?.parse::<i64>().map(Val::Int).map_err(|e| e.to_string())
+                if self.peek() == Some(b'-') {
+                    self.i += 1;
+                }
+                while self.peek().is_some_and(|c| c.is_ascii_digit()) {
+                    self.i += 1;
+                }
+                std::str::from_utf8(&self.b[s..self.i])
+                    .map_err(|e| e.to_string())?
+                    .parse::<i64>()
+                    .map(Val::Int)
+                    .map_err(|e| e.to_string())
             }
             fn str(&mut self) -> Result<String, String> {
-                if self.peek() != Some(b'"') { return Err("expected quote".into()); }
+                if self.peek() != Some(b'"') {
+                    return Err("expected quote".into());
+                }
                 self.i += 1;
                 let mut out = String::new();
                 while let Some(c) = self.peek() {
@@ -1804,12 +2768,25 @@ uses = [\n\
                             let e = self.peek().ok_or("eof in escape")?;
                             self.i += 1;
                             match e {
-                                b'"' => out.push('"'), b'\\' => out.push('\\'), b'/' => out.push('/'),
-                                b'n' => out.push('\n'), b'r' => out.push('\r'), b't' => out.push('\t'),
+                                b'"' => out.push('"'),
+                                b'\\' => out.push('\\'),
+                                b'/' => out.push('/'),
+                                b'n' => out.push('\n'),
+                                b'r' => out.push('\r'),
+                                b't' => out.push('\t'),
                                 b'u' => {
-                                    let hex = std::str::from_utf8(self.b.get(self.i..self.i + 4).ok_or("bad \\u")?).map_err(|x| x.to_string())?;
+                                    let hex = std::str::from_utf8(
+                                        self.b.get(self.i..self.i + 4).ok_or("bad \\u")?,
+                                    )
+                                    .map_err(|x| x.to_string())?;
                                     self.i += 4;
-                                    out.push(char::from_u32(u32::from_str_radix(hex, 16).map_err(|x| x.to_string())?).ok_or("bad scalar")?);
+                                    out.push(
+                                        char::from_u32(
+                                            u32::from_str_radix(hex, 16)
+                                                .map_err(|x| x.to_string())?,
+                                        )
+                                        .ok_or("bad scalar")?,
+                                    );
                                 }
                                 _ => return Err(format!("bad escape \\{}", e as char)),
                             }
@@ -1820,32 +2797,53 @@ uses = [\n\
                 Err("unterminated string".into())
             }
             fn arr(&mut self) -> Result<Val, String> {
-                self.i += 1; self.ws();
+                self.i += 1;
+                self.ws();
                 let mut xs = Vec::new();
-                if self.peek() == Some(b']') { self.i += 1; return Ok(Val::Arr(xs)); }
+                if self.peek() == Some(b']') {
+                    self.i += 1;
+                    return Ok(Val::Arr(xs));
+                }
                 loop {
-                    xs.push(self.val()?); self.ws();
+                    xs.push(self.val()?);
+                    self.ws();
                     match self.peek() {
                         Some(b',') => self.i += 1,
-                        Some(b']') => { self.i += 1; return Ok(Val::Arr(xs)); }
+                        Some(b']') => {
+                            self.i += 1;
+                            return Ok(Val::Arr(xs));
+                        }
                         _ => return Err("expected `,` or `]`".into()),
                     }
                 }
             }
             fn obj(&mut self) -> Result<Val, String> {
-                self.i += 1; self.ws();
+                self.i += 1;
+                self.ws();
                 let mut m = BTreeMap::new();
-                if self.peek() == Some(b'}') { self.i += 1; return Ok(Val::Obj(m)); }
+                if self.peek() == Some(b'}') {
+                    self.i += 1;
+                    return Ok(Val::Obj(m));
+                }
                 loop {
-                    self.ws(); let k = self.str()?; self.ws();
-                    if self.peek() != Some(b':') { return Err("expected `:`".into()); }
+                    self.ws();
+                    let k = self.str()?;
+                    self.ws();
+                    if self.peek() != Some(b':') {
+                        return Err("expected `:`".into());
+                    }
                     self.i += 1;
                     let v = self.val()?;
-                    if m.insert(k.clone(), v).is_some() { return Err(format!("dup key `{k}`")); }
+                    if m.insert(k.clone(), v).is_some() {
+                        return Err(format!("dup key `{k}`"));
+                    }
                     self.ws();
                     match self.peek() {
                         Some(b',') => self.i += 1,
-                        Some(b'}') => { self.i += 1; return Ok(Val::Obj(m)); }
+                        Some(b'}') => {
+                            self.i += 1;
+                            return Ok(Val::Obj(m));
+                        }
                         _ => return Err("expected `,` or `}`".into()),
                     }
                 }
@@ -1857,23 +2855,40 @@ uses = [\n\
             if let Some(r) = obj.get("$ref").and_then(Val::as_str) {
                 let mut cur = root;
                 for seg in r.strip_prefix("#/").ok_or("bad $ref")?.split('/') {
-                    cur = cur.as_obj().and_then(|m| m.get(seg)).ok_or("missing $ref")?;
+                    cur = cur
+                        .as_obj()
+                        .and_then(|m| m.get(seg))
+                        .ok_or("missing $ref")?;
                 }
                 return validate(inst, cur, root);
             }
             if let Some(ty) = obj.get("type").and_then(Val::as_str) {
                 let ok = match ty {
-                    "object" => matches!(inst, Val::Obj(_)), "array" => matches!(inst, Val::Arr(_)),
-                    "string" => matches!(inst, Val::Str(_)), "boolean" => matches!(inst, Val::Bool(_)),
-                    "integer" => matches!(inst, Val::Int(_)), _ => true,
+                    "object" => matches!(inst, Val::Obj(_)),
+                    "array" => matches!(inst, Val::Arr(_)),
+                    "string" => matches!(inst, Val::Str(_)),
+                    "boolean" => matches!(inst, Val::Bool(_)),
+                    "integer" => matches!(inst, Val::Int(_)),
+                    _ => true,
                 };
-                if !ok { return Err(format!("expected {ty}")); }
+                if !ok {
+                    return Err(format!("expected {ty}"));
+                }
             }
-            if let Some(en) = obj.get("enum").and_then(Val::as_arr) && !en.contains(inst) {
+            if let Some(en) = obj.get("enum").and_then(Val::as_arr)
+                && !en.contains(inst)
+            {
                 return Err(format!("{inst:?} not in enum"));
             }
-            if let Some(c) = obj.get("const") && inst != c { return Err("const mismatch".into()); }
-            if let Some(Val::Int(n)) = obj.get("minLength") && let Val::Str(s) = inst && s.chars().count() < (*n as usize) {
+            if let Some(c) = obj.get("const")
+                && inst != c
+            {
+                return Err("const mismatch".into());
+            }
+            if let Some(Val::Int(n)) = obj.get("minLength")
+                && let Val::Str(s) = inst
+                && s.chars().count() < (*n as usize)
+            {
                 return Err("below minLength".into());
             }
             if let Some(pattern) = obj.get("pattern").and_then(Val::as_str)
@@ -1886,34 +2901,72 @@ uses = [\n\
             }
             if let Val::Obj(map) = inst {
                 if let Some(reqs) = obj.get("required").and_then(Val::as_arr) {
-                    for r in reqs { if let Some(k) = r.as_str() && !map.contains_key(k) { return Err(format!("missing `{k}`")); } }
+                    for r in reqs {
+                        if let Some(k) = r.as_str()
+                            && !map.contains_key(k)
+                        {
+                            return Err(format!("missing `{k}`"));
+                        }
+                    }
                 }
                 let props = obj.get("properties").and_then(Val::as_obj);
                 let addl = obj.get("additionalProperties");
                 for (k, v) in map {
-                    if let Some(ps) = props.and_then(|p| p.get(k)) { validate(v, ps, root)?; }
-                    else if matches!(addl, Some(Val::Bool(false))) { return Err(format!("unexpected property `{k}`")); }
-                    else if let Some(s @ Val::Obj(_)) = addl { validate(v, s, root)?; }
+                    if let Some(ps) = props.and_then(|p| p.get(k)) {
+                        validate(v, ps, root)?;
+                    } else if matches!(addl, Some(Val::Bool(false))) {
+                        return Err(format!("unexpected property `{k}`"));
+                    } else if let Some(s @ Val::Obj(_)) = addl {
+                        validate(v, s, root)?;
+                    }
                 }
             }
             if let Val::Arr(items) = inst {
-                if let Some(Val::Int(n)) = obj.get("minItems") && items.len() < (*n as usize) { return Err("below minItems".into()); }
-                if let Some(it) = obj.get("items") { for x in items { validate(x, it, root)?; } }
+                if let Some(Val::Int(n)) = obj.get("minItems")
+                    && items.len() < (*n as usize)
+                {
+                    return Err("below minItems".into());
+                }
+                if let Some(it) = obj.get("items") {
+                    for x in items {
+                        validate(x, it, root)?;
+                    }
+                }
                 if let Some(rule) = obj.get("contains")
                     && !items.iter().any(|item| validate(item, rule, root).is_ok())
                 {
                     return Err("no item matches contains".into());
                 }
             }
-            if let Some(ns) = obj.get("not") && validate(inst, ns, root).is_ok() { return Err("matched `not`".into()); }
-            if let Some(ao) = obj.get("anyOf").and_then(Val::as_arr) && !ao.iter().any(|s| validate(inst, s, root).is_ok()) {
+            if let Some(ns) = obj.get("not")
+                && validate(inst, ns, root).is_ok()
+            {
+                return Err("matched `not`".into());
+            }
+            if let Some(ao) = obj.get("anyOf").and_then(Val::as_arr)
+                && !ao.iter().any(|s| validate(inst, s, root).is_ok())
+            {
                 return Err("failed `anyOf`".into());
             }
-            if let Some(oo) = obj.get("oneOf").and_then(Val::as_arr) && oo.iter().filter(|s| validate(inst, s, root).is_ok()).count() != 1 {
+            if let Some(oo) = obj.get("oneOf").and_then(Val::as_arr)
+                && oo
+                    .iter()
+                    .filter(|s| validate(inst, s, root).is_ok())
+                    .count()
+                    != 1
+            {
                 return Err("failed `oneOf`".into());
             }
-            if let Some(all) = obj.get("allOf").and_then(Val::as_arr) { for s in all { validate(inst, s, root)?; } }
-            if let (Some(i), Some(t)) = (obj.get("if"), obj.get("then")) && validate(inst, i, root).is_ok() { validate(inst, t, root)?; }
+            if let Some(all) = obj.get("allOf").and_then(Val::as_arr) {
+                for s in all {
+                    validate(inst, s, root)?;
+                }
+            }
+            if let (Some(i), Some(t)) = (obj.get("if"), obj.get("then"))
+                && validate(inst, i, root).is_ok()
+            {
+                validate(inst, t, root)?;
+            }
             Ok(())
         }
     }

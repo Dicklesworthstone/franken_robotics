@@ -52,14 +52,8 @@ pub struct FormatRegistry {
 /// Outcome of checking or blessing the README status block.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReadmeCheckOutcome {
-    Current {
-        block: String,
-        outside_digest: u64,
-    },
-    Blessed {
-        block: String,
-        outside_digest: u64,
-    },
+    Current { block: String, outside_digest: u64 },
+    Blessed { block: String, outside_digest: u64 },
 }
 
 /// Summary counts from validating all repository registries.
@@ -147,10 +141,7 @@ fn fnv1a_64_pair(a: &[u8], b: &[u8]) -> u64 {
 pub fn split_readme_status_block(
     readme: &str,
 ) -> Result<(&str, &str, &str, usize), StatusTableError> {
-    let begin_matches: Vec<usize> = readme
-        .match_indices(STATUS_BEGIN)
-        .map(|(i, _)| i)
-        .collect();
+    let begin_matches: Vec<usize> = readme.match_indices(STATUS_BEGIN).map(|(i, _)| i).collect();
     if begin_matches.len() != 1 {
         return Err(StatusTableError::new(
             "README.md",
@@ -252,12 +243,10 @@ pub fn check_or_bless_readme(
         updated.push_str(before);
         updated.push_str(&expected);
         updated.push_str(after);
-        fs::write(readme_path, updated.as_bytes()).map_err(|e| {
-            StatusTableError::new(readme_path.display().to_string(), e.to_string())
-        })?;
-        let reread = fs::read_to_string(readme_path).map_err(|e| {
-            StatusTableError::new(readme_path.display().to_string(), e.to_string())
-        })?;
+        fs::write(readme_path, updated.as_bytes())
+            .map_err(|e| StatusTableError::new(readme_path.display().to_string(), e.to_string()))?;
+        let reread = fs::read_to_string(readme_path)
+            .map_err(|e| StatusTableError::new(readme_path.display().to_string(), e.to_string()))?;
         let (nb, na_inner, na, _) = split_readme_status_block(&reread)?;
         let outside_digest_after = fnv1a_64_pair(nb.as_bytes(), na.as_bytes());
         if outside_digest_before != outside_digest_after || na_inner != expected {
@@ -426,15 +415,24 @@ pub fn parse_formats_toml(bytes: &[u8]) -> Result<FormatRegistry, StatusTableErr
             ));
         }
         if owner.trim().is_empty() {
-            return Err(StatusTableError::new(&ctx, format!("format `{id}` owner is empty")));
+            return Err(StatusTableError::new(
+                &ctx,
+                format!("format `{id}` owner is empty"),
+            ));
         }
         let producers = extract_str_list(&raw_producers, "producers", &ctx, true)?;
         if producers.is_empty() {
-            return Err(StatusTableError::new(&ctx, format!("format `{id}` producers is empty")));
+            return Err(StatusTableError::new(
+                &ctx,
+                format!("format `{id}` producers is empty"),
+            ));
         }
         let consumers = extract_str_list(&raw_consumers, "consumers", &ctx, true)?;
         if consumers.is_empty() {
-            return Err(StatusTableError::new(&ctx, format!("format `{id}` consumers is empty")));
+            return Err(StatusTableError::new(
+                &ctx,
+                format!("format `{id}` consumers is empty"),
+            ));
         }
         if encoding != "canonical" && encoding != "view" {
             return Err(StatusTableError::new(
@@ -522,28 +520,52 @@ fn validate_empty_or_typed_registry(
                         let _ = f.take(key);
                     }
                 }
-                let _ = f.require_str("name").map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
-                let _ = f.require_str("cluster").map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
-                let _ = f.require_str("owner").map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
+                let _ = f
+                    .require_str("name")
+                    .map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
+                let _ = f
+                    .require_str("cluster")
+                    .map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
+                let _ = f
+                    .require_str("owner")
+                    .map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
                 let raw_refs = f
                     .require_array("refusals")
                     .map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
-                f.finish().map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
+                f.finish()
+                    .map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
                 let _ = extract_str_list(&raw_refs, "refusals", &ctx, true)?;
             }
             "kernels.toml" => {
                 let mut f = Fields::new(rtbl.clone(), &ctx);
-                let _ = f.require_str("id").map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
-                let _ = f.require_str("owner").map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
-                let det = f.require_str("determinism").map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
-                let dig = f.require_str("source_digest").map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
-                let raw_targets = f.opt_array("targets").map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
-                f.finish().map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
+                let _ = f
+                    .require_str("id")
+                    .map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
+                let _ = f
+                    .require_str("owner")
+                    .map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
+                let det = f
+                    .require_str("determinism")
+                    .map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
+                let dig = f
+                    .require_str("source_digest")
+                    .map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
+                let raw_targets = f
+                    .opt_array("targets")
+                    .map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
+                f.finish()
+                    .map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
                 if !VALID_DETERMINISM.contains(&det.as_str()) {
-                    return Err(StatusTableError::new(&ctx, format!("invalid determinism `{det}`")));
+                    return Err(StatusTableError::new(
+                        &ctx,
+                        format!("invalid determinism `{det}`"),
+                    ));
                 }
                 if !is_b3_digest(&dig) {
-                    return Err(StatusTableError::new(&ctx, format!("invalid source_digest `{dig}`")));
+                    return Err(StatusTableError::new(
+                        &ctx,
+                        format!("invalid source_digest `{dig}`"),
+                    ));
                 }
                 if let Some(items) = raw_targets {
                     let _ = extract_str_list(&items, "targets", &ctx, true)?;
@@ -551,24 +573,52 @@ fn validate_empty_or_typed_registry(
             }
             "upstream.toml" => {
                 let mut f = Fields::new(rtbl.clone(), &ctx);
-                let _ = f.require_str("id").map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
-                let _ = f.require_str("sibling").map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
-                let _ = f.require_str("status").map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
-                let _ = f.require_str("summary").map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
-                let _ = f.opt_str("priority").map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
-                f.finish().map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
+                let _ = f
+                    .require_str("id")
+                    .map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
+                let _ = f
+                    .require_str("sibling")
+                    .map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
+                let _ = f
+                    .require_str("status")
+                    .map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
+                let _ = f
+                    .require_str("summary")
+                    .map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
+                let _ = f
+                    .opt_str("priority")
+                    .map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
+                f.finish()
+                    .map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
             }
             "capsules.toml" => {
                 let mut f = Fields::new(rtbl.clone(), &ctx);
-                let _ = f.require_str("id").map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
-                let _ = f.require_str("workspace").map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
-                let _ = f.require_str("path").map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
-                let raw_safe_api = f.require_array("safe_api").map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
-                let lines = f.require_int("lines").map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
-                let unsafe_blocks = f.require_int("unsafe_blocks").map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
-                let _ = f.require_str("safety_doc").map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
-                let _ = f.require_str("reason").map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
-                f.finish().map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
+                let _ = f
+                    .require_str("id")
+                    .map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
+                let _ = f
+                    .require_str("workspace")
+                    .map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
+                let _ = f
+                    .require_str("path")
+                    .map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
+                let raw_safe_api = f
+                    .require_array("safe_api")
+                    .map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
+                let lines = f
+                    .require_int("lines")
+                    .map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
+                let unsafe_blocks = f
+                    .require_int("unsafe_blocks")
+                    .map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
+                let _ = f
+                    .require_str("safety_doc")
+                    .map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
+                let _ = f
+                    .require_str("reason")
+                    .map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
+                f.finish()
+                    .map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
                 let safe_api = extract_str_list(&raw_safe_api, "safe_api", &ctx, true)?;
                 if safe_api.is_empty() {
                     return Err(StatusTableError::new(&ctx, "`safe_api` must not be empty"));
@@ -715,7 +765,10 @@ pub fn validate_refusals_toml(bytes: &[u8]) -> Result<usize, StatusTableError> {
             ));
         }
         if meaning.trim().is_empty() {
-            return Err(StatusTableError::new(&ctx, format!("refusal `{code}` meaning is empty")));
+            return Err(StatusTableError::new(
+                &ctx,
+                format!("refusal `{code}` meaning is empty"),
+            ));
         }
         if !(1..=255).contains(&exit) {
             return Err(StatusTableError::new(
@@ -746,29 +799,65 @@ pub fn validate_refusals_toml(bytes: &[u8]) -> Result<usize, StatusTableError> {
         }
     }
     if let Some(items) = raw_details {
-        for (idx, dtbl) in extract_table_list(items, "detail", "refusals.toml")?.into_iter().enumerate() {
+        for (idx, dtbl) in extract_table_list(items, "detail", "refusals.toml")?
+            .into_iter()
+            .enumerate()
+        {
             let ctx = format!("refusals.toml:detail[{idx}]");
             let mut f = Fields::new(dtbl, &ctx);
-            let _ = f.require_str("slug").map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
-            let _ = f.require_str("detail").map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
-            let raw_interim = f.require_array("interim").map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
-            let exit = f.require_int("exit").map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
-            let retry = f.require_str("retry").map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
-            let _ = f.require_str("pointer").map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
-            let raw_obs = f.require_array("observed").map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
-            let raw_rep = f.require_array("repairs").map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
-            let raw_raised = f.require_array("raised_by").map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
-            let _ = f.require_str("ledger").map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
-            f.finish().map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
+            let _ = f
+                .require_str("slug")
+                .map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
+            let _ = f
+                .require_str("detail")
+                .map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
+            let raw_interim = f
+                .require_array("interim")
+                .map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
+            let exit = f
+                .require_int("exit")
+                .map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
+            let retry = f
+                .require_str("retry")
+                .map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
+            let _ = f
+                .require_str("pointer")
+                .map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
+            let raw_obs = f
+                .require_array("observed")
+                .map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
+            let raw_rep = f
+                .require_array("repairs")
+                .map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
+            let raw_raised = f
+                .require_array("raised_by")
+                .map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
+            let _ = f
+                .require_str("ledger")
+                .map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
+            f.finish()
+                .map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
             if !(1..=255).contains(&exit) {
-                return Err(StatusTableError::new(&ctx, format!("detail exit `{exit}` out of 1..=255")));
+                return Err(StatusTableError::new(
+                    &ctx,
+                    format!("detail exit `{exit}` out of 1..=255"),
+                ));
             }
-            if !matches!(retry.as_str(), "never" | "after-change" | "backoff" | "after-backoff" | "same-key" | "with-budget") {
-                return Err(StatusTableError::new(&ctx, format!("detail invalid retry `{retry}`")));
+            if !matches!(
+                retry.as_str(),
+                "never" | "after-change" | "backoff" | "after-backoff" | "same-key" | "with-budget"
+            ) {
+                return Err(StatusTableError::new(
+                    &ctx,
+                    format!("detail invalid retry `{retry}`"),
+                ));
             }
             for c in extract_str_list(&raw_interim, "interim", &ctx, true)? {
                 if !is_refusal_code(&c) {
-                    return Err(StatusTableError::new(&ctx, format!("detail interim invalid code `{c}`")));
+                    return Err(StatusTableError::new(
+                        &ctx,
+                        format!("detail interim invalid code `{c}`"),
+                    ));
                 }
             }
             let _ = extract_str_list(&raw_obs, "observed", &ctx, true)?;
@@ -830,7 +919,10 @@ pub fn validate_contract_toml(bytes: &[u8]) -> Result<(), StatusTableError> {
             .map_err(|e| StatusTableError::new("contract.toml:[crate]", e.to_string()))?;
 
         if name.trim().is_empty() {
-            return Err(StatusTableError::new("contract.toml:[crate]", "name is empty"));
+            return Err(StatusTableError::new(
+                "contract.toml:[crate]",
+                "name is empty",
+            ));
         }
         let layer_sp = layer_opt.ok_or_else(|| {
             StatusTableError::new("contract.toml:[crate]", "missing required key `layer`")
@@ -841,12 +933,18 @@ pub fn validate_contract_toml(bytes: &[u8]) -> Result<(), StatusTableError> {
             other => {
                 return Err(StatusTableError::new(
                     "contract.toml:[crate]",
-                    format!("`layer` must be 0..=7 or `annex`, found {}", other.type_name()),
+                    format!(
+                        "`layer` must be 0..=7 or `annex`, found {}",
+                        other.type_name()
+                    ),
                 ));
             }
         }
         if rank < 0 {
-            return Err(StatusTableError::new("contract.toml:[crate]", "`rank` must be >= 0"));
+            return Err(StatusTableError::new(
+                "contract.toml:[crate]",
+                "`rank` must be >= 0",
+            ));
         }
         if plane != "compute" && plane != "decision" {
             return Err(StatusTableError::new(
@@ -919,8 +1017,8 @@ pub fn validate_contract_toml(bytes: &[u8]) -> Result<(), StatusTableError> {
         smf.finish()
             .map_err(|e| StatusTableError::new("contract.toml:[safe_mode]", e.to_string()))?;
         for (k, v) in [("on_budget", on_budget), ("on_calibration", on_calibration)] {
-            let valid = v == "reference-path"
-                || v.strip_prefix("refuse:").is_some_and(is_refusal_code);
+            let valid =
+                v == "reference-path" || v.strip_prefix("refuse:").is_some_and(is_refusal_code);
             if !valid {
                 return Err(StatusTableError::new(
                     "contract.toml:[safe_mode]",
@@ -960,8 +1058,8 @@ pub fn validate_contract_toml(bytes: &[u8]) -> Result<(), StatusTableError> {
                     .opt_array(list_key)
                     .map_err(|e| StatusTableError::new(&fctx, e.to_string()))?
                 {
-                    let _ = extract_str_list(&arr, list_key, &fctx, true)
-                        .map_err(|e| ff.fail(e))?;
+                    let _ =
+                        extract_str_list(&arr, list_key, &fctx, true).map_err(|e| ff.fail(e))?;
                 }
             }
             for str_key in ["first_milestone", "gate", "parent_group"] {
@@ -1067,8 +1165,8 @@ pub fn validate_all_registries(root: &Path) -> Result<RegistryAudit, StatusTable
         ("capsules.toml", "frob.capsules/1", "capsule"),
     ] {
         let rel = format!("registries/{fname}");
-        let bytes = fs::read(root.join(&rel))
-            .map_err(|e| StatusTableError::new(&rel, e.to_string()))?;
+        let bytes =
+            fs::read(root.join(&rel)).map_err(|e| StatusTableError::new(&rel, e.to_string()))?;
         let _ = validate_empty_or_typed_registry(fname, schema_name, row_key, &bytes)?;
         validated_files.push(rel);
     }
@@ -1102,7 +1200,10 @@ fn validate_json_schema_syntax(ctx: &str, text: &str) -> Result<(), StatusTableE
     };
     p.skip_ws();
     if p.peek() != Some(b'{') {
-        return Err(StatusTableError::new(ctx, "JSON schema root must be an object"));
+        return Err(StatusTableError::new(
+            ctx,
+            "JSON schema root must be an object",
+        ));
     }
     p.parse_value()
         .map_err(|e| StatusTableError::new(ctx, format!("invalid JSON: {e}")))?;
@@ -1172,13 +1273,21 @@ impl<'a> JsonParser<'a> {
             }
             if b == b'\\' {
                 self.pos += 1;
-                let esc = self.bytes.get(self.pos).copied().ok_or("unterminated escape")?;
+                let esc = self
+                    .bytes
+                    .get(self.pos)
+                    .copied()
+                    .ok_or("unterminated escape")?;
                 match esc {
                     b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't' => self.pos += 1,
                     b'u' => {
                         self.pos += 1;
                         for _ in 0..4 {
-                            let h = self.bytes.get(self.pos).copied().ok_or("short \\u escape")?;
+                            let h = self
+                                .bytes
+                                .get(self.pos)
+                                .copied()
+                                .ok_or("short \\u escape")?;
                             if !h.is_ascii_hexdigit() {
                                 return Err("invalid hex in \\u escape".to_owned());
                             }
@@ -1786,11 +1895,7 @@ pub fn validate_demo_yaml(
     }
 
     // Every claim_id must exist in gates.toml.
-    let known_claim_ids: BTreeSet<&str> = gates
-        .gates
-        .iter()
-        .map(|g| g.claim_id.as_str())
-        .collect();
+    let known_claim_ids: BTreeSet<&str> = gates.gates.iter().map(|g| g.claim_id.as_str()).collect();
     for cid in &claim_ids {
         if !known_claim_ids.contains(cid.as_str()) {
             return Err(StatusTableError::new(

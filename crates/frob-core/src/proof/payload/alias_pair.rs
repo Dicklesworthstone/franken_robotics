@@ -38,12 +38,16 @@ impl AliasPairPayload {
     pub fn validate_shape(&self) -> Result<(), ProofError> {
         let kind = "alias-pair";
         if self.world_a.trim().is_empty() || self.world_b.trim().is_empty() {
-            return Err(ProofError::EmptyIdentifier { field: "alias_pair.world" });
+            return Err(ProofError::EmptyIdentifier {
+                field: "alias_pair.world",
+            });
         }
         if let AliasScope::NamedExperiment(ref s) = self.scope
             && s.trim().is_empty()
         {
-            return Err(ProofError::EmptyIdentifier { field: "alias_pair.scope" });
+            return Err(ProofError::EmptyIdentifier {
+                field: "alias_pair.scope",
+            });
         }
         if self.observation_set_a.is_empty() || self.observation_set_b.is_empty() {
             return Err(ProofError::InvalidPayload {
@@ -65,7 +69,9 @@ impl AliasPairPayload {
             &self.success_set_b,
         ] {
             enc.usize(list.len());
-            for item in list { enc.str(item); }
+            for item in list {
+                enc.str(item);
+            }
         }
         self.scope.encode_canonical(enc);
     }

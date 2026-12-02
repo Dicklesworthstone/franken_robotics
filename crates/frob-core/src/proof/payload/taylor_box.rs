@@ -44,13 +44,19 @@ impl TaylorBoxPayload {
         enc.tag(b"payload:taylor-box");
         enc.blake3(self.expr_digest);
         enc.usize(self.box_bounds.len());
-        for b in &self.box_bounds { b.encode_canonical(enc); }
+        for b in &self.box_bounds {
+            b.encode_canonical(enc);
+        }
         enc.usize(self.split_set.len());
-        for v in &self.split_set { v.encode_canonical(enc); }
+        for v in &self.split_set {
+            v.encode_canonical(enc);
+        }
         enc.usize(self.coefficients.len());
         for (exps, coeff) in &self.coefficients {
             enc.usize(exps.len());
-            for &e in exps { enc.u32(e); }
+            for &e in exps {
+                enc.u32(e);
+            }
             coeff.encode_canonical(enc);
         }
         self.remainder.encode_canonical(enc);

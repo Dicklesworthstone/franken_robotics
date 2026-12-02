@@ -16,15 +16,21 @@ pub struct TraceWitnessPayload {
 impl TraceWitnessPayload {
     pub fn validate_shape(&self) -> Result<(), ProofError> {
         if self.replay_address.trim().is_empty() {
-            return Err(ProofError::EmptyIdentifier { field: "trace_witness.replay_address" });
+            return Err(ProofError::EmptyIdentifier {
+                field: "trace_witness.replay_address",
+            });
         }
         if self.monitor_verdict.trim().is_empty() {
-            return Err(ProofError::EmptyIdentifier { field: "trace_witness.monitor_verdict" });
+            return Err(ProofError::EmptyIdentifier {
+                field: "trace_witness.monitor_verdict",
+            });
         }
         if let Some(ref sep) = self.separates_design
             && sep.trim().is_empty()
         {
-            return Err(ProofError::EmptyIdentifier { field: "trace_witness.separates_design" });
+            return Err(ProofError::EmptyIdentifier {
+                field: "trace_witness.separates_design",
+            });
         }
         Ok(())
     }
@@ -35,7 +41,10 @@ impl TraceWitnessPayload {
         enc.blake3(self.trace_digest);
         enc.str(&self.monitor_verdict);
         match &self.separates_design {
-            Some(s) => { enc.bool(true); enc.str(s); }
+            Some(s) => {
+                enc.bool(true);
+                enc.str(s);
+            }
             None => enc.bool(false),
         }
     }

@@ -58,19 +58,29 @@ impl FiniteGamePayload {
         enc.usize(self.policy_table.len());
         for (hist, cmd) in &self.policy_table {
             enc.usize(hist.len());
-            for h in hist { enc.str(h); }
+            for h in hist {
+                enc.str(h);
+            }
             enc.usize(cmd.len());
-            for &r in cmd { r.encode_canonical(enc); }
+            for &r in cmd {
+                r.encode_canonical(enc);
+            }
         }
         enc.usize(self.worlds.len());
-        for w in &self.worlds { enc.str(w); }
+        for w in &self.worlds {
+            enc.str(w);
+        }
         enc.usize(self.error_vertices.len());
         for ev in &self.error_vertices {
             enc.usize(ev.len());
-            for &r in ev { r.encode_canonical(enc); }
+            for &r in ev {
+                r.encode_canonical(enc);
+            }
         }
         enc.usize(self.command_bounds.len());
-        for b in &self.command_bounds { b.encode_canonical(enc); }
+        for b in &self.command_bounds {
+            b.encode_canonical(enc);
+        }
         self.terminal_predicate.encode_canonical(enc);
         enc.str(self.comparator.as_str());
     }

@@ -98,7 +98,12 @@ pub enum Binder {
 
 impl Binder {
     pub fn validate_shape(&self) -> Result<(), ProofError> {
-        if let Self::Prob { at_least, confidence, .. } = self {
+        if let Self::Prob {
+            at_least,
+            confidence,
+            ..
+        } = self
+        {
             let z = Ratio::zero();
             let one = Ratio::one();
             if *at_least < z || *at_least > one {
@@ -126,7 +131,12 @@ impl Binder {
                 enc.tag(b"forall");
                 var.encode_canonical(enc);
             }
-            Self::Prob { var, population, at_least, confidence } => {
+            Self::Prob {
+                var,
+                population,
+                at_least,
+                confidence,
+            } => {
                 enc.tag(b"prob");
                 var.encode_canonical(enc);
                 population.encode_canonical(enc);
@@ -228,15 +238,27 @@ impl Bound {
     ) -> Result<Self, ProofError> {
         if lower > upper {
             return Err(ProofError::InvalidCell {
-                detail: format!("bound for `{}` has lower {lower} > upper {upper}", var.as_str()),
+                detail: format!(
+                    "bound for `{}` has lower {lower} > upper {upper}",
+                    var.as_str()
+                ),
             });
         }
         if lower == upper && (lower_end == BoundEnd::Open || upper_end == BoundEnd::Open) {
             return Err(ProofError::InvalidCell {
-                detail: format!("degenerate bound for `{}` must have closed ends", var.as_str()),
+                detail: format!(
+                    "degenerate bound for `{}` must have closed ends",
+                    var.as_str()
+                ),
             });
         }
-        Ok(Self { var, lower, lower_end, upper, upper_end })
+        Ok(Self {
+            var,
+            lower,
+            lower_end,
+            upper,
+            upper_end,
+        })
     }
 
     #[must_use]
@@ -299,7 +321,12 @@ impl Cell {
                 ),
             });
         }
-        Ok(Self { topology, chart, bounds, units })
+        Ok(Self {
+            topology,
+            chart,
+            bounds,
+            units,
+        })
     }
 
     #[must_use]
@@ -363,7 +390,12 @@ impl Establishes {
             b.validate_shape()?;
         }
         horizon.validate_shape()?;
-        Ok(Self { prefix, horizon, policy_class, cell })
+        Ok(Self {
+            prefix,
+            horizon,
+            policy_class,
+            cell,
+        })
     }
 
     #[must_use]

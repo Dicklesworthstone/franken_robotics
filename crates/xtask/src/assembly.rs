@@ -165,7 +165,10 @@ impl fmt::Display for CommandTableError {
                 "INV-WS-05 violated: expected exactly {expected} xtask subcommands, found {actual}: {names:?}"
             ),
             Self::DuplicateName(name) => {
-                write!(f, "INV-WS-05 violated: duplicate subcommand `{name}` in command table")
+                write!(
+                    f,
+                    "INV-WS-05 violated: duplicate subcommand `{name}` in command table"
+                )
             }
             Self::NameSetMismatch {
                 missing,
@@ -417,7 +420,8 @@ pub fn evaluate_gate_ws_04_timing(
         }
     }
 
-    let layers_plus_deps_ms = per_check_ms["check-layers"].saturating_add(per_check_ms["check-deps"]);
+    let layers_plus_deps_ms =
+        per_check_ms["check-layers"].saturating_add(per_check_ms["check-deps"]);
     if layers_plus_deps_ms > GATE_WS_04_LAYERS_AND_DEPS_BUDGET_MS {
         overruns.push(TimingOverrun {
             name: "check-layers+check-deps".to_owned(),

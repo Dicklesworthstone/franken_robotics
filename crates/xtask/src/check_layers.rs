@@ -25,9 +25,7 @@ use crate::crate_map::{
     validate_with_table,
 };
 use crate::inversions::{INVERSIONS, InversionRow, check_inversions};
-use crate::metadata::{
-    DepKind, PackageMeta, WorkspaceKind, WorkspaceRoot, load_declared_metadata,
-};
+use crate::metadata::{DepKind, PackageMeta, WorkspaceKind, WorkspaceRoot, load_declared_metadata};
 use crate::report::FactValue;
 
 pub use crate::crate_map::{RULE_METADATA_MISMATCH, RULE_UNLISTED_CRATE};
@@ -169,8 +167,14 @@ pub fn check_layers_with_tables(
     absent_workspaces.sort();
 
     let mut facts = BTreeMap::new();
-    facts.insert("crates_checked".to_owned(), FactValue::int_usize(all_members.len()));
-    facts.insert("edges_checked".to_owned(), FactValue::int_usize(all_edges.len()));
+    facts.insert(
+        "crates_checked".to_owned(),
+        FactValue::int_usize(all_members.len()),
+    );
+    facts.insert(
+        "edges_checked".to_owned(),
+        FactValue::int_usize(all_edges.len()),
+    );
     facts.insert(
         "inversions_registered".to_owned(),
         FactValue::int_usize(inversions.len()),
@@ -208,8 +212,7 @@ pub fn check_edges(edges: &[GraphEdge], crate_map: &[CrateRow]) -> Vec<Finding> 
             .to_rel_path
             .as_deref()
             .is_some_and(|p| is_under_dir(p, "apps"));
-        let to_is_annex =
-            to_under_annex_dir || to_row.is_some_and(|r| r.layer == Layer::Annex);
+        let to_is_annex = to_under_annex_dir || to_row.is_some_and(|r| r.layer == Layer::Annex);
 
         // Rule L-3: core never depends on annex or apps/; annexes never depend on each other outside apps/.
         if from_is_core && (to_is_annex || to_under_apps_dir) {

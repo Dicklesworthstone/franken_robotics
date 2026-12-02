@@ -50,10 +50,16 @@ rel_files = [
     "crates/frob-core/src/refusal/code_gen.rs",
     "crates/frob-core/src/qty_gen.rs",
     "crates/frob-conformance/registry/bets.toml",
+    "crates/frob-conformance/registry/controls.toml",
+    "crates/frob-conformance/registry/control_history.ndjson",
+    "crates/frob-conformance/registry/counterexamples.toml",
     "crates/frob-verbs/src/registry/derive.rs",
     "crates/xtask/src/stack/lock.rs",
     "docs/generated/refusals.md",
     "docs/delivery/register/REGISTER.md",
+    "docs/release/STATUS.md",
+    "docs/registers/COUNTEREXAMPLES.md",
+    "docs/registers/CONTROLS.md",
     "docs/provenance/review_log.toml",
     "docs/provenance/REVIEW_LOG.md",
     "docs/GLOSSARY.md",
@@ -429,6 +435,11 @@ e2e_cmd --name check_generated_write_5row_invalid --expect-exit "2" -- \
 e2e_assert_json "check_generated_5row_rule" "/findings/0/rule" "gen.status-invalid" --gate "GATE-GAUNT-10"
 
 e2e_step "check_generated_valid_4row" "Remove invalid row, run check-generated --write then check-generated, assert exit 0"
+
+mkdir -p "${REPO_COPY}/docs/delivery/logs"
+cat > "${REPO_COPY}/docs/delivery/logs/BD-SYN-02.ndjson" <<'EOF'
+{"claim_ids":["clm:syn-02"],"date":"2026-11-24","evidence":["seq:10"],"gate":"GATE-SYN-02-PASS","kind":"gate-record","part":"M1","receipt":"b3:0000000000000000000000000000000000000000000000000000000000000000","recorded_by":"session:reviewer","schema":"frob.beadlog/1","verdict":"pass"}
+EOF
 
 cat > "${REPO_COPY}/registries/gates.toml" <<'EOF'
 schema = "frob.gates/1"

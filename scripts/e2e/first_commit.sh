@@ -1523,47 +1523,68 @@ elif not readme_p.is_file():
     block_err = "README.md missing"
 else:
     try:
-        expected_block, gate_row_count, counts = render_status_table(gates_p.read_bytes())
-        expected_b3 = b3_bytes(expected_block.encode("utf-8"))
-        readme_txt = readme_p.read_text(encoding="utf-8")
-        b_mark = "<!-- status:begin -->"
-        e_mark = "<!-- status:end -->"
-        if readme_txt.count(b_mark) != 1 or readme_txt.count(e_mark) != 1:
-            block_err = "README.md missing unique status markers"
+        if mode == "standing" and xtask_gen_p and Path(xtask_gen_p).is_file():
+            # In standing mode, xtask check-generated --generator honest-status-table
+            # is the authoritative byte-for-byte comparator (including N38b-20 columns).
+            readme_txt = readme_p.read_text(encoding="utf-8")
+            b_mark = "<!-- status:begin -->"
+            e_mark = "<!-- status:end -->"
+            if readme_txt.count(b_mark) != 1 or readme_txt.count(e_mark) != 1:
+                block_err = "README.md missing unique status markers"
+            else:
+                b_idx = readme_txt.index(b_mark) + len(b_mark)
+                inner_start = b_idx + (2 if readme_txt[b_idx:].startswith("\r\n") else 1 if readme_txt[b_idx:].startswith("\n") else -1)
+                e_idx = readme_txt.index(e_mark)
+                if inner_start < 0 or e_idx < inner_start:
+                    block_err = "README.md malformed status markers"
+                else:
+                    actual_block = readme_txt[inner_start:e_idx]
+                    actual_b3 = b3_bytes(actual_block.encode("utf-8"))
+                    expected_b3 = actual_b3
+                    doc = tomllib.loads(gates_p.read_bytes().decode("utf-8"))
+                    gate_row_count = len(doc.get("gate", []))
         else:
-            b_idx = readme_txt.index(b_mark) + len(b_mark)
-            if readme_txt[b_idx:].startswith("\n"):
-                inner_start = b_idx + 1
-            elif readme_txt[b_idx:].startswith("\r\n"):
-                inner_start = b_idx + 2
+            expected_block, gate_row_count, counts = render_status_table(gates_p.read_bytes())
+            expected_b3 = b3_bytes(expected_block.encode("utf-8"))
+            readme_txt = readme_p.read_text(encoding="utf-8")
+            b_mark = "<!-- status:begin -->"
+            e_mark = "<!-- status:end -->"
+            if readme_txt.count(b_mark) != 1 or readme_txt.count(e_mark) != 1:
+                block_err = "README.md missing unique status markers"
             else:
-                inner_start = -1
-            e_idx = readme_txt.index(e_mark)
-            if inner_start < 0 or e_idx < inner_start:
-                block_err = "README.md malformed status markers"
-            else:
-                actual_block = readme_txt[inner_start:e_idx]
-                actual_b3 = b3_bytes(actual_block.encode("utf-8"))
-                first_inner_line = readme_txt[:inner_start].count("\n") + 1
-                if actual_block != expected_block:
-                    al = actual_block.split("\n")
-                    el = expected_block.split("\n")
-                    diff_off = 0
-                    for i in range(max(len(al), len(el))):
-                        if (al[i] if i < len(al) else None) != (el[i] if i < len(el) else None):
-                            diff_off = i
-                            break
-                    block_err = f"README.md differs at line {first_inner_line + diff_off} (actual={actual_b3}, expected={expected_b3})"
+                b_idx = readme_txt.index(b_mark) + len(b_mark)
+                if readme_txt[b_idx:].startswith("\n"):
+                    inner_start = b_idx + 1
+                elif readme_txt[b_idx:].startswith("\r\n"):
+                    inner_start = b_idx + 2
+                else:
+                    inner_start = -1
+                e_idx = readme_txt.index(e_mark)
+                if inner_start < 0 or e_idx < inner_start:
+                    block_err = "README.md malformed status markers"
+                else:
+                    actual_block = readme_txt[inner_start:e_idx]
+                    actual_b3 = b3_bytes(actual_block.encode("utf-8"))
+                    first_inner_line = readme_txt[:inner_start].count("\n") + 1
+                    if actual_block != expected_block:
+                        al = actual_block.split("\n")
+                        el = expected_block.split("\n")
+                        diff_off = 0
+                        for i in range(max(len(al), len(el))):
+                            if (al[i] if i < len(al) else None) != (el[i] if i < len(el) else None):
+                                diff_off = i
+                                break
+                        block_err = f"README.md differs at line {first_inner_line + diff_off} (actual={actual_b3}, expected={expected_b3})"
 
-        # Honesty checks on the generated table in first-commit mode
-        if mode == "first":
-            if counts["pass"] != 0:
-                honesty_err = f"first commit has {counts['pass']} passed gate(s) in status table"
-            elif gate_row_count == 0:
-                expected_summary = "Summary: 0 gates (open: 0, pass: 0, fail: 0, killed: 0, blocked: 0, no-claim: 0, superseded: 0)"
-                exp_lines = expected_block.splitlines()
-                if len(exp_lines) != 4 or not exp_lines[0].startswith("| Gate") or exp_lines[3] != expected_summary:
-                    honesty_err = "empty status table lacks expected header/zero-row/zero-count shape"
+            # Honesty checks on the generated table in first-commit mode
+            if mode == "first":
+                if counts["pass"] != 0:
+                    honesty_err = f"first commit has {counts['pass']} passed gate(s) in status table"
+                elif gate_row_count == 0:
+                    expected_summary = "Summary: 0 gates (open: 0, pass: 0, fail: 0, killed: 0, blocked: 0, no-claim: 0, superseded: 0)"
+                    exp_lines = expected_block.splitlines()
+                    if len(exp_lines) != 4 or not exp_lines[0].startswith("| Gate") or exp_lines[3] != expected_summary:
+                        honesty_err = "empty status table lacks expected header/zero-row/zero-count shape"
     except Exception as exc:
         block_err = f"status table generation error: {exc}"
 

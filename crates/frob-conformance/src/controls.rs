@@ -26,6 +26,8 @@ use crate::gates_v0::{GatePartStatus, GateRegistry, GateRow, parse_milestone_num
 /// Canonical workspace-relative path of the negative-control registry.
 pub const CONTROLS_PATH: &str = frob_core::testkit::registry::CONTROLS_PATH;
 
+pub use crate::controls_print::{CONTROLS_PRINTOUT_PATH, ControlsPrintError, print};
+
 /// Expected schema header for `registry/controls.toml`.
 pub const CONTROLS_SCHEMA: &str = "frob.gauntlet.controls/1";
 

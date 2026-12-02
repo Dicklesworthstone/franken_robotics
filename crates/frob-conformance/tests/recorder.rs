@@ -1839,36 +1839,39 @@ fn readme_splice_preserves_prose_and_updates_status() {
         "# FrankenRobotics\n\nIntro prose.\n\n<!-- status:begin -->\nold\n<!-- status:end -->\n\nFooter prose.\n",
     )
     .unwrap();
-    let assert_status_view = |text: &str, status: &str, measured: &str| {
-        let gates = fs::read(repo.root.join("registries/gates.toml")).unwrap();
-        let (_, after_begin) = text.split_once("<!-- status:begin -->\n").unwrap();
-        let (actual, _) = after_begin.split_once("<!-- status:end -->").unwrap();
-        assert_eq!(actual, readme_table(&gates).unwrap());
-        let row = actual
-            .lines()
-            .find(|line| line.starts_with("| GATE-TEST-01 "))
-            .expect("status row for the recorded gate");
-        let cells: Vec<_> = row.split('|').skip(1).take(6).map(str::trim).collect();
-        assert_eq!(
-            cells,
-            [
-                "GATE-TEST-01",
-                "known-answer",
-                "M0",
-                status,
-                measured,
-                "2026-11-25 (session:s2)",
-            ]
-        );
-    };
-    let mut opts1 = base_opts(&repo, "GATE-TEST-01", hash1, "session:s2");
+    let assert_status_view =
+        |text: &str, status: &str, measured: &str, controls: &str, hash: &str| {
+            let gates = fs::read(repo.root.join("registries/gates.toml")).unwrap();
+            let (_, after_begin) = text.split_once("<!-- status:begin -->\n").unwrap();
+            let (actual, _) = after_begin.split_once("<!-- status:end -->").unwrap();
+            assert_eq!(actual, readme_table(&gates).unwrap());
+            let row = actual
+                .lines()
+                .find(|line| line.starts_with("| GATE-TEST-01 "))
+                .expect("status row for the recorded gate");
+            let cells: Vec<_> = row.split('|').skip(1).take(7).map(str::trim).collect();
+            let expected_recorded = format!("2026-11-25 (session:s2) [b3:{}]", &hash[..8]);
+            assert_eq!(
+                cells,
+                [
+                    "GATE-TEST-01",
+                    "known-answer",
+                    "M0",
+                    status,
+                    measured,
+                    controls,
+                    expected_recorded.as_str(),
+                ]
+            );
+        };
+    let mut opts1 = base_opts(&repo, "GATE-TEST-01", hash1.clone(), "session:s2");
     opts1.readme_path = Some(readme_path.clone());
     let out1 = record_gate(&opts1).expect("records pass and splices README");
     assert_eq!(out1.regenerated_files, vec![readme_path.clone()]);
     let after1 = fs::read_to_string(&readme_path).unwrap();
     assert!(after1.starts_with("# FrankenRobotics\n\nIntro prose.\n\n<!-- status:begin -->\n"));
     assert!(after1.ends_with("<!-- status:end -->\n\nFooter prose.\n"));
-    assert_status_view(&after1, "pass", "0.9207 (1)");
+    assert_status_view(&after1, "pass", "0.9207 (1)", "2 of 2 caught", &hash1);
     assert!(!after1.contains("\nold\n"));
 
     // Second recording with a failing receipt updates the status row without duplicating markers or touching prose.
@@ -1889,7 +1892,7 @@ fn readme_splice_preserves_prose_and_updates_status() {
     rec2.counts.pass = 0;
     rec2.counts.fail = 1;
     let (_, hash2) = repo.write_receipt(&rec2);
-    let mut opts2 = base_opts(&repo, "GATE-TEST-01", hash2, "session:s2");
+    let mut opts2 = base_opts(&repo, "GATE-TEST-01", hash2.clone(), "session:s2");
     opts2.readme_path = Some(readme_path.clone());
     let out2 = record_gate(&opts2).expect("updates README status block on re-record");
     assert_eq!(out2.part.status, Status::Fail);
@@ -1898,7 +1901,7 @@ fn readme_splice_preserves_prose_and_updates_status() {
     assert!(after2.ends_with("<!-- status:end -->\n\nFooter prose.\n"));
     assert_eq!(after2.matches("<!-- status:begin -->").count(), 1);
     assert_eq!(after2.matches("<!-- status:end -->").count(), 1);
-    assert_status_view(&after2, "fail", "0.9800 > 0.95");
+    assert_status_view(&after2, "FAIL", "0.9800 > 0.95", "0 of 2 caught", &hash2);
     assert!(!after2.contains("| pass |"));
 }
 

@@ -1141,6 +1141,14 @@ fn build_real_tree_scratch_copy(label: &str) -> PathBuf {
         "franken-stack.lock",
         "docs/generated/refusals.md",
         "docs/delivery/register/REGISTER.md",
+        "docs/release/STATUS.md",
+        "docs/registers/COUNTEREXAMPLES.md",
+        "docs/registers/CONTROLS.md",
+        "docs/provenance/review_log.toml",
+        "docs/provenance/REVIEW_LOG.md",
+        "docs/GLOSSARY.md",
+        "docs/SOURCES.md",
+        "docs/decisions/ev-matrix.md",
     ] {
         let src = real.join(file);
         if src.is_file() {

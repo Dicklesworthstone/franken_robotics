@@ -1,0 +1,65 @@
+# Register of generated status and conformance views (`N38b-20`, `INV-GAUNT-06`, `GATE-GAUNT-10`).
+#
+# Every view is a pure deterministic function (D0) of its declared input bytes,
+# living in a module whose only workspace dependency is `frob-core`.
+# Committed views are regenerated and byte-compared by `cargo xtask check-generated`.
+
+schema = "frob.gauntlet.generated/1"
+
+[[view]]
+id = "readme-status-table"
+title = "README honest-status table"
+output = "README.md"
+block_markers = ["<!-- status:begin -->", "<!-- status:end -->"]
+inputs = ["registries/gates.toml"]
+generator = "register::print::readme_table"
+xtask_generator = "honest-status-table"
+committed = true
+
+[[view]]
+id = "rubric-gate-section"
+title = "Release rubric, gate section"
+output = "docs/release/STATUS.md"
+inputs = ["registries/gates.toml", "registries/milestones.toml"]
+generator = "register::print::rubric"
+xtask_generator = "rubric-gate-section"
+committed = true
+
+[[view]]
+id = "dashboard-feed"
+title = "Dashboard feed"
+output = ""
+inputs = ["registries/gates.toml"]
+generator = "register::print::capabilities_json"
+xtask_generator = ""
+committed = false
+
+[[view]]
+id = "printed-gate-register"
+title = "Printed gate register"
+output = "docs/delivery/register/REGISTER.md"
+inputs = ["registries/gates.toml"]
+generator = "register::print::print_register"
+xtask_generator = "gate-register-printout"
+committed = true
+
+[[view]]
+id = "printed-counterexample-catalogue"
+title = "Printed counterexample catalogue"
+output = "docs/registers/COUNTEREXAMPLES.md"
+inputs = ["crates/frob-conformance/registry/counterexamples.toml"]
+generator = "catalogue::print"
+xtask_generator = "counterexamples-printout"
+committed = true
+
+[[view]]
+id = "printed-control-registry"
+title = "Printed control registry"
+output = "docs/registers/CONTROLS.md"
+inputs = [
+  "crates/frob-conformance/registry/controls.toml",
+  "crates/frob-conformance/registry/control_history.ndjson",
+]
+generator = "controls::print"
+xtask_generator = "controls-printout"
+committed = true

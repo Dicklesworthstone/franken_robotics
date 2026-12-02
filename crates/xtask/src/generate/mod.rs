@@ -310,6 +310,30 @@ pub const BUILTIN_GENERATORS: &[GeneratorRow] = &[
         mode: GeneratorMode::Regenerate,
         run: routes_not_taken::run_routes_not_taken,
     },
+    GeneratorRow {
+        name: "rubric-gate-section",
+        input_globs: &["registries/gates.toml", "registries/milestones.toml"],
+        output_globs: &[status_table::RUBRIC_STATUS_PATH],
+        mode: GeneratorMode::Regenerate,
+        run: run_rubric_gate_section,
+    },
+    GeneratorRow {
+        name: "counterexamples-printout",
+        input_globs: &[crate::conformance_catalogue::COUNTEREXAMPLES_TOML_PATH],
+        output_globs: &[crate::conformance_catalogue::COUNTEREXAMPLES_PRINTOUT_PATH],
+        mode: GeneratorMode::Regenerate,
+        run: run_counterexamples_printout,
+    },
+    GeneratorRow {
+        name: "controls-printout",
+        input_globs: &[
+            crate::conformance_controls_print::CONTROLS_TOML_PATH,
+            crate::conformance_controls_print::CONTROL_HISTORY_PATH,
+        ],
+        output_globs: &[crate::conformance_controls_print::CONTROLS_PRINTOUT_PATH],
+        mode: GeneratorMode::Regenerate,
+        run: run_controls_printout,
+    },
 ];
 
 // ============================================================================
@@ -1018,12 +1042,13 @@ fn run_honest_status_table(
         message: format!("failed to read registries/gates.toml: {e}"),
         repair: "restore registries/gates.toml".to_owned(),
     })?;
-    let block = status_table::generate_from_toml(&bytes).map_err(|e| GeneratorError {
+    let logs_dir = repo_root.join("docs/delivery/logs");
+    let block = status_table::readme_table_checked(&bytes, &logs_dir).map_err(|e| GeneratorError {
         rule: RULE_STATUS_INVALID,
         subject: e.context.clone(),
         path: "registries/gates.toml".to_owned(),
         message: e.to_string(),
-        repair: "fix the invalid gate row in registries/gates.toml (e.g. provide a measured value for pass)"
+        repair: "fix the invalid gate row in registries/gates.toml or add the resolving pass bead-log line under docs/delivery/logs/"
             .to_owned(),
     })?;
     Ok(GeneratorOutput::Regenerated(vec![GeneratedFile {
@@ -1031,6 +1056,126 @@ fn run_honest_status_table(
         kind: OutputKind::ReadmeStatusBlock,
         marker: ExpectedMarker::ReadmeStatusMarkers,
         bytes: block.into_bytes(),
+    }]))
+}
+
+/// The release rubric gate section (`N38b-20`): `docs/release/STATUS.md` is a pure function of
+/// `registries/gates.toml` and `registries/milestones.toml` (only milestone IDs and names).
+fn run_rubric_gate_section(
+    repo_root: &Path,
+    _inputs: &[PathBuf],
+) -> Result<GeneratorOutput, GeneratorError> {
+    let gates_path = repo_root.join("registries/gates.toml");
+    let gates_bytes = fs::read(&gates_path).map_err(|e| GeneratorError {
+        rule: RULE_MISSING,
+        subject: "rubric-gate-section".to_owned(),
+        path: "registries/gates.toml".to_owned(),
+        message: format!("failed to read registries/gates.toml: {e}"),
+        repair: "restore registries/gates.toml".to_owned(),
+    })?;
+    let milestones_path = repo_root.join("registries/milestones.toml");
+    let milestones_bytes = fs::read(&milestones_path).map_err(|e| GeneratorError {
+        rule: RULE_MISSING,
+        subject: "rubric-gate-section".to_owned(),
+        path: "registries/milestones.toml".to_owned(),
+        message: format!("failed to read registries/milestones.toml: {e}"),
+        repair: "restore registries/milestones.toml".to_owned(),
+    })?;
+    let reg = status_table::parse_gates_toml(&gates_bytes).map_err(|e| GeneratorError {
+        rule: RULE_STATUS_INVALID,
+        subject: e.context.clone(),
+        path: "registries/gates.toml".to_owned(),
+        message: e.to_string(),
+        repair: "fix the invalid gate row in registries/gates.toml".to_owned(),
+    })?;
+    status_table::verify_pass_bead_logs(&reg, &repo_root.join("docs/delivery/logs")).map_err(
+        |e| GeneratorError {
+            rule: RULE_STATUS_INVALID,
+            subject: e.context.clone(),
+            path: "registries/gates.toml".to_owned(),
+            message: e.to_string(),
+            repair: "add a resolving pass bead-log line under docs/delivery/logs/".to_owned(),
+        },
+    )?;
+    let md = status_table::rubric(&gates_bytes, &milestones_bytes).map_err(|e| GeneratorError {
+        rule: RULE_STATUS_INVALID,
+        subject: e.context.clone(),
+        path: "registries/gates.toml".to_owned(),
+        message: e.to_string(),
+        repair: "fix registries/gates.toml or registries/milestones.toml".to_owned(),
+    })?;
+    Ok(GeneratorOutput::Regenerated(vec![GeneratedFile {
+        rel_path: status_table::RUBRIC_STATUS_PATH.to_owned(),
+        kind: OutputKind::WholeFile,
+        marker: ExpectedMarker::LinePrefix("<!-- @generated"),
+        bytes: md.into_bytes(),
+    }]))
+}
+
+/// The printed counterexample catalogue (`N38b-20`): `docs/registers/COUNTEREXAMPLES.md`.
+fn run_counterexamples_printout(
+    repo_root: &Path,
+    _inputs: &[PathBuf],
+) -> Result<GeneratorOutput, GeneratorError> {
+    let rel = crate::conformance_catalogue::COUNTEREXAMPLES_TOML_PATH;
+    let bytes = fs::read(repo_root.join(rel)).map_err(|e| GeneratorError {
+        rule: RULE_MISSING,
+        subject: "counterexamples-printout".to_owned(),
+        path: rel.to_owned(),
+        message: format!("failed to read {rel}: {e}"),
+        repair: format!("restore {rel}"),
+    })?;
+    let md = crate::conformance_catalogue::print(&bytes).map_err(|e| GeneratorError {
+        rule: RULE_DIFFERS,
+        subject: e.context.clone(),
+        path: rel.to_owned(),
+        message: e.to_string(),
+        repair: format!("fix malformed entries in {rel}"),
+    })?;
+    Ok(GeneratorOutput::Regenerated(vec![GeneratedFile {
+        rel_path: crate::conformance_catalogue::COUNTEREXAMPLES_PRINTOUT_PATH.to_owned(),
+        kind: OutputKind::WholeFile,
+        marker: ExpectedMarker::LinePrefix("<!-- @generated"),
+        bytes: md.into_bytes(),
+    }]))
+}
+
+/// The printed negative-control registry (`N38b-20`): `docs/registers/CONTROLS.md`.
+fn run_controls_printout(
+    repo_root: &Path,
+    _inputs: &[PathBuf],
+) -> Result<GeneratorOutput, GeneratorError> {
+    let controls_rel = crate::conformance_controls_print::CONTROLS_TOML_PATH;
+    let history_rel = crate::conformance_controls_print::CONTROL_HISTORY_PATH;
+    let controls_bytes = fs::read(repo_root.join(controls_rel)).map_err(|e| GeneratorError {
+        rule: RULE_MISSING,
+        subject: "controls-printout".to_owned(),
+        path: controls_rel.to_owned(),
+        message: format!("failed to read {controls_rel}: {e}"),
+        repair: format!("restore {controls_rel}"),
+    })?;
+    let history_bytes = fs::read(repo_root.join(history_rel)).map_err(|e| GeneratorError {
+        rule: RULE_MISSING,
+        subject: "controls-printout".to_owned(),
+        path: history_rel.to_owned(),
+        message: format!("failed to read {history_rel}: {e}"),
+        repair: format!("restore {history_rel}"),
+    })?;
+    let md =
+        crate::conformance_controls_print::print(&controls_bytes, &history_bytes).map_err(|e| {
+            GeneratorError {
+                rule: RULE_DIFFERS,
+                subject: e.context.clone(),
+                path: controls_rel.to_owned(),
+                message: e.to_string(),
+                repair: format!("fix malformed entries in {controls_rel} or {history_rel}"),
+            }
+        })?;
+    Ok(GeneratorOutput::Regenerated(vec![GeneratedFile {
+        rel_path: crate::conformance_controls_print::CONTROLS_PRINTOUT_PATH.to_owned(),
+        kind: OutputKind::WholeFile,
+        marker: ExpectedMarker::LinePrefix("<!-- @generated"),
+        bytes: md.into_bytes(),
     }]))
 }
 

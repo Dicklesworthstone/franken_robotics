@@ -70,9 +70,11 @@ compile_error!(
 pub mod admission;
 pub mod bets;
 pub mod cards;
+pub mod catalogue;
 pub mod compendium;
 pub mod control_runner;
 pub mod controls;
+pub mod controls_print;
 pub mod design_golden;
 pub mod e2e;
 pub mod ev_matrix;

@@ -48,8 +48,14 @@ pub use milestones::{
     threshold_cites_weeks,
 };
 pub use print::{
-    REGISTER_PRINTOUT_PATH, RegisterKill, RegisterPart, RegisterRow, RegisterView,
-    first_differing_line, parse_register_view, print_register, print_register_bytes,
+    CAPABILITIES_GATES_SCHEMA, CapabilityGateEntry, DemotedMeta, GENERATED_VIEWS_PATH,
+    GENERATED_VIEWS_SCHEMA, GateAmendment, GeneratedViewSpec, GeneratedViewsRegistry,
+    KillDecisionEntry, KillGateRow, REGISTER_PRINTOUT_PATH, RUBRIC_STATUS_MARKER,
+    RUBRIC_STATUS_PATH, RegisterKill, RegisterPart, RegisterRow, RegisterView,
+    apply_decisions_to_registry, apply_decisions_to_view, capabilities_feed, capabilities_json,
+    contains_forbidden_verified_word, first_differing_line, parse_generated_registry,
+    parse_register_view, print_register, print_register_bytes, readme_table, readme_table_checked,
+    rubric, verify_pass_bead_logs,
 };
 pub use row::{
     BaseDocument, BaseKind, BaseRowError, Claim, GATES_SCHEMA, GateBase, KILL_FORBIDDEN_FIELDS,

@@ -11,6 +11,9 @@
 //! - `e2e`: `std`-only end-to-end log tooling (`STD-E2E`).
 //! - `exit`: milestone exit tooling and open-question register (`registries/open.toml`, `N41-03`).
 //! - `gates_v0`: v0 reader for `registries/gates.toml` (`frob.gates/1`, `BD-025`).
+//! - `goals`: program goal register (`registries/goals.toml`, `frob.goals/1`, `GOAL-01`..`GOAL-43`),
+//!   traceability validator, pure D0 status computation (`goals::status`), and README goal-status
+//!   block generator (`goals::print::goal_table`) (`N00-22`, §6.1).
 //! - `hypotheses`: hypothesis verdict register (`registry/hypotheses.toml`, `frob.hypothesis/1`),
 //!   append-only change rule, wording lint, scope binding, open disagreements, and
 //!   `frob.prove.effects.out/1` certificate-effect read-out (`N00-10`).
@@ -83,6 +86,7 @@ pub mod e2e;
 pub mod ev_matrix;
 pub mod exit;
 pub mod gates_v0;
+pub mod goals;
 pub mod hypotheses;
 pub mod identifiers;
 pub mod incumbent_audit;

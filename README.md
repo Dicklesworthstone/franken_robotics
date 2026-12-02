@@ -708,6 +708,58 @@ The thirty-seven program bets below are generated from `crates/frob-conformance/
 Bets summary: 39 bets (untested: 39, held: 0, held-in-part: 0, falsified: 0, gate-failed-short: 0)
 <!-- bets:end -->
 
+The forty-three program goals below are generated from `registries/goals.toml` and `registries/gates.toml` by `cargo xtask check-generated --write` (N00-22).
+
+<!-- goals:begin -->
+| Goal | Tier | Subsystems | Gates | Status | Text / Active Fallback |
+|---|---|---|---|---|---|
+| `GOAL-01` | S | Kinesis | `GATE-KIN-01`, `GATE-KIN-02`, `GATE-KIN-04` | open | Simulate articulated robots with contact at referee quality on the CPU, built on FrankenSim, with a transactional, event-located step |
+| `GOAL-02` | S | Kinesis, Spark | `GATE-SPARK-03`, `GATE-SPARK-04`, `GATE-KIN-03` | open | Simulate thousands of worlds per device on CUDA and on Metal from one kernel source, at parity with published incumbent throughput on the same hardware |
+| `GOAL-03` | S | Skeleton | `GATE-SKEL-01`, `GATE-SKEL-03` | open | Support legged robots: quadrupeds, hexapods and other multi-legged layouts, bipeds and humanoids |
+| `GOAL-04` | S | Traction | `GATE-TRAC-01`, `GATE-TRAC-08` | open | Support wheeled robots (differential, Ackermann, omnidirectional), tracked robots, and hybrids such as wheel-legs and stair-climbing wheel clusters |
+| `GOAL-05` | S | Habitat | `GATE-HAB-01`, `GATE-ARENA-01`, `GATE-TRAC-08` | open | Provide terrain: slopes, stairs, gaps, stepping stones, rubble, and soft ground |
+| `GOAL-06` | S | Habitat | `GATE-HAB-02` | open | Provide interiors as seven archetypes from one grammar system: homes, apartments, offices, warehouses, manufacturing plants, retail stores, commercial kitchens, generated from grammars and ingested from scans. Generators for homes, kitchens, retail stores and warehouses exist elsewhere; none was found for manufacturing plants or commercial kitchens |
+| `GOAL-07` | S | Marrow | `GATE-MARROW-01`, `GATE-MARROW-02`, `GATE-LEMMA-00` | open | Formulate design, simulation and control in Lie theory and abstract algebra, with every construction load-bearing |
+| `GOAL-08` | S | Airlock, suite | `INT-FSIM-01`, `INT-TOOLCHAIN-01`, `INT-FMCP-01`, `INT-ASUP-01` | open | Use FrankenSim, FrankenTorch, FrankenNumpy, FrankenSymPy, FrankenLean and fastmcp_rust for what each can really do today, and do the rest as upstream work items in their repositories |
+| `GOAL-09` | S | Atelier, Tether | `GATE-TETHER-01`, `GATE-TETHER-13` | open | Give agents a design studio: typed designs, typed edits, static analysis, simulation, comparison, telemetry, optimization |
+| `GOAL-10` | S | Chronicle | `GATE-SPARK-01`, `GATE-SPARK-02`, `GATE-SPARK-15`, `GATE-CHRON-01`, `GATE-CHRON-02` | open | Make any world reproducible: re-run any world alone on the CPU from its address, bit for bit where the device reaches class D1, and independent of the batch it ran in. A hypothesis until GATE-SPARK-01, GATE-SPARK-02 and the batch-composition invariance test pass |
+| `GOAL-11` | S | Chronicle | `GATE-CHRON-03` | open | Account for energy: a per-actuator and per-contact balance in which every joule that enters a rollout is attributed to where it went, closing to a stated residual |
+| `GOAL-12` | S | Sinew | `GATE-SINEW-01`, `GATE-SINEW-04`, `GATE-SINEW-05`, `GATE-SINEW-07` | open | Model actuators honestly: torque-speed and voltage limits, reflected inertia, friction, joint stiction and backlash, delay, heating, battery sag. This is parity with the best incumbent actuator models and is not claimed as new |
+| `GOAL-13` | S | Reflex | `GATE-REFLEX-01`, `GATE-REFLEX-02` | open | Synthesize a baseline estimator and controller for any well-formed design, per morphology class, in seconds, with no per-robot cost tuning |
+| `GOAL-14` | S | Cortex | `GATE-CORTEX-01`, `GATE-CORTEX-03`, `GATE-CORTEX-05` | open | Train policies on device with PPO first, with correct gym semantics (explicit reset with the final observation preserved; termination distinguished from truncation; the likelihood of the applied action), and with equivariance available where robot, sensors and task share a symmetry |
+| `GOAL-15` | S | Arena, Atelier | `GATE-ATEL-04` | open | Compare designs on common world addresses under one of two declared study types, anytime-valid e-processes or fixed-n exact tests, never mixed inside one study |
+| `GOAL-16` | S | Kinesis, Cortex, Atelier | `GATE-FID-02`, `GATE-FID-05`, `GATE-CORTEX-04` | open | Detect results that depend on simulator artifacts or on model form before they are reported: promotion between tiers, exploit detectors, a model-form rank check, a work–energy audit of the simulator |
+| `GOAL-17` | S | Lemma | `GATE-LEMMA-01` | open | Attach offline-checkable certificates of algebraic identities to derived kernels and to selected safety claims |
+| `GOAL-18` | S | Tether | `GATE-TETHER-02`, `GATE-TETHER-03` | open | Expose everything through one verb registry that generates the CLI, the MCP tools (built on fastmcp_rust), the schemas and the documentation. Every verb carries a compute budget, provenance and a typed refusal |
+| `GOAL-19` | S | Sensorium | `GATE-SENS-01`, `GATE-SENS-06`, `GATE-SENS-07`, `GATE-SENS-14` | open | Simulate the sensors a robot would carry, with the ways real ones fail: encoders, IMU, force and contact, depth, lidar, height scans, and cameras with exposure and rolling-shutter timing |
+| `GOAL-20` | S | Spark, Gauntlet | `GATE-SPARK-15`, `GATE-SPARK-16` | open | State determinism as a class on every result, and test it |
+| `GOAL-21` | F | Augur | `GATE-AUGUR-02`, `GATE-AUGUR-03`, `GATE-AUGUR-05` | open | Answer mission queries over design families: inner and outer design sets with witnesses, exclusions with impossibility witnesses, unresolved cells, and the next experiment |
+| `GOAL-22` | S within one topology, F across topologies | Phylum | `GATE-PHYLUM-02`, `GATE-PHYLUM-03` | open | Run many different robots in one batch: per-world model variants inside padded capacities and size buckets, with no recompilation per design |
+| `GOAL-23` | F | Cortex | `GATE-CORTEX-11`, `GATE-CORTEX-12`, `GATE-CORTEX-13` | open | Decide most designs without per-design training: family policies per morphology class and inheritance along lineage edges, each admitted by measured rank agreement |
+| `GOAL-24` | S | Arena | `GATE-QUAL-01`, `GATE-QUAL-02` | open | Qualify a result so that the error rate holds across an agent's adaptive retries: a blinded lane on fresh sealed world clusters |
+| `GOAL-25` | S | Arena | `GATE-ARENA-03`, `GATE-ARENA-09` | open | State missions as requirements: a bounded-time requirement language as the acceptance metric and as a falsification score, beside the reward terms that training keeps |
+| `GOAL-26` | F | Nemesis | `GATE-NEMESIS-02`, `GATE-NEMESIS-03` | open | Search for the worlds that break a design, inside legality bounds and with a solvability witness, and reduce each failure to a minimal counterexample world |
+| `GOAL-27` | S | Nemesis | `GATE-NEMESIS-04` | open | Bound rare failure rates with valid estimators, keeping exploration apart from certification |
+| `GOAL-28` | S | Autopsy | `GATE-AUTOPSY-03` | open | Explain a failure by intervention on forked replays, with a stability figure on every attribution |
+| `GOAL-29` | S | Atelier, Chronicle | `GATE-ATEL-11`, `GATE-AUGUR-12` | open | Say which verdicts survive an edit, memoize everything downstream of identity, and never return a stale verdict |
+| `GOAL-30` | S | Sensorium | `GATE-SENS-04`, `GATE-SENS-05` | open | Treat time as part of the model: rational periods with phase accumulators, seven distinct instants per sample, and packet queues in every checkpoint |
+| `GOAL-31` | F | Sensorium, Atelier | `GATE-SENS-08`, `GATE-SENS-09`, `GATE-SENS-10` | open | Treat sensing as part of feasibility and of symmetry: observation-alias witnesses that show when no policy on the present sensors can succeed, observability analysis, and the observation-preserving subgroup |
+| `GOAL-32` | F | Habitat | `GATE-HAB-10`, `GATE-HAB-11` | open | Make the world a design variable: clearance complexes that return a route witness or an impossibility cut, and a priced retrofit catalogue that shares one budget with robot edits |
+| `GOAL-33` | S core; F and M behind flags | Traction, Habitat | `GATE-TRAC-05`, `GATE-HAB-06`, `GATE-HAB-07`, `GATE-HAB-08` | open | Model worlds that the robot changes: a film-friction law and rigid proxies in the core; advected films, slosh, cables and cloth behind flags |
+| `GOAL-34` | F | Reflex, Lemma | `GATE-SHIELD-01`, `GATE-SHIELD-03` | open | Offer a safety tier that survives contact uncertainty: energy budgets and runtime shields, classed Tested |
+| `GOAL-35` | F | Reflex | `GATE-GAIT-01`, `GATE-GAIT-03` | open | Treat gaits as orbits and skills as artifacts: orbit analysis with continuation in design parameters as a screening rung, and skill artifacts that carry an infeasibility witness when a body cannot produce a task wrench |
+| `GOAL-36` | F | Augur | `GATE-AUGUR-17`, `GATE-AUGUR-18` | open | Synthesize, not only analyze: bounded exact linkage synthesis and trajectory optimization with design variables |
+| `GOAL-37` | F | Ground | `GATE-GROUND-06`, `GATE-GROUND-10` | open | Calibrate against reality: predictions frozen before comparison, identification from imported measurements, reality bands inside a calibrated family and a refusal outside it |
+| `GOAL-38` | F | Foundry | `GATE-FOUNDRY-08`, `GATE-FOUNDRY-09`, `GATE-FOUNDRY-10` | open | Produce manufacturable output: structure, tolerance and fatigue analysis and a build packet, every artifact flagged as authorizing nothing |
+| `GOAL-39` | S | Lemma, frob-core | `GATE-SAFE-01`, `GATE-SAFE-08`, `GATE-LEMMA-04` | open | Carry every result as a claim product, and every family claim in a portable bundle that an independent offline auditor re-checks |
+| `GOAL-40` | S | Gauntlet, Cortex | `GATE-TENFOLD-06`, `GATE-TENFOLD-07`, `GATE-CORTEX-16` | open | Measure the product against the strongest composed rival, with a phase ledger for both arms, and let rival learning stacks drive this environment through a Gymnasium-compatible adapter |
+| `GOAL-41` | F | Spark | `GATE-SPARK-13` | open | Use the two machines for what each is good at, with only seeds, weights and receipts crossing between them |
+| `GOAL-42` | S | Tether | `GATE-TETHER-14` | open | Give people a view of what agents see: a terminal dashboard, a viewer with physical overlays, and self-contained replay pages |
+| `GOAL-43` | F and M | Kinesis, Traction, Habitat, Foundry | `GATE-HAB-07`, `GATE-HAB-08`, `GATE-FOUNDRY-11`, `GATE-FOUNDRY-12`, `GATE-AUGUR-24` | open | Keep frontier physics and frontier outputs available without putting them on the critical path: Cosserat rods and cables, cloth, slosh, coupled multiphysics islands, a rotor port, tactile hands, firmware export, lifecycle compression, facility co-design and multi-robot handoff |
+
+Goals summary: 43 goals (open: 43, met: 0, met-by-fallback: 0, withdrawn: 0)
+<!-- goals:end -->
+
 ---
 
 ## TL;DR

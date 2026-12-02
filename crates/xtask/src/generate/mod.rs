@@ -11,6 +11,8 @@
 pub mod admission_doc;
 pub mod ev_matrix;
 pub mod glossary;
+#[path = "../../../frob-conformance/src/goals.rs"]
+pub mod goals;
 pub mod routes_not_taken;
 pub mod sources_summary;
 
@@ -74,6 +76,8 @@ pub enum OutputKind {
     ReadmeStatusBlock,
     /// Only the block between `<!-- bets:begin -->` and `<!-- bets:end -->` in `rel_path`.
     ReadmeBetsBlock,
+    /// Only the block between `<!-- goals:begin -->` and `<!-- goals:end -->` in `rel_path`.
+    ReadmeGoalsBlock,
     /// Only the block between `<!-- sources-summary:begin -->` and `<!-- sources-summary:end -->` in `rel_path`.
     SourcesSummaryBlock,
 }
@@ -89,6 +93,8 @@ pub enum ExpectedMarker {
     ReadmeStatusMarkers,
     /// Markdown file carrying `<!-- bets:begin -->` and `<!-- bets:end -->` markers.
     ReadmeBetsMarkers,
+    /// Markdown file carrying `<!-- goals:begin -->` and `<!-- goals:end -->` markers.
+    ReadmeGoalsMarkers,
     /// Markdown file carrying `<!-- sources-summary:begin -->` and `<!-- sources-summary:end -->` markers.
     SourcesSummaryMarkers,
     /// `DEPENDENCY_ADMISSION.md` carrying the BD-002 header and `## Admission Status Table`.
@@ -240,6 +246,13 @@ pub const BUILTIN_GENERATORS: &[GeneratorRow] = &[
         output_globs: &["README.md"],
         mode: GeneratorMode::Regenerate,
         run: run_bets_table,
+    },
+    GeneratorRow {
+        name: "goals-table",
+        input_globs: &["registries/goals.toml", "registries/gates.toml"],
+        output_globs: &["README.md"],
+        mode: GeneratorMode::Regenerate,
+        run: run_goals_table,
     },
     GeneratorRow {
         name: "gate-register-printout",
@@ -1830,6 +1843,55 @@ fn run_bets_table(
         rel_path: "README.md".to_owned(),
         kind: OutputKind::ReadmeBetsBlock,
         marker: ExpectedMarker::ReadmeBetsMarkers,
+        bytes: block.into_bytes(),
+    }]))
+}
+
+// ============================================================================
+// Row 13: goals-table (`N00-22`, §6.1 -> `README.md` `<!-- goals:begin -->`)
+// ============================================================================
+
+fn run_goals_table(
+    repo_root: &Path,
+    _inputs: &[PathBuf],
+) -> Result<GeneratorOutput, GeneratorError> {
+    let goals_rel = goals::GOALS_REGISTRY_PATH;
+    let gates_rel = goals::GATES_REGISTRY_PATH;
+    let goals_path = repo_root.join(goals_rel);
+    let readme_path = repo_root.join("README.md");
+    let readme_has_marker = fs::read_to_string(&readme_path)
+        .ok()
+        .is_some_and(|text| text.contains(goals::README_GOALS_BEGIN));
+    if !goals_path.is_file() && !readme_has_marker {
+        return Ok(GeneratorOutput::Regenerated(Vec::new()));
+    }
+    let goals_bytes = fs::read(&goals_path).map_err(|e| GeneratorError {
+        rule: RULE_MISSING,
+        subject: "goals-table".to_owned(),
+        path: goals_rel.to_owned(),
+        message: format!("failed to read {goals_rel}: {e}"),
+        repair: "restore registries/goals.toml".to_owned(),
+    })?;
+    let gates_bytes = fs::read(repo_root.join(gates_rel)).map_err(|e| GeneratorError {
+        rule: RULE_MISSING,
+        subject: "goals-table".to_owned(),
+        path: gates_rel.to_owned(),
+        message: format!("failed to read {gates_rel}: {e}"),
+        repair: "restore registries/gates.toml".to_owned(),
+    })?;
+    let block = goals::print::goal_table_bytes(&goals_bytes, &gates_bytes).map_err(|e| {
+        GeneratorError {
+            rule: RULE_DIFFERS,
+            subject: "goals-table".to_owned(),
+            path: goals_rel.to_owned(),
+            message: e.to_string(),
+            repair: "fix registries/goals.toml and registries/gates.toml so they conform to frob.goals/1 and frob.gates/1".to_owned(),
+        }
+    })?;
+    Ok(GeneratorOutput::Regenerated(vec![GeneratedFile {
+        rel_path: "README.md".to_owned(),
+        kind: OutputKind::ReadmeGoalsBlock,
+        marker: ExpectedMarker::ReadmeGoalsMarkers,
         bytes: block.into_bytes(),
     }]))
 }

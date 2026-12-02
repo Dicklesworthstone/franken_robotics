@@ -1,0 +1,443 @@
+# Program goal register (`N00-22`, §6.1, `GOAL-01`..`GOAL-43`).
+#
+# Each goal records its tier, owning subsystems, demonstrating gates, North-Star
+# scenarios, linked bets, and first milestone. Status is never stored here: it
+# is computed deterministically (D0) from `registries/gates.toml` by
+# `frob_conformance::goals::status(&Goal, &Register)`. A goal leaves the
+# register only through `withdrawn_by = "docs/adr/..."`.
+#
+# Initial traces are a floor from `N00-22` (with `GOAL-33` extended by
+# `GATE-HAB-07` and `GATE-HAB-08` so its F/M flags trace directly to the
+# `KILL-ADVECT` and `KILL-SLOSH` kill rows per `N00-22` step 2).
+
+schema = "frob.goals/1"
+
+[[goal]]
+id = "GOAL-01"
+text = "Simulate articulated robots with contact at referee quality on the CPU, built on FrankenSim, with a transactional, event-located step"
+tier = "S"
+subsystems = ["Kinesis"]
+gates = ["GATE-KIN-01", "GATE-KIN-02", "GATE-KIN-04"]
+scenarios = []
+bets = []
+first_milestone = "M1"
+
+[[goal]]
+id = "GOAL-02"
+text = "Simulate thousands of worlds per device on CUDA and on Metal from one kernel source, at parity with published incumbent throughput on the same hardware"
+tier = "S"
+subsystems = ["Kinesis", "Spark"]
+gates = ["GATE-SPARK-03", "GATE-SPARK-04", "GATE-KIN-03"]
+scenarios = []
+bets = ["BET-01", "BET-09"]
+first_milestone = "M2"
+
+[[goal]]
+id = "GOAL-03"
+text = "Support legged robots: quadrupeds, hexapods and other multi-legged layouts, bipeds and humanoids"
+tier = "S"
+subsystems = ["Skeleton"]
+gates = ["GATE-SKEL-01", "GATE-SKEL-03"]
+scenarios = []
+bets = []
+first_milestone = "M1"
+
+[[goal]]
+id = "GOAL-04"
+text = "Support wheeled robots (differential, Ackermann, omnidirectional), tracked robots, and hybrids such as wheel-legs and stair-climbing wheel clusters"
+tier = "S"
+subsystems = ["Traction"]
+gates = ["GATE-TRAC-01", "GATE-TRAC-08"]
+scenarios = ["NS-08"]
+bets = []
+first_milestone = "M1"
+
+[[goal]]
+id = "GOAL-05"
+text = "Provide terrain: slopes, stairs, gaps, stepping stones, rubble, and soft ground"
+tier = "S"
+subsystems = ["Habitat"]
+gates = ["GATE-HAB-01", "GATE-ARENA-01", "GATE-TRAC-08"]
+scenarios = ["NS-08"]
+bets = []
+first_milestone = "M2"
+
+[[goal]]
+id = "GOAL-06"
+text = "Provide interiors as seven archetypes from one grammar system: homes, apartments, offices, warehouses, manufacturing plants, retail stores, commercial kitchens, generated from grammars and ingested from scans. Generators for homes, kitchens, retail stores and warehouses exist elsewhere; none was found for manufacturing plants or commercial kitchens"
+tier = "S"
+subsystems = ["Habitat"]
+gates = ["GATE-HAB-02"]
+scenarios = ["NS-04"]
+bets = []
+first_milestone = "M3"
+
+[[goal]]
+id = "GOAL-07"
+text = "Formulate design, simulation and control in Lie theory and abstract algebra, with every construction load-bearing"
+tier = "S"
+subsystems = ["Marrow"]
+gates = ["GATE-MARROW-01", "GATE-MARROW-02", "GATE-LEMMA-00"]
+scenarios = []
+bets = []
+first_milestone = "M0"
+
+[[goal]]
+id = "GOAL-08"
+text = "Use FrankenSim, FrankenTorch, FrankenNumpy, FrankenSymPy, FrankenLean and fastmcp_rust for what each can really do today, and do the rest as upstream work items in their repositories"
+tier = "S"
+subsystems = ["Airlock", "suite"]
+gates = ["INT-FSIM-01", "INT-TOOLCHAIN-01", "INT-FMCP-01", "INT-ASUP-01"]
+scenarios = []
+bets = ["BET-04"]
+first_milestone = "M0"
+
+[[goal]]
+id = "GOAL-09"
+text = "Give agents a design studio: typed designs, typed edits, static analysis, simulation, comparison, telemetry, optimization"
+tier = "S"
+subsystems = ["Atelier", "Tether"]
+gates = ["GATE-TETHER-01", "GATE-TETHER-13"]
+scenarios = ["NS-06"]
+bets = []
+first_milestone = "M3"
+
+[[goal]]
+id = "GOAL-10"
+text = "Make any world reproducible: re-run any world alone on the CPU from its address, bit for bit where the device reaches class D1, and independent of the batch it ran in. A hypothesis until GATE-SPARK-01, GATE-SPARK-02 and the batch-composition invariance test pass"
+tier = "S"
+subsystems = ["Chronicle"]
+gates = ["GATE-SPARK-01", "GATE-SPARK-02", "GATE-SPARK-15", "GATE-CHRON-01", "GATE-CHRON-02"]
+scenarios = ["NS-02"]
+bets = ["BET-02"]
+first_milestone = "M0"
+
+[[goal]]
+id = "GOAL-11"
+text = "Account for energy: a per-actuator and per-contact balance in which every joule that enters a rollout is attributed to where it went, closing to a stated residual"
+tier = "S"
+subsystems = ["Chronicle"]
+gates = ["GATE-CHRON-03"]
+scenarios = []
+bets = []
+first_milestone = "M1"
+
+[[goal]]
+id = "GOAL-12"
+text = "Model actuators honestly: torque-speed and voltage limits, reflected inertia, friction, joint stiction and backlash, delay, heating, battery sag. This is parity with the best incumbent actuator models and is not claimed as new"
+tier = "S"
+subsystems = ["Sinew"]
+gates = ["GATE-SINEW-01", "GATE-SINEW-04", "GATE-SINEW-05", "GATE-SINEW-07"]
+scenarios = []
+bets = []
+first_milestone = "M1"
+
+[[goal]]
+id = "GOAL-13"
+text = "Synthesize a baseline estimator and controller for any well-formed design, per morphology class, in seconds, with no per-robot cost tuning"
+tier = "S"
+subsystems = ["Reflex"]
+gates = ["GATE-REFLEX-01", "GATE-REFLEX-02"]
+scenarios = []
+bets = ["BET-06"]
+first_milestone = "M1"
+
+[[goal]]
+id = "GOAL-14"
+text = "Train policies on device with PPO first, with correct gym semantics (explicit reset with the final observation preserved; termination distinguished from truncation; the likelihood of the applied action), and with equivariance available where robot, sensors and task share a symmetry"
+tier = "S"
+subsystems = ["Cortex"]
+gates = ["GATE-CORTEX-01", "GATE-CORTEX-03", "GATE-CORTEX-05"]
+scenarios = []
+bets = ["BET-07", "BET-30"]
+first_milestone = "M2"
+
+[[goal]]
+id = "GOAL-15"
+text = "Compare designs on common world addresses under one of two declared study types, anytime-valid e-processes or fixed-n exact tests, never mixed inside one study"
+tier = "S"
+subsystems = ["Arena", "Atelier"]
+gates = ["GATE-ATEL-04"]
+scenarios = ["NS-03"]
+bets = []
+first_milestone = "M3"
+
+[[goal]]
+id = "GOAL-16"
+text = "Detect results that depend on simulator artifacts or on model form before they are reported: promotion between tiers, exploit detectors, a model-form rank check, a work–energy audit of the simulator"
+tier = "S"
+subsystems = ["Kinesis", "Cortex", "Atelier"]
+gates = ["GATE-FID-02", "GATE-FID-05", "GATE-CORTEX-04"]
+scenarios = ["NS-09"]
+bets = ["BET-03"]
+first_milestone = "M3"
+
+[[goal]]
+id = "GOAL-17"
+text = "Attach offline-checkable certificates of algebraic identities to derived kernels and to selected safety claims"
+tier = "S"
+subsystems = ["Lemma"]
+gates = ["GATE-LEMMA-01"]
+scenarios = ["NS-11"]
+bets = ["BET-11"]
+first_milestone = "M5"
+
+[[goal]]
+id = "GOAL-18"
+text = "Expose everything through one verb registry that generates the CLI, the MCP tools (built on fastmcp_rust), the schemas and the documentation. Every verb carries a compute budget, provenance and a typed refusal"
+tier = "S"
+subsystems = ["Tether"]
+gates = ["GATE-TETHER-02", "GATE-TETHER-03"]
+scenarios = []
+bets = []
+first_milestone = "M0"
+
+[[goal]]
+id = "GOAL-19"
+text = "Simulate the sensors a robot would carry, with the ways real ones fail: encoders, IMU, force and contact, depth, lidar, height scans, and cameras with exposure and rolling-shutter timing"
+tier = "S"
+subsystems = ["Sensorium"]
+gates = ["GATE-SENS-01", "GATE-SENS-06", "GATE-SENS-07", "GATE-SENS-14"]
+scenarios = []
+bets = []
+first_milestone = "M2"
+
+[[goal]]
+id = "GOAL-20"
+text = "State determinism as a class on every result, and test it"
+tier = "S"
+subsystems = ["Spark", "Gauntlet"]
+gates = ["GATE-SPARK-15", "GATE-SPARK-16"]
+scenarios = []
+bets = ["BET-02"]
+first_milestone = "M2"
+
+[[goal]]
+id = "GOAL-21"
+text = "Answer mission queries over design families: inner and outer design sets with witnesses, exclusions with impossibility witnesses, unresolved cells, and the next experiment"
+tier = "F"
+subsystems = ["Augur"]
+gates = ["GATE-AUGUR-02", "GATE-AUGUR-03", "GATE-AUGUR-05"]
+scenarios = ["NS-13", "NS-22"]
+bets = ["BET-19"]
+first_milestone = "M1"
+
+[[goal]]
+id = "GOAL-22"
+text = "Run many different robots in one batch: per-world model variants inside padded capacities and size buckets, with no recompilation per design"
+tier = "S within one topology, F across topologies"
+subsystems = ["Phylum"]
+gates = ["GATE-PHYLUM-02", "GATE-PHYLUM-03"]
+scenarios = ["NS-14"]
+bets = ["BET-18"]
+first_milestone = "M2"
+
+[[goal]]
+id = "GOAL-23"
+text = "Decide most designs without per-design training: family policies per morphology class and inheritance along lineage edges, each admitted by measured rank agreement"
+tier = "F"
+subsystems = ["Cortex"]
+gates = ["GATE-CORTEX-11", "GATE-CORTEX-12", "GATE-CORTEX-13"]
+scenarios = ["NS-19"]
+bets = ["BET-15", "BET-16", "BET-17"]
+first_milestone = "M3"
+
+[[goal]]
+id = "GOAL-24"
+text = "Qualify a result so that the error rate holds across an agent's adaptive retries: a blinded lane on fresh sealed world clusters"
+tier = "S"
+subsystems = ["Arena"]
+gates = ["GATE-QUAL-01", "GATE-QUAL-02"]
+scenarios = ["NS-17"]
+bets = ["BET-21"]
+first_milestone = "M3"
+
+[[goal]]
+id = "GOAL-25"
+text = "State missions as requirements: a bounded-time requirement language as the acceptance metric and as a falsification score, beside the reward terms that training keeps"
+tier = "S"
+subsystems = ["Arena"]
+gates = ["GATE-ARENA-03", "GATE-ARENA-09"]
+scenarios = []
+bets = ["BET-24"]
+first_milestone = "M1"
+
+[[goal]]
+id = "GOAL-26"
+text = "Search for the worlds that break a design, inside legality bounds and with a solvability witness, and reduce each failure to a minimal counterexample world"
+tier = "F"
+subsystems = ["Nemesis"]
+gates = ["GATE-NEMESIS-02", "GATE-NEMESIS-03"]
+scenarios = ["NS-15"]
+bets = ["BET-22"]
+first_milestone = "M3"
+
+[[goal]]
+id = "GOAL-27"
+text = "Bound rare failure rates with valid estimators, keeping exploration apart from certification"
+tier = "S"
+subsystems = ["Nemesis"]
+gates = ["GATE-NEMESIS-04"]
+scenarios = []
+bets = ["BET-32"]
+first_milestone = "M3"
+
+[[goal]]
+id = "GOAL-28"
+text = "Explain a failure by intervention on forked replays, with a stability figure on every attribution"
+tier = "S"
+subsystems = ["Autopsy"]
+gates = ["GATE-AUTOPSY-03"]
+scenarios = ["NS-16"]
+bets = ["BET-23"]
+first_milestone = "M3"
+
+[[goal]]
+id = "GOAL-29"
+text = "Say which verdicts survive an edit, memoize everything downstream of identity, and never return a stale verdict"
+tier = "S"
+subsystems = ["Atelier", "Chronicle"]
+gates = ["GATE-ATEL-11", "GATE-AUGUR-12"]
+scenarios = []
+bets = ["BET-33"]
+first_milestone = "M1"
+
+[[goal]]
+id = "GOAL-30"
+text = "Treat time as part of the model: rational periods with phase accumulators, seven distinct instants per sample, and packet queues in every checkpoint"
+tier = "S"
+subsystems = ["Sensorium"]
+gates = ["GATE-SENS-04", "GATE-SENS-05"]
+scenarios = []
+bets = []
+first_milestone = "M1"
+
+[[goal]]
+id = "GOAL-31"
+text = "Treat sensing as part of feasibility and of symmetry: observation-alias witnesses that show when no policy on the present sensors can succeed, observability analysis, and the observation-preserving subgroup"
+tier = "F"
+subsystems = ["Sensorium", "Atelier"]
+gates = ["GATE-SENS-08", "GATE-SENS-09", "GATE-SENS-10"]
+scenarios = []
+bets = []
+first_milestone = "M1"
+
+[[goal]]
+id = "GOAL-32"
+text = "Make the world a design variable: clearance complexes that return a route witness or an impossibility cut, and a priced retrofit catalogue that shares one budget with robot edits"
+tier = "F"
+subsystems = ["Habitat"]
+gates = ["GATE-HAB-10", "GATE-HAB-11"]
+scenarios = ["NS-18"]
+bets = ["BET-37"]
+first_milestone = "M3"
+
+[[goal]]
+id = "GOAL-33"
+text = "Model worlds that the robot changes: a film-friction law and rigid proxies in the core; advected films, slosh, cables and cloth behind flags"
+tier = "S core; F and M behind flags"
+subsystems = ["Traction", "Habitat"]
+gates = ["GATE-TRAC-05", "GATE-HAB-06", "GATE-HAB-07", "GATE-HAB-08"]
+scenarios = []
+bets = ["BET-36"]
+first_milestone = "M3"
+
+[[goal]]
+id = "GOAL-34"
+text = "Offer a safety tier that survives contact uncertainty: energy budgets and runtime shields, classed Tested"
+tier = "F"
+subsystems = ["Reflex", "Lemma"]
+gates = ["GATE-SHIELD-01", "GATE-SHIELD-03"]
+scenarios = ["NS-23"]
+bets = ["BET-25"]
+first_milestone = "M4"
+
+[[goal]]
+id = "GOAL-35"
+text = "Treat gaits as orbits and skills as artifacts: orbit analysis with continuation in design parameters as a screening rung, and skill artifacts that carry an infeasibility witness when a body cannot produce a task wrench"
+tier = "F"
+subsystems = ["Reflex"]
+gates = ["GATE-GAIT-01", "GATE-GAIT-03"]
+scenarios = []
+bets = ["BET-26"]
+first_milestone = "M4"
+
+[[goal]]
+id = "GOAL-36"
+text = "Synthesize, not only analyze: bounded exact linkage synthesis and trajectory optimization with design variables"
+tier = "F"
+subsystems = ["Augur"]
+gates = ["GATE-AUGUR-17", "GATE-AUGUR-18"]
+scenarios = []
+bets = []
+first_milestone = "M4"
+
+[[goal]]
+id = "GOAL-37"
+text = "Calibrate against reality: predictions frozen before comparison, identification from imported measurements, reality bands inside a calibrated family and a refusal outside it"
+tier = "F"
+subsystems = ["Ground"]
+gates = ["GATE-GROUND-06", "GATE-GROUND-10"]
+scenarios = ["NS-21"]
+bets = ["BET-28"]
+first_milestone = "M5"
+
+[[goal]]
+id = "GOAL-38"
+text = "Produce manufacturable output: structure, tolerance and fatigue analysis and a build packet, every artifact flagged as authorizing nothing"
+tier = "F"
+subsystems = ["Foundry"]
+gates = ["GATE-FOUNDRY-08", "GATE-FOUNDRY-09", "GATE-FOUNDRY-10"]
+scenarios = ["NS-20"]
+bets = ["BET-29"]
+first_milestone = "M5"
+
+[[goal]]
+id = "GOAL-39"
+text = "Carry every result as a claim product, and every family claim in a portable bundle that an independent offline auditor re-checks"
+tier = "S"
+subsystems = ["Lemma", "frob-core"]
+gates = ["GATE-SAFE-01", "GATE-SAFE-08", "GATE-LEMMA-04"]
+scenarios = []
+bets = []
+first_milestone = "M1"
+
+[[goal]]
+id = "GOAL-40"
+text = "Measure the product against the strongest composed rival, with a phase ledger for both arms, and let rival learning stacks drive this environment through a Gymnasium-compatible adapter"
+tier = "S"
+subsystems = ["Gauntlet", "Cortex"]
+gates = ["GATE-TENFOLD-06", "GATE-TENFOLD-07", "GATE-CORTEX-16"]
+scenarios = ["NS-24"]
+bets = ["BET-10", "BET-13", "BET-14", "BET-19"]
+first_milestone = "M3"
+
+[[goal]]
+id = "GOAL-41"
+text = "Use the two machines for what each is good at, with only seeds, weights and receipts crossing between them"
+tier = "F"
+subsystems = ["Spark"]
+gates = ["GATE-SPARK-13"]
+scenarios = []
+bets = ["BET-35"]
+first_milestone = "M4"
+
+[[goal]]
+id = "GOAL-42"
+text = "Give people a view of what agents see: a terminal dashboard, a viewer with physical overlays, and self-contained replay pages"
+tier = "S"
+subsystems = ["Tether"]
+gates = ["GATE-TETHER-14"]
+scenarios = []
+bets = []
+first_milestone = "M3"
+
+[[goal]]
+id = "GOAL-43"
+text = "Keep frontier physics and frontier outputs available without putting them on the critical path: Cosserat rods and cables, cloth, slosh, coupled multiphysics islands, a rotor port, tactile hands, firmware export, lifecycle compression, facility co-design and multi-robot handoff"
+tier = "F and M"
+subsystems = ["Kinesis", "Traction", "Habitat", "Foundry"]
+gates = ["GATE-HAB-07", "GATE-HAB-08", "GATE-FOUNDRY-11", "GATE-FOUNDRY-12", "GATE-AUGUR-24"]
+scenarios = []
+bets = ["BET-36"]
+first_milestone = "M6"

@@ -63,3 +63,13 @@ inputs = [
 generator = "controls::print"
 xtask_generator = "controls-printout"
 committed = true
+
+[[view]]
+id = "readme-goals-table"
+title = "README goal-status block"
+output = "README.md"
+block_markers = ["<!-- goals:begin -->", "<!-- goals:end -->"]
+inputs = ["registries/goals.toml", "registries/gates.toml"]
+generator = "goals::print::goal_table"
+xtask_generator = "goals-table"
+committed = true

@@ -856,8 +856,8 @@ fn register_printout_is_a_view() {
     let reg = parse_generated_registry(&gen_bytes).expect("parse generated.toml");
     assert_eq!(
         reg.views.len(),
-        6,
-        "generated.toml must register all 6 views"
+        7,
+        "generated.toml must register all 7 views"
     );
 
     let reg_view = reg

@@ -785,6 +785,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "frob-ground"
+version = "0.0.1"
+dependencies = [
+ "frob-core",
+]
+
+[[package]]
 name = "frob-kernels"
 version = "0.0.1"
 dependencies = [

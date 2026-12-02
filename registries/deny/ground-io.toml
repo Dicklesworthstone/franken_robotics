@@ -1,0 +1,164 @@
+# Device I/O, socket, serial, USB, CAN, EtherCAT, Bluetooth, and HTTP-client
+# dependency denylist for `frob-ground` (N30a-01, INV-GROUND-07, ADR-GROUND-01).
+#
+# Enforced over `frob-ground`'s resolved `--all-features` dependency graph by
+# `xtask check-deps` (`INV-GROUND-07.io-crate`) and independently cross-checked
+# against `cargo tree -p frob-ground --all-features -e normal,build` by
+# `scripts/e2e/ground_firewall.sh`.
+#
+# Written strictly in the `frob-core::registry::toml` subset.
+
+schema = "frob.deny.ground-io/1"
+invariant = "INV-GROUND-07"
+target_crate = "frob-ground"
+
+# Denied package names (exact crate names or trailing `*` prefix globs) and
+# optional feature-gated crate denials (`crate = "...", feature = "..."`).
+
+[[deny]]
+crate = "serialport"
+category = "serial"
+reason = "Direct serial port I/O violates ADR-GROUND-01 (file-in, file-out only)"
+
+[[deny]]
+crate = "serial2"
+category = "serial"
+reason = "Direct serial port I/O violates ADR-GROUND-01"
+
+[[deny]]
+crate = "tokio-serial"
+category = "serial"
+reason = "Async serial port I/O violates ADR-GROUND-01"
+
+[[deny]]
+crate = "mio-serial"
+category = "serial"
+reason = "Non-blocking serial port I/O violates ADR-GROUND-01"
+
+[[deny]]
+crate = "socketcan"
+category = "can"
+reason = "CAN bus device access violates ADR-GROUND-01"
+
+[[deny]]
+crate = "embedded-can"
+category = "can"
+reason = "CAN bus interface violates ADR-GROUND-01"
+
+[[deny]]
+crate = "rusb"
+category = "usb"
+reason = "Direct USB device I/O violates ADR-GROUND-01"
+
+[[deny]]
+crate = "nusb"
+category = "usb"
+reason = "Direct USB device I/O violates ADR-GROUND-01"
+
+[[deny]]
+crate = "libusb1-sys"
+category = "usb"
+reason = "Direct libusb FFI binding violates ADR-GROUND-01"
+
+[[deny]]
+crate = "hidapi"
+category = "usb"
+reason = "Direct USB HID device I/O violates ADR-GROUND-01"
+
+[[deny]]
+crate = "ethercrab"
+category = "ethercat"
+reason = "EtherCAT fieldbus master violates ADR-GROUND-01"
+
+[[deny]]
+crate = "ethercat"
+category = "ethercat"
+reason = "EtherCAT fieldbus binding violates ADR-GROUND-01"
+
+[[deny]]
+crate = "btleplug"
+category = "bluetooth"
+reason = "Bluetooth Low Energy radio access violates ADR-GROUND-01"
+
+[[deny]]
+crate = "bluer"
+category = "bluetooth"
+reason = "Linux BlueZ Bluetooth radio access violates ADR-GROUND-01"
+
+[[deny]]
+crate = "socket2"
+category = "socket"
+reason = "Raw socket creation violates ADR-GROUND-01"
+
+[[deny]]
+crate = "mio"
+category = "socket"
+reason = "OS network/socket reactor violates ADR-GROUND-01"
+
+[[deny]]
+crate = "tokio"
+feature = "net"
+category = "socket"
+reason = "tokio::net socket I/O via feature violates ADR-GROUND-01"
+
+[[deny]]
+crate = "tokio"
+feature = "full"
+category = "socket"
+reason = "tokio full feature enables tokio::net and tokio::process, violating ADR-GROUND-01"
+
+[[deny]]
+crate = "tokio"
+feature = "process"
+category = "socket"
+reason = "tokio::process spawning violates ADR-GROUND-01 and INV-GROUND-07"
+
+[[deny]]
+crate = "reqwest"
+category = "http-client"
+reason = "HTTP client network access violates ADR-GROUND-01"
+
+[[deny]]
+crate = "hyper"
+category = "http-client"
+reason = "HTTP network stack violates ADR-GROUND-01"
+
+[[deny]]
+crate = "hyper-util"
+category = "http-client"
+reason = "HTTP network client utility violates ADR-GROUND-01"
+
+[[deny]]
+crate = "ureq"
+category = "http-client"
+reason = "Blocking HTTP client violates ADR-GROUND-01"
+
+[[deny]]
+crate = "curl"
+category = "http-client"
+reason = "libcurl network client violates ADR-GROUND-01"
+
+[[deny]]
+crate = "isahc"
+category = "http-client"
+reason = "HTTP client violates ADR-GROUND-01"
+
+[[deny]]
+crate = "tungstenite"
+category = "socket"
+reason = "WebSocket client/server violates ADR-GROUND-01"
+
+[[deny]]
+crate = "rumqttc"
+category = "socket"
+reason = "MQTT broker network client violates ADR-GROUND-01"
+
+[[deny]]
+crate = "zenoh"
+category = "socket"
+reason = "Middleware network transport violates ADR-GROUND-01 and NONGOAL-04"
+
+[[deny]]
+crate = "r2r"
+category = "socket"
+reason = "ROS 2 middleware transport violates ADR-GROUND-01 and NONGOAL-04"

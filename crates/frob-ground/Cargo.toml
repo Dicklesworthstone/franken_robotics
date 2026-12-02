@@ -1,0 +1,22 @@
+[package]
+name = "frob-ground"
+version = { workspace = true }
+edition = { workspace = true }
+license-file = { workspace = true }
+repository = { workspace = true }
+authors = { workspace = true }
+publish = false
+description = "Ground calibration against measured reality, real-data admission lane, reality report line, and file-in file-out sim-to-real procedure (N30a-01)."
+
+[package.metadata.frob]
+layer = 5
+rank = 4
+
+[dependencies]
+frob-core = { path = "../frob-core" }
+
+[dev-dependencies]
+frob-core = { path = "../frob-core", features = ["test-support"] }
+
+[lints]
+workspace = true

@@ -1,0 +1,24 @@
+# Machine-readable crate contract for frob-ground (N30a-01, N34-08).
+# Crate tier is Frontier (F); the two Solid parts (real-data admission lane and
+# the `reality:` report line) are labelled in CONTRACT.md so their gates are not
+# read as Frontier pilots.
+
+[crate]
+name = "frob-ground"
+layer = 5
+rank = 4
+plane = "decision"
+determinism = "D0"
+evidence = "Estimated"
+gates = []
+refusals = []
+
+[budgets]
+wall_ms = 50
+memory_mib = 64
+
+[safe_mode]
+on_budget = "refuse:FROB-REF-702"
+on_calibration = "reference-path"
+
+[features]

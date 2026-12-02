@@ -82,422 +82,582 @@ is generated from `registries/gates.toml` by `cargo xtask check-generated --writ
 say what a gate has recorded.
 
 <!-- status:begin -->
-| Gate               | Claim             | Milestone | Status                           | Measured     | Recorded     |
-| ------------------ | ----------------- | --------- | -------------------------------- | ------------ | ------------ |
-| GATE-ARENA-01      | known-answer      | M4        | open                             | —            | —            |
-| GATE-ARENA-02      | known-answer      | M3        | open                             | —            | —            |
-| GATE-ARENA-03      | known-answer      | M1        | open                             | —            | —            |
-| GATE-ARENA-04      | known-answer      | M2        | open                             | —            | —            |
-| GATE-ARENA-05      | known-answer      | M1        | open                             | —            | —            |
-| GATE-ARENA-06      | known-answer      | M2        | open                             | —            | —            |
-| GATE-ARENA-07      | known-answer      | M3        | open                             | —            | —            |
-| GATE-ARENA-08      | known-answer      | M2        | open                             | —            | —            |
-| GATE-ARENA-09      | design-comparison | M3        | open                             | —            | —            |
-| GATE-ARENA-10      | known-answer      | M2        | open                             | —            | —            |
-| GATE-ARENA-11      | design-comparison | M3        | blocked (claim-reading: N24c-25) | —            | —            |
-| GATE-ARENA-12      | known-answer      | M3        | open                             | —            | —            |
-| GATE-ARENA-13      | design-comparison | M3        | open                             | —            | —            |
-| GATE-ARENA-14      | design-comparison | M3        | blocked (claim-reading: N24c-38) | —            | —            |
-| GATE-ARENA-15      | known-answer      | M3        | open                             | —            | —            |
-| GATE-ATEL-01       | design-comparison | M3        | open                             | —            | —            |
-| GATE-ATEL-02       | known-answer      | M4        | open                             | —            | —            |
-| GATE-ATEL-03       | design-comparison | M4        | open                             | —            | —            |
-| GATE-ATEL-04       | known-answer      | M4        | open                             | —            | —            |
-| GATE-ATEL-05       | known-answer      | M4        | open                             | —            | —            |
-| GATE-ATEL-06       | known-answer      | M1        | open                             | —            | —            |
-| GATE-ATEL-07       | design-comparison | M4        | open                             | —            | —            |
-| GATE-ATEL-08       | design-comparison | M4        | open                             | —            | —            |
-| GATE-ATEL-09       | known-answer      | M4        | open                             | —            | —            |
-| GATE-ATEL-10       | known-answer      | M4        | open                             | —            | —            |
-| GATE-ATEL-11       | known-answer      | M4        | open                             | —            | —            |
-| GATE-ATEL-12       | performance       | M2        | open                             | —            | —            |
-| GATE-ATEL-13       | known-answer      | M4        | open                             | —            | —            |
-| GATE-ATEL-14       | known-answer      | M4        | open                             | —            | —            |
-| GATE-ATEL-15       | design-comparison | M4        | open                             | —            | —            |
-| GATE-ATEL-16       | known-answer      | M4        | open                             | —            | —            |
-| GATE-ATEL-17       | known-answer      | M3        | open                             | —            | —            |
-| GATE-ATEL-18       | design-comparison | M4        | open                             | —            | —            |
-| GATE-ATEL-19       | known-answer      | M3        | open                             | —            | —            |
-| GATE-AUGUR-01      | known-answer      | M1        | open                             | —            | —            |
-| GATE-AUGUR-02      | known-answer      | M1        | open                             | —            | —            |
-| GATE-AUGUR-03      | known-answer      | M1        | open                             | —            | —            |
-| GATE-AUGUR-04      | known-answer      | M1        | open                             | —            | —            |
-| GATE-AUGUR-05      | proof             | M1        | open                             | —            | —            |
-| GATE-AUGUR-06      | proof             | M3        | open                             | —            | —            |
-| GATE-AUGUR-07      | design-comparison | M1        | open                             | —            | —            |
-| GATE-AUGUR-08      | known-answer      | M3        | open                             | —            | —            |
-| GATE-AUGUR-09      | known-answer      | M4        | open                             | —            | —            |
-| GATE-AUGUR-10      | known-answer      | M3        | open                             | —            | —            |
-| GATE-AUGUR-11      | design-comparison | M4        | open                             | —            | —            |
-| GATE-AUGUR-12      | known-answer      | M3        | open                             | —            | —            |
-| GATE-AUGUR-13      | design-comparison | M3        | open                             | —            | —            |
-| GATE-AUGUR-14      | performance       | M4        | open                             | —            | —            |
-| GATE-AUGUR-15      | parity            | M4        | open                             | —            | —            |
-| GATE-AUGUR-16      | design-comparison | M4        | open                             | —            | —            |
-| GATE-AUGUR-17      | known-answer      | M4        | open                             | —            | —            |
-| GATE-AUGUR-18      | design-comparison | M4        | open                             | —            | —            |
-| GATE-AUGUR-19      | known-answer      | M4        | open                             | —            | —            |
-| GATE-AUGUR-20      | known-answer      | M6        | open                             | —            | —            |
-| GATE-AUGUR-21      | known-answer      | M6        | open                             | —            | —            |
-| GATE-AUGUR-22      | known-answer      | M8        | open                             | —            | —            |
-| GATE-AUGUR-23      | design-comparison | M8        | open                             | —            | —            |
-| GATE-AUGUR-24      | design-comparison | M8        | open                             | —            | —            |
-| GATE-AUGUR-25      | known-answer      | M8        | open                             | —            | —            |
-| GATE-AUGUR-26      | known-answer      | M3        | open                             | —            | —            |
-| GATE-AUGUR-27      | known-answer      | M3        | open                             | —            | —            |
-| GATE-AUGUR-28      | design-comparison | M4        | blocked (claim-reading: N25e-16) | —            | —            |
-| GATE-AUGUR-29      | design-comparison | M4        | blocked (claim-reading: N25e-21) | —            | —            |
-| GATE-AUGUR-30      | design-comparison | M4        | blocked (claim-reading: N25e-25) | —            | —            |
-| GATE-AUGUR-31      | known-answer      | M1        | open                             | —            | —            |
-| GATE-AUGUR-32      | known-answer      | M1        | open                             | —            | —            |
-| GATE-AUGUR-33      | known-answer      | M4        | open                             | —            | —            |
-| GATE-AUGUR-34      | known-answer      | M4        | open                             | —            | —            |
-| GATE-AUGUR-35      | known-answer      | M4        | open                             | —            | —            |
-| GATE-AUTOPSY-01    | known-answer      | M2        | open                             | —            | —            |
-| GATE-AUTOPSY-02    | known-answer      | M2        | open                             | —            | —            |
-| GATE-AUTOPSY-03    | known-answer      | M3        | open                             | —            | —            |
-| GATE-AUTOPSY-04    | known-answer      | M3        | open                             | —            | —            |
-| GATE-AUTOPSY-05    | known-answer      | M3        | open                             | —            | —            |
-| GATE-AUTOPSY-06    | known-answer      | M3        | open                             | —            | —            |
-| GATE-AUTOPSY-07    | known-answer      | M2        | open                             | —            | —            |
-| GATE-AUTOPSY-08    | design-comparison | M4        | open                             | —            | —            |
-| GATE-AUTOPSY-09    | design-comparison | M3        | blocked (claim-reading: N27b-28) | —            | —            |
-| GATE-CHRON-01      | known-answer      | M2        | open                             | —            | —            |
-| GATE-CHRON-02      | known-answer      | M2        | open                             | —            | —            |
-| GATE-CHRON-03      | known-answer      | M2        | open                             | —            | —            |
-| GATE-CHRON-04      | known-answer      | M2        | open                             | —            | —            |
-| GATE-CHRON-05      | known-answer      | M2        | open                             | —            | —            |
-| GATE-CHRON-06      | known-answer      | M2        | open                             | —            | —            |
-| GATE-CHRON-07      | known-answer      | M2        | open                             | —            | —            |
-| GATE-CHRON-08      | known-answer      | M2        | open                             | —            | —            |
-| GATE-CHRON-09      | known-answer      | M3        | open                             | —            | —            |
-| GATE-CHRON-10      | known-answer      | M1        | open                             | —            | —            |
-| GATE-CHRON-11      | known-answer      | M2        | open                             | —            | —            |
-| GATE-CHRON-12      | known-answer      | M2        | open                             | —            | —            |
-| GATE-CHRON-13      | performance       | M2        | open                             | —            | —            |
-| GATE-CHRON-14      | known-answer      | M2        | open                             | —            | —            |
-| GATE-CORTEX-01     | known-answer      | M2        | open                             | —            | —            |
-| GATE-CORTEX-02     | parity            | M2        | open                             | —            | —            |
-| GATE-CORTEX-03     | design-comparison | M4        | open                             | —            | —            |
-| GATE-CORTEX-04     | known-answer      | M3        | open                             | —            | —            |
-| GATE-CORTEX-05     | performance       | M2        | open                             | —            | —            |
-| GATE-CORTEX-06     | known-answer      | M2        | open                             | —            | —            |
-| GATE-CORTEX-07     | known-answer      | M2        | open                             | —            | —            |
-| GATE-CORTEX-08     | parity            | M2        | open                             | —            | —            |
-| GATE-CORTEX-09     | known-answer      | M2        | open                             | —            | —            |
-| GATE-CORTEX-10     | known-answer      | M3        | open                             | —            | —            |
-| GATE-CORTEX-11     | design-comparison | M4        | open                             | —            | —            |
-| GATE-CORTEX-12     | design-comparison | M4        | open                             | —            | —            |
-| GATE-CORTEX-13     | design-comparison | M4        | open                             | —            | —            |
-| GATE-CORTEX-14     | design-comparison | M4        | open                             | —            | —            |
-| GATE-CORTEX-15     | known-answer      | M3        | open                             | —            | —            |
-| GATE-CORTEX-16     | parity            | M3        | open                             | —            | —            |
-| GATE-CORTEX-17     | design-comparison | M8        | open                             | —            | —            |
-| GATE-CORTEX-18     | known-answer      | M2        | open                             | —            | —            |
-| GATE-CORTEX-19     | known-answer      | M2        | open                             | —            | —            |
-| GATE-CORTEX-20     | known-answer      | M2        | open                             | —            | —            |
-| GATE-CORTEX-21     | known-answer      | M3        | open                             | —            | —            |
-| GATE-CORTEX-22     | design-comparison | M6        | open                             | —            | —            |
-| GATE-FID-01        | fidelity          | M2        | open                             | —            | —            |
-| GATE-FID-02        | fidelity          | M3        | open                             | —            | —            |
-| GATE-FID-03        | fidelity          | M2        | open                             | —            | —            |
-| GATE-FID-04        | fidelity          | M3        | open                             | —            | —            |
-| GATE-FID-05        | known-answer      | M3        | open                             | —            | —            |
-| GATE-FID-06        | known-answer      | M2        | open                             | —            | —            |
-| GATE-FID-07        | fidelity          | M2        | open                             | —            | —            |
-| GATE-FID-08        | known-answer      | M3        | open                             | —            | —            |
-| GATE-FID-09        | known-answer      | M8        | open                             | —            | —            |
-| GATE-FOUNDRY-01    | known-answer      | M5        | open                             | —            | —            |
-| GATE-FOUNDRY-02    | known-answer      | M5        | open                             | —            | —            |
-| GATE-FOUNDRY-03    | known-answer      | M5        | open                             | —            | —            |
-| GATE-FOUNDRY-04    | known-answer      | M5        | open                             | —            | —            |
-| GATE-FOUNDRY-05    | design-comparison | M5        | open                             | —            | —            |
-| GATE-FOUNDRY-06    | known-answer      | M5        | open                             | —            | —            |
-| GATE-FOUNDRY-07    | known-answer      | M5        | open                             | —            | —            |
-| GATE-FOUNDRY-08    | known-answer      | M5        | open                             | —            | —            |
-| GATE-FOUNDRY-09    | known-answer      | M5        | open                             | —            | —            |
-| GATE-FOUNDRY-10    | known-answer      | M5        | open                             | —            | —            |
-| GATE-FOUNDRY-11    | known-answer      | M8        | open                             | —            | —            |
-| GATE-FOUNDRY-12    | fidelity          | M6        | open                             | —            | —            |
-| GATE-FOUNDRY-13    | known-answer      | M5        | open                             | —            | —            |
-| GATE-FOUNDRY-14    | known-answer      | M5        | open                             | —            | —            |
-| GATE-FOUNDRY-15    | known-answer      | M3        | open                             | —            | —            |
-| GATE-GAIT-01       | known-answer      | M4        | open                             | —            | —            |
-| GATE-GAIT-02       | known-answer      | M4        | open                             | —            | —            |
-| GATE-GAIT-03       | design-comparison | M4        | open                             | —            | —            |
-| GATE-GAIT-04       | known-answer      | M4        | open                             | —            | —            |
-| GATE-GAIT-05       | known-answer      | M4        | open                             | —            | —            |
-| GATE-GAUNT-01      | known-answer      | M0        | open                             | —            | —            |
-| GATE-GAUNT-02      | known-answer      | M0        | open                             | —            | —            |
-| GATE-GAUNT-03      | known-answer      | M2        | open                             | —            | —            |
-| GATE-GAUNT-04      | known-answer      | M3        | open                             | —            | —            |
-| GATE-GAUNT-05      | known-answer      | M0        | open                             | —            | —            |
-| GATE-GAUNT-06      | known-answer      | M3        | open                             | —            | —            |
-| GATE-GAUNT-07      | known-answer      | M2        | open                             | —            | —            |
-| GATE-GAUNT-08      | known-answer      | M0        | open                             | —            | —            |
-| GATE-GAUNT-09      | known-answer      | M1        | open                             | —            | —            |
-| GATE-GAUNT-10      | known-answer      | M0        | open                             | —            | —            |
-| GATE-GAUNT-11      | known-answer      | M1        | open                             | —            | —            |
-| GATE-GROUND-01     | known-answer      | M1        | open                             | —            | —            |
-| GATE-GROUND-02     | known-answer      | M5        | open                             | —            | —            |
-| GATE-GROUND-03     | known-answer      | M5        | open                             | —            | —            |
-| GATE-GROUND-04     | known-answer      | M5        | open                             | —            | —            |
-| GATE-GROUND-05     | known-answer      | M5        | open                             | —            | —            |
-| GATE-GROUND-06     | known-answer      | M5        | open                             | —            | —            |
-| GATE-GROUND-07     | known-answer      | M5        | open                             | —            | —            |
-| GATE-GROUND-08     | known-answer      | M5        | open                             | —            | —            |
-| GATE-GROUND-09     | known-answer      | M5        | open                             | —            | —            |
-| GATE-GROUND-10     | reality           | M5        | open                             | —            | —            |
-| GATE-GROUND-11     | known-answer      | M5        | open                             | —            | —            |
-| GATE-HAB-01        | known-answer      | M3        | open                             | —            | —            |
-| GATE-HAB-02        | known-answer      | M3        | open                             | —            | —            |
-| GATE-HAB-03        | reality           | M5        | open                             | —            | —            |
-| GATE-HAB-04        | known-answer      | M3        | open                             | —            | —            |
-| GATE-HAB-05        | known-answer      | M3        | open                             | —            | —            |
-| GATE-HAB-06        | known-answer      | M3        | open                             | —            | —            |
-| GATE-HAB-07        | known-answer      | M6        | open                             | —            | —            |
-| GATE-HAB-08        | known-answer      | M6        | open                             | —            | —            |
-| GATE-HAB-09        | fidelity          | M6        | open                             | —            | —            |
-| GATE-HAB-10        | known-answer      | M3        | open                             | —            | —            |
-| GATE-HAB-11        | design-comparison | M4        | open                             | —            | —            |
-| GATE-HAB-12        | performance       | M3        | open                             | —            | —            |
-| GATE-HAB-13        | known-answer      | M3        | open                             | —            | —            |
-| GATE-HAB-14        | known-answer      | M3        | open                             | —            | —            |
-| GATE-HAB-15        | design-comparison | M6        | blocked (claim-reading: N19c-29) | —            | —            |
-| GATE-HAB-16        | known-answer      | M2        | open                             | —            | —            |
-| GATE-KIN-01        | known-answer      | M1        | open                             | —            | —            |
-| GATE-KIN-02        | parity            | M1        | open                             | —            | —            |
-| GATE-KIN-03        | parity            | M2        | open                             | —            | —            |
-| GATE-KIN-04        | known-answer      | M2        | open                             | —            | —            |
-| GATE-KIN-05        | known-answer      | M2        | open                             | —            | —            |
-| GATE-KIN-06        | parity            | M2        | open                             | —            | —            |
-| GATE-KIN-07        | known-answer      | M2        | open                             | —            | —            |
-| GATE-KIN-08        | performance       | M2        | blocked (claim-reading: N16c-05) | —            | —            |
-| GATE-KIN-09        | known-answer      | M8        | open                             | —            | —            |
-| GATE-KIN-10        | design-comparison | M6        | blocked (claim-reading: N16c-05) | —            | —            |
-| GATE-KIN-11        | parity            | M2        | blocked (claim-reading: N16c-05) | —            | —            |
-| GATE-KIN-12        | performance       | M2        | blocked (claim-reading: N16c-05) | —            | —            |
-| GATE-KIN-13        | known-answer      | M2        | open                             | —            | —            |
-| GATE-LEMMA-00      | proof             | M0        | open                             | —            | —            |
-| GATE-LEMMA-01      | proof             | M5        | open                             | —            | —            |
-| GATE-LEMMA-02      | proof             | M5        | open                             | —            | —            |
-| GATE-LEMMA-03      | known-answer      | M8        | open                             | —            | —            |
-| GATE-LEMMA-04      | proof             | M4        | open                             | —            | —            |
-| GATE-LEMMA-05      | proof             | M5        | open                             | —            | —            |
-| GATE-LEMMA-06      | known-answer      | M0        | open                             | —            | —            |
-| GATE-MARROW-01     | known-answer      | M1        | open                             | —            | —            |
-| GATE-MARROW-02     | known-answer      | M1        | open                             | —            | —            |
-| GATE-MARROW-03     | known-answer      | M3        | open                             | —            | —            |
-| GATE-MARROW-04     | known-answer      | M4        | open                             | —            | —            |
-| GATE-MARROW-05     | known-answer      | M2        | open                             | —            | —            |
-| GATE-MARROW-06     | known-answer      | M2        | open                             | —            | —            |
-| GATE-NEMESIS-01    | known-answer      | M3        | open                             | —            | —            |
-| GATE-NEMESIS-02    | design-comparison | M3        | open                             | —            | —            |
-| GATE-NEMESIS-03    | known-answer      | M3        | open                             | —            | —            |
-| GATE-NEMESIS-04    | known-answer      | M3        | open                             | —            | —            |
-| GATE-NEMESIS-05    | design-comparison | M3        | open                             | —            | —            |
-| GATE-NEMESIS-06    | known-answer      | M3        | open                             | —            | —            |
-| GATE-NEMESIS-07    | known-answer      | M4        | open                             | —            | —            |
-| GATE-NEMESIS-08    | known-answer      | M3        | open                             | —            | —            |
-| GATE-PHYLUM-01     | known-answer      | M3        | open                             | —            | —            |
-| GATE-PHYLUM-02     | known-answer      | M2        | open                             | —            | —            |
-| GATE-PHYLUM-03     | performance       | M2        | open                             | —            | —            |
-| GATE-PHYLUM-04     | performance       | M2        | open                             | —            | —            |
-| GATE-PHYLUM-05     | known-answer      | M3        | open                             | —            | —            |
-| GATE-PHYLUM-06     | design-comparison | M4        | open                             | —            | —            |
-| GATE-PHYLUM-07     | known-answer      | M3        | open                             | —            | —            |
-| GATE-PHYLUM-08     | design-comparison | M4        | open                             | —            | —            |
-| GATE-PHYLUM-09     | performance       | M2        | blocked (claim-reading: N17b-27) | —            | —            |
-| GATE-PROG-SCHEDULE | known-answer      | M1        | open                             | —            | —            |
-| GATE-QUAL-01       | known-answer      | M3        | open                             | —            | —            |
-| GATE-QUAL-02       | known-answer      | M3        | open                             | —            | —            |
-| GATE-QUAL-03       | known-answer      | M5        | open                             | —            | —            |
-| GATE-REFLEX-01     | known-answer      | M4        | open                             | —            | —            |
-| GATE-REFLEX-02     | design-comparison | M3        | open                             | —            | —            |
-| GATE-REFLEX-03     | known-answer      | M1        | open                             | —            | —            |
-| GATE-REFLEX-04     | design-comparison | M4        | open                             | —            | —            |
-| GATE-REFLEX-05     | known-answer      | M3        | open                             | —            | —            |
-| GATE-REFLEX-06     | design-comparison | M4        | open                             | —            | —            |
-| GATE-REFLEX-07     | known-answer      | M4        | open                             | —            | —            |
-| GATE-REFLEX-08     | known-answer      | M4        | open                             | —            | —            |
-| GATE-REFLEX-09     | design-comparison | M8        | open                             | —            | —            |
-| GATE-REFLEX-10     | design-comparison | M6        | open                             | —            | —            |
-| GATE-REFLEX-11     | fidelity          | M3        | open                             | —            | —            |
-| GATE-SAFE-01       | known-answer      | M1        | open                             | —            | —            |
-| GATE-SAFE-02       | known-answer      | M3        | open                             | —            | —            |
-| GATE-SAFE-03       | known-answer      | M3        | open                             | —            | —            |
-| GATE-SAFE-04       | known-answer      | M3        | open                             | —            | —            |
-| GATE-SAFE-05       | known-answer      | M3        | open                             | —            | —            |
-| GATE-SAFE-06       | known-answer      | M2        | open                             | —            | —            |
-| GATE-SAFE-07       | known-answer      | M2        | open                             | —            | —            |
-| GATE-SAFE-08       | known-answer      | M1        | open                             | —            | —            |
-| GATE-SAFE-09       | known-answer      | M3        | open                             | —            | —            |
-| GATE-SAFE-10       | known-answer      | M1        | open                             | —            | —            |
-| GATE-SENS-01       | known-answer      | M2        | open                             | —            | —            |
-| GATE-SENS-02       | fidelity          | M2        | open                             | —            | —            |
-| GATE-SENS-03       | known-answer      | M2        | open                             | —            | —            |
-| GATE-SENS-04       | known-answer      | M2        | open                             | —            | —            |
-| GATE-SENS-05       | known-answer      | M2        | open                             | —            | —            |
-| GATE-SENS-06       | known-answer      | M2        | open                             | —            | —            |
-| GATE-SENS-07       | known-answer      | M3        | open                             | —            | —            |
-| GATE-SENS-08       | known-answer      | M3        | open                             | —            | —            |
-| GATE-SENS-09       | known-answer      | M3        | open                             | —            | —            |
-| GATE-SENS-10       | known-answer      | M3        | open                             | —            | —            |
-| GATE-SENS-11       | known-answer      | M3        | open                             | —            | —            |
-| GATE-SENS-12       | known-answer      | M2        | open                             | —            | —            |
-| GATE-SENS-13       | known-answer      | M2        | open                             | —            | —            |
-| GATE-SENS-14       | known-answer      | M3        | open                             | —            | —            |
-| GATE-SENS-15       | known-answer      | M2        | open                             | —            | —            |
-| GATE-SENS-16       | known-answer      | M3        | open                             | —            | —            |
-| GATE-SENS-17       | design-comparison | M4        | open                             | —            | —            |
-| GATE-SENS-18       | known-answer      | M2        | open                             | —            | —            |
-| GATE-SHIELD-01     | known-answer      | M4        | open                             | —            | —            |
-| GATE-SHIELD-02     | known-answer      | M4        | open                             | —            | —            |
-| GATE-SHIELD-03     | design-comparison | M4        | open                             | —            | —            |
-| GATE-SHIELD-04     | known-answer      | M4        | open                             | —            | —            |
-| GATE-SHIELD-05     | known-answer      | M8        | open                             | —            | —            |
-| GATE-SHIELD-06     | known-answer      | M4        | open                             | —            | —            |
-| GATE-SHIELD-07     | known-answer      | M4        | open                             | —            | —            |
-| GATE-SINEW-01      | known-answer      | M1        | open                             | —            | —            |
-| GATE-SINEW-02      | known-answer      | M2        | open                             | —            | —            |
-| GATE-SINEW-03      | fidelity          | M2        | open                             | —            | —            |
-| GATE-SINEW-04      | known-answer      | M2        | open                             | —            | —            |
-| GATE-SINEW-05      | known-answer      | M1        | open                             | —            | —            |
-| GATE-SINEW-06      | known-answer      | M1        | open                             | —            | —            |
-| GATE-SINEW-07      | known-answer      | M1        | open                             | —            | —            |
-| GATE-SINEW-08      | known-answer      | M1        | open                             | —            | —            |
-| GATE-SINEW-09      | known-answer      | M2        | open                             | —            | —            |
-| GATE-SINEW-10      | known-answer      | M1        | open                             | —            | —            |
-| GATE-SKEL-01       | parity            | M1        | open                             | —            | —            |
-| GATE-SKEL-02       | known-answer      | M1        | open                             | —            | —            |
-| GATE-SKEL-03       | known-answer      | M3        | open                             | —            | —            |
-| GATE-SKEL-04       | known-answer      | M3        | open                             | —            | —            |
-| GATE-SKEL-05       | known-answer      | M1        | open                             | —            | —            |
-| GATE-SKEL-06       | known-answer      | M1        | open                             | —            | —            |
-| GATE-SKEL-07       | known-answer      | M3        | open                             | —            | —            |
-| GATE-SKEL-08       | known-answer      | M1        | open                             | —            | —            |
-| GATE-SKEL-09       | known-answer      | M3        | open                             | —            | —            |
-| GATE-SKEL-10       | design-comparison | M4        | open                             | —            | —            |
-| GATE-SKEL-11       | known-answer      | M1        | open                             | —            | —            |
-| GATE-SPARK-00      | known-answer      | M0        | open                             | —            | —            |
-| GATE-SPARK-01      | known-answer      | M0        | open                             | —            | —            |
-| GATE-SPARK-02      | fidelity          | M2        | open                             | —            | —            |
-| GATE-SPARK-03      | performance       | M2        | open                             | —            | —            |
-| GATE-SPARK-04      | performance       | M2        | open                             | —            | —            |
-| GATE-SPARK-05      | known-answer      | M2        | open                             | —            | —            |
-| GATE-SPARK-06      | known-answer      | M2        | open                             | —            | —            |
-| GATE-SPARK-07      | known-answer      | M0        | open                             | —            | —            |
-| GATE-SPARK-08      | known-answer      | M0        | open                             | —            | —            |
-| GATE-SPARK-09      | known-answer      | M2        | open                             | —            | —            |
-| GATE-SPARK-10      | performance       | M2        | open                             | —            | —            |
-| GATE-SPARK-11      | known-answer      | M2        | open                             | —            | —            |
-| GATE-SPARK-12      | known-answer      | M2        | open                             | —            | —            |
-| GATE-SPARK-13      | performance       | M4        | open                             | —            | —            |
-| GATE-SPARK-14      | performance       | M4        | open                             | —            | —            |
-| GATE-SPARK-15      | known-answer      | M2        | open                             | —            | —            |
-| GATE-SPARK-16      | fidelity          | M2        | open                             | —            | —            |
-| GATE-SPARK-17      | known-answer      | M3        | open                             | —            | —            |
-| GATE-SPARK-18      | known-answer      | M2        | open                             | —            | —            |
-| GATE-SPARK-19      | known-answer      | M2        | open                             | —            | —            |
-| GATE-SPARK-20      | performance       | M2        | open                             | —            | —            |
-| GATE-SPARK-21      | parity            | M1        | open                             | —            | —            |
-| GATE-SPARK-22      | known-answer      | M2        | open                             | —            | —            |
-| GATE-SPARK-23      | known-answer      | M2        | open                             | —            | —            |
-| GATE-TENFOLD-01    | parity            | M0        | open                             | —            | —            |
-| GATE-TENFOLD-02    | performance       | M1        | open                             | —            | —            |
-| GATE-TENFOLD-03    | known-answer      | M7        | open                             | —            | —            |
-| GATE-TENFOLD-04    | known-answer      | M7        | open                             | —            | —            |
-| GATE-TENFOLD-05    | known-answer      | M7        | open                             | —            | —            |
-| GATE-TENFOLD-06    | performance       | M3        | open                             | —            | —            |
-| GATE-TENFOLD-07    | performance       | M7        | open                             | —            | —            |
-| GATE-TENFOLD-08    | known-answer      | M7        | open                             | —            | —            |
-| GATE-TENFOLD-09    | performance       | M8        | open                             | —            | —            |
-| GATE-TENFOLD-10    | known-answer      | M3        | open                             | —            | —            |
-| GATE-TENFOLD-11    | known-answer      | M7        | open                             | —            | —            |
-| GATE-TENFOLD-12    | known-answer      | M7        | open                             | —            | —            |
-| GATE-TENFOLD-13    | design-comparison | M7        | open                             | —            | —            |
-| GATE-TETHER-01     | design-comparison | M3        | open                             | —            | —            |
-| GATE-TETHER-02     | known-answer      | M1        | open                             | —            | —            |
-| GATE-TETHER-03     | known-answer      | M0        | open                             | —            | —            |
-| GATE-TETHER-04     | known-answer      | M2        | open                             | —            | —            |
-| GATE-TETHER-05     | known-answer      | M2        | open                             | —            | —            |
-| GATE-TETHER-06     | known-answer      | M2        | open                             | —            | —            |
-| GATE-TETHER-07     | known-answer      | M1        | open                             | —            | —            |
-| GATE-TETHER-08     | known-answer      | M2        | open                             | —            | —            |
-| GATE-TETHER-09     | performance       | M3        | open                             | —            | —            |
-| GATE-TETHER-10     | performance       | M3        | open                             | —            | —            |
-| GATE-TETHER-11     | known-answer      | M3        | open                             | —            | —            |
-| GATE-TETHER-12     | known-answer      | M3        | open                             | —            | —            |
-| GATE-TETHER-13     | design-comparison | M4        | open                             | —            | —            |
-| GATE-TETHER-14     | known-answer      | M3        | open                             | —            | —            |
-| GATE-TETHER-15     | design-comparison | M3        | open                             | —            | —            |
-| GATE-TETHER-16     | known-answer      | M3        | open                             | —            | —            |
-| GATE-TRAC-01       | known-answer      | M2        | open                             | —            | —            |
-| GATE-TRAC-02       | parity            | M1        | open                             | —            | —            |
-| GATE-TRAC-03       | fidelity          | M2        | open                             | —            | —            |
-| GATE-TRAC-04       | known-answer      | M2        | open                             | —            | —            |
-| GATE-TRAC-05       | known-answer      | M3        | open                             | —            | —            |
-| GATE-TRAC-06       | known-answer      | M2        | open                             | —            | —            |
-| GATE-TRAC-07       | known-answer      | M3        | open                             | —            | —            |
-| GATE-TRAC-08       | known-answer      | M4        | open                             | —            | —            |
-| GATE-TRAC-09       | fidelity          | M6        | open                             | —            | —            |
-| GATE-TRAC-10       | known-answer      | M2        | open                             | —            | —            |
-| GATE-TRAC-11       | known-answer      | M4        | open                             | —            | —            |
-| GATE-TRAC-12       | known-answer      | M2        | open                             | —            | —            |
-| GATE-WM-01         | known-answer      | M2        | open                             | —            | —            |
-| GATE-WM-02         | design-comparison | M6        | open                             | —            | —            |
-| GATE-WM-03         | parity            | M2        | open                             | —            | —            |
-| GATE-WS-01         | known-answer      | M0        | open                             | —            | —            |
-| GATE-WS-02         | known-answer      | M5        | open                             | —            | —            |
-| GATE-WS-03         | known-answer      | M1        | open                             | —            | —            |
-| GATE-WS-04         | performance       | M0        | open                             | —            | —            |
-| GATE-WS-05         | known-answer      | M0        | open                             | —            | —            |
-| GATE-WS-06         | known-answer      | M2        | open                             | —            | —            |
-| GATE-WS-07         | known-answer      | M3        | open                             | —            | —            |
-| GATE-WS-08         | known-answer      | M1        | open                             | —            | —            |
-| GATE-WS-09         | known-answer      | M2        | open                             | —            | —            |
-| GATE-WSP-01        | known-answer      | M0        | open                             | —            | —            |
-| GATE-WSP-02        | known-answer      | M0        | open                             | —            | —            |
-| GATE-WSP-03        | design-comparison | M3        | open                             | —            | —            |
-| INT-ASUP-01        | known-answer      | M0        | open                             | —            | —            |
-| INT-ASUP-02        | known-answer      | M2        | open                             | —            | —            |
-| INT-CUDA-01        | known-answer      | M0        | open                             | —            | —            |
-| INT-F3D-01         | known-answer      | M3        | open                             | —            | —            |
-| INT-FDGR-01        | known-answer      | M5        | open                             | —            | —            |
-| INT-FJAX-01        | known-answer      | M2        | open                             | —            | —            |
-| INT-FLN-01         | known-answer      | M5        | open                             | —            | —            |
-| INT-FLN-02         | known-answer      | M5        | open                             | —            | —            |
-| INT-FMCP-01        | known-answer      | M3        | open                             | —            | —            |
-| INT-FNP-01         | known-answer      | M0        | open                             | —            | —            |
-| INT-FNP-02         | known-answer      | M0        | open                             | —            | —            |
-| INT-FSIM-01        | known-answer      | M0        | open                             | —            | —            |
-| INT-FSIM-02        | known-answer      | M0        | open                             | —            | —            |
-| INT-FSIM-03        | known-answer      | M0        | open                             | —            | —            |
-| INT-FSIM-04        | known-answer      | M0        | open                             | —            | —            |
-| INT-FSIM-05        | known-answer      | M0        | open                             | —            | —            |
-| INT-FSIM-06        | known-answer      | M0        | open                             | —            | —            |
-| INT-FSIM-07        | known-answer      | M1        | open                             | —            | —            |
-| INT-FSIM-08        | known-answer      | M0        | open                             | —            | —            |
-| INT-FSIM-09        | known-answer      | M0        | open                             | —            | —            |
-| INT-FSIM-10        | known-answer      | M0        | open                             | —            | —            |
-| INT-FSIM-11        | known-answer      | M0        | open                             | —            | —            |
-| INT-FSIM-13        | known-answer      | M3        | open                             | —            | —            |
-| INT-FSIM-14        | known-answer      | M3        | open                             | —            | —            |
-| INT-FSIM-15        | known-answer      | M5        | open                             | —            | —            |
-| INT-FSIM-16        | known-answer      | M1        | open                             | —            | —            |
-| INT-FSIM-17        | known-answer      | M6        | open                             | —            | —            |
-| INT-FSIM-18        | known-answer      | M0        | open                             | —            | —            |
-| INT-FSQL-01        | known-answer      | M0        | open                             | —            | —            |
-| INT-FSQL-02        | known-answer      | M1        | open                             | —            | —            |
-| INT-FSYM-01        | known-answer      | M0        | open                             | —            | —            |
-| INT-FSYM-02        | known-answer      | M0        | open                             | —            | —            |
-| INT-FT-01          | known-answer      | M0        | open                             | —            | —            |
-| INT-FT-02          | known-answer      | M0        | open                             | —            | —            |
-| INT-FTUI-01        | known-answer      | M3        | open                             | —            | —            |
-| INT-FTX-01         | known-answer      | M6        | open                             | —            | —            |
-| INT-TOOLCHAIN-01   | known-answer      | M0        | open                             | —            | —            |
+| Gate                      | Claim             | Milestone                           | Status                 | Measured     | Controls            | Recorded     |
+| ------------------------- | ----------------- | ----------------------------------- | ---------------------- | ------------ | ------------------- | ------------ |
+| GATE-ARENA-01             | known-answer      | M2 (M2, M3, M4)                     | open                   |              | **none registered** | —            |
+| GATE-ARENA-02             | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-ARENA-03             | known-answer      | M1                                  | open                   |              | **none registered** | —            |
+| GATE-ARENA-04             | known-answer      | M1 (M1, M2)                         | open                   |              | 0 of 1 caught       | —            |
+| GATE-ARENA-05             | known-answer      | M1                                  | open                   |              | 0 of 2 caught       | —            |
+| GATE-ARENA-06             | known-answer      | M2                                  | open                   |              | **none registered** | —            |
+| GATE-ARENA-07             | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-ARENA-08             | known-answer      | M2                                  | open                   |              | **none registered** | —            |
+| GATE-ARENA-09             | design-comparison | M3                                  | open                   |              | **none registered** | —            |
+| GATE-ARENA-10             | known-answer      | M2                                  | open                   |              | **none registered** | —            |
+| GATE-ARENA-11             | design-comparison | M3                                  | blocked: claim reading |              | **none registered** | —            |
+| GATE-ARENA-12             | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-ARENA-13             | design-comparison | M3                                  | open                   |              | **none registered** | —            |
+| GATE-ARENA-14             | design-comparison | M2 (M2, M3)                         | blocked: claim reading |              | **none registered** | —            |
+| GATE-ARENA-15             | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-ATEL-01              | design-comparison | M3                                  | open                   |              | **none registered** | —            |
+| GATE-ATEL-02              | known-answer      | M1 (M1, M4)                         | open                   |              | **none registered** | —            |
+| GATE-ATEL-03              | design-comparison | M4                                  | open                   |              | **none registered** | —            |
+| GATE-ATEL-04              | known-answer      | M3 (M3, M4)                         | open                   |              | **none registered** | —            |
+| GATE-ATEL-05              | known-answer      | M1 (M1, M4)                         | open                   |              | **none registered** | —            |
+| GATE-ATEL-06              | known-answer      | M1                                  | open                   |              | **none registered** | —            |
+| GATE-ATEL-07              | design-comparison | M3 (M3, M4)                         | open                   |              | **none registered** | —            |
+| GATE-ATEL-08              | design-comparison | M3 (M3, M4)                         | open                   |              | **none registered** | —            |
+| GATE-ATEL-09              | known-answer      | M4                                  | open                   |              | **none registered** | —            |
+| GATE-ATEL-10              | known-answer      | M4                                  | open                   |              | **none registered** | —            |
+| GATE-ATEL-11              | known-answer      | M1 (M1, M3, M4)                     | open                   |              | **none registered** | —            |
+| GATE-ATEL-12              | performance       | M1 (M1, M2)                         | open                   |              | **none registered** | —            |
+| GATE-ATEL-13              | known-answer      | M3 (M3, M4)                         | open                   |              | **none registered** | —            |
+| GATE-ATEL-14              | known-answer      | M4                                  | open                   |              | **none registered** | —            |
+| GATE-ATEL-15              | design-comparison | M4                                  | open                   |              | **none registered** | —            |
+| GATE-ATEL-16              | known-answer      | M4                                  | open                   |              | **none registered** | —            |
+| GATE-ATEL-17              | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-ATEL-18              | design-comparison | M4                                  | open                   |              | **none registered** | —            |
+| GATE-ATEL-19              | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-AUGUR-01             | known-answer      | M1                                  | open                   |              | **none registered** | —            |
+| GATE-AUGUR-02             | known-answer      | M1                                  | open                   |              | **none registered** | —            |
+| GATE-AUGUR-03             | known-answer      | M1                                  | open                   |              | **none registered** | —            |
+| GATE-AUGUR-04             | known-answer      | M1                                  | open                   |              | **none registered** | —            |
+| GATE-AUGUR-05             | proof             | M1                                  | open                   |              | **none registered** | —            |
+| GATE-AUGUR-06             | proof             | M1 (M1, M3)                         | open                   |              | **none registered** | —            |
+| GATE-AUGUR-07             | design-comparison | M1                                  | open                   |              | **none registered** | —            |
+| GATE-AUGUR-08             | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-AUGUR-09             | known-answer      | M3 (M3, M4)                         | open                   |              | **none registered** | —            |
+| GATE-AUGUR-10             | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-AUGUR-11             | design-comparison | M4                                  | open                   |              | **none registered** | —            |
+| GATE-AUGUR-12             | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-AUGUR-13             | design-comparison | M3                                  | open                   |              | **none registered** | —            |
+| GATE-AUGUR-14             | performance       | M3 (M3, M4)                         | open                   |              | **none registered** | —            |
+| GATE-AUGUR-15             | parity            | M4                                  | open                   |              | **none registered** | —            |
+| GATE-AUGUR-16             | design-comparison | M4                                  | open                   |              | **none registered** | —            |
+| GATE-AUGUR-17             | known-answer      | M4                                  | open                   |              | **none registered** | —            |
+| GATE-AUGUR-18             | design-comparison | M4                                  | open                   |              | **none registered** | —            |
+| GATE-AUGUR-19             | known-answer      | M4                                  | open                   |              | **none registered** | —            |
+| GATE-AUGUR-20             | known-answer      | M6                                  | open                   |              | **none registered** | —            |
+| GATE-AUGUR-21             | known-answer      | M6                                  | open                   |              | **none registered** | —            |
+| GATE-AUGUR-22             | known-answer      | M8                                  | open                   |              | **none registered** | —            |
+| GATE-AUGUR-23             | design-comparison | M8                                  | open                   |              | **none registered** | —            |
+| GATE-AUGUR-24             | design-comparison | M8                                  | open                   |              | **none registered** | —            |
+| GATE-AUGUR-25             | known-answer      | M4 (M4, M8)                         | open                   |              | **none registered** | —            |
+| GATE-AUGUR-26             | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-AUGUR-27             | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-AUGUR-28             | design-comparison | M4                                  | blocked: claim reading |              | **none registered** | —            |
+| GATE-AUGUR-29             | design-comparison | M4                                  | blocked: claim reading |              | **none registered** | —            |
+| GATE-AUGUR-30             | design-comparison | M4                                  | blocked: claim reading |              | **none registered** | —            |
+| GATE-AUGUR-31             | known-answer      | M1                                  | open                   |              | **none registered** | —            |
+| GATE-AUGUR-32             | known-answer      | M1                                  | open                   |              | **none registered** | —            |
+| GATE-AUGUR-33             | known-answer      | M3 (M3, M4)                         | open                   |              | **none registered** | —            |
+| GATE-AUGUR-34             | known-answer      | M4                                  | open                   |              | **none registered** | —            |
+| GATE-AUGUR-35             | known-answer      | M4                                  | open                   |              | **none registered** | —            |
+| GATE-AUTOPSY-01           | known-answer      | M2                                  | open                   |              | **none registered** | —            |
+| GATE-AUTOPSY-02           | known-answer      | M2                                  | open                   |              | **none registered** | —            |
+| GATE-AUTOPSY-03           | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-AUTOPSY-04           | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-AUTOPSY-05           | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-AUTOPSY-06           | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-AUTOPSY-07           | known-answer      | M2                                  | open                   |              | **none registered** | —            |
+| GATE-AUTOPSY-08           | design-comparison | M4                                  | open                   |              | **none registered** | —            |
+| GATE-AUTOPSY-09           | design-comparison | M3                                  | blocked: claim reading |              | **none registered** | —            |
+| GATE-CHRON-01             | known-answer      | M2                                  | open                   |              | **none registered** | —            |
+| GATE-CHRON-02             | known-answer      | M2                                  | open                   |              | **none registered** | —            |
+| GATE-CHRON-03             | known-answer      | M1 (M1, M2)                         | open                   |              | **none registered** | —            |
+| GATE-CHRON-04             | known-answer      | M1 (M1, M2)                         | open                   |              | **none registered** | —            |
+| GATE-CHRON-05             | known-answer      | M2                                  | open                   |              | **none registered** | —            |
+| GATE-CHRON-06             | known-answer      | M2                                  | open                   |              | **none registered** | —            |
+| GATE-CHRON-07             | known-answer      | M2                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-CHRON-08             | known-answer      | M2                                  | open                   |              | **none registered** | —            |
+| GATE-CHRON-09             | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-CHRON-10             | known-answer      | M1                                  | open                   |              | **none registered** | —            |
+| GATE-CHRON-11             | known-answer      | M1 (M1, M2)                         | open                   |              | **none registered** | —            |
+| GATE-CHRON-12             | known-answer      | M2                                  | open                   |              | **none registered** | —            |
+| GATE-CHRON-13             | performance       | M2                                  | open                   |              | **none registered** | —            |
+| GATE-CHRON-14             | known-answer      | M1 (M1, M2)                         | open                   |              | **none registered** | —            |
+| GATE-CORTEX-01            | known-answer      | M2                                  | open                   |              | **none registered** | —            |
+| GATE-CORTEX-02            | parity            | M2                                  | open                   |              | **none registered** | —            |
+| GATE-CORTEX-03            | design-comparison | M4                                  | open                   |              | **none registered** | —            |
+| GATE-CORTEX-04            | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-CORTEX-05            | performance       | M2                                  | open                   |              | **none registered** | —            |
+| GATE-CORTEX-06            | known-answer      | M2                                  | open                   |              | **none registered** | —            |
+| GATE-CORTEX-07            | known-answer      | M2                                  | open                   |              | **none registered** | —            |
+| GATE-CORTEX-08            | parity            | M2                                  | open                   |              | **none registered** | —            |
+| GATE-CORTEX-09            | known-answer      | M2                                  | open                   |              | **none registered** | —            |
+| GATE-CORTEX-10            | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-CORTEX-11            | design-comparison | M4                                  | open                   |              | **none registered** | —            |
+| GATE-CORTEX-12            | design-comparison | M3 (M3, M4)                         | open                   |              | **none registered** | —            |
+| GATE-CORTEX-13            | design-comparison | M4                                  | open                   |              | **none registered** | —            |
+| GATE-CORTEX-14            | design-comparison | M4                                  | open                   |              | **none registered** | —            |
+| GATE-CORTEX-15            | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-CORTEX-16            | parity            | M3                                  | open                   |              | **none registered** | —            |
+| GATE-CORTEX-17            | design-comparison | M8                                  | open                   |              | **none registered** | —            |
+| GATE-CORTEX-18            | known-answer      | M2                                  | open                   |              | **none registered** | —            |
+| GATE-CORTEX-19            | known-answer      | M2                                  | open                   |              | **none registered** | —            |
+| GATE-CORTEX-20            | known-answer      | M2                                  | open                   |              | **none registered** | —            |
+| GATE-CORTEX-21            | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-CORTEX-22            | design-comparison | M6                                  | open                   |              | **none registered** | —            |
+| GATE-FID-01               | fidelity          | M2                                  | open                   |              | **none registered** | —            |
+| GATE-FID-02               | fidelity          | M3                                  | open                   |              | **none registered** | —            |
+| GATE-FID-03               | fidelity          | M2                                  | open                   |              | **none registered** | —            |
+| GATE-FID-04               | fidelity          | M3                                  | open                   |              | **none registered** | —            |
+| GATE-FID-05               | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-FID-06               | known-answer      | M2                                  | open                   |              | **none registered** | —            |
+| GATE-FID-07               | fidelity          | M2                                  | open                   |              | **none registered** | —            |
+| GATE-FID-08               | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-FID-09               | known-answer      | M1 (M1, M4, M8)                     | open                   |              | **none registered** | —            |
+| GATE-FOUNDRY-01           | known-answer      | M5                                  | open                   |              | **none registered** | —            |
+| GATE-FOUNDRY-02           | known-answer      | M5                                  | open                   |              | **none registered** | —            |
+| GATE-FOUNDRY-03           | known-answer      | M5                                  | open                   |              | **none registered** | —            |
+| GATE-FOUNDRY-04           | known-answer      | M5                                  | open                   |              | **none registered** | —            |
+| GATE-FOUNDRY-05           | design-comparison | M5                                  | open                   |              | **none registered** | —            |
+| GATE-FOUNDRY-06           | known-answer      | M5                                  | open                   |              | **none registered** | —            |
+| GATE-FOUNDRY-07           | known-answer      | M5                                  | open                   |              | **none registered** | —            |
+| GATE-FOUNDRY-08           | known-answer      | M5                                  | open                   |              | **none registered** | —            |
+| GATE-FOUNDRY-09           | known-answer      | M5                                  | open                   |              | **none registered** | —            |
+| GATE-FOUNDRY-10           | known-answer      | M5                                  | open                   |              | **none registered** | —            |
+| GATE-FOUNDRY-11           | known-answer      | M8                                  | open                   |              | **none registered** | —            |
+| GATE-FOUNDRY-12           | fidelity          | M6                                  | open                   |              | **none registered** | —            |
+| GATE-FOUNDRY-13           | known-answer      | M5                                  | open                   |              | **none registered** | —            |
+| GATE-FOUNDRY-14           | known-answer      | M5                                  | open                   |              | **none registered** | —            |
+| GATE-FOUNDRY-15           | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-GAIT-01              | known-answer      | M4                                  | open                   |              | **none registered** | —            |
+| GATE-GAIT-02              | known-answer      | M4                                  | open                   |              | **none registered** | —            |
+| GATE-GAIT-03              | design-comparison | M4                                  | open                   |              | **none registered** | —            |
+| GATE-GAIT-04              | known-answer      | M4                                  | open                   |              | **none registered** | —            |
+| GATE-GAIT-05              | known-answer      | M4                                  | open                   |              | **none registered** | —            |
+| GATE-GAUNT-01             | known-answer      | M0                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-GAUNT-02             | known-answer      | M0                                  | open                   |              | **none registered** | —            |
+| GATE-GAUNT-03             | known-answer      | M2                                  | open                   |              | **none registered** | —            |
+| GATE-GAUNT-04             | known-answer      | M1 (M1, M3)                         | open                   |              | **none registered** | —            |
+| GATE-GAUNT-05             | known-answer      | M0                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-GAUNT-06             | known-answer      | M2 (M2, M3)                         | open                   |              | **none registered** | —            |
+| GATE-GAUNT-07             | known-answer      | M2                                  | open                   |              | **none registered** | —            |
+| GATE-GAUNT-08             | known-answer      | M0                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-GAUNT-09             | known-answer      | M1                                  | open                   |              | **none registered** | —            |
+| GATE-GAUNT-10             | known-answer      | M0                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-GAUNT-11             | known-answer      | M1                                  | open                   |              | **none registered** | —            |
+| GATE-GROUND-01            | known-answer      | M1                                  | open                   |              | **none registered** | —            |
+| GATE-GROUND-02            | known-answer      | M5                                  | open                   |              | **none registered** | —            |
+| GATE-GROUND-03            | known-answer      | M5                                  | open                   |              | **none registered** | —            |
+| GATE-GROUND-04            | known-answer      | M5                                  | open                   |              | **none registered** | —            |
+| GATE-GROUND-05            | known-answer      | M5                                  | open                   |              | **none registered** | —            |
+| GATE-GROUND-06            | known-answer      | M5                                  | open                   |              | **none registered** | —            |
+| GATE-GROUND-07            | known-answer      | M5                                  | open                   |              | **none registered** | —            |
+| GATE-GROUND-08            | known-answer      | M5                                  | open                   |              | **none registered** | —            |
+| GATE-GROUND-09            | known-answer      | M5                                  | open                   |              | **none registered** | —            |
+| GATE-GROUND-10            | reality           | M5                                  | open                   |              | **none registered** | —            |
+| GATE-GROUND-11            | known-answer      | M5                                  | open                   |              | **none registered** | —            |
+| GATE-HAB-01               | known-answer      | M2 (M2, M3)                         | open                   |              | **none registered** | —            |
+| GATE-HAB-02               | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-HAB-03               | reality           | M5                                  | open                   |              | **none registered** | —            |
+| GATE-HAB-04               | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-HAB-05               | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-HAB-06               | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-HAB-07               | known-answer      | M6                                  | open                   |              | **none registered** | —            |
+| GATE-HAB-08               | known-answer      | M6                                  | open                   |              | **none registered** | —            |
+| GATE-HAB-09               | fidelity          | M6                                  | open                   |              | **none registered** | —            |
+| GATE-HAB-10               | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-HAB-11               | design-comparison | M4                                  | open                   |              | **none registered** | —            |
+| GATE-HAB-12               | performance       | M3                                  | open                   |              | **none registered** | —            |
+| GATE-HAB-13               | known-answer      | M2 (M2, M3)                         | open                   |              | **none registered** | —            |
+| GATE-HAB-14               | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-HAB-15               | design-comparison | M6                                  | blocked: claim reading |              | **none registered** | —            |
+| GATE-HAB-16               | known-answer      | M2                                  | open                   |              | **none registered** | —            |
+| GATE-KIN-01               | known-answer      | M1                                  | open                   |              | **none registered** | —            |
+| GATE-KIN-02               | parity            | M1                                  | open                   |              | **none registered** | —            |
+| GATE-KIN-03               | parity            | M2                                  | open                   |              | **none registered** | —            |
+| GATE-KIN-04               | known-answer      | M1 (M1, M2)                         | open                   |              | **none registered** | —            |
+| GATE-KIN-05               | known-answer      | M2                                  | open                   |              | **none registered** | —            |
+| GATE-KIN-06               | parity            | M2                                  | open                   |              | **none registered** | —            |
+| GATE-KIN-07               | known-answer      | M2                                  | open                   |              | **none registered** | —            |
+| GATE-KIN-08               | performance       | M2                                  | blocked: claim reading |              | **none registered** | —            |
+| GATE-KIN-09               | known-answer      | M8                                  | open                   |              | **none registered** | —            |
+| GATE-KIN-10               | design-comparison | M6                                  | blocked: claim reading |              | **none registered** | —            |
+| GATE-KIN-11               | parity            | M2                                  | blocked: claim reading |              | **none registered** | —            |
+| GATE-KIN-12               | performance       | M2                                  | blocked: claim reading |              | **none registered** | —            |
+| GATE-KIN-13               | known-answer      | M2                                  | open                   |              | **none registered** | —            |
+| GATE-LEMMA-00             | proof             | M0                                  | open                   |              | **none registered** | —            |
+| GATE-LEMMA-01             | proof             | M5                                  | open                   |              | **none registered** | —            |
+| GATE-LEMMA-02             | proof             | M5                                  | open                   |              | **none registered** | —            |
+| GATE-LEMMA-03             | known-answer      | M1 (M1, M2, M3, M4, M5, M8)         | open                   |              | **none registered** | —            |
+| GATE-LEMMA-04             | proof             | M1 (M1, M4)                         | open                   |              | **none registered** | —            |
+| GATE-LEMMA-05             | proof             | M5                                  | open                   |              | **none registered** | —            |
+| GATE-LEMMA-06             | known-answer      | M0                                  | open                   |              | **none registered** | —            |
+| GATE-MARROW-01            | known-answer      | M0 (M0, M1)                         | open                   |              | **none registered** | —            |
+| GATE-MARROW-02            | known-answer      | M1                                  | open                   |              | **none registered** | —            |
+| GATE-MARROW-03            | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-MARROW-04            | known-answer      | M4                                  | open                   |              | **none registered** | —            |
+| GATE-MARROW-05            | known-answer      | M2                                  | open                   |              | **none registered** | —            |
+| GATE-MARROW-06            | known-answer      | M1 (M1, M2)                         | open                   |              | **none registered** | —            |
+| GATE-NEMESIS-01           | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-NEMESIS-02           | design-comparison | M3                                  | open                   |              | **none registered** | —            |
+| GATE-NEMESIS-03           | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-NEMESIS-04           | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-NEMESIS-05           | design-comparison | M3                                  | open                   |              | **none registered** | —            |
+| GATE-NEMESIS-06           | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-NEMESIS-07           | known-answer      | M4                                  | open                   |              | **none registered** | —            |
+| GATE-NEMESIS-08           | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-PHYLUM-01            | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-PHYLUM-02            | known-answer      | M2                                  | open                   |              | **none registered** | —            |
+| GATE-PHYLUM-03            | performance       | M2                                  | open                   |              | **none registered** | —            |
+| GATE-PHYLUM-04            | performance       | M2                                  | open                   |              | **none registered** | —            |
+| GATE-PHYLUM-05            | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-PHYLUM-06            | design-comparison | M4                                  | open                   |              | **none registered** | —            |
+| GATE-PHYLUM-07            | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-PHYLUM-08            | design-comparison | M4                                  | open                   |              | **none registered** | —            |
+| GATE-PHYLUM-09            | performance       | M2                                  | blocked: claim reading |              | **none registered** | —            |
+| GATE-PROG-SCHEDULE        | known-answer      | M1                                  | open                   |              | **none registered** | —            |
+| GATE-QUAL-01              | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-QUAL-02              | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-QUAL-03              | known-answer      | M5                                  | open                   |              | **none registered** | —            |
+| GATE-REFLEX-01            | known-answer      | M1 (M1, M2, M3, M4)                 | open                   |              | **none registered** | —            |
+| GATE-REFLEX-02            | design-comparison | M3                                  | open                   |              | **none registered** | —            |
+| GATE-REFLEX-03            | known-answer      | M1                                  | open                   |              | **none registered** | —            |
+| GATE-REFLEX-04            | design-comparison | M3 (M3, M4)                         | open                   |              | **none registered** | —            |
+| GATE-REFLEX-05            | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-REFLEX-06            | design-comparison | M4                                  | open                   |              | **none registered** | —            |
+| GATE-REFLEX-07            | known-answer      | M4                                  | open                   |              | **none registered** | —            |
+| GATE-REFLEX-08            | known-answer      | M4                                  | open                   |              | **none registered** | —            |
+| GATE-REFLEX-09            | design-comparison | M8                                  | open                   |              | **none registered** | —            |
+| GATE-REFLEX-10            | design-comparison | M6                                  | open                   |              | **none registered** | —            |
+| GATE-REFLEX-11            | fidelity          | M3                                  | open                   |              | **none registered** | —            |
+| GATE-SAFE-01              | known-answer      | M1                                  | open                   |              | **none registered** | —            |
+| GATE-SAFE-02              | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-SAFE-03              | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-SAFE-04              | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-SAFE-05              | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-SAFE-06              | known-answer      | M2                                  | open                   |              | **none registered** | —            |
+| GATE-SAFE-07              | known-answer      | M2                                  | open                   |              | **none registered** | —            |
+| GATE-SAFE-08              | known-answer      | M1                                  | open                   |              | **none registered** | —            |
+| GATE-SAFE-09              | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-SAFE-10              | known-answer      | M1                                  | open                   |              | **none registered** | —            |
+| GATE-SENS-01              | known-answer      | M2                                  | open                   |              | **none registered** | —            |
+| GATE-SENS-02              | fidelity          | M2                                  | open                   |              | **none registered** | —            |
+| GATE-SENS-03              | known-answer      | M2                                  | open                   |              | **none registered** | —            |
+| GATE-SENS-04              | known-answer      | M1 (M1, M2)                         | open                   |              | **none registered** | —            |
+| GATE-SENS-05              | known-answer      | M1 (M1, M2)                         | open                   |              | **none registered** | —            |
+| GATE-SENS-06              | known-answer      | M2                                  | open                   |              | **none registered** | —            |
+| GATE-SENS-07              | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-SENS-08              | known-answer      | M1 (M1, M3)                         | open                   |              | **none registered** | —            |
+| GATE-SENS-09              | known-answer      | M1 (M1, M3)                         | open                   |              | **none registered** | —            |
+| GATE-SENS-10              | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-SENS-11              | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-SENS-12              | known-answer      | M1 (M1, M2)                         | open                   |              | **none registered** | —            |
+| GATE-SENS-13              | known-answer      | M2                                  | open                   |              | **none registered** | —            |
+| GATE-SENS-14              | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-SENS-15              | known-answer      | M2                                  | open                   |              | **none registered** | —            |
+| GATE-SENS-16              | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-SENS-17              | design-comparison | M4                                  | open                   |              | **none registered** | —            |
+| GATE-SENS-18              | known-answer      | M2                                  | open                   |              | **none registered** | —            |
+| GATE-SHIELD-01            | known-answer      | M4                                  | open                   |              | **none registered** | —            |
+| GATE-SHIELD-02            | known-answer      | M4                                  | open                   |              | **none registered** | —            |
+| GATE-SHIELD-03            | design-comparison | M4                                  | open                   |              | **none registered** | —            |
+| GATE-SHIELD-04            | known-answer      | M4                                  | open                   |              | **none registered** | —            |
+| GATE-SHIELD-05            | known-answer      | M8                                  | open                   |              | **none registered** | —            |
+| GATE-SHIELD-06            | known-answer      | M4                                  | open                   |              | **none registered** | —            |
+| GATE-SHIELD-07            | known-answer      | M4                                  | open                   |              | **none registered** | —            |
+| GATE-SINEW-01             | known-answer      | M1                                  | open                   |              | **none registered** | —            |
+| GATE-SINEW-02             | known-answer      | M1 (M1, M2)                         | open                   |              | **none registered** | —            |
+| GATE-SINEW-03             | fidelity          | M2                                  | open                   |              | **none registered** | —            |
+| GATE-SINEW-04             | known-answer      | M1 (M1, M2)                         | open                   |              | **none registered** | —            |
+| GATE-SINEW-05             | known-answer      | M1                                  | open                   |              | **none registered** | —            |
+| GATE-SINEW-06             | known-answer      | M1                                  | open                   |              | **none registered** | —            |
+| GATE-SINEW-07             | known-answer      | M1                                  | open                   |              | **none registered** | —            |
+| GATE-SINEW-08             | known-answer      | M1                                  | open                   |              | **none registered** | —            |
+| GATE-SINEW-09             | known-answer      | M2                                  | open                   |              | **none registered** | —            |
+| GATE-SINEW-10             | known-answer      | M1                                  | open                   |              | **none registered** | —            |
+| GATE-SKEL-01              | parity            | M1                                  | open                   |              | **none registered** | —            |
+| GATE-SKEL-02              | known-answer      | M1                                  | open                   |              | **none registered** | —            |
+| GATE-SKEL-03              | known-answer      | M1 (M1, M3)                         | open                   |              | **none registered** | —            |
+| GATE-SKEL-04              | known-answer      | M1 (M1, M3)                         | open                   |              | **none registered** | —            |
+| GATE-SKEL-05              | known-answer      | M1                                  | open                   |              | **none registered** | —            |
+| GATE-SKEL-06              | known-answer      | M1                                  | open                   |              | **none registered** | —            |
+| GATE-SKEL-07              | known-answer      | M1 (M1, M3)                         | open                   |              | **none registered** | —            |
+| GATE-SKEL-08              | known-answer      | M1                                  | open                   |              | **none registered** | —            |
+| GATE-SKEL-09              | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-SKEL-10              | design-comparison | M4                                  | open                   |              | **none registered** | —            |
+| GATE-SKEL-11              | known-answer      | M1                                  | open                   |              | **none registered** | —            |
+| GATE-SPARK-00             | known-answer      | M0                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-SPARK-01             | known-answer      | M0                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-SPARK-02             | fidelity          | M2                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-SPARK-03             | performance       | M2                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-SPARK-04             | performance       | M2                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-SPARK-05             | known-answer      | M2                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-SPARK-06             | known-answer      | M2                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-SPARK-07             | known-answer      | M0                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-SPARK-08             | known-answer      | M0                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-SPARK-09             | known-answer      | M2                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-SPARK-10             | performance       | M2                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-SPARK-11             | known-answer      | M2                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-SPARK-12             | known-answer      | M2                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-SPARK-13             | performance       | M4                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-SPARK-14             | performance       | M4                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-SPARK-15             | known-answer      | M2                                  | open                   |              | **none registered** | —            |
+| GATE-SPARK-16             | fidelity          | M2                                  | open                   |              | **none registered** | —            |
+| GATE-SPARK-17             | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-SPARK-18             | known-answer      | M2                                  | open                   |              | **none registered** | —            |
+| GATE-SPARK-19             | known-answer      | M2                                  | open                   |              | **none registered** | —            |
+| GATE-SPARK-20             | performance       | M2                                  | open                   |              | **none registered** | —            |
+| GATE-SPARK-21             | parity            | M0 (M0, M1)                         | open                   |              | **none registered** | —            |
+| GATE-SPARK-22             | known-answer      | M2                                  | open                   |              | **none registered** | —            |
+| GATE-SPARK-23             | known-answer      | M2                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-TENFOLD-01           | parity            | M0                                  | open                   |              | **none registered** | —            |
+| GATE-TENFOLD-02           | performance       | M1                                  | open                   |              | **none registered** | —            |
+| GATE-TENFOLD-03           | known-answer      | M3 (M3, M7)                         | open                   |              | **none registered** | —            |
+| GATE-TENFOLD-04           | known-answer      | M3 (M3, M7)                         | open                   |              | **none registered** | —            |
+| GATE-TENFOLD-05           | known-answer      | M3 (M3, M7)                         | open                   |              | **none registered** | —            |
+| GATE-TENFOLD-06           | performance       | M3                                  | open                   |              | **none registered** | —            |
+| GATE-TENFOLD-07           | performance       | M7                                  | open                   |              | **none registered** | —            |
+| GATE-TENFOLD-08           | known-answer      | M7                                  | open                   |              | **none registered** | —            |
+| GATE-TENFOLD-09           | performance       | M1 (M1, M2, M3, M4, M5, M6, M7, M8) | open                   |              | **none registered** | —            |
+| GATE-TENFOLD-10           | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-TENFOLD-11           | known-answer      | M3 (M3, M7)                         | open                   |              | **none registered** | —            |
+| GATE-TENFOLD-12           | known-answer      | M7                                  | open                   |              | **none registered** | —            |
+| GATE-TENFOLD-13           | design-comparison | M3 (M3, M7)                         | open                   |              | **none registered** | —            |
+| GATE-TETHER-01            | design-comparison | M3                                  | open                   |              | **none registered** | —            |
+| GATE-TETHER-02            | known-answer      | M1                                  | open                   |              | **none registered** | —            |
+| GATE-TETHER-03            | known-answer      | M0                                  | open                   |              | **none registered** | —            |
+| GATE-TETHER-04            | known-answer      | M2                                  | open                   |              | **none registered** | —            |
+| GATE-TETHER-05            | known-answer      | M2                                  | open                   |              | **none registered** | —            |
+| GATE-TETHER-06            | known-answer      | M2                                  | open                   |              | **none registered** | —            |
+| GATE-TETHER-07            | known-answer      | M1                                  | open                   |              | **none registered** | —            |
+| GATE-TETHER-08            | known-answer      | M2                                  | open                   |              | **none registered** | —            |
+| GATE-TETHER-09            | performance       | M3                                  | open                   |              | **none registered** | —            |
+| GATE-TETHER-10            | performance       | M3                                  | open                   |              | **none registered** | —            |
+| GATE-TETHER-11            | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-TETHER-12            | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-TETHER-13            | design-comparison | M4                                  | open                   |              | **none registered** | —            |
+| GATE-TETHER-14            | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-TETHER-15            | design-comparison | M3                                  | open                   |              | **none registered** | —            |
+| GATE-TETHER-16            | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-TRAC-01              | known-answer      | M1 (M1, M2)                         | open                   |              | **none registered** | —            |
+| GATE-TRAC-02              | parity            | M1                                  | open                   |              | **none registered** | —            |
+| GATE-TRAC-03              | fidelity          | M2                                  | open                   |              | **none registered** | —            |
+| GATE-TRAC-04              | known-answer      | M2                                  | open                   |              | **none registered** | —            |
+| GATE-TRAC-05              | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-TRAC-06              | known-answer      | M1 (M1, M2)                         | open                   |              | **none registered** | —            |
+| GATE-TRAC-07              | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| GATE-TRAC-08              | known-answer      | M4                                  | open                   |              | **none registered** | —            |
+| GATE-TRAC-09              | fidelity          | M5 (M5, M6)                         | open                   |              | **none registered** | —            |
+| GATE-TRAC-10              | known-answer      | M2                                  | open                   |              | **none registered** | —            |
+| GATE-TRAC-11              | known-answer      | M4                                  | open                   |              | **none registered** | —            |
+| GATE-TRAC-12              | known-answer      | M1 (M1, M2)                         | open                   |              | **none registered** | —            |
+| GATE-WM-01                | known-answer      | M0 (M0, M1, M2)                     | open                   |              | 0 of 1 caught       | —            |
+| GATE-WM-02                | design-comparison | M6                                  | open                   |              | **none registered** | —            |
+| GATE-WM-03                | parity            | M2                                  | open                   |              | **none registered** | —            |
+| GATE-WS-01                | known-answer      | M0                                  | open                   |              | **none registered** | —            |
+| GATE-WS-02                | known-answer      | M1 (M1, M5)                         | open                   |              | **none registered** | —            |
+| GATE-WS-03                | known-answer      | M1                                  | open                   |              | **none registered** | —            |
+| GATE-WS-04                | performance       | M0                                  | open                   |              | **none registered** | —            |
+| GATE-WS-05                | known-answer      | M0                                  | open                   |              | **none registered** | —            |
+| GATE-WS-06                | known-answer      | M0 (M0, M2)                         | open                   |              | **none registered** | —            |
+| GATE-WS-07                | known-answer      | M0 (M0, M2, M3)                     | open                   |              | **none registered** | —            |
+| GATE-WS-08                | known-answer      | M1                                  | open                   |              | **none registered** | —            |
+| GATE-WS-09                | known-answer      | M0 (M0, M2)                         | open                   |              | **none registered** | —            |
+| GATE-WSP-01               | known-answer      | M0                                  | open                   |              | **none registered** | —            |
+| GATE-WSP-02               | known-answer      | M0                                  | open                   |              | **none registered** | —            |
+| GATE-WSP-03               | design-comparison | M1 (M1, M3)                         | open                   |              | **none registered** | —            |
+| INT-ASUP-01               | known-answer      | M0                                  | open                   |              | **none registered** | —            |
+| INT-ASUP-02               | known-answer      | M2                                  | open                   |              | **none registered** | —            |
+| INT-CUDA-01               | known-answer      | M0                                  | open                   |              | **none registered** | —            |
+| INT-F3D-01                | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| INT-FDGR-01               | known-answer      | M3 (M3, M5)                         | open                   |              | **none registered** | —            |
+| INT-FJAX-01               | known-answer      | M2                                  | open                   |              | **none registered** | —            |
+| INT-FLN-01                | known-answer      | M5                                  | open                   |              | **none registered** | —            |
+| INT-FLN-02                | known-answer      | M5                                  | open                   |              | **none registered** | —            |
+| INT-FMCP-01               | known-answer      | M0 (M0, M1, M3)                     | open                   |              | **none registered** | —            |
+| INT-FNP-01                | known-answer      | M0                                  | open                   |              | **none registered** | —            |
+| INT-FNP-02                | known-answer      | M0                                  | open                   |              | **none registered** | —            |
+| INT-FSIM-01               | known-answer      | M0                                  | open                   |              | **none registered** | —            |
+| INT-FSIM-02               | known-answer      | M0                                  | open                   |              | **none registered** | —            |
+| INT-FSIM-03               | known-answer      | M0                                  | open                   |              | **none registered** | —            |
+| INT-FSIM-04               | known-answer      | M0                                  | open                   |              | **none registered** | —            |
+| INT-FSIM-05               | known-answer      | M0                                  | open                   |              | **none registered** | —            |
+| INT-FSIM-06               | known-answer      | M0                                  | open                   |              | **none registered** | —            |
+| INT-FSIM-07               | known-answer      | M0 (M0, M1)                         | open                   |              | **none registered** | —            |
+| INT-FSIM-08               | known-answer      | M0                                  | open                   |              | **none registered** | —            |
+| INT-FSIM-09               | known-answer      | M0                                  | open                   |              | **none registered** | —            |
+| INT-FSIM-10               | known-answer      | M0                                  | open                   |              | **none registered** | —            |
+| INT-FSIM-11               | known-answer      | M0                                  | open                   |              | **none registered** | —            |
+| INT-FSIM-13               | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| INT-FSIM-14               | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| INT-FSIM-15               | known-answer      | M5                                  | open                   |              | **none registered** | —            |
+| INT-FSIM-16               | known-answer      | M1                                  | open                   |              | **none registered** | —            |
+| INT-FSIM-17               | known-answer      | M6                                  | open                   |              | **none registered** | —            |
+| INT-FSIM-18               | known-answer      | M0                                  | open                   |              | **none registered** | —            |
+| INT-FSQL-01               | known-answer      | M0                                  | open                   |              | **none registered** | —            |
+| INT-FSQL-02               | known-answer      | M1                                  | open                   |              | **none registered** | —            |
+| INT-FSYM-01               | known-answer      | M0                                  | open                   |              | **none registered** | —            |
+| INT-FSYM-02               | known-answer      | M0                                  | open                   |              | **none registered** | —            |
+| INT-FT-01                 | known-answer      | M0                                  | open                   |              | **none registered** | —            |
+| INT-FT-02                 | known-answer      | M0                                  | open                   |              | **none registered** | —            |
+| INT-FTUI-01               | known-answer      | M3                                  | open                   |              | **none registered** | —            |
+| INT-FTX-01                | known-answer      | M6                                  | open                   |              | **none registered** | —            |
+| INT-TOOLCHAIN-01          | known-answer      | M0                                  | open                   |              | **none registered** | —            |
+| KILL-ADVECT ✖             | —                 | M6                                  | open                   | —            | —                   | —            |
+| KILL-ALIAS ✖              | —                 | M3                                  | open                   | —            | —                   | —            |
+| KILL-ALTALGO ✖            | —                 | M4                                  | open                   | —            | —                   | —            |
+| KILL-ANCESTOR ✖           | —                 | M2                                  | open                   | —            | —                   | —            |
+| KILL-ASBUILT ✖            | —                 | M5                                  | open                   | —            | —                   | —            |
+| KILL-ATLAS ✖              | —                 | M4                                  | open                   | —            | —                   | —            |
+| KILL-AUGUR-ALIAS ✖        | —                 | M3                                  | open                   | —            | —                   | —            |
+| KILL-AUGUR-BRACKET ✖      | —                 | M4                                  | open                   | —            | —                   | —            |
+| KILL-AUGUR-CUTS ✖         | —                 | M4                                  | open                   | —            | —                   | —            |
+| KILL-AUGUR-DOMINANCE ✖    | —                 | M4                                  | open                   | —            | —                   | —            |
+| KILL-AUGUR-FACILITY ✖     | —                 | M8                                  | open                   | —            | —                   | —            |
+| KILL-AUGUR-FALSECERT ✖    | —                 | M1                                  | open                   | —            | —                   | —            |
+| KILL-AUGUR-FAMILYKERNEL ✖ | —                 | M4                                  | open                   | —            | —                   | —            |
+| KILL-AUGUR-LABELS ✖       | —                 | M4                                  | open                   | —            | —                   | —            |
+| KILL-AUGUR-PHASE ✖        | —                 | M6                                  | open                   | —            | —                   | —            |
+| KILL-AUGUR-PROBE ✖        | —                 | M3                                  | open                   | —            | —                   | —            |
+| KILL-AUGUR-REGION ✖       | —                 | M3                                  | open                   | —            | —                   | —            |
+| KILL-AUGUR-REUSE ✖        | —                 | M3                                  | open                   | —            | —                   | —            |
+| KILL-AUGUR-SEPARATE ✖     | —                 | M3                                  | open                   | —            | —                   | —            |
+| KILL-AUGUR-SOS ✖          | —                 | M4                                  | open                   | —            | —                   | —            |
+| KILL-AUGUR-SYMEVENT ✖     | —                 | M6                                  | open                   | —            | —                   | —            |
+| KILL-AUGUR-TIE ✖          | —                 | M3                                  | open                   | —            | —                   | —            |
+| KILL-AUGUR-TRANSPORT ✖    | —                 | M8                                  | open                   | —            | —                   | —            |
+| KILL-AUTOPSY ✖            | —                 | M3                                  | open                   | —            | —                   | —            |
+| KILL-BAND ✖               | —                 | M5                                  | open                   | —            | —                   | —            |
+| KILL-BANK-BREADTH ✖       | —                 | M3                                  | open                   | —            | —                   | —            |
+| KILL-BASELINE ✖           | —                 | M3                                  | open                   | —            | —                   | —            |
+| KILL-BUCKET ✖             | —                 | M2                                  | open                   | —            | —                   | —            |
+| KILL-BUDGETCURVE ✖        | —                 | M4                                  | open                   | —            | —                   | —            |
+| KILL-CLOCK ✖              | —                 | M5                                  | open                   | —            | —                   | —            |
+| KILL-CLOSUREROW ✖         | —                 | M2                                  | open                   | —            | —                   | —            |
+| KILL-CONTACT ✖            | —                 | M2                                  | open                   | —            | —                   | —            |
+| KILL-CONTINUUM ✖          | —                 | M8                                  | open                   | —            | —                   | —            |
+| KILL-COUPLING ✖           | —                 | M4                                  | open                   | —            | —                   | —            |
+| KILL-D1 ✖                 | —                 | M2                                  | open                   | —            | —                   | —            |
+| KILL-DEVORACLE ✖          | —                 | M1                                  | open                   | —            | —                   | —            |
+| KILL-DISTILL ✖            | —                 | M4                                  | open                   | —            | —                   | —            |
+| KILL-DR ✖                 | —                 | M3                                  | open                   | —            | —                   | —            |
+| KILL-DRESSING ✖           | —                 | M5                                  | open                   | —            | —                   | —            |
+| KILL-ENERGY ✖             | —                 | M4                                  | open                   | —            | —                   | —            |
+| KILL-ENSEMBLE ✖           | —                 | M3                                  | open                   | —            | —                   | —            |
+| KILL-EQUIV ✖              | —                 | M4                                  | open                   | —            | —                   | —            |
+| KILL-EXPODOMAIN ✖         | —                 | M3                                  | open                   | —            | —                   | —            |
+| KILL-EXPOSURE ✖           | —                 | M2                                  | open                   | —            | —                   | —            |
+| KILL-FAB ✖                | —                 | M5                                  | open                   | —            | —                   | —            |
+| KILL-FAMILY ✖             | —                 | M4                                  | open                   | —            | —                   | —            |
+| KILL-FAMILYCERT ✖         | —                 | M3                                  | open                   | —            | —                   | —            |
+| KILL-FAMILYLANE ✖         | —                 | M4                                  | open                   | —            | —                   | —            |
+| KILL-FARFIELD ✖           | —                 | M6                                  | open                   | —            | —                   | —            |
+| KILL-FCLEAR ✖             | —                 | M3                                  | open                   | —            | —                   | —            |
+| KILL-FDGRAD ✖             | —                 | M4                                  | open                   | —            | —                   | —            |
+| KILL-FILM ✖               | —                 | M3                                  | open                   | —            | —                   | —            |
+| KILL-FIRMWARE ✖           | —                 | M8                                  | open                   | —            | —                   | —            |
+| KILL-FLEET ✖              | —                 | M4                                  | open                   | —            | —                   | —            |
+| KILL-FOIL ✖               | —                 | M3                                  | open                   | —            | —                   | —            |
+| KILL-FREEPERIOD ✖         | —                 | M4                                  | open                   | —            | —                   | —            |
+| KILL-FSIM ✖               | —                 | M0                                  | open                   | —            | —                   | —            |
+| KILL-GAIT ✖               | —                 | M4                                  | open                   | —            | —                   | —            |
+| KILL-GATREE ✖             | —                 | M8                                  | open                   | —            | —                   | —            |
+| KILL-GRANULAR ✖           | —                 | M6                                  | open                   | —            | —                   | —            |
+| KILL-GROUND ✖             | —                 | M5                                  | open                   | —            | —                   | —            |
+| KILL-GYMADAPT ✖           | —                 | M3                                  | open                   | —            | —                   | —            |
+| KILL-HARDCONTACT ✖        | —                 | M5                                  | open                   | —            | —                   | —            |
+| KILL-HULL ✖               | —                 | M6                                  | open                   | —            | —                   | —            |
+| KILL-INGEST ✖             | —                 | M5                                  | open                   | —            | —                   | —            |
+| KILL-INHERIT ✖            | —                 | M4                                  | open                   | —            | —                   | —            |
+| KILL-INTERACT ✖           | —                 | M8                                  | open                   | —            | —                   | —            |
+| KILL-ITEMBANK ✖           | —                 | M3                                  | open                   | —            | —                   | —            |
+| KILL-KIR ✖                | —                 | M2                                  | open                   | —            | —                   | —            |
+| KILL-KIT ✖                | —                 | M5                                  | open                   | —            | —                   | —            |
+| KILL-LADDER ✖             | —                 | M4                                  | open                   | —            | —                   | —            |
+| KILL-LEARNKERN ✖          | —                 | M2                                  | open                   | —            | —                   | —            |
+| KILL-LEMMA ✖              | —                 | M5                                  | open                   | —            | —                   | —            |
+| KILL-LIFECYCLE ✖          | —                 | M6                                  | open                   | —            | —                   | —            |
+| KILL-LIMBKERNEL ✖         | —                 | M2                                  | open                   | —            | —                   | —            |
+| KILL-LIVING ✖             | —                 | M6                                  | open                   | —            | —                   | —            |
+| KILL-LOADS ✖              | —                 | M5                                  | open                   | —            | —                   | —            |
+| KILL-LOOPELIM ✖           | —                 | M2                                  | open                   | —            | —                   | —            |
+| KILL-MARROW-BLOCKS ✖      | —                 | M4                                  | open                   | —            | —                   | —            |
+| KILL-MARROW-GUARD ✖       | —                 | M2                                  | open                   | —            | —                   | —            |
+| KILL-MARROW-INERTIA ✖     | —                 | M5                                  | open                   | —            | —                   | —            |
+| KILL-MARROW-LATTICE ✖     | —                 | M1                                  | open                   | —            | —                   | —            |
+| KILL-MARROW-WREATH ✖      | —                 | M4                                  | open                   | —            | —                   | —            |
+| KILL-MCP ✖                | —                 | M0                                  | open                   | —            | —                   | —            |
+| KILL-MCPTASKS ✖           | —                 | M3                                  | open                   | —            | —                   | —            |
+| KILL-MCW ✖                | —                 | M3                                  | open                   | —            | —                   | —            |
+| KILL-MEGA ✖               | —                 | M8                                  | open                   | —            | —                   | —            |
+| KILL-MESHGPU ✖            | —                 | M3                                  | open                   | —            | —                   | —            |
+| KILL-METAL ✖              | —                 | M2                                  | open                   | —            | —                   | —            |
+| KILL-MPC ✖                | —                 | M4                                  | open                   | —            | —                   | —            |
+| KILL-MPCRECORD ✖          | —                 | M3                                  | open                   | —            | —                   | —            |
+| KILL-NEMESIS ✖            | —                 | M3                                  | open                   | —            | —                   | —            |
+| KILL-PACKET ✖             | —                 | M5                                  | open                   | —            | —                   | —            |
+| KILL-PARITY ✖             | —                 | M2                                  | open                   | —            | —                   | —            |
+| KILL-PHYLUM ✖             | —                 | M2                                  | open                   | —            | —                   | —            |
+| KILL-POOL ✖               | —                 | M2                                  | open                   | —            | —                   | —            |
+| KILL-PREEMPT ✖            | —                 | M3                                  | open                   | —            | —                   | —            |
+| KILL-PROXY ✖              | —                 | M6                                  | open                   | —            | —                   | —            |
+| KILL-QUOTIENT ✖           | —                 | M3                                  | open                   | —            | —                   | —            |
+| KILL-RANK ✖               | —                 | M4                                  | open                   | —            | —                   | —            |
+| KILL-RARE ✖               | —                 | M3                                  | open                   | —            | —                   | —            |
+| KILL-REFLECT ✖            | —                 | M5                                  | open                   | —            | —                   | —            |
+| KILL-REPLAYPACK ✖         | —                 | M3                                  | open                   | —            | —                   | —            |
+| KILL-RESIDUAL ✖           | —                 | M4                                  | open                   | —            | —                   | —            |
+| KILL-RESPONSE ✖           | —                 | M4                                  | open                   | —            | —                   | —            |
+| KILL-RETROFIT ✖           | —                 | M4                                  | open                   | —            | —                   | —            |
+| KILL-REUSE ✖              | —                 | M4                                  | open                   | —            | —                   | —            |
+| KILL-ROWQUEUE ✖           | —                 | M2                                  | open                   | —            | —                   | —            |
+| KILL-RUNTIMECLOSURE ✖     | —                 | M6                                  | open                   | —            | —                   | —            |
+| KILL-SCHED ✖              | —                 | M2                                  | open                   | —            | —                   | —            |
+| KILL-SEGMENT ✖            | —                 | M3                                  | open                   | —            | —                   | —            |
+| KILL-SHADOW ✖             | —                 | M3                                  | open                   | —            | —                   | —            |
+| KILL-SHARD ✖              | —                 | M2                                  | open                   | —            | —                   | —            |
+| KILL-SHIELD ✖             | —                 | M4                                  | open                   | —            | —                   | —            |
+| KILL-SHORTGRAD ✖          | —                 | M6                                  | open                   | —            | —                   | —            |
+| KILL-SINEW-AGE ✖          | —                 | M6                                  | open                   | —            | —                   | —            |
+| KILL-SINEW-ROTOR ✖        | —                 | M6                                  | open                   | —            | —                   | —            |
+| KILL-SINEW-ROWS ✖         | —                 | M2                                  | open                   | —            | —                   | —            |
+| KILL-SINEW-SEA ✖          | —                 | M6                                  | open                   | —            | —                   | —            |
+| KILL-SKEL-ALIAS ✖         | —                 | M3                                  | open                   | —            | —                   | —            |
+| KILL-SKEL-CELL ✖          | —                 | M4                                  | open                   | —            | —                   | —            |
+| KILL-SKEL-PORT ✖          | —                 | M5                                  | open                   | —            | —                   | —            |
+| KILL-SKEL-SEXPR ✖         | —                 | M1                                  | open                   | —            | —                   | —            |
+| KILL-SKEL-SUBST ✖         | —                 | M1                                  | open                   | —            | —                   | —            |
+| KILL-SKILL ✖              | —                 | M8                                  | open                   | —            | —                   | —            |
+| KILL-SLOSH ✖              | —                 | M6                                  | open                   | —            | —                   | —            |
+| KILL-SLOT ✖               | —                 | M3                                  | open                   | —            | —                   | —            |
+| KILL-SOIL ✖               | —                 | M4                                  | open                   | —            | —                   | —            |
+| KILL-SOILLIFT ✖           | —                 | M6                                  | open                   | —            | —                   | —            |
+| KILL-SOLVE ✖              | —                 | M4                                  | open                   | —            | —                   | —            |
+| KILL-SPEC-REWARD ✖        | —                 | M3                                  | open                   | —            | —                   | —            |
+| KILL-SPECIALIZE ✖         | —                 | M4                                  | open                   | —            | —                   | —            |
+| KILL-STATIC ✖             | —                 | M3                                  | open                   | —            | —                   | —            |
+| KILL-STEPADJOINT ✖        | —                 | M6                                  | open                   | —            | —                   | —            |
+| KILL-STRIBECK ✖           | —                 | M6                                  | open                   | —            | —                   | —            |
+| KILL-STRIDESEQ ✖          | —                 | M4                                  | open                   | —            | —                   | —            |
+| KILL-SYNTH-CODESIGN ✖     | —                 | M4                                  | open                   | —            | —                   | —            |
+| KILL-SYNTH-CONT ✖         | —                 | M8                                  | open                   | —            | —                   | —            |
+| KILL-SYNTH-LINKAGE ✖      | —                 | M4                                  | open                   | —            | —                   | —            |
+| KILL-SYNTH-REGRESSOR ✖    | —                 | M4                                  | open                   | —            | —                   | —            |
+| KILL-SYNTH-TRAJOPT ✖      | —                 | M4                                  | open                   | —            | —                   | —            |
+| KILL-TENFOLD-ADJ ✖        | —                 | M3                                  | open                   | —            | —                   | —            |
+| KILL-TENFOLD-CERT ✖       | —                 | M3                                  | open                   | —            | —                   | —            |
+| KILL-TENFOLD-LEAK ✖       | —                 | M3                                  | open                   | —            | —                   | —            |
+| KILL-TENFOLD-LEVER ✖      | —                 | M1                                  | open                   | —            | —                   | —            |
+| KILL-TENFOLD-REACH ✖      | —                 | M3                                  | open                   | —            | —                   | —            |
+| KILL-TENFOLD-SPEED ✖      | —                 | M3                                  | open                   | —            | —                   | —            |
+| KILL-TENFOLD-TIE ✖        | —                 | M3                                  | open                   | —            | —                   | —            |
+| KILL-TOLERANCE ✖          | —                 | M5                                  | open                   | —            | —                   | —            |
+| KILL-TOPOPT ✖             | —                 | M5                                  | open                   | —            | —                   | —            |
+| KILL-TREEOP ✖             | —                 | M5                                  | open                   | —            | —                   | —            |
+| KILL-TUBE ✖               | —                 | M8                                  | open                   | —            | —                   | —            |
+| KILL-TUI ✖                | —                 | M3                                  | open                   | —            | —                   | —            |
+| KILL-TYRE ✖               | —                 | M4                                  | open                   | —            | —                   | —            |
+| KILL-VARIATIONAL ✖        | —                 | M5                                  | open                   | —            | —                   | —            |
+| KILL-VISIBILITY ✖         | —                 | M4                                  | open                   | —            | —                   | —            |
+| KILL-VOI ✖                | —                 | M4                                  | open                   | —            | —                   | —            |
+| KILL-WEAKVAR ✖            | —                 | M4                                  | open                   | —            | —                   | —            |
+| KILL-WM-NATIVE ✖          | —                 | M6                                  | open                   | —            | —                   | —            |
+| KILL-WSP-BRICK ✖          | —                 | M3                                  | open                   | —            | —                   | —            |
 
-Summary: 412 gates (open: 400, pass: 0, fail: 0, killed: 0, blocked: 12, no-claim: 0, superseded: 0)
+Summary: 572 gates (open: 560, pass: 0, fail: 0, killed: 0, blocked: 12, no-claim: 0, superseded: 0; no registered control: 388)
 <!-- status:end -->
 
 The thirty-seven program bets below are generated from `crates/frob-conformance/registry/bets.toml` and `registries/gates.toml` by `cargo xtask check-generated --write` (N00-28).

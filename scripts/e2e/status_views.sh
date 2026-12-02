@@ -271,7 +271,7 @@ PY
 e2e_metric "readme_planted_edit_line" "${README_EDIT_LINE}" "line"
 
 if e2e_plant "edit-readme-cell"; then
-  e2e_cmd --name plant_edit_readme_cell_xtask --expect-exit "0" -- \
+  e2e_cmd --name edit-readme-cell --expect-exit "0" -- \
     env "CARGO_TARGET_DIR=${TARGET_DIR}" \
     cargo run --manifest-path "${E2E_REPO_ROOT}/Cargo.toml" --offline -j 1 -p xtask -- \
       check-generated --root "${REPO_COPY}" --json
@@ -317,7 +317,7 @@ PY
 e2e_metric "register_planted_edit_line" "${REGISTER_EDIT_LINE}" "line"
 
 if e2e_plant "edit-register-printout"; then
-  e2e_cmd --name plant_edit_register_xtask --expect-exit "0" -- \
+  e2e_cmd --name edit-register-printout --expect-exit "0" -- \
     env "CARGO_TARGET_DIR=${TARGET_DIR}" \
     cargo run --manifest-path "${E2E_REPO_ROOT}/Cargo.toml" --offline -j 1 -p xtask -- \
       check-generated --root "${REPO_COPY}" --json

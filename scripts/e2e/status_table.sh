@@ -291,9 +291,9 @@ open(sys.argv[2], "w", encoding="utf-8").write(block)
 PY
 
 BLOCK_SHA="$("${FROB_E2E_TOOL}" cmp sha256 "${BLOCK_FILE}")"
-# Pinned from the four expected rows, their column spacing and the exact counts.
+# Pinned from the four expected rows, N38b-20 7-column spacing, and exact counts.
 e2e_assert_digest_eq "status-block-digest" "${BLOCK_SHA}" \
-  "96569e70c874e4847831cfd0924f240959afbabb319c373e8956f24d931ca528" --gate "GATE-GAUNT-10"
+  "5645b313f6e499b8bc00191eeb556caa21a1a22aa4d95f37bae43892437614f4" --gate "GATE-GAUNT-10"
 
 # ---------------------------------------------------------------------------
 # Step 4: Verify clean check without FROB_BLESS (exit 0)

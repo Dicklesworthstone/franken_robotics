@@ -225,7 +225,11 @@ pub fn print(controls_bytes: &[u8], history_bytes: &[u8]) -> Result<String, Cont
                 format!("duplicate control id `{id}`"),
             ));
         }
-        let seed = opt_str(tbl, "seed", &ctx)?.unwrap_or("—").to_owned();
+        let seed = opt_str(tbl, "seed", &ctx)?
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("—")
+            .to_owned();
         let gates = str_list(tbl, "gate", &ctx)?;
         let kind = opt_str(tbl, "kind", &ctx)?.unwrap_or("—").to_owned();
         let due = opt_str(tbl, "due", &ctx)?.unwrap_or("—").to_owned();

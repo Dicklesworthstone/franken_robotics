@@ -1,0 +1,25 @@
+{
+  "fixture_kind": "recorded",
+  "schema": "frob.thesis.phase-ledger/1",
+  "label": "published",
+  "wall_clock_us": 1000000,
+  "phases": [
+    { "name": "env_step", "duration_us": 870000, "role": "step" },
+    { "name": "learner_update", "duration_us": 70000, "role": "other" },
+    { "name": "untouched_parse_check_serialize", "duration_us": 60000, "role": "untouched" }
+  ],
+  "unfinished_share": { "num": 3, "den": 25 },
+  "incumbent_cycle_s": 360,
+  "our_cycle_s": 120,
+  "training_s": 300,
+  "agent_latency_s": 60,
+  "c_inc_gpu_s": 410,
+  "cheap_gpu_s": 38,
+  "c_train_gpu_s": 410,
+  "trained_fraction": { "num": 0, "den": 1 },
+  "general_f": { "num": 97, "den": 100 },
+  "general_r": { "num": 40, "den": 1 },
+  "general_h": { "num": 1, "den": 50 },
+  "pruning_p": { "num": 4, "den": 25 },
+  "paired_rho": { "num": 7, "den": 10 }
+}

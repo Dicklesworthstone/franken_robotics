@@ -1,0 +1,25 @@
+{
+  "fixture_kind": "synthetic",
+  "schema": "frob.thesis.phase-ledger/1",
+  "label": "measured",
+  "wall_clock_us": 842800,
+  "phases": [
+    { "name": "env_step", "duration_us": 210700, "role": "step" },
+    { "name": "harness_parse_assembly_check_serialize", "duration_us": 575700, "role": "untouched" },
+    { "name": "solver_dispatch_other", "duration_us": 56400, "role": "other" }
+  ],
+  "unfinished_share": { "num": 1, "den": 8 },
+  "incumbent_cycle_s": 420,
+  "our_cycle_s": 120,
+  "training_s": 410,
+  "agent_latency_s": 120,
+  "c_inc_gpu_s": 410,
+  "cheap_gpu_s": 10,
+  "c_train_gpu_s": 410,
+  "trained_fraction": { "num": 31, "den": 410 },
+  "general_f": { "num": 85, "den": 100 },
+  "general_r": "infinite",
+  "general_h": { "num": 0, "den": 1 },
+  "pruning_p": { "num": 4, "den": 25 },
+  "paired_rho": { "num": 19, "den": 20 }
+}

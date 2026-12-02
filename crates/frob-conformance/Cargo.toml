@@ -78,6 +78,10 @@ name = "sibling_facts"
 path = "examples/sibling_facts.rs"
 
 [[example]]
+name = "thesis"
+path = "examples/thesis.rs"
+
+[[example]]
 name = "validate_register"
 path = "examples/validate_register.rs"
 

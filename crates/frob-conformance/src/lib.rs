@@ -49,6 +49,8 @@
 //!   pin-move disposition audit (`N33a-09`).
 //! - `tenfold`: ten-fold comparative benchmark harness skeleton, five harness records,
 //!   canonical bytes, append-only store, and dependency-free scorer boundary (`N39a-01`).
+//! - `thesis`: exact rational thesis ceiling calculators (`src/thesis/calc.rs`, strictly
+//!   `std` + `frob_cert`), phase-ledger reader, and canonical ceilings report (`N00-17`).
 //! - `tiers`: Gauntlet conformance tiers `G0`–`G5`, execution sites, deterministic selection
 //!   with tier filter extensions, same-run control execution, and hash-named canonical receipts
 //!   (`frob.gauntlet.receipt/1`, `N38a-02`).
@@ -84,6 +86,7 @@ pub mod review_log;
 pub mod session_record;
 pub mod sibling_facts;
 pub mod tenfold;
+pub mod thesis;
 pub mod tiers;
 #[path = "../pilots/utility_bracket/mod.rs"]
 pub mod utility_bracket;

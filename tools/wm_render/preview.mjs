@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Build an offline plain-route preview. This emits no renderer admission or dataset manifest.
+import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -17,9 +18,10 @@ export async function buildPreview(threeDir, clipFile, outputFile) {
   const coreSpecifier = /(["'])\.\/(three\.core(?:\.min)?\.js)\1/g;
   const dependency = coreSpecifier.exec(module);
   if (!dependency) throw new Error("Expected the Three.js r186 module and its sibling core");
-  const [core, scene, serializedClip] = await Promise.all([
+  const [core, scene, exporter, serializedClip] = await Promise.all([
     readFile(join(threeDir, dependency[2]), "utf8"),
     readFile(new URL("./scene.mjs", import.meta.url), "utf8"),
+    readFile(new URL("./export.mjs", import.meta.url), "utf8"),
     readFile(clipFile, "utf8"),
   ]);
   const clip = JSON.parse(serializedClip);
@@ -31,11 +33,16 @@ export async function buildPreview(threeDir, clipFile, outputFile) {
     "three": moduleUrl(module.replace(coreSpecifier, '"three/core"')),
     "three/core": moduleUrl(core),
     "frob/scene": moduleUrl(scene),
+    "frob/export": moduleUrl(exporter),
   };
   // Clip strings are inert JSON even when an actor ID contains an HTML end tag.
+  const digest = source => createHash("sha256").update(source).digest("hex");
+  const assets = { three_revision: "186", three_module_sha256: digest(module), three_core_sha256: digest(core),
+    scene_sha256: digest(scene), exporter_sha256: digest(exporter) };
   const inertClip = JSON.stringify(clip).replaceAll("<", "\\u003c");
   const html = `<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' data:; style-src 'unsafe-inline'; connect-src 'none'; img-src data: blob:">
 <title>Render-set preview</title>
 <style>
 :root{color-scheme:dark;font:1rem system-ui}body{max-width:70rem;margin:3vh auto;padding:0 1rem}
@@ -45,15 +52,18 @@ input{width:min(32rem,60vw)}
 <script type="importmap">${JSON.stringify({ imports })}</script>
 <main><canvas aria-label="Synthetic dashcam frame"></canvas>
 <label>Frame <input id="frame" type="range" min="0" max="${clip.frames.length - 1}" value="0"><output id="number">0</output></label>
+<button type="button" id="export">Export diagnostic frames (.tar)</button>
 <p role="alert" id="error"></p></main>
 <script type="application/json" id="clip">${inertClip}</script>
 <script type="module">
 import * as THREE from "three";
 import { mountScene } from "frob/scene";
+import { exportFrames } from "frob/export";
 window.__frobRenderSetReady = (async () => {
   const renderer = new THREE.WebGLRenderer({ canvas: document.querySelector("canvas"),
     antialias: false, alpha: false, preserveDrawingBuffer: true });
-  const scene = mountScene(THREE, renderer, JSON.parse(document.querySelector("#clip").textContent));
+  const clip = JSON.parse(document.querySelector("#clip").textContent);
+  const scene = mountScene(THREE, renderer, clip);
   const slider = document.querySelector("#frame");
   const number = document.querySelector("#number");
   const render = async k => {
@@ -62,8 +72,42 @@ window.__frobRenderSetReady = (async () => {
     number.value = String(k);
   };
   await render(0);
-  window.__frobRenderSet = { render, frameCount: scene.frameCount };
+  const button = document.querySelector("#export");
+  const error = document.querySelector("#error");
+  const gl = renderer.getContext();
+  const debug = gl.getExtension("WEBGL_debug_renderer_info");
+  const identity = { ...${JSON.stringify(assets)}, browser_user_agent: navigator.userAgent,
+    gpu_vendor: gl.getParameter(debug ? debug.UNMASKED_VENDOR_WEBGL : gl.VENDOR),
+    gpu_renderer: gl.getParameter(debug ? debug.UNMASKED_RENDERER_WEBGL : gl.RENDERER) };
+  let exporting = false;
+  async function captureClip() {
+    if (exporting) throw new Error("Export in progress");
+    const original = Number(slider.value);
+    exporting = true;
+    slider.disabled = button.disabled = true;
+    try {
+      return await exportFrames({ clip, canvas: renderer.domElement, render, identity });
+    } finally {
+      try { await render(original); }
+      finally { slider.disabled = button.disabled = exporting = false; }
+    }
+  }
+  window.__frobRenderSet = { render: async k => {
+    if (exporting) throw new Error("Export in progress");
+    await render(k);
+  }, frameCount: scene.frameCount, exportFrames: captureClip };
   slider.addEventListener("input", () => render(Number(slider.value)));
+  button.addEventListener("click", async () => {
+    error.textContent = "";
+    try {
+      const blob = await captureClip();
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(blob);
+      link.download = "render-frames.tar";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+    } catch (cause) { error.textContent = cause.message; }
+  });
   return window.__frobRenderSet;
 })();
 window.__frobRenderSetReady.catch(error => { document.querySelector("#error").textContent = error.message; });

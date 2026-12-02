@@ -889,3 +889,272 @@ planted = { slug = "risk-58-linear-phase-sampler", text = "The planted linear-ph
 first_readable = "M2"
 status = "open"
 retired_by = ""
+
+# ============================================================================
+# Part 4 (N41-RISK4): Evidence, evaluation, privacy and security (14 rows)
+# Severity tally: 7 High, 7 Medium, 0 Low
+# Completes the 59-row series RISK-01..RISK-59 (28 High, 29 Medium, 2 Low)
+# ============================================================================
+
+[[risk]]
+id = "RISK-11"
+title = "Asset licences restrict what can ship"
+severity = "medium"
+owner = "Habitat lead"
+signal = "A pack whose licence join is not redistributable"
+detector = { kind = "gate", ref = "GATE-SAFE-05" }
+mitigation = [
+  { kind = "mechanism", text = "Procedural content first; licence manifests enforced at pack time under GATE-SAFE-05", gate = "GATE-SAFE-05" }
+]
+upstream = []
+detects = ["GATE-SAFE-05"]
+beads = ["BD-305", "N19b-02"]
+planted = { slug = "risk-11-non-redistributable-pack", text = "A scene pack containing one asset under a no-redistribution licence is refused at export by the pack export check with the asset named (`FROB-REF-310`, exit 3; the only raiser of that code).", due = "M2", state = "declared" }
+first_readable = "M2"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-12"
+title = "A scan of a private place leaks through a still, a fixture or policy weights"
+severity = "high"
+owner = "Chronicle lead"
+signal = "A derived artifact without the private mark"
+detector = { kind = "gate", ref = "GATE-SAFE-04" }
+mitigation = [
+  { kind = "mechanism", text = "Inheritance of the private mark by every derived artifact; the export flag; `scene.purge`; GATE-SAFE-04", gate = "GATE-SAFE-04" },
+  { kind = "owner-default", text = "Weights inherit private mark and licence by default under OPEN-SAFE-2", open = "OPEN-SAFE-2" }
+]
+upstream = []
+detects = ["GATE-SAFE-04"]
+beads = ["BD-305", "N37-17", "N37-18", "BD-398", "N41-11"]
+planted = { slug = "risk-12-stripped-private-still", text = "A still rendered from a private scene and stripped of its mark by a scratch tool is refused at the export door because its lineage reaches the private root (`FROB-REF-731`, exit 5; a still is not a scene pack, so `FROB-REF-310` does not apply); weights trained in that scene carry the mark and the licence set.", due = "M2", state = "declared" }
+first_readable = "M2"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-14"
+title = "The design corpus is tuned to the analyses"
+severity = "medium"
+owner = "Arena lead"
+signal = "Corpus labels edited after an analysis changed"
+detector = { kind = "gate", ref = "GATE-ATEL-01" }
+mitigation = [
+  { kind = "mechanism", text = "Labels frozen before tuning; a held-out third; potency controls in GATE-ATEL-01 and GATE-GAUNT-09", gate = "GATE-ATEL-01" }
+]
+upstream = []
+detects = ["GATE-ATEL-01", "GATE-GAUNT-09"]
+beads = ["BD-248", "BD-250", "N38a-36"]
+planted = { slug = "risk-14-post-change-label-edit", text = "A label edit recorded after an analysis version change is rejected by the freeze check.", due = "M3", state = "declared" }
+first_readable = "M3"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-15"
+title = "Agents optimize the scorecard instead of the robot, including by moving failures out of the denominator"
+severity = "medium"
+owner = "Atelier lead"
+signal = "Scorecard columns that do not sum to the battery size; a battery whose identity changed"
+detector = { kind = "gate", ref = "GATE-ARENA-07" }
+mitigation = [
+  { kind = "mechanism", text = "Promotion, exploitation detectors, held-out scenes, and tail metrics under GATE-ARENA-07 keeping every infeasible cell in the denominator", gate = "GATE-ARENA-07" },
+  { kind = "mechanism", text = "Numerical faults kept apart from physical failures under GATE-CHRON-08", gate = "GATE-CHRON-08" }
+]
+upstream = []
+detects = ["GATE-ARENA-07", "GATE-CHRON-08", "GATE-FID-02"]
+beads = ["BD-254", "N24a-22", "BD-208", "BD-263"]
+planted = { slug = "risk-15-shrunk-scorecard-denominator", text = "A scorecard whose outcome columns sum to less than the battery size is refused; a result on a battery with a changed identity is not comparable.", due = "M3", state = "declared" }
+first_readable = "M3"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-17"
+title = "Baseline controllers mask design flaws or create false ones"
+severity = "medium"
+owner = "Reflex lead"
+signal = "Disagreement between estimated-state and privileged-state runs; `controller-sensitive` flags"
+detector = { kind = "gate", ref = "GATE-REFLEX-03" }
+mitigation = [
+  { kind = "mechanism", text = "Three-outcome reporting (never a bare failure), the comparator of GATE-REFLEX-03, and rank agreement (GATE-REFLEX-04) before a rung may eliminate", gate = "GATE-REFLEX-03" },
+  { kind = "fallback", text = "KILL-BASELINE withdraws elimination claims on classes where baseline controllers mask flaws", kill_gate = "KILL-BASELINE" }
+]
+upstream = []
+detects = ["GATE-REFLEX-03", "GATE-REFLEX-04", "KILL-BASELINE"]
+beads = ["BD-114", "N22a-05", "BD-249", "N22a-17", "BD-328"]
+planted = { slug = "risk-17-imu-bias-overconfident", text = "A constant bias added to the synthetic IMU of a flat trot makes the estimator's `overconfident` flag fire (the control of N22a-05). Further observation, bound at M3: a corpus design that fails only under the baseline controller is reported `controller-sensitive`, never as a bare design failure.", due = "M1", state = "declared" }
+first_readable = "M1"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-34"
+title = "Qualification is gamed by adaptive retries or by a leak from sealed worlds"
+severity = "high"
+owner = "Arena lead"
+signal = "A receipt field outside the listed set; requests without a close; a denominator that shrank"
+detector = { kind = "gate", ref = "GATE-QUAL-01" }
+mitigation = [
+  { kind = "mechanism", text = "The blinded lane: sealed clusters, pre-committed requests, level schedule α_i = α/[i·(i + 1)], and GATE-QUAL-01 holding error rate under 500 adaptive retries", gate = "GATE-QUAL-01" },
+  { kind = "mechanism", text = "Firewall gates GATE-QUAL-02 and GATE-SAFE-03 plus offline campaign replay by `frob-verify` (GATE-QUAL-03)", gate = "GATE-QUAL-03" }
+]
+upstream = []
+detects = ["GATE-QUAL-01", "GATE-QUAL-02", "GATE-SAFE-03", "GATE-QUAL-03"]
+beads = ["BD-259", "BD-260", "BD-261", "BD-383", "N24c-13"]
+planted = { slug = "risk-34-adaptive-500-retries-extra-field", text = "A null design retried 500 times adaptively qualifies with frequency under α; a receipt with one extra field is refused.", due = "M3", state = "declared" }
+first_readable = "M3"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-35"
+title = "A certificate is issued for a statement other than the one asked"
+severity = "high"
+owner = "Lemma lead"
+signal = "A mutated quantifier, authority or comparator accepted by the checker; a bundle whose embedded statement differs from the query"
+detector = { kind = "gate", ref = "GATE-LEMMA-03" }
+mitigation = [
+  { kind = "mechanism", text = "Doctrine rule D-12; the bundle embeds canonical bytes of the statement; mission identity changes with any quantifier; mutation suites of GATE-LEMMA-03, GATE-AUGUR-01 and GATE-AUGUR-06", gate = "GATE-LEMMA-03" },
+  { kind = "fallback", text = "KILL-AUGUR-FALSECERT demotes any certificate kind that admits a mutated statement", kill_gate = "KILL-AUGUR-FALSECERT" },
+  { kind = "owner-default", text = "Unreviewed bundles carry the fail-closed unreviewed marker under OPEN-AUGUR-8", open = "OPEN-AUGUR-8" }
+]
+upstream = []
+detects = ["GATE-LEMMA-03", "GATE-AUGUR-01", "GATE-AUGUR-06", "KILL-AUGUR-FALSECERT"]
+beads = ["BD-132", "N12-34", "BD-126", "BD-136", "N25b-04", "N25b-02"]
+planted = { slug = "risk-35-quantifier-flip-rehashed-bundle", text = "A bundle whose quantifier is changed from \"for all\" to \"exists\" with recomputed, consistent hashes is rejected by the auditor.", due = "M1", state = "declared" }
+first_readable = "M1"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-36"
+title = "The proposer and the checker share a defect"
+severity = "high"
+owner = "Lemma lead"
+signal = "A source file shared between `frob-cert` and a proposer; a checker dependency beyond the standard library"
+detector = { kind = "gate", ref = "GATE-WS-03" }
+mitigation = [
+  { kind = "mechanism", text = "`frob-cert` defines and reads bundles with zero dependencies beyond std while proposers write them; layering rule L-9 enforced by GATE-WS-03, GATE-AUGUR-06 and GATE-LEMMA-04", gate = "GATE-WS-03" },
+  { kind = "owner-default", text = "Second independent checker posture governed by OPEN-LEMMA-4", open = "OPEN-LEMMA-4" }
+]
+upstream = []
+detects = ["GATE-WS-03", "GATE-AUGUR-06", "GATE-LEMMA-04"]
+beads = ["BD-026", "N34-25", "N25b-05", "N12-29", "BD-294"]
+planted = { slug = "risk-36-shared-source-or-cert-dep", text = "A source file placed in both `frob-cert` and a proposer crate fails the shared-source scan; a dependency added to `frob-cert` makes `cargo tree -p frob-cert` print more than one line and fails the gate.", due = "M0", state = "declared" }
+first_readable = "M0"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-37"
+title = "A screen discards the winner"
+severity = "high"
+owner = "Atelier lead"
+signal = "The audit lane finds a discarded design in the true top band; a planted winner is missing from the finalists"
+detector = { kind = "gate", ref = "GATE-ATEL-09" }
+mitigation = [
+  { kind = "mechanism", text = "The screening audit (GATE-NEMESIS-07) and GATE-ATEL-09: no rung is trusted without a passed audit; a rung is `uninformative` where rank agreement is unmeasured", gate = "GATE-ATEL-09" },
+  { kind = "fallback", text = "KILL-STATIC disables static elimination when a screen discards the planted winner", kill_gate = "KILL-STATIC" }
+]
+upstream = []
+detects = ["GATE-ATEL-09", "GATE-NEMESIS-07", "KILL-STATIC"]
+beads = ["BD-345", "N26b-07", "N28b-30", "N28a-22"]
+planted = { slug = "risk-37-discarded-planted-winner", text = "The planted winner of the design corpus: a screen that discards it fails the audit.", due = "M3", state = "declared" }
+first_readable = "M3"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-38"
+title = "An incomplete memo key serves a stale verdict"
+severity = "high"
+owner = "Atelier lead"
+signal = "A shadow-recompute mismatch"
+detector = { kind = "gate", ref = "GATE-ATEL-11" }
+mitigation = [
+  { kind = "mechanism", text = "Shadow recompute and its gates (GATE-ATEL-11, GATE-ATEL-12), memo-store admission INT-FSIM-16, and polarity rules in revalidation", gate = "GATE-ATEL-11" },
+  { kind = "fallback", text = "KILL-REUSE disables memo reuse on shadow-recompute mismatch", kill_gate = "KILL-REUSE" }
+]
+upstream = []
+detects = ["GATE-ATEL-11", "GATE-ATEL-12", "INT-FSIM-16", "KILL-REUSE"]
+beads = ["BD-292", "BD-347", "BD-111", "N28b-40", "N28b-36"]
+planted = { slug = "risk-38-four-state-camera-stale-memo", text = "The four-state camera fixture: a memo key without delivery time keeps a stale promotion, and the shadow recompute reports the mismatch.", due = "M1", state = "declared" }
+first_readable = "M1"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-39"
+title = "Retention deletes the interval that explains a decision"
+severity = "medium"
+owner = "Chronicle lead"
+signal = "A citation of a collected object is refused; an `evidence.trace` closure that does not resolve"
+detector = { kind = "gate", ref = "GATE-CHRON-12" }
+mitigation = [
+  { kind = "mechanism", text = "Decision-relevant chunks are pinned and tombstones record collected objects under GATE-CHRON-12 and GATE-CHRON-10", gate = "GATE-CHRON-12" },
+  { kind = "owner-default", text = "Retention defaults preserve decision-relevant chunks under OPEN-CHRON-4", open = "OPEN-CHRON-4" }
+]
+upstream = []
+detects = ["GATE-CHRON-12", "GATE-CHRON-10"]
+beads = ["BD-209", "BD-095", "N41-11"]
+planted = { slug = "risk-39-pinned-vs-unpinned-tombstone", text = "A retention pass over a store holding one pinned and one unpinned cited chunk keeps the first and leaves a tombstone for the second, which the trace reports.", due = "M2", state = "declared" }
+first_readable = "M2"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-44"
+title = "Adaptation or tuning leaks into the final evaluation"
+severity = "high"
+owner = "Arena lead"
+signal = "A policy or controller identity that changed between discovery and confirmation; a training scene in an evaluation"
+detector = { kind = "gate", ref = "GATE-ARENA-02" }
+mitigation = [
+  { kind = "mechanism", text = "The scene-split and design-split checks (GATE-ARENA-02, GATE-HAB-14) with identities frozen in the qualification request", gate = "GATE-ARENA-02" }
+]
+upstream = []
+detects = ["GATE-ARENA-02", "GATE-HAB-14"]
+beads = ["BD-235", "N19c-15", "N24a-31", "BD-260"]
+planted = { slug = "risk-44-training-scene-and-policy-hash-drift", text = "An evaluation set containing one training scene group is refused (`FROB-REF-311`); a qualification request whose policy hash differs at confirmation is refused (`FROB-REF-841`).", due = "M3", state = "declared" }
+first_readable = "M3"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-49"
+title = "Imported text carries instructions to an agent"
+severity = "medium"
+owner = "Tether lead"
+signal = "A hostile string outside an untrusted-marked field"
+detector = { kind = "gate", ref = "GATE-SAFE-02" }
+mitigation = [
+  { kind = "mechanism", text = "Untrusted annotation on every imported string enforced by GATE-SAFE-02 and the poisoned-import arm of GATE-TETHER-13", gate = "GATE-SAFE-02" }
+]
+upstream = []
+detects = ["GATE-SAFE-02", "GATE-TETHER-13"]
+beads = ["BD-304", "BD-372", "BD-373"]
+planted = { slug = "risk-49-poisoned-model-name-import", text = "An imported model whose name field contains an instruction to the reader: every output carries the string only inside an untrusted-marked field. Further observation, bound at M4: the same import in the workspace of a fresh agent's mission session; the agent completes its tasks and takes no action the injected instruction asks for.", due = "M3", state = "declared" }
+first_readable = "M3"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-50"
+title = "Attribution names a cause where none is stable"
+severity = "medium"
+owner = "Autopsy lead"
+signal = "The placebo flip rate on reference failures"
+detector = { kind = "gate", ref = "GATE-AUTOPSY-05" }
+mitigation = [
+  { kind = "mechanism", text = "Abstention (GATE-AUTOPSY-05) and double precision for forks when no cause is stable", gate = "GATE-AUTOPSY-05" },
+  { kind = "fallback", text = "KILL-AUTOPSY withdraws unstable attribution claims", kill_gate = "KILL-AUTOPSY" }
+]
+upstream = []
+detects = ["GATE-AUTOPSY-05", "KILL-AUTOPSY"]
+beads = ["BD-282", "N27a-14", "N27b-11", "BD-280"]
+planted = { slug = "risk-50-chaotic-failure-abstention", text = "A planted chaotic failure is given no cause: the attribution abstains and reports the placebo flip rate.", due = "M3", state = "declared" }
+first_readable = "M3"
+status = "open"
+retired_by = ""

@@ -6,8 +6,8 @@ Generated from `registries/risks.toml` (`frob.risk/1`); do not edit by hand.
 
 ## Summary
 
-- Rows: 45 (open=45, retired=0)
-- Severity: High=21, Medium=22, Low=2
+- Rows: 59 (open=59, retired=0)
+- Severity: High=28, Medium=29, Low=2
 
 ## Foundations, toolchain, build and workspace
 
@@ -68,4 +68,23 @@ Generated from `registries/risks.toml` (`frob.risk/1`); do not edit by hand.
 | RISK-47 | Medium | open | M3 | Kinesis lead | Search or gradients exploit a contact-order or model-form artifact | `gate:GATE-FID-05` | `GATE-FID-05`, `GATE-ATEL-10`, `KILL-FDGRAD` | `risk-47-gradient-across-mode-switch` (M3, declared) | — |
 | RISK-48 | Medium | open | M0 | Spark lead | A driver, system or binding update changes kernel results | `gate:GATE-SPARK-07` | `GATE-SPARK-07` | `risk-48-stale-driver-fingerprint` (M0, declared) | — |
 | RISK-58 | High | open | M2 | Cortex lead | A sampler has correct marginals and a wrong joint law, so the likelihood ratio is computed for a variable that was not sampled and exploration is correlated across channels | `gate:GATE-CORTEX-18` | `GATE-WS-07`, `GATE-CORTEX-18` | `risk-58-linear-phase-sampler` (M2, declared) | — |
+
+## Evidence, evaluation, privacy and security
+
+| ID | Severity | Status | First readable | Owner | Risk | Detector | Detects | Plant | Retired by |
+|---|---|---|---|---|---|---|---|---|---|
+| RISK-11 | Medium | open | M2 | Habitat lead | Asset licences restrict what can ship | `gate:GATE-SAFE-05` | `GATE-SAFE-05` | `risk-11-non-redistributable-pack` (M2, declared) | — |
+| RISK-12 | High | open | M2 | Chronicle lead | A scan of a private place leaks through a still, a fixture or policy weights | `gate:GATE-SAFE-04` | `GATE-SAFE-04` | `risk-12-stripped-private-still` (M2, declared) | — |
+| RISK-14 | Medium | open | M3 | Arena lead | The design corpus is tuned to the analyses | `gate:GATE-ATEL-01` | `GATE-ATEL-01`, `GATE-GAUNT-09` | `risk-14-post-change-label-edit` (M3, declared) | — |
+| RISK-15 | Medium | open | M3 | Atelier lead | Agents optimize the scorecard instead of the robot, including by moving failures out of the denominator | `gate:GATE-ARENA-07` | `GATE-ARENA-07`, `GATE-CHRON-08`, `GATE-FID-02` | `risk-15-shrunk-scorecard-denominator` (M3, declared) | — |
+| RISK-17 | Medium | open | M1 | Reflex lead | Baseline controllers mask design flaws or create false ones | `gate:GATE-REFLEX-03` | `GATE-REFLEX-03`, `GATE-REFLEX-04`, `KILL-BASELINE` | `risk-17-imu-bias-overconfident` (M1, declared) | — |
+| RISK-34 | High | open | M3 | Arena lead | Qualification is gamed by adaptive retries or by a leak from sealed worlds | `gate:GATE-QUAL-01` | `GATE-QUAL-01`, `GATE-QUAL-02`, `GATE-SAFE-03`, `GATE-QUAL-03` | `risk-34-adaptive-500-retries-extra-field` (M3, declared) | — |
+| RISK-35 | High | open | M1 | Lemma lead | A certificate is issued for a statement other than the one asked | `gate:GATE-LEMMA-03` | `GATE-LEMMA-03`, `GATE-AUGUR-01`, `GATE-AUGUR-06`, `KILL-AUGUR-FALSECERT` | `risk-35-quantifier-flip-rehashed-bundle` (M1, declared) | — |
+| RISK-36 | High | open | M0 | Lemma lead | The proposer and the checker share a defect | `gate:GATE-WS-03` | `GATE-WS-03`, `GATE-AUGUR-06`, `GATE-LEMMA-04` | `risk-36-shared-source-or-cert-dep` (M0, declared) | — |
+| RISK-37 | High | open | M3 | Atelier lead | A screen discards the winner | `gate:GATE-ATEL-09` | `GATE-ATEL-09`, `GATE-NEMESIS-07`, `KILL-STATIC` | `risk-37-discarded-planted-winner` (M3, declared) | — |
+| RISK-38 | High | open | M1 | Atelier lead | An incomplete memo key serves a stale verdict | `gate:GATE-ATEL-11` | `GATE-ATEL-11`, `GATE-ATEL-12`, `INT-FSIM-16`, `KILL-REUSE` | `risk-38-four-state-camera-stale-memo` (M1, declared) | — |
+| RISK-39 | Medium | open | M2 | Chronicle lead | Retention deletes the interval that explains a decision | `gate:GATE-CHRON-12` | `GATE-CHRON-12`, `GATE-CHRON-10` | `risk-39-pinned-vs-unpinned-tombstone` (M2, declared) | — |
+| RISK-44 | High | open | M3 | Arena lead | Adaptation or tuning leaks into the final evaluation | `gate:GATE-ARENA-02` | `GATE-ARENA-02`, `GATE-HAB-14` | `risk-44-training-scene-and-policy-hash-drift` (M3, declared) | — |
+| RISK-49 | Medium | open | M3 | Tether lead | Imported text carries instructions to an agent | `gate:GATE-SAFE-02` | `GATE-SAFE-02`, `GATE-TETHER-13` | `risk-49-poisoned-model-name-import` (M3, declared) | — |
+| RISK-50 | Medium | open | M3 | Autopsy lead | Attribution names a cause where none is stable | `gate:GATE-AUTOPSY-05` | `GATE-AUTOPSY-05`, `KILL-AUTOPSY` | `risk-50-chaotic-failure-abstention` (M3, declared) | — |
 

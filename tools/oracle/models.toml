@@ -1,0 +1,10 @@
+[[model]]
+name = "go2"
+repository = "https://github.com/google-deepmind/mujoco_menagerie"
+commit = "79a68d43c43bf2a2b281495be4c0fe7759506db2"
+path = "unitree_go2"
+entry = "go2.xml"
+spdx = "BSD-3-Clause"
+text_sha256 = "7e2dfda59b98e38d123f539b59ecb637ffd8908d19e09f7765884a309f010d40"
+redistribution = "allowed-with-notice"
+read_on = "2026-12-02"

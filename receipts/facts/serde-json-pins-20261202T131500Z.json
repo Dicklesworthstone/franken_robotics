@@ -1,0 +1,263 @@
+{
+  "bead": "N33c-38",
+  "gate": "GATE-WS-06",
+  "modified_siblings": [],
+  "package": "serde_json",
+  "probes": [
+    {
+      "dependencies": [
+        {
+          "default_features": false,
+          "features": [],
+          "name": "fs-math",
+          "path": "../frankensim/crates/fs-math"
+        },
+        {
+          "default_features": true,
+          "features": [],
+          "name": "fsci-runtime",
+          "path": "../frankenscipy/crates/fsci-runtime"
+        },
+        {
+          "default_features": true,
+          "features": [],
+          "name": "ftx-drape",
+          "path": "../franken_textiles/crates/ftx-drape"
+        }
+      ],
+      "exit_code": 101,
+      "label": "frankensim_with_ftx_drape",
+      "outcome": "conflict",
+      "package": "serde_json",
+      "requirements": [
+        {
+          "package": "fsci-runtime",
+          "requirement": "1.0.154",
+          "source": "../frankenscipy/Cargo.toml (workspace of fsci-runtime)"
+        },
+        {
+          "package": "ftx-drape",
+          "requirement": "=1.0.151",
+          "source": "../franken_textiles/Cargo.toml (workspace of ftx-drape)"
+        }
+      ],
+      "resolved_version": null,
+      "resolved_versions": [],
+      "resolver_error": "error: failed to select a version for `serde_json`. | ... required by package `ftx-drape v0.1.0 (../franken_textiles/crates/ftx-drape)` | ... which satisfies path dependency `ftx-drape` of package `frob-pin-probe-frankensim-with-ftx-drape v0.0.1 (<scratch>/probe_frankensim_with_ftx_drape)` | versions that meet the requirements `=1.0.151` are: 1.0.151 | all possible versions conflict with previously selected packages | previously selected package `serde_json v1.0.154` | ... which satisfies dependency `serde_json = \"^1.0.154\"` of package `fsci-runtime v0.5.2 (../frankenscipy/crates/fsci-runtime)` | ... which satisfies path dependency `fsci-runtime` of package `frob-pin-probe-frankensim-with-ftx-drape v0.0.1 (<scratch>/probe_frankensim_with_ftx_drape)` | failed to select a version for `serde_json` which could resolve this conflict"
+    },
+    {
+      "dependencies": [
+        {
+          "default_features": false,
+          "features": [],
+          "name": "fs-math",
+          "path": "../frankensim/crates/fs-math"
+        },
+        {
+          "default_features": true,
+          "features": [],
+          "name": "fsci-runtime",
+          "path": "../frankenscipy/crates/fsci-runtime"
+        },
+        {
+          "default_features": false,
+          "features": [
+            "std",
+            "serde"
+          ],
+          "name": "f3d-core",
+          "path": "../franken_threed/crates/f3d-core"
+        }
+      ],
+      "exit_code": 101,
+      "label": "frankensim_with_f3d_serde_on",
+      "outcome": "conflict",
+      "package": "serde_json",
+      "requirements": [
+        {
+          "package": "fsci-runtime",
+          "requirement": "1.0.154",
+          "source": "../frankenscipy/Cargo.toml (workspace of fsci-runtime)"
+        },
+        {
+          "package": "f3d-core",
+          "requirement": "=1.0.151",
+          "source": "../franken_threed/Cargo.toml (workspace of f3d-core)"
+        }
+      ],
+      "resolved_version": null,
+      "resolved_versions": [],
+      "resolver_error": "error: failed to select a version for `serde_json`. | ... required by package `fsci-runtime v0.5.2 (../frankenscipy/crates/fsci-runtime)` | ... which satisfies path dependency `fsci-runtime` of package `frob-pin-probe-frankensim-with-f3d-serde-on v0.0.1 (<scratch>/probe_frankensim_with_f3d_serde_on)` | versions that meet the requirements `^1.0.154` are: 1.0.154 | all possible versions conflict with previously selected packages | previously selected package `serde_json v1.0.151` | ... which satisfies dependency `serde_json = \"=1.0.151\"` of package `f3d-core v0.1.0 (../franken_threed/crates/f3d-core)` | ... which satisfies path dependency `f3d-core` of package `frob-pin-probe-frankensim-with-f3d-serde-on v0.0.1 (<scratch>/probe_frankensim_with_f3d_serde_on)` | failed to select a version for `serde_json` which could resolve this conflict"
+    },
+    {
+      "dependencies": [
+        {
+          "default_features": false,
+          "features": [],
+          "name": "fs-math",
+          "path": "../frankensim/crates/fs-math"
+        },
+        {
+          "default_features": true,
+          "features": [],
+          "name": "fsci-runtime",
+          "path": "../frankenscipy/crates/fsci-runtime"
+        },
+        {
+          "default_features": false,
+          "features": [
+            "std"
+          ],
+          "name": "f3d-core",
+          "path": "../franken_threed/crates/f3d-core"
+        }
+      ],
+      "exit_code": 0,
+      "label": "frankensim_with_f3d_serde_off",
+      "outcome": "resolves",
+      "package": "serde_json",
+      "requirements": [
+        {
+          "package": "f3d-core",
+          "requirement": "=1.0.151",
+          "source": "cargo-metadata"
+        },
+        {
+          "package": "fsci-runtime",
+          "requirement": "^1.0.154",
+          "source": "cargo-metadata"
+        }
+      ],
+      "resolved_version": "1.0.154",
+      "resolved_versions": [
+        "1.0.154"
+      ],
+      "resolver_error": null
+    }
+  ],
+  "recorded_utc": "2026-12-02T13:15:00Z",
+  "schema": "frob.facts.serde-json-pins/1",
+  "siblings_untouched": true,
+  "watched_siblings": [
+    {
+      "crate_overrides": [
+        {
+          "default_features": true,
+          "features": [
+            "raw_value"
+          ],
+          "line": 28,
+          "manifest_path": "../fastmcp_rust/crates/fastmcp-protocol/Cargo.toml",
+          "requirement": null
+        }
+      ],
+      "default_features": true,
+      "features": [
+        "arbitrary_precision"
+      ],
+      "git_rev": "83e918637222a98bffc568ef29e1b6ec9a69722a",
+      "line": 54,
+      "manifest_path": "../fastmcp_rust/Cargo.toml",
+      "present": true,
+      "requirement": "=1.0.154",
+      "sibling": "fastmcp_rust"
+    },
+    {
+      "crate_overrides": [],
+      "default_features": false,
+      "features": [
+        "float_roundtrip",
+        "std"
+      ],
+      "git_rev": "10ac6129733051a0d1348d541ad34fc5f44f5a8f",
+      "line": 45,
+      "manifest_path": "../franken_textiles/Cargo.toml",
+      "present": true,
+      "requirement": "=1.0.151",
+      "sibling": "franken_textiles"
+    },
+    {
+      "crate_overrides": [],
+      "default_features": false,
+      "features": [
+        "alloc"
+      ],
+      "git_rev": "5f71c67c5a63e78a576e307dabf0418d8fb5ec01",
+      "line": 50,
+      "manifest_path": "../franken_threed/Cargo.toml",
+      "present": true,
+      "requirement": "=1.0.151",
+      "sibling": "franken_threed"
+    },
+    {
+      "crate_overrides": [],
+      "default_features": true,
+      "features": [
+        "float_roundtrip",
+        "preserve_order"
+      ],
+      "git_rev": "9a56b3cfef993b4e9e737ea9d5fecf79ca23d055",
+      "line": 59,
+      "manifest_path": "../frankenscipy/Cargo.toml",
+      "present": true,
+      "requirement": "1.0.154",
+      "sibling": "frankenscipy"
+    },
+    {
+      "crate_overrides": [
+        {
+          "default_features": true,
+          "features": [],
+          "line": 21,
+          "manifest_path": "../frankensim/crates/fs-bisect/Cargo.toml",
+          "requirement": "1"
+        },
+        {
+          "default_features": true,
+          "features": [],
+          "line": 43,
+          "manifest_path": "../frankensim/crates/fs-g1-train/Cargo.toml",
+          "requirement": "1"
+        }
+      ],
+      "default_features": null,
+      "features": [],
+      "git_rev": "243bedd667a60c3034c0dbec8a9beba71dfbcf28",
+      "line": null,
+      "lockfile_line": 4889,
+      "lockfile_path": "../frankensim/Cargo.lock",
+      "lockfile_version": "1.0.154",
+      "lockfile_versions": [
+        {
+          "line": 4889,
+          "version": "1.0.154"
+        }
+      ],
+      "manifest_path": null,
+      "present": true,
+      "requirement": "resolved:1.0.154",
+      "sibling": "frankensim"
+    },
+    {
+      "crate_overrides": [
+        {
+          "default_features": true,
+          "features": [
+            "preserve_order"
+          ],
+          "line": 16,
+          "manifest_path": "../frankensqlite/crates/fsqlite-ext-json/Cargo.toml",
+          "requirement": "1.0"
+        }
+      ],
+      "default_features": true,
+      "features": [],
+      "git_rev": "482e8eeef580db10388ac4a81a482821fc670b13",
+      "line": 172,
+      "manifest_path": "../frankensqlite/Cargo.toml",
+      "present": true,
+      "requirement": "1.0",
+      "sibling": "frankensqlite"
+    }
+  ]
+}

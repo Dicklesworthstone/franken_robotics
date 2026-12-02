@@ -11,6 +11,8 @@
 #   - Plant 7 (`asup.v0_5_0`): unlinked `asupersync 0.5.0` entry in `Cargo.lock`
 #   - Plant 8 (`suite.egg`): `frob-kir` depending on `egg`
 #   - Clean tree: `cargo xtask check-deps` on the clean repository with all optional features
+#   - Plant 9 (`json.exact-pin-conflict`, N33c-38): dummy crate pinning `serde_json = "=1.0.151"` on `frob-io`
+#   - Per-binary `serde_json_versions` metrics + offline `pin_conflict_probe_test.sh` (N33c-38)
 #
 # Owned by N33c-09; N33c-29 and N33c-38 extend this script with their own plants.
 # Claims no gates (INT-ASUP-01 of BD-008 cites the clean-tree result).
@@ -24,7 +26,7 @@ source "${SCRIPT_DIR}/lib.sh"
 
 e2e_init "suite_deps_rules" "N33c-09" "$@"
 
-XTASK_TARGET_DIR="${RCH_TARGET_BASE:-${E2E_WORK_DIR}}/suite_deps_rules_xtask"
+XTASK_TARGET_DIR="${FROB_E2E_CARGO_TARGET_DIR:-${RCH_TARGET_BASE:-${E2E_WORK_DIR}}/suite_deps_rules_xtask}"
 mkdir -p "${XTASK_TARGET_DIR}"
 
 PLANTS_TOTAL=0
@@ -144,9 +146,12 @@ _run_plant_check() {
   manifest_b3="$(_hash_manifest "${manifest_path}")"
 
   local out_copy="${E2E_WORK_DIR}/out_${label}.json"
+  local prev_dir="${PWD}"
+  cd "${E2E_REPO_ROOT}" || return 1
   e2e_cmd --name "check_deps_${label}" --expect-exit 2 -- \
-    env "CARGO_TARGET_DIR=${XTASK_TARGET_DIR}" \
+    env "CARGO_TARGET_DIR=${XTASK_TARGET_DIR}" "CARGO_BUILD_BUILD_DIR=${XTASK_TARGET_DIR}" \
     cargo xtask check-deps --root "${repo_dir}" --json
+  cd "${prev_dir}" || return 1
 
   cp "${E2E_LAST_STDOUT}" "${out_copy}" 2>/dev/null || : > "${out_copy}"
 
@@ -311,11 +316,76 @@ _run_plant_check "egg_crate" "suite.egg" "${B8}/repo" "${B8}/repo/crates/frob-ki
 # Step 9: Clean repository tree passes check-deps with all optional features
 # ---------------------------------------------------------------------------
 e2e_step "clean_tree_all_features" "Clean tree passes cargo xtask check-deps with all optional features enabled"
+_prev_dir="${PWD}"
+cd "${E2E_REPO_ROOT}" || exit 1
 e2e_cmd --name clean_tree_check_deps -- \
-  env "CARGO_TARGET_DIR=${XTASK_TARGET_DIR}" \
+  env "CARGO_TARGET_DIR=${XTASK_TARGET_DIR}" "CARGO_BUILD_BUILD_DIR=${XTASK_TARGET_DIR}" \
   cargo xtask check-deps --root "${E2E_REPO_ROOT}" --json
+cd "${_prev_dir}" || exit 1
+CLEAN_OUT="${E2E_WORK_DIR}/out_clean_tree.json"
+cp "${E2E_LAST_STDOUT}" "${CLEAN_OUT}" 2>/dev/null || : > "${CLEAN_OUT}"
 e2e_assert_eq "clean_tree_exit_0" "${E2E_LAST_EXIT}" "0"
 e2e_assert_json "clean_tree_ok_true" "/ok" "true"
+
+# ---------------------------------------------------------------------------
+# Step 10 (N33c-38): Plant 9 — second exact serde_json pin (=1.0.151 vs =1.0.154)
+# ---------------------------------------------------------------------------
+e2e_step "plant_second_exact_pin_serde_json" "Dummy crate pinning serde_json =1.0.151 on a boundary crate fails with json.exact-pin-conflict"
+B9="$(_init_plant_env "second_exact_pin_serde_json")"
+_write_root_workspace "${B9}/repo" ""
+_write_reg_crate "${B9}/local-reg" "serde_json" "1.0.154" '[features]
+default = ["std"]
+std = []'
+_write_reg_crate "${B9}/local-reg" "serde_json" "1.0.151" '[features]
+default = ["std"]
+std = []'
+_write_sib_crate "${B9}" "dummy-old-json" "dummy-old-json" "0.1.0" '[dependencies]
+serde_json = "=1.0.151"'
+_write_ws_crate "${B9}/repo" "crates/frob-io" "frob-io" "2" "1" '[dependencies]
+serde_json = "=1.0.154"
+dummy-old-json = { path = "../../../dummy-old-json" }'
+_run_plant_check "second_exact_pin_serde_json" "json.exact-pin-conflict" "${B9}/repo" "${B9}/repo/crates/frob-io/Cargo.toml" \
+  "frob-io (=1.0.154) -> dummy-old-json (=1.0.151)" "0"
+
+# ---------------------------------------------------------------------------
+# Step 11 (N33c-38): Clean-tree per-binary serde_json metrics + offline pin-conflict probe
+# ---------------------------------------------------------------------------
+e2e_step "serde_json_per_binary_and_probe" "Log per-binary serde_json_versions metrics and verify pin_conflict_probe.sh offline"
+_bin_rows="$(python3 - "${CLEAN_OUT}" <<'PY'
+import json, sys
+try:
+    doc = json.load(open(sys.argv[1], encoding="utf-8"))
+except Exception:
+    sys.exit(0)
+jl = doc.get("facts", {}).get("json_library", {})
+for b in jl.get("binaries", []):
+    print(b.get("binary", ""), b.get("count", -1), b.get("all_features_count", -1), b.get("version", "none"))
+PY
+)"
+_n_bins=0
+while read -r _bname _bcnt _ball _bver; do
+  [ -n "${_bname}" ] || continue
+  if [ "${_bname}" = "frob-verify" ]; then
+    e2e_metric "serde_json_versions_${_bname}" "${_bcnt}" "versions" "==" "0"
+    e2e_metric "serde_json_all_features_versions_${_bname}" "${_ball}" "versions" "==" "0"
+    e2e_assert_eq "auditor_serde_json_count_zero" "${_bcnt}" "0"
+    e2e_assert_eq "auditor_serde_json_all_features_zero" "${_ball}" "0"
+  else
+    e2e_metric "serde_json_versions_${_bname}" "${_bcnt}" "versions" "<=" "1"
+    e2e_metric "serde_json_all_features_versions_${_bname}" "${_ball}" "versions" "<=" "1"
+    if [ "${_bcnt}" = "1" ]; then
+      e2e_assert_eq "serde_json_version_matches_lock_${_bname}" "${_bver}" "1.0.154"
+    fi
+  fi
+  _n_bins=$((_n_bins + 1))
+done <<EOF
+${_bin_rows}
+EOF
+e2e_assert_eq "clean_tree_binaries_reported" "${_n_bins}" "6"
+
+e2e_cmd --name "pin_conflict_probe_offline_test" -- \
+  bash "${E2E_REPO_ROOT}/scripts/admission/tests/pin_conflict_probe_test.sh"
+e2e_assert_eq "pin_conflict_probe_offline_test_exit_0" "${E2E_LAST_EXIT}" "0"
 
 e2e_metric "plants_planted" "${PLANTS_TOTAL}" "count"
 e2e_metric "plants_caught" "${PLANTS_CAUGHT}" "count"

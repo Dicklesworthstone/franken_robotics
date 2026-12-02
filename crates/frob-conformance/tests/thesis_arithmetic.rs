@@ -521,6 +521,7 @@ fn strip_comments_preserving_lines(src: &str) -> String {
 fn audit_calc_imports(source: &str) -> Vec<String> {
     let allowed = ["std", "core", "crate", "super", "self", "frob_cert"];
     let stripped = strip_comments_preserving_lines(source);
+    let mut std_submods: Vec<String> = Vec::new();
     let mut findings = Vec::new();
     for (idx, line) in stripped.lines().enumerate() {
         let ln = idx + 1;
@@ -535,13 +536,28 @@ fn audit_calc_imports(source: &str) -> Vec<String> {
             }
         }
         if let Some(rest) = trimmed.strip_prefix("use ") {
-            let root = rest
-                .trim_start_matches("::")
+            let clean = rest.trim_start_matches("::");
+            let root = clean
                 .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
                 .next()
                 .unwrap_or("");
             if !root.is_empty() && !allowed.contains(&root) {
                 findings.push(format!("line {ln}: forbidden use root `{root}`"));
+            } else if matches!(root, "std" | "core" | "frob_cert") {
+                // Record leaf module imported from std/core/frob_cert (e.g. `use std::fmt;`).
+                let path_no_semi = clean.trim_end_matches(';').trim();
+                if let Some(leaf) = path_no_semi.rsplit("::").next() {
+                    let ident = leaf
+                        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                        .next()
+                        .unwrap_or("");
+                    if !ident.is_empty()
+                        && ident.as_bytes()[0].is_ascii_lowercase()
+                        && !std_submods.iter().any(|s| s == ident)
+                    {
+                        std_submods.push(ident.to_owned());
+                    }
+                }
             }
         }
         // Check explicit path roots `foo::bar` where `foo` is lowercase crate root.
@@ -563,7 +579,10 @@ fn audit_calc_imports(source: &str) -> Vec<String> {
                 if before_ident && start < i {
                     let root = &trimmed[start..i];
                     let first = root.as_bytes()[0];
-                    if first.is_ascii_lowercase() && !allowed.contains(&root) {
+                    if first.is_ascii_lowercase()
+                        && !allowed.contains(&root)
+                        && !std_submods.iter().any(|s| s == root)
+                    {
                         findings.push(format!("line {ln}: forbidden path root `{root}::`"));
                     }
                 }
@@ -719,6 +738,8 @@ fn main() {
     let driver_bin = scratch.join("driver_bin");
     let drv_build = Command::new(&rustc)
         .args(["--edition", "2021", "--crate-type", "bin"])
+        .arg("-L")
+        .arg(format!("dependency={}", scratch.display()))
         .arg("--extern")
         .arg(format!("frob_cert={}", cert_rlib.display()))
         .arg("--extern")

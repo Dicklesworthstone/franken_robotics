@@ -18,6 +18,7 @@
 
 pub mod auth;
 pub mod canon;
+pub mod contract;
 pub mod evidence;
 pub mod graph_id;
 pub mod hist;

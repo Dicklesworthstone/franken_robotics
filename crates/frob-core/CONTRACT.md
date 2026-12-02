@@ -18,6 +18,7 @@ Provide the shared, dependency-minimal vocabulary that must mean the same thing 
 - At compile time (`build.rs`), the two one-line 64-hex files `receipts/HEAD` and `receipts/LOCK_DIGEST` (maintained by `xtask check-stack --write-receipt`) plus the `FROB_STACK_DEV` environment variable.
 - Typed throughput inputs (`perf::units`, `N36-03`): positive reduced `Decimation` (`d >= 1`), positive reduced `Rational` physics step `h`, `StepScope`, `Inclusion`, `Settings` (`Matched`/`Native`), `StepCounts` (`valid`, `degraded`, `faulted`), submission-to-completion `wall_s`, `HardwareKey` groups, and raw-byte rate JSON payloads admitted via `frob_core::json`.
 - Scale-free `f32` bit patterns (no declared channel quantum), non-negative integers `q: u64` with sub-bucket exponent `0 < s < 32`, and exact rational quantile fractions `q_num / q_den` for `hist` (`N35-21`).
+- Crate `contract.toml` files carrying `[[gate]]` declaration blocks (`contract::read_gate_decls`, `N34x-02`).
 
 ## Outputs
 
@@ -30,6 +31,7 @@ Provide the shared, dependency-minimal vocabulary that must mean the same thing 
 - Typed stack identities (`stack` module: `StackReceiptHash` prefixed `sr:`, `StackLockDigest` prefixed `sl:`, `StackIdentity { receipt, lock, dev }`, compile-time constant `BUILT_UNDER`, `same_stack`, `require_same_stack`, and `StackKeyed`) serialized via `frob_core::canon` (`N33a-06`).
 - Typed throughput rates and pure checks (`perf::units`, `N36-03`): `Decimation`, `StepScope`, `Inclusion`, `Settings`, `RateUnit`, `StepUnit`, `StepCounts`, `Rate`, `ExactRational`, `HardwareKey`, `KeyedRate`, exact count/unit conversions (`env_steps_to_world_steps`, `world_steps_to_env_steps`, `world_steps_to_world_seconds`), `comparable`, `check_ordering` / `check_group_ordering` (`OrderingViolation`), canonical wire JSON (`to_canonical_json`, `parse_rate_at`, `parse_rates_json`), and named refusal constants (`ORDERING_DETAIL`, `ORDERING_POINTER`, `ORDERING_INTERIM_REFUSAL_CODE`).
 - Order-independent integer histograms (`hist`, `N35-21`, `KA-800`): raw-bit binner `bin14` (`bits >> 18`, 16,384 bins), `bin14_bounds`, the workspace's single integer octave bin function `int_bin` and inverse `int_bin_bounds`, sparse exact-integer `Hist14` (`frob.hist14/1`), interval-only `QuantileInterval` (no scalar quantile accessor), `QuantileError`, two-shape `validate_quantile_interval_json`, and the `KA-800`/`NC-0413` negative-control `two_centroid_sketch`.
+- Typed `contract.toml` `[[gate]]` declaration blocks (`contract`, `N34x-02`): `GateDecl`, `read_gate_decls`, `read_gate_decls_str`, `read_gate_decls_str_all`, `is_exact_decimal_or_rational`, `render_gate_decl_toml`, eleven closed `ScopeKind` values, kill decision entries mirroring `N40-03`, and chapter-side fields (`§1b`), parsed solely through `frob_core::registry::toml`.
 
 ## Invariants
 

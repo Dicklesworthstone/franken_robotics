@@ -169,7 +169,14 @@ fn create_clean_contact_workspace(label: &str) -> PathBuf {
          \n\
          [safe_mode]\n\
          on_budget = \"refuse:FROB-REF-702\"\n\
-         on_calibration = \"reference-path\"\n",
+         on_calibration = \"reference-path\"\n\
+         \n\
+         [[gate]]\n\
+         id = \"GATE-TRAC-01\"\n\
+         role = \"owner\"\n\
+         claim = \"known-answer\"\n\
+         milestone_parts = [\"M1: CPU rows\"]\n\
+         threshold_numbers = []\n",
     );
     write_file(
         &root.join("crates/frob-contact/tests/conformance.rs"),
@@ -1191,7 +1198,7 @@ fn templates_pass_the_check() {
 #[test]
 fn clean_tree_has_no_finding() {
     let root = repo_root();
-    assert_eq!(OWNED_RULES.len(), 13);
+    assert_eq!(OWNED_RULES.len(), 19);
 
     // Verify xtask ships all three contract files.
     assert!(root.join("crates/xtask/CONTRACT.md").is_file());

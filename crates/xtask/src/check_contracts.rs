@@ -23,8 +23,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs;
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
+use frob_core::contract::{GateDeclErrorKind, GateRole, read_gate_decls, read_gate_decls_str_all};
 use frob_core::registry::toml::{self, Fields, Spanned, Table, Value};
 
 use crate::check_unsafe::{DOORWAY_SITES, DoorwaySite};
@@ -65,6 +67,18 @@ pub const RULE_CONTRACT_FLOAT_OK: &str = "contract.float-ok";
 pub const RULE_CONTRACT_DETERMINISM_EVIDENCE: &str = "contract.determinism-evidence";
 /// Rule 11: crate physical Rust line count is >= 115% of its scope cap.
 pub const RULE_CAP_OVER_115: &str = "cap.over-115";
+/// Rule 12a (N34x-02): `[[gate]]` block fails schema/subset validation.
+pub const RULE_CONTRACT_GATE_DECL_SCHEMA: &str = "contract.gate-decl-schema";
+/// Rule 12b (N34x-02): `[[gate]]` `id`, `kill`, or `measured_by` names an unknown gate/bead/path.
+pub const RULE_CONTRACT_GATE_DECL_UNKNOWN: &str = "contract.gate-decl-unknown";
+/// Rule 12c (N34x-02): `[[gate]]` `id` is absent from `[crate].gates`, or a cited gate lacks a block.
+pub const RULE_CONTRACT_GATE_DECL_NOT_CITED: &str = "contract.gate-decl-not-cited";
+/// Rule 12d (N34x-02): duplicate `[[gate]]` `id` within one crate's `contract.toml`.
+pub const RULE_CONTRACT_GATE_DECL_DUPLICATE: &str = "contract.gate-decl-duplicate";
+/// Rule 12e (N34x-02): non-exact number string or `threshold_numbers` vs `criteria` mismatch.
+pub const RULE_CONTRACT_GATE_DECL_NUMBER: &str = "contract.gate-decl-number";
+/// Rule 12f (N34x-02): legacy `registries/gate_declarations.toml` carries active rows after switch-over.
+pub const RULE_CONTRACT_GATE_DECL_STRAY_FILE: &str = "contract.gate-decl-stray-file";
 
 /// Complete list of finding rule identifiers owned exclusively by `check-contracts`.
 pub const OWNED_RULES: &[&str] = &[
@@ -81,6 +95,12 @@ pub const OWNED_RULES: &[&str] = &[
     RULE_CONTRACT_FLOAT_OK,
     RULE_CONTRACT_DETERMINISM_EVIDENCE,
     RULE_CAP_OVER_115,
+    RULE_CONTRACT_GATE_DECL_SCHEMA,
+    RULE_CONTRACT_GATE_DECL_UNKNOWN,
+    RULE_CONTRACT_GATE_DECL_NOT_CITED,
+    RULE_CONTRACT_GATE_DECL_DUPLICATE,
+    RULE_CONTRACT_GATE_DECL_NUMBER,
+    RULE_CONTRACT_GATE_DECL_STRAY_FILE,
 ];
 
 /// Ten required level-2 (`##`) sections of every `CONTRACT.md` (rule 2).
@@ -98,7 +118,7 @@ pub const REQUIRED_CONTRACT_SECTIONS: &[&str] = &[
 ];
 
 /// Schema keys read by `check-contracts` (cross-checked against `schemas/contract.schema.json`).
-pub const SCHEMA_TOP_KEYS: &[&str] = &["crate", "budgets", "safe_mode", "features", "api"];
+pub const SCHEMA_TOP_KEYS: &[&str] = &["crate", "budgets", "safe_mode", "features", "api", "gate"];
 pub const SCHEMA_CRATE_KEYS: &[&str] = &[
     "name",
     "layer",
@@ -161,6 +181,23 @@ pub struct NonRustLineFact {
     pub cap_lines: Option<u64>,
 }
 
+/// Per-crate summary of `[[gate]]` declarations read through `frob_core::contract` (N34x-02).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CrateGateDeclFact {
+    pub crate_name: String,
+    pub total: usize,
+    pub owners: Vec<String>,
+    pub consumers: Vec<String>,
+    pub kill_blocks: Vec<String>,
+}
+
+/// Optional flags for `check-contracts` negative-control tests (N34x-02).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CheckContractsOptions {
+    /// Disable rule 3 (`contract.gate-decl-not-cited`) solely for negative-control testing.
+    pub disable_gate_decl_not_cited: bool,
+}
+
 /// CLI handler plugged into the static `COMMANDS` array in `src/main.rs`.
 pub fn run_command(ctx: &CheckContext) -> Result<CheckOutcome, CheckError> {
     if !ctx.extra_args.is_empty() {
@@ -186,6 +223,23 @@ pub fn check_contracts_with_tables(
     roots: &[WorkspaceRoot],
     crate_map: &[CrateRow],
     doorways: &[DoorwaySite],
+) -> Result<CheckOutcome, CheckError> {
+    check_contracts_with_options(
+        repo_root,
+        roots,
+        crate_map,
+        doorways,
+        CheckContractsOptions::default(),
+    )
+}
+
+/// Run `check-contracts` with explicit tables and negative-control options.
+pub fn check_contracts_with_options(
+    repo_root: &Path,
+    roots: &[WorkspaceRoot],
+    crate_map: &[CrateRow],
+    doorways: &[DoorwaySite],
+    options: CheckContractsOptions,
 ) -> Result<CheckOutcome, CheckError> {
     let mut findings: Vec<Finding> = Vec::new();
     let mut checked_workspaces: Vec<String> = Vec::new();
@@ -235,9 +289,13 @@ pub fn check_contracts_with_tables(
     // Load registered refusal codes and gate IDs strictly through `frob_core::registry::toml`.
     let registered_refusals = load_registered_refusals(repo_root)?;
     let registered_gates = load_registered_gates(repo_root)?;
+    // Lazily populated from `.beads/issues.jsonl` only if a `[[gate]]` carrier entry is not a
+    // path on disk (avoids scanning the multi-MB export on trees with no bead-key carriers).
+    let mut known_bead_keys_cache: Option<Option<BTreeSet<String>>> = None;
 
     let canon_repo = canonical_or_clean(repo_root);
     let mut crate_facts: Vec<CrateLineFact> = Vec::with_capacity(all_members.len());
+    let mut gate_decl_facts: Vec<CrateGateDeclFact> = Vec::with_capacity(all_members.len());
     let mut watch_crates: Vec<String> = Vec::new();
     let mut over_115_crates: Vec<String> = Vec::new();
     let mut total_rust_lines: u64 = 0;
@@ -327,8 +385,13 @@ pub fn check_contracts_with_tables(
             });
         }
 
-        // Rules 4..=10: `contract.toml` schema, layer/rank, features, registries, safe_mode, plane, float_ok, determinism/evidence.
+        // Rules 4..=10 and 12 (N34x-02): `contract.toml` schema, layer/rank, features, registries,
+        // safe_mode, plane, float_ok, determinism/evidence, and `[[gate]]` declarations.
         let mut float_ok_count = 0usize;
+        let mut gate_fact = CrateGateDeclFact {
+            crate_name: pkg.name.clone(),
+            ..CrateGateDeclFact::default()
+        };
         if has_toml {
             let toml_bytes = fs::read(&contract_toml_path).map_err(|e| {
                 CheckError::Fault(format!(
@@ -337,7 +400,8 @@ pub fn check_contracts_with_tables(
                 ))
             })?;
             let manifest_features = read_manifest_features(&pkg.manifest_path)?;
-            float_ok_count = check_contract_toml(
+            let (fok, gf) = check_contract_toml(
+                repo_root,
                 pkg,
                 &contract_toml_rel,
                 &toml_bytes,
@@ -346,9 +410,14 @@ pub fn check_contracts_with_tables(
                 &registered_refusals,
                 &registered_gates,
                 doorways,
+                options,
+                &mut known_bead_keys_cache,
                 &mut findings,
-            );
+            )?;
+            float_ok_count = fok;
+            gate_fact = gf;
         }
+        gate_decl_facts.push(gate_fact);
 
         // Rule 11: exact LF line count across all `*.rs` files under crate_dir (excluding `target/`).
         let (crate_lines, generated_lines) = count_crate_rs_lines(&canon_repo, crate_dir)?;
@@ -401,6 +470,10 @@ pub fn check_contracts_with_tables(
         });
     }
 
+    // Stray-file rule (N34x-02 step 5): after switch-over, `registries/gate_declarations.toml`
+    // may be absent or reduced to a header comment, never carrying active rows.
+    check_stray_gate_declarations_file(repo_root, &mut findings);
+
     // Non-Rust scope caps (reported in facts, no findings).
     let non_rust_facts = count_non_rust_caps(&canon_repo, repo_root)?;
 
@@ -419,9 +492,11 @@ pub fn check_contracts_with_tables(
     watch_crates.sort();
     over_115_crates.sort();
     crate_facts.sort_by(|a, b| a.crate_name.cmp(&b.crate_name));
+    gate_decl_facts.sort_by(|a, b| a.crate_name.cmp(&b.crate_name));
 
     let facts = build_facts(
         &crate_facts,
+        &gate_decl_facts,
         &watch_crates,
         &over_115_crates,
         total_rust_lines,
@@ -467,6 +542,7 @@ pub fn format_line_table(
 #[allow(clippy::too_many_arguments)]
 fn build_facts(
     crate_facts: &[CrateLineFact],
+    gate_decl_facts: &[CrateGateDeclFact],
     watch_crates: &[String],
     over_115_crates: &[String],
     total_rust_lines: u64,
@@ -596,6 +672,34 @@ fn build_facts(
         })
         .collect();
     facts.insert("loc_telemetry".to_owned(), FactValue::Object(loc_telemetry));
+    let mut gate_decl_map: BTreeMap<String, FactValue> = BTreeMap::new();
+    let mut gate_decl_total: usize = 0;
+    for gf in gate_decl_facts {
+        gate_decl_total = gate_decl_total.saturating_add(gf.total);
+        let mut obj = BTreeMap::new();
+        obj.insert("total".to_owned(), FactValue::int_usize(gf.total));
+        obj.insert(
+            "owners".to_owned(),
+            FactValue::str_array(gf.owners.iter().cloned()),
+        );
+        obj.insert(
+            "consumers".to_owned(),
+            FactValue::str_array(gf.consumers.iter().cloned()),
+        );
+        obj.insert(
+            "kill_blocks".to_owned(),
+            FactValue::str_array(gf.kill_blocks.iter().cloned()),
+        );
+        gate_decl_map.insert(gf.crate_name.clone(), FactValue::Object(obj));
+    }
+    facts.insert(
+        "gate_declarations".to_owned(),
+        FactValue::Object(gate_decl_map),
+    );
+    facts.insert(
+        "gate_declarations_total".to_owned(),
+        FactValue::int_usize(gate_decl_total),
+    );
     facts.insert(
         "generated_rust_lines".to_owned(),
         fact_u64(total_generated_rust_lines),
@@ -689,6 +793,330 @@ fn load_registered_gates(repo_root: &Path) -> Result<BTreeSet<String>, CheckErro
         }
     }
     Ok(gates)
+}
+
+// ============================================================================
+// Rule 12 (N34x-02): `[[gate]]` declaration blocks via `frob_core::contract`
+// ============================================================================
+
+#[allow(clippy::too_many_arguments)]
+fn check_gate_declarations(
+    repo_root: &Path,
+    crate_name: &str,
+    rel_path: &str,
+    src: &str,
+    cited_gates: &[(String, u32)],
+    registered_gates: &BTreeSet<String>,
+    options: CheckContractsOptions,
+    known_bead_keys_cache: &mut Option<Option<BTreeSet<String>>>,
+    findings: &mut Vec<Finding>,
+) -> Result<CrateGateDeclFact, CheckError> {
+    // Single shared parser (AC4): xtask never parses `[[gate]]` fields directly.
+    let (decls, errs) = read_gate_decls_str_all(src, rel_path);
+
+    let mut attempted_block_ids: BTreeSet<String> = BTreeSet::new();
+    for err in errs {
+        if let Some(ref gid) = err.gate_id {
+            attempted_block_ids.insert(gid.clone());
+        }
+        let (rule, repair) = match err.kind {
+            GateDeclErrorKind::InvalidNumber | GateDeclErrorKind::CriteriaMismatch => (
+                RULE_CONTRACT_GATE_DECL_NUMBER,
+                format!(
+                    "use exact decimal or rational strings and keep `[[gate]]` numeric thresholds consistent in `{rel_path}`"
+                ),
+            ),
+            GateDeclErrorKind::Syntax | GateDeclErrorKind::Schema | GateDeclErrorKind::Io => (
+                RULE_CONTRACT_GATE_DECL_SCHEMA,
+                format!(
+                    "fix `[[gate]]` block schema in `{rel_path}` to match `schemas/contract.schema.json`"
+                ),
+            ),
+        };
+        findings.push(Finding {
+            rule,
+            subject: crate_name.to_owned(),
+            path: rel_path.to_owned(),
+            line: Some(err.line),
+            message: format!("`[[gate]]` declaration error in `{crate_name}`: {err}"),
+            repair,
+        });
+    }
+
+    let mut seen_ids: BTreeMap<String, u32> = BTreeMap::new();
+    let mut owners: Vec<String> = Vec::new();
+    let mut consumers: Vec<String> = Vec::new();
+    let mut kill_blocks: Vec<String> = Vec::new();
+
+    for decl in &decls {
+        attempted_block_ids.insert(decl.id.clone());
+
+        // Rule 12d (`contract.gate-decl-duplicate`): one block per gate ID per crate.
+        if let Some(&first_line) = seen_ids.get(&decl.id) {
+            findings.push(Finding {
+                rule: RULE_CONTRACT_GATE_DECL_DUPLICATE,
+                subject: crate_name.to_owned(),
+                path: rel_path.to_owned(),
+                line: Some(decl.line),
+                message: format!(
+                    "duplicate `[[gate]]` declaration for `{}` in `{crate_name}` (first declared at line {first_line})",
+                    decl.id
+                ),
+                repair: format!(
+                    "merge or remove the duplicate `[[gate]]` block for `{}` in `{rel_path}`",
+                    decl.id
+                ),
+            });
+        } else {
+            seen_ids.insert(decl.id.clone(), decl.line);
+        }
+
+        // Rule 12b (`contract.gate-decl-unknown`): `id`, linked kill gate, and carrier entries.
+        if !registered_gates.contains(&decl.id) {
+            findings.push(Finding {
+                rule: RULE_CONTRACT_GATE_DECL_UNKNOWN,
+                subject: crate_name.to_owned(),
+                path: rel_path.to_owned(),
+                line: Some(decl.line),
+                message: format!(
+                    "`[[gate]]` declaration `{}` in `{crate_name}` is absent from `registries/gates.toml`",
+                    decl.id
+                ),
+                repair: format!(
+                    "register `{}` in `registries/gates.toml` or correct the `[[gate]]` block in `{rel_path}`",
+                    decl.id
+                ),
+            });
+        }
+        if let Some(ref kill_id) = decl.chapter.kill
+            && !registered_gates.contains(kill_id)
+        {
+            findings.push(Finding {
+                rule: RULE_CONTRACT_GATE_DECL_UNKNOWN,
+                subject: crate_name.to_owned(),
+                path: rel_path.to_owned(),
+                line: decl.chapter.kill_line.or(Some(decl.line)),
+                message: format!(
+                    "`[[gate]]` declaration `{}` in `{crate_name}` references unknown kill gate `{kill_id}`",
+                    decl.id
+                ),
+                repair: format!(
+                    "register `{kill_id}` in `registries/gates.toml` or fix the kill gate reference in `{rel_path}`"
+                ),
+            });
+        }
+        for (idx, carrier) in decl.chapter.measured_by.iter().enumerate() {
+            if repo_root.join(carrier).exists() {
+                continue;
+            }
+            let entry_line = decl
+                .chapter
+                .measured_by_lines
+                .get(idx)
+                .copied()
+                .unwrap_or(decl.line);
+            if known_bead_keys_cache.is_none() {
+                *known_bead_keys_cache = Some(load_known_bead_keys(repo_root)?);
+            }
+            let unknown = match known_bead_keys_cache.as_ref().and_then(|o| o.as_ref()) {
+                Some(keys) => !keys.contains(carrier),
+                None => carrier.contains('/') || carrier.contains('.'),
+            };
+            if unknown {
+                findings.push(Finding {
+                    rule: RULE_CONTRACT_GATE_DECL_UNKNOWN,
+                    subject: crate_name.to_owned(),
+                    path: rel_path.to_owned(),
+                    line: Some(entry_line),
+                    message: format!(
+                        "`[[gate]]` declaration `{}` in `{crate_name}` names unknown carrier `{carrier}` (neither an existing path nor a bead key in `.beads/issues.jsonl`)",
+                        decl.id
+                    ),
+                    repair: format!(
+                        "point `{}` carrier entry to an existing repository path or registered bead key in `{rel_path}`",
+                        decl.id
+                    ),
+                });
+            }
+        }
+
+        match decl.role {
+            GateRole::Owner => owners.push(decl.id.clone()),
+            GateRole::Consumer => consumers.push(decl.id.clone()),
+        }
+        if decl.is_kill_block() {
+            kill_blocks.push(decl.id.clone());
+        }
+    }
+
+    // Rule 12c (`contract.gate-decl-not-cited`): bijection between `[crate].gates` and `[[gate]]`.
+    if !options.disable_gate_decl_not_cited {
+        let cited_set: BTreeSet<&str> = cited_gates.iter().map(|(id, _)| id.as_str()).collect();
+        for decl in &decls {
+            if !cited_set.contains(decl.id.as_str()) {
+                findings.push(Finding {
+                    rule: RULE_CONTRACT_GATE_DECL_NOT_CITED,
+                    subject: crate_name.to_owned(),
+                    path: rel_path.to_owned(),
+                    line: Some(decl.line),
+                    message: format!(
+                        "`[[gate]]` block `{}` in `{crate_name}` is absent from `[crate].gates`",
+                        decl.id
+                    ),
+                    repair: format!(
+                        "add `{}` to `[crate].gates` in `{rel_path}` or remove the `[[gate]]` block",
+                        decl.id
+                    ),
+                });
+            }
+        }
+        let mut checked_cited: BTreeSet<&str> = BTreeSet::new();
+        for (cited_id, cited_line) in cited_gates {
+            if !checked_cited.insert(cited_id.as_str()) {
+                continue;
+            }
+            if registered_gates.contains(cited_id)
+                && !attempted_block_ids.contains(cited_id.as_str())
+            {
+                findings.push(Finding {
+                    rule: RULE_CONTRACT_GATE_DECL_NOT_CITED,
+                    subject: crate_name.to_owned(),
+                    path: rel_path.to_owned(),
+                    line: Some(*cited_line),
+                    message: format!(
+                        "gate `{cited_id}` cited in `[crate].gates` of `{crate_name}` has no `[[gate]]` declaration block"
+                    ),
+                    repair: format!(
+                        "add a `[[gate]]` block for `{cited_id}` to `{rel_path}` or remove it from `[crate].gates`"
+                    ),
+                });
+            }
+        }
+    }
+
+    owners.sort();
+    consumers.sort();
+    kill_blocks.sort();
+
+    Ok(CrateGateDeclFact {
+        crate_name: crate_name.to_owned(),
+        total: decls.len(),
+        owners,
+        consumers,
+        kill_blocks,
+    })
+}
+
+fn check_stray_gate_declarations_file(repo_root: &Path, findings: &mut Vec<Finding>) {
+    let rel_path = "registries/gate_declarations.toml";
+    let path = repo_root.join("registries").join("gate_declarations.toml");
+    if !path.is_file() {
+        return;
+    }
+    match read_gate_decls(&path) {
+        Ok(decls) if decls.is_empty() => {}
+        Ok(decls) => {
+            for decl in decls {
+                findings.push(Finding {
+                    rule: RULE_CONTRACT_GATE_DECL_STRAY_FILE,
+                    subject: "registries".to_owned(),
+                    path: rel_path.to_owned(),
+                    line: Some(decl.line),
+                    message: format!(
+                        "stray `[[gate]]` row `{}` found in legacy `{rel_path}`; gate declarations live in crate `contract.toml` files",
+                        decl.id
+                    ),
+                    repair: format!(
+                        "move `{}` into its owning or consuming crate's `contract.toml` and reduce `{rel_path}` to a header comment",
+                        decl.id
+                    ),
+                });
+            }
+        }
+        Err(err) => {
+            findings.push(Finding {
+                rule: RULE_CONTRACT_GATE_DECL_STRAY_FILE,
+                subject: "registries".to_owned(),
+                path: rel_path.to_owned(),
+                line: Some(err.line),
+                message: format!(
+                    "stray active content in legacy `{rel_path}` ({err}); gate declarations live in crate `contract.toml` files"
+                ),
+                repair: format!(
+                    "reduce `{rel_path}` to a comment-only header pointing at crate `contract.toml` files"
+                ),
+            });
+        }
+    }
+}
+
+/// Extract bead keys (`external_ref` and `[KEY]` title prefixes) from `.beads/issues.jsonl`
+/// when present, without pulling in any JSON crate.
+fn load_known_bead_keys(repo_root: &Path) -> Result<Option<BTreeSet<String>>, CheckError> {
+    let path = repo_root.join(".beads").join("issues.jsonl");
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let file = fs::File::open(&path)
+        .map_err(|e| CheckError::Fault(format!("failed opening {}: {e}", path.display())))?;
+    let mut reader = BufReader::with_capacity(64 * 1024, file);
+    let mut buf = Vec::with_capacity(4096);
+    let mut keys = BTreeSet::new();
+
+    loop {
+        buf.clear();
+        let n = reader
+            .read_until(b'\n', &mut buf)
+            .map_err(|e| CheckError::Fault(format!("failed reading {}: {e}", path.display())))?;
+        if n == 0 {
+            break;
+        }
+        // Fast path: check prefix first (`"title":"[<KEY>]` lives in the opening ~200 bytes).
+        let prefix_len = buf.len().min(320);
+        let prefix = std::str::from_utf8(&buf[..prefix_len]).unwrap_or("");
+        let mut found_key = extract_bracket_key(prefix, &mut keys);
+        found_key |= extract_json_str_field(prefix, "\"external_ref\":\"", &mut keys);
+        let _ = extract_json_str_field(prefix, "\"id\":\"", &mut keys);
+
+        // Fallback for synthetic/reordered JSONL lines where title/external_ref is later.
+        if !found_key && let Ok(full) = std::str::from_utf8(&buf) {
+            extract_bracket_key(full, &mut keys);
+            extract_json_str_field(full, "\"external_ref\":\"", &mut keys);
+            extract_json_str_field(full, "\"id\":\"", &mut keys);
+        }
+    }
+
+    Ok(Some(keys))
+}
+
+fn extract_bracket_key(haystack: &str, keys: &mut BTreeSet<String>) -> bool {
+    let Some(idx) = haystack.find("\"title\":\"[") else {
+        return false;
+    };
+    let rest = &haystack[idx + "\"title\":\"[".len()..];
+    if let Some(end) = rest.find(']') {
+        let key = rest[..end].trim();
+        if !key.is_empty() && !key.contains('"') {
+            keys.insert(key.to_owned());
+            return true;
+        }
+    }
+    false
+}
+
+fn extract_json_str_field(haystack: &str, needle: &str, keys: &mut BTreeSet<String>) -> bool {
+    let Some(idx) = haystack.find(needle) else {
+        return false;
+    };
+    let rest = &haystack[idx + needle.len()..];
+    if let Some(end) = rest.find('"') {
+        let val = rest[..end].trim();
+        if !val.is_empty() {
+            keys.insert(val.to_owned());
+            return true;
+        }
+    }
+    false
 }
 
 // ============================================================================
@@ -879,6 +1307,7 @@ fn strip_html_comments(input: &str) -> String {
 
 #[allow(clippy::too_many_arguments)]
 fn check_contract_toml(
+    repo_root: &Path,
     pkg: &PackageMeta,
     rel_path: &str,
     bytes: &[u8],
@@ -887,8 +1316,14 @@ fn check_contract_toml(
     registered_refusals: &BTreeSet<String>,
     registered_gates: &BTreeSet<String>,
     doorways: &[DoorwaySite],
+    options: CheckContractsOptions,
+    known_bead_keys_cache: &mut Option<Option<BTreeSet<String>>>,
     findings: &mut Vec<Finding>,
-) -> usize {
+) -> Result<(usize, CrateGateDeclFact), CheckError> {
+    let empty_fact = || CrateGateDeclFact {
+        crate_name: pkg.name.clone(),
+        ..CrateGateDeclFact::default()
+    };
     let root = match toml::parse(bytes) {
         Ok(tbl) => tbl,
         Err(err) => {
@@ -902,7 +1337,7 @@ fn check_contract_toml(
                     "fix TOML syntax/subset errors in `{rel_path}` (see `{TEMPLATE_CONTRACT_TOML}`)"
                 ),
             });
-            return 0;
+            return Ok((0, empty_fact()));
         }
     };
 
@@ -912,6 +1347,9 @@ fn check_contract_toml(
     let safe_mode_tbl = take_required_table(&mut top, "safe_mode", &pkg.name, rel_path, findings);
     let features_tbl = take_optional_table(&mut top, "features", &pkg.name, rel_path, findings);
     let api_tbl = take_optional_table(&mut top, "api", &pkg.name, rel_path, findings);
+    // Acknowledge optional `[[gate]]` array here; the single shared parser
+    // `frob_core::contract::read_gate_decls_str_all` owns all validation of its contents (N34x-02).
+    let _ = top.take("gate");
     if let Err(err) = top.finish() {
         push_schema_err(
             &pkg.name,
@@ -922,8 +1360,8 @@ fn check_contract_toml(
         );
     }
 
-    // Validate `[crate]` section (Rules 4, 5, 7, 9, 10b).
-    if let Some(tbl) = crate_tbl {
+    // Validate `[crate]` section (Rules 4, 5, 7, 9, 10b) and capture cited gate IDs for Rule 12c.
+    let cited_gates = if let Some(tbl) = crate_tbl {
         check_crate_section(
             pkg,
             rel_path,
@@ -933,8 +1371,10 @@ fn check_contract_toml(
             registered_gates,
             doorways,
             findings,
-        );
-    }
+        )
+    } else {
+        Vec::new()
+    };
 
     // Validate `[budgets]` section (Rule 4).
     if let Some(tbl) = budgets_tbl {
@@ -961,7 +1401,23 @@ fn check_contract_toml(
     if let Some(tbl) = api_tbl {
         float_ok_count = check_api_section(&pkg.name, rel_path, tbl, findings);
     }
-    float_ok_count
+
+    // Validate `[[gate]]` declaration blocks strictly via `frob_core::contract` (N34x-02).
+    let src = std::str::from_utf8(bytes)
+        .map_err(|e| CheckError::Fault(format!("non-UTF-8 bytes in `{rel_path}`: {e}")))?;
+    let gate_fact = check_gate_declarations(
+        repo_root,
+        &pkg.name,
+        rel_path,
+        src,
+        &cited_gates,
+        registered_gates,
+        options,
+        known_bead_keys_cache,
+        findings,
+    )?;
+
+    Ok((float_ok_count, gate_fact))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -974,7 +1430,8 @@ fn check_crate_section(
     registered_gates: &BTreeSet<String>,
     doorways: &[DoorwaySite],
     findings: &mut Vec<Finding>,
-) {
+) -> Vec<(String, u32)> {
+    let mut cited_gates: Vec<(String, u32)> = Vec::new();
     let mut cf = Fields::new(tbl, "[crate]");
 
     let name_opt = take_required_str(&mut cf, "name", &pkg.name, rel_path, findings);
@@ -1208,20 +1665,23 @@ fn check_crate_section(
                             format!("`[crate].gates[{idx}]` must not be empty"),
                             findings,
                         );
-                    } else if !registered_gates.contains(&gate) {
-                        findings.push(Finding {
-                            rule: RULE_CONTRACT_UNKNOWN_REFERENCE,
-                            subject: pkg.name.clone(),
-                            path: rel_path.to_owned(),
-                            line: Some(sp.line),
-                            message: format!(
-                                "gate `{gate}` cited by `{}` is absent from `registries/gates.toml`",
-                                pkg.name
-                            ),
-                            repair: format!(
-                                "register `{gate}` in `registries/gates.toml` or remove it from `[crate].gates` in `{rel_path}`"
-                            ),
-                        });
+                    } else {
+                        if !registered_gates.contains(&gate) {
+                            findings.push(Finding {
+                                rule: RULE_CONTRACT_UNKNOWN_REFERENCE,
+                                subject: pkg.name.clone(),
+                                path: rel_path.to_owned(),
+                                line: Some(sp.line),
+                                message: format!(
+                                    "gate `{gate}` cited by `{}` is absent from `registries/gates.toml`",
+                                    pkg.name
+                                ),
+                                repair: format!(
+                                    "register `{gate}` in `registries/gates.toml` or remove it from `[crate].gates` in `{rel_path}`"
+                                ),
+                            });
+                        }
+                        cited_gates.push((gate, sp.line));
                     }
                 }
                 other => {
@@ -1284,6 +1744,8 @@ fn check_crate_section(
             }
         }
     }
+
+    cited_gates
 }
 
 fn crate_allowed_proof_doorway(crate_name: &str, doorways: &[DoorwaySite]) -> bool {

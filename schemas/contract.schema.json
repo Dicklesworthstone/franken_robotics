@@ -182,6 +182,197 @@
           }
         }
       }
+    },
+    "gate": {
+      "type": "array",
+      "description": "Machine-readable [[gate]] declarations owned or consumed by this crate (N34x-02).",
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": ["id", "role"],
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^(?!KILL-).+"
+              },
+              "role": {
+                "type": "string",
+                "enum": ["owner", "consumer"]
+              },
+              "claim": {
+                "type": "string",
+                "enum": [
+                  "proof",
+                  "known-answer",
+                  "parity",
+                  "fidelity",
+                  "design-comparison",
+                  "reality",
+                  "performance"
+                ]
+              },
+              "milestone_parts": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string",
+                  "pattern": "^M[0-8]:\\s*\\S.*"
+                }
+              },
+              "threshold_numbers": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^-?(0|[1-9][0-9]*)((\\.[0-9]+)|(/[1-9][0-9]*))?$"
+                }
+              },
+              "criterion": { "type": "string" },
+              "criteria": { "$ref": "#/$defs/criteriaList" },
+              "measured_by": { "$ref": "#/$defs/nonEmptyStringList" },
+              "fixture": { "type": "string" },
+              "script": { "type": "string" },
+              "kill": { "type": "string", "minLength": 1 },
+              "notes": { "type": "string" },
+              "form_hash": { "type": "string" },
+              "strata_fixture": { "type": "string" },
+              "bet": { "type": "string" }
+            },
+            "if": {
+              "properties": { "role": { "const": "owner" } },
+              "required": ["role"]
+            },
+            "then": {
+              "required": ["id", "role", "claim", "milestone_parts", "threshold_numbers"]
+            }
+          },
+          {
+            "type": "object",
+            "required": ["id", "role"],
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^KILL-.+"
+              },
+              "role": {
+                "type": "string",
+                "enum": ["owner", "consumer"]
+              },
+              "trigger": { "type": "string", "minLength": 1 },
+              "fallback": { "type": "string", "minLength": 1 },
+              "decided": { "$ref": "#/$defs/milestone" },
+              "mode": {
+                "type": "string",
+                "enum": ["exit", "pilot-before-funding", "standing", "rolling"]
+              },
+              "reads": { "$ref": "#/$defs/nonEmptyStringList" },
+              "reread": {
+                "type": "array",
+                "items": { "$ref": "#/$defs/milestone" }
+              },
+              "decision": {
+                "oneOf": [
+                  { "$ref": "#/$defs/killDecision" },
+                  {
+                    "type": "array",
+                    "items": { "$ref": "#/$defs/killDecision" }
+                  }
+                ]
+              },
+              "criterion": { "type": "string" },
+              "criteria": { "$ref": "#/$defs/criteriaList" },
+              "measured_by": { "$ref": "#/$defs/nonEmptyStringList" },
+              "fixture": { "type": "string" },
+              "script": { "type": "string" },
+              "kill": { "type": "string", "minLength": 1 },
+              "notes": { "type": "string" },
+              "form_hash": { "type": "string" },
+              "strata_fixture": { "type": "string" },
+              "bet": { "type": "string" }
+            },
+            "if": {
+              "properties": { "role": { "const": "owner" } },
+              "required": ["role"]
+            },
+            "then": {
+              "required": ["id", "role", "trigger", "fallback", "decided", "mode"]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "$defs": {
+    "milestone": {
+      "type": "string",
+      "enum": ["M0", "M1", "M2", "M3", "M4", "M5", "M6", "M7", "M8"]
+    },
+    "nonEmptyStringList": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "criteriaList": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["quantity", "unit", "op", "value"],
+        "additionalProperties": false,
+        "properties": {
+          "quantity": { "type": "string", "minLength": 1 },
+          "unit": { "type": "string", "minLength": 1 },
+          "op": { "type": "string", "enum": ["<", "<=", "=", ">=", ">"] },
+          "value": {
+            "type": "string",
+            "pattern": "^-?(0|[1-9][0-9]*)((\\.[0-9]+)|(/[1-9][0-9]*))?$"
+          },
+          "site": { "type": "string" }
+        }
+      }
+    },
+    "killDecision": {
+      "type": "object",
+      "required": ["outcome", "adr"],
+      "additionalProperties": false,
+      "properties": {
+        "outcome": {
+          "type": "string",
+          "enum": ["fired", "not-fired", "not-reached", "deferred"]
+        },
+        "adr": {
+          "type": "string",
+          "pattern": "^docs/adr/ADR-.+-M[0-8](-(final|reopened))?\\.md$"
+        },
+        "date": { "type": "string" },
+        "session": { "type": "string" },
+        "receipts": { "$ref": "#/$defs/nonEmptyStringList" },
+        "measured": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "value", "unit", "receipt"],
+            "additionalProperties": false,
+            "properties": {
+              "name": { "type": "string", "minLength": 1 },
+              "value": { "type": "string", "minLength": 1 },
+              "unit": { "type": "string", "minLength": 1 },
+              "receipt": { "type": "string", "minLength": 1 }
+            }
+          }
+        },
+        "deferred_to": { "$ref": "#/$defs/milestone" },
+        "reason": { "type": "string", "minLength": 1 },
+        "exit": { "$ref": "#/$defs/milestone" },
+        "scope": {
+          "type": "string",
+          "pattern": "^(cell|algorithm|half|clause|backend|item|resolution|kind|family|mechanism|proofkind):\\S.*$"
+        },
+        "reading": {
+          "type": "string",
+          "enum": ["final", "reopened"]
+        }
+      }
     }
   }
 }

@@ -141,7 +141,14 @@ fn contract_toml_validates_against_strict_toml_and_refusal_registry() {
     }
     float_ok.finish().unwrap();
     api.finish().unwrap();
+    let _ = top.take("gate");
     top.finish().unwrap();
+
+    let decls =
+        frob_core::contract::read_gate_decls_str(CONTRACT_TOML, "crates/frob-verbs/contract.toml")
+            .expect("[[gate]] blocks in frob-verbs/contract.toml must validate");
+    assert_eq!(decls.len(), 1);
+    assert_eq!(decls[0].id, "GATE-TETHER-02");
 
     // Verify generated static table symbols are live and consistent.
     assert_eq!(REGISTRY_DIGEST_HEX.len(), 64);

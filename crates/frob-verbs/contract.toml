@@ -35,3 +35,11 @@ nc-append-990 = { tier = "S" }
 "envelope::Budget::with" = "frob.envelope/1 budget block: remaining amount per named unit (<unit>_left) written as shortest binary64 per N34-18; accounting, not physics"
 "envelope::Eta" = "frob.envelope/1 job.eta_s point and interval in wall-clock seconds written as shortest binary64; informational, never a digest input"
 "envelope::Tree::as_f64" = "JSON binary64 view of a number lexeme for schema numeric keywords (minimum, maximum, integer test) per N34-17; the lexeme itself is written back exactly"
+
+[[gate]]
+id = "GATE-TETHER-02"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M1: whole"]
+threshold_numbers = []
+criterion = "CLI and MCP surfaces are generated from the registry and their parity diff is empty; every verb has a schema, an example and a refusal list. The served `tools/list` equals the registry under the name map."

@@ -888,8 +888,15 @@ pub fn validate_contract_toml(bytes: &[u8]) -> Result<(), StatusTableError> {
     let api_tbl_opt = rf
         .opt_table("api")
         .map_err(|e| StatusTableError::new("contract.toml", e.to_string()))?;
+    let has_gate_blocks = rf.take("gate").is_some();
     rf.finish()
         .map_err(|e| StatusTableError::new("contract.toml", e.to_string()))?;
+    if has_gate_blocks {
+        let src = std::str::from_utf8(bytes)
+            .map_err(|e| StatusTableError::new("contract.toml", e.to_string()))?;
+        frob_core::contract::read_gate_decls_str(src, "contract.toml")
+            .map_err(|e| StatusTableError::new("contract.toml", e.to_string()))?;
+    }
 
     {
         let mut cf = Fields::new(crate_tbl, "contract.toml:[crate]");

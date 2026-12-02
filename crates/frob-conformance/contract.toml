@@ -26,3 +26,35 @@ plant-coadjoint-minus = { tier = "S" }
 severity-tally-printed-rows-only = { tier = "S" }
 cuda = { tier = "S" }
 metal = { tier = "S" }
+
+[[gate]]
+id = "GATE-GAUNT-01"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M0: whole"]
+threshold_numbers = []
+criterion = "Every gate recorded as PASS has a registered negative control that it catches; a run over all controls shows each caught by every gate it names."
+
+[[gate]]
+id = "GATE-GAUNT-05"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M0: whole"]
+threshold_numbers = []
+criterion = "Oracle hygiene: every fixture has a pin, a date and a capture script; a planted fixture regenerated from the candidate fails CI; no foreign tool appears in any production dependency graph; a planted G2 result offered as Reality is refused."
+
+[[gate]]
+id = "GATE-GAUNT-08"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M0: whole"]
+threshold_numbers = []
+criterion = "Pilots: no Frontier or Moonshot work package is funded without a pilot record that has a falsifier, a computed ceiling, a fallback and a result; the plan-time pilots of §38.5 re-run at M0 and reproduce every count exactly and every timing ratio inside its recorded band."
+
+[[gate]]
+id = "GATE-GAUNT-10"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M0: whole"]
+threshold_numbers = []
+criterion = "Status accounting: the README table equals a fresh generation from `gates.toml`; a planted self-certification and a planted PASS with an uncaught control are each refused."

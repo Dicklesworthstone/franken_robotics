@@ -1,5 +1,6 @@
 //! Crate-level conformance checks for `frob-conformance` (BD-025, N34-08 rule 3).
 
+use frob_core::contract::read_gate_decls_str;
 use frob_core::registry::toml::{self, Fields};
 
 const CONTRACT_MD: &str = include_str!("../CONTRACT.md");
@@ -132,5 +133,14 @@ fn contract_toml_parses_strictly_and_matches_manifest_features() {
             }
         }
     }
+    let _ = top.take("gate");
     top.finish().expect("no unknown top-level keys");
+
+    let decls = read_gate_decls_str(CONTRACT_TOML, "crates/frob-conformance/contract.toml")
+        .expect("[[gate]] blocks in frob-conformance/contract.toml must validate");
+    assert_eq!(
+        decls.len(),
+        4,
+        "frob-conformance/contract.toml must declare all four cited Gauntlet gates"
+    );
 }

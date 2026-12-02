@@ -8,7 +8,8 @@
 //! the generated `RefusalCode` (`refusal`), strict registry readers (`registry`), closed SI
 //! quantities (`qty`), reference workload records and row-capacity rule (`perf`),
 //! build-embedded stack identities and the same-stack rule (`stack`), order-independent
-//! integer histograms and octave-splitting bin functions (`hist`), and the opt-in
+//! integer histograms and octave-splitting bin functions (`hist`), the standing L-10
+//! dependency-inversion port traits and null implementations (`ports`), and the opt-in
 //! test-support kit (`testkit` behind feature `test-support`).
 //! Prints nothing (rule L-7), admits no `serde` or async runtime (rule L-5), and contains
 //! zero `unsafe` code.
@@ -23,6 +24,7 @@ pub mod hist;
 pub mod id;
 pub mod json;
 pub mod perf;
+pub mod ports;
 pub mod proof;
 pub mod qty;
 pub mod refusal;

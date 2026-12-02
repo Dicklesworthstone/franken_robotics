@@ -63,8 +63,47 @@ impl InversionRow {
 
 /// Authoritative L-10 inversion register.
 ///
-/// N34p4-01 ships the row type and an empty table; N34-06 fills the five standing rows.
-pub const INVERSIONS: &[InversionRow] = &[];
+/// Contains the five standing inversions of rule L-10 (`N34-06`, §34.3). Every
+/// additional row introduced by a later bead must carry [`InversionAuthority::Adr`]
+/// naming an existing ADR under `docs/adr/` and update `EXPECTED_ROW_COUNT` in
+/// `crates/xtask/tests/inversions.rs` in the same commit.
+pub const INVERSIONS: &[InversionRow] = &[
+    InversionRow {
+        id: "device-backend",
+        trait_path: "frob_kernels::KernelBackend",
+        defining_crate: "frob-kernels",
+        allowed_implementors: &["frob-spark-cuda", "frob-spark-metal"],
+        authority: InversionAuthority::Standing,
+    },
+    InversionRow {
+        id: "evidence-sink",
+        trait_path: "frob_core::ports::EvidenceSink",
+        defining_crate: "frob-core",
+        allowed_implementors: &["frob-chronicle"],
+        authority: InversionAuthority::Standing,
+    },
+    InversionRow {
+        id: "trace-source",
+        trait_path: "frob_core::ports::TraceSource",
+        defining_crate: "frob-core",
+        allowed_implementors: &["frob-chronicle"],
+        authority: InversionAuthority::Standing,
+    },
+    InversionRow {
+        id: "job-context",
+        trait_path: "frob_core::ports::JobContext",
+        defining_crate: "frob-core",
+        allowed_implementors: &["frob-verbs", "frob-cli"],
+        authority: InversionAuthority::Standing,
+    },
+    InversionRow {
+        id: "certificate-sink",
+        trait_path: "frob_core::ports::CertificateSink",
+        defining_crate: "frob-core",
+        allowed_implementors: &["frob-lemma"],
+        authority: InversionAuthority::Standing,
+    },
+];
 
 /// Enforce all four L-10 rules over `members` against `rows`.
 #[must_use]

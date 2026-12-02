@@ -8,6 +8,9 @@
 
 toolchain = "nightly-2026-08-31"
 
+[auditor]
+stable = "1.99.0"
+
 [[foundation]]
 id = "FD-FSIM"
 name = "frankensim"

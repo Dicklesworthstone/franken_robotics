@@ -994,6 +994,10 @@ fn cert_dependency_fails() {
             &format!("{section}\nfrob-core = {{ path = \"../frob-core\" }}\n"),
             "",
         );
+        write_file(
+            &env.repo.join("crates/frob-cert/rust-toolchain.toml"),
+            "[toolchain]\nchannel = \"1.99.0\"\n",
+        );
         env.write_stack_lock("");
         env.generate_lockfile(&env.repo);
 
@@ -1014,6 +1018,10 @@ fn cert_dependent_allow_list() {
     let ok = SynthEnv::new("cert-dependents-ok");
     ok.write_workspace(&["crates/*"], &[]);
     ok.write_crate("crates/frob-cert", "frob-cert", "6", 1, "", "");
+    write_file(
+        &ok.repo.join("crates/frob-cert/rust-toolchain.toml"),
+        "[toolchain]\nchannel = \"1.99.0\"\n",
+    );
     ok.write_crate(
         "crates/frob-verbs",
         "frob-verbs",
@@ -1048,10 +1056,15 @@ fn cert_dependent_allow_list() {
         out_ok.findings
     );
 
-    // 2. `frob-lemma` (layer 6.3) -> `frob-cert` (layer 6.1) passes layers/ranks, fails `L-9.cert-dependent`.
+    // 2. `frob-lemma` (layer 6.3) -> `frob-cert` (layer 6.1) passes layers/ranks, fails
+    // `L-9.cert-dependent` (BD-003) and `cert.writer-links-reader` (N34-25).
     let bad = SynthEnv::new("cert-dependent-lemma");
     bad.write_workspace(&["crates/*"], &[]);
     bad.write_crate("crates/frob-cert", "frob-cert", "6", 1, "", "");
+    write_file(
+        &bad.repo.join("crates/frob-cert/rust-toolchain.toml"),
+        "[toolchain]\nchannel = \"1.99.0\"\n",
+    );
     bad.write_crate(
         "crates/frob-lemma",
         "frob-lemma",
@@ -1071,9 +1084,16 @@ fn cert_dependent_allow_list() {
         layer_out.findings
     );
     let deps_out = check_deps(&bad.repo, &roots).expect("check_deps");
-    assert_eq!(rules_of(&deps_out.findings), vec![RULE_L9_CERT_DEPENDENT]);
-    assert_eq!(deps_out.findings[0].subject, "frob-lemma -> frob-cert");
-    assert_eq!(deps_out.findings[0].path, "crates/frob-lemma/Cargo.toml");
+    assert_eq!(
+        rules_of(&deps_out.findings),
+        vec![
+            RULE_L9_CERT_DEPENDENT,
+            xtask::check_deps::RULE_CERT_WRITER_LINKS_READER
+        ]
+    );
+    assert!(deps_out.findings.iter().all(
+        |f| f.subject == "frob-lemma -> frob-cert" && f.path == "crates/frob-lemma/Cargo.toml"
+    ));
 }
 
 // ============================================================================

@@ -866,6 +866,10 @@ fn frob_verify_links_none() {
         "",
         Some("frob-verify"),
     );
+    write_file(
+        &env.repo.join("crates/frob-cert/rust-toolchain.toml"),
+        "[toolchain]\nchannel = \"1.99.0\"\n",
+    );
     env.write_stack_lock("=0.6.2", "");
     env.generate_lockfile();
 

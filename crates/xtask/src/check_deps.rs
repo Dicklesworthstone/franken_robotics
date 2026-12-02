@@ -34,6 +34,15 @@ use crate::check_deps_airlock::{
     RULE_TIER_DEFAULT_ON as AIRLOCK_RULE_TIER_DEFAULT_ON,
     RULE_TIER_UNNAMED as AIRLOCK_RULE_TIER_UNNAMED,
 };
+use crate::check_deps_cert::{
+    self, CertAuditFacts, RULE_CERT_AMBIENT_ACCESS as CERT_RULE_AMBIENT_ACCESS,
+    RULE_CERT_INHERITS_WORKSPACE as CERT_RULE_INHERITS_WORKSPACE,
+    RULE_CERT_NO_TOOLCHAIN_FILE as CERT_RULE_NO_TOOLCHAIN_FILE,
+    RULE_CERT_SHARED_SOURCE as CERT_RULE_SHARED_SOURCE,
+    RULE_CERT_SOURCE_ESCAPE as CERT_RULE_SOURCE_ESCAPE,
+    RULE_CERT_TOOLCHAIN_MOVED as CERT_RULE_TOOLCHAIN_MOVED,
+    RULE_CERT_WRITER_LINKS_READER as CERT_RULE_WRITER_LINKS_READER,
+};
 use crate::check_layers::{GraphEdge, check_edges};
 use crate::cli::{CheckContext, CheckError, CheckOutcome};
 use crate::crate_map::{CRATE_MAP, CrateRow, Finding, Layer, lookup_in};
@@ -48,6 +57,11 @@ pub use crate::check_deps_airlock::{
     RULE_FSIM_DEFAULT_SET, RULE_FSIM_GROUP_NOT_ALLOWED, RULE_FSIM_OPTIONAL_DEFAULT_ON,
     RULE_RESOLVE_ALL_FEATURES, RULE_TIER_DEFAULT_ON, RULE_TIER_UNNAMED,
     check_airlock_manifest_file, load_airlock_groups, parse_airlock_groups_bytes,
+};
+pub use crate::check_deps_cert::{
+    CERT_LINE_CAP, CERT_SHARED_RUN_THRESHOLD, RULE_CERT_AMBIENT_ACCESS,
+    RULE_CERT_INHERITS_WORKSPACE, RULE_CERT_NO_TOOLCHAIN_FILE, RULE_CERT_SHARED_SOURCE,
+    RULE_CERT_SOURCE_ESCAPE, RULE_CERT_TOOLCHAIN_MOVED, RULE_CERT_WRITER_LINKS_READER,
 };
 use crate::report::FactValue;
 use crate::stack::lock::{self, Foundation, RelPath, StackLock};
@@ -95,7 +109,7 @@ pub const RULE_SUITE_EGG: &str = "suite.egg";
 /// appearing in the core `Cargo.lock` or resolved dependency graph (`N34p4-02`).
 pub const RULE_CORE_FORBIDDEN_PACKAGE: &str = "core.forbidden-package";
 
-/// Complete list of finding rule identifiers owned by `check-deps` (BD-003 + N33c-09 + N34p4-02 + N34-03).
+/// Complete list of finding rule identifiers owned by `check-deps` (BD-003 + N33c-09 + N34p4-02 + N34-03 + N34-25).
 pub const OWNED_RULES: &[&str] = &[
     RULE_FSIM_VOLATILE_EDGE,
     RULE_L2_FS_QTY_DIRECT,
@@ -122,6 +136,13 @@ pub const OWNED_RULES: &[&str] = &[
     AIRLOCK_RULE_TIER_DEFAULT_ON,
     AIRLOCK_RULE_TIER_UNNAMED,
     AIRLOCK_RULE_RESOLVE_ALL_FEATURES,
+    CERT_RULE_INHERITS_WORKSPACE,
+    CERT_RULE_NO_TOOLCHAIN_FILE,
+    CERT_RULE_TOOLCHAIN_MOVED,
+    CERT_RULE_AMBIENT_ACCESS,
+    CERT_RULE_SOURCE_ESCAPE,
+    CERT_RULE_SHARED_SOURCE,
+    CERT_RULE_WRITER_LINKS_READER,
 ];
 
 /// Schema identifier for the shared sibling register (`N33c-07` / `N33c-09`).
@@ -840,6 +861,7 @@ pub fn check_deps_with_config(
     let mut all_binary_facts: Vec<BinaryAsupFact> = Vec::new();
     let mut all_airlock_facts: BTreeMap<String, FactValue> = BTreeMap::new();
     let mut reported_lock_asup: BTreeSet<(String, String)> = BTreeSet::new();
+    let mut cert_facts: Option<CertAuditFacts> = None;
 
     for ws in roots {
         if !ws.has_manifest() {
@@ -951,6 +973,16 @@ pub fn check_deps_with_config(
                 resolved_all.as_ref().unwrap_or(&resolved),
                 &mut findings,
             );
+            // N34-25: Independent-auditor rules (L-9, ADR-WS-02, INV-WS-02, GATE-WS-03 clause (a)).
+            cert_facts = Some(check_deps_cert::evaluate_cert_auditor(
+                repo_root,
+                &declared.members,
+                &resolved,
+                resolved_all.as_ref(),
+                stack_lock,
+                crate_map,
+                &mut findings,
+            ));
         }
 
         // N34-03 Step 9: One `asupersync` per binary (INV-SUITE-02).
@@ -1040,6 +1072,8 @@ pub fn check_deps_with_config(
         "workspaces_checked".to_owned(),
         FactValue::str_array(checked_workspaces),
     );
+    let cert_facts = cert_facts.unwrap_or_else(|| CertAuditFacts::absent(stack_lock));
+    facts.insert("frob_cert".to_owned(), cert_facts.to_fact_value());
     facts.insert(
         "fs_qty_path_hints".to_owned(),
         FactValue::str_array(find_fs_qty_path_hints(repo_root)),

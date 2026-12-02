@@ -8,8 +8,12 @@ Example survey for a one-coordinate model with a site named "toe":
 {"robot":"slider","seed":4,"impedance":"default","stiffness_N_per_m":{"toe":[100,100,200]},
  "poses":[{"pose":0,"qpos":[0.2],"stance":["toe"]}]}
 
-qpos is the full MuJoCo position vector in native coordinate order. The seed
-identifies the supplied pose sample. Each stance site contributes three
+Supply either qpos in native coordinate order or a named model keyframe for
+each pose. A stance name normally identifies an MJCF site. To use a material
+point instead, set e.g. "stance_points":{"toe":{"geom":"foot_collision",
+"xyz_local_m":[0,0,-0.02]}} in the survey. A "body" name also works. The
+offset is in metres in the named geom or body frame, and rotates with it.
+The seed identifies the supplied pose sample. Each stance point contributes three
 translational rows in world XYZ order. D is explicitly supplied diagnostic
 stiffness in N/m; it is independent of MuJoCo's regularized contact solver.
 The program uses the pinned external engine and records observations under
@@ -63,20 +67,39 @@ def export(model_path, survey_path, output):
     model_digest = hashlib.sha256(binary).hexdigest()
     del binary
     data = mujoco.MjData(model)
-    site_ids, stiffness = {}, {}
+    frames, stiffness, material = {}, {}, {}
     profile = survey["stiffness_N_per_m"]
     if not isinstance(profile, dict) or not profile:
         raise ValueError("a nonempty map of site stiffnesses is required")
+    points = survey.get("stance_points", {})
+    if not isinstance(points, dict) or not points.keys() <= profile.keys():
+        raise ValueError("material stance points must have stiffness entries")
     for name, values in profile.items():
-        site = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, name)
-        if site < 0:
-            raise ValueError(f"unknown stance site {name!r}")
+        if name in points:
+            point = points[name]
+            if not isinstance(point, dict) or set(point) not in ({"geom", "xyz_local_m"}, {"body", "xyz_local_m"}):
+                raise ValueError("stance point needs a geom or body and xyz_local_m")
+            kind = "geom" if "geom" in point else "body"
+            ref = point[kind]
+            if not isinstance(ref, str) or not ref:
+                raise ValueError("material frame name must be a nonempty string")
+            offset = vector(point["xyz_local_m"], 3, "local frame offset")
+            material[name] = {kind: ref, "xyz_local_m": offset.tolist()}
+        else:
+            kind, ref, offset = "site", name, None
+        obj_type = {"site": mujoco.mjtObj.mjOBJ_SITE, "geom": mujoco.mjtObj.mjOBJ_GEOM,
+                    "body": mujoco.mjtObj.mjOBJ_BODY}[kind]
+        frame = mujoco.mj_name2id(model, obj_type, ref)
+        if frame < 0:
+            raise ValueError(f"unknown stance {kind} {ref!r}")
         diagonal = vector(values, 3, "site stiffness")
         if (diagonal < 0).any():
             raise ValueError("negative site stiffness")
-        site_ids[name] = site
+        frames[name] = kind, frame, offset
         stiffness[name] = diagonal.tolist()
-    profile_bytes = json.dumps(stiffness, sort_keys=True, separators=(",", ":")).encode()
+    # Moving a material point changes J even when every entry of D is identical.
+    profile_data = {"stiffness_N_per_m": stiffness, "stance_points": material} if material else stiffness
+    profile_bytes = json.dumps(profile_data, sort_keys=True, separators=(",", ":")).encode()
     header = dict(robot=robot, seed=seed, impedance=impedance, model_digest=model_digest,
                   source=f"mujoco-c-f64@{digest}", engine_version=version,
                   stiffness_profile_sha256=hashlib.sha256(profile_bytes).hexdigest(),
@@ -93,25 +116,55 @@ def export(model_path, survey_path, output):
             seen.add(index)
             stance = pose["stance"]
             if (not isinstance(stance, list) or not stance
-                    or any(not isinstance(name, str) or name not in site_ids for name in stance)
+                    or any(not isinstance(name, str) or name not in frames for name in stance)
                     or len(set(stance)) != len(stance)):
                 raise ValueError("stance must list distinct sites with declared stiffness")
-            qpos = vector(pose["qpos"], model.nq, "qpos")
+            if ("keyframe" in pose) == ("qpos" in pose):
+                raise ValueError("pose requires exactly one of qpos or keyframe")
+            if "keyframe" in pose:
+                key = pose["keyframe"]
+                if not isinstance(key, str) or not key:
+                    raise ValueError("keyframe must be a nonempty name")
+                key_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_KEY, key)
+                if key_id < 0:
+                    raise ValueError(f"unknown keyframe {key!r}")
+                mujoco.mj_resetDataKeyframe(model, data, key_id)
+                qpos = data.qpos.copy()
+            else:
+                mujoco.mj_resetData(model, data)
+                qpos = vector(pose["qpos"], model.nq, "qpos")
             normalized = qpos.copy()
             mujoco.mj_normalizeQuat(model, normalized)
             if not np.allclose(qpos, normalized, rtol=0, atol=1e-10):
                 raise ValueError("qpos must contain unit quaternions")
-            mujoco.mj_resetData(model, data)
             data.qpos[:] = normalized
             mujoco.mj_fwdPosition(model, data)
             mass = np.empty((model.nv, model.nv))
             mujoco.mj_fullM(model, mass, data.qM)
             jacobian = np.empty((3 * len(stance), model.nv))
+            positions = []
             for i, name in enumerate(stance):
-                mujoco.mj_jacSite(model, data, jacobian[3*i:3*i+3], None, site_ids[name])
+                kind, frame, offset = frames[name]
+                rows = jacobian[3*i:3*i+3]
+                if kind == "site":
+                    position = data.site_xpos[frame]
+                    mujoco.mj_jacSite(model, data, rows, None, frame)
+                else:
+                    if kind == "geom":
+                        origin, rotation = data.geom_xpos[frame], data.geom_xmat[frame]
+                        body = model.geom_bodyid[frame]
+                    else:
+                        origin, rotation, body = data.xpos[frame], data.xmat[frame], frame
+                    position = origin + rotation.reshape(3, 3) @ offset
+                    mujoco.mj_jac(model, data, rows, None, position, body)
+                positions.append(position.tolist())
             record = dict(header, pose=index, qpos=normalized.tolist(), stance=stance,
-                          M=mass.tolist(), J=jacobian.tolist(),
+                          stance_world_m=positions, M=mass.tolist(), J=jacobian.tolist(),
                           D=[k for name in stance for k in stiffness[name]])
+            if material:
+                record["stance_points"] = material
+            if "keyframe" in pose:
+                record["keyframe"] = pose["keyframe"]
             (staging / f"pose-{index}.json").write_text(
                 json.dumps(record, allow_nan=False, separators=(",", ":"), sort_keys=True) + "\n",
                 encoding="utf-8",

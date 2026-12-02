@@ -3,6 +3,7 @@
 import importlib.util
 import json
 import math
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -12,7 +13,7 @@ import unittest
 import numpy as np
 
 from export_mujoco_poses import export
-from contact_conditioning import read_groups, summarize
+from contact_conditioning import read_groups
 
 
 ARM = """<mujoco><worldbody><body name="upper">
@@ -81,6 +82,66 @@ class PoseExportTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     self.run_export(self.out)
                 self.assertFalse(self.out.exists())
+
+    def test_rotated_geom_and_body_offsets_agree_with_named_site(self):
+        self.model.write_text(ARM.replace(
+            '<site name="tip"', '<geom name="pad" type="sphere" size=".02" pos=".5 0 0" euler="0 0 90"/>'
+            '<site name="tip"'))
+        self.recipe["stiffness_N_per_m"] = {name: [1, 2, 3] for name in ("tip", "padpoint", "bodypoint")}
+        for pose in self.recipe["poses"]:
+            pose["stance"] = ["tip", "padpoint", "bodypoint"]
+        self.recipe["stance_points"] = {
+            "padpoint": {"geom": "pad", "xyz_local_m": [0, -.5, 0]},
+            "bodypoint": {"body": "forearm", "xyz_local_m": [1, 0, 0]},
+        }
+        self.run_export(self.out)
+        for path in self.out.glob("*.json"):
+            row = json.loads(path.read_text())
+            sites = np.asarray(row["stance_world_m"])
+            blocks = np.asarray(row["J"]).reshape(3, 3, 2)
+            for i in (1, 2):
+                np.testing.assert_allclose(sites[i], sites[0], atol=1e-13)
+                np.testing.assert_allclose(blocks[i], blocks[0], atol=1e-13)
+
+    @unittest.skipUnless(os.environ.get("FROB_GO2_MJCF"), "set FROB_GO2_MJCF to the pinned Menagerie go2.xml")
+    def test_go2_home_sole_jacobian_by_tangent_space_differences(self):
+        import mujoco
+
+        model_path = Path(os.environ["FROB_GO2_MJCF"])
+        recipe = Path(__file__).with_name("examples") / "go2_home.json"
+        export(model_path, recipe, self.out)
+        row = json.loads((self.out / "pose-0.json").read_text())
+        model = mujoco.MjModel.from_xml_path(str(model_path))
+        data = mujoco.MjData(model)
+        mujoco.mj_resetDataKeyframe(model, data, model.key("home").id)
+        self.assertEqual(row["keyframe"], "home")
+        np.testing.assert_array_equal(row["qpos"], data.qpos)
+        mujoco.mj_kinematics(model, data)
+        geoms = [model.geom(name).id for name in row["stance"]]
+        self.assertEqual(len(geoms), 4)
+        # Identify the material point independently as the bottom of each sphere
+        # at home. Freeze that offset during perturbations of the configuration.
+        offsets = []
+        for i, geom in enumerate(geoms):
+            self.assertEqual(model.geom_type[geom], mujoco.mjtGeom.mjGEOM_SPHERE)
+            down = np.array([0., 0., -model.geom_size[geom, 0]])
+            np.testing.assert_allclose(row["stance_world_m"][i], data.geom_xpos[geom] + down, atol=1e-12)
+            offsets.append(data.geom_xmat[geom].reshape(3, 3).T @ down)
+        jac = np.asarray(row["J"])
+        self.assertEqual(jac.shape, (12, 18))
+        eps = 1e-6
+        for column, tangent in enumerate(np.eye(model.nv)):
+            positions = []
+            for direction in (-1., 1.):
+                data.qpos[:] = row["qpos"]
+                mujoco.mj_integratePos(model, data.qpos, tangent, direction * eps)
+                mujoco.mj_kinematics(model, data)
+                positions.append(np.concatenate([
+                    data.geom_xpos[g] + data.geom_xmat[g].reshape(3, 3) @ offset
+                    for g, offset in zip(geoms, offsets)
+                ]))
+            difference = (positions[1] - positions[0]) / (2 * eps)
+            np.testing.assert_allclose(jac[:, column], difference, rtol=1e-7, atol=2e-9)
 
     def test_refuses_to_overwrite_an_existing_survey(self):
         self.run_export(self.out)

@@ -1,0 +1,19 @@
+{
+  "description": "Diagnostic on unitree_go2/go2.xml, MuJoCo Menagerie revision 79a68d43c43bf2a2b281495be4c0fe7759506db2. The four material points are the world-down poles of the 22 mm collision spheres in the home keyframe. Stiffness is an illustrative diagonal penalty in world XYZ, independent of the robot and MuJoCo's solver.",
+  "robot": "unitree-go2",
+  "seed": 0,
+  "impedance": "default",
+  "stiffness_N_per_m": {
+    "FL": [1000, 1000, 10000],
+    "FR": [1000, 1000, 10000],
+    "RL": [1000, 1000, 10000],
+    "RR": [1000, 1000, 10000]
+  },
+  "stance_points": {
+    "FL": {"geom": "FL", "xyz_local_m": [-0.017233192011804635, 0, -0.013675419301954615]},
+    "FR": {"geom": "FR", "xyz_local_m": [-0.017233192011804635, 0, -0.013675419301954615]},
+    "RL": {"geom": "RL", "xyz_local_m": [-0.017233192011804635, 0, -0.013675419301954615]},
+    "RR": {"geom": "RR", "xyz_local_m": [-0.017233192011804635, 0, -0.013675419301954615]}
+  },
+  "poses": [{"pose": 0, "keyframe": "home", "stance": ["FL", "FR", "RL", "RR"]}]
+}

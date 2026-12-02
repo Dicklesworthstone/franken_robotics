@@ -1,0 +1,25 @@
+# Fixture workspace: core crate depending on unknown crate with GPU driver `links = "cuda"` (`N21c-24`).
+case_id = "core_gpu_links"
+workspace_kind = "core-transitive"
+expected_exit = 2
+expected_rule = "spark.gpu-links"
+expected_substring = "mystery-accel"
+reg_crate_name = "mystery-accel"
+reg_crate_version = "0.1.0"
+reg_crate_links = "cuda"
+member_dir = "crates/frob-core"
+member_name = "frob-core"
+member_layer = "0"
+member_dep_toml = 'helper = { path = "../../../helper", default-features = false }'
+stack_lock_extra = '''
+[[foundation]]
+id = "FD-HELPER"
+name = "helper"
+posture = "consume-path"
+path = "../helper"
+git_rev = "0123456789abcdef0123456789abcdef01234567"
+confined_to = ["frob-core"]
+admission_gate = "INT-HELPER-01"
+receipt = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+fallback = "synthetic fallback"
+'''

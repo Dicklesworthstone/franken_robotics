@@ -1,0 +1,81 @@
+# Spark routes considered and not taken (N21c-24, §21.19, ADR-SPARK-01, ADR-SPARK-02, OPEN-SPARK-5).
+#
+# Schema: frob.routes-not-taken/1 (JSON Schema: schemas/registries/routes_not_taken.schema.json)
+# Generated printout: docs/adr/spark-routes-not-taken.md (via `cargo xtask check-generated --generator spark-routes-not-taken --write`).
+#
+# Cross-checked against `crates/xtask/src/workspaces.rs::FORBIDDEN_CORE_PACKAGES` (N34p4-02)
+# and `crates/xtask/src/check_deps.rs::OWNED_RULES` (no second deny list exists outside the workspace table).
+
+schema = "frob.routes-not-taken/1"
+
+[[route]]
+id = "ROUTE-SPARK-WGPU"
+route = "`wgpu` as the only layer"
+state_as_of = "30.x; portable; hides launch graphs, allocators and barriers; no doubles on Metal"
+decision = "Not the primary; possible third backend; not admitted as a dependency"
+reason = "Hides launch graphs, memory allocators, and explicit barriers required for deterministic batched physics, lacks double-precision support on Metal, and would pull a large un-admitted dependency graph into the core or annexes."
+revisit_when = "Other hardware must be served and the kernel dialect proves small enough to port; needs its own admission test."
+enforced_by = "core.forbidden-package"
+
+[[route]]
+id = "ROUTE-SPARK-SLANG"
+route = "Slang as the kernel language"
+state_as_of = "CUDA target supported; Metal and WGSL targets experimental"
+decision = "Not taken"
+reason = "Metal and WGSL targets remain experimental as of late 2026, leaving macOS Metal without a production-grade compilation path and breaking three-way CPU/CUDA/Metal kernel parity."
+revisit_when = "Its Metal target is no longer experimental and passes three-way parity."
+enforced_by = "core.forbidden-package"
+
+[[route]]
+id = "ROUTE-SPARK-RUST-PTX"
+route = "NVIDIA's Rust-to-PTX compiler"
+state_as_of = "Early alpha, Linux and NVIDIA only"
+decision = "Watch"
+reason = "Early alpha toolchain limited to Linux and NVIDIA hardware; cannot target macOS Metal or provide a portable single-source kernel story."
+revisit_when = "It reaches a stable release and supports a second GPU vendor."
+enforced_by = "none"
+
+[[route]]
+id = "ROUTE-SPARK-RUSTGPU-BURN"
+route = "`rust-gpu`, CubeCL and Burn"
+state_as_of = "Alpha, or a large dependency tree"
+decision = "Not taken: conflicts with the Franken-only core"
+reason = "Either alpha maturity (`rust-gpu`) or a large third-party runtime dependency tree (`cubecl`, `burn`) that conflicts with ADR-SPARK-01 and the Franken-only core dependency rule (L-5)."
+revisit_when = "Never for the core workspace; an annex-only proposal would require explicit owner approval."
+enforced_by = "core.forbidden-package"
+
+[[route]]
+id = "ROUTE-SPARK-PYTHON-KERNELS"
+route = "Python kernel compilers of incumbent simulators (one source lowered to CPU and CUDA, or to CUDA, Metal and others)"
+state_as_of = "Mature; the reason single-source kernels are prior art"
+decision = "Design references; not dependencies"
+reason = "Single-source lowering validates the architecture as prior art, but embedding a Python runtime or Python kernel compiler violates core L-5 and confines all Python bindings exclusively to `bindings/frob-gymnasium`."
+revisit_when = "Not applicable (design references only; Python stays out of core and Spark annexes)."
+enforced_by = "L-5.python-outside-bindings"
+
+[[route]]
+id = "ROUTE-SPARK-WRAP-INCUMBENT"
+route = "Wrapping MuJoCo Warp, Newton or Genesis"
+state_as_of = "Python ecosystems; Newton is CPU-only on macOS; Genesis has a Metal path through its own compiler"
+decision = "Anti-goal; used as oracles, as parity baselines and as design references, out of process"
+reason = "Wrapping an incumbent simulator engine or linking its Python runtime contradicts the project's purpose and breaks native Rust determinism; incumbents stay strictly out-of-process oracles and parity baselines."
+revisit_when = "Not applicable (anti-goal; incumbents remain out-of-process oracles only)."
+enforced_by = "L-5.python-outside-bindings"
+
+[[route]]
+id = "ROUTE-SPARK-TRANSCENDENTAL-IR"
+route = "An IR with built-in sine and cosine, fusion of multiply-adds and an approximate mode"
+state_as_of = "Convenient; incompatible with a three-way parity gate"
+decision = "Not taken (ADR-SPARK-02)"
+reason = "Built-in transcendentals, implicit FMA contraction, and approximate math modes diverge across CPU, CUDA, and Metal backends and break the three-way IEEE parity gate; enforced by the kernel dialect and IR lints (BD-013, BD-018, N21a-10)."
+revisit_when = "An explicit fused operation is admitted under the open numerics question (default: no)."
+enforced_by = "none"
+
+[[route]]
+id = "ROUTE-SPARK-DIRECT-METAL"
+route = "Our own Metal binding beside the gateway"
+state_as_of = "Possible (the suite's piano renderer binds `metal` directly; FACT)"
+decision = "Not taken by default; an owner decision (OPEN-SPARK-5)"
+reason = "Duplicating a raw `metal` or `objc2-metal` binding beside FrankenTorch's `ft-kernel-metal` gateway splits safety capsules and maintenance across two Metal stacks."
+revisit_when = "The owner decides otherwise under OPEN-SPARK-5, or the `ft-kernel-metal` gateway's upstream work item (FD-FT-01) fails."
+enforced_by = "spark.metal-direct-binding"

@@ -1,0 +1,14 @@
+# Fixture workspace: core crate depending directly on `wgpu` (`N21c-24`, INV-SPARK-01).
+case_id = "core_wgpu"
+workspace_kind = "core"
+expected_exit = 2
+expected_rule = "core.forbidden-package"
+expected_substring = "ROUTE-SPARK-WGPU"
+reg_crate_name = "wgpu"
+reg_crate_version = "30.0.0"
+reg_crate_links = ""
+member_dir = "crates/frob-core"
+member_name = "frob-core"
+member_layer = "0"
+member_dep_toml = 'wgpu = "=30.0.0"'
+stack_lock_extra = ""

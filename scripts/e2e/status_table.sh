@@ -59,6 +59,7 @@ rel_files = [
     "docs/GLOSSARY.md",
     "docs/SOURCES.md",
     "docs/decisions/ev-matrix.md",
+    "docs/adr/spark-routes-not-taken.md",
 ]
 for rel in rel_files:
     sp = os.path.join(src, rel)

@@ -75,7 +75,9 @@ listed in [CHANGELOG.md](CHANGELOG.md). A bare "§" below cites plan v1.0.
 | What happens next? | The rest of M0 (§43). The first runnable result is `sim.run --tier referee` on the built-in G1 model (BD-024), which needs the referee dynamics over FrankenSim (BD-007), the ledger (BD-009) and the `frob` command (BD-022). M0 also holds the CUDA and Metal kernel backends, the incumbent audit and phase ledger (§39) and the paper-scale pilots that fund Frontier and Moonshot work (§0.7). The conversion to Beads (§45) is done |
 
 The plan is written to be falsifiable. Each bet names the measurement that would kill it, and each kill
-gate names its fallback before any code exists ([Gates and kill gates](#gates-and-kill-gates)). The table below
+gate names its fallback before any code exists ([Gates and kill gates](#gates-and-kill-gates)). For Spark's
+dependency boundary (`INV-SPARK-01`), see [Routes considered and not taken](docs/adr/spark-routes-not-taken.md).
+The table below
 is generated from `registries/gates.toml` by `cargo xtask check-generated --write` (GATE-GAUNT-10), so it can only
 say what a gate has recorded.
 

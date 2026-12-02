@@ -90,6 +90,7 @@ fn build_scratch_repo(tag: &str) -> PathBuf {
         "docs/GLOSSARY.md",
         "docs/SOURCES.md",
         "docs/decisions/ev-matrix.md",
+        "docs/adr/spark-routes-not-taken.md",
     ] {
         copy_file(&real.join(rel), &dst.join(rel));
     }

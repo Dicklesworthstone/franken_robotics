@@ -1,0 +1,25 @@
+# Fixture workspace: core crate -> helper -> `cudarc` transitive dependency (`N21c-24`, round-4 note #1).
+case_id = "core_transitive_cudarc"
+workspace_kind = "core-transitive"
+expected_exit = 2
+expected_rule = "core.forbidden-package"
+expected_substring = "frob-core -> helper -> cudarc"
+reg_crate_name = "cudarc"
+reg_crate_version = "0.19.9"
+reg_crate_links = ""
+member_dir = "crates/frob-core"
+member_name = "frob-core"
+member_layer = "0"
+member_dep_toml = 'helper = { path = "../../../helper", default-features = false }'
+stack_lock_extra = '''
+[[foundation]]
+id = "FD-HELPER"
+name = "helper"
+posture = "consume-path"
+path = "../helper"
+git_rev = "0123456789abcdef0123456789abcdef01234567"
+confined_to = ["frob-core"]
+admission_gate = "INT-HELPER-01"
+receipt = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+fallback = "synthetic fallback"
+'''

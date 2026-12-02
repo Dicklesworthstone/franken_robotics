@@ -1,0 +1,14 @@
+# Fixture workspace: Metal annex depending directly on `metal` (`N21c-24`, OPEN-SPARK-5).
+case_id = "metal_direct_binding"
+workspace_kind = "spark-metal"
+expected_exit = 2
+expected_rule = "spark.metal-direct-binding"
+expected_substring = "ROUTE-SPARK-DIRECT-METAL"
+reg_crate_name = "metal"
+reg_crate_version = "0.29.0"
+reg_crate_links = ""
+member_dir = "spark/frob-spark-metal"
+member_name = "frob-spark-metal"
+member_layer = '"annex"'
+member_dep_toml = 'metal = "=0.29.0"'
+stack_lock_extra = ""

@@ -1,0 +1,24 @@
+# Fixture workspace: clean CUDA annex with exact `cudarc = "=0.19.9"` (`N21c-24` positive control).
+case_id = "cuda_exact_pin_ok"
+workspace_kind = "spark-cuda"
+expected_exit = 0
+expected_rule = ""
+expected_substring = ""
+reg_crate_name = "cudarc"
+reg_crate_version = "0.19.9"
+reg_crate_links = ""
+member_dir = "spark/frob-spark-cuda"
+member_name = "frob-spark-cuda"
+member_layer = '"annex"'
+member_dep_toml = 'cudarc = { version = "=0.19.9", default-features = false }'
+stack_lock_extra = '''
+[[foundation]]
+id = "FD-CUDA"
+name = "cudarc"
+posture = "consume"
+version = "=0.19.9"
+confined_to = ["spark/frob-spark-cuda"]
+admission_gate = "INT-CUDA-01"
+receipt = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+fallback = "CPU reference"
+'''

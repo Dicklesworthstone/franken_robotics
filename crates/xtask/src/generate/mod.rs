@@ -11,6 +11,7 @@
 pub mod admission_doc;
 pub mod ev_matrix;
 pub mod glossary;
+pub mod routes_not_taken;
 pub mod sources_summary;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -301,6 +302,13 @@ pub const BUILTIN_GENERATORS: &[GeneratorRow] = &[
         output_globs: &[ev_matrix::EV_MATRIX_MD_REL],
         mode: GeneratorMode::Regenerate,
         run: ev_matrix::run_ev_matrix,
+    },
+    GeneratorRow {
+        name: "spark-routes-not-taken",
+        input_globs: &[routes_not_taken::ROUTES_TOML_REL],
+        output_globs: &[routes_not_taken::ROUTES_MD_REL],
+        mode: GeneratorMode::Regenerate,
+        run: routes_not_taken::run_routes_not_taken,
     },
 ];
 

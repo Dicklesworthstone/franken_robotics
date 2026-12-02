@@ -52,6 +52,12 @@ use crate::check_deps_json::{
     RULE_JSON_UNLISTED_BINARY as JSON_RULE_UNLISTED_BINARY,
     RULE_JSON_VERSION_DRIFT as JSON_RULE_VERSION_DRIFT,
 };
+use crate::check_deps_spark::{
+    self, RULE_SPARK_ANNEX_FORBIDDEN_PACKAGE as SPARK_RULE_ANNEX_FORBIDDEN_PACKAGE,
+    RULE_SPARK_CUDA_PIN_NOT_EXACT as SPARK_RULE_CUDA_PIN_NOT_EXACT,
+    RULE_SPARK_GPU_LINKS as SPARK_RULE_GPU_LINKS,
+    RULE_SPARK_METAL_DIRECT_BINDING as SPARK_RULE_METAL_DIRECT_BINDING,
+};
 use crate::check_layers::{GraphEdge, check_edges};
 use crate::cli::{CheckContext, CheckError, CheckOutcome};
 use crate::crate_map::{CRATE_MAP, CrateRow, Finding, Layer, lookup_in};
@@ -76,6 +82,10 @@ pub use crate::check_deps_json::{
     BinaryJsonFact, JSON_GUARD_RULES, JsonLibInstance, RULE_JSON_DIRECT_OUTSIDE_BOUNDARY,
     RULE_JSON_EXACT_PIN_CONFLICT, RULE_JSON_FEATURE_DRIFT, RULE_JSON_MULTIPLE_VERSIONS,
     RULE_JSON_UNLISTED_BINARY, RULE_JSON_VERSION_DRIFT, WorkspaceUnifiedJsonFact,
+};
+pub use crate::check_deps_spark::{
+    RULE_SPARK_ANNEX_FORBIDDEN_PACKAGE, RULE_SPARK_CUDA_PIN_NOT_EXACT, RULE_SPARK_GPU_LINKS,
+    RULE_SPARK_METAL_DIRECT_BINDING, SPARK_CUDA_REQUIRED_CUDARC_PIN, SPARK_POLICY_RULES,
 };
 use crate::report::FactValue;
 use crate::stack::lock::{self, Foundation, LockHook, RelPath, StackLock};
@@ -163,6 +173,10 @@ pub const OWNED_RULES: &[&str] = &[
     JSON_RULE_FEATURE_DRIFT,
     JSON_RULE_UNLISTED_BINARY,
     JSON_RULE_EXACT_PIN_CONFLICT,
+    SPARK_RULE_GPU_LINKS,
+    SPARK_RULE_CUDA_PIN_NOT_EXACT,
+    SPARK_RULE_METAL_DIRECT_BINDING,
+    SPARK_RULE_ANNEX_FORBIDDEN_PACKAGE,
 ];
 
 /// Schema identifier for the shared sibling register (`N33c-07` / `N33c-09`).
@@ -1101,6 +1115,15 @@ pub fn check_deps_with_config(
                 .workspace_unified
                 .insert(ws.name.clone(), ws_unified);
         }
+
+        // N21c-24 Step 13: Spark backend policy (INV-SPARK-01 GPU links heuristic + CUDA/Metal annex rules).
+        check_deps_spark::evaluate_spark_workspace(
+            ws,
+            &declared.members,
+            &resolved,
+            resolved_all.as_ref(),
+            &mut findings,
+        );
 
         let mut ws_fact = build_workspace_closure_facts(&resolved);
         if let FactValue::Object(ref mut obj) = ws_fact {

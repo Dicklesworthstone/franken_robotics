@@ -1,0 +1,24 @@
+# Fixture workspace: CUDA annex using caret `cudarc = "0.19.9"` instead of exact `=0.19.9` (`N21c-24`).
+case_id = "cuda_caret_pin"
+workspace_kind = "spark-cuda"
+expected_exit = 2
+expected_rule = "spark.cuda-pin-not-exact"
+expected_substring = "=0.19.9"
+reg_crate_name = "cudarc"
+reg_crate_version = "0.19.9"
+reg_crate_links = ""
+member_dir = "spark/frob-spark-cuda"
+member_name = "frob-spark-cuda"
+member_layer = '"annex"'
+member_dep_toml = 'cudarc = { version = "0.19.9", default-features = false }'
+stack_lock_extra = '''
+[[foundation]]
+id = "FD-CUDA"
+name = "cudarc"
+posture = "consume"
+version = "=0.19.9"
+confined_to = ["spark/frob-spark-cuda"]
+admission_gate = "INT-CUDA-01"
+receipt = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+fallback = "CPU reference"
+'''

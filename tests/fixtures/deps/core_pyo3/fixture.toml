@@ -1,0 +1,14 @@
+# Fixture workspace: core crate depending on `pyo3` (`N21c-24`, L-5 Python confinement).
+case_id = "core_pyo3"
+workspace_kind = "core"
+expected_exit = 2
+expected_rule = "L-5.python-outside-bindings"
+expected_substring = "pyo3"
+reg_crate_name = "pyo3"
+reg_crate_version = "0.24.0"
+reg_crate_links = ""
+member_dir = "crates/frob-core"
+member_name = "frob-core"
+member_layer = "0"
+member_dep_toml = 'pyo3 = "=0.24.0"'
+stack_lock_extra = ""

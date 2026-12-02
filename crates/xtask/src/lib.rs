@@ -10,6 +10,7 @@ pub mod check_deps;
 pub mod check_deps_airlock;
 pub mod check_deps_cert;
 pub mod check_deps_json;
+pub mod check_deps_spark;
 pub mod check_generated;
 pub mod check_layers;
 pub mod check_unsafe;

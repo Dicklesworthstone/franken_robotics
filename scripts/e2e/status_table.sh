@@ -48,7 +48,14 @@ rel_files = [
     "DEPENDENCY_ADMISSION.md",
     "franken-stack.lock",
     "crates/frob-core/src/refusal/code_gen.rs",
+    "crates/frob-core/src/qty_gen.rs",
+    "crates/frob-conformance/registry/bets.toml",
+    "crates/frob-verbs/src/registry/derive.rs",
     "crates/xtask/src/stack/lock.rs",
+    "docs/generated/refusals.md",
+    "docs/delivery/register/REGISTER.md",
+    "docs/provenance/review_log.toml",
+    "docs/provenance/REVIEW_LOG.md",
 ]
 for rel in rel_files:
     sp = os.path.join(src, rel)

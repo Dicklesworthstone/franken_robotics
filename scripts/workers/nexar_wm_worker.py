@@ -398,13 +398,13 @@ def _head_array(outputs, head):
     return array
 
 
-def _writable_taps(model) -> list[str]:
-    """Only release-declared readable AND writable module outputs admit edits."""
-    configuration = model.config.to_dict()
-    taps = configuration.get("taps", {})
+def _tap_capabilities(configuration, named):
+    """Preserve module discovery for old checkpoints and honor explicit tap lists."""
+    if "taps" not in configuration:
+        return {"read": [name for name in named if name], "write": []}
+    taps = configuration["taps"]
     if not isinstance(taps, dict):
         raise WorkerError("invalid-configuration", "invalid declared tap capabilities")
-    named = dict(model.named_modules())
     declared = {}
     for kind in ("read", "write"):
         names = taps.get(kind, [])
@@ -413,7 +413,8 @@ def _writable_taps(model) -> list[str]:
         if len(names) != len(set(names)) or any(name not in named for name in names):
             raise WorkerError("invalid-configuration", "declared tap module is unavailable")
         declared[kind] = names
-    return [name for name in declared["write"] if name in declared["read"]]
+    readable = set(declared["read"])
+    return {"read": declared["read"], "write": [name for name in declared["write"] if name in readable]}
 
 
 def _apply_activation_edit(tensor, edit):
@@ -493,19 +494,20 @@ def run_nexar_hf(
     captured = {}
     hooks = []
     named = dict(model.named_modules())
+    capabilities = _tap_capabilities(model.config.to_dict(), named)
     edit_fired = False
     captured_bytes = 0
     hook_layers = list(tap_layers)
     if edit is not None:
-        if edit["tap"] not in _writable_taps(model):
+        if edit["tap"] not in capabilities["write"]:
             raise WorkerError("unsupported-edit", "tap is not declared readable and writable")
         if edit["tap"] not in hook_layers:
             hook_layers.append(edit["tap"])
+    readable = set(capabilities["read"])
+    if any(layer not in readable for layer in tap_layers):
+        raise WorkerError("worker-error", "requested tap layer is unavailable")
     try:
         for layer in hook_layers:
-            if layer not in named:
-                raise WorkerError("worker-error", "requested tap layer is unavailable")
-
             def _make_hook(lname: str):
                 def _hook(_mod, _inp, out):
                     nonlocal edit_fired, captured_bytes
@@ -697,7 +699,7 @@ class WorkerSession:
         return {
             "input": configuration.get("input", {}),
             "heads": heads if heads is not None else [],
-            "taps": {"read": [name for name, _ in model.named_modules() if name], "write": _writable_taps(model)},
+            "taps": _tap_capabilities(configuration, dict(model.named_modules())),
             "supports_random_init": callable(getattr(AutoModel, "from_config", None)),
         }
 

@@ -424,6 +424,26 @@ class DeclaredHeadTests(unittest.TestCase):
             self.assertEqual(self.model.forward_calls, 0)
             self.assertFalse(list(output.iterdir()))
 
+    def test_describe_and_inference_use_the_same_read_taps(self):
+        self.model.configuration["taps"] = {"read": ["tap"], "write": []}
+        self.assertEqual(self.session.describe()["taps"], {"read": ["tap"], "write": []})
+        baseline = self.infer("declared-tap")
+        before = self.model.forward_calls
+        with self.assertRaises(WORKER.WorkerError):
+            self.infer("undeclared-project", taps=["project"])
+        self.assert_no_publication("undeclared-project")
+        # An explicit empty set means the release exposes predictions only.
+        self.model.configuration["taps"] = {}
+        self.assertEqual(self.session.describe()["taps"]["read"], [])
+        with self.assertRaises(WORKER.WorkerError):
+            self.infer("no-readable-taps")
+        self.assertEqual(self.model.forward_calls, before)
+        self.assertEqual(self.infer("predictions-only", taps=[])["speed_mps"], baseline["speed_mps"])
+        # Older checkpoints without capability metadata retain module discovery.
+        del self.model.configuration["taps"]
+        self.assertIn("project", self.session.describe()["taps"]["read"])
+        self.assertEqual(self.infer("discovered-project", taps=["project"])["speed_mps"], baseline["speed_mps"])
+
 
 if __name__ == "__main__":
     unittest.main()

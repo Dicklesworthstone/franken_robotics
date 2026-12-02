@@ -10,11 +10,11 @@ An external number is a FACT about its source, never about FrankenRobotics. Ever
 |---|---:|
 | `local` | 0 |
 | `public` | 61 |
-| `reference` | 0 |
+| `reference` | 43 |
 | `plan-check` | 25 |
 | `machine` | 0 |
 | `planning-record` | 1 |
-| **Total** | **87** |
+| **Total** | **130** |
 
 ## Counts by Topic
 
@@ -26,6 +26,11 @@ An external number is a FACT about its source, never about FrankenRobotics. Ever
 | `Newton, Warp, Isaac Lab, Isaac Sim` | 18 |
 | `plan-time-checks` | 25 |
 | `reproduction-archive` | 1 |
+| `standard-references-carried` | 18 |
+| `standard-references-control` | 1 |
+| `standard-references-mission-and-synthesis` | 14 |
+| `standard-references-numerics` | 4 |
+| `standard-references-scene-and-sensing` | 6 |
 
 ## Counts by Effective Mark
 
@@ -34,7 +39,7 @@ An external number is a FACT about its source, never about FrankenRobotics. Ever
 | `P` | 51 | 48 |
 | `S` (incl. 29 raw `F`) | 39 | 39 |
 | `R` | 0 | 0 |
-| `M` | 0 | 0 |
+| `M` | 43 | 43 |
 | `U` | 0 | 0 |
 
 ## Unlocated Sources
@@ -55,6 +60,49 @@ An external number is a FACT about its source, never about FrankenRobotics. Ever
 - `SRC-PUB-041`: ManiSkill advanced.md at v3.0.1
 - `SRC-PUB-044`: Drake header at v1.58.0
 - `SRC-PUB-052`: Apple support page 128107
+- `SRC-REF-01`: Featherstone, Rigid Body Dynamics Algorithms
+- `SRC-REF-02`: Park, Bobrow and Ploen on Lie-group robot dynamics
+- `SRC-REF-03`: Murray, Li and Sastry
+- `SRC-REF-04`: Lynch and Park
+- `SRC-REF-05`: Hervé on displacement subgroups
+- `SRC-REF-06`: Iserles, Munthe-Kaas, Nørsett and Zanna on Lie-group methods
+- `SRC-REF-07`: Marsden and West on variational integrators
+- `SRC-REF-08`: Lee, Leok and McClamroch
+- `SRC-REF-09`: Wensing, Kim and Slotine on physically consistent inertia
+- `SRC-REF-10`: Todorov on convex contact
+- `SRC-REF-11`: Bloch, Krishnaprasad, Marsden and Murray on nonholonomic systems
+- `SRC-REF-12`: Hatton and Choset
+- `SRC-REF-13`: Buono and Golubitsky
+- `SRC-REF-14`: Lopes et al. on max-plus gait models
+- `SRC-REF-15`: Hartley et al. on contact-aided invariant filtering
+- `SRC-REF-16`: Bullo and Lewis
+- `SRC-REF-17`: Lee, Liu, Park and Srinivasa on linear-time variational integrators
+- `SRC-REF-18`: Kobilarov, Crane and Desbrun on Cayley-based Lie-group integrators
+- `SRC-REF-19`: Bretl and Lall on static equilibrium with friction
+- `SRC-REF-20`: Orsolino et al. on feasible regions
+- `SRC-REF-21`: Fadini et al. on co-design
+- `SRC-REF-22`: Flow* reachability tool
+- `SRC-REF-23`: Scenic scenario language
+- `SRC-REF-24`: Decision-region determination
+- `SRC-REF-25`: ASID
+- `SRC-REF-26`: Saltation matrices
+- `SRC-REF-27`: Contact-size dependence in gel indentation
+- `SRC-REF-28`: Merlet on interval methods in design
+- `SRC-REF-29`: Neumaier on interval methods in design
+- `SRC-REF-30`: Nine-point, Stewart-Gough and 6R solution counts
+- `SRC-REF-31`: Burmester theory
+- `SRC-REF-32`: Smale's α-theory
+- `SRC-REF-33`: Demmel, van der Sluis and Higham on scaling
+- `SRC-REF-34`: Sterbenz's lemma
+- `SRC-REF-35`: Schwartz-Zippel identity testing
+- `SRC-REF-36`: Clopper-Pearson interval
+- `SRC-REF-37`: Squeeze-film formula
+- `SRC-REF-38`: Viscous-spreading exponents
+- `SRC-REF-39`: Linear sloshing frequencies
+- `SRC-REF-40`: Right-angle corridor result
+- `SRC-REF-41`: Small-time local controllability of car-like bases
+- `SRC-REF-42`: glTF camera convention
+- `SRC-REF-43`: Collaborative-robot technical specification on transient contact limits through transferred energy
 
 ## Readings Requiring Re-Read Before Gate
 
@@ -124,6 +172,49 @@ An external number is a FACT about its source, never about FrankenRobotics. Ever
 - `SRC-PUB-059` (mark `F`): arXiv:2109.06976 PDF
 - `SRC-PUB-060` (mark `F`): Giftthaler et al. PDF
 - `SRC-PUB-061` (mark `F`): Rosa and Lynch PDF
+- `SRC-REF-01` (mark `M`): spatial-algebra rigid-body dynamics algorithms (ABA, RNEA, CRBA)
+- `SRC-REF-02` (mark `M`): Lie-group formulation of rigid-body robot dynamics
+- `SRC-REF-03` (mark `M`): screw theory, product of exponentials, and robotic manipulation kinematics and dynamics
+- `SRC-REF-04` (mark `M`): modern robotics mechanics, screw kinematics, and spatial dynamics conventions
+- `SRC-REF-05` (mark `M`): classification of Lie subgroups of SE(3) displacement group for kinematic chains
+- `SRC-REF-06` (mark `M`): Lie-group numerical integration methods on manifolds
+- `SRC-REF-07` (mark `M`): discrete mechanics and symplectic variational integrators
+- `SRC-REF-08` (mark `M`): Lie-group variational integrators for rigid-body dynamics
+- `SRC-REF-09` (mark `M`): pseudo-inertia LMI conditions for physically consistent rigid-body inertial parameters
+- `SRC-REF-10` (mark `M`): convex and analytically invertible formulation of frictional contact dynamics
+- `SRC-REF-11` (mark `M`): nonholonomic mechanical systems with symmetry and connection structure
+- `SRC-REF-12` (mark `M`): geometric mechanics and connection curvature for locomotion
+- `SRC-REF-13` (mark `M`): equivariant symmetry classification of quadruped and legged locomotion gaits
+- `SRC-REF-14` (mark `M`): max-plus linear algebra models for legged gait timing and schedules
+- `SRC-REF-15` (mark `M`): contact-aided invariant extended Kalman filtering on Lie groups for legged state estimation
+- `SRC-REF-16` (mark `M`): geometric control of mechanical systems on Riemannian manifolds
+- `SRC-REF-17` (mark `M`): O(n) linear-time articulated-body variational integrators on Lie groups
+- `SRC-REF-18` (mark `M`): Cayley-map Lie-group integrators for articulated rigid-body simulation
+- `SRC-REF-19` (mark `M`): testing static equilibrium of legged robots in frictional contact via support regions
+- `SRC-REF-20` (mark `M`): actuation-aware feasible wrench and centre-of-mass regions for legged robots
+- `SRC-REF-21` (mark `M`): robot hardware and control co-design formulations
+- `SRC-REF-22` (mark `M`): Taylor-model flowpipe reachability analysis for nonlinear hybrid systems
+- `SRC-REF-23` (mark `M`): probabilistic scenario specification language for autonomous systems
+- `SRC-REF-24` (mark `M`): active determination of feasible decision regions in design and hypothesis spaces
+- `SRC-REF-25` (mark `M`): active exploration for system identification (ASID)
+- `SRC-REF-26` (mark `M`): hybrid-system sensitivity transport across guard surfaces via saltation matrices
+- `SRC-REF-27` (mark `M`): contact-area and indentation-depth scaling in compliant pad and gel mechanics
+- `SRC-REF-28` (mark `M`): interval analysis and branch-and-prune paving for parallel mechanism design
+- `SRC-REF-29` (mark `M`): interval methods for systems of equations and certified global optimization
+- `SRC-REF-30` (mark `M`): algebraic solution counts for the nine-point four-bar problem, Stewart-Gough forward kinematics (40), and general 6R inverse kinematics (16); each confirmed against primary source before gate recording
+- `SRC-REF-31` (mark `M`): planar four-bar linkage synthesis through prescribed poses (Burmester theory)
+- `SRC-REF-32` (mark `M`): Newton-iteration root certification constant alpha_0 = (13 - 3*sqrt(17))/4 ≈ 0.157671
+- `SRC-REF-33` (mark `M`): diagonal equilibration and condition-number bounds for symmetric positive-definite and contact matrices
+- `SRC-REF-34` (mark `M`): exact floating-point subtraction of nearby IEEE-754 numbers
+- `SRC-REF-35` (mark `M`): randomized polynomial identity testing bounds for symbolic lowering verification
+- `SRC-REF-36` (mark `M`): exact one-sided and two-sided binomial confidence bounds for qualification campaigns
+- `SRC-REF-37` (mark `M`): lubrication squeeze-film resistance in thin fluid films between contacting surfaces
+- `SRC-REF-38` (mark `M`): gravity-current viscous spreading power laws for spill and surface-film scenes
+- `SRC-REF-39` (mark `M`): analytical fundamental sloshing frequencies of free-surface liquids in carried containers
+- `SRC-REF-40` (mark `M`): geometric turning clearance of a rigid rectangle through an L-shaped right-angle corridor
+- `SRC-REF-41` (mark `M`): small-time local controllability of nonholonomic car-like mobile bases
+- `SRC-REF-42` (mark `M`): glTF 2.0 right-handed camera coordinate convention (-Z forward, +Y up)
+- `SRC-REF-43` (mark `M`): published technical specification for collaborative robots stating transient contact limits through transferred energy; named as context only with no conformity assessed against it
 
 ## Recorded Archive Limits
 

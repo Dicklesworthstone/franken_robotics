@@ -1450,5 +1450,777 @@ scripts_retained = true
     { name = "binomial_bound_alpha2_3", value = "0.0505", unit = "probability", hardware = "CPU", how = "executed" }
   ]
 
+# ==============================================================================
+# Standard references cited from memory (NAB-14, Appendix H.4: 43 records in 5 groups)
+# ==============================================================================
+
+# --- Group: carried (18) ---
+
+[[source]]
+id = "SRC-REF-01"
+kind = "reference"
+topic = "standard-references-carried"
+title = "Featherstone, Rigid Body Dynamics Algorithms"
+locator = ""
+unlocated = true
+read_on = "2026-11-21"
+licence = "n/a"
+group = "carried"
+
+  [[source.reading]]
+  mark = "M"
+  covers = "spatial-algebra rigid-body dynamics algorithms (ABA, RNEA, CRBA)"
+
+[[source]]
+id = "SRC-REF-02"
+kind = "reference"
+topic = "standard-references-carried"
+title = "Park, Bobrow and Ploen on Lie-group robot dynamics"
+locator = ""
+unlocated = true
+read_on = "2026-11-21"
+licence = "n/a"
+group = "carried"
+
+  [[source.reading]]
+  mark = "M"
+  covers = "Lie-group formulation of rigid-body robot dynamics"
+
+[[source]]
+id = "SRC-REF-03"
+kind = "reference"
+topic = "standard-references-carried"
+title = "Murray, Li and Sastry"
+locator = ""
+unlocated = true
+read_on = "2026-11-21"
+licence = "n/a"
+group = "carried"
+
+  [[source.reading]]
+  mark = "M"
+  covers = "screw theory, product of exponentials, and robotic manipulation kinematics and dynamics"
+
+[[source]]
+id = "SRC-REF-04"
+kind = "reference"
+topic = "standard-references-carried"
+title = "Lynch and Park"
+locator = ""
+unlocated = true
+read_on = "2026-11-21"
+licence = "n/a"
+group = "carried"
+
+  [[source.reading]]
+  mark = "M"
+  covers = "modern robotics mechanics, screw kinematics, and spatial dynamics conventions"
+
+[[source]]
+id = "SRC-REF-05"
+kind = "reference"
+topic = "standard-references-carried"
+title = "Hervé on displacement subgroups"
+locator = ""
+unlocated = true
+read_on = "2026-11-21"
+licence = "n/a"
+group = "carried"
+
+  [[source.reading]]
+  mark = "M"
+  covers = "classification of Lie subgroups of SE(3) displacement group for kinematic chains"
+
+[[source]]
+id = "SRC-REF-06"
+kind = "reference"
+topic = "standard-references-carried"
+title = "Iserles, Munthe-Kaas, Nørsett and Zanna on Lie-group methods"
+locator = ""
+unlocated = true
+read_on = "2026-11-21"
+licence = "n/a"
+group = "carried"
+
+  [[source.reading]]
+  mark = "M"
+  covers = "Lie-group numerical integration methods on manifolds"
+
+[[source]]
+id = "SRC-REF-07"
+kind = "reference"
+topic = "standard-references-carried"
+title = "Marsden and West on variational integrators"
+locator = ""
+unlocated = true
+read_on = "2026-11-21"
+licence = "n/a"
+group = "carried"
+
+  [[source.reading]]
+  mark = "M"
+  covers = "discrete mechanics and symplectic variational integrators"
+
+[[source]]
+id = "SRC-REF-08"
+kind = "reference"
+topic = "standard-references-carried"
+title = "Lee, Leok and McClamroch"
+locator = ""
+unlocated = true
+read_on = "2026-11-21"
+licence = "n/a"
+group = "carried"
+
+  [[source.reading]]
+  mark = "M"
+  covers = "Lie-group variational integrators for rigid-body dynamics"
+
+[[source]]
+id = "SRC-REF-09"
+kind = "reference"
+topic = "standard-references-carried"
+title = "Wensing, Kim and Slotine on physically consistent inertia"
+locator = ""
+unlocated = true
+read_on = "2026-11-21"
+licence = "n/a"
+group = "carried"
+
+  [[source.reading]]
+  mark = "M"
+  covers = "pseudo-inertia LMI conditions for physically consistent rigid-body inertial parameters"
+
+[[source]]
+id = "SRC-REF-10"
+kind = "reference"
+topic = "standard-references-carried"
+title = "Todorov on convex contact"
+locator = ""
+unlocated = true
+read_on = "2026-11-21"
+licence = "n/a"
+group = "carried"
+
+  [[source.reading]]
+  mark = "M"
+  covers = "convex and analytically invertible formulation of frictional contact dynamics"
+
+[[source]]
+id = "SRC-REF-11"
+kind = "reference"
+topic = "standard-references-carried"
+title = "Bloch, Krishnaprasad, Marsden and Murray on nonholonomic systems"
+locator = ""
+unlocated = true
+read_on = "2026-11-21"
+licence = "n/a"
+group = "carried"
+
+  [[source.reading]]
+  mark = "M"
+  covers = "nonholonomic mechanical systems with symmetry and connection structure"
+
+[[source]]
+id = "SRC-REF-12"
+kind = "reference"
+topic = "standard-references-carried"
+title = "Hatton and Choset"
+locator = ""
+unlocated = true
+read_on = "2026-11-21"
+licence = "n/a"
+group = "carried"
+
+  [[source.reading]]
+  mark = "M"
+  covers = "geometric mechanics and connection curvature for locomotion"
+
+[[source]]
+id = "SRC-REF-13"
+kind = "reference"
+topic = "standard-references-carried"
+title = "Buono and Golubitsky"
+locator = ""
+unlocated = true
+read_on = "2026-11-21"
+licence = "n/a"
+group = "carried"
+
+  [[source.reading]]
+  mark = "M"
+  covers = "equivariant symmetry classification of quadruped and legged locomotion gaits"
+
+[[source]]
+id = "SRC-REF-14"
+kind = "reference"
+topic = "standard-references-carried"
+title = "Lopes et al. on max-plus gait models"
+locator = ""
+unlocated = true
+read_on = "2026-11-21"
+licence = "n/a"
+group = "carried"
+
+  [[source.reading]]
+  mark = "M"
+  covers = "max-plus linear algebra models for legged gait timing and schedules"
+
+[[source]]
+id = "SRC-REF-15"
+kind = "reference"
+topic = "standard-references-carried"
+title = "Hartley et al. on contact-aided invariant filtering"
+locator = ""
+unlocated = true
+read_on = "2026-11-21"
+licence = "n/a"
+group = "carried"
+
+  [[source.reading]]
+  mark = "M"
+  covers = "contact-aided invariant extended Kalman filtering on Lie groups for legged state estimation"
+
+[[source]]
+id = "SRC-REF-16"
+kind = "reference"
+topic = "standard-references-carried"
+title = "Bullo and Lewis"
+locator = ""
+unlocated = true
+read_on = "2026-11-21"
+licence = "n/a"
+group = "carried"
+
+  [[source.reading]]
+  mark = "M"
+  covers = "geometric control of mechanical systems on Riemannian manifolds"
+
+[[source]]
+id = "SRC-REF-17"
+kind = "reference"
+topic = "standard-references-carried"
+title = "Lee, Liu, Park and Srinivasa on linear-time variational integrators"
+locator = ""
+unlocated = true
+read_on = "2026-11-21"
+licence = "n/a"
+group = "carried"
+
+  [[source.reading]]
+  mark = "M"
+  covers = "O(n) linear-time articulated-body variational integrators on Lie groups"
+
+[[source]]
+id = "SRC-REF-18"
+kind = "reference"
+topic = "standard-references-carried"
+title = "Kobilarov, Crane and Desbrun on Cayley-based Lie-group integrators"
+locator = ""
+unlocated = true
+read_on = "2026-11-21"
+licence = "n/a"
+group = "carried"
+
+  [[source.reading]]
+  mark = "M"
+  covers = "Cayley-map Lie-group integrators for articulated rigid-body simulation"
+
+# --- Group: mission-and-synthesis (14) ---
+
+[[source]]
+id = "SRC-REF-19"
+kind = "reference"
+topic = "standard-references-mission-and-synthesis"
+title = "Bretl and Lall on static equilibrium with friction"
+locator = ""
+unlocated = true
+read_on = "2026-11-21"
+licence = "n/a"
+group = "mission-and-synthesis"
+
+  [[source.reading]]
+  mark = "M"
+  covers = "testing static equilibrium of legged robots in frictional contact via support regions"
+
+[[source]]
+id = "SRC-REF-20"
+kind = "reference"
+topic = "standard-references-mission-and-synthesis"
+title = "Orsolino et al. on feasible regions"
+locator = ""
+unlocated = true
+read_on = "2026-11-21"
+licence = "n/a"
+group = "mission-and-synthesis"
+
+  [[source.reading]]
+  mark = "M"
+  covers = "actuation-aware feasible wrench and centre-of-mass regions for legged robots"
+
+[[source]]
+id = "SRC-REF-21"
+kind = "reference"
+topic = "standard-references-mission-and-synthesis"
+title = "Fadini et al. on co-design"
+locator = ""
+unlocated = true
+read_on = "2026-11-21"
+licence = "n/a"
+group = "mission-and-synthesis"
+
+  [[source.reading]]
+  mark = "M"
+  covers = "robot hardware and control co-design formulations"
+
+[[source]]
+id = "SRC-REF-22"
+kind = "reference"
+topic = "standard-references-mission-and-synthesis"
+title = "Flow* reachability tool"
+locator = ""
+unlocated = true
+read_on = "2026-11-21"
+licence = "n/a"
+group = "mission-and-synthesis"
+
+  [[source.reading]]
+  mark = "M"
+  covers = "Taylor-model flowpipe reachability analysis for nonlinear hybrid systems"
+
+[[source]]
+id = "SRC-REF-23"
+kind = "reference"
+topic = "standard-references-mission-and-synthesis"
+title = "Scenic scenario language"
+locator = ""
+unlocated = true
+read_on = "2026-11-21"
+licence = "n/a"
+group = "mission-and-synthesis"
+
+  [[source.reading]]
+  mark = "M"
+  covers = "probabilistic scenario specification language for autonomous systems"
+
+[[source]]
+id = "SRC-REF-24"
+kind = "reference"
+topic = "standard-references-mission-and-synthesis"
+title = "Decision-region determination"
+locator = ""
+unlocated = true
+read_on = "2026-11-21"
+licence = "n/a"
+group = "mission-and-synthesis"
+
+  [[source.reading]]
+  mark = "M"
+  covers = "active determination of feasible decision regions in design and hypothesis spaces"
+
+[[source]]
+id = "SRC-REF-25"
+kind = "reference"
+topic = "standard-references-mission-and-synthesis"
+title = "ASID"
+locator = ""
+unlocated = true
+read_on = "2026-11-21"
+licence = "n/a"
+group = "mission-and-synthesis"
+
+  [[source.reading]]
+  mark = "M"
+  covers = "active exploration for system identification (ASID)"
+
+[[source]]
+id = "SRC-REF-26"
+kind = "reference"
+topic = "standard-references-mission-and-synthesis"
+title = "Saltation matrices"
+locator = ""
+unlocated = true
+read_on = "2026-11-21"
+licence = "n/a"
+group = "mission-and-synthesis"
+
+  [[source.reading]]
+  mark = "M"
+  covers = "hybrid-system sensitivity transport across guard surfaces via saltation matrices"
+
+[[source]]
+id = "SRC-REF-27"
+kind = "reference"
+topic = "standard-references-mission-and-synthesis"
+title = "Contact-size dependence in gel indentation"
+locator = ""
+unlocated = true
+read_on = "2026-11-21"
+licence = "n/a"
+group = "mission-and-synthesis"
+
+  [[source.reading]]
+  mark = "M"
+  covers = "contact-area and indentation-depth scaling in compliant pad and gel mechanics"
+
+[[source]]
+id = "SRC-REF-28"
+kind = "reference"
+topic = "standard-references-mission-and-synthesis"
+title = "Merlet on interval methods in design"
+locator = ""
+unlocated = true
+read_on = "2026-11-21"
+licence = "n/a"
+group = "mission-and-synthesis"
+
+  [[source.reading]]
+  mark = "M"
+  covers = "interval analysis and branch-and-prune paving for parallel mechanism design"
+
+[[source]]
+id = "SRC-REF-29"
+kind = "reference"
+topic = "standard-references-mission-and-synthesis"
+title = "Neumaier on interval methods in design"
+locator = ""
+unlocated = true
+read_on = "2026-11-21"
+licence = "n/a"
+group = "mission-and-synthesis"
+
+  [[source.reading]]
+  mark = "M"
+  covers = "interval methods for systems of equations and certified global optimization"
+
+[[source]]
+id = "SRC-REF-30"
+kind = "reference"
+topic = "standard-references-mission-and-synthesis"
+title = "Nine-point, Stewart-Gough and 6R solution counts"
+locator = ""
+unlocated = true
+read_on = "2026-11-21"
+licence = "n/a"
+group = "mission-and-synthesis"
+
+  [[source.reading]]
+  mark = "M"
+  covers = "algebraic solution counts for the nine-point four-bar problem, Stewart-Gough forward kinematics (40), and general 6R inverse kinematics (16); each confirmed against primary source before gate recording"
+
+[[source]]
+id = "SRC-REF-31"
+kind = "reference"
+topic = "standard-references-mission-and-synthesis"
+title = "Burmester theory"
+locator = ""
+unlocated = true
+read_on = "2026-11-21"
+licence = "n/a"
+group = "mission-and-synthesis"
+
+  [[source.reading]]
+  mark = "M"
+  covers = "planar four-bar linkage synthesis through prescribed poses (Burmester theory)"
+
+[[source]]
+id = "SRC-REF-32"
+kind = "reference"
+topic = "standard-references-mission-and-synthesis"
+title = "Smale's α-theory"
+locator = ""
+unlocated = true
+read_on = "2026-11-21"
+licence = "n/a"
+group = "mission-and-synthesis"
+
+  [[source.reading]]
+  mark = "M"
+  covers = "Newton-iteration root certification constant alpha_0 = (13 - 3*sqrt(17))/4 ≈ 0.157671"
+  figures = [
+    { name = "alpha_test_constant", value = "0.157671", unit = "dimensionless", hardware = "n/a", how = "derived" }
+  ]
+
+# --- Group: numerics (4) ---
+
+[[source]]
+id = "SRC-REF-33"
+kind = "reference"
+topic = "standard-references-numerics"
+title = "Demmel, van der Sluis and Higham on scaling"
+locator = ""
+unlocated = true
+read_on = "2026-11-21"
+licence = "n/a"
+group = "numerics"
+
+  [[source.reading]]
+  mark = "M"
+  covers = "diagonal equilibration and condition-number bounds for symmetric positive-definite and contact matrices"
+
+[[source]]
+id = "SRC-REF-34"
+kind = "reference"
+topic = "standard-references-numerics"
+title = "Sterbenz's lemma"
+locator = ""
+unlocated = true
+read_on = "2026-11-21"
+licence = "n/a"
+group = "numerics"
+
+  [[source.reading]]
+  mark = "M"
+  covers = "exact floating-point subtraction of nearby IEEE-754 numbers"
+
+[[source]]
+id = "SRC-REF-35"
+kind = "reference"
+topic = "standard-references-numerics"
+title = "Schwartz-Zippel identity testing"
+locator = ""
+unlocated = true
+read_on = "2026-11-21"
+licence = "n/a"
+group = "numerics"
+
+  [[source.reading]]
+  mark = "M"
+  covers = "randomized polynomial identity testing bounds for symbolic lowering verification"
+
+[[source]]
+id = "SRC-REF-36"
+kind = "reference"
+topic = "standard-references-numerics"
+title = "Clopper-Pearson interval"
+locator = ""
+unlocated = true
+read_on = "2026-11-21"
+licence = "n/a"
+group = "numerics"
+
+  [[source.reading]]
+  mark = "M"
+  covers = "exact one-sided and two-sided binomial confidence bounds for qualification campaigns"
+
+# --- Group: scene-and-sensing (6) ---
+
+[[source]]
+id = "SRC-REF-37"
+kind = "reference"
+topic = "standard-references-scene-and-sensing"
+title = "Squeeze-film formula"
+locator = ""
+unlocated = true
+read_on = "2026-11-21"
+licence = "n/a"
+group = "scene-and-sensing"
+
+  [[source.reading]]
+  mark = "M"
+  covers = "lubrication squeeze-film resistance in thin fluid films between contacting surfaces"
+
+[[source]]
+id = "SRC-REF-38"
+kind = "reference"
+topic = "standard-references-scene-and-sensing"
+title = "Viscous-spreading exponents"
+locator = ""
+unlocated = true
+read_on = "2026-11-21"
+licence = "n/a"
+group = "scene-and-sensing"
+
+  [[source.reading]]
+  mark = "M"
+  covers = "gravity-current viscous spreading power laws for spill and surface-film scenes"
+
+[[source]]
+id = "SRC-REF-39"
+kind = "reference"
+topic = "standard-references-scene-and-sensing"
+title = "Linear sloshing frequencies"
+locator = ""
+unlocated = true
+read_on = "2026-11-21"
+licence = "n/a"
+group = "scene-and-sensing"
+
+  [[source.reading]]
+  mark = "M"
+  covers = "analytical fundamental sloshing frequencies of free-surface liquids in carried containers"
+
+[[source]]
+id = "SRC-REF-40"
+kind = "reference"
+topic = "standard-references-scene-and-sensing"
+title = "Right-angle corridor result"
+locator = ""
+unlocated = true
+read_on = "2026-11-21"
+licence = "n/a"
+group = "scene-and-sensing"
+
+  [[source.reading]]
+  mark = "M"
+  covers = "geometric turning clearance of a rigid rectangle through an L-shaped right-angle corridor"
+
+[[source]]
+id = "SRC-REF-41"
+kind = "reference"
+topic = "standard-references-scene-and-sensing"
+title = "Small-time local controllability of car-like bases"
+locator = ""
+unlocated = true
+read_on = "2026-11-21"
+licence = "n/a"
+group = "scene-and-sensing"
+
+  [[source.reading]]
+  mark = "M"
+  covers = "small-time local controllability of nonholonomic car-like mobile bases"
+
+[[source]]
+id = "SRC-REF-42"
+kind = "reference"
+topic = "standard-references-scene-and-sensing"
+title = "glTF camera convention"
+locator = ""
+unlocated = true
+read_on = "2026-11-21"
+licence = "n/a"
+group = "scene-and-sensing"
+
+  [[source.reading]]
+  mark = "M"
+  covers = "glTF 2.0 right-handed camera coordinate convention (-Z forward, +Y up)"
+
+# --- Group: control (1) ---
+
+[[source]]
+id = "SRC-REF-43"
+kind = "reference"
+topic = "standard-references-control"
+title = "Collaborative-robot technical specification on transient contact limits through transferred energy"
+locator = ""
+unlocated = true
+read_on = "2026-11-21"
+licence = "n/a"
+group = "control"
+context_only = true
+cited_in = ["§22.11"]
+
+  [[source.reading]]
+  mark = "M"
+  covers = "published technical specification for collaborative robots stating transient contact limits through transferred energy; named as context only with no conformity assessed against it"
+
+# ==============================================================================
+# What was not verified, and was not relied on (NAB-14, Appendix H.6: NV-01..NV-13)
+# ==============================================================================
+
+[[unverified]]
+id = "NV-01"
+statement = "Absolute MuJoCo Warp or Newton throughput on an RTX 4090"
+why = "The published absolute figures are for an RTX 6000 Ada and an RTX 5090"
+measured_by = ["GATE-SPARK-21", "BD-039", "BD-040"]
+status = "unverified"
+record = ""
+
+[[unverified]]
+id = "NV-02"
+statement = "The RTX 4090's double-precision ratio from a primary source, its memory bandwidth, and peer access between the two cards"
+why = "Not read from a primary hardware specification or probed on host trj at plan time"
+measured_by = ["OPEN-SPARK-6", "BD-029", "N21c-01"]
+status = "unverified"
+record = ""
+
+[[unverified]]
+id = "NV-03"
+statement = "Whether Metal's single-precision division and square root are correctly rounded and whether subnormals are flushed; 64-bit integer atomics are reported absent on Metal"
+why = "Reported via forum summary only and not directly measured on the target Apple silicon device at plan time"
+measured_by = ["GATE-SPARK-01", "GATE-SPARK-07", "BD-017", "BD-029", "GATE-SPARK-23"]
+status = "unverified"
+record = ""
+
+[[unverified]]
+id = "NV-04"
+statement = "Bandwidth, launch costs and compile times of both machines"
+why = "Only core counts, memory sizes and the two Metal limits were recorded at plan time"
+measured_by = ["N21c-01"]
+status = "unverified"
+record = ""
+
+[[unverified]]
+id = "NV-05"
+statement = "Rigid-body simulation by an incumbent on Apple silicon at stated throughput"
+why = "A search found no benchmark"
+measured_by = ["BD-142"]
+status = "unverified"
+record = ""
+
+[[unverified]]
+id = "NV-06"
+statement = "The reference-robot figures used as published anchors for Parity at M3"
+why = "They are at search-summary level (mark R) and must be re-read from primary sources"
+measured_by = ["BD-311", "N00-34"]
+status = "unverified"
+record = ""
+
+[[unverified]]
+id = "NV-07"
+statement = "Licences of ProcTHOR-10K data, Replica and YCB, and of the retail and warehouse generators"
+why = "Dataset and scene-generator licences were not verified from primary licence texts at plan time"
+measured_by = ["N19b-02", "BD-399"]
+status = "unverified"
+record = ""
+
+[[unverified]]
+id = "NV-08"
+statement = "Ratification status of glTF physics extensions"
+why = "Not read from Khronos ratification records at plan time; until read, no importer or exporter claims conformance to an extension"
+measured_by = ["N14b-21", "NAB-28"]
+status = "unverified"
+record = ""
+
+[[unverified]]
+id = "NV-09"
+statement = "Every hazard dimension of the hazard registries and every retrofit price"
+why = "No norm, regulation, standard or price list was read; each value stays assumed with its provenance field"
+measured_by = ["BD-227", "BD-369", "OPEN-HAB-1", "OPEN-HAB-4"]
+status = "unverified"
+record = ""
+
+[[unverified]]
+id = "NV-10"
+statement = "The reported numbers of the five foundation defects beyond what reading the source confirms: the ratio 1.582459, the zero-translation run and the wrong in-bounds read were not re-executed"
+why = "Reported in sibling reviews and source readings without execution inside FrankenRobotics admission tests"
+measured_by = ["BD-033", "BD-034", "BD-035", "BD-036"]
+status = "unverified"
+record = ""
+
+[[unverified]]
+id = "NV-11"
+statement = "Sources marked M or U, and the 18 claims the second audit left pending"
+why = "Left unconfirmed or pending at plan time pending audit and primary-source re-read review"
+measured_by = ["N00-31", "N00-34"]
+status = "unverified"
+record = ""
+
+[[unverified]]
+id = "NV-12"
+statement = "Any Lean result"
+why = "No theorem card has been checked; the proof checker's module status is taken from its own receipt"
+measured_by = ["BD-380", "BD-381"]
+status = "unverified"
+record = ""
+
+[[unverified]]
+id = "NV-13"
+statement = "Any statement about a physical robot"
+why = "The Reality lane is an import lane resting at no-claim until real-robot data is admitted"
+measured_by = ["BD-387", "BD-397"]
+status = "unverified"
+record = ""
+
 [history]
 reread_digests = []

@@ -12,6 +12,13 @@
 //!   record (`SRC-REC-05`) with its four git revisions and live SHA-256 verification,
 //!   every exact arithmetic identity and negative control of step 3, the three recorded
 //!   limits, and fail-closed `PlanCheckStatus` gating.
+//! - Module `references_and_unverified` verifies `NAB-14` (Appendix H.4 and H.6):
+//!   all 43 standard references (`SRC-REF-01`..`SRC-REF-43`) in five groups (18, 14, 4,
+//!   6, 1) with mark `M`, Smale's α-theory constant `(13 − 3√17)/4 ≈ 0.157671`, the
+//!   context-only collaborative-robot specification and conformity-wording guard, all
+//!   13 `[[unverified]]` items (`NV-01`..`NV-13`), live settler resolution against
+//!   `gates.toml`/`open.toml`/beads, `status`-change `record` enforcement, and zero
+//!   `R`/`M` marks across the public source register.
 //!
 //! Offline: no URL is ever fetched. Honors `FROB_LINT_ROOT` when set so `NAB-16`
 //! (`scripts/e2e/sources.sh`) can exercise planted defects on a scratch tree.
@@ -1953,5 +1960,509 @@ mod plan_checks {
         assert!(r01.may_cite_without_reading && !r01.reread_before_gate);
         let r14 = &reg_repro.get("SRC-CHK-14").expect("SRC-CHK-14").readings[0];
         assert!(!r14.may_cite_without_reading && r14.reread_before_gate);
+    }
+}
+
+mod references_and_unverified {
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    use frob_core::json::{Limits, admit};
+    use frob_core::registry::sources::{
+        LoadOptions, ReadingMark, SourceErrorCode, SourceKind, SourceRecord, SourceRegister,
+        UnverifiedStatus, load, parse_str,
+    };
+
+    const EXPECTED_GROUP_COUNTS: [(&str, usize); 5] = [
+        ("carried", 18),
+        ("mission-and-synthesis", 14),
+        ("numerics", 4),
+        ("scene-and-sensing", 6),
+        ("control", 1),
+    ];
+
+    const EXPECTED_NV_IDS: [&str; 13] = [
+        "NV-01", "NV-02", "NV-03", "NV-04", "NV-05", "NV-06", "NV-07", "NV-08", "NV-09", "NV-10",
+        "NV-11", "NV-12", "NV-13",
+    ];
+
+    fn repo_root() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(Path::parent)
+            .expect("workspace root")
+            .to_path_buf()
+    }
+
+    fn sources_root() -> PathBuf {
+        std::env::var_os("FROB_LINT_ROOT")
+            .map(PathBuf::from)
+            .unwrap_or_else(repo_root)
+    }
+
+    fn load_live_register() -> SourceRegister {
+        let path = sources_root().join("registries/sources.toml");
+        load(&path).expect("registries/sources.toml must load cleanly")
+    }
+
+    fn reference_records(reg: &SourceRegister) -> Vec<&SourceRecord> {
+        reg.sources
+            .iter()
+            .filter(|s| s.kind == SourceKind::Reference)
+            .collect()
+    }
+
+    /// Reject any sentence that pairs `"conform"` (including `conforms`, `conformity`,
+    /// `conformance`) with the collaborative-robot specification reference.
+    fn check_no_conformity_wording(
+        doc_path: &str,
+        text: &str,
+        ref_title: &str,
+    ) -> Result<(), String> {
+        let title_lc = ref_title.to_lowercase();
+        for raw_sentence in text.split(['.', '!', '?', '\n']) {
+            let s = raw_sentence.trim();
+            if s.is_empty() {
+                continue;
+            }
+            let lc = s.to_lowercase();
+            let mentions_spec = lc.contains(&title_lc)
+                || lc.contains("collaborative-robot specification")
+                || lc.contains("collaborative robot specification")
+                || lc.contains("iso/ts 15066");
+            if mentions_spec && lc.contains("conform") {
+                return Err(format!(
+                    "{doc_path}: forbidden conformity wording with context-only collaborative-robot specification: `{s}`"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn collect_toml_ids(path: &Path) -> BTreeSet<String> {
+        let text = fs::read_to_string(path).expect("read registry toml");
+        let mut out = BTreeSet::new();
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if let Some(rest) = trimmed.strip_prefix("id") {
+                let rest = rest.trim_start();
+                if let Some(after_eq) = rest.strip_prefix('=') {
+                    let val = after_eq.trim();
+                    if let Some(inner) = val.strip_prefix('"').and_then(|s| s.strip_suffix('"'))
+                        && !inner.is_empty()
+                    {
+                        out.insert(inner.to_owned());
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn collect_bead_keys_from_defs(dir: &Path, out: &mut BTreeSet<String>) {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                collect_bead_keys_from_defs(&p, out);
+            } else if p.extension().and_then(|e| e.to_str()) == Some("md")
+                && let Some(stem) = p.file_stem().and_then(|s| s.to_str())
+                && !stem.trim().is_empty()
+            {
+                out.insert(stem.to_owned());
+            }
+        }
+    }
+
+    fn collect_live_bead_keys(root: &Path) -> BTreeSet<String> {
+        let mut keys = BTreeSet::new();
+        let issues_path = root.join(".beads/issues.jsonl");
+        if issues_path.is_file() {
+            let text = fs::read_to_string(&issues_path).expect("read .beads/issues.jsonl");
+            for line in text.lines() {
+                let trimmed = line.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                if let Ok(doc) = admit(trimmed.as_bytes(), &Limits::default()) {
+                    let v = doc.value();
+                    if let Some(ext) = v.get("external_ref").and_then(|s| s.value.as_str())
+                        && !ext.trim().is_empty()
+                    {
+                        keys.insert(ext.trim().to_owned());
+                    }
+                    if let Some(title) = v.get("title").and_then(|s| s.value.as_str())
+                        && let Some(rest) = title.strip_prefix('[')
+                        && let Some((key, _)) = rest.split_once(']')
+                        && !key.trim().is_empty()
+                    {
+                        keys.insert(key.trim().to_owned());
+                    }
+                }
+            }
+        } else {
+            // Remote RCH workers exclude `.beads/`; fall back to the live staging files under
+            // `planning/fable/beads/defs/**/*.md`, which carry every canonical bead key.
+            collect_bead_keys_from_defs(&root.join("planning/fable/beads/defs"), &mut keys);
+        }
+        assert!(
+            !keys.is_empty(),
+            "bead index must be populated from .beads/issues.jsonl or planning/fable/beads/defs"
+        );
+        keys
+    }
+
+    fn check_settlers_resolve(
+        reg: &SourceRegister,
+        gates: &BTreeSet<String>,
+        opens: &BTreeSet<String>,
+        beads: &BTreeSet<String>,
+    ) -> Result<(), String> {
+        for nv in &reg.unverified {
+            for settler in &nv.measured_by {
+                let resolved =
+                    gates.contains(settler) || opens.contains(settler) || beads.contains(settler);
+                if !resolved {
+                    return Err(format!(
+                        "{}: settler `{settler}` does not resolve in gates.toml, open.toml, or bead graph",
+                        nv.id
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn collect_conformity_scan_files(root: &Path) -> Vec<PathBuf> {
+        let mut files = Vec::new();
+        if let Ok(entries) = fs::read_dir(root.join("crates")) {
+            for entry in entries.flatten() {
+                let contract = entry.path().join("CONTRACT.md");
+                if contract.is_file() {
+                    files.push(contract);
+                }
+            }
+        }
+        let verbs_toml = root.join("registries/verbs.toml");
+        if verbs_toml.is_file() {
+            files.push(verbs_toml);
+        }
+        if let Ok(entries) = fs::read_dir(root.join("schemas/verbs")) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if p.is_file() {
+                    files.push(p);
+                }
+            }
+        }
+        if let Ok(entries) = fs::read_dir(root.join("docs/release")) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if p.is_file() {
+                    files.push(p);
+                }
+            }
+        }
+        files.sort();
+        files
+    }
+
+    #[test]
+    fn forty_three_references_in_five_groups() {
+        let reg = load_live_register();
+        let refs = reference_records(&reg);
+        assert_eq!(
+            refs.len(),
+            43,
+            "registries/sources.toml must contain exactly 43 standard reference records"
+        );
+
+        let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+        for (idx, r) in refs.iter().enumerate() {
+            let expected_id = format!("SRC-REF-{:02}", idx + 1);
+            assert_eq!(r.id, expected_id);
+            assert!(r.unlocated, "{} must have unlocated = true", r.id);
+            assert!(r.locator.is_empty(), "{} must have empty locator", r.id);
+            assert_eq!(r.licence, "n/a", "{} must have licence = \"n/a\"", r.id);
+            *counts.entry(r.group.as_str()).or_insert(0) += 1;
+        }
+
+        assert_eq!(counts.len(), 5, "references must span exactly five groups");
+        for (group, expected_count) in EXPECTED_GROUP_COUNTS {
+            assert_eq!(
+                counts.get(group).copied().unwrap_or(0),
+                expected_count,
+                "group `{group}` count mismatch"
+            );
+        }
+
+        // Known answer: Smale's α-theory record stores (13 - 3*sqrt(17))/4 ≈ 0.157671.
+        let smale = reg
+            .get("SRC-REF-32")
+            .expect("SRC-REF-32 (Smale's α-theory) must exist");
+        assert!(smale.title.contains("Smale"));
+        let alpha_fig = smale.readings[0]
+            .figures
+            .iter()
+            .find(|f| f.name == "alpha_test_constant")
+            .expect("Smale's α-theory record must store alpha_test_constant");
+        let stored: f64 = alpha_fig
+            .value
+            .parse()
+            .expect("alpha_test_constant must be a valid decimal");
+        let exact = (13.0_f64 - 3.0_f64 * 17.0_f64.sqrt()) / 4.0_f64;
+        assert!(
+            (stored - exact).abs() < 1e-6,
+            "stored {stored} must match (13 - 3*sqrt(17))/4 = {exact:.9}"
+        );
+    }
+
+    #[test]
+    fn all_references_have_mark_m() {
+        let reg = load_live_register();
+        let refs = reference_records(&reg);
+        assert_eq!(refs.len(), 43);
+        for r in refs {
+            assert_eq!(
+                r.readings.len(),
+                1,
+                "{} must carry one recalled reading",
+                r.id
+            );
+            assert_eq!(
+                r.readings[0].mark,
+                ReadingMark::M,
+                "{} reading mark must be M",
+                r.id
+            );
+        }
+    }
+
+    #[test]
+    fn context_only_reference_is_flagged() {
+        let reg = load_live_register();
+        let refs = reference_records(&reg);
+        let context_refs: Vec<&SourceRecord> =
+            refs.into_iter().filter(|r| r.context_only).collect();
+        assert_eq!(
+            context_refs.len(),
+            1,
+            "exactly one reference (collaborative-robot technical specification) carries context_only = true"
+        );
+        let collab = context_refs[0];
+        assert_eq!(collab.id, "SRC-REF-43");
+        assert_eq!(collab.group, "control");
+        assert!(
+            collab.title.to_lowercase().contains("collaborative-robot"),
+            "unexpected context_only title: {}",
+            collab.title
+        );
+    }
+
+    #[test]
+    fn conformity_wording_is_refused() {
+        let reg = load_live_register();
+        let collab = reg
+            .get("SRC-REF-43")
+            .expect("SRC-REF-43 collaborative-robot reference must exist");
+
+        // Scan live contracts, verb descriptions, and release templates.
+        let root = repo_root();
+        let files = collect_conformity_scan_files(&root);
+        assert!(
+            !files.is_empty(),
+            "expected workspace contract/verb files to scan"
+        );
+        for path in &files {
+            let text = fs::read_to_string(path).expect("read scanned contract/verb/template");
+            let rel = path
+                .strip_prefix(&root)
+                .map_or_else(|_| path.display().to_string(), |p| p.display().to_string());
+            check_no_conformity_wording(&rel, &text, &collab.title).expect(
+                "live contract/verb/template must not claim conformity to collaborative-robot spec",
+            );
+        }
+
+        // Negative control: fixture sentence claiming conformity to the collaborative-robot spec MUST fail.
+        let bad =
+            "The energy-budget safety tier conforms to the collaborative-robot specification.";
+        let err = check_no_conformity_wording("fixture.md", bad, &collab.title).expect_err(
+            "conformity wording with collaborative-robot specification must be refused",
+        );
+        assert!(
+            err.contains("forbidden conformity wording"),
+            "unexpected error: {err}"
+        );
+
+        let bad_exact_title = format!("This controller conforms to the {}.", collab.title);
+        check_no_conformity_wording("fixture_title.md", &bad_exact_title, &collab.title)
+            .expect_err("conformity wording with exact SRC-REF-43 title must be refused");
+    }
+
+    #[test]
+    fn thirteen_unverified() {
+        let reg = load_live_register();
+        assert_eq!(
+            reg.unverified.len(),
+            13,
+            "registries/sources.toml must contain exactly 13 [[unverified]] records"
+        );
+        let actual_ids: Vec<&str> = reg.unverified.iter().map(|u| u.id.as_str()).collect();
+        assert_eq!(actual_ids, EXPECTED_NV_IDS);
+        for nv in &reg.unverified {
+            assert_eq!(
+                nv.status,
+                UnverifiedStatus::Unverified,
+                "{} must start with status = \"unverified\"",
+                nv.id
+            );
+            assert!(
+                nv.record.is_empty(),
+                "{} must have empty record while unverified",
+                nv.id
+            );
+            assert!(!nv.statement.trim().is_empty());
+            assert!(!nv.why.trim().is_empty());
+        }
+    }
+
+    #[test]
+    fn each_unverified_names_a_settler() {
+        let reg = load_live_register();
+        assert_eq!(reg.unverified.len(), 13);
+        for nv in &reg.unverified {
+            assert!(
+                !nv.measured_by.is_empty(),
+                "{} must name at least one settling gate, open question, or bead",
+                nv.id
+            );
+        }
+        let nv08 = reg
+            .unverified
+            .iter()
+            .find(|u| u.id == "NV-08")
+            .expect("NV-08 must exist");
+        assert_eq!(nv08.measured_by, vec!["N14b-21", "NAB-28"]);
+    }
+
+    #[test]
+    fn settlers_resolve() {
+        let reg = load_live_register();
+        let root = repo_root();
+        let gates = collect_toml_ids(&root.join("registries/gates.toml"));
+        let opens = collect_toml_ids(&root.join("registries/open.toml"));
+        let beads = collect_live_bead_keys(&root);
+
+        check_settlers_resolve(&reg, &gates, &opens, &beads)
+            .expect("every NV-01..NV-13 measured_by settler must resolve");
+
+        // Confirm NV-08 resolves specifically to beads N14b-21 and NAB-28.
+        assert!(beads.contains("N14b-21"), "bead N14b-21 must exist");
+        assert!(beads.contains("NAB-28"), "bead NAB-28 must exist");
+
+        // Negative control: unknown settler id is refused.
+        let bad_toml = r#"schema = "frob.sources/1"
+read_on_default = "2026-11-21"
+local_root = "/Users/jemanuel/projects/"
+
+[[unverified]]
+id = "NV-99"
+statement = "Synthetic unknown settler"
+why = "Negative control"
+measured_by = ["GATE-NONEXISTENT-99"]
+status = "unverified"
+record = ""
+"#;
+        let bad_reg = parse_str(bad_toml, "bad_settler.toml", &LoadOptions::default())
+            .expect("synthetic fixture parses");
+        let err = check_settlers_resolve(&bad_reg, &gates, &opens, &beads)
+            .expect_err("unknown settler must be refused");
+        assert!(
+            err.contains("GATE-NONEXISTENT-99"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn status_change_requires_record() {
+        for bad_status in ["measured", "read", "withdrawn"] {
+            let body = format!(
+                r#"schema = "frob.sources/1"
+read_on_default = "2026-11-21"
+local_root = "/Users/jemanuel/projects/"
+
+[[unverified]]
+id = "NV-01"
+statement = "Absolute MuJoCo Warp or Newton throughput on an RTX 4090"
+why = "The published absolute figures are for an RTX 6000 Ada and an RTX 5090"
+measured_by = ["GATE-SPARK-21"]
+status = "{bad_status}"
+record = ""
+"#
+            );
+            let err = parse_str(&body, "nv01_no_record.toml", &LoadOptions::default())
+                .expect_err("status change without record must fail");
+            assert_eq!(err.code, SourceErrorCode::UnverifiedStatusWithoutRecord);
+            assert_eq!(err.code_str(), "src.unverified-status-without-record");
+        }
+
+        // Supplying a settling record admits the status change.
+        let ok_body = r#"schema = "frob.sources/1"
+read_on_default = "2026-11-21"
+local_root = "/Users/jemanuel/projects/"
+
+[[unverified]]
+id = "NV-01"
+statement = "Absolute MuJoCo Warp or Newton throughput on an RTX 4090"
+why = "The published absolute figures are for an RTX 6000 Ada and an RTX 5090"
+measured_by = ["GATE-SPARK-21"]
+status = "measured"
+record = "GATE-SPARK-21"
+"#;
+        let ok_reg =
+            parse_str(ok_body, "nv01_measured.toml", &LoadOptions::default()).expect("valid load");
+        assert_eq!(ok_reg.unverified[0].status, UnverifiedStatus::Measured);
+        assert_eq!(ok_reg.unverified[0].record, "GATE-SPARK-21");
+    }
+
+    #[test]
+    fn references_need_reading_before_gate() {
+        let reg = load_live_register();
+        let refs = reference_records(&reg);
+        assert_eq!(refs.len(), 43);
+        for r in refs {
+            assert!(
+                r.readings[0].reread_before_gate && !r.readings[0].may_cite_without_reading,
+                "reference {} (mark M, no confirmed reread) must require reread_before_gate",
+                r.id
+            );
+        }
+    }
+
+    #[test]
+    fn public_register_has_no_r_or_m_reading() {
+        let reg = load_live_register();
+        let public_sources: Vec<&SourceRecord> = reg
+            .sources
+            .iter()
+            .filter(|s| s.kind == SourceKind::Public)
+            .collect();
+        assert!(
+            !public_sources.is_empty(),
+            "public source register must be populated"
+        );
+        for s in public_sources {
+            for (idx, r) in s.readings.iter().enumerate() {
+                assert!(
+                    !matches!(r.mark, ReadingMark::R | ReadingMark::M),
+                    "public source {} reading[{idx}] unexpectedly carries mark {}",
+                    s.id,
+                    r.mark.as_str()
+                );
+            }
+        }
     }
 }

@@ -8,7 +8,7 @@
 //!
 //! Determinism D0 (synthetic) / D2 (Track-A subprocess); zero `unsafe`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -28,6 +28,19 @@ use crate::npy::{LatentCache, LatentTapBundle, NpyArray, NpyDtype};
 pub const MAX_IPC_FRAME_BYTES: usize = 16 * 1024 * 1024;
 const MAX_WORKER_STDERR_BYTES: usize = 1024 * 1024;
 const MAX_JSON_INT53: u64 = 9_007_199_254_740_991;
+const MAX_TAP_BYTES: usize = 256 * 1024 * 1024;
+const MAX_TAP_TOTAL_BYTES: usize = 512 * 1024 * 1024;
+static NEXT_CALL_ID: AtomicU64 = AtomicU64::new(0);
+
+/// Keep the admitted worker response intact so a cache hit cannot round predictions
+/// or discard the evidence label supplied by the worker.
+#[derive(Debug)]
+struct IpcPredictions {
+    speed_mps: f64,
+    collision_risk: f64,
+    synthetic_label: bool,
+    response_json: String,
+}
 
 /// Policy when an input video clip has fewer frames than `FrameWindowSpec::num_frames`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -277,13 +290,20 @@ impl WorldModelBackend for SyntheticMockWorldModel {
         seed: u64,
     ) -> Result<(WorldModelOutput, Option<LatentTapBundle>), WorldModelError> {
         let t0 = Instant::now();
+        validate_tap_layers(tap_layers)?;
         let (window, padded) = clip.materialize_window(&self.spec)?;
         let clip_digest = clip.clip_digest_hex();
-        let cache_key = LatentCache::compute_key(
+        let cache_key = LatentCache::compute_inference_key(
             self.weight_id.as_str(),
             &clip_digest,
             &self.spec.descriptor(),
             tap_layers,
+            seed,
+            &format!(
+                "synthetic-mock-worldmodel/2:{}:{}",
+                self.latent_dim,
+                clip.scope.as_str()
+            ),
         );
 
         // Deterministic summary of frame content (reject non-finite pixels/features and avoid v*v overflow).
@@ -434,24 +454,47 @@ impl SubprocessWorldModel {
         self.invocations.load(Ordering::SeqCst)
     }
 
+    fn inference_identity(&self, scope: &DatasetScope) -> Result<String, WorldModelError> {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&(self.config.args.len() as u64).to_le_bytes());
+        let scope_name = scope.as_str();
+        for field in std::iter::once(self.config.program.as_str())
+            .chain(self.config.args.iter().map(String::as_str))
+            .chain(std::iter::once(scope_name.as_str()))
+        {
+            bytes.extend_from_slice(&(field.len() as u64).to_le_bytes());
+            bytes.extend_from_slice(field.as_bytes());
+        }
+        // A stricter verification request cannot reuse an entry produced without
+        // that repeat check, and changing a worker script invalidates old entries.
+        bytes.push(u8::from(self.config.verify_d2_tolerance.is_some()));
+        if let Some(tolerance) = self.config.verify_d2_tolerance {
+            if !tolerance.is_finite() || tolerance < 0.0 {
+                return Err(WorldModelError::DeterminismDrift {
+                    max_abs_diff: f64::INFINITY,
+                    tolerance,
+                });
+            }
+            bytes.extend_from_slice(&tolerance.to_bits().to_le_bytes());
+        }
+        for arg in &self.config.args {
+            if Path::new(arg).extension().is_some_and(|ext| ext == "py") {
+                let script = read_worker_file(Path::new(arg), MAX_IPC_FRAME_BYTES)?;
+                bytes.extend_from_slice(
+                    domain_hash_hex("frob.wm.worker_source/1", &script).as_bytes(),
+                );
+            }
+        }
+        Ok(domain_hash_hex("frob.wm.worker_identity/1", &bytes))
+    }
+
     fn run_worker_once(
         &self,
         frames_npy_path: &Path,
         out_dir: &Path,
         tap_layers: &[String],
         seed: u64,
-    ) -> Result<(f64, f64, BTreeMap<String, NpyArray>), WorldModelError> {
-        for layer in tap_layers {
-            if layer.is_empty()
-                || layer.contains("..")
-                || layer.contains('\\')
-                || layer.contains('\0')
-            {
-                return Err(WorldModelError::WorkerFault {
-                    detail: format!("invalid tap_layer name `{layer}`"),
-                });
-            }
-        }
+    ) -> Result<(IpcPredictions, BTreeMap<String, NpyArray>), WorldModelError> {
         self.invocations.fetch_add(1, Ordering::SeqCst);
         fs::create_dir_all(out_dir).map_err(|e| WorldModelError::Io {
             context: format!("create ipc out dir {}", out_dir.display()),
@@ -510,6 +553,8 @@ impl SubprocessWorldModel {
         };
         let mut child = cmd
             .args(&self.config.args)
+            .env("HF_HUB_OFFLINE", "1")
+            .env("TRANSFORMERS_OFFLINE", "1")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -639,18 +684,38 @@ impl SubprocessWorldModel {
             });
         }
         let resp_bytes = &stdout_buf[4..];
-        let (speed_mps, collision_risk) = parse_ipc_speed_and_risk(resp_bytes)?;
+        let predictions = parse_ipc_predictions(resp_bytes)?;
 
         let mut layers = BTreeMap::new();
+        let mut total_bytes = 0usize;
         for layer in tap_layers {
             let fname = format!("{}.npy", layer.replace('/', "_"));
             let path = out_dir.join(&fname);
-            let bytes = fs::read(&path).map_err(|_| WorldModelError::WorkerFault {
-                detail: format!("Track-A worker omitted requested tap layer file `{fname}`"),
+            let bytes = read_worker_file(&path, MAX_TAP_BYTES)?;
+            total_bytes = total_bytes.saturating_add(bytes.len());
+            if total_bytes > MAX_TAP_TOTAL_BYTES {
+                return Err(WorldModelError::WorkerFault {
+                    detail: "Track-A tap outputs exceed the total byte quota".to_owned(),
+                });
+            }
+            let array = NpyArray::decode_npy(&bytes).map_err(|_| WorldModelError::WorkerFault {
+                detail: "Track-A worker returned a malformed tap array".to_owned(),
             })?;
-            layers.insert(layer.clone(), NpyArray::decode_npy(&bytes)?);
+            if array.shape.len() > 6
+                || array
+                    .shape
+                    .iter()
+                    .any(|&dimension| dimension > 2_147_483_648)
+                || array.data.iter().any(|value| !value.is_finite())
+            {
+                return Err(WorldModelError::WorkerFault {
+                    detail: "Track-A worker returned invalid tap dimensions or non-finite values"
+                        .to_owned(),
+                });
+            }
+            layers.insert(layer.clone(), array);
         }
-        Ok((speed_mps, collision_risk, layers))
+        Ok((predictions, layers))
     }
 }
 
@@ -674,19 +739,33 @@ impl WorldModelBackend for SubprocessWorldModel {
         seed: u64,
     ) -> Result<(WorldModelOutput, Option<LatentTapBundle>), WorldModelError> {
         let t0 = Instant::now();
+        validate_tap_layers(tap_layers)?;
         let (window, padded) = clip.materialize_window(&self.config.window_spec)?;
         let clip_digest = clip.clip_digest_hex();
-        let cache_key = LatentCache::compute_key(
+        let cache_key = LatentCache::compute_inference_key(
             self.config.model_weight_id.as_str(),
             &clip_digest,
             &self.config.window_spec.descriptor(),
             tap_layers,
+            seed,
+            &self.inference_identity(&clip.scope)?,
         );
         let key_hex = cache_key.to_hex();
 
         // Check content-addressed LatentCache FIRST (skipping worker spawn on hit!).
-        if let Some((cached_json, bundle)) = self.cache.get(&key_hex, tap_layers)? {
-            let (speed, risk) = parse_ipc_speed_and_risk(cached_json.as_bytes())?;
+        let cached_entry = self
+            .cache
+            .get(&key_hex, tap_layers)?
+            .and_then(
+                |(json, bundle)| match parse_ipc_predictions(json.as_bytes()) {
+                    Ok(predictions) => Some((predictions, bundle)),
+                    Err(_) => {
+                        eprintln!("worldmodel cache-corrupt key={key_hex}");
+                        None
+                    }
+                },
+            );
+        if let Some((cached, bundle)) = cached_entry {
             return Ok((
                 WorldModelOutput {
                     model_weight_id: self.config.model_weight_id.clone(),
@@ -694,14 +773,14 @@ impl WorldModelBackend for SubprocessWorldModel {
                     latent_cache_key_hex: key_hex,
                     cache_hit: true,
                     padded_window: padded,
-                    speed_mps: Some(speed),
-                    collision_risk: Some(risk),
+                    speed_mps: Some(cached.speed_mps),
+                    collision_risk: Some(cached.collision_risk),
                     ego_path_xy: Vec::new(),
                     candidate_trajectories: Vec::new(),
                     action_cmd: None,
                     wall_ms: t0.elapsed().as_millis() as u64,
                     determinism: WmDeterminism::D2,
-                    synthetic_label: false,
+                    synthetic_label: cached.synthetic_label,
                 },
                 if tap_layers.is_empty() {
                     None
@@ -712,11 +791,17 @@ impl WorldModelBackend for SubprocessWorldModel {
         }
 
         // Write contiguous frames `.npy` buffer into isolated IPC scratch dir.
-        let call_dir = self
-            .config
-            .scratch_dir
-            .join(format!("call-{}", &key_hex[..16]));
-        fs::create_dir_all(&call_dir).map_err(|e| WorldModelError::Io {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let call_dir = self.config.scratch_dir.join(format!(
+            "call-{}-{nonce}-{}-{}",
+            std::process::id(),
+            NEXT_CALL_ID.fetch_add(1, Ordering::Relaxed),
+            &key_hex[..16]
+        ));
+        fs::create_dir(&call_dir).map_err(|e| WorldModelError::Io {
             context: "create ipc call dir".to_owned(),
             detail: e.to_string(),
         })?;
@@ -749,19 +834,23 @@ impl WorldModelBackend for SubprocessWorldModel {
             detail: e.to_string(),
         })?;
 
-        let (speed1, risk1, layers1) =
+        let (predictions1, layers1) =
             self.run_worker_once(&frames_path, &call_dir.join("run1"), tap_layers, seed)?;
+        let speed1 = predictions1.speed_mps;
+        let risk1 = predictions1.collision_risk;
 
         // Optional D2 determinism repeat check (`FROB-REF-514`).
         if let Some(tol) = self.config.verify_d2_tolerance {
-            if !tol.is_finite() || tol < 0.0 {
+            let (predictions2, layers2) =
+                self.run_worker_once(&frames_path, &call_dir.join("run2"), tap_layers, seed)?;
+            let speed2 = predictions2.speed_mps;
+            let risk2 = predictions2.collision_risk;
+            if predictions1.synthetic_label != predictions2.synthetic_label {
                 return Err(WorldModelError::DeterminismDrift {
                     max_abs_diff: f64::INFINITY,
                     tolerance: tol,
                 });
             }
-            let (speed2, risk2, layers2) =
-                self.run_worker_once(&frames_path, &call_dir.join("run2"), tap_layers, seed)?;
             if !(speed1.is_finite() && speed2.is_finite() && risk1.is_finite() && risk2.is_finite())
             {
                 return Err(WorldModelError::DeterminismDrift {
@@ -775,7 +864,10 @@ impl WorldModelBackend for SubprocessWorldModel {
                     max_abs_diff: f64::INFINITY,
                     tolerance: tol,
                 })?;
-                if arr1.data.len() != arr2.data.len() {
+                if arr1.shape != arr2.shape
+                    || arr1.dtype != arr2.dtype
+                    || arr1.data.len() != arr2.data.len()
+                {
                     return Err(WorldModelError::DeterminismDrift {
                         max_abs_diff: f64::INFINITY,
                         tolerance: tol,
@@ -806,11 +898,8 @@ impl WorldModelBackend for SubprocessWorldModel {
             cache_key_hex: key_hex.clone(),
             layers: layers1,
         };
-        let clean_risk = if risk1 == 0.0 { 0.0 } else { risk1 };
-        let clean_speed = if speed1 == 0.0 { 0.0 } else { speed1 };
-        let meta_json =
-            format!(r#"{{"collision_risk":{clean_risk:.9},"speed_mps":{clean_speed:.9}}}"#);
-        self.cache.put(&key_hex, &meta_json, &bundle)?;
+        self.cache
+            .put(&key_hex, &predictions1.response_json, &bundle)?;
 
         Ok((
             WorldModelOutput {
@@ -826,7 +915,7 @@ impl WorldModelBackend for SubprocessWorldModel {
                 action_cmd: None,
                 wall_ms: t0.elapsed().as_millis() as u64,
                 determinism: WmDeterminism::D2,
-                synthetic_label: false,
+                synthetic_label: predictions1.synthetic_label,
             },
             if tap_layers.is_empty() {
                 None
@@ -837,12 +926,59 @@ impl WorldModelBackend for SubprocessWorldModel {
     }
 }
 
-fn parse_ipc_speed_and_risk(json_bytes: &[u8]) -> Result<(f64, f64), WorldModelError> {
+fn parse_ipc_predictions(json_bytes: &[u8]) -> Result<IpcPredictions, WorldModelError> {
     let admitted =
         admit(json_bytes, &Limits::default()).map_err(|e| WorldModelError::WorkerFault {
             detail: format!("malformed frob.wm.ipc/1 JSON response: {e}"),
         })?;
     let root = admitted.value();
+    if root.get("schema").and_then(|value| value.as_str()) != Some("frob.wm.ipc/1") {
+        return Err(WorldModelError::WorkerFault {
+            detail: "Track-A worker response has an unsupported schema".to_owned(),
+        });
+    }
+    if root
+        .get("status")
+        .is_some_and(|value| value.as_str() != Some("ok"))
+    {
+        return Err(WorldModelError::WorkerFault {
+            detail: "Track-A worker refused the inference request".to_owned(),
+        });
+    }
+    let mode = root.get("model_mode");
+    let synthetic_label = match mode {
+        Some(value) => match value.as_str() {
+            Some("synthetic") => true,
+            Some("nexar-hf") => false,
+            _ => {
+                return Err(WorldModelError::WorkerFault {
+                    detail: "Track-A worker returned an unknown model mode".to_owned(),
+                });
+            }
+        },
+        // Legacy test workers did not declare a mode. Their predictions can
+        // still be read, but they cannot be presented as learned-model evidence.
+        None => true,
+    };
+    let authorization = root.get("authorization");
+    if mode.is_some() || authorization.is_some() {
+        for flag in [
+            "execution_authorized",
+            "hardware_safety_signoff",
+            "sim_to_real_certified",
+        ] {
+            if authorization
+                .and_then(|value| value.get(flag))
+                .and_then(|value| value.as_bool())
+                != Some(false)
+            {
+                return Err(WorldModelError::WorkerFault {
+                    detail: "Track-A worker response must carry constant-false authorization flags"
+                        .to_owned(),
+                });
+            }
+        }
+    }
     let speed_mps = root
         .get("speed_mps")
         .ok_or_else(|| WorldModelError::WorkerFault {
@@ -869,12 +1005,266 @@ fn parse_ipc_speed_and_risk(json_bytes: &[u8]) -> Result<(f64, f64), WorldModelE
                 .to_owned(),
         });
     }
-    Ok((speed_mps, collision_risk))
+    if !(0.0..=1.0).contains(&collision_risk) {
+        return Err(WorldModelError::WorkerFault {
+            detail: "Track-A collision risk must lie in [0, 1]".to_owned(),
+        });
+    }
+    Ok(IpcPredictions {
+        speed_mps,
+        collision_risk,
+        synthetic_label,
+        response_json: std::str::from_utf8(json_bytes)
+            .expect("admitted JSON is UTF-8")
+            .to_owned(),
+    })
+}
+
+fn validate_tap_layers(tap_layers: &[String]) -> Result<(), WorldModelError> {
+    let mut filenames = BTreeSet::new();
+    if tap_layers.len() > 256 {
+        return Err(WorldModelError::WorkerFault {
+            detail: "too many requested tap layers".to_owned(),
+        });
+    }
+    for layer in tap_layers {
+        if layer.is_empty()
+            || layer.len() > 124
+            || layer.contains("..")
+            || !layer
+                .bytes()
+                .all(|ch| ch.is_ascii_alphanumeric() || b"_-/.".contains(&ch))
+            || !filenames.insert(layer.replace('/', "_").to_ascii_lowercase())
+        {
+            return Err(WorldModelError::WorkerFault {
+                detail: "invalid or colliding tap layer names".to_owned(),
+            });
+        }
+    }
+    Ok(())
+}
+
+fn read_worker_file(path: &Path, max_bytes: usize) -> Result<Vec<u8>, WorldModelError> {
+    let fault = || WorldModelError::WorkerFault {
+        detail: "worker file is absent, non-regular, or exceeds its byte limit".to_owned(),
+    };
+    let metadata = fs::symlink_metadata(path).map_err(|_| fault())?;
+    if !metadata.file_type().is_file() || metadata.len() > max_bytes as u64 {
+        return Err(fault());
+    }
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .map_err(|_| fault())?
+        .take(max_bytes as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| fault())?;
+    if bytes.len() > max_bytes || bytes.len() as u64 != metadata.len() {
+        return Err(fault());
+    }
+    Ok(bytes)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn response(mode: &str, speed: f64) -> Vec<u8> {
+        format!(
+            r#"{{"schema":"frob.wm.ipc/1","model_mode":"{mode}","speed_mps":{speed},"collision_risk":0.12345678912345678,"authorization":{{"execution_authorized":false,"hardware_safety_signoff":false,"sim_to_real_certified":false}}}}"#
+        )
+        .into_bytes()
+    }
+
+    #[test]
+    fn ipc_response_preserves_provenance_and_full_float_precision() {
+        let raw = response("synthetic", 1.2345678901234567);
+        let parsed = parse_ipc_predictions(&raw).unwrap();
+        assert!(parsed.synthetic_label);
+        assert_eq!(parsed.speed_mps.to_bits(), 1.2345678901234567_f64.to_bits());
+        assert_eq!(parsed.response_json.as_bytes(), raw);
+        let cached = parse_ipc_predictions(parsed.response_json.as_bytes()).unwrap();
+        assert_eq!(cached.speed_mps.to_bits(), parsed.speed_mps.to_bits());
+        assert_eq!(
+            cached.collision_risk.to_bits(),
+            parsed.collision_risk.to_bits()
+        );
+        assert!(cached.synthetic_label);
+        assert!(
+            !parse_ipc_predictions(&response("nexar-hf", 1.0))
+                .unwrap()
+                .synthetic_label
+        );
+
+        // Older fixture workers have no model claim. They remain explicitly synthetic.
+        let legacy = br#"{"schema":"frob.wm.ipc/1","speed_mps":1,"collision_risk":0}"#;
+        assert!(parse_ipc_predictions(legacy).unwrap().synthetic_label);
+    }
+
+    #[test]
+    fn ipc_refusals_and_authorization_never_become_predictions() {
+        let valid = String::from_utf8(response("nexar-hf", 1.0)).unwrap();
+        for malformed in [
+            valid.replace("frob.wm.ipc/1", "frob.wm.ipc/99"),
+            valid.replace("\"model_mode\"", "\"status\":\"error\",\"model_mode\""),
+            valid.replace("\"nexar-hf\"", "\"unknown-worker\""),
+            valid.replace("\"execution_authorized\":false", "\"execution_authorized\":true"),
+            valid.replace("\"hardware_safety_signoff\":false", "\"hardware_safety_signoff\":null"),
+            valid.replace("\"sim_to_real_certified\":false", "\"sim_to_real_certified\":1"),
+            valid.replace("0.12345678912345678", "1.5"),
+            valid.replace("0.12345678912345678", "-0.1"),
+            valid.replace("\"speed_mps\":1,", ""),
+            r#"{"schema":"frob.wm.ipc/1","model_mode":"nexar-hf","speed_mps":1,"collision_risk":0}"#.to_owned(),
+        ] {
+            assert_eq!(
+                parse_ipc_predictions(malformed.as_bytes()).unwrap_err().refusal_code(),
+                "FROB-REF-513",
+            );
+        }
+    }
+
+    fn test_backend(root: &Path, worker: &Path) -> SubprocessWorldModel {
+        SubprocessWorldModel::new(
+            SubprocessWorkerConfig {
+                program: "python3".to_owned(),
+                args: vec![worker.to_string_lossy().into_owned()],
+                model_weight_id: WeightId::from_hex_str(&"a".repeat(64)).unwrap(),
+                window_spec: FrameWindowSpec::nexar_default(),
+                scratch_dir: root.join("scratch"),
+                watchdog_timeout_ms: 5000,
+                verify_d2_tolerance: Some(0.0),
+            },
+            root.join("cache"),
+        )
+        .unwrap()
+    }
+
+    fn test_root(label: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!(
+            "frob-wm-{label}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos(),
+        ));
+        fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    fn test_clip() -> FrameWindowInput {
+        FrameWindowInput {
+            clip_id: "seeded-clip".to_owned(),
+            scope: DatasetScope::Synthetic,
+            frames: vec![vec![1.0, 2.0]; 16],
+            fps_num: 8,
+            fps_den: 1,
+        }
+    }
+
+    #[test]
+    fn ipc_cache_separates_seeds_workers_and_scopes_without_rounding() {
+        let root = test_root("cache-identity");
+        let worker = root.join("worker.py");
+        let source = r#"import json, os, struct, sys
+size = struct.unpack('<I', sys.stdin.buffer.read(4))[0]
+request = json.loads(sys.stdin.buffer.read(size))
+assert os.environ['HF_HUB_OFFLINE'] == '1'
+assert os.environ['TRANSFORMERS_OFFLINE'] == '1'
+response = {
+    'schema': 'frob.wm.ipc/1', 'model_mode': 'synthetic',
+    'speed_mps': int(request['seed']) * 0.12345678912345678,
+    'collision_risk': 0.12345678912345678,
+    'authorization': {'execution_authorized': False, 'hardware_safety_signoff': False, 'sim_to_real_certified': False},
+}
+payload = json.dumps(response).encode('utf-8')
+sys.stdout.buffer.write(struct.pack('<I', len(payload)) + payload)
+"#;
+        fs::write(&worker, source).unwrap();
+        let backend = test_backend(&root, &worker);
+        let clip = test_clip();
+        let first = backend.infer_window(&clip, &[], 42).unwrap().0;
+        let warm = backend.infer_window(&clip, &[], 42).unwrap().0;
+        assert!(!first.cache_hit);
+        assert!(warm.cache_hit);
+        assert_eq!(backend.worker_invocations(), 2);
+        assert_eq!(
+            first.speed_mps.unwrap().to_bits(),
+            warm.speed_mps.unwrap().to_bits()
+        );
+        assert_eq!(
+            first.collision_risk.unwrap().to_bits(),
+            warm.collision_risk.unwrap().to_bits()
+        );
+        assert!(first.synthetic_label && warm.synthetic_label);
+
+        let different_seed = backend.infer_window(&clip, &[], 43).unwrap().0;
+        assert!(!different_seed.cache_hit);
+        assert_ne!(
+            first.latent_cache_key_hex,
+            different_seed.latent_cache_key_hex
+        );
+        assert_ne!(first.speed_mps, different_seed.speed_mps);
+
+        let mut private_clip = clip.clone();
+        private_clip.scope = DatasetScope::Private("fixture".to_owned());
+        let private = backend.infer_window(&private_clip, &[], 42).unwrap().0;
+        assert!(!private.cache_hit);
+        assert_ne!(first.latent_cache_key_hex, private.latent_cache_key_hex);
+
+        fs::write(
+            &worker,
+            source.replace("0.12345678912345678", "0.23456789123456789"),
+        )
+        .unwrap();
+        let changed_worker = backend.infer_window(&clip, &[], 42).unwrap().0;
+        assert!(!changed_worker.cache_hit);
+        assert_ne!(
+            first.latent_cache_key_hex,
+            changed_worker.latent_cache_key_hex
+        );
+        assert_ne!(first.speed_mps, changed_worker.speed_mps);
+    }
+
+    #[test]
+    fn ipc_rejects_colliding_taps_before_worker_or_cache_lookup() {
+        let root = test_root("colliding-taps");
+        let worker = root.join("worker.py");
+        fs::write(&worker, "raise AssertionError('must not be spawned')\n").unwrap();
+        let backend = test_backend(&root, &worker);
+        for taps in [
+            vec!["block/one".to_owned(), "block_one".to_owned()],
+            vec!["block".to_owned(), "BLOCK".to_owned()],
+            vec!["../secret".to_owned()],
+            vec!["block".to_owned(), "block".to_owned()],
+        ] {
+            assert_eq!(
+                backend
+                    .infer_window(&test_clip(), &taps, 0)
+                    .unwrap_err()
+                    .refusal_code(),
+                "FROB-REF-513",
+            );
+        }
+        assert_eq!(backend.worker_invocations(), 0);
+    }
+
+    #[test]
+    fn synthetic_cache_keys_bind_seed_tap_order_and_latent_dimension() {
+        let model = SyntheticMockWorldModel::new(FrameWindowSpec::nexar_default(), 8);
+        let taps = vec!["first".to_owned(), "second".to_owned()];
+        let a = model.infer_window(&test_clip(), &taps, 1).unwrap();
+        let b = model.infer_window(&test_clip(), &taps, 2).unwrap();
+        assert_ne!(a.0.latent_cache_key_hex, b.0.latent_cache_key_hex);
+        assert_ne!(a.1.unwrap().layers, b.1.unwrap().layers);
+        let reordered = model
+            .infer_window(&test_clip(), &["second".to_owned(), "first".to_owned()], 1)
+            .unwrap();
+        assert_ne!(a.0.latent_cache_key_hex, reordered.0.latent_cache_key_hex);
+        let other = SyntheticMockWorldModel::new(FrameWindowSpec::nexar_default(), 16)
+            .infer_window(&test_clip(), &taps, 1)
+            .unwrap();
+        assert_ne!(a.0.latent_cache_key_hex, other.0.latent_cache_key_hex);
+    }
 
     #[test]
     fn synthetic_mock_rejects_non_finite_frames_and_handles_large_finite_frames() {

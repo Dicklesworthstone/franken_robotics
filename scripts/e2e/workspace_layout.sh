@@ -292,13 +292,25 @@ repo = Path(sys.argv[1])
 skip = {
     ".git", "target", ".beads", ".ruff_cache", ".ee",
     ".local-implementation", ".ntm", "repro", "planning",
-    "node_modules", "lean", "viewer",
+    "node_modules", "lean", "viewer", ".rch-tmp",
 }
+legacy_snap = "docs/delivery/sessions/first/step-1/rust-toolchain.toml"
+legacy_repl = "docs/delivery/sessions/first/step-1/rust-toolchain.snapshot.txt"
 found = []
 for root, dirs, files in os.walk(repo):
-    dirs[:] = sorted(d for d in dirs if d not in skip)
+    dirs[:] = sorted(
+        d for d in dirs if d not in skip and not d.startswith(".rch-target-")
+    )
     if "rust-toolchain.toml" in files:
-        rel = Path(root, "rust-toolchain.toml").relative_to(repo).as_posix()
+        p = Path(root, "rust-toolchain.toml")
+        rel = p.relative_to(repo).as_posix()
+        if rel == legacy_snap:
+            repl_p = repo / legacy_repl
+            if repl_p.is_file():
+                a = p.read_bytes()
+                b = repl_p.read_bytes()
+                if a and a == b:
+                    continue
         found.append(rel)
 
 found.sort()

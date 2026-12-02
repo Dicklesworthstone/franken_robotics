@@ -943,4 +943,73 @@ fn toolchain_file_rules_on_clean_tree_and_plants() {
     );
     assert!(check_toolchain_files(&worker, false).is_err());
     assert!(check_toolchain_files(&worker, true).is_ok());
+
+    // Grandfathered Rule-6 legacy step-1 snapshot is ignored ONLY when byte-identical to its
+    // sibling `rust-toolchain.snapshot.txt` replacement; missing replacement, modified content,
+    // or any other `docs/` toolchain file must still fail.
+    let legacy_ok = scratch_dir("legacy-step1-ok");
+    let snap_bytes = "[toolchain]\nchannel = \"nightly\"\n";
+    write_file(&legacy_ok.join(ROOT_TOOLCHAIN_FILE), snap_bytes);
+    write_file(
+        &legacy_ok.join(CERT_TOOLCHAIN_FILE),
+        "[toolchain]\nchannel = \"stable\"\n",
+    );
+    write_file(
+        &legacy_ok.join("docs/delivery/sessions/first/step-1/rust-toolchain.toml"),
+        snap_bytes,
+    );
+    write_file(
+        &legacy_ok.join("docs/delivery/sessions/first/step-1/rust-toolchain.snapshot.txt"),
+        snap_bytes,
+    );
+    let legacy_found = check_toolchain_files(&legacy_ok, false)
+        .expect("superseded byte-identical step-1 snapshot must not fail");
+    assert_eq!(
+        legacy_found,
+        vec![
+            CERT_TOOLCHAIN_FILE.to_owned(),
+            ROOT_TOOLCHAIN_FILE.to_owned()
+        ]
+    );
+
+    let legacy_unmatched = scratch_dir("legacy-step1-diverged");
+    write_file(&legacy_unmatched.join(ROOT_TOOLCHAIN_FILE), snap_bytes);
+    write_file(
+        &legacy_unmatched.join("docs/delivery/sessions/first/step-1/rust-toolchain.toml"),
+        "[toolchain]\nchannel = \"nightly-2026-01-01\"\n",
+    );
+    write_file(
+        &legacy_unmatched.join("docs/delivery/sessions/first/step-1/rust-toolchain.snapshot.txt"),
+        snap_bytes,
+    );
+    assert!(
+        check_toolchain_files(&legacy_unmatched, false).is_err(),
+        "modified legacy step-1 toolchain file must still fail"
+    );
+
+    let legacy_no_replacement = scratch_dir("legacy-step1-no-replacement");
+    write_file(&legacy_no_replacement.join(ROOT_TOOLCHAIN_FILE), snap_bytes);
+    write_file(
+        &legacy_no_replacement.join("docs/delivery/sessions/first/step-1/rust-toolchain.toml"),
+        snap_bytes,
+    );
+    assert!(
+        check_toolchain_files(&legacy_no_replacement, false).is_err(),
+        "step-1 toolchain file without sibling snapshot replacement must fail"
+    );
+
+    let docs_stray = scratch_dir("docs-stray-toolchain");
+    write_file(&docs_stray.join(ROOT_TOOLCHAIN_FILE), snap_bytes);
+    write_file(
+        &docs_stray.join("docs/delivery/sessions/first/step-2/rust-toolchain.toml"),
+        snap_bytes,
+    );
+    let docs_errs = check_toolchain_files(&docs_stray, false)
+        .expect_err("stray step-2 toolchain file under docs/ must fail");
+    assert!(
+        docs_errs
+            .iter()
+            .any(|e| e.contains("docs/delivery/sessions/first/step-2/rust-toolchain.toml")),
+        "expected stray step-2 toolchain error, got: {docs_errs:?}"
+    );
 }

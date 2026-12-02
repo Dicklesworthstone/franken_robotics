@@ -51,6 +51,17 @@ pub const CERT_TOOLCHAIN_FILE: &str = "crates/frob-cert/rust-toolchain.toml";
 /// fallback (a) is recorded in `franken-stack.lock`).
 pub const WORKER_TOOLCHAIN_FILE: &str = "worker/rust-toolchain.toml";
 
+/// Grandfathered Rule-6 archive duplicate created by `N41-18` (commit `bc86de5d`) and
+/// superseded by its byte-identical sibling `rust-toolchain.snapshot.txt` in commit
+/// `05441290` (left on disk solely because Rule 6 forbids deleting files without explicit
+/// owner permission). Ignored only while the exact sibling snapshot exists and matches
+/// byte-for-byte; any modified or other `rust-toolchain.toml` under `docs/` still fails.
+pub const LEGACY_STEP1_TOOLCHAIN_SNAPSHOT: &str =
+    "docs/delivery/sessions/first/step-1/rust-toolchain.toml";
+
+const LEGACY_STEP1_TOOLCHAIN_REPLACEMENT: &str =
+    "docs/delivery/sessions/first/step-1/rust-toolchain.snapshot.txt";
+
 /// Repository-relative paths of optional justification registries cross-checked by
 /// [`validate_workspace_table_against_repo`].
 pub const ROUTES_NOT_TAKEN_PATH: &str = "registries/routes_not_taken.toml";
@@ -747,8 +758,23 @@ fn walk_toolchain_files(repo_root: &Path, dir: &Path, depth: usize, out: &mut Ve
         } else if name == ROOT_TOOLCHAIN_FILE
             && let Ok(rel) = path.strip_prefix(repo_root)
         {
-            out.push(normalize_rel_path(rel));
+            let rel_str = normalize_rel_path(rel);
+            if !is_superseded_legacy_step1_snapshot(repo_root, &rel_str) {
+                out.push(rel_str);
+            }
         }
+    }
+}
+
+fn is_superseded_legacy_step1_snapshot(repo_root: &Path, rel_str: &str) -> bool {
+    if rel_str != LEGACY_STEP1_TOOLCHAIN_SNAPSHOT {
+        return false;
+    }
+    let legacy = repo_root.join(LEGACY_STEP1_TOOLCHAIN_SNAPSHOT);
+    let replacement = repo_root.join(LEGACY_STEP1_TOOLCHAIN_REPLACEMENT);
+    match (fs::read(&legacy), fs::read(&replacement)) {
+        (Ok(a), Ok(b)) => !a.is_empty() && a == b,
+        _ => false,
     }
 }
 

@@ -9,34 +9,90 @@ An external number is a FACT about its source, never about FrankenRobotics. Ever
 | Kind | Sources |
 |---|---:|
 | `local` | 0 |
-| `public` | 0 |
+| `public` | 61 |
 | `reference` | 0 |
 | `plan-check` | 0 |
 | `machine` | 0 |
 | `planning-record` | 0 |
-| **Total** | **0** |
+| **Total** | **61** |
 
 ## Counts by Topic
 
-_None._
+| Topic | Sources |
+|---|---:|
+| `GPU toolchains, arithmetic and hardware` | 17 |
+| `Genesis, ManiSkill, Drake` | 8 |
+| `MuJoCo, MJX, MuJoCo Warp, Playground, mjlab` | 18 |
+| `Newton, Warp, Isaac Lab, Isaac Sim` | 18 |
 
 ## Counts by Effective Mark
 
 | Effective Mark | Readings | Sources (Weakest) |
 |---|---:|---:|
-| `P` | 0 | 0 |
-| `S` (incl. 0 raw `F`) | 0 | 0 |
+| `P` | 25 | 22 |
+| `S` (incl. 29 raw `F`) | 39 | 39 |
 | `R` | 0 | 0 |
 | `M` | 0 | 0 |
 | `U` | 0 | 0 |
 
 ## Unlocated Sources
 
-_None._
+- `SRC-PUB-002`: MuJoCo XML reference at 4.0.1
+- `SRC-PUB-003`: MuJoCo model-editing page
+- `SRC-PUB-014`: MuJoCo Warp 4.0.1 source at its release tag
+- `SRC-PUB-015`: MuJoCo Warp nightly benchmark
+- `SRC-PUB-025`: Newton 1.8.0 solver class documentation and test suite at the tag
+- `SRC-PUB-028`: Warp 1.19.0 at its tag
+- `SRC-PUB-034`: Isaac Lab 3.0.0 release notes, benchmark table and G1 configuration at the tag
+- `SRC-PUB-035`: Isaac Sim 6.2.0 documentation: the Warehouse Creator page and the agent-interface page
+- `SRC-PUB-036`: Isaac Sim community server package description
+- `SRC-PUB-041`: ManiSkill advanced.md at v3.0.1
+- `SRC-PUB-044`: Drake header at v1.58.0
+- `SRC-PUB-052`: Apple support page 128107
 
 ## Readings Requiring Re-Read Before Gate
 
-_None._
+### (unassigned)
+
+- `SRC-PUB-005` (mark `F`): MJX documentation reStructuredText source
+- `SRC-PUB-006` (mark `F`): MuJoCo Warp repository landing page
+- `SRC-PUB-007` (mark `F`): MuJoCo Warp documentation index
+- `SRC-PUB-009` (mark `F`): MuJoCo Warp documentation root
+- `SRC-PUB-010` (mark `F`): event trace, humanoid, 8,192 worlds
+- `SRC-PUB-011` (mark `F`): MuJoCo Warp pull request 1014
+- `SRC-PUB-012` (mark `F`): cold and cached compile times
+- `SRC-PUB-013` (mark `S`): MuJoCo Warp issue 562
+- `SRC-PUB-017` (mark `S`): MuJoCo Playground HTML paper
+- `SRC-PUB-019` (mark `F`): Newton repository landing page
+- `SRC-PUB-020` (mark `F`): Newton stable solvers index
+- `SRC-PUB-022` (mark `S`): Newton worlds concepts page
+- `SRC-PUB-023` (mark `S`): Newton 1.2.0 solvers API
+- `SRC-PUB-024` (mark `F`): closed unmerged on 2026-11-02
+- `SRC-PUB-026` (mark `S`): elsewhere
+- `SRC-PUB-027` (mark `F`): Warp deterministic execution guide
+- `SRC-PUB-029` (mark `F`): Isaac Lab paper abstract
+- `SRC-PUB-031` (mark `S`): reproducibility and determinism web page
+- `SRC-PUB-033` (mark `F`): multi-asset spawning how-to page
+- `SRC-PUB-037` (mark `F`): Genesis-world repository landing page
+- `SRC-PUB-038` (mark `S`): elsewhere
+- `SRC-PUB-039` (mark `F`): Genesis simulator analysis post
+- `SRC-PUB-040` (mark `S`): ManiSkill3 HTML paper
+- `SRC-PUB-042` (mark `F`): Drake release notes
+- `SRC-PUB-043` (mark `F`): arXiv:2110.10107 abstract
+- `SRC-PUB-045` (mark `F`): cudarc crate documentation
+- `SRC-PUB-046` (mark `F`): two tracks for writing GPU kernels in Rust
+- `SRC-PUB-047` (mark `F`): WWDC 2025 session 205
+- `SRC-PUB-048` (mark `S`): no control of single-precision rounding or subnormal handling
+- `SRC-PUB-050` (mark `F`): objc2-metal crate documentation
+- `SRC-PUB-051` (mark `F`): Apple M5 newsroom announcement
+- `SRC-PUB-053` (mark `F`): wgpu releases
+- `SRC-PUB-054` (mark `F`): Slang repository landing page
+- `SRC-PUB-056` (mark `S`): PMC7735315 article
+- `SRC-PUB-057` (mark `F`): Carpentier and Mansard RSS 2018 paper
+- `SRC-PUB-058` (mark `F`): Neuman et al. IROS 2019 paper
+- `SRC-PUB-059` (mark `F`): arXiv:2109.06976 PDF
+- `SRC-PUB-060` (mark `F`): Giftthaler et al. PDF
+- `SRC-PUB-061` (mark `F`): Rosa and Lynch PDF
 
 ## Recorded Archive Limits
 

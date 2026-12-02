@@ -1,0 +1,68 @@
+# Frozen plan-time bracket and reading marks for NAB-12 (Appendix H.3, first four topics).
+# Columns (tab-separated): source_id, topic, reading_index, bracket_id, bracket_mark, reading_mark, locator
+# Counts: 49 URLs (14, 13, 6, 16); 61 brackets (18, 18, 8, 17: 24 P, 29 F, 8 S); 64 readings (18, 20, 9, 17: 25 P, 29 F, 10 S).
+# A stronger mark in registries/sources.toml is accepted only with an append-only [[source.reread]] with result = "confirmed".
+SRC-PUB-001	MuJoCo, MJX, MuJoCo Warp, Playground, mjlab	0	B01	P	P	https://mujoco.readthedocs.io/en/latest/changelog.html
+SRC-PUB-002	MuJoCo, MJX, MuJoCo Warp, Playground, mjlab	0	B02	P	P	
+SRC-PUB-003	MuJoCo, MJX, MuJoCo Warp, Playground, mjlab	0	B03	P	P	
+SRC-PUB-004	MuJoCo, MJX, MuJoCo Warp, Playground, mjlab	0	B04	P	P	https://mujoco.readthedocs.io/en/latest/mjx.html
+SRC-PUB-005	MuJoCo, MJX, MuJoCo Warp, Playground, mjlab	0	B05	F	F	https://raw.githubusercontent.com/google-deepmind/mujoco/main/doc/mjx.rst
+SRC-PUB-006	MuJoCo, MJX, MuJoCo Warp, Playground, mjlab	0	B06	F	F	https://github.com/google-deepmind/mujoco_warp
+SRC-PUB-007	MuJoCo, MJX, MuJoCo Warp, Playground, mjlab	0	B07	F	F	https://mujoco.readthedocs.io/en/latest/mjwarp/index.html
+SRC-PUB-008	MuJoCo, MJX, MuJoCo Warp, Playground, mjlab	0	B08	P	P	https://mujoco.readthedocs.io/en/latest/_sources/mjwarp/index.rst.txt
+SRC-PUB-009	MuJoCo, MJX, MuJoCo Warp, Playground, mjlab	0	B09	F	F	https://mujoco.readthedocs.io/en/latest/mjwarp/
+SRC-PUB-010	MuJoCo, MJX, MuJoCo Warp, Playground, mjlab	0	B10	F	F	https://github.com/google-deepmind/mujoco_warp/pull/1119
+SRC-PUB-011	MuJoCo, MJX, MuJoCo Warp, Playground, mjlab	0	B11	F	F	https://github.com/google-deepmind/mujoco_warp/pull/1014
+SRC-PUB-012	MuJoCo, MJX, MuJoCo Warp, Playground, mjlab	0	B12	F	F	https://github.com/google-deepmind/mujoco_warp/pull/989
+SRC-PUB-013	MuJoCo, MJX, MuJoCo Warp, Playground, mjlab	0	B13	S	S	https://github.com/google-deepmind/mujoco_warp/issues/562
+SRC-PUB-014	MuJoCo, MJX, MuJoCo Warp, Playground, mjlab	0	B14	P	P	
+SRC-PUB-015	MuJoCo, MJX, MuJoCo Warp, Playground, mjlab	0	B15	P	P	
+SRC-PUB-016	MuJoCo, MJX, MuJoCo Warp, Playground, mjlab	0	B16	P	P	https://arxiv.org/abs/2502.08844
+SRC-PUB-017	MuJoCo, MJX, MuJoCo Warp, Playground, mjlab	0	B17	S	S	https://arxiv.org/html/2502.08844
+SRC-PUB-018	MuJoCo, MJX, MuJoCo Warp, Playground, mjlab	0	B18	P	P	https://mujocolab.github.io/mjlab/nightly/
+SRC-PUB-019	Newton, Warp, Isaac Lab, Isaac Sim	0	B19	F	F	https://github.com/newton-physics/newton
+SRC-PUB-020	Newton, Warp, Isaac Lab, Isaac Sim	0	B20	F	F	https://newton-physics.github.io/newton/stable/solvers/index.html
+SRC-PUB-021	Newton, Warp, Isaac Lab, Isaac Sim	0	B21	P	P	https://newton-physics.github.io/newton/latest/concepts/determinism.html
+SRC-PUB-021	Newton, Warp, Isaac Lab, Isaac Sim	1	B21	P	P	https://newton-physics.github.io/newton/latest/concepts/determinism.html
+SRC-PUB-022	Newton, Warp, Isaac Lab, Isaac Sim	0	B22	S	S	https://newton-physics.github.io/newton/latest/concepts/worlds.html
+SRC-PUB-023	Newton, Warp, Isaac Lab, Isaac Sim	0	B23	S	S	https://newton-physics.github.io/newton/1.2.0/api/newton_solvers.html
+SRC-PUB-024	Newton, Warp, Isaac Lab, Isaac Sim	0	B24	F	F	https://github.com/newton-physics/newton/pull/4312
+SRC-PUB-025	Newton, Warp, Isaac Lab, Isaac Sim	0	B25	P	P	
+SRC-PUB-026	Newton, Warp, Isaac Lab, Isaac Sim	0	B26	P	P	https://arxiv.org/html/2603.16536v1
+SRC-PUB-026	Newton, Warp, Isaac Lab, Isaac Sim	1	B26	P	S	https://arxiv.org/html/2603.16536v1
+SRC-PUB-027	Newton, Warp, Isaac Lab, Isaac Sim	0	B27	F	F	https://nvidia.github.io/warp/latest/user_guide/execution_and_performance/deterministic_execution.html
+SRC-PUB-028	Newton, Warp, Isaac Lab, Isaac Sim	0	B28	P	P	
+SRC-PUB-029	Newton, Warp, Isaac Lab, Isaac Sim	0	B29	F	F	https://arxiv.org/abs/2511.04831
+SRC-PUB-030	Newton, Warp, Isaac Lab, Isaac Sim	0	B30	P	P	https://docs.nvidia.com/isaaclab/isaac-lab/reproducibility-and-determinism.md
+SRC-PUB-031	Newton, Warp, Isaac Lab, Isaac Sim	0	B31	S	S	https://docs.nvidia.com/isaaclab/isaac-lab/reproducibility-and-determinism
+SRC-PUB-032	Newton, Warp, Isaac Lab, Isaac Sim	0	B32	P	P	https://docs.nvidia.com/isaaclab/isaac-lab/spawning-multiple-assets.md
+SRC-PUB-033	Newton, Warp, Isaac Lab, Isaac Sim	0	B33	F	F	https://isaac-sim.github.io/IsaacLab/main/source/how-to/multi_asset_spawning.html
+SRC-PUB-034	Newton, Warp, Isaac Lab, Isaac Sim	0	B34	P	P	
+SRC-PUB-035	Newton, Warp, Isaac Lab, Isaac Sim	0	B35	P	P	
+SRC-PUB-036	Newton, Warp, Isaac Lab, Isaac Sim	0	B36	P	P	
+SRC-PUB-037	Genesis, ManiSkill, Drake	0	B37	F	F	https://github.com/Genesis-Embodied-AI/genesis-world
+SRC-PUB-038	Genesis, ManiSkill, Drake	0	B38	P	P	https://raw.githubusercontent.com/Genesis-Embodied-AI/Genesis/main/README.md
+SRC-PUB-038	Genesis, ManiSkill, Drake	1	B38	P	S	https://raw.githubusercontent.com/Genesis-Embodied-AI/Genesis/main/README.md
+SRC-PUB-039	Genesis, ManiSkill, Drake	0	B39	F	F	https://stoneztao.substack.com/p/the-new-hyped-genesis-simulator-is
+SRC-PUB-040	Genesis, ManiSkill, Drake	0	B40	S	S	https://arxiv.org/html/2410.00425v2
+SRC-PUB-041	Genesis, ManiSkill, Drake	0	B41	P	P	
+SRC-PUB-042	Genesis, ManiSkill, Drake	0	B42	F	F	https://drake.mit.edu/release_notes/release_notes.html
+SRC-PUB-043	Genesis, ManiSkill, Drake	0	B43	F	F	https://arxiv.org/abs/2110.10107
+SRC-PUB-044	Genesis, ManiSkill, Drake	0	B44	P	P	
+SRC-PUB-045	GPU toolchains, arithmetic and hardware	0	B45	F	F	https://docs.rs/crate/cudarc/latest
+SRC-PUB-046	GPU toolchains, arithmetic and hardware	0	B46	F	F	https://developer.nvidia.com/blog/introducing-cuda-rust-two-tracks-for-writing-gpu-kernels/
+SRC-PUB-047	GPU toolchains, arithmetic and hardware	0	B47	F	F	https://developer.apple.com/videos/play/wwdc2025/205/
+SRC-PUB-048	GPU toolchains, arithmetic and hardware	0	B48	S	S	https://developer.apple.com/forums/thread/844598
+SRC-PUB-049	GPU toolchains, arithmetic and hardware	0	B49	P	P	https://developer.apple.com/documentation/metal/mtlstoragemode/shared.md
+SRC-PUB-050	GPU toolchains, arithmetic and hardware	0	B50	F	F	https://docs.rs/objc2-metal
+SRC-PUB-051	GPU toolchains, arithmetic and hardware	0	B51	F	F	https://www.apple.com/newsroom/2025/10/apple-unleashes-m5-the-next-big-leap-in-ai-performance-for-apple-silicon/
+SRC-PUB-052	GPU toolchains, arithmetic and hardware	0	B52	P	P	
+SRC-PUB-053	GPU toolchains, arithmetic and hardware	0	B53	F	F	https://github.com/gfx-rs/wgpu/releases
+SRC-PUB-054	GPU toolchains, arithmetic and hardware	0	B54	F	F	https://github.com/shader-slang/slang
+SRC-PUB-055	GPU toolchains, arithmetic and hardware	0	B55	P	P	https://eprints.maths.manchester.ac.uk/2629/1/cahi18.pdf
+SRC-PUB-056	GPU toolchains, arithmetic and hardware	0	B56	S	S	https://pmc.ncbi.nlm.nih.gov/articles/PMC7735315/
+SRC-PUB-057	GPU toolchains, arithmetic and hardware	0	B57	F	F	https://www.roboticsproceedings.org/rss14/p38.pdf
+SRC-PUB-058	GPU toolchains, arithmetic and hardware	0	B58	F	F	https://people.csail.mit.edu/devadas/pubs/iros2019.pdf
+SRC-PUB-059	GPU toolchains, arithmetic and hardware	0	B59	F	F	https://arxiv.org/pdf/2109.06976
+SRC-PUB-060	GPU toolchains, arithmetic and hardware	0	B60	F	F	https://arxiv.org/pdf/1709.03799
+SRC-PUB-061	GPU toolchains, arithmetic and hardware	0	B61	F	F	https://arxiv.org/pdf/2006.03785

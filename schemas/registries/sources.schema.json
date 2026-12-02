@@ -149,6 +149,10 @@
                   "type": "string",
                   "enum": ["P", "S", "F", "R", "M", "U"]
                 },
+                "version": {
+                  "type": "string",
+                  "default": ""
+                },
                 "covers": {
                   "type": "string",
                   "minLength": 1

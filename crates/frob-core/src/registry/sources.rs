@@ -349,6 +349,7 @@ pub fn reread_digest(source_id: &str, entry: &RereadEntry) -> String {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reading {
     pub mark: ReadingMark,
+    pub version: String,
     pub covers: String,
     pub supports: Vec<String>,
     pub figures: Vec<SourceFigure>,
@@ -1225,6 +1226,10 @@ pub fn parse_bytes(
             let mark_str = rfld
                 .require_str("mark")
                 .map_err(|e| SourceRegistryError::schema(file, e.to_string()))?;
+            let reading_version = rfld
+                .opt_str("version")
+                .map_err(|e| SourceRegistryError::schema(file, e.to_string()))?
+                .unwrap_or_default();
             let covers = rfld
                 .require_str("covers")
                 .map_err(|e| SourceRegistryError::schema(file, e.to_string()))?;
@@ -1257,6 +1262,7 @@ pub fn parse_bytes(
             let may_cite = compute_may_cite(kind, &id, &repo, mark, &rereads, opts);
             readings.push(Reading {
                 mark,
+                version: reading_version,
                 covers,
                 supports,
                 figures,

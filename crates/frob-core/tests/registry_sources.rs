@@ -615,9 +615,16 @@ locator = "tools/pilots/contact.py"
 
 #[test]
 fn negative_controls_and_round4_local_repo_rule() {
-    // 1. Live empty registries/sources.toml loads cleanly.
+    // 1. Live registries/sources.toml loads cleanly and carries populated records.
     let live = load(&repo_root().join("registries/sources.toml")).expect("live sources.toml loads");
-    assert!(live.is_empty());
+    assert!(
+        !live.is_empty(),
+        "live sources.toml should hold populated NAB-12+ records"
+    );
+    assert!(
+        live.get("SRC-PUB-001").is_some(),
+        "live sources.toml must include SRC-PUB-001"
+    );
 
     // 2. Bad mark "X" -> src.bad-mark.
     let bad_mark = format!(
@@ -733,4 +740,31 @@ repo = ""
         load(&write_temp_sources("tilde-local", &tilde_local)).is_ok(),
         "local record with empty repo and `~/` locator must be admitted (round-4 note #1)"
     );
+
+    // 7. Reading-level optional `version` parses cleanly (defaulting to `""` when omitted).
+    let versioned_readings = format!(
+        r#"{HEADER}
+[[source]]
+id = "SRC-PUB-021"
+kind = "public"
+topic = "Newton, Warp, Isaac Lab, Isaac Sim"
+title = "Newton determinism documentation"
+locator = "https://newton-physics.github.io/newton/latest/concepts/determinism.html"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "latest determinism page"
+
+  [[source.reading]]
+  mark = "P"
+  version = "1.8.0"
+  covers = "tag v1.8.0 per-solver table"
+"#
+    );
+    let reg_ver =
+        load(&write_temp_sources("reading-version", &versioned_readings)).expect("reading version");
+    let rec_ver = reg_ver.get("SRC-PUB-021").expect("SRC-PUB-021");
+    assert_eq!(rec_ver.readings[0].version, "");
+    assert_eq!(rec_ver.readings[1].version, "1.8.0");
 }

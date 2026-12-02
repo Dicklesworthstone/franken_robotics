@@ -1,8 +1,895 @@
 # Source register for FrankenRobotics (NAB-09, Appendix H).
-# Records are populated by NAB-11 through NAB-15.
+# Public incumbent-engine and GPU toolchain sources populated by NAB-12.
 schema = "frob.sources/1"
 read_on_default = "2026-11-21"
 local_root = "/Users/jemanuel/projects/"
+
+# ==============================================================================
+# Topic 1: MuJoCo, MJX, MuJoCo Warp, Playground, mjlab (14 URLs, 18 sources, 18 readings)
+# ==============================================================================
+
+[[source]]
+id = "SRC-PUB-001"
+kind = "public"
+topic = "MuJoCo, MJX, MuJoCo Warp, Playground, mjlab"
+title = "MuJoCo changelog"
+locator = "https://mujoco.readthedocs.io/en/latest/changelog.html"
+version = "4.0.1"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "P"
+  version = "4.0.1"
+  covers = "the 3.7.0 entry on electrical and thermal actuators"
+
+[[source]]
+id = "SRC-PUB-002"
+kind = "public"
+topic = "MuJoCo, MJX, MuJoCo Warp, Playground, mjlab"
+title = "MuJoCo XML reference at 4.0.1"
+locator = ""
+unlocated = true
+version = "4.0.1"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "P"
+  version = "4.0.1"
+  covers = "the energy-flag sentence and five sensors"
+
+[[source]]
+id = "SRC-PUB-003"
+kind = "public"
+topic = "MuJoCo, MJX, MuJoCo Warp, Playground, mjlab"
+title = "MuJoCo model-editing page"
+locator = ""
+unlocated = true
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "model-editing page"
+
+[[source]]
+id = "SRC-PUB-004"
+kind = "public"
+topic = "MuJoCo, MJX, MuJoCo Warp, Playground, mjlab"
+title = "MuJoCo MJX documentation page"
+locator = "https://mujoco.readthedocs.io/en/latest/mjx.html"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "CPU rates on an M3 Max and a 64-core 3995WX"
+  figures = [
+    { name = "CPU rates of the classic humanoid", value = "650 k steps/s on an M3 Max; 1.8 M steps/s on a 64-core 3995WX", unit = "steps/s", hardware = "CPU", how = "raw-text" }
+  ]
+
+[[source]]
+id = "SRC-PUB-005"
+kind = "public"
+topic = "MuJoCo, MJX, MuJoCo Warp, Playground, mjlab"
+title = "MuJoCo MJX documentation source (mjx.rst)"
+locator = "https://raw.githubusercontent.com/google-deepmind/mujoco/main/doc/mjx.rst"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "MJX documentation reStructuredText source"
+
+[[source]]
+id = "SRC-PUB-006"
+kind = "public"
+topic = "MuJoCo, MJX, MuJoCo Warp, Playground, mjlab"
+title = "MuJoCo Warp GitHub repository"
+locator = "https://github.com/google-deepmind/mujoco_warp"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "MuJoCo Warp repository landing page"
+
+[[source]]
+id = "SRC-PUB-007"
+kind = "public"
+topic = "MuJoCo, MJX, MuJoCo Warp, Playground, mjlab"
+title = "MuJoCo Warp documentation index (HTML)"
+locator = "https://mujoco.readthedocs.io/en/latest/mjwarp/index.html"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "MuJoCo Warp documentation index"
+
+[[source]]
+id = "SRC-PUB-008"
+kind = "public"
+topic = "MuJoCo, MJX, MuJoCo Warp, Playground, mjlab"
+title = "MuJoCo Warp documentation index source (index.rst.txt)"
+locator = "https://mujoco.readthedocs.io/en/latest/_sources/mjwarp/index.rst.txt"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "batched model fields, per-world assets, the determinism answer, the 60-degree-of-freedom note"
+
+[[source]]
+id = "SRC-PUB-009"
+kind = "public"
+topic = "MuJoCo, MJX, MuJoCo Warp, Playground, mjlab"
+title = "MuJoCo Warp documentation root"
+locator = "https://mujoco.readthedocs.io/en/latest/mjwarp/"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "MuJoCo Warp documentation root"
+
+[[source]]
+id = "SRC-PUB-010"
+kind = "public"
+topic = "MuJoCo, MJX, MuJoCo Warp, Playground, mjlab"
+title = "MuJoCo Warp pull request 1119"
+locator = "https://github.com/google-deepmind/mujoco_warp/pull/1119"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "event trace, humanoid, 8,192 worlds"
+  figures = [
+    { name = "Event trace of a humanoid step", value = "262 ns per world-step at 8,192 worlds: 53 ns in recursion stages, 124 ns in the solve, 38 ns in constraint construction", unit = "ns/world-step", hardware = "n/a", how = "raw-text" }
+  ]
+
+[[source]]
+id = "SRC-PUB-011"
+kind = "public"
+topic = "MuJoCo, MJX, MuJoCo Warp, Playground, mjlab"
+title = "MuJoCo Warp pull request 1014"
+locator = "https://github.com/google-deepmind/mujoco_warp/pull/1014"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "MuJoCo Warp pull request 1014"
+
+[[source]]
+id = "SRC-PUB-012"
+kind = "public"
+topic = "MuJoCo, MJX, MuJoCo Warp, Playground, mjlab"
+title = "MuJoCo Warp pull request 989"
+locator = "https://github.com/google-deepmind/mujoco_warp/pull/989"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "cold and cached compile times"
+  figures = [
+    { name = "Cold and cached kernel compile times", value = "about 96 s cold; under 1 s cached", unit = "s", hardware = "n/a", how = "raw-text" }
+  ]
+
+[[source]]
+id = "SRC-PUB-013"
+kind = "public"
+topic = "MuJoCo, MJX, MuJoCo Warp, Playground, mjlab"
+title = "MuJoCo Warp issue 562"
+locator = "https://github.com/google-deepmind/mujoco_warp/issues/562"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "S"
+  covers = "MuJoCo Warp issue 562"
+
+[[source]]
+id = "SRC-PUB-014"
+kind = "public"
+topic = "MuJoCo, MJX, MuJoCo Warp, Playground, mjlab"
+title = "MuJoCo Warp 4.0.1 source at its release tag"
+locator = ""
+unlocated = true
+version = "4.0.1"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "P"
+  version = "4.0.1"
+  covers = "`DynType.DCMOTOR` with a temperature state"
+
+[[source]]
+id = "SRC-PUB-015"
+kind = "public"
+topic = "MuJoCo, MJX, MuJoCo Warp, Playground, mjlab"
+title = "MuJoCo Warp nightly benchmark"
+locator = ""
+unlocated = true
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "2.55 M G1 world-steps/s at 8,192 worlds on an RTX 6000 Ada; 88.4 kB per G1 world"
+  figures = [
+    { name = "Humanoid (G1) physics throughput", value = "2.55 M world-steps/s at 8,192 worlds", unit = "M world-steps/s", hardware = "RTX 6000 Ada", how = "raw-text" },
+    { name = "Memory per humanoid world", value = "88.4 kB per G1 world", unit = "kB/world", hardware = "n/a", how = "raw-text" }
+  ]
+
+[[source]]
+id = "SRC-PUB-016"
+kind = "public"
+topic = "MuJoCo, MJX, MuJoCo Warp, Playground, mjlab"
+title = "MuJoCo Playground (arXiv:2502.08844)"
+locator = "https://arxiv.org/abs/2502.08844"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "three sentences from the PDF text; Fig. 13 rendered and read by eye, about ±20 s"
+  figures = [
+    { name = "Quadruped joystick training time", value = "about 410 s on one RTX 4090", unit = "s", hardware = "RTX 4090", how = "figure-by-eye", uncertainty = "± 20 s" }
+  ]
+
+[[source]]
+id = "SRC-PUB-017"
+kind = "public"
+topic = "MuJoCo, MJX, MuJoCo Warp, Playground, mjlab"
+title = "MuJoCo Playground HTML (arXiv:2502.08844)"
+locator = "https://arxiv.org/html/2502.08844"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "S"
+  covers = "MuJoCo Playground HTML paper"
+
+[[source]]
+id = "SRC-PUB-018"
+kind = "public"
+topic = "MuJoCo, MJX, MuJoCo Warp, Playground, mjlab"
+title = "mjlab nightly benchmark"
+locator = "https://mujocolab.github.io/mjlab/nightly/"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "raw page, updated 2026-11-21; RTX 5090, 4,096 environments"
+  figures = [
+    { name = "mjlab nightly figures", value = "at 4,096 environments", unit = "environments", hardware = "RTX 5090", how = "raw-text" }
+  ]
+
+# ==============================================================================
+# Topic 2: Newton, Warp, Isaac Lab, Isaac Sim (13 URLs, 18 sources, 20 readings)
+# ==============================================================================
+
+[[source]]
+id = "SRC-PUB-019"
+kind = "public"
+topic = "Newton, Warp, Isaac Lab, Isaac Sim"
+title = "Newton physics GitHub repository"
+locator = "https://github.com/newton-physics/newton"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "Newton repository landing page"
+
+[[source]]
+id = "SRC-PUB-020"
+kind = "public"
+topic = "Newton, Warp, Isaac Lab, Isaac Sim"
+title = "Newton stable solvers documentation"
+locator = "https://newton-physics.github.io/newton/stable/solvers/index.html"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "Newton stable solvers index"
+
+[[source]]
+id = "SRC-PUB-021"
+kind = "public"
+topic = "Newton, Warp, Isaac Lab, Isaac Sim"
+title = "Newton determinism documentation"
+locator = "https://newton-physics.github.io/newton/latest/concepts/determinism.html"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "latest determinism concepts page"
+
+  [[source.reading]]
+  mark = "P"
+  version = "1.8.0"
+  covers = "tag v1.8.0 determinism page with its per-solver table"
+
+[[source]]
+id = "SRC-PUB-022"
+kind = "public"
+topic = "Newton, Warp, Isaac Lab, Isaac Sim"
+title = "Newton worlds documentation"
+locator = "https://newton-physics.github.io/newton/latest/concepts/worlds.html"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "S"
+  covers = "Newton worlds concepts page"
+
+[[source]]
+id = "SRC-PUB-023"
+kind = "public"
+topic = "Newton, Warp, Isaac Lab, Isaac Sim"
+title = "Newton 1.2.0 solvers API documentation"
+locator = "https://newton-physics.github.io/newton/1.2.0/api/newton_solvers.html"
+version = "1.2.0"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "S"
+  version = "1.2.0"
+  covers = "Newton 1.2.0 solvers API"
+
+[[source]]
+id = "SRC-PUB-024"
+kind = "public"
+topic = "Newton, Warp, Isaac Lab, Isaac Sim"
+title = "Newton pull request 4312"
+locator = "https://github.com/newton-physics/newton/pull/4312"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "closed unmerged on 2026-11-02"
+  figures = [
+    { name = "A Newton pull request", value = "closed unmerged on 2026-11-02", hardware = "n/a", how = "raw-text" }
+  ]
+
+[[source]]
+id = "SRC-PUB-025"
+kind = "public"
+topic = "Newton, Warp, Isaac Lab, Isaac Sim"
+title = "Newton 1.8.0 solver class documentation and test suite at the tag"
+locator = ""
+unlocated = true
+version = "1.8.0"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "P"
+  version = "1.8.0"
+  covers = "Newton 1.8.0 solver class documentation and test suite at the tag"
+
+[[source]]
+id = "SRC-PUB-026"
+kind = "public"
+topic = "Newton, Warp, Isaac Lab, Isaac Sim"
+title = "Mixed-batch solver paper (arXiv:2603.16536v1)"
+locator = "https://arxiv.org/html/2603.16536v1"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "abstract and Table A.5"
+  figures = [
+    { name = "Mixed batch of three body plans", value = "Table A.5", hardware = "n/a", how = "raw-text" }
+  ]
+
+  [[source.reading]]
+  mark = "S"
+  covers = "elsewhere"
+
+[[source]]
+id = "SRC-PUB-027"
+kind = "public"
+topic = "Newton, Warp, Isaac Lab, Isaac Sim"
+title = "NVIDIA Warp deterministic execution user guide"
+locator = "https://nvidia.github.io/warp/latest/user_guide/execution_and_performance/deterministic_execution.html"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "Warp deterministic execution guide"
+
+[[source]]
+id = "SRC-PUB-028"
+kind = "public"
+topic = "Newton, Warp, Isaac Lab, Isaac Sim"
+title = "Warp 1.19.0 at its tag"
+locator = ""
+unlocated = true
+version = "1.19.0"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "P"
+  version = "1.19.0"
+  covers = "Warp 1.19.0 source at its release tag"
+
+[[source]]
+id = "SRC-PUB-029"
+kind = "public"
+topic = "Newton, Warp, Isaac Lab, Isaac Sim"
+title = "Isaac Lab (arXiv:2511.04831)"
+locator = "https://arxiv.org/abs/2511.04831"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "Isaac Lab paper abstract"
+
+[[source]]
+id = "SRC-PUB-030"
+kind = "public"
+topic = "Newton, Warp, Isaac Lab, Isaac Sim"
+title = "Isaac Lab reproducibility and determinism (Markdown)"
+locator = "https://docs.nvidia.com/isaaclab/isaac-lab/reproducibility-and-determinism.md"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "reproducibility and determinism markdown documentation"
+
+[[source]]
+id = "SRC-PUB-031"
+kind = "public"
+topic = "Newton, Warp, Isaac Lab, Isaac Sim"
+title = "Isaac Lab reproducibility and determinism (HTML)"
+locator = "https://docs.nvidia.com/isaaclab/isaac-lab/reproducibility-and-determinism"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "S"
+  covers = "reproducibility and determinism web page"
+
+[[source]]
+id = "SRC-PUB-032"
+kind = "public"
+topic = "Newton, Warp, Isaac Lab, Isaac Sim"
+title = "Isaac Lab spawning multiple assets (Markdown)"
+locator = "https://docs.nvidia.com/isaaclab/isaac-lab/spawning-multiple-assets.md"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "spawning multiple assets markdown documentation"
+
+[[source]]
+id = "SRC-PUB-033"
+kind = "public"
+topic = "Newton, Warp, Isaac Lab, Isaac Sim"
+title = "Isaac Lab multi-asset spawning how-to"
+locator = "https://isaac-sim.github.io/IsaacLab/main/source/how-to/multi_asset_spawning.html"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "multi-asset spawning how-to page"
+
+[[source]]
+id = "SRC-PUB-034"
+kind = "public"
+topic = "Newton, Warp, Isaac Lab, Isaac Sim"
+title = "Isaac Lab 3.0.0 release notes, benchmark table and G1 configuration at the tag"
+locator = ""
+unlocated = true
+version = "3.0.0"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "P"
+  version = "3.0.0"
+  covers = "release notes, benchmark table and G1 configuration at the tag"
+
+[[source]]
+id = "SRC-PUB-035"
+kind = "public"
+topic = "Newton, Warp, Isaac Lab, Isaac Sim"
+title = "Isaac Sim 6.2.0 documentation: the Warehouse Creator page and the agent-interface page"
+locator = ""
+unlocated = true
+version = "6.2.0"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "P"
+  version = "6.2.0"
+  covers = "the Warehouse Creator page and the agent-interface page"
+
+[[source]]
+id = "SRC-PUB-036"
+kind = "public"
+topic = "Newton, Warp, Isaac Lab, Isaac Sim"
+title = "Isaac Sim community server package description"
+locator = ""
+unlocated = true
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "searched for budget, quota, provenance and refusal terms"
+
+# ==============================================================================
+# Topic 3: Genesis, ManiSkill, Drake (6 URLs, 8 sources, 9 readings)
+# ==============================================================================
+
+[[source]]
+id = "SRC-PUB-037"
+kind = "public"
+topic = "Genesis, ManiSkill, Drake"
+title = "Genesis-world GitHub repository"
+locator = "https://github.com/Genesis-Embodied-AI/genesis-world"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "Genesis-world repository landing page"
+
+[[source]]
+id = "SRC-PUB-038"
+kind = "public"
+topic = "Genesis, ManiSkill, Drake"
+title = "Genesis README"
+locator = "https://raw.githubusercontent.com/Genesis-Embodied-AI/Genesis/main/README.md"
+version = "1.4.7"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "P"
+  version = "1.4.7"
+  covers = "three README sentences"
+
+  [[source.reading]]
+  mark = "S"
+  covers = "elsewhere"
+
+[[source]]
+id = "SRC-PUB-039"
+kind = "public"
+topic = "Genesis, ManiSkill, Drake"
+title = "Stone Tao Substack post on Genesis simulator"
+locator = "https://stoneztao.substack.com/p/the-new-hyped-genesis-simulator-is"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "Genesis simulator analysis post"
+
+[[source]]
+id = "SRC-PUB-040"
+kind = "public"
+topic = "Genesis, ManiSkill, Drake"
+title = "ManiSkill3 (arXiv:2410.00425v2)"
+locator = "https://arxiv.org/html/2410.00425v2"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "S"
+  covers = "ManiSkill3 HTML paper"
+
+[[source]]
+id = "SRC-PUB-041"
+kind = "public"
+topic = "Genesis, ManiSkill, Drake"
+title = "ManiSkill advanced.md at v3.0.1"
+locator = ""
+unlocated = true
+version = "3.0.1"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "P"
+  version = "3.0.1"
+  covers = "advanced.md at v3.0.1"
+
+[[source]]
+id = "SRC-PUB-042"
+kind = "public"
+topic = "Genesis, ManiSkill, Drake"
+title = "Drake release notes"
+locator = "https://drake.mit.edu/release_notes/release_notes.html"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "Drake release notes"
+
+[[source]]
+id = "SRC-PUB-043"
+kind = "public"
+topic = "Genesis, ManiSkill, Drake"
+title = "Drake contact solver paper (arXiv:2110.10107)"
+locator = "https://arxiv.org/abs/2110.10107"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "arXiv:2110.10107 abstract"
+
+[[source]]
+id = "SRC-PUB-044"
+kind = "public"
+topic = "Genesis, ManiSkill, Drake"
+title = "Drake header at v1.58.0"
+locator = ""
+unlocated = true
+version = "1.58.0"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "P"
+  version = "1.58.0"
+  covers = "Drake header at v1.58.0"
+
+# ==============================================================================
+# Topic 4: GPU toolchains, arithmetic and hardware (16 URLs, 17 sources, 17 readings)
+# ==============================================================================
+
+[[source]]
+id = "SRC-PUB-045"
+kind = "public"
+topic = "GPU toolchains, arithmetic and hardware"
+title = "cudarc crate documentation"
+locator = "https://docs.rs/crate/cudarc/latest"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "cudarc crate documentation"
+
+[[source]]
+id = "SRC-PUB-046"
+kind = "public"
+topic = "GPU toolchains, arithmetic and hardware"
+title = "NVIDIA blog: Introducing CUDA Rust"
+locator = "https://developer.nvidia.com/blog/introducing-cuda-rust-two-tracks-for-writing-gpu-kernels/"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "two tracks for writing GPU kernels in Rust"
+
+[[source]]
+id = "SRC-PUB-047"
+kind = "public"
+topic = "GPU toolchains, arithmetic and hardware"
+title = "Apple WWDC 2025 session 205"
+locator = "https://developer.apple.com/videos/play/wwdc2025/205/"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "WWDC 2025 session 205"
+
+[[source]]
+id = "SRC-PUB-048"
+kind = "public"
+topic = "GPU toolchains, arithmetic and hardware"
+title = "Apple developer forum thread 844598"
+locator = "https://developer.apple.com/forums/thread/844598"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "S"
+  covers = "no control of single-precision rounding or subnormal handling"
+  figures = [
+    { name = "Metal single-precision arithmetic", value = "no control of rounding or subnormal handling", hardware = "n/a", how = "raw-text" }
+  ]
+
+[[source]]
+id = "SRC-PUB-049"
+kind = "public"
+topic = "GPU toolchains, arithmetic and hardware"
+title = "Apple Metal MTLStorageMode.shared documentation"
+locator = "https://developer.apple.com/documentation/metal/mtlstoragemode/shared.md"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "MTLStorageMode.shared documentation"
+
+[[source]]
+id = "SRC-PUB-050"
+kind = "public"
+topic = "GPU toolchains, arithmetic and hardware"
+title = "objc2-metal crate documentation"
+locator = "https://docs.rs/objc2-metal"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "objc2-metal crate documentation"
+
+[[source]]
+id = "SRC-PUB-051"
+kind = "public"
+topic = "GPU toolchains, arithmetic and hardware"
+title = "Apple Newsroom: Apple unleashes M5"
+locator = "https://www.apple.com/newsroom/2025/10/apple-unleashes-m5-the-next-big-leap-in-ai-performance-for-apple-silicon/"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "Apple M5 newsroom announcement"
+
+[[source]]
+id = "SRC-PUB-052"
+kind = "public"
+topic = "GPU toolchains, arithmetic and hardware"
+title = "Apple support page 128107"
+locator = ""
+unlocated = true
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "the memory-bandwidth figure for this chip configuration"
+  figures = [
+    { name = "Memory bandwidth of this chip configuration", value = "as stated on the page", hardware = "Apple M5 family", how = "raw-text" }
+  ]
+
+[[source]]
+id = "SRC-PUB-053"
+kind = "public"
+topic = "GPU toolchains, arithmetic and hardware"
+title = "wgpu GitHub releases"
+locator = "https://github.com/gfx-rs/wgpu/releases"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "wgpu releases"
+
+[[source]]
+id = "SRC-PUB-054"
+kind = "public"
+topic = "GPU toolchains, arithmetic and hardware"
+title = "Slang shading language GitHub repository"
+locator = "https://github.com/shader-slang/slang"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "Slang repository landing page"
+
+[[source]]
+id = "SRC-PUB-055"
+kind = "public"
+topic = "GPU toolchains, arithmetic and hardware"
+title = "Carson and Higham, three-precision iterative refinement"
+locator = "https://eprints.maths.manchester.ac.uk/2629/1/cahi18.pdf"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "three-precision iterative refinement PDF"
+
+[[source]]
+id = "SRC-PUB-056"
+kind = "public"
+topic = "GPU toolchains, arithmetic and hardware"
+title = "PMC7735315"
+locator = "https://pmc.ncbi.nlm.nih.gov/articles/PMC7735315/"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "S"
+  covers = "PMC7735315 article"
+
+[[source]]
+id = "SRC-PUB-057"
+kind = "public"
+topic = "GPU toolchains, arithmetic and hardware"
+title = "Carpentier and Mansard (RSS 2018)"
+locator = "https://www.roboticsproceedings.org/rss14/p38.pdf"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "Carpentier and Mansard RSS 2018 paper"
+
+[[source]]
+id = "SRC-PUB-058"
+kind = "public"
+topic = "GPU toolchains, arithmetic and hardware"
+title = "Neuman et al. (IROS 2019)"
+locator = "https://people.csail.mit.edu/devadas/pubs/iros2019.pdf"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "Neuman et al. IROS 2019 paper"
+
+[[source]]
+id = "SRC-PUB-059"
+kind = "public"
+topic = "GPU toolchains, arithmetic and hardware"
+title = "arXiv:2109.06976"
+locator = "https://arxiv.org/pdf/2109.06976"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "arXiv:2109.06976 PDF"
+
+[[source]]
+id = "SRC-PUB-060"
+kind = "public"
+topic = "GPU toolchains, arithmetic and hardware"
+title = "Giftthaler et al. (arXiv:1709.03799)"
+locator = "https://arxiv.org/pdf/1709.03799"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "Giftthaler et al. PDF"
+
+[[source]]
+id = "SRC-PUB-061"
+kind = "public"
+topic = "GPU toolchains, arithmetic and hardware"
+title = "Rosa and Lynch (arXiv:2006.03785)"
+locator = "https://arxiv.org/pdf/2006.03785"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "Rosa and Lynch PDF"
 
 [history]
 reread_digests = []

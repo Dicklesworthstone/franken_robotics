@@ -334,7 +334,21 @@ pub fn validate_workspace(root: &Path) -> Result<Vec<RegistryFinding>, String> {
             }
         };
 
+        let thesis_calc_rel = "crates/frob-conformance/src/thesis/calc.rs";
+        let thesis_mod_rel = "crates/frob-conformance/src/thesis/mod.rs";
+        let thesis_fns = match (
+            fs::read_to_string(root.join(thesis_calc_rel)),
+            fs::read_to_string(root.join(thesis_mod_rel)),
+        ) {
+            (Ok(calc_txt), Ok(mod_txt)) => collect_defined_fns(&calc_txt, true)
+                .into_iter()
+                .filter(|name| mod_txt.contains(name.as_str()))
+                .collect::<BTreeSet<_>>(),
+            _ => BTreeSet::new(),
+        };
+
         let expected_prefix = format!("frob_conformance::compendium::{}::", spec.slug);
+        let thesis_prefix = "frob_conformance::thesis::";
         let mut seen_names = BTreeSet::new();
         for row in &sec.rows {
             if !seen_names.insert(row.name.clone()) {
@@ -345,17 +359,23 @@ pub fn validate_workspace(root: &Path) -> Result<Vec<RegistryFinding>, String> {
                     detail: format!("duplicate row name `{}`", row.name),
                 });
             }
-            match row.oracle.strip_prefix(&expected_prefix) {
-                Some(fn_name) if !fn_name.is_empty() && oracle_fns.contains(fn_name) => {}
-                _ => findings.push(RegistryFinding {
+            let oracle_ok = if let Some(fn_name) = row.oracle.strip_prefix(&expected_prefix) {
+                !fn_name.is_empty() && oracle_fns.contains(fn_name)
+            } else if let Some(fn_name) = row.oracle.strip_prefix(thesis_prefix) {
+                !fn_name.is_empty() && thesis_fns.contains(fn_name)
+            } else {
+                false
+            };
+            if !oracle_ok {
+                findings.push(RegistryFinding {
                     section: spec.id.into(),
                     row: row.name.clone(),
                     rule: "compendium.oracle-unresolved".into(),
                     detail: format!(
-                        "oracle `{}` does not resolve to a `pub fn` in {}",
-                        row.oracle, spec.oracle_rel
+                        "oracle `{}` does not resolve to a `pub fn` in {} or {}",
+                        row.oracle, spec.oracle_rel, thesis_calc_rel
                     ),
-                }),
+                });
             }
             if row.tests.is_empty() {
                 findings.push(RegistryFinding {

@@ -41,10 +41,8 @@ fn copy_d1_to_scratch(src_root: &Path, dst_root: &Path) {
         "crates/frob-conformance/src/compendium/d1.rs",
         "crates/frob-conformance/tests/compendium_d1.rs",
     ] {
-        let content = fs::read(src_root.join(rel))
-            .unwrap_or_else(|e| panic!("read {rel}: {e}"));
-        fs::write(dst_root.join(rel), content)
-            .unwrap_or_else(|e| panic!("write {rel}: {e}"));
+        let content = fs::read(src_root.join(rel)).unwrap_or_else(|e| panic!("read {rel}: {e}"));
+        fs::write(dst_root.join(rel), content).unwrap_or_else(|e| panic!("write {rel}: {e}"));
     }
 }
 
@@ -53,7 +51,9 @@ fn rows_resolve_oracle_test_and_control() {
     let root = registry::workspace_root().expect("locate workspace root");
     let sections = registry::load_present_sections(&root).expect("load compendium sections");
     assert!(
-        sections.iter().any(|(spec, sec)| spec.id == "D.1" && sec.rows.len() == 21),
+        sections
+            .iter()
+            .any(|(spec, sec)| spec.id == "D.1" && sec.rows.len() == 21),
         "expected section D.1 with 21 rows"
     );
 
@@ -183,6 +183,47 @@ fn unresolved_oracle_path_fails() {
 }
 
 #[test]
+fn d9_thesis_oracle_resolution_and_unresolved_fails() {
+    let root = registry::workspace_root().expect("locate workspace root");
+    let ws = scratch_workspace("d9_thesis_oracle");
+    fs::create_dir_all(ws.join("crates/frob-conformance/src/thesis")).expect("mkdir src/thesis");
+    for rel in [
+        "registries/compendium/d9.toml",
+        "crates/frob-conformance/src/compendium/d9.rs",
+        "crates/frob-conformance/tests/compendium_d9.rs",
+        "crates/frob-conformance/src/thesis/calc.rs",
+        "crates/frob-conformance/src/thesis/mod.rs",
+    ] {
+        let content = fs::read(root.join(rel)).unwrap_or_else(|e| panic!("read {rel}: {e}"));
+        fs::write(ws.join(rel), content).unwrap_or_else(|e| panic!("write {rel}: {e}"));
+    }
+
+    let ok_findings = validate_workspace(&ws).expect("validate pristine d9 scratch");
+    assert!(
+        ok_findings.is_empty(),
+        "expected pristine D.9 workspace with thesis:: oracles to validate cleanly, got: {ok_findings:?}"
+    );
+
+    let d9_path = ws.join("registries/compendium/d9.toml");
+    let raw = fs::read_to_string(&d9_path).expect("read scratch d9.toml");
+    let mutated = raw.replacen(
+        "oracle = \"frob_conformance::thesis::general_bound\"",
+        "oracle = \"frob_conformance::thesis::nonexistent_thesis_fn\"",
+        1,
+    );
+    assert_ne!(raw, mutated, "plant must mutate thesis oracle path");
+    fs::write(&d9_path, mutated).expect("write mutated d9.toml");
+
+    let bad_findings = validate_workspace(&ws).expect("validate mutated d9 scratch");
+    assert!(
+        bad_findings
+            .iter()
+            .any(|f| f.rule == "compendium.oracle-unresolved"),
+        "expected compendium.oracle-unresolved on bad thesis:: oracle, got: {bad_findings:?}"
+    );
+}
+
+#[test]
 fn doc_matches_registry() {
     let root = registry::workspace_root().expect("locate workspace root");
     let expected = render_compendium_doc(&root).expect("render compendium doc");
@@ -214,9 +255,14 @@ fn doc_matches_registry() {
         "expected explicit compendium-only summary line for D.3"
     );
     assert!(
-        committed.contains(
-            "Rows marked `Estimated` in D.3: Squeeze film, Pressure–sinkage and shear."
-        ),
+        committed
+            .contains("Rows marked `Estimated` in D.3: Squeeze film, Pressure–sinkage and shear."),
         "expected explicit Estimated summary line for D.3"
+    );
+    assert!(
+        committed.contains(
+            "Rows marked `compendium-only` in D.9: Restricted mean time and the ratio, Completion cap, Rate ratio, Smallest suite for a population claim, Recovery ratio, General speed-up bound, Engine-only ceiling, One design per turn, Compute per decision, Padding overhead, Bucket bounds, Mixing ratio, Units of throughput, Scene memory."
+        ),
+        "expected explicit compendium-only summary line for all 14 rows of D.9"
     );
 }

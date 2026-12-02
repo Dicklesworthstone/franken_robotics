@@ -152,6 +152,27 @@ Rows marked `compendium-only` in D.8: Error budget for retries, Race correction,
 
 Rows marked `Estimated` in D.8: Splitting variance.
 
+## D.9 Time to an answer, speed-up bounds and capacity (14 rows)
+
+| Row | Statement | Used in | Validity | Oracle | Tests | Negative control | Carried by | Arithmetic |
+|---|---|---|---|---|---|---|---|---|
+| Restricted mean time and the ratio | RMT = E[min(T, H)] at a common deadline H; R = E[min(T_rival, H)] ÷ E[min(T_frob, H)] | §2.1, §39.20 | An unresolved mission costs H; cold and warm runs are separate results | `frob_conformance::compendium::d9::restricted_mean_time_and_ratio` | `d9_rmt_example_30`, `d9_unresolved_costs_h` | `d9_nc_rmt_drops_unresolved` | compendium-only | exact-rational |
+| Completion cap | If the candidate misses a fraction q of deadlines then R ≤ 1/q, because its restricted mean time is at least q·H and the rival's at most H | §2.1, §39.20 | Holds for any rival | `frob_conformance::thesis::completion_cap` | `d9_completion_cap` | `d9_nc_completion_cap_exceeded` | compendium-only | exact-rational |
+| Rate ratio | R_rate = (accepted_frob ÷ makespan_frob) ÷ (accepted_rival ÷ makespan_rival). It is a different estimand from the restricted-time ratio: 9.677 against 10.081 on the 25-mission case of the ten-fold chapter | §39.20 | The word ten-fold attaches to the restricted-time ratio only | `frob_conformance::compendium::d9::rate_ratio` | `d9_rate_ratio_differs_from_rmt_ratio` | `d9_nc_rate_ratio_as_rmt` | compendium-only | exact-rational |
+| Smallest suite for a population claim | A distribution-free procedure at one-sided level α can certify R ≥ 10 on n independent mission families only if (10/11)ⁿ ≤ α, so n ≥ ln(1/α)/ln(1.1): 32 at α = 0.05, 46 at 0.0125, 49 at 0.01 | §39.22 | With fewer families the result is a finite-suite result, with no population wording | `frob_conformance::compendium::d9::smallest_suite_for_population_claim` | `d9_suite_sizes_32_46_49` | `d9_nc_population_claim_24_families` | compendium-only | exact-rational |
+| Recovery ratio | r_T = (T_B − T_W)/(T_B − T_F), and r_C likewise for compute, for the declared incumbent B, the composed incumbent W and this system F. If T_F = 0.10·T_B then r_T ≥ 0.8 exactly when T_W ≤ 0.28·T_B | §2.3, §39.20 | Defined when F beats B on that measure | `frob_conformance::compendium::d9::recovery_ratio` | `d9_recovery_ratio_28_percent` | `d9_nc_recovery_ratio_non_beating` | compendium-only | exact-rational |
+| General speed-up bound | If a fraction f of matched wall time is improved by a factor r with relative overhead h, the speed-up is at most 1/(1 − f + f/r + h); as r → ∞ it tends to 1/(1 − f + h) | §2.1, §9 D-10, §36.2 | Serial cost model on the strongest baseline's critical path; a pruning ratio is never multiplied by a speed-up measured on work already removed | `frob_conformance::thesis::general_bound` | `d9_speedup_bound_values_and_limits`, `d9_pilot_ceiling_1_46` | `d9_nc_overlapping_partial_speedups` | compendium-only | exact-rational |
+| Engine-only ceiling | An infinitely fast environment step speeds training by at most 1/(1 − s), s the step's share of training time | §2.1, §36.2 | Fixed sample count | `frob_conformance::thesis::step_share_ceiling` | `d9_engine_only_ceiling` | `d9_nc_engine_only_above_ceiling` | compendium-only | exact-rational |
+| One design per turn | With agent latency t in both arms and training time T_train in the rival, deciding one design per turn gains at most (T_train + t)/t | §2.1 | Even at zero compute on this side | `frob_conformance::thesis::turn_cap` | `d9_one_design_per_turn` | `d9_nc_one_design_per_turn_exceeded` | compendium-only | exact-rational |
+| Compute per decision | C ÷ (c + c_T·f), with C the rival's cost per trained candidate, c the cheap rung, c_T the training rung and f the trained fraction | §2.1 | At f = 0 the ceiling is C/c | `frob_conformance::thesis::compute_per_decision` | `d9_compute_per_decision` | `d9_nc_compute_per_decision_exceeded` | compendium-only | exact-rational |
+| Padding overhead | For work scaling as Lᵖ, a cohort padded to L_max has overhead Ω_p = L_maxᵖ/E[Lᵖ] with 1/r ≤ Ω_p ≤ r⁻ᵖ, r = E[L]/L_max, for 1 ≤ p ≤ 3 | §17.5, §17.14 | Lower bound from Lᵖ ≤ L_maxᵖ⁻¹·L; upper bound from Jensen's inequality | `frob_conformance::compendium::d9::padding_overhead` | `d9_padding_bounds_exhaustive`, `d9_padding_example_1_6` | `d9_nc_padding_cubic_as_linear` | compendium-only | exact-rational |
+| Bucket bounds | A bucket ratio q caps overhead inside a bucket at q for linear stages and q³ for cubic ones; a finer plan with B buckets wins when N·τ·(Ω − Ω_b) > (B − 1)·c_L | §17.5, §17.14 | τ the unpadded cost of a world-step, c_L the launch overhead of one step plan per step | `frob_conformance::compendium::d9::bucket_bounds` | `d9_bucket_caps_and_breakeven` | `d9_nc_more_buckets_always_better` | compendium-only | exact-rational |
+| Mixing ratio | Against D designs run one after another with W worlds each, a mixed batch gains D·(c_L + W·τ)/(c_L + Ω·D·W·τ) per step | §17.5, §36.4 | The weakest fair comparator; the gain is occupancy and vanishes near a thousand worlds per design | `frob_conformance::compendium::d9::mixing_ratio` | `d9_mixing_ratio_limits` | `d9_nc_mixing_always_faster` | compendium-only | exact-rational |
+| Units of throughput | An env-step is d world-steps, with d the control period divided by h; env-steps/s = world-steps/s ÷ d; a world-second is 1/h world-steps | §36.4, §36.5 | The two units are never mixed in one row | `frob_conformance::compendium::d9::units_of_throughput` | `d9_units_of_throughput` | `d9_nc_mixed_throughput_units` | compendium-only | exact-rational |
+| Scene memory | Samples = volume/spacing³; bytes = 2 × samples at 16 bits | §21.11 | Dense field; a narrow band saves a factor of one to five at 2 cm | `frob_conformance::compendium::d9::scene_memory` | `d9_scene_memory_75_mb` | `d9_nc_narrow_band_quoted_as_dense` | compendium-only | exact-rational |
+
+Rows marked `compendium-only` in D.9: Restricted mean time and the ratio, Completion cap, Rate ratio, Smallest suite for a population claim, Recovery ratio, General speed-up bound, Engine-only ceiling, One design per turn, Compute per decision, Padding overhead, Bucket bounds, Mixing ratio, Units of throughput, Scene memory.
+
 ## D.10 Structure and life (4 rows)
 
 | Row | Statement | Used in | Validity | Oracle | Tests | Negative control | Carried by | Arithmetic |
@@ -165,4 +186,4 @@ Rows marked `Estimated` in D.10: Cumulative fatigue damage.
 
 ## Pending sections
 
-Sections not yet landed: D.2, D.9.
+Sections not yet landed: D.2.

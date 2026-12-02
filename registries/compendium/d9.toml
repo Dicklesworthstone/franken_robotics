@@ -1,0 +1,167 @@
+# Mathematics compendium section D.9: Time to an answer, speed-up bounds and capacity (bead N12-49).
+#
+# Exact mathematical formulas, validity domains, oracle entry points, law tests,
+# and negative controls for Appendix D.9, §2, §17.5, §36, §39, D-10, and BET-13.
+# Five rows point directly to the single-implementation thesis calculators of N00-17
+# (`frob_conformance::thesis::*`); the nine other rows live in `compendium::d9`.
+# Validated by crates/frob-conformance/tests/compendium_registry.rs and rendered
+# into docs/math/compendium.md by examples/compendium_doc.rs.
+
+schema = "frob.compendium.section/1"
+section = "D.9"
+title = "Time to an answer, speed-up bounds and capacity"
+expected_rows = 14
+
+[[row]]
+name = "Restricted mean time and the ratio"
+statement = "RMT = E[min(T, H)] at a common deadline H; R = E[min(T_rival, H)] ÷ E[min(T_frob, H)]"
+validity = "An unresolved mission costs H; cold and warm runs are separate results"
+used_in = ["§2.1", "§39.20"]
+oracle = "frob_conformance::compendium::d9::restricted_mean_time_and_ratio"
+tests = ["d9_rmt_example_30", "d9_unresolved_costs_h"]
+negative_control = "d9_nc_rmt_drops_unresolved"
+carried_by = ["compendium-only"]
+arithmetic = "exact-rational"
+
+[[row]]
+name = "Completion cap"
+statement = "If the candidate misses a fraction q of deadlines then R ≤ 1/q, because its restricted mean time is at least q·H and the rival's at most H"
+validity = "Holds for any rival"
+used_in = ["§2.1", "§39.20"]
+oracle = "frob_conformance::thesis::completion_cap"
+tests = ["d9_completion_cap"]
+negative_control = "d9_nc_completion_cap_exceeded"
+carried_by = ["compendium-only"]
+arithmetic = "exact-rational"
+
+[[row]]
+name = "Rate ratio"
+statement = "R_rate = (accepted_frob ÷ makespan_frob) ÷ (accepted_rival ÷ makespan_rival). It is a different estimand from the restricted-time ratio: 9.677 against 10.081 on the 25-mission case of the ten-fold chapter"
+validity = "The word ten-fold attaches to the restricted-time ratio only"
+used_in = ["§39.20"]
+oracle = "frob_conformance::compendium::d9::rate_ratio"
+tests = ["d9_rate_ratio_differs_from_rmt_ratio"]
+negative_control = "d9_nc_rate_ratio_as_rmt"
+carried_by = ["compendium-only"]
+arithmetic = "exact-rational"
+
+[[row]]
+name = "Smallest suite for a population claim"
+statement = "A distribution-free procedure at one-sided level α can certify R ≥ 10 on n independent mission families only if (10/11)ⁿ ≤ α, so n ≥ ln(1/α)/ln(1.1): 32 at α = 0.05, 46 at 0.0125, 49 at 0.01"
+validity = "With fewer families the result is a finite-suite result, with no population wording"
+used_in = ["§39.22"]
+oracle = "frob_conformance::compendium::d9::smallest_suite_for_population_claim"
+tests = ["d9_suite_sizes_32_46_49"]
+negative_control = "d9_nc_population_claim_24_families"
+carried_by = ["compendium-only"]
+arithmetic = "exact-rational"
+
+[[row]]
+name = "Recovery ratio"
+statement = "r_T = (T_B − T_W)/(T_B − T_F), and r_C likewise for compute, for the declared incumbent B, the composed incumbent W and this system F. If T_F = 0.10·T_B then r_T ≥ 0.8 exactly when T_W ≤ 0.28·T_B"
+validity = "Defined when F beats B on that measure"
+used_in = ["§2.3", "§39.20"]
+oracle = "frob_conformance::compendium::d9::recovery_ratio"
+tests = ["d9_recovery_ratio_28_percent"]
+negative_control = "d9_nc_recovery_ratio_non_beating"
+carried_by = ["compendium-only"]
+arithmetic = "exact-rational"
+
+[[row]]
+name = "General speed-up bound"
+statement = "If a fraction f of matched wall time is improved by a factor r with relative overhead h, the speed-up is at most 1/(1 − f + f/r + h); as r → ∞ it tends to 1/(1 − f + h)"
+validity = "Serial cost model on the strongest baseline's critical path; a pruning ratio is never multiplied by a speed-up measured on work already removed"
+used_in = ["§2.1", "§9 D-10", "§36.2"]
+oracle = "frob_conformance::thesis::general_bound"
+tests = ["d9_speedup_bound_values_and_limits", "d9_pilot_ceiling_1_46"]
+negative_control = "d9_nc_overlapping_partial_speedups"
+carried_by = ["compendium-only"]
+arithmetic = "exact-rational"
+
+[[row]]
+name = "Engine-only ceiling"
+statement = "An infinitely fast environment step speeds training by at most 1/(1 − s), s the step's share of training time"
+validity = "Fixed sample count"
+used_in = ["§2.1", "§36.2"]
+oracle = "frob_conformance::thesis::step_share_ceiling"
+tests = ["d9_engine_only_ceiling"]
+negative_control = "d9_nc_engine_only_above_ceiling"
+carried_by = ["compendium-only"]
+arithmetic = "exact-rational"
+
+[[row]]
+name = "One design per turn"
+statement = "With agent latency t in both arms and training time T_train in the rival, deciding one design per turn gains at most (T_train + t)/t"
+validity = "Even at zero compute on this side"
+used_in = ["§2.1"]
+oracle = "frob_conformance::thesis::turn_cap"
+tests = ["d9_one_design_per_turn"]
+negative_control = "d9_nc_one_design_per_turn_exceeded"
+carried_by = ["compendium-only"]
+arithmetic = "exact-rational"
+
+[[row]]
+name = "Compute per decision"
+statement = "C ÷ (c + c_T·f), with C the rival's cost per trained candidate, c the cheap rung, c_T the training rung and f the trained fraction"
+validity = "At f = 0 the ceiling is C/c"
+used_in = ["§2.1"]
+oracle = "frob_conformance::thesis::compute_per_decision"
+tests = ["d9_compute_per_decision"]
+negative_control = "d9_nc_compute_per_decision_exceeded"
+carried_by = ["compendium-only"]
+arithmetic = "exact-rational"
+
+[[row]]
+name = "Padding overhead"
+statement = "For work scaling as Lᵖ, a cohort padded to L_max has overhead Ω_p = L_maxᵖ/E[Lᵖ] with 1/r ≤ Ω_p ≤ r⁻ᵖ, r = E[L]/L_max, for 1 ≤ p ≤ 3"
+validity = "Lower bound from Lᵖ ≤ L_maxᵖ⁻¹·L; upper bound from Jensen's inequality"
+used_in = ["§17.5", "§17.14"]
+oracle = "frob_conformance::compendium::d9::padding_overhead"
+tests = ["d9_padding_bounds_exhaustive", "d9_padding_example_1_6"]
+negative_control = "d9_nc_padding_cubic_as_linear"
+carried_by = ["compendium-only"]
+arithmetic = "exact-rational"
+
+[[row]]
+name = "Bucket bounds"
+statement = "A bucket ratio q caps overhead inside a bucket at q for linear stages and q³ for cubic ones; a finer plan with B buckets wins when N·τ·(Ω − Ω_b) > (B − 1)·c_L"
+validity = "τ the unpadded cost of a world-step, c_L the launch overhead of one step plan per step"
+used_in = ["§17.5", "§17.14"]
+oracle = "frob_conformance::compendium::d9::bucket_bounds"
+tests = ["d9_bucket_caps_and_breakeven"]
+negative_control = "d9_nc_more_buckets_always_better"
+carried_by = ["compendium-only"]
+arithmetic = "exact-rational"
+
+[[row]]
+name = "Mixing ratio"
+statement = "Against D designs run one after another with W worlds each, a mixed batch gains D·(c_L + W·τ)/(c_L + Ω·D·W·τ) per step"
+validity = "The weakest fair comparator; the gain is occupancy and vanishes near a thousand worlds per design"
+used_in = ["§17.5", "§36.4"]
+oracle = "frob_conformance::compendium::d9::mixing_ratio"
+tests = ["d9_mixing_ratio_limits"]
+negative_control = "d9_nc_mixing_always_faster"
+carried_by = ["compendium-only"]
+arithmetic = "exact-rational"
+
+[[row]]
+name = "Units of throughput"
+statement = "An env-step is d world-steps, with d the control period divided by h; env-steps/s = world-steps/s ÷ d; a world-second is 1/h world-steps"
+validity = "The two units are never mixed in one row"
+used_in = ["§36.4", "§36.5"]
+oracle = "frob_conformance::compendium::d9::units_of_throughput"
+tests = ["d9_units_of_throughput"]
+negative_control = "d9_nc_mixed_throughput_units"
+carried_by = ["compendium-only"]
+arithmetic = "exact-rational"
+
+[[row]]
+name = "Scene memory"
+statement = "Samples = volume/spacing³; bytes = 2 × samples at 16 bits"
+validity = "Dense field; a narrow band saves a factor of one to five at 2 cm"
+used_in = ["§21.11"]
+oracle = "frob_conformance::compendium::d9::scene_memory"
+tests = ["d9_scene_memory_75_mb"]
+negative_control = "d9_nc_narrow_band_quoted_as_dense"
+carried_by = ["compendium-only"]
+arithmetic = "exact-rational"

@@ -892,6 +892,1464 @@ licence = "n/a"
   covers = "Rosa and Lynch PDF"
 
 # ==============================================================================
+# Public sources on learning, symmetry, gaits, missions, statistics, reality,
+# and assets (NAB-13, Appendix H.3 topics 5-13: 106 records, 98 verbatim URLs,
+# 4 derived arXiv, 1 derived scheme-less, 3 unlocated; 102 brackets -> 110
+# readings: 18 P, 66 F, 24 S, 2 U)
+# ==============================================================================
+
+# --- Training time, sampling control and agent-driven design loops ---
+
+[[source]]
+id = "SRC-PUB-062"
+kind = "public"
+topic = "Training time, sampling control and agent-driven design loops"
+title = "Rudin et al. (arXiv:2109.11978)"
+locator = "https://arxiv.org/pdf/2109.11978"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "massively parallel locomotion training time (Rudin et al.)"
+
+[[source]]
+id = "SRC-PUB-063"
+kind = "public"
+topic = "Training time, sampling control and agent-driven design loops"
+title = "arXiv 2409.15610v1 (sampling-based control)"
+locator = "https://arxiv.org/html/2409.15610v1"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "S"
+  covers = "sampling-based model predictive control overview"
+
+[[source]]
+id = "SRC-PUB-064"
+kind = "public"
+topic = "Training time, sampling control and agent-driven design loops"
+title = "LeCAR-Lab/dial-mpc examples directory"
+locator = "https://raw.githubusercontent.com/LeCAR-Lab/dial-mpc/main/dial_mpc/examples/"
+locator_derived = true
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "dial-mpc example configurations (scheme-less address in planning record)"
+
+[[source]]
+id = "SRC-PUB-065"
+kind = "public"
+topic = "Training time, sampling control and agent-driven design loops"
+title = "arXiv 2511.19204v3 (sampling control hardware and samples)"
+locator = "https://arxiv.org/html/2511.19204v3"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "hardware and sample counts"
+  figures = [
+    { name = "hardware_and_sample_counts", value = "", unit = "count", hardware = "n/a", how = "raw-text" }
+  ]
+
+  [[source.reading]]
+  mark = "S"
+  covers = "elsewhere"
+
+[[source]]
+id = "SRC-PUB-066"
+kind = "public"
+topic = "Training time, sampling control and agent-driven design loops"
+title = "arXiv 2212.00541 (ar5iv HTML)"
+locator = "https://ar5iv.labs.arxiv.org/html/2212.00541"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "sampling control and real-time trajectory optimization"
+
+[[source]]
+id = "SRC-PUB-067"
+kind = "public"
+topic = "Training time, sampling control and agent-driven design loops"
+title = "arXiv 2409.10469v1"
+locator = "https://arxiv.org/html/2409.10469v1"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "S"
+  covers = "sampling control benchmarks"
+
+[[source]]
+id = "SRC-PUB-068"
+kind = "public"
+topic = "Training time, sampling control and agent-driven design loops"
+title = "arXiv 2610.14064"
+locator = "https://arxiv.org/abs/2610.14064"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "U"
+  covers = "no reading mark recorded at plan time"
+
+[[source]]
+id = "SRC-PUB-069"
+kind = "public"
+topic = "Training time, sampling control and agent-driven design loops"
+title = "arXiv 2510.25850 (versions 1 to 3)"
+locator = "https://arxiv.org/abs/2510.25850"
+locator_derived = true
+version = "1..3"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "P"
+  version = "3"
+  covers = "per-round wall-clock statement (survives in version 3; #per-round-wall-clock)"
+
+  [[source.reading]]
+  mark = "P"
+  version = "2"
+  covers = "minutes-and-dollars figure (in version 2 only; #minutes-and-dollars)"
+
+[[source]]
+id = "SRC-PUB-070"
+kind = "public"
+topic = "Training time, sampling control and agent-driven design loops"
+title = "arXiv 1803.07055"
+locator = "https://arxiv.org/abs/1803.07055"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "evolutionary and RL training budgets"
+
+# --- Family policies, inheritance, rank agreement and population co-design ---
+
+[[source]]
+id = "SRC-PUB-071"
+kind = "public"
+topic = "Family policies, inheritance, rank agreement and population co-design"
+title = "arXiv 2409.06366v4 (family policies robot and step counts)"
+locator = "https://arxiv.org/html/2409.06366v4"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "robot and step counts"
+  figures = [
+    { name = "robot_and_step_counts", value = "", unit = "count", hardware = "n/a", how = "raw-text" }
+  ]
+
+  [[source.reading]]
+  mark = "F"
+  covers = "elsewhere"
+
+[[source]]
+id = "SRC-PUB-072"
+kind = "public"
+topic = "Family policies, inheritance, rank agreement and population co-design"
+title = "arXiv 2610.07597"
+locator = "https://arxiv.org/abs/2610.07597"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "S"
+  covers = "cross-embodiment policy transfer"
+
+[[source]]
+id = "SRC-PUB-073"
+kind = "public"
+topic = "Family policies, inheritance, rank agreement and population co-design"
+title = "arXiv 2508.03660"
+locator = "https://arxiv.org/html/2508.03660"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "multi-morphology family policy"
+
+[[source]]
+id = "SRC-PUB-074"
+kind = "public"
+topic = "Family policies, inheritance, rank agreement and population co-design"
+title = "arXiv 2203.11931 (ar5iv HTML)"
+locator = "https://ar5iv.labs.arxiv.org/html/2203.11931"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "morphology-conditioned control policy"
+
+[[source]]
+id = "SRC-PUB-075"
+kind = "public"
+topic = "Family policies, inheritance, rank agreement and population co-design"
+title = "arXiv 2505.05753v2 (step and device counts)"
+locator = "https://arxiv.org/html/2505.05753v2"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "step and device counts"
+  figures = [
+    { name = "step_and_device_counts", value = "", unit = "count", hardware = "n/a", how = "raw-text" }
+  ]
+
+  [[source.reading]]
+  mark = "F"
+  covers = "elsewhere"
+
+[[source]]
+id = "SRC-PUB-076"
+kind = "public"
+topic = "Family policies, inheritance, rank agreement and population co-design"
+title = "arXiv 2509.23745v1"
+locator = "https://arxiv.org/html/2509.23745v1"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "cross-morphology transfer"
+
+[[source]]
+id = "SRC-PUB-077"
+kind = "public"
+topic = "Family policies, inheritance, rank agreement and population co-design"
+title = "arXiv 2602.05791v3"
+locator = "https://arxiv.org/html/2602.05791v3"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "family policy architecture"
+
+[[source]]
+id = "SRC-PUB-078"
+kind = "public"
+topic = "Family policies, inheritance, rank agreement and population co-design"
+title = "arXiv 2507.22653v2"
+locator = "https://arxiv.org/abs/2507.22653v2"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "policy inheritance across bodies"
+
+[[source]]
+id = "SRC-PUB-079"
+kind = "public"
+topic = "Family policies, inheritance, rank agreement and population co-design"
+title = "arXiv 2207.11773 (ar5iv HTML)"
+locator = "https://ar5iv.labs.arxiv.org/html/2207.11773"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "morphology transfer and co-design"
+
+[[source]]
+id = "SRC-PUB-080"
+kind = "public"
+topic = "Family policies, inheritance, rank agreement and population co-design"
+title = "arXiv 2512.00971"
+locator = "https://arxiv.org/html/2512.00971"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "family policy scaling"
+
+[[source]]
+id = "SRC-PUB-081"
+kind = "public"
+topic = "Family policies, inheritance, rank agreement and population co-design"
+title = "arXiv 2510.08768"
+locator = "https://www.arxiv.org/abs/2510.08768"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "policy transfer and rank agreement"
+
+[[source]]
+id = "SRC-PUB-082"
+kind = "public"
+topic = "Family policies, inheritance, rank agreement and population co-design"
+title = "arXiv 2611.02462 (abstract)"
+locator = "https://arxiv.org/abs/2611.02462"
+locator_derived = true
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "abstract"
+
+[[source]]
+id = "SRC-PUB-083"
+kind = "public"
+topic = "Family policies, inheritance, rank agreement and population co-design"
+title = "PMC11338828 (loss of plasticity)"
+locator = "https://pmc.ncbi.nlm.nih.gov/articles/PMC11338828/"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "loss of plasticity in continual learning"
+
+[[source]]
+id = "SRC-PUB-084"
+kind = "public"
+topic = "Family policies, inheritance, rank agreement and population co-design"
+title = "arXiv 2604.15854"
+locator = "https://arxiv.org/html/2604.15854"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "plasticity and policy inheritance"
+
+[[source]]
+id = "SRC-PUB-085"
+kind = "public"
+topic = "Family policies, inheritance, rank agreement and population co-design"
+title = "arXiv 2309.13099"
+locator = "https://arxiv.org/html/2309.13099"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "plasticity and fine-tuning dynamics"
+
+[[source]]
+id = "SRC-PUB-086"
+kind = "public"
+topic = "Family policies, inheritance, rank agreement and population co-design"
+title = "arXiv 2608.23100"
+locator = "https://arxiv.org/html/2608.23100"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "continual adaptation across designs"
+
+[[source]]
+id = "SRC-PUB-087"
+kind = "public"
+topic = "Family policies, inheritance, rank agreement and population co-design"
+title = "arXiv 2606.00702"
+locator = "https://arxiv.org/html/2606.00702"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "population co-design"
+
+[[source]]
+id = "SRC-PUB-088"
+kind = "public"
+topic = "Family policies, inheritance, rank agreement and population co-design"
+title = "arXiv 2502.10862"
+locator = "https://arxiv.org/abs/2502.10862"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "co-design rank agreement"
+
+[[source]]
+id = "SRC-PUB-089"
+kind = "public"
+topic = "Family policies, inheritance, rank agreement and population co-design"
+title = "arXiv 2003.04276 (ar5iv HTML)"
+locator = "https://ar5iv.labs.arxiv.org/html/2003.04276"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "population-based morphology and control co-design"
+
+[[source]]
+id = "SRC-PUB-090"
+kind = "public"
+topic = "Family policies, inheritance, rank agreement and population co-design"
+title = "arXiv 2503.05696v4"
+locator = "https://arxiv.org/html/2503.05696v4"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "population co-design search"
+
+[[source]]
+id = "SRC-PUB-091"
+kind = "public"
+topic = "Family policies, inheritance, rank agreement and population co-design"
+title = "arXiv 2210.02750"
+locator = "https://arxiv.org/abs/2210.02750"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "co-design evaluation surrogates"
+
+[[source]]
+id = "SRC-PUB-092"
+kind = "public"
+topic = "Family policies, inheritance, rank agreement and population co-design"
+title = "arXiv 2505.21665 (clustering morphologies in co-design)"
+locator = "https://arxiv.org/html/2505.21665"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "the 780-fold and 78% figures"
+  figures = [
+    { name = "designs_explored_by_clustering_similar_morphologies", value = "about 780", unit = "times more designs", hardware = "n/a", how = "raw-text" },
+    { name = "simulation_steps_saved_by_clustering_similar_morphologies", value = "78", unit = "% fewer steps", hardware = "n/a", how = "raw-text" }
+  ]
+
+[[source]]
+id = "SRC-PUB-093"
+kind = "public"
+topic = "Family policies, inheritance, rank agreement and population co-design"
+title = "arXiv 2606.07424 (sharing specialist policies across candidates)"
+locator = "https://arxiv.org/abs/2606.07424"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "abstract: the 67.4% wall-clock figure"
+  figures = [
+    { name = "wall_clock_saved_by_sharing_specialist_policies", value = "67.4", unit = "%", hardware = "n/a", how = "raw-text" },
+    { name = "wall_clock_speedup_ratio_from_sharing_specialist_policies", value = "3.07", unit = "times", hardware = "n/a", how = "derived", uncertainty = "1/(1 - 0.674) = 3.06748..." }
+  ]
+
+[[source]]
+id = "SRC-PUB-094"
+kind = "public"
+topic = "Family policies, inheritance, rank agreement and population co-design"
+title = "arXiv 2411.16206v2"
+locator = "https://arxiv.org/html/2411.16206v2"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "population policy reuse"
+
+[[source]]
+id = "SRC-PUB-095"
+kind = "public"
+topic = "Family policies, inheritance, rank agreement and population co-design"
+title = "arXiv 2310.15418"
+locator = "https://arxiv.org/abs/2310.15418"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "co-design search and policy transfer"
+
+[[source]]
+id = "SRC-PUB-096"
+kind = "public"
+topic = "Family policies, inheritance, rank agreement and population co-design"
+title = "arXiv 2410.10674v1 (chaos in learned continuous control)"
+locator = "https://arxiv.org/html/2410.10674v1"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "S"
+  covers = "chaos in learned continuous control"
+
+# --- Symmetry, equivariance and geometric-algebra policies ---
+
+[[source]]
+id = "SRC-PUB-097"
+kind = "public"
+topic = "Symmetry, equivariance and geometric-algebra policies"
+title = "arXiv 2402.15552"
+locator = "https://arxiv.org/abs/2402.15552"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "morphological symmetry in robot learning"
+
+[[source]]
+id = "SRC-PUB-098"
+kind = "public"
+topic = "Symmetry, equivariance and geometric-algebra policies"
+title = "DOI 10.1038/44416"
+locator = "https://www.doi.org/10.1038/44416"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "symmetry and gait classification"
+
+[[source]]
+id = "SRC-PUB-099"
+kind = "public"
+topic = "Symmetry, equivariance and geometric-algebra policies"
+title = "A symmetry library's README"
+locator = ""
+unlocated = true
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "morphological symmetry library README (no URL recorded at plan time)"
+
+[[source]]
+id = "SRC-PUB-100"
+kind = "public"
+topic = "Symmetry, equivariance and geometric-algebra policies"
+title = "arXiv 2507.05695v4"
+locator = "https://arxiv.org/html/2507.05695v4"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "equivariant policy architecture"
+
+[[source]]
+id = "SRC-PUB-101"
+kind = "public"
+topic = "Symmetry, equivariance and geometric-algebra policies"
+title = "arXiv 2010.01856 (ar5iv HTML)"
+locator = "https://ar5iv.labs.arxiv.org/html/2010.01856"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "equivariant reinforcement learning"
+
+[[source]]
+id = "SRC-PUB-102"
+kind = "public"
+topic = "Symmetry, equivariance and geometric-algebra policies"
+title = "arXiv 2408.06316 (ar5iv HTML)"
+locator = "https://ar5iv.labs.arxiv.org/html/2408.06316"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "symmetry-aware robot control"
+
+[[source]]
+id = "SRC-PUB-103"
+kind = "public"
+topic = "Symmetry, equivariance and geometric-algebra policies"
+title = "arXiv 2305.18951 (ar5iv HTML)"
+locator = "https://ar5iv.labs.arxiv.org/html/2305.18951"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "geometric-algebra neural networks"
+
+[[source]]
+id = "SRC-PUB-104"
+kind = "public"
+topic = "Symmetry, equivariance and geometric-algebra policies"
+title = "arXiv 2410.23179v2"
+locator = "https://arxiv.org/html/2410.23179v2"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "geometric-algebra policy representations"
+
+[[source]]
+id = "SRC-PUB-105"
+kind = "public"
+topic = "Symmetry, equivariance and geometric-algebra policies"
+title = "arXiv 2403.17320"
+locator = "https://arxiv.org/html/2403.17320"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "equivariant continuous control"
+
+[[source]]
+id = "SRC-PUB-106"
+kind = "public"
+topic = "Symmetry, equivariance and geometric-algebra policies"
+title = "arXiv 2305.18415"
+locator = "https://arxiv.org/abs/2305.18415"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "geometric algebra equivariance"
+
+[[source]]
+id = "SRC-PUB-107"
+kind = "public"
+topic = "Symmetry, equivariance and geometric-algebra policies"
+title = "arXiv 2512.00727v1"
+locator = "https://arxiv.org/html/2512.00727v1"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "equivariant policies on articulated robots"
+
+# --- Gait orbits, continuation and certificates for control ---
+
+[[source]]
+id = "SRC-PUB-108"
+kind = "public"
+topic = "Gait orbits, continuation and certificates for control"
+title = "Hereid et al. (arXiv:1807.06614)"
+locator = "https://arxiv.org/pdf/1807.06614"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "hybrid zero dynamics gait optimization (Hereid et al.)"
+
+[[source]]
+id = "SRC-PUB-109"
+kind = "public"
+topic = "Gait orbits, continuation and certificates for control"
+title = "Ma, Hamed, Ames (arXiv:1909.08124)"
+locator = "https://arxiv.org/pdf/1909.08124"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "gait library optimization (Ma, Hamed, Ames)"
+
+[[source]]
+id = "SRC-PUB-110"
+kind = "public"
+topic = "Gait orbits, continuation and certificates for control"
+title = "Raff, Flaßkamp, Remy (arXiv:2410.09512)"
+locator = "https://arxiv.org/pdf/2410.09512"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "numerical continuation of gait orbits (Raff, Flaßkamp, Remy)"
+
+[[source]]
+id = "SRC-PUB-111"
+kind = "public"
+topic = "Gait orbits, continuation and certificates for control"
+title = "Gong et al. (arXiv:1809.07279)"
+locator = "https://arxiv.org/pdf/1809.07279"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "bipedal gait generation and feedback control (Gong et al.)"
+
+[[source]]
+id = "SRC-PUB-112"
+kind = "public"
+topic = "Gait orbits, continuation and certificates for control"
+title = "Ma and Ames (arXiv:1909.08560)"
+locator = "https://arxiv.org/pdf/1909.08560"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "quadruped dynamic locomotion orbits (Ma and Ames)"
+
+[[source]]
+id = "SRC-PUB-113"
+kind = "public"
+topic = "Gait orbits, continuation and certificates for control"
+title = "Majumdar (MIT CSAIL, Majumdar14a.pdf)"
+locator = "https://groups.csail.mit.edu/robotics-center/public_papers/Majumdar14a.pdf"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "funnel libraries and SOS stability certificates"
+
+[[source]]
+id = "SRC-PUB-114"
+kind = "public"
+topic = "Gait orbits, continuation and certificates for control"
+title = "arXiv 1010.2247"
+locator = "https://arxiv.org/pdf/1010.2247"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "Lyapunov and region-of-attraction certificates"
+
+[[source]]
+id = "SRC-PUB-115"
+kind = "public"
+topic = "Gait orbits, continuation and certificates for control"
+title = "arXiv 1601.04037"
+locator = "https://arxiv.org/pdf/1601.04037"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "polynomial control certificates"
+
+[[source]]
+id = "SRC-PUB-116"
+kind = "public"
+topic = "Gait orbits, continuation and certificates for control"
+title = "arXiv 2404.07956"
+locator = "https://arxiv.org/pdf/2404.07956"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "verified control certificates"
+
+[[source]]
+id = "SRC-PUB-117"
+kind = "public"
+topic = "Gait orbits, continuation and certificates for control"
+title = "arXiv 2006.09921"
+locator = "https://arxiv.org/pdf/2006.09921"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "control barrier and stability certificates"
+
+[[source]]
+id = "SRC-PUB-118"
+kind = "public"
+topic = "Gait orbits, continuation and certificates for control"
+title = "arXiv 1909.09693"
+locator = "https://arxiv.org/pdf/1909.09693"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "neural Lyapunov / control certificates"
+
+[[source]]
+id = "SRC-PUB-119"
+kind = "public"
+topic = "Gait orbits, continuation and certificates for control"
+title = "arXiv 2011.00032"
+locator = "https://arxiv.org/pdf/2011.00032"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "barrier certificate synthesis"
+
+[[source]]
+id = "SRC-PUB-120"
+kind = "public"
+topic = "Gait orbits, continuation and certificates for control"
+title = "arXiv 2109.09047"
+locator = "https://arxiv.org/pdf/2109.09047"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "contraction and certificate verification"
+
+# --- Mission queries, co-design, synthesis and region certificates ---
+
+[[source]]
+id = "SRC-PUB-121"
+kind = "public"
+topic = "Mission queries, co-design, synthesis and region certificates"
+title = "Monotone co-design (arXiv:1512.08055 abstract)"
+locator = "https://arxiv.org/abs/1512.08055"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "monotone co-design (abstract record; shared bracket with PDF)"
+
+[[source]]
+id = "SRC-PUB-122"
+kind = "public"
+topic = "Mission queries, co-design, synthesis and region certificates"
+title = "Monotone co-design (arXiv:1512.08055 PDF)"
+locator = "https://arxiv.org/pdf/1512.08055"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "monotone co-design (PDF record; shared bracket with abstract)"
+
+[[source]]
+id = "SRC-PUB-123"
+kind = "public"
+topic = "Mission queries, co-design, synthesis and region certificates"
+title = "arXiv 2011.10756"
+locator = "https://arxiv.org/pdf/2011.10756"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "co-design and task-space synthesis"
+
+[[source]]
+id = "SRC-PUB-124"
+kind = "public"
+topic = "Mission queries, co-design, synthesis and region certificates"
+title = "arXiv 2103.04660"
+locator = "https://arxiv.org/pdf/2103.04660"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "mission query and region certificates"
+
+[[source]]
+id = "SRC-PUB-125"
+kind = "public"
+topic = "Mission queries, co-design, synthesis and region certificates"
+title = "Joint Optimization of Robot Design and Motion Parameters using the Implicit Function Theorem (Disney Research)"
+locator = "https://la.disneyresearch.com/wp-content/uploads/Joint-Optimization-of-Robot-Design-and-Motion-Parameters-using-the-Implicit-Function-Theorem-Paper.pdf"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "in part (joint design and motion optimization via IFT)"
+
+[[source]]
+id = "SRC-PUB-126"
+kind = "public"
+topic = "Mission queries, co-design, synthesis and region certificates"
+title = "Chablat, Wenger, Merlet (arXiv:0705.1284)"
+locator = "https://arxiv.org/pdf/0705.1284"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "workspace and region certification (Chablat, Wenger, Merlet)"
+
+[[source]]
+id = "SRC-PUB-127"
+kind = "public"
+topic = "Mission queries, co-design, synthesis and region certificates"
+title = "Plecnik and Fearing (IDETC 2016)"
+locator = "https://ptolemy.berkeley.edu/projects/robotics/~ronf/PAPERS/mplecnik-idetc16.pdf"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "linkage kinematic synthesis (Plecnik and Fearing)"
+
+[[source]]
+id = "SRC-PUB-128"
+kind = "public"
+topic = "Mission queries, co-design, synthesis and region certificates"
+title = "Linkage universality (arXiv:math/9803150)"
+locator = "https://arxiv.org/abs/math/9803150"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "linkage universality theorem"
+
+# --- Studies, rare events, requirements and attribution ---
+
+[[source]]
+id = "SRC-PUB-129"
+kind = "public"
+topic = "Studies, rare events, requirements and attribution"
+title = "arXiv 2603.13616 (anytime-valid and sequential comparison of robot policies)"
+locator = "https://arxiv.org/abs/2603.13616"
+locator_derived = true
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "full text (anytime-valid and sequential comparison of robot policies)"
+
+[[source]]
+id = "SRC-PUB-130"
+kind = "public"
+topic = "Studies, rare events, requirements and attribution"
+title = "arXiv 2503.10966 (anytime-valid and sequential comparison of robot policies)"
+locator = "https://arxiv.org/abs/2503.10966"
+locator_derived = true
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "full text (anytime-valid and sequential comparison of robot policies)"
+
+[[source]]
+id = "SRC-PUB-131"
+kind = "public"
+topic = "Studies, rare events, requirements and attribution"
+title = "arXiv 2405.15771v2"
+locator = "https://arxiv.org/html/2405.15771v2"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "S"
+  covers = "rare-event evaluation in robotics"
+
+[[source]]
+id = "SRC-PUB-132"
+kind = "public"
+topic = "Studies, rare events, requirements and attribution"
+title = "arXiv 2008.10581 (ar5iv HTML)"
+locator = "https://ar5iv.labs.arxiv.org/html/2008.10581"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "S"
+  covers = "adaptive importance sampling for rare events"
+
+[[source]]
+id = "SRC-PUB-133"
+kind = "public"
+topic = "Studies, rare events, requirements and attribution"
+title = "arXiv 1811.00145"
+locator = "https://arxiv.org/abs/1811.00145"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "S"
+  covers = "rare-event risk estimation"
+
+[[source]]
+id = "SRC-PUB-134"
+kind = "public"
+topic = "Studies, rare events, requirements and attribution"
+title = "arXiv 2003.07739 (PDF)"
+locator = "https://arxiv.org/pdf/2003.07739"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "the quote was extracted from the PDF text"
+
+[[source]]
+id = "SRC-PUB-135"
+kind = "public"
+topic = "Studies, rare events, requirements and attribution"
+title = "arXiv 1505.02674"
+locator = "https://arxiv.org/abs/1505.02674"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "S"
+  covers = "rare-event failure estimation"
+
+[[source]]
+id = "SRC-PUB-136"
+kind = "public"
+topic = "Studies, rare events, requirements and attribution"
+title = "arXiv 2204.04483 (causal models of robot failures)"
+locator = "https://ar5iv.arxiv.org/html/2204.04483"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "S"
+  covers = "causal models of robot failures"
+
+[[source]]
+id = "SRC-PUB-137"
+kind = "public"
+topic = "Studies, rare events, requirements and attribution"
+title = "arXiv 2312.04528v2"
+locator = "https://arxiv.org/html/2312.04528v2"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "S"
+  covers = "temporal requirements and monitoring"
+
+[[source]]
+id = "SRC-PUB-138"
+kind = "public"
+topic = "Studies, rare events, requirements and attribution"
+title = "arXiv 2201.09863 (ar5iv HTML)"
+locator = "https://ar5iv.arxiv.org/html/2201.09863"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "S"
+  covers = "requirements and falsification studies"
+
+[[source]]
+id = "SRC-PUB-139"
+kind = "public"
+topic = "Studies, rare events, requirements and attribution"
+title = "arXiv 2302.14545 (ar5iv HTML)"
+locator = "https://ar5iv.labs.arxiv.org/html/2302.14545"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "S"
+  covers = "failure attribution and requirements"
+
+[[source]]
+id = "SRC-PUB-140"
+kind = "public"
+topic = "Studies, rare events, requirements and attribution"
+title = "arXiv 2510.00225"
+locator = "https://arxiv.org/abs/2510.00225"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "S"
+  covers = "statistical study methodology"
+
+[[source]]
+id = "SRC-PUB-141"
+kind = "public"
+topic = "Studies, rare events, requirements and attribution"
+title = "arXiv 2110.00339 (ar5iv HTML)"
+locator = "https://ar5iv.labs.arxiv.org/html/2110.00339"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "S"
+  covers = "statistical evaluation of RL policies"
+
+[[source]]
+id = "SRC-PUB-142"
+kind = "public"
+topic = "Studies, rare events, requirements and attribution"
+title = "arXiv 2111.12679 (ar5iv HTML)"
+locator = "https://ar5iv.labs.arxiv.org/html/2111.12679"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "S"
+  covers = "variance reduction and attribution"
+
+[[source]]
+id = "SRC-PUB-143"
+kind = "public"
+topic = "Studies, rare events, requirements and attribution"
+title = "arXiv 2305.07766 (ar5iv HTML)"
+locator = "https://ar5iv.labs.arxiv.org/html/2305.07766"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "S"
+  covers = "77.7% accuracy over 300 samples"
+  figures = [
+    { name = "quoted_accuracy_over_300_samples", value = "77.7", unit = "% over 300 samples", hardware = "n/a", how = "raw-text" }
+  ]
+
+[[source]]
+id = "SRC-PUB-144"
+kind = "public"
+topic = "Studies, rare events, requirements and attribution"
+title = "arXiv 2607.00442"
+locator = "https://arxiv.org/abs/2607.00442"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "S"
+  covers = "study attribution and diagnostics"
+
+# --- Reality, calibration, structure and living worlds ---
+
+[[source]]
+id = "SRC-PUB-145"
+kind = "public"
+topic = "Reality, calibration, structure and living worlds"
+title = "arXiv 2604.10351"
+locator = "https://arxiv.org/abs/2604.10351"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "abstract: 46% and 75%"
+  figures = [
+    { name = "abstract_percentages_quoted", value = "46% and 75%", unit = "%", hardware = "n/a", how = "raw-text" }
+  ]
+
+[[source]]
+id = "SRC-PUB-146"
+kind = "public"
+topic = "Reality, calibration, structure and living worlds"
+title = "arXiv 2503.01255"
+locator = "https://arxiv.org/abs/2503.01255"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "sim-to-real calibration"
+
+[[source]]
+id = "SRC-PUB-147"
+kind = "public"
+topic = "Reality, calibration, structure and living worlds"
+title = "arXiv 2508.02194"
+locator = "https://arxiv.org/abs/2508.02194"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "sim-to-real structural transfer"
+
+[[source]]
+id = "SRC-PUB-148"
+kind = "public"
+topic = "Reality, calibration, structure and living worlds"
+title = "arXiv 2509.06342"
+locator = "https://arxiv.org/abs/2509.06342"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "calibration and reality-gap evaluation"
+
+[[source]]
+id = "SRC-PUB-149"
+kind = "public"
+topic = "Reality, calibration, structure and living worlds"
+title = "Conformal prediction (arXiv:2107.07511 abstract)"
+locator = "https://arxiv.org/abs/2107.07511"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "S"
+  covers = "conformal prediction (abstract record; shared bracket with HTML v6)"
+
+[[source]]
+id = "SRC-PUB-150"
+kind = "public"
+topic = "Reality, calibration, structure and living worlds"
+title = "Conformal prediction (arXiv:2107.07511v6 HTML)"
+locator = "https://arxiv.org/html/2107.07511v6"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "S"
+  covers = "conformal prediction (HTML v6 record; shared bracket with abstract)"
+
+[[source]]
+id = "SRC-PUB-151"
+kind = "public"
+topic = "Reality, calibration, structure and living worlds"
+title = "arXiv 2510.04354"
+locator = "https://arxiv.org/abs/2510.04354"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "S"
+  covers = "calibration bounds"
+
+[[source]]
+id = "SRC-PUB-152"
+kind = "public"
+topic = "Reality, calibration, structure and living worlds"
+title = "SureSim robot evaluation"
+locator = "https://suresim-robot-eval.github.io"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "S"
+  covers = "simulation-to-reality evaluation protocol"
+
+[[source]]
+id = "SRC-PUB-153"
+kind = "public"
+topic = "Reality, calibration, structure and living worlds"
+title = "arXiv 2202.13415"
+locator = "https://arxiv.org/abs/2202.13415"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "U"
+  covers = "no reading mark recorded at plan time"
+
+[[source]]
+id = "SRC-PUB-154"
+kind = "public"
+topic = "Reality, calibration, structure and living worlds"
+title = "arXiv 2606.26643v1"
+locator = "https://arxiv.org/html/2606.26643v1"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "S"
+  covers = "structural topology and world simulation"
+
+[[source]]
+id = "SRC-PUB-155"
+kind = "public"
+topic = "Reality, calibration, structure and living worlds"
+title = "Atlantis Press article 15203 (PDF)"
+locator = "https://www.atlantis-press.com/article/15203.pdf"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "the quote was extracted from the PDF text"
+
+[[source]]
+id = "SRC-PUB-156"
+kind = "public"
+topic = "Reality, calibration, structure and living worlds"
+title = "arXiv 2509.19105"
+locator = "https://arxiv.org/abs/2509.19105"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "S"
+  covers = "living worlds and persistent environments"
+
+# --- Estimation and gradients through contact ---
+
+[[source]]
+id = "SRC-PUB-157"
+kind = "public"
+topic = "Estimation and gradients through contact"
+title = "arXiv 1410.1465"
+locator = "https://arxiv.org/abs/1410.1465"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "state estimation through contact"
+
+[[source]]
+id = "SRC-PUB-158"
+kind = "public"
+topic = "Estimation and gradients through contact"
+title = "arXiv 2010.14666"
+locator = "https://arxiv.org/abs/2010.14666"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "differentiable physics through contact"
+
+[[source]]
+id = "SRC-PUB-159"
+kind = "public"
+topic = "Estimation and gradients through contact"
+title = "arXiv 2202.00817"
+locator = "https://arxiv.org/abs/2202.00817"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "gradients through rigid-body contact"
+
+[[source]]
+id = "SRC-PUB-160"
+kind = "public"
+topic = "Estimation and gradients through contact"
+title = "arXiv 2109.05143"
+locator = "https://arxiv.org/abs/2109.05143"
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "F"
+  covers = "contact smoothing and gradient estimation"
+
+# --- Robot models and scene assets ---
+
+[[source]]
+id = "SRC-PUB-161"
+kind = "public"
+topic = "Robot models and scene assets"
+title = "MuJoCo Menagerie"
+locator = "https://github.com/google-deepmind/mujoco_menagerie"
+read_on = "2026-11-21"
+licence = "unknown"
+licence_verified = false
+
+  [[source.reading]]
+  mark = "F"
+  covers = "robot model asset collection (licence unverified at plan time)"
+
+[[source]]
+id = "SRC-PUB-162"
+kind = "public"
+topic = "Robot models and scene assets"
+title = "Infinigen"
+locator = "https://github.com/princeton-vl/infinigen"
+read_on = "2026-11-21"
+licence = "unknown"
+licence_verified = false
+
+  [[source.reading]]
+  mark = "F"
+  covers = "procedural 3D scene generator and asset collection (licence unverified at plan time)"
+
+[[source]]
+id = "SRC-PUB-163"
+kind = "public"
+topic = "Robot models and scene assets"
+title = "RoboCasa"
+locator = "https://github.com/robocasa/robocasa"
+read_on = "2026-11-21"
+licence = "unknown"
+licence_verified = false
+
+  [[source.reading]]
+  mark = "F"
+  covers = "household simulation scenes and asset collection (licence unverified at plan time)"
+
+[[source]]
+id = "SRC-PUB-164"
+kind = "public"
+topic = "Robot models and scene assets"
+title = "HSSD (Habitat Synthetic Scenes Dataset)"
+locator = "https://huggingface.co/datasets/hssd/hssd-hab"
+read_on = "2026-11-21"
+licence = "unknown"
+licence_verified = false
+
+  [[source.reading]]
+  mark = "F"
+  covers = "Habitat Synthetic Scenes Dataset (licence unverified at plan time)"
+
+[[source]]
+id = "SRC-PUB-165"
+kind = "public"
+topic = "Robot models and scene assets"
+title = "HM3D (Habitat-Matterport 3D)"
+locator = "https://aihabitat.org/datasets/hm3d/"
+read_on = "2026-11-21"
+licence = "unknown"
+licence_verified = false
+
+  [[source.reading]]
+  mark = "F"
+  covers = "Habitat-Matterport 3D scene dataset (licence unverified at plan time)"
+
+[[source]]
+id = "SRC-PUB-166"
+kind = "public"
+topic = "Robot models and scene assets"
+title = "RoboBenchMart (retail-scene generator)"
+locator = ""
+unlocated = true
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "abstract"
+
+[[source]]
+id = "SRC-PUB-167"
+kind = "public"
+topic = "Robot models and scene assets"
+title = "MarketGen (retail-scene generator)"
+locator = ""
+unlocated = true
+read_on = "2026-11-21"
+licence = "n/a"
+
+  [[source.reading]]
+  mark = "P"
+  covers = "abstract"
+
+# ==============================================================================
 # Plan-time reproduction archive and 25 plan-time checks (NAB-15, Appendix H.5)
 # ==============================================================================
 

@@ -10,9 +10,19 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::{Read, Write};
+use std::io::Read;
+#[cfg(unix)]
+use std::io::{self, Write};
+#[cfg(unix)]
+use std::net::Shutdown;
+#[cfg(unix)]
+use std::os::fd::OwnedFd;
+#[cfg(unix)]
+use std::os::unix::{net::UnixStream, process::CommandExt};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+#[cfg(unix)]
+use std::process::{Child, Stdio};
+use std::process::{Command, ExitStatus};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
@@ -551,97 +561,12 @@ impl SubprocessWorldModel {
                 });
             }
         };
-        let mut child = cmd
-            .args(&self.config.args)
+        cmd.args(&self.config.args)
             .env("HF_HUB_OFFLINE", "1")
             .env("TRANSFORMERS_OFFLINE", "1")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| WorldModelError::WorkerFault {
-                detail: format!(
-                    "failed to spawn Track-A worker `{}`: {e}",
-                    self.config.program
-                ),
-            })?;
-
-        // Drain stdout and stderr concurrently with bounded caps so large worker outputs
-        // never deadlock on full OS pipe buffers and hostile frames cannot exhaust RAM.
-        let stdout_pipe = child.stdout.take();
-        let stderr_pipe = child.stderr.take();
-        let stdout_handle = std::thread::spawn(move || {
-            let mut buf = Vec::new();
-            if let Some(out) = stdout_pipe {
-                let _ = out
-                    .take((MAX_IPC_FRAME_BYTES + 4 + 1) as u64)
-                    .read_to_end(&mut buf);
-            }
-            buf
-        });
-        let stderr_handle = std::thread::spawn(move || {
-            let mut buf = Vec::new();
-            if let Some(err) = stderr_pipe {
-                let _ = err
-                    .take(MAX_WORKER_STDERR_BYTES as u64)
-                    .read_to_end(&mut buf);
-            }
-            buf
-        });
-
-        // Send length-prefixed canonical JSON frame (`[u32 LE][UTF-8]`).
-        if let Some(mut stdin) = child.stdin.take() {
-            let len_bytes = (req_bytes.len() as u32).to_le_bytes();
-            let write_res = stdin
-                .write_all(&len_bytes)
-                .and_then(|()| stdin.write_all(req_bytes));
-            drop(stdin);
-            if let Err(e) = write_res {
-                let _ = child.kill();
-                let _ = child.wait();
-                let _ = stdout_handle.join();
-                let _ = stderr_handle.join();
-                return Err(WorldModelError::WorkerFault {
-                    detail: format!("failed writing frob.wm.ipc/1 request: {e}"),
-                });
-            }
-        }
-
-        // Enforce E0 wall-time watchdog (`AGENTS.md` Rule 4, `FROB-REF-513`).
-        let deadline =
-            Instant::now() + Duration::from_millis(self.config.watchdog_timeout_ms.max(50));
-        let status = loop {
-            match child.try_wait() {
-                Ok(Some(st)) => break st,
-                Ok(None) => {
-                    if Instant::now() >= deadline {
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        let _ = stdout_handle.join();
-                        let _ = stderr_handle.join();
-                        return Err(WorldModelError::WorkerFault {
-                            detail: format!(
-                                "Track-A worker exceeded watchdog timeout ({} ms) and was killed",
-                                self.config.watchdog_timeout_ms
-                            ),
-                        });
-                    }
-                    std::thread::sleep(Duration::from_millis(5));
-                }
-                Err(e) => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    let _ = stdout_handle.join();
-                    let _ = stderr_handle.join();
-                    return Err(WorldModelError::WorkerFault {
-                        detail: format!("worker try_wait failed: {e}"),
-                    });
-                }
-            }
-        };
-
-        let stdout_buf = stdout_handle.join().unwrap_or_default();
-        let stderr_buf = stderr_handle.join().unwrap_or_default();
+            .env("PYTHONDONTWRITEBYTECODE", "1");
+        let (status, stdout_buf, stderr_buf) =
+            run_supervised_worker(&mut cmd, req_bytes, self.config.watchdog_timeout_ms)?;
 
         if !status.success() {
             let stderr_hex = domain_hash_hex("frob.wm.worker_stderr/1", &stderr_buf);
@@ -1064,6 +989,285 @@ fn read_worker_file(path: &Path, max_bytes: usize) -> Result<Vec<u8>, WorldModel
     Ok(bytes)
 }
 
+/// The supported Track-A platforms are Unix. Socket stdio provides safe, interruptible
+/// reads and writes; anonymous pipes do not expose deadlines through the standard library.
+#[cfg(unix)]
+fn run_supervised_worker(
+    command: &mut Command,
+    request: &[u8],
+    timeout_ms: u64,
+) -> Result<(ExitStatus, Vec<u8>, Vec<u8>), WorldModelError> {
+    let deadline = Instant::now()
+        .checked_add(Duration::from_millis(timeout_ms.max(50)))
+        .ok_or_else(|| WorldModelError::WorkerFault {
+            detail: "Track-A watchdog duration is out of range".to_owned(),
+        })?;
+    if !Path::new("/bin/kill").is_file() {
+        return Err(WorldModelError::WorkerFault {
+            detail: "Track-A process-group supervision requires /bin/kill".to_owned(),
+        });
+    }
+    let fault = |operation, error| worker_io_fault(operation, error, timeout_ms);
+    let (mut stdin, child_stdin) = UnixStream::pair().map_err(|e| fault("stdin setup", e))?;
+    let (stdout, child_stdout) = UnixStream::pair().map_err(|e| fault("stdout setup", e))?;
+    let (stderr, child_stderr) = UnixStream::pair().map_err(|e| fault("stderr setup", e))?;
+    command
+        .process_group(0)
+        .stdin(Stdio::from(OwnedFd::from(child_stdin)))
+        .stdout(Stdio::from(OwnedFd::from(child_stdout)))
+        .stderr(Stdio::from(OwnedFd::from(child_stderr)));
+    let spawned = command.spawn();
+    // Command retains its configured descriptors for reuse. Drop those parent-side
+    // copies so EOF depends only on the worker and its descendants.
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let mut worker = SupervisedChild {
+        child: spawned.map_err(|e| fault("spawn", e))?,
+        group_stopped: false,
+    };
+    let mut stdout_reader = DeadlineReader::spawn(stdout, MAX_IPC_FRAME_BYTES + 4, deadline)
+        .map_err(|e| fault("stdout reader setup", e))?;
+    let mut stderr_reader = DeadlineReader::spawn(stderr, MAX_WORKER_STDERR_BYTES, deadline)
+        .map_err(|e| fault("stderr reader setup", e))?;
+
+    let outcome = (|| {
+        write_before_deadline(&mut stdin, &(request.len() as u32).to_le_bytes(), deadline)
+            .and_then(|()| write_before_deadline(&mut stdin, request, deadline))
+            .map_err(|e| fault("request write", e))?;
+        let _ = stdin.shutdown(Shutdown::Write);
+        let mut status = None;
+        let mut stdout_bytes = None;
+        let mut stderr_bytes = None;
+        loop {
+            let remaining = deadline_remaining(deadline).map_err(|e| fault("watchdog", e))?;
+            if stdout_bytes.is_none() {
+                if let Some(result) = stdout_reader.try_join() {
+                    stdout_bytes = Some(result.map_err(|e| fault("stdout read", e))?);
+                }
+            }
+            if stderr_bytes.is_none() {
+                if let Some(result) = stderr_reader.try_join() {
+                    stderr_bytes = Some(result.map_err(|e| fault("stderr read", e))?);
+                }
+            }
+            if status.is_none() {
+                if let Some(exited) = worker.child.try_wait().map_err(|e| fault("wait", e))? {
+                    status = Some(exited);
+                    // Descendants have no independent job lifetime. Terminating the
+                    // worker's own group also closes their inherited output handles.
+                    worker
+                        .stop_group()
+                        .map_err(|e| fault("process-group cleanup", e))?;
+                }
+            }
+            if let Some(exited) = status {
+                if stdout_bytes.is_some() && stderr_bytes.is_some() {
+                    return Ok((
+                        exited,
+                        stdout_bytes.take().expect("checked stdout completion"),
+                        stderr_bytes.take().expect("checked stderr completion"),
+                    ));
+                }
+            }
+            std::thread::sleep(remaining.min(Duration::from_millis(5)));
+        }
+    })();
+
+    // This path runs for successful exits, write failures, quotas and timeouts alike.
+    // Shutdown interrupts a reader even if an inherited descriptor remains open.
+    let cleanup = worker.stop();
+    let _ = stdin.shutdown(Shutdown::Both);
+    stdout_reader.cancel_and_join();
+    stderr_reader.cancel_and_join();
+    match outcome {
+        Ok(captured) => {
+            cleanup.map_err(|e| fault("process-group cleanup", e))?;
+            Ok(captured)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+#[cfg(not(unix))]
+fn run_supervised_worker(
+    _command: &mut Command,
+    _request: &[u8],
+    _timeout_ms: u64,
+) -> Result<(ExitStatus, Vec<u8>, Vec<u8>), WorldModelError> {
+    Err(WorldModelError::WorkerFault {
+        detail: "Track-A subprocess inference requires Unix deadline-aware process supervision"
+            .to_owned(),
+    })
+}
+
+#[cfg(unix)]
+fn worker_io_fault(operation: &str, error: io::Error, timeout_ms: u64) -> WorldModelError {
+    WorldModelError::WorkerFault {
+        detail: if error.kind() == io::ErrorKind::TimedOut {
+            format!("Track-A worker exceeded watchdog timeout ({timeout_ms} ms) during {operation}")
+        } else {
+            format!("Track-A worker {operation} failed: {error}")
+        },
+    }
+}
+
+#[cfg(unix)]
+fn deadline_remaining(deadline: Instant) -> io::Result<Duration> {
+    deadline
+        .checked_duration_since(Instant::now())
+        .filter(|duration| !duration.is_zero())
+        .ok_or_else(|| io::Error::new(io::ErrorKind::TimedOut, "worker deadline elapsed"))
+}
+
+#[cfg(unix)]
+fn write_before_deadline(
+    stream: &mut UnixStream,
+    mut bytes: &[u8],
+    deadline: Instant,
+) -> io::Result<()> {
+    while !bytes.is_empty() {
+        stream.set_write_timeout(Some(deadline_remaining(deadline)?))?;
+        match stream.write(bytes) {
+            Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+            Ok(written) => bytes = &bytes[written..],
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::Interrupted
+                        | io::ErrorKind::WouldBlock
+                        | io::ErrorKind::TimedOut
+                ) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+struct SupervisedChild {
+    child: Child,
+    group_stopped: bool,
+}
+
+#[cfg(unix)]
+impl SupervisedChild {
+    fn stop_group(&mut self) -> io::Result<()> {
+        if self.group_stopped {
+            return Ok(());
+        }
+        self.group_stopped = true;
+        // process_group(0) assigned this freshly spawned child's PID as its PGID.
+        // Arguments are generated here; no shell or caller-supplied signal/PID is used.
+        if self.child.id() <= 1 {
+            return Err(io::Error::other("invalid worker process-group identity"));
+        }
+        let _ = Command::new("/bin/kill")
+            .arg("-KILL")
+            .arg("--")
+            .arg(format!("-{}", self.child.id()))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()?;
+        // A nonzero exit is also normal when the entire group has already exited.
+        Ok(())
+    }
+
+    fn stop(&mut self) -> io::Result<()> {
+        let group_result = self.stop_group();
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        group_result
+    }
+}
+
+#[cfg(unix)]
+impl Drop for SupervisedChild {
+    fn drop(&mut self) {
+        let _ = self.stop();
+    }
+}
+
+#[cfg(unix)]
+struct DeadlineReader {
+    cancellation: UnixStream,
+    thread: Option<std::thread::JoinHandle<io::Result<Vec<u8>>>>,
+}
+
+#[cfg(unix)]
+impl DeadlineReader {
+    fn spawn(mut stream: UnixStream, cap: usize, deadline: Instant) -> io::Result<Self> {
+        let cancellation = stream.try_clone()?;
+        let thread = std::thread::Builder::new()
+            .name("frob-wm-output".to_owned())
+            .spawn(move || {
+                let mut bytes = Vec::new();
+                let mut chunk = [0u8; 8192];
+                loop {
+                    stream.set_read_timeout(Some(deadline_remaining(deadline)?))?;
+                    let limit = chunk.len().min(cap + 1 - bytes.len());
+                    match stream.read(&mut chunk[..limit]) {
+                        Ok(0) => return Ok(bytes),
+                        Ok(count) => {
+                            bytes.extend_from_slice(&chunk[..count]);
+                            if bytes.len() > cap {
+                                return Err(io::Error::new(
+                                    io::ErrorKind::InvalidData,
+                                    "worker stream exceeded output quota",
+                                ));
+                            }
+                        }
+                        Err(error)
+                            if matches!(
+                                error.kind(),
+                                io::ErrorKind::Interrupted
+                                    | io::ErrorKind::WouldBlock
+                                    | io::ErrorKind::TimedOut
+                            ) => {}
+                        Err(error) => return Err(error),
+                    }
+                }
+            })?;
+        Ok(Self {
+            cancellation,
+            thread: Some(thread),
+        })
+    }
+
+    fn try_join(&mut self) -> Option<io::Result<Vec<u8>>> {
+        if !self
+            .thread
+            .as_ref()
+            .is_some_and(|thread| thread.is_finished())
+        {
+            return None;
+        }
+        Some(
+            self.thread
+                .take()
+                .expect("checked reader completion")
+                .join()
+                .unwrap_or_else(|_| Err(io::Error::other("worker reader thread panicked"))),
+        )
+    }
+
+    fn cancel_and_join(&mut self) {
+        let _ = self.cancellation.shutdown(Shutdown::Both);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for DeadlineReader {
+    fn drop(&mut self) {
+        self.cancel_and_join();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1073,6 +1277,141 @@ mod tests {
             r#"{{"schema":"frob.wm.ipc/1","model_mode":"{mode}","speed_mps":{speed},"collision_risk":0.12345678912345678,"authorization":{{"execution_authorized":false,"hardware_safety_signoff":false,"sim_to_real_certified":false}}}}"#
         )
         .into_bytes()
+    }
+
+    #[cfg(unix)]
+    fn assert_worker_process_terminated(pid: u32) {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            let alive = Command::new("/bin/kill")
+                .arg("-0")
+                .arg(pid.to_string())
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|status| status.success());
+            if !alive {
+                return;
+            }
+            // An orphan can remain a zombie until the host's init reaps it. It has
+            // exited and no longer holds descriptors or executes worker code.
+            #[cfg(target_os = "linux")]
+            if fs::read_to_string(format!("/proc/{pid}/status")).is_ok_and(|status| {
+                status.lines().any(|line| {
+                    line.starts_with("State:") && line.split_whitespace().nth(1) == Some("Z")
+                })
+            }) {
+                return;
+            }
+            if Instant::now() >= deadline {
+                // Only this test's recorded descendant is targeted if the assertion
+                // fails; do not leave an adversarial helper running after a regression.
+                let _ = Command::new("/bin/kill")
+                    .arg("-KILL")
+                    .arg(pid.to_string())
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+                panic!("worker process {pid} was not terminated");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ipc_watchdog_bounds_request_write_when_worker_does_not_read() {
+        let root = test_root("unread-stdin");
+        let worker = root.join("worker.py");
+        let pid_file = root.join("worker.pid");
+        fs::write(
+            &worker,
+            "import os, pathlib, sys, time\npathlib.Path(sys.argv[1]).write_text(str(os.getpid()))\ntime.sleep(5)\n",
+        ).unwrap();
+        let mut command = Command::new("python3");
+        command.arg(&worker).arg(&pid_file);
+        // Exceeds both ordinary pipe capacity and socket send-buffer capacity.
+        let request = vec![b' '; 2 * 1024 * 1024];
+        let started = Instant::now();
+        let error = run_supervised_worker(&mut command, &request, 1000).unwrap_err();
+        assert_eq!(error.refusal_code(), "FROB-REF-513");
+        assert!(error.to_string().contains("watchdog timeout"));
+        assert!(started.elapsed() < Duration::from_secs(3));
+        let pid = fs::read_to_string(pid_file)
+            .unwrap()
+            .parse::<u32>()
+            .unwrap();
+        assert_worker_process_terminated(pid);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ipc_worker_exit_cleans_descendants_holding_output_descriptors() {
+        let root = test_root("inherited-output");
+        let worker = root.join("worker.py");
+        let pid_file = root.join("descendant.pid");
+        fs::write(
+            &worker,
+            r#"import json, os, pathlib, struct, subprocess, sys
+size = struct.unpack('<I', sys.stdin.buffer.read(4))[0]
+json.loads(sys.stdin.buffer.read(size))
+descendant = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(5)'])
+pathlib.Path(sys.argv[1]).write_text(str(descendant.pid))
+payload = json.dumps({'schema': 'frob.wm.ipc/1', 'speed_mps': 1.25, 'collision_risk': 0.2}).encode()
+sys.stdout.buffer.write(struct.pack('<I', len(payload)) + payload)
+sys.stdout.buffer.flush()
+os._exit(0)
+"#,
+        )
+        .unwrap();
+        let mut command = Command::new("python3");
+        command.arg(&worker).arg(&pid_file);
+        let started = Instant::now();
+        let (status, stdout, _) = run_supervised_worker(&mut command, b"{}", 3000).unwrap();
+        assert!(status.success());
+        assert!(started.elapsed() < Duration::from_secs(2));
+        let payload_len = u32::from_le_bytes(stdout[..4].try_into().unwrap()) as usize;
+        assert_eq!(stdout.len(), payload_len + 4);
+        assert_eq!(parse_ipc_predictions(&stdout[4..]).unwrap().speed_mps, 1.25);
+        let pid = fs::read_to_string(pid_file)
+            .unwrap()
+            .parse::<u32>()
+            .unwrap();
+        assert_worker_process_terminated(pid);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ipc_output_quota_terminates_worker_without_waiting_for_watchdog() {
+        let root = test_root("stderr-quota");
+        let worker = root.join("worker.py");
+        let pid_file = root.join("worker.pid");
+        fs::write(
+            &worker,
+            r#"import os, pathlib, struct, sys, time
+size = struct.unpack('<I', sys.stdin.buffer.read(4))[0]
+sys.stdin.buffer.read(size)
+pathlib.Path(sys.argv[1]).write_text(str(os.getpid()))
+sys.stderr.buffer.write(b'x' * (2 * 1024 * 1024))
+sys.stderr.buffer.flush()
+time.sleep(5)
+"#,
+        )
+        .unwrap();
+        let mut command = Command::new("python3");
+        command.arg(&worker).arg(&pid_file);
+        let started = Instant::now();
+        let error = run_supervised_worker(&mut command, b"{}", 3000).unwrap_err();
+        assert_eq!(error.refusal_code(), "FROB-REF-513");
+        assert!(error.to_string().contains("output quota"));
+        assert!(started.elapsed() < Duration::from_secs(2));
+        let pid = fs::read_to_string(pid_file)
+            .unwrap()
+            .parse::<u32>()
+            .unwrap();
+        assert_worker_process_terminated(pid);
     }
 
     #[test]
@@ -1170,6 +1509,7 @@ size = struct.unpack('<I', sys.stdin.buffer.read(4))[0]
 request = json.loads(sys.stdin.buffer.read(size))
 assert os.environ['HF_HUB_OFFLINE'] == '1'
 assert os.environ['TRANSFORMERS_OFFLINE'] == '1'
+assert os.environ['PYTHONDONTWRITEBYTECODE'] == '1'
 response = {
     'schema': 'frob.wm.ipc/1', 'model_mode': 'synthetic',
     'speed_mps': int(request['seed']) * 0.12345678912345678,

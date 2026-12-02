@@ -115,7 +115,7 @@ def refused(reason, **blocks):
 
 
 def axis(x):
-    return {"chain": [{"joint": {"class": "R", "axis": [x, 0, 0]}}]}
+    return {"chain": [{"joint": {"class": "R", "axis": [x, 0, 0], "limits": "unbounded"}}]}
 
 
 for equivalent in ["1", "+01.00", "2/2"]:
@@ -156,5 +156,38 @@ assert design(limbs=gearing(ratio={"value": "2", "uncertainty": "1/8"})) == desi
     limbs=gearing(ratio={"value": "2", "uncertainty": "0.125"})
 )
 
-print("design_canon selftest: PASS (hash vectors, exact quantities, wire integers, field dimensions, JSON and key order)")
+# Finite ranges follow the coordinate order of each joint class in N14a-04.
+def joint(jclass, **fields):
+    return {"chain": [{"joint": {"class": jclass, **fields}}]}
+
+
+distance = ["-2 mm", "5 cm"]
+angle = ["-90 deg", "45 deg"]
+metres = ["-0.002 m", "0.05 m"]
+turns = ["-1/4 turn", "1/8 turn"]
+for jclass, authored, expected in [
+    ("P", distance, metres),
+    ("H", angle, turns),
+    ("R", angle, turns),
+    ("C", [distance, angle], [metres, turns]),
+    ("E", [distance, distance, angle], [metres, metres, turns]),
+    ("S", {"swing": "45 deg", "twist": angle}, {"swing": "1/8 turn", "twist": turns}),
+]:
+    actual = design(limbs=joint(jclass, limits=authored))
+    assert json.loads(actual[0])["limbs"]["chain"][0]["joint"]["limits"] == expected
+    assert actual == design(limbs=joint(jclass, limits=expected))
+    assert actual == canon.canonicalize_bytes(actual[0])
+for jclass in ("R", "P", "H", "S", "free"):
+    assert design(limbs=joint(jclass, limits="unbounded"))
+    refused("missing-field", limbs=joint(jclass))
+assert design(limbs=joint("fixed"))
+refused("unknown-field", limbs=joint("fixed", limits="unbounded"))
+refused("invalid-value", limbs=joint("free", limits=[distance, angle]))
+refused("invalid-type", limbs=joint("C", limits=[distance]))
+refused("unknown-unit", limbs=joint("E", limits=[distance, angle, distance]))
+refused("invalid-type", limbs=joint("P", limits=["5 cm"]))
+refused("missing-field", limbs=joint("S", limits={"swing": "45 deg"}))
+refused("invalid-type", limbs=joint("S", limits={"swing": "45 deg", "twist": ["0 deg"]}))
+
+print("design_canon selftest: PASS (hash vectors, exact quantities, wire integers, dimensions, joint limits, JSON and key order)")
 PY

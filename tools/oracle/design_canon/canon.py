@@ -707,6 +707,45 @@ def _canon_contact(val: Any, ctx: str, mode: str) -> Dict[str, Any]:
     return out
 
 
+def _canon_interval(val: Any, ctx: str, dim: str, mode: str) -> List[Any]:
+    bounds = _expect_list(val, ctx)
+    if len(bounds) != 2:
+        raise CanonRefusal("invalid-type", f"{ctx}: expected [lo, hi]")
+    return [_canon_qty(x, f"{ctx}[{i}]", dim, mode=mode) for i, x in enumerate(bounds)]
+
+
+def _canon_joint_limits(val: Any, ctx: str, jclass: str, mode: str) -> Any:
+    """Type the limit term. Numerical feasibility is checked during preflight."""
+    if jclass == "fixed":
+        raise CanonRefusal("unknown-field", f"{ctx}: fixed joint has no coordinate limits")
+    if isinstance(val, str):
+        if val == "unbounded" and jclass in ("R", "P", "H", "S", "free"):
+            return val
+        raise CanonRefusal("invalid-value", f"{ctx}: {jclass} does not admit limits {val!r}")
+    if jclass == "free":
+        raise CanonRefusal("invalid-value", f"{ctx}: free joint requires unbounded limits")
+    if jclass == "S":
+        cone = _expect_obj(val, ctx)
+        _check_allowed_keys(cone, frozenset({"swing", "twist"}), ctx)
+        if "swing" not in cone or "twist" not in cone:
+            raise CanonRefusal("missing-field", f"{ctx}: spherical limits require swing and twist")
+        return {
+            "swing": _canon_qty(cone["swing"], f"{ctx}.swing", "angle", mode=mode),
+            "twist": _canon_interval(cone["twist"], f"{ctx}.twist", "angle", mode),
+        }
+    if jclass in ("C", "E"):
+        # Cylindrical: translation, rotation. Planar: two translations, rotation.
+        dimensions = ("length", "angle") if jclass == "C" else ("length", "length", "angle")
+        intervals = _expect_list(val, ctx)
+        if len(intervals) != len(dimensions):
+            raise CanonRefusal("invalid-type", f"{ctx}: {jclass} requires {len(dimensions)} intervals")
+        return [
+            _canon_interval(interval, f"{ctx}[{i}]", dim, mode)
+            for i, (interval, dim) in enumerate(zip(intervals, dimensions))
+        ]
+    return _canon_interval(val, ctx, "length" if jclass == "P" else "angle", mode)
+
+
 def _canon_joint(val: Any, ctx: str, mode: str) -> Dict[str, Any]:
     obj = _expect_obj(val, ctx)
     _check_allowed_keys(
@@ -756,30 +795,9 @@ def _canon_joint(val: Any, ctx: str, mode: str) -> Dict[str, Any]:
             "xyz": list(DEFAULT_JOINT_ORIGIN["xyz"]),
         }
     if "limits" in obj:
-        lim = obj["limits"]
-        if isinstance(lim, str):
-            if lim != "unbounded":
-                raise CanonRefusal("invalid-value", f"{ctx}.limits: unknown token `{lim}`")
-            out["limits"] = "unbounded"
-        elif isinstance(lim, dict):
-            _check_allowed_keys(lim, frozenset({"swing", "twist"}), f"{ctx}.limits")
-            lo_out: Dict[str, Any] = {}
-            if "swing" in lim:
-                lo_out["swing"] = _canon_qty(lim["swing"], f"{ctx}.limits.swing", "angle", mode=mode)
-            if "twist" in lim:
-                tw = _expect_list(lim["twist"], f"{ctx}.limits.twist")
-                lo_out["twist"] = [
-                    _canon_qty(t, f"{ctx}.limits.twist[{i}]", "angle", mode=mode)
-                    for i, t in enumerate(tw)
-                ]
-            out["limits"] = lo_out
-        else:
-            arr = _expect_list(lim, f"{ctx}.limits")
-            lim_dim = "length" if jclass == "P" else ("angle" if jclass in ("R", "H") else None)
-            out["limits"] = [
-                _canon_qty(x, f"{ctx}.limits[{i}]", lim_dim, mode=mode)
-                for i, x in enumerate(arr)
-            ]
+        out["limits"] = _canon_joint_limits(obj["limits"], f"{ctx}.limits", jclass, mode)
+    elif jclass != "fixed":
+        raise CanonRefusal("missing-field", f"{ctx}.limits: {jclass} joint requires limits")
     if "home" in obj:
         h = obj["home"]
         if isinstance(h, list):

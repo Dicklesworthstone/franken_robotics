@@ -121,6 +121,11 @@ class RigidLinkMechanics(unittest.TestCase):
                 read(body, "different")
             with self.assertRaisesRegex(ValueError, "digest mismatch"):
                 read(bytes(len(body)))
+            meta["compiled_model"] = check.compiled_model_inventory(self.model)
+            np.testing.assert_equal(read(body), values)
+            meta["compiled_model"]["bodies"][0]["mass_kg"] += 1
+            with self.assertRaisesRegex(ValueError, "body inventory"):
+                read(body)
             meta["layout"].reverse()
             with self.assertRaisesRegex(ValueError, "layout"):
                 read(body)

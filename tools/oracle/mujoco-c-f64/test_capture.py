@@ -80,6 +80,10 @@ redistribution = "allowed"
                 self.assertEqual(head["inputs"][0]["sha256"], hashlib.sha256(MODEL.encode()).hexdigest())
                 self.assertEqual(head["inputs"][1]["sha256"], hashlib.sha256(configs.read_bytes()).hexdigest())
                 self.assertEqual(head["count"], len(states))
+                self.assertEqual(head["compiled_model"], {
+                    "nq": 1, "nv": 1, "actuator_count": 0, "body_count": 2, "total_mass_kg": 2.0,
+                    "bodies": [{"id": 1, "name": "arm", "parent_id": 0, "mass_kg": 2.0},
+                               {"id": 2, "name": "tip", "parent_id": 1, "mass_kg": 0.0}]})
                 outputs[kind] = values
                 before = path.read_bytes()
                 call(cmd, path, "--configs", configs, ok=False)

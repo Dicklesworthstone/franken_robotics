@@ -18,7 +18,7 @@ import numpy as np
 
 ORACLE = Path(__file__).resolve().parents[2] / "tools/oracle/mujoco-c-f64"
 sys.path.insert(0, str(ORACLE))
-from common import MAX_BYTES, MODELS, digest, load_robot, load_states
+from common import MAX_BYTES, MODELS, compiled_model_inventory, digest, load_robot, load_states
 from engine_pin import verify_engine
 from capture_fd import layout as fd_layout
 from capture_fk import layout as fk_layout
@@ -220,6 +220,8 @@ def read_capture(path, kind, model, row, model_digest, config_digest, count, ver
     layout, conventions = (fk_layout if kind == "fk" else fd_layout)(model)
     if head.get("layout") != layout or head.get("conventions") != conventions:
         raise ValueError(f"{kind} layout or conventions differ from this model")
+    if "compiled_model" in head and head["compiled_model"] != compiled_model_inventory(model):
+        raise ValueError(f"{kind} compiled body inventory differs from this model")
     if [item["sha256"] for item in head["inputs"]] != [model_digest, config_digest]:
         raise ValueError(f"{kind} capture belongs to different inputs")
     if len(payload) != size or head["data_sha256"] != digest(payload):

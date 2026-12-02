@@ -4,6 +4,7 @@ import contextlib
 from datetime import datetime, timezone
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import platform
@@ -103,6 +104,14 @@ def model_key(row):
     return {k: row[k] for k in ("name", "commit", "path", "entry")}
 
 
+def compiled_model_inventory(model):
+    """Record exactly the compiled bodies captured by FK, excluding only the world."""
+    bodies = [{"id": i, "name": model.body(i).name, "parent_id": int(model.body_parentid[i]),
+               "mass_kg": float(model.body_mass[i])} for i in range(1, model.nbody)]
+    return {"nq": model.nq, "nv": model.nv, "actuator_count": model.nu, "body_count": len(bodies),
+            "bodies": bodies, "total_mass_kg": math.fsum(b["mass_kg"] for b in bodies)}
+
+
 def publication(path, canonical_path):
     """Return the registry status, enforcing admission for repository outputs."""
     oracle = next(r for r in tomllib.loads(REGISTER.read_text())["oracle"] if r["id"] == "mujoco-c-f64")
@@ -199,6 +208,7 @@ def capture(args, script, fixture_kind, layout, evaluate):
             "admission_at_capture": status, "claim": "parity",
             "captured": datetime.now(timezone.utc).date().isoformat(), "count": len(states),
             "model_commit": row["commit"], "model_licence": {"spdx": row["spdx"], "text_sha256": row["text_sha256"]},
+            "compiled_model": compiled_model_inventory(model),
             "environment": {"system": platform.system(), "machine": platform.machine(), "numpy": np.__version__},
             "script": source(scripts[0]), "code_inputs": [source(p) for p in scripts[1:]],
             "inputs": [{"path": (Path(row["path"]) / row["entry"]).as_posix(), "sha256": model_hash},

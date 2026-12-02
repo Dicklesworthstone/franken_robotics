@@ -29,12 +29,15 @@ The records in `models.toml` name each model commit and the SHA-256 of its licen
 | `--robot` | Reference body | Compiled robot bodies | Velocity coordinates |
 |---|---|---:|---:|
 | `go2` | Unitree Go2 quadruped | 13 | 18 |
+| `g1` | Unitree G1 Menagerie 29-actuator humanoid | 30 | 35 |
 | `h1` | Unitree H1 humanoid | 20 | 25 |
 | `stretch3` | Hello Robot Stretch 3 differential-drive mobile manipulator | 37 | 26 |
 | `tiago` | PAL TIAGo single arm, two driven wheels and casters | 23 | 28 |
 | `tiago-dual` | PAL TIAGo++ dual arm, four-wheel omnidirectional base | 26 | 31 |
 
 Stretch 3 uses its original upstream release, which supports the pinned engine. Newer versions of its mesh description require MuJoCo 3.3.0. For the PAL robots, the entries are the motor variants including their shared robot files. These captures cover link geometry and contact-free mechanics. Wheel traction and roller contact require separate experiments.
+
+The G1 capture records 30 robot bodies totaling 33.341142 kg. Upstream Menagerie derived this MJCF from Unitree's `g1_29dof_rev_1_0.xml`. The vendor `g1_29dof_mode_11.urdf` at `unitree_ros` revision `7d6075f7` has 38 links totaling 33.34014202 kg. The built-in Rust referee uses a reduced catalog model. New FK and FD headers carry the compiled body hierarchy, individual masses, dimensions and actuator count so each comparison can identify its model.
 
 ```bash
 git clone --filter=blob:none --no-checkout https://github.com/google-deepmind/mujoco_menagerie.git ../menagerie

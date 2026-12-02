@@ -67,7 +67,9 @@ def load_robot(args):
         root = Path(tmp)
         # Load only tracked bytes from the recorded commit, including nested meshes/includes.
         with tempfile.TemporaryFile() as archive:
-            subprocess.run(["git", "-C", str(args.checkout), "archive", commit, "--", folder.as_posix()],
+            # Archive the model tree itself. Filtering a whole-repository archive
+            # by path can still fetch unrelated blobs in a partial Git clone.
+            subprocess.run(["git", "-C", str(args.checkout), "archive", f"{commit}:{folder.as_posix()}"],
                            check=True, stdout=archive)
             archive.seek(0)
             with tarfile.open(fileobj=archive, mode="r:") as tar:
@@ -75,8 +77,8 @@ def load_robot(args):
                     if not (member.isdir() or member.isreg()):
                         raise ValueError("model archive contains a non-regular entry")
                     tar.extract(member, root, filter="data")
-        model_file = root / folder / entry
-        licence = (root / folder / "LICENSE").read_bytes()
+        model_file = root / entry
+        licence = (root / "LICENSE").read_bytes()
         if digest(licence) != row["text_sha256"]:
             raise ValueError("model licence digest differs from the record")
         model = mujoco.MjModel.from_xml_path(str(model_file))

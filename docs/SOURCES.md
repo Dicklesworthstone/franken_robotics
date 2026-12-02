@@ -11,10 +11,10 @@ An external number is a FACT about its source, never about FrankenRobotics. Ever
 | `local` | 0 |
 | `public` | 61 |
 | `reference` | 0 |
-| `plan-check` | 0 |
+| `plan-check` | 25 |
 | `machine` | 0 |
-| `planning-record` | 0 |
-| **Total** | **61** |
+| `planning-record` | 1 |
+| **Total** | **87** |
 
 ## Counts by Topic
 
@@ -24,12 +24,14 @@ An external number is a FACT about its source, never about FrankenRobotics. Ever
 | `Genesis, ManiSkill, Drake` | 8 |
 | `MuJoCo, MJX, MuJoCo Warp, Playground, mjlab` | 18 |
 | `Newton, Warp, Isaac Lab, Isaac Sim` | 18 |
+| `plan-time-checks` | 25 |
+| `reproduction-archive` | 1 |
 
 ## Counts by Effective Mark
 
 | Effective Mark | Readings | Sources (Weakest) |
 |---|---:|---:|
-| `P` | 25 | 22 |
+| `P` | 51 | 48 |
 | `S` (incl. 29 raw `F`) | 39 | 39 |
 | `R` | 0 | 0 |
 | `M` | 0 | 0 |
@@ -37,6 +39,10 @@ An external number is a FACT about its source, never about FrankenRobotics. Ever
 
 ## Unlocated Sources
 
+- `SRC-CHK-20`: Half-precision conditioning
+- `SRC-CHK-21`: Humanoid conditioning
+- `SRC-CHK-22`: CPU incumbent rate on this Mac
+- `SRC-CHK-23`: Metal device query
 - `SRC-PUB-002`: MuJoCo XML reference at 4.0.1
 - `SRC-PUB-003`: MuJoCo model-editing page
 - `SRC-PUB-014`: MuJoCo Warp 4.0.1 source at its release tag
@@ -54,6 +60,31 @@ An external number is a FACT about its source, never about FrankenRobotics. Ever
 
 ### (unassigned)
 
+- `SRC-CHK-01` (mark `P`): PC-01: two exact classifiers of body-load feasibility; a projection against a lifted robust program
+- `SRC-CHK-02` (mark `P`): PC-02: static stance body under equal passive springs against a 160 N foot rating
+- `SRC-CHK-03` (mark `P`): PC-03: generated probe, programmed expert and direct measurement over 900 cases and four laws
+- `SRC-CHK-04` (mark `P`): PC-04: minimum certified mass for a 75 N pull at centred readings and admitted-reading counterexample
+- `SRC-CHK-05` (mark `P`): PC-05: exact Bayes success with repeated binary reads and shared error bit
+- `SRC-CHK-06` (mark `P`): PC-06: exact three-tick docking with one velocity packet (mor/repro/P04-docking.py and P05-docking-family.py)
+- `SRC-CHK-07` (mark `P`): PC-07: adding gain 33/32 makes exact docking unsatisfiable and reverses 34,590 positive labels per grid
+- `SRC-CHK-08` (mark `P`): PC-08: ten fixtures and six corrupted certificates comparing specialized against composed pusher solver
+- `SRC-CHK-09` (mark `P`): PC-09: part of the specialized batch the solver does not touch (parsing, assembly, checking, serialization and harness)
+- `SRC-CHK-10` (mark `P`): PC-10: payload-width frontier against number and timing of labels (information/deadline_check.py and compare_cod3_tags.smt2)
+- `SRC-CHK-11` (mark `P`): PC-11: semantic receipt against a dependency graph over four edit states; omitting one dependency inherits a stale promotion
+- `SRC-CHK-12` (mark `P`): PC-12: two fingers on one unit-current bus; additive peak rule falsely prunes
+- `SRC-CHK-13` (mark `P`): PC-13: exact counterexamples for mass support, design-dependent load, information, symmetric actions, dependent stage outcomes (followups/r2_contracts.py and followups/r4_contracts.py)
+- `SRC-CHK-14` (mark `P`): PC-14: 65,536-row docking-boundary screen on M5 Ultra and both RTX 4090 (native/metal/ and native/cuda/)
+- `SRC-CHK-15` (mark `P`): PC-15: sampled statics against planar dynamic scorer over 156 cases; audit found scorer defects (latched dwell timer, no strike guard)
+- `SRC-CHK-16` (mark `P`): PC-16: spectral radius of one-tick map of 75 mm wheel with 10 ms current-target hold
+- `SRC-CHK-17` (mark `P`): PC-17: R·i_ref against R·i in the planar threshold pilot
+- `SRC-CHK-18` (mark `P`): PC-18: every outcome of paired rule at n = 64 and five-point margin; tie first reachable at n = 86
+- `SRC-CHK-19` (mark `P`): PC-19: Monte Carlo of earlier ten-fold rule (log-normal run times, 5 to 20 seeds) against true ratio of 10
+- `SRC-CHK-20` (mark `P`): PC-20: κ·u for contact Hessians of three robots after unit-diagonal scaling with u = 2^-11 (script not retained)
+- `SRC-CHK-21` (mark `P`): PC-21: κ_2 of humanoid contact Hessian over 201 poses at default contact impedance (script not retained)
+- `SRC-CHK-22` (mark `P`): PC-22: reference quadruped at 2 ms, double precision, 36 threads under background load (review log says humanoid; re-run records which model ran; unrelated to incumbent 410 s training time; script not retained)
+- `SRC-CHK-23` (mark `P`): PC-23: Metal working-set limit and largest buffer on this Mac (script not retained)
+- `SRC-CHK-24` (mark `P`): PC-24: thermal card, shell masses and gyration radii, orbit counts, voltage closed forms, bus ceiling, gear fixture, backlash impact, single-precision predicate (followups/mechanics_round.py, measurement_round.py, contact_work.py)
+- `SRC-CHK-25` (mark `P`): PC-25: stance family of L.4 in exact rationals on an 81 x 31 grid against closed form; paving of L.4; binomial bounds of L.9
 - `SRC-PUB-005` (mark `F`): MJX documentation reStructuredText source
 - `SRC-PUB-006` (mark `F`): MuJoCo Warp repository landing page
 - `SRC-PUB-007` (mark `F`): MuJoCo Warp documentation index
@@ -96,5 +127,10 @@ An external number is a FACT about its source, never about FrankenRobotics. Ever
 
 ## Recorded Archive Limits
 
-_None._
+### `SRC-REC-05` — Plan-time reproduction archive (planning/astra-10x-reproduction.zip)
+
+None used FrankenSim dynamics, FrankenSim contact or a real sensor pipeline. The analytic pilots used small CPU programs and conventional solvers; the native runs executed one scalar decision kernel; the planar sill pilots used their own law and scorer. No hypothesis of the program was tested by running FrankenRobotics code, because none existed.
+Every pilot's strong baseline tied or won. A lifted linear program tied the projection; a programmed expert tied the probe generator and direct measurement beat both on the withheld law; exact Bayes tied the sensor calculation; a scenario tree tied the docking family; a dependency graph tied the receipt; quantifier elimination produced the pusher answers (8 of 12 queries directly). What survives is an interface and a discipline, not a speed claim.
+No physical claim follows. The material laws are artificial, the loads stipulated, the plants scalar or planar.
+
 <!-- sources-summary:end -->

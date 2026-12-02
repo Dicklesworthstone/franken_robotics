@@ -2,11 +2,16 @@
 
 //! Content and integrity tests for `registries/sources.toml` (`frob.sources/1`).
 //!
-//! Module `public_engines` verifies `NAB-12` (Appendix H.3, first four topics):
-//! 49 URLs, 12 unlocated documents (61 brackets -> 64 readings after the split rule),
-//! exact plan-time mark counts, pinned incumbent versions, all 11 typed figures with
-//! arithmetic pins, frozen plan-time marks comparison, fabricated-URL refusal, and
-//! unit/hardware/uncertainty enforcement.
+//! - Module `public_engines` verifies `NAB-12` (Appendix H.3, first four topics):
+//!   49 URLs, 12 unlocated documents (61 brackets -> 64 readings after the split rule),
+//!   exact plan-time mark counts, pinned incumbent versions, all 11 typed figures with
+//!   arithmetic pins, frozen plan-time marks comparison, fabricated-URL refusal, and
+//!   unit/hardware/uncertainty enforcement.
+//! - Module `plan_checks` verifies `NAB-15` (Appendix H.5):
+//!   all 25 `plan-check` records (`SRC-CHK-01`..`SRC-CHK-25`), the reproduction archive
+//!   record (`SRC-REC-05`) with its four git revisions and live SHA-256 verification,
+//!   every exact arithmetic identity and negative control of step 3, the three recorded
+//!   limits, and fail-closed `PlanCheckStatus` gating.
 //!
 //! Offline: no URL is ever fetched. Honors `FROB_LINT_ROOT` when set so `NAB-16`
 //! (`scripts/e2e/sources.sh`) can exercise planted defects on a scratch tree.
@@ -1048,5 +1053,905 @@ licence = "n/a"
             err_hw.contains("empty hardware"),
             "unexpected error: {err_hw}"
         );
+    }
+}
+
+mod plan_checks {
+    use std::fmt::Write as _;
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    use frob_core::registry::sources::{
+        ArchiveRevision, FigureHow, LoadOptions, PlanCheckStatus, ReadingMark, SourceFigure,
+        SourceKind, SourceRecord, SourceRegister, load, load_with_options,
+    };
+
+    const EXPECTED_TABLE_ORDER: [(&str, &str); 25] = [
+        ("SRC-CHK-01", "Static stance family"),
+        ("SRC-CHK-02", "Stance falsifier"),
+        ("SRC-CHK-03", "Material probe"),
+        ("SRC-CHK-04", "Pad family"),
+        ("SRC-CHK-05", "Sensor aliasing"),
+        ("SRC-CHK-06", "Docking, two gains"),
+        ("SRC-CHK-07", "Docking, three gains"),
+        ("SRC-CHK-08", "Specialized against composed solver"),
+        ("SRC-CHK-09", "Timing ceiling of that test"),
+        ("SRC-CHK-10", "Labels and deadlines"),
+        ("SRC-CHK-11", "Decision reuse"),
+        ("SRC-CHK-12", "Shared bus"),
+        ("SRC-CHK-13", "Admission fixtures"),
+        ("SRC-CHK-14", "Boundary screen on three GPUs"),
+        ("SRC-CHK-15", "Static against dynamic sill"),
+        ("SRC-CHK-16", "Sampled wheel loop"),
+        ("SRC-CHK-17", "Winding feed-forward term"),
+        ("SRC-CHK-18", "Fixed-n rule enumeration"),
+        ("SRC-CHK-19", "Power of the draft decision rule"),
+        ("SRC-CHK-20", "Half-precision conditioning"),
+        ("SRC-CHK-21", "Humanoid conditioning"),
+        ("SRC-CHK-22", "CPU incumbent rate on this Mac"),
+        ("SRC-CHK-23", "Metal device query"),
+        ("SRC-CHK-24", "Worked numbers of the body chapters"),
+        ("SRC-CHK-25", "Worked artifacts of the specification"),
+    ];
+
+    const UNRETAINED_SCRIPT_IDS: [&str; 4] =
+        ["SRC-CHK-20", "SRC-CHK-21", "SRC-CHK-22", "SRC-CHK-23"];
+
+    const EXPECTED_LIMITS: [&str; 3] = [
+        "None used FrankenSim dynamics, FrankenSim contact or a real sensor pipeline. The analytic pilots used small CPU programs and conventional solvers; the native runs executed one scalar decision kernel; the planar sill pilots used their own law and scorer. No hypothesis of the program was tested by running FrankenRobotics code, because none existed.",
+        "Every pilot's strong baseline tied or won. A lifted linear program tied the projection; a programmed expert tied the probe generator and direct measurement beat both on the withheld law; exact Bayes tied the sensor calculation; a scenario tree tied the docking family; a dependency graph tied the receipt; quantifier elimination produced the pusher answers (8 of 12 queries directly). What survives is an interface and a discipline, not a speed claim.",
+        "No physical claim follows. The material laws are artificial, the loads stipulated, the plants scalar or planar.",
+    ];
+
+    const RERUN_OWNER_BEADS: [&str; 6] =
+        ["BD-030", "BD-041", "BD-042", "BD-043", "N38a-11", "N00-35"];
+
+    fn repo_root() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(Path::parent)
+            .expect("workspace root")
+            .to_path_buf()
+    }
+
+    fn sources_root() -> PathBuf {
+        std::env::var_os("FROB_LINT_ROOT")
+            .map(PathBuf::from)
+            .unwrap_or_else(repo_root)
+    }
+
+    fn load_live_register() -> SourceRegister {
+        let path = sources_root().join("registries/sources.toml");
+        load(&path).expect("registries/sources.toml must load cleanly")
+    }
+
+    fn plan_check_records(reg: &SourceRegister) -> Vec<&SourceRecord> {
+        reg.sources
+            .iter()
+            .filter(|s| s.kind == SourceKind::PlanCheck)
+            .collect()
+    }
+
+    fn figure_by_name<'a>(src: &'a SourceRecord, name: &str) -> &'a SourceFigure {
+        src.readings
+            .iter()
+            .flat_map(|r| r.figures.iter())
+            .find(|f| f.name == name)
+            .expect("expected named figure on plan-check record")
+    }
+
+    fn parse_u64_fig(src: &SourceRecord, name: &str) -> u64 {
+        figure_by_name(src, name)
+            .value
+            .parse::<u64>()
+            .expect("figure value must be an integer")
+    }
+
+    fn parse_f64_fig(src: &SourceRecord, name: &str) -> f64 {
+        figure_by_name(src, name)
+            .value
+            .parse::<f64>()
+            .expect("figure value must be a decimal number")
+    }
+
+    fn parse_rational_fig(src: &SourceRecord, name: &str) -> (i64, i64) {
+        let raw = &figure_by_name(src, name).value;
+        let (num_s, den_s) = raw
+            .split_once('/')
+            .expect("rational figure must have `num/den` form");
+        let num = num_s.trim().parse::<i64>().expect("valid numerator");
+        let den = den_s.trim().parse::<i64>().expect("valid denominator");
+        assert!(den > 0, "denominator must be positive");
+        (num, den)
+    }
+
+    /// Pure-Rust FIPS 180-4 SHA-256 returning lowercase 64-char hex digest.
+    fn sha256_hex(data: &[u8]) -> String {
+        const K: [u32; 64] = [
+            0x428a_2f98,
+            0x7137_4491,
+            0xb5c0_fbcf,
+            0xe9b5_dba5,
+            0x3956_c25b,
+            0x59f1_11f1,
+            0x923f_82a4,
+            0xab1c_5ed5,
+            0xd807_aa98,
+            0x1283_5b01,
+            0x2431_85be,
+            0x550c_7dc3,
+            0x72be_5d74,
+            0x80de_b1fe,
+            0x9bdc_06a7,
+            0xc19b_f174,
+            0xe49b_69c1,
+            0xefbe_4786,
+            0x0fc1_9dc6,
+            0x240c_a1cc,
+            0x2de9_2c6f,
+            0x4a74_84aa,
+            0x5cb0_a9dc,
+            0x76f9_88da,
+            0x983e_5152,
+            0xa831_c66d,
+            0xb003_27c8,
+            0xbf59_7fc7,
+            0xc6e0_0bf3,
+            0xd5a7_9147,
+            0x06ca_6351,
+            0x1429_2967,
+            0x27b7_0a85,
+            0x2e1b_2138,
+            0x4d2c_6dfc,
+            0x5338_0d13,
+            0x650a_7354,
+            0x766a_0abb,
+            0x81c2_c92e,
+            0x9272_2c85,
+            0xa2bf_e8a1,
+            0xa81a_664b,
+            0xc24b_8b70,
+            0xc76c_51a3,
+            0xd192_e819,
+            0xd699_0624,
+            0xf40e_3585,
+            0x106a_a070,
+            0x19a4_c116,
+            0x1e37_6c08,
+            0x2748_774c,
+            0x34b0_bcb5,
+            0x391c_0cb3,
+            0x4ed8_aa4a,
+            0x5b9c_ca4f,
+            0x682e_6ff3,
+            0x748f_82ee,
+            0x78a5_636f,
+            0x84c8_7814,
+            0x8cc7_0208,
+            0x90be_fffa,
+            0xa450_6ceb,
+            0xbef9_a3f7,
+            0xc671_78f2,
+        ];
+        let mut h: [u32; 8] = [
+            0x6a09_e667,
+            0xbb67_ae85,
+            0x3c6e_f372,
+            0xa54f_f53a,
+            0x510e_527f,
+            0x9b05_688c,
+            0x1f83_d9ab,
+            0x5be0_cd19,
+        ];
+
+        let bit_len = u64::try_from(data.len())
+            .expect("archive length fits u64")
+            .wrapping_mul(8);
+        let mut msg = Vec::with_capacity(data.len() + 72);
+        msg.extend_from_slice(data);
+        msg.push(0x80);
+        while (msg.len() % 64) != 56 {
+            msg.push(0);
+        }
+        msg.extend_from_slice(&bit_len.to_be_bytes());
+
+        let (chunks, remainder) = msg.as_chunks::<64>();
+        assert!(remainder.is_empty());
+        for chunk in chunks {
+            let mut w = [0u32; 64];
+            let (words, word_rem) = chunk.as_chunks::<4>();
+            assert!(word_rem.is_empty());
+            for (slot, word_bytes) in w.iter_mut().take(16).zip(words) {
+                *slot = u32::from_be_bytes(*word_bytes);
+            }
+            for i in 16..64 {
+                let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+                let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+                w[i] = w[i - 16]
+                    .wrapping_add(s0)
+                    .wrapping_add(w[i - 7])
+                    .wrapping_add(s1);
+            }
+
+            let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = h;
+            for (&k, &wi) in K.iter().zip(w.iter()) {
+                let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+                let ch = (e & f) ^ ((!e) & g);
+                let temp1 = hh
+                    .wrapping_add(s1)
+                    .wrapping_add(ch)
+                    .wrapping_add(k)
+                    .wrapping_add(wi);
+                let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+                let maj = (a & b) ^ (a & c) ^ (b & c);
+                let temp2 = s0.wrapping_add(maj);
+
+                hh = g;
+                g = f;
+                f = e;
+                e = d.wrapping_add(temp1);
+                d = c;
+                c = b;
+                b = a;
+                a = temp1.wrapping_add(temp2);
+            }
+
+            h[0] = h[0].wrapping_add(a);
+            h[1] = h[1].wrapping_add(b);
+            h[2] = h[2].wrapping_add(c);
+            h[3] = h[3].wrapping_add(d);
+            h[4] = h[4].wrapping_add(e);
+            h[5] = h[5].wrapping_add(f);
+            h[6] = h[6].wrapping_add(g);
+            h[7] = h[7].wrapping_add(hh);
+        }
+
+        let mut out = String::with_capacity(64);
+        for word in h {
+            let _ = write!(out, "{word:08x}");
+        }
+        out
+    }
+
+    fn match_archive_revision<'a>(
+        revisions: &'a [ArchiveRevision],
+        observed_sha256: &str,
+        observed_bytes: u64,
+    ) -> Result<&'a ArchiveRevision, String> {
+        let matches: Vec<&ArchiveRevision> = revisions
+            .iter()
+            .filter(|rev| rev.sha256 == observed_sha256 && rev.bytes == observed_bytes)
+            .collect();
+        if matches.len() == 1 {
+            Ok(matches[0])
+        } else {
+            Err(format!(
+                "src.archive-unknown-revision: observed bytes={observed_bytes} sha256={observed_sha256} matched {} recorded revision(s)",
+                matches.len()
+            ))
+        }
+    }
+
+    fn compare_exact_count(recorded: u64, observed: u64) -> PlanCheckStatus {
+        if recorded == observed {
+            PlanCheckStatus::Reproduced
+        } else {
+            PlanCheckStatus::Differs
+        }
+    }
+
+    fn validate_pusher_ceiling(
+        composed_full_us: f64,
+        specialized_full_us: f64,
+        specialized_solve_us: f64,
+        claimed_ceiling: f64,
+    ) -> Result<f64, String> {
+        let residual = specialized_full_us - specialized_solve_us;
+        let exact_ceiling = composed_full_us / residual;
+        if (claimed_ceiling - exact_ceiling).abs() > 0.005 {
+            return Err(format!(
+                "invalid pusher ceiling {claimed_ceiling:.4}: expected 842.8 ÷ 575.7 = {exact_ceiling:.4} (withdrawn ratio-of-ratios derivations such as 1.345 ÷ 0.94 are refused)"
+            ));
+        }
+        Ok(exact_ceiling)
+    }
+
+    #[test]
+    fn twenty_five_checks() {
+        let reg = load_live_register();
+        let checks = plan_check_records(&reg);
+        assert_eq!(
+            checks.len(),
+            25,
+            "registries/sources.toml must contain exactly 25 plan-check records"
+        );
+        assert!(
+            reg.get("SRC-CHK-26").is_none(),
+            "NAB-15 step 2a forbids allocating SRC-CHK-26 for the unrecorded held-command device pilot"
+        );
+
+        for chk in &checks {
+            assert!(
+                !chk.cited_in.is_empty(),
+                "{} must carry non-empty cited_in",
+                chk.id
+            );
+            assert_eq!(
+                chk.readings.len(),
+                1,
+                "{} must carry one plan-time reading",
+                chk.id
+            );
+            let r = &chk.readings[0];
+            assert_eq!(r.mark, ReadingMark::P, "{} reading mark must be P", chk.id);
+            assert!(
+                !r.figures.is_empty(),
+                "{} must carry typed executed figures",
+                chk.id
+            );
+            for fig in &r.figures {
+                assert_eq!(
+                    fig.how,
+                    FigureHow::Executed,
+                    "{} figure `{}` must have how = executed",
+                    chk.id,
+                    fig.name
+                );
+                assert!(
+                    !fig.hardware.trim().is_empty(),
+                    "{} figure `{}` must have non-empty hardware",
+                    chk.id,
+                    fig.name
+                );
+            }
+
+            // No plan-check source record may embed a re-run owner bead key (N38a-10 owns those).
+            for owner in RERUN_OWNER_BEADS {
+                assert!(
+                    !chk.title.contains(owner)
+                        && !r.covers.contains(owner)
+                        && !chk.cited_in.iter().any(|c| c.contains(owner)),
+                    "{} must not name re-run owner `{owner}`",
+                    chk.id
+                );
+            }
+
+            let is_unretained = UNRETAINED_SCRIPT_IDS.contains(&chk.id.as_str());
+            if is_unretained {
+                assert!(
+                    !chk.scripts_retained,
+                    "{} must have scripts_retained = false",
+                    chk.id
+                );
+                assert!(
+                    chk.unlocated && chk.locator.is_empty(),
+                    "{} without retained script must be unlocated with empty locator",
+                    chk.id
+                );
+            } else {
+                assert!(
+                    chk.scripts_retained,
+                    "{} must have scripts_retained = true",
+                    chk.id
+                );
+                assert!(
+                    chk.locator.starts_with("SRC-REC-05:"),
+                    "{} must point into SRC-REC-05:<inner path>, got `{}`",
+                    chk.id,
+                    chk.locator
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn ids_pc01_to_pc25_in_table_order() {
+        let reg = load_live_register();
+        let checks = plan_check_records(&reg);
+        let actual: Vec<(&str, &str)> = checks
+            .iter()
+            .map(|c| (c.id.as_str(), c.title.as_str()))
+            .collect();
+        assert_eq!(actual, EXPECTED_TABLE_ORDER);
+    }
+
+    #[test]
+    fn archive_revisions() {
+        // Self-check pure-Rust SHA-256 against NIST FIPS 180-4 test vector `"abc"`.
+        assert_eq!(
+            sha256_hex(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+
+        let reg = load_live_register();
+        let rec = reg
+            .get("SRC-REC-05")
+            .expect("SRC-REC-05 archive record must exist");
+        assert_eq!(rec.kind, SourceKind::PlanningRecord);
+        assert_eq!(rec.locator, "planning/astra-10x-reproduction.zip");
+        assert_eq!(rec.revisions.len(), 4);
+        assert_eq!(rec.cited_revision, "a635b91");
+
+        let expected_revs: [(&str, u64, &str, u64); 4] = [
+            (
+                "7041f51",
+                230_188,
+                "291471cc53fa462bf3d786519f582213eb8cd06b9ace50fbf79603f9a01689c1",
+                0,
+            ),
+            (
+                "a635b91",
+                241_568,
+                "0326e89d76b88a2aa7d198d53556f80ab131fe5a902113dd37f7f32e93b09a4f",
+                161,
+            ),
+            (
+                "4d99e2a",
+                258_254,
+                "68cb587f8d02c695bc22a8538d5d2b9e6eed8f19471e0b282ddc417a6c64023d",
+                0,
+            ),
+            (
+                "47e8e89",
+                275_178,
+                "9620da42ec82c175209bbcea21ec71d376da31b687f4f2729e36c20476cd7980",
+                179,
+            ),
+        ];
+        for (actual, (commit, bytes, sha, entries)) in rec.revisions.iter().zip(expected_revs) {
+            assert_eq!(actual.commit, commit);
+            assert_eq!(actual.bytes, bytes);
+            assert_eq!(actual.sha256, sha);
+            assert_eq!(actual.entries, entries);
+        }
+
+        // Cited digest equals the `a635b91` row.
+        let cited = rec
+            .revisions
+            .iter()
+            .find(|r| r.commit == rec.cited_revision)
+            .expect("cited_revision must resolve to a recorded row");
+        assert_eq!(
+            cited.sha256,
+            "0326e89d76b88a2aa7d198d53556f80ab131fe5a902113dd37f7f32e93b09a4f"
+        );
+        assert_eq!(cited.bytes, 241_568);
+        assert_eq!(cited.entries, 161);
+
+        // Locate the single `.zip` under `planning/` (honoring `FROB_LINT_ROOT` if present).
+        let planning_dir = {
+            let candidate = sources_root().join("planning");
+            if candidate.is_dir() {
+                candidate
+            } else {
+                repo_root().join("planning")
+            }
+        };
+        let mut zips: Vec<PathBuf> = fs::read_dir(&planning_dir)
+            .expect("read planning/ directory")
+            .filter_map(Result::ok)
+            .map(|e| e.path())
+            .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("zip"))
+            .collect();
+        zips.sort();
+        assert_eq!(
+            zips.len(),
+            1,
+            "expected exactly one .zip under planning/, found {:?}",
+            zips
+        );
+
+        let bytes = fs::read(&zips[0]).expect("read planning archive zip");
+        let digest = sha256_hex(&bytes);
+        let matched = match_archive_revision(
+            &rec.revisions,
+            &digest,
+            u64::try_from(bytes.len()).expect("archive byte length fits u64"),
+        )
+        .expect("working-tree planning/*.zip must match exactly one recorded revision");
+        let matched_report = format!(
+            "SRC-REC-05 working-tree archive matched revision {} (bytes={}, entries={}, sha256={})",
+            matched.commit, matched.bytes, matched.entries, matched.sha256
+        );
+        assert!(matched_report.contains("47e8e89"), "{matched_report}");
+        assert_eq!(matched.commit, "47e8e89");
+        assert_eq!(matched.bytes, 275_178);
+        assert_eq!(matched.entries, 179);
+
+        // Negative control: unknown/tampered archive digest fails `src.archive-unknown-revision`.
+        let unknown_digest = sha256_hex(b"tampered planning archive");
+        let err = match_archive_revision(&rec.revisions, &unknown_digest, 24)
+            .expect_err("unrecorded archive digest must fail src.archive-unknown-revision");
+        assert!(
+            err.contains("src.archive-unknown-revision"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn pc02_springs_sum_and_exceed_rating() {
+        let reg = load_live_register();
+        let pc02 = reg.get("SRC-CHK-02").expect("SRC-CHK-02");
+        let loads = [
+            parse_u64_fig(pc02, "spring_load_1"),
+            parse_u64_fig(pc02, "spring_load_2"),
+            parse_u64_fig(pc02, "spring_load_3"),
+            parse_u64_fig(pc02, "spring_load_4"),
+        ];
+        let rating = parse_u64_fig(pc02, "foot_rating");
+        assert_eq!(loads, [175, 115, 85, 25]);
+        assert_eq!(loads.iter().sum::<u64>(), 400);
+        assert_eq!(rating, 160);
+        assert!(
+            loads.iter().copied().max().unwrap_or(0) > rating,
+            "max passive spring load (175 N) must exceed 160 N rating"
+        );
+    }
+
+    #[test]
+    fn pc03_probe_counts() {
+        let reg = load_live_register();
+        let pc03 = reg.get("SRC-CHK-03").expect("SRC-CHK-03");
+        let in_class_ok = parse_u64_fig(pc03, "in_class_correct");
+        let in_class_total = parse_u64_fig(pc03, "in_class_total");
+        let withheld_ok = parse_u64_fig(pc03, "withheld_law_correct");
+        let withheld_total = parse_u64_fig(pc03, "withheld_law_total");
+        let direct_ok = parse_u64_fig(pc03, "direct_dwell_correct");
+        let total = parse_u64_fig(pc03, "total_cases");
+
+        assert_eq!(in_class_ok, 675);
+        assert_eq!(in_class_total, 675);
+        assert_eq!(withheld_ok, 0);
+        assert_eq!(withheld_total, 225);
+        assert_eq!(in_class_total + withheld_total, total);
+        assert_eq!(total, 900);
+        assert_eq!(direct_ok, 900);
+    }
+
+    #[test]
+    fn pc05_alias_fractions_increase() {
+        let reg = load_live_register();
+        let pc05 = reg.get("SRC-CHK-05").expect("SRC-CHK-05");
+        let r_shared = parse_rational_fig(pc05, "shared_error_bit_success");
+        let r3 = parse_rational_fig(pc05, "bayes_success_3_reads");
+        let r5 = parse_rational_fig(pc05, "bayes_success_5_reads");
+        let r7 = parse_rational_fig(pc05, "bayes_success_7_reads");
+
+        assert_eq!(r_shared, (3, 4));
+        assert_eq!(r3, (27, 32));
+        assert_eq!(r5, (459, 512));
+        assert_eq!(r7, (3807, 4096));
+
+        // Exact decimal identities (all denominators are powers of 2).
+        assert!(((r3.0 as f64) / (r3.1 as f64) - 0.843_75_f64).abs() < 1e-15);
+        assert!(((r5.0 as f64) / (r5.1 as f64) - 0.896_484_375_f64).abs() < 1e-15);
+        assert!(((r7.0 as f64) / (r7.1 as f64) - 0.929_443_359_375_f64).abs() < 1e-15);
+
+        // Strictly increasing in exact cross-multiplied integer arithmetic.
+        assert!(r_shared.0 * r3.1 < r3.0 * r_shared.1);
+        assert!(r3.0 * r5.1 < r5.0 * r3.1);
+        assert!(r5.0 * r7.1 < r7.0 * r5.1);
+    }
+
+    #[test]
+    fn pc06_docking_cells_and_boundary() {
+        let reg = load_live_register();
+        let pc06 = reg.get("SRC-CHK-06").expect("SRC-CHK-06");
+        let total = parse_u64_fig(pc06, "cells_total");
+        let admitted = parse_u64_fig(pc06, "cells_admitted");
+        let excluded = parse_u64_fig(pc06, "cells_excluded");
+        let boundary = parse_u64_fig(pc06, "cells_on_boundary");
+        let lp_agreed = parse_u64_fig(pc06, "lp_checks_agreed");
+
+        assert_eq!(total, 561);
+        assert_eq!(admitted, 344);
+        assert_eq!(excluded, 217);
+        assert_eq!(boundary, 9);
+        assert_eq!(lp_agreed, 51);
+        assert_eq!(admitted + excluded, total);
+
+        // Boundary formula: ε < (U + 1/2)/4 with strict inequality (equality excluded).
+        // At U = 3/4: (3/4 + 1/2) / 4 = (5/4) / 4 = 5/16.
+        let u_num: i64 = 3;
+        let u_den: i64 = 4;
+        // (u_num / u_den + 1/2) / 4 = (2*u_num + u_den) / (8*u_den)
+        let bound_num = 2 * u_num + u_den; // 10
+        let bound_den = 8 * u_den; // 32
+        // 10/32 == 5/16
+        assert_eq!(bound_num * 16, 5 * bound_den);
+        // Strict inequality: a cell at ε = 5/16 is excluded (not admitted).
+        let cell_admitted_at_equality = 5 * bound_den < bound_num * 16;
+        assert!(!cell_admitted_at_equality);
+
+        // Negative control: 560 of 561 cells must be `Differs`, never rounded to agreement.
+        assert_eq!(compare_exact_count(total, 561), PlanCheckStatus::Reproduced);
+        assert_eq!(compare_exact_count(total, 560), PlanCheckStatus::Differs);
+    }
+
+    #[test]
+    fn pc08_pc09_residual_and_ceiling() {
+        let reg = load_live_register();
+        let pc08 = reg.get("SRC-CHK-08").expect("SRC-CHK-08");
+        let pc09 = reg.get("SRC-CHK-09").expect("SRC-CHK-09");
+
+        assert_eq!(parse_u64_fig(pc08, "intervals_matched_per_arm"), 20);
+        assert_eq!(parse_u64_fig(pc08, "bad_certificates_rejected"), 6);
+        let median_warm = parse_f64_fig(pc08, "median_time_ratio_warm");
+        let median_cold = parse_f64_fig(pc08, "median_time_ratio_cold");
+        assert!((median_warm - 1.345_f64).abs() < 1e-12);
+        assert!((median_cold - 1.088_f64).abs() < 1e-12);
+
+        let spec_full = parse_f64_fig(pc09, "specialized_full_median");
+        let spec_solve = parse_f64_fig(pc09, "specialized_solve_only_median");
+        let residual = parse_f64_fig(pc09, "non_solver_residual");
+        let comp_full = parse_f64_fig(pc09, "composed_full_median");
+        let ceiling = parse_f64_fig(pc09, "zero_cost_solver_ceiling_warm");
+
+        // Exact subtraction in tenths of µs: 610.1 - 34.4 = 575.7 µs.
+        assert_eq!(
+            (spec_full * 10.0).round() as i64 - (spec_solve * 10.0).round() as i64,
+            (residual * 10.0).round() as i64
+        );
+        assert!((residual - 575.7_f64).abs() < 1e-12);
+
+        // Zero-cost solver ceiling: 842.8 / 575.7 = 1.4639569... -> 1.4640 to four decimal places.
+        let computed_ceiling = comp_full / residual;
+        assert!(
+            (computed_ceiling - 1.4640_f64).abs() < 0.0001_f64,
+            "842.8 / 575.7 = {computed_ceiling:.6}"
+        );
+        assert!((ceiling - 1.4640_f64).abs() < 1e-12);
+        validate_pusher_ceiling(comp_full, spec_full, spec_solve, ceiling)
+            .expect("recorded ceiling 1.4640 must validate");
+
+        // Median of per-fixture ratios (1.345) is NOT equal to ratio of medians (842.8 / 610.1 = 1.3814...).
+        let ratio_of_medians = comp_full / spec_full;
+        assert!(
+            (median_warm - ratio_of_medians).abs() > 0.03_f64,
+            "1.345 and 842.8 / 610.1 ({ratio_of_medians:.4}) must be distinct"
+        );
+
+        // Negative control: withdrawn derivation 1.345 / 0.94 ≈ 1.43 must fail and name `842.8 ÷ 575.7`.
+        let withdrawn_143 = 1.345_f64 / 0.94_f64;
+        let err = validate_pusher_ceiling(comp_full, spec_full, spec_solve, withdrawn_143)
+            .expect_err("withdrawn ceiling 1.43 (1.345 / 0.94) must be refused");
+        assert!(
+            err.contains("842.8 ÷ 575.7"),
+            "error must name 842.8 ÷ 575.7, got: {err}"
+        );
+    }
+
+    #[test]
+    fn pc10_label_frontier_step() {
+        let reg = load_live_register();
+        let pc10 = reg.get("SRC-CHK-10").expect("SRC-CHK-10");
+        let f1 = parse_rational_fig(pc10, "frontier_1_early_label");
+        let f2 = parse_rational_fig(pc10, "frontier_2_early_labels");
+        let f3 = parse_rational_fig(pc10, "frontier_3_early_labels");
+
+        assert_eq!(f1, (3, 32));
+        assert_eq!(f2, (7, 32));
+        assert_eq!(f3, (11, 32));
+        // Step is exactly 4/32 mm per additional early label.
+        assert_eq!(f2.0 - f1.0, 4);
+        assert_eq!(f3.0 - f2.0, 4);
+    }
+
+    #[test]
+    fn pc15_sill_counts() {
+        let reg = load_live_register();
+        let pc15 = reg.get("SRC-CHK-15").expect("SRC-CHK-15");
+        let total = parse_u64_fig(pc15, "cases_total");
+        let agree = parse_u64_fig(pc15, "cases_agree");
+        let dynamic_only = parse_u64_fig(pc15, "static_rejections_succeed_dynamically");
+
+        assert_eq!(total, 156);
+        assert_eq!(agree, 94);
+        assert_eq!(dynamic_only, 62);
+        assert_eq!(agree + dynamic_only, total);
+    }
+
+    #[test]
+    fn pc17_share_15_4_percent() {
+        let reg = load_live_register();
+        let pc17 = reg.get("SRC-CHK-17").expect("SRC-CHK-17");
+        let changed = parse_u64_fig(pc17, "labels_changed");
+        let total = parse_u64_fig(pc17, "labels_total");
+
+        assert_eq!(changed, 24);
+        assert_eq!(total, 156);
+        let pct = (changed as f64) / (total as f64) * 100.0_f64;
+        assert!(
+            ((pct * 10.0).round() / 10.0 - 15.4_f64).abs() < 1e-12,
+            "24 / 156 = {pct:.4}% must round to 15.4%"
+        );
+    }
+
+    #[test]
+    fn pc18_reachable_verdicts_2145() {
+        let reg = load_live_register();
+        let pc18 = reg.get("SRC-CHK-18").expect("SRC-CHK-18");
+        let n = parse_u64_fig(pc18, "sample_size_n");
+        let total = parse_u64_fig(pc18, "count_pairs_total");
+        let promote = parse_u64_fig(pc18, "verdict_promote");
+        let inferior = parse_u64_fig(pc18, "verdict_inferior");
+        let inconclusive = parse_u64_fig(pc18, "verdict_inconclusive");
+        let tie = parse_u64_fig(pc18, "verdict_tie");
+        let first_tie_n = parse_u64_fig(pc18, "tie_first_reachable_n");
+
+        assert_eq!(n, 64);
+        assert_eq!(total, (n + 2) * (n + 1) / 2);
+        assert_eq!(total, 2_145);
+        assert_eq!(promote, 521);
+        assert_eq!(inferior, 521);
+        assert_eq!(inconclusive, 1_103);
+        assert_eq!(tie, 0);
+        assert_eq!(promote + inferior + inconclusive + tie, total);
+        assert_eq!(first_tie_n, 86);
+    }
+
+    #[test]
+    fn pc25_paving_cells() {
+        let reg = load_live_register();
+        let pc25 = reg.get("SRC-CHK-25").expect("SRC-CHK-25");
+        assert_eq!(parse_u64_fig(pc25, "grid_rows"), 81);
+        assert_eq!(parse_u64_fig(pc25, "grid_cols"), 31);
+        assert_eq!(parse_u64_fig(pc25, "grid_mismatches"), 0);
+
+        let inner = parse_u64_fig(pc25, "paving_inner_cells");
+        let unresolved = parse_u64_fig(pc25, "paving_unresolved_cells");
+        let excluded = parse_u64_fig(pc25, "paving_excluded_cells");
+        assert_eq!(inner, 1);
+        assert_eq!(unresolved, 3);
+        assert_eq!(excluded, 8);
+        assert_eq!(inner + unresolved + excluded, 12);
+
+        assert!((parse_f64_fig(pc25, "binomial_bound_alpha1_3") - 0.0432).abs() < 1e-12);
+        assert!((parse_f64_fig(pc25, "binomial_bound_alpha1_4") - 0.0504).abs() < 1e-12);
+        assert!((parse_f64_fig(pc25, "binomial_bound_alpha2_2") - 0.0425).abs() < 1e-12);
+        assert!((parse_f64_fig(pc25, "binomial_bound_alpha2_3") - 0.0505).abs() < 1e-12);
+    }
+
+    #[test]
+    fn pc01_pc14_pc16_pc19_pc21_pc22_consistency() {
+        let reg = load_live_register();
+
+        // PC-01
+        let pc01 = reg.get("SRC-CHK-01").expect("SRC-CHK-01");
+        assert_eq!(parse_u64_fig(pc01, "states_agreed"), 11_520);
+        assert_eq!(parse_u64_fig(pc01, "states_total"), 11_520);
+        assert_eq!(parse_rational_fig(pc01, "half_width"), (3, 14));
+        assert_eq!(parse_u64_fig(pc01, "weak_screen_false_accepts"), 1_596);
+
+        // PC-14
+        let pc14 = reg.get("SRC-CHK-14").expect("SRC-CHK-14");
+        assert_eq!(parse_u64_fig(pc14, "rows_total"), 65_536);
+        assert_eq!(parse_u64_fig(pc14, "unguarded_f32_false_admissions"), 452);
+        assert_eq!(
+            parse_u64_fig(pc14, "unguarded_f32_false_exclusions"),
+            23_438
+        );
+        assert_eq!(parse_u64_fig(pc14, "guarded_fallback_final_errors"), 0);
+        assert_eq!(parse_u64_fig(pc14, "exact_integer_errors"), 0);
+
+        // PC-16: stability flips across sampled-loop models.
+        let pc16 = reg.get("SRC-CHK-16").expect("SRC-CHK-16");
+        let r_target = parse_f64_fig(pc16, "spectral_radius_target_current_ff");
+        let r_meas = parse_f64_fig(pc16, "spectral_radius_measured_current_ff");
+        let r_inst_d = parse_f64_fig(pc16, "spectral_radius_instantaneous_damped");
+        let r_inst_u = parse_f64_fig(pc16, "spectral_radius_instantaneous_undamped");
+        let r_exp = parse_f64_fig(pc16, "spectral_radius_explicit_0_5ms");
+        let r_exact = parse_f64_fig(pc16, "spectral_radius_exact_0_5ms");
+        assert!((r_target - 1.4820).abs() < 1e-12 && r_target > 1.0);
+        assert!((r_meas - 0.9207).abs() < 1e-12 && r_meas < 1.0);
+        assert!((r_inst_d - 2.6917).abs() < 1e-12 && (r_inst_u - 2.7075).abs() < 1e-12);
+        assert!(r_inst_u > r_inst_d);
+        assert!((r_exp - 1.497).abs() < 1e-12 && r_exp > 1.0);
+        assert!((r_exact - 0.921).abs() < 1e-12 && r_exact < 1.0);
+
+        // PC-19: typed upper bound confirmation_rate <= 0.18 at true ratio 10.
+        let pc19 = reg.get("SRC-CHK-19").expect("SRC-CHK-19");
+        assert!((parse_f64_fig(pc19, "confirmation_rate_upper_bound") - 0.18).abs() < 1e-12);
+        assert_eq!(parse_u64_fig(pc19, "true_ratio"), 10);
+
+        // PC-21: 201 poses, raw [3e4, 1e5], scaled [2e3, 9e3].
+        let pc21 = reg.get("SRC-CHK-21").expect("SRC-CHK-21");
+        assert_eq!(parse_u64_fig(pc21, "poses_total"), 201);
+        assert_eq!(parse_u64_fig(pc21, "kappa2_raw_min"), 30_000);
+        assert_eq!(parse_u64_fig(pc21, "kappa2_raw_max"), 100_000);
+        assert_eq!(parse_u64_fig(pc21, "kappa2_scaled_min"), 2_000);
+        assert_eq!(parse_u64_fig(pc21, "kappa2_scaled_max"), 9_000);
+
+        // PC-22: 410,000 steps/s CPU rate (distinct from incumbent 410 s training time).
+        let pc22 = reg.get("SRC-CHK-22").expect("SRC-CHK-22");
+        let cpu_fig = figure_by_name(pc22, "cpu_incumbent_rate");
+        assert_eq!(parse_u64_fig(pc22, "cpu_incumbent_rate"), 410_000);
+        assert_eq!(cpu_fig.unit, "steps/s");
+    }
+
+    #[test]
+    fn limits_present_on_archive_record() {
+        let reg = load_live_register();
+        let rec = reg
+            .get("SRC-REC-05")
+            .expect("SRC-REC-05 archive record must exist");
+        assert_eq!(rec.limits.len(), 3, "SRC-REC-05 must store all 3 limits");
+        for (actual, expected) in rec.limits.iter().zip(EXPECTED_LIMITS) {
+            assert_eq!(actual, expected);
+        }
+
+        // Generated docs/SOURCES.md must also print all three limits lines.
+        let summary_path = sources_root().join("docs/SOURCES.md");
+        if summary_path.is_file() || std::env::var_os("FROB_LINT_ROOT").is_none() {
+            let summary =
+                fs::read_to_string(&summary_path).expect("docs/SOURCES.md must be readable");
+            for expected in EXPECTED_LIMITS {
+                assert!(
+                    summary.contains(expected),
+                    "docs/SOURCES.md must render recorded archive limit: {expected}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn plan_check_flag_follows_supplied_status() {
+        let path = sources_root().join("registries/sources.toml");
+
+        // 1. No status supplied -> fail-closed (`reread_before_gate = true`) on all 25 checks.
+        let reg_default = load(&path).expect("load default");
+        for (id, _) in EXPECTED_TABLE_ORDER {
+            let rec = reg_default.get(id).expect("plan-check record exists");
+            assert!(
+                rec.readings[0].reread_before_gate && !rec.readings[0].may_cite_without_reading,
+                "{id} must fail closed when no status callback is supplied"
+            );
+        }
+
+        // 2. Supplied `NotRun` -> flagged.
+        let not_run = |_: &str| PlanCheckStatus::NotRun;
+        let reg_nr = load_with_options(
+            &path,
+            &LoadOptions {
+                plan_check_status: Some(&not_run),
+                ..LoadOptions::default()
+            },
+        )
+        .expect("load NotRun");
+        assert!(reg_nr.get("SRC-CHK-01").expect("SRC-CHK-01").readings[0].reread_before_gate);
+        assert!(reg_nr.get("SRC-CHK-14").expect("SRC-CHK-14").readings[0].reread_before_gate);
+
+        // 3. Supplied `Differs` -> flagged.
+        let differs = |_: &str| PlanCheckStatus::Differs;
+        let reg_diff = load_with_options(
+            &path,
+            &LoadOptions {
+                plan_check_status: Some(&differs),
+                ..LoadOptions::default()
+            },
+        )
+        .expect("load Differs");
+        assert!(reg_diff.get("SRC-CHK-01").expect("SRC-CHK-01").readings[0].reread_before_gate);
+
+        // 4. Supplied `Reproduced` for `SRC-CHK-01` only -> SRC-CHK-01 unflagged, SRC-CHK-14 stays flagged.
+        let repro_01 = |id: &str| {
+            if id == "SRC-CHK-01" {
+                PlanCheckStatus::Reproduced
+            } else {
+                PlanCheckStatus::NotRun
+            }
+        };
+        let reg_repro = load_with_options(
+            &path,
+            &LoadOptions {
+                plan_check_status: Some(&repro_01),
+                ..LoadOptions::default()
+            },
+        )
+        .expect("load Reproduced");
+        let r01 = &reg_repro.get("SRC-CHK-01").expect("SRC-CHK-01").readings[0];
+        assert!(r01.may_cite_without_reading && !r01.reread_before_gate);
+        let r14 = &reg_repro.get("SRC-CHK-14").expect("SRC-CHK-14").readings[0];
+        assert!(!r14.may_cite_without_reading && r14.reread_before_gate);
     }
 }

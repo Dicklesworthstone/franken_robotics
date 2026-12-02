@@ -891,5 +891,564 @@ licence = "n/a"
   mark = "F"
   covers = "Rosa and Lynch PDF"
 
+# ==============================================================================
+# Plan-time reproduction archive and 25 plan-time checks (NAB-15, Appendix H.5)
+# ==============================================================================
+
+[[source]]
+id = "SRC-REC-05"
+kind = "planning-record"
+topic = "reproduction-archive"
+title = "Plan-time reproduction archive (planning/astra-10x-reproduction.zip)"
+locator = "planning/astra-10x-reproduction.zip"
+read_on = "2026-11-22"
+licence = "owner"
+revisions = [
+  { commit = "7041f51", bytes = 230188, sha256 = "291471cc53fa462bf3d786519f582213eb8cd06b9ace50fbf79603f9a01689c1" },
+  { commit = "a635b91", bytes = 241568, sha256 = "0326e89d76b88a2aa7d198d53556f80ab131fe5a902113dd37f7f32e93b09a4f", entries = 161 },
+  { commit = "4d99e2a", bytes = 258254, sha256 = "68cb587f8d02c695bc22a8538d5d2b9e6eed8f19471e0b282ddc417a6c64023d" },
+  { commit = "47e8e89", bytes = 275178, sha256 = "9620da42ec82c175209bbcea21ec71d376da31b687f4f2729e36c20476cd7980", entries = 179 }
+]
+cited_revision = "a635b91"
+limits = [
+  "None used FrankenSim dynamics, FrankenSim contact or a real sensor pipeline. The analytic pilots used small CPU programs and conventional solvers; the native runs executed one scalar decision kernel; the planar sill pilots used their own law and scorer. No hypothesis of the program was tested by running FrankenRobotics code, because none existed.",
+  "Every pilot's strong baseline tied or won. A lifted linear program tied the projection; a programmed expert tied the probe generator and direct measurement beat both on the withheld law; exact Bayes tied the sensor calculation; a scenario tree tied the docking family; a dependency graph tied the receipt; quantifier elimination produced the pusher answers (8 of 12 queries directly). What survives is an interface and a discipline, not a speed claim.",
+  "No physical claim follows. The material laws are artificial, the loads stipulated, the plants scalar or planar."
+]
+
+  [[source.reading]]
+  mark = "P"
+  covers = "planning reproduction archive inventory, four git revisions, cited revision a635b91, and three recorded limits"
+
+[[source]]
+id = "SRC-CHK-01"
+kind = "plan-check"
+topic = "plan-time-checks"
+title = "Static stance family"
+locator = "SRC-REC-05:mor/repro/P01-inverse.py"
+read_on = "2026-11-21"
+licence = "owner"
+cited_in = ["§25.13", "C-32"]
+scripts_retained = true
+
+  [[source.reading]]
+  mark = "P"
+  covers = "PC-01: two exact classifiers of body-load feasibility; a projection against a lifted robust program"
+  figures = [
+    { name = "states_agreed", value = "11520", unit = "states", hardware = "CPU", how = "executed" },
+    { name = "states_total", value = "11520", unit = "states", hardware = "CPU", how = "executed" },
+    { name = "half_width", value = "3/14", unit = "m", hardware = "CPU", how = "executed" },
+    { name = "weak_screen_false_accepts", value = "1596", unit = "bodies", hardware = "CPU", how = "executed" }
+  ]
+
+[[source]]
+id = "SRC-CHK-02"
+kind = "plan-check"
+topic = "plan-time-checks"
+title = "Stance falsifier"
+locator = "SRC-REC-05:mor/repro/P01-inverse.py"
+read_on = "2026-11-21"
+licence = "owner"
+cited_in = ["§25.13"]
+scripts_retained = true
+
+  [[source.reading]]
+  mark = "P"
+  covers = "PC-02: static stance body under equal passive springs against a 160 N foot rating"
+  figures = [
+    { name = "spring_load_1", value = "175", unit = "N", hardware = "CPU", how = "executed" },
+    { name = "spring_load_2", value = "115", unit = "N", hardware = "CPU", how = "executed" },
+    { name = "spring_load_3", value = "85", unit = "N", hardware = "CPU", how = "executed" },
+    { name = "spring_load_4", value = "25", unit = "N", hardware = "CPU", how = "executed" },
+    { name = "foot_rating", value = "160", unit = "N", hardware = "CPU", how = "executed" }
+  ]
+
+[[source]]
+id = "SRC-CHK-03"
+kind = "plan-check"
+topic = "plan-time-checks"
+title = "Material probe"
+locator = "SRC-REC-05:mor/repro/P02-identification.py"
+read_on = "2026-11-21"
+licence = "owner"
+cited_in = ["§25.14"]
+scripts_retained = true
+
+  [[source.reading]]
+  mark = "P"
+  covers = "PC-03: generated probe, programmed expert and direct measurement over 900 cases and four laws"
+  figures = [
+    { name = "in_class_correct", value = "675", unit = "cases", hardware = "CPU", how = "executed" },
+    { name = "in_class_total", value = "675", unit = "cases", hardware = "CPU", how = "executed" },
+    { name = "withheld_law_correct", value = "0", unit = "cases", hardware = "CPU", how = "executed" },
+    { name = "withheld_law_total", value = "225", unit = "cases", hardware = "CPU", how = "executed" },
+    { name = "direct_dwell_correct", value = "900", unit = "cases", hardware = "CPU", how = "executed" },
+    { name = "total_cases", value = "900", unit = "cases", hardware = "CPU", how = "executed" }
+  ]
+
+[[source]]
+id = "SRC-CHK-04"
+kind = "plan-check"
+topic = "plan-time-checks"
+title = "Pad family"
+locator = "SRC-REC-05:mor/repro/P02-identification-family.py"
+read_on = "2026-11-21"
+licence = "owner"
+cited_in = ["§25.14"]
+scripts_retained = true
+
+  [[source.reading]]
+  mark = "P"
+  covers = "PC-04: minimum certified mass for a 75 N pull at centred readings and admitted-reading counterexample"
+  figures = [
+    { name = "target_pull", value = "75", unit = "N", hardware = "CPU", how = "executed" },
+    { name = "min_mass_v", value = "300", unit = "g", hardware = "CPU", how = "executed" },
+    { name = "min_mass_p", value = "240", unit = "g", hardware = "CPU", how = "executed" },
+    { name = "admitted_reading_bound", value = "73.79", unit = "N", hardware = "CPU", how = "executed" }
+  ]
+
+[[source]]
+id = "SRC-CHK-05"
+kind = "plan-check"
+topic = "plan-time-checks"
+title = "Sensor aliasing"
+locator = "SRC-REC-05:mor/repro/P03-sensor.py"
+read_on = "2026-11-21"
+licence = "owner"
+cited_in = ["§20.12", "C-19"]
+scripts_retained = true
+
+  [[source.reading]]
+  mark = "P"
+  covers = "PC-05: exact Bayes success with repeated binary reads and shared error bit"
+  figures = [
+    { name = "bayes_success_3_reads", value = "27/32", unit = "probability", hardware = "CPU", how = "executed" },
+    { name = "bayes_success_5_reads", value = "459/512", unit = "probability", hardware = "CPU", how = "executed" },
+    { name = "bayes_success_7_reads", value = "3807/4096", unit = "probability", hardware = "CPU", how = "executed" },
+    { name = "shared_error_bit_success", value = "3/4", unit = "probability", hardware = "CPU", how = "executed" }
+  ]
+
+[[source]]
+id = "SRC-CHK-06"
+kind = "plan-check"
+topic = "plan-time-checks"
+title = "Docking, two gains"
+locator = "SRC-REC-05:mor/repro/P05-docking-family.py"
+read_on = "2026-11-21"
+licence = "owner"
+cited_in = ["§20.16", "§25.15"]
+scripts_retained = true
+
+  [[source.reading]]
+  mark = "P"
+  covers = "PC-06: exact three-tick docking with one velocity packet (mor/repro/P04-docking.py and P05-docking-family.py)"
+  figures = [
+    { name = "boundary_formula", value = "ε < (U + 1/2)/4", unit = "n/a", hardware = "CPU", how = "executed" },
+    { name = "cells_total", value = "561", unit = "cells", hardware = "CPU", how = "executed" },
+    { name = "cells_admitted", value = "344", unit = "cells", hardware = "CPU", how = "executed" },
+    { name = "cells_excluded", value = "217", unit = "cells", hardware = "CPU", how = "executed" },
+    { name = "cells_on_boundary", value = "9", unit = "cells", hardware = "CPU", how = "executed" },
+    { name = "lp_checks_agreed", value = "51", unit = "linear programs", hardware = "CPU", how = "executed" }
+  ]
+
+[[source]]
+id = "SRC-CHK-07"
+kind = "plan-check"
+topic = "plan-time-checks"
+title = "Docking, three gains"
+locator = "SRC-REC-05:followups/docking_support.py"
+read_on = "2026-11-21"
+licence = "owner"
+cited_in = ["§20.16"]
+scripts_retained = true
+
+  [[source.reading]]
+  mark = "P"
+  covers = "PC-07: adding gain 33/32 makes exact docking unsatisfiable and reverses 34,590 positive labels per grid"
+  figures = [
+    { name = "added_gain", value = "33/32", unit = "dimensionless", hardware = "CPU", how = "executed" },
+    { name = "exact_docking_satisfiable", value = "false", unit = "n/a", hardware = "CPU", how = "executed" },
+    { name = "positive_labels_reversed_per_grid", value = "34590", unit = "labels", hardware = "CPU", how = "executed" }
+  ]
+
+[[source]]
+id = "SRC-CHK-08"
+kind = "plan-check"
+topic = "plan-time-checks"
+title = "Specialized against composed solver"
+locator = "SRC-REC-05:pusher/pilot.py"
+read_on = "2026-11-21"
+licence = "owner"
+cited_in = ["§2", "§25.22"]
+scripts_retained = true
+
+  [[source.reading]]
+  mark = "P"
+  covers = "PC-08: ten fixtures and six corrupted certificates comparing specialized against composed pusher solver"
+  figures = [
+    { name = "intervals_matched_per_arm", value = "20", unit = "intervals", hardware = "CPU", how = "executed" },
+    { name = "intervals_total_per_arm", value = "20", unit = "intervals", hardware = "CPU", how = "executed" },
+    { name = "bad_certificates_rejected", value = "6", unit = "certificates", hardware = "CPU", how = "executed" },
+    { name = "bad_certificates_total", value = "6", unit = "certificates", hardware = "CPU", how = "executed" },
+    { name = "median_time_ratio_warm", value = "1.345", unit = "ratio", hardware = "CPU", how = "executed" },
+    { name = "median_time_ratio_cold", value = "1.088", unit = "ratio", hardware = "CPU", how = "executed" }
+  ]
+
+[[source]]
+id = "SRC-CHK-09"
+kind = "plan-check"
+topic = "plan-time-checks"
+title = "Timing ceiling of that test"
+locator = "SRC-REC-05:pusher/audit_pilot/timing_ceiling.py"
+read_on = "2026-11-21"
+licence = "owner"
+cited_in = ["§2", "D-17"]
+scripts_retained = true
+
+  [[source.reading]]
+  mark = "P"
+  covers = "PC-09: part of the specialized batch the solver does not touch (parsing, assembly, checking, serialization and harness)"
+  figures = [
+    { name = "specialized_full_median", value = "610.1", unit = "µs", hardware = "CPU", how = "executed" },
+    { name = "specialized_solve_only_median", value = "34.4", unit = "µs", hardware = "CPU", how = "executed" },
+    { name = "non_solver_residual", value = "575.7", unit = "µs", hardware = "CPU", how = "executed" },
+    { name = "composed_full_median", value = "842.8", unit = "µs", hardware = "CPU", how = "executed" },
+    { name = "zero_cost_solver_ceiling_warm", value = "1.4640", unit = "ratio", hardware = "CPU", how = "executed" }
+  ]
+
+[[source]]
+id = "SRC-CHK-10"
+kind = "plan-check"
+topic = "plan-time-checks"
+title = "Labels and deadlines"
+locator = "SRC-REC-05:information/deadline_check.py"
+read_on = "2026-11-21"
+licence = "owner"
+cited_in = ["§25.18"]
+scripts_retained = true
+
+  [[source.reading]]
+  mark = "P"
+  covers = "PC-10: payload-width frontier against number and timing of labels (information/deadline_check.py and compare_cod3_tags.smt2)"
+  figures = [
+    { name = "frontier_1_early_label", value = "3/32", unit = "mm", hardware = "CPU", how = "executed" },
+    { name = "frontier_2_early_labels", value = "7/32", unit = "mm", hardware = "CPU", how = "executed" },
+    { name = "frontier_3_early_labels", value = "11/32", unit = "mm", hardware = "CPU", how = "executed" },
+    { name = "one_label_satisfiable", value = "false", unit = "n/a", hardware = "CPU", how = "executed" },
+    { name = "two_labels_satisfiable", value = "true", unit = "n/a", hardware = "CPU", how = "executed" }
+  ]
+
+[[source]]
+id = "SRC-CHK-11"
+kind = "plan-check"
+topic = "plan-time-checks"
+title = "Decision reuse"
+locator = "SRC-REC-05:information/reuse_check.py"
+read_on = "2026-11-21"
+licence = "owner"
+cited_in = ["§28.13"]
+scripts_retained = true
+
+  [[source.reading]]
+  mark = "P"
+  covers = "PC-11: semantic receipt against a dependency graph over four edit states; omitting one dependency inherits a stale promotion"
+  figures = [
+    { name = "edit_states", value = "4", unit = "states", hardware = "CPU", how = "executed" },
+    { name = "comparator_outcome", value = "tie", unit = "n/a", hardware = "CPU", how = "executed" },
+    { name = "omitted_dependency_inherits_stale_promotion", value = "true", unit = "n/a", hardware = "CPU", how = "executed" }
+  ]
+
+[[source]]
+id = "SRC-CHK-12"
+kind = "plan-check"
+topic = "plan-time-checks"
+title = "Shared bus"
+locator = "SRC-REC-05:information/contract_bus_check.py"
+read_on = "2026-11-21"
+licence = "owner"
+cited_in = ["§14.6", "§31.12"]
+scripts_retained = true
+
+  [[source.reading]]
+  mark = "P"
+  covers = "PC-12: two fingers on one unit-current bus; additive peak rule falsely prunes"
+  figures = [
+    { name = "one_tick_schedules", value = "0", unit = "schedules", hardware = "CPU", how = "executed" },
+    { name = "two_tick_schedules", value = "2", unit = "schedules", hardware = "CPU", how = "executed" },
+    { name = "additive_peak_rule_falsely_prunes", value = "true", unit = "n/a", hardware = "CPU", how = "executed" }
+  ]
+
+[[source]]
+id = "SRC-CHK-13"
+kind = "plan-check"
+topic = "plan-time-checks"
+title = "Admission fixtures"
+locator = "SRC-REC-05:followups/r2_contracts.py"
+read_on = "2026-11-21"
+licence = "owner"
+cited_in = ["§25.4.7"]
+scripts_retained = true
+
+  [[source.reading]]
+  mark = "P"
+  covers = "PC-13: exact counterexamples for mass support, design-dependent load, information, symmetric actions, dependent stage outcomes (followups/r2_contracts.py and followups/r4_contracts.py)"
+  figures = [
+    { name = "counterexamples_printed", value = "all", unit = "n/a", hardware = "CPU", how = "executed" }
+  ]
+
+[[source]]
+id = "SRC-CHK-14"
+kind = "plan-check"
+topic = "plan-time-checks"
+title = "Boundary screen on three GPUs"
+locator = "SRC-REC-05:native/metal/run.py"
+read_on = "2026-11-21"
+licence = "owner"
+cited_in = ["§13.7", "§24.5", "§35"]
+scripts_retained = true
+
+  [[source.reading]]
+  mark = "P"
+  covers = "PC-14: 65,536-row docking-boundary screen on M5 Ultra and both RTX 4090 (native/metal/ and native/cuda/)"
+  figures = [
+    { name = "rows_total", value = "65536", unit = "rows", hardware = "M5 Ultra + 2x RTX 4090", how = "executed" },
+    { name = "unguarded_f32_false_admissions", value = "452", unit = "rows", hardware = "M5 Ultra + 2x RTX 4090", how = "executed" },
+    { name = "unguarded_f32_false_exclusions", value = "23438", unit = "rows", hardware = "M5 Ultra + 2x RTX 4090", how = "executed" },
+    { name = "guarded_fallback_final_errors", value = "0", unit = "rows", hardware = "M5 Ultra + 2x RTX 4090", how = "executed" },
+    { name = "exact_integer_errors", value = "0", unit = "rows", hardware = "M5 Ultra + 2x RTX 4090", how = "executed" }
+  ]
+
+[[source]]
+id = "SRC-CHK-15"
+kind = "plan-check"
+topic = "plan-time-checks"
+title = "Static against dynamic sill"
+locator = "SRC-REC-05:sill/planar_sill_pilot.py"
+read_on = "2026-11-21"
+licence = "owner"
+cited_in = ["§19.12", "§24.10"]
+scripts_retained = true
+
+  [[source.reading]]
+  mark = "P"
+  covers = "PC-15: sampled statics against planar dynamic scorer over 156 cases; audit found scorer defects (latched dwell timer, no strike guard)"
+  figures = [
+    { name = "cases_total", value = "156", unit = "cases", hardware = "CPU", how = "executed" },
+    { name = "cases_agree", value = "94", unit = "cases", hardware = "CPU", how = "executed" },
+    { name = "static_rejections_succeed_dynamically", value = "62", unit = "cases", hardware = "CPU", how = "executed" }
+  ]
+
+[[source]]
+id = "SRC-CHK-16"
+kind = "plan-check"
+topic = "plan-time-checks"
+title = "Sampled wheel loop"
+locator = "SRC-REC-05:followups/wheel_sample.py"
+read_on = "2026-11-21"
+licence = "owner"
+cited_in = ["§24.10", "§28.4 (A-22)"]
+scripts_retained = true
+
+  [[source.reading]]
+  mark = "P"
+  covers = "PC-16: spectral radius of one-tick map of 75 mm wheel with 10 ms current-target hold"
+  figures = [
+    { name = "spectral_radius_target_current_ff", value = "1.4820", unit = "dimensionless", hardware = "CPU", how = "executed" },
+    { name = "spectral_radius_measured_current_ff", value = "0.9207", unit = "dimensionless", hardware = "CPU", how = "executed" },
+    { name = "spectral_radius_instantaneous_damped", value = "2.6917", unit = "dimensionless", hardware = "CPU", how = "executed" },
+    { name = "spectral_radius_instantaneous_undamped", value = "2.7075", unit = "dimensionless", hardware = "CPU", how = "executed" },
+    { name = "spectral_radius_explicit_0_5ms", value = "1.497", unit = "dimensionless", hardware = "CPU", how = "executed" },
+    { name = "spectral_radius_exact_0_5ms", value = "0.921", unit = "dimensionless", hardware = "CPU", how = "executed" }
+  ]
+
+[[source]]
+id = "SRC-CHK-17"
+kind = "plan-check"
+topic = "plan-time-checks"
+title = "Winding feed-forward term"
+locator = "SRC-REC-05:sill/winding-law-sensitivity.tsv"
+read_on = "2026-11-21"
+licence = "owner"
+cited_in = ["§30.9"]
+scripts_retained = true
+
+  [[source.reading]]
+  mark = "P"
+  covers = "PC-17: R·i_ref against R·i in the planar threshold pilot"
+  figures = [
+    { name = "labels_changed", value = "24", unit = "labels", hardware = "CPU", how = "executed" },
+    { name = "labels_total", value = "156", unit = "labels", hardware = "CPU", how = "executed" }
+  ]
+
+[[source]]
+id = "SRC-CHK-18"
+kind = "plan-check"
+topic = "plan-time-checks"
+title = "Fixed-n rule enumeration"
+locator = "SRC-REC-05:sill/promotion_rule.py"
+read_on = "2026-11-21"
+licence = "owner"
+cited_in = ["§24.12", "§28.6"]
+scripts_retained = true
+
+  [[source.reading]]
+  mark = "P"
+  covers = "PC-18: every outcome of paired rule at n = 64 and five-point margin; tie first reachable at n = 86"
+  figures = [
+    { name = "sample_size_n", value = "64", unit = "pairs", hardware = "CPU", how = "executed" },
+    { name = "count_pairs_total", value = "2145", unit = "pairs", hardware = "CPU", how = "executed" },
+    { name = "verdict_promote", value = "521", unit = "pairs", hardware = "CPU", how = "executed" },
+    { name = "verdict_inferior", value = "521", unit = "pairs", hardware = "CPU", how = "executed" },
+    { name = "verdict_inconclusive", value = "1103", unit = "pairs", hardware = "CPU", how = "executed" },
+    { name = "verdict_tie", value = "0", unit = "pairs", hardware = "CPU", how = "executed" },
+    { name = "tie_first_reachable_n", value = "86", unit = "pairs", hardware = "CPU", how = "executed" }
+  ]
+
+[[source]]
+id = "SRC-CHK-19"
+kind = "plan-check"
+topic = "plan-time-checks"
+title = "Power of the draft decision rule"
+locator = "SRC-REC-05:sill/independent-audit.md"
+read_on = "2026-11-21"
+licence = "owner"
+cited_in = ["§39"]
+scripts_retained = true
+
+  [[source.reading]]
+  mark = "P"
+  covers = "PC-19: Monte Carlo of earlier ten-fold rule (log-normal run times, 5 to 20 seeds) against true ratio of 10"
+  figures = [
+    { name = "confirmation_rate_upper_bound", value = "0.18", unit = "probability", hardware = "CPU", how = "executed" },
+    { name = "true_ratio", value = "10", unit = "ratio", hardware = "CPU", how = "executed" }
+  ]
+
+[[source]]
+id = "SRC-CHK-20"
+kind = "plan-check"
+topic = "plan-time-checks"
+title = "Half-precision conditioning"
+locator = ""
+unlocated = true
+read_on = "2026-11-21"
+licence = "owner"
+cited_in = ["§21.20"]
+scripts_retained = false
+
+  [[source.reading]]
+  mark = "P"
+  covers = "PC-20: κ·u for contact Hessians of three robots after unit-diagonal scaling with u = 2^-11 (script not retained)"
+  figures = [
+    { name = "unit_roundoff_f16", value = "1/2048", unit = "dimensionless", hardware = "CPU", how = "executed" },
+    { name = "kappa_u_exceeds_one", value = "kappa*u >= 1 on a large share of contact states", unit = "n/a", hardware = "CPU", how = "executed" }
+  ]
+
+[[source]]
+id = "SRC-CHK-21"
+kind = "plan-check"
+topic = "plan-time-checks"
+title = "Humanoid conditioning"
+locator = ""
+unlocated = true
+read_on = "2026-11-21"
+licence = "owner"
+cited_in = ["§35"]
+scripts_retained = false
+
+  [[source.reading]]
+  mark = "P"
+  covers = "PC-21: κ_2 of humanoid contact Hessian over 201 poses at default contact impedance (script not retained)"
+  figures = [
+    { name = "poses_total", value = "201", unit = "poses", hardware = "CPU", how = "executed" },
+    { name = "kappa2_raw_min", value = "30000", unit = "dimensionless", hardware = "CPU", how = "executed" },
+    { name = "kappa2_raw_max", value = "100000", unit = "dimensionless", hardware = "CPU", how = "executed" },
+    { name = "kappa2_scaled_min", value = "2000", unit = "dimensionless", hardware = "CPU", how = "executed" },
+    { name = "kappa2_scaled_max", value = "9000", unit = "dimensionless", hardware = "CPU", how = "executed" }
+  ]
+
+[[source]]
+id = "SRC-CHK-22"
+kind = "plan-check"
+topic = "plan-time-checks"
+title = "CPU incumbent rate on this Mac"
+locator = ""
+unlocated = true
+read_on = "2026-11-21"
+licence = "owner"
+cited_in = ["§36"]
+scripts_retained = false
+
+  [[source.reading]]
+  mark = "P"
+  covers = "PC-22: reference quadruped at 2 ms, double precision, 36 threads under background load (review log says humanoid; re-run records which model ran; unrelated to incumbent 410 s training time; script not retained)"
+  figures = [
+    { name = "cpu_incumbent_rate", value = "410000", unit = "steps/s", hardware = "Mac CPU (36 threads, f64, 2 ms)", how = "executed" }
+  ]
+
+[[source]]
+id = "SRC-CHK-23"
+kind = "plan-check"
+topic = "plan-time-checks"
+title = "Metal device query"
+locator = ""
+unlocated = true
+read_on = "2026-11-21"
+licence = "owner"
+cited_in = ["§21.16", "§36"]
+scripts_retained = false
+
+  [[source.reading]]
+  mark = "P"
+  covers = "PC-23: Metal working-set limit and largest buffer on this Mac (script not retained)"
+  figures = [
+    { name = "metal_working_set_limit", value = "222.7", unit = "GiB", hardware = "Apple M5 Ultra (Metal)", how = "executed" },
+    { name = "metal_largest_buffer", value = "167.0", unit = "GiB", hardware = "Apple M5 Ultra (Metal)", how = "executed" }
+  ]
+
+[[source]]
+id = "SRC-CHK-24"
+kind = "plan-check"
+topic = "plan-time-checks"
+title = "Worked numbers of the body chapters"
+locator = "SRC-REC-05:followups/mechanics_round.py"
+read_on = "2026-11-21"
+licence = "owner"
+cited_in = ["§13 to §15"]
+scripts_retained = true
+
+  [[source.reading]]
+  mark = "P"
+  covers = "PC-24: thermal card, shell masses and gyration radii, orbit counts, voltage closed forms, bus ceiling, gear fixture, backlash impact, single-precision predicate (followups/mechanics_round.py, measurement_round.py, contact_work.py)"
+  figures = [
+    { name = "body_chapter_worked_numbers", value = "recomputed by script", unit = "n/a", hardware = "CPU", how = "executed" }
+  ]
+
+[[source]]
+id = "SRC-CHK-25"
+kind = "plan-check"
+topic = "plan-time-checks"
+title = "Worked artifacts of the specification"
+locator = "SRC-REC-05:followups/recheck_pilots.py"
+read_on = "2026-11-21"
+licence = "owner"
+cited_in = ["Appendix L"]
+scripts_retained = true
+
+  [[source.reading]]
+  mark = "P"
+  covers = "PC-25: stance family of L.4 in exact rationals on an 81 x 31 grid against closed form; paving of L.4; binomial bounds of L.9"
+  figures = [
+    { name = "grid_rows", value = "81", unit = "points", hardware = "CPU", how = "executed" },
+    { name = "grid_cols", value = "31", unit = "points", hardware = "CPU", how = "executed" },
+    { name = "grid_mismatches", value = "0", unit = "points", hardware = "CPU", how = "executed" },
+    { name = "paving_inner_cells", value = "1", unit = "cells", hardware = "CPU", how = "executed" },
+    { name = "paving_unresolved_cells", value = "3", unit = "cells", hardware = "CPU", how = "executed" },
+    { name = "paving_excluded_cells", value = "8", unit = "cells", hardware = "CPU", how = "executed" },
+    { name = "binomial_bound_alpha1_3", value = "0.0432", unit = "probability", hardware = "CPU", how = "executed" },
+    { name = "binomial_bound_alpha1_4", value = "0.0504", unit = "probability", hardware = "CPU", how = "executed" },
+    { name = "binomial_bound_alpha2_2", value = "0.0425", unit = "probability", hardware = "CPU", how = "executed" },
+    { name = "binomial_bound_alpha2_3", value = "0.0505", unit = "probability", hardware = "CPU", how = "executed" }
+  ]
+
 [history]
 reread_digests = []

@@ -433,6 +433,80 @@ pub fn run_cargo_tree_package_depth(
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
+/// Outcome of `cargo tree -p <pkg> -e features -i <spec> --prefix depth --locked --offline` (`N34-04`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CargoTreeInvertResult {
+    /// `<spec>` matched one package in `<pkg>`'s closure; holds stdout lines.
+    Matched(String),
+    /// `<spec>` is absent from `<pkg>`'s closure (`did not match any packages`).
+    NotInClosure,
+    /// `<spec>` matched more than one package in `<pkg>`'s closure; caller retries per version/ID.
+    Ambiguous(String),
+    /// Any other invocation or resolution failure.
+    Failed(String),
+}
+
+/// Run `cargo tree -p <pkg> -e features -i <spec> --prefix depth --locked --offline`
+/// (with optional `--all-features`) to inspect one binary package's own unified feature set
+/// on `<spec>` without workspace-wide feature unification (`N34-04`).
+pub fn run_cargo_tree_invert_features(
+    ws: &WorkspaceRoot,
+    pkg_name: &str,
+    invert_spec: &str,
+    all_features: bool,
+) -> CargoTreeInvertResult {
+    let manifest_path = ws.manifest_path();
+    if !manifest_path.is_file() {
+        return CargoTreeInvertResult::Failed(format!(
+            "workspace manifest not found: {}",
+            manifest_path.display()
+        ));
+    }
+    let mut cmd = Command::new("cargo");
+    cmd.current_dir(&ws.root_dir);
+    cmd.args([
+        "tree",
+        "-p",
+        pkg_name,
+        "-e",
+        "features",
+        "-i",
+        invert_spec,
+        "--prefix",
+        "depth",
+    ]);
+    if all_features {
+        cmd.arg("--all-features");
+    }
+    cmd.args(["--locked", "--offline", "--manifest-path"])
+        .arg(&manifest_path);
+
+    let output = match cmd.output() {
+        Ok(o) => o,
+        Err(e) => {
+            return CargoTreeInvertResult::Failed(format!("failed to invoke `cargo tree`: {e}"));
+        }
+    };
+    if output.status.success() {
+        return CargoTreeInvertResult::Matched(
+            String::from_utf8_lossy(&output.stdout).into_owned(),
+        );
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+    let lower = stderr.to_ascii_lowercase();
+    if lower.contains("did not match any packages") {
+        CargoTreeInvertResult::NotInClosure
+    } else if lower.contains("there are multiple") || lower.contains("is ambiguous") {
+        CargoTreeInvertResult::Ambiguous(stderr)
+    } else {
+        CargoTreeInvertResult::Failed(if stderr.is_empty() {
+            format!("`cargo tree` exited with status {}", output.status)
+        } else {
+            stderr
+        })
+    }
+}
+
 /// Detect Cargo stderr diagnostics indicating a real dependency/feature resolution conflict
 /// (distinct from an offline cache/network miss).
 #[must_use]

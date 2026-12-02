@@ -11,6 +11,19 @@ toolchain = "nightly-2026-08-31"
 [auditor]
 stable = "1.99.0"
 
+[json_library]
+package = "serde_json"
+version = "1.0.154"
+allowed_in = ["frob-io", "frob-verbs", "frob-chronicle", "frob-design", "frob-spec", "frob-mcp"]
+
+[json_library.features]
+frob = []
+frob-e2e = []
+frob-tenfold = []
+frob-tenfold-score = []
+frob-verify = []
+xtask = []
+
 [[foundation]]
 id = "FD-FSIM"
 name = "frankensim"

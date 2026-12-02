@@ -43,6 +43,15 @@ use crate::check_deps_cert::{
     RULE_CERT_TOOLCHAIN_MOVED as CERT_RULE_TOOLCHAIN_MOVED,
     RULE_CERT_WRITER_LINKS_READER as CERT_RULE_WRITER_LINKS_READER,
 };
+use crate::check_deps_json::{
+    self, JsonGuardFacts, JsonLibraryHook,
+    RULE_JSON_DIRECT_OUTSIDE_BOUNDARY as JSON_RULE_DIRECT_OUTSIDE_BOUNDARY,
+    RULE_JSON_EXACT_PIN_CONFLICT as JSON_RULE_EXACT_PIN_CONFLICT,
+    RULE_JSON_FEATURE_DRIFT as JSON_RULE_FEATURE_DRIFT,
+    RULE_JSON_MULTIPLE_VERSIONS as JSON_RULE_MULTIPLE_VERSIONS,
+    RULE_JSON_UNLISTED_BINARY as JSON_RULE_UNLISTED_BINARY,
+    RULE_JSON_VERSION_DRIFT as JSON_RULE_VERSION_DRIFT,
+};
 use crate::check_layers::{GraphEdge, check_edges};
 use crate::cli::{CheckContext, CheckError, CheckOutcome};
 use crate::crate_map::{CRATE_MAP, CrateRow, Finding, Layer, lookup_in};
@@ -63,8 +72,13 @@ pub use crate::check_deps_cert::{
     RULE_CERT_INHERITS_WORKSPACE, RULE_CERT_NO_TOOLCHAIN_FILE, RULE_CERT_SHARED_SOURCE,
     RULE_CERT_SOURCE_ESCAPE, RULE_CERT_TOOLCHAIN_MOVED, RULE_CERT_WRITER_LINKS_READER,
 };
+pub use crate::check_deps_json::{
+    BinaryJsonFact, JSON_GUARD_RULES, JsonLibInstance, RULE_JSON_DIRECT_OUTSIDE_BOUNDARY,
+    RULE_JSON_EXACT_PIN_CONFLICT, RULE_JSON_FEATURE_DRIFT, RULE_JSON_MULTIPLE_VERSIONS,
+    RULE_JSON_UNLISTED_BINARY, RULE_JSON_VERSION_DRIFT, WorkspaceUnifiedJsonFact,
+};
 use crate::report::FactValue;
-use crate::stack::lock::{self, Foundation, RelPath, StackLock};
+use crate::stack::lock::{self, Foundation, LockHook, RelPath, StackLock};
 use crate::stack::posture::{
     BEDROCK_DIRECT_CRATES, DepSpec, EdgeDecision, EdgeDenial, EdgeKind, Posture, check_edge,
     edge_allowed, is_exact_semver,
@@ -109,7 +123,7 @@ pub const RULE_SUITE_EGG: &str = "suite.egg";
 /// appearing in the core `Cargo.lock` or resolved dependency graph (`N34p4-02`).
 pub const RULE_CORE_FORBIDDEN_PACKAGE: &str = "core.forbidden-package";
 
-/// Complete list of finding rule identifiers owned by `check-deps` (BD-003 + N33c-09 + N34p4-02 + N34-03 + N34-25).
+/// Complete list of finding rule identifiers owned by `check-deps` (BD-003 + N33c-09 + N34p4-02 + N34-03 + N34-04 + N34-25).
 pub const OWNED_RULES: &[&str] = &[
     RULE_FSIM_VOLATILE_EDGE,
     RULE_L2_FS_QTY_DIRECT,
@@ -143,6 +157,12 @@ pub const OWNED_RULES: &[&str] = &[
     CERT_RULE_SOURCE_ESCAPE,
     CERT_RULE_SHARED_SOURCE,
     CERT_RULE_WRITER_LINKS_READER,
+    JSON_RULE_MULTIPLE_VERSIONS,
+    JSON_RULE_VERSION_DRIFT,
+    JSON_RULE_DIRECT_OUTSIDE_BOUNDARY,
+    JSON_RULE_FEATURE_DRIFT,
+    JSON_RULE_UNLISTED_BINARY,
+    JSON_RULE_EXACT_PIN_CONFLICT,
 ];
 
 /// Schema identifier for the shared sibling register (`N33c-07` / `N33c-09`).
@@ -854,6 +874,10 @@ pub fn check_deps_with_config(
         None
     };
 
+    JsonLibraryHook
+        .validate(stack_lock)
+        .map_err(|err| CheckError::Fault(format!("invalid [json_library] in stack lock: {err}")))?;
+
     let mut findings = Vec::new();
     let mut checked_workspaces = Vec::new();
     let mut absent_workspaces = Vec::new();
@@ -862,6 +886,7 @@ pub fn check_deps_with_config(
     let mut all_airlock_facts: BTreeMap<String, FactValue> = BTreeMap::new();
     let mut reported_lock_asup: BTreeSet<(String, String)> = BTreeSet::new();
     let mut cert_facts: Option<CertAuditFacts> = None;
+    let mut json_guard_facts = JsonGuardFacts::from_lock(stack_lock);
 
     for ws in roots {
         if !ws.has_manifest() {
@@ -879,11 +904,23 @@ pub fn check_deps_with_config(
         let resolved = match load_resolved_metadata(repo_root, ws) {
             Ok(r) => r,
             Err(MetadataLoadError::ResolutionConflict { detail }) => {
-                // Conflicting exact pins (including behind optional features, which Cargo
-                // resolves eagerly) surface as `resolve.all-features` rather than a tool fault.
-                findings.push(check_deps_airlock::build_resolve_all_features_finding(
-                    ws, &detail,
-                ));
+                // Conflicting exact pins on `[json_library].package` surface as
+                // `json.exact-pin-conflict` (N34-04); other conflicts surface as `resolve.all-features`.
+                let handled_by_json = stack_lock.json_library.as_ref().is_some_and(|jcfg| {
+                    check_deps_json::evaluate_json_resolution_conflict(
+                        repo_root,
+                        ws,
+                        &declared.members,
+                        jcfg,
+                        &detail,
+                        &mut findings,
+                    )
+                });
+                if !handled_by_json {
+                    findings.push(check_deps_airlock::build_resolve_all_features_finding(
+                        ws, &detail,
+                    ));
+                }
                 checked_workspaces.push(ws.name.clone());
                 continue;
             }
@@ -915,18 +952,48 @@ pub fn check_deps_with_config(
                     checked_workspaces.push(ws.name.clone());
                     continue;
                 }
+                // Check if a Cargo resolution conflict on `[json_library].package` failed
+                // even before `--all-features` (for instance, unresolvable exact pins without
+                // an existing lockfile).
+                let err_text = err.to_string();
+                let handled_by_json = stack_lock.json_library.as_ref().is_some_and(|jcfg| {
+                    check_deps_json::evaluate_json_resolution_conflict(
+                        repo_root,
+                        ws,
+                        &declared.members,
+                        jcfg,
+                        &err_text,
+                        &mut findings,
+                    )
+                });
+                if handled_by_json {
+                    checked_workspaces.push(ws.name.clone());
+                    continue;
+                }
                 return Err(metadata_err_to_check_err(err));
             }
         };
         let resolved_all = match load_resolved_metadata_all_features(repo_root, ws) {
             Ok(ra) => Some(ra),
             Err(err) => {
-                // Default resolution succeeded, so an `--all-features` resolution/lockfile
-                // failure is a `resolve.all-features` finding (N34-03 rule 5).
-                findings.push(check_deps_airlock::build_resolve_all_features_finding(
-                    ws,
-                    &err.to_string(),
-                ));
+                // Conflicting exact pins on `[json_library].package` surface as
+                // `json.exact-pin-conflict` (N34-04); other `--all-features` failures stay `resolve.all-features`.
+                let err_text = err.to_string();
+                let handled_by_json = stack_lock.json_library.as_ref().is_some_and(|jcfg| {
+                    check_deps_json::evaluate_json_resolution_conflict(
+                        repo_root,
+                        ws,
+                        &declared.members,
+                        jcfg,
+                        &err_text,
+                        &mut findings,
+                    )
+                });
+                if !handled_by_json {
+                    findings.push(check_deps_airlock::build_resolve_all_features_finding(
+                        ws, &err_text,
+                    ));
+                }
                 None
             }
         };
@@ -1018,6 +1085,23 @@ pub fn check_deps_with_config(
             &mut findings,
         );
 
+        // N34-04 Step 12: JSON-library guard (per-binary version & unified feature set vs stack lock).
+        if let Some(ref json_cfg) = stack_lock.json_library {
+            let (json_bins, ws_unified) = check_deps_json::evaluate_json_workspace(
+                repo_root,
+                ws,
+                &declared.members,
+                &resolved,
+                resolved_all.as_ref(),
+                json_cfg,
+                &mut findings,
+            );
+            json_guard_facts.binaries.extend(json_bins);
+            json_guard_facts
+                .workspace_unified
+                .insert(ws.name.clone(), ws_unified);
+        }
+
         let mut ws_fact = build_workspace_closure_facts(&resolved);
         if let FactValue::Object(ref mut obj) = ws_fact {
             obj.insert(
@@ -1040,6 +1124,7 @@ pub fn check_deps_with_config(
             .then_with(|| a.binary.cmp(&b.binary))
             .then_with(|| a.package.cmp(&b.package))
     });
+    json_guard_facts.sort();
 
     let mut binaries_map: BTreeMap<String, FactValue> = BTreeMap::new();
     for bf in &all_binary_facts {
@@ -1049,6 +1134,27 @@ pub fn check_deps_with_config(
             format!("{}/{}", bf.workspace, bf.binary)
         };
         binaries_map.insert(key, bf.to_fact_value());
+    }
+    for jf in &json_guard_facts.binaries {
+        let key = if jf.workspace == "core" {
+            jf.binary.clone()
+        } else {
+            format!("{}/{}", jf.workspace, jf.binary)
+        };
+        if let Some(FactValue::Object(obj)) = binaries_map.get_mut(&key) {
+            obj.insert(
+                "json_library_count".to_owned(),
+                FactValue::int_usize(jf.count),
+            );
+            obj.insert(
+                "json_library_features".to_owned(),
+                FactValue::str_array(jf.features.clone()),
+            );
+            obj.insert(
+                "json_library_version".to_owned(),
+                FactValue::str(&jf.version),
+            );
+        }
     }
 
     let mut facts = BTreeMap::new();
@@ -1063,6 +1169,7 @@ pub fn check_deps_with_config(
             "Franken-only applies to direct edges; resolved closure counts and transitive forbidden hits are reported under `workspaces` as facts.",
         ),
     );
+    facts.insert("json_library".to_owned(), json_guard_facts.to_fact_value());
     facts.insert("workspaces".to_owned(), FactValue::Object(ws_facts_map));
     facts.insert(
         "workspaces_absent".to_owned(),

@@ -38,6 +38,16 @@ From the repository root, with the pinned Menagerie Go2 checkout:
     tools/oracle/rerun/examples/go2_home.json /tmp/go2-loaded --payload-at-site imu
 See static_support.payload_capacity in the output. The result gives the loaded
 foot forces, motor commands and a numerical upper bound at the same pose.
+
+For a horizontal push at a named site, supply per-pad "friction_coefficients"
+in the survey and use --hold-at-site NAME --hold-direction X Y (world axes).
+Example: append --hold-at-site imu --hold-direction 1 0 to the Go2 pose export.
+The standalone horizontal_holding_capacity result checks a zero-load stance
+with friction, then brackets the load. Its lower endpoint has a motor and
+contact witness inside every circular Coulomb cone. Its numerical upper
+bound applies to the circles themselves. Pads have world +Z normals and
+provide point forces only; no slope, rolling resistance or torsional moment
+is included. Payload and horizontal-load queries each start with the bare model.
 """
 
 import argparse
@@ -62,7 +72,8 @@ def vector(values, size, name):
     return array
 
 
-def export(model_path, survey_path, output, *, static_support=False, payload_site=None, support_plane_z=None):
+def export(model_path, survey_path, output, *, static_support=False, payload_site=None, support_plane_z=None,
+           hold_site=None, hold_direction=None):
     import mujoco
 
     version, digest = verify_engine(mujoco)
@@ -91,8 +102,19 @@ def export(model_path, survey_path, output, *, static_support=False, payload_sit
     profile = survey["stiffness_N_per_m"]
     if not isinstance(profile, dict) or not profile:
         raise ValueError("a nonempty map of site stiffnesses is required")
+    if (hold_site is None) != (hold_direction is None):
+        raise ValueError("supply both a holding site and a horizontal holding direction")
+    if hold_site is not None:
+        from horizontal_holding import holding_capacity
+
+        coefficients = survey.get("friction_coefficients")
+        if not isinstance(coefficients, dict) or set(coefficients) != set(profile):
+            raise ValueError("friction_coefficients must have the same stance names as stiffness_N_per_m")
+        if any(type(value) not in (int, float) or not np.isfinite(float(value)) or value < 0
+               for value in coefficients.values()):
+            raise ValueError("friction coefficients must be finite and nonnegative")
     static_support = static_support or payload_site is not None or support_plane_z is not None
-    if static_support:
+    if static_support or hold_site is not None:
         from static_support import solve_static_support
 
         if support_plane_z is not None and not np.isfinite(support_plane_z):
@@ -205,6 +227,12 @@ def export(model_path, survey_path, output, *, static_support=False, payload_sit
                     mujoco, model, data, stance, caps, positions, bodies, jacobian, payload_site)
                 if support_plane_z is not None:
                     record["static_support"].update(support_plane_z_m=support_plane_z, plane_tolerance_m=1e-6)
+            if hold_site is not None:
+                holding = holding_capacity(mujoco, model, data, stance, caps, positions, bodies, jacobian,
+                                           hold_site, hold_direction, coefficients)
+                if support_plane_z is not None:
+                    holding.update(support_plane_z_m=support_plane_z, plane_tolerance_m=1e-6)
+                record["horizontal_holding_capacity"] = holding
             if material:
                 record["stance_points"] = material
             if "keyframe" in pose:
@@ -224,10 +252,13 @@ def main():
     parser.add_argument("--static-support", action="store_true", help="solve for vertical foot loads and motor controls")
     parser.add_argument("--payload-at-site", metavar="NAME", help="maximize static payload mass at a named MJCF site")
     parser.add_argument("--support-plane-z", type=float, metavar="METRES", help="require all supports at this world Z")
+    parser.add_argument("--hold-at-site", metavar="NAME", help="apply a horizontal holding load at an MJCF site")
+    parser.add_argument("--hold-direction", type=float, nargs=2, metavar=("X", "Y"), help="horizontal load direction")
     args = parser.parse_args()
     try:
         export(args.model, args.survey, args.output, static_support=args.static_support,
-               payload_site=args.payload_at_site, support_plane_z=args.support_plane_z)
+               payload_site=args.payload_at_site, support_plane_z=args.support_plane_z,
+               hold_site=args.hold_at_site, hold_direction=args.hold_direction)
     except (ImportError, KeyError, TypeError, ValueError, OverflowError, OSError) as exc:
         parser.exit(2, f"MuJoCo pose export: {exc}\n")
 

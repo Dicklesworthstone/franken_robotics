@@ -38,9 +38,8 @@ def motor_authority(mj, model, data):
     return transmission, limits
 
 
-def solve_static_support(mj, model, data, stance, caps, positions, bodies, jacobian, payload_site=None):
-    """Minimize the peak fraction of any foot or motor rating at zero velocity."""
-    ratings = np.array([caps[name] for name in stance], dtype=float)
+def resting_model(mj, model, data):
+    """Evaluate motor authority and required generalized force at zero velocity."""
     for j in range(model.njnt):
         if model.jnt_limited[j] and model.jnt_type[j] in (mj.mjtJoint.mjJNT_SLIDE, mj.mjtJoint.mjJNT_HINGE):
             q = data.qpos[model.jnt_qposadr[j]]
@@ -55,7 +54,13 @@ def solve_static_support(mj, model, data, stance, caps, positions, bodies, jacob
     data.ctrl[:] = 0
     mj.mj_fwdVelocity(model, data)
     transmission, limits = motor_authority(mj, model, data)
-    target = data.qfrc_bias - data.qfrc_passive
+    return transmission, limits, data.qfrc_bias - data.qfrc_passive
+
+
+def solve_static_support(mj, model, data, stance, caps, positions, bodies, jacobian, payload_site=None):
+    """Minimize the peak fraction of any foot or motor rating at zero velocity."""
+    ratings = np.array([caps[name] for name in stance], dtype=float)
+    transmission, limits, target = resting_model(mj, model, data)
     if payload_site is not None:
         site = mj.mj_name2id(model, mj.mjtObj.mjOBJ_SITE, payload_site)
         if site < 0:

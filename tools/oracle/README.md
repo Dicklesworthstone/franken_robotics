@@ -55,6 +55,21 @@ FK rows contain one position and one wxyz orientation per robot body in body-ID 
 
 ## Contact trajectories
 
+### Static loads at a robot pose
+
+The pose exporter evaluates how much vertical payload or horizontal holding force a specified site can carry in a fixed stance. This example uses the Go2 `home` keyframe, its four foot material points, and its native motor limits. Check out the model revision in `models.toml`. The example supplies illustrative per-foot ratings of 80 N and a friction coefficient of 0.5. Install NumPy and SciPy alongside the pinned MuJoCo engine.
+
+```sh
+out=$(mktemp -d)
+python tools/oracle/rerun/export_mujoco_poses.py ../menagerie/unitree_go2/go2.xml \
+    tools/oracle/rerun/examples/go2_home.json "$out/go2" \
+    --support-plane-z -0.0183725 --payload-at-site imu --hold-at-site imu --hold-direction 1 0
+```
+
+The pose JSON includes the individual foot reactions, motor commands and generalized force residuals. The payload and horizontal load are separate experiments starting from the same unloaded pose. Positive horizontal force points in the supplied world XY direction. These capacities apply to the specified contact points, friction, ratings and static posture.
+
+### Dynamic contact traces
+
 Capture the two N18a-20 reference experiments using the same pinned engine. Each fixture contains 1,001 samples at 1 ms intervals, from release through rest. At every sample the ground reaction, depth, contact count, body position and linear velocity refer to the same instant. Forces are in world coordinates and act on the moving body.
 
 ```sh

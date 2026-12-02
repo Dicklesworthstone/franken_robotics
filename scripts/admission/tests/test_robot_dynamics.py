@@ -1,0 +1,117 @@
+"""Independent rigid-body cross-checks against a live, nonplanar MuJoCo mechanism."""
+
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+import mujoco
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import check_robot_dynamics as check
+import capture_fd
+import capture_fk
+from common import digest
+from sample_configs import sample
+
+
+MODEL = """<mujoco>
+  <compiler angle="radian"/>
+  <worldbody>
+    <body name="base">
+      <freejoint name="floating"/>
+      <geom type="box" size=".15 .3 .25" pos=".1 -.02 .1"/>
+      <body name="elbow" pos=".13 .2 -.2" euler=".2 .6 -.12">
+        <joint name="slider" type="slide" ref=".3" springref="-.1" stiffness="2"
+               damping=".09" armature=".12" axis="1 2 3" limited="true" range=".1 .6"/>
+        <joint name="pin" type="hinge" axis="-1 2 1" pos=".02 -.05 .01" ref=".15"
+               springref=".25" stiffness="4" damping=".1"/>
+        <geom type="box" size=".22 .04 .12" pos=".06 .08 -.11" euler=".23 .45 .31"/>
+        <body name="last" pos=".3 .12 .014" euler=".03 -.1 .2">
+          <joint name="socket" type="ball" pos=".13 -.08 .04" damping=".07" armature=".03"/>
+          <geom type="ellipsoid" size=".24 .04 .03" pos=".19 .08 .06"/>
+        </body>
+      </body>
+      <body name="fixed" pos=".31 -.23 .14" euler=".24 -.03 .16">
+        <geom type="box" size=".06 .08 .11"/>
+      </body>
+    </body>
+  </worldbody>
+</mujoco>"""
+
+
+class RigidLinkMechanics(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.model = model = mujoco.MjModel.from_xml_string(MODEL)
+        capture_fd.layout(model)
+        cls.states = sample(model, 301, 71, np.full(model.nv, 3.), np.full(model.nv, 6.))
+        data = mujoco.MjData(model)
+        cls.fk = np.array([capture_fk.poses(model, data, s).ravel() for s in cls.states])
+        cls.fd = np.array([capture_fd.accelerations(model, data, s).copy() for s in cls.states])
+
+    def test_free_base_spring_slide_offset_hinge_and_ball(self):
+        fk = self.fk.copy().reshape(len(self.states), -1, 7)
+        fk[::2, :, 3:] *= -1  # Same physical rotations.
+        result = check.compare(self.model, self.states, fk, self.fd)
+        self.assertTrue(result["passed"], result)
+        self.assertLess(result["maxima"]["generalized_force_scaled"]["error"], 1e-10)
+
+    def test_physical_faults_are_localized_to_record_and_body_or_dof(self):
+        row = 277
+        fk = self.fk.copy().reshape(len(self.states), -1, 7)
+        fk[row, 1, 0] += .001
+        fk[row, 1, 3:] = [1, 0, 0, 0]
+        fd = self.fd.copy()
+        fd[row, 2] += .5
+        result = check.compare(self.model, self.states, fk, fd)
+        self.assertFalse(result["passed"])
+        for metric in ("position_m", "orientation_rad", "generalized_force_scaled"):
+            self.assertEqual(result["maxima"][metric]["state"], row)
+            self.assertGreater(result["maxima"][metric]["error"], 1e-4)
+        self.assertEqual(result["maxima"]["position_m"]["body_id"], 2)
+
+    def test_closed_form_pendulum(self):
+        model = mujoco.MjModel.from_xml_string("""<mujoco><worldbody><body>
+            <joint type="hinge" axis="0 1 0" damping=".3" armature=".2"/>
+            <inertial pos="1 0 0" mass="2" diaginertia=".1 .1 .1"/>
+            </body></worldbody></mujoco>""")
+        q, v, a = self.states[:4, :1], self.states[:4, -2:-1], self.states[:4, -1:]
+        q = q + [[0], [.4], [-1.7], [2.3]]
+        _, _, force = check.reconstruct(model, q, v, a)
+        np.testing.assert_allclose(force, 2.3*a + .3*v - 19.62*np.cos(q), atol=4e-14)
+
+    def test_read_rejects_other_inputs_and_damaged_payload(self):
+        row = dict(name="robot", commit="a"*40)
+        values = self.fd[:2]
+        body = values.astype("<f8").tobytes()
+        meta = dict(schema="frob.oracle.fixture/1", kind="oracle", oracle="mujoco-c-f64",
+                    pin="pin", native_sha256="lib", fixture_kind="fd", robot="robot",
+                    model_commit=row["commit"], count=2, units="SI", data_sha256=digest(body),
+                    inputs=[dict(sha256="model"), dict(sha256="configs")])
+        meta["layout"], meta["conventions"] = capture_fd.layout(self.model)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "fd.fixture"
+            def read(payload, config="configs"):
+                path.write_bytes((json.dumps(meta)+"\n").encode() + payload)
+                return check.read_capture(path, "fd", self.model, row, "model", config, 2, "pin", "lib")
+            np.testing.assert_equal(read(body), values)
+            with self.assertRaisesRegex(ValueError, "different inputs"):
+                read(body, "different")
+            with self.assertRaisesRegex(ValueError, "digest mismatch"):
+                read(bytes(len(body)))
+            meta["layout"].reverse()
+            with self.assertRaisesRegex(ValueError, "layout"):
+                read(body)
+
+    def test_unsupported_passive_forces(self):
+        model = mujoco.MjModel.from_xml_string(MODEL)
+        model.body_gravcomp[-1] = 1
+        with self.assertRaisesRegex(ValueError, "gravity compensation"):
+            check.check_model(model)
+
+
+if __name__ == "__main__":
+    unittest.main()

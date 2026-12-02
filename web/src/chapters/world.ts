@@ -81,14 +81,14 @@ export const renderWorld = (ref: Refs) =>
     eyebrow: "Thresholds",
     title: "Bigger wheel, or *bigger motor*?",
     kicker:
-      "A bigger wheel needs less grip to climb a threshold and more torque to do it. At one setting only the large wheel gets over, and at another only the small one does.",
+      "A bigger wheel needs less grip at the edge and more torque at the shaft. Find the wheel radii that can start lifting a given axle load against a sharp lip.",
     more: ["Wheels, tracks and traction", "18"],
     body: figure({
       name: "lip",
-      todo: "Change the grip and the torque",
+      todo: "Change the load, threshold height, grip or shaft torque",
       kind: "live",
       ref,
-      body: `<div class="lip"><div class="lip-view" data-view></div><div class="lip-side"><div class="controls stack">${range("mu", "Grip at the edge", 0.5, 1, 0.01, 0.7, "0.70")}${range("cap", "Torque limit", 0.8, 1.3, 0.01, 1.2, "1.20 N·m")}${range("h", "Threshold height", 4, 24, 1, 12, "12 mm")}</div><div class="presets"><button type="button" class="tag" data-set="0.7,1.2">Only the 75 mm wheel</button><button type="button" class="tag" data-set="0.8,0.95">Only the 60 mm wheel</button></div><table class="data"><thead><tr><th>Wheel</th><th>Lever</th><th>Torque</th><th>Grip needed</th><th></th></tr></thead><tbody data-rows></tbody></table></div></div>
+      body: `<div class="lip"><div class="lip-view" data-view></div><div class="lip-side"><div class="controls stack">${range("mu", "Grip at the edge", 0.5, 1, 0.01, 0.7, "0.70")}${range("cap", "Torque limit", 0.8, 1.3, 0.01, 1.2, "1.20 N·m")}${range("h", "Threshold height", 4, 24, 1, 12, "12 mm")}${range("axle", "Load on this wheel", 10, 40, 1, 25, "25 N")}</div><div class="presets"><button type="button" class="tag" data-set="0.7,1.2">Only the 75 mm wheel</button><button type="button" class="tag" data-set="0.8,0.95">Only the 60 mm wheel</button></div><table class="data"><thead><tr><th>Wheel</th><th>Lever</th><th>Torque</th><th>Grip needed</th><th></th></tr></thead><tbody data-rows></tbody></table><p data-design aria-live="polite"></p></div></div>
 <aside class="repair"><div><p class="micro">Or change the room</p><h4>Sometimes the cheapest robot part is a ramp.</h4><p>A cart can’t get through the kitchen door because of a 19 mm threshold. FrankenRobotics prices the fix for the room beside the fix for the robot.</p></div><dl><div><dt>Rubber threshold ramp</dt><dd>$12</dd><span>Robot untouched</span></div><div><dt>Larger drive wheel</dt><dd>$140</dd><span>New gearbox ratio</span></div></dl></aside>`,
     }),
   }) +

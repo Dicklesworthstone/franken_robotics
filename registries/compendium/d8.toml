@@ -1,0 +1,225 @@
+# Mathematics compendium section D.8: Statistics and decisions (bead N12-48).
+#
+# Exact mathematical formulas, validity domains, oracle entry points, law tests,
+# and negative controls for Appendix D.8, C-15, C-25, C-26, C-27, C-29, C-39,
+# §24.12, §24.13, §28, §30.12, §36.6, and T-26.
+# Validated by crates/frob-conformance/tests/compendium_registry.rs and rendered
+# into docs/math/compendium.md by examples/compendium_doc.rs.
+
+schema = "frob.compendium.section/1"
+section = "D.8"
+title = "Statistics and decisions"
+expected_rows = 19
+
+[[row]]
+name = "Ville's inequality"
+statement = "For a nonnegative supermartingale with E₀ = 1, P(sup Eₙ ≥ 1/α) ≤ α"
+validity = "Holds under optional stopping"
+used_in = ["C-15", "§24.12"]
+oracle = "frob_conformance::compendium::d8::ville_null_calibration"
+tests = ["d8_ville_null_calibration"]
+negative_control = "d8_peeking_pvalue_inflates"
+carried_by = ["SPEC-C-15"]
+arithmetic = "tolerance"
+tolerance = "binomial 99.9% CI on 10^4 seeded null runs"
+
+[[row]]
+name = "Betting e-process"
+statement = "Eₙ = ∏ᵢ (1 + λᵢ·d̃ᵢ) with predictable bets λᵢ on bounded paired differences d̃ᵢ; for one bit per pair, ln E = (n − k)·ln((1 − p₀)/(1 − p₁)) + k·ln(p₀/p₁) on the promoting side"
+validity = "A supermartingale under the null that B is no better; pairs by world address; refused under an uncontrolled determinism class"
+used_in = ["C-15", "§24.12"]
+oracle = "frob_conformance::compendium::d8::betting_e_binary_exact"
+tests = ["d8_etable_16_and_22"]
+negative_control = "d8_nc_betting_nonpredictable_inflates"
+carried_by = ["SPEC-C-15"]
+arithmetic = "exact-rational"
+
+[[row]]
+name = "Error budget for retries"
+statement = "α_i = α/[i·(i + 1)]; since 1/[i·(i + 1)] = 1/i − 1/(i + 1) the sum telescopes to α·m/(m + 1) after m requests and to α in the limit"
+validity = "The request is fixed before the draw, the clusters are fresh, and the level is spent whatever the answer"
+used_in = ["T-26", "§24.12"]
+oracle = "frob_conformance::compendium::d8::retry_level_exact"
+tests = ["d8_level_series_telescopes"]
+negative_control = "d8_fourteen_retries_51_percent"
+carried_by = ["compendium-only"]
+arithmetic = "exact-rational"
+
+[[row]]
+name = "Race correction"
+statement = "An N-way race spends α/(N − 1) per comparison, so a null race keeps its best with probability at least 1 − α"
+validity = "Union bound"
+used_in = ["§24.12"]
+oracle = "frob_conformance::compendium::d8::race_per_comparison_level_exact"
+tests = ["d8_race_union_bound"]
+negative_control = "d8_nc_race_uncorrected_level_inflates"
+carried_by = ["compendium-only"]
+arithmetic = "exact-rational"
+
+[[row]]
+name = "Paired lower bound"
+statement = "With ℓᵢ = ln(aᵢ/bᵢ) over n ≥ 10 pairs, mean ℓ̄ and standard deviation s, the admitted ratio is exp(ℓ̄ − t·s/√n), t the 95th percentile of Student's law with n − 1 degrees of freedom"
+validity = "Arms run back to back in randomized order on the same host state"
+used_in = ["§36.6"]
+oracle = "frob_conformance::compendium::d8::paired_lower_bound"
+tests = ["d8_paired_lower_bound_t_1833"]
+negative_control = "d8_nc_paired_lower_bound_refuses_under_10"
+carried_by = ["compendium-only"]
+arithmetic = "tolerance"
+tolerance = "1e-6 ratio"
+
+[[row]]
+name = "Control-variate estimator"
+statement = "θ̂ = Ȳ_hi(n) − β·(Ȳ_lo(n) − Ȳ_lo(N)); at the optimal β its variance is Var(Y_hi)/n·(1 − ρ²·(1 − n/N))"
+validity = "The saving is at most 1/(1 − ρ²): about 2 at ρ = 0.7, 5 at ρ = 0.894, 10 at ρ = 0.949"
+used_in = ["C-25", "§28"]
+oracle = "frob_conformance::compendium::d8::control_variate_variance_exact"
+tests = ["d8_control_variate_variance", "d8_saving_cap_values"]
+negative_control = "d8_nc_control_variate_wrong_sign_beta"
+carried_by = ["SPEC-C-25"]
+arithmetic = "exact-rational"
+
+[[row]]
+name = "Multilevel estimator"
+statement = "E[Y_L] = E[Y₀] + Σ_ℓ E[Y_ℓ − Y_ℓ₋₁], N_ℓ ∝ √(V_ℓ/C_ℓ), total cost (Σ_ℓ √(V_ℓ·C_ℓ))²/ε² for variance ε²"
+validity = "Coupled levels at the same world address; chaotic contact decorrelates long episodes"
+used_in = ["C-25", "§28"]
+oracle = "frob_conformance::compendium::d8::mlmc_total_cost_exact"
+tests = ["d8_mlmc_telescoping_and_cost"]
+negative_control = "d8_nc_mlmc_perturbed_allocation_costs_more"
+carried_by = ["SPEC-C-25"]
+arithmetic = "exact-rational"
+
+[[row]]
+name = "Doubly robust estimator"
+statement = "Zᵢ = mᵢ + Aᵢ·(Yᵢ − mᵢ)/pᵢ with Aᵢ ~ Bernoulli(pᵢ), pᵢ ≥ p_min > 0; E[Zᵢ | past] = E[Yᵢ | past] for any mᵢ; Var(Zᵢ) = Var(Yᵢ) + E[(1 − pᵢ)/pᵢ·(Yᵢ − mᵢ)²]"
+validity = "mᵢ and pᵢ are fixed before any high-tier outcome exists; a wrong cheap model inflates variance and never bias"
+used_in = ["C-25", "§28"]
+oracle = "frob_conformance::compendium::d8::doubly_robust_enumeration_exact"
+tests = ["d8_doubly_robust_unbiased_enumeration", "d8_doubly_robust_variance_2_25"]
+negative_control = "d8_nc_doubly_robust_post_hoc_model_biases"
+carried_by = ["SPEC-C-25"]
+arithmetic = "exact-rational"
+
+[[row]]
+name = "Kendall τ and its top-weighted form"
+statement = "τ = (concordant − discordant pairs)/C(n, 2); the gates use τ on the top band, the designs in the top m of either rung with m = max(10, 3k), on the lower bootstrap bound"
+validity = "TARGET thresholds fixed before data: 0.7, at or above which the cheap rung is used to discard, and 0.5, below which it may not discard; the gate register governs the band between"
+used_in = ["C-26", "§28"]
+oracle = "frob_conformance::compendium::d8::kendall_tau_exact"
+tests = ["d8_kendall_small_cases"]
+negative_control = "d8_nc_kendall_promoted_only_biased"
+carried_by = ["SPEC-C-26"]
+arithmetic = "exact-rational"
+
+[[row]]
+name = "Split-conformal survivor set"
+statement = "On n audit designs q̂ is the ⌈(n + 1)·(1 − α)⌉-th smallest residual |y_hi − ĝ(y_lo)|; every design within 2·q̂ of the k-th best cheap score advances; a pair separated by more than the margin is misordered with probability at most 2α"
+validity = "Exchangeability with the audit set; coverage is on average over calibration draws; α = 0.05 needs n ≥ 19; calibrating on promoted designs under-covers"
+used_in = ["C-26", "§28"]
+oracle = "frob_conformance::compendium::d8::conformal_quantile_index_exact"
+tests = ["d8_conformal_index_38_of_39", "d8_conformal_needs_19"]
+negative_control = "d8_conformal_promoted_only_undercovers"
+carried_by = ["SPEC-C-26"]
+arithmetic = "exact-rational"
+
+[[row]]
+name = "Reality band"
+statement = "A simulated metric in a calibrated cell is reported as [ŷ − q̂, ŷ + q̂] with n and the level"
+validity = "Draws exchangeable with the calibration draws; an unbuilt design has no band"
+used_in = ["§28"]
+oracle = "frob_conformance::compendium::d8::reality_band_exact"
+tests = ["d8_reality_band_index"]
+negative_control = "d8_nc_reality_band_uncalibrated_family_refused"
+carried_by = ["compendium-only"]
+arithmetic = "exact-rational"
+
+[[row]]
+name = "Zero-failure bound"
+statement = "n independent nominal episodes without failure give p ≤ 1 − δ^(1/n) ≤ ln(1/δ)/n at confidence 1 − δ"
+validity = "Scoped to its tier; found failures are replayed one tier up"
+used_in = ["C-27", "§24.13"]
+oracle = "frob_conformance::compendium::d8::zero_failure_min_episodes_exact"
+tests = ["d8_zero_failure_29956"]
+negative_control = "d8_nc_zero_failure_shared_seed_invalid"
+carried_by = ["SPEC-C-27"]
+arithmetic = "exact-rational"
+
+[[row]]
+name = "Bounded-weight importance sampling"
+statement = "n⁻¹·Σ wᵢ·1[fail] with w = dp/dq ≤ w_max is unbiased with terms in [0, w_max]; with a defensive mixture q = β·p + (1 − β)·q′ the weights are at most 1/β and zero failures certify only p ≤ ln(1/δ)/(β·n)"
+validity = "Weights computed exactly from addressed draws; no sampler discounts the price of certifying absence"
+used_in = ["C-27", "§24.13"]
+oracle = "frob_conformance::compendium::d8::defensive_mixture_weight_exact"
+tests = ["d8_defensive_mixture_factor"]
+negative_control = "d8_nc_importance_sampling_drops_beta"
+carried_by = ["SPEC-C-27"]
+arithmetic = "exact-rational"
+
+[[row]]
+name = "Splitting variance"
+statement = "The product of conditional fractions has squared coefficient of variation near L·(1 − p₀)/(p₀·N)"
+validity = "L levels of conditional probability p₀, N trials per level; dependent trials, so the rate is Estimated only"
+used_in = ["C-27", "§24.13"]
+oracle = "frob_conformance::compendium::d8::splitting_cv_squared_exact"
+tests = ["d8_splitting_cv_7_percent"]
+negative_control = "d8_nc_splitting_duplicate_streams"
+carried_by = ["SPEC-C-27"]
+evidence_class = "Estimated"
+arithmetic = "exact-rational"
+
+[[row]]
+name = "Unseen-mode mass"
+statement = "Good–Turing: modes seen once divided by failures seen"
+validity = "A stopping signal for exploration, not a bound"
+used_in = ["C-27", "§24.13"]
+oracle = "frob_conformance::compendium::d8::good_turing_unseen_mass_exact"
+tests = ["d8_good_turing"]
+negative_control = "d8_nc_good_turing_not_a_bound"
+carried_by = ["SPEC-C-27"]
+arithmetic = "exact-rational"
+
+[[row]]
+name = "Probability of necessity and contrast"
+statement = "PN(c) = P(no failure under do(¬c) | failure); the reported contrast is the rescue rate minus the placebo flip rate ρ₀"
+validity = "Bitwise replay; c is named a cause only when PN(c) exceeds ρ₀ under a sequential test"
+used_in = ["C-29", "§30.12"]
+oracle = "frob_conformance::compendium::d8::probability_of_necessity_exact"
+tests = ["d8_pn_planted_and_placebo"]
+negative_control = "d8_nc_pn_earliest_anomaly_not_cause"
+carried_by = ["SPEC-C-29"]
+arithmetic = "exact-rational"
+
+[[row]]
+name = "Shapley summary"
+statement = "φᵢ = Σ_S |S|!·(n − |S| − 1)!/n!·(v(S ∪ {i}) − v(S)), v(S) the fraction of failures S prevents"
+validity = "2ⁿ coalitions; values can be negative and do not identify necessary causes"
+used_in = ["C-29", "§30.12"]
+oracle = "frob_conformance::compendium::d8::shapley_values_exact"
+tests = ["d8_shapley_efficiency_and_counterexample"]
+negative_control = "d8_nc_shapley_equal_not_equal_necessity"
+carried_by = ["SPEC-C-29"]
+arithmetic = "exact-rational"
+
+[[row]]
+name = "Value of sample information"
+statement = "EVSI = s̃·[φ(z) − z·Φ(−z)] with z = |m|/s̃, for Δ ~ N(m, s²) and an experiment that removes variance s̃²"
+validity = "Ranks experiments only; verdicts come from the test martingale, the tier estimators and the rank-agreement procedures"
+used_in = ["C-39"]
+oracle = "frob_conformance::compendium::d8::evsi_normal"
+tests = ["d8_evsi_limits"]
+negative_control = "d8_nc_evsi_not_a_verdict"
+carried_by = ["SPEC-C-39"]
+arithmetic = "tolerance"
+tolerance = "1e-12"
+
+[[row]]
+name = "Disjoint-reading probe"
+statement = "A probe separates two mechanisms exactly when their sets of possible readings, over the admitted nuisance intervals, are disjoint"
+validity = "Conditional on the admitted mechanism set ℳ; an omitted mechanism can reverse the decision"
+used_in = ["C-39"]
+oracle = "frob_conformance::compendium::d8::probe_separates_intervals_exact"
+tests = ["d8_probe_friction_laws"]
+negative_control = "d8_nc_probe_omitted_third_law_defeats"
+carried_by = ["SPEC-C-39"]
+arithmetic = "exact-rational"

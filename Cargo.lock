@@ -669,6 +669,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "frob-arena"
+version = "0.0.1"
+dependencies = [
+ "frob-core",
+ "frob-spec",
+]
+
+[[package]]
 name = "frob-cert"
 version = "0.0.1"
 
@@ -804,6 +812,13 @@ dependencies = [
 
 [[package]]
 name = "frob-scene"
+version = "0.0.1"
+dependencies = [
+ "frob-core",
+]
+
+[[package]]
+name = "frob-spec"
 version = "0.0.1"
 dependencies = [
  "frob-core",

@@ -1,0 +1,22 @@
+[package]
+name = "frob-spec"
+version = { workspace = true }
+edition = { workspace = true }
+license-file = { workspace = true }
+repository = { workspace = true }
+authors = { workspace = true }
+publish = false
+description = "Arena requirement language, .ftask and .fmission canonical forms, monitor compiler, and reward-free Verdict type (N24a-01)."
+
+[package.metadata.frob]
+layer = 4
+rank = 1
+
+[dependencies]
+frob-core = { path = "../frob-core" }
+
+[dev-dependencies]
+frob-core = { path = "../frob-core", features = ["test-support"] }
+
+[lints]
+workspace = true

@@ -6,8 +6,8 @@ Generated from `registries/risks.toml` (`frob.risk/1`); do not edit by hand.
 
 ## Summary
 
-- Rows: 30 (open=30, retired=0)
-- Severity: High=17, Medium=11, Low=2
+- Rows: 45 (open=45, retired=0)
+- Severity: High=21, Medium=22, Low=2
 
 ## Foundations, toolchain, build and workspace
 
@@ -48,4 +48,24 @@ Generated from `registries/risks.toml` (`frob.risk/1`); do not edit by hand.
 | RISK-52 | Medium | open | M3 | Owner | No neutral party or independent evaluator is named, or the repository stays private, so nobody outside can confirm the result | `gate:GATE-TENFOLD-05` | `GATE-TENFOLD-05`, `GATE-TENFOLD-08`, `KILL-TENFOLD-ADJ` | `risk-52-wording-lint-self-adjudicated` (M3, declared) | — |
 | RISK-53 | High | open | M0 | Owner | Owner decisions arrive after the gates they block | `review-listing:registries/open.toml` | `review-listing` | `risk-53-overdue-open-question` (M0, declared) | — |
 | RISK-59 | High | open | M3 | Gauntlet lead | A rare slow mission is absent from the sealed sample, and a resampling interval certifies a ratio the population does not have | `gate:GATE-TENFOLD-10` | `GATE-WS-07`, `GATE-TENFOLD-10` | `risk-59-rare-tail-bootstrap-rejection` (M3, declared) | — |
+
+## Physics, numerics and device
+
+| ID | Severity | Status | First readable | Owner | Risk | Detector | Detects | Plant | Retired by |
+|---|---|---|---|---|---|---|---|---|---|
+| RISK-04 | Medium | open | M0 | Spark lead | Bit equality across backends is unattainable on a device family | `gate:GATE-SPARK-01` | `GATE-SPARK-01`, `GATE-SPARK-15`, `GATE-SPARK-16`, `KILL-D1` | `risk-04-one-ulp-prelude` (M0, declared) | — |
+| RISK-05 | High | open | M2 | Traction lead | The convex contact model's creep misleads wheel and stair results | `gate:GATE-TRAC-04` | `GATE-TRAC-04`, `GATE-FID-05`, `GATE-TRAC-09`, `KILL-CONTACT` | `risk-05-diagonal-pyramidal-traction` (M2, declared) | — |
+| RISK-06 | Medium | open | M2 | Spark lead | Derived kernels are slower than hand-written ones | `gate:KILL-KIR` | `KILL-KIR`, `KILL-SPECIALIZE` | `risk-06-derived-kernel-1-4x` (M2, declared) | — |
+| RISK-07 | Medium | open | M0 | Lemma lead | FrankenSymPy budgets block derivations or certificates, by expression swell on a 29-joint humanoid | `admission:INT-FSYM-01` | `INT-FSYM-01`, `KILL-LEMMA` | `risk-07-whole-robot-derivation-refusal` (M0, declared) | — |
+| RISK-08 | Medium | open | M0 | Spark lead | The Metal gateway is synchronous, takes at most 31 buffer arguments, binds at offset zero and compiles from source only (FACT, to re-read at admission) | `admission:INT-FT-01` | `INT-FT-01`, `GATE-SPARK-04`, `KILL-METAL` | `risk-08-metal-32-buffer-refusal` (M0, declared) | — |
+| RISK-13 | Medium | open | M1 | Skeleton lead | Reference robot imports hide lossy contact mappings | `gate:GATE-SKEL-01` | `GATE-SKEL-01` | `risk-13-unmapped-contact-field-diff` (M1, declared) | — |
+| RISK-31 | High | open | M1 | Kinesis lead | The referee cannot complete the scenes where decisions are made: the upstream sustained solve admits at most 21 contacts and keeps fixed witnesses (FACT) | `gate:GATE-FID-03` | `GATE-FID-03`, `GATE-KIN-04`, `GATE-TRAC-06` | `risk-31-22-contact-refusal` (M1, declared) | — |
+| RISK-32 | High | open | M1 | Sinew lead | Common-mode model error: tiers agree with each other and disagree with reality, because they share cards | `gate:GATE-GROUND-01` | `GATE-GROUND-01`, `GATE-TENFOLD-05` | `risk-32-shared-wrong-assumed-card` (M1, declared) | — |
+| RISK-40 | Medium | open | M2 | Traction lead | Contact capacity biases a comparison against the morphology with more contacts | `gate:GATE-KIN-07` | `GATE-KIN-07`, `GATE-TRAC-06` | `risk-40-forced-contact-overflow` (M2, declared) | — |
+| RISK-41 | Medium | open | M3 | Habitat lead | A scene looks plausible and cannot support a robot | `gate:GATE-HAB-02` | `GATE-HAB-02`, `GATE-HAB-04`, `GATE-HAB-10` | `risk-41-narrow-doorway-impossible` (M3, declared) | — |
+| RISK-42 | Medium | open | M5 | Ground lead | A model fits nominal motion for the wrong physical reason | `gate:GATE-GROUND-03` | `GATE-GROUND-03` | `risk-42-unidentifiable-friction-fixture` (M5, declared) | — |
+| RISK-45 | Medium | open | M2 | Performance lead | An optimization changes unrelated semantics: the kernel is faster while contact counts or sensor rates fall | `gate:GATE-SPARK-19` | `GATE-SPARK-19`, `GATE-SPARK-16` | `risk-45-halved-contact-samples` (M2, declared) | — |
+| RISK-47 | Medium | open | M3 | Kinesis lead | Search or gradients exploit a contact-order or model-form artifact | `gate:GATE-FID-05` | `GATE-FID-05`, `GATE-ATEL-10`, `KILL-FDGRAD` | `risk-47-gradient-across-mode-switch` (M3, declared) | — |
+| RISK-48 | Medium | open | M0 | Spark lead | A driver, system or binding update changes kernel results | `gate:GATE-SPARK-07` | `GATE-SPARK-07` | `risk-48-stale-driver-fingerprint` (M0, declared) | — |
+| RISK-58 | High | open | M2 | Cortex lead | A sampler has correct marginals and a wrong joint law, so the likelihood ratio is computed for a variable that was not sampled and exploration is correlated across channels | `gate:GATE-CORTEX-18` | `GATE-WS-07`, `GATE-CORTEX-18` | `risk-58-linear-phase-sampler` (M2, declared) | — |
 

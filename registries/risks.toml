@@ -599,3 +599,293 @@ planted = { slug = "risk-59-rare-tail-bootstrap-rejection", text = "The rare-tai
 first_readable = "M3"
 status = "open"
 retired_by = ""
+
+# ============================================================================
+# Part 3 (N41-RISK3): Physics, numerics and device (15 rows)
+# Severity tally: 4 High, 11 Medium, 0 Low
+# ============================================================================
+
+[[risk]]
+id = "RISK-04"
+title = "Bit equality across backends is unattainable on a device family"
+severity = "medium"
+owner = "Spark lead"
+signal = "The record of each family's best attainable class from the IEEE probe (GATE-SPARK-01)"
+detector = { kind = "gate", ref = "GATE-SPARK-01" }
+mitigation = [
+  { kind = "fallback", text = "KILL-D1 adopts class D3 with the decision-level equivalence test where cross-backend bit equality is unattainable", kill_gate = "KILL-D1" },
+  { kind = "mechanism", text = "Paired statistics are refused under an uncontrolled class; batch-composition invariance (GATE-SPARK-15) and bit equality only where class D1 is attained", gate = "GATE-SPARK-15" }
+]
+upstream = []
+detects = ["GATE-SPARK-01", "GATE-SPARK-15", "GATE-SPARK-16", "KILL-D1"]
+beads = ["BD-017", "N21b-34", "BD-176", "BD-177", "BD-181", "BD-020"]
+planted = { slug = "risk-04-one-ulp-prelude", text = "A one-ulp change planted in one backend's prelude of the Cayley-step kernel: the bit-for-bit comparison (BD-020) reports the first differing element with both bit patterns, and that family's record cannot state class D1. Further observation, bound at M2: a paired statistic across device families without class D1 and without decision-level equivalence (D3) is refused (`FROB-REF-533`) and reported unpaired.", due = "M0", state = "declared" }
+first_readable = "M0"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-05"
+title = "The convex contact model's creep misleads wheel and stair results"
+severity = "high"
+owner = "Traction lead"
+signal = "Creep and slip quantities in the fidelity ledger; the share of finalists typed `model-conditional`"
+detector = { kind = "gate", ref = "GATE-TRAC-04" }
+mitigation = [
+  { kind = "mechanism", text = "The four-dimensional cone and joint rows; the second compliant law (Hunt-Crossley); the model-form rank check (GATE-FID-05); the hard-contact law as an arm", gate = "GATE-FID-05" },
+  { kind = "fallback", text = "KILL-CONTACT activates the alternative contact law if convex contact creep invalidates finalist rankings", kill_gate = "KILL-CONTACT" }
+]
+upstream = []
+detects = ["GATE-TRAC-04", "GATE-FID-05", "GATE-TRAC-09", "KILL-CONTACT"]
+beads = ["BD-154", "BD-155", "N18a-16", "N18b-33", "BD-266", "BD-386", "BET-03"]
+planted = { slug = "risk-05-diagonal-pyramidal-traction", text = "A design whose advantage comes from diagonal traction on a pyramidal cone (up to sqrt(2)*mu where the circular cone admits mu): the fidelity ledger's traction and slip quantities leave their frozen envelope. Further observation, bound at M3: as a finalist the same design is typed `model-conditional` by the model-form rank check; with that stage skipped it is reported as the winner and must fail its control.", due = "M2", state = "declared" }
+first_readable = "M2"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-06"
+title = "Derived kernels are slower than hand-written ones"
+severity = "medium"
+owner = "Spark lead"
+signal = "The M2 profile against the bound of 1.3 (BET-01)"
+detector = { kind = "gate", ref = "KILL-KIR" }
+mitigation = [
+  { kind = "fallback", text = "KILL-KIR falls back to hand-written Rust and dialect arithmetic bound by differential tests if emitted kernels miss BET-01's 1.3 speed bound", kill_gate = "KILL-KIR" },
+  { kind = "fallback", text = "KILL-SPECIALIZE limits specialization to survivors, since its ceiling on an incumbent trace is about 1.2", kill_gate = "KILL-SPECIALIZE" }
+]
+upstream = []
+detects = ["KILL-KIR", "KILL-SPECIALIZE"]
+beads = ["BD-221", "N21a-14", "BD-371", "N21c-18", "BET-01"]
+planted = { slug = "risk-06-derived-kernel-1-4x", text = "A synthetic profile with derived kernels at 1.4 times hand-written makes the KILL-KIR trigger evaluate to \"fires\".", due = "M2", state = "declared" }
+first_readable = "M2"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-07"
+title = "FrankenSymPy budgets block derivations or certificates, by expression swell on a 29-joint humanoid"
+severity = "medium"
+owner = "Lemma lead"
+signal = "Derivation time and peak memory per kernel body at INT-FSYM-01"
+detector = { kind = "admission", ref = "INT-FSYM-01" }
+mitigation = [
+  { kind = "mechanism", text = "Derive per kernel body and per limb, never per robot (BET-11), bounded by derivation budgets at INT-FSYM-01", gate = "INT-FSYM-01" },
+  { kind = "fallback", text = "KILL-LEMMA switches certificate posture if derivation budgets cannot be met", kill_gate = "KILL-LEMMA" }
+]
+upstream = []
+detects = ["INT-FSYM-01", "KILL-LEMMA"]
+beads = ["BD-019", "N33a-32", "N12-31", "BET-11"]
+planted = { slug = "risk-07-whole-robot-derivation-refusal", text = "A whole-robot derivation request for the 29-joint humanoid is refused by the derivation budget before it runs.", due = "M0", state = "declared" }
+first_readable = "M0"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-08"
+title = "The Metal gateway is synchronous, takes at most 31 buffer arguments, binds at offset zero and compiles from source only (FACT, to re-read at admission)"
+severity = "medium"
+owner = "Spark lead"
+signal = "Launch counts and blocked host time per chunk on Metal (31 buffer arguments FACT)"
+detector = { kind = "admission", ref = "INT-FT-01" }
+mitigation = [
+  { kind = "mechanism", text = "Packed slabs and offset tables with one batch per chunk verified at INT-FT-01 and GATE-SPARK-04", gate = "INT-FT-01" },
+  { kind = "fallback", text = "KILL-METAL keeps the Mac in the world bank, proof, replay and `batch-cpu` roles if the Metal gateway fails admission or budget", kill_gate = "KILL-METAL" },
+  { kind = "owner-default", text = "The earlier fallback of a direct Metal binding is withdrawn: a Metal binding of our own needs an owner decision under OPEN-SPARK-5", open = "OPEN-SPARK-5" }
+]
+upstream = [
+  { id = "FD-FT-01", interim_posture = "Packed slabs and offset tables hold launches within 31 buffers; KILL-METAL retains the Mac for world bank, proof, replay and `batch-cpu` while FD-FT-01 is pending" }
+]
+detects = ["INT-FT-01", "GATE-SPARK-04", "KILL-METAL"]
+beads = ["BD-016", "BD-028", "N21b-08", "N21b-09", "FD-FT-01", "BET-09"]
+planted = { slug = "risk-08-metal-32-buffer-refusal", text = "A kernel launch with 32 buffer arguments through the Metal annex is refused before the gateway is called, naming the limit 31; the packed-slab form is accepted. Further observation, bound at M2: a step plan that binds 32 buffers in one kernel is refused at plan build by the placement planner (BD-178).", due = "M0", state = "declared" }
+first_readable = "M0"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-13"
+title = "Reference robot imports hide lossy contact mappings"
+severity = "medium"
+owner = "Skeleton lead"
+signal = "Fields missing from a loss report in the field-coverage diff"
+detector = { kind = "gate", ref = "GATE-SKEL-01" }
+mitigation = [
+  { kind = "mechanism", text = "Loss reports enforced by GATE-SKEL-01 and the mapped soft-contact law labelled parity-only", gate = "GATE-SKEL-01" }
+]
+upstream = []
+detects = ["GATE-SKEL-01"]
+beads = ["BD-065", "BD-066", "N14a-31"]
+planted = { slug = "risk-13-unmapped-contact-field-diff", text = "An import fixture with one contact field the importer cannot map: the field appears in the loss report; an importer that drops it silently fails the diff.", due = "M1", state = "declared" }
+first_readable = "M1"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-31"
+title = "The referee cannot complete the scenes where decisions are made: the upstream sustained solve admits at most 21 contacts and keeps fixed witnesses (FACT)"
+severity = "high"
+owner = "Kinesis lead"
+signal = "Referee coverage per robot class under 80% at GATE-FID-03 (gate register governs at 90% per BET-34)"
+detector = { kind = "gate", ref = "GATE-FID-03" }
+mitigation = [
+  { kind = "mechanism", text = "The transactional step with witness migration and the `strict` profile as named adjudicator wherever referee coverage falls below GATE-FID-03's governing 90% threshold (BET-34)", gate = "GATE-FID-03" },
+  { kind = "mechanism", text = "GATE-KIN-04 verifies contact-witness handling and refuses silent truncation past the 21-contact limit", gate = "GATE-KIN-04" }
+]
+upstream = [
+  { id = "FD-FSIM-12", interim_posture = "Transactional step with witness migration above the airlock and `strict` profile as named adjudicator under GATE-FID-03 / BET-34" },
+  { id = "FD-FSIM-13", interim_posture = "Refuse >21-contact sets cleanly without truncation and adjudicate with the `strict` double-precision CPU profile under GATE-FID-03 / BET-34" }
+]
+detects = ["GATE-FID-03", "GATE-KIN-04", "GATE-TRAC-06"]
+beads = ["BD-081", "BD-082", "BD-083", "BD-161", "BD-213", "N16a-20", "N33a-14", "FD-FSIM-12", "FD-FSIM-13", "BET-34"]
+planted = { slug = "risk-31-22-contact-refusal", text = "A 22-contact set offered to the referee is refused with the limit 21 named, never truncated. Further observation, bound at M2: a class whose coverage figure is 70% is printed by `fidelity.coverage` with its causes and its named adjudicator.", due = "M1", state = "declared" }
+first_readable = "M1"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-32"
+title = "Common-mode model error: tiers agree with each other and disagree with reality, because they share cards"
+severity = "high"
+owner = "Sinew lead"
+signal = "The share of `assumed` and `generic` card fields in benchmark designs"
+detector = { kind = "gate", ref = "GATE-GROUND-01" }
+mitigation = [
+  { kind = "mechanism", text = "Provenance on every card field, the report line with that share, the published-anchor comparison, and the calibration subsystem under GATE-GROUND-01", gate = "GATE-GROUND-01" },
+  { kind = "mechanism", text = "A neutral evaluator in the ten-fold test under GATE-TENFOLD-05", gate = "GATE-TENFOLD-05" }
+]
+upstream = []
+detects = ["GATE-GROUND-01", "GATE-TENFOLD-05"]
+beads = ["BD-069", "N15b-06", "N15b-07", "BD-200", "BD-139", "BD-432"]
+planted = { slug = "risk-32-shared-wrong-assumed-card", text = "The same wrong card (torque constant 30% high, class `assumed`) on every tier: the tiers agree, and the report still prints an `assumed` share above zero and `reality: no-claim`. Further observation, bound at M3: a comparison whose verdict changes sign inside the uncertainty band of one `assumed` card carries the label card-conditional and is not reported as settled.", due = "M1", state = "declared" }
+first_readable = "M1"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-40"
+title = "Contact capacity biases a comparison against the morphology with more contacts"
+severity = "medium"
+owner = "Traction lead"
+signal = "`Degraded` shares that differ by class (at most 10⁻⁴ `Degraded` world-steps at GATE-KIN-07); `capacity-biased` labels"
+detector = { kind = "gate", ref = "GATE-KIN-07" }
+mitigation = [
+  { kind = "mechanism", text = "The rule against capacity bias; GATE-KIN-07 (at most 10⁻⁴ `Degraded` world-steps, every one flagged); refusal instead of silent truncation; capacities in every disclosure block", gate = "GATE-KIN-07" }
+]
+upstream = []
+detects = ["GATE-KIN-07", "GATE-TRAC-06"]
+beads = ["N16b-03", "N16a-14", "BD-159", "BD-168"]
+planted = { slug = "risk-40-forced-contact-overflow", text = "A forced contact overflow is flagged `Degraded` and never dropped; a paired comparison with unequal overflow shares carries `capacity-biased`.", due = "M2", state = "declared" }
+first_readable = "M2"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-41"
+title = "A scene looks plausible and cannot support a robot"
+severity = "medium"
+owner = "Habitat lead"
+signal = "The shares of `unresolved` and unintended `impossible` scenes (GATE-HAB-02)"
+detector = { kind = "gate", ref = "GATE-HAB-02" }
+mitigation = [
+  { kind = "mechanism", text = "Scene acceptance (GATE-HAB-04), feasibility tags, and clearance complexes", gate = "GATE-HAB-04" }
+]
+upstream = []
+detects = ["GATE-HAB-02", "GATE-HAB-04", "GATE-HAB-10"]
+beads = ["BD-228", "BD-234", "BD-233", "N19a-43"]
+planted = { slug = "risk-41-narrow-doorway-impossible", text = "A generated room whose only doorway is narrower than every orientation of the nominal footprint is tagged `impossible` with the doorway named.", due = "M3", state = "declared" }
+first_readable = "M3"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-42"
+title = "A model fits nominal motion for the wrong physical reason"
+severity = "medium"
+owner = "Ground lead"
+signal = "Speed matches while current draw and contact work disagree in the energy ledger"
+detector = { kind = "gate", ref = "GATE-GROUND-03" }
+mitigation = [
+  { kind = "mechanism", text = "The identifiability analysis and GATE-GROUND-03; the `wrong-reason` label; the energy ledger evaluated on real logs", gate = "GATE-GROUND-03" }
+]
+upstream = []
+detects = ["GATE-GROUND-03"]
+beads = ["BD-390"]
+planted = { slug = "risk-42-unidentifiable-friction-fixture", text = "The identifiability fixture: zero sensitivity to friction at 1 A and 2 A, 4 N against 8 N at 3 A under 10 N; a fit that reports friction from the first two runs is flagged.", due = "M5", state = "declared" }
+first_readable = "M5"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-45"
+title = "An optimization changes unrelated semantics: the kernel is faster while contact counts or sensor rates fall"
+severity = "medium"
+owner = "Performance lead"
+signal = "Throughput rises while a count in the disclosure block moves"
+detector = { kind = "gate", ref = "GATE-SPARK-19" }
+mitigation = [
+  { kind = "mechanism", text = "Digest identity for rewrites that claim bit equality; the decision-level test for the rest (GATE-SPARK-16); the performance harness of GATE-SPARK-19", gate = "GATE-SPARK-19" }
+]
+upstream = []
+detects = ["GATE-SPARK-19", "GATE-SPARK-16"]
+beads = ["BD-216", "BD-177"]
+planted = { slug = "risk-45-halved-contact-samples", text = "A \"faster\" kernel variant that halves the contact samples: the disclosure-count comparison flags it and the speed figure is not admitted.", due = "M2", state = "declared" }
+first_readable = "M2"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-47"
+title = "Search or gradients exploit a contact-order or model-form artifact"
+severity = "medium"
+owner = "Kinesis lead"
+signal = "A ranking that flips under another admissible law; a derivative used outside its validity label"
+detector = { kind = "gate", ref = "GATE-FID-05" }
+mitigation = [
+  { kind = "mechanism", text = "Derivative validity labels (doctrine rule D-15) and the model-form checks (GATE-FID-05, GATE-ATEL-10)", gate = "GATE-ATEL-10" },
+  { kind = "fallback", text = "KILL-FDGRAD disables finite-difference/smooth gradients where validity labels fail", kill_gate = "KILL-FDGRAD" }
+]
+upstream = []
+detects = ["GATE-FID-05", "GATE-ATEL-10", "KILL-FDGRAD"]
+beads = ["BD-266", "BD-346", "N17b-20", "BD-353"]
+planted = { slug = "risk-47-gradient-across-mode-switch", text = "A run with one planted mode switch: a gradient reported as trustworthy across the switch fails the validity-label control.", due = "M3", state = "declared" }
+first_readable = "M3"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-48"
+title = "A driver, system or binding update changes kernel results"
+severity = "medium"
+owner = "Spark lead"
+signal = "A fingerprint change; a failed `spark.check`"
+detector = { kind = "gate", ref = "GATE-SPARK-07" }
+mitigation = [
+  { kind = "mechanism", text = "The fingerprint gate (GATE-SPARK-07); `--require-current-check`; the kernel cache keyed by fingerprint; pinned bindings", gate = "GATE-SPARK-07" }
+]
+upstream = []
+detects = ["GATE-SPARK-07"]
+beads = ["BD-029", "N21c-06", "N21c-01"]
+planted = { slug = "risk-48-stale-driver-fingerprint", text = "A changed driver string in a scratch fingerprint makes the check stale: a run with `--require-current-check` is refused until `spark.check` is re-run.", due = "M0", state = "declared" }
+first_readable = "M0"
+status = "open"
+retired_by = ""
+
+[[risk]]
+id = "RISK-58"
+title = "A sampler has correct marginals and a wrong joint law, so the likelihood ratio is computed for a variable that was not sampled and exploration is correlated across channels"
+severity = "high"
+owner = "Cortex lead"
+signal = "A pairwise sign-agreement frequency outside ½ ± 0.005 in the sampler battery; a learning curve that changes when channels are reordered"
+detector = { kind = "gate", ref = "GATE-CORTEX-18" }
+mitigation = [
+  { kind = "mechanism", text = "The joint-law rule for sampled actions and GATE-CORTEX-18; counter-based draws keyed per channel; no sibling sampler is linked", gate = "GATE-CORTEX-18" },
+  { kind = "mechanism", text = "GATE-WS-07 (M2 row) enforces rejection of the planted linear-phase sampler in 100 of 100 runs", gate = "GATE-WS-07" }
+]
+upstream = []
+detects = ["GATE-WS-07", "GATE-CORTEX-18"]
+beads = ["N23b-29", "N23b-30", "N33c-37", "FDEF-06", "BD-180", "N41-38"]
+planted = { slug = "risk-58-linear-phase-sampler", text = "The planted linear-phase sampler (a copy of the sibling defect, whose sign agreement is 0.6655): the battery rejects it in 100 of 100 runs.", due = "M2", state = "declared" }
+first_readable = "M2"
+status = "open"
+retired_by = ""

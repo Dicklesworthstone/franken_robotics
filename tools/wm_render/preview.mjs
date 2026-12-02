@@ -58,7 +58,7 @@ input{width:min(32rem,60vw)}
 <script type="module">
 import * as THREE from "three";
 import { mountScene } from "frob/scene";
-import { exportFrames } from "frob/export";
+import { captureArchive } from "frob/export";
 window.__frobRenderSetReady = (async () => {
   const renderer = new THREE.WebGLRenderer({ canvas: document.querySelector("canvas"),
     antialias: false, alpha: false, preserveDrawingBuffer: true });
@@ -86,27 +86,30 @@ window.__frobRenderSetReady = (async () => {
     exporting = true;
     slider.disabled = button.disabled = true;
     try {
-      return await exportFrames({ clip, canvas: renderer.domElement, render, identity });
+      return await captureArchive({ clip, canvas: renderer.domElement, render, identity });
     } finally {
       try { await render(original); }
       finally { slider.disabled = button.disabled = exporting = false; }
     }
   }
+  async function download() {
+    const { archive, manifest } = await captureClip();
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(archive);
+    link.download = "render-frames.tar";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+    return manifest;
+  }
   window.__frobRenderSet = { render: async k => {
     if (exporting) throw new Error("Export in progress");
     await render(k);
-  }, frameCount: scene.frameCount, exportFrames: captureClip };
+  }, frameCount: scene.frameCount, exportFrames: async () => (await captureClip()).archive, download };
   slider.addEventListener("input", () => render(Number(slider.value)));
   button.addEventListener("click", async () => {
     error.textContent = "";
-    try {
-      const blob = await captureClip();
-      const link = document.createElement("a");
-      link.href = URL.createObjectURL(blob);
-      link.download = "render-frames.tar";
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(link.href), 60000);
-    } catch (cause) { error.textContent = cause.message; }
+    try { await download(); }
+    catch (cause) { error.textContent = cause.message; }
   });
   return window.__frobRenderSet;
 })();

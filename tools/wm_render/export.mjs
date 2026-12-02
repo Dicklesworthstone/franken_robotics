@@ -25,7 +25,7 @@ function tarHeader(name, size) {
   return header;
 }
 
-export async function exportFrames({ clip, canvas, render, identity }) {
+export async function captureArchive({ clip, canvas, render, identity }) {
   const { width, height } = clip.camera;
   if (!clip.frames.length || clip.frames.length > MAX_FRAMES || width * height * 4 * clip.frames.length > MAX_BYTES)
     throw new RangeError("Clip exceeds the diagnostic export frame or raw pixel limit");
@@ -72,5 +72,9 @@ export async function exportFrames({ clip, canvas, render, identity }) {
   };
   add("manifest.json", new Blob([JSON.stringify(manifest, null, 2) + "\n"]));
   parts.push(new Uint8Array(1024));
-  return new Blob(parts, { type: "application/x-tar" });
+  return { archive: new Blob(parts, { type: "application/x-tar" }), manifest };
+}
+
+export async function exportFrames(options) {
+  return (await captureArchive(options)).archive;
 }

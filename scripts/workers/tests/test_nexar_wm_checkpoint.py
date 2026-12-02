@@ -35,7 +35,7 @@ class FrobCheckpointConfig(PretrainedConfig):
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
-        self.input = {"dtype": "<f8", "rank": 2}
+        self.input = {"dtype": "<f4", "rank": 2, "shape": [1, 2]}
         self.taps = {"read": ["encoder", "tap"], "write": ["tap"]}
         self.heads = [
             {"name": "ego_speed", "kind": "speed", "output_shape": [], "unit": "m/s"},
@@ -61,7 +61,7 @@ class FrobCheckpointModel(PreTrainedModel):
 
     def __init__(self, config):
         super().__init__(config)
-        self.encoder = torch.nn.Linear(2, 2, bias=False, dtype=torch.float64)
+        self.encoder = torch.nn.Linear(2, 2, bias=False, dtype=torch.float32)
         self.tap = torch.nn.Identity()
         self.post_init()
 
@@ -70,7 +70,7 @@ class FrobCheckpointModel(PreTrainedModel):
             torch.nn.init.uniform_(module.weight, -0.5, 0.5)
 
     def forward(self, frames):
-        hidden = self.tap(self.encoder(frames.to(dtype=torch.float64)))
+        hidden = self.tap(self.encoder(frames))
         center = hidden.mean(dim=0)
         return {
             "ego_speed": center[0] * 2.0,
@@ -133,7 +133,7 @@ class LocalCheckpointWorkerTests(unittest.TestCase):
         self.assertEqual(response["collision_risk"], float(arrays[response["heads"]["risk"]["output"]["name"]]))
         return arrays
 
-    def test_real_local_checkpoint_load_edit_random_controls_and_shutdown(self):
+    def test_real_float32_checkpoint_input_contract_edits_random_controls_and_shutdown(self):
         import numpy as np
         import torch
 
@@ -177,7 +177,8 @@ class LocalCheckpointWorkerTests(unittest.TestCase):
         # Known pretrained weights are saved here, never baked into the model
         # constructor: AutoModel.from_config must really initialize randomly.
         with torch.no_grad():
-            model.encoder.weight.copy_(torch.eye(2, dtype=torch.float64))
+            model.encoder.weight.copy_(torch.eye(2, dtype=torch.float32))
+        self.assertEqual(model.encoder.weight.dtype, torch.float32)
         model.save_pretrained(checkpoint, safe_serialization=True)
         self.assertTrue((checkpoint / "model.safetensors").is_file())
         del model
@@ -219,12 +220,31 @@ class LocalCheckpointWorkerTests(unittest.TestCase):
             "inputs": [], "params": {},
         })
         self.assertEqual(description["status"], "ok", description)
+        self.assertEqual(
+            description["description"]["input"],
+            {"dtype": "<f4", "rank": 2, "shape": [1, 2]},
+        )
         self.assertTrue(description["description"]["supports_random_init"])
         self.assertEqual(description["description"]["taps"]["write"], ["tap"])
         self.assertEqual(
             {head["name"] for head in description["description"]["heads"]},
             {"ego_speed", "risk", "ego_path"},
         )
+
+        # Transport is f64; the worker must honor the checkpoint's f32 boundary.
+        # Equal element counts do not permit a reshape, and finite f64 values
+        # which overflow f32 must be refused before invoking the checkpoint.
+        for name, values, shape in (
+            ("wrong-shape", [1.0, 0.0], (2, 1)),
+            ("overflow", [1e300, 0.0], (1, 2)),
+        ):
+            request = self.job(name)
+            request["inputs"] = [self.stage(name + "-input.npy", values, shape)]
+            refused = self.request(proc, request)
+            self.assertEqual(refused["status"], "invalid-input", refused)
+            self.assertEqual(refused["outputs"], [])
+            self.assertFalse(list(self.scratch.glob(name + ".*")))
+            self.assertIsNone(proc.poll())
 
         base = self.request(proc, self.job("base"))
         base_arrays = self.check_outputs(base)

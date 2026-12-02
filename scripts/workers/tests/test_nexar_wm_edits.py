@@ -56,7 +56,7 @@ class TinyCausalModel(torch.nn.Module if torch is not None else object):
         self.capabilities = {"read": ["tap", "downstream"], "write": ["tap"]}
         self.config = types.SimpleNamespace(to_dict=lambda: {
             "taps": self.capabilities,
-            "input": {"dtype": "<f8", "rank": 2},
+            "input": {"dtype": "<f4" if dtype == torch.float32 else "<f8", "rank": 2},
             "heads": [
                 {"name": "speed_mps", "kind": "speed", "output_shape": [], "unit": "m/s"},
                 {"name": "collision_risk", "kind": "collision-risk", "output_shape": [], "unit": "1"},

@@ -75,6 +75,37 @@ Synthetic mode needs only Python's standard library and the checked-in
 It produces deterministic synthetic predictions and `[1, latent_dim]`
 arrays. These are test data, not physical or learned-model evidence.
 
+## Declared input tensors
+
+Live checkpoints can declare the tensor their forward method accepts in the
+configuration's `input` object:
+
+```json
+{"input":{"dtype":"<f4","rank":5,"shape":[1,8,3,224,224]}}
+```
+
+These dimensions are illustrative. They come from the selected checkpoint;
+the worker has no assumed video window, channel order or image resolution.
+The supported declared dtypes are little-endian float32 (`<f4`) and float64
+(`<f8`), with integer rank from zero through six. An optional `shape` is an
+exact list of dimensions with that rank. `describe` validates and returns
+the same declaration that inference enforces.
+
+The authenticated NPY tensor must already have the declared rank and, when
+specified, shape. The worker converts its values to the explicitly declared
+dtype before passing them to the model. This permits float64 transport into
+ordinary float32 checkpoints. Both the incoming and converted arrays must
+fit the array byte limit; values that overflow or become non-finite during
+conversion are refused before hooks or the forward pass run. The worker
+preserves tensor axes and performs no reshape, squeeze, image resize,
+normalization or channel permutation. Callers supply already prepared frames.
+
+For older checkpoints with no `input` key, the incoming numeric dtype and
+shape are preserved and `describe` reports an empty input description. A
+present declaration must contain `dtype` and `rank`; a malformed or empty
+declaration is refused. Input metadata beyond the tensor contract is retained
+in `describe` and does not implicitly request a preprocessing operation.
+
 ## Seeded random-backbone controls
 
 Live `nexar-hf` jobs accept `init: "random"` to construct the local checkpoint's
@@ -247,11 +278,17 @@ consumption and bounded array handling using small real PyTorch networks.
 hashes, latent-only models, shared output quotas, name collisions, unit-aware
 scalar aliases, and edited trajectories using small real PyTorch networks.
 
+`test_nexar_wm_inputs.py` checks declared tensor shapes, float32 rounding,
+float64 promotion, conversion byte limits and overflow refusals using NumPy.
+Its declaration tests also run without numerical dependencies.
+
 When Transformers and Safetensors are also installed,
 `test_nexar_wm_checkpoint.py` creates a small local checkpoint and exercises
 the real Hugging Face loaders through the shipped worker subprocess. It checks
-declared outputs, causal edits, random-weight repeatability, initialization
-switching and restoration of pretrained weights with network access disabled.
+float64 input transport into actual float32 weights, input shape and overflow
+refusals, declared outputs, causal edits, random-weight repeatability,
+initialization switching and restoration of pretrained weights with network
+access disabled.
 It does not download or validate a released Nexar checkpoint.
 
 Live mode requires locally installed NumPy, PyTorch and Transformers, plus

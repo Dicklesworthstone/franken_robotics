@@ -310,6 +310,72 @@ def _read_npy_bytes(payload: bytes):
     return array
 
 
+def _declared_input(model):
+    """Validate the checkpoint's tensor boundary without inventing preprocessing."""
+    configuration = model.config.to_dict()
+    if not isinstance(configuration, dict):
+        raise WorkerError("invalid-configuration", "invalid model configuration")
+    if "input" not in configuration:
+        # Old checkpoints did not declare an input contract. Their caller's
+        # numeric dtype and shape remain unchanged; describe reports no facts.
+        return None
+    declared = configuration["input"]
+    if not isinstance(declared, dict) or not {"dtype", "rank"} <= set(declared):
+        raise WorkerError("invalid-configuration", "input declaration is incomplete")
+    dtype, rank = declared["dtype"], declared["rank"]
+    if dtype not in ("<f4", "<f8") or type(rank) is not int or not 0 <= rank <= 6:
+        raise WorkerError("invalid-configuration", "invalid declared input dtype or rank")
+    result = dict(declared)
+    if "shape" in declared:
+        shape = declared["shape"]
+        if not isinstance(shape, list) or len(shape) != rank:
+            raise WorkerError("invalid-configuration", "declared input shape does not match rank")
+        elements = 1
+        for dimension in shape:
+            if type(dimension) is not int or not 0 <= dimension <= 2**31:
+                raise WorkerError("invalid-configuration", "invalid declared input dimension")
+            elements *= dimension
+            if elements > MAX_ARRAY_BYTES // (4 if dtype == "<f4" else 8):
+                raise WorkerError("invalid-configuration", "declared input exceeds array bounds")
+        result["shape"] = list(shape)
+    return result
+
+
+def _prepare_model_input(frames, model):
+    """Keep tensor axes exact and perform only the checkpoint's declared dtype cast."""
+    import numpy as np
+
+    declared = _declared_input(model)
+    if (
+        not isinstance(frames, np.ndarray)
+        or frames.dtype not in (np.dtype("<f4"), np.dtype("<f8"))
+        or frames.ndim > 6
+        or any(dimension > 2**31 for dimension in frames.shape)
+    ):
+        raise WorkerError("invalid-input", "unsupported model input tensor")
+    dtype = frames.dtype
+    if declared is not None:
+        if frames.ndim != declared["rank"]:
+            raise WorkerError("invalid-input", "input rank does not match the model declaration")
+        if "shape" in declared and frames.shape != tuple(declared["shape"]):
+            raise WorkerError("invalid-input", "input shape does not match the model declaration")
+        dtype = np.dtype(declared["dtype"])
+    # Check both the incoming storage and the converted allocation. In
+    # particular, an admitted f32 buffer may double in size when promoted.
+    if frames.nbytes > MAX_ARRAY_BYTES or frames.size > MAX_ARRAY_BYTES // dtype.itemsize:
+        raise WorkerError("invalid-input", "model input exceeds array bounds")
+    try:
+        with np.errstate(over="raise", invalid="raise"):
+            # Own writable, contiguous bytes for Torch while preserving rank,
+            # including scalar arrays; never squeeze, reshape, resize or scale.
+            prepared = np.array(frames, dtype=dtype, order="C", copy=True)
+    except (FloatingPointError, OverflowError):
+        raise WorkerError("invalid-input", "input cannot be represented in the declared dtype") from None
+    if not np.isfinite(prepared).all():
+        raise WorkerError("invalid-input", "model input contains non-finite values")
+    return prepared
+
+
 def _declared_heads(model):
     """None preserves legacy scalars; an explicit empty list means no heads."""
     configuration = model.config.to_dict()
@@ -479,6 +545,7 @@ def run_nexar_hf(
         model = AutoModel.from_pretrained(model_dir, trust_remote_code=True, local_files_only=True)
         model.eval().to(device)
 
+    frames = _prepare_model_input(frames, model)
     # The one-shot Rust launcher needs exactly two scalars. Resolve their
     # release names without writing the persistent protocol's head sidecars.
     declarations = _declared_heads(model) if heads is None and output_names is None else heads
@@ -551,7 +618,7 @@ def run_nexar_hf(
         # Constructors may consume RNG state. The forward seed is independent
         # of the initialization seed and of earlier requests in this process.
         _seed_nexar(seed)
-        x = torch.from_numpy(np.array(frames, copy=True, order="C")).to(device)
+        x = torch.from_numpy(frames).to(device)
         with torch.no_grad():
             outputs = model(x)
     finally:
@@ -693,11 +760,12 @@ class WorkerSession:
 
         model = self._model if self._model is not None else self._load_model()
         configuration = model.config.to_dict()
+        input_spec = _declared_input(model)
         heads = _declared_heads(model)
         # These are release facts only when the checkpoint supplies them. Empty
         # entries let the launcher reject an incomplete handshake, not guess it.
         return {
-            "input": configuration.get("input", {}),
+            "input": input_spec if input_spec is not None else {},
             "heads": heads if heads is not None else [],
             "taps": _tap_capabilities(configuration, dict(model.named_modules())),
             "supports_random_init": callable(getattr(AutoModel, "from_config", None)),

@@ -50,7 +50,7 @@ e2e_cmd --name "live_check_contracts" -- \
   cargo run --offline -j 1 --quiet --manifest-path "${MANIFEST}" -p xtask -- \
     check-contracts --root "${E2E_REPO_ROOT}" --json
 e2e_assert_eq "live_check_contracts_exit" "${E2E_LAST_EXIT}" "0"
-e2e_assert_json "cap_enforcement_informational" "/facts/cap_enforcement" '"informational-only (ADR-WS-08)"'
+e2e_assert_json "cap_enforcement_informational" "/facts/cap_enforcement" "informational-only (ADR-WS-08)"
 for crate in xtask frob-conformance frob-core; do
   e2e_assert_json "loc_telemetry_${crate}_advisory" "/facts/loc_telemetry/${crate}/advisory_over_115" "true"
 done

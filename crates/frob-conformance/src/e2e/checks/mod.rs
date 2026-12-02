@@ -74,24 +74,25 @@ impl CheckRegistry {
 }
 
 pub fn cmd_check(args: &[String]) -> i32 {
+    use std::io::{self, Write};
     if args.is_empty() {
-        eprintln!("usage: frob-e2e check <name> [args...]");
+        let _ = writeln!(io::stderr(), "usage: frob-e2e check <name> [args...]");
         return 2;
     }
     let reg = match CheckRegistry::default_registry() {
         Ok(r) => r,
         Err(e) => {
-            eprintln!("frob-e2e check: registry init failed: {e}");
+            let _ = writeln!(io::stderr(), "frob-e2e check: registry init failed: {e}");
             return 2;
         }
     };
     match reg.run(&args[0], &args[1..]) {
         Ok(out) => {
-            println!("{}", out.to_json().to_json_string());
+            let _ = writeln!(io::stdout(), "{}", out.to_json().to_json_string());
             if out.ok { 0 } else { 1 }
         }
         Err(e) => {
-            eprintln!("frob-e2e check: {e}");
+            let _ = writeln!(io::stderr(), "frob-e2e check: {e}");
             2
         }
     }

@@ -7,6 +7,7 @@
 pub mod det;
 pub mod evidence;
 pub mod gate;
+pub mod l6_l7;
 pub mod prop;
 pub mod registry;
 
@@ -16,6 +17,11 @@ pub use det::{
 pub use evidence::{EvidenceKind, EvidenceRecord, EvidenceStatus};
 pub use gate::{
     CmpOp, GateLine, GateOutcome, GateReport, Measurement, NotEligibleReason, Threshold,
+};
+pub use l6_l7::{
+    CountingEvidenceSink, L6Violation, ParamSig, RecordedEvidenceCall, Sig, SigKind,
+    assert_chunked_sink_usage, assert_no_bare_float, check_chunked_sink_usage, check_no_bare_float,
+    first_bare_float, public_signatures,
 };
 pub use registry::{
     CompareKind, Control, ControlCell, ControlKind, ControlObservation, ControlOutcome,

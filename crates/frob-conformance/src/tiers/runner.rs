@@ -511,33 +511,41 @@ pub fn tier_main(table: &TierTable) -> ExitCode {
                 i += 1;
             }
             "--count" => {
+                use std::io::{self, Write};
                 let Some(val) = raw_args.get(i + 1) else {
-                    eprintln!("tier_main: `--count` requires a positive integer");
+                    let _ = writeln!(
+                        io::stderr(),
+                        "tier_main: `--count` requires a positive integer"
+                    );
                     return ExitCode::from(101);
                 };
                 match val.parse::<u64>() {
                     Ok(n) if n > 0 => opts.count_override = Some(n),
                     _ => {
-                        eprintln!("tier_main: invalid `--count` value `{val}`");
+                        let _ =
+                            writeln!(io::stderr(), "tier_main: invalid `--count` value `{val}`");
                         return ExitCode::from(101);
                     }
                 }
                 i += 2;
             }
             a if a.starts_with("--count=") => {
+                use std::io::{self, Write};
                 let val = &a["--count=".len()..];
                 match val.parse::<u64>() {
                     Ok(n) if n > 0 => opts.count_override = Some(n),
                     _ => {
-                        eprintln!("tier_main: invalid `--count` value `{val}`");
+                        let _ =
+                            writeln!(io::stderr(), "tier_main: invalid `--count` value `{val}`");
                         return ExitCode::from(101);
                     }
                 }
                 i += 1;
             }
             "--receipts-dir" => {
+                use std::io::{self, Write};
                 let Some(val) = raw_args.get(i + 1) else {
-                    eprintln!("tier_main: `--receipts-dir` requires a path");
+                    let _ = writeln!(io::stderr(), "tier_main: `--receipts-dir` requires a path");
                     return ExitCode::from(101);
                 };
                 opts.receipts_dir = PathBuf::from(val);
@@ -559,22 +567,26 @@ pub fn tier_main(table: &TierTable) -> ExitCode {
     }
 
     if list_only {
+        use std::io::{self, Write};
+        let mut stdout = io::stdout();
         for e in table.entries() {
-            println!("{}: test", e.id);
+            let _ = writeln!(stdout, "{}: test", e.id);
         }
         return ExitCode::SUCCESS;
     }
 
     match run_tier(table, &opts) {
         Ok(out) => {
-            print!("{}", out.text_summary);
+            use std::io::{self, Write};
+            let mut stdout = io::stdout();
+            let _ = write!(stdout, "{}", out.text_summary);
             // Display relative path when under workspace_root so scripts see
             // `receipt: target/gauntlet/receipts/<hash>.json`, or full path when outside.
             let display_path = out
                 .receipt_path
                 .strip_prefix(&opts.workspace_root)
                 .unwrap_or(&out.receipt_path);
-            println!("receipt: {}", display_path.display());
+            let _ = writeln!(stdout, "receipt: {}", display_path.display());
             if out.has_failure {
                 ExitCode::from(101)
             } else {
@@ -582,7 +594,8 @@ pub fn tier_main(table: &TierTable) -> ExitCode {
             }
         }
         Err(err) => {
-            eprintln!("tier {}: {err}", table.tier().target_name());
+            use std::io::{self, Write};
+            let _ = writeln!(io::stderr(), "tier {}: {err}", table.tier().target_name());
             ExitCode::from(101)
         }
     }

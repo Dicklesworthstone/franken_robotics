@@ -6,6 +6,7 @@
 //! standalone `kit/scorer` binary emit bit-identical bytes.
 
 #![forbid(unsafe_code)]
+#![allow(clippy::print_stdout, clippy::print_stderr)]
 
 use std::io::{self, Write};
 use std::process::ExitCode;

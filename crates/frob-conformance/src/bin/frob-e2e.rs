@@ -1,3 +1,5 @@
+#![allow(clippy::print_stdout, clippy::print_stderr)]
+
 //! CLI entrypoint for `frob-e2e` (`STD-E2E`, `std`-only).
 
 use std::process::ExitCode;

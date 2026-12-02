@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fs::{self, File};
-use std::io::{self, Read, Seek, SeekFrom};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
@@ -49,15 +49,15 @@ pub fn run_script(
         .current_dir(root)
         .output()
         .map_err(|err| format!("run workspace script {rel_path}: {err}"))?;
-    print!("{}", String::from_utf8_lossy(&run.stdout));
-    eprint!("{}", String::from_utf8_lossy(&run.stderr));
+    let _ = write!(io::stdout(), "{}", String::from_utf8_lossy(&run.stdout));
+    let _ = write!(io::stderr(), "{}", String::from_utf8_lossy(&run.stderr));
     if !run.status.success()
         && let Some(logs) = logs
     {
         let fresh_logs = log_paths(&logs);
         let mut fresh = fresh_logs.difference(&prior_logs).peekable();
         if fresh.peek().is_none() {
-            eprintln!("No fresh E2E log under {}", logs.display());
+            let _ = writeln!(io::stderr(), "No fresh E2E log under {}", logs.display());
         }
         for log in fresh {
             print_failure_evidence(log);
@@ -113,20 +113,21 @@ fn log_paths(root: &Path) -> BTreeSet<PathBuf> {
 type LogCommand<'a> = (&'a str, JsonValue);
 
 fn print_failure_evidence(log: &Path) {
-    eprintln!("E2E failure evidence from {}", log.display());
+    let mut stderr = io::stderr();
+    let _ = writeln!(stderr, "E2E failure evidence from {}", log.display());
     let text = match fs::read_to_string(log) {
         Ok(text) => text,
         Err(err) => {
-            eprintln!("cannot read E2E log: {err}");
+            let _ = writeln!(stderr, "cannot read E2E log: {err}");
             return;
         }
     };
     let (failures, commands) = failure_rows(&text);
     for row in failures {
-        eprintln!("{row}");
+        let _ = writeln!(stderr, "{row}");
     }
     for (row, command) in commands {
-        eprintln!("{row}");
+        let _ = writeln!(stderr, "{row}");
         for (field, stream) in [("stdout_path", "stdout"), ("stderr_path", "stderr")] {
             if let Some(path) = command.get(field).and_then(JsonValue::as_str) {
                 print_capture_tail(log, Path::new(path), stream);
@@ -203,10 +204,12 @@ fn print_capture_tail(log: &Path, capture: &Path, stream: &str) {
                     display.extend(ch.escape_debug());
                 }
             }
-            eprintln!("{stream} tail:\n{display}");
+            let _ = writeln!(io::stderr(), "{stream} tail:\n{display}");
         }
         Ok(_) => {}
-        Err(err) => eprintln!("cannot read {stream} capture: {err}"),
+        Err(err) => {
+            let _ = writeln!(io::stderr(), "cannot read {stream} capture: {err}");
+        }
     }
 }
 

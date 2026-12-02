@@ -34,6 +34,13 @@ asupersync = { path = "../asupersync" }
 unsafe_code = "deny"
 deprecated = "deny"
 
+# Rule L-7 (N34-05): library crates never print or leak debug output.
+# Console-owning binary roots explicitly allow print_stdout/print_stderr at crate root.
+[workspace.lints.clippy]
+print_stdout = "deny"
+print_stderr = "deny"
+dbg_macro = "deny"
+
 # Repeated verbatim from `../frankensim/Cargo.toml` at HEAD
 # d02ad9c170d5932667d15359cd362d3198ac4806: Cargo ignores profile overrides
 # declared by path dependencies. Preserve FrankenSQLite's opt-level = 1

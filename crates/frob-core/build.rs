@@ -7,6 +7,8 @@
 //! from `FRANKENSIM_DEPGRAPH_SALT` and `FRANKENSIM_DEPGRAPH_RECEIPT`.
 //! Performs no hashing and reads no sibling repositories.
 
+#![allow(clippy::print_stdout, clippy::print_stderr)]
+
 use std::env;
 use std::fs::{self, OpenOptions};
 use std::io::Write as _;
@@ -46,9 +48,7 @@ fn workspace_root() -> PathBuf {
 }
 
 fn is_valid_64_lower_hex(s: &str) -> bool {
-    s.len() == 64
-        && s.bytes()
-            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 fn read_hash_file(path: &Path, label: &str, dev: bool) -> String {
@@ -167,7 +167,10 @@ fn main() {
 
     if let Ok(marker_path) = env::var("FROB_STACK_BUILD_MARKER")
         && !marker_path.is_empty()
-        && let Ok(mut f) = OpenOptions::new().create(true).append(true).open(&marker_path)
+        && let Ok(mut f) = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&marker_path)
     {
         let _ = writeln!(f, "ran");
     }

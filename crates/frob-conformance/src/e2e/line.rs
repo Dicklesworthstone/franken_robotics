@@ -1108,13 +1108,14 @@ fn fail_meta(
 }
 
 pub fn cmd_emit(args: &[String]) -> i32 {
+    use std::io::{self, Write};
     match run_emit(args) {
         Ok(out) => {
-            print!("{out}");
+            let _ = write!(io::stdout(), "{out}");
             0
         }
         Err(e) => {
-            eprintln!("frob-e2e emit: {e}");
+            let _ = writeln!(io::stderr(), "frob-e2e emit: {e}");
             2
         }
     }
@@ -1661,13 +1662,14 @@ pub fn run_emit(args: &[String]) -> Result<String, String> {
 // ---------------------------------------------------------------------------
 
 pub fn cmd_run(args: &[String]) -> i32 {
+    use std::io::{self, Write};
     match run_exec(args) {
         Ok(out) => {
-            print!("{out}");
+            let _ = write!(io::stdout(), "{out}");
             0
         }
         Err(e) => {
-            eprintln!("frob-e2e run: {e}");
+            let _ = writeln!(io::stderr(), "frob-e2e run: {e}");
             2
         }
     }
@@ -2318,14 +2320,18 @@ pub fn read_input(file: Option<&str>) -> Result<String, String> {
 }
 
 pub fn cmd_get(args: &[String]) -> i32 {
+    use std::io::{self, Write};
     let f = match ParsedFlags::parse(args, &["--file"], &[], &[]) {
         Ok(f) if f.positionals.len() == 1 => f,
         Ok(_) => {
-            eprintln!("usage: frob-e2e get [--file <path>] <json-pointer>");
+            let _ = writeln!(
+                io::stderr(),
+                "usage: frob-e2e get [--file <path>] <json-pointer>"
+            );
             return 2;
         }
         Err(e) => {
-            eprintln!("frob-e2e get: {e}");
+            let _ = writeln!(io::stderr(), "frob-e2e get: {e}");
             return 2;
         }
     };
@@ -2334,21 +2340,25 @@ pub fn cmd_get(args: &[String]) -> i32 {
     {
         Ok(v) => v,
         Err(e) => {
-            eprintln!("frob-e2e get: {e}");
+            let _ = writeln!(io::stderr(), "frob-e2e get: {e}");
             return 2;
         }
     };
     match val.pointer(&f.positionals[0]) {
         Some(JsonValue::String(s)) => {
-            println!("{s}");
+            let _ = writeln!(io::stdout(), "{s}");
             0
         }
         Some(o) => {
-            println!("{}", o.to_json_string());
+            let _ = writeln!(io::stdout(), "{}", o.to_json_string());
             0
         }
         None => {
-            eprintln!("frob-e2e get: pointer not found: {}", f.positionals[0]);
+            let _ = writeln!(
+                io::stderr(),
+                "frob-e2e get: pointer not found: {}",
+                f.positionals[0]
+            );
             1
         }
     }
@@ -2484,8 +2494,10 @@ pub fn eval_cmp(mode: &str, pos: &[&str]) -> Result<CmpOutcome, String> {
 }
 
 pub fn cmd_cmp(args: &[String]) -> i32 {
+    use std::io::{self, Write};
     if args.is_empty() {
-        eprintln!(
+        let _ = writeln!(
+            io::stderr(),
             "usage: frob-e2e cmp <eq|num|close|rational|digest|sha256|repairs> [--json] <args...>"
         );
         return 2;
@@ -2500,7 +2512,7 @@ pub fn cmd_cmp(args: &[String]) -> i32 {
     }
     match eval_cmp(mode, &pos) {
         Ok(CmpOutcome::Plain(s)) => {
-            println!("{s}");
+            let _ = writeln!(io::stdout(), "{s}");
             0
         }
         Ok(CmpOutcome::Result {
@@ -2517,7 +2529,8 @@ pub fn cmd_cmp(args: &[String]) -> i32 {
                         ("expected", JsonValue::String(e)),
                     ])
                 });
-                println!(
+                let _ = writeln!(
+                    io::stdout(),
                     "{}",
                     obj(vec![
                         ("ok", JsonValue::Bool(ok)),
@@ -2528,33 +2541,37 @@ pub fn cmd_cmp(args: &[String]) -> i32 {
                     .to_json_string()
                 );
             } else if !ok && let Some((p, o, e)) = first_diff {
-                eprintln!("mismatch at {p}: observed={o} expected={e}");
+                let _ = writeln!(io::stderr(), "mismatch at {p}: observed={o} expected={e}");
             }
             if ok { 0 } else { 1 }
         }
         Err(e) => {
-            eprintln!("frob-e2e cmp {mode}: {e}");
+            let _ = writeln!(io::stderr(), "frob-e2e cmp {mode}: {e}");
             2
         }
     }
 }
 
 pub fn cmd_transcript(args: &[String]) -> i32 {
+    use std::io::{self, Write};
     let f = match ParsedFlags::parse(args, &["--out"], &[], &[]) {
         Ok(f) if f.positionals.len() == 1 => f,
         Ok(_) => {
-            eprintln!("usage: frob-e2e transcript <log> [--out <path>]");
+            let _ = writeln!(
+                io::stderr(),
+                "usage: frob-e2e transcript <log> [--out <path>]"
+            );
             return 2;
         }
         Err(e) => {
-            eprintln!("frob-e2e transcript: {e}");
+            let _ = writeln!(io::stderr(), "frob-e2e transcript: {e}");
             return 2;
         }
     };
     let text = match fs::read_to_string(&f.positionals[0]) {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("frob-e2e transcript: {e}");
+            let _ = writeln!(io::stderr(), "frob-e2e transcript: {e}");
             return 2;
         }
     };
@@ -2571,7 +2588,7 @@ pub fn cmd_transcript(args: &[String]) -> i32 {
                 }
             }
             Err(e) => {
-                eprintln!("frob-e2e transcript: line {}: {e}", idx + 1);
+                let _ = writeln!(io::stderr(), "frob-e2e transcript: line {}: {e}", idx + 1);
                 return 1;
             }
         }
@@ -2581,15 +2598,15 @@ pub fn cmd_transcript(args: &[String]) -> i32 {
         if let Some(par) = p.parent().filter(|x| !x.as_os_str().is_empty())
             && let Err(e) = fs::create_dir_all(par)
         {
-            eprintln!("frob-e2e transcript: {e}");
+            let _ = writeln!(io::stderr(), "frob-e2e transcript: {e}");
             return 2;
         }
         if let Err(e) = fs::write(p, rendered) {
-            eprintln!("frob-e2e transcript: {e}");
+            let _ = writeln!(io::stderr(), "frob-e2e transcript: {e}");
             return 2;
         }
     } else {
-        print!("{rendered}");
+        let _ = write!(io::stdout(), "{rendered}");
     }
     0
 }

@@ -6,6 +6,7 @@
 //! never reads or writes `registries/gates.toml`.
 
 #![forbid(unsafe_code)]
+#![allow(clippy::print_stdout, clippy::print_stderr)]
 
 use std::fs;
 use std::io::{self, Write};

@@ -773,16 +773,18 @@ fn is_tier_cmd(val: &JsonValue) -> bool {
 }
 
 pub fn cmd_lint(args: &[String]) -> i32 {
+    use std::io::{self, Write};
     let f = match ParsedFlags::parse(args, &["--private-root"], &["--canary"], &["--json"]) {
         Ok(f) if !f.positionals.is_empty() => f,
         Ok(_) => {
-            eprintln!(
+            let _ = writeln!(
+                io::stderr(),
                 "usage: frob-e2e lint [--canary <str>] [--private-root <dir>] [--json] <log>..."
             );
             return 2;
         }
         Err(e) => {
-            eprintln!("frob-e2e lint: {e}");
+            let _ = writeln!(io::stderr(), "frob-e2e lint: {e}");
             return 2;
         }
     };
@@ -792,13 +794,14 @@ pub fn cmd_lint(args: &[String]) -> i32 {
         match lint_log_file(Path::new(p), f.list("--canary"), pr.as_deref()) {
             Ok(mut res) => all.append(&mut res),
             Err(e) => {
-                eprintln!("frob-e2e lint: {e}");
+                let _ = writeln!(io::stderr(), "frob-e2e lint: {e}");
                 return 2;
             }
         }
     }
     if f.has("--json") {
-        println!(
+        let _ = writeln!(
+            io::stdout(),
             "{}",
             obj(vec![
                 ("ok", JsonValue::Bool(all.is_empty())),
@@ -810,8 +813,9 @@ pub fn cmd_lint(args: &[String]) -> i32 {
             .to_json_string()
         );
     } else {
+        let mut stderr = io::stderr();
         for x in &all {
-            eprintln!("{}:{}: [{}] {}", x.file, x.line, x.rule, x.detail);
+            let _ = writeln!(stderr, "{}:{}: [{}] {}", x.file, x.line, x.rule, x.detail);
         }
     }
     if all.is_empty() { 0 } else { 1 }

@@ -2565,6 +2565,7 @@ dependencies = [
     }
 
     #[test]
+    #[allow(clippy::print_stdout)]
     #[ignore = "release-mode speed target (<= 50 ms on 1 MiB); invoked by scripts/e2e/toml_reader.sh"]
     fn toml_parse_speed() {
         let mut doc = String::with_capacity(1_200_000);

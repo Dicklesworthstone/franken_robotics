@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![allow(clippy::print_stdout, clippy::print_stderr)]
 //! Standalone offline certificate auditor binary `frob-verify` (BD-026).
 //!
 //! Reads only files explicitly named on the command line, reads no environment
@@ -124,18 +125,26 @@ fn print_help() {
 }
 
 fn read_bounded_file(path: &PathBuf) -> Result<Vec<u8>, (&'static str, String)> {
-    let file = File::open(path).map_err(|e| (RULE_INPUT_UNREADABLE, format!("cannot open: {e}")))?;
+    let file =
+        File::open(path).map_err(|e| (RULE_INPUT_UNREADABLE, format!("cannot open: {e}")))?;
     let meta = file
         .metadata()
         .map_err(|e| (RULE_INPUT_UNREADABLE, format!("cannot stat: {e}")))?;
     if !meta.is_file() {
-        return Err((RULE_INPUT_UNREADABLE, "input path is not a regular file".to_string()));
+        return Err((
+            RULE_INPUT_UNREADABLE,
+            "input path is not a regular file".to_string(),
+        ));
     }
     let max_bytes = COMPILED_LIMITS.max_file_bytes as u64;
     if meta.len() > max_bytes {
         return Err((
             RULE_LIMITS_EXCEEDED,
-            format!("file size {} bytes exceeds limit {} bytes", meta.len(), max_bytes),
+            format!(
+                "file size {} bytes exceeds limit {} bytes",
+                meta.len(),
+                max_bytes
+            ),
         ));
     }
 
@@ -185,9 +194,15 @@ fn path_label(path: &PathBuf) -> String {
 fn report_to_json_value(file_label: &str, report: &AuditReport) -> JsonValue {
     // Keys must stay in strictly ascending UTF-8 byte order for canonical serialization.
     let mut entries: Vec<(String, JsonValue)> = Vec::new();
-    entries.push(("blake3".to_string(), JsonValue::Str(report.blake3_hex.clone())));
+    entries.push((
+        "blake3".to_string(),
+        JsonValue::Str(report.blake3_hex.clone()),
+    ));
     if let Some(cls) = report.claim_class {
-        entries.push(("class".to_string(), JsonValue::Str(cls.as_str().to_string())));
+        entries.push((
+            "class".to_string(),
+            JsonValue::Str(cls.as_str().to_string()),
+        ));
     }
     if let Some(domain) = &report.domain_blake3_hex {
         entries.push(("domain_blake3".to_string(), JsonValue::Str(domain.clone())));
@@ -251,11 +266,19 @@ struct CliSetSummary {
 fn set_to_json_value(set: &CliSetSummary) -> JsonValue {
     let mut entries: Vec<(String, JsonValue)> = Vec::new();
     if let Some(cls) = set.class {
-        entries.push(("class".to_string(), JsonValue::Str(cls.as_str().to_string())));
+        entries.push((
+            "class".to_string(),
+            JsonValue::Str(cls.as_str().to_string()),
+        ));
     }
     entries.push((
         "level_widths".to_string(),
-        JsonValue::Arr(set.level_widths.iter().map(|&w| JsonValue::Int(w as i64)).collect()),
+        JsonValue::Arr(
+            set.level_widths
+                .iter()
+                .map(|&w| JsonValue::Int(w as i64))
+                .collect(),
+        ),
     ));
     entries.push((
         "merkle_root".to_string(),
@@ -323,7 +346,11 @@ fn main() -> ExitCode {
             Ok(bytes) => Some(bytes),
             Err((rule, msg)) => {
                 let mut err = io::stderr().lock();
-                let _ = writeln!(err, "frob-verify: --query {}: {rule}: {msg}", qpath.display());
+                let _ = writeln!(
+                    err,
+                    "frob-verify: --query {}: {rule}: {msg}",
+                    qpath.display()
+                );
                 return ExitCode::from(3);
             }
         },
@@ -403,7 +430,8 @@ fn main() -> ExitCode {
                     match bundle_bytes_leaf_digest(canon) {
                         Ok(d) => leaves.push(d),
                         Err(e) => {
-                            leaf_err = Some((e.rule, format!("bundles[{idx}].{}", e.path), e.message));
+                            leaf_err =
+                                Some((e.rule, format!("bundles[{idx}].{}", e.path), e.message));
                             break;
                         }
                     }
@@ -534,9 +562,7 @@ fn main() -> ExitCode {
                     path,
                     message,
                 } => {
-                    let refusal_part = refusal
-                        .map(|r| format!(" refusal={r}"))
-                        .unwrap_or_default();
+                    let refusal_part = refusal.map(|r| format!(" refusal={r}")).unwrap_or_default();
                     let _ = writeln!(
                         out,
                         "reject   {label} rule={rule}{refusal_part} path={path} blake3={} ({message})",

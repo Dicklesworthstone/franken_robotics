@@ -646,6 +646,7 @@ status = "default"
     }
 
     #[test]
+    #[allow(clippy::print_stdout)]
     fn row_capacity_known_answer() {
         let reg = load(&committed_workloads_path()).expect("load registries/workloads.toml");
         let report = check_ka815(&reg).expect("committed registry must satisfy KA-815");

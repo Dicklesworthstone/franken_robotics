@@ -159,14 +159,18 @@ pub fn cmd_list(args: &[String]) -> i32 {
         "--bead",
         "--script",
     ];
+    use std::io::{self, Write};
     let f = match ParsedFlags::parse(args, VALUED, &[], &["--json"]) {
         Ok(f) if f.positionals.is_empty() => f,
         Ok(_) => {
-            eprintln!("frob-e2e list: unexpected positional argument");
+            let _ = writeln!(
+                io::stderr(),
+                "frob-e2e list: unexpected positional argument"
+            );
             return 2;
         }
         Err(e) => {
-            eprintln!("frob-e2e list: {e}");
+            let _ = writeln!(io::stderr(), "frob-e2e list: {e}");
             return 2;
         }
     };
@@ -174,7 +178,7 @@ pub fn cmd_list(args: &[String]) -> i32 {
         Some(v) => match milestone_num(v) {
             Some(n) => Some(n),
             None => {
-                eprintln!("frob-e2e list: invalid --through: {v}");
+                let _ = writeln!(io::stderr(), "frob-e2e list: invalid --through: {v}");
                 return 2;
             }
         },
@@ -184,7 +188,7 @@ pub fn cmd_list(args: &[String]) -> i32 {
     let all = match list_scripts(Path::new(f.get_or("--scripts-dir", "scripts/e2e"))) {
         Ok(v) => v,
         Err(e) => {
-            eprintln!("frob-e2e list: {e}");
+            let _ = writeln!(io::stderr(), "frob-e2e list: {e}");
             return 2;
         }
     };
@@ -228,13 +232,16 @@ pub fn cmd_list(args: &[String]) -> i32 {
         .collect();
 
     if f.has("--json") {
-        println!(
+        let _ = writeln!(
+            io::stdout(),
             "{}",
             JsonValue::Array(filtered.iter().map(ScriptHeader::to_json).collect()).to_json_string()
         );
     } else {
+        let mut stdout = io::stdout();
         for h in &filtered {
-            println!(
+            let _ = writeln!(
+                stdout,
                 "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
                 h.path.display(),
                 h.bead,
@@ -566,6 +573,7 @@ pub fn generate_gate_report(
 }
 
 pub fn cmd_report(args: &[String]) -> i32 {
+    use std::io::{self, Write};
     let f = match ParsedFlags::parse(
         args,
         &["--scripts-dir", "--logs-dir", "--out-dir"],
@@ -574,11 +582,14 @@ pub fn cmd_report(args: &[String]) -> i32 {
     ) {
         Ok(f) if f.positionals.is_empty() => f,
         Ok(_) => {
-            eprintln!("frob-e2e report: unexpected positional argument");
+            let _ = writeln!(
+                io::stderr(),
+                "frob-e2e report: unexpected positional argument"
+            );
             return 2;
         }
         Err(e) => {
-            eprintln!("frob-e2e report: {e}");
+            let _ = writeln!(io::stderr(), "frob-e2e report: {e}");
             return 2;
         }
     };
@@ -591,11 +602,11 @@ pub fn cmd_report(args: &[String]) -> i32 {
         &out,
     ) {
         Ok(_) => {
-            println!("{}", out.display());
+            let _ = writeln!(io::stdout(), "{}", out.display());
             0
         }
         Err(e) => {
-            eprintln!("frob-e2e report: {e}");
+            let _ = writeln!(io::stderr(), "frob-e2e report: {e}");
             2
         }
     }

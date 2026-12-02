@@ -24,13 +24,14 @@ Subcommands:
 ";
 
 pub fn dispatch(args: &[String]) -> i32 {
+    use std::io::{self, Write};
     let Some(sub) = args.first().map(String::as_str) else {
-        eprint!("{USAGE}");
+        let _ = write!(io::stderr(), "{USAGE}");
         return 2;
     };
     match sub {
         "-h" | "--help" | "help" => {
-            print!("{USAGE}");
+            let _ = write!(io::stdout(), "{USAGE}");
             0
         }
         "emit" => line::cmd_emit(&args[1..]),
@@ -42,12 +43,15 @@ pub fn dispatch(args: &[String]) -> i32 {
         "report" => report::cmd_report(&args[1..]),
         "transcript" => line::cmd_transcript(&args[1..]),
         "schema" => {
-            print!("{}", line::schema_json());
+            let _ = write!(io::stdout(), "{}", line::schema_json());
             0
         }
         "list" => report::cmd_list(&args[1..]),
         other => {
-            eprintln!("frob-e2e: unknown subcommand '{other}'\n{USAGE}");
+            let _ = writeln!(
+                io::stderr(),
+                "frob-e2e: unknown subcommand '{other}'\n{USAGE}"
+            );
             2
         }
     }

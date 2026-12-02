@@ -8,7 +8,7 @@
 //! Checked for byte-identity and `FROB_VERBS_REGISTRY` rejection by `xtask check-generated`
 //! (N34p4-03 / BD-022).
 
-#![allow(dead_code)]
+#![allow(dead_code, clippy::print_stdout, clippy::print_stderr)]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;

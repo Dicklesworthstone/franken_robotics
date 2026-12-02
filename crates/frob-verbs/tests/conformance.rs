@@ -371,3 +371,9 @@ fn release_profile_refuses_conformance_and_mutation_features() {
         );
     }
 }
+
+#[test]
+fn l6_no_bare_float_in_public_api() {
+    let sigs = frob_core::testkit::public_signatures(env!("CARGO_MANIFEST_DIR"));
+    frob_core::testkit::assert_no_bare_float(&sigs, include_str!("../contract.toml"));
+}

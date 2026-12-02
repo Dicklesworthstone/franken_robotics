@@ -662,6 +662,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "frob-actuate"
+version = "0.0.1"
+dependencies = [
+ "frob-core",
+]
+
+[[package]]
 name = "frob-cert"
 version = "0.0.1"
 

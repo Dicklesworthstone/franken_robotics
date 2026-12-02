@@ -1,0 +1,21 @@
+# Machine-readable crate contract for frob-actuate (N15a-01, N34-08).
+
+[crate]
+name = "frob-actuate"
+layer = 2
+rank = 1
+plane = "compute"
+determinism = "D0"
+evidence = "Tested"
+gates = []
+refusals = []
+
+[budgets]
+wall_ms = 50
+memory_mib = 64
+
+[safe_mode]
+on_budget = "reference-path"
+on_calibration = "reference-path"
+
+[features]

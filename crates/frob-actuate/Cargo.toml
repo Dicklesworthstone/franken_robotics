@@ -1,0 +1,22 @@
+[package]
+name = "frob-actuate"
+version = { workspace = true }
+edition = { workspace = true }
+license-file = { workspace = true }
+repository = { workspace = true }
+authors = { workspace = true }
+publish = false
+description = "Sinew actuator, transmission, power-bus, battery, and thermal dynamics crate: port and component typing and energy accounting (N15a-01)."
+
+[package.metadata.frob]
+layer = 2
+rank = 1
+
+[dependencies]
+frob-core = { path = "../frob-core" }
+
+[dev-dependencies]
+frob-core = { path = "../frob-core", features = ["test-support"] }
+
+[lints]
+workspace = true

@@ -1,0 +1,9 @@
+# CX-362 Plant 2 (N34-25): minimal frob-cert copy with a 60+ line hashing block pasted from `frob-core/src/id.rs`.
+# Consumed by `xtask --test cert_rules shared_40_line_run_detected` and seeded by N38b-05.
+id = "N34-25:cert-pasted-function"
+gate = "GATE-WS-03"
+cx = "CX-362"
+kind = "planted-input"
+expected_rule = "cert.shared-source"
+source_origin = "crates/frob-core/src/id.rs"
+toolchain_fixture = "rust-toolchain.toml.fixture"

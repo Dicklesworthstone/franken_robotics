@@ -1,0 +1,11 @@
+[package]
+name = "frob-cert"
+version = "0.0.1"
+edition = "2024"
+publish = false
+
+[package.metadata.frob]
+layer = 6
+rank = 1
+
+[dependencies]

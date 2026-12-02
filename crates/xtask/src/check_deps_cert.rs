@@ -770,16 +770,20 @@ fn scan_extern_c_blocks(comment_stripped: &str, rel_path: &str, findings: &mut V
             continue;
         }
 
+        if let Some((hashes, quote_idx)) = match_raw_string_with_prefix(bytes, i) {
+            raw_hashes = Some(hashes);
+            i = quote_idx + 1;
+            continue;
+        }
+        if b == b'\''
+            && let Some(end_idx) = match_char_literal_end_bytes(bytes, i)
+        {
+            i = end_idx;
+            continue;
+        }
         if b == b'"' {
             in_str = true;
             i += 1;
-            continue;
-        }
-        if b == b'r'
-            && let Some((hashes, quote_idx)) = match_raw_string_start(bytes, i)
-        {
-            raw_hashes = Some(hashes);
-            i = quote_idx + 1;
             continue;
         }
 
@@ -1197,16 +1201,20 @@ fn scan_path_attributes(
             i += 1;
             continue;
         }
+        if let Some((hashes, quote_idx)) = match_raw_string_with_prefix(bytes, i) {
+            raw_hashes = Some(hashes);
+            i = quote_idx + 1;
+            continue;
+        }
+        if b == b'\''
+            && let Some(end_idx) = match_char_literal_end_bytes(bytes, i)
+        {
+            i = end_idx;
+            continue;
+        }
         if b == b'"' {
             in_str = true;
             i += 1;
-            continue;
-        }
-        if b == b'r'
-            && let Some((hashes, quote_idx)) = match_raw_string_start(bytes, i)
-        {
-            raw_hashes = Some(hashes);
-            i = quote_idx + 1;
             continue;
         }
 
@@ -1298,16 +1306,20 @@ fn scan_include_macros(
             i += 1;
             continue;
         }
+        if let Some((hashes, quote_idx)) = match_raw_string_with_prefix(bytes, i) {
+            raw_hashes = Some(hashes);
+            i = quote_idx + 1;
+            continue;
+        }
+        if b == b'\''
+            && let Some(end_idx) = match_char_literal_end_bytes(bytes, i)
+        {
+            i = end_idx;
+            continue;
+        }
         if b == b'"' {
             in_str = true;
             i += 1;
-            continue;
-        }
-        if b == b'r'
-            && let Some((hashes, quote_idx)) = match_raw_string_start(bytes, i)
-        {
-            raw_hashes = Some(hashes);
-            i = quote_idx + 1;
             continue;
         }
 
@@ -1525,16 +1537,20 @@ fn find_matching_delim(bytes: &[u8], open_idx: usize, open: u8, close: u8) -> Op
             i += 1;
             continue;
         }
+        if let Some((hashes, quote_idx)) = match_raw_string_with_prefix(bytes, i) {
+            raw_hashes = Some(hashes);
+            i = quote_idx + 1;
+            continue;
+        }
+        if b == b'\''
+            && let Some(end_idx) = match_char_literal_end_bytes(bytes, i)
+        {
+            i = end_idx;
+            continue;
+        }
         if b == b'"' {
             in_str = true;
             i += 1;
-            continue;
-        }
-        if b == b'r'
-            && let Some((hashes, quote_idx)) = match_raw_string_start(bytes, i)
-        {
-            raw_hashes = Some(hashes);
-            i = quote_idx + 1;
             continue;
         }
         if b == open {
@@ -1596,6 +1612,11 @@ struct SharedSourceIndex {
     cert_line_hashes: HashSet<u64>,
     cert_first_line_hashes: HashSet<u64>,
     cert_file_lengths: HashSet<usize>,
+    cert_prefix_len: usize,
+    cert_prefix_tuples: HashSet<Vec<u64>>,
+    min_candidate_bytes: usize,
+    min_run39_bytes: Option<usize>,
+    cert_has_slash_slash_line: bool,
     whole_index: HashMap<u64, Vec<usize>>,
     window_index: HashMap<u64, Vec<(usize, usize)>>,
     base_pow: u64,
@@ -1608,18 +1629,19 @@ impl SharedSourceIndex {
     }
 }
 
-fn scan_shared_source(
+fn build_shared_source_index(
     repo_root: &Path,
-    cert_dir: &Path,
     cert_src_files: &[PathBuf],
-    stack_lock: &StackLock,
-    findings: &mut Vec<Finding>,
-) -> usize {
+) -> Option<SharedSourceIndex> {
     let mut cert_files: Vec<CertNormFile> = Vec::with_capacity(cert_src_files.len());
     let mut cert_line_bloom = LineBloom::new();
     let mut cert_line_hashes: HashSet<u64> = HashSet::new();
     let mut cert_first_line_hashes: HashSet<u64> = HashSet::new();
     let mut cert_file_lengths: HashSet<usize> = HashSet::new();
+    let mut all_file_hashes: Vec<Vec<u64>> = Vec::with_capacity(cert_src_files.len());
+    let mut min_candidate_bytes: usize = usize::MAX;
+    let mut min_run39_bytes: Option<usize> = None;
+    let mut cert_has_slash_slash_line = false;
     let mut whole_index: HashMap<u64, Vec<usize>> = HashMap::new();
     let mut window_index: HashMap<u64, Vec<(usize, usize)>> = HashMap::new();
 
@@ -1633,6 +1655,13 @@ fn scan_shared_source(
         if lines.is_empty() {
             continue;
         }
+        let stripped_bytes: usize =
+            lines.iter().map(String::len).sum::<usize>() + lines.len().saturating_sub(1);
+        min_candidate_bytes = min_candidate_bytes.min(stripped_bytes);
+        if lines.iter().any(|l| l.starts_with("//")) {
+            cert_has_slash_slash_line = true;
+        }
+
         let whole_hash = hash_line_sequence(&hashes);
         let file_idx = cert_files.len();
         cert_first_line_hashes.insert(hashes[0]);
@@ -1644,6 +1673,21 @@ fn scan_shared_source(
         whole_index.entry(whole_hash).or_default().push(file_idx);
 
         if hashes.len() >= CERT_SHARED_RUN_THRESHOLD {
+            // Compute exact minimum byte span of the first (W - 1) lines + their (W - 1) newlines
+            // (pigeonhole byte stride S), and the minimum full W-line run byte span so a candidate
+            // shorter than the whole cert file can still trigger a W-line match.
+            let span_lines = CERT_SHARED_RUN_THRESHOLD - 1;
+            let mut win_bytes: usize = lines[..span_lines].iter().map(|l| l.len() + 1).sum();
+            min_run39_bytes = Some(min_run39_bytes.map_or(win_bytes, |cur| cur.min(win_bytes)));
+            min_candidate_bytes = min_candidate_bytes.min(win_bytes + lines[span_lines].len());
+            for start in 1..=(lines.len() - CERT_SHARED_RUN_THRESHOLD) {
+                win_bytes = win_bytes + (lines[start + span_lines - 1].len() + 1)
+                    - (lines[start - 1].len() + 1);
+                min_run39_bytes = Some(min_run39_bytes.map_or(win_bytes, |cur| cur.min(win_bytes)));
+                min_candidate_bytes =
+                    min_candidate_bytes.min(win_bytes + lines[start + span_lines].len());
+            }
+
             let mut rh = initial_rolling_hash(&hashes[..CERT_SHARED_RUN_THRESHOLD]);
             window_index.entry(rh).or_default().push((file_idx, 0));
             for start in 1..=(hashes.len() - CERT_SHARED_RUN_THRESHOLD) {
@@ -1657,6 +1701,7 @@ fn scan_shared_source(
             }
         }
 
+        all_file_hashes.push(hashes);
         cert_files.push(CertNormFile {
             rel_path: path_rel_to(repo_root, path),
             lines,
@@ -1665,35 +1710,71 @@ fn scan_shared_source(
     }
 
     if cert_files.is_empty() {
-        return 0;
+        return None;
     }
 
-    let index = SharedSourceIndex {
+    let cert_prefix_len = cert_files
+        .iter()
+        .map(|cf| cf.lines.len())
+        .min()
+        .unwrap_or(1)
+        .min(4);
+    let mut cert_prefix_tuples: HashSet<Vec<u64>> = HashSet::with_capacity(all_file_hashes.len());
+    for fh in &all_file_hashes {
+        cert_prefix_tuples.insert(fh[..cert_prefix_len].to_vec());
+    }
+
+    Some(SharedSourceIndex {
         cert_files,
         cert_line_bloom,
         cert_line_hashes,
         cert_first_line_hashes,
         cert_file_lengths,
+        cert_prefix_len,
+        cert_prefix_tuples,
+        min_candidate_bytes,
+        min_run39_bytes,
+        cert_has_slash_slash_line,
         whole_index,
         window_index,
         base_pow,
+    })
+}
+
+fn scan_shared_source(
+    repo_root: &Path,
+    cert_dir: &Path,
+    cert_src_files: &[PathBuf],
+    stack_lock: &StackLock,
+    findings: &mut Vec<Finding>,
+) -> usize {
+    let Some(index) = build_shared_source_index(repo_root, cert_src_files) else {
+        return 0;
     };
 
-    let candidates = collect_shared_source_candidates(repo_root, cert_dir, stack_lock);
+    let (roots, candidates) = collect_shared_source_candidates(repo_root, cert_dir, stack_lock);
+
     let worker_count = std::thread::available_parallelism()
         .map_or(1, |n| n.get().min(8))
         .min(candidates.len().max(1));
 
-    let mut local_findings: Vec<Finding> = if worker_count <= 1 || candidates.len() < 64 {
-        scan_candidate_slice(&candidates, &index)
+    let mut local_findings = if worker_count <= 1 || candidates.len() < 64 {
+        scan_candidate_batch(&candidates, &roots, &index)
     } else {
-        let chunk_size = candidates.len().div_ceil(worker_count);
+        // Dynamic work-stealing over small batches so giant files (e.g. 15 MB) never strand a
+        // single worker behind an unbalanced static partition.
+        let cursor = std::sync::atomic::AtomicUsize::new(0);
         let mut collected = Vec::new();
         std::thread::scope(|scope| {
-            let mut handles = Vec::new();
-            for chunk in candidates.chunks(chunk_size) {
+            let mut handles = Vec::with_capacity(worker_count);
+            for _ in 0..worker_count {
                 let idx_ref = &index;
-                handles.push(scope.spawn(move || scan_candidate_slice(chunk, idx_ref)));
+                let roots_ref = &roots;
+                let cands_ref = &candidates;
+                let cursor_ref = &cursor;
+                handles.push(scope.spawn(move || {
+                    scan_candidates_work_stealing(cands_ref, roots_ref, idx_ref, cursor_ref)
+                }));
             }
             for h in handles {
                 if let Ok(mut part) = h.join() {
@@ -1711,75 +1792,559 @@ fn scan_shared_source(
     shared_count
 }
 
-fn scan_candidate_slice(
-    candidates: &[(String, PathBuf)],
+struct CandidateRoot {
+    base_dir: PathBuf,
+    label_prefix: Option<String>,
+}
+
+impl CandidateRoot {
+    fn format_label(&self, path: &Path) -> String {
+        let rel = path
+            .strip_prefix(&self.base_dir)
+            .map(normalize_rel_path)
+            .unwrap_or_else(|_| path.display().to_string());
+        match &self.label_prefix {
+            Some(pref) => format!("{pref}/{rel}"),
+            None => rel,
+        }
+    }
+}
+
+struct CandidateEntry {
+    root_idx: usize,
+    path: PathBuf,
+}
+
+fn scan_candidates_work_stealing(
+    candidates: &[CandidateEntry],
+    roots: &[CandidateRoot],
+    index: &SharedSourceIndex,
+    cursor: &std::sync::atomic::AtomicUsize,
+) -> Vec<Finding> {
+    const BATCH: usize = 16;
+    let mut out = Vec::new();
+    let mut line_buf: Vec<u8> = Vec::with_capacity(256);
+    let mut cand_hashes: Vec<(u64, u32)> = Vec::with_capacity(512);
+
+    loop {
+        let start = cursor.fetch_add(BATCH, std::sync::atomic::Ordering::Relaxed);
+        if start >= candidates.len() {
+            break;
+        }
+        let end = (start + BATCH).min(candidates.len());
+        for cand in &candidates[start..end] {
+            scan_one_candidate(
+                cand,
+                roots,
+                index,
+                &mut line_buf,
+                &mut cand_hashes,
+                &mut out,
+            );
+        }
+    }
+
+    out
+}
+
+fn scan_candidate_batch(
+    candidates: &[CandidateEntry],
+    roots: &[CandidateRoot],
     index: &SharedSourceIndex,
 ) -> Vec<Finding> {
     let mut out = Vec::new();
     let mut line_buf: Vec<u8> = Vec::with_capacity(256);
     let mut cand_hashes: Vec<(u64, u32)> = Vec::with_capacity(512);
 
-    for (cand_label, cand_path) in candidates {
-        let Ok(raw_bytes) = fs::read(cand_path) else {
-            continue;
-        };
-        // Fast path: UTF-8 file without `/*` block comments, leveraging precompiled `-O3`
-        // stdlib line scanning (`lines`, `trim`, `contains`) and exact Stride-40 pigeonhole
-        // skipping. Any multiline string or multiline raw string cleanly falls back to the
-        // full byte lexer below.
-        let mut simple_lines: Vec<(&str, u32)> = Vec::new();
-        if let Ok(raw_str) = std::str::from_utf8(&raw_bytes)
-            && !raw_str.contains("/*")
-            && extract_simple_code_lines(raw_str, &mut simple_lines)
-        {
-            scan_simple_candidate_lines(&simple_lines, cand_label, index, &mut out);
-            continue;
-        }
-
-        // Exact fallback for files containing `/*` block comments or multiline strings.
-        cand_hashes.clear();
-        stream_normalized_line_hashes(&raw_bytes, &mut line_buf, &mut cand_hashes);
-        if cand_hashes.is_empty() {
-            continue;
-        }
-        scan_hashed_candidate(&raw_bytes, &cand_hashes, cand_label, index, &mut out);
+    for cand in candidates {
+        scan_one_candidate(
+            cand,
+            roots,
+            index,
+            &mut line_buf,
+            &mut cand_hashes,
+            &mut out,
+        );
     }
 
     out
 }
 
-/// Extract trimmed non-empty code lines when a file contains no `/*`, raw strings, or
-/// multiline normal strings; returns `false` to fall back to the full byte lexer if any
-/// line has an unclosed `"` string literal.
-fn extract_simple_code_lines<'a>(raw: &'a str, out: &mut Vec<(&'a str, u32)>) -> bool {
-    out.clear();
-    for (idx, line) in raw.lines().enumerate() {
-        let trimmed = line.trim();
+fn scan_one_candidate(
+    cand: &CandidateEntry,
+    roots: &[CandidateRoot],
+    index: &SharedSourceIndex,
+    line_buf: &mut Vec<u8>,
+    cand_hashes: &mut Vec<(u64, u32)>,
+    out: &mut Vec<Finding>,
+) {
+    let Ok(raw_bytes) = fs::read(&cand.path) else {
+        return;
+    };
+    let label_for = || roots[cand.root_idx].format_label(&cand.path);
+
+    // Fast path: UTF-8 file using SIMD byte-stride pigeonhole prefilter + line-level
+    // block-comment & multiline-string extraction + exact Stride-40 verification.
+    if let Ok(raw_str) = std::str::from_utf8(&raw_bytes) {
+        if raw_str.len() < index.min_candidate_bytes {
+            return;
+        }
+        if !index.cert_has_slash_slash_line
+            && !raw_str.contains("/*")
+            && !byte_stride_might_match(raw_str, index)
+        {
+            return;
+        }
+        let mut simple_lines: Vec<(&str, u32)> =
+            Vec::with_capacity((raw_bytes.len() / 32).min(4096));
+        if extract_simple_code_lines(raw_str, &mut simple_lines) {
+            scan_simple_candidate_lines(&simple_lines, label_for, index, out);
+            return;
+        }
+    }
+
+    // Exact fallback only for files with inline `/* ... */` mixed with code or edge-case escapes.
+    cand_hashes.clear();
+    stream_normalized_line_hashes(&raw_bytes, line_buf, cand_hashes);
+    if cand_hashes.is_empty() {
+        return;
+    }
+    scan_hashed_candidate(&raw_bytes, cand_hashes, label_for, index, out);
+}
+
+/// Exact zero-false-negative prefilter for UTF-8 files without `/*` block comments.
+///
+/// 1. Checks whether the first `cert_prefix_len` (<= 4) non-empty, non-`//` lines can match any
+///    cert file's normalized prefix (guarding whole-file identity).
+/// 2. Jumps across the file in byte strides of `S = min_run39_bytes` (the minimum raw byte span
+///    of the first 39 lines + 39 newlines of any 40-line window in `crates/frob-cert/src`) using
+///    `str::find('\n')` / `str::rfind('\n')` (SIMD `memchr` in precompiled `libcore`). Any
+///    40-line copy starting at or after `barrier` must cover `barrier + S`, so the first code line
+///    ending at or after `barrier + S` is guaranteed to lie inside the copy when one exists.
+fn byte_stride_might_match(raw: &str, index: &SharedSourceIndex) -> bool {
+    let n = raw.len();
+
+    // Part 1: whole-file prefix check (first K <= 4 code lines).
+    let k = index.cert_prefix_len;
+    let mut prefix_opts: Vec<[Option<u64>; 2]> = Vec::with_capacity(k);
+    let mut cur = 0usize;
+    let mut all_prefix_lines_known = true;
+    while cur < n && prefix_opts.len() < k {
+        let le = raw[cur..].find('\n').map_or(n, |off| cur + off);
+        let trimmed = raw[cur..le].trim();
+        cur = if le < n { le + 1 } else { n };
         if trimmed.is_empty() || trimmed.starts_with("//") {
             continue;
         }
-        let code = if !trimmed.contains('"') {
-            match trimmed.split_once("//") {
-                Some((head, _)) => head.trim_end(),
-                None => trimmed,
+        match line_candidate_hashes(trimmed) {
+            LineHashOpts::ConservativeHit => return true,
+            LineHashOpts::Hashes(opts) => {
+                let any_known = opts.into_iter().flatten().any(|h| index.has_cert_line(h));
+                if !any_known {
+                    all_prefix_lines_known = false;
+                    break;
+                }
+                prefix_opts.push(opts);
             }
-        } else {
-            match strip_single_line_comment_with_strings(trimmed) {
-                Some(stripped) => stripped.trim_end(),
-                None => return false,
-            }
-        };
-        if !code.is_empty() {
-            out.push((code, u32::try_from(idx + 1).unwrap_or(u32::MAX)));
         }
     }
-    true
+
+    if prefix_opts.len() < k && all_prefix_lines_known {
+        // Fewer than K (<= 4) code lines in the entire file: neither whole-file nor 40-line run
+        // can match.
+        return false;
+    }
+
+    if all_prefix_lines_known && prefix_opts.len() == k {
+        let mut cur_tuple = Vec::with_capacity(k);
+        if prefix_matches_any(&prefix_opts, 0, &mut cur_tuple, &index.cert_prefix_tuples) {
+            return true;
+        }
+    }
+
+    // Part 2: 40-line run byte-stride pigeonhole scan.
+    let Some(stride) = index.min_run39_bytes else {
+        return false;
+    };
+    if n < stride {
+        return false;
+    }
+
+    let mut barrier: usize = 0;
+    while barrier + stride < n {
+        let mut pos = barrier + stride;
+        // Back up at most 3 bytes to a UTF-8 char boundary on the same physical line (`\n` is 1 byte).
+        while pos > 0 && !raw.is_char_boundary(pos) {
+            pos -= 1;
+        }
+        let mut ls = raw[..pos].rfind('\n').map_or(0, |idx| idx + 1);
+        let mut le = raw[pos..].find('\n').map_or(n, |off| pos + off);
+
+        // Advance to the first non-empty, non-`//` line ending at or after `pos`.
+        loop {
+            let trimmed = raw[ls..le].trim();
+            if !trimmed.is_empty() && !trimmed.starts_with("//") {
+                break;
+            }
+            if le >= n {
+                return false;
+            }
+            ls = le + 1;
+            le = raw[ls..].find('\n').map_or(n, |off| ls + off);
+        }
+
+        if !line_might_be_in_cert(&raw[ls..le], index) {
+            barrier = if le < n { le + 1 } else { n };
+            continue;
+        }
+
+        // Local expansion around the hit line `[ls, le)` up to 40 contiguous cert-known lines.
+        let mut cnt: usize = 1;
+
+        let mut bcur = ls;
+        while bcur > barrier && cnt < CERT_SHARED_RUN_THRESHOLD {
+            let pe = bcur - 1; // index of the `\n` ending the previous line
+            let ps = raw[..pe].rfind('\n').map_or(0, |idx| idx + 1);
+            bcur = ps;
+            let trimmed = raw[ps..pe].trim();
+            if trimmed.is_empty() || trimmed.starts_with("//") {
+                continue;
+            }
+            if line_might_be_in_cert(trimmed, index) {
+                cnt += 1;
+            } else {
+                break;
+            }
+        }
+
+        let mut fcur = if le < n { le + 1 } else { n };
+        let mut hit_forward_miss = false;
+        while fcur < n && cnt < CERT_SHARED_RUN_THRESHOLD {
+            let ne = raw[fcur..].find('\n').map_or(n, |off| fcur + off);
+            let next_fcur = if ne < n { ne + 1 } else { n };
+            let trimmed = raw[fcur..ne].trim();
+            fcur = next_fcur;
+            if trimmed.is_empty() || trimmed.starts_with("//") {
+                continue;
+            }
+            if line_might_be_in_cert(trimmed, index) {
+                cnt += 1;
+            } else {
+                barrier = next_fcur;
+                hit_forward_miss = true;
+                break;
+            }
+        }
+
+        if cnt >= CERT_SHARED_RUN_THRESHOLD {
+            return true;
+        }
+        if !hit_forward_miss {
+            return false;
+        }
+    }
+
+    false
 }
 
-/// Strip a trailing `//` comment outside string/raw-string/char literals on a single line.
-/// Returns `None` if a normal or raw string stays open past the end of the line (triggering
-/// the exact multiline byte lexer fallback).
-fn strip_single_line_comment_with_strings(line: &str) -> Option<&str> {
+enum LineHashOpts {
+    Hashes([Option<u64>; 2]),
+    ConservativeHit,
+}
+
+fn line_candidate_hashes(trimmed: &str) -> LineHashOpts {
+    let h_raw = fnv1a_64(trimmed.as_bytes());
+    if !trimmed.contains("//") {
+        return LineHashOpts::Hashes([Some(h_raw), None]);
+    }
+    if !trimmed.contains('"') {
+        let stripped_h = trimmed.split_once("//").and_then(|(head, _)| {
+            let s = head.trim_end();
+            (!s.is_empty()).then(|| fnv1a_64(s.as_bytes()))
+        });
+        return LineHashOpts::Hashes([Some(h_raw), stripped_h]);
+    }
+    match scan_code_line_with_strings(trimmed) {
+        LineScanOutcome::Closed(head) => {
+            let s = head.trim_end();
+            let stripped_h = (!s.is_empty()).then(|| fnv1a_64(s.as_bytes()));
+            LineHashOpts::Hashes([Some(h_raw), stripped_h])
+        }
+        LineScanOutcome::OpenedRaw(_)
+        | LineScanOutcome::OpenedNormal
+        | LineScanOutcome::Fallback => LineHashOpts::ConservativeHit,
+    }
+}
+
+fn line_might_be_in_cert(line: &str, index: &SharedSourceIndex) -> bool {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if index.has_cert_line(fnv1a_64(trimmed.as_bytes())) {
+        return true;
+    }
+    if !trimmed.contains("//") {
+        return false;
+    }
+    if !trimmed.contains('"') {
+        if let Some((head, _)) = trimmed.split_once("//") {
+            let s = head.trim_end();
+            return !s.is_empty() && index.has_cert_line(fnv1a_64(s.as_bytes()));
+        }
+        return false;
+    }
+    match scan_code_line_with_strings(trimmed) {
+        LineScanOutcome::Closed(head) => {
+            let s = head.trim_end();
+            !s.is_empty() && index.has_cert_line(fnv1a_64(s.as_bytes()))
+        }
+        LineScanOutcome::OpenedRaw(_)
+        | LineScanOutcome::OpenedNormal
+        | LineScanOutcome::Fallback => true,
+    }
+}
+
+fn prefix_matches_any(
+    opts: &[[Option<u64>; 2]],
+    idx: usize,
+    cur: &mut Vec<u64>,
+    table: &HashSet<Vec<u64>>,
+) -> bool {
+    if idx == opts.len() {
+        return table.contains(cur);
+    }
+    for h in opts[idx].into_iter().flatten() {
+        cur.push(h);
+        if prefix_matches_any(opts, idx + 1, cur, table) {
+            return true;
+        }
+        cur.pop();
+    }
+    false
+}
+
+#[derive(Clone, Copy)]
+enum LineLexState {
+    Code,
+    BlockComment(usize),
+    RawStr(usize),
+    NormalStr,
+}
+
+enum LineScanOutcome<'a> {
+    Closed(&'a str),
+    OpenedRaw(usize),
+    OpenedNormal,
+    Fallback,
+}
+
+/// Extract trimmed non-empty code lines using precompiled stdlib scans. Handles pure
+/// single-line and multi-line `/* ... */` block-comment lines (including nested `/* /* */ */`)
+/// and multiline normal/raw string literals (`"..."`, `r#"..."#`), falling back (`false`) only
+/// when an inline `/* ... */` shares a line with code or a complex escape/re-open occurs.
+fn extract_simple_code_lines<'a>(raw: &'a str, out: &mut Vec<(&'a str, u32)>) -> bool {
+    out.clear();
+    let has_block_comments = raw.contains("/*");
+    let mut state = LineLexState::Code;
+
+    for (idx, line) in raw.lines().enumerate() {
+        let line_no = u32::try_from(idx + 1).unwrap_or(u32::MAX);
+        match state {
+            LineLexState::BlockComment(depth) => {
+                if !line.contains("*/") && !line.contains("/*") {
+                    continue;
+                }
+                match advance_pure_block_comment_line(line, depth) {
+                    Some(0) => state = LineLexState::Code,
+                    Some(new_depth) => state = LineLexState::BlockComment(new_depth),
+                    None => return false,
+                }
+            }
+            LineLexState::RawStr(hashes) => {
+                if !line.contains('"') {
+                    let trimmed = line.trim();
+                    if !trimmed.is_empty() {
+                        out.push((trimmed, line_no));
+                    }
+                    continue;
+                }
+                let bytes = line.as_bytes();
+                let mut i = 0;
+                let mut closed_at = None;
+                while i < bytes.len() {
+                    if bytes[i] == b'"' && has_n_hashes(bytes, i + 1, hashes) {
+                        closed_at = Some(i + 1 + hashes);
+                        break;
+                    }
+                    i += 1;
+                }
+                let Some(after_close) = closed_at else {
+                    let trimmed = line.trim();
+                    if !trimmed.is_empty() {
+                        out.push((trimmed, line_no));
+                    }
+                    continue;
+                };
+                let rest = &line[after_close..];
+                if rest.contains('"') || rest.contains('\'') || rest.contains("/*") {
+                    return false;
+                }
+                let end = after_close + rest.find("//").unwrap_or(rest.len());
+                let code = line[..end].trim();
+                if !code.is_empty() {
+                    out.push((code, line_no));
+                }
+                state = LineLexState::Code;
+            }
+            LineLexState::NormalStr => {
+                if line.ends_with('\\') {
+                    return false;
+                }
+                if !line.contains('"') {
+                    let trimmed = line.trim();
+                    if !trimmed.is_empty() {
+                        out.push((trimmed, line_no));
+                    }
+                    continue;
+                }
+                let bytes = line.as_bytes();
+                let mut i = 0;
+                let mut closed_at = None;
+                while i < bytes.len() {
+                    let b = bytes[i];
+                    if b == b'\\' {
+                        i += 2;
+                        continue;
+                    }
+                    if b == b'"' {
+                        closed_at = Some(i + 1);
+                        break;
+                    }
+                    i += 1;
+                }
+                let Some(after_close) = closed_at else {
+                    let trimmed = line.trim();
+                    if !trimmed.is_empty() {
+                        out.push((trimmed, line_no));
+                    }
+                    continue;
+                };
+                let rest = &line[after_close..];
+                if rest.contains('"') || rest.contains('\'') || rest.contains("/*") {
+                    return false;
+                }
+                let end = after_close + rest.find("//").unwrap_or(rest.len());
+                let code = line[..end].trim();
+                if !code.is_empty() {
+                    out.push((code, line_no));
+                }
+                state = LineLexState::Code;
+            }
+            LineLexState::Code => {
+                let trimmed = line.trim();
+                if trimmed.is_empty() || trimmed.starts_with("//") {
+                    continue;
+                }
+
+                if has_block_comments && trimmed.contains("/*") {
+                    if trimmed.starts_with("/*")
+                        && let Some(new_depth) = advance_pure_block_comment_line(trimmed, 0)
+                    {
+                        state = if new_depth == 0 {
+                            LineLexState::Code
+                        } else {
+                            LineLexState::BlockComment(new_depth)
+                        };
+                        continue;
+                    }
+                    return false;
+                }
+
+                let has_slash = trimmed.contains('/');
+                let has_quote = trimmed.contains('"');
+
+                let code = if !has_slash && !has_quote {
+                    trimmed
+                } else if !has_quote {
+                    match trimmed.split_once("//") {
+                        Some((head, _)) => head.trim_end(),
+                        None => trimmed,
+                    }
+                } else if !has_slash
+                    && !trimmed.contains('\\')
+                    && !trimmed.contains('\'')
+                    && !trimmed.contains("r#")
+                    && (trimmed.bytes().filter(|&b| b == b'"').count() & 1 == 0)
+                {
+                    trimmed
+                } else {
+                    match scan_code_line_with_strings(trimmed) {
+                        LineScanOutcome::Closed(stripped) => stripped.trim_end(),
+                        LineScanOutcome::OpenedRaw(hashes) => {
+                            state = LineLexState::RawStr(hashes);
+                            trimmed
+                        }
+                        LineScanOutcome::OpenedNormal => {
+                            state = LineLexState::NormalStr;
+                            trimmed
+                        }
+                        LineScanOutcome::Fallback => return false,
+                    }
+                };
+
+                if !code.is_empty() {
+                    out.push((code, line_no));
+                }
+            }
+        }
+    }
+
+    matches!(state, LineLexState::Code)
+}
+
+/// Walk a line starting inside (or at the start of) a `/* ... */` block comment.
+/// Returns `Some(new_depth)` if the entire line consists exclusively of block comments,
+/// whitespace, and/or a trailing `//` comment; returns `None` if any non-comment code appears.
+fn advance_pure_block_comment_line(line: &str, mut depth: usize) -> Option<usize> {
+    let bytes = line.as_bytes();
+    let len = bytes.len();
+    let mut i = 0;
+    while i < len {
+        if depth > 0 {
+            if bytes[i] == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
+                depth += 1;
+                i += 2;
+                continue;
+            }
+            if bytes[i] == b'*' && i + 1 < len && bytes[i + 1] == b'/' {
+                depth -= 1;
+                i += 2;
+                continue;
+            }
+            i += 1;
+            continue;
+        }
+        if bytes[i].is_ascii_whitespace() {
+            i += 1;
+            continue;
+        }
+        if bytes[i] == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
+            depth = 1;
+            i += 2;
+            continue;
+        }
+        if bytes[i] == b'/' && i + 1 < len && bytes[i + 1] == b'/' {
+            return Some(0);
+        }
+        return None;
+    }
+    Some(depth)
+}
+
+/// Strip a trailing `//` comment outside string/raw-string/char literals on a single line,
+/// or report that a normal or raw string stays open past the end of the line.
+fn scan_code_line_with_strings(line: &str) -> LineScanOutcome<'_> {
     let bytes = line.as_bytes();
     let len = bytes.len();
     let mut i = 0;
@@ -1790,7 +2355,7 @@ fn strip_single_line_comment_with_strings(line: &str) -> Option<&str> {
         if in_str {
             if b == b'\\' {
                 if i + 1 >= len {
-                    return None;
+                    return LineScanOutcome::Fallback;
                 }
                 i += 2;
                 continue;
@@ -1813,13 +2378,8 @@ fn strip_single_line_comment_with_strings(line: &str) -> Option<&str> {
                 j += 1;
             }
             if !closed {
-                return None;
+                return LineScanOutcome::OpenedRaw(hashes);
             }
-            continue;
-        }
-        if b == b'"' {
-            in_str = true;
-            i += 1;
             continue;
         }
         if b == b'\''
@@ -1828,18 +2388,27 @@ fn strip_single_line_comment_with_strings(line: &str) -> Option<&str> {
             i = end_idx;
             continue;
         }
+        if b == b'"' {
+            in_str = true;
+            i += 1;
+            continue;
+        }
         if b == b'/' && i + 1 < len && bytes[i + 1] == b'/' {
-            return Some(&line[..i]);
+            return LineScanOutcome::Closed(&line[..i]);
         }
         i += 1;
     }
 
-    if in_str { None } else { Some(line) }
+    if in_str {
+        LineScanOutcome::OpenedNormal
+    } else {
+        LineScanOutcome::Closed(line)
+    }
 }
 
-fn scan_simple_candidate_lines(
+fn scan_simple_candidate_lines<F: Fn() -> String>(
     lines: &[(&str, u32)],
-    cand_label: &str,
+    cand_label_fn: F,
     index: &SharedSourceIndex,
     findings: &mut Vec<Finding>,
 ) {
@@ -1849,6 +2418,7 @@ fn scan_simple_candidate_lines(
     }
 
     let mut reported_cert_files: BTreeSet<usize> = BTreeSet::new();
+    let mut cached_label: Option<String> = None;
 
     // 1. Exact O(1)-guarded whole-file identity check.
     if index.cert_file_lengths.contains(&m) {
@@ -1878,7 +2448,8 @@ fn scan_simple_candidate_lines(
                             .all(|(a, (b, _))| a.as_str() == *b)
                         && reported_cert_files.insert(cf_idx)
                     {
-                        findings.push(whole_file_shared_finding(cf, cand_label));
+                        let label = cached_label.get_or_insert_with(&cand_label_fn);
+                        findings.push(whole_file_shared_finding(cf, label));
                     }
                 }
             }
@@ -1955,7 +2526,8 @@ fn scan_simple_candidate_lines(
                             .all(|(a, (b, _))| a.as_str() == *b)
                         {
                             reported_cert_files.insert(cf_idx);
-                            findings.push(run_shared_finding(cf, cf_start, cand_label, cand_line));
+                            let label = cached_label.get_or_insert_with(&cand_label_fn);
+                            findings.push(run_shared_finding(cf, cf_start, label, cand_line));
                         }
                     }
                 }
@@ -1969,10 +2541,10 @@ fn scan_simple_candidate_lines(
     }
 }
 
-fn scan_hashed_candidate(
+fn scan_hashed_candidate<F: Fn() -> String>(
     raw_bytes: &[u8],
     cand_hashes: &[(u64, u32)],
-    cand_label: &str,
+    cand_label_fn: F,
     index: &SharedSourceIndex,
     findings: &mut Vec<Finding>,
 ) {
@@ -1994,26 +2566,49 @@ fn scan_hashed_candidate(
 
     let mut window_hits: Vec<(usize, u32, u64)> = Vec::new();
     let w = CERT_SHARED_RUN_THRESHOLD;
-    if cand_hashes.len() >= w {
-        let mut consecutive: usize = 0;
-        let mut rh: u64 = 0;
-        for (idx, &(h, _)) in cand_hashes.iter().enumerate() {
-            if idx < w {
-                rh = rh.wrapping_mul(ROLLING_BASE).wrapping_add(h);
-            } else {
-                rh = advance_rolling_hash(rh, cand_hashes[idx - w].0, h, index.base_pow);
+    let m = cand_hashes.len();
+    if m >= w {
+        let mut p = w - 1;
+        let mut left_barrier: usize = 0;
+        while p < m {
+            if !index.has_cert_line(cand_hashes[p].0) {
+                left_barrier = p + 1;
+                p += w;
+                continue;
             }
-
-            if index.has_cert_line(h) {
-                consecutive += 1;
-            } else {
-                consecutive = 0;
+            let mut lo = p;
+            let min_lo = left_barrier.max(p.saturating_sub(w - 1));
+            while lo > min_lo && index.has_cert_line(cand_hashes[lo - 1].0) {
+                lo -= 1;
             }
-
-            if consecutive >= w && index.window_index.contains_key(&rh) {
-                let start = idx + 1 - w;
-                window_hits.push((start, cand_hashes[start].1, rh));
+            let mut hi = p;
+            while hi + 1 < m && index.has_cert_line(cand_hashes[hi + 1].0) {
+                hi += 1;
             }
+            let seg_len = hi + 1 - lo;
+            if seg_len >= w {
+                let mut rh: u64 = 0;
+                for &(h, _) in &cand_hashes[lo..lo + w] {
+                    rh = rh.wrapping_mul(ROLLING_BASE).wrapping_add(h);
+                }
+                for rel_start in 0..=(seg_len - w) {
+                    if rel_start > 0 {
+                        let abs = lo + rel_start;
+                        rh = advance_rolling_hash(
+                            rh,
+                            cand_hashes[abs - 1].0,
+                            cand_hashes[abs + w - 1].0,
+                            index.base_pow,
+                        );
+                    }
+                    if index.window_index.contains_key(&rh) {
+                        let abs_start = lo + rel_start;
+                        window_hits.push((abs_start, cand_hashes[abs_start].1, rh));
+                    }
+                }
+            }
+            left_barrier = hi + 2;
+            p = hi + 1 + w;
         }
     }
 
@@ -2026,14 +2621,13 @@ fn scan_hashed_candidate(
     };
     let (cand_lines, _, _) = normalize_rust_source_lines(raw_str);
     let mut reported_cert_files: BTreeSet<usize> = BTreeSet::new();
+    let mut cached_label: Option<String> = None;
 
     if let Some(bucket) = whole_hit_bucket {
         for &cf_idx in bucket {
             if index.cert_files[cf_idx].lines == cand_lines && reported_cert_files.insert(cf_idx) {
-                findings.push(whole_file_shared_finding(
-                    &index.cert_files[cf_idx],
-                    cand_label,
-                ));
+                let label = cached_label.get_or_insert_with(&cand_label_fn);
+                findings.push(whole_file_shared_finding(&index.cert_files[cf_idx], label));
             }
         }
     }
@@ -2049,7 +2643,8 @@ fn scan_hashed_candidate(
                     && cf.lines[cf_start..cf_start + w] == cand_lines[start..start + w]
                 {
                     reported_cert_files.insert(cf_idx);
-                    findings.push(run_shared_finding(cf, cf_start, cand_label, cand_line));
+                    let label = cached_label.get_or_insert_with(&cand_label_fn);
+                    findings.push(run_shared_finding(cf, cf_start, label, cand_line));
                 }
             }
         }
@@ -2101,28 +2696,26 @@ fn collect_shared_source_candidates(
     repo_root: &Path,
     cert_dir: &Path,
     stack_lock: &StackLock,
-) -> Vec<(String, PathBuf)> {
-    let mut out: Vec<(String, PathBuf)> = Vec::new();
+) -> (Vec<CandidateRoot>, Vec<CandidateEntry>) {
     let canon_cert = fs::canonicalize(cert_dir).ok();
+    let mut roots: Vec<CandidateRoot> = Vec::new();
+    let mut walk_jobs: Vec<(usize, PathBuf, Option<PathBuf>)> = Vec::new();
 
-    // 1. Repository crates outside `crates/frob-cert/`.
+    // Root 0: this repository.
+    roots.push(CandidateRoot {
+        base_dir: repo_root.to_path_buf(),
+        label_prefix: None,
+    });
     for top in [
         "crates", "surface", "spark", "apps", "derive", "bindings", "worker",
     ] {
         let dir = repo_root.join(top);
         if dir.is_dir() {
-            walk_candidate_rs_dir(
-                &dir,
-                repo_root,
-                None,
-                cert_dir,
-                canon_cert.as_deref(),
-                &mut out,
-            );
+            walk_jobs.push((0, dir, Some(cert_dir.to_path_buf())));
         }
     }
 
-    // 2. Sibling repositories named in `franken-stack.lock` (deduplicated & non-nested).
+    // Sibling repositories named in `franken-stack.lock` (deduplicated & non-nested).
     let mut sibling_roots: Vec<(String, PathBuf, PathBuf)> = Vec::new();
     for f in &stack_lock.foundations {
         let Some(ref rel) = f.path else {
@@ -2159,34 +2752,86 @@ fn collect_shared_source_candidates(
     }
 
     for (label, sib_dir, _) in pruned_siblings {
-        walk_candidate_rs_dir(
-            &sib_dir,
-            &sib_dir,
-            Some(&label),
-            cert_dir,
-            canon_cert.as_deref(),
-            &mut out,
-        );
+        let ridx = roots.len();
+        roots.push(CandidateRoot {
+            base_dir: sib_dir.clone(),
+            label_prefix: Some(label),
+        });
+        walk_jobs.push((ridx, sib_dir, None));
     }
 
-    out.sort_by(|a, b| a.0.cmp(&b.0));
-    out
+    // Parallel walk across top-level roots (bounded to 8 threads per Rule 4).
+    let worker_count = std::thread::available_parallelism()
+        .map_or(1, |n| n.get().min(8))
+        .min(walk_jobs.len().max(1));
+
+    let mut out: Vec<CandidateEntry> = Vec::new();
+
+    if worker_count <= 1 {
+        for (ridx, dir, skip_cert) in &walk_jobs {
+            walk_candidate_rs_dir(
+                dir,
+                *ridx,
+                &roots[*ridx],
+                skip_cert.as_deref(),
+                canon_cert.as_deref(),
+                &mut out,
+            );
+        }
+    } else {
+        let cursor = std::sync::atomic::AtomicUsize::new(0);
+        let jobs_ref = &walk_jobs;
+        let roots_ref = &roots;
+        let canon_ref = canon_cert.as_deref();
+        std::thread::scope(|scope| {
+            let mut handles = Vec::with_capacity(worker_count);
+            for _ in 0..worker_count {
+                let c_ref = &cursor;
+                handles.push(scope.spawn(move || {
+                    let mut local_out: Vec<CandidateEntry> = Vec::new();
+                    loop {
+                        let j = c_ref.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        if j >= jobs_ref.len() {
+                            break;
+                        }
+                        let (ridx, ref dir, ref skip_cert) = jobs_ref[j];
+                        walk_candidate_rs_dir(
+                            dir,
+                            ridx,
+                            &roots_ref[ridx],
+                            skip_cert.as_deref(),
+                            canon_ref,
+                            &mut local_out,
+                        );
+                    }
+                    local_out
+                }));
+            }
+            for h in handles {
+                if let Ok(mut part) = h.join() {
+                    out.append(&mut part);
+                }
+            }
+        });
+    }
+
+    (roots, out)
 }
 
 fn walk_candidate_rs_dir(
     dir: &Path,
-    base_root: &Path,
-    label_prefix: Option<&str>,
-    cert_dir: &Path,
+    root_idx: usize,
+    root: &CandidateRoot,
+    cert_dir: Option<&Path>,
     canon_cert: Option<&Path>,
-    out: &mut Vec<(String, PathBuf)>,
+    out: &mut Vec<CandidateEntry>,
 ) {
-    if label_prefix.is_none() {
-        if dir == cert_dir {
+    if let Some(cd) = cert_dir {
+        if dir == cd {
             return;
         }
-        if let (Some(cc), Ok(cd)) = (canon_cert, fs::canonicalize(dir))
-            && cd == cc
+        if let (Some(cc), Ok(cdir)) = (canon_cert, fs::canonicalize(dir))
+            && cdir == cc
         {
             return;
         }
@@ -2230,28 +2875,16 @@ fn walk_candidate_rs_dir(
             {
                 continue;
             }
-            walk_candidate_rs_dir(
-                &entry.path(),
-                base_root,
-                label_prefix,
-                cert_dir,
-                canon_cert,
-                out,
-            );
+            walk_candidate_rs_dir(&entry.path(), root_idx, root, cert_dir, canon_cert, out);
         } else if ft.is_file() && name.ends_with(".rs") {
             let path = entry.path();
-            let rel = path
-                .strip_prefix(base_root)
-                .map(normalize_rel_path)
-                .unwrap_or_else(|_| path.display().to_string());
-            let label = match label_prefix {
-                Some(pref) => format!("{pref}/{rel}"),
-                None => rel.clone(),
-            };
-            if label_prefix.is_none() && is_exempt_conformance_path(&label) {
-                continue;
+            if root.label_prefix.is_none() {
+                let rel = root.format_label(&path);
+                if is_exempt_conformance_path(&rel) {
+                    continue;
+                }
             }
-            out.push((label, path));
+            out.push(CandidateEntry { root_idx, path });
         }
     }
 }
@@ -2807,6 +3440,15 @@ fn strip_rust_comments_keep_lines(src: &str) -> String {
             continue;
         }
 
+        // Char or byte-char literal (`'x'`, `'"'`, `'\''`, `'\n'`, `b'x'`), avoiding lifetime `'a`.
+        if b == b'\''
+            && let Some(end_idx) = match_char_literal_end_bytes(bytes, i)
+        {
+            out.push_str(&src[i..end_idx]);
+            i = end_idx;
+            continue;
+        }
+
         // Normal or byte/c string literal.
         if b == b'"' {
             out.push('"');
@@ -2827,15 +3469,6 @@ fn strip_rust_comments_keep_lines(src: &str) -> String {
                     break;
                 }
             }
-            continue;
-        }
-
-        // Char or byte-char literal (`'x'`, `'\''`, `'\n'`, `b'x'`), avoiding lifetime `'a`.
-        if b == b'\''
-            && let Some(end_idx) = match_char_literal_end(src, i)
-        {
-            out.push_str(&src[i..end_idx]);
-            i = end_idx;
             continue;
         }
 
@@ -2876,6 +3509,14 @@ fn mask_rust_string_literals_keep_lines(src: &str) -> String {
                     i += ch.len_utf8();
                 }
             }
+            continue;
+        }
+
+        if b == b'\''
+            && let Some(end_idx) = match_char_literal_end_bytes(bytes, i)
+        {
+            out.push_str(&src[i..end_idx]);
+            i = end_idx;
             continue;
         }
 
@@ -2961,48 +3602,6 @@ fn match_raw_string_with_prefix(bytes: &[u8], idx: usize) -> Option<(usize, usiz
     None
 }
 
-fn match_char_literal_end(src: &str, quote_idx: usize) -> Option<usize> {
-    let bytes = src.as_bytes();
-    let len = bytes.len();
-    if quote_idx + 2 >= len || bytes[quote_idx] != b'\'' {
-        return None;
-    }
-    let next = bytes[quote_idx + 1];
-    if next == b'\\' {
-        // Escaped char: `'\n'`, `'\''`, `'\x7f'`, `'\u{1F600}'`.
-        let mut j = quote_idx + 2;
-        if j >= len {
-            return None;
-        }
-        let esc = bytes[j];
-        j += 1;
-        if esc == b'x' {
-            j = (j + 2).min(len);
-        } else if esc == b'u' && j < len && bytes[j] == b'{' {
-            while j < len && bytes[j] != b'}' && bytes[j] != b'\n' {
-                j += 1;
-            }
-            if j < len && bytes[j] == b'}' {
-                j += 1;
-            }
-        }
-        if j < len && bytes[j] == b'\'' {
-            return Some(j + 1);
-        }
-        return None;
-    }
-    if next == b'\'' || next == b'\n' {
-        return None;
-    }
-    let ch = src[quote_idx + 1..].chars().next()?;
-    let after = quote_idx + 1 + ch.len_utf8();
-    if after < len && bytes[after] == b'\'' {
-        Some(after + 1)
-    } else {
-        None
-    }
-}
-
 fn has_n_hashes(bytes: &[u8], start: usize, n: usize) -> bool {
     start + n <= bytes.len() && bytes[start..start + n].iter().all(|&b| b == b'#')
 }
@@ -3020,4 +3619,95 @@ const fn is_ident_start_byte(b: u8) -> bool {
 
 const fn is_ident_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fast_line_extractor_matches_reference_normalizer_on_multiline_strings_and_comments() {
+        let sample = concat!(
+            "// leading comment\n",
+            "/* block /* nested */ header\n",
+            "   continued */\n",
+            "pub const ERR: &str = \"error\"; // trailing\n",
+            "pub const SQL: &str = r#\"\n",
+            "  -- not a rust comment\n",
+            "  // inside raw string stays!\n",
+            "  /* block token inside raw string */\n",
+            "\"#; // after raw string\n",
+            "pub const MULTI: &str = \"line one\n",
+            "  // inside normal string\n",
+            "  escaped \\\"quote\\\" line\n",
+            "  closing\"; // after normal string\n",
+            "pub fn quote_byte(b: u8) -> bool { b == b'\"' }\n",
+        );
+
+        let mut fast = Vec::new();
+        assert!(
+            extract_simple_code_lines(sample, &mut fast),
+            "sample should stay on fast path"
+        );
+        let (ref_lines, ref_orig, _) = normalize_rust_source_lines(sample);
+        let fast_lines: Vec<String> = fast.iter().map(|(s, _)| (*s).to_owned()).collect();
+        let fast_orig: Vec<u32> = fast.iter().map(|(_, ln)| *ln).collect();
+        assert_eq!(fast_lines, ref_lines);
+        assert_eq!(fast_orig, ref_orig);
+    }
+
+    #[test]
+    fn byte_stride_prefilter_catches_disguised_runs_utf8_boundaries_and_eof_without_newline() {
+        let cert_body: String = (0..45)
+            .map(|i| format!("pub const CERT_ITEM_{i:02}: u64 = {};\n", 1000 + i * 17))
+            .collect();
+        let tmp = std::env::temp_dir().join(format!("frob-stride-unit-{}", std::process::id()));
+        let _ = fs::create_dir_all(&tmp);
+        let cert_path = tmp.join("cert_sample.rs");
+        fs::write(&cert_path, &cert_body).expect("write cert sample");
+
+        let index =
+            build_shared_source_index(&tmp, std::slice::from_ref(&cert_path)).expect("build index");
+        assert!(index.min_run39_bytes.is_some());
+
+        // 1. Clean unrelated code -> prefilter rejects quickly.
+        let clean: String = (0..200)
+            .map(|i| format!("pub const OTHER_VAL_{i:03}: u64 = {};\n", 9000 + i))
+            .collect();
+        assert!(!byte_stride_might_match(&clean, &index));
+
+        // 2. Disguised 40-line copy with 2 KiB of `//` comments inserted mid-run + trailing `//`
+        //    comments + UTF-8 multi-byte chars near stride boundary + NO trailing newline at EOF.
+        let mut disguised = String::from("// αβγδ — prefix UTF-8 padding\npub fn head() {}\n");
+        let lines: Vec<&str> = cert_body.lines().collect();
+        for (idx, ln) in lines[..40].iter().enumerate() {
+            if idx == 20 {
+                for c in 0..40 {
+                    disguised.push_str(&format!(
+                        "// long inserted comment #{c:02} with unicode αβγ→δ padding text\n"
+                    ));
+                }
+            }
+            if idx == 39 {
+                // No trailing newline at EOF!
+                disguised.push_str(&format!("    {ln} // eof comment"));
+            } else {
+                disguised.push_str(&format!("    {ln} // disguised #{idx}\n"));
+            }
+        }
+        assert!(
+            byte_stride_might_match(&disguised, &index),
+            "byte-stride prefilter must never miss a disguised 40-line copy"
+        );
+
+        // 3. Whole-file copy with trailing comments on first lines -> prefilter accepts.
+        let mut whole = String::from("// header comment\n\n");
+        for (idx, ln) in lines.iter().enumerate() {
+            whole.push_str(&format!("{ln} // copy {idx}\n"));
+        }
+        assert!(
+            byte_stride_might_match(&whole, &index),
+            "byte-stride prefilter must accept whole-file copy with trailing comments"
+        );
+    }
 }

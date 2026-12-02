@@ -1,0 +1,8 @@
+# CX-362 Plant 1 (N34-25): minimal frob-cert copy with a planted `frob-core` dependency.
+# Consumed by `xtask --test cert_rules any_dependency_fails` and seeded by N38b-05.
+id = "N34-25:cert-depends-on-core"
+gate = "GATE-WS-03"
+cx = "CX-362"
+kind = "planted-input"
+expected_rule = "L-9.cert-has-deps"
+toolchain_fixture = "rust-toolchain.toml.fixture"

@@ -43,6 +43,10 @@ use crate::check_deps_cert::{
     RULE_CERT_TOOLCHAIN_MOVED as CERT_RULE_TOOLCHAIN_MOVED,
     RULE_CERT_WRITER_LINKS_READER as CERT_RULE_WRITER_LINKS_READER,
 };
+use crate::check_deps_ground::{
+    self, GroundFirewallFacts, RULE_GROUND_IO_CRATE as GROUND_RULE_IO_CRATE,
+    RULE_GROUND_IO_SOURCE as GROUND_RULE_IO_SOURCE,
+};
 use crate::check_deps_json::{
     self, JsonGuardFacts, JsonLibraryHook,
     RULE_JSON_DIRECT_OUTSIDE_BOUNDARY as JSON_RULE_DIRECT_OUTSIDE_BOUNDARY,
@@ -77,6 +81,11 @@ pub use crate::check_deps_cert::{
     CERT_LINE_CAP, CERT_SHARED_RUN_THRESHOLD, RULE_CERT_AMBIENT_ACCESS,
     RULE_CERT_INHERITS_WORKSPACE, RULE_CERT_NO_TOOLCHAIN_FILE, RULE_CERT_SHARED_SOURCE,
     RULE_CERT_SOURCE_ESCAPE, RULE_CERT_TOOLCHAIN_MOVED, RULE_CERT_WRITER_LINKS_READER,
+};
+pub use crate::check_deps_ground::{
+    GROUND_CRATE_NAME, GROUND_FIREWALL_RULES, GROUND_IO_DENY_REL, GROUND_IO_DENY_SCHEMA,
+    GroundDenyEntry, GroundDenyLoadError, GroundIoDenyList, RULE_GROUND_IO_CRATE,
+    RULE_GROUND_IO_SOURCE, load_ground_io_deny_list, parse_ground_io_deny_list_bytes,
 };
 pub use crate::check_deps_json::{
     BinaryJsonFact, JSON_GUARD_RULES, JsonLibInstance, RULE_JSON_DIRECT_OUTSIDE_BOUNDARY,
@@ -177,6 +186,8 @@ pub const OWNED_RULES: &[&str] = &[
     SPARK_RULE_CUDA_PIN_NOT_EXACT,
     SPARK_RULE_METAL_DIRECT_BINDING,
     SPARK_RULE_ANNEX_FORBIDDEN_PACKAGE,
+    GROUND_RULE_IO_CRATE,
+    GROUND_RULE_IO_SOURCE,
 ];
 
 /// Schema identifier for the shared sibling register (`N33c-07` / `N33c-09`).
@@ -900,6 +911,7 @@ pub fn check_deps_with_config(
     let mut all_airlock_facts: BTreeMap<String, FactValue> = BTreeMap::new();
     let mut reported_lock_asup: BTreeSet<(String, String)> = BTreeSet::new();
     let mut cert_facts: Option<CertAuditFacts> = None;
+    let mut ground_facts: Option<GroundFirewallFacts> = None;
     let mut json_guard_facts = JsonGuardFacts::from_lock(stack_lock);
 
     for ws in roots {
@@ -1064,6 +1076,14 @@ pub fn check_deps_with_config(
                 crate_map,
                 &mut findings,
             ));
+            // N30a-01 Step 14: Ground file-in/file-out firewall (`INV-GROUND-07.io-crate` & `INV-GROUND-07.io-source`).
+            ground_facts = Some(check_deps_ground::evaluate_ground_firewall(
+                repo_root,
+                &declared.members,
+                &resolved,
+                resolved_all.as_ref(),
+                &mut findings,
+            ));
         }
 
         // N34-03 Step 9: One `asupersync` per binary (INV-SUITE-02).
@@ -1204,6 +1224,8 @@ pub fn check_deps_with_config(
     );
     let cert_facts = cert_facts.unwrap_or_else(|| CertAuditFacts::absent(stack_lock));
     facts.insert("frob_cert".to_owned(), cert_facts.to_fact_value());
+    let ground_facts = ground_facts.unwrap_or_else(|| GroundFirewallFacts::absent(repo_root));
+    facts.insert("ground_firewall".to_owned(), ground_facts.to_fact_value());
     facts.insert(
         "fs_qty_path_hints".to_owned(),
         FactValue::str_array(find_fs_qty_path_hints(repo_root)),

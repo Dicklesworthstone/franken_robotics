@@ -24,8 +24,8 @@ fn repo_root() -> PathBuf {
 
 #[test]
 fn l6_public_signatures_have_no_bare_float() {
-    let sigs = public_signatures(&crate_dir().join("src"));
-    assert_no_bare_float(&sigs, &[]);
+    let sigs = public_signatures(crate_dir().join("src"));
+    assert_no_bare_float(&sigs, include_str!("../contract.toml"));
 }
 
 #[test]

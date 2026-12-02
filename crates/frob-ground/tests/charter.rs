@@ -63,7 +63,7 @@ fn outputs_are_estimated() {
     // 2. Tested-only inputs -> still clamped unconditionally to Estimated (ADR-GROUND-08).
     let tested = make_tested_input(b"tested-1", TierMeet::Referee, DetClass::D0Exact);
     assert_eq!(tested.class(), EvidenceClass::Tested);
-    let from_tested = GroundResult::estimated("calibrated-card", &[tested.clone()]);
+    let from_tested = GroundResult::estimated("calibrated-card", std::slice::from_ref(&tested));
     assert_eq!(from_tested.class(), EvidenceClass::Estimated);
     assert_eq!(from_tested.claim().class(), EvidenceClass::Estimated);
     assert_eq!(from_tested.claim().kind(), ClaimKind::Reality);

@@ -9,6 +9,7 @@ pub mod check_contracts;
 pub mod check_deps;
 pub mod check_deps_airlock;
 pub mod check_deps_cert;
+pub mod check_deps_ground;
 pub mod check_deps_json;
 pub mod check_deps_spark;
 pub mod check_generated;

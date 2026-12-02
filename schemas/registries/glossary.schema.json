@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://frankenrobotics.local/schemas/registries/glossary.schema.json",
+  "title": "FrankenRobotics Glossary Term Registry (frob.glossary/1)",
+  "type": "object",
+  "required": ["schema"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": "frob.glossary/1"
+    },
+    "term": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "term", "kind", "meaning"],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "description": "Unique lower-case ASCII slug (letters, digits, hyphens)."
+          },
+          "term": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Canonical term as printed (without surrounding backticks for code literals)."
+          },
+          "printed_term": {
+            "type": "string",
+            "default": "",
+            "description": "Optional rendered Term column for multi-name rows (e.g. 'Adjoint, coadjoint'; round-4 note 1)."
+          },
+          "sense": {
+            "type": "string",
+            "default": "",
+            "description": "Empty for single-sense terms; required and distinct when a term repeats."
+          },
+          "code": {
+            "type": "boolean",
+            "default": false,
+            "description": "True when the term is a code literal printed in backticks."
+          },
+          "kind": {
+            "type": "string",
+            "enum": ["concept", "subsystem", "label", "binary", "class", "quantity", "record"]
+          },
+          "meaning": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 320,
+            "description": "One or two plain-prose sentences (Unicode math, no LaTeX), at most 320 characters."
+          },
+          "defined_in": {
+            "type": "array",
+            "default": [],
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "constructs": {
+            "type": "array",
+            "default": [],
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "aliases": {
+            "type": "array",
+            "default": [],
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "owner_crate": {
+            "type": "string",
+            "default": ""
+          },
+          "design_values": {
+            "type": "boolean",
+            "default": false,
+            "description": "Required true when meaning quotes a numeric DESIGN value (unless meaning states FACT or TARGET)."
+          },
+          "structural": {
+            "type": "boolean",
+            "default": false,
+            "description": "True only for terms defined by the glossary itself (may omit defined_in and constructs)."
+          },
+          "see": {
+            "type": "string",
+            "default": "",
+            "description": "Optional cross-reference target id; must resolve to another term id in this file."
+          }
+        }
+      }
+    }
+  }
+}

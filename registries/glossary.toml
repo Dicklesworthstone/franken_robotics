@@ -1,0 +1,3 @@
+# Term registry for FrankenRobotics (NAB-01, Appendix A).
+# Terms are populated in canonical alphabetical order by NAB-03 through NAB-07.
+schema = "frob.glossary/1"

@@ -87,6 +87,7 @@ fn build_scratch_repo(tag: &str) -> PathBuf {
         "crates/xtask/src/stack/lock.rs",
         "docs/generated/refusals.md",
         "docs/delivery/register/REGISTER.md",
+        "docs/GLOSSARY.md",
     ] {
         copy_file(&real.join(rel), &dst.join(rel));
     }

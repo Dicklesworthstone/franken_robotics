@@ -9,6 +9,7 @@
 //! D0, zero `unsafe`, prints nothing (rule L-7), never deletes files.
 
 pub mod admission_doc;
+pub mod glossary;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -273,6 +274,13 @@ pub const BUILTIN_GENERATORS: &[GeneratorRow] = &[
         output_globs: &["docs/provenance/REVIEW_LOG.md"],
         mode: GeneratorMode::Regenerate,
         run: run_provenance_review_log,
+    },
+    GeneratorRow {
+        name: "glossary",
+        input_globs: &[glossary::GLOSSARY_TOML_REL],
+        output_globs: &[glossary::GLOSSARY_MD_REL],
+        mode: GeneratorMode::Regenerate,
+        run: glossary::run_glossary,
     },
 ];
 

@@ -28,13 +28,13 @@ use frob_worldmodel::domain_gap::evaluate_domain_gap;
 use frob_worldmodel::refine::{HeadRefineRequest, run_decode_check, run_head_refine};
 use frob_worldmodel::{
     CandidateTrajectory, DEFAULT_ADMITTED_LICENSES, DEFAULT_RIDGE_ALPHAS, DatasetScope,
-    FrameWindowInput, FrameWindowSpec, LatentProbeReport, PadPolicy, PartnerAuditBundleInput,
-    PhysicsLawfulnessScore, ProbeSample, RenderAssetRecord, RenderFrameLabel, RenderSetRecord,
-    RendererIdentity, STANDARD_GRAVITY_MPS2, SubprocessWorkerConfig, SubprocessWorldModel,
-    SyntheticMockWorldModel, TrajectoryPoint, VehicleKinematics, WmDeterminism, WorldModelBackend,
-    WorldModelError, build_partner_audit_bundle, check_renderset, evaluate_suite,
-    fit_clip_grouped_ridge, load_and_verify_bundle, load_scenario_suite, split_samples_by_clip,
-    write_bundle_to_dir,
+    FrameWindowInput, FrameWindowSpec, LatentProbeReport, LoadedWorldModel, PadPolicy,
+    PartnerAuditBundleInput, PhysicsLawfulnessScore, ProbeSample, RenderAssetRecord,
+    RenderFrameLabel, RenderSetRecord, RendererIdentity, STANDARD_GRAVITY_MPS2,
+    SubprocessWorkerConfig, SubprocessWorldModel, SyntheticMockWorldModel, TrajectoryPoint,
+    VehicleKinematics, WmDeterminism, WorldModelBackend, WorldModelError,
+    build_partner_audit_bundle, check_renderset, evaluate_suite, fit_clip_grouped_ridge,
+    load_and_verify_bundle, load_scenario_suite, split_samples_by_clip, write_bundle_to_dir,
 };
 
 use crate::dispatch::{
@@ -245,6 +245,518 @@ fn unique_cli_scratch_dir() -> PathBuf {
     env::temp_dir().join(format!("frob-wm-cli-scratch-{}-{n}", std::process::id()))
 }
 
+/// Bind the local loader's inputs to the admitted identity before executing
+/// checkpoint code. The license record itself is the only unpinned file: hashing
+/// it into its own file table would be circular.
+fn verify_checkpoint_runtime(model: &LoadedWorldModel) -> Result<(), HandlerFault> {
+    let invalid = |detail: &str| {
+        wm_fault(WorldModelError::LicenseUnverified {
+            detail: detail.to_owned(),
+        })
+    };
+    if !model.license.file_digests.contains_key("config.json") {
+        return Err(invalid(
+            "checkpoint config.json must be checksum-pinned in model_license.toml",
+        ));
+    }
+    let mut pending = vec![model.bundle_dir.clone()];
+    while let Some(path) = pending.pop() {
+        let meta = fs::symlink_metadata(&path)
+            .map_err(|_| invalid("cannot inspect checkpoint runtime file"))?;
+        if meta.file_type().is_symlink() {
+            return Err(invalid(
+                "checkpoint runtime files and directories must not be symbolic links",
+            ));
+        }
+        if meta.is_dir() {
+            for entry in fs::read_dir(&path)
+                .map_err(|_| invalid("cannot inspect checkpoint runtime directory"))?
+            {
+                pending.push(
+                    entry
+                        .map_err(|_| invalid("cannot inspect checkpoint runtime entry"))?
+                        .path(),
+                );
+            }
+        } else if meta.is_file() {
+            let relative = path
+                .strip_prefix(&model.bundle_dir)
+                .ok()
+                .and_then(Path::to_str)
+                .ok_or_else(|| invalid("checkpoint runtime names must be relative UTF-8 paths"))?;
+            if relative != "model_license.toml"
+                && !model.license.file_digests.contains_key(relative)
+            {
+                return Err(invalid(
+                    "every checkpoint runtime file, including model_manifest.toml, must be checksum-pinned in model_license.toml",
+                ));
+            }
+        } else {
+            return Err(invalid(
+                "checkpoint runtime entries must be regular files or directories",
+            ));
+        }
+    }
+    let config_bytes = fs::read(model.bundle_dir.join("config.json"))
+        .map_err(|_| invalid("cannot read admitted checkpoint config.json"))?;
+    let config = Tree::parse(&config_bytes)
+        .map_err(|_| invalid("checkpoint config.json must be valid JSON"))?;
+    if let Some(auto_map) = config.get("auto_map") {
+        let entries = auto_map
+            .as_object()
+            .ok_or_else(|| invalid("checkpoint auto_map must be an object"))?;
+        for (_, target) in entries {
+            let targets = target
+                .as_array()
+                .unwrap_or_else(|| std::slice::from_ref(target));
+            if targets
+                .iter()
+                .filter_map(Tree::as_str)
+                .any(|target| target.contains("--"))
+            {
+                return Err(invalid(
+                    "checkpoint auto_map must reference local pinned code, never another repository",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A missing directory denotes explicitly selected synthetic inference, never a
+/// fallback for an unavailable checkpoint.
+#[derive(Debug)]
+struct InferenceModel {
+    model_id: String,
+    spec: FrameWindowSpec,
+    model_weight_id: WeightId,
+    latent_dim: usize,
+    tap_layers: Vec<String>,
+    worker_model_dir: Option<PathBuf>,
+}
+
+fn resolve_inference_model(
+    model_arg: &str,
+    backend_name: &str,
+    pad_policy: PadPolicy,
+) -> Result<InferenceModel, HandlerFault> {
+    if Path::new(model_arg).is_dir() {
+        if backend_name != "track-a" {
+            return Err(bad_arg(
+                "backend",
+                "checkpoint directories require track-a; synthetic inference does not use checkpoint weights",
+            ));
+        }
+        let loaded =
+            load_and_verify_bundle(model_arg, DEFAULT_ADMITTED_LICENSES).map_err(wm_fault)?;
+        if loaded.manifest.backend_hint != "track-a" {
+            return Err(wm_fault(WorldModelError::ManifestCorrupt {
+                detail: "manifest backend_hint must be track-a for checkpoint inference".to_owned(),
+            }));
+        }
+        verify_checkpoint_runtime(&loaded)?;
+        let worker_model_dir = fs::canonicalize(&loaded.bundle_dir).map_err(|_| {
+            wm_fault(WorldModelError::ManifestCorrupt {
+                detail: "cannot resolve admitted model directory".to_owned(),
+            })
+        })?;
+        return Ok(InferenceModel {
+            model_id: loaded.manifest.model_id,
+            spec: FrameWindowSpec {
+                num_frames: loaded.manifest.num_frames,
+                fps_num: loaded.manifest.fps_num,
+                fps_den: loaded.manifest.fps_den,
+                width: loaded.manifest.frame_width,
+                height: loaded.manifest.frame_height,
+                pad_policy,
+            },
+            model_weight_id: loaded.model_weight_id,
+            latent_dim: loaded.manifest.latent_dim,
+            tap_layers: loaded.manifest.tap_layers,
+            worker_model_dir: Some(worker_model_dir),
+        });
+    }
+    // Preserve symbolic aliases on the explicitly selected synthetic backend.
+    // Track A requires a directory except for its explicitly named test fixture.
+    let synthetic_fixture = model_arg == "synthetic"
+        || model_arg
+            .strip_prefix("synthetic:")
+            .is_some_and(|name| !name.is_empty());
+    if backend_name != "synthetic" && !synthetic_fixture {
+        return Err(bad_arg(
+            "model",
+            "track-a requires an admitted local checkpoint directory, or synthetic:<name> for a synthetic fixture",
+        ));
+    }
+    let spec = FrameWindowSpec {
+        num_frames: 16,
+        fps_num: 5,
+        fps_den: 1,
+        width: 8,
+        height: 8,
+        pad_policy,
+    };
+    let latent_dim = 16;
+    let model_weight_id = if backend_name == "synthetic" {
+        SyntheticMockWorldModel::new(spec.clone(), latent_dim)
+            .model_weight_id()
+            .clone()
+    } else {
+        WeightId::from_hex_str(&hash_blob(b"frob.wm.track-a.synthetic/1").to_hex())
+            .map_err(|e| bad_arg("model", &e.to_string()))?
+    };
+    Ok(InferenceModel {
+        model_id: model_arg.to_owned(),
+        spec,
+        model_weight_id,
+        latent_dim,
+        tap_layers: vec!["blocks.11".to_owned()],
+        worker_model_dir: None,
+    })
+}
+
+fn inference_worker_args(worker_script: &Path, model: &InferenceModel) -> Vec<String> {
+    let mut args = vec![
+        worker_script.to_string_lossy().into_owned(),
+        "--mode".to_owned(),
+    ];
+    if let Some(model_dir) = &model.worker_model_dir {
+        args.extend([
+            "nexar-hf".to_owned(),
+            "--model-dir".to_owned(),
+            model_dir.to_string_lossy().into_owned(),
+        ]);
+    } else {
+        args.extend([
+            "synthetic".to_owned(),
+            "--latent-dim".to_owned(),
+            model.latent_dim.to_string(),
+        ]);
+    }
+    args
+}
+
+#[cfg(test)]
+mod inference_admission_tests {
+    use super::*;
+
+    // These are admission fixtures, not learned-model or physical evidence.
+    fn checkpoint(backend_hint: &str, config: &[u8], pin_config: bool) -> PathBuf {
+        let dir = unique_cli_scratch_dir().join("checkpoint");
+        fs::create_dir_all(&dir).unwrap();
+        let manifest = format!(
+            "schema = \"frob.worldmodel/1\"\n\
+             model_id = \"local-admission-fixture\"\n\
+             backend_hint = \"{backend_hint}\"\n\
+             num_frames = 2\nfps_num = 7\nfps_den = 1\n\
+             frame_width = 3\nframe_height = 2\nlatent_dim = 4\n\
+             has_decoder = false\ntap_layers = [\"encoder.features\"]\n\
+             [authorization]\nexecution_authorized = false\n\
+             hardware_safety_signoff = false\nsim_to_real_certified = false\n"
+        );
+        let files = [
+            ("config.json", config),
+            ("model_manifest.toml", manifest.as_bytes()),
+            (
+                "weights.bin",
+                b"synthetic admission fixture; never executed".as_slice(),
+            ),
+        ];
+        let mut license = String::from(
+            "model_id = \"local-admission-fixture\"\nlicense_id = \"MIT\"\n\
+             commercial_ok = true\nredistribution_ok = true\n\
+             source_ref = \"local-synthetic-test\"\n[files]\n",
+        );
+        for (name, bytes) in files {
+            fs::write(dir.join(name), bytes).unwrap();
+            if name != "config.json" || pin_config {
+                let digest = frob_weights::domain_hash_hex("frob.wm.file/1", bytes);
+                license.push_str(&format!("\"{name}\" = \"{digest}\"\n"));
+            }
+        }
+        fs::write(dir.join("model_license.toml"), license).unwrap();
+        dir
+    }
+
+    fn resolve(dir: &Path, backend: &str) -> Result<InferenceModel, HandlerFault> {
+        resolve_inference_model(dir.to_str().unwrap(), backend, PadPolicy::RefuseShort)
+    }
+
+    fn refusal_code(fault: HandlerFault) -> String {
+        match fault {
+            HandlerFault::Refused { code, .. } => code,
+            other => panic!("expected domain refusal, observed {other:?}"),
+        }
+    }
+
+    #[test]
+    fn admitted_checkpoint_selects_live_worker_and_manifest_contract() {
+        let dir = checkpoint("track-a", b"{}", true);
+        let model = resolve(&dir, "track-a").unwrap();
+        let admitted = load_and_verify_bundle(&dir, DEFAULT_ADMITTED_LICENSES).unwrap();
+        assert_eq!(model.model_weight_id, admitted.model_weight_id);
+        assert_eq!(model.spec.num_frames, 2);
+        assert_eq!((model.spec.fps_num, model.spec.fps_den), (7, 1));
+        assert_eq!((model.spec.width, model.spec.height), (3, 2));
+        assert_eq!(model.tap_layers, ["encoder.features"]);
+        let args = inference_worker_args(Path::new("worker.py"), &model);
+        assert_eq!(
+            args,
+            vec![
+                "worker.py".to_owned(),
+                "--mode".to_owned(),
+                "nexar-hf".to_owned(),
+                "--model-dir".to_owned(),
+                fs::canonicalize(dir).unwrap().to_str().unwrap().to_owned()
+            ]
+        );
+    }
+
+    #[test]
+    fn checkpoints_cannot_be_relabelled_as_synthetic_inference() {
+        let dir = checkpoint("track-a", b"{}", true);
+        assert_eq!(
+            refusal_code(resolve(&dir, "synthetic").unwrap_err()),
+            "FROB-REF-802"
+        );
+        let mismatched = checkpoint("track-b", b"{}", true);
+        assert_eq!(
+            refusal_code(resolve(&mismatched, "track-a").unwrap_err()),
+            "FROB-REF-512"
+        );
+    }
+
+    #[test]
+    fn live_checkpoint_refuses_unpinned_configuration_or_runtime_code() {
+        let unpinned_config = checkpoint("track-a", b"{}", false);
+        assert_eq!(
+            refusal_code(resolve(&unpinned_config, "track-a").unwrap_err()),
+            "FROB-REF-511"
+        );
+        let unpinned_code = checkpoint("track-a", b"{}", true);
+        fs::write(unpinned_code.join("modeling.py"), b"# unpinned code\n").unwrap();
+        assert_eq!(
+            refusal_code(resolve(&unpinned_code, "track-a").unwrap_err()),
+            "FROB-REF-511"
+        );
+    }
+
+    #[test]
+    fn live_checkpoint_refuses_external_auto_map_code() {
+        let dir = checkpoint(
+            "track-a",
+            br#"{"auto_map":{"AutoModel":"external/repository--modeling.Model"}}"#,
+            true,
+        );
+        assert_eq!(
+            refusal_code(resolve(&dir, "track-a").unwrap_err()),
+            "FROB-REF-511"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn live_checkpoint_refuses_symlinked_runtime_inputs() {
+        let dir = checkpoint("track-a", b"{}", true);
+        std::os::unix::fs::symlink("weights.bin", dir.join("extra.safetensors")).unwrap();
+        assert_eq!(
+            refusal_code(resolve(&dir, "track-a").unwrap_err()),
+            "FROB-REF-511"
+        );
+    }
+
+    #[test]
+    fn symbolic_model_cannot_silently_select_a_synthetic_track_a_worker() {
+        assert_eq!(
+            refusal_code(
+                resolve_inference_model("nexar-1b", "track-a", PadPolicy::RefuseShort).unwrap_err()
+            ),
+            "FROB-REF-802"
+        );
+        let fixture =
+            resolve_inference_model("synthetic:protocol", "track-a", PadPolicy::RefuseShort)
+                .unwrap();
+        assert_eq!(
+            inference_worker_args(Path::new("worker.py"), &fixture),
+            ["worker.py", "--mode", "synthetic", "--latent-dim", "16"]
+        );
+        let alias =
+            resolve_inference_model("nexar-1b", "synthetic", PadPolicy::RefuseShort).unwrap();
+        let actual = SyntheticMockWorldModel::new(alias.spec, alias.latent_dim);
+        assert_eq!(&alias.model_weight_id, actual.model_weight_id());
+    }
+
+    fn infer_request(args: Vec<(&str, Tree)>) -> crate::dispatch::WireEnvelope {
+        use crate::dispatch::{Dispatch, Frame, InProcess, InputSchema, Pipeline, Request};
+        use crate::envelope::embedded_registry;
+        use crate::registry::{VERBS, lookup, lookup_schema};
+
+        let registry = embedded_registry().unwrap();
+        let entry = lookup("wm.infer").unwrap();
+        let raw = lookup_schema(entry.input_schema.as_str()).unwrap();
+        let merged = entry.input_schema_with_common_fields_json(raw).unwrap();
+        let mut schemas = BTreeMap::new();
+        schemas.insert(
+            "wm.infer".to_owned(),
+            InputSchema::compile_for(entry, &merged, registry).unwrap(),
+        );
+        let runner = InProcess::new(
+            Pipeline::new(VERBS.to_vec(), schemas, registry.clone()),
+            crate::handlers::handler_table(),
+        );
+        let mut args: Vec<_> = args
+            .into_iter()
+            .map(|(name, value)| (name.to_owned(), value))
+            .collect();
+        args.push((
+            "idempotency_key".to_owned(),
+            Tree::Str("wm-infer-regression".to_owned()),
+        ));
+        let request = Request::new("wm.infer", Tree::Obj(args));
+        let cx = DispatchCx::new();
+        let mut stream = runner.submit(&cx, &request).unwrap();
+        loop {
+            match stream.next_frame(&cx).unwrap().expect("terminal envelope") {
+                Frame::Envelope(answer) => return answer,
+                Frame::Progress(_) => {}
+            }
+        }
+    }
+
+    fn clip_file(bytes: &[u8]) -> PathBuf {
+        let dir = unique_cli_scratch_dir();
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("clip.json");
+        fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    #[test]
+    fn synthetic_dispatch_reports_actual_mock_identity_and_provenance() {
+        let clip = clip_file(br#"{"dataset_scope":"synthetic","frame_count":16,"frame_dim":4}"#);
+        let answer = infer_request(vec![
+            ("model", Tree::Str("nexar-1b".to_owned())),
+            ("backend", Tree::Str("synthetic".to_owned())),
+            ("clip", Tree::Str(clip.to_str().unwrap().to_owned())),
+        ]);
+        assert_eq!(answer.exit().code(), 0, "{}", answer.as_str());
+        let result = answer.tree().get("result").unwrap();
+        let model =
+            resolve_inference_model("nexar-1b", "synthetic", PadPolicy::RefuseShort).unwrap();
+        assert_eq!(
+            result.get("model_weight_id").and_then(Tree::as_str),
+            Some(model.model_weight_id.as_str())
+        );
+        assert_eq!(
+            result.get("synthetic_label").and_then(Tree::as_bool),
+            Some(true)
+        );
+        assert_eq!(
+            result.get("padded_window").and_then(Tree::as_bool),
+            Some(false)
+        );
+        assert_eq!(
+            result.get("determinism_class").and_then(Tree::as_str),
+            Some("D0")
+        );
+    }
+
+    #[test]
+    fn checkpoint_dispatch_requires_real_frames_and_declared_taps() {
+        let dir = checkpoint("track-a", b"{}", true);
+        let clip = clip_file(br#"{"dataset_scope":"public","frame_count":2,"frame_dim":4}"#);
+        let args = vec![
+            ("model", Tree::Str(dir.to_str().unwrap().to_owned())),
+            ("backend", Tree::Str("track-a".to_owned())),
+            ("clip", Tree::Str(clip.to_str().unwrap().to_owned())),
+        ];
+        let answer = infer_request(args.clone());
+        assert_eq!(
+            answer.refusal_code(),
+            Some("FROB-REF-802"),
+            "{}",
+            answer.as_str()
+        );
+        assert!(answer.as_str().contains("explicit frames"));
+        let mut wrong_tap = args;
+        wrong_tap.push(("tap_layers", Tree::Str("guessed.layer".to_owned())));
+        let answer = infer_request(wrong_tap);
+        assert_eq!(answer.refusal_code(), Some("FROB-REF-802"));
+        assert!(answer.as_str().contains("not declared"));
+    }
+
+    #[test]
+    fn non_synthetic_datasets_do_not_receive_generated_frame_fixtures() {
+        let clip =
+            clip_file(br#"{"dataset_scope":"private:dashcam","frame_count":16,"frame_dim":4}"#);
+        let answer = infer_request(vec![
+            ("model", Tree::Str("fixture".to_owned())),
+            ("backend", Tree::Str("synthetic".to_owned())),
+            ("clip", Tree::Str(clip.to_str().unwrap().to_owned())),
+        ]);
+        assert_eq!(answer.refusal_code(), Some("FROB-REF-802"));
+        assert!(answer.as_str().contains("explicit frames"));
+    }
+
+    #[test]
+    fn track_a_synthetic_dispatch_preserves_provenance_on_cache_hits() {
+        let clip = clip_file(br#"{"dataset_scope":"synthetic","frame_count":16,"frame_dim":4}"#);
+        let cache = unique_cli_scratch_dir().join("cache");
+        let request = |seed: &str| {
+            infer_request(vec![
+                ("model", Tree::Str("synthetic:worker-protocol".to_owned())),
+                ("backend", Tree::Str("track-a".to_owned())),
+                ("clip", Tree::Str(clip.to_str().unwrap().to_owned())),
+                ("cache_dir", Tree::Str(cache.to_str().unwrap().to_owned())),
+                ("seed", Tree::Str(seed.to_owned())),
+            ])
+        };
+        let first = request("7");
+        let second = request("7");
+        for answer in [&first, &second] {
+            assert_eq!(answer.exit().code(), 0, "{}", answer.as_str());
+            assert_eq!(
+                answer
+                    .tree()
+                    .get("result")
+                    .unwrap()
+                    .get("synthetic_label")
+                    .and_then(Tree::as_bool),
+                Some(true)
+            );
+        }
+        let first = first.tree().get("result").unwrap();
+        let second = second.tree().get("result").unwrap();
+        assert_eq!(first.get("cache_hit").and_then(Tree::as_bool), Some(false));
+        assert_eq!(second.get("cache_hit").and_then(Tree::as_bool), Some(true));
+        for field in [
+            "predicted_speed_mps",
+            "collision_risk_prob",
+            "latent_cache_key",
+            "model_weight_id",
+            "tapped_layers",
+        ] {
+            assert_eq!(first.get(field), second.get(field), "cache changed {field}");
+        }
+        let different_seed = request("8");
+        assert_eq!(
+            different_seed.exit().code(),
+            0,
+            "{}",
+            different_seed.as_str()
+        );
+        let different_seed = different_seed.tree().get("result").unwrap();
+        assert_eq!(
+            different_seed.get("cache_hit").and_then(Tree::as_bool),
+            Some(false)
+        );
+        assert_ne!(
+            first.get("latent_cache_key"),
+            different_seed.get("latent_cache_key")
+        );
+    }
+}
+
 fn load(
     cx: &DispatchCx,
     req: &ResolvedRequest,
@@ -324,18 +836,6 @@ fn infer(
             ));
         }
     };
-    let tap_layers: Vec<String> = req
-        .args
-        .get("tap_layers")
-        .and_then(Tree::as_str)
-        .map(|s| {
-            s.split(',')
-                .map(str::trim)
-                .filter(|t| !t.is_empty())
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_else(|| vec!["blocks.11".to_owned()]);
 
     match backend_name {
         "synthetic" | "track-a" => {}
@@ -348,36 +848,30 @@ fn infer(
         }
     }
 
-    let (model_id, spec, model_weight_id, latent_dim) = if Path::new(model_arg).is_dir() {
-        let loaded =
-            load_and_verify_bundle(model_arg, DEFAULT_ADMITTED_LICENSES).map_err(wm_fault)?;
-        let spec = FrameWindowSpec {
-            num_frames: loaded.manifest.num_frames,
-            fps_num: loaded.manifest.fps_num,
-            fps_den: loaded.manifest.fps_den,
-            width: loaded.manifest.frame_width,
-            height: loaded.manifest.frame_height,
-            pad_policy,
-        };
-        (
-            loaded.manifest.model_id,
-            spec,
-            loaded.model_weight_id,
-            loaded.manifest.latent_dim,
-        )
-    } else {
-        let wid = WeightId::from_hex_str(&hash_blob(model_arg.as_bytes()).to_hex())
-            .map_err(|e| bad_arg("model", &e.to_string()))?;
-        let spec = FrameWindowSpec {
-            num_frames: 16,
-            fps_num: 5,
-            fps_den: 1,
-            width: 8,
-            height: 8,
-            pad_policy,
-        };
-        (model_arg.to_owned(), spec, wid, 16)
-    };
+    let model = resolve_inference_model(model_arg, backend_name, pad_policy)?;
+    let synthetic = model.worker_model_dir.is_none();
+    let tap_layers = req
+        .args
+        .get("tap_layers")
+        .and_then(Tree::as_str)
+        .map(|s| {
+            s.split(',')
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_else(|| model.tap_layers.clone());
+    if !synthetic
+        && tap_layers
+            .iter()
+            .any(|layer| !model.tap_layers.contains(layer))
+    {
+        return Err(bad_arg(
+            "tap_layers",
+            "requested tap is not declared by the admitted manifest",
+        ));
+    }
 
     let clip_doc = load_json_tree(clip_path, "clip")?;
     let clip_id = clip_doc
@@ -394,12 +888,12 @@ fn infer(
         .get("fps_num")
         .and_then(Tree::as_int53)
         .and_then(|v| u32::try_from(v).ok())
-        .unwrap_or(spec.fps_num);
+        .unwrap_or(model.spec.fps_num);
     let fps_den = clip_doc
         .get("fps_den")
         .and_then(Tree::as_int53)
         .and_then(|v| u32::try_from(v).ok())
-        .unwrap_or(spec.fps_den);
+        .unwrap_or(model.spec.fps_den);
     const MAX_SYNTHETIC_FRAME_ELEMS: usize = 1_000_000;
     let frames: Vec<Vec<f64>> = if let Some(frames_node) = clip_doc.get("frames") {
         let arr = frames_node
@@ -422,16 +916,22 @@ fn infer(
         }
         parsed
     } else {
+        if !synthetic || scope != DatasetScope::Synthetic {
+            return Err(bad_arg(
+                "clip",
+                "explicit frames are required for checkpoint inference and non-synthetic datasets",
+            ));
+        }
         let frame_count = clip_doc
             .get("frame_count")
             .and_then(Tree::as_int53)
             .and_then(|v| usize::try_from(v).ok())
-            .unwrap_or(spec.num_frames);
+            .unwrap_or(model.spec.num_frames);
         let frame_dim = clip_doc
             .get("frame_dim")
             .and_then(Tree::as_int53)
             .and_then(|v| usize::try_from(v).ok())
-            .unwrap_or(latent_dim.max(8));
+            .unwrap_or(model.latent_dim.max(8));
         if frame_count
             .checked_mul(frame_dim)
             .is_none_or(|n| n > MAX_SYNTHETIC_FRAME_ELEMS)
@@ -468,15 +968,11 @@ fn infer(
         let scratch_dir = unique_cli_scratch_dir();
         let cfg = SubprocessWorkerConfig {
             program: "python3".to_owned(),
-            args: vec![
-                worker_script.to_string_lossy().into_owned(),
-                "--mode".to_owned(),
-                "synthetic".to_owned(),
-            ],
-            model_weight_id,
-            window_spec: spec,
+            args: inference_worker_args(&worker_script, &model),
+            model_weight_id: model.model_weight_id.clone(),
+            window_spec: model.spec.clone(),
             scratch_dir,
-            watchdog_timeout_ms: 15_000,
+            watchdog_timeout_ms: if synthetic { 15_000 } else { 300_000 },
             verify_d2_tolerance: Some(1e-5),
         };
         let worker = SubprocessWorldModel::new(cfg, cache_dir).map_err(wm_fault)?;
@@ -484,13 +980,29 @@ fn infer(
             .infer_window(&clip, &tap_layers, seed)
             .map_err(wm_fault)?
     } else {
-        let backend = SyntheticMockWorldModel::new(spec, latent_dim);
+        let backend = SyntheticMockWorldModel::new(model.spec, model.latent_dim);
         backend
             .infer_window(&clip, &tap_layers, seed)
             .map_err(wm_fault)?
     };
 
     let det_str = output.determinism.as_str();
+    if output.synthetic_label != synthetic || output.model_weight_id != model.model_weight_id {
+        return Err(wm_fault(WorldModelError::WorkerFault {
+            detail: "inference result does not match the selected model identity and mode"
+                .to_owned(),
+        }));
+    }
+    let speed_mps = output.speed_mps.ok_or_else(|| {
+        wm_fault(WorldModelError::WorkerFault {
+            detail: "inference response omitted required scalar speed head".to_owned(),
+        })
+    })?;
+    let collision_risk = output.collision_risk.ok_or_else(|| {
+        wm_fault(WorldModelError::WorkerFault {
+            detail: "inference response omitted required scalar collision-risk head".to_owned(),
+        })
+    })?;
     let det_class = match output.determinism {
         WmDeterminism::D0 => DetClass::D0Exact,
         WmDeterminism::D2 => DetClass::D2PerBackend,
@@ -500,17 +1012,19 @@ fn infer(
         .unwrap_or_default();
 
     let body = object([
-        ("model_id", Tree::Str(model_id)),
+        ("model_id", Tree::Str(model.model_id)),
+        (
+            "model_weight_id",
+            Tree::Str(output.model_weight_id.as_str().to_owned()),
+        ),
         ("backend", Tree::Str(backend_name.to_owned())),
+        ("synthetic_label", Tree::Bool(output.synthetic_label)),
+        ("cache_hit", Tree::Bool(output.cache_hit)),
+        ("latent_cache_key", Tree::Str(output.latent_cache_key_hex)),
+        ("padded_window", Tree::Bool(output.padded_window)),
         ("clip_digest", Tree::Str(output.clip_digest_hex)),
-        (
-            "predicted_speed_mps",
-            num_f64(output.speed_mps.unwrap_or(0.0))?,
-        ),
-        (
-            "collision_risk_prob",
-            num_f64(output.collision_risk.unwrap_or(0.0))?,
-        ),
+        ("predicted_speed_mps", num_f64(speed_mps)?),
+        ("collision_risk_prob", num_f64(collision_risk)?),
         (
             "waypoint_count",
             Tree::Num(output.ego_path_xy.len().to_string()),
@@ -1666,5 +2180,5 @@ fn rollout(
         ("hardware_safety_signoff", Tree::Bool(false)),
         ("sim_to_real_certified", Tree::Bool(false)),
     ]);
-    completed_envelope("wm.rollout", &body, DetClass::D2Repeat)
+    completed_envelope("wm.rollout", &body, DetClass::D2PerBackend)
 }

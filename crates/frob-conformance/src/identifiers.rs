@@ -913,6 +913,18 @@ pub fn extract_registry_records(
             let Some(Value::Str(id)) = tbl.get(id_key) else {
                 continue;
             };
+            if id.is_empty()
+                && matches!(
+                    registry_path,
+                    "crates/frob-conformance/registry/known_answers.toml"
+                        | "crates/frob-conformance/registry/counterexamples.toml"
+                )
+                && matches!(tbl.get("slug"), Some(Value::Str(s)) if !s.trim().is_empty())
+            {
+                // Unnumbered provisional-slug row (N38a-12 / N38b-05): exempt from
+                // numbered-series pattern checks until its owning chapter block lands.
+                continue;
+            }
             let has_amendment = table_has_amendment(tbl);
             let defining_digest = compute_defining_digest(tbl, id_key, defining_keys);
             records.insert(

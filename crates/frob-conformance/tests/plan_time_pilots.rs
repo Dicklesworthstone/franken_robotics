@@ -167,7 +167,16 @@ fn twenty_seed_records() {
             .iter()
             .find_map(|&(id, owner)| (id == rec.id).then_some(owner))
             .expect("canonical owner exists");
-        assert_eq!(rec.status, PilotStatus::Registered);
+        if rec.results.is_empty() {
+            assert_eq!(rec.status, PilotStatus::Registered);
+        } else {
+            assert!(
+                matches!(rec.status, PilotStatus::Reproduced | PilotStatus::Differs),
+                "{} with appended results must derive reproduced or differs, got {:?}",
+                rec.id,
+                rec.status
+            );
+        }
         assert_eq!(rec.synthetic, Some(true));
         assert_eq!(rec.rerun_owner.as_deref(), Some(expected_owner));
         assert_eq!(rec.rerun_owners, vec![expected_owner.to_owned()]);
@@ -1153,15 +1162,32 @@ fn completeness_all_twenty_and_header_disclaimer() {
     let (root, mut reg) = load_live_register();
     let scratch = scratch_dir("complete_20");
 
-    // Before any re-run, requiring all 20 fails naming all 20.
-    let initial = check_plan_time_ledger(&reg, &root, true).expect("check initial");
-    assert!(!initial.is_ok());
-    assert_eq!(initial.missing_reruns.len(), 20);
-    assert!(!initial.gate_gaunt_08_rerun_clause_met);
+    // With all results cleared (seed baseline), requiring all 20 fails naming all 20.
+    let mut seed_reg = reg.clone();
+    for id in PLAN_TIME_TWENTY_IDS {
+        seed_reg.get_mut(id).expect("row").results.clear();
+    }
+    let seed_initial = check_plan_time_ledger(&seed_reg, &root, true).expect("check seed");
+    assert!(!seed_initial.is_ok());
+    assert_eq!(seed_initial.missing_reruns.len(), 20);
+    assert!(!seed_initial.gate_gaunt_08_rerun_clause_met);
 
-    // Append reproducing results for all 20 plan-time rows (leaving S4 not-run).
+    // Live ledger has 20 total tracked rows (reproduced + not_run == 20, 0 differing).
+    let initial = check_plan_time_ledger(&reg, &root, false).expect("check live initial");
+    assert!(
+        initial.is_ok(),
+        "live ledger must be valid: {:?}",
+        initial.findings
+    );
+    assert_eq!(initial.differing_count, 0);
+    assert_eq!(initial.reproduced_count + initial.not_run_count, 20);
+
+    // Append reproducing results for any remaining not-run plan-time rows (leaving S4 not-run).
     for id in PLAN_TIME_TWENTY_IDS {
         let rec_clone = reg.get(id).expect("row").clone();
+        if !rec_clone.results.is_empty() {
+            continue;
+        }
         let (rev, dig) = if rec_clone
             .bundle_receipt
             .as_deref()

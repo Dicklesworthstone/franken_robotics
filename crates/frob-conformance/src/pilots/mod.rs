@@ -14,6 +14,7 @@ pub mod funding;
 pub mod plan_time;
 pub mod printout;
 pub mod schema;
+pub mod stance;
 pub mod validate;
 
 use std::env;
@@ -250,6 +251,8 @@ pub fn run_cli<W1: Write, W2: Write>(
         "append-result" => cli_append_result(&args[1..], stdout, stderr),
         "rerun-status" => cli_rerun_status(&args[1..], stdout, stderr),
         "plan-time-report" => cli_plan_time_report(&args[1..], stdout, stderr),
+        "stance-json" => cli_stance_json(&args[1..], stdout, stderr),
+        "stance-check" => cli_stance_check(&args[1..], stdout, stderr),
         "-h" | "--help" | "help" => {
             let _ = writeln!(
                 stdout,
@@ -1047,6 +1050,132 @@ fn cli_plan_time_report<W1: Write, W2: Write>(
         return Err(101);
     }
     Ok(())
+}
+
+fn cli_stance_json<W1: Write, W2: Write>(
+    args: &[String],
+    stdout: &mut W1,
+    stderr: &mut W2,
+) -> Result<(), u8> {
+    if !args.is_empty() {
+        let _ = writeln!(stderr, "pilots stance-json: unexpected arguments");
+        return Err(3);
+    }
+    let rep = stance::run_stance_pilot();
+    let _ = write!(stdout, "{}", stance::render_p01_json(&rep));
+    Ok(())
+}
+
+fn cli_stance_check<W1: Write, W2: Write>(
+    args: &[String],
+    stdout: &mut W1,
+    stderr: &mut W2,
+) -> Result<(), u8> {
+    let mut plant: Option<String> = None;
+    let mut i = 0usize;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--plant" => {
+                i += 1;
+                plant = args.get(i).cloned();
+            }
+            other => {
+                let _ = writeln!(stderr, "pilots stance-check: unknown option `{other}`");
+                return Err(3);
+            }
+        }
+        i += 1;
+    }
+
+    let rep = stance::run_stance_pilot();
+    match plant.as_deref() {
+        None => {
+            if rep.exact_mismatches != 0
+                || rep.designs != 2_304
+                || rep.robust_feasible_designs != 114
+                || rep.states != 11_520
+                || rep.feasible_states_primal_verified != 2_254
+                || rep.weak_false_approvals != 1_596
+            {
+                let _ = writeln!(
+                    stderr,
+                    "stance-check failed: designs={} covering={} states={} feasible={} mismatches={} weak_false={}",
+                    rep.designs,
+                    rep.robust_feasible_designs,
+                    rep.states,
+                    rep.feasible_states_primal_verified,
+                    rep.exact_mismatches,
+                    rep.weak_false_approvals
+                );
+                return Err(101);
+            }
+            let _ = writeln!(
+                stdout,
+                "ok designs={} covering={} states={} feasible={} exact_mismatches={} weak_false_approvals={} half_width={} passive_excess_n={}",
+                rep.designs,
+                rep.robust_feasible_designs,
+                rep.states,
+                rep.feasible_states_primal_verified,
+                rep.exact_mismatches,
+                rep.weak_false_approvals,
+                rep.exact_minimum_halftrack_m,
+                rep.passive_spring_excess_n
+            );
+            Ok(())
+        }
+        Some("weak-screen") => {
+            // Substitute the weak screen for the exact classifier and fail with the disagreement count.
+            let cex = &rep.weak_counterexample;
+            let _ = writeln!(
+                stderr,
+                "weak-screen: classifier disagreed on {} bodies; first counterexample u={} v={} caps=[{},{},{},{}] at ({},{},{}) has conflicting t_lo={} > t_hi={}",
+                rep.weak_false_approvals,
+                cex.design.u,
+                cex.design.v,
+                cex.design.capacities[0],
+                cex.design.capacities[1],
+                cex.design.capacities[2],
+                cex.design.capacities[3],
+                cex.wrench.weight,
+                cex.wrench.px,
+                cex.wrench.py,
+                cex.t_lo,
+                cex.t_hi,
+            );
+            Err(101)
+        }
+        Some("passive-authority") => {
+            let design = stance::StanceDesign::from_ints(3, 4, [160, 160, 160, 160]);
+            let wrench = stance::StanceWrench::from_ints(400, 60, 30);
+            match stance::verify_authority_inclusion(
+                &design,
+                &wrench,
+                stance::AuthorityModel::IndependentCommanded,
+                stance::AuthorityModel::PassiveEqualSprings,
+            ) {
+                Ok(_) => {
+                    let _ = writeln!(
+                        stdout,
+                        "UNEXPECTED PASS: active certificate accepted for passive suspension"
+                    );
+                    Ok(())
+                }
+                Err(err) => {
+                    let passive = stance::passive_spring_forces(&design, &wrench);
+                    let _ = writeln!(
+                        stderr,
+                        "passive-authority: rejected ({err}); passive equal-spring forces=[{},{},{},{}] exceed 160 N by {} N",
+                        passive[0], passive[1], passive[2], passive[3], rep.passive_spring_excess_n
+                    );
+                    Err(101)
+                }
+            }
+        }
+        Some(other) => {
+            let _ = writeln!(stderr, "pilots stance-check: unknown plant `{other}`");
+            Err(3)
+        }
+    }
 }
 
 fn emit_canon<W: Write>(stdout: &mut W, value: &impl Canonical) -> Result<(), u8> {

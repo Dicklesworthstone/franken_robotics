@@ -305,3 +305,29 @@ feature = "nc-0430"
 due = "M0"
 permanent = true
 state = "obligation"
+
+[[control]]
+id = "NC-0431"
+seed = "GATE-GAUNT-08"
+gate = ["GATE-GAUNT-08"]
+kind = "planted-input"
+target = "frob-conformance::pilots::stance::weak_screen_covers_mission"
+defect = "weak support-polygon plus total-capacity screen substituted for the exact stance classifier on the 2,304-body validation grid"
+expect = "weak screen falsely accepts 1,596 bodies (first counterexample u=v=2, capacities [80,80,80,160] N at (400,60,30) where exact bounds conflict t_lo=180 > t_hi=80) and fails exact agreement"
+fixture = "fixtures/pilots/nc_0431_stance_weak_screen.toml"
+removed_check = "per-foot capacity interval and zonotope facet-support equilibrium constraints"
+due = "M0"
+state = "runnable"
+
+[[control]]
+id = "NC-0432"
+seed = "GATE-GAUNT-08"
+gate = ["GATE-GAUNT-08"]
+kind = "planted-input"
+target = "frob-conformance::pilots::stance::verify_authority_inclusion"
+defect = "active independent-commanded inclusion certificate at b = 1/4 m offered as proof of feasibility for an equal-spring passive suspension"
+expect = "verify_authority_inclusion rejects the authority mismatch and direct passive solve reports 175 N > 160 N rating (15 N excess) on foot ++"
+fixture = "fixtures/pilots/nc_0432_stance_passive_authority.toml"
+removed_check = "authority-model match and planar spring compatibility equation f_++ + f_-- = f_+- + f_-+"
+due = "M0"
+state = "runnable"

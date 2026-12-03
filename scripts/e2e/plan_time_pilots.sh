@@ -84,7 +84,10 @@ e2e_cmd --name "live_plan_time_report_json" -- \
   "${PILOTS_BIN}" plan-time-report --check-complete --cross --json --root "${E2E_REPO_ROOT}"
 e2e_assert_eq "live_plan_time_report_json_exit" "${E2E_LAST_EXIT}" "0"
 e2e_assert_json "live_plan_time_ok" "/ok" "true"
-e2e_assert_json "live_plan_time_not_run_seed" "/not_run" "20"
+e2e_assert_json "live_plan_time_differing_zero" "/differing" "0"
+_live_repro="$(e2e_get /reproduced)"
+_live_not_run="$(e2e_get /not_run)"
+e2e_assert_eq "live_plan_time_total_twenty" "$(( ${_live_repro:-0} + ${_live_not_run:-0} ))" "20"
 
 # ---------------------------------------------------------------------------
 # Step 2: Prepare scratch registry and result payloads for PILOT-PT-01..20

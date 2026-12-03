@@ -1,19 +1,3 @@
-# FrankenRobotics pilot register (schema frob.gauntlet.pilot/1).
-#
-# Owned by frob-conformance (N38a-09, GATE-GAUNT-08, §38.5).
-# One file, one schema (`frob.gauntlet.pilot/1`; the superseded `frob.pilot/1`
-# name is rejected). Written strictly in the `frob-core::registry::toml` subset.
-#
-# Convention 15 (register rule): a pilot's script exits 0 when its measurement
-# was made and its record written whichever status the record carries, and
-# non-zero only when a step could not run, a sanity assertion failed, or a
-# negative control was not caught; the record's status, not the script's exit
-# code, carries the verdict.
-#
-# Plan-time ledger records arrive with N38a-10; per-mechanism pilots arrive
-# with their owning pilot beads. Identifiers are append-only, never reused or
-# deleted.
-
 schema = "frob.gauntlet.pilot/1"
 
 [[pilot]]
@@ -46,15 +30,6 @@ limits = ["sigma_z = 0.005 m and static baseline 2/640 (variation 0.002206) are 
 receipt = "blake3:1c8f448c108970197ea912e967ef99fd05f6c4688ef7cb81ceee3d638c16a28c"
 synthetic = false
 
-
-# ==============================================================================
-# Plan-time pilot ledger (N38a-10, §38.5, GATE-GAUNT-08, Appendix H.5)
-# Twenty recorded plan-time pilots (PILOT-PT-01..20) + four supplementary
-# records (PILOT-PT-S1..S4). All seeded with status = "registered", synthetic = true.
-# Three common limits live on SRC-REC-05 in registries/sources.toml (NAB-15) and are
-# copied verbatim into every appended [[pilot.result]] alongside limits_extra.
-# ==============================================================================
-
 [[pilot]]
 id = "PILOT-PT-01"
 mechanism = "plan-time pilot 01: Static stance family"
@@ -70,7 +45,7 @@ ceiling = { statement = "The family query is sound; it has no speed advantage ov
 fallback = { ships = "reopen supported hypothesis through append-only register and block citing gates until reconciled", tier = "S", kill_gate = "GATE-GAUNT-08" }
 cost = { cpu_core_h = "0.05", gpu_h = "0", wall_h = "0.05", envelope = "E0" }
 tool = { name = "SRC-REC-05:mor/repro/P01-inverse.py", pin = "a635b91", site = "host" }
-status = "registered"
+status = "reproduced"
 plan_time = true
 set = "§38.5"
 synthetic = true
@@ -92,6 +67,44 @@ expected = [
   { name = "weak_screen_false_accepts", value = "1596", kind = "exact", unit = "bodies", source_ref = "SRC-CHK-01:weak_screen_false_accepts" }
 ]
 
+[[pilot.result]]
+date = "2026-12-02"
+ledger_seq = "0002"
+protocol_blake3 = "blake3:ed743954eb706a14fdf3a3bd68ad93b94a2be8b3befcd83def05f9db0dc28a83"
+site = "host"
+environment = "Darwin-arm64; CPython 3.15.0; SciPy 1.18.1; NumPy 2.5.4; Rust frob-conformance pilots::stance D0"
+commands = ["git show a635b91:planning/astra-10x-reproduction.zip", "python3 -B -s verify.py --all", "python3 -B -I mor/repro/P01-inverse.py", "cargo test -p frob-conformance --lib pilots::stance -- --nocapture"]
+values = [{ name = "states_agreed", observed = "11520", expected = "11520", kind = "exact" }, { name = "states_total", observed = "11520", expected = "11520", kind = "exact" }, { name = "feasible_allocations", observed = "2254", expected = "2254", kind = "exact" }, { name = "bodies_covering_mission", observed = "114", expected = "114", kind = "exact" }, { name = "bodies_total", observed = "2304", expected = "2304", kind = "exact" }, { name = "solver_spot_checks_agreed", observed = "102", expected = "102", kind = "exact" }, { name = "solver_spot_checks_total", observed = "102", expected = "102", kind = "exact" }, { name = "half_width", observed = "3/14", expected = "3/14", kind = "exact" }, { name = "weak_screen_false_accepts", observed = "1596", expected = "1596", kind = "exact" }]
+verdict = "reproduced"
+limits = ["None used FrankenSim dynamics, FrankenSim contact or a real sensor pipeline. The analytic pilots used small CPU programs and conventional solvers; the native runs executed one scalar decision kernel; the planar sill pilots used their own law and scorer. No hypothesis of the program was tested by running FrankenRobotics code, because none existed.", "Every pilot's strong baseline tied or won. A lifted linear program tied the projection; a programmed expert tied the probe generator and direct measurement beat both on the withheld law; exact Bayes tied the sensor calculation; a scenario tree tied the docking family; a dependency graph tied the receipt; quantifier elimination produced the pusher answers (8 of 12 queries directly). What survives is an interface and a discipline, not a speed claim.", "No physical claim follows. The material laws are artificial, the loads stipulated, the plants scalar or planar.", "The integrated interface remains a hypothesis: the pilots establish that individual witness types can be computed; none runs a combined agent interface, certifies an acquired physical capability, or measures authoring cost."]
+receipt = "blake3:b9aa508e3db160c7b757aa0e5390c330a5de8f4c73448660128420d5fd0b0b01"
+synthetic = true
+bead = "BD-042"
+commit = "065e3bb7"
+hardware_fingerprint = "Darwin-arm64"
+seed = ""
+archive_revision = "a635b91"
+archive_digest = "0326e89d76b88a2aa7d198d53556f80ab131fe5a902113dd37f7f32e93b09a4f"
+
+[[pilot.result]]
+date = "2026-12-02"
+ledger_seq = "0003"
+protocol_blake3 = "blake3:ed743954eb706a14fdf3a3bd68ad93b94a2be8b3befcd83def05f9db0dc28a83"
+site = "host"
+environment = "Darwin-arm64; CPython 3.15.0; SciPy 1.18.1; NumPy 2.5.4; Rust frob-conformance pilots::stance D0"
+commands = ["python3 -B -s verify.py --all", "python3 -B -I mor/repro/P01-inverse.py", "cargo test -p frob-conformance --lib pilots::stance -- --nocapture"]
+values = [{ name = "states_agreed", observed = "11520", expected = "11520", kind = "exact" }, { name = "states_total", observed = "11520", expected = "11520", kind = "exact" }, { name = "feasible_allocations", observed = "2254", expected = "2254", kind = "exact" }, { name = "bodies_covering_mission", observed = "114", expected = "114", kind = "exact" }, { name = "bodies_total", observed = "2304", expected = "2304", kind = "exact" }, { name = "solver_spot_checks_agreed", observed = "102", expected = "102", kind = "exact" }, { name = "solver_spot_checks_total", observed = "102", expected = "102", kind = "exact" }, { name = "half_width", observed = "3/14", expected = "3/14", kind = "exact" }, { name = "weak_screen_false_accepts", observed = "1596", expected = "1596", kind = "exact" }]
+verdict = "reproduced"
+limits = ["None used FrankenSim dynamics, FrankenSim contact or a real sensor pipeline. The analytic pilots used small CPU programs and conventional solvers; the native runs executed one scalar decision kernel; the planar sill pilots used their own law and scorer. No hypothesis of the program was tested by running FrankenRobotics code, because none existed.", "Every pilot's strong baseline tied or won. A lifted linear program tied the projection; a programmed expert tied the probe generator and direct measurement beat both on the withheld law; exact Bayes tied the sensor calculation; a scenario tree tied the docking family; a dependency graph tied the receipt; quantifier elimination produced the pusher answers (8 of 12 queries directly). What survives is an interface and a discipline, not a speed claim.", "No physical claim follows. The material laws are artificial, the loads stipulated, the plants scalar or planar.", "The integrated interface remains a hypothesis: the pilots establish that individual witness types can be computed; none runs a combined agent interface, certifies an acquired physical capability, or measures authoring cost."]
+receipt = "blake3:e6bff87460d41b37a1b3a845e7ded21e36c7d525dd72eec743aae090a48aff0e"
+synthetic = true
+bead = "BD-042"
+commit = "065e3bb7"
+hardware_fingerprint = "Darwin-arm64"
+seed = ""
+archive_revision = "47e8e89"
+archive_digest = "9620da42ec82c175209bbcea21ec71d376da31b687f4f2729e36c20476cd7980"
+
 [[pilot]]
 id = "PILOT-PT-02"
 mechanism = "plan-time pilot 02: Stance falsifier"
@@ -107,7 +120,7 @@ ceiling = { statement = "The authority model is part of the claim", value = "non
 fallback = { ships = "reopen supported hypothesis through append-only register and block citing gates until reconciled", tier = "S", kill_gate = "GATE-GAUNT-08" }
 cost = { cpu_core_h = "0.02", gpu_h = "0", wall_h = "0.02", envelope = "E0" }
 tool = { name = "SRC-REC-05:mor/repro/P01-inverse.py", pin = "a635b91", site = "host" }
-status = "registered"
+status = "reproduced"
 plan_time = true
 set = "§38.5"
 synthetic = true
@@ -125,6 +138,44 @@ expected = [
   { name = "foot_rating", value = "160", kind = "exact", unit = "N", source_ref = "SRC-CHK-02:foot_rating" },
   { name = "active_allocation_peak", value = "155", kind = "exact", unit = "N" }
 ]
+
+[[pilot.result]]
+date = "2026-12-02"
+ledger_seq = "0002"
+protocol_blake3 = "blake3:ed743954eb706a14fdf3a3bd68ad93b94a2be8b3befcd83def05f9db0dc28a83"
+site = "host"
+environment = "Darwin-arm64; CPython 3.15.0; SciPy 1.18.1; NumPy 2.5.4; Rust frob-conformance pilots::stance D0"
+commands = ["git show a635b91:planning/astra-10x-reproduction.zip", "python3 -B -s verify.py --all", "python3 -B -I mor/repro/P01-inverse.py", "cargo test -p frob-conformance --lib pilots::stance -- --nocapture"]
+values = [{ name = "spring_load_1", observed = "175", expected = "175", kind = "exact" }, { name = "spring_load_2", observed = "115", expected = "115", kind = "exact" }, { name = "spring_load_3", observed = "85", expected = "85", kind = "exact" }, { name = "spring_load_4", observed = "25", expected = "25", kind = "exact" }, { name = "foot_rating", observed = "160", expected = "160", kind = "exact" }, { name = "active_allocation_peak", observed = "155", expected = "155", kind = "exact" }]
+verdict = "reproduced"
+limits = ["None used FrankenSim dynamics, FrankenSim contact or a real sensor pipeline. The analytic pilots used small CPU programs and conventional solvers; the native runs executed one scalar decision kernel; the planar sill pilots used their own law and scorer. No hypothesis of the program was tested by running FrankenRobotics code, because none existed.", "Every pilot's strong baseline tied or won. A lifted linear program tied the projection; a programmed expert tied the probe generator and direct measurement beat both on the withheld law; exact Bayes tied the sensor calculation; a scenario tree tied the docking family; a dependency graph tied the receipt; quantifier elimination produced the pusher answers (8 of 12 queries directly). What survives is an interface and a discipline, not a speed claim.", "No physical claim follows. The material laws are artificial, the loads stipulated, the plants scalar or planar.", "The integrated interface remains a hypothesis: the pilots establish that individual witness types can be computed; none runs a combined agent interface, certifies an acquired physical capability, or measures authoring cost."]
+receipt = "blake3:3a470f9129ca0b253626264ffc3cfd2795708986f7291bcaf08e312045ccde8a"
+synthetic = true
+bead = "BD-042"
+commit = "065e3bb7"
+hardware_fingerprint = "Darwin-arm64"
+seed = ""
+archive_revision = "a635b91"
+archive_digest = "0326e89d76b88a2aa7d198d53556f80ab131fe5a902113dd37f7f32e93b09a4f"
+
+[[pilot.result]]
+date = "2026-12-02"
+ledger_seq = "0003"
+protocol_blake3 = "blake3:ed743954eb706a14fdf3a3bd68ad93b94a2be8b3befcd83def05f9db0dc28a83"
+site = "host"
+environment = "Darwin-arm64; CPython 3.15.0; SciPy 1.18.1; NumPy 2.5.4; Rust frob-conformance pilots::stance D0"
+commands = ["python3 -B -s verify.py --all", "python3 -B -I mor/repro/P01-inverse.py", "cargo test -p frob-conformance --lib pilots::stance -- --nocapture"]
+values = [{ name = "spring_load_1", observed = "175", expected = "175", kind = "exact" }, { name = "spring_load_2", observed = "115", expected = "115", kind = "exact" }, { name = "spring_load_3", observed = "85", expected = "85", kind = "exact" }, { name = "spring_load_4", observed = "25", expected = "25", kind = "exact" }, { name = "foot_rating", observed = "160", expected = "160", kind = "exact" }, { name = "active_allocation_peak", observed = "155", expected = "155", kind = "exact" }]
+verdict = "reproduced"
+limits = ["None used FrankenSim dynamics, FrankenSim contact or a real sensor pipeline. The analytic pilots used small CPU programs and conventional solvers; the native runs executed one scalar decision kernel; the planar sill pilots used their own law and scorer. No hypothesis of the program was tested by running FrankenRobotics code, because none existed.", "Every pilot's strong baseline tied or won. A lifted linear program tied the projection; a programmed expert tied the probe generator and direct measurement beat both on the withheld law; exact Bayes tied the sensor calculation; a scenario tree tied the docking family; a dependency graph tied the receipt; quantifier elimination produced the pusher answers (8 of 12 queries directly). What survives is an interface and a discipline, not a speed claim.", "No physical claim follows. The material laws are artificial, the loads stipulated, the plants scalar or planar.", "The integrated interface remains a hypothesis: the pilots establish that individual witness types can be computed; none runs a combined agent interface, certifies an acquired physical capability, or measures authoring cost."]
+receipt = "blake3:e219931c83576b9bd5a837d23e819c7fda990d69450805b4f6188938921e5d8e"
+synthetic = true
+bead = "BD-042"
+commit = "065e3bb7"
+hardware_fingerprint = "Darwin-arm64"
+seed = ""
+archive_revision = "47e8e89"
+archive_digest = "9620da42ec82c175209bbcea21ec71d376da31b687f4f2729e36c20476cd7980"
 
 [[pilot]]
 id = "PILOT-PT-03"

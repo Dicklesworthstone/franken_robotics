@@ -1,0 +1,28 @@
+{
+  "archive_digest": "9620da42ec82c175209bbcea21ec71d376da31b687f4f2729e36c20476cd7980",
+  "archive_revision": "47e8e89",
+  "bead": "BD-042",
+  "commands": [
+    "python3 -B -s verify.py --all",
+    "python3 -B -I mor/repro/P01-inverse.py",
+    "cargo test -p frob-conformance --lib pilots::stance -- --nocapture"
+  ],
+  "commit": "065e3bb7",
+  "date": "2026-12-02",
+  "environment": "Darwin-arm64; CPython 3.15.0; SciPy 1.18.1; NumPy 2.5.4; Rust frob-conformance pilots::stance D0",
+  "hardware_fingerprint": "Darwin-arm64",
+  "protocol_blake3": "blake3:ed743954eb706a14fdf3a3bd68ad93b94a2be8b3befcd83def05f9db0dc28a83",
+  "seed": "",
+  "site": "host",
+  "values": {
+    "bodies_covering_mission": "114",
+    "bodies_total": "2304",
+    "feasible_allocations": "2254",
+    "half_width": "3/14",
+    "solver_spot_checks_agreed": "102",
+    "solver_spot_checks_total": "102",
+    "states_agreed": "11520",
+    "states_total": "11520",
+    "weak_screen_false_accepts": "1596"
+  }
+}

@@ -1,0 +1,22 @@
+# synthetic
+# Planted negative-control fixture for NC-0432 (BD-042, CX-078, CX-273, GATE-GAUNT-08):
+# inclusion certificate proved under independently commanded foot forces offered
+# for an equal-spring passive suspension at u = 3 m^-1, v = 4 m^-1 (b = 1/4 m),
+# capacities = [160, 160, 160, 160] N, wrench = (400 N, 60 N·m, 30 N·m).
+# Active midpoint allocation is [155, 135, 105, 5] N (feasible), whereas passive
+# equal springs require [175, 115, 85, 25] N (15 N over the 160 N rating on foot ++).
+
+schema = "frob.pilot.stance.control/1"
+control_id = "NC-0432"
+defect = "passive-authority-claimed-from-active-certificate"
+u = 3
+v = 4
+capacities = [160, 160, 160, 160]
+weight_n = 400
+px_nm = 60
+py_nm = 30
+certified_authority = "independent-commanded"
+claimed_authority = "passive-equal-springs"
+active_midpoint_n = [155, 135, 105, 5]
+passive_forces_n = [175, 115, 85, 25]
+passive_excess_n = 15

@@ -30,5 +30,7 @@ Generated from `crates/frob-conformance/registry/controls.toml` and `crates/frob
 | NC-0428 | GATE-SPARK-14 | GATE-SPARK-14 | planted-input | M4 | obligation | — | N21c-31:spark-14-specialized-reassociation |
 | NC-0429 | GATE-SPARK-23 | GATE-SPARK-23 | planted-input | M2 | obligation | — | N21c-31:spark-23-single-u32-histogram-wrap |
 | NC-0430 | — | GATE-WM-01 | mutation | M0 | obligation | — | UWM-01:npz-member-name-check |
+| NC-0431 | GATE-GAUNT-08 | GATE-GAUNT-08 | planted-input | M0 | runnable | — | frob-conformance::pilots::stance::weak_screen_covers_mission |
+| NC-0432 | GATE-GAUNT-08 | GATE-GAUNT-08 | planted-input | M0 | runnable | — | frob-conformance::pilots::stance::verify_authority_inclusion |
 
-Summary: 25 controls (obligation: 21, runnable: 4; history records: 0).
+Summary: 27 controls (obligation: 21, runnable: 6; history records: 0).

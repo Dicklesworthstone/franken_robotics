@@ -66,3 +66,21 @@ Authority: `crates/frob-conformance/registry/known_answers.toml`.
 | KA-031 | §8.3 rule 6 | A bundle whose assumptions are missing | `frob-verify` refuses it | exact | G0 · auditor | The bundle with its assumption list removed |
 | KA-032 | §8.3 rule 8 | Quantifier-order fixture: every build has a command that works and no single command works for all builds | "For every world, some controller works" and "one controller works for every world" receive different answers; evidence for the easier order is rejected; the auditor rejects a changed quantifier even when every hash is consistent | exact | G0 · auditor | Evidence for the easier order; a bundle with the quantifier changed and consistent hashes |
 
+## §10 The constructions
+
+| KA | Where stated | The case | The truth | Tolerance | Tier | Negative control |
+|---|---|---|---|---|---|---|
+| bd042-ka-157 | C-32 (BD-042) | Stance family: 400 N on four point feet at (±a, ±b) with a = 1/3 m; centre of mass anywhere in a rectangle of half-sizes 150 mm and 75 mm; each foot commanding any force in [0, 160] N | At the positive corner the two moment equations give f₊₊ − f₋₋ = 90 + 15/b, so the minimum half-width is b = 3/14 m, with forces (160, 130, 110, 0) N in the order [++, +−, −+, −−] | exact | G1 · auditor | The four mutations of §12.4: a swapped foot order with unchanged forces; an unreported positive force floor; a passive-authority tag; (60, 30) passed as the torque [NC-0432] |
+| bd042-ka-158 | C-32 (BD-042) | Dual witness of infeasibility at b = 1/5 m | Half the x-moment equation divided by a plus half the y-moment equation divided by b gives f₊₊ − f₋₋ = 165 N, against f₊₊ ≤ 160 N and f₋₋ ≥ 0 | exact | G1 · auditor | A perturbed multiplier is rejected (§12.7) [NC-0431] |
+| bd042-ka-159 | C-32 (BD-042) | Authority model at b = 1/4 m | Active allocation gives (155, 135, 105, 5) N; equal passive springs give (175, 115, 85, 25) N, above the 160 N cap | exact | G1 · host | An inclusion proved for independently commanded forces and offered for a passive suspension is rejected [NC-0432] |
+| bd042-ka-160 | C-32 (BD-042) | Sign of the support torque with +z up | The support torque is (P_y, −P_x, 0); P = (60, 30) N·m with the stance forces gives (30, −60, 0) N·m | exact | G1 · auditor | A packet that passes (60, 30) as the torque is rejected [NC-0431] |
+
+## §25 Augur: mission queries and inverse design
+
+| KA | Where stated | The case | The truth | Tolerance | Tier | Negative control |
+|---|---|---|---|---|---|---|
+| bd042-ka-624 | §25.13, §25.26 (BD-042) | Stance family: load 400 N, feet at (±1/3, ±b) m, 160 N ratings, centre-of-mass rectangle 150 mm × 75 mm | Admitted iff b ≥ 3/14 m; forces (160, 130, 110, 0) N at the (60, 30) N·m vertex; 165 N needed at b = 1/5 m | exact | G1 · host, auditor | The support-polygon-plus-total-capacity screen; a perturbed dual multiplier at b = 1/5 m [NC-0431] |
+| bd042-ka-625 | §25.22, §25.26 (BD-042) | Stance grid: u, v ∈ {2, 3, 4}, ratings ∈ {0, 80, 160, 240}⁴, four vertices and centroid | 2,254 of 11,520 states feasible; 114 of 2,304 bodies cover the mission | exact | G1 · host | The weak screen falsely accepts 1,596 bodies [NC-0431] |
+| bd042-ka-626 | §25.4.7, §25.26 (BD-042) | Passive equal springs at b = 1/4 m | (175, 115, 85, 25) N against the active allocation (155, 135, 105, 5) N and a 160 N rating | exact | G1 · host | A certificate that omits the authority realizing the allocation admits the body [NC-0432] |
+| bd042-ka-658 | §25.22 (BD-042) | Stance classifiers against a conventional solver | 11,520 of 11,520 states agree between two exact classifiers; 102 of 102 spot checks agree | exact | G2 · host | The weak screen offered as classifier disagrees on 1,596 bodies [NC-0431] |
+

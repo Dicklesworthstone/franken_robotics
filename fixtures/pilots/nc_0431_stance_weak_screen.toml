@@ -1,0 +1,21 @@
+# synthetic
+# Planted negative-control fixture for NC-0431 (BD-042, CX-079, CX-274, GATE-GAUNT-08):
+# weak support-polygon + total-capacity screen offered as stance classifier.
+# First exact counterexample on the 2,304-body validation grid:
+# u = 2 m^-1, v = 2 m^-1, capacities = [80, 80, 80, 160] N, wrench = (400 N, 60 N·m, 30 N·m).
+# Weak screen approves (u*|P_x| = 120 <= 400, v*|P_y| = 60 <= 400, sum(c) = 400 >= 400),
+# whereas exact one-parameter bounds conflict: t >= 180 N and t <= 80 N.
+# Across the 2,304-body grid the weak screen falsely accepts 1,596 bodies.
+
+schema = "frob.pilot.stance.control/1"
+control_id = "NC-0431"
+defect = "weak-screen-classifier"
+u = 2
+v = 2
+capacities = [80, 80, 80, 160]
+weight_n = 400
+px_nm = 60
+py_nm = 30
+expected_t_lo = 180
+expected_t_hi = 80
+expected_grid_false_accepts = 1596

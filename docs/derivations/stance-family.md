@@ -1,4 +1,6 @@
 +++
+pilot = "PILOT-PT-01"
+
 [[row]]
 id = "KA-019"
 tests = ["ka_part0_8::stance_rows_recompute (N00-KA)", "stance_inner_set_bundle (NS-13)", "stance_verify_offline (BD-130)"]
@@ -21,6 +23,46 @@ owing = "N00p1-13"
 id = "KA-022"
 tests = ["ka_part0_8::stance_rows_recompute (N00-KA)", "stance_passive_spring_revalidate (NS-13)"]
 carrier = "NS-13"
+
+[[row]]
+id = "bd042-ka-157"
+tests = ["pilots::stance::tests::stance_boundary_is_3_over_14 (BD-042)", "pilots::stance::tests::stance_vertex_witnesses (BD-042)", "pilots::stance::tests::stance_mutation_swapped_foot_order (BD-042)"]
+carrier = "BD-042, BD-130"
+
+[[row]]
+id = "bd042-ka-158"
+tests = ["pilots::stance::tests::stance_dual_excludes_b_one_fifth (BD-042)", "pilots::stance::tests::stance_mutation_perturbed_multiplier (BD-042)"]
+carrier = "BD-042, BD-130"
+
+[[row]]
+id = "bd042-ka-159"
+tests = ["pilots::stance::tests::stance_active_midpoint_155_135_105_5 (BD-042)", "pilots::stance::tests::stance_passive_springs_175_115_85_25 (BD-042)"]
+carrier = "BD-042, BD-130"
+
+[[row]]
+id = "bd042-ka-160"
+tests = ["pilots::stance::tests::stance_support_torque_sign (BD-042)", "pilots::stance::tests::stance_mutation_moment_as_torque (BD-042)"]
+carrier = "BD-042, BD-130"
+
+[[row]]
+id = "bd042-ka-624"
+tests = ["pilots::stance::tests::stance_boundary_is_3_over_14 (BD-042)", "pilots::stance::tests::stance_vertex_witnesses (BD-042)", "pilots::stance::tests::stance_dual_excludes_b_one_fifth (BD-042)"]
+carrier = "BD-042, BD-130"
+
+[[row]]
+id = "bd042-ka-625"
+tests = ["pilots::stance::tests::stance_grid_counts (BD-042)", "pilots::stance::tests::stance_weak_screen_false_accepts_1596 (BD-042)"]
+carrier = "BD-042, N25c-12"
+
+[[row]]
+id = "bd042-ka-626"
+tests = ["pilots::stance::tests::stance_passive_springs_175_115_85_25 (BD-042)", "pilots::stance::tests::stance_active_midpoint_155_135_105_5 (BD-042)"]
+carrier = "BD-042, BD-130"
+
+[[row]]
+id = "bd042-ka-658"
+tests = ["pilots::stance::tests::stance_grid_classifiers_agree (BD-042)", "pilots::stance::tests::stance_feasible_iff_interval_nonempty (BD-042)"]
+carrier = "BD-042, N25c-12"
 +++
 
 # North-Star Static-Stance Family (`stance-family`, KA-019 to KA-022)

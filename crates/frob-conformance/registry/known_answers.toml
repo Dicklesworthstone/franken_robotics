@@ -580,3 +580,147 @@ label = "DESIGN"
 due = "M1"
 printed = ""
 slug = ""
+
+[[ka]]
+id = ""
+section = "C-32"
+owner = "BD-042"
+fixture = "stance-family"
+same_as = ""
+case = "Stance family: 400 N on four point feet at (±a, ±b) with a = 1/3 m; centre of mass anywhere in a rectangle of half-sizes 150 mm and 75 mm; each foot commanding any force in [0, 160] N"
+truth = { kind = "text", value = "At the positive corner the two moment equations give f₊₊ − f₋₋ = 90 + 15/b, so the minimum half-width is b = 3/14 m, with forces (160, 130, 110, 0) N in the order [++, +−, −+, −−]" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["auditor"]
+control = { text = "The four mutations of §12.4: a swapped foot order with unchanged forces; an unreported positive force floor; a passive-authority tag; (60, 30) passed as the torque", nc = ["NC-0432"] }
+derivation = "docs/derivations/stance-family.md"
+label = "FACT pilot re-run BD-042"
+due = "M0"
+printed = ""
+slug = "bd042-ka-157"
+
+[[ka]]
+id = ""
+section = "C-32"
+owner = "BD-042"
+fixture = "stance-family"
+same_as = ""
+case = "Dual witness of infeasibility at b = 1/5 m"
+truth = { kind = "text", value = "Half the x-moment equation divided by a plus half the y-moment equation divided by b gives f₊₊ − f₋₋ = 165 N, against f₊₊ ≤ 160 N and f₋₋ ≥ 0" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["auditor"]
+control = { text = "A perturbed multiplier is rejected (§12.7)", nc = ["NC-0431"] }
+derivation = "docs/derivations/stance-family.md"
+label = "FACT pilot re-run BD-042"
+due = "M0"
+printed = ""
+slug = "bd042-ka-158"
+
+[[ka]]
+id = ""
+section = "C-32"
+owner = "BD-042"
+fixture = "stance-family"
+same_as = ""
+case = "Authority model at b = 1/4 m"
+truth = { kind = "text", value = "Active allocation gives (155, 135, 105, 5) N; equal passive springs give (175, 115, 85, 25) N, above the 160 N cap" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "An inclusion proved for independently commanded forces and offered for a passive suspension is rejected", nc = ["NC-0432"] }
+derivation = "docs/derivations/stance-family.md"
+label = "FACT pilot re-run BD-042"
+due = "M0"
+printed = ""
+slug = "bd042-ka-159"
+
+[[ka]]
+id = ""
+section = "C-32"
+owner = "BD-042"
+fixture = "stance-family"
+same_as = ""
+case = "Sign of the support torque with +z up"
+truth = { kind = "text", value = "The support torque is (P_y, −P_x, 0); P = (60, 30) N·m with the stance forces gives (30, −60, 0) N·m" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["auditor"]
+control = { text = "A packet that passes (60, 30) as the torque is rejected", nc = ["NC-0431"] }
+derivation = "docs/derivations/stance-family.md"
+label = "FACT pilot re-run BD-042"
+due = "M0"
+printed = ""
+slug = "bd042-ka-160"
+
+[[ka]]
+id = ""
+section = "§25.13, §25.26"
+owner = "BD-042"
+fixture = "stance-family"
+same_as = ""
+case = "Stance family: load 400 N, feet at (±1/3, ±b) m, 160 N ratings, centre-of-mass rectangle 150 mm × 75 mm"
+truth = { kind = "text", value = "Admitted iff b ≥ 3/14 m; forces (160, 130, 110, 0) N at the (60, 30) N·m vertex; 165 N needed at b = 1/5 m" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host", "auditor"]
+control = { text = "The support-polygon-plus-total-capacity screen; a perturbed dual multiplier at b = 1/5 m", nc = ["NC-0431"] }
+derivation = "docs/derivations/stance-family.md"
+label = "FACT pilot re-run BD-042"
+due = "M0"
+printed = ""
+slug = "bd042-ka-624"
+
+[[ka]]
+id = ""
+section = "§25.22, §25.26"
+owner = "BD-042"
+fixture = "stance-family"
+same_as = ""
+case = "Stance grid: u, v ∈ {2, 3, 4}, ratings ∈ {0, 80, 160, 240}⁴, four vertices and centroid"
+truth = { kind = "text", value = "2,254 of 11,520 states feasible; 114 of 2,304 bodies cover the mission" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "The weak screen falsely accepts 1,596 bodies", nc = ["NC-0431"] }
+derivation = "docs/derivations/stance-family.md"
+label = "FACT pilot re-run BD-042"
+due = "M0"
+printed = ""
+slug = "bd042-ka-625"
+
+[[ka]]
+id = ""
+section = "§25.4.7, §25.26"
+owner = "BD-042"
+fixture = "stance-family"
+same_as = ""
+case = "Passive equal springs at b = 1/4 m"
+truth = { kind = "text", value = "(175, 115, 85, 25) N against the active allocation (155, 135, 105, 5) N and a 160 N rating" }
+tolerance = { kind = "exact" }
+tier = "G1"
+sites = ["host"]
+control = { text = "A certificate that omits the authority realizing the allocation admits the body", nc = ["NC-0432"] }
+derivation = "docs/derivations/stance-family.md"
+label = "FACT pilot re-run BD-042"
+due = "M0"
+printed = ""
+slug = "bd042-ka-626"
+
+[[ka]]
+id = ""
+section = "§25.22"
+owner = "BD-042"
+fixture = "stance-family"
+same_as = ""
+case = "Stance classifiers against a conventional solver"
+truth = { kind = "text", value = "11,520 of 11,520 states agree between two exact classifiers; 102 of 102 spot checks agree" }
+tolerance = { kind = "exact" }
+tier = "G2"
+sites = ["host"]
+control = { text = "The weak screen offered as classifier disagrees on 1,596 bodies", nc = ["NC-0431"] }
+derivation = "docs/derivations/stance-family.md"
+label = "FACT pilot re-run BD-042"
+due = "M0"
+printed = ""
+slug = "bd042-ka-658"

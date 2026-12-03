@@ -1153,4 +1153,17 @@ fallback = { ships = "mission.transport for universal claims only; chance and ex
 cost = { cpu_core_h = "1", gpu_h = "0", wall_h = "2", envelope = "E0" }
 tool = { name = "cargo run -p frob-conformance --bin pilot-coupling-budget", pin = "N25e-01", site = "host" }
 integrated_gate = "GATE-AUGUR-25"
-status = "registered"
+status = "falsifier-rejected"
+
+[[pilot.result]]
+date = "2026-12-03"
+ledger_seq = "0002"
+protocol_blake3 = "blake3:6a12518b797c6cccc6c51d47d3b9cbb22b3f638a8f9349b93c20fffa69f7ad79"
+site = "host"
+environment = "Linux x86_64 (vmi1153651); rustc nightly-2026-08-31; frob-cert exact arbitrary-precision Rational (D0); report: docs/pilots/coupling_budget.md"
+commands = ["cargo run -p frob-conformance --bin pilot-coupling-budget -- --seeds 0..200 --assert-sound --out-json receipts/pilots/00bb3da07b2a047eceb56c33021667364a8050b54d01c06114690ebab6fc5f8a.json --out-report docs/pilots/coupling_budget.md"]
+values = [{ name = "fixtures_evaluated", observed = "200", expected = "200", kind = "count" }, { name = "chance_violations", observed = "0", expected = "0", kind = "falsifier-check" }, { name = "expectation_violations", observed = "0", expected = "0", kind = "falsifier-check" }, { name = "fixture0_sum_eps", observed = "49/50", expected = "49/50", kind = "known-answer" }, { name = "fixture0_chance_lb", observed = "1/100", expected = "1/100", kind = "known-answer" }, { name = "fixture0_claim_transported", observed = "false", expected = "false", kind = "known-answer" }, { name = "fixture1_sum_eps", observed = "3/100", expected = "3/100", kind = "known-answer" }, { name = "fixture1_p_a", observed = "99/100", expected = "99/100", kind = "known-answer" }, { name = "fixture1_chance_lb", observed = "24/25", expected = "24/25", kind = "known-answer" }, { name = "fixture1_holds", observed = "true", expected = "true", kind = "known-answer" }, { name = "budget_below_0_01_share", observed = "17/50", expected = "reported (68/200 = 0.3400)", kind = "ratio" }, { name = "budget_below_0_02_share", observed = "43/100", expected = "reported (86/200 = 0.4300)", kind = "ratio" }, { name = "budget_below_0_05_share", observed = "111/200", expected = "reported (111/200 = 0.5550)", kind = "ratio" }, { name = "controls_caught", observed = "3", expected = "3", kind = "count" }, { name = "report_path", observed = "docs/pilots/coupling_budget.md", expected = "docs/pilots/coupling_budget.md", kind = "artifact" }]
+verdict = "falsifier-rejected"
+limits = ["Finite-state discrete-time Markov fixtures with label-equality relation R only (no continuous dynamics or physics).", "Evidence class is Tested for no violation on the 200 finite fixtures; proves nothing about physical transfer (covered by N25e-04 tray stage).", "No product proposer or bundle checker code (N25e-02 and N25e-03 are gated downstream beads)."]
+receipt = "blake3:00bb3da07b2a047eceb56c33021667364a8050b54d01c06114690ebab6fc5f8a"
+synthetic = true

@@ -299,7 +299,7 @@ fn pilot_coupling_01_registered_complete_and_fundable() {
     assert_eq!(hash_blob(&proto_bytes).to_hex(), expected_proto_hex);
 
     // `pilots::complete` must emit zero `gated_beads` warning for PILOT-COUPLING-01.
-    let comp = pilots_complete(&root, None).expect("pilots::complete");
+    let comp = pilots_complete().expect("pilots::complete");
     assert!(
         !comp.warnings.iter().any(|w| w.pilot_id == PILOT_ID),
         "PILOT-COUPLING-01 must not trigger any gated_beads warning: {:?}",
@@ -484,27 +484,4 @@ fn cli_binary_end_to_end_and_mutants() {
             "mutant {mutant} must emit at least one violation fixture dump"
         );
     }
-}
-
-#[test]
-#[ignore = "manual bundle emitter for capturing canonical D0 receipt + report from RCH"]
-#[allow(clippy::print_stdout)]
-fn emit_pilot_coupling_01_bundle() {
-    let bin = env!("CARGO_BIN_EXE_pilot-coupling-budget");
-    let out = Command::new(bin)
-        .args([
-            "--seeds",
-            "0..200",
-            "--assert-sound",
-            "--no-write",
-            "--print-bundle",
-        ])
-        .output()
-        .expect("run pilot-coupling-budget --print-bundle");
-    assert!(
-        out.status.success(),
-        "bundle emission failed: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    print!("{}", String::from_utf8_lossy(&out.stdout));
 }

@@ -106,6 +106,11 @@ impl SynthEnv {
             toml.push_str(&format!("exclude = [{}]\n", exc.join(", ")));
         }
         write_file(&self.repo.join("Cargo.toml"), &toml);
+        for row in xtask::inversions::INVERSIONS {
+            if let xtask::inversions::InversionAuthority::Adr(adr_path) = row.authority {
+                write_file(&self.repo.join(adr_path), "# synthetic ADR stub\n");
+            }
+        }
     }
 
     fn write_crate(&self, rel_dir: &str, name: &str, layer_toml: &str, rank: u8, extra_toml: &str) {

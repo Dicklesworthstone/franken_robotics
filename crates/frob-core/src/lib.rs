@@ -9,8 +9,9 @@
 //! quantities (`qty`), reference workload records and row-capacity rule (`perf`),
 //! build-embedded stack identities and the same-stack rule (`stack`), order-independent
 //! integer histograms and octave-splitting bin functions (`hist`), the standing L-10
-//! dependency-inversion port traits and null implementations (`ports`), and the opt-in
-//! test-support kit (`testkit` behind feature `test-support`).
+//! dependency-inversion port traits and null implementations (`ports`), the fork vocabulary
+//! and `ForkService` L-10 inversion (`fork`), and the opt-in test-support kit (`testkit`
+//! behind feature `test-support`).
 //! Prints nothing (rule L-7), admits no `serde` or async runtime (rule L-5), and contains
 //! zero `unsafe` code.
 
@@ -20,6 +21,7 @@ pub mod auth;
 pub mod canon;
 pub mod contract;
 pub mod evidence;
+pub mod fork;
 pub mod graph_id;
 pub mod hist;
 pub mod id;

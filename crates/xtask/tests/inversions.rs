@@ -22,10 +22,11 @@ use xtask::report::Finding;
 
 /// Expected number of rows in `INVERSIONS`.
 ///
-/// Five standing rows at M0 (`N34-06`). Any later bead that adds an ADR-backed
-/// inversion row raises this constant in the same commit; adding a row without
-/// updating this constant fails `register_row_count`.
-const EXPECTED_ROW_COUNT: usize = 5;
+/// Five standing rows at M0 (`N34-06`) plus one ADR-backed row (`fork-service`,
+/// `N27a-01`, `ADR-WS-07`). Any later bead that adds an ADR-backed inversion row
+/// raises this constant in the same commit; adding a row without updating this
+/// constant fails `register_row_count`.
+const EXPECTED_ROW_COUNT: usize = 6;
 
 const STANDING_SPEC: &[(&str, &str, &str, &[&str])] = &[
     (
@@ -101,6 +102,11 @@ fn write_workspace(root: &Path, members: &[&str]) {
         m.join(", ")
     );
     write_file(&root.join("Cargo.toml"), &toml);
+    for row in INVERSIONS {
+        if let InversionAuthority::Adr(adr_path) = row.authority {
+            write_file(&root.join(adr_path), "# synthetic ADR stub\n");
+        }
+    }
 }
 
 fn write_crate(
@@ -501,5 +507,187 @@ pub fn read_parent_snapshot(
     assert_eq!(
         bad_outcome.findings[0].subject,
         "frob-autopsy -> frob-chronicle"
+    );
+}
+
+#[test]
+fn fork_service_row_registered_and_adr_backed() {
+    let row = INVERSIONS
+        .iter()
+        .find(|r| r.id == "fork-service")
+        .expect("INVERSIONS must contain the `fork-service` row (N27a-01)");
+    assert_eq!(row.trait_path, "frob_core::fork::ForkService");
+    assert_eq!(row.defining_crate, "frob-core");
+    assert_eq!(row.allowed_implementors, &["frob-chronicle"]);
+    assert_eq!(
+        row.authority,
+        InversionAuthority::Adr("docs/adr/ADR-WS-07-fork-service-inversion.md")
+    );
+    assert!(
+        repo_root()
+            .join("docs/adr/ADR-WS-07-fork-service-inversion.md")
+            .is_file(),
+        "ADR-WS-07-fork-service-inversion.md must exist on disk"
+    );
+
+    // Negative control: a scratch workspace missing the ADR file must fail with
+    // L-10.inversion-without-adr for `fork-service`.
+    let missing_adr_root = make_scratch_dir("fork-service-missing-adr");
+    write_file(
+        &missing_adr_root.join("Cargo.toml"),
+        "[workspace]\nresolver = \"3\"\nmembers = [\"crates/*\"]\n",
+    );
+    write_crate(
+        &missing_adr_root,
+        "crates/frob-core",
+        "frob-core",
+        "0",
+        1,
+        "",
+        "",
+    );
+    let out = check_layers(&missing_adr_root, &[WorkspaceRoot::core(&missing_adr_root)])
+        .expect("check_layers missing ADR");
+    assert_eq!(rules_of(&out.findings), vec![RULE_INVERSION_WITHOUT_ADR]);
+    assert_eq!(out.findings[0].subject, "fork-service");
+}
+
+#[test]
+fn fork_service_unlisted_implementor_in_frob_autopsy_is_finding() {
+    let root = make_scratch_dir("fork-service-unlisted-autopsy");
+    write_workspace(&root, &["crates/*"]);
+    write_crate(
+        &root,
+        "crates/frob-core",
+        "frob-core",
+        "0",
+        1,
+        "",
+        "// frob:inversion fork-service\npub trait ForkService {}\n",
+    );
+    // Allowed implementor (`frob-chronicle`) must produce zero findings.
+    write_crate(
+        &root,
+        "crates/frob-chronicle",
+        "frob-chronicle",
+        "6",
+        2,
+        "[dependencies]\nfrob-core = { path = \"../frob-core\" }\n",
+        "pub struct ChronicleForks;\nimpl frob_core::ForkService for ChronicleForks {}\n",
+    );
+    // Unlisted implementor planted in `frob-autopsy` must fail with L-10.unlisted-implementor.
+    write_crate(
+        &root,
+        "crates/frob-autopsy",
+        "frob-autopsy",
+        "5",
+        2,
+        "[dependencies]\nfrob-core = { path = \"../frob-core\" }\n",
+        "pub struct RogueForks;\nimpl ForkService for RogueForks {}\n",
+    );
+
+    let outcome = check_layers(&root, &[WorkspaceRoot::core(&root)]).expect("check_layers");
+    assert_eq!(rules_of(&outcome.findings), vec![RULE_UNLISTED_IMPLEMENTOR]);
+    assert_eq!(outcome.findings[0].subject, "frob-autopsy -> fork-service");
+    assert_eq!(outcome.findings[0].path, "crates/frob-autopsy/src/lib.rs");
+    assert_eq!(outcome.findings[0].line, Some(2));
+}
+
+#[test]
+fn fork_service_marker_without_row_is_finding() {
+    let root = make_scratch_dir("fork-service-row-removed");
+    write_workspace(&root, &["crates/*"]);
+    write_crate(
+        &root,
+        "crates/frob-core",
+        "frob-core",
+        "0",
+        1,
+        "",
+        "// frob:inversion fork-service\npub trait ForkService {}\n",
+    );
+
+    let without_fork_service: Vec<InversionRow> = INVERSIONS
+        .iter()
+        .copied()
+        .filter(|r| r.id != "fork-service")
+        .collect();
+    let outcome = check_layers_with_tables(
+        &root,
+        &[WorkspaceRoot::core(&root)],
+        CRATE_MAP,
+        TOMBSTONES,
+        &without_fork_service,
+    )
+    .expect("check_layers without fork-service row");
+    assert_eq!(
+        rules_of(&outcome.findings),
+        vec![RULE_UNREGISTERED_INVERSION]
+    );
+    assert_eq!(outcome.findings[0].subject, "fork-service");
+    assert_eq!(outcome.findings[0].path, "crates/frob-core/src/lib.rs");
+    assert_eq!(outcome.findings[0].line, Some(1));
+}
+
+#[test]
+fn layer_5_scratch_crate_fork_service_compiles() {
+    let real_frob_core = repo_root().join("crates").join("frob-core");
+    let frob_core_path = real_frob_core
+        .to_str()
+        .expect("repo path is UTF-8")
+        .replace('\\', "/");
+
+    let ok_root = make_scratch_dir("layer5-fork-service-ok");
+    write_workspace(&ok_root, &["crates/*"]);
+    write_crate(
+        &ok_root,
+        "crates/frob-autopsy",
+        "frob-autopsy",
+        "5",
+        2,
+        &format!("[dependencies]\nfrob-core = {{ path = \"{frob_core_path}\" }}\n"),
+        "\
+use frob_core::fork::{ChildOutcome, ChildSpec, ForkRequest, ForkService};
+use frob_core::ports::JobContext;
+use frob_core::refusal::Refusal;
+
+#[allow(clippy::result_large_err)]
+pub fn run_counterfactual(
+    forks: &dyn ForkService,
+    req: &ForkRequest,
+    children: &[ChildSpec],
+    cx: &dyn JobContext,
+) -> Result<Vec<ChildOutcome>, Refusal> {
+    let _classified = forks.classify(req)?;
+    let point = forks.open(req, cx)?;
+    let batch = forks.spawn(&point, children, cx)?;
+    forks.outcomes(&batch, cx)
+}
+",
+    );
+
+    let ok_outcome = check_layers(&ok_root, &[WorkspaceRoot::core(&ok_root)])
+        .expect("check_layers on layer-5 fork-service scratch crate");
+    assert!(
+        ok_outcome.findings.is_empty(),
+        "layer-5 crate using &dyn ForkService must pass check-layers, got {:?}",
+        ok_outcome.findings
+    );
+
+    let target_dir = ok_root.join("target");
+    let check_out = Command::new("cargo")
+        .args(["check", "--offline", "-j", "1", "--manifest-path"])
+        .arg(ok_root.join("Cargo.toml"))
+        .env("CARGO_TARGET_DIR", &target_dir)
+        .env("CARGO_BUILD_BUILD_DIR", &target_dir)
+        .env("CARGO_NET_OFFLINE", "true")
+        .env("CARGO_BUILD_JOBS", "1")
+        .output()
+        .expect("spawn cargo check on layer-5 fork-service scratch crate");
+    assert!(
+        check_out.status.success(),
+        "layer-5 scratch crate taking `&dyn ForkService` failed to compile:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&check_out.stdout),
+        String::from_utf8_lossy(&check_out.stderr),
     );
 }

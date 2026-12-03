@@ -507,6 +507,11 @@ impl MiniatureEnv {
         ] {
             copy_file(&real.join(path), &repo.join(path));
         }
+        for row in xtask::inversions::INVERSIONS {
+            if let xtask::inversions::InversionAuthority::Adr(adr_path) = row.authority {
+                copy_file(&real.join(adr_path), &repo.join(adr_path));
+            }
+        }
         write_file(
             &repo.join("registries/formats.toml"),
             "schema = \"frob.formats/1\"\n\n\

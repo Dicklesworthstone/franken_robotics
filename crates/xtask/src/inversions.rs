@@ -103,6 +103,13 @@ pub const INVERSIONS: &[InversionRow] = &[
         allowed_implementors: &["frob-lemma"],
         authority: InversionAuthority::Standing,
     },
+    InversionRow {
+        id: "fork-service",
+        trait_path: "frob_core::fork::ForkService",
+        defining_crate: "frob-core",
+        allowed_implementors: &["frob-chronicle"],
+        authority: InversionAuthority::Adr("docs/adr/ADR-WS-07-fork-service-inversion.md"),
+    },
 ];
 
 /// Enforce all four L-10 rules over `members` against `rows`.

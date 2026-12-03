@@ -85,6 +85,11 @@ fn write_workspace(root: &Path, members: &[&str], exclude: &[&str]) {
         toml.push_str(&format!("exclude = [{}]\n", e.join(", ")));
     }
     write_file(&root.join("Cargo.toml"), &toml);
+    for row in xtask::inversions::INVERSIONS {
+        if let InversionAuthority::Adr(adr_path) = row.authority {
+            write_file(&root.join(adr_path), "# synthetic ADR stub\n");
+        }
+    }
 }
 
 fn write_crate(

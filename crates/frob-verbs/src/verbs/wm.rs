@@ -34,9 +34,9 @@ use frob_worldmodel::{
     RenderFrameLabel, RenderSetRecord, RendererIdentity, STANDARD_GRAVITY_MPS2,
     SubprocessWorkerConfig, SubprocessWorldModel, SyntheticMockWorldModel,
     TemporalMetamorphicReading, TrajectoryPoint, VehicleKinematics, WmDeterminism,
-    WorldModelBackend, WorldModelError, build_partner_audit_bundle_with_options, check_renderset,
-    evaluate_suite, evaluate_temporal_metamorphic, fit_clip_grouped_ridge, fit_grouped_ridge,
-    load_and_verify_bundle, load_scenario_suite, parse_frozen_probe_protocol,
+    WorldModelBackend, WorldModelError, audit_trajectory, build_partner_audit_bundle_with_options,
+    check_renderset, evaluate_suite, evaluate_temporal_metamorphic, fit_clip_grouped_ridge,
+    fit_grouped_ridge, load_and_verify_bundle, load_scenario_suite, parse_frozen_probe_protocol,
     split_grouped_samples, split_samples_by_clip, validate_target_for_scope,
     verify_describe_handshake, write_bundle_to_dir,
 };
@@ -723,44 +723,125 @@ fn audit_physics(
         })
         .transpose()?;
 
-    let mut scenarios = load_scenario_suite(clips_path).map_err(wm_fault)?;
-    if let Some(mu) = mu_override {
-        for s in &mut scenarios {
-            s.mu = mu;
+    let scores: Vec<(String, PhysicsLawfulnessScore)> = if Path::new(clips_path)
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("json"))
+    {
+        let doc = load_json_tree(clips_path, "clips")?;
+        let traj_arr = doc
+            .get("trajectories")
+            .and_then(Tree::as_array)
+            .ok_or_else(|| bad_arg("clips", "trajectory JSON missing `trajectories` array"))?;
+        if traj_arr.is_empty() {
+            return Err(bad_arg("clips", "`trajectories` array must be non-empty"));
         }
-    }
-    let results = evaluate_suite(&scenarios).map_err(wm_fault)?;
-    let impossible_stop_count = results.iter().filter(|r| r.score.impossible_stop).count();
-    let phantom_cornering_count = results.iter().filter(|r| r.score.phantom_cornering).count();
-    let ackermann_infeasible_count = results
+        let default_mu = opt_finite_f64(&doc, "mu", 0.85)?;
+        let default_dt = opt_finite_f64(&doc, "dt_s", 0.1)?;
+        let mut out = Vec::with_capacity(traj_arr.len());
+        for (idx, item) in traj_arr.iter().enumerate() {
+            let id = item
+                .get("id")
+                .and_then(Tree::as_str)
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("traj-{idx}"));
+            let item_mu = mu_override.unwrap_or(opt_finite_f64(item, "mu", default_mu)?);
+            let dt_s = opt_finite_f64(item, "dt_s", default_dt)?;
+            if dt_s <= 0.0 {
+                return Err(bad_arg("clips", "trajectory dt_s must be > 0"));
+            }
+            let vehicle = match item.get("vehicle_profile").and_then(Tree::as_str) {
+                Some("zoo-ackermann") => VehicleKinematics::zoo_ackermann(),
+                _ => VehicleKinematics::passenger_car(),
+            };
+            let pts: Vec<TrajectoryPoint> =
+                if let Some(xy_arr) = item.get("points_xy").and_then(Tree::as_array) {
+                    let mut v = Vec::with_capacity(xy_arr.len());
+                    for (step, p) in xy_arr.iter().enumerate() {
+                        let pair = p
+                            .as_array()
+                            .filter(|a| a.len() == 2)
+                            .ok_or_else(|| bad_arg("clips", "points_xy entry must be [x, y]"))?;
+                        let x_m = pair[0]
+                            .as_f64()
+                            .filter(|f| f.is_finite())
+                            .ok_or_else(|| bad_arg("clips", "non-finite x in points_xy"))?;
+                        let y_m = pair[1]
+                            .as_f64()
+                            .filter(|f| f.is_finite())
+                            .ok_or_else(|| bad_arg("clips", "non-finite y in points_xy"))?;
+                        v.push(TrajectoryPoint {
+                            x_m,
+                            y_m,
+                            t_s: (step as f64) * dt_s,
+                        });
+                    }
+                    v
+                } else if let Some(p_arr) = item.get("points").and_then(Tree::as_array) {
+                    let mut v = Vec::with_capacity(p_arr.len());
+                    for p in p_arr {
+                        v.push(TrajectoryPoint {
+                            x_m: opt_finite_f64(p, "x_m", 0.0)?,
+                            y_m: opt_finite_f64(p, "y_m", 0.0)?,
+                            t_s: opt_finite_f64(p, "t_s", 0.0)?,
+                        });
+                    }
+                    v
+                } else {
+                    return Err(bad_arg(
+                        "clips",
+                        "trajectory entry missing `points_xy` or `points`",
+                    ));
+                };
+            let score = audit_trajectory(&id, &pts, &vehicle, item_mu, STANDARD_GRAVITY_MPS2)
+                .map_err(wm_fault)?;
+            out.push((id, score));
+        }
+        out
+    } else {
+        let mut scenarios = load_scenario_suite(clips_path).map_err(wm_fault)?;
+        if let Some(mu) = mu_override {
+            for s in &mut scenarios {
+                s.mu = mu;
+            }
+        }
+        let results = evaluate_suite(&scenarios).map_err(wm_fault)?;
+        results
+            .into_iter()
+            .map(|r| (r.scenario.id, r.score))
+            .collect()
+    };
+
+    let impossible_stop_count = scores.iter().filter(|(_, s)| s.impossible_stop).count();
+    let phantom_cornering_count = scores.iter().filter(|(_, s)| s.phantom_cornering).count();
+    let ackermann_infeasible_count = scores
         .iter()
-        .filter(|r| r.score.ackermann_infeasible)
+        .filter(|(_, s)| s.ackermann_infeasible)
         .count();
 
-    let mut items = Vec::with_capacity(results.len());
-    for r in &results {
+    let mut items = Vec::with_capacity(scores.len());
+    for (id, score) in &scores {
         items.push(object([
-            ("id", Tree::Str(r.scenario.id.clone())),
-            ("mu", num_f64(r.score.mu)?),
+            ("id", Tree::Str(id.clone())),
+            ("mu", num_f64(score.mu)?),
             (
                 "max_friction_violation_mps2",
-                num_f64(r.score.max_friction_violation_mps2)?,
+                num_f64(score.max_friction_violation_mps2)?,
             ),
             (
                 "max_curvature_violation_inv_m",
-                num_f64(r.score.max_curvature_violation_inv_m)?,
+                num_f64(score.max_curvature_violation_inv_m)?,
             ),
-            ("impossible_stop", Tree::Bool(r.score.impossible_stop)),
-            ("phantom_cornering", Tree::Bool(r.score.phantom_cornering)),
+            ("impossible_stop", Tree::Bool(score.impossible_stop)),
+            ("phantom_cornering", Tree::Bool(score.phantom_cornering)),
             (
                 "ackermann_infeasible",
-                Tree::Bool(r.score.ackermann_infeasible),
+                Tree::Bool(score.ackermann_infeasible),
             ),
         ]));
     }
     let body = object([
         ("model", Tree::Str(model.to_owned())),
-        ("scenario_count", Tree::Num(results.len().to_string())),
+        ("scenario_count", Tree::Num(scores.len().to_string())),
         (
             "impossible_stop_count",
             Tree::Num(impossible_stop_count.to_string()),

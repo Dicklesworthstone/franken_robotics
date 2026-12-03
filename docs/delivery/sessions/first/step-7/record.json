@@ -1,0 +1,90 @@
+{
+  "commands": [
+    {
+      "cmdline": "docking_exact --constants fixtures/pilots/cart_sill_dock_constants.toml [debug #1]",
+      "exit": 0,
+      "name": "docking_exact_debug_1",
+      "stderr_digest": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+      "stdout_digest": "5eb04d9c15aa9ff824a87ec37e813a82cb5c7b3a10bd4cd77a284a8cc469ba06",
+      "wall_ms": 12
+    },
+    {
+      "cmdline": "docking_exact --constants fixtures/pilots/cart_sill_dock_constants.toml [debug #2]",
+      "exit": 0,
+      "name": "docking_exact_debug_2",
+      "stderr_digest": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+      "stdout_digest": "5eb04d9c15aa9ff824a87ec37e813a82cb5c7b3a10bd4cd77a284a8cc469ba06",
+      "wall_ms": 8
+    },
+    {
+      "cmdline": "docking_exact --constants fixtures/pilots/cart_sill_dock_constants.toml [release #1]",
+      "exit": 0,
+      "name": "docking_exact_release_1",
+      "stderr_digest": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+      "stdout_digest": "5eb04d9c15aa9ff824a87ec37e813a82cb5c7b3a10bd4cd77a284a8cc469ba06",
+      "wall_ms": 6
+    },
+    {
+      "cmdline": "docking_exact --constants fixtures/pilots/cart_sill_dock_constants.toml [release #2]",
+      "exit": 0,
+      "name": "docking_exact_release_2",
+      "stderr_digest": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+      "stdout_digest": "5eb04d9c15aa9ff824a87ec37e813a82cb5c7b3a10bd4cd77a284a8cc469ba06",
+      "wall_ms": 5
+    }
+  ],
+  "commit": "eb34530a0088d6bed84a02ba52cfd3c7bcf57d3e",
+  "date": "2026-12-03T06:00:07Z",
+  "decides": [
+    "the fixtures of GATE-AUGUR-03 and GATE-ARENA-04",
+    "doctrine rule D-18, that a strict decision is computed exactly",
+    "the shape of the auditor"
+  ],
+  "host": "vmi1152480",
+  "observation": {
+    "admitted": 344,
+    "boundary": 9,
+    "cells": 561,
+    "control_cells_changed": 9,
+    "equality_reading": "15/16",
+    "excluded": 217,
+    "fixture_identity": "164b36acb1e4ed910a0840abfb87267adc19e93e6b6c8ba04adbc8c792857073",
+    "fixture_rows": {
+      "friction_demand_a": "0.7500",
+      "friction_demand_b": "0.6459",
+      "lip_lever_a_mm": "36.000",
+      "lip_lever_b_mm": "40.694",
+      "total_mass_a_kg": "8.000",
+      "total_mass_b_kg": "8.225",
+      "tread_force_cap_a_n": "40",
+      "tread_force_cap_b_n": "32"
+    },
+    "gain_support": [
+      "1",
+      "2"
+    ],
+    "late_packet_excluded": 561,
+    "program_hash": "fc4df4d70fb916b794cd393cfdb7f13cb723c9c3f7651c7cbe9b3e7cc1e38af1",
+    "run_output_digest": "5eb04d9c15aa9ff824a87ec37e813a82cb5c7b3a10bd4cd77a284a8cc469ba06",
+    "three_gain_support": [
+      "1",
+      "33/32",
+      "2"
+    ],
+    "three_gain_worst_error": "1/65",
+    "within_default_envelope": true,
+    "witness_g1": [
+      "1",
+      "0"
+    ],
+    "witness_g2": [
+      "1",
+      "0"
+    ]
+  },
+  "schema": "frob.sessionstep/1",
+  "stack_lock_digest": "f8b451e58a164ed434b5ec3483ef664f82b044191afa17fb0d773c7d2d7db0e6",
+  "step": 7,
+  "toolchain": "nightly-2026-08-31",
+  "verdict": "pass"
+}

@@ -27,7 +27,7 @@ const stats: [n: string, label: string, note: string, to: string][] = [
 const hero = () => `
 <section class="hero" aria-labelledby="hero-title" id="fig-lineup" data-fig="lineup">
 <div class="lineup"><picture><source media="(max-width: 999px)" srcset="/media/lineup-tall.webp" width="1080" height="1180"><img src="/media/lineup.webp" width="1920" height="1100" alt="" fetchpriority="high"></picture><canvas aria-label="A crowd of 99 robots of eighteen kinds facing a doorway. The ones small enough for it are lit, the rest are dark."></canvas><p class="tip" data-tip hidden></p></div>
-<div class="wrap hero-copy"><p class="pill"><span class="joint on" aria-hidden="true"></span>Robotics lab for AI agents<i></i>In design</p>
+<div class="wrap hero-copy"><p class="pill"><span class="joint on" aria-hidden="true"></span>Robotics lab for AI agents<i></i>Building M0 · 0 gates passed</p>
 <h1 class="d1" id="hero-title"><span>Name the job.</span> <span>Get <em class="g">every robot</em></span> <span>that can do it.</span></h1>
 <p class="lede">FrankenRobotics is a robotics lab that AI agents run. Give it a mission and a parts catalog. It designs the bodies, works out the controllers, tests them in thousands of worlds at once, and hands back every design that passes, with a build packet for the one you pick.</p>
 <div class="cta"><a class="btn go" href="#lab">See what it does${icon("down")}</a><a class="btn" href="${repo}">${icon("star")}Star on GitHub</a></div></div>
@@ -58,7 +58,7 @@ const roles: [name: string, pages: [string, string][], text: string][] = [
 ];
 
 const close = (ref: Refs, sections: number, words: string) => `
-<section class="libcta" aria-labelledby="lib-title"><div class="lattice" aria-hidden="true"></div><div class="wrap"><div class="reveal"><p class="kick"><span class="joint on" aria-hidden="true"></span>In design, in the open</p><h2 class="d2" id="lib-title">${title("Follow *the build*.")}</h2><p class="lede">FrankenRobotics is being designed in public. The whole plan is here: ${sections} sections, about ${words} words and every equation, free to read and easy to search. Watch the repository to catch the first release.</p><div class="cta"><a class="btn go" href="${repo}">${icon("star")}Star on GitHub</a><a class="btn" href="/plan/">Read the plan${icon("right")}</a><a class="btn" href="/search/" data-palette>${icon("search")}Search it</a></div></div><div class="paths">${roles
+<section class="libcta" aria-labelledby="lib-title"><div class="lattice" aria-hidden="true"></div><div class="wrap"><div class="reveal"><p class="kick"><span class="joint on" aria-hidden="true"></span>Building M0, in the open</p><h2 class="d2" id="lib-title">${title("Follow *the build*.")}</h2><p class="lede">FrankenRobotics is building its M0 bootstrap milestone in public (0 gates passed yet in registries/gates.toml). The whole plan is here: ${sections} sections, about ${words} words and every equation, free to read and easy to search. Watch the repository to track gate progress.</p><div class="cta"><a class="btn go" href="${repo}">${icon("star")}Star on GitHub</a><a class="btn" href="/plan/">Read the plan${icon("right")}</a><a class="btn" href="/search/" data-palette>${icon("search")}Search it</a></div></div><div class="paths">${roles
   .map(
     ([name, pages, text]) =>
       `<div class="path reveal"><h3>${name}</h3><p>${text}</p><p class="steps">${pages.map(([l, s]) => `<a class="tag" href="${ref(s)}">${l}</a>`).join("")}</p></div>`,

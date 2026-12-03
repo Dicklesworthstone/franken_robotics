@@ -119,6 +119,14 @@ by = "N00-36 plan-delta audit"
 findings = "no later revision as of 2026-11-30, head 60d60962 (ASTRA 47e8e89..60d60962: 0 commits; NEON 1f5703d..60d60962: 0 commits; 0 hunks)"
 changed = "No later revisions; integrated-revision provenance table confirmed at 47e8e89 (ASTRA) and 1f5703d (NEON) as of head 60d60962"
 
+[[round]]
+n = 15
+date = "2026-12-03"
+examined = "Implementation-stage workspace reality check (2026-11-29), README honest-status narrative, web/ status copy, and Stage-0 recovery work packages WP-81, WP-82, WP-83"
+by = "UBR-05 docs and web sync"
+findings = "README top-of-file status lagged the 18-crate workspace and omitted ADR-WS-08, ADR-WS-09, WP-81, WP-82 (frob-weights), and WP-83 (frob-worldmodel); 0 of 577 gates in registries/gates.toml are marked pass"
+changed = "Recorded docs/adr/ADR-WS-08-loc-cap-informational.md (informational LoC telemetry), docs/adr/ADR-WS-09-worldmodel-and-weights-crates.md (admitting frob-weights L4r8 and frob-worldmodel L4r9), and WP-81/WP-82/WP-83; reconciled README.md and web/src/home.ts with registries/gates.toml"
+
 [[not_happened]]
 id = "NH-01"
 statement = "No FrankenRobotics code exists"

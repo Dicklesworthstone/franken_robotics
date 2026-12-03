@@ -706,3 +706,106 @@ fn atomic_write_bytes(dest: &Path, bytes: &[u8]) -> Result<(), String> {
     fs::rename(&tmp, dest).map_err(|e| format!("rename temp: {e}"))?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn repo_root() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(Path::parent)
+            .expect("xtask lives at crates/xtask")
+            .to_path_buf()
+    }
+
+    #[test]
+    fn readme_honest_status_matches_gates_toml() {
+        let root = repo_root();
+        let status_row = BUILTIN_GENERATORS
+            .iter()
+            .copied()
+            .find(|r| r.name == "honest-status-table")
+            .expect("honest-status-table generator must be registered");
+        let outcome = run_check_with_known_owners(&root, &[status_row], BUILTIN_GENERATORS, false)
+            .expect("status-table check must succeed");
+        assert!(
+            outcome.findings.is_empty(),
+            "README honest-status table diverged from registries/gates.toml: {:?}",
+            outcome.findings
+        );
+
+        // Negative control (UBR-05): hand-editing one gate row from `open` to `PASS` in a scratch
+        // copy of README.md must fail with RULE_DIFFERS.
+        let scratch =
+            std::env::temp_dir().join(format!("frob_ubr05_readme_nc_{}", std::process::id()));
+        fs::create_dir_all(scratch.join("registries")).expect("create scratch registries dir");
+        fs::copy(
+            root.join("registries/gates.toml"),
+            scratch.join("registries/gates.toml"),
+        )
+        .expect("copy gates.toml");
+        let readme = fs::read_to_string(root.join("README.md")).expect("read README.md");
+        let planted = readme.replacen(
+            "| open                   |",
+            "| PASS                   |",
+            1,
+        );
+        assert_ne!(
+            planted, readme,
+            "expected at least one `| open |` row in README.md status table"
+        );
+        fs::write(scratch.join("README.md"), planted).expect("write planted README.md");
+
+        let nc = run_check_with_known_owners(&scratch, &[status_row], BUILTIN_GENERATORS, false)
+            .expect("negative-control run must return findings");
+        assert!(
+            nc.findings.iter().any(|f| f.rule == RULE_DIFFERS),
+            "hand-edited README gate row must trigger RULE_DIFFERS, got: {:?}",
+            nc.findings
+        );
+    }
+
+    #[test]
+    fn readme_contains_no_stale_no_rust_source_claim() {
+        let root = repo_root();
+        let readme = fs::read_to_string(root.join("README.md")).expect("read README.md");
+        let lower = readme.to_ascii_lowercase();
+        for stale in [
+            "there is no rust source yet",
+            "no rust source yet",
+            "with nine crates",
+            "there is no `frob` command yet",
+        ] {
+            assert!(
+                !lower.contains(stale),
+                "README.md still contains stale Nov 25 claim `{stale}`"
+            );
+        }
+
+        let review_log = fs::read_to_string(root.join("docs/provenance/REVIEW_LOG.md"))
+            .expect("read docs/provenance/REVIEW_LOG.md");
+        for adr in [
+            "docs/adr/ADR-WS-08-loc-cap-informational.md",
+            "docs/adr/ADR-WS-09-worldmodel-and-weights-crates.md",
+        ] {
+            assert!(
+                root.join(adr).is_file(),
+                "referenced ADR `{adr}` must exist on disk"
+            );
+            assert!(readme.contains(adr), "README.md must link `{adr}`");
+            assert!(
+                review_log.contains(adr),
+                "docs/provenance/REVIEW_LOG.md must record `{adr}`"
+            );
+        }
+        assert!(
+            review_log.contains("2026-11-29")
+                && review_log.contains("WP-81")
+                && review_log.contains("WP-82")
+                && review_log.contains("WP-83"),
+            "REVIEW_LOG.md must record the 2026-11-29 implementation-stage review and WP-81/WP-82/WP-83"
+        );
+    }
+}

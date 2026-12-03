@@ -47,26 +47,36 @@ planning experiments. No robot has been simulated yet. Read [Honest status](#hon
 
 ## Honest status
 
-**Status.** Building M0, the bootstrap milestone (§43). Since 2026-11-24 there is a Cargo workspace on one toolchain
-with nine crates: `frob-core` (identities, canonical JSON, claims, refusals, units), `frob-cert` (the independent
-certificate auditor and its `frob-verify` binary), `frob-conformance` (the end-to-end harness `frob-e2e`, the gate,
-pilot and hypothesis registers, and the ten-fold harness `frob-tenfold`), `frob-verbs` (the verb registry),
-`frob-kir` and `frob-kernels` (the kernel dialect lint and prelude), `frob-fsim` (the airlock that takes FrankenSim
-by path), `frob-lie` (SO(3) and SE(3) over FrankenSim's `fs-ga`, in progress) and `xtask` (six workspace checks:
-layers, deps, unsafe, stack, contracts and generated files). There is no `frob` command yet, no robot design type,
-no physics step, no GPU kernel and no training run. Work is tracked as 3,658 Beads converted from the plan; a Bead
-closes only after a central verifier re-runs its tests at an exact commit, and on 2026-11-25 six had closed. Every
-command, file format and throughput number below that is not in this paragraph is a proposal unless it is marked
-as a computed planning result. Every throughput figure is a target. The plans and their reviews were written on
-2026-11-21 and in the first minutes of 2026-11-22
-(EST). The audits found errors in claims that earlier revisions of this README repeated; they are corrected below and
-listed in [CHANGELOG.md](CHANGELOG.md). A bare "§" below cites plan v1.0.
+**Status.** Building M0, the bootstrap milestone (§43; FACT, synced with `registries/gates.toml`). The Cargo
+workspace runs on one toolchain with eighteen crates: `frob-core` (identities, canonical JSON, claims, refusals,
+units), `frob-fsim` (the airlock taking FrankenSim by path), `frob-lie` (SO(3) and SE(3) over FrankenSim's `fs-ga`),
+`frob-kir` and `frob-kernels` (kernel dialect lint and prelude), `frob-actuate` and `frob-scene` (actuator and scene
+foundations), `frob-arena` and `frob-spec` (requirement and mission schemas), `frob-weights` (Layer 4 rank 8,
+Algebraic Weight-Space Programming over SafeTensors, `WP-82`), `frob-worldmodel` (Layer 4 rank 9, video world-model
+airlock, physics-lawfulness audit, and latent probing, `WP-83`), `frob-ground` and `frob-chronicle` (calibration and
+ledger foundations), `frob-verbs` (verb registry, envelope, and schemas), `frob-cert` (the std-only certificate
+auditor and `frob-verify` binary), `frob-cli` (the `frob` command skeleton), `frob-conformance` (end-to-end harness
+`frob-e2e`, gate/pilot/hypothesis registers, ten-fold harness `frob-tenfold`), and `xtask` (six workspace checks:
+layers, deps, unsafe, stack, contracts, and generated files). Implemented scaffolding and CLI subcommands exist,
+but **0 of 577 gates** in `registries/gates.toml` are marked `pass` (0 of 6 M0 foundation gates passed; 0 of 39 bets
+resolved). No full robot physics simulation, GPU kernel rollout, or training run has passed a gate yet, and every
+artifact carries constant-`false` authorization flags (`execution_authorized`, `hardware_safety_signoff`,
+`sim_to_real_certified`). Stage-0 recovery decisions are recorded in
+[`ADR-WS-08`](docs/adr/ADR-WS-08-loc-cap-informational.md) (per-crate LoC caps converted to informational-only
+telemetry while structural contracts remain hard-failing) and
+[`ADR-WS-09`](docs/adr/ADR-WS-09-worldmodel-and-weights-crates.md) (admitting `frob-weights` and `frob-worldmodel`,
+plus L-10 `Controller` inversion). Work is tracked as Beads in `.beads/` (`br`), and a Bead closes only after a
+central verifier re-runs its tests at an exact commit. Every unmeasured throughput or capability number below is
+labelled (`FACT`/`DESIGN`/`HYPOTHESIS`/`TARGET`/`OPEN`); the plans and their reviews were written on 2026-11-21
+and 2026-11-22 (EST), with later implementation-stage decisions recorded in
+[`docs/provenance/REVIEW_LOG.md`](docs/provenance/REVIEW_LOG.md) and [CHANGELOG.md](CHANGELOG.md). A bare "§"
+below cites plan v1.0.
 
 | Question | Answer |
 |---|---|
 | Is there a design? | **Yes.** [Plan v1.0](COMPREHENSIVE_PLAN_FOR_FRANKEN_ROBOTICS.md) has 47 chapters and Appendices A to O in 36,990 lines, about 638,800 words. It was assembled at 00:17 EST on 2026-11-22 and replaces v0.2. At 3.9 MB it is too large for GitHub to display; [read it by part](#read-it-by-part) |
-| Is there a studio implementation? | **Not yet.** The studio, gym and agent interfaces are proposals. The code so far is the M0 foundation listed above. |
-| Can I run anything? | **The workspace's checks and tests, and the planning checks. Nothing simulates a robot yet.** In the workspace, `cargo xtask <check>` runs the six workspace checks, `cargo test` runs the crates' tests and `scripts/e2e/run-all.sh` runs the end-to-end scripts. [`planning/astra-10x-reproduction.zip`](planning/astra-10x-reproduction.zip) re-checks Astra's analytic and pilot results with Python, NumPy, SciPy and Z3. [`planning/verify_plan_math.py`](planning/verify_plan_math.py) re-checks Neon's arithmetic, crate table, bead graph and cross-references. [`planning/fable/blend/tools/`](planning/fable/blend/tools/) rebuilds v1.0 from its parts and checks its identifiers. The Astra archive includes an exploratory planar cart model. See [Planning experiments](#planning-experiments-already-computed) |
+| Is there a studio implementation? | **Partial M0 scaffolding; 0 gates passed.** Eighteen crates and the `frob` CLI skeleton exist in `crates/`, including `frob-weights` (`WP-82`) and `frob-worldmodel` (`WP-83`) M0 foundations. Full robot simulation, GPU rollout, and training remain unpassed (`registries/gates.toml`). |
+| Can I run anything? | **Workspace checks, unit/fuzz tests, E2E scripts, and M0 `frob` verbs (`doctor`, `capabilities`, `schema`, `weights.*`, `wm.*`). No full robot simulation gate has passed yet.** In the workspace, `cargo xtask <check>` runs the six workspace checks, `cargo test` runs crate suites, and `scripts/e2e/run-all.sh` runs end-to-end scripts. [`planning/astra-10x-reproduction.zip`](planning/astra-10x-reproduction.zip) re-checks Astra's analytic and pilot results; [`planning/verify_plan_math.py`](planning/verify_plan_math.py) re-checks Neon's arithmetic and cross-references. See [Planning experiments](#planning-experiments-already-computed) |
 | Has anything been measured? | **Planning experiments have run on the target hardware.** Astra §11.6 classified points on a docking boundary on the M5 Ultra and on both RTX 4090s; exact integer arithmetic on the CPU had the lowest end-to-end time on both hosts. Astra also ran normalization arithmetic (§11.2) and a sampled slider with three physics updates (§9.1) on those GPUs. Round-2 evidence packs also timed CPU MuJoCo on the M5 Ultra, under background load, to size the referee. No FrankenRobotics physics step, environment step or training run has been measured, and neither round ran an incumbent training loop |
 | Has v1.0 been reviewed? | **Its chapters have; its last insertions have not.** A mathematical review (26 findings) and a coherence review (44) were applied, and three completeness audits checked it against its sources. The 66 subsections those audits inserted, about 3,200 lines, "have had no independent review" (Appendix K.5). Round 2 tested the hypotheses behind it on paper, and two other model families challenged the verdicts. No review has come from outside the program |
 | Which plan is canonical? | **v1.0.** It absorbs the [Astra edition](COMPREHENSIVE_PLAN_FOR_FRANKEN_ROBOTICS__ASTRA.md) as of `47e8e89` and [Neon v2.0](COMPREHENSIVE_PLAN_FOR_FRANKEN_ROBOTICS__NEON.md) as of `1f5703d`, the current text of both, and keeps v0.2's names. v0.2 is kept as [a backup](planning/fable/blend/PLAN_v0.2_BACKUP.md). See [Where v1.0 came from](#where-v10-came-from) |
@@ -962,7 +972,7 @@ other two, which remain in the repository as their authors' own texts.
 | Headline number | A ratio of restricted mean times, pooled over a sealed suite, reported whatever it is | A 10× time ratio whose one-sided 95% lower bound must reach 10 in each of four sealed strata | "Delete 90%–99% of futile simulations"; 512 topologies on one GPU grid (both targets) |
 
 **What round 2 says.** Round 2 ("fable") reviewed v0.2 without reading the other editions. Two independent auditors
-checked 76 of its 94 claims (31 verified, 39 partially supported, 2 hypothesis, 2 rejected, 2 not material; the other 18
+checked 76 of its 94 claims (31 confirmed, 39 partially supported, 2 hypothesis, 2 rejected, 2 not material; the other 18
 are unaudited). Its answer to "which mechanisms give a tenfold faster accepted decision?" is that no single one does. The
 thesis that survives is a conjunction: decide many designs per agent turn, train few of them, stop early, search for
 failures, and measure time to an independently accepted answer against the strongest composed incumbent. An adjudication
@@ -1196,10 +1206,17 @@ and `sim_to_real_certified: false`, and no verb produces any other value.
 | Lemma | `frob-lemma`, `frob-cert` | Claims, certificate production, theorem cards T-01 to T-35; the bundle reader and `frob-verify`, standard library only |
 | Gauntlet | `frob-conformance`, `xtask` | Test tiers, oracle fixtures, known answers, counterexamples, the ten-fold harness; six workspace checks |
 | Airlock | `frob-fsim` | The only crate that names FrankenSim's fast-changing types |
+| Weight-Space Programming (`WP-82`, DESIGN) | `frob-weights` | SafeTensors / `.fwpatch` surgical neural weight editing over FrankenTorch + FrankenNumPy, Tikhonov null-space & symmetry projectors, ULP guard, offline `frob-verify` receipts (`ADR-WS-09`, `BET-WSP-01`, `KILL-WSP-BRICK`; `GATE-WSP-01..03` `not-run`) |
+| World-Model Airlock (`WP-83`, DESIGN) | `frob-worldmodel` | Video world-model airlock (`frob.wm.ipc/1`), license/PII quarantine, Ackermann + friction-circle physics-lawfulness audit, and latent physics probing (`ADR-WS-09`, `BET-WM-01`, `KILL-WM-NATIVE`; `GATE-WM-01..04` `not-run`) |
 
 `frob-core` (identities, hashing, evidence classes, the claim product, refusals, units glue) sits under all of them.
-Crate caps sum to 576 kLoC; reaching 115% of a cap triggers a scope conversation. Eight core crates hold only Frontier
-or Moonshot content.
+Under [`ADR-WS-08`](docs/adr/ADR-WS-08-loc-cap-informational.md) and
+[`ADR-WS-09`](docs/adr/ADR-WS-09-worldmodel-and-weights-crates.md), the closed map holds 45 counted crates whose
+nominal scope caps sum to 614 kLoC; line counts are emitted as informational telemetry while all structural contract,
+layering, dependency, and unsafe checks remain hard-failing. Neither `frob-weights` nor `frob-worldmodel` runs an LLM
+inside a control loop (§6.3) or links Python into Rust (§34.3), and both remain `HYPOTHESIS`-tier Frontier capabilities
+whose falsifiable bets (`BET-WSP-01`, `BET-WM-01`) and kill gates (`KILL-WSP-BRICK`, `KILL-WM-NATIVE`) are open
+(`not-run`) in `registries/gates.toml`.
 
 Layers depend only downward. The core crates set `unsafe_code = "deny"` and never depend on a GPU crate; CUDA
 and Metal live in annex workspaces under `spark/` with registered unsafe capsules. Forbidden everywhere: tokio
@@ -1379,7 +1396,7 @@ Astra combines exact calculations, numerical simulations and measured performanc
   agreed in about 66.55% of draws across three seeds, while independence predicts 50%. Astra also reproduces
   a planar-drive case that loses translation (§§5.1, 9.3).
 
-The archive contains 178 checksum-verified payloads plus its manifest. Full replay checks the sharp continuous-gain docking tolerance and the distinction between label count and error-correcting bit budget. Its follow-ups include the
+The archive contains 178 checksum-checked payloads plus its manifest. Full replay checks the sharp continuous-gain docking tolerance and the distinction between label count and error-correcting bit budget. Its follow-ups include the
 controller-dependent stance result, a sensor fault law that passes every pairwise independence check,
 and two univariate polynomial cases that the pinned owner cannot certify soundly.
 
@@ -1554,10 +1571,11 @@ planning/fable/mor/ brenner/ duel/                  round 2 on plan v0.2: audite
 planning/fable/graveyard/ artifact/                 graveyard harvest and decision-core compilation
 planning/astra-10x-reproduction.zip                 Astra's planning experiments, receipts and verifiers (reproduction bundle)
 AGENTS.md                                           agent contract and swarm rules
-.beads/                                             issue tracker (`br`): the plan as 3,658 Beads
+.beads/                                             issue tracker (`br`): the plan as Beads
 Cargo.toml  rust-toolchain.toml  franken-stack.lock core workspace (M0); one toolchain; sibling pins
 .cargo/config.toml  DEPENDENCY_ADMISSION.md         build identity; admission evidence per foundation
-crates/frob-*/  crates/xtask/                       the nine crates listed under Honest status
+crates/frob-*/  crates/xtask/                       the 18 crates listed under Honest status (incl. frob-weights, frob-worldmodel)
+docs/adr/  docs/provenance/                         ADRs (incl. ADR-WS-08, ADR-WS-09) and append-only review log
 registries/  schemas/                               registries as data; their JSON schemas
 scripts/e2e/  scripts/lib/  scripts/precommit.sh    end-to-end scripts and harness; shared shell; pre-commit
 receipts/  tests/admission/  tools/oracle/          stack receipts; admission records; oracle capture tools

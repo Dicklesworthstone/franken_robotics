@@ -1,0 +1,171 @@
+# Worked-Card Golden GB-08 (Appendix E.2, §2.1, §2.3 item 7, §39, BET-13, KA-009).
+# Exact rational arithmetic on restricted mean time (RMT) and the completion cap R <= 1/q.
+
+schema = "frob.card/1"
+id = "GB-08"
+title = "What an unresolved mission does to the ten-fold ratio: R <= 1/q"
+owner_crate = "frob-conformance"
+first_milestone = "M0"
+arithmetic = "exact"
+supports = ["§2.1", "§2.3", "§39", "BET-13", "KA-009"]
+intuition = "A missed mission costs the whole deadline: the 12% of misses are 0.96 h of the candidate's 1.40 h. Coverage binds before speed does. At these values three points of coverage are worth as much as halving the solve time."
+assumptions = [
+    "One common deadline H per stratum; strata with different deadlines are never pooled before the ratio is formed.",
+    "A late refusal (T > H) and a failure both count as unresolved at the full deadline H.",
+    "Correctness is a gate outside the ratio: one false certificate disqualifies the arm and leaves R undefined.",
+]
+flip = [
+    "Against a rival that resolves nothing, reaching R = 10 at mean solve time 0.5 h requires q <= 4%.",
+    "A stratum in which the rival also resolves most missions quickly has no ten-fold in it at any q.",
+]
+
+# ----------------------------------------------------------------------------
+# Inputs (illustrative; exact in rationals)
+# ----------------------------------------------------------------------------
+
+[[input]]
+name = "deadline_h"
+value = "8"
+unit = "h"
+tag = "illustrative"
+
+[[input]]
+name = "q_candidate"
+value = "12/100"
+unit = "1"
+tag = "illustrative"
+
+[[input]]
+name = "t_candidate"
+value = "1/2"
+unit = "h"
+tag = "illustrative"
+
+[[input]]
+name = "q_rival_a"
+value = "1/2"
+unit = "1"
+tag = "illustrative"
+
+[[input]]
+name = "t_rival_a"
+value = "5"
+unit = "h"
+tag = "illustrative"
+
+[[input]]
+name = "q_rival_b"
+value = "1"
+unit = "1"
+tag = "illustrative"
+
+[[input]]
+name = "q_three_more_points"
+value = "9/100"
+unit = "1"
+tag = "illustrative"
+
+[[input]]
+name = "t_halved"
+value = "1/4"
+unit = "h"
+tag = "illustrative"
+
+[[input]]
+name = "target_ratio"
+value = "10"
+unit = "1"
+tag = "illustrative"
+
+# ----------------------------------------------------------------------------
+# Outputs (ten exact rational goldens from GB-08)
+# ----------------------------------------------------------------------------
+
+[[output]]
+name = "rmt_candidate"
+value = "7/5"
+unit = "h"
+printed = "1.40"
+tol_kind = "exact"
+
+[[output]]
+name = "rmt_rival_a"
+value = "13/2"
+unit = "h"
+printed = "6.5"
+tol_kind = "exact"
+
+[[output]]
+name = "ratio_against_rival_a"
+value = "65/14"
+unit = "1"
+printed = "4.6"
+tol_kind = "exact"
+
+[[output]]
+name = "rmt_rival_b"
+value = "8"
+unit = "h"
+printed = "8"
+tol_kind = "exact"
+
+[[output]]
+name = "ratio_against_rival_b"
+value = "40/7"
+unit = "1"
+printed = "5.7"
+tol_kind = "exact"
+
+[[output]]
+name = "completion_cap"
+value = "25/3"
+unit = "1"
+printed = "8.33"
+tol_kind = "exact"
+
+[[output]]
+name = "miss_share_of_rmt"
+value = "24/35"
+unit = "1"
+unprinted = true
+tol_kind = "exact"
+
+[[output]]
+name = "rmt_three_more_points_coverage"
+value = "47/40"
+unit = "h"
+printed = "1.175"
+tol_kind = "exact"
+
+[[output]]
+name = "rmt_halved_solve_time"
+value = "59/50"
+unit = "h"
+printed = "1.18"
+tol_kind = "exact"
+
+[[output]]
+name = "q_for_tenfold_against_rival_b"
+value = "1/25"
+unit = "1"
+printed = "0.04"
+tol_kind = "exact"
+
+# ----------------------------------------------------------------------------
+# Planted negative controls (GB-08 test plan)
+# ----------------------------------------------------------------------------
+
+[[control]]
+name = "mean-over-resolved-only"
+defect = "Average solve time over resolved missions only (0.5 h vs 5 h) instead of restricted mean time"
+expect = "ratio == 10 (misses golden 65/14 = 4.642857...)"
+
+[[control]]
+name = "drop-unresolved-from-candidate"
+defect = "Omit the 12% unresolved missions from the candidate RMT (giving 0.44 h against rival A's 6.5 h)"
+expect = "ratio 325/22 ≈ 14.77 exceeds completion cap 25/3 ≈ 8.33 and is refused by check_speed_claim"
+
+[[control]]
+name = "median-estimator"
+defect = "Report a ratio of medians instead of restricted mean time"
+expect = "rejected by validate_ratio_estimator as an undeclared estimator"

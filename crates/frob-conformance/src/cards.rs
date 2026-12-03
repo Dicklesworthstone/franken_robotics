@@ -2654,14 +2654,48 @@ pub fn parse_card_index_bytes(bytes: &[u8]) -> Result<CardIndex, String> {
     Ok(CardIndex { entries })
 }
 
+fn parse_cargo_package_name(text: &str) -> Option<String> {
+    let mut in_package = false;
+    for raw_line in text.lines() {
+        let line = raw_line.split('#').next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with('[') {
+            in_package = line == "[package]";
+            continue;
+        }
+        if in_package
+            && let Some((lhs, rhs)) = line.split_once('=')
+            && lhs.trim() == "name"
+        {
+            let val = rhs.trim();
+            if val.len() >= 2 && val.starts_with('"') && val.ends_with('"') {
+                return Some(val[1..val.len() - 1].to_owned());
+            }
+        }
+    }
+    None
+}
+
 fn record_crate_from_dir(dir: &Path, crates: &mut BTreeSet<String>) {
     let member_toml = dir.join("Cargo.toml");
-    if let Ok(mb) = fs::read(&member_toml)
-        && let Ok(mtbl) = toml::parse(&mb)
+    let Ok(mb) = fs::read(&member_toml) else {
+        return;
+    };
+    if let Ok(mtbl) = toml::parse(&mb)
         && let Some(Value::Table(pkg)) = mtbl.get("package")
         && let Some(Value::Str(name)) = pkg.get("name")
     {
         crates.insert(name.clone());
+        return;
+    }
+    // Cargo.toml manifests may use Cargo TOML syntax outside the strict registry subset
+    // (such as nested arrays inside inline dependency tables); fall back to reading `[package].name`.
+    if let Ok(text) = std::str::from_utf8(&mb)
+        && let Some(name) = parse_cargo_package_name(text)
+    {
+        crates.insert(name);
     }
 }
 

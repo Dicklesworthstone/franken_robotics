@@ -25,6 +25,8 @@ pub const CODE_COMPOSE_REMOVED_WORK: &str = "thesis.compose-removed-work";
 pub const CODE_DISQUALIFIED: &str = "thesis.disqualified-arm";
 /// Stable refusal code when a claimed speedup ratio exceeds its computed ceiling (`KA-001`).
 pub const CODE_CLAIM_EXCEEDS_CEILING: &str = "thesis.claim-exceeds-ceiling";
+/// Stable refusal code when a ratio claim uses an undeclared estimator (e.g. `median` instead of `restricted_mean`, `GB-08`).
+pub const CODE_UNDECLARED_ESTIMATOR: &str = "thesis.undeclared-estimator";
 /// Stable refusal code when exact arbitrary-precision arithmetic hits an auditor limit or zero division.
 pub const CODE_ARITHMETIC: &str = "thesis.arithmetic";
 
@@ -856,4 +858,22 @@ pub fn check_speed_claim(claimed_ratio: &Q, computed_ceiling: &Q) -> Result<(), 
         ));
     }
     Ok(())
+}
+
+/// Estimator-declaration guard (`GB-08`, §2.1): only the declared restricted mean time
+/// (`"restricted_mean"` / `"rmt"`) is permitted for ten-fold stratum ratios.
+///
+/// Medians or means over resolved-only missions reward arms for abandoning hard missions
+/// and are refused with [`CODE_UNDECLARED_ESTIMATOR`].
+pub fn validate_ratio_estimator(estimator: &str) -> Result<(), ThesisRefusal> {
+    match estimator.trim() {
+        "restricted_mean" | "rmt" => Ok(()),
+        other => Err(ThesisRefusal::new(
+            "validate_ratio_estimator",
+            CODE_UNDECLARED_ESTIMATOR,
+            format!(
+                "undeclared ratio estimator `{other}`; only `restricted_mean` (`rmt`) is permitted"
+            ),
+        )),
+    }
 }

@@ -7,6 +7,8 @@
 //! two-lane milestone status checks, metamorphic scaling check, D0 determinism check, and the
 //! `cards_registry_complete` coverage lint.
 
+mod gb_08;
+
 use std::collections::BTreeSet;
 use std::env;
 use std::fs;

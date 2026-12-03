@@ -13,12 +13,14 @@ pub mod calc;
 pub mod report;
 
 pub use calc::{
-    GeneralBoundResult, Lever, MissionTime, Q, Rmt, RmtOutcome, Speedup, ThesisRefusal,
-    check_speed_claim, completion_cap, compose, compute_per_decision, cycle_ratio,
-    format_decimal_rounded, format_percent_rounded, general_bound, max_trained_fraction,
-    max_trained_fraction_note, paired_gain, pruning_cap, q_int, q_ratio, q_ratio_u64, q_u64,
-    referee_coverage, residual_ceiling, restricted_mean, restricted_mean_ratio, step_share_ceiling,
-    turn_cap, world_state_share,
+    CODE_ARITHMETIC, CODE_CLAIM_EXCEEDS_CEILING, CODE_COMPOSE_REMOVED_WORK, CODE_DISQUALIFIED,
+    CODE_DOMAIN, CODE_UNDECLARED_ESTIMATOR, GeneralBoundResult, Lever, MissionTime, Q, Rmt,
+    RmtOutcome, Speedup, ThesisRefusal, check_speed_claim, completion_cap, compose,
+    compute_per_decision, cycle_ratio, format_decimal_rounded, format_percent_rounded,
+    general_bound, max_trained_fraction, max_trained_fraction_note, paired_gain, pruning_cap,
+    q_int, q_ratio, q_ratio_u64, q_u64, referee_coverage, residual_ceiling, restricted_mean,
+    restricted_mean_ratio, step_share_ceiling, turn_cap, validate_ratio_estimator,
+    world_state_share,
 };
 pub use report::{
     CEILINGS_REPORT_SCHEMA, CeilingEntry, LEDGER_SCHEMA, LedgerLabel, PhaseEntry, PhaseLedger,

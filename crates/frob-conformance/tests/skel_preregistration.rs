@@ -97,12 +97,21 @@ fn skeleton_gate_rows_present() {
     }
     assert_eq!(closed_count, 1, "exactly OPEN-SKEL-1 must be closed");
 
-    // All 6 pilots exist in pilots.toml with status `registered`, falsifier, ceiling, fallback, kill gate.
+    // All 6 pilots exist in pilots.toml with falsifier, ceiling, fallback, and kill gate;
+    // unrun pilots stay `registered`, while completed pilots carry frozen protocol hash + result.
     for pspec in SKEL_PILOT_SPECS {
         let p = pilots
             .get(pspec.id)
             .unwrap_or_else(|| panic!("`{}` missing from pilots.toml", pspec.id));
-        assert_eq!(p.status, PilotStatus::Registered);
+        if p.results.is_empty() {
+            assert_eq!(p.status, PilotStatus::Registered);
+        } else {
+            assert!(
+                !p.protocol.blake3.trim().is_empty(),
+                "`{}` has recorded result(s) and must carry frozen protocol.blake3",
+                pspec.id
+            );
+        }
         assert!(!p.falsifier.trim().is_empty());
         assert!(!p.ceiling.statement.trim().is_empty());
         assert!(!p.ceiling.value.trim().is_empty());

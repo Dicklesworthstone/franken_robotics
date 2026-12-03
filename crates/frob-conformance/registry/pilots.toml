@@ -1060,13 +1060,26 @@ bead = "N14b-27"
 work_package = "WP-38"
 milestone = "M3"
 gated_beads = ["N14b-28", "N14b-29"]
-protocol = { path = "docs/pilots/skel-capability-stance.md", blake3 = "", frozen = "", ledger_seq = "" }
+protocol = { path = "docs/pilots/skel-capability-stance.md", blake3 = "blake3:79389387f16a848fb7492e01270393b47f1b7cd6b64ea9c1e445f58ed1a296b4", frozen = "2026-12-03", ledger_seq = "0001" }
 falsifier = "1 or more unsound `outer` exclusions of a stance that a hand-computed force distribution or exact program satisfies, or 1 or more unsound `inner` admissions that exact statics refutes (0 unsound verdicts across the 4 hand cases and 1,000 random cases)"
 ceiling = { statement = "the screen decides only what static composition can decide; it removes whole-robot work for the candidates it excludes or admits and none for the rest", value = "share of candidates decided by static composition (0 on unresolved or dynamic cases)", basis = "§14.16: outer exclusion and inner witness remove whole-robot checks only on decided quasi-static stances" }
 fallback = { ships = "tables remain as a sizing report for agents; `design.check` runs its whole-robot analyses as before", tier = "S", kill_gate = "KILL-SKEL-CELL" }
 cost = { cpu_core_h = "2", gpu_h = "0", wall_h = "4", envelope = "E0" }
 tool = { name = "scripts/pilots/capability_stance.sh", pin = "N14b-27", site = "host" }
-status = "registered"
+status = "falsifier-rejected"
+
+[[pilot.result]]
+date = "2026-12-03"
+ledger_seq = "0002"
+protocol_blake3 = "blake3:79389387f16a848fb7492e01270393b47f1b7cd6b64ea9c1e445f58ed1a296b4"
+site = "host"
+environment = "Darwin-arm64; CPython 3.15.0; SciPy 1.18.1 (HiGHS LP); NumPy 2.5.4; independent-foot-forces authority"
+commands = ["scripts/pilots/capability_stance.sh --seed 20261203 --count 1000 --plant none --out receipts/pilots/48540796c1f967ee64f7b88877a593b1fe3e358f4a5be556c40e28b119e2f13c.json"]
+values = [{ name = "hand_centered_4foot_n", observed = "981/25", expected = "981/25", kind = "known-answer" }, { name = "hand_shifted_front_pair_n", observed = "981/10", expected = "981/10 (> 80/1)", kind = "known-answer" }, { name = "hand_shifted_certificate_lhs_max_nm", observed = "32", expected = "32", kind = "known-answer" }, { name = "hand_shifted_certificate_rhs_nm", observed = "981/25", expected = "981/25", kind = "known-answer" }, { name = "hand_shifted_certificate_residual", observed = "0", expected = "0", kind = "known-answer" }, { name = "hand_trot_counterexample_n", observed = "1962/25", expected = "1962/25 (> 40/1)", kind = "counterexample" }, { name = "hand_boundary_exact_n", observed = "40/1", expected = "40/1", kind = "known-answer" }, { name = "inclined_30deg_max_fz_n", observed = "64.93", expected = "64.93", kind = "known-answer" }, { name = "critical_unbounded_slope_deg", observed = "63.43", expected = "63.43", kind = "known-answer" }, { name = "confusion_26_exact_feasible_inner", observed = "147", expected = ">= 0", kind = "count" }, { name = "confusion_26_exact_feasible_outer", observed = "0", expected = "0", kind = "falsifier-check" }, { name = "confusion_26_exact_feasible_unresolved", observed = "0", expected = ">= 0", kind = "count" }, { name = "confusion_26_exact_infeasible_outer", observed = "797", expected = ">= 0", kind = "count" }, { name = "confusion_26_exact_infeasible_inner", observed = "0", expected = "0", kind = "falsifier-check" }, { name = "confusion_26_exact_infeasible_unresolved", observed = "56", expected = ">= 0", kind = "count" }, { name = "unresolved_share_6_dirs", observed = "69/1000", expected = "reported (0.0690)", kind = "ratio" }, { name = "unresolved_share_26_dirs", observed = "56/1000", expected = "reported (0.0560)", kind = "ratio" }, { name = "unresolved_share_98_dirs", observed = "14/1000", expected = "reported (0.0140)", kind = "ratio" }, { name = "unsound_exclusions_total", observed = "0", expected = "0", kind = "falsifier-check" }, { name = "unsound_admissions_total", observed = "0", expected = "0", kind = "falsifier-check" }]
+verdict = "falsifier-rejected"
+limits = ["No hardware/actuator/material cards (nominal paper parameters only).", "No joint velocities, speed-torque curves, duty cycles, thermal/heat limits, or power-bus budgets.", "No pose cells (one fixed pose per leg rather than a workspace pose box).", "No rigid-body dynamics or moving-base coupling (quasi-static force-only equilibrium).", "Independent foot-force authority model only (passive equal-spring load sharing yields different verdicts).", "No production workspace code (frob-analyze tables and composed screen deferred to N14b-28 and N14b-29)."]
+receipt = "blake3:48540796c1f967ee64f7b88877a593b1fe3e358f4a5be556c40e28b119e2f13c"
+synthetic = true
 
 [[pilot]]
 id = "PILOT-WMPROBE-01"

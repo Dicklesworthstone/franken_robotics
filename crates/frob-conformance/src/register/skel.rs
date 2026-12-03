@@ -1353,14 +1353,27 @@ pub fn check_skel_preregistration(
                         detail: format!("`{}` must have tier `F`, found `{}`", pspec.id, rec.tier),
                     });
                 }
-                if require_pre_measurement && rec.status != PilotStatus::Registered {
+                if require_pre_measurement
+                    && rec.results.is_empty()
+                    && rec.status != PilotStatus::Registered
+                {
                     findings.push(SkelFinding {
                         id: pspec.id.to_owned(),
                         kind: SkelFindingKind::UnexpectedStatus,
                         detail: format!(
-                            "`{}` expected status `registered`, found `{}`",
+                            "`{}` expected status `registered` before any recorded result, found `{}`",
                             pspec.id,
                             rec.status.as_str()
+                        ),
+                    });
+                }
+                if !rec.results.is_empty() && rec.protocol.blake3.trim().is_empty() {
+                    findings.push(SkelFinding {
+                        id: pspec.id.to_owned(),
+                        kind: SkelFindingKind::PilotIncomplete,
+                        detail: format!(
+                            "`{}` has recorded result(s) without a frozen `protocol.blake3`",
+                            pspec.id
                         ),
                     });
                 }

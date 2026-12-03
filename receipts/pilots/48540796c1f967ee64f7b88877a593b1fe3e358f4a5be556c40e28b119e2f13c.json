@@ -1,0 +1,191 @@
+{
+  "analytic_known_answers": {
+    "critical_unbounded_slope_deg": "63.43",
+    "horizontal_max_vertical_force_n": "40",
+    "inclined_30deg_max_vertical_force_n": "64.93"
+  },
+  "authority_model": "independent-foot-forces",
+  "bead": "N14b-27",
+  "direction_results": {
+    "26": {
+      "confusion": {
+        "exact_feasible_inner": 147,
+        "exact_feasible_outer": 0,
+        "exact_feasible_unresolved": 0,
+        "exact_infeasible_inner": 0,
+        "exact_infeasible_outer": 797,
+        "exact_infeasible_unresolved": 56
+      },
+      "directions": 26,
+      "inner_vertex_count": 13,
+      "total_cases": 1000,
+      "unresolved_count": 56,
+      "unresolved_share": "56/1000",
+      "unresolved_share_decimal": "0.0560",
+      "unsound_admissions": 0,
+      "unsound_exclusions": 0
+    },
+    "6": {
+      "confusion": {
+        "exact_feasible_inner": 135,
+        "exact_feasible_outer": 0,
+        "exact_feasible_unresolved": 12,
+        "exact_infeasible_inner": 0,
+        "exact_infeasible_outer": 796,
+        "exact_infeasible_unresolved": 57
+      },
+      "directions": 6,
+      "inner_vertex_count": 5,
+      "total_cases": 1000,
+      "unresolved_count": 69,
+      "unresolved_share": "69/1000",
+      "unresolved_share_decimal": "0.0690",
+      "unsound_admissions": 0,
+      "unsound_exclusions": 0
+    },
+    "98": {
+      "confusion": {
+        "exact_feasible_inner": 147,
+        "exact_feasible_outer": 0,
+        "exact_feasible_unresolved": 0,
+        "exact_infeasible_inner": 0,
+        "exact_infeasible_outer": 839,
+        "exact_infeasible_unresolved": 14
+      },
+      "directions": 98,
+      "inner_vertex_count": 16,
+      "total_cases": 1000,
+      "unresolved_count": 14,
+      "unresolved_share": "14/1000",
+      "unresolved_share_decimal": "0.0140",
+      "unsound_admissions": 0,
+      "unsound_exclusions": 0
+    }
+  },
+  "falsifier_holds": false,
+  "hand_cases": [
+    {
+      "capacity_n_rational": "80/1",
+      "case_id": "H1_centered_4foot",
+      "certificate": null,
+      "com_x_m_rational": "0/1",
+      "exact_feasible": true,
+      "expected_rational": "981/25",
+      "key_force_n_decimal": "39.24",
+      "key_force_n_rational": "981/25",
+      "mass_kg_rational": "16/1",
+      "stance": [
+        "FL",
+        "FR",
+        "RL",
+        "RR"
+      ],
+      "verdict": "inner",
+      "weight_n_rational": "3924/25"
+    },
+    {
+      "capacity_n_rational": "80/1",
+      "case_id": "H2_shifted_4foot",
+      "certificate": {
+        "deficit_nm": "181/25",
+        "foot_coefficients": {
+          "FL": "2/5",
+          "FR": "2/5",
+          "RL": "0",
+          "RR": "0"
+        },
+        "lhs_max_nm": "32",
+        "multipliers": {
+          "y_force": "1/5",
+          "y_pitch": "1"
+        },
+        "residual": "0",
+        "rhs_required_nm": "981/25"
+      },
+      "com_x_m_rational": "1/20",
+      "exact_feasible": false,
+      "expected_rational": "981/10",
+      "key_force_n_decimal": "98.1",
+      "key_force_n_rational": "981/10",
+      "mass_kg_rational": "16/1",
+      "stance": [
+        "FL",
+        "FR",
+        "RL",
+        "RR"
+      ],
+      "verdict": "outer",
+      "weight_n_rational": "3924/25"
+    },
+    {
+      "capacity_n_rational": "40/1",
+      "case_id": "H3_trot_counterexample",
+      "certificate": null,
+      "com_x_m_rational": "0/1",
+      "exact_feasible": false,
+      "expected_rational": "1962/25",
+      "key_force_n_decimal": "78.48",
+      "key_force_n_rational": "1962/25",
+      "mass_kg_rational": "16/1",
+      "stance": [
+        "FL",
+        "RR"
+      ],
+      "verdict": "outer",
+      "weight_n_rational": "3924/25"
+    },
+    {
+      "capacity_n_rational": "80/1",
+      "case_id": "H4_boundary_exact",
+      "certificate": null,
+      "com_x_m_rational": "0/1",
+      "exact_feasible": true,
+      "expected_rational": "40/1",
+      "key_force_n_decimal": "40",
+      "key_force_n_rational": "40/1",
+      "mass_kg_rational": "16000/981",
+      "stance": [
+        "FL",
+        "FR",
+        "RL",
+        "RR"
+      ],
+      "verdict": "inner",
+      "weight_n_rational": "160/1"
+    }
+  ],
+  "limits": [
+    "No hardware/actuator/material cards (nominal paper parameters only).",
+    "No joint velocities, speed-torque curves, duty cycles, thermal/heat limits, or power-bus budgets.",
+    "No pose cells (one fixed pose per leg rather than a workspace pose box).",
+    "No rigid-body dynamics or moving-base coupling (quasi-static force-only equilibrium).",
+    "Independent foot-force authority model only (passive equal-spring load sharing yields different verdicts).",
+    "No production workspace code (frob-analyze tables and composed screen deferred to N14b-28 and N14b-29)."
+  ],
+  "pilot_id": "PILOT-SKEL-06",
+  "plant": "none",
+  "primary_26_confusion": {
+    "exact_feasible_inner": 147,
+    "exact_feasible_outer": 0,
+    "exact_feasible_unresolved": 0,
+    "exact_infeasible_inner": 0,
+    "exact_infeasible_outer": 797,
+    "exact_infeasible_unresolved": 56
+  },
+  "protocol_blake3": "blake3:79389387f16a848fb7492e01270393b47f1b7cd6b64ea9c1e445f58ed1a296b4",
+  "protocol_path": "docs/pilots/skel-capability-stance.md",
+  "random_case_count": 1000,
+  "schema": "frob.pilot.receipt/1",
+  "seed": 20261203,
+  "tool": {
+    "lp_method": "highs",
+    "numpy": "2.5.4",
+    "python": "3.15.0",
+    "scipy": "1.18.1",
+    "script": "tools/pilots/capability_stance.py"
+  },
+  "unsound_admissions_total": 0,
+  "unsound_exclusions_total": 0,
+  "unsound_witnesses": [],
+  "verdict": "falsifier-rejected"
+}

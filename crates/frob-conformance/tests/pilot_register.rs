@@ -2880,3 +2880,312 @@ fn gate_gaunt_08_scan_and_real_register() {
     );
     assert!(CONVENTION_15_RULE.contains("exits 0"));
 }
+
+// ===========================================================================
+// N14b-27: PILOT-SKEL-06 capability tables and composed quasi-static screen
+// ===========================================================================
+
+fn parse_exact_rational(s: &str) -> (i128, i128) {
+    let trimmed = s.trim();
+    if let Some((n, d)) = trimmed.split_once('/') {
+        let num: i128 = n
+            .trim()
+            .parse()
+            .unwrap_or_else(|e| panic!("invalid rational numerator `{trimmed}`: {e}"));
+        let den: i128 = d
+            .trim()
+            .parse()
+            .unwrap_or_else(|e| panic!("invalid rational denominator `{trimmed}`: {e}"));
+        assert!(
+            den > 0,
+            "rational denominator must be positive: `{trimmed}`"
+        );
+        (num, den)
+    } else {
+        let num: i128 = trimmed
+            .parse()
+            .unwrap_or_else(|e| panic!("invalid integer rational `{trimmed}`: {e}"));
+        (num, 1)
+    }
+}
+
+fn rational_eq(a: (i128, i128), b: (i128, i128)) -> bool {
+    a.0 * b.1 == b.0 * a.1
+}
+
+fn find_result_value<'a>(
+    res: &'a frob_conformance::pilots::PilotResult,
+    name: &str,
+) -> &'a frob_conformance::pilots::ResultValue {
+    res.values
+        .iter()
+        .find(|v| v.name == name)
+        .unwrap_or_else(|| panic!("PILOT-SKEL-06 result missing value `{name}`"))
+}
+
+#[test]
+fn skel_capability_pilot_row_complete() {
+    let root = workspace_root();
+    let reg = load_register(&root).expect("load live pilots.toml");
+    let gates = GateRegistry::load(&root).expect("load live registries/gates.toml");
+    let ws = WorkspacePackages::load(&root);
+
+    let rec = reg
+        .pilots
+        .iter()
+        .find(|p| p.id == "PILOT-SKEL-06")
+        .expect("PILOT-SKEL-06 must exist in pilots.toml");
+    assert_eq!(rec.bead, "N14b-27");
+    assert_eq!(rec.tier, PilotTier::F);
+    assert_eq!(rec.fallback.kill_gate, "KILL-SKEL-CELL");
+    assert!(!rec.falsifier.trim().is_empty());
+    assert!(!rec.ceiling.statement.trim().is_empty());
+    assert!(!rec.ceiling.value.trim().is_empty());
+    assert!(!rec.ceiling.basis.trim().is_empty());
+    assert!(!rec.fallback.ships.trim().is_empty());
+    assert!(
+        gates.is_kill_gate("KILL-SKEL-CELL"),
+        "KILL-SKEL-CELL must exist in registries/gates.toml"
+    );
+
+    // Frozen protocol exists on disk and hashes to the registered BLAKE3 digest.
+    let proto_path = root.join(&rec.protocol.path);
+    let proto_bytes = fs::read(&proto_path)
+        .unwrap_or_else(|e| panic!("read frozen protocol {}: {e}", proto_path.display()));
+    let actual_proto_hex = hash_blob(&proto_bytes).to_hex();
+    let expected_proto_hex = rec
+        .protocol
+        .blake3
+        .strip_prefix("blake3:")
+        .unwrap_or(&rec.protocol.blake3);
+    assert_eq!(
+        actual_proto_hex, expected_proto_hex,
+        "frozen protocol {} BLAKE3 must equal registered protocol.blake3",
+        rec.protocol.path
+    );
+
+    // Exactly one recorded result with a committed, hash-verified receipt on disk.
+    assert_eq!(
+        rec.results.len(),
+        1,
+        "PILOT-SKEL-06 must have one recorded result"
+    );
+    let res = &rec.results[0];
+    let rcpt_hex = res.receipt.strip_prefix("blake3:").unwrap_or(&res.receipt);
+    let rcpt_path = root.join(format!("receipts/pilots/{rcpt_hex}.json"));
+    let rcpt_bytes = fs::read(&rcpt_path)
+        .unwrap_or_else(|e| panic!("read committed receipt {}: {e}", rcpt_path.display()));
+    assert_eq!(
+        hash_blob(&rcpt_bytes).to_hex(),
+        rcpt_hex,
+        "committed receipt file must hash to its filename digest"
+    );
+
+    // Explicit scope-limit disclosures required by N14b-27 AC5.
+    let limits_joined = res.limits.join(" ").to_ascii_lowercase();
+    for needle in ["cards", "duty", "heat", "bus", "pose", "dynamics"] {
+        assert!(
+            limits_joined.contains(needle),
+            "PILOT-SKEL-06 limits must disclose omission of `{needle}`, got {:?}",
+            res.limits
+        );
+    }
+
+    // With falsifier-rejected + KILL-SKEL-CELL registered, N14b-28 and N14b-29 are Fundable.
+    for gated in ["N14b-28", "N14b-29"] {
+        let funding = fundable_bead_in(&reg, gated, None, Some(&gates), Some(&root), None, &ws);
+        assert!(
+            funding.fundable,
+            "PILOT-SKEL-06 passing must make `{gated}` Fundable, got {funding:?}"
+        );
+    }
+}
+
+#[test]
+fn skel_capability_pilot_registered_before_result() {
+    let root = workspace_root();
+    let reg = load_register(&root).expect("load live pilots.toml");
+    let rec = reg
+        .pilots
+        .iter()
+        .find(|p| p.id == "PILOT-SKEL-06")
+        .expect("PILOT-SKEL-06 present");
+    let res = rec.results.first().expect("PILOT-SKEL-06 result present");
+
+    assert!(
+        !rec.protocol.frozen.trim().is_empty(),
+        "protocol.frozen date must be set"
+    );
+    assert!(
+        res.date >= rec.protocol.frozen,
+        "result date {} must follow or equal protocol freeze date {}",
+        res.date,
+        rec.protocol.frozen
+    );
+
+    let reg_seq: u64 = rec
+        .protocol
+        .ledger_seq
+        .trim()
+        .parse()
+        .expect("protocol.ledger_seq must be an integer");
+    let res_seq: u64 = res
+        .ledger_seq
+        .as_deref()
+        .expect("result.ledger_seq must be set")
+        .trim()
+        .parse()
+        .expect("result.ledger_seq must be an integer");
+    assert!(
+        res_seq > reg_seq,
+        "result ledger_seq ({res_seq}) must strictly follow registration ledger_seq ({reg_seq})"
+    );
+    assert_eq!(
+        res.protocol_blake3, rec.protocol.blake3,
+        "result.protocol_blake3 must equal registered protocol.blake3"
+    );
+}
+
+#[test]
+fn skel_capability_hand_values() {
+    let root = workspace_root();
+    let reg = load_register(&root).expect("load live pilots.toml");
+    let rec = reg
+        .pilots
+        .iter()
+        .find(|p| p.id == "PILOT-SKEL-06")
+        .expect("PILOT-SKEL-06 present");
+    let res = rec.results.first().expect("PILOT-SKEL-06 result present");
+
+    // 1. Centred four-foot stance: 16 * 9.81 / 4 = 39.24 N = 981/25 N (<= 40 N).
+    let centered = parse_exact_rational(&find_result_value(res, "hand_centered_4foot_n").observed);
+    assert!(
+        rational_eq(centered, (981, 25)),
+        "expected 981/25 (39.24 N), got {centered:?}"
+    );
+    assert!(centered.0 <= 40 * centered.1);
+
+    // 2. Shifted CoM (0.05 m forward), four feet: 0.625 * 156.96 = 98.1 N = 981/10 N > 80 N.
+    let shifted =
+        parse_exact_rational(&find_result_value(res, "hand_shifted_front_pair_n").observed);
+    assert!(
+        rational_eq(shifted, (981, 10)),
+        "expected 981/10 (98.1 N), got {shifted:?}"
+    );
+    assert!(shifted.0 > 80 * shifted.1);
+
+    // Exact Farkas certificate: 0.4 * 80 = 32 < 0.25 * 156.96 = 39.24 = 981/25, residual == 0.
+    let lhs_max = parse_exact_rational(
+        &find_result_value(res, "hand_shifted_certificate_lhs_max_nm").observed,
+    );
+    let rhs =
+        parse_exact_rational(&find_result_value(res, "hand_shifted_certificate_rhs_nm").observed);
+    let residual =
+        parse_exact_rational(&find_result_value(res, "hand_shifted_certificate_residual").observed);
+    assert!(
+        rational_eq(lhs_max, (32, 1)),
+        "expected 32 N*m, got {lhs_max:?}"
+    );
+    assert!(
+        rational_eq(rhs, (981, 25)),
+        "expected 981/25 N*m, got {rhs:?}"
+    );
+    assert!(
+        lhs_max.0 * rhs.1 < rhs.0 * lhs_max.1,
+        "32 < 39.24 must hold"
+    );
+    assert!(
+        rational_eq(residual, (0, 1)),
+        "certificate residual must be 0, got {residual:?}"
+    );
+
+    // 3. Centred trot counterexample (2 diagonal feet): 156.96 / 2 = 78.48 N = 1962/25 N > 40 N.
+    let trot = parse_exact_rational(&find_result_value(res, "hand_trot_counterexample_n").observed);
+    assert!(
+        rational_eq(trot, (1962, 25)),
+        "expected 1962/25 (78.48 N), got {trot:?}"
+    );
+    assert!(trot.0 > 40 * trot.1);
+    assert_eq!(
+        find_result_value(res, "hand_trot_counterexample_n").kind,
+        "counterexample"
+    );
+
+    // 4. Exact boundary mass 16000/981 kg: (16000/981) * (981/100) / 4 = 40 N exact.
+    let boundary = parse_exact_rational(&find_result_value(res, "hand_boundary_exact_n").observed);
+    assert!(
+        rational_eq(boundary, (40, 1)),
+        "expected 40/1 exact on boundary, got {boundary:?}"
+    );
+
+    // Inclined leg known answers: 64.93 N max vertical force at 30 deg; critical slope 63.43 deg.
+    assert_eq!(
+        find_result_value(res, "inclined_30deg_max_fz_n").observed,
+        "64.93"
+    );
+    assert_eq!(
+        find_result_value(res, "critical_unbounded_slope_deg").observed,
+        "63.43"
+    );
+}
+
+#[test]
+fn skel_capability_counts_consistent() {
+    let root = workspace_root();
+    let reg = load_register(&root).expect("load live pilots.toml");
+    let rec = reg
+        .pilots
+        .iter()
+        .find(|p| p.id == "PILOT-SKEL-06")
+        .expect("PILOT-SKEL-06 present");
+    let res = rec.results.first().expect("PILOT-SKEL-06 result present");
+
+    let parse_u64 = |name: &str| -> u64 {
+        find_result_value(res, name)
+            .observed
+            .trim()
+            .parse()
+            .unwrap_or_else(|e| panic!("invalid count for `{name}`: {e}"))
+    };
+
+    let f_in = parse_u64("confusion_26_exact_feasible_inner");
+    let f_out = parse_u64("confusion_26_exact_feasible_outer");
+    let f_unres = parse_u64("confusion_26_exact_feasible_unresolved");
+    let i_out = parse_u64("confusion_26_exact_infeasible_outer");
+    let i_in = parse_u64("confusion_26_exact_infeasible_inner");
+    let i_unres = parse_u64("confusion_26_exact_infeasible_unresolved");
+
+    assert_eq!(
+        f_in + f_out + f_unres + i_out + i_in + i_unres,
+        1000,
+        "confusion table cells must sum to 1,000"
+    );
+    assert_eq!(
+        f_out, 0,
+        "zero unsound outer exclusions required for falsifier-rejected"
+    );
+    assert_eq!(
+        i_in, 0,
+        "zero unsound inner admissions required for falsifier-rejected"
+    );
+    assert_eq!(parse_u64("unsound_exclusions_total"), 0);
+    assert_eq!(parse_u64("unsound_admissions_total"), 0);
+
+    // Unresolved shares for 6, 26, and 98 directions must all be present with denominator 1000.
+    let (u6_n, u6_d) =
+        parse_exact_rational(&find_result_value(res, "unresolved_share_6_dirs").observed);
+    let (u26_n, u26_d) =
+        parse_exact_rational(&find_result_value(res, "unresolved_share_26_dirs").observed);
+    let (u98_n, u98_d) =
+        parse_exact_rational(&find_result_value(res, "unresolved_share_98_dirs").observed);
+    assert_eq!((u6_d, u26_d, u98_d), (1000, 1000, 1000));
+    assert_eq!(
+        u26_n as u64,
+        f_unres + i_unres,
+        "26-direction unresolved numerator must equal exact_feasible_unresolved + exact_infeasible_unresolved"
+    );
+    assert!(
+        u6_n >= u26_n && u26_n >= u98_n,
+        "refining directions 6 -> 26 -> 98 should not increase unresolved count ({u6_n}, {u26_n}, {u98_n})"
+    );
+}

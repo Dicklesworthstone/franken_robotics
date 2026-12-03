@@ -251,8 +251,12 @@ PY
 # Step 2: check-contracts --json on clean scratch tree (all 11 demo keys + 13 enriched format rows)
 # ---------------------------------------------------------------------------
 e2e_step "clean_scratch_check_contracts" "Verify clean scratch tree with all demo keys and enriched formats passes"
-e2e_cmd --name "check_contracts_clean" -- \
-  "${XTASK_BIN}" check-contracts --root "${SCRATCH_CLEAN}" --json
+TARGET_CLEAN="${SCRATCH_CLEAN}"
+if e2e_plant "misspelt-demo-key"; then
+  TARGET_CLEAN="${SCRATCH_PLANT}"
+fi
+e2e_cmd --name "check_contracts_clean" --expect-exit "0,2" -- \
+  "${XTASK_BIN}" check-contracts --root "${TARGET_CLEAN}" --json
 e2e_assert_eq "check_contracts_clean_exit" "${E2E_LAST_EXIT}" "0"
 
 CLEAN_FINDINGS="$(python3 - "${E2E_LAST_STDOUT}" <<'PY'

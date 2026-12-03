@@ -17,6 +17,7 @@ pub mod record;
 pub mod row;
 #[cfg(test)]
 mod rows;
+pub mod skel;
 pub mod spark;
 pub mod validate;
 pub mod write;
@@ -60,6 +61,13 @@ pub use print::{
 pub use row::{
     BaseDocument, BaseKind, BaseRowError, Claim, GATES_SCHEMA, GateBase, KILL_FORBIDDEN_FIELDS,
     KindCounts, MeasuredFields, PartBase, Recorded, Status, parse_milestone_ord,
+};
+pub use skel::{
+    LIMB_PORT_FALSIFIER, SKEL_CONTRACT_TOML_REL, SKEL_GATE_IDS, SKEL_GATE_SPECS, SKEL_KILL_IDS,
+    SKEL_KILL_SPECS, SKEL_OPEN_IDS, SKEL_PILOT_IDS, SKEL_PILOT_SPECS, SkelFinding, SkelFindingKind,
+    SkelGateSpec, SkelKillSpec, SkelOpenDefaultState, SkelPartCarrier, SkelPilotSpec,
+    SkelPreflightDefaults, SkelPreregReport, SkelRowSummary, check_open_defaults,
+    check_part_recorders, check_skel_preregistration, load_known_bead_keys, load_skel_declarations,
 };
 pub use spark::{
     MECHANISM_TABLE_END, MECHANISM_TABLE_START, SPARK_CONTRACT_MD_REL, SPARK_CONTRACT_TOML_REL,

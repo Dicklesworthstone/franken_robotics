@@ -1,0 +1,65 @@
+negative-control	Negative control	A planted defect or deliberately invalid input that a gate must catch
+nemesis	Nemesis	The subsystem that owns adversarial worlds and rare-failure estimation
+neutral-adjudicator	Neutral adjudicator	The party outside both arms of the ten-fold test that releases receipts only after both arms close
+no-authorization-flags	No-authorization flags	`execution_authorized`, `hardware_safety_signoff`, `sim_to_real_certified` and, on build packets, `fabrication_released`: always false, with no setter
+noninterference	Noninterference	Five properties: presentation, hidden truth, unused sensors and batch composition cannot change physics or delivered observations, and optics and contact cards cannot change each other's outputs
+north-star-scenario	North-Star scenario	One of NS-01 to NS-24, an end-to-end session the plan must make possible
+null-fork	Null fork	The empty intervention; it must reproduce the parent bit for bit
+observability-gramian	Observability Gramian	W = Σ Φᵀ·Hᵀ·R⁻¹·H·Φ over a window, reported by its smallest singular value off the gauge
+observation-preserving-subgroup	Observation-preserving subgroup	Γ_obs ≤ Γ_mech: the elements that also preserve sensors, payload, task goal, gravity and declared terrain structure
+one-step-defect	One-step defect	The difference after one control interval between a device world and the CPU advanced from the same committed state
+optical-volume	Optical volume	A box or ellipsoid with an extinction coefficient and a backscatter albedo, for steam, dust and glare
+packet-queue	Packet queue	The pending sensor and command packets of a world; part of every checkpoint and restore set
+padding	Padding	Capacity of a shape class above a world's own size, masked so that it changes no result
+paired-lower-bound	Paired lower bound	The one-sided 95% lower confidence bound of a paired ratio; the only form in which a performance ratio is admitted
+parameter-variant	Parameter variant	A per-world set of continuous parameters within one tree
+partial-ten-fold-gate	Partial ten-fold gate	The M3 measurement of the ratio on legged and wheeled briefs, recorded whatever its value, with a written rule for each outcome. The tournament at M7 is GATE-TENFOLD-07
+patch-reduction	Patch reduction	The documented replacement of the samples of a small contact patch by one contact, with its qualification fixture
+per-world-mutable-state	Per-world mutable state	Scene state that a world may change, such as film thickness or a moved proxy, allocated from fixed-capacity pools and held in every snapshot
+phase-accumulator	Phase accumulator	The integer counter by which a process with a rational period fires
+phase-ledger	Phase ledger	The measured breakdown of the wall time of a design loop by phase, device and agent turn, taken on both arms
+phylum	Phylum	The subsystem that owns families of bodies in one batch
+pilot	Pilot	A paper-scale experiment with a written falsifier that must run before a Frontier or Moonshot work package is funded
+placebo-fork	Placebo fork	A fork whose change no physical cause could depend on, used to measure how often chaos alone flips a verdict
+placement-receipt	Placement receipt	The record of which device each stage was requested on and where it actually ran
+planted-winner	Planted winner	A known-good design inserted into a screened population; losing it voids the screen
+polarity	Polarity	The direction in which a certificate survives an amendment of the world set, the policy class or the predicate
+port	Port	A typed interface of a component: mechanical, shaft, electrical, thermal or signal
+posture	Posture	How a foundation is used: Consume, Subprocess, Lift, Oracle or Pattern
+potency-control	Potency control	A planted effect of known size that a bet's test must detect before a null result counts
+power-of-two-similarity-test	Power-of-two similarity test	Scaling every dimensional input by powers of two according to its dimension and requiring the run to reproduce in every bit
+pre-analysis	Pre-analysis	For a fixed-n study, the list of verdicts reachable at that n and the power at declared alternatives
+precision-profile	Precision profile	`default` or `stiff`, the declared arithmetic of the contact solve
+preflight	Preflight	The eight stages of `design check`
+probability-of-necessity	Probability of necessity	PN(c) = P(no failure under do(¬c) given failure), estimated over failing worlds
+probe	Probe	A physical experiment chosen so that mechanisms implying different designs give disjoint readings
+promotion	Promotion	Re-evaluating a fast-tier result on a higher tier before it is called established
+proof-kind	Proof kind	An entry of the closed registry of certificate forms a bundle may contain
+proved	Proved	The evidence class of a general statement accepted by a Lean kernel
+provisional	provisional	The label of a fast-tier result that has not been promoted
+pseudo-inertia	Pseudo-inertia	The 4×4 matrix [[Σ, h], [hᵀ, m]] equivalent to the ten inertial parameters; consistent exactly when positive definite
+qualification-lane	Qualification lane	The blinded confirmation service: pre-committed requests, fresh sealed clusters and the error budget α_i = α/[i·(i + 1)]
+quality-diversity-archive	Quality-diversity archive	A map of different good designs by behaviour cell, in place of one optimum
+rank-agreement	Rank agreement	Agreement of the order of designs between two rungs or tiers: Kendall τ, a top-weighted τ and top-k recall with intervals
+rational-clock	Rational clock	A process whose period is an exact rational number of seconds, advanced by a phase accumulator
+reality-band	Reality band	The conformal interval [ŷ − q̂, ŷ + q̂] reported for a simulated metric inside a calibrated cell
+reality-status	Reality status	`no-claim`, `synthetic`, `published-anchor`, `candidate`, `calibrated` or `retired`
+referee	Referee	The most trusted tier, built on FrankenSim; not ground truth
+referee-coverage	Referee coverage	The share of fast-tier world-seconds, and of standard-battery scenarios, that the referee has re-run
+refusal	Refusal	A structured error `FROB-REF-nnn` that names the rule a request violates
+region-certificate	Region certificate	An outward-rounded enclosure of one constraint on a box of at most about six design parameters
+registered-prediction	Registered prediction	A forecast an agent files before a run, scored afterwards with a proper scoring rule
+replication-kit	Replication kit	The public bundle of data, commands and expected outputs with which a third party repeats a Ground result
+requirement	Requirement	A signal-temporal-logic formula over unit-normalized predicates
+rescue-rate	Rescue rate	The fraction of replicates of an intervention in which the requirement is not violated
+restricted-mean-time	Restricted mean time	RMT = E[min(T, H)] at a common deadline H; an unresolved mission costs H
+retraction	Retraction	A map from the Lie algebra to the group used to advance state
+retrofit	Retrofit	A priced, typed amendment to the building, drawn from a catalog and compared with design changes in one budget
+return-map	Return map	The map P of a Poincaré section to itself whose fixed point is a periodic gait
+reuse-grade	Reuse grade	The licence under which a stored verdict skips a recheck: 1 identity, 2 dependency, 3 implication, 4 none
+revalidation	Revalidation	Re-deciding stored verdicts after an amendment by one engine behind `result.revalidate` and `mission.revalidate`
+rewrite-class	Rewrite class	Class E rewrites change no bit under round-to-nearest with contraction off; class R rewrites are equal over the reals only and need an error bound and a new kernel identity
+rigid-proxy	Rigid proxy	A body without internal joints that stands for a soft object: a rug as a free slab, a cord as a ridge or rod
+robustness	Robustness	ρ = ψ/s, the margin of a requirement atom divided by its declared scale
+rotor-port	Rotor port	A thrust-producing actuator port for flight, admitted as [M] behind a flag
+rung	Rung	One level of the ladder of evaluation, allowed to decide only what its evidence supports

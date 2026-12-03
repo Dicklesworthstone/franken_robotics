@@ -9,6 +9,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use frob_conformance::hypotheses::{HypothesisRegister, VerdictState};
+use frob_conformance::identifiers::SubsystemsRegistry;
 use frob_core::registry::glossary::{self, Glossary, GlossaryErrorCode, Term, TermKind, sort_key};
 
 fn repo_root() -> PathBuf {
@@ -1644,5 +1645,477 @@ see = "nonexistent-witness"
             checked += 1;
         }
         assert_eq!(checked, 73, "a_to_c.tsv must cover all 73 rows");
+    }
+}
+
+/// NAB-06: term records N to R (Negative control to Rung), 65 plan-time rows + added Reflex = 66 rows.
+mod n_to_r {
+    use super::*;
+
+    const FROZEN_N_TO_R_IDS: [&str; 66] = [
+        "negative-control",
+        "nemesis",
+        "neutral-adjudicator",
+        "no-authorization-flags",
+        "noninterference",
+        "north-star-scenario",
+        "null-fork",
+        "observability-gramian",
+        "observation-preserving-subgroup",
+        "one-step-defect",
+        "optical-volume",
+        "packet-queue",
+        "padding",
+        "paired-lower-bound",
+        "parameter-variant",
+        "partial-ten-fold-gate",
+        "patch-reduction",
+        "per-world-mutable-state",
+        "phase-accumulator",
+        "phase-ledger",
+        "phylum",
+        "pilot",
+        "placebo-fork",
+        "placement-receipt",
+        "planted-winner",
+        "polarity",
+        "port",
+        "posture",
+        "potency-control",
+        "power-of-two-similarity-test",
+        "pre-analysis",
+        "precision-profile",
+        "preflight",
+        "probability-of-necessity",
+        "probe",
+        "promotion",
+        "proof-kind",
+        "proved",
+        "provisional",
+        "pseudo-inertia",
+        "qualification-lane",
+        "quality-diversity-archive",
+        "rank-agreement",
+        "rational-clock",
+        "reality-band",
+        "reality-status",
+        "referee",
+        "referee-coverage",
+        "reflex",
+        "refusal",
+        "region-certificate",
+        "registered-prediction",
+        "replication-kit",
+        "requirement",
+        "rescue-rate",
+        "restricted-mean-time",
+        "retraction",
+        "retrofit",
+        "return-map",
+        "reuse-grade",
+        "revalidation",
+        "rewrite-class",
+        "rigid-proxy",
+        "robustness",
+        "rotor-port",
+        "rung",
+    ];
+
+    const REALITY_STATUSES: [&str; 6] = [
+        "no-claim",
+        "synthetic",
+        "published-anchor",
+        "candidate",
+        "calibrated",
+        "retired",
+    ];
+
+    const NO_AUTH_FLAGS: [&str; 4] = [
+        "execution_authorized",
+        "hardware_safety_signoff",
+        "sim_to_real_certified",
+        "fabrication_released",
+    ];
+
+    fn check_subsystems_in_range(
+        rows: &[&Term],
+        expected_from_table: &BTreeSet<String>,
+    ) -> Result<(), String> {
+        let actual: BTreeSet<String> = rows
+            .iter()
+            .filter(|t| t.kind == TermKind::Subsystem)
+            .map(|t| t.term.clone())
+            .collect();
+        if &actual != expected_from_table {
+            return Err(format!(
+                "N..R subsystem terms {actual:?} do not match subsystems.toml N..R set {expected_from_table:?}"
+            ));
+        }
+        Ok(())
+    }
+
+    fn check_reality_statuses(meaning: &str) -> Result<(), String> {
+        for status in REALITY_STATUSES {
+            let token = format!("`{status}`");
+            if !meaning.contains(&token) {
+                return Err(format!(
+                    "Reality status meaning missing `{status}`: `{meaning}`"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Parse and evaluate the qualification-lane error-budget rule from the glossary row's text.
+    ///
+    /// Supports the telescoping budget `α_i = α/[i·(i + 1)]` (whose series converges to `α`)
+    /// and explicitly distinguishes a divergent harmonic rule `α_i = α/i` as a negative control.
+    fn eval_qualification_budget_from_row(meaning: &str, alpha: f64) -> Result<[f64; 3], String> {
+        let eval_term: fn(f64, usize) -> f64 = if meaning.contains("α_i = α/[i·(i + 1)]") {
+            |a, i| a / (i as f64 * (i + 1) as f64)
+        } else if meaning.contains("α_i = α/i") {
+            |a, i| a / (i as f64)
+        } else {
+            return Err(format!(
+                "Qualification lane meaning does not state a recognized α_i budget formula: `{meaning}`"
+            ));
+        };
+
+        let first_three = [
+            eval_term(alpha, 1),
+            eval_term(alpha, 2),
+            eval_term(alpha, 3),
+        ];
+        let partial_sum: f64 = (1..=10_000).map(|i| eval_term(alpha, i)).sum();
+        if partial_sum > alpha + 1e-12 {
+            return Err(format!(
+                "error budget sum over i=1..=10000 ({partial_sum:.6}) exceeds total budget α={alpha}"
+            ));
+        }
+        // Telescoping closed form Σ_{i=1}^N 1/[i·(i+1)] = 1 - 1/(N+1).
+        let expected_partial = alpha * (1.0 - 1.0 / 10_001.0);
+        if (partial_sum - expected_partial).abs() > 1e-12 {
+            return Err(format!(
+                "partial sum {partial_sum:.12} != expected telescoping sum {expected_partial:.12}"
+            ));
+        }
+        Ok(first_three)
+    }
+
+    #[test]
+    fn count_is_66() {
+        let gloss = load_workspace_glossary();
+        let rows = range_terms(&gloss, 'N', 'R');
+        assert_eq!(rows.len(), 66, "expected 66 terms in N..R (65 + Reflex)");
+
+        let count_letter = |ch: char| rows.iter().filter(|t| first_sort_letter(t) == ch).count();
+        assert_eq!(count_letter('N'), 7);
+        assert_eq!(count_letter('O'), 4);
+        assert_eq!(count_letter('P'), 29);
+        assert_eq!(count_letter('Q'), 2);
+        assert_eq!(count_letter('R'), 24);
+    }
+
+    #[test]
+    fn order_matches_frozen_list() {
+        let gloss = load_workspace_glossary();
+        let rows = range_terms(&gloss, 'N', 'R');
+        let actual_ids: Vec<&str> = rows.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(actual_ids, FROZEN_N_TO_R_IDS);
+
+        let reflex_idx = actual_ids
+            .iter()
+            .position(|&id| id == "reflex")
+            .expect("Reflex must exist in N..R");
+        assert_eq!(actual_ids[reflex_idx - 1], "referee-coverage");
+        assert_eq!(actual_ids[reflex_idx + 1], "refusal");
+
+        let reflex = gloss.get("reflex").expect("reflex record");
+        assert_eq!(
+            reflex.meaning,
+            "The subsystem that owns state estimation, model-based control, gait orbits, skill artifacts and runtime shields; its crates are `frob-control`, `frob-gait` and `frob-shield`"
+        );
+        assert_eq!(reflex.defined_in, vec!["§22"]);
+    }
+
+    #[test]
+    fn subsystems_in_range() {
+        let root = repo_root();
+        let gloss = load_workspace_glossary();
+        let rows = range_terms(&gloss, 'N', 'R');
+
+        let sub_reg = SubsystemsRegistry::load(&root).expect("load registries/subsystems.toml");
+        assert_eq!(
+            sub_reg.subsystems.len(),
+            23,
+            "plan-time subsystem table has 23 subsystems"
+        );
+
+        let expected_nr: BTreeSet<String> = sub_reg
+            .subsystems
+            .iter()
+            .filter(|s| {
+                let first = s
+                    .name
+                    .chars()
+                    .next()
+                    .expect("non-empty subsystem name")
+                    .to_ascii_uppercase();
+                ('N'..='R').contains(&first)
+            })
+            .map(|s| s.name.clone())
+            .collect();
+        let want_literal: BTreeSet<String> = ["Nemesis", "Phylum", "Reflex"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(expected_nr, want_literal);
+
+        check_subsystems_in_range(&rows, &expected_nr)
+            .expect("N..R subsystem rows must match registries/subsystems.toml");
+
+        // Negative control: deleting the Reflex record must fail subsystems_in_range.
+        let without_reflex: Vec<&Term> =
+            rows.iter().copied().filter(|t| t.id != "reflex").collect();
+        assert!(
+            check_subsystems_in_range(&without_reflex, &expected_nr).is_err(),
+            "deleting Reflex must fail subsystems_in_range"
+        );
+    }
+
+    #[test]
+    fn no_authorization_flags_are_four() {
+        let gloss = load_workspace_glossary();
+        let row = gloss
+            .get("no-authorization-flags")
+            .expect("no-authorization-flags");
+
+        let backticked: Vec<&str> = row.meaning.split('`').skip(1).step_by(2).collect();
+        assert_eq!(
+            backticked,
+            NO_AUTH_FLAGS.to_vec(),
+            "no-authorization-flags must list the exact four flags verbatim"
+        );
+        assert!(row.meaning.contains("always false, with no setter"));
+
+        for flag in NO_AUTH_FLAGS {
+            let hits = gloss.lookup(flag);
+            assert_eq!(
+                hits.len(),
+                1,
+                "lookup(\"{flag}\") must resolve uniquely to no-authorization-flags"
+            );
+            assert_eq!(hits[0].id, "no-authorization-flags");
+        }
+    }
+
+    #[test]
+    fn pinned_values() {
+        let root = repo_root();
+        let gloss = load_workspace_glossary();
+
+        // Qualification lane formula + known-answer evaluation + α/i negative control.
+        let ql = &gloss
+            .get("qualification-lane")
+            .expect("qualification-lane")
+            .meaning;
+        assert!(ql.contains("α_i = α/[i·(i + 1)]"));
+        let levels = eval_qualification_budget_from_row(ql, 0.05)
+            .expect("α_i = α/[i·(i + 1)] converges to α");
+        assert!((levels[0] - 0.025).abs() < 1e-12);
+        assert!((levels[1] - (0.05 / 6.0)).abs() < 1e-12);
+        assert!((levels[2] - (0.05 / 12.0)).abs() < 1e-12);
+
+        let divergent_ql = ql.replace("α_i = α/[i·(i + 1)]", "α_i = α/i");
+        assert!(
+            eval_qualification_budget_from_row(&divergent_ql, 0.05).is_err(),
+            "writing the qualification budget as α/i must fail the evaluation test"
+        );
+
+        assert!(
+            gloss
+                .get("restricted-mean-time")
+                .expect("restricted-mean-time")
+                .meaning
+                .contains("E[min(T, H)]")
+        );
+        assert!(
+            gloss
+                .get("robustness")
+                .expect("robustness")
+                .meaning
+                .contains("ρ = ψ/s")
+        );
+        let pi = &gloss.get("pseudo-inertia").expect("pseudo-inertia").meaning;
+        assert!(pi.contains("[[Σ, h], [hᵀ, m]]"));
+        assert!(pi.contains("4×4"));
+
+        assert!(
+            gloss
+                .get("paired-lower-bound")
+                .expect("paired-lower-bound")
+                .meaning
+                .contains("95%")
+        );
+
+        // Reality status + negative control dropping `retired`.
+        let rs = &gloss.get("reality-status").expect("reality-status").meaning;
+        check_reality_statuses(rs).expect("all six reality statuses present verbatim");
+        let missing_retired = rs.replace(" or `retired`", "");
+        assert!(
+            check_reality_statuses(&missing_retired).is_err(),
+            "dropping `retired` from reality statuses must fail pinned_values"
+        );
+
+        assert!(
+            gloss
+                .get("reuse-grade")
+                .expect("reuse-grade")
+                .meaning
+                .contains("1 identity, 2 dependency, 3 implication, 4 none")
+        );
+
+        // Partial ten-fold gate carries GATE-TENFOLD-06 in constructs and GATE-TENFOLD-07 in meaning.
+        let ptf = gloss
+            .get("partial-ten-fold-gate")
+            .expect("partial-ten-fold-gate");
+        assert!(
+            ptf.constructs.iter().any(|c| c == "GATE-TENFOLD-06"),
+            "Partial ten-fold gate constructs must contain GATE-TENFOLD-06"
+        );
+        assert!(
+            ptf.constructs.iter().any(|c| c == "BET-13"),
+            "Partial ten-fold gate constructs must contain BET-13"
+        );
+        assert_eq!(ptf.defined_in, vec!["§39.12"]);
+        assert!(
+            ptf.meaning.contains("GATE-TENFOLD-07"),
+            "Partial ten-fold gate meaning must contain GATE-TENFOLD-07"
+        );
+        let doc = fs::read_to_string(root.join("docs/GLOSSARY.md")).expect("read docs/GLOSSARY.md");
+        let ptf_line = doc
+            .lines()
+            .find(|l| l.starts_with("| Partial ten-fold gate |"))
+            .expect("Partial ten-fold gate row in docs/GLOSSARY.md");
+        assert!(ptf_line.contains("GATE-TENFOLD-06") && ptf_line.contains("GATE-TENFOLD-07"));
+
+        // Code literal `provisional` (kind label) + remaining NAB-06 verbatim enumerations & formulas.
+        let prov = gloss.get("provisional").expect("provisional");
+        assert!(prov.code);
+        assert_eq!(prov.kind, TermKind::Label);
+
+        let posture = &gloss.get("posture").expect("posture").meaning;
+        for name in ["Consume", "Subprocess", "Lift", "Oracle", "Pattern"] {
+            assert!(posture.contains(name), "Posture must contain `{name}`");
+        }
+
+        let pp = &gloss
+            .get("precision-profile")
+            .expect("precision-profile")
+            .meaning;
+        assert!(pp.contains("`default`") && pp.contains("`stiff`"));
+
+        assert!(
+            gloss
+                .get("preflight")
+                .expect("preflight")
+                .meaning
+                .contains("eight stages of `design check`")
+        );
+
+        let port = &gloss.get("port").expect("port").meaning;
+        for kind in ["mechanical", "shaft", "electrical", "thermal", "signal"] {
+            assert!(port.contains(kind), "Port must contain `{kind}`");
+        }
+
+        let rw = &gloss.get("rewrite-class").expect("rewrite-class").meaning;
+        assert!(rw.contains("Class E") && rw.contains("class R"));
+        assert!(rw.contains("round-to-nearest with contraction off"));
+
+        assert!(
+            gloss
+                .get("observability-gramian")
+                .expect("observability-gramian")
+                .meaning
+                .contains("W = Σ Φᵀ·Hᵀ·R⁻¹·H·Φ")
+        );
+        assert!(
+            gloss
+                .get("probability-of-necessity")
+                .expect("probability-of-necessity")
+                .meaning
+                .contains("PN(c) = P(no failure under do(¬c) given failure)")
+        );
+        assert!(
+            gloss
+                .get("reality-band")
+                .expect("reality-band")
+                .meaning
+                .contains("[ŷ − q̂, ŷ + q̂]")
+        );
+        assert!(
+            gloss
+                .get("north-star-scenario")
+                .expect("north-star-scenario")
+                .meaning
+                .contains("NS-01 to NS-24")
+        );
+        assert!(
+            gloss
+                .get("region-certificate")
+                .expect("region-certificate")
+                .meaning
+                .contains("at most about six design parameters")
+        );
+        let nonint = &gloss
+            .get("noninterference")
+            .expect("noninterference")
+            .meaning;
+        for phrase in [
+            "presentation",
+            "hidden truth",
+            "unused sensors",
+            "batch composition",
+            "optics and contact cards",
+        ] {
+            assert!(
+                nonint.contains(phrase),
+                "Noninterference must contain `{phrase}`"
+            );
+        }
+    }
+
+    #[test]
+    fn meanings_match_frozen_table() {
+        let root = repo_root();
+        let gloss = load_workspace_glossary();
+        let tsv = fs::read_to_string(
+            root.join("crates/frob-conformance/tests/fixtures/glossary/n_to_r.tsv"),
+        )
+        .expect("read n_to_r.tsv");
+        let doc = fs::read_to_string(root.join("docs/GLOSSARY.md")).expect("read docs/GLOSSARY.md");
+
+        let mut checked = 0usize;
+        for (idx, line) in tsv.lines().enumerate() {
+            let cols: Vec<&str> = line.split('\t').collect();
+            assert_eq!(
+                cols.len(),
+                3,
+                "n_to_r.tsv line {} must have 3 tab columns",
+                idx + 1
+            );
+            let (id, want_term, want_meaning) = (cols[0], cols[1], cols[2]);
+            let row = gloss
+                .get(id)
+                .unwrap_or_else(|| panic!("missing glossary id `{id}` from n_to_r.tsv"));
+            assert_eq!(row.term, want_term, "{id} term mismatch");
+            assert_eq!(row.meaning, want_meaning, "{id} meaning mismatch");
+            assert!(
+                doc.contains(&format!("| {} |", want_meaning.replace('|', "\\|"))),
+                "docs/GLOSSARY.md must print `{id}` meaning verbatim"
+            );
+            checked += 1;
+        }
+        assert_eq!(checked, 65, "n_to_r.tsv must cover all 65 plan-time rows");
     }
 }

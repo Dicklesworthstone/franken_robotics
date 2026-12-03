@@ -1563,6 +1563,533 @@ defined_in = ["§23.11", "§28.10"]
 aliases = ["morphology classes"]
 
 [[term]]
+id = "negative-control"
+term = "Negative control"
+kind = "concept"
+meaning = "A planted defect or deliberately invalid input that a gate must catch"
+defined_in = ["§38"]
+aliases = ["negative controls"]
+
+[[term]]
+id = "nemesis"
+term = "Nemesis"
+kind = "subsystem"
+meaning = "The subsystem that owns adversarial worlds and rare-failure estimation"
+defined_in = ["§26"]
+
+[[term]]
+id = "neutral-adjudicator"
+term = "Neutral adjudicator"
+kind = "concept"
+meaning = "The party outside both arms of the ten-fold test that releases receipts only after both arms close"
+defined_in = ["§2.1", "§39"]
+aliases = ["neutral adjudicators"]
+
+[[term]]
+id = "no-authorization-flags"
+term = "No-authorization flags"
+kind = "label"
+meaning = "`execution_authorized`, `hardware_safety_signoff`, `sim_to_real_certified` and, on build packets, `fabrication_released`: always false, with no setter"
+defined_in = ["§12.2", "§37.9"]
+aliases = ["no-authorization flag", "execution_authorized", "hardware_safety_signoff", "sim_to_real_certified", "fabrication_released"]
+
+[[term]]
+id = "noninterference"
+term = "Noninterference"
+kind = "concept"
+meaning = "Five properties: presentation, hidden truth, unused sensors and batch composition cannot change physics or delivered observations, and optics and contact cards cannot change each other's outputs"
+defined_in = ["§20.17"]
+
+[[term]]
+id = "north-star-scenario"
+term = "North-Star scenario"
+kind = "record"
+meaning = "One of NS-01 to NS-24, an end-to-end session the plan must make possible"
+defined_in = ["§7"]
+aliases = ["North-Star scenarios"]
+
+[[term]]
+id = "null-fork"
+term = "Null fork"
+kind = "concept"
+meaning = "The empty intervention; it must reproduce the parent bit for bit"
+defined_in = ["§27.5"]
+aliases = ["null forks"]
+
+[[term]]
+id = "observability-gramian"
+term = "Observability Gramian"
+kind = "quantity"
+meaning = "W = Σ Φᵀ·Hᵀ·R⁻¹·H·Φ over a window, reported by its smallest singular value off the gauge"
+defined_in = ["§20.11"]
+constructs = ["C-20"]
+aliases = ["observability Gramians"]
+
+[[term]]
+id = "observation-preserving-subgroup"
+term = "Observation-preserving subgroup"
+kind = "concept"
+meaning = "Γ_obs ≤ Γ_mech: the elements that also preserve sensors, payload, task goal, gravity and declared terrain structure"
+defined_in = ["§13.4", "§20.13"]
+constructs = ["C-09"]
+aliases = ["observation-preserving subgroups"]
+
+[[term]]
+id = "one-step-defect"
+term = "One-step defect"
+kind = "quantity"
+meaning = "The difference after one control interval between a device world and the CPU advanced from the same committed state"
+defined_in = ["§16.11"]
+aliases = ["one-step defects"]
+
+[[term]]
+id = "optical-volume"
+term = "Optical volume"
+kind = "concept"
+meaning = "A box or ellipsoid with an extinction coefficient and a backscatter albedo, for steam, dust and glare"
+defined_in = ["§19.3"]
+aliases = ["optical volumes"]
+
+[[term]]
+id = "packet-queue"
+term = "Packet queue"
+kind = "record"
+meaning = "The pending sensor and command packets of a world; part of every checkpoint and restore set"
+defined_in = ["§11.7", "§16.5", "§20.4"]
+aliases = ["packet queues"]
+
+[[term]]
+id = "padding"
+term = "Padding"
+kind = "concept"
+meaning = "Capacity of a shape class above a world's own size, masked so that it changes no result"
+defined_in = ["§17.5"]
+
+[[term]]
+id = "paired-lower-bound"
+term = "Paired lower bound"
+kind = "quantity"
+meaning = "The one-sided 95% lower confidence bound of a paired ratio; the only form in which a performance ratio is admitted"
+defined_in = ["§36.6"]
+aliases = ["paired lower bounds"]
+design_values = true
+
+[[term]]
+id = "parameter-variant"
+term = "Parameter variant"
+kind = "concept"
+meaning = "A per-world set of continuous parameters within one tree"
+defined_in = ["§17.3"]
+aliases = ["parameter variants"]
+
+[[term]]
+id = "partial-ten-fold-gate"
+term = "Partial ten-fold gate"
+kind = "concept"
+meaning = "The M3 measurement of the ratio on legged and wheeled briefs, recorded whatever its value, with a written rule for each outcome. The tournament at M7 is GATE-TENFOLD-07"
+defined_in = ["§39.12"]
+constructs = ["GATE-TENFOLD-06", "BET-13"]
+
+[[term]]
+id = "patch-reduction"
+term = "Patch reduction"
+kind = "concept"
+meaning = "The documented replacement of the samples of a small contact patch by one contact, with its qualification fixture"
+defined_in = ["§18.11"]
+aliases = ["patch reductions"]
+
+[[term]]
+id = "per-world-mutable-state"
+term = "Per-world mutable state"
+kind = "concept"
+meaning = "Scene state that a world may change, such as film thickness or a moved proxy, allocated from fixed-capacity pools and held in every snapshot"
+defined_in = ["§19.3"]
+
+[[term]]
+id = "phase-accumulator"
+term = "Phase accumulator"
+kind = "concept"
+meaning = "The integer counter by which a process with a rational period fires"
+defined_in = ["§11.7"]
+aliases = ["phase accumulators"]
+
+[[term]]
+id = "phase-ledger"
+term = "Phase ledger"
+kind = "record"
+meaning = "The measured breakdown of the wall time of a design loop by phase, device and agent turn, taken on both arms"
+defined_in = ["§36.15", "§39"]
+aliases = ["phase ledgers"]
+
+[[term]]
+id = "phylum"
+term = "Phylum"
+kind = "subsystem"
+meaning = "The subsystem that owns families of bodies in one batch"
+defined_in = ["§17"]
+
+[[term]]
+id = "pilot"
+term = "Pilot"
+kind = "concept"
+meaning = "A paper-scale experiment with a written falsifier that must run before a Frontier or Moonshot work package is funded"
+constructs = ["D-10"]
+aliases = ["pilots"]
+
+[[term]]
+id = "placebo-fork"
+term = "Placebo fork"
+kind = "concept"
+meaning = "A fork whose change no physical cause could depend on, used to measure how often chaos alone flips a verdict"
+defined_in = ["§27.5"]
+aliases = ["placebo forks"]
+
+[[term]]
+id = "placement-receipt"
+term = "Placement receipt"
+kind = "record"
+meaning = "The record of which device each stage was requested on and where it actually ran"
+defined_in = ["§21.12"]
+aliases = ["placement receipts"]
+
+[[term]]
+id = "planted-winner"
+term = "Planted winner"
+kind = "concept"
+meaning = "A known-good design inserted into a screened population; losing it voids the screen"
+defined_in = ["§28.12"]
+aliases = ["planted winners"]
+
+[[term]]
+id = "polarity"
+term = "Polarity"
+kind = "concept"
+meaning = "The direction in which a certificate survives an amendment of the world set, the policy class or the predicate"
+constructs = ["C-18"]
+aliases = ["polarities"]
+
+[[term]]
+id = "port"
+term = "Port"
+kind = "concept"
+meaning = "A typed interface of a component: mechanical, shaft, electrical, thermal or signal"
+constructs = ["C-12"]
+aliases = ["ports"]
+
+[[term]]
+id = "posture"
+term = "Posture"
+kind = "class"
+meaning = "How a foundation is used: Consume, Subprocess, Lift, Oracle or Pattern"
+defined_in = ["§33.1"]
+aliases = ["postures"]
+
+[[term]]
+id = "potency-control"
+term = "Potency control"
+kind = "concept"
+meaning = "A planted effect of known size that a bet's test must detect before a null result counts"
+defined_in = ["§4"]
+aliases = ["potency controls"]
+
+[[term]]
+id = "power-of-two-similarity-test"
+term = "Power-of-two similarity test"
+kind = "concept"
+meaning = "Scaling every dimensional input by powers of two according to its dimension and requiring the run to reproduce in every bit"
+defined_in = ["§17.11"]
+constructs = ["C-21"]
+aliases = ["power-of-two similarity tests"]
+
+[[term]]
+id = "pre-analysis"
+term = "Pre-analysis"
+kind = "record"
+meaning = "For a fixed-n study, the list of verdicts reachable at that n and the power at declared alternatives"
+defined_in = ["§24.12"]
+aliases = ["pre-analyses"]
+
+[[term]]
+id = "precision-profile"
+term = "Precision profile"
+kind = "class"
+meaning = "`default` or `stiff`, the declared arithmetic of the contact solve"
+defined_in = ["§21.14"]
+aliases = ["precision profiles"]
+
+[[term]]
+id = "preflight"
+term = "Preflight"
+kind = "concept"
+meaning = "The eight stages of `design check`"
+defined_in = ["§14.11"]
+
+[[term]]
+id = "probability-of-necessity"
+term = "Probability of necessity"
+kind = "quantity"
+meaning = "PN(c) = P(no failure under do(¬c) given failure), estimated over failing worlds"
+constructs = ["C-29"]
+aliases = ["PN"]
+
+[[term]]
+id = "probe"
+term = "Probe"
+kind = "concept"
+meaning = "A physical experiment chosen so that mechanisms implying different designs give disjoint readings"
+defined_in = ["§25.14"]
+constructs = ["C-39"]
+aliases = ["probes"]
+
+[[term]]
+id = "promotion"
+term = "Promotion"
+kind = "concept"
+meaning = "Re-evaluating a fast-tier result on a higher tier before it is called established"
+defined_in = ["§16.8"]
+aliases = ["promotions"]
+
+[[term]]
+id = "proof-kind"
+term = "Proof kind"
+kind = "class"
+meaning = "An entry of the closed registry of certificate forms a bundle may contain"
+defined_in = ["§12.4"]
+aliases = ["proof kinds"]
+
+[[term]]
+id = "proved"
+term = "Proved"
+kind = "class"
+meaning = "The evidence class of a general statement accepted by a Lean kernel"
+defined_in = ["§12.2"]
+
+[[term]]
+id = "provisional"
+term = "provisional"
+code = true
+kind = "label"
+meaning = "The label of a fast-tier result that has not been promoted"
+defined_in = ["§16.8"]
+
+[[term]]
+id = "pseudo-inertia"
+term = "Pseudo-inertia"
+kind = "quantity"
+meaning = "The 4×4 matrix [[Σ, h], [hᵀ, m]] equivalent to the ten inertial parameters; consistent exactly when positive definite"
+defined_in = ["§11.5"]
+constructs = ["C-03"]
+aliases = ["pseudo-inertias"]
+design_values = true
+
+[[term]]
+id = "qualification-lane"
+term = "Qualification lane"
+kind = "concept"
+meaning = "The blinded confirmation service: pre-committed requests, fresh sealed clusters and the error budget α_i = α/[i·(i + 1)]"
+defined_in = ["§24.13"]
+design_values = true
+
+[[term]]
+id = "quality-diversity-archive"
+term = "Quality-diversity archive"
+kind = "record"
+meaning = "A map of different good designs by behaviour cell, in place of one optimum"
+defined_in = ["§28.8", "§17.12"]
+aliases = ["quality-diversity archives", "QD archive"]
+
+[[term]]
+id = "rank-agreement"
+term = "Rank agreement"
+kind = "quantity"
+meaning = "Agreement of the order of designs between two rungs or tiers: Kendall τ, a top-weighted τ and top-k recall with intervals"
+defined_in = ["§16.9", "§28.10"]
+constructs = ["C-26"]
+
+[[term]]
+id = "rational-clock"
+term = "Rational clock"
+kind = "concept"
+meaning = "A process whose period is an exact rational number of seconds, advanced by a phase accumulator"
+defined_in = ["§11.7"]
+aliases = ["rational clocks"]
+
+[[term]]
+id = "reality-band"
+term = "Reality band"
+kind = "quantity"
+meaning = "The conformal interval [ŷ − q̂, ŷ + q̂] reported for a simulated metric inside a calibrated cell"
+defined_in = ["§30.12"]
+aliases = ["reality bands"]
+
+[[term]]
+id = "reality-status"
+term = "Reality status"
+kind = "class"
+meaning = "`no-claim`, `synthetic`, `published-anchor`, `candidate`, `calibrated` or `retired`"
+defined_in = ["§30.2"]
+aliases = ["reality statuses"]
+
+[[term]]
+id = "referee"
+term = "Referee"
+kind = "concept"
+meaning = "The most trusted tier, built on FrankenSim; not ground truth"
+defined_in = ["§16.3"]
+
+[[term]]
+id = "referee-coverage"
+term = "Referee coverage"
+kind = "quantity"
+meaning = "The share of fast-tier world-seconds, and of standard-battery scenarios, that the referee has re-run"
+defined_in = ["§16.11"]
+
+[[term]]
+id = "reflex"
+term = "Reflex"
+kind = "subsystem"
+meaning = "The subsystem that owns state estimation, model-based control, gait orbits, skill artifacts and runtime shields; its crates are `frob-control`, `frob-gait` and `frob-shield`"
+defined_in = ["§22"]
+
+[[term]]
+id = "refusal"
+term = "Refusal"
+kind = "record"
+meaning = "A structured error `FROB-REF-nnn` that names the rule a request violates"
+defined_in = ["Appendix O"]
+aliases = ["refusals"]
+
+[[term]]
+id = "region-certificate"
+term = "Region certificate"
+kind = "record"
+meaning = "An outward-rounded enclosure of one constraint on a box of at most about six design parameters"
+defined_in = ["§25.6"]
+constructs = ["C-32"]
+aliases = ["region certificates"]
+
+[[term]]
+id = "registered-prediction"
+term = "Registered prediction"
+kind = "record"
+meaning = "A forecast an agent files before a run, scored afterwards with a proper scoring rule"
+defined_in = ["§28.17"]
+aliases = ["registered predictions"]
+
+[[term]]
+id = "replication-kit"
+term = "Replication kit"
+kind = "record"
+meaning = "The public bundle of data, commands and expected outputs with which a third party repeats a Ground result"
+defined_in = ["§30.18"]
+aliases = ["replication kits"]
+
+[[term]]
+id = "requirement"
+term = "Requirement"
+kind = "concept"
+meaning = "A signal-temporal-logic formula over unit-normalized predicates"
+defined_in = ["§24.5"]
+constructs = ["C-30"]
+aliases = ["requirements"]
+
+[[term]]
+id = "rescue-rate"
+term = "Rescue rate"
+kind = "quantity"
+meaning = "The fraction of replicates of an intervention in which the requirement is not violated"
+defined_in = ["§27.6"]
+aliases = ["rescue rates"]
+
+[[term]]
+id = "restricted-mean-time"
+term = "Restricted mean time"
+kind = "quantity"
+meaning = "RMT = E[min(T, H)] at a common deadline H; an unresolved mission costs H"
+defined_in = ["§2.1"]
+aliases = ["RMT"]
+
+[[term]]
+id = "retraction"
+term = "Retraction"
+kind = "concept"
+meaning = "A map from the Lie algebra to the group used to advance state"
+constructs = ["C-05"]
+aliases = ["retractions"]
+
+[[term]]
+id = "retrofit"
+term = "Retrofit"
+kind = "concept"
+meaning = "A priced, typed amendment to the building, drawn from a catalog and compared with design changes in one budget"
+defined_in = ["§19.12"]
+aliases = ["retrofits"]
+
+[[term]]
+id = "return-map"
+term = "Return map"
+kind = "concept"
+meaning = "The map P of a Poincaré section to itself whose fixed point is a periodic gait"
+constructs = ["C-16"]
+aliases = ["return maps"]
+
+[[term]]
+id = "reuse-grade"
+term = "Reuse grade"
+kind = "class"
+meaning = "The licence under which a stored verdict skips a recheck: 1 identity, 2 dependency, 3 implication, 4 none"
+defined_in = ["§28.13"]
+aliases = ["reuse grades"]
+design_values = true
+
+[[term]]
+id = "revalidation"
+term = "Revalidation"
+kind = "concept"
+meaning = "Re-deciding stored verdicts after an amendment by one engine behind `result.revalidate` and `mission.revalidate`"
+defined_in = ["§28.13", "§25.8"]
+
+[[term]]
+id = "rewrite-class"
+term = "Rewrite class"
+kind = "class"
+meaning = "Class E rewrites change no bit under round-to-nearest with contraction off; class R rewrites are equal over the reals only and need an error bound and a new kernel identity"
+defined_in = ["§28.19"]
+constructs = ["C-14"]
+aliases = ["rewrite classes"]
+
+[[term]]
+id = "rigid-proxy"
+term = "Rigid proxy"
+kind = "concept"
+meaning = "A body without internal joints that stands for a soft object: a rug as a free slab, a cord as a ridge or rod"
+defined_in = ["§19.10"]
+aliases = ["rigid proxies"]
+
+[[term]]
+id = "robustness"
+term = "Robustness"
+kind = "quantity"
+meaning = "ρ = ψ/s, the margin of a requirement atom divided by its declared scale"
+constructs = ["C-30"]
+
+[[term]]
+id = "rotor-port"
+term = "Rotor port"
+kind = "concept"
+meaning = "A thrust-producing actuator port for flight, admitted as [M] behind a flag"
+defined_in = ["§15.4"]
+aliases = ["rotor ports"]
+
+[[term]]
+id = "rung"
+term = "Rung"
+kind = "concept"
+meaning = "One level of the ladder of evaluation, allowed to decide only what its evidence supports"
+defined_in = ["§28.9"]
+aliases = ["rungs"]
+
+[[term]]
 id = "saltation-matrix"
 term = "Saltation matrix"
 kind = "quantity"

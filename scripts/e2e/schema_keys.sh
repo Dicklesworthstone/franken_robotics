@@ -219,7 +219,7 @@ def seed_workspace(root: Path, demo_yaml: str) -> None:
     write(
         root / "crates/frob-core/Cargo.toml",
         '[package]\nname = "frob-core"\nversion = "0.0.1"\nedition = "2024"\n\n'
-        "[package.metadata.frob]\nlayer = 0\nrank = 0\n",
+        "[package.metadata.frob]\nlayer = 0\nrank = 1\n",
     )
     write(root / "crates/frob-core/src/lib.rs", "// synthetic frob-core\n")
     write(root / "crates/frob-core/tests/conformance.rs", "// synthetic conformance test\n")
@@ -232,13 +232,13 @@ def seed_workspace(root: Path, demo_yaml: str) -> None:
         "[crate]\n"
         'name = "frob-core"\n'
         "layer = 0\n"
-        "rank = 0\n"
+        "rank = 1\n"
         'plane = "compute"\n'
         'determinism = "D0"\n'
-        'evidence = "Tested"\n'
+        'evidence = "Estimated"\n'
         "gates = []\n"
         'refusals = ["FROB-REF-802"]\n\n'
-        "[budgets]\nwall_ms = 1000\nmemory_mib = 128\n\n"
+        "[budgets]\nwall_ms = 50\nmemory_mib = 64\n\n"
         '[safe_mode]\non_budget = "reference-path"\non_calibration = "refuse:FROB-REF-802"\n',
     )
 

@@ -484,4 +484,60 @@ fn cli_binary_end_to_end_and_mutants() {
             "mutant {mutant} must emit at least one violation fixture dump"
         );
     }
+
+    // --dump-dir must still write violation dumps when --ndjson, --out-json, and --out-report are omitted.
+    let dump_only_dir = dir.join("dumps-no-ndjson");
+    let mout = Command::new(bin)
+        .args([
+            "--seeds",
+            "0..2",
+            "--mutant",
+            "universal-label",
+            "--assert-sound",
+            "--dump-dir",
+            dump_only_dir.to_str().expect("utf8"),
+        ])
+        .output()
+        .expect("run mutant without ndjson");
+    assert_eq!(mout.status.code(), Some(3));
+    let dump_only_files: Vec<_> = fs::read_dir(&dump_only_dir)
+        .expect("dump_only_dir must exist even without --ndjson")
+        .filter_map(Result::ok)
+        .collect();
+    assert!(
+        !dump_only_files.is_empty(),
+        "--dump-dir must write dumps even when --ndjson is omitted"
+    );
+}
+
+#[test]
+fn validate_fixture_rejects_malformed_inputs() {
+    let base = fixture_zero_reversal();
+    assert!(validate_fixture(&base, 1000).is_ok());
+
+    // Both init_a and init_b out of bounds simultaneously must be rejected (not None == None).
+    let mut oob_inits = base.clone();
+    oob_inits.init_a = 99;
+    oob_inits.init_b = 99;
+    assert!(validate_fixture(&oob_inits, 1000).is_err());
+
+    // Label index >= num_labels must be rejected.
+    let mut bad_label = base.clone();
+    bad_label.labels_a[0] = bad_label.num_labels;
+    assert!(validate_fixture(&bad_label, 1000).is_err());
+
+    // Wrong reward step_weights length must be rejected before exact_expected_reward can panic.
+    let mut short_weights = base.clone();
+    short_weights.reward.step_weights.pop();
+    assert!(validate_fixture(&short_weights, 1000).is_err());
+
+    // Non-positive max_den must be rejected.
+    assert!(validate_fixture(&base, 0).is_err());
+}
+
+#[test]
+#[should_panic(expected = "bijection")]
+fn relabel_states_rejects_non_bijection() {
+    let base = fixture_zero_reversal();
+    let _ = relabel_states(&base, &[0, 0, 1], &[0, 1, 2]);
 }

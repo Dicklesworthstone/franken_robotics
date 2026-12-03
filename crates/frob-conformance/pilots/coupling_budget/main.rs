@@ -144,8 +144,8 @@ fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     let mut seed_start: u64 = 0;
     let mut seed_end: u64 = 200;
-    let mut out_json = PathBuf::from("pilot_coupling_budget.json");
-    let mut out_report = PathBuf::from("docs/pilots/coupling_budget.md");
+    let mut out_json: Option<PathBuf> = None;
+    let mut out_report: Option<PathBuf> = None;
     let mut out_ndjson: Option<PathBuf> = None;
     let mut dump_dir: Option<PathBuf> = None;
     let mut mutant = "none".to_owned();
@@ -181,7 +181,7 @@ fn main() {
                     eprintln!("pilot-coupling-budget: --out-json requires a path");
                     process::exit(2);
                 };
-                out_json = PathBuf::from(val);
+                out_json = Some(PathBuf::from(val));
             }
             "--out-report" => {
                 i += 1;
@@ -189,7 +189,7 @@ fn main() {
                     eprintln!("pilot-coupling-budget: --out-report requires a path");
                     process::exit(2);
                 };
-                out_report = PathBuf::from(val);
+                out_report = Some(PathBuf::from(val));
             }
             "--ndjson" => {
                 i += 1;
@@ -235,7 +235,7 @@ fn main() {
                     "Usage: pilot-coupling-budget [--seeds 0..200] [--out-json <path>] \
                      [--out-report <path>] [--ndjson <path>] [--dump-dir <dir>] \
                      [--mutant none|mean-instead-of-max|universal-label|unpreserved-feature] \
-                     [--assert-sound]"
+                     [--assert-sound] [--print-json | --print-report | --print-bundle] [--no-write]"
                 );
                 process::exit(0);
             }
@@ -286,23 +286,25 @@ fn main() {
     let report_md = render_pilot_report_markdown(&report, &receipt_hex);
 
     if !no_write {
-        if let Err(e) = write_file_creating_parents(&out_json, &json_body) {
+        if let Some(json_path) = &out_json
+            && let Err(e) = write_file_creating_parents(json_path, &json_body)
+        {
             eprintln!("pilot-coupling-budget: {e}");
             process::exit(2);
         }
-        if let Err(e) = write_file_creating_parents(&out_report, &report_md) {
+        if let Some(report_path) = &out_report
+            && let Err(e) = write_file_creating_parents(report_path, &report_md)
+        {
             eprintln!("pilot-coupling-budget: {e}");
             process::exit(2);
         }
     }
 
-    // Optional per-fixture NDJSON stream + violating fixture dumps.
-    if let Some(ndjson_path) = &out_ndjson {
-        let mut lines = Vec::with_capacity(report.fixtures.len() + 1);
-        for fx in &report.fixtures {
-            let violated = fx.chance_violated || fx.exp_violated;
-            let mut dump_path_str: Option<String> = None;
-            if violated && let Some(dir) = &dump_dir {
+    // Write violating fixture dumps whenever --dump-dir is requested (independent of --ndjson).
+    let mut dump_paths: Vec<Option<String>> = vec![None; report.fixtures.len()];
+    if let Some(dir) = &dump_dir {
+        for (idx, fx) in report.fixtures.iter().enumerate() {
+            if fx.chance_violated || fx.exp_violated {
                 let dp = dir.join(format!("violation_seed_{}.json", fx.seed));
                 let dump_body = canon::to_canonical(fx)
                     .expect("canonical fixture dump")
@@ -312,8 +314,17 @@ fn main() {
                     eprintln!("pilot-coupling-budget: {e}");
                     process::exit(2);
                 }
-                dump_path_str = Some(dp.display().to_string());
+                dump_paths[idx] = Some(dp.display().to_string());
             }
+        }
+    }
+
+    // Optional per-fixture NDJSON stream.
+    if let Some(ndjson_path) = &out_ndjson {
+        let mut lines = Vec::with_capacity(report.fixtures.len() + 1);
+        for (idx, fx) in report.fixtures.iter().enumerate() {
+            let violated = fx.chance_violated || fx.exp_violated;
+            let dump_path_str = dump_paths[idx].as_deref();
             struct NdjsonRow<'a> {
                 fx: &'a frob_conformance::coupling_budget::FixtureEval,
                 violated: bool,
@@ -343,7 +354,7 @@ fn main() {
             let row_line = canon::to_canonical(&NdjsonRow {
                 fx,
                 violated,
-                dump_path: dump_path_str.as_deref(),
+                dump_path: dump_path_str,
             })
             .expect("canonical ndjson row")
             .as_str()
@@ -392,7 +403,7 @@ fn main() {
             .map(|f| f.chance_lb.to_slash_string())
             .unwrap_or_default(),
         fixture1_p_a: f1.map(|f| f.p_a.to_slash_string()).unwrap_or_default(),
-        fixture1_holds: f1.is_some_and(|f| !f.chance_violated),
+        fixture1_holds: f1.is_some_and(|f| !f.chance_violated && !f.exp_violated),
         budget_below_0_01_count: s.budget_below_0_01_count,
         budget_below_0_02_count: s.budget_below_0_02_count,
         budget_below_0_05_count: s.budget_below_0_05_count,

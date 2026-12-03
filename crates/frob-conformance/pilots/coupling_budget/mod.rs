@@ -589,10 +589,43 @@ pub fn exact_expected_reward(
 
 /// Validate structural invariants of a fixture (row-stochasticity, denominator bound, initial pair in R).
 pub fn validate_fixture(fixture: &MarkovFixture, max_den: i64) -> Result<(), String> {
+    if max_den <= 0 {
+        return Err(format!("max_den must be positive, got {max_den}"));
+    }
     if fixture.horizon == 0 {
         return Err("horizon must be >= 1".to_owned());
     }
-    if fixture.labels_a.get(fixture.init_a) != fixture.labels_b.get(fixture.init_b) {
+    if fixture.num_labels == 0 {
+        return Err("num_labels must be >= 1".to_owned());
+    }
+    if fixture.labels_a.is_empty() || fixture.labels_b.is_empty() {
+        return Err("state sets S_A and S_B must be non-empty".to_owned());
+    }
+    for (side, labels) in [("A", &fixture.labels_a), ("B", &fixture.labels_b)] {
+        for (state, &lam) in labels.iter().enumerate() {
+            if lam >= fixture.num_labels {
+                return Err(format!(
+                    "side {side} state {state} label {lam} >= num_labels ({})",
+                    fixture.num_labels
+                ));
+            }
+        }
+    }
+    let Some(&init_la) = fixture.labels_a.get(fixture.init_a) else {
+        return Err(format!(
+            "init_a ({}) out of bounds for |S_A| = {}",
+            fixture.init_a,
+            fixture.labels_a.len()
+        ));
+    };
+    let Some(&init_lb) = fixture.labels_b.get(fixture.init_b) else {
+        return Err(format!(
+            "init_b ({}) out of bounds for |S_B| = {}",
+            fixture.init_b,
+            fixture.labels_b.len()
+        ));
+    };
+    if init_la != init_lb {
         return Err("initial states must share a label so (init_a, init_b) in R".to_owned());
     }
     let max_den_bi = BigInt::from_i64(max_den);
@@ -636,6 +669,13 @@ pub fn validate_fixture(fixture: &MarkovFixture, max_den: i64) -> Result<(), Str
     // Check reward range [0, B] on every label history.
     if fixture.reward.bound_b.is_negative() {
         return Err("reward bound B must be non-negative".to_owned());
+    }
+    if fixture.reward.step_weights.len() != fixture.horizon + 1 {
+        return Err(format!(
+            "reward step_weights length ({}) != horizon + 1 ({})",
+            fixture.reward.step_weights.len(),
+            fixture.horizon + 1
+        ));
     }
     let mut worst_sum = Rat::zero();
     for (t, weights) in fixture.reward.step_weights.iter().enumerate() {
@@ -894,7 +934,7 @@ fn split_mass_across_states(
         return;
     }
     let parts = sample_mills_simplex(rng, members.len(), mass);
-    for (&st, part) in members.iter().zip(parts.into_iter()) {
+    for (&st, part) in members.iter().zip(parts) {
         row_mills[st] += part;
     }
 }
@@ -1209,6 +1249,10 @@ pub fn relabel_states(
     perm_a: &[usize],
     perm_b: &[usize],
 ) -> MarkovFixture {
+    assert!(
+        fixture.accept.is_label_preserved(),
+        "relabel_states requires a label-preserved acceptance predicate"
+    );
     assert_eq!(perm_a.len(), fixture.labels_a.len());
     assert_eq!(perm_b.len(), fixture.labels_b.len());
 
@@ -1218,8 +1262,18 @@ pub fn relabel_states(
                         perm: &[usize]|
      -> (Vec<usize>, usize, Vec<Vec<Vec<Rat>>>) {
         let n = labels.len();
+        let mut seen = vec![false; n];
         let mut inv = vec![0usize; n];
         for (old, &new_idx) in perm.iter().enumerate() {
+            assert!(
+                new_idx < n,
+                "permutation target {new_idx} out of bounds for {n} states"
+            );
+            assert!(
+                !seen[new_idx],
+                "permutation is not a bijection: duplicate target {new_idx}"
+            );
+            seen[new_idx] = true;
             inv[new_idx] = old;
         }
         let new_labels: Vec<usize> = (0..n).map(|new_idx| labels[inv[new_idx]]).collect();

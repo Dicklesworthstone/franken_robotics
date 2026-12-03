@@ -63,6 +63,27 @@ e2e_cmd --name "pilots_complete_json" -- \
   env "CARGO_TARGET_DIR=${CARGO_DIR}" "CARGO_BUILD_BUILD_DIR=${CARGO_DIR}" \
   cargo run --manifest-path "${MANIFEST}" --offline -j 1 -p frob-conformance --example pilots -- complete --json
 e2e_assert_eq "pilots_complete_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-AUGUR-25"
+if grep -q "PILOT-COUPLING-01" "${E2E_LAST_STDOUT}"; then
+  e2e_assert_eq "pilot_coupling_01_no_completeness_warnings" "warning_present" "none" --gate "GATE-AUGUR-25"
+else
+  e2e_assert_eq "pilot_coupling_01_no_completeness_warnings" "none" "none" --gate "GATE-AUGUR-25"
+fi
+
+EXPECTED_PROTO_B3="$(awk '
+  /^id = "PILOT-COUPLING-01"/ { in_block=1; next }
+  in_block && /^\[\[/ { in_block=0 }
+  in_block && /^protocol = / {
+    sub(/^.*blake3 = "/, "")
+    sub(/".*$/, "")
+    print
+    exit
+  }
+' "${PILOTS_TOML}")"
+if [ -n "${EXPECTED_PROTO_B3}" ]; then
+  e2e_assert_eq "registry_protocol_blake3_present" "present" "present" --gate "GATE-AUGUR-25"
+else
+  e2e_assert_eq "registry_protocol_blake3_present" "missing" "present" --gate "GATE-AUGUR-25"
+fi
 
 # ---------------------------------------------------------------------------
 # Step 2: Run unit, property, negative-control, and metamorphic tests
@@ -93,6 +114,7 @@ if [ "${ACTIVE_PLANT}" != "none" ]; then
 else
   e2e_assert_eq "pilot_run1_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-AUGUR-25"
   e2e_assert_json "pilot_ok" "/ok" "true" --gate "GATE-AUGUR-25"
+  e2e_assert_json "pilot_protocol_blake3" "/protocol_blake3" "${EXPECTED_PROTO_B3}" --gate "GATE-AUGUR-25"
   e2e_assert_json "pilot_verdict" "/verdict" "falsifier-rejected" --gate "GATE-AUGUR-25"
   e2e_assert_json "pilot_fixture_count" "/fixture_count" "200" --gate "GATE-AUGUR-25"
   e2e_assert_json "pilot_chance_violations_zero" "/chance_violations" "0" --gate "GATE-AUGUR-25"
@@ -150,16 +172,18 @@ fi
 # ---------------------------------------------------------------------------
 # Step 4: Negative controls (all 3 mutants must violate a bound and exit 3)
 # ---------------------------------------------------------------------------
-e2e_step "pilot_negative_controls" "Assert mean-instead-of-max, universal-label, and unpreserved-feature controls are caught"
+if [ "${ACTIVE_PLANT}" = "none" ]; then
+  e2e_step "pilot_negative_controls" "Assert mean-instead-of-max, universal-label, and unpreserved-feature controls are caught"
 
-for ctrl in mean-instead-of-max universal-label unpreserved-feature; do
-  e2e_expect_caught "control_${ctrl}" --gate "GATE-AUGUR-25" -- \
-    env "CARGO_TARGET_DIR=${CARGO_DIR}" "CARGO_BUILD_BUILD_DIR=${CARGO_DIR}" \
-    cargo run --manifest-path "${MANIFEST}" --offline -j 1 -p frob-conformance --bin pilot-coupling-budget -- \
-      --seeds 0..10 --mutant "${ctrl}" --assert-sound \
-      --out-json "${SCRATCH}/ctrl_${ctrl}.json" --out-report "${SCRATCH}/ctrl_${ctrl}.md" \
-      --ndjson "${SCRATCH}/ctrl_${ctrl}.ndjson" --dump-dir "${DUMP_DIR}"
-  e2e_assert_eq "control_${ctrl}_exit_3" "${E2E_LAST_EXIT}" "3" --gate "GATE-AUGUR-25"
-done
+  for ctrl in mean-instead-of-max universal-label unpreserved-feature; do
+    e2e_expect_caught "control_${ctrl}" --gate "GATE-AUGUR-25" -- \
+      env "CARGO_TARGET_DIR=${CARGO_DIR}" "CARGO_BUILD_BUILD_DIR=${CARGO_DIR}" \
+      cargo run --manifest-path "${MANIFEST}" --offline -j 1 -p frob-conformance --bin pilot-coupling-budget -- \
+        --seeds 0..10 --mutant "${ctrl}" --assert-sound \
+        --out-json "${SCRATCH}/ctrl_${ctrl}.json" --out-report "${SCRATCH}/ctrl_${ctrl}.md" \
+        --ndjson "${SCRATCH}/ctrl_${ctrl}.ndjson" --dump-dir "${DUMP_DIR}"
+    e2e_assert_eq "control_${ctrl}_exit_3" "${E2E_LAST_EXIT}" "3" --gate "GATE-AUGUR-25"
+  done
 
-e2e_metric "pilot_controls_caught" "3" "count" "==" "3" --gate "GATE-AUGUR-25"
+  e2e_metric "pilot_controls_caught" "3" "count" "==" "3" --gate "GATE-AUGUR-25"
+fi

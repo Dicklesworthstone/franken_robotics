@@ -347,13 +347,16 @@ impl SafeTensorsArchive {
             });
         }
 
-        let admitted = admit(&bytes[8..header_end], &Limits::default()).map_err(|e| {
-            WeightsError::DigestMismatch {
+        let limits = Limits {
+            max_bytes: MAX_SAFETENSORS_HEADER_BYTES,
+            ..Limits::default()
+        };
+        let admitted =
+            admit(&bytes[8..header_end], &limits).map_err(|e| WeightsError::DigestMismatch {
                 context: format!("safetensors header JSON invalid: {e}"),
                 expected: "admitted JSON".to_owned(),
                 observed: "malformed".to_owned(),
-            }
-        })?;
+            })?;
         let root_members =
             admitted
                 .value()
@@ -367,7 +370,7 @@ impl SafeTensorsArchive {
         let payload = &bytes[header_end..];
         let mut metadata = BTreeMap::new();
         let mut tensors = BTreeMap::new();
-        let mut spans: Vec<(usize, usize, String)> = Vec::new();
+        let mut spans: Vec<(u64, u64, String)> = Vec::new();
 
         for member in root_members {
             let key = &member.name;
@@ -474,8 +477,9 @@ impl SafeTensorsArchive {
                     observed: span_len.to_string(),
                 });
             }
-            spans.push((start, end, key.clone()));
+            spans.push((start as u64, end as u64, key.clone()));
             let slice = payload[start..end].to_vec();
+            verify_chunk_finite(key, dtype, &slice)?;
             tensors.insert(
                 key.clone(),
                 TensorData {
@@ -486,21 +490,8 @@ impl SafeTensorsArchive {
             );
         }
 
-        // Reject overlapping tensor payload spans (`UWSP-01` hostile-input layout rule).
-        spans.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-        for pair in spans.windows(2) {
-            let (s0, e0, ref k0) = pair[0];
-            let (s1, e1, ref k1) = pair[1];
-            if e0 > s1 {
-                return Err(WeightsError::DigestMismatch {
-                    context: format!(
-                        "overlapping SafeTensors data_offsets between `{k0}` and `{k1}`"
-                    ),
-                    expected: format!("non-overlapping spans (next start >= {e0})"),
-                    observed: format!("{s0}..{e0} overlaps {s1}..{e1}"),
-                });
-            }
-        }
+        // Enforce exact contiguous tiling of [0..payload.len()] (no overlaps, no gaps, no trailing bytes).
+        verify_contiguous_tiling(&mut spans, payload.len() as u64)?;
 
         let archive = Self { metadata, tensors };
 
@@ -783,21 +774,8 @@ impl SafeTensorsArchive {
             );
         }
 
-        // Reject overlapping tensor payload spans.
-        spans.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-        for pair in spans.windows(2) {
-            let (s0, e0, ref k0) = pair[0];
-            let (s1, e1, ref k1) = pair[1];
-            if e0 > s1 {
-                return Err(WeightsError::DigestMismatch {
-                    context: format!(
-                        "overlapping SafeTensors data_offsets between `{k0}` and `{k1}`"
-                    ),
-                    expected: format!("non-overlapping spans (next start >= {e0})"),
-                    observed: format!("{s0}..{e0} overlaps {s1}..{e1}"),
-                });
-            }
-        }
+        // Enforce exact contiguous tiling of [0..payload_len] (no overlaps, no gaps, no trailing bytes).
+        verify_contiguous_tiling(&mut spans, payload_len)?;
 
         // Enforce constant-false authorization flags whenever `frob.authorization/1` is present.
         if let Some(auth_raw) = metadata.get("frob.authorization/1") {
@@ -907,6 +885,39 @@ impl SafeTensorsArchive {
             file_bytes,
         })
     }
+}
+
+fn verify_contiguous_tiling(
+    spans: &mut [(u64, u64, String)],
+    payload_len: u64,
+) -> Result<(), WeightsError> {
+    spans.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    let mut cursor = 0u64;
+    for (s, e, name) in spans.iter() {
+        if *s < cursor {
+            return Err(WeightsError::DigestMismatch {
+                context: format!("overlapping SafeTensors data_offsets at `{name}`"),
+                expected: format!("contiguous span starting at {cursor}"),
+                observed: format!("{s}..{e} overlaps prior end {cursor}"),
+            });
+        }
+        if *s > cursor {
+            return Err(WeightsError::DigestMismatch {
+                context: format!("unhashed gap before SafeTensors tensor `{name}`"),
+                expected: format!("contiguous span starting at {cursor}"),
+                observed: format!("gap {cursor}..{s}"),
+            });
+        }
+        cursor = *e;
+    }
+    if cursor != payload_len {
+        return Err(WeightsError::DigestMismatch {
+            context: "trailing unhashed bytes in SafeTensors payload".to_owned(),
+            expected: format!("payload_len == {cursor}"),
+            observed: format!("payload_len == {payload_len}"),
+        });
+    }
+    Ok(())
 }
 
 fn verify_chunk_finite(
@@ -1028,5 +1039,48 @@ mod tests {
         std::fs::write(&nan_path, &nan_bytes).unwrap();
         let nan_err = SafeTensorsArchive::inspect_file(&nan_path).unwrap_err();
         assert!(matches!(nan_err, WeightsError::NonFinite { .. }));
+        // In-memory decode_and_verify MUST equally reject NaN tensors (parity with inspect_file).
+        let nan_mem_err = SafeTensorsArchive::decode_and_verify(&nan_bytes).unwrap_err();
+        assert!(matches!(nan_mem_err, WeightsError::NonFinite { .. }));
+
+        // Hostile trailing unhashed bytes appended to valid SafeTensors MUST be refused by both paths.
+        let mut with_tail = encoded.clone();
+        with_tail.extend_from_slice(&[0xDE, 0xAD, 0xBE, 0xEF]);
+        assert_eq!(
+            SafeTensorsArchive::decode_and_verify(&with_tail)
+                .unwrap_err()
+                .refusal_code(),
+            "FROB-REF-503"
+        );
+        let tail_path = dir.join("trailing_bytes.safetensors");
+        std::fs::write(&tail_path, &with_tail).unwrap();
+        assert_eq!(
+            SafeTensorsArchive::inspect_file(&tail_path)
+                .unwrap_err()
+                .refusal_code(),
+            "FROB-REF-503"
+        );
+
+        // Hostile interior gap between tensors MUST be refused by both paths.
+        let gap_hdr = br#"{"a":{"data_offsets":[0,4],"dtype":"F32","shape":[1]},"b":{"data_offsets":[8,12],"dtype":"F32","shape":[1]}}"#;
+        let mut with_gap = (gap_hdr.len() as u64).to_le_bytes().to_vec();
+        with_gap.extend_from_slice(gap_hdr);
+        with_gap.extend_from_slice(&1.0_f32.to_le_bytes());
+        with_gap.extend_from_slice(&[0u8; 4]); // unhashed gap bytes 4..8
+        with_gap.extend_from_slice(&2.0_f32.to_le_bytes());
+        assert_eq!(
+            SafeTensorsArchive::decode_and_verify(&with_gap)
+                .unwrap_err()
+                .refusal_code(),
+            "FROB-REF-503"
+        );
+        let gap_path = dir.join("interior_gap.safetensors");
+        std::fs::write(&gap_path, &with_gap).unwrap();
+        assert_eq!(
+            SafeTensorsArchive::inspect_file(&gap_path)
+                .unwrap_err()
+                .refusal_code(),
+            "FROB-REF-503"
+        );
     }
 }

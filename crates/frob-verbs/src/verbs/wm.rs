@@ -267,6 +267,7 @@ fn resolve_worker_script(expected_script_blake3: Option<&str>) -> Result<PathBuf
             }));
         }
     }
+    let script_path = fs::canonicalize(&script_path).unwrap_or(script_path);
     Ok(script_path)
 }
 
@@ -551,11 +552,13 @@ fn infer(
         {
             let mut args = vec![worker_script.to_string_lossy().into_owned()];
             if is_real_hf_bundle {
+                let abs_model_dir =
+                    fs::canonicalize(model_arg).unwrap_or_else(|_| PathBuf::from(model_arg));
                 args.extend([
                     "--mode".to_owned(),
                     "nexar-hf".to_owned(),
                     "--model-dir".to_owned(),
-                    model_arg.to_owned(),
+                    abs_model_dir.to_string_lossy().into_owned(),
                     "--device".to_owned(),
                     "auto".to_owned(),
                     "--serve".to_owned(),

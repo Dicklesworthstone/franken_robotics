@@ -3,6 +3,482 @@
 schema = "frob.glossary/1"
 
 [[term]]
+id = "d0-to-d4"
+term = "D0 to D4"
+kind = "class"
+meaning = "Determinism classes: exact; bitwise across backends; bitwise per backend and independent of the batch; tolerance with decision agreement; unspecified"
+defined_in = ["§35.1"]
+aliases = ["determinism classes", "D0", "D1", "D2", "D3", "D4"]
+
+[[term]]
+id = "decimation"
+term = "Decimation"
+kind = "quantity"
+meaning = "d, the control period divided by the physics step h; an env-step is d world-steps"
+defined_in = ["§36.2"]
+
+[[term]]
+id = "decision-core"
+term = "Decision core"
+kind = "record"
+meaning = "One of eleven recurring decisions (DC-01 to DC-11), each with a compiled table, a loss model, proof obligations, a deterministic fallback and a budgeted mode"
+defined_in = ["§28.19"]
+aliases = ["decision cores"]
+
+[[term]]
+id = "decision-level-equivalence"
+term = "Decision-level equivalence"
+kind = "concept"
+meaning = "The test under class D3 that task decisions agree between two runs, not only that state errors are small"
+defined_in = ["§35.4"]
+
+[[term]]
+id = "defensive-mixture"
+term = "Defensive mixture"
+kind = "concept"
+meaning = "A proposal q = β·p + (1 − β)·q′ whose importance weights are at most 1/β"
+defined_in = ["§26.9"]
+constructs = ["C-27"]
+aliases = ["defensive mixtures"]
+design_values = true
+
+[[term]]
+id = "degraded"
+term = "Degraded"
+printed_term = "`Degraded`, `Faulted`"
+code = true
+kind = "label"
+meaning = "World states. `Degraded`: a world that exceeded a contact or row capacity or did not converge, marked with its reason and never silent. `Faulted`: a world whose transaction failed every numerical plan, with cause `numerical-fault` kept apart from physical failure"
+defined_in = ["§16.6", "§16.14"]
+aliases = ["Faulted"]
+
+[[term]]
+id = "dependency-firewall"
+term = "Dependency firewall"
+kind = "concept"
+meaning = "The checks that keep sibling and third-party dependencies out of crates that may not have them"
+defined_in = ["§33.7"]
+aliases = ["dependency firewalls"]
+
+[[term]]
+id = "derivative-validity-label"
+term = "Derivative-validity label"
+kind = "class"
+meaning = "One of nine labels a derivative carries: `smooth`, `saltation`, `discrete-step`, `fixed-mode`, `one-sided`, `generalized`, `smoothed`, `finite-difference`, `refused`"
+constructs = ["C-16", "D-15"]
+aliases = ["derivative-validity labels"]
+
+[[term]]
+id = "design"
+term = "Design"
+kind = "record"
+meaning = "A typed term in the design language, stored as `.fbot` with schema `frob.design/1`"
+defined_in = ["§14.3", "§14.4"]
+aliases = ["designs"]
+design_values = true
+
+[[term]]
+id = "design-corpus"
+term = "Design corpus"
+kind = "record"
+meaning = "About 200 designs (templates, parameter perturbations, designs with planted defects, planted winners and planted causes) with labels fixed before any analysis is tuned"
+defined_in = ["§24.9"]
+design_values = true
+
+[[term]]
+id = "design-family"
+term = "Design family"
+kind = "concept"
+meaning = "A set of designs over typed holes and parameter charts on which a mission query or a family batch ranges"
+defined_in = ["§25.3", "§17"]
+aliases = ["design families"]
+
+[[term]]
+id = "design-family-bucket"
+term = "Design-family bucket"
+kind = "concept"
+meaning = "A packing of a family's worlds in which constants shared by its members are stored once; the device form of a family lane"
+defined_in = ["§21.11"]
+aliases = ["design-family buckets"]
+
+[[term]]
+id = "determinism-profile"
+term = "Determinism profile"
+kind = "class"
+meaning = "A named set of pins a run declares: `reference-replay`, `device-replay`, `cross-backend`, or the labelled class-D4 `fast-training`"
+defined_in = ["§35.2"]
+aliases = ["determinism profiles"]
+
+[[term]]
+id = "device-second"
+term = "Device-second"
+kind = "quantity"
+meaning = "One second of one device's wall-clock occupancy, including compilation, admission, transfer and synchronization"
+defined_in = ["§36.2"]
+aliases = ["device-seconds"]
+
+[[term]]
+id = "differentiator"
+term = "Differentiator"
+kind = "record"
+meaning = "One of the thirteen statements N1 to N13 of what the project adds, worded as the audit permits"
+defined_in = ["§1.6"]
+aliases = ["differentiators"]
+
+[[term]]
+id = "disclosure-block"
+term = "Disclosure block"
+kind = "record"
+meaning = "The fields every Performance claim carries: hardware, versions, world count, step and decimation, solver settings, contacts, sensors, class, timings and memory"
+defined_in = ["§36.7"]
+aliases = ["disclosure blocks"]
+
+[[term]]
+id = "discovery-lane"
+term = "Discovery lane"
+kind = "concept"
+meaning = "Everything an agent may read while it designs: training scenes, development splits, batteries, the hard-world set, its own runs"
+defined_in = ["§24.13"]
+
+[[term]]
+id = "divergence-ledger"
+term = "Divergence ledger"
+kind = "record"
+meaning = "Recorded CPU-versus-device differences per kernel"
+defined_in = ["§21.13"]
+aliases = ["divergence ledgers"]
+
+[[term]]
+id = "docking-boundary"
+term = "Docking boundary"
+kind = "concept"
+meaning = "The closed-form condition ε < (U + ½)/4 of the docking fixture, equality excluded"
+defined_in = ["§20.16"]
+constructs = ["C-19"]
+design_values = true
+
+[[term]]
+id = "docking-fixture"
+term = "Docking fixture"
+kind = "record"
+meaning = "A unit mass with hidden gain g ∈ {1, 2}, three ticks and one noisy velocity packet; the known answer for information timing"
+defined_in = ["§20.16"]
+constructs = ["C-19"]
+design_values = true
+
+[[term]]
+id = "doctrine-rule"
+term = "Doctrine rule"
+kind = "record"
+meaning = "One of D-1 to D-19, the rules every construction obeys"
+defined_in = ["§9"]
+aliases = ["doctrine rules"]
+
+[[term]]
+id = "doubly-robust-tier-correction"
+term = "Doubly robust tier correction"
+kind = "concept"
+meaning = "The estimator Z = m + A·(Y − m)/p that stays unbiased whatever the cheap prediction m is"
+defined_in = ["§29.11"]
+constructs = ["C-25"]
+
+[[term]]
+id = "dual-witness"
+term = "Dual witness"
+kind = "record"
+meaning = "A vector y that proves infeasibility of a relaxation: Mᵀy ≥ 0 and rᵀy < 0"
+constructs = ["C-32"]
+aliases = ["dual witnesses"]
+design_values = true
+
+[[term]]
+id = "e-process"
+term = "E-process"
+kind = "concept"
+meaning = "A nonnegative supermartingale under the null, here the betting product Eₙ = ∏ (1 + λᵢ·d̃ᵢ)"
+constructs = ["C-15"]
+aliases = ["e-processes"]
+design_values = true
+
+[[term]]
+id = "edit"
+term = "Edit"
+kind = "concept"
+meaning = "A typed change to a design that declares its correspondences and returns an invalidation set"
+defined_in = ["§14.7"]
+aliases = ["edits"]
+
+[[term]]
+id = "edit-to-first-step-latency"
+term = "Edit-to-first-step latency"
+kind = "quantity"
+meaning = "The wall time from an accepted `design.edit` to the first batched step of the new design"
+defined_in = ["§17.8"]
+
+[[term]]
+id = "energy-budget"
+term = "Energy budget"
+kind = "record"
+meaning = "The `.fenergy` inequality that bounds every source of energy that can reach an absorber by the absorber's minimum work"
+defined_in = ["§22.11"]
+constructs = ["C-31"]
+aliases = ["energy budgets"]
+
+[[term]]
+id = "energy-ledger"
+term = "Energy ledger"
+kind = "record"
+meaning = "The per-episode attribution of every joule to a store, a loss or an export, with the numerical residual on its own line"
+defined_in = ["§29.9"]
+aliases = ["energy ledgers"]
+
+[[term]]
+id = "energy-created"
+term = "energy-created"
+code = true
+kind = "label"
+meaning = "The flag of an episode in which created energy exceeded 1% of the absolute work exchanged in any 0.5 s window on a fast tier, or 10⁻⁶ relative on the referee"
+defined_in = ["§29.9", "§16.10"]
+design_values = true
+
+[[term]]
+id = "env-step"
+term = "Env-step"
+kind = "quantity"
+meaning = "One control step of one environment: d world-steps"
+defined_in = ["§16.1", "§36.2"]
+aliases = ["env-steps"]
+
+[[term]]
+id = "envelope-fidelity"
+term = "Envelope"
+sense = "fidelity"
+kind = "concept"
+meaning = "The frozen tolerance within which a faster tier must agree with a slower one for a result to be promoted"
+defined_in = ["§16.8"]
+aliases = ["fidelity envelope"]
+
+[[term]]
+id = "envelope-output"
+term = "Envelope"
+sense = "output"
+kind = "record"
+meaning = "The common wrapper `frob.envelope/1` of every verb's output, with claims, reality status, budget and refusal fields"
+defined_in = ["§32.4"]
+aliases = ["output envelope"]
+design_values = true
+
+[[term]]
+id = "established"
+term = "Established"
+kind = "label"
+meaning = "The label of a result re-evaluated on a higher tier and found inside its envelope; names its adjudicator"
+defined_in = ["§16.8"]
+
+[[term]]
+id = "estimated"
+term = "Estimated"
+kind = "class"
+meaning = "The evidence class of a number from a model or a statistical procedure, with its uncertainty"
+defined_in = ["§12.2"]
+
+[[term]]
+id = "evidence-class"
+term = "Evidence class"
+kind = "class"
+meaning = "Proved, Certified, Tested or Estimated, ordered strongest to weakest"
+defined_in = ["§12.2"]
+aliases = ["evidence classes"]
+
+[[term]]
+id = "exact-integer-kernel-class"
+term = "Exact-integer kernel class"
+kind = "class"
+meaning = "Kernels in integer arithmetic for strict predicates, digests and histograms; class D0 on every backend"
+defined_in = ["§21.8"]
+
+[[term]]
+id = "exclusion"
+term = "Exclusion"
+kind = "concept"
+meaning = "A cell removed from the outer set with a refutation of matching scope"
+constructs = ["C-17"]
+aliases = ["exclusions"]
+
+[[term]]
+id = "explicit-reset"
+term = "Explicit reset"
+kind = "concept"
+meaning = "The default gym semantics: an ended world keeps its final observation until the caller resets it"
+defined_in = ["§23.3"]
+
+[[term]]
+id = "exploitation-detector"
+term = "Exploitation detector"
+kind = "concept"
+meaning = "A re-evaluation under a perturbation that should not matter, which flags a policy that depends on it"
+defined_in = ["§23.16"]
+aliases = ["exploitation detectors"]
+
+[[term]]
+id = "facility-co-design"
+term = "Facility co-design"
+kind = "concept"
+meaning = "Designing the robot, the building amendments and the handoff between robots in one query [M]"
+defined_in = ["§25.17"]
+
+[[term]]
+id = "family-certificate"
+term = "Family certificate"
+kind = "record"
+meaning = "`Certified` evidence about a set of designs: a cell of the inner set or a cell removed from the outer set"
+defined_in = ["§12.2"]
+aliases = ["family certificates"]
+
+[[term]]
+id = "family-lane"
+term = "Family lane"
+kind = "concept"
+meaning = "Worlds that share a tree, a sensor graph and, for a stretch of time, a contact mode, so that structure is constant across them"
+defined_in = ["§17.6"]
+aliases = ["family lanes"]
+
+[[term]]
+id = "family-policy"
+term = "Family policy"
+kind = "concept"
+meaning = "One set of weights that acts on the tokens of any design of one morphology class"
+defined_in = ["§23.11"]
+constructs = ["C-23"]
+aliases = ["family policies"]
+
+[[term]]
+id = "feasibility-witness"
+term = "Feasibility witness"
+kind = "record"
+meaning = "A face-connected path of inner cells from start to goal in a clearance complex"
+defined_in = ["§19.11"]
+aliases = ["feasibility witnesses"]
+
+[[term]]
+id = "fidelity-ledger"
+term = "Fidelity ledger"
+kind = "record"
+meaning = "Recorded differences between a faster tier and a slower one, per stratum"
+defined_in = ["§16.8"]
+aliases = ["fidelity ledgers"]
+
+[[term]]
+id = "film-friction-law"
+term = "Film-friction law"
+kind = "concept"
+meaning = "The contact-level law in which friction on a wetted patch depends on dwell time, load and pad size"
+defined_in = ["§18.8"]
+aliases = ["film-friction laws"]
+
+[[term]]
+id = "firmware-export"
+term = "Firmware export"
+kind = "concept"
+meaning = "Export of a fixed-point controller with its Q formats and test vectors against caller-supplied interfaces [M]"
+defined_in = ["§31.13"]
+
+[[term]]
+id = "first-divergence-search"
+term = "First-divergence search"
+kind = "concept"
+meaning = "The search over the chained digests of two runs for the first tick and stage at which they differ"
+defined_in = ["§27.10"]
+
+[[term]]
+id = "five-explicits"
+term = "Five Explicits"
+kind = "concept"
+meaning = "Units, seeds, budgets, versions and capabilities are never implicit at the agent surface"
+defined_in = ["§32.2"]
+
+[[term]]
+id = "fixed-n-exact-study"
+term = "Fixed-n exact study"
+kind = "concept"
+meaning = "A study with an exact interval or test at a sample size fixed in advance, admitted only with a reachability pre-analysis"
+defined_in = ["§24.12"]
+aliases = ["fixed-n exact studies"]
+
+[[term]]
+id = "fixture"
+term = "Fixture"
+kind = "record"
+meaning = "A small registered task with a closed-form or enumerated answer, for example `fixture:cart-sill-dock`"
+defined_in = ["§24.10", "§24.11"]
+aliases = ["fixtures"]
+
+[[term]]
+id = "fleet"
+term = "Fleet"
+kind = "concept"
+meaning = "The two machines under one scheduler: the M5 Ultra holds the world bank, proofs, replay and large-memory jobs, the two RTX 4090 train, and only seeds, weights and receipts cross"
+defined_in = ["§21.17"]
+design_values = true
+
+[[term]]
+id = "flip-rate"
+term = "Flip rate"
+kind = "quantity"
+meaning = "ρ₀, the fraction of placebo forks whose verdict differs from the parent's"
+defined_in = ["§27.5"]
+aliases = ["flip rates"]
+
+[[term]]
+id = "floquet-multiplier"
+term = "Floquet multiplier"
+kind = "quantity"
+meaning = "An eigenvalue of the derivative of the return map of a periodic gait"
+constructs = ["C-16"]
+aliases = ["Floquet multipliers"]
+
+[[term]]
+id = "fork"
+term = "Fork"
+kind = "concept"
+meaning = "A child run started from a snapshot, with its own world address and fresh keyed streams"
+defined_in = ["§27.3", "§29.8"]
+aliases = ["forks"]
+
+[[term]]
+id = "fork-classification"
+term = "Fork classification"
+kind = "class"
+meaning = "The class the service assigns a requested change before restoring state: continuation, exogenous, contact-affecting, information, or structural"
+defined_in = ["§27.4"]
+aliases = ["fork classifications"]
+
+[[term]]
+id = "foundation"
+term = "Foundation"
+kind = "record"
+meaning = "A sibling project with an `FD-*` row: posture, pin, admission gate and fallback"
+defined_in = ["§33.4"]
+aliases = ["foundations"]
+
+[[term]]
+id = "foundry"
+term = "Foundry"
+kind = "subsystem"
+meaning = "The subsystem that owns structure, manufacture and lifecycle"
+defined_in = ["§31"]
+
+[[term]]
+id = "frob"
+term = "frob"
+printed_term = "`frob`, `frobd`, `frob-mcp`, `frob-verify`, `frob-tui`"
+code = true
+kind = "binary"
+meaning = "The CLI, the daemon, the MCP server, the offline certificate auditor and the terminal dashboard"
+defined_in = ["§32", "§12.4"]
+aliases = ["frobd", "frob-mcp", "frob-verify", "frob-tui"]
+
+[[term]]
 id = "gait-orbit"
 term = "Gait orbit"
 kind = "concept"

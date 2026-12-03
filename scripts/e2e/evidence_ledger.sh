@@ -234,3 +234,77 @@ e2e_assert_json "rows_h01_plant_6_row" "/findings/6/row_id" "H-12"
 e2e_assert_json "rows_h01_plant_6_rule" "/findings/6/rule" "hyp.deferred-as-lever"
 _rows1_caught="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("finding_count", 0))' "${E2E_LAST_STDOUT}")"
 e2e_metric "rows_h01_h12b_plants_caught" "${_rows1_caught}" "count" "==" "7"
+
+# ---------------------------------------------------------------------------
+# Step 6 (`N00-12` stage `rows_h13_h29`): run `hypotheses_rows_2`, print rows
+# H-13..H-29, and verify all 8 banned-wording rows (including ACTIVE H-27 and
+# round-4 note #1 `deployable` on H-20) plus H-19 unlogged state-change control
+# ---------------------------------------------------------------------------
+e2e_step "rows_h13_h29" "Run N00-12 hypotheses_rows_2 tests, print H-13..H-29 table, and catch 8 planted strong-form sentences"
+
+e2e_cmd --name "hypotheses_rows_2_tests" -- \
+  env "CARGO_TARGET_DIR=${CARGO_DIR}" "CARGO_BUILD_BUILD_DIR=${CARGO_DIR}" \
+  cargo test --manifest-path "${MANIFEST}" --offline -j 1 -p frob-conformance --test hypotheses_rows_2
+e2e_assert_eq "hypotheses_rows_2_exit" "${E2E_LAST_EXIT}" "0"
+
+ROWS_H13_H29="H-13,H-14,H-15,H-16,H-17,H-18,H-19,H-20,H-21,H-22a,H-22b,H-23,H-24,H-25,H-26,H-27,H-28,H-29"
+e2e_cmd --name "print_rows_h13_h29" -- \
+  env "CARGO_TARGET_DIR=${CARGO_DIR}" "CARGO_BUILD_BUILD_DIR=${CARGO_DIR}" \
+  cargo run --manifest-path "${MANIFEST}" --offline -j 1 -p frob-conformance --example evidence_ledger -- \
+    --register "${REG_FILE}" --print-rows "${ROWS_H13_H29}"
+e2e_assert_eq "print_rows_h13_h29_exit" "${E2E_LAST_EXIT}" "0"
+_printed_rows_2="$(grep -c '^| H-' "${E2E_LAST_STDOUT}")"
+e2e_metric "rows_h13_h29_printed" "${_printed_rows_2}" "count" "==" "18"
+
+SCRATCH_H13="${E2E_WORK_DIR}/scratch_rows_h13_h29"
+mkdir -p "${SCRATCH_H13}/docs"
+cat > "${SCRATCH_H13}/docs/planted_rows_2.md" <<'EOF'
+In this framework, requirements replace rewards for locomotion training.
+The report template emits a reality band for an unbuilt design.
+Contact solves run in half precision on tensor cores.
+We simulate full multiphysics in every world at batch speed.
+Our solver delivers mission to design by solving as a general capability.
+The shield exports a deployable safety filter and certified controller.
+Geometric-algebra tree policies provide a clear advantage over plain transformers.
+Differentiability through contact is our unique differentiator.
+EOF
+
+e2e_expect_caught "NC-N00-12-eight-plants" -- \
+  env "CARGO_TARGET_DIR=${CARGO_DIR}" "CARGO_BUILD_BUILD_DIR=${CARGO_DIR}" \
+  cargo run --manifest-path "${MANIFEST}" --offline -j 1 -p frob-conformance --example evidence_ledger -- \
+    --register "${REG_FILE}" --lint-tree "${SCRATCH_H13}" --json
+e2e_assert_eq "rows_h13_h29_lint_exit" "${E2E_LAST_EXIT}" "3"
+e2e_assert_json "rows_h13_h29_lint_not_ok" "/ok" "false"
+e2e_assert_json "rows_h13_h29_eight_findings" "/finding_count" "8"
+e2e_assert_json "rows_h13_plant_0_row" "/findings/0/row_id" "H-13"
+e2e_assert_json "rows_h13_plant_0_rule" "/findings/0/rule" "hyp.banned-wording"
+e2e_assert_json "rows_h13_plant_1_row" "/findings/1/row_id" "H-14"
+e2e_assert_json "rows_h13_plant_1_rule" "/findings/1/rule" "hyp.banned-wording"
+e2e_assert_json "rows_h13_plant_2_row" "/findings/2/row_id" "H-15"
+e2e_assert_json "rows_h13_plant_2_rule" "/findings/2/rule" "hyp.banned-wording"
+e2e_assert_json "rows_h13_plant_3_row" "/findings/3/row_id" "H-16"
+e2e_assert_json "rows_h13_plant_3_rule" "/findings/3/rule" "hyp.banned-wording"
+e2e_assert_json "rows_h13_plant_4_row" "/findings/4/row_id" "H-17"
+e2e_assert_json "rows_h13_plant_4_rule" "/findings/4/rule" "hyp.banned-wording"
+e2e_assert_json "rows_h13_plant_5_row" "/findings/5/row_id" "H-20"
+e2e_assert_json "rows_h13_plant_5_rule" "/findings/5/rule" "hyp.banned-wording"
+e2e_assert_json "rows_h13_plant_6_row" "/findings/6/row_id" "H-24"
+e2e_assert_json "rows_h13_plant_6_rule" "/findings/6/rule" "hyp.banned-wording"
+e2e_assert_json "rows_h13_plant_7_row" "/findings/7/row_id" "H-27"
+e2e_assert_json "rows_h13_plant_7_rule" "/findings/7/rule" "hyp.banned-wording"
+_rows2_caught="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("finding_count", 0))' "${E2E_LAST_STDOUT}")"
+e2e_metric "rows_h13_h29_plants_caught" "${_rows2_caught}" "count" "==" "8"
+
+PLANT_H19_REG="${E2E_WORK_DIR}/planted_h19_refuted.toml"
+awk '
+  /^id = "H-19"/ { in_h19 = 1 }
+  in_h19 && /^state = "ACTIVE"/ { print "state = \"REFUTED\""; in_h19 = 0; next }
+  { print }
+' "${REG_FILE}" > "${PLANT_H19_REG}"
+
+e2e_expect_caught "NC-N00-12-h19-no-history" -- \
+  env "CARGO_TARGET_DIR=${CARGO_DIR}" "CARGO_BUILD_BUILD_DIR=${CARGO_DIR}" \
+  cargo run --manifest-path "${MANIFEST}" --offline -j 1 -p frob-conformance --example evidence_ledger -- \
+    --check-change-rule "${REG_FILE}" "${PLANT_H19_REG}" --json
+e2e_assert_eq "planted_h19_exit" "${E2E_LAST_EXIT}" "3"
+e2e_assert_json "planted_h19_not_ok" "/ok" "false"

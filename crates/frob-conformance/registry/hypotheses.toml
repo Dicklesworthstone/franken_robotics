@@ -223,10 +223,13 @@ history = [
 id = "H-13"
 statement = "Requirements replace rewards"
 state = "NARROWED"
-survives = "Bounded-time requirements as the acceptance metric and as a falsification score. Not a replacement for shaped rewards."
+survives = "Bounded-time requirements as the acceptance metric and as a falsification score. Not a replacement for shaped rewards"
 binds = ["BET-24"]
+binds_text = "Missions are requirements; training keeps reward terms (BET-24)"
 banned = ["requirements replace rewards"]
 settled_by = ["BET-24"]
+settling_test = "the requirement-conformance and reward-exploit gates"
+sources = ["SRC-PUB-137", "SRC-PUB-138", "SRC-PUB-139"]
 history = [
   { date = "2026-11-21", state = "NARROWED", evidence = "policy-optimization literature review on sparse requirement satisfaction vs shaped rewards", kind = "primary-source-reread" },
 ]
@@ -235,10 +238,13 @@ history = [
 id = "H-14"
 statement = "Conformal reality bands"
 state = "NARROWED"
-survives = "Coverage within one calibrated robot and task family, varying by about six points at n = 20. Nothing for designs that were never built."
+survives = "Coverage within one calibrated robot and task family, varying by about six points at n = 20. Nothing for designs that were never built"
 binds = ["BET-28"]
-banned = ["(reality band|sim-to-real).*unbuilt design", "(reality band|sim-to-real).*never built"]
+binds_text = "Ground issues bands per calibrated family and refuses elsewhere (BET-28)"
+banned = ["(reality band|sim-to-real).*unbuilt design", "(reality band|sim-to-real).*never built", "(reality band|sim-to-real).*never been built"]
 settled_by = ["BET-28"]
+settling_test = "the conformal-coverage gate (mean in-cell coverage within 0.01 of 19/21 at n = 20)"
+sources = ["SRC-PUB-149", "SRC-PUB-150", "SRC-PUB-151"]
 history = [
   { date = "2026-11-21", state = "NARROWED", evidence = "conformal finite-sample coverage variance calculation at n = 20", kind = "recomputation" },
 ]
@@ -247,11 +253,14 @@ history = [
 id = "H-15"
 statement = "Half precision"
 state = "REFUTED"
-survives = "The condition number times half-precision round-off is at or above one in 37-64% of sampled contact states, and refinement alone costs more than the single-precision factorization. Single precision with diagonal scaling survives."
+survives = "The condition number times half-precision round-off is at or above one in 37–64% of sampled contact states, and refinement alone costs more than the single-precision factorization"
 binds = ["BET-08"]
-reversal_proposed = "reopened only by a measurement on our own contact battery showing kappa * u < 1 in at least 99% of states after scaling"
+binds_text = "Not built. Single precision with diagonal scaling (BET-08)"
+reversal_proposed = "no reversal recorded: not reopened; proposed default: reopened only by a measurement on our own contact battery showing κ·u < 1 in at least 99% of states after scaling"
 banned = ["(half[- ]precision|16-bit floats?|tensor cores?).*contact solves?", "contact solves?.*(half[- ]precision|16-bit floats?|tensor cores?)"]
 settled_by = ["BET-08"]
+settling_test = "no reversal recorded: not reopened; proposed default is a measurement on our own contact battery showing κ·u < 1 in at least 99% of states after scaling"
+sources = ["SRC-CHK-20", "SRC-CHK-21", "SRC-PUB-055"]
 history = [
   { date = "2026-11-21", state = "REFUTED", evidence = "CPU pilot showing kappa * u_fp16 >= 1 in 37-64% of sampled contact states", kind = "pilot" },
 ]
@@ -261,11 +270,14 @@ id = "H-16"
 statement = "Living multiphysics in every world"
 state = "REFUTED"
 scope = "as stated"
-survives = "Full-room fluid is out of memory by orders of magnitude, and coupled cloth and cable at batch speed are out of reach on present foundations. A contact-level film-friction law and rigid proxies are the Solid substitutes; whether they reproduce the failures of coupled models is untested."
+survives = "Full-room fluid is out of memory by orders of magnitude, and coupled cloth and cable at batch speed are out of reach on present foundations. A contact-level film-friction law and rigid proxies are the Solid substitutes; whether they reproduce the failures of coupled models is untested"
 binds = ["BET-36"]
-reversal_proposed = "reopened only by a byte model and a measured step cost showing a full-room field fits the device budget at batch size"
+binds_text = "The film law and the proxies are Solid. The proxy-adequacy pilot decides the proxies' claim and whether a coupled island is ever funded; islands are Moonshot (BET-36)"
+reversal_proposed = "no reversal recorded: not reopened; proposed default: reopened only by a byte model and a measured step cost showing a full-room field fits the device budget at batch size"
 banned = ["full multiphysics in every world", "fluid in every training world", "living multiphysics in every world"]
 settled_by = ["BET-36"]
+settling_test = "no reversal recorded: not reopened; proposed default is a byte model and a measured step cost showing a full-room field fits the device budget at batch size; Solid proxies settled by the proxy-adequacy pilot (BET-36)"
+sources = ["SRC-PUB-156", "SRC-CHK-24"]
 history = [
   { date = "2026-11-21", state = "REFUTED", evidence = "batch device memory budget calculation for full-room fluid fields", kind = "recomputation" },
 ]
@@ -274,10 +286,13 @@ history = [
 id = "H-17"
 statement = "From mission to design by solving"
 state = "NARROWED"
-survives = "Trajectory optimization with design variables as local refinement (about 12 degrees of freedom, up to 17 parameters, 4-10 minutes). Polynomial synthesis only inside symbolic library caps. Monotone catalog selection of actuators, batteries and compute with no measured timing. Pass rate under independent closed-loop evaluation is unknown."
+survives = "Trajectory optimization with design variables as local refinement (about 12 degrees of freedom, up to 17 parameters, 4–10 minutes). Polynomial synthesis only inside the symbolic library's caps. Monotone catalog selection of actuators, batteries and compute, with no measured timing. The pass rate of synthesized designs under independent closed-loop evaluation is unknown"
 binds = ["GATE-SYNTH-LOOP"]
+binds_text = "A bounded exact synthesis lane, a refinement lane and catalog selection; continuation is Moonshot, on the CPU; every synthesized candidate passes the ordinary ladder"
 banned = ["mission to design by solving"]
 settled_by = ["GATE-SYNTH-LOOP"]
+settling_test = "the synthesis-lane gates under independent closed-loop evaluation"
+sources = ["SRC-PUB-121", "SRC-PUB-122", "SRC-PUB-123", "SRC-PUB-125", "SRC-PUB-127"]
 history = [
   { date = "2026-11-21", state = "NARROWED", evidence = "primary-source scope check of co-design trajectory optimization and symbolic caps", kind = "primary-source-reread" },
 ]
@@ -286,10 +301,13 @@ history = [
 id = "H-18"
 statement = "Information, not the engine, is the lever"
 state = "ACTIVE"
-survives = "No instrumented design session exists. Where every candidate is trained, training is about 96% of an illustrative campaign and information features that do not remove training cap near 1.04x. Once controller acquisition is amortized, agent turns are about two thirds of elapsed time. Which regime a mission is in is a measurement."
+survives = "No instrumented design session exists. Where every candidate is trained, training is about 96% of an illustrative campaign and information features that do not remove training cap near 1.04×. Once controller acquisition is amortized, agent turns are about two thirds of elapsed time. Which regime a mission is in is a measurement"
 binds = ["GATE-TENFOLD-01", "BET-13"]
+binds_text = "The ten-fold test measures decisions, with a phase ledger and three single-change ablations"
 banned = []
 settled_by = ["GATE-TENFOLD-01", "BET-13"]
+settling_test = "the measured incumbent phase ledger at M0 and M1 and the three ablations at M3"
+sources = ["SRC-PUB-016", "SRC-PUB-069", "SRC-CHK-19"]
 history = [
   { date = "2026-11-21", state = "ACTIVE", evidence = "Amdahl split showing 1.04x ceiling under per-candidate training vs 2/3 agent-turn regime", kind = "recomputation" },
 ]
@@ -298,10 +316,13 @@ history = [
 id = "H-19"
 statement = "A thin layer over an incumbent would do"
 state = "ACTIVE"
-survives = "Decided by a measured recovery ratio, not by a count of gaps. Documented engine-internal gaps: mixed-topology batch with run-to-run replay; a Metal tier. Unconfirmed gaps to check before relying on them: replay of one world outside its batch; solver-internal certificates. The ten-fold test reports how much gain a composed incumbent recovers."
+survives = "Decided by a measured recovery ratio, not by a count of gaps. Documented engine-internal gaps: a mixed-topology batch with run-to-run replay; a Metal tier. Unconfirmed gaps, to be checked before they are relied on: replay of one world outside its batch; solver-internal certificates. In the incumbent documents read, run-to-run determinism, heterogeneous worlds and the fastest solver sit on different solver paths, so each is available and their conjunction is not shown"
 binds = ["BET-14"]
+binds_text = "The ten-fold test has three arms and reports how much of the gain a composed incumbent recovers; the design says what it does if that arm ties (BET-14)"
 banned = []
 settled_by = ["BET-14"]
+settling_test = "the recovery ratios r_T and r_C of the ten-fold test at M3 and M7"
+sources = ["SRC-PUB-008", "SRC-PUB-021", "SRC-PUB-025", "SRC-PUB-026", "SRC-PUB-030", "SRC-PUB-041"]
 history = [
   { date = "2026-11-21", state = "ACTIVE", evidence = "incumbent documentation reread of solver paths and recovery-ratio framing", kind = "primary-source-reread" },
 ]
@@ -310,10 +331,13 @@ history = [
 id = "H-20"
 statement = "Proof-guided control"
 state = "NARROWED"
-survives = "Reduced-order barrier shields with a statistically measured margin. No full-order certificates; runtime filters are classed Tested."
+survives = "Reduced-order barrier shields with a statistically measured margin. No full-order certificates"
 binds = ["BET-25"]
-banned = ["provably safe", "certified controller", "full-order safety certificates?", "deployable (safety filter|controller)"]
+binds_text = "An energy-budget tier and runtime filters, classed Tested (BET-25)"
+banned = ["provably safe", "certified controller", "full-order safety certificates?", "deployable (safety )?(filter|controller|shield|barrier)"]
 settled_by = ["BET-25"]
+settling_test = "the shield gates (return kept at least 85%, step cost at most 5%, measured margin)"
+sources = ["SRC-PUB-117", "SRC-PUB-119", "SRC-PUB-120"]
 history = [
   { date = "2026-11-21", state = "NARROWED", evidence = "contact-hybrid full-order safety certificate boundary analysis", kind = "primary-source-reread" },
 ]
@@ -322,10 +346,13 @@ history = [
 id = "H-21"
 statement = "Policy inheritance"
 state = "NARROWED"
-survives = "No published figure measures a small typed parameter edit from parent to child. Transfer from a multi-embodiment prior to a similar body costs about 2-25% of a from-scratch run stopped at matched return; one parent-to-child figure is about 50%. Single-limb topology edits: 33-100%. Chained inheritance risks plasticity loss and narrows diversity."
+survives = "No published figure measures a small typed parameter edit from parent to child. Transfer from a multi-embodiment prior to a similar body costs about 2–25% of a from-scratch run stopped at matched return; the one parent-to-child figure is about 50%. Single-limb topology edits: 33–100%. Chained inheritance risks loss of plasticity and narrows morphological diversity"
 binds = ["BET-16"]
+binds_text = "Inheritance for parameter edits must beat an early-stopped from-scratch control per edit class before it is the default. Resets follow a measured regression of an audit twin, with a depth schedule as fallback (BET-16)"
 banned = []
 settled_by = ["BET-16"]
+settling_test = "the inheritance gate on 12 parent-child edit pairs"
+sources = ["SRC-PUB-078", "SRC-PUB-079", "SRC-PUB-083", "SRC-PUB-084", "SRC-PUB-085"]
 history = [
   { date = "2026-11-21", state = "NARROWED", evidence = "primary-source transfer and plasticity literature reread", kind = "primary-source-reread" },
 ]
@@ -334,10 +361,13 @@ history = [
 id = "H-22a"
 statement = "Rank fidelity between rungs"
 state = "ACTIVE"
-survives = "No published rank agreement between a shared policy and specialists was found; the nearest figure (0.40) compares a critic with its own policy. High rank correlation does not protect the winner: with 40 designs and the true best at cheap rank 3, Kendall tau is 0.91 on the top ten yet a cut to two discards it."
+survives = "No published rank agreement between a shared policy and specialists was found. The nearest figure, 0.40, compares a critic with its own policy. A high rank correlation does not protect the winner: with 40 designs and the true best at cheap rank 3, τ is 0.91 on the top ten and a cut to two discards it"
 binds = ["BET-17"]
+binds_text = "The rank-agreement experiment is the decisive early experiment of the program, and it reports containment and regret beside τ (BET-17)"
 banned = []
 settled_by = ["BET-17"]
+settling_test = "the rank-agreement experiment (thresholds 0.7 and 0.5 fixed before data)"
+sources = ["SRC-PUB-081", "SRC-PUB-088", "SRC-PUB-091"]
 history = [
   { date = "2026-11-21", state = "ACTIVE", evidence = "top-ten Kendall tau 41/45 = 0.911 counterexample showing winner loss under cut to two", kind = "recomputation" },
 ]
@@ -346,10 +376,13 @@ history = [
 id = "H-22b"
 statement = "The fast tier as a paired control"
 state = "ACTIVE"
-survives = "A paired correction gains 1/(1 - rho^2) before cost: 2.0x at rho = 0.7 (1.96), 2.8x at rho = 0.8 (2.78), 5.3x at rho = 0.9 (5.26). The correlation is unmeasured and is reported separately for continuous metrics and binary outcomes."
+survives = "A paired correction gains 1/(1 − ρ²) before cost: 2.0× at 0.7, 2.8× at 0.8, 5.3× at 0.9. The correlation is unmeasured and is reported separately for continuous metrics and for binary outcomes"
 binds = ["GATE-CORR-01"]
+binds_text = "The tier-correction ledger"
 banned = []
 settled_by = ["GATE-CORR-01"]
+settling_test = "the tier-correction ledger's measured ρ on 200 paired addresses"
+sources = ["SRC-PUB-142", "SRC-CHK-24"]
 history = [
   { date = "2026-11-21", state = "ACTIVE", evidence = "control-variate variance-reduction identity 1/(1 - rho^2)", kind = "recomputation" },
 ]
@@ -358,10 +391,13 @@ history = [
 id = "H-23"
 statement = "A family per dispatch"
 state = "NARROWED"
-survives = "Fewer rounds are plausible; measured compute gains in published population methods are about 3-4x. Paired finite-difference gradients are unproven over long contact-rich horizons."
+survives = "Fewer rounds are plausible; measured compute gains in published population methods are about 3–4×. Paired finite-difference gradients are unproven over long contact-rich horizons"
 binds = ["GATE-ATEL-FAMILY"]
+binds_text = "Families per dispatch, with short-horizon paired differences"
 banned = []
 settled_by = ["GATE-ATEL-FAMILY"]
+settling_test = "the families-per-dispatch gate and the finite-difference gradient pilot"
+sources = ["SRC-PUB-087", "SRC-PUB-089", "SRC-PUB-092", "SRC-PUB-093"]
 history = [
   { date = "2026-11-21", state = "NARROWED", evidence = "primary-source review of population search gains and contact-rich gradient variance", kind = "primary-source-reread" },
 ]
@@ -370,10 +406,13 @@ history = [
 id = "H-24"
 statement = "A geometric-algebra tree policy"
 state = "NARROWED"
-survives = "Invariance to heading and description conventions is necessary, and augmentation recovers most of it. There is no locomotion evidence for geometric-algebra specifics: expect 0-1.3x. A Moonshot experiment with a plain morphology transformer as control arm."
+survives = "Invariance to heading and to description conventions is necessary, and augmentation recovers most of it. There is no locomotion evidence for the geometric-algebra specifics: expect 0–1.3×"
 binds = ["BET-30"]
+binds_text = "A Moonshot experiment with a plain morphology transformer as the control arm (BET-30)"
 banned = ["geometric-algebra (tree )?polic(y|ies).*(advantage|superior|better)"]
 settled_by = ["BET-30"]
+settling_test = "the three-arm tree-policy experiment"
+sources = ["SRC-PUB-097", "SRC-PUB-103", "SRC-PUB-104", "SRC-PUB-106", "SRC-PUB-107"]
 history = [
   { date = "2026-11-21", state = "NARROWED", evidence = "primary-source comparison of equivariant architectures vs augmentation", kind = "primary-source-reread" },
 ]
@@ -382,10 +421,13 @@ history = [
 id = "H-25"
 statement = "Brackets on what a body can achieve"
 state = "ACTIVE"
-survives = "A controller-independent upper bound and an achieved lower bound on task utility; controller effort stops only when a checked upper bound falls below a competitor's lower bound. The bound is often vacuous for contact-rich full-order tasks."
+survives = "A controller-independent upper bound and an achieved lower bound on task utility; controller effort stops only when a checked upper bound falls below a competitor's lower bound. The bound is often vacuous for contact-rich full-order tasks"
 binds = ["GATE-ATEL-BRACKET"]
+binds_text = "Utility brackets and the dominance stop in mission queries and the studio"
 banned = []
 settled_by = ["GATE-ATEL-BRACKET"]
+settling_test = "the utility-bracket gate"
+sources = ["SRC-PUB-124", "SRC-CHK-01"]
 history = [
   { date = "2026-11-21", state = "ACTIVE", evidence = "dominance-stop formulation for utility brackets", kind = "recomputation" },
 ]
@@ -394,10 +436,13 @@ history = [
 id = "H-26"
 statement = "Common randomness compiled from the task"
 state = "ACTIVE"
-survives = "Separate address domains for world fields, absolute time and task-triggered events keep paired draws paired across retiming and topology changes. A paired contrast's variance scales with 1 - rho; any change in a marginal distribution is a failure of the mechanism."
+survives = "Separate address domains for world fields, absolute time and task-triggered events keep paired draws paired across retiming and topology changes. A paired contrast's variance scales with 1 − ρ. Any change in a marginal distribution is a failure of the mechanism"
 binds = ["GATE-TASK-COUPLING"]
+binds_text = "Exposure domains and the coupling test in the task layer; randomness by address"
 banned = []
 settled_by = ["GATE-TASK-COUPLING"]
+settling_test = "the coupling test"
+sources = ["SRC-PUB-142", "SRC-CHK-18"]
 history = [
   { date = "2026-11-21", state = "ACTIVE", evidence = "paired-contrast variance scaling 1 - rho with address-keyed streams", kind = "recomputation" },
 ]
@@ -406,10 +451,13 @@ history = [
 id = "H-27"
 statement = "Step adjoints with short-horizon joint training"
 state = "ACTIVE"
-survives = "Implicit-function adjoints through the converged contact solve are exact for a fixed active set and cheap. Several incumbents differentiate their step, so this is no differentiator. Gradients say nothing about outcomes decided by a change of contact sequence."
+survives = "Implicit-function adjoints through the converged contact solve are exact for a fixed active set and cheap. Several incumbents differentiate their step, so this is no differentiator. Gradients say nothing about outcomes decided by a change of contact sequence"
 binds = ["GATE-DIFF-ADJOINT"]
+binds_text = "Moonshot, off the critical path"
 banned = ["(differentiability|gradients? through contact).*(differentiator|unique advantage)"]
 settled_by = ["GATE-DIFF-ADJOINT"]
+settling_test = "the step-adjoint gate"
+sources = ["SRC-PUB-158", "SRC-PUB-159", "SRC-PUB-160"]
 history = [
   { date = "2026-11-21", state = "ACTIVE", evidence = "incumbent differentiable-physics survey and fixed-active-set adjoint limits", kind = "primary-source-reread" },
 ]
@@ -418,10 +466,13 @@ history = [
 id = "H-28"
 statement = "Placement and sizing along a prescribed motion"
 state = "ACTIVE"
-survives = "Inverse dynamics is linear in inertial parameters and contact forces for a fixed motion, so placement and sizing is one cone program. Its certificate excludes a motion, not a design; gear ratios are enumerated; link lengths are not variables."
+survives = "Inverse dynamics is linear in inertial parameters and contact forces for a fixed motion, so placement and sizing is one cone program. Its certificate excludes a motion, not a design; gear ratios are enumerated; link lengths are not variables"
 binds = ["GATE-MISSION-SIZING"]
+binds_text = "The prescribed-motion sizing query of the mission engine"
 banned = []
 settled_by = ["GATE-MISSION-SIZING"]
+settling_test = "the prescribed-motion sizing gate"
+sources = ["SRC-PUB-125", "SRC-CHK-01"]
 history = [
   { date = "2026-11-21", state = "ACTIVE", evidence = "convex inverse-dynamics linearity formulation along prescribed motions", kind = "recomputation" },
 ]
@@ -430,10 +481,13 @@ history = [
 id = "H-29"
 statement = "Visibility and observability in sensor placement"
 state = "ACTIVE"
-survives = "Visibility along a motion with the robot's own limbs and payload as occluders is a cheap, missing analysis. The observability index is exact only without bias states. The share of estimated-state failures it explains is unknown."
+survives = "Visibility along a motion with the robot's own limbs and payload as occluders is a cheap, missing analysis. The observability index is exact only without bias states. The share of estimated-state failures it explains is unknown"
 binds = ["GATE-SENSOR-VISIBILITY"]
+binds_text = "Visibility under self-occlusion, and sensor mounts as design variables"
 banned = []
 settled_by = ["GATE-SENSOR-VISIBILITY"]
+settling_test = "the visibility gates"
+sources = ["SRC-PUB-157", "SRC-CHK-05"]
 history = [
   { date = "2026-11-21", state = "ACTIVE", evidence = "self-occlusion visibility and bias-free observability boundary analysis", kind = "recomputation" },
 ]

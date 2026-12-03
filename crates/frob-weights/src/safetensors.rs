@@ -5,15 +5,38 @@
 //! and `frob_core::id::hash_blob` for BLAKE3 content addressing (`WeightId` / `PatchId`).
 
 use std::collections::BTreeMap;
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::Path;
 
 use frob_core::canon::CanonWriter;
+use frob_core::id::BlobHasher;
 use frob_core::json::{Limits, admit};
 
-use crate::domain_hash_hex;
 use crate::ulp::{
     bf16_bits_to_f64, f16_bits_to_f64, f64_to_bf16_bits, f64_to_f16_bits, quantize_f64,
 };
 use crate::{TensorDtype, WeightId, WeightsError};
+
+/// Streaming inspection metadata for one tensor inside a SafeTensors file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TensorHeaderEntry {
+    pub dtype: TensorDtype,
+    pub shape: Vec<usize>,
+    pub element_count: usize,
+    pub byte_len: usize,
+    pub data_offsets: (u64, u64),
+}
+
+/// Constant-RAM streaming inspection report for a SafeTensors checkpoint (`weights.inspect`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SafeTensorsInspectReport {
+    pub weight_id: WeightId,
+    pub metadata: BTreeMap<String, String>,
+    pub tensors: BTreeMap<String, TensorHeaderEntry>,
+    pub total_params: u64,
+    pub file_bytes: u64,
+}
 
 /// Maximum SafeTensors JSON header size admitted before parsing (`16 MiB`, bounded hostile-input guard).
 pub const MAX_SAFETENSORS_HEADER_BYTES: usize = 16 * 1024 * 1024;
@@ -141,25 +164,28 @@ pub const CANONICAL_NO_AUTH_JSON: &str = r#"{"execution_authorized":false,"hardw
 
 impl SafeTensorsArchive {
     /// Compute canonical BLAKE3 `WeightId` strictly over sorted tensor names, dtypes,
-    /// shapes, and little-endian tensor payload bytes (order-independent, D0).
+    /// shapes, and little-endian tensor payload bytes (order-independent, D0) via streaming
+    /// `BlobHasher` (zero redundant full-checkpoint allocation).
     #[must_use]
     pub fn compute_weight_id(&self) -> WeightId {
-        let mut preimage = Vec::new();
-        preimage.extend_from_slice(b"frob.weight/1\0");
+        let mut hasher = BlobHasher::new();
+        // Domain-separated outer envelope matching historical `domain_hash_hex("frob.weight/1", &preimage)`.
+        hasher.update(b"frob.weight/1\0");
+        hasher.update(b"frob.weight/1\0");
         for (name, tensor) in &self.tensors {
-            preimage.extend_from_slice(&(name.len() as u64).to_le_bytes());
-            preimage.extend_from_slice(name.as_bytes());
-            preimage.extend_from_slice(tensor.dtype.safetensors_tag().as_bytes());
-            preimage.push(0);
-            preimage.extend_from_slice(&(tensor.shape.len() as u64).to_le_bytes());
+            hasher.update(&(name.len() as u64).to_le_bytes());
+            hasher.update(name.as_bytes());
+            hasher.update(tensor.dtype.safetensors_tag().as_bytes());
+            hasher.update(&[0u8]);
+            hasher.update(&(tensor.shape.len() as u64).to_le_bytes());
             for &dim in &tensor.shape {
-                preimage.extend_from_slice(&(dim as u64).to_le_bytes());
+                hasher.update(&(dim as u64).to_le_bytes());
             }
-            preimage.extend_from_slice(&(tensor.bytes.len() as u64).to_le_bytes());
-            preimage.extend_from_slice(&tensor.bytes);
+            hasher.update(&(tensor.bytes.len() as u64).to_le_bytes());
+            hasher.update(&tensor.bytes);
         }
-        let digest_hex = domain_hash_hex("frob.weight/1", &preimage);
-        WeightId::from_hex_str(&digest_hex).expect("domain_hash_hex produces 64 lowercase hex")
+        let digest_hex = hasher.finalize().to_hex();
+        WeightId::from_hex_str(&digest_hex).expect("BlobHasher produces 64 lowercase hex")
     }
 
     /// Total scalar parameter count across all tensors.
@@ -533,5 +559,474 @@ impl SafeTensorsArchive {
         }
 
         Ok(archive)
+    }
+
+    /// Inspect and verify a SafeTensors checkpoint file using constant RAM (64 KiB stream buffer),
+    /// computing the exact same `WeightId` as [`Self::compute_weight_id`] while validating header
+    /// bounds, non-overlapping spans, scalar finiteness, `frob.authorization/1`, and `frob.digests/1`.
+    ///
+    /// Designed for multi-gigabyte checkpoints (e.g. 1.04B / 4.16 GiB BADAS 3.0 `model.safetensors`)
+    /// under the E0 memory envelope without loading tensor payloads into RAM.
+    pub fn inspect_file(path: impl AsRef<Path>) -> Result<SafeTensorsInspectReport, WeightsError> {
+        let path_ref = path.as_ref();
+        let mut file = File::open(path_ref).map_err(|e| WeightsError::DigestMismatch {
+            context: format!("cannot open `{}`: {e}", path_ref.display()),
+            expected: "readable SafeTensors file".to_owned(),
+            observed: "io error".to_owned(),
+        })?;
+        let file_bytes = file
+            .metadata()
+            .map_err(|e| WeightsError::DigestMismatch {
+                context: format!("cannot stat `{}`: {e}", path_ref.display()),
+                expected: "file metadata".to_owned(),
+                observed: "io error".to_owned(),
+            })?
+            .len();
+        if file_bytes < 8 {
+            return Err(WeightsError::DigestMismatch {
+                context: "safetensors truncated header length".to_owned(),
+                expected: ">= 8 bytes".to_owned(),
+                observed: file_bytes.to_string(),
+            });
+        }
+        let mut len_buf = [0u8; 8];
+        file.read_exact(&mut len_buf)
+            .map_err(|e| WeightsError::DigestMismatch {
+                context: format!("safetensors header length read failed: {e}"),
+                expected: "8 bytes".to_owned(),
+                observed: "truncated".to_owned(),
+            })?;
+        let header_len_u64 = u64::from_le_bytes(len_buf);
+        if header_len_u64 > MAX_SAFETENSORS_HEADER_BYTES as u64 {
+            return Err(WeightsError::DigestMismatch {
+                context: "safetensors header exceeds maximum cap".to_owned(),
+                expected: format!("<= {MAX_SAFETENSORS_HEADER_BYTES}"),
+                observed: header_len_u64.to_string(),
+            });
+        }
+        let header_len =
+            usize::try_from(header_len_u64).map_err(|_| WeightsError::DigestMismatch {
+                context: "safetensors header_len overflow".to_owned(),
+                expected: "valid usize".to_owned(),
+                observed: header_len_u64.to_string(),
+            })?;
+        let header_end =
+            8u64.checked_add(header_len_u64)
+                .ok_or_else(|| WeightsError::DigestMismatch {
+                    context: "safetensors header end overflow".to_owned(),
+                    expected: "within file".to_owned(),
+                    observed: "overflow".to_owned(),
+                })?;
+        if header_end > file_bytes {
+            return Err(WeightsError::DigestMismatch {
+                context: "safetensors header exceeds file size".to_owned(),
+                expected: format!("<= {file_bytes}"),
+                observed: header_end.to_string(),
+            });
+        }
+
+        let mut header_bytes = vec![0u8; header_len];
+        file.read_exact(&mut header_bytes)
+            .map_err(|e| WeightsError::DigestMismatch {
+                context: format!("safetensors header read failed: {e}"),
+                expected: format!("{header_len} bytes"),
+                observed: "truncated".to_owned(),
+            })?;
+        let limits = Limits {
+            max_bytes: MAX_SAFETENSORS_HEADER_BYTES,
+            ..Limits::default()
+        };
+        let admitted = admit(&header_bytes, &limits).map_err(|e| WeightsError::DigestMismatch {
+            context: format!("safetensors header JSON invalid: {e}"),
+            expected: "admitted JSON".to_owned(),
+            observed: "malformed".to_owned(),
+        })?;
+        let root_members =
+            admitted
+                .value()
+                .as_object()
+                .ok_or_else(|| WeightsError::DigestMismatch {
+                    context: "safetensors header root".to_owned(),
+                    expected: "JSON object".to_owned(),
+                    observed: "non-object".to_owned(),
+                })?;
+
+        let payload_len = file_bytes - header_end;
+        let mut metadata = BTreeMap::new();
+        let mut tensors = BTreeMap::new();
+        let mut spans: Vec<(u64, u64, String)> = Vec::new();
+        let mut total_params = 0u64;
+
+        for member in root_members {
+            let key = &member.name;
+            let val = &member.value;
+            if key == "__metadata__" {
+                let meta_members = val
+                    .as_object()
+                    .ok_or_else(|| WeightsError::DigestMismatch {
+                        context: "__metadata__".to_owned(),
+                        expected: "object".to_owned(),
+                        observed: "non-object".to_owned(),
+                    })?;
+                for mm in meta_members {
+                    let s = mm
+                        .value
+                        .as_str()
+                        .ok_or_else(|| WeightsError::DigestMismatch {
+                            context: format!("__metadata__.{}", mm.name),
+                            expected: "string".to_owned(),
+                            observed: "non-string".to_owned(),
+                        })?;
+                    metadata.insert(mm.name.clone(), s.to_owned());
+                }
+                continue;
+            }
+            if val.as_object().is_none() {
+                return Err(WeightsError::DigestMismatch {
+                    context: format!("tensor entry `{key}`"),
+                    expected: "object".to_owned(),
+                    observed: "non-object".to_owned(),
+                });
+            }
+            let dtype_str = val.get("dtype").and_then(|v| v.as_str()).ok_or_else(|| {
+                WeightsError::DigestMismatch {
+                    context: format!("tensor `{key}` dtype"),
+                    expected: "F64|F32|BF16|F16".to_owned(),
+                    observed: "missing".to_owned(),
+                }
+            })?;
+            let dtype = TensorDtype::from_safetensors_tag(dtype_str)?;
+            let shape_arr = val.get("shape").and_then(|v| v.as_array()).ok_or_else(|| {
+                WeightsError::DigestMismatch {
+                    context: format!("tensor `{key}` shape"),
+                    expected: "array".to_owned(),
+                    observed: "missing".to_owned(),
+                }
+            })?;
+            let mut shape = Vec::with_capacity(shape_arr.len());
+            for dim_v in shape_arr {
+                let d = dim_v.as_int53().map_err(|_| WeightsError::DigestMismatch {
+                    context: format!("tensor `{key}` shape dim"),
+                    expected: "non-negative int".to_owned(),
+                    observed: "invalid".to_owned(),
+                })?;
+                let du = usize::try_from(d).map_err(|_| WeightsError::DigestMismatch {
+                    context: format!("tensor `{key}` negative dim"),
+                    expected: ">= 0".to_owned(),
+                    observed: d.to_string(),
+                })?;
+                shape.push(du);
+            }
+            let offsets = val
+                .get("data_offsets")
+                .and_then(|v| v.as_array())
+                .ok_or_else(|| WeightsError::DigestMismatch {
+                    context: format!("tensor `{key}` data_offsets"),
+                    expected: "[start, end]".to_owned(),
+                    observed: "missing".to_owned(),
+                })?;
+            if offsets.len() != 2 {
+                return Err(WeightsError::DigestMismatch {
+                    context: format!("tensor `{key}` data_offsets len"),
+                    expected: "2".to_owned(),
+                    observed: offsets.len().to_string(),
+                });
+            }
+            let start = u64::try_from(offsets[0].as_int53().unwrap_or(-1)).map_err(|_| {
+                WeightsError::DigestMismatch {
+                    context: format!("tensor `{key}` start offset"),
+                    expected: "non-negative int".to_owned(),
+                    observed: "invalid".to_owned(),
+                }
+            })?;
+            let end = u64::try_from(offsets[1].as_int53().unwrap_or(-1)).map_err(|_| {
+                WeightsError::DigestMismatch {
+                    context: format!("tensor `{key}` end offset"),
+                    expected: "non-negative int".to_owned(),
+                    observed: "invalid".to_owned(),
+                }
+            })?;
+            if start > end || end > payload_len {
+                return Err(WeightsError::DigestMismatch {
+                    context: format!("tensor `{key}` data_offsets out of range"),
+                    expected: format!("0..={payload_len}"),
+                    observed: format!("{start}..{end}"),
+                });
+            }
+            let element_count = TensorData::checked_numel_for_shape(&shape)?;
+            let byte_len = TensorData::checked_byte_len_for(&shape, dtype)?;
+            let span_len = end - start;
+            if span_len != byte_len as u64 {
+                return Err(WeightsError::DigestMismatch {
+                    context: format!("tensor `{key}` byte size"),
+                    expected: byte_len.to_string(),
+                    observed: span_len.to_string(),
+                });
+            }
+            total_params = total_params
+                .checked_add(element_count as u64)
+                .ok_or_else(|| WeightsError::DigestMismatch {
+                    context: "total_params overflow".to_owned(),
+                    expected: "u64".to_owned(),
+                    observed: "overflow".to_owned(),
+                })?;
+            spans.push((start, end, key.clone()));
+            tensors.insert(
+                key.clone(),
+                TensorHeaderEntry {
+                    dtype,
+                    shape,
+                    element_count,
+                    byte_len,
+                    data_offsets: (start, end),
+                },
+            );
+        }
+
+        // Reject overlapping tensor payload spans.
+        spans.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        for pair in spans.windows(2) {
+            let (s0, e0, ref k0) = pair[0];
+            let (s1, e1, ref k1) = pair[1];
+            if e0 > s1 {
+                return Err(WeightsError::DigestMismatch {
+                    context: format!(
+                        "overlapping SafeTensors data_offsets between `{k0}` and `{k1}`"
+                    ),
+                    expected: format!("non-overlapping spans (next start >= {e0})"),
+                    observed: format!("{s0}..{e0} overlaps {s1}..{e1}"),
+                });
+            }
+        }
+
+        // Enforce constant-false authorization flags whenever `frob.authorization/1` is present.
+        if let Some(auth_raw) = metadata.get("frob.authorization/1") {
+            let auth_adm = admit(auth_raw.as_bytes(), &Limits::default()).map_err(|e| {
+                WeightsError::DigestMismatch {
+                    context: format!("frob.authorization/1 JSON invalid: {e}"),
+                    expected: CANONICAL_NO_AUTH_JSON.to_owned(),
+                    observed: auth_raw.clone(),
+                }
+            })?;
+            for flag in [
+                "execution_authorized",
+                "hardware_safety_signoff",
+                "sim_to_real_certified",
+            ] {
+                if auth_adm.value().get(flag).and_then(|v| v.as_bool()) != Some(false) {
+                    return Err(WeightsError::DigestMismatch {
+                        context: format!(
+                            "frob.authorization/1 flag `{flag}` must be constant false"
+                        ),
+                        expected: "false".to_owned(),
+                        observed: auth_raw.clone(),
+                    });
+                }
+            }
+        }
+
+        // Stream-hash tensors in canonical BTreeMap name order + scan scalar finiteness in 64 KiB chunks.
+        let mut hasher = BlobHasher::new();
+        hasher.update(b"frob.weight/1\0");
+        hasher.update(b"frob.weight/1\0");
+        let mut buf = [0u8; 64 * 1024];
+        for (name, entry) in &tensors {
+            hasher.update(&(name.len() as u64).to_le_bytes());
+            hasher.update(name.as_bytes());
+            hasher.update(entry.dtype.safetensors_tag().as_bytes());
+            hasher.update(&[0u8]);
+            hasher.update(&(entry.shape.len() as u64).to_le_bytes());
+            for &dim in &entry.shape {
+                hasher.update(&(dim as u64).to_le_bytes());
+            }
+            hasher.update(&(entry.byte_len as u64).to_le_bytes());
+
+            let abs_start = header_end
+                .checked_add(entry.data_offsets.0)
+                .ok_or_else(|| WeightsError::DigestMismatch {
+                    context: format!("tensor `{name}` file offset overflow"),
+                    expected: "within file".to_owned(),
+                    observed: "overflow".to_owned(),
+                })?;
+            file.seek(SeekFrom::Start(abs_start))
+                .map_err(|e| WeightsError::DigestMismatch {
+                    context: format!("tensor `{name}` seek failed: {e}"),
+                    expected: format!("seek to {abs_start}"),
+                    observed: "io error".to_owned(),
+                })?;
+            let mut remaining = entry.byte_len;
+            while remaining > 0 {
+                // `buf.len()` is 64 KiB (divisible by 8, 4, and 2), so every chunk aligns on `dtype.byte_width()`.
+                let step = remaining.min(buf.len());
+                let slice = &mut buf[..step];
+                file.read_exact(slice)
+                    .map_err(|e| WeightsError::DigestMismatch {
+                        context: format!("tensor `{name}` payload read failed: {e}"),
+                        expected: format!("{step} bytes"),
+                        observed: "truncated".to_owned(),
+                    })?;
+                verify_chunk_finite(name, entry.dtype, slice)?;
+                hasher.update(slice);
+                remaining -= step;
+            }
+        }
+        let weight_id =
+            WeightId::from_hex_str(&hasher.finalize().to_hex()).expect("64 lowercase hex");
+
+        if let Some(dig_raw) = metadata.get("frob.digests/1") {
+            let dig_adm = admit(dig_raw.as_bytes(), &Limits::default()).map_err(|e| {
+                WeightsError::DigestMismatch {
+                    context: format!("frob.digests/1 JSON invalid: {e}"),
+                    expected: "valid digest object".to_owned(),
+                    observed: format!("{e}"),
+                }
+            })?;
+            let claimed = dig_adm
+                .value()
+                .get("weights_digest")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| WeightsError::DigestMismatch {
+                    context: "frob.digests/1 missing weights_digest string".to_owned(),
+                    expected: "w:<64-hex>".to_owned(),
+                    observed: dig_raw.clone(),
+                })?;
+            if claimed != weight_id.as_str() {
+                return Err(WeightsError::DigestMismatch {
+                    context: "frob.digests/1 weights_digest mismatch".to_owned(),
+                    expected: claimed.to_owned(),
+                    observed: weight_id.as_str().to_owned(),
+                });
+            }
+        }
+
+        Ok(SafeTensorsInspectReport {
+            weight_id,
+            metadata,
+            tensors,
+            total_params,
+            file_bytes,
+        })
+    }
+}
+
+fn verify_chunk_finite(
+    tensor_name: &str,
+    dtype: TensorDtype,
+    bytes: &[u8],
+) -> Result<(), WeightsError> {
+    let w = dtype.byte_width();
+    for chunk in bytes.chunks_exact(w) {
+        let finite = match dtype {
+            TensorDtype::F64 => f64::from_le_bytes([
+                chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
+            ])
+            .is_finite(),
+            TensorDtype::F32 => {
+                f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]).is_finite()
+            }
+            TensorDtype::Bf16 => {
+                bf16_bits_to_f64(u16::from_le_bytes([chunk[0], chunk[1]])).is_finite()
+            }
+            TensorDtype::F16 => {
+                f16_bits_to_f64(u16::from_le_bytes([chunk[0], chunk[1]])).is_finite()
+            }
+        };
+        if !finite {
+            return Err(WeightsError::NonFinite {
+                context: format!("safetensors tensor `{tensor_name}` contains NaN/Inf"),
+            });
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inspect_file_matches_in_memory_weight_id_and_rejects_nonfinite_and_tamper() {
+        let mut tensors = BTreeMap::new();
+        // Multi-chunk (> 64 KiB) F32 tensor + 0-D scalar + F64 + BF16 + F16.
+        let big_vals: Vec<f64> = (0..20_000)
+            .map(|i| ((i % 97) as f64 - 48.0) * 0.25)
+            .collect();
+        tensors.insert(
+            "encoder.layer.0.weight".to_owned(),
+            TensorData::from_f64(vec![100, 200], &big_vals, TensorDtype::F32).unwrap(),
+        );
+        tensors.insert(
+            "trajectory_head.selector.risk_mu".to_owned(),
+            TensorData::from_f64(vec![], &[0.42], TensorDtype::F32).unwrap(),
+        );
+        tensors.insert(
+            "head.bf16".to_owned(),
+            TensorData::from_f64(vec![2, 2], &[1.0, -2.0, 0.5, 4.0], TensorDtype::Bf16).unwrap(),
+        );
+        tensors.insert(
+            "head.f16".to_owned(),
+            TensorData::from_f64(vec![3], &[0.125, -0.5, 2.0], TensorDtype::F16).unwrap(),
+        );
+        tensors.insert(
+            "head.f64".to_owned(),
+            TensorData::from_f64(vec![2], &[std::f64::consts::PI, -1.0], TensorDtype::F64).unwrap(),
+        );
+        let archive = SafeTensorsArchive {
+            metadata: BTreeMap::from([("format".to_owned(), "pt".to_owned())]),
+            tensors,
+        };
+        let encoded = archive.encode_canonical().unwrap();
+        let decoded = SafeTensorsArchive::decode_and_verify(&encoded).unwrap();
+        let expected_id = decoded.compute_weight_id();
+
+        let dir = std::env::temp_dir().join(format!(
+            "frob_weights_inspect_stream_{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ok_path = dir.join("ok.safetensors");
+        std::fs::write(&ok_path, &encoded).unwrap();
+
+        let rep = SafeTensorsArchive::inspect_file(&ok_path).unwrap();
+        assert_eq!(rep.weight_id, expected_id);
+        assert_eq!(rep.total_params, decoded.total_params());
+        assert_eq!(rep.tensors.len(), 5);
+        assert_eq!(
+            rep.tensors["trajectory_head.selector.risk_mu"].shape,
+            Vec::<usize>::new()
+        );
+        assert_eq!(
+            rep.tensors["trajectory_head.selector.risk_mu"].element_count,
+            1
+        );
+
+        // Tamper 1 payload byte -> embedded frob.digests/1 mismatch (FROB-REF-503).
+        let mut tampered = encoded.clone();
+        let last = tampered.len() - 1;
+        tampered[last] ^= 0x01;
+        let tamper_path = dir.join("tampered.safetensors");
+        std::fs::write(&tamper_path, &tampered).unwrap();
+        let err = SafeTensorsArchive::inspect_file(&tamper_path).unwrap_err();
+        assert_eq!(err.refusal_code(), "FROB-REF-503");
+
+        // Plant NaN in an un-signed SafeTensors file -> NonFinite.
+        let mut nan_hdr = BTreeMap::new();
+        nan_hdr.insert(
+            "bad.weight".to_owned(),
+            TensorData {
+                dtype: TensorDtype::F32,
+                shape: vec![2],
+                bytes: [1.0_f32.to_le_bytes(), f32::NAN.to_le_bytes()].concat(),
+            },
+        );
+        let nan_arch = SafeTensorsArchive {
+            metadata: BTreeMap::new(),
+            tensors: nan_hdr,
+        };
+        let nan_bytes = nan_arch.encode_canonical().unwrap();
+        let nan_path = dir.join("nan.safetensors");
+        std::fs::write(&nan_path, &nan_bytes).unwrap();
+        let nan_err = SafeTensorsArchive::inspect_file(&nan_path).unwrap_err();
+        assert!(matches!(nan_err, WeightsError::NonFinite { .. }));
     }
 }

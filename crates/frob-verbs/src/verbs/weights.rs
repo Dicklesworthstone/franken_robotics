@@ -476,9 +476,11 @@ fn inspect(
         .get("path")
         .and_then(Tree::as_str)
         .ok_or_else(|| bad_arg("path", "missing path"))?;
-    let archive = load_archive(path, "path")?;
-    let weight_id = archive.compute_weight_id();
-    let tensors = archive
+    if let Err(e) = fs::metadata(path) {
+        return Err(bad_arg("path", &format!("cannot read `{path}`: {e}")));
+    }
+    let report = SafeTensorsArchive::inspect_file(path).map_err(weights_fault)?;
+    let tensors = report
         .tensors
         .iter()
         .map(|(name, t)| {
@@ -489,17 +491,14 @@ fn inspect(
                     "shape",
                     Tree::Arr(t.shape.iter().map(|d| Tree::Num(d.to_string())).collect()),
                 ),
-                ("element_count", Tree::Num(t.numel().to_string())),
+                ("element_count", Tree::Num(t.element_count.to_string())),
             ])
         })
         .collect();
     let body = object([
-        ("weight_id", Tree::Str(weight_id.as_str().to_owned())),
-        ("tensor_count", Tree::Num(archive.tensors.len().to_string())),
-        (
-            "total_params",
-            Tree::Num(archive.total_params().to_string()),
-        ),
+        ("weight_id", Tree::Str(report.weight_id.as_str().to_owned())),
+        ("tensor_count", Tree::Num(report.tensors.len().to_string())),
+        ("total_params", Tree::Num(report.total_params.to_string())),
         ("tensors", Tree::Arr(tensors)),
         ("execution_authorized", Tree::Bool(false)),
         ("hardware_safety_signoff", Tree::Bool(false)),

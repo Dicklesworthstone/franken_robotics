@@ -992,13 +992,26 @@ bead = "N14a-23"
 work_package = "WP-72"
 milestone = "M5"
 gated_beads = ["N14a-22"]
-protocol = { path = "docs/pilots/skel-limb-port.md", blake3 = "", frozen = "", ledger_seq = "" }
+protocol = { path = "docs/pilots/skel-limb-port.md", blake3 = "blake3:88ae4bd40b43090ea5f89fd16066b13ce5effada1605d051faa2933cee0db4fe", frozen = "2026-12-03", ledger_seq = "0001" }
 falsifier = "any non-zero entry-wise difference between the two routes (0 differing entries required), or a definite matrix (rank 6) from either route"
 ceiling = { statement = "enables the tree-operator route above the dense range; no benefit inside it", value = "none on speed", basis = "the packet removes no work from a dense solve; it only lets limbs be reduced where the dense mass matrix is too large (§14.15, Round-4 note 1)" }
 fallback = { ships = "no limb port packets; all dynamics go through the whole-model path", tier = "S", kill_gate = "KILL-SKEL-PORT" }
 cost = { cpu_core_h = "1", gpu_h = "0", wall_h = "4", envelope = "E0" }
 tool = { name = "tools/oracle/limb_port_exact.py", pin = "N14a-23", site = "host" }
-status = "registered"
+status = "falsifier-rejected"
+
+[[pilot.result]]
+date = "2026-12-03"
+ledger_seq = "0002"
+protocol_blake3 = "blake3:88ae4bd40b43090ea5f89fd16066b13ce5effada1605d051faa2933cee0db4fe"
+site = "host"
+environment = "Darwin-arm64; CPython 3.15.0; exact fractions.Fraction articulated-body recursion vs Newton-Euler equations"
+commands = ["python3 tools/oracle/limb_port_exact.py --plant none --out receipts/pilots/138ce0e76d5fbce3c478a5623e47a073cb9a4b03be6fb055a6e351b60c5618ca.json"]
+values = [{ name = "ka_264_entry_diffs", observed = "0", expected = "0", kind = "falsifier-check" }, { name = "ka_264_rank", observed = "5", expected = "5", kind = "known-answer" }, { name = "case_a_entry_diffs", observed = "0", expected = "0", kind = "falsifier-check" }, { name = "case_a_rank", observed = "2", expected = "2", kind = "counterexample" }, { name = "case_a_wy_wy", observed = "1/2", expected = "1/2", kind = "known-answer" }, { name = "case_a_wy_vz", observed = "-1", expected = "-1", kind = "known-answer" }, { name = "case_a_vx_vx", observed = "2", expected = "2", kind = "known-answer" }, { name = "case_a_vz_vz", observed = "2", expected = "2", kind = "known-answer" }, { name = "case_b_entry_diffs", observed = "0", expected = "0", kind = "falsifier-check" }, { name = "case_b_rank", observed = "3", expected = "3", kind = "known-answer" }, { name = "case_b_pivot_d2", observed = "9/100", expected = "9/100", kind = "known-answer" }, { name = "case_b_pivot_d1", observed = "8/25", expected = "8/25", kind = "known-answer" }, { name = "case_b_wx_wx", observed = "9/100", expected = "9/100", kind = "known-answer" }, { name = "case_b_wx_wy", observed = "-3/25", expected = "-3/25", kind = "known-answer" }, { name = "case_b_wx_vz", observed = "3/10", expected = "3/10", kind = "known-answer" }, { name = "case_b_wy_wy", observed = "8/25", expected = "8/25", kind = "known-answer" }, { name = "case_b_wy_vz", observed = "-4/5", expected = "-4/5", kind = "known-answer" }, { name = "case_b_vx_vx", observed = "1", expected = "1", kind = "known-answer" }, { name = "case_b_vz_vz", observed = "2", expected = "2", kind = "known-answer" }, { name = "case_b_bias_fx", observed = "-10/3", expected = "-10/3", kind = "known-answer" }, { name = "case_b_bias_fy", observed = "-5/2", expected = "-5/2", kind = "known-answer" }, { name = "case_b_bias_diffs", observed = "0", expected = "0", kind = "falsifier-check" }, { name = "planted_omit_reduction_caught", observed = "true", expected = "true", kind = "negative-control" }]
+verdict = "falsifier-rejected"
+limits = ["Planar 1-link and 2-link point-mass limbs only (no spatial 3D non-planar links or intrinsic link rotational inertia).", "Gravity off and zero joint velocities (Coriolis/centrifugal bias terms covered in N14a-22 recursion tests).", "Exact rational arithmetic only (floating-point rounding and conditioning of dense vs tree-operator solves not measured).", "No production workspace code (LimbPortPacket type, reference recursion, and tree-operator route deferred to N14a-22 and BD-385)."]
+receipt = "blake3:138ce0e76d5fbce3c478a5623e47a073cb9a4b03be6fb055a6e351b60c5618ca"
+synthetic = true
 
 [[pilot]]
 id = "PILOT-SKEL-03"

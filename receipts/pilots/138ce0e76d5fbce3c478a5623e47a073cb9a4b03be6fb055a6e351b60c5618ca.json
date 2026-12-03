@@ -1,0 +1,979 @@
+{
+  "bead": "N14a-23",
+  "case_a": {
+    "case_id": "Case_A_one_link",
+    "entry_diff_count": 0,
+    "expected_rank": 2,
+    "first_diff": null,
+    "i_raw_matrix": [
+      [
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0"
+      ],
+      [
+        "0",
+        "1/2",
+        "0",
+        "0",
+        "0",
+        "-1"
+      ],
+      [
+        "0",
+        "0",
+        "1/2",
+        "0",
+        "1",
+        "0"
+      ],
+      [
+        "0",
+        "0",
+        "0",
+        "2",
+        "0",
+        "0"
+      ],
+      [
+        "0",
+        "0",
+        "1",
+        "0",
+        "2",
+        "0"
+      ],
+      [
+        "0",
+        "-1",
+        "0",
+        "0",
+        "0",
+        "2"
+      ]
+    ],
+    "matches_expected": true,
+    "params": {
+      "L_m": "1/2",
+      "m_kg": "2"
+    },
+    "pivot_d": "1/2",
+    "plant": "none",
+    "route1_digest": "sha256:c3e2308d295b9a31ab69cdf13b6b977f348916203ce96d365d5488451b6ef4cf",
+    "route1_ldlt": {
+      "perm": [
+        "vx",
+        "vz",
+        "wz",
+        "wx",
+        "vy",
+        "wy"
+      ],
+      "pivots": [
+        "2",
+        "2",
+        "0",
+        "0",
+        "0",
+        "0"
+      ],
+      "psd": true,
+      "rank": 2,
+      "smallest_pivot": "0",
+      "symmetric": true
+    },
+    "route1_matrix": [
+      [
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0"
+      ],
+      [
+        "0",
+        "1/2",
+        "0",
+        "0",
+        "0",
+        "-1"
+      ],
+      [
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0"
+      ],
+      [
+        "0",
+        "0",
+        "0",
+        "2",
+        "0",
+        "0"
+      ],
+      [
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0"
+      ],
+      [
+        "0",
+        "-1",
+        "0",
+        "0",
+        "0",
+        "2"
+      ]
+    ],
+    "route1_null_vector_zero": true,
+    "route2_digest": "sha256:c3e2308d295b9a31ab69cdf13b6b977f348916203ce96d365d5488451b6ef4cf",
+    "route2_ldlt": {
+      "perm": [
+        "vx",
+        "vz",
+        "wz",
+        "wx",
+        "vy",
+        "wy"
+      ],
+      "pivots": [
+        "2",
+        "2",
+        "0",
+        "0",
+        "0",
+        "0"
+      ],
+      "psd": true,
+      "rank": 2,
+      "smallest_pivot": "0",
+      "symmetric": true
+    },
+    "route2_matrix": [
+      [
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0"
+      ],
+      [
+        "0",
+        "1/2",
+        "0",
+        "0",
+        "0",
+        "-1"
+      ],
+      [
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0"
+      ],
+      [
+        "0",
+        "0",
+        "0",
+        "2",
+        "0",
+        "0"
+      ],
+      [
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0"
+      ],
+      [
+        "0",
+        "-1",
+        "0",
+        "0",
+        "0",
+        "2"
+      ]
+    ],
+    "route2_null_vector_zero": true
+  },
+  "case_b": {
+    "bias_diff_count": 0,
+    "bias_first_diff": null,
+    "bias_route1": [
+      "0",
+      "0",
+      "0",
+      "-10/3",
+      "-5/2",
+      "0"
+    ],
+    "bias_route2": [
+      "0",
+      "0",
+      "0",
+      "-10/3",
+      "-5/2",
+      "0"
+    ],
+    "case_id": "Case_B_two_link",
+    "entry_diff_count": 0,
+    "expected_rank": 3,
+    "first_diff": null,
+    "intermediates": {
+      "I1": [
+        [
+          "0",
+          "0",
+          "0",
+          "0",
+          "0",
+          "0"
+        ],
+        [
+          "0",
+          "4/25",
+          "0",
+          "0",
+          "0",
+          "-2/5"
+        ],
+        [
+          "0",
+          "0",
+          "4/25",
+          "0",
+          "2/5",
+          "0"
+        ],
+        [
+          "0",
+          "0",
+          "0",
+          "1",
+          "0",
+          "0"
+        ],
+        [
+          "0",
+          "0",
+          "2/5",
+          "0",
+          "1",
+          "0"
+        ],
+        [
+          "0",
+          "-2/5",
+          "0",
+          "0",
+          "0",
+          "1"
+        ]
+      ],
+      "I1_tot": [
+        [
+          "9/100",
+          "-3/25",
+          "0",
+          "0",
+          "0",
+          "3/10"
+        ],
+        [
+          "-3/25",
+          "8/25",
+          "0",
+          "0",
+          "0",
+          "-4/5"
+        ],
+        [
+          "0",
+          "0",
+          "8/25",
+          "0",
+          "4/5",
+          "0"
+        ],
+        [
+          "0",
+          "0",
+          "0",
+          "1",
+          "0",
+          "0"
+        ],
+        [
+          "0",
+          "0",
+          "4/5",
+          "0",
+          "2",
+          "0"
+        ],
+        [
+          "3/10",
+          "-4/5",
+          "0",
+          "0",
+          "0",
+          "2"
+        ]
+      ],
+      "I2": [
+        [
+          "9/100",
+          "0",
+          "0",
+          "0",
+          "0",
+          "3/10"
+        ],
+        [
+          "0",
+          "0",
+          "0",
+          "0",
+          "0",
+          "0"
+        ],
+        [
+          "0",
+          "0",
+          "9/100",
+          "-3/10",
+          "0",
+          "0"
+        ],
+        [
+          "0",
+          "0",
+          "-3/10",
+          "1",
+          "0",
+          "0"
+        ],
+        [
+          "0",
+          "0",
+          "0",
+          "0",
+          "1",
+          "0"
+        ],
+        [
+          "3/10",
+          "0",
+          "0",
+          "0",
+          "0",
+          "1"
+        ]
+      ],
+      "I2_a": [
+        [
+          "9/100",
+          "0",
+          "0",
+          "0",
+          "0",
+          "3/10"
+        ],
+        [
+          "0",
+          "0",
+          "0",
+          "0",
+          "0",
+          "0"
+        ],
+        [
+          "0",
+          "0",
+          "0",
+          "0",
+          "0",
+          "0"
+        ],
+        [
+          "0",
+          "0",
+          "0",
+          "0",
+          "0",
+          "0"
+        ],
+        [
+          "0",
+          "0",
+          "0",
+          "0",
+          "1",
+          "0"
+        ],
+        [
+          "3/10",
+          "0",
+          "0",
+          "0",
+          "0",
+          "1"
+        ]
+      ],
+      "I2_port": [
+        [
+          "9/100",
+          "-3/25",
+          "0",
+          "0",
+          "0",
+          "3/10"
+        ],
+        [
+          "-3/25",
+          "4/25",
+          "0",
+          "0",
+          "0",
+          "-2/5"
+        ],
+        [
+          "0",
+          "0",
+          "4/25",
+          "0",
+          "2/5",
+          "0"
+        ],
+        [
+          "0",
+          "0",
+          "0",
+          "0",
+          "0",
+          "0"
+        ],
+        [
+          "0",
+          "0",
+          "2/5",
+          "0",
+          "1",
+          "0"
+        ],
+        [
+          "3/10",
+          "-2/5",
+          "0",
+          "0",
+          "0",
+          "1"
+        ]
+      ],
+      "X21": [
+        [
+          "1",
+          "0",
+          "0",
+          "0",
+          "0",
+          "0"
+        ],
+        [
+          "0",
+          "1",
+          "0",
+          "0",
+          "0",
+          "0"
+        ],
+        [
+          "0",
+          "0",
+          "1",
+          "0",
+          "0",
+          "0"
+        ],
+        [
+          "0",
+          "0",
+          "0",
+          "1",
+          "0",
+          "0"
+        ],
+        [
+          "0",
+          "0",
+          "2/5",
+          "0",
+          "1",
+          "0"
+        ],
+        [
+          "0",
+          "-2/5",
+          "0",
+          "0",
+          "0",
+          "1"
+        ]
+      ],
+      "p2_a": [
+        "0",
+        "0",
+        "1",
+        "-10/3",
+        "0",
+        "0"
+      ],
+      "p2_port": [
+        "0",
+        "0",
+        "1",
+        "-10/3",
+        "0",
+        "0"
+      ]
+    },
+    "matches_expected": true,
+    "params": {
+      "L1_m": "2/5",
+      "L2_m": "3/10",
+      "m1_kg": "1",
+      "m2_kg": "1",
+      "q1_turns": "0",
+      "q2_turns": "1/4",
+      "tau2_bias_nm": "1"
+    },
+    "pivot_d1": "8/25",
+    "pivot_d2": "9/100",
+    "route1_digest": "sha256:8d14ccc083ea8504813be699df66b4d23b37d10e24e2a9072a667b4d828eb9e0",
+    "route1_ldlt": {
+      "perm": [
+        "vz",
+        "vx",
+        "wx",
+        "wy",
+        "vy",
+        "wz"
+      ],
+      "pivots": [
+        "2",
+        "1",
+        "9/200",
+        "0",
+        "0",
+        "0"
+      ],
+      "psd": true,
+      "rank": 3,
+      "smallest_pivot": "0",
+      "symmetric": true
+    },
+    "route1_matrix": [
+      [
+        "9/100",
+        "-3/25",
+        "0",
+        "0",
+        "0",
+        "3/10"
+      ],
+      [
+        "-3/25",
+        "8/25",
+        "0",
+        "0",
+        "0",
+        "-4/5"
+      ],
+      [
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0"
+      ],
+      [
+        "0",
+        "0",
+        "0",
+        "1",
+        "0",
+        "0"
+      ],
+      [
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0"
+      ],
+      [
+        "3/10",
+        "-4/5",
+        "0",
+        "0",
+        "0",
+        "2"
+      ]
+    ],
+    "route1_null_vector_zero": true,
+    "route2_bias_kinematics": {
+      "am1_m_s2": [
+        "0",
+        "-5/4",
+        "0"
+      ],
+      "am2_m_s2": [
+        "-10/3",
+        "-5/4",
+        "0"
+      ],
+      "ddq1_plus_ddq2_rad_s2": "100/9",
+      "ddq1_rad_s2": "-25/8",
+      "ddq2_rad_s2": "1025/72"
+    },
+    "route2_digest": "sha256:8d14ccc083ea8504813be699df66b4d23b37d10e24e2a9072a667b4d828eb9e0",
+    "route2_ldlt": {
+      "perm": [
+        "vz",
+        "vx",
+        "wx",
+        "wy",
+        "vy",
+        "wz"
+      ],
+      "pivots": [
+        "2",
+        "1",
+        "9/200",
+        "0",
+        "0",
+        "0"
+      ],
+      "psd": true,
+      "rank": 3,
+      "smallest_pivot": "0",
+      "symmetric": true
+    },
+    "route2_matrix": [
+      [
+        "9/100",
+        "-3/25",
+        "0",
+        "0",
+        "0",
+        "3/10"
+      ],
+      [
+        "-3/25",
+        "8/25",
+        "0",
+        "0",
+        "0",
+        "-4/5"
+      ],
+      [
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0"
+      ],
+      [
+        "0",
+        "0",
+        "0",
+        "1",
+        "0",
+        "0"
+      ],
+      [
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0"
+      ],
+      [
+        "3/10",
+        "-4/5",
+        "0",
+        "0",
+        "0",
+        "2"
+      ]
+    ],
+    "route2_null_vector_zero": true
+  },
+  "falsifier_holds": false,
+  "falsifier_violations": [],
+  "ka_264": {
+    "case_id": "KA_264_identity",
+    "entry_diff_count": 0,
+    "expected_rank": 5,
+    "first_diff": null,
+    "matches_expected": true,
+    "null_vector_zero": true,
+    "pivot_d": "1",
+    "route1_digest": "sha256:3ce7fa04f7550cfb296b95b03107276bf32a12dadbbd1c3dffbe434fe396eccd",
+    "route1_ldlt": {
+      "perm": [
+        "wy",
+        "wz",
+        "vx",
+        "vy",
+        "vz",
+        "wx"
+      ],
+      "pivots": [
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "0"
+      ],
+      "psd": true,
+      "rank": 5,
+      "smallest_pivot": "0",
+      "symmetric": true
+    },
+    "route1_matrix": [
+      [
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0"
+      ],
+      [
+        "0",
+        "1",
+        "0",
+        "0",
+        "0",
+        "0"
+      ],
+      [
+        "0",
+        "0",
+        "1",
+        "0",
+        "0",
+        "0"
+      ],
+      [
+        "0",
+        "0",
+        "0",
+        "1",
+        "0",
+        "0"
+      ],
+      [
+        "0",
+        "0",
+        "0",
+        "0",
+        "1",
+        "0"
+      ],
+      [
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "1"
+      ]
+    ],
+    "route2_digest": "sha256:3ce7fa04f7550cfb296b95b03107276bf32a12dadbbd1c3dffbe434fe396eccd",
+    "route2_ldlt": {
+      "perm": [
+        "wy",
+        "wz",
+        "vx",
+        "vy",
+        "vz",
+        "wx"
+      ],
+      "pivots": [
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "0"
+      ],
+      "psd": true,
+      "rank": 5,
+      "smallest_pivot": "0",
+      "symmetric": true
+    },
+    "route2_matrix": [
+      [
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0"
+      ],
+      [
+        "0",
+        "1",
+        "0",
+        "0",
+        "0",
+        "0"
+      ],
+      [
+        "0",
+        "0",
+        "1",
+        "0",
+        "0",
+        "0"
+      ],
+      [
+        "0",
+        "0",
+        "0",
+        "1",
+        "0",
+        "0"
+      ],
+      [
+        "0",
+        "0",
+        "0",
+        "0",
+        "1",
+        "0"
+      ],
+      [
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "1"
+      ]
+    ]
+  },
+  "kill_gate": "KILL-SKEL-PORT",
+  "limits": [
+    "Planar 1-link and 2-link point-mass limbs only (no spatial 3D non-planar links or intrinsic link rotational inertia).",
+    "Gravity off and zero joint velocities (Coriolis/centrifugal bias terms covered in N14a-22 recursion tests).",
+    "Exact rational arithmetic only (floating-point rounding and conditioning of dense vs tree-operator solves not measured).",
+    "No production workspace code (LimbPortPacket type, reference recursion, and tree-operator route deferred to N14a-22 and BD-385)."
+  ],
+  "ndjson_log": [
+    {
+      "bead": "N14a-23",
+      "bias_diff_count": 0,
+      "case_id": "KA_264_identity",
+      "entry_diff_count": 0,
+      "event": "case",
+      "expected_rank": 5,
+      "first_diff": null,
+      "gate": "KILL-SKEL-PORT",
+      "pilot_id": "PILOT-SKEL-02",
+      "plant": "none",
+      "rank_route1": 5,
+      "rank_route2": 5,
+      "route1_digest": "sha256:3ce7fa04f7550cfb296b95b03107276bf32a12dadbbd1c3dffbe434fe396eccd",
+      "route2_digest": "sha256:3ce7fa04f7550cfb296b95b03107276bf32a12dadbbd1c3dffbe434fe396eccd",
+      "smallest_pivot_route1": "0",
+      "smallest_pivot_route2": "0"
+    },
+    {
+      "bead": "N14a-23",
+      "bias_diff_count": 0,
+      "case_id": "Case_A_one_link",
+      "entry_diff_count": 0,
+      "event": "case",
+      "expected_rank": 2,
+      "first_diff": null,
+      "gate": "KILL-SKEL-PORT",
+      "pilot_id": "PILOT-SKEL-02",
+      "plant": "none",
+      "rank_route1": 2,
+      "rank_route2": 2,
+      "route1_digest": "sha256:c3e2308d295b9a31ab69cdf13b6b977f348916203ce96d365d5488451b6ef4cf",
+      "route2_digest": "sha256:c3e2308d295b9a31ab69cdf13b6b977f348916203ce96d365d5488451b6ef4cf",
+      "smallest_pivot_route1": "0",
+      "smallest_pivot_route2": "0"
+    },
+    {
+      "bead": "N14a-23",
+      "bias_diff_count": 0,
+      "case_id": "Case_B_two_link",
+      "entry_diff_count": 0,
+      "event": "case",
+      "expected_rank": 3,
+      "first_diff": null,
+      "gate": "KILL-SKEL-PORT",
+      "pilot_id": "PILOT-SKEL-02",
+      "plant": "none",
+      "rank_route1": 3,
+      "rank_route2": 3,
+      "route1_digest": "sha256:8d14ccc083ea8504813be699df66b4d23b37d10e24e2a9072a667b4d828eb9e0",
+      "route2_digest": "sha256:8d14ccc083ea8504813be699df66b4d23b37d10e24e2a9072a667b4d828eb9e0",
+      "smallest_pivot_route1": "0",
+      "smallest_pivot_route2": "0"
+    },
+    {
+      "bead": "N14a-23",
+      "case_a_rank": 2,
+      "case_b_bias_diff_count": 0,
+      "case_b_rank": 3,
+      "event": "summary",
+      "falsifier_holds": false,
+      "gate": "KILL-SKEL-PORT",
+      "pilot_id": "PILOT-SKEL-02",
+      "plant": "none",
+      "protocol_blake3": "blake3:88ae4bd40b43090ea5f89fd16066b13ce5effada1605d051faa2933cee0db4fe",
+      "script_blake3": "blake3:c96317c34ae7645d526bac0ecadf9b2ab95cba0247b9b2a189801312b232cc8d",
+      "total_entry_diffs": 0,
+      "verdict": "falsifier-rejected"
+    }
+  ],
+  "pilot_id": "PILOT-SKEL-02",
+  "plant": "none",
+  "protocol_blake3": "blake3:88ae4bd40b43090ea5f89fd16066b13ce5effada1605d051faa2933cee0db4fe",
+  "protocol_path": "docs/pilots/skel-limb-port.md",
+  "schema": "frob.pilot.receipt/1",
+  "script_blake3": "blake3:c96317c34ae7645d526bac0ecadf9b2ab95cba0247b9b2a189801312b232cc8d",
+  "script_path": "tools/oracle/limb_port_exact.py",
+  "tool": {
+    "arithmetic": "exact-fractions.Fraction",
+    "python": "3.15.0"
+  },
+  "total_entry_diffs": 0,
+  "verdict": "falsifier-rejected"
+}

@@ -501,6 +501,16 @@ def _tap_capabilities(configuration, named):
                     raise WorkerError("invalid-configuration", "invalid tap output path component")
             selected[name] = list(path)
         result["outputs"] = selected
+    if "invocations" in taps:
+        invocations = taps["invocations"]
+        if not isinstance(invocations, dict) or len(invocations) > 256:
+            raise WorkerError("invalid-configuration", "invalid declared tap invocation selectors")
+        for name, index in invocations.items():
+            if not isinstance(name, str) or name not in readable:
+                raise WorkerError("invalid-configuration", "invocation selector names an unavailable read tap")
+            if type(index) is not int or not 0 <= index <= 2**31:
+                raise WorkerError("invalid-configuration", "invalid tap invocation index")
+        result["invocations"] = dict(invocations)
     return result
 
 
@@ -562,16 +572,21 @@ def _replace_tap_output(parents, replacement):
 def _bind_activation_edit(edit, capabilities):
     """Bind an explicit tensor interpretation without changing legacy identities."""
     outputs = capabilities.get("outputs", {})
-    if edit["tap"] not in outputs:
+    invocations = capabilities.get("invocations", {})
+    selection = {}
+    if edit["tap"] in outputs:
+        selection["output_path"] = list(outputs[edit["tap"]])
+    if edit["tap"] in invocations:
+        selection["invocation"] = invocations[edit["tap"]]
+    if not selection:
         return edit
-    path = list(outputs[edit["tap"]])
     binding = {
         "schema": "frob.wm.edit-binding/1",
         "base_edit_blake3": edit["blake3"],
-        "output_path": path,
+        **selection,
     }
     payload = json.dumps(binding, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    return {**edit, "output_path": path, "blake3": _blake3_module().hash_hex(payload)}
+    return {**edit, **selection, "blake3": _blake3_module().hash_hex(payload)}
 
 
 def _apply_activation_edit(tensor, edit):
@@ -651,8 +666,12 @@ def run_nexar_hf(
     capture_limit -= head_bytes
     captured = {}
     hooks = []
+    if len(tap_layers) != len(set(tap_layers)):
+        raise WorkerError("invalid-request", "duplicate requested tap layer")
     named = dict(model.named_modules())
     capabilities = _tap_capabilities(model.config.to_dict(), named)
+    selected_invocations = capabilities.get("invocations", {})
+    invocation_counts = {}
     edit_fired = False
     captured_bytes = 0
     hook_layers = list(tap_layers)
@@ -669,6 +688,12 @@ def run_nexar_hf(
             def _make_hook(lname: str):
                 def _hook(_mod, _inp, out):
                     nonlocal edit_fired, captured_bytes
+                    invocation = invocation_counts.get(lname, 0)
+                    invocation_counts[lname] = invocation + 1
+                    if lname in selected_invocations and invocation != selected_invocations[lname]:
+                        # A shared layer may return different shapes/containers
+                        # on its other calls. Only the selected call is a tap.
+                        return None
                     writable = edit is not None and lname == edit["tap"]
                     tensor, parents = _select_tap_output(
                         out, capabilities.get("outputs", {}).get(lname), writable=writable,
@@ -709,9 +734,13 @@ def run_nexar_hf(
             h.remove()
 
     if edit is not None and not edit_fired:
+        if edit["tap"] in selected_invocations:
+            raise WorkerError("worker-error", "selected write tap invocation did not occur")
         raise WorkerError("worker-error", "write tap produced no activation")
     for layer in tap_layers:
         if layer not in captured:
+            if layer in selected_invocations:
+                raise WorkerError("worker-error", "selected read tap invocation did not occur")
             raise WorkerError("worker-error", "requested tap layer produced no activation")
     result = {
         "schema": SCHEMA, "model_mode": "nexar-hf", "authorization": authorization(),
@@ -1040,8 +1069,9 @@ class WorkerSession:
         response.update(result)
         if edit is not None:
             response["edit"] = {key: edit[key] for key in ("tap", "alpha", "blake3")}
-            if "output_path" in edit:
-                response["edit"]["output_path"] = edit["output_path"]
+            for selector in ("output_path", "invocation"):
+                if selector in edit:
+                    response["edit"][selector] = edit[selector]
         response["initialization"] = {"mode": init}
         if init == "random":
             response["initialization"]["seed"] = str(init_seed)

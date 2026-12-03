@@ -268,6 +268,41 @@ Checkpoints without a selector retain the existing direct-tensor or first
 tuple/list-element convention. The worker never guesses a mapping key or
 flattens a structured output into a different tensor.
 
+## Selecting a call of a reused layer
+
+When a model calls the same module more than once, `taps.invocations`
+selects the exact call to capture or edit. Indices start at zero and count
+that module's forward-hook invocations within one inference:
+
+```json
+{
+  "taps": {
+    "read": ["shared_block"],
+    "write": ["shared_block"],
+    "outputs": {"shared_block": ["hidden_states"]},
+    "invocations": {"shared_block": 1}
+  }
+}
+```
+
+This declaration selects the `hidden_states` tensor from the second call
+of `shared_block`. Both the read capture and the causal edit use that call.
+Other calls retain their original outputs and need not have the same
+structure or dimensions. The selected capture records the activation after
+any edit, while downstream prediction heads reflect its propagated effect.
+
+Counters reset on every inference, including after a failed request. If a
+requested call does not occur, the job refuses before publishing output
+files. Invocation declarations accept at most 256 readable tap names and
+exact integer indices from zero through 2³¹; booleans are invalid.
+`describe` returns the declarations, and edited responses include the
+selected `invocation` alongside any `output_path`, binding both into the
+edit digest.
+
+Without an invocation selector, the existing behavior is preserved: reads
+capture the final call, and edits apply to every call of the selected module.
+An explicit selector is required to isolate one call of a shared layer.
+
 ## Causal activation edits
 
 The live backend accepts `infer-edit` to intervene on a module's output and

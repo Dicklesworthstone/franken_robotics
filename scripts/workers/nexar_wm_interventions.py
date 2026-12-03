@@ -8,6 +8,7 @@ authorization. It reports observations, not a scientific causal verdict.
 """
 
 import argparse
+from copy import deepcopy
 import json
 import math
 import os
@@ -26,7 +27,9 @@ except ImportError:
 
 
 SCHEMA = "frob.wm.intervention-observations/1"
+CONTROLS_SCHEMA = "frob.wm.intervention-controls/1"
 MARK_SCHEMA = "frob.wm.mark/1"
+MAX_CONTROL_ARMS = 64
 MAX_ARRAY_BYTES = 256 * 1024 * 1024
 DEFAULT_OUTPUT_QUOTA_BYTES = 512 * 1024 * 1024
 DEFAULT_TOTAL_OUTPUT_QUOTA_BYTES = 2 * 1024 * 1024 * 1024
@@ -187,6 +190,52 @@ def _lineage(scope, paths, model_dir):
 
 def _input_descriptor(value):
     return {"name": value["name"], "blake3": value["blake3"]}
+
+
+def _control_specs(control_arms):
+    """Snapshot declared controls; labels do not certify rank or provenance."""
+    manifest = None
+    if isinstance(control_arms, (str, os.PathLike)):
+        path = Path(control_arms)
+        payload = _metadata_bytes(path)
+        try:
+            document = json.loads(payload, object_pairs_hook=_json_object, parse_constant=_bad_constant)
+        except (UnicodeError, json.JSONDecodeError, RecursionError):
+            raise ExperimentError("invalid control-arm manifest JSON") from None
+        if not isinstance(document, dict) or set(document) != {"schema", "arms"} or document["schema"] != CONTROLS_SCHEMA:
+            raise ExperimentError("invalid control-arm manifest")
+        control_arms = document["arms"]
+        if not isinstance(control_arms, list) or not control_arms:
+            raise ExperimentError("control-arm manifest requires at least one arm")
+        manifest = {"path": path, "blake3": hash_bytes(payload)}
+    if not isinstance(control_arms, (tuple, list)) or len(control_arms) > MAX_CONTROL_ARMS:
+        raise ExperimentError("at most sixty-four control arms are supported")
+    result, names = [], {"primary"}
+    for arm in control_arms:
+        if not isinstance(arm, dict) or set(arm) != {"name", "kind", "u", "v"}:
+            raise ExperimentError("each control arm requires exactly name, kind, u and v")
+        name, kind = arm["name"], arm["kind"]
+        if (
+            not isinstance(name, str) or not _FILE.fullmatch(name) or ".." in name
+            or len(name) > 64 or name.casefold() in names
+            or not isinstance(kind, str) or kind not in ("random", "nuisance")
+        ):
+            raise ExperimentError("invalid or duplicate control-arm name or kind")
+        names.add(name.casefold())
+        resolved = {"name": name, "kind": kind}
+        for role in ("u", "v"):
+            value = arm[role]
+            if not isinstance(value, (str, os.PathLike)) or not os.fspath(value):
+                raise ExperimentError("control factors require local file paths")
+            try:
+                factor_path = Path(value)
+            except TypeError:
+                raise ExperimentError("control factors require local file paths") from None
+            if manifest is not None and not factor_path.is_absolute():
+                factor_path = manifest["path"].parent / factor_path
+            resolved[role] = factor_path
+        result.append(resolved)
+    return result, manifest
 
 
 def _identities(model_dir):
@@ -391,12 +440,16 @@ def run_experiment(
     device="cpu", timeout_s=60, output_quota_bytes=DEFAULT_OUTPUT_QUOTA_BYTES,
     self_anchor_atol=1e-8, self_anchor_rtol=1e-6,
     total_output_quota_bytes=DEFAULT_TOTAL_OUTPUT_QUOTA_BYTES, wall_time_s=600,
+    control_arms=(),
 ):
     """Run controls and an actual-model dose sweep, then write report.json.
 
     Inputs are already prepared NPY tensors. U and V use the raw tap coordinates;
     this function performs no probe fitting or standardization. ``mark`` is the
     caller's dataset scope; adjacent mark sidecars can only add restrictions.
+    Optional controls are a list of declared random/nuisance arms or a manifest
+    path. Their factor shapes match the primary arm; mathematical rank,
+    randomness and nuisance provenance are not certified by that shape check.
     The output directory must not exist. Failures leave no successful report.
     """
     started = time.monotonic()
@@ -446,7 +499,15 @@ def run_experiment(
         return remaining
 
     checkpoint()
-    derived_mark, mark_sources = _lineage(mark, paths, model_dir)
+    control_specs, control_manifest = _control_specs(control_arms)
+    primary_roles = tuple(paths)
+    for index, arm in enumerate(control_specs):
+        for role in ("u", "v"):
+            paths[f"c{index:02d}_{role}"] = arm[role]
+    lineage_paths = dict(paths)
+    if control_manifest is not None:
+        lineage_paths["control_manifest"] = control_manifest["path"]
+    derived_mark, mark_sources = _lineage(mark, lineage_paths, model_dir)
     import numpy as np
 
     identities = _identities(model_dir)
@@ -458,7 +519,7 @@ def run_experiment(
     except OSError:
         raise ExperimentError("output directory must be new and writable") from None
 
-    artifacts, parents, accounted = {}, [], {}
+    artifacts, parents, accounted, requests = {}, [], {}, []
     retained_bytes = 0
 
     def remaining_bytes():
@@ -530,18 +591,29 @@ def run_experiment(
             quota = min(output_quota_bytes, remaining_bytes())
             if job in ("infer", "infer-edit") and quota == 0:
                 raise ExperimentError("total output quota exhausted before inference")
+            if control_specs:
+                requests.append(deepcopy({
+                    "job": job, "job_id": job_id, "inputs": kwargs.get("inputs", []),
+                    "params": kwargs.get("params", {}), "output_quota_bytes": quota,
+                }))
             response = client.request(job, job_id, output_quota_bytes=quota, **kwargs)
             record_response(response)
             checkpoint(client)
             return response
 
-        inputs = {role: stage_file(role + ".npy", path) for role, path in paths.items()}
+        staged_inputs = {role: stage_file(role + ".npy", path) for role, path in paths.items()}
+        inputs = {role: staged_inputs[role] for role in primary_roles}
+        matched_arms = [{
+            "name": arm["name"], "kind": arm["kind"],
+            "inputs": {role: staged_inputs[f"c{index:02d}_{role}"] for role in ("u", "v")},
+        } for index, arm in enumerate(control_specs)]
         parents.extend(sorted(
-            {item["blake3"] for item in inputs.values()}
+            {item["blake3"] for item in staged_inputs.values()}
             | {item["blake3"] for item in mark_sources}
             | {value for key, value in identities.items() if key.endswith("_blake3")}
+            | ({control_manifest["blake3"]} if control_manifest is not None else set())
         ))
-        for descriptor in inputs.values():
+        for descriptor in staged_inputs.values():
             record(descriptor)
         factors = {role: read_array(inputs[role]) for role in ("u", "v")}
         if (
@@ -552,6 +624,12 @@ def run_experiment(
             raise ExperimentError("U and V must have the same nonempty matrix shape")
         if any(array.size > MAX_ARRAY_BYTES // 8 for array in factors.values()):
             raise ExperimentError("edit factors exceed their f64 array bound")
+        for arm in matched_arms:
+            for role in ("u", "v"):
+                control_factor = read_array(arm["inputs"][role])
+                if control_factor.shape != factors["u"].shape:
+                    raise ExperimentError("all control factors must match the primary factor shape")
+                del control_factor
         width = factors["u"].shape[0]
         if anchor is not None:
             anchor_array = read_array(inputs["anchor"])
@@ -606,38 +684,56 @@ def run_experiment(
         zero = stage_array("zero_u.npy", np.zeros(factors["u"].shape, dtype=np.float64))
         edit_arrays = {role: inputs[role] for role in ("u", "v", "anchor")}
 
-        def edit_job(job_id, alpha, factors_override=None):
+        def edit_job(job_id, alpha, arm_edit):
             return infer(job_id, edit={
-                "tap": tap, "alpha": alpha,
-                "edit": factors_override if factors_override is not None else edit_arrays,
+                "tap": tap, "alpha": alpha, "edit": arm_edit,
             })
 
-        zero_response, zero_arrays, zero_descriptors = edit_job("zero_edit", 1.0, {**edit_arrays, "u": zero})
-        _compare_control(base_arrays, zero_arrays, np, exact=True, atol=0.0, rtol=0.0)
-        if any(base_descriptors[key]["blake3"] != value["blake3"] for key, value in zero_descriptors.items()):
-            raise ExperimentError("zero-edit control changed serialized output bytes")
-        del zero_arrays
-        self_response, self_arrays, _ = edit_job("self_anchor", 1.0, {
-            **edit_arrays, "anchor": _input_descriptor(base_descriptors[("tap", tap)]),
-        })
-        _compare_control(base_arrays, self_arrays, np, exact=False, atol=atol, rtol=rtol)
-        del self_arrays
-        observations = []
-        for index, alpha in enumerate(doses):
-            response, arrays, descriptors = edit_job(f"dose_{index:02d}", alpha)
-            for name in taps:
-                if arrays[("tap", name)].shape != base_arrays[("tap", name)].shape:
-                    raise ExperimentError("read tap shape changed during the dose sweep")
-            observations.append({
-                "alpha": alpha, "response": response,
-                "heads": _head_changes(base_arrays, arrays, base_descriptors, descriptors, heads, np),
+        def run_controls(arm_edit, zero_job, self_job):
+            zero_response, zero_arrays, zero_descriptors = edit_job(zero_job, 1.0, {**arm_edit, "u": zero})
+            _compare_control(base_arrays, zero_arrays, np, exact=True, atol=0.0, rtol=0.0)
+            if any(base_descriptors[key]["blake3"] != value["blake3"] for key, value in zero_descriptors.items()):
+                raise ExperimentError("zero-edit control changed serialized output bytes")
+            del zero_arrays
+            self_response, self_arrays, _ = edit_job(self_job, 1.0, {
+                **arm_edit, "anchor": _input_descriptor(base_descriptors[("tap", tap)]),
             })
-            del arrays
+            _compare_control(base_arrays, self_arrays, np, exact=False, atol=atol, rtol=rtol)
+            return {
+                "zero_edit": {"bit_identical": True, "response": zero_response},
+                "self_anchor": {"allclose": True, "atol": atol, "rtol": rtol, "response": self_response},
+            }
+
+        def run_sweep(arm_edit, prefix):
+            observations = []
+            for index, alpha in enumerate(doses):
+                response, arrays, descriptors = edit_job(f"{prefix}{index:02d}", alpha, arm_edit)
+                for name in taps:
+                    if arrays[("tap", name)].shape != base_arrays[("tap", name)].shape:
+                        raise ExperimentError("read tap shape changed during the dose sweep")
+                observations.append({
+                    "alpha": alpha, "response": response,
+                    "heads": _head_changes(base_arrays, arrays, base_descriptors, descriptors, heads, np),
+                })
+                del arrays
+            return observations
+
+        primary_controls = run_controls(edit_arrays, "zero_edit", "self_anchor")
+        for index, arm in enumerate(matched_arms):
+            arm_edit = {**arm["inputs"], "anchor": inputs["anchor"]}
+            arm["controls"] = run_controls(arm_edit, f"c{index:02d}_zero", f"c{index:02d}_self")
+        # Every arm must pass both controls before any arm contributes a dose.
+        observations = run_sweep(edit_arrays, "dose_")
+        for index, arm in enumerate(matched_arms):
+            arm["observations"] = run_sweep({**arm["inputs"], "anchor": inputs["anchor"]}, f"c{index:02d}_d")
         shutdown = request("shutdown", "shutdown")
 
     checkpoint()
     final_identities = _identities(model_dir)
-    final_mark, final_mark_sources = _lineage(mark, paths, model_dir)
+    final_mark, final_mark_sources = _lineage(mark, lineage_paths, model_dir)
+    if control_manifest is not None:
+        if hash_bytes(_metadata_bytes(control_manifest["path"])) != control_manifest["blake3"]:
+            raise ExperimentError("control-arm manifest changed during the experiment")
     checkpoint()
     if final_identities != identities:
         raise ExperimentError("worker or checkpoint configuration identity changed during the experiment")
@@ -656,14 +752,28 @@ def run_experiment(
             "total_output_quota_bytes": total_output_quota_bytes, "wall_time_s": wall_time_s,
         },
         "inputs": inputs, "baseline": baseline, "source": source,
-        "controls": {
-            "zero_edit": {"bit_identical": True, "response": zero_response},
-            "self_anchor": {"allclose": True, "atol": atol, "rtol": rtol, "response": self_response},
-        },
+        "controls": primary_controls,
         "observations": observations, "shutdown": shutdown,
         "artifacts": list(artifacts.values()),
         "usage": {"retained_array_bytes": retained_bytes},
     }
+    if matched_arms:
+        report["control_arms"] = matched_arms
+        report["requests"] = requests
+        report["measurements"] = []
+        for arm in [{"name": "primary", "kind": "primary", "observations": observations}, *matched_arms]:
+            for observation in arm["observations"]:
+                for head, change in observation["heads"].items():
+                    report["measurements"].append({
+                        "arm": arm["name"], "kind": arm["kind"], "alpha": observation["alpha"],
+                        "head": head,
+                        **{key: change[key] for key in ("max_abs", "squared_l2", "baseline", "edited")},
+                        "edit_blake3": observation["response"]["edit"]["blake3"],
+                    })
+        if control_manifest is not None:
+            report["configuration"]["control_manifest"] = {
+                "schema": CONTROLS_SCHEMA, "blake3": control_manifest["blake3"],
+            }
     serialized = json.dumps(report, sort_keys=True, indent=2, allow_nan=False) + "\n"
     checkpoint()
     with (out_dir / "report.json.mark.json").open("x", encoding="utf-8") as handle:
@@ -689,6 +799,7 @@ def main(argv=None):
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--source-frames-npy")
     source.add_argument("--anchor")
+    parser.add_argument("--control-arms", default=(), help="Bounded manifest of declared random/nuisance factor pairs")
     parser.add_argument("--alphas", default="0,0.25,0.5,0.75,1")
     parser.add_argument("--read-tap", action="append", default=[], dest="read_taps")
     parser.add_argument("--seed", type=int, default=42)

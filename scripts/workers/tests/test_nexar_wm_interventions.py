@@ -37,6 +37,7 @@ class LocalClient:
     fail_shutdown = False
     mutate_config = False
     mutate_lineage = False
+    mutate_control_manifest = None
     signed_zero_job = None
     receipt_override = None
     receipt_drop = None
@@ -124,6 +125,9 @@ class LocalClient:
                 (self.model_dir / "model.mark.json").write_text(json.dumps({
                     "schema": experiment.MARK_SCHEMA, "private_namespaces": ["new-private"], "licences": [],
                 }), encoding="utf-8")
+            if self.mutate_control_manifest is not None:
+                with self.mutate_control_manifest.open("a", encoding="utf-8") as handle:
+                    handle.write(" ")
             return response
         response["initialization"] = self.initialization_override or {"mode": "pretrained"}
         latent = self.read_array(inputs[0]).astype(np.float64)
@@ -205,6 +209,20 @@ class InterventionRunnerTests(unittest.TestCase):
         args.update(changes)
         return args
 
+    def matched_controls(self, directory=None):
+        directory = directory or self.root
+        result = []
+        for name, kind, u, v in (
+            ("unused-direction", "random", [[0.0], [1.0]], [[0.0], [1.0]]),
+            ("scene-direction", "nuisance", [[0.5], [0.0]], [[1.0], [0.0]]),
+        ):
+            arm = {"name": name, "kind": kind}
+            for role, value in (("u", u), ("v", v)):
+                arm[role] = directory / f"{name}-{role}.npy"
+                np.save(arm[role], np.asarray(value, dtype=np.float64), allow_pickle=False)
+            result.append(arm)
+        return result
+
     def test_source_interchange_measures_nonlinear_heads_and_preserves_evidence(self):
         args = self.kwargs(seed=2**64 - 1)
         report = experiment.run_experiment(**args)
@@ -240,6 +258,129 @@ class InterventionRunnerTests(unittest.TestCase):
             self.assertEqual(artifact["blake3"], experiment.hash_file(args["out_dir"] / artifact["name"]))
             self.assertTrue((args["out_dir"] / (artifact["name"] + ".mark.json")).is_file())
         self.assertFalse(any(report["authorization"].values()))
+        self.assertNotIn("control_arms", report)
+        self.assertNotIn("measurements", report)
+        self.assertNotIn("requests", report)
+
+    def test_matched_arms_share_baseline_and_run_all_checks_before_measurements(self):
+        args = self.kwargs(control_arms=self.matched_controls())
+        report = experiment.run_experiment(**args)
+        self.assertEqual(len(self.client.instances), 1)
+        client = self.client.instances[0]
+        self.assertEqual([call["job_id"] for call in client.calls if call["job"] == "infer"], ["baseline", "source"])
+        self.assertEqual([row["name"] for row in report["control_arms"]], ["unused-direction", "scene-direction"])
+        self.assertEqual([row["kind"] for row in report["control_arms"]], ["random", "nuisance"])
+        job_ids = [call["job_id"] for call in client.calls]
+        self.assertEqual(job_ids[3:9], ["zero_edit", "self_anchor", "c00_zero", "c00_self", "c01_zero", "c01_self"])
+        self.assertEqual(job_ids[9], "dose_00")
+        self.assertEqual(sum(call["job"] in ("infer", "infer-edit") for call in client.calls), 17)
+        self.assertEqual(len(report["measurements"]), 18)
+        self.assertEqual([row["params"] for row in report["requests"]], [call["params"] for call in client.calls])
+        for arm, expected in zip(report["control_arms"], ([1.0, 1.0, 1.0], [1.0, 1.5, 2.0]), strict=True):
+            self.assertTrue(arm["controls"]["zero_edit"]["bit_identical"])
+            self.assertTrue(arm["controls"]["self_anchor"]["allclose"])
+            for observation, speed in zip(arm["observations"], expected, strict=True):
+                value = client.read_array(observation["heads"]["speed"]["edited"])
+                self.assertEqual(float(value), speed)
+                rows = [row for row in report["measurements"] if row["arm"] == arm["name"] and row["alpha"] == observation["alpha"]]
+                self.assertEqual(len(rows), 2)
+                self.assertEqual({row["edit_blake3"] for row in rows}, {observation["response"]["edit"]["blake3"]})
+        self.assertEqual({row["arm"] for row in report["measurements"]}, {"primary", "unused-direction", "scene-direction"})
+        random_last = report["control_arms"][0]["observations"][-1]["response"]
+        random_tap = next(row for row in random_last["outputs"] if row["name"] == "c00_d02.hidden.npy")
+        np.testing.assert_array_equal(client.read_array(random_tap), [[1.0, 4.0]])
+        self.assertEqual(report["usage"]["retained_array_bytes"], sum(row["bytes"] for row in report["artifacts"]))
+
+    def test_failure_in_any_matched_arm_control_prevents_every_dose(self):
+        for job_id in ("c00_zero", "c00_self", "c01_zero", "c01_self"):
+            with self.subTest(job_id=job_id):
+                self.client.corrupt_job = job_id
+                args = self.kwargs(control_arms=self.matched_controls())
+                with self.assertRaisesRegex(experiment.ExperimentError, "control changed"):
+                    experiment.run_experiment(**args)
+                jobs = [call["job_id"] for call in self.client.instances[-1].calls]
+                self.assertFalse(any(job.startswith("dose_") or "_d" in job for job in jobs))
+                self.assertFalse((args["out_dir"] / "report.json").exists())
+
+    def test_control_metadata_and_factor_mismatch_are_rejected_before_forward(self):
+        controls = self.matched_controls()
+        invalid = (
+            [{**controls[0], "extra": 1}], [{**controls[0], "kind": "primary"}],
+            [{**controls[0], "name": "PRIMARY"}], [{**controls[0], "name": "../bad"}],
+            [controls[0], {**controls[1], "name": controls[0]["name"].upper()}],
+            [controls[0]] * 65,
+        )
+        for arms in invalid:
+            with self.subTest(arms=arms), self.assertRaises(experiment.ExperimentError):
+                experiment.run_experiment(**self.kwargs(control_arms=arms))
+        self.assertEqual(self.client.instances, [])
+        np.save(controls[1]["v"], np.ones((3, 1)), allow_pickle=False)
+        args = self.kwargs(control_arms=controls)
+        with self.assertRaisesRegex(experiment.ExperimentError, "primary factor shape"):
+            experiment.run_experiment(**args)
+        self.assertFalse(any(call["job"] in ("infer", "infer-edit") for call in self.client.instances[-1].calls))
+        self.assertFalse((args["out_dir"] / "report.json").exists())
+
+    def test_matched_arm_quota_is_shared_across_all_staging_controls_and_doses(self):
+        controls = self.matched_controls()
+        staged = sum(self.paths[role].stat().st_size for role in ("frames", "source", "u", "v"))
+        staged += sum(arm[role].stat().st_size for arm in controls for role in ("u", "v"))
+        per_inference = sum(experiment._npy_size(value, np) for value in (
+            np.ones((1, 2)), np.ones((1, 2)), np.asarray(1.0), np.ones((2, 2)),
+        ))
+        total = staged + experiment._npy_size(np.zeros((2, 1)), np) + 12 * per_inference - 1
+        args = self.kwargs(control_arms=controls, total_output_quota_bytes=total)
+        with self.assertRaisesRegex(experiment.ClientError, "quota"):
+            experiment.run_experiment(**args)
+        last = self.client.instances[-1].calls[-1]
+        self.assertEqual(last["job_id"], "c00_d00")
+        self.assertEqual(last["quota"], per_inference - 1)
+        self.assertFalse((args["out_dir"] / "report.json").exists())
+        self.assertLessEqual(sum(path.stat().st_size for path in args["out_dir"].glob("*.npy")), total)
+
+    def test_control_manifest_paths_marks_digest_and_drift(self):
+        directory = self.root / "control-spec"
+        directory.mkdir()
+        controls = self.matched_controls(directory)
+        manifest = directory / "controls.json"
+        document = {"schema": experiment.CONTROLS_SCHEMA, "arms": [
+            {**arm, "u": arm["u"].name, "v": arm["v"].name} for arm in controls
+        ]}
+        manifest.write_text(json.dumps(document), encoding="utf-8")
+        controls[0]["v"].with_suffix(".mark.json").write_text(json.dumps({
+            "schema": experiment.MARK_SCHEMA, "private_namespaces": ["private-control"], "licences": ["Control-Licence"],
+        }), encoding="utf-8")
+        Path(str(manifest) + ".mark.json").write_text(json.dumps({
+            "schema": experiment.MARK_SCHEMA, "private_namespaces": ["private-protocol"], "licences": ["Protocol-Licence"],
+        }), encoding="utf-8")
+        args = self.kwargs(control_arms=manifest, mark="public")
+        report = experiment.run_experiment(**args)
+        digest = experiment.hash_file(manifest)
+        self.assertEqual(report["configuration"]["control_manifest"], {"schema": experiment.CONTROLS_SCHEMA, "blake3": digest})
+        self.assertEqual(report["mark"]["private_namespaces"], ["private-control", "private-protocol"])
+        self.assertEqual(report["mark"]["licences"], ["Control-Licence", "Protocol-Licence"])
+        for artifact in report["artifacts"]:
+            sidecar = json.loads((args["out_dir"] / (artifact["name"] + ".mark.json")).read_text())
+            self.assertEqual(sidecar["private_namespaces"], report["mark"]["private_namespaces"])
+            self.assertIn(digest, sidecar["parents"])
+        self.client.mutate_control_manifest = manifest
+        changed = self.kwargs(control_arms=manifest)
+        with self.assertRaisesRegex(experiment.ExperimentError, "manifest changed"):
+            experiment.run_experiment(**changed)
+        self.assertFalse((changed["out_dir"] / "report.json").exists())
+
+    def test_control_manifest_schema_is_closed_and_nonempty(self):
+        manifest = self.root / "controls.json"
+        for document in (
+            {"schema": experiment.CONTROLS_SCHEMA, "arms": []},
+            {"schema": "other", "arms": []},
+            {"schema": experiment.CONTROLS_SCHEMA, "arms": [], "extra": 1},
+        ):
+            with self.subTest(document=document):
+                manifest.write_text(json.dumps(document), encoding="utf-8")
+                with self.assertRaises(experiment.ExperimentError):
+                    experiment.run_experiment(**self.kwargs(control_arms=manifest))
+        self.assertEqual(self.client.instances, [])
 
     def test_explicit_anchor_and_unused_subspace_produce_zero_head_effect(self):
         for role in ("u", "v"):

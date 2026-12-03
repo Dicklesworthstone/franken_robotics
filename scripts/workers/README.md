@@ -525,6 +525,57 @@ pilot registration, native promotion/export gates, or the Rust causal handler.
 The caller-selected checkpoint reference is explicitly unverified; configuration
 and worker digests are not presented as a verified `model_weight_id`.
 
+### Matched random and nuisance control arms
+
+Add `--control-arms /path/to/control-arms.json` to compare the primary
+intervention with supplied control factors in the same loaded checkpoint:
+
+```json
+{
+  "schema": "frob.wm.intervention-controls/1",
+  "arms": [
+    {"name": "random_00", "kind": "random", "u": "random_00_u.npy", "v": "random_00_v.npy"},
+    {"name": "random_01", "kind": "random", "u": "random_01_u.npy", "v": "random_01_v.npy"},
+    {"name": "scene_context", "kind": "nuisance", "u": "scene_u.npy", "v": "scene_v.npy"}
+  ]
+}
+```
+
+Relative factor paths are resolved beside the manifest. The Python API accepts
+the same arm dictionaries as `run_experiment(..., control_arms=[...])`, or
+accepts the manifest path. Each arm has a unique name and a `random` or
+`nuisance` role. There may be at most 64 controls. All factor matrices must
+match the primary factors' `(d, k)` shape; the caller supplies them in raw
+activation coordinates. Their role labels and common shape record the
+experimental design, without certifying numerical rank, randomness, or
+nuisance specificity. Fitting, whitening, sampling, and provenance checks
+remain the responsibility of the scientific pipeline that produces them.
+
+Every arm shares the primary tap and selectors, base input, source activation
+or explicit anchor, initialization, forward seed, read taps, declared heads,
+and dose schedule. Baseline and source inference run once. The runner verifies
+zero-U and self-anchor controls for **all arms before any dose sweep begins**.
+A failed control therefore prevents even the primary intervention's sweep
+from starting. The existing deadline and total retained-array quota cover
+the whole comparison, including every control arm.
+
+The primary `controls` and `observations` fields keep their existing meaning.
+With matched arms, the report additionally contains:
+
+- `control_arms`: each arm's name, role, authenticated factors, integrity
+  controls, and complete dose observations.
+- `measurements`: one row per arm, dose, and head, containing `arm`, `kind`,
+  `alpha`, `head`, `max_abs`, `squared_l2`, baseline and edited descriptors,
+  and the edit digest. The primary arm uses the name and kind `primary`.
+- `requests`: the actual worker requests, including their shared inputs,
+  seeds, factors, and effective output quotas.
+
+Individual random-arm measurements are retained for later paired analysis.
+The runner neither averages them into a verdict nor infers a train-set head
+variance. The manifest digest and all factor digests are recorded, and their
+adjacent privacy/licence sidecars contribute to the effective mark of the
+entire comparison. Changing the manifest during the run prevents publication.
+
 ## Existing one-shot caller
 
 Without `--serve`, the existing request form remains supported:

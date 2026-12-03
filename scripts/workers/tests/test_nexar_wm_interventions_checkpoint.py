@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import struct
 import sys
 import tempfile
 import textwrap
@@ -25,6 +26,7 @@ RUNNER = Path(__file__).resolve().parents[1] / "nexar_wm_interventions.py"
 
 MODEL_SOURCE = """\
 from dataclasses import dataclass
+import json
 import torch
 from transformers import PreTrainedModel
 from transformers.utils import ModelOutput
@@ -62,6 +64,13 @@ class FrobCheckpointModel(PreTrainedModel):
         self.tap = StructuredTap()
         self.forward_calls = 0
         self.post_init()
+        self._trace({"event": "load"})
+
+    def _trace(self, event):
+        path = getattr(self.config, "trace_file", None)
+        if path is not None:
+            with open(path, "a", encoding="utf-8") as handle:
+                handle.write(json.dumps(event) + "\\n")
 
     def _init_weights(self, module):
         if isinstance(module, torch.nn.Linear):
@@ -75,9 +84,14 @@ class FrobCheckpointModel(PreTrainedModel):
         assert tapped.hidden_states[0] == ["unchanged"]
         assert tapped.hidden_states[1]["metadata"] == "retained"
         hidden = tapped.hidden_states[1]["latent"]
+        self._trace({"event": "forward", "seed": torch.initial_seed(),
+                     "frames": frames.detach().cpu().tolist(),
+                     "hidden": hidden.detach().cpu().tolist()})
         center = hidden.mean(dim=0)
         speed = center[0]
-        if getattr(self.config, "plant_stateful", False):
+        stateful_after = getattr(self.config, "plant_stateful_after", None)
+        if (getattr(self.config, "plant_stateful", False)
+                or (stateful_after is not None and self.forward_calls > stateful_after)):
             speed = speed + self.forward_calls * 0.125
         # The second latent coordinate is deliberately unused. The nonlinear
         # path head distinguishes real downstream inference from a linear proxy.
@@ -156,7 +170,7 @@ class CheckpointInterventionTests(unittest.TestCase):
     def stage(self, name, values, shape):
         (self.root / (name + ".npy")).write_bytes(protocol.npy_bytes(values, shape))
 
-    def run_cli(self, name):
+    def run_cli(self, name, extra_args=()):
         out_dir = self.root / name
         result = subprocess.run(
             [
@@ -168,6 +182,7 @@ class CheckpointInterventionTests(unittest.TestCase):
                 "--mark", "synthetic", "--alphas", "0,0.5,1",
                 "--seed", "18446744073709551615", "--device", "cpu", "--timeout-s", "45",
                 "--output-quota-bytes", "1048576",
+                *extra_args,
             ],
             cwd=self.root, env=self.environment, capture_output=True, text=True, timeout=90,
         )
@@ -180,8 +195,8 @@ class CheckpointInterventionTests(unittest.TestCase):
             self.assertEqual(len(payload), descriptor["bytes"])
         return self.np.load(out_dir / descriptor["name"], allow_pickle=False)
 
-    def successful_run(self, name):
-        result, out_dir = self.run_cli(name)
+    def successful_run(self, name, extra_args=()):
+        result, out_dir = self.run_cli(name, extra_args)
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
         summary = json.loads(result.stdout)
         self.assertEqual(summary["status"], "ok")
@@ -249,6 +264,158 @@ class CheckpointInterventionTests(unittest.TestCase):
         outputs = {item["name"]: item for item in report["observations"][-1]["response"]["outputs"]}
         self.np.testing.assert_array_equal(self.read_array(out_dir, outputs["dose_02.tap.npy"]), [[1, 3]])
         self.np.testing.assert_array_equal(self.read_array(out_dir, outputs["dose_02.encoder.npy"]), [[1, 0]])
+
+    def matched_control_manifest(self, *, private=False):
+        self.stage("source", [3.0, 4.0], (1, 2))
+        directory = self.root / "controls"
+        directory.mkdir()
+        factors = {
+            "random_u": [0.0, 1.0], "random_v": [0.0, 1.0],
+            "nuisance_u": [0.5, 0.0], "nuisance_v": [1.0, 0.0],
+        }
+        for name, values in factors.items():
+            (directory / (name + ".npy")).write_bytes(protocol.npy_bytes(values, (2, 1)))
+        if private:
+            (directory / "random_v.npy.mark.json").write_text(json.dumps({
+                "schema": "frob.wm.mark/1", "private_namespaces": ["partner-camera"],
+                "licences": ["Synthetic-Test-Only"],
+            }), encoding="utf-8")
+        manifest = directory / "arms.json"
+        manifest.write_text(json.dumps({
+            "schema": "frob.wm.intervention-controls/1",
+            "arms": [
+                {"name": "unused_random", "kind": "random", "u": "random_u.npy", "v": "random_v.npy"},
+                {"name": "scaled_nuisance", "kind": "nuisance", "u": "nuisance_u.npy", "v": "nuisance_v.npy"},
+            ],
+        }), encoding="utf-8")
+        return manifest
+
+    def test_real_matched_arms_share_forward_inputs_and_measure_distinct_head_effects(self):
+        manifest = self.matched_control_manifest(private=True)
+        trace_file = self.root / "actual-forwards.jsonl"
+        config_path = self.checkpoint / "config.json"
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+        config["trace_file"] = str(trace_file)
+        config_path.write_text(json.dumps(config), encoding="utf-8")
+        report, out_dir = self.successful_run("matched", ("--control-arms", str(manifest)))
+        self.assertEqual(report["mark"]["private_namespaces"], ["partner-camera"])
+        arms = report["control_arms"]
+        self.assertEqual([(arm["name"], arm["kind"]) for arm in arms], [
+            ("unused_random", "random"), ("scaled_nuisance", "nuisance"),
+        ])
+        primary = {
+            "name": "primary", "kind": "primary", "inputs": report["inputs"],
+            "controls": report["controls"], "observations": report["observations"],
+        }
+        source_tap = next(item for item in report["source"]["outputs"] if item["name"] == "source.tap.npy")
+        base_tap = next(item for item in report["baseline"]["outputs"] if item["name"] == "baseline.tap.npy")
+        self.assertEqual(report["inputs"]["anchor"]["blake3"], source_tap["blake3"])
+        self.np.testing.assert_array_equal(self.read_array(out_dir, source_tap), [[3, 4]])
+
+        def edit_digest(arm, alpha, anchor):
+            identity = {
+                "schema": "frob.wm.edit/1", "tap": "tap",
+                "alpha_f64_le": struct.pack("<d", float(alpha)).hex(),
+                "u": arm["inputs"]["u"]["blake3"], "v": arm["inputs"]["v"]["blake3"],
+                "anchor": anchor["blake3"],
+            }
+            raw = json.dumps(identity, sort_keys=True, separators=(",", ":")).encode()
+            binding = {
+                "schema": "frob.wm.edit-binding/1", "base_edit_blake3": protocol.BLAKE3.hash_hex(raw),
+                **report["configuration"]["selection"],
+            }
+            return protocol.BLAKE3.hash_hex(json.dumps(binding, sort_keys=True, separators=(",", ":")).encode())
+
+        expected_speeds = {"primary": (1.0, 2.0, 3.0), "unused_random": (1.0, 1.0, 1.0),
+                           "scaled_nuisance": (1.0, 1.5, 2.0)}
+        expected_path_effects = {
+            "primary": ((0.0, 0.0), (7.0, 63.0), (26.0, 760.0)),
+            "unused_random": ((0.0, 0.0),) * 3,
+            "scaled_nuisance": ((0.0, 0.0), (2.375, 8.453125), (7.0, 63.0)),
+        }
+        expected_measurements = {}
+        for arm in (primary, *arms):
+            self.assertTrue(arm["controls"]["zero_edit"]["bit_identical"])
+            self.assertTrue(arm["controls"]["self_anchor"]["allclose"])
+            self_receipt = arm["controls"]["self_anchor"]["response"]["edit"]
+            self.assertEqual(self_receipt["blake3"], edit_digest(arm, 1.0, base_tap))
+            for name, baseline in report["baseline"]["heads"].items():
+                zero = arm["controls"]["zero_edit"]["response"]["heads"][name]
+                self.assertEqual(baseline["output"]["blake3"], zero["output"]["blake3"])
+            self.assertEqual([item["alpha"] for item in arm["observations"]], [0.0, 0.5, 1.0])
+            for index, observation in enumerate(arm["observations"]):
+                response, heads = observation["response"], observation["heads"]
+                self.assertEqual(response["model_mode"], "nexar-hf")
+                self.assertEqual(response["initialization"], {"mode": "pretrained"})
+                self.assertFalse(any(response["authorization"].values()))
+                self.assertEqual(response["edit"]["output_path"], report["configuration"]["selection"]["output_path"])
+                self.assertEqual(response["edit"]["blake3"], edit_digest(arm, observation["alpha"], source_tap))
+                speed = expected_speeds[arm["name"]][index]
+                self.assertEqual(float(self.read_array(out_dir, heads["ego_speed"]["edited"])), speed)
+                self.np.testing.assert_array_equal(
+                    self.read_array(out_dir, heads["ego_path"]["edited"]),
+                    [[speed, speed**2], [2 * speed, speed**3]],
+                )
+                self.assertAlmostEqual(float(self.read_array(out_dir, heads["risk"]["edited"])), speed / 10.0, places=7)
+                self.assertEqual(
+                    (heads["ego_path"]["max_abs"], heads["ego_path"]["squared_l2"]),
+                    expected_path_effects[arm["name"]][index],
+                )
+                for head_name, effect in heads.items():
+                    self.assertEqual(effect["baseline"], report["baseline"]["heads"][head_name]["output"])
+                    expected_measurements[(arm["name"], observation["alpha"], head_name)] = {
+                        "arm": arm["name"], "kind": arm["kind"], "alpha": observation["alpha"],
+                        "head": head_name, "max_abs": effect["max_abs"], "squared_l2": effect["squared_l2"],
+                        "baseline": effect["baseline"], "edited": effect["edited"],
+                        "edit_blake3": response["edit"]["blake3"],
+                    }
+        self.assertEqual(len(report["measurements"]), 27)
+        self.assertEqual({
+            (row["arm"], row["alpha"], row["head"]): row for row in report["measurements"]
+        }, expected_measurements)
+        for role in ("u", "v"):
+            self.assertEqual(
+                arms[0]["inputs"][role]["blake3"],
+                protocol.BLAKE3.hash_hex((manifest.parent / f"random_{role}.npy").read_bytes()),
+            )
+        unused_final = arms[0]["observations"][-1]
+        tap_filename = unused_final["response"]["job_id"] + ".tap.npy"
+        unused_tap = next(item for item in unused_final["response"]["outputs"] if item["name"] == tap_filename)
+        self.np.testing.assert_array_equal(self.read_array(out_dir, unused_tap), [[1, 4]])
+        for effect in unused_final["heads"].values():
+            self.assertEqual((effect["max_abs"], effect["squared_l2"]), (0.0, 0.0))
+            self.assertEqual(effect["baseline"]["blake3"], effect["edited"]["blake3"])
+        for artifact in report["artifacts"]:
+            sidecar = json.loads((out_dir / (artifact["name"] + ".mark.json")).read_text())
+            self.assertEqual(sidecar["private_namespaces"], ["partner-camera"])
+        self.assertEqual(
+            json.loads((out_dir / "report.json.mark.json").read_text())["private_namespaces"],
+            ["partner-camera"],
+        )
+        trace = [json.loads(line) for line in trace_file.read_text().splitlines()]
+        self.assertEqual(sum(event["event"] == "load" for event in trace), 1)
+        forwards = [event for event in trace if event["event"] == "forward"]
+        self.assertEqual(len(forwards), 17)  # baseline + source + 3 * (2 controls + 3 doses)
+        self.assertTrue(all(event["seed"] == 2**64 - 1 for event in forwards))
+        self.assertEqual([event["frames"] for event in forwards], [[[1, 0]], [[3, 4]]] + [[[1, 0]]] * 15)
+        self.assertEqual([event["hidden"] for event in forwards[2:8]], [[[1, 0]]] * 6)
+
+    def test_failed_matched_control_prevents_every_arm_sweep_on_real_checkpoint(self):
+        manifest = self.matched_control_manifest()
+        config_path = self.checkpoint / "config.json"
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+        # Baseline/source and the primary zero/self controls complete normally.
+        # The first matched arm then exposes a stateful checkpoint forward.
+        config["plant_stateful_after"] = 4
+        config_path.write_text(json.dumps(config), encoding="utf-8")
+        result, out_dir = self.run_cli("failed-matched", ("--control-arms", str(manifest)))
+        self.assertEqual(result.returncode, 2, result.stderr + result.stdout)
+        self.assertIn("zero-edit control changed", json.loads(result.stderr)["message"])
+        self.assertFalse((out_dir / "report.json").exists())
+        self.assertTrue((out_dir / "self_anchor.head.ego_speed.npy").is_file())
+        self.assertTrue((out_dir / "c00_zero.head.ego_speed.npy").is_file())
+        self.assertFalse(list(out_dir.glob("dose_*.npy")))
+        self.assertFalse(list(out_dir.glob("c??_d??.*.npy")))
 
     def test_stateful_checkpoint_fails_zero_control_before_any_sweep_report(self):
         config_path = self.checkpoint / "config.json"

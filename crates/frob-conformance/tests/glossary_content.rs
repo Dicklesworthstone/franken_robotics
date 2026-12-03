@@ -1191,3 +1191,458 @@ meaning = "One simulated instance of a scene variant, a robot and its random dra
         assert_eq!(checked, 78, "s_to_z.tsv must cover all 78 rows");
     }
 }
+
+/// NAB-03: term records A to C (Acceptance predicate to Crossover reuse count), 73 rows.
+mod a_to_c {
+    use super::*;
+
+    const FROZEN_A_TO_C_IDS: [&str; 73] = [
+        "acceptance-predicate",
+        "adjoint",
+        "admission-gate",
+        "adr",
+        "airlock",
+        "alias-witness",
+        "amdahl-ledger",
+        "anchored-position",
+        "annex",
+        "answer",
+        "anytime-valid-study",
+        "archetype-design",
+        "archetype-interior",
+        "arena-device",
+        "arena-subsystem",
+        "artifact-graph",
+        "artifact-guard",
+        "assumption-lattice",
+        "atelier",
+        "audit-lane",
+        "augur",
+        "authority-model",
+        "autopsy",
+        "background-referee",
+        "base-interval",
+        "baseline-controller",
+        "batch-composition-invariance",
+        "battery-evaluation",
+        "bead",
+        "bet",
+        "brick-pool",
+        "brownout",
+        "budget-stop",
+        "build-packet",
+        "campaign-design",
+        "campaign-qualification",
+        "campaign-quotienting",
+        "canonical-form",
+        "capability-scope",
+        "capacity-bias",
+        "card",
+        "cascade",
+        "causal-policy",
+        "cayley-map",
+        "ceiling",
+        "cell-clearance",
+        "cell-mission",
+        "cell-reality",
+        "certificate-bundle",
+        "certified",
+        "chronicle",
+        "chunk",
+        "claim",
+        "claim-product",
+        "clearance-complex",
+        "clock-contract",
+        "cohort",
+        "cold-run",
+        "commit-fence",
+        "committed-frontier",
+        "compute-envelope",
+        "confirmation-world",
+        "conformal-margin",
+        "construction",
+        "contact-capacity",
+        "contact-law",
+        "controller-arm",
+        "convergence-gate",
+        "cortex",
+        "cosserat-rod",
+        "counterexample",
+        "coupled-island",
+        "crossover-reuse-count",
+    ];
+
+    fn check_anchored_position(meaning: &str) -> Result<(), String> {
+        if !meaning.contains("8 m") {
+            return Err(format!(
+                "Anchored position meaning must contain `8 m`, got `{meaning}`"
+            ));
+        }
+        if !meaning.contains("[−4, 4) m") {
+            return Err(format!(
+                "Anchored position meaning must contain `[−4, 4) m`, got `{meaning}`"
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn count_is_73() {
+        let gloss = load_workspace_glossary();
+        let rows = range_terms(&gloss, 'A', 'C');
+        assert_eq!(rows.len(), 73, "expected 73 terms in A..C");
+
+        let count_letter = |ch: char| rows.iter().filter(|t| first_sort_letter(t) == ch).count();
+        assert_eq!(count_letter('A'), 23);
+        assert_eq!(count_letter('B'), 11);
+        assert_eq!(count_letter('C'), 39);
+
+        // Every record except ADR has non-empty defined_in or constructs; ADR is structural.
+        for row in &rows {
+            if row.id == "adr" {
+                assert!(row.structural, "ADR must have structural = true");
+                assert!(row.defined_in.is_empty());
+                assert!(row.constructs.is_empty());
+            } else {
+                assert!(
+                    !row.structural,
+                    "{} must not be marked structural in A..C",
+                    row.id
+                );
+                assert!(
+                    !row.defined_in.is_empty() || !row.constructs.is_empty(),
+                    "{} must have non-empty defined_in or constructs",
+                    row.id
+                );
+            }
+        }
+        for constructs_only in ["cayley-map", "canonical-form", "ceiling"] {
+            let row = gloss
+                .get(constructs_only)
+                .unwrap_or_else(|| panic!("missing {constructs_only}"));
+            assert!(row.defined_in.is_empty());
+            assert!(!row.constructs.is_empty());
+        }
+    }
+
+    #[test]
+    fn order_matches_frozen_list() {
+        let gloss = load_workspace_glossary();
+        let rows = range_terms(&gloss, 'A', 'C');
+        let actual_ids: Vec<&str> = rows.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(actual_ids, FROZEN_A_TO_C_IDS);
+
+        // Negative control: swapping Cascade and Causal policy must fail gloss.unsorted.
+        let swapped = r#"
+schema = "frob.glossary/1"
+
+[[term]]
+id = "causal-policy"
+term = "Causal policy"
+kind = "concept"
+meaning = "A map from the history of arrived packets to commands; the policy class Π_Y of a mission query"
+defined_in = ["§20.15"]
+constructs = ["C-19"]
+
+[[term]]
+id = "cascade"
+term = "Cascade"
+kind = "concept"
+meaning = "The six-stage co-design sequence: deduplicate and check, reuse and synthesize, screen, race, rank robustness, qualify"
+defined_in = ["§28.11"]
+"#;
+        let err = glossary::parse_str(swapped, "swapped_cascade.toml")
+            .expect_err("swapping Cascade and Causal policy must fail loader");
+        assert_eq!(err.code, GlossaryErrorCode::Unsorted);
+        assert_eq!(err.code.as_str(), "gloss.unsorted");
+
+        // Negative control: table order (Arena subsystem before Arena device) fails gloss.unsorted.
+        let unsorted_arena = r#"
+schema = "frob.glossary/1"
+
+[[term]]
+id = "arena-subsystem"
+term = "Arena"
+sense = "subsystem"
+kind = "subsystem"
+meaning = "The subsystem that owns tasks, requirements, fixtures, metrics and the qualification lane"
+defined_in = ["§24"]
+
+[[term]]
+id = "arena-device"
+term = "Arena"
+sense = "device"
+kind = "concept"
+meaning = "The preallocated structure-of-arrays slabs that hold every per-world quantity on a device; no allocation after environment creation"
+defined_in = ["§21.10"]
+"#;
+        let err = glossary::parse_str(unsorted_arena, "unsorted_arena.toml")
+            .expect_err("Arena subsystem before Arena device must fail gloss.unsorted");
+        assert_eq!(err.code, GlossaryErrorCode::Unsorted);
+    }
+
+    #[test]
+    fn senses() {
+        let gloss = load_workspace_glossary();
+
+        let senses_for = |name: &str| -> Vec<&str> {
+            gloss
+                .lookup(name)
+                .into_iter()
+                .map(|t| t.sense.as_str())
+                .collect()
+        };
+        assert_eq!(senses_for("Archetype"), vec!["design", "interior"]);
+        assert_eq!(senses_for("Arena"), vec!["device", "subsystem"]);
+        assert_eq!(senses_for("Campaign"), vec!["design", "qualification"]);
+        assert_eq!(senses_for("Cell"), vec!["clearance", "mission", "reality"]);
+        assert_eq!(senses_for("Battery"), vec!["evaluation"]);
+
+        // Multi-name alias resolution required by NAB-03 acceptance criteria.
+        let coadj = gloss.lookup("coadjoint");
+        assert_eq!(
+            coadj.len(),
+            1,
+            "lookup(\"coadjoint\") must resolve uniquely"
+        );
+        assert_eq!(coadj[0].id, "adjoint");
+        assert_eq!(coadj[0].printed_term, "Adjoint, coadjoint");
+
+        let warm = gloss.lookup("warm campaign");
+        assert_eq!(
+            warm.len(),
+            1,
+            "lookup(\"warm campaign\") must resolve uniquely"
+        );
+        assert_eq!(warm[0].id, "cold-run");
+        assert_eq!(warm[0].printed_term, "Cold run, warm campaign");
+
+        // Negative control: deleting `sense` on one Cell record fails gloss.missing-sense.
+        let missing_cell_sense = r#"
+schema = "frob.glossary/1"
+
+[[term]]
+id = "cell-clearance"
+term = "Cell"
+kind = "concept"
+meaning = "A cube of the (x, y, ψ) grid of a clearance complex, with two one-sided clearances"
+defined_in = ["§19.11"]
+
+[[term]]
+id = "cell-mission"
+term = "Cell"
+sense = "mission"
+kind = "concept"
+meaning = "A box of a design family's parameter space that carries one verdict and one certificate"
+defined_in = ["§25.3"]
+"#;
+        let err = glossary::parse_str(missing_cell_sense, "cell_missing_sense.toml")
+            .expect_err("deleting sense on one Cell record must fail gloss.missing-sense");
+        assert_eq!(err.code, GlossaryErrorCode::MissingSense);
+        assert_eq!(err.code.as_str(), "gloss.missing-sense");
+    }
+
+    #[test]
+    fn subsystem_rows() {
+        let gloss = load_workspace_glossary();
+        let rows = range_terms(&gloss, 'A', 'C');
+
+        let actual: BTreeSet<&str> = rows
+            .iter()
+            .filter(|t| t.kind == TermKind::Subsystem)
+            .map(|t| t.term.as_str())
+            .collect();
+        let expected: BTreeSet<&str> = [
+            "Airlock",
+            "Arena",
+            "Atelier",
+            "Augur",
+            "Autopsy",
+            "Chronicle",
+            "Cortex",
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(
+            actual, expected,
+            "A..C subsystem records must match the 7 A..C subsystems exactly"
+        );
+        assert_ne!(
+            gloss.get("arena-device").expect("arena-device").kind,
+            TermKind::Subsystem,
+            "Arena (device) must not have kind = subsystem"
+        );
+    }
+
+    #[test]
+    fn pinned_values() {
+        let gloss = load_workspace_glossary();
+
+        let ap = &gloss
+            .get("anchored-position")
+            .expect("anchored-position")
+            .meaning;
+        check_anchored_position(ap).expect("Anchored position pinned values");
+        // Negative control: changing "8 m" to "4 m" must fail pinned_values.
+        let mutated_ap = ap.replace("8 m", "4 m");
+        assert!(
+            check_anchored_position(&mutated_ap).is_err(),
+            "changing 8 m to 4 m must fail anchored-position check"
+        );
+
+        assert!(
+            gloss
+                .get("brownout")
+                .expect("brownout")
+                .meaning
+                .contains("E²/(4·R)")
+        );
+        let ce = &gloss
+            .get("compute-envelope")
+            .expect("compute-envelope")
+            .meaning;
+        assert!(ce.contains("16 GiB, 8 cores, one hour"));
+        assert!(ce.contains("one device"));
+
+        let cm = &gloss
+            .get("conformal-margin")
+            .expect("conformal-margin")
+            .meaning;
+        assert!(cm.contains("q̂"));
+        assert!(cm.contains("⌈(n + 1)·(1 − α)⌉"));
+
+        assert!(
+            gloss
+                .get("cayley-map")
+                .expect("cayley-map")
+                .meaning
+                .contains("(I − x/2)⁻¹(I + x/2)")
+        );
+        assert!(
+            gloss
+                .get("construction")
+                .expect("construction")
+                .meaning
+                .contains("C-01 to C-40")
+        );
+
+        // Additional verbatim formulas and enumerations named in NAB-03 special cases.
+        assert!(
+            gloss
+                .get("adjoint")
+                .expect("adjoint")
+                .meaning
+                .contains("ad*_ξ = ad_ξᵀ with no minus sign, so that μ̇ = ad*_ξ μ + w")
+        );
+        let cl = &gloss.get("contact-law").expect("contact-law").meaning;
+        for code in ["CL-1", "CL-2", "CL-M", "CL-H"] {
+            assert!(cl.contains(code), "Contact law must contain {code}");
+        }
+        let cascade = &gloss.get("cascade").expect("cascade").meaning;
+        for stage in [
+            "deduplicate and check",
+            "reuse and synthesize",
+            "screen",
+            "race",
+            "rank robustness",
+            "qualify",
+        ] {
+            assert!(cascade.contains(stage), "Cascade must contain `{stage}`");
+        }
+        let claim = &gloss.get("claim").expect("claim").meaning;
+        for kind in [
+            "Proof",
+            "Known answer",
+            "Parity",
+            "Fidelity",
+            "Design comparison",
+            "Reality",
+            "Performance",
+        ] {
+            assert!(claim.contains(kind), "Claim must contain `{kind}`");
+        }
+        let card = &gloss.get("card").expect("card").meaning;
+        for kind in [
+            "actuator",
+            "battery",
+            "transmission",
+            "interface",
+            "material",
+            "optical",
+            "sensor",
+            "payload",
+        ] {
+            assert!(
+                card.contains(kind),
+                "Card must contain `.fcard` kind `{kind}`"
+            );
+        }
+        assert!(gloss.get("annex").expect("annex").meaning.contains(
+            "`lean/`. `surface/frob-mcp` is a member of the core workspace, not an annex"
+        ));
+    }
+
+    #[test]
+    fn alias_witness_points_at_indistinguishability_witness() {
+        let gloss = load_workspace_glossary();
+        let aw = gloss.get("alias-witness").expect("alias-witness");
+        assert_eq!(aw.see, "indistinguishability-witness");
+        assert_eq!(aw.defined_in, vec!["§20.12"]);
+
+        let target = gloss
+            .get(&aw.see)
+            .expect("alias-witness `see` target must exist in registry (NAB-05)");
+        assert_eq!(target.id, "indistinguishability-witness");
+
+        // Negative control: unresolved `see` fails loader with gloss.see-unresolved.
+        let broken_see = r#"
+schema = "frob.glossary/1"
+
+[[term]]
+id = "alias-witness"
+term = "Alias witness"
+kind = "record"
+meaning = "See indistinguishability witness; the observation-alias form of §20.12 names two distant states that deliver the same readings"
+defined_in = ["§20.12"]
+see = "nonexistent-witness"
+"#;
+        let err = glossary::parse_str(broken_see, "broken_see.toml")
+            .expect_err("unresolved `see` must fail loader");
+        assert_eq!(err.code, GlossaryErrorCode::SeeUnresolved);
+        assert_eq!(err.code.as_str(), "gloss.see-unresolved");
+    }
+
+    #[test]
+    fn meanings_match_frozen_table() {
+        let root = repo_root();
+        let gloss = load_workspace_glossary();
+        let tsv = fs::read_to_string(
+            root.join("crates/frob-conformance/tests/fixtures/glossary/a_to_c.tsv"),
+        )
+        .expect("read a_to_c.tsv");
+        let doc = fs::read_to_string(root.join("docs/GLOSSARY.md")).expect("read docs/GLOSSARY.md");
+
+        let mut checked = 0usize;
+        for (idx, line) in tsv.lines().enumerate() {
+            let cols: Vec<&str> = line.split('\t').collect();
+            assert_eq!(
+                cols.len(),
+                3,
+                "a_to_c.tsv line {} must have 3 tab columns",
+                idx + 1
+            );
+            let (id, want_term, want_meaning) = (cols[0], cols[1], cols[2]);
+            let row = gloss
+                .get(id)
+                .unwrap_or_else(|| panic!("missing glossary id `{id}` from a_to_c.tsv"));
+            assert_eq!(row.term, want_term, "{id} term mismatch");
+            assert_eq!(row.meaning, want_meaning, "{id} meaning mismatch");
+            assert!(
+                doc.contains(&format!("| {} |", want_meaning.replace('|', "\\|"))),
+                "docs/GLOSSARY.md must print `{id}` meaning verbatim"
+            );
+            checked += 1;
+        }
+        assert_eq!(checked, 73, "a_to_c.tsv must cover all 73 rows");
+    }
+}

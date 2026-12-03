@@ -3,6 +3,602 @@
 schema = "frob.glossary/1"
 
 [[term]]
+id = "acceptance-predicate"
+term = "Acceptance predicate"
+kind = "concept"
+meaning = "The Boolean predicate A on executions that a mission query must satisfy; written in the requirement language"
+defined_in = ["§24.5"]
+constructs = ["C-17", "C-30"]
+aliases = ["acceptance predicates"]
+
+[[term]]
+id = "adjoint"
+term = "Adjoint"
+printed_term = "Adjoint, coadjoint"
+kind = "concept"
+meaning = "Ad_g moves twists and Ad_g⁻ᵀ moves wrenches; the algebra coadjoint is ad*_ξ = ad_ξᵀ with no minus sign, so that μ̇ = ad*_ξ μ + w"
+defined_in = ["§11.2", "§13.3"]
+aliases = ["coadjoint", "Ad", "ad*"]
+
+[[term]]
+id = "admission-gate"
+term = "Admission gate"
+kind = "concept"
+meaning = "An `INT-*` test that a sibling foundation must pass at its pinned commit before any crate may depend on it"
+defined_in = ["§33.6"]
+aliases = ["admission gates"]
+
+[[term]]
+id = "adr"
+term = "ADR"
+kind = "record"
+meaning = "An architecture decision record `ADR-<SUBSYS>-nn`: a decision with its reason, stated in the chapter that owns it"
+aliases = ["ADRs", "architecture decision record", "architecture decision records"]
+structural = true
+
+[[term]]
+id = "airlock"
+term = "Airlock"
+kind = "subsystem"
+meaning = "`frob-fsim`, the only crate that names FrankenSim's volatile types"
+defined_in = ["§33.3"]
+
+[[term]]
+id = "alias-witness"
+term = "Alias witness"
+kind = "record"
+meaning = "See indistinguishability witness; the observation-alias form of §20.12 names two distant states that deliver the same readings"
+defined_in = ["§20.12"]
+aliases = ["alias witnesses"]
+see = "indistinguishability-witness"
+
+[[term]]
+id = "amdahl-ledger"
+term = "Amdahl ledger"
+kind = "record"
+meaning = "The table of phase shares of an incumbent design loop from which every ceiling of the thesis is computed"
+defined_in = ["§2.2"]
+aliases = ["Amdahl ledgers"]
+
+[[term]]
+id = "anchored-position"
+term = "Anchored position"
+kind = "concept"
+meaning = "An integer cell index plus an `f32` offset in a cell of side 8 m, the offset centred in [−4, 4) m so that a cell shift is exact"
+defined_in = ["§11.1", "§35.8"]
+aliases = ["anchored positions"]
+design_values = true
+
+[[term]]
+id = "annex"
+term = "Annex"
+kind = "concept"
+meaning = "A separate workspace or project outside the core's lockfile and rules, kept apart by the unsafe and foreign-interface policy and, where it is Rust, built on the same toolchain T: `spark/`, `derive/`, `bindings/`, `viewer/`, `lean/`. `surface/frob-mcp` is a member of the core workspace, not an annex"
+defined_in = ["§34.1"]
+aliases = ["annexes"]
+
+[[term]]
+id = "answer"
+term = "Answer"
+kind = "concept"
+meaning = "What a mission asks for: a design and controller that pass a frozen battery, a family answer, a correct withdrawal or confirmation after an amendment, or a truthful `unknown` with its witness"
+defined_in = ["§2.1"]
+aliases = ["answers"]
+
+[[term]]
+id = "anytime-valid-study"
+term = "Anytime-valid study"
+kind = "concept"
+meaning = "A study whose inference is an e-process or a confidence sequence, valid at every stopping time"
+defined_in = ["§24.12"]
+aliases = ["anytime-valid studies"]
+
+[[term]]
+id = "archetype-design"
+term = "Archetype"
+sense = "design"
+kind = "concept"
+meaning = "One of the eighteen design templates that `design.templates` lists"
+defined_in = ["§14.10"]
+aliases = ["design archetype", "design archetypes"]
+
+[[term]]
+id = "archetype-interior"
+term = "Archetype"
+sense = "interior"
+kind = "concept"
+meaning = "One of the seven interior families with a generator, a structural proxy and a hazard list"
+defined_in = ["§19.7"]
+aliases = ["interior archetype", "interior archetypes"]
+
+[[term]]
+id = "arena-device"
+term = "Arena"
+sense = "device"
+kind = "concept"
+meaning = "The preallocated structure-of-arrays slabs that hold every per-world quantity on a device; no allocation after environment creation"
+defined_in = ["§21.10"]
+aliases = ["device arena", "device arenas"]
+
+[[term]]
+id = "arena-subsystem"
+term = "Arena"
+sense = "subsystem"
+kind = "subsystem"
+meaning = "The subsystem that owns tasks, requirements, fixtures, metrics and the qualification lane"
+defined_in = ["§24"]
+aliases = ["Arena subsystem"]
+
+[[term]]
+id = "artifact-graph"
+term = "Artifact graph"
+kind = "record"
+meaning = "The record that links every claim to the evidence, runs and decision rules that produced it"
+defined_in = ["§29.13"]
+aliases = ["artifact graphs"]
+
+[[term]]
+id = "artifact-guard"
+term = "Artifact guard"
+kind = "concept"
+meaning = "The three checks a failure or a witness must survive before Nemesis counts it: replay one tier up, replay under numerical variants, and the energy audit"
+defined_in = ["§26.6"]
+aliases = ["artifact guards"]
+
+[[term]]
+id = "assumption-lattice"
+term = "Assumption lattice"
+kind = "concept"
+meaning = "Assumption sets ordered by strength, on which every certificate records a polarity"
+defined_in = ["§28.13"]
+constructs = ["C-18"]
+aliases = ["assumption lattices"]
+
+[[term]]
+id = "atelier"
+term = "Atelier"
+kind = "subsystem"
+meaning = "The subsystem that owns the studio loop: analyses, comparison, lineage, optimization, the ladder, the cascade and the decision cores"
+defined_in = ["§28"]
+
+[[term]]
+id = "audit-lane"
+term = "Audit lane"
+kind = "concept"
+meaning = "The share of a rung's spend given to designs drawn by a keyed stream before any score exists and evaluated at the higher rung at fixed n; the only source of calibration"
+defined_in = ["§28.9"]
+aliases = ["audit lanes"]
+
+[[term]]
+id = "augur"
+term = "Augur"
+kind = "subsystem"
+meaning = "The subsystem that owns mission queries and inverse design"
+defined_in = ["§25"]
+
+[[term]]
+id = "authority-model"
+term = "Authority model"
+kind = "concept"
+meaning = "The declared law by which forces or actuators can be commanded, for example independent normal forces or equal passive springs; a field of every stance result"
+defined_in = ["§25"]
+constructs = ["C-32"]
+aliases = ["authority models"]
+
+[[term]]
+id = "autopsy"
+term = "Autopsy"
+kind = "subsystem"
+meaning = "The subsystem that owns counterfactual debugging by forks and interventions"
+defined_in = ["§27"]
+
+[[term]]
+id = "background-referee"
+term = "Background referee"
+kind = "concept"
+meaning = "The CPU referee re-running a keyed sample of fast-tier world-seconds and one-step defects, with a reported coverage figure"
+defined_in = ["§16.11"]
+aliases = ["background referees"]
+
+[[term]]
+id = "base-interval"
+term = "Base interval"
+kind = "concept"
+meaning = "A piece [t0, t1) of rational time cut by the physics grid and the clock boundaries; the unit a transaction commits"
+defined_in = ["§16.5"]
+aliases = ["base intervals"]
+
+[[term]]
+id = "baseline-controller"
+term = "Baseline controller"
+kind = "concept"
+meaning = "The estimator and controller synthesized from the model for every design, with no training"
+defined_in = ["§22.3", "§22.4"]
+aliases = ["baseline controllers"]
+
+[[term]]
+id = "batch-composition-invariance"
+term = "Batch-composition invariance"
+kind = "concept"
+meaning = "The property that a world's trajectory does not depend on batch size, slot, co-tenant worlds, bucket capacity or shard count"
+defined_in = ["§35.5"]
+
+[[term]]
+id = "battery-evaluation"
+term = "Battery"
+sense = "evaluation"
+kind = "record"
+meaning = "A frozen, versioned set of scenarios against which a design is accepted"
+defined_in = ["§24.9"]
+aliases = ["evaluation battery", "evaluation batteries"]
+
+[[term]]
+id = "bead"
+term = "Bead"
+kind = "record"
+meaning = "A unit of delivery work with a `BD-nnn` identifier and a structured log"
+defined_in = ["§45", "§29.14"]
+aliases = ["beads"]
+
+[[term]]
+id = "bet"
+term = "Bet"
+kind = "concept"
+meaning = "A hypothesis the plan depends on, stated with its falsifier and a potency control"
+defined_in = ["§4"]
+aliases = ["bets"]
+
+[[term]]
+id = "brick-pool"
+term = "Brick pool"
+kind = "concept"
+meaning = "The shared pool of distance-field bricks from which the scene variants resident on a device are assembled"
+defined_in = ["§19.15"]
+aliases = ["brick pools"]
+
+[[term]]
+id = "brownout"
+term = "Brownout"
+kind = "concept"
+meaning = "A bus power demand above E²/(4·R), for which no operating point exists; recorded as an event"
+defined_in = ["§15.10"]
+aliases = ["brownouts"]
+design_values = true
+
+[[term]]
+id = "budget-stop"
+term = "Budget stop"
+kind = "concept"
+meaning = "A stop on budget that publishes nothing partial as a result, except that a mission query returns its certified cells and the unresolved remainder"
+defined_in = ["§25", "§32.9"]
+aliases = ["budget stops"]
+
+[[term]]
+id = "build-packet"
+term = "Build packet"
+kind = "record"
+meaning = "The bounded manufacturing export `.fbuild`: geometry, tolerances, datums and fiducials, load envelope and evidence, with `fabrication_released` always false"
+defined_in = ["§31.12"]
+aliases = ["build packets"]
+
+[[term]]
+id = "campaign-design"
+term = "Campaign"
+sense = "design"
+kind = "concept"
+meaning = "A declared sequence of evaluations toward one design decision, with a budget and a report"
+defined_in = ["§28"]
+aliases = ["design campaign", "design campaigns"]
+
+[[term]]
+id = "campaign-qualification"
+term = "Campaign"
+sense = "qualification"
+kind = "concept"
+meaning = "A set of confirmation requests that share a claim family, a sealed world family and a total error budget α"
+defined_in = ["§24.13"]
+aliases = ["qualification campaign", "qualification campaigns"]
+
+[[term]]
+id = "campaign-quotienting"
+term = "Campaign quotienting"
+kind = "concept"
+meaning = "Evaluating one canonical representative per Γ_obs orbit and per mission-observable class"
+defined_in = ["§17.11"]
+constructs = ["C-22"]
+
+[[term]]
+id = "canonical-form"
+term = "Canonical form"
+kind = "concept"
+meaning = "A design written as its dimensionless groups after division by its own scales m₀, ℓ₀ and t₀"
+constructs = ["C-21"]
+aliases = ["canonical forms"]
+
+[[term]]
+id = "capability-scope"
+term = "Capability scope"
+kind = "concept"
+meaning = "A named permission attached to a session, such as `qual:admin` or `qual:run`"
+defined_in = ["§32.13", "§37.5"]
+aliases = ["capability scopes"]
+
+[[term]]
+id = "capacity-bias"
+term = "Capacity bias"
+kind = "concept"
+meaning = "The bias introduced when contact-capacity overflow removes worlds from one arm of a comparison; such a verdict is labelled `capacity-biased`"
+defined_in = ["§18.11"]
+
+[[term]]
+id = "card"
+term = "Card"
+kind = "record"
+meaning = "Immutable, content-addressed data about a real or generic part, with provenance per field: `.fcard` kinds actuator, battery, transmission, interface, material, optical, sensor, payload"
+defined_in = ["§15.3"]
+aliases = ["cards"]
+
+[[term]]
+id = "cascade"
+term = "Cascade"
+kind = "concept"
+meaning = "The six-stage co-design sequence: deduplicate and check, reuse and synthesize, screen, race, rank robustness, qualify"
+defined_in = ["§28.11"]
+
+[[term]]
+id = "causal-policy"
+term = "Causal policy"
+kind = "concept"
+meaning = "A map from the history of arrived packets to commands; the policy class Π_Y of a mission query"
+defined_in = ["§20.15"]
+constructs = ["C-19"]
+aliases = ["causal policies"]
+
+[[term]]
+id = "cayley-map"
+term = "Cayley map"
+kind = "concept"
+meaning = "The rational retraction cay(x) = (I − x/2)⁻¹(I + x/2)"
+constructs = ["C-05"]
+design_values = true
+
+[[term]]
+id = "ceiling"
+term = "Ceiling"
+kind = "quantity"
+meaning = "The most a mechanism could gain, stated before any speed test"
+constructs = ["D-10"]
+aliases = ["ceilings"]
+
+[[term]]
+id = "cell-clearance"
+term = "Cell"
+sense = "clearance"
+kind = "concept"
+meaning = "A cube of the (x, y, ψ) grid of a clearance complex, with two one-sided clearances"
+defined_in = ["§19.11"]
+aliases = ["clearance cell", "clearance cells"]
+
+[[term]]
+id = "cell-mission"
+term = "Cell"
+sense = "mission"
+kind = "concept"
+meaning = "A box of a design family's parameter space that carries one verdict and one certificate"
+defined_in = ["§25.3"]
+aliases = ["mission cell", "mission cells"]
+
+[[term]]
+id = "cell-reality"
+term = "Cell"
+sense = "reality"
+kind = "concept"
+meaning = "The scope of a Reality result: physical units, controller and firmware, surface, task family and envelope of conditions"
+defined_in = ["§30.5"]
+aliases = ["reality cell", "reality cells"]
+
+[[term]]
+id = "certificate-bundle"
+term = "Certificate bundle"
+kind = "record"
+meaning = "The portable `.frobcert` file that carries statements, proof objects and receipts for `frob-verify`"
+defined_in = ["§12.4"]
+aliases = ["certificate bundles"]
+
+[[term]]
+id = "certified"
+term = "Certified"
+kind = "class"
+meaning = "The evidence class of an instance-level statement accepted by a checker with an offline-verifiable certificate"
+defined_in = ["§12.2"]
+
+[[term]]
+id = "chronicle"
+term = "Chronicle"
+kind = "subsystem"
+meaning = "The subsystem that owns telemetry, replay, forks, ledgers and the artifact graph"
+defined_in = ["§29"]
+
+[[term]]
+id = "chunk"
+term = "Chunk"
+kind = "record"
+meaning = "The unit of published telemetry, written once and addressed by key"
+defined_in = ["§29.4"]
+aliases = ["chunks"]
+
+[[term]]
+id = "claim"
+term = "Claim"
+kind = "class"
+meaning = "One of seven kinds that are never conflated: Proof, Known answer, Parity, Fidelity, Design comparison, Reality, Performance"
+defined_in = ["§8.1"]
+aliases = ["claims"]
+
+[[term]]
+id = "claim-product"
+term = "Claim product"
+kind = "concept"
+meaning = "The type of a result that rests on two claims; its class is the weakest input's and nothing converts it into a proof"
+defined_in = ["§8.2", "§12.2"]
+aliases = ["claim products"]
+
+[[term]]
+id = "clearance-complex"
+term = "Clearance complex"
+kind = "record"
+meaning = "The pair of cubical complexes 𝒞_in ⊆ 𝒞_free ⊆ 𝒞_out of a planar base in one fixture mode, stored as `.fclear`"
+defined_in = ["§19.11"]
+constructs = ["C-33"]
+aliases = ["clearance complexes"]
+
+[[term]]
+id = "clock-contract"
+term = "Clock contract"
+kind = "record"
+meaning = "A task's declaration of rational periods, phases, the seven instants and the rule for intra-step events"
+defined_in = ["§20.4"]
+aliases = ["clock contracts"]
+
+[[term]]
+id = "cohort"
+term = "Cohort"
+kind = "concept"
+meaning = "A set of model slots and worlds running under one step plan"
+defined_in = ["§17.4"]
+aliases = ["cohorts"]
+
+[[term]]
+id = "cold-run"
+term = "Cold run"
+printed_term = "Cold run, warm campaign"
+kind = "concept"
+meaning = "A cold run includes authoring the environment and the design domain; a warm campaign runs a declared sequence of amendments with reusable inputs"
+defined_in = ["§2.1"]
+aliases = ["warm campaign", "cold runs", "warm campaigns"]
+
+[[term]]
+id = "commit-fence"
+term = "Commit fence"
+kind = "concept"
+meaning = "The rule that readers see only state at a committed `commit_epoch`; a candidate interval becomes visible in one step"
+defined_in = ["§16.5"]
+aliases = ["commit fences"]
+
+[[term]]
+id = "committed-frontier"
+term = "Committed frontier"
+kind = "concept"
+meaning = "The contiguous prefix of published chunks to which a paginated query is pinned"
+defined_in = ["§29.4", "§32.8"]
+aliases = ["committed frontiers"]
+
+[[term]]
+id = "compute-envelope"
+term = "Compute envelope"
+kind = "class"
+meaning = "An owner-approved resource class E0 to E3 for a run; E0 is 16 GiB, 8 cores, one hour, one device"
+defined_in = ["§36.14"]
+aliases = ["compute envelopes"]
+design_values = true
+
+[[term]]
+id = "confirmation-world"
+term = "Confirmation world"
+kind = "concept"
+meaning = "A world from a sealed cluster drawn fresh for one qualification request and unreadable by discovery until the campaign closes"
+defined_in = ["§24.13"]
+aliases = ["confirmation worlds"]
+
+[[term]]
+id = "conformal-margin"
+term = "Conformal margin"
+kind = "quantity"
+meaning = "q̂, the ⌈(n + 1)·(1 − α)⌉-th smallest audit residual between two rungs or tiers"
+defined_in = ["§28.9"]
+constructs = ["C-26"]
+aliases = ["conformal margins"]
+design_values = true
+
+[[term]]
+id = "construction"
+term = "Construction"
+kind = "concept"
+meaning = "A mathematical object of the plan with its test, honest limits, tier and, for [F] and [M], pilot and ceiling: C-01 to C-40"
+defined_in = ["§10"]
+aliases = ["constructions"]
+
+[[term]]
+id = "contact-capacity"
+term = "Contact capacity"
+kind = "quantity"
+meaning = "The fixed maximum number of contacts per world in a shape class"
+defined_in = ["§16.6", "§18.11"]
+
+[[term]]
+id = "contact-law"
+term = "Contact law"
+kind = "class"
+meaning = "A named law of the contact solve: CL-1 compliant default, CL-2 Hunt–Crossley, CL-M import mapping, CL-H hard contact"
+defined_in = ["§18.5"]
+aliases = ["contact laws"]
+
+[[term]]
+id = "controller-arm"
+term = "Controller arm"
+kind = "concept"
+meaning = "The declaration, in a comparison of designs, of whether the controller is shared, retuned with equal resources, or inherited"
+defined_in = ["§24.12"]
+aliases = ["controller arms"]
+
+[[term]]
+id = "convergence-gate"
+term = "Convergence gate"
+kind = "concept"
+meaning = "A `GATE-*` row: one claim, one test, one numeric threshold and one milestone"
+defined_in = ["§40"]
+aliases = ["convergence gates"]
+
+[[term]]
+id = "cortex"
+term = "Cortex"
+kind = "subsystem"
+meaning = "The subsystem that owns the gym, learning, family policies and inheritance"
+defined_in = ["§23"]
+
+[[term]]
+id = "cosserat-rod"
+term = "Cosserat rod"
+kind = "concept"
+meaning = "A one-dimensional elastic body with a frame per cross-section; the [M] model of cables and cords inside a coupled island"
+defined_in = ["§19.10"]
+aliases = ["Cosserat rods"]
+
+[[term]]
+id = "counterexample"
+term = "Counterexample"
+kind = "concept"
+meaning = "The smallest hand-checkable case that breaks a plausible shortcut; a permanent negative control"
+defined_in = ["Appendix N"]
+constructs = ["D-9"]
+aliases = ["counterexamples"]
+
+[[term]]
+id = "coupled-island"
+term = "Coupled island"
+kind = "concept"
+meaning = "A free-surface fluid, cloth or rod solver that runs beside one world on the CPU referee, for finalists only and behind a flag"
+defined_in = ["§19.10"]
+aliases = ["coupled islands"]
+
+[[term]]
+id = "crossover-reuse-count"
+term = "Crossover reuse count"
+kind = "quantity"
+meaning = "The number of amendments after which one-time authoring has paid for itself in a warm campaign"
+defined_in = ["§2.1"]
+
+[[term]]
 id = "d0-to-d4"
 term = "D0 to D4"
 kind = "class"

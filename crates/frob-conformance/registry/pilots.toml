@@ -1039,13 +1039,26 @@ bead = "N14b-15"
 work_package = "WP-38"
 milestone = "M3"
 gated_beads = ["N14b-13"]
-protocol = { path = "docs/pilots/skel-stage8-alias.md", blake3 = "", frozen = "", ledger_seq = "" }
+protocol = { path = "docs/pilots/skel-stage8-alias.md", blake3 = "blake3:77a12a220702716352bd2f443fc0fe3388ce138581b1e3baedd727e9239c77c6", frozen = "2026-12-03", ledger_seq = "0001" }
 falsifier = "1 or more enumerated policies that succeed in both worlds of a returned alias witness on the beacon or left-or-right payload fixtures"
 ceiling = { statement = "removes missions that no policy can solve on the given sensors; the gain is the training not spent on them", value = "training avoided on unsolvable aliased missions", basis = "§14.15 Frontier table and §14.11: alias witness terminates futile policy search before training" }
 fallback = { ships = "stage 8 becomes an advisory report built on sensor coverage and refuses nothing", tier = "S", kill_gate = "KILL-SKEL-ALIAS" }
 cost = { cpu_core_h = "2", gpu_h = "0", wall_h = "4", envelope = "E0" }
 tool = { name = "scripts/pilots/stage8_alias.sh", pin = "N14b-15", site = "host" }
-status = "registered"
+status = "falsifier-rejected"
+
+[[pilot.result]]
+date = "2026-12-03"
+ledger_seq = "0002"
+protocol_blake3 = "blake3:77a12a220702716352bd2f443fc0fe3388ce138581b1e3baedd727e9239c77c6"
+site = "host"
+environment = "Darwin-arm64; CPython 3.15.0; exact fractions.Fraction causal policy-tree enumeration"
+commands = ["scripts/pilots/stage8_alias.sh --mutant none --out receipts/pilots/04a4b9a117ce22eab030e24ab235495898c25a5a0e9119d5e70f8af7207d510e.json"]
+values = [{ name = "beacon_info_matrix_identity", observed = "true", expected = "true", kind = "known-answer" }, { name = "beacon_dist_a_b3", observed = "1", expected = "1", kind = "known-answer" }, { name = "beacon_dist_b_b3", observed = "3", expected = "3", kind = "known-answer" }, { name = "c1_beacons_two_no_probe", observed = "alias", expected = "alias", kind = "hand-prediction" }, { name = "c2_beacons_third_err_0.4", observed = "no-alias", expected = "no-alias", kind = "hand-prediction" }, { name = "c3_beacons_third_err_1.5", observed = "alias", expected = "alias", kind = "hand-prediction" }, { name = "c4_payload_forward_only", observed = "alias", expected = "alias", kind = "hand-prediction" }, { name = "c4_payload_forward_only_bayes", observed = "1/2", expected = "1/2", kind = "known-answer" }, { name = "c5_payload_rotate_probe", observed = "aliased-passive", expected = "aliased-passive", kind = "hand-prediction" }, { name = "c6_binary_1_tv", observed = "1/2", expected = "1/2", kind = "known-answer" }, { name = "c6_binary_1_bayes", observed = "3/4", expected = "3/4", kind = "known-answer" }, { name = "c7_binary_3_tv", observed = "11/16", expected = "11/16", kind = "known-answer" }, { name = "c7_binary_3_bayes", observed = "27/32", expected = "27/32", kind = "known-answer" }, { name = "c8_binary_5_tv", observed = "203/256", expected = "203/256", kind = "known-answer" }, { name = "c8_binary_5_bayes", observed = "459/512", expected = "459/512", kind = "known-answer" }, { name = "c8_binary_7_tv", observed = "1759/2048", expected = "1759/2048", kind = "known-answer" }, { name = "c8_binary_7_bayes", observed = "3807/4096", expected = "3807/4096", kind = "known-answer" }, { name = "c9_shared_error_bayes_k7", observed = "3/4", expected = "3/4", kind = "known-answer" }, { name = "missed_aliases", observed = "0", expected = "0", kind = "count" }, { name = "falsifier_violations", observed = "0", expected = "0", kind = "falsifier-check" }]
+verdict = "falsifier-rejected"
+limits = ["No physics simulator or rigid-body dynamics.", "No sensor pipeline or raycasting (exact finite discrete/interval observation models only).", "No clocks, timing jitter, scheduling, or sensor latency.", "No continuous world family search (two worlds per fixture only).", "Randomized policies are covered via the exact Le Cam / Bayes bound (no randomized policy beats the best deterministic policy against a fixed prior).", "No production workspace code (frob-analyze stage 8 observation-alias engine and refusal 120 deferred to N14b-13 and BD-244)."]
+receipt = "blake3:04a4b9a117ce22eab030e24ab235495898c25a5a0e9119d5e70f8af7207d510e"
+synthetic = true
 
 [[pilot]]
 id = "PILOT-SKEL-05"

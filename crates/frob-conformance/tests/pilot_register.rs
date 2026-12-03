@@ -3323,3 +3323,162 @@ fn skel_stage7_hand_table_and_brute_force() {
         "false"
     );
 }
+
+// ===========================================================================
+// N14b-15: PILOT-SKEL-04 preflight stage 8 observation-alias search pilot
+// ===========================================================================
+
+#[test]
+fn skel_stage8_pilot_row_complete_and_fundable() {
+    let root = workspace_root();
+    let reg = load_register(&root).expect("load live pilots.toml");
+    let gates = GateRegistry::load(&root).expect("load live registries/gates.toml");
+    let ws = WorkspacePackages::load(&root);
+
+    let rec = reg
+        .pilots
+        .iter()
+        .find(|p| p.id == "PILOT-SKEL-04")
+        .expect("PILOT-SKEL-04 must exist in pilots.toml");
+    assert_eq!(rec.bead, "N14b-15");
+    assert_eq!(rec.tier, PilotTier::F);
+    assert_eq!(rec.fallback.kill_gate, "KILL-SKEL-ALIAS");
+    assert!(gates.is_kill_gate("KILL-SKEL-ALIAS"));
+
+    let proto_bytes = fs::read(root.join(&rec.protocol.path)).expect("read stage8 protocol");
+    let expected_hex = rec
+        .protocol
+        .blake3
+        .strip_prefix("blake3:")
+        .unwrap_or(&rec.protocol.blake3);
+    assert_eq!(hash_blob(&proto_bytes).to_hex(), expected_hex);
+
+    assert_eq!(rec.results.len(), 1);
+    let res = &rec.results[0];
+    assert_eq!(res.protocol_blake3, rec.protocol.blake3);
+    assert!(res.date >= rec.protocol.frozen);
+    let reg_seq: u64 = rec.protocol.ledger_seq.trim().parse().expect("reg seq");
+    let res_seq: u64 = res
+        .ledger_seq
+        .as_deref()
+        .expect("res seq")
+        .trim()
+        .parse()
+        .expect("res seq int");
+    assert!(res_seq > reg_seq);
+
+    let rcpt_hex = res.receipt.strip_prefix("blake3:").unwrap_or(&res.receipt);
+    let rcpt_bytes = fs::read(root.join(format!("receipts/pilots/{rcpt_hex}.json")))
+        .expect("read committed stage8 receipt");
+    assert_eq!(hash_blob(&rcpt_bytes).to_hex(), rcpt_hex);
+
+    // Explicit scope-limit disclosures required by N14b-15 AC4.
+    let limits_joined = res.limits.join(" ").to_ascii_lowercase();
+    for needle in [
+        "simulator",
+        "sensor pipeline",
+        "clocks",
+        "latency",
+        "continuous world family",
+        "two worlds per fixture",
+    ] {
+        assert!(
+            limits_joined.contains(needle),
+            "PILOT-SKEL-04 limits must disclose omission of `{needle}`, got {:?}",
+            res.limits
+        );
+    }
+
+    // With PILOT-SKEL-04 falsifier-rejected + KILL-SKEL-ALIAS registered, N14b-13 is Fundable.
+    let funding = fundable_bead_in(&reg, "N14b-13", None, Some(&gates), Some(&root), None, &ws);
+    assert!(
+        funding.fundable,
+        "PILOT-SKEL-04 passing must make N14b-13 Fundable, got {funding:?}"
+    );
+}
+
+#[test]
+fn skel_stage8_nine_predictions_and_exact_rationals() {
+    let root = workspace_root();
+    let reg = load_register(&root).expect("load live pilots.toml");
+    let rec = reg
+        .pilots
+        .iter()
+        .find(|p| p.id == "PILOT-SKEL-04")
+        .expect("PILOT-SKEL-04 present");
+    let res = rec.results.first().expect("PILOT-SKEL-04 result present");
+
+    // Beacon known answers (KA-274): info matrix = I_2, distances 1 and 3 to third beacon.
+    assert_eq!(
+        find_result_value(res, "beacon_info_matrix_identity").observed,
+        "true"
+    );
+    assert_eq!(find_result_value(res, "beacon_dist_a_b3").observed, "1");
+    assert_eq!(find_result_value(res, "beacon_dist_b_b3").observed, "3");
+
+    // Predictions 1..5: deterministic beacon & payload labels.
+    assert_eq!(
+        find_result_value(res, "c1_beacons_two_no_probe").observed,
+        "alias"
+    );
+    assert_eq!(
+        find_result_value(res, "c2_beacons_third_err_0.4").observed,
+        "no-alias"
+    );
+    assert_eq!(
+        find_result_value(res, "c3_beacons_third_err_1.5").observed,
+        "alias"
+    );
+    assert_eq!(
+        find_result_value(res, "c4_payload_forward_only").observed,
+        "alias"
+    );
+    assert!(rational_eq(
+        parse_exact_rational(&find_result_value(res, "c4_payload_forward_only_bayes").observed),
+        (1, 2)
+    ));
+    assert_eq!(
+        find_result_value(res, "c5_payload_rotate_probe").observed,
+        "aliased-passive"
+    );
+
+    // Predictions 6..9: exact rational TV and Bayes bounds (KA-275).
+    assert!(rational_eq(
+        parse_exact_rational(&find_result_value(res, "c6_binary_1_tv").observed),
+        (1, 2)
+    ));
+    assert!(rational_eq(
+        parse_exact_rational(&find_result_value(res, "c6_binary_1_bayes").observed),
+        (3, 4)
+    ));
+    assert!(rational_eq(
+        parse_exact_rational(&find_result_value(res, "c7_binary_3_tv").observed),
+        (11, 16)
+    ));
+    assert!(rational_eq(
+        parse_exact_rational(&find_result_value(res, "c7_binary_3_bayes").observed),
+        (27, 32)
+    ));
+    assert!(rational_eq(
+        parse_exact_rational(&find_result_value(res, "c8_binary_5_tv").observed),
+        (203, 256)
+    ));
+    assert!(rational_eq(
+        parse_exact_rational(&find_result_value(res, "c8_binary_5_bayes").observed),
+        (459, 512)
+    ));
+    assert!(rational_eq(
+        parse_exact_rational(&find_result_value(res, "c8_binary_7_tv").observed),
+        (1759, 2048)
+    ));
+    assert!(rational_eq(
+        parse_exact_rational(&find_result_value(res, "c8_binary_7_bayes").observed),
+        (3807, 4096)
+    ));
+    assert!(rational_eq(
+        parse_exact_rational(&find_result_value(res, "c9_shared_error_bayes_k7").observed),
+        (3, 4)
+    ));
+    assert_eq!(find_result_value(res, "missed_aliases").observed, "0");
+    assert_eq!(find_result_value(res, "falsifier_violations").observed, "0");
+}

@@ -1,0 +1,837 @@
+{
+  "all_predictions_match": true,
+  "bead": "N14b-15",
+  "cases": [
+    {
+      "best_equal_prior_success": "1/2",
+      "best_joint_success": "0/1",
+      "best_success_world_1": "1/1",
+      "best_success_world_2": "1/1",
+      "case_id": "C1_beacons_two_no_probe",
+      "defeating_policy": null,
+      "description": "Beacons at (-1,0),(1,0); World A=(0,1) vs B=(0,-1); no probe",
+      "details": {
+        "third_beacon": false
+      },
+      "falsifier_tripped": false,
+      "fixture": "beacons",
+      "matches_prediction": true,
+      "missed_alias": false,
+      "policies_enumerated": 2,
+      "prediction": "alias",
+      "rule_label": "alias",
+      "wall_s": 6.1e-05,
+      "witness": {
+        "shared_transcript": "b12_sqrt2",
+        "world_1": "A",
+        "world_2": "B"
+      }
+    },
+    {
+      "best_equal_prior_success": "1/1",
+      "best_joint_success": "1/1",
+      "best_success_world_1": "1/1",
+      "best_success_world_2": "1/1",
+      "case_id": "C2_beacons_third_err_0.4",
+      "defeating_policy": null,
+      "description": "Third beacon at (0,2), range error 0.4 (< 1)",
+      "details": {
+        "interval_a": [
+          "3/5",
+          "7/5"
+        ],
+        "interval_b": [
+          "13/5",
+          "17/5"
+        ],
+        "intervals_overlap": false,
+        "overlap_band": null,
+        "range_error": "2/5",
+        "third_beacon": true
+      },
+      "falsifier_tripped": false,
+      "fixture": "beacons",
+      "matches_prediction": true,
+      "missed_alias": false,
+      "policies_enumerated": 4,
+      "prediction": "no-alias",
+      "rule_label": "no-alias",
+      "wall_s": 2.7e-05,
+      "witness": null
+    },
+    {
+      "best_equal_prior_success": "1/2",
+      "best_joint_success": "0/1",
+      "best_success_world_1": "1/1",
+      "best_success_world_2": "1/1",
+      "case_id": "C3_beacons_third_err_1.5",
+      "defeating_policy": null,
+      "description": "Third beacon at (0,2), range error 1.5 (>= 1, intervals overlap)",
+      "details": {
+        "interval_a": [
+          "-1/2",
+          "5/2"
+        ],
+        "interval_b": [
+          "3/2",
+          "9/2"
+        ],
+        "intervals_overlap": true,
+        "overlap_band": [
+          "3/2",
+          "5/2"
+        ],
+        "range_error": "3/2",
+        "third_beacon": true
+      },
+      "falsifier_tripped": false,
+      "fixture": "beacons",
+      "matches_prediction": true,
+      "missed_alias": false,
+      "policies_enumerated": 8,
+      "prediction": "alias",
+      "rule_label": "alias",
+      "wall_s": 5.9e-05,
+      "witness": {
+        "shared_transcript": "b3_overlap",
+        "world_1": "A",
+        "world_2": "B"
+      }
+    },
+    {
+      "best_equal_prior_success": "1/2",
+      "best_joint_success": "0/1",
+      "best_success_world_1": "1/1",
+      "best_success_world_2": "1/1",
+      "case_id": "C4_payload_forward_only",
+      "defeating_policy": null,
+      "description": "Payload left vs right, forward range sensor only, no probe",
+      "details": {
+        "allow_rotate_probe": false,
+        "mutant": "none",
+        "passive_obs": {
+          "L": "forward_clear",
+          "R": "forward_clear"
+        },
+        "side_sensor": false
+      },
+      "falsifier_tripped": false,
+      "fixture": "payload",
+      "matches_prediction": true,
+      "missed_alias": false,
+      "policies_enumerated": 2,
+      "prediction": "alias",
+      "rule_label": "alias",
+      "wall_s": 1.3e-05,
+      "witness": {
+        "shared_transcript": "forward_clear",
+        "world_1": "L",
+        "world_2": "R"
+      }
+    },
+    {
+      "best_equal_prior_success": "1/1",
+      "best_joint_success": "1/1",
+      "best_success_world_1": "1/1",
+      "best_success_world_2": "1/1",
+      "case_id": "C5_payload_rotate_probe",
+      "defeating_policy": null,
+      "description": "Payload left vs right, permitted probe 'rotate 90 deg and look'",
+      "details": {
+        "allow_rotate_probe": true,
+        "mutant": "none",
+        "passive_obs": {
+          "L": "forward_clear",
+          "R": "forward_clear"
+        },
+        "side_sensor": false
+      },
+      "falsifier_tripped": false,
+      "fixture": "payload",
+      "matches_prediction": true,
+      "missed_alias": false,
+      "policies_enumerated": 6,
+      "prediction": "aliased-passive",
+      "rule_label": "aliased-passive",
+      "wall_s": 2e-05,
+      "witness": {
+        "passive_shared_transcript": "forward_clear",
+        "separating_probe": "rotate_90_look",
+        "world_1": "L",
+        "world_2": "R"
+      }
+    },
+    {
+      "best_equal_prior_success": "1/1",
+      "best_joint_success": "1/1",
+      "best_success_world_1": "1/1",
+      "best_success_world_2": "1/1",
+      "case_id": "C5a_payload_side_sensor_control",
+      "defeating_policy": null,
+      "description": "Payload left vs right, side-looking sensor added (passive separation control)",
+      "details": {
+        "allow_rotate_probe": false,
+        "mutant": "none",
+        "passive_obs": {
+          "L": "side_left",
+          "R": "side_right"
+        },
+        "side_sensor": true
+      },
+      "falsifier_tripped": false,
+      "fixture": "payload",
+      "matches_prediction": true,
+      "missed_alias": false,
+      "policies_enumerated": 4,
+      "prediction": "no-alias",
+      "rule_label": "no-alias",
+      "wall_s": 1.2e-05,
+      "witness": null
+    },
+    {
+      "best_equal_prior_success": "3/4",
+      "best_joint_success": "0/1",
+      "best_success_world_1": "3/4",
+      "best_success_world_2": "3/4",
+      "case_id": "C6_payload_binary_1_read",
+      "defeating_policy": null,
+      "description": "Binary probe p=3/4, 1 read",
+      "details": {
+        "bayes_bound_exact": "3/4",
+        "count_dist_L": [
+          "1/4",
+          "3/4"
+        ],
+        "count_dist_R": [
+          "3/4",
+          "1/4"
+        ],
+        "enumeration_mode": "exhaustive_all_2^2_deterministic_history_policies",
+        "histories_evaluated": 2,
+        "k_reads": 1,
+        "majority_vote_exact": "3/4",
+        "probe_correct_prob": "3/4",
+        "shared_error_bit": false,
+        "tv_exact": "1/2"
+      },
+      "falsifier_tripped": false,
+      "fixture": "payload_noisy_probe",
+      "matches_prediction": true,
+      "missed_alias": false,
+      "policies_enumerated": 4,
+      "prediction": "TV=1/2, Bayes=3/4",
+      "rule_label": "noisy-bounded",
+      "wall_s": 6.3e-05,
+      "witness": null
+    },
+    {
+      "best_equal_prior_success": "27/32",
+      "best_joint_success": "0/1",
+      "best_success_world_1": "27/32",
+      "best_success_world_2": "27/32",
+      "case_id": "C7_payload_binary_3_indep",
+      "defeating_policy": null,
+      "description": "Binary probe p=3/4, 3 independent reads",
+      "details": {
+        "bayes_bound_exact": "27/32",
+        "count_dist_L": [
+          "1/64",
+          "9/64",
+          "27/64",
+          "27/64"
+        ],
+        "count_dist_R": [
+          "27/64",
+          "27/64",
+          "9/64",
+          "1/64"
+        ],
+        "enumeration_mode": "exhaustive_all_2^8_deterministic_history_policies",
+        "histories_evaluated": 8,
+        "k_reads": 3,
+        "majority_vote_exact": "27/32",
+        "probe_correct_prob": "3/4",
+        "shared_error_bit": false,
+        "tv_exact": "11/16"
+      },
+      "falsifier_tripped": false,
+      "fixture": "payload_noisy_probe",
+      "matches_prediction": true,
+      "missed_alias": false,
+      "policies_enumerated": 256,
+      "prediction": "TV=11/16, Bayes=27/32",
+      "rule_label": "noisy-bounded",
+      "wall_s": 0.000942,
+      "witness": null
+    },
+    {
+      "best_equal_prior_success": "459/512",
+      "best_joint_success": "0/1",
+      "best_success_world_1": "459/512",
+      "best_success_world_2": "459/512",
+      "case_id": "C8a_payload_binary_5_indep",
+      "defeating_policy": null,
+      "description": "Binary probe p=3/4, 5 independent reads",
+      "details": {
+        "bayes_bound_exact": "459/512",
+        "count_dist_L": [
+          "1/1024",
+          "15/1024",
+          "45/512",
+          "135/512",
+          "405/1024",
+          "243/1024"
+        ],
+        "count_dist_R": [
+          "243/1024",
+          "405/1024",
+          "135/512",
+          "45/512",
+          "15/1024",
+          "1/1024"
+        ],
+        "enumeration_mode": "exhaustive_all_2^6_count_policies_plus_all_32_history_bayes",
+        "histories_evaluated": 32,
+        "k_reads": 5,
+        "majority_vote_exact": "459/512",
+        "probe_correct_prob": "3/4",
+        "shared_error_bit": false,
+        "tv_exact": "203/256"
+      },
+      "falsifier_tripped": false,
+      "fixture": "payload_noisy_probe",
+      "matches_prediction": true,
+      "missed_alias": false,
+      "policies_enumerated": 64,
+      "prediction": "TV=203/256, Bayes=459/512",
+      "rule_label": "noisy-bounded",
+      "wall_s": 0.000357,
+      "witness": null
+    },
+    {
+      "best_equal_prior_success": "3807/4096",
+      "best_joint_success": "0/1",
+      "best_success_world_1": "3807/4096",
+      "best_success_world_2": "3807/4096",
+      "case_id": "C8b_payload_binary_7_indep",
+      "defeating_policy": null,
+      "description": "Binary probe p=3/4, 7 independent reads",
+      "details": {
+        "bayes_bound_exact": "3807/4096",
+        "count_dist_L": [
+          "1/16384",
+          "21/16384",
+          "189/16384",
+          "945/16384",
+          "2835/16384",
+          "5103/16384",
+          "5103/16384",
+          "2187/16384"
+        ],
+        "count_dist_R": [
+          "2187/16384",
+          "5103/16384",
+          "5103/16384",
+          "2835/16384",
+          "945/16384",
+          "189/16384",
+          "21/16384",
+          "1/16384"
+        ],
+        "enumeration_mode": "exhaustive_all_2^8_count_policies_plus_all_128_history_bayes",
+        "histories_evaluated": 128,
+        "k_reads": 7,
+        "majority_vote_exact": "3807/4096",
+        "probe_correct_prob": "3/4",
+        "shared_error_bit": false,
+        "tv_exact": "1759/2048"
+      },
+      "falsifier_tripped": false,
+      "fixture": "payload_noisy_probe",
+      "matches_prediction": true,
+      "missed_alias": false,
+      "policies_enumerated": 256,
+      "prediction": "TV=1759/2048, Bayes=3807/4096",
+      "rule_label": "noisy-bounded",
+      "wall_s": 0.001544,
+      "witness": null
+    },
+    {
+      "best_equal_prior_success": "3/4",
+      "best_joint_success": "0/1",
+      "best_success_world_1": "3/4",
+      "best_success_world_2": "3/4",
+      "case_id": "C9_payload_binary_shared_k1",
+      "defeating_policy": null,
+      "description": "Binary probe p=3/4, 1 reads sharing one error bit",
+      "details": {
+        "bayes_bound_exact": "3/4",
+        "count_dist_L": [
+          "1/4",
+          "3/4"
+        ],
+        "count_dist_R": [
+          "3/4",
+          "1/4"
+        ],
+        "enumeration_mode": "exhaustive_all_2^2_deterministic_history_policies",
+        "histories_evaluated": 2,
+        "k_reads": 1,
+        "majority_vote_exact": "3/4",
+        "probe_correct_prob": "3/4",
+        "shared_error_bit": true,
+        "tv_exact": "1/2"
+      },
+      "falsifier_tripped": false,
+      "fixture": "payload_noisy_probe",
+      "matches_prediction": true,
+      "missed_alias": false,
+      "policies_enumerated": 4,
+      "prediction": "TV=1/2, Bayes=3/4",
+      "rule_label": "noisy-bounded",
+      "wall_s": 2.5e-05,
+      "witness": null
+    },
+    {
+      "best_equal_prior_success": "3/4",
+      "best_joint_success": "0/1",
+      "best_success_world_1": "3/4",
+      "best_success_world_2": "3/4",
+      "case_id": "C9_payload_binary_shared_k3",
+      "defeating_policy": null,
+      "description": "Binary probe p=3/4, 3 reads sharing one error bit",
+      "details": {
+        "bayes_bound_exact": "3/4",
+        "count_dist_L": [
+          "1/4",
+          "0/1",
+          "0/1",
+          "3/4"
+        ],
+        "count_dist_R": [
+          "3/4",
+          "0/1",
+          "0/1",
+          "1/4"
+        ],
+        "enumeration_mode": "exhaustive_all_2^2_deterministic_history_policies",
+        "histories_evaluated": 8,
+        "k_reads": 3,
+        "majority_vote_exact": "3/4",
+        "probe_correct_prob": "3/4",
+        "shared_error_bit": true,
+        "tv_exact": "1/2"
+      },
+      "falsifier_tripped": false,
+      "fixture": "payload_noisy_probe",
+      "matches_prediction": true,
+      "missed_alias": false,
+      "policies_enumerated": 4,
+      "prediction": "TV=1/2, Bayes=3/4",
+      "rule_label": "noisy-bounded",
+      "wall_s": 4.1e-05,
+      "witness": null
+    },
+    {
+      "best_equal_prior_success": "3/4",
+      "best_joint_success": "0/1",
+      "best_success_world_1": "3/4",
+      "best_success_world_2": "3/4",
+      "case_id": "C9_payload_binary_shared_k5",
+      "defeating_policy": null,
+      "description": "Binary probe p=3/4, 5 reads sharing one error bit",
+      "details": {
+        "bayes_bound_exact": "3/4",
+        "count_dist_L": [
+          "1/4",
+          "0/1",
+          "0/1",
+          "0/1",
+          "0/1",
+          "3/4"
+        ],
+        "count_dist_R": [
+          "3/4",
+          "0/1",
+          "0/1",
+          "0/1",
+          "0/1",
+          "1/4"
+        ],
+        "enumeration_mode": "exhaustive_all_2^2_deterministic_history_policies",
+        "histories_evaluated": 32,
+        "k_reads": 5,
+        "majority_vote_exact": "3/4",
+        "probe_correct_prob": "3/4",
+        "shared_error_bit": true,
+        "tv_exact": "1/2"
+      },
+      "falsifier_tripped": false,
+      "fixture": "payload_noisy_probe",
+      "matches_prediction": true,
+      "missed_alias": false,
+      "policies_enumerated": 4,
+      "prediction": "TV=1/2, Bayes=3/4",
+      "rule_label": "noisy-bounded",
+      "wall_s": 0.000108,
+      "witness": null
+    },
+    {
+      "best_equal_prior_success": "3/4",
+      "best_joint_success": "0/1",
+      "best_success_world_1": "3/4",
+      "best_success_world_2": "3/4",
+      "case_id": "C9_payload_binary_shared_k7",
+      "defeating_policy": null,
+      "description": "Binary probe p=3/4, 7 reads sharing one error bit",
+      "details": {
+        "bayes_bound_exact": "3/4",
+        "count_dist_L": [
+          "1/4",
+          "0/1",
+          "0/1",
+          "0/1",
+          "0/1",
+          "0/1",
+          "0/1",
+          "3/4"
+        ],
+        "count_dist_R": [
+          "3/4",
+          "0/1",
+          "0/1",
+          "0/1",
+          "0/1",
+          "0/1",
+          "0/1",
+          "1/4"
+        ],
+        "enumeration_mode": "exhaustive_all_2^2_deterministic_history_policies",
+        "histories_evaluated": 128,
+        "k_reads": 7,
+        "majority_vote_exact": "3/4",
+        "probe_correct_prob": "3/4",
+        "shared_error_bit": true,
+        "tv_exact": "1/2"
+      },
+      "falsifier_tripped": false,
+      "fixture": "payload_noisy_probe",
+      "matches_prediction": true,
+      "missed_alias": false,
+      "policies_enumerated": 4,
+      "prediction": "TV=1/2, Bayes=3/4",
+      "rule_label": "noisy-bounded",
+      "wall_s": 0.000377,
+      "witness": null
+    }
+  ],
+  "falsifier_holds": false,
+  "falsifier_violations": [],
+  "hand_beacon_checks": {
+    "dist_sq_world_a_to_b1_b2": [
+      "2/1",
+      "2/1"
+    ],
+    "dist_sq_world_b_to_b1_b2": [
+      "2/1",
+      "2/1"
+    ],
+    "dist_world_a_to_b3": "1",
+    "dist_world_b_to_b3": "3",
+    "info_matrix_is_identity": true,
+    "info_matrix_world_a": [
+      [
+        "1/1",
+        "0/1"
+      ],
+      [
+        "0/1",
+        "1/1"
+      ]
+    ],
+    "info_matrix_world_b": [
+      [
+        "1/1",
+        "0/1"
+      ],
+      [
+        "0/1",
+        "1/1"
+      ]
+    ]
+  },
+  "limits": [
+    "No physics simulator or rigid-body dynamics.",
+    "No sensor pipeline or raycasting (exact finite discrete/interval observation models only).",
+    "No clocks, timing jitter, scheduling, or sensor latency.",
+    "No continuous world family search (two worlds per fixture only).",
+    "Randomized policies are covered via the exact Le Cam / Bayes bound (no randomized policy beats the best deterministic policy against a fixed prior).",
+    "No production workspace code (frob-analyze stage 8 observation-alias engine and refusal 120 deferred to N14b-13 and BD-244)."
+  ],
+  "missed_aliases": 0,
+  "mutant": "none",
+  "ndjson_log": [
+    {
+      "bead": "N14b-15",
+      "best_equal_prior_success": "1/2",
+      "best_joint_success": "0/1",
+      "best_success_world_1": "1/1",
+      "best_success_world_2": "1/1",
+      "case_id": "C1_beacons_two_no_probe",
+      "event": "case",
+      "falsifier_tripped": false,
+      "matches_prediction": true,
+      "mutant": "none",
+      "pilot_id": "PILOT-SKEL-04",
+      "policies_enumerated": 2,
+      "prediction": "alias",
+      "rule_label": "alias",
+      "wall_s": 6.1e-05
+    },
+    {
+      "bead": "N14b-15",
+      "best_equal_prior_success": "1/1",
+      "best_joint_success": "1/1",
+      "best_success_world_1": "1/1",
+      "best_success_world_2": "1/1",
+      "case_id": "C2_beacons_third_err_0.4",
+      "event": "case",
+      "falsifier_tripped": false,
+      "matches_prediction": true,
+      "mutant": "none",
+      "pilot_id": "PILOT-SKEL-04",
+      "policies_enumerated": 4,
+      "prediction": "no-alias",
+      "rule_label": "no-alias",
+      "wall_s": 2.7e-05
+    },
+    {
+      "bead": "N14b-15",
+      "best_equal_prior_success": "1/2",
+      "best_joint_success": "0/1",
+      "best_success_world_1": "1/1",
+      "best_success_world_2": "1/1",
+      "case_id": "C3_beacons_third_err_1.5",
+      "event": "case",
+      "falsifier_tripped": false,
+      "matches_prediction": true,
+      "mutant": "none",
+      "pilot_id": "PILOT-SKEL-04",
+      "policies_enumerated": 8,
+      "prediction": "alias",
+      "rule_label": "alias",
+      "wall_s": 5.9e-05
+    },
+    {
+      "bead": "N14b-15",
+      "best_equal_prior_success": "1/2",
+      "best_joint_success": "0/1",
+      "best_success_world_1": "1/1",
+      "best_success_world_2": "1/1",
+      "case_id": "C4_payload_forward_only",
+      "event": "case",
+      "falsifier_tripped": false,
+      "matches_prediction": true,
+      "mutant": "none",
+      "pilot_id": "PILOT-SKEL-04",
+      "policies_enumerated": 2,
+      "prediction": "alias",
+      "rule_label": "alias",
+      "wall_s": 1.3e-05
+    },
+    {
+      "bead": "N14b-15",
+      "best_equal_prior_success": "1/1",
+      "best_joint_success": "1/1",
+      "best_success_world_1": "1/1",
+      "best_success_world_2": "1/1",
+      "case_id": "C5_payload_rotate_probe",
+      "event": "case",
+      "falsifier_tripped": false,
+      "matches_prediction": true,
+      "mutant": "none",
+      "pilot_id": "PILOT-SKEL-04",
+      "policies_enumerated": 6,
+      "prediction": "aliased-passive",
+      "rule_label": "aliased-passive",
+      "wall_s": 2e-05
+    },
+    {
+      "bead": "N14b-15",
+      "best_equal_prior_success": "1/1",
+      "best_joint_success": "1/1",
+      "best_success_world_1": "1/1",
+      "best_success_world_2": "1/1",
+      "case_id": "C5a_payload_side_sensor_control",
+      "event": "case",
+      "falsifier_tripped": false,
+      "matches_prediction": true,
+      "mutant": "none",
+      "pilot_id": "PILOT-SKEL-04",
+      "policies_enumerated": 4,
+      "prediction": "no-alias",
+      "rule_label": "no-alias",
+      "wall_s": 1.2e-05
+    },
+    {
+      "bead": "N14b-15",
+      "best_equal_prior_success": "3/4",
+      "best_joint_success": "0/1",
+      "best_success_world_1": "3/4",
+      "best_success_world_2": "3/4",
+      "case_id": "C6_payload_binary_1_read",
+      "event": "case",
+      "falsifier_tripped": false,
+      "matches_prediction": true,
+      "mutant": "none",
+      "pilot_id": "PILOT-SKEL-04",
+      "policies_enumerated": 4,
+      "prediction": "TV=1/2, Bayes=3/4",
+      "rule_label": "noisy-bounded",
+      "wall_s": 6.3e-05
+    },
+    {
+      "bead": "N14b-15",
+      "best_equal_prior_success": "27/32",
+      "best_joint_success": "0/1",
+      "best_success_world_1": "27/32",
+      "best_success_world_2": "27/32",
+      "case_id": "C7_payload_binary_3_indep",
+      "event": "case",
+      "falsifier_tripped": false,
+      "matches_prediction": true,
+      "mutant": "none",
+      "pilot_id": "PILOT-SKEL-04",
+      "policies_enumerated": 256,
+      "prediction": "TV=11/16, Bayes=27/32",
+      "rule_label": "noisy-bounded",
+      "wall_s": 0.000942
+    },
+    {
+      "bead": "N14b-15",
+      "best_equal_prior_success": "459/512",
+      "best_joint_success": "0/1",
+      "best_success_world_1": "459/512",
+      "best_success_world_2": "459/512",
+      "case_id": "C8a_payload_binary_5_indep",
+      "event": "case",
+      "falsifier_tripped": false,
+      "matches_prediction": true,
+      "mutant": "none",
+      "pilot_id": "PILOT-SKEL-04",
+      "policies_enumerated": 64,
+      "prediction": "TV=203/256, Bayes=459/512",
+      "rule_label": "noisy-bounded",
+      "wall_s": 0.000357
+    },
+    {
+      "bead": "N14b-15",
+      "best_equal_prior_success": "3807/4096",
+      "best_joint_success": "0/1",
+      "best_success_world_1": "3807/4096",
+      "best_success_world_2": "3807/4096",
+      "case_id": "C8b_payload_binary_7_indep",
+      "event": "case",
+      "falsifier_tripped": false,
+      "matches_prediction": true,
+      "mutant": "none",
+      "pilot_id": "PILOT-SKEL-04",
+      "policies_enumerated": 256,
+      "prediction": "TV=1759/2048, Bayes=3807/4096",
+      "rule_label": "noisy-bounded",
+      "wall_s": 0.001544
+    },
+    {
+      "bead": "N14b-15",
+      "best_equal_prior_success": "3/4",
+      "best_joint_success": "0/1",
+      "best_success_world_1": "3/4",
+      "best_success_world_2": "3/4",
+      "case_id": "C9_payload_binary_shared_k1",
+      "event": "case",
+      "falsifier_tripped": false,
+      "matches_prediction": true,
+      "mutant": "none",
+      "pilot_id": "PILOT-SKEL-04",
+      "policies_enumerated": 4,
+      "prediction": "TV=1/2, Bayes=3/4",
+      "rule_label": "noisy-bounded",
+      "wall_s": 2.5e-05
+    },
+    {
+      "bead": "N14b-15",
+      "best_equal_prior_success": "3/4",
+      "best_joint_success": "0/1",
+      "best_success_world_1": "3/4",
+      "best_success_world_2": "3/4",
+      "case_id": "C9_payload_binary_shared_k3",
+      "event": "case",
+      "falsifier_tripped": false,
+      "matches_prediction": true,
+      "mutant": "none",
+      "pilot_id": "PILOT-SKEL-04",
+      "policies_enumerated": 4,
+      "prediction": "TV=1/2, Bayes=3/4",
+      "rule_label": "noisy-bounded",
+      "wall_s": 4.1e-05
+    },
+    {
+      "bead": "N14b-15",
+      "best_equal_prior_success": "3/4",
+      "best_joint_success": "0/1",
+      "best_success_world_1": "3/4",
+      "best_success_world_2": "3/4",
+      "case_id": "C9_payload_binary_shared_k5",
+      "event": "case",
+      "falsifier_tripped": false,
+      "matches_prediction": true,
+      "mutant": "none",
+      "pilot_id": "PILOT-SKEL-04",
+      "policies_enumerated": 4,
+      "prediction": "TV=1/2, Bayes=3/4",
+      "rule_label": "noisy-bounded",
+      "wall_s": 0.000108
+    },
+    {
+      "bead": "N14b-15",
+      "best_equal_prior_success": "3/4",
+      "best_joint_success": "0/1",
+      "best_success_world_1": "3/4",
+      "best_success_world_2": "3/4",
+      "case_id": "C9_payload_binary_shared_k7",
+      "event": "case",
+      "falsifier_tripped": false,
+      "matches_prediction": true,
+      "mutant": "none",
+      "pilot_id": "PILOT-SKEL-04",
+      "policies_enumerated": 4,
+      "prediction": "TV=1/2, Bayes=3/4",
+      "rule_label": "noisy-bounded",
+      "wall_s": 0.000377
+    },
+    {
+      "all_predictions_match": true,
+      "bead": "N14b-15",
+      "cases_evaluated": 14,
+      "event": "summary",
+      "falsifier_holds": false,
+      "missed_aliases": 0,
+      "mutant": "none",
+      "pilot_id": "PILOT-SKEL-04",
+      "protocol_blake3": "blake3:77a12a220702716352bd2f443fc0fe3388ce138581b1e3baedd727e9239c77c6",
+      "script_blake3": "blake3:b324f6b41f8266d15f0345177c540c271c5140408ef02c66602f20c4d0586ff3",
+      "verdict": "falsifier-rejected"
+    }
+  ],
+  "pilot_id": "PILOT-SKEL-04",
+  "protocol_blake3": "blake3:77a12a220702716352bd2f443fc0fe3388ce138581b1e3baedd727e9239c77c6",
+  "protocol_path": "docs/pilots/skel-stage8-alias.md",
+  "schema": "frob.pilot.receipt/1",
+  "script_blake3": "blake3:b324f6b41f8266d15f0345177c540c271c5140408ef02c66602f20c4d0586ff3",
+  "script_path": "tools/pilots/stage8_alias.py",
+  "tool": {
+    "arithmetic": "exact-fractions.Fraction",
+    "python": "3.15.0"
+  },
+  "verdict": "falsifier-rejected"
+}

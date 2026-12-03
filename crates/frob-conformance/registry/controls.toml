@@ -331,3 +331,195 @@ fixture = "fixtures/pilots/nc_0432_stance_passive_authority.toml"
 removed_check = "authority-model match and planar spring compatibility equation f_++ + f_-- = f_+- + f_-+"
 due = "M0"
 state = "runnable"
+
+[[control]]
+id = "NC-0433"
+seed = "GATE-HAB-01"
+gate = ["GATE-HAB-01"]
+kind = "planted-input"
+target = "N19a-42:hab-01-halved-brick-bound"
+defect = "compiled brick metadata halves per-brick error bound (epsilon_chart + epsilon_tri + dq/2) so surface error exceeds recorded bound"
+expect = "GATE-HAB-01 surface verification detects sample error exceeding brick bound and fails"
+fixture = "fixtures/habitat/nc_0433_hab_01_halved_bound.toml"
+due = "M2"
+state = "obligation"
+
+[[control]]
+id = "NC-0434"
+seed = "GATE-HAB-02"
+gate = ["GATE-HAB-02"]
+kind = "planted-input"
+target = "N19a-45:hab-02-silent-resample-impossible"
+defect = "scene generator silently resamples impossible seeds instead of tagging impossible: intended within quota"
+expect = "GATE-HAB-02 generator check detects resampling / quota drift and fails"
+fixture = "fixtures/habitat/nc_0434_hab_02_silent_resample.toml"
+due = "M3"
+state = "obligation"
+
+[[control]]
+id = "NC-0435"
+seed = "GATE-HAB-03"
+gate = ["GATE-HAB-03"]
+kind = "planted-input"
+target = "N19c-07:hab-03-unwitnessed-scale-promoted"
+defect = "real-place ingest omits scale label / treats unobserved region as known free space with zero probe requests"
+expect = "GATE-HAB-03 ingest check rejects missing scale label or unobserved free-space claim"
+fixture = "fixtures/habitat/nc_0435_hab_03_unwitnessed_scale.toml"
+due = "M5"
+state = "obligation"
+
+[[control]]
+id = "NC-0436"
+seed = "GATE-HAB-04"
+gate = ["GATE-HAB-04"]
+kind = "planted-input"
+target = "N19a-43:hab-04-three-point-control-reflected-room"
+defect = "three-point acceptance control falsely accepts the reflected room fixture and classifies the 6 mm ambiguous case as known"
+expect = "GATE-HAB-04 acceptance suite catches reflected room acceptance and 6 mm non-unknown verdict"
+fixture = "fixtures/habitat/nc_0436_hab_04_three_point_control.toml"
+due = "M3"
+state = "obligation"
+
+[[control]]
+id = "NC-0437"
+seed = "GATE-HAB-05"
+gate = ["GATE-HAB-05"]
+kind = "planted-input"
+target = "N19a-44:hab-05-optics-coupled-friction"
+defect = "tile shader couples optical specular reflectivity directly into contact friction coefficient"
+expect = "GATE-HAB-05 four-state tile battery detects friction changing with optical sheen and fails"
+fixture = "fixtures/habitat/nc_0437_hab_05_optics_friction_coupled.toml"
+due = "M3"
+state = "obligation"
+
+[[control]]
+id = "NC-0438"
+seed = "GATE-HAB-06"
+gate = ["GATE-HAB-06"]
+kind = "planted-input"
+target = "N19b-06:hab-06-static-friction-substitutes-squeeze"
+defect = "scene consumer replaces film-friction squeeze law with static card coefficient ignoring R^4 scaling"
+expect = "GATE-HAB-06 squeeze-time check diverges >2% from analytic Stefan squeeze times and fails"
+fixture = "fixtures/habitat/nc_0438_hab_06_static_film_substitute.toml"
+due = "M3"
+state = "obligation"
+
+[[control]]
+id = "NC-0439"
+seed = "GATE-HAB-07"
+gate = ["GATE-HAB-07"]
+kind = "planted-input"
+target = "N19b-10:hab-07-non-conservative-advection"
+defect = "non-conservative film advection scheme drops mass conservation over 10^5 steps or leaks across world boundaries"
+expect = "GATE-HAB-07 volume residual exceeds 1e-6 and non-conservative control fails"
+fixture = "fixtures/habitat/nc_0439_hab_07_non_conservative_film.toml"
+due = "M6"
+state = "obligation"
+
+[[control]]
+id = "NC-0440"
+seed = "GATE-HAB-08"
+gate = ["GATE-HAB-08"]
+kind = "planted-input"
+target = "N19b-14:hab-08-rigid-ballast-pinned-rug"
+defect = "rigid-ballast substitute drops slosh frequency mode and pinned rug fails to slide in the castor case"
+expect = "GATE-HAB-08 slosh and proxy checks exceed 3% frequency / 2% sag tolerance or report pinned rug"
+fixture = "fixtures/habitat/nc_0440_hab_08_rigid_ballast_pinned_rug.toml"
+due = "M6"
+state = "obligation"
+
+[[control]]
+id = "NC-0441"
+seed = "GATE-HAB-09"
+gate = ["GATE-HAB-09"]
+kind = "planted-input"
+target = "N19b-16:hab-09-proxy-adequacy-omitted-failure"
+defect = "proxy adequacy report omits full-model failure mode from denominator so agreement ratio is inflated"
+expect = "GATE-HAB-09 pilot audit catches omitted denominator failures before KILL-LIVING reading"
+fixture = "fixtures/habitat/nc_0441_hab_09_omitted_failure_mode.toml"
+due = "M6"
+state = "obligation"
+
+[[control]]
+id = "NC-0442"
+seed = "GATE-HAB-10"
+gate = ["GATE-HAB-10"]
+kind = "planted-input"
+target = "N19b-35:hab-10-six-mutated-clearance-certificates"
+defect = "mutated clearance witness or impossibility cut certificate violates doorway bracket or brute-force grid check"
+expect = "GATE-HAB-10 offline checker rejects all six mutated certificates and catches false witness/cut"
+fixture = "fixtures/habitat/nc_0442_hab_10_mutated_clearance_certs.toml"
+due = "M3"
+state = "obligation"
+
+[[control]]
+id = "NC-0443"
+seed = "GATE-HAB-11"
+gate = ["GATE-HAB-11"]
+kind = "planted-input"
+target = "N19b-41:hab-11-policy-changed-under-retrofit"
+defect = "retrofit search silently mutates control policy identity instead of repairing building bottlenecks"
+expect = "GATE-HAB-11 retrofit comparison catches altered policy identity and fails"
+fixture = "fixtures/habitat/nc_0443_hab_11_mutated_policy_id.toml"
+due = "M4"
+state = "obligation"
+
+[[control]]
+id = "NC-0444"
+seed = "GATE-HAB-12"
+gate = ["GATE-HAB-12"]
+kind = "planted-input"
+target = "N19c-24:hab-12-world-bank-cap-overrun"
+defect = "world-bank admission bypasses resident memory cap or triggers scene recompilation on reset"
+expect = "GATE-HAB-12 memory admission check refuses cap overrun and catches reset recompilation"
+fixture = "fixtures/habitat/nc_0444_hab_12_bank_cap_overrun.toml"
+due = "M3"
+state = "obligation"
+
+[[control]]
+id = "NC-0445"
+seed = "GATE-HAB-13"
+gate = ["GATE-HAB-13"]
+kind = "planted-input"
+target = "N19c-17:hab-13-pooled-brick-hash-collision-drop"
+defect = "brick pool drops metadata bound from content key so distinct-bound bricks alias and diverge from dense field"
+expect = "GATE-HAB-13 bit-for-bit dense vs pooled comparison over 10^6 points detects mismatch and fails"
+fixture = "fixtures/habitat/nc_0445_hab_13_pooled_dense_mismatch.toml"
+due = "M2"
+state = "obligation"
+
+[[control]]
+id = "NC-0446"
+seed = "GATE-HAB-14"
+gate = ["GATE-HAB-14"]
+kind = "planted-input"
+target = "N19c-15:hab-14-planted-mirror-and-retrofit-leak"
+defect = "mirrored room layout and retrofit variant planted across train/eval split evade manifest hygiene check"
+expect = "GATE-HAB-14 hygiene checker refuses planted mirror and retrofit leakage across split"
+fixture = "fixtures/habitat/nc_0446_hab_14_mirror_split_leak.toml"
+due = "M3"
+state = "obligation"
+
+[[control]]
+id = "NC-0447"
+seed = "GATE-HAB-15"
+gate = ["GATE-HAB-15"]
+kind = "planted-input"
+target = "N19c-36:hab-15-stale-farfield-tile-reuse"
+defect = "far-field reuse omits one tile from dirty stencil cone causing tile digest divergence vs full replay"
+expect = "GATE-HAB-15 1,000-fork digest comparison catches stale reused tile and fails"
+fixture = "fixtures/habitat/nc_0447_hab_15_stale_tile_reuse.toml"
+due = "M6"
+state = "obligation"
+
+[[control]]
+id = "NC-0448"
+seed = "GATE-HAB-16"
+gate = ["GATE-HAB-16"]
+kind = "planted-input"
+target = "N19c-40:hab-16-local-param-sort-mutant"
+defect = "scaled-instance ray pick sorts local hit parameters instead of world distance so background beats foreground at 2 m"
+expect = "GATE-HAB-16 two-plane occlusion test detects background returned instead of 2 m foreground and fails"
+fixture = "fixtures/habitat/nc_0448_hab_16_local_param_sort.toml"
+due = "M2"
+state = "obligation"

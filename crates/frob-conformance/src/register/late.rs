@@ -158,6 +158,7 @@ const OWNER_CONFIRMED_TWO_CLAIM: &[(&str, Claim)] = &[
     ("GATE-REFLEX-11", Claim::Fidelity),
     ("GATE-ATEL-19", Claim::KnownAnswer),
     ("GATE-FOUNDRY-15", Claim::KnownAnswer),
+    ("GATE-HAB-15", Claim::DesignComparison),
 ];
 
 /// Late two-claim rows awaiting owner confirmation (`blocked` with `claim-reading: <bead>`).
@@ -166,7 +167,6 @@ const UNCONFIRMED_TWO_CLAIM: &[(&str, &str)] = &[
     ("GATE-KIN-10", "N16c-05"),
     ("GATE-KIN-11", "N16c-05"),
     ("GATE-KIN-12", "N16c-05"),
-    ("GATE-HAB-15", "N19c-29"),
     ("GATE-PHYLUM-09", "N17b-27"),
     ("GATE-ARENA-11", "N24c-25"),
     ("GATE-ARENA-14", "N24c-38"),

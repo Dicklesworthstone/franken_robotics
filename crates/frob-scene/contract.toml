@@ -1,4 +1,4 @@
-# Machine-readable crate contract for frob-scene (N19b-01, N34-08).
+# Machine-readable crate contract for frob-scene (N19b-01, N34-08, N19c-29).
 
 [crate]
 name = "frob-scene"
@@ -7,7 +7,24 @@ rank = 5
 plane = "compute"
 determinism = "D1"
 evidence = "Tested"
-gates = []
+gates = [
+  "GATE-HAB-01",
+  "GATE-HAB-02",
+  "GATE-HAB-03",
+  "GATE-HAB-04",
+  "GATE-HAB-05",
+  "GATE-HAB-06",
+  "GATE-HAB-07",
+  "GATE-HAB-08",
+  "GATE-HAB-09",
+  "GATE-HAB-10",
+  "GATE-HAB-11",
+  "GATE-HAB-12",
+  "GATE-HAB-13",
+  "GATE-HAB-14",
+  "GATE-HAB-15",
+  "GATE-HAB-16",
+]
 refusals = []
 
 [budgets]
@@ -24,3 +41,183 @@ halve-bound = { tier = "S", dev_only = true }
 clamp-on-encode = { tier = "S", dev_only = true }
 reverse-interp-order = { tier = "S", dev_only = true }
 ignore-neighbour-brick = { tier = "S", dev_only = true }
+
+# Habitat chapter (§19.19, §40.2, §40.4, §40.6, §40.8, §40.9) owner declarations
+# registered by N19c-29. Kill-gate owner declarations (`KILL-LIVING`..`KILL-FARFIELD`)
+# are written by each kill gate's deciding bead per N19c-29 §2 bullet 3.
+
+[[gate]]
+id = "GATE-HAB-01"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M2: host and batch-cpu", "M3: the device tiers"]
+threshold_numbers = ["1000000", "10", "1/100"]
+criterion = "Compiled field against source geometry: error at most half a fine voxel at 10⁶ surface samples and never above the recorded brick bound; analytic shapes compiled to bricks exact to the interpolation bound, and analytic overlays exact to round-off; quantization ripple on a resting 10 kg block at most 1% of weight on every tier"
+measured_by = ["N19a-42", "N19a-25", "BD-163", "N19a-14", "N19a-16", "N19a-17"]
+script = "scripts/e2e/brick_codec.sh"
+notes = "M2 part (host and batch-cpu): N19a-42; M3 part (device tiers): N19a-25."
+
+[[gate]]
+id = "GATE-HAB-02"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M3: whole"]
+threshold_numbers = ["1000", "0.05"]
+criterion = "For each archetype, 1,000 seeds yield valid scenes: all constraints satisfied, every scene tagged `witnessed`, `impossible` or `unresolved` for the nominal footprint, at most 5% `unresolved`, the share of `impossible: intended` within one percentage point of the family's quota, and no scene resampled. The same seed gives the same `SceneId` on Linux and macOS"
+measured_by = ["N19a-45", "BD-234", "N19a-26", "BD-225", "BD-226"]
+script = "scripts/e2e/habitat_gates_status.sh"
+notes = "M3 scene generator battery; cross-OS SceneId identity; linked to RISK-41."
+
+[[gate]]
+id = "GATE-HAB-03"
+role = "owner"
+claim = "reality"
+milestone_parts = ["M5: whole"]
+threshold_numbers = []
+criterion = "One real place ingested end to end, privately, with its scale label and unknown regions respected, and at least one probe request emitted for it. A place for which no capture exists is recorded as `no-claim`, not as a pass. [F]"
+measured_by = ["N19c-07", "BD-398", "N19c-02", "N19c-03", "N19c-04", "N19c-05"]
+script = "scripts/e2e/habitat_gates_status.sh"
+notes = "M5 Reality ingest; `no-claim` is a legitimate terminal status when no capture exists; read by KILL-INGEST."
+
+[[gate]]
+id = "GATE-HAB-04"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M3: whole"]
+threshold_numbers = ["100", "6"]
+criterion = "Scene acceptance: every acceptance fixture passes on 100 scenes per archetype; the reflected room is rejected and the three-point control accepts it; the 6 mm case returns `unknown`"
+measured_by = ["N19a-43", "BD-228"]
+script = "scripts/e2e/habitat_gates_status.sh"
+notes = "M3 acceptance suite; linked to RISK-41."
+
+[[gate]]
+id = "GATE-HAB-05"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M3: whole"]
+threshold_numbers = []
+criterion = "Separation of optics and friction: the four-state tile behaves as specified on every tier, bit for bit within the determinism class"
+measured_by = ["N19a-44", "BD-229"]
+script = "scripts/e2e/habitat_gates_status.sh"
+notes = "M3 four-state optics-vs-friction tile."
+
+[[gate]]
+id = "GATE-HAB-06"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M3: whole"]
+threshold_numbers = ["0.02"]
+criterion = "Film-friction law as scenes consume it (the law's own gate is GATE-TRAC-05): the three squeeze times within 2%; the R⁴ scaling; dry and thick-film limits recover the card coefficients"
+measured_by = ["N19b-06", "BD-230", "N19b-05"]
+script = "scripts/e2e/habitat_gates_status.sh"
+notes = "Precedence: film squeeze times are one fixture measured once against 2% for both GATE-TRAC-05 and GATE-HAB-06; linked to BET-36."
+
+[[gate]]
+id = "GATE-HAB-07"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M6: whole"]
+threshold_numbers = ["1/1000000", "100000", "0.02", "1/8", "1000000"]
+criterion = "Advected film [F]: relative volume residual at most 10⁻⁶ over 10⁵ steps with pickup and redeposition; spreading exponent within 2% of 1/8; the non-conservative control fails; no cross-world leak in 10⁶ world-episodes"
+measured_by = ["N19b-10", "BD-413"]
+script = "scripts/e2e/habitat_gates_status.sh"
+notes = "Precedence: governed by KILL-ADVECT (not Traction's KILL-FILM); linked to BET-36."
+
+[[gate]]
+id = "GATE-HAB-08"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M6: whole"]
+threshold_numbers = ["0.03", "0.02", "20"]
+criterion = "Slosh and proxies [F]: first-mode frequency within 3% at three fill depths; catenary sag within 2% at 20 links; the free-slab rug slides in the castor case"
+measured_by = ["N19b-14", "N19b-18", "BD-414", "BD-415"]
+script = "scripts/e2e/habitat_gates_status.sh"
+notes = "Round-4 note 1 decision (N19c-29): single M6 part stands following N29b-06 precedent; N19b-14 (slosh) and N19b-18 (proxies) each record whole-gate tier runs (later in force), while KILL-SLOSH uses scoped clause propagation (`clause:frequency`) under N40-03."
+
+[[gate]]
+id = "GATE-HAB-09"
+role = "owner"
+claim = "fidelity"
+milestone_parts = ["M6: before the island work package"]
+threshold_numbers = []
+criterion = "Proxy adequacy: the pilot is run and its number recorded; this gate reports, and KILL-LIVING decides"
+measured_by = ["N19b-16"]
+script = "scripts/e2e/habitat_gates_status.sh"
+notes = "Precedence: 'before the island work package' is read as M6; feeds KILL-LIVING."
+
+[[gate]]
+id = "GATE-HAB-10"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M3: whole"]
+threshold_numbers = ["100"]
+criterion = "Clearance complexes [F]: the corridor closed form is bracketed by witness and cut within the refined band on 100 (a, b) pairs; zero false witnesses and zero false cuts on the seven archetype fixtures against a brute-force grid at four times the resolution; the checker accepts every emitted certificate and rejects six mutated ones"
+measured_by = ["N19b-35", "BD-233"]
+script = "scripts/e2e/habitat_gates_status.sh"
+notes = "M3 clearance complexes; read by KILL-FCLEAR."
+
+[[gate]]
+id = "GATE-HAB-11"
+role = "owner"
+claim = "design-comparison"
+milestone_parts = ["M4: whole"]
+threshold_numbers = ["20"]
+criterion = "Retrofit [F]: three planted bottlenecks (a 20 mm threshold, a closer above push capability, an unmarked glass door) are repaired by the expected kits with the policy identity unchanged; the wheel-and-ramp closed form is reproduced by both arms"
+measured_by = ["N19b-41", "BD-369"]
+script = "scripts/e2e/habitat_gates_status.sh"
+notes = "Precedence: register moved GATE-HAB-11 to M4 with the retrofit catalog (chapter table printed M3); read by KILL-RETROFIT; linked to BET-37."
+
+[[gate]]
+id = "GATE-HAB-12"
+role = "owner"
+claim = "performance"
+milestone_parts = ["M3: whole"]
+threshold_numbers = ["2000", "2", "150"]
+criterion = "World bank: resident counts are measured and recorded against the memory table (targets: at least 2,000 homes at 2 cm on the M5 Ultra; at least 150 on one RTX 4090 beside an 8,192-world quadruped batch); admission never exceeds the cap; a world changes scene at reset with no recompilation"
+measured_by = ["N19c-24", "BD-236", "N19c-20", "N19c-21", "N19c-22", "N19c-23"]
+script = "scripts/e2e/habitat_gates_status.sh"
+notes = "M3 world bank; linked to BET-35 and KILL-BANK-BREADTH."
+
+[[gate]]
+id = "GATE-HAB-13"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M2: the M2 battery of stand-ins", "M3: the seven interior archetypes"]
+threshold_numbers = ["1000000"]
+criterion = "Brick pool: the pooled field equals the dense field bit for bit at 10⁶ points per scene; measured occupancy and deduplication ratios are recorded for every archetype"
+measured_by = ["N19c-17", "N19c-19", "BD-164", "BD-226"]
+script = "scripts/e2e/habitat_gates_status.sh"
+notes = "Two parts: M2 stand-in battery (N19c-17), M3 seven interior archetypes (N19c-19); read by KILL-POOL."
+
+[[gate]]
+id = "GATE-HAB-14"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M3: whole"]
+threshold_numbers = []
+criterion = "Hygiene: a mirrored layout and a retrofit variant planted across a split are refused; feasibility counts in manifests equal recounts"
+measured_by = ["N19c-15", "BD-235", "N19c-11", "N19c-13"]
+script = "scripts/e2e/habitat_gates_status.sh"
+notes = "M3 split hygiene; linked to RISK-44."
+
+[[gate]]
+id = "GATE-HAB-15"
+role = "owner"
+claim = "design-comparison"
+milestone_parts = ["M6: whole"]
+threshold_numbers = ["1000", "0.9", "0.15", "0.95"]
+criterion = "Far-field reuse [M]: on the two-room spill fixture, 1,000 forks with reuse equal 1,000 forks without, tile digest for tile digest at every substep; the three known answers hold; the dirty set never exceeds the stencil cone; and where measured a is at least 0.9, fork cost is at most 0.15 of full recomputation at the paired 95% bound"
+measured_by = ["N19c-36", "N19c-34", "N19c-35"]
+script = "scripts/e2e/habitat_gates_status.sh"
+notes = "Owner claim confirmation (N19c-29): design-comparison governs — where measured a >= 0.9, fork cost is at most 0.15 of full recomputation at the paired 95% bound; bit-for-bit tile digest equality over 1,000 forks, three known answers, and stencil-cone dirty-set invariants are prerequisites. Read by KILL-FARFIELD."
+
+[[gate]]
+id = "GATE-HAB-16"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M2: whole"]
+threshold_numbers = ["0.1", "0.2", "1", "2", "1000", "0.25", "4"]
+criterion = "Scaled instances: the two sphere points return clearances of 0.10 m and 0.20 m after compilation, and the pre-compilation query returns the interval of rule 1 and never the local value. The two-plane fixture returns the foreground at 2 m through the compiled pack, through the viewer's pick and through the adapter; the mutant that sorts local parameters returns the background and fails. On 10³ random instances with anisotropic scales in [0.25, 4], depth against an analytic plane is within 1 mm plus the brick bound"
+measured_by = ["N19c-40", "N19c-38", "N19c-39"]
+script = "scripts/e2e/habitat_gates_status.sh"
+notes = "M2 single part; renderer adapter clause records `adapter: sibling` (N33c-46) or `adapter: convention-reproduction` with incomplete tag until M3 renderer admission."

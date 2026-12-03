@@ -15,7 +15,7 @@ Every threshold is a TARGET brief: the full criterion is the defining bead's, an
 | Kill | 160 | 0 |
 | All | 572 | 492 |
 
-Gate statuses: open 400, pass 0, fail 0, killed 0, blocked 12, no-claim 0, superseded 0.
+Gate statuses: open 401, pass 0, fail 0, killed 0, blocked 11, no-claim 0, superseded 0.
 
 ## Admission gates (§40.2)
 
@@ -198,7 +198,7 @@ Foundations off every critical path: each gate is also the pilot of its item, an
 | GATE-HAB-12 | performance | M3 | M3: open | open | World bank: resident counts recorded against §19.15 (targets: at least 2,000 homes at 2 cm on the M5 Ultra; at least 150 on one RTX 4090 beside an 8,192-world quadruped batch); admission never exceeds the cap; a world changes scene at reset with no recompilation. | §19.19 |
 | GATE-HAB-13 | known-answer | M2 | M2 (the M2 battery of stand-ins; recorded by N19c-17): open<br>M3 (the seven interior archetypes; recorded by N19c-19): open | open | Brick pool: the pooled field equals the dense field bit for bit at 10⁶ points per scene; measured occupancy and deduplication ratios are recorded for every archetype. | §19.19 |
 | GATE-HAB-14 | known-answer | M3 | M3: open | open | Hygiene: a mirrored layout and a retrofit variant planted across a split are refused; feasibility counts in manifests equal recounts. | §19.19 |
-| GATE-HAB-15 | design-comparison | M6 | M6: blocked: claim reading | blocked: claim reading | On the two-room spill fixture, 1,000 forks with reuse equal 1,000 forks without, tile digest for tile digest at every substep; the three known answers hold; the dirty set never exceeds the stencil cone; and where measured a is at least 0.9, fork cost is at most 0.15 of full recomputation at the paired 95% bound. | §19.21 |
+| GATE-HAB-15 | design-comparison | M6 | M6: open | open | On the two-room spill fixture, 1,000 forks with reuse equal 1,000 forks without, tile digest for tile digest at every substep; the three known answers hold; the dirty set never exceeds the stencil cone; and where measured a is at least 0.9, fork cost is at most 0.15 of full recomputation at the paired 95% bound. | §19.21 |
 | GATE-HAB-16 | known-answer | M2 | M2: open | open | The two sphere points return clearances of 0.10 m and 0.20 m after compilation, and the pre-compilation query returns the interval of rule 1 and never the local value. The two-plane fixture returns the foreground at 2 m through the compiled pack, through the viewer's pick and through the adapter; the mutant that sorts local parameters returns the background and fails. On 10³ random instances with anisotropic scales in [0.25, 4], depth against an analytic plane is within 1 mm plus the brick bound. | §19.22 |
 
 ### Sensorium (§20)

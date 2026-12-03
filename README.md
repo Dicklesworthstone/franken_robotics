@@ -249,22 +249,22 @@ say what a gate has recorded.
 | GATE-GROUND-09            | known-answer      | M5                                  | open                   |              | **none registered** | —            |
 | GATE-GROUND-10            | reality           | M5                                  | open                   |              | **none registered** | —            |
 | GATE-GROUND-11            | known-answer      | M5                                  | open                   |              | **none registered** | —            |
-| GATE-HAB-01               | known-answer      | M2 (M2, M3)                         | open                   |              | **none registered** | —            |
-| GATE-HAB-02               | known-answer      | M3                                  | open                   |              | **none registered** | —            |
-| GATE-HAB-03               | reality           | M5                                  | open                   |              | **none registered** | —            |
-| GATE-HAB-04               | known-answer      | M3                                  | open                   |              | **none registered** | —            |
-| GATE-HAB-05               | known-answer      | M3                                  | open                   |              | **none registered** | —            |
-| GATE-HAB-06               | known-answer      | M3                                  | open                   |              | **none registered** | —            |
-| GATE-HAB-07               | known-answer      | M6                                  | open                   |              | **none registered** | —            |
-| GATE-HAB-08               | known-answer      | M6                                  | open                   |              | **none registered** | —            |
-| GATE-HAB-09               | fidelity          | M6                                  | open                   |              | **none registered** | —            |
-| GATE-HAB-10               | known-answer      | M3                                  | open                   |              | **none registered** | —            |
-| GATE-HAB-11               | design-comparison | M4                                  | open                   |              | **none registered** | —            |
-| GATE-HAB-12               | performance       | M3                                  | open                   |              | **none registered** | —            |
-| GATE-HAB-13               | known-answer      | M2 (M2, M3)                         | open                   |              | **none registered** | —            |
-| GATE-HAB-14               | known-answer      | M3                                  | open                   |              | **none registered** | —            |
-| GATE-HAB-15               | design-comparison | M6                                  | blocked: claim reading |              | **none registered** | —            |
-| GATE-HAB-16               | known-answer      | M2                                  | open                   |              | **none registered** | —            |
+| GATE-HAB-01               | known-answer      | M2 (M2, M3)                         | open                   |              | 0 of 1 caught       | —            |
+| GATE-HAB-02               | known-answer      | M3                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-HAB-03               | reality           | M5                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-HAB-04               | known-answer      | M3                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-HAB-05               | known-answer      | M3                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-HAB-06               | known-answer      | M3                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-HAB-07               | known-answer      | M6                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-HAB-08               | known-answer      | M6                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-HAB-09               | fidelity          | M6                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-HAB-10               | known-answer      | M3                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-HAB-11               | design-comparison | M4                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-HAB-12               | performance       | M3                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-HAB-13               | known-answer      | M2 (M2, M3)                         | open                   |              | 0 of 1 caught       | —            |
+| GATE-HAB-14               | known-answer      | M3                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-HAB-15               | design-comparison | M6                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-HAB-16               | known-answer      | M2                                  | open                   |              | 0 of 1 caught       | —            |
 | GATE-KIN-01               | known-answer      | M1                                  | open                   |              | **none registered** | —            |
 | GATE-KIN-02               | parity            | M1                                  | open                   |              | **none registered** | —            |
 | GATE-KIN-03               | parity            | M2                                  | open                   |              | **none registered** | —            |
@@ -657,7 +657,7 @@ say what a gate has recorded.
 | KILL-WM-NATIVE ✖          | —                 | M6                                  | open                   | —            | —                   | —            |
 | KILL-WSP-BRICK ✖          | —                 | M3                                  | open                   | —            | —                   | —            |
 
-Summary: 572 gates (open: 560, pass: 0, fail: 0, killed: 0, blocked: 12, no-claim: 0, superseded: 0; no registered control: 388)
+Summary: 572 gates (open: 561, pass: 0, fail: 0, killed: 0, blocked: 11, no-claim: 0, superseded: 0; no registered control: 372)
 <!-- status:end -->
 
 The thirty-seven program bets below are generated from `crates/frob-conformance/registry/bets.toml` and `registries/gates.toml` by `cargo xtask check-generated --write` (N00-28).

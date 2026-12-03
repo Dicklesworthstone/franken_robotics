@@ -32,5 +32,21 @@ Generated from `crates/frob-conformance/registry/controls.toml` and `crates/frob
 | NC-0430 | — | GATE-WM-01 | mutation | M0 | obligation | — | UWM-01:npz-member-name-check |
 | NC-0431 | GATE-GAUNT-08 | GATE-GAUNT-08 | planted-input | M0 | runnable | — | frob-conformance::pilots::stance::weak_screen_covers_mission |
 | NC-0432 | GATE-GAUNT-08 | GATE-GAUNT-08 | planted-input | M0 | runnable | — | frob-conformance::pilots::stance::verify_authority_inclusion |
+| NC-0433 | GATE-HAB-01 | GATE-HAB-01 | planted-input | M2 | obligation | — | N19a-42:hab-01-halved-brick-bound |
+| NC-0434 | GATE-HAB-02 | GATE-HAB-02 | planted-input | M3 | obligation | — | N19a-45:hab-02-silent-resample-impossible |
+| NC-0435 | GATE-HAB-03 | GATE-HAB-03 | planted-input | M5 | obligation | — | N19c-07:hab-03-unwitnessed-scale-promoted |
+| NC-0436 | GATE-HAB-04 | GATE-HAB-04 | planted-input | M3 | obligation | — | N19a-43:hab-04-three-point-control-reflected-room |
+| NC-0437 | GATE-HAB-05 | GATE-HAB-05 | planted-input | M3 | obligation | — | N19a-44:hab-05-optics-coupled-friction |
+| NC-0438 | GATE-HAB-06 | GATE-HAB-06 | planted-input | M3 | obligation | — | N19b-06:hab-06-static-friction-substitutes-squeeze |
+| NC-0439 | GATE-HAB-07 | GATE-HAB-07 | planted-input | M6 | obligation | — | N19b-10:hab-07-non-conservative-advection |
+| NC-0440 | GATE-HAB-08 | GATE-HAB-08 | planted-input | M6 | obligation | — | N19b-14:hab-08-rigid-ballast-pinned-rug |
+| NC-0441 | GATE-HAB-09 | GATE-HAB-09 | planted-input | M6 | obligation | — | N19b-16:hab-09-proxy-adequacy-omitted-failure |
+| NC-0442 | GATE-HAB-10 | GATE-HAB-10 | planted-input | M3 | obligation | — | N19b-35:hab-10-six-mutated-clearance-certificates |
+| NC-0443 | GATE-HAB-11 | GATE-HAB-11 | planted-input | M4 | obligation | — | N19b-41:hab-11-policy-changed-under-retrofit |
+| NC-0444 | GATE-HAB-12 | GATE-HAB-12 | planted-input | M3 | obligation | — | N19c-24:hab-12-world-bank-cap-overrun |
+| NC-0445 | GATE-HAB-13 | GATE-HAB-13 | planted-input | M2 | obligation | — | N19c-17:hab-13-pooled-brick-hash-collision-drop |
+| NC-0446 | GATE-HAB-14 | GATE-HAB-14 | planted-input | M3 | obligation | — | N19c-15:hab-14-planted-mirror-and-retrofit-leak |
+| NC-0447 | GATE-HAB-15 | GATE-HAB-15 | planted-input | M6 | obligation | — | N19c-36:hab-15-stale-farfield-tile-reuse |
+| NC-0448 | GATE-HAB-16 | GATE-HAB-16 | planted-input | M2 | obligation | — | N19c-40:hab-16-local-param-sort-mutant |
 
-Summary: 27 controls (obligation: 21, runnable: 6; history records: 0).
+Summary: 43 controls (obligation: 37, runnable: 6; history records: 0).

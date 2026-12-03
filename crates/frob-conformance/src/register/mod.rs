@@ -8,6 +8,7 @@
 //! cross-file receipt/control/artifact-graph validation, and atomic write-time refusal checks.
 
 pub mod counts;
+pub mod habitat;
 pub mod kill;
 pub mod late;
 pub mod ledger;
@@ -25,6 +26,11 @@ pub mod write;
 pub use counts::{
     CountMismatch, CountReport, CountRevision, GATE_COUNTS_PATH, GATE_COUNTS_SCHEMA,
     GateCountsExpectation, PlanInventory,
+};
+pub use habitat::{
+    HABITAT_CONTRACT_TOML_REL, HABITAT_GATE_IDS, HABITAT_GATE_SPECS, HABITAT_KILL_IDS,
+    HABITAT_KILL_SPECS, HabitatAuditOptions, HabitatFinding, HabitatGateSpec, HabitatGatesReport,
+    HabitatKillSpec, HabitatRowStatus, check_habitat_gates, load_habitat_declarations,
 };
 pub use kill::{
     Amendment, AmendmentField, DECISION_ADR_DIR, DecisionReading, KillDecision, KillDueContext,

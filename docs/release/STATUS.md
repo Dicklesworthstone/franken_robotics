@@ -204,9 +204,9 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-GAUNT-03 | known-answer | open |  | **none registered** | — |
 | GATE-GAUNT-06 | known-answer | open |  | **none registered** | — |
 | GATE-GAUNT-07 | known-answer | open |  | **none registered** | — |
-| GATE-HAB-01 | known-answer | open |  | **none registered** | — |
-| GATE-HAB-13 | known-answer | open |  | **none registered** | — |
-| GATE-HAB-16 | known-answer | open |  | **none registered** | — |
+| GATE-HAB-01 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-HAB-13 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-HAB-16 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-KIN-03 | parity | open |  | **none registered** | — |
 | GATE-KIN-04 | known-answer | open |  | **none registered** | — |
 | GATE-KIN-05 | known-answer | open |  | **none registered** | — |
@@ -349,15 +349,15 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-FOUNDRY-15 | known-answer | open |  | **none registered** | — |
 | GATE-GAUNT-04 | known-answer | open |  | **none registered** | — |
 | GATE-GAUNT-06 | known-answer | open |  | **none registered** | — |
-| GATE-HAB-01 | known-answer | open |  | **none registered** | — |
-| GATE-HAB-02 | known-answer | open |  | **none registered** | — |
-| GATE-HAB-04 | known-answer | open |  | **none registered** | — |
-| GATE-HAB-05 | known-answer | open |  | **none registered** | — |
-| GATE-HAB-06 | known-answer | open |  | **none registered** | — |
-| GATE-HAB-10 | known-answer | open |  | **none registered** | — |
-| GATE-HAB-12 | performance | open |  | **none registered** | — |
-| GATE-HAB-13 | known-answer | open |  | **none registered** | — |
-| GATE-HAB-14 | known-answer | open |  | **none registered** | — |
+| GATE-HAB-01 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-HAB-02 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-HAB-04 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-HAB-05 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-HAB-06 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-HAB-10 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-HAB-12 | performance | open |  | 0 of 1 caught | — |
+| GATE-HAB-13 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-HAB-14 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-LEMMA-03 | known-answer | open |  | **none registered** | — |
 | GATE-MARROW-03 | known-answer | open |  | **none registered** | — |
 | GATE-NEMESIS-01 | known-answer | open |  | **none registered** | — |
@@ -514,7 +514,7 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-GAIT-03 | design-comparison | open |  | **none registered** | — |
 | GATE-GAIT-04 | known-answer | open |  | **none registered** | — |
 | GATE-GAIT-05 | known-answer | open |  | **none registered** | — |
-| GATE-HAB-11 | design-comparison | open |  | **none registered** | — |
+| GATE-HAB-11 | design-comparison | open |  | 0 of 1 caught | — |
 | GATE-LEMMA-03 | known-answer | open |  | **none registered** | — |
 | GATE-LEMMA-04 | proof | open |  | **none registered** | — |
 | GATE-MARROW-04 | known-answer | open |  | **none registered** | — |
@@ -615,7 +615,7 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-GROUND-09 | known-answer | open |  | **none registered** | — |
 | GATE-GROUND-10 | reality | open |  | **none registered** | — |
 | GATE-GROUND-11 | known-answer | open |  | **none registered** | — |
-| GATE-HAB-03 | reality | open |  | **none registered** | — |
+| GATE-HAB-03 | reality | open |  | 0 of 1 caught | — |
 | GATE-LEMMA-01 | proof | open |  | **none registered** | — |
 | GATE-LEMMA-02 | proof | open |  | **none registered** | — |
 | GATE-LEMMA-03 | known-answer | open |  | **none registered** | — |
@@ -661,10 +661,10 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-AUGUR-21 | known-answer | open |  | **none registered** | — |
 | GATE-CORTEX-22 | design-comparison | open |  | **none registered** | — |
 | GATE-FOUNDRY-12 | fidelity | open |  | **none registered** | — |
-| GATE-HAB-07 | known-answer | open |  | **none registered** | — |
-| GATE-HAB-08 | known-answer | open |  | **none registered** | — |
-| GATE-HAB-09 | fidelity | open |  | **none registered** | — |
-| GATE-HAB-15 | design-comparison | blocked: claim reading |  | **none registered** | — |
+| GATE-HAB-07 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-HAB-08 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-HAB-09 | fidelity | open |  | 0 of 1 caught | — |
+| GATE-HAB-15 | design-comparison | open |  | 0 of 1 caught | — |
 | GATE-KIN-10 | design-comparison | blocked: claim reading |  | **none registered** | — |
 | GATE-REFLEX-10 | design-comparison | open |  | **none registered** | — |
 | GATE-TENFOLD-09 | performance | open |  | **none registered** | — |

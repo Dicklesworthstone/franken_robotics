@@ -1095,12 +1095,12 @@ fn wm_audit_hardening_split_by_nested_auth_t1_and_manifest_decode_check() {
 fn wm_wired_domain_gap_real_render_causal_probe_multi_target_and_infer_init() {
     use std::fs;
 
-    use frob_core::id::hash_blob;
     use frob_verbs::dispatch::{
         Dispatch, DispatchCx, Frame, InProcess, InputSchema, Pipeline, Request,
     };
     use frob_verbs::handlers::handler_table;
     use frob_verbs::registry::lookup;
+    use frob_weights::domain_hash_hex;
     use frob_worldmodel::{NpyArray, NpyDtype};
 
     let registry = embedded_registry().unwrap();
@@ -1275,10 +1275,7 @@ fn wm_wired_domain_gap_real_render_causal_probe_multi_target_and_infer_init() {
                 "cache".into(),
                 Tree::Str(multi_path.to_string_lossy().into_owned()),
             ),
-            (
-                "targets".into(),
-                Tree::Str("speed,camera_extrinsics".into()),
-            ),
+            ("targets".into(), Tree::Str("speed,hidden_mass".into())),
             ("idempotency_key".into(), Tree::Str("wm-bad2-1".into())),
         ]),
     );
@@ -1375,19 +1372,21 @@ fn wm_wired_domain_gap_real_render_causal_probe_multi_target_and_infer_init() {
     fs::create_dir_all(&bundle_dir).unwrap();
     let w_bytes = b"dummy-weights-payload";
     fs::write(bundle_dir.join("weights.bin"), w_bytes).unwrap();
-    let w_hex = hash_blob(w_bytes).to_hex();
+    let w_hex = domain_hash_hex("frob.wm.file/1", w_bytes);
     fs::write(
         bundle_dir.join("model_license.toml"),
-        format!(concat!(
-            "schema = \"frob.license/1\"\n",
-            "license_id = \"Apache-2.0\"\n",
-            "source_url = \"https://example.invalid/badas3\"\n",
-            "redistribution_allowed = true\n",
-            "commercial_allowed = true\n",
-            "derived_weights_allowed = true\n",
-            "[files]\n",
-            "\"weights.bin\" = \"b3:{w_hex}\"\n",
-        )),
+        format!(
+            concat!(
+                "model_id = \"badas3-wired\"\n",
+                "license_id = \"Apache-2.0\"\n",
+                "commercial_ok = true\n",
+                "redistribution_ok = true\n",
+                "source_ref = \"https://example.invalid/badas3\"\n",
+                "[files]\n",
+                "\"weights.bin\" = \"b3:{}\"\n",
+            ),
+            w_hex
+        ),
     )
     .unwrap();
     fs::write(

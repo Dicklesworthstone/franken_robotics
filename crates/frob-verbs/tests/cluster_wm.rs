@@ -4,7 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use frob_verbs::envelope::{Schema, Tree, embedded_registry};
 use frob_verbs::registry::{
-    Kind, MAX_TOOLS_PER_TASK_CLUSTER, Milestone, Tier, VERBS, VerbEntry, lookup_schema, lookup_tool,
+    Kind, MAX_TOOLS_PER_TASK_CLUSTER, Milestone, Tier, VERBS, VerbEntry, lookup, lookup_schema,
+    lookup_tool, parse_arguments,
 };
 
 fn wm_rows() -> impl Iterator<Item = &'static VerbEntry> {
@@ -115,6 +116,18 @@ fn rows_present_exact_ten() {
 
 #[test]
 fn refusal_lists_match_nwm_ref_and_kind_rules() {
+    let expected_chapter: BTreeMap<&str, &[u16]> = BTreeMap::from([
+        ("wm.load", &[511, 512][..]),
+        ("wm.infer", &[511, 512, 513, 514, 515, 517][..]),
+        ("wm.audit-physics", &[512, 513, 515][..]),
+        ("wm.probe-latent", &[512, 513, 515][..]),
+        ("wm.export-audit", &[512, 518][..]),
+        ("wm.rollout", &[512, 513, 514, 515, 517][..]),
+        ("wm.dream-vs-referee", &[512, 513, 514, 515][..]),
+        ("wm.decode-check", &[512, 513, 515, 516][..]),
+        ("wm.head-refine", &[512, 513, 515][..]),
+        ("wm.render-set", &[519][..]),
+    ]);
     let registry = embedded_registry().unwrap();
     for row in wm_rows() {
         for (kind, id) in [("in", row.input_schema), ("out", row.output_schema)] {
@@ -126,17 +139,28 @@ fn refusal_lists_match_nwm_ref_and_kind_rules() {
                 .validate(example)
                 .unwrap();
         }
+        let chapter_codes: Vec<u16> = row.refusals.iter().map(|c| c.number()).collect();
+        assert_eq!(
+            chapter_codes.as_slice(),
+            expected_chapter[row.name],
+            "chapter refusal set mismatch for {}",
+            row.name
+        );
         let raw = lookup_schema(row.input_schema.as_str()).unwrap();
         let codes = row.all_refusals_with(raw, registry);
-        if row.name == "wm.render-set" {
-            assert!(codes.iter().any(|c| c.code == 519));
-        } else {
+        for &ch in expected_chapter[row.name] {
             assert!(
-                codes.iter().any(|c| c.code == 512),
-                "{} missing 512",
+                codes.iter().any(|c| c.code == ch),
+                "{} missing chapter refusal {ch}",
                 row.name
             );
         }
+        // Kind-appended surface codes: every wm verb is mutate/run, so 802 and 805 are present.
+        assert!(
+            codes.iter().any(|c| c.code == 802),
+            "{} missing kind-appended 802",
+            row.name
+        );
         assert!(
             codes
                 .iter()
@@ -163,6 +187,145 @@ fn mcp_names_one_to_one_and_task_clusters_bounded() {
             count <= MAX_TOOLS_PER_TASK_CLUSTER,
             "task cluster `{tc}` has {count} > {MAX_TOOLS_PER_TASK_CLUSTER} tools"
         );
+    }
+}
+
+#[test]
+fn run_rows_have_six_common_properties_and_wait_bounds() {
+    let registry = embedded_registry().unwrap();
+    let mut run_count = 0usize;
+    let mut mutate_count = 0usize;
+    for row in wm_rows() {
+        let raw = lookup_schema(row.input_schema.as_str()).unwrap();
+        let derived = row.input_schema_with_common_fields_json(raw).unwrap();
+        let doc = Tree::parse(derived.as_bytes()).unwrap();
+        let props = doc.get("properties").unwrap();
+        match row.kind {
+            Kind::Run => {
+                run_count += 1;
+                let wait = row.wait.expect("run row must declare wait defaults");
+                assert_eq!(wait.cli, "to-completion");
+                assert_eq!(wait.mcp_ms, 5_000);
+                assert_eq!(wait.mcp_max_ms, 30_000);
+                for flag in [
+                    "sync_wait_ms",
+                    "idempotency_key",
+                    "budget",
+                    "estimate_only",
+                    "on_cancel",
+                    "envelope_scope",
+                ] {
+                    assert!(props.get(flag).is_some(), "{} missing {flag}", row.name);
+                }
+                let schema = Schema::compile(doc).unwrap();
+                let mut bad = Tree::parse(raw.as_bytes())
+                    .unwrap()
+                    .get("examples")
+                    .and_then(Tree::as_array)
+                    .unwrap()[0]
+                    .clone();
+                if let Tree::Obj(ref mut members) = bad {
+                    members.push(("sync_wait_ms".into(), Tree::Num("30001".into())));
+                }
+                assert!(
+                    schema.validate(&bad).is_err(),
+                    "{} must reject sync_wait_ms=30001",
+                    row.name
+                );
+                let input_schema =
+                    frob_verbs::dispatch::InputSchema::compile_for(row, &derived, registry)
+                        .unwrap();
+                let mut schemas = BTreeMap::new();
+                schemas.insert(row.name.to_owned(), input_schema);
+                let pipeline =
+                    frob_verbs::dispatch::Pipeline::new(VERBS.to_vec(), schemas, registry.clone());
+                let req = frob_verbs::dispatch::Request::new(row.name, bad);
+                let refusal = pipeline
+                    .validate_request(&req)
+                    .unwrap()
+                    .expect_err("sync_wait_ms=30001 must refuse");
+                assert_eq!(refusal.exit().code(), 3);
+                assert_eq!(refusal.refusal_code(), Some("FROB-REF-802"));
+            }
+            Kind::Mutate => {
+                mutate_count += 1;
+                assert!(
+                    props.get("idempotency_key").is_some(),
+                    "{} missing idempotency_key",
+                    row.name
+                );
+            }
+            other => panic!("unexpected kind {other:?} for {}", row.name),
+        }
+    }
+    assert_eq!(run_count, 9);
+    assert_eq!(mutate_count, 1);
+}
+
+#[test]
+fn examples_parse_against_generated_cli() {
+    let mut parsed_rows = 0usize;
+    for row in wm_rows() {
+        parsed_rows += 1;
+        let raw_str = lookup_schema(row.input_schema.as_str()).unwrap();
+        let raw_doc = Tree::parse(raw_str.as_bytes()).unwrap();
+        let merged_str = row.input_schema_with_common_fields_json(raw_str).unwrap();
+        let merged_schema = Schema::compile(Tree::parse(merged_str.as_bytes()).unwrap()).unwrap();
+        let common = row.common_properties();
+        let verb_leaf = row.name.strip_prefix("wm.").unwrap();
+
+        assert!(!row.examples.is_empty(), "{} has no examples", row.name);
+        for example in row.examples {
+            let tokens: Vec<String> = example.split_whitespace().map(str::to_owned).collect();
+            assert!(
+                tokens.len() >= 3
+                    && tokens[0] == "frob"
+                    && tokens[1] == "wm"
+                    && tokens[2] == verb_leaf,
+                "unexpected CLI prefix in example `{example}` for {}",
+                row.name
+            );
+            let args: Vec<String> = tokens[3..]
+                .iter()
+                .filter(|tok| tok.as_str() != "--json")
+                .cloned()
+                .collect();
+            let parsed = parse_arguments(&raw_doc, &common, &args).unwrap_or_else(|(k, reason)| {
+                panic!(
+                    "failed parsing example `{example}` for {}: {k}: {reason}",
+                    row.name
+                )
+            });
+            merged_schema.validate(&parsed).unwrap_or_else(|e| {
+                panic!(
+                    "example `{example}` failed schema validation for {}: {e:?}",
+                    row.name
+                )
+            });
+        }
+    }
+    assert_eq!(parsed_rows, 10);
+
+    // Also verify wm.probe-latent mode-specific CLI flags for decode, causal (UWM-08), and domain-gap (UWM-09).
+    let probe_row = lookup("wm.probe-latent").unwrap();
+    let probe_raw = lookup_schema(probe_row.input_schema.as_str()).unwrap();
+    let probe_raw_doc = Tree::parse(probe_raw.as_bytes()).unwrap();
+    let probe_merged = probe_row
+        .input_schema_with_common_fields_json(probe_raw)
+        .unwrap();
+    let probe_schema = Schema::compile(Tree::parse(probe_merged.as_bytes()).unwrap()).unwrap();
+    let probe_common = probe_row.common_properties();
+    for mode_cmd in [
+        "wm:badas3 --mode decode --cache cache.json --targets speed,yaw_rate --protocol docs/pilots/PILOT-WMPROBE-01.md --split-by drive --controls random-init,baselines,metamorphic --key wmp-d",
+        "wm:badas3 --mode causal --probe probe.json --cache cache.json --targets speed --tap encoder.layer.39 --methods leace,interchange --random-controls 50 --protocol docs/pilots/PILOT-WMCAUSAL-01.md --key wmp-c",
+        "wm:badas3 --mode domain-gap --real real.json --render render.json --targets speed,yaw_rate --strata clear,rain --heads speed_mps,risk_prob --protocol docs/pilots/PILOT-WMDG-01.md --key wmp-g",
+    ] {
+        let args: Vec<String> = mode_cmd.split_whitespace().map(str::to_owned).collect();
+        let parsed = parse_arguments(&probe_raw_doc, &probe_common, &args)
+            .unwrap_or_else(|(k, r)| panic!("failed parsing `{mode_cmd}`: {k}: {r}"));
+        probe_schema
+            .validate(&parsed)
+            .unwrap_or_else(|e| panic!("mode command `{mode_cmd}` failed schema: {e:?}"));
     }
 }
 

@@ -3,15 +3,23 @@
   "$id": "frob.wm.probe-latent.in/1",
   "type": "object",
   "x-frob-cli": {"positional": ["model"]},
-  "required": ["model", "cache"],
+  "required": ["model"],
   "properties": {
     "model": {"type": "string", "minLength": 1, "description": "ModelWeightId or model identifier."},
     "mode": {"enum": ["decode", "causal", "domain-gap"], "default": "decode"},
-    "cache": {"type": "string", "minLength": 1, "description": "JSON probe dataset file containing clip-grouped latents and targets."},
+    "cache": {"type": "string", "minLength": 1, "description": "JSON probe dataset or latent cache path for decode/causal modes."},
     "targets": {"type": "string", "minLength": 1, "description": "Comma-separated physical target variable names."},
-    "protocol": {"type": "string", "minLength": 1},
-    "split_by": {"type": "string", "minLength": 1, "default": "clip"},
-    "controls": {"type": "string", "minLength": 1}
+    "protocol": {"type": "string", "minLength": 1, "description": "Frozen pilot protocol file path."},
+    "split_by": {"type": "string", "minLength": 1, "default": "clip", "description": "Grouping key for leak-free split (clip, drive, device, geo-cell)."},
+    "controls": {"type": "string", "minLength": 1, "description": "Comma-separated decode controls (random-init, baselines, metamorphic)."},
+    "probe": {"type": "string", "minLength": 1, "description": "Fitted probe artifact path for causal mode (UWM-08)."},
+    "tap": {"type": "string", "minLength": 1, "description": "Write tap layer name for causal erasure/interchange interventions (UWM-08)."},
+    "methods": {"type": "string", "minLength": 1, "description": "Comma-separated causal intervention methods (UWM-08)."},
+    "random_controls": {"type": "integer", "x-frob-int-type": "int53", "minimum": 0, "description": "Number of random-direction causal control draws (UWM-08)."},
+    "real": {"type": "string", "minLength": 1, "description": "Real-clip latent cache or dataset path for domain-gap mode (UWM-09)."},
+    "render": {"type": "string", "minLength": 1, "description": "Rendered-clip latent cache or dataset path for domain-gap mode (UWM-09)."},
+    "strata": {"type": "string", "minLength": 1, "description": "Comma-separated strata for domain-gap mode (UWM-09)."},
+    "heads": {"type": "string", "minLength": 1, "description": "Comma-separated head names for domain-gap mode (UWM-09)."}
   },
   "additionalProperties": false,
   "examples": [{"model": "wm:0000000000000000000000000000000000000000000000000000000000000000", "cache": "probe.json", "targets": "speed,yaw_rate"}]

@@ -26,6 +26,7 @@ import argparse
 import ast
 from collections.abc import Mapping
 from contextlib import redirect_stdout
+from copy import copy
 import gc
 import hashlib
 import importlib.util
@@ -45,6 +46,7 @@ MAX_JOB_FRAME_BYTES = 1024 * 1024
 MAX_ARRAY_BYTES = 256 * 1024 * 1024
 MAX_NPY_HEADER_BYTES = 64 * 1024
 MAX_DECLARED_HEADS = 256
+MAX_TAP_OUTPUT_DEPTH = 16
 HEAD_KINDS = frozenset(("speed", "ego-path", "collision-risk", "trajectories", "action", "other"))
 DEFAULT_OUTPUT_QUOTA_BYTES = 512 * 1024 * 1024
 MAX_OUTPUT_QUOTA_BYTES = 16 * 1024 * 1024 * 1024
@@ -465,7 +467,7 @@ def _head_array(outputs, head):
 
 
 def _tap_capabilities(configuration, named):
-    """Preserve module discovery for old checkpoints and honor explicit tap lists."""
+    """Validate module names and optional literal paths into structured outputs."""
     if "taps" not in configuration:
         return {"read": [name for name in named if name], "write": []}
     taps = configuration["taps"]
@@ -480,7 +482,96 @@ def _tap_capabilities(configuration, named):
             raise WorkerError("invalid-configuration", "declared tap module is unavailable")
         declared[kind] = names
     readable = set(declared["read"])
-    return {"read": declared["read"], "write": [name for name in declared["write"] if name in readable]}
+    result = {"read": declared["read"], "write": [name for name in declared["write"] if name in readable]}
+    if "outputs" in taps:
+        outputs = taps["outputs"]
+        if not isinstance(outputs, dict) or len(outputs) > 256:
+            raise WorkerError("invalid-configuration", "invalid declared tap output selectors")
+        selected = {}
+        for name, path in outputs.items():
+            if not isinstance(name, str) or name not in readable:
+                raise WorkerError("invalid-configuration", "output selector names an unavailable read tap")
+            if not isinstance(path, list) or len(path) > MAX_TAP_OUTPUT_DEPTH:
+                raise WorkerError("invalid-configuration", "tap output path exceeds bounds or is not a list")
+            for component in path:
+                if not (
+                    isinstance(component, str) and len(component) <= 128
+                    or type(component) is int and 0 <= component <= 2**31
+                ):
+                    raise WorkerError("invalid-configuration", "invalid tap output path component")
+            selected[name] = list(path)
+        result["outputs"] = selected
+    return result
+
+
+def _is_model_output(value):
+    # Import lazily: synthetic mode has no Transformers dependency. ModelOutput
+    # has both mapping and attribute views that must remain synchronized.
+    try:
+        from transformers.utils import ModelOutput
+    except ImportError:
+        return False
+    return isinstance(value, ModelOutput)
+
+
+def _select_tap_output(output, path, *, writable):
+    """Follow literal container keys/indices, returning a leaf and its ancestors."""
+    if path is None:
+        # Preserve the original adapter's tensor / first sequence item contract.
+        path = [0] if isinstance(output, (tuple, list)) else []
+    value = output
+    parents = []
+    for component in path:
+        if isinstance(component, str):
+            if not isinstance(value, Mapping):
+                raise WorkerError("worker-error", "tap output key requires a mapping")
+            if writable and type(value) is not dict and not _is_model_output(value):
+                raise WorkerError("worker-error", "write tap returned an unsupported mapping type")
+            if component not in value:
+                raise WorkerError("worker-error", "tap output key is unavailable")
+        else:
+            if not isinstance(value, (tuple, list)):
+                raise WorkerError("worker-error", "tap output index requires a sequence")
+            if writable and type(value) not in (tuple, list):
+                raise WorkerError("worker-error", "write tap returned an unsupported sequence type")
+            if component >= len(value):
+                raise WorkerError("worker-error", "tap output index is unavailable")
+        parents.append((value, component))
+        value = value[component]
+    return value, parents
+
+
+def _replace_tap_output(parents, replacement):
+    """Copy only selected ancestors, keeping all unselected values by identity."""
+    for container, component in reversed(parents):
+        if type(container) is tuple:
+            values = list(container)
+            values[component] = replacement
+            replacement = tuple(values)
+        else:
+            # Plain dict/list and ModelOutput are validated before editing.
+            # ModelOutput.__setitem__ updates its copied attribute view as well.
+            cloned = copy(container)
+            if cloned is container or type(cloned) is not type(container):
+                raise WorkerError("worker-error", "write tap output cannot be copied faithfully")
+            cloned[component] = replacement
+            replacement = cloned
+    return replacement
+
+
+def _bind_activation_edit(edit, capabilities):
+    """Bind an explicit tensor interpretation without changing legacy identities."""
+    outputs = capabilities.get("outputs", {})
+    if edit["tap"] not in outputs:
+        return edit
+    path = list(outputs[edit["tap"]])
+    binding = {
+        "schema": "frob.wm.edit-binding/1",
+        "base_edit_blake3": edit["blake3"],
+        "output_path": path,
+    }
+    payload = json.dumps(binding, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return {**edit, "output_path": path, "blake3": _blake3_module().hash_hex(payload)}
 
 
 def _apply_activation_edit(tensor, edit):
@@ -578,29 +669,21 @@ def run_nexar_hf(
             def _make_hook(lname: str):
                 def _hook(_mod, _inp, out):
                     nonlocal edit_fired, captured_bytes
-                    sequence = isinstance(out, (tuple, list))
-                    if (
-                        sequence and type(out) not in (tuple, list)
-                        and edit is not None and lname == edit["tap"]
-                    ):
-                        raise WorkerError("worker-error", "write tap returned an unsupported sequence type")
-                    if sequence and not out:
-                        raise WorkerError("worker-error", "tap returned an empty output sequence")
-                    tensor = out[0] if sequence else out
+                    writable = edit is not None and lname == edit["tap"]
+                    tensor, parents = _select_tap_output(
+                        out, capabilities.get("outputs", {}).get(lname), writable=writable,
+                    )
                     if not torch.is_tensor(tensor):
-                        raise WorkerError("worker-error", "tap did not return a tensor")
+                        raise WorkerError("worker-error", "selected tap output is not a tensor")
                     replacement = None
-                    if edit is not None and lname == edit["tap"]:
+                    if writable:
                         original_tensor = tensor
                         tensor = _apply_activation_edit(tensor, edit)
                         edit_fired = True
                         if tensor is original_tensor:
                             replacement = out
-                        elif sequence:
-                            values = [tensor, *out[1:]]
-                            replacement = tuple(values) if type(out) is tuple else values
                         else:
-                            replacement = tensor
+                            replacement = _replace_tap_output(parents, tensor)
                     if lname in tap_layers:
                         if tensor.numel() * 8 > MAX_ARRAY_BYTES:
                             raise WorkerError("output-quota-exceeded", "tap array exceeds byte limit")
@@ -923,6 +1006,9 @@ class WorkerSession:
             with redirect_stdout(sys.stderr):
                 model = self._load_model(init, init_seed)
                 heads = _declared_heads(model)
+                if edit is not None:
+                    capabilities = _tap_capabilities(model.config.to_dict(), dict(model.named_modules()))
+                    edit = _bind_activation_edit(edit, capabilities)
             if heads is not None:
                 for head in heads:
                     head_output_names[head["name"]] = _name(f"{job_id}.head.{head['name']}.npy")
@@ -954,6 +1040,8 @@ class WorkerSession:
         response.update(result)
         if edit is not None:
             response["edit"] = {key: edit[key] for key in ("tap", "alpha", "blake3")}
+            if "output_path" in edit:
+                response["edit"]["output_path"] = edit["output_path"]
         response["initialization"] = {"mode": init}
         if init == "random":
             response["initialization"]["seed"] = str(init_seed)

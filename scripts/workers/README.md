@@ -225,6 +225,49 @@ Wrong or absent units, array-valued heads, and ambiguous scalar declarations
 omit the convenience field while retaining the generic head files. The worker
 does not invent values or perform implicit unit conversion.
 
+## Structured activation outputs
+
+A read or write tap can select a tensor inside a module's structured output.
+Declare the selection in the checkpoint configuration, alongside its read
+and write capabilities:
+
+```json
+{
+  "taps": {
+    "read": ["encoder.block"],
+    "write": ["encoder.block"],
+    "outputs": {"encoder.block": ["hidden_states", 1, "latent"]}
+  }
+}
+```
+
+The example selects `output["hidden_states"][1]["latent"]`. String segments
+select literal mapping keys; nonnegative integer segments select sequence
+items. An empty path selects the module's entire output, which must be a
+tensor. A path has at most 16 segments; string keys have at most 128
+characters, and integer indices are at most 2³¹. Boolean indices are
+invalid. At most 256 selectors may be declared, each for a readable tap.
+Selectors come from the loaded checkpoint configuration, and
+`describe` returns them in `taps.outputs`. An inference request continues to
+name only the admitted tap.
+
+Read captures and causal edits use the same selected tensor. A write edit
+rebuilds the containers along that path, preserving their types and all
+unselected values. Writable containers are ordinary dictionaries, lists,
+tuples and Hugging Face `ModelOutput` objects with matching attribute and
+mapping access. A zero edit returns the original output object, preserving
+its identity as well as tensor bytes. Missing keys, out-of-range indices,
+invalid selectors and non-tensor leaves fail without publishing outputs;
+hooks are removed so the session can accept a subsequent request.
+
+An edited response includes the explicit `output_path` and binds it into
+the edit digest. Selecting a different output therefore identifies a
+different intervention, even with the same edit factors and anchor.
+
+Checkpoints without a selector retain the existing direct-tensor or first
+tuple/list-element convention. The worker never guesses a mapping key or
+flattens a structured output into a different tensor.
+
 ## Causal activation edits
 
 The live backend accepts `infer-edit` to intervene on a module's output and

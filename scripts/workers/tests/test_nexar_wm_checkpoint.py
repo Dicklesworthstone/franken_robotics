@@ -36,7 +36,10 @@ class FrobCheckpointConfig(PretrainedConfig):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.input = {"dtype": "<f4", "rank": 2, "shape": [1, 2]}
-        self.taps = {"read": ["encoder", "tap"], "write": ["tap"]}
+        self.taps = {
+            "read": ["encoder", "tap"], "write": ["tap"],
+            "outputs": {"tap": ["hidden_states", 1, "latent"]},
+        }
         self.heads = [
             {"name": "ego_speed", "kind": "speed", "output_shape": [], "unit": "m/s"},
             {"name": "risk", "kind": "collision-risk", "output_shape": [], "unit": "1"},
@@ -49,9 +52,25 @@ class FrobCheckpointConfig(PretrainedConfig):
 """
 
 MODEL_SOURCE = """\
+from dataclasses import dataclass
 import torch
 from transformers import PreTrainedModel
+from transformers.utils import ModelOutput
 from .configuration_frob_checkpoint import FrobCheckpointConfig
+
+
+@dataclass
+class TapOutput(ModelOutput):
+    hidden_states: tuple = None
+    auxiliary: torch.Tensor = None
+
+
+class StructuredTap(torch.nn.Module):
+    def forward(self, hidden):
+        return TapOutput(
+            hidden_states=(["unchanged"], {"latent": hidden, "metadata": "retained"}),
+            auxiliary=torch.ones_like(hidden),
+        )
 
 
 class FrobCheckpointModel(PreTrainedModel):
@@ -62,7 +81,7 @@ class FrobCheckpointModel(PreTrainedModel):
     def __init__(self, config):
         super().__init__(config)
         self.encoder = torch.nn.Linear(2, 2, bias=False, dtype=torch.float32)
-        self.tap = torch.nn.Identity()
+        self.tap = StructuredTap()
         self.post_init()
 
     def _init_weights(self, module):
@@ -70,7 +89,15 @@ class FrobCheckpointModel(PreTrainedModel):
             torch.nn.init.uniform_(module.weight, -0.5, 0.5)
 
     def forward(self, frames):
-        hidden = self.tap(self.encoder(frames))
+        tapped = self.tap(self.encoder(frames))
+        # Attribute and mapping access must agree after the worker rebuilds a
+        # ModelOutput; the selected leaf is nested inside a tuple and a dict.
+        assert isinstance(tapped, TapOutput)
+        assert tapped.hidden_states is tapped["hidden_states"]
+        assert tapped.hidden_states[0] == ["unchanged"]
+        assert tapped.hidden_states[1]["metadata"] == "retained"
+        assert torch.equal(tapped.auxiliary, torch.ones_like(frames))
+        hidden = tapped.hidden_states[1]["latent"]
         center = hidden.mean(dim=0)
         return {
             "ego_speed": center[0] * 2.0,
@@ -227,6 +254,10 @@ class LocalCheckpointWorkerTests(unittest.TestCase):
         self.assertTrue(description["description"]["supports_random_init"])
         self.assertEqual(description["description"]["taps"]["write"], ["tap"])
         self.assertEqual(
+            description["description"]["taps"]["outputs"],
+            {"tap": ["hidden_states", 1, "latent"]},
+        )
+        self.assertEqual(
             {head["name"] for head in description["description"]["heads"]},
             {"ego_speed", "risk", "ego_path"},
         )
@@ -255,6 +286,15 @@ class LocalCheckpointWorkerTests(unittest.TestCase):
         self.assertEqual(base["speed_mps"], 2.0)
         self.assertEqual(base["collision_risk"], 0.25)
 
+        zero = self.request(proc, self.job(
+            "zero", kind="infer-edit",
+            edit={"tap": "tap", "alpha": 0.0, "edit": {"u": u, "v": v, "anchor": anchor}},
+        ))
+        self.check_outputs(zero)
+        self.assertEqual(
+            [item["blake3"] for item in zero["outputs"]],
+            [item["blake3"] for item in base["outputs"]],
+        )
 
         edited = self.request(proc, self.job(
             "edited", kind="infer-edit",

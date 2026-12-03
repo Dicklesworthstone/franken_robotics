@@ -229,6 +229,58 @@ pub enum IpcJobKind {
     Shutdown,
 }
 
+/// Supported causal activation intervention modes for `frob.wm.ipc/1` `infer-edit` (`UWM-04`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LatentEditMode {
+    Add,
+    Erase,
+    Affine,
+}
+
+impl LatentEditMode {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Add => "add",
+            Self::Erase => "erase",
+            Self::Affine => "affine",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Result<Self, WorldModelError> {
+        match raw {
+            "add" => Ok(Self::Add),
+            "erase" => Ok(Self::Erase),
+            "affine" => Ok(Self::Affine),
+            other => Err(WorldModelError::WorkerFault {
+                detail: format!(
+                    "unsupported latent edit mode `{other}`; expected add|erase|affine"
+                ),
+            }),
+        }
+    }
+}
+
+/// Typed causal activation intervention passed over `frob.wm.ipc/1` `infer-edit` (e.g. BADAS 3.0 write taps).
+#[derive(Debug, Clone, PartialEq)]
+pub struct LatentEditSpec {
+    pub tap: String,
+    pub mode: LatentEditMode,
+    pub direction: Vec<f64>,
+    pub scale: f64,
+    pub bias: f64,
+}
+
+/// Wire-level scratch-relative reference for `params.edit` inside `build_ipc_job_request_with_edit`.
+#[derive(Debug, Clone, Copy)]
+pub struct IpcEditParam<'a> {
+    pub tap: &'a str,
+    pub mode: LatentEditMode,
+    pub direction_input: &'a str,
+    pub scale: f64,
+    pub bias: f64,
+}
+
 impl IpcJobKind {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -530,17 +582,7 @@ impl SubprocessWorldModel {
         tap_layers: &[String],
         seed: u64,
     ) -> Result<(f64, f64, BTreeMap<String, NpyArray>), WorldModelError> {
-        for layer in tap_layers {
-            if layer.is_empty()
-                || layer.contains("..")
-                || layer.contains('\\')
-                || layer.contains('\0')
-            {
-                return Err(WorldModelError::WorkerFault {
-                    detail: format!("invalid tap_layer name `{layer}`"),
-                });
-            }
-        }
+        validate_tap_layers_for_worker(tap_layers, false)?;
         self.invocations.fetch_add(1, Ordering::SeqCst);
         fs::create_dir_all(out_dir).map_err(|e| WorldModelError::Io {
             context: format!("create ipc out dir {}", out_dir.display()),
@@ -737,17 +779,20 @@ impl SubprocessWorldModel {
     }
 }
 
-/// Bounded, symlink-safe `.npy` tap layer reader for Track-A subprocess output (`FROB-REF-513`).
-fn read_worker_tap_layers(
-    out_dir: &Path,
+/// Validate tap layer names and reject ASCII case-folded filename collisions BEFORE spawning a worker.
+fn validate_tap_layers_for_worker(
     tap_layers: &[String],
-) -> Result<BTreeMap<String, NpyArray>, WorldModelError> {
-    let mut seen_fnames: BTreeMap<String, String> = BTreeMap::new();
-    let mut layers = BTreeMap::new();
+    forbid_slash: bool,
+) -> Result<(), WorldModelError> {
+    let mut seen_folded: BTreeMap<String, &str> = BTreeMap::new();
     for layer in tap_layers {
         if layer.is_empty()
+            || layer.len() > 128
             || layer.contains('\0')
             || layer.contains('\\')
+            || layer.contains("..")
+            || layer.starts_with('/')
+            || (forbid_slash && layer.contains('/'))
             || layer
                 .split('/')
                 .any(|seg| seg.is_empty() || seg == "." || seg == "..")
@@ -756,9 +801,10 @@ fn read_worker_tap_layers(
                 detail: format!("invalid tap layer name `{layer}`"),
             });
         }
-        let fname = format!("{}.npy", layer.replace('/', "_"));
-        if let Some(prev) = seen_fnames.insert(fname.clone(), layer.clone())
-            && prev != *layer
+        let fname = format!("{}.npy", sanitize_tap_stem(layer));
+        let folded = fname.to_ascii_lowercase();
+        if let Some(prev) = seen_folded.insert(folded, layer.as_str())
+            && prev != layer.as_str()
         {
             return Err(WorldModelError::WorkerFault {
                 detail: format!(
@@ -766,6 +812,32 @@ fn read_worker_tap_layers(
                 ),
             });
         }
+    }
+    Ok(())
+}
+
+fn sanitize_tap_stem(layer: &str) -> String {
+    layer
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.') {
+                ch
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+/// Bounded, symlink-safe `.npy` tap layer reader for Track-A subprocess output (`FROB-REF-513`).
+fn read_worker_tap_layers(
+    out_dir: &Path,
+    tap_layers: &[String],
+) -> Result<BTreeMap<String, NpyArray>, WorldModelError> {
+    validate_tap_layers_for_worker(tap_layers, false)?;
+    let mut layers = BTreeMap::new();
+    for layer in tap_layers {
+        let fname = format!("{}.npy", sanitize_tap_stem(layer));
         let path = out_dir.join(&fname);
         let meta = fs::symlink_metadata(&path).map_err(|_| WorldModelError::WorkerFault {
             detail: format!("Track-A worker omitted requested tap layer file `{fname}`"),
@@ -840,10 +912,11 @@ impl WorldModelBackend for SubprocessWorldModel {
         let key_hex = cache_key.to_hex();
 
         // Check content-addressed LatentCache FIRST (skipping worker spawn on hit!).
+        // Corrupt cached output.json is treated as a cache miss (consistent with infer_raw_npy_window).
         if let Some((cached_json, bundle, cached_mark)) =
             self.cache.get_with_mark(&key_hex, tap_layers)?
+            && let Ok(parsed) = parse_ipc_rich_outputs(cached_json.as_bytes(), 0.1)
         {
-            let parsed = parse_ipc_rich_outputs(cached_json.as_bytes(), 0.1)?;
             let mark =
                 cached_mark.unwrap_or_else(|| WmMark::from_scope_and_licence(&clip.scope, None));
             return Ok((
@@ -1158,9 +1231,52 @@ pub fn build_ipc_job_request(
     pool_tokens: bool,
     output_quota_bytes: u64,
 ) -> Result<Vec<u8>, WorldModelError> {
+    build_ipc_job_request_with_edit(
+        kind,
+        job_id,
+        inputs,
+        seed,
+        tap_layers,
+        init_mode,
+        init_seed,
+        pool_tokens,
+        output_quota_bytes,
+        None,
+    )
+}
+
+/// Build a canonical `frob.wm.ipc/1` job request with optional causal `params.edit` (`infer-edit`).
+#[allow(clippy::too_many_arguments)]
+pub fn build_ipc_job_request_with_edit(
+    kind: IpcJobKind,
+    job_id: &str,
+    inputs: &[(&str, &str)],
+    seed: u64,
+    tap_layers: &[String],
+    init_mode: &str,
+    init_seed: u64,
+    pool_tokens: bool,
+    output_quota_bytes: u64,
+    edit: Option<IpcEditParam<'_>>,
+) -> Result<Vec<u8>, WorldModelError> {
     if !is_safe_scratch_name(job_id, 64) {
         return Err(WorldModelError::WorkerFault {
             detail: format!("invalid frob.wm.ipc/1 job_id `{job_id}`"),
+        });
+    }
+    if (kind == IpcJobKind::InferEdit) != edit.is_some() {
+        return Err(WorldModelError::WorkerFault {
+            detail: "IpcJobKind::InferEdit requires edit param (and non-edit jobs forbid it)"
+                .to_owned(),
+        });
+    }
+    if let Some(ep) = edit
+        && (!ep.scale.is_finite()
+            || !ep.bias.is_finite()
+            || !is_safe_scratch_name(ep.direction_input, 128))
+    {
+        return Err(WorldModelError::WorkerFault {
+            detail: "invalid edit scale, bias, or scratch-relative direction_input".to_owned(),
         });
     }
     for &(in_name, in_b3) in inputs {
@@ -1195,6 +1311,18 @@ pub fn build_ipc_job_request(
                 }
                 o.object("params", |po| {
                     if matches!(kind, IpcJobKind::Infer | IpcJobKind::InferEdit) {
+                        if let Some(ep) = edit {
+                            let clean_bias = if ep.bias == 0.0 { 0.0 } else { ep.bias };
+                            let clean_scale = if ep.scale == 0.0 { 0.0 } else { ep.scale };
+                            po.object("edit", |eo| {
+                                eo.f64_shortest("bias", clean_bias)?;
+                                eo.str("direction_input", ep.direction_input)?;
+                                eo.str("mode", ep.mode.as_str())?;
+                                eo.f64_shortest("scale", clean_scale)?;
+                                eo.str("tap", ep.tap)?;
+                                Ok(())
+                            })?;
+                        }
                         po.str("init", init_mode)?;
                         if init_seed <= MAX_JSON_INT53 {
                             po.int53("init_seed", init_seed as i64)?;
@@ -1610,6 +1738,84 @@ impl Drop for ChildGuard {
     }
 }
 
+/// Send `shutdown`, wait up to `min(deadline, now + 2s)` for acknowledgement and graceful exit,
+/// and forcibly kill + reap the child if it stalls (`AGENTS.md` Rule 4).
+fn shutdown_serve_child(
+    guard: &mut ChildGuard,
+    mut stdin: ChildStdin,
+    reader: &FramedStdoutReader,
+    deadline: Instant,
+) {
+    let shutdown_deadline = deadline.min(Instant::now() + Duration::from_secs(2));
+    if let Ok(stop_req) = build_ipc_job_request(
+        IpcJobKind::Shutdown,
+        "stop",
+        &[],
+        0,
+        &[],
+        "pretrained",
+        0,
+        false,
+        DEFAULT_OUTPUT_QUOTA_BYTES,
+    ) {
+        let _ = write_framed(&mut stdin, &stop_req);
+        let _ = reader.recv_before(shutdown_deadline);
+    }
+    drop(stdin);
+    loop {
+        match guard.child.try_wait() {
+            Ok(Some(_)) => return,
+            Ok(None) => {
+                if Instant::now() >= shutdown_deadline {
+                    let _ = guard.child.kill();
+                    let _ = guard.child.wait();
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(_) => {
+                let _ = guard.child.kill();
+                let _ = guard.child.wait();
+                return;
+            }
+        }
+    }
+}
+
+fn verify_edit_applied_ack(
+    resp_bytes: &[u8],
+    edit: &LatentEditSpec,
+) -> Result<(), WorldModelError> {
+    let admitted = admit(
+        resp_bytes,
+        &Limits {
+            max_bytes: MAX_JOB_FRAME_BYTES,
+            ..Limits::default()
+        },
+    )
+    .map_err(|e| WorldModelError::WorkerFault {
+        detail: format!("invalid infer-edit IPC JSON: {e}"),
+    })?;
+    let ack = admitted
+        .value()
+        .get("edit_applied")
+        .ok_or_else(|| WorldModelError::WorkerFault {
+            detail: "infer-edit response omitted `edit_applied` confirmation".to_owned(),
+        })?;
+    let obs_tap = ack.get("tap").and_then(|v| v.as_str()).unwrap_or("");
+    let obs_mode = ack.get("mode").and_then(|v| v.as_str()).unwrap_or("");
+    if obs_tap != edit.tap || obs_mode != edit.mode.as_str() {
+        return Err(WorldModelError::WorkerFault {
+            detail: format!(
+                "infer-edit `edit_applied` mismatch: expected ({}, {}), got ({obs_tap}, {obs_mode})",
+                edit.tap,
+                edit.mode.as_str()
+            ),
+        });
+    }
+    Ok(())
+}
+
 fn write_framed(stdin: &mut ChildStdin, payload: &[u8]) -> Result<(), WorldModelError> {
     let len = u32::try_from(payload.len()).map_err(|_| WorldModelError::WorkerFault {
         detail: "IPC frame payload length overflows u32".to_owned(),
@@ -1781,21 +1987,7 @@ impl SubprocessWorldModel {
         )?;
         write_framed(&mut stdin, &desc_req)?;
         let resp = reader.recv_before(deadline)?;
-        let stop_req = build_ipc_job_request(
-            IpcJobKind::Shutdown,
-            "stop-0",
-            &[],
-            0,
-            &[],
-            "pretrained",
-            0,
-            false,
-            DEFAULT_OUTPUT_QUOTA_BYTES,
-        )?;
-        let _ = write_framed(&mut stdin, &stop_req);
-        let _ = reader.recv_before(deadline);
-        drop(stdin);
-        let _ = guard.child.wait();
+        shutdown_serve_child(&mut guard, stdin, &reader, deadline);
         parse_worker_description(&resp)
     }
 
@@ -1827,6 +2019,7 @@ impl SubprocessWorldModel {
         pool_tokens: bool,
         dt_s: f64,
     ) -> Result<(ParsedIpcOutputs, BTreeMap<String, NpyArray>), WorldModelError> {
+        validate_tap_layers_for_worker(tap_layers, true)?;
         fs::create_dir_all(scratch_dir).map_err(|e| WorldModelError::Io {
             context: "create serve job scratch dir".to_owned(),
             detail: e.to_string(),
@@ -1874,21 +2067,7 @@ impl SubprocessWorldModel {
         )?;
         write_framed(&mut stdin, &infer_req)?;
         let resp_bytes = reader.recv_before(deadline)?;
-        let stop_req = build_ipc_job_request(
-            IpcJobKind::Shutdown,
-            "stop",
-            &[],
-            0,
-            &[],
-            "pretrained",
-            0,
-            false,
-            DEFAULT_OUTPUT_QUOTA_BYTES,
-        )?;
-        let _ = write_framed(&mut stdin, &stop_req);
-        let _ = reader.recv_before(deadline);
-        drop(stdin);
-        let _ = guard.child.wait();
+        shutdown_serve_child(&mut guard, stdin, &reader, deadline);
 
         let layers = verify_and_read_serve_outputs(
             scratch_dir,
@@ -1917,11 +2096,61 @@ impl SubprocessWorldModel {
         seed: u64,
         pool_tokens: bool,
     ) -> Result<(WorldModelOutput, Option<LatentTapBundle>, Vec<String>), WorldModelError> {
+        self.infer_raw_npy_window_with_init(
+            manifest,
+            model_mark,
+            clip_id,
+            scope,
+            raw_npy_bytes,
+            tap_layers,
+            seed,
+            pool_tokens,
+            "pretrained",
+            0,
+        )
+    }
+
+    /// Execute `describe` handshake + verified `--serve` inference on raw `.npy` frames with
+    /// explicit initialization mode (`"pretrained"` or `"random"` for `UWM-02` §2a random-init
+    /// controls), keeping random-init cache entries strictly isolated from pretrained caches.
+    #[allow(clippy::too_many_arguments)]
+    pub fn infer_raw_npy_window_with_init(
+        &self,
+        manifest: &WorldModelManifest,
+        model_mark: &WmMark,
+        clip_id: &str,
+        scope: &DatasetScope,
+        raw_npy_bytes: &[u8],
+        tap_layers: &[String],
+        seed: u64,
+        pool_tokens: bool,
+        init_mode: &str,
+        init_seed: u64,
+    ) -> Result<(WorldModelOutput, Option<LatentTapBundle>, Vec<String>), WorldModelError> {
         let t0 = Instant::now();
+        if !matches!(init_mode, "pretrained" | "random") {
+            return Err(WorldModelError::ManifestCorrupt {
+                detail: format!(
+                    "invalid init_mode `{init_mode}`; expected `pretrained` or `random`"
+                ),
+            });
+        }
         // Pre-flight manifest check BEFORE starting any worker (UWM-01 §2).
         manifest
             .release_facts
             .require_for_verb("wm.infer", !tap_layers.is_empty())?;
+        if init_mode == "random" {
+            let _ = manifest
+                .release_facts
+                .require("worker.supports_random_init")?;
+            if manifest.release_facts.supports_random_init != Some(true) {
+                return Err(WorldModelError::ManifestCorrupt {
+                    detail: "pointer=/manifest/worker.supports_random_init observed=false: random-init inference refused"
+                        .to_owned(),
+                });
+            }
+        }
+        validate_tap_layers_for_worker(tap_layers, true)?;
         // Pre-flight frame count check against manifest window spec (FROB-REF-515) when raw .npy carries shape.
         if let Some(obs_frames) = peek_npy_first_dim(raw_npy_bytes)
             && self.config.window_spec.num_frames > 0
@@ -1937,13 +2166,21 @@ impl SubprocessWorldModel {
             });
         }
         let clip_digest = domain_hash_hex("frob.wm.raw_clip/1", raw_npy_bytes);
+        let cache_desc = if init_mode == "random" {
+            format!(
+                "{}:pool={pool_tokens}:init=random:{init_seed}",
+                self.config.window_spec.descriptor()
+            )
+        } else {
+            format!(
+                "{}:pool={pool_tokens}",
+                self.config.window_spec.descriptor()
+            )
+        };
         let cache_key = LatentCache::compute_key(
             self.config.model_weight_id.as_str(),
             &clip_digest,
-            &format!(
-                "{}:pool={pool_tokens}",
-                self.config.window_spec.descriptor()
-            ),
+            &cache_desc,
             tap_layers,
         );
         let key_hex = cache_key.to_hex();
@@ -2050,30 +2287,16 @@ impl SubprocessWorldModel {
             &[(&input_name, &input_b3)],
             seed,
             tap_layers,
-            "pretrained",
-            0,
+            init_mode,
+            init_seed,
             pool_tokens,
             DEFAULT_OUTPUT_QUOTA_BYTES,
         )?;
         write_framed(&mut stdin, &infer_req)?;
         let resp_bytes = reader.recv_before(deadline)?;
 
-        // 3. Clean shutdown.
-        let stop_req = build_ipc_job_request(
-            IpcJobKind::Shutdown,
-            "stop",
-            &[],
-            0,
-            &[],
-            "pretrained",
-            0,
-            false,
-            DEFAULT_OUTPUT_QUOTA_BYTES,
-        )?;
-        let _ = write_framed(&mut stdin, &stop_req);
-        let _ = reader.recv_before(deadline);
-        drop(stdin);
-        let _ = guard.child.wait();
+        // 3. Clean bounded shutdown.
+        shutdown_serve_child(&mut guard, stdin, &reader, deadline);
 
         let layers = verify_and_read_serve_outputs(
             &scratch_dir,
@@ -2128,6 +2351,227 @@ impl SubprocessWorldModel {
             measured_describe,
         ))
     }
+
+    /// Execute a live causal activation edit (`frob.wm.ipc/1` `infer-edit`) against a Track-A
+    /// `--serve` worker (e.g., BADAS 3.0 directional erasure / addition on any of the 41 write
+    /// taps), verifying `taps.write` admission BEFORE spawning and NEVER polluting `LatentCache`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn infer_edit_raw_npy_window(
+        &self,
+        manifest: &WorldModelManifest,
+        model_mark: &WmMark,
+        clip_id: &str,
+        scope: &DatasetScope,
+        raw_npy_bytes: &[u8],
+        tap_layers: &[String],
+        edit: &LatentEditSpec,
+        seed: u64,
+        pool_tokens: bool,
+    ) -> Result<(WorldModelOutput, Option<LatentTapBundle>, Vec<String>), WorldModelError> {
+        let t0 = Instant::now();
+        manifest
+            .release_facts
+            .require_for_verb("wm.infer", !tap_layers.is_empty())?;
+        manifest
+            .release_facts
+            .require_for_verb("wm.probe-latent:causal", true)?;
+        if !manifest
+            .release_facts
+            .write_taps
+            .iter()
+            .any(|t| t == &edit.tap)
+        {
+            return Err(WorldModelError::ManifestCorrupt {
+                detail: format!(
+                    "pointer=/manifest/taps.write observed=`{}`: requested edit tap is not a declared write tap",
+                    edit.tap
+                ),
+            });
+        }
+        if edit.direction.is_empty()
+            || edit.direction.iter().any(|v| !v.is_finite())
+            || !edit.scale.is_finite()
+            || !edit.bias.is_finite()
+        {
+            return Err(WorldModelError::ProbeInput {
+                detail: "infer-edit requires non-empty finite direction, scale, and bias"
+                    .to_owned(),
+            });
+        }
+        validate_tap_layers_for_worker(tap_layers, true)?;
+        if let Some(obs_frames) = peek_npy_first_dim(raw_npy_bytes)
+            && self.config.window_spec.num_frames > 0
+            && obs_frames < self.config.window_spec.num_frames
+        {
+            return Err(WorldModelError::FrameWindowShort {
+                observed: obs_frames,
+                required: self.config.window_spec.num_frames,
+                detail: format!(
+                    "raw npy clip `{clip_id}` has {obs_frames} frames; manifest requires {}",
+                    self.config.window_spec.num_frames
+                ),
+            });
+        }
+
+        let dir_bytes = NpyArray::new(
+            vec![edit.direction.len()],
+            NpyDtype::F64,
+            edit.direction.clone(),
+        )?
+        .encode_npy()?;
+        let clip_digest = domain_hash_hex("frob.wm.raw_clip/1", raw_npy_bytes);
+        let dir_digest = plain_blake3_hex(&dir_bytes);
+        let dt_s = manifest
+            .release_facts
+            .head_of_kind(HeadKind::Trajectories)
+            .map_or(0.1, |h| if h.dt_s > 0.0 { h.dt_s } else { 0.1 });
+
+        self.invocations.fetch_add(1, Ordering::SeqCst);
+        let seq = IPC_JOB_SEQ.fetch_add(1, Ordering::Relaxed);
+        let scratch_dir = self
+            .config
+            .scratch_dir
+            .join(format!("edit-{}-{seq}", &clip_digest[..12]));
+        fs::create_dir_all(&scratch_dir).map_err(|e| WorldModelError::Io {
+            context: "create infer-edit scratch dir".to_owned(),
+            detail: e.to_string(),
+        })?;
+        let job_id = format!("edit{seq}");
+        let input_name = format!("{job_id}_frames.npy");
+        let dir_name = format!("{job_id}_dir.npy");
+        fs::write(scratch_dir.join(&input_name), raw_npy_bytes).map_err(|e| {
+            WorldModelError::Io {
+                context: "write infer-edit scratch frames.npy".to_owned(),
+                detail: e.to_string(),
+            }
+        })?;
+        fs::write(scratch_dir.join(&dir_name), &dir_bytes).map_err(|e| WorldModelError::Io {
+            context: "write infer-edit scratch dir.npy".to_owned(),
+            detail: e.to_string(),
+        })?;
+        let input_b3 = plain_blake3_hex(raw_npy_bytes);
+
+        let mut guard = self.spawn_serve_child(&scratch_dir)?;
+        let deadline =
+            Instant::now() + Duration::from_millis(self.config.watchdog_timeout_ms.max(50));
+        let mut stdin = guard
+            .child
+            .stdin
+            .take()
+            .ok_or_else(|| WorldModelError::WorkerFault {
+                detail: "worker stdin unavailable".to_owned(),
+            })?;
+        let stdout = guard
+            .child
+            .stdout
+            .take()
+            .ok_or_else(|| WorldModelError::WorkerFault {
+                detail: "worker stdout unavailable".to_owned(),
+            })?;
+        let reader = FramedStdoutReader::spawn(stdout, MAX_JOB_FRAME_BYTES);
+
+        // 1. Handshake: describe -> verify against manifest.
+        let desc_req = build_ipc_job_request(
+            IpcJobKind::Describe,
+            "desc",
+            &[],
+            0,
+            &[],
+            "pretrained",
+            0,
+            false,
+            DEFAULT_OUTPUT_QUOTA_BYTES,
+        )?;
+        write_framed(&mut stdin, &desc_req)?;
+        let desc_resp = reader.recv_before(deadline)?;
+        let desc = parse_worker_description(&desc_resp)?;
+        let measured_describe = verify_describe_handshake(manifest, &desc)?;
+
+        // 2. Causal infer-edit over the resident worker.
+        let edit_req = build_ipc_job_request_with_edit(
+            IpcJobKind::InferEdit,
+            &job_id,
+            &[(&input_name, &input_b3), (&dir_name, &dir_digest)],
+            seed,
+            tap_layers,
+            "pretrained",
+            0,
+            pool_tokens,
+            DEFAULT_OUTPUT_QUOTA_BYTES,
+            Some(IpcEditParam {
+                tap: &edit.tap,
+                mode: edit.mode,
+                direction_input: &dir_name,
+                scale: edit.scale,
+                bias: edit.bias,
+            }),
+        )?;
+        write_framed(&mut stdin, &edit_req)?;
+        let resp_bytes = reader.recv_before(deadline)?;
+
+        // 3. Clean bounded shutdown.
+        shutdown_serve_child(&mut guard, stdin, &reader, deadline);
+
+        let layers = verify_and_read_serve_outputs(
+            &scratch_dir,
+            &resp_bytes,
+            tap_layers,
+            &job_id,
+            &[input_name.as_str(), dir_name.as_str()],
+            DEFAULT_OUTPUT_QUOTA_BYTES,
+        )?;
+        verify_edit_applied_ack(&resp_bytes, edit)?;
+        let parsed = parse_ipc_rich_outputs(&resp_bytes, dt_s)?;
+        let clean_scale = if edit.scale == 0.0 { 0.0 } else { edit.scale };
+        let clean_bias = if edit.bias == 0.0 { 0.0 } else { edit.bias };
+        let edit_key_hex = LatentCache::compute_key(
+            self.config.model_weight_id.as_str(),
+            &clip_digest,
+            &format!(
+                "{}:pool={pool_tokens}:edit:{}:{}:{}:{}:{}",
+                self.config.window_spec.descriptor(),
+                edit.tap,
+                edit.mode.as_str(),
+                dir_digest,
+                clean_scale.to_bits(),
+                clean_bias.to_bits()
+            ),
+            tap_layers,
+        )
+        .to_hex();
+        let bundle = LatentTapBundle {
+            cache_key_hex: edit_key_hex.clone(),
+            layers,
+        };
+        let clip_mark = WmMark::from_scope_and_licence(scope, None);
+        let joined_mark = WmMark::join(&[model_mark, &clip_mark]);
+
+        Ok((
+            WorldModelOutput {
+                model_weight_id: self.config.model_weight_id.clone(),
+                clip_digest_hex: clip_digest,
+                latent_cache_key_hex: edit_key_hex,
+                cache_hit: false,
+                padded_window: false,
+                heads: parsed.heads,
+                speed_mps: Some(parsed.speed_mps),
+                collision_risk: Some(parsed.collision_risk),
+                ego_path_xy: parsed.ego_path_xy,
+                candidate_trajectories: parsed.candidate_trajectories,
+                action_cmd: None,
+                wall_ms: t0.elapsed().as_millis() as u64,
+                determinism: WmDeterminism::D2,
+                synthetic_label: false,
+                mark: joined_mark,
+            },
+            if tap_layers.is_empty() {
+                None
+            } else {
+                Some(bundle)
+            },
+            measured_describe,
+        ))
+    }
 }
 
 /// Safely inspect the first shape dimension of any NumPy `.npy` v1/v2/v3 header (including uint8 RGB frames).
@@ -2136,15 +2580,14 @@ fn peek_npy_first_dim(bytes: &[u8]) -> Option<usize> {
         return None;
     }
     let major = bytes[6];
-    let (hdr_off, hdr_len) = match major {
-        1 => (8usize, u16::from_le_bytes([bytes[8], bytes[9]]) as usize),
+    let (start, hdr_len) = match major {
+        1 => (10usize, u16::from_le_bytes([bytes[8], bytes[9]]) as usize),
         2 | 3 if bytes.len() >= 12 => (
             12usize,
             u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]) as usize,
         ),
         _ => return None,
     };
-    let start = if major == 1 { 10 } else { hdr_off };
     if hdr_len > 64 * 1024 || bytes.len() < start.checked_add(hdr_len)? {
         return None;
     }
@@ -2926,6 +3369,264 @@ mod tests {
         assert!(
             t0.elapsed() < Duration::from_secs(5),
             "deadline must fire quickly"
+        );
+    }
+
+    #[test]
+    fn infer_edit_random_init_and_bounded_shutdown_over_serve_ipc() {
+        let dir = std::env::temp_dir().join(format!(
+            "frob-wm-edit-ipc-{}-{}",
+            std::process::id(),
+            IPC_JOB_SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&dir).unwrap();
+
+        // Python stub --serve worker supporting describe, infer (pretrained & random),
+        // infer-edit (reading hash-verified direction.npy and shifting speed_mps), and
+        // an intentional sleep after shutdown on `--hang-shutdown` to prove bounded teardown.
+        let stub = dir.join("stub_edit_worker.py");
+        fs::write(
+            &stub,
+            r#"import json, os, struct, sys
+from pathlib import Path
+
+hang = "--hang-shutdown" in sys.argv
+scratch = Path(sys.argv[sys.argv.index("--scratch-dir") + 1])
+
+def read_f():
+    hdr = sys.stdin.buffer.read(4)
+    if len(hdr) < 4:
+        return None
+    n = struct.unpack("<I", hdr)[0]
+    return json.loads(sys.stdin.buffer.read(n).decode("utf-8"))
+
+def write_f(obj):
+    b = json.dumps(obj, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    sys.stdout.buffer.write(struct.pack("<I", len(b)) + b)
+    sys.stdout.buffer.flush()
+
+while True:
+    req = read_f()
+    if req is None:
+        break
+    job = req["job"]
+    if job == "describe":
+        write_f({
+            "schema": "frob.wm.ipc/1",
+            "status": "ok",
+            "description": {
+                "input": {"num_frames": 2, "width": 4, "height": 4},
+                "heads": [{"name": "speed_mps", "output_shape": [1]}],
+                "taps": {"read": ["encoder.layer.39"], "write": ["encoder.layer.39"]},
+                "decoder": {"has_video_decoder": False},
+                "supports_random_init": True,
+                "latent_dim": 4,
+            },
+        })
+    elif job in ("infer", "infer-edit"):
+        params = req["params"]
+        init = params.get("init", "pretrained")
+        base_speed = 10.0 if init == "pretrained" else 1.5
+        if job == "infer-edit":
+            edit = params["edit"]
+            # Read direction_input .npy (4 float64 values at the end) to prove scratch handoff.
+            dir_bytes = (scratch / edit["direction_input"]).read_bytes()
+            vals = struct.unpack("<4d", dir_bytes[-32:])
+            base_speed += edit["scale"] * sum(vals) + edit["bias"]
+        resp = {
+            "schema": "frob.wm.ipc/1",
+            "status": "ok",
+            "speed_mps": base_speed,
+            "collision_risk": 0.1,
+            "outputs": [],
+        }
+        if job == "infer-edit":
+            resp["edit_applied"] = {"tap": edit["tap"], "mode": edit["mode"]}
+        write_f(resp)
+    elif job == "shutdown":
+        if hang:
+            import time
+            time.sleep(30)
+        write_f({"schema": "frob.wm.ipc/1", "status": "ok", "outputs": []})
+        break
+"#,
+        )
+        .unwrap();
+
+        let man_toml = concat!(
+            "schema = \"frob.worldmodel/1\"\n",
+            "model_id = \"badas3-edit-test\"\n",
+            "latent_dim = 4\n",
+            "[input]\n",
+            "num_frames = 2\n",
+            "fps_num = 8\n",
+            "fps_den = 1\n",
+            "frame_stride = 1\n",
+            "width = 4\n",
+            "height = 4\n",
+            "resize = \"squash_area\"\n",
+            "[[head]]\n",
+            "name = \"speed_mps\"\n",
+            "kind = \"speed\"\n",
+            "output_shape = [1]\n",
+            "unit = \"m/s\"\n",
+            "frame = \"ego\"\n",
+            "[decoder]\n",
+            "has_video_decoder = false\n",
+            "[taps]\n",
+            "read = [\"encoder.layer.39\"]\n",
+            "write = [\"encoder.layer.39\"]\n",
+            "[licence]\n",
+            "license_id = \"Apache-2.0\"\n",
+            "[worker]\n",
+            "supports_random_init = true\n",
+            "[authorization]\n",
+            "execution_authorized = false\n",
+            "hardware_safety_signoff = false\n",
+            "sim_to_real_certified = false\n",
+            "[source]\n",
+            "\"latent_dim\" = \"test\"\n",
+            "\"input.num_frames\" = \"test\"\n",
+            "\"input.fps_num\" = \"test\"\n",
+            "\"input.fps_den\" = \"test\"\n",
+            "\"input.frame_stride\" = \"test\"\n",
+            "\"input.width\" = \"test\"\n",
+            "\"input.height\" = \"test\"\n",
+            "\"input.resize\" = \"test\"\n",
+            "\"head.speed_mps\" = \"test\"\n",
+            "\"decoder.has_video_decoder\" = \"test\"\n",
+            "\"taps.read\" = \"test\"\n",
+            "\"taps.write\" = \"test\"\n",
+            "\"licence.license_id\" = \"test\"\n",
+            "\"worker.supports_random_init\" = \"test\"\n",
+        );
+        let manifest =
+            crate::license::parse_world_model_manifest_toml(man_toml.as_bytes()).unwrap();
+        let frames_npy = NpyArray::new(vec![2, 4], NpyDtype::F64, vec![0.5; 8])
+            .unwrap()
+            .encode_npy()
+            .unwrap();
+        let spec = FrameWindowSpec {
+            num_frames: 2,
+            fps_num: 8,
+            fps_den: 1,
+            width: 4,
+            height: 4,
+            pad_policy: PadPolicy::RefuseShort,
+        };
+        let cfg = SubprocessWorkerConfig {
+            program: "python3".to_owned(),
+            args: vec![stub.to_string_lossy().into_owned(), "--serve".to_owned()],
+            model_weight_id: WeightId::from_hex_str(&"1".repeat(64)).unwrap(),
+            window_spec: spec.clone(),
+            scratch_dir: dir.join("scratch"),
+            watchdog_timeout_ms: 5_000,
+            verify_d2_tolerance: None,
+        };
+        let wm = SubprocessWorldModel::new(cfg, dir.join("cache")).unwrap();
+        let mark = WmMark::default();
+
+        // 1. Pretrained vs random-init produce distinct outputs & distinct cache keys.
+        let (out_pre, _, _) = wm
+            .infer_raw_npy_window_with_init(
+                &manifest,
+                &mark,
+                "c0",
+                &DatasetScope::Synthetic,
+                &frames_npy,
+                &[],
+                7,
+                true,
+                "pretrained",
+                0,
+            )
+            .unwrap();
+        let (out_rand, _, _) = wm
+            .infer_raw_npy_window_with_init(
+                &manifest,
+                &mark,
+                "c0",
+                &DatasetScope::Synthetic,
+                &frames_npy,
+                &[],
+                7,
+                true,
+                "random",
+                99,
+            )
+            .unwrap();
+        assert!((out_pre.speed_mps.unwrap() - 10.0).abs() < 1e-9);
+        assert!((out_rand.speed_mps.unwrap() - 1.5).abs() < 1e-9);
+        assert_ne!(out_pre.latent_cache_key_hex, out_rand.latent_cache_key_hex);
+
+        // 2. Causal infer-edit shifts speed_mps via hash-verified direction.npy without polluting cache.
+        let edit_spec = LatentEditSpec {
+            tap: "encoder.layer.39".to_owned(),
+            mode: LatentEditMode::Add,
+            direction: vec![1.0, 2.0, 3.0, 4.0],
+            scale: -0.5,
+            bias: 0.25,
+        };
+        let (out_edit, _, _) = wm
+            .infer_edit_raw_npy_window(
+                &manifest,
+                &mark,
+                "c0",
+                &DatasetScope::Synthetic,
+                &frames_npy,
+                &[],
+                &edit_spec,
+                7,
+                true,
+            )
+            .unwrap();
+        // 10.0 + (-0.5) * 10.0 + 0.25 = 5.25
+        assert!((out_edit.speed_mps.unwrap() - 5.25).abs() < 1e-9);
+
+        // 3. Undeclared write tap refused BEFORE spawning worker (FROB-REF-512).
+        let bad_edit = LatentEditSpec {
+            tap: "encoder.layer.0".to_owned(),
+            ..edit_spec
+        };
+        let inv_before = wm.worker_invocations();
+        let err_tap = wm
+            .infer_edit_raw_npy_window(
+                &manifest,
+                &mark,
+                "c0",
+                &DatasetScope::Synthetic,
+                &frames_npy,
+                &[],
+                &bad_edit,
+                7,
+                true,
+            )
+            .unwrap_err();
+        assert_eq!(err_tap.refusal_code(), "FROB-REF-512");
+        assert_eq!(wm.worker_invocations(), inv_before);
+
+        // 4. Worker hanging on shutdown MUST still return cleanly within the 2s shutdown grace
+        // cap even when the overall watchdog timeout is 15s!
+        let hang_cfg = SubprocessWorkerConfig {
+            program: "python3".to_owned(),
+            args: vec![
+                stub.to_string_lossy().into_owned(),
+                "--serve".to_owned(),
+                "--hang-shutdown".to_owned(),
+            ],
+            model_weight_id: WeightId::from_hex_str(&"2".repeat(64)).unwrap(),
+            window_spec: spec,
+            scratch_dir: dir.join("scratch_hang"),
+            watchdog_timeout_ms: 15_000,
+            verify_d2_tolerance: None,
+        };
+        let hang_wm = SubprocessWorldModel::new(hang_cfg, dir.join("cache_hang")).unwrap();
+        let t0 = Instant::now();
+        let desc = hang_wm.describe().unwrap();
+        assert_eq!(desc.input_num_frames, Some(2));
+        assert!(
+            t0.elapsed() < Duration::from_secs(5),
+            "bounded shutdown grace cap must kill hanging worker well before 15s watchdog"
         );
     }
 }

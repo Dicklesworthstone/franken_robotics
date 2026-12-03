@@ -270,6 +270,7 @@ pub struct CheckpointDiff {
     pub frobenius_norm_delta: f64,
     pub max_abs_delta: f64,
     pub added_tensors: Vec<String>,
+    pub removed_tensors: Vec<String>,
     pub per_tensor_frobenius: BTreeMap<String, f64>,
 }
 
@@ -282,29 +283,40 @@ pub fn diff_checkpoints(
     let mut frob_sq = 0.0_f64;
     let mut max_abs = 0.0_f64;
     let mut added_tensors = Vec::new();
+    let mut removed_tensors = Vec::new();
     let mut per_tensor_frobenius = BTreeMap::new();
 
     for (name, c_tensor) in &child.tensors {
         let c_vals = c_tensor.to_f64_vec()?;
         if let Some(p_tensor) = parent.tensors.get(name) {
-            let p_vals = p_tensor.to_f64_vec()?;
-            if p_vals.len() != c_vals.len() {
+            if p_tensor.shape != c_tensor.shape {
                 return Err(WeightsError::ShapeMismatch {
                     context: format!("diff_checkpoints({name})"),
                     expected: p_tensor.shape.clone(),
                     observed: c_tensor.shape.clone(),
                 });
             }
+            let p_vals = p_tensor.to_f64_vec()?;
             let mut t_sq = 0.0;
             for (&a, &b) in p_vals.iter().zip(c_vals.iter()) {
+                if !a.is_finite() || !b.is_finite() {
+                    return Err(WeightsError::NonFinite {
+                        context: format!("diff_checkpoints({name})"),
+                    });
+                }
                 let d = (b - a).abs();
                 if d > 0.0 {
-                    params_modified += 1;
+                    params_modified = params_modified.saturating_add(1);
                     t_sq += d * d;
                     if d > max_abs {
                         max_abs = d;
                     }
                 }
+            }
+            if !t_sq.is_finite() {
+                return Err(WeightsError::NonFinite {
+                    context: format!("diff_checkpoints({name}) norm overflow"),
+                });
             }
             if t_sq > 0.0 {
                 frob_sq += t_sq;
@@ -312,16 +324,62 @@ pub fn diff_checkpoints(
             }
         } else {
             added_tensors.push(name.clone());
-            params_modified += c_vals.len() as u64;
-            let t_sq: f64 = c_vals.iter().map(|v| v * v).sum();
-            frob_sq += t_sq;
+            params_modified = params_modified.saturating_add(c_vals.len() as u64);
+            let mut t_sq = 0.0_f64;
             for &v in &c_vals {
+                if !v.is_finite() {
+                    return Err(WeightsError::NonFinite {
+                        context: format!("diff_checkpoints(added {name})"),
+                    });
+                }
+                t_sq += v * v;
                 if v.abs() > max_abs {
                     max_abs = v.abs();
                 }
             }
+            if !t_sq.is_finite() {
+                return Err(WeightsError::NonFinite {
+                    context: format!("diff_checkpoints(added {name}) norm overflow"),
+                });
+            }
+            frob_sq += t_sq;
             per_tensor_frobenius.insert(name.clone(), t_sq.sqrt());
         }
+    }
+
+    for (name, p_tensor) in &parent.tensors {
+        if child.tensors.contains_key(name) {
+            continue;
+        }
+        let p_vals = p_tensor.to_f64_vec()?;
+        removed_tensors.push(name.clone());
+        params_modified = params_modified.saturating_add(p_vals.len() as u64);
+        let mut t_sq = 0.0_f64;
+        for &v in &p_vals {
+            if !v.is_finite() {
+                return Err(WeightsError::NonFinite {
+                    context: format!("diff_checkpoints(removed {name})"),
+                });
+            }
+            t_sq += v * v;
+            if v.abs() > max_abs {
+                max_abs = v.abs();
+            }
+        }
+        if !t_sq.is_finite() {
+            return Err(WeightsError::NonFinite {
+                context: format!("diff_checkpoints(removed {name}) norm overflow"),
+            });
+        }
+        frob_sq += t_sq;
+        per_tensor_frobenius.insert(name.clone(), t_sq.sqrt());
+    }
+
+    let frobenius_norm_delta = frob_sq.sqrt();
+    if !frobenius_norm_delta.is_finite() || !max_abs.is_finite() {
+        return Err(WeightsError::NonFinite {
+            context: "diff_checkpoints total norm overflow".to_owned(),
+        });
     }
 
     let params_total = parent.total_params().max(child.total_params());
@@ -337,9 +395,10 @@ pub fn diff_checkpoints(
         params_modified,
         params_total,
         modified_fraction,
-        frobenius_norm_delta: frob_sq.sqrt(),
+        frobenius_norm_delta,
         max_abs_delta: max_abs,
         added_tensors,
+        removed_tensors,
         per_tensor_frobenius,
     })
 }

@@ -363,6 +363,68 @@ class Badas3WorkerTests(unittest.TestCase):
                 "params": {"seed": 1, "tap_layers": ["pool"]},
             })
         self.assertEqual(cm_npz.exception.status, "invalid-input")
+
+        # NaN float input and corrupt non-npy bytes must refuse with invalid-input (not worker-error).
+        nan_name, nan_b3 = self._save_input("nan_frames.npy", np.array([[[np.nan]]], dtype=np.float32))
+        with self.assertRaises(self.worker.WorkerError) as cm_nan:
+            self.session.handle({
+                "schema": "frob.wm.ipc/1",
+                "job": "infer",
+                "job_id": "bad-nan",
+                "inputs": [{"name": nan_name, "blake3": nan_b3}],
+                "params": {"seed": 1, "tap_layers": ["pool"]},
+            })
+        self.assertEqual(cm_nan.exception.status, "invalid-input")
+
+        junk_path = self.scratch / "junk.npy"
+        junk_path.write_bytes(b"not-a-valid-npy-file")
+        junk_b3 = self.worker._blake3_module().hash_hex(junk_path.read_bytes())
+        with self.assertRaises(self.worker.WorkerError) as cm_junk:
+            self.session.handle({
+                "schema": "frob.wm.ipc/1",
+                "job": "infer",
+                "job_id": "bad-junk",
+                "inputs": [{"name": "junk.npy", "blake3": junk_b3}],
+                "params": {"seed": 1, "tap_layers": ["pool"]},
+            })
+        self.assertEqual(cm_junk.exception.status, "invalid-input")
+
+        # infer-edit with direction_input listed BEFORE frames in `inputs` must still select frames cleanly,
+        # and duplicate input names must be refused as invalid-request.
+        dir_name, dir_b3 = self._save_input("dir_rev.npy", np.ones((64,), dtype=np.float64))
+        resp_rev = self.session.handle({
+            "schema": "frob.wm.ipc/1",
+            "job": "infer-edit",
+            "job_id": "rev-order",
+            "inputs": [
+                {"name": dir_name, "blake3": dir_b3},
+                {"name": x_name, "blake3": x_b3},
+            ],
+            "params": {
+                "seed": 1,
+                "tap_layers": ["pool"],
+                "edit": {"tap": "pool", "mode": "add", "direction_input": dir_name, "scale": 0.5},
+            },
+        })
+        self.assertEqual(resp_rev["status"], "ok")
+        self.assertEqual(resp_rev["edit_applied"]["tap"], "pool")
+
+        with self.assertRaises(self.worker.WorkerError) as cm_dup:
+            self.session.handle({
+                "schema": "frob.wm.ipc/1",
+                "job": "infer-edit",
+                "job_id": "dup-in",
+                "inputs": [
+                    {"name": dir_name, "blake3": dir_b3},
+                    {"name": dir_name, "blake3": dir_b3},
+                ],
+                "params": {
+                    "seed": 1,
+                    "tap_layers": ["pool"],
+                    "edit": {"tap": "pool", "mode": "add", "direction_input": dir_name, "scale": 0.5},
+                },
+            })
+        self.assertEqual(cm_dup.exception.status, "invalid-request")
         self._assert_no_hooks()
 
     @unittest.skipUnless(

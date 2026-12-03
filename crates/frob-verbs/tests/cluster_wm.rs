@@ -894,3 +894,198 @@ fn live_wm_head_refine_blocks_pascalcase_backbone_under_kill_and_dream_refuses_e
     assert_eq!(env_h.exit().code(), 3, "got: {}", env_h.as_str());
     assert_eq!(env_h.refusal_code(), Some("FROB-REF-802"));
 }
+
+#[cfg(feature = "handlers")]
+#[test]
+fn wm_audit_hardening_split_by_nested_auth_t1_and_manifest_decode_check() {
+    use std::fs;
+
+    use frob_verbs::dispatch::{
+        Dispatch, DispatchCx, Frame, InProcess, InputSchema, Pipeline, Request,
+    };
+    use frob_verbs::handlers::handler_table;
+    use frob_verbs::registry::lookup;
+
+    let registry = embedded_registry().unwrap();
+    let mut schemas = BTreeMap::new();
+    for name in ["wm.probe-latent", "wm.export-audit", "wm.decode-check"] {
+        let entry = lookup(name).unwrap();
+        let raw = lookup_schema(entry.input_schema.as_str()).unwrap();
+        let merged = entry.input_schema_with_common_fields_json(raw).unwrap();
+        schemas.insert(
+            name.to_owned(),
+            InputSchema::compile_for(entry, &merged, registry).unwrap(),
+        );
+    }
+    let pipeline = Pipeline::new(VERBS.to_vec(), schemas, registry.clone());
+    let runner = InProcess::new(pipeline, handler_table());
+    let cx = DispatchCx::new();
+
+    let exec = |verb: &str, args: Tree| {
+        let mut stream = runner.submit(&cx, &Request::new(verb, args)).unwrap();
+        match stream.next_frame(&cx).unwrap().unwrap() {
+            Frame::Envelope(env) => env,
+            Frame::Progress(_) => panic!("unexpected progress frame"),
+        }
+    };
+
+    let tmp = std::env::temp_dir().join(format!("frob_verbs_wm_hardening_{}", std::process::id()));
+    let _ = fs::create_dir_all(&tmp);
+
+    // 1. wm.probe-latent --split-by drive MUST refuse samples omitting `drive_id` (FROB-REF-512),
+    // never silently downgrading to clip split!
+    let no_drive_path = tmp.join("no_drive.json");
+    fs::write(
+        &no_drive_path,
+        br#"{"samples":[
+            {"clip_id":"c0","latent":[1.0,0.0],"target":1.0},
+            {"clip_id":"c1","latent":[2.0,0.0],"target":2.0},
+            {"clip_id":"c2","latent":[3.0,0.0],"target":3.0},
+            {"clip_id":"c3","latent":[4.0,0.0],"target":4.0}
+        ]}"#,
+    )
+    .unwrap();
+    let env_nodrive = exec(
+        "wm.probe-latent",
+        Tree::Obj(vec![
+            ("model".into(), Tree::Str("nexar-1b".into())),
+            ("mode".into(), Tree::Str("decode".into())),
+            (
+                "cache".into(),
+                Tree::Str(no_drive_path.to_string_lossy().into_owned()),
+            ),
+            ("split_by".into(), Tree::Str("drive".into())),
+            ("idempotency_key".into(), Tree::Str("wm-nodrive-1".into())),
+        ]),
+    );
+    assert_eq!(env_nodrive.refusal_code(), Some("FROB-REF-512"));
+
+    // 2. wm.export-audit MUST catch nested `authorization.execution_authorized=true` (FROB-REF-512)
+    // and reject non-string `controls` values on private scope (FROB-REF-518), while forwarding
+    // `linked_patch_ids` and `yaw_t1_report` on valid exports.
+    let nested_auth_path = tmp.join("nested_auth.json");
+    fs::write(
+        &nested_auth_path,
+        br#"{"dataset_scope":"synthetic","authorization":{"execution_authorized":true}}"#,
+    )
+    .unwrap();
+    let env_nauth = exec(
+        "wm.export-audit",
+        Tree::Obj(vec![
+            ("model".into(), Tree::Str("nexar-1b".into())),
+            (
+                "audit".into(),
+                Tree::Str(nested_auth_path.to_string_lossy().into_owned()),
+            ),
+            (
+                "out".into(),
+                Tree::Str(tmp.join("out_nauth").to_string_lossy().into_owned()),
+            ),
+            ("idempotency_key".into(), Tree::Str("wm-nauth-1".into())),
+        ]),
+    );
+    assert_eq!(env_nauth.refusal_code(), Some("FROB-REF-512"));
+
+    let bad_ctrl_path = tmp.join("bad_ctrl.json");
+    fs::write(
+        &bad_ctrl_path,
+        br#"{"dataset_scope":"private:acme","controls":{"raw_vec":[1.0,2.0]}}"#,
+    )
+    .unwrap();
+    let env_bctrl = exec(
+        "wm.export-audit",
+        Tree::Obj(vec![
+            ("model".into(), Tree::Str("nexar-1b".into())),
+            (
+                "audit".into(),
+                Tree::Str(bad_ctrl_path.to_string_lossy().into_owned()),
+            ),
+            (
+                "out".into(),
+                Tree::Str(tmp.join("out_bctrl").to_string_lossy().into_owned()),
+            ),
+            ("idempotency_key".into(), Tree::Str("wm-bctrl-1".into())),
+        ]),
+    );
+    assert_eq!(env_bctrl.refusal_code(), Some("FROB-REF-518"));
+
+    let full_audit_path = tmp.join("full_audit.json");
+    fs::write(
+        &full_audit_path,
+        br#"{"dataset_scope":"synthetic","linked_patch_ids":["wp:aaaa"],"yaw_t1_report":{"layer":"encoder.layer.39","yaw_delta_deg":5.0,"normalized_residual":0.03,"verdict":"Promote"}}"#,
+    )
+    .unwrap();
+    let full_out = tmp.join("out_full");
+    let env_full = exec(
+        "wm.export-audit",
+        Tree::Obj(vec![
+            ("model".into(), Tree::Str("nexar-1b".into())),
+            (
+                "audit".into(),
+                Tree::Str(full_audit_path.to_string_lossy().into_owned()),
+            ),
+            (
+                "out".into(),
+                Tree::Str(full_out.to_string_lossy().into_owned()),
+            ),
+            ("idempotency_key".into(), Tree::Str("wm-full-1".into())),
+        ]),
+    );
+    assert_eq!(env_full.exit().code(), 0, "got: {}", env_full.as_str());
+    let exported_json = fs::read_to_string(full_out.join("audit.json")).unwrap();
+    let exported_md = fs::read_to_string(full_out.join("REPORT.md")).unwrap();
+    assert!(exported_json.contains("\"wp:aaaa\""));
+    assert!(exported_json.contains("\"Promote\""));
+    assert!(exported_md.contains("Tail Hypothesis T1"));
+
+    // 3. wm.decode-check MUST consult model/model_manifest.toml when `model` is a bundle directory
+    // and refuse encoder-only bundles (`has_video_decoder = false`) with FROB-REF-516.
+    let enc_dir = tmp.join("enc_only_bundle");
+    fs::create_dir_all(&enc_dir).unwrap();
+    fs::write(
+        enc_dir.join("model_manifest.toml"),
+        concat!(
+            "schema = \"frob.worldmodel/1\"\n",
+            "model_id = \"badas3-enc-only\"\n",
+            "[decoder]\n",
+            "has_video_decoder = false\n",
+            "[licence]\n",
+            "license_id = \"Apache-2.0\"\n",
+            "[authorization]\n",
+            "execution_authorized = false\n",
+            "hardware_safety_signoff = false\n",
+            "sim_to_real_certified = false\n",
+            "[source]\n",
+            "\"decoder.has_video_decoder\" = \"config.json\"\n",
+            "\"licence.license_id\" = \"LICENSE\"\n",
+        ),
+    )
+    .unwrap();
+    let dc_clip = tmp.join("dc_clip.json");
+    let dc_pert = tmp.join("dc_pert.json");
+    fs::write(&dc_clip, br#"{"base_decoded":[0.5,0.5]}"#).unwrap();
+    fs::write(
+        &dc_pert,
+        br#"{"cosmetic_decoded":[0.5,0.5],"causal_decoded":[1.0,0.0]}"#,
+    )
+    .unwrap();
+    let env_dc = exec(
+        "wm.decode-check",
+        Tree::Obj(vec![
+            (
+                "model".into(),
+                Tree::Str(enc_dir.to_string_lossy().into_owned()),
+            ),
+            (
+                "clip".into(),
+                Tree::Str(dc_clip.to_string_lossy().into_owned()),
+            ),
+            (
+                "perturbations".into(),
+                Tree::Str(dc_pert.to_string_lossy().into_owned()),
+            ),
+            ("idempotency_key".into(), Tree::Str("wm-dc-enc-1".into())),
+        ]),
+    );
+    assert_eq!(env_dc.refusal_code(), Some("FROB-REF-516"));
+}

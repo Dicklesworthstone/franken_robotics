@@ -7,6 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -1188,7 +1189,12 @@ impl LatentCache {
         Ok(self.root.join(key_hex))
     }
 
-    fn sanitize_layer_filename(layer: &str) -> String {
+    fn sanitize_layer_filename(layer: &str) -> Result<String, WorldModelError> {
+        if layer.is_empty() || layer == "." || layer.contains("..") || layer.contains('\0') {
+            return Err(WorldModelError::ManifestCorrupt {
+                detail: format!("invalid latent cache layer name `{layer}`"),
+            });
+        }
         let mut out = String::with_capacity(layer.len());
         for ch in layer.chars() {
             if ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' || ch == '.' {
@@ -1197,7 +1203,7 @@ impl LatentCache {
                 out.push('_');
             }
         }
-        format!("{out}.npy")
+        Ok(format!("{out}.npy"))
     }
 
     /// Read the computed `<key>.mark.json` sidecar if present (`UWM-01` §5).
@@ -1215,10 +1221,13 @@ impl LatentCache {
                 detail: format!("invalid or oversized mark sidecar for {key_hex}"),
             });
         }
-        let bytes = fs::read(&mark_path).map_err(|e| WorldModelError::Io {
-            context: format!("read mark sidecar for {key_hex}"),
-            detail: e.to_string(),
-        })?;
+        let Some(bytes) =
+            read_bounded_regular_cache_file(&mark_path, crate::license::MAX_MANIFEST_BYTES)
+        else {
+            return Err(WorldModelError::ManifestCorrupt {
+                detail: format!("invalid or oversized mark sidecar for {key_hex}"),
+            });
+        };
         let (mark, _) = WmMark::from_sidecar_json(&bytes)?;
         Ok(Some(mark))
     }
@@ -1246,8 +1255,9 @@ impl LatentCache {
         let dir = self.entry_dir(key_hex)?;
         let mut seen_fnames: BTreeMap<String, String> = BTreeMap::new();
         for layer in tap_layers {
-            let fname = Self::sanitize_layer_filename(layer);
-            if let Some(prev) = seen_fnames.insert(fname.clone(), layer.clone())
+            let fname = Self::sanitize_layer_filename(layer)?;
+            let folded = fname.to_ascii_lowercase();
+            if let Some(prev) = seen_fnames.insert(folded, layer.clone())
                 && prev != *layer
             {
                 return Err(WorldModelError::ManifestCorrupt {
@@ -1258,14 +1268,16 @@ impl LatentCache {
             }
         }
         let meta_path = dir.join("output.json");
-        if !meta_path.is_file() {
+        let Some(meta_bytes) =
+            read_bounded_regular_cache_file(&meta_path, crate::license::MAX_MANIFEST_BYTES)
+        else {
             return Ok(None);
-        }
-        let Ok(meta_json) = fs::read_to_string(&meta_path) else {
+        };
+        let Ok(meta_json) = String::from_utf8(meta_bytes) else {
             return Ok(None);
         };
         let digests_path = dir.join("digests.tsv");
-        let expected_digests = if digests_path.exists() {
+        let expected_digests = if fs::symlink_metadata(&digests_path).is_ok() {
             match read_optional_digests(&digests_path) {
                 Some(m) => Some(m),
                 None => return Ok(None),
@@ -1273,9 +1285,10 @@ impl LatentCache {
         } else {
             None
         };
-        if let Some(ref map) = expected_digests
-            && let Some(expected_meta_b3) = map.get("output.json")
-        {
+        if let Some(ref map) = expected_digests {
+            let Some(expected_meta_b3) = map.get("output.json") else {
+                return Ok(None);
+            };
             let actual_meta_b3 = domain_hash_hex("frob.wm.cache_file/1", meta_json.as_bytes());
             if actual_meta_b3 != *expected_meta_b3 {
                 return Ok(None);
@@ -1283,12 +1296,9 @@ impl LatentCache {
         }
         let mut layers = BTreeMap::new();
         for layer in tap_layers {
-            let fname = Self::sanitize_layer_filename(layer);
+            let fname = Self::sanitize_layer_filename(layer)?;
             let p = dir.join(&fname);
-            if !p.is_file() {
-                return Ok(None);
-            }
-            let Ok(bytes) = fs::read(&p) else {
+            let Some(bytes) = read_bounded_regular_cache_file(&p, MAX_ARRAY_BYTES) else {
                 return Ok(None);
             };
             if let Some(ref map) = expected_digests {
@@ -1308,9 +1318,29 @@ impl LatentCache {
             };
             layers.insert(layer.clone(), arr);
         }
-        let mark = match self.read_mark(key_hex) {
-            Ok(m) => m,
-            Err(_) => return Ok(None),
+        let mark_fname = format!("{key_hex}.mark.json");
+        let mark_path = dir.join(&mark_fname);
+        let mark = if let Some(ref map) = expected_digests
+            && let Some(expected_mark_b3) = map.get(&mark_fname)
+        {
+            let Some(mark_bytes) =
+                read_bounded_regular_cache_file(&mark_path, crate::license::MAX_MANIFEST_BYTES)
+            else {
+                return Ok(None);
+            };
+            let actual_mark_b3 = domain_hash_hex("frob.wm.cache_file/1", &mark_bytes);
+            if actual_mark_b3 != *expected_mark_b3 {
+                return Ok(None);
+            }
+            let Ok((m, _)) = WmMark::from_sidecar_json(&mark_bytes) else {
+                return Ok(None);
+            };
+            Some(m)
+        } else {
+            match self.read_mark(key_hex) {
+                Ok(m) => m,
+                Err(_) => return Ok(None),
+            }
         };
         Ok(Some((
             meta_json,
@@ -1345,8 +1375,9 @@ impl LatentCache {
         let dir = self.entry_dir(key_hex)?;
         let mut seen_fnames: BTreeMap<String, &str> = BTreeMap::new();
         for layer in bundle.layers.keys() {
-            let fname = Self::sanitize_layer_filename(layer);
-            if let Some(prev) = seen_fnames.insert(fname.clone(), layer.as_str())
+            let fname = Self::sanitize_layer_filename(layer)?;
+            let folded = fname.to_ascii_lowercase();
+            if let Some(prev) = seen_fnames.insert(folded, layer.as_str())
                 && prev != layer.as_str()
             {
                 return Err(WorldModelError::ManifestCorrupt {
@@ -1364,7 +1395,7 @@ impl LatentCache {
         let mut digests_buf = String::new();
         for (layer, arr) in &bundle.layers {
             let bytes = arr.encode_npy()?;
-            let fname = Self::sanitize_layer_filename(layer);
+            let fname = Self::sanitize_layer_filename(layer)?;
             let b3 = domain_hash_hex("frob.wm.cache_file/1", &bytes);
             digests_buf.push_str(&fname);
             digests_buf.push('\t');
@@ -1379,6 +1410,25 @@ impl LatentCache {
             })?;
             fs::rename(&tmp_path, &path).map_err(|e| WorldModelError::Io {
                 context: format!("rename cached npy layer `{layer}`"),
+                detail: e.to_string(),
+            })?;
+        }
+        if let Some(m) = mark {
+            let sidecar_json = m.to_sidecar_json(parent_digests)?;
+            let mark_fname = format!("{key_hex}.mark.json");
+            let mark_b3 = domain_hash_hex("frob.wm.cache_file/1", sidecar_json.as_bytes());
+            digests_buf.push_str(&mark_fname);
+            digests_buf.push('\t');
+            digests_buf.push_str(&mark_b3);
+            digests_buf.push('\n');
+            let seq_m = CACHE_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+            let tmp_mark = dir.join(format!(".{mark_fname}.{pid}.{seq_m}.tmp"));
+            fs::write(&tmp_mark, sidecar_json.as_bytes()).map_err(|e| WorldModelError::Io {
+                context: format!("write mark sidecar for {key_hex}"),
+                detail: e.to_string(),
+            })?;
+            fs::rename(&tmp_mark, dir.join(&mark_fname)).map_err(|e| WorldModelError::Io {
+                context: format!("rename mark sidecar for {key_hex}"),
                 detail: e.to_string(),
             })?;
         }
@@ -1397,22 +1447,6 @@ impl LatentCache {
             detail: e.to_string(),
         })?;
 
-        if let Some(m) = mark {
-            let sidecar_json = m.to_sidecar_json(parent_digests)?;
-            let seq_m = CACHE_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-            let tmp_mark = dir.join(format!(".{key_hex}.mark.json.{pid}.{seq_m}.tmp"));
-            fs::write(&tmp_mark, sidecar_json.as_bytes()).map_err(|e| WorldModelError::Io {
-                context: format!("write mark sidecar for {key_hex}"),
-                detail: e.to_string(),
-            })?;
-            fs::rename(&tmp_mark, dir.join(format!("{key_hex}.mark.json"))).map_err(|e| {
-                WorldModelError::Io {
-                    context: format!("rename mark sidecar for {key_hex}"),
-                    detail: e.to_string(),
-                }
-            })?;
-        }
-
         let seq = CACHE_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
         let tmp_meta = dir.join(format!(".output.json.{pid}.{seq}.tmp"));
         fs::write(&tmp_meta, output_json.as_bytes()).map_err(|e| WorldModelError::Io {
@@ -1427,13 +1461,36 @@ impl LatentCache {
     }
 }
 
+fn read_bounded_regular_cache_file(path: &Path, cap: usize) -> Option<Vec<u8>> {
+    let meta = fs::symlink_metadata(path).ok()?;
+    if meta.file_type().is_symlink() || !meta.file_type().is_file() || meta.len() > cap as u64 {
+        return None;
+    }
+    let file = fs::File::open(path).ok()?;
+    let mut out = Vec::with_capacity(meta.len() as usize);
+    file.take(cap as u64 + 1).read_to_end(&mut out).ok()?;
+    if out.len() > cap {
+        return None;
+    }
+    Some(out)
+}
+
 fn read_optional_digests(path: &Path) -> Option<BTreeMap<String, String>> {
-    let text = fs::read_to_string(path).ok()?;
+    let bytes = read_bounded_regular_cache_file(path, crate::license::MAX_MANIFEST_BYTES)?;
+    let text = String::from_utf8(bytes).ok()?;
     let mut map = BTreeMap::new();
     for line in text.lines() {
-        if let Some((k, v)) = line.split_once('\t') {
-            map.insert(k.to_owned(), v.to_owned());
+        if line.is_empty() {
+            continue;
         }
+        let (k, v) = line.split_once('\t')?;
+        if k.is_empty()
+            || v.len() != 64
+            || !v.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        {
+            return None;
+        }
+        map.insert(k.to_owned(), v.to_owned());
     }
     Some(map)
 }
@@ -1848,5 +1905,57 @@ mod tests {
         // Truncate digests.tsv so `pool.npy` digest is missing -> must miss cleanly!
         fs::write(dir.join(&key).join("digests.tsv"), b"").unwrap();
         assert!(cache.get(&key, &["pool".to_owned()]).unwrap().is_none());
+
+        // 3. Case-colliding tap layers (`Block.0`, `block.0`) MUST be refused on put & get.
+        assert!(
+            cache
+                .get(&key, &["Block.0".to_owned(), "block.0".to_owned()])
+                .is_err()
+        );
+
+        // 4. Privacy-mark downgrade attack: rewriting `<key>.mark.json` to strip `private:acme`
+        // MUST trigger a cache miss via digests.tsv!
+        let key_priv =
+            LatentCache::compute_key("w:0", "priv", "16@8", &["pool".to_owned()]).to_hex();
+        let priv_mark = WmMark::from_scope_and_licence(
+            &DatasetScope::Private("acme".to_owned()),
+            Some("Apache-2.0"),
+        );
+        let pub_mark = WmMark::from_scope_and_licence(&DatasetScope::Public, Some("Apache-2.0"));
+        let priv_bundle = LatentTapBundle {
+            cache_key_hex: key_priv.clone(),
+            layers: BTreeMap::from([(
+                "pool".to_owned(),
+                NpyArray::new(vec![2], NpyDtype::F32, vec![1.0, 2.0]).unwrap(),
+            )]),
+        };
+        cache
+            .put_marked(
+                &key_priv,
+                r#"{"ok":true}"#,
+                &priv_bundle,
+                Some(&priv_mark),
+                &[],
+            )
+            .unwrap();
+        let hit = cache
+            .get_with_mark(&key_priv, &["pool".to_owned()])
+            .unwrap()
+            .expect("marked cache hit");
+        assert!(hit.2.as_ref().unwrap().is_private());
+
+        // Overwrite mark sidecar with downgraded public mark -> MUST miss (Ok(None))!
+        let downgraded = pub_mark.to_sidecar_json(&[]).unwrap();
+        fs::write(
+            dir.join(&key_priv).join(format!("{key_priv}.mark.json")),
+            downgraded.as_bytes(),
+        )
+        .unwrap();
+        assert!(
+            cache
+                .get_with_mark(&key_priv, &["pool".to_owned()])
+                .unwrap()
+                .is_none()
+        );
     }
 }

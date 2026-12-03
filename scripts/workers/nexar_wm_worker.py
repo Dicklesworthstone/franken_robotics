@@ -500,7 +500,10 @@ def _nexar_scalar(outputs, name: str) -> float:
 def _load_numeric_npy(path) -> "np.ndarray":
     import numpy as np
 
-    loaded = np.load(path, allow_pickle=False)
+    try:
+        loaded = np.load(path, allow_pickle=False)
+    except (ValueError, EOFError, OSError):
+        raise WorkerError("invalid-input", "malformed or unsupported .npy input") from None
     if not isinstance(loaded, np.ndarray):
         close = getattr(loaded, "close", None)
         if callable(close):
@@ -508,6 +511,10 @@ def _load_numeric_npy(path) -> "np.ndarray":
         raise WorkerError("invalid-input", "expected a single .npy ndarray, not an archive")
     if not (np.issubdtype(loaded.dtype, np.floating) or np.issubdtype(loaded.dtype, np.integer)):
         raise WorkerError("invalid-input", "input .npy array must have numeric dtype")
+    if loaded.size == 0:
+        raise WorkerError("invalid-input", "input .npy array cannot be empty")
+    if np.issubdtype(loaded.dtype, np.floating) and not np.isfinite(loaded).all():
+        raise WorkerError("invalid-input", "input .npy array contains non-finite values")
     return loaded
 
 
@@ -884,12 +891,14 @@ class WorkerSession:
         if len(inputs) != expected_inputs:
             raise WorkerError("invalid-request", "infer requires named inputs with their BLAKE3 digests")
         verified_inputs = {}
-        first_input_name = None
-        synthetic_digest = None
-        for idx, item in enumerate(inputs):
+        input_order = []
+        input_digests = {}
+        for item in inputs:
             if not isinstance(item, dict) or set(item) != {"name", "blake3"}:
                 raise WorkerError("invalid-request", "infer requires named inputs with their BLAKE3 digests")
             in_name = _name(item["name"])
+            if in_name in verified_inputs:
+                raise WorkerError("invalid-request", "duplicate input name")
             expected = item["blake3"]
             if not isinstance(expected, str) or not re.fullmatch(r"[0-9a-f]{64}", expected):
                 raise WorkerError("invalid-request", "invalid input digest")
@@ -897,17 +906,17 @@ class WorkerSession:
             if actual != expected:
                 raise WorkerError("input-digest-mismatch", "input digest does not match")
             verified_inputs[in_name] = self.scratch_dir / in_name
-            if idx == 0:
-                first_input_name = in_name
-                synthetic_digest = synth_d
+            input_order.append(in_name)
+            input_digests[in_name] = synth_d
 
+        dir_input_name = None
         if edit_spec is not None:
             raw_edit = params["edit"]
             if "direction_input" in raw_edit:
-                dir_name = _name(raw_edit["direction_input"])
-                if dir_name not in verified_inputs:
+                dir_input_name = _name(raw_edit["direction_input"])
+                if dir_input_name not in verified_inputs:
                     raise WorkerError("invalid-request", "direction_input must be hash-verified in inputs")
-                edit_direction = _load_numeric_npy(verified_inputs[dir_name])
+                edit_direction = _load_numeric_npy(verified_inputs[dir_input_name])
             else:
                 direction_vals = raw_edit["direction"]
                 if not isinstance(direction_vals, list) or not direction_vals:
@@ -915,6 +924,12 @@ class WorkerSession:
                 if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(float(v)) for v in direction_vals):
                     raise WorkerError("invalid-request", "edit direction entries must be finite numbers")
                 edit_direction = [float(v) for v in direction_vals]
+
+        frames_candidates = [n for n in input_order if n != dir_input_name]
+        if len(frames_candidates) != 1:
+            raise WorkerError("invalid-request", "infer requires exactly one frames input")
+        first_input_name = frames_candidates[0]
+        synthetic_digest = input_digests[first_input_name]
 
         legacy_request = {
             "frames_npy": str(self.scratch_dir / first_input_name),

@@ -8,6 +8,7 @@
 use std::collections::BTreeMap;
 use std::env;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -32,11 +33,12 @@ use frob_worldmodel::{
     GroupedProbeSample, LabelTimingSpec, LatentProbeReport, MAX_ARRAY_BYTES, MAX_MANIFEST_BYTES,
     PadPolicy, PartnerAuditBundleInput, PhysicsLawfulnessScore, ProbeSample, RenderAssetRecord,
     RenderFrameLabel, RenderSetRecord, RendererIdentity, STANDARD_GRAVITY_MPS2,
-    SubprocessWorkerConfig, SubprocessWorldModel, SyntheticMockWorldModel,
+    SubprocessWorkerConfig, SubprocessWorldModel, SyntheticMockWorldModel, TailHypothesisVerdict,
     TemporalMetamorphicReading, TrajectoryPoint, VehicleKinematics, WmDeterminism,
-    WorldModelBackend, WorldModelError, audit_trajectory, build_partner_audit_bundle_with_options,
-    check_renderset, evaluate_suite, evaluate_temporal_metamorphic, fit_clip_grouped_ridge,
-    fit_grouped_ridge, load_and_verify_bundle, load_scenario_suite, parse_frozen_probe_protocol,
+    WorldModelBackend, WorldModelError, YawEquivarianceReport, apply_lineage_and_heldout_hygiene,
+    audit_trajectory, build_partner_audit_bundle_with_options, check_renderset, evaluate_suite,
+    evaluate_temporal_metamorphic, fit_clip_grouped_ridge, fit_grouped_ridge,
+    load_and_verify_bundle, load_scenario_suite, parse_frozen_probe_protocol,
     parse_world_model_manifest_toml, split_grouped_samples, split_samples_by_clip,
     validate_target_for_scope, verify_describe_handshake, write_bundle_to_dir,
 };
@@ -200,10 +202,39 @@ fn completed_envelope(verb: &str, body: &Tree, det: DetClass) -> Result<Envelope
 }
 
 fn load_json_tree(path_str: &str, param: &str) -> Result<Tree, HandlerFault> {
-    let bytes = fs::read(path_str)
-        .map_err(|e| bad_arg(param, &format!("cannot read `{path_str}`: {e}")))?;
+    let bytes = read_bounded_regular(Path::new(path_str), MAX_ARRAY_BYTES, param)?;
     Tree::parse(&bytes)
         .map_err(|e| bad_arg(param, &format!("invalid JSON `{path_str}`: {}", e.message)))
+}
+
+fn read_bounded_regular(path: &Path, cap: usize, param: &str) -> Result<Vec<u8>, HandlerFault> {
+    let meta = fs::symlink_metadata(path)
+        .map_err(|e| bad_arg(param, &format!("cannot stat `{}`: {e}", path.display())))?;
+    if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+        return Err(bad_arg(
+            param,
+            &format!("`{}` must be a regular non-symlink file", path.display()),
+        ));
+    }
+    if meta.len() > cap as u64 {
+        return Err(bad_arg(
+            param,
+            &format!("`{}` exceeds bounded cap ({cap} bytes)", path.display()),
+        ));
+    }
+    let file = fs::File::open(path)
+        .map_err(|e| bad_arg(param, &format!("cannot open `{}`: {e}", path.display())))?;
+    let mut out = Vec::with_capacity(meta.len() as usize);
+    file.take(cap as u64 + 1)
+        .read_to_end(&mut out)
+        .map_err(|e| bad_arg(param, &format!("cannot read `{}`: {e}", path.display())))?;
+    if out.len() > cap {
+        return Err(bad_arg(
+            param,
+            &format!("`{}` grew past bounded cap ({cap} bytes)", path.display()),
+        ));
+    }
+    Ok(out)
 }
 
 fn parse_u64_str(raw: &str, param: &str) -> Result<u64, HandlerFault> {
@@ -504,32 +535,22 @@ fn infer(
         .unwrap_or(spec.fps_den);
 
     // Optional raw `.npy` RGB frame path (e.g., `(16, H, W, 3)` uint8 for BADAS 3.0 live inference).
-    let raw_frames_npy_bytes: Option<Vec<u8>> = if let Some(npy_rel) =
-        clip_doc.get("frames_npy").and_then(Tree::as_str)
-    {
-        let p = Path::new(npy_rel);
-        let resolved = if p.is_absolute() {
-            p.to_path_buf()
+    let raw_frames_npy_bytes: Option<Vec<u8>> =
+        if let Some(npy_rel) = clip_doc.get("frames_npy").and_then(Tree::as_str) {
+            let p = Path::new(npy_rel);
+            let resolved = if p.is_absolute() {
+                p.to_path_buf()
+            } else {
+                Path::new(clip_path)
+                    .parent()
+                    .unwrap_or_else(|| Path::new("."))
+                    .join(p)
+            };
+            let bytes = read_bounded_regular(&resolved, MAX_ARRAY_BYTES, "clip")?;
+            Some(bytes)
         } else {
-            Path::new(clip_path)
-                .parent()
-                .unwrap_or_else(|| Path::new("."))
-                .join(p)
+            None
         };
-        let meta = fs::metadata(&resolved)
-            .map_err(|e| bad_arg("clip", &format!("cannot stat frames_npy `{npy_rel}`: {e}")))?;
-        if meta.len() > MAX_ARRAY_BYTES as u64 {
-            return Err(bad_arg(
-                "clip",
-                "frames_npy file exceeds 256 MiB per-array cap",
-            ));
-        }
-        let bytes = fs::read(&resolved)
-            .map_err(|e| bad_arg("clip", &format!("cannot read frames_npy `{npy_rel}`: {e}")))?;
-        Some(bytes)
-    } else {
-        None
-    };
 
     let (output, taps) = if backend_name == "track-a" {
         let expected_script_b3 = loaded_bundle
@@ -739,6 +760,9 @@ fn audit_physics(
             return Err(bad_arg("clips", "`trajectories` array must be non-empty"));
         }
         let default_mu = opt_finite_f64(&doc, "mu", 0.85)?;
+        if default_mu <= 0.0 {
+            return Err(bad_arg("clips", "trajectory default mu must be > 0"));
+        }
         let default_dt = opt_finite_f64(&doc, "dt_s", 0.1)?;
         let mut out = Vec::with_capacity(traj_arr.len());
         for (idx, item) in traj_arr.iter().enumerate() {
@@ -748,6 +772,9 @@ fn audit_physics(
                 .map(str::to_owned)
                 .unwrap_or_else(|| format!("traj-{idx}"));
             let item_mu = mu_override.unwrap_or(opt_finite_f64(item, "mu", default_mu)?);
+            if item_mu <= 0.0 {
+                return Err(bad_arg("clips", "trajectory mu must be > 0"));
+            }
             let dt_s = opt_finite_f64(item, "dt_s", default_dt)?;
             if dt_s <= 0.0 {
                 return Err(bad_arg("clips", "trajectory dt_s must be > 0"));
@@ -877,7 +904,10 @@ fn audit_physics(
     completed_envelope("wm.audit-physics", &body, DetClass::D0Exact)
 }
 
-fn parse_grouped_probe_samples(items: &[Tree]) -> Result<Vec<GroupedProbeSample>, HandlerFault> {
+fn parse_grouped_probe_samples(
+    items: &[Tree],
+    split_key: GroupSplitKey,
+) -> Result<Vec<GroupedProbeSample>, HandlerFault> {
     let mut out = Vec::with_capacity(items.len());
     for item in items {
         let clip_id = item
@@ -885,21 +915,43 @@ fn parse_grouped_probe_samples(items: &[Tree]) -> Result<Vec<GroupedProbeSample>
             .and_then(Tree::as_str)
             .ok_or_else(|| bad_arg("cache", "sample missing `clip_id`"))?
             .to_owned();
-        let drive_id = item
+        let drive_opt = item
             .get("drive_id")
             .and_then(Tree::as_str)
-            .unwrap_or(&clip_id)
-            .to_owned();
-        let device_id = item
+            .filter(|s| !s.trim().is_empty());
+        let device_opt = item
             .get("device_id")
             .and_then(Tree::as_str)
-            .unwrap_or(&drive_id)
-            .to_owned();
-        let geo_cell_id = item
+            .filter(|s| !s.trim().is_empty());
+        let geo_opt = item
             .get("geo_cell_id")
             .and_then(Tree::as_str)
-            .unwrap_or(&drive_id)
-            .to_owned();
+            .filter(|s| !s.trim().is_empty());
+        match split_key {
+            GroupSplitKey::Drive if drive_opt.is_none() => {
+                return Err(wm_fault(WorldModelError::ProbeInput {
+                    detail: "split_by=drive requires non-empty `drive_id` on every probe sample"
+                        .to_owned(),
+                }));
+            }
+            GroupSplitKey::Device if device_opt.is_none() => {
+                return Err(wm_fault(WorldModelError::ProbeInput {
+                    detail: "split_by=device requires non-empty `device_id` on every probe sample"
+                        .to_owned(),
+                }));
+            }
+            GroupSplitKey::GeoCell if geo_opt.is_none() => {
+                return Err(wm_fault(WorldModelError::ProbeInput {
+                    detail:
+                        "split_by=geo-cell requires non-empty `geo_cell_id` on every probe sample"
+                            .to_owned(),
+                }));
+            }
+            _ => {}
+        }
+        let drive_id = drive_opt.unwrap_or(&clip_id).to_owned();
+        let device_id = device_opt.unwrap_or(&drive_id).to_owned();
+        let geo_cell_id = geo_opt.unwrap_or(&drive_id).to_owned();
         let is_released_example_clip = item
             .get("is_released_example_clip")
             .and_then(Tree::as_bool)
@@ -1253,18 +1305,23 @@ fn probe_latent(
         .as_ref()
         .map_or(DEFAULT_RIDGE_ALPHAS, |p| p.alphas.as_slice());
 
-    let exclude_examples = loaded_manifest.as_ref().is_some_and(|m| {
-        !m.release_facts.sources.is_empty() && m.release_facts.example_clips_excluded_from_heldout()
-    });
+    let sectioned_facts = loaded_manifest
+        .as_ref()
+        .filter(|m| !m.release_facts.sources.is_empty())
+        .map(|m| &m.release_facts);
     let rep = if let (Some(tr_arr), Some(te_arr)) = (
         doc.get("train_samples").and_then(Tree::as_array),
         doc.get("test_samples").and_then(Tree::as_array),
     ) {
-        let mut train = parse_grouped_probe_samples(tr_arr)?;
-        let mut test = parse_grouped_probe_samples(te_arr)?;
-        if exclude_examples {
-            train.retain(|s| !s.is_released_example_clip);
-            test.retain(|s| !s.is_released_example_clip);
+        let mut train = parse_grouped_probe_samples(tr_arr, split_key)?;
+        let mut test = parse_grouped_probe_samples(te_arr, split_key)?;
+        if let Some(facts) = sectioned_facts {
+            let tr_hyg =
+                apply_lineage_and_heldout_hygiene(facts, variable, &train).map_err(wm_fault)?;
+            let te_hyg =
+                apply_lineage_and_heldout_hygiene(facts, variable, &test).map_err(wm_fault)?;
+            train = tr_hyg.eligible_heldout_samples;
+            test = te_hyg.eligible_heldout_samples;
             if train.is_empty() || test.is_empty() {
                 return Err(wm_fault(WorldModelError::ProbeInput {
                     detail: "not-run: no-held-out-clips (manifest excludes released example clips)"
@@ -1293,10 +1350,12 @@ fn probe_latent(
                 || item.get("geo_cell_id").is_some()
                 || item.get("is_released_example_clip").is_some()
         });
-        if has_group_fields && (split_key != GroupSplitKey::Clip || exclude_examples) {
-            let mut grouped = parse_grouped_probe_samples(raw_samples)?;
-            if exclude_examples {
-                grouped.retain(|s| !s.is_released_example_clip);
+        if split_key != GroupSplitKey::Clip || sectioned_facts.is_some() || has_group_fields {
+            let mut grouped = parse_grouped_probe_samples(raw_samples, split_key)?;
+            if let Some(facts) = sectioned_facts {
+                let hyg = apply_lineage_and_heldout_hygiene(facts, variable, &grouped)
+                    .map_err(wm_fault)?;
+                grouped = hyg.eligible_heldout_samples;
                 if grouped.is_empty() {
                     return Err(wm_fault(WorldModelError::ProbeInput {
                         detail:
@@ -1410,11 +1469,6 @@ fn export_audit(
         .and_then(Tree::as_str)
         .unwrap_or("synthetic");
     let dataset_scope = DatasetScope::parse(scope_raw).map_err(wm_fault)?;
-    let license_id = doc
-        .get("license_id")
-        .and_then(Tree::as_str)
-        .unwrap_or("Nexar-Open-Research-1.0")
-        .to_owned();
     let contains_raw_frames = doc
         .get("contains_raw_frames")
         .and_then(Tree::as_bool)
@@ -1555,27 +1609,44 @@ fn export_audit(
         }
     }
 
-    let (model_id, model_weight_id) = if Path::new(model).is_dir() {
+    let (model_id, model_weight_id, bundle_license_id) = if Path::new(model).is_dir() {
         let loaded = load_and_verify_bundle(model, DEFAULT_ADMITTED_LICENSES).map_err(wm_fault)?;
-        (loaded.manifest.model_id, loaded.model_weight_id)
+        if !loaded.manifest.release_facts.sources.is_empty() {
+            loaded
+                .manifest
+                .release_facts
+                .require_for_verb("wm.export-audit", false)
+                .map_err(wm_fault)?;
+        }
+        (
+            loaded.manifest.model_id,
+            loaded.model_weight_id,
+            Some(loaded.license.license_id),
+        )
     } else {
         let wid = WeightId::from_hex_str(&hash_blob(model.as_bytes()).to_hex())
             .map_err(|e| bad_arg("model", &e.to_string()))?;
-        (model.to_owned(), wid)
+        (model.to_owned(), wid, None)
+    };
+    let license_id = doc
+        .get("license_id")
+        .and_then(Tree::as_str)
+        .map(str::to_owned)
+        .or(bundle_license_id)
+        .unwrap_or_else(|| "Nexar-Open-Research-1.0".to_owned());
+
+    let auth_flag_tripped = |flag: &str| -> bool {
+        let top = doc.get(flag).is_some_and(|v| v.as_bool() != Some(false));
+        let nested = doc
+            .get("authorization")
+            .and_then(|a| a.get(flag))
+            .is_some_and(|v| v.as_bool() != Some(false));
+        top || nested
     };
     let mut opts = ExportDoorOptions {
-        execution_authorized: doc
-            .get("execution_authorized")
-            .and_then(Tree::as_bool)
-            .unwrap_or(false),
-        hardware_safety_signoff: doc
-            .get("hardware_safety_signoff")
-            .and_then(Tree::as_bool)
-            .unwrap_or(false),
-        sim_to_real_certified: doc
-            .get("sim_to_real_certified")
-            .and_then(Tree::as_bool)
-            .unwrap_or(false),
+        execution_authorized: auth_flag_tripped("execution_authorized"),
+        hardware_safety_signoff: auth_flag_tripped("hardware_safety_signoff"),
+        sim_to_real_certified: auth_flag_tripped("sim_to_real_certified"),
         ..ExportDoorOptions::default()
     };
     if let Some(pilot_node) = doc.get("pilot")
@@ -1591,20 +1662,105 @@ fn export_audit(
             verdict: pver.to_owned(),
         });
     }
-    if let Some(Tree::Obj(ctrl_entries)) = doc.get("controls") {
+    if let Some(ctrl_node) = doc.get("controls") {
+        let ctrl_entries = ctrl_node
+            .as_object()
+            .ok_or_else(|| bad_arg("audit", "`controls` must be a JSON object"))?;
         for (k, v) in ctrl_entries {
             if let Some(s) = v.as_str() {
                 opts.controls.insert(k.clone(), s.to_owned());
+            } else if dataset_scope.is_private() && !redact_private {
+                return Err(wm_fault(WorldModelError::PrivacyFrameLeak {
+                    pointer: format!("/export/controls/{k}"),
+                    category: "private-non-string-metadata".to_owned(),
+                }));
+            } else {
+                return Err(bad_arg(
+                    "audit",
+                    &format!("controls.{k} must be a JSON string"),
+                ));
             }
         }
     }
-    if let Some(notes_arr) = doc.get("lineage_notes").and_then(Tree::as_array) {
-        for item in notes_arr {
+    if let Some(notes_node) = doc.get("lineage_notes") {
+        let notes_arr = notes_node
+            .as_array()
+            .ok_or_else(|| bad_arg("audit", "`lineage_notes` must be a JSON array"))?;
+        for (idx, item) in notes_arr.iter().enumerate() {
             if let Some(s) = item.as_str() {
                 opts.lineage_notes.push(s.to_owned());
+            } else if dataset_scope.is_private() && !redact_private {
+                return Err(wm_fault(WorldModelError::PrivacyFrameLeak {
+                    pointer: format!("/export/lineage_notes/{idx}"),
+                    category: "private-non-string-metadata".to_owned(),
+                }));
+            } else {
+                return Err(bad_arg(
+                    "audit",
+                    &format!("lineage_notes[{idx}] must be a JSON string"),
+                ));
             }
         }
     }
+    let mut linked_patch_ids = Vec::new();
+    if let Some(p_arr) = doc
+        .get("linked_patch_ids")
+        .or_else(|| doc.get("linked_wsp_patches"))
+        .and_then(Tree::as_array)
+    {
+        for item in p_arr {
+            let pid = item
+                .as_str()
+                .ok_or_else(|| bad_arg("audit", "linked_patch_ids entries must be strings"))?;
+            linked_patch_ids.push(pid.to_owned());
+        }
+    }
+    let yaw_t1_report = if let Some(t1_node) = doc
+        .get("yaw_t1_report")
+        .or_else(|| doc.get("tail_hypothesis_t1_yaw_residual"))
+        .filter(|n| !matches!(n, Tree::Null))
+    {
+        let layer_name = t1_node
+            .get("layer")
+            .or_else(|| t1_node.get("layer_name"))
+            .and_then(Tree::as_str)
+            .ok_or_else(|| bad_arg("audit", "yaw_t1_report missing `layer`"))?
+            .to_owned();
+        let yaw_delta_deg = t1_node
+            .get("yaw_delta_deg")
+            .and_then(Tree::as_f64)
+            .filter(|v| v.is_finite())
+            .ok_or_else(|| bad_arg("audit", "yaw_t1_report missing finite `yaw_delta_deg`"))?;
+        let normalized_residual = t1_node
+            .get("normalized_residual")
+            .and_then(Tree::as_f64)
+            .filter(|v| v.is_finite())
+            .ok_or_else(|| {
+                bad_arg(
+                    "audit",
+                    "yaw_t1_report missing finite `normalized_residual`",
+                )
+            })?;
+        let verdict = match t1_node.get("verdict").and_then(Tree::as_str) {
+            Some("Promote" | "promote") => TailHypothesisVerdict::Promote,
+            Some("Indeterminate" | "indeterminate") => TailHypothesisVerdict::Indeterminate,
+            Some("Retire" | "retire") => TailHypothesisVerdict::Retire,
+            _ => {
+                return Err(bad_arg(
+                    "audit",
+                    "yaw_t1_report `verdict` must be Promote|Indeterminate|Retire",
+                ));
+            }
+        };
+        Some(YawEquivarianceReport {
+            layer_name,
+            yaw_delta_deg,
+            normalized_residual,
+            verdict,
+        })
+    } else {
+        None
+    };
 
     let input = PartnerAuditBundleInput {
         model_id,
@@ -1613,8 +1769,8 @@ fn export_audit(
         dataset_scope: dataset_scope.clone(),
         physics_scores,
         probe_reports,
-        yaw_t1_report: None,
-        linked_patch_ids: Vec::new(),
+        yaw_t1_report,
+        linked_patch_ids,
         metadata,
         contains_raw_frames,
         contains_derived_tensors,
@@ -2009,10 +2165,36 @@ fn decode_check(
 
     let clip_doc = load_json_tree(clip_path, "clip")?;
     let pert_doc = load_json_tree(pert_path, "perturbations")?;
-    let has_decoder = pert_doc
+    let manifest_has_decoder = if Path::new(model).is_dir() {
+        let man_path = Path::new(model).join("model_manifest.toml");
+        if fs::symlink_metadata(&man_path).is_ok() {
+            let man_bytes = read_bounded_regular(&man_path, MAX_MANIFEST_BYTES, "model")?;
+            let man = parse_world_model_manifest_toml(&man_bytes).map_err(wm_fault)?;
+            if !man.release_facts.sources.is_empty() {
+                man.release_facts
+                    .require_for_verb("wm.decode-check", false)
+                    .map_err(wm_fault)?;
+            }
+            Some(man.has_decoder)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let doc_has_decoder = pert_doc
         .get("has_video_decoder")
         .or_else(|| clip_doc.get("has_video_decoder"))
         .and_then(Tree::as_bool);
+    let has_decoder = match (manifest_has_decoder, doc_has_decoder) {
+        (Some(false), Some(true)) => {
+            return Err(wm_fault(WorldModelError::ManifestCorrupt {
+                detail: "input claims has_video_decoder=true, contradicting manifest decoder.has_video_decoder=false".to_owned(),
+            }));
+        }
+        (Some(m), _) => Some(m),
+        (None, d) => d,
+    };
     let base_decoded = parse_f64_1d(&clip_doc, "base_decoded")?;
     let cosmetic_decoded = parse_f64_1d(&pert_doc, "cosmetic_decoded")?;
     let causal_decoded = parse_f64_1d(&pert_doc, "causal_decoded")?;
@@ -2066,8 +2248,7 @@ fn head_refine(
         .and_then(Tree::as_str)
         .ok_or_else(|| bad_arg("suite", "missing head-refine suite JSON path"))?;
 
-    let head_bytes = fs::read(head_path)
-        .map_err(|e| bad_arg("head", &format!("cannot read `{head_path}`: {e}")))?;
+    let head_bytes = read_bounded_regular(Path::new(head_path), MAX_ARRAY_BYTES, "head")?;
     let head_archive = SafeTensorsArchive::decode_and_verify(&head_bytes)
         .map_err(|e| bad_arg("head", &e.to_string()))?;
     let spec = load_json_tree(suite_path, "suite")?;
@@ -2196,8 +2377,7 @@ fn rollout(
         }
     };
 
-    let head_bytes = fs::read(head_path)
-        .map_err(|e| bad_arg("head", &format!("cannot read `{head_path}`: {e}")))?;
+    let head_bytes = read_bounded_regular(Path::new(head_path), MAX_ARRAY_BYTES, "head")?;
     let archive = SafeTensorsArchive::decode_and_verify(&head_bytes)
         .map_err(|e| bad_arg("head", &e.to_string()))?;
     let head_weight_id = archive.compute_weight_id().as_str().to_owned();

@@ -26,11 +26,12 @@ use std::fmt;
 
 pub use backend::{
     CandidateTrajectory, DEFAULT_OUTPUT_QUOTA_BYTES, FrameWindowInput, FrameWindowSpec, HeadOutput,
-    IpcJobKind, MAX_JOB_FRAME_BYTES, PadPolicy, ParsedIpcOutputs, SubprocessWorkerConfig,
-    SubprocessWorldModel, SyntheticMockWorldModel, VehicleActionCmd, WmDeterminism,
-    WorkerDescription, WorldModelBackend, WorldModelOutput, build_ipc_job_request,
-    decode_ipc_frame, decode_ipc_frame_with_limits, parse_ipc_rich_outputs,
-    parse_worker_description, validate_ipc_job_request, verify_describe_handshake,
+    IpcEditParam, IpcJobKind, LatentEditMode, LatentEditSpec, MAX_JOB_FRAME_BYTES, PadPolicy,
+    ParsedIpcOutputs, SubprocessWorkerConfig, SubprocessWorldModel, SyntheticMockWorldModel,
+    VehicleActionCmd, WmDeterminism, WorkerDescription, WorldModelBackend, WorldModelOutput,
+    build_ipc_job_request, build_ipc_job_request_with_edit, decode_ipc_frame,
+    decode_ipc_frame_with_limits, parse_ipc_rich_outputs, parse_worker_description,
+    validate_ipc_job_request, verify_describe_handshake,
 };
 pub use export::{
     ExportDoorOptions, ExportPilotSummary, ExportedAuditBundle, PartnerAuditBundleInput,

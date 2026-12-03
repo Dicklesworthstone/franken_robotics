@@ -40,9 +40,10 @@ use frob_conformance::oracles::{OracleErrorKind, check_capture_script_inputs};
 use frob_core::evidence::{ClaimKind, QuantifierBinder, QuantifierPrefix, Scope, ScopeDomain};
 use frob_core::graph_id::{
     ClaimId, DecisionId as LocalDecisionId, DecisionPolicyId, EvidenceId, EvidenceKind,
-    TraceId as LocalTraceId,
+    EvidencePreimage, TraceId as LocalTraceId,
 };
 use frob_core::id::{DesignId, hash_blob};
+use frob_core::json::{Limits, admit};
 
 const ROUNDTRIP_N: usize = 10_000;
 const SEED: u64 = 0x4E33_3343_2D32_3701;
@@ -566,35 +567,38 @@ fn identifiers_printable() {
 
 #[test]
 fn evidence_id_ignores_trace_and_time() {
-    // Two execution records differing only in TraceId and wall-clock timestamp MUST yield
-    // the exact same content-addressed EvidenceId (trace & time never enter content hashes).
-    struct ExecutionEnvelope {
-        _trace_id: LocalTraceId,
-        _wall_time_ms: u64,
-        kind: EvidenceKind,
-        payload_bytes: Vec<u8>,
-    }
-    impl ExecutionEnvelope {
-        fn evidence_id(&self) -> EvidenceId {
-            EvidenceId::compute(self.kind, hash_blob(&self.payload_bytes))
-        }
-    }
+    // Structural proof over the real production `EvidencePreimage` canonical JSON (`frob.evidence/1`):
+    // 1. Canonical bytes contain ONLY `{"kind": "<kind>", "payload": "<64-hex>"}` (zero trace or
+    //    timestamp fields can enter the content-addressed preimage).
+    // 2. Two independent invocations across distinct execution trace IDs and wall-clock timestamps
+    //    yield bit-identical canonical bytes and identical `EvidenceId` for every `EvidenceKind`.
+    let payload_digest = hash_blob(b"canonical-receipt-body-v1");
+    let trace_a = LocalTraceId::from_parts(1_700_000_000_000, 1);
+    let trace_b = LocalTraceId::from_parts(1_800_000_999_999, 0xFFFF_FFFF);
+    assert_ne!(trace_a, trace_b);
+    assert_ne!(trace_a.timestamp_ms(), trace_b.timestamp_ms());
 
-    let run_a = ExecutionEnvelope {
-        _trace_id: LocalTraceId::from_parts(1_700_000_000_000, 1),
-        _wall_time_ms: 1_700_000_000_000,
-        kind: EvidenceKind::Receipt,
-        payload_bytes: b"canonical-receipt-body-v1".to_vec(),
-    };
-    let run_b = ExecutionEnvelope {
-        _trace_id: LocalTraceId::from_parts(1_800_000_999_999, 0xFFFF_FFFF),
-        _wall_time_ms: 1_800_000_999_999,
-        kind: EvidenceKind::Receipt,
-        payload_bytes: b"canonical-receipt-body-v1".to_vec(),
-    };
-    assert_ne!(run_a._trace_id, run_b._trace_id);
-    assert_ne!(run_a._wall_time_ms, run_b._wall_time_ms);
-    assert_eq!(run_a.evidence_id(), run_b.evidence_id());
+    for &kind in EvidenceKind::ALL {
+        let pre_a = EvidencePreimage::new(kind, payload_digest);
+        let pre_b = EvidencePreimage::new(kind, payload_digest);
+        let canon_a = pre_a.to_canonical_bytes().unwrap();
+        let canon_b = pre_b.to_canonical_bytes().unwrap();
+        assert_eq!(canon_a.as_bytes(), canon_b.as_bytes());
+
+        let admitted = admit(canon_a.as_bytes(), &Limits::default()).unwrap();
+        let members = admitted.value().as_object().unwrap();
+        let keys: Vec<&str> = members.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(
+            keys,
+            vec!["kind", "payload"],
+            "frob.evidence/1 preimage must carry ONLY kind and payload (never trace_id or timestamp)"
+        );
+        assert_eq!(
+            pre_a.evidence_id(),
+            EvidenceId::compute(kind, payload_digest)
+        );
+        assert_eq!(pre_a.evidence_id(), pre_b.evidence_id());
+    }
 }
 
 #[test]

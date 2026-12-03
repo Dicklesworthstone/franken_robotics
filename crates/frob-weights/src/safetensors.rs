@@ -16,7 +16,7 @@ use frob_core::json::{Limits, admit};
 use crate::ulp::{
     bf16_bits_to_f64, f16_bits_to_f64, f64_to_bf16_bits, f64_to_f16_bits, quantize_f64,
 };
-use crate::{TensorDtype, WeightId, WeightsError};
+use crate::{CheckpointDiff, TensorDtype, WeightId, WeightsError};
 
 /// Streaming inspection metadata for one tensor inside a SafeTensors file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -369,7 +369,7 @@ impl SafeTensorsArchive {
 
         let payload = &bytes[header_end..];
         let mut metadata = BTreeMap::new();
-        let mut tensors = BTreeMap::new();
+        let mut parsed_entries: Vec<(String, TensorDtype, Vec<usize>, usize, usize)> = Vec::new();
         let mut spans: Vec<(u64, u64, String)> = Vec::new();
 
         for member in root_members {
@@ -478,20 +478,26 @@ impl SafeTensorsArchive {
                 });
             }
             spans.push((start as u64, end as u64, key.clone()));
-            let slice = payload[start..end].to_vec();
-            verify_chunk_finite(key, dtype, &slice)?;
+            parsed_entries.push((key.clone(), dtype, shape, start, end));
+        }
+
+        // Enforce exact contiguous tiling of [0..payload.len()] BEFORE copying any tensor slices
+        // (prevents overlap-bomb memory amplification DoS where N tensors alias the same payload).
+        verify_contiguous_tiling(&mut spans, payload.len() as u64)?;
+
+        let mut tensors = BTreeMap::new();
+        for (key, dtype, shape, start, end) in parsed_entries {
+            let raw_slice = &payload[start..end];
+            verify_chunk_finite(&key, dtype, raw_slice)?;
             tensors.insert(
-                key.clone(),
+                key,
                 TensorData {
                     dtype,
                     shape,
-                    bytes: slice,
+                    bytes: raw_slice.to_vec(),
                 },
             );
         }
-
-        // Enforce exact contiguous tiling of [0..payload.len()] (no overlaps, no gaps, no trailing bytes).
-        verify_contiguous_tiling(&mut spans, payload.len() as u64)?;
 
         let archive = Self { metadata, tensors };
 
@@ -559,7 +565,12 @@ impl SafeTensorsArchive {
     /// Designed for multi-gigabyte checkpoints (e.g. 1.04B / 4.16 GiB BADAS 3.0 `model.safetensors`)
     /// under the E0 memory envelope without loading tensor payloads into RAM.
     pub fn inspect_file(path: impl AsRef<Path>) -> Result<SafeTensorsInspectReport, WeightsError> {
-        let path_ref = path.as_ref();
+        Self::inspect_file_with_handle(path.as_ref()).map(|(rep, _, _)| rep)
+    }
+
+    fn inspect_file_with_handle(
+        path_ref: &Path,
+    ) -> Result<(SafeTensorsInspectReport, File, u64), WeightsError> {
         let mut file = File::open(path_ref).map_err(|e| WeightsError::DigestMismatch {
             context: format!("cannot open `{}`: {e}", path_ref.display()),
             expected: "readable SafeTensors file".to_owned(),
@@ -877,14 +888,254 @@ impl SafeTensorsArchive {
             }
         }
 
-        Ok(SafeTensorsInspectReport {
-            weight_id,
-            metadata,
-            tensors,
-            total_params,
-            file_bytes,
+        Ok((
+            SafeTensorsInspectReport {
+                weight_id,
+                metadata,
+                tensors,
+                total_params,
+                file_bytes,
+            },
+            file,
+            header_end,
+        ))
+    }
+
+    /// Compute exact tensor-wise [`CheckpointDiff`] between two SafeTensors files in constant RAM
+    /// (streaming 8,192 elements = `<= 64 KiB` per chunk per file), verifying contiguous tiling,
+    /// scalar finiteness, `frob.authorization/1`, and `frob.digests/1` on both checkpoints.
+    ///
+    /// Handles multi-gigabyte 1B+ checkpoints (e.g., BADAS 3.0 `model.safetensors`) well inside
+    /// the E0 memory envelope without loading either checkpoint into RAM.
+    pub fn diff_files(
+        parent_path: impl AsRef<Path>,
+        child_path: impl AsRef<Path>,
+    ) -> Result<CheckpointDiff, WeightsError> {
+        let (p_rep, mut p_file, p_hdr_end) = Self::inspect_file_with_handle(parent_path.as_ref())?;
+        let (c_rep, mut c_file, c_hdr_end) = Self::inspect_file_with_handle(child_path.as_ref())?;
+
+        const CHUNK_ELEMS: usize = 8192;
+        let mut p_buf = vec![0u8; CHUNK_ELEMS * 8];
+        let mut c_buf = vec![0u8; CHUNK_ELEMS * 8];
+
+        let mut params_modified = 0u64;
+        let mut frob_sq = 0.0_f64;
+        let mut max_abs = 0.0_f64;
+        let mut added_tensors = Vec::new();
+        let mut removed_tensors = Vec::new();
+        let mut per_tensor_frobenius = BTreeMap::new();
+
+        for (name, c_entry) in &c_rep.tensors {
+            if let Some(p_entry) = p_rep.tensors.get(name) {
+                if p_entry.shape != c_entry.shape {
+                    return Err(WeightsError::ShapeMismatch {
+                        context: format!("diff_files({name})"),
+                        expected: p_entry.shape.clone(),
+                        observed: c_entry.shape.clone(),
+                    });
+                }
+                let p_abs = p_hdr_end
+                    .checked_add(p_entry.data_offsets.0)
+                    .ok_or_else(|| WeightsError::DigestMismatch {
+                        context: format!("diff_files({name}) parent offset overflow"),
+                        expected: "within file".to_owned(),
+                        observed: "overflow".to_owned(),
+                    })?;
+                let c_abs = c_hdr_end
+                    .checked_add(c_entry.data_offsets.0)
+                    .ok_or_else(|| WeightsError::DigestMismatch {
+                        context: format!("diff_files({name}) child offset overflow"),
+                        expected: "within file".to_owned(),
+                        observed: "overflow".to_owned(),
+                    })?;
+                p_file
+                    .seek(SeekFrom::Start(p_abs))
+                    .map_err(|e| WeightsError::DigestMismatch {
+                        context: format!("diff_files({name}) parent seek failed: {e}"),
+                        expected: format!("seek {p_abs}"),
+                        observed: "io error".to_owned(),
+                    })?;
+                c_file
+                    .seek(SeekFrom::Start(c_abs))
+                    .map_err(|e| WeightsError::DigestMismatch {
+                        context: format!("diff_files({name}) child seek failed: {e}"),
+                        expected: format!("seek {c_abs}"),
+                        observed: "io error".to_owned(),
+                    })?;
+
+                let pw = p_entry.dtype.byte_width();
+                let cw = c_entry.dtype.byte_width();
+                let mut rem_elems = c_entry.element_count;
+                let mut t_sq = 0.0_f64;
+                while rem_elems > 0 {
+                    let step = rem_elems.min(CHUNK_ELEMS);
+                    let ps = &mut p_buf[..step * pw];
+                    let cs = &mut c_buf[..step * cw];
+                    p_file
+                        .read_exact(ps)
+                        .map_err(|e| WeightsError::DigestMismatch {
+                            context: format!("diff_files({name}) parent read failed: {e}"),
+                            expected: format!("{} bytes", ps.len()),
+                            observed: "truncated".to_owned(),
+                        })?;
+                    c_file
+                        .read_exact(cs)
+                        .map_err(|e| WeightsError::DigestMismatch {
+                            context: format!("diff_files({name}) child read failed: {e}"),
+                            expected: format!("{} bytes", cs.len()),
+                            observed: "truncated".to_owned(),
+                        })?;
+                    for (pc, cc) in ps.chunks_exact(pw).zip(cs.chunks_exact(cw)) {
+                        let a = decode_scalar_f64(p_entry.dtype, pc);
+                        let b = decode_scalar_f64(c_entry.dtype, cc);
+                        if !a.is_finite() || !b.is_finite() {
+                            return Err(WeightsError::NonFinite {
+                                context: format!("diff_files({name})"),
+                            });
+                        }
+                        let d = (b - a).abs();
+                        if d > 0.0 {
+                            params_modified = params_modified.saturating_add(1);
+                            t_sq += d * d;
+                            if d > max_abs {
+                                max_abs = d;
+                            }
+                        }
+                    }
+                    rem_elems -= step;
+                }
+                if !t_sq.is_finite() {
+                    return Err(WeightsError::NonFinite {
+                        context: format!("diff_files({name}) norm overflow"),
+                    });
+                }
+                if t_sq > 0.0 {
+                    frob_sq += t_sq;
+                    per_tensor_frobenius.insert(name.clone(), t_sq.sqrt());
+                }
+            } else {
+                let (t_sq, t_max) =
+                    stream_tensor_l2_and_max(&mut c_file, c_hdr_end, name, c_entry, &mut c_buf)?;
+                added_tensors.push(name.clone());
+                params_modified = params_modified.saturating_add(c_entry.element_count as u64);
+                frob_sq += t_sq;
+                if t_max > max_abs {
+                    max_abs = t_max;
+                }
+                per_tensor_frobenius.insert(name.clone(), t_sq.sqrt());
+            }
+        }
+
+        for (name, p_entry) in &p_rep.tensors {
+            if c_rep.tensors.contains_key(name) {
+                continue;
+            }
+            let (t_sq, t_max) =
+                stream_tensor_l2_and_max(&mut p_file, p_hdr_end, name, p_entry, &mut p_buf)?;
+            removed_tensors.push(name.clone());
+            params_modified = params_modified.saturating_add(p_entry.element_count as u64);
+            frob_sq += t_sq;
+            if t_max > max_abs {
+                max_abs = t_max;
+            }
+            per_tensor_frobenius.insert(name.clone(), t_sq.sqrt());
+        }
+
+        let frobenius_norm_delta = frob_sq.sqrt();
+        if !frobenius_norm_delta.is_finite() || !max_abs.is_finite() {
+            return Err(WeightsError::NonFinite {
+                context: "diff_files total norm overflow".to_owned(),
+            });
+        }
+        let params_total = p_rep.total_params.max(c_rep.total_params);
+        let modified_fraction = if params_total == 0 {
+            0.0
+        } else {
+            (params_modified as f64) / (params_total as f64)
+        };
+
+        Ok(CheckpointDiff {
+            parent_weight_id: p_rep.weight_id,
+            child_weight_id: c_rep.weight_id,
+            params_modified,
+            params_total,
+            modified_fraction,
+            frobenius_norm_delta,
+            max_abs_delta: max_abs,
+            added_tensors,
+            removed_tensors,
+            per_tensor_frobenius,
         })
     }
+}
+
+fn decode_scalar_f64(dtype: TensorDtype, chunk: &[u8]) -> f64 {
+    match dtype {
+        TensorDtype::F64 => f64::from_le_bytes([
+            chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
+        ]),
+        TensorDtype::F32 => f64::from(f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]])),
+        TensorDtype::Bf16 => bf16_bits_to_f64(u16::from_le_bytes([chunk[0], chunk[1]])),
+        TensorDtype::F16 => f16_bits_to_f64(u16::from_le_bytes([chunk[0], chunk[1]])),
+    }
+}
+
+fn stream_tensor_l2_and_max(
+    file: &mut File,
+    hdr_end: u64,
+    name: &str,
+    entry: &TensorHeaderEntry,
+    buf: &mut [u8],
+) -> Result<(f64, f64), WeightsError> {
+    let abs =
+        hdr_end
+            .checked_add(entry.data_offsets.0)
+            .ok_or_else(|| WeightsError::DigestMismatch {
+                context: format!("diff_files({name}) offset overflow"),
+                expected: "within file".to_owned(),
+                observed: "overflow".to_owned(),
+            })?;
+    file.seek(SeekFrom::Start(abs))
+        .map_err(|e| WeightsError::DigestMismatch {
+            context: format!("diff_files({name}) seek failed: {e}"),
+            expected: format!("seek {abs}"),
+            observed: "io error".to_owned(),
+        })?;
+    let w = entry.dtype.byte_width();
+    let max_elems = buf.len() / w;
+    let mut rem_elems = entry.element_count;
+    let mut t_sq = 0.0_f64;
+    let mut t_max = 0.0_f64;
+    while rem_elems > 0 {
+        let step = rem_elems.min(max_elems);
+        let slice = &mut buf[..step * w];
+        file.read_exact(slice)
+            .map_err(|e| WeightsError::DigestMismatch {
+                context: format!("diff_files({name}) read failed: {e}"),
+                expected: format!("{} bytes", slice.len()),
+                observed: "truncated".to_owned(),
+            })?;
+        for ch in slice.chunks_exact(w) {
+            let v = decode_scalar_f64(entry.dtype, ch);
+            if !v.is_finite() {
+                return Err(WeightsError::NonFinite {
+                    context: format!("diff_files({name})"),
+                });
+            }
+            t_sq += v * v;
+            let av = v.abs();
+            if av > t_max {
+                t_max = av;
+            }
+        }
+        rem_elems -= step;
+    }
+    if !t_sq.is_finite() {
+        return Err(WeightsError::NonFinite {
+            context: format!("diff_files({name}) norm overflow"),
+        });
+    }
+    Ok((t_sq, t_max))
 }
 
 fn verify_contiguous_tiling(
@@ -1082,5 +1333,144 @@ mod tests {
                 .refusal_code(),
             "FROB-REF-503"
         );
+    }
+
+    #[test]
+    fn overlapping_bomb_refused_before_alloc_and_streaming_diff_matches_in_memory() {
+        // 1. Overlapping tensors aliasing the same 4-byte payload MUST refuse with FROB-REF-503
+        // BEFORE copying slices (guarding against memory amplification bombs).
+        let overlap_hdr = br#"{"a":{"data_offsets":[0,4],"dtype":"F32","shape":[1]},"b":{"data_offsets":[0,4],"dtype":"F32","shape":[1]}}"#;
+        let mut overlap = (overlap_hdr.len() as u64).to_le_bytes().to_vec();
+        overlap.extend_from_slice(overlap_hdr);
+        overlap.extend_from_slice(&1.0_f32.to_le_bytes());
+        assert_eq!(
+            SafeTensorsArchive::decode_and_verify(&overlap)
+                .unwrap_err()
+                .refusal_code(),
+            "FROB-REF-503"
+        );
+
+        // 2. Streaming diff_files matches in-memory diff_checkpoints across modified, added,
+        // removed, multi-chunk (> 8192 elems), and mixed-dtype tensors, and rejects reshaped tensors.
+        let big_p: Vec<f64> = (0..10_000).map(|i| (i % 53) as f64 * 0.125).collect();
+        let mut big_c = big_p.clone();
+        big_c[0] += 1.5;
+        big_c[9_999] -= 2.25;
+
+        let mut p_tensors = BTreeMap::new();
+        p_tensors.insert(
+            "big.w".to_owned(),
+            TensorData::from_f64(vec![100, 100], &big_p, TensorDtype::F32).unwrap(),
+        );
+        p_tensors.insert(
+            "removed.b".to_owned(),
+            TensorData::from_f64(vec![2], &[3.0, -4.0], TensorDtype::F16).unwrap(),
+        );
+        let p_arch = SafeTensorsArchive {
+            metadata: BTreeMap::new(),
+            tensors: p_tensors,
+        };
+
+        let mut c_tensors = BTreeMap::new();
+        c_tensors.insert(
+            "big.w".to_owned(),
+            TensorData::from_f64(vec![100, 100], &big_c, TensorDtype::F32).unwrap(),
+        );
+        c_tensors.insert(
+            "added.slot".to_owned(),
+            TensorData::from_f64(vec![2], &[0.5, 1.5], TensorDtype::Bf16).unwrap(),
+        );
+        let c_arch = SafeTensorsArchive {
+            metadata: BTreeMap::new(),
+            tensors: c_tensors,
+        };
+
+        let mem_diff = crate::diff_checkpoints(&p_arch, &c_arch).unwrap();
+        assert_eq!(mem_diff.added_tensors, vec!["added.slot"]);
+        assert_eq!(mem_diff.removed_tensors, vec!["removed.b"]);
+        assert_eq!(mem_diff.params_modified, 2 + 2 + 2);
+
+        let dir =
+            std::env::temp_dir().join(format!("frob_weights_diff_stream_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p_path = dir.join("parent.safetensors");
+        let c_path = dir.join("child.safetensors");
+        std::fs::write(&p_path, p_arch.encode_canonical().unwrap()).unwrap();
+        std::fs::write(&c_path, c_arch.encode_canonical().unwrap()).unwrap();
+
+        let stream_diff = SafeTensorsArchive::diff_files(&p_path, &c_path).unwrap();
+        assert_eq!(stream_diff.parent_weight_id, mem_diff.parent_weight_id);
+        assert_eq!(stream_diff.child_weight_id, mem_diff.child_weight_id);
+        assert_eq!(stream_diff.params_modified, mem_diff.params_modified);
+        assert_eq!(stream_diff.params_total, mem_diff.params_total);
+        assert_eq!(stream_diff.added_tensors, mem_diff.added_tensors);
+        assert_eq!(stream_diff.removed_tensors, mem_diff.removed_tensors);
+        assert!((stream_diff.frobenius_norm_delta - mem_diff.frobenius_norm_delta).abs() < 1e-12);
+        assert!((stream_diff.max_abs_delta - mem_diff.max_abs_delta).abs() < 1e-12);
+        assert_eq!(
+            stream_diff.per_tensor_frobenius.keys().collect::<Vec<_>>(),
+            mem_diff.per_tensor_frobenius.keys().collect::<Vec<_>>()
+        );
+
+        // Reshaped tensor with same element count ([2, 3] vs [3, 2]) MUST refuse ShapeMismatch.
+        let mut r1 = BTreeMap::new();
+        r1.insert(
+            "w".to_owned(),
+            TensorData::from_f64(vec![2, 3], &[1.0; 6], TensorDtype::F32).unwrap(),
+        );
+        let mut r2 = BTreeMap::new();
+        r2.insert(
+            "w".to_owned(),
+            TensorData::from_f64(vec![3, 2], &[1.0; 6], TensorDtype::F32).unwrap(),
+        );
+        let a1 = SafeTensorsArchive {
+            metadata: BTreeMap::new(),
+            tensors: r1,
+        };
+        let a2 = SafeTensorsArchive {
+            metadata: BTreeMap::new(),
+            tensors: r2,
+        };
+        assert!(matches!(
+            crate::diff_checkpoints(&a1, &a2),
+            Err(WeightsError::ShapeMismatch { .. })
+        ));
+        let r1_path = dir.join("r1.safetensors");
+        let r2_path = dir.join("r2.safetensors");
+        std::fs::write(&r1_path, a1.encode_canonical().unwrap()).unwrap();
+        std::fs::write(&r2_path, a2.encode_canonical().unwrap()).unwrap();
+        assert!(matches!(
+            SafeTensorsArchive::diff_files(&r1_path, &r2_path),
+            Err(WeightsError::ShapeMismatch { .. })
+        ));
+    }
+
+    #[test]
+    fn ulp_f64_to_bf16_and_f16_avoid_double_rounding_on_ties() {
+        // Double-rounding witness for bf16:
+        // Odd LSB value v = 1.0 + 2^-7 (bf16 = 0x3f81); exact tie to 0x3f82 is v + 2^-8.
+        // Subtract 2^-26 (smaller than f32's 2^-23 ULP so f64->f32 rounds UP to the exact tie,
+        // and then f32->bf16 would erroneously tie-break UP to 0x3f82!).
+        // True single-rounding RNE from f64 MUST keep 0x3f81!
+        let bf16_witness = 1.0_f64 + 2.0_f64.powi(-7) + 2.0_f64.powi(-8) - 2.0_f64.powi(-26);
+        assert_eq!(f64_to_bf16_bits(bf16_witness), 0x3f81);
+        // Exact tie at odd LSB rounds up to even 0x3f82:
+        let bf16_tie = 1.0_f64 + 2.0_f64.powi(-7) + 2.0_f64.powi(-8);
+        assert_eq!(f64_to_bf16_bits(bf16_tie), 0x3f82);
+        // Subnormal bf16 tie boundary at half smallest subnormal (2^-134):
+        assert_eq!(f64_to_bf16_bits(2.0_f64.powi(-134)), 0x0000);
+        assert_eq!(f64_to_bf16_bits(2.0_f64.powi(-134) * (1.0 + 1e-9)), 0x0001);
+
+        // Double-rounding witness for f16:
+        // Odd LSB value v = 1.0 + 2^-10 (f16 = 0x3c01); exact tie to 0x3c02 is v + 2^-11.
+        // Subtract 2^-26: f64->f32 rounds UP to exact tie -> double rounding would give 0x3c02!
+        // True single-rounding RNE from f64 MUST keep 0x3c01!
+        let f16_witness = 1.0_f64 + 2.0_f64.powi(-10) + 2.0_f64.powi(-11) - 2.0_f64.powi(-26);
+        assert_eq!(f64_to_f16_bits(f16_witness), 0x3c01);
+        let f16_tie = 1.0_f64 + 2.0_f64.powi(-10) + 2.0_f64.powi(-11);
+        assert_eq!(f64_to_f16_bits(f16_tie), 0x3c02);
+        // Subnormal f16 tie boundary at half smallest subnormal (2^-25):
+        assert_eq!(f64_to_f16_bits(2.0_f64.powi(-25)), 0x0000);
+        assert_eq!(f64_to_f16_bits(2.0_f64.powi(-25) * (1.0 + 1e-9)), 0x0001);
     }
 }

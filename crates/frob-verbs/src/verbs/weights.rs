@@ -26,9 +26,7 @@ use frob_weights::safetensors::SafeTensorsArchive;
 use frob_weights::xray::{
     Activation, DenseLayer, DormancyReceipt, MlpHead, compute_xray, scan_stratified_dormancy,
 };
-use frob_weights::{
-    PatchId, TensorDtype, WeightId, WeightsError, diff_checkpoints, domain_hash_hex,
-};
+use frob_weights::{PatchId, TensorDtype, WeightId, WeightsError, domain_hash_hex};
 
 use crate::dispatch::{
     DispatchCx, HandlerContext, HandlerTable, ProgressEmit, ResolvedRequest, in_process::FnHandler,
@@ -525,9 +523,37 @@ fn diff(
         .get("child")
         .and_then(Tree::as_str)
         .ok_or_else(|| bad_arg("child", "missing child path"))?;
-    let parent = load_archive(parent_path, "parent")?;
-    let child = load_archive(child_path, "child")?;
-    let d = diff_checkpoints(&parent, &child).map_err(weights_fault)?;
+    match fs::metadata(parent_path) {
+        Ok(m) if m.is_file() => {}
+        Ok(_) => {
+            return Err(bad_arg(
+                "parent",
+                &format!("`{parent_path}` must be a regular file"),
+            ));
+        }
+        Err(e) => {
+            return Err(bad_arg(
+                "parent",
+                &format!("cannot read `{parent_path}`: {e}"),
+            ));
+        }
+    }
+    match fs::metadata(child_path) {
+        Ok(m) if m.is_file() => {}
+        Ok(_) => {
+            return Err(bad_arg(
+                "child",
+                &format!("`{child_path}` must be a regular file"),
+            ));
+        }
+        Err(e) => {
+            return Err(bad_arg(
+                "child",
+                &format!("cannot read `{child_path}`: {e}"),
+            ));
+        }
+    }
+    let d = SafeTensorsArchive::diff_files(parent_path, child_path).map_err(weights_fault)?;
     let body = object([
         (
             "parent_weight_id",

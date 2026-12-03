@@ -19,26 +19,60 @@ pub struct UlpFidelityReport {
 /// Minimum retained Frobenius norm ratio after target-dtype quantization (`50%`).
 pub const MIN_ULP_RETAINED_RATIO: f64 = 0.50;
 
-/// Exact IEEE-754 round-to-nearest-even quantization of `f64` to `bf16` (returning `u16` bits).
+/// Exact single-rounding IEEE-754 round-to-nearest-even quantization of `f64` to `bf16`
+/// (returning `u16` bits) directly from 64-bit significand bits (zero double rounding).
 #[must_use]
 pub fn f64_to_bf16_bits(x: f64) -> u16 {
-    let f = x as f32;
-    let bits = f.to_bits();
-    let exp = (bits >> 23) & 0xff;
-    let frac = bits & 0x007f_ffff;
-    if exp == 0xff {
-        // Infinity or NaN: preserve quiet NaN payload if non-zero.
-        let top = (bits >> 16) as u16;
-        if frac != 0 {
-            return top | 0x0040;
+    let bits = x.to_bits();
+    let sign = ((bits >> 63) as u16) << 15;
+    let exp64 = ((bits >> 52) & 0x7ff) as i32;
+    let frac64 = bits & 0x000f_ffff_ffff_ffff;
+
+    if exp64 == 0x7ff {
+        if frac64 == 0 {
+            return sign | 0x7f80;
         }
-        return top;
+        return sign | 0x7fc0 | ((frac64 >> 45) as u16);
     }
-    // Round-to-nearest-even on lower 16 bits of binary32.
-    let lsb = (bits >> 16) & 1;
-    let rounding_bias = 0x7fffu32 + lsb;
-    let rounded = bits.wrapping_add(rounding_bias);
-    (rounded >> 16) as u16
+    if exp64 == 0 {
+        return sign;
+    }
+
+    let unbiased = exp64 - 1023;
+    if unbiased > 127 {
+        return sign | 0x7f80;
+    }
+    if unbiased < -134 {
+        return sign;
+    }
+    if unbiased < -126 {
+        // Subnormal bf16: value = mant * 2^-133; shift is in 46..=53.
+        let full_mantissa = (1u64 << 52) | frac64;
+        let shift = (-81 - unbiased) as u32;
+        let kept = full_mantissa >> shift;
+        let rem = full_mantissa & ((1u64 << shift) - 1);
+        let half = 1u64 << (shift - 1);
+        let round_up = rem > half || (rem == half && (kept & 1) == 1);
+        let mant = kept + u64::from(round_up);
+        // If subnormal rounds up to 0x0080, that bit pattern is the exact smallest normal (exp=1, frac=0).
+        return sign | (mant as u16);
+    }
+
+    // Normal bf16: 7-bit significand, round lower 45 bits of binary64 RNE.
+    let b_exp = (unbiased + 127) as u16;
+    let kept = frac64 >> 45;
+    let rem = frac64 & ((1u64 << 45) - 1);
+    let half = 1u64 << 44;
+    let round_up = rem > half || (rem == half && (kept & 1) == 1);
+    let mant = kept + u64::from(round_up);
+    if mant == 0x0080 {
+        let next_exp = b_exp + 1;
+        if next_exp >= 255 {
+            return sign | 0x7f80;
+        }
+        return sign | (next_exp << 7);
+    }
+    sign | (b_exp << 7) | (mant as u16)
 }
 
 /// Exact widening from `bf16` bits to `f64`.
@@ -47,57 +81,60 @@ pub fn bf16_bits_to_f64(bits: u16) -> f64 {
     f64::from(f32::from_bits(u32::from(bits) << 16))
 }
 
-/// Exact IEEE-754 binary16 (`f16`) round-to-nearest-even conversion from `f64`.
+/// Exact single-rounding IEEE-754 binary16 (`f16`) round-to-nearest-even conversion from `f64`
+/// directly from 64-bit significand bits (zero double rounding).
 #[must_use]
 pub fn f64_to_f16_bits(x: f64) -> u16 {
-    let f = x as f32;
-    let bits = f.to_bits();
-    let sign = ((bits >> 16) & 0x8000) as u16;
-    let exp = ((bits >> 23) & 0xff) as i32;
-    let frac = bits & 0x007f_ffff;
+    let bits = x.to_bits();
+    let sign = ((bits >> 63) as u16) << 15;
+    let exp64 = ((bits >> 52) & 0x7ff) as i32;
+    let frac64 = bits & 0x000f_ffff_ffff_ffff;
 
-    if exp == 0xff {
-        if frac == 0 {
+    if exp64 == 0x7ff {
+        if frac64 == 0 {
             return sign | 0x7c00;
         }
-        let nan_payload = ((frac >> 13) as u16) | 0x0200;
-        return sign | 0x7c00 | nan_payload;
+        return sign | 0x7e00 | ((frac64 >> 42) as u16);
+    }
+    if exp64 == 0 {
+        return sign;
     }
 
-    let unbiased = exp - 127;
+    let unbiased = exp64 - 1023;
     if unbiased > 15 {
-        return sign | 0x7c00; // overflow to infinity
+        return sign | 0x7c00;
     }
     if unbiased < -25 {
-        return sign; // underflow to signed zero
+        return sign;
     }
     if unbiased < -14 {
-        // Subnormal binary16: restore implicit leading 1 and shift right with RNE.
-        let mantissa_full = 0x0080_0000u32 | frac;
-        let shift = (-14 - unbiased) as u32 + 13; // 14..=24
-        let kept = mantissa_full >> shift;
-        let rem_mask = (1u32 << shift) - 1;
-        let rem = mantissa_full & rem_mask;
-        let half = 1u32 << (shift - 1);
+        // Subnormal binary16: value = mant * 2^-24; shift is in 43..=53.
+        let full_mantissa = (1u64 << 52) | frac64;
+        let shift = (28 - unbiased) as u32;
+        let kept = full_mantissa >> shift;
+        let rem = full_mantissa & ((1u64 << shift) - 1);
+        let half = 1u64 << (shift - 1);
         let round_up = rem > half || (rem == half && (kept & 1) == 1);
-        let mant = kept + u32::from(round_up);
+        let mant = kept + u64::from(round_up);
+        // If subnormal rounds up to 0x0400, that bit pattern is the exact smallest normal (exp=1, frac=0).
         return sign | (mant as u16);
     }
 
-    // Normal binary16: 10-bit significand, round lower 13 bits of binary32 RNE.
-    let h_exp = (unbiased + 15) as u32;
-    let kept = frac >> 13;
-    let rem = frac & 0x1fff;
-    let round_up = rem > 0x1000 || (rem == 0x1000 && (kept & 1) == 1);
-    let rounded_mant = kept + u32::from(round_up);
-    if rounded_mant == 0x0400 {
+    // Normal binary16: 10-bit significand, round lower 42 bits of binary64 RNE.
+    let h_exp = (unbiased + 15) as u16;
+    let kept = frac64 >> 42;
+    let rem = frac64 & ((1u64 << 42) - 1);
+    let half = 1u64 << 41;
+    let round_up = rem > half || (rem == half && (kept & 1) == 1);
+    let mant = kept + u64::from(round_up);
+    if mant == 0x0400 {
         let next_exp = h_exp + 1;
         if next_exp >= 31 {
             return sign | 0x7c00;
         }
-        return sign | ((next_exp as u16) << 10);
+        return sign | (next_exp << 10);
     }
-    sign | ((h_exp as u16) << 10) | (rounded_mant as u16)
+    sign | (h_exp << 10) | (mant as u16)
 }
 
 /// Exact widening from `f16` bits to `f64`.

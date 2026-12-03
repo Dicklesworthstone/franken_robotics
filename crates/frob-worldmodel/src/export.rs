@@ -115,24 +115,33 @@ pub fn build_partner_audit_bundle_with_options(
             });
         }
         if input.redact_private {
-            let red_ctrl = redact_private_metadata(&opts.controls);
+            let redact_pii_values = |m: BTreeMap<String, String>| -> BTreeMap<String, String> {
+                m.into_iter()
+                    .map(|(k, v)| {
+                        if note_contains_private_pii(&v) {
+                            let d_hex = domain_hash_hex("frob.wm.redacted_note/1", v.as_bytes());
+                            (k, format!("<redacted:b3:{}>", &d_hex[..16]))
+                        } else {
+                            (k, v)
+                        }
+                    })
+                    .collect()
+            };
+            let red_meta = redact_pii_values(redact_private_metadata(&input.metadata));
+            let red_ctrl = redact_pii_values(redact_private_metadata(&opts.controls));
             let red_notes = opts
                 .lineage_notes
                 .iter()
                 .map(|n| {
-                    if looks_like_host_path(n) {
-                        let d_hex = domain_hash_hex("frob.wm.redacted_path/1", n.as_bytes());
+                    if looks_like_host_path(n) || note_contains_private_pii(n) {
+                        let d_hex = domain_hash_hex("frob.wm.redacted_note/1", n.as_bytes());
                         format!("<redacted:b3:{}>", &d_hex[..16])
                     } else {
                         n.clone()
                     }
                 })
                 .collect();
-            (
-                redact_private_metadata(&input.metadata),
-                red_ctrl,
-                red_notes,
-            )
+            (red_meta, red_ctrl, red_notes)
         } else {
             enforce_privacy_quarantine(
                 &input.dataset_scope,
@@ -140,11 +149,33 @@ pub fn build_partner_audit_bundle_with_options(
                 input.contains_raw_frames,
             )?;
             enforce_privacy_quarantine(&input.dataset_scope, &opts.controls, false)?;
+            for (k, v) in &input.metadata {
+                if note_contains_private_pii(v) {
+                    return Err(WorldModelError::PrivacyFrameLeak {
+                        pointer: format!("/export/metadata/{k}"),
+                        category: "private-pii-field".to_owned(),
+                    });
+                }
+            }
+            for (k, v) in &opts.controls {
+                if note_contains_private_pii(v) {
+                    return Err(WorldModelError::PrivacyFrameLeak {
+                        pointer: format!("/export/controls/{k}"),
+                        category: "private-pii-field".to_owned(),
+                    });
+                }
+            }
             for (idx, note) in opts.lineage_notes.iter().enumerate() {
                 if looks_like_host_path(note) {
                     return Err(WorldModelError::PrivacyFrameLeak {
                         pointer: format!("/export/lineage_notes/{idx}"),
                         category: "private-host-path".to_owned(),
+                    });
+                }
+                if note_contains_private_pii(note) {
+                    return Err(WorldModelError::PrivacyFrameLeak {
+                        pointer: format!("/export/lineage_notes/{idx}"),
+                        category: "private-pii-field".to_owned(),
                     });
                 }
             }
@@ -500,6 +531,24 @@ pub fn write_bundle_to_dir(
     Ok(())
 }
 
+fn note_contains_private_pii(note: &str) -> bool {
+    let low = note.to_ascii_lowercase();
+    [
+        "gps=",
+        "gps:",
+        "gps_lat",
+        "gps_lon",
+        "latitude=",
+        "longitude=",
+        "exif",
+        "license_plate",
+        "raw_frame",
+        "image_base64",
+    ]
+    .iter()
+    .any(|tok| low.contains(tok))
+}
+
 fn esc(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for ch in s.chars() {
@@ -648,5 +697,38 @@ mod tests {
         let ok_auth = ExportDoorOptions::default();
         let err2 = build_partner_audit_bundle_with_options(&input, &ok_auth).unwrap_err();
         assert_eq!(err2.refusal_code(), "FROB-REF-518");
+
+        // Private lineage_notes and metadata values containing GPS PII must refuse unredacted
+        // and redact cleanly when requested.
+        let mut clean_input = input;
+        clean_input.contains_raw_frames = false;
+        clean_input.metadata.insert(
+            "site_tag".to_owned(),
+            "exif_cam gps=37.7749,-122.4194".to_owned(),
+        );
+        let err_meta_pii =
+            build_partner_audit_bundle_with_options(&clean_input, &ExportDoorOptions::default())
+                .unwrap_err();
+        assert_eq!(err_meta_pii.refusal_code(), "FROB-REF-518");
+        assert!(!err_meta_pii.to_string().contains("37.7749"));
+
+        clean_input.metadata.remove("site_tag");
+        let pii_opts = ExportDoorOptions {
+            lineage_notes: vec!["clip gps_lat=37.7749".to_owned()],
+            ..ExportDoorOptions::default()
+        };
+        let err_pii = build_partner_audit_bundle_with_options(&clean_input, &pii_opts).unwrap_err();
+        assert_eq!(err_pii.refusal_code(), "FROB-REF-518");
+        assert!(!err_pii.to_string().contains("37.7749"));
+
+        clean_input.redact_private = true;
+        clean_input
+            .metadata
+            .insert("site_tag".to_owned(), "gps_lon=-122.4194".to_owned());
+        let red_bundle = build_partner_audit_bundle_with_options(&clean_input, &pii_opts).unwrap();
+        assert!(!red_bundle.json_body.contains("37.7749"));
+        assert!(!red_bundle.json_body.contains("-122.4194"));
+        assert!(!red_bundle.markdown_report.contains("37.7749"));
+        assert!(red_bundle.markdown_report.contains("<redacted:b3:"));
     }
 }

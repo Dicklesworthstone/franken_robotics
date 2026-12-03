@@ -8,6 +8,7 @@
 //! `cards_registry_complete` coverage lint.
 
 mod gb_08;
+mod gb_09;
 
 use std::collections::BTreeSet;
 use std::env;

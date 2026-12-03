@@ -1,0 +1,232 @@
+# Worked-Card Golden GB-09 (Appendix E.2, E.7 row 2, §2.2, §2.3, §36.4, BET-13, BET-14, BET-17, KA-010, KA-013, KA-818).
+# Three single-lever ceilings on the ten-fold claim — none of which reaches ten on its own.
+
+schema = "frob.card/1"
+id = "GB-09"
+title = "Which single strategy can reach ten-fold: three ceilings, none of which does"
+owner_crate = "frob-conformance"
+first_milestone = "M0"
+arithmetic = "mixed"
+supports = ["§2.2", "§2.3", "§36.4", "BET-13", "BET-14", "BET-17", "KA-010", "KA-013", "KA-818"]
+intuition = "Each tempting single lever stops short of ten: a faster step, a no-training cycle that decides one design per turn, or pruning alone. The thesis is therefore a conjunction: many designs per turn and few trainings."
+assumptions = [
+    "Fixed sample counts for ceiling (a) (engine step share of training wall-clock).",
+    "The same agent latency t in both arms for ceiling (b) (one design per agent turn).",
+    "Training at parity for ceiling (c) (compute per decision C / (c + c_T * f)); the 300 s and 38 GPU-s values are illustrative, and all denominators are re-measured on our own hardware at M0 and M1 before any mechanism is funded against them.",
+]
+flip = [
+    "A measured phase ledger in which training is a much smaller share than published lowers every ceiling, and the mechanisms then ship as a layer on an incumbent (BET-14).",
+    "A cheap rung at 10 GPU-s per design raises the admissible training fraction for ten-fold to 7.6% (31/410).",
+]
+
+# ----------------------------------------------------------------------------
+# FACT inputs (source register; reread = pending => citable = false until re-read/re-measured)
+# ----------------------------------------------------------------------------
+
+[[input]]
+name = "stack1_step_rate"
+value = "94000"
+unit = "env-steps/s"
+tag = "FACT"
+source = "SRC-PUB-034"
+reread = "pending"
+
+[[input]]
+name = "stack1_step_infer_rate"
+value = "88000"
+unit = "env-steps/s"
+tag = "FACT"
+source = "SRC-PUB-034"
+reread = "pending"
+
+[[input]]
+name = "stack1_train_rate"
+value = "82000"
+unit = "env-steps/s"
+tag = "FACT"
+source = "SRC-PUB-034"
+reread = "pending"
+
+[[input]]
+name = "stack2_full_step_rate"
+value = "347000"
+unit = "env-steps/s"
+tag = "FACT"
+source = "SRC-PUB-018"
+reread = "pending"
+
+[[input]]
+name = "stack2_physics_rate"
+value = "1200000"
+unit = "env-steps/s"
+tag = "FACT"
+source = "SRC-PUB-018"
+reread = "pending"
+
+[[input]]
+name = "published_train_time"
+value = "410"
+unit = "s"
+tag = "FACT"
+source = "SRC-PUB-016"
+reread = "pending"
+
+# ----------------------------------------------------------------------------
+# Illustrative inputs
+# ----------------------------------------------------------------------------
+
+[[input]]
+name = "s_first_stack_rounded"
+value = "87/100"
+unit = "1"
+tag = "illustrative"
+
+[[input]]
+name = "illustrative_cycle_c"
+value = "300"
+unit = "s"
+tag = "illustrative"
+
+[[input]]
+name = "agent_latency_lo"
+value = "60"
+unit = "s"
+tag = "illustrative"
+
+[[input]]
+name = "agent_latency_hi"
+value = "120"
+unit = "s"
+tag = "illustrative"
+
+[[input]]
+name = "cheap_rung_c"
+value = "38"
+unit = "GPU-s"
+tag = "illustrative"
+
+[[input]]
+name = "cheap_rung_c_alt"
+value = "10"
+unit = "GPU-s"
+tag = "illustrative"
+
+[[input]]
+name = "target_ratio"
+value = "10"
+unit = "1"
+tag = "illustrative"
+
+# ----------------------------------------------------------------------------
+# Outputs (all eleven rows of GB-09 as exact rationals; range rows split into lo/hi scalars)
+# ----------------------------------------------------------------------------
+
+[[output]]
+name = "s_first_stack"
+value = "41/47"
+unit = "1"
+printed = "0.87"
+tol_kind = "exact"
+
+[[output]]
+name = "ceiling_a_from_rounded_share"
+value = "100/13"
+unit = "1"
+printed = "7.7"
+tol_kind = "exact"
+
+[[output]]
+name = "ceiling_a_from_unrounded_share"
+value = "47/6"
+unit = "1"
+printed = "7.8" # stale-as-control: E7-2
+tol_kind = "exact"
+
+[[output]]
+name = "s_second_stack"
+value = "347/1200"
+unit = "1"
+printed = "0.29"
+tol_kind = "exact"
+
+[[output]]
+name = "ceiling_a_second_stack"
+value = "1200/853"
+unit = "1"
+printed = "1.4"
+tol_kind = "exact"
+
+[[output]]
+name = "ceiling_b_illustrative_t60"
+value = "6"
+unit = "1"
+printed = "6"
+tol_kind = "exact"
+
+[[output]]
+name = "ceiling_b_illustrative_t120"
+value = "7/2"
+unit = "1"
+printed = "3.5"
+tol_kind = "exact"
+
+[[output]]
+name = "ceiling_b_published_t60"
+value = "47/6"
+unit = "1"
+printed = "7.8" # stale-as-control: E7-2
+tol_kind = "exact"
+
+[[output]]
+name = "ceiling_b_published_t120"
+value = "53/12"
+unit = "1"
+printed = "4.4"
+tol_kind = "exact"
+
+[[output]]
+name = "ceiling_c_at_f0"
+value = "205/19"
+unit = "1"
+printed = "10.8"
+tol_kind = "exact"
+
+[[output]]
+name = "f_for_ten_at_c38"
+value = "3/410"
+unit = "1"
+printed = "0.0073"
+tol_kind = "exact"
+
+[[output]]
+name = "largest_c_for_ten"
+value = "41"
+unit = "GPU-s"
+printed = "41"
+tol_kind = "exact"
+
+[[output]]
+name = "f_for_ten_at_c10"
+value = "31/410"
+unit = "1"
+printed = "0.076"
+tol_kind = "exact"
+
+# ----------------------------------------------------------------------------
+# Planted negative controls (GB-09 test plan)
+# ----------------------------------------------------------------------------
+
+[[control]]
+name = "printed-78-from-rounded-087" # stale-as-control: E7-2
+defect = "Print ceiling 7.8 from the rounded step share 0.87 (1/(1 - 0.87) = 100/13 = 7.692307...)" # stale-as-control: E7-2
+expect = "Rejected by print-consistency check (CardErrorKind::PrintedMismatch); 100/13 rounds to 7.7"
+
+[[control]]
+name = "multiply-shared-denominator-ceilings"
+defect = "Multiply ceiling (a) (7.7) and ceiling (c) (10.8) to claim 83x despite sharing the training denominator"
+expect = "Rejected by thesis::compose with thesis.compose-removed-work"
+
+[[control]]
+name = "ledger-missing-phase"
+defect = "Omit a timed phase from the phase ledger so durations do not sum to wall_clock_us"
+expect = "Refused with ReportError::PhaseSumMismatch (thesis.ledger-phase-sum-mismatch)"

@@ -29,6 +29,10 @@ path = "src/bin/frob-tenfold.rs"
 name = "frob-tenfold-score"
 path = "src/bin/frob-tenfold-score.rs"
 
+[[bin]]
+name = "pilot-coupling-budget"
+path = "pilots/coupling_budget/main.rs"
+
 [[example]]
 name = "admission"
 path = "examples/admission.rs"
@@ -122,6 +126,10 @@ path = "tests/cards/mod.rs"
 [[test]]
 name = "pilot_utility_bracket"
 path = "pilots/utility_bracket/tests.rs"
+
+[[test]]
+name = "pilot_coupling_budget"
+path = "pilots/coupling_budget/tests.rs"
 
 [features]
 default = []

@@ -1136,3 +1136,21 @@ fallback = { ships = "partner audit bundle (wm.export-audit, tier S) with physic
 cost = { cpu_core_h = "2", gpu_h = "1", wall_h = "1", envelope = "E0" }
 tool = { name = "frob wm probe-latent", pin = "UWM-02", site = "host" }
 status = "registered"
+
+[[pilot]]
+id = "PILOT-COUPLING-01"
+mechanism = "coupling budgets for chance and expectation claims across `mission.transport`"
+tier = "F"
+owner = "§25.29"
+bead = "N25e-01"
+work_package = "WP-66"
+milestone = "M4"
+gated_beads = ["N25e-02", "N25e-03", "N25e-05"]
+protocol = { path = "docs/pilots/PILOT-COUPLING-01.md", blake3 = "blake3:6a12518b797c6cccc6c51d47d3b9cbb22b3f638a8f9349b93c20fffa69f7ad79", frozen = "2026-12-03", ledger_seq = "0001" }
+falsifier = "one transported bound of 200 violated by the exact target value"
+ceiling = { statement = "one qualification study saved per transported skill whose sum_eps is below the claim's slack", value = "none on speed", basis = "no simulation time is saved" }
+fallback = { ships = "mission.transport for universal claims only; chance and expectation claims re-measured on the target in the qualification lane", tier = "S", kill_gate = "KILL-COUPLING" }
+cost = { cpu_core_h = "1", gpu_h = "0", wall_h = "2", envelope = "E0" }
+tool = { name = "cargo run -p frob-conformance --bin pilot-coupling-budget", pin = "N25e-01", site = "host" }
+integrated_gate = "GATE-AUGUR-25"
+status = "registered"

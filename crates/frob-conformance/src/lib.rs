@@ -84,6 +84,8 @@ pub mod compendium;
 pub mod control_runner;
 pub mod controls;
 pub mod controls_print;
+#[path = "../pilots/coupling_budget/mod.rs"]
+pub mod coupling_budget;
 pub mod design_golden;
 pub mod e2e;
 pub mod ev_matrix;

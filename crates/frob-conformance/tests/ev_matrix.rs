@@ -1,6 +1,6 @@
 #![deny(unsafe_code)]
 
-//! Unit and conformance tests for `registries/ev_matrix.toml` (`NAB-17`, `NAB-19`, Appendix C.1).
+//! Unit and conformance tests for `registries/ev_matrix.toml` (`NAB-17`, `NAB-19`, `NAB-21`, Appendix C.1).
 //!
 //! Covers all eleven tests named in the `NAB-17` test plan:
 //! - `score_examples`
@@ -17,6 +17,9 @@
 //!
 //! Module `frontier_moonshot` covers all twelve tests named in the `NAB-19` test plan
 //! (`EV-F01`..`EV-F59` and all negative controls).
+//!
+//! Module `moonshot_queue` covers all fifteen tests and negative controls named in the
+//! `NAB-21` test plan (`MQ-01`..`MQ-21`, `next_entries`, cap of four, and queue lints).
 //!
 //! Never deletes files or directories (COMMON.md 9b).
 
@@ -1316,10 +1319,66 @@ unchanged = false
         covered.insert(EvFindingCode::HistoryWithoutEvidence);
     }
 
+    // 13. ev.queue-unrecorded-change (NAB-21)
+    {
+        let doc = r#"schema = "frob.evmatrix/1"
+
+[[moonshot_queue]]
+id = "MQ-04"
+order = 3
+item = "Tactile hands: micro-patch contact pads"
+where = ["§14.10", "§18.17"]
+pilot = "A fingertip pad as 2 × 2 and 4 × 4 four-dimensional contacts"
+fallback = "One patch per pad"
+milestone = "M6"
+state = "queued"
+"#;
+        let load_err = ev_matrix::parse_str(doc, "queue_unrecorded.toml")
+            .expect_err("loader must refuse unrecorded queue order change");
+        assert_eq!(load_err.code, EvMatrixErrorCode::QueueUnrecordedChange);
+        let rep = lint_str(doc, "queue_unrecorded.toml", &minimal_clean_ctx()).expect("lint");
+        assert!(rep.has_finding(EvFindingCode::QueueUnrecordedChange));
+        covered.insert(EvFindingCode::QueueUnrecordedChange);
+    }
+
+    // 14. ev.queue-second-copy (NAB-21)
+    {
+        let mut ctx = minimal_clean_ctx();
+        ctx.second_queue_copies
+            .push("registries/moonshots.toml".to_owned());
+        let doc = "schema = \"frob.evmatrix/1\"\n";
+        let rep = lint_str(doc, "second_copy.toml", &ctx).expect("lint");
+        assert!(rep.has_finding(EvFindingCode::QueueSecondCopy));
+        covered.insert(EvFindingCode::QueueSecondCopy);
+    }
+
+    // 15. ev.queue-missing-fallback (NAB-21)
+    {
+        let doc = r#"schema = "frob.evmatrix/1"
+
+[[moonshot_queue]]
+id = "MQ-04"
+order = 4
+item = "Tactile hands: micro-patch contact pads"
+where = ["§14.10", "§18.17"]
+pilot = "A fingertip pad as 2 × 2 and 4 × 4 four-dimensional contacts"
+kill_gate = ""
+fallback = ""
+milestone = "M6"
+state = "queued"
+"#;
+        let load_err = ev_matrix::parse_str(doc, "queue_no_fallback.toml")
+            .expect_err("loader must refuse queue item with neither kill_gate nor fallback");
+        assert_eq!(load_err.code, EvMatrixErrorCode::QueueMissingFallback);
+        let rep = lint_str(doc, "queue_no_fallback.toml", &minimal_clean_ctx()).expect("lint");
+        assert!(rep.has_finding(EvFindingCode::QueueMissingFallback));
+        covered.insert(EvFindingCode::QueueMissingFallback);
+    }
+
     let expected_all: BTreeSet<EvFindingCode> = EvFindingCode::ALL.into_iter().collect();
     assert_eq!(
         covered, expected_all,
-        "planted_findings must exercise all 12 finding codes"
+        "planted_findings must exercise all 15 finding codes"
     );
 }
 
@@ -1897,6 +1956,885 @@ kill_gates = ["KILL-GYMADAPT"]
         assert!(
             rep.has_finding(EvFindingCode::CarriedChangedSilently),
             "silently editing decision_text without history must emit ev.carried-changed-silently"
+        );
+    }
+}
+
+mod moonshot_queue {
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::fs;
+    use std::path::PathBuf;
+
+    use frob_conformance::ev_matrix::{
+        EvFindingCode, EvSkipKind, MOONSHOT_CAP, MOONSHOT_QUEUE_LEN, MOONSHOT_QUEUE_NOTES,
+        PLAN_TIME_QUEUE_REL, QueueState, active_moonshot_count, find_second_queue_copies,
+        lint_matrix, lint_repo, lint_str, load_context_from_repo, next_entries,
+        next_entries_with_gates, plan_time_order_and_state,
+    };
+    use frob_core::registry::ev_matrix::{
+        self, EV_MATRIX_REL, EvMatrix, EvMatrixErrorCode, MoonshotQueueItem,
+    };
+
+    fn root() -> PathBuf {
+        super::repo_root()
+    }
+
+    fn load_live_matrix() -> EvMatrix {
+        ev_matrix::load(&root().join(EV_MATRIX_REL))
+            .expect("registries/ev_matrix.toml must load cleanly")
+    }
+
+    fn load_plan_time_queue() -> Vec<MoonshotQueueItem> {
+        let path = root().join(PLAN_TIME_QUEUE_REL);
+        let mat = ev_matrix::load(&path)
+            .expect("crates/frob-conformance/tests/data/moonshot_queue_plan_time.toml must load");
+        assert_eq!(mat.moonshot_queue.len(), MOONSHOT_QUEUE_LEN);
+        mat.moonshot_queue
+    }
+
+    fn set_state(queue: &mut [MoonshotQueueItem], id: &str, state: QueueState) {
+        let item = queue
+            .iter_mut()
+            .find(|q| q.id == id)
+            .unwrap_or_else(|| panic!("missing queue item {id}"));
+        item.state = state;
+    }
+
+    #[test]
+    fn twenty_one_items_in_order() {
+        let live = load_live_matrix();
+        let plan_time = load_plan_time_queue();
+        let queue = &live.moonshot_queue;
+
+        assert_eq!(queue.len(), 21, "Moonshot queue must hold exactly 21 items");
+        assert_eq!(
+            queue, &plan_time,
+            "at M0 plan time, live [[moonshot_queue]] must match pinned moonshot_queue_plan_time.toml"
+        );
+
+        let expected_ids: Vec<String> = (1..=21).map(|i| format!("MQ-{i:02}")).collect();
+        let actual_ids: Vec<String> = queue.iter().map(|q| q.id.clone()).collect();
+        assert_eq!(actual_ids, expected_ids);
+
+        let orders: Vec<u32> = queue.iter().map(|q| q.order).collect();
+        assert_eq!(orders, (1..=21u32).collect::<Vec<_>>());
+
+        let queued_count = queue
+            .iter()
+            .filter(|q| q.state == QueueState::Queued)
+            .count();
+        let deferred_ids: Vec<&str> = queue
+            .iter()
+            .filter(|q| q.state == QueueState::Deferred)
+            .map(|q| q.id.as_str())
+            .collect();
+        assert_eq!(queued_count, 20);
+        assert_eq!(deferred_ids, vec!["MQ-21"]);
+        assert_eq!(active_moonshot_count(queue), 0);
+
+        // Waits-for and frontier_part_first assignments.
+        for q in queue {
+            let expected_waits: &[&str] = match q.id.as_str() {
+                "MQ-08" => &["MQ-02"],
+                "MQ-15" => &["MQ-14"],
+                _ => &[],
+            };
+            let actual_waits: Vec<&str> = q.waits_for.iter().map(String::as_str).collect();
+            assert_eq!(
+                actual_waits, expected_waits,
+                "waits_for mismatch on {}",
+                q.id
+            );
+
+            let expected_fpf = matches!(q.id.as_str(), "MQ-09" | "MQ-10" | "MQ-11");
+            assert_eq!(
+                q.frontier_part_first, expected_fpf,
+                "frontier_part_first mismatch on {}",
+                q.id
+            );
+
+            assert!(
+                !q.feature_flag.trim().is_empty(),
+                "every queue item must name a feature_flag ({})",
+                q.id
+            );
+            assert!(
+                !q.fallback.trim().is_empty(),
+                "every queue item must name a non-empty fallback ({})",
+                q.id
+            );
+            assert_eq!(
+                plan_time_order_and_state(&q.id),
+                Some((q.order, q.state)),
+                "plan_time_order_and_state mismatch on {}",
+                q.id
+            );
+        }
+
+        // Verify the seven items with no kill gate all have non-empty fallback, and the 14 others have kill gates.
+        let no_kg: Vec<&str> = queue
+            .iter()
+            .filter(|q| q.kill_gate.is_empty())
+            .map(|q| q.id.as_str())
+            .collect();
+        assert_eq!(
+            no_kg,
+            vec![
+                "MQ-04", "MQ-05", "MQ-06", "MQ-07", "MQ-08", "MQ-15", "MQ-21"
+            ]
+        );
+        let with_kg: usize = queue.iter().filter(|q| !q.kill_gate.is_empty()).count();
+        assert_eq!(with_kg, 14);
+
+        // Verify earliest milestone counts match NAB-21 Known Answers.
+        let by_ms = |m: &str| -> Vec<&str> {
+            queue
+                .iter()
+                .filter(|q| q.milestone == m)
+                .map(|q| q.id.as_str())
+                .collect()
+        };
+        assert_eq!(by_ms("M2"), vec!["MQ-01"]);
+        assert_eq!(by_ms("M4"), vec!["MQ-11"]);
+        assert_eq!(
+            by_ms("M6"),
+            vec![
+                "MQ-02", "MQ-03", "MQ-04", "MQ-05", "MQ-06", "MQ-07", "MQ-08", "MQ-09", "MQ-10",
+                "MQ-12",
+            ]
+        );
+        assert_eq!(
+            by_ms("M8"),
+            vec![
+                "MQ-13", "MQ-14", "MQ-15", "MQ-16", "MQ-17", "MQ-18", "MQ-19", "MQ-20",
+            ]
+        );
+        assert_eq!(by_ms(""), vec!["MQ-21"]);
+
+        // Exact pilot numbers required by NAB-21 Known Answers.
+        let pilot =
+            |id: &str| -> &str { &queue.iter().find(|q| q.id == id).expect("queue item").pilot };
+        assert!(pilot("MQ-01").contains("8,192 worlds"));
+        assert!(pilot("MQ-01").contains("one week"));
+        assert!(pilot("MQ-02").contains("three scenes, 200 episodes each"));
+        assert!(pilot("MQ-04").contains("2 × 2 and 4 × 4"));
+        assert!(pilot("MQ-06").contains("40 links"));
+        assert!(pilot("MQ-13").contains("10⁶ vectors bit-equal"));
+        assert!(pilot("MQ-14").contains("40 certified roots on ten generic parameter sets"));
+        assert!(pilot("MQ-17").contains("24 target bodies"));
+        assert!(pilot("MQ-17").contains("three treatments"));
+        assert!(pilot("MQ-17").contains("about 40 GPU-hours"));
+        assert!(pilot("MQ-19").contains("Three arms with three seeds each"));
+        assert!(pilot("MQ-19").contains("about 90 GPU-hours"));
+
+        // Every feature_flag must be off by default (absent from any workspace Cargo.toml default list).
+        let crates_dir = root().join("crates");
+        let mut cargo_tomls = vec![root().join("Cargo.toml")];
+        for entry in fs::read_dir(&crates_dir).expect("read crates/") {
+            let p = entry.expect("dir entry").path().join("Cargo.toml");
+            if p.is_file() {
+                cargo_tomls.push(p);
+            }
+        }
+        for manifest in &cargo_tomls {
+            let text = fs::read_to_string(manifest).expect("read Cargo.toml");
+            for line in text.lines() {
+                let trimmed = line.trim();
+                if trimmed.starts_with("default") && trimmed.contains('=') {
+                    for q in queue {
+                        let quoted = format!("\"{}\"", q.feature_flag);
+                        assert!(
+                            !trimmed.contains(&quoted),
+                            "Moonshot feature_flag `{}` must be off by default in {}",
+                            q.feature_flag,
+                            manifest.display()
+                        );
+                    }
+                }
+            }
+        }
+
+        // Live repo lint passes cleanly with 21 queue items, 0 unresolved kill gates, and 0 moonshots.toml copies.
+        let report = lint_repo(&root()).expect("lint live repo");
+        assert!(
+            report.is_clean(),
+            "live repo must pass all EV matrix + Moonshot queue lints cleanly, got: {:?}",
+            report.findings
+        );
+        assert_eq!(report.summary.queue_items, 21);
+        assert_eq!(report.summary.kill_gates_unresolved, 0);
+        assert!(
+            find_second_queue_copies(&root())
+                .expect("scan for moonshots.toml")
+                .is_empty(),
+            "no file named moonshots.toml may exist in the repository"
+        );
+        assert_eq!(MOONSHOT_QUEUE_NOTES.len(), 4);
+        assert!(MOONSHOT_QUEUE_NOTES[1].contains("KILL-REFLECT"));
+        assert!(MOONSHOT_QUEUE_NOTES[3].contains("frontier_part_first"));
+    }
+
+    #[test]
+    fn next_entries_at_m2_profile() {
+        let queue = load_plan_time_queue();
+        assert!(next_entries(&queue, "M0", 0).is_empty());
+        assert!(next_entries(&queue, "M1", 0).is_empty());
+        assert_eq!(next_entries(&queue, "M2", 0), vec!["MQ-01".to_owned()]);
+    }
+
+    #[test]
+    fn next_entries_at_m6() {
+        let mut queue = load_plan_time_queue();
+        set_state(&mut queue, "MQ-01", QueueState::Passed);
+        assert_eq!(
+            next_entries(&queue, "M6", 0),
+            vec![
+                "MQ-02".to_owned(),
+                "MQ-03".to_owned(),
+                "MQ-04".to_owned(),
+                "MQ-05".to_owned(),
+            ]
+        );
+    }
+
+    #[test]
+    fn next_entries_respects_cap() {
+        let mut queue = load_plan_time_queue();
+        set_state(&mut queue, "MQ-01", QueueState::Passed);
+
+        assert_eq!(
+            next_entries(&queue, "M6", 2),
+            vec!["MQ-02".to_owned(), "MQ-03".to_owned()]
+        );
+
+        // Cap of four: active_count == 4 (and > 4) returns nothing at every milestone M0..=M8.
+        let all_gates: BTreeSet<String> = ["GATE-AUGUR-19", "GATE-AUGUR-20", "GATE-AUGUR-21"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        for n in 0..=8u8 {
+            let ms = format!("M{n}");
+            assert!(
+                next_entries(&queue, &ms, MOONSHOT_CAP).is_empty(),
+                "active_count = 4 must return empty at {ms}"
+            );
+            assert!(
+                next_entries(&queue, &ms, MOONSHOT_CAP + 1).is_empty(),
+                "active_count = 5 must return empty at {ms}"
+            );
+            assert!(
+                next_entries_with_gates(&queue, &ms, MOONSHOT_CAP, &all_gates, MOONSHOT_CAP)
+                    .is_empty(),
+                "active_count = 4 must return empty at {ms} even with all frontier gates passed"
+            );
+        }
+
+        // Lowered ADR cap (e.g. cap = 3) returns at most 3; raising cap above 4 is clamped to 4.
+        assert_eq!(
+            next_entries_with_gates(&queue, "M6", 0, &BTreeSet::new(), 3),
+            vec!["MQ-02".to_owned(), "MQ-03".to_owned(), "MQ-04".to_owned()]
+        );
+        assert_eq!(
+            next_entries_with_gates(&queue, "M6", 0, &BTreeSet::new(), 7).len(),
+            MOONSHOT_CAP
+        );
+    }
+
+    #[test]
+    fn continuum_arm_waits_for_islands() {
+        let mut queue = load_plan_time_queue();
+        // Clear earlier M6 items so MQ-08 would be eligible if its dependency were satisfied.
+        for id in [
+            "MQ-01", "MQ-03", "MQ-04", "MQ-05", "MQ-06", "MQ-07", "MQ-12",
+        ] {
+            set_state(&mut queue, id, QueueState::Passed);
+        }
+
+        // With MQ-02 `queued`: MQ-08 is NOT returned.
+        let when_queued = next_entries(&queue, "M6", 0);
+        assert_eq!(when_queued, vec!["MQ-02".to_owned()]);
+        assert!(!when_queued.iter().any(|id| id == "MQ-08"));
+
+        // With MQ-02 `killed`: MQ-08 is still NOT returned, and `next_entries` is pure (mutates nothing).
+        set_state(&mut queue, "MQ-02", QueueState::Killed);
+        let snapshot = queue.clone();
+        let when_killed = next_entries(&queue, "M6", 0);
+        assert!(
+            when_killed.is_empty(),
+            "MQ-08 must not enter when MQ-02 is killed, got {when_killed:?}"
+        );
+        assert_eq!(
+            queue, snapshot,
+            "next_entries must be pure and write no state"
+        );
+
+        // With MQ-02 `passed`: MQ-08 IS returned.
+        set_state(&mut queue, "MQ-02", QueueState::Passed);
+        assert_eq!(next_entries(&queue, "M6", 0), vec!["MQ-08".to_owned()]);
+
+        // Also check MQ-15 waits for MQ-14 at M8.
+        let mut q2 = load_plan_time_queue();
+        for id in [
+            "MQ-01", "MQ-02", "MQ-03", "MQ-04", "MQ-05", "MQ-06", "MQ-07", "MQ-08", "MQ-12",
+            "MQ-13", "MQ-16", "MQ-17", "MQ-18", "MQ-19", "MQ-20",
+        ] {
+            set_state(&mut q2, id, QueueState::Passed);
+        }
+        assert_eq!(next_entries(&q2, "M8", 0), vec!["MQ-14".to_owned()]);
+        set_state(&mut q2, "MQ-14", QueueState::Killed);
+        assert!(next_entries(&q2, "M8", 0).is_empty());
+        set_state(&mut q2, "MQ-14", QueueState::Passed);
+        assert_eq!(next_entries(&q2, "M8", 0), vec!["MQ-15".to_owned()]);
+    }
+
+    #[test]
+    fn frontier_part_first() {
+        let mut queue = load_plan_time_queue();
+        for id in [
+            "MQ-01", "MQ-02", "MQ-03", "MQ-04", "MQ-05", "MQ-06", "MQ-07", "MQ-08", "MQ-12",
+        ] {
+            set_state(&mut queue, id, QueueState::Passed);
+        }
+
+        // Without GATE-AUGUR-20 recorded as passed, MQ-09 is not returned.
+        assert!(next_entries(&queue, "M6", 0).is_empty());
+        let unrelated: BTreeSet<String> = ["GATE-HAB-09".to_owned()].into_iter().collect();
+        assert!(next_entries_with_gates(&queue, "M6", 0, &unrelated, MOONSHOT_CAP).is_empty());
+
+        // With GATE-AUGUR-20 passed, MQ-09 IS returned.
+        let g20: BTreeSet<String> = ["GATE-AUGUR-20".to_owned()].into_iter().collect();
+        assert_eq!(
+            next_entries_with_gates(&queue, "M6", 0, &g20, MOONSHOT_CAP),
+            vec!["MQ-09".to_owned()]
+        );
+
+        // With GATE-AUGUR-21 passed, MQ-10 is returned; with GATE-AUGUR-19 passed at M4, MQ-11 is returned.
+        let g21: BTreeSet<String> = ["GATE-AUGUR-21".to_owned()].into_iter().collect();
+        assert_eq!(
+            next_entries_with_gates(&queue, "M6", 0, &g21, MOONSHOT_CAP),
+            vec!["MQ-10".to_owned()]
+        );
+        let g19: BTreeSet<String> = ["GATE-AUGUR-19".to_owned()].into_iter().collect();
+        assert_eq!(
+            next_entries_with_gates(&queue, "M4", 0, &g19, MOONSHOT_CAP),
+            vec!["MQ-11".to_owned()]
+        );
+    }
+
+    #[test]
+    fn lean_theorems_never_returned() {
+        let mut queue = load_plan_time_queue();
+        for i in 1..=20 {
+            set_state(&mut queue, &format!("MQ-{i:02}"), QueueState::Passed);
+        }
+        let all_gates: BTreeSet<String> = ["GATE-AUGUR-19", "GATE-AUGUR-20", "GATE-AUGUR-21"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        for n in 0..=8u8 {
+            let ms = format!("M{n}");
+            assert!(
+                next_entries_with_gates(&queue, &ms, 0, &all_gates, MOONSHOT_CAP).is_empty(),
+                "deferred MQ-21 must never be returned at {ms}"
+            );
+        }
+    }
+
+    #[test]
+    fn slot_freed_on_three_events() {
+        let mut queue = load_plan_time_queue();
+        set_state(&mut queue, "MQ-01", QueueState::Passed);
+        for id in ["MQ-02", "MQ-03", "MQ-04", "MQ-05"] {
+            set_state(&mut queue, id, QueueState::Active);
+        }
+        assert_eq!(active_moonshot_count(&queue), 4);
+        assert!(next_entries(&queue, "M6", active_moonshot_count(&queue)).is_empty());
+
+        // 1. Passing frees a slot.
+        set_state(&mut queue, "MQ-03", QueueState::Passed);
+        assert!(QueueState::Passed.frees_slot());
+        assert_eq!(active_moonshot_count(&queue), 3);
+        assert_eq!(
+            next_entries(&queue, "M6", active_moonshot_count(&queue)),
+            vec!["MQ-06".to_owned()]
+        );
+
+        // 2. Fired kill gate with fallback recorded (`killed`) frees a second slot.
+        set_state(&mut queue, "MQ-02", QueueState::Killed);
+        assert!(QueueState::Killed.frees_slot());
+        assert_eq!(active_moonshot_count(&queue), 2);
+        assert_eq!(
+            next_entries(&queue, "M6", active_moonshot_count(&queue)),
+            vec!["MQ-06".to_owned(), "MQ-07".to_owned()]
+        );
+
+        // 3. Falsified pilot (`falsified`) frees a third slot.
+        set_state(&mut queue, "MQ-04", QueueState::Falsified);
+        assert!(QueueState::Falsified.frees_slot());
+        assert_eq!(active_moonshot_count(&queue), 1);
+        assert_eq!(
+            next_entries(&queue, "M6", active_moonshot_count(&queue)),
+            vec!["MQ-06".to_owned(), "MQ-07".to_owned(), "MQ-12".to_owned()]
+        );
+    }
+
+    #[test]
+    fn slot_freed_on_expiry() {
+        let mut queue = load_plan_time_queue();
+        set_state(&mut queue, "MQ-01", QueueState::Passed);
+        for id in ["MQ-02", "MQ-03", "MQ-04", "MQ-05"] {
+            set_state(&mut queue, id, QueueState::Active);
+        }
+        assert_eq!(active_moonshot_count(&queue), 4);
+
+        // Expiry frees the slot and prevents automatic re-entry without a new ADR.
+        set_state(&mut queue, "MQ-02", QueueState::Expired);
+        assert!(QueueState::Expired.frees_slot());
+        assert!(!QueueState::Expired.holds_slot());
+        assert_eq!(active_moonshot_count(&queue), 3);
+        let next = next_entries(&queue, "M6", active_moonshot_count(&queue));
+        assert_eq!(next, vec!["MQ-06".to_owned()]);
+        assert!(
+            !next.iter().any(|id| id == "MQ-02"),
+            "expired MQ-02 must not re-enter automatically"
+        );
+
+        // Even with 0 active slots and all other M6 items passed, expired MQ-02 is never returned.
+        for id in ["MQ-03", "MQ-04", "MQ-05", "MQ-06", "MQ-07", "MQ-12"] {
+            set_state(&mut queue, id, QueueState::Passed);
+        }
+        assert_eq!(active_moonshot_count(&queue), 0);
+        assert!(next_entries(&queue, "M6", 0).is_empty());
+    }
+
+    #[test]
+    fn state_vocabulary_closed() {
+        let allowed = [
+            "queued",
+            "active",
+            "passed",
+            "killed",
+            "falsified",
+            "expired",
+            "deferred",
+        ];
+        assert_eq!(QueueState::ALL.len(), 7);
+        for word in allowed {
+            assert!(
+                QueueState::parse(word).is_some(),
+                "expected `{word}` to be in closed QueueState vocabulary"
+            );
+            let doc = format!(
+                "schema = \"frob.evmatrix/1\"\n\n\
+                 [[moonshot_queue]]\n\
+                 id = \"MQ-01\"\n\
+                 order = 1\n\
+                 item = \"Fused per-world step kernel\"\n\
+                 where = [\"§21.18\"]\n\
+                 pilot = \"Fuse kinematics\"\n\
+                 kill_gate = \"KILL-MEGA\"\n\
+                 fallback = \"the staged step plan\"\n\
+                 milestone = \"M2\"\n\
+                 state = \"{word}\"\n\
+                 adr = \"ADR-TEST\"\n"
+            );
+            ev_matrix::parse_str(&doc, "state_ok.toml")
+                .unwrap_or_else(|e| panic!("valid state `{word}` must load, got {e}"));
+        }
+
+        for rejected in ["waiting", "delivered", "parked"] {
+            assert!(
+                QueueState::parse(rejected).is_none(),
+                "word `{rejected}` must not parse as QueueState"
+            );
+            let doc = format!(
+                "schema = \"frob.evmatrix/1\"\n\n\
+                 [[moonshot_queue]]\n\
+                 id = \"MQ-01\"\n\
+                 order = 1\n\
+                 item = \"Fused per-world step kernel\"\n\
+                 where = [\"§21.18\"]\n\
+                 pilot = \"Fuse kinematics\"\n\
+                 kill_gate = \"KILL-MEGA\"\n\
+                 fallback = \"the staged step plan\"\n\
+                 milestone = \"M2\"\n\
+                 state = \"{rejected}\"\n\
+                 adr = \"ADR-TEST\"\n"
+            );
+            let err = ev_matrix::parse_str(&doc, "state_bad.toml")
+                .expect_err("invalid QueueState word must fail to load");
+            assert_eq!(err.code, EvMatrixErrorCode::Schema);
+        }
+    }
+
+    #[test]
+    fn unrecorded_change_rejected() {
+        // 1. Order changed (MQ-04 moved ahead of cheaper M6 pilot MQ-03) with empty `adr` fails load + lint.
+        let moved_order = r#"schema = "frob.evmatrix/1"
+
+[[moonshot_queue]]
+id = "MQ-03"
+order = 4
+item = "Rotor port for flight, with the aerial-terrestrial hybrid variant"
+where = ["§14.10", "§15.4"]
+pilot = "Hover by hand"
+kill_gate = "KILL-SINEW-ROTOR"
+fallback = "port and variant withdrawn"
+milestone = "M6"
+state = "queued"
+adr = ""
+
+[[moonshot_queue]]
+id = "MQ-04"
+order = 3
+item = "Tactile hands: micro-patch contact pads"
+where = ["§14.10", "§18.17"]
+pilot = "A fingertip pad"
+fallback = "One patch per pad"
+milestone = "M6"
+state = "queued"
+adr = ""
+"#;
+        let load_err = ev_matrix::parse_str(moved_order, "moved_order.toml")
+            .expect_err("order change without ADR must fail to load");
+        assert_eq!(load_err.code, EvMatrixErrorCode::QueueUnrecordedChange);
+
+        let mut ctx = super::minimal_clean_ctx();
+        ctx.known_kill_gates.insert("KILL-SINEW-ROTOR".to_owned());
+        let rep = lint_str(moved_order, "moved_order.toml", &ctx).expect("lint");
+        assert!(
+            rep.has_finding(EvFindingCode::QueueUnrecordedChange),
+            "order change without ADR must emit ev.queue-unrecorded-change, got {:?}",
+            rep.findings
+        );
+
+        // 2. State changed with empty `adr` also fails load + lint.
+        let moved_state = r#"schema = "frob.evmatrix/1"
+
+[[moonshot_queue]]
+id = "MQ-01"
+order = 1
+item = "Fused per-world step kernel"
+where = ["§21.18"]
+pilot = "Fuse kinematics"
+kill_gate = "KILL-MEGA"
+fallback = "the staged step plan"
+milestone = "M2"
+state = "active"
+adr = ""
+"#;
+        let state_err = ev_matrix::parse_str(moved_state, "moved_state.toml")
+            .expect_err("state change without ADR must fail to load");
+        assert_eq!(state_err.code, EvMatrixErrorCode::QueueUnrecordedChange);
+        let rep_state = lint_str(moved_state, "moved_state.toml", &ctx).expect("lint");
+        assert!(rep_state.has_finding(EvFindingCode::QueueUnrecordedChange));
+
+        // 3. With a non-empty `adr`, both order and state changes load and pass lint cleanly.
+        let with_adr = moved_order.replace("adr = \"\"", "adr = \"ADR-OPEN-PROG-5\"");
+        ev_matrix::parse_str(&with_adr, "with_adr.toml")
+            .expect("order change citing an ADR must load");
+        let rep_ok = lint_str(&with_adr, "with_adr.toml", &ctx).expect("lint");
+        assert!(
+            !rep_ok.has_finding(EvFindingCode::QueueUnrecordedChange),
+            "change with non-empty ADR must pass ev.queue-unrecorded-change, got {:?}",
+            rep_ok.findings
+        );
+    }
+
+    #[test]
+    fn epic_mapping() {
+        let queue = load_plan_time_queue();
+        let expected: BTreeMap<&str, &str> = BTreeMap::from([
+            ("MQ-01", "BD-441"),
+            ("MQ-02", "BD-416"),
+            ("MQ-03", "BD-419"),
+            ("MQ-04", "BD-418"),
+            ("MQ-05", "BD-417"),
+            ("MQ-06", ""),
+            ("MQ-07", ""),
+            ("MQ-08", ""),
+            ("MQ-09", "BD-425"),
+            ("MQ-10", "BD-426"),
+            ("MQ-11", ""),
+            ("MQ-12", "BD-423"),
+            ("MQ-13", "BD-438"),
+            ("MQ-14", "BD-437"),
+            ("MQ-15", ""),
+            ("MQ-16", "BD-436"),
+            ("MQ-17", "BD-436"),
+            ("MQ-18", "BD-440"),
+            ("MQ-19", "BD-439"),
+            ("MQ-20", "BD-435"),
+            ("MQ-21", ""),
+        ]);
+        assert_eq!(expected.values().filter(|e| !e.is_empty()).count(), 15);
+        assert_eq!(expected.values().filter(|e| e.is_empty()).count(), 6);
+
+        for q in &queue {
+            let exp = expected
+                .get(q.id.as_str())
+                .copied()
+                .expect("every MQ id in expected epic map");
+            assert_eq!(q.epic, exp, "epic mismatch on {}", q.id);
+        }
+    }
+
+    #[test]
+    fn family_mapping() {
+        let live = load_live_matrix();
+        let expected: BTreeMap<&str, Vec<&str>> = BTreeMap::from([
+            ("MQ-01", vec!["EV-F57"]),
+            ("MQ-02", vec!["EV-F58"]),
+            ("MQ-03", vec!["EV-F43"]),
+            ("MQ-04", vec!["EV-F52"]),
+            ("MQ-05", vec![]),
+            ("MQ-06", vec![]),
+            ("MQ-07", vec![]),
+            ("MQ-08", vec![]),
+            ("MQ-09", vec!["EV-F55"]),
+            ("MQ-10", vec!["EV-F46"]),
+            ("MQ-11", vec!["EV-F56"]),
+            ("MQ-12", vec!["EV-F54"]),
+            ("MQ-13", vec!["EV-F53"]),
+            ("MQ-14", vec!["EV-F50"]),
+            ("MQ-15", vec!["EV-F51"]),
+            ("MQ-16", vec!["EV-F45"]),
+            ("MQ-17", vec!["EV-F45"]),
+            ("MQ-18", vec!["EV-F47"]),
+            ("MQ-19", vec!["EV-F49"]),
+            ("MQ-20", vec!["EV-F59"]),
+            ("MQ-21", vec!["EV-P35"]),
+        ]);
+
+        let named_count = expected.values().filter(|v| !v.is_empty()).count();
+        assert_eq!(named_count, 17);
+        for q in &live.moonshot_queue {
+            let actual: Vec<&str> = q.family.iter().map(String::as_str).collect();
+            let exp = expected
+                .get(q.id.as_str())
+                .cloned()
+                .expect("every MQ id in expected family map");
+            assert_eq!(actual, exp, "family mismatch on {}", q.id);
+
+            // Every EV-F row named must exist in the live matrix and list this queue item in its `queue`.
+            for fam_id in &q.family {
+                if fam_id.starts_with("EV-F") {
+                    let row = live
+                        .family_by_id(fam_id)
+                        .unwrap_or_else(|| panic!("missing live family {fam_id} for {}", q.id));
+                    assert!(
+                        row.queue.iter().any(|m| m == &q.id),
+                        "live family {fam_id} must list {} in `queue`",
+                        q.id
+                    );
+                }
+            }
+        }
+
+        // Round-4 note #1 verification: while parked table (NAB-20) has 0 rows, live lint records
+        // ParkedTableNotLanded ONLY for MQ-21 -> EV-P35; once EV-P35 is present, 0 skips remain and
+        // bidirectional `ev.queue-mismatch` catches breaks in either direction.
+        let mut ctx = load_context_from_repo(&root()).expect("load repo context");
+        ctx.base_matrix = None;
+        let live_report = lint_matrix(&live, &ctx);
+        assert!(
+            live_report.is_clean(),
+            "findings: {:?}",
+            live_report.findings
+        );
+        if live.families_in_table(ev_matrix::EvTable::Parked).count() == 0 {
+            assert!(live_report.has_skip(EvSkipKind::ParkedTableNotLanded));
+        }
+
+        let mut with_p35 = live.clone();
+        with_p35.families.push(ev_matrix::FamilyRow {
+            id: "EV-P35".to_owned(),
+            table: ev_matrix::EvTable::Parked,
+            family: "General Lean theorems on Lie groups (T-13)".to_owned(),
+            where_refs: vec!["§12.3".to_owned()],
+            impact: 3,
+            confidence: 1,
+            effort: 5,
+            score: "0.6".to_owned(),
+            decision: ev_matrix::EvDecision::Deferred,
+            tiers: vec![ev_matrix::EvTier::M],
+            decision_text: "Deferred while the proof library's modules are blocked (§12.1)"
+                .to_owned(),
+            kill_gates: vec![],
+            gates: vec![],
+            bets: vec![],
+            killed_idea: vec![],
+            reason: String::new(),
+            reopen_on: "Proof library modules unblocked (§12.1)".to_owned(),
+            needed_by: String::new(),
+            carried: false,
+            rescored_from: String::new(),
+            queue: vec!["MQ-21".to_owned()],
+            history: vec![],
+        });
+        let rep_complete = lint_matrix(&with_p35, &ctx);
+        assert!(
+            rep_complete.is_clean(),
+            "complete matrix with EV-P35 must be clean, got {:?}",
+            rep_complete.findings
+        );
+        assert!(
+            !rep_complete.has_skip(EvSkipKind::ParkedTableNotLanded),
+            "once EV-P35 is present, ParkedTableNotLanded skip must vanish"
+        );
+
+        // Direction 1: EV-P35 drops MQ-21 from its `queue` -> ev.queue-mismatch.
+        let mut drop_row_side = with_p35.clone();
+        drop_row_side
+            .families
+            .iter_mut()
+            .find(|r| r.id == "EV-P35")
+            .expect("EV-P35 present")
+            .queue
+            .clear();
+        assert!(lint_matrix(&drop_row_side, &ctx).has_finding(EvFindingCode::QueueMismatch));
+
+        // Direction 2: MQ-21 drops EV-P35 from its `family` -> ev.queue-mismatch.
+        let mut drop_queue_side = with_p35.clone();
+        drop_queue_side
+            .moonshot_queue
+            .iter_mut()
+            .find(|q| q.id == "MQ-21")
+            .expect("MQ-21 present")
+            .family
+            .clear();
+        assert!(lint_matrix(&drop_queue_side, &ctx).has_finding(EvFindingCode::QueueMismatch));
+
+        // Direction 3: parked table is non-empty (has another row) but EV-P35 is absent -> ev.queue-mismatch.
+        let mut parked_without_p35 = with_p35;
+        parked_without_p35
+            .families
+            .iter_mut()
+            .find(|r| r.id == "EV-P35")
+            .expect("EV-P35 present")
+            .id = "EV-P01".to_owned();
+        parked_without_p35
+            .families
+            .iter_mut()
+            .find(|r| r.id == "EV-P01")
+            .expect("EV-P01 present")
+            .queue
+            .clear();
+        assert!(lint_matrix(&parked_without_p35, &ctx).has_finding(EvFindingCode::QueueMismatch));
+    }
+
+    #[test]
+    fn lifecycle_reference_arithmetic() {
+        let hours: u64 = 100;
+        let seconds_per_hour: u64 = 3_600;
+        let steps_per_second: u64 = 500; // 2 ms step = 1 / 500 s
+        let total_steps = hours * seconds_per_hour * steps_per_second;
+        assert_eq!(
+            total_steps, 180_000_000,
+            "100h at 2ms must equal 1.8 × 10⁸ steps"
+        );
+
+        let compression_factor: u64 = 50;
+        assert_eq!(total_steps % compression_factor, 0);
+        let max_macro_steps = total_steps / compression_factor;
+        assert_eq!(
+            max_macro_steps, 3_600_000,
+            "at least 50-fold compression must mean at most 3.6 × 10⁶ macro-steps"
+        );
+
+        let queue = load_plan_time_queue();
+        let mq12 = queue.iter().find(|q| q.id == "MQ-12").expect("MQ-12");
+        assert!(mq12.pilot.contains("100-hour"));
+        assert!(mq12.pilot.contains("1.8 × 10⁸"));
+        assert!(mq12.pilot.contains("50-fold"));
+        assert!(mq12.pilot.contains("5%"));
+        assert_eq!(mq12.milestone, "M6");
+        assert_eq!(mq12.register_milestone, "M6");
+        assert_eq!(
+            mq12.milestone_note,
+            "Work lands with M6; the gate is recorded at M8"
+        );
+    }
+
+    #[test]
+    fn hover_pilot_formula_is_stored() {
+        let queue = load_plan_time_queue();
+        let mq03 = queue.iter().find(|q| q.id == "MQ-03").expect("MQ-03");
+        assert!(
+            mq03.pilot.contains("T^(3/2)/√(2·ρ·A)"),
+            "MQ-03 pilot must store exact induced-power formula `T^(3/2)/√(2·ρ·A)`, got: {}",
+            mq03.pilot
+        );
+    }
+
+    #[test]
+    fn second_copy_moonshots_toml_rejected() {
+        let tmp = super::fresh_dir("second_queue_copy");
+        fs::create_dir_all(tmp.join("registries")).expect("mkdir registries");
+        fs::create_dir_all(tmp.join("crates/frob-conformance/registry"))
+            .expect("mkdir frob-conformance/registry");
+
+        fs::copy(
+            root().join("registries/gates.toml"),
+            tmp.join("registries/gates.toml"),
+        )
+        .expect("copy gates.toml");
+        fs::copy(root().join(EV_MATRIX_REL), tmp.join(EV_MATRIX_REL)).expect("copy ev_matrix.toml");
+
+        // Plant a second copy in registries/moonshots.toml AND crates/frob-conformance/registry/moonshots.toml.
+        fs::write(
+            tmp.join("registries/moonshots.toml"),
+            "schema = \"frob.evmatrix/1\"\n",
+        )
+        .expect("write registries/moonshots.toml");
+        fs::write(
+            tmp.join("crates/frob-conformance/registry/moonshots.toml"),
+            "schema = \"frob.evmatrix/1\"\n",
+        )
+        .expect("write frob-conformance/registry/moonshots.toml");
+
+        let found = find_second_queue_copies(&tmp).expect("scan scratch");
+        assert_eq!(
+            found,
+            vec![
+                "crates/frob-conformance/registry/moonshots.toml".to_owned(),
+                "registries/moonshots.toml".to_owned(),
+            ]
+        );
+
+        let report = lint_repo(&tmp).expect("lint scratch repo");
+        assert!(
+            report.has_finding(EvFindingCode::QueueSecondCopy),
+            "planted moonshots.toml must trigger ev.queue-second-copy, got {:?}",
+            report.findings
+        );
+    }
+
+    #[test]
+    fn missing_kill_gate_and_fallback_rejected() {
+        let bad = r#"schema = "frob.evmatrix/1"
+
+[[moonshot_queue]]
+id = "MQ-04"
+order = 4
+item = "Tactile hands: micro-patch contact pads"
+where = ["§14.10", "§18.17"]
+pilot = "A fingertip pad"
+kill_gate = ""
+fallback = ""
+milestone = "M6"
+state = "queued"
+"#;
+        let err = ev_matrix::parse_str(bad, "missing_fallback.toml")
+            .expect_err("queue item with neither kill_gate nor fallback must fail to load");
+        assert_eq!(err.code, EvMatrixErrorCode::QueueMissingFallback);
+
+        let rep =
+            lint_str(bad, "missing_fallback.toml", &super::minimal_clean_ctx()).expect("lint bad");
+        assert!(
+            rep.has_finding(EvFindingCode::QueueMissingFallback),
+            "expected ev.queue-missing-fallback, got {:?}",
+            rep.findings
         );
     }
 }

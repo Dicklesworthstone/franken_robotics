@@ -145,6 +145,10 @@ pub fn render_markdown(matrix: &EvMatrix) -> String {
                 q.state.as_str(),
             );
         }
+        out.push_str("\n### Qualifying notes\n\n");
+        for (idx, note) in ev_matrix::MOONSHOT_QUEUE_NOTES.iter().enumerate() {
+            let _ = writeln!(out, "{}. {note}", idx + 1);
+        }
     }
 
     out

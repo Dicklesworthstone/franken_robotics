@@ -93,5 +93,31 @@ Admitted Moonshot items waiting under doctrine rule D-6 (at most four `[M]` item
 
 | Order | ID | Item | Where | Pilot before funding | Kill gate or fallback | Milestone | State |
 |---|---|---|---|---|---|---|---|
+| 1 | MQ-01 | Fused per-world step kernel | §21.18 | Fuse kinematics, dynamics terms and one Newton iteration for the reference quadruped; compare with the staged kernels at 8,192 worlds with digests unchanged; one week | KILL-MEGA; the staged step plan | After the M2 profile | queued |
+| 2 | MQ-02 | Coupled multiphysics islands: free-surface fluid, implicit cloth, Cosserat rod | §19.10.6; §19.10.7 | Proxy adequacy on an incumbent engine: three scenes, 200 episodes each, proxies against full models (GATE-HAB-09) | KILL-LIVING; the Solid tier and the Frontier proxies | After M6; the pilot needs no new solver and may run from M3 | queued |
+| 3 | MQ-03 | Rotor port for flight, with the aerial-terrestrial hybrid variant | §14.10; §15.4 | Hover by hand: thrust equals weight, ideal induced power T^(3/2)/√(2·ρ·A), and the energy ledger closes | KILL-SINEW-ROTOR; port and variant withdrawn | M6 | queued |
+| 4 | MQ-04 | Tactile hands: micro-patch contact pads | §14.10; §18.17 | A fingertip pad as 2 × 2 and 4 × 4 four-dimensional contacts on the `strict` profile, against one patch | One patch per pad | M6 | queued |
+| 5 | MQ-05 | Persistent ruts and footprints | §18.10; §18.17 | The leak fixture on `batch-cpu`: a rut made in one episode has no effect on another | Off; terrain resets each episode | M6 | queued |
+| 6 | MQ-06 | Link-chain tracks | §18.9; §18.17 | A chain of 40 links on the referee; falsifier, a contact count beyond every admitted capacity | The belt model | M6 | queued |
+| 7 | MQ-07 | Hydraulic actuation (actuator level L4) | §15.4; §15.14 | A single cylinder through an orifice: steady speed against the closed form, with the port balance closed | Electric levels L1 to L3 only | M6 at the earliest | queued |
+| 8 | MQ-08 | Continuum arm: a rod as a generalized joint | §14.10 | Waits for the rod of item 2 | Not built without item 2 | After item 2 | queued |
+| 9 | MQ-09 | Shape-space atlas for locomotion by geometric phase | §25.19 | Differential-drive and crawler fixtures (GATE-AUGUR-20); funded only after one proposed gait is admitted by a full referee rollout | KILL-AUGUR-PHASE; A-09 stays a forward diagnostic | M6 | queued |
+| 10 | MQ-10 | Symmetry at the instant of contact, amortized per family | §25.20 | The mirrored landing and its four asymmetric mutations (GATE-AUGUR-21) | KILL-AUGUR-SYMEVENT; per-event finite differences | M6 | queued |
+| 11 | MQ-11 | Label minimization from contact for a shared controller | §25.18 | A three-variant gripper fixture: inner and outer command sets derived from contact | KILL-AUGUR-LABELS; supplied sets through a conventional solver | After M4 | queued |
+| 12 | MQ-12 | Lifecycle compression | §31.14 | A 100-hour reference of 1.8 × 10⁸ steps compressed at least 50-fold with at most 5% error on every slow state (GATE-FOUNDRY-12) | KILL-LIFECYCLE; aged variants at hand-specified wear states | Work lands with M6; the gate is recorded at M8 | queued |
+| 13 | MQ-13 | Firmware export of fixed-point controllers, with the reserved fixed-point kernel types and theorem card T-14 | §21.7; §31.13 | The fixed-point cases of §31.18, 10⁶ vectors bit-equal (GATE-FOUNDRY-11) | KILL-FIRMWARE; parameters, Q formats and the test-vector manifest only | M8 | queued |
+| 14 | MQ-14 | Numerical continuation for linkage synthesis, on the CPU | C-34; §25.21.4 | Stewart–Gough forward kinematics: 40 certified roots on ten generic parameter sets (GATE-AUGUR-22) | KILL-SYNTH-CONT; the exact lane with multistart recovery, labeled `Partial` | M8 | queued |
+| 15 | MQ-15 | Study-quadric mechanism synthesis | C-11 | Piloted with item 14 | Numerical inverse kinematics with multistart, labeled incomplete | After item 14 | queued |
+| 16 | MQ-16 | Skill transport through a physical interface | §25.11 | The tray interface, three treatments, pre-registered (GATE-AUGUR-23) | KILL-AUGUR-TRANSPORT; family policies and inheritance of §23 | M8 | queued |
+| 17 | MQ-17 | Skill transport by a learned residual | §22.10 | 24 target bodies of one class, three treatments at equal compute, about 40 GPU-hours (GATE-REFLEX-09) | KILL-SKILL; the exact layer and its witnesses | M8 | queued |
+| 18 | MQ-18 | Reachable-set tables for small subsystems | §22.12.5 | Braking across two floor materials: two states and a mode (GATE-SHIELD-05) | KILL-TUBE; reduced-order barriers | M8 | queued |
+| 19 | MQ-19 | Geometric-algebra policy on the kinematic tree | C-24; §23.14 | Three arms with three seeds each, about 90 GPU-hours in an owner-approved envelope (GATE-CORTEX-17) | KILL-GATREE; the plain morphology transformer | M8 | queued |
+| 20 | MQ-20 | Facility co-design and multi-robot handoff | §25.17 | The acceptance fixture: two strategies discriminated and four seeded failures recovered (GATE-AUGUR-24) | KILL-AUGUR-FACILITY; single-robot missions with priced world edits | M8 | queued |
+| 21 | MQ-21 | General Lean theorems on Lie groups (T-13) | §12.3 | None possible while the modules are blocked (§12.1) | Stays deferred | Not scheduled | deferred |
 
-_No Moonshot queue items recorded yet._
+### Qualifying notes
+
+1. Pilot sizes and costs in the table are TARGETs and estimates taken from the sections that own the items.
+2. Kernel reflection is tiered [F] and is not counted against the cap; if its kill gate (KILL-REFLECT) fires it moves to the parked table of the matrix.
+3. Payload slosh by an equivalent mechanical model, robot-advected films and articulated cord and rug proxies are [F] and are likewise outside the cap; resolved free-surface fluid, cloth and rods exist only inside item 2.
+4. For items 9, 10 and 11 the [M] part is funded only after the [F] part of the same section has passed its own gate (`frontier_part_first = true`).

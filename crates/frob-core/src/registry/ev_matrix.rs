@@ -6,7 +6,7 @@
 //! Determinism class D0; zero `unsafe`; zero stdout/stderr printing (rule L-7);
 //! pure `std` over `crate::registry::toml`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
 use std::path::Path;
@@ -18,6 +18,20 @@ pub const EV_MATRIX_SCHEMA: &str = "frob.evmatrix/1";
 
 /// Repository-relative path of the EV matrix registry.
 pub const EV_MATRIX_REL: &str = "registries/ev_matrix.toml";
+
+/// Doctrine rule D-6 hard cap on concurrently active Moonshot (`[M]`) items (`NAB-21`, `N10a-02`).
+pub const MOONSHOT_CAP: usize = 4;
+
+/// Plan-time cardinality of `[[moonshot_queue]]` (`MQ-01`..`MQ-21`, Appendix C.1.4).
+pub const MOONSHOT_QUEUE_LEN: usize = 21;
+
+/// Four standing notes qualifying the Moonshot queue table (`NAB-21` step 5, Appendix C.1.4).
+pub const MOONSHOT_QUEUE_NOTES: [&str; 4] = [
+    "Pilot sizes and costs in the table are TARGETs and estimates taken from the sections that own the items.",
+    "Kernel reflection is tiered [F] and is not counted against the cap; if its kill gate (KILL-REFLECT) fires it moves to the parked table of the matrix.",
+    "Payload slosh by an equivalent mechanical model, robot-advected films and articulated cord and rug proxies are [F] and are likewise outside the cap; resolved free-surface fluid, cloth and rods exist only inside item 2.",
+    "For items 9, 10 and 11 the [M] part is funded only after the [F] part of the same section has passed its own gate (`frontier_part_first = true`).",
+];
 
 /// One of the three tables of Appendix C.1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -151,6 +165,17 @@ pub enum QueueState {
 }
 
 impl QueueState {
+    /// Complete closed seven-word state vocabulary (`NAB-21` step 1).
+    pub const ALL: [Self; 7] = [
+        Self::Queued,
+        Self::Active,
+        Self::Passed,
+        Self::Killed,
+        Self::Falsified,
+        Self::Expired,
+        Self::Deferred,
+    ];
+
     #[must_use]
     pub fn parse(s: &str) -> Option<Self> {
         match s {
@@ -176,6 +201,21 @@ impl QueueState {
             Self::Expired => "expired",
             Self::Deferred => "deferred",
         }
+    }
+
+    /// True iff an item in this state occupies one of the four D-6 Moonshot slots.
+    #[must_use]
+    pub const fn holds_slot(self) -> bool {
+        matches!(self, Self::Active)
+    }
+
+    /// True iff transitioning an `active` item to this state frees its D-6 slot (`NAB-21` step 3).
+    #[must_use]
+    pub const fn frees_slot(self) -> bool {
+        matches!(
+            self,
+            Self::Passed | Self::Killed | Self::Falsified | Self::Expired
+        )
     }
 }
 
@@ -343,7 +383,7 @@ impl EvMatrix {
     }
 }
 
-/// Typed error code emitted by the EV matrix loader (`NAB-17`).
+/// Typed error code emitted by the EV matrix loader (`NAB-17`, `NAB-21`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EvMatrixErrorCode {
     Io,
@@ -351,6 +391,8 @@ pub enum EvMatrixErrorCode {
     DuplicateId,
     Unsorted,
     HistoryWithoutEvidence,
+    QueueUnrecordedChange,
+    QueueMissingFallback,
 }
 
 impl EvMatrixErrorCode {
@@ -362,6 +404,8 @@ impl EvMatrixErrorCode {
             Self::DuplicateId => "ev.duplicate-id",
             Self::Unsorted => "ev.unsorted",
             Self::HistoryWithoutEvidence => "ev.history-without-evidence",
+            Self::QueueUnrecordedChange => "ev.queue-unrecorded-change",
+            Self::QueueMissingFallback => "ev.queue-missing-fallback",
         }
     }
 }
@@ -532,6 +576,81 @@ pub fn parse_str(src: &str, path: &str) -> Result<EvMatrix, EvMatrixError> {
             prev = Some((&row.id, cur));
         }
     }
+
+    // Moonshot queue invariants (`NAB-21` AC1, AC3, AC5).
+    let mut seen_orders: BTreeSet<u32> = BTreeSet::new();
+    let queue_ids: BTreeSet<&str> = matrix
+        .moonshot_queue
+        .iter()
+        .map(|q| q.id.as_str())
+        .collect();
+    for q in &matrix.moonshot_queue {
+        if !seen_orders.insert(q.order) {
+            return Err(EvMatrixError::new(
+                EvMatrixErrorCode::Schema,
+                path,
+                Some(&q.id),
+                format!("duplicate moonshot_queue `order` value {}", q.order),
+            ));
+        }
+        if q.kill_gate.is_empty() && q.fallback.trim().is_empty() {
+            return Err(EvMatrixError::new(
+                EvMatrixErrorCode::QueueMissingFallback,
+                path,
+                Some(&q.id),
+                "moonshot_queue item carries neither `kill_gate` nor a non-empty `fallback`",
+            ));
+        }
+        for dep in &q.waits_for {
+            if dep == &q.id {
+                return Err(EvMatrixError::new(
+                    EvMatrixErrorCode::Schema,
+                    path,
+                    Some(&q.id),
+                    format!("moonshot_queue item `{}` cannot wait for itself", q.id),
+                ));
+            }
+            if matrix.moonshot_queue.len() >= MOONSHOT_QUEUE_LEN
+                && !queue_ids.contains(dep.as_str())
+            {
+                return Err(EvMatrixError::new(
+                    EvMatrixErrorCode::Schema,
+                    path,
+                    Some(&q.id),
+                    format!("`waits_for` references unknown queue item `{dep}`"),
+                ));
+            }
+        }
+        if let Some((pt_order, pt_state)) = plan_time_order_and_state(&q.id)
+            && (q.order != pt_order || q.state != pt_state)
+            && q.adr.trim().is_empty()
+        {
+            return Err(EvMatrixError::new(
+                EvMatrixErrorCode::QueueUnrecordedChange,
+                path,
+                Some(&q.id),
+                format!(
+                    "moonshot_queue item `{}` differs from plan-time (order={pt_order}, state={pt_state}) with (order={}, state={}) and empty `adr`",
+                    q.id, q.order, q.state
+                ),
+            ));
+        }
+    }
+    if matrix.moonshot_queue.len() == MOONSHOT_QUEUE_LEN {
+        for expected in 1..=(MOONSHOT_QUEUE_LEN as u32) {
+            if !seen_orders.contains(&expected) {
+                return Err(EvMatrixError::new(
+                    EvMatrixErrorCode::Schema,
+                    path,
+                    None,
+                    format!(
+                        "moonshot_queue `order` values must cover 1..={MOONSHOT_QUEUE_LEN} without gaps (missing {expected})"
+                    ),
+                ));
+            }
+        }
+    }
+
     Ok(matrix)
 }
 
@@ -547,12 +666,12 @@ pub fn parse_raw_str(src: &str, path: &str) -> Result<EvMatrix, EvMatrixError> {
         .require_str("schema")
         .map_err(|e| EvMatrixError::from_toml(path, None, &e))?;
     if schema != EV_MATRIX_SCHEMA {
-        return Err(EvMatrixError::new(
+        return Err(f.fail(EvMatrixError::new(
             EvMatrixErrorCode::Schema,
             path,
             None,
             format!("expected schema `{EV_MATRIX_SCHEMA}`, got `{schema}`"),
-        ));
+        )));
     }
 
     let raw_families = f
@@ -1023,12 +1142,12 @@ fn parse_queue_item(
         .require_str("id")
         .map_err(|e| EvMatrixError::from_toml(path, Some(fallback_label), &e))?;
     if !is_valid_queue_id(&id) {
-        return Err(EvMatrixError::new(
+        return Err(f.fail(EvMatrixError::new(
             EvMatrixErrorCode::Schema,
             path,
             Some(&id),
             format!("invalid moonshot_queue id `{id}` (expected `MQ-nn`)"),
-        ));
+        )));
     }
     let subj = Some(id.as_str());
 
@@ -1039,30 +1158,30 @@ fn parse_queue_item(
         .ok()
         .filter(|&n| n >= 1)
         .ok_or_else(|| {
-            EvMatrixError::new(
+            f.fail(EvMatrixError::new(
                 EvMatrixErrorCode::Schema,
                 path,
                 subj,
                 format!("`order` must be a positive integer, got {order_raw}"),
-            )
+            ))
         })?;
 
     let item = f
         .require_str("item")
         .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?;
     if item.trim().is_empty() {
-        return Err(EvMatrixError::new(
+        return Err(f.fail(EvMatrixError::new(
             EvMatrixErrorCode::Schema,
             path,
             subj,
             "`item` must be non-empty",
-        ));
+        )));
     }
 
     let where_raw = f
         .require_array("where")
         .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?;
-    let where_refs = parse_str_list(where_raw, path, &id, "where", true)?;
+    let where_refs = parse_str_list(where_raw, path, &id, "where", true).map_err(|e| f.fail(e))?;
 
     let pilot = f
         .require_str("pilot")
@@ -1076,12 +1195,12 @@ fn parse_queue_item(
         .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?
         .unwrap_or_default();
     if !kill_gate.is_empty() && !is_valid_kill_gate_id(&kill_gate) {
-        return Err(EvMatrixError::new(
+        return Err(f.fail(EvMatrixError::new(
             EvMatrixErrorCode::Schema,
             path,
             subj,
             format!("invalid `kill_gate` id `{kill_gate}`"),
-        ));
+        )));
     }
     let fallback = f
         .require_str("fallback")
@@ -1089,6 +1208,16 @@ fn parse_queue_item(
     let milestone = f
         .require_str("milestone")
         .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?;
+    if !milestone.is_empty() && !is_valid_exit_id(&milestone) {
+        return Err(f.fail(EvMatrixError::new(
+            EvMatrixErrorCode::Schema,
+            path,
+            subj,
+            format!(
+                "invalid moonshot_queue `milestone` `{milestone}` (expected `M0`..`M8` or `\"\"`)"
+            ),
+        )));
+    }
     let milestone_note = f
         .opt_str("milestone_note")
         .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?
@@ -1097,16 +1226,26 @@ fn parse_queue_item(
         .opt_str("register_milestone")
         .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?
         .unwrap_or_default();
+    if !register_milestone.is_empty() && !is_valid_exit_id(&register_milestone) {
+        return Err(f.fail(EvMatrixError::new(
+            EvMatrixErrorCode::Schema,
+            path,
+            subj,
+            format!(
+                "invalid moonshot_queue `register_milestone` `{register_milestone}` (expected `M0`..`M8` or `\"\"`)"
+            ),
+        )));
+    }
 
-    let waits_for = parse_opt_str_list(&mut f, "waits_for", path, &id)?;
+    let waits_for = parse_opt_str_list(&mut f, "waits_for", path, &id).map_err(|e| f.fail(e))?;
     for dep in &waits_for {
         if !is_valid_queue_id(dep) {
-            return Err(EvMatrixError::new(
+            return Err(f.fail(EvMatrixError::new(
                 EvMatrixErrorCode::Schema,
                 path,
                 subj,
                 format!("invalid `waits_for` queue id `{dep}`"),
-            ));
+            )));
         }
     }
 
@@ -1115,15 +1254,15 @@ fn parse_queue_item(
         .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?
         .unwrap_or(false);
 
-    let family = parse_opt_str_list(&mut f, "family", path, &id)?;
+    let family = parse_opt_str_list(&mut f, "family", path, &id).map_err(|e| f.fail(e))?;
     for fam in &family {
         if !is_valid_family_id(fam) {
-            return Err(EvMatrixError::new(
+            return Err(f.fail(EvMatrixError::new(
                 EvMatrixErrorCode::Schema,
                 path,
                 subj,
                 format!("invalid `family` id `{fam}` in moonshot_queue"),
-            ));
+            )));
         }
     }
 
@@ -1131,12 +1270,12 @@ fn parse_queue_item(
         .require_str("state")
         .map_err(|e| EvMatrixError::from_toml(path, subj, &e))?;
     let state = QueueState::parse(&state_str).ok_or_else(|| {
-        EvMatrixError::new(
+        f.fail(EvMatrixError::new(
             EvMatrixErrorCode::Schema,
             path,
             subj,
             format!("unknown moonshot_queue `state` `{state_str}`"),
-        )
+        ))
     })?;
 
     let feature_flag = f
@@ -1318,11 +1457,140 @@ pub fn is_valid_killed_idea_id(s: &str) -> bool {
         && b[4].is_ascii_digit()
 }
 
+/// Parse a milestone identifier (`M0`..`M8`) into its ordinal index `0..=8`.
+#[must_use]
+pub fn milestone_index(milestone: &str) -> Option<u8> {
+    let b = milestone.as_bytes();
+    if b.len() == 2 && b[0] == b'M' && (b'0'..=b'8').contains(&b[1]) {
+        Some(b[1] - b'0')
+    } else {
+        None
+    }
+}
+
+/// Plan-time `(order, state)` baseline for `MQ-01`..`MQ-21` (`NAB-21` step 1 & step 2).
+///
+/// `MQ-01`..`MQ-20` start at `order = 1..=20`, `state = queued`; `MQ-21` starts at
+/// `order = 21`, `state = deferred`. Any change away from these values with an empty
+/// `adr` is rejected (`ev.queue-unrecorded-change`).
+#[must_use]
+pub fn plan_time_order_and_state(id: &str) -> Option<(u32, QueueState)> {
+    let b = id.as_bytes();
+    if b.len() != 5
+        || b[0] != b'M'
+        || b[1] != b'Q'
+        || b[2] != b'-'
+        || !b[3].is_ascii_digit()
+        || !b[4].is_ascii_digit()
+    {
+        return None;
+    }
+    let n = u32::from((b[3] - b'0') * 10 + (b[4] - b'0'));
+    match n {
+        1..=20 => Some((n, QueueState::Queued)),
+        21 => Some((21, QueueState::Deferred)),
+        _ => None,
+    }
+}
+
+/// Count Moonshot queue items currently holding one of the four D-6 active slots.
+///
+/// Only `state == QueueState::Active` occupies a slot; `passed`, `killed`,
+/// `falsified`, and `expired` release their slot (`NAB-21` step 3).
+#[must_use]
+pub fn active_moonshot_count(queue: &[MoonshotQueueItem]) -> usize {
+    queue.iter().filter(|q| q.state.holds_slot()).count()
+}
+
+/// Pure D0 next-entry selector for the Moonshot queue (`NAB-21` step 4) under the
+/// default D-6 cap (`4`) and with no Frontier gates recorded as passed.
+///
+/// Among items with `state == QueueState::Queued`, keeps those whose `milestone`
+/// is reached by `now_milestone`, whose `waits_for` dependencies all have state
+/// `QueueState::Passed`, and (where `frontier_part_first` is true) whose Frontier
+/// gate has passed; sorts by `(order, id)`; returns the first `4 - active_count`
+/// identifiers (or an empty vector whenever `active_count >= 4`).
+#[must_use]
+pub fn next_entries(
+    queue: &[MoonshotQueueItem],
+    now_milestone: &str,
+    active_count: usize,
+) -> Vec<String> {
+    let empty_gates = BTreeSet::new();
+    next_entries_with_gates(
+        queue,
+        now_milestone,
+        active_count,
+        &empty_gates,
+        MOONSHOT_CAP,
+    )
+}
+
+/// Pure D0 next-entry selector (`NAB-21` step 4) accepting the set of Frontier
+/// gates with recorded passes (for `frontier_part_first` items `MQ-09`, `MQ-10`,
+/// `MQ-11`) and an owner-configured cap (clamped to [`MOONSHOT_CAP`], since
+/// doctrine rule D-6 permits lowering the cap via ADR but never raising it above 4).
+#[must_use]
+pub fn next_entries_with_gates(
+    queue: &[MoonshotQueueItem],
+    now_milestone: &str,
+    active_count: usize,
+    passed_frontier_gates: &BTreeSet<String>,
+    cap: usize,
+) -> Vec<String> {
+    let effective_cap = cap.min(MOONSHOT_CAP);
+    if active_count >= effective_cap {
+        return Vec::new();
+    }
+    let Some(now_idx) = milestone_index(now_milestone) else {
+        return Vec::new();
+    };
+    let slots = effective_cap - active_count;
+
+    let state_by_id: BTreeMap<&str, QueueState> =
+        queue.iter().map(|q| (q.id.as_str(), q.state)).collect();
+
+    let mut eligible: Vec<&MoonshotQueueItem> = queue
+        .iter()
+        .filter(|q| {
+            if q.state != QueueState::Queued {
+                return false;
+            }
+            let Some(item_ms) = milestone_index(&q.milestone) else {
+                return false;
+            };
+            if item_ms > now_idx {
+                return false;
+            }
+            if !q
+                .waits_for
+                .iter()
+                .all(|dep| state_by_id.get(dep.as_str()) == Some(&QueueState::Passed))
+            {
+                return false;
+            }
+            if q.frontier_part_first
+                && (q.pilot_gate.is_empty()
+                    || !passed_frontier_gates.contains(q.pilot_gate.as_str()))
+            {
+                return false;
+            }
+            true
+        })
+        .collect();
+
+    eligible.sort_by(|a, b| a.order.cmp(&b.order).then_with(|| a.id.cmp(&b.id)));
+    eligible
+        .into_iter()
+        .take(slots)
+        .map(|q| q.id.clone())
+        .collect()
+}
+
 /// Validate milestone exit identifier `M0`..`M8`.
 #[must_use]
 pub fn is_valid_exit_id(s: &str) -> bool {
-    let b = s.as_bytes();
-    b.len() == 2 && b[0] == b'M' && (b'0'..=b'8').contains(&b[1])
+    milestone_index(s).is_some()
 }
 
 /// Validate printed score format (`^[0-9]+\.[0-9]$`).

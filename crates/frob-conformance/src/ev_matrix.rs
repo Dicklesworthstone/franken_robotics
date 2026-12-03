@@ -18,6 +18,10 @@ use frob_core::registry::ev_matrix::{
     self, EV_MATRIX_REL, EvDecision, EvMatrix, EvMatrixError, EvTable, EvTier, FamilyRow,
     HistoryEntry, extract_constructions, format_tenths, score,
 };
+pub use frob_core::registry::ev_matrix::{
+    MOONSHOT_CAP, MOONSHOT_QUEUE_LEN, MOONSHOT_QUEUE_NOTES, QueueState, active_moonshot_count,
+    milestone_index, next_entries, next_entries_with_gates, plan_time_order_and_state,
+};
 
 use crate::register::{self, Kind};
 
@@ -25,12 +29,17 @@ use crate::register::{self, Kind};
 pub const KILL_GATES_FIXTURE_REL: &str = "crates/frob-conformance/tests/fixtures/ev/kill_gates.tsv";
 /// Workspace-relative directory holding `solid.tsv`, `frontier_moonshot.tsv`, `parked.tsv`, and `kill_gates.tsv`.
 pub const EV_FIXTURES_DIR_REL: &str = "crates/frob-conformance/tests/fixtures/ev";
+/// Workspace-relative path of the pinned plan-time Moonshot queue copy (`NAB-21` step 2).
+pub const PLAN_TIME_QUEUE_REL: &str =
+    "crates/frob-conformance/tests/data/moonshot_queue_plan_time.toml";
+/// Forbidden duplicate Moonshot queue filename (`NAB-21` AC2, `N10a-02`).
+pub const SECOND_QUEUE_FILENAME: &str = "moonshots.toml";
 /// Environment variable name controlling `print_summary` output (`NAB-17` test plan).
 pub const EV_SUMMARY_ENV: &str = "FROB_EV_SUMMARY";
 /// Schema tag of the `print_summary` JSON object.
 pub const EV_SUMMARY_SCHEMA: &str = "frob.ev-summary";
 
-/// The twelve conformance finding codes specified by `NAB-17` step 6.
+/// The conformance finding codes specified by `NAB-17` step 6 and `NAB-21`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum EvFindingCode {
     ScoreMismatch,
@@ -43,12 +52,15 @@ pub enum EvFindingCode {
     ParkedWithoutReopen,
     TierTableMismatch,
     QueueMismatch,
+    QueueUnrecordedChange,
+    QueueSecondCopy,
+    QueueMissingFallback,
     HistoryEdited,
     HistoryWithoutEvidence,
 }
 
 impl EvFindingCode {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 15] = [
         Self::ScoreMismatch,
         Self::Unsorted,
         Self::BelowTwoUnjustified,
@@ -59,6 +71,9 @@ impl EvFindingCode {
         Self::ParkedWithoutReopen,
         Self::TierTableMismatch,
         Self::QueueMismatch,
+        Self::QueueUnrecordedChange,
+        Self::QueueSecondCopy,
+        Self::QueueMissingFallback,
         Self::HistoryEdited,
         Self::HistoryWithoutEvidence,
     ];
@@ -76,6 +91,9 @@ impl EvFindingCode {
             Self::ParkedWithoutReopen => "ev.parked-without-reopen",
             Self::TierTableMismatch => "ev.tier-table-mismatch",
             Self::QueueMismatch => "ev.queue-mismatch",
+            Self::QueueUnrecordedChange => "ev.queue-unrecorded-change",
+            Self::QueueSecondCopy => "ev.queue-second-copy",
+            Self::QueueMissingFallback => "ev.queue-missing-fallback",
             Self::HistoryEdited => "ev.history-edited",
             Self::HistoryWithoutEvidence => "ev.history-without-evidence",
         }
@@ -102,7 +120,7 @@ impl fmt::Display for EvFinding {
     }
 }
 
-/// Recorded skip categories for partial-tree staging (`NAB-17` step 6).
+/// Recorded skip categories for partial-tree staging (`NAB-17` step 6, `NAB-21` Round-4 note #1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum EvSkipKind {
     /// A construction `C-16..C-40` is unnamed while one or more of the three tables is still empty.
@@ -111,6 +129,8 @@ pub enum EvSkipKind {
     KillGateLedgerPending,
     /// `[[moonshot_queue]]` is still empty so a row's non-empty `queue` list cannot yet be cross-checked.
     QueueNotLanded,
+    /// The `parked` table (`NAB-20`) is still empty so `MQ-21`'s reference to `EV-P35` cannot yet be cross-checked.
+    ParkedTableNotLanded,
 }
 
 impl EvSkipKind {
@@ -120,6 +140,7 @@ impl EvSkipKind {
             Self::ConstructionTableEmpty => "ev.skip.construction-table-empty",
             Self::KillGateLedgerPending => "ev.skip.kill-gate-ledger-pending",
             Self::QueueNotLanded => "ev.skip.queue-not-landed",
+            Self::ParkedTableNotLanded => "ev.skip.parked-table-not-landed",
         }
     }
 }
@@ -279,6 +300,11 @@ pub struct EvLintContext {
     pub frozen_rows: BTreeMap<String, FrozenRow>,
     /// Optional base EV matrix (`HEAD` when dirty, `HEAD~1` when clean) for `ev.history-edited`.
     pub base_matrix: Option<EvMatrix>,
+    /// Repo-relative paths of any forbidden `moonshots.toml` files found (`ev.queue-second-copy`).
+    pub second_queue_copies: Vec<String>,
+    /// Optional plan-time `(order, state)` baseline loaded from `moonshot_queue_plan_time.toml`.
+    /// When empty for a given ID, falls back to [`plan_time_order_and_state`].
+    pub plan_time_queue: BTreeMap<String, (u32, QueueState)>,
 }
 
 /// Result of attempting to load the base revision of `registries/ev_matrix.toml` from git.
@@ -488,6 +514,63 @@ pub fn load_base_from_git(repo_root: &Path, rel_path: &str) -> Result<EvGitBase,
     Ok(EvGitBase::Present(parsed))
 }
 
+/// Walk `repo_root` deterministically and return sorted repo-relative POSIX paths
+/// of any file named `moonshots.toml` (`NAB-21` AC2: `ev.queue-second-copy`).
+///
+/// Skips `.git`, `target`, `.beads`, `.cargo`, and `node_modules`.
+pub fn find_second_queue_copies(repo_root: &Path) -> Result<Vec<String>, String> {
+    let mut found = Vec::new();
+    walk_for_second_queue(repo_root, repo_root, &mut found)?;
+    found.sort();
+    Ok(found)
+}
+
+fn walk_for_second_queue(
+    repo_root: &Path,
+    dir: &Path,
+    found: &mut Vec<String>,
+) -> Result<(), String> {
+    let rd = fs::read_dir(dir)
+        .map_err(|e| format!("failed to read directory {}: {e}", dir.display()))?;
+    let mut entries: Vec<PathBuf> = Vec::new();
+    for entry in rd {
+        let entry = entry.map_err(|e| format!("failed to iterate {}: {e}", dir.display()))?;
+        entries.push(entry.path());
+    }
+    entries.sort();
+
+    for path in entries {
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let meta = fs::symlink_metadata(&path)
+            .map_err(|e| format!("failed to stat {}: {e}", path.display()))?;
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        if meta.is_dir() {
+            if matches!(
+                name,
+                ".git" | "target" | ".beads" | ".cargo" | "node_modules"
+            ) || name.starts_with(".rch")
+            {
+                continue;
+            }
+            walk_for_second_queue(repo_root, &path, found)?;
+        } else if meta.is_file() && name == SECOND_QUEUE_FILENAME {
+            let rel = path
+                .strip_prefix(repo_root)
+                .unwrap_or(&path)
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join("/");
+            found.push(rel);
+        }
+    }
+    Ok(())
+}
+
 /// Build an [`EvLintContext`] from a live repository tree (or scratch tree copy).
 pub fn load_context_from_repo(repo_root: &Path) -> Result<EvLintContext, String> {
     let known_kill_gates = load_known_kill_gates(repo_root)?;
@@ -523,12 +606,26 @@ pub fn load_context_from_repo(repo_root: &Path) -> Result<EvLintContext, String>
         EvGitBase::AbsentAtBase { .. } | EvGitBase::NotGitRepo => None,
     };
 
+    let second_queue_copies = find_second_queue_copies(repo_root)?;
+
+    let mut plan_time_queue = BTreeMap::new();
+    let pt_path = repo_root.join(PLAN_TIME_QUEUE_REL);
+    if pt_path.is_file() {
+        let pt_mat = ev_matrix::load(&pt_path)
+            .map_err(|e| format!("failed to load {}: {e}", pt_path.display()))?;
+        for q in pt_mat.moonshot_queue {
+            plan_time_queue.insert(q.id, (q.order, q.state));
+        }
+    }
+
     Ok(EvLintContext {
         known_kill_gates,
         frozen_kill_gates,
         exited_milestones,
         frozen_rows,
         base_matrix,
+        second_queue_copies,
+        plan_time_queue,
     })
 }
 
@@ -775,8 +872,8 @@ pub fn lint_matrix(matrix: &EvMatrix, ctx: &EvLintContext) -> EvLintReport {
         }
     }
 
-    // 10. ev.queue-mismatch (bidirectional once [[moonshot_queue]] exists; empty-queue check always active)
-    check_queue(matrix, &mut findings, &mut skips);
+    // 10. ev.queue-mismatch, ev.queue-unrecorded-change, ev.queue-second-copy, ev.queue-missing-fallback
+    check_queue(matrix, families_counts, ctx, &mut findings, &mut skips);
 
     // 11. ev.history-edited (append-only relative to base)
     if let Some(base) = &ctx.base_matrix {
@@ -962,7 +1059,24 @@ fn contains_word_queued(text: &str) -> bool {
     false
 }
 
-fn check_queue(matrix: &EvMatrix, findings: &mut Vec<EvFinding>, skips: &mut Vec<EvSkip>) {
+fn check_queue(
+    matrix: &EvMatrix,
+    families_counts: TableCounts,
+    ctx: &EvLintContext,
+    findings: &mut Vec<EvFinding>,
+    skips: &mut Vec<EvSkip>,
+) {
+    // Second-copy check (`NAB-21` AC2): no file named `moonshots.toml` may exist anywhere in the repo.
+    for rel_path in &ctx.second_queue_copies {
+        findings.push(EvFinding {
+            code: EvFindingCode::QueueSecondCopy,
+            subject: rel_path.clone(),
+            message: format!(
+                "forbidden second copy of Moonshot queue at `{rel_path}`; the queue lives solely in `{EV_MATRIX_REL}`"
+            ),
+        });
+    }
+
     // Rule part 1: an admitted row or a row whose decision_text says "queued" must have non-empty `queue`,
     // even before [[moonshot_queue]] lands.
     for row in &matrix.families {
@@ -993,6 +1107,57 @@ fn check_queue(matrix: &EvMatrix, findings: &mut Vec<EvFinding>, skips: &mut Vec
             }
         }
         return;
+    }
+
+    // Per-queue-item checks (`NAB-21` AC1, AC3, AC5).
+    let mut seen_orders: BTreeSet<u32> = BTreeSet::new();
+    for q in &matrix.moonshot_queue {
+        if !seen_orders.insert(q.order) {
+            findings.push(EvFinding {
+                code: EvFindingCode::QueueMismatch,
+                subject: q.id.clone(),
+                message: format!("duplicate moonshot_queue `order` value {}", q.order),
+            });
+        }
+        if q.kill_gate.is_empty() && q.fallback.trim().is_empty() {
+            findings.push(EvFinding {
+                code: EvFindingCode::QueueMissingFallback,
+                subject: q.id.clone(),
+                message: "queue item carries neither `kill_gate` nor a non-empty `fallback`"
+                    .to_owned(),
+            });
+        }
+        let baseline = ctx
+            .plan_time_queue
+            .get(&q.id)
+            .copied()
+            .or_else(|| plan_time_order_and_state(&q.id));
+        if let Some((pt_order, pt_state)) = baseline
+            && (q.order != pt_order || q.state != pt_state)
+            && q.adr.trim().is_empty()
+        {
+            findings.push(EvFinding {
+                code: EvFindingCode::QueueUnrecordedChange,
+                subject: q.id.clone(),
+                message: format!(
+                    "queue item `{}` changed from plan-time (order={pt_order}, state={pt_state}) to (order={}, state={}) with empty `adr`",
+                    q.id, q.order, q.state
+                ),
+            });
+        }
+    }
+    if matrix.moonshot_queue.len() == MOONSHOT_QUEUE_LEN {
+        for expected in 1..=(MOONSHOT_QUEUE_LEN as u32) {
+            if !seen_orders.contains(&expected) {
+                findings.push(EvFinding {
+                    code: EvFindingCode::QueueMismatch,
+                    subject: format!("order:{expected}"),
+                    message: format!(
+                        "moonshot_queue `order` values must cover 1..={MOONSHOT_QUEUE_LEN} without gaps (missing {expected})"
+                    ),
+                });
+            }
+        }
     }
 
     // Bidirectional cross-check once [[moonshot_queue]] has at least one record.
@@ -1034,6 +1199,17 @@ fn check_queue(matrix: &EvMatrix, findings: &mut Vec<EvFinding>, skips: &mut Vec
         // Queue items with `family = []` have no family row and are explicitly valid.
         for fam_id in &q.family {
             match family_by_id.get(fam_id.as_str()) {
+                None if families_counts.parked == 0 && fam_id.starts_with("EV-P") => {
+                    // Round-4 note #1: defer MQ-21 -> EV-P35 ONLY while the parked table (NAB-20)
+                    // has zero rows; once any parked row lands, missing EV-P35 fires QueueMismatch.
+                    skips.push(EvSkip {
+                        kind: EvSkipKind::ParkedTableNotLanded,
+                        subject: q.id.clone(),
+                        detail: format!(
+                            "parked table (NAB-20) has no rows yet; deferred lookup of {fam_id}"
+                        ),
+                    });
+                }
                 None => findings.push(EvFinding {
                     code: EvFindingCode::QueueMismatch,
                     subject: q.id.clone(),

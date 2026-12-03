@@ -119,6 +119,54 @@ Synthetic mode needs only Python's standard library and the checked-in
 It produces deterministic synthetic predictions and `[1, latent_dim]`
 arrays. These are test data, not physical or learned-model evidence.
 
+## Python session client
+
+`nexar_wm_client.WorkerClient` launches and supervises a persistent worker,
+stages numeric inputs, and authenticates its output files. This lets a local
+experiment reuse one loaded checkpoint across many inference jobs. Run it from
+the repository with the numerical dependencies installed:
+
+```python
+from pathlib import Path
+from scripts.workers.nexar_wm_client import WorkerClient
+
+scratch = Path("/tmp/my-wm-session")
+scratch.mkdir(mode=0o700)  # Choose a new directory for each experiment.
+with WorkerClient(model_dir="/path/to/admitted-checkpoint", scratch_dir=scratch) as client:
+    frames = client.stage_file("frames.npy", "/path/to/prepared-window.npy")
+    described = client.request("describe", "description")
+    taps = described["description"]["taps"]["read"][:1]
+    result = client.request("infer", "baseline", inputs=[frames], params={
+        "seed": "42", "tap_layers": taps, "init": "pretrained", "init_seed": "0",
+    })
+    predictions = {
+        name: client.read_array(head["output"])
+        for name, head in result["heads"].items()
+    }
+    client.request("shutdown", "shutdown")
+```
+
+`stage_file` snapshots a float32 or float64 NPY file; `stage_array` accepts a
+NumPy array of either dtype. Neither overwrites existing files. `read_array`
+loads the exact immutable byte snapshot whose digest was verified, preserving
+shape, layout and dtype. Its independent NPY parser checks header, dimensions,
+finite numeric values and exact payload length before NumPy creates a view.
+
+The client checks response schema and job identity, constant-false
+authorization flags, unique output names, aggregate byte quota, every file's
+length and BLAKE3 digest, and head-to-file shape consistency. A well-formed
+worker refusal raises `WorkerRefusal` and leaves the session usable; malformed
+responses, authentication failures and timeouts stop the process group. The
+client bounds framed I/O and retained stderr, drains stderr during requests,
+and reaps its child and descendants when the context exits. An explicit
+successful shutdown also requires a successful worker exit.
+
+The default request timeout is 60 seconds and the default output quota is
+512 MiB per job. Individual arrays retain the worker's 256 MiB limit. These
+limits apply to this session protocol; callers must still use the repository's
+machine envelope for checkpoint memory, CPU and device resources. The local
+checkpoint must already have passed admission before invoking this client.
+
 ## Declared input tensors
 
 Live checkpoints can declare the tensor their forward method accepts in the

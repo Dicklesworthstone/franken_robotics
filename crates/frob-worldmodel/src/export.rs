@@ -19,9 +19,29 @@ use frob_core::json::{Limits, admit};
 use frob_weights::{WeightId, domain_hash_hex};
 
 use crate::WorldModelError;
-use crate::license::{DatasetScope, enforce_privacy_quarantine, redact_private_metadata};
+use crate::license::{DatasetScope, WmMark, enforce_privacy_quarantine, redact_private_metadata};
 use crate::physics_audit::PhysicsLawfulnessScore;
 use crate::probe::{LatentProbeReport, YawEquivarianceReport};
+
+/// Pilot pre-registration summary embedded in `frob.nexar.audit/1` (`UWM-02` §3/§5).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExportPilotSummary {
+    pub id: String,
+    pub protocol_blake3: String,
+    pub verdict: String,
+}
+
+/// Interim export-door options checked in `N37-18` door order (`UWM-02` §5):
+/// authorization flags (`FROB-REF-512`) BEFORE privacy content screen (`FROB-REF-518`).
+#[derive(Debug, Clone, Default)]
+pub struct ExportDoorOptions {
+    pub execution_authorized: bool,
+    pub hardware_safety_signoff: bool,
+    pub sim_to_real_certified: bool,
+    pub pilot: Option<ExportPilotSummary>,
+    pub controls: BTreeMap<String, String>,
+    pub lineage_notes: Vec<String>,
+}
 
 /// Input descriptor for `wm.export-audit` (`frob.nexar.audit/1`).
 #[derive(Debug, Clone)]
@@ -40,23 +60,45 @@ pub struct PartnerAuditBundleInput {
     pub redact_private: bool,
 }
 
-/// Materialized canonical `frob.nexar.audit/1` bundle with BLAKE3 integrity digest.
+/// Materialized canonical `frob.nexar.audit/1` bundle with BLAKE3 integrity digest and lineage mark.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExportedAuditBundle {
     pub bundle_digest_hex: String,
     pub json_body: String,
     pub markdown_report: String,
+    pub mark: WmMark,
     pub execution_authorized: bool,
     pub hardware_safety_signoff: bool,
     pub sim_to_real_certified: bool,
 }
 
-/// Build a canonical, privacy-safe `frob.nexar.audit/1` bundle.
+/// Build a canonical, privacy-safe `frob.nexar.audit/1` bundle with default door options.
 ///
-/// Refuses unredacted `private:*` frame blobs, EXIF/GPS keys, or host paths with `FROB-REF-518`.
+/// Refuses unredacted `private:*` frame blobs, EXIF/GPS keys, host paths, or private-lineage
+/// derived tensors with `FROB-REF-518`.
 pub fn build_partner_audit_bundle(
     input: &PartnerAuditBundleInput,
 ) -> Result<ExportedAuditBundle, WorldModelError> {
+    build_partner_audit_bundle_with_options(input, &ExportDoorOptions::default())
+}
+
+/// Build a canonical, privacy-safe `frob.nexar.audit/1` bundle enforcing `N37-18` interim door order:
+/// 1. Authorization flags must all be `false` (`FROB-REF-512`), checked FIRST.
+/// 2. Privacy quarantine screen (`FROB-REF-518`), checked SECOND.
+pub fn build_partner_audit_bundle_with_options(
+    input: &PartnerAuditBundleInput,
+    opts: &ExportDoorOptions,
+) -> Result<ExportedAuditBundle, WorldModelError> {
+    // Door-order check #1: authorization flags (`FROB-REF-512`) MUST run before privacy (`FROB-REF-518`).
+    if opts.execution_authorized || opts.hardware_safety_signoff || opts.sim_to_real_certified {
+        return Err(WorldModelError::ManifestCorrupt {
+            detail: "frob.authorization/1 requires execution_authorized=false, hardware_safety_signoff=false, sim_to_real_certified=false".to_owned(),
+        });
+    }
+
+    let bundle_mark = WmMark::from_scope_and_licence(&input.dataset_scope, Some(&input.license_id));
+
+    // Door-order check #2: privacy content screen (`FROB-REF-518`).
     let clean_meta = if input.dataset_scope.is_private() {
         if input.contains_raw_frames {
             return Err(WorldModelError::PrivacyFrameLeak {
@@ -209,27 +251,72 @@ pub fn build_partner_audit_bundle(
         .map(|(k, v)| format!("\"{}\":\"{}\"", esc(k), esc(v)))
         .collect();
 
+    let controls_json: Vec<String> = opts
+        .controls
+        .iter()
+        .map(|(k, v)| format!("\"{}\":\"{}\"", esc(k), esc(v)))
+        .collect();
+
+    let lineage_json: Vec<String> = opts
+        .lineage_notes
+        .iter()
+        .map(|n| format!("\"{}\"", esc(n)))
+        .collect();
+
+    let mark_lics: Vec<String> = bundle_mark
+        .licences
+        .iter()
+        .map(|l| format!("\"{}\"", esc(l)))
+        .collect();
+    let mark_priv: Vec<String> = bundle_mark
+        .private_namespaces
+        .iter()
+        .map(|ns| format!("\"{}\"", esc(ns)))
+        .collect();
+    let mark_json = format!(
+        r#"{{"licences":[{}],"private_namespaces":[{}]}}"#,
+        mark_lics.join(","),
+        mark_priv.join(",")
+    );
+
+    let pilot_json = match &opts.pilot {
+        Some(p) => format!(
+            r#"{{"id":"{}","protocol_blake3":"{}","verdict":"{}"}}"#,
+            esc(&p.id),
+            esc(&p.protocol_blake3),
+            esc(&p.verdict)
+        ),
+        None => "null".to_owned(),
+    };
+
     let json_body = format!(
         concat!(
             "{{",
             "\"authorization\":{{\"execution_authorized\":false,\"hardware_safety_signoff\":false,\"sim_to_real_certified\":false}},",
             "\"claim_product\":{{\"determinism\":\"D0\",\"evidence\":\"Tested\",\"reality\":\"no-claim\"}},",
+            "\"controls\":{{{}}},",
             "\"dataset_scope\":\"{}\",",
             "\"latent_decodability_matrix\":[{}],",
             "\"license_id\":\"{}\",",
+            "\"lineage_notes\":[{}],",
             "\"linked_wsp_patches\":[{}],",
+            "\"mark\":{},",
             "\"metadata\":{{{}}},",
             "\"model_id\":\"{}\",",
             "\"model_weight_id\":\"{}\",",
             "\"physics_lawfulness_summary\":{{\"ackermann_infeasible_count\":{},\"impossible_stop_count\":{},\"phantom_cornering_count\":{},\"scenarios\":[{}],\"total_scenarios\":{}}},",
+            "\"pilot\":{},",
             "\"schema\":\"frob.nexar.audit/1\",",
             "\"tail_hypothesis_t1_yaw_residual\":{}",
             "}}"
         ),
+        controls_json.join(","),
         esc(&input.dataset_scope.as_str()),
         probes_json.join(","),
         esc(&input.license_id),
+        lineage_json.join(","),
         patches_json.join(","),
+        mark_json,
         meta_json.join(","),
         esc(&input.model_id),
         esc(input.model_weight_id.as_str()),
@@ -238,6 +325,7 @@ pub fn build_partner_audit_bundle(
         phantom_cornering_count,
         scores_json.join(","),
         total_scenarios,
+        pilot_json,
         t1_json,
     );
 
@@ -316,6 +404,7 @@ pub fn build_partner_audit_bundle(
         bundle_digest_hex,
         json_body,
         markdown_report: md,
+        mark: bundle_mark,
         execution_authorized: false,
         hardware_safety_signoff: false,
         sim_to_real_certified: false,
@@ -417,5 +506,91 @@ mod tests {
                 .json_body
                 .contains("\"shuffled_control_r2\":0.000000")
         );
+        assert!(bundle.json_body.contains("\"mark\":"));
+    }
+
+    #[test]
+    fn export_audit_refuses_private_derived_tensor_518() {
+        let wid = WeightId::from_hex_str(&"cd".repeat(32)).unwrap();
+        let mut meta = BTreeMap::new();
+        meta.insert("probe_weights".to_owned(), "[0.11, -0.22, 0.33]".to_owned());
+        meta.insert("latent".to_owned(), "[1.2, 3.4]".to_owned());
+        meta.insert("delta_z".to_owned(), "[0.05, -0.05]".to_owned());
+        meta.insert("stratum".to_owned(), "highway".to_owned());
+
+        let unredacted = PartnerAuditBundleInput {
+            model_id: "badas-3.0".to_owned(),
+            model_weight_id: wid,
+            license_id: "Apache-2.0".to_owned(),
+            dataset_scope: DatasetScope::Private("dashcam".to_owned()),
+            physics_scores: Vec::new(),
+            probe_reports: vec![LatentProbeReport {
+                layer_name: "pool".to_owned(),
+                variable_name: "v".to_owned(),
+                unit: "m/s".to_owned(),
+                train_clips: 10,
+                test_clips: 4,
+                train_samples: 40,
+                test_samples: 16,
+                best_alpha: 1.0,
+                held_out_r2: 0.85,
+                held_out_rmse: 0.4,
+                shuffled_control_r2: 0.01,
+                weights: vec![0.1, 0.2],
+                intercept: 0.5,
+            }],
+            yaw_t1_report: None,
+            linked_patch_ids: Vec::new(),
+            metadata: meta,
+            contains_raw_frames: false,
+            contains_derived_tensors: false,
+            redact_private: false,
+        };
+        let err = build_partner_audit_bundle(&unredacted).unwrap_err();
+        assert_eq!(err.refusal_code(), "FROB-REF-518");
+        assert!(err.to_string().contains("private-derived-tensor"));
+        assert!(!err.to_string().contains("0.11"));
+
+        // With --redact-private, tensors are stripped to digest tokens while scalar summaries stay
+        // and the bundle's `mark` lists the private namespace.
+        let mut redacted = unredacted;
+        redacted.redact_private = true;
+        let bundle = build_partner_audit_bundle(&redacted).unwrap();
+        assert!(bundle.mark.private_namespaces.contains("private:dashcam"));
+        assert!(bundle.json_body.contains("\"held_out_r2\":0.850000"));
+        assert!(bundle.json_body.contains("\"private:dashcam\""));
+        assert!(!bundle.json_body.contains("0.11"));
+        assert!(!bundle.json_body.contains("1.2"));
+    }
+
+    #[test]
+    fn export_audit_interim_checks_in_door_order() {
+        let wid = WeightId::from_hex_str(&"ef".repeat(32)).unwrap();
+        let input = PartnerAuditBundleInput {
+            model_id: "badas-3.0".to_owned(),
+            model_weight_id: wid,
+            license_id: "Apache-2.0".to_owned(),
+            dataset_scope: DatasetScope::Private("dashcam".to_owned()),
+            physics_scores: Vec::new(),
+            probe_reports: Vec::new(),
+            yaw_t1_report: None,
+            linked_patch_ids: Vec::new(),
+            metadata: BTreeMap::new(),
+            contains_raw_frames: true,
+            contains_derived_tensors: false,
+            redact_private: false,
+        };
+        // Both true authorization flag AND raw private frame -> FROB-REF-512 FIRST!
+        let bad_auth = ExportDoorOptions {
+            execution_authorized: true,
+            ..ExportDoorOptions::default()
+        };
+        let err1 = build_partner_audit_bundle_with_options(&input, &bad_auth).unwrap_err();
+        assert_eq!(err1.refusal_code(), "FROB-REF-512");
+
+        // Fixing authorization flags -> now reaches privacy screen -> FROB-REF-518!
+        let ok_auth = ExportDoorOptions::default();
+        let err2 = build_partner_audit_bundle_with_options(&input, &ok_auth).unwrap_err();
+        assert_eq!(err2.refusal_code(), "FROB-REF-518");
     }
 }

@@ -13,10 +13,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use frob_weights::linalg::{Matrix, ridge_solve_svd};
+use frob_core::registry::toml;
+use frob_weights::linalg::{Matrix, ridge_solve_svd, thin_svd};
 use frob_weights::project::fit_procrustes_intertwiner;
 
 use crate::WorldModelError;
+use crate::license::{DatasetScope, ReleaseFacts};
 
 /// Default ridge penalty grid (`UWM-02`).
 pub const DEFAULT_RIDGE_ALPHAS: &[f64] = &[1e-2, 1e-1, 1.0, 10.0, 1e2, 1e3];
@@ -431,6 +433,1663 @@ pub fn summarize_r2_matrix(
     out
 }
 
+// ===========================================================================
+// UWM-02 Controls: Group Splits, Baselines, Paired/Simultaneous Bootstrap,
+// Temporal Metamorphic, Noise Ceiling, Label Timing, Lineage Hygiene, Held-Out T1
+// ===========================================================================
+
+/// Grouping key for leak-free train/val/test partitioning (`UWM-02` §2d).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GroupSplitKey {
+    Clip,
+    #[default]
+    Drive,
+    Device,
+    GeoCell,
+}
+
+impl GroupSplitKey {
+    pub fn parse(raw: &str) -> Result<Self, WorldModelError> {
+        match raw.trim() {
+            "clip" => Ok(Self::Clip),
+            "drive" => Ok(Self::Drive),
+            "device" => Ok(Self::Device),
+            "geo-cell" | "geo_cell" => Ok(Self::GeoCell),
+            other => Err(WorldModelError::ProbeInput {
+                detail: format!(
+                    "unsupported split key `{other}`; expected clip|drive|device|geo-cell"
+                ),
+            }),
+        }
+    }
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Clip => "clip",
+            Self::Drive => "drive",
+            Self::Device => "device",
+            Self::GeoCell => "geo-cell",
+        }
+    }
+}
+
+/// Probe sample carrying group identifiers (`clip`, `drive`, `device`, `geo-cell`) and example-clip provenance.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GroupedProbeSample {
+    pub clip_id: String,
+    pub drive_id: String,
+    pub device_id: String,
+    pub geo_cell_id: String,
+    pub is_released_example_clip: bool,
+    pub latent: Vec<f64>,
+    pub target: f64,
+}
+
+impl GroupedProbeSample {
+    #[must_use]
+    pub fn group_id(&self, key: GroupSplitKey) -> &str {
+        match key {
+            GroupSplitKey::Clip => &self.clip_id,
+            GroupSplitKey::Drive => &self.drive_id,
+            GroupSplitKey::Device => &self.device_id,
+            GroupSplitKey::GeoCell => &self.geo_cell_id,
+        }
+    }
+
+    #[must_use]
+    pub fn to_probe_sample(&self, key: GroupSplitKey) -> ProbeSample {
+        ProbeSample {
+            clip_id: self.group_id(key).to_owned(),
+            latent: self.latent.clone(),
+            target: self.target,
+        }
+    }
+}
+
+/// Verify strictly that no group under `key` straddles train and test partitions (`FROB-REF-512`).
+pub fn verify_no_group_leakage(
+    train: &[GroupedProbeSample],
+    test: &[GroupedProbeSample],
+    key: GroupSplitKey,
+) -> Result<(), WorldModelError> {
+    let tr: BTreeSet<String> = train.iter().map(|s| s.group_id(key).to_owned()).collect();
+    let te: BTreeSet<String> = test.iter().map(|s| s.group_id(key).to_owned()).collect();
+    verify_no_clip_leakage(&tr, &te)
+}
+
+/// Deterministic group-level train/test split by `clip | drive | device | geo-cell`.
+pub fn split_grouped_samples(
+    samples: &[GroupedProbeSample],
+    key: GroupSplitKey,
+    test_fraction: f64,
+) -> Result<(Vec<GroupedProbeSample>, Vec<GroupedProbeSample>), WorldModelError> {
+    if !(0.0 < test_fraction && test_fraction < 1.0) {
+        return Err(WorldModelError::ProbeInput {
+            detail: format!("test_fraction must be in (0, 1), got {test_fraction}"),
+        });
+    }
+    let mut group_ids: Vec<String> = samples
+        .iter()
+        .map(|s| s.group_id(key).to_owned())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    if group_ids.len() < 2 {
+        return Err(WorldModelError::ProbeInput {
+            detail: format!(
+                "group split by `{}` requires >= 2 distinct groups, got {}",
+                key.as_str(),
+                group_ids.len()
+            ),
+        });
+    }
+    group_ids.sort_by_key(|g| hash_str_u64(g));
+    let n_test = ((group_ids.len() as f64) * test_fraction).round() as usize;
+    let n_test = n_test.clamp(1, group_ids.len() - 1);
+    let test_set: BTreeSet<String> = group_ids[..n_test].iter().cloned().collect();
+    let mut train = Vec::new();
+    let mut test = Vec::new();
+    for s in samples {
+        if test_set.contains(s.group_id(key)) {
+            test.push(s.clone());
+        } else {
+            train.push(s.clone());
+        }
+    }
+    verify_no_group_leakage(&train, &test, key)?;
+    Ok((train, test))
+}
+
+/// Fit a group-split SVD ridge probe enforcing zero leakage under `key` (`UWM-02` §2d).
+pub fn fit_grouped_ridge(
+    layer_name: impl Into<String>,
+    variable_name: impl Into<String>,
+    unit: impl Into<String>,
+    train: &[GroupedProbeSample],
+    test: &[GroupedProbeSample],
+    key: GroupSplitKey,
+    alphas: &[f64],
+) -> Result<LatentProbeReport, WorldModelError> {
+    verify_no_group_leakage(train, test, key)?;
+    let tr: Vec<ProbeSample> = train.iter().map(|s| s.to_probe_sample(key)).collect();
+    let te: Vec<ProbeSample> = test.iter().map(|s| s.to_probe_sample(key)).collect();
+    fit_clip_grouped_ridge(layer_name, variable_name, unit, &tr, &te, alphas)
+}
+
+/// `static-pix` trivial baseline (`UWM-02` §2b): 32x18 grayscale thumbnail + 8-bin histogram per RGB channel.
+///
+/// Accepts RGB `[h * w * 3]` (values in `[0, 1]` or `[0, 255]`) or grayscale `[h * w]`.
+pub fn extract_static_pix_features(
+    frame: &[f64],
+    width: usize,
+    height: usize,
+    channels: usize,
+) -> Result<Vec<f64>, WorldModelError> {
+    if width == 0 || height == 0 || !(channels == 1 || channels == 3) {
+        return Err(WorldModelError::ProbeInput {
+            detail: "static-pix requires positive width, height, and 1 or 3 channels".to_owned(),
+        });
+    }
+    let expected = width
+        .checked_mul(height)
+        .and_then(|n| n.checked_mul(channels))
+        .ok_or_else(|| WorldModelError::ProbeInput {
+            detail: "frame dimensions overflow".to_owned(),
+        })?;
+    if frame.len() != expected || frame.iter().any(|v| !v.is_finite()) {
+        return Err(WorldModelError::ProbeInput {
+            detail: "static-pix frame length mismatch or non-finite pixel".to_owned(),
+        });
+    }
+    let max_val = frame.iter().copied().fold(0.0_f64, f64::max);
+    let scale = if max_val > 1.0 { 1.0 / 255.0 } else { 1.0 };
+
+    const TW: usize = 32;
+    const TH: usize = 18;
+    let mut feats = Vec::with_capacity(TW * TH + 24);
+    for ty in 0..TH {
+        let sy = (ty * height) / TH;
+        for tx in 0..TW {
+            let sx = (tx * width) / TW;
+            let idx = (sy * width + sx) * channels;
+            let gray = if channels == 3 {
+                (0.299 * frame[idx] + 0.587 * frame[idx + 1] + 0.114 * frame[idx + 2]) * scale
+            } else {
+                frame[idx] * scale
+            };
+            feats.push(gray);
+        }
+    }
+    let mut hists = [[0.0_f64; 8]; 3];
+    let n_px = (width * height) as f64;
+    for p in 0..(width * height) {
+        for c in 0..3 {
+            let raw = if channels == 3 {
+                frame[p * 3 + c]
+            } else {
+                frame[p]
+            };
+            let norm = (raw * scale).clamp(0.0, 1.0);
+            let bin = ((norm * 8.0).floor() as usize).min(7);
+            hists[c][bin] += 1.0 / n_px;
+        }
+    }
+    for hist in &hists {
+        feats.extend_from_slice(hist);
+    }
+    Ok(feats)
+}
+
+/// `static-wm` helper (`UWM-02` §2b): build a static window repeating `last_frame` `num_frames` times.
+pub fn build_static_wm_window(
+    last_frame: &[f64],
+    num_frames: usize,
+) -> Result<Vec<Vec<f64>>, WorldModelError> {
+    if num_frames == 0 || last_frame.is_empty() {
+        return Err(WorldModelError::ProbeInput {
+            detail: "static-wm window requires non-empty frame and num_frames > 0".to_owned(),
+        });
+    }
+    Ok(vec![last_frame.to_vec(); num_frames])
+}
+
+/// `diff` trivial baseline (`UWM-02` §2b): 8x8 grid mean absolute consecutive frame difference
+/// (window mean across all consecutive pairs + last pair = 128 features; exact 0 for constant frames).
+pub fn extract_frame_diff_features(
+    frames_gray: &[Vec<f64>],
+    width: usize,
+    height: usize,
+) -> Result<Vec<f64>, WorldModelError> {
+    if frames_gray.len() < 2 || width == 0 || height == 0 {
+        return Err(WorldModelError::ProbeInput {
+            detail: "diff baseline requires >= 2 grayscale frames and positive width/height"
+                .to_owned(),
+        });
+    }
+    let expected = width
+        .checked_mul(height)
+        .ok_or_else(|| WorldModelError::ProbeInput {
+            detail: "frame dimensions overflow".to_owned(),
+        })?;
+    for f in frames_gray {
+        if f.len() != expected || f.iter().any(|v| !v.is_finite()) {
+            return Err(WorldModelError::ProbeInput {
+                detail: "diff baseline frame length mismatch or non-finite value".to_owned(),
+            });
+        }
+    }
+    const G: usize = 8;
+    let mut win_mean = [0.0_f64; G * G];
+    let mut last_pair = [0.0_f64; G * G];
+    let n_pairs = frames_gray.len() - 1;
+    for pair_idx in 0..n_pairs {
+        let a = &frames_gray[pair_idx];
+        let b = &frames_gray[pair_idx + 1];
+        let mut cell_sum = [0.0_f64; G * G];
+        let mut cell_cnt = [0usize; G * G];
+        for y in 0..height {
+            let gy = ((y * G) / height).min(G - 1);
+            for x in 0..width {
+                let gx = ((x * G) / width).min(G - 1);
+                let cell = gy * G + gx;
+                cell_sum[cell] += (b[y * width + x] - a[y * width + x]).abs();
+                cell_cnt[cell] += 1;
+            }
+        }
+        for c in 0..(G * G) {
+            let val = if cell_cnt[c] > 0 {
+                cell_sum[c] / (cell_cnt[c] as f64)
+            } else {
+                0.0
+            };
+            win_mean[c] += val / (n_pairs as f64);
+            if pair_idx + 1 == n_pairs {
+                last_pair[c] = val;
+            }
+        }
+    }
+    let mut out = Vec::with_capacity(G * G * 2);
+    out.extend_from_slice(&win_mean);
+    out.extend_from_slice(&last_pair);
+    Ok(out)
+}
+
+/// Summary of the two-level pyramidal Lucas–Kanade `flow` baseline (`UWM-02` §2b).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PyramidalFlowSummary {
+    /// 8x8 grid mean `(u, v, |u|)` (192 features) followed by global affine `(tx, ty, div, curl)` (4 features).
+    pub features: Vec<f64>,
+    pub mean_u_px: f64,
+    pub mean_v_px: f64,
+    pub mean_mag_px: f64,
+    pub affine_tx: f64,
+    pub affine_ty: f64,
+    pub affine_divergence: f64,
+    pub affine_curl: f64,
+}
+
+fn bilinear_sample(img: &[f64], w: usize, h: usize, x: f64, y: f64) -> f64 {
+    let xc = x.clamp(0.0, (w - 1) as f64);
+    let yc = y.clamp(0.0, (h - 1) as f64);
+    let x0 = xc.floor() as usize;
+    let y0 = yc.floor() as usize;
+    let x1 = (x0 + 1).min(w - 1);
+    let y1 = (y0 + 1).min(h - 1);
+    let fx = xc - (x0 as f64);
+    let fy = yc - (y0 as f64);
+    let v00 = img[y0 * w + x0];
+    let v10 = img[y0 * w + x1];
+    let v01 = img[y1 * w + x0];
+    let v11 = img[y1 * w + x1];
+    (1.0 - fy) * ((1.0 - fx) * v00 + fx * v10) + fy * ((1.0 - fx) * v01 + fx * v11)
+}
+
+fn downsample_2x(img: &[f64], w: usize, h: usize) -> (Vec<f64>, usize, usize) {
+    let cw = (w / 2).max(1);
+    let ch = (h / 2).max(1);
+    let mut out = vec![0.0_f64; cw * ch];
+    for cy in 0..ch {
+        let y0 = (cy * 2).min(h - 1);
+        let y1 = (y0 + 1).min(h - 1);
+        for cx in 0..cw {
+            let x0 = (cx * 2).min(w - 1);
+            let x1 = (x0 + 1).min(w - 1);
+            out[cy * cw + cx] =
+                0.25 * (img[y0 * w + x0] + img[y0 * w + x1] + img[y1 * w + x0] + img[y1 * w + x1]);
+        }
+    }
+    (out, cw, ch)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn lk_refine_level(
+    i0: &[f64],
+    i1: &[f64],
+    w: usize,
+    h: usize,
+    u_flow: &mut [f64],
+    v_flow: &mut [f64],
+    radius: isize,
+    iters: usize,
+) {
+    // Central-difference spatial gradients on I0 (precomputed once per level).
+    let mut gx0 = vec![0.0_f64; w * h];
+    let mut gy0 = vec![0.0_f64; w * h];
+    for y in 1..h.saturating_sub(1) {
+        for x in 1..w.saturating_sub(1) {
+            gx0[y * w + x] = 0.5 * (i0[y * w + (x + 1)] - i0[y * w + (x - 1)]);
+            gy0[y * w + x] = 0.5 * (i0[(y + 1) * w + x] - i0[(y - 1) * w + x]);
+        }
+    }
+    let margin = (radius as usize).max(2);
+    if w <= 2 * margin || h <= 2 * margin {
+        return;
+    }
+    for y in margin..(h - margin) {
+        for x in margin..(w - margin) {
+            let mut sxx = 0.0;
+            let mut sxy = 0.0;
+            let mut syy = 0.0;
+            for dy in -radius..=radius {
+                let yy = (y as isize + dy) as usize;
+                for dx in -radius..=radius {
+                    let xx = (x as isize + dx) as usize;
+                    let ix = gx0[yy * w + xx];
+                    let iy = gy0[yy * w + xx];
+                    sxx += ix * ix;
+                    sxy += ix * iy;
+                    syy += iy * iy;
+                }
+            }
+            let det = sxx * syy - sxy * sxy;
+            if det <= 1e-10 {
+                continue;
+            }
+            let mut u = u_flow[y * w + x];
+            let mut v = v_flow[y * w + x];
+            for _ in 0..iters {
+                let mut b0 = 0.0;
+                let mut b1 = 0.0;
+                for dy in -radius..=radius {
+                    let yy = (y as isize + dy) as usize;
+                    for dx in -radius..=radius {
+                        let xx = (x as isize + dx) as usize;
+                        let ix = gx0[yy * w + xx];
+                        let iy = gy0[yy * w + xx];
+                        let warped = bilinear_sample(i1, w, h, (xx as f64) + u, (yy as f64) + v);
+                        let it = warped - i0[yy * w + xx];
+                        b0 -= ix * it;
+                        b1 -= iy * it;
+                    }
+                }
+                let du = (syy * b0 - sxy * b1) / det;
+                let dv = (-sxy * b0 + sxx * b1) / det;
+                if !du.is_finite() || !dv.is_finite() {
+                    break;
+                }
+                u = (u + du).clamp(-((w / 2) as f64), (w / 2) as f64);
+                v = (v + dv).clamp(-((h / 2) as f64), (h / 2) as f64);
+                if du.abs() + dv.abs() < 1e-6 {
+                    break;
+                }
+            }
+            u_flow[y * w + x] = u;
+            v_flow[y * w + x] = v;
+        }
+    }
+}
+
+fn solve_3x3_linear(a: [[f64; 3]; 3], b: [f64; 3]) -> [f64; 3] {
+    let mut m = [
+        [a[0][0], a[0][1], a[0][2], b[0]],
+        [a[1][0], a[1][1], a[1][2], b[1]],
+        [a[2][0], a[2][1], a[2][2], b[2]],
+    ];
+    for col in 0..3 {
+        let mut piv = col;
+        for row in (col + 1)..3 {
+            if m[row][col].abs() > m[piv][col].abs() {
+                piv = row;
+            }
+        }
+        if m[piv][col].abs() < 1e-12 {
+            return [0.0; 3];
+        }
+        m.swap(col, piv);
+        let div = m[col][col];
+        for item in m[col].iter_mut().skip(col) {
+            *item /= div;
+        }
+        for row in 0..3 {
+            if row != col {
+                let factor = m[row][col];
+                let pivot_row = m[col];
+                for (item, &p_val) in m[row].iter_mut().zip(pivot_row.iter()).skip(col) {
+                    *item -= factor * p_val;
+                }
+            }
+        }
+    }
+    [m[0][3], m[1][3], m[2][3]]
+}
+
+/// Two-level pyramidal Lucas–Kanade `flow` trivial baseline (`UWM-02` §2b).
+///
+/// Computes coarse-to-fine optical flow between `frame_a` and `frame_b` (`width x height` grayscale),
+/// returning 8x8 grid mean `(u, v, |u|)` + global affine flow `(tx, ty, divergence, curl)`.
+pub fn extract_pyramidal_lk_flow(
+    frame_a: &[f64],
+    frame_b: &[f64],
+    width: usize,
+    height: usize,
+) -> Result<PyramidalFlowSummary, WorldModelError> {
+    if width < 16 || height < 16 {
+        return Err(WorldModelError::ProbeInput {
+            detail: "pyramidal LK flow requires frame size >= 16x16".to_owned(),
+        });
+    }
+    let expected = width
+        .checked_mul(height)
+        .ok_or_else(|| WorldModelError::ProbeInput {
+            detail: "frame dimensions overflow".to_owned(),
+        })?;
+    if frame_a.len() != expected
+        || frame_b.len() != expected
+        || frame_a.iter().any(|v| !v.is_finite())
+        || frame_b.iter().any(|v| !v.is_finite())
+    {
+        return Err(WorldModelError::ProbeInput {
+            detail: "pyramidal LK frame size mismatch or non-finite value".to_owned(),
+        });
+    }
+
+    // Level 1 (coarse 2x downsampled)
+    let (ca, cw, ch) = downsample_2x(frame_a, width, height);
+    let (cb, _, _) = downsample_2x(frame_b, width, height);
+    let mut cu = vec![0.0_f64; cw * ch];
+    let mut cv = vec![0.0_f64; cw * ch];
+    lk_refine_level(&ca, &cb, cw, ch, &mut cu, &mut cv, 2, 6);
+
+    // Upsample 2x to Level 0 (fine) and refine
+    let mut fu = vec![0.0_f64; width * height];
+    let mut fv = vec![0.0_f64; width * height];
+    for y in 0..height {
+        let cy = (y / 2).min(ch - 1);
+        for x in 0..width {
+            let cx = (x / 2).min(cw - 1);
+            fu[y * width + x] = 2.0 * cu[cy * cw + cx];
+            fv[y * width + x] = 2.0 * cv[cy * cw + cx];
+        }
+    }
+    lk_refine_level(frame_a, frame_b, width, height, &mut fu, &mut fv, 2, 6);
+
+    // Restrict summary statistics to interior pixels avoiding boundary warp artifacts.
+    let margin = 4usize.min(width / 4).min(height / 4);
+    const G: usize = 8;
+    let mut grid_u = [0.0_f64; G * G];
+    let mut grid_v = [0.0_f64; G * G];
+    let mut grid_m = [0.0_f64; G * G];
+    let mut grid_cnt = [0usize; G * G];
+
+    let xc = 0.5 * (width as f64);
+    let yc = 0.5 * (height as f64);
+    let mut ata = [[0.0_f64; 3]; 3];
+    let mut atu = [0.0_f64; 3];
+    let mut atv = [0.0_f64; 3];
+    let mut sum_u = 0.0;
+    let mut sum_v = 0.0;
+    let mut sum_m = 0.0;
+    let mut total_cnt = 0usize;
+
+    for y in margin..(height - margin) {
+        let gy = (((y - margin) * G) / (height - 2 * margin)).min(G - 1);
+        for x in margin..(width - margin) {
+            let gx = (((x - margin) * G) / (width - 2 * margin)).min(G - 1);
+            let u = fu[y * width + x];
+            let v = fv[y * width + x];
+            let mag = u.hypot(v);
+            let c = gy * G + gx;
+            grid_u[c] += u;
+            grid_v[c] += v;
+            grid_m[c] += mag;
+            grid_cnt[c] += 1;
+
+            sum_u += u;
+            sum_v += v;
+            sum_m += mag;
+            total_cnt += 1;
+
+            let p = [1.0, (x as f64) - xc, (y as f64) - yc];
+            for r in 0..3 {
+                atu[r] += p[r] * u;
+                atv[r] += p[r] * v;
+                for k in 0..3 {
+                    ata[r][k] += p[r] * p[k];
+                }
+            }
+        }
+    }
+
+    let mut features = Vec::with_capacity(G * G * 3 + 4);
+    for c in 0..(G * G) {
+        let n = grid_cnt[c].max(1) as f64;
+        features.push(grid_u[c] / n);
+        features.push(grid_v[c] / n);
+        features.push(grid_m[c] / n);
+    }
+    let cu_aff = solve_3x3_linear(ata, atu);
+    let cv_aff = solve_3x3_linear(ata, atv);
+    let affine_tx = cu_aff[0];
+    let affine_ty = cv_aff[0];
+    let affine_divergence = cu_aff[1] + cv_aff[2];
+    let affine_curl = cv_aff[1] - cu_aff[2];
+    features.extend_from_slice(&[affine_tx, affine_ty, affine_divergence, affine_curl]);
+
+    let denom = total_cnt.max(1) as f64;
+    Ok(PyramidalFlowSummary {
+        features,
+        mean_u_px: sum_u / denom,
+        mean_v_px: sum_v / denom,
+        mean_mag_px: sum_m / denom,
+        affine_tx,
+        affine_ty,
+        affine_divergence,
+        affine_curl,
+    })
+}
+
+/// Paired group-bootstrap result for `Delta R^2 = R^2_layer - max_b R^2_baseline` (`UWM-02` §2b).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PairedDeltaR2Interval {
+    pub layer_r2: f64,
+    pub best_baseline_name: String,
+    pub best_baseline_r2: f64,
+    pub delta_r2: f64,
+    pub ci95_low: f64,
+    pub ci95_high: f64,
+    pub bootstrap_draws: usize,
+    pub seed: u64,
+}
+
+fn r2_from_slice(y_true: &[f64], y_pred: &[f64]) -> f64 {
+    let n = y_true.len().max(1) as f64;
+    let mean = y_true.iter().sum::<f64>() / n;
+    let mut ss_res = 0.0;
+    let mut ss_tot = 0.0;
+    for (&y, &p) in y_true.iter().zip(y_pred.iter()) {
+        let r = y - p;
+        let t = y - mean;
+        ss_res += r * r;
+        ss_tot += t * t;
+    }
+    if ss_tot <= 1e-15 {
+        if ss_res <= 1e-15 { 1.0 } else { 0.0 }
+    } else {
+        1.0 - (ss_res / ss_tot)
+    }
+}
+
+struct SplitMix64(u64);
+impl SplitMix64 {
+    fn next_u64(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    fn next_usize(&mut self, bound: usize) -> usize {
+        if bound <= 1 {
+            0
+        } else {
+            (self.next_u64() as usize) % bound
+        }
+    }
+}
+
+fn quantile_sorted(sorted: &[f64], q: f64) -> f64 {
+    if sorted.is_empty() {
+        return 0.0;
+    }
+    let pos = q.clamp(0.0, 1.0) * ((sorted.len() - 1) as f64);
+    let lo = pos.floor() as usize;
+    let hi = (lo + 1).min(sorted.len() - 1);
+    let frac = pos - (lo as f64);
+    sorted[lo] * (1.0 - frac) + sorted[hi] * frac
+}
+
+/// Paired group-bootstrap 95% CI for `Delta R^2 = R^2_layer - max_b R^2_b` (`UWM-02` §2b).
+///
+/// Groups are resampled with replacement; layer and every baseline are scored on the exact same resample.
+pub fn paired_group_bootstrap_delta_r2(
+    group_ids: &[String],
+    y_true: &[f64],
+    layer_pred: &[f64],
+    baseline_preds: &BTreeMap<String, Vec<f64>>,
+    n_boot: usize,
+    seed: u64,
+) -> Result<PairedDeltaR2Interval, WorldModelError> {
+    let n = y_true.len();
+    if n == 0
+        || group_ids.len() != n
+        || layer_pred.len() != n
+        || baseline_preds.is_empty()
+        || n_boot == 0
+    {
+        return Err(WorldModelError::ProbeInput {
+            detail: "paired bootstrap requires non-empty aligned targets, groups, layer_pred, baselines, and n_boot > 0".to_owned(),
+        });
+    }
+    for (bname, bpred) in baseline_preds {
+        if bpred.len() != n {
+            return Err(WorldModelError::ProbeInput {
+                detail: format!("baseline `{bname}` prediction length mismatch"),
+            });
+        }
+    }
+    let layer_r2 = r2_from_slice(y_true, layer_pred);
+    let mut best_baseline_name = String::new();
+    let mut best_baseline_r2 = f64::NEG_INFINITY;
+    for (bname, bpred) in baseline_preds {
+        let r2 = r2_from_slice(y_true, bpred);
+        if r2 > best_baseline_r2 {
+            best_baseline_r2 = r2;
+            best_baseline_name = bname.clone();
+        }
+    }
+    let delta_r2 = layer_r2 - best_baseline_r2;
+
+    let mut by_group: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for (idx, g) in group_ids.iter().enumerate() {
+        by_group.entry(g.as_str()).or_default().push(idx);
+    }
+    let groups: Vec<Vec<usize>> = by_group.into_values().collect();
+    let m = groups.len();
+    let base_vecs: Vec<&[f64]> = baseline_preds.values().map(Vec::as_slice).collect();
+
+    let mut rng = SplitMix64(seed);
+    let mut draws = Vec::with_capacity(n_boot);
+    let mut ry = Vec::with_capacity(n);
+    let mut rl = Vec::with_capacity(n);
+    let mut rb = Vec::with_capacity(n);
+
+    for _ in 0..n_boot {
+        ry.clear();
+        rl.clear();
+        let mut sampled_indices = Vec::with_capacity(n);
+        for _ in 0..m {
+            let g_idx = rng.next_usize(m);
+            sampled_indices.extend_from_slice(&groups[g_idx]);
+        }
+        for &i in &sampled_indices {
+            ry.push(y_true[i]);
+            rl.push(layer_pred[i]);
+        }
+        let l_r2 = r2_from_slice(&ry, &rl);
+        let mut max_b_r2 = f64::NEG_INFINITY;
+        for bv in &base_vecs {
+            rb.clear();
+            for &i in &sampled_indices {
+                rb.push(bv[i]);
+            }
+            let r2 = r2_from_slice(&ry, &rb);
+            if r2 > max_b_r2 {
+                max_b_r2 = r2;
+            }
+        }
+        draws.push(l_r2 - max_b_r2);
+    }
+    draws.sort_by(f64::total_cmp);
+    Ok(PairedDeltaR2Interval {
+        layer_r2,
+        best_baseline_name,
+        best_baseline_r2,
+        delta_r2,
+        ci95_low: quantile_sorted(&draws, 0.025),
+        ci95_high: quantile_sorted(&draws, 0.975),
+        bootstrap_draws: n_boot,
+        seed,
+    })
+}
+
+/// One layer entry in a validation-chosen layer profile with both pointwise and simultaneous 95% intervals (`UWM-02` §2g).
+#[derive(Debug, Clone, PartialEq)]
+pub struct LayerProfileEntry {
+    pub layer_name: String,
+    pub val_r2: f64,
+    pub test_r2: f64,
+    pub test_delta_r2: f64,
+    pub pointwise_ci95: (f64, f64),
+    pub simultaneous_ci95: (f64, f64),
+}
+
+/// Validation-selected layer report (`l* = argmax_l R^2_val(l)`) plus full profile with simultaneous CIs.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ValidatedLayerSelection {
+    pub chosen_layer: String,
+    pub chosen_val_r2: f64,
+    pub chosen_test_r2: f64,
+    pub chosen_test_delta_r2: f64,
+    pub profile: Vec<LayerProfileEntry>,
+}
+
+/// Choose `l*` strictly on validation `R^2` (never test) and compute simultaneous 95% max-statistic intervals (`UWM-02` §2g).
+#[allow(clippy::too_many_arguments)]
+pub fn select_validation_layer_and_simultaneous_ci(
+    layer_names: &[String],
+    val_r2_by_layer: &[f64],
+    test_group_ids: &[String],
+    test_y_true: &[f64],
+    test_preds_by_layer: &[Vec<f64>],
+    test_baseline_preds: &BTreeMap<String, Vec<f64>>,
+    n_boot: usize,
+    seed: u64,
+) -> Result<ValidatedLayerSelection, WorldModelError> {
+    let l_count = layer_names.len();
+    if l_count == 0
+        || val_r2_by_layer.len() != l_count
+        || test_preds_by_layer.len() != l_count
+        || test_y_true.is_empty()
+        || test_group_ids.len() != test_y_true.len()
+        || test_baseline_preds.is_empty()
+        || n_boot == 0
+    {
+        return Err(WorldModelError::ProbeInput {
+            detail: "invalid layer profile inputs for validation selection".to_owned(),
+        });
+    }
+    let mut best_idx = 0usize;
+    let mut best_val = f64::NEG_INFINITY;
+    for (i, &vr) in val_r2_by_layer.iter().enumerate() {
+        if vr > best_val {
+            best_val = vr;
+            best_idx = i;
+        }
+    }
+
+    let mut by_group: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for (idx, g) in test_group_ids.iter().enumerate() {
+        by_group.entry(g.as_str()).or_default().push(idx);
+    }
+    let groups: Vec<Vec<usize>> = by_group.into_values().collect();
+    let m = groups.len();
+    let base_vecs: Vec<&[f64]> = test_baseline_preds.values().map(Vec::as_slice).collect();
+
+    let best_base_point = base_vecs
+        .iter()
+        .map(|b| r2_from_slice(test_y_true, b))
+        .fold(f64::NEG_INFINITY, f64::max);
+    let test_r2_point: Vec<f64> = test_preds_by_layer
+        .iter()
+        .map(|p| r2_from_slice(test_y_true, p))
+        .collect();
+    let delta_point: Vec<f64> = test_r2_point.iter().map(|&r| r - best_base_point).collect();
+
+    let mut rng = SplitMix64(seed);
+    let mut boot_deltas: Vec<Vec<f64>> = vec![Vec::with_capacity(n_boot); l_count];
+    let mut ry = Vec::with_capacity(test_y_true.len());
+    let mut rp = Vec::with_capacity(test_y_true.len());
+
+    for _ in 0..n_boot {
+        let mut sampled = Vec::with_capacity(test_y_true.len());
+        for _ in 0..m {
+            sampled.extend_from_slice(&groups[rng.next_usize(m)]);
+        }
+        ry.clear();
+        for &i in &sampled {
+            ry.push(test_y_true[i]);
+        }
+        let mut max_b = f64::NEG_INFINITY;
+        for bv in &base_vecs {
+            rp.clear();
+            for &i in &sampled {
+                rp.push(bv[i]);
+            }
+            let r2 = r2_from_slice(&ry, &rp);
+            if r2 > max_b {
+                max_b = r2;
+            }
+        }
+        for (l_idx, lp) in test_preds_by_layer.iter().enumerate() {
+            rp.clear();
+            for &i in &sampled {
+                rp.push(lp[i]);
+            }
+            boot_deltas[l_idx].push(r2_from_slice(&ry, &rp) - max_b);
+        }
+    }
+
+    // Compute per-layer standard deviation and pointwise 95% intervals.
+    let mut stds = vec![0.0_f64; l_count];
+    let mut pw_cis = Vec::with_capacity(l_count);
+    for l_idx in 0..l_count {
+        let draws = &boot_deltas[l_idx];
+        let mean = draws.iter().sum::<f64>() / (draws.len() as f64);
+        let var = draws.iter().map(|&d| (d - mean).powi(2)).sum::<f64>() / (draws.len() as f64);
+        stds[l_idx] = var.sqrt().max(1e-12);
+        let mut sorted = draws.clone();
+        sorted.sort_by(f64::total_cmp);
+        pw_cis.push((
+            quantile_sorted(&sorted, 0.025),
+            quantile_sorted(&sorted, 0.975),
+        ));
+    }
+
+    // Max-statistic bootstrap over all layers simultaneously.
+    let mut max_stats = Vec::with_capacity(n_boot);
+    #[allow(clippy::needless_range_loop)]
+    for b_idx in 0..n_boot {
+        let mut mx = 0.0_f64;
+        for l_idx in 0..l_count {
+            let z = (boot_deltas[l_idx][b_idx] - delta_point[l_idx]).abs() / stds[l_idx];
+            if z > mx {
+                mx = z;
+            }
+        }
+        max_stats.push(mx);
+    }
+    max_stats.sort_by(f64::total_cmp);
+    let crit = quantile_sorted(&max_stats, 0.95);
+
+    let mut profile = Vec::with_capacity(l_count);
+    for l_idx in 0..l_count {
+        let half = crit * stds[l_idx];
+        let sim_lo = (delta_point[l_idx] - half).min(pw_cis[l_idx].0);
+        let sim_hi = (delta_point[l_idx] + half).max(pw_cis[l_idx].1);
+        profile.push(LayerProfileEntry {
+            layer_name: layer_names[l_idx].clone(),
+            val_r2: val_r2_by_layer[l_idx],
+            test_r2: test_r2_point[l_idx],
+            test_delta_r2: delta_point[l_idx],
+            pointwise_ci95: pw_cis[l_idx],
+            simultaneous_ci95: (sim_lo, sim_hi),
+        });
+    }
+
+    Ok(ValidatedLayerSelection {
+        chosen_layer: layer_names[best_idx].clone(),
+        chosen_val_r2: val_r2_by_layer[best_idx],
+        chosen_test_r2: test_r2_point[best_idx],
+        chosen_test_delta_r2: delta_point[best_idx],
+        profile,
+    })
+}
+
+/// Classification of the temporal metamorphic control (`UWM-02` §2c).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TemporalMetamorphicReading {
+    Temporal,
+    SceneContext,
+    Mixed,
+}
+
+impl TemporalMetamorphicReading {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Temporal => "temporal",
+            Self::SceneContext => "scene-context",
+            Self::Mixed => "mixed",
+        }
+    }
+}
+
+/// Output of the temporal metamorphic control (`W1` vs `W2` stride 2x vs `W_sh` shuffled order).
+#[derive(Debug, Clone, PartialEq)]
+pub struct TemporalMetamorphicReport {
+    pub calibration_a: f64,
+    pub calibration_b: f64,
+    pub rho_stride: f64,
+    pub shuffle_drop: f64,
+    pub r2_w1: f64,
+    pub r2_w_sh: f64,
+    pub eligible_stride_clips: usize,
+    pub reading: TemporalMetamorphicReading,
+}
+
+/// Evaluate temporal metamorphic control (`UWM-02` §2c).
+///
+/// Calibrates `v_tilde = a + b * v_hat` on `(val_pred_w1, val_true)`, computes
+/// `rho_stride = median(v_tilde(W2) / v_tilde(W1))` over held-out clips with `|v| > value_floor`
+/// and `2 * |v|` within `train_abs_max`, and computes `shuffle_drop = 1 - R^2(W_sh) / R^2(W1)`.
+#[allow(clippy::too_many_arguments)]
+pub fn evaluate_temporal_metamorphic(
+    val_true: &[f64],
+    val_pred_w1: &[f64],
+    test_true: &[f64],
+    test_pred_w1: &[f64],
+    test_pred_w2: &[f64],
+    test_pred_w_sh: &[f64],
+    value_floor: f64,
+    train_abs_max: f64,
+    stride_band: (f64, f64),
+    min_shuffle_drop: f64,
+) -> Result<TemporalMetamorphicReport, WorldModelError> {
+    let nv = val_true.len();
+    let nt = test_true.len();
+    if nv < 2
+        || val_pred_w1.len() != nv
+        || nt < 2
+        || test_pred_w1.len() != nt
+        || test_pred_w2.len() != nt
+        || test_pred_w_sh.len() != nt
+    {
+        return Err(WorldModelError::ProbeInput {
+            detail:
+                "temporal metamorphic control requires aligned val/test predictions (>= 2 samples)"
+                    .to_owned(),
+        });
+    }
+    // Ordinary least-squares calibration v_tilde = a + b * v_hat on validation groups.
+    let nvf = nv as f64;
+    let mx = val_pred_w1.iter().sum::<f64>() / nvf;
+    let my = val_true.iter().sum::<f64>() / nvf;
+    let mut sxx = 0.0;
+    let mut sxy = 0.0;
+    for (&x, &y) in val_pred_w1.iter().zip(val_true.iter()) {
+        sxx += (x - mx) * (x - mx);
+        sxy += (x - mx) * (y - my);
+    }
+    let (cal_a, cal_b) = if sxx > 1e-12 {
+        let b = sxy / sxx;
+        (my - b * mx, b)
+    } else {
+        (0.0, 1.0)
+    };
+
+    let mut ratios = Vec::new();
+    for i in 0..nt {
+        let v = test_true[i].abs();
+        if v > value_floor && 2.0 * v <= train_abs_max {
+            let t1 = cal_a + cal_b * test_pred_w1[i];
+            let t2 = cal_a + cal_b * test_pred_w2[i];
+            if t1.abs() > 1e-9 && t2.is_finite() {
+                ratios.push(t2 / t1);
+            }
+        }
+    }
+    if ratios.is_empty() {
+        return Err(WorldModelError::ProbeInput {
+            detail: "no eligible held-out clips satisfy |v| > floor and 2|v| <= train_abs_max"
+                .to_owned(),
+        });
+    }
+    ratios.sort_by(f64::total_cmp);
+    let rho_stride = quantile_sorted(&ratios, 0.5);
+
+    let r2_w1 = r2_from_slice(test_true, test_pred_w1);
+    let r2_w_sh = r2_from_slice(test_true, test_pred_w_sh);
+    let shuffle_drop = if r2_w1.abs() > 1e-12 {
+        1.0 - (r2_w_sh / r2_w1)
+    } else {
+        0.0
+    };
+
+    let reading = if rho_stride >= stride_band.0
+        && rho_stride <= stride_band.1
+        && shuffle_drop >= min_shuffle_drop
+    {
+        TemporalMetamorphicReading::Temporal
+    } else if (rho_stride - 1.0).abs() < 0.15 && shuffle_drop < 0.10 {
+        TemporalMetamorphicReading::SceneContext
+    } else {
+        TemporalMetamorphicReading::Mixed
+    };
+
+    Ok(TemporalMetamorphicReport {
+        calibration_a: cal_a,
+        calibration_b: cal_b,
+        rho_stride,
+        shuffle_drop,
+        r2_w1,
+        r2_w_sh,
+        eligible_stride_clips: ratios.len(),
+        reading,
+    })
+}
+
+/// Noise ceiling reliability result per stratum (`UWM-02` §2e).
+#[derive(Debug, Clone, PartialEq)]
+pub enum NoiseCeilingResult {
+    Valid {
+        stratum: String,
+        reliability_r2_ceiling: f64,
+        n_samples: usize,
+    },
+    CeilingInvalid {
+        stratum: String,
+        reason: String,
+    },
+}
+
+/// Estimate reliability noise ceiling `cov(y_a, y_b) / var(y_a)` from two independent sensors (`UWM-02` §2e).
+///
+/// Marks strata whose sensor noise correlates with scene flags (`urban_canyon`, `tunnel`, `low_gps_quality`)
+/// as [`NoiseCeilingResult::CeilingInvalid`].
+pub fn estimate_noise_ceiling(
+    stratum: impl Into<String>,
+    sensor_a: &[f64],
+    sensor_b: &[f64],
+    scene_noise_correlated: bool,
+    invalid_reason: Option<&str>,
+) -> Result<NoiseCeilingResult, WorldModelError> {
+    let stratum = stratum.into();
+    if scene_noise_correlated {
+        return Ok(NoiseCeilingResult::CeilingInvalid {
+            stratum,
+            reason: invalid_reason
+                .unwrap_or("sensor error correlates with scene stratum")
+                .to_owned(),
+        });
+    }
+    if sensor_a.len() < 2 || sensor_a.len() != sensor_b.len() {
+        return Err(WorldModelError::ProbeInput {
+            detail: "noise ceiling requires >= 2 paired sensor readings".to_owned(),
+        });
+    }
+    let nf = sensor_a.len() as f64;
+    let ma = sensor_a.iter().sum::<f64>() / nf;
+    let mb = sensor_b.iter().sum::<f64>() / nf;
+    let mut var_a = 0.0;
+    let mut cov_ab = 0.0;
+    for (&a, &b) in sensor_a.iter().zip(sensor_b.iter()) {
+        if !a.is_finite() || !b.is_finite() {
+            return Err(WorldModelError::ProbeInput {
+                detail: "non-finite sensor reading in noise ceiling".to_owned(),
+            });
+        }
+        var_a += (a - ma) * (a - ma);
+        cov_ab += (a - ma) * (b - mb);
+    }
+    if var_a <= 1e-15 {
+        return Ok(NoiseCeilingResult::CeilingInvalid {
+            stratum,
+            reason: "zero sensor variance".to_owned(),
+        });
+    }
+    let rel = (cov_ab / var_a).clamp(0.0, 1.0);
+    Ok(NoiseCeilingResult::Valid {
+        stratum,
+        reliability_r2_ceiling: rel,
+        n_samples: sensor_a.len(),
+    })
+}
+
+/// Label timing mode declared in targets metadata (`UWM-02` §2f).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LabelTiming {
+    WindowMean,
+    LastFrame,
+}
+
+/// Interpolation mode declared in targets metadata (`UWM-02` §2f).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LabelInterpolation {
+    Linear,
+    Nearest,
+}
+
+/// Target label alignment contract required by `UWM-02` §2f (missing `timing` -> `FROB-REF-512`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LabelTimingSpec {
+    pub timing: LabelTiming,
+    pub interpolation: LabelInterpolation,
+    pub source_rate_hz: f64,
+}
+
+impl LabelTimingSpec {
+    pub fn parse(
+        timing_opt: Option<&str>,
+        interp_opt: Option<&str>,
+        source_rate_hz: f64,
+    ) -> Result<Self, WorldModelError> {
+        let timing = match timing_opt {
+            Some("window-mean") => LabelTiming::WindowMean,
+            Some("last-frame") => LabelTiming::LastFrame,
+            Some(other) => {
+                return Err(WorldModelError::ProbeInput {
+                    detail: format!(
+                        "invalid label timing `{other}` at /targets/timing; expected window-mean|last-frame"
+                    ),
+                });
+            }
+            None => {
+                return Err(WorldModelError::ProbeInput {
+                    detail: "missing required `timing` declaration at /targets/timing".to_owned(),
+                });
+            }
+        };
+        let interpolation = match interp_opt {
+            Some("linear") => LabelInterpolation::Linear,
+            Some("nearest") => LabelInterpolation::Nearest,
+            Some(other) => {
+                return Err(WorldModelError::ProbeInput {
+                    detail: format!(
+                        "invalid interpolation `{other}` at /targets/interpolation; expected linear|nearest"
+                    ),
+                });
+            }
+            None => {
+                return Err(WorldModelError::ProbeInput {
+                    detail:
+                        "missing required `interpolation` declaration at /targets/interpolation"
+                            .to_owned(),
+                });
+            }
+        };
+        if !source_rate_hz.is_finite() || source_rate_hz <= 0.0 {
+            return Err(WorldModelError::ProbeInput {
+                detail: "source_rate_hz must be finite and > 0".to_owned(),
+            });
+        }
+        Ok(Self {
+            timing,
+            interpolation,
+            source_rate_hz,
+        })
+    }
+}
+
+fn eval_interpolated_series(
+    times_s: &[f64],
+    values: &[f64],
+    t: f64,
+    interp: LabelInterpolation,
+) -> f64 {
+    if t <= times_s[0] {
+        return values[0];
+    }
+    let last = times_s.len() - 1;
+    if t >= times_s[last] {
+        return values[last];
+    }
+    let mut hi = 1usize;
+    while hi < last && times_s[hi] < t {
+        hi += 1;
+    }
+    let lo = hi - 1;
+    match interp {
+        LabelInterpolation::Nearest => {
+            if (t - times_s[lo]).abs() <= (times_s[hi] - t).abs() {
+                values[lo]
+            } else {
+                values[hi]
+            }
+        }
+        LabelInterpolation::Linear => {
+            let dt = times_s[hi] - times_s[lo];
+            if dt <= 1e-15 {
+                values[lo]
+            } else {
+                let frac = (t - times_s[lo]) / dt;
+                values[lo] * (1.0 - frac) + values[hi] * frac
+            }
+        }
+    }
+}
+
+/// Compute exact window label (`window-mean` via composite trapezoidal integral or `last-frame`) (`UWM-02` §2f).
+pub fn compute_window_label(
+    times_s: &[f64],
+    values: &[f64],
+    window_start_s: f64,
+    window_end_s: f64,
+    spec: LabelTimingSpec,
+) -> Result<f64, WorldModelError> {
+    if times_s.is_empty()
+        || times_s.len() != values.len()
+        || !window_start_s.is_finite()
+        || !window_end_s.is_finite()
+        || window_end_s < window_start_s
+    {
+        return Err(WorldModelError::ProbeInput {
+            detail: "invalid time series or window bounds for label timing".to_owned(),
+        });
+    }
+    match spec.timing {
+        LabelTiming::LastFrame => Ok(eval_interpolated_series(
+            times_s,
+            values,
+            window_end_s,
+            spec.interpolation,
+        )),
+        LabelTiming::WindowMean => {
+            let span = window_end_s - window_start_s;
+            if span <= 1e-15 {
+                return Ok(eval_interpolated_series(
+                    times_s,
+                    values,
+                    window_end_s,
+                    spec.interpolation,
+                ));
+            }
+            // Exact piecewise integration over knots inside [window_start_s, window_end_s] for linear interpolation,
+            // or fine uniform sampling for nearest-neighbor.
+            if spec.interpolation == LabelInterpolation::Linear {
+                let mut knots = vec![window_start_s];
+                for &tk in times_s {
+                    if tk > window_start_s && tk < window_end_s {
+                        knots.push(tk);
+                    }
+                }
+                knots.push(window_end_s);
+                let mut area = 0.0;
+                for win in knots.windows(2) {
+                    let v0 = eval_interpolated_series(times_s, values, win[0], spec.interpolation);
+                    let v1 = eval_interpolated_series(times_s, values, win[1], spec.interpolation);
+                    area += 0.5 * (v0 + v1) * (win[1] - win[0]);
+                }
+                Ok(area / span)
+            } else {
+                const STEPS: usize = 256;
+                let mut sum = 0.0;
+                for k in 0..STEPS {
+                    let t = window_start_s + span * ((k as f64) + 0.5) / (STEPS as f64);
+                    sum += eval_interpolated_series(times_s, values, t, spec.interpolation);
+                }
+                Ok(sum / (STEPS as f64))
+            }
+        }
+    }
+}
+
+/// Refuse synthetic-only targets (`mu`, `mass`, `hidden_mass`, `ttc`) on real (`public`/`private:*`) clip sets (`UWM-02` §2h).
+pub fn validate_target_for_scope(
+    target_name: &str,
+    scope: &DatasetScope,
+) -> Result<(), WorldModelError> {
+    let low = target_name.trim().to_ascii_lowercase();
+    let synthetic_only = matches!(
+        low.as_str(),
+        "mu" | "friction" | "road_friction" | "mass" | "hidden_mass" | "ttc" | "time_to_collision"
+    );
+    if synthetic_only && !matches!(scope, DatasetScope::Synthetic) {
+        return Err(WorldModelError::ProbeInput {
+            detail: format!(
+                "synthetic-only target `{target_name}` refused on `{}` dataset at /targets/{target_name}",
+                scope.as_str()
+            ),
+        });
+    }
+    Ok(())
+}
+
+/// Outcome of the random-init backbone control (`UWM-02` §2a).
+#[derive(Debug, Clone, PartialEq)]
+pub enum RandomInitControlOutcome {
+    Unavailable { reason: String },
+    Evaluated(LatentProbeReport),
+}
+
+/// Enforce `worker.supports_random_init` presence in manifest (`FROB-REF-512` if absent) and evaluate random-init control (`UWM-02` §2a).
+#[allow(clippy::too_many_arguments)]
+pub fn evaluate_random_init_control(
+    facts: &ReleaseFacts,
+    layer_name: &str,
+    variable_name: &str,
+    unit: &str,
+    random_train: &[GroupedProbeSample],
+    random_test: &[GroupedProbeSample],
+    key: GroupSplitKey,
+    alphas: &[f64],
+) -> Result<RandomInitControlOutcome, WorldModelError> {
+    let _ = facts.require("worker.supports_random_init")?;
+    if !facts.supports_random_init.unwrap_or(false) {
+        return Ok(RandomInitControlOutcome::Unavailable {
+            reason: "random-init control unavailable: manifest worker.supports_random_init = false"
+                .to_owned(),
+        });
+    }
+    let rep = fit_grouped_ridge(
+        layer_name,
+        variable_name,
+        unit,
+        random_train,
+        random_test,
+        key,
+        alphas,
+    )?;
+    Ok(RandomInitControlOutcome::Evaluated(rep))
+}
+
+/// Lineage & held-out hygiene verdict for a probe run (`UWM-02` §2).
+#[derive(Debug, Clone, PartialEq)]
+pub struct LineageHygieneOutcome {
+    pub notes: Vec<String>,
+    pub eligible_heldout_samples: Vec<GroupedProbeSample>,
+    pub status: String,
+}
+
+/// Apply manifest lineage notes (`head-supervised: decodability is not emergent`) and fail-closed
+/// example-clip exclusion (`not-run: no-held-out-clips` when zero held-out clips remain) (`UWM-02` §2).
+pub fn apply_lineage_and_heldout_hygiene(
+    facts: &ReleaseFacts,
+    variable_name: &str,
+    samples: &[GroupedProbeSample],
+) -> Result<LineageHygieneOutcome, WorldModelError> {
+    let _ = facts.require("lineage.backbone_cotrained_with_heads")?;
+    let _ = facts.require("lineage.example_clips_in_training")?;
+
+    let mut notes = Vec::new();
+    let var_low = variable_name.to_ascii_lowercase();
+    let head_match = facts.cotrained_heads.iter().any(|h| {
+        let hl = h.to_ascii_lowercase();
+        hl == var_low
+            || (var_low == "v" && hl.contains("speed"))
+            || (var_low == "speed" && hl.contains("speed"))
+            || (var_low == "psi_dot" && (hl.contains("pose") || hl.contains("trajectory")))
+    });
+    if facts.backbone_cotrained_fail_closed() || head_match {
+        notes.push(format!(
+            "{variable_name}: head-supervised: decodability is not emergent"
+        ));
+    }
+
+    let exclude_examples = facts.example_clips_excluded_from_heldout();
+    let eligible: Vec<GroupedProbeSample> = if exclude_examples {
+        samples
+            .iter()
+            .filter(|s| !s.is_released_example_clip)
+            .cloned()
+            .collect()
+    } else {
+        samples.to_vec()
+    };
+
+    let status = if eligible.is_empty() {
+        "not-run: no-held-out-clips".to_owned()
+    } else {
+        "ready".to_owned()
+    };
+    Ok(LineageHygieneOutcome {
+        notes,
+        eligible_heldout_samples: eligible,
+        status,
+    })
+}
+
+/// Held-out Tail Hypothesis T1 Procrustes equivariance report (`UWM-02` §1).
+#[derive(Debug, Clone, PartialEq)]
+pub struct HeldOutYawEquivarianceReport {
+    pub layer_name: String,
+    pub yaw_delta_deg: f64,
+    pub projected_rank_k: usize,
+    pub unprojected_train_residual: f64,
+    pub unprojected_held_out_residual: f64,
+    pub normalized_residual: f64,
+    pub verdict: TailHypothesisVerdict,
+}
+
+/// Held-out Tail Hypothesis T1 yaw Procrustes evaluation (`UWM-02` §1).
+///
+/// Projects onto the top `k <= max(1, N_train / 10)` principal directions computed strictly on
+/// train groups, fits orthogonal Procrustes `R_delta` strictly on train groups, and scores the
+/// normalized equivariance residual strictly on held-out groups (preventing `N < d` interpolation).
+pub fn evaluate_yaw_equivariance_t1_heldout(
+    layer_name: impl Into<String>,
+    yaw_delta_deg: f64,
+    z_nom_train: &Matrix,
+    z_yaw_train: &Matrix,
+    z_nom_test: &Matrix,
+    z_yaw_test: &Matrix,
+) -> Result<HeldOutYawEquivarianceReport, WorldModelError> {
+    if !yaw_delta_deg.is_finite() {
+        return Err(WorldModelError::ProbeInput {
+            detail: "yaw_delta_deg must be finite".to_owned(),
+        });
+    }
+    let d = z_nom_train.rows;
+    let n_train = z_nom_train.cols;
+    let n_test = z_nom_test.cols;
+    if d == 0
+        || n_train == 0
+        || n_test == 0
+        || z_yaw_train.rows != d
+        || z_yaw_train.cols != n_train
+        || z_nom_test.rows != d
+        || z_yaw_test.rows != d
+        || z_yaw_test.cols != n_test
+    {
+        return Err(WorldModelError::ProbeInput {
+            detail: "T1 held-out matrices must share latent dim d and matching train/test counts"
+                .to_owned(),
+        });
+    }
+
+    // 1. Diagnostic unprojected fit on train (logged only, NEVER used for verdict).
+    // `fit_procrustes_intertwiner` expects N x d row-stacked matrices and returns d x d `r_flip`
+    // such that `r_flip * z_col ≈ z_yaw_col`.
+    let z_nom_train_row = z_nom_train.transpose();
+    let z_yaw_train_row = z_yaw_train.transpose();
+    let unproj_fit =
+        fit_procrustes_intertwiner(&z_nom_train_row, &z_yaw_train_row).map_err(|e| {
+            WorldModelError::ProbeInput {
+                detail: format!("unprojected T1 Procrustes failed: {e}"),
+            }
+        })?;
+    let unproj_train_res = unproj_fit.equivariance_defect;
+    let unproj_pred_te =
+        unproj_fit
+            .r_flip
+            .matmul(z_nom_test)
+            .map_err(|e| WorldModelError::ProbeInput {
+                detail: format!("unprojected T1 test matmul failed: {e}"),
+            })?;
+    let unproj_diff_te =
+        unproj_pred_te
+            .sub(z_yaw_test)
+            .map_err(|e| WorldModelError::ProbeInput {
+                detail: format!("unprojected T1 test diff failed: {e}"),
+            })?;
+    let denom_full = z_yaw_test.frobenius_norm().max(1e-12);
+    let unproj_test_res = unproj_diff_te.frobenius_norm() / denom_full;
+
+    // 2. Train-only PCA projection onto top k <= max(1, N_train / 10) directions.
+    let svd = thin_svd(z_nom_train).map_err(|e| WorldModelError::ProbeInput {
+        detail: format!("T1 train PCA SVD failed: {e}"),
+    })?;
+    let k = (n_train / 10).clamp(1, d.min(svd.u.cols));
+    let mut uk_data = Vec::with_capacity(d * k);
+    for r in 0..d {
+        for c in 0..k {
+            uk_data.push(svd.u.get(r, c));
+        }
+    }
+    let uk = Matrix::from_vec(d, k, uk_data).map_err(|e| WorldModelError::ProbeInput {
+        detail: format!("T1 projection matrix build failed: {e}"),
+    })?;
+    let uk_t = uk.transpose();
+    let p_nom_tr = uk_t
+        .matmul(z_nom_train)
+        .map_err(|e| WorldModelError::ProbeInput {
+            detail: e.to_string(),
+        })?;
+    let p_yaw_tr = uk_t
+        .matmul(z_yaw_train)
+        .map_err(|e| WorldModelError::ProbeInput {
+            detail: e.to_string(),
+        })?;
+    let p_nom_te = uk_t
+        .matmul(z_nom_test)
+        .map_err(|e| WorldModelError::ProbeInput {
+            detail: e.to_string(),
+        })?;
+    let p_yaw_te = uk_t
+        .matmul(z_yaw_test)
+        .map_err(|e| WorldModelError::ProbeInput {
+            detail: e.to_string(),
+        })?;
+
+    let p_nom_tr_row = p_nom_tr.transpose();
+    let p_yaw_tr_row = p_yaw_tr.transpose();
+    let proj_fit = fit_procrustes_intertwiner(&p_nom_tr_row, &p_yaw_tr_row).map_err(|e| {
+        WorldModelError::ProbeInput {
+            detail: format!("projected T1 Procrustes failed: {e}"),
+        }
+    })?;
+    let pred_te = proj_fit
+        .r_flip
+        .matmul(&p_nom_te)
+        .map_err(|e| WorldModelError::ProbeInput {
+            detail: e.to_string(),
+        })?;
+    let diff_te = pred_te
+        .sub(&p_yaw_te)
+        .map_err(|e| WorldModelError::ProbeInput {
+            detail: e.to_string(),
+        })?;
+    let denom_te = p_yaw_te.frobenius_norm().max(1e-12);
+    let held_out_res = diff_te.frobenius_norm() / denom_te;
+
+    let verdict = if held_out_res < 0.05 {
+        TailHypothesisVerdict::Promote
+    } else if held_out_res <= 0.25 {
+        TailHypothesisVerdict::Indeterminate
+    } else {
+        TailHypothesisVerdict::Retire
+    };
+
+    Ok(HeldOutYawEquivarianceReport {
+        layer_name: layer_name.into(),
+        yaw_delta_deg,
+        projected_rank_k: k,
+        unprojected_train_residual: unproj_train_res,
+        unprojected_held_out_residual: unproj_test_res,
+        normalized_residual: held_out_res,
+        verdict,
+    })
+}
+
+/// Parsed frozen protocol settings from `docs/pilots/PILOT-WMPROBE-01.md` (`UWM-02` §3).
+#[derive(Debug, Clone, PartialEq)]
+pub struct FrozenProbeProtocol {
+    pub pilot_id: String,
+    pub protocol_blake3: String,
+    pub split_by: GroupSplitKey,
+    pub label_timing: LabelTiming,
+    pub interpolation: LabelInterpolation,
+    pub alphas: Vec<f64>,
+    pub bootstrap_b: usize,
+    pub bootstrap_seed: u64,
+    pub shuffle_seed: u64,
+    pub stride_band: (f64, f64),
+    pub min_shuffle_drop: f64,
+}
+
+/// Parse the frozen TOML settings block from a Markdown protocol document and compute its BLAKE3 digest.
+pub fn parse_frozen_probe_protocol(bytes: &[u8]) -> Result<FrozenProbeProtocol, WorldModelError> {
+    let digest = frob_core::id::hash_blob(bytes).to_hex();
+    let text = std::str::from_utf8(bytes).map_err(|e| WorldModelError::ManifestCorrupt {
+        detail: format!("protocol file is not UTF-8: {e}"),
+    })?;
+    let start_marker = "```toml\n";
+    let start = text
+        .find(start_marker)
+        .ok_or_else(|| WorldModelError::ManifestCorrupt {
+            detail: "protocol file missing fenced ```toml block".to_owned(),
+        })?
+        + start_marker.len();
+    let end = text[start..]
+        .find("\n```")
+        .ok_or_else(|| WorldModelError::ManifestCorrupt {
+            detail: "protocol file unterminated ```toml block".to_owned(),
+        })?
+        + start;
+    let tbl = toml::parse(&text.as_bytes()[start..end]).map_err(|e| {
+        WorldModelError::ManifestCorrupt {
+            detail: format!("invalid protocol TOML block: {e}"),
+        }
+    })?;
+    let get_str = |k: &str| -> Result<String, WorldModelError> {
+        match tbl.get(k) {
+            Some(toml::Value::Str(s)) => Ok(s.clone()),
+            _ => Err(WorldModelError::ManifestCorrupt {
+                detail: format!("protocol missing string `{k}`"),
+            }),
+        }
+    };
+    let get_int = |k: &str| -> Result<i64, WorldModelError> {
+        match tbl.get(k) {
+            Some(toml::Value::Int(i)) => Ok(*i),
+            _ => Err(WorldModelError::ManifestCorrupt {
+                detail: format!("protocol missing integer `{k}`"),
+            }),
+        }
+    };
+    let get_dec = |k: &str| -> Result<f64, WorldModelError> {
+        let s = get_str(k)?;
+        s.parse::<f64>()
+            .map_err(|e| WorldModelError::ManifestCorrupt {
+                detail: format!("protocol invalid decimal `{k}`: {e}"),
+            })
+    };
+
+    let pilot_id = get_str("pilot_id")?;
+    let split_by = GroupSplitKey::parse(&get_str("split_by")?)?;
+    let timing_spec = LabelTimingSpec::parse(
+        Some(&get_str("label_timing")?),
+        Some(&get_str("interpolation")?),
+        1.0,
+    )?;
+    let alphas_raw = match tbl.get("alphas") {
+        Some(toml::Value::Array(arr)) => arr,
+        _ => {
+            return Err(WorldModelError::ManifestCorrupt {
+                detail: "protocol missing `alphas` array".to_owned(),
+            });
+        }
+    };
+    let mut alphas = Vec::with_capacity(alphas_raw.len());
+    for sp in alphas_raw {
+        match &sp.value {
+            toml::Value::Str(s) => {
+                let a: f64 = s.parse().map_err(|e| WorldModelError::ManifestCorrupt {
+                    detail: format!("invalid alpha `{s}`: {e}"),
+                })?;
+                alphas.push(a);
+            }
+            toml::Value::Int(i) => alphas.push(*i as f64),
+            _ => {
+                return Err(WorldModelError::ManifestCorrupt {
+                    detail: "protocol `alphas` must be decimal strings or ints".to_owned(),
+                });
+            }
+        }
+    }
+    let bootstrap_b =
+        usize::try_from(get_int("bootstrap_b")?).map_err(|_| WorldModelError::ManifestCorrupt {
+            detail: "invalid bootstrap_b".to_owned(),
+        })?;
+    let bootstrap_seed = u64::try_from(get_int("bootstrap_seed")?).map_err(|_| {
+        WorldModelError::ManifestCorrupt {
+            detail: "invalid bootstrap_seed".to_owned(),
+        }
+    })?;
+    let shuffle_seed =
+        u64::try_from(get_int("shuffle_seed")?).map_err(|_| WorldModelError::ManifestCorrupt {
+            detail: "invalid shuffle_seed".to_owned(),
+        })?;
+    let stride_lo = get_dec("stride_ratio_min")?;
+    let stride_hi = get_dec("stride_ratio_max")?;
+    let min_shuffle_drop = get_dec("shuffle_drop_min")?;
+
+    Ok(FrozenProbeProtocol {
+        pilot_id,
+        protocol_blake3: format!("blake3:{digest}"),
+        split_by,
+        label_timing: timing_spec.timing,
+        interpolation: timing_spec.interpolation,
+        alphas,
+        bootstrap_b,
+        bootstrap_seed,
+        shuffle_seed,
+        stride_band: (stride_lo, stride_hi),
+        min_shuffle_drop,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -483,5 +2142,570 @@ mod tests {
                 report.intercept
             );
         }
+    }
+
+    #[test]
+    fn probe_clip_group_split_prevents_temporal_leakage() {
+        let mut samples = Vec::new();
+        for c in 0..16 {
+            for k in 0..4 {
+                let x = (c as f64) * 0.5 + (k as f64) * 0.05;
+                samples.push(ProbeSample {
+                    clip_id: format!("clip-{c:02}"),
+                    latent: vec![x, x * 0.5 + 1.0],
+                    target: 2.0 * x + 1.0,
+                });
+            }
+        }
+        let (train, test) = split_samples_by_clip(&samples, 0.25).unwrap();
+        let tr: BTreeSet<String> = train.iter().map(|s| s.clip_id.clone()).collect();
+        let te: BTreeSet<String> = test.iter().map(|s| s.clip_id.clone()).collect();
+        assert!(tr.is_disjoint(&te));
+        let mut leaked = test.clone();
+        leaked[0].clip_id = train[0].clip_id.clone();
+        let err = fit_clip_grouped_ridge("l0", "v", "m/s", &train, &leaked, DEFAULT_RIDGE_ALPHAS)
+            .unwrap_err();
+        assert_eq!(err.refusal_code(), "FROB-REF-512");
+        assert!(matches!(err, WorldModelError::ProbeLeakage { .. }));
+    }
+
+    #[test]
+    fn probe_group_split_by_drive_device_geocell() {
+        let mut samples = Vec::new();
+        for d in 0..8 {
+            for c in 0..2 {
+                let x = (d as f64) + 0.1 * (c as f64);
+                samples.push(GroupedProbeSample {
+                    clip_id: format!("d{d}-c{c}"),
+                    drive_id: format!("drive-{d}"),
+                    device_id: format!("dev-{}", d % 4),
+                    geo_cell_id: format!("cell-{}", d % 4),
+                    is_released_example_clip: false,
+                    latent: vec![x, x * 0.3],
+                    target: 1.5 * x + 2.0,
+                });
+            }
+        }
+        for key in [
+            GroupSplitKey::Drive,
+            GroupSplitKey::Device,
+            GroupSplitKey::GeoCell,
+        ] {
+            let (tr, te) = split_grouped_samples(&samples, key, 0.25).unwrap();
+            let tr_g: BTreeSet<&str> = tr.iter().map(|s| s.group_id(key)).collect();
+            let te_g: BTreeSet<&str> = te.iter().map(|s| s.group_id(key)).collect();
+            assert!(tr_g.is_disjoint(&te_g), "leakage for key {key:?}");
+            // Planted shared group refused with FROB-REF-512.
+            let mut bad_te = te.clone();
+            bad_te[0] = tr[0].clone();
+            let err = fit_grouped_ridge("l0", "v", "m/s", &tr, &bad_te, key, DEFAULT_RIDGE_ALPHAS)
+                .unwrap_err();
+            assert_eq!(err.refusal_code(), "FROB-REF-512");
+        }
+    }
+
+    #[test]
+    fn probe_shuffled_target_control_stays_near_zero() {
+        let mut samples = Vec::new();
+        for c in 0..50 {
+            for k in 0..4 {
+                let x0 = ((c as f64) * 0.3 - 7.0) + (k as f64) * 0.04;
+                let x1 = ((c as f64) * 0.9).sin() + (k as f64) * 0.05;
+                samples.push(ProbeSample {
+                    clip_id: format!("clip-{c:03}"),
+                    latent: vec![x0, x1, x0 * 0.2 - x1 * 0.3],
+                    target: 4.0 * x0 - 2.0 * x1 + 5.0,
+                });
+            }
+        }
+        assert_eq!(samples.len(), 200);
+        let (tr, te) = split_samples_by_clip(&samples, 0.25).unwrap();
+        let rep = fit_clip_grouped_ridge("l0", "v", "m/s", &tr, &te, DEFAULT_RIDGE_ALPHAS).unwrap();
+        assert!(rep.held_out_r2 > 0.99);
+        assert!(
+            rep.shuffled_control_r2 <= 0.05,
+            "shuffled_control_r2={}",
+            rep.shuffled_control_r2
+        );
+    }
+
+    #[test]
+    fn probe_random_init_control_requires_manifest_field_512() {
+        let mut samples = Vec::new();
+        for d in 0..10 {
+            let x = d as f64;
+            samples.push(GroupedProbeSample {
+                clip_id: format!("c{d}"),
+                drive_id: format!("d{d}"),
+                device_id: format!("dev{d}"),
+                geo_cell_id: format!("g{d}"),
+                is_released_example_clip: false,
+                latent: vec![x, x * 0.5 + 1.0],
+                target: 2.0 * x + 1.0,
+            });
+        }
+        let (tr, te) = split_grouped_samples(&samples, GroupSplitKey::Drive, 0.3).unwrap();
+
+        // 1) Absent worker.supports_random_init -> FROB-REF-512.
+        let empty = ReleaseFacts::default();
+        let err = evaluate_random_init_control(
+            &empty,
+            "l0",
+            "v",
+            "m/s",
+            &tr,
+            &te,
+            GroupSplitKey::Drive,
+            DEFAULT_RIDGE_ALPHAS,
+        )
+        .unwrap_err();
+        assert_eq!(err.refusal_code(), "FROB-REF-512");
+
+        // 2) false -> Unavailable.
+        let mut f_false = ReleaseFacts {
+            supports_random_init: Some(false),
+            ..ReleaseFacts::default()
+        };
+        f_false.facts.insert(
+            "worker.supports_random_init".to_owned(),
+            crate::license::FactValue::Bool(false),
+        );
+        let out_false = evaluate_random_init_control(
+            &f_false,
+            "l0",
+            "v",
+            "m/s",
+            &tr,
+            &te,
+            GroupSplitKey::Drive,
+            DEFAULT_RIDGE_ALPHAS,
+        )
+        .unwrap();
+        assert!(matches!(
+            out_false,
+            RandomInitControlOutcome::Unavailable { .. }
+        ));
+
+        // 3) true -> Evaluated through the same split.
+        let mut f_true = ReleaseFacts {
+            supports_random_init: Some(true),
+            ..ReleaseFacts::default()
+        };
+        f_true.facts.insert(
+            "worker.supports_random_init".to_owned(),
+            crate::license::FactValue::Bool(true),
+        );
+        let out_true = evaluate_random_init_control(
+            &f_true,
+            "l0",
+            "v",
+            "m/s",
+            &tr,
+            &te,
+            GroupSplitKey::Drive,
+            DEFAULT_RIDGE_ALPHAS,
+        )
+        .unwrap();
+        assert!(matches!(out_true, RandomInitControlOutcome::Evaluated(_)));
+    }
+
+    #[test]
+    fn probe_baselines_known_answers() {
+        // 1) Constant frames give `diff` features identically 0.0.
+        let w = 32usize;
+        let h = 24usize;
+        let const_frame = vec![0.42_f64; w * h];
+        let diff_zero = extract_frame_diff_features(
+            &[const_frame.clone(), const_frame.clone(), const_frame],
+            w,
+            h,
+        )
+        .unwrap();
+        assert_eq!(diff_zero.len(), 128);
+        assert!(diff_zero.iter().all(|&v| v == 0.0));
+
+        // 2) Smooth texture translated by +2.0 px/frame gives LK flow u = 2.0 +/- 0.05, |div| < 1e-3, |curl| < 1e-3.
+        // Note: I1(x + u, y) = I0(x, y) <=> I1(x, y) = I0(x - 2.0, y).
+        let fw = 64usize;
+        let fh = 48usize;
+        let tex = |x: f64, y: f64| -> f64 {
+            0.5 + 0.25
+                * (2.0 * std::f64::consts::PI * x / 24.0).sin()
+                * (2.0 * std::f64::consts::PI * y / 20.0).cos()
+                + 0.2 * (2.0 * std::f64::consts::PI * (x + 0.7 * y) / 18.0).cos()
+        };
+        let mut fa = Vec::with_capacity(fw * fh);
+        let mut fb = Vec::with_capacity(fw * fh);
+        for y in 0..fh {
+            for x in 0..fw {
+                fa.push(tex(x as f64, y as f64));
+                fb.push(tex((x as f64) - 2.0, y as f64));
+            }
+        }
+        let flow = extract_pyramidal_lk_flow(&fa, &fb, fw, fh).unwrap();
+        assert!(
+            (flow.mean_u_px - 2.0).abs() <= 0.05,
+            "mean_u_px={}",
+            flow.mean_u_px
+        );
+        assert!(flow.mean_v_px.abs() <= 0.05, "mean_v_px={}", flow.mean_v_px);
+        assert!(
+            flow.affine_divergence.abs() < 1e-3,
+            "div={}",
+            flow.affine_divergence
+        );
+        assert!(flow.affine_curl.abs() < 1e-3, "curl={}", flow.affine_curl);
+
+        // 3) Static window gives identical `static-wm` latents for every repeat.
+        let static_win = build_static_wm_window(&[0.2, 0.4, 0.6, 0.8], 16).unwrap();
+        let backend = crate::backend::SyntheticMockWorldModel::new(
+            crate::backend::FrameWindowSpec::nexar_default(),
+            8,
+        );
+        let clip = crate::backend::FrameWindowInput {
+            clip_id: "static-01".to_owned(),
+            scope: DatasetScope::Synthetic,
+            frames: static_win,
+            fps_num: 8,
+            fps_den: 1,
+        };
+        let (_, b1) = crate::backend::WorldModelBackend::infer_window(
+            &backend,
+            &clip,
+            &["pool".to_owned()],
+            42,
+        )
+        .unwrap();
+        let (_, b2) = crate::backend::WorldModelBackend::infer_window(
+            &backend,
+            &clip,
+            &["pool".to_owned()],
+            42,
+        )
+        .unwrap();
+        assert_eq!(
+            b1.unwrap().layers["pool"].data,
+            b2.unwrap().layers["pool"].data
+        );
+
+        // 4) static-pix feature dimension = 32*18 + 24 = 600.
+        let sp = extract_static_pix_features(&fa, fw, fh, 1).unwrap();
+        assert_eq!(sp.len(), 600);
+    }
+
+    #[test]
+    fn probe_delta_r2_paired_bootstrap_interval() {
+        // True signal y = s1 + s2 where Var(s1) = 0.5, Var(s2) = 0.3, Var(noise) = 0.2 ->
+        // best baseline predicts s1 (R^2 ~ 0.5), layer predicts s1 + s2 (R^2 ~ 0.8), planted Delta R^2 ~ 0.3.
+        let mut rng = SplitMix64(12345);
+        let mut normal = || -> f64 {
+            let mut s = 0.0;
+            for _ in 0..12 {
+                s += (rng.next_u64() as f64) / (u64::MAX as f64);
+            }
+            s - 6.0
+        };
+        let mut groups = Vec::new();
+        let mut y_true = Vec::new();
+        let mut base_pred = Vec::new();
+        let mut layer_pred = Vec::new();
+        for g in 0..80 {
+            for _ in 0..4 {
+                let s1 = (0.5_f64).sqrt() * normal();
+                let s2 = (0.3_f64).sqrt() * normal();
+                let eps = (0.2_f64).sqrt() * normal();
+                let y = s1 + s2 + eps;
+                groups.push(format!("g{g:02}"));
+                y_true.push(y);
+                base_pred.push(s1);
+                layer_pred.push(s1 + s2);
+            }
+        }
+        let mut bases = BTreeMap::new();
+        bases.insert("flow".to_owned(), base_pred);
+        let ci1 = paired_group_bootstrap_delta_r2(&groups, &y_true, &layer_pred, &bases, 2000, 42)
+            .unwrap();
+        let ci2 = paired_group_bootstrap_delta_r2(&groups, &y_true, &layer_pred, &bases, 2000, 42)
+            .unwrap();
+        assert_eq!(ci1, ci2, "same seed must produce identical interval");
+        assert!(
+            ci1.ci95_low <= 0.30 && 0.30 <= ci1.ci95_high,
+            "planted Delta R^2 0.30 not in [{}, {}]",
+            ci1.ci95_low,
+            ci1.ci95_high
+        );
+    }
+
+    #[test]
+    fn probe_temporal_metamorphic_classifies_temporal_vs_context() {
+        let val_true: Vec<f64> = (1..=20).map(|i| i as f64).collect();
+        // Ridge shrinkage example: uncalibrated prediction = 2.0 + 0.8 * v.
+        let val_pred: Vec<f64> = val_true.iter().map(|&v| 2.0 + 0.8 * v).collect();
+        let test_true: Vec<f64> = (3..=10).map(|i| i as f64).collect();
+        let test_w1: Vec<f64> = test_true.iter().map(|&v| 2.0 + 0.8 * v).collect();
+        // Temporal backend: stride 2 doubles displacement -> 2.0 + 0.8 * (2*v); shuffle destroys temporal order.
+        let test_w2_temp: Vec<f64> = test_true.iter().map(|&v| 2.0 + 0.8 * (2.0 * v)).collect();
+        let test_sh_temp: Vec<f64> = test_true.iter().rev().map(|&v| 2.0 + 0.8 * v).collect();
+
+        let rep_temp = evaluate_temporal_metamorphic(
+            &val_true,
+            &val_pred,
+            &test_true,
+            &test_w1,
+            &test_w2_temp,
+            &test_sh_temp,
+            2.0,
+            20.0,
+            (1.5, 2.5),
+            0.5,
+        )
+        .unwrap();
+        assert_eq!(rep_temp.reading, TemporalMetamorphicReading::Temporal);
+        assert!(
+            (rep_temp.rho_stride - 2.0).abs() < 1e-9,
+            "rho_stride={}",
+            rep_temp.rho_stride
+        );
+        assert!(
+            rep_temp.shuffle_drop >= 0.9,
+            "shuffle_drop={}",
+            rep_temp.shuffle_drop
+        );
+
+        // Scene-context backend: static appearance ignores stride and frame permutation.
+        let rep_ctx = evaluate_temporal_metamorphic(
+            &val_true,
+            &val_pred,
+            &test_true,
+            &test_w1,
+            &test_w1,
+            &test_w1,
+            2.0,
+            20.0,
+            (1.5, 2.5),
+            0.5,
+        )
+        .unwrap();
+        assert_eq!(rep_ctx.reading, TemporalMetamorphicReading::SceneContext);
+        assert!((rep_ctx.rho_stride - 1.0).abs() < 1e-9);
+        assert!(rep_ctx.shuffle_drop.abs() < 1e-9);
+    }
+
+    #[test]
+    fn probe_noise_ceiling_reliability_known_answer() {
+        // Exact balanced construction with Var(y)=4, Var(eps_a)=Var(eps_b)=1, Cov(y,eps)=Cov(eps_a,eps_b)=0:
+        // y in {-2, +2} x eps_a in {-1, +1} x eps_b in {-1, +1} (8 points).
+        let mut sa = Vec::new();
+        let mut sb = Vec::new();
+        for &y in &[-2.0_f64, 2.0] {
+            for &ea in &[-1.0_f64, 1.0] {
+                for &eb in &[-1.0_f64, 1.0] {
+                    sa.push(y + ea);
+                    sb.push(y + eb);
+                }
+            }
+        }
+        let res = estimate_noise_ceiling("open-highway", &sa, &sb, false, None).unwrap();
+        match res {
+            NoiseCeilingResult::Valid {
+                reliability_r2_ceiling,
+                ..
+            } => assert!(
+                (reliability_r2_ceiling - 0.8).abs() < 1e-12,
+                "got {reliability_r2_ceiling}"
+            ),
+            other => panic!("expected Valid noise ceiling, got {other:?}"),
+        }
+
+        let inv = estimate_noise_ceiling(
+            "urban-canyon",
+            &sa,
+            &sb,
+            true,
+            Some("GPS multipath correlates with urban canyon"),
+        )
+        .unwrap();
+        assert!(matches!(inv, NoiseCeilingResult::CeilingInvalid { .. }));
+    }
+
+    #[test]
+    fn probe_label_timing_window_mean_vs_last_frame() {
+        // 1 Hz linear speed ramp from 10 to 12 m/s over 2 s.
+        let times = [0.0, 1.0, 2.0];
+        let speeds = [10.0, 11.0, 12.0];
+        let spec_last = LabelTimingSpec::parse(Some("last-frame"), Some("linear"), 1.0).unwrap();
+        let spec_mean = LabelTimingSpec::parse(Some("window-mean"), Some("linear"), 1.0).unwrap();
+        let v_last = compute_window_label(&times, &speeds, 0.0, 2.0, spec_last).unwrap();
+        let v_mean = compute_window_label(&times, &speeds, 0.0, 2.0, spec_mean).unwrap();
+        assert!((v_last - 12.0).abs() < 1e-12, "last-frame={v_last}");
+        assert!((v_mean - 11.0).abs() < 1e-12, "window-mean={v_mean}");
+
+        // Missing `timing` refused with FROB-REF-512.
+        let err = LabelTimingSpec::parse(None, Some("linear"), 1.0).unwrap_err();
+        assert_eq!(err.refusal_code(), "FROB-REF-512");
+    }
+
+    #[test]
+    fn probe_layer_chosen_on_validation_not_test() {
+        let layers = vec![
+            "layer.0".to_owned(),
+            "layer.1".to_owned(),
+            "layer.2".to_owned(),
+            "layer.3".to_owned(),
+        ];
+        // Validation prefers layer.1 (0.91), whereas test happens to score layer.3 slightly higher.
+        let val_r2 = vec![0.40, 0.91, 0.72, 0.65];
+        let mut groups = Vec::new();
+        let mut y = Vec::new();
+        let mut p0 = Vec::new();
+        let mut p1 = Vec::new();
+        let mut p2 = Vec::new();
+        let mut p3 = Vec::new();
+        let mut b0 = Vec::new();
+        for g in 0..40 {
+            let v = (g as f64) * 0.5 - 10.0;
+            let sign = if g % 2 == 0 { 1.0 } else { -1.0 };
+            groups.push(format!("g{g:02}"));
+            y.push(v);
+            b0.push(0.4 * v + 1.5 * sign);
+            p0.push(0.5 * v + 1.2 * sign);
+            p1.push(0.85 * v + 0.5 * sign);
+            p2.push(0.78 * v + 0.7 * sign);
+            p3.push(0.95 * v + 0.2 * sign);
+        }
+        let mut bases = BTreeMap::new();
+        bases.insert("static-pix".to_owned(), b0);
+        let sel = select_validation_layer_and_simultaneous_ci(
+            &layers,
+            &val_r2,
+            &groups,
+            &y,
+            &[p0, p1, p2, p3],
+            &bases,
+            1000,
+            42,
+        )
+        .unwrap();
+        assert_eq!(sel.chosen_layer, "layer.1");
+        // Simultaneous 95% intervals must be at least as wide as pointwise 95% intervals on every layer.
+        for entry in &sel.profile {
+            let pw_w = entry.pointwise_ci95.1 - entry.pointwise_ci95.0;
+            let sim_w = entry.simultaneous_ci95.1 - entry.simultaneous_ci95.0;
+            assert!(
+                sim_w >= pw_w - 1e-12,
+                "layer {}: sim_w={sim_w} < pw_w={pw_w}",
+                entry.layer_name
+            );
+        }
+    }
+
+    #[test]
+    fn probe_synthetic_only_targets_refused_on_real_set_512() {
+        let err = validate_target_for_scope("mu", &DatasetScope::Public).unwrap_err();
+        assert_eq!(err.refusal_code(), "FROB-REF-512");
+        assert!(err.to_string().contains("/targets/mu"));
+        assert!(
+            validate_target_for_scope("ttc", &DatasetScope::Private("dashcam".to_owned())).is_err()
+        );
+        assert!(validate_target_for_scope("mu", &DatasetScope::Synthetic).is_ok());
+        assert!(validate_target_for_scope("v", &DatasetScope::Public).is_ok());
+    }
+
+    #[test]
+    fn probe_lineage_notes_and_heldout_exclusion() {
+        let mut rf = ReleaseFacts {
+            backbone_cotrained_with_heads: Some(crate::license::TriState::Unknown),
+            example_clips_in_training: Some(crate::license::TriState::Yes),
+            ..ReleaseFacts::default()
+        };
+        rf.facts.insert(
+            "lineage.backbone_cotrained_with_heads".to_owned(),
+            crate::license::FactValue::Str("unknown".to_owned()),
+        );
+        rf.facts.insert(
+            "lineage.example_clips_in_training".to_owned(),
+            crate::license::FactValue::Str("yes".to_owned()),
+        );
+
+        let only_examples = vec![GroupedProbeSample {
+            clip_id: "ex-0".to_owned(),
+            drive_id: "d0".to_owned(),
+            device_id: "dev0".to_owned(),
+            geo_cell_id: "g0".to_owned(),
+            is_released_example_clip: true,
+            latent: vec![1.0, 2.0],
+            target: 5.0,
+        }];
+        let out = apply_lineage_and_heldout_hygiene(&rf, "v", &only_examples).unwrap();
+        assert!(out.notes.iter().any(|n| n.contains("head-supervised")));
+        assert!(out.eligible_heldout_samples.is_empty());
+        assert_eq!(out.status, "not-run: no-held-out-clips");
+
+        // Also check example_clips_in_training = "unknown" is fail-closed.
+        rf.example_clips_in_training = Some(crate::license::TriState::Unknown);
+        let out_unk = apply_lineage_and_heldout_hygiene(&rf, "v", &only_examples).unwrap();
+        assert!(out_unk.eligible_heldout_samples.is_empty());
+        assert_eq!(out_unk.status, "not-run: no-held-out-clips");
+    }
+
+    #[test]
+    fn probe_t1_heldout_procrustes_not_overfit() {
+        // 1) Overfit trap: N = 40 < d = 64 independent random Gaussian pairs.
+        let d = 64usize;
+        let n_tr = 40usize;
+        let n_te = 40usize;
+        let mut rng = SplitMix64(999);
+        let mut rand_mat = |rows: usize, cols: usize| -> Matrix {
+            let mut data = Vec::with_capacity(rows * cols);
+            for _ in 0..(rows * cols) {
+                let mut s = 0.0;
+                for _ in 0..6 {
+                    s += (rng.next_u64() as f64) / (u64::MAX as f64);
+                }
+                data.push(s - 3.0);
+            }
+            Matrix::from_vec(rows, cols, data).unwrap()
+        };
+        let z_nom_tr = rand_mat(d, n_tr);
+        let z_yaw_tr = rand_mat(d, n_tr);
+        let z_nom_te = rand_mat(d, n_te);
+        let z_yaw_te = rand_mat(d, n_te);
+
+        let rep = evaluate_yaw_equivariance_t1_heldout(
+            "pool", 5.0, &z_nom_tr, &z_yaw_tr, &z_nom_te, &z_yaw_te,
+        )
+        .unwrap();
+        assert!(
+            rep.projected_rank_k <= n_tr / 10,
+            "k={} > N_train/10",
+            rep.projected_rank_k
+        );
+        assert!(
+            rep.unprojected_train_residual < 0.5 * rep.unprojected_held_out_residual,
+            "expected overfit train residual ({}) < 0.5 * held-out ({})",
+            rep.unprojected_train_residual,
+            rep.unprojected_held_out_residual
+        );
+        assert!(
+            rep.normalized_residual > 0.25,
+            "held-out residual={}",
+            rep.normalized_residual
+        );
+        assert_eq!(rep.verdict, TailHypothesisVerdict::Retire);
+
+        // 2) Planted exact SO(2) rotation on 2D latents (N_train = 40 -> k = 2 = d) reads Promote.
+        let theta = 5.0_f64.to_radians();
+        let (c, s) = (theta.cos(), theta.sin());
+        let r_true = Matrix::from_vec(2, 2, vec![c, -s, s, c]).unwrap();
+        let p_nom_tr = rand_mat(2, 40);
+        let p_yaw_tr = r_true.matmul(&p_nom_tr).unwrap();
+        let p_nom_te = rand_mat(2, 20);
+        let p_yaw_te = r_true.matmul(&p_nom_te).unwrap();
+        let rep_ok = evaluate_yaw_equivariance_t1_heldout(
+            "pool", 5.0, &p_nom_tr, &p_yaw_tr, &p_nom_te, &p_yaw_te,
+        )
+        .unwrap();
+        assert_eq!(rep_ok.verdict, TailHypothesisVerdict::Promote);
+        assert!(rep_ok.normalized_residual < 1e-10);
     }
 }

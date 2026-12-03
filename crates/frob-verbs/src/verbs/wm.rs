@@ -28,14 +28,17 @@ use frob_worldmodel::domain_gap::evaluate_domain_gap;
 use frob_worldmodel::refine::{HeadRefineRequest, run_decode_check, run_head_refine};
 use frob_worldmodel::{
     CandidateTrajectory, DEFAULT_ADMITTED_LICENSES, DEFAULT_RIDGE_ALPHAS, DatasetScope,
-    FrameWindowInput, FrameWindowSpec, LatentProbeReport, MAX_ARRAY_BYTES, PadPolicy,
+    ExportDoorOptions, ExportPilotSummary, FrameWindowInput, FrameWindowSpec, GroupSplitKey,
+    GroupedProbeSample, LabelTimingSpec, LatentProbeReport, MAX_ARRAY_BYTES, PadPolicy,
     PartnerAuditBundleInput, PhysicsLawfulnessScore, ProbeSample, RenderAssetRecord,
     RenderFrameLabel, RenderSetRecord, RendererIdentity, STANDARD_GRAVITY_MPS2,
-    SubprocessWorkerConfig, SubprocessWorldModel, SyntheticMockWorldModel, TrajectoryPoint,
-    VehicleKinematics, WmDeterminism, WorldModelBackend, WorldModelError,
-    build_partner_audit_bundle, check_renderset, evaluate_suite, fit_clip_grouped_ridge,
-    load_and_verify_bundle, load_scenario_suite, split_samples_by_clip, verify_describe_handshake,
-    write_bundle_to_dir,
+    SubprocessWorkerConfig, SubprocessWorldModel, SyntheticMockWorldModel,
+    TemporalMetamorphicReading, TrajectoryPoint, VehicleKinematics, WmDeterminism,
+    WorldModelBackend, WorldModelError, build_partner_audit_bundle_with_options, check_renderset,
+    evaluate_suite, evaluate_temporal_metamorphic, fit_clip_grouped_ridge, fit_grouped_ridge,
+    load_and_verify_bundle, load_scenario_suite, parse_frozen_probe_protocol,
+    split_grouped_samples, split_samples_by_clip, validate_target_for_scope,
+    verify_describe_handshake, write_bundle_to_dir,
 };
 
 use crate::dispatch::{
@@ -778,6 +781,63 @@ fn audit_physics(
     completed_envelope("wm.audit-physics", &body, DetClass::D0Exact)
 }
 
+fn parse_grouped_probe_samples(items: &[Tree]) -> Result<Vec<GroupedProbeSample>, HandlerFault> {
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        let clip_id = item
+            .get("clip_id")
+            .and_then(Tree::as_str)
+            .ok_or_else(|| bad_arg("cache", "sample missing `clip_id`"))?
+            .to_owned();
+        let drive_id = item
+            .get("drive_id")
+            .and_then(Tree::as_str)
+            .unwrap_or(&clip_id)
+            .to_owned();
+        let device_id = item
+            .get("device_id")
+            .and_then(Tree::as_str)
+            .unwrap_or(&drive_id)
+            .to_owned();
+        let geo_cell_id = item
+            .get("geo_cell_id")
+            .and_then(Tree::as_str)
+            .unwrap_or(&drive_id)
+            .to_owned();
+        let is_released_example_clip = item
+            .get("is_released_example_clip")
+            .and_then(Tree::as_bool)
+            .unwrap_or(false);
+        let target = item
+            .get("target")
+            .and_then(Tree::as_f64)
+            .filter(|v| v.is_finite())
+            .ok_or_else(|| bad_arg("cache", "sample missing finite `target`"))?;
+        let lat_arr = item
+            .get("latent")
+            .and_then(Tree::as_array)
+            .ok_or_else(|| bad_arg("cache", "sample missing `latent` array"))?;
+        let mut latent = Vec::with_capacity(lat_arr.len());
+        for v in lat_arr {
+            latent.push(
+                v.as_f64()
+                    .filter(|x| x.is_finite())
+                    .ok_or_else(|| bad_arg("cache", "non-finite latent value"))?,
+            );
+        }
+        out.push(GroupedProbeSample {
+            clip_id,
+            drive_id,
+            device_id,
+            geo_cell_id,
+            is_released_example_clip,
+            latent,
+            target,
+        });
+    }
+    Ok(out)
+}
+
 fn probe_latent(
     cx: &DispatchCx,
     req: &ResolvedRequest,
@@ -959,52 +1019,165 @@ fn probe_latent(
     if mode != "decode" {
         return Err(bad_arg("mode", "expected decode, causal, or domain-gap"));
     }
+    let protocol = if let Some(proto_path) = req.args.get("protocol").and_then(Tree::as_str) {
+        let proto_bytes = fs::read(proto_path)
+            .map_err(|e| bad_arg("protocol", &format!("cannot read `{proto_path}`: {e}")))?;
+        Some(parse_frozen_probe_protocol(&proto_bytes).map_err(wm_fault)?)
+    } else {
+        None
+    };
+    let split_key = if let Some(raw_sb) = req.args.get("split_by").and_then(Tree::as_str) {
+        GroupSplitKey::parse(raw_sb).map_err(wm_fault)?
+    } else if let Some(ref proto) = protocol {
+        proto.split_by
+    } else {
+        GroupSplitKey::Clip
+    };
     let layer = doc
         .get("layer")
         .and_then(Tree::as_str)
         .unwrap_or("blocks.11");
-    let variable = doc
-        .get("variable")
+    let variable = req
+        .args
+        .get("targets")
         .and_then(Tree::as_str)
+        .and_then(|s| s.split(',').next().map(str::trim))
+        .filter(|s| !s.is_empty())
+        .or_else(|| doc.get("variable").and_then(Tree::as_str))
         .unwrap_or("speed");
     let unit = doc.get("unit").and_then(Tree::as_str).unwrap_or("m/s");
-    let raw_samples = doc
-        .get("samples")
-        .and_then(Tree::as_array)
-        .ok_or_else(|| bad_arg("cache", "missing `samples` array"))?;
-    let mut samples = Vec::with_capacity(raw_samples.len());
-    for item in raw_samples {
-        let clip_id = item
-            .get("clip_id")
-            .and_then(Tree::as_str)
-            .ok_or_else(|| bad_arg("cache", "sample missing `clip_id`"))?
-            .to_owned();
-        let target = item
-            .get("target")
-            .and_then(Tree::as_f64)
-            .filter(|v| v.is_finite())
-            .ok_or_else(|| bad_arg("cache", "sample missing finite `target`"))?;
-        let lat_arr = item
-            .get("latent")
-            .and_then(Tree::as_array)
-            .ok_or_else(|| bad_arg("cache", "sample missing `latent` array"))?;
-        let mut latent = Vec::with_capacity(lat_arr.len());
-        for v in lat_arr {
-            latent.push(
-                v.as_f64()
-                    .filter(|x| x.is_finite())
-                    .ok_or_else(|| bad_arg("cache", "non-finite latent value"))?,
-            );
-        }
-        samples.push(ProbeSample {
-            clip_id,
-            latent,
-            target,
-        });
+    let scope_raw = doc
+        .get("dataset_scope")
+        .and_then(Tree::as_str)
+        .unwrap_or("synthetic");
+    let scope = DatasetScope::parse(scope_raw).map_err(wm_fault)?;
+    validate_target_for_scope(variable, &scope).map_err(wm_fault)?;
+    if let Some(timing_node) = doc.get("timing_spec") {
+        let t_str = timing_node.get("timing").and_then(Tree::as_str);
+        let i_str = timing_node.get("interpolation").and_then(Tree::as_str);
+        let rate = opt_finite_f64(timing_node, "source_rate_hz", 1.0)?;
+        let _ = LabelTimingSpec::parse(t_str, i_str, rate).map_err(wm_fault)?;
     }
-    let (train, test) = split_samples_by_clip(&samples, 0.25).map_err(wm_fault)?;
-    let rep = fit_clip_grouped_ridge(layer, variable, unit, &train, &test, DEFAULT_RIDGE_ALPHAS)
+    if let Some(meta_node) = doc.get("temporal_metamorphic") {
+        let val_true = parse_f64_1d(meta_node, "val_true")?;
+        let val_pred_w1 = parse_f64_1d(meta_node, "val_pred_w1")?;
+        let test_true = parse_f64_1d(meta_node, "test_true")?;
+        let test_pred_w1 = parse_f64_1d(meta_node, "test_pred_w1")?;
+        let test_pred_w2 = parse_f64_1d(meta_node, "test_pred_w2")?;
+        let test_pred_w_sh = parse_f64_1d(meta_node, "test_pred_w_sh")?;
+        let value_floor = opt_finite_f64(meta_node, "value_floor", 1.0)?;
+        let train_abs_max = opt_finite_f64(meta_node, "train_abs_max", 40.0)?;
+        let stride_band = protocol.as_ref().map_or((1.5, 2.5), |p| p.stride_band);
+        let min_shuffle_drop = protocol.as_ref().map_or(0.5, |p| p.min_shuffle_drop);
+        let meta_rep = evaluate_temporal_metamorphic(
+            &val_true,
+            &val_pred_w1,
+            &test_true,
+            &test_pred_w1,
+            &test_pred_w2,
+            &test_pred_w_sh,
+            value_floor,
+            train_abs_max,
+            stride_band,
+            min_shuffle_drop,
+        )
         .map_err(wm_fault)?;
+        let require_temporal = meta_node
+            .get("require_temporal")
+            .and_then(Tree::as_bool)
+            .unwrap_or(false);
+        if require_temporal && meta_rep.reading != TemporalMetamorphicReading::Temporal {
+            return Err(wm_fault(WorldModelError::ProbeInput {
+                detail: format!(
+                    "temporal metamorphic control classified backend as `{}` (rho_stride={:.3}, shuffle_drop={:.3}); required `temporal`",
+                    meta_rep.reading.as_str(),
+                    meta_rep.rho_stride,
+                    meta_rep.shuffle_drop
+                ),
+            }));
+        }
+    }
+
+    let alphas_slice: &[f64] = protocol
+        .as_ref()
+        .map_or(DEFAULT_RIDGE_ALPHAS, |p| p.alphas.as_slice());
+
+    let rep = if let (Some(tr_arr), Some(te_arr)) = (
+        doc.get("train_samples").and_then(Tree::as_array),
+        doc.get("test_samples").and_then(Tree::as_array),
+    ) {
+        let train = parse_grouped_probe_samples(tr_arr)?;
+        let test = parse_grouped_probe_samples(te_arr)?;
+        fit_grouped_ridge(
+            layer,
+            variable,
+            unit,
+            &train,
+            &test,
+            split_key,
+            alphas_slice,
+        )
+        .map_err(wm_fault)?
+    } else {
+        let raw_samples = doc
+            .get("samples")
+            .and_then(Tree::as_array)
+            .ok_or_else(|| bad_arg("cache", "missing `samples` array"))?;
+        let has_group_fields = raw_samples.iter().any(|item| {
+            item.get("drive_id").is_some()
+                || item.get("device_id").is_some()
+                || item.get("geo_cell_id").is_some()
+        });
+        if has_group_fields && split_key != GroupSplitKey::Clip {
+            let grouped = parse_grouped_probe_samples(raw_samples)?;
+            let (train, test) =
+                split_grouped_samples(&grouped, split_key, 0.25).map_err(wm_fault)?;
+            fit_grouped_ridge(
+                layer,
+                variable,
+                unit,
+                &train,
+                &test,
+                split_key,
+                alphas_slice,
+            )
+            .map_err(wm_fault)?
+        } else {
+            let mut samples = Vec::with_capacity(raw_samples.len());
+            for item in raw_samples {
+                let clip_id = item
+                    .get("clip_id")
+                    .and_then(Tree::as_str)
+                    .ok_or_else(|| bad_arg("cache", "sample missing `clip_id`"))?
+                    .to_owned();
+                let target = item
+                    .get("target")
+                    .and_then(Tree::as_f64)
+                    .filter(|v| v.is_finite())
+                    .ok_or_else(|| bad_arg("cache", "sample missing finite `target`"))?;
+                let lat_arr = item
+                    .get("latent")
+                    .and_then(Tree::as_array)
+                    .ok_or_else(|| bad_arg("cache", "sample missing `latent` array"))?;
+                let mut latent = Vec::with_capacity(lat_arr.len());
+                for v in lat_arr {
+                    latent.push(
+                        v.as_f64()
+                            .filter(|x| x.is_finite())
+                            .ok_or_else(|| bad_arg("cache", "non-finite latent value"))?,
+                    );
+                }
+                samples.push(ProbeSample {
+                    clip_id,
+                    latent,
+                    target,
+                });
+            }
+            let (train, test) = split_samples_by_clip(&samples, 0.25).map_err(wm_fault)?;
+            fit_clip_grouped_ridge(layer, variable, unit, &train, &test, alphas_slice)
+                .map_err(wm_fault)?
+        }
+    };
     let report_obj = object([
         ("layer", Tree::Str(rep.layer_name)),
         ("variable", Tree::Str(rep.variable_name)),
@@ -1215,6 +1388,49 @@ fn export_audit(
             .map_err(|e| bad_arg("model", &e.to_string()))?;
         (model.to_owned(), wid)
     };
+    let mut opts = ExportDoorOptions {
+        execution_authorized: doc
+            .get("execution_authorized")
+            .and_then(Tree::as_bool)
+            .unwrap_or(false),
+        hardware_safety_signoff: doc
+            .get("hardware_safety_signoff")
+            .and_then(Tree::as_bool)
+            .unwrap_or(false),
+        sim_to_real_certified: doc
+            .get("sim_to_real_certified")
+            .and_then(Tree::as_bool)
+            .unwrap_or(false),
+        ..ExportDoorOptions::default()
+    };
+    if let Some(pilot_node) = doc.get("pilot")
+        && let (Some(pid), Some(pb3), Some(pver)) = (
+            pilot_node.get("id").and_then(Tree::as_str),
+            pilot_node.get("protocol_blake3").and_then(Tree::as_str),
+            pilot_node.get("verdict").and_then(Tree::as_str),
+        )
+    {
+        opts.pilot = Some(ExportPilotSummary {
+            id: pid.to_owned(),
+            protocol_blake3: pb3.to_owned(),
+            verdict: pver.to_owned(),
+        });
+    }
+    if let Some(Tree::Obj(ctrl_entries)) = doc.get("controls") {
+        for (k, v) in ctrl_entries {
+            if let Some(s) = v.as_str() {
+                opts.controls.insert(k.clone(), s.to_owned());
+            }
+        }
+    }
+    if let Some(notes_arr) = doc.get("lineage_notes").and_then(Tree::as_array) {
+        for item in notes_arr {
+            if let Some(s) = item.as_str() {
+                opts.lineage_notes.push(s.to_owned());
+            }
+        }
+    }
+
     let input = PartnerAuditBundleInput {
         model_id,
         model_weight_id,
@@ -1229,7 +1445,7 @@ fn export_audit(
         contains_derived_tensors,
         redact_private,
     };
-    let bundle = build_partner_audit_bundle(&input).map_err(wm_fault)?;
+    let bundle = build_partner_audit_bundle_with_options(&input, &opts).map_err(wm_fault)?;
     write_bundle_to_dir(&bundle, out_dir).map_err(wm_fault)?;
 
     let body = object([

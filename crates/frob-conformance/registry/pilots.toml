@@ -1067,3 +1067,20 @@ fallback = { ships = "tables remain as a sizing report for agents; `design.check
 cost = { cpu_core_h = "2", gpu_h = "0", wall_h = "4", envelope = "E0" }
 tool = { name = "scripts/pilots/capability_stance.sh", pin = "N14b-27", site = "host" }
 status = "registered"
+
+[[pilot]]
+id = "PILOT-WMPROBE-01"
+mechanism = "latent-physics decodability above trivial baselines in the released model"
+tier = "F"
+owner = "§14.10"
+bead = "UWM-02"
+work_package = "WP-83"
+milestone = "M0"
+gated_beads = ["UWM-08", "UWM-09"]
+protocol = { path = "docs/pilots/PILOT-WMPROBE-01.md", blake3 = "blake3:d5cea46ae8e21771f5d957ae0124bb5017c3ccf10c44b32bab8a97dda5e8946f", frozen = "2026-12-03", ledger_seq = "0001" }
+falsifier = "no variable among v, psi_dot, kappa, a_x, a_y has Delta R^2 > 0 at the lower end of its simultaneous 95% interval at its validation-chosen layer, or both v and psi_dot read scene-context under temporal metamorphic testing"
+ceiling = { statement = "per-variable reliability ratio var(y)/(var(y) + var(eps)) computed from redundant sensor labels before the model is run (1.0 on exact synthetic fixtures); no emergence claim exceeds the label-noise ceiling", value = "none on speed", basis = "§14.10 / UWM-02: diagnostic latent-physics decodability pilot against trivial baselines and temporal metamorphic controls; claims no inference speedup" }
+fallback = { ships = "partner audit bundle (wm.export-audit, tier S) with physics-lawfulness scores and the measured decodability table and no emergence claim", tier = "S", kill_gate = "to-register", proposed_wording = "trigger: the falsifier of PILOT-WMPROBE-01 holds on the released weights; fallback: the partner audit bundle ships physics-lawfulness scores and the measured decodability table, with no emergence claim" }
+cost = { cpu_core_h = "2", gpu_h = "1", wall_h = "1", envelope = "E0" }
+tool = { name = "frob wm probe-latent", pin = "UWM-02", site = "host" }
+status = "registered"

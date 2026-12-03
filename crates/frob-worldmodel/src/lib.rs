@@ -33,7 +33,8 @@ pub use backend::{
     parse_worker_description, validate_ipc_job_request, verify_describe_handshake,
 };
 pub use export::{
-    ExportedAuditBundle, PartnerAuditBundleInput, build_partner_audit_bundle, write_bundle_to_dir,
+    ExportDoorOptions, ExportPilotSummary, ExportedAuditBundle, PartnerAuditBundleInput,
+    build_partner_audit_bundle, build_partner_audit_bundle_with_options, write_bundle_to_dir,
 };
 pub use license::{
     DEFAULT_ADMITTED_LICENSES, DatasetScope, DerivedTensorClass, FactValue, HeadKind, HeadSpec,
@@ -52,10 +53,20 @@ pub use physics_audit::{
     audit_trajectory, menger_curvature, sample_circular_arc, sample_constant_decel_stop,
 };
 pub use probe::{
-    DEFAULT_RIDGE_ALPHAS, LatentProbeReport, ProbeSample, SHUFFLE_CONTROL_SEED,
-    TailHypothesisVerdict, YawEquivarianceReport, evaluate_yaw_equivariance_t1,
-    fit_clip_grouped_ridge, solve_ridge_direct, split_samples_by_clip, summarize_r2_matrix,
-    verify_no_clip_leakage,
+    DEFAULT_RIDGE_ALPHAS, FrozenProbeProtocol, GroupSplitKey, GroupedProbeSample,
+    HeldOutYawEquivarianceReport, LabelInterpolation, LabelTiming, LabelTimingSpec,
+    LatentProbeReport, LayerProfileEntry, LineageHygieneOutcome, NoiseCeilingResult,
+    PairedDeltaR2Interval, ProbeSample, PyramidalFlowSummary, RandomInitControlOutcome,
+    SHUFFLE_CONTROL_SEED, TailHypothesisVerdict, TemporalMetamorphicReading,
+    TemporalMetamorphicReport, ValidatedLayerSelection, YawEquivarianceReport,
+    apply_lineage_and_heldout_hygiene, build_static_wm_window, compute_window_label,
+    estimate_noise_ceiling, evaluate_random_init_control, evaluate_temporal_metamorphic,
+    evaluate_yaw_equivariance_t1, evaluate_yaw_equivariance_t1_heldout,
+    extract_frame_diff_features, extract_pyramidal_lk_flow, extract_static_pix_features,
+    fit_clip_grouped_ridge, fit_grouped_ridge, paired_group_bootstrap_delta_r2,
+    parse_frozen_probe_protocol, select_validation_layer_and_simultaneous_ci, solve_ridge_direct,
+    split_grouped_samples, split_samples_by_clip, summarize_r2_matrix, validate_target_for_scope,
+    verify_no_clip_leakage, verify_no_group_leakage,
 };
 pub use renderset::{
     RenderAssetRecord, RenderFrameLabel, RenderSetCheckReceipt, RenderSetRecord, RendererIdentity,

@@ -296,6 +296,32 @@ fn due_row_without_record_fails() {
             .any(|f| f.id == "GATE-HAB-16" && f.code == "past-due-without-record"),
         "at milestone clock M3, GATE-HAB-16 (M2 part still not-run) must fail"
     );
+
+    // A `killed` part naming only `kill_gate` without `fallback` (and empty `detail`) must fail.
+    let mut partial_kill_reg = reg;
+    let hab13 = partial_kill_reg
+        .gates
+        .iter_mut()
+        .find(|g| g.id == "GATE-HAB-13")
+        .expect("GATE-HAB-13");
+    hab13.parts[0].status = Status::Killed;
+    hab13.parts[0].kill_gate = Some("KILL-POOL".to_owned());
+    hab13.parts[0].fallback = None;
+    hab13.parts[0].detail = None;
+    let rep_partial = check_habitat_gates(
+        &partial_kill_reg,
+        &decls,
+        &controls,
+        &HabitatAuditOptions::default(),
+    );
+    assert!(
+        rep_partial
+            .findings
+            .iter()
+            .any(|f| f.id == "GATE-HAB-13" && f.code == "killed-without-detail"),
+        "killed part missing fallback must fail with killed-without-detail, got {:?}",
+        rep_partial.findings
+    );
 }
 
 // ---------------------------------------------------------------------------

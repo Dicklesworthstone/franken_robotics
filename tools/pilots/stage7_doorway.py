@@ -288,8 +288,8 @@ def evaluate_lattice(
     half_door = 0.5 * door_width_m
 
     # Centre-aligned symmetric grid so x=0, y=0, psi=0 are exact cell centres.
-    nx_half = int(math.ceil(CORRIDOR_X_HALF_M / delta_m))
-    ny_half = int(math.ceil(CORRIDOR_Y_HALF_M / delta_m))
+    nx_half = int(math.ceil(CORRIDOR_X_HALF_M / delta_m - 1e-12))
+    ny_half = int(math.ceil(CORRIDOR_Y_HALF_M / delta_m - 1e-12))
     xs = np.arange(-nx_half, nx_half + 1, dtype=np.float64) * delta_m
     ys = np.arange(-ny_half, ny_half + 1, dtype=np.float64) * delta_m
     xg, yg = np.meshgrid(xs, ys, indexing="ij")
@@ -367,21 +367,16 @@ def brute_force_door_truth(door_width_m: float) -> dict[str, Any]:
     headings_bf = 512 * 4  # 2,048 headings
     half_door = 0.5 * door_width_m
 
-    ny_half = int(math.ceil(CORRIDOR_Y_HALF_M / delta_bf))
+    ny_half = int(math.ceil(CORRIDOR_Y_HALF_M / delta_bf - 1e-12))
     ys = np.arange(-ny_half, ny_half + 1, dtype=np.float64) * delta_bf
     psis = np.arange(headings_bf, dtype=np.float64) * (2.0 * math.pi / float(headings_bf))
 
-    # For a thin vertical wall at x = 0, box B(0, y, psi) is strictly collision-free iff
-    # its entire intersection with the line x = 0 lies strictly inside (-half_door, +half_door).
-    # Half-span of the rotated box's intersection with x = 0 is:
-    #   y_span(psi) = min(a / |sin(psi)|, b / |cos(psi)|) (exact ray-box half-chord at x = 0).
-    # Wait: the box also has vertices; along x = 0, |t*sin(psi)| <= a AND |t*cos(psi)| <= b,
-    # so the EXACT vertical chord of B(0, y, psi) on x = 0 is [y - y_half(psi), y + y_half(psi)]
-    # where y_half(psi) = min(a / max(|sin(psi)|, 1e-15), b / max(|cos(psi)|, 1e-15))!
-    # Wait: verify! At psi = 0: sin=0, cos=1 -> y_half = b = 0.24 m (width 0.48 m).
-    # At psi = pi/2: sin=1, cos=0 -> y_half = a = 0.32 m (width 0.64 m).
-    # At psi = 45 deg: y_half = 0.24 / 0.7071 = 0.3394 m (wider than 0.24 m!).
-    # Wait: a box at x = 0 only avoids the wall iff |y| + y_half(psi) < half_door!
+    # A point (0, y + t) lies in the rotated box B(0, y, psi) iff its local coordinates
+    # (t*sin(psi), t*cos(psi)) satisfy |t*sin(psi)| <= a and |t*cos(psi)| <= b.
+    # Hence the exact vertical chord of B(0, y, psi) on the thin wall x = 0 is
+    # [y - y_half(psi), y + y_half(psi)] where
+    #   y_half(psi) = min(a / |sin(psi)|, b / |cos(psi)|) >= b = 0.24 m,
+    # and B(0, y, psi) avoids W+ U W- strictly iff |y| + y_half(psi) < half_door.
     sin_abs = np.abs(np.sin(psis))
     cos_abs = np.abs(np.cos(psis))
     y_half_chord = np.minimum(
@@ -394,7 +389,7 @@ def brute_force_door_truth(door_width_m: float) -> dict[str, Any]:
     min_chord_width_m = float(2.0 * np.min(y_half_chord))
 
     # Also verify full x-sweep along y = 0, psi = 0 at 1.25 mm spacing when crossing is open
-    nx_half = int(math.ceil(CORRIDOR_X_HALF_M / delta_bf))
+    nx_half = int(math.ceil(CORRIDOR_X_HALF_M / delta_bf - 1e-12))
     xs = np.arange(-nx_half, nx_half + 1, dtype=np.float64) * delta_bf
     xg = xs[:, None]
     yg = np.zeros_like(xg)
@@ -419,24 +414,34 @@ def brute_force_door_truth(door_width_m: float) -> dict[str, Any]:
 
 
 def compute_near_fit_share(default_e_m: float) -> dict[str, Any]:
-    """Exact analytic area share of (door, base) in [0.70, 0.90] x [0.45, 0.70] with |d - w| < 2e."""
-    # Exact numerical quadrature on 2000 x 2500 grid + exact analytic polygon area for |d - w| < 2e
+    """Exact analytic area share of (door, base) in [0.70, 0.90] x [0.45, 0.70] with |d - w| < 2e,
+    cross-checked by 2000 x 2500 midpoint quadrature."""
     two_e = 2.0 * default_e_m
-    d_grid = np.linspace(0.70, 0.90, 2001)
-    w_grid = np.linspace(0.45, 0.70, 2501)
-    # Use cell midpoints for unbiased Riemann estimate
+    d_lo, d_hi = 0.70, 0.90
+    w_lo, w_hi = 0.45, 0.70
+    # On [0.70, 0.90] x [0.45, 0.70], d >= w everywhere. Writing u = d - 0.70 in [0, 0.20]
+    # and v = 0.70 - w in [0, 0.25], d - w = u + v < 2e is a right triangle of legs (2e, 2e)
+    # since 2e < min(0.20, 0.25), giving exact area 2*e^2 and exact share 2*e^2 / (0.20 * 0.25).
+    assert two_e < min(d_hi - d_lo, w_hi - w_lo)
+    analytic_share = (2.0 * default_e_m * default_e_m) / ((d_hi - d_lo) * (w_hi - w_lo))
+
+    d_grid = np.linspace(d_lo, d_hi, 2001)
+    w_grid = np.linspace(w_lo, w_hi, 2501)
     dm = 0.5 * (d_grid[:-1] + d_grid[1:])
     wm = 0.5 * (w_grid[:-1] + w_grid[1:])
     diff = dm[:, None] - wm[None, :]
     unresolved_mask = (diff > -two_e) & (diff < two_e)
-    share = float(np.mean(unresolved_mask))
-    # Also report positive-margin-only near fits (0 <= d - w < 2e) for clarity
+    quad_share = float(np.mean(unresolved_mask))
+    assert abs(analytic_share - quad_share) < 1e-4, (
+        f"analytic near-fit share {analytic_share} disagrees with quadrature {quad_share}"
+    )
     pos_near_fit = float(np.mean((diff >= 0.0) & (diff < two_e)))
     return {
         "default_2e_mm": round(two_e * 1000.0, 2),
-        "door_range_m": [0.70, 0.90],
-        "base_range_m": [0.45, 0.70],
-        "share_margin_under_2e_abs": round(share, 4),
+        "door_range_m": [d_lo, d_hi],
+        "base_range_m": [w_lo, w_hi],
+        "share_analytic_exact": round(analytic_share, 6),
+        "share_margin_under_2e_abs": round(analytic_share, 4),
         "share_positive_margin_under_2e": round(pos_near_fit, 4),
     }
 
@@ -479,10 +484,16 @@ def main() -> int:
             predicted = lat[door["key"]]
             matches_hand = res["verdict"] == predicted
 
-            # Falsifier check: witness on 0.46 m OR cut on 0.54 m
-            is_false_witness = (not truth) and (res["verdict"] == "witness")
-            is_false_cut = truth and (res["verdict"] == "cut")
-            if is_false_witness or is_false_cut:
+            # Falsifier check: witness on 0.46 m, cut on 0.54 m, or inconsistent witness+cut
+            is_inconsistent = bool(res["witness"] and res["cut"])
+            is_false_witness = (not truth) and bool(res["witness"])
+            is_false_cut = truth and bool(res["cut"])
+            if is_inconsistent or is_false_witness or is_false_cut:
+                reason = (
+                    "inconsistent-witness-and-cut"
+                    if is_inconsistent
+                    else ("false-witness" if is_false_witness else "false-cut")
+                )
                 falsifier_violations.append(
                     {
                         "door": door["name"],
@@ -490,7 +501,7 @@ def main() -> int:
                         "lattice": lat["name"],
                         "verdict": res["verdict"],
                         "brute_force_passable": truth,
-                        "reason": "false-witness" if is_false_witness else "false-cut",
+                        "reason": reason,
                     }
                 )
 

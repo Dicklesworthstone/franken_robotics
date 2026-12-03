@@ -83,7 +83,7 @@ Four identical one-joint horizontal legs, each of link length $L = 1/4\text{ m}$
   - Each leg link of length $L = 0.25\text{ m}$ slopes $\alpha = 30^\circ$ below horizontal outward from hip to foot (`+x` for front legs `FL, FR`; `-x` for rear legs `RL, RR` by a $180^\circ$ $z$-rotation of the same module capability table).
   - Foot force $f = (f_x, f_y, f_z)$ in the leg's local frame (with $+x$ along the outward hip-to-foot horizontal projection) satisfies:
     1. Unilateral normal force: $f_z \ge 0$.
-    2. Polyhedral 16-gon friction cone ($\mu = 0.5$): $\cos(2\pi k / 16)\, f_x + \sin(2\pi k / 16)\, f_y \le \mu f_z$ for $k = 0, \dots, 15$ (exact $|f_x| \le 0.5 f_z$ at $f_y = 0$, inscribed inside $\sqrt{f_x^2 + f_y^2} \le \mu f_z$).
+    2. Inscribed polyhedral 16-gon friction cone ($\mu = 0.5$): vertices on the circle $\sqrt{f_x^2 + f_y^2} = \mu f_z$ at angles $2\pi j / 16$ ($j = 0, \dots, 15$, including $(\pm 0.5 f_z, 0, f_z)$), defined by the 16 facet half-spaces $\cos((2k+1)\pi / 16)\, f_x + \sin((2k+1)\pi / 16)\, f_y \le \mu \cos(\pi / 16)\, f_z$ for $k = 0, \dots, 15$ so every feasible force strictly satisfies $\sqrt{f_x^2 + f_y^2} \le \mu f_z$.
     3. Joint torque limit ($\tau_{\max} = 10\text{ N}\cdot\text{m}$): $|L(\cos\alpha\, f_z + \sin\alpha\, f_x)| \le \tau_{\max}$.
   - Because $\tan 30^\circ = 1/\sqrt{3} \approx 0.5774 < 1/\mu = 2$ (critical unboundedness slope $\arctan(2) \approx 63.43^\circ$), $\mathcal{W}_{\text{leg}}$ is compact and bounded with maximum vertical force $f_{z,\max} = 10 / (0.25 (\cos 30^\circ - 0.5 \sin 30^\circ)) \approx 64.9324\text{ N}$ attained at $(f_x, f_y, f_z) = (-0.5 f_{z,\max}, 0, f_{z,\max})$.
 - **Direction sets for outer/inner table construction:**

@@ -671,6 +671,49 @@ recorded = { date = "2026-12-01", session = "N18b-15", implemented_by = "N18b-15
     );
     parse_and_validate_bytes(raw.as_bytes(), "scratch:older_rut_pilot.toml", &pilot_ctx)
         .expect("older rut pilot receipt must be admitted for KILL-RUT");
+
+    // 4. Regression guard (single-reader cross-milestone RC-10): KILL-D1 (decided M2) reads
+    //    GATE-SPARK-01 (whose only part is M0, claimed by no other kill gate). An M0 receipt on
+    //    GATE-SPARK-01 dated before a KILL-D1 amendment MUST still fail `amended-after-measurement`.
+    let spark_block = r#"[[gate]]
+id = "GATE-SPARK-01"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "GATE-SPARK-01"
+section = "40.2"
+threshold = "Determinism class D0/D1 check"
+milestone = "M0"
+tier = ["G5:host"]
+controls = ["NC-0001"]
+
+[[gate.part]]
+milestone = "M0"
+status = "pass"
+measured = "D1 digest parity exact"
+evidence = ["cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"]
+recorded = { date = "2026-12-01", session = "N00-01", implemented_by = "N00-01" }"#;
+    let d1_row = load_live_register();
+    let d1_trigger = d1_row
+        .get("KILL-D1")
+        .and_then(|g| g.kill.trigger.clone())
+        .expect("KILL-D1 trigger");
+    let with_spark_rcpt = replace_gate_block(&raw, "GATE-SPARK-01", spark_block);
+    let with_late_d1_amd = format!(
+        "{with_spark_rcpt}\n\n[[amendment]]\nid = \"AMD-9999\"\ngate = \"KILL-D1\"\nfield = \"trigger\"\nold = {old:?}\nnew = {old:?}\nreason = \"late post-receipt test amendment\"\ndate = \"2026-12-05T12:00:00Z\"\ncommit = \"deadbeef\"\n",
+        old = d1_trigger
+    );
+    let errs_d1 = parse_and_validate_bytes(
+        with_late_d1_amd.as_bytes(),
+        "scratch:late_d1_amendment.toml",
+        &ValidationContext::default(),
+    )
+    .expect_err("cross-milestone single-reader KILL-D1 amendment after M0 receipt must fail");
+    assert!(
+        errs_d1.iter().any(|v| {
+            v.gate_id.as_deref() == Some("KILL-D1") && v.reason == "amended-after-measurement"
+        }),
+        "expected amended-after-measurement on KILL-D1 for M0 GATE-SPARK-01 receipt, got {errs_d1:?}"
+    );
 }
 
 // ---------------------------------------------------------------------------

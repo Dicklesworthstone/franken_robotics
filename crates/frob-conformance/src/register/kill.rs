@@ -25,7 +25,7 @@ use frob_core::registry::toml::{self, Fields, Spanned, Table, Value};
 
 use crate::reasons::HarnessReason;
 use crate::register::row::{Status, parse_milestone_ord};
-use crate::register::validate::{GateRow, Register, ValidationContext, Violation};
+use crate::register::validate::{GateRow, Part, Register, ValidationContext, Violation};
 
 /// Canonical directory for all decision ADRs (`docs/adr/`, never `docs/delivery/adr/`).
 pub const DECISION_ADR_DIR: &str = "docs/adr";
@@ -1899,7 +1899,8 @@ fn earliest_receipt_ts_for_kill_reads(
             }
         }
         if let Some(read_gate) = register.get(read_id)
-            && let Some(ts) = earliest_receipt_ts_for_gate_parts(read_gate, governing_ms, ctx)
+            && let Some(ts) =
+                earliest_receipt_ts_for_read_gate(read_gate, g, governing_ms, register, ctx)
         {
             consider(&ts);
         }
@@ -1909,6 +1910,50 @@ fn earliest_receipt_ts_for_kill_reads(
 
 fn earliest_receipt_ts_for_gate(gate: &GateRow, ctx: &ValidationContext) -> Option<String> {
     earliest_receipt_ts_for_gate_parts(gate, None, ctx)
+}
+
+fn earliest_receipt_ts_for_read_gate(
+    read_gate: &GateRow,
+    kill_row: &GateRow,
+    governing_ms: Option<&str>,
+    register: &Register,
+    ctx: &ValidationContext,
+) -> Option<String> {
+    let has_part_at_governing =
+        governing_ms.is_some_and(|ms| read_gate.parts.iter().any(|p| p.milestone == ms));
+
+    let mut earliest: Option<(String, String)> = None;
+    let mut consider = |ts: &str| {
+        if let Some(key) = parse_iso_timestamp_key(ts)
+            && earliest.as_ref().is_none_or(|(ek, _)| key < *ek)
+        {
+            earliest = Some((key, ts.to_owned()));
+        }
+    };
+
+    for part in &read_gate.parts {
+        if let Some(ms) = governing_ms
+            && part.milestone != ms
+        {
+            // Skip a non-matching part ONLY if either:
+            // (a) `read_gate` carries an explicit part at `kill_row`'s own governing milestone, OR
+            // (b) another kill gate reading `read_gate` is decided at `part.milestone` (e.g.
+            //     `KILL-SOIL` at M4 owns `GATE-TRAC-08`'s M4 part while `KILL-RUT` is M6).
+            // Single-reader cross-milestone edges (e.g. `KILL-D1` [M2] reading `GATE-SPARK-01`
+            // [M0]) keep full RC-10 enforcement on that part.
+            let owned_by_other_kill_reader = register.gates.iter().any(|other| {
+                other.is_kill()
+                    && other.id != kill_row.id
+                    && other.kill.reads.iter().any(|r| r == &read_gate.id)
+                    && other.kill.decided.as_deref() == Some(part.milestone.as_str())
+            });
+            if has_part_at_governing || owned_by_other_kill_reader {
+                continue;
+            }
+        }
+        consider_part_receipt_timestamps(part, ctx, &mut consider);
+    }
+    earliest.map(|(_, raw)| raw)
 }
 
 fn earliest_receipt_ts_for_gate_parts(
@@ -1936,30 +1981,38 @@ fn earliest_receipt_ts_for_gate_parts(
         {
             continue;
         }
-        let hex = part.receipt.strip_prefix("b3:").unwrap_or(&part.receipt);
-        if !hex.is_empty() {
-            if let Some(ts) = ctx.kill.receipt_timestamps.get(hex) {
-                consider(ts);
-            } else if let Some(ts) = ctx.kill.receipt_timestamps.get(&part.receipt) {
-                consider(ts);
-            }
-        }
-        for ev in &part.evidence {
-            let ehex = ev.strip_prefix("b3:").unwrap_or(ev);
-            if !ehex.is_empty() {
-                if let Some(ts) = ctx.kill.receipt_timestamps.get(ehex) {
-                    consider(ts);
-                } else if let Some(ts) = ctx.kill.receipt_timestamps.get(ev) {
-                    consider(ts);
-                }
-            }
-        }
-        let has_receipt = !part.receipt.trim().is_empty() || !part.evidence.is_empty();
-        if !part.recorded.date.trim().is_empty() && has_receipt {
-            consider(&part.recorded.date);
-        }
+        consider_part_receipt_timestamps(part, ctx, &mut consider);
     }
     earliest.map(|(_, raw)| raw)
+}
+
+fn consider_part_receipt_timestamps(
+    part: &Part,
+    ctx: &ValidationContext,
+    consider: &mut impl FnMut(&str),
+) {
+    let hex = part.receipt.strip_prefix("b3:").unwrap_or(&part.receipt);
+    if !hex.is_empty() {
+        if let Some(ts) = ctx.kill.receipt_timestamps.get(hex) {
+            consider(ts);
+        } else if let Some(ts) = ctx.kill.receipt_timestamps.get(&part.receipt) {
+            consider(ts);
+        }
+    }
+    for ev in &part.evidence {
+        let ehex = ev.strip_prefix("b3:").unwrap_or(ev);
+        if !ehex.is_empty() {
+            if let Some(ts) = ctx.kill.receipt_timestamps.get(ehex) {
+                consider(ts);
+            } else if let Some(ts) = ctx.kill.receipt_timestamps.get(ev) {
+                consider(ts);
+            }
+        }
+    }
+    let has_receipt = !part.receipt.trim().is_empty() || !part.evidence.is_empty();
+    if !part.recorded.date.trim().is_empty() && has_receipt {
+        consider(&part.recorded.date);
+    }
 }
 
 fn collect_implementers_for_kill_gate(

@@ -1367,6 +1367,16 @@ pub fn check_skel_preregistration(
                         ),
                     });
                 }
+                if !rec.results.is_empty() && rec.status == PilotStatus::Registered {
+                    findings.push(SkelFinding {
+                        id: pspec.id.to_owned(),
+                        kind: SkelFindingKind::UnexpectedStatus,
+                        detail: format!(
+                            "`{}` has recorded result(s) but still carries status `registered`",
+                            pspec.id
+                        ),
+                    });
+                }
                 if !rec.results.is_empty() && rec.protocol.blake3.trim().is_empty() {
                     findings.push(SkelFinding {
                         id: pspec.id.to_owned(),

@@ -597,6 +597,17 @@ pub fn check_habitat_gates(
                 detail: format!("`{}` must have kind `convergence`", spec.id),
             });
         }
+        if row.section != spec.section {
+            findings.push(HabitatFinding {
+                clause: "a".to_owned(),
+                id: spec.id.to_owned(),
+                code: "section-mismatch".to_owned(),
+                detail: format!(
+                    "`{}` section is `{}`, expected `{}`",
+                    spec.id, row.section, spec.section
+                ),
+            });
+        }
         if row.claim != Some(spec.claim) {
             findings.push(HabitatFinding {
                 clause: "a".to_owned(),
@@ -697,19 +708,23 @@ pub fn check_habitat_gates(
                     });
                 }
             }
-            if decl
-                .chapter
-                .script
-                .as_deref()
-                .map(str::trim)
-                .unwrap_or("")
-                .is_empty()
-            {
+            let decl_script = decl.chapter.script.as_deref().map(str::trim).unwrap_or("");
+            if decl_script.is_empty() {
                 findings.push(HabitatFinding {
                     clause: "b".to_owned(),
                     id: spec.id.to_owned(),
                     code: "decl-missing-script".to_owned(),
                     detail: format!("`{}` owner declaration missing `script` path", spec.id),
+                });
+            } else if decl_script != spec.script {
+                findings.push(HabitatFinding {
+                    clause: "b".to_owned(),
+                    id: spec.id.to_owned(),
+                    code: "decl-script-mismatch".to_owned(),
+                    detail: format!(
+                        "`{}` owner declaration script `{decl_script}` != expected `{}`",
+                        spec.id, spec.script
+                    ),
                 });
             }
         }
@@ -802,25 +817,30 @@ pub fn check_habitat_gates(
                             clock.as_str()
                         ),
                     });
-                } else if p.status == Status::Killed
-                    && p.detail.as_deref().map(str::trim).unwrap_or("").is_empty()
-                    && p.kill_gate
+                }
+            }
+
+            if p.status == Status::Killed {
+                let has_detail = !p.detail.as_deref().map(str::trim).unwrap_or("").is_empty();
+                let has_kill_and_fallback = !p
+                    .kill_gate
+                    .as_deref()
+                    .map(str::trim)
+                    .unwrap_or("")
+                    .is_empty()
+                    && !p
+                        .fallback
                         .as_deref()
                         .map(str::trim)
                         .unwrap_or("")
-                        .is_empty()
-                    && p.fallback
-                        .as_deref()
-                        .map(str::trim)
-                        .unwrap_or("")
-                        .is_empty()
-                {
+                        .is_empty();
+                if !has_detail && !has_kill_and_fallback {
                     findings.push(HabitatFinding {
                         clause: "c".to_owned(),
                         id: spec.id.to_owned(),
                         code: "killed-without-detail".to_owned(),
                         detail: format!(
-                            "`{}` part[{pidx}] `killed` must name kill gate and fallback in `detail`",
+                            "`{}` part[{pidx}] `killed` must name both kill gate and fallback",
                             spec.id
                         ),
                     });
@@ -955,6 +975,18 @@ pub fn check_habitat_gates(
                     kspec.id,
                     row.kill.mode.as_str(),
                     kspec.mode.as_str()
+                ),
+            });
+        }
+        let actual_reads: Vec<&str> = row.kill.reads.iter().map(String::as_str).collect();
+        if actual_reads.as_slice() != kspec.reads {
+            findings.push(HabitatFinding {
+                clause: "e".to_owned(),
+                id: kspec.id.to_owned(),
+                code: "kill-reads-mismatch".to_owned(),
+                detail: format!(
+                    "`{}` reads {:?} != expected {:?}",
+                    kspec.id, actual_reads, kspec.reads
                 ),
             });
         }

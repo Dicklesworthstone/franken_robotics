@@ -126,10 +126,13 @@ def build_inclined_leg_constraints() -> tuple[np.ndarray, np.ndarray]:
     rows.append([0.0, 0.0, -1.0])
     rhs.append(0.0)
 
-    # 2. 16-sided regular polyhedral friction cone inscribed in sqrt(fx^2 + fy^2) <= mu * fz
+    # 2. 16-sided regular polyhedral friction cone strictly inscribed in sqrt(fx^2 + fy^2) <= mu * fz:
+    #    vertices lie on the circle at angles 2*pi*j/16 (including (+/-mu*fz, 0, fz)),
+    #    so facet normals sit at (2*k + 1)*pi/16 with RHS mu * cos(pi/16) * fz.
+    cos_half_step = math.cos(math.pi / CONE_SIDES)
     for k in range(CONE_SIDES):
-        theta = 2.0 * math.pi * k / CONE_SIDES
-        rows.append([math.cos(theta), math.sin(theta), -FRICTION_MU])
+        theta = (2.0 * k + 1.0) * math.pi / CONE_SIDES
+        rows.append([math.cos(theta), math.sin(theta), -FRICTION_MU * cos_half_step])
         rhs.append(0.0)
 
     # 3. Joint torque bounds: |L * (cos(alpha) * fz + sin(alpha) * fx)| <= tau_max
@@ -420,11 +423,13 @@ def evaluate_hand_cases(plant: str | None) -> tuple[list[dict[str, Any]], list[d
                 "residual": str(residual),
             }
 
+        per_foot_case = cid in ("H1_centered_4foot", "H4_boundary_exact")
         per_foot_str = (
             f"{(weight / 4).numerator}/{(weight / 4).denominator}"
-            if cid in ("H1_centered_4foot", "H4_boundary_exact")
+            if per_foot_case
             else f"{req_val.numerator}/{req_val.denominator}"
         )
+        effective_cap = f_cap if per_foot_case else cap_val
         entry = {
             "case_id": cid,
             "mass_kg_rational": f"{mass.numerator}/{mass.denominator}",
@@ -436,7 +441,7 @@ def evaluate_hand_cases(plant: str | None) -> tuple[list[dict[str, Any]], list[d
             "key_force_n_rational": per_foot_str,
             "key_force_n_decimal": expected_dec,
             "expected_rational": expected_rat,
-            "capacity_n_rational": f"{cap_val.numerator}/{cap_val.denominator}",
+            "capacity_n_rational": f"{effective_cap.numerator}/{effective_cap.denominator}",
             "certificate": cert,
         }
         results.append(entry)
@@ -563,7 +568,7 @@ def main() -> int:
 
             if exact_feas and verdict == "outer":
                 unsound_exclusions += 1
-                if n_dirs == 26 and len(random_unsound) < 10:
+                if len(random_unsound) < 10:
                     random_unsound.append(
                         {
                             "kind": "unsound-outer-exclusion",
@@ -577,7 +582,7 @@ def main() -> int:
                     )
             elif (not exact_feas) and verdict == "inner":
                 unsound_admissions += 1
-                if n_dirs == 26 and len(random_unsound) < 10:
+                if len(random_unsound) < 10:
                     random_unsound.append(
                         {
                             "kind": "unsound-inner-admission",
@@ -632,8 +637,12 @@ def main() -> int:
         }
 
     primary = direction_summaries["26"]
-    total_unsound_exclusions = sum(1 for u in hand_unsound if u["kind"] == "unsound-outer-exclusion") + primary["unsound_exclusions"]
-    total_unsound_admissions = sum(1 for u in hand_unsound if u["kind"] == "unsound-inner-admission") + primary["unsound_admissions"]
+    total_unsound_exclusions = sum(
+        1 for u in hand_unsound if u["kind"] == "unsound-outer-exclusion"
+    ) + sum(s["unsound_exclusions"] for s in direction_summaries.values())
+    total_unsound_admissions = sum(
+        1 for u in hand_unsound if u["kind"] == "unsound-inner-admission"
+    ) + sum(s["unsound_admissions"] for s in direction_summaries.values())
     falsifier_holds = (total_unsound_exclusions > 0) or (total_unsound_admissions > 0)
 
     receipt = {

@@ -11,6 +11,7 @@ use std::process;
 
 use frob_conformance::hypotheses::{
     HypothesisRegister, check_change_rule, lint_tree, render_exit_review_report,
+    render_hypotheses_table_rows,
 };
 use frob_core::canon::{self, Canonical};
 
@@ -126,6 +127,7 @@ fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     let mut register_path: Option<PathBuf> = None;
     let mut print_table = false;
+    let mut print_rows: Option<Vec<String>> = None;
     let mut lint_dir: Option<PathBuf> = None;
     let mut change_pair: Option<(PathBuf, PathBuf)> = None;
     let mut as_json = false;
@@ -142,6 +144,19 @@ fn main() {
                 register_path = Some(PathBuf::from(&args[i]));
             }
             "--print-table" => print_table = true,
+            "--print-rows" => {
+                i += 1;
+                if i >= args.len() {
+                    eprintln!("evidence_ledger: --print-rows requires comma-separated row ids");
+                    process::exit(2);
+                }
+                let ids: Vec<String> = args[i]
+                    .split(',')
+                    .map(|s| s.trim().to_owned())
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                print_rows = Some(ids);
+            }
             "--lint-tree" => {
                 i += 1;
                 if i >= args.len() {
@@ -245,7 +260,12 @@ fn main() {
         };
         let ok = findings.is_empty();
         if as_json {
-            println!("{}", write_json_canonical(&LintReport { findings: &findings }));
+            println!(
+                "{}",
+                write_json_canonical(&LintReport {
+                    findings: &findings
+                })
+            );
         } else if ok {
             println!("wording-lint ok (0 findings)");
         } else {
@@ -254,6 +274,12 @@ fn main() {
             }
         }
         process::exit(if ok { 0 } else { 3 });
+    }
+
+    if let Some(ref ids) = print_rows {
+        let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
+        print!("{}", render_hypotheses_table_rows(&reg, Some(&refs)));
+        process::exit(0);
     }
 
     if print_table || !as_json {

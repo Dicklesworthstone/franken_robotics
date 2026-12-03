@@ -16,8 +16,8 @@ pub use lint::{
 };
 pub use report::{
     CERT_DISAGREEMENT_ID, CERT_EFFECTS_SCHEMA, CertEffectTotals, NO_CERT_LEDGER_LINE,
-    ZERO_CHANGED_DEFAULT_TEXT, format_cert_effect_line, h22b_paired_gain,
-    render_exit_review_report,
+    ZERO_CHANGED_DEFAULT_TEXT, format_cert_effect_line, format_state_cell, h22b_paired_gain,
+    render_exit_review_report, render_hypotheses_markdown, render_hypotheses_table_rows,
 };
 pub use rules::{
     ChangeRuleViolation, GitBase, RULE_DISAGREEMENT_REMOVED, RULE_HISTORY_EDITED,
@@ -27,9 +27,10 @@ pub use rules::{
     check_change_rule, load_base_from_git,
 };
 pub use schema::{
-    DisagreementRow, DisagreementStatus, EMBEDDED_HYPOTHESES_TOML, EvidenceKind, HYPOTHESES_SCHEMA,
-    HistoryEntry, HypothesisRegister, HypothesisRow, RULE_ACTIVE_UNSETTLED, RULE_REFUTED_BOUND,
-    RegisterError, ScopeFinding, StateCounts, VerdictState, scope_with_register,
+    DisagreementRow, DisagreementStatus, EMBEDDED_HYPOTHESES_TOML, EvidenceKind,
+    HYPOTHESES_PRINTOUT_PATH, HYPOTHESES_SCHEMA, HYPOTHESES_TOML_PATH, HistoryEntry,
+    HypothesisRegister, HypothesisRow, RULE_ACTIVE_UNSETTLED, RULE_REFUTED_BOUND, RegisterError,
+    ScopeFinding, StateCounts, VerdictState, scope_with_register,
 };
 
 static EMBEDDED_REGISTER: OnceLock<HypothesisRegister> = OnceLock::new();

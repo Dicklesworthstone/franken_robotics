@@ -347,6 +347,13 @@ pub const BUILTIN_GENERATORS: &[GeneratorRow] = &[
         mode: GeneratorMode::Regenerate,
         run: run_controls_printout,
     },
+    GeneratorRow {
+        name: "hypotheses-printout",
+        input_globs: &["crates/frob-conformance/registry/hypotheses.toml"],
+        output_globs: &["docs/registers/HYPOTHESES.md"],
+        mode: GeneratorMode::Regenerate,
+        run: run_hypotheses_printout,
+    },
 ];
 
 // ============================================================================
@@ -1893,5 +1900,180 @@ fn run_goals_table(
         kind: OutputKind::ReadmeGoalsBlock,
         marker: ExpectedMarker::ReadmeGoalsMarkers,
         bytes: block.into_bytes(),
+    }]))
+}
+
+// ============================================================================
+// Row 14: hypotheses-printout (`N00-11`, `N00-12` -> `docs/registers/HYPOTHESES.md`)
+// ============================================================================
+
+fn escape_hyp_md_cell(s: &str) -> String {
+    s.replace("\r\n", " ")
+        .replace('\n', " ")
+        .replace('|', "\\|")
+}
+
+fn run_hypotheses_printout(
+    repo_root: &Path,
+    _inputs: &[PathBuf],
+) -> Result<GeneratorOutput, GeneratorError> {
+    use std::fmt::Write as _;
+
+    const SRC_REL: &str = "crates/frob-conformance/registry/hypotheses.toml";
+    const OUT_REL: &str = "docs/registers/HYPOTHESES.md";
+
+    let src_path = repo_root.join(SRC_REL);
+    if !src_path.is_file() && !repo_root.join(OUT_REL).exists() {
+        return Ok(GeneratorOutput::Regenerated(Vec::new()));
+    }
+    let mk_err = |message: String, repair: &str| GeneratorError {
+        rule: RULE_DIFFERS,
+        subject: "hypotheses-printout".to_owned(),
+        path: SRC_REL.to_owned(),
+        message,
+        repair: repair.to_owned(),
+    };
+    let bytes = fs::read(&src_path).map_err(|e| GeneratorError {
+        rule: RULE_MISSING,
+        subject: "hypotheses-printout".to_owned(),
+        path: SRC_REL.to_owned(),
+        message: format!("failed to read `{SRC_REL}`: {e}"),
+        repair: "restore crates/frob-conformance/registry/hypotheses.toml".to_owned(),
+    })?;
+    let root = toml::parse(&bytes).map_err(|e| {
+        mk_err(
+            format!("invalid TOML in `{SRC_REL}`: {e}"),
+            "fix TOML syntax in crates/frob-conformance/registry/hypotheses.toml",
+        )
+    })?;
+    let schema = root
+        .get("schema")
+        .and_then(TomlValue::as_str)
+        .unwrap_or_default();
+    if schema != "frob.hypothesis/1" {
+        return Err(mk_err(
+            format!("expected schema `frob.hypothesis/1` in `{SRC_REL}`, got `{schema}`"),
+            "set `schema = \"frob.hypothesis/1\"` in crates/frob-conformance/registry/hypotheses.toml",
+        ));
+    }
+
+    let hyp_items = root
+        .get("hypothesis")
+        .and_then(TomlValue::as_array)
+        .ok_or_else(|| {
+            mk_err(
+                format!("missing `[[hypothesis]]` array in `{SRC_REL}`"),
+                "restore `[[hypothesis]]` rows in crates/frob-conformance/registry/hypotheses.toml",
+            )
+        })?;
+    let dis_items = root
+        .get("disagreement")
+        .and_then(TomlValue::as_array)
+        .unwrap_or(&[]);
+
+    let mut refuted = 0usize;
+    let mut deferred = 0usize;
+    let mut active = 0usize;
+    let mut narrowed = 0usize;
+    let mut rows_md = String::new();
+    rows_md.push_str("| ID | Hypothesis | State | What survives | Where it binds |\n");
+    rows_md.push_str("|---|---|---|---|---|\n");
+
+    for (idx, sp) in hyp_items.iter().enumerate() {
+        let Some(tbl) = sp.value.as_table() else {
+            return Err(mk_err(
+                format!("hypothesis[{idx}] is not a table"),
+                "fix hypothesis row table in crates/frob-conformance/registry/hypotheses.toml",
+            ));
+        };
+        let id = tbl
+            .get("id")
+            .and_then(TomlValue::as_str)
+            .unwrap_or_default();
+        let stmt = tbl
+            .get("statement")
+            .and_then(TomlValue::as_str)
+            .unwrap_or_default();
+        let state = tbl
+            .get("state")
+            .and_then(TomlValue::as_str)
+            .unwrap_or_default();
+        let scope = tbl.get("scope").and_then(TomlValue::as_str);
+        let survives = tbl
+            .get("survives")
+            .and_then(TomlValue::as_str)
+            .unwrap_or_default();
+        let binds_text = tbl.get("binds_text").and_then(TomlValue::as_str);
+        let binds_fallback = tbl
+            .get("binds")
+            .and_then(TomlValue::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.value.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+            .unwrap_or_default();
+        let binds_cell = binds_text.unwrap_or(&binds_fallback);
+
+        match state {
+            "REFUTED" => refuted += 1,
+            "DEFERRED" => deferred += 1,
+            "ACTIVE" => active += 1,
+            "NARROWED" => narrowed += 1,
+            other => {
+                return Err(mk_err(
+                    format!("hypothesis `{id}` has unknown state `{other}`"),
+                    "use REFUTED, DEFERRED, ACTIVE, or NARROWED",
+                ));
+            }
+        }
+        let state_cell = match scope {
+            Some(sc) if !sc.trim().is_empty() => format!("{state} {sc}"),
+            _ => state.to_owned(),
+        };
+        let _ = writeln!(
+            rows_md,
+            "| {} | {} | {} | {} | {} |",
+            escape_hyp_md_cell(id),
+            escape_hyp_md_cell(stmt),
+            escape_hyp_md_cell(&state_cell),
+            escape_hyp_md_cell(survives),
+            escape_hyp_md_cell(binds_cell),
+        );
+    }
+
+    let open_dis = dis_items
+        .iter()
+        .filter(|sp| {
+            sp.value
+                .as_table()
+                .and_then(|t| t.get("status"))
+                .and_then(TomlValue::as_str)
+                == Some("open")
+        })
+        .count();
+
+    let mut md = String::new();
+    md.push_str(
+        "<!-- @generated by `cargo xtask check-generated` (generator hypotheses-printout) from crates/frob-conformance/registry/hypotheses.toml; do not edit -->\n",
+    );
+    md.push_str("# FrankenRobotics Hypothesis Verdict Register\n\n");
+    md.push_str(
+        "Generated from `crates/frob-conformance/registry/hypotheses.toml` (`frob.hypothesis/1`). Do not edit by hand: edit the registry and run `cargo xtask check-generated --write`.\n\n",
+    );
+    let _ = writeln!(
+        md,
+        "Summary: {} hypotheses (REFUTED: {refuted}, DEFERRED: {deferred}, ACTIVE: {active}, NARROWED: {narrowed}); {open_dis} open disagreements.\n",
+        hyp_items.len()
+    );
+    md.push_str("## Verdict Table\n\n");
+    md.push_str(&rows_md);
+
+    Ok(GeneratorOutput::Regenerated(vec![GeneratedFile {
+        rel_path: OUT_REL.to_owned(),
+        kind: OutputKind::WholeFile,
+        marker: ExpectedMarker::LinePrefix("<!-- @generated"),
+        bytes: md.into_bytes(),
     }]))
 }

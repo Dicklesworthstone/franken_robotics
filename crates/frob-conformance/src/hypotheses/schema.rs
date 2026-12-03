@@ -13,6 +13,12 @@ use crate::hypotheses::lint::Pattern;
 /// Schema identifier of `crates/frob-conformance/registry/hypotheses.toml`.
 pub const HYPOTHESES_SCHEMA: &str = "frob.hypothesis/1";
 
+/// Repository-relative path of the hypothesis verdict register (`N00-10`, `N00-11`).
+pub const HYPOTHESES_TOML_PATH: &str = "crates/frob-conformance/registry/hypotheses.toml";
+
+/// Repository-relative path of the generated Markdown printout (`N00-11`, `xtask check-generated`).
+pub const HYPOTHESES_PRINTOUT_PATH: &str = "docs/registers/HYPOTHESES.md";
+
 /// Embedded copy of the committed hypothesis verdict register.
 pub const EMBEDDED_HYPOTHESES_TOML: &str = include_str!("../../registry/hypotheses.toml");
 
@@ -117,11 +123,14 @@ pub struct HypothesisRow {
     pub scope: Option<String>,
     pub survives: String,
     pub binds: Vec<String>,
+    pub binds_text: Option<String>,
     pub reversal: Option<String>,
     pub reversal_proposed: Option<String>,
     pub reversal_decision: Option<String>,
     pub banned: Vec<String>,
     pub settled_by: Vec<String>,
+    pub settling_test: Option<String>,
+    pub sources: Vec<String>,
     pub history: Vec<HistoryEntry>,
 }
 
@@ -677,6 +686,7 @@ fn parse_hypothesis_row(tbl: Table, idx: usize) -> Result<HypothesisRow, Registe
         .require_array("binds")
         .map_err(|e| RegisterError::Toml(e.to_string()))?;
     let binds = parse_str_array(&binds_arr, &id, "binds", false).map_err(|e| f.fail(e))?;
+    let binds_text = opt_non_empty_str(&mut f, "binds_text")?;
     let reversal = opt_non_empty_str(&mut f, "reversal")?;
     let reversal_proposed = opt_non_empty_str(&mut f, "reversal_proposed")?;
     let reversal_decision = opt_non_empty_str(&mut f, "reversal_decision")?;
@@ -700,6 +710,12 @@ fn parse_hypothesis_row(tbl: Table, idx: usize) -> Result<HypothesisRow, Registe
         .map_err(|e| RegisterError::Toml(e.to_string()))?;
     let settled_by =
         parse_str_array(&settled_arr, &id, "settled_by", false).map_err(|e| f.fail(e))?;
+    let settling_test = opt_non_empty_str(&mut f, "settling_test")?;
+    let sources_arr = f
+        .opt_array("sources")
+        .map_err(|e| RegisterError::Toml(e.to_string()))?
+        .unwrap_or_default();
+    let sources = parse_str_array(&sources_arr, &id, "sources", true).map_err(|e| f.fail(e))?;
     let hist_arr = f
         .require_array("history")
         .map_err(|e| RegisterError::Toml(e.to_string()))?;
@@ -739,11 +755,14 @@ fn parse_hypothesis_row(tbl: Table, idx: usize) -> Result<HypothesisRow, Registe
         scope,
         survives,
         binds,
+        binds_text,
         reversal,
         reversal_proposed,
         reversal_decision,
         banned,
         settled_by,
+        settling_test,
+        sources,
         history,
     })
 }

@@ -27,6 +27,7 @@ pub const EXEMPT_PATHS: &[&str] = &[
     "registries/killed_ideas.toml",
     "docs/decisions/killed-ideas.md",
     "crates/frob-conformance/registry/hypotheses.toml",
+    "docs/registers/HYPOTHESES.md",
     "docs/delivery/register/REGISTER.md",
 ];
 
@@ -134,6 +135,16 @@ impl<'a> CompiledRegister<'a> {
                 prev_para_line
             };
 
+            // For Markdown table rows, evaluate each pipe-delimited cell independently so
+            // `.*` patterns cannot spuriously bridge unrelated columns (e.g., a term name in
+            // column 1 and a validity note in column 4), while still catching any banned
+            // claim written inside a single table cell.
+            let segments: Vec<&str> = if trimmed.starts_with('|') {
+                raw_line.split('|').collect()
+            } else {
+                vec![raw_line]
+            };
+
             // 1. Banned patterns (REFUTED/NARROWED/ACTIVE -> hyp.banned-wording;
             //    DEFERRED -> hyp.deferred-as-lever, never double-reported).
             for row in &self.rows {
@@ -141,27 +152,29 @@ impl<'a> CompiledRegister<'a> {
                 if trimmed.eq_ignore_ascii_case(row.statement) {
                     continue;
                 }
-                for (pidx, pat) in &row.pats {
-                    if pat.is_match(raw_line) {
-                        if let Some(mstart) = pat.find_match_byte_start(raw_line)
-                            && is_negated_or_refuted_context(continuation_prev, raw_line, mstart)
-                        {
-                            continue;
+                'patterns: for (pidx, pat) in &row.pats {
+                    for seg in &segments {
+                        if pat.is_match(seg) {
+                            if let Some(mstart) = pat.find_match_byte_start(seg)
+                                && is_negated_or_refuted_context(continuation_prev, seg, mstart)
+                            {
+                                continue;
+                            }
+                            let rule = if row.state == VerdictState::Deferred {
+                                RULE_DEFERRED_AS_LEVER
+                            } else {
+                                RULE_BANNED_WORDING
+                            };
+                            findings.push(WordingFinding {
+                                rule,
+                                row_id: row.row_id.to_owned(),
+                                pattern_index: Some(*pidx),
+                                file: rel_path.to_owned(),
+                                line: line_no,
+                                excerpt: trimmed.to_owned(),
+                            });
+                            break 'patterns;
                         }
-                        let rule = if row.state == VerdictState::Deferred {
-                            RULE_DEFERRED_AS_LEVER
-                        } else {
-                            RULE_BANNED_WORDING
-                        };
-                        findings.push(WordingFinding {
-                            rule,
-                            row_id: row.row_id.to_owned(),
-                            pattern_index: Some(*pidx),
-                            file: rel_path.to_owned(),
-                            line: line_no,
-                            excerpt: trimmed.to_owned(),
-                        });
-                        break;
                     }
                 }
             }

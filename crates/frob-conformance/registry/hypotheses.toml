@@ -8,10 +8,13 @@ schema = "frob.hypothesis/1"
 id = "H-01"
 statement = "Sampling control with zero training"
 state = "NARROWED"
-survives = "A screening rung and an out-of-distribution fallback, at about 0.3-1 GPU-minute per quadruped episode and 1-5 per humanoid episode: cheaper than one training run up to about 30 episodes per quadruped design and 60 per humanoid design at a 20 ms planning step (6 and 12 at 4 ms). Published successes are legged robots with hand-built swing or stepping references; there is no success rate over a varied corpus and nothing for tracked robots. Never stands in for a trained policy as acceptance evidence. Where the sampling controller is itself the delivered controller, its own episodes are the evidence; break-even against training once is 2.0 GPU-seconds per 20 s episode for a quadruped and 12 for a humanoid, which published settings miss by 10x and 5x."
+survives = "A screening rung and an out-of-distribution fallback, at about 0.3–1 GPU-minute per quadruped episode and 1–5 per humanoid episode: cheaper than one training run up to about 30 episodes per quadruped design and 60 per humanoid design at a 20 ms planning step (6 and 12 at 4 ms). The published successes are legged robots with hand-built swing or stepping references; there is no success rate over a varied corpus and nothing for tracked robots. It never stands in for a trained policy as acceptance evidence. Where the sampling controller is itself the delivered controller, its own episodes are the evidence; the break-even against training once is 2.0 GPU-seconds per 20 s episode for a quadruped and 12 for a humanoid, which published settings miss by 10× and 5×"
 binds = ["BET-27", "BET-06"]
+binds_text = "Reflex has a sampling controller as a screening rung, a fallback and a demonstration source, and a delivered-controller lane with a frozen planner record (BET-27)"
 banned = ["no training needed", "zero-training control", "sampling[- ]controller episodes? (as|cited as|stand in for) acceptance evidence"]
 settled_by = ["BET-27"]
+settling_test = "the sampling-controller gate with its cost thresholds (1 GPU-minute per quadruped episode, 6 per humanoid)"
+sources = ["SRC-PUB-063", "SRC-PUB-064", "SRC-PUB-065", "SRC-PUB-066", "SRC-PUB-016"]
 history = [
   { date = "2026-11-21", state = "NARROWED", evidence = "primary-source cost comparison and break-even recomputation", kind = "primary-source-reread" },
 ]
@@ -20,10 +23,13 @@ history = [
 id = "H-02"
 statement = "A universal policy prior"
 state = "NARROWED"
-survives = "Within one morphology class, on flat or mildly varied ground with fixed actuation: zero-shot at 70-85% of specialist return; fine-tuning at about 2-25% of a from-scratch run stopped at matched return (1-10% against the fixed budget one source used). Across topology-diverse designs at affordable pretraining: zero-shot at 10-40%, a fine-tuning gain of 2-3x at best and none on flat ground. Within a class on interior terrain, with payload or actuator-card changes: no published figure."
+survives = "Within one morphology class, on flat or mildly varied ground with fixed actuation: zero-shot at 70–85% of specialist return; fine-tuning at about 2–25% of a from-scratch run stopped at matched return (1–10% against the fixed budget one source used). Across topology-diverse designs at affordable pretraining: zero-shot at 10–40%, a fine-tuning gain of 2–3× at best and none on flat ground. Within a class on interior terrain, with payload or actuator-card changes: no published figure"
 binds = ["BET-15"]
+binds_text = "Family policies per morphology class, not one universal policy. A gated experiment on interior terrain, against an early-stopped from-scratch control, that needs an owner-approved compute envelope (BET-15)"
 banned = ["universal policy", "one policy for all morphologies"]
 settled_by = ["BET-15"]
+settling_test = "the family-policy gate against early-stopped controls"
+sources = ["SRC-PUB-071", "SRC-PUB-072", "SRC-PUB-073", "SRC-PUB-075", "SRC-PUB-092", "SRC-PUB-093"]
 history = [
   { date = "2026-11-21", state = "NARROWED", evidence = "primary-source review of cross-morphology policy transfer", kind = "primary-source-reread" },
 ]
@@ -32,10 +38,13 @@ history = [
 id = "H-03"
 statement = "Topology as data"
 state = "NARROWED"
-survives = "Mixed-topology populations with few worlds per design, in size buckets. One incumbent solver publishes a mixed batch of three body plans at 0.86 of the harmonic mean of its homogeneous rates; that solver is maximal-coordinate, not deterministic, and slower than reduced-coordinate solvers of its framework. Three differentiators remain: measured mixed-batch throughput, time from an edit to the first GPU step, and run-to-run replay and forks inside a mixed batch."
+survives = "Mixed-topology populations with few worlds per design, in size buckets. One incumbent solver publishes a mixed batch of three body plans at 0.86 of the harmonic mean of its homogeneous rates. That solver is maximal-coordinate, is documented as not deterministic, and is reported as slower than the reduced-coordinate solvers of its framework. Three differentiators are left: measured mixed-batch throughput, the time from an edit to the first GPU step, and run-to-run replay and forks inside a mixed batch, which no incumbent document read claims"
 binds = ["BET-18"]
+binds_text = "Per-world model variants inside padded capacities; a head-to-head experiment with a per-family-template control arm and a digest check inside the mixed batch (BET-18)"
 banned = ["mixed topologies in one batch.*(first|incumbent gap)"]
 settled_by = ["BET-18"]
+settling_test = "the mixed-batch head-to-head"
+sources = ["SRC-PUB-026", "SRC-PUB-025", "SRC-PUB-021", "SRC-PUB-040", "SRC-PUB-041"]
 history = [
   { date = "2026-11-21", state = "NARROWED", evidence = "incumbent mixed-batch benchmark and documentation reread", kind = "primary-source-reread" },
 ]
@@ -44,12 +53,15 @@ history = [
 id = "H-04"
 statement = "Supercompiled kernels"
 state = "REFUTED"
-scope = "recursion-only specialization"
-survives = "The Lie-algebraic recursions are 16-20% of two incumbent step traces, so the ceiling is about 1.2x and reaching it needs the recursions more than five times faster. Derived derivative kernels for CPU solvers survive."
+scope = "for recursion-only specialization"
+survives = "The Lie-algebraic recursions are 16–20% of two incumbent step traces, so the ceiling is about 1.2× and reaching it needs the recursions more than five times faster. Derived derivative kernels for CPU solvers survive. Reversal condition: a specializable share of at least one third on our own profile"
 binds = ["BET-01", "KILL-SPECIALIZE", "GATE-SPARK-14"]
+binds_text = "Specialization only for survivors, and only past the reversal condition. Derivation stays, for correctness, certificates and CPU solvers (BET-01; KILL-SPECIALIZE)"
 reversal = "a specializable share of at least one third on our own profile"
 banned = ["per-design kernel specialization (as|is) (the )?default", "per-design kernel specialization.*throughput lever", "supercompiled kernels? (as|is) (the )?(default|goal|lever)"]
 settled_by = ["GATE-SPARK-14"]
+settling_test = "our own M2 profile (specializable share against one third)"
+sources = ["SRC-PUB-057", "SRC-PUB-058", "SRC-PUB-059", "SRC-PUB-014", "SRC-CHK-08", "SRC-CHK-09"]
 history = [
   { date = "2026-11-21", state = "REFUTED", evidence = "arithmetic on two incumbent step traces (16-20% recursion share)", kind = "recomputation" },
 ]
@@ -58,10 +70,13 @@ history = [
 id = "H-04b"
 statement = "Structure-exploiting constraint assembly and solve"
 state = "ACTIVE"
-survives = "Constraint assembly and the solve are 62% of the same incumbent trace: a ceiling of 2.6x if both vanished and 1.7x at a three-fold reduction. Ancestor-sparse rows and a tree-ordered factor cut operation counts 2.6x to 4.1x for the factor and 3.8x to 8.1x per foot row. Shares inside the solve stage are unmeasured, fewer operations do not imply a faster device step, and sparsity is carried as data rather than compiled per design."
+survives = "Constraint assembly and the solve are 62% of the same incumbent trace: a ceiling of 2.6× if both vanished and 1.7× at a three-fold reduction. Ancestor-sparse rows and a tree-ordered factor cut operation counts 2.6× to 4.1× for the factor and 3.8× to 8.1× per foot row. The shares of those operations inside the solve stage are unmeasured, fewer operations do not imply a faster device step, and the sparsity is carried as data, not compiled per design"
 binds = ["GATE-SPARK-15", "KILL-SPARSE-SOLVE", "BET-01"]
+binds_text = "An operation ledger on the CPU tier and a device measurement at M2, with a kill gate. Not counted in the ten-fold thesis"
 banned = []
 settled_by = ["GATE-SPARK-15"]
+settling_test = "the operation ledger and the M2 device measurement"
+sources = ["SRC-PUB-014", "SRC-PUB-015", "SRC-PUB-058", "SRC-REF-01"]
 history = [
   { date = "2026-11-21", state = "ACTIVE", evidence = "incumbent trace share 0.62 and tree-factor operation-count calculation", kind = "recomputation" },
 ]
@@ -70,10 +85,13 @@ history = [
 id = "H-05"
 statement = "Gait continuation"
 state = "NARROWED"
-survives = "Full-order orbit solves take about 4-260 s of CPU at 20-68 states: a screening signal for periodic gaits on regular ground, at about 1% to 63% of a 410 s training run. Not a referee-ready controller."
+survives = "Full-order orbit solves take about 4–260 s of CPU at 20–68 states: a screening signal for periodic gaits on regular ground, at about 1% to 63% of a 410 s training run. Not a referee-ready controller"
 binds = ["BET-26"]
+binds_text = "A gait-orbit analysis with continuation in design parameters, labelled screening (BET-26)"
 banned = []
 settled_by = ["BET-26"]
+settling_test = "the orbit-continuation gate (median solve at most 10 minutes of CPU)"
+sources = ["SRC-PUB-108", "SRC-PUB-109", "SRC-PUB-110", "SRC-PUB-111", "SRC-PUB-112", "SRC-PUB-016"]
 history = [
   { date = "2026-11-21", state = "NARROWED", evidence = "orbit-solve CPU timing against 410 s training run", kind = "primary-source-reread" },
 ]
@@ -82,10 +100,13 @@ history = [
 id = "H-06"
 statement = "Region certificates"
 state = "NARROWED"
-survives = "Certificates per constraint. Bisection is confined to a split set of about six sensitive parameters; others are enclosed at full range, and a box of any dimension is admitted when that enclosure is narrower than the constraint margin. Isotropic paving of a 10-20 dimensional box is out of reach; whether robot constraints have narrow weak-variable enclosures is unmeasured."
+survives = "Certificates per constraint. Bisection is confined to a split set of about six sensitive parameters; the others are enclosed at full range, and a box of any dimension is admitted when that enclosure is narrower than the constraint's margin. Isotropic paving of a 10–20 dimensional box is out of reach. Whether robot constraints have narrow weak-variable enclosures is unmeasured"
 binds = ["BET-20"]
+binds_text = "Family answers are built from per-constraint certificates, monotonicity and witnesses, not from brute paving (BET-20)"
 banned = []
 settled_by = ["BET-20"]
+settling_test = "the region-certificate pilot on the 12-parameter box"
+sources = ["SRC-REF-28", "SRC-REF-29", "SRC-CHK-25"]
 history = [
   { date = "2026-11-21", state = "NARROWED", evidence = "dimensional scaling analysis of isotropic paving vs six-parameter split sets", kind = "recomputation" },
 ]
@@ -94,10 +115,13 @@ history = [
 id = "H-07"
 statement = "A rare-event engine"
 state = "NARROWED"
-survives = "Search finds failures; a bound comes from a proposal frozen before confirming draws with bounded weights, or from crude sampling. Published measured gains are 2-20x and about 5x in mean-square error; 10-100x at 1e-4 to 1e-5 is a TARGET. Proposals may act on static scene parameters as well as per-step disturbances; a failure mode the proposal misses costs up to 1/epsilon times crude sampling, so absence is never certified more cheaply."
+survives = "Search finds failures; a bound comes from a proposal frozen before the confirming draws, with bounded weights, or from crude sampling. Published measured gains are 2–20× and about 5× in mean-square error; 10–100× at 10⁻⁴–10⁻⁵ is a TARGET. Proposals may act on static scene parameters as well as per-step disturbances; only snapshot reuse needs per-step noise. A failure mode the proposal misses costs up to 1/ε times crude sampling, so absence is never certified more cheaply"
 binds = ["BET-32"]
+binds_text = "Nemesis separates exploration from certification, and its bound claims refutation and tightening (BET-32)"
 banned = []
 settled_by = ["BET-32"]
+settling_test = "the planted-rate and planted-mode gates"
+sources = ["SRC-PUB-131", "SRC-PUB-132", "SRC-PUB-133", "SRC-PUB-134", "SRC-PUB-135"]
 history = [
   { date = "2026-11-21", state = "NARROWED", evidence = "importance-sampling weight-bound analysis and primary-source gains", kind = "primary-source-reread" },
 ]
@@ -106,10 +130,13 @@ history = [
 id = "H-08"
 statement = "Counterfactual autopsy"
 state = "NARROWED"
-survives = "Interventional contrasts reported with a flip rate under perturbations at or above round-off scale. Temporary interventions fork from the snapshot; design-parameter interventions re-run from the episode start. Single-precision round-off stays below 4e-5 of state scale over fork windows up to about 1 s and reaches 2% at 2 s; double precision is the default for one failure and escalation for marginal cases."
+survives = "Interventional contrasts reported with a flip rate under perturbations at or above round-off scale. Temporary interventions fork from the snapshot; design-parameter interventions re-run from the episode start. Precision follows measured sensitivity: at the published exponent, single-precision round-off stays below 4 × 10⁻⁵ of state scale over fork windows up to about 1 s and reaches 2% at 2 s. Double precision is the default for one failure and the escalation for marginal cases"
 binds = ["BET-23"]
+binds_text = "Autopsy reports the stability of each attribution, uses a placebo fork, and may attribute on the originating tier under an admission rule (BET-23)"
 banned = []
 settled_by = ["BET-23"]
+settling_test = "the planted-cause gate with its flip-rate stability"
+sources = ["SRC-PUB-096", "SRC-PUB-136"]
 history = [
   { date = "2026-11-21", state = "NARROWED", evidence = "round-off divergence computation across 1 s and 2 s fork windows", kind = "recomputation" },
 ]
@@ -118,12 +145,15 @@ history = [
 id = "H-09"
 statement = "Incremental evaluation"
 state = "REFUTED"
-scope = "exact reuse"
-survives = "Exact reuse of rollouts after a mass or geometry edit is at most about 10% of compute. Training avoided by warm starts belongs to H-21 and is counted once. A memo graph for analyses, step plans, kernels and scene compiles survives as hygiene; dependency-directed revalidation of verdicts survives as an evidence rule."
+scope = "for exact reuse"
+survives = "Exact reuse of rollouts after a mass or geometry edit is at most about 10% of compute. Training avoided by warm starts is a different quantity; it belongs to H-21 and is counted once. A memo graph for analyses, step plans, kernels and scene compiles survives as hygiene. Dependency-directed revalidation of verdicts survives as an evidence rule"
 binds = ["BET-33"]
+binds_text = "The memo graph extends past model identity; \"which verdicts survive an edit\" is a verb; a reuse ledger keeps exact reuse, carried evidence and avoided reacquisition apart (BET-33)"
 reversal_proposed = "reopened only by a measurement showing exact reuse above 10% of compute"
 banned = ["incremental re-simulation", "rollout reuse across edits.*speed lever"]
 settled_by = ["BET-33"]
+settling_test = "the missed-withdrawal gate on the 30-amendment campaign"
+sources = ["SRC-CHK-11", "SRC-PUB-003"]
 history = [
   { date = "2026-11-21", state = "REFUTED", evidence = "exact rollout reuse ceiling <= 10% after mass or geometry edit", kind = "recomputation" },
 ]
@@ -132,10 +162,13 @@ history = [
 id = "H-10"
 statement = "Value of information"
 state = "NARROWED"
-survives = "2-5x from stopping and elimination when candidates are separated; about 1x otherwise. Used at the finalist stage and for choosing measurements."
+survives = "2–5× from stopping and elimination when candidates are separated; about 1× otherwise"
 binds = ["GATE-ATEL-VOI"]
+binds_text = "Experiment planning is used at the finalist stage and for choosing measurements"
 banned = []
 settled_by = ["GATE-ATEL-VOI"]
+settling_test = "the value-of-information replay gate"
+sources = ["SRC-PUB-129", "SRC-PUB-130", "SRC-CHK-10"]
 history = [
   { date = "2026-11-21", state = "NARROWED", evidence = "sequential-elimination gain analysis for separated vs tied candidates", kind = "recomputation" },
 ]
@@ -144,10 +177,13 @@ history = [
 id = "H-11"
 statement = "An always-on referee"
 state = "NARROWED"
-survives = "A sampled snapshot referee on any backend: a correctness guard that saves no compute. Coverage is unmeasured and scales with referee speed: about 0.1-2.4% of GPU world-seconds if the referee runs at 0.2-1.0x real time per core on 24 cores. Its samples with recorded inclusion probabilities also serve paired tier correction."
+survives = "A sampled snapshot referee on any backend. A correctness guard that saves no compute. Its coverage is unmeasured and scales with referee speed: about 0.1–2.4% of GPU world-seconds if the referee runs at 0.2–1.0× real time per core on 24 cores, and more if it is faster. Its samples, drawn with recorded inclusion probabilities, also serve the paired tier correction"
 binds = ["BET-34", "GATE-FID-07"]
+binds_text = "A background referee sampler that reports its coverage and detection delay per hardware and backend pair (BET-34)"
 banned = ["every world is refereed", "always-on referee"]
 settled_by = ["BET-34", "GATE-FID-07"]
+settling_test = "the background-referee gate (coverage at least 0.1% of GPU world-seconds, measured)"
+sources = ["SRC-PUB-015", "SRC-PUB-018", "SRC-CHK-22"]
 history = [
   { date = "2026-11-21", state = "NARROWED", evidence = "24-core referee throughput ratio against GPU world-seconds", kind = "recomputation" },
 ]
@@ -157,10 +193,13 @@ id = "H-12"
 statement = "Generative structure"
 state = "DEFERRED"
 scope = "as a decision-time lever"
-survives = "Links 7-30% lighter than engineered parts: 2-8% of robot mass on the one quadruped with a published mass breakdown, and no figure for humanoids. Improves the output, not the time to a decision."
+survives = "Links 7–30% lighter than engineered parts: 2–8% of robot mass on the one quadruped with a published mass breakdown, and no figure for humanoids. It improves the output, not the time to a decision"
 binds = ["BET-29"]
+binds_text = "Foundry is an output-quality subsystem (BET-29)"
 banned = ["generative structure.*(ten-fold )?lever", "ten-fold levers?.*generative structure", "levers?:.*generative structure"]
 settled_by = ["BET-29"]
+settling_test = "the topology-optimization gate (saving at least 7%)"
+sources = ["SRC-PUB-154", "SRC-PUB-155", "SRC-PUB-156"]
 history = [
   { date = "2026-11-21", state = "DEFERRED", evidence = "quadruped mass breakdown showing output quality gain rather than decision-time speedup", kind = "primary-source-reread" },
 ]
@@ -169,10 +208,13 @@ history = [
 id = "H-12b"
 statement = "Member sizing inside screening"
 state = "ACTIVE"
-survives = "A closed-form check that a declared link wall survives the design's own loads keeps screening from rewarding links that cannot be built. How often it changes the winning actuator or gear ratio is unmeasured."
+survives = "A closed-form check that a declared link wall survives the design's own loads keeps screening from rewarding links that cannot be built. How often it changes the winning actuator or gear ratio is unmeasured"
 binds = ["GATE-FOUNDRY-BEAM"]
+binds_text = "The beam rung runs at preflight and blocks promotion of under-built designs"
 banned = []
 settled_by = ["GATE-FOUNDRY-BEAM"]
+settling_test = "the member-sizing validity check in screening"
+sources = ["SRC-CHK-24"]
 history = [
   { date = "2026-11-21", state = "ACTIVE", evidence = "closed-form preflight beam check defined for screening rung", kind = "recomputation" },
 ]

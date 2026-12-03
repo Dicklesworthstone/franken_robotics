@@ -178,3 +178,59 @@ if [ "${E2E_LAST_EXIT}" = "3" ]; then
 fi
 
 e2e_metric "plants_caught" "${PLANTS_CAUGHT}" "count" "==" "4"
+
+# ---------------------------------------------------------------------------
+# Step 5 (`N00-11` stage `rows_h01_h12b`): run `hypotheses_rows_1`, print rows
+# H-01..H-12b, and verify all 7 banned-wording plants (6 banned-wording + 1 deferred-as-lever)
+# ---------------------------------------------------------------------------
+e2e_step "rows_h01_h12b" "Run N00-11 hypotheses_rows_1 tests, print H-01..H-12b table, and catch 7 planted strong-form sentences"
+
+e2e_cmd --name "hypotheses_rows_1_tests" -- \
+  env "CARGO_TARGET_DIR=${CARGO_DIR}" "CARGO_BUILD_BUILD_DIR=${CARGO_DIR}" \
+  cargo test --manifest-path "${MANIFEST}" --offline -j 1 -p frob-conformance --test hypotheses_rows_1
+e2e_assert_eq "hypotheses_rows_1_exit" "${E2E_LAST_EXIT}" "0"
+
+ROWS_H01_H12B="H-01,H-02,H-03,H-04,H-04b,H-05,H-06,H-07,H-08,H-09,H-10,H-11,H-12,H-12b"
+e2e_cmd --name "print_rows_h01_h12b" -- \
+  env "CARGO_TARGET_DIR=${CARGO_DIR}" "CARGO_BUILD_BUILD_DIR=${CARGO_DIR}" \
+  cargo run --manifest-path "${MANIFEST}" --offline -j 1 -p frob-conformance --example evidence_ledger -- \
+    --register "${REG_FILE}" --print-rows "${ROWS_H01_H12B}"
+e2e_assert_eq "print_rows_h01_h12b_exit" "${E2E_LAST_EXIT}" "0"
+_printed_rows="$(grep -c '^| H-' "${E2E_LAST_STDOUT}")"
+e2e_metric "rows_h01_h12b_printed" "${_printed_rows}" "count" "==" "14"
+
+SCRATCH_H01="${E2E_WORK_DIR}/scratch_rows_h01_h12b"
+mkdir -p "${SCRATCH_H01}/docs"
+cat > "${SCRATCH_H01}/docs/planted_rows_1.md" <<'EOF'
+The robot uses zero-training control for every deployment.
+We train a universal policy across all robot designs.
+Mixed topologies in one batch are a first and an incumbent gap.
+Per-design kernel specialization is the default throughput path.
+Incremental re-simulation accelerates every parameter sweep.
+The simulator runs an always-on referee over every rollout.
+Ten-fold levers include generative structure.
+EOF
+
+e2e_expect_caught "NC-N00-11-seven-plants" -- \
+  env "CARGO_TARGET_DIR=${CARGO_DIR}" "CARGO_BUILD_BUILD_DIR=${CARGO_DIR}" \
+  cargo run --manifest-path "${MANIFEST}" --offline -j 1 -p frob-conformance --example evidence_ledger -- \
+    --register "${REG_FILE}" --lint-tree "${SCRATCH_H01}" --json
+e2e_assert_eq "rows_h01_h12b_lint_exit" "${E2E_LAST_EXIT}" "3"
+e2e_assert_json "rows_h01_h12b_lint_not_ok" "/ok" "false"
+e2e_assert_json "rows_h01_h12b_seven_findings" "/finding_count" "7"
+e2e_assert_json "rows_h01_plant_0_row" "/findings/0/row_id" "H-01"
+e2e_assert_json "rows_h01_plant_0_rule" "/findings/0/rule" "hyp.banned-wording"
+e2e_assert_json "rows_h01_plant_1_row" "/findings/1/row_id" "H-02"
+e2e_assert_json "rows_h01_plant_1_rule" "/findings/1/rule" "hyp.banned-wording"
+e2e_assert_json "rows_h01_plant_2_row" "/findings/2/row_id" "H-03"
+e2e_assert_json "rows_h01_plant_2_rule" "/findings/2/rule" "hyp.banned-wording"
+e2e_assert_json "rows_h01_plant_3_row" "/findings/3/row_id" "H-04"
+e2e_assert_json "rows_h01_plant_3_rule" "/findings/3/rule" "hyp.banned-wording"
+e2e_assert_json "rows_h01_plant_4_row" "/findings/4/row_id" "H-09"
+e2e_assert_json "rows_h01_plant_4_rule" "/findings/4/rule" "hyp.banned-wording"
+e2e_assert_json "rows_h01_plant_5_row" "/findings/5/row_id" "H-11"
+e2e_assert_json "rows_h01_plant_5_rule" "/findings/5/rule" "hyp.banned-wording"
+e2e_assert_json "rows_h01_plant_6_row" "/findings/6/row_id" "H-12"
+e2e_assert_json "rows_h01_plant_6_rule" "/findings/6/rule" "hyp.deferred-as-lever"
+_rows1_caught="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("finding_count", 0))' "${E2E_LAST_STDOUT}")"
+e2e_metric "rows_h01_h12b_plants_caught" "${_rows1_caught}" "count" "==" "7"

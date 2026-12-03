@@ -188,6 +188,22 @@ class CheckpointInterventionTests(unittest.TestCase):
         )
         return result, out_dir
 
+    def run_campaign_cli(self, name, cases_manifest, controls_manifest):
+        out_dir = self.root / name
+        result = subprocess.run(
+            [
+                sys.executable, str(RUNNER), "--model-dir", str(self.checkpoint),
+                "--cases", str(cases_manifest), "--control-arms", str(controls_manifest),
+                "--u", str(self.root / "u.npy"), "--v", str(self.root / "v.npy"),
+                "--tap", "tap", "--read-tap", "encoder", "--out-dir", str(out_dir),
+                "--mark", "synthetic", "--alphas", "0,0.5,1",
+                "--seed", "18446744073709551615", "--device", "cpu", "--timeout-s", "45",
+                "--output-quota-bytes", "1048576",
+            ],
+            cwd=self.root, env=self.environment, capture_output=True, text=True, timeout=90,
+        )
+        return result, out_dir
+
     def read_array(self, out_dir, descriptor):
         payload = (out_dir / descriptor["name"]).read_bytes()
         self.assertEqual(protocol.BLAKE3.hash_hex(payload), descriptor["blake3"])
@@ -416,6 +432,206 @@ class CheckpointInterventionTests(unittest.TestCase):
         self.assertTrue((out_dir / "c00_zero.head.ego_speed.npy").is_file())
         self.assertFalse(list(out_dir.glob("dose_*.npy")))
         self.assertFalse(list(out_dir.glob("c??_d??.*.npy")))
+
+    def campaign_manifests(self, *, private=False):
+        controls_manifest = self.matched_control_manifest()
+        directory = self.root / "cases"
+        directory.mkdir()
+        for name, values in (
+            ("first_base", [1.0, 0.0]), ("first_source", [3.0, 4.0]),
+            ("second_base", [2.0, 7.0]), ("second_source", [4.0, 9.0]),
+        ):
+            (directory / (name + ".npy")).write_bytes(protocol.npy_bytes(values, (1, 2)))
+        manifest = directory / "cases.json"
+        manifest.write_text(json.dumps({
+            "schema": "frob.wm.intervention-cases/1",
+            "cases": [
+                {"name": "first", "group_id": "drive-east", "frames_npy": "first_base.npy",
+                 "source_frames_npy": "first_source.npy"},
+                {"name": "second", "group_id": "drive-west", "frames_npy": "second_base.npy",
+                 "source_frames_npy": "second_source.npy"},
+            ],
+        }), encoding="utf-8")
+        if private:
+            for path, namespace in ((directory / "second_source.npy", "private-drive"),
+                                    (manifest, "private-study")):
+                Path(str(path) + ".mark.json").write_text(json.dumps({
+                    "schema": "frob.wm.mark/1", "private_namespaces": [namespace],
+                    "licences": ["Synthetic-Test-Only"],
+                }), encoding="utf-8")
+        return manifest, controls_manifest
+
+    def test_real_campaign_reuses_one_checkpoint_with_distinct_case_baselines_and_groups(self):
+        cases_manifest, controls_manifest = self.campaign_manifests(private=True)
+        trace_file = self.root / "campaign-forwards.jsonl"
+        config_path = self.checkpoint / "config.json"
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+        config["trace_file"] = str(trace_file)
+        config_path.write_text(json.dumps(config), encoding="utf-8")
+        result, out_dir = self.run_campaign_cli("campaign", cases_manifest, controls_manifest)
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        summary = json.loads(result.stdout)
+        self.assertEqual(summary, {
+            "schema": "frob.wm.intervention-campaign/1", "status": "ok",
+            "report": "report.json", "cases": 2, "observations": 6,
+        })
+        report = json.loads((out_dir / "report.json").read_text(encoding="utf-8"))
+        self.assertEqual(report["schema"], "frob.wm.intervention-campaign/1")
+        self.assertEqual(report["configuration"]["seed"], "18446744073709551615")
+        self.assertEqual(report["configuration"]["selection"], {"output_path": ["hidden_states", 1, "latent"]})
+        self.assertEqual(report["mark"]["private_namespaces"], ["private-drive", "private-study"])
+        self.assertEqual(report["mark"]["licences"], ["Synthetic-Test-Only"])
+        self.assertFalse(any(report["authorization"].values()))
+        self.assertEqual(report["shutdown"]["status"], "ok")
+        self.assertEqual([(case["name"], case["group_id"]) for case in report["cases"]], [
+            ("first", "drive-east"), ("second", "drive-west"),
+        ])
+        requests = {request["job_id"]: request for request in report["requests"]}
+        self.assertEqual(len(requests), len(report["requests"]))
+        self.assertEqual(sum(item["job"] == "describe" for item in requests.values()), 1)
+        self.assertEqual(sum(item["job"] == "shutdown" for item in requests.values()), 1)
+        self.assertEqual(sum(item["job"] in ("infer", "infer-edit") for item in requests.values()), 34)
+
+        expected_measurements, common_factors = {}, {}
+        expected_path_effects = (
+            {"primary": ((0.0, 0.0), (7.0, 63.0), (26.0, 760.0)),
+             "unused_random": ((0.0, 0.0),) * 3,
+             "scaled_nuisance": ((0.0, 0.0), (2.375, 8.453125), (7.0, 63.0))},
+            {"primary": ((0.0, 0.0), (19.0, 391.0), (56.0, 3300.0)),
+             "unused_random": ((0.0, 0.0),) * 3,
+             "scaled_nuisance": ((0.0, 0.0), (7.625, 64.453125), (19.0, 391.0))},
+        )
+        for case_index, (case, base, source) in enumerate(zip(
+            report["cases"], ([1.0, 0.0], [2.0, 7.0]), ([3.0, 4.0], [4.0, 9.0]), strict=True,
+        )):
+            prefix = f"p{case_index:02d}"
+            self.assertEqual(case["baseline"]["job_id"], prefix + "_base")
+            self.assertEqual(case["source"]["job_id"], prefix + "_src")
+            base_input = requests[prefix + "_base"]["inputs"][0]
+            source_input = requests[prefix + "_src"]["inputs"][0]
+            self.assertEqual(base_input["blake3"], protocol.BLAKE3.hash_hex(
+                (cases_manifest.parent / (case["name"] + "_base.npy")).read_bytes(),
+            ))
+            self.assertEqual(source_input["blake3"], protocol.BLAKE3.hash_hex(
+                (cases_manifest.parent / (case["name"] + "_source.npy")).read_bytes(),
+            ))
+            input_digests = {value["blake3"] for value in case["inputs"].values()}
+            self.assertTrue({base_input["blake3"], source_input["blake3"]} <= input_digests)
+            source_tap = next(item for item in case["source"]["outputs"]
+                              if item["name"] == prefix + "_src.tap.npy")
+            self.np.testing.assert_array_equal(self.read_array(out_dir, source_tap), [source])
+            primary = {"name": "primary", "kind": "primary", "controls": case["controls"],
+                       "observations": case["observations"]}
+            self.assertEqual([arm["name"] for arm in case["control_arms"]], ["unused_random", "scaled_nuisance"])
+            for arm_index, arm in enumerate((primary, *case["control_arms"])):
+                self.assertTrue(arm["controls"]["zero_edit"]["bit_identical"])
+                self.assertTrue(arm["controls"]["self_anchor"]["allclose"])
+                for name, baseline in case["baseline"]["heads"].items():
+                    zero = arm["controls"]["zero_edit"]["response"]["heads"][name]
+                    self.assertEqual(baseline["output"]["blake3"], zero["output"]["blake3"])
+                self.assertEqual([item["alpha"] for item in arm["observations"]], [0.0, 0.5, 1.0])
+                for dose_index, observation in enumerate(arm["observations"]):
+                    alpha, response, heads = observation["alpha"], observation["response"], observation["heads"]
+                    dose_job = prefix + ("_d" if arm_index == 0 else f"c{arm_index - 1:02d}d") + f"{dose_index:02d}"
+                    self.assertEqual(response["job_id"], dose_job)
+                    request = requests[dose_job]
+                    self.assertEqual(request["inputs"], [base_input])
+                    self.assertEqual(request["params"]["seed"], "18446744073709551615")
+                    self.assertEqual(request["params"]["edit"]["anchor"], {
+                        "name": source_tap["name"], "blake3": source_tap["blake3"],
+                    })
+                    factors = {role: request["params"]["edit"][role] for role in ("u", "v")}
+                    if arm["name"] in common_factors:
+                        self.assertEqual(factors, common_factors[arm["name"]])
+                    else:
+                        common_factors[arm["name"]] = factors
+                    identity = {
+                        "schema": "frob.wm.edit/1", "tap": "tap",
+                        "alpha_f64_le": struct.pack("<d", float(alpha)).hex(),
+                        "u": factors["u"]["blake3"], "v": factors["v"]["blake3"],
+                        "anchor": source_tap["blake3"],
+                    }
+                    binding = {
+                        "schema": "frob.wm.edit-binding/1",
+                        "base_edit_blake3": protocol.BLAKE3.hash_hex(json.dumps(
+                            identity, sort_keys=True, separators=(",", ":"),
+                        ).encode()),
+                        **report["configuration"]["selection"],
+                    }
+                    self.assertEqual(response["edit"]["blake3"], protocol.BLAKE3.hash_hex(json.dumps(
+                        binding, sort_keys=True, separators=(",", ":"),
+                    ).encode()))
+                    strength = {"primary": 1.0, "unused_random": 0.0, "scaled_nuisance": 0.5}[arm["name"]]
+                    speed = base[0] + strength * alpha * (source[0] - base[0])
+                    self.assertEqual(float(self.read_array(out_dir, heads["ego_speed"]["edited"])), speed)
+                    self.np.testing.assert_array_equal(self.read_array(out_dir, heads["ego_path"]["edited"]),
+                                                       [[speed, speed**2], [2 * speed, speed**3]])
+                    self.assertAlmostEqual(float(self.read_array(out_dir, heads["risk"]["edited"])), speed / 10.0, places=7)
+                    self.assertEqual((heads["ego_path"]["max_abs"], heads["ego_path"]["squared_l2"]),
+                                     expected_path_effects[case_index][arm["name"]][dose_index])
+                    tap = next(item for item in response["outputs"] if item["name"] == dose_job + ".tap.npy")
+                    unused = base[1] + alpha * (source[1] - base[1]) if arm["kind"] == "random" else base[1]
+                    self.np.testing.assert_array_equal(self.read_array(out_dir, tap), [[speed, unused]])
+                    for head, effect in heads.items():
+                        self.assertEqual(effect["baseline"], case["baseline"]["heads"][head]["output"])
+                        expected_measurements[(case["name"], arm["name"], alpha, head)] = {
+                            "case": case["name"], "group_id": case["group_id"],
+                            "arm": arm["name"], "kind": arm["kind"], "alpha": alpha, "head": head,
+                            "max_abs": effect["max_abs"], "squared_l2": effect["squared_l2"],
+                            "baseline": effect["baseline"], "edited": effect["edited"],
+                            "edit_blake3": response["edit"]["blake3"],
+                        }
+            first_control = case["control_arms"][0]["observations"][-1]
+            for effect in first_control["heads"].values():
+                self.assertEqual((effect["max_abs"], effect["squared_l2"]), (0.0, 0.0))
+                self.assertEqual(effect["baseline"]["blake3"], effect["edited"]["blake3"])
+        self.assertEqual(len(report["measurements"]), 54)
+        self.assertEqual({
+            (row["case"], row["arm"], row["alpha"], row["head"]): row for row in report["measurements"]
+        }, expected_measurements)
+        self.assertEqual(report["usage"]["retained_array_bytes"], sum(item["bytes"] for item in report["artifacts"]))
+        for artifact in report["artifacts"]:
+            self.read_array(out_dir, artifact)
+            sidecar = json.loads((out_dir / (artifact["name"] + ".mark.json")).read_text())
+            self.assertEqual(sidecar["private_namespaces"], ["private-drive", "private-study"])
+        self.assertEqual(json.loads((out_dir / "report.json.mark.json").read_text())["private_namespaces"],
+                         ["private-drive", "private-study"])
+        sidecar_bytes = sum(path.stat().st_size for path in out_dir.glob("*.mark.json"))
+        self.assertEqual(report["usage"]["metadata_bytes_before_report"], sidecar_bytes)
+        self.assertEqual(report["configuration"]["metadata_quota_bytes"], 128 * 1024 * 1024)
+        self.assertLessEqual(
+            sidecar_bytes + (out_dir / "report.json").stat().st_size,
+            report["configuration"]["metadata_quota_bytes"],
+        )
+        trace = [json.loads(line) for line in trace_file.read_text().splitlines()]
+        self.assertEqual(sum(event["event"] == "load" for event in trace), 1)
+        forwards = [event for event in trace if event["event"] == "forward"]
+        self.assertEqual(len(forwards), 34)
+        self.assertTrue(all(event["seed"] == 2**64 - 1 for event in forwards))
+        for offset, base, source in ((0, [1, 0], [3, 4]), (17, [2, 7], [4, 9])):
+            block = forwards[offset:offset + 17]
+            self.assertEqual([event["frames"] for event in block], [[base], [source]] + [[base]] * 15)
+            self.assertEqual([event["hidden"] for event in block[2:8]], [[base]] * 6)
+
+    def test_failed_later_campaign_case_preserves_partial_arrays_without_success_report(self):
+        cases_manifest, controls_manifest = self.campaign_manifests()
+        config_path = self.checkpoint / "config.json"
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+        # Case zero uses seventeen forwards. Case one's baseline and source
+        # are calls eighteen/nineteen; its first zero control exposes the fault.
+        config["plant_stateful_after"] = 19
+        config_path.write_text(json.dumps(config), encoding="utf-8")
+        result, out_dir = self.run_campaign_cli("failed-campaign", cases_manifest, controls_manifest)
+        self.assertEqual(result.returncode, 2, result.stderr + result.stdout)
+        self.assertIn("zero-edit control changed", json.loads(result.stderr)["message"])
+        self.assertFalse((out_dir / "report.json").exists())
+        self.assertTrue((out_dir / "p00_d02.head.ego_speed.npy").is_file())
+        self.assertTrue((out_dir / "p00c01d02.head.ego_speed.npy").is_file())
+        self.assertTrue((out_dir / "p01_base.head.ego_speed.npy").is_file())
+        self.assertTrue((out_dir / "p01_src.head.ego_speed.npy").is_file())
+        self.assertTrue((out_dir / "p01_zero.head.ego_speed.npy").is_file())
+        self.assertFalse(list(out_dir.glob("p01_d*.npy")))
+        self.assertFalse(list(out_dir.glob("p01c??d*.npy")))
 
     def test_stateful_checkpoint_fails_zero_control_before_any_sweep_report(self):
         config_path = self.checkpoint / "config.json"

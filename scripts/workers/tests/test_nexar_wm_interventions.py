@@ -38,6 +38,7 @@ class LocalClient:
     mutate_config = False
     mutate_lineage = False
     mutate_control_manifest = None
+    mutate_case_manifest = None
     signed_zero_job = None
     receipt_override = None
     receipt_drop = None
@@ -127,6 +128,9 @@ class LocalClient:
                 }), encoding="utf-8")
             if self.mutate_control_manifest is not None:
                 with self.mutate_control_manifest.open("a", encoding="utf-8") as handle:
+                    handle.write(" ")
+            if self.mutate_case_manifest is not None:
+                with self.mutate_case_manifest.open("a", encoding="utf-8") as handle:
                     handle.write(" ")
             return response
         response["initialization"] = self.initialization_override or {"mode": "pretrained"}
@@ -222,6 +226,204 @@ class InterventionRunnerTests(unittest.TestCase):
                 np.save(arm[role], np.asarray(value, dtype=np.float64), allow_pickle=False)
             result.append(arm)
         return result
+
+    def campaign_cases(self):
+        frames, source = self.root / "second-frames.npy", self.root / "second-source.npy"
+        np.save(frames, np.asarray([[2.0, 7.0]]), allow_pickle=False)
+        np.save(source, np.asarray([[4.0, 9.0]]), allow_pickle=False)
+        return [
+            {"name": "first", "group_id": "drive-a", "frames_npy": self.paths["frames"], "source_frames_npy": self.paths["source"]},
+            {"name": "second", "group_id": "drive-b", "frames_npy": frames, "source_frames_npy": source},
+        ]
+
+    def campaign_kwargs(self, **changes):
+        args = self.kwargs()
+        args.pop("frames_npy")
+        args.pop("source_frames_npy")
+        args["cases"] = changes["cases"] if "cases" in changes else self.campaign_cases()
+        args.update(changes)
+        return args
+
+    def test_campaign_reuses_worker_and_factors_with_distinct_case_baselines(self):
+        args = self.campaign_kwargs(control_arms=self.matched_controls())
+        report = experiment.run_campaign(**args)
+        self.assertEqual(report["schema"], experiment.CAMPAIGN_SCHEMA)
+        self.assertEqual(len(self.client.instances), 1)
+        client = self.client.instances[0]
+        self.assertEqual([call["job_id"] for call in client.calls if call["job"] == "infer"],
+                         ["p00_base", "p00_src", "p01_base", "p01_src"])
+        self.assertEqual(sum(call["job"] == "describe" for call in client.calls), 1)
+        self.assertEqual(sum(call["job"] in ("infer", "infer-edit") for call in client.calls), 34)
+        self.assertEqual(report["configuration"]["planning"], {"forward_jobs": 34, "measurement_rows": 36, "output_arrays": 136})
+        self.assertEqual(len(report["measurements"]), 36)
+        self.assertEqual([(case["name"], case["group_id"]) for case in report["cases"]], [("first", "drive-a"), ("second", "drive-b")])
+        self.assertEqual(report["cases"][0]["inputs"]["u"], report["cases"][1]["inputs"]["u"])
+        job_ids = [call["job_id"] for call in client.calls]
+        for index, case in enumerate(report["cases"]):
+            prefix = f"p{index:02d}"
+            first_dose = job_ids.index(prefix + "_d00")
+            for suffix in ("_zero", "_self", "c00_zero", "c00_self", "c01_zero", "c01_self"):
+                self.assertLess(job_ids.index(prefix + suffix), first_dose)
+            speeds = [float(client.read_array(row["heads"]["speed"]["edited"])) for row in case["observations"]]
+            self.assertEqual(speeds, [1.0 + index, 2.0 + index, 3.0 + index])
+            self.assertEqual(case["inputs"]["anchor"]["name"], prefix + "_src.hidden.npy")
+            self.assertEqual({row["group_id"] for row in report["measurements"] if row["case"] == case["name"]}, {case["group_id"]})
+        self.assertEqual(len(report["requests"]), len(client.calls))
+        self.assertEqual(report["usage"]["retained_array_bytes"], sum(row["bytes"] for row in report["artifacts"]))
+        self.assertEqual(json.loads((args["out_dir"] / "report.json").read_text()), report)
+
+    def test_later_case_control_failure_keeps_partial_arrays_without_report(self):
+        self.client.corrupt_job = "p01c00_zero"
+        args = self.campaign_kwargs(control_arms=self.matched_controls())
+        with self.assertRaisesRegex(experiment.ExperimentError, "control changed"):
+            experiment.run_campaign(**args)
+        self.assertTrue((args["out_dir"] / "p00_d02.head.speed.npy").is_file())
+        self.assertTrue((args["out_dir"] / "p01c00_zero.head.speed.npy").is_file())
+        self.assertFalse((args["out_dir"] / "p01_d00.head.speed.npy").exists())
+        self.assertFalse((args["out_dir"] / "report.json").exists())
+        self.assertEqual(len(self.client.instances), 1)
+        self.assertTrue(self.client.instances[0].closed)
+
+    def test_campaign_checks_every_frame_contract_before_any_forward(self):
+        cases = self.campaign_cases()
+        args = self.campaign_kwargs(cases=cases)
+        np.save(cases[1]["frames_npy"], np.asarray([2.0, 7.0]), allow_pickle=False)
+        with self.assertRaisesRegex(experiment.ExperimentError, "input rank"):
+            experiment.run_campaign(**args)
+        self.assertFalse(any(call["job"] in ("infer", "infer-edit") for call in self.client.instances[-1].calls))
+        self.assertFalse((args["out_dir"] / "report.json").exists())
+
+    def test_campaign_budgets_are_global_across_cases(self):
+        args = self.campaign_kwargs()
+        staged = sum(self.paths[role].stat().st_size for role in ("u", "v"))
+        staged += sum(Path(case[role]).stat().st_size for case in args["cases"] for role in ("frames_npy", "source_frames_npy"))
+        per_inference = sum(experiment._npy_size(value, np) for value in (
+            np.ones((1, 2)), np.ones((1, 2)), np.asarray(1.0), np.ones((2, 2)),
+        ))
+        args["total_output_quota_bytes"] = staged + experiment._npy_size(np.zeros((2, 1)), np) + 8 * per_inference - 1
+        with self.assertRaisesRegex(experiment.ClientError, "quota"):
+            experiment.run_campaign(**args)
+        self.assertEqual(self.client.instances[-1].calls[-1]["job_id"], "p01_base")
+        self.assertFalse((args["out_dir"] / "report.json").exists())
+
+        clock = SimpleNamespace(now=100.0)
+        self.client.clock, self.client.request_seconds = clock, 1.0
+        args = self.campaign_kwargs(alphas=[1.0], wall_time_s=6.5)
+        with patch.object(experiment.time, "monotonic", side_effect=lambda: clock.now):
+            with self.assertRaisesRegex(experiment.ExperimentError, "wall-time budget"):
+                experiment.run_campaign(**args)
+        self.assertEqual(self.client.instances[-1].calls[-1]["job_id"], "p01_base")
+        self.assertEqual(self.client.instances[-1].calls[-1]["timeout"], 0.5)
+        self.assertFalse((args["out_dir"] / "report.json").exists())
+
+    def test_campaign_case_schema_names_and_groups_are_bounded(self):
+        cases = self.campaign_cases()
+        first = cases[0]
+        invalid = (
+            [], [first] * 65, [first, {**cases[1], "name": first["name"].upper()}],
+            [{key: value for key, value in first.items() if key != "group_id"}],
+            [{**first, "name": "../case"}], [{**first, "name": "a" * 65}],
+            [{**first, "group_id": "drive/one"}], [{**first, "group_id": "g" * 129}],
+            [{**first, "extra": 1}], [{**first, "anchor": self.paths["anchor"]}],
+            [{**first, "frames_npy": ""}],
+        )
+        for index, value in enumerate(invalid):
+            with self.subTest(index=index), self.assertRaises(experiment.ExperimentError):
+                experiment.run_campaign(**self.campaign_kwargs(cases=value))
+        manifest = self.root / "invalid-cases.json"
+        for document in (
+            {"schema": experiment.CASES_SCHEMA, "cases": []},
+            {"schema": "other", "cases": []},
+            {"schema": experiment.CASES_SCHEMA, "cases": [], "extra": 1},
+        ):
+            with self.subTest(document=document):
+                manifest.write_text(json.dumps(document), encoding="utf-8")
+                with self.assertRaises(experiment.ExperimentError):
+                    experiment.run_campaign(**self.campaign_kwargs(cases=manifest))
+        self.assertEqual(self.client.instances, [])
+        # Repeated groups remain explicit identities; they do not promise an
+        # independent sample or a held-out partition.
+        cases[1]["group_id"] = first["group_id"]
+        report = experiment.run_campaign(**self.campaign_kwargs(cases=cases, alphas=[1.0]))
+        self.assertEqual({row["group_id"] for row in report["measurements"]}, {first["group_id"]})
+
+    def test_campaign_manifest_relative_paths_privacy_provenance_and_drift(self):
+        cases = self.campaign_cases()
+        directory = self.root / "case-spec"
+        directory.mkdir()
+        manifest = directory / "cases.json"
+        document = {"schema": experiment.CASES_SCHEMA, "cases": [
+            {**case, "frames_npy": "../" + Path(case["frames_npy"]).name,
+             "source_frames_npy": "../" + Path(case["source_frames_npy"]).name}
+            for case in cases
+        ]}
+        manifest.write_text(json.dumps(document), encoding="utf-8")
+        Path(str(cases[1]["source_frames_npy"]) + ".mark.json").write_text(json.dumps({
+            "schema": experiment.MARK_SCHEMA, "private_namespaces": ["private-casesource"], "licences": ["Case-Only"],
+        }), encoding="utf-8")
+        Path(str(manifest) + ".mark.json").write_text(json.dumps({
+            "schema": experiment.MARK_SCHEMA, "private_namespaces": ["private-caseplan"], "licences": ["Campaign-Only"],
+        }), encoding="utf-8")
+        args = self.campaign_kwargs(cases=manifest, mark="public", alphas=[1.0])
+        report = experiment.run_campaign(**args)
+        digest = experiment.hash_file(manifest)
+        self.assertEqual(report["configuration"]["case_manifest"], {"schema": experiment.CASES_SCHEMA, "blake3": digest})
+        self.assertEqual(report["mark"]["private_namespaces"], ["private-caseplan", "private-casesource"])
+        self.assertEqual(report["mark"]["licences"], ["Campaign-Only", "Case-Only"])
+        for artifact in report["artifacts"]:
+            sidecar = json.loads((args["out_dir"] / (artifact["name"] + ".mark.json")).read_text())
+            self.assertEqual(sidecar["private_namespaces"], report["mark"]["private_namespaces"])
+            self.assertEqual(sidecar["licences"], report["mark"]["licences"])
+            self.assertIn(digest, sidecar["parents"])
+        self.client.mutate_case_manifest = manifest
+        changed = self.campaign_kwargs(cases=manifest, mark="public", alphas=[1.0])
+        with self.assertRaisesRegex(experiment.ExperimentError, "case manifest changed"):
+            experiment.run_campaign(**changed)
+        self.assertFalse((changed["out_dir"] / "report.json").exists())
+
+    def test_campaign_planning_bounds_and_standard_control_cohort(self):
+        first = self.campaign_cases()[0]
+        self.assertEqual(experiment._campaign_plan([first] * 10, 34, [0, 0.25, 0.5, 0.75, 1],
+                                                 ["speed", "path", "distance"], ["hidden"]),
+                         {"forward_jobs": 2400, "measurement_rows": 5100, "output_arrays": 9600})
+        cases = [{**first, "name": f"case-{index:02d}"} for index in range(64)]
+        controls = [{"name": f"random-{index:02d}", "kind": "random", "u": self.paths["u"], "v": self.paths["v"]}
+                    for index in range(64)]
+        args = self.campaign_kwargs(cases=cases, control_arms=controls, alphas=[index / 16 for index in range(17)])
+        with self.assertRaisesRegex(experiment.ExperimentError, "forward-job planning limit"):
+            experiment.run_campaign(**args)
+        self.assertEqual(self.client.instances, [])
+        self.assertFalse(args["out_dir"].exists())
+        with self.assertRaisesRegex(experiment.ExperimentError, "measurement-row planning limit"):
+            experiment._campaign_plan(cases, 1, list(range(17)), [f"head-{index}" for index in range(64)], ["hidden"])
+        with self.assertRaisesRegex(experiment.ExperimentError, "output-array planning limit"):
+            experiment._campaign_plan(cases, 3, [1], [f"head-{index}" for index in range(256)],
+                                      [f"tap-{index}" for index in range(256)])
+        with self.assertRaisesRegex(experiment.ExperimentError, "head filename"):
+            experiment._campaign_plan([first], 1, [1], ["h" * 128], ["hidden"])
+
+    def test_campaign_metadata_counts_sidecars_and_refuses_before_publication(self):
+        args = self.campaign_kwargs(alphas=[1.0])
+        report = experiment.run_campaign(**args)
+        before = report["usage"]["metadata_bytes_before_report"]
+        report_size = (args["out_dir"] / "report.json").stat().st_size
+        self.assertEqual(report["configuration"]["metadata_quota_bytes"], 128 * 1024**2)
+        self.assertEqual(before, sum(path.stat().st_size for path in args["out_dir"].glob("*.mark.json")))
+        self.assertLessEqual(before + report_size, report["configuration"]["metadata_quota_bytes"])
+
+        refused = self.campaign_kwargs(alphas=[1.0], metadata_quota_bytes=before - 1)
+        with self.assertRaisesRegex(experiment.ExperimentError, "planned campaign sidecars"):
+            experiment.run_campaign(**refused)
+        self.assertFalse(any(call["job"] in ("infer", "infer-edit") for call in self.client.instances[-1].calls))
+        self.assertFalse((refused["out_dir"] / "report.json").exists())
+
+        quota = before + report_size // 2
+        refused = self.campaign_kwargs(alphas=[1.0], metadata_quota_bytes=quota)
+        with self.assertRaisesRegex(experiment.ExperimentError, "metadata quota"):
+            experiment.run_campaign(**refused)
+        self.assertEqual(self.client.instances[-1].calls[-1]["job"], "shutdown")
+        self.assertFalse((refused["out_dir"] / "report.json").exists())
+        self.assertLessEqual(sum(path.stat().st_size for path in refused["out_dir"].glob("*.json")), quota)
 
     def test_source_interchange_measures_nonlinear_heads_and_preserves_evidence(self):
         args = self.kwargs(seed=2**64 - 1)

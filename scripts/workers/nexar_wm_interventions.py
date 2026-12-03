@@ -28,8 +28,16 @@ except ImportError:
 
 SCHEMA = "frob.wm.intervention-observations/1"
 CONTROLS_SCHEMA = "frob.wm.intervention-controls/1"
+CASES_SCHEMA = "frob.wm.intervention-cases/1"
+CAMPAIGN_SCHEMA = "frob.wm.intervention-campaign/1"
 MARK_SCHEMA = "frob.wm.mark/1"
 MAX_CONTROL_ARMS = 64
+MAX_CASES = 64
+MAX_CAMPAIGN_FORWARDS = 4096
+MAX_CAMPAIGN_MEASUREMENTS = 65536
+MAX_CAMPAIGN_ARRAYS = 262144
+DEFAULT_METADATA_QUOTA_BYTES = 128 * 1024 * 1024
+MAX_METADATA_QUOTA_BYTES = 512 * 1024 * 1024
 MAX_ARRAY_BYTES = 256 * 1024 * 1024
 DEFAULT_OUTPUT_QUOTA_BYTES = 512 * 1024 * 1024
 DEFAULT_TOTAL_OUTPUT_QUOTA_BYTES = 2 * 1024 * 1024 * 1024
@@ -238,6 +246,77 @@ def _control_specs(control_arms):
     return result, manifest
 
 
+def _case_specs(cases):
+    """Snapshot named cases; group identifiers do not certify a held-out split."""
+    manifest = None
+    if isinstance(cases, (str, os.PathLike)):
+        path = Path(cases)
+        payload = _metadata_bytes(path)
+        try:
+            document = json.loads(payload, object_pairs_hook=_json_object, parse_constant=_bad_constant)
+        except (UnicodeError, json.JSONDecodeError, RecursionError):
+            raise ExperimentError("invalid case manifest JSON") from None
+        if not isinstance(document, dict) or set(document) != {"schema", "cases"} or document["schema"] != CASES_SCHEMA:
+            raise ExperimentError("invalid case manifest")
+        cases = document["cases"]
+        manifest = {"path": path, "blake3": hash_bytes(payload)}
+    if not isinstance(cases, (tuple, list)) or not 1 <= len(cases) <= MAX_CASES:
+        raise ExperimentError("a campaign requires between one and sixty-four cases")
+    result, names = [], set()
+    for case in cases:
+        required = {"name", "group_id", "frames_npy"}
+        if not isinstance(case, dict) or set(case) not in (
+            required | {"source_frames_npy"}, required | {"anchor"},
+        ):
+            raise ExperimentError("each case requires name, group_id, frames_npy and exactly one source or anchor")
+        name, group = case["name"], case["group_id"]
+        if (
+            not isinstance(name, str) or not _FILE.fullmatch(name) or ".." in name or len(name) > 64
+            or name.casefold() in names or not isinstance(group, str) or not _FILE.fullmatch(group) or ".." in group
+        ):
+            raise ExperimentError("invalid or duplicate case name or group identifier")
+        names.add(name.casefold())
+        resolved = {"name": name, "group_id": group}
+        for key in set(case) - {"name", "group_id"}:
+            value = case[key]
+            if not isinstance(value, (str, os.PathLike)) or not os.fspath(value):
+                raise ExperimentError("case arrays require local file paths")
+            try:
+                array_path = Path(value)
+            except TypeError:
+                raise ExperimentError("case arrays require local file paths") from None
+            if manifest is not None and not array_path.is_absolute():
+                array_path = manifest["path"].parent / array_path
+            resolved[key] = array_path
+        result.append(resolved)
+    return result, manifest
+
+
+def _campaign_forward_count(case_specs, arm_count, doses):
+    source_count = sum("source_frames_npy" in case for case in case_specs)
+    forwards = len(case_specs) * (1 + arm_count * (2 + len(doses))) + source_count
+    if forwards > MAX_CAMPAIGN_FORWARDS:
+        raise ExperimentError("campaign exceeds the forward-job planning limit")
+    return forwards
+
+
+def _campaign_plan(case_specs, arm_count, doses, heads, taps):
+    case_count = len(case_specs)
+    forwards = _campaign_forward_count(case_specs, arm_count, doses)
+    measurements = case_count * arm_count * len(doses) * len(heads)
+    arrays = forwards * (len(heads) + len(taps))
+    if measurements > MAX_CAMPAIGN_MEASUREMENTS:
+        raise ExperimentError("campaign exceeds the measurement-row planning limit")
+    if arrays > MAX_CAMPAIGN_ARRAYS:
+        raise ExperimentError("campaign exceeds the output-array planning limit")
+    longest_job = "p00c00_self" if arm_count > 1 else "p00_self"
+    if any(len(longest_job + ".head." + name + ".npy") > 128 for name in heads):
+        raise ExperimentError("campaign head filename exceeds the worker name bound")
+    if any(len(longest_job + "." + name.replace("/", "_") + ".npy") > 128 for name in taps):
+        raise ExperimentError("campaign tap filename exceeds the worker name bound")
+    return {"forward_jobs": forwards, "measurement_rows": measurements, "output_arrays": arrays}
+
+
 def _identities(model_dir):
     identities = {
         "worker_script_blake3": hash_file(Path(__file__).with_name("nexar_wm_worker.py")),
@@ -434,13 +513,30 @@ def _head_changes(baseline, edited, baseline_descriptors, edited_descriptors, he
     return result
 
 
-def run_experiment(
-    *, model_dir, frames_npy, u, v, tap, out_dir, mark,
+def _measurement_rows(result):
+    rows = []
+    primary = {"name": "primary", "kind": "primary", "observations": result["observations"]}
+    for arm in [primary, *result.get("control_arms", [])]:
+        for observation in arm["observations"]:
+            for head, change in observation["heads"].items():
+                row = {
+                    "arm": arm["name"], "kind": arm["kind"], "alpha": observation["alpha"], "head": head,
+                    **{key: change[key] for key in ("max_abs", "squared_l2", "baseline", "edited")},
+                    "edit_blake3": observation["response"]["edit"]["blake3"],
+                }
+                if "name" in result:
+                    row = {"case": result["name"], "group_id": result["group_id"], **row}
+                rows.append(row)
+    return rows
+
+
+def _run_session(
+    *, model_dir, u, v, tap, out_dir, mark, frames_npy=None,
     source_frames_npy=None, anchor=None, alphas=DEFAULT_ALPHAS, read_taps=(), seed=42,
     device="cpu", timeout_s=60, output_quota_bytes=DEFAULT_OUTPUT_QUOTA_BYTES,
     self_anchor_atol=1e-8, self_anchor_rtol=1e-6,
     total_output_quota_bytes=DEFAULT_TOTAL_OUTPUT_QUOTA_BYTES, wall_time_s=600,
-    control_arms=(),
+    control_arms=(), cases=None, campaign=False, metadata_quota_bytes=None,
 ):
     """Run controls and an actual-model dose sweep, then write report.json.
 
@@ -469,7 +565,7 @@ def run_experiment(
     leaves = [name.replace("/", "_").casefold() for name in taps]
     if len(leaves) != len(set(leaves)):
         raise ExperimentError("read tap filenames collide")
-    if (source_frames_npy is None) == (anchor is None):
+    if not campaign and (source_frames_npy is None) == (anchor is None):
         raise ExperimentError("provide exactly one source window or explicit anchor")
     if type(seed) is not int or not 0 <= seed <= 2**64 - 1:
         raise ExperimentError("seed must be an unsigned 64-bit integer")
@@ -480,15 +576,18 @@ def run_experiment(
         raise ExperimentError("invalid output quota")
     if type(total_output_quota_bytes) is not int or not 1 <= total_output_quota_bytes <= MAX_OUTPUT_QUOTA_BYTES:
         raise ExperimentError("invalid total output quota")
+    if campaign:
+        if metadata_quota_bytes is None:
+            metadata_quota_bytes = DEFAULT_METADATA_QUOTA_BYTES
+        if type(metadata_quota_bytes) is not int or not 1 <= metadata_quota_bytes <= MAX_METADATA_QUOTA_BYTES:
+            raise ExperimentError("invalid campaign metadata quota")
+    elif metadata_quota_bytes is not None:
+        raise ExperimentError("metadata quota is available only for campaigns")
     atol = _finite(self_anchor_atol, "self-anchor absolute tolerance")
     rtol = _finite(self_anchor_rtol, "self-anchor relative tolerance")
     if device not in ("cpu", "mps", "cuda"):
         raise ExperimentError("unsupported device")
     model_dir, out_dir = Path(model_dir), Path(out_dir)
-    paths = {"frames": frames_npy, "u": u, "v": v}
-    paths["source_frames" if source_frames_npy is not None else "anchor"] = (
-        source_frames_npy if source_frames_npy is not None else anchor
-    )
 
     def checkpoint(client=None):
         remaining = deadline - time.monotonic()
@@ -500,13 +599,35 @@ def run_experiment(
 
     checkpoint()
     control_specs, control_manifest = _control_specs(control_arms)
-    primary_roles = tuple(paths)
+    if campaign:
+        case_specs, case_manifest = _case_specs(cases)
+        _campaign_forward_count(case_specs, 1 + len(control_specs), doses)
+        paths = {"u": u, "v": v}
+    else:
+        case_manifest = None
+        single_case = {"frames_npy": frames_npy}
+        single_case["source_frames_npy" if source_frames_npy is not None else "anchor"] = (
+            source_frames_npy if source_frames_npy is not None else anchor
+        )
+        case_specs = [single_case]
+        paths = {"frames": frames_npy, "u": u, "v": v}
+    case_roles = []
+    for index, case in enumerate(case_specs):
+        roles = {}
+        for role, key in (("frames", "frames_npy"), ("source_frames", "source_frames_npy"), ("anchor", "anchor")):
+            if key in case:
+                staged_role = f"p{index:02d}_{role}" if campaign else role
+                roles[role] = staged_role
+                paths[staged_role] = case[key]
+        case_roles.append(roles)
     for index, arm in enumerate(control_specs):
         for role in ("u", "v"):
             paths[f"c{index:02d}_{role}"] = arm[role]
     lineage_paths = dict(paths)
     if control_manifest is not None:
         lineage_paths["control_manifest"] = control_manifest["path"]
+    if case_manifest is not None:
+        lineage_paths["case_manifest"] = case_manifest["path"]
     derived_mark, mark_sources = _lineage(mark, lineage_paths, model_dir)
     import numpy as np
 
@@ -521,6 +642,21 @@ def run_experiment(
 
     artifacts, parents, accounted, requests = {}, [], {}, []
     retained_bytes = 0
+    metadata_bytes = 0
+
+    def charge_metadata(size):
+        nonlocal metadata_bytes
+        if campaign and metadata_bytes + size > metadata_quota_bytes:
+            raise ExperimentError("campaign metadata quota exhausted")
+        metadata_bytes += size
+
+    def write_sidecar(path):
+        checkpoint()
+        payload = (json.dumps({**derived_mark, "parents": list(parents)}, sort_keys=True, allow_nan=False) + "\n").encode("utf-8")
+        charge_metadata(len(payload))
+        with path.open("xb") as handle:
+            handle.write(payload)
+        checkpoint()
 
     def remaining_bytes():
         return total_output_quota_bytes - retained_bytes
@@ -547,10 +683,7 @@ def run_experiment(
                 raise ExperimentError("artifact identity changed during the experiment")
             return
         artifacts[name] = item
-        sidecar = {**derived_mark, "parents": list(parents)}
-        with (out_dir / (name + ".mark.json")).open("x", encoding="utf-8") as handle:
-            json.dump(sidecar, handle, sort_keys=True, allow_nan=False)
-            handle.write("\n")
+        write_sidecar(out_dir / (name + ".mark.json"))
 
     def record_response(response):
         for descriptor in response["outputs"]:
@@ -591,7 +724,7 @@ def run_experiment(
             quota = min(output_quota_bytes, remaining_bytes())
             if job in ("infer", "infer-edit") and quota == 0:
                 raise ExperimentError("total output quota exhausted before inference")
-            if control_specs:
+            if control_specs or campaign:
                 requests.append(deepcopy({
                     "job": job, "job_id": job_id, "inputs": kwargs.get("inputs", []),
                     "params": kwargs.get("params", {}), "output_quota_bytes": quota,
@@ -602,8 +735,12 @@ def run_experiment(
             return response
 
         staged_inputs = {role: stage_file(role + ".npy", path) for role, path in paths.items()}
-        inputs = {role: staged_inputs[role] for role in primary_roles}
-        matched_arms = [{
+        common_inputs = {role: staged_inputs[role] for role in ("u", "v")}
+        case_inputs = [{
+            "frames": staged_inputs[roles["frames"]], **common_inputs,
+            **{role: staged_inputs[staged_role] for role, staged_role in roles.items() if role != "frames"},
+        } for roles in case_roles]
+        matched_factors = [{
             "name": arm["name"], "kind": arm["kind"],
             "inputs": {role: staged_inputs[f"c{index:02d}_{role}"] for role in ("u", "v")},
         } for index, arm in enumerate(control_specs)]
@@ -612,10 +749,13 @@ def run_experiment(
             | {item["blake3"] for item in mark_sources}
             | {value for key, value in identities.items() if key.endswith("_blake3")}
             | ({control_manifest["blake3"]} if control_manifest is not None else set())
+            | ({case_manifest["blake3"]} if case_manifest is not None else set())
         ))
+        if len(parents) > 1024:
+            raise ExperimentError("artifact lineage exceeds the parent-digest bound")
         for descriptor in staged_inputs.values():
             record(descriptor)
-        factors = {role: read_array(inputs[role]) for role in ("u", "v")}
+        factors = {role: read_array(common_inputs[role]) for role in ("u", "v")}
         if (
             factors["u"].ndim != 2 or factors["v"].ndim != 2
             or factors["u"].shape != factors["v"].shape
@@ -624,26 +764,38 @@ def run_experiment(
             raise ExperimentError("U and V must have the same nonempty matrix shape")
         if any(array.size > MAX_ARRAY_BYTES // 8 for array in factors.values()):
             raise ExperimentError("edit factors exceed their f64 array bound")
-        for arm in matched_arms:
+        for arm in matched_factors:
             for role in ("u", "v"):
                 control_factor = read_array(arm["inputs"][role])
                 if control_factor.shape != factors["u"].shape:
                     raise ExperimentError("all control factors must match the primary factor shape")
                 del control_factor
-        width = factors["u"].shape[0]
-        if anchor is not None:
-            anchor_array = read_array(inputs["anchor"])
-            if not 1 <= anchor_array.ndim <= 6 or not anchor_array.size or anchor_array.shape[-1] != width:
-                raise ExperimentError("explicit anchor is incompatible with the edit factors")
+        factor_shape = factors["u"].shape
+        width = factor_shape[0]
+        del factors
+        for inputs in case_inputs:
+            if "anchor" in inputs:
+                anchor_array = read_array(inputs["anchor"])
+                if not 1 <= anchor_array.ndim <= 6 or not anchor_array.size or anchor_array.shape[-1] != width:
+                    raise ExperimentError("explicit anchor is incompatible with the edit factors")
+                del anchor_array
 
         described = request("describe", "describe")
         description, heads, selection = _validate_description(described, tap, taps)
-        for role in ("frames", "source_frames"):
-            if role in inputs:
-                _validate_frames(read_array(inputs[role]), description, np)
+        plan = _campaign_plan(case_specs, 1 + len(matched_factors), doses, heads, taps) if campaign else None
+        if campaign:
+            sidecar_size = len((json.dumps({**derived_mark, "parents": list(parents)}, sort_keys=True, allow_nan=False) + "\n").encode("utf-8"))
+            # Remaining sidecars: every planned output, the shared zero factor,
+            # and the final report's mark. Report bytes are charged when streamed.
+            if metadata_bytes + (plan["output_arrays"] + 2) * sidecar_size > metadata_quota_bytes:
+                raise ExperimentError("planned campaign sidecars exceed the metadata quota")
+        for inputs in case_inputs:
+            for role in ("frames", "source_frames"):
+                if role in inputs:
+                    _validate_frames(read_array(inputs[role]), description, np)
         params = {"seed": str(seed), "tap_layers": taps, "init": "pretrained", "init_seed": "0"}
 
-        def infer(job_id, *, frame_role="frames", edit=None):
+        def infer(job_id, inputs, *, frame_role="frames", edit=None):
             request_params = dict(params)
             if edit is not None:
                 request_params.update(edit)
@@ -669,63 +821,90 @@ def run_experiment(
             arrays, descriptors = _response_arrays(read_array, response, heads, taps, np)
             return response, arrays, descriptors
 
-        baseline, base_arrays, base_descriptors = infer("baseline")
-        base_tap = base_arrays[("tap", tap)]
-        if not 1 <= base_tap.ndim <= 6 or not base_tap.size or base_tap.shape[-1] != width:
-            raise ExperimentError("captured tap is incompatible with the edit factors")
-        source = None
-        if source_frames_npy is not None:
-            source, source_arrays, source_descriptors = infer("source", frame_role="source_frames")
-            anchor_array = source_arrays[("tap", tap)]
-            inputs["anchor"] = _input_descriptor(source_descriptors[("tap", tap)])
-            del source_arrays
-        if anchor_array.shape not in ((width,), base_tap.shape):
-            raise ExperimentError("anchor must match the tap shape or be one feature-width vector")
-        zero = stage_array("zero_u.npy", np.zeros(factors["u"].shape, dtype=np.float64))
-        edit_arrays = {role: inputs[role] for role in ("u", "v", "anchor")}
+        zero = None
 
-        def edit_job(job_id, alpha, arm_edit):
-            return infer(job_id, edit={
-                "tap": tap, "alpha": alpha, "edit": arm_edit,
-            })
+        def run_case(inputs, prefix):
+            # Arrays, including source/baseline aliases, stay inside this scope;
+            # only responses, descriptors and scalar measurements are retained.
+            nonlocal zero
+            baseline, base_arrays, base_descriptors = infer(prefix + "_base" if prefix else "baseline", inputs)
+            base_tap = base_arrays[("tap", tap)]
+            if not 1 <= base_tap.ndim <= 6 or not base_tap.size or base_tap.shape[-1] != width:
+                raise ExperimentError("captured tap is incompatible with the edit factors")
+            source = None
+            if "source_frames" in inputs:
+                source, source_arrays, source_descriptors = infer(
+                    prefix + "_src" if prefix else "source", inputs, frame_role="source_frames",
+                )
+                anchor_array = source_arrays[("tap", tap)]
+                inputs["anchor"] = _input_descriptor(source_descriptors[("tap", tap)])
+                del source_arrays
+            else:
+                anchor_array = read_array(inputs["anchor"])
+            if anchor_array.shape not in ((width,), base_tap.shape):
+                raise ExperimentError("anchor must match the tap shape or be one feature-width vector")
+            if zero is None:
+                zero = stage_array("zero_u.npy", np.zeros(factor_shape, dtype=np.float64))
+            edit_arrays = {role: inputs[role] for role in ("u", "v", "anchor")}
+            matched_arms = deepcopy(matched_factors)
 
-        def run_controls(arm_edit, zero_job, self_job):
-            zero_response, zero_arrays, zero_descriptors = edit_job(zero_job, 1.0, {**arm_edit, "u": zero})
-            _compare_control(base_arrays, zero_arrays, np, exact=True, atol=0.0, rtol=0.0)
-            if any(base_descriptors[key]["blake3"] != value["blake3"] for key, value in zero_descriptors.items()):
-                raise ExperimentError("zero-edit control changed serialized output bytes")
-            del zero_arrays
-            self_response, self_arrays, _ = edit_job(self_job, 1.0, {
-                **arm_edit, "anchor": _input_descriptor(base_descriptors[("tap", tap)]),
-            })
-            _compare_control(base_arrays, self_arrays, np, exact=False, atol=atol, rtol=rtol)
-            return {
-                "zero_edit": {"bit_identical": True, "response": zero_response},
-                "self_anchor": {"allclose": True, "atol": atol, "rtol": rtol, "response": self_response},
-            }
+            def edit_job(job_id, alpha, arm_edit):
+                return infer(job_id, inputs, edit={"tap": tap, "alpha": alpha, "edit": arm_edit})
 
-        def run_sweep(arm_edit, prefix):
-            observations = []
-            for index, alpha in enumerate(doses):
-                response, arrays, descriptors = edit_job(f"{prefix}{index:02d}", alpha, arm_edit)
-                for name in taps:
-                    if arrays[("tap", name)].shape != base_arrays[("tap", name)].shape:
-                        raise ExperimentError("read tap shape changed during the dose sweep")
-                observations.append({
-                    "alpha": alpha, "response": response,
-                    "heads": _head_changes(base_arrays, arrays, base_descriptors, descriptors, heads, np),
+            def run_controls(arm_edit, zero_job, self_job):
+                zero_response, zero_arrays, zero_descriptors = edit_job(zero_job, 1.0, {**arm_edit, "u": zero})
+                _compare_control(base_arrays, zero_arrays, np, exact=True, atol=0.0, rtol=0.0)
+                if any(base_descriptors[key]["blake3"] != value["blake3"] for key, value in zero_descriptors.items()):
+                    raise ExperimentError("zero-edit control changed serialized output bytes")
+                del zero_arrays
+                self_response, self_arrays, _ = edit_job(self_job, 1.0, {
+                    **arm_edit, "anchor": _input_descriptor(base_descriptors[("tap", tap)]),
                 })
-                del arrays
-            return observations
+                _compare_control(base_arrays, self_arrays, np, exact=False, atol=atol, rtol=rtol)
+                return {
+                    "zero_edit": {"bit_identical": True, "response": zero_response},
+                    "self_anchor": {"allclose": True, "atol": atol, "rtol": rtol, "response": self_response},
+                }
 
-        primary_controls = run_controls(edit_arrays, "zero_edit", "self_anchor")
-        for index, arm in enumerate(matched_arms):
-            arm_edit = {**arm["inputs"], "anchor": inputs["anchor"]}
-            arm["controls"] = run_controls(arm_edit, f"c{index:02d}_zero", f"c{index:02d}_self")
-        # Every arm must pass both controls before any arm contributes a dose.
-        observations = run_sweep(edit_arrays, "dose_")
-        for index, arm in enumerate(matched_arms):
-            arm["observations"] = run_sweep({**arm["inputs"], "anchor": inputs["anchor"]}, f"c{index:02d}_d")
+            def run_sweep(arm_edit, job_prefix):
+                observations = []
+                for index, alpha in enumerate(doses):
+                    response, arrays, descriptors = edit_job(f"{job_prefix}{index:02d}", alpha, arm_edit)
+                    for name in taps:
+                        if arrays[("tap", name)].shape != base_arrays[("tap", name)].shape:
+                            raise ExperimentError("read tap shape changed during the dose sweep")
+                    observations.append({
+                        "alpha": alpha, "response": response,
+                        "heads": _head_changes(base_arrays, arrays, base_descriptors, descriptors, heads, np),
+                    })
+                    del arrays
+                return observations
+
+            primary_controls = run_controls(
+                edit_arrays, prefix + "_zero" if prefix else "zero_edit", prefix + "_self" if prefix else "self_anchor",
+            )
+            for index, arm in enumerate(matched_arms):
+                arm_edit = {**arm["inputs"], "anchor": inputs["anchor"]}
+                arm["controls"] = run_controls(arm_edit, f"{prefix}c{index:02d}_zero", f"{prefix}c{index:02d}_self")
+            # Every arm in this case passes both checks before any dose in it.
+            observations = run_sweep(edit_arrays, prefix + "_d" if prefix else "dose_")
+            for index, arm in enumerate(matched_arms):
+                dose_prefix = f"{prefix}c{index:02d}d" if prefix else f"c{index:02d}_d"
+                arm["observations"] = run_sweep({**arm["inputs"], "anchor": inputs["anchor"]}, dose_prefix)
+            result = {
+                "inputs": inputs, "baseline": baseline, "source": source,
+                "controls": primary_controls, "observations": observations,
+            }
+            if matched_arms:
+                result["control_arms"] = matched_arms
+            return result
+
+        case_results = []
+        for index, inputs in enumerate(case_inputs):
+            result = run_case(inputs, f"p{index:02d}" if campaign else "")
+            if campaign:
+                result = {"name": case_specs[index]["name"], "group_id": case_specs[index]["group_id"], **result}
+            case_results.append(result)
         shutdown = request("shutdown", "shutdown")
 
     checkpoint()
@@ -734,6 +913,9 @@ def run_experiment(
     if control_manifest is not None:
         if hash_bytes(_metadata_bytes(control_manifest["path"])) != control_manifest["blake3"]:
             raise ExperimentError("control-arm manifest changed during the experiment")
+    if case_manifest is not None:
+        if hash_bytes(_metadata_bytes(case_manifest["path"])) != case_manifest["blake3"]:
+            raise ExperimentError("case manifest changed during the experiment")
     checkpoint()
     if final_identities != identities:
         raise ExperimentError("worker or checkpoint configuration identity changed during the experiment")
@@ -741,7 +923,7 @@ def run_experiment(
         raise ExperimentError("privacy or licence lineage changed during the experiment")
 
     report = {
-        "schema": SCHEMA, "declared_dataset_scope": mark, "mark": derived_mark,
+        "schema": CAMPAIGN_SCHEMA if campaign else SCHEMA, "declared_dataset_scope": mark, "mark": derived_mark,
         "mark_sources": mark_sources, "authorization": _authorization(),
         "identities": identities, "description": described,
         "configuration": {
@@ -751,37 +933,40 @@ def run_experiment(
             "output_quota_bytes": output_quota_bytes, "timeout_s": timeout_s,
             "total_output_quota_bytes": total_output_quota_bytes, "wall_time_s": wall_time_s,
         },
-        "inputs": inputs, "baseline": baseline, "source": source,
-        "controls": primary_controls,
-        "observations": observations, "shutdown": shutdown,
+        "shutdown": shutdown,
         "artifacts": list(artifacts.values()),
         "usage": {"retained_array_bytes": retained_bytes},
     }
-    if matched_arms:
-        report["control_arms"] = matched_arms
+    if campaign:
+        report["cases"] = case_results
+        report["configuration"]["planning"] = plan
+        report["configuration"]["metadata_quota_bytes"] = metadata_quota_bytes
+        report["measurements"] = [row for result in case_results for row in _measurement_rows(result)]
         report["requests"] = requests
-        report["measurements"] = []
-        for arm in [{"name": "primary", "kind": "primary", "observations": observations}, *matched_arms]:
-            for observation in arm["observations"]:
-                for head, change in observation["heads"].items():
-                    report["measurements"].append({
-                        "arm": arm["name"], "kind": arm["kind"], "alpha": observation["alpha"],
-                        "head": head,
-                        **{key: change[key] for key in ("max_abs", "squared_l2", "baseline", "edited")},
-                        "edit_blake3": observation["response"]["edit"]["blake3"],
-                    })
-        if control_manifest is not None:
-            report["configuration"]["control_manifest"] = {
-                "schema": CONTROLS_SCHEMA, "blake3": control_manifest["blake3"],
-            }
-    serialized = json.dumps(report, sort_keys=True, indent=2, allow_nan=False) + "\n"
+    else:
+        report.update(case_results[0])
+        if control_specs:
+            report["requests"] = requests
+            report["measurements"] = _measurement_rows(case_results[0])
+    for field, manifest, schema in (
+        ("control_manifest", control_manifest, CONTROLS_SCHEMA), ("case_manifest", case_manifest, CASES_SCHEMA),
+    ):
+        if manifest is not None:
+            report["configuration"][field] = {"schema": schema, "blake3": manifest["blake3"]}
     checkpoint()
-    with (out_dir / "report.json.mark.json").open("x", encoding="utf-8") as handle:
-        json.dump({**derived_mark, "parents": parents}, handle, sort_keys=True, allow_nan=False)
-        handle.write("\n")
+    write_sidecar(out_dir / "report.json.mark.json")
+    if campaign:
+        report["usage"]["metadata_bytes_before_report"] = metadata_bytes
     pending = out_dir / "report.pending.json"
-    with pending.open("x", encoding="utf-8") as handle:
-        handle.write(serialized)
+    with pending.open("xb") as handle:
+        encoder = json.JSONEncoder(sort_keys=True, indent=2, allow_nan=False)
+        for chunk in encoder.iterencode(report):
+            checkpoint()
+            payload = chunk.encode("utf-8")
+            charge_metadata(len(payload))
+            handle.write(payload)
+        charge_metadata(1)
+        handle.write(b"\n")
     checkpoint()
     # Publish a complete report without replacing a concurrently created path.
     os.link(pending, out_dir / "report.json")
@@ -792,11 +977,54 @@ def run_experiment(
     return report
 
 
+def run_experiment(
+    *, model_dir, frames_npy, u, v, tap, out_dir, mark,
+    source_frames_npy=None, anchor=None, alphas=DEFAULT_ALPHAS, read_taps=(), seed=42,
+    device="cpu", timeout_s=60, output_quota_bytes=DEFAULT_OUTPUT_QUOTA_BYTES,
+    self_anchor_atol=1e-8, self_anchor_rtol=1e-6,
+    total_output_quota_bytes=DEFAULT_TOTAL_OUTPUT_QUOTA_BYTES, wall_time_s=600,
+    control_arms=(),
+):
+    """Run one paired experiment, preserving the original schema and filenames."""
+    return _run_session(
+        model_dir=model_dir, frames_npy=frames_npy, u=u, v=v, tap=tap, out_dir=out_dir, mark=mark,
+        source_frames_npy=source_frames_npy, anchor=anchor, alphas=alphas, read_taps=read_taps, seed=seed,
+        device=device, timeout_s=timeout_s, output_quota_bytes=output_quota_bytes,
+        self_anchor_atol=self_anchor_atol, self_anchor_rtol=self_anchor_rtol,
+        total_output_quota_bytes=total_output_quota_bytes, wall_time_s=wall_time_s, control_arms=control_arms,
+    )
+
+
+def run_campaign(
+    *, cases, model_dir, u, v, tap, out_dir, mark,
+    alphas=DEFAULT_ALPHAS, read_taps=(), seed=42, device="cpu", timeout_s=60,
+    output_quota_bytes=DEFAULT_OUTPUT_QUOTA_BYTES, self_anchor_atol=1e-8, self_anchor_rtol=1e-6,
+    total_output_quota_bytes=DEFAULT_TOTAL_OUTPUT_QUOTA_BYTES, wall_time_s=600, control_arms=(),
+    metadata_quota_bytes=DEFAULT_METADATA_QUOTA_BYTES,
+):
+    """Measure named cases through one checkpoint, without split or use claims.
+
+    ``cases`` is a list/tuple or a bounded case-manifest path. All cases share
+    factors, seed, doses, declared heads and global budgets. Each case's arrays
+    are released after its responses and scalar observations are collected.
+    """
+    return _run_session(
+        campaign=True, cases=cases, model_dir=model_dir, u=u, v=v, tap=tap, out_dir=out_dir, mark=mark,
+        alphas=alphas, read_taps=read_taps, seed=seed, device=device, timeout_s=timeout_s,
+        output_quota_bytes=output_quota_bytes, self_anchor_atol=self_anchor_atol, self_anchor_rtol=self_anchor_rtol,
+        total_output_quota_bytes=total_output_quota_bytes, wall_time_s=wall_time_s, control_arms=control_arms,
+        metadata_quota_bytes=metadata_quota_bytes,
+    )
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("model-dir", "frames-npy", "u", "v", "tap", "out-dir", "mark"):
+    for name in ("model-dir", "u", "v", "tap", "out-dir", "mark"):
         parser.add_argument("--" + name, required=True)
-    source = parser.add_mutually_exclusive_group(required=True)
+    inputs = parser.add_mutually_exclusive_group(required=True)
+    inputs.add_argument("--frames-npy")
+    inputs.add_argument("--cases", help="Bounded manifest of named cases and group identifiers")
+    source = parser.add_mutually_exclusive_group()
     source.add_argument("--source-frames-npy")
     source.add_argument("--anchor")
     parser.add_argument("--control-arms", default=(), help="Bounded manifest of declared random/nuisance factor pairs")
@@ -808,21 +1036,39 @@ def main(argv=None):
     parser.add_argument("--output-quota-bytes", type=int, default=DEFAULT_OUTPUT_QUOTA_BYTES)
     parser.add_argument("--total-output-quota-bytes", type=int, default=DEFAULT_TOTAL_OUTPUT_QUOTA_BYTES)
     parser.add_argument("--wall-time-s", type=float, default=600.0)
+    parser.add_argument("--metadata-quota-bytes", type=int, help="Campaign-only sidecar and report byte budget")
     parser.add_argument("--self-anchor-atol", type=float, default=1e-8)
     parser.add_argument("--self-anchor-rtol", type=float, default=1e-6)
     args = vars(parser.parse_args(argv))
+    campaign = args["cases"] is not None
+    if campaign:
+        if args["source_frames_npy"] is not None or args["anchor"] is not None:
+            parser.error("--cases cannot be combined with --source-frames-npy or --anchor")
+        for key in ("frames_npy", "source_frames_npy", "anchor"):
+            args.pop(key)
+    else:
+        if args["source_frames_npy"] is None and args["anchor"] is None:
+            parser.error("single-case mode requires --source-frames-npy or --anchor")
+        if args["metadata_quota_bytes"] is not None:
+            parser.error("--metadata-quota-bytes requires --cases")
+        args.pop("cases")
+        args.pop("metadata_quota_bytes")
     try:
         try:
             args["alphas"] = [float(value) for value in args["alphas"].split(",")]
         except ValueError:
             raise ExperimentError("alphas must be comma-separated finite numbers") from None
-        report = run_experiment(**args)
+        report = run_campaign(**args) if campaign else run_experiment(**args)
     except (ClientError, ExperimentError, OSError, ImportError) as error:
         message = str(error) if isinstance(error, (ClientError, ExperimentError)) else "local runtime or file operation failed"
         print(json.dumps({"status": "error", "error": type(error).__name__, "message": message}), file=sys.stderr)
         return 2
-    print(json.dumps({"schema": SCHEMA, "status": "ok", "report": "report.json",
-                      "observations": len(report["observations"])}))
+    summary = {"schema": report["schema"], "status": "ok", "report": "report.json"}
+    if campaign:
+        summary.update(cases=len(report["cases"]), observations=sum(len(case["observations"]) for case in report["cases"]))
+    else:
+        summary["observations"] = len(report["observations"])
+    print(json.dumps(summary))
     return 0
 
 

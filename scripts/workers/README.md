@@ -576,6 +576,84 @@ variance. The manifest digest and all factor digests are recorded, and their
 adjacent privacy/licence sidecars contribute to the effective mark of the
 entire comparison. Changing the manifest during the run prevents publication.
 
+### Multiple cases in one checkpoint session
+
+Use `--cases /path/to/cases.json` to run a campaign of base/source pairs or
+explicit-anchor cases with shared primary and control factors:
+
+```json
+{
+  "schema": "frob.wm.intervention-cases/1",
+  "cases": [
+    {
+      "name": "cruise_pair_001",
+      "group_id": "drive_017",
+      "frames_npy": "base_001.npy",
+      "source_frames_npy": "source_001.npy"
+    },
+    {
+      "name": "erasure_002",
+      "group_id": "drive_023",
+      "frames_npy": "base_002.npy",
+      "anchor": "train_mean.npy"
+    }
+  ]
+}
+```
+
+Each case requires a unique name, a group identifier, a prepared base tensor,
+and exactly one source tensor or explicit raw anchor. Relative paths resolve
+beside the case manifest. The group identifier is supplied metadata for later
+paired or grouped analysis; the runner does not assert train/test separation.
+The Python entry point is `run_campaign(cases=..., ...)`, accepting a manifest
+path or a sequence of the same case dictionaries.
+
+For example:
+
+```sh
+python3 scripts/workers/nexar_wm_interventions.py \
+  --model-dir /path/to/admitted-checkpoint \
+  --cases /path/to/cases.json --control-arms /path/to/control-arms.json \
+  --u /path/to/raw-u.npy --v /path/to/raw-v.npy \
+  --tap encoder.block --alphas 0,0.25,0.5,0.75,1 \
+  --mark private:partner --out-dir /tmp/intervention-campaign-001
+```
+
+Apply the same enclosing machine envelope as for a single experiment.
+`--cases` replaces `--frames-npy` and the top-level source/anchor option.
+The model is described once and common factors are staged once. Every case's
+prepared base and source inputs are authenticated and checked against the
+declared input contract before the first forward pass. The checkpoint remains
+resident while cases run sequentially. Within each case, baseline/source capture is
+followed by all arms' integrity controls, then their dose sweeps. Captured
+numeric arrays are released between cases; files remain available for later
+analysis.
+
+Campaign reports use `frob.wm.intervention-campaign/1`. Their `cases` list
+preserves each case's inputs, baseline/source, controls, and observations.
+Top-level `measurements` rows additionally carry `case` and `group_id`, so
+effects retain their pairing and grouping identities. Shared descriptions,
+configuration, requests, artifacts, marks, and shutdown evidence are recorded
+once for the campaign. Every case contributes to the same array quota and
+wall-time deadline. Privacy and licence marks join all case inputs, common
+factors, and both manifests.
+
+A campaign supports up to 64 cases, subject to preflight caps of 4,096 forward
+passes, 65,536 measurement rows, and 262,144 output arrays. These caps include
+all control arms and doses. Malformed case metadata, input-contract violations,
+and exceeded plans are refused before the first forward pass. If a later case
+fails during inference or an integrity
+check, earlier partial arrays remain for diagnosis and no successful campaign
+report is published. A successful report requires every case to complete and
+the shared worker to shut down successfully.
+
+Campaign metadata has a separate 128 MiB default budget, adjustable with
+`--metadata-quota-bytes` up to 512 MiB. This covers generated mark sidecars and
+the final report, in addition to the array quota. The runner checks projected
+sidecar storage before inference and accounts for metadata as it writes it;
+the final JSON report is streamed within the remaining budget. A campaign
+that exceeds either storage budget cannot publish a successful report.
+
 ## Existing one-shot caller
 
 Without `--serve`, the existing request form remains supported:

@@ -773,3 +773,421 @@ defined_in = ["§32.4"]
         assert_eq!(checked, 59, "d_to_f.tsv must cover all 59 rows");
     }
 }
+
+/// NAB-07: term records S to Z (Saltation matrix to Wreath product), 78 rows.
+mod s_to_z {
+    use super::*;
+
+    const FROZEN_S_TO_Z_IDS: [&str; 78] = [
+        "saltation-matrix",
+        "sampling-controller",
+        "scene-pack",
+        "scene-split",
+        "schedule-class",
+        "scorecard",
+        "screening",
+        "sealed-suite",
+        "segment-mode",
+        "sensorium",
+        "separating-world",
+        "settled-pose-reset-cache",
+        "shadow-recompute",
+        "shape-class",
+        "shared-dialect",
+        "shield",
+        "similarity-group",
+        "sinew",
+        "size-bucket",
+        "skeleton",
+        "skill",
+        "skill-transport",
+        "slot-level-dispatch",
+        "snapshot",
+        "solvability-witness",
+        "spark",
+        "specialist",
+        "specialization-of-survivors",
+        "splitting",
+        "stack-lock",
+        "stage-signature",
+        "step-plan",
+        "step-profile",
+        "straight-line-program",
+        "stratum",
+        "strict",
+        "strongest-composed-rival",
+        "structural-proxy",
+        "study",
+        "survivor-set",
+        "sync-wait-ms",
+        "synthetic-rehearsal",
+        "task",
+        "telemetry-level",
+        "teleport",
+        "ten-fold-test",
+        "tested",
+        "tether",
+        "theorem-card",
+        "tie-rule",
+        "tier-maturity",
+        "tier-physics",
+        "tier-correction-ledger",
+        "tier-sensitive",
+        "toolchain-t",
+        "top-weighted-tau",
+        "traction",
+        "transactional-step",
+        "transport",
+        "transversality-number",
+        "trust-ladder",
+        "tube-table",
+        "unknown",
+        "unresolved-cell",
+        "upstream-work-item",
+        "value-of-information",
+        "verb",
+        "verdict",
+        "witness",
+        "witness-migration",
+        "work-package",
+        "world",
+        "world-address",
+        "world-bank",
+        "world-set",
+        "world-second",
+        "world-step",
+        "wreath-product",
+    ];
+
+    fn check_tier_two_senses(gloss: &Glossary) -> Result<(), String> {
+        let hits = gloss.lookup("Tier");
+        if hits.len() != 2 {
+            return Err(format!(
+                "Tier must have exactly 2 sense records, got {}",
+                hits.len()
+            ));
+        }
+        let senses: Vec<&str> = hits.iter().map(|t| t.sense.as_str()).collect();
+        if senses != ["maturity", "physics"] {
+            return Err(format!(
+                "Tier senses must be [\"maturity\", \"physics\"], got {senses:?}"
+            ));
+        }
+        Ok(())
+    }
+
+    fn check_survivor_set_band(meaning: &str) -> Result<(), String> {
+        if !meaning.contains("2·q̂") {
+            return Err(format!(
+                "Survivor set meaning must contain `2·q̂`, got `{meaning}`"
+            ));
+        }
+        Ok(())
+    }
+
+    fn is_valid_ascii_slug(id: &str) -> bool {
+        !id.is_empty()
+            && id.split('-').all(|seg| {
+                !seg.is_empty()
+                    && seg
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+            })
+    }
+
+    #[test]
+    fn count_is_78() {
+        let gloss = load_workspace_glossary();
+        let rows = range_terms(&gloss, 'S', 'Z');
+        assert_eq!(rows.len(), 78, "expected 78 terms in S..Z");
+
+        let count_letter = |ch: char| rows.iter().filter(|t| first_sort_letter(t) == ch).count();
+        assert_eq!(count_letter('S'), 42);
+        assert_eq!(count_letter('T'), 20);
+        assert_eq!(count_letter('U'), 3);
+        assert_eq!(count_letter('V'), 3);
+        assert_eq!(count_letter('W'), 10);
+        assert_eq!(count_letter('X'), 0);
+        assert_eq!(count_letter('Y'), 0);
+        assert_eq!(count_letter('Z'), 0);
+    }
+
+    #[test]
+    fn order_matches_frozen_list() {
+        let gloss = load_workspace_glossary();
+        let rows = range_terms(&gloss, 'S', 'Z');
+        let actual_ids: Vec<&str> = rows.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(actual_ids, FROZEN_S_TO_Z_IDS);
+    }
+
+    #[test]
+    fn tier_has_two_senses() {
+        let gloss = load_workspace_glossary();
+        check_tier_two_senses(&gloss).expect("Tier must have maturity and physics senses");
+
+        let mat = gloss.get("tier-maturity").expect("tier-maturity");
+        assert_eq!(mat.sense, "maturity");
+        assert_eq!(mat.kind, TermKind::Class);
+
+        let phys = gloss.get("tier-physics").expect("tier-physics");
+        assert_eq!(phys.sense, "physics");
+        assert_eq!(phys.kind, TermKind::Class);
+
+        // Negative control: merging the two Tier records into one unqualified record
+        // makes lookup("Tier") return 1 (so unqualified "tier" would falsely pass lint)
+        // and must fail `check_tier_two_senses`.
+        let merged_toml = r#"
+schema = "frob.glossary/1"
+
+[[term]]
+id = "tier"
+term = "Tier"
+kind = "class"
+meaning = "Merged maturity and physics tier"
+defined_in = ["§0.1", "§11.1", "§16.3"]
+"#;
+        let merged = glossary::parse_str(merged_toml, "merged_tier.toml")
+            .expect("single merged Tier parses with one unambiguous lookup hit");
+        assert_eq!(merged.lookup("Tier").len(), 1);
+        assert!(
+            check_tier_two_senses(&merged).is_err(),
+            "merging the two Tier records must fail tier_has_two_senses"
+        );
+    }
+
+    #[test]
+    fn structural_rows_are_three() {
+        let gloss = load_workspace_glossary();
+        let rows = range_terms(&gloss, 'S', 'Z');
+        let structural_ids: Vec<&str> = rows
+            .iter()
+            .filter(|t| t.structural)
+            .map(|t| t.id.as_str())
+            .collect();
+        assert_eq!(
+            structural_ids,
+            vec!["stratum", "witness", "world"],
+            "Stratum, Witness, and World must be the only structural rows in S..Z"
+        );
+
+        // Negative control: removing `structural = true` from World fails loader with gloss.no-definition.
+        let unstructural_world = r#"
+schema = "frob.glossary/1"
+
+[[term]]
+id = "world"
+term = "World"
+kind = "concept"
+meaning = "One simulated instance of a scene variant, a robot and its random draws, named by a world address"
+"#;
+        let err = glossary::parse_str(unstructural_world, "world_no_structural.toml").expect_err(
+            "World without structural=true and without defined_in/constructs must fail",
+        );
+        assert_eq!(err.code, GlossaryErrorCode::NoDefinition);
+        assert_eq!(err.code.as_str(), "gloss.no-definition");
+    }
+
+    #[test]
+    fn toolchain_train_is_an_alias() {
+        let gloss = load_workspace_glossary();
+        let tc = gloss.get("toolchain-t").expect("toolchain-t");
+        assert_eq!(tc.printed_term, "Toolchain T; toolchain train");
+        assert!(
+            tc.aliases.iter().any(|a| a == "toolchain train"),
+            "toolchain-t aliases must contain `toolchain train`"
+        );
+        let hits = gloss.lookup("toolchain train");
+        assert_eq!(
+            hits.len(),
+            1,
+            "lookup(\"toolchain train\") must resolve uniquely"
+        );
+        assert_eq!(hits[0].id, "toolchain-t");
+    }
+
+    #[test]
+    fn pinned_values() {
+        let gloss = load_workspace_glossary();
+
+        let surv = &gloss.get("survivor-set").expect("survivor-set").meaning;
+        check_survivor_set_band(surv).expect("Survivor set must contain 2·q̂");
+        // Negative control: changing "2·q̂" to "q̂" must fail pinned_values.
+        let mutated = surv.replace("2·q̂", "q̂");
+        assert!(
+            check_survivor_set_band(&mutated).is_err(),
+            "replacing 2·q̂ with q̂ must fail Survivor set check"
+        );
+
+        assert!(
+            gloss
+                .get("similarity-group")
+                .expect("similarity-group")
+                .meaning
+                .contains("(ℝ₊)³")
+        );
+        assert!(
+            gloss
+                .get("world-address")
+                .expect("world-address")
+                .meaning
+                .contains("(run_seed, world, episode)")
+        );
+        assert!(
+            gloss
+                .get("world-second")
+                .expect("world-second")
+                .meaning
+                .contains("1/h")
+        );
+
+        let tel = &gloss
+            .get("telemetry-level")
+            .expect("telemetry-level")
+            .meaning;
+        for level in ["T0", "T1", "T2", "T3"] {
+            assert!(tel.contains(level), "telemetry-level must contain {level}");
+        }
+
+        assert!(
+            gloss
+                .get("theorem-card")
+                .expect("theorem-card")
+                .meaning
+                .contains("T-01 to T-35")
+        );
+
+        let sp = &gloss.get("step-profile").expect("step-profile").meaning;
+        for name in ["`lockstep`", "`strict`", "`referee`"] {
+            assert!(sp.contains(name), "step-profile must contain {name}");
+        }
+
+        let tp = &gloss.get("tier-physics").expect("tier-physics").meaning;
+        for name in ["`referee`", "`batch-cpu`", "`gpu-cuda`", "`gpu-metal`"] {
+            assert!(tp.contains(name), "tier-physics must contain {name}");
+        }
+
+        assert!(
+            gloss
+                .get("transversality-number")
+                .expect("transversality-number")
+                .meaning
+                .contains("D_t g + D_x g·f⁻")
+        );
+
+        // Additional verbatim checks named in NAB-07 special cases.
+        let sw = &gloss
+            .get("solvability-witness")
+            .expect("solvability-witness")
+            .meaning;
+        assert!(sw.contains("`solvable-causal`") && sw.contains("`plant-feasible`"));
+
+        let st = &gloss.get("study").expect("study").meaning;
+        assert!(st.contains("anytime-valid") && st.contains("fixed-n"));
+
+        assert!(
+            gloss
+                .get("wreath-product")
+                .expect("wreath-product")
+                .meaning
+                .contains("K ≀ H")
+        );
+        assert!(
+            gloss
+                .get("verb")
+                .expect("verb")
+                .meaning
+                .contains("`cluster.verb`")
+        );
+        assert!(gloss.get("unknown").expect("unknown").meaning.contains(
+            "a solver failure, a timeout or an unenclosed branch never yields success or failure"
+        ));
+
+        // Code literals and subsystem rows.
+        for (id, want_kind) in [
+            ("screening", TermKind::Label),
+            ("strict", TermKind::Label),
+            ("sync-wait-ms", TermKind::Quantity),
+            ("tier-sensitive", TermKind::Label),
+            ("unknown", TermKind::Label),
+        ] {
+            let row = gloss.get(id).unwrap_or_else(|| panic!("missing {id}"));
+            assert!(row.code, "{id} must have code = true");
+            assert_eq!(row.kind, want_kind, "{id} kind mismatch");
+        }
+
+        for sub in [
+            "sensorium",
+            "sinew",
+            "skeleton",
+            "spark",
+            "tether",
+            "traction",
+        ] {
+            let row = gloss.get(sub).unwrap_or_else(|| panic!("missing {sub}"));
+            assert_eq!(
+                row.kind,
+                TermKind::Subsystem,
+                "{sub} must be kind = subsystem"
+            );
+        }
+    }
+
+    #[test]
+    fn ids_are_slugs() {
+        let gloss = load_workspace_glossary();
+        let rows = range_terms(&gloss, 'S', 'Z');
+        for row in &rows {
+            assert!(
+                is_valid_ascii_slug(&row.id),
+                "id `{}` must match ^[a-z0-9]+(-[a-z0-9]+)*$",
+                row.id
+            );
+        }
+
+        let tau = gloss
+            .get("top-weighted-tau")
+            .expect("top-weighted-tau slug");
+        assert_eq!(tau.term, "Top-weighted τ");
+
+        let sw = gloss.get("sync-wait-ms").expect("sync-wait-ms slug");
+        assert_eq!(sw.term, "sync_wait_ms");
+        assert!(sw.code);
+
+        let tc = gloss.get("toolchain-t").expect("toolchain-t slug");
+        assert_eq!(tc.term, "Toolchain T");
+    }
+
+    #[test]
+    fn meanings_match_frozen_table() {
+        let root = repo_root();
+        let gloss = load_workspace_glossary();
+        let tsv = fs::read_to_string(
+            root.join("crates/frob-conformance/tests/fixtures/glossary/s_to_z.tsv"),
+        )
+        .expect("read s_to_z.tsv");
+        let doc = fs::read_to_string(root.join("docs/GLOSSARY.md")).expect("read docs/GLOSSARY.md");
+
+        let mut checked = 0usize;
+        for (idx, line) in tsv.lines().enumerate() {
+            let cols: Vec<&str> = line.split('\t').collect();
+            assert_eq!(
+                cols.len(),
+                3,
+                "s_to_z.tsv line {} must have 3 tab columns",
+                idx + 1
+            );
+            let (id, want_term, want_meaning) = (cols[0], cols[1], cols[2]);
+            let row = gloss
+                .get(id)
+                .unwrap_or_else(|| panic!("missing glossary id `{id}` from s_to_z.tsv"));
+            assert_eq!(row.term, want_term, "{id} term mismatch");
+            assert_eq!(row.meaning, want_meaning, "{id} meaning mismatch");
+            assert!(
+                doc.contains(&format!("| {} |", want_meaning.replace('|', "\\|"))),
+                "docs/GLOSSARY.md must print `{id}` meaning verbatim"
+            );
+            checked += 1;
+        }
+        assert_eq!(checked, 78, "s_to_z.tsv must cover all 78 rows");
+    }
+}

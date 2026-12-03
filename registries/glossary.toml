@@ -965,3 +965,610 @@ kind = "class"
 meaning = "A set of designs with one kind of body plan, for example quadrupeds, within which a family policy is trained and rank agreement is measured"
 defined_in = ["§23.11", "§28.10"]
 aliases = ["morphology classes"]
+
+[[term]]
+id = "saltation-matrix"
+term = "Saltation matrix"
+kind = "quantity"
+meaning = "Ξ_e, the first-order map of perturbations across an isolated transverse event"
+constructs = ["C-16"]
+aliases = ["saltation matrices"]
+
+[[term]]
+id = "sampling-controller"
+term = "Sampling controller"
+kind = "concept"
+meaning = "A sampling-based predictive controller that needs no training; a screening scorer and fallback that never stands in for a trained policy as acceptance evidence. Its own episodes are accepted only where it is the delivered controller"
+defined_in = ["§22.8"]
+aliases = ["sampling controllers"]
+
+[[term]]
+id = "scene-pack"
+term = "Scene pack"
+kind = "record"
+meaning = "A compiled scene `.fscene`: manifest, distance bricks, materials, fixtures, optical volumes and hazards"
+defined_in = ["§19.3"]
+aliases = ["scene packs"]
+
+[[term]]
+id = "scene-split"
+term = "Scene split"
+kind = "concept"
+meaning = "The mechanical separation of training, development and held-out scenes, with building-level holdouts"
+defined_in = ["§19.14"]
+aliases = ["scene splits"]
+
+[[term]]
+id = "schedule-class"
+term = "Schedule class"
+kind = "class"
+meaning = "An ordering of timing events modulo commutation of independent events; a race is explored once per class"
+constructs = ["C-19"]
+aliases = ["schedule classes"]
+
+[[term]]
+id = "scorecard"
+term = "Scorecard"
+kind = "record"
+meaning = "A design's metrics beside those of the reference robot of its class"
+defined_in = ["§24.8"]
+aliases = ["scorecards"]
+
+[[term]]
+id = "screening"
+term = "screening"
+code = true
+kind = "label"
+meaning = "The label of a score from a rung that may discard and may not establish, such as a sampling controller or a gait orbit"
+defined_in = ["§22.8", "§22.9"]
+
+[[term]]
+id = "sealed-suite"
+term = "Sealed suite"
+kind = "record"
+meaning = "The missions of the ten-fold test, fixed and sealed before either arm sees them"
+defined_in = ["§39"]
+
+[[term]]
+id = "segment-mode"
+term = "Segment mode"
+kind = "concept"
+meaning = "Re-simulation of one-second segments from fast-tier snapshots on a higher tier; it estimates a different quantity and says so"
+defined_in = ["§16.8"]
+
+[[term]]
+id = "sensorium"
+term = "Sensorium"
+kind = "subsystem"
+meaning = "The subsystem that owns sensors, clocks and observability"
+defined_in = ["§20"]
+
+[[term]]
+id = "separating-world"
+term = "Separating world"
+kind = "record"
+meaning = "The admitted world nearest to nominal on which two closed loops receive different verdicts"
+constructs = ["C-18"]
+aliases = ["separating worlds"]
+
+[[term]]
+id = "settled-pose-reset-cache"
+term = "Settled-pose reset cache"
+kind = "record"
+meaning = "Precomputed quasi-static start states per model, spawn, contact law and kernel version"
+defined_in = ["§24.7"]
+
+[[term]]
+id = "shadow-recompute"
+term = "Shadow recompute"
+kind = "concept"
+meaning = "Recomputing a sampled fraction of memo hits to detect an incomplete key"
+defined_in = ["§28.14"]
+
+[[term]]
+id = "shape-class"
+term = "Shape class"
+kind = "class"
+meaning = "The set of capacities one static step plan is built for, identified by a `ShapeClassId`"
+defined_in = ["§17.4"]
+aliases = ["shape classes"]
+
+[[term]]
+id = "shared-dialect"
+term = "Shared dialect"
+kind = "concept"
+meaning = "The common subset of CUDA C++ and Metal Shading Language, with per-backend preludes"
+defined_in = ["§21.6"]
+
+[[term]]
+id = "shield"
+term = "Shield"
+kind = "concept"
+meaning = "A runtime filter that projects a policy action onto barrier rows inside the actuator box, with a KKT check and a passive braking fallback"
+defined_in = ["§22.12"]
+constructs = ["C-31"]
+aliases = ["shields"]
+
+[[term]]
+id = "similarity-group"
+term = "Similarity group"
+kind = "concept"
+meaning = "𝕊 = (ℝ₊)³, changes of the units of mass, length and time, under which executions map to executions"
+constructs = ["C-21"]
+
+[[term]]
+id = "sinew"
+term = "Sinew"
+kind = "subsystem"
+meaning = "The subsystem that owns actuators, transmissions and power"
+defined_in = ["§15"]
+
+[[term]]
+id = "size-bucket"
+term = "Size bucket"
+kind = "concept"
+meaning = "A shape class chosen so that robots of similar size share padded capacities"
+defined_in = ["§17.5"]
+aliases = ["size buckets"]
+
+[[term]]
+id = "skeleton"
+term = "Skeleton"
+kind = "subsystem"
+meaning = "The subsystem that owns the design language, modules, archetypes and preflight"
+defined_in = ["§14"]
+
+[[term]]
+id = "skill"
+term = "Skill"
+kind = "record"
+meaning = "A behaviour stated at the task boundary, independent of the body, stored as `.fskill`"
+defined_in = ["§22.10"]
+aliases = ["skills"]
+
+[[term]]
+id = "skill-transport"
+term = "Skill transport"
+kind = "concept"
+meaning = "Carrying a skill to another body through its task interface, exactly where the interface permits and by a learned residual otherwise [M]"
+defined_in = ["§22.10", "§25.11"]
+
+[[term]]
+id = "slot-level-dispatch"
+term = "Slot-level dispatch"
+kind = "concept"
+meaning = "The daemon's assignment of episodes to free world slots of a persistent environment; the unit of work is a world, not a job"
+defined_in = ["§21.11", "§32.11"]
+
+[[term]]
+id = "snapshot"
+term = "Snapshot"
+kind = "record"
+meaning = "A full state of selected worlds sufficient for exact restart, including queues and warm starts"
+defined_in = ["§29.8"]
+aliases = ["snapshots"]
+
+[[term]]
+id = "solvability-witness"
+term = "Solvability witness"
+kind = "record"
+meaning = "Evidence that the candidate's own body can succeed in a failing world: `solvable-causal` or `plant-feasible`"
+defined_in = ["§26.5"]
+aliases = ["solvability witnesses"]
+
+[[term]]
+id = "spark"
+term = "Spark"
+kind = "subsystem"
+meaning = "The subsystem that owns GPU backends and the kernel toolchain"
+defined_in = ["§21"]
+
+[[term]]
+id = "specialist"
+term = "Specialist"
+kind = "concept"
+meaning = "A policy trained or inherited for one design alone; rung R3"
+defined_in = ["§28.9"]
+aliases = ["specialists"]
+
+[[term]]
+id = "specialization-of-survivors"
+term = "Specialization of survivors"
+kind = "concept"
+meaning = "Per-design kernel specialization, applied only to finalists and only if the profile justifies it"
+defined_in = ["§21.18"]
+
+[[term]]
+id = "splitting"
+term = "Splitting"
+kind = "concept"
+meaning = "Multilevel splitting on a distress score with fixed levels; an exploration method that issues `Estimated` rates and no bound"
+defined_in = ["§26.9"]
+constructs = ["C-27"]
+
+[[term]]
+id = "stack-lock"
+term = "Stack lock"
+kind = "record"
+meaning = "The file that pins every sibling's commit and records the one toolchain T, with a receipt of what was built"
+defined_in = ["§33.5"]
+
+[[term]]
+id = "stage-signature"
+term = "Stage signature"
+kind = "record"
+meaning = "A kernel's declared read and write footprints per buffer and its aliasing rules, held in its manifest"
+defined_in = ["§21.5"]
+aliases = ["stage signatures"]
+
+[[term]]
+id = "step-plan"
+term = "Step plan"
+kind = "record"
+meaning = "The static list of kernels, buffers and launches built at environment creation, identified by a `StepPlanId`"
+defined_in = ["§21.11"]
+aliases = ["step plans"]
+
+[[term]]
+id = "step-profile"
+term = "Step profile"
+kind = "class"
+meaning = "`lockstep`, `strict` or `referee`; part of the step-plan identity every result carries"
+defined_in = ["§16.3"]
+aliases = ["step profiles"]
+
+[[term]]
+id = "straight-line-program"
+term = "Straight-line program"
+kind = "concept"
+meaning = "Branch-free arithmetic with shared subexpressions; the form of derived kernel bodies"
+constructs = ["C-14"]
+aliases = ["straight-line programs"]
+
+[[term]]
+id = "stratum"
+term = "Stratum"
+kind = "concept"
+meaning = "A block of design space, missions or contact modes for which a statistic or a verdict is reported separately"
+aliases = ["strata"]
+structural = true
+
+[[term]]
+id = "strict"
+term = "strict"
+code = true
+kind = "label"
+meaning = "The `batch-cpu` profile that runs the transactional, event-located step"
+defined_in = ["§16.3"]
+
+[[term]]
+id = "strongest-composed-rival"
+term = "Strongest composed rival"
+kind = "concept"
+meaning = "Leading simulators, an optimizer, analytic bounds, a verifier and the same agent, assembled by a competent engineer and frozen"
+defined_in = ["§2.1", "§39"]
+
+[[term]]
+id = "structural-proxy"
+term = "Structural proxy"
+kind = "concept"
+meaning = "The [S] form of an interior archetype: boxes and fixtures with the hazards' dimensions"
+defined_in = ["§19.7"]
+aliases = ["structural proxies"]
+
+[[term]]
+id = "study"
+term = "Study"
+kind = "record"
+meaning = "A registered plan to answer one comparative or absolute question, of type anytime-valid or fixed-n"
+defined_in = ["§24.12"]
+aliases = ["studies"]
+
+[[term]]
+id = "survivor-set"
+term = "Survivor set"
+kind = "concept"
+meaning = "Every design whose lower-rung score is within 2·q̂ of the k-th best lower-rung score"
+defined_in = ["§28.9"]
+aliases = ["survivor sets"]
+design_values = true
+
+[[term]]
+id = "sync-wait-ms"
+term = "sync_wait_ms"
+code = true
+kind = "quantity"
+meaning = "The bounded synchronous wait a long tool takes before returning a job handle"
+defined_in = ["§32.10"]
+
+[[term]]
+id = "synthetic-rehearsal"
+term = "Synthetic rehearsal"
+kind = "concept"
+meaning = "The run of the whole Ground procedure against data from a simulator standing in for reality; never promoted"
+defined_in = ["§30.21"]
+aliases = ["synthetic rehearsals"]
+
+[[term]]
+id = "task"
+term = "Task"
+kind = "record"
+meaning = "A `.ftask` file: terms, requirements, randomization, clocks and symmetry declarations"
+defined_in = ["§24.4"]
+aliases = ["tasks"]
+
+[[term]]
+id = "telemetry-level"
+term = "Telemetry level"
+kind = "class"
+meaning = "T0 per-episode metrics, T1 events, T2 control-rate traces on sampled worlds, T3 restart snapshots"
+defined_in = ["§29.5"]
+aliases = ["telemetry levels"]
+
+[[term]]
+id = "teleport"
+term = "Teleport"
+kind = "concept"
+meaning = "Replaying a GPU world on the CPU from its address to find where tiers part"
+defined_in = ["§29.8"]
+
+[[term]]
+id = "ten-fold-test"
+term = "Ten-fold test"
+kind = "concept"
+meaning = "The comparison of restricted mean times to an independently accepted answer against the strongest composed rival on the sealed suite"
+defined_in = ["§39"]
+
+[[term]]
+id = "tested"
+term = "Tested"
+kind = "class"
+meaning = "The evidence class of a property held on a stated set of cases"
+defined_in = ["§12.2"]
+
+[[term]]
+id = "tether"
+term = "Tether"
+kind = "subsystem"
+meaning = "The subsystem that owns the CLI, the daemon, the MCP server, the dashboard and the viewer"
+defined_in = ["§32"]
+
+[[term]]
+id = "theorem-card"
+term = "Theorem card"
+kind = "record"
+meaning = "A statement the project wants, with its route and tier: T-01 to T-35"
+defined_in = ["§12.3"]
+aliases = ["theorem cards"]
+
+[[term]]
+id = "tie-rule"
+term = "Tie rule"
+kind = "concept"
+meaning = "If a short robust program over an incumbent engine ties, the plan says so and ships the layer"
+defined_in = ["§39"]
+constructs = ["BET-14"]
+
+[[term]]
+id = "tier-maturity"
+term = "Tier"
+sense = "maturity"
+kind = "class"
+meaning = "[S] Solid, [F] Frontier or [M] Moonshot, on every mechanism"
+defined_in = ["§0.1"]
+aliases = ["maturity tier"]
+
+[[term]]
+id = "tier-physics"
+term = "Tier"
+sense = "physics"
+kind = "class"
+meaning = "`referee`, `batch-cpu`, `gpu-cuda` or `gpu-metal`"
+defined_in = ["§11.1", "§16.3"]
+aliases = ["physics tier"]
+
+[[term]]
+id = "tier-correction-ledger"
+term = "Tier-correction ledger"
+kind = "record"
+meaning = "The record of audited paired differences between tiers that feeds the doubly robust estimate"
+defined_in = ["§29.11"]
+
+[[term]]
+id = "tier-sensitive"
+term = "tier-sensitive"
+code = true
+kind = "label"
+meaning = "The label of a result that changes when it is re-run one tier up"
+defined_in = ["§16.8", "§23.16"]
+
+[[term]]
+id = "toolchain-t"
+term = "Toolchain T"
+printed_term = "Toolchain T; toolchain train"
+kind = "concept"
+meaning = "T is the one Rust toolchain of the whole build graph, chosen at INT-TOOLCHAIN-01 and recorded in `franken-stack.lock` and `rust-toolchain.toml`. A toolchain train is the one coordinated change that moves T here and in every consumed sibling that needs it, followed by the admission and parity gates"
+defined_in = ["§33.13"]
+aliases = ["toolchain train"]
+
+[[term]]
+id = "top-weighted-tau"
+term = "Top-weighted τ"
+kind = "quantity"
+meaning = "A Kendall rank correlation in which discordances near the top of the ranking count more"
+defined_in = ["§16.9"]
+aliases = ["top-weighted tau"]
+
+[[term]]
+id = "traction"
+term = "Traction"
+kind = "subsystem"
+meaning = "The subsystem that owns collision, contact, wheels, tracks and terrain"
+defined_in = ["§18"]
+
+[[term]]
+id = "transactional-step"
+term = "Transactional step"
+kind = "concept"
+meaning = "The referee and `strict` step: one transaction per base interval that commits a complete checked interval or leaves no trace"
+defined_in = ["§16.5"]
+aliases = ["transactional steps"]
+
+[[term]]
+id = "transport"
+term = "Transport"
+kind = "concept"
+meaning = "T_e, the initialization of a child's policy defined by the correspondence an edit declares"
+constructs = ["C-23"]
+
+[[term]]
+id = "transversality-number"
+term = "Transversality number"
+kind = "quantity"
+meaning = "D_t g + D_x g·f⁻, the rate at which a trajectory crosses a guard; near zero is grazing"
+constructs = ["C-16"]
+aliases = ["transversality numbers"]
+
+[[term]]
+id = "trust-ladder"
+term = "Trust ladder"
+kind = "concept"
+meaning = "The rule that fast-tier results are provisional until promoted, with detectors for exploitation"
+defined_in = ["§16.8", "§23.16"]
+
+[[term]]
+id = "tube-table"
+term = "Tube table"
+kind = "record"
+meaning = "A table of mode-indexed cells with one safe action per cell, closed under resets, sensing error and disturbance"
+constructs = ["C-31"]
+aliases = ["tube tables"]
+
+[[term]]
+id = "unknown"
+term = "unknown"
+code = true
+kind = "label"
+meaning = "A verdict: a solver failure, a timeout or an unenclosed branch never yields success or failure"
+constructs = ["D-13"]
+
+[[term]]
+id = "unresolved-cell"
+term = "Unresolved cell"
+kind = "concept"
+meaning = "A cell of O ∖ I, reported with its competing explanations and the next test that would split it"
+defined_in = ["§25.3"]
+constructs = ["C-17"]
+aliases = ["unresolved cells"]
+
+[[term]]
+id = "upstream-work-item"
+term = "Upstream work item"
+kind = "record"
+meaning = "A change this program makes in a sibling repository, under that repository's own rules: a bead here with the label `upstream`, mirrored in the sibling's tracker, with an interim posture and a switch-over rule"
+defined_in = ["§33.8", "Appendix F"]
+aliases = ["upstream work items"]
+
+[[term]]
+id = "value-of-information"
+term = "Value of information"
+kind = "quantity"
+meaning = "The expected reduction in decision loss from an experiment, by which experiments are ranked per unit cost"
+defined_in = ["§28.16"]
+constructs = ["C-39"]
+
+[[term]]
+id = "verb"
+term = "Verb"
+kind = "record"
+meaning = "A `cluster.verb` entry of the one registry from which the CLI, the MCP tools and the documentation are generated"
+defined_in = ["§32.6", "Appendix J"]
+aliases = ["verbs"]
+
+[[term]]
+id = "verdict"
+term = "Verdict"
+kind = "record"
+meaning = "The recorded result of applying a declared rule to evidence, with its class, scope and receipts"
+defined_in = ["§28", "§29.13"]
+aliases = ["verdicts"]
+
+[[term]]
+id = "witness"
+term = "Witness"
+kind = "record"
+meaning = "An object that makes a claim checkable: a controller with its certificate for an inner cell, a path, a dual vector, a pair of worlds, a replayable trace"
+aliases = ["witnesses"]
+structural = true
+
+[[term]]
+id = "witness-migration"
+term = "Witness migration"
+kind = "concept"
+meaning = "Re-detection of a contact's witness pair, with transfer of its tangential memory, when sustained contact moves across features"
+defined_in = ["§16.5", "§18.4"]
+
+[[term]]
+id = "work-package"
+term = "Work package"
+kind = "record"
+meaning = "A `WP-*` unit of funded scope with entry pilots and exit gates"
+defined_in = ["§44"]
+aliases = ["work packages"]
+
+[[term]]
+id = "world"
+term = "World"
+kind = "concept"
+meaning = "One simulated instance of a scene variant, a robot and its random draws, named by a world address"
+aliases = ["worlds"]
+structural = true
+
+[[term]]
+id = "world-address"
+term = "World address"
+kind = "record"
+meaning = "`(run_seed, world, episode)`; it determines every random draw a world sees"
+defined_in = ["§11.1", "§35.9"]
+aliases = ["world addresses"]
+
+[[term]]
+id = "world-bank"
+term = "World bank"
+kind = "concept"
+meaning = "The set of compiled scene packs resident on a device"
+defined_in = ["§19.15"]
+
+[[term]]
+id = "world-set"
+term = "World set"
+kind = "concept"
+meaning = "W, the worlds a mission query quantifies over, declared before any candidate is tested"
+constructs = ["C-17"]
+aliases = ["world sets"]
+
+[[term]]
+id = "world-second"
+term = "World-second"
+kind = "quantity"
+meaning = "One second of simulated time of one world: 1/h world-steps"
+defined_in = ["§36.2"]
+aliases = ["world-seconds"]
+design_values = true
+
+[[term]]
+id = "world-step"
+term = "World-step"
+kind = "quantity"
+meaning = "One physics step of one world"
+defined_in = ["§16.1", "§36.2"]
+aliases = ["world-steps"]
+
+[[term]]
+id = "wreath-product"
+term = "Wreath product"
+kind = "concept"
+meaning = "K ≀ H, the group that acts when modules with their own symmetries sit in slots a hub permutes"
+defined_in = ["§13.6"]
+constructs = ["C-22"]
+aliases = ["wreath products"]

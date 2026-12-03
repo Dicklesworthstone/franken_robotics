@@ -1,0 +1,78 @@
+saltation-matrix	Saltation matrix	Ξ_e, the first-order map of perturbations across an isolated transverse event
+sampling-controller	Sampling controller	A sampling-based predictive controller that needs no training; a screening scorer and fallback that never stands in for a trained policy as acceptance evidence. Its own episodes are accepted only where it is the delivered controller
+scene-pack	Scene pack	A compiled scene `.fscene`: manifest, distance bricks, materials, fixtures, optical volumes and hazards
+scene-split	Scene split	The mechanical separation of training, development and held-out scenes, with building-level holdouts
+schedule-class	Schedule class	An ordering of timing events modulo commutation of independent events; a race is explored once per class
+scorecard	Scorecard	A design's metrics beside those of the reference robot of its class
+screening	screening	The label of a score from a rung that may discard and may not establish, such as a sampling controller or a gait orbit
+sealed-suite	Sealed suite	The missions of the ten-fold test, fixed and sealed before either arm sees them
+segment-mode	Segment mode	Re-simulation of one-second segments from fast-tier snapshots on a higher tier; it estimates a different quantity and says so
+sensorium	Sensorium	The subsystem that owns sensors, clocks and observability
+separating-world	Separating world	The admitted world nearest to nominal on which two closed loops receive different verdicts
+settled-pose-reset-cache	Settled-pose reset cache	Precomputed quasi-static start states per model, spawn, contact law and kernel version
+shadow-recompute	Shadow recompute	Recomputing a sampled fraction of memo hits to detect an incomplete key
+shape-class	Shape class	The set of capacities one static step plan is built for, identified by a `ShapeClassId`
+shared-dialect	Shared dialect	The common subset of CUDA C++ and Metal Shading Language, with per-backend preludes
+shield	Shield	A runtime filter that projects a policy action onto barrier rows inside the actuator box, with a KKT check and a passive braking fallback
+similarity-group	Similarity group	𝕊 = (ℝ₊)³, changes of the units of mass, length and time, under which executions map to executions
+sinew	Sinew	The subsystem that owns actuators, transmissions and power
+size-bucket	Size bucket	A shape class chosen so that robots of similar size share padded capacities
+skeleton	Skeleton	The subsystem that owns the design language, modules, archetypes and preflight
+skill	Skill	A behaviour stated at the task boundary, independent of the body, stored as `.fskill`
+skill-transport	Skill transport	Carrying a skill to another body through its task interface, exactly where the interface permits and by a learned residual otherwise [M]
+slot-level-dispatch	Slot-level dispatch	The daemon's assignment of episodes to free world slots of a persistent environment; the unit of work is a world, not a job
+snapshot	Snapshot	A full state of selected worlds sufficient for exact restart, including queues and warm starts
+solvability-witness	Solvability witness	Evidence that the candidate's own body can succeed in a failing world: `solvable-causal` or `plant-feasible`
+spark	Spark	The subsystem that owns GPU backends and the kernel toolchain
+specialist	Specialist	A policy trained or inherited for one design alone; rung R3
+specialization-of-survivors	Specialization of survivors	Per-design kernel specialization, applied only to finalists and only if the profile justifies it
+splitting	Splitting	Multilevel splitting on a distress score with fixed levels; an exploration method that issues `Estimated` rates and no bound
+stack-lock	Stack lock	The file that pins every sibling's commit and records the one toolchain T, with a receipt of what was built
+stage-signature	Stage signature	A kernel's declared read and write footprints per buffer and its aliasing rules, held in its manifest
+step-plan	Step plan	The static list of kernels, buffers and launches built at environment creation, identified by a `StepPlanId`
+step-profile	Step profile	`lockstep`, `strict` or `referee`; part of the step-plan identity every result carries
+straight-line-program	Straight-line program	Branch-free arithmetic with shared subexpressions; the form of derived kernel bodies
+stratum	Stratum	A block of design space, missions or contact modes for which a statistic or a verdict is reported separately
+strict	strict	The `batch-cpu` profile that runs the transactional, event-located step
+strongest-composed-rival	Strongest composed rival	Leading simulators, an optimizer, analytic bounds, a verifier and the same agent, assembled by a competent engineer and frozen
+structural-proxy	Structural proxy	The [S] form of an interior archetype: boxes and fixtures with the hazards' dimensions
+study	Study	A registered plan to answer one comparative or absolute question, of type anytime-valid or fixed-n
+survivor-set	Survivor set	Every design whose lower-rung score is within 2·q̂ of the k-th best lower-rung score
+sync-wait-ms	sync_wait_ms	The bounded synchronous wait a long tool takes before returning a job handle
+synthetic-rehearsal	Synthetic rehearsal	The run of the whole Ground procedure against data from a simulator standing in for reality; never promoted
+task	Task	A `.ftask` file: terms, requirements, randomization, clocks and symmetry declarations
+telemetry-level	Telemetry level	T0 per-episode metrics, T1 events, T2 control-rate traces on sampled worlds, T3 restart snapshots
+teleport	Teleport	Replaying a GPU world on the CPU from its address to find where tiers part
+ten-fold-test	Ten-fold test	The comparison of restricted mean times to an independently accepted answer against the strongest composed rival on the sealed suite
+tested	Tested	The evidence class of a property held on a stated set of cases
+tether	Tether	The subsystem that owns the CLI, the daemon, the MCP server, the dashboard and the viewer
+theorem-card	Theorem card	A statement the project wants, with its route and tier: T-01 to T-35
+tie-rule	Tie rule	If a short robust program over an incumbent engine ties, the plan says so and ships the layer
+tier-maturity	Tier	[S] Solid, [F] Frontier or [M] Moonshot, on every mechanism
+tier-physics	Tier	`referee`, `batch-cpu`, `gpu-cuda` or `gpu-metal`
+tier-correction-ledger	Tier-correction ledger	The record of audited paired differences between tiers that feeds the doubly robust estimate
+tier-sensitive	tier-sensitive	The label of a result that changes when it is re-run one tier up
+toolchain-t	Toolchain T	T is the one Rust toolchain of the whole build graph, chosen at INT-TOOLCHAIN-01 and recorded in `franken-stack.lock` and `rust-toolchain.toml`. A toolchain train is the one coordinated change that moves T here and in every consumed sibling that needs it, followed by the admission and parity gates
+top-weighted-tau	Top-weighted τ	A Kendall rank correlation in which discordances near the top of the ranking count more
+traction	Traction	The subsystem that owns collision, contact, wheels, tracks and terrain
+transactional-step	Transactional step	The referee and `strict` step: one transaction per base interval that commits a complete checked interval or leaves no trace
+transport	Transport	T_e, the initialization of a child's policy defined by the correspondence an edit declares
+transversality-number	Transversality number	D_t g + D_x g·f⁻, the rate at which a trajectory crosses a guard; near zero is grazing
+trust-ladder	Trust ladder	The rule that fast-tier results are provisional until promoted, with detectors for exploitation
+tube-table	Tube table	A table of mode-indexed cells with one safe action per cell, closed under resets, sensing error and disturbance
+unknown	unknown	A verdict: a solver failure, a timeout or an unenclosed branch never yields success or failure
+unresolved-cell	Unresolved cell	A cell of O ∖ I, reported with its competing explanations and the next test that would split it
+upstream-work-item	Upstream work item	A change this program makes in a sibling repository, under that repository's own rules: a bead here with the label `upstream`, mirrored in the sibling's tracker, with an interim posture and a switch-over rule
+value-of-information	Value of information	The expected reduction in decision loss from an experiment, by which experiments are ranked per unit cost
+verb	Verb	A `cluster.verb` entry of the one registry from which the CLI, the MCP tools and the documentation are generated
+verdict	Verdict	The recorded result of applying a declared rule to evidence, with its class, scope and receipts
+witness	Witness	An object that makes a claim checkable: a controller with its certificate for an inner cell, a path, a dual vector, a pair of worlds, a replayable trace
+witness-migration	Witness migration	Re-detection of a contact's witness pair, with transfer of its tangential memory, when sustained contact moves across features
+work-package	Work package	A `WP-*` unit of funded scope with entry pilots and exit gates
+world	World	One simulated instance of a scene variant, a robot and its random draws, named by a world address
+world-address	World address	`(run_seed, world, episode)`; it determines every random draw a world sees
+world-bank	World bank	The set of compiled scene packs resident on a device
+world-set	World set	W, the worlds a mission query quantifies over, declared before any candidate is tested
+world-second	World-second	One second of simulated time of one world: 1/h world-steps
+world-step	World-step	One physics step of one world
+wreath-product	Wreath product	K ≀ H, the group that acts when modules with their own symmetries sit in slots a hub permutes

@@ -95,7 +95,31 @@ e2e_assert_eq "live_plan_time_total_twenty" "$(( ${_live_repro:-0} + ${_live_not
 e2e_step "append_scratch_results" "Append re-run results for PILOT-PT-01..20 into scratch registry via pilots append-result"
 
 SCRATCH_REG="${SCRATCH}/pilots.toml"
-cp "${E2E_REPO_ROOT}/crates/frob-conformance/registry/pilots.toml" "${SCRATCH_REG}"
+STRIP_HELPER="${SCRATCH}/strip_results.py"
+cat > "${STRIP_HELPER}" <<'PY'
+import sys
+
+src, dst = sys.argv[1:3]
+out = []
+in_result = False
+with open(src, "r", encoding="utf-8") as fh:
+    for line in fh:
+        stripped = line.strip()
+        if stripped == "[[pilot.result]]":
+            in_result = True
+            continue
+        if stripped == "[[pilot]]":
+            in_result = False
+        if in_result:
+            continue
+        if stripped in ('status = "reproduced"', 'status = "differs"'):
+            out.append('status = "registered"\n')
+        else:
+            out.append(line)
+with open(dst, "w", encoding="utf-8") as fh:
+    fh.writelines(out)
+PY
+python3 -B -I "${STRIP_HELPER}" "${E2E_REPO_ROOT}/crates/frob-conformance/registry/pilots.toml" "${SCRATCH_REG}"
 
 python3 - "${E2E_REPO_ROOT}/crates/frob-conformance/registry/pilots.toml" "${RESULTS_DIR}" "${RUN_COMMIT}" "${HOST_FP}" "${E2E_SEED}" <<'PY'
 import json
@@ -240,7 +264,7 @@ e2e_assert_json "${PLANT_TAG}gate_gaunt_08_met" "/gate_gaunt_08_rerun_clause_met
 e2e_step "negative_control_missing_rerun" "Plant missing-rerun (PILOT-PT-06 removed) in scratch copy and assert failure"
 
 PLANT_REG="${SCRATCH}/pilots_missing_rerun.toml"
-cp "${E2E_REPO_ROOT}/crates/frob-conformance/registry/pilots.toml" "${PLANT_REG}"
+python3 -B -I "${STRIP_HELPER}" "${E2E_REPO_ROOT}/crates/frob-conformance/registry/pilots.toml" "${PLANT_REG}"
 
 while IFS="$(printf '\t')" read -r pid payload_path _lead_name _lead_val _lead_unit; do
   if [ "${pid}" = "PILOT-PT-06" ]; then

@@ -129,6 +129,8 @@ default = []
 # Forbidden in release builds (enforced by compile_error!).
 # Never lists per-control mutation features (`cx-*`, `nc-*`).
 gauntlet-mutations = [
+    "dep:docking_exact",
+    "docking_exact/conformance",
     "dep:frob-fsim",
     "frob-fsim/conformance",
     "dep:frob-kir",
@@ -159,6 +161,7 @@ cuda = []
 metal = []
 
 [dependencies]
+docking_exact = { path = "../../tools/pilots/docking_exact", optional = true }
 frob-cert = { path = "../frob-cert" }
 frob-core = { path = "../frob-core", features = ["test-support"] }
 frob-fsim = { path = "../frob-fsim", default-features = false, optional = true }
@@ -166,6 +169,9 @@ frob-kir = { path = "../frob-kir", default-features = false, optional = true }
 frob-lie = { path = "../frob-lie", optional = true }
 frob-scene = { path = "../frob-scene", optional = true }
 frob-verbs = { path = "../frob-verbs", default-features = false, optional = true }
+
+[dev-dependencies]
+docking_exact = { path = "../../tools/pilots/docking_exact" }
 
 [lints]
 workspace = true

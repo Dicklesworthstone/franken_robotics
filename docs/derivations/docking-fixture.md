@@ -68,3 +68,25 @@ u_1(g) = 1/g − 2 u_0,    u_2(g) = u_0 − 1/g.
 ## Obligation status
 
 - `KA-023` to `KA-026` have `control = none stated`; `N00p1-13` supplies their controls at M1.
+
+## Plan-time pilot re-derivation (`BD-041`, `PILOT-PT-06`, `PILOT-PT-07`, `GATE-GAUNT-08`)
+
+- **Closed-form boundary:** Write `p = u_0`. With `v_3 = 0`, `x_3 = g·(2p + u_1)`, so terminal
+  conditions force `u_1 = 1/g − 2p` and `u_2 = p − 1/g`. Bounds `|u_k| ≤ U` for both `g ∈ {1, 2}`
+  hold iff `1 − U ≤ p ≤ (U + 1/2)/2`. Velocity reading intervals `[p − ε, p + ε]` and `[2p − ε, 2p + ε]`
+  are disjoint iff `ε < p/2`. Maximizing `p` gives `ε < (U + 1/2)/4`, equality excluded (`2j < 32 + i`
+  on `U = 1/2 + i/32`, `ε = j/64`, `i = 0..16`, `j = 0..32`: 561 cells → 344 admitted, 217 excluded,
+  9 exact boundary cells `(2m, 16 + m)` for `m = 0..8`; 561 late-packet cells excluded).
+- **Standalone exact program:** `tools/pilots/docking_exact` (standard library only, reduced `i128`
+  rationals, zero floating-point types, called directly by `crates/frob-conformance/tests/pilot_docking.rs`;
+  mutation feature `non-strict-docking-classifier` implies `conformance`, release-guarded by `compile_error!`).
+- **Archive verification:** Both `a635b91` (cited, `sha256:0326e89d76b88a2aa7d198d53556f80ab131fe5a902113dd37f7f32e93b09a4f`)
+  and `47e8e89` (working tree, `sha256:9620da42ec82c175209bbcea21ec71d376da31b687f4f2729e36c20476cd7980`)
+  reproduced all three archived drivers (`P04-docking.py`, `P05-docking-family.py`, `followups/docking_support.py`)
+  with zero discrepancy (recorded in `docs/pilots/P05-docking.md`).
+- **Cart-sill-dock arithmetic rows (`fixtures/pilots/cart_sill_dock_constants.toml`):** Total masses
+  `8.000 kg` (A) and `8.225 kg` (B); tread force caps `40 N` (A) and `32 N` (B); lip levers
+  `√1296 = 36.000 mm` (A, exact) and `√1656 = 40.694 mm` (B); friction demands `36/48 = 0.7500` (A, exact)
+  and `√1656 / 63 = 0.6459` (B).
+- **Limits (`synthetic`):** Scalar 1-D zero-order-hold model; uses no FrankenSim dynamics, contact, or
+  sensor pipeline, and makes no speed or physical product claim.

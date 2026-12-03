@@ -1,0 +1,19 @@
+[package]
+name = "docking_exact"
+version = "0.0.1"
+edition = "2024"
+publish = false
+description = "Standalone standard-library-only exact-rational re-derivation for the cart-docking plan-time pilots (BD-041, PILOT-PT-06, PILOT-PT-07, GATE-GAUNT-08)."
+
+[features]
+default = []
+# Conformance-only mutation guard (N38b-04, BD-025, BD-041 Round-4 note 1):
+# refused in release builds (`not(debug_assertions)`).
+conformance = []
+# Planted mutation feature for N41-24 / X41-34: replaces strict `<` with `<=`
+# in `classify_cell` so the nine boundary cells are falsely admitted (353 vs 344).
+non-strict-docking-classifier = ["conformance"]
+
+[dependencies]
+
+[workspace]

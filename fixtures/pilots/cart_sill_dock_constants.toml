@@ -1,0 +1,20 @@
+# synthetic
+# Exact rational constants for fixture:cart-sill-dock (BD-041, N41-24, ADR-ARENA-10).
+# Any edit to a constant changes the fixture identity (BLAKE3 digest of this file).
+
+schema = "frob.fixture.cart-sill-dock.constants/1"
+fixture = "cart-sill-dock"
+
+chassis_mass_kg = "5"
+payload_mass_kg = "11/5"
+rear_wheel_mass_kg = "1/5"
+design_a_front_wheel_mass_kg = "1/5"
+design_b_front_wheel_mass_kg = "5/16"
+
+driven_wheels = "2"
+motor_kt_nm_per_a = "1/5"
+current_limit_a = "6"
+
+sill_height_mm = "12"
+design_a_wheel_radius_mm = "60"
+design_b_wheel_radius_mm = "75"

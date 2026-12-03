@@ -1,0 +1,103 @@
+{
+  "foundation": "FD-FKER",
+  "workspace": "core",
+  "covers": {
+    "crates": [
+      "franken-kernel"
+    ],
+    "groups": [],
+    "tool": null
+  },
+  "command": [
+    "cargo",
+    "test",
+    "-p",
+    "frob-conformance",
+    "--test",
+    "ids_oracle"
+  ],
+  "measured": [
+    {
+      "name": "roundtrips_ok_trace_id",
+      "value": 10000,
+      "unit": "roundtrips",
+      "threshold": 10000,
+      "relation": "=="
+    },
+    {
+      "name": "roundtrips_ok_decision_id",
+      "value": 10000,
+      "unit": "roundtrips",
+      "threshold": 10000,
+      "relation": "=="
+    },
+    {
+      "name": "roundtrips_ok_decision_policy_id",
+      "value": 10000,
+      "unit": "roundtrips",
+      "threshold": 10000,
+      "relation": "=="
+    },
+    {
+      "name": "parser_disagreements",
+      "value": 0,
+      "unit": "count",
+      "threshold": 0,
+      "relation": "=="
+    }
+  ],
+  "controls": [
+    {
+      "id": "NC-N33c-27-changed-prefix-rejected",
+      "caught": true
+    },
+    {
+      "id": "NC-N33c-27-uppercase-formatter-caught",
+      "caught": true
+    },
+    {
+      "id": "NC-N33c-27-normal-dep-frob-core-refused",
+      "caught": true
+    },
+    {
+      "id": "NC-N33c-27-candidate-fixture-hygiene-refused",
+      "caught": true
+    }
+  ],
+  "facts_reread": [
+    {
+      "fact": "franken_kernel_version_and_revision",
+      "path": "../asupersync/franken_kernel/Cargo.toml",
+      "value": "franken-kernel 0.7.0 (edition 2024, 1,801 lines, depends on serde 1.0); live asupersync HEAD 7a794753250f00c122b8f5e525a34435769db95d vs franken-stack.lock pin d07d88811f40b19bcba407f32753bb20d2386431"
+    },
+    {
+      "fact": "trace_id_layout_and_text_form",
+      "path": "../asupersync/franken_kernel/src/lib.rs",
+      "value": "TraceId(u128) lines 70-175: high 48 bits saturated ts_ms, low 80 bits random; Display {:032x} (32 lower-case hex); Ord on u128 matches lexical text order; serde transparent hex string via mod hex_u128 (lines 644-665); FromStr uses u128::from_str_radix(s, 16)"
+    },
+    {
+      "fact": "decision_id_layout_and_text_form",
+      "path": "../asupersync/franken_kernel/src/lib.rs",
+      "value": "DecisionId(u128) lines 184-278: identical 48/80 bit layout to TraceId and N34-11; Display {:032x}; serde transparent hex string via mod hex_u128; FromStr uses u128::from_str_radix(s, 16)"
+    },
+    {
+      "fact": "policy_id_display_and_serde_form",
+      "path": "../asupersync/franken_kernel/src/lib.rs",
+      "value": "PolicyId { name (#[serde(rename=\"n\")]), version (#[serde(rename=\"v\")]) } lines 295-329: Display {name}@v{version}; no FromStr; serde is object {\"n\":...,\"v\":...} while frob-core DecisionPolicyId serializes as single text string"
+    },
+    {
+      "fact": "parser_strictness_proposal_fd_fker_01",
+      "path": "../asupersync/franken_kernel/src/lib.rs",
+      "value": "franken_kernel::{TraceId, DecisionId}::from_str accepts short (<32) and upper-case hex via u128::from_str_radix, whereas frob-core enforces strictly 32 lower-case hex; upstream proposal attached to FD-FKER-01 for ClaimId (clm:<64 hex>), EvidenceId (ev:<64 hex>), PolicyId::from_str, and strict 32-lower-hex TraceId/DecisionId parsing"
+    }
+  ],
+  "host": {
+    "class": "m5-ultra",
+    "fingerprint": null
+  },
+  "recorded": {
+    "date": "2026-12-03T18:50:00Z",
+    "session": "",
+    "implemented_by": "AzureCarp"
+  }
+}

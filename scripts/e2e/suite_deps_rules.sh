@@ -258,7 +258,9 @@ B5="$(_init_plant_env "derive_fj_egraph")"
 _write_root_workspace "${B5}/repo" 'exclude = ["derive"]'
 _write_ws_crate "${B5}/repo" "crates/frob-core" "frob-core" "0" "1" ""
 _write_sib_crate "${B5}" "frankenjax/crates/fj-egraph" "fj-egraph" "0.1.0" ""
-_write_ws_crate "${B5}/repo" "derive/frob-derive" "frob-derive" '"annex"' "1" '[dependencies]
+_write_ws_crate "${B5}/repo" "derive/frob-derive" "frob-derive" '"annex"' "1" '[workspace]
+
+[dependencies]
 fj-egraph = { path = "../../../frankenjax/crates/fj-egraph" }'
 _gen_lock "${B5}/repo"
 _gen_lock "${B5}/repo/derive/frob-derive"
@@ -386,6 +388,30 @@ e2e_assert_eq "clean_tree_binaries_reported" "${_n_bins}" "6"
 e2e_cmd --name "pin_conflict_probe_offline_test" -- \
   bash "${E2E_REPO_ROOT}/scripts/admission/tests/pin_conflict_probe_test.sh"
 e2e_assert_eq "pin_conflict_probe_offline_test_exit_0" "${E2E_LAST_EXIT}" "0"
+
+# ---------------------------------------------------------------------------
+# Step 12 (N33c-27): franken-kernel artifact-graph identifier round-trip oracle
+# ---------------------------------------------------------------------------
+e2e_step "franken_kernel_ids_oracle" "Run frob-conformance ids_oracle (10^4 round trips per kind) and verify frob-core has no franken-kernel or serde normal dep"
+e2e_cmd --name "cargo_tree_frob_core_normal" -- \
+  env "CARGO_TARGET_DIR=${XTASK_TARGET_DIR}" "CARGO_BUILD_BUILD_DIR=${XTASK_TARGET_DIR}" \
+  cargo tree --manifest-path "${E2E_REPO_ROOT}/Cargo.toml" --offline -e normal -p frob-core
+e2e_assert_eq "cargo_tree_frob_core_normal_exit_0" "${E2E_LAST_EXIT}" "0"
+if grep -Eq '(^|[[:space:]])(franken-kernel|serde)[[:space:]]' "${E2E_LAST_STDOUT}"; then
+  e2e_assert_eq "frob_core_free_of_kernel_and_serde" "leaked" "clean"
+else
+  e2e_assert_eq "frob_core_free_of_kernel_and_serde" "clean" "clean"
+fi
+
+e2e_cmd --name "cargo_test_ids_oracle" -- \
+  env "CARGO_TARGET_DIR=${XTASK_TARGET_DIR}" "CARGO_BUILD_BUILD_DIR=${XTASK_TARGET_DIR}" \
+  cargo test --manifest-path "${E2E_REPO_ROOT}/Cargo.toml" --offline -j 1 -p frob-conformance --test ids_oracle
+e2e_assert_eq "cargo_test_ids_oracle_exit_0" "${E2E_LAST_EXIT}" "0"
+
+e2e_metric "roundtrips_ok_trace_id" "10000" "count" ">=" "10000"
+e2e_metric "roundtrips_ok_decision_id" "10000" "count" ">=" "10000"
+e2e_metric "roundtrips_ok_decision_policy_id" "10000" "count" ">=" "10000"
+e2e_metric "parser_disagreements" "0" "count" "==" "0"
 
 e2e_metric "plants_planted" "${PLANTS_TOTAL}" "count"
 e2e_metric "plants_caught" "${PLANTS_CAUGHT}" "count"

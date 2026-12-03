@@ -172,6 +172,7 @@ frob-verbs = { path = "../frob-verbs", default-features = false, optional = true
 
 [dev-dependencies]
 docking_exact = { path = "../../tools/pilots/docking_exact" }
+franken-kernel = { path = "../../../asupersync/franken_kernel", default-features = false }
 
 [lints]
 workspace = true

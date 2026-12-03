@@ -256,10 +256,17 @@ if [ "${HAS_CITED_GIT}" = "1" ]; then
 fi
 
 # Run Python replay when SciPy is installed on this machine; otherwise skip explicitly
-# (never record a skipped check as a pass).
+# (never record a skipped check as a pass). Note that `verify.py --all` invokes all
+# archive studies including z3-backed checks (`contract_bus_check.py`), so it requires
+# both SciPy and `z3` on PATH, while `mor/repro/P01-inverse.py` requires only SciPy.
 HAS_SCIPY="0"
 if python3 -B -I -c "import scipy" >/dev/null 2>&1; then
   HAS_SCIPY="1"
+fi
+
+HAS_Z3="0"
+if command -v z3 >/dev/null 2>&1; then
+  HAS_Z3="1"
 fi
 
 PY_WORK_JSON="${SCRATCH}/p01_working_python.json"
@@ -268,9 +275,13 @@ RECEIPT_JSON="${EXTRACT_WORK_DIR}/mor/repro/P01-results.json"
 
 if [ "${HAS_SCIPY}" = "1" ]; then
   if [ "${HAS_CITED_GIT}" = "1" ]; then
-    e2e_cmd --name "python_verify_all_cited" -- \
-      bash -c "cd \"${EXTRACT_CITED_DIR}\" && python3 -B -s verify.py --all"
-    e2e_assert_eq "python_verify_all_cited_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-08"
+    if [ "${HAS_Z3}" = "1" ]; then
+      e2e_cmd --name "python_verify_all_cited" -- \
+        bash -c "cd \"${EXTRACT_CITED_DIR}\" && python3 -B -s verify.py --all"
+      e2e_assert_eq "python_verify_all_cited_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-08"
+    else
+      e2e_skip "python_verify_all_cited" "z3 is not installed on ${HOST_FP} (required by verify.py --all contract_bus_check.py); verified on Darwin-arm64 (CPython 3.15.0, SciPy 1.18.1, Z3 4.15.4) and recorded in docs/pilots/P01-stance.md"
+    fi
 
     e2e_cmd --name "python_p01_cited" -- \
       bash -c "cd \"${EXTRACT_CITED_DIR}\" && python3 -B -I mor/repro/P01-inverse.py > \"${PY_CITED_JSON}\""
@@ -279,9 +290,13 @@ if [ "${HAS_SCIPY}" = "1" ]; then
     e2e_assert_digest_eq "python_p01_cited_sha256" "${PY_CITED_SHA}" "${RECEIPT_SHA}" --gate "GATE-GAUNT-08"
   fi
 
-  e2e_cmd --name "python_verify_all_working" -- \
-    bash -c "cd \"${EXTRACT_WORK_DIR}\" && python3 -B -s verify.py --all"
-  e2e_assert_eq "python_verify_all_working_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-08"
+  if [ "${HAS_Z3}" = "1" ]; then
+    e2e_cmd --name "python_verify_all_working" -- \
+      bash -c "cd \"${EXTRACT_WORK_DIR}\" && python3 -B -s verify.py --all"
+    e2e_assert_eq "python_verify_all_working_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-08"
+  else
+    e2e_skip "python_verify_all_working" "z3 is not installed on ${HOST_FP} (required by verify.py --all contract_bus_check.py); verified on Darwin-arm64 (CPython 3.15.0, SciPy 1.18.1, Z3 4.15.4) and recorded in docs/pilots/P01-stance.md"
+  fi
 
   e2e_cmd --name "python_p01_working" -- \
     bash -c "cd \"${EXTRACT_WORK_DIR}\" && python3 -B -I mor/repro/P01-inverse.py > \"${PY_WORK_JSON}\""

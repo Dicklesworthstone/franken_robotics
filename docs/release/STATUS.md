@@ -564,11 +564,13 @@ This document is the gate-status half of the release rubric. For the full releas
 | KILL-FLEET ✖ | open | The machines run standalone; jobs are assigned by the role table; the seeds-only rule stays |
 | KILL-FREEPERIOD ✖ | open | autonomous loops are analysed on an event section only; a loop with no transverse event is reported `unsupported` for orbit analysis and goes to finite-disturbance recovery tests, class `Tested`. |
 | KILL-GAIT ✖ | open | Orbits serve stability diagnostics and warm starts only; the atlas keeps supplying clocks and reward references; no design is ranked by an orbit |
+| KILL-GRAMIAN ✖ | open | the Gramian remains a report; sensor placement by the observability Gramian is not built |
 | KILL-INHERIT ✖ | open | Every child trains from the class prior or from scratch; the mapping table is kept for loading policies |
 | KILL-LADDER ✖ | open | The fixed halving table is the allocation rule; the audit lane is kept as measurement |
 | KILL-MARROW-BLOCKS ✖ | open | Equivariant layers by Reynolds projection in `f64` with an idempotence test, classed `Tested`; the free-parameter count is read from the projection's rank |
 | KILL-MARROW-WREATH ✖ | open | Flat Γ_obs tying; nested tying dropped without replacement and N13-26 closed unbuilt |
 | KILL-MPC ✖ | open | The sampling controller is kept as a single-world CPU debugging aid; demonstrations come from the baseline and from specialists |
+| KILL-QDMAP ✖ | open | maps, the map delta and both verbs as reporting and archive surfaces with no claim about rounds |
 | KILL-RANK ✖ | open | R1 is `uninformative` everywhere and every candidate that survives static analysis is scored on the higher rung; the ladder's claim shrinks to stopping and elimination among trained candidates; §39 records the lost factor |
 | KILL-RESIDUAL ✖ | open | The residual rung is removed; the baseline remains a behaviour-cloning warm start |
 | KILL-RESPONSE ✖ | open | Full solves per query |
@@ -687,6 +689,7 @@ This document is the gate-status half of the release rubric. For the full releas
 | KILL-LIVING ✖ | open | The Solid tier and the Frontier proxies are the product; coupled islands are not built; reports say deformable matter is represented by proxy |
 | KILL-PROXY ✖ | open | Solid proxies in training batches; articulated proxies in evaluation batches only, or not at all |
 | KILL-RUNTIMECLOSURE ✖ | open | No run-time loops: a dual-arm variant carries its payload welded to both tools at compile time, with no grasp transition |
+| KILL-RUT ✖ | open | persistent deformation off: terrain resets each episode and sinkage is computed per step from the soil law with no memory |
 | KILL-SHORTGRAD ✖ | open | PPO with the paired stencil of §17.13 where that passes its own gate; otherwise derivative-free search over φ |
 | KILL-SINEW-AGE ✖ | open | f_Q and f_R are user-set constants per scenario, with no evolution law |
 | KILL-SINEW-ROTOR ✖ | open | The rotor port and the variant are withdrawn |
@@ -695,6 +698,8 @@ This document is the gate-status half of the release rubric. For the full releas
 | KILL-SOILLIFT ✖ | open | `mpc-sample` on the compiled model, as §22.8 specifies; no lifted model is offered for any other regime. |
 | KILL-STEPADJOINT ✖ | open | the paired stencil of §17.13 where its own gate holds, otherwise rank-based search; the response batches of §18.5 keep supplying adjoint columns at a single state. |
 | KILL-STRIBECK ✖ | open | Constant dry coefficients; the lagged law on transactional profiles only, if only the step-size falsifier fired |
+| KILL-TACTILE ✖ | open | one patch per pad, the sensor reading that patch's wrench; the dexterous-hands variant is described by the fallback |
+| KILL-TAXEL ✖ | open | the mask-only model: each taxel reports only whether it is in contact, from the contact set's footprint, with no pressure or shear values; the capability is described as contact mask per taxel |
 | KILL-WM-NATIVE ✖ | open | keep the Track A worker for the backbone; heads, X-ray and weight-space math stay native |
 
 ## M7: The ten-fold tournament
@@ -743,4 +748,4 @@ This document is the gate-status half of the release rubric. For the full releas
 | KILL-SYNTH-CONT ✖ | open | The exact lane plus multi-start CPU recovery; every result labelled `Partial` |
 | KILL-TUBE ✖ | open | No tables are built; reduced-order barriers cover those subsystems |
 
-Summary: 9 milestones, 493 gate-milestone rows, 160 kill-gate rows.
+Summary: 9 milestones, 493 gate-milestone rows, 165 kill-gate rows.

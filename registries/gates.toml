@@ -9984,6 +9984,68 @@ mode = "exit"
 reads = ["GATE-WSP-03"]
 decision = { outcome = "", adr = "", date = "", session = "", receipts = [] }
 
+[[gate]]
+id = "KILL-RUT"
+kind = "kill"
+section = "18.17"
+consumers = ["18.10", "45.7"]
+trigger = "the pilot's falsifier holds (N18b-16: leak count above zero, or a marked world's digest differs from its solo run, or a planted leak goes undetected); or the pilot's funding flags stand (memory above 256 KiB per world on its fixture, or the paired lower bound of its step-cost ratio above 1.25); or at batch scale any leak in 10^3 resets on a backend the epic claims; or the rut buffers break the fixed launch shape or the determinism class of a batch; or the paired lower bound of the step-cost ratio with ruts on against ruts off exceeds 1.25 on the reference tracked workload"
+fallback = "persistent deformation off: terrain resets each episode and sinkage is computed per step from the soil law with no memory"
+decided = "M6"
+mode = "exit"
+reads = ["GATE-TRAC-08"]
+scope_kind = "backend"
+decision = { outcome = "", adr = "", date = "", session = "", receipts = [] }
+
+[[gate]]
+id = "KILL-TACTILE"
+kind = "kill"
+section = "18.17"
+consumers = ["20.5", "45.7"]
+trigger = "the pilot's verdict is negative (N18b-35's registered rule: zero differing grasp-slip outcomes of 75 for both the 2 x 2 and the 4 x 4 pad against one patch with no paired difference on the off-centre and twist trials, a difference on one reading only, or a failed per-element determinacy check); or a 4 x 4 pad pair adds more than 25% to step cost on the grasp workload (paired lower bound of the ratio above 1.25); or the pad's contact count cannot be admitted on any tier without removing contacts (two 4 x 4 pads are 32 contacts, above the referee's limit of 21 in one solve); or the taxel resultant on the pads fails its known answer (the resultant load equals the sum over taxels)"
+fallback = "one patch per pad, the sensor reading that patch's wrench; the dexterous-hands variant is described by the fallback"
+decided = "M6"
+mode = "exit"
+reads = []
+scope_kind = "resolution"
+decision = { outcome = "", adr = "", date = "", session = "", receipts = [] }
+
+[[gate]]
+id = "KILL-TAXEL"
+kind = "kill"
+section = "20.7"
+consumers = ["20.5", "45.7"]
+trigger = "the pilot's falsifier holds (N20a-18's frozen rule: on the registered task's decision the taxel readings at the candidate pitch give no better decision accuracy than the six-axis resultant alone on the fixture's sweep of offsets, or the estimated added cost exceeds 25% of the contact-and-sensing stage for the task's pad sizes); or the built model's measured added cost exceeds 25% of the contact-and-sensing stage on the registered task (N20a-19)"
+fallback = "the mask-only model: each taxel reports only whether it is in contact, from the contact set's footprint, with no pressure or shear values; the capability is described as contact mask per taxel"
+decided = "M6"
+mode = "exit"
+reads = []
+decision = { outcome = "", adr = "", date = "", session = "", receipts = [] }
+
+[[gate]]
+id = "KILL-QDMAP"
+kind = "kill"
+section = "17.19"
+consumers = []
+trigger = "the pilot PILOT-QDMAP-01's falsifier holds, or GATE-PHYLUM-08's upper bound of rounds(M)/rounds(S) is above 0.5"
+fallback = "maps, the map delta and both verbs as reporting and archive surfaces with no claim about rounds"
+decided = "M4"
+mode = "exit"
+reads = ["GATE-PHYLUM-08"]
+decision = { outcome = "", adr = "", date = "", session = "", receipts = [] }
+
+[[gate]]
+id = "KILL-GRAMIAN"
+kind = "kill"
+section = "20.11"
+consumers = ["20.24"]
+trigger = "the pilot N20a-35 attributes under a fifth of estimated-state divergences to sensing geometry, or no measured drop in aligned estimator drift after a recommended sensor-mount move (N20a-36)"
+fallback = "the Gramian remains a report; sensor placement by the observability Gramian is not built"
+decided = "M4"
+mode = "exit"
+reads = []
+decision = { outcome = "", adr = "", date = "", session = "", receipts = [] }
+
 [[amendment]]
 id = "AMD-0001"
 gate = "KILL-SINEW-SEA"
@@ -10183,3 +10245,53 @@ new = "{ trigger = \"null-space-projected WSP patches cause > 2.0% regression on
 reason = "WP-82 (UWM-11): introduce KILL-WSP-BRICK at M0 before any GATE-WSP-03 receipt so null-space-projected WSP patches failing blinded qualification across >= 3 consecutive repair cycles activate FROB-REF-510."
 date = "2026-12-02T13:55:00Z"
 commit = "cc91ab8ec8b0247a5e36617c33b7cd450efdee24"
+
+[[amendment]]
+id = "AMD-0021"
+gate = "KILL-RUT"
+field = "introduce"
+old = ""
+new = "{ trigger = \"the pilot's falsifier holds (N18b-16: leak count above zero, or a marked world's digest differs from its solo run, or a planted leak goes undetected); or the pilot's funding flags stand (memory above 256 KiB per world on its fixture, or the paired lower bound of its step-cost ratio above 1.25); or at batch scale any leak in 10^3 resets on a backend the epic claims; or the rut buffers break the fixed launch shape or the determinism class of a batch; or the paired lower bound of the step-cost ratio with ruts on against ruts off exceeds 1.25 on the reference tracked workload\", fallback = \"persistent deformation off: terrain resets each episode and sinkage is computed per step from the soil law with no memory\", decided = \"M6\", mode = \"exit\", reads = [\"GATE-TRAC-08\"] }"
+reason = "epic BD-417 with no kill gate in the compiled register; pilot N18b-16 (N38a-37)."
+date = "2026-12-03T12:00:00Z"
+commit = "326f3030d5903340c81d259d1cdfa05e5b66cc95"
+
+[[amendment]]
+id = "AMD-0022"
+gate = "KILL-TACTILE"
+field = "introduce"
+old = ""
+new = "{ trigger = \"the pilot's verdict is negative (N18b-35's registered rule: zero differing grasp-slip outcomes of 75 for both the 2 x 2 and the 4 x 4 pad against one patch with no paired difference on the off-centre and twist trials, a difference on one reading only, or a failed per-element determinacy check); or a 4 x 4 pad pair adds more than 25% to step cost on the grasp workload (paired lower bound of the ratio above 1.25); or the pad's contact count cannot be admitted on any tier without removing contacts (two 4 x 4 pads are 32 contacts, above the referee's limit of 21 in one solve); or the taxel resultant on the pads fails its known answer (the resultant load equals the sum over taxels)\", fallback = \"one patch per pad, the sensor reading that patch's wrench; the dexterous-hands variant is described by the fallback\", decided = \"M6\", mode = \"exit\", reads = [] }"
+reason = "epic BD-418; pilot N18b-35 (N38a-37)."
+date = "2026-12-03T12:00:00Z"
+commit = "326f3030d5903340c81d259d1cdfa05e5b66cc95"
+
+[[amendment]]
+id = "AMD-0023"
+gate = "KILL-TAXEL"
+field = "introduce"
+old = ""
+new = "{ trigger = \"the pilot's falsifier holds (N20a-18's frozen rule: on the registered task's decision the taxel readings at the candidate pitch give no better decision accuracy than the six-axis resultant alone on the fixture's sweep of offsets, or the estimated added cost exceeds 25% of the contact-and-sensing stage for the task's pad sizes); or the built model's measured added cost exceeds 25% of the contact-and-sensing stage on the registered task (N20a-19)\", fallback = \"the mask-only model: each taxel reports only whether it is in contact, from the contact set's footprint, with no pressure or shear values; the capability is described as contact mask per taxel\", decided = \"M6\", mode = \"exit\", reads = [] }"
+reason = "§20.7 rule for Frontier sensor models; pilot N20a-18 (N38a-37)."
+date = "2026-12-03T12:00:00Z"
+commit = "326f3030d5903340c81d259d1cdfa05e5b66cc95"
+
+[[amendment]]
+id = "AMD-0024"
+gate = "KILL-QDMAP"
+field = "introduce"
+old = ""
+new = "{ trigger = \"the pilot PILOT-QDMAP-01's falsifier holds, or GATE-PHYLUM-08's upper bound of rounds(M)/rounds(S) is above 0.5\", fallback = \"maps, the map delta and both verbs as reporting and archive surfaces with no claim about rounds\", decided = \"M4\", mode = \"exit\", reads = [\"GATE-PHYLUM-08\"] }"
+reason = "§17.19 Frontier quality-diversity maps per dispatch (BD-342, pilot N17b-16; N38a-37 round-4 note 1, slice S-08)."
+date = "2026-12-03T12:00:00Z"
+commit = "326f3030d5903340c81d259d1cdfa05e5b66cc95"
+
+[[amendment]]
+id = "AMD-0025"
+gate = "KILL-GRAMIAN"
+field = "introduce"
+old = ""
+new = "{ trigger = \"the pilot N20a-35 attributes under a fifth of estimated-state divergences to sensing geometry, or no measured drop in aligned estimator drift after a recommended sensor-mount move (N20a-36)\", fallback = \"the Gramian remains a report; sensor placement by the observability Gramian is not built\", decided = \"M4\", mode = \"exit\", reads = [] }"
+reason = "§20.11 Frontier sensor placement scored by observability Gramian (N20a-36, pilot N20a-35; N38a-37 round-4 note 2, slice S-10)."
+date = "2026-12-03T12:00:00Z"
+commit = "326f3030d5903340c81d259d1cdfa05e5b66cc95"

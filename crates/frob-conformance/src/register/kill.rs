@@ -1887,12 +1887,19 @@ fn earliest_receipt_ts_for_kill_reads(
         }
     };
 
+    let governing_ms = g.kill.decided.as_deref();
     for read_id in &g.kill.reads {
         if let Some(ts) = ctx.kill.gate_earliest_receipt_ts.get(read_id) {
             consider(ts);
         }
+        if let Some(ms) = governing_ms {
+            let scoped_key = format!("{read_id}@{ms}");
+            if let Some(ts) = ctx.kill.gate_earliest_receipt_ts.get(&scoped_key) {
+                consider(ts);
+            }
+        }
         if let Some(read_gate) = register.get(read_id)
-            && let Some(ts) = earliest_receipt_ts_for_gate(read_gate, ctx)
+            && let Some(ts) = earliest_receipt_ts_for_gate_parts(read_gate, governing_ms, ctx)
         {
             consider(&ts);
         }
@@ -1901,6 +1908,14 @@ fn earliest_receipt_ts_for_kill_reads(
 }
 
 fn earliest_receipt_ts_for_gate(gate: &GateRow, ctx: &ValidationContext) -> Option<String> {
+    earliest_receipt_ts_for_gate_parts(gate, None, ctx)
+}
+
+fn earliest_receipt_ts_for_gate_parts(
+    gate: &GateRow,
+    governing_milestone: Option<&str>,
+    ctx: &ValidationContext,
+) -> Option<String> {
     let mut earliest: Option<(String, String)> = None;
     let mut consider = |ts: &str| {
         if let Some(key) = parse_iso_timestamp_key(ts)
@@ -1910,10 +1925,17 @@ fn earliest_receipt_ts_for_gate(gate: &GateRow, ctx: &ValidationContext) -> Opti
         }
     };
 
-    if let Some(ts) = ctx.kill.gate_earliest_receipt_ts.get(&gate.id) {
+    if governing_milestone.is_none()
+        && let Some(ts) = ctx.kill.gate_earliest_receipt_ts.get(&gate.id)
+    {
         consider(ts);
     }
     for part in &gate.parts {
+        if let Some(ms) = governing_milestone
+            && part.milestone != ms
+        {
+            continue;
+        }
         let hex = part.receipt.strip_prefix("b3:").unwrap_or(&part.receipt);
         if !hex.is_empty() {
             if let Some(ts) = ctx.kill.receipt_timestamps.get(hex) {
@@ -1922,7 +1944,18 @@ fn earliest_receipt_ts_for_gate(gate: &GateRow, ctx: &ValidationContext) -> Opti
                 consider(ts);
             }
         }
-        if !part.recorded.date.trim().is_empty() && !part.receipt.trim().is_empty() {
+        for ev in &part.evidence {
+            let ehex = ev.strip_prefix("b3:").unwrap_or(ev);
+            if !ehex.is_empty() {
+                if let Some(ts) = ctx.kill.receipt_timestamps.get(ehex) {
+                    consider(ts);
+                } else if let Some(ts) = ctx.kill.receipt_timestamps.get(ev) {
+                    consider(ts);
+                }
+            }
+        }
+        let has_receipt = !part.receipt.trim().is_empty() || !part.evidence.is_empty();
+        if !part.recorded.date.trim().is_empty() && has_receipt {
             consider(&part.recorded.date);
         }
     }

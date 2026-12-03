@@ -555,6 +555,7 @@ say what a gate has recorded.
 | KILL-FSIM ✖               | —                 | M0                                  | open                   | —            | —                   | —            |
 | KILL-GAIT ✖               | —                 | M4                                  | open                   | —            | —                   | —            |
 | KILL-GATREE ✖             | —                 | M8                                  | open                   | —            | —                   | —            |
+| KILL-GRAMIAN ✖            | —                 | M4                                  | open                   | —            | —                   | —            |
 | KILL-GRANULAR ✖           | —                 | M6                                  | open                   | —            | —                   | —            |
 | KILL-GROUND ✖             | —                 | M5                                  | open                   | —            | —                   | —            |
 | KILL-GYMADAPT ✖           | —                 | M3                                  | open                   | —            | —                   | —            |
@@ -594,6 +595,7 @@ say what a gate has recorded.
 | KILL-POOL ✖               | —                 | M2                                  | open                   | —            | —                   | —            |
 | KILL-PREEMPT ✖            | —                 | M3                                  | open                   | —            | —                   | —            |
 | KILL-PROXY ✖              | —                 | M6                                  | open                   | —            | —                   | —            |
+| KILL-QDMAP ✖              | —                 | M4                                  | open                   | —            | —                   | —            |
 | KILL-QUOTIENT ✖           | —                 | M3                                  | open                   | —            | —                   | —            |
 | KILL-RANK ✖               | —                 | M4                                  | open                   | —            | —                   | —            |
 | KILL-RARE ✖               | —                 | M3                                  | open                   | —            | —                   | —            |
@@ -605,6 +607,7 @@ say what a gate has recorded.
 | KILL-REUSE ✖              | —                 | M4                                  | open                   | —            | —                   | —            |
 | KILL-ROWQUEUE ✖           | —                 | M2                                  | open                   | —            | —                   | —            |
 | KILL-RUNTIMECLOSURE ✖     | —                 | M6                                  | open                   | —            | —                   | —            |
+| KILL-RUT ✖                | —                 | M6                                  | open                   | —            | —                   | —            |
 | KILL-SCHED ✖              | —                 | M2                                  | open                   | —            | —                   | —            |
 | KILL-SEGMENT ✖            | —                 | M3                                  | open                   | —            | —                   | —            |
 | KILL-SHADOW ✖             | —                 | M3                                  | open                   | —            | —                   | —            |
@@ -637,6 +640,8 @@ say what a gate has recorded.
 | KILL-SYNTH-LINKAGE ✖      | —                 | M4                                  | open                   | —            | —                   | —            |
 | KILL-SYNTH-REGRESSOR ✖    | —                 | M4                                  | open                   | —            | —                   | —            |
 | KILL-SYNTH-TRAJOPT ✖      | —                 | M4                                  | open                   | —            | —                   | —            |
+| KILL-TACTILE ✖            | —                 | M6                                  | open                   | —            | —                   | —            |
+| KILL-TAXEL ✖              | —                 | M6                                  | open                   | —            | —                   | —            |
 | KILL-TENFOLD-ADJ ✖        | —                 | M3                                  | open                   | —            | —                   | —            |
 | KILL-TENFOLD-CERT ✖       | —                 | M3                                  | open                   | —            | —                   | —            |
 | KILL-TENFOLD-LEAK ✖       | —                 | M3                                  | open                   | —            | —                   | —            |
@@ -657,7 +662,7 @@ say what a gate has recorded.
 | KILL-WM-NATIVE ✖          | —                 | M6                                  | open                   | —            | —                   | —            |
 | KILL-WSP-BRICK ✖          | —                 | M3                                  | open                   | —            | —                   | —            |
 
-Summary: 572 gates (open: 561, pass: 0, fail: 0, killed: 0, blocked: 11, no-claim: 0, superseded: 0; no registered control: 372)
+Summary: 577 gates (open: 566, pass: 0, fail: 0, killed: 0, blocked: 11, no-claim: 0, superseded: 0; no registered control: 372)
 <!-- status:end -->
 
 The thirty-seven program bets below are generated from `crates/frob-conformance/registry/bets.toml` and `registries/gates.toml` by `cargo xtask check-generated --write` (N00-28).

@@ -7,7 +7,23 @@ rank = 4
 plane = "decision"
 determinism = "D0"
 evidence = "Tested"
-gates = ["GATE-GAUNT-01", "GATE-GAUNT-05", "GATE-GAUNT-08", "GATE-GAUNT-10"]
+gates = [
+  "GATE-GAUNT-01",
+  "GATE-GAUNT-05",
+  "GATE-GAUNT-08",
+  "GATE-GAUNT-10",
+  "GATE-SKEL-01",
+  "GATE-SKEL-02",
+  "GATE-SKEL-03",
+  "GATE-SKEL-04",
+  "GATE-SKEL-05",
+  "GATE-SKEL-06",
+  "GATE-SKEL-07",
+  "GATE-SKEL-08",
+  "GATE-SKEL-09",
+  "GATE-SKEL-10",
+  "GATE-SKEL-11",
+]
 refusals = []
 
 [budgets]
@@ -58,3 +74,120 @@ claim = "known-answer"
 milestone_parts = ["M0: whole"]
 threshold_numbers = []
 criterion = "Status accounting: the README table equals a fresh generation from `gates.toml`; a planted self-certification and a planted PASS with an uncaught control are each refused."
+
+# Skeleton chapter (§14.15–§14.17) owner declarations pre-registered by N14b-26
+# until `crates/frob-design/contract.toml` lands.
+
+[[gate]]
+id = "GATE-SKEL-01"
+role = "owner"
+claim = "parity"
+milestone_parts = ["M1: whole"]
+threshold_numbers = ["0.000000001", "0.000000001", "10000"]
+criterion = "Each reference robot imports with forward-kinematics parity against the oracle within 10⁻⁹ m and 10⁻⁹ rad over 10⁴ configurations, and its loss report lists every dropped field found by a field-coverage diff"
+measured_by = ["N14b-24", "BD-065", "BD-066", "N14a-31"]
+notes = "M1 recorder: N14b-24 (from g2_parity receipt); rows by BD-065, BD-066, N14a-31."
+
+[[gate]]
+id = "GATE-SKEL-02"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M1: whole"]
+threshold_numbers = ["10000"]
+criterion = "Functor laws and incremental-equals-full hold on 10⁴ random designs and edits"
+measured_by = ["BD-063", "N14b-25"]
+notes = "M1 recorder: BD-063; battery row by N14b-25."
+
+[[gate]]
+id = "GATE-SKEL-03"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M1: archetypes landed", "M3: all eighteen"]
+threshold_numbers = ["18"]
+criterion = "Each of the eighteen archetypes compiles, passes stages 1 to 6 of `design check` with no refusal, has the symmetry groups on file, and stands or rolls under its baseline controller at the milestone the standing gate gives for it"
+measured_by = ["N14b-06", "BD-247"]
+notes = "M1 recorder: N14b-06; M3 recorder: BD-247."
+
+[[gate]]
+id = "GATE-SKEL-04"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M1: stages 1 to 6", "M3: stages 7 and 8"]
+threshold_numbers = ["100", "95", "1000", "40", "36"]
+criterion = "Stages 1 to 6: of 100 seeded defects, with at least two per refusal code, all 100 refused and at least 95 by the stage and code that own them; zero refusals on the eighteen archetypes and on 10³ random valid designs. Stages 7 and 8: of 40 planted cases at least 36 decided correctly within budget and none decided wrongly"
+measured_by = ["BD-110", "N14b-19", "BD-244"]
+kill = "KILL-SKEL-ALIAS"
+notes = "M1 recorder: BD-110 (N14b-19 second route); M3 recorder: BD-244."
+
+[[gate]]
+id = "GATE-SKEL-05"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M1: whole"]
+threshold_numbers = ["10000"]
+criterion = "The two views agree and canonicalization is idempotent on 10⁴ random designs; a JavaScript client's round trip of every wide integer and hash matches the native decoder"
+measured_by = ["N14a-28", "BD-057"]
+kill = "KILL-SKEL-SEXPR"
+notes = "M1 recorder: N14a-28 (from BD-057 battery)."
+
+[[gate]]
+id = "GATE-SKEL-06"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M1: whole"]
+threshold_numbers = ["10000"]
+criterion = "Substitution controls: the mirror swap reuses every sibling product bit-identically; the shared-bus edit invalidates every electrical and thermal product; a reversed port sign refuses; the invalidation invariant holds on 10⁴ random edits"
+measured_by = ["N14a-30", "BD-077"]
+kill = "KILL-SKEL-SUBST"
+notes = "M1 recorder: N14a-30 (from BD-077 receipt)."
+
+[[gate]]
+id = "GATE-SKEL-07"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M1: whole", "M3: all eighteen"]
+threshold_numbers = ["0.15"]
+criterion = "Shell moments equal their closed forms exactly; the mass of each archetype lies within 15% of the mass on file for its reference robot where one exists"
+measured_by = ["N14b-06", "BD-246", "BD-062"]
+notes = "M1 recorder: N14b-06; M3 recorder: BD-246; shell rows by BD-062."
+
+[[gate]]
+id = "GATE-SKEL-08"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M1: whole"]
+threshold_numbers = ["100"]
+criterion = "Patches: a stale parent refuses in 100 of 100 trials; a repeated idempotency key returns the same `DesignId`; a schema migration leaves forward kinematics and mass properties bit-identical and old runs replayable"
+measured_by = ["N14a-29", "BD-059"]
+notes = "M1 recorder: N14a-29 (from BD-059 battery)."
+
+[[gate]]
+id = "GATE-SKEL-09"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M3: whole"]
+threshold_numbers = ["10000"]
+criterion = "The two stance cases and the trot counterexample exactly; inner ⊆ outer on 10⁴ random directions per archetype module; an edit inside one module re-characterizes one table and no other"
+measured_by = ["N14b-32", "N14b-28", "N14b-29"]
+notes = "M3 recorder: N14b-32; crate-level measurements by N14b-28 and N14b-29."
+
+[[gate]]
+id = "GATE-SKEL-10"
+role = "owner"
+claim = "design-comparison"
+milestone_parts = ["M4: whole"]
+threshold_numbers = ["200", "0.90", "9", "10", "0.75"]
+criterion = "On 200 assemblies across the wheeled, tracked, legged and hybrid families, on carrying, ramp and threshold tasks inside the validity regime: discarding the bottom 90% by the composed screen keeps at least 9 of the true top 10 found by batched evaluation; Spearman ρ at least 0.75 on energy per metre and on payload capacity; every audited `outer` exclusion fails its quasi-static requirement on the referee"
+measured_by = ["N14b-30"]
+kill = "KILL-SKEL-CELL"
+notes = "M4 recorder: N14b-30."
+
+[[gate]]
+id = "GATE-SKEL-11"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M1: whole"]
+threshold_numbers = ["1000", "0.000000000001", "0.000000001", "100", "31.96314202", "320"]
+criterion = "On 10³ random trees with fixed joints the folded model's mass, first moment and pseudo-inertia equal the sums over the unfolded links exactly in rationals and to 10⁻¹² relative in double precision; forward dynamics of the folded model and of the unfolded model with the joints held as constraints on the referee agree to 10⁻⁹; every named attachment resolves to the same world pose at 100 random configurations; the hand case is exact and the mutant without the offset term fails it; the `g1-reduced-30` profile reports its omissions, sums to 31.96314202 kg, and the 320 N fixture passes on it and fails on the full import"
+measured_by = ["N14b-24", "N14b-33", "N14b-34"]
+notes = "M1 recorder: N14b-24 (from g1_known_answers receipt); clauses by N14b-33 (fold) and N14b-34 (reduction)."

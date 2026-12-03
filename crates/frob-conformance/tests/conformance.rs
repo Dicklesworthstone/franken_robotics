@@ -140,7 +140,29 @@ fn contract_toml_parses_strictly_and_matches_manifest_features() {
         .expect("[[gate]] blocks in frob-conformance/contract.toml must validate");
     assert_eq!(
         decls.len(),
-        4,
-        "frob-conformance/contract.toml must declare all four cited Gauntlet gates"
+        15,
+        "frob-conformance/contract.toml must declare the 4 Gauntlet gates and 11 pre-registered Skeleton gates"
     );
+    for expected in [
+        "GATE-GAUNT-01",
+        "GATE-GAUNT-05",
+        "GATE-GAUNT-08",
+        "GATE-GAUNT-10",
+        "GATE-SKEL-01",
+        "GATE-SKEL-02",
+        "GATE-SKEL-03",
+        "GATE-SKEL-04",
+        "GATE-SKEL-05",
+        "GATE-SKEL-06",
+        "GATE-SKEL-07",
+        "GATE-SKEL-08",
+        "GATE-SKEL-09",
+        "GATE-SKEL-10",
+        "GATE-SKEL-11",
+    ] {
+        assert!(
+            decls.iter().any(|d| d.id == expected),
+            "frob-conformance/contract.toml missing [[gate]] declaration `{expected}`"
+        );
+    }
 }

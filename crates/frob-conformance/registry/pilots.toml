@@ -965,3 +965,105 @@ expected = [
   { name = "decisions_total_per_device", value = "192", kind = "exact", unit = "decisions" },
   { name = "terminal_states_byte_equal_per_device", value = "192", kind = "exact", unit = "states" }
 ]
+
+[[pilot]]
+id = "PILOT-SKEL-01"
+mechanism = "leaf-local reuse under module substitution (`module.substitute`, C-12)"
+tier = "F"
+owner = "§14.15"
+bead = "N14a-15"
+work_package = "WP-38"
+milestone = "M1"
+gated_beads = ["BD-077"]
+protocol = { path = "docs/pilots/skel-substitution-reuse.md", blake3 = "", frozen = "", ledger_seq = "" }
+falsifier = "1 or more reused products in reusable ∩ D whose digest differs from a full cold recompile diff (count > 0)"
+ceiling = { statement = "the share of edit-to-first-step time spent recompiling and re-analysing unchanged limbs; rollouts are never reused, so the end-to-end gain is bounded by that share", value = "unchanged-limb compile share (compared against 20% KILL-SKEL-SUBST threshold)", basis = "§14.15 Frontier table and C-12: median reusable compile-time share across M1 archetypes bounds any saving" }
+fallback = { ships = "every substitution is global; the memo graph keeps subterm reuse by content hash only", tier = "S", kill_gate = "KILL-SKEL-SUBST" }
+cost = { cpu_core_h = "4", gpu_h = "0", wall_h = "4", envelope = "E0" }
+tool = { name = "skel-substitution-diff", pin = "N14a-15", site = "host" }
+status = "registered"
+
+[[pilot]]
+id = "PILOT-SKEL-02"
+mechanism = "limb port interface: `LimbPortPacket` (`frontier-limb-port`)"
+tier = "F"
+owner = "§14.15"
+bead = "N14a-23"
+work_package = "WP-72"
+milestone = "M5"
+gated_beads = ["N14a-22"]
+protocol = { path = "docs/pilots/skel-limb-port.md", blake3 = "", frozen = "", ledger_seq = "" }
+falsifier = "any non-zero entry-wise difference between the two routes (0 differing entries required), or a definite matrix (rank 6) from either route"
+ceiling = { statement = "enables the tree-operator route above the dense range; no benefit inside it", value = "none on speed", basis = "the packet removes no work from a dense solve; it only lets limbs be reduced where the dense mass matrix is too large (§14.15, Round-4 note 1)" }
+fallback = { ships = "no limb port packets; all dynamics go through the whole-model path", tier = "S", kill_gate = "KILL-SKEL-PORT" }
+cost = { cpu_core_h = "1", gpu_h = "0", wall_h = "4", envelope = "E0" }
+tool = { name = "tools/oracle/limb_port_exact.py", pin = "N14a-23", site = "host" }
+status = "registered"
+
+[[pilot]]
+id = "PILOT-SKEL-03"
+mechanism = "preflight stage 7 against clearance complexes"
+tier = "F"
+owner = "§14.15"
+bead = "N14b-14"
+work_package = "WP-38"
+milestone = "M3"
+gated_beads = ["N14b-12"]
+protocol = { path = "docs/pilots/skel-stage7-doorway.md", blake3 = "", frozen = "", ledger_seq = "" }
+falsifier = "any lattice reports a witness (route) through the 0.46 m doorway narrower than the 0.48 m body, or any lattice reports a cut for the passable 0.54 m doorway (0 false witnesses and 0 false cuts required)"
+ceiling = { statement = "removes designs that cannot pass a doorway before any rollout; the gain is the share of candidates that fail on clearance, which is task-dependent and may be nil", value = "share of candidates failing clearance (may be 0)", basis = "§14.15 Frontier table and §19.11: preflight clearance screen eliminates infeasible bodies before rollout" }
+fallback = { ships = "maneuverability passability on route graphs (route-graph traversability check for a nominal footprint, labeled heuristic)", tier = "S", kill_gate = "KILL-FCLEAR" }
+cost = { cpu_core_h = "2", gpu_h = "0", wall_h = "4", envelope = "E0" }
+tool = { name = "scripts/pilots/stage7_doorway.sh", pin = "N14b-14", site = "host" }
+status = "registered"
+
+[[pilot]]
+id = "PILOT-SKEL-04"
+mechanism = "preflight stage 8 observation-alias search"
+tier = "F"
+owner = "§14.15"
+bead = "N14b-15"
+work_package = "WP-38"
+milestone = "M3"
+gated_beads = ["N14b-13"]
+protocol = { path = "docs/pilots/skel-stage8-alias.md", blake3 = "", frozen = "", ledger_seq = "" }
+falsifier = "1 or more enumerated policies that succeed in both worlds of a returned alias witness on the beacon or left-or-right payload fixtures"
+ceiling = { statement = "removes missions that no policy can solve on the given sensors; the gain is the training not spent on them", value = "training avoided on unsolvable aliased missions", basis = "§14.15 Frontier table and §14.11: alias witness terminates futile policy search before training" }
+fallback = { ships = "stage 8 becomes an advisory report built on sensor coverage and refuses nothing", tier = "S", kill_gate = "KILL-SKEL-ALIAS" }
+cost = { cpu_core_h = "2", gpu_h = "0", wall_h = "4", envelope = "E0" }
+tool = { name = "scripts/pilots/stage8_alias.sh", pin = "N14b-15", site = "host" }
+status = "registered"
+
+[[pilot]]
+id = "PILOT-SKEL-05"
+mechanism = "OpenUSD import (`design.import --format usd`)"
+tier = "F"
+owner = "§14.15"
+bead = "N14b-23"
+work_package = "WP-33"
+milestone = "M6"
+gated_beads = ["N14bp1-03"]
+protocol = { path = "docs/pilots/skel-openusd-mapping.md", blake3 = "", frozen = "", ledger_seq = "" }
+falsifier = "1 or more inventoried mechanical fields (kinematics, mass, tree, limits, or actuation) with no mapping to a `frob.design/1` field (0 unmapped mechanical fields required)"
+ceiling = { statement = "access to assets published only in OpenUSD format", value = "none on speed", basis = "§14.15 Frontier table: format-access feature claiming no speed gain" }
+fallback = { ships = "no OpenUSD import; the user converts outside to a supported format and records the tool, as for macros", tier = "S", kill_gate = "to-register", proposed_wording = "Not built until a consumer exists; trigger: any mechanical field with no mapping to frob.design/1; fallback: no OpenUSD import (convert externally and record tool)" }
+cost = { cpu_core_h = "1", gpu_h = "0", wall_h = "4", envelope = "E0" }
+tool = { name = "scripts/e2e/pilot_skel_openusd_mapping.sh", pin = "N14b-23", site = "host" }
+status = "registered"
+
+[[pilot]]
+id = "PILOT-SKEL-06"
+mechanism = "capability tables and the composed quasi-static screen"
+tier = "F"
+owner = "§14.16"
+bead = "N14b-27"
+work_package = "WP-38"
+milestone = "M3"
+gated_beads = ["N14b-28", "N14b-29"]
+protocol = { path = "docs/pilots/skel-capability-stance.md", blake3 = "", frozen = "", ledger_seq = "" }
+falsifier = "1 or more unsound `outer` exclusions of a stance that a hand-computed force distribution or exact program satisfies, or 1 or more unsound `inner` admissions that exact statics refutes (0 unsound verdicts across the 4 hand cases and 1,000 random cases)"
+ceiling = { statement = "the screen decides only what static composition can decide; it removes whole-robot work for the candidates it excludes or admits and none for the rest", value = "share of candidates decided by static composition (0 on unresolved or dynamic cases)", basis = "§14.16: outer exclusion and inner witness remove whole-robot checks only on decided quasi-static stances" }
+fallback = { ships = "tables remain as a sizing report for agents; `design.check` runs its whole-robot analyses as before", tier = "S", kill_gate = "KILL-SKEL-CELL" }
+cost = { cpu_core_h = "2", gpu_h = "0", wall_h = "4", envelope = "E0" }
+tool = { name = "scripts/pilots/capability_stance.sh", pin = "N14b-27", site = "host" }
+status = "registered"

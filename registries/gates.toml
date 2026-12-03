@@ -1130,7 +1130,7 @@ claim_id = "GATE-SKEL-01"
 section = "14.15"
 threshold = "Each reference robot imports with forward-kinematics parity against the oracle within 10⁻⁹ m and 10⁻⁹ rad over 10⁴ configurations, and its loss report lists every dropped field found by a field-coverage diff."
 milestone = "M1"
-tier = ["unassigned"]
+tier = ["G2:host"]
 controls = []
 
 [[gate.part]]
@@ -1148,7 +1148,7 @@ claim_id = "GATE-SKEL-02"
 section = "14.15"
 threshold = "Functor laws and INV-SKEL-02 hold on 10⁴ random designs and edits."
 milestone = "M1"
-tier = ["unassigned"]
+tier = ["G1:host"]
 controls = []
 
 [[gate.part]]
@@ -1166,7 +1166,7 @@ claim_id = "GATE-SKEL-03"
 section = "14.15"
 threshold = "Each of the eighteen archetypes compiles, passes stages 1 to 6 of `design check` with no refusal, has the symmetry groups on file, and stands or rolls under its baseline controller at the milestone GATE-REFLEX-01 gives for it."
 milestone = "M1"
-tier = ["unassigned"]
+tier = ["G1:host"]
 controls = []
 
 [[gate.part]]
@@ -1193,7 +1193,7 @@ claim_id = "GATE-SKEL-04"
 section = "14.15"
 threshold = "Stages 1 to 6: of 100 seeded defects (at least two per refusal code) all refused, at least 95 by the stage and code that own them; zero refusals on the eighteen archetypes and on 10³ random valid designs. Stages 7 and 8: of 40 planted cases at least 36 decided correctly within budget and none wrongly."
 milestone = "M1"
-tier = ["unassigned"]
+tier = ["G1:host"]
 controls = []
 
 [[gate.part]]
@@ -1220,7 +1220,7 @@ claim_id = "GATE-SKEL-05"
 section = "14.15"
 threshold = "INV-SKEL-04 and PO-SKEL-01 hold on 10⁴ random designs; a JavaScript client's round trip of every wide integer and hash matches the native decoder."
 milestone = "M1"
-tier = ["unassigned"]
+tier = ["G1:host"]
 controls = []
 
 [[gate.part]]
@@ -1238,7 +1238,7 @@ claim_id = "GATE-SKEL-06"
 section = "14.15"
 threshold = "Substitution controls: the mirror swap reuses every sibling product bit-identically; the shared-bus edit invalidates every electrical and thermal product; a reversed port sign refuses; INV-SKEL-06 holds on 10⁴ random edits."
 milestone = "M1"
-tier = ["unassigned"]
+tier = ["G1:host"]
 controls = []
 
 [[gate.part]]
@@ -1256,7 +1256,7 @@ claim_id = "GATE-SKEL-07"
 section = "14.15"
 threshold = "PO-SKEL-02 holds exactly; the mass of each archetype lies within 15% of the mass on file for its reference robot where one exists."
 milestone = "M1"
-tier = ["unassigned"]
+tier = ["G1:host"]
 controls = []
 
 [[gate.part]]
@@ -1282,7 +1282,7 @@ claim_id = "GATE-SKEL-08"
 section = "14.15"
 threshold = "Patches: a stale parent refuses in 100 of 100 trials; a repeated idempotency key returns the same `DesignId`; a schema migration leaves forward kinematics and mass properties bit-identical and old runs replayable."
 milestone = "M1"
-tier = ["unassigned"]
+tier = ["G1:host"]
 controls = []
 
 [[gate.part]]
@@ -8219,7 +8219,7 @@ claim_id = "GATE-SKEL-11"
 section = "14.17"
 threshold = "On 10³ random trees with fixed joints the folded model's mass, first moment and pseudo-inertia equal the sums over the unfolded links exactly in rationals and to 10⁻¹² relative in double precision; forward dynamics of the folded model and of the unfolded model with the joints held as constraints on the referee agree to 10⁻⁹; every named attachment resolves to the same world pose at 100 random configurations. The hand case is exact, and the mutant without the offset term fails it. The `g1-reduced-30` profile reports its omissions, sums to 31.96314202 kg, and the 320 N fixture passes on it and fails on the full import."
 milestone = "M1"
-tier = ["unassigned"]
+tier = ["G1:host", "G1:referee"]
 controls = []
 
 [[gate.part]]
@@ -8794,7 +8794,7 @@ claim_id = "GATE-SKEL-09"
 section = "14.16"
 threshold = "The two stance cases and the trot counterexample exactly; inner ⊆ outer on 10⁴ random directions per archetype module; an edit inside one module re-characterizes one table and no other"
 milestone = "M3"
-tier = ["unassigned"]
+tier = ["G1:host"]
 controls = []
 
 [[gate.part]]
@@ -9111,7 +9111,7 @@ claim_id = "GATE-SKEL-10"
 section = "14.16"
 threshold = "On 200 assemblies across the wheeled, tracked, legged and hybrid families, on carrying, ramp and threshold tasks inside the validity regime: discarding the bottom 90% by the composed screen keeps at least 9 of the true top 10 found by batched evaluation; Spearman ρ at least 0.75 on energy per metre and on payload capacity; every audited `outer` exclusion fails its quasi-static requirement on the referee"
 milestone = "M4"
-tier = ["unassigned"]
+tier = ["G2:host", "G1:referee"]
 controls = []
 
 [[gate.part]]

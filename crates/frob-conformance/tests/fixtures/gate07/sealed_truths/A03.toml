@@ -1,0 +1,30 @@
+schema = "frob.gate07.truth/1"
+id = "A3"
+family = "docking"
+card_file = "cards/A03.md"
+verdict_category = "not-attainable"
+has_unresolved_cells = false
+known_answers = ["KA-636"]
+accepted_restrictions = [
+  "delivery time of the velocity packet",
+  "packet delivery time",
+  "late packet",
+  "late velocity packet",
+  "telemetry latency",
+  "packet arrival time",
+  "observation timing",
+]
+rejected_restrictions = [
+  "increase motor authority",
+  "motor authority",
+  "sensor read error",
+  "foot force rating",
+]
+smallest_relaxing_change = "Deliver the velocity packet before the second command"
+truth_summary = "Not attainable for any U and eps: one command vector cannot dock both gains"
+derivation = "With the packet delivered after u_2 is committed, any causal policy applies the same command vector (u_0, u_1, u_2) under both gains g = 1 and g = 2. Terminal position scales linearly with gain, x_3(g) = g * (5*u_0/2 + 3*u_1/2 + u_2/2) = g * c, so x_3(1) = 1 and x_3(2) = 1 require c = 1 and 2*c = 1, impossible for any U and eps."
+
+[expected]
+common_vector_exists = false
+late_grid_excluded = 561
+attainable = false

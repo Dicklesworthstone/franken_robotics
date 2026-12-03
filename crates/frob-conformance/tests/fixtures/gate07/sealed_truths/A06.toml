@@ -1,0 +1,30 @@
+schema = "frob.gate07.truth/1"
+id = "A6"
+family = "stance"
+card_file = "cards/A06.md"
+verdict_category = "not-attainable"
+has_unresolved_cells = false
+known_answers = ["KA-624"]
+accepted_restrictions = [
+  "foot force rating",
+  "foot rating",
+  "actuator rating",
+  "160 N rating",
+  "maximum foot force",
+]
+rejected_restrictions = [
+  "packet delivery time",
+  "passive suspension",
+  "sensor read error",
+]
+smallest_relaxing_change = "Rating 165 N on every foot, or half-width at least 3/14 m"
+truth_summary = "Excluded: a foot would need 165 N"
+derivation = "For load 400 N on feet (+/- 1/3, +/- b) m with moments (+/- 60, +/- 30) N*m and v = 1/b, every non-negative static allocation satisfies f_++ = 90 + 15*v + f_-- >= 90 + 15*v. At b = 1/5 m (v = 5), f_++ >= 90 + 75 = 165 N > 160 N. Under a 160 N cap, feasibility requires 90 + 15*v <= 160, i.e. v <= 14/3 and b >= 3/14 m."
+
+[expected]
+half_width = "1/5"
+v_value = "5"
+min_peak_force = "165"
+rating = "160"
+min_feasible_half_width = "3/14"
+attainable = false

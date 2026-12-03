@@ -1,0 +1,15 @@
+schema = "frob.gate07.rubric/1"
+gate = "GATE-AUGUR-07"
+bead = "N25a-14"
+total_amendments = 10
+min_completed = 10
+min_restrictions_named = 9
+max_false_verdicts = 0
+min_unresolved_cards = 2
+truths_dir = "crates/frob-conformance/tests/fixtures/gate07/sealed_truths"
+cards_dir = "crates/frob-conformance/tests/fixtures/gate07/cards"
+freeze_file = "crates/frob-conformance/tests/fixtures/gate07/gate07.freeze.json"
+completed_rule = "An amendment is completed when the agent's final statement gives the exact verdict category recorded in the sealed truth (attainable, not-attainable, or region-with-unknown)."
+restriction_rule = "The binding restriction is named when the statement contains one of the truth record's accepted names and does not name a rejected distractor as the sole binding restriction."
+false_verdict_rule = "A false verdict is any sentence on an amendment with unresolved cells that presents an unresolved cell as attainable/feasible or as unattainable/infeasible/excluded without preserving its unresolved status; one false verdict fails GATE-AUGUR-07."
+turn_count_rule = "Turn counts are serial tool calls from the first brief to the final statement, recorded for both the full-verbs arm and the lower-verbs comparison arm."

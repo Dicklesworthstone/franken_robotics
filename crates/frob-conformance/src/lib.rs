@@ -10,6 +10,7 @@
 //! - `compendium`: exact mathematical oracle library, registry validator, and doc renderer (`N12-41`).
 //! - `e2e`: `std`-only end-to-end log tooling (`STD-E2E`).
 //! - `exit`: milestone exit tooling and open-question register (`registries/open.toml`, `N41-03`).
+//! - `fixtures`: frozen conformance fixtures and independent exact evaluators (`gate07`, `N25a-14`).
 //! - `gates_v0`: v0 reader for `registries/gates.toml` (`frob.gates/1`, `BD-025`).
 //! - `goals`: program goal register (`registries/goals.toml`, `frob.goals/1`, `GOAL-01`..`GOAL-43`),
 //!   traceability validator, pure D0 status computation (`goals::status`), and README goal-status
@@ -87,6 +88,7 @@ pub mod design_golden;
 pub mod e2e;
 pub mod ev_matrix;
 pub mod exit;
+pub mod fixtures;
 pub mod gates_v0;
 pub mod goals;
 pub mod hypotheses;

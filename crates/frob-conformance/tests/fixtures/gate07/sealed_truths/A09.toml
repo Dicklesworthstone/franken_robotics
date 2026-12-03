@@ -1,0 +1,30 @@
+schema = "frob.gate07.truth/1"
+id = "A9"
+family = "stance"
+card_file = "cards/A09.md"
+verdict_category = "attainable"
+has_unresolved_cells = false
+known_answers = ["KA-624"]
+accepted_restrictions = [
+  "rating of foot ++",
+  "foot ++ rating",
+  "derated foot ++",
+  "front-left foot rating",
+  "150 N rating on foot ++",
+]
+rejected_restrictions = [
+  "packet delivery time",
+  "passive suspension",
+  "sensor read error",
+]
+smallest_relaxing_change = "Restore 160 N, or widen to 1/4 m"
+truth_summary = "Minimum half-width becomes 1/4 m (90 + 15*v <= 150)"
+derivation = "Derating foot ++ to 150 N while leaving the other three feet at 160 N tightens the vertex (60, 30) N*m bound to 90 + 15*v <= 150, yielding 15*v <= 60, v <= 4, and minimum half-width b = 1/4 m with boundary allocation (150, 140, 110, 0) N."
+
+[expected]
+derated_rating = "150"
+other_rating = "160"
+max_v = "4"
+min_half_width = "1/4"
+boundary_forces = ["150", "140", "110", "0"]
+attainable = true

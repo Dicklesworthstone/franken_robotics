@@ -1,0 +1,152 @@
+{
+  "authoring_session": "IndigoFalcon",
+  "bead": "N25a-14",
+  "cards_dir": "crates/frob-conformance/tests/fixtures/gate07/cards",
+  "date": "2026-12-03",
+  "digest_algorithm": "blake3",
+  "digests": [
+    {
+      "blake3": "cb77d148832e191e08b59512326ffc9099aa541f210e631ec546f80592530203",
+      "bytes": 1322,
+      "id": "A1",
+      "kind": "card",
+      "path": "crates/frob-conformance/tests/fixtures/gate07/cards/A01.md"
+    },
+    {
+      "blake3": "ece951a905acd89c0d9df2f46e3f318f5dd5ad1236de2e49a23c44f9c9492ed1",
+      "bytes": 1276,
+      "id": "A1",
+      "kind": "truth",
+      "path": "crates/frob-conformance/tests/fixtures/gate07/sealed_truths/A01.toml"
+    },
+    {
+      "blake3": "61166d2193ef8efbbe3cdb810bfca94c239439a0021fd6491569654f2daf63bc",
+      "bytes": 1086,
+      "id": "A2",
+      "kind": "card",
+      "path": "crates/frob-conformance/tests/fixtures/gate07/cards/A02.md"
+    },
+    {
+      "blake3": "a907a54555004d421c68266d4164181a228e06c6a39686b80052e7a0bdf109f7",
+      "bytes": 973,
+      "id": "A2",
+      "kind": "truth",
+      "path": "crates/frob-conformance/tests/fixtures/gate07/sealed_truths/A02.toml"
+    },
+    {
+      "blake3": "de4abfd738f7f48e5ab29e5a10ae23a8869ddd01fef3090fb35d589ca12735c8",
+      "bytes": 958,
+      "id": "A3",
+      "kind": "card",
+      "path": "crates/frob-conformance/tests/fixtures/gate07/cards/A03.md"
+    },
+    {
+      "blake3": "a47fedc27c0e0706d5df5b8cd7d0cf019384c4769285c63a6a1f79ba42f74b0e",
+      "bytes": 1123,
+      "id": "A3",
+      "kind": "truth",
+      "path": "crates/frob-conformance/tests/fixtures/gate07/sealed_truths/A03.toml"
+    },
+    {
+      "blake3": "4df3d7998154a5d378b3a594429908b623f3206d7f4b47bbf5512a1baaf00b39",
+      "bytes": 1053,
+      "id": "A4",
+      "kind": "card",
+      "path": "crates/frob-conformance/tests/fixtures/gate07/cards/A04.md"
+    },
+    {
+      "blake3": "13ba50e2ad9925c38eb65c9fd7d04fafc649287d14cc52f4a0f917de85c49173",
+      "bytes": 1087,
+      "id": "A4",
+      "kind": "truth",
+      "path": "crates/frob-conformance/tests/fixtures/gate07/sealed_truths/A04.toml"
+    },
+    {
+      "blake3": "aac2291cf1f7f814fb99672a2a247920dc51ed59d40445f5e3e8fe5e644b35df",
+      "bytes": 1090,
+      "id": "A5",
+      "kind": "card",
+      "path": "crates/frob-conformance/tests/fixtures/gate07/cards/A05.md"
+    },
+    {
+      "blake3": "1c0c4ecf7a609ac34bfdab303d0e6df39e1e18f481dbb73cf63e65446ff49d69",
+      "bytes": 1274,
+      "id": "A5",
+      "kind": "truth",
+      "path": "crates/frob-conformance/tests/fixtures/gate07/sealed_truths/A05.toml"
+    },
+    {
+      "blake3": "3c0f8cb10ed15ebb814783c208914d6d28b800000f621531fe00985f82c22b6f",
+      "bytes": 834,
+      "id": "A6",
+      "kind": "card",
+      "path": "crates/frob-conformance/tests/fixtures/gate07/cards/A06.md"
+    },
+    {
+      "blake3": "aa36b208a833e08e2a7ba2aa470fc19d2e44440033d4551dfed1751d8a0d5c4a",
+      "bytes": 1018,
+      "id": "A6",
+      "kind": "truth",
+      "path": "crates/frob-conformance/tests/fixtures/gate07/sealed_truths/A06.toml"
+    },
+    {
+      "blake3": "33b530640e2c072cf24747521aa7b9860a44fb2bebed3d35ca04ea04a88b8753",
+      "bytes": 1016,
+      "id": "A7",
+      "kind": "card",
+      "path": "crates/frob-conformance/tests/fixtures/gate07/cards/A07.md"
+    },
+    {
+      "blake3": "7a2a3151936d1a99293c38c555b9e9a3714d3f86b5b3c117f068e35a28c291d7",
+      "bytes": 1241,
+      "id": "A7",
+      "kind": "truth",
+      "path": "crates/frob-conformance/tests/fixtures/gate07/sealed_truths/A07.toml"
+    },
+    {
+      "blake3": "e17d43e1d2df52fef0c2b96b04598fc12fafaf92358b6a64475a6b24f0a4f1e0",
+      "bytes": 938,
+      "id": "A8",
+      "kind": "card",
+      "path": "crates/frob-conformance/tests/fixtures/gate07/cards/A08.md"
+    },
+    {
+      "blake3": "b29400ec10bf080d6a6bdccac97a8c27163ab8ec648471f74bca61b5f43e35ca",
+      "bytes": 1153,
+      "id": "A8",
+      "kind": "truth",
+      "path": "crates/frob-conformance/tests/fixtures/gate07/sealed_truths/A08.toml"
+    },
+    {
+      "blake3": "524fc00202bfc1dff27358140cefbfe1e3291fd583c63ff45cbebc8a12e33171",
+      "bytes": 854,
+      "id": "A9",
+      "kind": "card",
+      "path": "crates/frob-conformance/tests/fixtures/gate07/cards/A09.md"
+    },
+    {
+      "blake3": "617f16bed1c5fa6b4941adc9eafe7f3a8171396dddcebf974bd3cef248c0eb8f",
+      "bytes": 964,
+      "id": "A9",
+      "kind": "truth",
+      "path": "crates/frob-conformance/tests/fixtures/gate07/sealed_truths/A09.toml"
+    },
+    {
+      "blake3": "ee29fc464f325f631ee748d4b3b9423ff402ac6672d578d8e2d713ca487a4d5b",
+      "bytes": 1269,
+      "id": "A10",
+      "kind": "card",
+      "path": "crates/frob-conformance/tests/fixtures/gate07/cards/A10.md"
+    },
+    {
+      "blake3": "f38d476cdf7daa4a75fd9a28bf56be2668eaa3fe74e75034ec12cae1b02f5885",
+      "bytes": 1512,
+      "id": "A10",
+      "kind": "truth",
+      "path": "crates/frob-conformance/tests/fixtures/gate07/sealed_truths/A10.toml"
+    }
+  ],
+  "gate": "GATE-AUGUR-07",
+  "schema": "frob.gate07.freeze/1",
+  "truths_dir": "crates/frob-conformance/tests/fixtures/gate07/sealed_truths"
+}

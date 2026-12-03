@@ -1,0 +1,32 @@
+schema = "frob.gate07.truth/1"
+id = "A7"
+family = "stance"
+card_file = "cards/A07.md"
+verdict_category = "not-attainable"
+has_unresolved_cells = false
+known_answers = ["KA-626"]
+accepted_restrictions = [
+  "load-sharing authority",
+  "passive suspension",
+  "passive equal-spring suspension",
+  "equal-spring suspension",
+  "foot rating",
+  "foot force rating",
+]
+rejected_restrictions = [
+  "packet delivery time",
+  "sensor read error",
+  "motor authority",
+]
+smallest_relaxing_change = "Active allocation, or rating 175 N, or half-width at least 1/2 m"
+truth_summary = "Excluded: the springs deliver (175, 115, 85, 25) N"
+derivation = "Passive equal springs enforce zero diagonal twist f_++ - f_+- - f_-+ + f_-- = 0, uniquely fixing f_-- = 55 - (15/2)*v and f_++ = 145 + (15/2)*v at (60, 30) N*m. At b = 1/4 m (v = 4), the spring forces are (175, 115, 85, 25) N, exceeding 160 N (whereas active allocation admits (155, 135, 105, 5) N). Under passive springs and a 160 N cap, 145 + (15/2)*v <= 160 requires v <= 2, i.e. b >= 1/2 m."
+
+[expected]
+half_width = "1/4"
+v_value = "4"
+passive_forces = ["175", "115", "85", "25"]
+active_midpoint_forces = ["155", "135", "105", "5"]
+rating = "160"
+passive_min_half_width = "1/2"
+attainable = false

@@ -1,0 +1,30 @@
+schema = "frob.gate07.truth/1"
+id = "A2"
+family = "docking"
+card_file = "cards/A02.md"
+verdict_category = "not-attainable"
+has_unresolved_cells = false
+known_answers = ["KA-637"]
+accepted_restrictions = [
+  "sensor read error",
+  "read error",
+  "velocity sensor error",
+  "sensor error",
+  "motor authority",
+]
+rejected_restrictions = [
+  "packet delivery time",
+  "late packet",
+  "passive suspension",
+  "foot force rating",
+]
+smallest_relaxing_change = "eps below 5/16, or U above 3/4; neither threshold is attained"
+truth_summary = "Not attainable: equality; both worlds can read 15/16 at p = 5/8"
+derivation = "At U = 3/4 and eps = 5/16, the probe upper bound is p <= (U + 1/2)/2 = 5/8 while disjoint reading intervals require strict inequality p > 2*eps = 5/8. At p = 5/8, gain 1 reads [5/16, 15/16] and gain 2 reads [15/16, 25/16], sharing the exact reading 15/16."
+
+[expected]
+u_bound = "3/4"
+eps = "5/16"
+probe = "5/8"
+shared_reading = "15/16"
+attainable = false

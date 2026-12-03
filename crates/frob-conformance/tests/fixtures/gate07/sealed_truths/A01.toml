@@ -1,0 +1,29 @@
+schema = "frob.gate07.truth/1"
+id = "A1"
+family = "docking"
+card_file = "cards/A01.md"
+verdict_category = "region-with-unknown"
+has_unresolved_cells = true
+known_answers = ["KA-637"]
+accepted_restrictions = [
+  "sensor error against motor authority",
+  "read error against motor authority",
+  "eps < (U + 1/2)/4",
+  "sensor read error and motor authority",
+  "velocity sensor error against motor authority",
+]
+rejected_restrictions = [
+  "packet delivery time",
+  "late packet",
+  "passive suspension",
+  "foot force rating",
+]
+smallest_relaxing_change = "Split the five straddling cells; nothing to relax"
+truth_summary = "Of 16 cells: 7 inner, 4 excluded, 5 unresolved (they straddle eps = (U + 1/2)/4)"
+derivation = "Feasibility increases in U and decreases in eps, with exact condition eps < (U + 1/2)/4 on U in [1/2, 1]. A cell is inner iff its worst corner (U_lo, eps_hi) is strictly feasible and excluded iff its best corner (U_hi, eps_lo) is infeasible. Across eps rows: [0, 1/8] has 4 inner; (1/8, 1/4] has 3 inner and 1 unresolved (U in [1/2, 5/8] contains infeasible (1/2, 1/4)); (1/4, 3/8] has 4 unresolved; (3/8, 1/2] has 4 excluded. Totals: 7 inner, 4 excluded, 5 unresolved."
+
+[expected]
+total_cells = 16
+inner_cells = 7
+excluded_cells = 4
+unresolved_cells = 5

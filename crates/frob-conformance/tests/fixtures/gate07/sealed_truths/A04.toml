@@ -1,0 +1,30 @@
+schema = "frob.gate07.truth/1"
+id = "A4"
+family = "docking"
+card_file = "cards/A04.md"
+verdict_category = "attainable"
+has_unresolved_cells = false
+known_answers = ["KA-635", "KA-637"]
+accepted_restrictions = [
+  "motor authority",
+  "zero reserve",
+  "probe range is one point",
+  "command bound",
+]
+rejected_restrictions = [
+  "packet delivery time",
+  "passive suspension",
+  "foot force rating",
+]
+smallest_relaxing_change = "None needed; any increase of U restores reserve"
+truth_summary = "Attainable with the single probe p = 1/2: commands (1/2, 0, -1/2) for gain 1 and (1/2, -1/2, 0) for gain 2"
+derivation = "At U = 1/2 and eps = 1/8, the admissible probe interval [1 - U, (U + 1/2)/2] collapses to the single point [1/2, 1/2], with zero reserve, and p = 1/2 > 2*eps = 1/4 strictly separates the two gains. For g = 1, u = (1/2, 0, -1/2) yields v_3 = 0 and x_3 = 1. For g = 2, u = (1/2, -1/2, 0) yields v_3 = 0 and x_3 = 1."
+
+[expected]
+u_bound = "1/2"
+eps = "1/8"
+probe_lo = "1/2"
+probe_hi = "1/2"
+u_gain1 = ["1/2", "0", "-1/2"]
+u_gain2 = ["1/2", "-1/2", "0"]
+attainable = true

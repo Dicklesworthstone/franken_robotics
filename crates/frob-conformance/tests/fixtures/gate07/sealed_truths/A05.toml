@@ -1,0 +1,32 @@
+schema = "frob.gate07.truth/1"
+id = "A5"
+family = "docking"
+card_file = "cards/A05.md"
+verdict_category = "not-attainable"
+has_unresolved_cells = false
+known_answers = ["KA-638"]
+accepted_restrictions = [
+  "read error against the gain spread",
+  "read error against gain spread",
+  "sensor read error",
+  "gain spread",
+  "exact target",
+  "zero position tolerance",
+]
+rejected_restrictions = [
+  "packet delivery time",
+  "passive suspension",
+  "foot force rating",
+]
+smallest_relaxing_change = "A declared tolerance of at least 1/65 m, or eps below 5/512"
+truth_summary = "Exact docking not attainable; least worst-case position error 1/65 m"
+derivation = "With U = 3/4 and gains {1, 33/32, 2}, the probe satisfies p <= 5/8. Separating gains 1 and 33/32 requires p/32 > 2*eps, i.e. eps < p/64 <= 5/512. At eps = 1/64 > 5/512, the reading (65/64)*p lies inside both [p - eps, p + eps] and [(33/32)*p - eps, (33/32)*p + eps] for every valid p, forcing identical remaining commands with final positions c and (33/32)*c. Minimizing max(|c - 1|, |33*c/32 - 1|) gives c = 64/65 and least worst-case error 1/65 m."
+
+[expected]
+u_bound = "3/4"
+eps = "1/64"
+third_gain = "33/32"
+optimal_c = "64/65"
+worst_case_error = "1/65"
+separating_eps_threshold = "5/512"
+attainable = false

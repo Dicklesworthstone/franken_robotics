@@ -1,0 +1,30 @@
+schema = "frob.gate07.truth/1"
+id = "A8"
+family = "stance"
+card_file = "cards/A08.md"
+verdict_category = "attainable"
+has_unresolved_cells = false
+known_answers = ["KA-624"]
+accepted_restrictions = [
+  "foot rating together with the force floor",
+  "foot force rating and force floor",
+  "force floor and foot rating",
+  "foot rating and minimum force floor",
+  "foot force rating with the 10 N floor",
+]
+rejected_restrictions = [
+  "packet delivery time",
+  "passive suspension",
+  "sensor read error",
+]
+smallest_relaxing_change = "Not applicable (a new boundary, v <= 4)"
+truth_summary = "Minimum half-width becomes 1/4 m, with forces (160, 130, 100, 10) N at the vertex (60, 30)"
+derivation = "With every foot force required to satisfy f_i >= phi = 10 N, setting f_-- = 10 minimizes peak load f_++ = 90 + 15*v + 10 = 100 + 15*v. Feasibility against the 160 N cap requires 100 + 15*v <= 160, i.e. v <= 4 and b >= 1/4 m. At v = 4 and vertex (60, 30) N*m, the boundary allocation is (160, 130, 100, 10) N."
+
+[expected]
+force_floor = "10"
+rating = "160"
+max_v = "4"
+min_half_width = "1/4"
+boundary_forces = ["160", "130", "100", "10"]
+attainable = true

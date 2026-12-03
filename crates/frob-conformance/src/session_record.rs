@@ -186,6 +186,66 @@ pub struct Step1Observation {
     pub within_default_envelope: bool,
 }
 
+/// Exact rational arithmetic rows of `fixture:cart-sill-dock` recorded in Step 7 (`N41-24`, `BD-041`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Step7FixtureRows {
+    pub total_mass_a_kg: String,
+    pub total_mass_b_kg: String,
+    pub tread_force_cap_a_n: String,
+    pub tread_force_cap_b_n: String,
+    pub lip_lever_a_mm: String,
+    pub lip_lever_b_mm: String,
+    pub friction_demand_a: String,
+    pub friction_demand_b: String,
+}
+
+/// Step-7 observation block recorded inside `frob.sessionstep/1` (`N41-24`, §46).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Step7Observation {
+    pub cells: u64,
+    pub admitted: u64,
+    pub excluded: u64,
+    pub boundary: u64,
+    pub witness_g1: [String; 2],
+    pub witness_g2: [String; 2],
+    pub equality_reading: String,
+    pub late_packet_excluded: u64,
+    pub three_gain_worst_error: String,
+    pub control_cells_changed: u64,
+    pub gain_support: Vec<String>,
+    pub three_gain_support: Vec<String>,
+    pub fixture_rows: Step7FixtureRows,
+    pub fixture_identity: String,
+    pub program_hash: String,
+    pub run_output_digest: String,
+    pub within_default_envelope: bool,
+}
+
+/// Step-specific typed observation payload inside `frob.sessionstep/1`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SessionObservation {
+    Step1(Step1Observation),
+    Step7(Box<Step7Observation>),
+}
+
+impl SessionObservation {
+    #[must_use]
+    pub fn as_step1(&self) -> Option<&Step1Observation> {
+        match self {
+            Self::Step1(obs) => Some(obs),
+            Self::Step7(_) => None,
+        }
+    }
+
+    #[must_use]
+    pub fn as_step7(&self) -> Option<&Step7Observation> {
+        match self {
+            Self::Step7(obs) => Some(obs.as_ref()),
+            Self::Step1(_) => None,
+        }
+    }
+}
+
 /// Complete typed `frob.sessionstep/1` record.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SessionStepRecord {
@@ -198,7 +258,7 @@ pub struct SessionStepRecord {
     pub stack_lock_digest: String,
     pub repeated_settings: Option<RepeatedSettings>,
     pub commands: Vec<SessionCommand>,
-    pub observation: Step1Observation,
+    pub observation: SessionObservation,
     pub decides: Vec<String>,
     pub verdict: SessionVerdict,
     pub prior_failed_attempt_change: Option<String>,
@@ -388,6 +448,251 @@ fn parse_sibling_snapshots(
     Ok(out)
 }
 
+fn require_string_array(
+    v: &JsonValue,
+    key: &str,
+    path: &str,
+) -> Result<Vec<String>, SessionValidationError> {
+    let arr = v
+        .get(key)
+        .and_then(JsonValue::as_array)
+        .ok_or_else(|| SessionValidationError::invalid(path, "missing required string array"))?;
+    if arr.is_empty() {
+        return Err(SessionValidationError::invalid(
+            path,
+            "array must not be empty",
+        ));
+    }
+    let mut out = Vec::with_capacity(arr.len());
+    for (idx, item) in arr.iter().enumerate() {
+        let s = item.as_str().ok_or_else(|| {
+            SessionValidationError::invalid(format!("{path}[{idx}]"), "expected string")
+        })?;
+        if s.trim().is_empty() {
+            return Err(SessionValidationError::invalid(
+                format!("{path}[{idx}]"),
+                "entry must not be empty",
+            ));
+        }
+        out.push(s.to_owned());
+    }
+    Ok(out)
+}
+
+fn require_string_pair(
+    v: &JsonValue,
+    key: &str,
+    path: &str,
+) -> Result<[String; 2], SessionValidationError> {
+    let items = require_string_array(v, key, path)?;
+    if items.len() != 2 {
+        return Err(SessionValidationError::invalid(
+            path,
+            format!("expected 2-element string array, got {}", items.len()),
+        ));
+    }
+    let mut iter = items.into_iter();
+    let first = iter.next().unwrap_or_default();
+    let second = iter.next().unwrap_or_default();
+    Ok([first, second])
+}
+
+/// Deterministic BLAKE3 digest of `fixtures/pilots/cart_sill_dock_constants.toml` (`N41-24`, `ADR-ARENA-10`).
+pub fn compute_docking_fixture_identity(
+    constants_path: &Path,
+) -> Result<String, SessionValidationError> {
+    let bytes = fs::read(constants_path).map_err(|e| {
+        SessionValidationError::invalid(
+            "observation.fixture_identity",
+            format!(
+                "cannot read fixture constants {}: {e}",
+                constants_path.display()
+            ),
+        )
+    })?;
+    Ok(hash_blob(&bytes).to_hex())
+}
+
+/// Canonical source files hashed for the Step-7 standalone program digest (`N41-24`).
+pub const DOCKING_PROGRAM_SOURCE_FILES: &[&str] = &[
+    "tools/pilots/docking_exact/Cargo.toml",
+    "tools/pilots/docking_exact/src/lib.rs",
+    "tools/pilots/docking_exact/src/main.rs",
+];
+
+/// Relative path of the `fixture:cart-sill-dock` constants file (`BD-041`, `N41-24`).
+pub const DOCKING_FIXTURE_CONSTANTS_REL: &str = "fixtures/pilots/cart_sill_dock_constants.toml";
+
+/// Deterministic BLAKE3 digest of the `tools/pilots/docking_exact` source tree (`N41-24`).
+pub fn compute_docking_program_hash(repo_root: &Path) -> Result<String, SessionValidationError> {
+    let mut payload = Vec::new();
+    for rel in DOCKING_PROGRAM_SOURCE_FILES {
+        let full = repo_root.join(rel);
+        let bytes = fs::read(&full).map_err(|e| {
+            SessionValidationError::invalid(
+                "observation.program_hash",
+                format!("cannot read docking_exact source {}: {e}", full.display()),
+            )
+        })?;
+        payload.extend_from_slice(rel.as_bytes());
+        payload.push(0);
+        payload.extend_from_slice(&bytes);
+        payload.push(0);
+    }
+    Ok(hash_blob(&payload).to_hex())
+}
+
+fn parse_step7_observation(
+    obs_val: &JsonValue,
+) -> Result<Step7Observation, SessionValidationError> {
+    let cells = require_u64(obs_val, "cells", "observation.cells")?;
+    let admitted = require_u64(obs_val, "admitted", "observation.admitted")?;
+    let excluded = require_u64(obs_val, "excluded", "observation.excluded")?;
+    let boundary = require_u64(obs_val, "boundary", "observation.boundary")?;
+    let late_packet_excluded = require_u64(
+        obs_val,
+        "late_packet_excluded",
+        "observation.late_packet_excluded",
+    )?;
+    let control_cells_changed = require_u64(
+        obs_val,
+        "control_cells_changed",
+        "observation.control_cells_changed",
+    )?;
+
+    if admitted.checked_add(excluded) != Some(cells) {
+        return Err(SessionValidationError::invalid(
+            "observation.admitted",
+            format!(
+                "step-7 count mismatch: admitted ({admitted}) + excluded ({excluded}) != cells ({cells})"
+            ),
+        ));
+    }
+    if boundary > excluded {
+        return Err(SessionValidationError::invalid(
+            "observation.boundary",
+            format!("boundary cells ({boundary}) cannot exceed excluded cells ({excluded})"),
+        ));
+    }
+    if control_cells_changed != boundary {
+        return Err(SessionValidationError::invalid(
+            "observation.control_cells_changed",
+            format!(
+                "step-7 negative control mismatch: control_cells_changed ({control_cells_changed}) != boundary ({boundary})"
+            ),
+        ));
+    }
+
+    let witness_g1 = require_string_pair(obs_val, "witness_g1", "observation.witness_g1")?;
+    let witness_g2 = require_string_pair(obs_val, "witness_g2", "observation.witness_g2")?;
+    let equality_reading =
+        require_str(obs_val, "equality_reading", "observation.equality_reading")?.to_owned();
+    let three_gain_worst_error = require_str(
+        obs_val,
+        "three_gain_worst_error",
+        "observation.three_gain_worst_error",
+    )?
+    .to_owned();
+    let gain_support = require_string_array(obs_val, "gain_support", "observation.gain_support")?;
+    let three_gain_support = require_string_array(
+        obs_val,
+        "three_gain_support",
+        "observation.three_gain_support",
+    )?;
+
+    let fr_val = obs_val.get("fixture_rows").ok_or_else(|| {
+        SessionValidationError::invalid(
+            "observation.fixture_rows",
+            "missing required fixture_rows object",
+        )
+    })?;
+    let _ = require_obj(fr_val, "observation.fixture_rows")?;
+    let fixture_rows = Step7FixtureRows {
+        total_mass_a_kg: require_str(
+            fr_val,
+            "total_mass_a_kg",
+            "observation.fixture_rows.total_mass_a_kg",
+        )?
+        .to_owned(),
+        total_mass_b_kg: require_str(
+            fr_val,
+            "total_mass_b_kg",
+            "observation.fixture_rows.total_mass_b_kg",
+        )?
+        .to_owned(),
+        tread_force_cap_a_n: require_str(
+            fr_val,
+            "tread_force_cap_a_n",
+            "observation.fixture_rows.tread_force_cap_a_n",
+        )?
+        .to_owned(),
+        tread_force_cap_b_n: require_str(
+            fr_val,
+            "tread_force_cap_b_n",
+            "observation.fixture_rows.tread_force_cap_b_n",
+        )?
+        .to_owned(),
+        lip_lever_a_mm: require_str(
+            fr_val,
+            "lip_lever_a_mm",
+            "observation.fixture_rows.lip_lever_a_mm",
+        )?
+        .to_owned(),
+        lip_lever_b_mm: require_str(
+            fr_val,
+            "lip_lever_b_mm",
+            "observation.fixture_rows.lip_lever_b_mm",
+        )?
+        .to_owned(),
+        friction_demand_a: require_str(
+            fr_val,
+            "friction_demand_a",
+            "observation.fixture_rows.friction_demand_a",
+        )?
+        .to_owned(),
+        friction_demand_b: require_str(
+            fr_val,
+            "friction_demand_b",
+            "observation.fixture_rows.friction_demand_b",
+        )?
+        .to_owned(),
+    };
+
+    let fixture_identity =
+        require_blake3_hex(obs_val, "fixture_identity", "observation.fixture_identity")?;
+    let program_hash = require_blake3_hex(obs_val, "program_hash", "observation.program_hash")?;
+    let run_output_digest = require_blake3_hex(
+        obs_val,
+        "run_output_digest",
+        "observation.run_output_digest",
+    )?;
+    let within_default_envelope = require_bool(
+        obs_val,
+        "within_default_envelope",
+        "observation.within_default_envelope",
+    )?;
+
+    Ok(Step7Observation {
+        cells,
+        admitted,
+        excluded,
+        boundary,
+        witness_g1,
+        witness_g2,
+        equality_reading,
+        late_packet_excluded,
+        three_gain_worst_error,
+        control_cells_changed,
+        gain_support,
+        three_gain_support,
+        fixture_rows,
+        fixture_identity,
+        program_hash,
+        run_output_digest,
+        within_default_envelope,
+    })
+}
+
 /// Strictly parse and validate a `frob.sessionstep/1` JSON document in memory.
 pub fn parse_and_validate_bytes(bytes: &[u8]) -> Result<SessionStepRecord, SessionValidationError> {
     let text = std::str::from_utf8(bytes)
@@ -497,6 +802,78 @@ pub fn parse_and_validate_bytes(bytes: &[u8]) -> Result<SessionStepRecord, Sessi
     })?;
     let _ = require_obj(obs_val, "observation")?;
 
+    let observation = if step == 7 {
+        SessionObservation::Step7(Box::new(parse_step7_observation(obs_val)?))
+    } else {
+        SessionObservation::Step1(parse_step1_observation(obs_val, step)?)
+    };
+
+    let decides_arr = root
+        .get("decides")
+        .and_then(JsonValue::as_array)
+        .ok_or_else(|| {
+            SessionValidationError::invalid("decides", "missing required decides array")
+        })?;
+    if decides_arr.is_empty() {
+        return Err(SessionValidationError::invalid(
+            "decides",
+            "decides array must not be empty",
+        ));
+    }
+    let mut decides = Vec::with_capacity(decides_arr.len());
+    for (idx, dv) in decides_arr.iter().enumerate() {
+        let s = dv.as_str().ok_or_else(|| {
+            SessionValidationError::invalid(format!("decides[{idx}]"), "expected string")
+        })?;
+        if s.trim().is_empty() {
+            return Err(SessionValidationError::invalid(
+                format!("decides[{idx}]"),
+                "entry must not be empty",
+            ));
+        }
+        decides.push(s.to_owned());
+    }
+
+    let verdict_raw = require_str(&root, "verdict", "verdict")?;
+    let verdict = SessionVerdict::parse(verdict_raw).ok_or_else(|| {
+        SessionValidationError::invalid(
+            "verdict",
+            format!("expected `pass`, `fail`, or `recorded`, got `{verdict_raw}`"),
+        )
+    })?;
+
+    let prior_failed_attempt_change = match root.get("prior_failed_attempt_change") {
+        None | Some(JsonValue::Null) => None,
+        Some(JsonValue::String(s)) if !s.trim().is_empty() => Some(s.clone()),
+        Some(_) => {
+            return Err(SessionValidationError::invalid(
+                "prior_failed_attempt_change",
+                "expected non-empty string or null",
+            ));
+        }
+    };
+
+    Ok(SessionStepRecord {
+        schema: schema.to_owned(),
+        step,
+        commit: commit.to_owned(),
+        host,
+        date,
+        toolchain,
+        stack_lock_digest,
+        repeated_settings,
+        commands,
+        observation,
+        decides,
+        verdict,
+        prior_failed_attempt_change,
+    })
+}
+
+fn parse_step1_observation(
+    obs_val: &JsonValue,
+    step: u8,
+) -> Result<Step1Observation, SessionValidationError> {
     let cc_raw = require_str(obs_val, "cargo_check", "observation.cargo_check")?;
     let cargo_check = CheckStatus::parse(cc_raw).ok_or_else(|| {
         SessionValidationError::invalid(
@@ -629,84 +1006,25 @@ pub fn parse_and_validate_bytes(bytes: &[u8]) -> Result<SessionStepRecord, Sessi
         "observation.within_default_envelope",
     )?;
 
-    let decides_arr = root
-        .get("decides")
-        .and_then(JsonValue::as_array)
-        .ok_or_else(|| {
-            SessionValidationError::invalid("decides", "missing required decides array")
-        })?;
-    if decides_arr.is_empty() {
-        return Err(SessionValidationError::invalid(
-            "decides",
-            "decides array must not be empty",
-        ));
-    }
-    let mut decides = Vec::with_capacity(decides_arr.len());
-    for (idx, dv) in decides_arr.iter().enumerate() {
-        let s = dv.as_str().ok_or_else(|| {
-            SessionValidationError::invalid(format!("decides[{idx}]"), "expected string")
-        })?;
-        if s.trim().is_empty() {
-            return Err(SessionValidationError::invalid(
-                format!("decides[{idx}]"),
-                "entry must not be empty",
-            ));
-        }
-        decides.push(s.to_owned());
-    }
-
-    let verdict_raw = require_str(&root, "verdict", "verdict")?;
-    let verdict = SessionVerdict::parse(verdict_raw).ok_or_else(|| {
-        SessionValidationError::invalid(
-            "verdict",
-            format!("expected `pass`, `fail`, or `recorded`, got `{verdict_raw}`"),
-        )
-    })?;
-
-    let prior_failed_attempt_change = match root.get("prior_failed_attempt_change") {
-        None | Some(JsonValue::Null) => None,
-        Some(JsonValue::String(s)) if !s.trim().is_empty() => Some(s.clone()),
-        Some(_) => {
-            return Err(SessionValidationError::invalid(
-                "prior_failed_attempt_change",
-                "expected non-empty string or null",
-            ));
-        }
-    };
-
-    Ok(SessionStepRecord {
-        schema: schema.to_owned(),
-        step,
-        commit: commit.to_owned(),
-        host,
-        date,
-        toolchain,
-        stack_lock_digest,
-        repeated_settings,
-        commands,
-        observation: Step1Observation {
-            cargo_check,
-            wall_seconds,
-            packages,
-            receipt_hash,
-            receipt_regenerates,
-            differing_fields,
-            drift_classes,
-            scratch_negative_check: ScratchNegativeCheck {
-                dirty: snc_dirty,
-                drift_class: snc_class,
-                sub_reason: snc_sub_reason,
-                tree_hash_changed: snc_tree_changed,
-                receipt_hash_changed: snc_receipt_changed,
-            },
-            siblings_before,
-            siblings_after,
-            no_local_compile,
-            within_default_envelope,
+    Ok(Step1Observation {
+        cargo_check,
+        wall_seconds,
+        packages,
+        receipt_hash,
+        receipt_regenerates,
+        differing_fields,
+        drift_classes,
+        scratch_negative_check: ScratchNegativeCheck {
+            dirty: snc_dirty,
+            drift_class: snc_class,
+            sub_reason: snc_sub_reason,
+            tree_hash_changed: snc_tree_changed,
+            receipt_hash_changed: snc_receipt_changed,
         },
-        decides,
-        verdict,
-        prior_failed_attempt_change,
+        siblings_before,
+        siblings_after,
+        no_local_compile,
+        within_default_envelope,
     })
 }
 
@@ -785,120 +1103,171 @@ pub fn verify_no_silent_retry(
     Ok(())
 }
 
-/// Recompute the BLAKE3 hash of `<repo_root>/receipts/<receipt_hash>.json`, verify that it matches
-/// `record.observation.receipt_hash` byte-for-byte, verify the receipt parses cleanly under
-/// `frob.stack-receipt/1`, and confirm every sibling drift class inside the receipt belongs to the
-/// closed set `{"on-pin", "stale-lock", "drift"}` and matches `record.observation.drift_classes`.
+/// Verify that a Step-7 record's `fixture_identity` matches the recomputed BLAKE3 digest of the
+/// supplied fixture constants file (`X41-51`, `ADR-ARENA-10`).
+pub fn validate_step7_constants_file(
+    record: &SessionStepRecord,
+    constants_path: &Path,
+) -> Result<(), SessionValidationError> {
+    let Some(obs) = record.observation.as_step7() else {
+        return Err(SessionValidationError::invalid(
+            "step",
+            format!(
+                "constants-file validation applies to step 7 records, got step {}",
+                record.step
+            ),
+        ));
+    };
+    let recomputed = compute_docking_fixture_identity(constants_path)?;
+    if recomputed != obs.fixture_identity {
+        return Err(SessionValidationError::invalid(
+            "observation.fixture_identity",
+            format!(
+                "fixture identity mismatch for {}: recorded={} recomputed={recomputed}",
+                constants_path.display(),
+                obs.fixture_identity
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// Validate a parsed `frob.sessionstep/1` record against committed repository artifacts:
+/// - Step 1: recompute BLAKE3 of `<repo_root>/receipts/<receipt_hash>.json` and reconcile drift classes.
+/// - Step 7: recompute BLAKE3 of `<repo_root>/fixtures/pilots/cart_sill_dock_constants.toml`
+///   (`fixture_identity`, `X41-51`) and `tools/pilots/docking_exact` sources (`program_hash`).
 pub fn validate_against_repo(
     record: &SessionStepRecord,
     repo_root: &Path,
 ) -> Result<(), SessionValidationError> {
-    let receipt_path = repo_root
-        .join("receipts")
-        .join(format!("{}.json", record.observation.receipt_hash));
-    let receipt_bytes = fs::read(&receipt_path).map_err(|e| {
-        SessionValidationError::invalid(
-            "observation.receipt_hash",
-            format!("cannot read receipt {}: {e}", receipt_path.display()),
-        )
-    })?;
-    let recomputed = hash_blob(&receipt_bytes).to_hex();
-    if recomputed != record.observation.receipt_hash {
-        return Err(SessionValidationError::invalid(
-            "observation.receipt_hash",
-            format!(
-                "receipt BLAKE3 mismatch: recorded={} recomputed={recomputed}",
-                record.observation.receipt_hash
-            ),
-        ));
-    }
-
-    let receipt_text = std::str::from_utf8(&receipt_bytes).map_err(|e| {
-        SessionValidationError::invalid(
-            "observation.receipt_hash",
-            format!("receipt is not UTF-8: {e}"),
-        )
-    })?;
-    let receipt_json = json::parse_strict(receipt_text).map_err(|e| {
-        SessionValidationError::invalid(
-            "observation.receipt_hash",
-            format!("receipt is not strict JSON: {e}"),
-        )
-    })?;
-    if receipt_json.get("schema").and_then(JsonValue::as_str) != Some(STACK_RECEIPT_SCHEMA) {
-        return Err(SessionValidationError::invalid(
-            "observation.receipt_hash",
-            "referenced receipt does not declare schema `frob.stack-receipt/1`",
-        ));
-    }
-    let siblings = receipt_json
-        .get("siblings")
-        .and_then(JsonValue::as_array)
-        .ok_or_else(|| {
-            SessionValidationError::invalid(
-                "observation.receipt_hash",
-                "referenced receipt lacks `siblings` array",
-            )
-        })?;
-    let mut receipt_drift: BTreeMap<&str, DriftClass> = BTreeMap::new();
-    for (idx, sib) in siblings.iter().enumerate() {
-        let fd = sib.get("fd").and_then(JsonValue::as_str).ok_or_else(|| {
-            SessionValidationError::invalid(
-                format!("receipt.siblings[{idx}].fd"),
-                "missing sibling fd",
-            )
-        })?;
-        let cls_raw = sib
-            .get("own_lock")
-            .and_then(|ol| ol.get("class"))
-            .and_then(JsonValue::as_str)
-            .ok_or_else(|| {
+    match &record.observation {
+        SessionObservation::Step7(obs) => {
+            let constants_path = repo_root.join(DOCKING_FIXTURE_CONSTANTS_REL);
+            validate_step7_constants_file(record, &constants_path)?;
+            let recomputed_prog = compute_docking_program_hash(repo_root)?;
+            if recomputed_prog != obs.program_hash {
+                return Err(SessionValidationError::invalid(
+                    "observation.program_hash",
+                    format!(
+                        "program_hash mismatch: recorded={} recomputed={recomputed_prog}",
+                        obs.program_hash
+                    ),
+                ));
+            }
+            Ok(())
+        }
+        SessionObservation::Step1(obs) => {
+            let receipt_path = repo_root
+                .join("receipts")
+                .join(format!("{}.json", obs.receipt_hash));
+            let receipt_bytes = fs::read(&receipt_path).map_err(|e| {
                 SessionValidationError::invalid(
-                    format!("receipt.siblings[{idx}].own_lock.class"),
-                    "missing drift class in receipt",
+                    "observation.receipt_hash",
+                    format!("cannot read receipt {}: {e}", receipt_path.display()),
                 )
             })?;
-        let cls = DriftClass::parse(cls_raw).ok_or_else(|| {
-            SessionValidationError::invalid(
-                format!("receipt.siblings[{idx}].own_lock.class"),
-                format!("invalid drift class `{cls_raw}` in receipt"),
-            )
-        })?;
-        if receipt_drift.insert(fd, cls).is_some() {
-            return Err(SessionValidationError::invalid(
-                format!("receipt.siblings[{idx}].fd"),
-                format!("duplicate sibling `{fd}` in referenced receipt"),
-            ));
-        }
-        match record.observation.drift_classes.get(fd) {
-            None => {
+            let recomputed = hash_blob(&receipt_bytes).to_hex();
+            if recomputed != obs.receipt_hash {
                 return Err(SessionValidationError::invalid(
-                    format!("observation.drift_classes.{fd}"),
+                    "observation.receipt_hash",
                     format!(
-                        "receipt sibling `{fd}` (class `{cls}`) is missing from record observation.drift_classes"
+                        "receipt BLAKE3 mismatch: recorded={} recomputed={recomputed}",
+                        obs.receipt_hash
                     ),
                 ));
             }
-            Some(&recorded_cls) if recorded_cls != cls => {
+
+            let receipt_text = std::str::from_utf8(&receipt_bytes).map_err(|e| {
+                SessionValidationError::invalid(
+                    "observation.receipt_hash",
+                    format!("receipt is not UTF-8: {e}"),
+                )
+            })?;
+            let receipt_json = json::parse_strict(receipt_text).map_err(|e| {
+                SessionValidationError::invalid(
+                    "observation.receipt_hash",
+                    format!("receipt is not strict JSON: {e}"),
+                )
+            })?;
+            if receipt_json.get("schema").and_then(JsonValue::as_str) != Some(STACK_RECEIPT_SCHEMA)
+            {
                 return Err(SessionValidationError::invalid(
-                    format!("observation.drift_classes.{fd}"),
-                    format!(
-                        "drift class mismatch for `{fd}`: record has `{recorded_cls}` but receipt has `{cls}`"
-                    ),
+                    "observation.receipt_hash",
+                    "referenced receipt does not declare schema `frob.stack-receipt/1`",
                 ));
             }
-            Some(_) => {}
+            let siblings = receipt_json
+                .get("siblings")
+                .and_then(JsonValue::as_array)
+                .ok_or_else(|| {
+                    SessionValidationError::invalid(
+                        "observation.receipt_hash",
+                        "referenced receipt lacks `siblings` array",
+                    )
+                })?;
+            let mut receipt_drift: BTreeMap<&str, DriftClass> = BTreeMap::new();
+            for (idx, sib) in siblings.iter().enumerate() {
+                let fd = sib.get("fd").and_then(JsonValue::as_str).ok_or_else(|| {
+                    SessionValidationError::invalid(
+                        format!("receipt.siblings[{idx}].fd"),
+                        "missing sibling fd",
+                    )
+                })?;
+                let cls_raw = sib
+                    .get("own_lock")
+                    .and_then(|ol| ol.get("class"))
+                    .and_then(JsonValue::as_str)
+                    .ok_or_else(|| {
+                        SessionValidationError::invalid(
+                            format!("receipt.siblings[{idx}].own_lock.class"),
+                            "missing drift class in receipt",
+                        )
+                    })?;
+                let cls = DriftClass::parse(cls_raw).ok_or_else(|| {
+                    SessionValidationError::invalid(
+                        format!("receipt.siblings[{idx}].own_lock.class"),
+                        format!("invalid drift class `{cls_raw}` in receipt"),
+                    )
+                })?;
+                if receipt_drift.insert(fd, cls).is_some() {
+                    return Err(SessionValidationError::invalid(
+                        format!("receipt.siblings[{idx}].fd"),
+                        format!("duplicate sibling `{fd}` in referenced receipt"),
+                    ));
+                }
+                match obs.drift_classes.get(fd) {
+                    None => {
+                        return Err(SessionValidationError::invalid(
+                            format!("observation.drift_classes.{fd}"),
+                            format!(
+                                "receipt sibling `{fd}` (class `{cls}`) is missing from record observation.drift_classes"
+                            ),
+                        ));
+                    }
+                    Some(&recorded_cls) if recorded_cls != cls => {
+                        return Err(SessionValidationError::invalid(
+                            format!("observation.drift_classes.{fd}"),
+                            format!(
+                                "drift class mismatch for `{fd}`: record has `{recorded_cls}` but receipt has `{cls}`"
+                            ),
+                        ));
+                    }
+                    Some(_) => {}
+                }
+            }
+            for fd in obs.drift_classes.keys() {
+                if !receipt_drift.contains_key(fd.as_str()) {
+                    return Err(SessionValidationError::invalid(
+                        format!("observation.drift_classes.{fd}"),
+                        format!(
+                            "record lists sibling `{fd}` that is absent from referenced receipt"
+                        ),
+                    ));
+                }
+            }
+            Ok(())
         }
     }
-    for fd in record.observation.drift_classes.keys() {
-        if !receipt_drift.contains_key(fd.as_str()) {
-            return Err(SessionValidationError::invalid(
-                format!("observation.drift_classes.{fd}"),
-                format!("record lists sibling `{fd}` that is absent from referenced receipt"),
-            ));
-        }
-    }
-    Ok(())
 }
 
 /// Load, strictly parse, and validate a `frob.sessionstep/1` record file (and optionally check
@@ -945,80 +1314,128 @@ impl Canonical for SessionStepRecord {
                 Ok(())
             })?;
             o.str("host", &self.host)?;
-            o.object("observation", |ob| {
-                ob.str("cargo_check", self.observation.cargo_check.as_str())?;
-                ob.array("differing_fields", |a| {
-                    for df in &self.observation.differing_fields {
-                        a.push_str(df);
-                    }
+            o.object("observation", |ob| match &self.observation {
+                SessionObservation::Step1(obs) => {
+                    ob.str("cargo_check", obs.cargo_check.as_str())?;
+                    ob.array("differing_fields", |a| {
+                        for df in &obs.differing_fields {
+                            a.push_str(df);
+                        }
+                        Ok(())
+                    })?;
+                    ob.object("drift_classes", |dc| {
+                        for (fd, cls) in &obs.drift_classes {
+                            dc.str(fd, cls.as_str())?;
+                        }
+                        Ok(())
+                    })?;
+                    ob.bool("no_local_compile", obs.no_local_compile)?;
+                    let packages_i64 = i64::try_from(obs.packages)
+                        .map_err(|_| canon::CanonError::Int53OutOfRange { value: i64::MAX })?;
+                    ob.int53("packages", packages_i64)?;
+                    ob.str("receipt_hash", &obs.receipt_hash)?;
+                    ob.bool("receipt_regenerates", obs.receipt_regenerates)?;
+                    ob.object("scratch_negative_check", |sc| {
+                        sc.bool("dirty", obs.scratch_negative_check.dirty)?;
+                        sc.str(
+                            "drift_class",
+                            obs.scratch_negative_check.drift_class.as_str(),
+                        )?;
+                        sc.bool(
+                            "receipt_hash_changed",
+                            obs.scratch_negative_check.receipt_hash_changed,
+                        )?;
+                        sc.str("sub_reason", &obs.scratch_negative_check.sub_reason)?;
+                        sc.bool(
+                            "tree_hash_changed",
+                            obs.scratch_negative_check.tree_hash_changed,
+                        )?;
+                        Ok(())
+                    })?;
+                    ob.array("siblings_after", |a| {
+                        for s in &obs.siblings_after {
+                            a.push_object(|so| {
+                                so.str("fd", &s.fd)?;
+                                so.str("rev", &s.rev)?;
+                                match &s.tree_hash {
+                                    Some(h) => so.str("tree_hash", h)?,
+                                    None => so.null("tree_hash")?,
+                                }
+                                Ok(())
+                            })?;
+                        }
+                        Ok(())
+                    })?;
+                    ob.array("siblings_before", |a| {
+                        for s in &obs.siblings_before {
+                            a.push_object(|so| {
+                                so.str("fd", &s.fd)?;
+                                so.str("rev", &s.rev)?;
+                                match &s.tree_hash {
+                                    Some(h) => so.str("tree_hash", h)?,
+                                    None => so.null("tree_hash")?,
+                                }
+                                Ok(())
+                            })?;
+                        }
+                        Ok(())
+                    })?;
+                    ob.f64_shortest("wall_seconds", obs.wall_seconds)?;
+                    ob.bool("within_default_envelope", obs.within_default_envelope)?;
                     Ok(())
-                })?;
-                ob.object("drift_classes", |dc| {
-                    for (fd, cls) in &self.observation.drift_classes {
-                        dc.str(fd, cls.as_str())?;
-                    }
+                }
+                SessionObservation::Step7(obs) => {
+                    let to_i64 = |v: u64| {
+                        i64::try_from(v)
+                            .map_err(|_| canon::CanonError::Int53OutOfRange { value: i64::MAX })
+                    };
+                    ob.int53("admitted", to_i64(obs.admitted)?)?;
+                    ob.int53("boundary", to_i64(obs.boundary)?)?;
+                    ob.int53("cells", to_i64(obs.cells)?)?;
+                    ob.int53("control_cells_changed", to_i64(obs.control_cells_changed)?)?;
+                    ob.str("equality_reading", &obs.equality_reading)?;
+                    ob.int53("excluded", to_i64(obs.excluded)?)?;
+                    ob.str("fixture_identity", &obs.fixture_identity)?;
+                    ob.object("fixture_rows", |fr| {
+                        fr.str("friction_demand_a", &obs.fixture_rows.friction_demand_a)?;
+                        fr.str("friction_demand_b", &obs.fixture_rows.friction_demand_b)?;
+                        fr.str("lip_lever_a_mm", &obs.fixture_rows.lip_lever_a_mm)?;
+                        fr.str("lip_lever_b_mm", &obs.fixture_rows.lip_lever_b_mm)?;
+                        fr.str("total_mass_a_kg", &obs.fixture_rows.total_mass_a_kg)?;
+                        fr.str("total_mass_b_kg", &obs.fixture_rows.total_mass_b_kg)?;
+                        fr.str("tread_force_cap_a_n", &obs.fixture_rows.tread_force_cap_a_n)?;
+                        fr.str("tread_force_cap_b_n", &obs.fixture_rows.tread_force_cap_b_n)?;
+                        Ok(())
+                    })?;
+                    ob.array("gain_support", |a| {
+                        for g in &obs.gain_support {
+                            a.push_str(g);
+                        }
+                        Ok(())
+                    })?;
+                    ob.int53("late_packet_excluded", to_i64(obs.late_packet_excluded)?)?;
+                    ob.str("program_hash", &obs.program_hash)?;
+                    ob.str("run_output_digest", &obs.run_output_digest)?;
+                    ob.array("three_gain_support", |a| {
+                        for g in &obs.three_gain_support {
+                            a.push_str(g);
+                        }
+                        Ok(())
+                    })?;
+                    ob.str("three_gain_worst_error", &obs.three_gain_worst_error)?;
+                    ob.bool("within_default_envelope", obs.within_default_envelope)?;
+                    ob.array("witness_g1", |a| {
+                        a.push_str(&obs.witness_g1[0]);
+                        a.push_str(&obs.witness_g1[1]);
+                        Ok(())
+                    })?;
+                    ob.array("witness_g2", |a| {
+                        a.push_str(&obs.witness_g2[0]);
+                        a.push_str(&obs.witness_g2[1]);
+                        Ok(())
+                    })?;
                     Ok(())
-                })?;
-                ob.bool("no_local_compile", self.observation.no_local_compile)?;
-                let packages_i64 = i64::try_from(self.observation.packages)
-                    .map_err(|_| canon::CanonError::Int53OutOfRange { value: i64::MAX })?;
-                ob.int53("packages", packages_i64)?;
-                ob.str("receipt_hash", &self.observation.receipt_hash)?;
-                ob.bool("receipt_regenerates", self.observation.receipt_regenerates)?;
-                ob.object("scratch_negative_check", |sc| {
-                    sc.bool("dirty", self.observation.scratch_negative_check.dirty)?;
-                    sc.str(
-                        "drift_class",
-                        self.observation.scratch_negative_check.drift_class.as_str(),
-                    )?;
-                    sc.bool(
-                        "receipt_hash_changed",
-                        self.observation.scratch_negative_check.receipt_hash_changed,
-                    )?;
-                    sc.str(
-                        "sub_reason",
-                        &self.observation.scratch_negative_check.sub_reason,
-                    )?;
-                    sc.bool(
-                        "tree_hash_changed",
-                        self.observation.scratch_negative_check.tree_hash_changed,
-                    )?;
-                    Ok(())
-                })?;
-                ob.array("siblings_after", |a| {
-                    for s in &self.observation.siblings_after {
-                        a.push_object(|so| {
-                            so.str("fd", &s.fd)?;
-                            so.str("rev", &s.rev)?;
-                            match &s.tree_hash {
-                                Some(h) => so.str("tree_hash", h)?,
-                                None => so.null("tree_hash")?,
-                            }
-                            Ok(())
-                        })?;
-                    }
-                    Ok(())
-                })?;
-                ob.array("siblings_before", |a| {
-                    for s in &self.observation.siblings_before {
-                        a.push_object(|so| {
-                            so.str("fd", &s.fd)?;
-                            so.str("rev", &s.rev)?;
-                            match &s.tree_hash {
-                                Some(h) => so.str("tree_hash", h)?,
-                                None => so.null("tree_hash")?,
-                            }
-                            Ok(())
-                        })?;
-                    }
-                    Ok(())
-                })?;
-                ob.f64_shortest("wall_seconds", self.observation.wall_seconds)?;
-                ob.bool(
-                    "within_default_envelope",
-                    self.observation.within_default_envelope,
-                )?;
-                Ok(())
+                }
             })?;
             if let Some(ref change) = self.prior_failed_attempt_change {
                 o.str("prior_failed_attempt_change", change)?;

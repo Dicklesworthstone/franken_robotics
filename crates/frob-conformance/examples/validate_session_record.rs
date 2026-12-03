@@ -1,4 +1,5 @@
 #![deny(unsafe_code)]
+#![allow(clippy::print_stdout, clippy::print_stderr)]
 
 //! Read-only CLI validator for `frob.sessionstep/1` first-session records (`N41-18`).
 //!
@@ -13,7 +14,10 @@ use std::io::{self, Read};
 use std::path::PathBuf;
 use std::process;
 
-use frob_conformance::session_record::{SESSION_STEP_SCHEMA, load_and_validate_file};
+use frob_conformance::session_record::{
+    SESSION_STEP_SCHEMA, compute_docking_program_hash, load_and_validate_file,
+    validate_step7_constants_file,
+};
 use frob_core::canon::{self, Canonical};
 use frob_core::id::hash_blob;
 
@@ -95,8 +99,26 @@ fn main() {
         process::exit(0);
     }
 
+    if args.first().map(String::as_str) == Some("--program-hash") {
+        let Some(root) = args.get(1) else {
+            eprintln!("validate_session_record --program-hash requires <repo_root>");
+            process::exit(2);
+        };
+        match compute_docking_program_hash(&PathBuf::from(root)) {
+            Ok(hex) => {
+                println!("{hex}");
+                process::exit(0);
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                process::exit(3);
+            }
+        }
+    }
+
     let mut file_path: Option<PathBuf> = None;
     let mut repo_root: Option<PathBuf> = None;
+    let mut constants_file: Option<PathBuf> = None;
     let mut as_json = false;
 
     let mut i = 0usize;
@@ -118,6 +140,14 @@ fn main() {
                 }
                 repo_root = Some(PathBuf::from(&args[i]));
             }
+            "--constants-file" => {
+                i += 1;
+                if i >= args.len() {
+                    eprintln!("reason=session-record-invalid --constants-file requires a path");
+                    process::exit(3);
+                }
+                constants_file = Some(PathBuf::from(&args[i]));
+            }
             "--json" => as_json = true,
             other => {
                 eprintln!("reason=session-record-invalid unknown argument `{other}`");
@@ -133,7 +163,14 @@ fn main() {
     };
     let file_str = file.to_string_lossy().into_owned();
 
-    match load_and_validate_file(&file, repo_root.as_deref()) {
+    let validation = load_and_validate_file(&file, repo_root.as_deref()).and_then(|rec| {
+        if let Some(ref cpath) = constants_file {
+            validate_step7_constants_file(&rec, cpath)?;
+        }
+        Ok(rec)
+    });
+
+    match validation {
         Ok(rec) => {
             if as_json {
                 let rep = Report {

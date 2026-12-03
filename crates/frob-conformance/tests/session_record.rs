@@ -11,8 +11,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use frob_conformance::reasons::{HarnessReason, workspace_root};
 use frob_conformance::session_record::{
-    CheckStatus, DriftClass, SessionVerdict, load_and_validate_file, parse_and_validate_bytes,
-    to_canonical_json, validate_against_repo, verify_no_silent_retry,
+    CheckStatus, DOCKING_FIXTURE_CONSTANTS_REL, DriftClass, SessionVerdict,
+    compute_docking_fixture_identity, compute_docking_program_hash, load_and_validate_file,
+    parse_and_validate_bytes, to_canonical_json, validate_against_repo,
+    validate_step7_constants_file, verify_no_silent_retry,
 };
 use frob_core::id::hash_blob;
 
@@ -181,7 +183,10 @@ fn verdict_fail_is_valid_and_kept() {
     let rec =
         parse_and_validate_bytes(fail_json.as_bytes()).expect("verdict=fail must validate cleanly");
     assert_eq!(rec.verdict, SessionVerdict::Fail);
-    assert_eq!(rec.observation.cargo_check, CheckStatus::Fail);
+    assert_eq!(
+        rec.observation.as_step1().expect("step 1").cargo_check,
+        CheckStatus::Fail
+    );
     assert_eq!(rec.commands[0].exit, 101);
 
     let canon = to_canonical_json(&rec).expect("canonicalize failing record");
@@ -309,12 +314,10 @@ fn committed_step_1_record_validates() {
         .unwrap_or_else(|e| panic!("committed step-1/record.json failed validation: {e}"));
     assert_eq!(rec.step, 1);
     assert!(rec.repeated_settings.is_some());
-    assert!(rec.observation.scratch_negative_check.dirty);
-    assert_eq!(
-        rec.observation.scratch_negative_check.drift_class,
-        DriftClass::Drift
-    );
-    assert!(rec.observation.scratch_negative_check.receipt_hash_changed);
+    let obs = rec.observation.as_step1().expect("step 1 observation");
+    assert!(obs.scratch_negative_check.dirty);
+    assert_eq!(obs.scratch_negative_check.drift_class, DriftClass::Drift);
+    assert!(obs.scratch_negative_check.receipt_hash_changed);
 }
 
 #[test]
@@ -405,4 +408,191 @@ fn duplicate_sibling_and_receipt_drift_set_and_int53_overflow_rejected() {
         to_canonical_json(&overflow_rec).is_err(),
         "u64::MAX wall_ms must fail canonical int53 range check instead of wrapping to -1"
     );
+}
+
+// ============================================================================
+// 8. step7_record_counts_consistent (N41-24, X41-51)
+// ============================================================================
+
+fn valid_step7_record_json(fixture_identity: &str, program_hash: &str) -> String {
+    format!(
+        r#"{{
+  "schema": "frob.sessionstep/1",
+  "step": 7,
+  "commit": "bed4a83c9c057baeac0c04df72c4381c8ebf0998",
+  "host": "vmi1264463",
+  "date": "2026-12-03T04:50:00Z",
+  "toolchain": "nightly-2026-08-31",
+  "stack_lock_digest": "1111111111111111111111111111111111111111111111111111111111111111",
+  "commands": [
+    {{
+      "name": "docking_exact_debug_1",
+      "cmdline": "docking_exact --constants fixtures/pilots/cart_sill_dock_constants.toml",
+      "exit": 0,
+      "wall_ms": 15,
+      "stdout_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "stderr_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }}
+  ],
+  "observation": {{
+    "cells": 561,
+    "admitted": 344,
+    "excluded": 217,
+    "boundary": 9,
+    "witness_g1": ["1", "0"],
+    "witness_g2": ["1", "0"],
+    "equality_reading": "15/16",
+    "late_packet_excluded": 561,
+    "three_gain_worst_error": "1/65",
+    "control_cells_changed": 9,
+    "gain_support": ["1", "2"],
+    "three_gain_support": ["1", "33/32", "2"],
+    "fixture_rows": {{
+      "total_mass_a_kg": "8.000",
+      "total_mass_b_kg": "8.225",
+      "tread_force_cap_a_n": "40",
+      "tread_force_cap_b_n": "32",
+      "lip_lever_a_mm": "36.000",
+      "lip_lever_b_mm": "40.694",
+      "friction_demand_a": "0.7500",
+      "friction_demand_b": "0.6459"
+    }},
+    "fixture_identity": "{fixture_identity}",
+    "program_hash": "{program_hash}",
+    "run_output_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "within_default_envelope": true
+  }},
+  "decides": [
+    "the fixtures of GATE-AUGUR-03 and GATE-ARENA-04",
+    "doctrine rule D-18, that a strict decision is computed exactly",
+    "the shape of the auditor"
+  ],
+  "verdict": "pass"
+}}"#
+    )
+}
+
+#[test]
+fn step7_record_counts_consistent() {
+    let root = workspace_root();
+    let consts_path = root.join(DOCKING_FIXTURE_CONSTANTS_REL);
+    let fid = compute_docking_fixture_identity(&consts_path).expect("fixture identity");
+    let ph = compute_docking_program_hash(&root).expect("program hash");
+
+    // 1. Valid record 561 = 344 + 217 with boundary=9 and control_cells_changed=9 passes.
+    let ok_json = valid_step7_record_json(&fid, &ph);
+    let rec = parse_and_validate_bytes(ok_json.as_bytes()).expect("valid step-7 record");
+    assert_eq!(rec.step, 7);
+    let obs = rec.observation.as_step7().expect("step 7 observation");
+    assert_eq!(obs.cells, 561);
+    assert_eq!(obs.admitted, 344);
+    assert_eq!(obs.excluded, 217);
+    assert_eq!(obs.boundary, 9);
+    assert_eq!(obs.control_cells_changed, 9);
+    validate_against_repo(&rec, &root).expect("step-7 record matches repo hashes");
+
+    // Canonical D0 round-trip.
+    let canon_a = to_canonical_json(&rec).expect("canonical step-7");
+    let reparsed = parse_and_validate_bytes(canon_a.as_bytes()).expect("reparse canonical step-7");
+    let canon_b = to_canonical_json(&reparsed).expect("re-canonicalize step-7");
+    assert_eq!(canon_a, canon_b);
+
+    // 2. Reject admitted + excluded != cells (561 with 345 + 217).
+    let bad_sum = ok_json.replace("\"admitted\": 344,", "\"admitted\": 345,");
+    let err_sum = parse_and_validate_bytes(bad_sum.as_bytes())
+        .expect_err("345 + 217 != 561 must be rejected");
+    assert_eq!(err_sum.reason, HarnessReason::SessionRecordInvalid);
+    assert!(
+        err_sum
+            .to_string()
+            .starts_with("reason=session-record-invalid ")
+    );
+
+    // 3. Reject control_cells_changed != boundary (8 != 9).
+    let bad_ctrl = ok_json.replace(
+        "\"control_cells_changed\": 9,",
+        "\"control_cells_changed\": 8,",
+    );
+    let err_ctrl = parse_and_validate_bytes(bad_ctrl.as_bytes())
+        .expect_err("control_cells_changed != boundary must be rejected");
+    assert_eq!(err_ctrl.reason, HarnessReason::SessionRecordInvalid);
+    assert_eq!(err_ctrl.field, "observation.control_cells_changed");
+
+    // 4. Reject missing fixture_identity.
+    let no_fid = ok_json.replace(&format!("    \"fixture_identity\": \"{fid}\",\n"), "");
+    let err_fid = parse_and_validate_bytes(no_fid.as_bytes())
+        .expect_err("absent fixture_identity must be rejected");
+    assert_eq!(err_fid.reason, HarnessReason::SessionRecordInvalid);
+    assert_eq!(err_fid.field, "observation.fixture_identity");
+
+    // 5. Negative control X41-51: mutate wheel radius 75 mm -> 76 mm in scratch constants copy.
+    //    Recomputed lever reads sqrt(1680) = 40.988 mm (not 40.694 mm) and fixture_identity
+    //    mismatch fails with `reason=session-record-invalid`.
+    let dir = scratch_dir("x41_51_wheel_76mm");
+    let orig_consts = fs::read_to_string(&consts_path).expect("read original constants");
+    let mutated_consts = orig_consts.replace(
+        "design_b_wheel_radius_mm = \"75\"",
+        "design_b_wheel_radius_mm = \"76\"",
+    );
+    assert_ne!(orig_consts, mutated_consts);
+    let mutated_path = dir.join("cart_sill_dock_constants_r76.toml");
+    fs::write(&mutated_path, &mutated_consts).expect("write mutated constants");
+
+    let mutated_parsed =
+        docking_exact::CartConstants::load_from_path(&mutated_path).expect("load mutated");
+    let mutated_rows = docking_exact::compute_cart_rows(&mutated_parsed);
+    assert_eq!(
+        mutated_rows.lip_lever_b_sq_mm2,
+        docking_exact::Rat::from_int(1680)
+    );
+    assert_eq!(mutated_rows.lip_lever_b_mm_str, "40.988");
+
+    let err_x51 = validate_step7_constants_file(&rec, &mutated_path)
+        .expect_err("X41-51 mutated fixture constants must fail identity check");
+    assert_eq!(err_x51.reason, HarnessReason::SessionRecordInvalid);
+    assert_eq!(err_x51.field, "observation.fixture_identity");
+    assert!(
+        err_x51
+            .to_string()
+            .starts_with("reason=session-record-invalid ")
+    );
+}
+
+// ============================================================================
+// 9. committed_step_7_record_validates (N41-24)
+// ============================================================================
+
+#[test]
+fn committed_step_7_record_validates() {
+    let root = workspace_root();
+    let record_path = root.join("docs/delivery/sessions/first/step-7/record.json");
+    let rec = load_and_validate_file(&record_path, Some(&root))
+        .unwrap_or_else(|e| panic!("committed step-7/record.json failed validation: {e}"));
+    assert_eq!(rec.step, 7);
+    assert_eq!(rec.verdict, SessionVerdict::Pass);
+    assert!(
+        rec.commands.len() >= 4,
+        "step-7 must record debug x2 + release x2 runs"
+    );
+
+    let obs = rec.observation.as_step7().expect("step 7 observation");
+    assert_eq!(obs.cells, 561);
+    assert_eq!(obs.admitted, 344);
+    assert_eq!(obs.excluded, 217);
+    assert_eq!(obs.boundary, 9);
+    assert_eq!(obs.witness_g1, ["1", "0"]);
+    assert_eq!(obs.witness_g2, ["1", "0"]);
+    assert_eq!(obs.equality_reading, "15/16");
+    assert_eq!(obs.late_packet_excluded, 561);
+    assert_eq!(obs.three_gain_worst_error, "1/65");
+    assert_eq!(obs.control_cells_changed, 9);
+    assert_eq!(obs.fixture_rows.total_mass_a_kg, "8.000");
+    assert_eq!(obs.fixture_rows.total_mass_b_kg, "8.225");
+    assert_eq!(obs.fixture_rows.tread_force_cap_a_n, "40");
+    assert_eq!(obs.fixture_rows.tread_force_cap_b_n, "32");
+    assert_eq!(obs.fixture_rows.lip_lever_a_mm, "36.000");
+    assert_eq!(obs.fixture_rows.lip_lever_b_mm, "40.694");
+    assert_eq!(obs.fixture_rows.friction_demand_a, "0.7500");
+    assert_eq!(obs.fixture_rows.friction_demand_b, "0.6459");
+    assert!(obs.within_default_envelope);
 }

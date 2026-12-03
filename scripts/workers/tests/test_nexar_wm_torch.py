@@ -136,9 +136,19 @@ class TorchWorkerTests(unittest.TestCase):
         transformers = ModuleType("transformers")
         transformers.AutoConfig = SimpleNamespace(from_pretrained=load_config)
         transformers.AutoModel = SimpleNamespace(from_pretrained=load_pretrained, from_config=load_random)
-        patcher = mock.patch.dict(sys.modules, {"transformers": transformers})
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        # Restore only `sys.modules["transformers"]` on cleanup: `mock.patch.dict(sys.modules, ...)`
+        # evicts modules lazily imported by PyTorch 2.15 (such as `torch._inductor.test_operators`),
+        # which breaks subsequent `torch.use_deterministic_algorithms(True)` calls.
+        prev_transformers = sys.modules.get("transformers")
+        sys.modules["transformers"] = transformers
+
+        def _restore_transformers():
+            if prev_transformers is None:
+                sys.modules.pop("transformers", None)
+            else:
+                sys.modules["transformers"] = prev_transformers
+
+        self.addCleanup(_restore_transformers)
         self.session = self.worker.WorkerSession(
             "nexar-hf", "local-test-checkpoint", "cpu", 2, str(self.scratch),
         )

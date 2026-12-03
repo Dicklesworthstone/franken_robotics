@@ -234,7 +234,253 @@ def _seed_nexar(seed: int) -> None:
     torch.manual_seed(seed)
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(seed)
-    torch.use_deterministic_algorithms(True)
+    if not torch.are_deterministic_algorithms_enabled() or torch.is_deterministic_algorithms_warn_only_enabled():
+        torch.use_deterministic_algorithms(True)
+
+
+def _is_badas3_dir(model_dir: str) -> bool:
+    if not model_dir:
+        return False
+    cfg_path = Path(model_dir) / "config.json"
+    if not cfg_path.is_file() or cfg_path.is_symlink():
+        return False
+    try:
+        data = json.loads(cfg_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return False
+    return isinstance(data, dict) and data.get("model_type") == "badas3"
+
+
+def _is_badas3_model(model) -> bool:
+    cfg = getattr(model, "config", None)
+    return getattr(cfg, "model_type", None) == "badas3"
+
+
+def _resolve_device(device: str) -> str:
+    if device != "auto":
+        return device
+    import torch
+
+    if torch.cuda.is_available():
+        return "cuda"
+    mps = getattr(torch.backends, "mps", None)
+    if mps is not None and mps.is_available():
+        return "mps"
+    return "cpu"
+
+
+def _disable_hf_progress_bars() -> None:
+    os.environ.setdefault("HF_HUB_OFFLINE", "1")
+    os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
+    os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
+    os.environ.setdefault("TQDM_DISABLE", "1")
+    try:
+        from transformers.utils import logging as hf_logging
+
+        hf_logging.disable_progress_bar()
+    except Exception:
+        pass
+
+
+def _badas3_tap_names(model) -> list[str]:
+    named = dict(model.named_modules())
+    backbone = getattr(model.config, "backbone", None) or {}
+    n_layers = int(backbone.get("num_hidden_layers", 40))
+    taps = [f"encoder.layer.{i}" for i in range(n_layers) if f"encoder.layer.{i}" in named]
+    if "pool" in named:
+        taps.append("pool")
+    return taps
+
+
+def _describe_badas3(model) -> dict:
+    cfg = model.config
+    taps = _badas3_tap_names(model)
+    pose_cfg = getattr(cfg, "pose", None) or {}
+    traj_cfg = getattr(cfg, "trajectory", None) or {}
+    pose_steps = int(pose_cfg.get("steps", 19))
+    traj_modes = int(traj_cfg.get("num_modes", 6))
+    traj_steps = int(traj_cfg.get("horizon_steps", 64))
+    dt = float(getattr(cfg, "dt", 0.1))
+    fps = float(getattr(cfg, "fps", 8.0))
+    fps_num = int(round(fps))
+    frame_conv = str(getattr(cfg, "frame", "forward_left"))
+    return {
+        "model_type": "badas3",
+        "input": {
+            "num_frames": int(cfg.num_frames),
+            "fps_num": fps_num,
+            "fps_den": 1,
+            "frame_stride": 1,
+            "width": int(cfg.image_size),
+            "height": int(cfg.image_size),
+            "resize": str(getattr(cfg, "resize_mode", "squash_area")),
+            "dtype": "<f4",
+            "rank": 5,
+        },
+        "heads": [
+            {
+                "name": "speed_mps",
+                "kind": "speed",
+                "output_shape": [1],
+                "unit": "m/s",
+                "frame": "ego",
+                "horizon_s": 0.0,
+                "dt_s": 0.0,
+            },
+            {
+                "name": "risk_prob",
+                "kind": "collision-risk",
+                "output_shape": [1],
+                "unit": "1",
+                "frame": "ego",
+                "horizon_s": 0.0,
+                "dt_s": 0.0,
+            },
+            {
+                "name": "pose_xy",
+                "kind": "ego-path",
+                "output_shape": [pose_steps + 1, 2],
+                "unit": "m",
+                "frame": frame_conv,
+                "horizon_s": round(pose_steps * dt, 6),
+                "dt_s": dt,
+            },
+            {
+                "name": "trajectory_xy",
+                "kind": "trajectories",
+                "output_shape": [traj_modes, traj_steps, 2],
+                "unit": "m",
+                "frame": frame_conv,
+                "horizon_s": round(traj_steps * dt, 6),
+                "dt_s": dt,
+            },
+        ],
+        "decoder": {"has_video_decoder": False},
+        "taps": {"read": taps, "write": taps, "token_layout": "t h w"},
+        "latent_dim": int(cfg.feature_dim),
+        "supports_random_init": True,
+    }
+
+
+def _prepare_badas3_tensor(frames, cfg, device: str):
+    import numpy as np
+    import torch
+
+    if np.issubdtype(frames.dtype, np.floating) and not np.isfinite(frames).all():
+        raise WorkerError("invalid-input", "input frame array contains non-finite values")
+    num_frames = int(cfg.num_frames)
+    image_size = int(cfg.image_size)
+    if frames.ndim == 4 and frames.shape[-1] == 3:
+        if frames.shape[0] != num_frames:
+            raise WorkerError("invalid-input", "frame window length does not match model config")
+        from badas3 import BADAS3VideoProcessor
+
+        proc = BADAS3VideoProcessor(config=cfg)
+        tensor = proc(frames, return_tensors="pt")["pixel_values_videos"]
+    elif frames.ndim == 5 and frames.shape == (1, 3, num_frames, image_size, image_size):
+        tensor = torch.from_numpy(np.ascontiguousarray(frames, dtype=np.float32))
+    elif frames.ndim == 4 and frames.shape == (3, num_frames, image_size, image_size):
+        tensor = torch.from_numpy(np.ascontiguousarray(frames, dtype=np.float32)).unsqueeze(0)
+    elif frames.ndim == 5 and frames.shape == (1, num_frames, 3, image_size, image_size):
+        tensor = torch.from_numpy(np.ascontiguousarray(frames, dtype=np.float32)).permute(0, 2, 1, 3, 4).contiguous()
+    else:
+        raise WorkerError("invalid-input", "input array shape does not match BADAS3 input contract")
+    if not torch.isfinite(tensor).all():
+        raise WorkerError("invalid-input", "preprocessed BADAS3 input contains non-finite values")
+    return tensor.to(device=device, dtype=torch.float32)
+
+
+def _tensor_to_finite_list(tensor, expected_min_dims: int = 0):
+    import numpy as np
+    import torch
+
+    arr = tensor.detach().to("cpu").to(dtype=torch.float64).numpy()
+    if arr.ndim < expected_min_dims or not np.isfinite(arr).all():
+        raise WorkerError("worker-error", "model produced non-finite head tensor")
+    return arr
+
+
+def _extract_badas3_outputs(outputs) -> dict:
+    import numpy as np
+
+    speed_arr = _tensor_to_finite_list(outputs.speed_mps).reshape(-1)
+    risk_arr = _tensor_to_finite_list(outputs.risk_prob).reshape(-1)
+    risk_logit_arr = _tensor_to_finite_list(outputs.risk_logit).reshape(-1)
+    pose_arr = _tensor_to_finite_list(outputs.pose_xy, 2)[0]
+    traj_arr = _tensor_to_finite_list(outputs.trajectory_xy, 3)[0]
+    logits_arr = _tensor_to_finite_list(outputs.trajectory_logits, 1)[0]
+    if speed_arr.size != 1 or risk_arr.size != 1 or risk_logit_arr.size != 1:
+        raise WorkerError("worker-error", "BADAS3 scalar head did not have batch size 1")
+    shifted = logits_arr - float(np.max(logits_arr))
+    exp_l = np.exp(shifted)
+    probs_arr = exp_l / float(np.sum(exp_l))
+    best_idx = int(np.argmax(logits_arr))
+    speed_mps = float(speed_arr[0])
+    risk_prob = float(risk_arr[0])
+    risk_logit = float(risk_logit_arr[0])
+    return {
+        "speed_mps": speed_mps,
+        "collision_risk": risk_prob,
+        "risk_logit": risk_logit,
+        "pose_xy": pose_arr.tolist(),
+        "trajectory_xy": traj_arr.tolist(),
+        "trajectory_logits": logits_arr.tolist(),
+        "trajectory_mode_probs": probs_arr.tolist(),
+        "trajectory_best_mode": best_idx,
+        "trajectory_best_xy": traj_arr[best_idx].tolist(),
+        "heads": {
+            "speed_mps": {"kind": "speed", "shape": [1], "values": [speed_mps]},
+            "risk_prob": {"kind": "collision-risk", "shape": [1], "values": [risk_prob]},
+            "pose_xy": {"kind": "ego-path", "shape": list(pose_arr.shape), "values": pose_arr.reshape(-1).tolist()},
+            "trajectory_xy": {
+                "kind": "trajectories",
+                "shape": list(traj_arr.shape),
+                "values": traj_arr.reshape(-1).tolist(),
+            },
+        },
+    }
+
+
+def _make_edit_hook(edit: dict, direction_vec):
+    import torch
+
+    mode = edit["mode"]
+    scale = float(edit.get("scale", 1.0))
+    bias = float(edit.get("bias", 0.0))
+    if not (math.isfinite(scale) and math.isfinite(bias)):
+        raise WorkerError("invalid-request", "edit scale and bias must be finite")
+    u_base = torch.tensor(direction_vec, dtype=torch.float32).reshape(-1)
+    if u_base.numel() == 0 or not torch.isfinite(u_base).all():
+        raise WorkerError("invalid-request", "edit direction must be non-empty and finite")
+    if mode == "erase":
+        norm = float(torch.linalg.vector_norm(u_base).item())
+        if not math.isfinite(norm) or norm <= 1e-12:
+            raise WorkerError("invalid-request", "erase edit direction must have non-zero norm")
+        u_base = u_base / norm
+
+    def _apply(tensor):
+        if tensor.shape[-1] != u_base.numel():
+            raise WorkerError("invalid-request", "edit direction width does not match tap dimension")
+        u = u_base.to(device=tensor.device, dtype=tensor.dtype)
+        view_shape = [1] * (tensor.ndim - 1) + [u.numel()]
+        u_view = u.view(*view_shape)
+        if mode == "add":
+            return tensor + (scale * u_view)
+        if mode == "erase":
+            proj = (tensor * u_view).sum(dim=-1, keepdim=True)
+            return tensor - proj * u_view + (bias * u_view)
+        if mode == "affine":
+            return (scale * tensor) + (bias * u_view)
+        raise WorkerError("invalid-request", "unsupported edit mode")
+
+    def _hook(_mod, _inp, out):
+        if isinstance(out, tuple):
+            return (_apply(out[0]), *out[1:])
+        if isinstance(out, list):
+            return [_apply(out[0]), *out[1:]]
+        return _apply(out)
+
+    return _hook
 
 
 def _nexar_scalar(outputs, name: str) -> float:
@@ -251,14 +497,25 @@ def _nexar_scalar(outputs, name: str) -> float:
         raise WorkerError("worker-error", "model returned an invalid scalar head") from None
 
 
-def run_nexar_hf(req: dict, model_dir: str, device: str, *, model=None, output_names=None, output_quota=None) -> dict:
+def run_nexar_hf(
+    req: dict,
+    model_dir: str,
+    device: str,
+    *,
+    model=None,
+    output_names=None,
+    output_quota=None,
+    pool_tokens: bool = False,
+    edit: dict | None = None,
+    edit_direction=None,
+) -> dict:
     # Imported lazily so --mode synthetic needs zero external packages.
     import numpy as np
     import torch
-    from transformers import AutoModel
 
     seed = _u64(req.get("seed", 0))
     _seed_nexar(seed)
+    resolved_device = _resolve_device(device)
 
     frames = np.load(req["frames_npy"], allow_pickle=False)
     out_dir = req["out_dir"]
@@ -266,13 +523,32 @@ def run_nexar_hf(req: dict, model_dir: str, device: str, *, model=None, output_n
     os.makedirs(out_dir, exist_ok=True)
 
     if model is None:
-        model = AutoModel.from_pretrained(model_dir, trust_remote_code=True, local_files_only=True)
-        model.eval().to(device)
+        if _is_badas3_dir(model_dir):
+            _disable_hf_progress_bars()
+            from badas3 import BADAS3Model
+
+            model = BADAS3Model.from_pretrained(model_dir, local_files_only=True)
+        else:
+            from transformers import AutoModel
+
+            model = AutoModel.from_pretrained(model_dir, trust_remote_code=True, local_files_only=True)
+        model.eval().to(resolved_device)
+
+    is_badas3 = _is_badas3_model(model)
+    model_device = str(next(model.parameters()).device) if any(True for _ in model.parameters()) else resolved_device
 
     captured = {}
     hooks = []
     named = dict(model.named_modules())
     try:
+        if edit is not None:
+            edit_tap = edit["tap"]
+            if edit_tap not in named:
+                raise WorkerError("worker-error", "requested write tap layer is unavailable")
+            if is_badas3 and edit_tap not in _badas3_tap_names(model):
+                raise WorkerError("invalid-request", "requested tap is not a declared BADAS3 write tap")
+            hooks.append(named[edit_tap].register_forward_hook(_make_edit_hook(edit, edit_direction)))
+
         for layer in tap_layers:
             if layer not in named:
                 raise WorkerError("worker-error", "requested tap layer is unavailable")
@@ -280,7 +556,11 @@ def run_nexar_hf(req: dict, model_dir: str, device: str, *, model=None, output_n
             def _make_hook(lname: str):
                 def _hook(_mod, _inp, out):
                     tensor = out[0] if isinstance(out, (tuple, list)) else out
-                    captured[lname] = tensor.detach().to("cpu", dtype=torch.float64).numpy()
+                    t_cpu = tensor.detach().to("cpu").to(dtype=torch.float64)
+                    if pool_tokens and t_cpu.ndim == 3:
+                        t_cpu = t_cpu.mean(dim=1)
+                    captured[lname] = t_cpu.numpy()
+
                 return _hook
 
             hooks.append(named[layer].register_forward_hook(_make_hook(layer)))
@@ -288,19 +568,37 @@ def run_nexar_hf(req: dict, model_dir: str, device: str, *, model=None, output_n
         # Constructors may consume RNG state. The forward seed is independent
         # of the initialization seed and of earlier requests in this process.
         _seed_nexar(seed)
-        x = torch.from_numpy(frames).to(device)
-        with torch.no_grad():
-            outputs = model(x)
+        if is_badas3:
+            x = _prepare_badas3_tensor(frames, model.config, model_device)
+            dev_type = torch.device(model_device).type
+            with torch.no_grad():
+                if dev_type in ("cuda", "mps"):
+                    with torch.autocast(device_type=dev_type, dtype=torch.bfloat16):
+                        tokens = model.encode(x)
+                    outputs = model.from_tokens(tokens.float())
+                else:
+                    outputs = model(pixel_values_videos=x)
+        else:
+            x = torch.from_numpy(frames).to(model_device)
+            with torch.no_grad():
+                outputs = model(x)
     finally:
         for h in hooks:
             h.remove()
 
-    speed_mps, collision_risk = _validate_nexar_outputs(
-        tap_layers,
-        captured,
-        _nexar_scalar(outputs, "speed_mps"),
-        _nexar_scalar(outputs, "collision_risk"),
-    )
+    if is_badas3:
+        extra = _extract_badas3_outputs(outputs)
+        speed_mps, collision_risk = _validate_nexar_outputs(
+            tap_layers, captured, extra["speed_mps"], extra["collision_risk"],
+        )
+    else:
+        extra = {}
+        speed_mps, collision_risk = _validate_nexar_outputs(
+            tap_layers,
+            captured,
+            _nexar_scalar(outputs, "speed_mps"),
+            _nexar_scalar(outputs, "collision_risk"),
+        )
 
     pending = []
     total_bytes = 0
@@ -322,9 +620,9 @@ def run_nexar_hf(req: dict, model_dir: str, device: str, *, model=None, output_n
         with open(os.path.join(out_dir, safe_name), "xb" if output_names is not None else "wb") as handle:
             handle.write(payload)
 
-    return {
+    resp = {
         "schema": "frob.wm.ipc/1",
-        "model_mode": "nexar-hf",
+        "model_mode": "badas3" if is_badas3 else "nexar-hf",
         "speed_mps": speed_mps,
         "collision_risk": collision_risk,
         "authorization": {
@@ -333,6 +631,8 @@ def run_nexar_hf(req: dict, model_dir: str, device: str, *, model=None, output_n
             "sim_to_real_certified": False,
         },
     }
+    resp.update(extra)
+    return resp
 
 
 def _validate_nexar_outputs(tap_layers, captured: dict, speed_mps: float, collision_risk: float):
@@ -373,6 +673,23 @@ class WorkerSession:
             return self._model
         if not self.model_dir:
             raise WorkerError("invalid-configuration", "live mode requires a local model directory")
+        resolved_device = _resolve_device(self.device)
+        if _is_badas3_dir(self.model_dir):
+            _disable_hf_progress_bars()
+            from badas3 import BADAS3Config, BADAS3Model
+
+            self.close()
+            _seed_nexar(init_seed if init == "random" else 0)
+            if init == "random":
+                config = BADAS3Config.from_pretrained(self.model_dir, local_files_only=True)
+                _seed_nexar(init_seed)
+                model = BADAS3Model(config)
+            else:
+                model = BADAS3Model.from_pretrained(self.model_dir, local_files_only=True)
+            self._model = model.eval().to(resolved_device)
+            self._model_key = key
+            return self._model
+
         from transformers import AutoConfig, AutoModel
 
         if init == "random" and not callable(getattr(AutoModel, "from_config", None)):
@@ -391,7 +708,7 @@ class WorkerSession:
             model = AutoModel.from_pretrained(
                 self.model_dir, trust_remote_code=True, local_files_only=True,
             )
-        self._model = model.eval().to(self.device)
+        self._model = model.eval().to(resolved_device)
         self._model_key = key
         return self._model
 
@@ -407,9 +724,11 @@ class WorkerSession:
                 "latent_dim": self.latent_dim,
                 "supports_random_init": False,
             }
+        model = self._model if self._model is not None else self._load_model()
+        if _is_badas3_model(model):
+            return _describe_badas3(model)
         from transformers import AutoModel
 
-        model = self._model if self._model is not None else self._load_model()
         configuration = model.config.to_dict()
         # These are release facts only when the checkpoint supplies them. Empty
         # entries let the launcher reject an incomplete handshake, not guess it.
@@ -450,7 +769,7 @@ class WorkerSession:
         if set(request) - allowed:
             raise WorkerError("invalid-request", "unknown job field")
         job = request.get("job")
-        if job not in ("describe", "infer", "shutdown"):
+        if job not in ("describe", "infer", "infer-edit", "shutdown"):
             raise WorkerError("unsupported-job", "job kind is not supported")
         job_id = _name(request.get("job_id"), limit=64)
         inputs = request.get("inputs", [])
@@ -464,7 +783,7 @@ class WorkerSession:
             "schema": SCHEMA, "job": job, "job_id": job_id, "status": "ok",
             "model_mode": self.mode, "authorization": authorization(), "outputs": [],
         }
-        if job != "infer":
+        if job in ("describe", "shutdown"):
             if inputs or params:
                 raise WorkerError("invalid-request", "this job accepts no inputs or parameters")
             if job == "describe":
@@ -474,7 +793,10 @@ class WorkerSession:
                 self.close()
             return response
 
-        if set(params) - {"seed", "tap_layers", "init", "init_seed"}:
+        allowed_params = {"seed", "tap_layers", "init", "init_seed", "pool_tokens"}
+        if job == "infer-edit":
+            allowed_params.add("edit")
+        if set(params) - allowed_params:
             raise WorkerError("invalid-request", "unknown inference parameter")
         seed = _u64(params.get("seed", 0))
         init_seed = _u64(params.get("init_seed", 0))
@@ -483,6 +805,9 @@ class WorkerSession:
             raise WorkerError("invalid-request", "invalid initialization mode")
         if init == "random" and self.mode == "synthetic":
             raise WorkerError("unsupported-init", "random initialization is unavailable for this backend")
+        pool_tokens = params.get("pool_tokens", False)
+        if not isinstance(pool_tokens, bool):
+            raise WorkerError("invalid-request", "pool_tokens must be a boolean")
         layers = params.get("tap_layers", [])
         if not isinstance(layers, list) or len(layers) > 256:
             raise WorkerError("invalid-request", "invalid tap list")
@@ -502,17 +827,74 @@ class WorkerSession:
             output_names[layer] = name
             if os.path.lexists(self.scratch_dir / name):
                 raise WorkerError("output-exists", "an output file already exists")
-        if len(inputs) != 1 or not isinstance(inputs[0], dict) or set(inputs[0]) != {"name", "blake3"}:
-            raise WorkerError("invalid-request", "infer requires one named input with its BLAKE3 digest")
-        input_name = _name(inputs[0]["name"])
-        expected = inputs[0]["blake3"]
-        if not isinstance(expected, str) or not re.fullmatch(r"[0-9a-f]{64}", expected):
-            raise WorkerError("invalid-request", "invalid input digest")
-        actual, synthetic_digest, _ = self._file_digests(input_name)
-        if actual != expected:
-            raise WorkerError("input-digest-mismatch", "input digest does not match")
+
+        edit_spec = None
+        edit_direction = None
+        if job == "infer-edit":
+            if self.mode == "synthetic":
+                raise WorkerError("unsupported-job", "infer-edit is unavailable in synthetic mode")
+            raw_edit = params.get("edit")
+            if not isinstance(raw_edit, dict):
+                raise WorkerError("invalid-request", "infer-edit requires an edit parameter object")
+            if set(raw_edit) - {"tap", "mode", "direction", "direction_input", "scale", "bias"}:
+                raise WorkerError("invalid-request", "unknown edit field")
+            tap_name = raw_edit.get("tap")
+            edit_mode = raw_edit.get("mode")
+            if not isinstance(tap_name, str) or not tap_name or len(tap_name) > 128:
+                raise WorkerError("invalid-request", "invalid edit tap name")
+            if edit_mode not in ("add", "erase", "affine"):
+                raise WorkerError("invalid-request", "unsupported edit mode")
+            has_inline = "direction" in raw_edit
+            has_file = "direction_input" in raw_edit
+            if has_inline == has_file:
+                raise WorkerError("invalid-request", "edit requires exactly one of direction or direction_input")
+            edit_spec = {
+                "tap": tap_name,
+                "mode": edit_mode,
+                "scale": raw_edit.get("scale", 1.0),
+                "bias": raw_edit.get("bias", 0.0),
+            }
+
+        expected_inputs = 2 if (edit_spec is not None and "direction_input" in params["edit"]) else 1
+        if len(inputs) != expected_inputs:
+            raise WorkerError("invalid-request", "infer requires named inputs with their BLAKE3 digests")
+        verified_inputs = {}
+        first_input_name = None
+        synthetic_digest = None
+        for idx, item in enumerate(inputs):
+            if not isinstance(item, dict) or set(item) != {"name", "blake3"}:
+                raise WorkerError("invalid-request", "infer requires named inputs with their BLAKE3 digests")
+            in_name = _name(item["name"])
+            expected = item["blake3"]
+            if not isinstance(expected, str) or not re.fullmatch(r"[0-9a-f]{64}", expected):
+                raise WorkerError("invalid-request", "invalid input digest")
+            actual, synth_d, _ = self._file_digests(in_name)
+            if actual != expected:
+                raise WorkerError("input-digest-mismatch", "input digest does not match")
+            verified_inputs[in_name] = self.scratch_dir / in_name
+            if idx == 0:
+                first_input_name = in_name
+                synthetic_digest = synth_d
+
+        if edit_spec is not None:
+            raw_edit = params["edit"]
+            if "direction_input" in raw_edit:
+                dir_name = _name(raw_edit["direction_input"])
+                if dir_name not in verified_inputs:
+                    raise WorkerError("invalid-request", "direction_input must be hash-verified in inputs")
+                import numpy as np
+
+                edit_direction = np.load(verified_inputs[dir_name], allow_pickle=False)
+            else:
+                direction_vals = raw_edit["direction"]
+                if not isinstance(direction_vals, list) or not direction_vals:
+                    raise WorkerError("invalid-request", "edit direction must be a non-empty list of numbers")
+                if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(float(v)) for v in direction_vals):
+                    raise WorkerError("invalid-request", "edit direction entries must be finite numbers")
+                edit_direction = [float(v) for v in direction_vals]
+
         legacy_request = {
-            "frames_npy": str(self.scratch_dir / input_name),
+            "frames_npy": str(self.scratch_dir / first_input_name),
             "out_dir": str(self.scratch_dir), "seed": seed, "tap_layers": layers,
         }
         if self.mode == "synthetic":
@@ -527,12 +909,19 @@ class WorkerSession:
             with redirect_stdout(sys.stderr):
                 result = run_nexar_hf(
                     legacy_request, self.model_dir, self.device,
-                    model=self._load_model(init, init_seed), output_names=output_names, output_quota=quota,
+                    model=self._load_model(init, init_seed),
+                    output_names=output_names,
+                    output_quota=quota,
+                    pool_tokens=pool_tokens,
+                    edit=edit_spec,
+                    edit_direction=edit_direction,
                 )
         response.update(result)
         response["initialization"] = {"mode": init}
         if init == "random":
             response["initialization"]["seed"] = str(init_seed)
+        if edit_spec is not None:
+            response["edit_applied"] = {"tap": edit_spec["tap"], "mode": edit_spec["mode"]}
         total = 0
         for layer in layers:
             name = output_names[layer]
@@ -551,7 +940,7 @@ def _error_response(request, error: WorkerError) -> dict:
     if not isinstance(job_id, str) or not _NAME.fullmatch(job_id) or ".." in job_id:
         job_id = ""
     return {
-        "schema": SCHEMA, "job": job if job in ("describe", "infer", "shutdown") else "",
+        "schema": SCHEMA, "job": job if job in ("describe", "infer", "infer-edit", "shutdown") else "",
         "job_id": job_id, "status": error.status,
         "error": {"code": "FROB-REF-513", "message": str(error)},
         "authorization": authorization(), "outputs": [],

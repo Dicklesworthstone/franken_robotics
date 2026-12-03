@@ -64,6 +64,21 @@ fn load_live_register() -> (PathBuf, PilotRegister) {
     (root, reg)
 }
 
+/// Load a seed-state clone of the live register (clearing any appended plan-time
+/// results in memory only) for state-transition unit tests that verify `not-run`
+/// -> `reproduced` / `differs` transitions independently of which rows have
+/// already been re-run on `main`.
+fn load_seed_register() -> (PathBuf, PilotRegister) {
+    let (root, mut reg) = load_live_register();
+    for rec in &mut reg.pilots {
+        if rec.plan_time {
+            rec.results.clear();
+            rec.status = PilotStatus::Registered;
+        }
+    }
+    (root, reg)
+}
+
 fn copy_live_pilots_to_scratch(root: &Path, label: &str) -> (PathBuf, PathBuf) {
     let dir = scratch_dir(label);
     let reg_path = dir.join("pilots.toml");
@@ -616,7 +631,7 @@ fn expected_values_typed() {
 
 #[test]
 fn counts_reproduce_only_if_equal() {
-    let (root, mut reg) = load_live_register();
+    let (root, mut reg) = load_seed_register();
     let scratch = scratch_dir("counts_equal");
 
     // 11,519 of 11,520 on PILOT-PT-01 -> differs.
@@ -678,7 +693,7 @@ fn counts_reproduce_only_if_equal() {
 
 #[test]
 fn reproduced_requires_all_exact() {
-    let (root, mut reg) = load_live_register();
+    let (root, mut reg) = load_seed_register();
     let scratch = scratch_dir("all_exact");
     let json = build_result_json(
         reg.get("PILOT-PT-06").expect("row 6"),
@@ -709,7 +724,7 @@ fn band_from_receipt() {
     assert!(!value_in_band_f64(1.50, lo, hi));
 
     // Verify PILOT-PT-08 accepts inside-band median and rejects out-of-band 1.50.
-    let (root, mut reg) = load_live_register();
+    let (root, mut reg) = load_seed_register();
     let scratch = scratch_dir("band_row8");
     let out_of_band = build_result_json(
         reg.get("PILOT-PT-08").expect("row 8"),
@@ -745,7 +760,7 @@ fn ceiling_recomputed_from_rerun_residual() {
 
     // Appending a synthetic Row-9 re-run with full median 800.0 µs and residual 500.0 µs
     // must record ceiling 1.600 (not 1.46) on the appended result.
-    let (root, mut reg) = load_live_register();
+    let (root, mut reg) = load_seed_register();
     let scratch = scratch_dir("row9_ceiling");
     let json = build_result_json(
         reg.get("PILOT-PT-09").expect("row 9"),
@@ -777,7 +792,7 @@ fn ceiling_recomputed_from_rerun_residual() {
 
 #[test]
 fn limits_copied() {
-    let (root, reg_orig) = load_live_register();
+    let (root, reg_orig) = load_seed_register();
     let common = load_common_limits(&root).expect("load 3 common limits from SRC-REC-05");
     assert_eq!(common.len(), 3);
     let scratch = scratch_dir("limits");
@@ -891,7 +906,7 @@ fn limits_copied() {
 
 #[test]
 fn rerun_status_mapping() {
-    let (root, mut reg) = load_live_register();
+    let (root, mut reg) = load_seed_register();
     let scratch = scratch_dir("status_map");
 
     // `registered` -> `not-run`
@@ -973,7 +988,7 @@ fn rerun_status_mapping() {
 
 #[test]
 fn two_results_one_differs() {
-    let (root, mut reg) = load_live_register();
+    let (root, mut reg) = load_seed_register();
     let scratch = scratch_dir("two_results");
 
     // 1. Reproducing cited-revision result -> reproduced.
@@ -1016,7 +1031,7 @@ fn two_results_one_differs() {
 
 #[test]
 fn cited_revision_first() {
-    let (root, mut reg) = load_live_register();
+    let (root, mut reg) = load_seed_register();
     let scratch = scratch_dir("cited_first");
 
     // Working-tree digest `9620da42...` alone stays `not-run` for the cited comparison.

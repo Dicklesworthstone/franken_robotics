@@ -292,7 +292,7 @@ ceiling = { statement = "Observation timing decides feasibility; a scenario tree
 fallback = { ships = "reopen supported hypothesis through append-only register and block citing gates until reconciled", tier = "S", kill_gate = "GATE-GAUNT-08" }
 cost = { cpu_core_h = "0.02", gpu_h = "0", wall_h = "0.02", envelope = "E0" }
 tool = { name = "SRC-REC-05:mor/repro/P05-docking-family.py", pin = "a635b91", site = "host" }
-status = "registered"
+status = "reproduced"
 plan_time = true
 set = "§38.5"
 synthetic = true
@@ -313,6 +313,44 @@ expected = [
   { name = "lp_checks_agreed", value = "51", kind = "exact", unit = "linear programs", source_ref = "SRC-CHK-06:lp_checks_agreed" }
 ]
 
+[[pilot.result]]
+date = "2026-12-02"
+ledger_seq = "0002"
+protocol_blake3 = "blake3:ed743954eb706a14fdf3a3bd68ad93b94a2be8b3befcd83def05f9db0dc28a83"
+site = "host"
+environment = "Darwin-arm64; CPython 3.15.0; SciPy 1.18.1; NumPy 2.5.4; Z3 4.15.4; Rust docking_exact D0"
+commands = ["git show a635b91:planning/astra-10x-reproduction.zip", "python3 -B -I mor/repro/P04-docking.py", "python3 -B -I mor/repro/P05-docking-family.py", "cargo test --manifest-path tools/pilots/docking_exact/Cargo.toml", "cargo test -p frob-conformance --test pilot_docking"]
+values = [{ name = "boundary_formula", observed = "ε < (U + 1/2)/4", expected = "ε < (U + 1/2)/4", kind = "exact" }, { name = "cells_total", observed = "561", expected = "561", kind = "exact" }, { name = "cells_admitted", observed = "344", expected = "344", kind = "exact" }, { name = "cells_excluded", observed = "217", expected = "217", kind = "exact" }, { name = "cells_on_boundary", observed = "9", expected = "9", kind = "exact" }, { name = "lp_cells_agreed", observed = "561", expected = "561", kind = "exact" }, { name = "late_packet_cells_excluded", observed = "561", expected = "561", kind = "exact" }, { name = "lp_checks_agreed", observed = "51", expected = "51", kind = "exact" }]
+verdict = "reproduced"
+limits = ["None used FrankenSim dynamics, FrankenSim contact or a real sensor pipeline. The analytic pilots used small CPU programs and conventional solvers; the native runs executed one scalar decision kernel; the planar sill pilots used their own law and scorer. No hypothesis of the program was tested by running FrankenRobotics code, because none existed.", "Every pilot's strong baseline tied or won. A lifted linear program tied the projection; a programmed expert tied the probe generator and direct measurement beat both on the withheld law; exact Bayes tied the sensor calculation; a scenario tree tied the docking family; a dependency graph tied the receipt; quantifier elimination produced the pusher answers (8 of 12 queries directly). What survives is an interface and a discipline, not a speed claim.", "No physical claim follows. The material laws are artificial, the loads stipulated, the plants scalar or planar.", "The integrated interface remains a hypothesis: the pilots establish that individual witness types can be computed; none runs a combined agent interface, certifies an acquired physical capability, or measures authoring cost."]
+receipt = "blake3:fedaf60762e8411249e813368bb06d8d53f7e8d8fd9fb27ff0a08238482c7551"
+synthetic = true
+bead = "BD-041"
+commit = "4779fa68"
+hardware_fingerprint = "Darwin-arm64"
+seed = ""
+archive_revision = "a635b91"
+archive_digest = "0326e89d76b88a2aa7d198d53556f80ab131fe5a902113dd37f7f32e93b09a4f"
+
+[[pilot.result]]
+date = "2026-12-02"
+ledger_seq = "0003"
+protocol_blake3 = "blake3:ed743954eb706a14fdf3a3bd68ad93b94a2be8b3befcd83def05f9db0dc28a83"
+site = "host"
+environment = "Darwin-arm64; CPython 3.15.0; SciPy 1.18.1; NumPy 2.5.4; Z3 4.15.4; Rust docking_exact D0"
+commands = ["python3 -B -I mor/repro/P04-docking.py", "python3 -B -I mor/repro/P05-docking-family.py", "cargo test --manifest-path tools/pilots/docking_exact/Cargo.toml", "cargo test -p frob-conformance --test pilot_docking"]
+values = [{ name = "boundary_formula", observed = "ε < (U + 1/2)/4", expected = "ε < (U + 1/2)/4", kind = "exact" }, { name = "cells_total", observed = "561", expected = "561", kind = "exact" }, { name = "cells_admitted", observed = "344", expected = "344", kind = "exact" }, { name = "cells_excluded", observed = "217", expected = "217", kind = "exact" }, { name = "cells_on_boundary", observed = "9", expected = "9", kind = "exact" }, { name = "lp_cells_agreed", observed = "561", expected = "561", kind = "exact" }, { name = "late_packet_cells_excluded", observed = "561", expected = "561", kind = "exact" }, { name = "lp_checks_agreed", observed = "51", expected = "51", kind = "exact" }]
+verdict = "reproduced"
+limits = ["None used FrankenSim dynamics, FrankenSim contact or a real sensor pipeline. The analytic pilots used small CPU programs and conventional solvers; the native runs executed one scalar decision kernel; the planar sill pilots used their own law and scorer. No hypothesis of the program was tested by running FrankenRobotics code, because none existed.", "Every pilot's strong baseline tied or won. A lifted linear program tied the projection; a programmed expert tied the probe generator and direct measurement beat both on the withheld law; exact Bayes tied the sensor calculation; a scenario tree tied the docking family; a dependency graph tied the receipt; quantifier elimination produced the pusher answers (8 of 12 queries directly). What survives is an interface and a discipline, not a speed claim.", "No physical claim follows. The material laws are artificial, the loads stipulated, the plants scalar or planar.", "The integrated interface remains a hypothesis: the pilots establish that individual witness types can be computed; none runs a combined agent interface, certifies an acquired physical capability, or measures authoring cost."]
+receipt = "blake3:c19a83f14497ccd6de2232c286617aee29a60acb726639f0f1788a5a53b3de26"
+synthetic = true
+bead = "BD-041"
+commit = "4779fa68"
+hardware_fingerprint = "Darwin-arm64"
+seed = ""
+archive_revision = "47e8e89"
+archive_digest = "9620da42ec82c175209bbcea21ec71d376da31b687f4f2729e36c20476cd7980"
+
 [[pilot]]
 id = "PILOT-PT-07"
 mechanism = "plan-time pilot 07: Docking, three gains"
@@ -328,7 +366,7 @@ ceiling = { statement = "Certificates are bound to the declared hypothesis suppo
 fallback = { ships = "reopen supported hypothesis through append-only register and block citing gates until reconciled", tier = "S", kill_gate = "GATE-GAUNT-08" }
 cost = { cpu_core_h = "0.02", gpu_h = "0", wall_h = "0.02", envelope = "E0" }
 tool = { name = "SRC-REC-05:followups/docking_support.py", pin = "a635b91", site = "host" }
-status = "registered"
+status = "reproduced"
 plan_time = true
 set = "§38.5"
 synthetic = true
@@ -345,6 +383,44 @@ expected = [
   { name = "positive_labels_reversed_per_grid", value = "34590", kind = "exact", unit = "labels", source_ref = "SRC-CHK-07:positive_labels_reversed_per_grid" },
   { name = "positive_labels_total_per_grid", value = "34590", kind = "exact", unit = "labels" }
 ]
+
+[[pilot.result]]
+date = "2026-12-02"
+ledger_seq = "0002"
+protocol_blake3 = "blake3:ed743954eb706a14fdf3a3bd68ad93b94a2be8b3befcd83def05f9db0dc28a83"
+site = "host"
+environment = "Darwin-arm64; CPython 3.15.0; SciPy 1.18.1; NumPy 2.5.4; Z3 4.15.4; Rust docking_exact D0"
+commands = ["git show a635b91:planning/astra-10x-reproduction.zip", "python3 -B -I followups/docking_support.py", "cargo test --manifest-path tools/pilots/docking_exact/Cargo.toml", "cargo test -p frob-conformance --test pilot_docking"]
+values = [{ name = "added_gain", observed = "33/32", expected = "33/32", kind = "exact" }, { name = "exact_docking_satisfiable", observed = "false", expected = "false", kind = "exact" }, { name = "worst_error_lower_bound", observed = "1/65", expected = "1/65", kind = "exact" }, { name = "positive_labels_reversed_per_grid", observed = "34590", expected = "34590", kind = "exact" }, { name = "positive_labels_total_per_grid", observed = "34590", expected = "34590", kind = "exact" }]
+verdict = "reproduced"
+limits = ["None used FrankenSim dynamics, FrankenSim contact or a real sensor pipeline. The analytic pilots used small CPU programs and conventional solvers; the native runs executed one scalar decision kernel; the planar sill pilots used their own law and scorer. No hypothesis of the program was tested by running FrankenRobotics code, because none existed.", "Every pilot's strong baseline tied or won. A lifted linear program tied the projection; a programmed expert tied the probe generator and direct measurement beat both on the withheld law; exact Bayes tied the sensor calculation; a scenario tree tied the docking family; a dependency graph tied the receipt; quantifier elimination produced the pusher answers (8 of 12 queries directly). What survives is an interface and a discipline, not a speed claim.", "No physical claim follows. The material laws are artificial, the loads stipulated, the plants scalar or planar.", "The integrated interface remains a hypothesis: the pilots establish that individual witness types can be computed; none runs a combined agent interface, certifies an acquired physical capability, or measures authoring cost."]
+receipt = "blake3:6efea1adc6c8926953736b67a1a2c341d3c048d987043ca5f85ebedbe84e63a5"
+synthetic = true
+bead = "BD-041"
+commit = "4779fa68"
+hardware_fingerprint = "Darwin-arm64"
+seed = ""
+archive_revision = "a635b91"
+archive_digest = "0326e89d76b88a2aa7d198d53556f80ab131fe5a902113dd37f7f32e93b09a4f"
+
+[[pilot.result]]
+date = "2026-12-02"
+ledger_seq = "0003"
+protocol_blake3 = "blake3:ed743954eb706a14fdf3a3bd68ad93b94a2be8b3befcd83def05f9db0dc28a83"
+site = "host"
+environment = "Darwin-arm64; CPython 3.15.0; SciPy 1.18.1; NumPy 2.5.4; Z3 4.15.4; Rust docking_exact D0"
+commands = ["python3 -B -I followups/docking_support.py", "cargo test --manifest-path tools/pilots/docking_exact/Cargo.toml", "cargo test -p frob-conformance --test pilot_docking"]
+values = [{ name = "added_gain", observed = "33/32", expected = "33/32", kind = "exact" }, { name = "exact_docking_satisfiable", observed = "false", expected = "false", kind = "exact" }, { name = "worst_error_lower_bound", observed = "1/65", expected = "1/65", kind = "exact" }, { name = "positive_labels_reversed_per_grid", observed = "34590", expected = "34590", kind = "exact" }, { name = "positive_labels_total_per_grid", observed = "34590", expected = "34590", kind = "exact" }]
+verdict = "reproduced"
+limits = ["None used FrankenSim dynamics, FrankenSim contact or a real sensor pipeline. The analytic pilots used small CPU programs and conventional solvers; the native runs executed one scalar decision kernel; the planar sill pilots used their own law and scorer. No hypothesis of the program was tested by running FrankenRobotics code, because none existed.", "Every pilot's strong baseline tied or won. A lifted linear program tied the projection; a programmed expert tied the probe generator and direct measurement beat both on the withheld law; exact Bayes tied the sensor calculation; a scenario tree tied the docking family; a dependency graph tied the receipt; quantifier elimination produced the pusher answers (8 of 12 queries directly). What survives is an interface and a discipline, not a speed claim.", "No physical claim follows. The material laws are artificial, the loads stipulated, the plants scalar or planar.", "The integrated interface remains a hypothesis: the pilots establish that individual witness types can be computed; none runs a combined agent interface, certifies an acquired physical capability, or measures authoring cost."]
+receipt = "blake3:a4e095d89400158c9c0aa4d4c46a6684351f69a8c47173487374d5e765ee3969"
+synthetic = true
+bead = "BD-041"
+commit = "4779fa68"
+hardware_fingerprint = "Darwin-arm64"
+seed = ""
+archive_revision = "47e8e89"
+archive_digest = "9620da42ec82c175209bbcea21ec71d376da31b687f4f2729e36c20476cd7980"
 
 [[pilot]]
 id = "PILOT-PT-08"

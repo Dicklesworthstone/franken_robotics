@@ -1,3 +1,491 @@
 # Term registry for FrankenRobotics (NAB-01, Appendix A).
 # Terms are populated in canonical alphabetical order by NAB-03 through NAB-07.
 schema = "frob.glossary/1"
+
+[[term]]
+id = "gait-orbit"
+term = "Gait orbit"
+kind = "concept"
+meaning = "A periodic gait computed as a fixed point of a return map, with its multipliers"
+defined_in = ["§22.9"]
+constructs = ["C-16"]
+aliases = ["gait orbits"]
+
+[[term]]
+id = "gauge"
+term = "Gauge"
+kind = "concept"
+meaning = "Directions that are unobservable by construction, such as global position and yaw under proprioception and gravity"
+constructs = ["C-20"]
+aliases = ["gauges"]
+
+[[term]]
+id = "gauntlet"
+term = "Gauntlet"
+kind = "subsystem"
+meaning = "The verification program, with tiers G0 laws, G1 known answers, G2 parity, G3 metamorphic, G4 chaos, G5 determinism"
+defined_in = ["§38"]
+
+[[term]]
+id = "generator"
+term = "Generator"
+kind = "concept"
+meaning = "A keyed sampler of designs within a morphology class, identified by a `GeneratorId`"
+defined_in = ["§17.10"]
+aliases = ["generators"]
+
+[[term]]
+id = "ground"
+term = "Ground"
+kind = "subsystem"
+meaning = "The subsystem that owns calibration against reality"
+defined_in = ["§30"]
+
+[[term]]
+id = "growth-vector"
+term = "Growth vector"
+kind = "quantity"
+meaning = "The dimensions of the flag of a distribution under brackets; it decides controllability and the cost of small motions"
+constructs = ["C-07"]
+aliases = ["growth vectors"]
+
+[[term]]
+id = "guarded-single-precision"
+term = "Guarded single precision"
+kind = "concept"
+meaning = "An `f32` predicate with a proved error bound that falls back to exact arithmetic inside the bound"
+defined_in = ["§13.7", "§21.8"]
+
+[[term]]
+id = "habitat"
+term = "Habitat"
+kind = "subsystem"
+meaning = "The subsystem that owns scenes, living worlds, clearance and retrofits"
+defined_in = ["§19"]
+
+[[term]]
+id = "hard-contact-law"
+term = "Hard-contact law"
+kind = "concept"
+meaning = "CL-H: Signorini complementarity with Coulomb friction on the cone; the referee's specification and an optional batch law"
+defined_in = ["§18.5"]
+aliases = ["hard-contact laws"]
+
+[[term]]
+id = "hard-world-set"
+term = "Hard-world set"
+kind = "record"
+meaning = "The versioned set of minimal counterexample worlds per task family and robot class; discovery data, never a confirmation sample"
+defined_in = ["§26.8"]
+aliases = ["hard-world sets"]
+
+[[term]]
+id = "hardware-fingerprint"
+term = "Hardware fingerprint"
+kind = "record"
+meaning = "The digest of host, device, driver, runtime, compiler and probe results to which caches and receipts are bound"
+defined_in = ["§21.16"]
+aliases = ["hardware fingerprints"]
+
+[[term]]
+id = "hazard-list"
+term = "Hazard list"
+kind = "record"
+meaning = "The registry, per interior archetype, of hazards with dimensions and provenance"
+defined_in = ["§19.8"]
+aliases = ["hazard lists"]
+
+[[term]]
+id = "herve-class"
+term = "Hervé class"
+kind = "class"
+meaning = "One of the twelve conjugacy classes of connected subgroups of SE(3)"
+constructs = ["C-01"]
+aliases = ["Hervé classes", "Herve class", "Herve classes"]
+design_values = true
+
+[[term]]
+id = "hypothesis-verdict"
+term = "Hypothesis verdict"
+kind = "record"
+meaning = "The recorded state of one planning hypothesis (H-01 to H-29, with the split rows H-04b, H-12b, H-22a and H-22b): ACTIVE, NARROWED, REFUTED or DEFERRED. The state binds what may be said and built; it changes only on new evidence of the kind that produced it"
+defined_in = ["§0.8"]
+aliases = ["hypothesis verdicts"]
+
+[[term]]
+id = "idempotency-key"
+term = "Idempotency key"
+kind = "record"
+meaning = "The caller's key that binds a mutating request to exactly one effect"
+defined_in = ["§32.7"]
+aliases = ["idempotency keys"]
+
+[[term]]
+id = "identity"
+term = "Identity"
+kind = "record"
+meaning = "A content hash such as `DesignId`, `ModelId`, `SceneId`, `KernelId`, `PolicyId`, `EpisodeId`; it names bytes and carries no verdict"
+defined_in = ["§11.1"]
+constructs = ["D-11"]
+aliases = ["identities"]
+
+[[term]]
+id = "impossibility-cut"
+term = "Impossibility cut"
+kind = "concept"
+meaning = "Disconnection of start and goal in the outer complex at a margin, with the separating cells named"
+defined_in = ["§19.11"]
+aliases = ["impossibility cuts"]
+
+[[term]]
+id = "independently-accepted"
+term = "Independently accepted"
+kind = "concept"
+meaning = "Accepted by a checker that is not the proposing system: a battery in a neutral evaluator, `frob-verify`, a neutral adjudicator"
+defined_in = ["§2.1"]
+
+[[term]]
+id = "indistinguishability-witness"
+term = "Indistinguishability witness"
+kind = "record"
+meaning = "Two admitted worlds and a deadline such that every admitted command prefix yields identical packet histories while the successful continuations are disjoint"
+constructs = ["C-19"]
+aliases = ["indistinguishability witnesses"]
+
+[[term]]
+id = "inheritance"
+term = "Inheritance"
+kind = "concept"
+meaning = "Initializing the policy of an edited design from its parent by the transport of the edit"
+defined_in = ["§23.12"]
+constructs = ["C-23"]
+
+[[term]]
+id = "inner-and-outer-complex"
+term = "Inner and outer complex"
+kind = "concept"
+meaning = "𝒞_in contains a cell only if every pose in it is free; 𝒞_out omits a cell only if every pose in it collides"
+constructs = ["C-33"]
+aliases = ["inner complex", "outer complex"]
+
+[[term]]
+id = "inner-and-outer-design-sets"
+term = "Inner and outer design sets"
+kind = "concept"
+meaning = "I and O with I ⊆ F ⊆ O: every cell of I has a witness, every cell outside O a refutation"
+constructs = ["C-17"]
+aliases = ["inner design set", "outer design set"]
+
+[[term]]
+id = "inner-and-outer-enclosure"
+term = "Inner and outer enclosure"
+kind = "concept"
+meaning = "Sets contained in, and containing, the occupied set of a body under the stated field and registration errors"
+defined_in = ["§18.3", "§19.5"]
+aliases = ["inner enclosure", "outer enclosure"]
+
+[[term]]
+id = "instants"
+term = "Instants"
+kind = "concept"
+meaning = "Sample, exposure, timestamp, arrival, decision, command, actuation, with a fixed boundary ordering"
+defined_in = ["§11.8"]
+aliases = ["seven instants", "instant"]
+
+[[term]]
+id = "intervention"
+term = "Intervention"
+kind = "concept"
+meaning = "A typed change do(X := x) to one declared mechanism, recorded as a model difference"
+defined_in = ["§27.5"]
+constructs = ["C-29"]
+aliases = ["interventions"]
+
+[[term]]
+id = "job-handle"
+term = "Job handle"
+kind = "record"
+meaning = "What a long verb returns when it does not finish inside `sync_wait_ms`"
+defined_in = ["§32.10"]
+aliases = ["job handles"]
+
+[[term]]
+id = "joint-level-rows"
+term = "Joint-level rows"
+kind = "concept"
+meaning = "Stiction, backlash and hard stops written as rows of the same solve as contact"
+defined_in = ["§18.7"]
+constructs = ["C-37"]
+aliases = ["joint-level row"]
+
+[[term]]
+id = "kernel"
+term = "Kernel"
+kind = "record"
+meaning = "A manifest, its arithmetic and its sources in Rust and the shared dialect"
+defined_in = ["§21.5"]
+aliases = ["kernels"]
+
+[[term]]
+id = "kernel-class"
+term = "Kernel class"
+kind = "class"
+meaning = "`float`, `exact`, `guarded` or `stat`"
+defined_in = ["§21.8"]
+aliases = ["kernel classes"]
+
+[[term]]
+id = "kernel-ir"
+term = "Kernel IR"
+kind = "record"
+meaning = "The typed intermediate form `frob.kir/1` from which kernel sources are emitted and on which dimension checks and rewrite classes are decided"
+defined_in = ["§21.7"]
+design_values = true
+
+[[term]]
+id = "kernel-reflection"
+term = "Kernel reflection"
+kind = "concept"
+meaning = "The route by which an instance certificate is promoted by evaluating a reflected checker inside a proof kernel"
+defined_in = ["§12.4"]
+
+[[term]]
+id = "kill-gate"
+term = "Kill gate"
+kind = "record"
+meaning = "A `KILL-*` row: a trigger written in advance and the fallback that replaces the mechanism"
+defined_in = ["§40"]
+aliases = ["kill gates"]
+
+[[term]]
+id = "kinesis"
+term = "Kinesis"
+kind = "subsystem"
+meaning = "The subsystem that owns dynamics on three tiers"
+defined_in = ["§16"]
+
+[[term]]
+id = "known-answer"
+term = "Known answer"
+kind = "record"
+meaning = "An analytic or enumerated truth a mechanism must reproduce; numbered `KA-nn`"
+defined_in = ["§38", "Appendix M"]
+aliases = ["known answers"]
+
+[[term]]
+id = "label-count"
+term = "Label count"
+kind = "quantity"
+meaning = "The least number of calibration labels with which one controller serves all admitted variants by a deadline"
+constructs = ["C-19"]
+aliases = ["label counts"]
+
+[[term]]
+id = "ladder"
+term = "Ladder"
+kind = "concept"
+meaning = "The six evaluation rungs R0 static, R1 shared policy, R2 fine-tuned, R3 specialist, R4 referee, R5 rare failure"
+defined_in = ["§28.9"]
+aliases = ["ladders"]
+
+[[term]]
+id = "layer-rule"
+term = "Layer rule"
+kind = "record"
+meaning = "One of L-1 to L-12, the dependency rules between crate layers"
+defined_in = ["§34.3"]
+aliases = ["layer rules"]
+
+[[term]]
+id = "lease"
+term = "Lease"
+kind = "record"
+meaning = "An epoch-fenced right of the host to read or write a device slab"
+defined_in = ["§21.10"]
+aliases = ["leases"]
+
+[[term]]
+id = "legality-set"
+term = "Legality set"
+kind = "record"
+meaning = "The typed world edits, with bounds from cited norms, that an adversarial search may apply"
+defined_in = ["§26.3"]
+aliases = ["legality sets"]
+
+[[term]]
+id = "lemma"
+term = "Lemma"
+kind = "subsystem"
+meaning = "The subsystem that owns proofs, certificates and the offline auditor"
+defined_in = ["§12"]
+
+[[term]]
+id = "lifecycle-compression"
+term = "Lifecycle compression"
+kind = "concept"
+meaning = "Advancing slow wear and ageing states over many hours of duty without simulating every step [M]"
+defined_in = ["§31.14"]
+
+[[term]]
+id = "lineage"
+term = "Lineage"
+kind = "record"
+meaning = "The graph of designs linked by typed edits, with diff, blame, bisect and merge"
+defined_in = ["§28.7"]
+aliases = ["lineages"]
+
+[[term]]
+id = "link-token"
+term = "Link token"
+kind = "concept"
+meaning = "The per-link input of a family policy: the link with its parent joint, in dimensionless features"
+constructs = ["C-23"]
+aliases = ["link tokens"]
+
+[[term]]
+id = "living-world"
+term = "Living world"
+kind = "concept"
+meaning = "A scene whose state the robot changes: films, proxies, slosh and cords, admitted in three tiers"
+defined_in = ["§19.10"]
+aliases = ["living worlds"]
+
+[[term]]
+id = "load-case"
+term = "Load case"
+kind = "concept"
+meaning = "One instant of one episode from which structural loads are taken; peaks from different instants are never assembled"
+defined_in = ["§31.6"]
+aliases = ["load cases"]
+
+[[term]]
+id = "lockstep"
+term = "lockstep"
+code = true
+kind = "label"
+meaning = "The step profile of the throughput tiers: fixed step, fixed iteration count, convex compliant solve"
+defined_in = ["§16.3", "§16.6"]
+
+[[term]]
+id = "marrow"
+term = "Marrow"
+kind = "subsystem"
+meaning = "The subsystem that owns the algebraic core: Lie types, groups, exact predicates"
+defined_in = ["§13"]
+
+[[term]]
+id = "mass-support-bound"
+term = "Mass-support bound"
+kind = "quantity"
+meaning = "‖c − o‖² + tr(I_C)/(2m) ≤ ρ² for a body whose mass lies in a ball of centre o and radius ρ"
+defined_in = ["§11.5"]
+aliases = ["mass-support bounds"]
+design_values = true
+
+[[term]]
+id = "mechanical-group"
+term = "Mechanical group"
+kind = "concept"
+meaning = "Γ_mech, the automorphisms of the labelled kinematic tree realized by an isometry that preserves every mechanical parameter"
+defined_in = ["§13.4"]
+constructs = ["C-09"]
+aliases = ["mechanical groups"]
+
+[[term]]
+id = "memo-graph"
+term = "Memo graph"
+kind = "concept"
+meaning = "The store of results under complete dependency keys, checked by shadow recomputation"
+defined_in = ["§28.14"]
+aliases = ["memo graphs"]
+
+[[term]]
+id = "metamorphic-test"
+term = "Metamorphic test"
+kind = "concept"
+meaning = "A relation that must hold between two runs without knowing either answer, such as equivariance under a symmetry or exact similarity scaling"
+defined_in = ["§38"]
+aliases = ["metamorphic tests"]
+
+[[term]]
+id = "minimal-counterexample-world"
+term = "Minimal counterexample world"
+kind = "record"
+meaning = "A failing world reduced to a 1-minimal set of typed edits on a passing world, stored as `.fmcw` with a solvability witness"
+defined_in = ["§26.7"]
+constructs = ["C-28"]
+aliases = ["minimal counterexample worlds"]
+design_values = true
+
+[[term]]
+id = "mission-query"
+term = "Mission query"
+kind = "record"
+meaning = "A design domain, a world set, an observation channel, a causal policy class and an acceptance predicate with their quantifiers, stored as `.fmission`"
+defined_in = ["§25"]
+constructs = ["C-17"]
+aliases = ["mission queries"]
+
+[[term]]
+id = "mission-observable-projection"
+term = "Mission-observable projection"
+kind = "record"
+meaning = "A digest of the compiled model restricted to what the mission's equations read; equal digests are evaluated once"
+defined_in = ["§17.11"]
+constructs = ["C-22"]
+aliases = ["mission-observable projections"]
+
+[[term]]
+id = "mixed-topology-batch"
+term = "Mixed-topology batch"
+kind = "concept"
+meaning = "One batch whose worlds run robots with different kinematic trees"
+defined_in = ["§17"]
+aliases = ["mixed-topology batches"]
+
+[[term]]
+id = "model-variant"
+term = "Model variant"
+kind = "concept"
+meaning = "A per-world model with its own tree, joint classes and actuator count inside the padded capacities of a shape class"
+defined_in = ["§17.3"]
+aliases = ["model variants"]
+
+[[term]]
+id = "model-conditional"
+term = "model-conditional"
+code = true
+kind = "label"
+meaning = "The label of a ranking that reverses between contact laws or other model forms"
+defined_in = ["§16.9"]
+
+[[term]]
+id = "model-form-rank-check"
+term = "Model-form rank check"
+kind = "concept"
+meaning = "The comparison of design rankings under two contact laws or stiffness variants"
+defined_in = ["§16.9"]
+aliases = ["model-form rank checks"]
+
+[[term]]
+id = "module"
+term = "Module"
+kind = "record"
+meaning = "A reusable sub-assembly `.fmodule` with a port contract and an invalidation contract"
+defined_in = ["§14.6"]
+aliases = ["modules"]
+
+[[term]]
+id = "moonshot-cap"
+term = "Moonshot cap"
+kind = "quantity"
+meaning = "At most four [M] items are active at once; the rest wait in the queue of Appendix C"
+constructs = ["D-6"]
+
+[[term]]
+id = "morphology-class"
+term = "Morphology class"
+kind = "class"
+meaning = "A set of designs with one kind of body plan, for example quadrupeds, within which a family policy is trained and rank agreement is measured"
+defined_in = ["§23.11", "§28.10"]
+aliases = ["morphology classes"]

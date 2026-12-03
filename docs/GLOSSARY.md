@@ -11,3 +11,64 @@ Standing rules:
 
 | Term | Meaning | Defined in |
 |---|---|---|
+| Gait orbit | A periodic gait computed as a fixed point of a return map, with its multipliers | C-16, §22.9 |
+| Gauge | Directions that are unobservable by construction, such as global position and yaw under proprioception and gravity | C-20 |
+| Gauntlet | The verification program, with tiers G0 laws, G1 known answers, G2 parity, G3 metamorphic, G4 chaos, G5 determinism | §38 |
+| Generator | A keyed sampler of designs within a morphology class, identified by a `GeneratorId` | §17.10 |
+| Ground | The subsystem that owns calibration against reality | §30 |
+| Growth vector | The dimensions of the flag of a distribution under brackets; it decides controllability and the cost of small motions | C-07 |
+| Guarded single precision | An `f32` predicate with a proved error bound that falls back to exact arithmetic inside the bound | §13.7, §21.8 |
+| Habitat | The subsystem that owns scenes, living worlds, clearance and retrofits | §19 |
+| Hard-contact law | CL-H: Signorini complementarity with Coulomb friction on the cone; the referee's specification and an optional batch law | §18.5 |
+| Hard-world set | The versioned set of minimal counterexample worlds per task family and robot class; discovery data, never a confirmation sample | §26.8 |
+| Hardware fingerprint | The digest of host, device, driver, runtime, compiler and probe results to which caches and receipts are bound | §21.16 |
+| Hazard list | The registry, per interior archetype, of hazards with dimensions and provenance | §19.8 |
+| Hervé class | One of the twelve conjugacy classes of connected subgroups of SE(3) | C-01 |
+| Hypothesis verdict | The recorded state of one planning hypothesis (H-01 to H-29, with the split rows H-04b, H-12b, H-22a and H-22b): ACTIVE, NARROWED, REFUTED or DEFERRED. The state binds what may be said and built; it changes only on new evidence of the kind that produced it | §0.8 |
+| Idempotency key | The caller's key that binds a mutating request to exactly one effect | §32.7 |
+| Identity | A content hash such as `DesignId`, `ModelId`, `SceneId`, `KernelId`, `PolicyId`, `EpisodeId`; it names bytes and carries no verdict | D-11, §11.1 |
+| Impossibility cut | Disconnection of start and goal in the outer complex at a margin, with the separating cells named | §19.11 |
+| Independently accepted | Accepted by a checker that is not the proposing system: a battery in a neutral evaluator, `frob-verify`, a neutral adjudicator | §2.1 |
+| Indistinguishability witness | Two admitted worlds and a deadline such that every admitted command prefix yields identical packet histories while the successful continuations are disjoint | C-19 |
+| Inheritance | Initializing the policy of an edited design from its parent by the transport of the edit | C-23, §23.12 |
+| Inner and outer complex | 𝒞_in contains a cell only if every pose in it is free; 𝒞_out omits a cell only if every pose in it collides | C-33 |
+| Inner and outer design sets | I and O with I ⊆ F ⊆ O: every cell of I has a witness, every cell outside O a refutation | C-17 |
+| Inner and outer enclosure | Sets contained in, and containing, the occupied set of a body under the stated field and registration errors | §18.3, §19.5 |
+| Instants | Sample, exposure, timestamp, arrival, decision, command, actuation, with a fixed boundary ordering | §11.8 |
+| Intervention | A typed change do(X := x) to one declared mechanism, recorded as a model difference | C-29, §27.5 |
+| Job handle | What a long verb returns when it does not finish inside `sync_wait_ms` | §32.10 |
+| Joint-level rows | Stiction, backlash and hard stops written as rows of the same solve as contact | C-37, §18.7 |
+| Kernel | A manifest, its arithmetic and its sources in Rust and the shared dialect | §21.5 |
+| Kernel class | `float`, `exact`, `guarded` or `stat` | §21.8 |
+| Kernel IR | The typed intermediate form `frob.kir/1` from which kernel sources are emitted and on which dimension checks and rewrite classes are decided | §21.7 |
+| Kernel reflection | The route by which an instance certificate is promoted by evaluating a reflected checker inside a proof kernel | §12.4 |
+| Kill gate | A `KILL-*` row: a trigger written in advance and the fallback that replaces the mechanism | §40 |
+| Kinesis | The subsystem that owns dynamics on three tiers | §16 |
+| Known answer | An analytic or enumerated truth a mechanism must reproduce; numbered `KA-nn` | §38, Appendix M |
+| Label count | The least number of calibration labels with which one controller serves all admitted variants by a deadline | C-19 |
+| Ladder | The six evaluation rungs R0 static, R1 shared policy, R2 fine-tuned, R3 specialist, R4 referee, R5 rare failure | §28.9 |
+| Layer rule | One of L-1 to L-12, the dependency rules between crate layers | §34.3 |
+| Lease | An epoch-fenced right of the host to read or write a device slab | §21.10 |
+| Legality set | The typed world edits, with bounds from cited norms, that an adversarial search may apply | §26.3 |
+| Lemma | The subsystem that owns proofs, certificates and the offline auditor | §12 |
+| Lifecycle compression | Advancing slow wear and ageing states over many hours of duty without simulating every step [M] | §31.14 |
+| Lineage | The graph of designs linked by typed edits, with diff, blame, bisect and merge | §28.7 |
+| Link token | The per-link input of a family policy: the link with its parent joint, in dimensionless features | C-23 |
+| Living world | A scene whose state the robot changes: films, proxies, slosh and cords, admitted in three tiers | §19.10 |
+| Load case | One instant of one episode from which structural loads are taken; peaks from different instants are never assembled | §31.6 |
+| `lockstep` | The step profile of the throughput tiers: fixed step, fixed iteration count, convex compliant solve | §16.3, §16.6 |
+| Marrow | The subsystem that owns the algebraic core: Lie types, groups, exact predicates | §13 |
+| Mass-support bound | ‖c − o‖² + tr(I_C)/(2m) ≤ ρ² for a body whose mass lies in a ball of centre o and radius ρ | §11.5 |
+| Mechanical group | Γ_mech, the automorphisms of the labelled kinematic tree realized by an isometry that preserves every mechanical parameter | C-09, §13.4 |
+| Memo graph | The store of results under complete dependency keys, checked by shadow recomputation | §28.14 |
+| Metamorphic test | A relation that must hold between two runs without knowing either answer, such as equivariance under a symmetry or exact similarity scaling | §38 |
+| Minimal counterexample world | A failing world reduced to a 1-minimal set of typed edits on a passing world, stored as `.fmcw` with a solvability witness | C-28, §26.7 |
+| Mission query | A design domain, a world set, an observation channel, a causal policy class and an acceptance predicate with their quantifiers, stored as `.fmission` | C-17, §25 |
+| Mission-observable projection | A digest of the compiled model restricted to what the mission's equations read; equal digests are evaluated once | C-22, §17.11 |
+| Mixed-topology batch | One batch whose worlds run robots with different kinematic trees | §17 |
+| Model variant | A per-world model with its own tree, joint classes and actuator count inside the padded capacities of a shape class | §17.3 |
+| `model-conditional` | The label of a ranking that reverses between contact laws or other model forms | §16.9 |
+| Model-form rank check | The comparison of design rankings under two contact laws or stiffness variants | §16.9 |
+| Module | A reusable sub-assembly `.fmodule` with a port contract and an invalidation contract | §14.6 |
+| Moonshot cap | At most four [M] items are active at once; the rest wait in the queue of Appendix C | D-6 |
+| Morphology class | A set of designs with one kind of body plan, for example quadrupeds, within which a family policy is trained and rank agreement is measured | §23.11, §28.10 |

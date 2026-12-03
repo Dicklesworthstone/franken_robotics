@@ -1082,10 +1082,20 @@ pub fn paired_group_bootstrap_delta_r2(
             detail: "paired bootstrap requires non-empty aligned targets, groups, layer_pred, baselines, and n_boot > 0".to_owned(),
         });
     }
+    if y_true.iter().any(|v| !v.is_finite()) || layer_pred.iter().any(|v| !v.is_finite()) {
+        return Err(WorldModelError::ProbeInput {
+            detail: "paired bootstrap requires finite y_true and layer_pred values".to_owned(),
+        });
+    }
     for (bname, bpred) in baseline_preds {
         if bpred.len() != n {
             return Err(WorldModelError::ProbeInput {
                 detail: format!("baseline `{bname}` prediction length mismatch"),
+            });
+        }
+        if bpred.iter().any(|v| !v.is_finite()) {
+            return Err(WorldModelError::ProbeInput {
+                detail: format!("baseline `{bname}` contains non-finite prediction"),
             });
         }
     }
@@ -1200,6 +1210,32 @@ pub fn select_validation_layer_and_simultaneous_ci(
             detail: "invalid layer profile inputs for validation selection".to_owned(),
         });
     }
+    if val_r2_by_layer.iter().any(|v| !v.is_finite()) || test_y_true.iter().any(|v| !v.is_finite())
+    {
+        return Err(WorldModelError::ProbeInput {
+            detail: "non-finite val_r2 or test_y_true in layer selection".to_owned(),
+        });
+    }
+    let n_test = test_y_true.len();
+    for (l_idx, lp) in test_preds_by_layer.iter().enumerate() {
+        if lp.len() != n_test || lp.iter().any(|v| !v.is_finite()) {
+            return Err(WorldModelError::ProbeInput {
+                detail: format!(
+                    "layer `{}` test predictions must have length {n_test} and be finite",
+                    layer_names[l_idx]
+                ),
+            });
+        }
+    }
+    for (bname, bp) in test_baseline_preds {
+        if bp.len() != n_test || bp.iter().any(|v| !v.is_finite()) {
+            return Err(WorldModelError::ProbeInput {
+                detail: format!(
+                    "baseline `{bname}` test predictions must have length {n_test} and be finite"
+                ),
+            });
+        }
+    }
     let mut best_idx = 0usize;
     let mut best_val = f64::NEG_INFINITY;
     for (i, &vr) in val_r2_by_layer.iter().enumerate() {
@@ -1261,14 +1297,16 @@ pub fn select_validation_layer_and_simultaneous_ci(
         }
     }
 
-    // Compute per-layer standard deviation and pointwise 95% intervals.
+    // Compute per-layer bootstrap mean, standard deviation, and pointwise 95% intervals.
+    let mut boot_means = vec![0.0_f64; l_count];
     let mut stds = vec![0.0_f64; l_count];
     let mut pw_cis = Vec::with_capacity(l_count);
     for l_idx in 0..l_count {
         let draws = &boot_deltas[l_idx];
         let mean = draws.iter().sum::<f64>() / (draws.len() as f64);
         let var = draws.iter().map(|&d| (d - mean).powi(2)).sum::<f64>() / (draws.len() as f64);
-        stds[l_idx] = var.sqrt().max(1e-12);
+        boot_means[l_idx] = mean;
+        stds[l_idx] = var.sqrt();
         let mut sorted = draws.clone();
         sorted.sort_by(f64::total_cmp);
         pw_cis.push((
@@ -1277,15 +1315,17 @@ pub fn select_validation_layer_and_simultaneous_ci(
         ));
     }
 
-    // Max-statistic bootstrap over all layers simultaneously.
+    // Studentized max-statistic bootstrap over all non-degenerate layers simultaneously.
     let mut max_stats = Vec::with_capacity(n_boot);
     #[allow(clippy::needless_range_loop)]
     for b_idx in 0..n_boot {
         let mut mx = 0.0_f64;
         for l_idx in 0..l_count {
-            let z = (boot_deltas[l_idx][b_idx] - delta_point[l_idx]).abs() / stds[l_idx];
-            if z > mx {
-                mx = z;
+            if stds[l_idx] > 1e-12 {
+                let z = (boot_deltas[l_idx][b_idx] - boot_means[l_idx]).abs() / stds[l_idx];
+                if z > mx {
+                    mx = z;
+                }
             }
         }
         max_stats.push(mx);
@@ -1295,7 +1335,11 @@ pub fn select_validation_layer_and_simultaneous_ci(
 
     let mut profile = Vec::with_capacity(l_count);
     for l_idx in 0..l_count {
-        let half = crit * stds[l_idx];
+        let half = if stds[l_idx] > 1e-12 {
+            crit * stds[l_idx]
+        } else {
+            0.0
+        };
         let sim_lo = (delta_point[l_idx] - half).min(pw_cis[l_idx].0);
         let sim_hi = (delta_point[l_idx] + half).max(pw_cis[l_idx].1);
         profile.push(LayerProfileEntry {
@@ -1382,6 +1426,23 @@ pub fn evaluate_temporal_metamorphic(
                     .to_owned(),
         });
     }
+    if !value_floor.is_finite()
+        || !train_abs_max.is_finite()
+        || !stride_band.0.is_finite()
+        || !stride_band.1.is_finite()
+        || stride_band.0 > stride_band.1
+        || !min_shuffle_drop.is_finite()
+        || val_true.iter().any(|v| !v.is_finite())
+        || val_pred_w1.iter().any(|v| !v.is_finite())
+        || test_true.iter().any(|v| !v.is_finite())
+        || test_pred_w1.iter().any(|v| !v.is_finite())
+        || test_pred_w2.iter().any(|v| !v.is_finite())
+        || test_pred_w_sh.iter().any(|v| !v.is_finite())
+    {
+        return Err(WorldModelError::ProbeInput {
+            detail: "temporal metamorphic control inputs must be finite with stride_band.0 <= stride_band.1".to_owned(),
+        });
+    }
     // Ordinary least-squares calibration v_tilde = a + b * v_hat on validation groups.
     let nvf = nv as f64;
     let mx = val_pred_w1.iter().sum::<f64>() / nvf;
@@ -1421,13 +1482,16 @@ pub fn evaluate_temporal_metamorphic(
 
     let r2_w1 = r2_from_slice(test_true, test_pred_w1);
     let r2_w_sh = r2_from_slice(test_true, test_pred_w_sh);
-    let shuffle_drop = if r2_w1.abs() > 1e-12 {
+    // Only a positive unperturbed R^2 has a meaningful fractional shuffle drop;
+    // negative or zero baseline R^2 can never be classified as `Temporal`.
+    let shuffle_drop = if r2_w1 > 1e-12 {
         1.0 - (r2_w_sh / r2_w1)
     } else {
         0.0
     };
 
-    let reading = if rho_stride >= stride_band.0
+    let reading = if r2_w1 > 1e-12
+        && rho_stride >= stride_band.0
         && rho_stride <= stride_band.1
         && shuffle_drop >= min_shuffle_drop
     {
@@ -1858,6 +1922,14 @@ pub fn evaluate_yaw_equivariance_t1_heldout(
         });
     }
 
+    if z_nom_test.data.iter().any(|v| !v.is_finite())
+        || z_yaw_test.data.iter().any(|v| !v.is_finite())
+    {
+        return Err(WorldModelError::ProbeInput {
+            detail: "T1 held-out test matrices must be finite".to_owned(),
+        });
+    }
+
     // 1. Diagnostic unprojected fit on train (logged only, NEVER used for verdict).
     // `fit_procrustes_intertwiner` expects N x d row-stacked matrices and returns d x d `r_flip`
     // such that `r_flip * z_col ≈ z_yaw_col`.
@@ -1942,6 +2014,11 @@ pub fn evaluate_yaw_equivariance_t1_heldout(
         })?;
     let denom_te = p_yaw_te.frobenius_norm().max(1e-12);
     let held_out_res = diff_te.frobenius_norm() / denom_te;
+    if !unproj_train_res.is_finite() || !unproj_test_res.is_finite() || !held_out_res.is_finite() {
+        return Err(WorldModelError::ProbeInput {
+            detail: "T1 held-out equivariance residual overflowed to non-finite value".to_owned(),
+        });
+    }
 
     let verdict = if held_out_res < 0.05 {
         TailHypothesisVerdict::Promote
@@ -1984,20 +2061,22 @@ pub fn parse_frozen_probe_protocol(bytes: &[u8]) -> Result<FrozenProbeProtocol, 
     let text = std::str::from_utf8(bytes).map_err(|e| WorldModelError::ManifestCorrupt {
         detail: format!("protocol file is not UTF-8: {e}"),
     })?;
+    let normalized = text.replace("\r\n", "\n");
     let start_marker = "```toml\n";
-    let start = text
+    let start = normalized
         .find(start_marker)
         .ok_or_else(|| WorldModelError::ManifestCorrupt {
             detail: "protocol file missing fenced ```toml block".to_owned(),
         })?
         + start_marker.len();
-    let end = text[start..]
-        .find("\n```")
-        .ok_or_else(|| WorldModelError::ManifestCorrupt {
-            detail: "protocol file unterminated ```toml block".to_owned(),
-        })?
-        + start;
-    let tbl = toml::parse(&text.as_bytes()[start..end]).map_err(|e| {
+    let end =
+        normalized[start..]
+            .find("\n```")
+            .ok_or_else(|| WorldModelError::ManifestCorrupt {
+                detail: "protocol file unterminated ```toml block".to_owned(),
+            })?
+            + start;
+    let tbl = toml::parse(&normalized.as_bytes()[start..end]).map_err(|e| {
         WorldModelError::ManifestCorrupt {
             detail: format!("invalid protocol TOML block: {e}"),
         }
@@ -2020,12 +2099,25 @@ pub fn parse_frozen_probe_protocol(bytes: &[u8]) -> Result<FrozenProbeProtocol, 
     };
     let get_dec = |k: &str| -> Result<f64, WorldModelError> {
         let s = get_str(k)?;
-        s.parse::<f64>()
+        let parsed = s
+            .parse::<f64>()
             .map_err(|e| WorldModelError::ManifestCorrupt {
                 detail: format!("protocol invalid decimal `{k}`: {e}"),
-            })
+            })?;
+        if !parsed.is_finite() {
+            return Err(WorldModelError::ManifestCorrupt {
+                detail: format!("protocol decimal `{k}` must be finite"),
+            });
+        }
+        Ok(parsed)
     };
 
+    let schema = get_str("schema")?;
+    if schema != "frob.wm.probe-protocol/1" {
+        return Err(WorldModelError::ManifestCorrupt {
+            detail: format!("expected protocol schema `frob.wm.probe-protocol/1`, got `{schema}`"),
+        });
+    }
     let pilot_id = get_str("pilot_id")?;
     let split_by = GroupSplitKey::parse(&get_str("split_by")?)?;
     let timing_spec = LabelTimingSpec::parse(
@@ -2043,25 +2135,41 @@ pub fn parse_frozen_probe_protocol(bytes: &[u8]) -> Result<FrozenProbeProtocol, 
     };
     let mut alphas = Vec::with_capacity(alphas_raw.len());
     for sp in alphas_raw {
-        match &sp.value {
+        let a = match &sp.value {
             toml::Value::Str(s) => {
-                let a: f64 = s.parse().map_err(|e| WorldModelError::ManifestCorrupt {
-                    detail: format!("invalid alpha `{s}`: {e}"),
-                })?;
-                alphas.push(a);
+                s.parse::<f64>()
+                    .map_err(|e| WorldModelError::ManifestCorrupt {
+                        detail: format!("invalid alpha `{s}`: {e}"),
+                    })?
             }
-            toml::Value::Int(i) => alphas.push(*i as f64),
+            toml::Value::Int(i) => *i as f64,
             _ => {
                 return Err(WorldModelError::ManifestCorrupt {
                     detail: "protocol `alphas` must be decimal strings or ints".to_owned(),
                 });
             }
+        };
+        if !a.is_finite() || a <= 0.0 {
+            return Err(WorldModelError::ManifestCorrupt {
+                detail: format!("protocol alpha must be finite and > 0, got {a}"),
+            });
         }
+        alphas.push(a);
+    }
+    if alphas.is_empty() {
+        return Err(WorldModelError::ManifestCorrupt {
+            detail: "protocol `alphas` array cannot be empty".to_owned(),
+        });
     }
     let bootstrap_b =
         usize::try_from(get_int("bootstrap_b")?).map_err(|_| WorldModelError::ManifestCorrupt {
             detail: "invalid bootstrap_b".to_owned(),
         })?;
+    if bootstrap_b == 0 {
+        return Err(WorldModelError::ManifestCorrupt {
+            detail: "protocol `bootstrap_b` must be >= 1".to_owned(),
+        });
+    }
     let bootstrap_seed = u64::try_from(get_int("bootstrap_seed")?).map_err(|_| {
         WorldModelError::ManifestCorrupt {
             detail: "invalid bootstrap_seed".to_owned(),
@@ -2073,7 +2181,17 @@ pub fn parse_frozen_probe_protocol(bytes: &[u8]) -> Result<FrozenProbeProtocol, 
         })?;
     let stride_lo = get_dec("stride_ratio_min")?;
     let stride_hi = get_dec("stride_ratio_max")?;
+    if stride_lo <= 0.0 || stride_lo > stride_hi {
+        return Err(WorldModelError::ManifestCorrupt {
+            detail: format!("invalid protocol stride band [{stride_lo}, {stride_hi}]"),
+        });
+    }
     let min_shuffle_drop = get_dec("shuffle_drop_min")?;
+    if !(0.0..=1.0).contains(&min_shuffle_drop) {
+        return Err(WorldModelError::ManifestCorrupt {
+            detail: format!("protocol shuffle_drop_min must be in [0, 1], got {min_shuffle_drop}"),
+        });
+    }
 
     Ok(FrozenProbeProtocol {
         pilot_id,
@@ -2707,5 +2825,70 @@ mod tests {
         .unwrap();
         assert_eq!(rep_ok.verdict, TailHypothesisVerdict::Promote);
         assert!(rep_ok.normalized_residual < 1e-10);
+
+        // 3) Non-finite Matrix input, non-finite yaw_delta_deg, and overflowing held-out test
+        // matrices must be refused instead of returning a NaN verdict.
+        assert!(Matrix::from_vec(2, 2, vec![1.0, f64::NAN, 0.0, 1.0]).is_err());
+        let ok_te = Matrix::from_vec(2, 2, vec![1.0, 0.0, 0.0, 1.0]).unwrap();
+        assert!(
+            evaluate_yaw_equivariance_t1_heldout(
+                "pool",
+                f64::NAN,
+                &p_nom_tr,
+                &p_yaw_tr,
+                &ok_te,
+                &ok_te
+            )
+            .is_err()
+        );
+        let huge_te = Matrix::from_vec(2, 2, vec![1e200, 0.0, 0.0, 1e200]).unwrap();
+        assert!(
+            evaluate_yaw_equivariance_t1_heldout(
+                "pool", 5.0, &p_nom_tr, &p_yaw_tr, &ok_te, &huge_te
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn probe_metamorphic_negative_r2_never_classifies_temporal_and_layer_mismatch_rejected() {
+        // Negative baseline R^2 (worse than mean) must NEVER classify as Temporal even if stride=2.
+        let val_y = vec![1.0, 2.0, 3.0, 4.0];
+        let test_y = vec![1.0, 2.0, 3.0, 4.0];
+        let bad_w1 = vec![10.0, -5.0, 20.0, -10.0];
+        let bad_w2 = vec![20.0, -10.0, 40.0, -20.0];
+        let bad_sh = vec![2.5, 2.5, 2.5, 2.5];
+        let rep = evaluate_temporal_metamorphic(
+            &val_y,
+            &val_y,
+            &test_y,
+            &bad_w1,
+            &bad_w2,
+            &bad_sh,
+            0.5,
+            100.0,
+            (1.5, 2.5),
+            0.5,
+        )
+        .unwrap();
+        assert!(rep.r2_w1 < 0.0);
+        assert_ne!(rep.reading, TemporalMetamorphicReading::Temporal);
+
+        // Mismatched layer prediction length returns Err instead of panicking.
+        let mut bases = BTreeMap::new();
+        bases.insert("b0".to_owned(), vec![1.0, 2.0]);
+        assert!(
+            select_validation_layer_and_simultaneous_ci(
+                &["l0".to_owned()],
+                &[0.5],
+                &["g0".to_owned(), "g1".to_owned()],
+                &[1.0, 2.0],
+                &[vec![1.0]], // wrong length!
+                &bases,
+                50,
+                42,
+            )
+            .is_err()
+        );
     }
 }

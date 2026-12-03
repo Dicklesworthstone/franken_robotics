@@ -19,7 +19,9 @@ use frob_core::json::{Limits, admit};
 use frob_weights::{WeightId, domain_hash_hex};
 
 use crate::WorldModelError;
-use crate::license::{DatasetScope, WmMark, enforce_privacy_quarantine, redact_private_metadata};
+use crate::license::{
+    DatasetScope, WmMark, enforce_privacy_quarantine, looks_like_host_path, redact_private_metadata,
+};
 use crate::physics_audit::PhysicsLawfulnessScore;
 use crate::probe::{LatentProbeReport, YawEquivarianceReport};
 
@@ -99,7 +101,7 @@ pub fn build_partner_audit_bundle_with_options(
     let bundle_mark = WmMark::from_scope_and_licence(&input.dataset_scope, Some(&input.license_id));
 
     // Door-order check #2: privacy content screen (`FROB-REF-518`).
-    let clean_meta = if input.dataset_scope.is_private() {
+    let (clean_meta, clean_controls, clean_lineage_notes) = if input.dataset_scope.is_private() {
         if input.contains_raw_frames {
             return Err(WorldModelError::PrivacyFrameLeak {
                 pointer: "/export/raw_frames".to_owned(),
@@ -113,17 +115,51 @@ pub fn build_partner_audit_bundle_with_options(
             });
         }
         if input.redact_private {
-            redact_private_metadata(&input.metadata)
+            let red_ctrl = redact_private_metadata(&opts.controls);
+            let red_notes = opts
+                .lineage_notes
+                .iter()
+                .map(|n| {
+                    if looks_like_host_path(n) {
+                        let d_hex = domain_hash_hex("frob.wm.redacted_path/1", n.as_bytes());
+                        format!("<redacted:b3:{}>", &d_hex[..16])
+                    } else {
+                        n.clone()
+                    }
+                })
+                .collect();
+            (
+                redact_private_metadata(&input.metadata),
+                red_ctrl,
+                red_notes,
+            )
         } else {
             enforce_privacy_quarantine(
                 &input.dataset_scope,
                 &input.metadata,
                 input.contains_raw_frames,
             )?;
-            input.metadata.clone()
+            enforce_privacy_quarantine(&input.dataset_scope, &opts.controls, false)?;
+            for (idx, note) in opts.lineage_notes.iter().enumerate() {
+                if looks_like_host_path(note) {
+                    return Err(WorldModelError::PrivacyFrameLeak {
+                        pointer: format!("/export/lineage_notes/{idx}"),
+                        category: "private-host-path".to_owned(),
+                    });
+                }
+            }
+            (
+                input.metadata.clone(),
+                opts.controls.clone(),
+                opts.lineage_notes.clone(),
+            )
         }
     } else {
-        input.metadata.clone()
+        (
+            input.metadata.clone(),
+            opts.controls.clone(),
+            opts.lineage_notes.clone(),
+        )
     };
 
     let total_scenarios = input.physics_scores.len();
@@ -251,14 +287,12 @@ pub fn build_partner_audit_bundle_with_options(
         .map(|(k, v)| format!("\"{}\":\"{}\"", esc(k), esc(v)))
         .collect();
 
-    let controls_json: Vec<String> = opts
-        .controls
+    let controls_json: Vec<String> = clean_controls
         .iter()
         .map(|(k, v)| format!("\"{}\":\"{}\"", esc(k), esc(v)))
         .collect();
 
-    let lineage_json: Vec<String> = opts
-        .lineage_notes
+    let lineage_json: Vec<String> = clean_lineage_notes
         .iter()
         .map(|n| format!("\"{}\"", esc(n)))
         .collect();
@@ -395,9 +429,31 @@ pub fn build_partner_audit_bundle_with_options(
     if let Some(t1) = &input.yaw_t1_report {
         md.push_str("## Tail Hypothesis T1 (Local Yaw Equivariance)\n\n");
         md.push_str(&format!(
-            "- Layer `{}` at `{:.1} deg`: normalized Procrustes residual = **{:.4}** (`{:?}`)\n",
+            "- Layer `{}` at `{:.1} deg`: normalized Procrustes residual = **{:.4}** (`{:?}`)\n\n",
             t1.layer_name, t1.yaw_delta_deg, t1.normalized_residual, t1.verdict
         ));
+    }
+
+    if opts.pilot.is_some() || !clean_controls.is_empty() {
+        md.push_str("## Pilot Pre-Registration & Controls\n\n");
+        if let Some(p) = &opts.pilot {
+            md.push_str(&format!(
+                "- **Pilot:** `{}` (`{}`) — verdict: `{}`\n",
+                p.id, p.protocol_blake3, p.verdict
+            ));
+        }
+        for (k, v) in &clean_controls {
+            md.push_str(&format!("- **{k}:** `{v}`\n"));
+        }
+        md.push('\n');
+    }
+
+    if !clean_lineage_notes.is_empty() {
+        md.push_str("## Lineage Notes\n\n");
+        for note in &clean_lineage_notes {
+            md.push_str(&format!("- {note}\n"));
+        }
+        md.push('\n');
     }
 
     Ok(ExportedAuditBundle {

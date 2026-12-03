@@ -29,16 +29,16 @@ use frob_worldmodel::refine::{HeadRefineRequest, run_decode_check, run_head_refi
 use frob_worldmodel::{
     CandidateTrajectory, DEFAULT_ADMITTED_LICENSES, DEFAULT_RIDGE_ALPHAS, DatasetScope,
     ExportDoorOptions, ExportPilotSummary, FrameWindowInput, FrameWindowSpec, GroupSplitKey,
-    GroupedProbeSample, LabelTimingSpec, LatentProbeReport, MAX_ARRAY_BYTES, PadPolicy,
-    PartnerAuditBundleInput, PhysicsLawfulnessScore, ProbeSample, RenderAssetRecord,
+    GroupedProbeSample, LabelTimingSpec, LatentProbeReport, MAX_ARRAY_BYTES, MAX_MANIFEST_BYTES,
+    PadPolicy, PartnerAuditBundleInput, PhysicsLawfulnessScore, ProbeSample, RenderAssetRecord,
     RenderFrameLabel, RenderSetRecord, RendererIdentity, STANDARD_GRAVITY_MPS2,
     SubprocessWorkerConfig, SubprocessWorldModel, SyntheticMockWorldModel,
     TemporalMetamorphicReading, TrajectoryPoint, VehicleKinematics, WmDeterminism,
     WorldModelBackend, WorldModelError, audit_trajectory, build_partner_audit_bundle_with_options,
     check_renderset, evaluate_suite, evaluate_temporal_metamorphic, fit_clip_grouped_ridge,
     fit_grouped_ridge, load_and_verify_bundle, load_scenario_suite, parse_frozen_probe_protocol,
-    split_grouped_samples, split_samples_by_clip, validate_target_for_scope,
-    verify_describe_handshake, write_bundle_to_dir,
+    parse_world_model_manifest_toml, split_grouped_samples, split_samples_by_clip,
+    validate_target_for_scope, verify_describe_handshake, write_bundle_to_dir,
 };
 
 use crate::dispatch::{
@@ -756,45 +756,57 @@ fn audit_physics(
                 Some("zoo-ackermann") => VehicleKinematics::zoo_ackermann(),
                 _ => VehicleKinematics::passenger_car(),
             };
-            let pts: Vec<TrajectoryPoint> =
-                if let Some(xy_arr) = item.get("points_xy").and_then(Tree::as_array) {
-                    let mut v = Vec::with_capacity(xy_arr.len());
-                    for (step, p) in xy_arr.iter().enumerate() {
-                        let pair = p
-                            .as_array()
-                            .filter(|a| a.len() == 2)
-                            .ok_or_else(|| bad_arg("clips", "points_xy entry must be [x, y]"))?;
-                        let x_m = pair[0]
-                            .as_f64()
-                            .filter(|f| f.is_finite())
-                            .ok_or_else(|| bad_arg("clips", "non-finite x in points_xy"))?;
-                        let y_m = pair[1]
-                            .as_f64()
-                            .filter(|f| f.is_finite())
-                            .ok_or_else(|| bad_arg("clips", "non-finite y in points_xy"))?;
-                        v.push(TrajectoryPoint {
-                            x_m,
-                            y_m,
-                            t_s: (step as f64) * dt_s,
-                        });
-                    }
-                    v
-                } else if let Some(p_arr) = item.get("points").and_then(Tree::as_array) {
-                    let mut v = Vec::with_capacity(p_arr.len());
-                    for p in p_arr {
-                        v.push(TrajectoryPoint {
-                            x_m: opt_finite_f64(p, "x_m", 0.0)?,
-                            y_m: opt_finite_f64(p, "y_m", 0.0)?,
-                            t_s: opt_finite_f64(p, "t_s", 0.0)?,
-                        });
-                    }
-                    v
-                } else {
-                    return Err(bad_arg(
-                        "clips",
-                        "trajectory entry missing `points_xy` or `points`",
-                    ));
-                };
+            let pts: Vec<TrajectoryPoint> = if let Some(xy_arr) =
+                item.get("points_xy").and_then(Tree::as_array)
+            {
+                let mut v = Vec::with_capacity(xy_arr.len());
+                for (step, p) in xy_arr.iter().enumerate() {
+                    let pair = p
+                        .as_array()
+                        .filter(|a| a.len() == 2)
+                        .ok_or_else(|| bad_arg("clips", "points_xy entry must be [x, y]"))?;
+                    let x_m = pair[0]
+                        .as_f64()
+                        .filter(|f| f.is_finite())
+                        .ok_or_else(|| bad_arg("clips", "non-finite x in points_xy"))?;
+                    let y_m = pair[1]
+                        .as_f64()
+                        .filter(|f| f.is_finite())
+                        .ok_or_else(|| bad_arg("clips", "non-finite y in points_xy"))?;
+                    v.push(TrajectoryPoint {
+                        x_m,
+                        y_m,
+                        t_s: (step as f64) * dt_s,
+                    });
+                }
+                v
+            } else if let Some(p_arr) = item.get("points").and_then(Tree::as_array) {
+                let mut v = Vec::with_capacity(p_arr.len());
+                for p in p_arr {
+                    let x_m = p
+                        .get("x_m")
+                        .and_then(Tree::as_f64)
+                        .filter(|f| f.is_finite())
+                        .ok_or_else(|| bad_arg("clips", "trajectory point missing finite `x_m`"))?;
+                    let y_m = p
+                        .get("y_m")
+                        .and_then(Tree::as_f64)
+                        .filter(|f| f.is_finite())
+                        .ok_or_else(|| bad_arg("clips", "trajectory point missing finite `y_m`"))?;
+                    let t_s = p
+                        .get("t_s")
+                        .and_then(Tree::as_f64)
+                        .filter(|f| f.is_finite())
+                        .ok_or_else(|| bad_arg("clips", "trajectory point missing finite `t_s`"))?;
+                    v.push(TrajectoryPoint { x_m, y_m, t_s });
+                }
+                v
+            } else {
+                return Err(bad_arg(
+                    "clips",
+                    "trajectory entry missing `points_xy` or `points`",
+                ));
+            };
             let score = audit_trajectory(&id, &pts, &vehicle, item_mu, STANDARD_GRAVITY_MPS2)
                 .map_err(wm_fault)?;
             out.push((id, score));
@@ -946,6 +958,61 @@ fn probe_latent(
         .and_then(Tree::as_str)
         .ok_or_else(|| bad_arg("cache", "missing probe dataset path"))?;
     let doc = load_json_tree(cache_path, "cache")?;
+
+    // When `model` points to a bundle directory with a sectioned `model_manifest.toml`,
+    // enforce UWM-01 §2 / UWM-02 release-fact pre-flight checks BEFORE running the probe.
+    let loaded_manifest = {
+        let man_path = Path::new(model).join("model_manifest.toml");
+        if Path::new(model).is_dir() && man_path.is_file() {
+            let meta = fs::symlink_metadata(&man_path).map_err(|e| {
+                wm_fault(WorldModelError::ManifestCorrupt {
+                    detail: format!("cannot stat model_manifest.toml: {e}"),
+                })
+            })?;
+            if meta.file_type().is_symlink()
+                || !meta.file_type().is_file()
+                || meta.len() > MAX_MANIFEST_BYTES as u64
+            {
+                return Err(wm_fault(WorldModelError::ManifestCorrupt {
+                    detail: "model_manifest.toml must be a regular file within size cap".to_owned(),
+                }));
+            }
+            let bytes = fs::read(&man_path).map_err(|e| {
+                wm_fault(WorldModelError::ManifestCorrupt {
+                    detail: format!("cannot read model_manifest.toml: {e}"),
+                })
+            })?;
+            Some(parse_world_model_manifest_toml(&bytes).map_err(wm_fault)?)
+        } else {
+            None
+        }
+    };
+    if let Some(ref man) = loaded_manifest
+        && !man.release_facts.sources.is_empty()
+    {
+        match mode {
+            "causal" => man
+                .release_facts
+                .require_for_verb("wm.probe-latent:causal", true)
+                .map_err(wm_fault)?,
+            "decode" => {
+                let want_rand = req
+                    .args
+                    .get("controls")
+                    .and_then(Tree::as_str)
+                    .is_some_and(|c| c.split(',').any(|tok| tok.trim() == "random-init"));
+                let verb_key = if want_rand {
+                    "wm.probe-latent:random-init"
+                } else {
+                    "wm.probe-latent"
+                };
+                man.release_facts
+                    .require_for_verb(verb_key, true)
+                    .map_err(wm_fault)?;
+            }
+            _ => {}
+        }
+    }
 
     if mode == "causal" {
         let latents = parse_f64_2d(&doc, "latents")?;
@@ -1186,12 +1253,25 @@ fn probe_latent(
         .as_ref()
         .map_or(DEFAULT_RIDGE_ALPHAS, |p| p.alphas.as_slice());
 
+    let exclude_examples = loaded_manifest.as_ref().is_some_and(|m| {
+        !m.release_facts.sources.is_empty() && m.release_facts.example_clips_excluded_from_heldout()
+    });
     let rep = if let (Some(tr_arr), Some(te_arr)) = (
         doc.get("train_samples").and_then(Tree::as_array),
         doc.get("test_samples").and_then(Tree::as_array),
     ) {
-        let train = parse_grouped_probe_samples(tr_arr)?;
-        let test = parse_grouped_probe_samples(te_arr)?;
+        let mut train = parse_grouped_probe_samples(tr_arr)?;
+        let mut test = parse_grouped_probe_samples(te_arr)?;
+        if exclude_examples {
+            train.retain(|s| !s.is_released_example_clip);
+            test.retain(|s| !s.is_released_example_clip);
+            if train.is_empty() || test.is_empty() {
+                return Err(wm_fault(WorldModelError::ProbeInput {
+                    detail: "not-run: no-held-out-clips (manifest excludes released example clips)"
+                        .to_owned(),
+                }));
+            }
+        }
         fit_grouped_ridge(
             layer,
             variable,
@@ -1211,9 +1291,20 @@ fn probe_latent(
             item.get("drive_id").is_some()
                 || item.get("device_id").is_some()
                 || item.get("geo_cell_id").is_some()
+                || item.get("is_released_example_clip").is_some()
         });
-        if has_group_fields && split_key != GroupSplitKey::Clip {
-            let grouped = parse_grouped_probe_samples(raw_samples)?;
+        if has_group_fields && (split_key != GroupSplitKey::Clip || exclude_examples) {
+            let mut grouped = parse_grouped_probe_samples(raw_samples)?;
+            if exclude_examples {
+                grouped.retain(|s| !s.is_released_example_clip);
+                if grouped.is_empty() {
+                    return Err(wm_fault(WorldModelError::ProbeInput {
+                        detail:
+                            "not-run: no-held-out-clips (manifest excludes released example clips)"
+                                .to_owned(),
+                    }));
+                }
+            }
             let (train, test) =
                 split_grouped_samples(&grouped, split_key, 0.25).map_err(wm_fault)?;
             fit_grouped_ridge(

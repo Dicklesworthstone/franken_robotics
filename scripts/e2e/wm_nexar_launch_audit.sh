@@ -265,6 +265,10 @@ def setup_fixtures(work: Path, proto_b3: str) -> None:
     }
     (work / "audit_private.json").write_text(json.dumps(base_audit, sort_keys=True), encoding="utf-8")
 
+    derived_leak = dict(base_audit)
+    derived_leak["contains_derived_tensors"] = True
+    (work / "audit_private_derived.json").write_text(json.dumps(derived_leak, sort_keys=True), encoding="utf-8")
+
     bad_door = dict(base_audit)
     bad_door["execution_authorized"] = True
     bad_door["contains_raw_frames"] = True
@@ -300,7 +304,11 @@ def main():
         assert "private:dashcam" in audit_json["mark"]["private_namespaces"]
         assert audit_json["pilot"]["id"] == "PILOT-WMPROBE-01"
         assert "0.11" not in (out_dir / "audit.json").read_text(encoding="utf-8")
-        assert (out_dir / "REPORT.md").is_file()
+        report_md = (out_dir / "REPORT.md").read_text(encoding="utf-8")
+        assert "## Pilot Pre-Registration & Controls" in report_md, report_md
+        assert "PILOT-WMPROBE-01" in report_md, report_md
+        assert "## Lineage Notes" in report_md, report_md
+        assert "0.11" not in report_md, report_md
         assert (out_dir / "manifest.b3").is_file()
         print("EXPORT_OK")
     else:
@@ -356,10 +364,10 @@ if e2e_plant "context-backend"; then
 fi
 
 if e2e_plant "private-tensor"; then
-  e2e_step "plant_private_tensor" "Plant unredacted private-derived-tensor export without --redact-private"
+  e2e_step "plant_private_tensor" "Plant private-derived-tensor export even with --redact-private (must refuse FROB-REF-518)"
   e2e_cmd --name "wm_export_private-tensor" -- \
     "${FROB_BIN}" wm export-audit "${MODEL_DIR}" \
-    --audit "${WORK}/audit_private.json" --out "${WORK}/out_plant_priv" \
+    --audit "${WORK}/audit_private_derived.json" --out "${WORK}/out_plant_priv" --redact-private \
     --key wm02-plant-priv --json
   e2e_assert_eq "wm_export_private-tensor_exit_zero" "${E2E_LAST_EXIT}" "0"
   exit 0
@@ -452,6 +460,11 @@ e2e_expect_refusal "FROB-REF-518" 3 -- \
   "${FROB_BIN}" wm export-audit "${MODEL_DIR}" \
   --audit "${WORK}/audit_private.json" --out "${WORK}/out_unredacted" \
   --key wm02-exp-ref-518 --json
+
+e2e_expect_refusal "FROB-REF-518" 3 -- \
+  "${FROB_BIN}" wm export-audit "${MODEL_DIR}" \
+  --audit "${WORK}/audit_private_derived.json" --out "${WORK}/out_derived_leak" --redact-private \
+  --key wm02-exp-ref-518-derived --json
 
 e2e_expect_refusal "FROB-REF-512" 3 -- \
   "${FROB_BIN}" wm export-audit "${MODEL_DIR}" \

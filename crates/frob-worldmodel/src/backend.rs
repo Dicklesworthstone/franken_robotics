@@ -8,7 +8,7 @@
 //!
 //! Determinism D0 (synthetic) / D2 (Track-A subprocess); zero `unsafe`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use frob_core::canon::CanonWriter;
 use frob_core::id::BlobHasher;
-use frob_core::json::{Admitted, Limits, admit};
+use frob_core::json::{Admitted, Json, Limits, admit};
 use frob_weights::{WeightId, domain_hash_hex};
 
 use crate::WorldModelError;
@@ -1319,7 +1319,48 @@ pub fn validate_ipc_job_request(req_bytes: &[u8]) -> Result<(), WorldModelError>
             }
         }
     }
-    // Check string values inside params never carry host paths or URL schemes.
+    // Recursively check all keys and string values inside params (including nested arrays like
+    // `tap_layers` and nested objects like `edit`) never carry host paths, traversal, or URLs.
+    fn check_param_value(pk: &str, v: &Json<'_>) -> Result<(), WorldModelError> {
+        if let Some(s) = v.as_str() {
+            if s.contains("://")
+                || s.starts_with('/')
+                || s.contains('/')
+                || s.contains('\\')
+                || s.contains("..")
+                || s.contains('=')
+                || s.contains('\0')
+                || crate::license::looks_like_host_path(s)
+            {
+                return Err(WorldModelError::WorkerFault {
+                    detail: format!("worker param `{pk}` contains forbidden path/URL/env syntax"),
+                });
+            }
+            return Ok(());
+        }
+        if let Some(arr) = v.as_array() {
+            for item in arr {
+                check_param_value(pk, item)?;
+            }
+            return Ok(());
+        }
+        if let Some(obj) = v.as_object() {
+            for member in obj {
+                let mk = member.name.as_str();
+                if matches!(
+                    mk,
+                    "cmd" | "command" | "env" | "shell" | "script" | "url" | "path" | "host_path"
+                ) {
+                    return Err(WorldModelError::WorkerFault {
+                        detail: format!("forbidden nested worker param `{mk}`"),
+                    });
+                }
+                check_param_value(mk, &member.value)?;
+            }
+        }
+        Ok(())
+    }
+
     if let Some(params) = root.get("params").and_then(|v| v.as_object()) {
         for member in params {
             let pk = member.name.as_str();
@@ -1332,13 +1373,7 @@ pub fn validate_ipc_job_request(req_bytes: &[u8]) -> Result<(), WorldModelError>
                     detail: format!("forbidden worker param `{pk}`"),
                 });
             }
-            if let Some(s) = pv.as_str()
-                && (s.contains("://") || s.starts_with('/') || s.contains('='))
-            {
-                return Err(WorldModelError::WorkerFault {
-                    detail: format!("worker param `{pk}` contains forbidden path/URL/env syntax"),
-                });
-            }
+            check_param_value(pk, pv)?;
         }
     }
     Ok(())
@@ -1919,8 +1954,8 @@ impl SubprocessWorldModel {
 
         if let Some((cached_json, bundle, cached_mark)) =
             self.cache.get_with_mark(&key_hex, tap_layers)?
+            && let Ok(parsed) = parse_ipc_rich_outputs(cached_json.as_bytes(), dt_s)
         {
-            let parsed = parse_ipc_rich_outputs(cached_json.as_bytes(), dt_s)?;
             let mark = cached_mark.unwrap_or_else(|| {
                 WmMark::join(&[model_mark, &WmMark::from_scope_and_licence(scope, None)])
             });
@@ -2114,11 +2149,13 @@ fn peek_npy_first_dim(bytes: &[u8]) -> Option<usize> {
         return None;
     }
     let hdr = std::str::from_utf8(&bytes[start..start + hdr_len]).ok()?;
-    let idx = hdr.find("'shape'")?;
+    let idx = hdr.find("'shape'").or_else(|| hdr.find("\"shape\""))?;
     let rest = &hdr[idx + 7..];
-    let open = rest.find('(')?;
-    let close = rest[open + 1..].find(')')?;
-    let inside = rest[open + 1..open + 1 + close].trim();
+    let colon = rest.find(':')?;
+    let after = rest[colon + 1..].trim_start();
+    let open = after.find('(').filter(|&i| i == 0)?;
+    let close = after[open + 1..].find(')')?;
+    let inside = after[open + 1..open + 1 + close].trim();
     let first = inside.split(',').next()?.trim();
     if first.is_empty() {
         return None;
@@ -2154,6 +2191,7 @@ fn verify_and_read_serve_outputs(
             detail: "frob.wm.ipc/1 response missing `outputs` list".to_owned(),
         })?;
     let mut declared: BTreeMap<String, (u64, String)> = BTreeMap::new();
+    let mut seen_folded: BTreeSet<String> = BTreeSet::new();
     let mut sum_bytes: u64 = 0;
     for entry in outputs_arr {
         let name = entry.get("name").and_then(|v| v.as_str()).ok_or_else(|| {
@@ -2164,6 +2202,11 @@ fn verify_and_read_serve_outputs(
         if !is_safe_scratch_name(name, 128) {
             return Err(WorldModelError::WorkerFault {
                 detail: format!("unsafe worker output file name `{name}`"),
+            });
+        }
+        if !seen_folded.insert(name.to_ascii_lowercase()) {
+            return Err(WorldModelError::WorkerFault {
+                detail: format!("duplicate or case-colliding worker output name `{name}`"),
             });
         }
         let b3 = entry
@@ -2285,8 +2328,18 @@ fn verify_and_read_serve_outputs(
 
     let mut layers = BTreeMap::new();
     for layer in tap_layers {
-        let expected_name = format!("{job_id}.{}.npy", layer.replace('/', "_"));
-        let leaf_name = format!("{}.npy", layer.replace('/', "_"));
+        let safe_stem: String = layer
+            .chars()
+            .map(|ch| {
+                if ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.') {
+                    ch
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let expected_name = format!("{job_id}.{safe_stem}.npy");
+        let leaf_name = format!("{safe_stem}.npy");
         if let Some((decl_sz, decl_b3)) = declared.get(&expected_name) {
             let bytes = read_verified_file(&expected_name, *decl_sz, decl_b3)?;
             let arr = NpyArray::decode_npy(&bytes).map_err(|e| WorldModelError::WorkerFault {
@@ -2700,10 +2753,24 @@ mod tests {
             assert!(!text.contains("/tmp/"));
             assert!(!text.contains("/Users/"));
         }
-        // Host path in request is refused with FROB-REF-513.
+        // Host path in inputs OR nested params.tap_layers is refused with FROB-REF-513.
         let bad = br#"{"inputs":[{"blake3":"0000000000000000000000000000000000000000000000000000000000000000","name":"/etc/passwd"}],"job":"infer","job_id":"j1","output_quota_bytes":1024,"params":{},"schema":"frob.wm.ipc/1"}"#;
         let err = validate_ipc_job_request(bad).unwrap_err();
         assert_eq!(err.refusal_code(), "FROB-REF-513");
+
+        let bad_tap = build_ipc_job_request(
+            IpcJobKind::Infer,
+            "job_hp",
+            &[("frames.npy", b3.as_str())],
+            42,
+            &["/etc/passwd".to_owned()],
+            "pretrained",
+            0,
+            true,
+            DEFAULT_OUTPUT_QUOTA_BYTES,
+        )
+        .unwrap_err();
+        assert_eq!(bad_tap.refusal_code(), "FROB-REF-513");
     }
 
     #[test]

@@ -419,8 +419,13 @@ const ZIP64_EOCD_MAGIC: u32 = 0x0606_4b50;
 const ZIP64_LOCATOR_MAGIC: u32 = 0x0706_4b50;
 
 fn read_u16_le(bytes: &[u8], off: usize) -> Result<u16, WorldModelError> {
+    let end = off
+        .checked_add(2)
+        .ok_or_else(|| WorldModelError::WorkerFault {
+            detail: "truncated .npz u16 field".to_owned(),
+        })?;
     let slice = bytes
-        .get(off..off + 2)
+        .get(off..end)
         .ok_or_else(|| WorldModelError::WorkerFault {
             detail: "truncated .npz u16 field".to_owned(),
         })?;
@@ -428,8 +433,13 @@ fn read_u16_le(bytes: &[u8], off: usize) -> Result<u16, WorldModelError> {
 }
 
 fn read_u32_le(bytes: &[u8], off: usize) -> Result<u32, WorldModelError> {
+    let end = off
+        .checked_add(4)
+        .ok_or_else(|| WorldModelError::WorkerFault {
+            detail: "truncated .npz u32 field".to_owned(),
+        })?;
     let slice = bytes
-        .get(off..off + 4)
+        .get(off..end)
         .ok_or_else(|| WorldModelError::WorkerFault {
             detail: "truncated .npz u32 field".to_owned(),
         })?;
@@ -437,8 +447,13 @@ fn read_u32_le(bytes: &[u8], off: usize) -> Result<u32, WorldModelError> {
 }
 
 fn read_u64_le(bytes: &[u8], off: usize) -> Result<u64, WorldModelError> {
+    let end = off
+        .checked_add(8)
+        .ok_or_else(|| WorldModelError::WorkerFault {
+            detail: "truncated .npz u64 field".to_owned(),
+        })?;
     let slice = bytes
-        .get(off..off + 8)
+        .get(off..end)
         .ok_or_else(|| WorldModelError::WorkerFault {
             detail: "truncated .npz u64 field".to_owned(),
         })?;
@@ -506,16 +521,23 @@ fn resolve_zip64_extra(
     }
 
     let mut pos = 0usize;
-    while pos + 4 <= extra.len() {
+    while let Some(hdr_end) = pos.checked_add(4)
+        && hdr_end <= extra.len()
+    {
         let header_id = u16::from_le_bytes([extra[pos], extra[pos + 1]]);
         let data_len = u16::from_le_bytes([extra[pos + 2], extra[pos + 3]]) as usize;
-        pos += 4;
-        let Some(field) = extra.get(pos..pos + data_len) else {
+        pos = hdr_end;
+        let Some(field_end) = pos.checked_add(data_len) else {
+            return Err(WorldModelError::WorkerFault {
+                detail: "overflowing ZIP64 extra field length in .npz".to_owned(),
+            });
+        };
+        let Some(field) = extra.get(pos..field_end) else {
             return Err(WorldModelError::WorkerFault {
                 detail: "truncated ZIP64 extra field in .npz".to_owned(),
             });
         };
-        pos += data_len;
+        pos = field_end;
         if header_id == 0x0001 {
             let mut fpos = 0usize;
             if need_uncomp {
@@ -603,9 +625,13 @@ pub fn decode_npz_with_limits(
         let z64_off_usize = usize::try_from(z64_off).map_err(|_| WorldModelError::WorkerFault {
             detail: "ZIP64 EOCD offset overflows usize".to_owned(),
         })?;
-        if z64_off_usize + 56 > eocd_pos - 20
-            || read_u32_le(bytes, z64_off_usize)? != ZIP64_EOCD_MAGIC
-        {
+        let z64_end =
+            z64_off_usize
+                .checked_add(56)
+                .ok_or_else(|| WorldModelError::WorkerFault {
+                    detail: "ZIP64 EOCD end offset overflows usize".to_owned(),
+                })?;
+        if z64_end > eocd_pos - 20 || read_u32_le(bytes, z64_off_usize)? != ZIP64_EOCD_MAGIC {
             return Err(WorldModelError::WorkerFault {
                 detail: "invalid ZIP64 End of Central Directory record in .npz".to_owned(),
             });
@@ -646,7 +672,12 @@ pub fn decode_npz_with_limits(
     let mut total_uncompressed: u64 = 0;
     let mut pos = cd_start;
     for _ in 0..total_entries {
-        if pos + 46 > cd_end || read_u32_le(bytes, pos)? != ZIP_CD_MAGIC {
+        let name_start = pos
+            .checked_add(46)
+            .ok_or_else(|| WorldModelError::WorkerFault {
+                detail: "central directory offset overflow in .npz".to_owned(),
+            })?;
+        if name_start > cd_end || read_u32_le(bytes, pos)? != ZIP_CD_MAGIC {
             return Err(WorldModelError::WorkerFault {
                 detail: "corrupt central directory header in .npz".to_owned(),
             });
@@ -673,10 +704,24 @@ pub fn decode_npz_with_limits(
         let comment_len = read_u16_le(bytes, pos + 32)? as usize;
         let local_off32 = read_u32_le(bytes, pos + 42)?;
 
-        let name_start = pos + 46;
-        let name_end = name_start + name_len;
-        let extra_end = name_end + extra_len;
-        let next_pos = extra_end + comment_len;
+        let name_end =
+            name_start
+                .checked_add(name_len)
+                .ok_or_else(|| WorldModelError::WorkerFault {
+                    detail: "central directory name_len overflow in .npz".to_owned(),
+                })?;
+        let extra_end =
+            name_end
+                .checked_add(extra_len)
+                .ok_or_else(|| WorldModelError::WorkerFault {
+                    detail: "central directory extra_len overflow in .npz".to_owned(),
+                })?;
+        let next_pos =
+            extra_end
+                .checked_add(comment_len)
+                .ok_or_else(|| WorldModelError::WorkerFault {
+                    detail: "central directory comment_len overflow in .npz".to_owned(),
+                })?;
         if next_pos > cd_end {
             return Err(WorldModelError::WorkerFault {
                 detail: "truncated central directory variable fields in .npz".to_owned(),
@@ -752,7 +797,12 @@ pub fn decode_npz_with_limits(
         let lpos = usize::try_from(m.local_offset).map_err(|_| WorldModelError::WorkerFault {
             detail: ".npz local header offset overflow".to_owned(),
         })?;
-        if lpos + 30 > cd_start || read_u32_le(bytes, lpos)? != ZIP_LOCAL_MAGIC {
+        let lname_start = lpos
+            .checked_add(30)
+            .ok_or_else(|| WorldModelError::WorkerFault {
+                detail: ".npz local header end offset overflow".to_owned(),
+            })?;
+        if lname_start > cd_start || read_u32_le(bytes, lpos)? != ZIP_LOCAL_MAGIC {
             return Err(WorldModelError::WorkerFault {
                 detail: format!("corrupt local file header for .npz member `{}`", m.name),
             });
@@ -773,9 +823,18 @@ pub fn decode_npz_with_limits(
         let lname_len = read_u16_le(bytes, lpos + 26)? as usize;
         let lextra_len = read_u16_le(bytes, lpos + 28)? as usize;
 
-        let lname_start = lpos + 30;
-        let lname_end = lname_start + lname_len;
-        let lextra_end = lname_end + lextra_len;
+        let lname_end =
+            lname_start
+                .checked_add(lname_len)
+                .ok_or_else(|| WorldModelError::WorkerFault {
+                    detail: ".npz local header name_len overflow".to_owned(),
+                })?;
+        let lextra_end =
+            lname_end
+                .checked_add(lextra_len)
+                .ok_or_else(|| WorldModelError::WorkerFault {
+                    detail: ".npz local header extra_len overflow".to_owned(),
+                })?;
         if lextra_end > cd_start {
             return Err(WorldModelError::WorkerFault {
                 detail: format!("truncated local header fields for .npz member `{}`", m.name),
@@ -1026,17 +1085,25 @@ fn extract_py_shape(hdr: &str) -> Result<Vec<usize>, WorldModelError> {
             detail: "npy header missing `shape`".to_owned(),
         })?;
     let rest = &hdr[pos + 7..];
-    let open = rest
-        .find('(')
+    let colon = rest
+        .find(':')
         .ok_or_else(|| WorldModelError::ManifestCorrupt {
-            detail: "npy header missing `(` for shape".to_owned(),
+            detail: "npy header missing colon after `shape`".to_owned(),
         })?;
-    let close = rest[open + 1..]
+    let after = rest[colon + 1..].trim_start();
+    let open =
+        after
+            .find('(')
+            .filter(|&i| i == 0)
+            .ok_or_else(|| WorldModelError::ManifestCorrupt {
+                detail: "npy header missing `(` for shape".to_owned(),
+            })?;
+    let close = after[open + 1..]
         .find(')')
         .ok_or_else(|| WorldModelError::ManifestCorrupt {
             detail: "npy header missing `)` for shape".to_owned(),
         })?;
-    let inner = rest[open + 1..open + 1 + close].trim();
+    let inner = after[open + 1..open + 1 + close].trim();
     if inner.is_empty() {
         return Ok(Vec::new());
     }
@@ -1137,8 +1204,16 @@ impl LatentCache {
     pub fn read_mark(&self, key_hex: &str) -> Result<Option<WmMark>, WorldModelError> {
         let dir = self.entry_dir(key_hex)?;
         let mark_path = dir.join(format!("{key_hex}.mark.json"));
-        if !mark_path.is_file() {
+        let Ok(meta) = fs::symlink_metadata(&mark_path) else {
             return Ok(None);
+        };
+        if meta.file_type().is_symlink()
+            || !meta.file_type().is_file()
+            || meta.len() > crate::license::MAX_MANIFEST_BYTES as u64
+        {
+            return Err(WorldModelError::ManifestCorrupt {
+                detail: format!("invalid or oversized mark sidecar for {key_hex}"),
+            });
         }
         let bytes = fs::read(&mark_path).map_err(|e| WorldModelError::Io {
             context: format!("read mark sidecar for {key_hex}"),
@@ -1189,7 +1264,23 @@ impl LatentCache {
         let Ok(meta_json) = fs::read_to_string(&meta_path) else {
             return Ok(None);
         };
-        let expected_digests = read_optional_digests(&dir.join("digests.tsv"));
+        let digests_path = dir.join("digests.tsv");
+        let expected_digests = if digests_path.exists() {
+            match read_optional_digests(&digests_path) {
+                Some(m) => Some(m),
+                None => return Ok(None),
+            }
+        } else {
+            None
+        };
+        if let Some(ref map) = expected_digests
+            && let Some(expected_meta_b3) = map.get("output.json")
+        {
+            let actual_meta_b3 = domain_hash_hex("frob.wm.cache_file/1", meta_json.as_bytes());
+            if actual_meta_b3 != *expected_meta_b3 {
+                return Ok(None);
+            }
+        }
         let mut layers = BTreeMap::new();
         for layer in tap_layers {
             let fname = Self::sanitize_layer_filename(layer);
@@ -1200,12 +1291,14 @@ impl LatentCache {
             let Ok(bytes) = fs::read(&p) else {
                 return Ok(None);
             };
-            if let Some(ref map) = expected_digests
-                && let Some(expected_b3) = map.get(&fname)
-            {
+            if let Some(ref map) = expected_digests {
+                // When digests.tsv exists, every requested layer MUST have a matching digest
+                // (truncated or stripped digests.tsv is treated as a corrupt cache miss).
+                let Some(expected_b3) = map.get(&fname) else {
+                    return Ok(None);
+                };
                 let actual_b3 = domain_hash_hex("frob.wm.cache_file/1", &bytes);
                 if actual_b3 != *expected_b3 {
-                    // Cache-corrupt entry: never return corrupted bytes; treat as miss (UWM-01 §4).
                     return Ok(None);
                 }
             }
@@ -1289,6 +1382,10 @@ impl LatentCache {
                 detail: e.to_string(),
             })?;
         }
+        let out_b3 = domain_hash_hex("frob.wm.cache_file/1", output_json.as_bytes());
+        digests_buf.push_str("output.json\t");
+        digests_buf.push_str(&out_b3);
+        digests_buf.push('\n');
         let seq_d = CACHE_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
         let tmp_dig = dir.join(format!(".digests.tsv.{pid}.{seq_d}.tmp"));
         fs::write(&tmp_dig, digests_buf.as_bytes()).map_err(|e| WorldModelError::Io {
@@ -1714,5 +1811,42 @@ mod tests {
                 .get(&key, &["a/b".to_owned(), "a_b".to_owned()])
                 .is_err()
         );
+    }
+
+    #[test]
+    fn npz_zip64_overflowing_offsets_and_truncated_cache_digests_fail_safely() {
+        // 1. Hostile ZIP64 EOCD locator pointing at u64::MAX - 5 must NEVER panic on +56 overflow.
+        let mut hostile_z64 = Vec::new();
+        hostile_z64.extend_from_slice(&ZIP64_LOCATOR_MAGIC.to_le_bytes());
+        hostile_z64.extend_from_slice(&0u32.to_le_bytes());
+        hostile_z64.extend_from_slice(&(u64::MAX - 5).to_le_bytes());
+        hostile_z64.extend_from_slice(&1u32.to_le_bytes());
+        hostile_z64.extend_from_slice(&ZIP_EOCD_MAGIC.to_le_bytes());
+        hostile_z64.extend_from_slice(&[0u8; 18]);
+        assert!(decode_npz(&hostile_z64).is_err());
+
+        // 2. Truncated digests.tsv in LatentCache must be treated as a cache miss (Ok(None)).
+        let dir = std::env::temp_dir().join(format!(
+            "frob-wm-cache-trunc-{}-{}",
+            std::process::id(),
+            CACHE_TMP_SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let cache = LatentCache::open(&dir).expect("open cache");
+        let key = LatentCache::compute_key("w:0", "abc", "16@8", &["pool".to_owned()]).to_hex();
+        let mut layers = BTreeMap::new();
+        layers.insert(
+            "pool".to_owned(),
+            NpyArray::new(vec![2], NpyDtype::F32, vec![1.0, 2.0]).unwrap(),
+        );
+        let bundle = LatentTapBundle {
+            cache_key_hex: key.clone(),
+            layers,
+        };
+        cache.put(&key, r#"{"ok":true}"#, &bundle).unwrap();
+        assert!(cache.get(&key, &["pool".to_owned()]).unwrap().is_some());
+
+        // Truncate digests.tsv so `pool.npy` digest is missing -> must miss cleanly!
+        fs::write(dir.join(&key).join("digests.tsv"), b"").unwrap();
+        assert!(cache.get(&key, &["pool".to_owned()]).unwrap().is_none());
     }
 }

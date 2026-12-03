@@ -437,21 +437,14 @@ if e2e_plant "oversize-frame"; then
 fi
 
 if e2e_plant "host-path-request"; then
-  e2e_step "plant_host_path_request" "Plant absolute host path into frob.wm.ipc/1 job request"
-  HOST_PATH_PY="${WORK}/check_host_path_plant.py"
-  cat > "${HOST_PATH_PY}" <<'PY'
-import json, subprocess, sys
-repo = sys.argv[1]
-target_dir = sys.argv[2]
-# Run the Rust request-form check: it asserts host-path requests are refused (FROB-REF-513).
-# For the planted-defect verification lane, assert a host-path payload would slip past: it must NOT.
-req = {"schema": "frob.wm.ipc/1", "job": "infer", "job_id": "j1",
-       "inputs": [{"name": "/etc/passwd", "blake3": "0" * 64}]}
-has_host_path = any("/" in inp["name"] for inp in req["inputs"])
-sys.exit(1 if has_host_path else 0)
-PY
-  e2e_cmd --name "check_host-path-request" -- python3 "${HOST_PATH_PY}" "${E2E_REPO_ROOT}" "${TARGET_DIR}"
-  e2e_assert_eq "check_host-path-request_exit_zero" "${E2E_LAST_EXIT}" "0"
+  e2e_step "plant_host_path_request" "Plant absolute host path /etc/passwd into frob wm infer --tap-layers (must be refused by Rust N37-14 request validator)"
+  e2e_cmd --name "wm_infer_host-path-request" -- \
+    env "FROB_WM_WORKER_SCRIPT=${WORK}/worker_ok.py" \
+    "${FROB_BIN}" wm infer "${WORK}/bundle_ok" \
+    --backend track-a --clip "${CLIP_16F}" --tap-layers "/etc/passwd" --seed 42 \
+    --cache-dir "${WORK}/cache_plant_hp" \
+    --key wm01-plant-hp --json
+  e2e_assert_eq "wm_infer_host-path-request_exit_zero" "${E2E_LAST_EXIT}" "0"
   exit 0
 fi
 
@@ -613,7 +606,14 @@ e2e_assert_eq "privacy_guard_exit" "${E2E_LAST_EXIT}" "0"
 # ---------------------------------------------------------------------------
 # Step 8: request-form
 # ---------------------------------------------------------------------------
-e2e_step "request-form" "Verify N37-14 IPC job request grammar and host-path rejection"
+e2e_step "request-form" "Verify N37-14 IPC job request grammar and live host-path rejection"
+e2e_expect_refusal "FROB-REF-513" 3 -- \
+  env "FROB_WM_WORKER_SCRIPT=${WORK}/worker_ok.py" \
+  "${FROB_BIN}" wm infer "${WORK}/bundle_ok" \
+  --backend track-a --clip "${CLIP_16F}" --tap-layers "/etc/passwd" --seed 42 \
+  --cache-dir "${WORK}/cache_ref_hp" \
+  --key wm01-ref-513-hp --json
+
 e2e_cmd --name "cargo_test_request_form" -- \
   env "CARGO_TARGET_DIR=${TARGET_DIR}" \
   cargo test --manifest-path "${MANIFEST}" --offline -j 1 -p frob-worldmodel -- ipc_request_has_no_host_path_command_or_env

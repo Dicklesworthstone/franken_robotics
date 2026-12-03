@@ -1262,6 +1262,11 @@ fn parse_sectioned_manifest(man_tbl: toml::Table) -> Result<WorldModelManifest, 
             })?;
 
             let kind = HeadKind::parse(&kind_str)?;
+            if name.trim().is_empty() {
+                return Err(WorldModelError::ManifestCorrupt {
+                    detail: "[[head]] `name` cannot be empty".to_owned(),
+                });
+            }
             let output_shape = parse_usize_array(shape_raw, "head.output_shape")?;
             let horizon_s = match horizon_sp {
                 Some(sp_h) => parse_decimal_value(&sp_h.value, "head.horizon_s")?,
@@ -1271,7 +1276,19 @@ fn parse_sectioned_manifest(man_tbl: toml::Table) -> Result<WorldModelManifest, 
                 Some(sp_d) => parse_decimal_value(&sp_d.value, "head.dt_s")?,
                 None => 0.0,
             };
+            if horizon_s < 0.0 || dt_s < 0.0 {
+                return Err(WorldModelError::ManifestCorrupt {
+                    detail: format!(
+                        "head `{name}` horizon_s ({horizon_s}) and dt_s ({dt_s}) must be >= 0"
+                    ),
+                });
+            }
             let fact_key = format!("head.{name}");
+            if rf.facts.contains_key(&fact_key) {
+                return Err(WorldModelError::ManifestCorrupt {
+                    detail: format!("duplicate [[head]] name `{name}` in model_manifest.toml"),
+                });
+            }
             let spec = HeadSpec {
                 name,
                 kind,
@@ -1937,7 +1954,7 @@ pub fn redact_private_metadata(metadata: &BTreeMap<String, String>) -> BTreeMap<
     out
 }
 
-fn looks_like_host_path(v: &str) -> bool {
+pub(crate) fn looks_like_host_path(v: &str) -> bool {
     const UNIX_PREFIXES: &[&str] = &["/Users/", "/home/", "/Volumes/", "/data/", "/tmp/", "/var/"];
     if UNIX_PREFIXES.iter().any(|p| v.contains(p)) {
         return true;
@@ -2322,5 +2339,29 @@ mod tests {
         assert!(redacted["anchor_covariance"].starts_with("<redacted-tensor:b3:"));
         assert!(redacted["delta_z"].starts_with("<redacted-tensor:b3:"));
         assert!(!redacted["latent"].contains("0.1"));
+    }
+
+    #[test]
+    fn sectioned_manifest_rejects_duplicate_empty_or_negative_head() {
+        let dup = concat!(
+            "schema = \"frob.worldmodel/1\"\n",
+            "model_id = \"m\"\n",
+            "[[head]]\nname = \"speed\"\nkind = \"speed\"\noutput_shape = [1]\n",
+            "[[head]]\nname = \"speed\"\nkind = \"speed\"\noutput_shape = [1]\n",
+            "[licence]\nlicense_id = \"Apache-2.0\"\n",
+            "[authorization]\nexecution_authorized = false\nhardware_safety_signoff = false\nsim_to_real_certified = false\n",
+            "[source]\n\"head.speed\" = \"a\"\n\"licence.license_id\" = \"b\"\n",
+        );
+        assert!(parse_world_model_manifest_toml(dup.as_bytes()).is_err());
+
+        let neg = concat!(
+            "schema = \"frob.worldmodel/1\"\n",
+            "model_id = \"m\"\n",
+            "[[head]]\nname = \"traj\"\nkind = \"trajectories\"\noutput_shape = [6, 64, 2]\nhorizon_s = \"-1.0\"\n",
+            "[licence]\nlicense_id = \"Apache-2.0\"\n",
+            "[authorization]\nexecution_authorized = false\nhardware_safety_signoff = false\nsim_to_real_certified = false\n",
+            "[source]\n\"head.traj\" = \"a\"\n\"licence.license_id\" = \"b\"\n",
+        );
+        assert!(parse_world_model_manifest_toml(neg.as_bytes()).is_err());
     }
 }

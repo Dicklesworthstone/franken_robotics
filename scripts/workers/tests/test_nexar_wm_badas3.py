@@ -336,6 +336,35 @@ class Badas3WorkerTests(unittest.TestCase):
         self.assertFalse(list(self.scratch.glob("bad-tap.*")))
         self._assert_no_hooks()
 
+        # Boolean scale and .npz archive masquerading as frames/direction must refuse cleanly.
+        with self.assertRaises(self.worker.WorkerError) as cm_bool:
+            self.session.handle({
+                "schema": "frob.wm.ipc/1",
+                "job": "infer-edit",
+                "job_id": "bad-bool-scale",
+                "inputs": [{"name": x_name, "blake3": x_b3}],
+                "params": {
+                    "seed": 1,
+                    "tap_layers": ["pool"],
+                    "edit": {"tap": "pool", "mode": "add", "direction": [1.0] * 64, "scale": True},
+                },
+            })
+        self.assertEqual(cm_bool.exception.status, "invalid-request")
+
+        npz_path = self.scratch / "bad_archive.npz"
+        np.savez(npz_path, frames=x)
+        npz_b3 = self.worker._blake3_module().hash_hex(npz_path.read_bytes())
+        with self.assertRaises(self.worker.WorkerError) as cm_npz:
+            self.session.handle({
+                "schema": "frob.wm.ipc/1",
+                "job": "infer",
+                "job_id": "bad-npz",
+                "inputs": [{"name": "bad_archive.npz", "blake3": npz_b3}],
+                "params": {"seed": 1, "tap_layers": ["pool"]},
+            })
+        self.assertEqual(cm_npz.exception.status, "invalid-input")
+        self._assert_no_hooks()
+
     @unittest.skipUnless(
         os.environ.get("FROB_TEST_LIVE_BADAS3") == "1",
         "set FROB_TEST_LIVE_BADAS3=1 to run the real 1.04B BADAS 3.0 subprocess IPC test",

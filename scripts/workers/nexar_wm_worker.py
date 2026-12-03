@@ -497,6 +497,20 @@ def _nexar_scalar(outputs, name: str) -> float:
         raise WorkerError("worker-error", "model returned an invalid scalar head") from None
 
 
+def _load_numeric_npy(path) -> "np.ndarray":
+    import numpy as np
+
+    loaded = np.load(path, allow_pickle=False)
+    if not isinstance(loaded, np.ndarray):
+        close = getattr(loaded, "close", None)
+        if callable(close):
+            close()
+        raise WorkerError("invalid-input", "expected a single .npy ndarray, not an archive")
+    if not (np.issubdtype(loaded.dtype, np.floating) or np.issubdtype(loaded.dtype, np.integer)):
+        raise WorkerError("invalid-input", "input .npy array must have numeric dtype")
+    return loaded
+
+
 def run_nexar_hf(
     req: dict,
     model_dir: str,
@@ -517,7 +531,7 @@ def run_nexar_hf(
     _seed_nexar(seed)
     resolved_device = _resolve_device(device)
 
-    frames = np.load(req["frames_npy"], allow_pickle=False)
+    frames = _load_numeric_npy(req["frames_npy"])
     out_dir = req["out_dir"]
     tap_layers = req.get("tap_layers", [])
     os.makedirs(out_dir, exist_ok=True)
@@ -848,11 +862,22 @@ class WorkerSession:
             has_file = "direction_input" in raw_edit
             if has_inline == has_file:
                 raise WorkerError("invalid-request", "edit requires exactly one of direction or direction_input")
+            scale_val = raw_edit.get("scale", 1.0)
+            bias_val = raw_edit.get("bias", 0.0)
+            if (
+                isinstance(scale_val, bool)
+                or not isinstance(scale_val, (int, float))
+                or not math.isfinite(float(scale_val))
+                or isinstance(bias_val, bool)
+                or not isinstance(bias_val, (int, float))
+                or not math.isfinite(float(bias_val))
+            ):
+                raise WorkerError("invalid-request", "edit scale and bias must be finite numbers")
             edit_spec = {
                 "tap": tap_name,
                 "mode": edit_mode,
-                "scale": raw_edit.get("scale", 1.0),
-                "bias": raw_edit.get("bias", 0.0),
+                "scale": float(scale_val),
+                "bias": float(bias_val),
             }
 
         expected_inputs = 2 if (edit_spec is not None and "direction_input" in params["edit"]) else 1
@@ -882,9 +907,7 @@ class WorkerSession:
                 dir_name = _name(raw_edit["direction_input"])
                 if dir_name not in verified_inputs:
                     raise WorkerError("invalid-request", "direction_input must be hash-verified in inputs")
-                import numpy as np
-
-                edit_direction = np.load(verified_inputs[dir_name], allow_pickle=False)
+                edit_direction = _load_numeric_npy(verified_inputs[dir_name])
             else:
                 direction_vals = raw_edit["direction"]
                 if not isinstance(direction_vals, list) or not direction_vals:

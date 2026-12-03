@@ -272,6 +272,35 @@ pub fn hash_blob(bytes: &[u8]) -> Blake3 {
     Blake3::from_bytes(*fs_blake3::hash_bytes(bytes).as_bytes())
 }
 
+/// Streaming plain BLAKE3 hasher matching [`hash_blob`] bit-for-bit without buffering
+/// multi-gigabyte checkpoints in memory.
+pub struct BlobHasher(fs_blake3::Blake3);
+
+impl Default for BlobHasher {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl BlobHasher {
+    /// Start a fresh plain BLAKE3 hasher.
+    #[must_use]
+    pub fn new() -> Self {
+        Self(fs_blake3::Blake3::new())
+    }
+
+    /// Feed `bytes` into the hasher in any chunking pattern.
+    pub fn update(&mut self, bytes: &[u8]) {
+        self.0.update(bytes);
+    }
+
+    /// Finalize and return the 32-byte [`Blake3`] digest.
+    #[must_use]
+    pub fn finalize(&self) -> Blake3 {
+        Blake3::from_bytes(*self.0.finalize().as_bytes())
+    }
+}
+
 /// Domain-separated artifact identity: BLAKE3 derive-key mode under `schema` (`frob.<name>/<major>`).
 #[must_use]
 pub fn identity(schema: &SchemaName, canonical: &CanonicalBytes) -> Blake3 {
@@ -364,6 +393,21 @@ mod tests {
             hash_blob(b"").to_hex(),
             "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
         );
+    }
+
+    #[test]
+    fn blob_hasher_matches_hash_blob_across_chunk_sizes() {
+        let payload: Vec<u8> = (0usize..131_077)
+            .map(|i| (i.wrapping_mul(31) & 0xff) as u8)
+            .collect();
+        let expected = hash_blob(&payload);
+        for chunk_sz in [1usize, 7, 64, 1024, 65_536] {
+            let mut h = BlobHasher::new();
+            for chunk in payload.chunks(chunk_sz) {
+                h.update(chunk);
+            }
+            assert_eq!(h.finalize(), expected, "chunk_sz={chunk_sz}");
+        }
     }
 
     #[test]

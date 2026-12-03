@@ -26,6 +26,9 @@ memory_mib = 512
 on_budget = "reference-path"
 on_calibration = "reference-path"
 
+[features]
+nc-0430 = { tier = "S" }
+
 [api.float_ok]
 "physics_audit::audit_trajectory" = "Exact f64 Menger curvature, Ackermann turning-radius, and Coulomb friction-circle violation metrics in SI units (m/s^2, 1/m, m)."
 "probe::fit_clip_grouped_ridge" = "Exact f64 SVD ridge regression, held-out R^2, RMSE, shuffled null control, and Tail Hypothesis T1 Procrustes yaw residual."

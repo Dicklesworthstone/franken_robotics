@@ -24,20 +24,48 @@ pub mod xray;
 use crate::safetensors::SafeTensorsArchive;
 use crate::ulp::UlpFidelityReport;
 
-/// Domain-separated BLAKE3 hash (`domain || 0x00 || data`) on top of `frob_core::id::hash_blob`.
+/// Domain-separated BLAKE3 hash (`domain || 0x00 || data`) on top of `frob_core::id::BlobHasher`.
 #[must_use]
 pub fn domain_hash(domain: &str, data: &[u8]) -> frob_core::id::Blake3 {
-    let mut preimage = Vec::with_capacity(domain.len() + 1 + data.len());
-    preimage.extend_from_slice(domain.as_bytes());
-    preimage.push(0);
-    preimage.extend_from_slice(data);
-    frob_core::id::hash_blob(&preimage)
+    let mut hasher = frob_core::id::BlobHasher::new();
+    hasher.update(domain.as_bytes());
+    hasher.update(&[0u8]);
+    hasher.update(data);
+    hasher.finalize()
 }
 
 /// Lowercase 64-hex domain-separated BLAKE3 digest.
 #[must_use]
 pub fn domain_hash_hex(domain: &str, data: &[u8]) -> String {
     domain_hash(domain, data).to_hex()
+}
+
+/// Streaming domain-separated BLAKE3 hash (`domain || 0x00 || stream`) using a 64 KiB buffer,
+/// matching [`domain_hash`] bit-for-bit without buffering multi-gigabyte checkpoints in RAM.
+pub fn domain_hash_reader(
+    domain: &str,
+    reader: &mut impl std::io::Read,
+) -> std::io::Result<frob_core::id::Blake3> {
+    let mut hasher = frob_core::id::BlobHasher::new();
+    hasher.update(domain.as_bytes());
+    hasher.update(&[0u8]);
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = reader.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hasher.finalize())
+}
+
+/// Lowercase 64-hex streaming domain-separated BLAKE3 digest.
+pub fn domain_hash_reader_hex(
+    domain: &str,
+    reader: &mut impl std::io::Read,
+) -> std::io::Result<String> {
+    Ok(domain_hash_reader(domain, reader)?.to_hex())
 }
 
 /// Immutable content-addressed neural checkpoint identity (`w:<64-lower-hex>`).
@@ -1158,5 +1186,16 @@ mod tests {
             scale_factors: vec![0.5],
         };
         assert!(apply_surgical_patch(&arch, &bad_clamp, &ctx).is_err());
+    }
+
+    #[test]
+    fn domain_hash_reader_matches_domain_hash_across_buffers() {
+        let data: Vec<u8> = (0usize..150_003)
+            .map(|i| (i.wrapping_mul(17) & 0xff) as u8)
+            .collect();
+        let expected = domain_hash_hex("frob.wm.file/1", &data);
+        let mut cursor = std::io::Cursor::new(&data);
+        let streamed = domain_hash_reader_hex("frob.wm.file/1", &mut cursor).unwrap();
+        assert_eq!(streamed, expected);
     }
 }

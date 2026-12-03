@@ -12,6 +12,8 @@ pub mod causal;
 pub mod controller;
 pub mod domain_gap;
 pub mod export;
+#[path = "../fuzz_targets/mod.rs"]
+pub mod fuzz_targets;
 pub mod license;
 pub mod npy;
 pub mod physics_audit;
@@ -23,18 +25,28 @@ pub mod scenarios;
 use std::fmt;
 
 pub use backend::{
-    CandidateTrajectory, FrameWindowInput, FrameWindowSpec, PadPolicy, SubprocessWorkerConfig,
+    CandidateTrajectory, DEFAULT_OUTPUT_QUOTA_BYTES, FrameWindowInput, FrameWindowSpec, HeadOutput,
+    IpcJobKind, MAX_JOB_FRAME_BYTES, PadPolicy, ParsedIpcOutputs, SubprocessWorkerConfig,
     SubprocessWorldModel, SyntheticMockWorldModel, VehicleActionCmd, WmDeterminism,
-    WorldModelBackend, WorldModelOutput,
+    WorkerDescription, WorldModelBackend, WorldModelOutput, build_ipc_job_request,
+    decode_ipc_frame, decode_ipc_frame_with_limits, parse_ipc_rich_outputs,
+    parse_worker_description, validate_ipc_job_request, verify_describe_handshake,
 };
 pub use export::{
     ExportedAuditBundle, PartnerAuditBundleInput, build_partner_audit_bundle, write_bundle_to_dir,
 };
 pub use license::{
-    DEFAULT_ADMITTED_LICENSES, DatasetScope, LoadedWorldModel, ModelLicense, WorldModelManifest,
-    enforce_privacy_quarantine, load_and_verify_bundle, redact_private_metadata,
+    DEFAULT_ADMITTED_LICENSES, DatasetScope, DerivedTensorClass, FactValue, HeadKind, HeadSpec,
+    LoadedWorldModel, MAX_MANIFEST_BYTES, Marked, ModelLicense, ReleaseFacts, SslCheckpointRef,
+    TriState, WmMark, WorldModelManifest, enforce_derived_tensor_quarantine,
+    enforce_privacy_quarantine, load_and_verify_bundle, parse_model_license_toml,
+    parse_world_model_manifest_toml, redact_private_metadata,
 };
-pub use npy::{LatentCache, LatentTapBundle, NpyArray, NpyDtype};
+pub use npy::{
+    DEFAULT_NPZ_QUOTA_BYTES, LatentCache, LatentTapBundle, MAX_ARRAY_BYTES, MAX_NPY_DIM,
+    MAX_NPY_RANK, MAX_NPZ_MEMBERS, NpyArray, NpyDtype, WmReadLimits, decode_npz,
+    decode_npz_with_limits, encode_npz_stored,
+};
 pub use physics_audit::{
     PhysicsLawfulnessScore, STANDARD_GRAVITY_MPS2, TrajectoryPoint, VehicleKinematics,
     audit_trajectory, menger_curvature, sample_circular_arc, sample_constant_decel_stop,

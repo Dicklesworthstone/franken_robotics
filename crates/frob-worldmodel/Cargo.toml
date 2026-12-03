@@ -16,5 +16,11 @@ rank = 9
 frob-core = { path = "../frob-core" }
 frob-weights = { path = "../frob-weights" }
 
+[features]
+default = []
+# Registered GATE-WM-01 M0 mutation control (NC-0430): skips member-name traversal/grammar
+# check in the bounded stored-only `.npz` reader so the negative-control tier proves it is caught.
+nc-0430 = []
+
 [lints]
 workspace = true

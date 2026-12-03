@@ -12,24 +12,30 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use frob_core::canon::CanonWriter;
-use frob_core::json::{Limits, admit};
+use frob_core::id::BlobHasher;
+use frob_core::json::{Admitted, Limits, admit};
 use frob_weights::{WeightId, domain_hash_hex};
 
 use crate::WorldModelError;
-use crate::license::DatasetScope;
-use crate::npy::{LatentCache, LatentTapBundle, NpyArray, NpyDtype};
+use crate::license::{DatasetScope, HeadKind, WmMark, WorldModelManifest};
+use crate::npy::{LatentCache, LatentTapBundle, NpyArray, NpyDtype, WmReadLimits};
 
-/// Maximum `frob.wm.ipc/1` JSON frame payload size (`16 MiB`, bounded hostile-input guard).
+/// Maximum legacy one-shot `frob.wm.ipc/1` JSON frame payload size (`16 MiB`).
 pub const MAX_IPC_FRAME_BYTES: usize = 16 * 1024 * 1024;
+/// Maximum persistent job `frob.wm.ipc/1` JSON frame payload size (`1 MiB`, `UWM-01` §4).
+pub const MAX_JOB_FRAME_BYTES: usize = 1024 * 1024;
+/// Default output byte quota per worker job (`512 MiB`, `UWM-01` §3).
+pub const DEFAULT_OUTPUT_QUOTA_BYTES: u64 = 512 * 1024 * 1024;
 /// Maximum `.npy` tap file size read back from a Track-A worker (`256 MiB`, `FROB-REF-513`).
 pub const MAX_WORKER_TAP_NPY_BYTES: usize = 256 * 1024 * 1024;
 const MAX_WORKER_STDERR_BYTES: usize = 1024 * 1024;
 const MAX_JSON_INT53: u64 = 9_007_199_254_740_991;
+static IPC_JOB_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// Policy when an input video clip has fewer frames than `FrameWindowSpec::num_frames`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -205,6 +211,62 @@ pub struct VehicleActionCmd {
     pub brake: f64,
 }
 
+/// Named head output emitted by a world-model backend (`UWM-01` §3).
+#[derive(Debug, Clone, PartialEq)]
+pub struct HeadOutput {
+    pub name: String,
+    pub kind: HeadKind,
+    pub shape: Vec<usize>,
+    pub values: Vec<f64>,
+}
+
+/// Closed, versioned allowlist of `frob.wm.ipc/1` worker job kinds (`UWM-01` §3, `N37-14`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IpcJobKind {
+    Describe,
+    Infer,
+    InferEdit,
+    Shutdown,
+}
+
+impl IpcJobKind {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Describe => "describe",
+            Self::Infer => "infer",
+            Self::InferEdit => "infer-edit",
+            Self::Shutdown => "shutdown",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Result<Self, WorldModelError> {
+        match raw {
+            "describe" => Ok(Self::Describe),
+            "infer" => Ok(Self::Infer),
+            "infer-edit" => Ok(Self::InferEdit),
+            "shutdown" => Ok(Self::Shutdown),
+            other => Err(WorldModelError::WorkerFault {
+                detail: format!("unsupported frob.wm.ipc/1 job kind `{other}`"),
+            }),
+        }
+    }
+}
+
+/// Capabilities reported by the worker during the `describe` handshake (`UWM-01` §2).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct WorkerDescription {
+    pub input_num_frames: Option<usize>,
+    pub input_width: Option<u32>,
+    pub input_height: Option<u32>,
+    pub heads: BTreeMap<String, Vec<usize>>,
+    pub read_taps: Vec<String>,
+    pub write_taps: Vec<String>,
+    pub has_video_decoder: Option<bool>,
+    pub supports_random_init: Option<bool>,
+    pub latent_dim: Option<usize>,
+}
+
 /// Canonical inference result emitted by any `WorldModelBackend`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WorldModelOutput {
@@ -213,6 +275,7 @@ pub struct WorldModelOutput {
     pub latent_cache_key_hex: String,
     pub cache_hit: bool,
     pub padded_window: bool,
+    pub heads: BTreeMap<String, HeadOutput>,
     pub speed_mps: Option<f64>,
     pub collision_risk: Option<f64>,
     pub ego_path_xy: Vec<[f64; 2]>,
@@ -221,6 +284,7 @@ pub struct WorldModelOutput {
     pub wall_ms: u64,
     pub determinism: WmDeterminism,
     pub synthetic_label: bool,
+    pub mark: WmMark,
 }
 
 /// Pure-Rust inference contract shared by Track A (`SubprocessWorldModel`),
@@ -364,12 +428,34 @@ impl WorldModelBackend for SyntheticMockWorldModel {
             })
         };
 
+        let mut heads = BTreeMap::new();
+        heads.insert(
+            "speed_mps".to_owned(),
+            HeadOutput {
+                name: "speed_mps".to_owned(),
+                kind: HeadKind::Speed,
+                shape: vec![1],
+                values: vec![speed_mps],
+            },
+        );
+        heads.insert(
+            "collision_risk".to_owned(),
+            HeadOutput {
+                name: "collision_risk".to_owned(),
+                kind: HeadKind::CollisionRisk,
+                shape: vec![1],
+                values: vec![collision_risk],
+            },
+        );
+        let mark = WmMark::from_scope_and_licence(&clip.scope, Some("Synthetic-Test-Only"));
+
         let out = WorldModelOutput {
             model_weight_id: self.weight_id.clone(),
             clip_digest_hex: clip_digest,
             latent_cache_key_hex: cache_key.to_hex(),
             cache_hit: false,
             padded_window: padded,
+            heads,
             speed_mps: Some(speed_mps),
             collision_risk: Some(collision_risk),
             ego_path_xy,
@@ -386,6 +472,7 @@ impl WorldModelBackend for SyntheticMockWorldModel {
             wall_ms: t0.elapsed().as_millis() as u64,
             determinism: WmDeterminism::D0,
             synthetic_label: true,
+            mark,
         };
         Ok((out, bundle))
     }
@@ -512,6 +599,8 @@ impl SubprocessWorldModel {
         };
         let mut child = cmd
             .args(&self.config.args)
+            .env("HF_HUB_OFFLINE", "1")
+            .env("TRANSFORMERS_OFFLINE", "1")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -751,8 +840,12 @@ impl WorldModelBackend for SubprocessWorldModel {
         let key_hex = cache_key.to_hex();
 
         // Check content-addressed LatentCache FIRST (skipping worker spawn on hit!).
-        if let Some((cached_json, bundle)) = self.cache.get(&key_hex, tap_layers)? {
-            let (speed, risk) = parse_ipc_speed_and_risk(cached_json.as_bytes())?;
+        if let Some((cached_json, bundle, cached_mark)) =
+            self.cache.get_with_mark(&key_hex, tap_layers)?
+        {
+            let parsed = parse_ipc_rich_outputs(cached_json.as_bytes(), 0.1)?;
+            let mark =
+                cached_mark.unwrap_or_else(|| WmMark::from_scope_and_licence(&clip.scope, None));
             return Ok((
                 WorldModelOutput {
                     model_weight_id: self.config.model_weight_id.clone(),
@@ -760,14 +853,16 @@ impl WorldModelBackend for SubprocessWorldModel {
                     latent_cache_key_hex: key_hex,
                     cache_hit: true,
                     padded_window: padded,
-                    speed_mps: Some(speed),
-                    collision_risk: Some(risk),
-                    ego_path_xy: Vec::new(),
-                    candidate_trajectories: Vec::new(),
+                    heads: parsed.heads,
+                    speed_mps: Some(parsed.speed_mps),
+                    collision_risk: Some(parsed.collision_risk),
+                    ego_path_xy: parsed.ego_path_xy,
+                    candidate_trajectories: parsed.candidate_trajectories,
                     action_cmd: None,
                     wall_ms: t0.elapsed().as_millis() as u64,
                     determinism: WmDeterminism::D2,
                     synthetic_label: false,
+                    mark,
                 },
                 if tap_layers.is_empty() {
                     None
@@ -809,14 +904,30 @@ impl WorldModelBackend for SubprocessWorldModel {
             flat.extend_from_slice(frame);
         }
         let frames_arr = NpyArray::new(vec![window.len(), feat_dim], NpyDtype::F64, flat)?;
-        let frames_path = call_dir.join("frames.npy");
-        fs::write(&frames_path, frames_arr.encode_npy()?).map_err(|e| WorldModelError::Io {
-            context: "write frames.npy".to_owned(),
-            detail: e.to_string(),
-        })?;
+        let frames_bytes = frames_arr.encode_npy()?;
 
-        let (speed1, risk1, layers1) =
-            self.run_worker_once(&frames_path, &call_dir.join("run1"), tap_layers, seed)?;
+        let uses_serve = self.config.args.iter().any(|a| a == "--serve");
+        let (parsed1, layers1) = if uses_serve {
+            self.run_serve_infer_once(
+                &call_dir.join("run1"),
+                &frames_bytes,
+                tap_layers,
+                seed,
+                false,
+                0.1,
+            )?
+        } else {
+            let frames_path = call_dir.join("frames.npy");
+            fs::write(&frames_path, &frames_bytes).map_err(|e| WorldModelError::Io {
+                context: "write frames.npy".to_owned(),
+                detail: e.to_string(),
+            })?;
+            let (s, r, l) =
+                self.run_worker_once(&frames_path, &call_dir.join("run1"), tap_layers, seed)?;
+            (ParsedIpcOutputs::from_scalars(s, r), l)
+        };
+        let speed1 = parsed1.speed_mps;
+        let risk1 = parsed1.collision_risk;
 
         // Optional D2 determinism repeat check (`FROB-REF-514`).
         if let Some(tol) = self.config.verify_d2_tolerance {
@@ -826,8 +937,20 @@ impl WorldModelBackend for SubprocessWorldModel {
                     tolerance: tol,
                 });
             }
-            let (speed2, risk2, layers2) =
-                self.run_worker_once(&frames_path, &call_dir.join("run2"), tap_layers, seed)?;
+            let (speed2, risk2, layers2) = if uses_serve {
+                let (p2, l2) = self.run_serve_infer_once(
+                    &call_dir.join("run2"),
+                    &frames_bytes,
+                    tap_layers,
+                    seed,
+                    false,
+                    0.1,
+                )?;
+                (p2.speed_mps, p2.collision_risk, l2)
+            } else {
+                let frames_path = call_dir.join("frames.npy");
+                self.run_worker_once(&frames_path, &call_dir.join("run2"), tap_layers, seed)?
+            };
             if !(speed1.is_finite() && speed2.is_finite() && risk1.is_finite() && risk2.is_finite())
             {
                 return Err(WorldModelError::DeterminismDrift {
@@ -872,11 +995,18 @@ impl WorldModelBackend for SubprocessWorldModel {
             cache_key_hex: key_hex.clone(),
             layers: layers1,
         };
-        let clean_risk = if risk1 == 0.0 { 0.0 } else { risk1 };
-        let clean_speed = if speed1 == 0.0 { 0.0 } else { speed1 };
-        let meta_json =
-            format!(r#"{{"collision_risk":{clean_risk:.9},"speed_mps":{clean_speed:.9}}}"#);
-        self.cache.put(&key_hex, &meta_json, &bundle)?;
+        let mark = WmMark::from_scope_and_licence(&clip.scope, None);
+        let parent_digests = vec![
+            self.config.model_weight_id.as_str().to_owned(),
+            format!("clip:{clip_digest}"),
+        ];
+        self.cache.put_marked(
+            &key_hex,
+            &parsed1.raw_json,
+            &bundle,
+            Some(&mark),
+            &parent_digests,
+        )?;
 
         Ok((
             WorldModelOutput {
@@ -885,14 +1015,16 @@ impl WorldModelBackend for SubprocessWorldModel {
                 latent_cache_key_hex: key_hex,
                 cache_hit: false,
                 padded_window: padded,
+                heads: parsed1.heads,
                 speed_mps: Some(speed1),
                 collision_risk: Some(risk1),
-                ego_path_xy: Vec::new(),
-                candidate_trajectories: Vec::new(),
+                ego_path_xy: parsed1.ego_path_xy,
+                candidate_trajectories: parsed1.candidate_trajectories,
                 action_cmd: None,
                 wall_ms: t0.elapsed().as_millis() as u64,
                 determinism: WmDeterminism::D2,
                 synthetic_label: false,
+                mark,
             },
             if tap_layers.is_empty() {
                 None
@@ -903,7 +1035,1286 @@ impl WorldModelBackend for SubprocessWorldModel {
     }
 }
 
-fn parse_ipc_speed_and_risk(json_bytes: &[u8]) -> Result<(f64, f64), WorldModelError> {
+/// Decoded head fields from a `frob.wm.ipc/1` worker response (generic or BADAS 3.0 multi-head).
+#[derive(Debug, Clone)]
+pub struct ParsedIpcOutputs {
+    pub speed_mps: f64,
+    pub collision_risk: f64,
+    pub ego_path_xy: Vec<[f64; 2]>,
+    pub candidate_trajectories: Vec<CandidateTrajectory>,
+    pub heads: BTreeMap<String, HeadOutput>,
+    pub raw_json: String,
+}
+
+impl ParsedIpcOutputs {
+    fn from_scalars(speed_mps: f64, collision_risk: f64) -> Self {
+        let clean_risk = if collision_risk == 0.0 {
+            0.0
+        } else {
+            collision_risk
+        };
+        let clean_speed = if speed_mps == 0.0 { 0.0 } else { speed_mps };
+        let raw_json =
+            format!(r#"{{"collision_risk":{clean_risk:.9},"speed_mps":{clean_speed:.9}}}"#);
+        let mut heads = BTreeMap::new();
+        heads.insert(
+            "speed_mps".to_owned(),
+            HeadOutput {
+                name: "speed_mps".to_owned(),
+                kind: HeadKind::Speed,
+                shape: vec![1],
+                values: vec![speed_mps],
+            },
+        );
+        heads.insert(
+            "collision_risk".to_owned(),
+            HeadOutput {
+                name: "collision_risk".to_owned(),
+                kind: HeadKind::CollisionRisk,
+                shape: vec![1],
+                values: vec![collision_risk],
+            },
+        );
+        Self {
+            speed_mps,
+            collision_risk,
+            ego_path_xy: Vec::new(),
+            candidate_trajectories: Vec::new(),
+            heads,
+            raw_json,
+        }
+    }
+}
+
+fn plain_blake3_hex(bytes: &[u8]) -> String {
+    let mut h = BlobHasher::new();
+    h.update(bytes);
+    h.finalize().to_hex()
+}
+
+fn is_safe_scratch_name(name: &str, max_len: usize) -> bool {
+    !name.is_empty()
+        && name.len() <= max_len
+        && name != "."
+        && !name.contains("..")
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
+}
+
+fn is_lower_hex64(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Bounded pure-slice `frob.wm.ipc/1` frame decoder (`UWM-01` §4; fuzz-target ready).
+///
+/// Checks the 4-byte LE length prefix against `MAX_JOB_FRAME_BYTES` (1 MiB) BEFORE allocating
+/// and admits the JSON body through `frob_core::json::admit`.
+pub fn decode_ipc_frame(bytes: &[u8]) -> Result<Admitted<'_>, WorldModelError> {
+    decode_ipc_frame_with_limits(bytes, WmReadLimits::default().max_frame_bytes)
+}
+
+/// Bounded pure-slice `frob.wm.ipc/1` frame decoder with caller-selected byte cap.
+pub fn decode_ipc_frame_with_limits(
+    bytes: &[u8],
+    max_frame_bytes: usize,
+) -> Result<Admitted<'_>, WorldModelError> {
+    if bytes.len() < 4 {
+        return Err(WorldModelError::WorkerFault {
+            detail: "truncated frob.wm.ipc/1 4-byte frame header".to_owned(),
+        });
+    }
+    let len = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize;
+    if len == 0 || len > max_frame_bytes {
+        return Err(WorldModelError::WorkerFault {
+            detail: format!(
+                "frob.wm.ipc/1 length prefix {len} out of bounds (1..={max_frame_bytes})"
+            ),
+        });
+    }
+    if bytes.len() != 4 + len {
+        return Err(WorldModelError::WorkerFault {
+            detail: format!(
+                "frob.wm.ipc/1 frame length mismatch: header={len}, actual={}",
+                bytes.len() - 4
+            ),
+        });
+    }
+    admit(&bytes[4..], &Limits::default()).map_err(|e| WorldModelError::WorkerFault {
+        detail: format!("malformed frob.wm.ipc/1 JSON payload: {e}"),
+    })
+}
+
+/// Build a canonical `frob.wm.ipc/1` persistent job request satisfying all `N37-14` job rules (`UWM-01` §3).
+#[allow(clippy::too_many_arguments)]
+pub fn build_ipc_job_request(
+    kind: IpcJobKind,
+    job_id: &str,
+    inputs: &[(&str, &str)],
+    seed: u64,
+    tap_layers: &[String],
+    init_mode: &str,
+    init_seed: u64,
+    pool_tokens: bool,
+    output_quota_bytes: u64,
+) -> Result<Vec<u8>, WorldModelError> {
+    if !is_safe_scratch_name(job_id, 64) {
+        return Err(WorldModelError::WorkerFault {
+            detail: format!("invalid frob.wm.ipc/1 job_id `{job_id}`"),
+        });
+    }
+    for &(in_name, in_b3) in inputs {
+        if !is_safe_scratch_name(in_name, 128) || !is_lower_hex64(in_b3) {
+            return Err(WorldModelError::WorkerFault {
+                detail: "invalid scratch-relative input name or BLAKE3 digest in IPC request"
+                    .to_owned(),
+            });
+        }
+    }
+    let mut writer = CanonWriter::new();
+    writer
+        .value()
+        .and_then(|v| {
+            v.object(|o| {
+                o.array("inputs", |a| {
+                    for &(name, b3) in inputs {
+                        a.push_object(|io| {
+                            io.str("blake3", b3)?;
+                            io.str("name", name)?;
+                            Ok(())
+                        })?;
+                    }
+                    Ok(())
+                })?;
+                o.str("job", kind.as_str())?;
+                o.str("job_id", job_id)?;
+                if output_quota_bytes <= MAX_JSON_INT53 {
+                    o.int53("output_quota_bytes", output_quota_bytes as i64)?;
+                } else {
+                    o.u64str("output_quota_bytes", output_quota_bytes)?;
+                }
+                o.object("params", |po| {
+                    if matches!(kind, IpcJobKind::Infer | IpcJobKind::InferEdit) {
+                        po.str("init", init_mode)?;
+                        if init_seed <= MAX_JSON_INT53 {
+                            po.int53("init_seed", init_seed as i64)?;
+                        } else {
+                            po.u64str("init_seed", init_seed)?;
+                        }
+                        if pool_tokens {
+                            po.bool("pool_tokens", true)?;
+                        }
+                        if seed <= MAX_JSON_INT53 {
+                            po.int53("seed", seed as i64)?;
+                        } else {
+                            po.u64str("seed", seed)?;
+                        }
+                        po.array("tap_layers", |ta| {
+                            for layer in tap_layers {
+                                ta.push_str(layer);
+                            }
+                            Ok(())
+                        })?;
+                    }
+                    Ok(())
+                })?;
+                o.str("schema", "frob.wm.ipc/1")?;
+                Ok(())
+            })
+        })
+        .map_err(|e| WorldModelError::WorkerFault {
+            detail: format!("failed encoding frob.wm.ipc/1 job request: {e}"),
+        })?;
+    let canon = writer.finish().map_err(|e| WorldModelError::WorkerFault {
+        detail: format!("failed finalizing frob.wm.ipc/1 job request: {e}"),
+    })?;
+    let bytes = canon.into_bytes();
+    validate_ipc_job_request(&bytes)?;
+    Ok(bytes)
+}
+
+/// Verify an encoded `frob.wm.ipc/1` job request satisfies `UWM-01` §3 / `N37-14` job rules:
+/// closed job kind, scratch-relative input names (no `/`, `=`, URL scheme), 64-hex BLAKE3,
+/// valid quota, and zero host paths / commands / env vars / scripts.
+pub fn validate_ipc_job_request(req_bytes: &[u8]) -> Result<(), WorldModelError> {
+    if req_bytes.len() > MAX_JOB_FRAME_BYTES {
+        return Err(WorldModelError::WorkerFault {
+            detail: format!(
+                "frob.wm.ipc/1 job request length {} exceeds cap {MAX_JOB_FRAME_BYTES}",
+                req_bytes.len()
+            ),
+        });
+    }
+    let admitted =
+        admit(req_bytes, &Limits::default()).map_err(|e| WorldModelError::WorkerFault {
+            detail: format!("malformed frob.wm.ipc/1 job request: {e}"),
+        })?;
+    let root = admitted.value();
+    let schema = root.get("schema").and_then(|v| v.as_str()).ok_or_else(|| {
+        WorldModelError::WorkerFault {
+            detail: "frob.wm.ipc/1 job request missing `schema`".to_owned(),
+        }
+    })?;
+    if schema != "frob.wm.ipc/1" {
+        return Err(WorldModelError::WorkerFault {
+            detail: format!("unexpected job schema `{schema}`"),
+        });
+    }
+    let job_str =
+        root.get("job")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| WorldModelError::WorkerFault {
+                detail: "frob.wm.ipc/1 job request missing `job`".to_owned(),
+            })?;
+    let _ = IpcJobKind::parse(job_str)?;
+    let job_id = root.get("job_id").and_then(|v| v.as_str()).ok_or_else(|| {
+        WorldModelError::WorkerFault {
+            detail: "frob.wm.ipc/1 job request missing `job_id`".to_owned(),
+        }
+    })?;
+    if !is_safe_scratch_name(job_id, 64) {
+        return Err(WorldModelError::WorkerFault {
+            detail: "frob.wm.ipc/1 job_id violates scratch-relative grammar".to_owned(),
+        });
+    }
+    if let Some(obj) = root.as_object() {
+        for member in obj {
+            let k = member.name.as_str();
+            if !matches!(
+                k,
+                "schema" | "job" | "job_id" | "inputs" | "params" | "output_quota_bytes"
+            ) {
+                return Err(WorldModelError::WorkerFault {
+                    detail: format!("disallowed top-level job field `{k}`"),
+                });
+            }
+        }
+    }
+    if let Some(inputs) = root.get("inputs").and_then(|v| v.as_array()) {
+        for item in inputs {
+            let name = item.get("name").and_then(|v| v.as_str()).ok_or_else(|| {
+                WorldModelError::WorkerFault {
+                    detail: "job input missing `name`".to_owned(),
+                }
+            })?;
+            let b3 = item.get("blake3").and_then(|v| v.as_str()).ok_or_else(|| {
+                WorldModelError::WorkerFault {
+                    detail: "job input missing `blake3`".to_owned(),
+                }
+            })?;
+            if !is_safe_scratch_name(name, 128)
+                || name.contains('/')
+                || name.contains('\\')
+                || name.contains('=')
+                || name.contains("://")
+            {
+                return Err(WorldModelError::WorkerFault {
+                    detail: "job input name contains forbidden path/env/URL syntax".to_owned(),
+                });
+            }
+            if !is_lower_hex64(b3) {
+                return Err(WorldModelError::WorkerFault {
+                    detail: "job input blake3 must be 64 lowercase hex characters".to_owned(),
+                });
+            }
+        }
+    }
+    // Check string values inside params never carry host paths or URL schemes.
+    if let Some(params) = root.get("params").and_then(|v| v.as_object()) {
+        for member in params {
+            let pk = member.name.as_str();
+            let pv = &member.value;
+            if matches!(
+                pk,
+                "cmd" | "command" | "env" | "shell" | "script" | "url" | "path" | "host_path"
+            ) {
+                return Err(WorldModelError::WorkerFault {
+                    detail: format!("forbidden worker param `{pk}`"),
+                });
+            }
+            if let Some(s) = pv.as_str()
+                && (s.contains("://") || s.starts_with('/') || s.contains('='))
+            {
+                return Err(WorldModelError::WorkerFault {
+                    detail: format!("worker param `{pk}` contains forbidden path/URL/env syntax"),
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Parse the `description` object of a `describe` job response (`UWM-01` §2).
+pub fn parse_worker_description(resp_bytes: &[u8]) -> Result<WorkerDescription, WorldModelError> {
+    let admitted =
+        admit(resp_bytes, &Limits::default()).map_err(|e| WorldModelError::WorkerFault {
+            detail: format!("malformed frob.wm.ipc/1 describe response: {e}"),
+        })?;
+    let root = admitted.value();
+    if let Some(status) = root.get("status").and_then(|v| v.as_str())
+        && status != "ok"
+    {
+        return Err(WorldModelError::WorkerFault {
+            detail: format!("worker describe returned error status `{status}`"),
+        });
+    }
+    let desc = root
+        .get("description")
+        .ok_or_else(|| WorldModelError::WorkerFault {
+            detail: "frob.wm.ipc/1 describe response missing `description`".to_owned(),
+        })?;
+    let mut out = WorkerDescription::default();
+    if let Some(inp) = desc.get("input") {
+        out.input_num_frames = inp
+            .get("num_frames")
+            .and_then(|v| v.as_int53().ok())
+            .and_then(|n| usize::try_from(n).ok());
+        out.input_width = inp
+            .get("width")
+            .and_then(|v| v.as_int53().ok())
+            .and_then(|n| u32::try_from(n).ok());
+        out.input_height = inp
+            .get("height")
+            .and_then(|v| v.as_int53().ok())
+            .and_then(|n| u32::try_from(n).ok());
+    }
+    if let Some(heads_arr) = desc.get("heads").and_then(|v| v.as_array()) {
+        for h in heads_arr {
+            if let Some(name) = h.get("name").and_then(|v| v.as_str()) {
+                let mut shape = Vec::new();
+                if let Some(sh) = h.get("output_shape").and_then(|v| v.as_array()) {
+                    for d in sh {
+                        if let Ok(n) = d.as_int53()
+                            && let Ok(u) = usize::try_from(n)
+                        {
+                            shape.push(u);
+                        }
+                    }
+                }
+                out.heads.insert(name.to_owned(), shape);
+            }
+        }
+    }
+    if let Some(taps) = desc.get("taps") {
+        if let Some(read) = taps.get("read").and_then(|v| v.as_array()) {
+            for t in read {
+                if let Some(s) = t.as_str() {
+                    out.read_taps.push(s.to_owned());
+                }
+            }
+        }
+        if let Some(write) = taps.get("write").and_then(|v| v.as_array()) {
+            for t in write {
+                if let Some(s) = t.as_str() {
+                    out.write_taps.push(s.to_owned());
+                }
+            }
+        }
+    }
+    if let Some(dec) = desc.get("decoder") {
+        out.has_video_decoder = dec.get("has_video_decoder").and_then(|v| v.as_bool());
+    }
+    out.supports_random_init = desc.get("supports_random_init").and_then(|v| v.as_bool());
+    out.latent_dim = desc
+        .get("latent_dim")
+        .and_then(|v| v.as_int53().ok())
+        .and_then(|n| usize::try_from(n).ok());
+    Ok(out)
+}
+
+/// Compare a loaded [`WorldModelManifest`] against a live [`WorkerDescription`] (`UWM-01` §2).
+///
+/// Any disagreement is refused with `FROB-REF-512` naming the offending field (`observed` worker
+/// value, `required` manifest value); every agreeing checked field returns `"measured:describe:<field>"`.
+pub fn verify_describe_handshake(
+    manifest: &WorldModelManifest,
+    desc: &WorkerDescription,
+) -> Result<Vec<String>, WorldModelError> {
+    let mut verified = Vec::new();
+    if let Some(w_frames) = desc.input_num_frames
+        && manifest.num_frames > 0
+    {
+        if w_frames != manifest.num_frames {
+            return Err(WorldModelError::ManifestCorrupt {
+                detail: format!(
+                    "describe mismatch at /manifest/input.num_frames: observed={w_frames}, required={}",
+                    manifest.num_frames
+                ),
+            });
+        }
+        verified.push("measured:describe:input.num_frames".to_owned());
+    }
+    if let Some(w_width) = desc.input_width
+        && manifest.frame_width > 0
+    {
+        if w_width != manifest.frame_width {
+            return Err(WorldModelError::ManifestCorrupt {
+                detail: format!(
+                    "describe mismatch at /manifest/input.width: observed={w_width}, required={}",
+                    manifest.frame_width
+                ),
+            });
+        }
+        verified.push("measured:describe:input.width".to_owned());
+    }
+    if let Some(w_height) = desc.input_height
+        && manifest.frame_height > 0
+    {
+        if w_height != manifest.frame_height {
+            return Err(WorldModelError::ManifestCorrupt {
+                detail: format!(
+                    "describe mismatch at /manifest/input.height: observed={w_height}, required={}",
+                    manifest.frame_height
+                ),
+            });
+        }
+        verified.push("measured:describe:input.height".to_owned());
+    }
+    if let Some(w_ld) = desc.latent_dim
+        && manifest.latent_dim > 0
+    {
+        if w_ld != manifest.latent_dim {
+            return Err(WorldModelError::ManifestCorrupt {
+                detail: format!(
+                    "describe mismatch at /manifest/latent_dim: observed={w_ld}, required={}",
+                    manifest.latent_dim
+                ),
+            });
+        }
+        verified.push("measured:describe:latent_dim".to_owned());
+    }
+    for head in &manifest.release_facts.heads {
+        if let Some(w_shape) = desc.heads.get(&head.name) {
+            if *w_shape != head.output_shape {
+                return Err(WorldModelError::ManifestCorrupt {
+                    detail: format!(
+                        "describe mismatch at /manifest/head.{}.output_shape: observed={w_shape:?}, required={:?}",
+                        head.name, head.output_shape
+                    ),
+                });
+            }
+            verified.push(format!("measured:describe:head.{}", head.name));
+        } else if !desc.heads.is_empty() {
+            return Err(WorldModelError::ManifestCorrupt {
+                detail: format!(
+                    "describe mismatch at /manifest/head.{}: observed=absent, required={:?}",
+                    head.name, head.output_shape
+                ),
+            });
+        }
+    }
+    if !desc.read_taps.is_empty() && !manifest.tap_layers.is_empty() {
+        for required_tap in &manifest.tap_layers {
+            if !desc.read_taps.iter().any(|t| t == required_tap) {
+                return Err(WorldModelError::ManifestCorrupt {
+                    detail: format!(
+                        "describe mismatch at /manifest/taps.read: worker lacks manifest read tap `{required_tap}`"
+                    ),
+                });
+            }
+        }
+        verified.push("measured:describe:taps.read".to_owned());
+    }
+    for worker_write in &desc.write_taps {
+        if !manifest
+            .release_facts
+            .write_taps
+            .iter()
+            .any(|t| t == worker_write)
+        {
+            return Err(WorldModelError::ManifestCorrupt {
+                detail: format!(
+                    "describe mismatch at /manifest/taps.write: observed worker write tap `{worker_write}` absent from manifest"
+                ),
+            });
+        }
+    }
+    if !desc.write_taps.is_empty() {
+        verified.push("measured:describe:taps.write".to_owned());
+    }
+    if let Some(w_dec) = desc.has_video_decoder
+        && manifest
+            .release_facts
+            .facts
+            .contains_key("decoder.has_video_decoder")
+    {
+        if w_dec != manifest.has_decoder {
+            return Err(WorldModelError::ManifestCorrupt {
+                detail: format!(
+                    "describe mismatch at /manifest/decoder.has_video_decoder: observed={w_dec}, required={}",
+                    manifest.has_decoder
+                ),
+            });
+        }
+        verified.push("measured:describe:decoder.has_video_decoder".to_owned());
+    }
+    if let Some(w_sri) = desc.supports_random_init
+        && let Some(m_sri) = manifest.release_facts.supports_random_init
+    {
+        if w_sri != m_sri {
+            return Err(WorldModelError::ManifestCorrupt {
+                detail: format!(
+                    "describe mismatch at /manifest/worker.supports_random_init: observed={w_sri}, required={m_sri}"
+                ),
+            });
+        }
+        verified.push("measured:describe:worker.supports_random_init".to_owned());
+    }
+    Ok(verified)
+}
+
+struct ChildGuard {
+    child: Child,
+    _stderr_drain: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Drop for ChildGuard {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn write_framed(stdin: &mut ChildStdin, payload: &[u8]) -> Result<(), WorldModelError> {
+    let len = u32::try_from(payload.len()).map_err(|_| WorldModelError::WorkerFault {
+        detail: "IPC frame payload length overflows u32".to_owned(),
+    })?;
+    stdin
+        .write_all(&len.to_le_bytes())
+        .and_then(|()| stdin.write_all(payload))
+        .and_then(|()| stdin.flush())
+        .map_err(|e| WorldModelError::WorkerFault {
+            detail: format!("failed writing frob.wm.ipc/1 frame: {e}"),
+        })
+}
+
+/// Background reader over a child's `stdout` supporting hard deadlines (`UWM-01` §4).
+struct FramedStdoutReader {
+    rx: std::sync::mpsc::Receiver<Result<Vec<u8>, WorldModelError>>,
+}
+
+impl FramedStdoutReader {
+    fn spawn(mut stdout: ChildStdout, max_bytes: usize) -> Self {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            loop {
+                let mut hdr = [0u8; 4];
+                if let Err(e) = stdout.read_exact(&mut hdr) {
+                    let _ = tx.send(Err(WorldModelError::WorkerFault {
+                        detail: format!("truncated frob.wm.ipc/1 response header: {e}"),
+                    }));
+                    break;
+                }
+                let len = u32::from_le_bytes(hdr) as usize;
+                if len == 0 || len > max_bytes {
+                    let _ = tx.send(Err(WorldModelError::WorkerFault {
+                        detail: format!(
+                            "frob.wm.ipc/1 response header length {len} out of bounds (1..={max_bytes})"
+                        ),
+                    }));
+                    break;
+                }
+                let mut body = vec![0u8; len];
+                if let Err(e) = stdout.read_exact(&mut body) {
+                    let _ = tx.send(Err(WorldModelError::WorkerFault {
+                        detail: format!("truncated frob.wm.ipc/1 response body: {e}"),
+                    }));
+                    break;
+                }
+                if tx.send(Ok(body)).is_err() {
+                    break;
+                }
+            }
+        });
+        Self { rx }
+    }
+
+    fn recv_before(&self, deadline: Instant) -> Result<Vec<u8>, WorldModelError> {
+        let rem = deadline.saturating_duration_since(Instant::now());
+        if rem.is_zero() {
+            return Err(WorldModelError::WorkerFault {
+                detail: "Track-A worker exceeded deadline waiting for IPC frame".to_owned(),
+            });
+        }
+        match self.rx.recv_timeout(rem) {
+            Ok(res) => res,
+            Err(_) => Err(WorldModelError::WorkerFault {
+                detail: "Track-A worker stalled mid-frame past watchdog deadline".to_owned(),
+            }),
+        }
+    }
+}
+
+impl SubprocessWorldModel {
+    fn spawn_serve_child(&self, scratch_dir: &Path) -> Result<ChildGuard, WorldModelError> {
+        let mut cmd = match self.config.program.as_str() {
+            "python3" => Command::new("python3"),
+            "python" => Command::new("python"),
+            "uv" => Command::new("uv"),
+            other => {
+                return Err(WorldModelError::WorkerFault {
+                    detail: format!(
+                        "Track-A worker executable `{other}` is not in the fixed allowlist (python3, python, uv)"
+                    ),
+                });
+            }
+        };
+        let mut args = self.config.args.clone();
+        if !args.iter().any(|a| a == "--serve") {
+            args.push("--serve".to_owned());
+        }
+        // Replace or append --scratch-dir pointing at the isolated job scratch directory.
+        if let Some(pos) = args.iter().position(|a| a == "--scratch-dir") {
+            if pos + 1 < args.len() {
+                args[pos + 1] = scratch_dir.to_string_lossy().into_owned();
+            } else {
+                args.push(scratch_dir.to_string_lossy().into_owned());
+            }
+        } else {
+            args.push("--scratch-dir".to_owned());
+            args.push(scratch_dir.to_string_lossy().into_owned());
+        }
+        let mut child = cmd
+            .args(&args)
+            .current_dir(scratch_dir)
+            .env("HF_HUB_OFFLINE", "1")
+            .env("TRANSFORMERS_OFFLINE", "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| WorldModelError::WorkerFault {
+                detail: format!(
+                    "failed spawning persistent Track-A worker `{}`: {e}",
+                    self.config.program
+                ),
+            })?;
+        // Drain stderr continuously in the background so noisy Python/PyTorch logs
+        // can never fill the OS pipe buffer and deadlock the worker.
+        let stderr_drain = child.stderr.take().map(|mut err_pipe| {
+            std::thread::spawn(move || {
+                let mut sink = [0u8; 8192];
+                while let Ok(n) = err_pipe.read(&mut sink) {
+                    if n == 0 {
+                        break;
+                    }
+                }
+            })
+        });
+        Ok(ChildGuard {
+            child,
+            _stderr_drain: stderr_drain,
+        })
+    }
+
+    /// Execute the `describe` job against the configured Track-A `--serve` worker (`UWM-01` §2).
+    pub fn describe(&self) -> Result<WorkerDescription, WorldModelError> {
+        let seq = IPC_JOB_SEQ.fetch_add(1, Ordering::Relaxed);
+        let scratch = self.config.scratch_dir.join(format!("desc-{seq}"));
+        fs::create_dir_all(&scratch).map_err(|e| WorldModelError::Io {
+            context: "create describe scratch dir".to_owned(),
+            detail: e.to_string(),
+        })?;
+        let mut guard = self.spawn_serve_child(&scratch)?;
+        let deadline =
+            Instant::now() + Duration::from_millis(self.config.watchdog_timeout_ms.max(50));
+        let mut stdin = guard
+            .child
+            .stdin
+            .take()
+            .ok_or_else(|| WorldModelError::WorkerFault {
+                detail: "worker stdin unavailable".to_owned(),
+            })?;
+        let stdout = guard
+            .child
+            .stdout
+            .take()
+            .ok_or_else(|| WorldModelError::WorkerFault {
+                detail: "worker stdout unavailable".to_owned(),
+            })?;
+        let reader = FramedStdoutReader::spawn(stdout, MAX_JOB_FRAME_BYTES);
+        let desc_req = build_ipc_job_request(
+            IpcJobKind::Describe,
+            "desc-0",
+            &[],
+            0,
+            &[],
+            "pretrained",
+            0,
+            false,
+            DEFAULT_OUTPUT_QUOTA_BYTES,
+        )?;
+        write_framed(&mut stdin, &desc_req)?;
+        let resp = reader.recv_before(deadline)?;
+        let stop_req = build_ipc_job_request(
+            IpcJobKind::Shutdown,
+            "stop-0",
+            &[],
+            0,
+            &[],
+            "pretrained",
+            0,
+            false,
+            DEFAULT_OUTPUT_QUOTA_BYTES,
+        )?;
+        let _ = write_framed(&mut stdin, &stop_req);
+        let _ = reader.recv_before(deadline);
+        drop(stdin);
+        let _ = guard.child.wait();
+        parse_worker_description(&resp)
+    }
+
+    /// Check whether `LatentCache` already has a verified entry for `(clip, tap_layers)`.
+    pub fn has_cached_window(
+        &self,
+        clip: &FrameWindowInput,
+        tap_layers: &[String],
+    ) -> Result<bool, WorldModelError> {
+        let clip_digest = clip.clip_digest_hex();
+        let cache_key = LatentCache::compute_key(
+            self.config.model_weight_id.as_str(),
+            &clip_digest,
+            &self.config.window_spec.descriptor(),
+            tap_layers,
+        );
+        Ok(self
+            .cache
+            .get_with_mark(&cache_key.to_hex(), tap_layers)?
+            .is_some())
+    }
+
+    fn run_serve_infer_once(
+        &self,
+        scratch_dir: &Path,
+        frames_npy_bytes: &[u8],
+        tap_layers: &[String],
+        seed: u64,
+        pool_tokens: bool,
+        dt_s: f64,
+    ) -> Result<(ParsedIpcOutputs, BTreeMap<String, NpyArray>), WorldModelError> {
+        fs::create_dir_all(scratch_dir).map_err(|e| WorldModelError::Io {
+            context: "create serve job scratch dir".to_owned(),
+            detail: e.to_string(),
+        })?;
+        self.invocations.fetch_add(1, Ordering::SeqCst);
+        let seq = IPC_JOB_SEQ.fetch_add(1, Ordering::Relaxed);
+        let job_id = format!("j{seq}");
+        let input_name = format!("{job_id}_frames.npy");
+        let input_path = scratch_dir.join(&input_name);
+        fs::write(&input_path, frames_npy_bytes).map_err(|e| WorldModelError::Io {
+            context: "write scratch frames.npy".to_owned(),
+            detail: e.to_string(),
+        })?;
+        let input_b3 = plain_blake3_hex(frames_npy_bytes);
+
+        let mut guard = self.spawn_serve_child(scratch_dir)?;
+        let deadline =
+            Instant::now() + Duration::from_millis(self.config.watchdog_timeout_ms.max(50));
+        let mut stdin = guard
+            .child
+            .stdin
+            .take()
+            .ok_or_else(|| WorldModelError::WorkerFault {
+                detail: "worker stdin unavailable".to_owned(),
+            })?;
+        let stdout = guard
+            .child
+            .stdout
+            .take()
+            .ok_or_else(|| WorldModelError::WorkerFault {
+                detail: "worker stdout unavailable".to_owned(),
+            })?;
+        let reader = FramedStdoutReader::spawn(stdout, MAX_JOB_FRAME_BYTES);
+
+        let infer_req = build_ipc_job_request(
+            IpcJobKind::Infer,
+            &job_id,
+            &[(&input_name, &input_b3)],
+            seed,
+            tap_layers,
+            "pretrained",
+            0,
+            pool_tokens,
+            DEFAULT_OUTPUT_QUOTA_BYTES,
+        )?;
+        write_framed(&mut stdin, &infer_req)?;
+        let resp_bytes = reader.recv_before(deadline)?;
+        let stop_req = build_ipc_job_request(
+            IpcJobKind::Shutdown,
+            "stop",
+            &[],
+            0,
+            &[],
+            "pretrained",
+            0,
+            false,
+            DEFAULT_OUTPUT_QUOTA_BYTES,
+        )?;
+        let _ = write_framed(&mut stdin, &stop_req);
+        let _ = reader.recv_before(deadline);
+        drop(stdin);
+        let _ = guard.child.wait();
+
+        let layers = verify_and_read_serve_outputs(
+            scratch_dir,
+            &resp_bytes,
+            tap_layers,
+            &job_id,
+            &[input_name.as_str()],
+            DEFAULT_OUTPUT_QUOTA_BYTES,
+        )?;
+        let parsed = parse_ipc_rich_outputs(&resp_bytes, dt_s)?;
+        Ok((parsed, layers))
+    }
+
+    /// Execute `describe` handshake + verified `--serve` inference on raw `.npy` frames
+    /// (e.g., `(16, H, W, 3)` uint8 RGB frames for BADAS 3.0), checking `ReleaseFacts::require_for_verb`
+    /// BEFORE starting any worker and persisting `WmMark` sidecar in `LatentCache`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn infer_raw_npy_window(
+        &self,
+        manifest: &WorldModelManifest,
+        model_mark: &WmMark,
+        clip_id: &str,
+        scope: &DatasetScope,
+        raw_npy_bytes: &[u8],
+        tap_layers: &[String],
+        seed: u64,
+        pool_tokens: bool,
+    ) -> Result<(WorldModelOutput, Option<LatentTapBundle>, Vec<String>), WorldModelError> {
+        let t0 = Instant::now();
+        // Pre-flight manifest check BEFORE starting any worker (UWM-01 §2).
+        manifest
+            .release_facts
+            .require_for_verb("wm.infer", !tap_layers.is_empty())?;
+        // Pre-flight frame count check against manifest window spec (FROB-REF-515) when raw .npy carries shape.
+        if let Some(obs_frames) = peek_npy_first_dim(raw_npy_bytes)
+            && self.config.window_spec.num_frames > 0
+            && obs_frames < self.config.window_spec.num_frames
+        {
+            return Err(WorldModelError::FrameWindowShort {
+                observed: obs_frames,
+                required: self.config.window_spec.num_frames,
+                detail: format!(
+                    "raw npy clip `{clip_id}` has {obs_frames} frames; manifest requires {}",
+                    self.config.window_spec.num_frames
+                ),
+            });
+        }
+        let clip_digest = domain_hash_hex("frob.wm.raw_clip/1", raw_npy_bytes);
+        let cache_key = LatentCache::compute_key(
+            self.config.model_weight_id.as_str(),
+            &clip_digest,
+            &format!(
+                "{}:pool={pool_tokens}",
+                self.config.window_spec.descriptor()
+            ),
+            tap_layers,
+        );
+        let key_hex = cache_key.to_hex();
+        let dt_s = manifest
+            .release_facts
+            .head_of_kind(HeadKind::Trajectories)
+            .map_or(0.1, |h| if h.dt_s > 0.0 { h.dt_s } else { 0.1 });
+
+        if let Some((cached_json, bundle, cached_mark)) =
+            self.cache.get_with_mark(&key_hex, tap_layers)?
+        {
+            let parsed = parse_ipc_rich_outputs(cached_json.as_bytes(), dt_s)?;
+            let mark = cached_mark.unwrap_or_else(|| {
+                WmMark::join(&[model_mark, &WmMark::from_scope_and_licence(scope, None)])
+            });
+            return Ok((
+                WorldModelOutput {
+                    model_weight_id: self.config.model_weight_id.clone(),
+                    clip_digest_hex: clip_digest,
+                    latent_cache_key_hex: key_hex,
+                    cache_hit: true,
+                    padded_window: false,
+                    heads: parsed.heads,
+                    speed_mps: Some(parsed.speed_mps),
+                    collision_risk: Some(parsed.collision_risk),
+                    ego_path_xy: parsed.ego_path_xy,
+                    candidate_trajectories: parsed.candidate_trajectories,
+                    action_cmd: None,
+                    wall_ms: t0.elapsed().as_millis() as u64,
+                    determinism: WmDeterminism::D2,
+                    synthetic_label: false,
+                    mark,
+                },
+                if tap_layers.is_empty() {
+                    None
+                } else {
+                    Some(bundle)
+                },
+                vec!["measured:cache_hit".to_owned()],
+            ));
+        }
+
+        // Single persistent worker session: describe handshake -> infer -> shutdown!
+        self.invocations.fetch_add(1, Ordering::SeqCst);
+        let seq = IPC_JOB_SEQ.fetch_add(1, Ordering::Relaxed);
+        let scratch_dir = self
+            .config
+            .scratch_dir
+            .join(format!("live-{}-{seq}", &key_hex[..12]));
+        fs::create_dir_all(&scratch_dir).map_err(|e| WorldModelError::Io {
+            context: "create live ipc scratch dir".to_owned(),
+            detail: e.to_string(),
+        })?;
+        let job_id = format!("live{seq}");
+        let input_name = format!("{job_id}_frames.npy");
+        fs::write(scratch_dir.join(&input_name), raw_npy_bytes).map_err(|e| {
+            WorldModelError::Io {
+                context: "write live scratch frames.npy".to_owned(),
+                detail: e.to_string(),
+            }
+        })?;
+        let input_b3 = plain_blake3_hex(raw_npy_bytes);
+
+        let mut guard = self.spawn_serve_child(&scratch_dir)?;
+        let deadline =
+            Instant::now() + Duration::from_millis(self.config.watchdog_timeout_ms.max(50));
+        let mut stdin = guard
+            .child
+            .stdin
+            .take()
+            .ok_or_else(|| WorldModelError::WorkerFault {
+                detail: "worker stdin unavailable".to_owned(),
+            })?;
+        let stdout = guard
+            .child
+            .stdout
+            .take()
+            .ok_or_else(|| WorldModelError::WorkerFault {
+                detail: "worker stdout unavailable".to_owned(),
+            })?;
+        let reader = FramedStdoutReader::spawn(stdout, MAX_JOB_FRAME_BYTES);
+
+        // 1. Handshake: describe -> verify against manifest (FROB-REF-512 on disagreement).
+        let desc_req = build_ipc_job_request(
+            IpcJobKind::Describe,
+            "desc",
+            &[],
+            0,
+            &[],
+            "pretrained",
+            0,
+            false,
+            DEFAULT_OUTPUT_QUOTA_BYTES,
+        )?;
+        write_framed(&mut stdin, &desc_req)?;
+        let desc_resp = reader.recv_before(deadline)?;
+        let desc = parse_worker_description(&desc_resp)?;
+        let measured_describe = verify_describe_handshake(manifest, &desc)?;
+
+        // 2. Inference job over the same resident model process.
+        let infer_req = build_ipc_job_request(
+            IpcJobKind::Infer,
+            &job_id,
+            &[(&input_name, &input_b3)],
+            seed,
+            tap_layers,
+            "pretrained",
+            0,
+            pool_tokens,
+            DEFAULT_OUTPUT_QUOTA_BYTES,
+        )?;
+        write_framed(&mut stdin, &infer_req)?;
+        let resp_bytes = reader.recv_before(deadline)?;
+
+        // 3. Clean shutdown.
+        let stop_req = build_ipc_job_request(
+            IpcJobKind::Shutdown,
+            "stop",
+            &[],
+            0,
+            &[],
+            "pretrained",
+            0,
+            false,
+            DEFAULT_OUTPUT_QUOTA_BYTES,
+        )?;
+        let _ = write_framed(&mut stdin, &stop_req);
+        let _ = reader.recv_before(deadline);
+        drop(stdin);
+        let _ = guard.child.wait();
+
+        let layers = verify_and_read_serve_outputs(
+            &scratch_dir,
+            &resp_bytes,
+            tap_layers,
+            &job_id,
+            &[input_name.as_str()],
+            DEFAULT_OUTPUT_QUOTA_BYTES,
+        )?;
+        let parsed = parse_ipc_rich_outputs(&resp_bytes, dt_s)?;
+        let bundle = LatentTapBundle {
+            cache_key_hex: key_hex.clone(),
+            layers,
+        };
+        let clip_mark = WmMark::from_scope_and_licence(scope, None);
+        let joined_mark = WmMark::join(&[model_mark, &clip_mark]);
+        let parent_digests = vec![
+            self.config.model_weight_id.as_str().to_owned(),
+            format!("clip:{clip_id}:{clip_digest}"),
+        ];
+        self.cache.put_marked(
+            &key_hex,
+            &parsed.raw_json,
+            &bundle,
+            Some(&joined_mark),
+            &parent_digests,
+        )?;
+
+        Ok((
+            WorldModelOutput {
+                model_weight_id: self.config.model_weight_id.clone(),
+                clip_digest_hex: clip_digest,
+                latent_cache_key_hex: key_hex,
+                cache_hit: false,
+                padded_window: false,
+                heads: parsed.heads,
+                speed_mps: Some(parsed.speed_mps),
+                collision_risk: Some(parsed.collision_risk),
+                ego_path_xy: parsed.ego_path_xy,
+                candidate_trajectories: parsed.candidate_trajectories,
+                action_cmd: None,
+                wall_ms: t0.elapsed().as_millis() as u64,
+                determinism: WmDeterminism::D2,
+                synthetic_label: false,
+                mark: joined_mark,
+            },
+            if tap_layers.is_empty() {
+                None
+            } else {
+                Some(bundle)
+            },
+            measured_describe,
+        ))
+    }
+}
+
+/// Safely inspect the first shape dimension of any NumPy `.npy` v1/v2/v3 header (including uint8 RGB frames).
+fn peek_npy_first_dim(bytes: &[u8]) -> Option<usize> {
+    if bytes.len() < 10 || &bytes[..6] != b"\x93NUMPY" {
+        return None;
+    }
+    let major = bytes[6];
+    let (hdr_off, hdr_len) = match major {
+        1 => (8usize, u16::from_le_bytes([bytes[8], bytes[9]]) as usize),
+        2 | 3 if bytes.len() >= 12 => (
+            12usize,
+            u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]) as usize,
+        ),
+        _ => return None,
+    };
+    let start = if major == 1 { 10 } else { hdr_off };
+    if hdr_len > 64 * 1024 || bytes.len() < start.checked_add(hdr_len)? {
+        return None;
+    }
+    let hdr = std::str::from_utf8(&bytes[start..start + hdr_len]).ok()?;
+    let idx = hdr.find("'shape'")?;
+    let rest = &hdr[idx + 7..];
+    let open = rest.find('(')?;
+    let close = rest[open + 1..].find(')')?;
+    let inside = rest[open + 1..open + 1 + close].trim();
+    let first = inside.split(',').next()?.trim();
+    if first.is_empty() {
+        return None;
+    }
+    first.parse::<usize>().ok()
+}
+
+/// Verify response `outputs` quota + per-file BLAKE3 digests BEFORE reading and decoding `.npy`/`.npz` taps (`UWM-01` §3).
+fn verify_and_read_serve_outputs(
+    scratch_dir: &Path,
+    resp_bytes: &[u8],
+    tap_layers: &[String],
+    job_id: &str,
+    allowed_inputs: &[&str],
+    output_quota_bytes: u64,
+) -> Result<BTreeMap<String, NpyArray>, WorldModelError> {
+    let admitted =
+        admit(resp_bytes, &Limits::default()).map_err(|e| WorldModelError::WorkerFault {
+            detail: format!("malformed frob.wm.ipc/1 response: {e}"),
+        })?;
+    let root = admitted.value();
+    if let Some(status) = root.get("status").and_then(|v| v.as_str())
+        && status != "ok"
+    {
+        return Err(WorldModelError::WorkerFault {
+            detail: format!("Track-A worker returned error status `{status}`"),
+        });
+    }
+    let outputs_arr = root
+        .get("outputs")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| WorldModelError::WorkerFault {
+            detail: "frob.wm.ipc/1 response missing `outputs` list".to_owned(),
+        })?;
+    let mut declared: BTreeMap<String, (u64, String)> = BTreeMap::new();
+    let mut sum_bytes: u64 = 0;
+    for entry in outputs_arr {
+        let name = entry.get("name").and_then(|v| v.as_str()).ok_or_else(|| {
+            WorldModelError::WorkerFault {
+                detail: "worker output entry missing `name`".to_owned(),
+            }
+        })?;
+        if !is_safe_scratch_name(name, 128) {
+            return Err(WorldModelError::WorkerFault {
+                detail: format!("unsafe worker output file name `{name}`"),
+            });
+        }
+        let b3 = entry
+            .get("blake3")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| WorldModelError::WorkerFault {
+                detail: "worker output entry missing `blake3`".to_owned(),
+            })?;
+        if !is_lower_hex64(b3) {
+            return Err(WorldModelError::WorkerFault {
+                detail: "worker output entry has invalid `blake3` digest".to_owned(),
+            });
+        }
+        let sz = entry
+            .get("bytes")
+            .and_then(|v| v.as_int53().ok())
+            .and_then(|n| u64::try_from(n).ok())
+            .ok_or_else(|| WorldModelError::WorkerFault {
+                detail: "worker output entry has invalid `bytes`".to_owned(),
+            })?;
+        if sz > MAX_WORKER_TAP_NPY_BYTES as u64 {
+            return Err(WorldModelError::WorkerFault {
+                detail: format!(
+                    "worker output `{name}` size {sz} exceeds per-array cap {MAX_WORKER_TAP_NPY_BYTES}"
+                ),
+            });
+        }
+        sum_bytes = sum_bytes
+            .checked_add(sz)
+            .ok_or_else(|| WorldModelError::WorkerFault {
+                detail: "worker output byte sum overflow".to_owned(),
+            })?;
+        if sum_bytes > output_quota_bytes {
+            return Err(WorldModelError::WorkerFault {
+                detail: format!(
+                    "worker output sum {sum_bytes} exceeds job quota {output_quota_bytes}"
+                ),
+            });
+        }
+        declared.insert(name.to_owned(), (sz, b3.to_owned()));
+    }
+
+    // Refuse any unlisted file created by the worker inside the job scratch directory (`UWM-01` §3).
+    let read_dir = fs::read_dir(scratch_dir).map_err(|e| WorldModelError::Io {
+        context: "scan worker scratch directory".to_owned(),
+        detail: e.to_string(),
+    })?;
+    for dir_entry in read_dir {
+        let dir_entry = dir_entry.map_err(|e| WorldModelError::Io {
+            context: "read worker scratch entry".to_owned(),
+            detail: e.to_string(),
+        })?;
+        let fname = dir_entry.file_name().to_string_lossy().into_owned();
+        if allowed_inputs.iter().any(|&a| a == fname) || declared.contains_key(&fname) {
+            continue;
+        }
+        return Err(WorldModelError::WorkerFault {
+            detail: format!("unlisted worker output file `{fname}` in scratch directory"),
+        });
+    }
+
+    let read_verified_file = |fname: &str,
+                              decl_sz: u64,
+                              decl_b3: &str|
+     -> Result<Vec<u8>, WorldModelError> {
+        let path = scratch_dir.join(fname);
+        let meta = fs::symlink_metadata(&path).map_err(|_| WorldModelError::WorkerFault {
+            detail: format!("worker output file `{fname}` missing on disk"),
+        })?;
+        if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+            return Err(WorldModelError::WorkerFault {
+                detail: format!("worker output `{fname}` must be a regular file"),
+            });
+        }
+        if meta.len() != decl_sz {
+            return Err(WorldModelError::WorkerFault {
+                detail: format!(
+                    "worker output `{fname}` size {} disagrees with declared {decl_sz}",
+                    meta.len()
+                ),
+            });
+        }
+        let file = fs::File::open(&path).map_err(|e| WorldModelError::WorkerFault {
+            detail: format!("failed opening worker output `{fname}`: {e}"),
+        })?;
+        let mut bytes = Vec::with_capacity(decl_sz as usize);
+        file.take(MAX_WORKER_TAP_NPY_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|e| WorldModelError::WorkerFault {
+                detail: format!("failed reading worker output `{fname}`: {e}"),
+            })?;
+        let actual_b3 = plain_blake3_hex(&bytes);
+        if actual_b3 != decl_b3 {
+            return Err(WorldModelError::WorkerFault {
+                detail: format!(
+                    "worker output `{fname}` BLAKE3 mismatch: declared {decl_b3}, observed {actual_b3}"
+                ),
+            });
+        }
+        Ok(bytes)
+    };
+
+    // Decode any declared stored-only `.npz` bundles through the bounded `.npz` reader.
+    let mut npz_members: BTreeMap<String, NpyArray> = BTreeMap::new();
+    for (fname, (decl_sz, decl_b3)) in &declared {
+        if fname.ends_with(".npz") {
+            let bytes = read_verified_file(fname, *decl_sz, decl_b3)?;
+            let limits = WmReadLimits {
+                max_npz_total_bytes: (output_quota_bytes as usize)
+                    .min(WmReadLimits::default().max_npz_total_bytes),
+                ..WmReadLimits::default()
+            };
+            let decoded = crate::npy::decode_npz_with_limits(&bytes, &limits)?;
+            for (k, v) in decoded {
+                npz_members.insert(k, v);
+            }
+        }
+    }
+
+    let mut layers = BTreeMap::new();
+    for layer in tap_layers {
+        let expected_name = format!("{job_id}.{}.npy", layer.replace('/', "_"));
+        let leaf_name = format!("{}.npy", layer.replace('/', "_"));
+        if let Some((decl_sz, decl_b3)) = declared.get(&expected_name) {
+            let bytes = read_verified_file(&expected_name, *decl_sz, decl_b3)?;
+            let arr = NpyArray::decode_npy(&bytes).map_err(|e| WorldModelError::WorkerFault {
+                detail: format!("malformed worker .npy output `{expected_name}`: {e}"),
+            })?;
+            layers.insert(layer.clone(), arr);
+        } else if let Some(arr) = npz_members
+            .remove(&expected_name)
+            .or_else(|| npz_members.remove(&leaf_name))
+            .or_else(|| npz_members.remove(layer))
+        {
+            layers.insert(layer.clone(), arr);
+        } else {
+            return Err(WorldModelError::WorkerFault {
+                detail: format!(
+                    "worker response omitted declared output `{expected_name}` for tap `{layer}`"
+                ),
+            });
+        }
+    }
+    Ok(layers)
+}
+
+/// Parse rich multi-head outputs (speed, risk, optional `pose_xy`, optional 6-mode `trajectory_xy`).
+pub fn parse_ipc_rich_outputs(
+    json_bytes: &[u8],
+    dt_s: f64,
+) -> Result<ParsedIpcOutputs, WorldModelError> {
     let admitted =
         admit(json_bytes, &Limits::default()).map_err(|e| WorldModelError::WorkerFault {
             detail: format!("malformed frob.wm.ipc/1 JSON response: {e}"),
@@ -935,7 +2346,157 @@ fn parse_ipc_speed_and_risk(json_bytes: &[u8]) -> Result<(f64, f64), WorldModelE
                 .to_owned(),
         });
     }
-    Ok((speed_mps, collision_risk))
+
+    let mut heads = BTreeMap::new();
+    heads.insert(
+        "speed_mps".to_owned(),
+        HeadOutput {
+            name: "speed_mps".to_owned(),
+            kind: HeadKind::Speed,
+            shape: vec![1],
+            values: vec![speed_mps],
+        },
+    );
+    heads.insert(
+        "risk_prob".to_owned(),
+        HeadOutput {
+            name: "risk_prob".to_owned(),
+            kind: HeadKind::CollisionRisk,
+            shape: vec![1],
+            values: vec![collision_risk],
+        },
+    );
+
+    let mut ego_path_xy = Vec::new();
+    if let Some(pose_arr) = root.get("pose_xy").and_then(|v| v.as_array()) {
+        let mut flat_pose = Vec::with_capacity(pose_arr.len() * 2);
+        for pt in pose_arr {
+            let coords = pt.as_array().ok_or_else(|| WorldModelError::WorkerFault {
+                detail: "pose_xy entry must be a 2-element array".to_owned(),
+            })?;
+            if coords.len() != 2 {
+                return Err(WorldModelError::WorkerFault {
+                    detail: "pose_xy entry must have length 2".to_owned(),
+                });
+            }
+            let x = coords[0]
+                .as_f64_lexeme()
+                .map_err(|e| WorldModelError::WorkerFault {
+                    detail: format!("invalid pose_xy x: {e}"),
+                })?
+                .1;
+            let y = coords[1]
+                .as_f64_lexeme()
+                .map_err(|e| WorldModelError::WorkerFault {
+                    detail: format!("invalid pose_xy y: {e}"),
+                })?
+                .1;
+            if !x.is_finite() || !y.is_finite() {
+                return Err(WorldModelError::WorkerFault {
+                    detail: "non-finite pose_xy coordinate".to_owned(),
+                });
+            }
+            ego_path_xy.push([x, y]);
+            flat_pose.push(x);
+            flat_pose.push(y);
+        }
+        heads.insert(
+            "pose_xy".to_owned(),
+            HeadOutput {
+                name: "pose_xy".to_owned(),
+                kind: HeadKind::EgoPath,
+                shape: vec![ego_path_xy.len(), 2],
+                values: flat_pose,
+            },
+        );
+    }
+
+    let mut candidate_trajectories = Vec::new();
+    if let Some(traj_modes) = root.get("trajectory_xy").and_then(|v| v.as_array()) {
+        let probs: Vec<f64> = root
+            .get("trajectory_mode_probs")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|p| p.as_f64_lexeme().ok().map(|x| x.1))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut flat_traj = Vec::new();
+        let mut steps_per_mode = 0usize;
+        for (m_idx, mode_node) in traj_modes.iter().enumerate() {
+            let pts = mode_node
+                .as_array()
+                .ok_or_else(|| WorldModelError::WorkerFault {
+                    detail: "trajectory_xy mode must be an array of [x, y]".to_owned(),
+                })?;
+            steps_per_mode = pts.len();
+            let mut waypoints = Vec::with_capacity(pts.len());
+            for (k, pt) in pts.iter().enumerate() {
+                let coords = pt.as_array().ok_or_else(|| WorldModelError::WorkerFault {
+                    detail: "trajectory_xy point must be [x, y]".to_owned(),
+                })?;
+                if coords.len() != 2 {
+                    return Err(WorldModelError::WorkerFault {
+                        detail: "trajectory_xy point must have length 2".to_owned(),
+                    });
+                }
+                let x = coords[0]
+                    .as_f64_lexeme()
+                    .map_err(|e| WorldModelError::WorkerFault {
+                        detail: format!("invalid trajectory_xy x: {e}"),
+                    })?
+                    .1;
+                let y = coords[1]
+                    .as_f64_lexeme()
+                    .map_err(|e| WorldModelError::WorkerFault {
+                        detail: format!("invalid trajectory_xy y: {e}"),
+                    })?
+                    .1;
+                if !x.is_finite() || !y.is_finite() {
+                    return Err(WorldModelError::WorkerFault {
+                        detail: "non-finite trajectory_xy coordinate".to_owned(),
+                    });
+                }
+                waypoints.push([x, y, (k as f64) * dt_s]);
+                flat_traj.push(x);
+                flat_traj.push(y);
+            }
+            let prob = probs
+                .get(m_idx)
+                .copied()
+                .unwrap_or(1.0 / (traj_modes.len().max(1) as f64));
+            candidate_trajectories.push(CandidateTrajectory {
+                mode_index: m_idx,
+                probability: prob,
+                waypoints,
+            });
+        }
+        heads.insert(
+            "trajectory_xy".to_owned(),
+            HeadOutput {
+                name: "trajectory_xy".to_owned(),
+                kind: HeadKind::Trajectories,
+                shape: vec![candidate_trajectories.len(), steps_per_mode, 2],
+                values: flat_traj,
+            },
+        );
+    }
+
+    let raw_json = std::str::from_utf8(json_bytes).unwrap_or("{}").to_owned();
+    Ok(ParsedIpcOutputs {
+        speed_mps,
+        collision_risk,
+        ego_path_xy,
+        candidate_trajectories,
+        heads,
+        raw_json,
+    })
+}
+
+fn parse_ipc_speed_and_risk(json_bytes: &[u8]) -> Result<(f64, f64), WorldModelError> {
+    let parsed = parse_ipc_rich_outputs(json_bytes, 0.1)?;
+    Ok((parsed.speed_mps, parsed.collision_risk))
 }
 
 #[cfg(test)]
@@ -1022,5 +2583,282 @@ mod tests {
         // 5. Valid regular `.npy` tap decodes cleanly.
         let ok = read_worker_tap_layers(&dir, &["a/b".to_owned()]).expect("decode valid tap");
         assert_eq!(ok["a/b"].data, vec![1.0, 2.0]);
+    }
+
+    #[test]
+    fn describe_handshake_mismatch_refuses_512() {
+        let man_toml = concat!(
+            "schema = \"frob.worldmodel/1\"\n",
+            "model_id = \"badas3-test\"\n",
+            "latent_dim = 1408\n",
+            "[input]\n",
+            "num_frames = 16\n",
+            "fps_num = 8\n",
+            "fps_den = 1\n",
+            "frame_stride = 1\n",
+            "width = 256\n",
+            "height = 256\n",
+            "resize = \"squash_area\"\n",
+            "[[head]]\n",
+            "name = \"trajectory_xy\"\n",
+            "kind = \"trajectories\"\n",
+            "output_shape = [6, 64, 2]\n",
+            "unit = \"m\"\n",
+            "frame = \"forward_left\"\n",
+            "horizon_s = \"6.4\"\n",
+            "dt_s = \"0.1\"\n",
+            "[taps]\n",
+            "read = [\"encoder.layer.39\", \"pool\"]\n",
+            "write = [\"encoder.layer.39\"]\n",
+            "[licence]\n",
+            "license_id = \"Apache-2.0\"\n",
+            "[authorization]\n",
+            "execution_authorized = false\n",
+            "hardware_safety_signoff = false\n",
+            "sim_to_real_certified = false\n",
+            "[source]\n",
+            "\"latent_dim\" = \"config.json:/feature_dim\"\n",
+            "\"input.num_frames\" = \"config.json:/num_frames\"\n",
+            "\"input.fps_num\" = \"config.json:/fps\"\n",
+            "\"input.fps_den\" = \"config.json:/fps\"\n",
+            "\"input.frame_stride\" = \"config.json:/fps\"\n",
+            "\"input.width\" = \"config.json:/image_size\"\n",
+            "\"input.height\" = \"config.json:/image_size\"\n",
+            "\"input.resize\" = \"config.json:/resize_mode\"\n",
+            "\"head.trajectory_xy\" = \"config.json:/trajectory\"\n",
+            "\"taps.read\" = \"measured\"\n",
+            "\"taps.write\" = \"measured\"\n",
+            "\"licence.license_id\" = \"LICENSE\"\n",
+        );
+        let manifest =
+            crate::license::parse_world_model_manifest_toml(man_toml.as_bytes()).unwrap();
+        let mut desc = WorkerDescription {
+            input_num_frames: Some(16),
+            input_width: Some(256),
+            input_height: Some(256),
+            heads: BTreeMap::from([("trajectory_xy".to_owned(), vec![6, 64, 2])]),
+            read_taps: vec!["encoder.layer.39".to_owned(), "pool".to_owned()],
+            write_taps: vec!["encoder.layer.39".to_owned()],
+            has_video_decoder: Some(false),
+            supports_random_init: Some(true),
+            latent_dim: Some(1408),
+        };
+        let ok = verify_describe_handshake(&manifest, &desc).unwrap();
+        assert!(ok.iter().any(|s| s.starts_with("measured:describe:")));
+
+        // 1. 8 frames vs 16 in manifest -> 512.
+        desc.input_num_frames = Some(8);
+        let e1 = verify_describe_handshake(&manifest, &desc).unwrap_err();
+        assert_eq!(e1.refusal_code(), "FROB-REF-512");
+        assert!(e1.to_string().contains("input.num_frames"));
+        desc.input_num_frames = Some(16);
+
+        // 2. [6, 32, 2] head shape vs [6, 64, 2] -> 512.
+        desc.heads
+            .insert("trajectory_xy".to_owned(), vec![6, 32, 2]);
+        let e2 = verify_describe_handshake(&manifest, &desc).unwrap_err();
+        assert_eq!(e2.refusal_code(), "FROB-REF-512");
+        assert!(e2.to_string().contains("trajectory_xy"));
+        desc.heads
+            .insert("trajectory_xy".to_owned(), vec![6, 64, 2]);
+
+        // 3. Worker write tap absent from manifest -> 512.
+        desc.write_taps.push("undeclared.write.tap".to_owned());
+        let e3 = verify_describe_handshake(&manifest, &desc).unwrap_err();
+        assert_eq!(e3.refusal_code(), "FROB-REF-512");
+        assert!(e3.to_string().contains("taps.write"));
+    }
+
+    #[test]
+    fn ipc_request_has_no_host_path_command_or_env() {
+        let b3 = plain_blake3_hex(b"frames");
+        for kind in [
+            IpcJobKind::Describe,
+            IpcJobKind::Infer,
+            IpcJobKind::Shutdown,
+        ] {
+            let inputs: Vec<(&str, &str)> = if kind == IpcJobKind::Infer {
+                vec![("frames.npy", b3.as_str())]
+            } else {
+                vec![]
+            };
+            let req = build_ipc_job_request(
+                kind,
+                "job_1",
+                &inputs,
+                42,
+                &["pool".to_owned()],
+                "pretrained",
+                0,
+                true,
+                DEFAULT_OUTPUT_QUOTA_BYTES,
+            )
+            .unwrap();
+            validate_ipc_job_request(&req).unwrap();
+            let text = std::str::from_utf8(&req).unwrap();
+            assert!(!text.contains("://"));
+            assert!(!text.contains("/tmp/"));
+            assert!(!text.contains("/Users/"));
+        }
+        // Host path in request is refused with FROB-REF-513.
+        let bad = br#"{"inputs":[{"blake3":"0000000000000000000000000000000000000000000000000000000000000000","name":"/etc/passwd"}],"job":"infer","job_id":"j1","output_quota_bytes":1024,"params":{},"schema":"frob.wm.ipc/1"}"#;
+        let err = validate_ipc_job_request(bad).unwrap_err();
+        assert_eq!(err.refusal_code(), "FROB-REF-513");
+    }
+
+    #[test]
+    fn ipc_job_rules_513() {
+        let dir = std::env::temp_dir().join(format!(
+            "frob-wm-jobrules-{}-{}",
+            std::process::id(),
+            IPC_JOB_SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let valid_npy = NpyArray::new(vec![1, 2], NpyDtype::F64, vec![1.0, 2.0])
+            .unwrap()
+            .encode_npy()
+            .unwrap();
+        let out_name = "j1.pool.npy";
+        fs::write(dir.join(out_name), &valid_npy).unwrap();
+        let good_b3 = plain_blake3_hex(&valid_npy);
+        let sz = valid_npy.len();
+
+        // Unknown job kind rejected.
+        assert_eq!(
+            IpcJobKind::parse("exec-shell").unwrap_err().refusal_code(),
+            "FROB-REF-513"
+        );
+        // Input digest mismatch error status from worker -> 513.
+        let mismatch_resp =
+            br#"{"outputs":[],"schema":"frob.wm.ipc/1","status":"input-digest-mismatch"}"#;
+        assert_eq!(
+            verify_and_read_serve_outputs(
+                &dir,
+                mismatch_resp,
+                &["pool".to_owned()],
+                "j1",
+                &[],
+                1024 * 1024,
+            )
+            .unwrap_err()
+            .refusal_code(),
+            "FROB-REF-513"
+        );
+        // Missing output from response list -> 513.
+        let missing_resp = br#"{"outputs":[],"schema":"frob.wm.ipc/1","status":"ok"}"#;
+        assert_eq!(
+            verify_and_read_serve_outputs(
+                &dir,
+                missing_resp,
+                &["pool".to_owned()],
+                "j1",
+                &[],
+                1024 * 1024,
+            )
+            .unwrap_err()
+            .refusal_code(),
+            "FROB-REF-513"
+        );
+        // Over-quota output -> 513.
+        let ok_resp = format!(
+            r#"{{"outputs":[{{"blake3":"{good_b3}","bytes":{sz},"name":"{out_name}"}}],"schema":"frob.wm.ipc/1","status":"ok"}}"#
+        );
+        assert_eq!(
+            verify_and_read_serve_outputs(
+                &dir,
+                ok_resp.as_bytes(),
+                &["pool".to_owned()],
+                "j1",
+                &[],
+                8,
+            )
+            .unwrap_err()
+            .refusal_code(),
+            "FROB-REF-513"
+        );
+        // Wrong output digest -> 513.
+        let wrong_b3 = "f".repeat(64);
+        let bad_dig = format!(
+            r#"{{"outputs":[{{"blake3":"{wrong_b3}","bytes":{sz},"name":"{out_name}"}}],"schema":"frob.wm.ipc/1","status":"ok"}}"#
+        );
+        assert_eq!(
+            verify_and_read_serve_outputs(
+                &dir,
+                bad_dig.as_bytes(),
+                &["pool".to_owned()],
+                "j1",
+                &[],
+                1024 * 1024,
+            )
+            .unwrap_err()
+            .refusal_code(),
+            "FROB-REF-513"
+        );
+        // Matching digest & quota succeeds.
+        let loaded = verify_and_read_serve_outputs(
+            &dir,
+            ok_resp.as_bytes(),
+            &["pool".to_owned()],
+            "j1",
+            &[],
+            1024 * 1024,
+        )
+        .unwrap();
+        assert_eq!(loaded["pool"].data, vec![1.0, 2.0]);
+
+        // Unlisted stray file created in scratch directory -> 513.
+        fs::write(dir.join("stray_unlisted.npy"), b"junk").unwrap();
+        assert_eq!(
+            verify_and_read_serve_outputs(
+                &dir,
+                ok_resp.as_bytes(),
+                &["pool".to_owned()],
+                "j1",
+                &[],
+                1024 * 1024,
+            )
+            .unwrap_err()
+            .refusal_code(),
+            "FROB-REF-513"
+        );
+    }
+
+    #[test]
+    fn ipc_frame_length_cap_and_deadline_513() {
+        // 2 MiB length prefix refused BEFORE allocation.
+        let oversized = (2u32 * 1024 * 1024).to_le_bytes();
+        let err = decode_ipc_frame(&oversized).unwrap_err();
+        assert_eq!(err.refusal_code(), "FROB-REF-513");
+
+        // Half-frame stalling worker refused at deadline and killed cleanly by ChildGuard.
+        let dir = std::env::temp_dir().join(format!(
+            "frob-wm-stall-{}-{}",
+            std::process::id(),
+            IPC_JOB_SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("stall_worker.py");
+        fs::write(
+            &script,
+            "import sys, struct, time\nsys.stdout.buffer.write(struct.pack('<I', 100) + b'{\"partial\"')\nsys.stdout.buffer.flush()\ntime.sleep(30)\n",
+        )
+        .unwrap();
+        let cfg = SubprocessWorkerConfig {
+            program: "python3".to_owned(),
+            args: vec![script.to_string_lossy().into_owned(), "--serve".to_owned()],
+            model_weight_id: WeightId::from_hex_str(&"0".repeat(64)).unwrap(),
+            window_spec: FrameWindowSpec::nexar_default(),
+            scratch_dir: dir.join("scratch"),
+            watchdog_timeout_ms: 150,
+            verify_d2_tolerance: None,
+        };
+        let wm = SubprocessWorldModel::new(cfg, dir.join("cache")).unwrap();
+        let t0 = Instant::now();
+        let derr = wm.describe().unwrap_err();
+        assert_eq!(derr.refusal_code(), "FROB-REF-513");
+        assert!(
+            t0.elapsed() < Duration::from_secs(5),
+            "deadline must fire quickly"
+        );
     }
 }

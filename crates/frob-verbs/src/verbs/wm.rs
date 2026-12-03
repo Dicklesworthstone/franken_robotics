@@ -28,12 +28,13 @@ use frob_worldmodel::domain_gap::evaluate_domain_gap;
 use frob_worldmodel::refine::{HeadRefineRequest, run_decode_check, run_head_refine};
 use frob_worldmodel::{
     CandidateTrajectory, DEFAULT_ADMITTED_LICENSES, DEFAULT_RIDGE_ALPHAS, DatasetScope,
-    FrameWindowInput, FrameWindowSpec, LatentProbeReport, PadPolicy, PartnerAuditBundleInput,
-    PhysicsLawfulnessScore, ProbeSample, RenderAssetRecord, RenderFrameLabel, RenderSetRecord,
-    RendererIdentity, STANDARD_GRAVITY_MPS2, SubprocessWorkerConfig, SubprocessWorldModel,
-    SyntheticMockWorldModel, TrajectoryPoint, VehicleKinematics, WmDeterminism, WorldModelBackend,
-    WorldModelError, build_partner_audit_bundle, check_renderset, evaluate_suite,
-    fit_clip_grouped_ridge, load_and_verify_bundle, load_scenario_suite, split_samples_by_clip,
+    FrameWindowInput, FrameWindowSpec, LatentProbeReport, MAX_ARRAY_BYTES, PadPolicy,
+    PartnerAuditBundleInput, PhysicsLawfulnessScore, ProbeSample, RenderAssetRecord,
+    RenderFrameLabel, RenderSetRecord, RendererIdentity, STANDARD_GRAVITY_MPS2,
+    SubprocessWorkerConfig, SubprocessWorldModel, SyntheticMockWorldModel, TrajectoryPoint,
+    VehicleKinematics, WmDeterminism, WorldModelBackend, WorldModelError,
+    build_partner_audit_bundle, check_renderset, evaluate_suite, fit_clip_grouped_ridge,
+    load_and_verify_bundle, load_scenario_suite, split_samples_by_clip, verify_describe_handshake,
     write_bundle_to_dir,
 };
 
@@ -217,26 +218,53 @@ fn opt_finite_f64(node: &Tree, field: &str, default: f64) -> Result<f64, Handler
     }
 }
 
-fn resolve_worker_script() -> Option<PathBuf> {
-    let rel = Path::new("scripts/workers/nexar_wm_worker.py");
-    if rel.is_file() {
-        return Some(rel.to_path_buf());
-    }
-    if let Ok(cwd) = env::current_dir() {
-        for anc in cwd.ancestors() {
-            let cand = anc.join(rel);
-            if cand.is_file() {
-                return Some(cand);
+fn resolve_worker_script(expected_script_blake3: Option<&str>) -> Result<PathBuf, HandlerFault> {
+    let candidate = if let Some(override_path) = env::var_os("FROB_WM_WORKER_SCRIPT") {
+        let p = PathBuf::from(override_path);
+        if p.is_file() { Some(p) } else { None }
+    } else {
+        let rel = Path::new("scripts/workers/nexar_wm_worker.py");
+        if rel.is_file() {
+            Some(rel.to_path_buf())
+        } else if let Ok(cwd) = env::current_dir()
+            && let Some(found) = cwd.ancestors().map(|a| a.join(rel)).find(|c| c.is_file())
+        {
+            Some(found)
+        } else {
+            let from_manifest = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../..")
+                .join(rel);
+            if from_manifest.is_file() {
+                Some(from_manifest)
+            } else {
+                None
             }
         }
+    };
+    let script_path = candidate.ok_or_else(|| {
+        wm_fault(WorldModelError::WorkerFault {
+            detail: "scripts/workers/nexar_wm_worker.py not found in workspace".to_owned(),
+        })
+    })?;
+    if let Some(expected_raw) = expected_script_blake3
+        && !expected_raw.is_empty()
+    {
+        let expected_hex = expected_raw.strip_prefix("b3:").unwrap_or(expected_raw);
+        let bytes = fs::read(&script_path).map_err(|e| {
+            wm_fault(WorldModelError::WorkerFault {
+                detail: format!("cannot read worker script `{}`: {e}", script_path.display()),
+            })
+        })?;
+        let actual_hex = hash_blob(&bytes).to_hex();
+        if actual_hex != expected_hex {
+            return Err(wm_fault(WorldModelError::ManifestCorrupt {
+                detail: format!(
+                    "worker.script_blake3 mismatch at /manifest/worker.script_blake3: observed=b3:{actual_hex}, required={expected_raw}"
+                ),
+            }));
+        }
     }
-    let from_manifest = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .join(rel);
-    if from_manifest.is_file() {
-        return Some(from_manifest);
-    }
-    None
+    Ok(script_path)
 }
 
 fn unique_cli_scratch_dir() -> PathBuf {
@@ -286,6 +314,58 @@ fn load(
     completed_envelope("wm.load", &body, DetClass::D0Exact)
 }
 
+fn parse_clip_frames_2d(
+    clip_doc: &Tree,
+    spec: &FrameWindowSpec,
+    latent_dim: usize,
+    max_elems: usize,
+) -> Result<Vec<Vec<f64>>, HandlerFault> {
+    if let Some(frames_node) = clip_doc.get("frames") {
+        let arr = frames_node
+            .as_array()
+            .ok_or_else(|| bad_arg("clip", "`frames` must be a 2D array of finite numbers"))?;
+        let mut parsed = Vec::with_capacity(arr.len());
+        for row_node in arr {
+            let row = row_node
+                .as_array()
+                .ok_or_else(|| bad_arg("clip", "each frame row must be a JSON array"))?;
+            let mut vals = Vec::with_capacity(row.len());
+            for item in row {
+                let v = item
+                    .as_f64()
+                    .filter(|x| x.is_finite())
+                    .ok_or_else(|| bad_arg("clip", "frame values must be finite numbers"))?;
+                vals.push(v);
+            }
+            parsed.push(vals);
+        }
+        Ok(parsed)
+    } else {
+        let frame_count = clip_doc
+            .get("frame_count")
+            .and_then(Tree::as_int53)
+            .and_then(|v| usize::try_from(v).ok())
+            .unwrap_or(spec.num_frames);
+        let frame_dim = clip_doc
+            .get("frame_dim")
+            .and_then(Tree::as_int53)
+            .and_then(|v| usize::try_from(v).ok())
+            .unwrap_or(latent_dim.max(8));
+        if frame_count
+            .checked_mul(frame_dim)
+            .is_none_or(|n| n > max_elems)
+        {
+            return Err(bad_arg(
+                "clip",
+                "synthetic frame_count * frame_dim exceeds 1_000_000 element cap",
+            ));
+        }
+        Ok((0..frame_count)
+            .map(|idx| (0..frame_dim).map(|j| ((idx + j) as f64) * 0.01).collect())
+            .collect())
+    }
+}
+
 fn infer(
     cx: &DispatchCx,
     req: &ResolvedRequest,
@@ -324,18 +404,14 @@ fn infer(
             ));
         }
     };
-    let tap_layers: Vec<String> = req
-        .args
-        .get("tap_layers")
-        .and_then(Tree::as_str)
-        .map(|s| {
+    let explicit_taps: Option<Vec<String>> =
+        req.args.get("tap_layers").and_then(Tree::as_str).map(|s| {
             s.split(',')
                 .map(str::trim)
                 .filter(|t| !t.is_empty())
                 .map(str::to_owned)
                 .collect()
-        })
-        .unwrap_or_else(|| vec!["blocks.11".to_owned()]);
+        });
 
     match backend_name {
         "synthetic" | "track-a" => {}
@@ -348,9 +424,31 @@ fn infer(
         }
     }
 
-    let (model_id, spec, model_weight_id, latent_dim) = if Path::new(model_arg).is_dir() {
-        let loaded =
-            load_and_verify_bundle(model_arg, DEFAULT_ADMITTED_LICENSES).map_err(wm_fault)?;
+    let loaded_bundle = if Path::new(model_arg).is_dir() {
+        Some(load_and_verify_bundle(model_arg, DEFAULT_ADMITTED_LICENSES).map_err(wm_fault)?)
+    } else {
+        None
+    };
+
+    let tap_layers: Vec<String> = match explicit_taps {
+        Some(t) => t,
+        None => loaded_bundle
+            .as_ref()
+            .and_then(|l| l.manifest.tap_layers.last().cloned())
+            .map(|last| vec![last])
+            .unwrap_or_else(|| vec!["blocks.11".to_owned()]),
+    };
+
+    // UWM-01 §2: verify every needed release fact BEFORE any worker is started.
+    if let Some(ref loaded) = loaded_bundle {
+        loaded
+            .manifest
+            .release_facts
+            .require_for_verb("wm.infer", !tap_layers.is_empty())
+            .map_err(wm_fault)?;
+    }
+
+    let (model_id, spec, model_weight_id, latent_dim) = if let Some(ref loaded) = loaded_bundle {
         let spec = FrameWindowSpec {
             num_frames: loaded.manifest.num_frames,
             fps_num: loaded.manifest.fps_num,
@@ -360,10 +458,10 @@ fn infer(
             pad_policy,
         };
         (
-            loaded.manifest.model_id,
+            loaded.manifest.model_id.clone(),
             spec,
-            loaded.model_weight_id,
-            loaded.manifest.latent_dim,
+            loaded.model_weight_id.clone(),
+            loaded.manifest.latent_dim.max(1),
         )
     } else {
         let wid = WeightId::from_hex_str(&hash_blob(model_arg.as_bytes()).to_hex())
@@ -400,65 +498,40 @@ fn infer(
         .and_then(Tree::as_int53)
         .and_then(|v| u32::try_from(v).ok())
         .unwrap_or(spec.fps_den);
-    const MAX_SYNTHETIC_FRAME_ELEMS: usize = 1_000_000;
-    let frames: Vec<Vec<f64>> = if let Some(frames_node) = clip_doc.get("frames") {
-        let arr = frames_node
-            .as_array()
-            .ok_or_else(|| bad_arg("clip", "`frames` must be a 2D array of finite numbers"))?;
-        let mut parsed = Vec::with_capacity(arr.len());
-        for row_node in arr {
-            let row = row_node
-                .as_array()
-                .ok_or_else(|| bad_arg("clip", "each frame row must be a JSON array"))?;
-            let mut vals = Vec::with_capacity(row.len());
-            for item in row {
-                let v = item
-                    .as_f64()
-                    .filter(|x| x.is_finite())
-                    .ok_or_else(|| bad_arg("clip", "frame values must be finite numbers"))?;
-                vals.push(v);
-            }
-            parsed.push(vals);
-        }
-        parsed
-    } else {
-        let frame_count = clip_doc
-            .get("frame_count")
-            .and_then(Tree::as_int53)
-            .and_then(|v| usize::try_from(v).ok())
-            .unwrap_or(spec.num_frames);
-        let frame_dim = clip_doc
-            .get("frame_dim")
-            .and_then(Tree::as_int53)
-            .and_then(|v| usize::try_from(v).ok())
-            .unwrap_or(latent_dim.max(8));
-        if frame_count
-            .checked_mul(frame_dim)
-            .is_none_or(|n| n > MAX_SYNTHETIC_FRAME_ELEMS)
-        {
+
+    // Optional raw `.npy` RGB frame path (e.g., `(16, H, W, 3)` uint8 for BADAS 3.0 live inference).
+    let raw_frames_npy_bytes: Option<Vec<u8>> = if let Some(npy_rel) =
+        clip_doc.get("frames_npy").and_then(Tree::as_str)
+    {
+        let p = Path::new(npy_rel);
+        let resolved = if p.is_absolute() {
+            p.to_path_buf()
+        } else {
+            Path::new(clip_path)
+                .parent()
+                .unwrap_or_else(|| Path::new("."))
+                .join(p)
+        };
+        let meta = fs::metadata(&resolved)
+            .map_err(|e| bad_arg("clip", &format!("cannot stat frames_npy `{npy_rel}`: {e}")))?;
+        if meta.len() > MAX_ARRAY_BYTES as u64 {
             return Err(bad_arg(
                 "clip",
-                "synthetic frame_count * frame_dim exceeds 1_000_000 element cap",
+                "frames_npy file exceeds 256 MiB per-array cap",
             ));
         }
-        (0..frame_count)
-            .map(|idx| (0..frame_dim).map(|j| ((idx + j) as f64) * 0.01).collect())
-            .collect()
-    };
-    let clip = FrameWindowInput {
-        clip_id,
-        scope,
-        frames,
-        fps_num,
-        fps_den,
+        let bytes = fs::read(&resolved)
+            .map_err(|e| bad_arg("clip", &format!("cannot read frames_npy `{npy_rel}`: {e}")))?;
+        Some(bytes)
+    } else {
+        None
     };
 
     let (output, taps) = if backend_name == "track-a" {
-        let worker_script = resolve_worker_script().ok_or_else(|| {
-            wm_fault(WorldModelError::WorkerFault {
-                detail: "scripts/workers/nexar_wm_worker.py not found in workspace".to_owned(),
-            })
-        })?;
+        let expected_script_b3 = loaded_bundle
+            .as_ref()
+            .and_then(|l| l.manifest.release_facts.worker_script_blake3.as_deref());
+        let worker_script = resolve_worker_script(expected_script_b3)?;
         let cache_dir = req
             .args
             .get("cache_dir")
@@ -466,24 +539,117 @@ fn infer(
             .map(PathBuf::from)
             .unwrap_or_else(|| env::temp_dir().join("frob-wm-cli-cache"));
         let scratch_dir = unique_cli_scratch_dir();
-        let cfg = SubprocessWorkerConfig {
-            program: "python3".to_owned(),
-            args: vec![
+        let is_real_hf_bundle = loaded_bundle.is_some()
+            && Path::new(model_arg).join("config.json").is_file()
+            && Path::new(model_arg).join("model.safetensors").is_file();
+
+        if let (Some(loaded), Some(raw_bytes)) =
+            (loaded_bundle.as_ref(), raw_frames_npy_bytes.as_deref())
+        {
+            let mut args = vec![worker_script.to_string_lossy().into_owned()];
+            if is_real_hf_bundle {
+                args.extend([
+                    "--mode".to_owned(),
+                    "nexar-hf".to_owned(),
+                    "--model-dir".to_owned(),
+                    model_arg.to_owned(),
+                    "--device".to_owned(),
+                    "auto".to_owned(),
+                    "--serve".to_owned(),
+                ]);
+            } else {
+                args.extend([
+                    "--mode".to_owned(),
+                    "synthetic".to_owned(),
+                    "--latent-dim".to_owned(),
+                    latent_dim.to_string(),
+                    "--serve".to_owned(),
+                ]);
+            }
+            let cfg = SubprocessWorkerConfig {
+                program: "python3".to_owned(),
+                args,
+                model_weight_id,
+                window_spec: spec,
+                scratch_dir,
+                watchdog_timeout_ms: if is_real_hf_bundle { 180_000 } else { 15_000 },
+                verify_d2_tolerance: None,
+            };
+            let worker = SubprocessWorldModel::new(cfg, cache_dir).map_err(wm_fault)?;
+            let pool_tokens = clip_doc
+                .get("pool_tokens")
+                .and_then(Tree::as_bool)
+                .unwrap_or(true);
+            let (out, taps_opt, _measured) = worker
+                .infer_raw_npy_window(
+                    &loaded.manifest,
+                    &loaded.mark(),
+                    &clip_id,
+                    &scope,
+                    raw_bytes,
+                    &tap_layers,
+                    seed,
+                    pool_tokens,
+                )
+                .map_err(wm_fault)?;
+            (out, taps_opt)
+        } else {
+            const MAX_SYNTHETIC_FRAME_ELEMS: usize = 1_000_000;
+            let frames =
+                parse_clip_frames_2d(&clip_doc, &spec, latent_dim, MAX_SYNTHETIC_FRAME_ELEMS)?;
+            let clip = FrameWindowInput {
+                clip_id,
+                scope,
+                frames,
+                fps_num,
+                fps_den,
+            };
+            let use_serve = loaded_bundle
+                .as_ref()
+                .is_some_and(|l| l.manifest.release_facts.worker_script_blake3.is_some());
+            let mut args = vec![
                 worker_script.to_string_lossy().into_owned(),
                 "--mode".to_owned(),
                 "synthetic".to_owned(),
-            ],
-            model_weight_id,
-            window_spec: spec,
-            scratch_dir,
-            watchdog_timeout_ms: 15_000,
-            verify_d2_tolerance: Some(1e-5),
-        };
-        let worker = SubprocessWorldModel::new(cfg, cache_dir).map_err(wm_fault)?;
-        worker
-            .infer_window(&clip, &tap_layers, seed)
-            .map_err(wm_fault)?
+                "--latent-dim".to_owned(),
+                latent_dim.to_string(),
+            ];
+            if use_serve {
+                args.push("--serve".to_owned());
+            }
+            let cfg = SubprocessWorkerConfig {
+                program: "python3".to_owned(),
+                args,
+                model_weight_id,
+                window_spec: spec,
+                scratch_dir,
+                watchdog_timeout_ms: 15_000,
+                verify_d2_tolerance: Some(1e-5),
+            };
+            let worker = SubprocessWorldModel::new(cfg, cache_dir).map_err(wm_fault)?;
+            if use_serve
+                && let Some(ref loaded) = loaded_bundle
+                && !worker
+                    .has_cached_window(&clip, &tap_layers)
+                    .map_err(wm_fault)?
+            {
+                let desc = worker.describe().map_err(wm_fault)?;
+                let _ = verify_describe_handshake(&loaded.manifest, &desc).map_err(wm_fault)?;
+            }
+            worker
+                .infer_window(&clip, &tap_layers, seed)
+                .map_err(wm_fault)?
+        }
     } else {
+        const MAX_SYNTHETIC_FRAME_ELEMS: usize = 1_000_000;
+        let frames = parse_clip_frames_2d(&clip_doc, &spec, latent_dim, MAX_SYNTHETIC_FRAME_ELEMS)?;
+        let clip = FrameWindowInput {
+            clip_id,
+            scope,
+            frames,
+            fps_num,
+            fps_den,
+        };
         let backend = SyntheticMockWorldModel::new(spec, latent_dim);
         backend
             .infer_window(&clip, &tap_layers, seed)

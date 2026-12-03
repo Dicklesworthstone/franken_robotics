@@ -150,11 +150,23 @@ fn linear_r2_1d(
 }
 
 /// Fit and evaluate exact LEACE erasure of scalar concept `targets` from latent representations
-/// `latents`, contrasted against a deterministic same-rank random-subspace control.
+/// `latents`, contrasted against one deterministic same-rank random-subspace control.
 pub fn run_leace_erasure(
     latents: &[Vec<f64>],
     targets: &[f64],
     seed: u64,
+) -> Result<LeaceReport, WorldModelError> {
+    run_leace_erasure_with_controls(latents, targets, seed, 1)
+}
+
+/// Fit and evaluate exact LEACE erasure of scalar concept `targets` from latent representations
+/// `latents`, averaged against `random_controls` independent seeded random-subspace draws
+/// (`0` disables random-subspace controls and reports `r2_after_random_control = 0.0`).
+pub fn run_leace_erasure_with_controls(
+    latents: &[Vec<f64>],
+    targets: &[f64],
+    seed: u64,
+    random_controls: usize,
 ) -> Result<LeaceReport, WorldModelError> {
     let n = latents.len();
     if n < 4 || targets.len() != n {
@@ -218,6 +230,11 @@ pub fn run_leace_erasure(
     }
     let inv_n = 1.0 / n as f64;
     var_y *= inv_n;
+    if !var_y.is_finite() || !raw_frob_sq.is_finite() {
+        return Err(WorldModelError::ProbeInput {
+            detail: "LEACE covariance overflowed finite floating-point range".to_owned(),
+        });
+    }
     if var_y <= 1e-15 {
         return Err(WorldModelError::ProbeInput {
             detail: "target concept has zero variance".to_owned(),
@@ -225,15 +242,33 @@ pub fn run_leace_erasure(
     }
     let mut max_diag = 0.0_f64;
     for j in 0..d {
-        max_diag = max_diag.max((sigma_xx.get(j, j) * inv_n).abs());
+        let diag = sigma_xx.get(j, j) * inv_n;
+        if !diag.is_finite() {
+            return Err(WorldModelError::ProbeInput {
+                detail: "LEACE covariance diagonal overflowed finite floating-point range"
+                    .to_owned(),
+            });
+        }
+        max_diag = max_diag.max(diag.abs());
     }
     let reg = (1e-10 * max_diag).max(1e-24);
     for (j, xy) in sigma_xy.iter_mut().enumerate() {
         *xy *= inv_n;
+        if !xy.is_finite() {
+            return Err(WorldModelError::ProbeInput {
+                detail: "LEACE cross-covariance overflowed finite floating-point range".to_owned(),
+            });
+        }
         for k in 0..d {
             let mut v = sigma_xx.get(j, k) * inv_n;
             if j == k {
                 v += reg; // Scale-relative minimal regularization preserving exact erasure.
+            }
+            if !v.is_finite() {
+                return Err(WorldModelError::ProbeInput {
+                    detail: "LEACE covariance entry overflowed finite floating-point range"
+                        .to_owned(),
+                });
             }
             sigma_xx.set(j, k, v);
         }
@@ -333,37 +368,55 @@ pub fn run_leace_erasure(
         .map(|&v| (v * inv_n).abs())
         .fold(0.0_f64, f64::max);
 
-    // Matched same-rank random-subspace orthogonal eraser control (orthogonal to encoding_direction
-    // only via random sampling, never cherry-picked).
-    let mut rng = seed ^ 0x4C45_4143_455F_524E;
-    let mut q_rand = vec![0.0; d];
-    let mut q_norm_sq = 0.0;
-    for v in &mut q_rand {
-        *v = rand_normal(&mut rng);
-        q_norm_sq += *v * *v;
-    }
-    let q_norm = q_norm_sq.sqrt().max(1e-12);
-    for v in &mut q_rand {
-        *v /= q_norm;
-    }
-    let mut rand_erased = Vec::with_capacity(n);
-    for z in latents {
-        let dot: f64 = (0..d).map(|j| q_rand[j] * (z[j] - mean_x[j])).sum();
-        let mut z_r = vec![0.0; d];
-        for j in 0..d {
-            z_r[j] = z[j] - dot * q_rand[j];
-        }
-        rand_erased.push(z_r);
-    }
-
+    // Matched same-rank random-subspace orthogonal eraser control averaged over `random_controls`
+    // deterministic draws (never cherry-picked; capped at 256 draws to stay bounded).
+    let draws = random_controls.min(256);
     let r2_before = linear_r2_1d(latents, targets, 1e-6)?;
     let r2_after_leace = linear_r2_1d(&erased, targets, 1e-6)?;
-    let r2_after_random_control = linear_r2_1d(&rand_erased, targets, 1e-6)?;
+    let r2_after_random_control = if draws == 0 {
+        0.0
+    } else {
+        let mut rng = seed ^ 0x4C45_4143_455F_524E;
+        let mut acc_r2 = 0.0_f64;
+        for _ in 0..draws {
+            let mut q_rand = vec![0.0; d];
+            let mut q_norm_sq = 0.0;
+            for v in &mut q_rand {
+                *v = rand_normal(&mut rng);
+                q_norm_sq += *v * *v;
+            }
+            let q_norm = q_norm_sq.sqrt().max(1e-12);
+            for v in &mut q_rand {
+                *v /= q_norm;
+            }
+            let mut rand_erased = Vec::with_capacity(n);
+            for z in latents {
+                let dot: f64 = (0..d).map(|j| q_rand[j] * (z[j] - mean_x[j])).sum();
+                let mut z_r = vec![0.0; d];
+                for j in 0..d {
+                    z_r[j] = z[j] - dot * q_rand[j];
+                }
+                rand_erased.push(z_r);
+            }
+            acc_r2 += linear_r2_1d(&rand_erased, targets, 1e-6)?;
+        }
+        acc_r2 / draws as f64
+    };
     let relative_distortion = if raw_frob_sq <= 1e-15 {
         0.0
     } else {
         (diff_sq / raw_frob_sq).sqrt()
     };
+    if !(r2_before.is_finite()
+        && r2_after_leace.is_finite()
+        && post_erasure_max_cov.is_finite()
+        && r2_after_random_control.is_finite()
+        && relative_distortion.is_finite())
+    {
+        return Err(WorldModelError::ProbeInput {
+            detail: "LEACE produced non-finite summary metric".to_owned(),
+        });
+    }
 
     Ok(LeaceReport {
         r2_before,
@@ -391,7 +444,33 @@ pub fn run_causal_probe(
     slope_tolerance: f64,
     seed: u64,
 ) -> Result<CausalProbeReport, WorldModelError> {
-    let leace = run_leace_erasure(latents, targets, seed)?;
+    run_causal_probe_with_controls(
+        latents,
+        targets,
+        head_weights,
+        head_bias,
+        deltas,
+        target_slope,
+        slope_tolerance,
+        seed,
+        1,
+    )
+}
+
+/// Run full causal probe with configurable number of random-subspace control draws (`UWM-08`).
+#[allow(clippy::too_many_arguments)]
+pub fn run_causal_probe_with_controls(
+    latents: &[Vec<f64>],
+    targets: &[f64],
+    head_weights: &[f64],
+    head_bias: f64,
+    deltas: &[f64],
+    target_slope: Option<f64>,
+    slope_tolerance: f64,
+    seed: u64,
+    random_controls: usize,
+) -> Result<CausalProbeReport, WorldModelError> {
+    let leace = run_leace_erasure_with_controls(latents, targets, seed, random_controls)?;
     let d = leace.encoding_direction.len();
     if head_weights.len() != d
         || head_weights.iter().any(|v| !v.is_finite())
@@ -436,10 +515,17 @@ pub fn run_causal_probe(
             }
             out_sum += val;
         }
+        let mean_out = out_sum / latents.len() as f64;
+        let off_l2 = delta.abs() * dir_norm;
+        if !mean_out.is_finite() || !off_l2.is_finite() {
+            return Err(WorldModelError::ProbeInput {
+                detail: "causal dose-response overflowed finite floating-point range".to_owned(),
+            });
+        }
         dose_response.push(DoseResponsePoint {
             delta,
-            mean_head_output: out_sum / latents.len() as f64,
-            off_manifold_l2: delta.abs() * dir_norm,
+            mean_head_output: mean_out,
+            off_manifold_l2: off_l2,
         });
     }
 
@@ -579,5 +665,21 @@ mod tests {
             "r2_after_leace={}",
             leace.r2_after_leace
         );
+
+        // Multi-draw random-subspace controls (K=4) and K=0 behave cleanly; overflowing finite
+        // coordinates (1e200) must return Err(ProbeInput), never NaN.
+        let multi = run_leace_erasure_with_controls(&latents, &speed, 9, 4).expect("K=4 LEACE");
+        assert!(multi.r2_after_random_control > 0.5);
+        let zero_ctrl = run_leace_erasure_with_controls(&latents, &speed, 9, 0).expect("K=0 LEACE");
+        assert_eq!(zero_ctrl.r2_after_random_control, 0.0);
+
+        let huge = vec![
+            vec![1e200, -1e200],
+            vec![-1e200, 1e200],
+            vec![1e200, 1e200],
+            vec![-1e200, -1e200],
+        ];
+        let huge_y = vec![1.0, 2.0, 3.0, 4.0];
+        assert!(run_leace_erasure(&huge, &huge_y, 7).is_err());
     }
 }

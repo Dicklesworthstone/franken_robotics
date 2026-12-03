@@ -1089,3 +1089,462 @@ fn wm_audit_hardening_split_by_nested_auth_t1_and_manifest_decode_check() {
     );
     assert_eq!(env_dc.refusal_code(), Some("FROB-REF-516"));
 }
+
+#[cfg(feature = "handlers")]
+#[test]
+fn wm_wired_domain_gap_real_render_causal_probe_multi_target_and_infer_init() {
+    use std::fs;
+
+    use frob_core::id::hash_blob;
+    use frob_verbs::dispatch::{
+        Dispatch, DispatchCx, Frame, InProcess, InputSchema, Pipeline, Request,
+    };
+    use frob_verbs::handlers::handler_table;
+    use frob_verbs::registry::lookup;
+    use frob_worldmodel::{NpyArray, NpyDtype};
+
+    let registry = embedded_registry().unwrap();
+    let mut schemas = BTreeMap::new();
+    for name in ["wm.infer", "wm.probe-latent"] {
+        let entry = lookup(name).unwrap();
+        let raw = lookup_schema(entry.input_schema.as_str()).unwrap();
+        let merged = entry.input_schema_with_common_fields_json(raw).unwrap();
+        schemas.insert(
+            name.to_owned(),
+            InputSchema::compile_for(entry, &merged, registry).unwrap(),
+        );
+    }
+    let pipeline = Pipeline::new(VERBS.to_vec(), schemas, registry.clone());
+    let runner = InProcess::new(pipeline, handler_table());
+    let cx = DispatchCx::new();
+
+    let exec = |verb: &str, args: Tree| {
+        let mut stream = runner.submit(&cx, &Request::new(verb, args)).unwrap();
+        match stream.next_frame(&cx).unwrap().unwrap() {
+            Frame::Envelope(env) => env,
+            Frame::Progress(_) => panic!("unexpected progress frame"),
+        }
+    };
+
+    let tmp = std::env::temp_dir().join(format!("frob_verbs_wm_wired_{}", std::process::id()));
+    let _ = fs::create_dir_all(&tmp);
+
+    // 1. wm.probe-latent --mode domain-gap with --real <.npy> and --render <.npy> (no --cache),
+    // --strata, --heads, plus optional spatial_token_mmd2 and brier/ece via --cache extras.
+    let real_npy = NpyArray::new(
+        vec![6, 2],
+        NpyDtype::F64,
+        vec![
+            0.0, 0.0, 0.1, -0.1, -0.1, 0.2, 0.2, 0.1, -0.2, -0.1, 0.05, 0.15,
+        ],
+    )
+    .unwrap()
+    .encode_npy()
+    .unwrap();
+    let render_npy = NpyArray::new(
+        vec![6, 2],
+        NpyDtype::F64,
+        vec![
+            0.02, -0.01, 0.11, -0.08, -0.09, 0.18, 0.19, 0.12, -0.18, -0.09, 0.04, 0.14,
+        ],
+    )
+    .unwrap()
+    .encode_npy()
+    .unwrap();
+    let real_path = tmp.join("real_latents.npy");
+    let render_path = tmp.join("render_latents.npy");
+    fs::write(&real_path, &real_npy).unwrap();
+    fs::write(&render_path, &render_npy).unwrap();
+
+    let env_dg_npy = exec(
+        "wm.probe-latent",
+        Tree::Obj(vec![
+            ("model".into(), Tree::Str("badas3-test".into())),
+            ("mode".into(), Tree::Str("domain-gap".into())),
+            (
+                "real".into(),
+                Tree::Str(real_path.to_string_lossy().into_owned()),
+            ),
+            (
+                "render".into(),
+                Tree::Str(render_path.to_string_lossy().into_owned()),
+            ),
+            ("strata".into(), Tree::Str("rain".into())),
+            ("heads".into(), Tree::Str("speed_mps,risk_prob".into())),
+            ("idempotency_key".into(), Tree::Str("wm-dg-npy-1".into())),
+        ]),
+    );
+    assert_eq!(env_dg_npy.exit().code(), 0, "got: {}", env_dg_npy.as_str());
+    assert!(env_dg_npy.as_str().contains("\"scene_family\":\"rain\""));
+    assert!(env_dg_npy.as_str().contains("\"speed_mps\""));
+
+    let dg_extras_path = tmp.join("dg_extras.json");
+    fs::write(
+        &dg_extras_path,
+        br#"{
+            "real_tokens":[[[0.0,0.0],[0.0,0.0]],[[0.1,0.0],[0.1,0.0]],[[0.2,0.0],[0.2,0.0]],[[0.3,0.0],[0.3,0.0]]],
+            "render_tokens":[[[2.0,0.0],[-2.0,0.0]],[[2.1,0.0],[-1.9,0.0]],[[2.2,0.0],[-1.8,0.0]],[[2.3,0.0],[-1.7,0.0]]],
+            "pred_probs":[0.1,0.2,0.8,0.9],
+            "outcomes":[false,false,true,true]
+        }"#,
+    )
+    .unwrap();
+    let env_dg_ext = exec(
+        "wm.probe-latent",
+        Tree::Obj(vec![
+            ("model".into(), Tree::Str("badas3-test".into())),
+            ("mode".into(), Tree::Str("domain-gap".into())),
+            (
+                "real".into(),
+                Tree::Str(real_path.to_string_lossy().into_owned()),
+            ),
+            (
+                "render".into(),
+                Tree::Str(render_path.to_string_lossy().into_owned()),
+            ),
+            (
+                "cache".into(),
+                Tree::Str(dg_extras_path.to_string_lossy().into_owned()),
+            ),
+            ("idempotency_key".into(), Tree::Str("wm-dg-ext-1".into())),
+        ]),
+    );
+    assert_eq!(env_dg_ext.exit().code(), 0, "got: {}", env_dg_ext.as_str());
+    assert!(env_dg_ext.as_str().contains("\"spatial_token_mmd2\""));
+    assert!(env_dg_ext.as_str().contains("\"brier_score\""));
+    assert!(env_dg_ext.as_str().contains("\"ece\""));
+
+    // One-sided --real without --render must refuse (FROB-REF-802).
+    let env_dg_half = exec(
+        "wm.probe-latent",
+        Tree::Obj(vec![
+            ("model".into(), Tree::Str("badas3-test".into())),
+            ("mode".into(), Tree::Str("domain-gap".into())),
+            (
+                "real".into(),
+                Tree::Str(real_path.to_string_lossy().into_owned()),
+            ),
+            ("idempotency_key".into(), Tree::Str("wm-dg-half-1".into())),
+        ]),
+    );
+    assert_eq!(env_dg_half.refusal_code(), Some("FROB-REF-802"));
+
+    // 2. wm.probe-latent --mode decode multi-target `--targets speed,yaw_rate` returns 2 reports,
+    // and synthetic-only target in 2nd position on `public` scope refuses (FROB-REF-512).
+    let multi_path = tmp.join("multi_target.json");
+    let mut rows = Vec::new();
+    for i in 0..12 {
+        let v = (i as f64) * 1.5;
+        let yr = -0.3 + (i as f64) * 0.05;
+        rows.push(format!(
+            r#"{{"clip_id":"c{i}","latent":[{v},{yr},0.1],"targets":{{"speed":{v},"yaw_rate":{yr}}}}}"#
+        ));
+    }
+    fs::write(
+        &multi_path,
+        format!(
+            r#"{{"dataset_scope":"public","units":{{"speed":"m/s","yaw_rate":"rad/s"}},"samples":[{}]}}"#,
+            rows.join(",")
+        ),
+    )
+    .unwrap();
+    let env_multi = exec(
+        "wm.probe-latent",
+        Tree::Obj(vec![
+            ("model".into(), Tree::Str("badas3-test".into())),
+            ("mode".into(), Tree::Str("decode".into())),
+            (
+                "cache".into(),
+                Tree::Str(multi_path.to_string_lossy().into_owned()),
+            ),
+            ("targets".into(), Tree::Str("speed,yaw_rate".into())),
+            ("idempotency_key".into(), Tree::Str("wm-multi-1".into())),
+        ]),
+    );
+    assert_eq!(env_multi.exit().code(), 0, "got: {}", env_multi.as_str());
+    assert!(env_multi.as_str().contains("\"variable\":\"speed\""));
+    assert!(env_multi.as_str().contains("\"variable\":\"yaw_rate\""));
+    assert!(env_multi.as_str().contains("\"unit\":\"rad/s\""));
+
+    let env_bad_2nd = exec(
+        "wm.probe-latent",
+        Tree::Obj(vec![
+            ("model".into(), Tree::Str("badas3-test".into())),
+            ("mode".into(), Tree::Str("decode".into())),
+            (
+                "cache".into(),
+                Tree::Str(multi_path.to_string_lossy().into_owned()),
+            ),
+            (
+                "targets".into(),
+                Tree::Str("speed,camera_extrinsics".into()),
+            ),
+            ("idempotency_key".into(), Tree::Str("wm-bad2-1".into())),
+        ]),
+    );
+    assert_eq!(env_bad_2nd.refusal_code(), Some("FROB-REF-512"));
+
+    // Multi-target request on a scalar-only `target` dataset MUST refuse (FROB-REF-802) instead of
+    // silently fitting the same scalar target twice under two different variable names!
+    let scalar_only_path = tmp.join("scalar_only.json");
+    fs::write(
+        &scalar_only_path,
+        br#"{"samples":[
+            {"clip_id":"c0","latent":[1.0,0.0],"target":1.0},
+            {"clip_id":"c1","latent":[2.0,0.0],"target":2.0},
+            {"clip_id":"c2","latent":[3.0,0.0],"target":3.0},
+            {"clip_id":"c3","latent":[4.0,0.0],"target":4.0}
+        ]}"#,
+    )
+    .unwrap();
+    let env_misattr = exec(
+        "wm.probe-latent",
+        Tree::Obj(vec![
+            ("model".into(), Tree::Str("badas3-test".into())),
+            ("mode".into(), Tree::Str("decode".into())),
+            (
+                "cache".into(),
+                Tree::Str(scalar_only_path.to_string_lossy().into_owned()),
+            ),
+            ("targets".into(), Tree::Str("speed,yaw_rate".into())),
+            ("idempotency_key".into(), Tree::Str("wm-misattr-1".into())),
+        ]),
+    );
+    assert_eq!(env_misattr.refusal_code(), Some("FROB-REF-802"));
+
+    // 3. wm.probe-latent --mode causal wires --probe, --random-controls, and manifest --tap guard.
+    let causal_cache = tmp.join("causal_cache.json");
+    let mut lat_rows = Vec::new();
+    let mut tgt_vals = Vec::new();
+    for i in 0..32 {
+        let v = -4.0 + 8.0 * (i as f64 / 31.0);
+        let n1 = ((i * 7) % 11) as f64 * 0.01;
+        let n2 = ((i * 13) % 17) as f64 * 0.01;
+        lat_rows.push(format!("[{},{},{n1},{n2}]", 0.8 * v + n1, -0.4 * v + n2));
+        tgt_vals.push(format!("{v}"));
+    }
+    fs::write(
+        &causal_cache,
+        format!(
+            r#"{{"latents":[{}],"targets":[{}]}}"#,
+            lat_rows.join(","),
+            tgt_vals.join(",")
+        ),
+    )
+    .unwrap();
+    let probe_file = tmp.join("fitted_probe.json");
+    fs::write(
+        &probe_file,
+        br#"{"layer":"encoder.layer.39","weights":[-0.5,0.25,0.0,0.0],"intercept":0.0}"#,
+    )
+    .unwrap();
+
+    let env_causal_ok = exec(
+        "wm.probe-latent",
+        Tree::Obj(vec![
+            ("model".into(), Tree::Str("badas3-test".into())),
+            ("mode".into(), Tree::Str("causal".into())),
+            (
+                "cache".into(),
+                Tree::Str(causal_cache.to_string_lossy().into_owned()),
+            ),
+            (
+                "probe".into(),
+                Tree::Str(probe_file.to_string_lossy().into_owned()),
+            ),
+            ("random_controls".into(), Tree::Num("4".into())),
+            ("idempotency_key".into(), Tree::Str("wm-causal-p-1".into())),
+        ]),
+    );
+    assert_eq!(
+        env_causal_ok.exit().code(),
+        0,
+        "got: {}",
+        env_causal_ok.as_str()
+    );
+    assert!(env_causal_ok.as_str().contains("\"random_controls_run\":4"));
+    assert!(
+        env_causal_ok
+            .as_str()
+            .contains("\"causal_verdict_pass\":true")
+    );
+
+    // 4. Verified bundle directory: undeclared --tap refuses (FROB-REF-512), and wm.infer
+    // --backend track-a refuses init_mode=random when worker.supports_random_init=false (512).
+    let bundle_dir = tmp.join("wired_bundle");
+    fs::create_dir_all(&bundle_dir).unwrap();
+    let w_bytes = b"dummy-weights-payload";
+    fs::write(bundle_dir.join("weights.bin"), w_bytes).unwrap();
+    let w_hex = hash_blob(w_bytes).to_hex();
+    fs::write(
+        bundle_dir.join("model_license.toml"),
+        format!(concat!(
+            "schema = \"frob.license/1\"\n",
+            "license_id = \"Apache-2.0\"\n",
+            "source_url = \"https://example.invalid/badas3\"\n",
+            "redistribution_allowed = true\n",
+            "commercial_allowed = true\n",
+            "derived_weights_allowed = true\n",
+            "[files]\n",
+            "\"weights.bin\" = \"b3:{w_hex}\"\n",
+        )),
+    )
+    .unwrap();
+    fs::write(
+        bundle_dir.join("model_manifest.toml"),
+        concat!(
+            "schema = \"frob.worldmodel/1\"\n",
+            "model_id = \"badas3-wired\"\n",
+            "latent_dim = 4\n",
+            "[input]\n",
+            "num_frames = 2\n",
+            "fps_num = 8\n",
+            "fps_den = 1\n",
+            "frame_stride = 1\n",
+            "width = 4\n",
+            "height = 4\n",
+            "resize = \"squash_area\"\n",
+            "[[head]]\n",
+            "name = \"speed_mps\"\n",
+            "kind = \"speed\"\n",
+            "output_shape = []\n",
+            "unit = \"m/s\"\n",
+            "frame = \"ego\"\n",
+            "[decoder]\n",
+            "has_video_decoder = false\n",
+            "[taps]\n",
+            "read = [\"encoder.layer.39\"]\n",
+            "write = [\"encoder.layer.39\"]\n",
+            "[licence]\n",
+            "license_id = \"Apache-2.0\"\n",
+            "[worker]\n",
+            "supports_random_init = false\n",
+            "[lineage]\n",
+            "backbone_cotrained_with_heads = \"no\"\n",
+            "example_clips_in_training = \"no\"\n",
+            "[authorization]\n",
+            "execution_authorized = false\n",
+            "hardware_safety_signoff = false\n",
+            "sim_to_real_certified = false\n",
+            "[source]\n",
+            "\"latent_dim\" = \"test\"\n",
+            "\"input.num_frames\" = \"test\"\n",
+            "\"input.fps_num\" = \"test\"\n",
+            "\"input.fps_den\" = \"test\"\n",
+            "\"input.frame_stride\" = \"test\"\n",
+            "\"input.width\" = \"test\"\n",
+            "\"input.height\" = \"test\"\n",
+            "\"input.resize\" = \"test\"\n",
+            "\"head.speed_mps\" = \"test\"\n",
+            "\"decoder.has_video_decoder\" = \"test\"\n",
+            "\"taps.read\" = \"test\"\n",
+            "\"taps.write\" = \"test\"\n",
+            "\"licence.license_id\" = \"test\"\n",
+            "\"worker.supports_random_init\" = \"test\"\n",
+            "\"lineage.backbone_cotrained_with_heads\" = \"test\"\n",
+            "\"lineage.example_clips_in_training\" = \"test\"\n",
+        ),
+    )
+    .unwrap();
+
+    let env_bad_tap = exec(
+        "wm.probe-latent",
+        Tree::Obj(vec![
+            (
+                "model".into(),
+                Tree::Str(bundle_dir.to_string_lossy().into_owned()),
+            ),
+            ("mode".into(), Tree::Str("causal".into())),
+            (
+                "cache".into(),
+                Tree::Str(causal_cache.to_string_lossy().into_owned()),
+            ),
+            ("tap".into(), Tree::Str("encoder.layer.0".into())),
+            ("idempotency_key".into(), Tree::Str("wm-badtap-1".into())),
+        ]),
+    );
+    assert_eq!(env_bad_tap.refusal_code(), Some("FROB-REF-512"));
+
+    let frames_npy = NpyArray::new(vec![2, 4], NpyDtype::F64, vec![0.25; 8])
+        .unwrap()
+        .encode_npy()
+        .unwrap();
+    let frames_path = tmp.join("clip_frames.npy");
+    fs::write(&frames_path, &frames_npy).unwrap();
+    let clip_rand_path = tmp.join("clip_rand.json");
+    fs::write(
+        &clip_rand_path,
+        r#"{"clip_id":"c_rand","frames_npy":"clip_frames.npy","init_mode":"random","init_seed":42}"#,
+    )
+    .unwrap();
+    let env_rand_refused = exec(
+        "wm.infer",
+        Tree::Obj(vec![
+            (
+                "model".into(),
+                Tree::Str(bundle_dir.to_string_lossy().into_owned()),
+            ),
+            (
+                "clip".into(),
+                Tree::Str(clip_rand_path.to_string_lossy().into_owned()),
+            ),
+            ("backend".into(), Tree::Str("track-a".into())),
+            ("idempotency_key".into(), Tree::Str("wm-randref-1".into())),
+        ]),
+    );
+    assert_eq!(env_rand_refused.refusal_code(), Some("FROB-REF-512"));
+
+    // Positive wm.infer --backend track-a pretrained round-trip through real nexar_wm_worker.py --serve.
+    let clip_pre_path = tmp.join("clip_pre.json");
+    fs::write(
+        &clip_pre_path,
+        r#"{"clip_id":"c_pre","frames_npy":"clip_frames.npy","init_mode":"pretrained"}"#,
+    )
+    .unwrap();
+    let env_pre_ok = exec(
+        "wm.infer",
+        Tree::Obj(vec![
+            (
+                "model".into(),
+                Tree::Str(bundle_dir.to_string_lossy().into_owned()),
+            ),
+            (
+                "clip".into(),
+                Tree::Str(clip_pre_path.to_string_lossy().into_owned()),
+            ),
+            ("backend".into(), Tree::Str("track-a".into())),
+            (
+                "cache_dir".into(),
+                Tree::Str(tmp.join("infer_cache").to_string_lossy().into_owned()),
+            ),
+            ("idempotency_key".into(), Tree::Str("wm-preok-1".into())),
+        ]),
+    );
+    assert_eq!(env_pre_ok.exit().code(), 0, "got: {}", env_pre_ok.as_str());
+    assert!(env_pre_ok.as_str().contains("\"determinism_class\":\"D2\""));
+
+    // Live Track-A causal `infer-edit` against default synthetic worker MUST honestly refuse
+    // (FROB-REF-513) rather than silently faking an edit!
+    let live_causal_spec = tmp.join("live_causal_spec.json");
+    fs::write(
+        &live_causal_spec,
+        r#"{"clip_id":"c_edit","frames_npy":"clip_frames.npy","edit":{"tap":"encoder.layer.39","mode":"add","direction":[1.0,0.0,0.0,0.0],"scale":0.5}}"#,
+    )
+    .unwrap();
+    let env_live_syn = exec(
+        "wm.probe-latent",
+        Tree::Obj(vec![
+            (
+                "model".into(),
+                Tree::Str(bundle_dir.to_string_lossy().into_owned()),
+            ),
+            ("mode".into(), Tree::Str("causal".into())),
+            (
+                "cache".into(),
+                Tree::Str(live_causal_spec.to_string_lossy().into_owned()),
+            ),
+            ("idempotency_key".into(), Tree::Str("wm-livesyn-1".into())),
+        ]),
+    );
+    assert_eq!(env_live_syn.refusal_code(), Some("FROB-REF-513"));
+}

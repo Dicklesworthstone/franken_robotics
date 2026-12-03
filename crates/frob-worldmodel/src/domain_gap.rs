@@ -121,11 +121,28 @@ pub fn unbiased_gaussian_mmd2(
             detail: "non-finite feature value in unbiased_gaussian_mmd2".to_owned(),
         });
     }
-    let inv_2h2 = 1.0 / (2.0 * bandwidth_h * bandwidth_h);
+    let two_h2 = 2.0 * bandwidth_h * bandwidth_h;
+    if !two_h2.is_finite() || two_h2 <= 0.0 {
+        return Err(WorldModelError::ProbeInput {
+            detail: "bandwidth h^2 underflowed or overflowed finite range".to_owned(),
+        });
+    }
+    let inv_2h2 = 1.0 / two_h2;
+    if !inv_2h2.is_finite() {
+        return Err(WorldModelError::ProbeInput {
+            detail: "1 / (2 h^2) overflowed finite range".to_owned(),
+        });
+    }
     let mut k_pp = 0.0;
     for i in 0..n {
         for j in (i + 1)..n {
-            k_pp += (-sq_dist(&p[i], &p[j]) * inv_2h2).exp();
+            let d2 = sq_dist(&p[i], &p[j]);
+            if !d2.is_finite() {
+                return Err(WorldModelError::ProbeInput {
+                    detail: "pairwise squared distance overflowed finite range".to_owned(),
+                });
+            }
+            k_pp += (-d2 * inv_2h2).exp();
         }
     }
     let term_pp = (2.0 * k_pp) / ((n * (n - 1)) as f64);
@@ -133,7 +150,13 @@ pub fn unbiased_gaussian_mmd2(
     let mut k_qq = 0.0;
     for i in 0..m {
         for j in (i + 1)..m {
-            k_qq += (-sq_dist(&q[i], &q[j]) * inv_2h2).exp();
+            let d2 = sq_dist(&q[i], &q[j]);
+            if !d2.is_finite() {
+                return Err(WorldModelError::ProbeInput {
+                    detail: "pairwise squared distance overflowed finite range".to_owned(),
+                });
+            }
+            k_qq += (-d2 * inv_2h2).exp();
         }
     }
     let term_qq = (2.0 * k_qq) / ((m * (m - 1)) as f64);
@@ -141,12 +164,24 @@ pub fn unbiased_gaussian_mmd2(
     let mut k_pq = 0.0;
     for pi in p {
         for qj in q {
-            k_pq += (-sq_dist(pi, qj) * inv_2h2).exp();
+            let d2 = sq_dist(pi, qj);
+            if !d2.is_finite() {
+                return Err(WorldModelError::ProbeInput {
+                    detail: "pairwise squared distance overflowed finite range".to_owned(),
+                });
+            }
+            k_pq += (-d2 * inv_2h2).exp();
         }
     }
     let term_pq = (2.0 * k_pq) / ((n * m) as f64);
 
-    Ok(term_pp + term_qq - term_pq)
+    let mmd2 = term_pp + term_qq - term_pq;
+    if !mmd2.is_finite() {
+        return Err(WorldModelError::ProbeInput {
+            detail: "unbiased MMD^2 produced non-finite value".to_owned(),
+        });
+    }
+    Ok(mmd2)
 }
 
 /// Average unbiased Gaussian MMD^2 across per-position spatial tokens (`[sample][token][dim]`).
@@ -570,10 +605,15 @@ pub fn evaluate_domain_gap(
     };
     let equivalence_ratio = mmd2_ref.map(|d_ref| mmd2_unbiased.max(0.0) / d_ref);
     let spearman_rho = match (ranking_real, ranking_render) {
+        (None, None) => None,
         (Some(r), Some(s)) if r.len() >= 2 && r.len() == s.len() => {
             Some(spearman_rank_correlation(r, s)?)
         }
-        _ => None,
+        _ => {
+            return Err(WorldModelError::ProbeInput {
+                detail: "ranking_real and ranking_render must both be provided with matching length >= 2".to_owned(),
+            });
+        }
     };
 
     let support = fit_shrinkage_support(real_latents, 0.15, 0.95)?;
@@ -716,5 +756,48 @@ mod tests {
         let ragged = vec![vec![1.0, 2.0], vec![1.0], vec![1.0, 2.0], vec![1.0, 2.0]];
         assert!(fit_shrinkage_support(&ragged, 0.15, 0.95).is_err());
         assert!(logistic_c2st(&ragged, &real[..4], 0.1).is_err());
+
+        // Extreme bandwidth underflow (1e-200) and overflowing pairwise distances (1e200) must
+        // refuse with Err(ProbeInput) rather than returning Ok(NaN).
+        let tiny_p = vec![vec![0.0, 0.0], vec![0.0, 0.0]];
+        let tiny_q = vec![vec![0.0, 0.0], vec![1.0, 0.0]];
+        assert!(unbiased_gaussian_mmd2(&tiny_p, &tiny_q, 1e-200).is_err());
+        let huge_p = vec![vec![1e200, 0.0], vec![-1e200, 0.0]];
+        let huge_q = vec![vec![0.0, 1e200], vec![0.0, -1e200]];
+        assert!(unbiased_gaussian_mmd2(&huge_p, &huge_q, 1.0).is_err());
+
+        // Mismatched or one-sided ranking vectors must refuse instead of silently passing rank_ok.
+        assert!(
+            evaluate_domain_gap(
+                "m",
+                &["pool".to_owned()],
+                "threejs",
+                "cruise",
+                &real[..8],
+                &real[8..16],
+                None,
+                Some(1.0),
+                0.5,
+                Some(&[1.0, 2.0, 3.0]),
+                Some(&[1.0, 2.0]),
+            )
+            .is_err()
+        );
+        assert!(
+            evaluate_domain_gap(
+                "m",
+                &["pool".to_owned()],
+                "threejs",
+                "cruise",
+                &real[..8],
+                &real[8..16],
+                None,
+                Some(1.0),
+                0.5,
+                Some(&[1.0, 2.0, 3.0]),
+                None,
+            )
+            .is_err()
+        );
     }
 }

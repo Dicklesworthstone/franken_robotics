@@ -252,6 +252,16 @@ class WorkerProtocolTests(unittest.TestCase):
         proc = self.start_worker()
         for kind in ("shell", "infer-edit", "download"):
             self.assert_refusal(self.request(proc, self.job(kind=kind)))
+        # Even with a well-formed params.edit, synthetic mode declares zero write taps and MUST refuse
+        # rather than returning a fake edit_applied confirmation.
+        edit_params = {
+            "seed": 42,
+            "tap_layers": ["blocks.11"],
+            "init": "pretrained",
+            "init_seed": 0,
+            "edit": {"tap": "blocks.11", "mode": "add", "direction": [1.0, 0.0, 0.0, 0.0], "scale": 1.0},
+        }
+        self.assert_refusal(self.request(proc, self.job(kind="infer-edit", job_id="edit-syn", params=edit_params)))
         params = {"seed": 42, "tap_layers": [], "init": "random", "init_seed": 0}
         self.assert_refusal(self.request(proc, self.job(params=params)))
 

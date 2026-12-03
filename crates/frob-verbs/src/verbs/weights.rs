@@ -6,6 +6,8 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::Read;
+use std::path::Path;
 use std::sync::Arc;
 
 use frob_core::evidence::{
@@ -167,15 +169,49 @@ fn completed_envelope(verb: &str, body: &Tree) -> Result<Envelope, HandlerFault>
         .map_err(|e| HandlerFault::Unmapped(e.to_string()))
 }
 
-fn load_archive(path_str: &str, param: &str) -> Result<SafeTensorsArchive, HandlerFault> {
-    let bytes = fs::read(path_str)
+/// Maximum file size admitted for in-memory SafeTensors verbs (`weights.patch`, `weights.xray`,
+/// etc.); multi-GiB checkpoints use streaming `weights.inspect` and `weights.diff`.
+const MAX_IN_MEMORY_ARCHIVE_BYTES: usize = 256 * 1024 * 1024;
+const MAX_JSON_SPEC_BYTES: usize = 64 * 1024 * 1024;
+
+fn read_bounded_regular(path_str: &str, cap: usize, param: &str) -> Result<Vec<u8>, HandlerFault> {
+    let path = Path::new(path_str);
+    let meta = fs::symlink_metadata(path)
         .map_err(|e| bad_arg(param, &format!("cannot read `{path_str}`: {e}")))?;
+    if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+        return Err(bad_arg(
+            param,
+            &format!("`{path_str}` must be a regular non-symlink file"),
+        ));
+    }
+    if meta.len() > cap as u64 {
+        return Err(bad_arg(
+            param,
+            &format!("`{path_str}` exceeds bounded cap ({cap} bytes)"),
+        ));
+    }
+    let file = fs::File::open(path)
+        .map_err(|e| bad_arg(param, &format!("cannot read `{path_str}`: {e}")))?;
+    let mut out = Vec::with_capacity(meta.len() as usize);
+    file.take(cap as u64 + 1)
+        .read_to_end(&mut out)
+        .map_err(|e| bad_arg(param, &format!("cannot read `{path_str}`: {e}")))?;
+    if out.len() > cap {
+        return Err(bad_arg(
+            param,
+            &format!("`{path_str}` grew past bounded cap ({cap} bytes)"),
+        ));
+    }
+    Ok(out)
+}
+
+fn load_archive(path_str: &str, param: &str) -> Result<SafeTensorsArchive, HandlerFault> {
+    let bytes = read_bounded_regular(path_str, MAX_IN_MEMORY_ARCHIVE_BYTES, param)?;
     SafeTensorsArchive::decode_and_verify(&bytes).map_err(weights_fault)
 }
 
 fn load_json_tree(path_str: &str, param: &str) -> Result<Tree, HandlerFault> {
-    let bytes = fs::read(path_str)
-        .map_err(|e| bad_arg(param, &format!("cannot read `{path_str}`: {e}")))?;
+    let bytes = read_bounded_regular(path_str, MAX_JSON_SPEC_BYTES, param)?;
     Tree::parse(&bytes)
         .map_err(|e| bad_arg(param, &format!("invalid JSON `{path_str}`: {}", e.message)))
 }

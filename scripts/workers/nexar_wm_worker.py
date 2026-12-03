@@ -826,6 +826,8 @@ class WorkerSession:
             raise WorkerError("invalid-request", "invalid initialization mode")
         if init == "random" and self.mode == "synthetic":
             raise WorkerError("unsupported-init", "random initialization is unavailable for this backend")
+        if job == "infer-edit" and self.mode == "synthetic":
+            raise WorkerError("unsupported-job", "infer-edit is unavailable for the synthetic backend")
         pool_tokens = params.get("pool_tokens", False)
         if not isinstance(pool_tokens, bool):
             raise WorkerError("invalid-request", "pool_tokens must be a boolean")

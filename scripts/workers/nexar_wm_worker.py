@@ -378,6 +378,19 @@ def _prepare_model_input(frames, model):
     return prepared
 
 
+def _declared_output_path(path, kind):
+    """Copy a bounded, literal path shared by tap and prediction selectors."""
+    if not isinstance(path, list) or len(path) > MAX_TAP_OUTPUT_DEPTH:
+        raise WorkerError("invalid-configuration", f"{kind} output path exceeds bounds or is not a list")
+    for component in path:
+        if not (
+            isinstance(component, str) and len(component) <= 128
+            or type(component) is int and 0 <= component <= 2**31
+        ):
+            raise WorkerError("invalid-configuration", f"invalid {kind} output path component")
+    return list(path)
+
+
 def _declared_heads(model):
     """None preserves legacy scalars; an explicit empty list means no heads."""
     configuration = model.config.to_dict()
@@ -414,7 +427,10 @@ def _declared_heads(model):
         for field in ("unit", "frame"):
             if field in head and not isinstance(head[field], str):
                 raise WorkerError("invalid-configuration", "invalid declared head metadata")
-        declared.append({**head, "output_shape": list(shape)})
+        description = {**head, "output_shape": list(shape)}
+        if "output_path" in head:
+            description["output_path"] = _declared_output_path(head["output_path"], "head")
+        declared.append(description)
     return declared
 
 
@@ -430,14 +446,17 @@ def _scalar_aliases(heads):
 
 
 def _head_array(outputs, head):
-    """Resolve one literal output name and preserve its declared rank exactly."""
+    """Resolve a declared output name or path and preserve its rank exactly."""
     import numpy as np
     import torch
 
-    try:
-        value = outputs[head["name"]] if isinstance(outputs, Mapping) else getattr(outputs, head["name"])
-    except (KeyError, AttributeError):
-        raise WorkerError("worker-error", "model omitted a declared head") from None
+    if "output_path" in head:
+        value, _ = _select_tap_output(outputs, head["output_path"], writable=False, kind="head")
+    else:
+        try:
+            value = outputs[head["name"]] if isinstance(outputs, Mapping) else getattr(outputs, head["name"])
+        except (KeyError, AttributeError):
+            raise WorkerError("worker-error", "model omitted a declared head") from None
     if torch.is_tensor(value):
         if not value.is_floating_point():
             raise WorkerError("worker-error", "declared head must contain floating values")
@@ -491,15 +510,7 @@ def _tap_capabilities(configuration, named):
         for name, path in outputs.items():
             if not isinstance(name, str) or name not in readable:
                 raise WorkerError("invalid-configuration", "output selector names an unavailable read tap")
-            if not isinstance(path, list) or len(path) > MAX_TAP_OUTPUT_DEPTH:
-                raise WorkerError("invalid-configuration", "tap output path exceeds bounds or is not a list")
-            for component in path:
-                if not (
-                    isinstance(component, str) and len(component) <= 128
-                    or type(component) is int and 0 <= component <= 2**31
-                ):
-                    raise WorkerError("invalid-configuration", "invalid tap output path component")
-            selected[name] = list(path)
+            selected[name] = _declared_output_path(path, "tap")
         result["outputs"] = selected
     if "invocations" in taps:
         invocations = taps["invocations"]
@@ -524,7 +535,7 @@ def _is_model_output(value):
     return isinstance(value, ModelOutput)
 
 
-def _select_tap_output(output, path, *, writable):
+def _select_tap_output(output, path, *, writable, kind="tap"):
     """Follow literal container keys/indices, returning a leaf and its ancestors."""
     if path is None:
         # Preserve the original adapter's tensor / first sequence item contract.
@@ -534,18 +545,18 @@ def _select_tap_output(output, path, *, writable):
     for component in path:
         if isinstance(component, str):
             if not isinstance(value, Mapping):
-                raise WorkerError("worker-error", "tap output key requires a mapping")
+                raise WorkerError("worker-error", f"{kind} output key requires a mapping")
             if writable and type(value) is not dict and not _is_model_output(value):
                 raise WorkerError("worker-error", "write tap returned an unsupported mapping type")
             if component not in value:
-                raise WorkerError("worker-error", "tap output key is unavailable")
+                raise WorkerError("worker-error", f"{kind} output key is unavailable")
         else:
             if not isinstance(value, (tuple, list)):
-                raise WorkerError("worker-error", "tap output index requires a sequence")
+                raise WorkerError("worker-error", f"{kind} output index requires a sequence")
             if writable and type(value) not in (tuple, list):
                 raise WorkerError("worker-error", "write tap returned an unsupported sequence type")
             if component >= len(value):
-                raise WorkerError("worker-error", "tap output index is unavailable")
+                raise WorkerError("worker-error", f"{kind} output index is unavailable")
         parents.append((value, component))
         value = value[component]
     return value, parents

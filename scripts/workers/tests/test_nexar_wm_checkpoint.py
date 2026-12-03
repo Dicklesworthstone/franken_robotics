@@ -41,9 +41,12 @@ class FrobCheckpointConfig(PretrainedConfig):
             "outputs": {"tap": ["hidden_states", 1, "latent"]},
         }
         self.heads = [
-            {"name": "ego_speed", "kind": "speed", "output_shape": [], "unit": "m/s"},
-            {"name": "risk", "kind": "collision-risk", "output_shape": [], "unit": "1"},
-            {"name": "ego_path", "kind": "ego-path", "output_shape": [2, 2], "unit": "m"},
+            {"name": "ego_speed", "kind": "speed", "output_shape": [], "unit": "m/s",
+             "output_path": ["predictions", "motion", 0]},
+            {"name": "risk", "kind": "collision-risk", "output_shape": [], "unit": "1",
+             "output_path": ["predictions", "risk"]},
+            {"name": "ego_path", "kind": "ego-path", "output_shape": [2, 2], "unit": "m",
+             "output_path": ["predictions", "motion", 1]},
         ]
         self.auto_map = {
             "AutoConfig": "configuration_frob_checkpoint.FrobCheckpointConfig",
@@ -63,6 +66,12 @@ from .configuration_frob_checkpoint import FrobCheckpointConfig
 class TapOutput(ModelOutput):
     hidden_states: tuple = None
     auxiliary: torch.Tensor = None
+
+
+@dataclass
+class PredictionOutput(ModelOutput):
+    auxiliary: torch.Tensor = None
+    predictions: dict = None
 
 
 class StructuredTap(torch.nn.Module):
@@ -99,11 +108,10 @@ class FrobCheckpointModel(PreTrainedModel):
         assert torch.equal(tapped.auxiliary, torch.ones_like(frames))
         hidden = tapped.hidden_states[1]["latent"]
         center = hidden.mean(dim=0)
-        return {
-            "ego_speed": center[0] * 2.0,
+        return PredictionOutput(auxiliary=center, predictions={
+            "motion": (center[0] * 2.0, torch.stack((center, center * 2.0))),
             "risk": (center[1] + 1.0) / 4.0,
-            "ego_path": torch.stack((center, center * 2.0)),
-        }
+        })
 """
 
 
@@ -260,6 +268,14 @@ class LocalCheckpointWorkerTests(unittest.TestCase):
         self.assertEqual(
             {head["name"] for head in description["description"]["heads"]},
             {"ego_speed", "risk", "ego_path"},
+        )
+        self.assertEqual(
+            {head["name"]: head["output_path"] for head in description["description"]["heads"]},
+            {
+                "ego_speed": ["predictions", "motion", 0],
+                "risk": ["predictions", "risk"],
+                "ego_path": ["predictions", "motion", 1],
+            },
         )
 
         # Transport is f64; the worker must honor the checkpoint's f32 boundary.

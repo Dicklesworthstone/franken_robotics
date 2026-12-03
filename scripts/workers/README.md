@@ -195,10 +195,37 @@ For example:
 }
 ```
 
-Each name is a literal key or attribute of the model's forward result. The
-worker does not guess nested paths, squeeze dimensions, or assume a trajectory
-horizon or mode count. Values must be finite floating-point arrays or scalars
-with exactly the declared shape. Each head is serialized as a float64 NPY file
+By default, each name is a literal key or attribute of the model's forward
+result. An optional `output_path` selects a head from a nested result while
+keeping its logical name stable. For example, a model returning
+`{"predictions": {"motion": (speed, path), "risk": risk}}` can declare:
+
+```json
+{
+  "heads": [
+    {"name": "ego_speed", "kind": "speed", "output_shape": [], "unit": "m/s",
+     "output_path": ["predictions", "motion", 0]},
+    {"name": "ego_path", "kind": "ego-path", "output_shape": [3, 2], "unit": "m",
+     "output_path": ["predictions", "motion", 1]},
+    {"name": "risk", "kind": "collision-risk", "output_shape": [], "unit": "1",
+     "output_path": ["predictions", "risk"]}
+  ]
+}
+```
+
+Paths use literal mapping keys and zero-based tuple/list indices, including
+named mapping fields of Hugging Face `ModelOutput`. An explicit empty path
+`[]` selects the entire result, supporting a single-head model that returns
+a tensor directly. Paths have at most 16 components; string keys have at most
+128 characters and integer indices range from zero through 2³¹. Booleans,
+attribute traversal, and indexing into a tensor are not supported. `describe`
+returns the validated path for each head. Missing or incompatible paths refuse
+the job before output files are published.
+
+Selectors work in persistent `infer` and `infer-edit` jobs and in compatible
+one-shot scalar extraction. The worker preserves the exact declared dimensions.
+Values must be finite floating-point arrays or scalars with exactly the declared
+shape. Each head is serialized as a float64 NPY file
 named `<job_id>.head.<name>.npy`; a scalar declaration `[]` produces a scalar
 array, not a one-element vector.
 

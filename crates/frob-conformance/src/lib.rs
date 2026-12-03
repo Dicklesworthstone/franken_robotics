@@ -50,6 +50,8 @@
 //!   existing public `FROB-REF-nnn` code references, and source/log scanners (`N38-REF`).
 //! - `register`: base gate-register record types (`Claim`, `Status`, `GateBase`, `PartBase`),
 //!   D0 TOML printer, and plan-time/revision count assertions (`N38b-18`; `frob-core`-only).
+//! - `register_agreement`: gate-register vs chapter-declaration agreement lint, 25 recorded
+//!   discrepancy resolutions (`R-21`), and `RC-28`..`RC-32` checks (`N40-09`, `GATE-GAUNT-10`).
 //! - `review_log`: specification provenance record (`docs/provenance/review_log.toml`),
 //!   deterministic `REVIEW_LOG.md` generator, pinned count checks, and append-only/discharge
 //!   verifier (`N00-05`).
@@ -98,6 +100,7 @@ pub mod perf;
 pub mod pilots;
 pub mod reasons;
 pub mod register;
+pub mod register_agreement;
 pub mod review_log;
 pub mod session_record;
 pub mod sibling_facts;

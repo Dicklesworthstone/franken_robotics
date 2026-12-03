@@ -1,0 +1,358 @@
+# FrankenRobotics recorded gate-register discrepancies and resolutions (N40-09, N40-KA R-21, §40.7).
+#
+# Twenty-five resolved rows across five groups (6 + 4 + 1 + 11 + 3 = 25):
+#   1. Six kill gates stated in two chapters (`kill-two-chapters`: 6)
+#   2. Four admission gates stated twice (`admission-twice`: 4)
+#   3. KILL-MCP stated once (`kill-mcp`: 1)
+#   4. Eleven rows against the milestone skeleton (`milestone-skeleton`: 11)
+#   5. Three further differences from milestone lists vs register (`milestone-lists`: 3)
+#
+# Written strictly in the `frob_core::registry::toml` subset.
+# A new discrepancy is never resolved by editing this list without an amendment or ADR.
+
+schema = "frob.register.resolved/1"
+
+# ---------------------------------------------------------------------------
+# Group 1: Kill gates stated in two chapters (6 rows)
+# ---------------------------------------------------------------------------
+
+[[resolved]]
+id = "RES-KILL-01"
+group = "kill-two-chapters"
+gates = ["KILL-DR"]
+owner_chapter = "Chronicle"
+owner_crate = "frob-chronicle"
+consumer_chapter = "Kinesis"
+consumer_crate = "frob-dyn"
+owner_statement = "rho_ep below 0.7 on 200 paired addresses in every stratum tested, or GATE-CHRON-09 coverage fails after one repair cycle. Fallback: promotion reports the label only, from referee episodes alone"
+other_statement = "rho below 0.7 for the promoted quantities on 200 battery addresses, or effective sample size below 30% of the audited count in more than a tenth of promotions. Fallback: the plain paired promotion of C-15, with segment mode where whole-episode rho is low"
+resolution = "Chronicle governs. The effective-sample-size clause is not a trigger; it stays a recorded diagnostic of the correction. The two fallbacks describe one state from two sides: the tier correction is off and promotion returns to the paired label of C-15. Segment mode remains an option inside that fallback"
+diagnostic_clauses = ["effective sample size", "effective-sample-size", "30% of the audited count"]
+
+[[resolved]]
+id = "RES-KILL-02"
+group = "kill-two-chapters"
+gates = ["KILL-RANK"]
+owner_chapter = "Atelier"
+owner_crate = "frob-analyze"
+consumer_chapter = "Kinesis"
+consumer_crate = "frob-dyn"
+owner_statement = "GATE-ATEL-07 fails for every morphology class tested. Fallback: R1 is uninformative everywhere, every candidate that survives static analysis is scored on the higher rung, and the ladder's claim shrinks to stopping and elimination among trained candidates"
+other_statement = "top-weighted tau below 0.5 in more than half the strata for the reference classes. Fallback: tier pairs promote individual results only"
+resolution = "Atelier governs: the kill gate concerns agreement between evaluation rungs. The Kinesis row concerns agreement between physics tiers, which GATE-FID-04 measures; its consequence, that no population is ordered across a tier pair whose tau is below 0.5, is the per-stratum rule of GATE-FID-04 and holds without a kill gate"
+diagnostic_clauses = []
+
+[[resolved]]
+id = "RES-KILL-03"
+group = "kill-two-chapters"
+gates = ["KILL-FDGRAD"]
+owner_chapter = "Phylum"
+owner_crate = "frob-phylum"
+consumer_chapter = "Atelier"
+consumer_crate = "frob-opt"
+owner_statement = "the pilot's falsifier fires (variance ratio below 2 at every horizon of 50 steps or more, or sign agreement below 70%), or no end point is confirmed by a specialist. Fallback: rank-based search, with the stencil kept as a sensitivity report"
+other_statement = "Atelier cites Phylum and repeats its trigger and fallback"
+resolution = "One gate; Phylum's statement is the register's"
+diagnostic_clauses = []
+
+[[resolved]]
+id = "RES-KILL-04"
+group = "kill-two-chapters"
+gates = ["KILL-FILM", "KILL-ADVECT"]
+owner_chapter = "Traction"
+owner_crate = "frob-contact"
+consumer_chapter = "Habitat"
+consumer_crate = "frob-scene"
+owner_statement = "on the wet-floor battery the film law changes fewer than 10% of episode outcomes against a constant-coefficient patch, or adds more than 5% to step time. Fallback: static condition cards on lockstep tiers"
+other_statement = "the advected film fails its mass gate after one repair cycle, or costs more than 15% of the step, or design rankings on the spill battery agree with static patches at a rank correlation of 0.95 or above. Fallback: static film-friction patches"
+resolution = "Two mechanisms shared one name, and they are two gates. The register's KILL-FILM is Traction's and governs the film-friction law [S]. Habitat's gate is KILL-ADVECT, the stop rule of the advected film [F], with its own row and its decision recorded with GATE-HAB-07: when it fires, advection is not built and Habitat uses Traction's law on static film patches. If KILL-FILM itself fires, both fall to static condition cards"
+diagnostic_clauses = []
+
+[[resolved]]
+id = "RES-KILL-05"
+group = "kill-two-chapters"
+gates = ["KILL-SLOT"]
+owner_chapter = "Tether"
+owner_crate = "frob-verbs"
+consumer_chapter = "Spark"
+consumer_crate = "frob-kernels"
+owner_statement = "any digest difference under co-tenancy, or the throughput or step-time limits of GATE-TETHER-09 fail after one optimization pass"
+other_statement = "any slot-invariance failure at GATE-SPARK-15, or 99th-percentile step time more than 10% above the same job run alone"
+resolution = "Tether governs. Its limits contain Spark's and add the 5% throughput limit and the optimization pass. The fallback is the same"
+diagnostic_clauses = []
+
+[[resolved]]
+id = "RES-KILL-06"
+group = "kill-two-chapters"
+gates = ["KILL-SPECIALIZE"]
+owner_chapter = "Spark"
+owner_crate = "frob-kernels"
+consumer_chapter = "Phylum"
+consumer_crate = "frob-phylum"
+owner_statement = "the specialized kernel below 1.2 on the whole step in the pilot, or a compile above 60 s, or a specializable share under one third in the M2 profile"
+other_statement = "measured whole-step gain below 1.2, or compile above 60 s per design"
+resolution = "Spark governs and adds the profile clause, which can fire at M2 before any pilot is funded. The fallbacks agree"
+diagnostic_clauses = []
+
+# ---------------------------------------------------------------------------
+# Group 2: Admission gates stated twice in the suite chapter (4 rows)
+# ---------------------------------------------------------------------------
+
+[[resolved]]
+id = "RES-ADM-01"
+group = "admission-twice"
+gates = ["INT-FLN-02"]
+owner_chapter = "Suite"
+owner_crate = "frob-conformance"
+consumer_chapter = "Suite"
+consumer_crate = "frob-conformance"
+owner_statement = "Full admission statement with source anchors in §33.10"
+other_statement = "Brief admission statement in second suite subsection"
+resolution = "The thresholds do not differ; the register uses the fuller statement with source anchors"
+diagnostic_clauses = []
+
+[[resolved]]
+id = "RES-ADM-02"
+group = "admission-twice"
+gates = ["INT-FNP-02"]
+owner_chapter = "Suite"
+owner_crate = "frob-conformance"
+consumer_chapter = "Suite"
+consumer_crate = "frob-conformance"
+owner_statement = "Full admission statement with source anchors in §33.10"
+other_statement = "Brief admission statement in second suite subsection"
+resolution = "The thresholds do not differ; the register uses the fuller statement with source anchors"
+diagnostic_clauses = []
+
+[[resolved]]
+id = "RES-ADM-03"
+group = "admission-twice"
+gates = ["INT-FSYM-02"]
+owner_chapter = "Suite"
+owner_crate = "frob-conformance"
+consumer_chapter = "Suite"
+consumer_crate = "frob-conformance"
+owner_statement = "Full admission statement with source anchors in §33.10"
+other_statement = "Brief admission statement in second suite subsection"
+resolution = "The thresholds do not differ; the register uses the fuller statement with source anchors"
+diagnostic_clauses = []
+
+[[resolved]]
+id = "RES-ADM-04"
+group = "admission-twice"
+gates = ["INT-FT-02"]
+owner_chapter = "Suite"
+owner_crate = "frob-conformance"
+consumer_chapter = "Suite"
+consumer_crate = "frob-conformance"
+owner_statement = "Full admission statement with source anchors in §33.10"
+other_statement = "Brief admission statement in second suite subsection"
+resolution = "The thresholds do not differ; the register uses the fuller statement with source anchors"
+diagnostic_clauses = []
+
+# ---------------------------------------------------------------------------
+# Group 3: KILL-MCP stated once (1 row)
+# ---------------------------------------------------------------------------
+
+[[resolved]]
+id = "RES-MCP-01"
+group = "kill-mcp"
+gates = ["KILL-MCP"]
+owner_chapter = "Tether"
+owner_crate = "frob-verbs"
+consumer_chapter = "Tether"
+consumer_crate = "frob-verbs"
+owner_statement = "INT-FMCP-01 cannot pass within the M0 budget after FD-FMCP-01 and FD-ASUP-01 have been attempted"
+other_statement = "frob-mcp as a member of the core graph on toolchain T running verbs in process; fallbacks in order: separate workspace over local socket NDJSON, then CLI"
+resolution = "Tether's row and the register agree; stated once with ordered fallback chain (separate workspace over local socket NDJSON, then CLI)"
+diagnostic_clauses = []
+
+# ---------------------------------------------------------------------------
+# Group 4: Rows against the milestone skeleton (11 rows)
+# ---------------------------------------------------------------------------
+
+[[resolved]]
+id = "RES-SKEL-01"
+group = "milestone-skeleton"
+gates = ["GATE-SPARK-21"]
+owner_chapter = "Spark"
+owner_crate = "frob-kernels"
+consumer_chapter = "Performance"
+consumer_crate = "frob-conformance"
+owner_statement = "Split: M0 for trj rows that need no agent, M1 complete"
+other_statement = "M1 as first drafted; M0 in the performance chapter"
+resolution = "Split. The trj rows that need no agent are due at M0, where GATE-TENFOLD-01 reads them; the whole gate closes at M1"
+diagnostic_clauses = []
+
+[[resolved]]
+id = "RES-SKEL-02"
+group = "milestone-skeleton"
+gates = ["GATE-TRAC-09", "KILL-HARDCONTACT"]
+owner_chapter = "Traction"
+owner_crate = "frob-contact"
+consumer_chapter = ""
+consumer_crate = ""
+owner_statement = "M5 on batch-cpu and M6 on GPU (KILL-HARDCONTACT decided at M5)"
+other_statement = "M3, with the GPU at M6"
+resolution = "The hard-contact batch law lands at M5: M5 on batch-cpu and M6 on the GPU; batch-cpu rows may be recorded from M3"
+diagnostic_clauses = []
+
+[[resolved]]
+id = "RES-SKEL-03"
+group = "milestone-skeleton"
+gates = ["GATE-HAB-11"]
+owner_chapter = "Habitat"
+owner_crate = "frob-scene"
+consumer_chapter = ""
+consumer_crate = ""
+owner_statement = "M4, with KILL-RETROFIT"
+other_statement = "M3"
+resolution = "The retrofit catalog lands at M4: GATE-HAB-11 is due at M4 with KILL-RETROFIT"
+diagnostic_clauses = []
+
+[[resolved]]
+id = "RES-SKEL-04"
+group = "milestone-skeleton"
+gates = ["GATE-SHIELD-01", "KILL-ENERGY"]
+owner_chapter = "Reflex"
+owner_crate = "frob-shield"
+consumer_chapter = ""
+consumer_crate = ""
+owner_statement = "M4"
+other_statement = "M3"
+resolution = "The energy-budget tier lands at M4: GATE-SHIELD-01 and KILL-ENERGY are due at M4"
+diagnostic_clauses = []
+
+[[resolved]]
+id = "RES-SKEL-05"
+group = "milestone-skeleton"
+gates = ["GATE-FOUNDRY-01", "GATE-FOUNDRY-02", "GATE-FOUNDRY-03", "GATE-GROUND-03", "KILL-LOADS"]
+owner_chapter = "Foundry"
+owner_crate = "frob-foundry"
+consumer_chapter = "Ground"
+consumer_crate = "frob-ground"
+owner_statement = "M5 (the four convergence gates may be recorded at M4)"
+other_statement = "M4"
+resolution = "Foundry and Ground land at M5: GATE-FOUNDRY-01 to -03, GATE-GROUND-03 and KILL-LOADS are due at M5 (the four gates may be recorded at M4)"
+diagnostic_clauses = []
+
+[[resolved]]
+id = "RES-SKEL-06"
+group = "milestone-skeleton"
+gates = ["GATE-FOUNDRY-12", "KILL-LIFECYCLE", "KILL-SINEW-AGE"]
+owner_chapter = "Foundry"
+owner_crate = "frob-lifecycle"
+consumer_chapter = "Sinew"
+consumer_crate = "frob-actuate"
+owner_statement = "M6"
+other_statement = "M8"
+resolution = "Lifecycle compression is an M6 item: GATE-FOUNDRY-12, KILL-LIFECYCLE and KILL-SINEW-AGE are due at M6"
+diagnostic_clauses = []
+
+[[resolved]]
+id = "RES-SKEL-07"
+group = "milestone-skeleton"
+gates = ["GATE-KIN-04", "GATE-TRAC-06", "GATE-REFLEX-01"]
+owner_chapter = "Kinesis"
+owner_crate = "frob-dyn"
+consumer_chapter = "Traction"
+consumer_crate = "frob-contact"
+owner_statement = "Referee rows at M1; strict and batch-cpu rows at M2"
+other_statement = "M1, naming strict or batch-cpu"
+resolution = "The batched step and strict profile land at M2: referee rows at M1; strict and batch-cpu rows at M2"
+diagnostic_clauses = []
+
+[[resolved]]
+id = "RES-SKEL-08"
+group = "milestone-skeleton"
+gates = ["GATE-SENS-04", "GATE-SENS-05", "GATE-SENS-12", "GATE-SENS-08", "GATE-SENS-09"]
+owner_chapter = "Sensorium"
+owner_crate = "frob-sense"
+consumer_chapter = ""
+consumer_crate = ""
+owner_statement = "CPU/docking part at M1, and the rest as tagged (M2 for -04/-05/-12, M3 for -08/-09)"
+other_statement = "M2 for -04/-05/-12; M3 for -08/-09"
+resolution = "The clock contract and first mission slice land at M1: a CPU part at M1 (docking rows for -08 and -09), and the rest as tagged"
+diagnostic_clauses = []
+
+[[resolved]]
+id = "RES-SKEL-09"
+group = "milestone-skeleton"
+gates = ["GATE-AUGUR-09"]
+owner_chapter = "Augur"
+owner_crate = "frob-mission"
+consumer_chapter = ""
+consumer_crate = ""
+owner_statement = "Pilot at M3 (where KILL-AUGUR-REGION is decided); gate at M4"
+other_statement = "M3"
+resolution = "Region certificates land at M4: the pilot is at M3 where KILL-AUGUR-REGION is decided, and GATE-AUGUR-09 is due at M4"
+diagnostic_clauses = []
+
+[[resolved]]
+id = "RES-SKEL-10"
+group = "milestone-skeleton"
+gates = ["GATE-SKEL-03", "GATE-SKEL-07"]
+owner_chapter = "Skeleton"
+owner_crate = "frob-design"
+consumer_chapter = ""
+consumer_crate = ""
+owner_statement = "M1 part for archetypes landed; M3 part for all eighteen"
+other_statement = "No milestone; each speaks of all eighteen archetypes"
+resolution = "First archetypes land at M1 and baseline controllers for all eighteen at M3: M1 part for landed archetypes and M3 part for all eighteen"
+diagnostic_clauses = []
+
+[[resolved]]
+id = "RES-SKEL-11"
+group = "milestone-skeleton"
+gates = ["KILL-TREEOP", "KILL-SKEL-PORT", "KILL-FAMILYLANE", "KILL-SPECIALIZE", "KILL-MEGA"]
+owner_chapter = "Spark"
+owner_crate = "frob-kernels"
+consumer_chapter = "Kinesis"
+consumer_crate = "frob-dyn"
+owner_statement = "Decided when the work package would be funded: M4 (KILL-FAMILYLANE, KILL-SPECIALIZE), M5 (KILL-TREEOP, KILL-SKEL-PORT), M8 (KILL-MEGA); profile clauses read at M2"
+other_statement = "No decision point; triggers read the M2 profile or a pilot"
+resolution = "Decided when the Frontier/Moonshot work package would be funded: M4 for family lane and specialization, M5 for tree-operator route and port packets, M8 for fused kernel; profile clauses can close early at M2"
+diagnostic_clauses = []
+
+# ---------------------------------------------------------------------------
+# Group 5: Three further differences from milestone lists vs register (3 rows)
+# ---------------------------------------------------------------------------
+
+[[resolved]]
+id = "RES-EPIC-01"
+group = "milestone-lists"
+gates = ["INT-FSIM-07"]
+owner_chapter = "Suite"
+owner_crate = "frob-conformance"
+consumer_chapter = ""
+consumer_crate = ""
+owner_statement = "First needed M0 (the refusal) and M1 (under witness migration)"
+other_statement = "Part 'under witness migration' not in the M1 acceptance list"
+resolution = "Register governs: INT-FSIM-07 part 'under witness migration' is due at M1"
+diagnostic_clauses = []
+
+[[resolved]]
+id = "RES-EPIC-02"
+group = "milestone-lists"
+gates = ["INT-FJAX-01"]
+owner_chapter = "Suite"
+owner_crate = "frob-conformance"
+consumer_chapter = ""
+consumer_crate = ""
+owner_statement = "M2 at the earliest, only if the profile asks"
+other_statement = "Not in the M2 acceptance list"
+resolution = "Register governs: listed at M2; a sibling admission gate that never blocks, recorded not-run with reason 'profile did not ask' otherwise"
+diagnostic_clauses = []
+
+[[resolved]]
+id = "RES-EPIC-03"
+group = "milestone-lists"
+gates = ["GATE-TENFOLD-09", "GATE-TENFOLD-10", "GATE-TENFOLD-11", "GATE-TENFOLD-12", "GATE-TENFOLD-13"]
+owner_chapter = "Gauntlet"
+owner_crate = "frob-conformance"
+consumer_chapter = ""
+consumer_crate = ""
+owner_statement = "GATE-TENFOLD-09 at M1..M8; -10 at M3; -11 at M3 and M7; -12 at M7; -13 at M3 and M7"
+other_statement = "Absent from the program column of the gates-by-exit table, present in the program-gate rows and milestones' acceptance"
+resolution = "Register governs: due as the program-gate rows state (GATE-TENFOLD-09 at M1; -10, -11, -13 at M3; -11, -12, -13 at M7)"
+diagnostic_clauses = []

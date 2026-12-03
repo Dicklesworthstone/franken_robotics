@@ -1,0 +1,25 @@
+{
+  "archive_digest": "0326e89d76b88a2aa7d198d53556f80ab131fe5a902113dd37f7f32e93b09a4f",
+  "archive_revision": "a635b91",
+  "bead": "BD-041",
+  "commands": [
+    "git show a635b91:planning/astra-10x-reproduction.zip",
+    "python3 -B -I followups/docking_support.py",
+    "cargo test --manifest-path tools/pilots/docking_exact/Cargo.toml",
+    "cargo test -p frob-conformance --test pilot_docking"
+  ],
+  "commit": "4779fa68",
+  "date": "2026-12-02",
+  "environment": "Darwin-arm64; CPython 3.15.0; SciPy 1.18.1; NumPy 2.5.4; Z3 4.15.4; Rust docking_exact D0",
+  "hardware_fingerprint": "Darwin-arm64",
+  "protocol_blake3": "blake3:ed743954eb706a14fdf3a3bd68ad93b94a2be8b3befcd83def05f9db0dc28a83",
+  "seed": "",
+  "site": "host",
+  "values": {
+    "added_gain": "33/32",
+    "exact_docking_satisfiable": "false",
+    "positive_labels_reversed_per_grid": "34590",
+    "positive_labels_total_per_grid": "34590",
+    "worst_error_lower_bound": "1/65"
+  }
+}

@@ -67,6 +67,30 @@
               "type": "string",
               "minLength": 1
             }
+          },
+          "float_rule": {
+            "type": "string",
+            "enum": ["shortest-roundtrip", "exact-rational", "none"]
+          },
+          "view_kind": {
+            "type": "string",
+            "enum": ["lossless", "export", "none"]
+          },
+          "writer": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]*$"
+          },
+          "auditor_reader": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "pattern": "^crates/frob-cert/.+"
+            }
+          },
+          "decision": {
+            "type": "string",
+            "pattern": "^docs/adr/.+\\.md$"
           }
         }
       }

@@ -34,6 +34,196 @@ const VALID_TIERS: &[&str] = &["cpu", "gpu-cuda", "gpu-metal"];
 const VALID_LANES: &[&str] = &["cpu", "device", "long"];
 const VALID_DETERMINISM: &[&str] = &["D0", "D1", "D2", "D3", "D4"];
 const VALID_EVIDENCE: &[&str] = &["Estimated", "Tested", "Certified", "Proved"];
+const VALID_FLOAT_RULES: &[&str] = &["shortest-roundtrip", "exact-rational", "none"];
+const VALID_VIEW_KINDS: &[&str] = &["lossless", "export", "none"];
+
+/// Exact thirteen plan format identifiers (`registries/formats.toml`, `N34x-03`, `N34-27`).
+///
+/// Any row beyond these thirteen requires `decision = "docs/adr/..."`; any row inside
+/// these thirteen forbids `decision`.
+pub const PLAN_FORMAT_IDS: [&str; 13] = [
+    "FMT-FBOT",
+    "FMT-FMODULE",
+    "FMT-FCARD",
+    "FMT-FSCENE",
+    "FMT-FCLEAR",
+    "FMT-FTASK",
+    "FMT-FMISSION",
+    "FMT-FENERGY",
+    "FMT-FSKILL",
+    "FMT-FMCW",
+    "FMT-FRUN",
+    "FMT-FBUILD",
+    "FMT-FROBCERT",
+];
+
+/// Strict format-row reader key table (`schemas/registries/formats.schema.json`, `N34x-03`).
+pub mod format_reader {
+    use crate::schema_keys::KeySpec;
+
+    /// Complete key specification table governing `registries/formats.toml` parsing.
+    pub const KEYS: &[KeySpec] = &[
+        KeySpec {
+            path: "schema",
+            required: true,
+            owner: "BD-002",
+        },
+        KeySpec {
+            path: "format",
+            required: true,
+            owner: "BD-002",
+        },
+        KeySpec {
+            path: "format[].id",
+            required: true,
+            owner: "BD-002",
+        },
+        KeySpec {
+            path: "format[].extension",
+            required: true,
+            owner: "BD-002",
+        },
+        KeySpec {
+            path: "format[].schema",
+            required: true,
+            owner: "BD-002",
+        },
+        KeySpec {
+            path: "format[].owner",
+            required: true,
+            owner: "BD-002",
+        },
+        KeySpec {
+            path: "format[].producers",
+            required: true,
+            owner: "BD-002",
+        },
+        KeySpec {
+            path: "format[].consumers",
+            required: true,
+            owner: "BD-002",
+        },
+        KeySpec {
+            path: "format[].encoding",
+            required: true,
+            owner: "BD-002",
+        },
+        KeySpec {
+            path: "format[].kinds",
+            required: false,
+            owner: "BD-002",
+        },
+        KeySpec {
+            path: "format[].float_rule",
+            required: false,
+            owner: "N34x-03",
+        },
+        KeySpec {
+            path: "format[].view_kind",
+            required: false,
+            owner: "N34x-03",
+        },
+        KeySpec {
+            path: "format[].writer",
+            required: false,
+            owner: "N34x-03",
+        },
+        KeySpec {
+            path: "format[].auditor_reader",
+            required: false,
+            owner: "N34x-03",
+        },
+        KeySpec {
+            path: "format[].decision",
+            required: false,
+            owner: "N34x-03",
+        },
+    ];
+}
+
+/// Strict demo reader key table (`schemas/demo.schema.json`, `BD-002`, `N34x-03`).
+pub mod demo_reader {
+    use crate::schema_keys::KeySpec;
+
+    /// Complete 15-key specification table governing `demos/<id>/demo.yaml` parsing.
+    pub const KEYS: &[KeySpec] = &[
+        KeySpec {
+            path: "demo_id",
+            required: true,
+            owner: "BD-002",
+        },
+        KeySpec {
+            path: "claim_ids",
+            required: true,
+            owner: "BD-002",
+        },
+        KeySpec {
+            path: "commands",
+            required: true,
+            owner: "BD-002",
+        },
+        KeySpec {
+            path: "checksums",
+            required: true,
+            owner: "BD-002",
+        },
+        KeySpec {
+            path: "tier",
+            required: false,
+            owner: "BD-002",
+        },
+        KeySpec {
+            path: "expect_exit",
+            required: false,
+            owner: "BD-002",
+        },
+        KeySpec {
+            path: "expect_refusal",
+            required: false,
+            owner: "BD-002",
+        },
+        KeySpec {
+            path: "compare",
+            required: false,
+            owner: "BD-002",
+        },
+        KeySpec {
+            path: "expect",
+            required: false,
+            owner: "BD-002",
+        },
+        KeySpec {
+            path: "title",
+            required: false,
+            owner: "BD-002",
+        },
+        KeySpec {
+            path: "milestone",
+            required: false,
+            owner: "BD-002",
+        },
+        KeySpec {
+            path: "actors",
+            required: false,
+            owner: "BD-002",
+        },
+        KeySpec {
+            path: "lane",
+            required: false,
+            owner: "BD-002",
+        },
+        KeySpec {
+            path: "fresh_agent",
+            required: false,
+            owner: "BD-002",
+        },
+        KeySpec {
+            path: "not_evidence_for",
+            required: false,
+            owner: "BD-002",
+        },
+    ];
+}
 
 /// One format row (`[[format]]`) of `registries/formats.toml`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,6 +236,11 @@ pub struct FormatRow {
     pub consumers: Vec<String>,
     pub encoding: String,
     pub kinds: Vec<String>,
+    pub float_rule: Option<String>,
+    pub view_kind: Option<String>,
+    pub writer: Option<String>,
+    pub auditor_reader: Vec<String>,
+    pub decision: Option<String>,
 }
 
 /// Parsed `registries/formats.toml` document.
@@ -129,6 +324,56 @@ fn is_b3_digest(s: &str) -> bool {
         return false;
     };
     rest.len() == 64 && rest.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn is_valid_crate_name(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    bytes.first().is_some_and(u8::is_ascii_lowercase)
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'_' || *b == b'-')
+}
+
+fn is_valid_actor_name(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    if !bytes.first().is_some_and(u8::is_ascii_lowercase) || s.ends_with('-') || s.contains("--") {
+        return false;
+    }
+    bytes
+        .iter()
+        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
+}
+
+fn is_valid_json_pointer(s: &str) -> bool {
+    if !s.starts_with('/') || s.len() < 2 {
+        return false;
+    }
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'~' {
+            if !matches!(bytes.get(i + 1), Some(b'0' | b'1')) {
+                return false;
+            }
+            i += 2;
+        } else {
+            i += 1;
+        }
+    }
+    true
+}
+
+fn format_key_allowed(table_prefix: &str, key: &str) -> bool {
+    let full = if table_prefix.is_empty() {
+        key.to_owned()
+    } else {
+        format!("{table_prefix}.{key}")
+    };
+    format_reader::KEYS.iter().any(|spec| spec.path == full)
+}
+
+fn demo_key_allowed(key: &str) -> bool {
+    demo_reader::KEYS.iter().any(|spec| spec.path == key)
 }
 
 fn fnv1a_64_pair(a: &[u8], b: &[u8]) -> u64 {
@@ -303,10 +548,36 @@ pub fn check_or_bless_readme(
 // Registry & schema validators (BD-002)
 // ============================================================================
 
-/// Parse and validate `registries/formats.toml` (schema `frob.formats/1`).
+/// Parse and validate `registries/formats.toml` (schema `frob.formats/1`), including
+/// the five `N34x-03` format-row fields (`float_rule`, `view_kind`, `writer`,
+/// `auditor_reader`, `decision`).
 pub fn parse_formats_toml(bytes: &[u8]) -> Result<FormatRegistry, StatusTableError> {
+    parse_formats_toml_inner(bytes, false)
+}
+
+/// Strict format-registry parser that also enforces the `N34x-03`/`N34-27` rule requiring
+/// `decision = "docs/adr/..."` on every format row outside the thirteen plan formats.
+pub fn parse_formats_toml_strict(bytes: &[u8]) -> Result<FormatRegistry, StatusTableError> {
+    parse_formats_toml_inner(bytes, true)
+}
+
+fn parse_formats_toml_inner(
+    bytes: &[u8],
+    require_decision_for_extra: bool,
+) -> Result<FormatRegistry, StatusTableError> {
     let root =
         toml::parse(bytes).map_err(|e| StatusTableError::new("formats.toml", e.to_string()))?;
+    for (k, sp) in root.iter() {
+        if !format_key_allowed("", k) {
+            return Err(StatusTableError::new(
+                "formats.toml",
+                format!(
+                    "line {}: unknown key `{k}` refused by formats schema",
+                    sp.line
+                ),
+            ));
+        }
+    }
     let mut rf = Fields::new(root, "formats.toml");
     let schema = rf
         .require_str("schema")
@@ -332,6 +603,17 @@ pub fn parse_formats_toml(bytes: &[u8]) -> Result<FormatRegistry, StatusTableErr
 
     for (idx, ftbl) in raw_formats.into_iter().enumerate() {
         let ctx = format!("formats.toml:format[{idx}]");
+        for (k, sp) in ftbl.iter() {
+            if !format_key_allowed("format[]", k) {
+                return Err(StatusTableError::new(
+                    &ctx,
+                    format!(
+                        "line {}: unknown key `{k}` refused by formats schema",
+                        sp.line
+                    ),
+                ));
+            }
+        }
         let mut ff = Fields::new(ftbl, &ctx);
         let id = ff
             .require_str("id")
@@ -356,6 +638,21 @@ pub fn parse_formats_toml(bytes: &[u8]) -> Result<FormatRegistry, StatusTableErr
             .map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
         let raw_kinds = ff
             .opt_array("kinds")
+            .map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
+        let float_rule = ff
+            .opt_str("float_rule")
+            .map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
+        let view_kind = ff
+            .opt_str("view_kind")
+            .map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
+        let writer = ff
+            .opt_str("writer")
+            .map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
+        let raw_auditor_reader = ff
+            .opt_array("auditor_reader")
+            .map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
+        let decision = ff
+            .opt_str("decision")
             .map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
         ff.finish()
             .map_err(|e| StatusTableError::new(&ctx, e.to_string()))?;
@@ -457,6 +754,110 @@ pub fn parse_formats_toml(bytes: &[u8]) -> Result<FormatRegistry, StatusTableErr
             None => Vec::new(),
         };
 
+        if let Some(ref fr) = float_rule
+            && !VALID_FLOAT_RULES.contains(&fr.as_str())
+        {
+            return Err(StatusTableError::new(
+                &ctx,
+                format!(
+                    "format `{id}` float_rule `{fr}` must be one of shortest-roundtrip, exact-rational, or none"
+                ),
+            ));
+        }
+        if let Some(ref vk) = view_kind {
+            if !VALID_VIEW_KINDS.contains(&vk.as_str()) {
+                return Err(StatusTableError::new(
+                    &ctx,
+                    format!(
+                        "format `{id}` view_kind `{vk}` must be one of lossless, export, or none"
+                    ),
+                ));
+            }
+            if encoding == "view" && vk == "none" {
+                return Err(StatusTableError::new(
+                    &ctx,
+                    format!("format `{id}` has encoding `view` and must not set view_kind `none`"),
+                ));
+            }
+        }
+        if let Some(ref wr) = writer {
+            if !is_valid_crate_name(wr) {
+                return Err(StatusTableError::new(
+                    &ctx,
+                    format!("format `{id}` writer `{wr}` is not a valid crate name"),
+                ));
+            }
+            if wr == &owner {
+                return Err(StatusTableError::new(
+                    &ctx,
+                    format!(
+                        "format `{id}` writer `{wr}` must differ from owner `{owner}` (omit `writer` when owner writes)"
+                    ),
+                ));
+            }
+        }
+        let auditor_reader = match raw_auditor_reader {
+            Some(items) => {
+                if id != "FMT-FRUN" {
+                    return Err(StatusTableError::new(
+                        &ctx,
+                        format!(
+                            "format `{id}` forbids `auditor_reader` (permitted only on run-bundle row `FMT-FRUN`)"
+                        ),
+                    ));
+                }
+                if items.is_empty() {
+                    return Err(StatusTableError::new(
+                        &ctx,
+                        format!("format `{id}` auditor_reader must be non-empty when present"),
+                    ));
+                }
+                let paths = extract_str_list(&items, "auditor_reader", &ctx, true)?;
+                for p in &paths {
+                    if !p.starts_with("crates/frob-cert/") || p.len() <= "crates/frob-cert/".len() {
+                        return Err(StatusTableError::new(
+                            &ctx,
+                            format!(
+                                "format `{id}` auditor_reader entry `{p}` must be a file path inside `crates/frob-cert/`"
+                            ),
+                        ));
+                    }
+                }
+                paths
+            }
+            None => Vec::new(),
+        };
+
+        let is_plan_format = PLAN_FORMAT_IDS.contains(&id.as_str());
+        if let Some(ref dec) = decision {
+            if is_plan_format {
+                return Err(StatusTableError::new(
+                    &ctx,
+                    format!(
+                        "format `{id}` is one of the thirteen plan formats and forbids `decision`"
+                    ),
+                ));
+            }
+            if !dec.starts_with("docs/adr/")
+                || !dec.ends_with(".md")
+                || dec.len() <= "docs/adr/.md".len()
+            {
+                return Err(StatusTableError::new(
+                    &ctx,
+                    format!(
+                        "format `{id}` decision `{dec}` must be a Markdown path under `docs/adr/`"
+                    ),
+                ));
+            }
+        } else if require_decision_for_extra && !is_plan_format {
+            return Err(StatusTableError::new(
+                &ctx,
+                format!(
+                    "format `{id}` is outside the thirteen plan formats and requires `decision = \"docs/adr/...\"` (N34-27)"
+                ),
+            ));
+        }
+
         formats.push(FormatRow {
             id,
             extension,
@@ -466,6 +867,11 @@ pub fn parse_formats_toml(bytes: &[u8]) -> Result<FormatRegistry, StatusTableErr
             consumers,
             encoding,
             kinds,
+            float_rule,
+            view_kind,
+            writer,
+            auditor_reader,
+            decision,
         });
     }
 
@@ -1564,7 +1970,9 @@ fn parse_yaml_scalar(raw: &str) -> Result<YamlVal, String> {
     Ok(YamlVal::Str(s.to_owned()))
 }
 
-fn parse_yaml_doc(text: &str) -> Result<BTreeMap<String, YamlVal>, StatusTableError> {
+fn parse_yaml_doc_with_lines(
+    text: &str,
+) -> Result<BTreeMap<String, (usize, YamlVal)>, DemoValidationError> {
     let mut lines: Vec<(usize, usize, &str)> = Vec::new();
     for (idx, raw_line) in text.lines().enumerate() {
         let stripped = strip_yaml_comment(raw_line).trim_end();
@@ -1573,30 +1981,31 @@ fn parse_yaml_doc(text: &str) -> Result<BTreeMap<String, YamlVal>, StatusTableEr
         }
         let indent = stripped.bytes().take_while(|&b| b == b' ').count();
         if stripped.as_bytes().get(indent) == Some(&b'\t') {
-            return Err(StatusTableError::new(
-                "demo.yaml",
-                format!("line {}: tabs are forbidden for YAML indentation", idx + 1),
-            ));
+            return Err(DemoValidationError {
+                line: Some((idx + 1) as u32),
+                message: format!("line {}: tabs are forbidden for YAML indentation", idx + 1),
+            });
         }
         lines.push((idx + 1, indent, &stripped[indent..]));
     }
 
     let mut pos = 0usize;
-    let map = parse_yaml_map(&lines, &mut pos, 0)?;
+    let map = parse_yaml_map_with_lines(&lines, &mut pos, 0)?;
     if pos != lines.len() {
-        return Err(StatusTableError::new(
-            "demo.yaml",
-            format!("line {}: unexpected trailing content", lines[pos].0),
-        ));
+        let ln = lines[pos].0;
+        return Err(DemoValidationError {
+            line: Some(ln as u32),
+            message: format!("line {ln}: unexpected trailing content"),
+        });
     }
     Ok(map)
 }
 
-fn parse_yaml_map(
+fn parse_yaml_map_with_lines(
     lines: &[(usize, usize, &str)],
     pos: &mut usize,
     expected_indent: usize,
-) -> Result<BTreeMap<String, YamlVal>, StatusTableError> {
+) -> Result<BTreeMap<String, (usize, YamlVal)>, DemoValidationError> {
     let mut map = BTreeMap::new();
     while *pos < lines.len() {
         let (ln, indent, content) = lines[*pos];
@@ -1604,52 +2013,59 @@ fn parse_yaml_map(
             break;
         }
         if indent > expected_indent {
-            return Err(StatusTableError::new(
-                "demo.yaml",
-                format!("line {ln}: unexpected indentation {indent} (expected {expected_indent})"),
-            ));
+            return Err(DemoValidationError {
+                line: Some(ln as u32),
+                message: format!(
+                    "line {ln}: unexpected indentation {indent} (expected {expected_indent})"
+                ),
+            });
         }
         if content.starts_with("- ") || content == "-" {
             break;
         }
         let Some((raw_k, raw_v)) = split_yaml_kv(content) else {
-            return Err(StatusTableError::new(
-                "demo.yaml",
-                format!("line {ln}: expected `key: value` mapping entry"),
-            ));
+            return Err(DemoValidationError {
+                line: Some(ln as u32),
+                message: format!("line {ln}: expected `key: value` mapping entry"),
+            });
         };
-        let key = parse_yaml_scalar_str(raw_k)
-            .map_err(|e| StatusTableError::new("demo.yaml", format!("line {ln}: {e}")))?;
+        let key = parse_yaml_scalar_str(raw_k).map_err(|e| DemoValidationError {
+            line: Some(ln as u32),
+            message: format!("line {ln}: {e}"),
+        })?;
         if map.contains_key(&key) {
-            return Err(StatusTableError::new(
-                "demo.yaml",
-                format!("line {ln}: duplicate key `{key}`"),
-            ));
+            return Err(DemoValidationError {
+                line: Some(ln as u32),
+                message: format!("line {ln}: duplicate key `{key}`"),
+            });
         }
         *pos += 1;
         let val = if !raw_v.is_empty() {
-            parse_yaml_scalar(raw_v)
-                .map_err(|e| StatusTableError::new("demo.yaml", format!("line {ln}: {e}")))?
+            parse_yaml_scalar(raw_v).map_err(|e| DemoValidationError {
+                line: Some(ln as u32),
+                message: format!("line {ln}: {e}"),
+            })?
         } else if *pos < lines.len() && lines[*pos].1 > expected_indent {
             let child_indent = lines[*pos].1;
             if lines[*pos].2.starts_with("- ") || lines[*pos].2 == "-" {
-                YamlVal::List(parse_yaml_list(lines, pos, child_indent)?)
+                YamlVal::List(parse_yaml_list_with_lines(lines, pos, child_indent)?)
             } else {
-                YamlVal::Map(parse_yaml_map(lines, pos, child_indent)?)
+                let child = parse_yaml_map_with_lines(lines, pos, child_indent)?;
+                YamlVal::Map(child.into_iter().map(|(k, (_, v))| (k, v)).collect())
             }
         } else {
             YamlVal::Str(String::new())
         };
-        map.insert(key, val);
+        map.insert(key, (ln, val));
     }
     Ok(map)
 }
 
-fn parse_yaml_list(
+fn parse_yaml_list_with_lines(
     lines: &[(usize, usize, &str)],
     pos: &mut usize,
     expected_indent: usize,
-) -> Result<Vec<YamlVal>, StatusTableError> {
+) -> Result<Vec<YamlVal>, DemoValidationError> {
     let mut items = Vec::new();
     while *pos < lines.len() {
         let (ln, indent, content) = lines[*pos];
@@ -1657,27 +2073,57 @@ fn parse_yaml_list(
             break;
         }
         if indent != expected_indent {
-            return Err(StatusTableError::new(
-                "demo.yaml",
-                format!("line {ln}: unexpected list indentation {indent}"),
-            ));
+            return Err(DemoValidationError {
+                line: Some(ln as u32),
+                message: format!("line {ln}: unexpected list indentation {indent}"),
+            });
         }
         let Some(rest) = content.strip_prefix("- ") else {
             break;
         };
         *pos += 1;
-        let v = parse_yaml_scalar(rest)
-            .map_err(|e| StatusTableError::new("demo.yaml", format!("line {ln}: {e}")))?;
+        let v = parse_yaml_scalar(rest).map_err(|e| DemoValidationError {
+            line: Some(ln as u32),
+            message: format!("line {ln}: {e}"),
+        })?;
         items.push(v);
     }
     Ok(items)
 }
 
-fn yaml_as_non_empty_str(val: &YamlVal, key: &str) -> Result<String, StatusTableError> {
+/// Line-bearing error returned by [`validate_demo_yaml_with_line`] (`N34x-03`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DemoValidationError {
+    pub line: Option<u32>,
+    pub message: String,
+}
+
+impl From<DemoValidationError> for StatusTableError {
+    fn from(err: DemoValidationError) -> Self {
+        StatusTableError::new("demo.yaml", err.message)
+    }
+}
+
+fn demo_err(line: Option<usize>, message: impl Into<String>) -> DemoValidationError {
+    let msg = message.into();
+    DemoValidationError {
+        line: line.map(|l| l as u32),
+        message: match line {
+            Some(l) if !msg.starts_with("line ") => format!("line {l}: {msg}"),
+            _ => msg,
+        },
+    }
+}
+
+fn yaml_as_non_empty_str(
+    val: &YamlVal,
+    key: &str,
+    line: Option<usize>,
+) -> Result<String, DemoValidationError> {
     match val {
         YamlVal::Str(s) if !s.trim().is_empty() => Ok(s.clone()),
-        _ => Err(StatusTableError::new(
-            "demo.yaml",
+        _ => Err(demo_err(
+            line,
             format!("`{key}` must be a non-empty string"),
         )),
     }
@@ -1687,63 +2133,84 @@ fn yaml_as_str_list(
     val: &YamlVal,
     key: &str,
     min_items: usize,
-) -> Result<Vec<String>, StatusTableError> {
+    line: Option<usize>,
+) -> Result<Vec<String>, DemoValidationError> {
     let YamlVal::List(items) = val else {
-        return Err(StatusTableError::new(
-            "demo.yaml",
-            format!("`{key}` must be a list of strings"),
-        ));
+        return Err(demo_err(line, format!("`{key}` must be a list of strings")));
     };
     if items.len() < min_items {
-        return Err(StatusTableError::new(
-            "demo.yaml",
+        return Err(demo_err(
+            line,
             format!("`{key}` must contain at least {min_items} item(s)"),
         ));
     }
     let mut out = Vec::with_capacity(items.len());
     for (idx, it) in items.iter().enumerate() {
-        out.push(yaml_as_non_empty_str(it, &format!("{key}[{idx}]"))?);
+        out.push(yaml_as_non_empty_str(it, &format!("{key}[{idx}]"), line)?);
     }
     Ok(out)
 }
 
 /// Validate a `demo.yaml` file against `schemas/demo.schema.json` (all 4 required
-/// keys, all 11 optional keys, unknown-key refusal) and verify every `claim_id`
-/// exists in `gates` (`registries/gates.toml`).
+/// keys, all 11 optional keys, tightened `N34x-03` shapes, unknown-key refusal)
+/// and verify every `claim_id` exists in `gates` (`registries/gates.toml`).
 pub fn validate_demo_yaml(
     yaml_text: &str,
     gates: &GateRegistry,
 ) -> Result<DemoDoc, StatusTableError> {
-    let mut root = parse_yaml_doc(yaml_text)?;
+    validate_demo_yaml_with_line(yaml_text, Some(gates)).map_err(StatusTableError::from)
+}
+
+/// Line-bearing `demo.yaml` validator driven by [`demo_reader::KEYS`] (`N34x-03`).
+///
+/// When `gates` is `Some`, every `claim_id` is also verified against `registries/gates.toml`.
+pub fn validate_demo_yaml_with_line(
+    yaml_text: &str,
+    gates: Option<&GateRegistry>,
+) -> Result<DemoDoc, DemoValidationError> {
+    let mut root = parse_yaml_doc_with_lines(yaml_text)?;
+
+    // Dispatch strictly against `demo_reader::KEYS`: any key outside the table fails with line number.
+    for (k, (ln, _)) in &root {
+        if !demo_key_allowed(k) {
+            return Err(demo_err(
+                Some(*ln),
+                format!("unknown key `{k}` refused by demo schema"),
+            ));
+        }
+    }
 
     // Required keys
-    let demo_id = root
+    let (ln_id, v_id) = root
         .remove("demo_id")
-        .ok_or_else(|| StatusTableError::new("demo.yaml", "missing required key `demo_id`"))
-        .and_then(|v| yaml_as_non_empty_str(&v, "demo_id"))?;
-    let claim_ids = root
+        .ok_or_else(|| demo_err(None, "missing required key `demo_id`"))?;
+    let demo_id = yaml_as_non_empty_str(&v_id, "demo_id", Some(ln_id))?;
+
+    let (ln_claims, v_claims) = root
         .remove("claim_ids")
-        .ok_or_else(|| StatusTableError::new("demo.yaml", "missing required key `claim_ids`"))
-        .and_then(|v| yaml_as_str_list(&v, "claim_ids", 1))?;
-    let commands = root
+        .ok_or_else(|| demo_err(None, "missing required key `claim_ids`"))?;
+    let claim_ids = yaml_as_str_list(&v_claims, "claim_ids", 1, Some(ln_claims))?;
+
+    let (ln_cmds, v_cmds) = root
         .remove("commands")
-        .ok_or_else(|| StatusTableError::new("demo.yaml", "missing required key `commands`"))
-        .and_then(|v| yaml_as_str_list(&v, "commands", 1))?;
-    let checksums_val = root
+        .ok_or_else(|| demo_err(None, "missing required key `commands`"))?;
+    let commands = yaml_as_str_list(&v_cmds, "commands", 1, Some(ln_cmds))?;
+
+    let (ln_cs, checksums_val) = root
         .remove("checksums")
-        .ok_or_else(|| StatusTableError::new("demo.yaml", "missing required key `checksums`"))?;
+        .ok_or_else(|| demo_err(None, "missing required key `checksums`"))?;
     let YamlVal::Map(raw_cs) = checksums_val else {
-        return Err(StatusTableError::new(
-            "demo.yaml",
+        return Err(demo_err(
+            Some(ln_cs),
             "`checksums` must be a map from command line to `b3:<64-hex>`",
         ));
     };
     let mut checksums = BTreeMap::new();
     for (k, v) in raw_cs {
-        let s = yaml_as_non_empty_str(&v, &format!("checksums[{k}]"))?;
+        let s = yaml_as_non_empty_str(&v, &format!("checksums[{k}]"), Some(ln_cs))?;
         if !is_b3_digest(&s) {
-            return Err(StatusTableError::new(
-                "demo.yaml",
+            return Err(demo_err(
+                Some(ln_cs),
                 format!("checksum for `{k}` must match `b3:<64-hex>`, found `{s}`"),
             ));
         }
@@ -1753,11 +2220,11 @@ pub fn validate_demo_yaml(
     // Optional keys (11)
     let tier = match root.remove("tier") {
         None => None,
-        Some(v) => {
-            let s = yaml_as_non_empty_str(&v, "tier")?;
+        Some((ln, v)) => {
+            let s = yaml_as_non_empty_str(&v, "tier", Some(ln))?;
             if !VALID_TIERS.contains(&s.as_str()) {
-                return Err(StatusTableError::new(
-                    "demo.yaml",
+                return Err(demo_err(
+                    Some(ln),
                     format!("invalid `tier` value `{s}` (expected cpu, gpu-cuda, or gpu-metal)"),
                 ));
             }
@@ -1766,10 +2233,10 @@ pub fn validate_demo_yaml(
     };
 
     let mut expect_exit = BTreeMap::new();
-    if let Some(v) = root.remove("expect_exit") {
+    if let Some((ln, v)) = root.remove("expect_exit") {
         let YamlVal::Map(m) = v else {
-            return Err(StatusTableError::new(
-                "demo.yaml",
+            return Err(demo_err(
+                Some(ln),
                 "`expect_exit` must be a map from command line to integer (0, 2, or 3)",
             ));
         };
@@ -1779,8 +2246,8 @@ pub fn validate_demo_yaml(
                     expect_exit.insert(k, n);
                 }
                 _ => {
-                    return Err(StatusTableError::new(
-                        "demo.yaml",
+                    return Err(demo_err(
+                        Some(ln),
                         format!("`expect_exit[{k}]` must be integer 0, 2, or 3"),
                     ));
                 }
@@ -1789,18 +2256,18 @@ pub fn validate_demo_yaml(
     }
 
     let mut expect_refusal = BTreeMap::new();
-    if let Some(v) = root.remove("expect_refusal") {
+    if let Some((ln, v)) = root.remove("expect_refusal") {
         let YamlVal::Map(m) = v else {
-            return Err(StatusTableError::new(
-                "demo.yaml",
+            return Err(demo_err(
+                Some(ln),
                 "`expect_refusal` must be a map from command line to refusal code",
             ));
         };
         for (k, rv) in m {
-            let code = yaml_as_non_empty_str(&rv, &format!("expect_refusal[{k}]"))?;
+            let code = yaml_as_non_empty_str(&rv, &format!("expect_refusal[{k}]"), Some(ln))?;
             if !is_refusal_code(&code) {
-                return Err(StatusTableError::new(
-                    "demo.yaml",
+                return Err(demo_err(
+                    Some(ln),
                     format!("`expect_refusal[{k}]` invalid refusal code `{code}`"),
                 ));
             }
@@ -1809,45 +2276,55 @@ pub fn validate_demo_yaml(
     }
 
     let mut compare = BTreeMap::new();
-    if let Some(v) = root.remove("compare") {
+    if let Some((ln, v)) = root.remove("compare") {
         let YamlVal::Map(m) = v else {
-            return Err(StatusTableError::new(
-                "demo.yaml",
-                "`compare` must be a map from command line to non-empty list of fields",
+            return Err(demo_err(
+                Some(ln),
+                "`compare` must be a map from command line to non-empty list of JSON Pointers",
             ));
         };
         for (k, cv) in m {
-            let fields = yaml_as_str_list(&cv, &format!("compare[{k}]"), 1)?;
+            let fields = yaml_as_str_list(&cv, &format!("compare[{k}]"), 1, Some(ln))?;
+            for ptr in &fields {
+                if !is_valid_json_pointer(ptr) {
+                    return Err(demo_err(
+                        Some(ln),
+                        format!(
+                            "`compare[{k}]` entry `{ptr}` must be a non-empty JSON Pointer starting with `/`"
+                        ),
+                    ));
+                }
+            }
             compare.insert(k, fields);
         }
     }
 
     let mut expect = BTreeMap::new();
-    if let Some(v) = root.remove("expect") {
+    if let Some((ln, v)) = root.remove("expect") {
         let YamlVal::Map(m) = v else {
-            return Err(StatusTableError::new(
-                "demo.yaml",
+            return Err(demo_err(
+                Some(ln),
                 "`expect` must be a map from command line to JSON subset path",
             ));
         };
         for (k, ev) in m {
-            let p = yaml_as_non_empty_str(&ev, &format!("expect[{k}]"))?;
+            let p = yaml_as_non_empty_str(&ev, &format!("expect[{k}]"), Some(ln))?;
             expect.insert(k, p);
         }
     }
 
     let title = match root.remove("title") {
         None => None,
-        Some(v) => Some(yaml_as_non_empty_str(&v, "title")?),
+        Some((ln, v)) => Some(yaml_as_non_empty_str(&v, "title", Some(ln))?),
     };
 
     let milestone = match root.remove("milestone") {
         None => None,
-        Some(v) => {
-            let s = yaml_as_non_empty_str(&v, "milestone")?;
+        Some((ln, v)) => {
+            let s = yaml_as_non_empty_str(&v, "milestone", Some(ln))?;
             if !VALID_MILESTONES.contains(&s.as_str()) {
-                return Err(StatusTableError::new(
-                    "demo.yaml",
+                return Err(demo_err(
+                    Some(ln),
                     format!("invalid `milestone` value `{s}` (expected M0..=M8)"),
                 ));
             }
@@ -1857,16 +2334,36 @@ pub fn validate_demo_yaml(
 
     let actors = match root.remove("actors") {
         None => Vec::new(),
-        Some(v) => yaml_as_str_list(&v, "actors", 0)?,
+        Some((ln, v)) => {
+            let list = yaml_as_str_list(&v, "actors", 1, Some(ln))?;
+            let mut seen = BTreeSet::new();
+            for actor in &list {
+                if !is_valid_actor_name(actor) {
+                    return Err(demo_err(
+                        Some(ln),
+                        format!(
+                            "invalid `actors` entry `{actor}` (must be lower-case hyphenated name `^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)"
+                        ),
+                    ));
+                }
+                if !seen.insert(actor.as_str()) {
+                    return Err(demo_err(
+                        Some(ln),
+                        format!("duplicate `actors` entry `{actor}`"),
+                    ));
+                }
+            }
+            list
+        }
     };
 
     let lane = match root.remove("lane") {
         None => None,
-        Some(v) => {
-            let s = yaml_as_non_empty_str(&v, "lane")?;
+        Some((ln, v)) => {
+            let s = yaml_as_non_empty_str(&v, "lane", Some(ln))?;
             if !VALID_LANES.contains(&s.as_str()) {
-                return Err(StatusTableError::new(
-                    "demo.yaml",
+                return Err(demo_err(
+                    Some(ln),
                     format!("invalid `lane` value `{s}` (expected cpu, device, or long)"),
                 ));
             }
@@ -1876,22 +2373,19 @@ pub fn validate_demo_yaml(
 
     let fresh_agent = match root.remove("fresh_agent") {
         None => None,
-        Some(YamlVal::Bool(b)) => Some(b),
-        Some(_) => {
-            return Err(StatusTableError::new(
-                "demo.yaml",
-                "`fresh_agent` must be a boolean",
-            ));
+        Some((_, YamlVal::Bool(b))) => Some(b),
+        Some((ln, _)) => {
+            return Err(demo_err(Some(ln), "`fresh_agent` must be a boolean"));
         }
     };
 
     let not_evidence_for = match root.remove("not_evidence_for") {
         None => None,
-        Some(v) => {
-            let s = yaml_as_non_empty_str(&v, "not_evidence_for")?;
+        Some((ln, v)) => {
+            let s = yaml_as_non_empty_str(&v, "not_evidence_for", Some(ln))?;
             if s != "numbers" {
-                return Err(StatusTableError::new(
-                    "demo.yaml",
+                return Err(demo_err(
+                    Some(ln),
                     format!("`not_evidence_for` must be the constant `numbers`, found `{s}`"),
                 ));
             }
@@ -1899,22 +2393,27 @@ pub fn validate_demo_yaml(
         }
     };
 
-    // Refuse any unknown key (`additionalProperties: false`).
-    if let Some((unknown_key, _)) = root.into_iter().next() {
-        return Err(StatusTableError::new(
-            "demo.yaml",
+    if let Some((unknown_key, (ln, _))) = root.into_iter().next() {
+        return Err(demo_err(
+            Some(ln),
             format!("unknown key `{unknown_key}` refused by demo schema"),
         ));
     }
 
-    // Every claim_id must exist in gates.toml.
-    let known_claim_ids: BTreeSet<&str> = gates.gates.iter().map(|g| g.claim_id.as_str()).collect();
-    for cid in &claim_ids {
-        if !known_claim_ids.contains(cid.as_str()) {
-            return Err(StatusTableError::new(
-                "demo.yaml",
-                format!("claim_id `{cid}` is absent from registries/gates.toml"),
-            ));
+    // Every claim_id must exist in gates.toml when a gate registry is provided.
+    if let Some(gates_reg) = gates {
+        let known_claim_ids: BTreeSet<&str> = gates_reg
+            .gates
+            .iter()
+            .map(|g| g.claim_id.as_str())
+            .collect();
+        for cid in &claim_ids {
+            if !known_claim_ids.contains(cid.as_str()) {
+                return Err(demo_err(
+                    Some(ln_claims),
+                    format!("claim_id `{cid}` is absent from registries/gates.toml"),
+                ));
+            }
         }
     }
 
@@ -1935,4 +2434,97 @@ pub fn validate_demo_yaml(
         fresh_agent,
         not_evidence_for,
     })
+}
+
+/// Cross-field demo-group validation (`N34x-03` step 1, rule `demo.expectation-shape` of `N34-09`).
+///
+/// Checks constraints that JSON Schema cannot express across sibling maps:
+/// - Every key of `checksums`, `expect_exit`, `expect_refusal`, `compare`, and `expect`
+///   must be a member of `commands`.
+/// - A command appears in `expect_refusal` if and only if its `expect_exit` is `3`.
+/// - When `known_refusals` is supplied, every `expect_refusal` code must be registered.
+/// - For every command whose `expect_exit` is not `3`, exactly one of `checksums[cmd]`
+///   and `compare[cmd]` must be present (neither both nor neither).
+pub fn validate_demo_cross_fields(
+    doc: &DemoDoc,
+    known_refusals: Option<&BTreeSet<String>>,
+) -> Result<(), StatusTableError> {
+    let cmd_set: BTreeSet<&str> = doc.commands.iter().map(String::as_str).collect();
+
+    for (map_name, key) in doc
+        .checksums
+        .keys()
+        .map(|k| ("checksums", k))
+        .chain(doc.expect_exit.keys().map(|k| ("expect_exit", k)))
+        .chain(doc.expect_refusal.keys().map(|k| ("expect_refusal", k)))
+        .chain(doc.compare.keys().map(|k| ("compare", k)))
+        .chain(doc.expect.keys().map(|k| ("expect", k)))
+    {
+        if !cmd_set.contains(key.as_str()) {
+            return Err(StatusTableError::new(
+                "demo.yaml",
+                format!(
+                    "`{map_name}` key `{key}` is not a member of `commands` (demo.expectation-shape)"
+                ),
+            ));
+        }
+    }
+
+    for (cmd, &exit_code) in &doc.expect_exit {
+        if exit_code == 3 && !doc.expect_refusal.contains_key(cmd) {
+            return Err(StatusTableError::new(
+                "demo.yaml",
+                format!(
+                    "command `{cmd}` sets `expect_exit: 3` without a matching `expect_refusal` code (demo.expectation-shape)"
+                ),
+            ));
+        }
+    }
+
+    for (cmd, code) in &doc.expect_refusal {
+        if doc.expect_exit.get(cmd).copied() != Some(3) {
+            return Err(StatusTableError::new(
+                "demo.yaml",
+                format!(
+                    "command `{cmd}` sets `expect_refusal: {code}` but its `expect_exit` is not 3 (demo.expectation-shape)"
+                ),
+            ));
+        }
+        if let Some(known) = known_refusals
+            && !known.contains(code)
+        {
+            return Err(StatusTableError::new(
+                "demo.yaml",
+                format!(
+                    "command `{cmd}` `expect_refusal` code `{code}` is absent from registries/refusals.toml"
+                ),
+            ));
+        }
+    }
+
+    for cmd in &doc.commands {
+        if doc.expect_exit.get(cmd).copied() == Some(3) {
+            continue;
+        }
+        let has_checksum = doc.checksums.contains_key(cmd);
+        let has_compare = doc.compare.contains_key(cmd);
+        if has_checksum && has_compare {
+            return Err(StatusTableError::new(
+                "demo.yaml",
+                format!(
+                    "command `{cmd}` has both `checksums` and `compare` (must declare exactly one; demo.expectation-shape)"
+                ),
+            ));
+        }
+        if !has_checksum && !has_compare {
+            return Err(StatusTableError::new(
+                "demo.yaml",
+                format!(
+                    "command `{cmd}` has neither `checksums` nor `compare` (must declare exactly one; demo.expectation-shape)"
+                ),
+            ));
+        }
+    }
+
+    Ok(())
 }

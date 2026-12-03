@@ -40,6 +40,11 @@ use crate::metadata::{
     normalize_rel_path,
 };
 use crate::report::FactValue;
+use crate::schema_keys::KeySpec;
+use crate::status_table::{
+    parse_formats_toml_strict, parse_gates_toml, validate_demo_cross_fields,
+    validate_demo_yaml_with_line,
+};
 
 /// Rule 1a: a workspace member lacks `CONTRACT.md` or `contract.toml`.
 pub const RULE_CONTRACT_MISSING: &str = "contract.missing";
@@ -79,6 +84,12 @@ pub const RULE_CONTRACT_GATE_DECL_DUPLICATE: &str = "contract.gate-decl-duplicat
 pub const RULE_CONTRACT_GATE_DECL_NUMBER: &str = "contract.gate-decl-number";
 /// Rule 12f (N34x-02): legacy `registries/gate_declarations.toml` carries active rows after switch-over.
 pub const RULE_CONTRACT_GATE_DECL_STRAY_FILE: &str = "contract.gate-decl-stray-file";
+/// Rule 13 (N34x-03): `registries/formats.toml` violates `schemas/registries/formats.schema.json`.
+pub const RULE_FORMAT_SCHEMA: &str = "format.schema";
+/// Rule 14a (N34x-03): `demos/<id>/demo.yaml` violates `schemas/demo.schema.json`.
+pub const RULE_DEMO_SCHEMA: &str = "demo.schema";
+/// Rule 14b (N34x-03 / N34-09): `demos/<id>/demo.yaml` fails cross-field expectation rules.
+pub const RULE_DEMO_EXPECTATION_SHAPE: &str = "demo.expectation-shape";
 
 /// Complete list of finding rule identifiers owned exclusively by `check-contracts`.
 pub const OWNED_RULES: &[&str] = &[
@@ -101,6 +112,9 @@ pub const OWNED_RULES: &[&str] = &[
     RULE_CONTRACT_GATE_DECL_DUPLICATE,
     RULE_CONTRACT_GATE_DECL_NUMBER,
     RULE_CONTRACT_GATE_DECL_STRAY_FILE,
+    RULE_FORMAT_SCHEMA,
+    RULE_DEMO_SCHEMA,
+    RULE_DEMO_EXPECTATION_SHAPE,
 ];
 
 /// Ten required level-2 (`##`) sections of every `CONTRACT.md` (rule 2).
@@ -146,6 +160,377 @@ pub const SCHEMA_FEATURE_KEYS: &[&str] = &[
     "parent_group",
 ];
 pub const SCHEMA_API_KEYS: &[&str] = &["float_ok"];
+
+/// Authoritative reader key table for `crates/<crate>/contract.toml` (`N34x-03` step 3).
+///
+/// Cross-checked against `schemas/contract.schema.json` by `crates/xtask/tests/schema_keys.rs`.
+pub const KEYS: &[KeySpec] = &[
+    KeySpec {
+        path: "crate",
+        required: true,
+        owner: "BD-002",
+    },
+    KeySpec {
+        path: "crate.name",
+        required: true,
+        owner: "BD-002",
+    },
+    KeySpec {
+        path: "crate.layer",
+        required: true,
+        owner: "BD-002",
+    },
+    KeySpec {
+        path: "crate.rank",
+        required: true,
+        owner: "BD-002",
+    },
+    KeySpec {
+        path: "crate.plane",
+        required: true,
+        owner: "N34-08",
+    },
+    KeySpec {
+        path: "crate.determinism",
+        required: true,
+        owner: "BD-002",
+    },
+    KeySpec {
+        path: "crate.evidence",
+        required: true,
+        owner: "BD-002",
+    },
+    KeySpec {
+        path: "crate.gates",
+        required: true,
+        owner: "BD-002",
+    },
+    KeySpec {
+        path: "crate.refusals",
+        required: true,
+        owner: "BD-002",
+    },
+    KeySpec {
+        path: "budgets",
+        required: true,
+        owner: "BD-002",
+    },
+    KeySpec {
+        path: "budgets.wall_ms",
+        required: true,
+        owner: "BD-002",
+    },
+    KeySpec {
+        path: "budgets.memory_mib",
+        required: true,
+        owner: "BD-002",
+    },
+    KeySpec {
+        path: "safe_mode",
+        required: true,
+        owner: "BD-002",
+    },
+    KeySpec {
+        path: "safe_mode.on_budget",
+        required: true,
+        owner: "BD-002",
+    },
+    KeySpec {
+        path: "safe_mode.on_calibration",
+        required: true,
+        owner: "BD-002",
+    },
+    KeySpec {
+        path: "features",
+        required: false,
+        owner: "BD-002",
+    },
+    KeySpec {
+        path: "features.*.tier",
+        required: true,
+        owner: "BD-002",
+    },
+    KeySpec {
+        path: "features.*.kill",
+        required: false,
+        owner: "BD-002",
+    },
+    KeySpec {
+        path: "features.*.pilot",
+        required: false,
+        owner: "BD-002",
+    },
+    KeySpec {
+        path: "features.*.default",
+        required: false,
+        owner: "N33a-11",
+    },
+    KeySpec {
+        path: "features.*.dev_only",
+        required: false,
+        owner: "N33a-11",
+    },
+    KeySpec {
+        path: "features.*.traits",
+        required: false,
+        owner: "N33a-11",
+    },
+    KeySpec {
+        path: "features.*.crates",
+        required: false,
+        owner: "N33a-11",
+    },
+    KeySpec {
+        path: "features.*.consumers",
+        required: false,
+        owner: "N33a-11",
+    },
+    KeySpec {
+        path: "features.*.test_consumers",
+        required: false,
+        owner: "N33a-11",
+    },
+    KeySpec {
+        path: "features.*.first_milestone",
+        required: false,
+        owner: "N33a-11",
+    },
+    KeySpec {
+        path: "features.*.gate",
+        required: false,
+        owner: "N33a-11",
+    },
+    KeySpec {
+        path: "features.*.parent_group",
+        required: false,
+        owner: "N33a-11",
+    },
+    KeySpec {
+        path: "api",
+        required: false,
+        owner: "N34-08",
+    },
+    KeySpec {
+        path: "api.float_ok",
+        required: false,
+        owner: "N34-08",
+    },
+    KeySpec {
+        path: "gate",
+        required: false,
+        owner: "N34x-02",
+    },
+    KeySpec {
+        path: "gate[].id",
+        required: true,
+        owner: "N34x-02",
+    },
+    KeySpec {
+        path: "gate[].role",
+        required: true,
+        owner: "N34x-02",
+    },
+    KeySpec {
+        path: "gate[].claim",
+        required: false,
+        owner: "N34x-02",
+    },
+    KeySpec {
+        path: "gate[].milestone_parts",
+        required: false,
+        owner: "N34x-02",
+    },
+    KeySpec {
+        path: "gate[].threshold_numbers",
+        required: false,
+        owner: "N34x-02",
+    },
+    KeySpec {
+        path: "gate[].criterion",
+        required: false,
+        owner: "N34x-02",
+    },
+    KeySpec {
+        path: "gate[].criteria",
+        required: false,
+        owner: "N34x-02",
+    },
+    KeySpec {
+        path: "gate[].criteria[].quantity",
+        required: true,
+        owner: "N34x-02",
+    },
+    KeySpec {
+        path: "gate[].criteria[].unit",
+        required: true,
+        owner: "N34x-02",
+    },
+    KeySpec {
+        path: "gate[].criteria[].op",
+        required: true,
+        owner: "N34x-02",
+    },
+    KeySpec {
+        path: "gate[].criteria[].value",
+        required: true,
+        owner: "N34x-02",
+    },
+    KeySpec {
+        path: "gate[].criteria[].site",
+        required: false,
+        owner: "N34x-02",
+    },
+    KeySpec {
+        path: "gate[].measured_by",
+        required: false,
+        owner: "N34x-02",
+    },
+    KeySpec {
+        path: "gate[].fixture",
+        required: false,
+        owner: "N34x-02",
+    },
+    KeySpec {
+        path: "gate[].script",
+        required: false,
+        owner: "N34x-02",
+    },
+    KeySpec {
+        path: "gate[].kill",
+        required: false,
+        owner: "N34x-02",
+    },
+    KeySpec {
+        path: "gate[].notes",
+        required: false,
+        owner: "N34x-02",
+    },
+    KeySpec {
+        path: "gate[].form_hash",
+        required: false,
+        owner: "N34x-02",
+    },
+    KeySpec {
+        path: "gate[].strata_fixture",
+        required: false,
+        owner: "N34x-02",
+    },
+    KeySpec {
+        path: "gate[].bet",
+        required: false,
+        owner: "N34x-02",
+    },
+    KeySpec {
+        path: "gate[].trigger",
+        required: false,
+        owner: "N34x-02",
+    },
+    KeySpec {
+        path: "gate[].fallback",
+        required: false,
+        owner: "N34x-02",
+    },
+    KeySpec {
+        path: "gate[].decided",
+        required: false,
+        owner: "N34x-02",
+    },
+    KeySpec {
+        path: "gate[].mode",
+        required: false,
+        owner: "N34x-02",
+    },
+    KeySpec {
+        path: "gate[].reads",
+        required: false,
+        owner: "N34x-02",
+    },
+    KeySpec {
+        path: "gate[].reread",
+        required: false,
+        owner: "N34x-02",
+    },
+    KeySpec {
+        path: "gate[].decision",
+        required: false,
+        owner: "N34x-02",
+    },
+    KeySpec {
+        path: "gate[].decision.outcome",
+        required: true,
+        owner: "N34x-02",
+    },
+    KeySpec {
+        path: "gate[].decision.adr",
+        required: true,
+        owner: "N34x-02",
+    },
+    KeySpec {
+        path: "gate[].decision.date",
+        required: false,
+        owner: "N34x-02",
+    },
+    KeySpec {
+        path: "gate[].decision.session",
+        required: false,
+        owner: "N34x-02",
+    },
+    KeySpec {
+        path: "gate[].decision.receipts",
+        required: false,
+        owner: "N34x-02",
+    },
+    KeySpec {
+        path: "gate[].decision.measured",
+        required: false,
+        owner: "N34x-02",
+    },
+    KeySpec {
+        path: "gate[].decision.measured[].name",
+        required: true,
+        owner: "N34x-02",
+    },
+    KeySpec {
+        path: "gate[].decision.measured[].value",
+        required: true,
+        owner: "N34x-02",
+    },
+    KeySpec {
+        path: "gate[].decision.measured[].unit",
+        required: true,
+        owner: "N34x-02",
+    },
+    KeySpec {
+        path: "gate[].decision.measured[].receipt",
+        required: true,
+        owner: "N34x-02",
+    },
+    KeySpec {
+        path: "gate[].decision.deferred_to",
+        required: false,
+        owner: "N34x-02",
+    },
+    KeySpec {
+        path: "gate[].decision.reason",
+        required: false,
+        owner: "N34x-02",
+    },
+    KeySpec {
+        path: "gate[].decision.exit",
+        required: false,
+        owner: "N34x-02",
+    },
+    KeySpec {
+        path: "gate[].decision.scope",
+        required: false,
+        owner: "N34x-02",
+    },
+    KeySpec {
+        path: "gate[].decision.reading",
+        required: false,
+        owner: "N34x-02",
+    },
+];
 
 /// Non-group `frob-fsim` features omitted from `contract.toml` feature-group records (N33a-11).
 const FROB_FSIM_NON_GROUP_FEATURES: &[&str] = &["mode-inproc", "mode-remote", "conformance"];
@@ -473,6 +858,14 @@ pub fn check_contracts_with_options(
     // Stray-file rule (N34x-02 step 5): after switch-over, `registries/gate_declarations.toml`
     // may be absent or reduced to a header comment, never carrying active rows.
     check_stray_gate_declarations_file(repo_root, &mut findings);
+
+    // Format registry schema check (N34x-03): when `registries/formats.toml` is present, validate
+    // it strictly against `schemas/registries/formats.schema.json` and the five N34x-03 rules.
+    check_formats_registry_file(repo_root, &mut findings)?;
+
+    // Demo schema and cross-field expectation checks (N34x-03): when `demos/` exists, validate
+    // every `demos/<id>/demo.yaml` strictly against `schemas/demo.schema.json`.
+    check_demo_yaml_files(repo_root, &registered_refusals, &mut findings)?;
 
     // Non-Rust scope caps (reported in facts, no findings).
     let non_rust_facts = count_non_rust_caps(&canon_repo, repo_root)?;
@@ -1048,6 +1441,126 @@ fn check_stray_gate_declarations_file(repo_root: &Path, findings: &mut Vec<Findi
             });
         }
     }
+}
+
+fn extract_line_from_message(msg: &str) -> Option<u32> {
+    if let Some(rest) = msg.strip_prefix("line ") {
+        let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if let Ok(n) = digits.parse::<u32>() {
+            return Some(n);
+        }
+    }
+    if let Some(idx) = msg.find("line ") {
+        let rest = &msg[idx + 5..];
+        let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if let Ok(n) = digits.parse::<u32>() {
+            return Some(n);
+        }
+    }
+    let digits: String = msg.chars().take_while(|c| c.is_ascii_digit()).collect();
+    if !digits.is_empty() && msg[digits.len()..].starts_with(':') {
+        return digits.parse::<u32>().ok();
+    }
+    None
+}
+
+fn check_formats_registry_file(
+    repo_root: &Path,
+    findings: &mut Vec<Finding>,
+) -> Result<(), CheckError> {
+    let rel_path = "registries/formats.toml";
+    let path = repo_root.join("registries").join("formats.toml");
+    if !path.is_file() {
+        return Ok(());
+    }
+    let bytes = fs::read(&path)
+        .map_err(|e| CheckError::Fault(format!("failed reading {}: {e}", path.display())))?;
+    if let Err(err) = parse_formats_toml_strict(&bytes) {
+        findings.push(Finding {
+            rule: RULE_FORMAT_SCHEMA,
+            subject: "formats".to_owned(),
+            path: rel_path.to_owned(),
+            line: extract_line_from_message(&err.message),
+            message: err.to_string(),
+            repair: "update `registries/formats.toml` to conform to `schemas/registries/formats.schema.json` and the N34x-03 format-row rules".to_owned(),
+        });
+    }
+    Ok(())
+}
+
+fn check_demo_yaml_files(
+    repo_root: &Path,
+    registered_refusals: &BTreeSet<String>,
+    findings: &mut Vec<Finding>,
+) -> Result<(), CheckError> {
+    let demos_dir = repo_root.join("demos");
+    if !demos_dir.is_dir() {
+        return Ok(());
+    }
+
+    let gates_opt = {
+        let gates_path = repo_root.join("registries").join("gates.toml");
+        if gates_path.is_file() {
+            let bytes = fs::read(&gates_path).map_err(|e| {
+                CheckError::Fault(format!("failed reading {}: {e}", gates_path.display()))
+            })?;
+            parse_gates_toml(&bytes).ok()
+        } else {
+            None
+        }
+    };
+    let refusals_opt = (!registered_refusals.is_empty()).then_some(registered_refusals);
+
+    let mut entries: Vec<PathBuf> = Vec::new();
+    for entry in fs::read_dir(&demos_dir)
+        .map_err(|e| CheckError::Fault(format!("failed reading {}: {e}", demos_dir.display())))?
+    {
+        let entry = entry.map_err(|e| {
+            CheckError::Fault(format!("failed iterating {}: {e}", demos_dir.display()))
+        })?;
+        let candidate = entry.path().join("demo.yaml");
+        if candidate.is_file() {
+            entries.push(candidate);
+        }
+    }
+    entries.sort();
+
+    for demo_path in entries {
+        let demo_dir_name = demo_path
+            .parent()
+            .and_then(|p| p.file_name())
+            .and_then(|s| s.to_str())
+            .unwrap_or("unknown");
+        let rel_path = format!("demos/{demo_dir_name}/demo.yaml");
+        let text = fs::read_to_string(&demo_path).map_err(|e| {
+            CheckError::Fault(format!("failed reading {}: {e}", demo_path.display()))
+        })?;
+        match validate_demo_yaml_with_line(&text, gates_opt.as_ref()) {
+            Ok(doc) => {
+                if let Err(err) = validate_demo_cross_fields(&doc, refusals_opt) {
+                    findings.push(Finding {
+                        rule: RULE_DEMO_EXPECTATION_SHAPE,
+                        subject: demo_dir_name.to_owned(),
+                        path: rel_path,
+                        line: None,
+                        message: err.to_string(),
+                        repair: "fix command expectation maps in `demo.yaml` so every key is listed in `commands`, exit-3 commands pair with `expect_refusal`, and non-exit-3 commands choose exactly one of `checksums` or `compare`".to_owned(),
+                    });
+                }
+            }
+            Err(err) => {
+                findings.push(Finding {
+                    rule: RULE_DEMO_SCHEMA,
+                    subject: demo_dir_name.to_owned(),
+                    path: rel_path,
+                    line: err.line,
+                    message: err.message,
+                    repair: "update `demo.yaml` to conform to `schemas/demo.schema.json` (unknown keys and invalid shapes are refused)".to_owned(),
+                });
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Extract bead keys (`external_ref` and `[KEY]` title prefixes) from `.beads/issues.jsonl`

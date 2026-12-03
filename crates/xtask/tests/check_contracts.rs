@@ -1198,7 +1198,7 @@ fn templates_pass_the_check() {
 #[test]
 fn clean_tree_has_no_finding() {
     let root = repo_root();
-    assert_eq!(OWNED_RULES.len(), 19);
+    assert_eq!(OWNED_RULES.len(), 22);
 
     // Verify xtask ships all three contract files.
     assert!(root.join("crates/xtask/CONTRACT.md").is_file());

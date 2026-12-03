@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://frankenrobotics.local/schemas/demo.schema.json",
   "title": "FrankenRobotics Demo Definition (demo.yaml)",
-  "description": "Schema for demos/<demo_id>/demo.yaml (BD-002). Required keys: demo_id, claim_ids, commands, checksums. Optional keys admitted for N00-29 and N34-12. Unknown keys are refused.",
+  "description": "Schema for demos/<demo_id>/demo.yaml (BD-002; shapes pinned by N34x-03). Required keys: demo_id, claim_ids, commands, checksums. Optional keys admitted for N00-29 and N34-12. Unknown keys are refused.",
   "type": "object",
   "required": ["demo_id", "claim_ids", "commands", "checksums"],
   "additionalProperties": false,
@@ -36,7 +36,8 @@
     },
     "tier": {
       "type": "string",
-      "enum": ["cpu", "gpu-cuda", "gpu-metal"]
+      "enum": ["cpu", "gpu-cuda", "gpu-metal"],
+      "default": "cpu"
     },
     "expect_exit": {
       "type": "object",
@@ -59,7 +60,8 @@
         "minItems": 1,
         "items": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "pattern": "^(/([^/~]|~[01])*)+$"
         }
       }
     },
@@ -80,9 +82,12 @@
     },
     "actors": {
       "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
       "items": {
         "type": "string",
-        "minLength": 1
+        "minLength": 1,
+        "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$"
       }
     },
     "lane": {
@@ -90,7 +95,8 @@
       "enum": ["cpu", "device", "long"]
     },
     "fresh_agent": {
-      "type": "boolean"
+      "type": "boolean",
+      "default": false
     },
     "not_evidence_for": {
       "const": "numbers"

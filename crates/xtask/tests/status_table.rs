@@ -753,7 +753,19 @@ fn evaluate_demo_schema(
     for keyword in keywords {
         let rule = &keyword.value.value;
         let valid = match keyword.name.as_str() {
-            "$schema" | "$id" | "title" | "description" => true,
+            "$schema" | "$id" | "title" | "description" | "default" => true,
+            "uniqueItems" => {
+                if rule.as_bool() == Some(true)
+                    && let Some(items) = array
+                {
+                    let mut seen = BTreeSet::new();
+                    items
+                        .iter()
+                        .all(|it| it.as_str().is_none_or(|s| seen.insert(s)))
+                } else {
+                    true
+                }
+            }
             "type" => {
                 let check: fn(&Json<'_>) -> bool = match rule.as_str() {
                     Some("object") => |v| v.as_object().is_some(),

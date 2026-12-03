@@ -22,6 +22,7 @@ pub mod generate;
 pub mod inversions;
 pub mod metadata;
 pub mod report;
+pub mod schema_keys;
 pub mod stack;
 pub mod status_table;
 pub mod workspaces;

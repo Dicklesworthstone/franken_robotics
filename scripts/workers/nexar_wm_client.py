@@ -614,6 +614,7 @@ class WorkerClient:
             _deadline(deadline)
             if job == "shutdown":
                 self._await_exit(deadline)
+                self._check_inventory(before, ())
                 self._shutdown = True
             return response
         except WorkerRefusal:

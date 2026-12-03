@@ -1,0 +1,462 @@
+"""Paired experiment orchestration, controls, and conservative lineage joins.
+
+The local client double computes explicit nonlinear outputs to isolate runner
+decisions. The separate checkpoint integration suite covers the real framed
+worker and Hugging Face loader path.
+"""
+
+import copy
+import json
+from pathlib import Path
+import sys
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+WORKERS = Path(__file__).resolve().parents[1]
+if str(WORKERS) not in sys.path:
+    sys.path.insert(0, str(WORKERS))
+# The worker scripts are sibling standalone modules rather than a package.
+import nexar_wm_interventions as experiment  # noqa: E402
+
+try:
+    import numpy as np
+except ImportError:
+    np = None
+
+
+class LocalClient:
+    """A file-authenticating protocol double, without any checkpoint factory."""
+
+    instances = []
+    write_allowed = True
+    headless = False
+    corrupt_job = None
+    change_shape_job = None
+    fail_shutdown = False
+    mutate_config = False
+    mutate_lineage = False
+    signed_zero_job = None
+    receipt_override = None
+    receipt_drop = None
+    initialization_override = None
+    selection = {"output_path": ["nested", 0], "invocation": 1}
+    clock = None
+    request_seconds = 0.0
+
+    def __init__(self, **kwargs):
+        self.scratch = Path(kwargs["scratch_dir"])
+        self.model_dir = Path(kwargs["model_dir"])
+        self.timeout_s = kwargs["timeout_s"]
+        self.calls = []
+        self.closed = False
+        self.pid = None
+        self.__class__.instances.append(self)
+
+    def __enter__(self):
+        self.pid = 123
+        return self
+
+    def __exit__(self, *_args):
+        self.close()
+
+    def close(self):
+        self.closed = True
+
+    def stage_file(self, name, source_path):
+        payload = Path(source_path).read_bytes()
+        with (self.scratch / name).open("xb") as handle:
+            handle.write(payload)
+        return {"name": name, "blake3": experiment.hash_file(self.scratch / name)}
+
+    def stage_array(self, name, array):
+        with (self.scratch / name).open("xb") as handle:
+            np.save(handle, np.asarray(array, dtype=np.float64), allow_pickle=False)
+        return {"name": name, "blake3": experiment.hash_file(self.scratch / name)}
+
+    def read_array(self, descriptor):
+        path = self.scratch / descriptor["name"]
+        if experiment.hash_file(path) != descriptor["blake3"]:
+            raise experiment.ClientError("input digest mismatch")
+        array = np.load(path, allow_pickle=False)
+        if not np.isfinite(array).all():
+            raise experiment.ClientError("non-finite array")
+        return array
+
+    def request(self, job, job_id, *, inputs=None, params=None, output_quota_bytes=None):
+        params = params or {}
+        self.calls.append({"job": job, "job_id": job_id, "params": copy.deepcopy(params),
+                           "quota": output_quota_bytes, "timeout": self.timeout_s})
+        if self.clock is not None:
+            self.clock.now += self.request_seconds
+        response = {
+            "schema": "frob.wm.ipc/1", "job": job, "job_id": job_id,
+            "status": "ok", "model_mode": "nexar-hf", "outputs": [],
+            "authorization": {
+                "execution_authorized": False, "hardware_safety_signoff": False,
+                "sim_to_real_certified": False,
+            },
+        }
+        if job == "describe":
+            response["description"] = {
+                "input": {"dtype": "<f8", "rank": 2, "shape": [1, 2]},
+                "taps": {
+                    "read": ["hidden", "downstream"],
+                    "write": ["hidden"] if self.write_allowed else [],
+                },
+                "heads": [] if self.headless else [
+                    {"name": "speed", "kind": "speed", "output_shape": [], "unit": "m/s"},
+                    {"name": "distance", "kind": "ego-path", "output_shape": [2, 2], "unit": "m"},
+                ],
+            }
+            for field, selector in (("outputs", "output_path"), ("invocations", "invocation")):
+                if selector in self.selection:
+                    response["description"]["taps"][field] = {"hidden": copy.deepcopy(self.selection[selector])}
+            return response
+        if job == "shutdown":
+            if self.fail_shutdown:
+                raise experiment.ClientError("planted shutdown failure")
+            if self.mutate_config:
+                with (self.model_dir / "config.json").open("a", encoding="utf-8") as handle:
+                    handle.write(" ")
+            if self.mutate_lineage:
+                (self.model_dir / "model.mark.json").write_text(json.dumps({
+                    "schema": experiment.MARK_SCHEMA, "private_namespaces": ["new-private"], "licences": [],
+                }), encoding="utf-8")
+            return response
+        response["initialization"] = self.initialization_override or {"mode": "pretrained"}
+        latent = self.read_array(inputs[0]).astype(np.float64)
+        if job == "infer-edit":
+            factors = {role: self.read_array(value) for role, value in params["edit"].items()}
+            latent = latent - params["alpha"] * (latent - factors["anchor"]) @ factors["v"] @ factors["u"].T
+            response["edit"] = {
+                "tap": params["tap"], "alpha": params["alpha"],
+                "blake3": experiment._edit_digest(params, self.selection), **copy.deepcopy(self.selection),
+            }
+            if self.receipt_override:
+                response["edit"].update(self.receipt_override)
+            if self.receipt_drop:
+                response["edit"].pop(self.receipt_drop, None)
+        if job_id == self.corrupt_job:
+            latent = latent + 0.25
+        speed = float(latent[0, 0])
+        heads = {
+            "speed": np.asarray(speed),
+            "distance": np.asarray([[speed, speed * speed], [2 * speed, 2 * speed * speed]]),
+        }
+        if job_id == self.change_shape_job:
+            heads["distance"] = heads["distance"].reshape(4)
+        if job_id == self.signed_zero_job:
+            heads["speed"] = np.asarray(-0.0)
+        response["heads"] = {}
+        tap_arrays = [latent if tap == "hidden" else latent * np.array([2.0, 3.0]) for tap in params["tap_layers"]]
+        if sum(experiment._npy_size(value, np) for value in [*tap_arrays, *heads.values()]) > output_quota_bytes:
+            raise experiment.ClientError("output quota exceeded")
+
+        def output(name, array):
+            descriptor = self.stage_array(name, array)
+            descriptor["bytes"] = (self.scratch / name).stat().st_size
+            response["outputs"].append(descriptor)
+            return descriptor
+
+        for tap, value in zip(params["tap_layers"], tap_arrays, strict=True):
+            output(job_id + "." + tap + ".npy", value)
+        for name, value in heads.items():
+            descriptor = output(job_id + ".head." + name + ".npy", value)
+            response["heads"][name] = {
+                "kind": "speed" if name == "speed" else "ego-path",
+                "shape": list(value.shape), "output": descriptor,
+            }
+        return response
+
+
+@unittest.skipUnless(np is not None, "optional NumPy is required")
+class InterventionRunnerTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="frob-wm-interventions-")
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.model_dir = self.root / "checkpoint"
+        self.model_dir.mkdir()
+        (self.model_dir / "config.json").write_text('{"model_type":"local-test"}', encoding="utf-8")
+        self.paths = {}
+        for name, value in {
+            "frames": [[1.0, 2.0]], "source": [[3.0, 4.0]],
+            "u": [[1.0], [0.0]], "v": [[1.0], [0.0]], "anchor": [0.0, 0.0],
+        }.items():
+            path = self.root / (name + ".npy")
+            np.save(path, np.asarray(value, dtype=np.float64), allow_pickle=False)
+            self.paths[name] = path
+        self.client = type("ConfiguredClient", (LocalClient,), {"instances": []})
+        self.patcher = patch.object(experiment, "WorkerClient", self.client)
+        self.patcher.start()
+        self.addCleanup(self.patcher.stop)
+        self.counter = 0
+
+    def kwargs(self, **changes):
+        self.counter += 1
+        args = {
+            "model_dir": self.model_dir, "frames_npy": self.paths["frames"],
+            "u": self.paths["u"], "v": self.paths["v"], "tap": "hidden",
+            "source_frames_npy": self.paths["source"], "out_dir": self.root / f"result-{self.counter}",
+            "mark": "synthetic", "alphas": [0.0, 0.5, 1.0], "read_taps": ["downstream"],
+        }
+        args.update(changes)
+        return args
+
+    def test_source_interchange_measures_nonlinear_heads_and_preserves_evidence(self):
+        args = self.kwargs(seed=2**64 - 1)
+        report = experiment.run_experiment(**args)
+        self.assertEqual(report["schema"], "frob.wm.intervention-observations/1")
+        self.assertEqual(report["configuration"]["seed"], str(2**64 - 1))
+        self.assertEqual(report["configuration"]["selection"], {"output_path": ["nested", 0], "invocation": 1})
+        self.assertEqual(report["inputs"]["anchor"]["name"], "source.hidden.npy")
+        self.assertTrue(report["controls"]["zero_edit"]["bit_identical"])
+        self.assertTrue(report["controls"]["self_anchor"]["allclose"])
+        client = self.client.instances[0]
+        self.assertTrue(client.closed)
+        self.assertEqual([call["job_id"] for call in client.calls], [
+            "describe", "baseline", "source", "zero_edit", "self_anchor", "dose_00", "dose_01", "dose_02", "shutdown",
+        ])
+        for call in client.calls[1:-1]:
+            self.assertEqual(call["params"]["seed"], str(2**64 - 1))
+            self.assertEqual(call["params"]["init"], "pretrained")
+        for observation, speed, distance, squared_l2 in zip(
+            report["observations"], [1, 2, 3], [1, 4, 9], [0, 50, 340], strict=True,
+        ):
+            head = observation["heads"]["distance"]
+            value = client.read_array(head["edited"])
+            self.assertEqual(float(value[0, 1]), distance)
+            self.assertEqual(head["squared_l2"], squared_l2)
+            self.assertEqual(observation["heads"]["speed"]["max_abs"], speed - 1)
+            self.assertEqual(head["shape"], [2, 2])
+        self.assertEqual(json.loads((args["out_dir"] / "report.json").read_text()), report)
+        self.assertEqual(report["usage"]["retained_array_bytes"], sum(item["bytes"] for item in report["artifacts"]))
+        self.assertEqual(report["configuration"]["total_output_quota_bytes"], 2 * 1024**3)
+        self.assertEqual(report["configuration"]["wall_time_s"], 600.0)
+        self.assertFalse(report["identities"]["checkpoint_reference_verified"])
+        for artifact in report["artifacts"]:
+            self.assertEqual(artifact["blake3"], experiment.hash_file(args["out_dir"] / artifact["name"]))
+            self.assertTrue((args["out_dir"] / (artifact["name"] + ".mark.json")).is_file())
+        self.assertFalse(any(report["authorization"].values()))
+
+    def test_explicit_anchor_and_unused_subspace_produce_zero_head_effect(self):
+        for role in ("u", "v"):
+            np.save(self.paths[role], np.asarray([[0.0], [1.0]]), allow_pickle=False)
+        args = self.kwargs(source_frames_npy=None, anchor=self.paths["anchor"])
+        report = experiment.run_experiment(**args)
+        self.assertIsNone(report["source"])
+        for observation in report["observations"]:
+            for head in observation["heads"].values():
+                self.assertEqual((head["max_abs"], head["squared_l2"]), (0.0, 0.0))
+        last = report["observations"][-1]["response"]
+        tap = next(item for item in last["outputs"] if item["name"] == "dose_02.hidden.npy")
+        np.testing.assert_array_equal(self.client.instances[0].read_array(tap), [[1.0, 0.0]])
+
+    def test_failed_controls_never_start_the_sweep_or_write_a_report(self):
+        for control in ("zero_edit", "self_anchor"):
+            with self.subTest(control=control):
+                self.client.corrupt_job = control
+                args = self.kwargs()
+                with self.assertRaisesRegex(experiment.ExperimentError, "control changed"):
+                    experiment.run_experiment(**args)
+                client = self.client.instances[-1]
+                self.assertTrue(client.closed)
+                self.assertFalse(any(call["job_id"].startswith("dose_") for call in client.calls))
+                self.assertFalse((args["out_dir"] / "report.json").exists())
+
+    def test_factor_and_metadata_errors_are_rejected_before_forward(self):
+        bad_factor = self.root / "bad-factor.npy"
+        np.save(bad_factor, np.asarray([1.0, 0.0]), allow_pickle=False)
+        cases = [
+            ({"u": bad_factor}, {}),
+            ({"read_taps": ["unknown"]}, {}),
+            ({}, {"write_allowed": False}),
+            ({}, {"headless": True}),
+        ]
+        for changed, flags in cases:
+            with self.subTest(changed=changed, flags=flags):
+                self.client.write_allowed, self.client.headless = True, False
+                for name, value in flags.items():
+                    setattr(self.client, name, value)
+                args = self.kwargs(**changed)
+                with self.assertRaises(experiment.ExperimentError):
+                    experiment.run_experiment(**args)
+                self.assertFalse(any(call["job"] in ("infer", "infer-edit") for call in self.client.instances[-1].calls))
+                self.assertFalse((args["out_dir"] / "report.json").exists())
+
+    def test_invalid_doses_tolerances_and_existing_output_do_not_start_worker(self):
+        changes = [
+            {"alphas": []}, {"alphas": [0.5, 0.5]}, {"alphas": [float("nan")]},
+            {"alphas": [True]}, {"alphas": [-0.1]}, {"alphas": [1.1]},
+            {"alphas": [i / 18 for i in range(18)]},
+            {"self_anchor_atol": -1.0}, {"self_anchor_rtol": float("inf")},
+            {"seed": True}, {"seed": 2**64}, {"anchor": self.paths["anchor"]},
+            {"total_output_quota_bytes": 0}, {"total_output_quota_bytes": 16 * 1024**3 + 1},
+            {"wall_time_s": 0}, {"wall_time_s": 3601}, {"wall_time_s": float("nan")},
+        ]
+        for changed in changes:
+            with self.subTest(changed=changed), self.assertRaises(experiment.ExperimentError):
+                experiment.run_experiment(**self.kwargs(**changed))
+        args = self.kwargs()
+        args["out_dir"].mkdir()
+        sentinel = args["out_dir"] / "existing.txt"
+        sentinel.write_text("retain", encoding="utf-8")
+        with self.assertRaisesRegex(experiment.ExperimentError, "must be new"):
+            experiment.run_experiment(**args)
+        self.assertEqual(sentinel.read_text(), "retain")
+        self.assertEqual(self.client.instances, [])
+
+    def test_total_quota_counts_staged_arrays_and_limits_each_inference(self):
+        staged_bytes = sum(self.paths[role].stat().st_size for role in ("frames", "source", "u", "v"))
+        args = self.kwargs(total_output_quota_bytes=staged_bytes - 1)
+        with self.assertRaisesRegex(experiment.ExperimentError, "staged inputs"):
+            experiment.run_experiment(**args)
+        self.assertEqual(self.client.instances, [])
+        self.assertFalse(args["out_dir"].exists())
+
+        args = self.kwargs(total_output_quota_bytes=staged_bytes + 64)
+        with self.assertRaisesRegex(experiment.ClientError, "quota"):
+            experiment.run_experiment(**args)
+        self.assertEqual([call["quota"] for call in self.client.instances[-1].calls], [64, 64])
+        self.assertFalse((args["out_dir"] / "report.json").exists())
+        self.assertEqual(sum(path.stat().st_size for path in args["out_dir"].glob("*.npy")), staged_bytes)
+
+    def test_total_quota_rejects_generated_zero_factor_before_staging(self):
+        staged_bytes = sum(self.paths[role].stat().st_size for role in ("frames", "source", "u", "v"))
+        per_inference = sum(experiment._npy_size(value, np) for value in (
+            np.ones((1, 2)), np.ones((1, 2)), np.asarray(1.0), np.ones((2, 2)),
+        ))
+        zero_size = experiment._npy_size(np.zeros((2, 1)), np)
+        args = self.kwargs(total_output_quota_bytes=staged_bytes + 2 * per_inference + zero_size - 1)
+        with self.assertRaisesRegex(experiment.ExperimentError, "generated array"):
+            experiment.run_experiment(**args)
+        self.assertFalse((args["out_dir"] / "zero_u.npy").exists())
+        self.assertFalse((args["out_dir"] / "report.json").exists())
+
+    def test_whole_session_deadline_reduces_request_timeouts_and_stops_the_run(self):
+        clock = SimpleNamespace(now=100.0)
+        self.client.clock, self.client.request_seconds = clock, 1.0
+        args = self.kwargs(wall_time_s=2.5, timeout_s=60)
+        with patch.object(experiment.time, "monotonic", side_effect=lambda: clock.now):
+            with self.assertRaisesRegex(experiment.ExperimentError, "wall-time budget"):
+                experiment.run_experiment(**args)
+        self.assertEqual([call["timeout"] for call in self.client.instances[-1].calls], [2.5, 1.5, 0.5])
+        self.assertFalse((args["out_dir"] / "report.json").exists())
+        self.assertTrue(self.client.instances[-1].closed)
+
+    def test_config_worker_or_lineage_drift_prevents_publication(self):
+        args = self.kwargs()
+        self.client.mutate_config = True
+        with self.assertRaisesRegex(experiment.ExperimentError, "identity changed"):
+            experiment.run_experiment(**args)
+        self.assertFalse((args["out_dir"] / "report.json").exists())
+        self.client.mutate_config = False
+
+        original_hash = experiment.hash_file
+        worker_path = WORKERS / "nexar_wm_worker.py"
+        worker_hashes = 0
+
+        def changed_worker_hash(path):
+            nonlocal worker_hashes
+            if Path(path) == worker_path:
+                worker_hashes += 1
+                if worker_hashes == 2:
+                    return "f" * 64
+            return original_hash(path)
+
+        args = self.kwargs()
+        with patch.object(experiment, "hash_file", side_effect=changed_worker_hash):
+            with self.assertRaisesRegex(experiment.ExperimentError, "identity changed"):
+                experiment.run_experiment(**args)
+        self.assertFalse((args["out_dir"] / "report.json").exists())
+
+        args = self.kwargs()
+        self.client.mutate_lineage = True
+        with self.assertRaisesRegex(experiment.ExperimentError, "lineage changed"):
+            experiment.run_experiment(**args)
+        self.assertFalse((args["out_dir"] / "report.json").exists())
+
+    def test_receipts_bind_selector_presence_and_actual_edit_digests(self):
+        digests = []
+        for selection in ({}, {"output_path": [], "invocation": 0}):
+            self.client.selection = selection
+            report = experiment.run_experiment(**self.kwargs())
+            self.assertEqual(report["configuration"]["selection"], selection)
+            digests.append(report["controls"]["zero_edit"]["response"]["edit"]["blake3"])
+        self.assertNotEqual(*digests)
+        for override, dropped in ((None, "output_path"), (None, "invocation"),
+                                  ({"invocation": False}, None), ({"blake3": "f" * 64}, None)):
+            with self.subTest(override=override, dropped=dropped):
+                self.client.receipt_override, self.client.receipt_drop = override, dropped
+                args = self.kwargs()
+                with self.assertRaisesRegex(experiment.ExperimentError, "receipt differs"):
+                    experiment.run_experiment(**args)
+                self.assertFalse((args["out_dir"] / "report.json").exists())
+
+    def test_wrong_initialization_and_signed_zero_control_are_refused(self):
+        self.client.initialization_override = {"mode": "random", "seed": "42"}
+        args = self.kwargs()
+        with self.assertRaisesRegex(experiment.ExperimentError, "initialization differs"):
+            experiment.run_experiment(**args)
+        self.assertFalse((args["out_dir"] / "report.json").exists())
+        self.client.initialization_override = None
+
+        np.save(self.paths["frames"], np.asarray([[0.0, 2.0]]), allow_pickle=False)
+        self.client.signed_zero_job = "zero_edit"
+        args = self.kwargs()
+        with self.assertRaisesRegex(experiment.ExperimentError, "zero-edit control changed"):
+            experiment.run_experiment(**args)
+        before = np.load(args["out_dir"] / "baseline.head.speed.npy", allow_pickle=False)
+        after = np.load(args["out_dir"] / "zero_edit.head.speed.npy", allow_pickle=False)
+        self.assertEqual(float(before), float(after))
+        self.assertNotEqual(bool(np.signbit(before)), bool(np.signbit(after)))
+        self.assertFalse((args["out_dir"] / "report.json").exists())
+
+    def test_shutdown_or_sweep_shape_failure_never_publishes_report(self):
+        for flag in ("fail_shutdown", "change_shape_job"):
+            with self.subTest(flag=flag):
+                self.client.fail_shutdown = flag == "fail_shutdown"
+                self.client.change_shape_job = "dose_01" if flag == "change_shape_job" else None
+                args = self.kwargs()
+                with self.assertRaises((experiment.ClientError, experiment.ExperimentError)):
+                    experiment.run_experiment(**args)
+                self.assertFalse((args["out_dir"] / "report.json").exists())
+                self.assertTrue(self.client.instances[-1].closed)
+
+    def test_private_sidecars_and_model_licence_cannot_be_downgraded_by_public_scope(self):
+        for role, namespace, licence in (("u", "camera-a", "Private-A"), ("source", "camera-b", "Private-B")):
+            sidecar = {"schema": experiment.MARK_SCHEMA, "private_namespaces": [namespace], "licences": [licence]}
+            Path(str(self.paths[role]) + ".mark.json").write_text(json.dumps(sidecar), encoding="utf-8")
+        (self.model_dir / "model_license.toml").write_text('license_id = "Synthetic-Test-Only"\n', encoding="utf-8")
+        args = self.kwargs(mark="public")
+        report = experiment.run_experiment(**args)
+        self.assertEqual(report["declared_dataset_scope"], "public")
+        self.assertEqual(report["mark"]["private_namespaces"], ["camera-a", "camera-b"])
+        self.assertEqual(report["mark"]["licences"], ["Private-A", "Private-B", "Synthetic-Test-Only"])
+        self.assertEqual(len(report["mark_sources"]), 3)
+        for artifact in report["artifacts"]:
+            sidecar = json.loads((args["out_dir"] / (artifact["name"] + ".mark.json")).read_text())
+            self.assertEqual(sidecar["private_namespaces"], ["camera-a", "camera-b"])
+            self.assertEqual(sidecar["licences"], report["mark"]["licences"])
+            self.assertIn(report["inputs"]["u"]["blake3"], sidecar["parents"])
+
+    def test_invalid_or_conflicting_sidecar_forms_are_never_ignored(self):
+        stem_sidecar = self.paths["u"].with_suffix(".mark.json")
+        stem_sidecar.write_text(json.dumps({
+            "schema": experiment.MARK_SCHEMA, "private_namespaces": ["inherited"], "licences": [],
+        }), encoding="utf-8")
+        full_sidecar = Path(str(self.paths["u"]) + ".mark.json")
+        for payload in ('{"schema":"other"}', '{"schema":"frob.wm.mark/1","private_namespaces":[],"private_namespaces":[],"licences":[]}'):
+            with self.subTest(payload=payload):
+                full_sidecar.write_text(payload, encoding="utf-8")
+                args = self.kwargs()
+                with self.assertRaises(experiment.ExperimentError):
+                    experiment.run_experiment(**args)
+                self.assertFalse(args["out_dir"].exists())
+        self.assertEqual(self.client.instances, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -277,12 +277,23 @@ class WorkerClientTests(ClientTestCase):
         self.assert_stopped(client)
         descendant = int((self.scratch / "descendant.pid").read_text())
         proc_stat = Path(f"/proc/{descendant}/stat")
-        if proc_stat.exists():
-            # A killed orphan may briefly await init reaping; it cannot execute.
-            self.assertEqual(proc_stat.read_text().split(") ", 1)[1][0], "Z")
-        else:
-            with self.assertRaises(ProcessLookupError):
-                os.kill(descendant, 0)
+        deadline = time.monotonic() + 2.0
+        while True:
+            try:
+                state = proc_stat.read_text().split(") ", 1)[1][0]
+            except FileNotFoundError:
+                try:
+                    os.kill(descendant, 0)
+                except ProcessLookupError:
+                    break
+            else:
+                # Signal delivery is asynchronous. A killed orphan may then
+                # await init reaping as a zombie, which cannot execute.
+                if state == "Z":
+                    break
+            if time.monotonic() >= deadline:
+                self.fail("worker descendant remained alive after process-group teardown")
+            time.sleep(0.01)
 
     def test_inventory_preflight_rejects_unsafe_duplicate_and_excessive_outputs(self):
         good = {"name": "out.npy", "bytes": 128, "blake3": "0" * 64}
@@ -353,6 +364,27 @@ class WorkerClientTests(ClientTestCase):
             sys.stdout.buffer.flush()
         """)
         with client, self.assertRaises(CLIENT.ClientError):
+            client.request("shutdown", "stop")
+        self.assert_stopped(client)
+
+    def test_shutdown_rejects_files_created_after_ack_before_exit(self):
+        client = self.fault_client("""
+            request = receive()
+            send(response(request))
+            while not (scratch.parent / 'shutdown-waiting').exists():
+                time.sleep(0.005)
+            (scratch / 'late.npy').write_bytes(b'unlisted output')
+        """)
+        await_exit = client._await_exit
+
+        def signal_then_wait(deadline):
+            # Synchronize the fault after response validation without relying
+            # on the relative scheduling speed of the two real processes.
+            (self.root / "shutdown-waiting").write_text("ready")
+            return await_exit(deadline)
+
+        client._await_exit = signal_then_wait
+        with client, self.assertRaisesRegex(CLIENT.ClientError, "output inventory"):
             client.request("shutdown", "stop")
         self.assert_stopped(client)
 

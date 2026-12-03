@@ -410,9 +410,10 @@ Factors and anchor must already be expressed in raw activation coordinates.
 The update uses bounded float64 low-rank products on CPU and returns to the
 original tensor's dtype and device, checking finiteness after the conversion.
 The dose must be finite and lie in `[0, 1]`. Validated zero-dose and zero-factor
-controls retain the original tensor. Tensor outputs and plain tuple/list
-outputs whose first element is a tensor are supported; other output structures
-are refused. The selected write hook must actually execute. Every hook is
+controls retain the original tensor. Legacy selection supports tensor outputs
+and plain tuple/list outputs whose first element is a tensor. Declared output
+paths select the supported nested containers described above. The selected
+write hook must actually execute. Every hook is
 removed after success or failure, so a later ordinary inference is unedited.
 
 Live frame and edit arrays are loaded from the exact bytes whose BLAKE3 digest
@@ -427,6 +428,102 @@ Successful edited responses also include
 The digest binds the verified content hashes of `U`, `V` and anchor, the tap,
 and the dose's little-endian float64 bytes. It is independent of scratch
 filenames and job IDs. Callers must include it in edited-cache identities.
+
+## Checkpoint intervention experiments
+
+`nexar_wm_interventions.py` runs a paired intervention experiment through the
+checkpoint's actual forward pass and declared prediction heads. It accepts
+prepared base and source windows plus supplied raw-coordinate factors. The
+source window's selected activation becomes the anchor for an interchange
+experiment. An explicit anchor can instead represent an erasure or another
+precomputed edit. The checkpoint remains loaded in one persistent worker.
+
+For example, from the repository root:
+
+```sh
+sh scripts/lib/envelope.sh disk-preflight /tmp 2 &&
+sh scripts/lib/envelope.sh run --mem-gib 8 --cores 4 --wall-s 660 -- \
+  python3 scripts/workers/nexar_wm_interventions.py \
+    --model-dir /path/to/admitted-checkpoint \
+    --frames-npy /path/to/base-window.npy \
+    --source-frames-npy /path/to/source-window.npy \
+    --u /path/to/raw-u.npy --v /path/to/raw-v.npy \
+    --tap encoder.block --read-tap encoder.downstream \
+    --alphas 0,0.25,0.5,0.75,1 \
+    --seed 42 --device cpu --mark private:partner \
+    --out-dir /tmp/paired-intervention-001
+```
+
+Choose tap names from the checkpoint's description and an output directory
+that does not already exist. Replace `--source-frames-npy` with
+`--anchor /path/to/raw-anchor.npy` to supply an anchor directly; the two options
+are mutually exclusive. `U` and `V` must have the same nonempty `(d, k)` shape
+and be expressed in raw activation coordinates. The anchor must have shape
+`(d,)` or exactly the captured activation's shape. This runner does not fit a
+probe, convert standardized probe coordinates, or construct an eraser.
+
+The run performs these steps in order:
+
+1. Authenticate and stage inputs and factors; inspect the checkpoint's input,
+   head, and read/write tap declarations.
+2. Capture baseline predictions and requested read taps. In source-window
+   mode, capture the source activation with the same initialization and seed.
+3. Run an explicit zero-U edit at dose one. Every head and requested read tap
+   must match the baseline byte for byte, including signed zeros and serialized
+   NPY digests.
+4. Run the supplied factors at dose one using the baseline activation as the
+   anchor. Every head and requested read tap must match within the recorded
+   absolute and relative tolerances (defaults `1e-8` and `1e-6`).
+5. Execute the requested dose sweep on the base input and record each actual
+   prediction array, its maximum absolute change and its squared L2 change.
+6. Obtain a shutdown acknowledgement and successful worker exit, recheck
+   configuration and lineage identities, then publish `report.json`.
+
+All forward passes use pretrained weights and the same unsigned 64-bit seed.
+Read taps include the intervention tap and any repeated `--read-tap` arguments.
+The report binds the exact declared output path and invocation selector to
+each edit receipt and to the authenticated U, V and anchor contents. An absent
+selector retains its legacy meaning; an explicit `[]` or invocation `0` is
+preserved. For a reused module, choose an invocation when a single-call edit is
+intended. A self-anchor failure is reported rather than hidden by changing the
+selected call or silently relaxing the tolerance.
+
+The report schema is `frob.wm.intervention-observations/1`. It contains the
+description, settings, input and output identities, complete baseline/source
+and control responses, dose observations, retained-artifact inventory and
+shutdown acknowledgement. Arrays remain in separate authenticated NPY files
+inside the output directory. Controls, malformed responses, changed identities,
+numeric overflow, or exhausted limits cause a nonzero exit and leave no
+successful `report.json`; partial arrays remain available for diagnosis.
+
+The default limits are 60 seconds per client operation, 600 seconds for the
+whole experiment, 512 MiB of outputs per job, and 2 GiB of retained arrays for
+the experiment, including staged inputs and factors. Configure them with
+`--timeout-s`, `--wall-time-s`, `--output-quota-bytes`, and
+`--total-output-quota-bytes`. The total array cap is at most 16 GiB and the
+session wall-time cap is at most one hour. There may be one to seventeen
+unique finite dose values in `[0, 1]`. Machine memory and CPU limits remain the
+enclosing supervisor's responsibility.
+
+`--mark` supplies the caller's declared dataset scope: `public`, `synthetic`,
+or `private:<namespace>`. It is recorded as `declared_dataset_scope` and is
+not an admission result. The effective `mark` conservatively joins private
+namespaces and licences from both adjacent sidecar conventions
+(`array.mark.json` and `array.npy.mark.json`), optional checkpoint
+`model.mark.json`, and the checkpoint's licence identifier when supplied.
+Both sidecars are checked when present; malformed or changing metadata refuses
+the experiment. Retained arrays and the report receive derived mark sidecars,
+so a caller's `public` declaration cannot remove an inherited private scope
+or licence restriction.
+
+This is the actual-model measurement portion needed by UWM-08. It produces
+observations, without a used/unused scientific verdict. Train/held-out splitting,
+LEACE fitting, matched random and nuisance controls, lawful-target fitting,
+bootstrap uncertainty, off-manifold checks and downstream re-probing remain
+the causal audit's responsibility. It does not replace `wm.load` admission,
+pilot registration, native promotion/export gates, or the Rust causal handler.
+The caller-selected checkpoint reference is explicitly unverified; configuration
+and worker digests are not presented as a verified `model_weight_id`.
 
 ## Existing one-shot caller
 
@@ -488,13 +585,27 @@ initialization switching and restoration of pretrained weights with network
 access disabled.
 It does not download or validate a released Nexar checkpoint.
 
+`test_nexar_wm_client.py` exercises the shipped persistent synthetic worker and
+deliberately faulty subprocesses, including incomplete frames, overwritten or
+unlisted files, corrupted arrays, blocked reads/writes, bounded stderr,
+descendant cleanup and shutdown failures. `test_nexar_wm_interventions.py`
+checks experiment decisions, controls, quotas, identity drift and lineage with
+an explicitly identified client double.
+
+`test_nexar_wm_interventions_checkpoint.py` runs the complete experiment CLI
+against a locally saved nonlinear Hugging Face checkpoint, with the real
+client and worker and network access disabled. It checks hand-calculated
+prediction changes, reproducible array identities, an edited unused coordinate
+that leaves every head unchanged, and rejection of a stateful checkpoint whose
+zero-edit control fails. It is an integration fixture, not released-model evidence.
+
 Live mode requires locally installed NumPy, PyTorch and Transformers, plus
 an admitted local checkpoint. Checkpoint code runs with `trust_remote_code`
 and must be reviewed by the launcher before use. The process supervisor
 remains responsible for the machine envelope and watchdog. Rust adoption of
 persistent jobs and generic head arrays, manifest/description comparison,
-edited-cache keys, privacy
-mark joins, automatic edit self-check admission and the full causal audit
+edited-cache keys, native privacy
+mark propagation, automatic edit self-check admission and the full causal audit
 pipeline remain separate work. The worker now supplies random-backbone controls,
 activation edits and declared prediction heads, but these do not close UWM-02
 or UWM-08 or establish a

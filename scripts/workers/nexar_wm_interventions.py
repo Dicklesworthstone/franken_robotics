@@ -1,0 +1,719 @@
+#!/usr/bin/env python3
+"""Measure actual checkpoint outputs under paired activation interventions.
+
+This is an offline client for a caller-selected, already admitted checkpoint,
+at the same trust boundary as invoking the Python worker directly. It neither
+performs ``wm.load`` admission nor grants promotion, export, or execution
+authorization. It reports observations, not a scientific causal verdict.
+"""
+
+import argparse
+import json
+import math
+import os
+from pathlib import Path
+import re
+import stat
+import struct
+import sys
+import time
+import tomllib
+
+try:
+    from .nexar_wm_client import ClientError, WorkerClient, hash_bytes, hash_file
+except ImportError:
+    from nexar_wm_client import ClientError, WorkerClient, hash_bytes, hash_file
+
+
+SCHEMA = "frob.wm.intervention-observations/1"
+MARK_SCHEMA = "frob.wm.mark/1"
+MAX_ARRAY_BYTES = 256 * 1024 * 1024
+DEFAULT_OUTPUT_QUOTA_BYTES = 512 * 1024 * 1024
+DEFAULT_TOTAL_OUTPUT_QUOTA_BYTES = 2 * 1024 * 1024 * 1024
+MAX_OUTPUT_QUOTA_BYTES = 16 * 1024 * 1024 * 1024
+DEFAULT_ALPHAS = (0.0, 0.25, 0.5, 0.75, 1.0)
+HEAD_KINDS = {"speed", "ego-path", "collision-risk", "trajectories", "action", "other"}
+_ATOM = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,255}\Z")
+_DIGEST = re.compile(r"[0-9a-f]{64}\Z")
+_FILE = re.compile(r"[A-Za-z0-9_.-]{1,128}\Z")
+
+
+class ExperimentError(ValueError):
+    """The experiment cannot produce a valid observation report."""
+
+
+def _authorization():
+    return {
+        "execution_authorized": False,
+        "hardware_safety_signoff": False,
+        "sim_to_real_certified": False,
+    }
+
+
+def _finite(value, label, *, minimum=0.0, maximum=None):
+    if type(value) not in (int, float):
+        raise ExperimentError(label + " must be a finite number")
+    try:
+        value = float(value)
+    except OverflowError:
+        raise ExperimentError(label + " must be a finite number") from None
+    if not math.isfinite(value) or value < minimum or (maximum is not None and value > maximum):
+        raise ExperimentError(label + " is outside its finite bounds")
+    return value
+
+
+def _alphas(values):
+    if not isinstance(values, (list, tuple)) or not 1 <= len(values) <= 17:
+        raise ExperimentError("provide between one and seventeen alpha values")
+    result = [_finite(value, "alpha", maximum=1.0) for value in values]
+    if len(set(result)) != len(result):
+        raise ExperimentError("alpha values must be unique")
+    return result
+
+
+def _tap_name(value):
+    if not isinstance(value, str) or not value or len(value) > 128:
+        raise ExperimentError("invalid tap name")
+    leaf = value.replace("/", "_")
+    if ".." in leaf or not _FILE.fullmatch(leaf):
+        raise ExperimentError("invalid tap name")
+    # Prefixes and the .npy suffix also have to fit the worker's filename cap.
+    if len("self_anchor." + leaf + ".npy") > 128:
+        raise ExperimentError("tap name exceeds the output filename bound")
+    return value
+
+
+def _json_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ExperimentError("duplicate key in lineage metadata")
+        result[key] = value
+    return result
+
+
+def _bad_constant(_value):
+    raise ExperimentError("non-finite lineage metadata")
+
+
+def _metadata_bytes(path):
+    """Read one bounded regular metadata file without following a symlink."""
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+        with os.fdopen(fd, "rb") as handle:
+            info = os.fstat(handle.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_size > 1024 * 1024:
+                raise ExperimentError("lineage metadata must be a bounded regular file")
+            payload = handle.read(1024 * 1024 + 1)
+        if len(payload) > 1024 * 1024:
+            raise ExperimentError("lineage metadata exceeds its byte bound")
+        return payload
+    except OSError:
+        raise ExperimentError("lineage metadata is unavailable") from None
+
+
+def _mark_set(value):
+    if not isinstance(value, list) or len(value) > 256:
+        raise ExperimentError("invalid lineage set")
+    if any(not isinstance(item, str) or not _ATOM.fullmatch(item) for item in value):
+        raise ExperimentError("invalid lineage set member")
+    if len(value) != len(set(value)):
+        raise ExperimentError("duplicate lineage set member")
+    return set(value)
+
+
+def _lineage(scope, paths, model_dir):
+    if scope in ("public", "synthetic"):
+        namespaces = set()
+    elif isinstance(scope, str) and scope.startswith("private:") and _ATOM.fullmatch(scope[8:]):
+        namespaces = {scope[8:]}
+    else:
+        raise ExperimentError("mark must be public, synthetic, or private:<scope>")
+    licences, sources, seen = set(), [], set()
+
+    def read_mark(path, role):
+        key = str(path.absolute())
+        if key in seen or not os.path.lexists(path):
+            return
+        seen.add(key)
+        payload = _metadata_bytes(path)
+        try:
+            value = json.loads(
+                payload, object_pairs_hook=_json_object, parse_constant=_bad_constant,
+            )
+        except (UnicodeError, json.JSONDecodeError, RecursionError):
+            raise ExperimentError("invalid lineage JSON") from None
+        if (
+            not isinstance(value, dict)
+            or value.get("schema") != MARK_SCHEMA
+            or set(value) - {"schema", "private_namespaces", "licences", "parents"}
+        ):
+            raise ExperimentError("invalid lineage sidecar")
+        namespaces.update(_mark_set(value.get("private_namespaces")))
+        licences.update(_mark_set(value.get("licences")))
+        parents = value.get("parents", [])
+        if (
+            not isinstance(parents, list) or len(parents) > 1024
+            or any(not isinstance(item, str) or not _DIGEST.fullmatch(item) for item in parents)
+        ):
+            raise ExperimentError("invalid lineage parents")
+        sources.append({"role": role, "blake3": hash_bytes(payload)})
+
+    for role, path in paths.items():
+        path = Path(path)
+        for sidecar in (Path(str(path) + ".mark.json"), path.with_suffix(".mark.json")):
+            read_mark(sidecar, role)
+    read_mark(model_dir / "model.mark.json", "checkpoint")
+    license_path = model_dir / "model_license.toml"
+    if os.path.lexists(license_path):
+        payload = _metadata_bytes(license_path)
+        try:
+            license_doc = tomllib.loads(payload.decode("utf-8"))
+        except (UnicodeError, tomllib.TOMLDecodeError):
+            raise ExperimentError("invalid checkpoint licence metadata") from None
+        license_id = license_doc.get("license_id")
+        if not isinstance(license_id, str) or not _ATOM.fullmatch(license_id):
+            raise ExperimentError("checkpoint licence identifier is missing or invalid")
+        licences.add(license_id)
+        sources.append({"role": "checkpoint_licence", "blake3": hash_bytes(payload)})
+    if len(namespaces) > 256 or len(licences) > 256:
+        raise ExperimentError("joined lineage exceeds its set bounds")
+    return {
+        "schema": MARK_SCHEMA,
+        "private_namespaces": sorted(namespaces),
+        "licences": sorted(licences),
+    }, sources
+
+
+def _input_descriptor(value):
+    return {"name": value["name"], "blake3": value["blake3"]}
+
+
+def _identities(model_dir):
+    identities = {
+        "worker_script_blake3": hash_file(Path(__file__).with_name("nexar_wm_worker.py")),
+        "checkpoint_reference": str(model_dir), "checkpoint_reference_verified": False,
+    }
+    config_path = model_dir / "config.json"
+    if os.path.lexists(config_path):
+        identities["checkpoint_config_blake3"] = hash_bytes(_metadata_bytes(config_path))
+    return identities
+
+
+def _edit_digest(edit, selection):
+    """Reproduce frob.wm.edit/1 and optional edit-binding/1 identities."""
+    identity = {
+        "schema": "frob.wm.edit/1", "tap": edit["tap"],
+        "alpha_f64_le": struct.pack("<d", float(edit["alpha"])).hex(),
+        **{role: edit["edit"][role]["blake3"] for role in ("u", "v", "anchor")},
+    }
+    digest = hash_bytes(json.dumps(identity, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+    if selection:
+        binding = {"schema": "frob.wm.edit-binding/1", "base_edit_blake3": digest, **selection}
+        digest = hash_bytes(json.dumps(binding, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+    return digest
+
+
+def _npy_size(array, np):
+    class CountBytes:
+        def __init__(self):
+            self.size = 0
+
+        def write(self, data):
+            self.size += len(data)
+            return len(data)
+
+    counter = CountBytes()
+    np.save(counter, array, allow_pickle=False)
+    return counter.size
+
+
+def _validate_description(response, tap, read_taps):
+    description = response.get("description")
+    if not isinstance(description, dict):
+        raise ExperimentError("worker description is missing")
+    capabilities = description.get("taps")
+    if not isinstance(capabilities, dict):
+        raise ExperimentError("worker tap capabilities are missing")
+    read, write = capabilities.get("read"), capabilities.get("write")
+    if not isinstance(read, list) or not isinstance(write, list) or tap not in read or tap not in write:
+        raise ExperimentError("the intervention tap must be declared readable and writable")
+    if any(name not in read for name in read_taps):
+        raise ExperimentError("a requested read tap is not declared")
+    heads = description.get("heads")
+    if not isinstance(heads, list) or not 1 <= len(heads) <= 256:
+        raise ExperimentError("at least one declared prediction head is required")
+    declared = {}
+    for head in heads:
+        if not isinstance(head, dict):
+            raise ExperimentError("invalid prediction head declaration")
+        name, kind, shape = head.get("name"), head.get("kind"), head.get("output_shape")
+        if (
+            not isinstance(name, str) or not _FILE.fullmatch(name) or ".." in name
+            or name in declared or not isinstance(kind, str) or kind not in HEAD_KINDS
+            or not isinstance(shape, list) or len(shape) > 6
+            or any(type(size) is not int or not 0 <= size <= 2**31 for size in shape)
+        ):
+            raise ExperimentError("invalid prediction head declaration")
+        if math.prod(shape) > MAX_ARRAY_BYTES // 8:
+            raise ExperimentError("prediction head exceeds its array bound")
+        declared[name] = head
+    selection = {}
+    for field, label in (("outputs", "output_path"), ("invocations", "invocation")):
+        values = capabilities.get(field, {})
+        if not isinstance(values, dict):
+            raise ExperimentError("invalid tap selector metadata")
+        if tap in values:
+            selected = values[tap]
+            if label == "output_path":
+                if not isinstance(selected, list) or len(selected) > 16 or any(
+                    not ((type(item) is int and 0 <= item <= 2**31)
+                         or (isinstance(item, str) and len(item) <= 128)) for item in selected
+                ):
+                    raise ExperimentError("invalid tap output selector")
+                selected = list(selected)
+            elif type(selected) is not int or not 0 <= selected <= 2**31:
+                raise ExperimentError("invalid tap invocation selector")
+            selection[label] = selected
+    return description, declared, selection
+
+
+def _validate_frames(array, description, np):
+    contract = description.get("input", {})
+    if not isinstance(contract, dict):
+        raise ExperimentError("invalid declared input contract")
+    if not contract:
+        return
+    dtype, rank = contract.get("dtype"), contract.get("rank")
+    if dtype not in ("<f4", "<f8") or type(rank) is not int or not 0 <= rank <= 6:
+        raise ExperimentError("invalid declared input contract")
+    if array.ndim != rank:
+        raise ExperimentError("prepared input rank differs from the checkpoint declaration")
+    if "shape" in contract:
+        shape = contract["shape"]
+        if (
+            not isinstance(shape, list) or len(shape) != rank
+            or any(type(size) is not int or not 0 <= size <= 2**31 for size in shape)
+            or tuple(shape) != array.shape
+        ):
+            raise ExperimentError("prepared input shape differs from the checkpoint declaration")
+    if array.size > MAX_ARRAY_BYTES // np.dtype(dtype).itemsize:
+        raise ExperimentError("converted input exceeds its array bound")
+    try:
+        with np.errstate(over="raise", invalid="raise"):
+            converted = array.astype(dtype)
+    except (FloatingPointError, OverflowError):
+        raise ExperimentError("input cannot be represented in the declared dtype") from None
+    if not np.isfinite(converted).all():
+        raise ExperimentError("input cannot be represented in the declared dtype")
+
+
+def _response_arrays(read_array, response, heads, read_taps, np):
+    """Bind semantic names to authenticated files and reject shape drift."""
+    inventory = {item["name"]: item for item in response["outputs"]}
+    observed_heads = response.get("heads")
+    if not isinstance(observed_heads, dict) or set(observed_heads) != set(heads):
+        raise ExperimentError("response heads differ from the checkpoint declaration")
+    arrays, descriptors = {}, {}
+    for name, declaration in heads.items():
+        observed = observed_heads[name]
+        if (
+            not isinstance(observed, dict) or observed.get("kind") != declaration["kind"]
+            or observed.get("shape") != declaration["output_shape"]
+        ):
+            raise ExperimentError("prediction head metadata changed during inference")
+        descriptor = observed.get("output")
+        if not isinstance(descriptor, dict) or inventory.get(descriptor.get("name")) != descriptor:
+            raise ExperimentError("prediction head is absent from the authenticated output inventory")
+        array = read_array(descriptor)
+        if array.shape != tuple(declaration["output_shape"]):
+            raise ExperimentError("prediction head shape changed during inference")
+        arrays[("head", name)], descriptors[("head", name)] = array, descriptor
+    for name in read_taps:
+        filename = response["job_id"] + "." + name.replace("/", "_") + ".npy"
+        descriptor = inventory.get(filename)
+        if descriptor is None:
+            raise ExperimentError("read tap is absent from the authenticated output inventory")
+        arrays[("tap", name)], descriptors[("tap", name)] = read_array(descriptor), descriptor
+    if len({descriptor["name"] for descriptor in descriptors.values()}) != len(descriptors):
+        raise ExperimentError("prediction heads and taps share an output file")
+    if set(inventory) != {descriptor["name"] for descriptor in descriptors.values()}:
+        raise ExperimentError("inference returned an unexpected output array")
+    if any(not np.isfinite(array).all() for array in arrays.values()):
+        raise ExperimentError("inference returned non-finite values")
+    return arrays, descriptors
+
+
+def _compare_control(baseline, observed, np, *, exact, atol, rtol):
+    if baseline.keys() != observed.keys():
+        raise ExperimentError("control outputs differ from baseline outputs")
+    for name, expected in baseline.items():
+        actual = observed[name]
+        if expected.shape != actual.shape or expected.dtype != actual.dtype:
+            raise ExperimentError("control output shape or dtype differs from baseline")
+        if exact:
+            agrees = expected.tobytes(order="C") == actual.tobytes(order="C")
+        else:
+            with np.errstate(over="ignore", invalid="ignore"):
+                agrees = bool(np.allclose(expected, actual, atol=atol, rtol=rtol))
+        if not agrees:
+            kind = "zero-edit" if exact else "self-anchor"
+            raise ExperimentError(kind + " control changed the forward pass")
+
+
+def _head_changes(baseline, edited, baseline_descriptors, edited_descriptors, heads, np):
+    result = {}
+    for name, declaration in heads.items():
+        key = ("head", name)
+        before, after = baseline[key], edited[key]
+        if before.shape != after.shape:
+            raise ExperimentError("prediction shape changed during the dose sweep")
+        try:
+            with np.errstate(over="raise", invalid="raise"):
+                delta = after.astype(np.float64) - before.astype(np.float64)
+                max_abs = float(np.max(np.abs(delta))) if delta.size else 0.0
+                squared_l2 = float(np.sum(delta * delta, dtype=np.float64))
+        except (FloatingPointError, OverflowError):
+            raise ExperimentError("head-change summary exceeds finite numeric bounds") from None
+        if not math.isfinite(max_abs) or not math.isfinite(squared_l2):
+            raise ExperimentError("head-change summary exceeds finite numeric bounds")
+        result[name] = {
+            "kind": declaration["kind"], "shape": list(before.shape),
+            "max_abs": max_abs, "squared_l2": squared_l2,
+            "baseline": baseline_descriptors[key], "edited": edited_descriptors[key],
+        }
+    return result
+
+
+def run_experiment(
+    *, model_dir, frames_npy, u, v, tap, out_dir, mark,
+    source_frames_npy=None, anchor=None, alphas=DEFAULT_ALPHAS, read_taps=(), seed=42,
+    device="cpu", timeout_s=60, output_quota_bytes=DEFAULT_OUTPUT_QUOTA_BYTES,
+    self_anchor_atol=1e-8, self_anchor_rtol=1e-6,
+    total_output_quota_bytes=DEFAULT_TOTAL_OUTPUT_QUOTA_BYTES, wall_time_s=600,
+):
+    """Run controls and an actual-model dose sweep, then write report.json.
+
+    Inputs are already prepared NPY tensors. U and V use the raw tap coordinates;
+    this function performs no probe fitting or standardization. ``mark`` is the
+    caller's dataset scope; adjacent mark sidecars can only add restrictions.
+    The output directory must not exist. Failures leave no successful report.
+    """
+    started = time.monotonic()
+    wall_time_s = _finite(wall_time_s, "whole-session wall time", maximum=3600.0)
+    if wall_time_s == 0:
+        raise ExperimentError("whole-session wall time must be positive")
+    deadline = started + wall_time_s
+    doses = _alphas(alphas)
+    tap = _tap_name(tap)
+    if not isinstance(read_taps, (tuple, list)) or len(read_taps) > 255:
+        raise ExperimentError("invalid read tap list")
+    taps = [tap]
+    for name in read_taps:
+        name = _tap_name(name)
+        if name not in taps:
+            taps.append(name)
+    leaves = [name.replace("/", "_").casefold() for name in taps]
+    if len(leaves) != len(set(leaves)):
+        raise ExperimentError("read tap filenames collide")
+    if (source_frames_npy is None) == (anchor is None):
+        raise ExperimentError("provide exactly one source window or explicit anchor")
+    if type(seed) is not int or not 0 <= seed <= 2**64 - 1:
+        raise ExperimentError("seed must be an unsigned 64-bit integer")
+    timeout_s = _finite(timeout_s, "timeout")
+    if timeout_s == 0:
+        raise ExperimentError("timeout must be positive")
+    if type(output_quota_bytes) is not int or not 1 <= output_quota_bytes <= MAX_OUTPUT_QUOTA_BYTES:
+        raise ExperimentError("invalid output quota")
+    if type(total_output_quota_bytes) is not int or not 1 <= total_output_quota_bytes <= MAX_OUTPUT_QUOTA_BYTES:
+        raise ExperimentError("invalid total output quota")
+    atol = _finite(self_anchor_atol, "self-anchor absolute tolerance")
+    rtol = _finite(self_anchor_rtol, "self-anchor relative tolerance")
+    if device not in ("cpu", "mps", "cuda"):
+        raise ExperimentError("unsupported device")
+    model_dir, out_dir = Path(model_dir), Path(out_dir)
+    paths = {"frames": frames_npy, "u": u, "v": v}
+    paths["source_frames" if source_frames_npy is not None else "anchor"] = (
+        source_frames_npy if source_frames_npy is not None else anchor
+    )
+
+    def checkpoint(client=None):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise ExperimentError("whole-session wall-time budget exhausted")
+        if client is not None:
+            client.timeout_s = min(timeout_s, remaining)
+        return remaining
+
+    checkpoint()
+    derived_mark, mark_sources = _lineage(mark, paths, model_dir)
+    import numpy as np
+
+    identities = _identities(model_dir)
+    checkpoint()
+    if sum(Path(path).stat().st_size for path in paths.values()) > total_output_quota_bytes:
+        raise ExperimentError("staged inputs exceed the total output quota")
+    try:
+        out_dir.mkdir(mode=0o700, parents=True, exist_ok=False)
+    except OSError:
+        raise ExperimentError("output directory must be new and writable") from None
+
+    artifacts, parents, accounted = {}, [], {}
+    retained_bytes = 0
+
+    def remaining_bytes():
+        return total_output_quota_bytes - retained_bytes
+
+    def account(descriptor):
+        nonlocal retained_bytes
+        name = descriptor["name"]
+        identity = {**_input_descriptor(descriptor), "bytes": (out_dir / name).stat().st_size}
+        if name in accounted:
+            if accounted[name] != identity:
+                raise ExperimentError("artifact identity changed during the experiment")
+            return identity
+        if identity["bytes"] > remaining_bytes():
+            raise ExperimentError("retained arrays exceed the total output quota")
+        retained_bytes += identity["bytes"]
+        accounted[name] = identity
+        return identity
+
+    def record(descriptor):
+        name = descriptor["name"]
+        item = {**account(descriptor), "mark": derived_mark}
+        if name in artifacts:
+            if artifacts[name] != item:
+                raise ExperimentError("artifact identity changed during the experiment")
+            return
+        artifacts[name] = item
+        sidecar = {**derived_mark, "parents": list(parents)}
+        with (out_dir / (name + ".mark.json")).open("x", encoding="utf-8") as handle:
+            json.dump(sidecar, handle, sort_keys=True, allow_nan=False)
+            handle.write("\n")
+
+    def record_response(response):
+        for descriptor in response["outputs"]:
+            record(descriptor)
+
+    with WorkerClient(
+        model_dir=model_dir, scratch_dir=out_dir, device=device,
+        timeout_s=min(timeout_s, checkpoint()),
+    ) as client:
+        def stage_file(name, path):
+            checkpoint(client)
+            if Path(path).stat().st_size > remaining_bytes():
+                raise ExperimentError("staged input exceeds the remaining total output quota")
+            checkpoint(client)
+            descriptor = client.stage_file(name, path)
+            account(descriptor)
+            checkpoint(client)
+            return descriptor
+
+        def stage_array(name, array):
+            checkpoint(client)
+            if array.nbytes > remaining_bytes() or _npy_size(array, np) > remaining_bytes():
+                raise ExperimentError("generated array exceeds the remaining total output quota")
+            checkpoint(client)
+            descriptor = client.stage_array(name, array)
+            record(descriptor)
+            checkpoint(client)
+            return descriptor
+
+        def read_array(descriptor):
+            checkpoint(client)
+            array = client.read_array(descriptor)
+            checkpoint(client)
+            return array
+
+        def request(job, job_id, **kwargs):
+            checkpoint(client)
+            quota = min(output_quota_bytes, remaining_bytes())
+            if job in ("infer", "infer-edit") and quota == 0:
+                raise ExperimentError("total output quota exhausted before inference")
+            response = client.request(job, job_id, output_quota_bytes=quota, **kwargs)
+            record_response(response)
+            checkpoint(client)
+            return response
+
+        inputs = {role: stage_file(role + ".npy", path) for role, path in paths.items()}
+        parents.extend(sorted(
+            {item["blake3"] for item in inputs.values()}
+            | {item["blake3"] for item in mark_sources}
+            | {value for key, value in identities.items() if key.endswith("_blake3")}
+        ))
+        for descriptor in inputs.values():
+            record(descriptor)
+        factors = {role: read_array(inputs[role]) for role in ("u", "v")}
+        if (
+            factors["u"].ndim != 2 or factors["v"].ndim != 2
+            or factors["u"].shape != factors["v"].shape
+            or any(size == 0 for size in factors["u"].shape)
+        ):
+            raise ExperimentError("U and V must have the same nonempty matrix shape")
+        if any(array.size > MAX_ARRAY_BYTES // 8 for array in factors.values()):
+            raise ExperimentError("edit factors exceed their f64 array bound")
+        width = factors["u"].shape[0]
+        if anchor is not None:
+            anchor_array = read_array(inputs["anchor"])
+            if not 1 <= anchor_array.ndim <= 6 or not anchor_array.size or anchor_array.shape[-1] != width:
+                raise ExperimentError("explicit anchor is incompatible with the edit factors")
+
+        described = request("describe", "describe")
+        description, heads, selection = _validate_description(described, tap, taps)
+        for role in ("frames", "source_frames"):
+            if role in inputs:
+                _validate_frames(read_array(inputs[role]), description, np)
+        params = {"seed": str(seed), "tap_layers": taps, "init": "pretrained", "init_seed": "0"}
+
+        def infer(job_id, *, frame_role="frames", edit=None):
+            request_params = dict(params)
+            if edit is not None:
+                request_params.update(edit)
+            response = request(
+                "infer-edit" if edit is not None else "infer", job_id,
+                inputs=[inputs[frame_role]], params=request_params,
+            )
+            if response.get("initialization") != {"mode": "pretrained"}:
+                raise ExperimentError("inference initialization differs from the requested checkpoint mode")
+            if edit is not None:
+                receipt = response.get("edit")
+                receipt_selection = {
+                    key: receipt[key] for key in ("output_path", "invocation") if isinstance(receipt, dict) and key in receipt
+                }
+                if (
+                    not isinstance(receipt, dict) or receipt.get("tap") != tap
+                    or type(receipt.get("alpha")) not in (int, float) or receipt["alpha"] != edit["alpha"]
+                    or not isinstance(receipt.get("blake3"), str) or not _DIGEST.fullmatch(receipt["blake3"])
+                    or json.dumps(receipt_selection, sort_keys=True) != json.dumps(selection, sort_keys=True)
+                    or receipt["blake3"] != _edit_digest(edit, selection)
+                ):
+                    raise ExperimentError("intervention receipt differs from the requested edit or selected tap")
+            arrays, descriptors = _response_arrays(read_array, response, heads, taps, np)
+            return response, arrays, descriptors
+
+        baseline, base_arrays, base_descriptors = infer("baseline")
+        base_tap = base_arrays[("tap", tap)]
+        if not 1 <= base_tap.ndim <= 6 or not base_tap.size or base_tap.shape[-1] != width:
+            raise ExperimentError("captured tap is incompatible with the edit factors")
+        source = None
+        if source_frames_npy is not None:
+            source, source_arrays, source_descriptors = infer("source", frame_role="source_frames")
+            anchor_array = source_arrays[("tap", tap)]
+            inputs["anchor"] = _input_descriptor(source_descriptors[("tap", tap)])
+            del source_arrays
+        if anchor_array.shape not in ((width,), base_tap.shape):
+            raise ExperimentError("anchor must match the tap shape or be one feature-width vector")
+        zero = stage_array("zero_u.npy", np.zeros(factors["u"].shape, dtype=np.float64))
+        edit_arrays = {role: inputs[role] for role in ("u", "v", "anchor")}
+
+        def edit_job(job_id, alpha, factors_override=None):
+            return infer(job_id, edit={
+                "tap": tap, "alpha": alpha,
+                "edit": factors_override if factors_override is not None else edit_arrays,
+            })
+
+        zero_response, zero_arrays, zero_descriptors = edit_job("zero_edit", 1.0, {**edit_arrays, "u": zero})
+        _compare_control(base_arrays, zero_arrays, np, exact=True, atol=0.0, rtol=0.0)
+        if any(base_descriptors[key]["blake3"] != value["blake3"] for key, value in zero_descriptors.items()):
+            raise ExperimentError("zero-edit control changed serialized output bytes")
+        del zero_arrays
+        self_response, self_arrays, _ = edit_job("self_anchor", 1.0, {
+            **edit_arrays, "anchor": _input_descriptor(base_descriptors[("tap", tap)]),
+        })
+        _compare_control(base_arrays, self_arrays, np, exact=False, atol=atol, rtol=rtol)
+        del self_arrays
+        observations = []
+        for index, alpha in enumerate(doses):
+            response, arrays, descriptors = edit_job(f"dose_{index:02d}", alpha)
+            for name in taps:
+                if arrays[("tap", name)].shape != base_arrays[("tap", name)].shape:
+                    raise ExperimentError("read tap shape changed during the dose sweep")
+            observations.append({
+                "alpha": alpha, "response": response,
+                "heads": _head_changes(base_arrays, arrays, base_descriptors, descriptors, heads, np),
+            })
+            del arrays
+        shutdown = request("shutdown", "shutdown")
+
+    checkpoint()
+    final_identities = _identities(model_dir)
+    final_mark, final_mark_sources = _lineage(mark, paths, model_dir)
+    checkpoint()
+    if final_identities != identities:
+        raise ExperimentError("worker or checkpoint configuration identity changed during the experiment")
+    if final_mark != derived_mark or final_mark_sources != mark_sources:
+        raise ExperimentError("privacy or licence lineage changed during the experiment")
+
+    report = {
+        "schema": SCHEMA, "declared_dataset_scope": mark, "mark": derived_mark,
+        "mark_sources": mark_sources, "authorization": _authorization(),
+        "identities": identities, "description": described,
+        "configuration": {
+            "tap": tap, "read_taps": taps, "selection": selection, "alphas": doses,
+            "seed": str(seed), "initialization": {"mode": "pretrained"}, "device": device,
+            "self_anchor_atol": atol, "self_anchor_rtol": rtol,
+            "output_quota_bytes": output_quota_bytes, "timeout_s": timeout_s,
+            "total_output_quota_bytes": total_output_quota_bytes, "wall_time_s": wall_time_s,
+        },
+        "inputs": inputs, "baseline": baseline, "source": source,
+        "controls": {
+            "zero_edit": {"bit_identical": True, "response": zero_response},
+            "self_anchor": {"allclose": True, "atol": atol, "rtol": rtol, "response": self_response},
+        },
+        "observations": observations, "shutdown": shutdown,
+        "artifacts": list(artifacts.values()),
+        "usage": {"retained_array_bytes": retained_bytes},
+    }
+    serialized = json.dumps(report, sort_keys=True, indent=2, allow_nan=False) + "\n"
+    checkpoint()
+    with (out_dir / "report.json.mark.json").open("x", encoding="utf-8") as handle:
+        json.dump({**derived_mark, "parents": parents}, handle, sort_keys=True, allow_nan=False)
+        handle.write("\n")
+    pending = out_dir / "report.pending.json"
+    with pending.open("x", encoding="utf-8") as handle:
+        handle.write(serialized)
+    checkpoint()
+    # Publish a complete report without replacing a concurrently created path.
+    os.link(pending, out_dir / "report.json")
+    try:
+        pending.unlink()
+    except OSError:
+        pass  # The complete report has already been published successfully.
+    return report
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("model-dir", "frames-npy", "u", "v", "tap", "out-dir", "mark"):
+        parser.add_argument("--" + name, required=True)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--source-frames-npy")
+    source.add_argument("--anchor")
+    parser.add_argument("--alphas", default="0,0.25,0.5,0.75,1")
+    parser.add_argument("--read-tap", action="append", default=[], dest="read_taps")
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--device", choices=("cpu", "mps", "cuda"), default="cpu")
+    parser.add_argument("--timeout-s", type=float, default=60.0)
+    parser.add_argument("--output-quota-bytes", type=int, default=DEFAULT_OUTPUT_QUOTA_BYTES)
+    parser.add_argument("--total-output-quota-bytes", type=int, default=DEFAULT_TOTAL_OUTPUT_QUOTA_BYTES)
+    parser.add_argument("--wall-time-s", type=float, default=600.0)
+    parser.add_argument("--self-anchor-atol", type=float, default=1e-8)
+    parser.add_argument("--self-anchor-rtol", type=float, default=1e-6)
+    args = vars(parser.parse_args(argv))
+    try:
+        try:
+            args["alphas"] = [float(value) for value in args["alphas"].split(",")]
+        except ValueError:
+            raise ExperimentError("alphas must be comma-separated finite numbers") from None
+        report = run_experiment(**args)
+    except (ClientError, ExperimentError, OSError, ImportError) as error:
+        message = str(error) if isinstance(error, (ClientError, ExperimentError)) else "local runtime or file operation failed"
+        print(json.dumps({"status": "error", "error": type(error).__name__, "message": message}), file=sys.stderr)
+        return 2
+    print(json.dumps({"schema": SCHEMA, "status": "ok", "report": "report.json",
+                      "observations": len(report["observations"])}))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

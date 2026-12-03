@@ -1009,13 +1009,26 @@ bead = "N14b-14"
 work_package = "WP-38"
 milestone = "M3"
 gated_beads = ["N14b-12"]
-protocol = { path = "docs/pilots/skel-stage7-doorway.md", blake3 = "", frozen = "", ledger_seq = "" }
+protocol = { path = "docs/pilots/skel-stage7-doorway.md", blake3 = "blake3:750d9ee140943bf1fea662542abcb782aebd80012110f18398997cd86fc69332", frozen = "2026-12-03", ledger_seq = "0001" }
 falsifier = "any lattice reports a witness (route) through the 0.46 m doorway narrower than the 0.48 m body, or any lattice reports a cut for the passable 0.54 m doorway (0 false witnesses and 0 false cuts required)"
 ceiling = { statement = "removes designs that cannot pass a doorway before any rollout; the gain is the share of candidates that fail on clearance, which is task-dependent and may be nil", value = "share of candidates failing clearance (may be 0)", basis = "§14.15 Frontier table and §19.11: preflight clearance screen eliminates infeasible bodies before rollout" }
 fallback = { ships = "maneuverability passability on route graphs (route-graph traversability check for a nominal footprint, labeled heuristic)", tier = "S", kill_gate = "KILL-FCLEAR" }
 cost = { cpu_core_h = "2", gpu_h = "0", wall_h = "4", envelope = "E0" }
 tool = { name = "scripts/pilots/stage7_doorway.sh", pin = "N14b-14", site = "host" }
-status = "registered"
+status = "falsifier-rejected"
+
+[[pilot.result]]
+date = "2026-12-03"
+ledger_seq = "0002"
+protocol_blake3 = "blake3:750d9ee140943bf1fea662542abcb782aebd80012110f18398997cd86fc69332"
+site = "host"
+environment = "Darwin-arm64; CPython 3.15.0; NumPy 2.5.4; SciPy 1.18.1 (ndimage 6-connected periodic sweep)"
+commands = ["scripts/pilots/stage7_doorway.sh --mutant none --out receipts/pilots/3dc68cea68e6404eb9ed6245ff6b381cceadd4aa41a68190050f97c5fdcf36b7.json"]
+values = [{ name = "half_diagonal_m", observed = "0.40", expected = "0.40", kind = "known-answer" }, { name = "passable_center_clearance_m", observed = "3/100", expected = "3/100", kind = "known-answer" }, { name = "impassable_center_clearance_m", observed = "-1/100", expected = "-1/100", kind = "known-answer" }, { name = "e_default_mm", observed = "74.6", expected = "74.6", kind = "known-answer" }, { name = "e_medium_mm", observed = "18.7", expected = "18.7", kind = "known-answer" }, { name = "e_finest_mm", observed = "6.0", expected = "6.0", kind = "known-answer" }, { name = "rot_default_mm", observed = "39.3", expected = "39.3", kind = "known-answer" }, { name = "rot_medium_mm", observed = "9.8", expected = "9.8", kind = "known-answer" }, { name = "rot_finest_mm", observed = "2.5", expected = "2.5", kind = "known-answer" }, { name = "cell_default_0.54m", observed = "unresolved", expected = "unresolved", kind = "hand-table" }, { name = "cell_default_0.46m", observed = "unresolved", expected = "unresolved", kind = "hand-table" }, { name = "cell_medium_0.54m", observed = "witness", expected = "witness", kind = "hand-table" }, { name = "cell_medium_0.46m", observed = "unresolved", expected = "unresolved", kind = "hand-table" }, { name = "cell_finest_0.54m", observed = "witness", expected = "witness", kind = "hand-table" }, { name = "cell_finest_0.46m", observed = "cut", expected = "cut", kind = "hand-table" }, { name = "brute_force_0.54m_passable", observed = "true", expected = "true", kind = "ground-truth" }, { name = "brute_force_0.46m_passable", observed = "false", expected = "false", kind = "ground-truth" }, { name = "unresolved_default_lattice", observed = "2/2", expected = "reported", kind = "ratio" }, { name = "unresolved_medium_lattice", observed = "1/2", expected = "reported", kind = "ratio" }, { name = "unresolved_finest_lattice", observed = "0/2", expected = "reported", kind = "ratio" }, { name = "near_fit_default_share", observed = "0.2228", expected = "~0.22", kind = "ratio" }, { name = "finest_max_wall_s", observed = "0.8854", expected = "<= 2.0", kind = "timing" }]
+verdict = "falsifier-rejected"
+limits = ["No scene compiler (analytic thin wall at x = 0 directly, no compiled Habitat scene).", "No distance field or brick discretization (exact closed-form signed clearance).", "Zero field discretization error and zero registration error on paper.", "No articulated or multi-body footprint (rigid 0.48 m x 0.64 m box base only).", "Thin wall only (thick-wall right-angle corridor jamming is covered in mechanism tests).", "No rigid-body dynamics or contact physics.", "No production workspace code (frob-analyze stage 7 and .fclear deferred to N14b-12 and BD-233)."]
+receipt = "blake3:3dc68cea68e6404eb9ed6245ff6b381cceadd4aa41a68190050f97c5fdcf36b7"
+synthetic = true
 
 [[pilot]]
 id = "PILOT-SKEL-04"

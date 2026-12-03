@@ -3189,3 +3189,137 @@ fn skel_capability_counts_consistent() {
         "refining directions 6 -> 26 -> 98 should not increase unresolved count ({u6_n}, {u26_n}, {u98_n})"
     );
 }
+
+// ===========================================================================
+// N14b-14: PILOT-SKEL-03 preflight stage 7 doorway clearance-complex pilot
+// ===========================================================================
+
+#[test]
+fn skel_stage7_pilot_row_complete_and_fundable() {
+    let root = workspace_root();
+    let reg = load_register(&root).expect("load live pilots.toml");
+    let gates = GateRegistry::load(&root).expect("load live registries/gates.toml");
+    let ws = WorkspacePackages::load(&root);
+
+    let rec = reg
+        .pilots
+        .iter()
+        .find(|p| p.id == "PILOT-SKEL-03")
+        .expect("PILOT-SKEL-03 must exist in pilots.toml");
+    assert_eq!(rec.bead, "N14b-14");
+    assert_eq!(rec.tier, PilotTier::F);
+    assert_eq!(rec.fallback.kill_gate, "KILL-FCLEAR");
+    assert!(gates.is_kill_gate("KILL-FCLEAR"));
+
+    let proto_bytes = fs::read(root.join(&rec.protocol.path)).expect("read stage7 protocol");
+    let expected_hex = rec
+        .protocol
+        .blake3
+        .strip_prefix("blake3:")
+        .unwrap_or(&rec.protocol.blake3);
+    assert_eq!(hash_blob(&proto_bytes).to_hex(), expected_hex);
+
+    assert_eq!(rec.results.len(), 1);
+    let res = &rec.results[0];
+    assert_eq!(res.protocol_blake3, rec.protocol.blake3);
+    assert!(res.date >= rec.protocol.frozen);
+    let reg_seq: u64 = rec.protocol.ledger_seq.trim().parse().expect("reg seq");
+    let res_seq: u64 = res
+        .ledger_seq
+        .as_deref()
+        .expect("res seq")
+        .trim()
+        .parse()
+        .expect("res seq int");
+    assert!(res_seq > reg_seq);
+
+    let rcpt_hex = res.receipt.strip_prefix("blake3:").unwrap_or(&res.receipt);
+    let rcpt_bytes = fs::read(root.join(format!("receipts/pilots/{rcpt_hex}.json")))
+        .expect("read committed stage7 receipt");
+    assert_eq!(hash_blob(&rcpt_bytes).to_hex(), rcpt_hex);
+
+    // Explicit scope-limit disclosures required by N14b-14 AC5.
+    let limits_joined = res.limits.join(" ").to_ascii_lowercase();
+    for needle in [
+        "scene compiler",
+        "distance field",
+        "registration error",
+        "articulated",
+        "dynamics",
+    ] {
+        assert!(
+            limits_joined.contains(needle),
+            "PILOT-SKEL-03 limits must disclose omission of `{needle}`, got {:?}",
+            res.limits
+        );
+    }
+
+    // With PILOT-SKEL-03 falsifier-rejected + KILL-FCLEAR registered, N14b-12 is Fundable.
+    let funding = fundable_bead_in(&reg, "N14b-12", None, Some(&gates), Some(&root), None, &ws);
+    assert!(
+        funding.fundable,
+        "PILOT-SKEL-03 passing must make N14b-12 Fundable, got {funding:?}"
+    );
+}
+
+#[test]
+fn skel_stage7_hand_table_and_brute_force() {
+    let root = workspace_root();
+    let reg = load_register(&root).expect("load live pilots.toml");
+    let rec = reg
+        .pilots
+        .iter()
+        .find(|p| p.id == "PILOT-SKEL-03")
+        .expect("PILOT-SKEL-03 present");
+    let res = rec.results.first().expect("PILOT-SKEL-03 result present");
+
+    // Exact hand checks from N14b-14 test plan:
+    assert_eq!(find_result_value(res, "half_diagonal_m").observed, "0.40");
+    assert!(rational_eq(
+        parse_exact_rational(&find_result_value(res, "passable_center_clearance_m").observed),
+        (3, 100)
+    ));
+    assert!(rational_eq(
+        parse_exact_rational(&find_result_value(res, "impassable_center_clearance_m").observed),
+        (-1, 100)
+    ));
+    assert_eq!(find_result_value(res, "e_default_mm").observed, "74.6");
+    assert_eq!(find_result_value(res, "e_medium_mm").observed, "18.7");
+    assert_eq!(find_result_value(res, "e_finest_mm").observed, "6.0");
+    assert_eq!(find_result_value(res, "rot_default_mm").observed, "39.3");
+    assert_eq!(find_result_value(res, "rot_medium_mm").observed, "9.8");
+    assert_eq!(find_result_value(res, "rot_finest_mm").observed, "2.5");
+
+    // All 6 cells of the hand table reproduced:
+    assert_eq!(
+        find_result_value(res, "cell_default_0.54m").observed,
+        "unresolved"
+    );
+    assert_eq!(
+        find_result_value(res, "cell_default_0.46m").observed,
+        "unresolved"
+    );
+    assert_eq!(
+        find_result_value(res, "cell_medium_0.54m").observed,
+        "witness"
+    );
+    assert_eq!(
+        find_result_value(res, "cell_medium_0.46m").observed,
+        "unresolved"
+    );
+    assert_eq!(
+        find_result_value(res, "cell_finest_0.54m").observed,
+        "witness"
+    );
+    assert_eq!(find_result_value(res, "cell_finest_0.46m").observed, "cut");
+
+    // Independent brute-force ground truth:
+    assert_eq!(
+        find_result_value(res, "brute_force_0.54m_passable").observed,
+        "true"
+    );
+    assert_eq!(
+        find_result_value(res, "brute_force_0.46m_passable").observed,
+        "false"
+    );
+}

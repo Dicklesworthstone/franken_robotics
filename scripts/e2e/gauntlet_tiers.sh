@@ -22,10 +22,20 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 # shellcheck source=scripts/e2e/lib.sh
 source "${SCRIPT_DIR}/lib.sh"
 
-e2e_init "gauntlet_tiers" "N38a-02"
+e2e_init "gauntlet_tiers" "N38a-02" "$@"
 e2e_gate "GATE-GAUNT-01"
 
+if [ "${E2E_DRY_RUN:-0}" = "1" ]; then
+  printf '[dry-run] gauntlet_tiers.sh\n'
+  exit 77
+fi
+
+frob_disk_preflight "${E2E_WORK_DIR}" "1"
+
 MANIFEST="${E2E_REPO_ROOT}/Cargo.toml"
+TARGET_BASE="${RCH_TARGET_BASE:-${E2E_WORK_DIR}}/frob-n38a-02-${E2E_RUN_ID}"
+CARGO_DIR="${FROB_E2E_CARGO_TARGET_DIR:-${CARGO_TARGET_DIR:-${TARGET_BASE}/conformance}}"
+mkdir -p "${CARGO_DIR}"
 
 _make_scratch_registry() {
   local label="$1"
@@ -103,7 +113,8 @@ PY
 # ---------------------------------------------------------------------------
 e2e_step "tier_runner_units" "Run N38a-02 tier_runner unit tests"
 e2e_cmd --name tier_runner_units -- \
-  cargo test --manifest-path "${MANIFEST}" -p frob-conformance --test tier_runner
+  env "CARGO_TARGET_DIR=${CARGO_DIR}" "CARGO_BUILD_BUILD_DIR=${CARGO_DIR}" \
+  cargo test --manifest-path "${MANIFEST}" --offline -j 1 -p frob-conformance --test tier_runner -- --test-threads=1
 e2e_assert_eq "tier_runner_units_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-01"
 
 # ---------------------------------------------------------------------------
@@ -181,34 +192,36 @@ else
   _run_one_tier "g5_determinism" "GATE-GAUNT-01"
 fi
 
-# ---------------------------------------------------------------------------
-# Step 3: Plant `drop-control` in a scratch registry -> gate line becomes `not-eligible`
-# ---------------------------------------------------------------------------
-e2e_step "plant_drop_control" "Empty controls on GATE-GAUNT-01 in scratch registry -> not-eligible"
-WS_DROP="$(_make_scratch_registry "drop_control")"
-_empty_gate_controls "${WS_DROP}/registries/gates.toml" "GATE-GAUNT-01"
+if ! e2e_plant "drop-control"; then
+  # ---------------------------------------------------------------------------
+  # Step 3: Plant `drop-control` in a scratch registry -> gate line becomes `not-eligible`
+  # ---------------------------------------------------------------------------
+  e2e_step "plant_drop_control" "Empty controls on GATE-GAUNT-01 in scratch registry -> not-eligible"
+  WS_DROP="$(_make_scratch_registry "drop_control")"
+  _empty_gate_controls "${WS_DROP}/registries/gates.toml" "GATE-GAUNT-01"
 
-FROB_REGISTRY_ROOT="${WS_DROP}" \
-  FROB_CONFORMANCE_ROOT="${WS_DROP}" \
-  FROB_GAUNTLET_RECEIPTS_DIR="${E2E_REPO_ROOT}/target/gauntlet/receipts" \
-  e2e_tier "g0_laws" "GATE-GAUNT-01"
-e2e_assert_eq "drop_control_g0_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-01"
+  FROB_REGISTRY_ROOT="${WS_DROP}" \
+    FROB_CONFORMANCE_ROOT="${WS_DROP}" \
+    FROB_GAUNTLET_RECEIPTS_DIR="${E2E_REPO_ROOT}/target/gauntlet/receipts" \
+    e2e_tier "g0_laws" "GATE-GAUNT-01"
+  e2e_assert_eq "drop_control_g0_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-01"
 
-_drop_rpath=""
-if [ -n "${E2E_LAST_STDOUT:-}" ] && [ -f "${E2E_LAST_STDOUT}" ]; then
-  _drop_rpath="$(_extract_receipt_path "${E2E_LAST_STDOUT}" || true)"
+  _drop_rpath=""
+  if [ -n "${E2E_LAST_STDOUT:-}" ] && [ -f "${E2E_LAST_STDOUT}" ]; then
+    _drop_rpath="$(_extract_receipt_path "${E2E_LAST_STDOUT}" || true)"
+  fi
+  _drop_line=""
+  if [ -n "${_drop_rpath}" ] && [ -f "${_drop_rpath}" ]; then
+    _drop_line="$(_inspect_receipt "${_drop_rpath}" | cut -f9)"
+  fi
+  e2e_assert_eq "drop_control_gate_not_eligible" "${_drop_line}" "not-eligible" --gate "GATE-GAUNT-01"
+
+  # ---------------------------------------------------------------------------
+  # Step 4: Negative control — empty selection (`KA-999999`) must exit non-zero
+  # ---------------------------------------------------------------------------
+  e2e_step "empty_selection_control" "Empty selection KA-999999 exits non-zero"
+  # shellcheck disable=SC2016
+  e2e_expect_caught "empty-selection-ka-999999" --gate "GATE-GAUNT-01" -- \
+    bash -c 'CARGO_TARGET_DIR="$4" CARGO_BUILD_BUILD_DIR="$4" FROB_TEST_SEED="$1" FROB_GAUNTLET_RECEIPTS_DIR="$2" cargo test --manifest-path "$3" --offline -j 1 -p frob-conformance --test g1_known_answers -- KA-999999' \
+    _ "${E2E_SEED}" "${E2E_WORK_DIR}/empty_sel_receipts" "${MANIFEST}" "${CARGO_DIR}"
 fi
-_drop_line=""
-if [ -n "${_drop_rpath}" ] && [ -f "${_drop_rpath}" ]; then
-  _drop_line="$(_inspect_receipt "${_drop_rpath}" | cut -f9)"
-fi
-e2e_assert_eq "drop_control_gate_not_eligible" "${_drop_line}" "not-eligible" --gate "GATE-GAUNT-01"
-
-# ---------------------------------------------------------------------------
-# Step 4: Negative control — empty selection (`KA-999999`) must exit non-zero
-# ---------------------------------------------------------------------------
-e2e_step "empty_selection_control" "Empty selection KA-999999 exits non-zero"
-# shellcheck disable=SC2016
-e2e_expect_caught "empty-selection-ka-999999" --gate "GATE-GAUNT-01" -- \
-  bash -c 'FROB_TEST_SEED="$1" FROB_GAUNTLET_RECEIPTS_DIR="$2" cargo test --manifest-path "$3" -p frob-conformance --test g1_known_answers -- KA-999999' \
-  _ "${E2E_SEED}" "${E2E_WORK_DIR}/empty_sel_receipts" "${MANIFEST}"

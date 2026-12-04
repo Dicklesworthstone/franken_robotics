@@ -338,7 +338,10 @@ pub fn run_g0_determinism_twice_host(ctx: &mut Ctx) -> Outcome {
         Ok(t) => t,
         Err(e) => return Outcome::fail(format!("build g0 table: {e}")),
     };
-    let tmp_dir = ctx.workspace_root.join("target/gauntlet/det_probe");
+    let tmp_dir = std::env::var_os("FROB_GAUNTLET_RECEIPTS_DIR")
+        .filter(|v| !v.is_empty())
+        .map(|v| std::path::PathBuf::from(v).join("det_probe"))
+        .unwrap_or_else(|| ctx.workspace_root.join("target/gauntlet/det_probe"));
     let mut opts = super::RunOptions::for_scratch(ctx.workspace_root.clone(), tmp_dir);
     opts.seed = ctx.seed;
     opts.filter = Some("law:level-series@host".to_owned());
@@ -502,12 +505,14 @@ fn resolve_g4_family(
         }
     }
 
-    let needle = format!("ch:{family}");
     let entry_ids: Vec<String> = table
         .entries()
         .iter()
         .filter(|e| {
-            let matches_family = e.id.starts_with(&needle) || e.id.contains(family);
+            let stem = super::select::row_stem(e.id);
+            let matches_family = stem == family
+                || stem.starts_with(&format!("{family}-"))
+                || stem.starts_with(&format!("{family}/"));
             let matches_site = site_filter.is_none_or(|s| e.site == s);
             matches_family && matches_site
         })

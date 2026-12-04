@@ -385,6 +385,28 @@ fn filter_extensions_battery_and_g4_family() {
     assert_eq!(g4_sel.entries.len(), 1);
     assert_eq!(g4_sel.entries[0].id, "ch:receipt-tamper@host");
     assert_eq!(g4_sel.count_override, Some(16));
+
+    // A bare site name without `@` must not accidentally match the `@host` suffix as a G4 family.
+    let mut g4_bad = RunOptions::for_scratch(workspace_root(), scratch_dir("ext-g4-bad"));
+    g4_bad.filter = Some("host".to_owned());
+    assert!(matches!(
+        select_entries(&g4, &g4_bad),
+        Err(SelectError::EmptySelection { .. })
+    ));
+
+    // Built-in G1 `battery:<name>` extension resolves known batteries and rejects unknown ones.
+    let g1 = frob_conformance::tiers::builtins::g1_table().expect("g1 table");
+    let mut g1_opts = RunOptions::for_scratch(workspace_root(), scratch_dir("ext-g1-bat"));
+    g1_opts.filter = Some("battery:fixtures".to_owned());
+    let g1_sel = select_entries(&g1, &g1_opts).expect("g1 battery:fixtures selects");
+    assert_eq!(g1_sel.entries.len(), 1);
+    assert_eq!(g1_sel.entries[0].id, "ka:KA-501@host");
+
+    g1_opts.filter = Some("battery:nonexistent".to_owned());
+    assert!(matches!(
+        select_entries(&g1, &g1_opts),
+        Err(SelectError::EmptySelection { .. })
+    ));
 }
 
 #[test]
@@ -962,4 +984,39 @@ fn receipt_path_last_line() {
         b1, b2,
         "two G0 runs with same seed/filter/commit must produce byte-identical receipts modulo started/wall_ms/session"
     );
+}
+
+#[test]
+fn all_six_builtin_tiers_run_and_emit_valid_receipts() {
+    let tables = all_builtin_tables().expect("all six builtin tables");
+    assert_eq!(tables.len(), 6);
+    let ws = scratch_dir("all-six-tiers");
+    for (tier, table) in &tables {
+        let mut opts = RunOptions::for_scratch(
+            workspace_root(),
+            ws.join(format!("receipts_{}", tier.target_name())),
+        );
+        opts.seed = 7;
+        let out = run_tier(table, &opts)
+            .unwrap_or_else(|e| panic!("tier {} failed to run: {e}", tier.target_name()));
+        assert!(
+            !out.has_failure,
+            "tier {} reported failure: {}",
+            tier.target_name(),
+            out.text_summary
+        );
+        let (verified, hash) =
+            read_and_verify_receipt(&out.receipt_path).expect("receipt must verify");
+        assert_eq!(hash, out.receipt_hash);
+        assert_eq!(verified.tier, *tier);
+        assert_eq!(verified.stack_receipt, BUILT_UNDER.receipt.to_string());
+        assert_eq!(verified.stack_dev, BUILT_UNDER.dev);
+        assert_eq!(verified.build_identity, BUILD_IDENTITY_MODE);
+        assert!(
+            verified.gates.iter().all(|g| g.line == "pass"),
+            "all built-in M0 gates in {} must pass with caught controls, got {:?}",
+            tier.target_name(),
+            verified.gates
+        );
+    }
 }

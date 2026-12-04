@@ -1031,13 +1031,13 @@ fn ctrl_stale(_ctx: &mut Ctx) -> ControlRunOutcome {
 }
 
 #[test]
-fn stale_control_fails_gate_and_sets_has_failure() {
+fn stale_control_makes_gate_not_eligible_even_with_caught_peer() {
     const ENTRIES: &[Entry] = &[Entry {
         id: "law:level-series@host",
         tier: Tier::G0Laws,
         site: Site::Host,
         gates: &["GATE-GAUNT-01"],
-        controls: &["NC-0001"],
+        controls: &["NC-0001", "NC-0002"],
         milestone: Milestone::M0,
         budget: Budget::DEFAULT,
         target_count: None,
@@ -1045,11 +1045,18 @@ fn stale_control_fails_gate_and_sets_has_failure() {
     }];
     let table = TierTable::new(Tier::G0Laws, ENTRIES)
         .expect("table valid")
-        .with_controls(&[ControlSpec {
-            id: "NC-0001",
-            gate: "GATE-GAUNT-01",
-            run: ctrl_stale,
-        }]);
+        .with_controls(&[
+            ControlSpec {
+                id: "NC-0001",
+                gate: "GATE-GAUNT-01",
+                run: ctrl_caught,
+            },
+            ControlSpec {
+                id: "NC-0002",
+                gate: "GATE-GAUNT-01",
+                run: ctrl_stale,
+            },
+        ]);
     let ws = scratch_dir("stale-ctrl");
     write_scratch_gates(
         &ws,
@@ -1063,7 +1070,7 @@ section = "38.15"
 threshold = "control required"
 milestone = "M0"
 tier = ["G0:host"]
-controls = ["NC-0001"]
+controls = ["NC-0001", "NC-0002"]
 "#,
     );
     let out = run_tier(
@@ -1071,10 +1078,8 @@ controls = ["NC-0001"]
         &RunOptions::for_scratch(ws.clone(), ws.join("receipts")),
     )
     .expect("run completes");
-    assert_eq!(out.receipt.gates[0].line, "fail");
-    assert_eq!(out.receipt.controls[0].outcome, ControlRunOutcome::Stale);
-    assert!(
-        out.has_failure,
-        "a failing gate line caused by a Stale control must set has_failure so tier_main exits non-zero"
-    );
+    assert_eq!(out.receipt.gates[0].line, "not-eligible");
+    assert_eq!(out.receipt.controls[0].outcome, ControlRunOutcome::Caught);
+    assert_eq!(out.receipt.controls[1].outcome, ControlRunOutcome::Stale);
+    assert!(!out.has_failure);
 }

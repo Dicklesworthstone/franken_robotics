@@ -248,6 +248,15 @@ pub fn select_entries(
     let (filter_label, matched): (String, Vec<Entry>) = match opts.filter.as_deref() {
         None => {
             let label = format!("due:{}", opts.milestone.as_str());
+            if !opts.extra_args.is_empty() {
+                return Err(SelectError::InvalidFilter {
+                    filter: label,
+                    detail: format!(
+                        "unexpected extra argument(s): {}",
+                        opts.extra_args.join(" ")
+                    ),
+                });
+            }
             let items: Vec<Entry> = table
                 .entries()
                 .iter()
@@ -259,6 +268,15 @@ pub fn select_entries(
         Some(raw) => {
             let parsed = parse_filter(raw, table)?;
             let label = parsed.label();
+            if !matches!(parsed, Filter::Custom { .. }) && !opts.extra_args.is_empty() {
+                return Err(SelectError::InvalidFilter {
+                    filter: label,
+                    detail: format!(
+                        "unexpected extra argument(s) for core filter: {}",
+                        opts.extra_args.join(" ")
+                    ),
+                });
+            }
             let items = match parsed {
                 Filter::Gate(ref gate_id) => table
                     .entries()

@@ -640,3 +640,35 @@ fn live_fixture_suite_verified_and_deterministic() {
     assert!(root.join(FREEZE_PATH).is_file());
     assert_ne!(CARDS_DIR, SEALED_TRUTHS_DIR);
 }
+
+#[test]
+fn verify_freeze_rejects_nested_cards_inside_truths_and_parent_traversal() {
+    let root = workspace_root();
+    let cards = load_cards(&root).expect("load cards");
+    let truths = load_truths(&root).expect("load truths");
+    let base_freeze = load_freeze(&root).expect("load freeze");
+
+    // 1. cards_dir nested inside truths_dir must fail freeze.truth-isolation.
+    let mut nested = base_freeze.clone();
+    nested.truths_dir = "crates/frob-conformance/tests/fixtures/gate07".to_owned();
+    nested.cards_dir = "crates/frob-conformance/tests/fixtures/gate07/cards".to_owned();
+    let nested_findings = verify_freeze(&root, &nested, &cards, &truths);
+    assert!(
+        nested_findings
+            .iter()
+            .any(|f| f.code == "freeze.truth-isolation"),
+        "cards_dir inside truths_dir must fail freeze.truth-isolation, got {nested_findings:?}"
+    );
+
+    // 2. Parent traversal `..` in truths_dir must fail freeze.truth-isolation.
+    let mut traversal = base_freeze;
+    traversal.truths_dir =
+        "crates/frob-conformance/tests/fixtures/gate07/cards/../sealed_truths".to_owned();
+    let traversal_findings = verify_freeze(&root, &traversal, &cards, &truths);
+    assert!(
+        traversal_findings
+            .iter()
+            .any(|f| f.code == "freeze.truth-isolation"),
+        "`..` segment in truths_dir must fail freeze.truth-isolation, got {traversal_findings:?}"
+    );
+}

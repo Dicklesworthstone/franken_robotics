@@ -24,7 +24,7 @@ use frob_core::id::hash_blob;
 
 use crate::compendium::d1::cayley_so3;
 use crate::compendium::rat::{Rat, r, vec3};
-use crate::controls::{ControlReason, check_registry};
+use crate::controls::{ControlReason, check_registry, validate as validate_controls};
 use crate::gates_v0::{GATES_PATH, GateRegistry};
 
 use super::receipt::{
@@ -209,9 +209,14 @@ pub fn run_se3_cayley_parity_host(_ctx: &mut Ctx) -> Outcome {
 }
 
 /// `gates.toml` with its `[[gate]]` blocks in reverse order. A block runs from its header to the
-/// next one and carries the row's `[[gate.part]]` tables; text before the first block stays first.
+/// next one and carries the row's `[[gate.part]]` tables; text before the first `[[gate]]` stays
+/// first and any trailing `[[amendment]]` section stays at the end.
 fn reverse_gate_blocks(text: &str) -> String {
-    let mut pieces = text.split("\n[[gate]]\n");
+    let (gate_region, trailing_amendments) = match text.find("\n[[amendment]]\n") {
+        Some(idx) => (&text[..idx], Some(&text[idx..])),
+        None => (text, None),
+    };
+    let mut pieces = gate_region.split("\n[[gate]]\n");
     let mut out = pieces.next().unwrap_or("").to_owned();
     let mut rows: Vec<&str> = pieces.collect();
     rows.reverse();
@@ -219,6 +224,9 @@ fn reverse_gate_blocks(text: &str) -> String {
         out.push_str("\n[[gate]]\n");
         out.push_str(row.trim_end_matches('\n'));
         out.push('\n');
+    }
+    if let Some(amds) = trailing_amendments {
+        out.push_str(amds);
     }
     out
 }
@@ -420,14 +428,66 @@ recorded = { date = "2026-11-25", session = "nc-0001", implemented_by = "" }
     }
 }
 
-/// Live `NC-0002` negative control for `GATE-GAUNT-05`: verifies an oracle
-/// fixture missing its kind header is rejected.
-pub fn run_control_nc_0002(_ctx: &mut Ctx) -> ControlRunOutcome {
-    let raw_without_header = "angle = 0.5\nmatrix_diag = [1.0, 0.6, 0.6]\n";
-    let head = raw_without_header.to_ascii_lowercase();
-    let has_header =
-        head.contains("synthetic") || head.contains("oracle") || head.contains("recorded");
-    if !has_header {
+/// Live `NC-0002` negative control for `GATE-GAUNT-05`: runs `controls::validate`
+/// against `fixtures/gauntlet/v0_missing_fixture_header.toml` (a planted control
+/// referencing a missing/unheadered fixture on an active `GATE-GAUNT-05` row) and
+/// verifies `ControlReason::FixtureMissing` is caught.
+pub fn run_control_nc_0002(ctx: &mut Ctx) -> ControlRunOutcome {
+    const FALLBACK_PLANTED_CONTROLS: &str = r#"# synthetic
+schema = "frob.gauntlet.controls/1"
+
+[[control]]
+id = "NC-0002"
+seed = "GATE-GAUNT-05"
+gate = ["GATE-GAUNT-05"]
+kind = "planted-input"
+target = "frob-conformance::controls::validate"
+defect = "planted fixture path with missing file / header on an active gate"
+expect = "controls validator fails with fixture-missing"
+fixture = "fixtures/gauntlet/does_not_exist_missing_header.toml"
+due = "M0"
+state = "runnable"
+"#;
+    const ACTIVE_GATE_05: &str = r#"schema = "frob.gates/1"
+
+[[gate]]
+id = "GATE-GAUNT-05"
+claim = "known-answer"
+claim_id = "INV-GAUNT-02"
+section = "38.15"
+threshold = "every active fixture carries its synthetic/oracle/recorded header"
+milestone = "M0"
+tier = ["G2:host"]
+controls = ["NC-0002"]
+
+[[gate.part]]
+milestone = "M0"
+status = "pass"
+measured = "planted-active"
+evidence = []
+recorded = { date = "2026-11-25", session = "nc-0002", implemented_by = "" }
+"#;
+    let fixture_rel = "fixtures/gauntlet/v0_missing_fixture_header.toml";
+    let fixture_path = ctx.workspace_root.join(fixture_rel);
+    let controls_src = match std::fs::read_to_string(&fixture_path) {
+        Ok(text) => text,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            FALLBACK_PLANTED_CONTROLS.to_owned()
+        }
+        Err(_) => return ControlRunOutcome::Stale,
+    };
+    let Ok(ctrls) = frob_core::testkit::registry::Controls::parse_str(&controls_src, fixture_rel)
+    else {
+        return ControlRunOutcome::Stale;
+    };
+    let Ok(gates) = GateRegistry::parse_str(ACTIVE_GATE_05, GATES_PATH) else {
+        return ControlRunOutcome::Stale;
+    };
+    let findings = validate_controls(&ctrls, None, &gates, &ctx.workspace_root);
+    if findings
+        .iter()
+        .any(|f| f.reason == ControlReason::FixtureMissing)
+    {
         ControlRunOutcome::Caught
     } else {
         ControlRunOutcome::Missed
@@ -441,9 +501,15 @@ pub fn run_control_nc_0002(_ctx: &mut Ctx) -> ControlRunOutcome {
 /// `battery:<name>` extension hook on `g1_known_answers` (extended by `N38a-22` / `BD-146`).
 fn resolve_g1_battery(
     battery_name: &str,
-    _extra_args: &[String],
+    extra_args: &[String],
     table: &TierTable,
 ) -> Result<FilterResolution, String> {
+    if !extra_args.is_empty() {
+        return Err(format!(
+            "unexpected extra argument(s) for battery filter: {}",
+            extra_args.join(" ")
+        ));
+    }
     let name = battery_name.trim();
     if name.is_empty() {
         return Err(
@@ -509,7 +575,10 @@ fn resolve_g4_family(
             count_override = Some(n);
             i += 1;
         } else {
-            i += 1;
+            return Err(format!(
+                "unexpected extra argument `{}` for G4 family filter `{raw_spec}`",
+                extra_args[i]
+            ));
         }
     }
 

@@ -3,7 +3,7 @@
 #
 # End-to-end verification of Gauntlet conformance tiers G0-G5, execution sites,
 # test selection, and hash-named receipts (`N38a-02`, `frob.gauntlet.receipt/1`):
-#   1. Run the `tier_runner` unit-test suite (all 19 tests).
+#   1. Run the `tier_runner` unit-test suite (all 25 tests).
 #   2. Run each of the six tier targets (`g0_laws`..`g5_determinism`) with a
 #      small filter via `e2e_tier`, parse the final stdout line `receipt: <path>`,
 #      verify each receipt file exists and its 64-hex BLAKE3 stem matches `e2e_tier`,

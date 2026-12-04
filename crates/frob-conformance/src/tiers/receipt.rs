@@ -486,12 +486,12 @@ fn validate_receipt_invariants(r: &GauntletReceipt) -> Result<(), ReceiptError> 
             });
         }
         if let Some(red) = e.reduced
-            && red.count >= red.target
+            && (red.count == 0 || red.count >= red.target)
         {
             return Err(ReceiptError::InvalidField {
                 field: format!("entries[{}].reduced", e.id),
                 detail: format!(
-                    "reduced count {} must be < target {}",
+                    "reduced count {} must satisfy 0 < count < target {}",
                     red.count, red.target
                 ),
             });

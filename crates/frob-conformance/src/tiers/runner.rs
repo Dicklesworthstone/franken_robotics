@@ -17,7 +17,7 @@ use frob_core::registry::toml::{self, Value as TomlValue};
 use frob_core::stack::{BUILD_IDENTITY_MODE, BUILT_UNDER};
 use frob_core::testkit::{GateOutcome, GateReport, Threshold};
 
-use crate::gates_v0::GateRegistry;
+use crate::gates_v0::{GATES_PATH, GateRegistry};
 use crate::reasons::{HarnessReason, workspace_root as default_workspace_root};
 
 use super::receipt::{
@@ -101,6 +101,7 @@ impl RunOptions {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RunError {
     Selection(SelectError),
+    Registry(String),
     NoClaimOnNonReality {
         entry_id: String,
         gate_id: String,
@@ -113,6 +114,7 @@ impl fmt::Display for RunError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Selection(e) => write!(f, "{e}"),
+            Self::Registry(e) => write!(f, "failed to load `{GATES_PATH}`: {e}"),
             Self::NoClaimOnNonReality {
                 entry_id,
                 gate_id,
@@ -155,8 +157,15 @@ pub fn run_tier(table: &TierTable, opts: &RunOptions) -> Result<TierRunOutput, R
     let started = format_utc_rfc3339_ms(started_ms);
     let timer = Instant::now();
 
-    // Load registries/gates.toml (when present) to read each gate's claim kind and control list.
-    let gate_reg = GateRegistry::load(&opts.workspace_root).ok();
+    // Load registries/gates.toml when present on disk; fail closed if present but malformed.
+    let gate_reg = if opts.workspace_root.join(GATES_PATH).exists() {
+        Some(
+            GateRegistry::load(&opts.workspace_root)
+                .map_err(|e| RunError::Registry(e.to_string()))?,
+        )
+    } else {
+        None
+    };
 
     let mut receipt_entries: Vec<ReceiptEntry> = Vec::with_capacity(selected.entries.len());
     let mut counts = ReceiptCounts::default();
@@ -224,24 +233,36 @@ pub fn run_tier(table: &TierTable, opts: &RunOptions) -> Result<TierRunOutput, R
             }
         }
 
-        let (measured_rec, first_diff, det, synthetic) = match &outcome {
+        let (outcome_str, measured_rec, first_diff, det, synthetic) = match &outcome {
             Outcome::Pass {
                 measured,
                 determinism,
                 synthetic,
             } => {
-                counts.pass += 1;
-                (
-                    measured.as_ref().map(|m| ReceiptMeasured {
-                        name: m.name.clone(),
-                        value: m.value.clone(),
-                        unit: m.unit.clone(),
-                        threshold: m.threshold.clone(),
-                    }),
-                    None,
-                    *determinism,
-                    *synthetic,
-                )
+                let measured_failed = measured.as_ref().filter(|m| !m.met);
+                let rec = measured.as_ref().map(|m| ReceiptMeasured {
+                    name: m.name.clone(),
+                    value: m.value.clone(),
+                    unit: m.unit.clone(),
+                    threshold: m.threshold.clone(),
+                });
+                if let Some(m) = measured_failed {
+                    counts.fail += 1;
+                    has_failure = true;
+                    (
+                        "fail",
+                        rec,
+                        Some(format!(
+                            "measured {}={} {} failed threshold {}",
+                            m.name, m.value, m.unit, m.threshold
+                        )),
+                        *determinism,
+                        *synthetic,
+                    )
+                } else {
+                    counts.pass += 1;
+                    ("pass", rec, None, *determinism, *synthetic)
+                }
             }
             Outcome::Fail {
                 first_diff,
@@ -252,6 +273,7 @@ pub fn run_tier(table: &TierTable, opts: &RunOptions) -> Result<TierRunOutput, R
                 counts.fail += 1;
                 has_failure = true;
                 (
+                    "fail",
                     measured.as_ref().map(|m| ReceiptMeasured {
                         name: m.name.clone(),
                         value: m.value.clone(),
@@ -266,16 +288,22 @@ pub fn run_tier(table: &TierTable, opts: &RunOptions) -> Result<TierRunOutput, R
             Outcome::Refused { code, detail } => {
                 counts.refused += 1;
                 has_failure = true;
-                (None, Some(format!("{code}: {detail}")), None, false)
+                (
+                    "refused",
+                    None,
+                    Some(format!("{code}: {detail}")),
+                    None,
+                    false,
+                )
             }
             Outcome::Skipped { why } => {
                 counts.skipped += 1;
-                (None, Some(why.clone()), None, false)
+                ("skipped", None, Some(why.clone()), None, false)
             }
-            Outcome::NoClaim { reason } => (None, Some(reason.clone()), None, false),
+            Outcome::NoClaim { reason } => ("no-claim", None, Some(reason.clone()), None, false),
             Outcome::Obligation { reason } => {
                 counts.obligations += 1;
-                (None, Some(reason.clone()), None, false)
+                ("obligation", None, Some(reason.clone()), None, false)
             }
         };
 
@@ -322,7 +350,7 @@ pub fn run_tier(table: &TierTable, opts: &RunOptions) -> Result<TierRunOutput, R
         receipt_entries.push(ReceiptEntry {
             id: entry.id.to_owned(),
             site: entry.site,
-            outcome: outcome.as_str().to_owned(),
+            outcome: outcome_str.to_owned(),
             measured: measured_rec,
             first_diff,
             determinism: det,
@@ -509,7 +537,8 @@ pub fn tier_main(table: &TierTable) -> ExitCode {
             }
             a if a.starts_with("--format=")
                 || a.starts_with("--color=")
-                || a.starts_with("--test-threads=") =>
+                || a.starts_with("--test-threads=")
+                || a.starts_with("--logfile=") =>
             {
                 i += 1;
             }
@@ -547,15 +576,27 @@ pub fn tier_main(table: &TierTable) -> ExitCode {
             }
             "--receipts-dir" => {
                 use std::io::{self, Write};
-                let Some(val) = raw_args.get(i + 1) else {
-                    let _ = writeln!(io::stderr(), "tier_main: `--receipts-dir` requires a path");
+                let Some(val) = raw_args.get(i + 1).filter(|s| !s.trim().is_empty()) else {
+                    let _ = writeln!(
+                        io::stderr(),
+                        "tier_main: `--receipts-dir` requires a non-empty path"
+                    );
                     return ExitCode::from(101);
                 };
                 opts.receipts_dir = PathBuf::from(val);
                 i += 2;
             }
             a if a.starts_with("--receipts-dir=") => {
-                opts.receipts_dir = PathBuf::from(&a["--receipts-dir=".len()..]);
+                use std::io::{self, Write};
+                let val = &a["--receipts-dir=".len()..];
+                if val.trim().is_empty() {
+                    let _ = writeln!(
+                        io::stderr(),
+                        "tier_main: `--receipts-dir` requires a non-empty path"
+                    );
+                    return ExitCode::from(101);
+                }
+                opts.receipts_dir = PathBuf::from(val);
                 i += 1;
             }
             _ => {

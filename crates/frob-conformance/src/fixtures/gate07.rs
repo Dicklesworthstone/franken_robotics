@@ -1119,16 +1119,22 @@ pub fn verify_freeze(
             ),
         });
     }
-    if freeze.cards_dir == freeze.truths_dir
-        || freeze
-            .truths_dir
-            .starts_with(&format!("{}/", freeze.cards_dir))
+    let cards_norm = freeze.cards_dir.trim_end_matches('/');
+    let truths_norm = freeze.truths_dir.trim_end_matches('/');
+    let has_parent_ref = |p: &str| p.split('/').any(|seg| seg == "..");
+    if cards_norm.is_empty()
+        || truths_norm.is_empty()
+        || has_parent_ref(cards_norm)
+        || has_parent_ref(truths_norm)
+        || cards_norm == truths_norm
+        || truths_norm.starts_with(&format!("{cards_norm}/"))
+        || cards_norm.starts_with(&format!("{truths_norm}/"))
     {
         findings.push(FixtureFinding {
             code: "freeze.truth-isolation".to_owned(),
             subject: FREEZE_PATH.to_owned(),
             detail: format!(
-                "truths_dir `{}` must be outside cards_dir `{}`",
+                "truths_dir `{}` and cards_dir `{}` must be disjoint relative paths without `..`",
                 freeze.truths_dir, freeze.cards_dir
             ),
         });

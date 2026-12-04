@@ -16,8 +16,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use frob_conformance::compendium::rat::r;
 use frob_conformance::reasons::{HarnessReason, workspace_root};
 use frob_conformance::tiers::builtins::{
-    all_builtin_tables, check_level_series_exact, evaluate_docking_grid_exact,
-    run_docking_grid_host, run_level_series_host,
+    all_builtin_tables, check_level_series_exact, evaluate_docking_grid_exact, g4_table,
+    run_control_nc_0002, run_docking_grid_host, run_level_series_host,
 };
 use frob_conformance::tiers::{
     Budget, ControlRunOutcome, ControlSpec, Ctx, DeviceAvailability, Entry, FilterExtension,
@@ -27,6 +27,7 @@ use frob_conformance::tiers::{
 };
 use frob_core::id::hash_blob;
 use frob_core::stack::{BUILD_IDENTITY_MODE, BUILT_UNDER};
+use frob_core::testkit::CmpOp;
 
 static SCRATCH_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -1082,4 +1083,250 @@ controls = ["NC-0001", "NC-0002"]
     assert_eq!(out.receipt.controls[0].outcome, ControlRunOutcome::Caught);
     assert_eq!(out.receipt.controls[1].outcome, ControlRunOutcome::Stale);
     assert!(!out.has_failure);
+}
+
+fn run_unmet_measured(_ctx: &mut Ctx) -> Outcome {
+    Outcome::pass(Measured::bounded(
+        "max_err",
+        "2.0",
+        "rad",
+        CmpOp::Le,
+        "1.0",
+        false,
+    ))
+}
+
+#[test]
+fn unmet_measured_bound_downgrades_pass_to_fail_in_entries_and_counts() {
+    const ENTRIES: &[Entry] = &[Entry {
+        id: "law:unmet-bound@host",
+        tier: Tier::G0Laws,
+        site: Site::Host,
+        gates: &["GATE-GAUNT-01"],
+        controls: &["NC-0001"],
+        milestone: Milestone::M0,
+        budget: Budget::DEFAULT,
+        target_count: None,
+        run: run_unmet_measured,
+    }];
+    let table = TierTable::new(Tier::G0Laws, ENTRIES)
+        .expect("table valid")
+        .with_controls(&[ControlSpec {
+            id: "NC-0001",
+            gate: "GATE-GAUNT-01",
+            run: ctrl_caught,
+        }]);
+    let ws = scratch_dir("unmet-measured");
+    write_scratch_gates(
+        &ws,
+        r#"schema = "frob.gates/1"
+
+[[gate]]
+id = "GATE-GAUNT-01"
+claim = "known-answer"
+claim_id = "INV-GAUNT-02"
+section = "38.15"
+threshold = "max_err <= 1.0"
+milestone = "M0"
+tier = ["G0:host"]
+controls = ["NC-0001"]
+"#,
+    );
+    let out = run_tier(
+        &table,
+        &RunOptions::for_scratch(ws.clone(), ws.join("receipts")),
+    )
+    .expect("run completes");
+    assert_eq!(out.receipt.entries[0].outcome, "fail");
+    assert!(
+        out.receipt.entries[0]
+            .first_diff
+            .as_deref()
+            .is_some_and(|d| d.contains("max_err") && d.contains("failed threshold")),
+        "unmet measurement must synthesize first_diff: {:?}",
+        out.receipt.entries[0].first_diff
+    );
+    assert_eq!(out.receipt.counts.pass, 0);
+    assert_eq!(out.receipt.counts.fail, 1);
+    assert_eq!(out.receipt.gates[0].line, "fail");
+    assert!(out.has_failure);
+}
+
+#[test]
+fn corrupt_gates_registry_fails_closed() {
+    let table = sample_table();
+    let ws = scratch_dir("corrupt-gates");
+    write_scratch_gates(&ws, "this is not valid toml [[[\n");
+    let mut opts = RunOptions::for_scratch(ws.clone(), ws.join("receipts"));
+    opts.filter = Some("law:level-series@host".to_owned());
+    let err = run_tier(&table, &opts).expect_err("corrupt registries/gates.toml must fail closed");
+    assert!(
+        matches!(err, RunError::Registry(_)),
+        "expected RunError::Registry, got {err:?}"
+    );
+}
+
+#[test]
+fn extra_args_rejected_on_core_filters_and_unknown_g4_flags() {
+    let table = sample_table();
+    let ws = scratch_dir("extra-args");
+
+    // 1. Core gate filter with trailing typo arg must fail closed.
+    let mut opts_core = RunOptions::for_scratch(ws.clone(), ws.join("r1"));
+    opts_core.filter = Some("GATE-GAUNT-01".to_owned());
+    opts_core.extra_args = vec!["--counts".to_owned(), "10".to_owned()];
+    let err_core =
+        select_entries(&table, &opts_core).expect_err("core filter must reject extra_args");
+    assert!(
+        matches!(err_core, SelectError::InvalidFilter { .. }),
+        "expected InvalidFilter, got {err_core:?}"
+    );
+
+    // 2. Unfiltered milestone run with unexpected extra_args must fail closed.
+    let mut opts_none = RunOptions::for_scratch(ws.clone(), ws.join("r2"));
+    opts_none.extra_args = vec!["--bogus".to_owned()];
+    let err_none =
+        select_entries(&table, &opts_none).expect_err("default milestone must reject extra_args");
+    assert!(
+        matches!(err_none, SelectError::InvalidFilter { .. }),
+        "expected InvalidFilter, got {err_none:?}"
+    );
+
+    // 3. G4 family extension rejects unknown extra flags instead of ignoring them.
+    let g4 = g4_table().expect("g4 table");
+    let mut opts_g4 = RunOptions::for_scratch(ws.clone(), ws.join("r3"));
+    opts_g4.filter = Some("receipt-tamper@host".to_owned());
+    opts_g4.extra_args = vec!["--counts".to_owned(), "8".to_owned()];
+    let err_g4 = select_entries(&g4, &opts_g4).expect_err("G4 extension must reject unknown flags");
+    assert!(
+        matches!(err_g4, SelectError::ExtensionError { ref detail, .. } if detail.contains("--counts")),
+        "expected ExtensionError naming --counts, got {err_g4:?}"
+    );
+}
+
+fn dummy_ext(
+    _arg: &str,
+    _extra: &[String],
+    _table: &TierTable,
+) -> Result<FilterResolution, String> {
+    Ok(FilterResolution {
+        entry_ids: Vec::new(),
+        count_override: None,
+    })
+}
+
+#[test]
+fn duplicate_extension_name_or_fallback_prefix_rejected() {
+    let base = TierTable::new(Tier::G0Laws, &[]).expect("empty table");
+    let dup_fallback = base.clone().with_extensions(&[
+        FilterExtension {
+            name: "fb-1",
+            prefix: "",
+            resolve: dummy_ext,
+        },
+        FilterExtension {
+            name: "fb-2",
+            prefix: "",
+            resolve: dummy_ext,
+        },
+    ]);
+    assert_eq!(
+        dup_fallback.expect_err("two fallback extensions must fail"),
+        TableError::DuplicateExtensionPrefix {
+            prefix: String::new(),
+        }
+    );
+
+    let dup_name = base.with_extensions(&[
+        FilterExtension {
+            name: "same-name",
+            prefix: "a:",
+            resolve: dummy_ext,
+        },
+        FilterExtension {
+            name: "same-name",
+            prefix: "b:",
+            resolve: dummy_ext,
+        },
+    ]);
+    assert_eq!(
+        dup_name.expect_err("duplicate extension name must fail"),
+        TableError::DuplicateExtensionName {
+            name: "same-name".to_owned(),
+        }
+    );
+}
+
+#[test]
+fn reduced_count_zero_rejected_by_receipt_canonicalizer() {
+    let table = sample_table();
+    let ws = scratch_dir("reduced-zero");
+    let mut opts = RunOptions::for_scratch(workspace_root(), ws.join("receipts"));
+    opts.filter = Some("law:level-series@host".to_owned());
+    let mut receipt = run_tier(&table, &opts).expect("baseline run").receipt;
+    receipt.entries[0].reduced = Some(ReducedCount {
+        count: 0,
+        target: 100,
+    });
+    let err = receipt
+        .to_canonical_bytes()
+        .expect_err("reduced count 0 must be rejected");
+    assert!(
+        matches!(err, ReceiptError::InvalidField { ref field, .. } if field.ends_with(".reduced")),
+        "expected InvalidField(*.reduced), got {err:?}"
+    );
+}
+
+#[test]
+fn nc_0002_runs_real_controls_validator_against_fixture() {
+    let mut ctx = Ctx {
+        seed: 0,
+        tier: Tier::G2Parity,
+        site: Site::Host,
+        milestone: Milestone::M0,
+        workspace_root: workspace_root(),
+        requested_count: None,
+        target_count: None,
+    };
+    assert_eq!(
+        run_control_nc_0002(&mut ctx),
+        ControlRunOutcome::Caught,
+        "NC-0002 must catch missing fixture header via controls::validate on live repo"
+    );
+
+    // Negative check: if the referenced fixture file actually exists with a valid
+    // `# synthetic` header inside a scratch workspace, controls::validate finds no
+    // FixtureMissing and NC-0002 honestly reports Missed (proving it is not hardcoded).
+    let ws = scratch_dir("nc0002-positive-override");
+    write_file(
+        &ws.join("fixtures/gauntlet/v0_missing_fixture_header.toml"),
+        r#"# synthetic
+schema = "frob.gauntlet.controls/1"
+
+[[control]]
+id = "NC-0002"
+seed = "GATE-GAUNT-05"
+gate = ["GATE-GAUNT-05"]
+kind = "planted-input"
+target = "frob-conformance::controls::validate"
+defect = "planted fixture path with missing file / header on an active gate"
+expect = "controls validator fails with fixture-missing"
+fixture = "fixtures/gauntlet/present_valid_header.toml"
+due = "M0"
+state = "runnable"
+"#,
+    );
+    write_file(
+        &ws.join("fixtures/gauntlet/present_valid_header.toml"),
+        "# synthetic\nvalue = 1\n",
+    );
+    let mut ctx_present = Ctx {
+        workspace_root: ws,
+        ..ctx
+    };
+    assert_eq!(
+        run_control_nc_0002(&mut ctx_present),
+        ControlRunOutcome::Missed,
+        "when fixture exists with valid header, real controls::validate must report Missed"
+    );
 }

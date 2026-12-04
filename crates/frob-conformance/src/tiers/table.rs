@@ -36,6 +36,9 @@ pub enum TableError {
     DuplicateExtensionPrefix {
         prefix: String,
     },
+    DuplicateExtensionName {
+        name: String,
+    },
 }
 
 impl fmt::Display for TableError {
@@ -71,6 +74,9 @@ impl fmt::Display for TableError {
             ),
             Self::DuplicateExtensionPrefix { prefix } => {
                 write!(f, "duplicate filter extension prefix `{prefix}`")
+            }
+            Self::DuplicateExtensionName { name } => {
+                write!(f, "duplicate filter extension name `{name}`")
             }
         }
     }
@@ -130,8 +136,14 @@ impl TierTable {
     /// e.g. `battery:<name>` on `g1_known_answers` or `<family>[@<site>]` on `g4_chaos`.
     pub fn with_extensions(mut self, extensions: &[FilterExtension]) -> Result<Self, TableError> {
         let mut prefixes: BTreeSet<&str> = self.extensions.iter().map(|e| e.prefix).collect();
+        let mut names: BTreeSet<&str> = self.extensions.iter().map(|e| e.name).collect();
         for ext in extensions {
-            if !ext.prefix.is_empty() && !prefixes.insert(ext.prefix) {
+            if !names.insert(ext.name) {
+                return Err(TableError::DuplicateExtensionName {
+                    name: ext.name.to_owned(),
+                });
+            }
+            if !prefixes.insert(ext.prefix) {
                 return Err(TableError::DuplicateExtensionPrefix {
                     prefix: ext.prefix.to_owned(),
                 });

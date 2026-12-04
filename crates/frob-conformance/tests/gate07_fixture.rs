@@ -661,7 +661,7 @@ fn verify_freeze_rejects_nested_cards_inside_truths_and_parent_traversal() {
     );
 
     // 2. Parent traversal `..` in truths_dir must fail freeze.truth-isolation.
-    let mut traversal = base_freeze;
+    let mut traversal = base_freeze.clone();
     traversal.truths_dir =
         "crates/frob-conformance/tests/fixtures/gate07/cards/../sealed_truths".to_owned();
     let traversal_findings = verify_freeze(&root, &traversal, &cards, &truths);
@@ -670,5 +670,37 @@ fn verify_freeze_rejects_nested_cards_inside_truths_and_parent_traversal() {
             .iter()
             .any(|f| f.code == "freeze.truth-isolation"),
         "`..` segment in truths_dir must fail freeze.truth-isolation, got {traversal_findings:?}"
+    );
+
+    // 3. `./` and repeated-slash aliasing of the same directory must fail freeze.truth-isolation.
+    let mut aliased = base_freeze.clone();
+    aliased.truths_dir = format!("./{}", aliased.cards_dir.replace('/', "//"));
+    let aliased_findings = verify_freeze(&root, &aliased, &cards, &truths);
+    assert!(
+        aliased_findings
+            .iter()
+            .any(|f| f.code == "freeze.truth-isolation"),
+        "dot-slash / double-slash alias of cards_dir must fail freeze.truth-isolation, got {aliased_findings:?}"
+    );
+
+    // 4. Absolute cards_dir or unsafe `entry.path` (`..` / absolute) must fail closed.
+    let mut abs_dir = base_freeze.clone();
+    abs_dir.cards_dir = "/tmp/cards".to_owned();
+    let abs_findings = verify_freeze(&root, &abs_dir, &cards, &truths);
+    assert!(
+        abs_findings
+            .iter()
+            .any(|f| f.code == "freeze.truth-isolation"),
+        "absolute cards_dir must fail freeze.truth-isolation, got {abs_findings:?}"
+    );
+
+    let mut unsafe_entry = base_freeze;
+    unsafe_entry.digests[0].path = "../outside.md".to_owned();
+    let entry_findings = verify_freeze(&root, &unsafe_entry, &cards, &truths);
+    assert!(
+        entry_findings
+            .iter()
+            .any(|f| f.code == "freeze.unsafe-path"),
+        "entry.path with `..` must fail freeze.unsafe-path, got {entry_findings:?}"
     );
 }

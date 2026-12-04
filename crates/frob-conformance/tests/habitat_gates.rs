@@ -296,6 +296,13 @@ fn due_row_without_record_fails() {
             .any(|f| f.id == "GATE-HAB-16" && f.code == "past-due-without-record"),
         "at milestone clock M3, GATE-HAB-16 (M2 part still not-run) must fail"
     );
+    assert!(
+        rep.findings
+            .iter()
+            .any(|f| f.id == "KILL-POOL" && f.code == "past-due-without-record"),
+        "at milestone clock M3, KILL-POOL (decided at M2 with no decision) must fail, got {:?}",
+        rep.findings
+    );
 
     // A `killed` part naming only `kill_gate` without `fallback` (and empty `detail`) must fail.
     let mut partial_kill_reg = reg;

@@ -1102,6 +1102,31 @@ pub fn load_freeze(repo_root: &Path) -> Result<FreezeManifest, String> {
 /// Verify that `gate07.freeze.json` lists exactly 20 digests (10 cards + 10 truths),
 /// keeps truths outside the cards directory, and matches every file on disk byte-for-byte.
 #[must_use]
+fn normalize_rel_components(raw: &str) -> Option<Vec<&str>> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.starts_with('/')
+        || trimmed.starts_with('\\')
+        || trimmed.contains(':')
+    {
+        return None;
+    }
+    let mut segs = Vec::new();
+    for seg in trimmed.split(['/', '\\']) {
+        if seg.is_empty() || seg == "." {
+            continue;
+        }
+        if seg == ".." {
+            return None;
+        }
+        segs.push(seg);
+    }
+    if segs.is_empty() {
+        return None;
+    }
+    Some(segs)
+}
+
 pub fn verify_freeze(
     repo_root: &Path,
     freeze: &FreezeManifest,
@@ -1119,17 +1144,13 @@ pub fn verify_freeze(
             ),
         });
     }
-    let cards_norm = freeze.cards_dir.trim_end_matches('/');
-    let truths_norm = freeze.truths_dir.trim_end_matches('/');
-    let has_parent_ref = |p: &str| p.split('/').any(|seg| seg == "..");
-    if cards_norm.is_empty()
-        || truths_norm.is_empty()
-        || has_parent_ref(cards_norm)
-        || has_parent_ref(truths_norm)
-        || cards_norm == truths_norm
-        || truths_norm.starts_with(&format!("{cards_norm}/"))
-        || cards_norm.starts_with(&format!("{truths_norm}/"))
-    {
+    let cards_segs = normalize_rel_components(&freeze.cards_dir);
+    let truths_segs = normalize_rel_components(&freeze.truths_dir);
+    let dirs_disjoint = match (cards_segs.as_deref(), truths_segs.as_deref()) {
+        (Some(c), Some(t)) => !t.starts_with(c) && !c.starts_with(t),
+        _ => false,
+    };
+    if !dirs_disjoint {
         findings.push(FixtureFinding {
             code: "freeze.truth-isolation".to_owned(),
             subject: FREEZE_PATH.to_owned(),
@@ -1172,6 +1193,17 @@ pub fn verify_freeze(
                 code: "freeze.duplicate".to_owned(),
                 subject: entry.path.clone(),
                 detail: format!("duplicate freeze entry for ({}, {})", entry.id, entry.kind),
+            });
+            continue;
+        }
+        if normalize_rel_components(&entry.path).is_none() {
+            findings.push(FixtureFinding {
+                code: "freeze.unsafe-path".to_owned(),
+                subject: entry.path.clone(),
+                detail: format!(
+                    "frozen entry path `{}` must be a clean relative path without `..`",
+                    entry.path
+                ),
             });
             continue;
         }

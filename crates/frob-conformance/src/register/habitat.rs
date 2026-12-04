@@ -1013,10 +1013,26 @@ pub fn check_habitat_gates(
             });
         }
 
-        // Clause (e): once a kill gate carries a decision entry, its ADR must exist on disk.
+        // Clause (c) & (e): past-due undecided kill gates fail; once decided, ADR must exist on disk.
         let mut kill_statuses = Vec::new();
         if row.kill.decisions.is_empty() {
             kill_statuses.push(format!("{}:not-decided", kspec.decided));
+            if let Some(clock) = options.milestone_clock
+                && let Some(dec_ms) = MilestoneId::parse(kspec.decided)
+                && dec_ms < clock
+            {
+                findings.push(HabitatFinding {
+                    clause: "c".to_owned(),
+                    id: kspec.id.to_owned(),
+                    code: "past-due-without-record".to_owned(),
+                    detail: format!(
+                        "`{}` (decided at {}) has no decision record at milestone clock {}",
+                        kspec.id,
+                        kspec.decided,
+                        clock.as_str()
+                    ),
+                });
+            }
         } else {
             for (didx, dec) in row.kill.decisions.iter().enumerate() {
                 let exit_label = dec

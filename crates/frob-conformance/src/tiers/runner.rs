@@ -427,9 +427,9 @@ pub fn run_tier(table: &TierTable, opts: &RunOptions) -> Result<TierRunOutput, R
             report = report.measured("entry_status", "1", "pass", Threshold::eq("1"));
         }
 
-        if acc.skipped_or_obligation && !acc.failed {
-            // A skipped site or obligation is never eligible for `pass`. Feed only
-            // missed/stale controls (so a missed control still yields `fail`), and
+        if (acc.skipped_or_obligation || acc.no_claim_reason.is_some()) && !acc.failed {
+            // A skipped site, obligation, or partial NoClaim is never eligible for `pass`.
+            // Feed only missed/stale controls (so a missed control still yields `fail`), and
             // withhold caught controls so `GateReport` emits `not-eligible`.
             for (cid, co) in &gate_ctrl_results {
                 if matches!(co, ControlRunOutcome::Missed | ControlRunOutcome::Stale)

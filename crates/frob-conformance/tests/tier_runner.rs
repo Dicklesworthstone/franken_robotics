@@ -1330,3 +1330,67 @@ state = "runnable"
         "when fixture exists with valid header, real controls::validate must report Missed"
     );
 }
+
+#[test]
+fn mixed_no_claim_and_pass_on_reality_gate_is_not_eligible() {
+    const MIXED_ENTRIES: &[Entry] = &[
+        Entry {
+            id: "par:reality-mixed@host",
+            tier: Tier::G2Parity,
+            site: Site::Host,
+            gates: &["GATE-REAL-01"],
+            controls: &["NC-0001"],
+            milestone: Milestone::M0,
+            budget: Budget::DEFAULT,
+            target_count: None,
+            run: run_level_series_host,
+        },
+        Entry {
+            id: "par:reality-mixed@referee",
+            tier: Tier::G2Parity,
+            site: Site::Referee,
+            gates: &["GATE-REAL-01"],
+            controls: &["NC-0001"],
+            milestone: Milestone::M0,
+            budget: Budget::DEFAULT,
+            target_count: None,
+            run: no_claim_entry,
+        },
+    ];
+    let ws = scratch_dir("mixed-no-claim");
+    write_scratch_gates(
+        &ws,
+        r#"schema = "frob.gates/1"
+
+[[gate]]
+id = "GATE-REAL-01"
+claim = "reality"
+claim_id = "GATE-REAL-01"
+section = "38.2"
+threshold = "calibrated reality dataset"
+milestone = "M0"
+tier = ["G2:host", "G2:referee"]
+controls = ["NC-0001"]
+"#,
+    );
+    let table = TierTable::new(Tier::G2Parity, MIXED_ENTRIES)
+        .expect("mixed table")
+        .with_controls(&[ControlSpec {
+            id: "NC-0001",
+            gate: "GATE-REAL-01",
+            run: ctrl_caught,
+        }]);
+    let out = run_tier(
+        &table,
+        &RunOptions::for_scratch(ws.clone(), ws.join("receipts")),
+    )
+    .expect("mixed reality run completes");
+    assert_eq!(out.receipt.entries.len(), 2);
+    assert_eq!(out.receipt.entries[0].outcome, "pass");
+    assert_eq!(out.receipt.entries[1].outcome, "no-claim");
+    assert_eq!(
+        out.receipt.gates[0].line, "not-eligible",
+        "partial NoClaim on a reality gate must never yield pass"
+    );
+    assert!(!out.has_failure);
+}

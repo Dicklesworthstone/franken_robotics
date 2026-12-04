@@ -476,6 +476,102 @@ training and held-out groups before using this API. Held-out re-probing,
 token-level checks, nuisance specificity, lawful-target calibration,
 uncertainty, self-repair and causal-use verdicts remain separate work.
 
+### Prepare authenticated factor files
+
+`nexar_wm_fit.py` connects that numerical API to the existing experiment and
+campaign commands. Supply an input manifest with the raw pooled activation
+matrix, targets, one group identifier per row, and a frozen group split:
+
+```json
+{
+  "schema": "frob.wm.intervention-fit-inputs/1",
+  "tap": "encoder.block",
+  "latents": {"path": "pooled-latents.npy", "blake3": "<64-character digest>"},
+  "targets": {"path": "speed-targets.npy", "blake3": "<64-character digest>"},
+  "groups": ["drive_a", "drive_a", "drive_b", "drive_b", "drive_c", "drive_c"],
+  "split": {"train": ["drive_a", "drive_b"], "heldout": ["drive_c"]}
+}
+```
+
+Relative paths resolve beside the manifest. Compute each digest from the
+exact NPY file using `hash_file` in `scripts.workers.nexar_wm_client`; replace
+the example placeholders with those digests. Activations must have shape
+`(N, D)` and targets `(N,)` or `(N, K)`. Little-endian float32 and float64,
+including Fortran-order NPY arrays, are supported; object arrays, non-finite
+values, trailing data and unsupported layouts refuse.
+
+Train and held-out groups must be nonempty, disjoint, and cover every observed
+group exactly once, with no absent group in either list. A group may have
+many rows, and rows need not be contiguous. At least four rows must belong
+to training groups. The command validates the split before opening arrays,
+authenticates their contents, then passes **only training rows** to the fitter.
+Changing held-out activations or labels cannot change the fitted arrays.
+Select the regularization and rank tolerance before inspecting held-out
+effects; this command does not choose them using validation data.
+
+For example:
+
+```sh
+sh scripts/lib/envelope.sh disk-preflight /tmp 1 &&
+sh scripts/lib/envelope.sh run --mem-gib 4 --cores 2 --wall-s 330 -- \
+  env OPENBLAS_NUM_THREADS=2 OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 \
+  python3 scripts/workers/nexar_wm_fit.py \
+    --manifest /path/to/fit-inputs.json --method leace \
+    --ridge-alpha 1e-6 --random-controls 16 --seed 42 \
+    --mark private:partner --out-dir /tmp/speed-factors
+```
+
+The new output directory contains `u.npy`, `v.npy`, `anchor.npy` (the raw
+training mean), normalization/readout arrays, and one U/V pair per random
+control. With controls enabled, `control-arms.json` is directly consumable
+by `nexar_wm_interventions.py --control-arms`. Zero controls omit that file.
+`fit.json`, schema `frob.wm.intervention-fit/1`, records the input and output
+digests, selected training and held-out rows/groups, fit settings, tap,
+normalization, numerical diagnostics, and the artifact inventory.
+
+Use those files in an existing experiment:
+
+```sh
+python3 scripts/workers/nexar_wm_interventions.py \
+  --model-dir /path/to/admitted-checkpoint \
+  --frames-npy /path/to/heldout-window.npy \
+  --u /tmp/speed-factors/u.npy --v /tmp/speed-factors/v.npy \
+  --anchor /tmp/speed-factors/anchor.npy \
+  --control-arms /tmp/speed-factors/control-arms.json \
+  --tap encoder.block --mark private:partner \
+  --out-dir /tmp/speed-erasure-observations
+```
+
+Apply the experiment's enclosing machine envelope described below. For
+interchange, prepare with `--method interchange` and replace `--anchor` with
+`--source-frames-npy` pointing to another held-out window. Campaigns use the
+same U/V and control manifest, with each case selecting its held-out frames
+and source or training-mean anchor.
+
+Optional manifest fields `tap_selection` (`output_path` and/or `invocation`)
+and `model_weight_id` record caller declarations. They do not attest how the
+activations were obtained or establish the checkpoint's identity. Match the
+declared tap and selectors to the checkpoint used for measurement. Group
+labels likewise do not independently establish that two drives are unrelated;
+the report explicitly distinguishes checked split membership from provenance.
+
+Every generated array, control manifest and report receives a mark sidecar.
+Restrictions join both adjacent input-sidecar conventions and the manifest's
+sidecars; a public declaration cannot remove inherited private namespaces or
+licences. Input identities and lineage are checked again before publication.
+Changed inputs, invalid fits, exhausted budgets and existing output directories
+refuse without publishing a successful `fit.json`.
+
+The input manifest and arrays share a 512 MiB default byte budget, configurable
+with `--input-quota-bytes`; each individual NPY retains the client's
+256 MiB cap. Input mark sidecars have their existing separate metadata bounds.
+All generated files, including JSON and mark sidecars, share a 512 MiB default
+budget (`--output-quota-bytes`). Both quota settings accept up to 16 GiB without
+loosening the per-array bounds. Numerical dimensions have the tighter limits
+listed above. `--wall-time-s` defaults to 300 seconds, with checks between
+operations; the enclosing envelope bounds time spent inside a numerical
+operation. This preparation command emits no held-out score or causal verdict.
+
 ## Checkpoint intervention experiments
 
 `nexar_wm_interventions.py` runs a paired intervention experiment through the

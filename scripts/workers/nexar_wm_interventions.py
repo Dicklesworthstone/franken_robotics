@@ -133,7 +133,7 @@ def _mark_set(value):
     return set(value)
 
 
-def _lineage(scope, paths, model_dir):
+def _lineage(scope, paths, model_dir=None):
     if scope in ("public", "synthetic"):
         namespaces = set()
     elif isinstance(scope, str) and scope.startswith("private:") and _ATOM.fullmatch(scope[8:]):
@@ -174,9 +174,10 @@ def _lineage(scope, paths, model_dir):
         path = Path(path)
         for sidecar in (Path(str(path) + ".mark.json"), path.with_suffix(".mark.json")):
             read_mark(sidecar, role)
-    read_mark(model_dir / "model.mark.json", "checkpoint")
-    license_path = model_dir / "model_license.toml"
-    if os.path.lexists(license_path):
+    if model_dir is not None:
+        read_mark(model_dir / "model.mark.json", "checkpoint")
+    license_path = model_dir / "model_license.toml" if model_dir is not None else None
+    if license_path is not None and os.path.lexists(license_path):
         payload = _metadata_bytes(license_path)
         try:
             license_doc = tomllib.loads(payload.decode("utf-8"))

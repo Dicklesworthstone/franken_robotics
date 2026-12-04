@@ -1,0 +1,33 @@
+# Frozen CI render-set family grid for UWM-12 (`2 clips x 16 frames` per base family
+# at 256x144, plus an infeasible high-g turn logged rather than planned, plus
+# single-factor physics and nuisance minimal pairs).
+# Decimal fields are quoted strings per frob_core::registry::toml.
+
+schema = "frob.wm.renderset.families/1"
+frames_per_clip = 16
+
+# 1. cruise: 2 base clips (+ physics speed_scale pair + 4 nuisance pairs).
+cruise_speeds_mps = ["10.0", "20.0"]
+
+# 2. turn: L = 2.70 m, delta = 5 deg -> KA-266 R = 30.861141 m.
+#    v = 5, 10 m/s are feasible (|a_y| <= 0.9*g = 8.825985 m/s^2);
+#    v = 20 m/s yields |a_y| = 12.961 m/s^2 > 0.9*g and is logged as infeasible.
+turn_speeds_mps = ["5.0", "10.0", "20.0"]
+turn_steer_deg = ["5.0"]
+
+# 3. brake: v0 = 20 m/s at -5 m/s^2 hits the UWM-12 closed form (40.0 m, 4.0 s);
+#    -8 m/s^2 gives the second clip (+ physics brake_ax pair).
+brake_v0_mps = ["20.0"]
+brake_ax_mps2 = ["-5.0", "-8.0"]
+
+# 4. hazard: v = 15 m/s, TTC = 2.0 s.
+#    u = 0.0 m/s -> collinear stationary car 30.0 m ahead (TTC = 2.0 s exact);
+#    u = 2.0 m/s -> perpendicular crossing pedestrian (TTC = 2.0 s exact) (+ physics ttc pair).
+hazard_speeds_mps = ["15.0"]
+hazard_ttcs_s = ["2.0"]
+hazard_actor_speeds_mps = ["0.0", "2.0"]
+hazard_actor_radius_m = "0.5"
+
+# 5. static: speeds (5.0, 10.0) m/s provide the (v, 2v) pose-identity pair:
+#    frame k at 2v = 10 m/s has exact f64 pose equality with frame 2k at v = 5 m/s.
+static_speeds_mps = ["5.0", "10.0"]

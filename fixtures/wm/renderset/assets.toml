@@ -1,0 +1,37 @@
+# Frozen asset licence registry for UWM-12 offline render-set procedural kit.
+# Every asset carries an explicit SPDX licence record; import joins all admitted
+# licences into the set's DatasetScope::Synthetic WmMark (`UWM-12` §5).
+
+schema = "frob.wm.renderset.assets/1"
+
+[[asset]]
+asset_id = "kit-road-plane"
+kind = "procedural-mesh"
+licence_id = "MIT"
+licence_admitted = true
+source = "franken_robotics/fixtures/wm/renderset/kit"
+notes = "Procedural flat road plane geometry generated in code."
+
+[[asset]]
+asset_id = "kit-lane-markings"
+kind = "procedural-texture"
+licence_id = "CC-BY-4.0"
+licence_admitted = true
+source = "franken_robotics/fixtures/wm/renderset/kit"
+notes = "Procedural lane-marking dashed stripe pattern."
+
+[[asset]]
+asset_id = "kit-box-car"
+kind = "procedural-mesh"
+licence_id = "MIT"
+licence_admitted = true
+source = "franken_robotics/fixtures/wm/renderset/kit"
+notes = "Procedural bounding-box vehicle actor."
+
+[[asset]]
+asset_id = "kit-capsule-pedestrian"
+kind = "procedural-mesh"
+licence_id = "MIT"
+licence_admitted = true
+source = "franken_robotics/fixtures/wm/renderset/kit"
+notes = "Procedural capsule pedestrian actor."

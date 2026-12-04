@@ -1,0 +1,17 @@
+# Frozen camera & target-model input window for UWM-12 offline render sets.
+# Decimal fields are quoted strings per frob_core::registry::toml (no TOML floats).
+# Input facts (width, height, fps_num, fps_den, num_frames, frame_stride) match
+# the target world-model manifest window (`UWM-01` / `UWM-12` §Scope).
+
+schema = "frob.wm.renderset.camera/1"
+wheelbase_m = "2.70"
+ego_width_m = "1.85"
+corridor_margin_m = "0.25"
+fov_deg = "70.0"
+mount_pose_m = ["1.20", "0.0", "1.35"]
+width = 256
+height = 144
+fps_num = 8
+fps_den = 1
+num_frames = 16
+frame_stride = 1

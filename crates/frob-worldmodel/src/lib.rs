@@ -80,9 +80,9 @@ pub use renderset::{
     compute_renderset_digest, decode_rawframe_bounded, decode_rawframe_sequence,
     degrade_clip_to_npy, degrade_frame_f64, dynamic_ego_labels_from_transcript, encode_rawframe,
     exact_arc_length, hazard_ttc_closed_form, import_renderset, import_renderset_from_dir,
-    load_camera_config, load_degrade_config, load_families_config, parse_camera_toml,
-    parse_degrade_toml, parse_families_toml, plan_renderset, turn_radius_ka266,
-    validate_brown_conrady_monotone, write_plan_to_dir,
+    load_assets_config, load_camera_config, load_degrade_config, load_families_config,
+    parse_assets_toml, parse_camera_toml, parse_degrade_toml, parse_families_toml, plan_renderset,
+    turn_radius_ka266, validate_brown_conrady_monotone, write_plan_to_dir,
 };
 pub use scenarios::{
     ScenarioAuditResult, StressScenario, evaluate_scenario, evaluate_suite, load_scenario_suite,

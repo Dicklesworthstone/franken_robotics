@@ -2875,6 +2875,12 @@ fn export_audit(
             seed,
         )
         .map_err(wm_fault)?;
+        if !(ci.delta_r2.is_finite() && ci.ci95_low.is_finite() && ci.ci95_high.is_finite()) {
+            return Err(bad_arg(
+                "audit",
+                "paired_bootstrap_data produced non-finite delta_r2 or CI",
+            ));
+        }
         opts.controls.insert(
             "paired_bootstrap_delta_r2".to_owned(),
             format!(
@@ -2964,6 +2970,16 @@ fn export_audit(
             .iter()
             .find(|e| e.layer_name == sel.chosen_layer);
         let sim_ci = chosen_entry.map_or((0.0, 0.0), |e| e.simultaneous_ci95);
+        if !(sel.chosen_val_r2.is_finite()
+            && sel.chosen_test_delta_r2.is_finite()
+            && sim_ci.0.is_finite()
+            && sim_ci.1.is_finite())
+        {
+            return Err(bad_arg(
+                "audit",
+                "layer_selection_data produced non-finite R^2 or simultaneous CI",
+            ));
+        }
         opts.controls.insert(
             "validated_layer_selection".to_owned(),
             format!(
@@ -3041,7 +3057,14 @@ fn render_set(
         let families = load_families_config(families_path).map_err(wm_fault)?;
         let camera = load_camera_config(camera_path).map_err(wm_fault)?;
         let plan = plan_renderset(&families, &camera, seed).map_err(wm_fault)?;
-        if let Some(out_dir) = req.args.get("out").and_then(Tree::as_str) {
+        let out_dir = match req.args.get("out") {
+            None | Some(Tree::Null) => None,
+            Some(v) => Some(
+                v.as_str()
+                    .ok_or_else(|| bad_arg("out", "expected path string"))?,
+            ),
+        };
+        if let Some(out_dir) = out_dir {
             write_plan_to_dir(&plan, out_dir).map_err(wm_fault)?;
         }
         let body = object([
@@ -3072,11 +3095,13 @@ fn render_set(
             .get("out")
             .and_then(Tree::as_str)
             .ok_or_else(|| bad_arg("out", "mode=import requires --out <dir>"))?;
-        let degrade_path = req
-            .args
-            .get("degrade")
-            .and_then(Tree::as_str)
-            .map(Path::new);
+        let degrade_path = match req.args.get("degrade") {
+            None | Some(Tree::Null) => None,
+            Some(v) => Some(Path::new(
+                v.as_str()
+                    .ok_or_else(|| bad_arg("degrade", "expected path string"))?,
+            )),
+        };
         let seed_override = match req.args.get("seed") {
             None | Some(Tree::Null) => None,
             Some(node) => {
@@ -3137,6 +3162,9 @@ fn render_set(
             .as_array()
             .ok_or_else(|| bad_arg("set", "`frames` must be a JSON array"))?;
         for item in arr {
+            if item.as_object().is_none() {
+                return Err(bad_arg("set", "`frames[*]` entries must be JSON objects"));
+            }
             let frame_index = match item.get("frame_index") {
                 None | Some(Tree::Null) => usize::MAX,
                 Some(v) => v
@@ -3207,6 +3235,9 @@ fn render_set(
             .as_array()
             .ok_or_else(|| bad_arg("set", "`assets` must be a JSON array"))?;
         for item in arr {
+            if item.as_object().is_none() {
+                return Err(bad_arg("set", "`assets[*]` entries must be JSON objects"));
+            }
             let asset_id = match item.get("asset_id") {
                 None | Some(Tree::Null) => String::new(),
                 Some(v) => v

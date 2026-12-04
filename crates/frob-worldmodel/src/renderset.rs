@@ -1980,13 +1980,14 @@ pub fn import_renderset(
         });
     }
 
-    let mut flat_frames: Vec<RenderFrameLabel> = Vec::with_capacity(req.plan.total_frames);
-    let mut degraded_clips: Vec<(String, Vec<u8>)> = Vec::with_capacity(req.plan.clips.len());
-    let mut running_idx = 0usize;
-    let mut running_ts_base = 0u64;
-
+    // Ordered preflight checks across all clips BEFORE heavy per-pixel degradation
+    // (`UWM-12` §6 check order: frame-count -> label-misaligned -> missing-identity ->
+    // asset-licence -> [digest-mismatch in check_renderset] -> pair-noise-floor).
+    let mut ordered_inputs: Vec<(&PlannedClip, &ImportedClipInput)> =
+        Vec::with_capacity(req.plan.clips.len());
+    // 1. frame-count (clip presence, frame counts, subframe counts)
     for planned in &req.plan.clips {
-        let Some(input) = clip_map.get(planned.clip_id.as_str()) else {
+        let Some(input) = clip_map.get(planned.clip_id.as_str()).copied() else {
             return Err(WorldModelError::RenderSetInvalid {
                 reason: "frame-count",
                 pointer: format!("/renderset/clips/{}", planned.clip_id),
@@ -2002,6 +2003,21 @@ pub fn import_renderset(
                 required: format!("frames={}", planned.frames.len()),
             });
         }
+        for (k, subframes) in input.frame_subframes.iter().enumerate() {
+            if subframes.len() != req.degrade.subframes {
+                return Err(WorldModelError::RenderSetInvalid {
+                    reason: "frame-count",
+                    pointer: format!("/renderset/clips/{}/frames/{k}/subframes", planned.clip_id),
+                    observed: format!("subframes={}", subframes.len()),
+                    required: format!("subframes={}", req.degrade.subframes),
+                });
+            }
+        }
+        ordered_inputs.push((planned, input));
+    }
+
+    // 2. label-misaligned (timestamps, monotonicity, frame indices, camera dimensions)
+    for &(planned, input) in &ordered_inputs {
         if input.timestamps_ms.len() != planned.frames.len() {
             return Err(WorldModelError::RenderSetInvalid {
                 reason: "label-misaligned",
@@ -2010,9 +2026,6 @@ pub fn import_renderset(
                 required: format!("timestamps={}", planned.frames.len()),
             });
         }
-
-        // Verify per-frame alignment against the plan before degrading.
-        let mut sub_refs: Vec<Vec<&RawFrame>> = Vec::with_capacity(input.frame_subframes.len());
         let mut prev_clip_ts: Option<u64> = None;
         for (k, (subframes, &obs_ts)) in input
             .frame_subframes
@@ -2046,23 +2059,7 @@ pub fn import_renderset(
                 });
             }
             prev_clip_ts = Some(obs_ts);
-            if subframes.len() != req.degrade.subframes {
-                return Err(WorldModelError::RenderSetInvalid {
-                    reason: "frame-count",
-                    pointer: format!("/renderset/clips/{}/frames/{k}/subframes", planned.clip_id),
-                    observed: format!("subframes={}", subframes.len()),
-                    required: format!("subframes={}", req.degrade.subframes),
-                });
-            }
             for sf in subframes {
-                if sf.header.route == "f3d" && sf.header.backend == "source-fallback" {
-                    return Err(WorldModelError::RenderSetInvalid {
-                        reason: "missing-identity",
-                        pointer: format!("/renderset/clips/{}/frames/{k}/backend", planned.clip_id),
-                        observed: "route=f3d,backend=source-fallback".to_owned(),
-                        required: "f3d-webgpu backend".to_owned(),
-                    });
-                }
                 if sf.header.frame_index != k {
                     return Err(WorldModelError::RenderSetInvalid {
                         reason: "label-misaligned",
@@ -2089,9 +2086,91 @@ pub fn import_renderset(
                     });
                 }
             }
-            sub_refs.push(subframes.iter().collect());
         }
+    }
 
+    // 3. missing-identity (renderer identity + refuse silent f3d source-fallback)
+    if req.identity.browser.trim().is_empty()
+        || req.identity.gpu_vendor.trim().is_empty()
+        || req.identity.shader_hash.trim().is_empty()
+    {
+        return Err(WorldModelError::RenderSetInvalid {
+            reason: "missing-identity",
+            pointer: "/renderset/identity".to_owned(),
+            observed: format!(
+                "browser={:?},gpu_vendor={:?},shader_hash={:?}",
+                req.identity.browser, req.identity.gpu_vendor, req.identity.shader_hash
+            ),
+            required: "non-empty browser, gpu_vendor, and shader_hash".to_owned(),
+        });
+    }
+    for &(planned, input) in &ordered_inputs {
+        for (k, subframes) in input.frame_subframes.iter().enumerate() {
+            for sf in subframes {
+                if sf.header.route == "f3d" && sf.header.backend == "source-fallback" {
+                    return Err(WorldModelError::RenderSetInvalid {
+                        reason: "missing-identity",
+                        pointer: format!("/renderset/clips/{}/frames/{k}/backend", planned.clip_id),
+                        observed: "route=f3d,backend=source-fallback".to_owned(),
+                        required: "f3d-webgpu backend".to_owned(),
+                    });
+                }
+            }
+        }
+    }
+
+    // 4. asset-licence (preflight before pixel degradation)
+    for asset in &req.assets {
+        if !asset.licence_admitted {
+            return Err(WorldModelError::RenderSetInvalid {
+                reason: "asset-licence",
+                pointer: format!("/renderset/assets/{}", asset.asset_id),
+                observed: "unadmitted".to_owned(),
+                required: "admitted licence record in assets.toml".to_owned(),
+            });
+        }
+    }
+
+    // 6. pair-noise-floor (preflight before pixel degradation; check 5 digest-mismatch cannot fire on fresh import)
+    if let Some((first, second)) = &req.pair_base_digests
+        && (!req.identity.same_host
+            || first.trim().is_empty()
+            || second.trim().is_empty()
+            || first != second)
+    {
+        return Err(WorldModelError::RenderSetInvalid {
+            reason: "pair-noise-floor",
+            pointer: "/renderset/pair_noise_floor".to_owned(),
+            observed: if !req.identity.same_host {
+                "same_host=false".to_owned()
+            } else if first.trim().is_empty() || second.trim().is_empty() {
+                "empty-pair-digest".to_owned()
+            } else {
+                format!("{first}!={second}")
+            },
+            required: "same_host=true and non-empty byte-identical base-frame re-render".to_owned(),
+        });
+    }
+    if !req.plan.pairs.is_empty() && !req.identity.same_host {
+        return Err(WorldModelError::RenderSetInvalid {
+            reason: "pair-noise-floor",
+            pointer: "/renderset/pair_noise_floor".to_owned(),
+            observed: "same_host=false".to_owned(),
+            required: "same_host=true required when plan contains minimal pairs".to_owned(),
+        });
+    }
+
+    let mut flat_frames: Vec<RenderFrameLabel> = Vec::with_capacity(req.plan.total_frames);
+    let mut degraded_clips: Vec<(String, Vec<u8>)> = Vec::with_capacity(req.plan.clips.len());
+    let mut running_idx = 0usize;
+    let mut running_ts_base = 0u64;
+
+    for &(planned, input) in &ordered_inputs {
+        let sub_refs: Vec<Vec<&RawFrame>> = input
+            .frame_subframes
+            .iter()
+            .map(|subframes| subframes.iter().collect())
+            .collect();
         let npy_arr = degrade_clip_to_npy(&sub_refs, &req.degrade, req.seed, &planned.clip_id)?;
         let frame_stride = (req.plan.camera.height as usize) * (req.plan.camera.width as usize) * 3;
         for (k, &ts_ms) in input.timestamps_ms.iter().enumerate() {

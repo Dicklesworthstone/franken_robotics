@@ -543,7 +543,7 @@ while True:
                     {{'name': 'collision_risk', 'kind': 'collision-risk', 'output_shape': [1]}},
                 ],
                 'decoder': {{'has_video_decoder': False}},
-                'taps': {{'read': ['block_mid', 'block_final'], 'write': []}},
+                'taps': {{'read': ['block_mid', 'block_final'], 'write': ['block_mid']}},
                 'latent_dim': 8,
                 'supports_random_init': False,
             }},
@@ -628,7 +628,7 @@ has_video_decoder = false
 
 [taps]
 read = ["block_mid", "block_final"]
-write = []
+write = ["block_mid"]
 token_layout = "t h w"
 
 [lineage]

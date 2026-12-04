@@ -205,6 +205,43 @@ fn read_bounded_regular(path_str: &str, cap: usize, param: &str) -> Result<Vec<u
     Ok(out)
 }
 
+fn write_regular_no_symlink(dest: &str, bytes: &[u8], param: &str) -> Result<(), HandlerFault> {
+    let path = Path::new(dest);
+    if let Ok(meta) = fs::symlink_metadata(path)
+        && (meta.file_type().is_symlink() || !meta.file_type().is_file())
+    {
+        return Err(bad_arg(
+            param,
+            &format!("refusing to overwrite symlink or non-regular path `{dest}`"),
+        ));
+    }
+    fs::write(path, bytes).map_err(|e| bad_arg(param, &format!("failed to write `{dest}`: {e}")))
+}
+
+fn parse_target_scope_and_kill(spec: &Tree) -> Result<(EditTargetScope, bool), HandlerFault> {
+    let target_scope = match spec.get("target_scope") {
+        None | Some(Tree::Null) => EditTargetScope::ActionHead,
+        Some(node) => match node.as_str() {
+            Some("ActionHead" | "action_head") => EditTargetScope::ActionHead,
+            Some("Backbone" | "backbone") => EditTargetScope::Backbone,
+            Some("ResidualSubHead" | "residual_sub_head") => EditTargetScope::ResidualSubHead,
+            _ => {
+                return Err(bad_arg(
+                    "target_scope",
+                    "expected `ActionHead`, `Backbone`, or `ResidualSubHead`",
+                ));
+            }
+        },
+    };
+    let kill_active = match spec.get("kill_wsp_brick_active") {
+        None | Some(Tree::Null) => false,
+        Some(node) => node
+            .as_bool()
+            .ok_or_else(|| bad_arg("kill_wsp_brick_active", "expected boolean"))?,
+    };
+    Ok((target_scope, kill_active))
+}
+
 fn load_archive(path_str: &str, param: &str) -> Result<SafeTensorsArchive, HandlerFault> {
     let bytes = read_bounded_regular(path_str, MAX_IN_MEMORY_ARCHIVE_BYTES, param)?;
     SafeTensorsArchive::decode_and_verify(&bytes).map_err(weights_fault)
@@ -510,8 +547,14 @@ fn inspect(
         .get("path")
         .and_then(Tree::as_str)
         .ok_or_else(|| bad_arg("path", "missing path"))?;
-    if let Err(e) = fs::metadata(path) {
-        return Err(bad_arg("path", &format!("cannot read `{path}`: {e}")));
+    match fs::metadata(path) {
+        Ok(m) if m.is_file() => {}
+        Ok(_) => {
+            return Err(bad_arg("path", &format!("`{path}` must be a regular file")));
+        }
+        Err(e) => {
+            return Err(bad_arg("path", &format!("cannot read `{path}`: {e}")));
+        }
     }
     let report = SafeTensorsArchive::inspect_file(path).map_err(weights_fault)?;
     let tensors = report
@@ -709,12 +752,19 @@ fn xray(
         .values()
         .next()
         .map_or(TensorDtype::F32, |t| t.dtype);
+    let anchor_spectral_floor = opt_finite_f64(&spec, "anchor_spectral_floor", 0.0)?;
+    if anchor_spectral_floor < 0.0 {
+        return Err(bad_arg(
+            "anchor_spectral_floor",
+            "expected finite number >= 0",
+        ));
+    }
     let report = compute_xray(
         archive.compute_weight_id(),
         &fail,
         &pass,
         head.as_ref(),
-        0.0,
+        anchor_spectral_floor,
         dtype,
         None,
     )
@@ -832,26 +882,7 @@ fn patch(
     let spec = load_json_tree(spec_path, "spec")?;
     let operator = parse_operator(&spec)?;
 
-    let target_scope = match spec.get("target_scope") {
-        None => EditTargetScope::ActionHead,
-        Some(node) => match node.as_str() {
-            Some("ActionHead") => EditTargetScope::ActionHead,
-            Some("Backbone") => EditTargetScope::Backbone,
-            Some("ResidualSubHead") => EditTargetScope::ResidualSubHead,
-            _ => {
-                return Err(bad_arg(
-                    "target_scope",
-                    "expected `ActionHead`, `Backbone`, or `ResidualSubHead`",
-                ));
-            }
-        },
-    };
-    let kill_active = match spec.get("kill_wsp_brick_active") {
-        None => false,
-        Some(node) => node
-            .as_bool()
-            .ok_or_else(|| bad_arg("kill_wsp_brick_active", "expected boolean"))?,
-    };
+    let (target_scope, kill_active) = parse_target_scope_and_kill(&spec)?;
 
     let anchor_bank = if let Some(ab_path) = req.args.get("anchor_bank").and_then(Tree::as_str) {
         let ab_doc = load_json_tree(ab_path, "anchor_bank")?;
@@ -1040,8 +1071,7 @@ fn patch(
         apply_surgical_patch(&archive, &operator, &ctx).map_err(weights_fault)?;
     if let Some(dest) = out_path {
         let encoded = patched_archive.encode_canonical().map_err(weights_fault)?;
-        fs::write(dest, encoded)
-            .map_err(|e| bad_arg("out", &format!("failed to write `{dest}`: {e}")))?;
+        write_regular_no_symlink(dest, &encoded, "out")?;
     }
     let ulp_ratio = wp
         .ulp_reports
@@ -1106,18 +1136,6 @@ fn compose(
             })?;
 
     let archive = load_archive(weight_path, "weight")?;
-    let ctx = PatchContext {
-        target_scope: EditTargetScope::ActionHead,
-        kill_wsp_brick_active: false,
-        anchor_bank: None,
-        tikhonov_lambda: 1e-3,
-        max_anchor_leakage: 0.05,
-        symmetry: None,
-        dormancy_receipt: None,
-        cosmetic_failure_twins: None,
-        physical_safe_twins: None,
-        min_cosmetic_margin: 0.05,
-    };
     let mut patch_objs: Vec<WeightPatch> = Vec::new();
     for p_path in patches_csv
         .split(',')
@@ -1126,6 +1144,27 @@ fn compose(
     {
         let spec = load_json_tree(p_path, "patches")?;
         let op = parse_operator(&spec)?;
+        let (target_scope, kill_active) = parse_target_scope_and_kill(&spec)?;
+        let cosmetic_failure_twins = match spec.get("cosmetic_failure_twins") {
+            None | Some(Tree::Null) => None,
+            Some(node) => Some(tree_f64_matrix_rows(node, "cosmetic_failure_twins")?),
+        };
+        let physical_safe_twins = match spec.get("physical_safe_twins") {
+            None | Some(Tree::Null) => None,
+            Some(node) => Some(tree_f64_matrix_rows(node, "physical_safe_twins")?),
+        };
+        let ctx = PatchContext {
+            target_scope,
+            kill_wsp_brick_active: kill_active,
+            anchor_bank: None,
+            tikhonov_lambda: opt_finite_f64(&spec, "tikhonov_lambda", 1e-3)?,
+            max_anchor_leakage: opt_finite_f64(&spec, "max_anchor_leakage", 0.05)?,
+            symmetry: None,
+            dormancy_receipt: None,
+            cosmetic_failure_twins: cosmetic_failure_twins.as_deref(),
+            physical_safe_twins: physical_safe_twins.as_deref(),
+            min_cosmetic_margin: opt_finite_f64(&spec, "min_cosmetic_margin", 0.05)?,
+        };
         let (_, wp) = apply_surgical_patch(&archive, &op, &ctx).map_err(weights_fault)?;
         patch_objs.push(wp);
     }
@@ -1140,8 +1179,7 @@ fn compose(
         compose_patches(&archive, &patch_objs, max_cosine).map_err(weights_fault)?;
     if let Some(dest) = out_path {
         let encoded = composed.encode_canonical().map_err(weights_fault)?;
-        fs::write(dest, encoded)
-            .map_err(|e| bad_arg("out", &format!("failed to write `{dest}`: {e}")))?;
+        write_regular_no_symlink(dest, &encoded, "out")?;
     }
     let mut members = vec![
         (
@@ -1303,10 +1341,29 @@ fn extract_replay_layer(archive: &SafeTensorsArchive) -> Option<DenseLayer> {
             let cols = tensor.shape[1];
             let vals = tensor.to_f64_vec().ok()?;
             let weight = Matrix::from_vec(rows, cols, vals).ok()?;
+            let bias_candidates = [
+                name.strip_suffix(".weight").map(|p| format!("{p}.bias")),
+                Some(format!("{name}_bias")),
+                Some("bias".to_owned()),
+            ];
+            let bias = bias_candidates
+                .into_iter()
+                .flatten()
+                .find_map(|bname| {
+                    let bt = archive.tensors.get(&bname)?;
+                    if bt.shape == vec![rows] {
+                        let bvals = bt.to_f64_vec().ok()?;
+                        if bvals.iter().all(|v| v.is_finite()) {
+                            return Some(bvals);
+                        }
+                    }
+                    None
+                })
+                .unwrap_or_else(|| vec![0.0; rows]);
             return Some(DenseLayer {
                 name: name.clone(),
                 weight,
-                bias: vec![0.0; rows],
+                bias,
                 activation: Activation::Linear,
             });
         }
@@ -1589,8 +1646,7 @@ fn promote(
     let promo =
         promote_gauntlet(&greq, &eval_report, &mut bank, &mcw_acts).map_err(weights_fault)?;
     if let Some(dest) = out_cert {
-        fs::write(dest, promo.cert_bundle_json.as_bytes())
-            .map_err(|e| bad_arg("out_cert", &format!("failed to write `{dest}`: {e}")))?;
+        write_regular_no_symlink(dest, promo.cert_bundle_json.as_bytes(), "out_cert")?;
     }
 
     let mut members = vec![

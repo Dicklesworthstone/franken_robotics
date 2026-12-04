@@ -694,7 +694,7 @@ fn verify_freeze_rejects_nested_cards_inside_truths_and_parent_traversal() {
         "absolute cards_dir must fail freeze.truth-isolation, got {abs_findings:?}"
     );
 
-    let mut unsafe_entry = base_freeze;
+    let mut unsafe_entry = base_freeze.clone();
     unsafe_entry.digests[0].path = "../outside.md".to_owned();
     let entry_findings = verify_freeze(&root, &unsafe_entry, &cards, &truths);
     assert!(
@@ -702,5 +702,15 @@ fn verify_freeze_rejects_nested_cards_inside_truths_and_parent_traversal() {
             .iter()
             .any(|f| f.code == "freeze.unsafe-path"),
         "entry.path with `..` must fail freeze.unsafe-path, got {entry_findings:?}"
+    );
+
+    let mut padded_entry = base_freeze;
+    padded_entry.digests[0].path = format!(" {}", padded_entry.digests[0].path);
+    let padded_findings = verify_freeze(&root, &padded_entry, &cards, &truths);
+    assert!(
+        padded_findings
+            .iter()
+            .any(|f| f.code == "freeze.unsafe-path"),
+        "entry.path with leading whitespace must fail freeze.unsafe-path, got {padded_findings:?}"
     );
 }

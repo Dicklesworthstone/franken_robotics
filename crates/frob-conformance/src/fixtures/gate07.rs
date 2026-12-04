@@ -1099,12 +1099,12 @@ pub fn load_freeze(repo_root: &Path) -> Result<FreezeManifest, String> {
 // Verification: freeze integrity, truth vs exact evaluator, tool-name scan
 // ---------------------------------------------------------------------------
 
-/// Verify that `gate07.freeze.json` lists exactly 20 digests (10 cards + 10 truths),
-/// keeps truths outside the cards directory, and matches every file on disk byte-for-byte.
-#[must_use]
+/// Split a clean relative path into normalized non-empty components, rejecting
+/// absolute paths, drive prefixes, leading/trailing whitespace, and `..` segments.
 fn normalize_rel_components(raw: &str) -> Option<Vec<&str>> {
     let trimmed = raw.trim();
     if trimmed.is_empty()
+        || trimmed != raw
         || trimmed.starts_with('/')
         || trimmed.starts_with('\\')
         || trimmed.contains(':')
@@ -1127,6 +1127,9 @@ fn normalize_rel_components(raw: &str) -> Option<Vec<&str>> {
     Some(segs)
 }
 
+/// Verify that `gate07.freeze.json` lists exactly 20 digests (10 cards + 10 truths),
+/// keeps truths outside the cards directory, and matches every file on disk byte-for-byte.
+#[must_use]
 pub fn verify_freeze(
     repo_root: &Path,
     freeze: &FreezeManifest,

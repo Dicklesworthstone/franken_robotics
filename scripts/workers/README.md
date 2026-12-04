@@ -476,6 +476,81 @@ training and held-out groups before using this API. Held-out re-probing,
 token-level checks, nuisance specificity, lawful-target calibration,
 uncertainty, self-repair and causal-use verdicts remain separate work.
 
+### Capture a fitting dataset from checkpoint windows
+
+`nexar_wm_capture.py` captures a selected read tap and every declared prediction
+head from prepared windows through one persistent pretrained checkpoint worker.
+It writes pooled `latents.npy`, `targets.npy` and `fit-inputs.json`, which the
+factor preparation command below can consume directly. No hand-built activation
+matrix is needed.
+
+Supply a `frob.wm.capture-inputs/1` manifest with named windows, digest-bound
+frame tensors, labelled targets, group identifiers and a frozen split. At least
+four windows must belong to training groups; held-out groups must be nonempty,
+disjoint from training groups, and together cover every observed group:
+
+```json
+{
+  "schema": "frob.wm.capture-inputs/1",
+  "tap": "encoder.block",
+  "cases": [
+    {"name": "a0", "group_id": "drive_a", "frames": {"path": "a0.npy", "blake3": "<64-character digest>"}, "target": 10.0},
+    {"name": "a1", "group_id": "drive_a", "frames": {"path": "a1.npy", "blake3": "<64-character digest>"}, "target": 12.0},
+    {"name": "b0", "group_id": "drive_b", "frames": {"path": "b0.npy", "blake3": "<64-character digest>"}, "target": 14.0},
+    {"name": "b1", "group_id": "drive_b", "frames": {"path": "b1.npy", "blake3": "<64-character digest>"}, "target": 16.0},
+    {"name": "c0", "group_id": "drive_c", "frames": {"path": "c0.npy", "blake3": "<64-character digest>"}, "target": 18.0},
+    {"name": "c1", "group_id": "drive_c", "frames": {"path": "c1.npy", "blake3": "<64-character digest>"}, "target": 20.0}
+  ],
+  "split": {"train": ["drive_a", "drive_b"], "heldout": ["drive_c"]}
+}
+```
+
+Replace the digest placeholders using `nexar_wm_client.hash_file` on each exact
+NPY file. Paths resolve beside the manifest. Targets may be scalars or numeric
+vectors of the same width across all cases. Capture supports up to 256 windows
+and 64 targets, with target width no larger than the selected feature width.
+Input tensors retain their original shape, float32/float64 dtype and layout;
+the command does not resize, normalize or reinterpret video tensors.
+
+```sh
+sh scripts/lib/envelope.sh disk-preflight /tmp 1 &&
+sh scripts/lib/envelope.sh run --mem-gib 4 --cores 2 --wall-s 330 -- \
+  env OPENBLAS_NUM_THREADS=2 OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 \
+  python3 scripts/workers/nexar_wm_capture.py \
+    --model-dir /path/to/admitted-checkpoint \
+    --manifest /path/to/capture-inputs.json \
+    --mark private:partner --seed 42 --out-dir /tmp/captured-windows
+```
+
+All frame files are authenticated and staged before the worker starts. After
+`describe`, every staged window is checked against the checkpoint input contract
+before the first forward pass. Capture requires a readable tap; intervention
+campaigns additionally require that tap to be writable.
+
+One pooled vector is produced per window by averaging every axis before the
+final feature axis. Original tap shapes and all original head/tap arrays are
+retained, alongside the pooling rule and observed tap selector. This defines
+the pooled representation used for fitting; it does not verify token-level
+erasure. A supplied `tap_selection` must match the observed selector exactly.
+An optional `model_weight_id` remains a declaration, and group labels do not
+attest independent recordings.
+
+Successful completion publishes `capture.json` last, after worker shutdown,
+input and lineage checks, and authentication of retained outputs. The CLI's
+success result identifies `fit-inputs.json`; pass that file to the fitter using
+`--manifest /tmp/captured-windows/fit-inputs.json`. The capture report records
+per-window raw heads and activations, hashes, split, pooling and configuration
+identities. It does not attest the checkpoint's actual weight identity.
+
+Marks join the manifest, every frame, and checkpoint metadata. Copied inputs,
+raw worker outputs, pooled arrays, targets, manifests and sidecars all count
+toward the aggregate output quota and inherit the joined restrictions.
+Defaults are 512 MiB for input bytes, 2 GiB for retained output bytes, 512 MiB
+per forward's generated arrays, 8 MiB for generated metadata and 300 seconds
+for the complete capture. Individual NPY files remain limited to 256 MiB.
+Use the explicit quota flags and enclosing machine envelope for the intended
+checkpoint and dataset.
+
 ### Prepare authenticated factor files
 
 `nexar_wm_fit.py` connects that numerical API to the existing experiment and

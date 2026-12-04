@@ -337,9 +337,17 @@ def capture_plain(plan_path: Path, assets_toml: Path, frames_dir: Path, work_dir
     (frames_dir / "capture_manifest.json").write_text(
         json.dumps(base_manifest, separators=(",", ":"), sort_keys=True), encoding="utf-8"
     )
+    write_plants(w, h, frames_dir, work_dir, base_manifest)
+    print(f"{len(clips_out)} {first_frame_digest}")
 
+
+def write_plants(w: int, h: int, frames_dir: Path, work_dir: Path, base_manifest: dict) -> None:
     # Build planted negative-control capture directories using hardlinks (regular non-symlink
     # files; zero extra disk bytes, zero deletes, never mutating frames_dir inodes).
+    first_clip0_frame = frames_dir / base_manifest["clips"][0]["frames"][0]
+    first_raw = first_clip0_frame.read_bytes()
+    first_rgba = first_raw[first_raw.index(b"\n") + 1 :]
+
     def write_plant_dir(name: str, mutator):
         pdir = work_dir / f"plant_{name}"
         pdir.mkdir(parents=True, exist_ok=True)
@@ -374,8 +382,7 @@ def capture_plain(plan_path: Path, assets_toml: Path, frames_dir: Path, work_dir
     def mut_f3d_fallback(pdir, man):
         # Write a fresh file name so the hardlinked frames_dir inode is never mutated!
         fresh = "f3d_source_fallback_00.rawframe"
-        rgba = render_pinhole_rgba(w, h, plan["clips"][0]["frames"][0], plan["clips"][0]["factors"])
-        (pdir / fresh).write_bytes(encode_rawframe(w, h, 0, "f3d", "source-fallback", rgba))
+        (pdir / fresh).write_bytes(encode_rawframe(w, h, 0, "f3d", "source-fallback", first_rgba))
         man["clips"][0]["frames"][0] = fresh
 
     def mut_same_host_false(_pdir, man):
@@ -393,7 +400,15 @@ def capture_plain(plan_path: Path, assets_toml: Path, frames_dir: Path, work_dir
         'schema = "frob.wm.renderset.degrade/1"\nsubframes = 1\nk1 = "-0.80"\nk2 = "0.0"\n',
         encoding="utf-8",
     )
-    print(f"{len(clips_out)} {first_frame_digest}")
+
+
+def build_plants_from_manifest(plan_path: Path, frames_dir: Path, work_dir: Path) -> None:
+    plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    cam = plan["camera"]
+    w, h = int(cam["width"]), int(cam["height"])
+    base_manifest = json.loads((frames_dir / "capture_manifest.json").read_text(encoding="utf-8"))
+    write_plants(w, h, frames_dir, work_dir, base_manifest)
+    print(f"{len(base_manifest['clips'])} {base_manifest['pair_base_digests'][0]}")
 
 
 def check_pose_identity(plan_path: Path, frames_dir: Path) -> None:
@@ -795,6 +810,8 @@ if cmd == "verify-plan":
     verify_plan(Path(sys.argv[3]), Path(sys.argv[4]))
 elif cmd == "capture-plain":
     capture_plain(Path(sys.argv[3]), Path(sys.argv[4]), Path(sys.argv[5]), Path(sys.argv[6]))
+elif cmd == "build-plants":
+    build_plants_from_manifest(Path(sys.argv[3]), Path(sys.argv[4]), Path(sys.argv[5]))
 elif cmd == "pose-identity":
     check_pose_identity(Path(sys.argv[3]), Path(sys.argv[4]))
 elif cmd == "rerender-base":
@@ -843,12 +860,24 @@ e2e_assert_close "hazard_ttc_s" "${KA_HAZARD_TTC}" "2.0" abs "1e-6" "s"
 # Step 2: capture-plain (produces raw frames + all planted capture directories)
 # ---------------------------------------------------------------------------
 e2e_step "capture-plain" "Render 17 CI clips (272 frames, 256x144 frob.wm.rawframe/1) deterministically"
-CAP_INFO="$(python3 "${HELPER_PY}" "${E2E_REPO_ROOT}" capture-plain "${PLAN_DIR_A}/plan.json" "${ASSETS_TOML}" "${FRAMES_DIR}" "${WORK}")"
+USE_BROWSER_CAPTURE="0"
+if command -v node >/dev/null 2>&1 \
+  && [ -f "${E2E_REPO_ROOT}/tools/wm_render/capture.mjs" ] \
+  && [ -f "${E2E_REPO_ROOT}/tools/browsers/fetch.sh" ] \
+  && bash "${E2E_REPO_ROOT}/tools/browsers/fetch.sh" --offline >/dev/null 2>&1; then
+  USE_BROWSER_CAPTURE="1"
+  node "${E2E_REPO_ROOT}/tools/wm_render/capture.mjs" capture-plain \
+    "${PLAN_DIR_A}/plan.json" "${ASSETS_TOML}" "${FRAMES_DIR}" "${WORK}" chromium >/dev/null
+  CAP_INFO="$(python3 "${HELPER_PY}" "${E2E_REPO_ROOT}" build-plants "${PLAN_DIR_A}/plan.json" "${FRAMES_DIR}" "${WORK}")"
+else
+  CAP_INFO="$(python3 "${HELPER_PY}" "${E2E_REPO_ROOT}" capture-plain "${PLAN_DIR_A}/plan.json" "${ASSETS_TOML}" "${FRAMES_DIR}" "${WORK}")"
+fi
 CAP_CLIPS="$(printf '%s' "${CAP_INFO}" | awk '{print $1}')"
 BASE_FRAME_B3="$(printf '%s' "${CAP_INFO}" | awk '{print $2}')"
 e2e_assert_eq "capture_plain_clip_count" "${CAP_CLIPS}" "17"
 e2e_assert_eq "base_frame_digest_len" "${#BASE_FRAME_B3}" "64"
 e2e_metric "capture_clips" "${CAP_CLIPS}" "count"
+e2e_metric "browser_capture_used" "${USE_BROWSER_CAPTURE}" "bool"
 
 # ---------------------------------------------------------------------------
 # Planted negative-control lanes (`--verify-plants`)
@@ -916,7 +945,11 @@ e2e_metric "pose_identity_bytes" "1" "bool"
 # Step 5: reproducible-same-host
 # ---------------------------------------------------------------------------
 e2e_step "reproducible-same-host" "Verify fresh-process re-render reproduces byte-identical BLAKE3 frame digest"
-RERENDER_B3="$(python3 "${HELPER_PY}" "${E2E_REPO_ROOT}" rerender-base "${PLAN_DIR_A}/plan.json")"
+if [ "${USE_BROWSER_CAPTURE}" = "1" ]; then
+  RERENDER_B3="$(node "${E2E_REPO_ROOT}/tools/wm_render/capture.mjs" rerender-base "${PLAN_DIR_A}/plan.json" "${WORK}" chromium)"
+else
+  RERENDER_B3="$(python3 "${HELPER_PY}" "${E2E_REPO_ROOT}" rerender-base "${PLAN_DIR_A}/plan.json")"
+fi
 e2e_assert_eq "same_host_rerender_byte_identical" "${RERENDER_B3}" "${BASE_FRAME_B3}"
 e2e_metric "bytes_reproducible_same_host" "1" "bool"
 

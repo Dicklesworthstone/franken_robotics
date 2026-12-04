@@ -1,0 +1,482 @@
+"""Authenticated capture -> fit -> campaign -> effect-analysis regressions.
+
+CaptureClient and LocalClient are explicit file-authenticating protocol doubles.
+The production orchestration, factor fitting, retained arrays, and statistical
+analysis run unchanged; these tests do not establish real-checkpoint behavior.
+"""
+
+import contextlib
+import copy
+import io
+import json
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+WORKERS = Path(__file__).resolve().parents[1]
+if str(WORKERS) not in sys.path:
+    sys.path.insert(0, str(WORKERS))
+
+try:
+    import numpy as np
+except ImportError:
+    np = None
+
+if np is not None:
+    import nexar_wm_analysis as analysis
+    import nexar_wm_capture as capturing
+    import nexar_wm_fit as fitting
+else:
+    analysis = capturing = fitting = None
+
+import nexar_wm_interventions as experiment  # noqa: E402
+from test_nexar_wm_capture import CaptureClient  # noqa: E402
+from test_nexar_wm_interventions import LocalClient  # noqa: E402
+
+
+@unittest.skipUnless(np is not None, "optional NumPy is required")
+class CampaignAnalysisTests(unittest.TestCase):
+    selection = {"output_path": [], "invocation": 0}
+    effect_floor = 1e-12
+
+    @staticmethod
+    def write_json(path, document):
+        path.write_text(json.dumps(document, allow_nan=False), encoding="utf-8")
+
+    @staticmethod
+    def read_json(path):
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    @classmethod
+    def setUpClass(cls):
+        temporary = tempfile.TemporaryDirectory(prefix="frob-analysis-fixture-")
+        cls.addClassCleanup(temporary.cleanup)
+        cls.fixture = Path(temporary.name)
+        model = cls.fixture / "checkpoint"
+        model.mkdir()
+        cls.write_json(model / "config.json", {"model_type": "local-test"})
+
+        def mark_file(path, private, licence):
+            cls.write_json(path, {
+                "schema": experiment.MARK_SCHEMA,
+                "private_namespaces": [private], "licences": [licence],
+            })
+
+        mark_file(model / "model.mark.json", "checkpoint-private", "Checkpoint-License")
+        train = [[-2., -1.], [2., -1.], [-2., 1.], [2., 1.]]
+        heldout = [[30. + index, -8. + .5 * (index % 3)] for index in range(12)]
+        # A distinct second window in group 0 tests clustering without treating
+        # repeated recordings as independent clips or repeating identical data.
+        heldout.append([90., -3.])
+        groups = ["train-a", "train-a", "train-b", "train-b"]
+        heldout_groups = [f"heldout-{index:02d}" for index in range(12)]
+        groups += [*heldout_groups, heldout_groups[0]]
+        document = {
+            "schema": capturing.INPUT_SCHEMA, "tap": "hidden",
+            "tap_selection": copy.deepcopy(cls.selection),
+            "model_weight_id": "ab" * 32,
+            "split": {"train": ["train-a", "train-b"], "heldout": heldout_groups},
+            "cases": [],
+        }
+        for index, (value, group) in enumerate(zip(train + heldout, groups, strict=True)):
+            path = cls.fixture / f"frames-{index}.npy"
+            np.save(path, np.asarray([value], dtype="<f8"), allow_pickle=False)
+            document["cases"].append({
+                "name": f"capture-{index}", "group_id": group,
+                "frames": {"path": path.name, "blake3": capturing.hash_bytes(path.read_bytes())},
+                "target": value[0] / 2 + value[1],
+            })
+            if index in (0, 4):
+                label = "train" if index == 0 else "heldout"
+                mark_file(path.with_name(path.name + ".mark.json"), label + "-frames", label + "-frame-license")
+        manifest = cls.fixture / "capture-inputs.json"
+        cls.write_json(manifest, document)
+        mark_file(manifest.with_name(manifest.name + ".mark.json"), "capture-manifest", "Manifest-License")
+        capture_out = cls.fixture / "capture"
+        client = type("AnalysisCaptureProtocolDouble", (CaptureClient,), {
+            "instances": [], "selection": copy.deepcopy(cls.selection),
+        })
+        with patch.object(capturing, "WorkerClient", client):
+            captured = capturing.capture_dataset(
+                manifest=manifest, model_dir=model, out_dir=capture_out,
+                mark="private:capture-request", seed=17,
+            )
+        fit_out = cls.fixture / "fit"
+        fitting.prepare_factors(
+            manifest=capture_out / "fit-inputs.json", out_dir=fit_out,
+            mark="private:fit-request", ridge_alpha=0., random_controls=3, seed=5,
+        )
+        campaign_client = type("AnalysisCampaignProtocolDouble", (LocalClient,), {
+            "instances": [], "selection": copy.deepcopy(cls.selection),
+        })
+        cases = [{
+            "name": f"evaluation-{index}", "group_id": row["group_id"],
+            "frames_npy": capture_out / row["frames"]["name"],
+        } for index, row in enumerate(captured["rows"][4:16])]
+        with patch.object(experiment, "WorkerClient", campaign_client):
+            experiment.run_fitted_campaign(
+                fit_bundle=fit_out / "fit.json", cases=cases, model_dir=model,
+                out_dir=cls.fixture / "campaign", mark="private:campaign-request",
+                seed=17, alphas=(0., 1.),
+            )
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="frob-analysis-test-")
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        shutil.copytree(self.fixture, self.root, dirs_exist_ok=True)
+        self.capture_path = self.root / "capture" / "capture.json"
+        self.fit_path = self.root / "fit" / "fit.json"
+        self.campaign_path = self.root / "campaign" / "report.json"
+        self.counter = 0
+
+    def destination(self, label):
+        self.counter += 1
+        return self.root / f"{label}-{self.counter}"
+
+    def arguments(self, **changes):
+        result = {
+            "capture": self.capture_path, "fit_bundle": self.fit_path,
+            "campaign": self.campaign_path, "out_dir": self.destination("analysis"),
+            "mark": "private:analysis-request", "alpha": 1., "effect_floor": self.effect_floor,
+        }
+        result.update(changes)
+        self.last_out = result["out_dir"]
+        return result
+
+    def analyze(self, **changes):
+        report = analysis.analyze_campaign(**self.arguments(**changes))
+        self.assertEqual(self.read_json(self.last_out / "analysis.json"), report)
+        self.assertFalse((self.last_out / "analysis.pending.json").exists())
+        return report
+
+    def refusal(self, **changes):
+        arguments = self.arguments(**changes)
+        with self.assertRaises(analysis.AnalysisError):
+            analysis.analyze_campaign(**arguments)
+        self.assertFalse((arguments["out_dir"] / "analysis.json").exists())
+
+    def run_campaign(self, *, rows=None, fit_bundle=None, cases=None):
+        if cases is None:
+            rows = self.read_json(self.capture_path)["rows"][4:16] if rows is None else rows
+            cases = [{
+                "name": f"evaluation-{index}", "group_id": row["group_id"],
+                "frames_npy": self.capture_path.parent / row["frames"]["name"],
+            } for index, row in enumerate(rows)]
+        out = self.destination("campaign")
+        client = type("AnalysisAdditionalCampaignDouble", (LocalClient,), {
+            "instances": [], "selection": copy.deepcopy(self.selection),
+        })
+        with patch.object(experiment, "WorkerClient", client):
+            experiment.run_fitted_campaign(
+                fit_bundle=fit_bundle or self.fit_path, cases=cases,
+                model_dir=self.root / "checkpoint", out_dir=out,
+                mark="private:campaign-request", seed=17, alphas=(0., 1.),
+            )
+        self.assertTrue(client.instances[-1].closed)
+        return out / "report.json"
+
+    def rewrite_fit_with_campaign_identity(self, document):
+        self.write_json(self.fit_path, document)
+        campaign = self.read_json(self.campaign_path)
+        campaign["fit_bundle"]["report"].update(
+            blake3=capturing.hash_bytes(self.fit_path.read_bytes()), bytes=self.fit_path.stat().st_size,
+        )
+        self.write_json(self.campaign_path, campaign)
+
+    def test_train_only_variance_and_effects_are_recomputed_from_head_arrays(self):
+        campaign = self.read_json(self.campaign_path)
+        # These convenience summaries are not authenticated observations and
+        # must not become the numerical source of truth for the analysis.
+        for case in campaign["cases"]:
+            for arm in [case, *case["control_arms"]]:
+                for observation in arm["observations"]:
+                    for head in observation["heads"].values():
+                        head["squared_l2"] = 123456789.
+        self.write_json(self.campaign_path, campaign)
+        report = self.analyze()
+        self.assertEqual(report["schema"], "frob.wm.intervention-analysis/1")
+        self.assertEqual([case["capture_row"] for case in report["cases"]], list(range(4, 16)))
+        for name, variance, mean in (("speed", 4., 0.), ("distance", 20., [[0., 4.], [0., 8.]])):
+            with self.subTest(head=name):
+                normalization = report["heads"][name]["normalization"]
+                self.assertEqual(normalization["variance"], variance)
+                self.assertEqual(normalization["train_rows"], 4)
+                self.assertEqual(normalization["convention"], "population_trace_covariance")
+                np.testing.assert_array_equal(normalization["mean"], mean)
+                expected = []
+                for case in campaign["cases"]:
+                    row = []
+                    for arm in [case, *case["control_arms"]]:
+                        observation = next(item for item in arm["observations"] if item["alpha"] == 1.)
+                        head = observation["heads"][name]
+                        before = np.load(self.campaign_path.parent / head["baseline"]["name"], allow_pickle=False)
+                        after = np.load(self.campaign_path.parent / head["edited"]["name"], allow_pickle=False)
+                        row.append(float(np.sum((after - before) ** 2)) / variance)
+                    expected.append(row)
+                expected = np.asarray(expected)
+                comparison = report["heads"][name]["comparison"]
+                np.testing.assert_allclose(comparison["effects"]["primary"], expected[:, 0], rtol=1e-13)
+                np.testing.assert_allclose(comparison["effects"]["random"], expected[:, 1:], rtol=1e-13)
+                self.assertEqual(comparison["bounds"]["n"], 12)
+                self.assertEqual(comparison["bounds"]["df"], 11)
+                self.assertEqual(comparison["bounds"]["one_sided_level"], .95)
+                self.assertEqual(comparison["bounds"]["central_coverage"], .90)
+                self.assertFalse(comparison["group_independence_attested"])
+        # Held-out speeds dwarf the training variance and cannot enter it.
+        captured = self.read_json(self.capture_path)
+        all_speeds = [float(np.load(self.capture_path.parent / row["heads"]["speed"]["output"]["name"]))
+                      for row in captured["rows"]]
+        self.assertGreater(float(np.var(all_speeds)), 100 * report["heads"]["speed"]["normalization"]["variance"])
+
+    def test_private_licence_chain_survives_without_authorization_or_causal_verdict(self):
+        report = self.analyze(mark="public")
+        expected_private, expected_licences = set(), set()
+        for path in (self.capture_path, self.fit_path, self.campaign_path):
+            mark = self.read_json(path)["mark"]
+            expected_private.update(mark["private_namespaces"])
+            expected_licences.update(mark["licences"])
+        self.assertEqual(set(report["mark"]["private_namespaces"]), expected_private)
+        self.assertEqual(set(report["mark"]["licences"]), expected_licences)
+        self.assertTrue({"checkpoint-private", "train-frames", "heldout-frames", "capture-manifest"} <= expected_private)
+        sidecar = self.read_json(self.last_out / "analysis.json.mark.json")
+        for field in ("schema", "private_namespaces", "licences"):
+            self.assertEqual(sidecar[field], report["mark"][field])
+        for role, path in (("capture", self.capture_path), ("fit_bundle", self.fit_path), ("campaign", self.campaign_path)):
+            self.assertEqual(report["inputs"][role]["blake3"], capturing.hash_bytes(path.read_bytes()))
+        self.assertFalse(any(report["authorization"].values()))
+        self.assertIsNone(report["causal_use_verdict"])
+        self.assertFalse(report["model_identity_attested"])
+        self.assertFalse(report["group_provenance_attested"])
+        self.assertIn("no causal-use verdict", report["scope"])
+        self.assertTrue(report["limitations"])
+
+    def test_capture_and_fit_manifest_mismatch_refuses(self):
+        fitted = self.read_json(self.fit_path)
+        fitted["inputs"]["manifest"]["blake3"] = "0" * 64
+        self.rewrite_fit_with_campaign_identity(fitted)
+        self.refusal()
+
+    def test_capture_and_fit_split_mismatch_refuses(self):
+        captured = self.read_json(self.capture_path)
+        split = captured["split"]
+        group = split["heldout_groups"].pop(1)
+        split["train_groups"].append(group)
+        split["train_rows"].append(5)
+        split["heldout_rows"].remove(5)
+        self.write_json(self.capture_path, captured)
+        self.refusal()
+
+    def test_authenticated_fit_manifest_cannot_contradict_the_reported_split(self):
+        manifest_path = self.capture_path.parent / "fit-inputs.json"
+        manifest = self.read_json(manifest_path)
+        moved = manifest["split"]["heldout"].pop(1)
+        manifest["split"]["train"].append(moved)
+        self.write_json(manifest_path, manifest)
+        identity = {
+            "blake3": capturing.hash_bytes(manifest_path.read_bytes()),
+            "bytes": manifest_path.stat().st_size,
+        }
+        captured = self.read_json(self.capture_path)
+        captured["fit_inputs"].update(identity)
+        captured["artifacts"]["fit-inputs.json"].update(identity)
+        self.write_json(self.capture_path, captured)
+        fitted = self.read_json(self.fit_path)
+        fitted["inputs"]["manifest"].update(identity)
+        self.rewrite_fit_with_campaign_identity(fitted)
+        # Every report digest now agrees, but the actual authenticated manifest
+        # assigns a different training group. Reject before computing effects.
+        with patch.object(analysis, "train_head_variance", wraps=analysis.train_head_variance) as calculate:
+            self.refusal()
+        calculate.assert_not_called()
+
+    def test_campaign_fit_digest_mismatch_refuses(self):
+        campaign = self.read_json(self.campaign_path)
+        campaign["fit_bundle"]["report"]["blake3"] = "0" * 64
+        self.write_json(self.campaign_path, campaign)
+        self.refusal()
+
+    def test_selector_seed_device_and_checkpoint_identity_mismatches_refuse(self):
+        original = self.read_json(self.campaign_path)
+        changes = [
+            ("configuration", "selection", {"output_path": [], "invocation": 1}),
+            ("configuration", "seed", "18"), ("configuration", "device", "cuda"),
+            ("identities", "checkpoint_config_blake3", "0" * 64),
+            ("identities", "worker_script_blake3", "0" * 64),
+        ]
+        for section, key, value in changes:
+            with self.subTest(field=key):
+                changed = copy.deepcopy(original)
+                changed[section][key] = value
+                self.write_json(self.campaign_path, changed)
+                self.refusal()
+
+    def test_mutated_captured_training_or_edited_head_array_refuses(self):
+        captured = self.read_json(self.capture_path)
+        campaign = self.read_json(self.campaign_path)
+        paths = [
+            self.capture_path.parent / captured["rows"][0]["heads"]["speed"]["output"]["name"],
+            self.campaign_path.parent / campaign["cases"][0]["observations"][-1]["heads"]["speed"]["edited"]["name"],
+        ]
+        for path in paths:
+            with self.subTest(artifact=path.name):
+                original = path.read_bytes()
+                try:
+                    np.save(path, np.asarray(999.), allow_pickle=False)
+                    self.refusal()
+                finally:
+                    path.write_bytes(original)
+
+    def test_training_head_privacy_cannot_be_removed_during_calculation(self):
+        captured = self.read_json(self.capture_path)
+        name = captured["rows"][0]["heads"]["speed"]["output"]["name"]
+        sidecar = self.capture_path.parent / (name + ".mark.json")
+        marked = self.read_json(sidecar)
+        marked["private_namespaces"].append("analysis-only-private")
+        marked["licences"].append("Analysis-Only-License")
+        real_variance = analysis.train_head_variance
+        for mutation in ("remove", "weaken"):
+            with self.subTest(mutation=mutation):
+                self.write_json(sidecar, marked)
+                changed = False
+
+                def change_after_head_read(values):
+                    nonlocal changed
+                    if not changed:
+                        changed = True
+                        if mutation == "remove":
+                            sidecar.unlink()
+                        else:
+                            self.write_json(sidecar, {
+                                "schema": experiment.MARK_SCHEMA,
+                                "private_namespaces": [], "licences": [],
+                            })
+                    return real_variance(values)
+
+                with patch.object(analysis, "train_head_variance", side_effect=change_after_head_read):
+                    self.refusal()
+                self.assertTrue(changed, "regression must reach actual training-head calculation")
+
+    def test_path_traversal_and_symlink_bundle_parent_refuse(self):
+        original = self.read_json(self.capture_path)
+        captured = copy.deepcopy(original)
+        descriptor = captured["rows"][0]["heads"]["speed"]["output"]
+        old_name = descriptor["name"]
+        (self.root / "outside.npy").write_bytes((self.capture_path.parent / old_name).read_bytes())
+        descriptor["name"] = "../outside.npy"
+        artifact = captured["artifacts"].pop(old_name)
+        artifact["name"] = descriptor["name"]
+        captured["artifacts"][descriptor["name"]] = artifact
+        self.write_json(self.capture_path, captured)
+        self.refusal()
+        self.write_json(self.capture_path, original)
+        linked = self.root / "linked-capture"
+        linked.symlink_to(self.capture_path.parent, target_is_directory=True)
+        self.refusal(capture=linked / "capture.json")
+
+    def test_random_control_factor_mismatch_refuses(self):
+        campaign = self.read_json(self.campaign_path)
+        case = campaign["cases"][0]
+        case["control_arms"][0]["inputs"]["u"] = copy.deepcopy(case["inputs"]["u"])
+        self.write_json(self.campaign_path, campaign)
+        self.refusal()
+
+    def test_repeated_groups_cluster_before_inference_and_disable_clip_bounds(self):
+        campaign = self.run_campaign(rows=self.read_json(self.capture_path)["rows"][4:])
+        grouped = self.analyze(campaign=campaign)
+        for result in grouped["heads"].values():
+            comparison = result["comparison"]
+            self.assertEqual(comparison["pairing"]["unit"], "declared_group")
+            self.assertEqual(comparison["pairing"]["case_count"], 13)
+            self.assertEqual(comparison["pairing"]["group_count"], 12)
+            self.assertEqual(sorted(comparison["pairing"]["unit_sizes"]), [1] * 11 + [2])
+            self.assertEqual(comparison["bounds"]["n"], 12)
+            self.assertEqual(comparison["aa"]["bounds"]["n"], 12)
+            first = comparison["pairing"]["unit_ids"].index("heldout-00")
+            primary = np.maximum(np.asarray(comparison["effects"]["primary"]), self.effect_floor)
+            random = np.maximum(np.asarray(comparison["effects"]["random"]), self.effect_floor)
+            self.assertAlmostEqual(comparison["pairs"]["a"][first], float(np.mean(primary[[0, 12]])))
+            self.assertAlmostEqual(comparison["pairs"]["b"][first], float(np.mean(random[[0, 12]])))
+        descriptive = self.analyze(campaign=campaign, pairing_unit="clip")
+        for result in descriptive["heads"].values():
+            comparison = result["comparison"]
+            self.assertIsNone(comparison["bounds"])
+            self.assertEqual(comparison["bounds_unavailable_reason"], "repeated_groups_in_clip_mode")
+            self.assertIsNone(comparison["aa"]["bounds"])
+
+    def test_small_sample_publishes_effects_without_confidence_bounds(self):
+        campaign = self.run_campaign(rows=self.read_json(self.capture_path)["rows"][4:7])
+        report = self.analyze(campaign=campaign)
+        for result in report["heads"].values():
+            comparison = result["comparison"]
+            self.assertEqual(len(comparison["effects"]["primary"]), 3)
+            self.assertIsNone(comparison["bounds"])
+            self.assertEqual(comparison["bounds_unavailable_reason"], "fewer_than_ten_inference_units")
+            self.assertIsNone(comparison["aa"]["bounds"])
+
+    def test_one_random_arm_retains_comparison_but_has_no_aa_bound(self):
+        out = self.destination("one-arm-fit")
+        fitting.prepare_factors(
+            manifest=self.capture_path.parent / "fit-inputs.json", out_dir=out,
+            mark="private:fit-request", ridge_alpha=0., random_controls=1, seed=5,
+        )
+        bundle = out / "fit.json"
+        campaign = self.run_campaign(fit_bundle=bundle)
+        report = self.analyze(fit_bundle=bundle, campaign=campaign)
+        for result in report["heads"].values():
+            comparison = result["comparison"]
+            self.assertEqual(np.asarray(comparison["effects"]["random"]).shape, (12, 1))
+            self.assertEqual(comparison["bounds"]["n"], 12)
+            self.assertIsNone(comparison["aa"])
+            self.assertEqual(comparison["aa_unavailable_reason"], "fewer_than_two_random_arms")
+
+    def test_uncaptured_and_reused_training_frames_refuse(self):
+        rows = self.read_json(self.capture_path)["rows"]
+        uncaptured = self.root / "uncaptured.npy"
+        np.save(uncaptured, np.asarray([[201., -8.]]), allow_pickle=False)
+        train_frame = self.capture_path.parent / rows[0]["frames"]["name"]
+        for frames in (uncaptured, train_frame):
+            with self.subTest(frames=frames.name):
+                campaign = self.run_campaign(cases=[{
+                    "name": "declared-heldout", "group_id": "heldout-00", "frames_npy": frames,
+                }])
+                self.refusal(campaign=campaign)
+
+    def test_absent_dose_and_invalid_analysis_settings_refuse(self):
+        for settings in ({"alpha": .5}, {"effect_floor": 0.}, {"effect_floor": float("nan")},
+                         {"pairing_unit": "independent-clips"}, {"aa_arm": 3}):
+            with self.subTest(settings=settings):
+                self.refusal(**settings)
+
+    def test_cli_success_help_and_structured_refusal(self):
+        out = self.destination("cli-analysis")
+        arguments = [
+            "--capture", str(self.capture_path), "--fit-bundle", str(self.fit_path),
+            "--campaign", str(self.campaign_path), "--out-dir", str(out),
+            "--mark", "public", "--alpha", "1", "--effect-floor", str(self.effect_floor),
+        ]
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            result = analysis.main(arguments)
+        self.assertEqual(result, 0, stderr.getvalue())
+        self.assertEqual(json.loads(stdout.getvalue())["cases"], 12)
+        self.assertTrue((out / "analysis.json").is_file())
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            with self.assertRaises(SystemExit) as stopped:
+                analysis.main(["--help"])
+        self.assertEqual(stopped.exception.code, 0)
+        self.assertIn("--effect-floor", stdout.getvalue())
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            result = analysis.main(["--secret-path=/private/do-not-disclose"])
+        self.assertEqual(result, 2)
+        self.assertEqual(json.loads(stderr.getvalue())["status"], "refused")
+        self.assertNotIn("/private/do-not-disclose", stderr.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()

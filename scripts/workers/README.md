@@ -709,6 +709,96 @@ and `group_provenance_attested` remain false. The measurements are observations;
 held-out re-probing, lawful-target calibration and causal-use verdicts remain
 separate work.
 
+### Analyze captured, fitted LEACE campaigns
+
+`nexar_wm_analysis.py` completes the capture → fit → campaign → effect-analysis
+path without running the checkpoint again. It authenticates the three reports,
+checks their shared split, selectors and factor identities, and computes each
+effect from retained prediction arrays. The scalar summaries in the campaign
+report are not used as measurements.
+
+```sh
+python3 scripts/workers/nexar_wm_analysis.py \
+  --capture /tmp/checkpoint-capture/capture.json \
+  --fit-bundle /tmp/speed-factors/fit.json \
+  --campaign /tmp/fitted-campaign/report.json \
+  --alpha 1 --effect-floor 1e-8 \
+  --pairing-unit group --aa-arm 0 \
+  --mark private:partner --out-dir /tmp/erasure-analysis
+```
+
+Use the enclosing machine envelope described below. `--alpha` selects one
+already measured dose. `--effect-floor` is required: supply the positive floor
+chosen for the experiment in normalized effect units; the example value is not
+a universal tolerance. The command records these analysis choices but cannot
+attest that they were chosen before seeing results. It currently accepts LEACE
+bundles with at least one fitted random arm. Interchange needs separate lawful
+targets and treatment of shared donor groups.
+
+For each head, the normalization denominator is the population trace covariance
+of its **training** predictions: the mean squared Euclidean distance from the
+training mean. A scalar head uses its ordinary population variance. For a
+vector or trajectory head, coordinates retain their separate means and their
+variances are summed. Flattening all coordinates into one sample would mix
+coordinate offsets with variation between examples and is not used. Zero,
+nonfinite or unrepresentable variance refuses; no epsilon silently replaces it.
+
+Each held-out effect is `squared_l2(edited - baseline) / training_variance`.
+Every primary and individual random effect is floored before random effects
+are averaged. The report retains raw and floored effects, floor counts by arm,
+and tie-aware ascending ranks of the primary effect among the random draws.
+
+The default `--pairing-unit group` averages those floored effects within each
+declared group and then gives each group equal weight in the paired log-ratio
+calculation. At least ten groups are needed for a bound. Its estimand is the
+geometric mean of **group effect ratios**; one window per group recovers the
+per-clip calculation. `--pairing-unit clip` requests clip pairs, but repeated
+group labels suppress inferential bounds rather than treating those windows
+as independent. Small samples still yield descriptive effects with an explicit
+reason for unavailable bounds. Random draws do not increase the sample count.
+
+`nexar_wm_effects.py` supplies the reusable NumPy functions
+`train_head_variance`, `normalized_head_effects`, `compare_effects` and
+`paired_ratio_bounds`. Its Student quantile uses inverse incomplete beta at
+the exact degrees of freedom, with an upward numerical allowance. Constant
+input ratios return that ratio exactly. Both reported endpoints are one-sided
+95% bounds; together they form a central **90%** interval. These worker
+statistics implement the N38a-08 formula, but do not claim bitwise parity with
+the planned native canonical estimator, which remains unimplemented.
+
+With at least two random arms, the analysis also compares the selected
+`--aa-arm` (default index zero) with the mean of the remaining random arms and
+reports whether its lower bound exceeds 1.02. This diagnostic is conditional
+on the particular random draws, as are the primary bounds; it does not measure
+uncertainty across refitting or new control draws. Multiple heads/doses and
+choices made after viewing results have no simultaneous or post-selection
+coverage guarantee.
+
+Campaign frame bytes and group labels must match captured held-out rows.
+Selected frames that also occur in captured training rows, or have conflicting
+group labels, refuse. Retained baseline predictions must exactly reproduce
+the captured predictions for those windows, and capture/campaign forward seeds,
+devices, worker/configuration digests and head contracts must agree. The
+analyzer rechecks fitted factor values, selected edit receipts, zero-edit head
+outputs and self-anchor head tolerances. These checks catch inconsistent local
+artifacts; they do not attest the checkpoint weights or prove that declared
+groups represent independent recordings.
+
+The final `analysis.json` includes input digests, consumed artifact identities,
+per-head normalization and comparisons, sample-unit information, inherited
+private/licence marks and explicit limitations. Its mark sidecar and report
+are published in a new directory only after input and lineage rechecks. A
+failure leaves no successful `analysis.json`. Report/input files and consumed
+arrays share a 2 GiB default input budget; source mark sidecars keep their
+existing separate metadata bounds. Each NPY and assembled training-head matrix
+has a 256 MiB cap. Generated JSON plus its mark share an 8 MiB cap, also bounded
+by `--output-quota-bytes`. `--wall-time-s` defaults to 300 seconds; atomic
+numerical operations still require the enclosing envelope.
+
+`causal_use_verdict` remains null. Erasure re-probes on held-out data and tokens,
+nuisance controls, lawful interchange, off-manifold checks and self-repair
+measurements are still needed for the full UWM-08 conclusion.
+
 ## Checkpoint intervention experiments
 
 `nexar_wm_interventions.py` runs a paired intervention experiment through the

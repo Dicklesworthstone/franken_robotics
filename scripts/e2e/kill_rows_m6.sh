@@ -79,11 +79,11 @@ recorded = { date = "2026-12-01", session = "N38a-29", implemented_by = "N38a-29
 '''
 p_after.write_text(src[:next_gate] + m6_part + src[next_gate:], encoding="utf-8")
 
-# Plant 3: add forbidden measurement field `claim` on KILL-RUT (must fail naming `claim`).
-rut_needle = 'id = "KILL-RUT"\nkind = "kill"\n'
-assert rut_needle in src, "KILL-RUT block not found"
+# Plant 3: add forbidden measurement field `claim` on KILL-TACTILE (must fail naming `claim`).
+tactile_needle = 'id = "KILL-TACTILE"\nkind = "kill"\n'
+assert tactile_needle in src, "KILL-TACTILE block not found"
 p_meas.write_text(
-    src.replace(rut_needle, rut_needle + 'claim = "persistent ruts are kept"\n', 1),
+    src.replace(tactile_needle, tactile_needle + 'claim = "tactile pads are kept"\n', 1),
     encoding="utf-8",
 )
 PY
@@ -177,7 +177,7 @@ _check_validate_plant() {
 
 _check_validate_plant "plant_edit_without_amendment" "${PLANT_NO_AMD}" "changed-without-amendment" "KILL-TAXEL"
 _check_validate_plant "plant_amend_after_receipt" "${PLANT_AFTER_RCPT}" "amended-after-measurement" "KILL-RUT"
-_check_validate_plant "plant_measurement_field" "${PLANT_MEAS_FIELD}" "claim" "KILL-RUT"
+_check_validate_plant "plant_measurement_field" "${PLANT_MEAS_FIELD}" "claim" "KILL-TACTILE"
 
 e2e_metric "kill_rows_m6_registered" "3" "rows" "==" "3" --gate "KILL-RUT"
 e2e_metric "kill_rows_round4_registered" "2" "rows" "==" "2" --gate "KILL-TAXEL"

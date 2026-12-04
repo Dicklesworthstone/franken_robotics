@@ -83,6 +83,7 @@ PY
 
 _plant_tool_name_in_card() {
   local root="$1"
+  # shellcheck disable=SC2016
   printf '\nRun `frob mission synthesize --json` on a `.fmission` file.\n' \
     >> "${root}/${FIXTURE_REL}/cards/A03.md"
 }

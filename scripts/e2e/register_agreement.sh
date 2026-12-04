@@ -166,7 +166,7 @@ trigger = "rho below 0.7 on 200 battery addresses, or effective sample size belo
 e2e_step "clean_tree_agreement" "Run register_agreement on the live clean tree and verify raw [[gate]] count and 25 resolved rows"
 
 RUN_ROOT="${E2E_REPO_ROOT}"
-EXTRA_ARGS=""
+EXTRA_ARGS=()
 if e2e_plant "wrong-claim"; then
   RUN_ROOT="$(_make_scratch_root "active_rc28")"
   _plant_rc28_wrong_claim "${RUN_ROOT}"
@@ -179,15 +179,14 @@ elif e2e_plant "changed-trigger"; then
 elif e2e_plant "missing-owner"; then
   RUN_ROOT="$(_make_scratch_root "active_rc31")"
   _plant_rc31_missing_owner "${RUN_ROOT}"
-  EXTRA_ARGS="--exit M1"
+  EXTRA_ARGS=(--exit M1)
 elif e2e_plant "diagnostic-as-trigger"; then
   RUN_ROOT="$(_make_scratch_root "active_rc32")"
   _plant_rc32_diag_as_trigger "${RUN_ROOT}"
 fi
 
-# shellcheck disable=SC2086
 e2e_cmd --name "live_register_agreement" --expect-exit "0,2" -- \
-  "${LINT_BIN}" --root "${RUN_ROOT}" --check-raw-count --json ${EXTRA_ARGS}
+  "${LINT_BIN}" --root "${RUN_ROOT}" --check-raw-count --json ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}
 e2e_assert_eq "live_register_agreement_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-10"
 e2e_assert_json "live_agreement_ok" "/ok" "true" --gate "GATE-GAUNT-10"
 e2e_assert_json "live_resolved_total" "/resolved_count" "25" --gate "GATE-GAUNT-10"
@@ -251,11 +250,10 @@ _check_plant() {
   local scratch="$3"
   local expected_gate="$4"
   local expected_reason="$5"
-  local extra="${6:-}"
+  shift 5
 
-  # shellcheck disable=SC2086
   e2e_expect_caught "${name}" --gate "GATE-GAUNT-10" --cx "${cx}" -- \
-    "${LINT_BIN}" --root "${scratch}" --json ${extra}
+    "${LINT_BIN}" --root "${scratch}" --json "$@"
   local matched="0"
   if [ "${E2E_LAST_EXIT}" != "0" ] \
     && grep -F "${expected_gate}" "${E2E_LAST_STDOUT}" >/dev/null 2>&1 \
@@ -279,7 +277,7 @@ _check_plant "plant_rc30_changed_trigger" "RC-30" "${WS_RC30}" "KILL-SPECIALIZE"
 
 WS_RC31="$(_make_scratch_root "neg_rc31")"
 _plant_rc31_missing_owner "${WS_RC31}"
-_check_plant "plant_rc31_missing_owner" "RC-31" "${WS_RC31}" "GATE-TETHER-02" "row-without-owner" "--exit M1"
+_check_plant "plant_rc31_missing_owner" "RC-31" "${WS_RC31}" "GATE-TETHER-02" "row-without-owner" --exit M1
 
 WS_RC32="$(_make_scratch_root "neg_rc32")"
 _plant_rc32_diag_as_trigger "${WS_RC32}"

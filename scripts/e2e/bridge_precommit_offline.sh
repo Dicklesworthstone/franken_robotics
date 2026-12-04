@@ -26,7 +26,7 @@ fi
 
 frob_disk_preflight "${E2E_WORK_DIR}" "1"
 
-TARGET_DIR="${FROB_E2E_CARGO_TARGET_DIR:-${RCH_TARGET_BASE:-${TMPDIR:-/tmp}}/frob-ubr02-${E2E_RUN_ID}}"
+TARGET_DIR="${FROB_E2E_CARGO_TARGET_DIR:-${CARGO_TARGET_DIR:-${RCH_TARGET_BASE:-${TMPDIR:-/tmp}}/frob-ubr02-${E2E_RUN_ID}}}"
 mkdir -p "${TARGET_DIR}"
 
 e2e_step "stage1_fmt_scope_and_planted_control" "Verify workspace-scoped cargo fmt skips unformatted siblings and catches planted crate misformat"
@@ -88,6 +88,6 @@ e2e_assert_eq "agents_rules_test_exit" "${E2E_LAST_EXIT}" "0"
 
 e2e_step "stage3_xtask_offline" "Run offline xtask check_deps and plants tests"
 e2e_cmd --name "xtask_check_deps_and_plants_offline" -- \
-  env "CARGO_NET_OFFLINE=true" "CARGO_TARGET_DIR=${TARGET_DIR}" \
-  cargo test --offline -j 1 -p xtask --test check_deps --test plants
+  env "CARGO_NET_OFFLINE=true" "CARGO_TARGET_DIR=${TARGET_DIR}" "CARGO_BUILD_BUILD_DIR=${TARGET_DIR}" \
+  cargo test --manifest-path "${E2E_REPO_ROOT}/Cargo.toml" --offline -j 1 -p xtask --test check_deps --test plants -- --test-threads=1
 e2e_assert_eq "xtask_check_deps_and_plants_offline_exit" "${E2E_LAST_EXIT}" "0"

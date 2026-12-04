@@ -3,7 +3,7 @@
 #
 # End-to-end verification of Gauntlet conformance tiers G0-G5, execution sites,
 # test selection, and hash-named receipts (`N38a-02`, `frob.gauntlet.receipt/1`):
-#   1. Run the `tier_runner` unit-test suite (all 13 tests).
+#   1. Run the `tier_runner` unit-test suite (all 19 tests).
 #   2. Run each of the six tier targets (`g0_laws`..`g5_determinism`) with a
 #      small filter via `e2e_tier`, parse the final stdout line `receipt: <path>`,
 #      verify each receipt file exists and its 64-hex BLAKE3 stem matches `e2e_tier`,
@@ -36,6 +36,13 @@ MANIFEST="${E2E_REPO_ROOT}/Cargo.toml"
 TARGET_BASE="${RCH_TARGET_BASE:-${E2E_WORK_DIR}}/frob-n38a-02-${E2E_RUN_ID}"
 CARGO_DIR="${FROB_E2E_CARGO_TARGET_DIR:-${CARGO_TARGET_DIR:-${TARGET_BASE}/conformance}}"
 mkdir -p "${CARGO_DIR}"
+export CARGO_TARGET_DIR="${CARGO_DIR}"
+export CARGO_BUILD_BUILD_DIR="${CARGO_DIR}"
+
+IS_PLANT_DROP="0"
+if e2e_plant "drop-control"; then
+  IS_PLANT_DROP="1"
+fi
 
 _make_scratch_registry() {
   local label="$1"
@@ -168,7 +175,7 @@ _run_one_tier() {
   fi
 }
 
-if e2e_plant "drop-control"; then
+if [ "${IS_PLANT_DROP}" = "1" ]; then
   # Under E2E_PLANT_FAILURE=drop-control, run G0 against an emptied-controls scratch registry
   # via e2e_tier and assert that GATE-GAUNT-01 is NOT eligible to pass (triggering failure if pass expected).
   WS_ENV_DROP="$(_make_scratch_registry "env_drop_control")"
@@ -192,7 +199,7 @@ else
   _run_one_tier "g5_determinism" "GATE-GAUNT-01"
 fi
 
-if ! e2e_plant "drop-control"; then
+if [ "${IS_PLANT_DROP}" = "0" ]; then
   # ---------------------------------------------------------------------------
   # Step 3: Plant `drop-control` in a scratch registry -> gate line becomes `not-eligible`
   # ---------------------------------------------------------------------------

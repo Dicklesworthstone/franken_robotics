@@ -147,9 +147,9 @@ else
   e2e_metric "chance_violations" "${CHANCE_VIOL}" "count" "==" "0" --gate "GATE-AUGUR-25"
   e2e_metric "expectation_violations" "${EXP_VIOL}" "count" "==" "0" --gate "GATE-AUGUR-25"
   e2e_metric "fixtures_evaluated" "200" "count" "==" "200" --gate "GATE-AUGUR-25"
-  e2e_metric "budget_below_0_01_count" "${B01_CNT}" "count" --observe --gate "GATE-AUGUR-25"
-  e2e_metric "budget_below_0_02_count" "${B02_CNT}" "count" --observe --gate "GATE-AUGUR-25"
-  e2e_metric "budget_below_0_05_count" "${B05_CNT}" "count" --observe --gate "GATE-AUGUR-25"
+  e2e_metric "budget_below_0_01_count" "${B01_CNT}" "count" --observe
+  e2e_metric "budget_below_0_02_count" "${B02_CNT}" "count" --observe
+  e2e_metric "budget_below_0_05_count" "${B05_CNT}" "count" --observe
 
   # Second run for D0 byte-for-byte identity
   OUT_JSON_2="${SCRATCH}/pilot_coupling_budget_run2.json"

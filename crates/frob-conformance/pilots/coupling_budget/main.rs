@@ -300,9 +300,9 @@ fn main() {
         }
     }
 
-    // Write violating fixture dumps whenever --dump-dir is requested (independent of --ndjson).
+    // Write violating fixture dumps whenever --dump-dir is requested (unless --no-write).
     let mut dump_paths: Vec<Option<String>> = vec![None; report.fixtures.len()];
-    if let Some(dir) = &dump_dir {
+    if !no_write && let Some(dir) = &dump_dir {
         for (idx, fx) in report.fixtures.iter().enumerate() {
             if fx.chance_violated || fx.exp_violated {
                 let dp = dir.join(format!("violation_seed_{}.json", fx.seed));
@@ -319,8 +319,8 @@ fn main() {
         }
     }
 
-    // Optional per-fixture NDJSON stream.
-    if let Some(ndjson_path) = &out_ndjson {
+    // Optional per-fixture NDJSON stream (suppressed under --no-write).
+    if !no_write && let Some(ndjson_path) = &out_ndjson {
         let mut lines = Vec::with_capacity(report.fixtures.len() + 1);
         for (idx, fx) in report.fixtures.iter().enumerate() {
             let violated = fx.chance_violated || fx.exp_violated;

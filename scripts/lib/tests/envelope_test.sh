@@ -498,6 +498,15 @@ exit 0
 EOF
   chmod +x "${_mpr_dir}/bin/cargo"
 
+  # Synthetic `ubs` shim on PATH for scratch tree tests so untracked scratch
+  # shims under bin/ exercise step 1 without invoking the host-wide scanner.
+  cat > "${_mpr_dir}/bin/ubs" <<'EOF'
+#!/bin/sh
+echo "ubs $*" >> "${PRECOMMIT_TRACE}"
+exit 0
+EOF
+  chmod +x "${_mpr_dir}/bin/ubs"
+
   git -C "$_mpr_dir" init -q
   git -C "$_mpr_dir" config user.email "test@example.com"
   git -C "$_mpr_dir" config user.name "Test"

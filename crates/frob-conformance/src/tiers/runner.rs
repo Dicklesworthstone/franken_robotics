@@ -419,6 +419,9 @@ pub fn run_tier(table: &TierTable, opts: &RunOptions) -> Result<TierRunOutput, R
         }
 
         let gate_line = report.finish();
+        if matches!(gate_line.outcome(), GateOutcome::Fail) {
+            has_failure = true;
+        }
         let line = canonical_gate_line_str(gate_line.outcome());
         receipt_gates.push(ReceiptGate {
             id: gate_id.clone(),

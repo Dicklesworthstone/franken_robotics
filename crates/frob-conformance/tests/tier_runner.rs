@@ -386,6 +386,11 @@ fn filter_extensions_battery_and_g4_family() {
     assert_eq!(g4_sel.entries[0].id, "ch:receipt-tamper@host");
     assert_eq!(g4_sel.count_override, Some(16));
 
+    // Also verify single-token `--count=8` form in extra_args.
+    g4_opts.extra_args = vec!["--count=8".to_owned()];
+    let g4_eq = select_entries(&g4, &g4_opts).expect("g4 family@site --count=8 selects");
+    assert_eq!(g4_eq.count_override, Some(8));
+
     // A bare site name without `@` must not accidentally match the `@host` suffix as a G4 family.
     let mut g4_bad = RunOptions::for_scratch(workspace_root(), scratch_dir("ext-g4-bad"));
     g4_bad.filter = Some("host".to_owned());
@@ -1019,4 +1024,57 @@ fn all_six_builtin_tiers_run_and_emit_valid_receipts() {
             verified.gates
         );
     }
+}
+
+fn ctrl_stale(_ctx: &mut Ctx) -> ControlRunOutcome {
+    ControlRunOutcome::Stale
+}
+
+#[test]
+fn stale_control_fails_gate_and_sets_has_failure() {
+    const ENTRIES: &[Entry] = &[Entry {
+        id: "law:level-series@host",
+        tier: Tier::G0Laws,
+        site: Site::Host,
+        gates: &["GATE-GAUNT-01"],
+        controls: &["NC-0001"],
+        milestone: Milestone::M0,
+        budget: Budget::DEFAULT,
+        target_count: None,
+        run: run_level_series_host,
+    }];
+    let table = TierTable::new(Tier::G0Laws, ENTRIES)
+        .expect("table valid")
+        .with_controls(&[ControlSpec {
+            id: "NC-0001",
+            gate: "GATE-GAUNT-01",
+            run: ctrl_stale,
+        }]);
+    let ws = scratch_dir("stale-ctrl");
+    write_scratch_gates(
+        &ws,
+        r#"schema = "frob.gates/1"
+
+[[gate]]
+id = "GATE-GAUNT-01"
+claim = "known-answer"
+claim_id = "INV-GAUNT-02"
+section = "38.15"
+threshold = "control required"
+milestone = "M0"
+tier = ["G0:host"]
+controls = ["NC-0001"]
+"#,
+    );
+    let out = run_tier(
+        &table,
+        &RunOptions::for_scratch(ws.clone(), ws.join("receipts")),
+    )
+    .expect("run completes");
+    assert_eq!(out.receipt.gates[0].line, "fail");
+    assert_eq!(out.receipt.controls[0].outcome, ControlRunOutcome::Stale);
+    assert!(
+        out.has_failure,
+        "a failing gate line caused by a Stale control must set has_failure so tier_main exits non-zero"
+    );
 }

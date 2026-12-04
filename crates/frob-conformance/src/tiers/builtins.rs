@@ -500,6 +500,14 @@ fn resolve_g4_family(
                 .ok_or_else(|| format!("invalid --count value `{val}`"))?;
             count_override = Some(n);
             i += 2;
+        } else if let Some(val) = extra_args[i].strip_prefix("--count=") {
+            let n = val
+                .parse::<u64>()
+                .ok()
+                .filter(|&v| v > 0)
+                .ok_or_else(|| format!("invalid --count value `{val}`"))?;
+            count_override = Some(n);
+            i += 1;
         } else {
             i += 1;
         }

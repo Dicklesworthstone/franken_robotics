@@ -82,3 +82,8 @@ The goal is working code. A Bead is done when its code and its tests exist and p
 - **Staging files and sync.** Do not edit `planning/fable/beads/defs/` or run `sync_beads.py`; report a wrong Bead
   to the orchestrator by Agent Mail instead. Do not change sibling repositories unless assigned an `FD-…` Bead.
 - **Talk through Agent Mail** (project key: this repository's absolute path). Check your inbox between Beads.
+
+## CI and Release Policy
+
+- **Never use GitHub Actions.** Do not create, edit, enable, or invoke GitHub Actions (`gh actions`, `.github/workflows/`, or GitHub-hosted CI/release runners) for CI, testing, builds, or anything else in this repository.
+- **Use `/dsr` exclusively.** All automated release builds, verification, and publishing run exclusively through `/dsr` (Doodlestein Self-Releaser).

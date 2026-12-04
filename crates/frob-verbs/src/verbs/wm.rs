@@ -384,6 +384,35 @@ fn resolve_worker_script(expected_script_blake3: Option<&str>) -> Result<PathBuf
     Ok(script_path)
 }
 
+fn resolve_worker_python() -> String {
+    env::var("FROB_WM_PYTHON")
+        .ok()
+        .map(|v| v.trim().to_owned())
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| "python3".to_owned())
+}
+
+fn resolve_worker_device() -> Result<String, HandlerFault> {
+    let raw = env::var("FROB_WM_DEVICE")
+        .ok()
+        .map(|v| v.trim().to_owned())
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| "auto".to_owned());
+    match raw.as_str() {
+        "auto" | "cpu" | "mps" | "cuda" => Ok(raw),
+        other => Err(bad_arg(
+            "FROB_WM_DEVICE",
+            &format!("unsupported FROB_WM_DEVICE `{other}`; expected auto|cpu|mps|cuda"),
+        )),
+    }
+}
+
+fn is_hf_checkpoint_dir(dir: &Path) -> bool {
+    dir.join("config.json").is_file()
+        && (dir.join("model.safetensors").is_file()
+            || dir.join("model.safetensors.index.json").is_file())
+}
+
 fn unique_cli_scratch_dir() -> PathBuf {
     static SEQ: AtomicU64 = AtomicU64::new(0);
     let n = SEQ.fetch_add(1, Ordering::Relaxed);
@@ -646,9 +675,8 @@ fn infer(
             .map(PathBuf::from)
             .unwrap_or_else(|| env::temp_dir().join("frob-wm-cli-cache"));
         let scratch_dir = unique_cli_scratch_dir();
-        let is_real_hf_bundle = loaded_bundle.is_some()
-            && Path::new(model_arg).join("config.json").is_file()
-            && Path::new(model_arg).join("model.safetensors").is_file();
+        let is_real_hf_bundle =
+            loaded_bundle.is_some() && is_hf_checkpoint_dir(Path::new(model_arg));
 
         if let (Some(loaded), Some(raw_bytes)) =
             (loaded_bundle.as_ref(), raw_frames_npy_bytes.as_deref())
@@ -657,13 +685,14 @@ fn infer(
             if is_real_hf_bundle {
                 let abs_model_dir =
                     fs::canonicalize(model_arg).unwrap_or_else(|_| PathBuf::from(model_arg));
+                let worker_device = resolve_worker_device()?;
                 args.extend([
                     "--mode".to_owned(),
                     "nexar-hf".to_owned(),
                     "--model-dir".to_owned(),
                     abs_model_dir.to_string_lossy().into_owned(),
                     "--device".to_owned(),
-                    "auto".to_owned(),
+                    worker_device,
                     "--serve".to_owned(),
                 ]);
             } else {
@@ -676,7 +705,7 @@ fn infer(
                 ]);
             }
             let cfg = SubprocessWorkerConfig {
-                program: "python3".to_owned(),
+                program: resolve_worker_python(),
                 args,
                 model_weight_id,
                 window_spec: spec,
@@ -749,7 +778,7 @@ fn infer(
                 args.push("--serve".to_owned());
             }
             let cfg = SubprocessWorkerConfig {
-                program: "python3".to_owned(),
+                program: resolve_worker_python(),
                 args,
                 model_weight_id,
                 window_spec: spec,
@@ -1519,19 +1548,19 @@ fn probe_latent(
                     .worker_script_blake3
                     .as_deref(),
             )?;
-            let is_real_hf_bundle = Path::new(model).join("config.json").is_file()
-                && Path::new(model).join("model.safetensors").is_file();
+            let is_real_hf_bundle = is_hf_checkpoint_dir(Path::new(model));
             let mut args = vec![worker_script.to_string_lossy().into_owned()];
             if is_real_hf_bundle {
                 let abs_model_dir =
                     fs::canonicalize(model).unwrap_or_else(|_| PathBuf::from(model));
+                let worker_device = resolve_worker_device()?;
                 args.extend([
                     "--mode".to_owned(),
                     "nexar-hf".to_owned(),
                     "--model-dir".to_owned(),
                     abs_model_dir.to_string_lossy().into_owned(),
                     "--device".to_owned(),
-                    "auto".to_owned(),
+                    worker_device,
                     "--serve".to_owned(),
                 ]);
             } else {
@@ -1552,7 +1581,7 @@ fn probe_latent(
                 pad_policy: PadPolicy::RefuseShort,
             };
             let cfg = SubprocessWorkerConfig {
-                program: "python3".to_owned(),
+                program: resolve_worker_python(),
                 args,
                 model_weight_id: loaded.model_weight_id.clone(),
                 window_spec: spec,

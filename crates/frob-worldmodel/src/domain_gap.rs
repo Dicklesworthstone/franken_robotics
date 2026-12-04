@@ -66,12 +66,29 @@ pub fn median_heuristic_bandwidth(samples: &[Vec<f64>]) -> Result<f64, WorldMode
             detail: "median heuristic requires >= 2 samples".to_owned(),
         });
     }
+    let d = samples[0].len();
+    if d == 0 || samples.iter().any(|r| r.len() != d) {
+        return Err(WorldModelError::ProbeInput {
+            detail: "median heuristic samples must have non-zero uniform dimension".to_owned(),
+        });
+    }
+    if samples.iter().any(|r| r.iter().any(|v| !v.is_finite())) {
+        return Err(WorldModelError::ProbeInput {
+            detail: "median heuristic samples must be finite".to_owned(),
+        });
+    }
     let cap = samples.len().min(256);
     let mut dists = Vec::new();
     for i in 0..cap {
         for j in (i + 1)..cap {
             let d2 = sq_dist(&samples[i], &samples[j]);
-            if d2.is_finite() && d2 > 0.0 {
+            if !d2.is_finite() {
+                return Err(WorldModelError::ProbeInput {
+                    detail: "pairwise squared distance overflowed finite range in median heuristic"
+                        .to_owned(),
+                });
+            }
+            if d2 > 0.0 {
                 dists.push(d2.sqrt());
             }
         }
@@ -307,9 +324,17 @@ pub fn logistic_c2st(
             }
         }
         b -= lr * (gb / n_tr);
+        // Proximal L2 shrinkage step is unconditionally stable for arbitrarily large `l2_lambda`
+        // (explicit `w -= lr * (gw/n + lam * w)` diverges whenever `lr * lam > 2`).
+        let shrink = 1.0 + lr * lam;
         for j in 0..d {
-            w[j] -= lr * (gw[j] / n_tr + lam * w[j]);
+            w[j] = (w[j] - lr * (gw[j] / n_tr)) / shrink;
         }
+    }
+    if !b.is_finite() || w.iter().any(|v| !v.is_finite()) {
+        return Err(WorldModelError::ProbeInput {
+            detail: "logistic_c2st weights diverged to non-finite values".to_owned(),
+        });
     }
 
     let mut correct = 0usize;
@@ -400,7 +425,9 @@ pub fn brier_and_ece(
                 .to_owned(),
         });
     }
-    if probs.iter().any(|v| !v.is_finite())
+    if probs
+        .iter()
+        .any(|v| !v.is_finite() || !(0.0..=1.0).contains(v))
         || outcomes
             .iter()
             .any(|v| !v.is_finite() || !(0.0..=1.0).contains(v))
@@ -835,5 +862,20 @@ mod tests {
         assert!(fit_shrinkage_support(&huge_rows, 0.15, 0.95).is_err());
         assert!(logistic_c2st(&huge_rows, &real[..4], 0.1).is_err());
         assert!(brier_and_ece(&[0.5, 0.5], &[1.5, 0.0], 10).is_err());
+        assert!(brier_and_ece(&[-0.1, 0.5], &[0.0, 1.0], 10).is_err());
+        assert!(brier_and_ece(&[1.2, 0.5], &[0.0, 1.0], 10).is_err());
+
+        // median_heuristic_bandwidth must reject ragged, non-finite, and overflowing samples.
+        assert!(median_heuristic_bandwidth(&ragged).is_err());
+        assert!(median_heuristic_bandwidth(&[vec![f64::NAN, 0.0], vec![0.0, 0.0]]).is_err());
+        assert!(median_heuristic_bandwidth(&huge_rows).is_err());
+
+        // Proximal L2 step in logistic_c2st must remain stable and separable even at large lambda=100.
+        let shifted: Vec<Vec<f64>> = real.iter().map(|r| vec![r[0] + 6.0, r[1] - 4.0]).collect();
+        let (acc, eff) = logistic_c2st(&real, &shifted, 100.0).expect("stable at high l2_lambda");
+        assert!(
+            acc.is_finite() && eff.is_finite() && acc > 0.9,
+            "acc={acc} eff={eff}"
+        );
     }
 }

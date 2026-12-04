@@ -373,10 +373,43 @@ def _prepare_badas3_tensor(frames, cfg, device: str):
     if frames.ndim == 4 and frames.shape[-1] == 3:
         if frames.shape[0] != num_frames:
             raise WorkerError("invalid-input", "frame window length does not match model config")
+        if frames.shape[1] <= 0 or frames.shape[2] <= 0:
+            raise WorkerError("invalid-input", "frame spatial dimensions must be positive")
+        if frames.dtype == np.uint8:
+            proc_frames = frames
+        elif np.issubdtype(frames.dtype, np.integer):
+            if int(frames.min()) < 0 or int(frames.max()) > 255:
+                raise WorkerError("invalid-input", "integer RGB frames must lie in [0, 255]")
+            proc_frames = np.ascontiguousarray(frames, dtype=np.uint8)
+        elif np.issubdtype(frames.dtype, np.floating):
+            fmin = float(frames.min())
+            fmax = float(frames.max())
+            if fmin < 0.0 or fmax > 255.0:
+                raise WorkerError(
+                    "invalid-input",
+                    "float RGB frame values must lie in [0, 1] or exact integer [0, 255]",
+                )
+            if fmax > 1.0:
+                # UWM-12 render-set clips encode RGB pixels as <f4 exact integers in 0..=255
+                # because UWM-01's .npy allowlist is <f4/<f8; convert losslessly to uint8 so
+                # BADAS3VideoProcessor does not reject float arrays > 1.0.
+                if not bool(np.all(frames == np.floor(frames))):
+                    raise WorkerError(
+                        "invalid-input",
+                        "float RGB frames above 1.0 must be exact integer 0..255 pixels",
+                    )
+                proc_frames = np.rint(frames).astype(np.uint8)
+            else:
+                proc_frames = frames
+        else:
+            raise WorkerError("invalid-input", "unsupported RGB frame dtype for BADAS3")
         from badas3 import BADAS3VideoProcessor
 
         proc = BADAS3VideoProcessor(config=cfg)
-        tensor = proc(frames, return_tensors="pt")["pixel_values_videos"]
+        try:
+            tensor = proc(proc_frames, return_tensors="pt")["pixel_values_videos"]
+        except ValueError as err:
+            raise WorkerError("invalid-input", f"BADAS3 video preprocessing rejected frames: {err}") from None
     elif frames.ndim == 5 and frames.shape == (1, 3, num_frames, image_size, image_size):
         tensor = torch.from_numpy(np.ascontiguousarray(frames, dtype=np.float32))
     elif frames.ndim == 4 and frames.shape == (3, num_frames, image_size, image_size):
@@ -461,17 +494,23 @@ def _make_edit_hook(edit: dict, direction_vec):
     def _apply(tensor):
         if tensor.shape[-1] != u_base.numel():
             raise WorkerError("invalid-request", "edit direction width does not match tap dimension")
-        u = u_base.to(device=tensor.device, dtype=tensor.dtype)
-        view_shape = [1] * (tensor.ndim - 1) + [u.numel()]
+        orig_dtype = tensor.dtype
+        # Perform projection/affine math in float32 so bfloat16 autocast on CUDA/MPS does not
+        # degrade dot-product erasure accuracy over high-dimensional token spaces.
+        t32 = tensor.to(dtype=torch.float32)
+        u = u_base.to(device=tensor.device, dtype=torch.float32)
+        view_shape = [1] * (t32.ndim - 1) + [u.numel()]
         u_view = u.view(*view_shape)
         if mode == "add":
-            return tensor + (scale * u_view)
-        if mode == "erase":
-            proj = (tensor * u_view).sum(dim=-1, keepdim=True)
-            return tensor - proj * u_view + (bias * u_view)
-        if mode == "affine":
-            return (scale * tensor) + (bias * u_view)
-        raise WorkerError("invalid-request", "unsupported edit mode")
+            out = t32 + (scale * u_view)
+        elif mode == "erase":
+            proj = (t32 * u_view).sum(dim=-1, keepdim=True)
+            out = t32 - proj * u_view + (bias * u_view)
+        elif mode == "affine":
+            out = (scale * t32) + (bias * u_view)
+        else:
+            raise WorkerError("invalid-request", "unsupported edit mode")
+        return out.to(dtype=orig_dtype)
 
     def _hook(_mod, _inp, out):
         if isinstance(out, tuple):

@@ -752,6 +752,41 @@ sim_to_real_certified = false
         ),
         encoding="utf-8",
     )
+
+    # 6. Domain-gap payload (`UWM-09`) comparing imported render-set latents against matched
+    # reference latents + real-vs-real split + spatial token grids + ranking predictivity + calibration.
+    render_latents_dg = [s["latent"] for s in samples[:12]]
+    real_latents_dg = [
+        [round(v + (0.015 if ((i + j) % 2 == 0) else -0.015), 6) for j, v in enumerate(row)]
+        for i, row in enumerate(render_latents_dg)
+    ]
+    real_ref_dg = [
+        [round(v + (0.025 if ((i + j) % 2 == 0) else -0.025), 6) for j, v in enumerate(row)]
+        for i, row in enumerate(render_latents_dg)
+    ]
+    real_tokens_dg = [[[r[0], r[1]], [r[2], r[3]]] for r in real_latents_dg]
+    render_tokens_dg = [[[r[0], r[1]], [r[2], r[3]]] for r in render_latents_dg]
+    (work_dir / "probe_domain_gap.json").write_text(
+        json.dumps(
+            {
+                "layer": "block_mid",
+                "render_source": "uwm12-plain-ci",
+                "scene_family": "cruise",
+                "real_latents": real_latents_dg,
+                "render_latents": render_latents_dg,
+                "real_ref_split": real_ref_dg,
+                "real_tokens": real_tokens_dg,
+                "render_tokens": render_tokens_dg,
+                "ranking_real": [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0],
+                "ranking_render": [1.0, 2.0, 4.0, 3.0, 5.0, 6.0, 7.0, 8.0],
+                "pred_probs": [0.1, 0.2, 0.8, 0.9, 0.15, 0.85, 0.3, 0.7],
+                "outcomes": [0.0, 0.0, 1.0, 1.0, 0.0, 1.0, 0.0, 1.0],
+                "equivalence_delta": 0.5,
+            },
+            separators=(",", ":"),
+        ),
+        encoding="utf-8",
+    )
     print(f"{len(samples)} {len(nuis_deltas)} {max_nuis_delta:.6f}")
 
 
@@ -824,7 +859,7 @@ if e2e_plant "frame-count"; then
     "${FROB_BIN}" wm render-set --mode import \
     --plan "${PLAN_DIR_A}" --frames "${WORK}/plant_frame-count" --degrade "${DEGRADE_TOML}" \
     --seed 1 --out "${WORK}/out_plant_fc" --key wm12-plant-fc --json
-  e2e_assert_eq "wm_rs_plant_frame_count_exit_zero" "${E2E_LAST_EXIT}" "0"
+  e2e_assert_eq "wm_rs_plant_frame-count_exit_zero" "${E2E_LAST_EXIT}" "0"
   exit 0
 fi
 
@@ -834,7 +869,7 @@ if e2e_plant "label-shift"; then
     "${FROB_BIN}" wm render-set --mode import \
     --plan "${PLAN_DIR_A}" --frames "${WORK}/plant_label-shift" --degrade "${DEGRADE_TOML}" \
     --seed 1 --out "${WORK}/out_plant_ls" --key wm12-plant-ls --json
-  e2e_assert_eq "wm_rs_plant_label_shift_exit_zero" "${E2E_LAST_EXIT}" "0"
+  e2e_assert_eq "wm_rs_plant_label-shift_exit_zero" "${E2E_LAST_EXIT}" "0"
   exit 0
 fi
 
@@ -844,7 +879,7 @@ if e2e_plant "pair-jitter"; then
     "${FROB_BIN}" wm render-set --mode import \
     --plan "${PLAN_DIR_A}" --frames "${WORK}/plant_pair-jitter" --degrade "${DEGRADE_TOML}" \
     --seed 1 --out "${WORK}/out_plant_pj" --key wm12-plant-pj --json
-  e2e_assert_eq "wm_rs_plant_pair_jitter_exit_zero" "${E2E_LAST_EXIT}" "0"
+  e2e_assert_eq "wm_rs_plant_pair-jitter_exit_zero" "${E2E_LAST_EXIT}" "0"
   exit 0
 fi
 
@@ -854,7 +889,7 @@ if e2e_plant "missing-licence"; then
     "${FROB_BIN}" wm render-set --mode import \
     --plan "${PLAN_DIR_A}" --frames "${WORK}/plant_missing-licence" --degrade "${DEGRADE_TOML}" \
     --seed 1 --out "${WORK}/out_plant_ml" --key wm12-plant-ml --json
-  e2e_assert_eq "wm_rs_plant_missing_licence_exit_zero" "${E2E_LAST_EXIT}" "0"
+  e2e_assert_eq "wm_rs_plant_missing-licence_exit_zero" "${E2E_LAST_EXIT}" "0"
   exit 0
 fi
 
@@ -977,6 +1012,25 @@ e2e_cmd --name "wm_probe_causal_renderset" -- \
   --key wm12-probe-causal --json
 e2e_assert_eq "wm_probe_causal_exit" "${E2E_LAST_EXIT}" "0"
 e2e_assert_json "wm_probe_causal_pass" "/result/causal/causal_verdict_pass" "true"
+
+# ---------------------------------------------------------------------------
+# Step 12b: domain-gap (UWM-09 consumer on imported render-set latents)
+# ---------------------------------------------------------------------------
+e2e_step "domain-gap" "Run wm.probe-latent --mode domain-gap on imported render-set latents and verify in-support-only receipt"
+e2e_cmd --name "wm_probe_domain_gap_renderset" -- \
+  "${FROB_BIN}" wm probe-latent "${WORK}/bundle_wm12" \
+  --mode domain-gap --cache "${WORK}/probe_domain_gap.json" \
+  --key wm12-probe-dg --json
+e2e_assert_eq "wm_probe_domain_gap_exit" "${E2E_LAST_EXIT}" "0"
+e2e_assert_json "wm_probe_domain_gap_scope" "/result/domain_gap/gate_scope" "in-support-only"
+e2e_assert_json "wm_probe_domain_gap_pass" "/result/domain_gap/passed" "true"
+e2e_assert_json "wm_probe_domain_gap_exec_auth" "/result/execution_authorized" "false"
+DG_RECEIPT="$(e2e_get "/result/domain_gap/receipt_digest")"
+DG_SPEARMAN="$(e2e_get "/result/domain_gap/spearman_rho")"
+DG_SUPPORT="$(e2e_get "/result/domain_gap/in_support_fraction")"
+e2e_assert_eq "wm_probe_domain_gap_receipt_len" "${#DG_RECEIPT}" "64"
+e2e_assert_close "wm_probe_domain_gap_spearman_ka" "${DG_SPEARMAN}" "0.976190476" abs "1e-5" "rho"
+e2e_metric "domain_gap_in_support_fraction" "${DG_SUPPORT}" "ratio"
 
 # ---------------------------------------------------------------------------
 # Step 13: negative controls (all 4 planted FROB-REF-519 + f3d fallback + same_host=false + 802 distortion)

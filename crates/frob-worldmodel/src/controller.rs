@@ -36,6 +36,12 @@ impl FrameRingBuffer {
                         .to_owned(),
             });
         }
+        if spec.num_frames.checked_mul(frame_stride).is_none() {
+            return Err(WorldModelError::ManifestCorrupt {
+                detail: "FrameRingBuffer capacity num_frames * frame_stride overflows usize"
+                    .to_owned(),
+            });
+        }
         Ok(Self {
             spec,
             frame_stride,
@@ -411,7 +417,8 @@ impl WorldModelController {
         let window = self.ring.extract_window()?;
         let dim = self.head.weight.cols;
         let mut pooled = vec![0.0; dim];
-        let denom = (window.len() * (window.len() + 1) / 2) as f64;
+        let wf = window.len() as f64;
+        let denom = 0.5 * wf * (wf + 1.0);
         for (fi, row) in window.iter().enumerate() {
             let weight = (fi + 1) as f64 / denom;
             for j in 0..dim {
@@ -789,6 +796,20 @@ pub fn evaluate_dream_vs_referee(
         } else {
             (0.0, 0.0)
         };
+        if !(best_fde.is_finite()
+            && exp_fde.is_finite()
+            && ade.is_finite()
+            && heading_err.is_finite()
+            && speed_err.is_finite()
+            && friction_excess.is_finite()
+            && feasibility_gap.is_finite())
+        {
+            return Err(WorldModelError::PhysicsAuditInput {
+                detail: format!(
+                    "dream_vs_referee metrics overflowed finite floating-point range at horizon {h}s"
+                ),
+            });
+        }
 
         let within_tol = best_fde <= tol_m && friction_excess <= 1e-6;
         if !violated && within_tol {
@@ -1165,6 +1186,49 @@ mod tests {
         crafted[65..73].copy_from_slice(&(u64::MAX / 8).to_le_bytes());
         assert_eq!(
             FrameRingBuffer::load_state(&crafted)
+                .unwrap_err()
+                .refusal_code(),
+            "FROB-REF-512"
+        );
+
+        // Overflowing num_frames * frame_stride must refuse in FrameRingBuffer::new.
+        let overflow_spec = FrameWindowSpec {
+            num_frames: usize::MAX / 2,
+            fps_num: 10,
+            fps_den: 1,
+            width: 8,
+            height: 8,
+            pad_policy: PadPolicy::RefuseShort,
+        };
+        assert_eq!(
+            FrameRingBuffer::new(overflow_spec, 4)
+                .unwrap_err()
+                .refusal_code(),
+            "FROB-REF-512"
+        );
+
+        // Overflowing 1e308 coordinates in dream_vs_referee must return Err(PhysicsAuditInput),
+        // never Ok with infinite FDE/speed metrics.
+        let kin = VehicleKinematics::passenger_car();
+        let huge_ref = vec![
+            TrajectoryPoint {
+                x_m: -1e308,
+                y_m: 0.0,
+                t_s: 0.0,
+            },
+            TrajectoryPoint {
+                x_m: -1e308,
+                y_m: 0.0,
+                t_s: 1.0,
+            },
+        ];
+        let huge_cand = CandidateTrajectory {
+            mode_index: 0,
+            probability: 1.0,
+            waypoints: vec![[1e308, 0.0, 0.0], [1e308, 0.0, 1.0]],
+        };
+        assert_eq!(
+            evaluate_dream_vs_referee("wm:0", &[huge_cand], &huge_ref, &kin, 0.85, &[1.0], 1.0)
                 .unwrap_err()
                 .refusal_code(),
             "FROB-REF-512"

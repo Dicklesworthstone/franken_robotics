@@ -422,10 +422,21 @@ pub fn evaluate_gauntlet(req: &GauntletRequest) -> Result<GauntletEvalReport, We
 
     // Hidden-state / weight save-load replay drift test via canonical SafeTensors roundtrip.
     let replay_max_abs_diff = if let Some(layer) = &req.replay_layer {
-        let probe = if req.replay_probe.len() == layer.weight.cols {
+        let probe = if req.replay_probe.is_empty() {
+            vec![0.5; layer.weight.cols]
+        } else if req.replay_probe.len() == layer.weight.cols {
+            if req.replay_probe.iter().any(|v| !v.is_finite()) {
+                return Err(WeightsError::NonFinite {
+                    context: "gauntlet replay_probe".to_owned(),
+                });
+            }
             req.replay_probe.clone()
         } else {
-            vec![0.5; layer.weight.cols]
+            return Err(WeightsError::ShapeMismatch {
+                context: "gauntlet replay_probe length mismatch".to_owned(),
+                expected: vec![layer.weight.cols],
+                observed: vec![req.replay_probe.len()],
+            });
         };
         let out_before = layer.forward(&probe)?;
         let mut tensors = BTreeMap::new();
@@ -909,5 +920,14 @@ mod tests {
 
         let zero_scale = ExactRational::from_f64_ceil(0.5, 0);
         assert_eq!(zero_scale.den, "1");
+
+        // Mismatched non-empty or non-finite replay_probe must refuse instead of silently falling back.
+        let mut bad_probe = sample_req();
+        bad_probe.replay_probe = vec![1.0, 2.0]; // layer expects 3 cols
+        assert!(evaluate_gauntlet(&bad_probe).is_err());
+
+        let mut nan_probe = sample_req();
+        nan_probe.replay_probe = vec![1.0, f64::NAN, 0.0];
+        assert!(evaluate_gauntlet(&nan_probe).is_err());
     }
 }

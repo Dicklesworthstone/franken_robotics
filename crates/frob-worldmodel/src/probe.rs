@@ -237,6 +237,16 @@ pub fn fit_clip_grouped_ridge(
     let (sw, sb, smean, sstd) = fit_standardized_ridge(&shuffled_train, d, best_alpha)?;
     let spreds = predict_standardized(test_samples, &sw, sb, &smean, &sstd);
     let shuffled_control_r2 = compute_r2(test_samples, &spreds);
+    if !(held_out_r2.is_finite()
+        && held_out_rmse.is_finite()
+        && shuffled_control_r2.is_finite()
+        && raw_intercept.is_finite()
+        && raw_weights.iter().all(|v| v.is_finite()))
+    {
+        return Err(WorldModelError::ProbeInput {
+            detail: "clip-grouped ridge probe produced non-finite metric or coefficient".to_owned(),
+        });
+    }
 
     Ok(LatentProbeReport {
         layer_name: layer_name.into(),
@@ -312,37 +322,94 @@ fn fit_standardized_ridge(
         }
     }
     y_mean /= nf;
+    if !y_mean.is_finite() {
+        return Err(WorldModelError::ProbeInput {
+            detail: "probe target mean overflowed finite range".to_owned(),
+        });
+    }
     for m in &mut mean {
         *m /= nf;
-    }
-
-    let mut std = vec![0.0; d];
-    for s in train {
-        for ((sd, &val), &m) in std.iter_mut().zip(s.latent.iter()).zip(mean.iter()) {
-            let diff = val - m;
-            *sd += diff * diff;
+        if !m.is_finite() {
+            return Err(WorldModelError::ProbeInput {
+                detail: "probe feature mean overflowed finite range".to_owned(),
+            });
         }
     }
-    for s in &mut std {
-        let sd = (*s / nf).sqrt();
+
+    // Scaled per-feature RMS so huge finite features (e.g. 1e200) never overflow `diff * diff`
+    // into `sd = inf` and silently zero out standardized features.
+    let mut max_abs = vec![0.0_f64; d];
+    for s in train {
+        for ((ma, &val), &m) in max_abs.iter_mut().zip(s.latent.iter()).zip(mean.iter()) {
+            let ad = (val - m).abs();
+            if !ad.is_finite() {
+                return Err(WorldModelError::ProbeInput {
+                    detail: "centered feature overflowed finite range".to_owned(),
+                });
+            }
+            if ad > *ma {
+                *ma = ad;
+            }
+        }
+    }
+    let mut std = vec![0.0; d];
+    for s in train {
+        for (((sd, &val), &m), &ma) in std
+            .iter_mut()
+            .zip(s.latent.iter())
+            .zip(mean.iter())
+            .zip(max_abs.iter())
+        {
+            if ma > 0.0 {
+                let scaled = (val - m) / ma;
+                *sd += scaled * scaled;
+            }
+        }
+    }
+    for (s, &ma) in std.iter_mut().zip(max_abs.iter()) {
+        let sd = if ma > 0.0 { ma * (*s / nf).sqrt() } else { 0.0 };
+        if !sd.is_finite() {
+            return Err(WorldModelError::ProbeInput {
+                detail: "probe feature std overflowed finite range".to_owned(),
+            });
+        }
         *s = if sd > 1e-12 { sd } else { 1.0 };
     }
 
     let mut x_data = Vec::with_capacity(n * d);
     let mut y_centered = Vec::with_capacity(n);
+    let mut y_max_abs = 0.0_f64;
     for s in train {
         for ((&val, &m), &sd) in s.latent.iter().zip(mean.iter()).zip(std.iter()) {
             x_data.push((val - m) / sd);
         }
-        y_centered.push(s.target - y_mean);
+        let dy = s.target - y_mean;
+        if !dy.is_finite() {
+            return Err(WorldModelError::ProbeInput {
+                detail: "centered target overflowed finite range".to_owned(),
+            });
+        }
+        y_max_abs = y_max_abs.max(dy.abs());
+        y_centered.push(dy);
     }
     let x_mat = Matrix::from_vec(n, d, x_data).map_err(|e| WorldModelError::ProbeInput {
         detail: format!("feature matrix build failed: {e}"),
     })?;
-    let w =
+    let w = if y_max_abs > 1e100 {
+        let y_scaled: Vec<f64> = y_centered.iter().map(|&dy| dy / y_max_abs).collect();
+        let mut ws =
+            ridge_solve_svd(&x_mat, &y_scaled, alpha).map_err(|e| WorldModelError::ProbeInput {
+                detail: format!("SVD ridge fit failed: {e}"),
+            })?;
+        for coeff in &mut ws {
+            *coeff *= y_max_abs;
+        }
+        ws
+    } else {
         ridge_solve_svd(&x_mat, &y_centered, alpha).map_err(|e| WorldModelError::ProbeInput {
             detail: format!("SVD ridge fit failed: {e}"),
-        })?;
+        })?
+    };
     Ok((w, y_mean, mean, std))
 }
 
@@ -371,27 +438,55 @@ fn predict_standardized(
 }
 
 fn compute_mse(samples: &[ProbeSample], preds: &[f64]) -> f64 {
+    let mut max_err = 0.0_f64;
+    for (s, &p) in samples.iter().zip(preds.iter()) {
+        let e = (s.target - p).abs();
+        if !e.is_finite() {
+            return f64::INFINITY;
+        }
+        if e > max_err {
+            max_err = e;
+        }
+    }
+    if max_err == 0.0 {
+        return 0.0;
+    }
     let mut sum = 0.0;
     for (s, &p) in samples.iter().zip(preds.iter()) {
-        let e = s.target - p;
-        sum += e * e;
+        let scaled = (s.target - p) / max_err;
+        sum += scaled * scaled;
     }
-    sum / (samples.len().max(1) as f64)
+    (sum / (samples.len().max(1) as f64)) * max_err * max_err
 }
 
 fn compute_r2(samples: &[ProbeSample], preds: &[f64]) -> f64 {
     let nf = samples.len().max(1) as f64;
     let y_mean = samples.iter().map(|s| s.target).sum::<f64>() / nf;
+    if !y_mean.is_finite() {
+        return f64::NAN;
+    }
+    let mut scale = 0.0_f64;
+    for (s, &p) in samples.iter().zip(preds.iter()) {
+        let r = (s.target - p).abs();
+        let t = (s.target - y_mean).abs();
+        if !r.is_finite() || !t.is_finite() {
+            return f64::NAN;
+        }
+        scale = scale.max(r).max(t);
+    }
+    if scale <= 1e-15 {
+        return 1.0;
+    }
     let mut ss_res = 0.0;
     let mut ss_tot = 0.0;
     for (s, &p) in samples.iter().zip(preds.iter()) {
-        let r = s.target - p;
-        let t = s.target - y_mean;
+        let r = (s.target - p) / scale;
+        let t = (s.target - y_mean) / scale;
         ss_res += r * r;
         ss_tot += t * t;
     }
-    if ss_tot <= 1e-15 {
-        if ss_res <= 1e-15 { 1.0 } else { 0.0 }
+    if ss_tot <= 1e-30 {
+        if ss_res <= 1e-30 { 1.0 } else { 0.0 }
     } else {
         1.0 - (ss_res / ss_tot)
     }
@@ -2947,6 +3042,50 @@ mod tests {
                 7,
             )
             .is_err()
+        );
+
+        // Huge finite features (1e200) must stay standardized accurately instead of collapsing
+        // `sd = inf` and silently zeroing the feature matrix.
+        let tr_huge = vec![
+            ProbeSample {
+                clip_id: "c0".to_owned(),
+                latent: vec![1e200, 0.0],
+                target: 1.0,
+            },
+            ProbeSample {
+                clip_id: "c1".to_owned(),
+                latent: vec![2e200, 1e198],
+                target: 2.0,
+            },
+            ProbeSample {
+                clip_id: "c2".to_owned(),
+                latent: vec![3e200, -1e198],
+                target: 3.0,
+            },
+            ProbeSample {
+                clip_id: "c3".to_owned(),
+                latent: vec![4e200, 0.0],
+                target: 4.0,
+            },
+        ];
+        let te_huge = vec![
+            ProbeSample {
+                clip_id: "c4".to_owned(),
+                latent: vec![5e200, 0.0],
+                target: 5.0,
+            },
+            ProbeSample {
+                clip_id: "c5".to_owned(),
+                latent: vec![6e200, 0.0],
+                target: 6.0,
+            },
+        ];
+        let rep_huge =
+            fit_clip_grouped_ridge("pool", "speed", "m/s", &tr_huge, &te_huge, &[1e-4]).unwrap();
+        assert!(
+            rep_huge.held_out_r2.is_finite() && rep_huge.held_out_r2 > 0.99,
+            "r2={}",
+            rep_huge.held_out_r2
         );
     }
 }

@@ -427,6 +427,111 @@ class Badas3WorkerTests(unittest.TestCase):
         self.assertEqual(cm_dup.exception.status, "invalid-request")
         self._assert_no_hooks()
 
+    def test_uwm12_float32_0_255_rgb_matches_uint8_bit_identically_and_refuses_bad_ranges(self):
+        rng = np.random.default_rng(123)
+        rgb_u8 = rng.integers(0, 256, size=(4, 48, 64, 3), dtype=np.uint8)
+        rgb_f32 = rgb_u8.astype(np.float32)  # exact UWM-12 imported <f4 0..=255 representation
+        rgb_norm = rgb_f32 / 255.0
+
+        u8_name, u8_b3 = self._save_input("uwm12_u8.npy", rgb_u8)
+        f32_name, f32_b3 = self._save_input("uwm12_f32.npy", rgb_f32)
+        norm_name, norm_b3 = self._save_input("uwm12_norm.npy", rgb_norm)
+        direction = np.linspace(-0.5, 0.5, 64, dtype=np.float64)
+
+        r_u8 = self.session.handle({
+            "schema": "frob.wm.ipc/1",
+            "job": "infer",
+            "job_id": "uwm12-u8",
+            "inputs": [{"name": u8_name, "blake3": u8_b3}],
+            "params": {"seed": 17, "tap_layers": ["encoder.layer.1", "pool"], "pool_tokens": True},
+        })
+        r_f32 = self.session.handle({
+            "schema": "frob.wm.ipc/1",
+            "job": "infer",
+            "job_id": "uwm12-f32",
+            "inputs": [{"name": f32_name, "blake3": f32_b3}],
+            "params": {"seed": 17, "tap_layers": ["encoder.layer.1", "pool"], "pool_tokens": True},
+        })
+        self.assertEqual(r_f32["speed_mps"], r_u8["speed_mps"])
+        self.assertEqual(r_f32["collision_risk"], r_u8["collision_risk"])
+        self.assertEqual(r_f32["pose_xy"], r_u8["pose_xy"])
+        self.assertEqual(r_f32["trajectory_xy"], r_u8["trajectory_xy"])
+        for out_u8, out_f32 in zip(r_u8["outputs"], r_f32["outputs"]):
+            a_u8 = np.load(self.scratch / out_u8["name"], allow_pickle=False)
+            a_f32 = np.load(self.scratch / out_f32["name"], allow_pickle=False)
+            np.testing.assert_array_equal(a_f32, a_u8)
+
+        # Normalized [0, 1] float32 input must continue working cleanly.
+        r_norm = self.session.handle({
+            "schema": "frob.wm.ipc/1",
+            "job": "infer",
+            "job_id": "uwm12-norm",
+            "inputs": [{"name": norm_name, "blake3": norm_b3}],
+            "params": {"seed": 17, "tap_layers": ["pool"], "pool_tokens": True},
+        })
+        self.assertAlmostEqual(r_norm["speed_mps"], r_u8["speed_mps"], places=4)
+
+        # infer-edit on UWM-12 <f4 0..=255 clip must also match uint8 bit-for-bit.
+        e_u8 = self.session.handle({
+            "schema": "frob.wm.ipc/1",
+            "job": "infer-edit",
+            "job_id": "uwm12-edit-u8",
+            "inputs": [{"name": u8_name, "blake3": u8_b3}],
+            "params": {
+                "seed": 17,
+                "tap_layers": ["pool"],
+                "pool_tokens": True,
+                "edit": {"tap": "pool", "mode": "erase", "direction": direction.tolist()},
+            },
+        })
+        e_f32 = self.session.handle({
+            "schema": "frob.wm.ipc/1",
+            "job": "infer-edit",
+            "job_id": "uwm12-edit-f32",
+            "inputs": [{"name": f32_name, "blake3": f32_b3}],
+            "params": {
+                "seed": 17,
+                "tap_layers": ["pool"],
+                "pool_tokens": True,
+                "edit": {"tap": "pool", "mode": "erase", "direction": direction.tolist()},
+            },
+        })
+        self.assertEqual(e_f32["speed_mps"], e_u8["speed_mps"])
+        self.assertEqual(e_f32["trajectory_xy"], e_u8["trajectory_xy"])
+
+        # Out-of-range and fractional > 1.0 float RGB arrays must refuse with invalid-input.
+        bad_cases = [
+            ("neg.npy", np.full((4, 32, 32, 3), -1.0, dtype=np.float32)),
+            ("over.npy", np.full((4, 32, 32, 3), 256.0, dtype=np.float32)),
+            ("frac.npy", np.full((4, 32, 32, 3), 128.5, dtype=np.float32)),
+            ("int_over.npy", np.full((4, 32, 32, 3), 300, dtype=np.int32)),
+        ]
+        for idx, (fname, arr) in enumerate(bad_cases):
+            name, b3 = self._save_input(fname, arr)
+            job_id = f"bad-rgb-{idx}"
+            with self.assertRaises(self.worker.WorkerError) as cm:
+                self.session.handle({
+                    "schema": "frob.wm.ipc/1",
+                    "job": "infer",
+                    "job_id": job_id,
+                    "inputs": [{"name": name, "blake3": b3}],
+                    "params": {"seed": 1, "tap_layers": ["pool"]},
+                })
+            self.assertEqual(cm.exception.status, "invalid-input")
+            self.assertFalse(list(self.scratch.glob(f"{job_id}.*")))
+        self._assert_no_hooks()
+
+    def test_bfloat16_edit_hook_preserves_float32_projection_precision(self):
+        rng = np.random.default_rng(7)
+        direction = rng.normal(size=(1024,)).astype(np.float64)
+        u_hat = direction / np.linalg.norm(direction)
+        x_bf16 = torch.tensor(rng.normal(size=(1, 8, 1024)), dtype=torch.bfloat16)
+        hook = self.worker._make_edit_hook({"mode": "erase", "scale": 1.0, "bias": 0.0}, direction)
+        edited = hook(None, None, x_bf16)
+        self.assertEqual(edited.dtype, torch.bfloat16)
+        proj_after = edited.float().numpy() @ u_hat
+        self.assertLess(float(np.max(np.abs(proj_after))), 5e-2)
+
     @unittest.skipUnless(
         os.environ.get("FROB_TEST_LIVE_BADAS3") == "1",
         "set FROB_TEST_LIVE_BADAS3=1 to run the real 1.04B BADAS 3.0 subprocess IPC test",

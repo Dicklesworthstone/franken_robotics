@@ -110,43 +110,85 @@ fn linear_r2_1d(
         });
     }
     let y_mean = targets.iter().sum::<f64>() / n as f64;
-    let mut x_sq_sum = 0.0;
+    if !y_mean.is_finite() || x_mean.iter().any(|m| !m.is_finite()) {
+        return Err(WorldModelError::ProbeInput {
+            detail: "feature or target mean overflowed finite range".to_owned(),
+        });
+    }
+    let mut x_max_abs = 0.0_f64;
     for row in features {
         for (j, &v) in row.iter().enumerate() {
-            let dx = v - x_mean[j];
-            x_sq_sum += dx * dx;
+            let adx = (v - x_mean[j]).abs();
+            if !adx.is_finite() {
+                return Err(WorldModelError::ProbeInput {
+                    detail: "centered feature overflowed finite range".to_owned(),
+                });
+            }
+            if adx > x_max_abs {
+                x_max_abs = adx;
+            }
         }
     }
-    let x_scale = (x_sq_sum / ((n * d).max(1) as f64)).sqrt();
+    if x_max_abs == 0.0 {
+        return Ok(0.0);
+    }
+    let mut x_sq_scaled = 0.0;
+    for row in features {
+        for (j, &v) in row.iter().enumerate() {
+            let s = (v - x_mean[j]) / x_max_abs;
+            x_sq_scaled += s * s;
+        }
+    }
+    let x_scale = x_max_abs * (x_sq_scaled / ((n * d).max(1) as f64)).sqrt();
     if !x_scale.is_finite() || x_scale == 0.0 {
         return Ok(0.0);
     }
+    let mut y_max_abs = 0.0_f64;
+    for &yt in targets {
+        let ady = (yt - y_mean).abs();
+        if !ady.is_finite() {
+            return Err(WorldModelError::ProbeInput {
+                detail: "centered target overflowed finite range".to_owned(),
+            });
+        }
+        if ady > y_max_abs {
+            y_max_abs = ady;
+        }
+    }
+    if y_max_abs <= 1e-15 {
+        return Ok(0.0);
+    }
     let mut x = Matrix::zeros(n, d);
-    let mut y_centered = Vec::with_capacity(n);
+    let mut y_scaled = Vec::with_capacity(n);
     for i in 0..n {
         for j in 0..d {
             x.set(i, j, (features[i][j] - x_mean[j]) / x_scale);
         }
-        y_centered.push(targets[i] - y_mean);
+        y_scaled.push((targets[i] - y_mean) / y_max_abs);
     }
-    let w = solve_ridge_direct(&x, &y_centered, ridge_alpha)?;
+    let w = solve_ridge_direct(&x, &y_scaled, ridge_alpha)?;
     let mut ss_res = 0.0;
     let mut ss_tot = 0.0;
     for i in 0..n {
-        let mut pred = y_mean;
+        let mut pred_scaled = 0.0;
         for j in 0..d {
-            pred += ((features[i][j] - x_mean[j]) / x_scale) * w[j];
+            pred_scaled += ((features[i][j] - x_mean[j]) / x_scale) * w[j];
         }
-        let err = targets[i] - pred;
+        let err = y_scaled[i] - pred_scaled;
         ss_res += err * err;
-        let diff = targets[i] - y_mean;
-        ss_tot += diff * diff;
+        ss_tot += y_scaled[i] * y_scaled[i];
     }
-    if ss_tot <= 1e-30 {
-        Ok(0.0)
+    let r2 = if ss_tot <= 1e-30 {
+        0.0
     } else {
-        Ok(1.0 - ss_res / ss_tot)
+        1.0 - ss_res / ss_tot
+    };
+    if !r2.is_finite() {
+        return Err(WorldModelError::ProbeInput {
+            detail: "linear_r2_1d produced non-finite R^2".to_owned(),
+        });
     }
+    Ok(r2)
 }
 
 /// Fit and evaluate exact LEACE erasure of scalar concept `targets` from latent representations
@@ -703,5 +745,16 @@ mod tests {
         ];
         let huge_y = vec![1.0, 2.0, 3.0, 4.0];
         assert!(run_leace_erasure(&huge, &huge_y, 7).is_err());
+
+        // linear_r2_1d is strictly scale-invariant even at 1e200 targets/features (never NaN).
+        let huge_lin_x = vec![
+            vec![1e200, 0.0],
+            vec![2e200, 1e199],
+            vec![3e200, -1e199],
+            vec![4e200, 0.0],
+        ];
+        let huge_lin_y = vec![1e200, 2e200, 3e200, 4e200];
+        let r2_huge = linear_r2_1d(&huge_lin_x, &huge_lin_y, 1e-6).expect("scaled huge R^2");
+        assert!(r2_huge.is_finite() && r2_huge > 0.99, "r2_huge={r2_huge}");
     }
 }

@@ -788,6 +788,7 @@ fn weights_compose_enforces_kill_wsp_brick_and_symlink_out_and_inspect_dir_refus
     let mut schemas = BTreeMap::new();
     for name in [
         "weights.inspect",
+        "weights.diff",
         "weights.xray",
         "weights.patch",
         "weights.compose",
@@ -916,6 +917,33 @@ fn weights_compose_enforces_kill_wsp_brick_and_symlink_out_and_inspect_dir_refus
         );
         assert_eq!(env_sym.refusal_code(), Some("FROB-REF-802"));
         assert_eq!(fs::read_to_string(&victim).unwrap(), "do-not-overwrite");
+
+        // 4b. weights.inspect and weights.diff must also refuse symlink inputs with FROB-REF-802.
+        let sym_in = tmp.join("base_sym.safetensors");
+        std::os::unix::fs::symlink(&base_path, &sym_in).unwrap();
+        let env_insp_sym = exec(
+            "weights.inspect",
+            Tree::Obj(vec![(
+                "path".into(),
+                Tree::Str(sym_in.to_string_lossy().into_owned()),
+            )]),
+        );
+        assert_eq!(env_insp_sym.refusal_code(), Some("FROB-REF-802"));
+
+        let env_diff_sym = exec(
+            "weights.diff",
+            Tree::Obj(vec![
+                (
+                    "parent".into(),
+                    Tree::Str(sym_in.to_string_lossy().into_owned()),
+                ),
+                (
+                    "child".into(),
+                    Tree::Str(base_path.to_string_lossy().into_owned()),
+                ),
+            ]),
+        );
+        assert_eq!(env_diff_sym.refusal_code(), Some("FROB-REF-802"));
     }
 
     // 5. weights.bisect enforces target_scope + kill_wsp_brick_active (FROB-REF-510) on every stack item.

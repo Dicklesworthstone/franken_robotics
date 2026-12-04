@@ -547,10 +547,13 @@ fn inspect(
         .get("path")
         .and_then(Tree::as_str)
         .ok_or_else(|| bad_arg("path", "missing path"))?;
-    match fs::metadata(path) {
-        Ok(m) if m.is_file() => {}
+    match fs::symlink_metadata(path) {
+        Ok(m) if !m.file_type().is_symlink() && m.file_type().is_file() => {}
         Ok(_) => {
-            return Err(bad_arg("path", &format!("`{path}` must be a regular file")));
+            return Err(bad_arg(
+                "path",
+                &format!("`{path}` must be a regular non-symlink file"),
+            ));
         }
         Err(e) => {
             return Err(bad_arg("path", &format!("cannot read `{path}`: {e}")));
@@ -602,12 +605,12 @@ fn diff(
         .get("child")
         .and_then(Tree::as_str)
         .ok_or_else(|| bad_arg("child", "missing child path"))?;
-    match fs::metadata(parent_path) {
-        Ok(m) if m.is_file() => {}
+    match fs::symlink_metadata(parent_path) {
+        Ok(m) if !m.file_type().is_symlink() && m.file_type().is_file() => {}
         Ok(_) => {
             return Err(bad_arg(
                 "parent",
-                &format!("`{parent_path}` must be a regular file"),
+                &format!("`{parent_path}` must be a regular non-symlink file"),
             ));
         }
         Err(e) => {
@@ -617,12 +620,12 @@ fn diff(
             ));
         }
     }
-    match fs::metadata(child_path) {
-        Ok(m) if m.is_file() => {}
+    match fs::symlink_metadata(child_path) {
+        Ok(m) if !m.file_type().is_symlink() && m.file_type().is_file() => {}
         Ok(_) => {
             return Err(bad_arg(
                 "child",
-                &format!("`{child_path}` must be a regular file"),
+                &format!("`{child_path}` must be a regular non-symlink file"),
             ));
         }
         Err(e) => {

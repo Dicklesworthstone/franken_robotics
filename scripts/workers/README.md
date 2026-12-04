@@ -429,6 +429,53 @@ The digest binds the verified content hashes of `U`, `V` and anchor, the tap,
 and the dose's little-endian float64 bytes. It is independent of scratch
 filenames and job IDs. Callers must include it in edited-cache identities.
 
+## Fit intervention factors from training activations
+
+`nexar_wm_factors.py` fits the raw-coordinate factors consumed by `infer-edit`.
+Its NumPy API takes **training rows only**: raw mean-pooled activations `(N, D)`
+and scalar `(N,)` or joint `(N, K)` targets. Centering, population standard
+deviations, covariances and ridge readouts all use those rows:
+
+```python
+from scripts.workers.nexar_wm_factors import fit_intervention_factors
+
+factors = fit_intervention_factors(
+    train_latents, train_targets,
+    method="leace", ridge_alpha=1e-6, random_controls=32, seed=42,
+)
+edited = base_latents - (base_latents - factors["anchor"]) @ factors["v"] @ factors["u"].T
+```
+
+`method="leace"` constructs the concept eraser. `method="interchange"` uses
+the Haufe encoding pattern, rather than the ridge filter, as the edit
+direction; replace its training-mean anchor with the source's **raw**
+activation. The affine per-token edit commutes with mean pooling. Erasure of
+the pooled linear code does not establish erasure of token-level or nonlinear
+information.
+
+Primary and random factors are already in raw coordinates. Each random arm
+has the same fitted rank and is sampled by seeded Gaussian/QR in the retained
+whitened covariance space. `filters` remain in standardized coordinates:
+`((h - mean) / scale) @ filters + target_mean` is the fitted readout.
+Diagnostics record actual ranks, constant features and projection residuals.
+
+The default is **regularized LEACE**: `ridge_alpha` is added to the population
+covariance, not the unnormalized sum of squares. The minimum-distortion
+interpretation uses that regularized metric. Zero selects the unregularized
+construction; singular feature covariances use their retained support.
+Absent or dependent concept information refuses with its actual rank.
+
+Inputs are bounded to 65,536 samples, 1,024 features, 64 targets and 64 random
+controls. Use the enclosing machine envelope for CPU, memory and time limits.
+Seeded factors reproduce in the same numerical environment; no cross-BLAS
+bit-identity is claimed. `factorize_covariances` exposes the construction from
+population moments for independent known-answer checks.
+
+This implements the fitting portion of UWM-08. Callers must select disjoint
+training and held-out groups before using this API. Held-out re-probing,
+token-level checks, nuisance specificity, lawful-target calibration,
+uncertainty, self-repair and causal-use verdicts remain separate work.
+
 ## Checkpoint intervention experiments
 
 `nexar_wm_interventions.py` runs a paired intervention experiment through the

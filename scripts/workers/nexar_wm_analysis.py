@@ -270,6 +270,9 @@ def _bind(captured, fitted, campaign, alpha):
         array = captured.array(descriptor)
         if list(array.shape) != inputs[role].get("shape") or array.dtype.str != inputs[role].get("dtype"):
             raise AnalysisError("captured fitting array contract mismatch")
+        width = fitted.metadata[fitted.primary["u"]["name"]][1][0] if role == "latents" else fitted.rank
+        if array.shape != (len(fitted.split["row_groups"]), width):
+            raise AnalysisError("captured fitting array dimensions differ from the split or factor dimensions")
     config = run.get("configuration", {})
     if config.get("tap") != fitted.tap or capture.get("tap_selection") != fitted.selection or config.get("selection") != fitted.selection:
         raise AnalysisError("capture, fit and campaign tap selection mismatch")
@@ -293,7 +296,7 @@ def _bind(captured, fitted, campaign, alpha):
     return heads
 
 
-def _cases(captured, campaign, fitted):
+def _cases(captured, campaign, fitted, *, require_unique_capture_row=False):
     rows = captured.document.get("rows")
     if not isinstance(rows, list) or not 1 <= len(rows) <= 256 or len(rows) != len(fitted.split["row_groups"]):
         raise AnalysisError("capture rows disagree with the fitted split")
@@ -309,7 +312,7 @@ def _cases(captured, campaign, fitted):
         if index in fitted.split["train_rows"]:
             train_digests.add(digest)
         else:
-            heldout.setdefault((group, digest), index)
+            heldout.setdefault((group, digest), []).append(index)
     cases = campaign.document.get("cases")
     if not isinstance(cases, list) or not 1 <= len(cases) <= MAX_CASES:
         raise AnalysisError("invalid analysis campaign case count")
@@ -325,14 +328,17 @@ def _cases(captured, campaign, fitted):
             raise AnalysisError("LEACE analysis cannot use interchange sources")
         frame = campaign.reference(case.get("inputs", {}).get("frames"))
         digest = frame["blake3"]
-        index = heldout.get((group, digest))
+        matches = heldout.get((group, digest), [])
         if digest in train_digests:
             raise AnalysisError("campaign frame bytes also occur in captured training rows")
-        if index is None:
+        if not matches:
             raise AnalysisError("campaign frame and group are absent from captured heldout rows")
+        if require_unique_capture_row and len(matches) != 1:
+            raise AnalysisError("pooled re-probe has ambiguous captured heldout rows for the same frame and group")
         if len(digest_groups[digest]) != 1:
             raise AnalysisError("identical captured frame bytes have different declared groups")
         campaign.read(frame)
+        index = matches[0]
         captured.read(rows[index]["frames"])
         selected.append({"name": name, "group_id": group, "capture_row": index})
     return rows, cases, selected
@@ -414,7 +420,8 @@ def _encode(value, maximum, checkpoint):
     return bytes(result)
 
 
-def _analyze(*, capture, fit_bundle, campaign, out_dir, mark, alpha, effect_floor, pairing_unit, aa_arm, wall_time_s, input_quota_bytes, output_quota_bytes):
+def _analyze(*, capture, fit_bundle, campaign, out_dir, mark, alpha, effect_floor, pairing_unit, aa_arm,
+             reprobe_ridge_alpha, reprobe_shuffle_groups, wall_time_s, input_quota_bytes, output_quota_bytes):
     if type(wall_time_s) not in (int, float) or not math.isfinite(wall_time_s) or not 0 < wall_time_s <= 3600:
         raise AnalysisError("wall_time_s must be positive and at most one hour")
     for value in (input_quota_bytes, output_quota_bytes):
@@ -426,6 +433,15 @@ def _analyze(*, capture, fit_bundle, campaign, out_dir, mark, alpha, effect_floo
         raise AnalysisError("effect_floor must be finite and positive")
     if pairing_unit not in ("group", "clip") or type(aa_arm) is not int or aa_arm < 0:
         raise AnalysisError("invalid pairing unit or random A/A arm")
+    if reprobe_ridge_alpha is not None:
+        if type(reprobe_ridge_alpha) not in (int, float) or not math.isfinite(reprobe_ridge_alpha) or reprobe_ridge_alpha < 0:
+            raise AnalysisError("re-probe ridge alpha must be finite and nonnegative")
+        if alpha != 1:
+            raise AnalysisError("pooled erasure re-probes require the full-erasure dose alpha=1")
+    if reprobe_shuffle_groups is not None:
+        if reprobe_ridge_alpha is None or not isinstance(reprobe_shuffle_groups, dict) or not 1 <= len(reprobe_shuffle_groups) <= 256:
+            raise AnalysisError("re-probe group shuffle requires an enabled probe and a bounded group mapping")
+        reprobe_shuffle_groups = {_group(key): _group(value) for key, value in reprobe_shuffle_groups.items()}
     budget = _Budget(wall_time_s, input_quota_bytes)
     out_dir = Path(out_dir)
     with ExitStack() as stack:
@@ -434,7 +450,7 @@ def _analyze(*, capture, fit_bundle, campaign, out_dir, mark, alpha, effect_floo
         fitted = FittedBundle(fit_bundle, mark=mark, deadline=budget.deadline, byte_quota=max(1, input_quota_bytes - budget.used))
         budget.charge(fitted.report_identity["bytes"] + sum(item["bytes"] for item in fitted.inventory.values()))
         heads = _bind(captured, fitted, run, alpha)
-        rows, cases, selected = _cases(captured, run, fitted)
+        rows, cases, selected = _cases(captured, run, fitted, require_unique_capture_row=reprobe_ridge_alpha is not None)
         if aa_arm >= len(fitted.controls):
             raise AnalysisError("random A/A arm is outside the fitted control inventory")
         # Bind factor data and dose receipts once before any scientific summary.
@@ -493,6 +509,40 @@ def _analyze(*, capture, fit_bundle, campaign, out_dir, mark, alpha, effect_floo
                                               group_ids=[case["group_id"] for case in selected],
                                               pairing_unit=pairing_unit, aa_arm=aa_arm),
             }
+        pooled_reprobe = None
+        if reprobe_ridge_alpha is not None:
+            try:
+                from .nexar_wm_reprobe import ReprobeError, assess_pooled_erasure
+            except ImportError:
+                from nexar_wm_reprobe import ReprobeError, assess_pooled_erasure
+            budget.checkpoint()
+            latents = captured.array(captured.document["latents"])
+            targets = captured.array(captured.document["targets"])
+            train_rows = fitted.split["train_rows"]
+            # Repeated campaign cases do not duplicate the same captured row
+            # in this descriptive probe score. Distinct windows remain rows.
+            heldout_rows = sorted({case["capture_row"] for case in selected})
+            try:
+                pooled_reprobe = assess_pooled_erasure(
+                    latents[train_rows], targets[train_rows], latents[heldout_rows], targets[heldout_rows],
+                    u=fitted.array(fitted.root / fitted.primary["u"]["name"]),
+                    v=fitted.array(fitted.root / fitted.primary["v"]["name"]),
+                    anchor=fitted.array(fitted.root / fitted.anchor["name"]),
+                    scale=fitted.array(fitted.root / fitted.document["normalization"]["scale"]["name"]),
+                    train_groups=[fitted.split["row_groups"][index] for index in train_rows],
+                    heldout_groups=[fitted.split["row_groups"][index] for index in heldout_rows],
+                    ridge_alpha=reprobe_ridge_alpha, rank_rtol=fitted.document["settings"]["rank_rtol"],
+                    random_controls=[{
+                        "name": arm["name"], "u": fitted.array(arm["u"]), "v": fitted.array(arm["v"]),
+                    } for arm in fitted.controls],
+                    shuffle_group_permutation=reprobe_shuffle_groups,
+                    checkpoint=budget.checkpoint,
+                )
+            except ReprobeError as error:
+                raise AnalysisError(str(error)) from None
+            pooled_reprobe["heldout_capture_rows"] = heldout_rows
+            pooled_reprobe["edited_checkpoint_taps_verified"] = False
+            budget.checkpoint()
         paths = {**captured.lineage_paths("capture"), **run.lineage_paths("campaign"), **fitted.lineage_paths}
         captured.recheck_lineage()
         run.recheck_lineage()
@@ -505,9 +555,10 @@ def _analyze(*, capture, fit_bundle, campaign, out_dir, mark, alpha, effect_floo
             "authenticated_artifacts": {"capture": captured.consumed, "fit_bundle": fitted.inventory, "campaign": run.consumed},
             "settings": {"alpha": float(alpha), "effect_floor": float(effect_floor), "pairing_unit": pairing_unit,
                          "aa_arm": aa_arm, "aa_arm_name": fitted.controls[aa_arm]["name"],
+                         "reprobe_ridge_alpha": reprobe_ridge_alpha, "reprobe_shuffle_groups": reprobe_shuffle_groups,
                          "wall_time_s": float(wall_time_s), "input_quota_bytes": input_quota_bytes,
                          "output_quota_bytes": output_quota_bytes, "analysis_choices_preregistered": False},
-            "split": fitted.split, "cases": selected, "heads": results,
+            "split": fitted.split, "cases": selected, "heads": results, "pooled_reprobe": pooled_reprobe,
             "checks": {"capture_fit_campaign_bound": True, "heldout_frame_membership_checked": True,
                        "training_frame_overlap_absent": True, "heldout_baseline_predictions_match": True,
                        "fitted_factor_values_checked": True, "head_controls_rechecked": True,
@@ -520,7 +571,8 @@ def _analyze(*, capture, fit_bundle, campaign, out_dir, mark, alpha, effect_floo
                 "Declared groups are not proof of independent recordings; repeated groups are never independent clips.",
                 "Each endpoint is one-sided 95%; their central interval is 90%, without simultaneous or post-selection coverage.",
                 "Worker statistics implement the N38a-08 formula; native canonical estimator parity is not verified.",
-                "Pooled/token erasure re-probes, nuisance separation, lawful interchange, off-manifold and self-repair checks remain required for causal-use verdicts.",
+                "Optional pooled re-probes are conditional diagnostics with fixed ridge, without validation selection or group-bootstrap uncertainty.",
+                "Token erasure re-probes, nuisance separation, lawful interchange, off-manifold and self-repair checks remain required for causal-use verdicts.",
             ],
             "scope": "held-out LEACE effect observations and conditional paired bounds; no causal-use verdict",
         }
@@ -569,16 +621,20 @@ def _analyze(*, capture, fit_bundle, campaign, out_dir, mark, alpha, effect_floo
 
 
 def analyze_campaign(*, capture, fit_bundle, campaign, out_dir, mark, alpha, effect_floor, pairing_unit="group", aa_arm=0,
+                     reprobe_ridge_alpha=None, reprobe_shuffle_groups=None,
                      wall_time_s=300, input_quota_bytes=DEFAULT_INPUT_QUOTA_BYTES, output_quota_bytes=DEFAULT_OUTPUT_QUOTA_BYTES):
     """Publish analysis.json only after complete numerical and byte validation.
 
     At least one random arm is required; two enable its A/A comparison. Fewer
     than ten inference units still produce effects, with unavailable bounds.
     The output directory must be new. Failed runs leave no analysis.json.
+    Supplying reprobe_ridge_alpha enables fixed-ridge pooled re-probes at dose
+    one; an explicit complete group derangement optionally supplies a null.
     """
     try:
         return _analyze(capture=capture, fit_bundle=fit_bundle, campaign=campaign, out_dir=out_dir, mark=mark,
                         alpha=alpha, effect_floor=effect_floor, pairing_unit=pairing_unit, aa_arm=aa_arm,
+                        reprobe_ridge_alpha=reprobe_ridge_alpha, reprobe_shuffle_groups=reprobe_shuffle_groups,
                         wall_time_s=wall_time_s, input_quota_bytes=input_quota_bytes, output_quota_bytes=output_quota_bytes)
     except AnalysisError:
         raise
@@ -601,6 +657,8 @@ def main(argv=None):
     parser.add_argument("--effect-floor", type=float, required=True)
     parser.add_argument("--pairing-unit", choices=("group", "clip"), default="group")
     parser.add_argument("--aa-arm", type=int, default=0)
+    parser.add_argument("--reprobe-ridge-alpha", type=float)
+    parser.add_argument("--reprobe-shuffle-groups", type=_document)
     parser.add_argument("--wall-time-s", type=float, default=300)
     parser.add_argument("--input-quota-bytes", type=int, default=DEFAULT_INPUT_QUOTA_BYTES)
     parser.add_argument("--output-quota-bytes", type=int, default=DEFAULT_OUTPUT_QUOTA_BYTES)

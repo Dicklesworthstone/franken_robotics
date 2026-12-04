@@ -199,6 +199,7 @@ class CampaignAnalysisTests(unittest.TestCase):
         self.write_json(self.campaign_path, campaign)
         report = self.analyze()
         self.assertEqual(report["schema"], "frob.wm.intervention-analysis/1")
+        self.assertIsNone(report["pooled_reprobe"])
         self.assertEqual([case["capture_row"] for case in report["cases"]], list(range(4, 16)))
         for name, variance, mean in (("speed", 4., 0.), ("distance", 20., [[0., 4.], [0., 8.]])):
             with self.subTest(head=name):
@@ -450,6 +451,115 @@ class CampaignAnalysisTests(unittest.TestCase):
                          {"pairing_unit": "independent-clips"}, {"aa_arm": 3}):
             with self.subTest(settings=settings):
                 self.refusal(**settings)
+
+    def test_pooled_reprobe_fixed_ridge_recovers_baseline_and_erased_analytic_scores(self):
+        report = self.analyze(reprobe_ridge_alpha=0.)
+        reprobe = report["pooled_reprobe"]
+        self.assertEqual(reprobe["schema"], "frob.wm.pooled-reprobe/1")
+        self.assertEqual(reprobe["settings"]["ridge_alpha"], 0.)
+        self.assertFalse(reprobe["settings"]["validation_selection_performed"])
+        self.assertEqual(reprobe["heldout_capture_rows"], list(range(4, 16)))
+        self.assertEqual(reprobe["baseline"]["effective_rank"], 2)
+        self.assertEqual(reprobe["erased"]["effective_rank"], 1)
+        baseline = reprobe["baseline"]["targets"][0]
+        self.assertAlmostEqual(baseline["r2"], 1., places=11)
+        self.assertLess(baseline["rmse"], 1e-10)
+        self.assertIsNone(baseline["r2_unavailable_reason"])
+        captured = self.read_json(self.capture_path)
+        targets = np.load(self.capture_path.parent / captured["targets"]["name"], allow_pickle=False)[4:16, 0]
+        expected_rmse = float(np.sqrt(np.mean(targets ** 2)))
+        expected_r2 = float(1 - np.sum(targets ** 2) / np.sum((targets - targets.mean()) ** 2))
+        erased = reprobe["erased"]["targets"][0]
+        np.testing.assert_allclose([erased["rmse"], erased["r2"]], [expected_rmse, expected_r2], rtol=1e-11, atol=1e-10)
+        self.assertIsNone(erased["r2_unavailable_reason"])
+        controls = self.read_json(self.fit_path.parent / "control-arms.json")["arms"]
+        self.assertEqual([arm["name"] for arm in reprobe["random_controls"]], [arm["name"] for arm in controls])
+        self.assertEqual(len(reprobe["random_controls"]), 3)
+        for arm in reprobe["random_controls"]:
+            self.assertEqual(arm["effective_rank"], 1)
+            self.assertEqual(len(arm["targets"]), 1)
+            self.assertTrue(np.isfinite(arm["targets"][0]["r2"]))
+            self.assertGreaterEqual(arm["targets"][0]["rmse"], 0.)
+        self.assertFalse(reprobe["shuffle"]["available"])
+        self.assertEqual(reprobe["shuffle"]["reason"], "no_group_permutation_supplied")
+        self.assertIsNone(reprobe["null"])
+        self.assertEqual(reprobe["checks"][0]["status"], "unavailable")
+        self.assertIsNone(reprobe["checks"][0]["passed"])
+        self.assertFalse(reprobe["token_level_erasure_verified"])
+        self.assertIsNone(report["causal_use_verdict"])
+
+    def test_pooled_reprobe_transports_explicit_training_group_shuffle(self):
+        mapping = {"train-a": "train-b", "train-b": "train-a"}
+        report = self.analyze(reprobe_ridge_alpha=0., reprobe_shuffle_groups=mapping)
+        reprobe = report["pooled_reprobe"]
+        self.assertTrue(reprobe["shuffle"]["available"])
+        self.assertEqual(reprobe["shuffle"]["group_mapping"], mapping)
+        self.assertEqual(reprobe["shuffle"]["row_permutation"], [2, 3, 0, 1])
+        self.assertEqual(reprobe["shuffle"]["moved_groups"], 2)
+        self.assertEqual(reprobe["shuffle"]["changed_target_columns"], [True])
+        captured = self.read_json(self.capture_path)
+        latents = np.load(self.capture_path.parent / captured["latents"]["name"], allow_pickle=False)[4:16]
+        targets = np.load(self.capture_path.parent / captured["targets"]["name"], allow_pickle=False)[4:16, 0]
+        # Moving the two training groups exchanges y=.5*x0+x1 for the exact
+        # shuffled-label regression y=.5*x0-x1, without shuffling held-out rows.
+        predictions = .5 * latents[:, 0] - latents[:, 1]
+        errors = predictions - targets
+        expected_rmse = float(np.sqrt(np.mean(errors ** 2)))
+        expected_r2 = float(1 - np.sum(errors ** 2) / np.sum((targets - targets.mean()) ** 2))
+        null = reprobe["null"]["targets"][0]
+        np.testing.assert_allclose([null["rmse"], null["r2"]], [expected_rmse, expected_r2], rtol=1e-11, atol=1e-10)
+        self.assertEqual(reprobe["null"]["effective_rank"], 2)
+        check = reprobe["checks"][0]
+        self.assertTrue(check["null_control_passed"])
+        self.assertAlmostEqual(check["threshold"], expected_r2 + .02, places=10)
+        self.assertEqual(check["passed"], reprobe["erased"]["targets"][0]["r2"] <= check["threshold"])
+        self.assertFalse(reprobe["shuffle_exchangeability_attested"])
+        self.assertIsNone(report["causal_use_verdict"])
+
+    def test_pooled_reprobe_rejects_shuffle_that_uses_heldout_groups(self):
+        self.refusal(
+            reprobe_ridge_alpha=0.,
+            reprobe_shuffle_groups={"train-a": "heldout-00", "train-b": "train-a"},
+        )
+
+    def test_pooled_reprobe_refuses_ambiguous_heldout_frame_target_binding(self):
+        captured = self.read_json(self.capture_path)
+        first, duplicate = captured["rows"][4], captured["rows"][-1]
+        self.assertEqual(first["group_id"], duplicate["group_id"])
+        targets = np.load(self.capture_path.parent / captured["targets"]["name"], allow_pickle=False)
+        self.assertNotEqual(float(targets[4, 0]), float(targets[-1, 0]))
+        # Both rows now claim the same held-out frame and group, while the
+        # authenticated target matrix still assigns them different labels.
+        duplicate["frames"] = copy.deepcopy(first["frames"])
+        self.write_json(self.capture_path, captured)
+        with patch.object(analysis, "train_head_variance", wraps=analysis.train_head_variance) as normalize:
+            self.refusal(reprobe_ridge_alpha=0.)
+        normalize.assert_not_called()
+
+    def test_pooled_reprobe_cli_accepts_fixed_ridge_and_json_group_mapping(self):
+        mapping = {"train-a": "train-b", "train-b": "train-a"}
+        out = self.destination("reprobe-cli")
+        arguments = [
+            "--capture", str(self.capture_path), "--fit-bundle", str(self.fit_path),
+            "--campaign", str(self.campaign_path), "--out-dir", str(out),
+            "--mark", "public", "--alpha", "1", "--effect-floor", str(self.effect_floor),
+            "--reprobe-ridge-alpha", "0", "--reprobe-shuffle-groups", json.dumps(mapping),
+        ]
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            result = analysis.main(arguments)
+        self.assertEqual(result, 0, stderr.getvalue())
+        self.assertEqual(json.loads(stdout.getvalue())["cases"], 12)
+        report = self.read_json(out / "analysis.json")
+        self.assertEqual(report["pooled_reprobe"]["settings"]["ridge_alpha"], 0.)
+        self.assertEqual(report["pooled_reprobe"]["shuffle"]["group_mapping"], mapping)
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            with self.assertRaises(SystemExit) as stopped:
+                analysis.main(["--help"])
+        self.assertEqual(stopped.exception.code, 0)
+        self.assertIn("--reprobe-ridge-alpha", stdout.getvalue())
+        self.assertIn("--reprobe-shuffle-groups", stdout.getvalue())
 
     def test_cli_success_help_and_structured_refusal(self):
         out = self.destination("cli-analysis")

@@ -795,9 +795,65 @@ has a 256 MiB cap. Generated JSON plus its mark share an 8 MiB cap, also bounded
 by `--output-quota-bytes`. `--wall-time-s` defaults to 300 seconds; atomic
 numerical operations still require the enclosing envelope.
 
-`causal_use_verdict` remains null. Erasure re-probes on held-out data and tokens,
-nuisance controls, lawful interchange, off-manifold checks and self-repair
-measurements are still needed for the full UWM-08 conclusion.
+`causal_use_verdict` remains null. Pooled re-probes are available as the optional
+next step below. Token-level re-probes, nuisance controls, lawful interchange,
+off-manifold checks and self-repair measurements are still needed for the full
+UWM-08 conclusion.
+
+#### Refit and score probes after erasure
+
+Add `--reprobe-ridge-alpha 0.000001` to an analysis at `--alpha 1` to refit
+linear probes on the original training latents, the LEACE-erased training
+latents, and each random-erased training representation. All are then scored
+on the corresponding held-out latents and untouched held-out labels. The
+`pooled_reprobe` section reports per-target R² and RMSE for every arm. Repeated
+campaign references to the same captured row are scored once, and the report
+lists the selected capture-row indices. Multiple capture rows for the same
+held-out frame bytes and group refuse in re-probe mode: selecting the first
+row could silently choose among conflicting ground-truth labels.
+
+This ridge parameter is an explicit fixed analysis choice. Its penalty uses
+the population-covariance convention, equivalent to minimizing mean squared
+training error plus `alpha * squared_l2(weights)`. The command performs no
+internal validation selection or held-out tuning. Standardization uses the
+fitter's original training anchor and scale for every arm. Erased residuals
+are never rescaled to unit variance, and the SVD cutoff is anchored to the
+original training representation, preventing numerical erasure noise from
+becoming an apparently useful predictor. Intercepts and coefficients use only
+training rows. Constant held-out targets have an unavailable R² with a reason;
+their RMSE is still reported.
+
+A shuffled-target diagnostic is optional and explicit. Supply a JSON mapping
+from every destination training group to a different source training group:
+
+```sh
+--reprobe-shuffle-groups '{"train_a":"train_b","train_b":"train_a"}'
+```
+
+The mapping must be a complete bijection with no fixed groups, and each source
+and destination must have the same number of captured rows. It moves whole
+joint-target blocks, preserving order within each block and the complete
+training-label multiset. Unequal group sizes are supported only when the
+supplied mapping pairs equal-sized groups. The analyzer neither truncates
+groups nor shuffles individual rows within a drive. This mechanism does not
+attest that the groups are exchangeable.
+
+Without a mapping, the probe scores remain available and the shuffled null
+and pooled-erasure diagnostic are explicitly unavailable. An unchanged target
+column after shuffling likewise supplies no valid null for that target. A null
+R² above 0.05 cannot authorize a more permissive erasure threshold. Where the
+null is usable, the reported diagnostic compares erased R² with the observed
+shuffled R² plus 0.02. It preserves a negative shuffled R² rather than silently
+clamping it: finite-sample null noise can therefore make this conditional check
+fail even for a constant erased predictor. The result is a diagnostic, not a
+proof that an eraser is mathematically wrong or a causal-use conclusion.
+
+The reusable `assess_pooled_erasure` function lives in
+`nexar_wm_reprobe.py`. It applies the fitted linear edits to authenticated
+captured **pooled** latents. This does not verify edited checkpoint token taps,
+token-level residual information or downstream self-repair. These scores are
+point measurements without group-bootstrap intervals, and the fixed probe
+settings do not fulfill UWM-02's validation-based probe-selection procedure.
 
 ## Checkpoint intervention experiments
 

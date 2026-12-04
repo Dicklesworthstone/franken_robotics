@@ -17,8 +17,10 @@ use frob_worldmodel::{
     brake_stop_closed_form, brown_conrady_forward, brown_conrady_inverse, check_renderset,
     decode_rawframe_bounded, decode_rawframe_sequence, degrade_clip_to_npy, degrade_frame_f64,
     dynamic_ego_labels_from_transcript, encode_rawframe, exact_arc_length, hazard_ttc_closed_form,
-    import_renderset, parse_camera_toml, parse_world_model_manifest_toml, plan_renderset,
-    sample_circular_arc, turn_radius_ka266, validate_brown_conrady_monotone,
+    import_renderset, import_renderset_from_dir, load_assets_config, load_camera_config,
+    load_degrade_config, load_families_config, parse_assets_toml, parse_camera_toml,
+    parse_degrade_toml, parse_families_toml, parse_world_model_manifest_toml, plan_renderset,
+    sample_circular_arc, turn_radius_ka266, validate_brown_conrady_monotone, write_plan_to_dir,
 };
 
 fn unique_tmp_dir(tag: &str) -> PathBuf {
@@ -763,4 +765,273 @@ fn renderset_dynamic_ego_labels_from_transcript() {
             fr.ay_mps2
         );
     }
+}
+
+#[test]
+fn renderset_frozen_repo_fixtures_parse_and_plan_known_answers() {
+    let fix_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/wm/renderset");
+    let cam = load_camera_config(fix_dir.join("camera.toml")).unwrap();
+    let fam = load_families_config(fix_dir.join("families.toml")).unwrap();
+    let deg = load_degrade_config(fix_dir.join("degrade.toml")).unwrap();
+    let assets = load_assets_config(fix_dir.join("assets.toml")).unwrap();
+
+    assert_eq!((cam.width, cam.height), (256, 144));
+    assert_eq!((cam.fps_num, cam.fps_den), (8, 1));
+    assert_eq!((cam.num_frames, cam.frame_stride), (16, 1));
+    assert!((cam.wheelbase_m - 2.70).abs() < 1e-12);
+
+    // Monotonicity on 256x144 and exact Brown-Conrady known point r = 0.5 -> 0.4765625.
+    let r_corner = (127.5_f64 / 128.0).hypot(71.5 / 128.0).max(1.0);
+    deg.validate(r_corner).unwrap();
+    assert!((brown_conrady_forward(0.5, deg.k1, deg.k2) - 0.4765625).abs() < 1e-15);
+
+    assert_eq!(assets.len(), 4);
+    assert!(assets.iter().all(|a| a.licence_admitted));
+    assert!(assets.iter().any(|a| a.licence_id == "MIT"));
+    assert!(assets.iter().any(|a| a.licence_id == "CC-BY-4.0"));
+
+    // Plan is deterministic and hits every UWM-12 known answer & infeasible turn.
+    let p1 = plan_renderset(&fam, &cam, 1).unwrap();
+    let p2 = plan_renderset(&fam, &cam, 1).unwrap();
+    assert_eq!(p1.plan_digest_hex, p2.plan_digest_hex);
+    assert_eq!(p1.clips.len(), 17);
+    assert_eq!(p1.total_frames, 17 * 16);
+    assert_eq!(p1.infeasible.len(), 1);
+    assert_eq!(p1.pairs.len(), 7);
+
+    let turn_clip = p1.clips.iter().find(|c| c.clip_id == "turn_00_00").unwrap();
+    let r_ka266 = turn_clip.turn_radius_m.unwrap();
+    assert!((r_ka266 - 30.861141).abs() < 1e-5, "R={r_ka266}");
+
+    let brake_clip = p1
+        .clips
+        .iter()
+        .find(|c| c.clip_id == "brake_00_00")
+        .unwrap();
+    assert!((brake_clip.stop_distance_m.unwrap() - 40.0).abs() < 1e-12);
+    assert!((brake_clip.stop_time_s.unwrap() - 4.0).abs() < 1e-12);
+
+    let hazard_collinear = p1
+        .clips
+        .iter()
+        .find(|c| c.clip_id == "hazard_00_00_00")
+        .unwrap();
+    assert!((hazard_collinear.frames[0].ttc_s.unwrap() - 2.0).abs() < 1e-12);
+    assert!((hazard_collinear.frames[0].actors[0].x_m - 30.0).abs() < 1e-12);
+
+    // static_000 (v=5) frame 2k == static_001 (2v=10) frame k pose equality in f64.
+    let s5 = p1.clips.iter().find(|c| c.clip_id == "static_000").unwrap();
+    let s10 = p1.clips.iter().find(|c| c.clip_id == "static_001").unwrap();
+    for k in 0..8 {
+        assert_eq!(
+            s10.frames[k].arc_length_m.to_bits(),
+            s5.frames[2 * k].arc_length_m.to_bits(),
+            "static pose identity mismatch at k={k}"
+        );
+    }
+}
+
+#[test]
+fn renderset_same_host_false_refuses_pairs_519_but_allows_plain_dataset() {
+    // UWM-12 §7: same_host=false MUST refuse a set with minimal pairs (`pair-noise-floor`),
+    // even when pair_base_digests is omitted, while allowing a plain dataset without pairs.
+    let out_pairs = unique_tmp_dir("same-host-pairs");
+    let mut req = mini_plan_and_import_req();
+    assert!(!req.plan.pairs.is_empty());
+    req.identity.same_host = false;
+    req.pair_base_digests = None;
+    let err = import_renderset(&req, &out_pairs).unwrap_err();
+    assert!(matches!(
+        err,
+        WorldModelError::RenderSetInvalid {
+            reason: "pair-noise-floor",
+            ..
+        }
+    ));
+    assert_eq!(err.refusal_code(), "FROB-REF-519");
+
+    // Same check through write_plan_to_dir + import_renderset_from_dir (verifies parse_plan_json
+    // round-trips `pairs` instead of dropping them!).
+    let plan_dir = unique_tmp_dir("same-host-plan-rt");
+    write_plan_to_dir(&req.plan, &plan_dir).unwrap();
+    let frames_dir = unique_tmp_dir("same-host-frames-rt");
+    let mut clips_json = Vec::new();
+    for clip in &req.plan.clips {
+        let mut fpaths = Vec::new();
+        let mut ts = Vec::new();
+        for fr in &clip.frames {
+            let rel = format!("{}_{:02}.rawframe", clip.clip_id, fr.frame_index);
+            let rf = make_rawframe(
+                req.plan.camera.width,
+                req.plan.camera.height,
+                fr.frame_index,
+                "plain",
+                "three-webgl-r186",
+                [80, 90, 100],
+            );
+            fs::write(frames_dir.join(&rel), encode_rawframe(&rf).unwrap()).unwrap();
+            fpaths.push(format!("\"{rel}\""));
+            ts.push(fr.timestamp_ms.to_string());
+        }
+        clips_json.push(format!(
+            "{{\"clip_id\":\"{}\",\"timestamps_ms\":[{}],\"frames\":[{}]}}",
+            clip.clip_id,
+            ts.join(","),
+            fpaths.join(",")
+        ));
+    }
+    fs::write(
+        frames_dir.join("capture_manifest.json"),
+        format!(
+            "{{\"identity\":{{\"browser\":\"chromium\",\"gpu_vendor\":\"sw\",\"shader_hash\":\"{}\",\"seed\":1,\"same_host\":false}},\"assets\":[{{\"asset_id\":\"road\",\"licence_id\":\"MIT\",\"licence_admitted\":true}}],\"clips\":[{}]}}",
+            "aa".repeat(32),
+            clips_json.join(",")
+        ),
+    )
+    .unwrap();
+    let err_dir = import_renderset_from_dir(
+        &plan_dir,
+        &frames_dir,
+        None,
+        Some(1),
+        unique_tmp_dir("same-host-dir-out"),
+    )
+    .unwrap_err();
+    assert!(matches!(
+        err_dir,
+        WorldModelError::RenderSetInvalid {
+            reason: "pair-noise-floor",
+            ..
+        }
+    ));
+
+    // Plain dataset (no pairs) with same_host=false IS allowed by UWM-12 §7.
+    let mut plain_req = mini_plan_and_import_req();
+    plain_req.plan.pairs.clear();
+    plain_req.identity.same_host = false;
+    plain_req.pair_base_digests = None;
+    let imported = import_renderset(&plain_req, unique_tmp_dir("same-host-plain-ok")).unwrap();
+    assert_eq!(imported.scope, DatasetScope::Synthetic);
+}
+
+#[test]
+fn renderset_overflow_schema_subframe_and_reproducibility_hardening() {
+    // 1. Kinematic overflow guards prevent inf/NaN from leaking into plans/JSON.
+    assert_eq!(
+        brake_stop_closed_form(1e200, -1.0)
+            .unwrap_err()
+            .refusal_code(),
+        "FROB-REF-802"
+    );
+    assert_eq!(
+        turn_radius_ka266(1e308, 1e-10).unwrap_err().refusal_code(),
+        "FROB-REF-802"
+    );
+    assert_eq!(
+        hazard_ttc_closed_form(1e-300, 1e200, 0.0, 0.0, 1.0, 0.5)
+            .unwrap_err()
+            .refusal_code(),
+        "FROB-REF-802"
+    );
+
+    // 2. Dynamic ego transcript rejects sub-millisecond duplicate timestamps and overflow.
+    let dup_ts = vec![
+        frob_worldmodel::TrajectoryPoint {
+            x_m: 0.0,
+            y_m: 0.0,
+            t_s: 0.0,
+        },
+        frob_worldmodel::TrajectoryPoint {
+            x_m: 1.0,
+            y_m: 0.0,
+            t_s: 0.0001,
+        },
+    ];
+    assert_eq!(
+        dynamic_ego_labels_from_transcript("ep_dup", &dup_ts, 2.7)
+            .unwrap_err()
+            .refusal_code(),
+        "FROB-REF-802"
+    );
+    let huge_ts = vec![
+        frob_worldmodel::TrajectoryPoint {
+            x_m: 0.0,
+            y_m: 0.0,
+            t_s: 0.0,
+        },
+        frob_worldmodel::TrajectoryPoint {
+            x_m: 1.0,
+            y_m: 0.0,
+            t_s: 1e20,
+        },
+    ];
+    assert_eq!(
+        dynamic_ego_labels_from_transcript("ep_huge", &huge_ts, 2.7)
+            .unwrap_err()
+            .refusal_code(),
+        "FROB-REF-802"
+    );
+
+    // 3. Strict optional `schema` validation in TOML config parsers.
+    assert_eq!(
+        parse_camera_toml(
+            b"schema = \"wrong/9\"\nwidth = 8\nheight = 6\nfps_num = 8\nnum_frames = 4\n"
+        )
+        .unwrap_err()
+        .refusal_code(),
+        "FROB-REF-802"
+    );
+    assert_eq!(
+        parse_families_toml(b"schema = 123\nframes_per_clip = 4\ncruise_speeds_mps = [\"10\"]\n")
+            .unwrap_err()
+            .refusal_code(),
+        "FROB-REF-802"
+    );
+    assert_eq!(
+        parse_degrade_toml(b"schema = \"wrong/1\"\nsubframes = 1\n")
+            .unwrap_err()
+            .refusal_code(),
+        "FROB-REF-802"
+    );
+    assert_eq!(
+        parse_assets_toml(b"schema = \"wrong/1\"\n")
+            .unwrap_err()
+            .refusal_code(),
+        "FROB-REF-802"
+    );
+
+    // 4. Wrong subframe count classifies cleanly as FROB-REF-519 (`frame-count`).
+    let mut bad_sub = mini_plan_and_import_req();
+    bad_sub.degrade.subframes = 2; // input only supplies 1 subframe per frame
+    let err_sub = import_renderset(&bad_sub, unique_tmp_dir("bad-sub-519")).unwrap_err();
+    assert!(matches!(
+        err_sub,
+        WorldModelError::RenderSetInvalid {
+            reason: "frame-count",
+            ..
+        }
+    ));
+    assert_eq!(err_sub.refusal_code(), "FROB-REF-519");
+
+    // 5. Wrong-typed `reproducibility` in capture_manifest.json refuses FROB-REF-802.
+    let plan_dir = unique_tmp_dir("bad-rep-plan");
+    write_plan_to_dir(&bad_sub.plan, &plan_dir).unwrap();
+    let frames_dir = unique_tmp_dir("bad-rep-frames");
+    fs::write(
+        frames_dir.join("capture_manifest.json"),
+        format!(
+            "{{\"identity\":{{\"browser\":\"chromium\",\"gpu_vendor\":\"sw\",\"shader_hash\":\"{}\",\"seed\":1,\"same_host\":true}},\"reproducibility\":42,\"clips\":[]}}",
+            "aa".repeat(32)
+        ),
+    )
+    .unwrap();
+    let err_rep = import_renderset_from_dir(
+        &plan_dir,
+        &frames_dir,
+        None,
+        None,
+        unique_tmp_dir("bad-rep-out"),
+    )
+    .unwrap_err();
+    assert_eq!(err_rep.refusal_code(), "FROB-REF-802");
 }

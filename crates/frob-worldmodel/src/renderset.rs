@@ -2102,15 +2102,14 @@ pub fn import_renderset(
                 fbytes.extend_from_slice(&(v as f32).to_le_bytes());
             }
             let fhex = domain_hash_hex("frob.wm.renderset.frame/1", &fbytes);
-            let timestamp_ms =
-                running_ts_base
-                    .checked_add(ts_ms)
-                    .ok_or_else(|| WorldModelError::ManifestCorrupt {
-                        detail: format!(
-                            "clip `{}` frame {k} cumulative timestamp_ms overflowed u64",
-                            planned.clip_id
-                        ),
-                    })?;
+            let timestamp_ms = running_ts_base.checked_add(ts_ms).ok_or_else(|| {
+                WorldModelError::ManifestCorrupt {
+                    detail: format!(
+                        "clip `{}` frame {k} cumulative timestamp_ms overflowed u64",
+                        planned.clip_id
+                    ),
+                }
+            })?;
             flat_frames.push(RenderFrameLabel {
                 frame_index: running_idx,
                 timestamp_ms,
@@ -2415,9 +2414,10 @@ pub fn import_renderset_from_dir(
         match rep_node.and_then(|n| n.get(field)) {
             None => Ok(default.to_owned()),
             Some(v) if v.is_null() => Ok(default.to_owned()),
-            Some(v) => v.as_str().map(str::to_owned).ok_or_else(|| {
-                invalid_arg(&format!("reproducibility.{field}"), "expected string")
-            }),
+            Some(v) => v
+                .as_str()
+                .map(str::to_owned)
+                .ok_or_else(|| invalid_arg(&format!("reproducibility.{field}"), "expected string")),
         }
     };
     let reproducibility = ReproducibilityRecord {
@@ -2523,9 +2523,9 @@ pub fn parse_camera_toml(bytes: &[u8]) -> Result<RenderCameraConfig, WorldModelE
     let mount_pose_m = match f.take("mount_pose_m") {
         None => [1.20, 0.0, 1.35],
         Some(sp) => {
-            let v = toml_value_f64_vec(sp.value, "mount_pose_m")?;
+            let v = toml_value_f64_vec(sp.value, "mount_pose_m").map_err(|e| f.fail(e))?;
             if v.len() != 3 {
-                return Err(invalid_arg("camera.mount_pose_m", "expected 3 coordinates"));
+                return Err(f.fail(invalid_arg("camera.mount_pose_m", "expected 3 coordinates")));
             }
             [v[0], v[1], v[2]]
         }
@@ -2571,7 +2571,9 @@ pub fn parse_families_toml(bytes: &[u8]) -> Result<RenderFamiliesConfig, WorldMo
     let hazard_ttcs_s = toml_opt_f64_vec(&mut f, "hazard_ttcs_s")?;
     let hazard_actor_speeds_mps = match f.take("hazard_actor_speeds_mps") {
         None => vec![0.0],
-        Some(sp) => toml_value_f64_vec(sp.value, "hazard_actor_speeds_mps")?,
+        Some(sp) => {
+            toml_value_f64_vec(sp.value, "hazard_actor_speeds_mps").map_err(|e| f.fail(e))?
+        }
     };
     let hazard_actor_radius_m = toml_opt_f64(&mut f, "hazard_actor_radius_m", 0.5)?;
     let static_speeds_mps = toml_opt_f64_vec(&mut f, "static_speeds_mps")?;
@@ -2626,7 +2628,7 @@ pub fn parse_assets_toml(bytes: &[u8]) -> Result<Vec<RenderAssetLicence>, WorldM
         None => Vec::new(),
         Some(sp) => {
             let TomlValue::Array(items) = sp.value else {
-                return Err(invalid_arg("assets.asset", "expected [[asset]] array"));
+                return Err(f.fail(invalid_arg("assets.asset", "expected [[asset]] array")));
             };
             items
         }
@@ -2647,10 +2649,10 @@ pub fn parse_assets_toml(bytes: &[u8]) -> Result<Vec<RenderAssetLicence>, WorldM
             .require_str("asset_id")
             .map_err(|e| invalid_arg("assets.asset_id", &e.to_string()))?;
         if asset_id.trim().is_empty() || !seen_ids.insert(asset_id.clone()) {
-            return Err(invalid_arg(
+            return Err(af.fail(invalid_arg(
                 "assets.asset_id",
                 &format!("empty or duplicate asset_id `{asset_id}`"),
-            ));
+            )));
         }
         let licence_id = af
             .require_str("licence_id")
@@ -2662,10 +2664,10 @@ pub fn parse_assets_toml(bytes: &[u8]) -> Result<Vec<RenderAssetLicence>, WorldM
             if let Some(opt_sp) = af.take(opt_str_field)
                 && !matches!(opt_sp.value, TomlValue::Str(_))
             {
-                return Err(invalid_arg(
+                return Err(af.fail(invalid_arg(
                     &format!("assets.{opt_str_field}"),
                     "expected string",
-                ));
+                )));
             }
         }
         af.finish()
@@ -2890,10 +2892,7 @@ fn build_hazard_clip(
         let s_k = exact_arc_length(v, k, fps_num, fps_den);
         let actor_y = y0 + vy * t_s;
         let remaining_ttc = (ttc_s - t_s).max(0.0);
-        if !(t_s.is_finite()
-            && s_k.is_finite()
-            && actor_y.is_finite()
-            && remaining_ttc.is_finite())
+        if !(t_s.is_finite() && s_k.is_finite() && actor_y.is_finite() && remaining_ttc.is_finite())
         {
             return Err(invalid_arg(
                 "hazard",
@@ -3560,11 +3559,13 @@ fn parse_plan_json(bytes: &[u8]) -> Result<RenderSetPlan, WorldModelError> {
             let t_s = json_opt_f64(fr, "t_s", 0.0)?;
             let mut actors = Vec::new();
             if let Some(a_node) = fr.get("actors").filter(|n| !n.is_null()) {
-                let a_arr = a_node.as_array().ok_or_else(|| {
-                    WorldModelError::ManifestCorrupt {
-                        detail: format!("plan clip `{clip_id}` frame {expected_idx} `actors` must be array"),
-                    }
-                })?;
+                let a_arr = a_node
+                    .as_array()
+                    .ok_or_else(|| WorldModelError::ManifestCorrupt {
+                        detail: format!(
+                            "plan clip `{clip_id}` frame {expected_idx} `actors` must be array"
+                        ),
+                    })?;
                 for a in a_arr {
                     let actor_id = a
                         .get("actor_id")
@@ -3608,11 +3609,11 @@ fn parse_plan_json(bytes: &[u8]) -> Result<RenderSetPlan, WorldModelError> {
                 actors,
             });
         }
-        total_frames = total_frames
-            .checked_add(frames.len())
-            .ok_or_else(|| WorldModelError::ManifestCorrupt {
+        total_frames = total_frames.checked_add(frames.len()).ok_or_else(|| {
+            WorldModelError::ManifestCorrupt {
                 detail: "plan.json total_frames overflowed usize".to_owned(),
-            })?;
+            }
+        })?;
         clips.push(PlannedClip {
             clip_id,
             family,
@@ -3684,12 +3685,11 @@ fn parse_plan_json(bytes: &[u8]) -> Result<RenderSetPlan, WorldModelError> {
                     detail: "plan.json pair entry missing `pair_id`".to_owned(),
                 })?
                 .to_owned();
-            let kind_str = item
-                .get("kind")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| WorldModelError::ManifestCorrupt {
+            let kind_str = item.get("kind").and_then(|v| v.as_str()).ok_or_else(|| {
+                WorldModelError::ManifestCorrupt {
                     detail: format!("plan.json pair `{pair_id}` missing `kind`"),
-                })?;
+                }
+            })?;
             let kind = match kind_str {
                 "physics" => PairKind::Physics,
                 "nuisance" => PairKind::Nuisance,
@@ -3858,13 +3858,13 @@ fn validate_toml_opt_schema(
 ) -> Result<(), WorldModelError> {
     if let Some(sp) = f.take("schema") {
         let TomlValue::Str(s) = sp.value else {
-            return Err(invalid_arg(field, "schema must be a string"));
+            return Err(f.fail(invalid_arg(field, "schema must be a string")));
         };
         if s != expected {
-            return Err(invalid_arg(
+            return Err(f.fail(invalid_arg(
                 field,
                 &format!("expected schema `{expected}`, got `{s}`"),
-            ));
+            )));
         }
     }
     Ok(())
@@ -4013,14 +4013,14 @@ fn toml_value_f64_vec(v: TomlValue, field: &str) -> Result<Vec<f64>, WorldModelE
 fn toml_opt_f64(f: &mut Fields, key: &str, default: f64) -> Result<f64, WorldModelError> {
     match f.take(key) {
         None => Ok(default),
-        Some(sp) => toml_value_to_f64(sp.value, key),
+        Some(sp) => toml_value_to_f64(sp.value, key).map_err(|e| f.fail(e)),
     }
 }
 
 fn toml_opt_f64_vec(f: &mut Fields, key: &str) -> Result<Vec<f64>, WorldModelError> {
     match f.take(key) {
         None => Ok(Vec::new()),
-        Some(sp) => toml_value_f64_vec(sp.value, key),
+        Some(sp) => toml_value_f64_vec(sp.value, key).map_err(|e| f.fail(e)),
     }
 }
 
@@ -4028,7 +4028,7 @@ fn toml_req_u32(f: &mut Fields, key: &str) -> Result<u32, WorldModelError> {
     let raw = f
         .require_int(key)
         .map_err(|e| invalid_arg(key, &e.to_string()))?;
-    u32::try_from(raw).map_err(|_| invalid_arg(key, "must be a non-negative u32"))
+    u32::try_from(raw).map_err(|_| f.fail(invalid_arg(key, "must be a non-negative u32")))
 }
 
 fn toml_opt_u32(f: &mut Fields, key: &str, default: u32) -> Result<u32, WorldModelError> {
@@ -4036,12 +4036,12 @@ fn toml_opt_u32(f: &mut Fields, key: &str, default: u32) -> Result<u32, WorldMod
         None => Ok(default),
         Some(sp) => match sp.value {
             TomlValue::Int(i) => {
-                u32::try_from(i).map_err(|_| invalid_arg(key, "must be a non-negative u32"))
+                u32::try_from(i).map_err(|_| f.fail(invalid_arg(key, "must be a non-negative u32")))
             }
-            other => Err(invalid_arg(
+            other => Err(f.fail(invalid_arg(
                 key,
                 &format!("expected integer, got {}", other.type_name()),
-            )),
+            ))),
         },
     }
 }
@@ -4050,20 +4050,19 @@ fn toml_req_usize(f: &mut Fields, key: &str) -> Result<usize, WorldModelError> {
     let raw = f
         .require_int(key)
         .map_err(|e| invalid_arg(key, &e.to_string()))?;
-    usize::try_from(raw).map_err(|_| invalid_arg(key, "must be a non-negative usize"))
+    usize::try_from(raw).map_err(|_| f.fail(invalid_arg(key, "must be a non-negative usize")))
 }
 
 fn toml_opt_usize(f: &mut Fields, key: &str, default: usize) -> Result<usize, WorldModelError> {
     match f.take(key) {
         None => Ok(default),
         Some(sp) => match sp.value {
-            TomlValue::Int(i) => {
-                usize::try_from(i).map_err(|_| invalid_arg(key, "must be a non-negative usize"))
-            }
-            other => Err(invalid_arg(
+            TomlValue::Int(i) => usize::try_from(i)
+                .map_err(|_| f.fail(invalid_arg(key, "must be a non-negative usize"))),
+            other => Err(f.fail(invalid_arg(
                 key,
                 &format!("expected integer, got {}", other.type_name()),
-            )),
+            ))),
         },
     }
 }

@@ -2224,5 +2224,64 @@ fn live_wm_renderset_plan_import_check_pipeline_and_strict_type_checks() {
     );
     assert_eq!(env_bad_nc.refusal_code(), Some("FROB-REF-802"));
 
+    // 6. Strict typing on optional `out`/`degrade` args, non-object `frames[*]` in check mode,
+    // and live planning against the frozen repo fixtures under fixtures/wm/renderset/.
+    let bad_frames_rs = tmp.join("bad_frames_rs.json");
+    fs::write(
+        &bad_frames_rs,
+        br#"{"plan_frame_count":1,"frames":["not-an-object"],"identity":{"browser":"chromium","gpu_vendor":"m5","shader_hash":"bb","seed":1,"same_host":true},"assets":[],"declared_set_digest_hex":"aa"}"#,
+    )
+    .unwrap();
+    let env_bad_fr = exec(
+        "wm.render-set",
+        Tree::Obj(vec![
+            ("mode".into(), Tree::Str("check".into())),
+            (
+                "set".into(),
+                Tree::Str(bad_frames_rs.to_string_lossy().into_owned()),
+            ),
+            ("idempotency_key".into(), Tree::Str("wmrs-bad-fr".into())),
+        ]),
+    );
+    assert_eq!(env_bad_fr.refusal_code(), Some("FROB-REF-802"));
+
+    let repo_fix =
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/wm/renderset");
+    let env_repo_plan = exec(
+        "wm.render-set",
+        Tree::Obj(vec![
+            ("mode".into(), Tree::Str("plan".into())),
+            (
+                "families".into(),
+                Tree::Str(
+                    repo_fix
+                        .join("families.toml")
+                        .to_string_lossy()
+                        .into_owned(),
+                ),
+            ),
+            (
+                "camera".into(),
+                Tree::Str(repo_fix.join("camera.toml").to_string_lossy().into_owned()),
+            ),
+            ("seed".into(), Tree::Str("1".into())),
+            ("idempotency_key".into(), Tree::Str("wmrs-repo-plan".into())),
+        ]),
+    );
+    assert_eq!(
+        env_repo_plan.exit().code(),
+        0,
+        "frozen fixtures plan failed: {}",
+        env_repo_plan.as_str()
+    );
+    assert_eq!(
+        env_repo_plan
+            .tree()
+            .get("result")
+            .and_then(|r| r.get("frame_count"))
+            .and_then(Tree::as_int53),
+        Some(272)
+    );
+
     let _ = fs::remove_dir_all(&tmp);
 }

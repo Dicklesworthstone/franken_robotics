@@ -18,7 +18,7 @@ use crate::canon::{
     CanonError, CanonInt, Canonical, CanonicalBytes, Object, Value as CanonValue, to_canonical,
 };
 use crate::id::{Blake3, EpisodeId, IdError, SchemaName, identity};
-use crate::json::{AdmissionFault, INT53_MAX, INT53_MIN, Json, Limits, Spanned, admit};
+use crate::json::{AdmissionFault, FaultKind, INT53_MAX, INT53_MIN, Json, Limits, Spanned, admit};
 use crate::ports::{JobContext, Tick};
 use crate::proof::num::{ProofError, Ratio};
 use crate::refusal::Refusal;
@@ -996,8 +996,14 @@ impl Value {
             Json::Bool(b) => Ok(Self::Bool(*b)),
             Json::Num(lexeme) => {
                 if !lexeme.contains(['.', 'e', 'E']) && *lexeme != "-0" {
-                    let n = val.as_int53()?;
-                    Ok(Self::Number(JsonNumber::from_int53(n)?))
+                    match val.as_int53() {
+                        Ok(n) => Ok(Self::Number(JsonNumber::from_int53(n)?)),
+                        Err(fault) if fault.kind == FaultKind::Int53Range => {
+                            let (_, x) = val.as_f64_lexeme()?;
+                            Ok(Self::Number(JsonNumber::from_f64(x)?))
+                        }
+                        Err(fault) => Err(fault.into()),
+                    }
                 } else {
                     let (_, x) = val.as_f64_lexeme()?;
                     Ok(Self::Number(JsonNumber::from_f64(x)?))

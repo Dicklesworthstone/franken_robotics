@@ -1005,11 +1005,16 @@ fn check_consumer_against_owner_and_register(
     // 1. Check trigger (for kill rows).
     if let Some(cons_trig) = &decl.trigger {
         // RC-32: a consumer that states a recorded diagnostic-only clause inside its `trigger`
-        // ALWAYS fails `consumer-diagnostic-as-trigger`!
+        // ALWAYS fails `consumer-diagnostic-as-trigger`! Continue checking other fields
+        // (`fallback`, `mode`, `decided`, etc.) so secondary divergences are never masked.
         let trig_lower = cons_trig.to_ascii_lowercase();
-        for res in &gate_resolutions {
+        let mut diagnostic_triggered = false;
+        'diag: for res in &gate_resolutions {
             for clause in &res.diagnostic_clauses {
-                if trig_lower.contains(&clause.to_ascii_lowercase()) {
+                let clause_trimmed = clause.trim();
+                if !clause_trimmed.is_empty()
+                    && trig_lower.contains(&clause_trimmed.to_ascii_lowercase())
+                {
                     findings.push(AgreementFinding {
                         reason: REASON_CONSUMER_DIAGNOSTIC_AS_TRIGGER.to_owned(),
                         gate_id: row.id.clone(),
@@ -1021,34 +1026,37 @@ fn check_consumer_against_owner_and_register(
                         criterion: criterion.clone(),
                         line: Some(decl.line),
                     });
-                    return;
+                    diagnostic_triggered = true;
+                    break 'diag;
                 }
             }
         }
 
-        let reference_trig = owner
-            .and_then(|o| o.decl.trigger.as_deref())
-            .or(row.kill.trigger.as_deref());
-        if let Some(ref_trig) = reference_trig
-            && !texts_agree(cons_trig, ref_trig)
-            && !consumer_divergence_is_resolved(
-                &gate_resolutions,
-                &consumer.crate_name,
-                cons_trig,
-                false,
-            )
-        {
-            findings.push(AgreementFinding {
-                reason: REASON_CONSUMER_DIVERGES.to_owned(),
-                gate_id: row.id.clone(),
-                crate_name: consumer.crate_name.clone(),
-                contract_path: consumer.contract_path.clone(),
-                field: "trigger".to_owned(),
-                declared: cons_trig.clone(),
-                register: ref_trig.to_owned(),
-                criterion: criterion.clone(),
-                line: Some(decl.line),
-            });
+        if !diagnostic_triggered {
+            let reference_trig = owner
+                .and_then(|o| o.decl.trigger.as_deref())
+                .or(row.kill.trigger.as_deref());
+            if let Some(ref_trig) = reference_trig
+                && !texts_agree(cons_trig, ref_trig)
+                && !consumer_divergence_is_resolved(
+                    &gate_resolutions,
+                    &consumer.crate_name,
+                    cons_trig,
+                    false,
+                )
+            {
+                findings.push(AgreementFinding {
+                    reason: REASON_CONSUMER_DIVERGES.to_owned(),
+                    gate_id: row.id.clone(),
+                    crate_name: consumer.crate_name.clone(),
+                    contract_path: consumer.contract_path.clone(),
+                    field: "trigger".to_owned(),
+                    declared: cons_trig.clone(),
+                    register: ref_trig.to_owned(),
+                    criterion: criterion.clone(),
+                    line: Some(decl.line),
+                });
+            }
         }
     }
 
@@ -1146,9 +1154,54 @@ fn check_consumer_against_owner_and_register(
             field: "decided".to_owned(),
             declared: cons_dec.to_owned(),
             register: ref_dec.to_owned(),
-            criterion,
+            criterion: criterion.clone(),
             line: Some(decl.line),
         });
+    }
+
+    if row.is_kill()
+        && let Some(cons_mode) = decl.mode
+    {
+        let mode_matches = match owner.and_then(|o| o.decl.mode) {
+            Some(owner_mode) => cons_mode == owner_mode,
+            None => kill_modes_equal(cons_mode, row.kill.mode),
+        };
+        if !mode_matches {
+            let ref_mode = owner
+                .and_then(|o| o.decl.mode.map(DeclKillMode::as_str))
+                .unwrap_or_else(|| row.kill.mode.as_str());
+            findings.push(AgreementFinding {
+                reason: REASON_CONSUMER_DIVERGES.to_owned(),
+                gate_id: row.id.clone(),
+                crate_name: consumer.crate_name.clone(),
+                contract_path: consumer.contract_path.clone(),
+                field: "mode".to_owned(),
+                declared: cons_mode.as_str().to_owned(),
+                register: ref_mode.to_owned(),
+                criterion: criterion.clone(),
+                line: Some(decl.line),
+            });
+        }
+    }
+
+    if !row.is_kill()
+        && !decl.threshold_numbers.is_empty()
+        && let Some(brief) = &row.threshold
+    {
+        let missing = missing_brief_numbers(brief, &decl.threshold_numbers);
+        if !missing.is_empty() {
+            findings.push(AgreementFinding {
+                reason: REASON_CONSUMER_DIVERGES.to_owned(),
+                gate_id: row.id.clone(),
+                crate_name: consumer.crate_name.clone(),
+                contract_path: consumer.contract_path.clone(),
+                field: "threshold_numbers".to_owned(),
+                declared: format!("[{}]", decl.threshold_numbers.join(", ")),
+                register: format!("missing register brief numbers: {}", missing.join(", ")),
+                criterion,
+                line: Some(decl.line),
+            });
+        }
     }
 }
 
@@ -1161,6 +1214,9 @@ fn consumer_divergence_is_resolved(
     is_fallback: bool,
 ) -> bool {
     let decl_norm = normalize_text(declared_text);
+    if decl_norm.is_empty() {
+        return false;
+    }
     for res in gate_resolutions {
         if res.group != ResolvedGroup::KillTwoChapters {
             continue;
@@ -1175,7 +1231,9 @@ fn consumer_divergence_is_resolved(
         }
         // Match against the recorded consumer statement (or its fallback half).
         let other_norm = normalize_text(&res.other_statement);
-        if other_norm.contains(&decl_norm) || decl_norm.contains(&other_norm) {
+        if !other_norm.is_empty()
+            && (other_norm.contains(&decl_norm) || decl_norm.contains(&other_norm))
+        {
             return true;
         }
         if is_fallback && let Some((_, fb_part)) = res.other_statement.split_once("Fallback:") {

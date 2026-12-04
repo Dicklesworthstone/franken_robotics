@@ -751,6 +751,19 @@ pub fn check_habitat_gates(
                     });
                 }
             }
+            for expected_cid in spec.expected_controls {
+                if !row.controls.iter().any(|c| c == expected_cid) {
+                    findings.push(HabitatFinding {
+                        clause: "b".to_owned(),
+                        id: spec.id.to_owned(),
+                        code: "missing-expected-control".to_owned(),
+                        detail: format!(
+                            "`{}` missing expected negative control `{expected_cid}` (found {:?})",
+                            spec.id, row.controls
+                        ),
+                    });
+                }
+            }
         }
         if row.tier.is_empty() || row.tier.iter().any(|t| t == "unassigned") {
             findings.push(HabitatFinding {
@@ -762,6 +775,20 @@ pub fn check_habitat_gates(
                     spec.id, row.tier
                 ),
             });
+        } else {
+            for expected_tier in spec.expected_tiers {
+                if !row.tier.iter().any(|t| t == expected_tier) {
+                    findings.push(HabitatFinding {
+                        clause: "b".to_owned(),
+                        id: spec.id.to_owned(),
+                        code: "missing-expected-tier".to_owned(),
+                        detail: format!(
+                            "`{}` missing expected measurement tier `{expected_tier}` (found {:?})",
+                            spec.id, row.tier
+                        ),
+                    });
+                }
+            }
         }
 
         // GATE-HAB-15 claim confirmation check (N19c-29 AC3): must never remain blocked on claim-reading.
@@ -1060,7 +1087,9 @@ pub fn check_habitat_gates(
                             ),
                         });
                     } else if let Some(root) = &options.adr_root
-                        && !adr_exists(root, adr_path)
+                        && (adr_path.contains("..")
+                            || adr_path.contains('\\')
+                            || !adr_exists(root, adr_path))
                     {
                         findings.push(HabitatFinding {
                             clause: "e".to_owned(),

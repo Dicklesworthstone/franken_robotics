@@ -442,7 +442,17 @@ fn json_round_trip() {
     obj.insert("extra".to_owned(), Value::null());
     obj.insert(
         "vec".to_owned(),
-        Value::array(vec![Value::int(-3).unwrap(), Value::float(1.25).unwrap()]),
+        Value::array(vec![
+            Value::int(-3).unwrap(),
+            Value::float(1.25).unwrap(),
+            Value::float(9_007_199_254_740_992.0).unwrap(), // 2^53: plain decimal > int53
+            Value::float(1e18).unwrap(),                    // plain decimal 10^18 < 10^21
+            Value::float(-1e20).unwrap(),                   // negative plain decimal > i64::MAX
+            Value::float(1e21).unwrap(),                    // scientific notation 1e+21
+            Value::float(-0.0).unwrap(),                    // normalizes to Int(0)
+            Value::int(9_007_199_254_740_991).unwrap(),     // INT53_MAX
+            Value::int(-9_007_199_254_740_991).unwrap(),    // INT53_MIN
+        ]),
     );
 
     let intervention = sample_intervention("galley-2", Value::object(obj));

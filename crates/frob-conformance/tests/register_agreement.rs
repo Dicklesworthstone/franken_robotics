@@ -1050,3 +1050,165 @@ fn live_tree_passes_and_metamorphic_invariants() {
     assert_eq!(rep_renamed.findings, report.findings);
     assert!(rep_renamed.ok());
 }
+
+// ---------------------------------------------------------------------------
+// 10. consumer_hardening_regressions (no RC-32 masking, no empty-norm bypass,
+//     consumer mode & threshold_numbers restatement parity)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn consumer_hardening_regressions() {
+    let reg = load_live_register();
+    let subs = load_live_subsystems();
+    let resolved = load_live_resolved();
+
+    let kill_dr = reg.get("KILL-DR").expect("KILL-DR in register");
+    let dr_trigger = kill_dr.kill.trigger.as_deref().expect("KILL-DR trigger");
+    let dr_fallback = kill_dr.kill.fallback.as_deref().expect("KILL-DR fallback");
+    let dr_decided = kill_dr.kill.decided.as_deref().expect("KILL-DR decided");
+
+    let owner_dr = parse_single_decl(
+        "frob-chronicle",
+        &format!(
+            "[[gate]]\nid = \"KILL-DR\"\nrole = \"owner\"\ntrigger = {:?}\nfallback = {:?}\ndecided = {:?}\nmode = \"exit\"\nreads = [\"GATE-CHRON-09\"]\n",
+            dr_trigger, dr_fallback, dr_decided
+        ),
+    );
+
+    // (a) RC-32 diagnostic-as-trigger must NOT mask a simultaneously divergent fallback or mode.
+    let multi_bad_consumer = parse_single_decl(
+        "frob-dyn",
+        r#"
+[[gate]]
+id = "KILL-DR"
+role = "consumer"
+trigger = "effective sample size below 30% of the audited count"
+fallback = "silently ignore domain randomization"
+mode = "standing"
+"#,
+    );
+    let rep_multi = check_agreement(
+        &reg,
+        &subs,
+        &resolved,
+        &CollectedDecls {
+            decls: vec![owner_dr.clone(), multi_bad_consumer],
+            existing_crates: ["frob-chronicle".to_owned(), "frob-dyn".to_owned()]
+                .into_iter()
+                .collect(),
+            parse_findings: Vec::new(),
+            contract_files_scanned: 2,
+        },
+        &AgreementOptions::default(),
+    );
+    assert!(
+        rep_multi
+            .findings
+            .iter()
+            .any(|f| f.reason == REASON_CONSUMER_DIAGNOSTIC_AS_TRIGGER && f.field == "trigger"),
+        "expected RC-32 trigger finding, got {:?}",
+        rep_multi.findings
+    );
+    assert!(
+        rep_multi
+            .findings
+            .iter()
+            .any(|f| f.reason == REASON_CONSUMER_DIVERGES && f.field == "fallback"),
+        "expected unmasked fallback divergence finding, got {:?}",
+        rep_multi.findings
+    );
+    assert!(
+        rep_multi
+            .findings
+            .iter()
+            .any(|f| f.reason == REASON_CONSUMER_DIVERGES && f.field == "mode"),
+        "expected unmasked mode divergence finding, got {:?}",
+        rep_multi.findings
+    );
+
+    // (b) Punctuation-only trigger "." (normalizes to "") must NEVER be tolerated via
+    //     `other_norm.contains("")` on a gate with a KillTwoChapters resolution.
+    let dot_consumer = parse_single_decl(
+        "frob-dyn",
+        r#"
+[[gate]]
+id = "KILL-DR"
+role = "consumer"
+trigger = "."
+"#,
+    );
+    let rep_dot = check_agreement(
+        &reg,
+        &subs,
+        &resolved,
+        &CollectedDecls {
+            decls: vec![owner_dr, dot_consumer],
+            existing_crates: ["frob-chronicle".to_owned(), "frob-dyn".to_owned()]
+                .into_iter()
+                .collect(),
+            parse_findings: Vec::new(),
+            contract_files_scanned: 2,
+        },
+        &AgreementOptions::default(),
+    );
+    assert!(
+        rep_dot
+            .findings
+            .iter()
+            .any(|f| f.reason == REASON_CONSUMER_DIVERGES && f.field == "trigger"),
+        "punctuation-only consumer trigger must fail consumer-diverges, got {:?}",
+        rep_dot.findings
+    );
+
+    // (c) Consumer restating divergent `threshold_numbers` on a measured gate must fail.
+    let mini_reg = mini_register(
+        r#"
+[[gate]]
+id = "GATE-TEST-01"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "GATE-TEST-01"
+section = "32.21"
+threshold = "Error below 0.01 over 200 seeds."
+milestone = "M1"
+tier = ["G1:host"]
+controls = []
+
+[[gate.part]]
+milestone = "M1"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+"#,
+    );
+    let bad_num_consumer = parse_single_decl(
+        "frob-dyn",
+        r#"
+[[gate]]
+id = "GATE-TEST-01"
+role = "consumer"
+threshold_numbers = ["0.5", "200"]
+"#,
+    );
+    let rep_num = check_agreement(
+        &mini_reg,
+        &subs,
+        &resolved,
+        &CollectedDecls {
+            decls: vec![bad_num_consumer],
+            existing_crates: ["frob-dyn".to_owned()].into_iter().collect(),
+            parse_findings: Vec::new(),
+            contract_files_scanned: 1,
+        },
+        &AgreementOptions::default(),
+    );
+    assert!(
+        rep_num
+            .findings
+            .iter()
+            .any(|f| f.reason == REASON_CONSUMER_DIVERGES && f.field == "threshold_numbers"),
+        "divergent consumer threshold_numbers must fail consumer-diverges, got {:?}",
+        rep_num.findings
+    );
+}

@@ -35,9 +35,9 @@ fn load_register_from_env_or_live() -> Register {
         Ok(p) if !p.trim().is_empty() => PathBuf::from(p),
         _ => workspace_root().join("registries/gates.toml"),
     };
-    let bytes = fs::read(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+    let bytes = fs::read(&path).expect("read FROB_GATES_FILE or registries/gates.toml");
     parse_register_bytes(&bytes, &path.display().to_string())
-        .unwrap_or_else(|errs| panic!("parse {}: {errs:?}", path.display()))
+        .expect("parse FROB_GATES_FILE or registries/gates.toml")
 }
 
 fn load_live_register() -> Register {
@@ -255,6 +255,39 @@ fn every_gate_has_measurer_and_control() {
 
     // Verify all declarations carry measuring beads and scripts.
     assert_eq!(decls.len(), 16);
+
+    // Negative control: swapping GATE-HAB-01's expected control/tier for a different valid
+    // control or subset tier must fail closed with missing-expected-control / missing-expected-tier.
+    let mut swapped_reg = reg;
+    let hab01 = swapped_reg
+        .gates
+        .iter_mut()
+        .find(|g| g.id == "GATE-HAB-01")
+        .expect("GATE-HAB-01");
+    hab01.controls = vec!["NC-0434".to_owned()];
+    hab01.tier = vec!["G1:host".to_owned()];
+    let rep_swapped = check_habitat_gates(
+        &swapped_reg,
+        &decls,
+        &controls,
+        &HabitatAuditOptions::default(),
+    );
+    assert!(
+        rep_swapped
+            .findings
+            .iter()
+            .any(|f| f.id == "GATE-HAB-01" && f.code == "missing-expected-control"),
+        "swapped control must fail missing-expected-control, got {:?}",
+        rep_swapped.findings
+    );
+    assert!(
+        rep_swapped
+            .findings
+            .iter()
+            .any(|f| f.id == "GATE-HAB-01" && f.code == "missing-expected-tier"),
+        "dropped expected tier must fail missing-expected-tier, got {:?}",
+        rep_swapped.findings
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -484,12 +517,38 @@ fn kill_gate_has_adr_when_decided() {
         &controls,
         &HabitatAuditOptions {
             milestone_clock: None,
-            adr_root: Some(scratch_root),
+            adr_root: Some(scratch_root.clone()),
         },
     );
     assert!(
         rep_ok.ok(),
         "decided kill gate with present ADR must pass, got {:?}",
         rep_ok.findings
+    );
+
+    // Negative control: path traversal escaping docs/adr/ (even to an existing file) must fail.
+    fs::write(scratch_root.join("outside.md"), "not an ADR\n").expect("write outside file");
+    let pool_trav = reg
+        .gates
+        .iter_mut()
+        .find(|g| g.id == "KILL-POOL")
+        .expect("KILL-POOL");
+    pool_trav.kill.decisions[0].adr = "docs/adr/../outside.md".to_owned();
+    let rep_trav = check_habitat_gates(
+        &reg,
+        &decls,
+        &controls,
+        &HabitatAuditOptions {
+            milestone_clock: None,
+            adr_root: Some(scratch_root),
+        },
+    );
+    assert!(
+        rep_trav
+            .findings
+            .iter()
+            .any(|f| f.id == "KILL-POOL" && f.code == "kill-decision-missing-adr"),
+        "path-traversal ADR outside docs/adr/ must fail, got {:?}",
+        rep_trav.findings
     );
 }

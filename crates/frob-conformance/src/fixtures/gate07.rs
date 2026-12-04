@@ -166,6 +166,18 @@ pub fn docking_point_feasible(u_bound: &Rational, eps: &Rational) -> bool {
     eps < &rhs
 }
 
+/// Closed exact rational interval `[lo, hi]`.
+pub type RationalInterval = (Rational, Rational);
+
+/// One classified cell of Amendment A1: `([U_lo, U_hi], [eps_lo, eps_hi], class)`.
+pub type A01Cell = (RationalInterval, RationalInterval, CellClass);
+
+/// Half-open or closed exact rational interval `(lo, hi, left_closed)`.
+pub type HalfOpenRationalInterval = (Rational, Rational, bool);
+
+/// One classified cell of Amendment A10: `((v_lo, v_hi, left_closed), [r_lo, r_hi], class)`.
+pub type A10Cell = (HalfOpenRationalInterval, RationalInterval, CellClass);
+
 /// Exact result of Amendment A1 (4x4 docking paving over `U in [1/2, 1]`, `eps in [0, 1/2]`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct A01Eval {
@@ -173,7 +185,7 @@ pub struct A01Eval {
     pub inner_cells: usize,
     pub excluded_cells: usize,
     pub unresolved_cells: usize,
-    pub cells: Vec<((Rational, Rational), (Rational, Rational), CellClass)>,
+    pub cells: Vec<A01Cell>,
 }
 
 /// Recompute A1 in exact rationals:
@@ -619,7 +631,7 @@ pub struct A10Eval {
     pub ultimate_max_v: Rational,
     pub split_belt_ratio: Rational,
     pub split_upper_child_inner: bool,
-    pub cells: Vec<((Rational, Rational, bool), (Rational, Rational), CellClass)>,
+    pub cells: Vec<A10Cell>,
 }
 
 /// Recompute A10 in exact rationals over the 4x3 paving:

@@ -4,6 +4,7 @@
 //!
 //! Run as: `FROB_TEST_SEED=<seed> cargo test -p frob-conformance --test g2_parity -- <filter>`.
 
+use std::io::{self, Write as _};
 use std::process::ExitCode;
 
 use frob_conformance::tiers::{builtins, tier_main};
@@ -12,7 +13,7 @@ fn main() -> ExitCode {
     match builtins::g2_table() {
         Ok(table) => tier_main(&table),
         Err(err) => {
-            eprintln!("g2_parity table error: {err}");
+            let _ = writeln!(io::stderr(), "g2_parity table error: {err}");
             ExitCode::from(101)
         }
     }

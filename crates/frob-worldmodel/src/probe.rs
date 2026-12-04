@@ -1110,6 +1110,11 @@ pub fn paired_group_bootstrap_delta_r2(
         }
     }
     let delta_r2 = layer_r2 - best_baseline_r2;
+    if !(layer_r2.is_finite() && best_baseline_r2.is_finite() && delta_r2.is_finite()) {
+        return Err(WorldModelError::ProbeInput {
+            detail: "paired bootstrap R^2 overflowed finite floating-point range".to_owned(),
+        });
+    }
 
     let mut by_group: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
     for (idx, g) in group_ids.iter().enumerate() {
@@ -1149,7 +1154,14 @@ pub fn paired_group_bootstrap_delta_r2(
                 max_b_r2 = r2;
             }
         }
-        draws.push(l_r2 - max_b_r2);
+        let draw = l_r2 - max_b_r2;
+        if !draw.is_finite() {
+            return Err(WorldModelError::ProbeInput {
+                detail: "paired bootstrap draw R^2 overflowed finite floating-point range"
+                    .to_owned(),
+            });
+        }
+        draws.push(draw);
     }
     draws.sort_by(f64::total_cmp);
     Ok(PairedDeltaR2Interval {
@@ -1262,6 +1274,14 @@ pub fn select_validation_layer_and_simultaneous_ci(
         .map(|p| r2_from_slice(test_y_true, p))
         .collect();
     let delta_point: Vec<f64> = test_r2_point.iter().map(|&r| r - best_base_point).collect();
+    if !best_base_point.is_finite()
+        || test_r2_point.iter().any(|r| !r.is_finite())
+        || delta_point.iter().any(|d| !d.is_finite())
+    {
+        return Err(WorldModelError::ProbeInput {
+            detail: "layer selection R^2 overflowed finite floating-point range".to_owned(),
+        });
+    }
 
     let mut rng = SplitMix64(seed);
     let mut boot_deltas: Vec<Vec<f64>> = vec![Vec::with_capacity(n_boot); l_count];
@@ -1293,7 +1313,13 @@ pub fn select_validation_layer_and_simultaneous_ci(
             for &i in &sampled {
                 rp.push(lp[i]);
             }
-            boot_deltas[l_idx].push(r2_from_slice(&ry, &rp) - max_b);
+            let draw = r2_from_slice(&ry, &rp) - max_b;
+            if !draw.is_finite() {
+                return Err(WorldModelError::ProbeInput {
+                    detail: "layer selection bootstrap draw R^2 overflowed finite range".to_owned(),
+                });
+            }
+            boot_deltas[l_idx].push(draw);
         }
     }
 
@@ -1567,6 +1593,11 @@ pub fn estimate_noise_ceiling(
         var_a += (a - ma) * (a - ma);
         cov_ab += (a - ma) * (b - mb);
     }
+    if !var_a.is_finite() || !cov_ab.is_finite() {
+        return Err(WorldModelError::ProbeInput {
+            detail: "noise ceiling variance or covariance overflowed finite range".to_owned(),
+        });
+    }
     if var_a <= 1e-15 {
         return Ok(NoiseCeilingResult::CeilingInvalid {
             stratum,
@@ -1707,9 +1738,13 @@ pub fn compute_window_label(
         || !window_start_s.is_finite()
         || !window_end_s.is_finite()
         || window_end_s < window_start_s
+        || times_s.iter().any(|t| !t.is_finite())
+        || values.iter().any(|v| !v.is_finite())
+        || times_s.windows(2).any(|w| w[1] < w[0])
     {
         return Err(WorldModelError::ProbeInput {
-            detail: "invalid time series or window bounds for label timing".to_owned(),
+            detail: "invalid, non-finite, or unsorted time series / window bounds for label timing"
+                .to_owned(),
         });
     }
     match spec.timing {
@@ -2887,6 +2922,29 @@ mod tests {
                 &bases,
                 50,
                 42,
+            )
+            .is_err()
+        );
+
+        // Unsorted / non-finite time series refused in compute_window_label.
+        let tspec = LabelTimingSpec::parse(Some("window-mean"), Some("linear"), 10.0).unwrap();
+        assert!(compute_window_label(&[1.0, 0.0], &[1.0, 2.0], 0.0, 1.0, tspec).is_err());
+        assert!(compute_window_label(&[0.0, 1.0], &[1.0, f64::NAN], 0.0, 1.0, tspec).is_err());
+
+        // Overflowing 1e200 readings refused cleanly in estimate_noise_ceiling and paired bootstrap.
+        assert!(
+            estimate_noise_ceiling("s", &[1e200, -1e200], &[1e200, -1e200], false, None).is_err()
+        );
+        let mut huge_base = BTreeMap::new();
+        huge_base.insert("b0".to_owned(), vec![-1e200, 1e200]);
+        assert!(
+            paired_group_bootstrap_delta_r2(
+                &["g0".to_owned(), "g1".to_owned()],
+                &[1e200, -1e200],
+                &[1e200, -1e200],
+                &huge_base,
+                16,
+                7,
             )
             .is_err()
         );

@@ -26,6 +26,46 @@ pub struct DecodeCheckReport {
     pub cosmetic_invariant: bool,
 }
 
+fn scaled_l2_norm(xs: &[f64]) -> f64 {
+    let max_abs = xs.iter().fold(0.0_f64, |acc, v| acc.max(v.abs()));
+    if !max_abs.is_finite() || max_abs == 0.0 {
+        return max_abs;
+    }
+    let sum_sq: f64 = xs
+        .iter()
+        .map(|v| {
+            let s = v / max_abs;
+            s * s
+        })
+        .sum();
+    max_abs * sum_sq.sqrt()
+}
+
+fn scaled_rms_diff(a: &[f64], b: &[f64]) -> f64 {
+    let mut max_abs = 0.0_f64;
+    for (x, y) in a.iter().zip(b.iter()) {
+        let d = (x - y).abs();
+        if !d.is_finite() {
+            return f64::INFINITY;
+        }
+        if d > max_abs {
+            max_abs = d;
+        }
+    }
+    if max_abs == 0.0 {
+        return 0.0;
+    }
+    let ss: f64 = a
+        .iter()
+        .zip(b.iter())
+        .map(|(x, y)| {
+            let s = (x - y) / max_abs;
+            s * s
+        })
+        .sum();
+    max_abs * (ss / a.len() as f64).sqrt()
+}
+
 /// Evaluate cosmetic-vs-causal perturbation consistency on decoded video frames, strictly
 /// enforcing `FROB-REF-512` (missing `has_video_decoder` release fact) and `FROB-REF-516`
 /// (encoder-only bundle with `has_video_decoder == false`).
@@ -66,20 +106,28 @@ pub fn run_decode_check(
         .chain(causal_decoded.iter())
         .any(|v| !v.is_finite())
         || !max_cosmetic_l2.is_finite()
+        || max_cosmetic_l2 < 0.0
         || !min_causal_l2.is_finite()
+        || min_causal_l2 < 0.0
     {
         return Err(WorldModelError::ProbeInput {
-            detail: "decoded frames and thresholds must be finite".to_owned(),
+            detail: "decoded frames must be finite and thresholds must be finite and >= 0"
+                .to_owned(),
         });
     }
 
-    let rms = |a: &[f64], b: &[f64]| -> f64 {
-        let ss: f64 = a.iter().zip(b.iter()).map(|(x, y)| (x - y) * (x - y)).sum();
-        (ss / a.len() as f64).sqrt()
-    };
-    let cosmetic_delta_l2 = rms(base_decoded, cosmetic_decoded);
-    let causal_delta_l2 = rms(base_decoded, causal_decoded);
+    let cosmetic_delta_l2 = scaled_rms_diff(base_decoded, cosmetic_decoded);
+    let causal_delta_l2 = scaled_rms_diff(base_decoded, causal_decoded);
     let separation_ratio = causal_delta_l2 / cosmetic_delta_l2.max(1e-9);
+    if !(cosmetic_delta_l2.is_finite()
+        && causal_delta_l2.is_finite()
+        && separation_ratio.is_finite())
+    {
+        return Err(WorldModelError::ProbeInput {
+            detail: "decoded perturbation L2 delta or separation ratio overflowed finite range"
+                .to_owned(),
+        });
+    }
     let cosmetic_invariant =
         cosmetic_delta_l2 <= max_cosmetic_l2 && causal_delta_l2 >= min_causal_l2;
 
@@ -140,24 +188,28 @@ pub fn run_head_refine(
             detail: "delta_z, delta_action, and gain must be non-empty and finite".to_owned(),
         });
     }
-    let z_norm_sq: f64 = req.delta_z.iter().map(|v| v * v).sum();
-    if z_norm_sq <= 1e-12 {
+    let z_norm = scaled_l2_norm(&req.delta_z);
+    if !z_norm.is_finite() || z_norm <= 1e-12 {
         return Err(WorldModelError::ProbeInput {
-            detail: "delta_z norm must be > 0".to_owned(),
+            detail: "delta_z norm must be finite and > 0".to_owned(),
         });
     }
-    let z_norm = z_norm_sq.sqrt();
     let v_unit: Vec<f64> = req.delta_z.iter().map(|v| v / z_norm).collect();
-    let a_norm = req.delta_action.iter().map(|v| v * v).sum::<f64>().sqrt();
-    if a_norm <= 1e-12 {
+    let a_norm = scaled_l2_norm(&req.delta_action);
+    if !a_norm.is_finite() || a_norm <= 1e-12 {
         return Err(WorldModelError::ProbeInput {
-            detail: "delta_action norm must be > 0".to_owned(),
+            detail: "delta_action norm must be finite and > 0".to_owned(),
         });
     }
     let u_unit: Vec<f64> = req.delta_action.iter().map(|v| v / a_norm).collect();
     // Exact rank-1 update delta_W = (gain * a_norm / z_norm) * u_unit * v_unit^T so
     // delta_W * delta_z == gain * delta_action!
-    let sigma = (req.gain * a_norm) / z_norm;
+    let sigma = req.gain * (a_norm / z_norm);
+    if !sigma.is_finite() {
+        return Err(WorldModelError::ProbeInput {
+            detail: "head_refine rank-1 singular value sigma overflowed finite range".to_owned(),
+        });
+    }
 
     let u = Matrix::from_vec(u_unit.len(), 1, u_unit).map_err(|e| WorldModelError::ProbeInput {
         detail: format!("head_refine u matrix: {e}"),
@@ -198,11 +250,10 @@ pub fn run_head_refine(
     };
 
     let parent_weight_id = head_archive.compute_weight_id();
-    let (refined_archive, wp) = apply_surgical_patch(head_archive, &op, &ctx).map_err(|e| {
-        WorldModelError::WorkerFault {
+    let (refined_archive, wp) =
+        apply_surgical_patch(head_archive, &op, &ctx).map_err(|e| WorldModelError::ProbeInput {
             detail: format!("WSP head_refine refused ({}): {e}", e.refusal_code()),
-        }
-    })?;
+        })?;
 
     Ok(HeadRefineReport {
         model_id: req.model_id.clone(),
@@ -278,5 +329,57 @@ mod tests {
         assert_ne!(rep.parent_weight_id, rep.refined_weight_id);
         assert!(rep.max_anchor_leakage <= 0.01);
         assert!(rep.ulp_retained_ratio >= 0.99);
+    }
+
+    #[test]
+    fn decode_check_and_head_refine_handle_extreme_scales_and_refuse_invalid_thresholds() {
+        // Negative thresholds must be refused cleanly.
+        assert_eq!(
+            run_decode_check("wm:dec", Some(true), &[0.0], &[0.0], &[1.0], -0.1, 0.5)
+                .unwrap_err()
+                .refusal_code(),
+            "FROB-REF-512"
+        );
+        // Huge finite buffers (1e200) must not produce NaN via intermediate squaring overflow.
+        let err_big = run_decode_check("wm:dec", Some(true), &[0.0], &[1e200], &[-1e200], 1.0, 0.5);
+        if let Ok(rep) = err_big {
+            assert!(rep.cosmetic_delta_l2.is_finite());
+            assert!(rep.causal_delta_l2.is_finite());
+            assert!(rep.separation_ratio.is_finite());
+        }
+
+        // Scaled L2 norm in head_refine handles 1e200 delta_z/delta_action without turning
+        // v_unit into zeros or sigma into NaN!
+        let mut tensors = BTreeMap::new();
+        tensors.insert(
+            "head.weight".to_owned(),
+            TensorData::from_f64(vec![2, 2], &[0.1, 0.0, 0.0, 0.1], TensorDtype::F64).unwrap(),
+        );
+        let head = SafeTensorsArchive {
+            metadata: BTreeMap::new(),
+            tensors,
+        };
+        let req_big = HeadRefineRequest {
+            model_id: "wm:nexar".to_owned(),
+            target_tensor: "head.weight".to_owned(),
+            target_scope: EditTargetScope::ActionHead,
+            kill_wsp_brick_active: false,
+            delta_z: vec![0.0, 2e200],
+            delta_action: vec![-1e200, 1e200],
+            nominal_anchors: Vec::new(),
+            tikhonov_lambda: 1e-4,
+            max_anchor_leakage: 0.05,
+            gain: 1.0,
+        };
+        let rep_big = run_head_refine(&head, &req_big).unwrap();
+        assert_ne!(rep_big.parent_weight_id, rep_big.refined_weight_id);
+
+        // KILL-WSP-BRICK refusal maps to deterministic FROB-REF-512 carrying FROB-REF-510 detail.
+        let mut req_kill = req_big;
+        req_kill.target_scope = EditTargetScope::Backbone;
+        req_kill.kill_wsp_brick_active = true;
+        let err_kill = run_head_refine(&head, &req_kill).unwrap_err();
+        assert_eq!(err_kill.refusal_code(), "FROB-REF-512");
+        assert!(err_kill.to_string().contains("FROB-REF-510"));
     }
 }

@@ -13,6 +13,10 @@ use crate::physics_audit::{
     STANDARD_GRAVITY_MPS2, TrajectoryPoint, VehicleKinematics, audit_trajectory,
 };
 
+/// Maximum closed-loop rollout horizon admitted in a single `run_rollout` call (`UWM-10`),
+/// preventing unbounded memory/CPU consumption on arbitrary `u64` tick counts.
+pub const MAX_ROLLOUT_TICKS: u64 = 1_000_000;
+
 /// Manifest-sized rolling frame ring buffer with deterministic save/load replay identity (`UWM-03`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct FrameRingBuffer {
@@ -164,8 +168,14 @@ impl FrameRingBuffer {
         let read_u32 = |off: usize| -> u32 {
             u32::from_le_bytes(bytes[off..off + 4].try_into().expect("4 bytes"))
         };
-        let num_frames = read_u64(8) as usize;
-        let frame_stride = read_u64(16) as usize;
+        let num_frames =
+            usize::try_from(read_u64(8)).map_err(|_| WorldModelError::ManifestCorrupt {
+                detail: "ring buffer checkpoint num_frames overflow".to_owned(),
+            })?;
+        let frame_stride =
+            usize::try_from(read_u64(16)).map_err(|_| WorldModelError::ManifestCorrupt {
+                detail: "ring buffer checkpoint frame_stride overflow".to_owned(),
+            })?;
         let fps_num = read_u32(24);
         let fps_den = read_u32(28);
         let width_px = read_u32(32);
@@ -226,7 +236,13 @@ impl FrameRingBuffer {
             .ok_or_else(|| WorldModelError::ManifestCorrupt {
                 detail: "ring buffer checkpoint size overflow".to_owned(),
             })?;
-        if bytes.len() != cursor + needed {
+        let expected_len =
+            cursor
+                .checked_add(needed)
+                .ok_or_else(|| WorldModelError::ManifestCorrupt {
+                    detail: "ring buffer checkpoint total byte length overflow".to_owned(),
+                })?;
+        if bytes.len() != expected_len {
             return Err(WorldModelError::ManifestCorrupt {
                 detail: "ring buffer checkpoint payload truncated or trailing bytes".to_owned(),
             });
@@ -318,14 +334,22 @@ impl WorldModelController {
         head: DenseLayer,
         shield: ShieldLimits,
     ) -> Result<Self, WorldModelError> {
-        if head.weight.rows < 3 || head.weight.cols == 0 {
+        if head.weight.rows < 3 || head.weight.cols == 0 || head.bias.len() != head.weight.rows {
             return Err(WorldModelError::ManifestCorrupt {
-                detail: "Ackermann action head must have >= 3 output rows and >= 1 input col"
+                detail: "Ackermann action head must have >= 3 output rows, >= 1 input col, and matching bias length"
                     .to_owned(),
+            });
+        }
+        if head.weight.data.iter().any(|v| !v.is_finite())
+            || head.bias.iter().any(|v| !v.is_finite())
+        {
+            return Err(WorldModelError::ManifestCorrupt {
+                detail: "Ackermann action head weights and bias must be finite".to_owned(),
             });
         }
         if !(shield.max_abs_steer_rad.is_finite()
             && shield.max_abs_steer_rad >= 0.0
+            && shield.max_abs_steer_rad < std::f64::consts::FRAC_PI_2
             && shield.max_residual_steer_rad.is_finite()
             && shield.max_residual_steer_rad >= 0.0
             && shield.max_throttle.is_finite()
@@ -334,7 +358,9 @@ impl WorldModelController {
             && shield.max_brake >= 0.0)
         {
             return Err(WorldModelError::ManifestCorrupt {
-                detail: "ShieldLimits bounds must all be finite and >= 0".to_owned(),
+                detail:
+                    "ShieldLimits bounds must all be finite, >= 0, and max_abs_steer_rad < pi/2"
+                        .to_owned(),
             });
         }
         Ok(Self {
@@ -454,9 +480,11 @@ impl WorldModelController {
         seed: u64,
         dt_s: f64,
     ) -> Result<RolloutReport, WorldModelError> {
-        if ticks == 0 || !dt_s.is_finite() || dt_s <= 0.0 {
+        if ticks == 0 || ticks > MAX_ROLLOUT_TICKS || !dt_s.is_finite() || dt_s <= 0.0 {
             return Err(WorldModelError::ManifestCorrupt {
-                detail: "rollout ticks must be > 0 and dt_s > 0".to_owned(),
+                detail: format!(
+                    "rollout ticks must be in 1..={MAX_ROLLOUT_TICKS} and dt_s finite > 0"
+                ),
             });
         }
         let dim = self.head.weight.cols;
@@ -477,6 +505,11 @@ impl WorldModelController {
             let accel = 3.0 * out.command.throttle - 6.0 * out.command.brake;
             speed = (speed + accel * dt_s).clamp(0.0, 35.0);
             yaw += (speed / 2.75) * out.command.steer_rad.tan() * dt_s;
+            if !yaw.is_finite() {
+                return Err(WorldModelError::WorkerFault {
+                    detail: "rollout kinematics yaw overflowed finite range".to_owned(),
+                });
+            }
             cmd_stream.extend_from_slice(&out.command.steer_rad.to_bits().to_le_bytes());
             cmd_stream.extend_from_slice(&out.command.throttle.to_bits().to_le_bytes());
             cmd_stream.extend_from_slice(&out.command.brake.to_bits().to_le_bytes());
@@ -567,7 +600,7 @@ fn heading_and_speed_at(traj: &[TrajectoryPoint], idx: usize) -> (f64, f64) {
     let dt = (b.t_s - a.t_s).abs().max(1e-9);
     let dx = b.x_m - a.x_m;
     let dy = b.y_m - a.y_m;
-    (dy.atan2(dx), (dx * dx + dy * dy).sqrt() / dt)
+    (dy.atan2(dx), dx.hypot(dy) / dt)
 }
 
 fn candidate_to_points(cand: &CandidateTrajectory) -> Vec<TrajectoryPoint> {
@@ -730,7 +763,7 @@ pub fn evaluate_dream_vs_referee(
         for pt in &prefix {
             if let Some(ri) = nearest_idx_at_time(referee_traj, pt.t_s) {
                 let rp = referee_traj[ri];
-                ade_sum += ((pt.x_m - rp.x_m).powi(2) + (pt.y_m - rp.y_m).powi(2)).sqrt();
+                ade_sum += (pt.x_m - rp.x_m).hypot(pt.y_m - rp.y_m);
                 ade_n += 1;
             }
         }
@@ -1041,6 +1074,100 @@ mod tests {
         assert!(
             evaluate_dream_vs_referee("wm:test", &[c_nan], &ref_traj, &kin, 0.85, &[1.0], 1.0)
                 .is_err()
+        );
+    }
+
+    #[test]
+    fn controller_enforces_tick_cap_bias_shape_steer_bound_and_checked_load_state() {
+        let spec = FrameWindowSpec {
+            num_frames: 2,
+            fps_num: 10,
+            fps_den: 1,
+            width: 64,
+            height: 64,
+            pad_policy: PadPolicy::RepeatFirst,
+        };
+        let bad_bias_head = DenseLayer {
+            name: "head".to_owned(),
+            weight: Matrix::from_vec(3, 2, vec![0.1; 6]).unwrap(),
+            bias: vec![0.0; 2],
+            activation: Activation::Linear,
+        };
+        assert_eq!(
+            WorldModelController::new(
+                "wm:0".to_owned(),
+                "w:0".to_owned(),
+                spec.clone(),
+                1,
+                bad_bias_head,
+                ShieldLimits::default(),
+            )
+            .unwrap_err()
+            .refusal_code(),
+            "FROB-REF-512"
+        );
+
+        let good_head = DenseLayer {
+            name: "head".to_owned(),
+            weight: Matrix::from_vec(3, 2, vec![0.1; 6]).unwrap(),
+            bias: vec![0.0; 3],
+            activation: Activation::Linear,
+        };
+        let singular_shield = ShieldLimits {
+            max_abs_steer_rad: std::f64::consts::FRAC_PI_2,
+            ..ShieldLimits::default()
+        };
+        assert_eq!(
+            WorldModelController::new(
+                "wm:0".to_owned(),
+                "w:0".to_owned(),
+                spec.clone(),
+                1,
+                good_head.clone(),
+                singular_shield,
+            )
+            .unwrap_err()
+            .refusal_code(),
+            "FROB-REF-512"
+        );
+
+        let mut ctrl = WorldModelController::new(
+            "wm:0".to_owned(),
+            "w:0".to_owned(),
+            spec,
+            1,
+            good_head,
+            ShieldLimits::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            ctrl.run_rollout(MAX_ROLLOUT_TICKS + 1, 0, 0.1)
+                .unwrap_err()
+                .refusal_code(),
+            "FROB-REF-512"
+        );
+
+        // Overflowing `cursor + needed` in FrameRingBuffer::load_state must reject cleanly.
+        let rb = FrameRingBuffer::new(
+            FrameWindowSpec {
+                num_frames: 1,
+                fps_num: 10,
+                fps_den: 1,
+                width: 8,
+                height: 8,
+                pad_policy: PadPolicy::RefuseShort,
+            },
+            1,
+        )
+        .unwrap();
+        let mut crafted = rb.save_state();
+        crafted[57..65].copy_from_slice(&1u64.to_le_bytes());
+        crafted[65..73].copy_from_slice(&(u64::MAX / 8).to_le_bytes());
+        assert_eq!(
+            FrameRingBuffer::load_state(&crafted)
+                .unwrap_err()
+                .refusal_code(),
+            "FROB-REF-512"
         );
     }
 }

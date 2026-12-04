@@ -5,11 +5,13 @@
 //! Determinism D0; zero `unsafe`.
 
 use std::fs;
+use std::io::Read;
 use std::path::Path;
 
 use frob_core::registry::toml::{self, Fields, Value};
 
 use crate::WorldModelError;
+use crate::license::MAX_MANIFEST_BYTES;
 use crate::physics_audit::{
     PhysicsLawfulnessScore, STANDARD_GRAVITY_MPS2, TrajectoryPoint, VehicleKinematics,
     audit_trajectory, sample_circular_arc, sample_constant_decel_stop,
@@ -40,14 +42,52 @@ pub struct ScenarioAuditResult {
     pub expectations_matched: bool,
 }
 
-/// Load all scenarios from `suite_toml_path`.
+/// Load all scenarios from `suite_toml_path` using a bounded, non-symlink file read.
 pub fn load_scenario_suite(
     suite_toml_path: impl AsRef<Path>,
 ) -> Result<Vec<StressScenario>, WorldModelError> {
-    let bytes = fs::read(suite_toml_path.as_ref()).map_err(|e| WorldModelError::Io {
-        context: format!("read scenario suite {}", suite_toml_path.as_ref().display()),
+    let path = suite_toml_path.as_ref();
+    let meta = fs::symlink_metadata(path).map_err(|e| WorldModelError::Io {
+        context: format!("stat scenario suite {}", path.display()),
         detail: e.to_string(),
     })?;
+    if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+        return Err(WorldModelError::ManifestCorrupt {
+            detail: format!(
+                "scenario suite `{}` must be a regular non-symlink file",
+                path.display()
+            ),
+        });
+    }
+    if meta.len() > MAX_MANIFEST_BYTES as u64 {
+        return Err(WorldModelError::ManifestCorrupt {
+            detail: format!(
+                "scenario suite `{}` exceeds {} byte cap",
+                path.display(),
+                MAX_MANIFEST_BYTES
+            ),
+        });
+    }
+    let file = fs::File::open(path).map_err(|e| WorldModelError::Io {
+        context: format!("open scenario suite {}", path.display()),
+        detail: e.to_string(),
+    })?;
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    file.take(MAX_MANIFEST_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| WorldModelError::Io {
+            context: format!("read scenario suite {}", path.display()),
+            detail: e.to_string(),
+        })?;
+    if bytes.len() > MAX_MANIFEST_BYTES {
+        return Err(WorldModelError::ManifestCorrupt {
+            detail: format!(
+                "scenario suite `{}` grew past {} byte cap",
+                path.display(),
+                MAX_MANIFEST_BYTES
+            ),
+        });
+    }
     parse_scenario_suite(&bytes)
 }
 
@@ -197,7 +237,15 @@ fn parse_f64_field(f: &mut Fields, key: &str) -> Result<f64, WorldModelError> {
 pub fn evaluate_scenario(s: &StressScenario) -> Result<ScenarioAuditResult, WorldModelError> {
     let vehicle = match s.vehicle_profile.as_str() {
         "zoo-ackermann" => VehicleKinematics::zoo_ackermann(),
-        _ => VehicleKinematics::passenger_car(),
+        "passenger-car" => VehicleKinematics::passenger_car(),
+        other => {
+            return Err(WorldModelError::PhysicsAuditInput {
+                detail: format!(
+                    "unknown vehicle_profile `{other}` in scenario `{}`; expected `passenger-car` or `zoo-ackermann`",
+                    s.id
+                ),
+            });
+        }
     };
     let pts: Vec<TrajectoryPoint> = match s.geometry_kind.as_str() {
         "stop" => {
@@ -317,5 +365,26 @@ expect_ackermann_infeasible = false
             parse_scenario_suite(bad_mu).unwrap_err().refusal_code(),
             "FROB-REF-512"
         );
+    }
+
+    #[test]
+    fn evaluate_scenario_refuses_unknown_vehicle_profile() {
+        let s = StressScenario {
+            id: "bad-prof".to_owned(),
+            title: "typo profile".to_owned(),
+            category: "stop".to_owned(),
+            vehicle_profile: "zoo_ackermann".to_owned(),
+            mu: 0.85,
+            initial_speed_mps: 10.0,
+            geometry_kind: "stop".to_owned(),
+            param_a: 10.0,
+            param_b: 0.0,
+            expect_impossible_stop: false,
+            expect_phantom_cornering: false,
+            expect_ackermann_infeasible: false,
+        };
+        let err = evaluate_scenario(&s).unwrap_err();
+        assert_eq!(err.refusal_code(), "FROB-REF-512");
+        assert!(err.to_string().contains("vehicle_profile"));
     }
 }

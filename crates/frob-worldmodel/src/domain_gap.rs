@@ -279,6 +279,11 @@ pub fn logistic_c2st(
         }
     }
     for s in &mut std {
+        if !s.is_finite() {
+            return Err(WorldModelError::ProbeInput {
+                detail: "feature variance overflowed finite range in logistic_c2st".to_owned(),
+            });
+        }
         *s = (*s / n_tr).sqrt().max(1e-6);
     }
 
@@ -395,9 +400,13 @@ pub fn brier_and_ece(
                 .to_owned(),
         });
     }
-    if probs.iter().any(|v| !v.is_finite()) || outcomes.iter().any(|v| !v.is_finite()) {
+    if probs.iter().any(|v| !v.is_finite())
+        || outcomes
+            .iter()
+            .any(|v| !v.is_finite() || !(0.0..=1.0).contains(v))
+    {
         return Err(WorldModelError::ProbeInput {
-            detail: "brier_and_ece inputs must be finite".to_owned(),
+            detail: "brier_and_ece requires finite probs and outcomes in [0, 1]".to_owned(),
         });
     }
     let mut brier = 0.0;
@@ -422,6 +431,11 @@ pub fn brier_and_ece(
             let avg_a = bin_acc[b] / bin_count[b] as f64;
             ece += w * (avg_c - avg_a).abs();
         }
+    }
+    if !brier_score.is_finite() || !ece.is_finite() {
+        return Err(WorldModelError::ProbeInput {
+            detail: "brier_and_ece produced non-finite calibration metric".to_owned(),
+        });
     }
     Ok((brier_score, ece))
 }
@@ -487,9 +501,20 @@ pub fn fit_shrinkage_support(
     let mut trace = 0.0;
     for i in 0..d {
         for j in 0..d {
-            cov.set(i, j, cov.get(i, j) / denom);
+            let entry = cov.get(i, j) / denom;
+            if !entry.is_finite() {
+                return Err(WorldModelError::ProbeInput {
+                    detail: "shrinkage support covariance overflowed finite range".to_owned(),
+                });
+            }
+            cov.set(i, j, entry);
         }
         trace += cov.get(i, i);
+    }
+    if !trace.is_finite() {
+        return Err(WorldModelError::ProbeInput {
+            detail: "shrinkage support covariance trace overflowed finite range".to_owned(),
+        });
     }
     let mu_diag = (trace / d as f64).max(1e-6);
     for i in 0..d {
@@ -799,5 +824,16 @@ mod tests {
             )
             .is_err()
         );
+
+        // Overflowing 1e200 samples must refuse in support & C2ST, and out-of-range outcomes in Brier/ECE.
+        let huge_rows = vec![
+            vec![1e200, 0.0],
+            vec![-1e200, 0.0],
+            vec![0.0, 1e200],
+            vec![0.0, -1e200],
+        ];
+        assert!(fit_shrinkage_support(&huge_rows, 0.15, 0.95).is_err());
+        assert!(logistic_c2st(&huge_rows, &real[..4], 0.1).is_err());
+        assert!(brier_and_ece(&[0.5, 0.5], &[1.5, 0.0], 10).is_err());
     }
 }

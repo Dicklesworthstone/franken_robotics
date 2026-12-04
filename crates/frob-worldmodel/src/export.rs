@@ -498,36 +498,65 @@ pub fn build_partner_audit_bundle_with_options(
     })
 }
 
-/// Write an `ExportedAuditBundle` to `out_dir` (`audit.json`, `REPORT.md`, `manifest.b3`).
+fn write_regular_no_symlink(
+    path: &Path,
+    bytes: &[u8],
+    context: &str,
+) -> Result<(), WorldModelError> {
+    if let Ok(meta) = fs::symlink_metadata(path)
+        && (meta.file_type().is_symlink() || !meta.file_type().is_file())
+    {
+        return Err(WorldModelError::Io {
+            context: context.to_owned(),
+            detail: format!(
+                "refusing to overwrite symlink or non-regular path `{}`",
+                path.display()
+            ),
+        });
+    }
+    fs::write(path, bytes).map_err(|e| WorldModelError::Io {
+        context: context.to_owned(),
+        detail: e.to_string(),
+    })
+}
+
+/// Write an `ExportedAuditBundle` to `out_dir` (`audit.json`, `REPORT.md`, `manifest.b3`),
+/// refusing to follow symlinks on `out_dir` or any output file.
 pub fn write_bundle_to_dir(
     bundle: &ExportedAuditBundle,
     out_dir: impl AsRef<Path>,
 ) -> Result<(), WorldModelError> {
     let dir = out_dir.as_ref();
+    if let Ok(meta) = fs::symlink_metadata(dir)
+        && (meta.file_type().is_symlink() || !meta.file_type().is_dir())
+    {
+        return Err(WorldModelError::Io {
+            context: format!("create export dir {}", dir.display()),
+            detail: format!(
+                "refusing to write export bundle into symlink or non-directory `{}`",
+                dir.display()
+            ),
+        });
+    }
     fs::create_dir_all(dir).map_err(|e| WorldModelError::Io {
         context: format!("create export dir {}", dir.display()),
         detail: e.to_string(),
     })?;
-    fs::write(dir.join("audit.json"), bundle.json_body.as_bytes()).map_err(|e| {
-        WorldModelError::Io {
-            context: "write audit.json".to_owned(),
-            detail: e.to_string(),
-        }
-    })?;
-    fs::write(dir.join("REPORT.md"), bundle.markdown_report.as_bytes()).map_err(|e| {
-        WorldModelError::Io {
-            context: "write REPORT.md".to_owned(),
-            detail: e.to_string(),
-        }
-    })?;
-    fs::write(
-        dir.join("manifest.b3"),
+    write_regular_no_symlink(
+        &dir.join("audit.json"),
+        bundle.json_body.as_bytes(),
+        "write audit.json",
+    )?;
+    write_regular_no_symlink(
+        &dir.join("REPORT.md"),
+        bundle.markdown_report.as_bytes(),
+        "write REPORT.md",
+    )?;
+    write_regular_no_symlink(
+        &dir.join("manifest.b3"),
         format!("b3:{}  audit.json\n", bundle.bundle_digest_hex).as_bytes(),
-    )
-    .map_err(|e| WorldModelError::Io {
-        context: "write manifest.b3".to_owned(),
-        detail: e.to_string(),
-    })?;
+        "write manifest.b3",
+    )?;
     Ok(())
 }
 
@@ -730,5 +759,23 @@ mod tests {
         assert!(!red_bundle.json_body.contains("-122.4194"));
         assert!(!red_bundle.markdown_report.contains("37.7749"));
         assert!(red_bundle.markdown_report.contains("<redacted:b3:"));
+
+        #[cfg(unix)]
+        {
+            let tmp = std::env::temp_dir().join(format!(
+                "frob_wm_export_symlink_test_{}",
+                std::process::id()
+            ));
+            let _ = fs::remove_dir_all(&tmp);
+            fs::create_dir_all(&tmp).unwrap();
+            let victim = tmp.join("victim.txt");
+            fs::write(&victim, b"do-not-clobber").unwrap();
+            let out_dir = tmp.join("out");
+            fs::create_dir_all(&out_dir).unwrap();
+            std::os::unix::fs::symlink(&victim, out_dir.join("audit.json")).unwrap();
+            assert!(write_bundle_to_dir(&red_bundle, &out_dir).is_err());
+            assert_eq!(fs::read_to_string(&victim).unwrap(), "do-not-clobber");
+            let _ = fs::remove_dir_all(&tmp);
+        }
     }
 }

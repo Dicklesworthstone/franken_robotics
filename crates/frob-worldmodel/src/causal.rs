@@ -498,12 +498,34 @@ pub fn run_causal_probe_with_controls(
         });
     }
 
-    let dir_norm = leace
+    let dir_max = leace
         .encoding_direction
         .iter()
-        .map(|v| v * v)
-        .sum::<f64>()
-        .sqrt();
+        .fold(0.0_f64, |acc, v| acc.max(v.abs()));
+    if !dir_max.is_finite() {
+        return Err(WorldModelError::ProbeInput {
+            detail: "LEACE encoding direction contains non-finite value".to_owned(),
+        });
+    }
+    let dir_norm = if dir_max == 0.0 {
+        0.0
+    } else {
+        dir_max
+            * leace
+                .encoding_direction
+                .iter()
+                .map(|v| {
+                    let s = v / dir_max;
+                    s * s
+                })
+                .sum::<f64>()
+                .sqrt()
+    };
+    if !dir_norm.is_finite() {
+        return Err(WorldModelError::ProbeInput {
+            detail: "LEACE encoding direction norm overflowed finite range".to_owned(),
+        });
+    }
     let mut dose_response = Vec::with_capacity(deltas.len());
     for &delta in deltas {
         let mut out_sum = 0.0;

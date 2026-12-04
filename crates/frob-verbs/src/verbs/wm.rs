@@ -24,24 +24,28 @@ use frob_weights::operators::EditTargetScope;
 use frob_weights::safetensors::SafeTensorsArchive;
 use frob_weights::xray::{Activation, DenseLayer};
 use frob_worldmodel::causal::run_causal_probe_with_controls;
-use frob_worldmodel::controller::{ShieldLimits, WorldModelController, evaluate_dream_vs_referee};
+use frob_worldmodel::controller::{
+    MAX_ROLLOUT_TICKS, ShieldLimits, WorldModelController, evaluate_dream_vs_referee,
+};
 use frob_worldmodel::domain_gap::{brier_and_ece, evaluate_domain_gap, spatial_token_mmd2};
 use frob_worldmodel::refine::{HeadRefineRequest, run_decode_check, run_head_refine};
 use frob_worldmodel::{
     CandidateTrajectory, DEFAULT_ADMITTED_LICENSES, DEFAULT_RIDGE_ALPHAS, DatasetScope,
     ExportDoorOptions, ExportPilotSummary, FrameWindowInput, FrameWindowSpec, GroupSplitKey,
     GroupedProbeSample, LabelTimingSpec, LatentEditMode, LatentEditSpec, LatentProbeReport,
-    MAX_ARRAY_BYTES, MAX_MANIFEST_BYTES, NpyArray, PadPolicy, PartnerAuditBundleInput,
-    PhysicsLawfulnessScore, ProbeSample, RenderAssetRecord, RenderFrameLabel, RenderSetRecord,
-    RendererIdentity, STANDARD_GRAVITY_MPS2, SubprocessWorkerConfig, SubprocessWorldModel,
-    SyntheticMockWorldModel, TailHypothesisVerdict, TemporalMetamorphicReading, TrajectoryPoint,
-    VehicleKinematics, WmDeterminism, WorldModelBackend, WorldModelError, YawEquivarianceReport,
-    apply_lineage_and_heldout_hygiene, audit_trajectory, build_partner_audit_bundle_with_options,
-    check_renderset, evaluate_random_init_control, evaluate_suite, evaluate_temporal_metamorphic,
-    fit_clip_grouped_ridge, fit_grouped_ridge, load_and_verify_bundle, load_scenario_suite,
-    parse_frozen_probe_protocol, parse_world_model_manifest_toml, split_grouped_samples,
-    split_samples_by_clip, validate_target_for_scope, verify_describe_handshake,
-    write_bundle_to_dir,
+    MAX_ARRAY_BYTES, MAX_MANIFEST_BYTES, NoiseCeilingResult, NpyArray, PadPolicy,
+    PartnerAuditBundleInput, PhysicsLawfulnessScore, ProbeSample, RenderAssetRecord,
+    RenderFrameLabel, RenderSetRecord, RendererIdentity, STANDARD_GRAVITY_MPS2,
+    SubprocessWorkerConfig, SubprocessWorldModel, SyntheticMockWorldModel, TailHypothesisVerdict,
+    TemporalMetamorphicReading, TrajectoryPoint, VehicleKinematics, WmDeterminism,
+    WorldModelBackend, WorldModelError, YawEquivarianceReport, apply_lineage_and_heldout_hygiene,
+    audit_trajectory, build_partner_audit_bundle_with_options, check_renderset,
+    estimate_noise_ceiling, evaluate_random_init_control, evaluate_suite,
+    evaluate_temporal_metamorphic, evaluate_yaw_equivariance_t1_heldout, fit_clip_grouped_ridge,
+    fit_grouped_ridge, load_and_verify_bundle, load_scenario_suite,
+    paired_group_bootstrap_delta_r2, parse_frozen_probe_protocol, parse_world_model_manifest_toml,
+    select_validation_layer_and_simultaneous_ci, split_grouped_samples, split_samples_by_clip,
+    validate_target_for_scope, verify_describe_handshake, write_bundle_to_dir,
 };
 
 use crate::dispatch::{
@@ -236,6 +240,73 @@ fn read_bounded_regular(path: &Path, cap: usize, param: &str) -> Result<Vec<u8>,
         ));
     }
     Ok(out)
+}
+
+fn write_regular_no_symlink(dest: &str, bytes: &[u8], param: &str) -> Result<(), HandlerFault> {
+    let path = Path::new(dest);
+    if let Ok(meta) = fs::symlink_metadata(path)
+        && (meta.file_type().is_symlink() || !meta.file_type().is_file())
+    {
+        return Err(bad_arg(
+            param,
+            &format!("refusing to overwrite symlink or non-regular path `{dest}`"),
+        ));
+    }
+    fs::write(path, bytes).map_err(|e| bad_arg(param, &format!("failed to write `{dest}`: {e}")))
+}
+
+fn scaled_l2_norm(xs: &[f64]) -> f64 {
+    let max_abs = xs.iter().fold(0.0_f64, |acc, v| acc.max(v.abs()));
+    if !max_abs.is_finite() || max_abs == 0.0 {
+        return max_abs;
+    }
+    let sum_sq: f64 = xs
+        .iter()
+        .map(|v| {
+            let s = v / max_abs;
+            s * s
+        })
+        .sum();
+    max_abs * sum_sq.sqrt()
+}
+
+fn matrix_from_2d(rows: &[Vec<f64>], field: &str) -> Result<Matrix, HandlerFault> {
+    if rows.is_empty() || rows[0].is_empty() {
+        return Err(bad_arg(field, "matrix must be non-empty"));
+    }
+    let cols = rows[0].len();
+    let cap = rows
+        .len()
+        .checked_mul(cols)
+        .ok_or_else(|| bad_arg(field, "matrix dimensions overflow usize"))?;
+    let mut flat = Vec::with_capacity(cap);
+    for r in rows {
+        if r.len() != cols {
+            return Err(bad_arg(field, "ragged 2D matrix rows"));
+        }
+        flat.extend_from_slice(r);
+    }
+    Matrix::from_vec(rows.len(), cols, flat).map_err(|e| bad_arg(field, &e.to_string()))
+}
+
+fn parse_vehicle_profile(
+    node: Option<&Tree>,
+    param: &str,
+) -> Result<VehicleKinematics, HandlerFault> {
+    match node {
+        None | Some(Tree::Null) => Ok(VehicleKinematics::passenger_car()),
+        Some(v) => match v.as_str() {
+            Some("passenger-car") => Ok(VehicleKinematics::passenger_car()),
+            Some("zoo-ackermann") => Ok(VehicleKinematics::zoo_ackermann()),
+            Some(other) => Err(bad_arg(
+                param,
+                &format!(
+                    "unknown vehicle_profile `{other}`; expected `passenger-car` or `zoo-ackermann`"
+                ),
+            )),
+            None => Err(bad_arg(param, "vehicle_profile must be a string")),
+        },
+    }
 }
 
 fn parse_u64_str(raw: &str, param: &str) -> Result<u64, HandlerFault> {
@@ -806,10 +877,7 @@ fn audit_physics(
             if dt_s <= 0.0 {
                 return Err(bad_arg("clips", "trajectory dt_s must be > 0"));
             }
-            let vehicle = match item.get("vehicle_profile").and_then(Tree::as_str) {
-                Some("zoo-ackermann") => VehicleKinematics::zoo_ackermann(),
-                _ => VehicleKinematics::passenger_car(),
-            };
+            let vehicle = parse_vehicle_profile(item.get("vehicle_profile"), "clips")?;
             let pts: Vec<TrajectoryPoint> = if let Some(xy_arr) =
                 item.get("points_xy").and_then(Tree::as_array)
             {
@@ -970,6 +1038,9 @@ fn load_latents_from_file(path_str: &str, param: &str) -> Result<Vec<Vec<f64>>, 
                 param,
                 "expected rank-2 non-empty .npy matrix [n_samples, latent_dim]",
             ));
+        }
+        if arr.data.iter().any(|v| !v.is_finite()) {
+            return Err(bad_arg(param, "non-finite value in .npy latent matrix"));
         }
         let d = arr.shape[1];
         return Ok(arr.data.chunks_exact(d).map(|c| c.to_vec()).collect());
@@ -1230,6 +1301,19 @@ fn probe_latent(
                 .collect()
         })
         .unwrap_or_default();
+    for ctrl in &controls_list {
+        if !matches!(
+            ctrl.as_str(),
+            "random-init" | "baselines" | "metamorphic" | "shuffle" | "yaw-t1"
+        ) {
+            return Err(bad_arg(
+                "controls",
+                &format!(
+                    "unsupported control `{ctrl}`; expected random-init|baselines|metamorphic|shuffle|yaw-t1"
+                ),
+            ));
+        }
+    }
     let want_random_init = controls_list.iter().any(|c| c == "random-init");
     if let Some(ref man) = loaded_manifest
         && !man.release_facts.sources.is_empty()
@@ -1249,6 +1333,10 @@ fn probe_latent(
                     .require_for_verb(verb_key, true)
                     .map_err(wm_fault)?;
             }
+            "domain-gap" => man
+                .release_facts
+                .require_for_verb("wm.probe-latent", true)
+                .map_err(wm_fault)?,
             _ => {}
         }
     }
@@ -1289,11 +1377,22 @@ fn probe_latent(
                 ),
             }));
         }
-        let cli_random_controls = req
-            .args
-            .get("random_controls")
-            .and_then(Tree::as_int53)
-            .and_then(|v| usize::try_from(v).ok());
+        let cli_random_controls = match req.args.get("random_controls") {
+            None | Some(Tree::Null) => None,
+            Some(node) => Some(
+                node.as_int53()
+                    .and_then(|v| usize::try_from(v).ok())
+                    .ok_or_else(|| bad_arg("random_controls", "expected non-negative integer"))?,
+            ),
+        };
+        let doc_random_controls = match doc.get("random_controls") {
+            None | Some(Tree::Null) => None,
+            Some(node) => Some(
+                node.as_int53()
+                    .and_then(|v| usize::try_from(v).ok())
+                    .ok_or_else(|| bad_arg("random_controls", "expected non-negative integer"))?,
+            ),
+        };
 
         // Path 1: Live Track-A `--serve` `infer-edit` causal intervention when `frames_npy` is given.
         if let Some(npy_rel) = doc.get("frames_npy").and_then(Tree::as_str) {
@@ -1349,6 +1448,12 @@ fn probe_latent(
                     "live causal `infer-edit` requires `edit.direction`, `direction`, or `--probe` weights",
                 ));
             };
+            if direction.is_empty() {
+                return Err(bad_arg(
+                    "cache",
+                    "live causal `infer-edit` direction vector must be non-empty",
+                ));
+            }
             let scale = match edit_node {
                 Some(en) => opt_finite_f64(en, "scale", 1.0)?,
                 None => opt_finite_f64(doc, "scale", 1.0)?,
@@ -1492,9 +1597,11 @@ fn probe_latent(
             let edit_risk = edit_out.collision_risk.unwrap_or(0.0);
             let delta_risk = edit_risk - base_risk;
 
-            let rand_k = cli_random_controls.unwrap_or(0).min(16);
-            let dir_norm_sq: f64 = direction.iter().map(|v| v * v).sum();
-            let dir_norm = dir_norm_sq.sqrt();
+            let rand_k = cli_random_controls
+                .or(doc_random_controls)
+                .unwrap_or(0)
+                .min(16);
+            let dir_norm = scaled_l2_norm(&direction);
             if !dir_norm.is_finite() {
                 return Err(wm_fault(WorldModelError::ProbeInput {
                     detail: "causal edit direction norm overflowed finite range".to_owned(),
@@ -1614,8 +1721,8 @@ fn probe_latent(
             0.0
         };
         let deltas = match doc.get("deltas") {
+            None | Some(Tree::Null) => vec![-2.0, -1.0, 0.0, 1.0, 2.0],
             Some(_) => parse_f64_1d(doc, "deltas")?,
-            None => vec![-2.0, -1.0, 0.0, 1.0, 2.0],
         };
         let target_slope = match doc.get("target_slope") {
             None | Some(Tree::Null) => None,
@@ -1633,13 +1740,7 @@ fn probe_latent(
                 .and_then(|v| u64::try_from(v).ok())
                 .ok_or_else(|| bad_arg("seed", "expected non-negative integer"))?,
         };
-        let random_controls = cli_random_controls
-            .or_else(|| {
-                doc.get("random_controls")
-                    .and_then(Tree::as_int53)
-                    .and_then(|v| usize::try_from(v).ok())
-            })
-            .unwrap_or(1);
+        let random_controls = cli_random_controls.or(doc_random_controls).unwrap_or(1);
         let rep = run_causal_probe_with_controls(
             &latents,
             &targets,
@@ -1720,16 +1821,16 @@ fn probe_latent(
         let empty_doc = Tree::Obj(Vec::new());
         let doc = doc_opt.as_ref().unwrap_or(&empty_doc);
         let real_ref = match doc.get("real_ref_split") {
+            None | Some(Tree::Null) => None,
             Some(_) => Some(parse_f64_2d(doc, "real_ref_split")?),
-            None => None,
         };
         let ranking_real = match doc.get("ranking_real") {
+            None | Some(Tree::Null) => None,
             Some(_) => Some(parse_f64_1d(doc, "ranking_real")?),
-            None => None,
         };
         let ranking_render = match doc.get("ranking_render") {
+            None | Some(Tree::Null) => None,
             Some(_) => Some(parse_f64_1d(doc, "ranking_render")?),
-            None => None,
         };
         let bandwidth = match doc.get("bandwidth_h") {
             None | Some(Tree::Null) => None,
@@ -1771,7 +1872,11 @@ fn probe_latent(
             ranking_render.as_deref(),
         )
         .map_err(wm_fault)?;
-        let spatial_mmd = match (doc.get("real_tokens"), doc.get("render_tokens")) {
+        let spatial_mmd = match (
+            doc.get("real_tokens").filter(|n| !matches!(n, Tree::Null)),
+            doc.get("render_tokens")
+                .filter(|n| !matches!(n, Tree::Null)),
+        ) {
             (Some(_), Some(_)) => {
                 let p_tok = parse_f64_3d(doc, "real_tokens")?;
                 let q_tok = parse_f64_3d(doc, "render_tokens")?;
@@ -1785,7 +1890,10 @@ fn probe_latent(
             }
             (None, None) => None,
         };
-        let cal_metrics = match (doc.get("pred_probs"), doc.get("outcomes")) {
+        let cal_metrics = match (
+            doc.get("pred_probs").filter(|n| !matches!(n, Tree::Null)),
+            doc.get("outcomes").filter(|n| !matches!(n, Tree::Null)),
+        ) {
             (Some(_), Some(_)) => {
                 let probs = parse_f64_1d(doc, "pred_probs")?;
                 if probs.iter().any(|&p| !(0.0..=1.0).contains(&p)) {
@@ -1993,36 +2101,94 @@ fn probe_latent(
         .map(|m| &m.release_facts);
 
     let allow_scalar_fallback = target_vars.len() == 1;
-    if want_random_init
-        && let Some(facts) = sectioned_facts
-        && let (Some(r_tr), Some(r_te)) = (
-            doc.get("random_train_samples").and_then(Tree::as_array),
-            doc.get("random_test_samples").and_then(Tree::as_array),
-        )
-    {
-        let r_train = parse_grouped_probe_samples(
-            r_tr,
-            split_key,
-            Some(&target_vars[0]),
-            allow_scalar_fallback,
-        )?;
-        let r_test = parse_grouped_probe_samples(
-            r_te,
-            split_key,
-            Some(&target_vars[0]),
-            allow_scalar_fallback,
-        )?;
-        let _ = evaluate_random_init_control(
-            facts,
-            layer,
-            &target_vars[0],
-            unit,
-            &r_train,
-            &r_test,
-            split_key,
-            alphas_slice,
-        )
-        .map_err(wm_fault)?;
+    if want_random_init && let Some(facts) = sectioned_facts {
+        let r_tr_opt = doc
+            .get("random_train_samples")
+            .filter(|n| !matches!(n, Tree::Null));
+        let r_te_opt = doc
+            .get("random_test_samples")
+            .filter(|n| !matches!(n, Tree::Null));
+        let r_all_opt = doc
+            .get("random_samples")
+            .filter(|n| !matches!(n, Tree::Null));
+        match (r_tr_opt, r_te_opt, r_all_opt) {
+            (Some(r_tr_node), Some(r_te_node), _) => {
+                let r_tr = r_tr_node
+                    .as_array()
+                    .ok_or_else(|| bad_arg("cache", "`random_train_samples` must be an array"))?;
+                let r_te = r_te_node
+                    .as_array()
+                    .ok_or_else(|| bad_arg("cache", "`random_test_samples` must be an array"))?;
+                for variable in &target_vars {
+                    let var_unit = doc
+                        .get("units")
+                        .and_then(|u| u.get(variable))
+                        .and_then(Tree::as_str)
+                        .unwrap_or(unit);
+                    let r_train = parse_grouped_probe_samples(
+                        r_tr,
+                        split_key,
+                        Some(variable),
+                        allow_scalar_fallback,
+                    )?;
+                    let r_test = parse_grouped_probe_samples(
+                        r_te,
+                        split_key,
+                        Some(variable),
+                        allow_scalar_fallback,
+                    )?;
+                    let _ = evaluate_random_init_control(
+                        facts,
+                        layer,
+                        variable,
+                        var_unit,
+                        &r_train,
+                        &r_test,
+                        split_key,
+                        alphas_slice,
+                    )
+                    .map_err(wm_fault)?;
+                }
+            }
+            (Some(_), None, _) | (None, Some(_), _) => {
+                return Err(bad_arg(
+                    "cache",
+                    "both `random_train_samples` and `random_test_samples` must be provided together",
+                ));
+            }
+            (None, None, Some(r_all_node)) => {
+                let r_all = r_all_node
+                    .as_array()
+                    .ok_or_else(|| bad_arg("cache", "`random_samples` must be an array"))?;
+                for variable in &target_vars {
+                    let var_unit = doc
+                        .get("units")
+                        .and_then(|u| u.get(variable))
+                        .and_then(Tree::as_str)
+                        .unwrap_or(unit);
+                    let grouped = parse_grouped_probe_samples(
+                        r_all,
+                        split_key,
+                        Some(variable),
+                        allow_scalar_fallback,
+                    )?;
+                    let (r_train, r_test) =
+                        split_grouped_samples(&grouped, split_key, 0.25).map_err(wm_fault)?;
+                    let _ = evaluate_random_init_control(
+                        facts,
+                        layer,
+                        variable,
+                        var_unit,
+                        &r_train,
+                        &r_test,
+                        split_key,
+                        alphas_slice,
+                    )
+                    .map_err(wm_fault)?;
+                }
+            }
+            (None, None, None) => {}
+        }
     }
 
     let mut report_trees = Vec::with_capacity(target_vars.len());
@@ -2450,7 +2616,7 @@ fn export_audit(
             linked_patch_ids.push(pid.to_owned());
         }
     }
-    let yaw_t1_report = if let Some(t1_node) = doc
+    let mut yaw_t1_report = if let Some(t1_node) = doc
         .get("yaw_t1_report")
         .or_else(|| doc.get("tail_hypothesis_t1_yaw_residual"))
         .filter(|n| !matches!(n, Tree::Null))
@@ -2496,6 +2662,263 @@ fn export_audit(
     } else {
         None
     };
+
+    // Live UWM-02 held-out Tail Hypothesis T1 computation when raw paired train/test matrices are provided.
+    if let Some(t1_data) = doc.get("yaw_t1_data").filter(|n| !matches!(n, Tree::Null)) {
+        if yaw_t1_report.is_some() {
+            return Err(bad_arg(
+                "audit",
+                "provide either `yaw_t1_report` or `yaw_t1_data`, not both",
+            ));
+        }
+        let layer_name = t1_data
+            .get("layer")
+            .and_then(Tree::as_str)
+            .unwrap_or("blocks.11");
+        let yaw_delta_deg = opt_finite_f64(t1_data, "yaw_delta_deg", 5.0)?;
+        let cols_layout = match t1_data.get("layout") {
+            None | Some(Tree::Null) => false,
+            Some(v) => match v.as_str() {
+                Some("rows") => false,
+                Some("cols") => true,
+                Some(other) => {
+                    return Err(bad_arg(
+                        "audit",
+                        &format!(
+                            "yaw_t1_data `layout` `{other}` invalid; expected `rows` or `cols`"
+                        ),
+                    ));
+                }
+                None => {
+                    return Err(bad_arg(
+                        "audit",
+                        "yaw_t1_data `layout` must be string `rows` or `cols`",
+                    ));
+                }
+            },
+        };
+        let to_col_mat = |field: &str| -> Result<Matrix, HandlerFault> {
+            let m = matrix_from_2d(&parse_f64_2d(t1_data, field)?, field)?;
+            Ok(if cols_layout { m } else { m.transpose() })
+        };
+        let z_nom_tr = to_col_mat("z_nom_train")?;
+        let z_yaw_tr = to_col_mat("z_yaw_train")?;
+        let z_nom_te = to_col_mat("z_nom_test")?;
+        let z_yaw_te = to_col_mat("z_yaw_test")?;
+        let rep = evaluate_yaw_equivariance_t1_heldout(
+            layer_name,
+            yaw_delta_deg,
+            &z_nom_tr,
+            &z_yaw_tr,
+            &z_nom_te,
+            &z_yaw_te,
+        )
+        .map_err(wm_fault)?;
+        opts.controls.insert(
+            "yaw_t1_projected_rank_k".to_owned(),
+            rep.projected_rank_k.to_string(),
+        );
+        opts.controls.insert(
+            "yaw_t1_unprojected_held_out_residual".to_owned(),
+            format!("{:.6}", rep.unprojected_held_out_residual),
+        );
+        yaw_t1_report = Some(YawEquivarianceReport {
+            layer_name: rep.layer_name,
+            yaw_delta_deg: rep.yaw_delta_deg,
+            normalized_residual: rep.normalized_residual,
+            verdict: rep.verdict,
+        });
+    }
+
+    // Live UWM-02 §2e reliability noise ceiling calculation when paired sensors are provided.
+    if let Some(nc_node) = doc
+        .get("noise_ceiling_data")
+        .filter(|n| !matches!(n, Tree::Null))
+    {
+        let stratum = nc_node
+            .get("stratum")
+            .and_then(Tree::as_str)
+            .unwrap_or("default");
+        let sensor_a = parse_f64_1d(nc_node, "sensor_a")?;
+        let sensor_b = parse_f64_1d(nc_node, "sensor_b")?;
+        let scene_corr = nc_node
+            .get("scene_noise_correlated")
+            .and_then(Tree::as_bool)
+            .unwrap_or(false);
+        let invalid_reason = nc_node.get("invalid_reason").and_then(Tree::as_str);
+        let nc = estimate_noise_ceiling(stratum, &sensor_a, &sensor_b, scene_corr, invalid_reason)
+            .map_err(wm_fault)?;
+        let (key, val) = match nc {
+            NoiseCeilingResult::Valid {
+                stratum,
+                reliability_r2_ceiling,
+                n_samples,
+            } => (
+                format!("noise_ceiling:{stratum}"),
+                format!("valid:r2={reliability_r2_ceiling:.6}(n={n_samples})"),
+            ),
+            NoiseCeilingResult::CeilingInvalid { stratum, reason } => (
+                format!("noise_ceiling:{stratum}"),
+                format!("ceiling-invalid:{reason}"),
+            ),
+        };
+        opts.controls.insert(key, val);
+    }
+
+    // Live UWM-02 §2b paired group-bootstrap Delta R^2 CI when layer & baseline predictions are provided.
+    if let Some(pb_node) = doc
+        .get("paired_bootstrap_data")
+        .filter(|n| !matches!(n, Tree::Null))
+    {
+        let g_arr = pb_node
+            .get("group_ids")
+            .and_then(Tree::as_array)
+            .ok_or_else(|| bad_arg("audit", "paired_bootstrap_data missing `group_ids`"))?;
+        let mut group_ids = Vec::with_capacity(g_arr.len());
+        for item in g_arr {
+            group_ids.push(
+                item.as_str()
+                    .ok_or_else(|| bad_arg("audit", "group_ids entries must be strings"))?
+                    .to_owned(),
+            );
+        }
+        let y_true = parse_f64_1d(pb_node, "y_true")?;
+        let layer_pred = parse_f64_1d(pb_node, "layer_pred")?;
+        let base_node = pb_node
+            .get("baseline_preds")
+            .ok_or_else(|| bad_arg("audit", "paired_bootstrap_data missing `baseline_preds`"))?;
+        let base_obj = base_node.as_object().ok_or_else(|| {
+            bad_arg(
+                "audit",
+                "paired_bootstrap_data `baseline_preds` must be an object",
+            )
+        })?;
+        let mut baseline_preds = BTreeMap::new();
+        for (bname, _) in base_obj {
+            baseline_preds.insert(bname.clone(), parse_f64_1d(base_node, bname)?);
+        }
+        let n_boot = match pb_node.get("n_boot") {
+            None | Some(Tree::Null) => 200usize,
+            Some(node) => node
+                .as_int53()
+                .and_then(|v| usize::try_from(v).ok())
+                .filter(|&v| v > 0)
+                .ok_or_else(|| bad_arg("audit", "paired_bootstrap_data `n_boot` must be >= 1"))?
+                .min(2_000),
+        };
+        let seed = match pb_node.get("seed") {
+            None | Some(Tree::Null) => 7u64,
+            Some(node) => node
+                .as_int53()
+                .and_then(|v| u64::try_from(v).ok())
+                .ok_or_else(|| bad_arg("audit", "paired_bootstrap_data `seed` must be >= 0"))?,
+        };
+        let ci = paired_group_bootstrap_delta_r2(
+            &group_ids,
+            &y_true,
+            &layer_pred,
+            &baseline_preds,
+            n_boot,
+            seed,
+        )
+        .map_err(wm_fault)?;
+        opts.controls.insert(
+            "paired_bootstrap_delta_r2".to_owned(),
+            format!(
+                "delta_r2={:.6},ci95=[{:.6},{:.6}],best_baseline={}",
+                ci.delta_r2, ci.ci95_low, ci.ci95_high, ci.best_baseline_name
+            ),
+        );
+    }
+
+    // Live UWM-02 §2g validation-only layer selection & simultaneous 95% CI when multi-layer profile is provided.
+    if let Some(ls_node) = doc
+        .get("layer_selection_data")
+        .filter(|n| !matches!(n, Tree::Null))
+    {
+        let ln_arr = ls_node
+            .get("layer_names")
+            .and_then(Tree::as_array)
+            .ok_or_else(|| bad_arg("audit", "layer_selection_data missing `layer_names`"))?;
+        let mut layer_names = Vec::with_capacity(ln_arr.len());
+        for item in ln_arr {
+            layer_names.push(
+                item.as_str()
+                    .ok_or_else(|| bad_arg("audit", "layer_names entries must be strings"))?
+                    .to_owned(),
+            );
+        }
+        let val_r2 = parse_f64_1d(ls_node, "val_r2_by_layer")?;
+        let tg_arr = ls_node
+            .get("test_group_ids")
+            .and_then(Tree::as_array)
+            .ok_or_else(|| bad_arg("audit", "layer_selection_data missing `test_group_ids`"))?;
+        let mut test_group_ids = Vec::with_capacity(tg_arr.len());
+        for item in tg_arr {
+            test_group_ids.push(
+                item.as_str()
+                    .ok_or_else(|| bad_arg("audit", "test_group_ids entries must be strings"))?
+                    .to_owned(),
+            );
+        }
+        let test_y_true = parse_f64_1d(ls_node, "test_y_true")?;
+        let test_preds_by_layer = parse_f64_2d(ls_node, "test_preds_by_layer")?;
+        let base_node = ls_node.get("test_baseline_preds").ok_or_else(|| {
+            bad_arg(
+                "audit",
+                "layer_selection_data missing `test_baseline_preds`",
+            )
+        })?;
+        let base_obj = base_node.as_object().ok_or_else(|| {
+            bad_arg(
+                "audit",
+                "layer_selection_data `test_baseline_preds` must be an object",
+            )
+        })?;
+        let mut test_baseline_preds = BTreeMap::new();
+        for (bname, _) in base_obj {
+            test_baseline_preds.insert(bname.clone(), parse_f64_1d(base_node, bname)?);
+        }
+        let n_boot = match ls_node.get("n_boot") {
+            None | Some(Tree::Null) => 200usize,
+            Some(node) => node
+                .as_int53()
+                .and_then(|v| usize::try_from(v).ok())
+                .filter(|&v| v > 0)
+                .ok_or_else(|| bad_arg("audit", "layer_selection_data `n_boot` must be >= 1"))?
+                .min(2_000),
+        };
+        let seed = match ls_node.get("seed") {
+            None | Some(Tree::Null) => 7u64,
+            Some(node) => node
+                .as_int53()
+                .and_then(|v| u64::try_from(v).ok())
+                .ok_or_else(|| bad_arg("audit", "layer_selection_data `seed` must be >= 0"))?,
+        };
+        let sel = select_validation_layer_and_simultaneous_ci(
+            &layer_names,
+            &val_r2,
+            &test_group_ids,
+            &test_y_true,
+            &test_preds_by_layer,
+            &test_baseline_preds,
+            n_boot,
+            seed,
+        )
+        .map_err(wm_fault)?;
+        let chosen_entry = sel
+            .profile
+            .iter()
+            .find(|e| e.layer_name == sel.chosen_layer);
+        let sim_ci = chosen_entry.map_or((0.0, 0.0), |e| e.simultaneous_ci95);
+        opts.controls.insert(
+            "validated_layer_selection".to_owned(),
+            format!(
+                "chosen_layer={},val_r2={:.6},test_delta_r2={:.6},sim_ci95=[{:.6},{:.6}]",
+                sel.chosen_layer, sel.chosen_val_r2, sel.chosen_test_delta_r2, sim_ci.0, sim_ci.1
+            ),
+        );
+    }
 
     let input = PartnerAuditBundleInput {
         model_id,
@@ -2548,34 +2971,56 @@ fn render_set(
         .and_then(Tree::as_str)
         .ok_or_else(|| bad_arg("set", "mode=check requires --set <renderset.json>"))?;
     let doc = load_json_tree(set_path, "set")?;
-    let plan_frame_count = doc
-        .get("plan_frame_count")
-        .and_then(Tree::as_int53)
-        .and_then(|v| usize::try_from(v).ok())
-        .unwrap_or(0);
+    let plan_frame_count = match doc.get("plan_frame_count") {
+        None | Some(Tree::Null) => 0usize,
+        Some(node) => node
+            .as_int53()
+            .and_then(|v| usize::try_from(v).ok())
+            .ok_or_else(|| bad_arg("set", "`plan_frame_count` must be a non-negative integer"))?,
+    };
     let mut frames = Vec::new();
-    if let Some(arr) = doc.get("frames").and_then(Tree::as_array) {
+    if let Some(frames_node) = doc.get("frames").filter(|n| !matches!(n, Tree::Null)) {
+        let arr = frames_node
+            .as_array()
+            .ok_or_else(|| bad_arg("set", "`frames` must be a JSON array"))?;
         for item in arr {
-            frames.push(RenderFrameLabel {
-                frame_index: item
-                    .get("frame_index")
-                    .and_then(Tree::as_int53)
-                    .and_then(|v| usize::try_from(v).ok())
-                    .unwrap_or(usize::MAX),
-                timestamp_ms: item
-                    .get("timestamp_ms")
-                    .and_then(Tree::as_int53)
-                    .and_then(|v| u64::try_from(v).ok())
-                    .unwrap_or(0),
-                frame_digest_hex: item
-                    .get("frame_digest_hex")
-                    .and_then(Tree::as_str)
-                    .unwrap_or("")
+            let frame_index = match item.get("frame_index") {
+                None | Some(Tree::Null) => usize::MAX,
+                Some(v) => v
+                    .as_int53()
+                    .and_then(|n| usize::try_from(n).ok())
+                    .ok_or_else(|| {
+                        bad_arg("set", "`frame_index` must be a non-negative integer")
+                    })?,
+            };
+            let timestamp_ms = match item.get("timestamp_ms") {
+                None | Some(Tree::Null) => 0u64,
+                Some(v) => v
+                    .as_int53()
+                    .and_then(|n| u64::try_from(n).ok())
+                    .ok_or_else(|| {
+                        bad_arg("set", "`timestamp_ms` must be a non-negative integer")
+                    })?,
+            };
+            let frame_digest_hex = match item.get("frame_digest_hex") {
+                None | Some(Tree::Null) => String::new(),
+                Some(v) => v
+                    .as_str()
+                    .ok_or_else(|| bad_arg("set", "`frame_digest_hex` must be a string"))?
                     .to_owned(),
+            };
+            frames.push(RenderFrameLabel {
+                frame_index,
+                timestamp_ms,
+                frame_digest_hex,
             });
         }
     }
-    let id_node = doc.get("identity");
+    let id_node = match doc.get("identity") {
+        None | Some(Tree::Null) => None,
+        Some(node) if node.as_object().is_some() => Some(node),
+        Some(_) => return Err(bad_arg("set", "`identity` must be a JSON object")),
+    };
     let identity = RendererIdentity {
         browser: id_node
             .and_then(|n| n.get("browser"))
@@ -2592,18 +3037,23 @@ fn render_set(
             .and_then(Tree::as_str)
             .unwrap_or("")
             .to_owned(),
-        seed: id_node
-            .and_then(|n| n.get("seed"))
-            .and_then(Tree::as_int53)
-            .and_then(|v| u64::try_from(v).ok())
-            .unwrap_or(0),
+        seed: match id_node.and_then(|n| n.get("seed")) {
+            None | Some(Tree::Null) => 0u64,
+            Some(v) => v
+                .as_int53()
+                .and_then(|n| u64::try_from(n).ok())
+                .ok_or_else(|| bad_arg("set", "`identity.seed` must be a non-negative integer"))?,
+        },
         same_host: id_node
             .and_then(|n| n.get("same_host"))
             .and_then(Tree::as_bool)
             .unwrap_or(false),
     };
     let mut assets = Vec::new();
-    if let Some(arr) = doc.get("assets").and_then(Tree::as_array) {
+    if let Some(assets_node) = doc.get("assets").filter(|n| !matches!(n, Tree::Null)) {
+        let arr = assets_node
+            .as_array()
+            .ok_or_else(|| bad_arg("set", "`assets` must be a JSON array"))?;
         for item in arr {
             assets.push(RenderAssetRecord {
                 asset_id: item
@@ -2618,11 +3068,13 @@ fn render_set(
             });
         }
     }
-    let declared_set_digest_hex = doc
-        .get("declared_set_digest_hex")
-        .and_then(Tree::as_str)
-        .unwrap_or("")
-        .to_owned();
+    let declared_set_digest_hex = match doc.get("declared_set_digest_hex") {
+        None | Some(Tree::Null) => String::new(),
+        Some(v) => v
+            .as_str()
+            .ok_or_else(|| bad_arg("set", "`declared_set_digest_hex` must be a string"))?
+            .to_owned(),
+    };
     let pair_base_digests = match doc.get("pair_base_digests") {
         None | Some(Tree::Null) => None,
         Some(node) => {
@@ -2835,7 +3287,7 @@ fn dream_vs_referee(
         });
     }
 
-    let kin = VehicleKinematics::passenger_car();
+    let kin = parse_vehicle_profile(doc.get("vehicle_profile"), "clips")?;
     let rep = evaluate_dream_vs_referee(model, &candidates, &referee, &kin, mu, &horizons, tol_m)
         .map_err(wm_fault)?;
     let mut horizon_items = Vec::with_capacity(rep.per_horizon.len());
@@ -3066,8 +3518,7 @@ fn head_refine(
             .refined_archive
             .encode_canonical()
             .map_err(|e| bad_arg("suite", &e.to_string()))?;
-        fs::write(out_path, encoded)
-            .map_err(|e| bad_arg("suite", &format!("failed to write `{out_path}`: {e}")))?;
+        write_regular_no_symlink(out_path, &encoded, "suite")?;
         members.push(("out_path".into(), Tree::Str(out_path.to_owned())));
     }
     completed_envelope("wm.head-refine", &Tree::Obj(members), DetClass::D0Exact)
@@ -3096,8 +3547,13 @@ fn rollout(
         Some(node) => node
             .as_int53()
             .and_then(|v| u64::try_from(v).ok())
-            .filter(|&v| v > 0)
-            .ok_or_else(|| bad_arg("ticks", "expected positive integer"))?,
+            .filter(|&v| v > 0 && v <= MAX_ROLLOUT_TICKS)
+            .ok_or_else(|| {
+                bad_arg(
+                    "ticks",
+                    &format!("expected integer in 1..={MAX_ROLLOUT_TICKS}"),
+                )
+            })?,
     };
     let seed = match req.args.get("seed") {
         None => 0u64,
@@ -3133,10 +3589,48 @@ fn rollout(
         .to_f64_vec()
         .map_err(|e| bad_arg("head", &e.to_string()))?;
     let weight = Matrix::from_vec(rows, cols, vals).map_err(|e| bad_arg("head", &e.to_string()))?;
+    let matching_bias_name = w_name
+        .strip_suffix(".weight")
+        .map(|p| format!("{p}.bias"))
+        .filter(|b| archive.tensors.contains_key(b))
+        .or_else(|| {
+            let alt = format!("{w_name}_bias");
+            archive.tensors.contains_key(&alt).then_some(alt)
+        })
+        .or_else(|| {
+            archive
+                .tensors
+                .contains_key("bias")
+                .then(|| "bias".to_owned())
+        });
+    let bias = if let Some(bname) = matching_bias_name {
+        let bt = &archive.tensors[&bname];
+        if bt.shape != vec![rows] {
+            return Err(bad_arg(
+                "head",
+                &format!(
+                    "head bias tensor `{bname}` shape {:?} does not match weight rows [{rows}]",
+                    bt.shape
+                ),
+            ));
+        }
+        let bvals = bt
+            .to_f64_vec()
+            .map_err(|e| bad_arg("head", &e.to_string()))?;
+        if bvals.iter().any(|v| !v.is_finite()) {
+            return Err(bad_arg(
+                "head",
+                &format!("head bias tensor `{bname}` contains non-finite values"),
+            ));
+        }
+        bvals
+    } else {
+        vec![0.0; rows]
+    };
     let head = DenseLayer {
         name: w_name.clone(),
         weight,
-        bias: vec![0.0; rows],
+        bias,
         activation: Activation::Linear,
     };
 

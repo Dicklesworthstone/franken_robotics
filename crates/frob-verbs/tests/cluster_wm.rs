@@ -1547,3 +1547,363 @@ fn wm_wired_domain_gap_real_render_causal_probe_multi_target_and_infer_init() {
     );
     assert_eq!(env_live_syn.refusal_code(), Some("FROB-REF-513"));
 }
+
+#[cfg(feature = "handlers")]
+#[test]
+fn wm_rollout_bias_export_uwm02_controls_and_strict_validation() {
+    use std::fs;
+
+    use frob_verbs::dispatch::{
+        Dispatch, DispatchCx, Frame, InProcess, InputSchema, Pipeline, Request,
+    };
+    use frob_verbs::handlers::handler_table;
+    use frob_verbs::registry::lookup;
+    use frob_weights::TensorDtype;
+    use frob_weights::safetensors::{SafeTensorsArchive, TensorData};
+    use frob_worldmodel::controller::MAX_ROLLOUT_TICKS;
+
+    let registry = embedded_registry().unwrap();
+    let mut schemas = BTreeMap::new();
+    for name in [
+        "wm.rollout",
+        "wm.export-audit",
+        "wm.probe-latent",
+        "wm.audit-physics",
+        "wm.dream-vs-referee",
+        "wm.render-set",
+        "wm.head-refine",
+    ] {
+        let entry = lookup(name).unwrap();
+        let raw = lookup_schema(entry.input_schema.as_str()).unwrap();
+        let merged = entry.input_schema_with_common_fields_json(raw).unwrap();
+        schemas.insert(
+            name.to_owned(),
+            InputSchema::compile_for(entry, &merged, registry).unwrap(),
+        );
+    }
+    let pipeline = Pipeline::new(VERBS.to_vec(), schemas, registry.clone());
+    let runner = InProcess::new(pipeline, handler_table());
+    let cx = DispatchCx::new();
+
+    let exec = |verb: &str, args: Tree| {
+        let mut stream = runner.submit(&cx, &Request::new(verb, args)).unwrap();
+        match stream.next_frame(&cx).unwrap().unwrap() {
+            Frame::Envelope(env) => env,
+            Frame::Progress(_) => panic!("unexpected progress frame"),
+        }
+    };
+
+    let tmp = std::env::temp_dir().join(format!("frob_verbs_wm_step13_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).unwrap();
+
+    // 1. wm.rollout wires real matching `head.bias`: zero-weight head without bias has 0 shield
+    // interventions, while the same zero-weight head WITH `head.bias = [5.0, 0.0, 0.0]` triggers
+    // safety-shield interventions on every tick!
+    let zero_head_path = tmp.join("zero_head.safetensors");
+    let mut t_zero = BTreeMap::new();
+    t_zero.insert(
+        "head.weight".to_owned(),
+        TensorData::from_f64(vec![3, 4], &[0.0; 12], TensorDtype::F64).unwrap(),
+    );
+    fs::write(
+        &zero_head_path,
+        SafeTensorsArchive {
+            metadata: BTreeMap::new(),
+            tensors: t_zero.clone(),
+        }
+        .encode_canonical()
+        .unwrap(),
+    )
+    .unwrap();
+
+    let biased_head_path = tmp.join("biased_head.safetensors");
+    let mut t_bias = t_zero.clone();
+    t_bias.insert(
+        "head.bias".to_owned(),
+        TensorData::from_f64(vec![3], &[5.0, 0.0, 0.0], TensorDtype::F64).unwrap(),
+    );
+    fs::write(
+        &biased_head_path,
+        SafeTensorsArchive {
+            metadata: BTreeMap::new(),
+            tensors: t_bias,
+        }
+        .encode_canonical()
+        .unwrap(),
+    )
+    .unwrap();
+
+    let env_no_bias = exec(
+        "wm.rollout",
+        Tree::Obj(vec![
+            ("model".into(), Tree::Str("nexar-1b".into())),
+            (
+                "head".into(),
+                Tree::Str(zero_head_path.to_string_lossy().into_owned()),
+            ),
+            ("design".into(), Tree::Str("ackermann-a".into())),
+            ("ticks".into(), Tree::Num("8".into())),
+            ("idempotency_key".into(), Tree::Str("wmr-nb-1".into())),
+        ]),
+    );
+    assert_eq!(
+        env_no_bias.exit().code(),
+        0,
+        "got: {}",
+        env_no_bias.as_str()
+    );
+    assert_eq!(
+        env_no_bias
+            .tree()
+            .get("result")
+            .and_then(|r| r.get("shield_interventions"))
+            .and_then(Tree::as_int53),
+        Some(0)
+    );
+
+    let env_with_bias = exec(
+        "wm.rollout",
+        Tree::Obj(vec![
+            ("model".into(), Tree::Str("nexar-1b".into())),
+            (
+                "head".into(),
+                Tree::Str(biased_head_path.to_string_lossy().into_owned()),
+            ),
+            ("design".into(), Tree::Str("ackermann-a".into())),
+            ("ticks".into(), Tree::Num("8".into())),
+            ("idempotency_key".into(), Tree::Str("wmr-wb-1".into())),
+        ]),
+    );
+    assert_eq!(
+        env_with_bias.exit().code(),
+        0,
+        "got: {}",
+        env_with_bias.as_str()
+    );
+    assert_eq!(
+        env_with_bias
+            .tree()
+            .get("result")
+            .and_then(|r| r.get("shield_interventions"))
+            .and_then(Tree::as_int53),
+        Some(8)
+    );
+    assert_ne!(
+        env_no_bias
+            .tree()
+            .get("result")
+            .and_then(|r| r.get("command_stream_digest")),
+        env_with_bias
+            .tree()
+            .get("result")
+            .and_then(|r| r.get("command_stream_digest")),
+    );
+
+    // Mismatched head.bias length refuses FROB-REF-802, and excessive ticks refuse FROB-REF-802.
+    let bad_bias_path = tmp.join("bad_bias.safetensors");
+    let mut t_bad = t_zero;
+    t_bad.insert(
+        "head.bias".to_owned(),
+        TensorData::from_f64(vec![2], &[1.0, 2.0], TensorDtype::F64).unwrap(),
+    );
+    fs::write(
+        &bad_bias_path,
+        SafeTensorsArchive {
+            metadata: BTreeMap::new(),
+            tensors: t_bad,
+        }
+        .encode_canonical()
+        .unwrap(),
+    )
+    .unwrap();
+    let env_bad_bias = exec(
+        "wm.rollout",
+        Tree::Obj(vec![
+            ("model".into(), Tree::Str("nexar-1b".into())),
+            (
+                "head".into(),
+                Tree::Str(bad_bias_path.to_string_lossy().into_owned()),
+            ),
+            ("design".into(), Tree::Str("ackermann-a".into())),
+            ("ticks".into(), Tree::Num("4".into())),
+            ("idempotency_key".into(), Tree::Str("wmr-bb-1".into())),
+        ]),
+    );
+    assert_eq!(env_bad_bias.refusal_code(), Some("FROB-REF-802"));
+
+    let env_huge_ticks = exec(
+        "wm.rollout",
+        Tree::Obj(vec![
+            ("model".into(), Tree::Str("nexar-1b".into())),
+            (
+                "head".into(),
+                Tree::Str(zero_head_path.to_string_lossy().into_owned()),
+            ),
+            ("design".into(), Tree::Str("ackermann-a".into())),
+            (
+                "ticks".into(),
+                Tree::Num((MAX_ROLLOUT_TICKS + 1).to_string()),
+            ),
+            ("idempotency_key".into(), Tree::Str("wmr-ht-1".into())),
+        ]),
+    );
+    assert_eq!(env_huge_ticks.refusal_code(), Some("FROB-REF-802"));
+
+    // 2. wm.export-audit computes live UWM-02 held-out T1, noise ceiling, paired bootstrap CI,
+    // and validation-only layer selection with simultaneous 95% CI directly into audit.json + REPORT.md!
+    let theta = 5.0_f64.to_radians();
+    let (ct, st) = (theta.cos(), theta.sin());
+    let mut nom_tr = Vec::new();
+    let mut yaw_tr = Vec::new();
+    for i in 0..24 {
+        let x = ((i as f64) * 0.37).sin() + 0.2 * ((i % 5) as f64);
+        let y = ((i as f64) * 0.71).cos() - 0.1 * ((i % 3) as f64);
+        nom_tr.push(format!("[{x:.6},{y:.6}]"));
+        yaw_tr.push(format!("[{:.6},{:.6}]", ct * x - st * y, st * x + ct * y));
+    }
+    let mut nom_te = Vec::new();
+    let mut yaw_te = Vec::new();
+    for i in 0..8 {
+        let x = 0.5 + (i as f64) * 0.2;
+        let y = -0.3 + (i as f64) * 0.15;
+        nom_te.push(format!("[{x:.6},{y:.6}]"));
+        yaw_te.push(format!("[{:.6},{:.6}]", ct * x - st * y, st * x + ct * y));
+    }
+    let uwm02_audit = tmp.join("uwm02_controls_audit.json");
+    fs::write(
+        &uwm02_audit,
+        format!(
+            concat!(
+                "{{",
+                "\"dataset_scope\":\"synthetic\",",
+                "\"yaw_t1_data\":{{\"layer\":\"encoder.layer.39\",\"yaw_delta_deg\":5.0,\"z_nom_train\":[{}],\"z_yaw_train\":[{}],\"z_nom_test\":[{}],\"z_yaw_test\":[{}]}},",
+                "\"noise_ceiling_data\":{{\"stratum\":\"highway\",\"sensor_a\":[10.0,15.0,20.0,25.0],\"sensor_b\":[10.0,15.0,20.0,25.0]}},",
+                "\"paired_bootstrap_data\":{{\"group_ids\":[\"g0\",\"g1\",\"g2\",\"g3\"],\"y_true\":[1.0,2.0,3.0,4.0],\"layer_pred\":[1.01,1.99,3.02,3.98],\"baseline_preds\":{{\"static_pix\":[2.5,2.5,2.5,2.5]}},\"n_boot\":64,\"seed\":11}},",
+                "\"layer_selection_data\":{{\"layer_names\":[\"l0\",\"l1\"],\"val_r2_by_layer\":[0.2,0.95],\"test_group_ids\":[\"g0\",\"g1\",\"g2\",\"g3\"],\"test_y_true\":[1.0,2.0,3.0,4.0],\"test_preds_by_layer\":[[2.4,2.5,2.6,2.5],[1.01,1.99,3.02,3.98]],\"test_baseline_preds\":{{\"static_pix\":[2.5,2.5,2.5,2.5]}},\"n_boot\":64,\"seed\":11}}",
+                "}}"
+            ),
+            nom_tr.join(","),
+            yaw_tr.join(","),
+            nom_te.join(","),
+            yaw_te.join(","),
+        ),
+    )
+    .unwrap();
+    let uwm02_out = tmp.join("uwm02_out");
+    let env_uwm02 = exec(
+        "wm.export-audit",
+        Tree::Obj(vec![
+            ("model".into(), Tree::Str("badas3".into())),
+            (
+                "audit".into(),
+                Tree::Str(uwm02_audit.to_string_lossy().into_owned()),
+            ),
+            (
+                "out".into(),
+                Tree::Str(uwm02_out.to_string_lossy().into_owned()),
+            ),
+            ("idempotency_key".into(), Tree::Str("wme-uwm02-1".into())),
+        ]),
+    );
+    assert_eq!(env_uwm02.exit().code(), 0, "got: {}", env_uwm02.as_str());
+    let audit_json = fs::read_to_string(uwm02_out.join("audit.json")).unwrap();
+    assert!(audit_json.contains("\"verdict\":\"Promote\""));
+    assert!(audit_json.contains("\"yaw_t1_projected_rank_k\":\"2\""));
+    assert!(audit_json.contains("\"noise_ceiling:highway\":\"valid:r2=1.000000(n=4)\""));
+    assert!(audit_json.contains("\"paired_bootstrap_delta_r2\":\"delta_r2="));
+    assert!(audit_json.contains("\"validated_layer_selection\":\"chosen_layer=l1,"));
+
+    // 3. Strict validation catches unknown --controls, unknown vehicle_profile, negative plan_frame_count.
+    let probe_min = tmp.join("probe_min.json");
+    fs::write(
+        &probe_min,
+        br#"{"samples":[{"clip_id":"c0","latent":[1.0,0.0],"target":1.0},{"clip_id":"c1","latent":[2.0,0.0],"target":2.0}]}"#,
+    )
+    .unwrap();
+    let env_bad_ctrl = exec(
+        "wm.probe-latent",
+        Tree::Obj(vec![
+            ("model".into(), Tree::Str("badas3".into())),
+            ("mode".into(), Tree::Str("decode".into())),
+            (
+                "cache".into(),
+                Tree::Str(probe_min.to_string_lossy().into_owned()),
+            ),
+            ("controls".into(), Tree::Str("bogus-ctrl".into())),
+            ("idempotency_key".into(), Tree::Str("wmp-bc-1".into())),
+        ]),
+    );
+    assert_eq!(env_bad_ctrl.refusal_code(), Some("FROB-REF-802"));
+
+    let bad_prof_json = tmp.join("bad_prof.json");
+    fs::write(
+        &bad_prof_json,
+        br#"{"trajectories":[{"id":"t0","vehicle_profile":"spaceship","points_xy":[[0,0],[1,0],[2,0]]}]}"#,
+    )
+    .unwrap();
+    let env_bad_prof = exec(
+        "wm.audit-physics",
+        Tree::Obj(vec![
+            ("model".into(), Tree::Str("badas3".into())),
+            (
+                "clips".into(),
+                Tree::Str(bad_prof_json.to_string_lossy().into_owned()),
+            ),
+            ("idempotency_key".into(), Tree::Str("wma-bp-1".into())),
+        ]),
+    );
+    assert_eq!(env_bad_prof.refusal_code(), Some("FROB-REF-802"));
+
+    let bad_rs = tmp.join("neg_plan_rs.json");
+    fs::write(&bad_rs, br#"{"plan_frame_count":-5,"frames":[]}"#).unwrap();
+    let env_bad_rs = exec(
+        "wm.render-set",
+        Tree::Obj(vec![
+            ("mode".into(), Tree::Str("check".into())),
+            (
+                "set".into(),
+                Tree::Str(bad_rs.to_string_lossy().into_owned()),
+            ),
+            ("idempotency_key".into(), Tree::Str("wmrs-neg-1".into())),
+        ]),
+    );
+    assert_eq!(env_bad_rs.refusal_code(), Some("FROB-REF-802"));
+
+    // 4. wm.head-refine refuses overwriting an existing symlink `out` path.
+    #[cfg(unix)]
+    {
+        let victim = tmp.join("victim_head.txt");
+        fs::write(&victim, b"preserve-me").unwrap();
+        let sym_out = tmp.join("head_sym_out.safetensors");
+        std::os::unix::fs::symlink(&victim, &sym_out).unwrap();
+        let ref_spec = tmp.join("head_sym_spec.json");
+        fs::write(
+            &ref_spec,
+            format!(
+                r#"{{"target_tensor":"head.weight","delta_z":[0.0,0.0,0.0,2.0],"delta_action":[-0.3,0.4,0.1],"out":"{}"}}"#,
+                sym_out.display()
+            ),
+        )
+        .unwrap();
+        let env_sym = exec(
+            "wm.head-refine",
+            Tree::Obj(vec![
+                ("model".into(), Tree::Str("nexar-1b".into())),
+                (
+                    "head".into(),
+                    Tree::Str(zero_head_path.to_string_lossy().into_owned()),
+                ),
+                (
+                    "suite".into(),
+                    Tree::Str(ref_spec.to_string_lossy().into_owned()),
+                ),
+                ("idempotency_key".into(), Tree::Str("wmhr-sym-1".into())),
+            ]),
+        );
+        assert_eq!(env_sym.refusal_code(), Some("FROB-REF-802"));
+        assert_eq!(fs::read_to_string(&victim).unwrap(), "preserve-me");
+    }
+
+    let _ = fs::remove_dir_all(&tmp);
+}

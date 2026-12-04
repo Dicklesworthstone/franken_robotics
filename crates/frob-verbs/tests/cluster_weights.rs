@@ -748,3 +748,174 @@ fn live_weights_patch_wires_dormant_507_cosmetic_508_and_eval_accepts_weight_id_
         Some(wid.as_str())
     );
 }
+
+#[cfg(feature = "handlers")]
+#[test]
+fn weights_compose_enforces_kill_wsp_brick_and_symlink_out_and_inspect_dir_refused() {
+    use std::fs;
+
+    use frob_verbs::dispatch::{
+        Dispatch, DispatchCx, Frame, InProcess, InputSchema, Pipeline, Request,
+    };
+    use frob_verbs::handlers::handler_table;
+    use frob_verbs::registry::lookup;
+    use frob_weights::TensorDtype;
+    use frob_weights::safetensors::{SafeTensorsArchive, TensorData};
+
+    let tmp =
+        std::env::temp_dir().join(format!("frob_verbs_weights_step13_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).unwrap();
+
+    let base_path = tmp.join("base.safetensors");
+    let mut tensors = BTreeMap::new();
+    tensors.insert(
+        "head.weight".to_owned(),
+        TensorData::from_f64(vec![2, 2], &[1.0, 0.0, 0.0, 1.0], TensorDtype::F64).unwrap(),
+    );
+    fs::write(
+        &base_path,
+        SafeTensorsArchive {
+            tensors,
+            metadata: BTreeMap::new(),
+        }
+        .encode_canonical()
+        .unwrap(),
+    )
+    .unwrap();
+
+    let registry = embedded_registry().unwrap();
+    let mut schemas = BTreeMap::new();
+    for name in [
+        "weights.inspect",
+        "weights.xray",
+        "weights.patch",
+        "weights.compose",
+    ] {
+        let entry = lookup(name).unwrap();
+        let raw = lookup_schema(entry.input_schema.as_str()).unwrap();
+        let merged = entry.input_schema_with_common_fields_json(raw).unwrap();
+        schemas.insert(
+            name.to_owned(),
+            InputSchema::compile_for(entry, &merged, registry).unwrap(),
+        );
+    }
+    let pipeline = Pipeline::new(VERBS.to_vec(), schemas, registry.clone());
+    let runner = InProcess::new(pipeline, handler_table());
+    let cx = DispatchCx::new();
+
+    let exec = |verb: &str, args: Tree| {
+        let mut stream = runner.submit(&cx, &Request::new(verb, args)).unwrap();
+        match stream.next_frame(&cx).unwrap().unwrap() {
+            Frame::Envelope(env) => env,
+            Frame::Progress(_) => panic!("unexpected progress frame"),
+        }
+    };
+
+    // 1. weights.compose MUST honor target_scope=Backbone + kill_wsp_brick_active=true (FROB-REF-510).
+    let kill_patch = tmp.join("kill_backbone.json");
+    fs::write(
+        &kill_patch,
+        br#"{
+            "operator":"RankKCausalEdit",
+            "tensor":"head.weight",
+            "target_scope":"Backbone",
+            "kill_wsp_brick_active":true,
+            "u":[[1.0],[0.0]],
+            "sigma":[0.2],
+            "v":[[1.0],[0.0]]
+        }"#,
+    )
+    .unwrap();
+    let env_comp_510 = exec(
+        "weights.compose",
+        Tree::Obj(vec![
+            (
+                "weight".into(),
+                Tree::Str(base_path.to_string_lossy().into_owned()),
+            ),
+            (
+                "patches".into(),
+                Tree::Str(kill_patch.to_string_lossy().into_owned()),
+            ),
+            ("idempotency_key".into(), Tree::Str("wc-510-1".into())),
+        ]),
+    );
+    assert_eq!(env_comp_510.refusal_code(), Some("FROB-REF-510"));
+
+    // 2. weights.inspect refuses a directory path cleanly with FROB-REF-802.
+    let env_dir = exec(
+        "weights.inspect",
+        Tree::Obj(vec![(
+            "path".into(),
+            Tree::Str(tmp.to_string_lossy().into_owned()),
+        )]),
+    );
+    assert_eq!(env_dir.refusal_code(), Some("FROB-REF-802"));
+
+    // 3. weights.xray forwards anchor_spectral_floor into agent_brief_json.
+    let xray_spec = tmp.join("xray_floor.json");
+    fs::write(
+        &xray_spec,
+        br#"{"fail_traces":[[1.0,0.0],[0.0,1.0]],"pass_traces":[[0.0,0.0],[0.0,0.0]],"anchor_spectral_floor":0.042}"#,
+    )
+    .unwrap();
+    let env_xray = exec(
+        "weights.xray",
+        Tree::Obj(vec![
+            (
+                "weight".into(),
+                Tree::Str(base_path.to_string_lossy().into_owned()),
+            ),
+            (
+                "spec".into(),
+                Tree::Str(xray_spec.to_string_lossy().into_owned()),
+            ),
+        ]),
+    );
+    assert_eq!(env_xray.exit().code(), 0, "got: {}", env_xray.as_str());
+    assert!(env_xray.as_str().contains("4.200000e-2"));
+
+    // 4. weights.patch refuses overwriting an existing symlink --out path.
+    #[cfg(unix)]
+    {
+        let victim = tmp.join("victim.txt");
+        fs::write(&victim, b"do-not-overwrite").unwrap();
+        let sym_out = tmp.join("patched_sym.safetensors");
+        std::os::unix::fs::symlink(&victim, &sym_out).unwrap();
+        let ok_patch = tmp.join("ok_patch.json");
+        fs::write(
+            &ok_patch,
+            br#"{
+                "operator":"RankKCausalEdit",
+                "tensor":"head.weight",
+                "u":[[1.0],[0.0]],
+                "sigma":[0.2],
+                "v":[[1.0],[0.0]]
+            }"#,
+        )
+        .unwrap();
+        let env_sym = exec(
+            "weights.patch",
+            Tree::Obj(vec![
+                (
+                    "weight".into(),
+                    Tree::Str(base_path.to_string_lossy().into_owned()),
+                ),
+                (
+                    "spec".into(),
+                    Tree::Str(ok_patch.to_string_lossy().into_owned()),
+                ),
+                (
+                    "out".into(),
+                    Tree::Str(sym_out.to_string_lossy().into_owned()),
+                ),
+                ("idempotency_key".into(), Tree::Str("wp-sym-1".into())),
+            ]),
+        );
+        assert_eq!(env_sym.refusal_code(), Some("FROB-REF-802"));
+        assert_eq!(fs::read_to_string(&victim).unwrap(), "do-not-overwrite");
+    }
+
+    let _ = fs::remove_dir_all(&tmp);
+}

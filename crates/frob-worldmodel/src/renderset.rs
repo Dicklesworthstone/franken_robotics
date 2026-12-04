@@ -719,7 +719,11 @@ pub fn turn_radius_ka266(wheelbase_m: f64, steer_deg: f64) -> Result<f64, WorldM
     if !tan_d.is_finite() || tan_d == 0.0 {
         return Err(invalid_arg("steer_deg", "tan(steer_deg) is degenerate"));
     }
-    Ok(wheelbase_m / tan_d)
+    let radius = wheelbase_m / tan_d;
+    if !radius.is_finite() {
+        return Err(invalid_arg("steer_deg", "turn radius overflowed f64"));
+    }
+    Ok(radius)
 }
 
 /// Exact closed-form braking stop `(stop_distance_m, stop_time_s)` from `v0 > 0` at `ax < 0`.
@@ -733,6 +737,12 @@ pub fn brake_stop_closed_form(v0_mps: f64, ax_mps2: f64) -> Result<(f64, f64), W
     let decel = -ax_mps2;
     let stop_time_s = v0_mps / decel;
     let stop_distance_m = (v0_mps * v0_mps) / (2.0 * decel);
+    if !stop_time_s.is_finite() || !stop_distance_m.is_finite() {
+        return Err(invalid_arg(
+            "brake_stop",
+            "braking stop distance or time overflowed f64",
+        ));
+    }
     Ok((stop_distance_m, stop_time_s))
 }
 
@@ -774,6 +784,12 @@ pub fn hazard_ttc_closed_form(
         ));
     }
     let ego_arrival = x0_m / ego_speed_mps;
+    if !ego_arrival.is_finite() {
+        return Err(invalid_arg(
+            "ego_speed_mps",
+            "hazard ego arrival time overflowed f64",
+        ));
+    }
     if actor_cross_speed_mps == 0.0 {
         if y0_m.abs() > corridor_half_width_m + actor_radius_m {
             return Err(invalid_arg(
@@ -785,6 +801,12 @@ pub fn hazard_ttc_closed_form(
     }
     let clear_lat = (y0_m.abs() - corridor_half_width_m - actor_radius_m).max(0.0);
     let actor_enter = clear_lat / actor_cross_speed_mps;
+    if !actor_enter.is_finite() {
+        return Err(invalid_arg(
+            "actor_cross_speed_mps",
+            "hazard actor corridor entry time overflowed f64",
+        ));
+    }
     Ok(ego_arrival.max(actor_enter))
 }
 
@@ -834,7 +856,14 @@ pub fn dynamic_ego_labels_from_transcript(
         if i > 0 {
             let dx = waypoints[i].x_m - waypoints[i - 1].x_m;
             let dy = waypoints[i].y_m - waypoints[i - 1].y_m;
-            running_s += dx.hypot(dy);
+            let step = dx.hypot(dy);
+            running_s += step;
+            if !dx.is_finite() || !dy.is_finite() || !step.is_finite() || !running_s.is_finite() {
+                return Err(invalid_arg(
+                    "waypoints",
+                    &format!("arc length overflowed f64 at index {i}"),
+                ));
+            }
         }
         arc_s.push(running_s);
         let (a, b) = if i + 1 < n {
@@ -845,12 +874,21 @@ pub fn dynamic_ego_labels_from_transcript(
         let dt = b.t_s - a.t_s;
         let dx = b.x_m - a.x_m;
         let dy = b.y_m - a.y_m;
-        speeds.push(dx.hypot(dy) / dt);
-        yaws.push(dy.atan2(dx));
+        let speed = dx.hypot(dy) / dt;
+        let yaw = dy.atan2(dx);
+        if !dt.is_finite() || dt <= 0.0 || !speed.is_finite() || !yaw.is_finite() {
+            return Err(invalid_arg(
+                "waypoints",
+                &format!("transcript kinematics overflowed f64 at index {i}"),
+            ));
+        }
+        speeds.push(speed);
+        yaws.push(yaw);
     }
 
     let mut frames = Vec::with_capacity(n);
     let t0 = waypoints[0].t_s;
+    let mut prev_ts_ms: Option<u64> = None;
     for i in 0..n {
         let pt2 = |p: TrajectoryPoint| [p.x_m, p.y_m];
         let kappa = if i > 0 && i + 1 < n {
@@ -881,7 +919,36 @@ pub fn dynamic_ego_labels_from_transcript(
         let ay = v * v * kappa;
         let yaw_rate = v * kappa;
         let rel_t = (waypoints[i].t_s - t0).max(0.0);
-        let ts_ms = (rel_t * 1000.0).round_ties_even() as u64;
+        if !(kappa.is_finite()
+            && ax.is_finite()
+            && ay.is_finite()
+            && yaw_rate.is_finite()
+            && rel_t.is_finite())
+        {
+            return Err(invalid_arg(
+                "waypoints",
+                &format!("derived dynamic label overflowed f64 at index {i}"),
+            ));
+        }
+        let ts_ms_f64 = (rel_t * 1000.0).round_ties_even();
+        if !ts_ms_f64.is_finite() || !(0.0..=9_007_199_254_740_991.0).contains(&ts_ms_f64) {
+            return Err(invalid_arg(
+                "waypoints",
+                &format!("timestamp_ms out of exact integer range at index {i}"),
+            ));
+        }
+        let ts_ms = ts_ms_f64 as u64;
+        if let Some(prev) = prev_ts_ms
+            && ts_ms <= prev
+        {
+            return Err(invalid_arg(
+                "waypoints",
+                &format!(
+                    "transcript timestamps must be separated by at least 1 ms at index {i} (ts={ts_ms} <= prev={prev})"
+                ),
+            ));
+        }
+        prev_ts_ms = Some(ts_ms);
         frames.push(PlannedFrameLabel {
             frame_index: i,
             t_s: rel_t,
@@ -949,7 +1016,7 @@ pub fn plan_renderset(
             camera.fps_num,
             camera.fps_den,
             SceneFactors::default(),
-        ));
+        )?);
     }
 
     // 2. turn (KA-266 R = L / tan(delta); filter |a_y| > 0.9 * g)
@@ -958,6 +1025,12 @@ pub fn plan_renderset(
             let r_signed = turn_radius_ka266(camera.wheelbase_m, delta_deg)?;
             let kappa = 1.0 / r_signed;
             let a_y = v * v * kappa;
+            if !kappa.is_finite() || !a_y.is_finite() {
+                return Err(invalid_arg(
+                    "turn",
+                    "turn curvature or lateral acceleration overflowed f64",
+                ));
+            }
             if a_y.abs() > lat_limit {
                 infeasible.push(InfeasibleCombination {
                     family: "turn".to_owned(),
@@ -981,6 +1054,19 @@ pub fn plan_renderset(
                 let psi = s_k / r_signed;
                 let x_m = r_signed * psi.sin();
                 let y_m = r_signed * (1.0 - psi.cos());
+                let yaw_rate = v / r_signed;
+                if !(t_s.is_finite()
+                    && s_k.is_finite()
+                    && psi.is_finite()
+                    && x_m.is_finite()
+                    && y_m.is_finite()
+                    && yaw_rate.is_finite())
+                {
+                    return Err(invalid_arg(
+                        "turn",
+                        &format!("turn frame {k} kinematics overflowed f64"),
+                    ));
+                }
                 frames.push(PlannedFrameLabel {
                     frame_index: k,
                     t_s,
@@ -990,7 +1076,7 @@ pub fn plan_renderset(
                     y_m,
                     yaw_rad: psi,
                     speed_mps: v,
-                    yaw_rate_rad_s: v / r_signed,
+                    yaw_rate_rad_s: yaw_rate,
                     curvature_inv_m: kappa,
                     ax_mps2: 0.0,
                     ay_mps2: a_y,
@@ -1061,7 +1147,7 @@ pub fn plan_renderset(
                         ttc: Some(ttc),
                         ..SceneFactors::default()
                     },
-                ));
+                )?);
             }
         }
     }
@@ -1077,13 +1163,20 @@ pub fn plan_renderset(
             camera.fps_num,
             camera.fps_den,
             SceneFactors::default(),
-        ));
+        )?);
     }
 
     // 6. Minimal pairs (physics + nuisance; every pair differs in EXACTLY ONE frozen field).
     if let Some((base_id, base_v)) = first_cruise.clone() {
         let variant_id = format!("{base_id}__phys_speed_scale");
         let new_scale = 1.5;
+        let scaled_v = base_v * new_scale;
+        if !scaled_v.is_finite() {
+            return Err(invalid_arg(
+                "cruise_speeds_mps",
+                "minimal pair speed_scale overflowed f64",
+            ));
+        }
         let variant_factors = SceneFactors {
             speed_scale: new_scale,
             ..SceneFactors::default()
@@ -1091,12 +1184,12 @@ pub fn plan_renderset(
         clips.push(build_cruise_clip(
             &variant_id,
             "cruise",
-            base_v * new_scale,
+            scaled_v,
             n_frames,
             camera.fps_num,
             camera.fps_den,
             variant_factors,
-        ));
+        )?);
         pairs.push(MinimalPair {
             pair_id: "pair_phys_speed_scale".to_owned(),
             kind: PairKind::Physics,
@@ -1134,6 +1227,12 @@ pub fn plan_renderset(
     if let Some((base_id, base_v, base_ttc, base_u)) = first_hazard {
         let variant_id = format!("{base_id}__phys_ttc");
         let new_ttc = base_ttc + 1.0;
+        if !new_ttc.is_finite() {
+            return Err(invalid_arg(
+                "hazard_ttcs_s",
+                "minimal pair ttc overflowed f64",
+            ));
+        }
         let variant_factors = SceneFactors {
             ttc: Some(new_ttc),
             ..SceneFactors::default()
@@ -1149,7 +1248,7 @@ pub fn plan_renderset(
             camera.fps_num,
             camera.fps_den,
             variant_factors,
-        ));
+        )?);
         pairs.push(MinimalPair {
             pair_id: "pair_phys_ttc".to_owned(),
             kind: PairKind::Physics,
@@ -1456,6 +1555,9 @@ pub fn validate_brown_conrady_monotone(
     }
     // Derivative d'(r) = p(u) = 1 + 3*k1*u + 5*k2*u^2 for u = r^2 in [0, u_max].
     let u_max = r_max * r_max;
+    if !u_max.is_finite() {
+        return Err(invalid_arg("degrade.r_max", "r_max^2 overflowed f64"));
+    }
     let p = |u: f64| 1.0 + 3.0 * k1 * u + 5.0 * k2 * u * u;
     let mut min_deriv = p(u_max);
     if k2 > 0.0 {
@@ -1483,6 +1585,17 @@ pub fn brown_conrady_inverse(
     r_max: f64,
 ) -> Result<f64, WorldModelError> {
     validate_brown_conrady_monotone(k1, k2, r_max)?;
+    let d_max = brown_conrady_forward(r_max, k1, k2);
+    brown_conrady_inverse_unchecked(r_d, k1, k2, r_max, d_max)
+}
+
+fn brown_conrady_inverse_unchecked(
+    r_d: f64,
+    k1: f64,
+    k2: f64,
+    r_max: f64,
+    d_max: f64,
+) -> Result<f64, WorldModelError> {
     if !r_d.is_finite() || r_d < 0.0 {
         return Err(invalid_arg(
             "r_d",
@@ -1492,7 +1605,12 @@ pub fn brown_conrady_inverse(
     if r_d == 0.0 {
         return Ok(0.0);
     }
-    let d_max = brown_conrady_forward(r_max, k1, k2);
+    if !d_max.is_finite() {
+        return Err(invalid_arg(
+            "degrade.k1_k2",
+            "Brown-Conrady forward boundary overflowed f64",
+        ));
+    }
     if r_d >= d_max {
         if (r_d - d_max).abs() <= 1e-12 {
             return Ok(r_max);
@@ -1928,11 +2046,11 @@ pub fn import_renderset(
                 });
             }
             prev_clip_ts = Some(obs_ts);
-            if subframes.is_empty() {
+            if subframes.len() != req.degrade.subframes {
                 return Err(WorldModelError::RenderSetInvalid {
                     reason: "frame-count",
                     pointer: format!("/renderset/clips/{}/frames/{k}/subframes", planned.clip_id),
-                    observed: "subframes=0".to_owned(),
+                    observed: format!("subframes={}", subframes.len()),
                     required: format!("subframes={}", req.degrade.subframes),
                 });
             }
@@ -1984,15 +2102,32 @@ pub fn import_renderset(
                 fbytes.extend_from_slice(&(v as f32).to_le_bytes());
             }
             let fhex = domain_hash_hex("frob.wm.renderset.frame/1", &fbytes);
+            let timestamp_ms =
+                running_ts_base
+                    .checked_add(ts_ms)
+                    .ok_or_else(|| WorldModelError::ManifestCorrupt {
+                        detail: format!(
+                            "clip `{}` frame {k} cumulative timestamp_ms overflowed u64",
+                            planned.clip_id
+                        ),
+                    })?;
             flat_frames.push(RenderFrameLabel {
                 frame_index: running_idx,
-                timestamp_ms: running_ts_base.saturating_add(ts_ms),
+                timestamp_ms,
                 frame_digest_hex: fhex,
             });
             running_idx += 1;
         }
         let last_ts = input.timestamps_ms.last().copied().unwrap_or(0);
-        running_ts_base = running_ts_base.saturating_add(last_ts).saturating_add(1);
+        running_ts_base = running_ts_base
+            .checked_add(last_ts)
+            .and_then(|v| v.checked_add(1))
+            .ok_or_else(|| WorldModelError::ManifestCorrupt {
+                detail: format!(
+                    "clip `{}` cumulative timestamp base overflowed u64",
+                    planned.clip_id
+                ),
+            })?;
 
         let npy_bytes = npy_arr.encode_npy()?;
         degraded_clips.push((planned.clip_id.clone(), npy_bytes));
@@ -2013,6 +2148,16 @@ pub fn import_renderset(
         pair_base_digests: req.pair_base_digests.clone(),
     };
     let receipt = check_renderset(&record)?;
+    // UWM-12 §7: a set whose same_host flag is false may still be read as a plain dataset,
+    // but its minimal pairs are refused with FROB-REF-519 (`pair-noise-floor`).
+    if !req.plan.pairs.is_empty() && !req.identity.same_host {
+        return Err(WorldModelError::RenderSetInvalid {
+            reason: "pair-noise-floor",
+            pointer: "/renderset/pair_noise_floor".to_owned(),
+            observed: "same_host=false".to_owned(),
+            required: "same_host=true required when plan contains minimal pairs".to_owned(),
+        });
+    }
 
     // Build Synthetic scope + joined asset licence WmMark (`UWM-12` §5).
     let scope = DatasetScope::Synthetic;
@@ -2237,39 +2382,57 @@ pub fn import_renderset_from_dir(
         }
     };
 
-    let rep_node = cap.get("reproducibility").filter(|n| !n.is_null());
+    let rep_node = match cap.get("reproducibility") {
+        None => None,
+        Some(n) if n.is_null() => None,
+        Some(n) if n.as_object().is_some() => Some(n),
+        Some(_) => {
+            return Err(invalid_arg(
+                "capture_manifest.reproducibility",
+                "expected object",
+            ));
+        }
+    };
+    let opt_rep_bool = |field: &str, default: bool| -> Result<bool, WorldModelError> {
+        match rep_node.and_then(|n| n.get(field)) {
+            None => Ok(default),
+            Some(v) if v.is_null() => Ok(default),
+            Some(v) => v.as_bool().ok_or_else(|| {
+                invalid_arg(&format!("reproducibility.{field}"), "expected boolean")
+            }),
+        }
+    };
+    let opt_rep_nullable_bool = |field: &str| -> Result<Option<bool>, WorldModelError> {
+        match rep_node.and_then(|n| n.get(field)) {
+            None => Ok(None),
+            Some(v) if v.is_null() => Ok(None),
+            Some(v) => v.as_bool().map(Some).ok_or_else(|| {
+                invalid_arg(&format!("reproducibility.{field}"), "expected boolean")
+            }),
+        }
+    };
+    let opt_rep_str = |field: &str, default: &str| -> Result<String, WorldModelError> {
+        match rep_node.and_then(|n| n.get(field)) {
+            None => Ok(default.to_owned()),
+            Some(v) if v.is_null() => Ok(default.to_owned()),
+            Some(v) => v.as_str().map(str::to_owned).ok_or_else(|| {
+                invalid_arg(&format!("reproducibility.{field}"), "expected string")
+            }),
+        }
+    };
     let reproducibility = ReproducibilityRecord {
-        bytes_reproducible_same_host: rep_node
-            .and_then(|n| n.get("bytes_reproducible_same_host"))
-            .and_then(|v| v.as_bool())
-            .unwrap_or(identity.same_host),
-        bytes_reproducible_cross_platform: rep_node
-            .and_then(|n| n.get("bytes_reproducible_cross_platform"))
-            .and_then(|v| v.as_bool()),
-        pose_identity_bytes: rep_node
-            .and_then(|n| n.get("pose_identity_bytes"))
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false),
-        browser: rep_node
-            .and_then(|n| n.get("browser"))
-            .and_then(|v| v.as_str())
-            .unwrap_or(&identity.browser)
-            .to_owned(),
-        platform: rep_node
-            .and_then(|n| n.get("platform"))
-            .and_then(|v| v.as_str())
-            .unwrap_or(std::env::consts::OS)
-            .to_owned(),
-        route: rep_node
-            .and_then(|n| n.get("route"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("plain")
-            .to_owned(),
-        f3d_revision: rep_node
-            .and_then(|n| n.get("f3d_revision"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("none")
-            .to_owned(),
+        bytes_reproducible_same_host: opt_rep_bool(
+            "bytes_reproducible_same_host",
+            identity.same_host,
+        )?,
+        bytes_reproducible_cross_platform: opt_rep_nullable_bool(
+            "bytes_reproducible_cross_platform",
+        )?,
+        pose_identity_bytes: opt_rep_bool("pose_identity_bytes", false)?,
+        browser: opt_rep_str("browser", &identity.browser)?,
+        platform: opt_rep_str("platform", std::env::consts::OS)?,
+        route: opt_rep_str("route", "plain")?,
+        f3d_revision: opt_rep_str("f3d_revision", "none")?,
     };
 
     let clips_arr = cap
@@ -2352,7 +2515,7 @@ pub fn parse_camera_toml(bytes: &[u8]) -> Result<RenderCameraConfig, WorldModelE
     let root =
         toml::parse(bytes).map_err(|e| invalid_arg("camera", &format!("invalid TOML: {e}")))?;
     let mut f = Fields::new(root, "camera.toml");
-    let _schema = f.take("schema");
+    validate_toml_opt_schema(&mut f, "frob.wm.renderset.camera/1", "camera.schema")?;
     let wheelbase_m = toml_opt_f64(&mut f, "wheelbase_m", 2.70)?;
     let ego_width_m = toml_opt_f64(&mut f, "ego_width_m", 1.85)?;
     let corridor_margin_m = toml_opt_f64(&mut f, "corridor_margin_m", 0.25)?;
@@ -2397,7 +2560,7 @@ pub fn parse_families_toml(bytes: &[u8]) -> Result<RenderFamiliesConfig, WorldMo
     let root =
         toml::parse(bytes).map_err(|e| invalid_arg("families", &format!("invalid TOML: {e}")))?;
     let mut f = Fields::new(root, "families.toml");
-    let _schema = f.take("schema");
+    validate_toml_opt_schema(&mut f, "frob.wm.renderset.families/1", "families.schema")?;
     let frames_per_clip = toml_opt_usize(&mut f, "frames_per_clip", 16)?;
     let cruise_speeds_mps = toml_opt_f64_vec(&mut f, "cruise_speeds_mps")?;
     let turn_speeds_mps = toml_opt_f64_vec(&mut f, "turn_speeds_mps")?;
@@ -2436,7 +2599,7 @@ pub fn parse_degrade_toml(bytes: &[u8]) -> Result<DegradeConfig, WorldModelError
     let root =
         toml::parse(bytes).map_err(|e| invalid_arg("degrade", &format!("invalid TOML: {e}")))?;
     let mut f = Fields::new(root, "degrade.toml");
-    let _schema = f.take("schema");
+    validate_toml_opt_schema(&mut f, "frob.wm.renderset.degrade/1", "degrade.schema")?;
     let subframes = toml_opt_usize(&mut f, "subframes", 1)?;
     let k1 = toml_opt_f64(&mut f, "k1", 0.0)?;
     let k2 = toml_opt_f64(&mut f, "k2", 0.0)?;
@@ -2451,6 +2614,77 @@ pub fn parse_degrade_toml(bytes: &[u8]) -> Result<DegradeConfig, WorldModelError
         noise_shot_std,
         noise_read_std,
     })
+}
+
+/// Parse `assets.toml` (`frob.wm.renderset.assets/1`) into licence records strictly.
+pub fn parse_assets_toml(bytes: &[u8]) -> Result<Vec<RenderAssetLicence>, WorldModelError> {
+    let root =
+        toml::parse(bytes).map_err(|e| invalid_arg("assets", &format!("invalid TOML: {e}")))?;
+    let mut f = Fields::new(root, "assets.toml");
+    validate_toml_opt_schema(&mut f, "frob.wm.renderset.assets/1", "assets.schema")?;
+    let arr = match f.take("asset") {
+        None => Vec::new(),
+        Some(sp) => {
+            let TomlValue::Array(items) = sp.value else {
+                return Err(invalid_arg("assets.asset", "expected [[asset]] array"));
+            };
+            items
+        }
+    };
+    f.finish()
+        .map_err(|e| invalid_arg("assets", &e.to_string()))?;
+    let mut out = Vec::with_capacity(arr.len());
+    let mut seen_ids = BTreeSet::new();
+    for (idx, sp) in arr.into_iter().enumerate() {
+        let TomlValue::Table(tbl) = sp.value else {
+            return Err(invalid_arg(
+                &format!("assets.asset[{idx}]"),
+                "expected table",
+            ));
+        };
+        let mut af = Fields::new(tbl, format!("assets.asset[{idx}]"));
+        let asset_id = af
+            .require_str("asset_id")
+            .map_err(|e| invalid_arg("assets.asset_id", &e.to_string()))?;
+        if asset_id.trim().is_empty() || !seen_ids.insert(asset_id.clone()) {
+            return Err(invalid_arg(
+                "assets.asset_id",
+                &format!("empty or duplicate asset_id `{asset_id}`"),
+            ));
+        }
+        let licence_id = af
+            .require_str("licence_id")
+            .map_err(|e| invalid_arg("assets.licence_id", &e.to_string()))?;
+        let licence_admitted = af
+            .require_bool("licence_admitted")
+            .map_err(|e| invalid_arg("assets.licence_admitted", &e.to_string()))?;
+        for opt_str_field in ["kind", "source", "notes"] {
+            if let Some(opt_sp) = af.take(opt_str_field)
+                && !matches!(opt_sp.value, TomlValue::Str(_))
+            {
+                return Err(invalid_arg(
+                    &format!("assets.{opt_str_field}"),
+                    "expected string",
+                ));
+            }
+        }
+        af.finish()
+            .map_err(|e| invalid_arg("assets", &e.to_string()))?;
+        out.push(RenderAssetLicence {
+            asset_id,
+            licence_id,
+            licence_admitted,
+        });
+    }
+    Ok(out)
+}
+
+/// Load asset licence records from `assets.toml` (bounded, non-symlink).
+pub fn load_assets_config(
+    path: impl AsRef<Path>,
+) -> Result<Vec<RenderAssetLicence>, WorldModelError> {
+    let bytes = read_bounded_regular(path.as_ref(), MAX_MANIFEST_BYTES, "assets")?;
+    parse_assets_toml(&bytes)
 }
 
 /// Load a camera config from a TOML or JSON file (bounded, non-symlink).
@@ -2525,12 +2759,18 @@ fn build_cruise_clip(
     fps_num: u32,
     fps_den: u32,
     factors: SceneFactors,
-) -> PlannedClip {
+) -> Result<PlannedClip, WorldModelError> {
     let f_hz = f64::from(fps_num) / f64::from(fps_den);
     let mut frames = Vec::with_capacity(n_frames);
     for k in 0..n_frames {
         let t_s = (k as f64) / f_hz;
         let s_k = exact_arc_length(v, k, fps_num, fps_den);
+        if !t_s.is_finite() || !s_k.is_finite() {
+            return Err(invalid_arg(
+                family,
+                &format!("clip `{clip_id}` frame {k} kinematics overflowed f64"),
+            ));
+        }
         frames.push(PlannedFrameLabel {
             frame_index: k,
             t_s,
@@ -2548,7 +2788,7 @@ fn build_cruise_clip(
             actors: Vec::new(),
         });
     }
-    PlannedClip {
+    Ok(PlannedClip {
         clip_id: clip_id.to_owned(),
         family: family.to_owned(),
         turn_radius_m: None,
@@ -2556,7 +2796,7 @@ fn build_cruise_clip(
         stop_time_s: None,
         factors,
         frames,
-    }
+    })
 }
 
 fn build_brake_clip(
@@ -2580,6 +2820,12 @@ fn build_brake_clip(
         } else {
             (d_stop, 0.0, 0.0)
         };
+        if !(t_s.is_finite() && x_m.is_finite() && v_k.is_finite() && ax_k.is_finite()) {
+            return Err(invalid_arg(
+                "brake",
+                &format!("clip `{clip_id}` frame {k} kinematics overflowed f64"),
+            ));
+        }
         frames.push(PlannedFrameLabel {
             frame_index: k,
             t_s,
@@ -2620,7 +2866,7 @@ fn build_hazard_clip(
     fps_num: u32,
     fps_den: u32,
     factors: SceneFactors,
-) -> PlannedClip {
+) -> Result<PlannedClip, WorldModelError> {
     let f_hz = f64::from(fps_num) / f64::from(fps_den);
     let x_cross = v * ttc_s;
     let (y0, vy, kind) = if u_actor == 0.0 {
@@ -2632,20 +2878,37 @@ fn build_hazard_clip(
             "pedestrian",
         )
     };
+    if !(x_cross.is_finite() && y0.is_finite() && vy.is_finite()) {
+        return Err(invalid_arg(
+            "hazard",
+            &format!("clip `{clip_id}` hazard placement overflowed f64"),
+        ));
+    }
     let mut frames = Vec::with_capacity(n_frames);
     for k in 0..n_frames {
         let t_s = (k as f64) / f_hz;
         let s_k = exact_arc_length(v, k, fps_num, fps_den);
+        let actor_y = y0 + vy * t_s;
+        let remaining_ttc = (ttc_s - t_s).max(0.0);
+        if !(t_s.is_finite()
+            && s_k.is_finite()
+            && actor_y.is_finite()
+            && remaining_ttc.is_finite())
+        {
+            return Err(invalid_arg(
+                "hazard",
+                &format!("clip `{clip_id}` frame {k} kinematics overflowed f64"),
+            ));
+        }
         let actor = ActorPose {
             actor_id: "hazard_actor_0".to_owned(),
             kind: kind.to_owned(),
             x_m: x_cross,
-            y_m: y0 + vy * t_s,
+            y_m: actor_y,
             vx_mps: 0.0,
             vy_mps: vy,
             radius_m: actor_radius_m,
         };
-        let remaining_ttc = (ttc_s - t_s).max(0.0);
         frames.push(PlannedFrameLabel {
             frame_index: k,
             t_s,
@@ -2663,7 +2926,7 @@ fn build_hazard_clip(
             actors: vec![actor],
         });
     }
-    PlannedClip {
+    Ok(PlannedClip {
         clip_id: clip_id.to_owned(),
         family: "hazard".to_owned(),
         turn_radius_m: None,
@@ -2671,7 +2934,7 @@ fn build_hazard_clip(
         stop_time_s: None,
         factors,
         frames,
-    }
+    })
 }
 
 fn image_max_normalized_radius(width: usize, height: usize) -> f64 {
@@ -2689,6 +2952,7 @@ fn apply_radial_distortion_bilinear(
     k2: f64,
     r_corner: f64,
 ) -> Result<Vec<f64>, WorldModelError> {
+    validate_brown_conrady_monotone(k1, k2, r_corner)?;
     let cx = 0.5 * (width.saturating_sub(1) as f64);
     let cy = 0.5 * (height.saturating_sub(1) as f64);
     let scale = 0.5 * (width.max(height).max(1) as f64);
@@ -2704,7 +2968,7 @@ fn apply_radial_distortion_bilinear(
                 (cx, cy)
             } else {
                 let r_d_clamped = r_d.min(d_max);
-                let r_u = brown_conrady_inverse(r_d_clamped, k1, k2, r_corner)?;
+                let r_u = brown_conrady_inverse_unchecked(r_d_clamped, k1, k2, r_corner, d_max)?;
                 let ratio = r_u / r_d;
                 (cx + (xn * ratio) * scale, cy + (yn * ratio) * scale)
             };
@@ -2911,6 +3175,9 @@ fn json_escape(s: &str) -> String {
 }
 
 fn fmt_f64_json(v: f64) -> String {
+    if !v.is_finite() {
+        return "null".to_owned();
+    }
     let clean = if v == 0.0 { 0.0 } else { v };
     format!("{clean:.12}")
 }
@@ -3172,6 +3439,11 @@ fn parse_plan_json(bytes: &[u8]) -> Result<RenderSetPlan, WorldModelError> {
         });
     }
     let seed = json_req_u64(root, "seed")?;
+    let declared_total_frames = match root.get("total_frames") {
+        None => None,
+        Some(v) if v.is_null() => None,
+        Some(v) => Some(json_val_usize(v, "plan.total_frames")?),
+    };
     let cam_node = root
         .get("camera")
         .ok_or_else(|| WorldModelError::ManifestCorrupt {
@@ -3186,6 +3458,7 @@ fn parse_plan_json(bytes: &[u8]) -> Result<RenderSetPlan, WorldModelError> {
             detail: "plan.json missing `clips` array".to_owned(),
         })?;
     let mut clips = Vec::with_capacity(clips_arr.len());
+    let mut clip_ids: BTreeSet<String> = BTreeSet::new();
     let mut total_frames = 0usize;
     for c in clips_arr {
         let clip_id = c
@@ -3195,21 +3468,129 @@ fn parse_plan_json(bytes: &[u8]) -> Result<RenderSetPlan, WorldModelError> {
                 detail: "plan clip missing `clip_id`".to_owned(),
             })?
             .to_owned();
-        let family = c
-            .get("family")
-            .and_then(|v| v.as_str())
-            .unwrap_or("cruise")
-            .to_owned();
+        validate_safe_clip_id(&clip_id)?;
+        if !clip_ids.insert(clip_id.clone()) {
+            return Err(WorldModelError::ManifestCorrupt {
+                detail: format!("plan.json contains duplicate clip_id `{clip_id}`"),
+            });
+        }
+        let family = match c.get("family") {
+            None => "cruise".to_owned(),
+            Some(v) if v.is_null() => "cruise".to_owned(),
+            Some(v) => v
+                .as_str()
+                .ok_or_else(|| WorldModelError::ManifestCorrupt {
+                    detail: format!("plan clip `{clip_id}` has non-string `family`"),
+                })?
+                .to_owned(),
+        };
+        let factors = match c.get("factors") {
+            None => SceneFactors::default(),
+            Some(v) if v.is_null() => SceneFactors::default(),
+            Some(v) => {
+                if v.as_object().is_none() {
+                    return Err(WorldModelError::ManifestCorrupt {
+                        detail: format!("plan clip `{clip_id}` `factors` must be an object"),
+                    });
+                }
+                let def = SceneFactors::default();
+                let surface_look = match v.get("surface_look") {
+                    None => def.surface_look,
+                    Some(s) if s.is_null() => def.surface_look,
+                    Some(s) => s
+                        .as_str()
+                        .ok_or_else(|| WorldModelError::ManifestCorrupt {
+                            detail: format!("plan clip `{clip_id}` non-string `surface_look`"),
+                        })?
+                        .to_owned(),
+                };
+                let actor_skin = match v.get("actor_skin") {
+                    None => def.actor_skin,
+                    Some(s) if s.is_null() => def.actor_skin,
+                    Some(s) => s
+                        .as_str()
+                        .ok_or_else(|| WorldModelError::ManifestCorrupt {
+                            detail: format!("plan clip `{clip_id}` non-string `actor_skin`"),
+                        })?
+                        .to_owned(),
+                };
+                SceneFactors {
+                    speed_scale: json_opt_f64(v, "speed_scale", def.speed_scale)?,
+                    brake_ax: json_nullable_f64(v, "brake_ax")?,
+                    ttc: json_nullable_f64(v, "ttc")?,
+                    sun_elevation: json_opt_f64(v, "sun_elevation", def.sun_elevation)?,
+                    fog_density: json_opt_f64(v, "fog_density", def.fog_density)?,
+                    surface_look,
+                    actor_skin,
+                }
+            }
+        };
         let f_arr = c.get("frames").and_then(|v| v.as_array()).ok_or_else(|| {
             WorldModelError::ManifestCorrupt {
                 detail: format!("plan clip `{clip_id}` missing `frames`"),
             }
         })?;
+        if f_arr.is_empty() {
+            return Err(WorldModelError::ManifestCorrupt {
+                detail: format!("plan clip `{clip_id}` has empty `frames`"),
+            });
+        }
         let mut frames = Vec::with_capacity(f_arr.len());
-        for fr in f_arr {
+        let mut prev_ts: Option<u64> = None;
+        for (expected_idx, fr) in f_arr.iter().enumerate() {
             let frame_index = json_req_usize(fr, "frame_index")?;
+            if frame_index != expected_idx {
+                return Err(WorldModelError::ManifestCorrupt {
+                    detail: format!(
+                        "plan clip `{clip_id}` frame_index {frame_index} != expected {expected_idx}"
+                    ),
+                });
+            }
             let timestamp_ms = json_req_u64(fr, "timestamp_ms")?;
+            if let Some(prev) = prev_ts
+                && timestamp_ms <= prev
+            {
+                return Err(WorldModelError::ManifestCorrupt {
+                    detail: format!(
+                        "plan clip `{clip_id}` frame {expected_idx} timestamp_ms {timestamp_ms} <= prev {prev}"
+                    ),
+                });
+            }
+            prev_ts = Some(timestamp_ms);
             let t_s = json_opt_f64(fr, "t_s", 0.0)?;
+            let mut actors = Vec::new();
+            if let Some(a_node) = fr.get("actors").filter(|n| !n.is_null()) {
+                let a_arr = a_node.as_array().ok_or_else(|| {
+                    WorldModelError::ManifestCorrupt {
+                        detail: format!("plan clip `{clip_id}` frame {expected_idx} `actors` must be array"),
+                    }
+                })?;
+                for a in a_arr {
+                    let actor_id = a
+                        .get("actor_id")
+                        .and_then(|v| v.as_str())
+                        .ok_or_else(|| WorldModelError::ManifestCorrupt {
+                            detail: format!("plan clip `{clip_id}` actor missing `actor_id`"),
+                        })?
+                        .to_owned();
+                    let kind = a
+                        .get("kind")
+                        .and_then(|v| v.as_str())
+                        .ok_or_else(|| WorldModelError::ManifestCorrupt {
+                            detail: format!("plan clip `{clip_id}` actor missing `kind`"),
+                        })?
+                        .to_owned();
+                    actors.push(ActorPose {
+                        actor_id,
+                        kind,
+                        x_m: json_opt_f64(a, "x_m", 0.0)?,
+                        y_m: json_opt_f64(a, "y_m", 0.0)?,
+                        vx_mps: json_opt_f64(a, "vx_mps", 0.0)?,
+                        vy_mps: json_opt_f64(a, "vy_mps", 0.0)?,
+                        radius_m: json_opt_f64(a, "radius_m", 0.0)?,
+                    });
+                }
+            }
             frames.push(PlannedFrameLabel {
                 frame_index,
                 t_s,
@@ -3224,17 +3605,21 @@ fn parse_plan_json(bytes: &[u8]) -> Result<RenderSetPlan, WorldModelError> {
                 ax_mps2: json_opt_f64(fr, "ax_mps2", 0.0)?,
                 ay_mps2: json_opt_f64(fr, "ay_mps2", 0.0)?,
                 ttc_s: json_nullable_f64(fr, "ttc_s")?,
-                actors: Vec::new(),
+                actors,
             });
         }
-        total_frames = total_frames.saturating_add(frames.len());
+        total_frames = total_frames
+            .checked_add(frames.len())
+            .ok_or_else(|| WorldModelError::ManifestCorrupt {
+                detail: "plan.json total_frames overflowed usize".to_owned(),
+            })?;
         clips.push(PlannedClip {
             clip_id,
             family,
             turn_radius_m: json_nullable_f64(c, "turn_radius_m")?,
             stop_distance_m: json_nullable_f64(c, "stop_distance_m")?,
             stop_time_s: json_nullable_f64(c, "stop_time_s")?,
-            factors: SceneFactors::default(),
+            factors,
             frames,
         });
     }
@@ -3243,6 +3628,115 @@ fn parse_plan_json(bytes: &[u8]) -> Result<RenderSetPlan, WorldModelError> {
             detail: format!("plan.json total_frames {total_frames} outside 1..={MAX_PLAN_FRAMES}"),
         });
     }
+    if let Some(decl) = declared_total_frames
+        && decl != total_frames
+    {
+        return Err(WorldModelError::ManifestCorrupt {
+            detail: format!(
+                "plan.json declared total_frames={decl} does not match summed frames={total_frames}"
+            ),
+        });
+    }
+
+    let mut infeasible = Vec::new();
+    if let Some(inf_node) = root.get("infeasible").filter(|n| !n.is_null()) {
+        let inf_arr = inf_node
+            .as_array()
+            .ok_or_else(|| WorldModelError::ManifestCorrupt {
+                detail: "plan.json `infeasible` must be an array".to_owned(),
+            })?;
+        for item in inf_arr {
+            infeasible.push(InfeasibleCombination {
+                family: item
+                    .get("family")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| WorldModelError::ManifestCorrupt {
+                        detail: "plan.json infeasible entry missing `family`".to_owned(),
+                    })?
+                    .to_owned(),
+                speed_mps: json_opt_f64(item, "speed_mps", 0.0)?,
+                steer_deg: json_opt_f64(item, "steer_deg", 0.0)?,
+                lateral_accel_mps2: json_opt_f64(item, "lateral_accel_mps2", 0.0)?,
+                limit_mps2: json_opt_f64(item, "limit_mps2", 0.0)?,
+                reason: item
+                    .get("reason")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| WorldModelError::ManifestCorrupt {
+                        detail: "plan.json infeasible entry missing `reason`".to_owned(),
+                    })?
+                    .to_owned(),
+            });
+        }
+    }
+
+    let mut pairs = Vec::new();
+    if let Some(p_node) = root.get("pairs").filter(|n| !n.is_null()) {
+        let p_arr = p_node
+            .as_array()
+            .ok_or_else(|| WorldModelError::ManifestCorrupt {
+                detail: "plan.json `pairs` must be an array".to_owned(),
+            })?;
+        for item in p_arr {
+            let pair_id = item
+                .get("pair_id")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| WorldModelError::ManifestCorrupt {
+                    detail: "plan.json pair entry missing `pair_id`".to_owned(),
+                })?
+                .to_owned();
+            let kind_str = item
+                .get("kind")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| WorldModelError::ManifestCorrupt {
+                    detail: format!("plan.json pair `{pair_id}` missing `kind`"),
+                })?;
+            let kind = match kind_str {
+                "physics" => PairKind::Physics,
+                "nuisance" => PairKind::Nuisance,
+                other => {
+                    return Err(WorldModelError::ManifestCorrupt {
+                        detail: format!("plan.json pair `{pair_id}` has unknown kind `{other}`"),
+                    });
+                }
+            };
+            let base_clip_id = item
+                .get("base_clip_id")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| WorldModelError::ManifestCorrupt {
+                    detail: format!("plan.json pair `{pair_id}` missing `base_clip_id`"),
+                })?
+                .to_owned();
+            let variant_clip_id = item
+                .get("variant_clip_id")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| WorldModelError::ManifestCorrupt {
+                    detail: format!("plan.json pair `{pair_id}` missing `variant_clip_id`"),
+                })?
+                .to_owned();
+            if !clip_ids.contains(&base_clip_id) || !clip_ids.contains(&variant_clip_id) {
+                return Err(WorldModelError::ManifestCorrupt {
+                    detail: format!(
+                        "plan.json pair `{pair_id}` references unknown clip (`{base_clip_id}` -> `{variant_clip_id}`)"
+                    ),
+                });
+            }
+            let changed_field = item
+                .get("changed_field")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| WorldModelError::ManifestCorrupt {
+                    detail: format!("plan.json pair `{pair_id}` missing `changed_field`"),
+                })?
+                .to_owned();
+            pairs.push(MinimalPair {
+                pair_id,
+                kind,
+                base_clip_id,
+                variant_clip_id,
+                changed_field,
+            });
+        }
+    }
+
     let plan_json =
         String::from_utf8(bytes.to_vec()).map_err(|e| WorldModelError::ManifestCorrupt {
             detail: format!("plan.json non-utf8: {e}"),
@@ -3253,8 +3747,8 @@ fn parse_plan_json(bytes: &[u8]) -> Result<RenderSetPlan, WorldModelError> {
         seed,
         camera,
         clips,
-        infeasible: Vec::new(),
-        pairs: Vec::new(),
+        infeasible,
+        pairs,
         total_frames,
         plan_json,
         plan_digest_hex,
@@ -3264,6 +3758,11 @@ fn parse_plan_json(bytes: &[u8]) -> Result<RenderSetPlan, WorldModelError> {
 fn parse_camera_json(bytes: &[u8]) -> Result<RenderCameraConfig, WorldModelError> {
     let admitted = admit(bytes, &Limits::default())
         .map_err(|e| invalid_arg("camera", &format!("invalid JSON: {e}")))?;
+    validate_json_opt_schema(
+        admitted.value(),
+        "frob.wm.renderset.camera/1",
+        "camera.schema",
+    )?;
     parse_camera_node(admitted.value())
 }
 
@@ -3308,6 +3807,7 @@ fn parse_families_json(bytes: &[u8]) -> Result<RenderFamiliesConfig, WorldModelE
     let admitted = admit(bytes, &Limits::default())
         .map_err(|e| invalid_arg("families", &format!("invalid JSON: {e}")))?;
     let root = admitted.value();
+    validate_json_opt_schema(root, "frob.wm.renderset.families/1", "families.schema")?;
     let cfg = RenderFamiliesConfig {
         frames_per_clip: match root.get("frames_per_clip") {
             None => 16,
@@ -3337,6 +3837,7 @@ fn parse_degrade_json(bytes: &[u8]) -> Result<DegradeConfig, WorldModelError> {
     let admitted = admit(bytes, &Limits::default())
         .map_err(|e| invalid_arg("degrade", &format!("invalid JSON: {e}")))?;
     let root = admitted.value();
+    validate_json_opt_schema(root, "frob.wm.renderset.degrade/1", "degrade.schema")?;
     Ok(DegradeConfig {
         subframes: match root.get("subframes") {
             None => 1,
@@ -3348,6 +3849,44 @@ fn parse_degrade_json(bytes: &[u8]) -> Result<DegradeConfig, WorldModelError> {
         noise_shot_std: json_opt_f64(root, "noise_shot_std", 0.0)?,
         noise_read_std: json_opt_f64(root, "noise_read_std", 0.0)?,
     })
+}
+
+fn validate_toml_opt_schema(
+    f: &mut Fields,
+    expected: &str,
+    field: &str,
+) -> Result<(), WorldModelError> {
+    if let Some(sp) = f.take("schema") {
+        let TomlValue::Str(s) = sp.value else {
+            return Err(invalid_arg(field, "schema must be a string"));
+        };
+        if s != expected {
+            return Err(invalid_arg(
+                field,
+                &format!("expected schema `{expected}`, got `{s}`"),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn validate_json_opt_schema(
+    node: &Json<'_>,
+    expected: &str,
+    field: &str,
+) -> Result<(), WorldModelError> {
+    if let Some(v) = node.get("schema").filter(|n| !n.is_null()) {
+        let s = v
+            .as_str()
+            .ok_or_else(|| invalid_arg(field, "schema must be a string"))?;
+        if s != expected {
+            return Err(invalid_arg(
+                field,
+                &format!("expected schema `{expected}`, got `{s}`"),
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn json_val_u64(v: &Json<'_>, field: &str) -> Result<u64, WorldModelError> {

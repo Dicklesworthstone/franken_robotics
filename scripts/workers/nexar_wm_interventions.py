@@ -357,7 +357,7 @@ def _npy_size(array, np):
     return counter.size
 
 
-def _validate_description(response, tap, read_taps):
+def _validate_description(response, tap, read_taps, *, require_write=True):
     description = response.get("description")
     if not isinstance(description, dict):
         raise ExperimentError("worker description is missing")
@@ -365,7 +365,9 @@ def _validate_description(response, tap, read_taps):
     if not isinstance(capabilities, dict):
         raise ExperimentError("worker tap capabilities are missing")
     read, write = capabilities.get("read"), capabilities.get("write")
-    if not isinstance(read, list) or not isinstance(write, list) or tap not in read or tap not in write:
+    if not isinstance(read, list) or tap not in read:
+        raise ExperimentError("the selected tap must be declared readable")
+    if require_write and (not isinstance(write, list) or tap not in write):
         raise ExperimentError("the intervention tap must be declared readable and writable")
     if any(name not in read for name in read_taps):
         raise ExperimentError("a requested read tap is not declared")
@@ -537,7 +539,7 @@ def _run_session(
     device="cpu", timeout_s=60, output_quota_bytes=DEFAULT_OUTPUT_QUOTA_BYTES,
     self_anchor_atol=1e-8, self_anchor_rtol=1e-6,
     total_output_quota_bytes=DEFAULT_TOTAL_OUTPUT_QUOTA_BYTES, wall_time_s=600,
-    control_arms=(), cases=None, campaign=False, metadata_quota_bytes=None,
+    control_arms=(), cases=None, campaign=False, metadata_quota_bytes=None, fit_bundle=None,
 ):
     """Run controls and an actual-model dose sweep, then write report.json.
 
@@ -555,6 +557,17 @@ def _run_session(
         raise ExperimentError("whole-session wall time must be positive")
     deadline = started + wall_time_s
     doses = _alphas(alphas)
+    fitted = None
+    if fit_bundle is not None:
+        if not campaign or any(value is not None for value in (u, v, tap)) or control_arms != ():
+            raise ExperimentError("fitted campaigns forbid manually supplied factors, tap or controls")
+        try:
+            from .nexar_wm_fitted import FittedBundle
+        except ImportError:
+            from nexar_wm_fitted import FittedBundle
+        fitted = FittedBundle(fit_bundle, mark=mark, deadline=deadline, byte_quota=total_output_quota_bytes)
+        u, v = (fitted.root / fitted.primary[role]["name"] for role in ("u", "v"))
+        tap, control_arms = fitted.tap, fitted.controls
     tap = _tap_name(tap)
     if not isinstance(read_taps, (tuple, list)) or len(read_taps) > 255:
         raise ExperimentError("invalid read tap list")
@@ -600,8 +613,10 @@ def _run_session(
 
     checkpoint()
     control_specs, control_manifest = _control_specs(control_arms)
+    if fitted is not None:
+        control_manifest = fitted.control_manifest
     if campaign:
-        case_specs, case_manifest = _case_specs(cases)
+        case_specs, case_manifest = fitted.cases(cases) if fitted is not None else _case_specs(cases)
         _campaign_forward_count(case_specs, 1 + len(control_specs), doses)
         paths = {"u": u, "v": v}
     else:
@@ -629,7 +644,11 @@ def _run_session(
         lineage_paths["control_manifest"] = control_manifest["path"]
     if case_manifest is not None:
         lineage_paths["case_manifest"] = case_manifest["path"]
+    if fitted is not None:
+        lineage_paths.update(fitted.lineage_paths)
     derived_mark, mark_sources = _lineage(mark, lineage_paths, model_dir)
+    if fitted is not None:
+        derived_mark = fitted.join_mark(derived_mark)
     import numpy as np
 
     identities = _identities(model_dir)
@@ -699,7 +718,13 @@ def _run_session(
             if Path(path).stat().st_size > remaining_bytes():
                 raise ExperimentError("staged input exceeds the remaining total output quota")
             checkpoint(client)
-            descriptor = client.stage_file(name, path)
+            # Fitted factors are decoded from the authenticated immutable bytes;
+            # the original source path is never reopened for consumption.
+            descriptor = (
+                client.stage_array(name, fitted.array(path))
+                if fitted is not None and fitted.contains_array(path)
+                else client.stage_file(name, path)
+            )
             account(descriptor)
             checkpoint(client)
             return descriptor
@@ -751,6 +776,7 @@ def _run_session(
             | {value for key, value in identities.items() if key.endswith("_blake3")}
             | ({control_manifest["blake3"]} if control_manifest is not None else set())
             | ({case_manifest["blake3"]} if case_manifest is not None else set())
+            | ({fitted.report_identity["blake3"]} if fitted is not None else set())
         ))
         if len(parents) > 1024:
             raise ExperimentError("artifact lineage exceeds the parent-digest bound")
@@ -781,8 +807,12 @@ def _run_session(
                     raise ExperimentError("explicit anchor is incompatible with the edit factors")
                 del anchor_array
 
+        if fitted is not None:
+            fitted.recheck()
         described = request("describe", "describe")
         description, heads, selection = _validate_description(described, tap, taps)
+        if fitted is not None:
+            fitted.check_selection(selection)
         plan = _campaign_plan(case_specs, 1 + len(matched_factors), doses, heads, taps) if campaign else None
         if campaign:
             sidecar_size = len((json.dumps({**derived_mark, "parents": list(parents)}, sort_keys=True, allow_nan=False) + "\n").encode("utf-8"))
@@ -905,12 +935,17 @@ def _run_session(
             result = run_case(inputs, f"p{index:02d}" if campaign else "")
             if campaign:
                 result = {"name": case_specs[index]["name"], "group_id": case_specs[index]["group_id"], **result}
+                if fitted is not None and result["name"] in fitted.case_sources:
+                    result["source_group_id"] = fitted.case_sources[result["name"]]
             case_results.append(result)
         shutdown = request("shutdown", "shutdown")
 
     checkpoint()
     final_identities = _identities(model_dir)
     final_mark, final_mark_sources = _lineage(mark, lineage_paths, model_dir)
+    if fitted is not None:
+        final_mark = fitted.join_mark(final_mark)
+        fitted.recheck()
     if control_manifest is not None:
         if hash_bytes(_metadata_bytes(control_manifest["path"])) != control_manifest["blake3"]:
             raise ExperimentError("control-arm manifest changed during the experiment")
@@ -944,6 +979,8 @@ def _run_session(
         report["configuration"]["metadata_quota_bytes"] = metadata_quota_bytes
         report["measurements"] = [row for result in case_results for row in _measurement_rows(result)]
         report["requests"] = requests
+        if fitted is not None:
+            report["fit_bundle"] = fitted.provenance()
     else:
         report.update(case_results[0])
         if control_specs:
@@ -969,6 +1006,8 @@ def _run_session(
         charge_metadata(1)
         handle.write(b"\n")
     checkpoint()
+    if fitted is not None:
+        fitted.recheck()
     # Publish a complete report without replacing a concurrently created path.
     os.link(pending, out_dir / "report.json")
     try:
@@ -1018,10 +1057,37 @@ def run_campaign(
     )
 
 
+def run_fitted_campaign(
+    *, fit_bundle, cases, model_dir, out_dir, mark,
+    alphas=DEFAULT_ALPHAS, read_taps=(), seed=42, device="cpu", timeout_s=60,
+    output_quota_bytes=DEFAULT_OUTPUT_QUOTA_BYTES, self_anchor_atol=1e-8, self_anchor_rtol=1e-6,
+    total_output_quota_bytes=DEFAULT_TOTAL_OUTPUT_QUOTA_BYTES, wall_time_s=600,
+    metadata_quota_bytes=DEFAULT_METADATA_QUOTA_BYTES,
+):
+    """Measure declared held-out cases using one authenticated fitted bundle.
+
+    LEACE uses the fitted training mean; interchange requires each case's source
+    window and source_group_id. Factors, tap and controls come from the bundle.
+    Group and model provenance remain unattested. ``seed`` is the forward seed,
+    independent of the seed previously used to fit the random controls.
+    """
+    return _run_session(
+        campaign=True, fit_bundle=fit_bundle, cases=cases, model_dir=model_dir,
+        u=None, v=None, tap=None, out_dir=out_dir, mark=mark,
+        alphas=alphas, read_taps=read_taps, seed=seed, device=device, timeout_s=timeout_s,
+        output_quota_bytes=output_quota_bytes, self_anchor_atol=self_anchor_atol, self_anchor_rtol=self_anchor_rtol,
+        total_output_quota_bytes=total_output_quota_bytes, wall_time_s=wall_time_s,
+        metadata_quota_bytes=metadata_quota_bytes,
+    )
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("model-dir", "u", "v", "tap", "out-dir", "mark"):
+    for name in ("model-dir", "out-dir", "mark"):
         parser.add_argument("--" + name, required=True)
+    for name in ("u", "v", "tap"):
+        parser.add_argument("--" + name)
+    parser.add_argument("--fit-bundle", help="Authenticated fit.json supplying factors, controls, tap and split")
     inputs = parser.add_mutually_exclusive_group(required=True)
     inputs.add_argument("--frames-npy")
     inputs.add_argument("--cases", help="Bounded manifest of named cases and group identifiers")
@@ -1042,6 +1108,14 @@ def main(argv=None):
     parser.add_argument("--self-anchor-rtol", type=float, default=1e-6)
     args = vars(parser.parse_args(argv))
     campaign = args["cases"] is not None
+    fit_bundle = args.pop("fit_bundle")
+    if fit_bundle is not None:
+        if not campaign or any(args[key] is not None for key in ("u", "v", "tap")) or args["control_arms"] != ():
+            parser.error("--fit-bundle requires --cases and forbids --u, --v, --tap and --control-arms")
+        for key in ("u", "v", "tap", "control_arms"):
+            args.pop(key)
+    elif any(args[key] is None for key in ("u", "v", "tap")):
+        parser.error("manual interventions require --u, --v and --tap")
     if campaign:
         if args["source_frames_npy"] is not None or args["anchor"] is not None:
             parser.error("--cases cannot be combined with --source-frames-npy or --anchor")
@@ -1059,7 +1133,10 @@ def main(argv=None):
             args["alphas"] = [float(value) for value in args["alphas"].split(",")]
         except ValueError:
             raise ExperimentError("alphas must be comma-separated finite numbers") from None
-        report = run_campaign(**args) if campaign else run_experiment(**args)
+        if fit_bundle is not None:
+            report = run_fitted_campaign(fit_bundle=fit_bundle, **args)
+        else:
+            report = run_campaign(**args) if campaign else run_experiment(**args)
     except (ClientError, ExperimentError, OSError, ImportError) as error:
         message = str(error) if isinstance(error, (ClientError, ExperimentError)) else "local runtime or file operation failed"
         print(json.dumps({"status": "error", "error": type(error).__name__, "message": message}), file=sys.stderr)

@@ -572,6 +572,68 @@ listed above. `--wall-time-s` defaults to 300 seconds, with checks between
 operations; the enclosing envelope bounds time spent inside a numerical
 operation. This preparation command emits no held-out score or causal verdict.
 
+### Run a campaign from a fitted bundle
+
+`run_fitted_campaign` and `--fit-bundle` consume the fitter's `fit.json` directly.
+The bundle supplies the primary factors, matched random controls, intervention
+tap and declared training/held-out split. They cannot be overridden with manual
+factor, tap, control or anchor arguments. Ordinary manual experiments and
+campaigns retain their existing interfaces.
+
+For a LEACE bundle, a case manifest contains only the held-out prepared window
+and its declared group. The runner automatically uses the raw training mean
+as the primary and random arms' anchor:
+
+```json
+{
+  "schema": "frob.wm.intervention-cases/1",
+  "cases": [
+    {"name": "drive-c-window-1", "group_id": "drive_c", "frames_npy": "heldout-window.npy"}
+  ]
+}
+```
+
+For an interchange bundle, each case additionally requires
+`"source_frames_npy": "heldout-source.npy"` and
+`"source_group_id": "drive_c"`. Both the base and source groups must occur in
+the fitted split's held-out group list. Unknown or training groups refuse
+before any case tensor is opened or a worker starts. Relative tensor paths
+resolve beside the case manifest.
+
+```sh
+python3 scripts/workers/nexar_wm_interventions.py \
+  --model-dir /path/to/admitted-checkpoint \
+  --fit-bundle /tmp/speed-factors/fit.json \
+  --cases /path/to/heldout-cases.json \
+  --mark private:partner --seed 42 \
+  --out-dir /tmp/fitted-campaign
+```
+
+Use the same enclosing machine envelope as other checkpoint experiments.
+The campaign seed governs forward passes; it is independent of the seed used
+earlier to draw random-control factors. Zero-control bundles are supported.
+
+Before inference, the runner checks every inventoried factor, normalization
+array and control manifest against its recorded byte length and digest. Files
+must be regular bundle-local files; traversal, symlinks, inconsistent tensor
+dimensions and substituted descriptors refuse. Factors are consumed from the
+authenticated immutable snapshots. A supplied tap selector must match the
+checkpoint description exactly, including an empty output path or invocation
+zero. An absent selector declaration remains explicitly unbound.
+
+The campaign report includes `fit_bundle`, containing the fit-report digest,
+artifact identities, method, declared rank, split and membership checks. The
+bundle's internal private/licence mark is joined with all adjacent sidecars,
+case inputs and checkpoint marks. The fitted bundle and its lineage are
+rechecked before publication, including after report serialization.
+
+These checks establish byte identity and consistency of declared group labels.
+They do not authenticate a declared weight identity, prove independent drives
+or recompute the fitter's rank/duality diagnostics. `model_identity_attested`
+and `group_provenance_attested` remain false. The measurements are observations;
+held-out re-probing, lawful-target calibration and causal-use verdicts remain
+separate work.
+
 ## Checkpoint intervention experiments
 
 `nexar_wm_interventions.py` runs a paired intervention experiment through the

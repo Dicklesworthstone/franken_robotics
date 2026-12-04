@@ -1907,3 +1907,322 @@ fn wm_rollout_bias_export_uwm02_controls_and_strict_validation() {
 
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[cfg(feature = "handlers")]
+#[test]
+fn live_wm_renderset_plan_import_check_pipeline_and_strict_type_checks() {
+    use std::fs;
+
+    use frob_verbs::dispatch::{
+        Dispatch, DispatchCx, Frame, InProcess, InputSchema, Pipeline, Request,
+    };
+    use frob_verbs::handlers::handler_table;
+    use frob_verbs::registry::lookup;
+    use frob_worldmodel::{NpyArray, RawFrame, RawFrameHeader, encode_rawframe};
+
+    let registry = embedded_registry().unwrap();
+    let mut schemas = BTreeMap::new();
+    for name in ["wm.render-set", "wm.export-audit"] {
+        let entry = lookup(name).unwrap();
+        let raw = lookup_schema(entry.input_schema.as_str()).unwrap();
+        let merged = entry.input_schema_with_common_fields_json(raw).unwrap();
+        schemas.insert(
+            name.to_owned(),
+            InputSchema::compile_for(entry, &merged, registry).unwrap(),
+        );
+    }
+    let pipeline = Pipeline::new(VERBS.to_vec(), schemas, registry.clone());
+    let runner = InProcess::new(pipeline, handler_table());
+    let cx = DispatchCx::new();
+
+    let exec = |verb: &str, args: Tree| {
+        let mut stream = runner.submit(&cx, &Request::new(verb, args)).unwrap();
+        match stream.next_frame(&cx).unwrap().unwrap() {
+            Frame::Envelope(env) => env,
+            Frame::Progress(_) => panic!("unexpected progress frame"),
+        }
+    };
+
+    let tmp = std::env::temp_dir().join(format!("frob_verbs_wm_rs_pipe_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).unwrap();
+
+    // 1. wm.render-set --mode plan (TOML camera + families -> deterministic plan.json).
+    let cam_path = tmp.join("camera.toml");
+    let fam_path = tmp.join("families.toml");
+    let plan_dir = tmp.join("plan_out");
+    fs::write(
+        &cam_path,
+        concat!(
+            "wheelbase_m = \"2.70\"\n",
+            "width = 8\n",
+            "height = 6\n",
+            "fps_num = 8\n",
+            "fps_den = 1\n",
+            "num_frames = 4\n",
+            "frame_stride = 1\n",
+        ),
+    )
+    .unwrap();
+    fs::write(
+        &fam_path,
+        concat!(
+            "frames_per_clip = 4\n",
+            "cruise_speeds_mps = [10]\n",
+            "turn_speeds_mps = [10]\n",
+            "turn_steer_deg = [5]\n",
+            "brake_v0_mps = [20]\n",
+            "brake_ax_mps2 = [-5]\n",
+            "hazard_speeds_mps = [15]\n",
+            "hazard_ttcs_s = [2]\n",
+            "static_speeds_mps = [5]\n",
+        ),
+    )
+    .unwrap();
+
+    let env_plan = exec(
+        "wm.render-set",
+        Tree::Obj(vec![
+            ("mode".into(), Tree::Str("plan".into())),
+            (
+                "families".into(),
+                Tree::Str(fam_path.to_string_lossy().into_owned()),
+            ),
+            (
+                "camera".into(),
+                Tree::Str(cam_path.to_string_lossy().into_owned()),
+            ),
+            ("seed".into(), Tree::Str("42".into())),
+            (
+                "out".into(),
+                Tree::Str(plan_dir.to_string_lossy().into_owned()),
+            ),
+            ("idempotency_key".into(), Tree::Str("wmrs-plan-1".into())),
+        ]),
+    );
+    assert_eq!(
+        env_plan.exit().code(),
+        0,
+        "wm.render-set --mode plan failed: {}",
+        env_plan.as_str()
+    );
+    assert!(plan_dir.join("plan.json").is_file());
+    let plan_digest = env_plan
+        .tree()
+        .get("result")
+        .and_then(|r| r.get("set_digest"))
+        .and_then(Tree::as_str)
+        .unwrap()
+        .to_owned();
+    assert_eq!(plan_digest.len(), 64);
+
+    // 2. Materialize real frob.wm.rawframe/1 captures for every planned clip & frame.
+    let plan_tree = Tree::parse(&fs::read(plan_dir.join("plan.json")).unwrap()).unwrap();
+    let planned_clips = plan_tree.get("clips").and_then(Tree::as_array).unwrap();
+    let frames_dir = tmp.join("frames_in");
+    fs::create_dir_all(&frames_dir).unwrap();
+    let mut cap_clips_json = Vec::new();
+    for (ci, clip) in planned_clips.iter().enumerate() {
+        let cid = clip.get("clip_id").and_then(Tree::as_str).unwrap();
+        let frs = clip.get("frames").and_then(Tree::as_array).unwrap();
+        let mut ts_list = Vec::new();
+        let mut f_paths = Vec::new();
+        for (fi, fr) in frs.iter().enumerate() {
+            let ts = fr.get("timestamp_ms").and_then(Tree::as_int53).unwrap();
+            ts_list.push(ts.to_string());
+            let mut rgba8 = Vec::with_capacity(8 * 6 * 4);
+            let px = ((ci * 13 + fi * 19) % 256) as u8;
+            for _ in 0..(8 * 6) {
+                rgba8.extend_from_slice(&[px, px.wrapping_add(3), px.wrapping_add(7), 255]);
+            }
+            let rf = RawFrame {
+                header: RawFrameHeader {
+                    width: 8,
+                    height: 6,
+                    frame_index: fi,
+                    route: "plain".to_owned(),
+                    backend: "three-webgl-r186".to_owned(),
+                },
+                rgba8,
+            };
+            let rel = format!("{cid}_{fi:03}.rawframe");
+            fs::write(frames_dir.join(&rel), encode_rawframe(&rf).unwrap()).unwrap();
+            f_paths.push(format!("\"{rel}\""));
+        }
+        cap_clips_json.push(format!(
+            "{{\"clip_id\":\"{cid}\",\"timestamps_ms\":[{}],\"frames\":[{}]}}",
+            ts_list.join(","),
+            f_paths.join(",")
+        ));
+    }
+    let cap_manifest = format!(
+        concat!(
+            "{{\"identity\":{{\"browser\":\"chromium-130\",\"gpu_vendor\":\"swiftshader\",",
+            "\"shader_hash\":\"{}\",\"seed\":42,\"same_host\":true}},",
+            "\"assets\":[{{\"asset_id\":\"road_kit\",\"licence_id\":\"MIT\",\"licence_admitted\":true}}],",
+            "\"pair_base_digests\":[\"aa\",\"aa\"],",
+            "\"reproducibility\":{{\"bytes_reproducible_same_host\":true,\"pose_identity_bytes\":true,",
+            "\"browser\":\"chromium-130\",\"platform\":\"macos\",\"route\":\"plain\",\"f3d_revision\":\"none\"}},",
+            "\"clips\":[{}]}}"
+        ),
+        "cc".repeat(32),
+        cap_clips_json.join(",")
+    );
+    fs::write(frames_dir.join("capture_manifest.json"), cap_manifest).unwrap();
+
+    // 3. wm.render-set --mode import with mild Brown-Conrady distortion + keyed noise.
+    let deg_path = tmp.join("degrade.toml");
+    fs::write(
+        &deg_path,
+        "subframes = 1\nk1 = \"-0.15\"\nk2 = \"0.03\"\nnoise_shot_std = \"0.2\"\nnoise_read_std = \"1.0\"\n",
+    )
+    .unwrap();
+    let set_dir = tmp.join("imported_set");
+    let env_imp = exec(
+        "wm.render-set",
+        Tree::Obj(vec![
+            ("mode".into(), Tree::Str("import".into())),
+            (
+                "plan".into(),
+                Tree::Str(plan_dir.to_string_lossy().into_owned()),
+            ),
+            (
+                "frames".into(),
+                Tree::Str(frames_dir.to_string_lossy().into_owned()),
+            ),
+            (
+                "degrade".into(),
+                Tree::Str(deg_path.to_string_lossy().into_owned()),
+            ),
+            ("seed".into(), Tree::Str("42".into())),
+            (
+                "out".into(),
+                Tree::Str(set_dir.to_string_lossy().into_owned()),
+            ),
+            ("idempotency_key".into(), Tree::Str("wmrs-imp-1".into())),
+        ]),
+    );
+    assert_eq!(
+        env_imp.exit().code(),
+        0,
+        "wm.render-set --mode import failed: {}",
+        env_imp.as_str()
+    );
+    let import_digest = env_imp
+        .tree()
+        .get("result")
+        .and_then(|r| r.get("set_digest"))
+        .and_then(Tree::as_str)
+        .unwrap()
+        .to_owned();
+    assert!(set_dir.join("renderset.json").is_file());
+    assert!(set_dir.join("renderset.mark.json").is_file());
+    let first_npy = set_dir.join("clips/cruise_000.npy");
+    assert!(first_npy.is_file());
+    let decoded_npy = NpyArray::decode_npy(&fs::read(&first_npy).unwrap()).unwrap();
+    assert_eq!(decoded_npy.shape, vec![4, 6, 8, 3]);
+
+    // 4. wm.render-set --mode check verifies the imported renderset.json with exact digest parity!
+    let env_chk = exec(
+        "wm.render-set",
+        Tree::Obj(vec![
+            ("mode".into(), Tree::Str("check".into())),
+            (
+                "set".into(),
+                Tree::Str(
+                    set_dir
+                        .join("renderset.json")
+                        .to_string_lossy()
+                        .into_owned(),
+                ),
+            ),
+            ("idempotency_key".into(), Tree::Str("wmrs-chk-1".into())),
+        ]),
+    );
+    assert_eq!(
+        env_chk.exit().code(),
+        0,
+        "wm.render-set --mode check failed: {}",
+        env_chk.as_str()
+    );
+    let check_digest = env_chk
+        .tree()
+        .get("result")
+        .and_then(|r| r.get("set_digest"))
+        .and_then(Tree::as_str)
+        .unwrap()
+        .to_owned();
+    assert_eq!(import_digest, check_digest);
+
+    // 5. Negative controls: non-monotone (k1, k2) refuses FROB-REF-802; wrong JSON types refuse FROB-REF-802.
+    let bad_deg = tmp.join("bad_degrade.toml");
+    fs::write(&bad_deg, "subframes = 1\nk1 = \"-0.8\"\nk2 = \"0.0\"\n").unwrap();
+    let env_bad_deg = exec(
+        "wm.render-set",
+        Tree::Obj(vec![
+            ("mode".into(), Tree::Str("import".into())),
+            (
+                "plan".into(),
+                Tree::Str(plan_dir.to_string_lossy().into_owned()),
+            ),
+            (
+                "frames".into(),
+                Tree::Str(frames_dir.to_string_lossy().into_owned()),
+            ),
+            (
+                "degrade".into(),
+                Tree::Str(bad_deg.to_string_lossy().into_owned()),
+            ),
+            (
+                "out".into(),
+                Tree::Str(tmp.join("bad_out").to_string_lossy().into_owned()),
+            ),
+            ("idempotency_key".into(), Tree::Str("wmrs-bad-deg".into())),
+        ]),
+    );
+    assert_eq!(env_bad_deg.refusal_code(), Some("FROB-REF-802"));
+
+    let bad_type_rs = tmp.join("bad_type_rs.json");
+    fs::write(
+        &bad_type_rs,
+        br#"{"plan_frame_count":1,"frames":[{"frame_index":0,"timestamp_ms":0,"frame_digest_hex":"aa"}],"identity":{"browser":"chromium","gpu_vendor":"m5","shader_hash":"bb","seed":1,"same_host":"yes"},"assets":[],"declared_set_digest_hex":"aa"}"#,
+    )
+    .unwrap();
+    let env_bad_type = exec(
+        "wm.render-set",
+        Tree::Obj(vec![
+            ("mode".into(), Tree::Str("check".into())),
+            (
+                "set".into(),
+                Tree::Str(bad_type_rs.to_string_lossy().into_owned()),
+            ),
+            ("idempotency_key".into(), Tree::Str("wmrs-bad-type".into())),
+        ]),
+    );
+    assert_eq!(env_bad_type.refusal_code(), Some("FROB-REF-802"));
+
+    let bad_nc_audit = tmp.join("bad_nc_audit.json");
+    fs::write(
+        &bad_nc_audit,
+        br#"{"dataset_scope":"synthetic","noise_ceiling_data":{"stratum":"dry","sensor_a":[1,2,3],"sensor_b":[1,2,3],"scene_noise_correlated":"yes"}}"#,
+    )
+    .unwrap();
+    let env_bad_nc = exec(
+        "wm.export-audit",
+        Tree::Obj(vec![
+            ("model".into(), Tree::Str("badas3".into())),
+            (
+                "audit".into(),
+                Tree::Str(bad_nc_audit.to_string_lossy().into_owned()),
+            ),
+            (
+                "out".into(),
+                Tree::Str(tmp.join("bad_nc_out").to_string_lossy().into_owned()),
+            ),
+            ("idempotency_key".into(), Tree::Str("wme-bad-nc".into())),
+        ]),
+    );
+    assert_eq!(env_bad_nc.refusal_code(), Some("FROB-REF-802"));
+
+    let _ = fs::remove_dir_all(&tmp);
+}

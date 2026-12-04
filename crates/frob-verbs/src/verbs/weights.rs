@@ -1249,21 +1249,30 @@ fn bisect(
         .and_then(Tree::as_array)
         .ok_or_else(|| bad_arg("stack", "missing `patches` array"))?;
 
-    let ctx = PatchContext {
-        target_scope: EditTargetScope::ActionHead,
-        kill_wsp_brick_active: false,
-        anchor_bank: None,
-        tikhonov_lambda: 1e-3,
-        max_anchor_leakage: 0.05,
-        symmetry: None,
-        dormancy_receipt: None,
-        cosmetic_failure_twins: None,
-        physical_safe_twins: None,
-        min_cosmetic_margin: 0.05,
-    };
     let mut patches = Vec::with_capacity(patch_arr.len());
     for item in patch_arr {
         let op = parse_operator(item)?;
+        let (target_scope, kill_active) = parse_target_scope_and_kill(item)?;
+        let cosmetic_failure_twins = match item.get("cosmetic_failure_twins") {
+            None | Some(Tree::Null) => None,
+            Some(node) => Some(tree_f64_matrix_rows(node, "cosmetic_failure_twins")?),
+        };
+        let physical_safe_twins = match item.get("physical_safe_twins") {
+            None | Some(Tree::Null) => None,
+            Some(node) => Some(tree_f64_matrix_rows(node, "physical_safe_twins")?),
+        };
+        let ctx = PatchContext {
+            target_scope,
+            kill_wsp_brick_active: kill_active,
+            anchor_bank: None,
+            tikhonov_lambda: opt_finite_f64(item, "tikhonov_lambda", 1e-3)?,
+            max_anchor_leakage: opt_finite_f64(item, "max_anchor_leakage", 0.05)?,
+            symmetry: None,
+            dormancy_receipt: None,
+            cosmetic_failure_twins: cosmetic_failure_twins.as_deref(),
+            physical_safe_twins: physical_safe_twins.as_deref(),
+            min_cosmetic_margin: opt_finite_f64(item, "min_cosmetic_margin", 0.05)?,
+        };
         let (_, wp) = apply_surgical_patch(&archive, &op, &ctx).map_err(weights_fault)?;
         patches.push(wp);
     }

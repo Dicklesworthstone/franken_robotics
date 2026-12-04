@@ -42,10 +42,11 @@ use frob_worldmodel::{
     audit_trajectory, build_partner_audit_bundle_with_options, check_renderset,
     estimate_noise_ceiling, evaluate_random_init_control, evaluate_suite,
     evaluate_temporal_metamorphic, evaluate_yaw_equivariance_t1_heldout, fit_clip_grouped_ridge,
-    fit_grouped_ridge, load_and_verify_bundle, load_scenario_suite,
-    paired_group_bootstrap_delta_r2, parse_frozen_probe_protocol, parse_world_model_manifest_toml,
+    fit_grouped_ridge, import_renderset_from_dir, load_and_verify_bundle, load_camera_config,
+    load_families_config, load_scenario_suite, paired_group_bootstrap_delta_r2,
+    parse_frozen_probe_protocol, parse_world_model_manifest_toml, plan_renderset,
     select_validation_layer_and_simultaneous_ci, split_grouped_samples, split_samples_by_clip,
-    validate_target_for_scope, verify_describe_handshake, write_bundle_to_dir,
+    validate_target_for_scope, verify_describe_handshake, write_bundle_to_dir, write_plan_to_dir,
 };
 
 use crate::dispatch::{
@@ -161,6 +162,11 @@ fn wm_fault(err: WorldModelError) -> HandlerFault {
             required,
             ..
         } => (pointer.clone(), observed.clone(), required.clone()),
+        WorldModelError::InvalidArgument { field, detail } => (
+            format!("/{field}"),
+            detail.clone(),
+            format!("valid `{field}` argument"),
+        ),
         _ => (
             "/wm".to_owned(),
             err.to_string(),
@@ -2101,7 +2107,7 @@ fn probe_latent(
         .map(|m| &m.release_facts);
 
     let allow_scalar_fallback = target_vars.len() == 1;
-    if want_random_init && let Some(facts) = sectioned_facts {
+    if want_random_init {
         let r_tr_opt = doc
             .get("random_train_samples")
             .filter(|n| !matches!(n, Tree::Null));
@@ -2112,79 +2118,104 @@ fn probe_latent(
             .get("random_samples")
             .filter(|n| !matches!(n, Tree::Null));
         match (r_tr_opt, r_te_opt, r_all_opt) {
-            (Some(r_tr_node), Some(r_te_node), _) => {
-                let r_tr = r_tr_node
-                    .as_array()
-                    .ok_or_else(|| bad_arg("cache", "`random_train_samples` must be an array"))?;
-                let r_te = r_te_node
-                    .as_array()
-                    .ok_or_else(|| bad_arg("cache", "`random_test_samples` must be an array"))?;
-                for variable in &target_vars {
-                    let var_unit = doc
-                        .get("units")
-                        .and_then(|u| u.get(variable))
-                        .and_then(Tree::as_str)
-                        .unwrap_or(unit);
-                    let r_train = parse_grouped_probe_samples(
-                        r_tr,
-                        split_key,
-                        Some(variable),
-                        allow_scalar_fallback,
-                    )?;
-                    let r_test = parse_grouped_probe_samples(
-                        r_te,
-                        split_key,
-                        Some(variable),
-                        allow_scalar_fallback,
-                    )?;
-                    let _ = evaluate_random_init_control(
-                        facts,
-                        layer,
-                        variable,
-                        var_unit,
-                        &r_train,
-                        &r_test,
-                        split_key,
-                        alphas_slice,
-                    )
-                    .map_err(wm_fault)?;
-                }
-            }
             (Some(_), None, _) | (None, Some(_), _) => {
                 return Err(bad_arg(
                     "cache",
                     "both `random_train_samples` and `random_test_samples` must be provided together",
                 ));
             }
+            (Some(r_tr_node), Some(r_te_node), _) => {
+                if let Some(facts) = sectioned_facts {
+                    let r_tr = r_tr_node.as_array().ok_or_else(|| {
+                        bad_arg("cache", "`random_train_samples` must be an array")
+                    })?;
+                    let r_te = r_te_node.as_array().ok_or_else(|| {
+                        bad_arg("cache", "`random_test_samples` must be an array")
+                    })?;
+                    for variable in &target_vars {
+                        let var_unit = doc
+                            .get("units")
+                            .and_then(|u| u.get(variable))
+                            .and_then(Tree::as_str)
+                            .unwrap_or(unit);
+                        let mut r_train = parse_grouped_probe_samples(
+                            r_tr,
+                            split_key,
+                            Some(variable),
+                            allow_scalar_fallback,
+                        )?;
+                        let mut r_test = parse_grouped_probe_samples(
+                            r_te,
+                            split_key,
+                            Some(variable),
+                            allow_scalar_fallback,
+                        )?;
+                        let tr_hyg = apply_lineage_and_heldout_hygiene(facts, variable, &r_train)
+                            .map_err(wm_fault)?;
+                        let te_hyg = apply_lineage_and_heldout_hygiene(facts, variable, &r_test)
+                            .map_err(wm_fault)?;
+                        r_train = tr_hyg.eligible_heldout_samples;
+                        r_test = te_hyg.eligible_heldout_samples;
+                        if r_train.is_empty() || r_test.is_empty() {
+                            return Err(wm_fault(WorldModelError::ProbeInput {
+                                detail: "not-run: no-held-out-clips in random-init control (manifest excludes released example clips)"
+                                    .to_owned(),
+                            }));
+                        }
+                        let _ = evaluate_random_init_control(
+                            facts,
+                            layer,
+                            variable,
+                            var_unit,
+                            &r_train,
+                            &r_test,
+                            split_key,
+                            alphas_slice,
+                        )
+                        .map_err(wm_fault)?;
+                    }
+                }
+            }
             (None, None, Some(r_all_node)) => {
-                let r_all = r_all_node
-                    .as_array()
-                    .ok_or_else(|| bad_arg("cache", "`random_samples` must be an array"))?;
-                for variable in &target_vars {
-                    let var_unit = doc
-                        .get("units")
-                        .and_then(|u| u.get(variable))
-                        .and_then(Tree::as_str)
-                        .unwrap_or(unit);
-                    let grouped = parse_grouped_probe_samples(
-                        r_all,
-                        split_key,
-                        Some(variable),
-                        allow_scalar_fallback,
-                    )?;
-                    let (r_train, r_test) =
-                        split_grouped_samples(&grouped, split_key, 0.25).map_err(wm_fault)?;
-                    let _ = evaluate_random_init_control(
-                        facts,
-                        layer,
-                        variable,
-                        var_unit,
-                        &r_train,
-                        &r_test,
-                        split_key,
-                        alphas_slice,
-                    )
-                    .map_err(wm_fault)?;
+                if let Some(facts) = sectioned_facts {
+                    let r_all = r_all_node
+                        .as_array()
+                        .ok_or_else(|| bad_arg("cache", "`random_samples` must be an array"))?;
+                    for variable in &target_vars {
+                        let var_unit = doc
+                            .get("units")
+                            .and_then(|u| u.get(variable))
+                            .and_then(Tree::as_str)
+                            .unwrap_or(unit);
+                        let mut grouped = parse_grouped_probe_samples(
+                            r_all,
+                            split_key,
+                            Some(variable),
+                            allow_scalar_fallback,
+                        )?;
+                        let hyg = apply_lineage_and_heldout_hygiene(facts, variable, &grouped)
+                            .map_err(wm_fault)?;
+                        grouped = hyg.eligible_heldout_samples;
+                        if grouped.is_empty() {
+                            return Err(wm_fault(WorldModelError::ProbeInput {
+                                detail: "not-run: no-held-out-clips in random-init control (manifest excludes released example clips)"
+                                    .to_owned(),
+                            }));
+                        }
+                        let (r_train, r_test) =
+                            split_grouped_samples(&grouped, split_key, 0.25).map_err(wm_fault)?;
+                        let _ = evaluate_random_init_control(
+                            facts,
+                            layer,
+                            variable,
+                            var_unit,
+                            &r_train,
+                            &r_test,
+                            split_key,
+                            alphas_slice,
+                        )
+                        .map_err(wm_fault)?;
+                    }
                 }
             }
             (None, None, None) => {}
@@ -2671,10 +2702,12 @@ fn export_audit(
                 "provide either `yaw_t1_report` or `yaw_t1_data`, not both",
             ));
         }
-        let layer_name = t1_data
-            .get("layer")
-            .and_then(Tree::as_str)
-            .unwrap_or("blocks.11");
+        let layer_name = match t1_data.get("layer") {
+            None | Some(Tree::Null) => "blocks.11",
+            Some(v) => v
+                .as_str()
+                .ok_or_else(|| bad_arg("audit", "yaw_t1_data `layer` must be a string"))?,
+        };
         let yaw_delta_deg = opt_finite_f64(t1_data, "yaw_delta_deg", 5.0)?;
         let cols_layout = match t1_data.get("layout") {
             None | Some(Tree::Null) => false,
@@ -2714,6 +2747,11 @@ fn export_audit(
             &z_yaw_te,
         )
         .map_err(wm_fault)?;
+        if !(rep.normalized_residual.is_finite() && rep.unprojected_held_out_residual.is_finite()) {
+            return Err(wm_fault(WorldModelError::ProbeInput {
+                detail: "yaw_t1_data produced non-finite residual".to_owned(),
+            }));
+        }
         opts.controls.insert(
             "yaw_t1_projected_rank_k".to_owned(),
             rep.projected_rank_k.to_string(),
@@ -2735,17 +2773,32 @@ fn export_audit(
         .get("noise_ceiling_data")
         .filter(|n| !matches!(n, Tree::Null))
     {
-        let stratum = nc_node
-            .get("stratum")
-            .and_then(Tree::as_str)
-            .unwrap_or("default");
+        let stratum = match nc_node.get("stratum") {
+            None | Some(Tree::Null) => "default",
+            Some(v) => v
+                .as_str()
+                .ok_or_else(|| bad_arg("audit", "noise_ceiling_data `stratum` must be a string"))?,
+        };
         let sensor_a = parse_f64_1d(nc_node, "sensor_a")?;
         let sensor_b = parse_f64_1d(nc_node, "sensor_b")?;
-        let scene_corr = nc_node
-            .get("scene_noise_correlated")
-            .and_then(Tree::as_bool)
-            .unwrap_or(false);
-        let invalid_reason = nc_node.get("invalid_reason").and_then(Tree::as_str);
+        let scene_corr = match nc_node.get("scene_noise_correlated") {
+            None | Some(Tree::Null) => false,
+            Some(v) => v.as_bool().ok_or_else(|| {
+                bad_arg(
+                    "audit",
+                    "noise_ceiling_data `scene_noise_correlated` must be a boolean",
+                )
+            })?,
+        };
+        let invalid_reason = match nc_node.get("invalid_reason") {
+            None | Some(Tree::Null) => None,
+            Some(v) => Some(v.as_str().ok_or_else(|| {
+                bad_arg(
+                    "audit",
+                    "noise_ceiling_data `invalid_reason` must be a string",
+                )
+            })?),
+        };
         let nc = estimate_noise_ceiling(stratum, &sensor_a, &sensor_b, scene_corr, invalid_reason)
             .map_err(wm_fault)?;
         let (key, val) = match nc {
@@ -2962,8 +3015,108 @@ fn render_set(
         .get("mode")
         .and_then(Tree::as_str)
         .ok_or_else(|| bad_arg("mode", "missing mode"))?;
+    if mode == "plan" {
+        let families_path = req
+            .args
+            .get("families")
+            .and_then(Tree::as_str)
+            .ok_or_else(|| bad_arg("families", "mode=plan requires --families <file>"))?;
+        let camera_path = req
+            .args
+            .get("camera")
+            .and_then(Tree::as_str)
+            .ok_or_else(|| bad_arg("camera", "mode=plan requires --camera <file>"))?;
+        let seed = match req.args.get("seed") {
+            None | Some(Tree::Null) => 0u64,
+            Some(node) => {
+                if let Some(s) = node.as_str() {
+                    parse_u64_str(s, "seed")?
+                } else {
+                    node.as_int53()
+                        .and_then(|v| u64::try_from(v).ok())
+                        .ok_or_else(|| bad_arg("seed", "expected unsigned 64-bit integer"))?
+                }
+            }
+        };
+        let families = load_families_config(families_path).map_err(wm_fault)?;
+        let camera = load_camera_config(camera_path).map_err(wm_fault)?;
+        let plan = plan_renderset(&families, &camera, seed).map_err(wm_fault)?;
+        if let Some(out_dir) = req.args.get("out").and_then(Tree::as_str) {
+            write_plan_to_dir(&plan, out_dir).map_err(wm_fault)?;
+        }
+        let body = object([
+            ("mode", Tree::Str("plan".to_owned())),
+            ("frame_count", Tree::Num(plan.total_frames.to_string())),
+            ("set_digest", Tree::Str(plan.plan_digest_hex)),
+            ("is_data_not_observation", Tree::Bool(true)),
+            ("execution_authorized", Tree::Bool(false)),
+            ("hardware_safety_signoff", Tree::Bool(false)),
+            ("sim_to_real_certified", Tree::Bool(false)),
+        ]);
+        return completed_envelope("wm.render-set", &body, DetClass::D0Exact);
+    }
+
+    if mode == "import" {
+        let frames_dir = req
+            .args
+            .get("frames")
+            .and_then(Tree::as_str)
+            .ok_or_else(|| bad_arg("frames", "mode=import requires --frames <dir>"))?;
+        let plan_path = req
+            .args
+            .get("plan")
+            .and_then(Tree::as_str)
+            .ok_or_else(|| bad_arg("plan", "mode=import requires --plan <dir-or-file>"))?;
+        let out_dir = req
+            .args
+            .get("out")
+            .and_then(Tree::as_str)
+            .ok_or_else(|| bad_arg("out", "mode=import requires --out <dir>"))?;
+        let degrade_path = req
+            .args
+            .get("degrade")
+            .and_then(Tree::as_str)
+            .map(Path::new);
+        let seed_override = match req.args.get("seed") {
+            None | Some(Tree::Null) => None,
+            Some(node) => {
+                if let Some(s) = node.as_str() {
+                    Some(parse_u64_str(s, "seed")?)
+                } else {
+                    Some(
+                        node.as_int53()
+                            .and_then(|v| u64::try_from(v).ok())
+                            .ok_or_else(|| bad_arg("seed", "expected unsigned 64-bit integer"))?,
+                    )
+                }
+            }
+        };
+        let imported =
+            import_renderset_from_dir(plan_path, frames_dir, degrade_path, seed_override, out_dir)
+                .map_err(wm_fault)?;
+        let body = object([
+            ("mode", Tree::Str("import".to_owned())),
+            (
+                "frame_count",
+                Tree::Num(imported.receipt.frame_count.to_string()),
+            ),
+            (
+                "set_digest",
+                Tree::Str(imported.receipt.computed_set_digest_hex),
+            ),
+            (
+                "is_data_not_observation",
+                Tree::Bool(imported.receipt.is_data_not_observation),
+            ),
+            ("execution_authorized", Tree::Bool(false)),
+            ("hardware_safety_signoff", Tree::Bool(false)),
+            ("sim_to_real_certified", Tree::Bool(false)),
+        ]);
+        return completed_envelope("wm.render-set", &body, DetClass::D0Exact);
+    }
+
     if mode != "check" {
-        return Err(unavailable_mode("mode", mode, "check"));
+        return Err(bad_arg("mode", "expected plan, import, or check"));
     }
     let set_path = req
         .args
@@ -3021,22 +3174,19 @@ fn render_set(
         Some(node) if node.as_object().is_some() => Some(node),
         Some(_) => return Err(bad_arg("set", "`identity` must be a JSON object")),
     };
+    let opt_id_str = |field: &str| -> Result<String, HandlerFault> {
+        match id_node.and_then(|n| n.get(field)) {
+            None | Some(Tree::Null) => Ok(String::new()),
+            Some(v) => v
+                .as_str()
+                .map(str::to_owned)
+                .ok_or_else(|| bad_arg("set", &format!("`identity.{field}` must be a string"))),
+        }
+    };
     let identity = RendererIdentity {
-        browser: id_node
-            .and_then(|n| n.get("browser"))
-            .and_then(Tree::as_str)
-            .unwrap_or("")
-            .to_owned(),
-        gpu_vendor: id_node
-            .and_then(|n| n.get("gpu_vendor"))
-            .and_then(Tree::as_str)
-            .unwrap_or("")
-            .to_owned(),
-        shader_hash: id_node
-            .and_then(|n| n.get("shader_hash"))
-            .and_then(Tree::as_str)
-            .unwrap_or("")
-            .to_owned(),
+        browser: opt_id_str("browser")?,
+        gpu_vendor: opt_id_str("gpu_vendor")?,
+        shader_hash: opt_id_str("shader_hash")?,
         seed: match id_node.and_then(|n| n.get("seed")) {
             None | Some(Tree::Null) => 0u64,
             Some(v) => v
@@ -3044,10 +3194,12 @@ fn render_set(
                 .and_then(|n| u64::try_from(n).ok())
                 .ok_or_else(|| bad_arg("set", "`identity.seed` must be a non-negative integer"))?,
         },
-        same_host: id_node
-            .and_then(|n| n.get("same_host"))
-            .and_then(Tree::as_bool)
-            .unwrap_or(false),
+        same_host: match id_node.and_then(|n| n.get("same_host")) {
+            None | Some(Tree::Null) => false,
+            Some(v) => v
+                .as_bool()
+                .ok_or_else(|| bad_arg("set", "`identity.same_host` must be a boolean"))?,
+        },
     };
     let mut assets = Vec::new();
     if let Some(assets_node) = doc.get("assets").filter(|n| !matches!(n, Tree::Null)) {
@@ -3055,16 +3207,22 @@ fn render_set(
             .as_array()
             .ok_or_else(|| bad_arg("set", "`assets` must be a JSON array"))?;
         for item in arr {
-            assets.push(RenderAssetRecord {
-                asset_id: item
-                    .get("asset_id")
-                    .and_then(Tree::as_str)
-                    .unwrap_or("")
+            let asset_id = match item.get("asset_id") {
+                None | Some(Tree::Null) => String::new(),
+                Some(v) => v
+                    .as_str()
+                    .ok_or_else(|| bad_arg("set", "`assets[*].asset_id` must be a string"))?
                     .to_owned(),
-                licence_admitted: item
-                    .get("licence_admitted")
-                    .and_then(Tree::as_bool)
-                    .unwrap_or(false),
+            };
+            let licence_admitted = match item.get("licence_admitted") {
+                None | Some(Tree::Null) => false,
+                Some(v) => v.as_bool().ok_or_else(|| {
+                    bad_arg("set", "`assets[*].licence_admitted` must be a boolean")
+                })?,
+            };
+            assets.push(RenderAssetRecord {
+                asset_id,
+                licence_admitted,
             });
         }
     }
@@ -3369,10 +3527,16 @@ fn decode_check(
     } else {
         None
     };
-    let doc_has_decoder = pert_doc
+    let doc_has_decoder = match pert_doc
         .get("has_video_decoder")
         .or_else(|| clip_doc.get("has_video_decoder"))
-        .and_then(Tree::as_bool);
+    {
+        None | Some(Tree::Null) => None,
+        Some(v) => Some(
+            v.as_bool()
+                .ok_or_else(|| bad_arg("perturbations", "`has_video_decoder` must be a boolean"))?,
+        ),
+    };
     let has_decoder = match (manifest_has_decoder, doc_has_decoder) {
         (Some(false), Some(true)) => {
             return Err(wm_fault(WorldModelError::ManifestCorrupt {
@@ -3439,11 +3603,13 @@ fn head_refine(
     let head_archive = SafeTensorsArchive::decode_and_verify(&head_bytes)
         .map_err(|e| bad_arg("head", &e.to_string()))?;
     let spec = load_json_tree(suite_path, "suite")?;
-    let target_tensor = spec
-        .get("target_tensor")
-        .and_then(Tree::as_str)
-        .unwrap_or("head.weight")
-        .to_owned();
+    let target_tensor = match spec.get("target_tensor") {
+        None | Some(Tree::Null) => "head.weight".to_owned(),
+        Some(v) => v
+            .as_str()
+            .ok_or_else(|| bad_arg("suite", "`target_tensor` must be a string"))?
+            .to_owned(),
+    };
     let target_scope = match spec.get("target_scope") {
         None | Some(Tree::Null) => EditTargetScope::ActionHead,
         Some(node) => match node.as_str() {
@@ -3467,8 +3633,8 @@ fn head_refine(
     let delta_z = parse_f64_1d(&spec, "delta_z")?;
     let delta_action = parse_f64_1d(&spec, "delta_action")?;
     let nominal_anchors = match spec.get("nominal_anchors") {
+        None | Some(Tree::Null) => Vec::new(),
         Some(_) => parse_f64_2d(&spec, "nominal_anchors")?,
-        None => Vec::new(),
     };
     let tikhonov_lambda = opt_finite_f64(&spec, "tikhonov_lambda", 1e-4)?;
     let max_anchor_leakage = opt_finite_f64(&spec, "max_anchor_leakage", 0.05)?;
@@ -3513,13 +3679,19 @@ fn head_refine(
         ("hardware_safety_signoff".into(), Tree::Bool(false)),
         ("sim_to_real_certified".into(), Tree::Bool(false)),
     ];
-    if let Some(out_path) = spec.get("out").and_then(Tree::as_str) {
-        let encoded = rep
-            .refined_archive
-            .encode_canonical()
-            .map_err(|e| bad_arg("suite", &e.to_string()))?;
-        write_regular_no_symlink(out_path, &encoded, "suite")?;
-        members.push(("out_path".into(), Tree::Str(out_path.to_owned())));
+    match spec.get("out") {
+        None | Some(Tree::Null) => {}
+        Some(v) => {
+            let out_path = v
+                .as_str()
+                .ok_or_else(|| bad_arg("suite", "`out` must be a path string"))?;
+            let encoded = rep
+                .refined_archive
+                .encode_canonical()
+                .map_err(|e| bad_arg("suite", &e.to_string()))?;
+            write_regular_no_symlink(out_path, &encoded, "suite")?;
+            members.push(("out_path".into(), Tree::Str(out_path.to_owned())));
+        }
     }
     completed_envelope("wm.head-refine", &Tree::Obj(members), DetClass::D0Exact)
 }

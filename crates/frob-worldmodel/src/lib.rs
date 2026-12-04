@@ -70,8 +70,19 @@ pub use probe::{
     verify_no_clip_leakage, verify_no_group_leakage,
 };
 pub use renderset::{
-    RenderAssetRecord, RenderFrameLabel, RenderSetCheckReceipt, RenderSetRecord, RendererIdentity,
-    check_renderset, compute_renderset_digest,
+    ActorPose, DISTORTION_NEWTON_TOL, DegradeConfig, ImportedClipInput, ImportedRenderSet,
+    InfeasibleCombination, MAX_LATERAL_G_FRACTION, MAX_RAWFRAME_HEADER_BYTES, MinimalPair,
+    PairKind, PlannedClip, PlannedFrameLabel, RawFrame, RawFrameHeader, RenderAssetLicence,
+    RenderAssetRecord, RenderCameraConfig, RenderFamiliesConfig, RenderFrameLabel,
+    RenderSetCheckReceipt, RenderSetImportRequest, RenderSetPlan, RenderSetRecord,
+    RendererIdentity, ReproducibilityRecord, SceneFactors, average_subframes_rgb_f64,
+    brake_stop_closed_form, brown_conrady_forward, brown_conrady_inverse, check_renderset,
+    compute_renderset_digest, decode_rawframe_bounded, decode_rawframe_sequence,
+    degrade_clip_to_npy, degrade_frame_f64, dynamic_ego_labels_from_transcript, encode_rawframe,
+    exact_arc_length, hazard_ttc_closed_form, import_renderset, import_renderset_from_dir,
+    load_camera_config, load_degrade_config, load_families_config, parse_camera_toml,
+    parse_degrade_toml, parse_families_toml, plan_renderset, turn_radius_ka266,
+    validate_brown_conrady_monotone, write_plan_to_dir,
 };
 pub use scenarios::{
     ScenarioAuditResult, StressScenario, evaluate_scenario, evaluate_suite, load_scenario_suite,
@@ -113,6 +124,8 @@ pub enum WorldModelError {
         observed: String,
         required: String,
     },
+    /// `FROB-REF-802`: Invalid caller argument or configuration field (e.g. non-monotone lens distortion).
+    InvalidArgument { field: String, detail: String },
     /// Invalid physics audit trajectory input.
     PhysicsAuditInput { detail: String },
     /// Clip leakage between train and test splits in latent probing.
@@ -137,6 +150,7 @@ impl WorldModelError {
             Self::ParityExceeded { .. } => "FROB-REF-517",
             Self::PrivacyFrameLeak { .. } => "FROB-REF-518",
             Self::RenderSetInvalid { .. } => "FROB-REF-519",
+            Self::InvalidArgument { .. } => "FROB-REF-802",
             Self::PhysicsAuditInput { .. }
             | Self::ProbeLeakage { .. }
             | Self::ProbeInput { .. } => "FROB-REF-512",
@@ -189,6 +203,9 @@ impl fmt::Display for WorldModelError {
                 f,
                 "FROB-REF-519: renderset invalid ({reason}) at {pointer}: observed {observed}, required {required}"
             ),
+            Self::InvalidArgument { field, detail } => {
+                write!(f, "FROB-REF-802: invalid argument `{field}`: {detail}")
+            }
             Self::PhysicsAuditInput { detail } => {
                 write!(f, "FROB-REF-512: physics input: {detail}")
             }
@@ -230,24 +247,28 @@ pub fn verify_layer_parity_cosine(
             min_cosine,
         });
     }
-    let mut dot = 0.0;
-    let mut na = 0.0;
-    let mut nb = 0.0;
-    for (&a, &b) in track_a.iter().zip(track_b.iter()) {
-        dot += a * b;
-        na += a * a;
-        nb += b * b;
-    }
-    let cos = if na <= 1e-30 && nb <= 1e-30 {
+    let max_a = track_a.iter().fold(0.0_f64, |acc, v| acc.max(v.abs()));
+    let max_b = track_b.iter().fold(0.0_f64, |acc, v| acc.max(v.abs()));
+    let cos = if max_a <= 1e-300 && max_b <= 1e-300 {
         1.0
-    } else if na <= 1e-30 || nb <= 1e-30 {
+    } else if max_a <= 1e-300 || max_b <= 1e-300 {
         0.0
     } else {
+        let mut dot = 0.0;
+        let mut na = 0.0;
+        let mut nb = 0.0;
+        for (&a, &b) in track_a.iter().zip(track_b.iter()) {
+            let sa = a / max_a;
+            let sb = b / max_b;
+            dot += sa * sb;
+            na += sa * sa;
+            nb += sb * sb;
+        }
         let denom = na.sqrt() * nb.sqrt();
         if !denom.is_finite() || denom == 0.0 {
             0.0
         } else {
-            dot / denom
+            (dot / denom).clamp(-1.0, 1.0)
         }
     };
     if !cos.is_finite() || cos < min_cosine {
@@ -770,6 +791,12 @@ sys.stdout.buffer.write(struct.pack('<I', len(resp)) + resp)
             verify_layer_parity_cosine("blocks.0", &[0.0, 0.0], &[0.0, 0.0], 0.99).unwrap(),
             1.0
         );
+
+        // Large finite vectors (1e200) must not overflow dot/norm squares to NaN or 0.0!
+        let big_cos =
+            verify_layer_parity_cosine("blocks.0", &[1e200, -2e200], &[1e200, -2e200], 0.999999)
+                .unwrap();
+        assert!((big_cos - 1.0).abs() < 1e-12, "big_cos={big_cos}");
 
         // NaN trajectory coordinates must be rejected (never reported as physically lawful!).
         let car = VehicleKinematics::passenger_car();

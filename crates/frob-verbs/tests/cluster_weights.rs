@@ -791,6 +791,7 @@ fn weights_compose_enforces_kill_wsp_brick_and_symlink_out_and_inspect_dir_refus
         "weights.xray",
         "weights.patch",
         "weights.compose",
+        "weights.bisect",
     ] {
         let entry = lookup(name).unwrap();
         let raw = lookup_schema(entry.input_schema.as_str()).unwrap();
@@ -916,6 +917,41 @@ fn weights_compose_enforces_kill_wsp_brick_and_symlink_out_and_inspect_dir_refus
         assert_eq!(env_sym.refusal_code(), Some("FROB-REF-802"));
         assert_eq!(fs::read_to_string(&victim).unwrap(), "do-not-overwrite");
     }
+
+    // 5. weights.bisect enforces target_scope + kill_wsp_brick_active (FROB-REF-510) on every stack item.
+    let bisect_stack = tmp.join("bisect_kill.json");
+    fs::write(
+        &bisect_stack,
+        br#"{
+            "probe_tensor":"head.weight",
+            "max_abs_threshold":10.0,
+            "patches":[{
+                "operator":"RankKCausalEdit",
+                "tensor":"head.weight",
+                "target_scope":"Backbone",
+                "kill_wsp_brick_active":true,
+                "u":[[1.0],[0.0]],
+                "sigma":[0.2],
+                "v":[[1.0],[0.0]]
+            }]
+        }"#,
+    )
+    .unwrap();
+    let env_bisect_kill = exec(
+        "weights.bisect",
+        Tree::Obj(vec![
+            (
+                "weight".into(),
+                Tree::Str(base_path.to_string_lossy().into_owned()),
+            ),
+            (
+                "stack".into(),
+                Tree::Str(bisect_stack.to_string_lossy().into_owned()),
+            ),
+            ("idempotency_key".into(), Tree::Str("wb-kill-1".into())),
+        ]),
+    );
+    assert_eq!(env_bisect_kill.refusal_code(), Some("FROB-REF-510"));
 
     let _ = fs::remove_dir_all(&tmp);
 }

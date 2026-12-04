@@ -1,0 +1,53 @@
+<!doctype html>
+<!-- synthetic fixture (N32b-44): deterministic WebGL 2 single triangle -->
+<html lang="en">
+<head><meta charset="utf-8"><title>frob-viewer-selftest</title></head>
+<body style="margin:0;background:#10141c">
+<canvas id="c" width="128" height="128"></canvas>
+<script>
+(() => {
+  const canvas = document.getElementById('c');
+  const gl = canvas.getContext('webgl2', { preserveDrawingBuffer: true, antialias: false });
+  if (!gl) {
+    window.__frobViewerTest = { ready: false, error: 'no-webgl2' };
+    return;
+  }
+  const vsSrc = `#version 300 es
+    in vec2 a_pos;
+    void main() { gl_Position = vec4(a_pos, 0.0, 1.0); }`;
+  const fsSrc = `#version 300 es
+    precision highp float;
+    out vec4 outColor;
+    void main() { outColor = vec4(1.0, 0.25, 0.125, 1.0); }`;
+  function compile(type, src) {
+    const sh = gl.createShader(type);
+    gl.shaderSource(sh, src);
+    gl.compileShader(sh);
+    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh));
+    return sh;
+  }
+  const prog = gl.createProgram();
+  gl.attachShader(prog, compile(gl.VERTEX_SHADER, vsSrc));
+  gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, fsSrc));
+  gl.linkProgram(prog);
+  gl.useProgram(prog);
+
+  const verts = new Float32Array([0.0, 0.6, -0.6, -0.6, 0.6, -0.6]);
+  const buf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, verts, gl.STATIC_DRAW);
+  const loc = gl.getAttribLocation(prog, 'a_pos');
+  gl.enableVertexAttribArray(loc);
+  gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+
+  gl.viewport(0, 0, 128, 128);
+  // Clear color: RGBA(16, 32, 48, 255)
+  gl.clearColor(16 / 255, 32 / 255, 48 / 255, 1.0);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  gl.finish();
+  window.__frobViewerTest = { ready: true, width: 128, height: 128 };
+})();
+</script>
+</body>
+</html>

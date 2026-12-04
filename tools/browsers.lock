@@ -1,0 +1,72 @@
+# Pinned host browser and Node.js builds for offline headless viewer tests (bead N32b-44).
+# Development and conformance tooling only; zero Cargo dependencies enter any crate build graph.
+
+schema = "frob.browsers-lock/1"
+development_only = true
+cargo = "never"
+
+[admission]
+bead = "N32b-44"
+posture = "development-only"
+redistributed = false
+notes = "Host-local pinned Chrome (Chromium/CDP) and Firefox (Gecko/BiDi) + Node.js runtime; verified by SHA-256 before every launch. linux-x86_64 rows are recorded unavailable until staged on a Linux runner."
+licenses = [
+  "Chromium BSD-3-Clause / Google Chrome Terms of Service (macos-arm64 host install)",
+  "MPL-2.0 (Mozilla Firefox)",
+  "MIT (Node.js)",
+]
+
+[[browser]]
+name = "chromium"
+family = "chromium"
+version = "158.0.8127.108"
+version_output = "Google Chrome 158.0.8127.108"
+platform = "macos-arm64"
+status = "available"
+binary_path = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+cache_subdir = "chromium-158.0.8127.108-macos-arm64"
+cache_binary = "Google Chrome"
+archive_sha256 = "host-local"
+binary_sha256 = "ba5c0957218608175ae9a97f6641b9ba6228cda4c32145e79b07a4a511ba3065"
+driver = { name = "native-cdp-websocket", version = "node-v26.8.1", sha256 = "902b6a6984d5d825829ea9064ab73b734548df37bc0683990dca31c8dc2a9253" }
+source = "host:/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+
+[[browser]]
+name = "firefox"
+family = "gecko"
+version = "161.0.1"
+version_output = "Mozilla Firefox 161.0.1"
+platform = "macos-arm64"
+status = "available"
+binary_path = "/Applications/Firefox.app/Contents/MacOS/firefox"
+cache_subdir = "firefox-161.0.1-macos-arm64"
+cache_binary = "firefox"
+archive_sha256 = "host-local"
+binary_sha256 = "7b9d77264b26fa2daa34450891eabf7381153ffa79a3ebec4b3ea3d9fb72e92f"
+driver = { name = "native-bidi-websocket", version = "node-v26.8.1", sha256 = "902b6a6984d5d825829ea9064ab73b734548df37bc0683990dca31c8dc2a9253" }
+source = "host:/Applications/Firefox.app/Contents/MacOS/firefox"
+
+[[browser]]
+name = "chromium"
+family = "chromium"
+version = "unavailable"
+version_output = ""
+platform = "linux-x86_64"
+status = "unavailable"
+unavailable_reason = "No pinned linux-x86_64 Chromium binary staged on macos-arm64 host; stage archive into target/browsers/ and pin exact SHA-256 on Linux runner."
+source = "unfetched"
+
+[[browser]]
+name = "firefox"
+family = "gecko"
+version = "unavailable"
+version_output = ""
+platform = "linux-x86_64"
+status = "unavailable"
+unavailable_reason = "No pinned linux-x86_64 Firefox binary staged on macos-arm64 host; stage archive into target/browsers/ and pin exact SHA-256 on Linux runner."
+source = "unfetched"
+
+[node]
+version = "v26.8.1"
+binary_path = "/opt/homebrew/bin/node"
+sha256 = { "macos-arm64" = "902b6a6984d5d825829ea9064ab73b734548df37bc0683990dca31c8dc2a9253", "linux-x86_64" = "unavailable" }

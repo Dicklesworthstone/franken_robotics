@@ -1,0 +1,15 @@
+<!doctype html>
+<!-- synthetic negative-control fixture (N32b-44): attempts remote fetch + remote image -->
+<html lang="en">
+<head><meta charset="utf-8"><title>fetches-plant</title></head>
+<body>
+<canvas id="c" width="32" height="32"></canvas>
+<script>
+fetch('https://example.invalid/telemetry-leak').catch(() => {});
+const img = new Image();
+img.src = 'https://example.invalid/pixel.png';
+document.body.appendChild(img);
+window.__frobViewerTest = { ready: true, planted: 'fetching-page' };
+</script>
+</body>
+</html>

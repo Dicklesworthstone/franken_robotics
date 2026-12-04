@@ -1,0 +1,31 @@
+<!doctype html>
+<!-- synthetic fixture (N32b-44): queries injected loopback URL and remote URL -->
+<html lang="en">
+<head><meta charset="utf-8"><title>loopback-check</title></head>
+<body>
+<canvas id="c" width="32" height="32"></canvas>
+<script>
+const params = new URLSearchParams(window.location.search);
+const localUrl = params.get('local');
+window.__loopbackDone = (async () => {
+  let localOk = false;
+  let localText = '';
+  try {
+    const r = await fetch(localUrl);
+    localOk = r.ok;
+    localText = await r.text();
+  } catch (e) {
+    localText = String(e);
+  }
+  let remoteOk = false;
+  try {
+    const r2 = await fetch('https://example.invalid/should-fail');
+    remoteOk = r2.ok;
+  } catch {}
+  const result = { localOk, localText, remoteOk };
+  window.__frobViewerTest = { ready: true, ...result };
+  return result;
+})();
+</script>
+</body>
+</html>

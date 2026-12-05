@@ -14,7 +14,7 @@ use std::path::Path;
 
 use frob_core::evidence::ClaimKind;
 use frob_core::id::{Blake3, hash_blob};
-use frob_core::registry::toml::{self, Table, Value};
+use frob_core::registry::toml::{self, Value};
 
 /// Status string recorded when cross-checks are built without `oracle-fsci`.
 pub const ORACLE_ABSENT_REASON: &str = "not run: oracle absent";
@@ -226,21 +226,55 @@ pub fn run_fsci_cross_checks_for_availability(oracle_enabled: bool) -> FsciOracl
     }
 }
 
-/// Pure helper inspecting a dependency table's declared package names.
-fn table_dep_names(table: &Table, section: &str) -> Result<Vec<(String, Option<bool>)>, String> {
-    let Some(val) = table.get(section) else {
-        return Ok(Vec::new());
-    };
-    let Value::Table(deps) = val else {
-        return Err(format!("section `{section}` must be a table"));
-    };
-    let mut out = Vec::with_capacity(deps.len());
-    for (name, spanned) in deps.iter() {
-        let df = match &spanned.value {
-            Value::Table(spec) => spec.get("default-features").and_then(Value::as_bool),
-            _ => None,
-        };
-        out.push((name.clone(), df));
+/// Parses `[dependencies]`, `[dev-dependencies]`, or `[build-dependencies]` from a
+/// workspace `Cargo.toml` without choking on `[package]` dotted keys like
+/// `version.workspace = true`.
+fn manifest_section_deps(
+    manifest_text: &str,
+    target_section: &str,
+) -> Result<Vec<(String, Option<bool>)>, String> {
+    let mut in_section = false;
+    let mut section_body = String::new();
+    let mut dotted_keys = Vec::new();
+    for raw_line in manifest_text.lines() {
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            let sec_name = trimmed[1..trimmed.len() - 1].trim();
+            in_section = sec_name == target_section;
+            continue;
+        }
+        if !in_section {
+            continue;
+        }
+        if let Some((lhs, _)) = trimmed.split_once('=')
+            && lhs.trim().contains('.')
+        {
+            let pkg = lhs.trim().split('.').next().unwrap_or("").trim();
+            if !pkg.is_empty() {
+                dotted_keys.push((pkg.to_string(), None));
+            }
+            continue;
+        }
+        section_body.push_str(raw_line);
+        section_body.push('\n');
+    }
+
+    let mut out = dotted_keys;
+    if !section_body.is_empty() {
+        let wrapped = format!("[{target_section}]\n{section_body}");
+        let parsed = toml::parse(wrapped.as_bytes()).map_err(|e| e.to_string())?;
+        if let Some(Value::Table(deps)) = parsed.get(target_section) {
+            for (name, spanned) in deps.iter() {
+                let df = match &spanned.value {
+                    Value::Table(spec) => spec.get("default-features").and_then(Value::as_bool),
+                    _ => None,
+                };
+                out.push((name.clone(), df));
+            }
+        }
     }
     Ok(out)
 }
@@ -249,10 +283,9 @@ fn verify_workspace_fsci_confinement(workspace_root: &Path) -> Result<(), String
     let conformance_manifest = workspace_root.join("crates/frob-conformance/Cargo.toml");
     let conf_text = std::fs::read_to_string(&conformance_manifest)
         .map_err(|e| format!("read {}: {e}", conformance_manifest.display()))?;
-    let conf_toml = toml::parse(conf_text.as_bytes()).map_err(|e| e.to_string())?;
 
     for forbidden_sec in ["dependencies", "build-dependencies"] {
-        for (dep, _) in table_dep_names(&conf_toml, forbidden_sec)? {
+        for (dep, _) in manifest_section_deps(&conf_text, forbidden_sec)? {
             if dep.starts_with("fsci-") {
                 return Err(format!(
                     "frob-conformance declares `{dep}` in [{forbidden_sec}]; FD-FSCI must stay [dev-dependencies] only"
@@ -261,7 +294,7 @@ fn verify_workspace_fsci_confinement(workspace_root: &Path) -> Result<(), String
         }
     }
 
-    let dev_deps = table_dep_names(&conf_toml, "dev-dependencies")?;
+    let dev_deps = manifest_section_deps(&conf_text, "dev-dependencies")?;
     for required in ["fsci-integrate", "fsci-opt", "fsci-spatial"] {
         let found = dev_deps
             .iter()
@@ -276,14 +309,29 @@ fn verify_workspace_fsci_confinement(workspace_root: &Path) -> Result<(), String
         }
     }
 
-    let dyn_manifest = workspace_root.join("crates/frob-dyn/Cargo.toml");
-    let dyn_text = std::fs::read_to_string(&dyn_manifest)
-        .map_err(|e| format!("read {}: {e}", dyn_manifest.display()))?;
-    let dyn_toml = toml::parse(dyn_text.as_bytes()).map_err(|e| e.to_string())?;
-    for sec in ["dependencies", "build-dependencies", "dev-dependencies"] {
-        for (dep, _) in table_dep_names(&dyn_toml, sec)? {
-            if dep.starts_with("fsci-") {
-                return Err(format!("frob-dyn must never depend on `{dep}` ([{sec}])"));
+    let crates_dir = workspace_root.join("crates");
+    for entry in
+        std::fs::read_dir(&crates_dir).map_err(|e| format!("read {}: {e}", crates_dir.display()))?
+    {
+        let entry = entry.map_err(|e| format!("read_dir entry: {e}"))?;
+        let name = entry.file_name();
+        if name == "frob-conformance" {
+            continue;
+        }
+        let manifest_path = entry.path().join("Cargo.toml");
+        if !manifest_path.is_file() {
+            continue;
+        }
+        let text = std::fs::read_to_string(&manifest_path)
+            .map_err(|e| format!("read {}: {e}", manifest_path.display()))?;
+        for sec in ["dependencies", "build-dependencies", "dev-dependencies"] {
+            for (dep, _) in manifest_section_deps(&text, sec)? {
+                if dep.starts_with("fsci-") {
+                    return Err(format!(
+                        "{} must never depend on `{dep}` ([{sec}])",
+                        manifest_path.display()
+                    ));
+                }
             }
         }
     }
@@ -791,6 +839,7 @@ mod tests {
     fn oracle_hygiene_rejects_candidate_regenerated_fixture() {
         let bad_script = "\
 #!/usr/bin/env bash
+# inputs: crates/frob-core/src/lib.rs target/debug/frob
 cargo run -p frob-core --example regen_fsci_fixture
 ";
         let err = check_capture_script_inputs(bad_script, "tools/oracle/capture_fsci_planted.sh")

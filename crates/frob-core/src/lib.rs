@@ -4,7 +4,7 @@
 //! (`id`), artifact-graph identifiers in the suite's text form (`graph_id`), canonical JSON
 //! serialization from typed terms (`canon`), evidence classes and the weakest-input-wins
 //! claim product (`evidence`), constant-`false` no-authorization flags (`auth`), raw-byte
-//! JSON admission (`json`), plain mission proof objects (`proof`), structured refusals and
+//! JSON admission (`json`), plain candidate carriers (`candidate`), plain mission proof objects (`proof`), structured refusals and
 //! the generated `RefusalCode` (`refusal`), strict registry readers (`registry`), closed SI
 //! quantities (`qty`), reference workload records and row-capacity rule (`perf`),
 //! build-embedded stack identities and the same-stack rule (`stack`), order-independent
@@ -18,6 +18,7 @@
 #![deny(unsafe_code)]
 
 pub mod auth;
+pub mod candidate;
 pub mod canon;
 pub mod contract;
 pub mod evidence;

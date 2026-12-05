@@ -26,6 +26,7 @@ Provide the shared, dependency-minimal vocabulary that must mean the same thing 
 - 32-byte `Blake3` digests (64 lower-case hexadecimal characters), opaque `CanonicalBytes` values (constructed solely by `canon::CanonWriter::finish` and `json::Admitted::into_canonical`), and typed identity newtypes (`DesignId`, `ModelId`, `SceneId`, `KernelId`, `PolicyId`, `EpisodeId`) prefixed `d:`, `m:`, `s:`, `k:`, `p:`, `e:`.
 - `ClaimProduct` values whose class, tier, determinism, scope, reality scope, condition set, and sorted inputs are computed solely by weakest-input-wins combination, carrying `NoAuthorization`.
 - Canonical JSON serializations of `NoAuthorization` (three `false` fields), `PacketAuthorization` (four `false` fields), and `Refusal` (omitting `detail` when absent).
+- Plain synthesis carrier `candidate::Candidate` (`DesignId`, `LaneId`, `CandidateLabel`, `Option<TrajectoryRef>`, `Vec<Sensitivity>`) with zero verdict or proof-reference fields/methods (`N25a-01`, `INV-AUGUR-11`).
 - Validated `RefusalRegistry` structures and deterministic Rust source output (`render_refusal_code_enum`) matching `src/refusal/code_gen.rs`.
 - Typed `registry::toml::Table` / `Fields` values and closed-set SI quantity wrappers (`qty`).
 - Plain mission proof objects (`proof` module: fifteen `ProofKind` variants, per-kind exact-number `ProofPayload`, `Establishes`, canonical `ExprDag`, `Support`, `ProofObject`, and deterministic D0 canonical bytes/digests) — class `"none: data only"` (`N25b-01`, `OPEN-AUGUR-6`, `ADR-WS-02`).

@@ -1167,3 +1167,20 @@ verdict = "falsifier-rejected"
 limits = ["Finite-state discrete-time Markov fixtures with label-equality relation R only (no continuous dynamics or physics).", "Evidence class is Tested for no violation on the 200 finite fixtures; proves nothing about physical transfer (covered by N25e-04 tray stage).", "No product proposer or bundle checker code (N25e-02 and N25e-03 are gated downstream beads)."]
 receipt = "blake3:00bb3da07b2a047eceb56c33021667364a8050b54d01c06114690ebab6fc5f8a"
 synthetic = true
+
+[[pilot]]
+id = "PILOT-C-33"
+mechanism = "clearance complexes (.fclear)"
+tier = "F"
+owner = "§19.11"
+bead = "N19b-25"
+work_package = "WP-53"
+milestone = "M3"
+gated_beads = ["BD-233", "N19b-26"]
+protocol = { path = "docs/pilots/clearance-complexes.md", blake3 = "blake3:f3c7e569f74c200fe90748ff3c56bc2a2535db460b7802b783168acfab2fd802", frozen = "2026-12-05", ledger_seq = "0001" }
+falsifier = "one false route (a witness through a configuration that collides) or one false impossibility (a cut where the four-times-finer brute-force search finds a collision-free path) on any fixture"
+ceiling = { statement = "the saving is bounded by the share of candidate designs that geometry alone excludes, which is unknown and is measured on the M3 design corpus; an application built on an incumbent planning library could build the same index; no multiplier is claimed", value = "none on speed", basis = "§19.11 and C-33: preflight geometric exclusion of colliding shapes claims no rollout speedup" }
+fallback = { ships = "the route-graph traversability check for a nominal footprint, labeled heuristic", tier = "S", kill_gate = "KILL-FCLEAR" }
+cost = { cpu_core_h = "16", gpu_h = "0", wall_h = "16", envelope = "E0" }
+tool = { name = "tools/pilots/clearance/clearance_pilot.py", pin = "N19b-25", site = "host" }
+status = "registered"

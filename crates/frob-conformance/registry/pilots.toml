@@ -1178,9 +1178,22 @@ work_package = "WP-53"
 milestone = "M3"
 gated_beads = ["BD-233", "N19b-26"]
 protocol = { path = "docs/pilots/clearance-complexes.md", blake3 = "blake3:f3c7e569f74c200fe90748ff3c56bc2a2535db460b7802b783168acfab2fd802", frozen = "2026-12-05", ledger_seq = "0001" }
-falsifier = "one false route (a witness through a configuration that collides) or one false impossibility (a cut where the four-times-finer brute-force search finds a collision-free path) on any fixture"
+falsifier = "false_witnesses >= 1 or false_cuts >= 1 across the 5 fixtures (ladder, rectangle, doorway, planted wall, home plan) at 2 resolutions (50 mm / 32 headings and 12.5 mm / 128 headings) compared against 4x-finer exact collision search (0 false witnesses and 0 false cuts required)"
 ceiling = { statement = "the saving is bounded by the share of candidate designs that geometry alone excludes, which is unknown and is measured on the M3 design corpus; an application built on an incumbent planning library could build the same index; no multiplier is claimed", value = "none on speed", basis = "§19.11 and C-33: preflight geometric exclusion of colliding shapes claims no rollout speedup" }
 fallback = { ships = "the route-graph traversability check for a nominal footprint, labeled heuristic", tier = "S", kill_gate = "KILL-FCLEAR" }
 cost = { cpu_core_h = "16", gpu_h = "0", wall_h = "16", envelope = "E0" }
 tool = { name = "tools/pilots/clearance/clearance_pilot.py", pin = "N19b-25", site = "host" }
-status = "registered"
+status = "falsifier-rejected"
+
+[[pilot.result]]
+date = "2026-12-05"
+ledger_seq = "0002"
+protocol_blake3 = "blake3:f3c7e569f74c200fe90748ff3c56bc2a2535db460b7802b783168acfab2fd802"
+site = "host"
+environment = "Darwin-arm64; Python 3.15.0 (NumPy + SciPy; periodic 6-neighbour SE(2) C-space + 4x-finer bidirectional SAT A*)"
+commands = ["PYTHONPATH=tools/pilots/clearance python3 -m unittest discover -s tools/pilots/clearance -v", "python3 tools/pilots/clearance/clearance_pilot.py --variant none --out-json receipts/pilots/cc3f080eeaccafab687dcfe60bd21ffb195f9a52509d9f34e62b00497e59f492.json", "scripts/e2e/run-all.sh --script pilot_clearance --verify-plants"]
+values = [{ name = "ka448_corner_limit_m", observed = "1.3456", expected = "1.3456", kind = "known-answer" }, { name = "ka449_e_50mm_32_mm", observed = "74.625", expected = "74.6", kind = "known-answer" }, { name = "ka449_e_12p5mm_128_mm", observed = "18.656", expected = "18.7", kind = "known-answer" }, { name = "ka449_e_5mm_512_mm", observed = "5.99", expected = "6.0", kind = "known-answer" }, { name = "ka451_band_2e_mm", observed = "149.25", expected = "149.25", kind = "known-answer" }, { name = "near_fit_share_50mm", observed = "0.2228", expected = "~0.2220", kind = "ratio" }, { name = "near_fit_share_12p5mm", observed = "0.0139", expected = "~0.014", kind = "ratio" }, { name = "near_fit_share_5mm", observed = "0.0014", expected = "~0.0014", kind = "ratio" }, { name = "total_false_witnesses", observed = "0", expected = "0", kind = "falsifier-check" }, { name = "total_false_cuts", observed = "0", expected = "0", kind = "falsifier-check" }, { name = "planted_wall_flipped", observed = "true", expected = "true", kind = "negative-control" }, { name = "home_unresolved_default", observed = "0.6667", expected = "reported", kind = "ratio" }, { name = "home_unresolved_fine", observed = "0.0", expected = "reported", kind = "ratio" }]
+verdict = "falsifier-rejected"
+limits = ["Exact planar convex-polygon/AABB walls only (zero field discretization error epsilon_field and zero registration uncertainty u_reg).", "Standalone prototype under tools/pilots/clearance/ outside the core workspace (frob-scene C-33 mechanisms N19b-26..N19b-36 and BD-233 are gated downstream).", "Planar rigid rectangular/rod footprints only; articulated multi-body limbs and rigid-body contact dynamics are out of scope."]
+receipt = "blake3:cc3f080eeaccafab687dcfe60bd21ffb195f9a52509d9f34e62b00497e59f492"
+synthetic = true

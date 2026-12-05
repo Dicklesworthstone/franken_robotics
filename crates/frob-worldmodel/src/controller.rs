@@ -5,8 +5,15 @@
 //! — ring capacity comes strictly from `FrameWindowSpec::num_frames`.
 
 use std::fmt;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::PathBuf;
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver};
+use std::time::{Duration, Instant};
 
+use frob_core::canon::CanonWriter;
+use frob_core::json::{Limits, admit};
 use frob_weights::domain_hash_hex;
 use frob_weights::xray::DenseLayer;
 
@@ -942,6 +949,396 @@ impl GymEnvironment for KinematicBicycleGym {
 
     fn min_obstacle_clearance_m(&self) -> f64 {
         self.min_clearance_observed_m
+    }
+}
+
+/// Configuration for a persistent headless WebGL2 / FrankenThreeD gym visual renderer subprocess
+/// speaking newline-delimited JSON (`frob.wm.gym_render/1`) over stdin/stdout.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VisualRendererConfig {
+    /// Fixed-allowlist launcher binary (`"node"`).
+    pub program: String,
+    /// Arguments passed to the launcher (e.g. `[capture.mjs, "serve-gym", browser, w, h]`).
+    pub args: Vec<String>,
+    /// Capture frame width in pixels.
+    pub width: u32,
+    /// Capture frame height in pixels.
+    pub height: u32,
+    /// Browser family (`"chromium"` or `"firefox"`).
+    pub browser: String,
+    /// Startup handshake deadline in milliseconds.
+    pub startup_timeout_ms: u64,
+    /// Per-tick render/capture deadline in milliseconds.
+    pub tick_timeout_ms: u64,
+}
+
+impl VisualRendererConfig {
+    /// Build a configuration targeting `tools/wm_render/capture.mjs serve-gym`.
+    #[must_use]
+    pub fn for_capture_mjs(
+        capture_script: impl Into<PathBuf>,
+        browser: impl Into<String>,
+        width: u32,
+        height: u32,
+    ) -> Self {
+        let browser = browser.into();
+        let w = width.max(16);
+        let h = height.max(16);
+        let script = capture_script.into();
+        Self {
+            program: "node".to_owned(),
+            args: vec![
+                script.to_string_lossy().into_owned(),
+                "serve-gym".to_owned(),
+                browser.clone(),
+                w.to_string(),
+                h.to_string(),
+            ],
+            width: w,
+            height: h,
+            browser,
+            startup_timeout_ms: 15_000,
+            tick_timeout_ms: 5_000,
+        }
+    }
+}
+
+/// Persistent closed-loop visual simulator backing [`GymEnvironment`]: renders each robot pose
+/// through headless WebGL2 (`capture.mjs serve-gym`), pools real framebuffer pixels into the
+/// controller observation vector, and steps the physical Ackermann plant.
+pub struct SubprocessVisualGym {
+    pub plant: KinematicBicycleGym,
+    pub renderer: String,
+    pub browser: String,
+    pub shader_hash: String,
+    pub last_frame_digest: Option<String>,
+    child: Child,
+    stdin: Option<ChildStdin>,
+    lines_rx: Receiver<Result<String, WorldModelError>>,
+    tick_timeout_ms: u64,
+}
+
+impl fmt::Debug for SubprocessVisualGym {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SubprocessVisualGym")
+            .field("plant", &self.plant)
+            .field("renderer", &self.renderer)
+            .field("browser", &self.browser)
+            .field("shader_hash", &self.shader_hash)
+            .field("last_frame_digest", &self.last_frame_digest)
+            .finish()
+    }
+}
+
+impl Drop for SubprocessVisualGym {
+    fn drop(&mut self) {
+        if let Some(mut stdin) = self.stdin.take() {
+            let _ = stdin.write_all(b"{\"cmd\":\"quit\"}\n");
+            let _ = stdin.flush();
+        }
+        let deadline = Instant::now() + Duration::from_millis(500);
+        loop {
+            match self.child.try_wait() {
+                Ok(Some(_)) => return,
+                Ok(None) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                _ => {
+                    let _ = self.child.kill();
+                    let _ = self.child.wait();
+                    return;
+                }
+            }
+        }
+    }
+}
+
+fn recv_line_before(
+    rx: &Receiver<Result<String, WorldModelError>>,
+    timeout_ms: u64,
+    phase: &str,
+) -> Result<String, WorldModelError> {
+    match rx.recv_timeout(Duration::from_millis(timeout_ms.max(50))) {
+        Ok(res) => res,
+        Err(_) => Err(WorldModelError::WorkerFault {
+            detail: format!("visual gym subprocess stalled during {phase} past {timeout_ms} ms"),
+        }),
+    }
+}
+
+impl SubprocessVisualGym {
+    /// Spawn a persistent visual renderer subprocess around `plant` and complete the
+    /// `frob.wm.gym_render/1` ready handshake before running any rollout ticks.
+    pub fn spawn(
+        plant: KinematicBicycleGym,
+        cfg: &VisualRendererConfig,
+    ) -> Result<Self, WorldModelError> {
+        let mut cmd = match cfg.program.as_str() {
+            "node" => Command::new("node"),
+            "python3" => Command::new("python3"),
+            other => {
+                return Err(WorldModelError::WorkerFault {
+                    detail: format!(
+                        "visual gym renderer executable `{other}` is not in allowlist (`node`, `python3`)"
+                    ),
+                });
+            }
+        };
+        if cfg.args.is_empty() {
+            return Err(WorldModelError::WorkerFault {
+                detail: "VisualRendererConfig requires script path in args".to_owned(),
+            });
+        }
+        let mut child = cmd
+            .args(&cfg.args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| WorldModelError::WorkerFault {
+                detail: format!("failed to spawn visual gym renderer `{}`: {e}", cfg.program),
+            })?;
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| WorldModelError::WorkerFault {
+                detail: "visual gym renderer failed to attach stdin".to_owned(),
+            })?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| WorldModelError::WorkerFault {
+                detail: "visual gym renderer failed to attach stdout".to_owned(),
+            })?;
+        if let Some(stderr) = child.stderr.take() {
+            // Drain bounded stderr concurrently so subprocess logs cannot block on pipe full.
+            std::thread::spawn(move || {
+                let mut sink = [0u8; 4096];
+                let mut limited = stderr.take(256 * 1024);
+                while let Ok(n) = limited.read(&mut sink) {
+                    if n == 0 {
+                        break;
+                    }
+                }
+            });
+        }
+
+        let (tx, lines_rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut reader = BufReader::new(stdout);
+            loop {
+                let mut line = String::new();
+                match reader.read_line(&mut line) {
+                    Ok(0) => {
+                        let _ = tx.send(Err(WorldModelError::WorkerFault {
+                            detail: "visual gym renderer exited unexpectedly (EOF)".to_owned(),
+                        }));
+                        break;
+                    }
+                    Ok(_) => {
+                        if line.len() > 4 * 1024 * 1024 {
+                            let _ = tx.send(Err(WorldModelError::WorkerFault {
+                                detail: "visual gym renderer response line exceeds 4 MiB cap"
+                                    .to_owned(),
+                            }));
+                            break;
+                        }
+                        if tx.send(Ok(line)).is_err() {
+                            break;
+                        }
+                    }
+                    Err(e) => {
+                        let _ = tx.send(Err(WorldModelError::WorkerFault {
+                            detail: format!("visual gym renderer stdout read error: {e}"),
+                        }));
+                        break;
+                    }
+                }
+            }
+        });
+
+        let ready_line = match recv_line_before(&lines_rx, cfg.startup_timeout_ms, "startup") {
+            Ok(line) => line,
+            Err(err) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(err);
+            }
+        };
+        let admitted = admit(ready_line.trim().as_bytes(), &Limits::default()).map_err(|e| {
+            WorldModelError::WorkerFault {
+                detail: format!("malformed visual gym startup JSON: {e}"),
+            }
+        })?;
+        let root = admitted.value();
+        if root.get("ready").and_then(|v| v.as_bool()) != Some(true) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(WorldModelError::WorkerFault {
+                detail: "visual gym subprocess did not emit ready=true handshake".to_owned(),
+            });
+        }
+        let renderer = root
+            .get("renderer")
+            .and_then(|v| v.as_str())
+            .unwrap_or("webgl2-plain")
+            .to_owned();
+        let browser = root
+            .get("browser")
+            .and_then(|v| v.as_str())
+            .unwrap_or(&cfg.browser)
+            .to_owned();
+        let shader_hash = root
+            .get("shader_hash")
+            .and_then(|v| v.as_str())
+            .unwrap_or("unknown")
+            .to_owned();
+
+        Ok(Self {
+            plant,
+            renderer,
+            browser,
+            shader_hash,
+            last_frame_digest: None,
+            child,
+            stdin: Some(stdin),
+            lines_rx,
+            tick_timeout_ms: cfg.tick_timeout_ms,
+        })
+    }
+}
+
+impl GymEnvironment for SubprocessVisualGym {
+    fn pose(&self) -> GymPose {
+        self.plant.pose()
+    }
+
+    fn observe(&mut self, feat_dim: usize) -> Result<Vec<f64>, WorldModelError> {
+        if feat_dim == 0 {
+            return Err(WorldModelError::WorkerFault {
+                detail: "visual gym observe feat_dim must be >= 1".to_owned(),
+            });
+        }
+        let pose = self.plant.pose();
+        let mut writer = CanonWriter::new();
+        writer
+            .value()
+            .and_then(|v| {
+                v.object(|o| {
+                    o.str("cmd", "render")?;
+                    o.object("factors", |fo| {
+                        fo.f64_shortest("fog_density", 0.005)?;
+                        fo.f64_shortest("sun_elevation", 35.0)?;
+                        Ok(())
+                    })?;
+                    o.int53("feat_dim", feat_dim as i64)?;
+                    o.object("pose", |po| {
+                        po.array("actors", |aa| {
+                            for obs in &self.plant.obstacles {
+                                aa.push_object(|ao| {
+                                    ao.str("kind", "car")?;
+                                    ao.f64_shortest("radius_m", obs.radius_m)?;
+                                    ao.f64_shortest("x_m", obs.x_m)?;
+                                    ao.f64_shortest("y_m", obs.y_m)?;
+                                    Ok(())
+                                })?;
+                            }
+                            Ok(())
+                        })?;
+                        po.f64_shortest("x_m", pose.x_m)?;
+                        po.f64_shortest("y_m", pose.y_m)?;
+                        po.f64_shortest("yaw_rad", pose.yaw_rad)?;
+                        Ok(())
+                    })?;
+                    Ok(())
+                })
+            })
+            .map_err(|e| WorldModelError::WorkerFault {
+                detail: format!("failed encoding visual gym render request: {e}"),
+            })?;
+        let req = writer.finish().map_err(|e| WorldModelError::WorkerFault {
+            detail: format!("failed finalizing visual gym render request: {e}"),
+        })?;
+
+        let stdin = self
+            .stdin
+            .as_mut()
+            .ok_or_else(|| WorldModelError::WorkerFault {
+                detail: "visual gym stdin already closed".to_owned(),
+            })?;
+        stdin
+            .write_all(req.as_bytes())
+            .and_then(|()| stdin.write_all(b"\n"))
+            .and_then(|()| stdin.flush())
+            .map_err(|e| WorldModelError::WorkerFault {
+                detail: format!("failed writing visual gym render command: {e}"),
+            })?;
+
+        let resp_line = recv_line_before(&self.lines_rx, self.tick_timeout_ms, "tick-render")?;
+        let admitted = admit(resp_line.trim().as_bytes(), &Limits::default()).map_err(|e| {
+            WorldModelError::WorkerFault {
+                detail: format!("malformed visual gym tick response JSON: {e}"),
+            }
+        })?;
+        let root = admitted.value();
+        if root.get("ok").and_then(|v| v.as_bool()) != Some(true) {
+            let err_msg = root
+                .get("error")
+                .and_then(|v| v.as_str())
+                .unwrap_or("renderer returned ok=false");
+            return Err(WorldModelError::WorkerFault {
+                detail: format!("visual gym renderer rejected tick: {err_msg}"),
+            });
+        }
+        if let Some(digest) = root.get("frame_digest").and_then(|v| v.as_str()) {
+            self.last_frame_digest = Some(digest.to_owned());
+        }
+        let arr = root
+            .get("features")
+            .and_then(|v| v.as_array())
+            .ok_or_else(|| WorldModelError::WorkerFault {
+                detail: "visual gym tick response missing `features` array".to_owned(),
+            })?;
+        let mut feats = Vec::with_capacity(feat_dim);
+        for item in arr {
+            let val = item
+                .as_f64_lexeme()
+                .map_err(|e| WorldModelError::WorkerFault {
+                    detail: format!("invalid visual gym feature scalar: {e}"),
+                })?
+                .1;
+            if !val.is_finite() {
+                return Err(WorldModelError::WorkerFault {
+                    detail: "visual gym renderer returned non-finite feature scalar".to_owned(),
+                });
+            }
+            feats.push(val);
+        }
+        if feats.len() != feat_dim {
+            return Err(WorldModelError::WorkerFault {
+                detail: format!(
+                    "visual gym returned {} features, expected {feat_dim}",
+                    feats.len()
+                ),
+            });
+        }
+        Ok(feats)
+    }
+
+    fn baseline_command(&self) -> VehicleActionCmd {
+        self.plant.baseline_command()
+    }
+
+    fn step_plant(&mut self, cmd: &VehicleActionCmd, dt_s: f64) -> Result<(), WorldModelError> {
+        self.plant.step_plant(cmd, dt_s)
+    }
+
+    fn has_collided(&self) -> bool {
+        self.plant.has_collided()
+    }
+
+    fn min_obstacle_clearance_m(&self) -> f64 {
+        self.plant.min_obstacle_clearance_m()
     }
 }
 
@@ -1901,5 +2298,160 @@ mod tests {
 
         let rep = ctrl.run_gym_rollout(&mut env, &kin, 0.85, 10, 0.1).unwrap();
         assert!(rep.collision_occurred);
+    }
+
+    #[test]
+    fn subprocess_visual_gym_streams_observations_and_refuses_corrupt_frames() {
+        use std::{env, fs};
+
+        use frob_weights::linalg::Matrix;
+        use frob_weights::xray::Activation;
+
+        let root = env::temp_dir().join(format!("frob-visual-gym-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let mock_py = root.join("mock_serve_gym.py");
+        fs::write(
+            &mock_py,
+            r#"import json, math, sys
+sys.stdout.write(json.dumps({"ready": True, "renderer": "webgl2-mock", "browser": "test-chromium", "shader_hash": "sha256:00"}) + "\n")
+sys.stdout.flush()
+for raw in sys.stdin:
+    line = raw.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    if msg.get("cmd") == "quit":
+        sys.stdout.write(json.dumps({"ok": True, "quit": True}) + "\n")
+        sys.stdout.flush()
+        break
+    dim = int(msg.get("feat_dim", 6))
+    pose = msg.get("pose") or {}
+    x = float(pose.get("x_m", 0.0))
+    y = float(pose.get("y_m", 0.0))
+    feats = [math.sin(0.1 * x + i) * 0.25 + 0.5 + 0.05 * y for i in range(dim)]
+    sys.stdout.write(json.dumps({"ok": True, "frame_digest": "deadbeef", "features": feats}) + "\n")
+    sys.stdout.flush()
+"#,
+        )
+        .unwrap();
+
+        let kin = VehicleKinematics::zoo_ackermann();
+        let plant = KinematicBicycleGym::new(
+            GymPose {
+                x_m: 0.0,
+                y_m: 0.25,
+                yaw_rad: -0.05,
+                speed_mps: 3.0,
+                t_s: 0.0,
+            },
+            kin,
+            0.85,
+            3.5,
+            4.5,
+            vec![GymObstacle {
+                x_m: 25.0,
+                y_m: 1.5,
+                radius_m: 0.8,
+            }],
+        )
+        .unwrap();
+        let cfg = VisualRendererConfig {
+            program: "python3".to_owned(),
+            args: vec![mock_py.to_string_lossy().into_owned()],
+            width: 160,
+            height: 120,
+            browser: "chromium".to_owned(),
+            startup_timeout_ms: 10_000,
+            tick_timeout_ms: 5_000,
+        };
+        let mut env = SubprocessVisualGym::spawn(plant, &cfg).unwrap();
+        assert_eq!(env.renderer, "webgl2-mock");
+
+        let spec = FrameWindowSpec {
+            num_frames: 4,
+            fps_num: 10,
+            fps_den: 1,
+            width: 32,
+            height: 32,
+            pad_policy: PadPolicy::RepeatFirst,
+        };
+        let head = DenseLayer {
+            name: "head".to_owned(),
+            weight: Matrix::from_vec(3, 6, vec![0.02; 18]).unwrap(),
+            bias: vec![0.0; 3],
+            activation: Activation::Linear,
+        };
+        let mut ctrl = WorldModelController::new(
+            "wm:mock".to_owned(),
+            "w:head".to_owned(),
+            spec,
+            1,
+            head,
+            ShieldLimits::default(),
+        )
+        .unwrap();
+        let rep = ctrl.run_gym_rollout(&mut env, &kin, 0.85, 8, 0.1).unwrap();
+        assert_eq!(rep.rollout.ticks_completed, 8);
+        assert_eq!(env.last_frame_digest.as_deref(), Some("deadbeef"));
+        assert!(rep.physics_score.is_physically_lawful(1e-6));
+        assert!(!rep.collision_occurred);
+        assert!(rep.poses.last().unwrap().x_m > 2.0);
+        drop(env);
+
+        // Bad renderer returning ok=false must refuse with WorkerFault instead of falling back.
+        let bad_py = root.join("bad_serve_gym.py");
+        fs::write(
+            &bad_py,
+            r#"import json, sys
+sys.stdout.write(json.dumps({"ready": True, "renderer": "webgl2-mock"}) + "\n")
+sys.stdout.flush()
+for raw in sys.stdin:
+    line = raw.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    if msg.get("cmd") == "quit":
+        break
+    sys.stdout.write(json.dumps({"ok": False, "error": "injected frame fault"}) + "\n")
+    sys.stdout.flush()
+"#,
+        )
+        .unwrap();
+        let plant_bad = KinematicBicycleGym::new(
+            GymPose {
+                x_m: 0.0,
+                y_m: 0.0,
+                yaw_rad: 0.0,
+                speed_mps: 3.0,
+                t_s: 0.0,
+            },
+            kin,
+            0.85,
+            3.5,
+            4.0,
+            vec![],
+        )
+        .unwrap();
+        let mut bad_env = SubprocessVisualGym::spawn(
+            plant_bad,
+            &VisualRendererConfig {
+                program: "python3".to_owned(),
+                args: vec![bad_py.to_string_lossy().into_owned()],
+                width: 160,
+                height: 120,
+                browser: "chromium".to_owned(),
+                startup_timeout_ms: 10_000,
+                tick_timeout_ms: 5_000,
+            },
+        )
+        .unwrap();
+        let err = bad_env.observe(6).unwrap_err();
+        assert!(
+            matches!(err, WorldModelError::WorkerFault { .. }),
+            "expected WorkerFault, got {err:?}"
+        );
+        drop(bad_env);
+        let _ = fs::remove_dir_all(&root);
     }
 }

@@ -11,7 +11,12 @@
     "task": {"type": "string", "minLength": 1},
     "arm": {"type": "string", "minLength": 1},
     "ticks": {"type": "integer", "x-frob-int-type": "int53", "minimum": 1, "default": 100},
-    "seed": {"type": "string", "pattern": "^(0|[1-9][0-9]{0,19})$", "x-frob-int-type": "u64str", "default": "0"}
+    "seed": {"type": "string", "pattern": "^(0|[1-9][0-9]{0,19})$", "x-frob-int-type": "u64str", "default": "0"},
+    "target_speed_mps": {"type": "number", "minimum": 0},
+    "render": {"type": "boolean", "default": false},
+    "render_browser": {"type": "string", "enum": ["chromium", "firefox"], "default": "chromium"},
+    "render_width": {"type": "integer", "x-frob-int-type": "int53", "minimum": 16, "maximum": 1920, "default": 160},
+    "render_height": {"type": "integer", "x-frob-int-type": "int53", "minimum": 16, "maximum": 1080, "default": 120}
   },
   "additionalProperties": false,
   "examples": [{"model": "wm:0000000000000000000000000000000000000000000000000000000000000000", "head": "head.safetensors", "design": "ackermann-a", "ticks": 100}]

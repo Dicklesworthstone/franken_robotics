@@ -6,8 +6,11 @@
  * and emits exact frob.wm.rawframe/1 files + renderer identity + reproducibility metadata.
  */
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import readline from 'node:readline';
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 
@@ -196,6 +199,116 @@ export async function runCapture({
   return { firstFrameDigest, clipsCount: clipsOut.length, poseIdentityOk, meta: sess.meta };
 }
 
+export function poolRgbaFeatures(rgbaBytes, featDim) {
+  const dim = Math.max(1, Number(featDim) | 0);
+  const sums = new Float64Array(dim);
+  const counts = new Uint32Array(dim);
+  const pixelCount = Math.floor(rgbaBytes.length / 4);
+  for (let p = 0; p < pixelCount; p++) {
+    const base = p * 4;
+    for (let c = 0; c < 3; c++) {
+      const slot = (p * 3 + c) % dim;
+      sums[slot] += rgbaBytes[base + c] / 255.0;
+      counts[slot] += 1;
+    }
+  }
+  const out = new Array(dim);
+  for (let i = 0; i < dim; i++) {
+    out[i] = counts[i] > 0 ? sums[i] / counts[i] : 0.0;
+  }
+  return out;
+}
+
+export async function runServeGym({
+  browserName = 'chromium',
+  width = 160,
+  height = 120,
+}) {
+  const w = Math.max(16, Number(width) | 0);
+  const h = Math.max(16, Number(height) | 0);
+  const shHash = shaderHash();
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'frob-serve-gym-'));
+  const htmlPath = path.join(workDir, 'scene.html');
+  fs.writeFileSync(htmlPath, buildSceneHtml({ width: w, height: h }));
+
+  const sess = await launch(browserName, { runnerMode: 'off' });
+  try {
+    await sess.open(pathToFileURL(htmlPath).href);
+    assert.equal(sess.requestLog().length, 0, 'serve-gym scene load must make zero network requests');
+    assert.equal(sess.consoleErrors().length, 0, 'serve-gym scene load must emit zero console errors');
+    process.stdout.write(
+      `${JSON.stringify({
+        ready: true,
+        schema: 'frob.wm.gym_render/1',
+        renderer: 'webgl2-plain',
+        browser: `${sess.meta.browser}-${sess.meta.version}`,
+        rasterizer: sess.meta.rasterizer,
+        shader_hash: shHash,
+        width: w,
+        height: h,
+      })}\n`
+    );
+
+    const rl = readline.createInterface({
+      input: process.stdin,
+      crlfDelay: Infinity,
+    });
+    for await (const rawLine of rl) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      let msg;
+      try {
+        msg = JSON.parse(line);
+      } catch (err) {
+        process.stdout.write(
+          `${JSON.stringify({ ok: false, error: `malformed JSON command: ${err.message}` })}\n`
+        );
+        process.exitCode = 1;
+        break;
+      }
+      if (msg.cmd === 'quit') {
+        process.stdout.write(`${JSON.stringify({ ok: true, quit: true })}\n`);
+        break;
+      }
+      if (msg.cmd !== 'render') {
+        process.stdout.write(
+          `${JSON.stringify({ ok: false, error: `unsupported cmd: ${msg.cmd}` })}\n`
+        );
+        continue;
+      }
+      const pose = msg.pose || {};
+      const factors = msg.factors || {};
+      const featDim = Number(msg.feat_dim || 16);
+      await sess.evaluate(
+        `window.__frobWmScene.renderState(${JSON.stringify(pose)}, ${JSON.stringify(factors)})`
+      );
+      const rgba = await sess.pixels({ x: 0, y: 0, width: w, height: h });
+      if (sess.requestLog().length !== 0) {
+        throw new Error('serve-gym attempted network request during tick');
+      }
+      if (sess.consoleErrors().length !== 0) {
+        throw new Error(`serve-gym console error: ${sess.consoleErrors()[0]}`);
+      }
+      const frameDigest = createHash('sha256').update(rgba).digest('hex');
+      const features = poolRgbaFeatures(rgba, featDim);
+      const resp = {
+        ok: true,
+        width: w,
+        height: h,
+        frame_digest: frameDigest,
+        features,
+      };
+      if (msg.include_rgba === true) {
+        resp.rgba_b64 = Buffer.from(rgba).toString('base64');
+      }
+      process.stdout.write(`${JSON.stringify(resp)}\n`);
+    }
+  } finally {
+    await sess.close();
+    fs.rmSync(workDir, { recursive: true, force: true });
+  }
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname)) {
   const args = process.argv.slice(2);
   const cmd = args[0];
@@ -217,8 +330,14 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(im
       browserName: args[3] || 'chromium',
     });
     console.log(out.digest);
+  } else if (cmd === 'serve-gym') {
+    await runServeGym({
+      browserName: args[1] || 'chromium',
+      width: Number(args[2] || 160),
+      height: Number(args[3] || 120),
+    });
   } else {
-    console.error('usage: capture.mjs <capture-plain <plan.json> <assets.toml> <frames_dir> <work_dir> [browser] | rerender-base <plan.json> [work_dir] [browser]>');
+    console.error('usage: capture.mjs <capture-plain <plan.json> <assets.toml> <frames_dir> <work_dir> [browser] | rerender-base <plan.json> [work_dir] [browser] | serve-gym [browser] [width] [height]>');
     process.exit(2);
   }
 }

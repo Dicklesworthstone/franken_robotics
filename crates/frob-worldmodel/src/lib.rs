@@ -35,7 +35,7 @@ pub use backend::{
 };
 pub use controller::{
     GymEnvironment, GymObstacle, GymPose, GymRolloutReport, KinematicBicycleGym, RolloutReport,
-    ShieldLimits, WorldModelController,
+    ShieldLimits, SubprocessVisualGym, VisualRendererConfig, WorldModelController,
 };
 pub use export::{
     ExportDoorOptions, ExportPilotSummary, ExportedAuditBundle, PartnerAuditBundleInput,

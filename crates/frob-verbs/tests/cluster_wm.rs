@@ -1699,6 +1699,58 @@ fn wm_rollout_bias_export_uwm02_controls_and_strict_validation() {
             .get("result")
             .and_then(|r| r.get("command_stream_digest")),
     );
+    let r_nb = env_no_bias.tree().get("result").unwrap();
+    assert_eq!(
+        r_nb.get("design_profile").and_then(Tree::as_str),
+        Some("zoo-ackermann")
+    );
+    assert_eq!(
+        r_nb.get("renderer").and_then(Tree::as_str),
+        Some("kinematic-gym")
+    );
+    assert_eq!(
+        r_nb.get("physically_lawful").and_then(Tree::as_bool),
+        Some(true)
+    );
+    assert_eq!(
+        r_nb.get("collision_occurred").and_then(Tree::as_bool),
+        Some(false)
+    );
+    assert!(
+        r_nb.get("final_x_m")
+            .and_then(Tree::as_f64)
+            .is_some_and(|x| x > 1.0),
+        "expected closed-loop forward travel: {}",
+        env_no_bias.as_str()
+    );
+
+    let env_passenger = exec(
+        "wm.rollout",
+        Tree::Obj(vec![
+            ("model".into(), Tree::Str("nexar-1b".into())),
+            (
+                "head".into(),
+                Tree::Str(zero_head_path.to_string_lossy().into_owned()),
+            ),
+            ("design".into(), Tree::Str("passenger-car".into())),
+            ("ticks".into(), Tree::Num("8".into())),
+            ("idempotency_key".into(), Tree::Str("wmr-pc-1".into())),
+        ]),
+    );
+    assert_eq!(
+        env_passenger.exit().code(),
+        0,
+        "got: {}",
+        env_passenger.as_str()
+    );
+    assert_eq!(
+        env_passenger
+            .tree()
+            .get("result")
+            .and_then(|r| r.get("design_profile"))
+            .and_then(Tree::as_str),
+        Some("passenger-car")
+    );
 
     // Mismatched head.bias length refuses FROB-REF-802, and excessive ticks refuse FROB-REF-802.
     let bad_bias_path = tmp.join("bad_bias.safetensors");

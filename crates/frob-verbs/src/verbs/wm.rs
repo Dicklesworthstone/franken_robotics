@@ -25,7 +25,8 @@ use frob_weights::safetensors::SafeTensorsArchive;
 use frob_weights::xray::{Activation, DenseLayer};
 use frob_worldmodel::causal::run_causal_probe_with_controls;
 use frob_worldmodel::controller::{
-    MAX_ROLLOUT_TICKS, ShieldLimits, WorldModelController, evaluate_dream_vs_referee,
+    GymObstacle, GymPose, KinematicBicycleGym, MAX_ROLLOUT_TICKS, ShieldLimits,
+    SubprocessVisualGym, VisualRendererConfig, WorldModelController, evaluate_dream_vs_referee,
 };
 use frob_worldmodel::domain_gap::{brier_and_ece, evaluate_domain_gap, spatial_token_mmd2};
 use frob_worldmodel::refine::{HeadRefineRequest, run_decode_check, run_head_refine};
@@ -330,12 +331,16 @@ fn opt_finite_f64(node: &Tree, field: &str, default: f64) -> Result<f64, Handler
     }
 }
 
-fn resolve_worker_script(expected_script_blake3: Option<&str>) -> Result<PathBuf, HandlerFault> {
-    let candidate = if let Some(override_path) = env::var_os("FROB_WM_WORKER_SCRIPT") {
+fn resolve_workspace_file(
+    env_override_var: &str,
+    rel_path: &str,
+    description: &str,
+) -> Result<PathBuf, HandlerFault> {
+    let candidate = if let Some(override_path) = env::var_os(env_override_var) {
         let p = PathBuf::from(override_path);
         if p.is_file() { Some(p) } else { None }
     } else {
-        let rel = Path::new("scripts/workers/nexar_wm_worker.py");
+        let rel = Path::new(rel_path);
         if rel.is_file() {
             Some(rel.to_path_buf())
         } else if let Ok(cwd) = env::current_dir()
@@ -353,11 +358,19 @@ fn resolve_worker_script(expected_script_blake3: Option<&str>) -> Result<PathBuf
             }
         }
     };
-    let script_path = candidate.ok_or_else(|| {
+    candidate.ok_or_else(|| {
         wm_fault(WorldModelError::WorkerFault {
-            detail: "scripts/workers/nexar_wm_worker.py not found in workspace".to_owned(),
+            detail: format!("{description} (`{rel_path}`) not found in workspace"),
         })
-    })?;
+    })
+}
+
+fn resolve_worker_script(expected_script_blake3: Option<&str>) -> Result<PathBuf, HandlerFault> {
+    let script_path = resolve_workspace_file(
+        "FROB_WM_WORKER_SCRIPT",
+        "scripts/workers/nexar_wm_worker.py",
+        "worker script",
+    )?;
     if let Some(expected_raw) = expected_script_blake3
         && !expected_raw.is_empty()
     {
@@ -3970,6 +3983,43 @@ fn rollout(
             None,
         )
     };
+    let design = req
+        .args
+        .get("design")
+        .and_then(Tree::as_str)
+        .ok_or_else(|| bad_arg("design", "missing design"))?;
+    let (design_profile, kinematics) = if design.contains("ackermann") || design.contains("zoo") {
+        ("zoo-ackermann", VehicleKinematics::zoo_ackermann())
+    } else {
+        ("passenger-car", VehicleKinematics::passenger_car())
+    };
+    let target_speed_mps = match req.args.get("target_speed_mps") {
+        None => 10.0_f64,
+        Some(node) => node
+            .as_f64()
+            .filter(|v| v.is_finite() && *v >= 0.0)
+            .ok_or_else(|| bad_arg("target_speed_mps", "expected finite non-negative speed"))?,
+    };
+    let use_visual_renderer = req.args.get("render").and_then(Tree::as_bool) == Some(true)
+        || env::var("FROB_WM_RENDER_BACKEND").ok().as_deref() == Some("webgl2");
+    let render_browser = req
+        .args
+        .get("render_browser")
+        .and_then(Tree::as_str)
+        .unwrap_or("chromium");
+    let render_width = req
+        .args
+        .get("render_width")
+        .and_then(Tree::as_int53)
+        .and_then(|v| u32::try_from(v).ok())
+        .unwrap_or(160);
+    let render_height = req
+        .args
+        .get("render_height")
+        .and_then(Tree::as_int53)
+        .and_then(|v| u32::try_from(v).ok())
+        .unwrap_or(120);
+
     let mut ctrl = WorldModelController::new(
         model_id,
         head_weight_id,
@@ -3982,25 +4032,102 @@ fn rollout(
     if let Some((backend, taps)) = attached_backend {
         ctrl = ctrl.with_backend(backend, taps, seed);
     }
-    let rep = ctrl.run_rollout(ticks, seed, 0.1).map_err(wm_fault)?;
+
+    let seed_lat = if seed == 0 {
+        0.0
+    } else {
+        (((seed % 9) as i64) - 4) as f64 * 0.05
+    };
+    let mu = 0.85_f64;
+    let plant = KinematicBicycleGym::new(
+        GymPose {
+            x_m: 0.0,
+            y_m: seed_lat,
+            yaw_rad: -0.02 * seed_lat,
+            speed_mps: target_speed_mps.clamp(2.0, 4.0),
+            t_s: 0.0,
+        },
+        kinematics,
+        mu,
+        3.5,
+        target_speed_mps,
+        vec![GymObstacle {
+            x_m: 35.0,
+            y_m: 1.5,
+            radius_m: 0.8,
+        }],
+    )
+    .map_err(wm_fault)?;
+
+    let (gym_rep, renderer_tag) = if use_visual_renderer {
+        let capture_script = resolve_workspace_file(
+            "FROB_WM_RENDER_SCRIPT",
+            "tools/wm_render/capture.mjs",
+            "WebGL2 gym render driver",
+        )?;
+        let cfg = VisualRendererConfig::for_capture_mjs(
+            capture_script,
+            render_browser,
+            render_width,
+            render_height,
+        );
+        let mut visual_env = SubprocessVisualGym::spawn(plant, &cfg).map_err(wm_fault)?;
+        let renderer = visual_env.renderer.clone();
+        let rep = ctrl
+            .run_gym_rollout(&mut visual_env, &kinematics, mu, ticks, 0.1)
+            .map_err(wm_fault)?;
+        (rep, renderer)
+    } else {
+        let mut sim_env = plant;
+        let rep = ctrl
+            .run_gym_rollout(&mut sim_env, &kinematics, mu, ticks, 0.1)
+            .map_err(wm_fault)?;
+        (rep, "kinematic-gym".to_owned())
+    };
+    let final_pose = gym_rep.poses.last().copied().unwrap_or(GymPose {
+        x_m: 0.0,
+        y_m: 0.0,
+        yaw_rad: 0.0,
+        speed_mps: gym_rep.rollout.final_speed_mps,
+        t_s: 0.0,
+    });
+    let physically_lawful = gym_rep.physics_score.is_physically_lawful(1e-6);
 
     let body = object([
-        ("model", Tree::Str(rep.model_id)),
-        ("controller_id", Tree::Str(rep.controller_id)),
-        ("head_weight_id", Tree::Str(rep.head_weight_id)),
+        ("model", Tree::Str(gym_rep.rollout.model_id)),
+        ("controller_id", Tree::Str(gym_rep.rollout.controller_id)),
+        ("head_weight_id", Tree::Str(gym_rep.rollout.head_weight_id)),
         (
             "ticks_completed",
-            Tree::Num(rep.ticks_completed.to_string()),
+            Tree::Num(gym_rep.rollout.ticks_completed.to_string()),
         ),
         (
             "shield_interventions",
-            Tree::Num(rep.shield_interventions.to_string()),
+            Tree::Num(gym_rep.rollout.shield_interventions.to_string()),
         ),
         (
             "command_stream_digest",
-            Tree::Str(rep.command_stream_digest),
+            Tree::Str(gym_rep.rollout.command_stream_digest),
         ),
-        ("final_speed_mps", num_f64(rep.final_speed_mps)?),
+        ("final_speed_mps", num_f64(gym_rep.rollout.final_speed_mps)?),
+        ("final_x_m", num_f64(final_pose.x_m)?),
+        ("final_y_m", num_f64(final_pose.y_m)?),
+        ("design_profile", Tree::Str(design_profile.to_owned())),
+        ("renderer", Tree::Str(renderer_tag)),
+        ("physically_lawful", Tree::Bool(physically_lawful)),
+        (
+            "ackermann_infeasible",
+            Tree::Bool(gym_rep.physics_score.ackermann_infeasible),
+        ),
+        ("collision_occurred", Tree::Bool(gym_rep.collision_occurred)),
+        (
+            "min_obstacle_clearance_m",
+            num_f64(gym_rep.min_obstacle_clearance_m)?,
+        ),
+        (
+            "max_abs_lateral_error_m",
+            num_f64(gym_rep.max_abs_lateral_error_m)?,
+        ),
         ("execution_authorized", Tree::Bool(false)),
         ("hardware_safety_signoff", Tree::Bool(false)),
         ("sim_to_real_certified", Tree::Bool(false)),

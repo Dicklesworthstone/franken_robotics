@@ -1,8 +1,10 @@
 """Fixed-ridge pooled erasure re-probes on explicit train and held-out rows.
 
-These are offline float64 transforms of captured pooled latents. They do not
-verify edited checkpoint token activations, select hyperparameters on validation
-data, attest group exchangeability, or establish causal use.
+Training erasure uses offline float64 transforms of captured features. The
+primary held-out arm may use caller-supplied edited features; authenticating
+those features and checking their edit parity belong to the caller. These
+diagnostics do not select hyperparameters on validation data, attest group
+exchangeability, or establish causal use.
 """
 
 import math
@@ -143,7 +145,7 @@ def _assess(
     train_latents, train_targets, heldout_latents, heldout_targets, *,
     u, v, anchor, scale, train_groups, heldout_groups, ridge_alpha,
     random_controls, rank_rtol, shuffle_group_permutation,
-    erasure_margin, null_r2_limit, checkpoint,
+    erasure_margin, null_r2_limit, observed_heldout_erased, checkpoint,
 ):
     if checkpoint is not None and not callable(checkpoint):
         raise ReprobeError("checkpoint must be callable or absent")
@@ -169,6 +171,14 @@ def _assess(
         or heldout.shape[1] != training.shape[1] or labels.shape[1] != heldout_labels.shape[1]
     ):
         raise ReprobeError("training, held-out and target matrix shapes are incompatible")
+    observed = None
+    if observed_heldout_erased is not None:
+        observed = _matrix(
+            observed_heldout_erased, "observed_heldout_erased",
+            max_rows=MAX_SAMPLES, max_columns=MAX_FEATURES,
+        )
+        if observed.shape != heldout.shape:
+            raise ReprobeError("observed held-out erasure must match the held-out feature shape")
     train_group_rows = _groups(train_groups, len(training), "train_groups")
     heldout_group_rows = _groups(heldout_groups, len(heldout), "heldout_groups")
     if set(train_group_rows) & set(heldout_group_rows):
@@ -206,6 +216,10 @@ def _assess(
     check()
     train_z, heldout_z = (training - anchor) / scale, (heldout - anchor) / scale
     del training, heldout
+    if observed is not None:
+        observed = (observed - anchor) / scale
+        if not np.isfinite(observed).all():
+            raise ReprobeError("observed held-out normalization exceeded finite bounds")
     if not np.isfinite(train_z).all() or not np.isfinite(heldout_z).all():
         raise ReprobeError("frozen normalization exceeded finite bounds")
     target_mean, centered_targets = _center(labels)
@@ -227,7 +241,7 @@ def _assess(
 
     baseline = fit_score(baseline_svd, heldout_z, centered_targets)
 
-    def erased_score(first, second):
+    def erased_score(first, second, observed_features=None):
         check()
         # The raw affine edit maps into the frozen training coordinates. Do not
         # standardize each erased column again: that amplifies roundoff signal.
@@ -235,7 +249,10 @@ def _assess(
         if not np.isfinite(standard_u).all() or not np.isfinite(standard_v).all():
             raise ReprobeError("factor conversion exceeded finite bounds")
         edited_train = train_z - (train_z @ standard_v) @ standard_u.T
-        edited_heldout = heldout_z - (heldout_z @ standard_v) @ standard_u.T
+        edited_heldout = (
+            heldout_z - (heldout_z @ standard_v) @ standard_u.T
+            if observed_features is None else observed_features
+        )
         if not np.isfinite(edited_train).all() or not np.isfinite(edited_heldout).all():
             raise ReprobeError("pooled erasure exceeded finite bounds")
         check()
@@ -243,7 +260,7 @@ def _assess(
         check()
         return fit_score(decomposition, edited_heldout, centered_targets)
 
-    erased = erased_score(u, v)
+    erased = erased_score(u, v, observed)
     random_results = [{"name": name, **erased_score(first, second)} for name, first, second in controls]
     shuffle = {
         "available": permutation is not None,
@@ -309,6 +326,10 @@ def _assess(
             "normalization": "frozen_original_training_anchor_scale",
             "erasure_margin": margin, "null_r2_limit": null_limit,
             "arithmetic": "float64", "full_erasure_alpha": 1.0,
+            "primary_heldout_erasure_source": (
+                "analytic_affine_erasure" if observed is None else "caller_supplied_edited_features"
+            ),
+            "observed_heldout_erasure_parity_verified": False,
         },
         "split": {
             "train_rows": len(labels), "heldout_rows": len(heldout_labels),
@@ -321,6 +342,10 @@ def _assess(
         "scope": (
             "fixed-ridge conditional diagnostics from offline transforms of captured pooled latents; "
             "no edited-checkpoint token verification, validation-selected probe or causal-use verdict"
+            if observed is None else
+            "fixed-ridge conditional diagnostics with analytically erased training features and "
+            "caller-supplied edited held-out features; no feature authentication, edit-parity "
+            "verification, validation-selected probe or causal-use verdict"
         ),
     }
 
@@ -329,7 +354,7 @@ def assess_pooled_erasure(
     train_latents, train_targets, heldout_latents, heldout_targets, *,
     u, v, anchor, scale, train_groups, heldout_groups, ridge_alpha,
     random_controls=(), rank_rtol=1e-10, shuffle_group_permutation=None,
-    erasure_margin=.02, null_r2_limit=.05, checkpoint=None,
+    erasure_margin=.02, null_r2_limit=.05, observed_heldout_erased=None, checkpoint=None,
 ):
     """Train-refit baseline, erased and random probes; score held-out targets.
 
@@ -337,6 +362,9 @@ def assess_pooled_erasure(
     the unnormalized normal equations. A supplied shuffle mapping must move
     every whole training group to an equal-size group bijectively, preserving
     internal row order and joint target rows. No mapping means no null claim.
+    When supplied, ``observed_heldout_erased`` replaces the analytic primary
+    held-out transform. It never enters a fit, normalization, or baseline/null
+    control; the caller must authenticate its source and verify edit parity.
     The optional callback checks stage deadlines; an external envelope bounds
     atomic NumPy/LAPACK operations. Native probe bitwise parity is not claimed.
     """
@@ -348,7 +376,8 @@ def assess_pooled_erasure(
                 heldout_groups=heldout_groups, ridge_alpha=ridge_alpha,
                 random_controls=random_controls, rank_rtol=rank_rtol,
                 shuffle_group_permutation=shuffle_group_permutation,
-                erasure_margin=erasure_margin, null_r2_limit=null_r2_limit, checkpoint=checkpoint,
+                erasure_margin=erasure_margin, null_r2_limit=null_r2_limit,
+                observed_heldout_erased=observed_heldout_erased, checkpoint=checkpoint,
             )
     except FactorError as error:
         raise ReprobeError(str(error)) from None

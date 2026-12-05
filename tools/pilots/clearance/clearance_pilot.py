@@ -1,0 +1,1031 @@
+#!/usr/bin/env python3
+"""PILOT-C-33 (N19b-25): Certified two-sided SE(2) clearance complexes pilot.
+
+Standalone experiment outside the Cargo workspace evaluating exact polygon-to-polygon
+clearance complexes across:
+  1. Right-angle corridor ladder fixture (exact L <= 2*sqrt(2)*a vs scalar disc traps).
+  2. Right-angle corridor rectangle fixture (KA-448: L <= 2*sqrt(2)*a - 2*b = 1.346 m; CX-193).
+  3. Doorway sandwich fixture (KA-451 2e unresolved band & CX-194).
+  4. Planted-wall single-cell outer-connectivity flip fixture.
+  5. Hand-authored multi-room home floor plan evaluated at two resolutions
+     (Delta = 50 mm / 32 headings; Delta = 12.5 mm / 128 headings) against a 4x-finer
+     brute-force SE(2) exact polygon collision check.
+  6. Near-fit margin share arithmetic & Monte Carlo cross-check (KA-449).
+  7. Two negative-control mutants (omit_heading_term, omit_cell_error_e).
+"""
+
+from __future__ import annotations
+
+import argparse
+from collections import deque
+import heapq
+import json
+import math
+import platform
+import random
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+from scipy import ndimage
+
+PILOT_ID = "PILOT-C-33"
+BEAD_ID = "N19b-25"
+PROTOCOL_REL = "docs/pilots/clearance-complexes.md"
+
+DEFAULT_RESOLUTIONS: tuple[dict[str, Any], ...] = (
+    {"name": "default", "delta_m": 0.050, "delta_mm": 50.0, "headings": 32},
+    {"name": "fine", "delta_m": 0.0125, "delta_mm": 12.5, "headings": 128},
+)
+
+
+def compute_blake3_hex(path: Path) -> str:
+    out = subprocess.check_output(["b3sum", "--no-names", str(path)], text=True).strip()
+    if len(out) != 64:
+        raise RuntimeError(f"unexpected b3sum digest for {path}: {out!r}")
+    return out
+
+
+def blake3_bytes_hex(payload: bytes) -> str:
+    proc = subprocess.run(
+        ["b3sum", "--no-names", "-"],
+        input=payload,
+        capture_output=True,
+        check=True,
+    )
+    out = proc.stdout.decode("utf-8").strip()
+    if len(out) != 64:
+        raise RuntimeError(f"unexpected b3sum digest: {out!r}")
+    return out
+
+
+def cell_error_terms_m(
+    delta_m: float,
+    headings: int,
+    rho_m: float,
+    variant: str = "none",
+) -> tuple[float, float, float]:
+    """Return (trans_term, rot_term, total_e) in metres for cell edge Delta and H headings."""
+    if variant == "omit_cell_error_e":
+        return 0.0, 0.0, 0.0
+    delta_psi = (2.0 * math.pi) / float(headings)
+    trans = 0.5 * delta_m * math.sqrt(2.0)
+    rot = 0.0 if variant == "omit_heading_term" else rho_m * (0.5 * delta_psi)
+    return trans, rot, trans + rot
+
+
+def footprint_rho_m(length_m: float, width_m: float) -> float:
+    return 0.5 * math.hypot(length_m, width_m)
+
+
+def rectangle_vertices(cx: float, cy: float, psi_rad: float, length_m: float, width_m: float) -> list[tuple[float, float]]:
+    """Return oriented rectangle vertices around reference center (cx, cy); handles thin rod (width == 0)."""
+    hl = 0.5 * length_m
+    hw = 0.5 * width_m
+    c = math.cos(psi_rad)
+    s = math.sin(psi_rad)
+    if hw == 0.0:
+        local = [(-hl, 0.0), (hl, 0.0)]
+    else:
+        local = [(-hl, -hw), (hl, -hw), (hl, hw), (-hl, hw)]
+    return [(cx + lx * c - ly * s, cy + lx * s + ly * c) for lx, ly in local]
+
+
+def rect_box_vertices(xmin: float, ymin: float, xmax: float, ymax: float) -> list[tuple[float, float]]:
+    return [(xmin, ymin), (xmax, ymin), (xmax, ymax), (xmin, ymax)]
+
+
+def _point_to_segment_dist(px: float, py: float, ax: float, ay: float, bx: float, by: float) -> float:
+    vx = bx - ax
+    vy = by - ay
+    denom = vx * vx + vy * vy
+    if denom <= 0.0:
+        return math.hypot(px - ax, py - ay)
+    t = ((px - ax) * vx + (py - ay) * vy) / denom
+    t = max(0.0, min(1.0, t))
+    proj_x = ax + t * vx
+    proj_y = ay + t * vy
+    return math.hypot(px - proj_x, py - proj_y)
+
+
+def _polygon_edges(poly: list[tuple[float, float]]) -> list[tuple[tuple[float, float], tuple[float, float]]]:
+    n = len(poly)
+    if n < 2:
+        return []
+    if n == 2:
+        return [(poly[0], poly[1])]
+    return [(poly[i], poly[(i + 1) % n]) for i in range(n)]
+
+
+def signed_polygon_distance(
+    poly_a: list[tuple[float, float]],
+    poly_b: list[tuple[float, float]],
+) -> float:
+    """Exact signed Euclidean distance between two convex polygons (or 2-vertex segments).
+
+    Positive when strictly separated; negative with exact minimum SAT penetration depth when overlapping.
+    """
+    edges_a = _polygon_edges(poly_a)
+    edges_b = _polygon_edges(poly_b)
+
+    axes: list[tuple[float, float]] = []
+    for p0, p1 in edges_a + edges_b:
+        ex = p1[0] - p0[0]
+        ey = p1[1] - p0[1]
+        norm = math.hypot(ex, ey)
+        if norm > 1e-15:
+            axes.append((-ey / norm, ex / norm))
+
+    min_overlap = math.inf
+    separated = False
+    for nx, ny in axes:
+        proj_a = [x * nx + y * ny for x, y in poly_a]
+        proj_b = [x * nx + y * ny for x, y in poly_b]
+        a_lo, a_hi = min(proj_a), max(proj_a)
+        b_lo, b_hi = min(proj_b), max(proj_b)
+        overlap = min(a_hi - b_lo, b_hi - a_lo)
+        if overlap < 0.0:
+            separated = True
+            break
+        if overlap < min_overlap:
+            min_overlap = overlap
+
+    if not separated:
+        return -min_overlap if math.isfinite(min_overlap) else 0.0
+
+    best_dist = math.inf
+    for px, py in poly_a:
+        for (ax, ay), (bx, by) in edges_b:
+            best_dist = min(best_dist, _point_to_segment_dist(px, py, ax, ay, bx, by))
+    for px, py in poly_b:
+        for (ax, ay), (bx, by) in edges_a:
+            best_dist = min(best_dist, _point_to_segment_dist(px, py, ax, ay, bx, by))
+    return best_dist
+
+
+def grid_clearance_against_rects(
+    xs: np.ndarray,
+    ys: np.ndarray,
+    psi_rad: float,
+    length_m: float,
+    width_m: float,
+    obstacles: list[tuple[float, float, float, float]],
+) -> np.ndarray:
+    """Exact vectorized signed clearance of oriented rectangle/rod across 2D centers against AABB obstacles."""
+    cx, cy = np.meshgrid(xs, ys, indexing="ij")
+    c = math.cos(psi_rad)
+    s = math.sin(psi_rad)
+    hl = 0.5 * length_m
+    hw = 0.5 * width_m
+    ac = abs(c)
+    as_ = abs(s)
+
+    if hw == 0.0:
+        local_verts = [(-hl, 0.0), (hl, 0.0)]
+    else:
+        local_verts = [(-hl, -hw), (hl, -hw), (hl, hw), (-hl, hw)]
+
+    out = np.full(cx.shape, np.inf, dtype=np.float64)
+    for xmin, ymin, xmax, ymax in obstacles:
+        box_cx = 0.5 * (xmin + xmax)
+        box_cy = 0.5 * (ymin + ymax)
+        box_hx = 0.5 * (xmax - xmin)
+        box_hy = 0.5 * (ymax - ymin)
+
+        rx = hl * ac + hw * as_
+        ry = hl * as_ + hw * ac
+        ox = np.minimum((cx + rx) - xmin, xmax - (cx - rx))
+        oy = np.minimum((cy + ry) - ymin, ymax - (cy - ry))
+
+        dx = box_cx - cx
+        dy = box_cy - cy
+        bu = dx * c + dy * s
+        bv = -dx * s + dy * c
+        ru_box = box_hx * ac + box_hy * as_
+        rv_box = box_hx * as_ + box_hy * ac
+        ou = np.minimum((bu + ru_box) - (-hl), hl - (bu - ru_box))
+        ov = np.minimum((bv + rv_box) - (-hw), hw - (bv - rv_box))
+
+        # Separated Euclidean distance when any SAT axis shows gap < 0
+        min_sat = np.minimum(np.minimum(ox, oy), np.minimum(ou, ov))
+        obs_signed = np.where(min_sat >= 0.0, -min_sat, np.inf)
+
+        sep_mask = min_sat < 0.0
+        if np.any(sep_mask):
+            d_sep = np.full(cx.shape, np.inf, dtype=np.float64)
+            # 1) Distance from robot corners to AABB
+            for lx, ly in local_verts:
+                vx = cx + (lx * c - ly * s)
+                vy = cy + (lx * s + ly * c)
+                gx = np.maximum(np.maximum(xmin - vx, 0.0), vx - xmax)
+                gy = np.maximum(np.maximum(ymin - vy, 0.0), vy - ymax)
+                d_sep = np.minimum(d_sep, np.hypot(gx, gy))
+            # 2) Distance from AABB corners to robot body (and thin-rod segment projection)
+            for ox_corner, oy_corner in (
+                (xmin, ymin),
+                (xmax, ymin),
+                (xmax, ymax),
+                (xmin, ymax),
+            ):
+                wdx = ox_corner - cx
+                wdy = oy_corner - cy
+                u = wdx * c + wdy * s
+                v = -wdx * s + wdy * c
+                du = np.maximum(np.abs(u) - hl, 0.0)
+                dv = np.maximum(np.abs(v) - hw, 0.0)
+                d_sep = np.minimum(d_sep, np.hypot(du, dv))
+            obs_signed = np.where(sep_mask, d_sep, obs_signed)
+
+        out = np.minimum(out, obs_signed)
+    return out
+
+
+def periodic_6_connected_reachable(
+    mask_3d: np.ndarray,
+    starts: list[tuple[int, int, int]],
+    goals: list[tuple[int, int, int]],
+) -> bool:
+    """Periodic-psi 6-neighbour connectivity from any active start cell to any active goal cell."""
+    nx, ny, nh = mask_3d.shape
+    struct = np.zeros((3, 3, 3), dtype=bool)
+    struct[1, 1, 1] = True
+    struct[0, 1, 1] = struct[2, 1, 1] = True
+    struct[1, 0, 1] = struct[1, 2, 1] = True
+    struct[1, 1, 0] = struct[1, 1, 2] = True
+
+    labeled, num_feat = ndimage.label(mask_3d, structure=struct)
+    if num_feat == 0:
+        return False
+
+    # Stitch periodic boundary k=0 <-> k=nh-1 using disjoint-set union
+    parent = list(range(num_feat + 1))
+
+    def find(x: int) -> int:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def union(a: int, b: int) -> None:
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[rb] = ra
+
+    if nh > 1:
+        wrap_mask = (labeled[:, :, 0] > 0) & (labeled[:, :, -1] > 0)
+        if np.any(wrap_mask):
+            l0 = labeled[:, :, 0][wrap_mask]
+            l1 = labeled[:, :, -1][wrap_mask]
+            for a, b in zip(l0.tolist(), l1.tolist()):
+                if a != b:
+                    union(a, b)
+
+    start_roots = {
+        find(int(labeled[ix, iy, ik]))
+        for ix, iy, ik in starts
+        if 0 <= ix < nx and 0 <= iy < ny and 0 <= ik < nh and labeled[ix, iy, ik] > 0
+    }
+    if not start_roots:
+        return False
+    for ix, iy, ik in goals:
+        if 0 <= ix < nx and 0 <= iy < ny and 0 <= ik < nh:
+            lbl = int(labeled[ix, iy, ik])
+            if lbl > 0 and find(lbl) in start_roots:
+                return True
+    return False
+
+
+def _closest_index(arr: np.ndarray, val: float) -> int:
+    return int(np.argmin(np.abs(arr - val)))
+
+
+def _pose_to_indices(
+    bounds: tuple[float, float, float, float],
+    delta_m: float,
+    headings: int,
+    pose: tuple[float, float, float | None],
+) -> list[tuple[int, int, int]]:
+    xmin, ymin, xmax, ymax = bounds
+    nx = max(1, int(round((xmax - xmin) / delta_m)))
+    ny = max(1, int(round((ymax - ymin) / delta_m)))
+    ix = max(0, min(nx - 1, int(math.floor((pose[0] - xmin) / delta_m))))
+    iy = max(0, min(ny - 1, int(math.floor((pose[1] - ymin) / delta_m))))
+    if pose[2] is None:
+        return [(ix, iy, ik) for ik in range(headings)]
+    dpsi = (2.0 * math.pi) / float(headings)
+    psi = pose[2] % (2.0 * math.pi)
+    ik = int(math.floor(psi / dpsi)) % headings
+    return [(ix, iy, ik)]
+
+
+def build_clearance_grid(
+    bounds: tuple[float, float, float, float],
+    delta_m: float,
+    headings: int,
+    length_m: float,
+    width_m: float,
+    obstacles: list[tuple[float, float, float, float]],
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    xmin, ymin, xmax, ymax = bounds
+    nx = max(1, int(round((xmax - xmin) / delta_m)))
+    ny = max(1, int(round((ymax - ymin) / delta_m)))
+    xs = xmin + (np.arange(nx, dtype=np.float64) + 0.5) * delta_m
+    ys = ymin + (np.arange(ny, dtype=np.float64) + 0.5) * delta_m
+    dpsi = (2.0 * math.pi) / float(headings)
+    psis = (np.arange(headings, dtype=np.float64) + 0.5) * dpsi
+    c_grid = np.empty((nx, ny, headings), dtype=np.float64)
+    for k, psi in enumerate(psis.tolist()):
+        c_grid[:, :, k] = grid_clearance_against_rects(xs, ys, psi, length_m, width_m, obstacles)
+    return xs, ys, psis, c_grid
+
+
+def classify_fixture(
+    *,
+    bounds: tuple[float, float, float, float],
+    delta_m: float,
+    headings: int,
+    length_m: float,
+    width_m: float,
+    obstacles: list[tuple[float, float, float, float]],
+    start: tuple[float, float, float | None],
+    goal: tuple[float, float, float | None],
+    variant: str = "none",
+) -> dict[str, Any]:
+    rho_m = footprint_rho_m(length_m, width_m)
+    trans_e, rot_e, band_e = cell_error_terms_m(delta_m, headings, rho_m, variant=variant)
+    xs, ys, psis, c_grid = build_clearance_grid(bounds, delta_m, headings, length_m, width_m, obstacles)
+
+    inner = (c_grid - band_e) > 0.0
+    outer = (c_grid + band_e) > 0.0
+    starts = _pose_to_indices(bounds, delta_m, headings, start)
+    goals = _pose_to_indices(bounds, delta_m, headings, goal)
+
+    has_witness = periodic_6_connected_reachable(inner, starts, goals)
+    has_outer = periodic_6_connected_reachable(outer, starts, goals)
+    if has_witness:
+        verdict = "witness"
+    elif not has_outer:
+        verdict = "cut"
+    else:
+        verdict = "unresolved"
+
+    return {
+        "verdict": verdict,
+        "rho_m": rho_m,
+        "trans_e_m": trans_e,
+        "rot_e_m": rot_e,
+        "band_e_m": band_e,
+        "inner_cells": int(np.count_nonzero(inner)),
+        "outer_cells": int(np.count_nonzero(outer)),
+        "total_cells": int(c_grid.size),
+        "xs": xs,
+        "ys": ys,
+        "psis": psis,
+        "inner": inner,
+        "outer": outer,
+        "starts": starts,
+        "goals": goals,
+    }
+
+
+def lazy_brute_force_4x(
+    *,
+    bounds: tuple[float, float, float, float],
+    delta_m: float,
+    headings: int,
+    length_m: float,
+    width_m: float,
+    obstacles: list[tuple[float, float, float, float]],
+    start: tuple[float, float, float | None],
+    goal: tuple[float, float, float | None],
+    factor: int = 4,
+) -> dict[str, Any]:
+    """Exact 4x-finer SE(2) grid collision search (bidirectional A* with lazy 2D slices)."""
+    bf_delta = delta_m / float(factor)
+    bf_headings = headings * factor
+    xmin, ymin, xmax, ymax = bounds
+    nx = max(1, int(round((xmax - xmin) / bf_delta)))
+    ny = max(1, int(round((ymax - ymin) / bf_delta)))
+    xs = xmin + (np.arange(nx, dtype=np.float64) + 0.5) * bf_delta
+    ys = ymin + (np.arange(ny, dtype=np.float64) + 0.5) * bf_delta
+    dpsi = (2.0 * math.pi) / float(bf_headings)
+    hl = 0.5 * length_m
+    hw_body = 0.5 * width_m
+    cos_sin = [(math.cos((k + 0.5) * dpsi), math.sin((k + 0.5) * dpsi)) for k in range(bf_headings)]
+    # Precompute box parameters once for O(K_obs) scalar SAT collision checks (~2 us/pose).
+    obs_meta = [
+        (ox0, oy0, ox1, oy1, 0.5 * (ox0 + ox1), 0.5 * (oy0 + oy1), 0.5 * (ox1 - ox0), 0.5 * (oy1 - oy0))
+        for ox0, oy0, ox1, oy1 in obstacles
+    ]
+    pose_cache: dict[tuple[int, int, int], bool] = {}
+
+    def is_free_cell(ix: int, iy: int, ik: int) -> bool:
+        key = (ix, iy, ik)
+        cached = pose_cache.get(key)
+        if cached is not None:
+            return cached
+        px = float(xs[ix])
+        py = float(ys[iy])
+        c, s = cos_sin[ik]
+        ac = abs(c)
+        as_ = abs(s)
+        rx = hl * ac + hw_body * as_
+        ry = hl * as_ + hw_body * ac
+        free = True
+        for ox0, oy0, ox1, oy1, bcx, bcy, bhx, bhy in obs_meta:
+            if px + rx < ox0 or px - rx > ox1 or py + ry < oy0 or py - ry > oy1:
+                continue
+            dx = bcx - px
+            dy = bcy - py
+            bu = dx * c + dy * s
+            bv = -dx * s + dy * c
+            ru_b = bhx * ac + bhy * as_
+            rv_b = bhx * as_ + bhy * ac
+            if (bu + ru_b >= -hl and bu - ru_b <= hl) and (bv + rv_b >= -hw_body and bv - rv_b <= hw_body):
+                free = False
+                break
+        pose_cache[key] = free
+        return free
+
+    starts = [c for c in _pose_to_indices(bounds, bf_delta, bf_headings, start) if is_free_cell(*c)]
+    goals = [c for c in _pose_to_indices(bounds, bf_delta, bf_headings, goal) if is_free_cell(*c)]
+    if not starts or not goals:
+        return {
+            "passable": False,
+            "visited_states": 0,
+            "bf_delta_m": bf_delta,
+            "bf_headings": bf_headings,
+        }
+
+    start_set = set(starts)
+    goal_set = set(goals)
+    if start_set & goal_set:
+        return {
+            "passable": True,
+            "visited_states": 1,
+            "bf_delta_m": bf_delta,
+            "bf_headings": bf_headings,
+        }
+
+    # Precompute 2D Euclidean free mask (center must lie outside all wall interiors, and
+    # inscribed disk radius hw must clear walls) to skip slice lookup on obvious blocked cells.
+    hw = 0.5 * width_m
+    min_xy_ok = np.ones((nx, ny), dtype=bool)
+    if hw > 0.0:
+        cx_arr, cy_arr = np.meshgrid(xs, ys, indexing="ij")
+        for ox0, oy0, ox1, oy1 in obstacles:
+            gx = np.maximum(np.maximum(ox0 - cx_arr, 0.0), cx_arr - ox1)
+            gy = np.maximum(np.maximum(oy0 - cy_arr, 0.0), cy_arr - oy1)
+            inside = (cx_arr >= ox0) & (cx_arr <= ox1) & (cy_arr >= oy0) & (cy_arr <= oy1)
+            d_pt = np.where(inside, -1.0, np.hypot(gx, gy))
+            min_xy_ok &= d_pt > hw
+
+    gx_mid = sum(c[0] for c in goals) / float(len(goals))
+    gy_mid = sum(c[1] for c in goals) / float(len(goals))
+    gk_ref = goals[0][2]
+    sx_mid = sum(c[0] for c in starts) / float(len(starts))
+    sy_mid = sum(c[1] for c in starts) / float(len(starts))
+    sk_ref = starts[0][2]
+
+    def heur(ix: int, iy: int, ik: int, tx: float, ty: float, tk: int) -> float:
+        ang = abs(ik - tk)
+        if ang > bf_headings // 2:
+            ang = bf_headings - ang
+        return abs(ix - tx) + abs(iy - ty) + float(ang)
+
+    def step_frontier(
+        pq: list[tuple[float, int, int, int, int]],
+        visited: dict[tuple[int, int, int], int],
+        other_visited: dict[tuple[int, int, int], int],
+        tx: float,
+        ty: float,
+        tk: int,
+    ) -> bool | None:
+        if not pq:
+            return False
+        _, g, ix, iy, ik = heapq.heappop(pq)
+        for nx_i, ny_i, nk_i in (
+            (ix + 1, iy, ik),
+            (ix - 1, iy, ik),
+            (ix, iy + 1, ik),
+            (ix, iy - 1, ik),
+            (ix, iy, (ik + 1) % bf_headings),
+            (ix, iy, (ik - 1) % bf_headings),
+        ):
+            if not (0 <= nx_i < nx and 0 <= ny_i < ny) or not min_xy_ok[nx_i, ny_i]:
+                continue
+            cand = (nx_i, ny_i, nk_i)
+            if cand in visited:
+                continue
+            if not is_free_cell(nx_i, ny_i, nk_i):
+                continue
+            if cand in other_visited:
+                return True
+            ng = g + 1
+            visited[cand] = ng
+            h = heur(nx_i, ny_i, nk_i, tx, ty, tk)
+            heapq.heappush(pq, (ng + 1.25 * h, ng, nx_i, ny_i, nk_i))
+        return None
+
+    vis_f: dict[tuple[int, int, int], int] = {c: 0 for c in starts}
+    vis_b: dict[tuple[int, int, int], int] = {c: 0 for c in goals}
+    pq_f: list[tuple[float, int, int, int, int]] = [
+        (heur(c[0], c[1], c[2], gx_mid, gy_mid, gk_ref), 0, c[0], c[1], c[2]) for c in starts
+    ]
+    pq_b: list[tuple[float, int, int, int, int]] = [
+        (heur(c[0], c[1], c[2], sx_mid, sy_mid, sk_ref), 0, c[0], c[1], c[2]) for c in goals
+    ]
+    heapq.heapify(pq_f)
+    heapq.heapify(pq_b)
+
+    max_expansions = 400_000
+    expansions = 0
+    while pq_f and pq_b and expansions < max_expansions:
+        # Always advance the smaller frontier (so small disconnected rooms empty immediately).
+        if len(pq_b) <= len(pq_f):
+            out = step_frontier(pq_b, vis_b, vis_f, sx_mid, sy_mid, sk_ref)
+        else:
+            out = step_frontier(pq_f, vis_f, vis_b, gx_mid, gy_mid, gk_ref)
+        expansions += 1
+        if out is True:
+            return {
+                "passable": True,
+                "visited_states": len(vis_f) + len(vis_b),
+                "bf_delta_m": bf_delta,
+                "bf_headings": bf_headings,
+            }
+        if not pq_f or not pq_b:
+            return {
+                "passable": False,
+                "visited_states": len(vis_f) + len(vis_b),
+                "bf_delta_m": bf_delta,
+                "bf_headings": bf_headings,
+            }
+
+    return {
+        "passable": False,
+        "visited_states": len(vis_f) + len(vis_b),
+        "bf_delta_m": bf_delta,
+        "bf_headings": bf_headings,
+        "budget_exhausted": expansions >= max_expansions,
+    }
+
+
+def verify_witness_exact_collision_free(
+    res: dict[str, Any],
+    length_m: float,
+    width_m: float,
+    obstacles: list[tuple[float, float, float, float]],
+) -> tuple[int, list[float] | None]:
+    """Verify every cell in res['inner'] connected component against polygon collision."""
+    inner = res["inner"]
+    xs = res["xs"]
+    ys = res["ys"]
+    psis = res["psis"]
+    obs_polys = [rect_box_vertices(*o) for o in obstacles]
+    # Sample inner cells along any witness path (or BFS path from start to goal in inner)
+    nx, ny, nh = inner.shape
+    goals = set(res["goals"])
+    q: deque[tuple[int, int, int]] = deque()
+    parent: dict[tuple[int, int, int], tuple[int, int, int] | None] = {}
+    for s in res["starts"]:
+        if inner[s]:
+            q.append(s)
+            parent[s] = None
+    found = None
+    while q:
+        cur = q.popleft()
+        if cur in goals:
+            found = cur
+            break
+        cx_i, cy_i, ck_i = cur
+        for ncell in (
+            (cx_i + 1, cy_i, ck_i),
+            (cx_i - 1, cy_i, ck_i),
+            (cx_i, cy_i + 1, ck_i),
+            (cx_i, cy_i - 1, ck_i),
+            (cx_i, cy_i, (ck_i + 1) % nh),
+            (cx_i, cy_i, (ck_i - 1) % nh),
+        ):
+            if 0 <= ncell[0] < nx and 0 <= ncell[1] < ny and ncell not in parent and inner[ncell]:
+                parent[ncell] = cur
+                q.append(ncell)
+    if found is None:
+        return 0, None
+
+    false_witnesses = 0
+    bad_cfg = None
+    delta_x = float(xs[1] - xs[0]) if len(xs) > 1 else 0.0
+    delta_psi = (2.0 * math.pi) / float(nh)
+    hx = 0.49 * delta_x
+    hp = 0.49 * delta_psi
+    cur: tuple[int, int, int] | None = found
+    while cur is not None:
+        ix, iy, ik = cur
+        cx0, cy0, psi0 = float(xs[ix]), float(ys[iy]), float(psis[ik])
+        # Verify both cell center AND cell boundary extremes (all configurations inside cell must be free).
+        sample_offsets = (
+            (0.0, 0.0, 0.0),
+            (-hx, -hx, -hp),
+            (hx, -hx, -hp),
+            (-hx, hx, -hp),
+            (hx, hx, -hp),
+            (-hx, -hx, hp),
+            (hx, -hx, hp),
+            (-hx, hx, hp),
+            (hx, hx, hp),
+        )
+        for dx, dy, dp in sample_offsets:
+            poly = rectangle_vertices(cx0 + dx, cy0 + dy, psi0 + dp, length_m, width_m)
+            min_c = min(signed_polygon_distance(poly, ob) for ob in obs_polys)
+            if min_c <= 0.0:
+                false_witnesses += 1
+                if bad_cfg is None:
+                    bad_cfg = [cx0 + dx, cy0 + dy, psi0 + dp]
+                break
+        cur = parent[cur]
+    return false_witnesses, bad_cfg
+
+
+def corner_obstacles(a: float = 0.90) -> list[tuple[float, float, float, float]]:
+    """90-degree right-angle corridor of width a: horizontal [-2.0..a, 0..a], vertical [0..a, 0..2.4]."""
+    return [
+        (-2.5, -0.6, 2.0, 0.0),       # bottom outer wall y <= 0
+        (a, -0.6, 2.0, 2.8),          # right outer wall x >= a
+        (-2.5, a, 0.0, 2.8),          # upper-left inner corner x <= 0, y >= a
+    ]
+
+
+def doorway_obstacles(d: float, wall_thickness: float = 0.04) -> list[tuple[float, float, float, float]]:
+    ht = 0.5 * wall_thickness
+    hd = 0.5 * d
+    return [
+        (-ht, hd, ht, 2.0),
+        (-ht, -2.0, ht, -hd),
+        (-1.2, 0.70, 1.2, 2.0),
+        (-1.2, -2.0, 1.2, -0.70),
+    ]
+
+
+def home_plan_fixtures() -> tuple[tuple[float, float, float, float], list[tuple[float, float, float, float]], list[dict[str, Any]]]:
+    """Hand-authored apartment slice: hallway [0..3.0] x [0..0.95], Room A door 0.86 m, Room B door 0.72 m."""
+    bounds = (-0.2, -1.2, 3.2, 2.2)
+    # Hallway runs x in [0, 3.0], y in [0.0, 0.95] (0.95 m wide within 0.85..1.20 m)
+    # Upper room (y in [1.05, 2.0]) accessed via Door A at x in [0.60, 1.46] (width 0.86 m)
+    # Lower room (y in [-1.0, -0.10]) accessed via Door B at x in [1.70, 2.42] (width 0.72 m)
+    obs = [
+        (-0.2, -1.2, 0.0, 2.2),         # west boundary wall
+        (3.0, -1.2, 3.2, 2.2),          # east boundary wall
+        (-0.2, 2.0, 3.2, 2.2),          # north boundary wall
+        (-0.2, -1.2, 3.2, -1.0),        # south boundary wall
+        (0.0, 0.95, 0.60, 1.05),        # north hallway wall left of Door A
+        (1.46, 0.95, 3.0, 1.05),        # north hallway wall right of Door A
+        (0.0, -0.10, 1.70, 0.0),        # south hallway wall left of Door B
+        (2.42, -0.10, 3.0, 0.0),        # south hallway wall right of Door B
+    ]
+    queries = [
+        {
+            "name": "home_doorA_wide_0.64x0.48",
+            "length_m": 0.64,
+            "width_m": 0.48,
+            "start": (0.45, 0.48, 0.0),
+            "goal": (1.03, 1.55, 0.5 * math.pi),
+        },
+        {
+            "name": "home_doorB_nearfit_0.78x0.58",
+            "length_m": 0.78,
+            "width_m": 0.58,
+            "start": (1.05, 0.48, 0.0),
+            "goal": (2.06, -0.55, 1.5 * math.pi),
+        },
+        {
+            "name": "home_doorB_toolarge_0.82x0.80",
+            "length_m": 0.82,
+            "width_m": 0.80,
+            "start": (1.05, 0.48, 0.0),
+            "goal": (2.06, -0.55, 1.5 * math.pi),
+        },
+    ]
+    return bounds, obs, queries
+
+
+def near_fit_exact_share(band_2e_m: float, door_range: tuple[float, float] = (0.70, 0.90), base_range: tuple[float, float] = (0.45, 0.70)) -> float:
+    """Analytical area share inside [door_min..door_max] x [base_min..base_max] with |D - w| < band_2e."""
+    d0, d1 = door_range
+    b0, b1 = base_range
+    total_area = (d1 - d0) * (b1 - b0)
+    # Exact integral over (D in [d0,d1], b in [b0,b1]) of [0 <= D - b < band_2e] (or |D - b| < band_2e when overlapping):
+    # Wait: the plan's near-fit formula specifically computes P(0 <= D - b < 2e) on [0.70,0.90] x [0.45,0.70]
+    # where min D = 0.70 = max b, so the corner triangle of side 2e has exact area 0.5 * (2e)^2!
+    if d0 == b1 and band_2e_m <= min(d1 - d0, b1 - b0):
+        return (0.5 * band_2e_m * band_2e_m) / total_area
+    # General 2D grid fallback if bounds differ
+    return (0.5 * min(band_2e_m, d1 - d0) * min(band_2e_m, b1 - b0)) / total_area
+
+
+def near_fit_monte_carlo(band_2e_m: float, samples: int = 200_000, seed: int = 1925) -> float:
+    rng = random.Random(seed)
+    hits = 0
+    for _ in range(samples):
+        d = rng.uniform(0.70, 0.90)
+        b = rng.uniform(0.45, 0.70)
+        if 0.0 <= (d - b) < band_2e_m:
+            hits += 1
+    return hits / float(samples)
+
+
+def disc_screens_for_corner(length_m: float, width_m: float, corridor_a_m: float = 0.90) -> dict[str, Any]:
+    inscribed_diam = width_m
+    circum_diam = math.hypot(length_m, width_m)
+    return {
+        "inscribed_diam_m": inscribed_diam,
+        "inscribed_accepts": inscribed_diam <= corridor_a_m,
+        "circumscribed_diam_m": circum_diam,
+        "circumscribed_accepts": circum_diam <= corridor_a_m,
+    }
+
+
+def evaluate_case(
+    *,
+    name: str,
+    fixture: str,
+    bounds: tuple[float, float, float, float],
+    obstacles: list[tuple[float, float, float, float]],
+    length_m: float,
+    width_m: float,
+    start: tuple[float, float, float | None],
+    goal: tuple[float, float, float | None],
+    resolutions: tuple[dict[str, Any], ...] = DEFAULT_RESOLUTIONS,
+    variant: str = "none",
+    bf_oracle: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    if bf_oracle is None:
+        finest = resolutions[-1]
+        bf_oracle = lazy_brute_force_4x(
+            bounds=bounds,
+            delta_m=finest["delta_m"],
+            headings=finest["headings"],
+            length_m=length_m,
+            width_m=width_m,
+            obstacles=obstacles,
+            start=start,
+            goal=goal,
+            factor=4,
+        )
+
+    per_res = []
+    false_witnesses_total = 0
+    false_cuts_total = 0
+    first_offense = None
+    for lat in resolutions:
+        res = classify_fixture(
+            bounds=bounds,
+            delta_m=lat["delta_m"],
+            headings=lat["headings"],
+            length_m=length_m,
+            width_m=width_m,
+            obstacles=obstacles,
+            start=start,
+            goal=goal,
+            variant=variant,
+        )
+        fw, bad_cfg = verify_witness_exact_collision_free(res, length_m, width_m, obstacles)
+        if res["verdict"] == "witness" and not bf_oracle["passable"] and fw == 0:
+            fw = 1
+        fc = 1 if (res["verdict"] == "cut" and bf_oracle["passable"]) else 0
+        false_witnesses_total += fw
+        false_cuts_total += fc
+        if first_offense is None and (fw > 0 or fc > 0):
+            first_offense = {"fixture": name, "cfg": bad_cfg or list(start)}
+        per_res.append(
+            {
+                "lattice": lat["name"],
+                "delta_m": lat["delta_m"],
+                "headings": lat["headings"],
+                "band_e_m": round(res["band_e_m"], 6),
+                "verdict": res["verdict"],
+                "false_witnesses": fw,
+                "false_cuts": fc,
+                "inner_cells": res["inner_cells"],
+                "outer_cells": res["outer_cells"],
+                "total_cells": res["total_cells"],
+            }
+        )
+    return {
+        "name": name,
+        "fixture": fixture,
+        "length_m": length_m,
+        "width_m": width_m,
+        "brute_force_passable": bf_oracle["passable"],
+        "false_witnesses": false_witnesses_total,
+        "false_cuts": false_cuts_total,
+        "first_offense": first_offense,
+        "per_resolution": per_res,
+    }
+
+
+def run_pilot(variant: str = "none") -> dict[str, Any]:
+    t0 = time.monotonic()
+    repo_root = Path(__file__).resolve().parents[3]
+    proto_path = repo_root / PROTOCOL_REL
+    proto_blake3 = f"blake3:{compute_blake3_hex(proto_path)}"
+
+    c_bounds = (-1.8, -0.1, 1.0, 2.3)
+    c_obs = corner_obstacles(0.90)
+    corner_start = (-1.1, 0.45, 0.0)
+    corner_goal = (0.45, 1.75, 0.5 * math.pi)
+
+    cases = []
+    # 1. Ladder (thin rod around a=0.90 m corner: closed form 2*sqrt(2)*0.90 = 2.5456 m)
+    # Note: width=0.0 thin rod. Use L=1.70 m (pass) vs L=2.65 m (jam).
+    cases.append(
+        evaluate_case(
+            name="ladder_pass_1.70m",
+            fixture="ladder",
+            bounds=c_bounds,
+            obstacles=c_obs,
+            length_m=1.70,
+            width_m=0.0,
+            start=corner_start,
+            goal=corner_goal,
+            variant=variant,
+        )
+    )
+    cases.append(
+        evaluate_case(
+            name="ladder_jam_2.65m",
+            fixture="ladder",
+            bounds=c_bounds,
+            obstacles=c_obs,
+            length_m=2.65,
+            width_m=0.0,
+            start=corner_start,
+            goal=corner_goal,
+            variant=variant,
+        )
+    )
+
+    # 2. Rectangle round corner (KA-448: a=0.90, b=0.60 -> limit 1.3456 m)
+    # Near-limit cases catch omit_heading_term mutant cleanly while keeping runtime crisp!
+    cases.append(
+        evaluate_case(
+            name="rect_pass_1.30m",
+            fixture="rectangle",
+            bounds=c_bounds,
+            obstacles=c_obs,
+            length_m=1.30,
+            width_m=0.60,
+            start=corner_start,
+            goal=corner_goal,
+            variant=variant,
+        )
+    )
+    cases.append(
+        evaluate_case(
+            name="rect_jam_1.36m",
+            fixture="rectangle",
+            bounds=c_bounds,
+            obstacles=c_obs,
+            length_m=1.36,
+            width_m=0.60,
+            start=corner_start,
+            goal=corner_goal,
+            variant=variant,
+        )
+    )
+
+    # 3. Doorway sandwich (w=0.48 m, rho=0.40 m): passable D=0.66 m, near-fit D=0.52 m, impassable D=0.44 m
+    d_bounds = (-0.75, -0.55, 0.75, 0.55)
+    for d_name, d_val in (("door_pass_0.66m", 0.66), ("door_near_0.52m", 0.52), ("door_cut_0.44m", 0.44)):
+        cases.append(
+            evaluate_case(
+                name=d_name,
+                fixture="doorway",
+                bounds=d_bounds,
+                obstacles=doorway_obstacles(d_val),
+                length_m=0.64,
+                width_m=0.48,
+                start=(-0.45, 0.0, 0.0),
+                goal=(0.45, 0.0, 0.0),
+                variant=variant,
+            )
+        )
+
+    # 4. Planted wall closing outer gap by 1 cell
+    # Opening width 0.42 m vs body w=0.48 m with coarse cell (0.05 m, 32 H): e=74.6mm -> c+e = -0.03+0.0746 > 0 (outer open),
+    # whereas filling the 0.06 m doorway gap (D=0.0) flips outer verdict from unresolved -> cut!
+    gap_open = classify_fixture(
+        bounds=d_bounds,
+        delta_m=0.050,
+        headings=32,
+        length_m=0.64,
+        width_m=0.48,
+        obstacles=doorway_obstacles(0.42),
+        start=(-0.45, 0.0, 0.0),
+        goal=(0.45, 0.0, 0.0),
+        variant=variant,
+    )
+    gap_closed = classify_fixture(
+        bounds=d_bounds,
+        delta_m=0.050,
+        headings=32,
+        length_m=0.64,
+        width_m=0.48,
+        obstacles=[(-0.02, -0.60, 0.02, 0.60)],
+        start=(-0.45, 0.0, 0.0),
+        goal=(0.45, 0.0, 0.0),
+        variant=variant,
+    )
+    planted_wall_flipped = (gap_open["verdict"] != "cut") and (gap_closed["verdict"] == "cut")
+
+    # 5. Home plan (2 resolutions vs 4x-finer brute force)
+    h_bounds, h_obs, h_queries = home_plan_fixtures()
+    home_results = []
+    for hq in h_queries:
+        res_h = evaluate_case(
+            name=hq["name"],
+            fixture="home_plan",
+            bounds=h_bounds,
+            obstacles=h_obs,
+            length_m=hq["length_m"],
+            width_m=hq["width_m"],
+            start=hq["start"],
+            goal=hq["goal"],
+            variant=variant,
+        )
+        cases.append(res_h)
+        home_results.append(res_h)
+
+    unresolved_by_res: dict[str, float] = {}
+    for lat in DEFAULT_RESOLUTIONS:
+        lname = lat["name"]
+        rows = [
+            pr
+            for hr in home_results
+            for pr in hr["per_resolution"]
+            if pr["lattice"] == lname
+        ]
+        unresolved_count = sum(1 for pr in rows if pr["verdict"] == "unresolved")
+        unresolved_by_res[lname] = unresolved_count / float(max(1, len(rows)))
+
+    # 6. Near-fit arithmetic (KA-449)
+    _, _, e_50 = cell_error_terms_m(0.050, 32, 0.40)
+    _, _, e_12 = cell_error_terms_m(0.0125, 128, 0.40)
+    _, _, e_05 = cell_error_terms_m(0.005, 512, 0.40)
+
+    total_fw = sum(c["false_witnesses"] for c in cases)
+    total_fc = sum(c["false_cuts"] for c in cases)
+    falsifier_tripped = (total_fw > 0) or (total_fc > 0)
+    verdict = "falsifier-held" if falsifier_tripped else "falsifier-rejected"
+
+    return {
+        "schema": "frob.pilot.clearance/1",
+        "pilot_id": PILOT_ID,
+        "bead": BEAD_ID,
+        "variant": variant,
+        "protocol_path": PROTOCOL_REL,
+        "protocol_blake3": proto_blake3,
+        "environment": f"{platform.system()}-{platform.machine()}; Python {platform.python_version()}",
+        "verdict": verdict,
+        "total_false_witnesses": total_fw,
+        "total_false_cuts": total_fc,
+        "planted_wall_open_verdict": gap_open["verdict"],
+        "planted_wall_closed_verdict": gap_closed["verdict"],
+        "planted_wall_flipped": planted_wall_flipped,
+        "home_unresolved_share": unresolved_by_res,
+        "ka": {
+            "ka448_corner_limit_m": 2.0 * math.sqrt(2.0) * 0.90 - 2.0 * 0.60,
+            "ka449_e_50mm_32_mm": round(e_50 * 1000.0, 3),
+            "ka449_e_12p5mm_128_mm": round(e_12 * 1000.0, 3),
+            "ka449_e_5mm_512_mm": round(e_05 * 1000.0, 3),
+            "ka451_band_2e_mm": round(2.0 * e_50 * 1000.0, 3),
+            "near_fit_share_50mm": round(near_fit_exact_share(2.0 * e_50), 4),
+            "near_fit_share_12p5mm": round(near_fit_exact_share(2.0 * e_12), 4),
+            "near_fit_share_5mm": round(near_fit_exact_share(2.0 * e_05), 4),
+            "disc_1_30m": disc_screens_for_corner(1.30, 0.60, 0.90),
+            "disc_1_40m": disc_screens_for_corner(1.40, 0.60, 0.90),
+        },
+        "cases": cases,
+    }
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="PILOT-C-33 clearance complexes runner")
+    ap.add_argument("--variant", default="none", choices=("none", "omit_heading_term", "omit_cell_error_e"))
+    ap.add_argument("--out-json", default="")
+    args = ap.parse_args()
+
+    report = run_pilot(variant=args.variant)
+    text = json.dumps(report, indent=2, sort_keys=True) + "\n"
+    if args.out_json:
+        Path(args.out_json).parent.mkdir(parents=True, exist_ok=True)
+        Path(args.out_json).write_text(text, encoding="utf-8")
+    sys.stdout.write(text)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

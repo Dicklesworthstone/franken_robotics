@@ -167,6 +167,10 @@ severity-tally-printed-rows-only = ["conformance"]
 # Optional GPU device annexes; G0 and host G1 build with neither enabled.
 cuda = []
 metal = []
+# Oracle feature gating live calls to `fsci-integrate`, `fsci-spatial`, and
+# `fsci-opt` (N33a-20, FD-FSCI). When disabled (the fallback), dependent
+# cross-checks report `not run: oracle absent`, never passed.
+oracle-fsci = []
 
 [dependencies]
 docking_exact = { path = "../../tools/pilots/docking_exact", optional = true }
@@ -181,6 +185,9 @@ frob-verbs = { path = "../frob-verbs", default-features = false, optional = true
 [dev-dependencies]
 docking_exact = { path = "../../tools/pilots/docking_exact" }
 franken-kernel = { path = "../../../asupersync/franken_kernel", default-features = false }
+fsci-integrate = { path = "../../../frankenscipy/crates/fsci-integrate", default-features = false }
+fsci-opt = { path = "../../../frankenscipy/crates/fsci-opt", default-features = false }
+fsci-spatial = { path = "../../../frankenscipy/crates/fsci-spatial", default-features = false }
 
 [lints]
 workspace = true

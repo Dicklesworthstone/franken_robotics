@@ -99,6 +99,7 @@ pub mod incumbent_audit;
 pub mod invariants;
 pub mod known_answers;
 pub mod obligations;
+pub mod oracle;
 pub mod oracles;
 pub mod perf;
 pub mod pilots;

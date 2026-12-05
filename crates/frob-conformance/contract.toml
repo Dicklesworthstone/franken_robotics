@@ -42,6 +42,7 @@ plant-coadjoint-minus = { tier = "S" }
 severity-tally-printed-rows-only = { tier = "S" }
 cuda = { tier = "S" }
 metal = { tier = "S" }
+oracle-fsci = { tier = "S" }
 
 [[gate]]
 id = "GATE-GAUNT-01"

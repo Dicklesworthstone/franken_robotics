@@ -1751,3 +1751,85 @@ fn mission_never_links_checker() {
         bad_out.findings
     );
 }
+
+#[test]
+fn fsci_edges_dev_only() {
+    // N33a-20 (FD-FSCI, oracle posture): frankenscipy crates may only appear as
+    // [dev-dependencies] on frob-conformance; a normal dependency on frob-conformance
+    // or any dependency on frob-dyn is refused by check-deps as L-4.foundation-confined.
+    let fsci_row = format!(
+        "[[foundation]]\n\
+         id = \"FD-FSCI\"\n\
+         name = \"frankenscipy\"\n\
+         posture = \"oracle\"\n\
+         confined_to = [\"frob-conformance\"]\n\
+         admission_gate = \"INT-FSIM-01\"\n\
+         receipt = \"{SAMPLE_RECEIPT}\"\n\
+         fallback = \"drop cross-checks\"\n"
+    );
+
+    let dev_ok = SynthEnv::new("fsci-edges-dev-ok");
+    dev_ok.add_reg_crate("fsci-integrate", "0.5.1", "", false);
+    dev_ok.write_workspace(&["crates/*"], &[]);
+    dev_ok.write_crate(
+        "crates/frob-conformance",
+        "frob-conformance",
+        "7",
+        4,
+        "[dev-dependencies]\nfsci-integrate = { version = \"=0.5.1\", default-features = false }\n",
+        "",
+    );
+    dev_ok.write_stack_lock(&fsci_row);
+    dev_ok.generate_lockfile(&dev_ok.repo);
+    let ok_out = check_deps(&dev_ok.repo, &[WorkspaceRoot::core(&dev_ok.repo)]).expect("dev ok");
+    assert!(
+        ok_out.findings.is_empty(),
+        "dev-dependency on fsci-integrate in frob-conformance must pass, got {:?}",
+        ok_out.findings
+    );
+
+    let norm_bad = SynthEnv::new("fsci-edges-norm-bad");
+    norm_bad.add_reg_crate("fsci-integrate", "0.5.1", "", false);
+    norm_bad.write_workspace(&["crates/*"], &[]);
+    norm_bad.write_crate(
+        "crates/frob-conformance",
+        "frob-conformance",
+        "7",
+        4,
+        "[dependencies]\nfsci-integrate = { version = \"=0.5.1\", default-features = false }\n",
+        "",
+    );
+    norm_bad.write_stack_lock(&fsci_row);
+    norm_bad.generate_lockfile(&norm_bad.repo);
+    let norm_out =
+        check_deps(&norm_bad.repo, &[WorkspaceRoot::core(&norm_bad.repo)]).expect("normal bad");
+    assert_eq!(
+        rules_of(&norm_out.findings),
+        vec![RULE_L4_FOUNDATION_CONFINED]
+    );
+    assert_eq!(
+        norm_out.findings[0].subject,
+        "frob-conformance -> fsci-integrate"
+    );
+
+    let dyn_bad = SynthEnv::new("fsci-edges-dyn-bad");
+    dyn_bad.add_reg_crate("fsci-integrate", "0.5.1", "", false);
+    dyn_bad.write_workspace(&["crates/*"], &[]);
+    dyn_bad.write_crate(
+        "crates/frob-dyn",
+        "frob-dyn",
+        "2",
+        1,
+        "[dev-dependencies]\nfsci-integrate = { version = \"=0.5.1\", default-features = false }\n",
+        "",
+    );
+    dyn_bad.write_stack_lock(&fsci_row);
+    dyn_bad.generate_lockfile(&dyn_bad.repo);
+    let dyn_out =
+        check_deps(&dyn_bad.repo, &[WorkspaceRoot::core(&dyn_bad.repo)]).expect("dyn bad");
+    assert_eq!(
+        rules_of(&dyn_out.findings),
+        vec![RULE_L4_FOUNDATION_CONFINED]
+    );
+    assert_eq!(dyn_out.findings[0].subject, "frob-dyn -> fsci-integrate");
+}

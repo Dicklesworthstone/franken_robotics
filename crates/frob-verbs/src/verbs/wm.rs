@@ -3937,39 +3937,41 @@ fn rollout(
             pad_policy: PadPolicy::RepeatFirst,
         };
         let taps = loaded.manifest.tap_layers.clone();
-        let backend: Arc<dyn WorldModelBackend> = if env::var("FROB_WM_ROLLOUT_BACKEND")
-            .ok()
-            .as_deref()
-            == Some("track-a")
-        {
-            let worker_script =
-                resolve_worker_script(loaded.manifest.release_facts.worker_script_blake3.as_deref())?;
-            let script_args = vec![
-                worker_script.to_string_lossy().into_owned(),
-                "--mode".to_owned(),
-                "synthetic".to_owned(),
-                "--latent-dim".to_owned(),
-                loaded.manifest.latent_dim.max(1).to_string(),
-                "--serve".to_owned(),
-            ];
-            let (program, args) = resolve_worker_invocation(false, script_args);
-            let cfg = SubprocessWorkerConfig {
-                program,
-                args,
-                model_weight_id: loaded.model_weight_id.clone(),
-                window_spec: spec.clone(),
-                scratch_dir: unique_cli_scratch_dir(),
-                watchdog_timeout_ms: 15_000,
-                verify_d2_tolerance: None,
+        let backend: Arc<dyn WorldModelBackend> =
+            if env::var("FROB_WM_ROLLOUT_BACKEND").ok().as_deref() == Some("track-a") {
+                let worker_script = resolve_worker_script(
+                    loaded
+                        .manifest
+                        .release_facts
+                        .worker_script_blake3
+                        .as_deref(),
+                )?;
+                let script_args = vec![
+                    worker_script.to_string_lossy().into_owned(),
+                    "--mode".to_owned(),
+                    "synthetic".to_owned(),
+                    "--latent-dim".to_owned(),
+                    loaded.manifest.latent_dim.max(1).to_string(),
+                    "--serve".to_owned(),
+                ];
+                let (program, args) = resolve_worker_invocation(false, script_args);
+                let cfg = SubprocessWorkerConfig {
+                    program,
+                    args,
+                    model_weight_id: loaded.model_weight_id.clone(),
+                    window_spec: spec.clone(),
+                    scratch_dir: unique_cli_scratch_dir(),
+                    watchdog_timeout_ms: 15_000,
+                    verify_d2_tolerance: None,
+                };
+                let cache_dir = env::temp_dir().join("frob-wm-cli-cache");
+                Arc::new(SubprocessWorldModel::new(cfg, cache_dir).map_err(wm_fault)?)
+            } else {
+                Arc::new(SyntheticMockWorldModel::new(
+                    spec.clone(),
+                    loaded.manifest.latent_dim,
+                ))
             };
-            let cache_dir = env::temp_dir().join("frob-wm-cli-cache");
-            Arc::new(SubprocessWorldModel::new(cfg, cache_dir).map_err(wm_fault)?)
-        } else {
-            Arc::new(SyntheticMockWorldModel::new(
-                spec.clone(),
-                loaded.manifest.latent_dim,
-            ))
-        };
         (loaded.manifest.model_id, spec, Some((backend, taps)))
     } else {
         (

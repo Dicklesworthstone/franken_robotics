@@ -1745,8 +1745,7 @@ fn mission_never_links_checker() {
     );
     assert!(
         bad_out.findings.iter().any(|f| {
-            f.subject == "frob-mission -> frob-cert"
-                && f.path == "crates/frob-mission/Cargo.toml"
+            f.subject == "frob-mission -> frob-cert" && f.path == "crates/frob-mission/Cargo.toml"
         }),
         "expected offending edge subject and path, got {:?}",
         bad_out.findings

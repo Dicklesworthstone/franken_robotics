@@ -1432,8 +1432,7 @@ mod tests {
         assert_eq!(rep_a.command_stream_digest, rep_b.command_stream_digest);
         assert_eq!(rep_a.ticks_completed, 6);
         assert_ne!(
-            rep_a.command_stream_digest,
-            rep_headless.command_stream_digest,
+            rep_a.command_stream_digest, rep_headless.command_stream_digest,
             "attached WorldModelBackend taps must modulate rollout controls"
         );
     }

@@ -229,7 +229,12 @@ export async function runServeGym({
   const shHash = shaderHash();
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'frob-serve-gym-'));
   const htmlPath = path.join(workDir, 'scene.html');
-  fs.writeFileSync(htmlPath, buildSceneHtml({ width: w, height: h }));
+  fs.writeFileSync(
+    htmlPath,
+    buildSceneHtml({
+      camera: { width: w, height: h, fov_deg: 70.0, mount_pose_m: [1.2, 0.0, 1.35] },
+    })
+  );
 
   const sess = await launch(browserName, { runnerMode: 'off' });
   try {
@@ -279,9 +284,14 @@ export async function runServeGym({
       const pose = msg.pose || {};
       const factors = msg.factors || {};
       const featDim = Number(msg.feat_dim || 16);
-      await sess.evaluate(
+      const renderInfo = await sess.evaluate(
         `window.__frobWmScene.renderState(${JSON.stringify(pose)}, ${JSON.stringify(factors)})`
       );
+      if (!renderInfo || renderInfo.width !== w || renderInfo.height !== h) {
+        throw new Error(
+          `serve-gym canvas dimension mismatch: expected ${w}x${h}, got ${JSON.stringify(renderInfo)}`
+        );
+      }
       const rgba = await sess.pixels({ x: 0, y: 0, width: w, height: h });
       if (sess.requestLog().length !== 0) {
         throw new Error('serve-gym attempted network request during tick');

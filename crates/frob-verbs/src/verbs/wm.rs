@@ -4029,6 +4029,7 @@ fn rollout(
         ShieldLimits::default(),
     )
     .map_err(wm_fault)?;
+    let has_attached_backend = attached_backend.is_some();
     if let Some((backend, taps)) = attached_backend {
         ctrl = ctrl.with_backend(backend, taps, seed);
     }
@@ -4070,7 +4071,8 @@ fn rollout(
             render_browser,
             render_width,
             render_height,
-        );
+        )
+        .with_capture_rgb(has_attached_backend);
         let mut visual_env = SubprocessVisualGym::spawn(plant, &cfg).map_err(wm_fault)?;
         let renderer = visual_env.renderer.clone();
         let rep = ctrl

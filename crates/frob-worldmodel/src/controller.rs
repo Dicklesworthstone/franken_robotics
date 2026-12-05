@@ -493,6 +493,15 @@ impl WorldModelController {
         frame: Vec<f64>,
         baseline: VehicleActionCmd,
     ) -> Result<ControllerTickOutput, WorldModelError> {
+        self.step_with_optional_rgb(frame, None, baseline)
+    }
+
+    fn step_with_optional_rgb(
+        &mut self,
+        frame: Vec<f64>,
+        rgb_window_opt: Option<(u32, u32, &[Vec<u8>])>,
+        baseline: VehicleActionCmd,
+    ) -> Result<ControllerTickOutput, WorldModelError> {
         if !(baseline.steer_rad.is_finite()
             && baseline.throttle.is_finite()
             && baseline.brake.is_finite())
@@ -506,14 +515,27 @@ impl WorldModelController {
         let window = self.ring.extract_window()?;
         let dim = self.head.weight.cols;
         let pooled = if let Some(ref backend) = self.backend {
-            let clip_in = FrameWindowInput {
-                clip_id: format!("rollout-tick-{}", self.ring.tick_counter),
-                scope: DatasetScope::Synthetic,
-                frames: window.clone(),
-                fps_num: self.ring.spec.fps_num,
-                fps_den: self.ring.spec.fps_den,
+            let clip_id = format!("rollout-tick-{}", self.ring.tick_counter);
+            let (wm_out, taps_opt) = if let Some((w, h, rgb_frames)) = rgb_window_opt {
+                backend.infer_rgb_window(
+                    &clip_id,
+                    &DatasetScope::Synthetic,
+                    rgb_frames,
+                    w,
+                    h,
+                    &self.tap_layers,
+                    self.seed,
+                )?
+            } else {
+                let clip_in = FrameWindowInput {
+                    clip_id,
+                    scope: DatasetScope::Synthetic,
+                    frames: window.clone(),
+                    fps_num: self.ring.spec.fps_num,
+                    fps_den: self.ring.spec.fps_den,
+                };
+                backend.infer_window(&clip_in, &self.tap_layers, self.seed)?
             };
-            let (wm_out, taps_opt) = backend.infer_window(&clip_in, &self.tap_layers, self.seed)?;
             pool_backend_features(&wm_out, taps_opt.as_ref(), &window, dim)
         } else {
             pool_window_features(&window, dim)
@@ -669,11 +691,25 @@ impl WorldModelController {
         let mut max_abs_lateral_error_m = initial_pose.y_m.abs();
         let mut collision_occurred = env.has_collided();
         let mut min_clearance_m = f64::INFINITY;
+        let mut rgb_ring: Vec<Vec<u8>> = Vec::with_capacity(self.ring.spec.num_frames);
 
         for _ in 0..ticks {
             let frame = env.observe(feat_dim)?;
             let baseline = env.baseline_command();
-            let out = self.step(frame, baseline)?;
+            let rgb_win_dims = if let Some((w, h, rgb)) = env.last_rgb_frame() {
+                if rgb_ring.len() >= self.ring.spec.num_frames {
+                    rgb_ring.remove(0);
+                }
+                rgb_ring.push(rgb.to_vec());
+                Some((w, h))
+            } else {
+                None
+            };
+            let out = self.step_with_optional_rgb(
+                frame,
+                rgb_win_dims.map(|(w, h)| (w, h, rgb_ring.as_slice())),
+                baseline,
+            )?;
             cmd_stream.extend_from_slice(&out.command.steer_rad.to_bits().to_le_bytes());
             cmd_stream.extend_from_slice(&out.command.throttle.to_bits().to_le_bytes());
             cmd_stream.extend_from_slice(&out.command.brake.to_bits().to_le_bytes());
@@ -759,6 +795,9 @@ pub trait GymEnvironment {
     }
     fn min_obstacle_clearance_m(&self) -> f64 {
         f64::INFINITY
+    }
+    fn last_rgb_frame(&self) -> Option<(u32, u32, &[u8])> {
+        None
     }
 }
 
@@ -970,6 +1009,9 @@ pub struct VisualRendererConfig {
     pub startup_timeout_ms: u64,
     /// Per-tick render/capture deadline in milliseconds.
     pub tick_timeout_ms: u64,
+    /// When true, request packed raw RGBA8 pixels (`include_rgba: true`) so `SubprocessWorldModel`
+    /// receives real `[T, H, W, 3]` visual video frames instead of 2D feature vectors alone.
+    pub capture_rgb: bool,
 }
 
 impl VisualRendererConfig {
@@ -999,7 +1041,14 @@ impl VisualRendererConfig {
             browser,
             startup_timeout_ms: 15_000,
             tick_timeout_ms: 5_000,
+            capture_rgb: true,
         }
+    }
+
+    #[must_use]
+    pub fn with_capture_rgb(mut self, enabled: bool) -> Self {
+        self.capture_rgb = enabled;
+        self
     }
 }
 
@@ -1011,7 +1060,11 @@ pub struct SubprocessVisualGym {
     pub renderer: String,
     pub browser: String,
     pub shader_hash: String,
+    pub frame_width: u32,
+    pub frame_height: u32,
+    pub capture_rgb: bool,
     pub last_frame_digest: Option<String>,
+    pub last_rgb_frame: Option<Vec<u8>>,
     child: Child,
     stdin: Option<ChildStdin>,
     lines_rx: Receiver<Result<String, WorldModelError>>,
@@ -1199,13 +1252,96 @@ impl SubprocessVisualGym {
             renderer,
             browser,
             shader_hash,
+            frame_width: cfg.width,
+            frame_height: cfg.height,
+            capture_rgb: cfg.capture_rgb,
             last_frame_digest: None,
+            last_rgb_frame: None,
             child,
             stdin: Some(stdin),
             lines_rx,
             tick_timeout_ms: cfg.tick_timeout_ms,
         })
     }
+}
+
+fn decode_base64_bytes(input: &str) -> Result<Vec<u8>, WorldModelError> {
+    let raw = input.as_bytes();
+    if !raw.len().is_multiple_of(4) {
+        return Err(WorldModelError::WorkerFault {
+            detail: "invalid base64 length in visual gym rgba_b64".to_owned(),
+        });
+    }
+    let val = |b: u8| -> Result<u8, WorldModelError> {
+        match b {
+            b'A'..=b'Z' => Ok(b - b'A'),
+            b'a'..=b'z' => Ok(b - b'a' + 26),
+            b'0'..=b'9' => Ok(b - b'0' + 52),
+            b'+' => Ok(62),
+            b'/' => Ok(63),
+            _ => Err(WorldModelError::WorkerFault {
+                detail: format!("invalid base64 byte 0x{b:02x} in visual gym rgba_b64"),
+            }),
+        }
+    };
+    let mut out = Vec::with_capacity((raw.len() / 4) * 3);
+    for (idx, chunk) in raw.chunks_exact(4).enumerate() {
+        let is_last = (idx + 1) * 4 == raw.len();
+        let a = val(chunk[0])?;
+        let b = val(chunk[1])?;
+        if chunk[2] == b'=' {
+            if !is_last || chunk[3] != b'=' {
+                return Err(WorldModelError::WorkerFault {
+                    detail: "misplaced `=` padding in visual gym rgba_b64".to_owned(),
+                });
+            }
+            out.push((a << 2) | (b >> 4));
+        } else if chunk[3] == b'=' {
+            if !is_last {
+                return Err(WorldModelError::WorkerFault {
+                    detail: "misplaced `=` padding in visual gym rgba_b64".to_owned(),
+                });
+            }
+            let c = val(chunk[2])?;
+            out.push((a << 2) | (b >> 4));
+            out.push((b << 4) | (c >> 2));
+        } else {
+            let c = val(chunk[2])?;
+            let d = val(chunk[3])?;
+            out.push((a << 2) | (b >> 4));
+            out.push((b << 4) | (c >> 2));
+            out.push((c << 6) | d);
+        }
+    }
+    Ok(out)
+}
+
+fn rgba_to_packed_rgb(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>, WorldModelError> {
+    let pixel_count = (width as usize)
+        .checked_mul(height as usize)
+        .ok_or_else(|| WorldModelError::WorkerFault {
+            detail: "visual gym frame pixel count overflow".to_owned(),
+        })?;
+    let expected_rgba = pixel_count
+        .checked_mul(4)
+        .ok_or_else(|| WorldModelError::WorkerFault {
+            detail: "visual gym RGBA buffer size overflow".to_owned(),
+        })?;
+    if rgba.len() != expected_rgba {
+        return Err(WorldModelError::WorkerFault {
+            detail: format!(
+                "visual gym rgba_b64 byte length {} does not match {width}x{height}x4={expected_rgba}",
+                rgba.len()
+            ),
+        });
+    }
+    let mut rgb = Vec::with_capacity(pixel_count * 3);
+    for px in rgba.chunks_exact(4) {
+        rgb.push(px[0]);
+        rgb.push(px[1]);
+        rgb.push(px[2]);
+    }
+    Ok(rgb)
 }
 
 impl GymEnvironment for SubprocessVisualGym {
@@ -1232,6 +1368,9 @@ impl GymEnvironment for SubprocessVisualGym {
                         Ok(())
                     })?;
                     o.int53("feat_dim", feat_dim as i64)?;
+                    if self.capture_rgb {
+                        o.bool("include_rgba", true)?;
+                    }
                     o.object("pose", |po| {
                         po.array("actors", |aa| {
                             for obs in &self.plant.obstacles {
@@ -1322,6 +1461,21 @@ impl GymEnvironment for SubprocessVisualGym {
                 ),
             });
         }
+        if self.capture_rgb {
+            let b64 = root
+                .get("rgba_b64")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| WorldModelError::WorkerFault {
+                    detail:
+                        "visual gym capture_rgb=true requested rgba_b64, but renderer omitted it"
+                            .to_owned(),
+                })?;
+            let rgba = decode_base64_bytes(b64)?;
+            let rgb = rgba_to_packed_rgb(&rgba, self.frame_width, self.frame_height)?;
+            self.last_rgb_frame = Some(rgb);
+        } else {
+            self.last_rgb_frame = None;
+        }
         Ok(feats)
     }
 
@@ -1339,6 +1493,12 @@ impl GymEnvironment for SubprocessVisualGym {
 
     fn min_obstacle_clearance_m(&self) -> f64 {
         self.plant.min_obstacle_clearance_m()
+    }
+
+    fn last_rgb_frame(&self) -> Option<(u32, u32, &[u8])> {
+        self.last_rgb_frame
+            .as_deref()
+            .map(|rgb| (self.frame_width, self.frame_height, rgb))
     }
 }
 
@@ -2364,6 +2524,7 @@ for raw in sys.stdin:
             browser: "chromium".to_owned(),
             startup_timeout_ms: 10_000,
             tick_timeout_ms: 5_000,
+            capture_rgb: false,
         };
         let mut env = SubprocessVisualGym::spawn(plant, &cfg).unwrap();
         assert_eq!(env.renderer, "webgl2-mock");
@@ -2443,6 +2604,7 @@ for raw in sys.stdin:
                 browser: "chromium".to_owned(),
                 startup_timeout_ms: 10_000,
                 tick_timeout_ms: 5_000,
+                capture_rgb: false,
             },
         )
         .unwrap();
@@ -2452,6 +2614,172 @@ for raw in sys.stdin:
             "expected WorkerFault, got {err:?}"
         );
         drop(bad_env);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn subprocess_visual_gym_streams_4d_rgb_video_to_worldmodel_worker() {
+        use std::{env, fs};
+
+        use frob_core::id::hash_blob;
+        use frob_weights::WeightId;
+        use frob_weights::linalg::Matrix;
+        use frob_weights::xray::Activation;
+
+        use crate::backend::{SubprocessWorkerConfig, SubprocessWorldModel};
+
+        let root = env::temp_dir().join(format!("frob-visual-wm-rgb-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+
+        let render_py = root.join("rgb_render.py");
+        fs::write(
+            &render_py,
+            r#"import base64, json, sys
+W, H = 16, 12
+sys.stdout.write(json.dumps({"ready": True, "renderer": "webgl2-mock-rgb", "browser": "test-chromium", "shader_hash": "sha256:rgb"}) + "\n")
+sys.stdout.flush()
+for raw in sys.stdin:
+    line = raw.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    if msg.get("cmd") == "quit":
+        sys.stdout.write(json.dumps({"ok": True, "quit": True}) + "\n")
+        sys.stdout.flush()
+        break
+    x = int(abs(float((msg.get("pose") or {}).get("x_m", 0.0))) * 10) % 200
+    rgba = bytearray([x & 0xFF, 64, 128, 255] * (W * H))
+    b64 = base64.b64encode(bytes(rgba)).decode("ascii")
+    dim = int(msg.get("feat_dim", 6))
+    feats = [float((x + i) % 255) / 255.0 for i in range(dim)]
+    resp = {"ok": True, "frame_digest": f"rgb-{x}", "features": feats}
+    if msg.get("include_rgba"):
+        resp["rgba_b64"] = b64
+    sys.stdout.write(json.dumps(resp) + "\n")
+    sys.stdout.flush()
+"#,
+        )
+        .unwrap();
+
+        let wm_py = root.join("rgb_wm_worker.py");
+        fs::write(
+            &wm_py,
+            r#"import argparse, json, os, struct, sys
+p = argparse.ArgumentParser()
+p.add_argument("--serve", action="store_true")
+p.add_argument("--scratch-dir", required=True)
+args, _ = p.parse_known_args()
+def read_frame():
+    hdr = sys.stdin.buffer.read(4)
+    if not hdr:
+        return None
+    n = struct.unpack("<I", hdr)[0]
+    return json.loads(sys.stdin.buffer.read(n).decode("utf-8"))
+def write_frame(obj):
+    raw = json.dumps(obj).encode("utf-8")
+    sys.stdout.buffer.write(struct.pack("<I", len(raw)) + raw)
+    sys.stdout.buffer.flush()
+def parse_npy_shape(path):
+    with open(path, "rb") as f:
+        magic = f.read(6)
+        assert magic == b"\x93NUMPY"
+        ver = f.read(2)
+        hlen = struct.unpack("<H", f.read(2))[0] if ver[0] == 1 else struct.unpack("<I", f.read(4))[0]
+        hdr = f.read(hlen).decode("ascii")
+    return hdr
+while True:
+    req = read_frame()
+    if req is None:
+        break
+    if req.get("job") == "shutdown":
+        write_frame({"schema": "frob.wm.ipc/1", "job_id": req.get("job_id", "s"), "status": "ok"})
+        break
+    in_name = req["inputs"][0]["name"]
+    hdr = parse_npy_shape(os.path.join(args.scratch_dir, in_name))
+    assert "'shape': (4, 12, 16, 3)" in hdr, f"expected 4D RGB shape (4, 12, 16, 3), got {hdr}"
+    write_frame({"schema": "frob.wm.ipc/1", "job_id": req.get("job_id", "j"), "status": "ok", "outputs": [], "speed_mps": 4.5, "collision_risk": 0.12})
+"#,
+        )
+        .unwrap();
+
+        let kin = VehicleKinematics::zoo_ackermann();
+        let plant = KinematicBicycleGym::new(
+            GymPose {
+                x_m: 0.0,
+                y_m: 0.0,
+                yaw_rad: 0.0,
+                speed_mps: 3.0,
+                t_s: 0.0,
+            },
+            kin,
+            0.85,
+            3.5,
+            4.5,
+            vec![],
+        )
+        .unwrap();
+        let mut env = SubprocessVisualGym::spawn(
+            plant,
+            &VisualRendererConfig {
+                program: "python3".to_owned(),
+                args: vec![render_py.to_string_lossy().into_owned()],
+                width: 16,
+                height: 12,
+                browser: "chromium".to_owned(),
+                startup_timeout_ms: 10_000,
+                tick_timeout_ms: 5_000,
+                capture_rgb: true,
+            },
+        )
+        .unwrap();
+
+        let spec = FrameWindowSpec {
+            num_frames: 4,
+            fps_num: 10,
+            fps_den: 1,
+            width: 16,
+            height: 12,
+            pad_policy: PadPolicy::RepeatFirst,
+        };
+        let wid = WeightId::from_hex_str(&hash_blob(b"rgb-test-wm").to_hex()).unwrap();
+        let backend = Arc::new(
+            SubprocessWorldModel::new(
+                SubprocessWorkerConfig {
+                    program: "python3".to_owned(),
+                    args: vec![wm_py.to_string_lossy().into_owned(), "--serve".to_owned()],
+                    watchdog_timeout_ms: 15_000,
+                    verify_d2_tolerance: None,
+                    model_weight_id: wid,
+                    window_spec: spec.clone(),
+                    scratch_dir: root.join("wm-scratch"),
+                },
+                root.join("wm-cache"),
+            )
+            .unwrap(),
+        );
+        let head = DenseLayer {
+            name: "head".to_owned(),
+            weight: Matrix::from_vec(3, 6, vec![0.0; 18]).unwrap(),
+            bias: vec![0.0; 3],
+            activation: Activation::Linear,
+        };
+        let mut ctrl = WorldModelController::new(
+            "wm:rgb-test".to_owned(),
+            "w:rgb-head".to_owned(),
+            spec,
+            1,
+            head,
+            ShieldLimits::default(),
+        )
+        .unwrap()
+        .with_backend(backend, vec![], 7);
+
+        let rep = ctrl.run_gym_rollout(&mut env, &kin, 0.85, 5, 0.1).unwrap();
+        assert_eq!(rep.rollout.ticks_completed, 5);
+        assert!(rep.physics_score.is_physically_lawful(1e-6));
+        assert!(env.last_rgb_frame.is_some());
+        drop(env);
         let _ = fs::remove_dir_all(&root);
     }
 }

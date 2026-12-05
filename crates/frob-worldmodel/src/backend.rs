@@ -351,6 +351,67 @@ pub trait WorldModelBackend: Send + Sync {
         tap_layers: &[String],
         seed: u64,
     ) -> Result<(WorldModelOutput, Option<LatentTapBundle>), WorldModelError>;
+
+    /// Run world-model inference over packed RGB8 `[T, H, W, 3]` visual frames.
+    /// Non-RGB / synthetic backends default to channel-spatial pooling into `infer_window`.
+    #[allow(clippy::too_many_arguments)]
+    fn infer_rgb_window(
+        &self,
+        clip_id: &str,
+        scope: &DatasetScope,
+        rgb_frames: &[Vec<u8>],
+        width: u32,
+        height: u32,
+        tap_layers: &[String],
+        seed: u64,
+    ) -> Result<(WorldModelOutput, Option<LatentTapBundle>), WorldModelError> {
+        let expected_bytes = (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|px| px.checked_mul(3))
+            .ok_or_else(|| WorldModelError::ManifestCorrupt {
+                detail: "RGB frame dimensions overflow usize".to_owned(),
+            })?;
+        if expected_bytes == 0 || rgb_frames.is_empty() {
+            return Err(WorldModelError::ManifestCorrupt {
+                detail: "infer_rgb_window requires non-empty frames and positive width/height"
+                    .to_owned(),
+            });
+        }
+        let dim = 16usize;
+        let mut pooled_frames = Vec::with_capacity(rgb_frames.len());
+        for rgb in rgb_frames {
+            if rgb.len() != expected_bytes {
+                return Err(WorldModelError::ManifestCorrupt {
+                    detail: format!(
+                        "RGB frame byte length {} does not match {width}x{height}x3={expected_bytes}",
+                        rgb.len()
+                    ),
+                });
+            }
+            let mut sums = vec![0.0_f64; dim];
+            let mut counts = vec![0_usize; dim];
+            for (idx, &b) in rgb.iter().enumerate() {
+                let slot = idx % dim;
+                sums[slot] += f64::from(b) / 255.0;
+                counts[slot] += 1;
+            }
+            let vec: Vec<f64> = sums
+                .into_iter()
+                .zip(counts)
+                .map(|(s, c)| if c > 0 { s / (c as f64) } else { 0.0 })
+                .collect();
+            pooled_frames.push(vec);
+        }
+        let spec = self.window_spec();
+        let clip = FrameWindowInput {
+            clip_id: clip_id.to_owned(),
+            scope: scope.clone(),
+            frames: pooled_frames,
+            fps_num: spec.fps_num,
+            fps_den: spec.fps_den,
+        };
+        self.infer_window(&clip, tap_layers, seed)
+    }
 }
 
 /// Deterministic in-process mock world model (`synthetic`, zero Python, zero network) for unit tests & CI.
@@ -900,9 +961,127 @@ impl WorldModelBackend for SubprocessWorldModel {
         tap_layers: &[String],
         seed: u64,
     ) -> Result<(WorldModelOutput, Option<LatentTapBundle>), WorldModelError> {
-        let t0 = Instant::now();
         let (window, padded) = clip.materialize_window(&self.config.window_spec)?;
         let clip_digest = clip.clip_digest_hex();
+        let feat_dim = window[0].len();
+        let total_elems =
+            window
+                .len()
+                .checked_mul(feat_dim)
+                .ok_or_else(|| WorldModelError::ManifestCorrupt {
+                    detail: "window frame buffer element count overflow".to_owned(),
+                })?;
+        let mut flat = Vec::with_capacity(total_elems);
+        for frame in &window {
+            if frame.len() != feat_dim {
+                return Err(WorldModelError::ManifestCorrupt {
+                    detail: "inconsistent per-frame vector length inside window".to_owned(),
+                });
+            }
+            if frame.iter().any(|v| !v.is_finite()) {
+                return Err(WorldModelError::ManifestCorrupt {
+                    detail: "clip frame contains non-finite value".to_owned(),
+                });
+            }
+            flat.extend_from_slice(frame);
+        }
+        let frames_arr = NpyArray::new(vec![window.len(), feat_dim], NpyDtype::F64, flat)?;
+        let frames_bytes = frames_arr.encode_npy()?;
+        self.infer_encoded_window_bytes(
+            &clip.scope,
+            clip_digest,
+            padded,
+            &frames_bytes,
+            tap_layers,
+            seed,
+        )
+    }
+
+    fn infer_rgb_window(
+        &self,
+        _clip_id: &str,
+        scope: &DatasetScope,
+        rgb_frames: &[Vec<u8>],
+        width: u32,
+        height: u32,
+        tap_layers: &[String],
+        seed: u64,
+    ) -> Result<(WorldModelOutput, Option<LatentTapBundle>), WorldModelError> {
+        let w = width as usize;
+        let h = height as usize;
+        let frame_bytes = w
+            .checked_mul(h)
+            .and_then(|px| px.checked_mul(3))
+            .ok_or_else(|| WorldModelError::ManifestCorrupt {
+                detail: "RGB window dimensions overflow usize".to_owned(),
+            })?;
+        if frame_bytes == 0 || rgb_frames.is_empty() {
+            return Err(WorldModelError::ManifestCorrupt {
+                detail: "infer_rgb_window requires non-empty frames and positive width/height"
+                    .to_owned(),
+            });
+        }
+        for frame in rgb_frames {
+            if frame.len() != frame_bytes {
+                return Err(WorldModelError::ManifestCorrupt {
+                    detail: format!(
+                        "RGB frame byte length {} does not match {w}x{h}x3={frame_bytes}",
+                        frame.len()
+                    ),
+                });
+            }
+        }
+        let target_t = self.config.window_spec.num_frames;
+        let padded = rgb_frames.len() < target_t;
+        if padded && self.config.window_spec.pad_policy == PadPolicy::RefuseShort {
+            return Err(WorldModelError::FrameWindowShort {
+                observed: rgb_frames.len(),
+                required: target_t,
+                detail: format!(
+                    "RGB clip has {} frames; window requires {target_t} (pad_policy=refuse-short)",
+                    rgb_frames.len()
+                ),
+            });
+        }
+        let mut flat = Vec::with_capacity(target_t.saturating_mul(frame_bytes));
+        if padded {
+            let first = &rgb_frames[0];
+            for _ in 0..(target_t - rgb_frames.len()) {
+                for &b in first {
+                    flat.push(f64::from(b));
+                }
+            }
+            for fr in rgb_frames {
+                for &b in fr {
+                    flat.push(f64::from(b));
+                }
+            }
+        } else {
+            let start = rgb_frames.len() - target_t;
+            for fr in &rgb_frames[start..] {
+                for &b in fr {
+                    flat.push(f64::from(b));
+                }
+            }
+        }
+        let frames_arr = NpyArray::new(vec![target_t, h, w, 3], NpyDtype::F32, flat)?;
+        let frames_bytes = frames_arr.encode_npy()?;
+        let clip_digest = domain_hash_hex("frob.wm.rgb_clip/1", &frames_bytes);
+        self.infer_encoded_window_bytes(scope, clip_digest, padded, &frames_bytes, tap_layers, seed)
+    }
+}
+
+impl SubprocessWorldModel {
+    fn infer_encoded_window_bytes(
+        &self,
+        scope: &DatasetScope,
+        clip_digest: String,
+        padded: bool,
+        frames_bytes: &[u8],
+        tap_layers: &[String],
+        seed: u64,
+    ) -> Result<(WorldModelOutput, Option<LatentTapBundle>), WorldModelError> {
+        let t0 = Instant::now();
         let cache_key = LatentCache::compute_key(
             self.config.model_weight_id.as_str(),
             &clip_digest,
@@ -917,8 +1096,7 @@ impl WorldModelBackend for SubprocessWorldModel {
             self.cache.get_with_mark(&key_hex, tap_layers)?
             && let Ok(parsed) = parse_ipc_rich_outputs(cached_json.as_bytes(), 0.1)
         {
-            let mark =
-                cached_mark.unwrap_or_else(|| WmMark::from_scope_and_licence(&clip.scope, None));
+            let mark = cached_mark.unwrap_or_else(|| WmMark::from_scope_and_licence(scope, None));
             return Ok((
                 WorldModelOutput {
                     model_weight_id: self.config.model_weight_id.clone(),
@@ -954,36 +1132,12 @@ impl WorldModelBackend for SubprocessWorldModel {
             context: "create ipc call dir".to_owned(),
             detail: e.to_string(),
         })?;
-        let feat_dim = window[0].len();
-        let total_elems =
-            window
-                .len()
-                .checked_mul(feat_dim)
-                .ok_or_else(|| WorldModelError::ManifestCorrupt {
-                    detail: "window frame buffer element count overflow".to_owned(),
-                })?;
-        let mut flat = Vec::with_capacity(total_elems);
-        for frame in &window {
-            if frame.len() != feat_dim {
-                return Err(WorldModelError::ManifestCorrupt {
-                    detail: "inconsistent per-frame vector length inside window".to_owned(),
-                });
-            }
-            if frame.iter().any(|v| !v.is_finite()) {
-                return Err(WorldModelError::ManifestCorrupt {
-                    detail: "clip frame contains non-finite value".to_owned(),
-                });
-            }
-            flat.extend_from_slice(frame);
-        }
-        let frames_arr = NpyArray::new(vec![window.len(), feat_dim], NpyDtype::F64, flat)?;
-        let frames_bytes = frames_arr.encode_npy()?;
 
         let uses_serve = self.config.args.iter().any(|a| a == "--serve");
         let (parsed1, layers1) = if uses_serve {
             self.run_serve_infer_once(
                 &call_dir.join("run1"),
-                &frames_bytes,
+                frames_bytes,
                 tap_layers,
                 seed,
                 false,
@@ -991,7 +1145,7 @@ impl WorldModelBackend for SubprocessWorldModel {
             )?
         } else {
             let frames_path = call_dir.join("frames.npy");
-            fs::write(&frames_path, &frames_bytes).map_err(|e| WorldModelError::Io {
+            fs::write(&frames_path, frames_bytes).map_err(|e| WorldModelError::Io {
                 context: "write frames.npy".to_owned(),
                 detail: e.to_string(),
             })?;
@@ -1013,7 +1167,7 @@ impl WorldModelBackend for SubprocessWorldModel {
             let (speed2, risk2, layers2) = if uses_serve {
                 let (p2, l2) = self.run_serve_infer_once(
                     &call_dir.join("run2"),
-                    &frames_bytes,
+                    frames_bytes,
                     tap_layers,
                     seed,
                     false,
@@ -1068,7 +1222,7 @@ impl WorldModelBackend for SubprocessWorldModel {
             cache_key_hex: key_hex.clone(),
             layers: layers1,
         };
-        let mark = WmMark::from_scope_and_licence(&clip.scope, None);
+        let mark = WmMark::from_scope_and_licence(scope, None);
         let parent_digests = vec![
             self.config.model_weight_id.as_str().to_owned(),
             format!("clip:{clip_digest}"),

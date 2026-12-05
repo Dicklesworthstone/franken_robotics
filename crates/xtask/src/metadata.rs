@@ -446,9 +446,9 @@ pub enum CargoTreeInvertResult {
     Failed(String),
 }
 
-/// Run `cargo tree -p <pkg> -e features -i <spec> --prefix depth --locked --offline`
+/// Run `cargo tree -p <pkg> -e features,no-dev -i <spec> --prefix depth --locked --offline`
 /// (with optional `--all-features`) to inspect one binary package's own unified feature set
-/// on `<spec>` without workspace-wide feature unification (`N34-04`).
+/// on `<spec>` across non-dev (`normal` + `build`) edges without workspace-wide unification (`N34-04`).
 pub fn run_cargo_tree_invert_features(
     ws: &WorkspaceRoot,
     pkg_name: &str,
@@ -469,7 +469,7 @@ pub fn run_cargo_tree_invert_features(
         "-p",
         pkg_name,
         "-e",
-        "features",
+        "features,no-dev",
         "-i",
         invert_spec,
         "--prefix",

@@ -1984,6 +1984,9 @@ fn foundation_family_for_package(pkg_name: &str) -> Option<&'static str> {
     if pkg_name.starts_with("fss-") {
         return Some("franken_surveillance_system");
     }
+    if pkg_name.starts_with("fsci-") {
+        return Some("frankenscipy");
+    }
     None
 }
 

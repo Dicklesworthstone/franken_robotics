@@ -1762,6 +1762,7 @@ fn fsci_edges_dev_only() {
          id = \"FD-FSCI\"\n\
          name = \"frankenscipy\"\n\
          posture = \"oracle\"\n\
+         path = \"../frankenscipy\"\n\
          confined_to = [\"frob-conformance\"]\n\
          admission_gate = \"INT-FSIM-01\"\n\
          receipt = \"{SAMPLE_RECEIPT}\"\n\
@@ -1769,14 +1770,20 @@ fn fsci_edges_dev_only() {
     );
 
     let dev_ok = SynthEnv::new("fsci-edges-dev-ok");
-    dev_ok.add_reg_crate("fsci-integrate", "0.5.1", "", false);
+    dev_ok.write_sibling_crate(
+        "frankenscipy/crates/fsci-integrate",
+        "fsci-integrate",
+        "0.5.1",
+        "",
+        false,
+    );
     dev_ok.write_workspace(&["crates/*"], &[]);
     dev_ok.write_crate(
         "crates/frob-conformance",
         "frob-conformance",
         "7",
         4,
-        "[dev-dependencies]\nfsci-integrate = { version = \"=0.5.1\", default-features = false }\n",
+        "[dev-dependencies]\nfsci-integrate = { path = \"../../../frankenscipy/crates/fsci-integrate\", default-features = false }\n",
         "",
     );
     dev_ok.write_stack_lock(&fsci_row);
@@ -1789,14 +1796,20 @@ fn fsci_edges_dev_only() {
     );
 
     let norm_bad = SynthEnv::new("fsci-edges-norm-bad");
-    norm_bad.add_reg_crate("fsci-integrate", "0.5.1", "", false);
+    norm_bad.write_sibling_crate(
+        "frankenscipy/crates/fsci-integrate",
+        "fsci-integrate",
+        "0.5.1",
+        "",
+        false,
+    );
     norm_bad.write_workspace(&["crates/*"], &[]);
     norm_bad.write_crate(
         "crates/frob-conformance",
         "frob-conformance",
         "7",
         4,
-        "[dependencies]\nfsci-integrate = { version = \"=0.5.1\", default-features = false }\n",
+        "[dependencies]\nfsci-integrate = { path = \"../../../frankenscipy/crates/fsci-integrate\", default-features = false }\n",
         "",
     );
     norm_bad.write_stack_lock(&fsci_row);
@@ -1813,14 +1826,20 @@ fn fsci_edges_dev_only() {
     );
 
     let dyn_bad = SynthEnv::new("fsci-edges-dyn-bad");
-    dyn_bad.add_reg_crate("fsci-integrate", "0.5.1", "", false);
+    dyn_bad.write_sibling_crate(
+        "frankenscipy/crates/fsci-integrate",
+        "fsci-integrate",
+        "0.5.1",
+        "",
+        false,
+    );
     dyn_bad.write_workspace(&["crates/*"], &[]);
     dyn_bad.write_crate(
         "crates/frob-dyn",
         "frob-dyn",
         "2",
         1,
-        "[dev-dependencies]\nfsci-integrate = { version = \"=0.5.1\", default-features = false }\n",
+        "[dev-dependencies]\nfsci-integrate = { path = \"../../../frankenscipy/crates/fsci-integrate\", default-features = false }\n",
         "",
     );
     dyn_bad.write_stack_lock(&fsci_row);

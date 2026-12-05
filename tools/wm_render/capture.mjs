@@ -273,6 +273,8 @@ export async function runServeGym({
       }
       if (msg.cmd === 'quit') {
         process.stdout.write(`${JSON.stringify({ ok: true, quit: true })}\n`);
+        rl.close();
+        process.stdin.pause();
         break;
       }
       if (msg.cmd !== 'render') {
@@ -314,6 +316,7 @@ export async function runServeGym({
       process.stdout.write(`${JSON.stringify(resp)}\n`);
     }
   } finally {
+    process.stdin.pause();
     await sess.close();
     fs.rmSync(workDir, { recursive: true, force: true });
   }

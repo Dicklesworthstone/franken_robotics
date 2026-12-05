@@ -15,14 +15,13 @@ import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import readline from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-
-import { launch } from '../../viewer/build/browser.mjs';
-import { buildSceneHtml, shaderHash } from './scene.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, '../..');
+const DEFAULT_CAPTURE_SCRIPT = path.join(__dirname, 'capture.mjs');
 const DEFAULT_WORKER_SCRIPT = path.join(REPO_ROOT, 'scripts/workers/nexar_wm_worker.py');
 const DEFAULT_UV_PYTHON = '/Users/jemanuel/projects/badas3/.venv/bin/python';
 const GRAVITY_MPS2 = 9.80665;
@@ -187,6 +186,71 @@ class IpcWorkerClient {
   }
 }
 
+class ServeGymClient {
+  constructor({ browser, width, height }) {
+    this.proc = spawn(
+      'node',
+      [DEFAULT_CAPTURE_SCRIPT, 'serve-gym', browser, String(width), String(height)],
+      { stdio: ['pipe', 'pipe', 'pipe'] }
+    );
+    this.waiters = [];
+    this.stderrChunks = [];
+    this.closed = false;
+    this.readyPromise = new Promise((resolve, reject) => {
+      this.waiters.push({ resolve, reject });
+    });
+
+    const rl = readline.createInterface({ input: this.proc.stdout, crlfDelay: Infinity });
+    rl.on('line', (raw) => {
+      const line = raw.trim();
+      if (!line) return;
+      const waiter = this.waiters.shift();
+      if (waiter) {
+        try {
+          waiter.resolve(JSON.parse(line));
+        } catch (err) {
+          waiter.reject(err);
+        }
+      }
+    });
+    this.proc.stderr.on('data', (chunk) => {
+      this.stderrChunks.push(chunk.toString('utf8'));
+    });
+    this.proc.on('exit', (code, sig) => {
+      this.closed = true;
+      while (this.waiters.length > 0) {
+        const w = this.waiters.shift();
+        w.reject(
+          new Error(
+            `capture.mjs serve-gym exited (${code}/${sig}); stderr:\n${this.stderrChunks.join('').slice(-1500)}`
+          )
+        );
+      }
+    });
+  }
+
+  request(obj) {
+    return new Promise((resolve, reject) => {
+      if (this.closed) {
+        reject(new Error('capture.mjs serve-gym already exited'));
+        return;
+      }
+      this.waiters.push({ resolve, reject });
+      this.proc.stdin.write(`${JSON.stringify(obj)}\n`);
+    });
+  }
+
+  async close() {
+    if (this.closed) return;
+    try {
+      await this.request({ cmd: 'quit' });
+      this.proc.stdin.end();
+    } catch {
+      this.proc.kill();
+    }
+  }
+}
+
 function spawnWorkerProcess({ mode, modelDir, device, latentDim, scratchDir }) {
   const scriptArgs = [DEFAULT_WORKER_SCRIPT];
   let prog;
@@ -284,13 +348,10 @@ export async function runClosedLoopGym(opts) {
   const tapList =
     Array.isArray(desc.taps?.read) && desc.taps.read.length > 0 ? [desc.taps.read[0]] : [];
 
-  const scenePlan = {
-    camera: { width, height, fov_deg: 70.0, mount_pose_m: [1.2, 0.0, 1.35] },
-  };
-  const htmlPath = path.join(workDir, 'scene.html');
-  fs.writeFileSync(htmlPath, buildSceneHtml(scenePlan), 'utf8');
+  const renderer = new ServeGymClient({ browser: opts.browser, width, height });
+  const ready = await renderer.readyPromise;
+  assert.equal(ready.ready, true, `serve-gym handshake failed: ${JSON.stringify(ready)}`);
 
-  const sess = await launch(opts.browser, { runnerMode: 'off' });
   const frameRing = [];
   const factors = { sun_elevation: 38.0, fog_density: 0.004, surface_look: 'dry' };
   const actors = [
@@ -308,15 +369,16 @@ export async function runClosedLoopGym(opts) {
 
   const trace = [];
   try {
-    await sess.open(pathToFileURL(htmlPath).href);
-    const ready = await sess.evaluate('window.__frobWmScene');
-    assert.equal(ready.ready, true, 'WebGL2 scene harness did not initialize');
-
     for (let tick = 0; tick < opts.ticks; tick++) {
-      await sess.evaluate(
-        `window.__frobWmScene.renderState(${JSON.stringify(pose)}, ${JSON.stringify(factors)})`
-      );
-      const rgba = await sess.pixels({ x: 0, y: 0, width, height });
+      const renderResp = await renderer.request({
+        cmd: 'render',
+        pose,
+        factors,
+        feat_dim: opts.latentDim,
+        include_rgba: true,
+      });
+      assert.equal(renderResp.ok, true, `serve-gym tick ${tick} failed: ${JSON.stringify(renderResp)}`);
+      const rgba = Buffer.from(renderResp.rgba_b64, 'base64');
       const rgb = rgbaToRgbBytes(rgba);
       if (frameRing.length === 0) {
         for (let k = 0; k < numFrames; k++) frameRing.push(rgb);
@@ -356,6 +418,7 @@ export async function runClosedLoopGym(opts) {
       });
       trace.push({
         tick,
+        frame_digest: renderResp.frame_digest,
         pose: { x_m: pose.x_m, y_m: pose.y_m, yaw_rad: pose.yaw_rad, speed_mps: pose.speed_mps },
         wm: {
           model_mode: wmResp.model_mode,
@@ -373,11 +436,8 @@ export async function runClosedLoopGym(opts) {
       });
       pose = nextPose;
     }
-
-    assert.equal(sess.requestLog().length, 0, 'WebGL2 scene must make zero network requests');
-    assert.equal(sess.consoleErrors().length, 0, 'WebGL2 scene must log zero console errors');
   } finally {
-    await sess.close();
+    await renderer.close();
     try {
       await ipc.request({
         schema: IPC_SCHEMA,
@@ -395,8 +455,9 @@ export async function runClosedLoopGym(opts) {
   return {
     schema: 'frob.wm.gym_loop/1',
     mode: opts.mode,
+    renderer: ready.renderer,
     browser: opts.browser,
-    shader_hash: shaderHash(),
+    shader_hash: ready.shader_hash,
     render_size: [width, height],
     num_frames: numFrames,
     ticks_completed: trace.length,

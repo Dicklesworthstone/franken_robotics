@@ -1239,8 +1239,8 @@ fn live_workspace_json_guard_is_clean_and_deterministic() {
     };
     assert_eq!(
         lines.len(),
-        6,
-        "expected all 6 core workspace binaries (frob, frob-e2e, frob-tenfold, frob-tenfold-score, frob-verify, xtask), got: {lines:?}"
+        7,
+        "expected all 7 core workspace binaries (frob, frob-e2e, frob-tenfold, frob-tenfold-score, frob-verify, pilot-coupling-budget, xtask), got: {lines:?}"
     );
     let verify_line = lines
         .iter()

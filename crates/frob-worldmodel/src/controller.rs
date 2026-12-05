@@ -4,11 +4,18 @@
 //! Pure safe Rust (`#![forbid(unsafe_code)]`), deterministic (D0/D2). No hardcoded window length
 //! — ring capacity comes strictly from `FrameWindowSpec::num_frames`.
 
+use std::fmt;
+use std::sync::Arc;
+
 use frob_weights::domain_hash_hex;
 use frob_weights::xray::DenseLayer;
 
 use crate::WorldModelError;
-use crate::backend::{CandidateTrajectory, FrameWindowSpec, PadPolicy, VehicleActionCmd};
+use crate::backend::{
+    CandidateTrajectory, FrameWindowInput, FrameWindowSpec, PadPolicy, VehicleActionCmd,
+    WorldModelBackend,
+};
+use crate::license::DatasetScope;
 use crate::physics_audit::{
     STANDARD_GRAVITY_MPS2, TrajectoryPoint, VehicleKinematics, audit_trajectory,
 };
@@ -297,7 +304,6 @@ impl Default for ShieldLimits {
 
 /// Bounded residual visual-control head over a frozen world-model representation behind a hard
 /// kinematic safety shield (`UWM-03` / `UWM-10`).
-#[derive(Debug, Clone, PartialEq)]
 pub struct WorldModelController {
     pub model_id: String,
     pub head_weight_id: String,
@@ -306,6 +312,62 @@ pub struct WorldModelController {
     pub head: DenseLayer,
     pub shield: ShieldLimits,
     pub shield_interventions: u64,
+    backend: Option<Arc<dyn WorldModelBackend>>,
+    tap_layers: Vec<String>,
+    seed: u64,
+}
+
+impl fmt::Debug for WorldModelController {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("WorldModelController")
+            .field("model_id", &self.model_id)
+            .field("head_weight_id", &self.head_weight_id)
+            .field("layer_tag", &self.layer_tag)
+            .field("ring", &self.ring)
+            .field("head", &self.head)
+            .field("shield", &self.shield)
+            .field("shield_interventions", &self.shield_interventions)
+            .field(
+                "backend_id",
+                &self.backend.as_ref().map(|b| b.backend_id().to_owned()),
+            )
+            .field("tap_layers", &self.tap_layers)
+            .field("seed", &self.seed)
+            .finish()
+    }
+}
+
+impl Clone for WorldModelController {
+    fn clone(&self) -> Self {
+        Self {
+            model_id: self.model_id.clone(),
+            head_weight_id: self.head_weight_id.clone(),
+            layer_tag: self.layer_tag.clone(),
+            ring: self.ring.clone(),
+            head: self.head.clone(),
+            shield: self.shield,
+            shield_interventions: self.shield_interventions,
+            backend: self.backend.clone(),
+            tap_layers: self.tap_layers.clone(),
+            seed: self.seed,
+        }
+    }
+}
+
+impl PartialEq for WorldModelController {
+    fn eq(&self, other: &Self) -> bool {
+        self.model_id == other.model_id
+            && self.head_weight_id == other.head_weight_id
+            && self.layer_tag == other.layer_tag
+            && self.ring == other.ring
+            && self.head == other.head
+            && self.shield == other.shield
+            && self.shield_interventions == other.shield_interventions
+            && self.backend.as_ref().map(|b| b.backend_id())
+                == other.backend.as_ref().map(|b| b.backend_id())
+            && self.tap_layers == other.tap_layers
+            && self.seed == other.seed
+    }
 }
 
 /// One rollout tick output with explicit safety-shield flag.
@@ -377,7 +439,26 @@ impl WorldModelController {
             head,
             shield,
             shield_interventions: 0,
+            backend: None,
+            tap_layers: Vec::new(),
+            seed: 0,
         })
+    }
+
+    /// Attach a real `WorldModelBackend` (`SubprocessWorldModel` or `SyntheticMockWorldModel`)
+    /// so each `step` / `run_rollout` tick runs live world-model window inference before the
+    /// residual action head and kinematic safety shield.
+    #[must_use]
+    pub fn with_backend(
+        mut self,
+        backend: Arc<dyn WorldModelBackend>,
+        tap_layers: Vec<String>,
+        seed: u64,
+    ) -> Self {
+        self.backend = Some(backend);
+        self.tap_layers = tap_layers;
+        self.seed = seed;
+        self
     }
 
     #[must_use]
@@ -416,15 +497,19 @@ impl WorldModelController {
         self.ring.push_frame(frame)?;
         let window = self.ring.extract_window()?;
         let dim = self.head.weight.cols;
-        let mut pooled = vec![0.0; dim];
-        let wf = window.len() as f64;
-        let denom = 0.5 * wf * (wf + 1.0);
-        for (fi, row) in window.iter().enumerate() {
-            let weight = (fi + 1) as f64 / denom;
-            for j in 0..dim {
-                pooled[j] += weight * row[j % row.len()];
-            }
-        }
+        let pooled = if let Some(ref backend) = self.backend {
+            let clip_in = FrameWindowInput {
+                clip_id: format!("rollout-tick-{}", self.ring.tick_counter),
+                scope: DatasetScope::Synthetic,
+                frames: window.clone(),
+                fps_num: self.ring.spec.fps_num,
+                fps_den: self.ring.spec.fps_den,
+            };
+            let (wm_out, taps_opt) = backend.infer_window(&clip_in, &self.tap_layers, self.seed)?;
+            pool_backend_features(&wm_out, taps_opt.as_ref(), &window, dim)
+        } else {
+            pool_window_features(&window, dim)
+        };
         let raw_residual =
             self.head
                 .forward(&pooled)
@@ -560,6 +645,59 @@ pub struct DreamVsRefereeReport {
     /// and friction-circle excess == 0 before the first failing horizon.
     pub trust_horizon_s: f64,
     pub per_horizon: Vec<HorizonMetric>,
+}
+
+fn pool_window_features(window: &[Vec<f64>], dim: usize) -> Vec<f64> {
+    let mut pooled = vec![0.0; dim];
+    let wf = window.len() as f64;
+    let denom = 0.5 * wf * (wf + 1.0);
+    for (fi, row) in window.iter().enumerate() {
+        let weight = (fi + 1) as f64 / denom;
+        for j in 0..dim {
+            pooled[j] += weight * row[j % row.len()];
+        }
+    }
+    pooled
+}
+
+fn pool_backend_features(
+    wm_out: &crate::backend::WorldModelOutput,
+    taps_opt: Option<&crate::npy::LatentTapBundle>,
+    window: &[Vec<f64>],
+    dim: usize,
+) -> Vec<f64> {
+    if let Some(taps) = taps_opt {
+        let mut sums = vec![0.0_f64; dim];
+        let mut counts = vec![0usize; dim];
+        for arr in taps.layers.values() {
+            for (idx, &v) in arr.data.iter().enumerate() {
+                if v.is_finite() {
+                    let slot = idx % dim;
+                    sums[slot] += v;
+                    counts[slot] += 1;
+                }
+            }
+        }
+        if counts.iter().any(|&c| c > 0) {
+            return sums
+                .into_iter()
+                .zip(counts)
+                .map(|(s, c)| if c > 0 { s / (c as f64) } else { 0.0 })
+                .collect();
+        }
+    }
+    let mut pooled = pool_window_features(window, dim);
+    if let Some(speed) = wm_out.speed_mps
+        && speed.is_finite()
+    {
+        pooled[0] += speed * 0.05;
+    }
+    if let Some(risk) = wm_out.collision_risk
+        && risk.is_finite()
+    {
+        pooled[1 % dim] += risk;
+    }
+    pooled
 }
 
 fn wrap_angle(a: f64) -> f64 {
@@ -1232,6 +1370,71 @@ mod tests {
                 .unwrap_err()
                 .refusal_code(),
             "FROB-REF-512"
+        );
+    }
+
+    #[test]
+    fn controller_with_backend_runs_inference_and_stays_deterministic() {
+        use std::sync::Arc;
+
+        use crate::backend::SyntheticMockWorldModel;
+        use frob_weights::linalg::Matrix;
+        use frob_weights::xray::Activation;
+
+        let spec = FrameWindowSpec {
+            num_frames: 4,
+            fps_num: 10,
+            fps_den: 1,
+            width: 32,
+            height: 32,
+            pad_policy: PadPolicy::RepeatFirst,
+        };
+        let head = DenseLayer {
+            name: "head".to_owned(),
+            weight: Matrix::from_vec(3, 6, vec![0.3; 18]).unwrap(),
+            bias: vec![0.0, 0.05, 0.0],
+            activation: Activation::Linear,
+        };
+        let backend = Arc::new(SyntheticMockWorldModel::new(spec.clone(), 6));
+        let mut ctrl_a = WorldModelController::new(
+            "wm:mock".to_owned(),
+            "w:head".to_owned(),
+            spec.clone(),
+            1,
+            head.clone(),
+            ShieldLimits::default(),
+        )
+        .unwrap()
+        .with_backend(backend.clone(), vec!["block_mid".to_owned()], 7);
+        let mut ctrl_b = WorldModelController::new(
+            "wm:mock".to_owned(),
+            "w:head".to_owned(),
+            spec.clone(),
+            1,
+            head.clone(),
+            ShieldLimits::default(),
+        )
+        .unwrap()
+        .with_backend(backend, vec!["block_mid".to_owned()], 7);
+        let mut ctrl_headless = WorldModelController::new(
+            "wm:mock".to_owned(),
+            "w:head".to_owned(),
+            spec,
+            1,
+            head,
+            ShieldLimits::default(),
+        )
+        .unwrap();
+
+        let rep_a = ctrl_a.run_rollout(6, 7, 0.1).unwrap();
+        let rep_b = ctrl_b.run_rollout(6, 7, 0.1).unwrap();
+        let rep_headless = ctrl_headless.run_rollout(6, 7, 0.1).unwrap();
+        assert_eq!(rep_a.command_stream_digest, rep_b.command_stream_digest);
+        assert_eq!(rep_a.ticks_completed, 6);
+        assert_ne!(
+            rep_a.command_stream_digest,
+            rep_headless.command_stream_digest,
+            "attached WorldModelBackend taps must modulate rollout controls"
         );
     }
 }

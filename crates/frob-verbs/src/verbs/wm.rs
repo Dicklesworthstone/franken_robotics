@@ -384,12 +384,65 @@ fn resolve_worker_script(expected_script_blake3: Option<&str>) -> Result<PathBuf
     Ok(script_path)
 }
 
-fn resolve_worker_python() -> String {
-    env::var("FROB_WM_PYTHON")
-        .ok()
-        .map(|v| v.trim().to_owned())
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| "python3".to_owned())
+fn resolve_worker_invocation_from(
+    raw_env: Option<&str>,
+    is_real_hf_bundle: bool,
+    home_dir: Option<&Path>,
+    cwd_dir: Option<&Path>,
+    script_args: Vec<String>,
+) -> (String, Vec<String>) {
+    let raw = raw_env.map(str::trim).filter(|v| !v.is_empty());
+
+    let venv_candidate = match raw {
+        Some(val) => {
+            if matches!(val, "python3" | "python" | "uv") {
+                return (val.to_owned(), script_args);
+            }
+            Some(val.to_owned())
+        }
+        None if is_real_hf_bundle => {
+            let candidates = [
+                home_dir.map(|h| h.join("projects/badas3/.venv/bin/python")),
+                cwd_dir.and_then(|d| d.parent().map(|p| p.join("badas3/.venv/bin/python"))),
+            ];
+            candidates
+                .into_iter()
+                .flatten()
+                .find(|p| p.is_file())
+                .map(|p| p.to_string_lossy().into_owned())
+        }
+        None => None,
+    };
+
+    if let Some(python_path) = venv_candidate {
+        let mut args = vec![
+            "run".to_owned(),
+            "--offline".to_owned(),
+            "--no-project".to_owned(),
+            "--python".to_owned(),
+            python_path,
+        ];
+        args.extend(script_args);
+        ("uv".to_owned(), args)
+    } else {
+        ("python3".to_owned(), script_args)
+    }
+}
+
+fn resolve_worker_invocation(
+    is_real_hf_bundle: bool,
+    script_args: Vec<String>,
+) -> (String, Vec<String>) {
+    let raw = env::var("FROB_WM_PYTHON").ok();
+    let home = env::var_os("HOME").map(PathBuf::from);
+    let cwd = env::current_dir().ok();
+    resolve_worker_invocation_from(
+        raw.as_deref(),
+        is_real_hf_bundle,
+        home.as_deref(),
+        cwd.as_deref(),
+        script_args,
+    )
 }
 
 fn resolve_worker_device() -> Result<String, HandlerFault> {
@@ -704,8 +757,9 @@ fn infer(
                     "--serve".to_owned(),
                 ]);
             }
+            let (program, args) = resolve_worker_invocation(is_real_hf_bundle, args);
             let cfg = SubprocessWorkerConfig {
-                program: resolve_worker_python(),
+                program,
                 args,
                 model_weight_id,
                 window_spec: spec,
@@ -777,8 +831,9 @@ fn infer(
             if use_serve {
                 args.push("--serve".to_owned());
             }
+            let (program, args) = resolve_worker_invocation(false, args);
             let cfg = SubprocessWorkerConfig {
-                program: resolve_worker_python(),
+                program,
                 args,
                 model_weight_id,
                 window_spec: spec,
@@ -1580,8 +1635,9 @@ fn probe_latent(
                 height: loaded.manifest.frame_height,
                 pad_policy: PadPolicy::RefuseShort,
             };
+            let (program, args) = resolve_worker_invocation(is_real_hf_bundle, args);
             let cfg = SubprocessWorkerConfig {
-                program: resolve_worker_python(),
+                program,
                 args,
                 model_weight_id: loaded.model_weight_id.clone(),
                 window_spec: spec,
@@ -3866,19 +3922,55 @@ fn rollout(
         activation: Activation::Linear,
     };
 
-    let (model_id, spec) = if Path::new(model).is_dir() {
+    let (model_id, spec, attached_backend): (
+        String,
+        FrameWindowSpec,
+        Option<(Arc<dyn WorldModelBackend>, Vec<String>)>,
+    ) = if Path::new(model).is_dir() {
         let loaded = load_and_verify_bundle(model, DEFAULT_ADMITTED_LICENSES).map_err(wm_fault)?;
-        (
-            loaded.manifest.model_id,
-            FrameWindowSpec {
-                num_frames: loaded.manifest.num_frames,
-                fps_num: loaded.manifest.fps_num,
-                fps_den: loaded.manifest.fps_den,
-                width: loaded.manifest.frame_width,
-                height: loaded.manifest.frame_height,
-                pad_policy: PadPolicy::RepeatFirst,
-            },
-        )
+        let spec = FrameWindowSpec {
+            num_frames: loaded.manifest.num_frames,
+            fps_num: loaded.manifest.fps_num,
+            fps_den: loaded.manifest.fps_den,
+            width: loaded.manifest.frame_width,
+            height: loaded.manifest.frame_height,
+            pad_policy: PadPolicy::RepeatFirst,
+        };
+        let taps = loaded.manifest.tap_layers.clone();
+        let backend: Arc<dyn WorldModelBackend> = if env::var("FROB_WM_ROLLOUT_BACKEND")
+            .ok()
+            .as_deref()
+            == Some("track-a")
+        {
+            let worker_script =
+                resolve_worker_script(loaded.manifest.release_facts.worker_script_blake3.as_deref())?;
+            let script_args = vec![
+                worker_script.to_string_lossy().into_owned(),
+                "--mode".to_owned(),
+                "synthetic".to_owned(),
+                "--latent-dim".to_owned(),
+                loaded.manifest.latent_dim.max(1).to_string(),
+                "--serve".to_owned(),
+            ];
+            let (program, args) = resolve_worker_invocation(false, script_args);
+            let cfg = SubprocessWorkerConfig {
+                program,
+                args,
+                model_weight_id: loaded.model_weight_id.clone(),
+                window_spec: spec.clone(),
+                scratch_dir: unique_cli_scratch_dir(),
+                watchdog_timeout_ms: 15_000,
+                verify_d2_tolerance: None,
+            };
+            let cache_dir = env::temp_dir().join("frob-wm-cli-cache");
+            Arc::new(SubprocessWorldModel::new(cfg, cache_dir).map_err(wm_fault)?)
+        } else {
+            Arc::new(SyntheticMockWorldModel::new(
+                spec.clone(),
+                loaded.manifest.latent_dim,
+            ))
+        };
+        (loaded.manifest.model_id, spec, Some((backend, taps)))
     } else {
         (
             model.to_owned(),
@@ -3890,6 +3982,7 @@ fn rollout(
                 height: 64,
                 pad_policy: PadPolicy::RepeatFirst,
             },
+            None,
         )
     };
     let mut ctrl = WorldModelController::new(
@@ -3901,6 +3994,9 @@ fn rollout(
         ShieldLimits::default(),
     )
     .map_err(wm_fault)?;
+    if let Some((backend, taps)) = attached_backend {
+        ctrl = ctrl.with_backend(backend, taps, seed);
+    }
     let rep = ctrl.run_rollout(ticks, seed, 0.1).map_err(wm_fault)?;
 
     let body = object([
@@ -3925,4 +4021,39 @@ fn rollout(
         ("sim_to_real_certified", Tree::Bool(false)),
     ]);
     completed_envelope("wm.rollout", &body, DetClass::D2PerBackend)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_worker_invocation_from;
+
+    #[test]
+    fn venv_worker_python_routes_via_allowlisted_uv_offline() {
+        let args = vec!["worker.py".to_owned(), "--serve".to_owned()];
+        let (prog, full_args) = resolve_worker_invocation_from(
+            Some("/Users/example/projects/badas3/.venv/bin/python"),
+            true,
+            None,
+            None,
+            args.clone(),
+        );
+        assert_eq!(prog, "uv");
+        assert_eq!(
+            full_args,
+            vec![
+                "run",
+                "--offline",
+                "--no-project",
+                "--python",
+                "/Users/example/projects/badas3/.venv/bin/python",
+                "worker.py",
+                "--serve",
+            ]
+        );
+
+        let (plain_prog, plain_args) =
+            resolve_worker_invocation_from(Some("python3"), false, None, None, args);
+        assert_eq!(plain_prog, "python3");
+        assert_eq!(plain_args, vec!["worker.py", "--serve"]);
+    }
 }

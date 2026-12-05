@@ -185,6 +185,64 @@ e2e_assert_json "wm_audit_physics_ok" "/ok" "true"
 e2e_assert_json "wm_audit_physics_scenarios" "/result/scenario_count" "12"
 
 # ---------------------------------------------------------------------------
+# Step 2b: Live closed-loop wm.rollout & WebGL2 gym_loop verification
+# ---------------------------------------------------------------------------
+e2e_step "live_wm_rollout_gym" "Verify closed-loop wm.rollout kinematics, shield, and physics audit"
+ZERO_HEAD="${E2E_WORK_DIR}/zero_head.safetensors"
+BIASED_HEAD="${E2E_WORK_DIR}/biased_head.safetensors"
+GEN_HEADS_PY="${E2E_WORK_DIR}/gen_rollout_heads.py"
+cat > "${GEN_HEADS_PY}" <<'PY'
+import json, struct, sys
+from pathlib import Path
+
+def write_st(path: Path, tensors: dict) -> None:
+    buf = bytearray()
+    header = {}
+    for name, (shape, vals) in tensors.items():
+        raw = struct.pack(f"<{len(vals)}d", *vals)
+        start = len(buf)
+        buf.extend(raw)
+        header[name] = {"dtype": "F64", "shape": shape, "data_offsets": [start, len(buf)]}
+    hbytes = json.dumps(header, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    pad = (8 - (len(hbytes) % 8)) % 8
+    hbytes += b" " * pad
+    path.write_bytes(struct.pack("<Q", len(hbytes)) + hbytes + bytes(buf))
+
+write_st(Path(sys.argv[1]), {"head.weight": ([3, 4], [0.0] * 12)})
+write_st(Path(sys.argv[2]), {"head.weight": ([3, 4], [0.0] * 12), "head.bias": ([3], [5.0, 0.0, 0.0])})
+PY
+python3 "${GEN_HEADS_PY}" "${ZERO_HEAD}" "${BIASED_HEAD}"
+
+e2e_cmd --name "wm_rollout_ackermann_zero" -- \
+  "${FROB_BIN}" wm rollout wm:0000 \
+    --head "${ZERO_HEAD}" --design ackermann-a --ticks 8 --key wmr-e2e-zero --json
+e2e_assert_json "wm_rollout_zero_ok" "/ok" "true"
+e2e_assert_json "wm_rollout_zero_ticks" "/result/ticks_completed" "8"
+e2e_assert_json "wm_rollout_zero_interventions" "/result/shield_interventions" "0"
+e2e_assert_json "wm_rollout_zero_profile" "/result/design_profile" "zoo-ackermann"
+e2e_assert_json "wm_rollout_zero_renderer" "/result/renderer" "kinematic-gym"
+e2e_assert_json "wm_rollout_zero_lawful" "/result/physically_lawful" "true"
+e2e_assert_json "wm_rollout_zero_no_collision" "/result/collision_occurred" "false"
+
+e2e_cmd --name "wm_rollout_passenger_biased" -- \
+  "${FROB_BIN}" wm rollout wm:0000 \
+    --head "${BIASED_HEAD}" --design passenger-car --ticks 8 --key wmr-e2e-bias --json
+e2e_assert_json "wm_rollout_bias_ok" "/ok" "true"
+e2e_assert_json "wm_rollout_bias_interventions" "/result/shield_interventions" "8"
+e2e_assert_json "wm_rollout_bias_profile" "/result/design_profile" "passenger-car"
+
+if command -v node >/dev/null 2>&1 && node -e "import { launch } from '${E2E_REPO_ROOT}/viewer/build/browser.mjs'; const s = await launch('chromium', { runnerMode: 'off' }); await s.close();" >/dev/null 2>&1; then
+  e2e_cmd --name "wm_webgl2_gym_loop_synthetic" -- \
+    node "${E2E_REPO_ROOT}/tools/wm_render/gym_loop.mjs" --mode synthetic --ticks 3
+  e2e_assert_eq "wm_webgl2_gym_loop_exit" "${E2E_LAST_EXIT}" "0"
+  e2e_assert_json "wm_webgl2_gym_loop_ticks" "/ticks_completed" "3"
+  e2e_assert_json "wm_webgl2_gym_loop_net" "/network_requests" "0"
+  e2e_assert_json "wm_webgl2_gym_loop_errs" "/console_errors" "0"
+else
+  e2e_skip "live WebGL2 gym_loop browser check skipped: pinned headless Chromium unavailable on this host"
+fi
+
+# ---------------------------------------------------------------------------
 # Step 3: Rust unit & live-handler conformance suite (`cluster_wm`)
 # ---------------------------------------------------------------------------
 e2e_step "cluster_wm_unit_tests" "Run cargo test -p frob-verbs --test cluster_wm"

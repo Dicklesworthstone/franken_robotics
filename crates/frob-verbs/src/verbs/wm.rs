@@ -466,6 +466,55 @@ fn is_hf_checkpoint_dir(dir: &Path) -> bool {
             || dir.join("model.safetensors.index.json").is_file())
 }
 
+/// Build the Track-A `frob.wm.ipc/1` subprocess config for either a real HuggingFace/BADAS
+/// checkpoint directory or the offline synthetic worker, routing HF bundles through allowlisted
+/// `uv run --offline --no-project --python` (`nexar-hf` mode).
+fn build_track_a_subprocess_config(
+    model_path: Option<&Path>,
+    expected_script_blake3: Option<&str>,
+    latent_dim: usize,
+    model_weight_id: WeightId,
+    window_spec: FrameWindowSpec,
+    scratch_dir: PathBuf,
+    verify_d2_tolerance: Option<f64>,
+) -> Result<SubprocessWorkerConfig, HandlerFault> {
+    let worker_script = resolve_worker_script(expected_script_blake3)?;
+    let is_real_hf_bundle = model_path.is_some_and(is_hf_checkpoint_dir);
+    let mut script_args = vec![worker_script.to_string_lossy().into_owned()];
+    if is_real_hf_bundle {
+        let dir = model_path.expect("checked is_some_and");
+        let abs_model_dir = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+        let worker_device = resolve_worker_device()?;
+        script_args.extend([
+            "--mode".to_owned(),
+            "nexar-hf".to_owned(),
+            "--model-dir".to_owned(),
+            abs_model_dir.to_string_lossy().into_owned(),
+            "--device".to_owned(),
+            worker_device,
+            "--serve".to_owned(),
+        ]);
+    } else {
+        script_args.extend([
+            "--mode".to_owned(),
+            "synthetic".to_owned(),
+            "--latent-dim".to_owned(),
+            latent_dim.max(1).to_string(),
+            "--serve".to_owned(),
+        ]);
+    }
+    let (program, args) = resolve_worker_invocation(is_real_hf_bundle, script_args);
+    Ok(SubprocessWorkerConfig {
+        program,
+        args,
+        model_weight_id,
+        window_spec,
+        scratch_dir,
+        watchdog_timeout_ms: if is_real_hf_bundle { 180_000 } else { 15_000 },
+        verify_d2_tolerance,
+    })
+}
+
 fn unique_cli_scratch_dir() -> PathBuf {
     static SEQ: AtomicU64 = AtomicU64::new(0);
     let n = SEQ.fetch_add(1, Ordering::Relaxed);
@@ -720,7 +769,6 @@ fn infer(
         let expected_script_b3 = loaded_bundle
             .as_ref()
             .and_then(|l| l.manifest.release_facts.worker_script_blake3.as_deref());
-        let worker_script = resolve_worker_script(expected_script_b3)?;
         let cache_dir = req
             .args
             .get("cache_dir")
@@ -728,45 +776,19 @@ fn infer(
             .map(PathBuf::from)
             .unwrap_or_else(|| env::temp_dir().join("frob-wm-cli-cache"));
         let scratch_dir = unique_cli_scratch_dir();
-        let is_real_hf_bundle =
-            loaded_bundle.is_some() && is_hf_checkpoint_dir(Path::new(model_arg));
 
         if let (Some(loaded), Some(raw_bytes)) =
             (loaded_bundle.as_ref(), raw_frames_npy_bytes.as_deref())
         {
-            let mut args = vec![worker_script.to_string_lossy().into_owned()];
-            if is_real_hf_bundle {
-                let abs_model_dir =
-                    fs::canonicalize(model_arg).unwrap_or_else(|_| PathBuf::from(model_arg));
-                let worker_device = resolve_worker_device()?;
-                args.extend([
-                    "--mode".to_owned(),
-                    "nexar-hf".to_owned(),
-                    "--model-dir".to_owned(),
-                    abs_model_dir.to_string_lossy().into_owned(),
-                    "--device".to_owned(),
-                    worker_device,
-                    "--serve".to_owned(),
-                ]);
-            } else {
-                args.extend([
-                    "--mode".to_owned(),
-                    "synthetic".to_owned(),
-                    "--latent-dim".to_owned(),
-                    latent_dim.to_string(),
-                    "--serve".to_owned(),
-                ]);
-            }
-            let (program, args) = resolve_worker_invocation(is_real_hf_bundle, args);
-            let cfg = SubprocessWorkerConfig {
-                program,
-                args,
+            let cfg = build_track_a_subprocess_config(
+                Some(Path::new(model_arg)),
+                expected_script_b3,
+                latent_dim,
                 model_weight_id,
-                window_spec: spec,
+                spec,
                 scratch_dir,
-                watchdog_timeout_ms: if is_real_hf_bundle { 180_000 } else { 15_000 },
-                verify_d2_tolerance: None,
-            };
+                None,
+            )?;
             let worker = SubprocessWorldModel::new(cfg, cache_dir).map_err(wm_fault)?;
             let pool_tokens = clip_doc
                 .get("pool_tokens")
@@ -808,6 +830,7 @@ fn infer(
                 .map_err(wm_fault)?;
             (out, taps_opt)
         } else {
+            let worker_script = resolve_worker_script(expected_script_b3)?;
             const MAX_SYNTHETIC_FRAME_ELEMS: usize = 1_000_000;
             let frames =
                 parse_clip_frames_2d(&clip_doc, &spec, latent_dim, MAX_SYNTHETIC_FRAME_ELEMS)?;
@@ -1596,37 +1619,6 @@ fn probe_latent(
                 None => Vec::new(),
             };
 
-            let worker_script = resolve_worker_script(
-                loaded
-                    .manifest
-                    .release_facts
-                    .worker_script_blake3
-                    .as_deref(),
-            )?;
-            let is_real_hf_bundle = is_hf_checkpoint_dir(Path::new(model));
-            let mut args = vec![worker_script.to_string_lossy().into_owned()];
-            if is_real_hf_bundle {
-                let abs_model_dir =
-                    fs::canonicalize(model).unwrap_or_else(|_| PathBuf::from(model));
-                let worker_device = resolve_worker_device()?;
-                args.extend([
-                    "--mode".to_owned(),
-                    "nexar-hf".to_owned(),
-                    "--model-dir".to_owned(),
-                    abs_model_dir.to_string_lossy().into_owned(),
-                    "--device".to_owned(),
-                    worker_device,
-                    "--serve".to_owned(),
-                ]);
-            } else {
-                args.extend([
-                    "--mode".to_owned(),
-                    "synthetic".to_owned(),
-                    "--latent-dim".to_owned(),
-                    loaded.manifest.latent_dim.max(1).to_string(),
-                    "--serve".to_owned(),
-                ]);
-            }
             let spec = FrameWindowSpec {
                 num_frames: loaded.manifest.num_frames,
                 fps_num: loaded.manifest.fps_num,
@@ -1635,16 +1627,19 @@ fn probe_latent(
                 height: loaded.manifest.frame_height,
                 pad_policy: PadPolicy::RefuseShort,
             };
-            let (program, args) = resolve_worker_invocation(is_real_hf_bundle, args);
-            let cfg = SubprocessWorkerConfig {
-                program,
-                args,
-                model_weight_id: loaded.model_weight_id.clone(),
-                window_spec: spec,
-                scratch_dir: unique_cli_scratch_dir(),
-                watchdog_timeout_ms: if is_real_hf_bundle { 180_000 } else { 15_000 },
-                verify_d2_tolerance: None,
-            };
+            let cfg = build_track_a_subprocess_config(
+                Some(Path::new(model)),
+                loaded
+                    .manifest
+                    .release_facts
+                    .worker_script_blake3
+                    .as_deref(),
+                loaded.manifest.latent_dim,
+                loaded.model_weight_id.clone(),
+                spec,
+                unique_cli_scratch_dir(),
+                None,
+            )?;
             let cache_dir = env::temp_dir().join("frob-wm-cli-cache");
             let worker = SubprocessWorldModel::new(cfg, cache_dir).map_err(wm_fault)?;
 
@@ -3939,31 +3934,19 @@ fn rollout(
         let taps = loaded.manifest.tap_layers.clone();
         let backend: Arc<dyn WorldModelBackend> =
             if env::var("FROB_WM_ROLLOUT_BACKEND").ok().as_deref() == Some("track-a") {
-                let worker_script = resolve_worker_script(
+                let cfg = build_track_a_subprocess_config(
+                    Some(Path::new(model)),
                     loaded
                         .manifest
                         .release_facts
                         .worker_script_blake3
                         .as_deref(),
+                    loaded.manifest.latent_dim,
+                    loaded.model_weight_id.clone(),
+                    spec.clone(),
+                    unique_cli_scratch_dir(),
+                    None,
                 )?;
-                let script_args = vec![
-                    worker_script.to_string_lossy().into_owned(),
-                    "--mode".to_owned(),
-                    "synthetic".to_owned(),
-                    "--latent-dim".to_owned(),
-                    loaded.manifest.latent_dim.max(1).to_string(),
-                    "--serve".to_owned(),
-                ];
-                let (program, args) = resolve_worker_invocation(false, script_args);
-                let cfg = SubprocessWorkerConfig {
-                    program,
-                    args,
-                    model_weight_id: loaded.model_weight_id.clone(),
-                    window_spec: spec.clone(),
-                    scratch_dir: unique_cli_scratch_dir(),
-                    watchdog_timeout_ms: 15_000,
-                    verify_d2_tolerance: None,
-                };
                 let cache_dir = env::temp_dir().join("frob-wm-cli-cache");
                 Arc::new(SubprocessWorldModel::new(cfg, cache_dir).map_err(wm_fault)?)
             } else {
@@ -4057,5 +4040,62 @@ mod tests {
             resolve_worker_invocation_from(Some("python3"), false, None, None, args);
         assert_eq!(plain_prog, "python3");
         assert_eq!(plain_args, vec!["worker.py", "--serve"]);
+    }
+
+    #[test]
+    fn track_a_subprocess_config_routes_hf_checkpoint_and_synthetic() {
+        use std::{env, fs};
+
+        use frob_core::id::hash_blob;
+        use frob_weights::WeightId;
+        use frob_worldmodel::{FrameWindowSpec, PadPolicy};
+
+        let root = env::temp_dir().join(format!("frob-wm-cfg-test-{}", std::process::id()));
+        let hf_dir = root.join("hf-badas");
+        let syn_dir = root.join("syn-bundle");
+        fs::create_dir_all(&hf_dir).unwrap();
+        fs::create_dir_all(&syn_dir).unwrap();
+        fs::write(hf_dir.join("config.json"), b"{}").unwrap();
+        fs::write(hf_dir.join("model.safetensors"), b"ST").unwrap();
+
+        let spec = FrameWindowSpec {
+            num_frames: 4,
+            fps_num: 10,
+            fps_den: 1,
+            width: 32,
+            height: 32,
+            pad_policy: PadPolicy::RepeatFirst,
+        };
+        let wid = WeightId::from_hex_str(&hash_blob(b"test-wm").to_hex()).unwrap();
+
+        let hf_cfg = super::build_track_a_subprocess_config(
+            Some(&hf_dir),
+            None,
+            16,
+            wid.clone(),
+            spec.clone(),
+            root.join("scratch-hf"),
+            None,
+        )
+        .unwrap();
+        assert_eq!(hf_cfg.watchdog_timeout_ms, 180_000);
+        assert!(hf_cfg.args.contains(&"nexar-hf".to_owned()));
+        assert!(hf_cfg.args.contains(&"--model-dir".to_owned()));
+
+        let syn_cfg = super::build_track_a_subprocess_config(
+            Some(&syn_dir),
+            None,
+            16,
+            wid,
+            spec,
+            root.join("scratch-syn"),
+            None,
+        )
+        .unwrap();
+        assert_eq!(syn_cfg.watchdog_timeout_ms, 15_000);
+        assert!(syn_cfg.args.contains(&"synthetic".to_owned()));
+        assert!(syn_cfg.args.contains(&"16".to_owned()));
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

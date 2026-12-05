@@ -17,7 +17,8 @@ use crate::backend::{
 };
 use crate::license::DatasetScope;
 use crate::physics_audit::{
-    STANDARD_GRAVITY_MPS2, TrajectoryPoint, VehicleKinematics, audit_trajectory,
+    PhysicsLawfulnessScore, STANDARD_GRAVITY_MPS2, TrajectoryPoint, VehicleKinematics,
+    audit_trajectory,
 };
 
 /// Maximum closed-loop rollout horizon admitted in a single `run_rollout` call (`UWM-10`),
@@ -619,6 +620,328 @@ impl WorldModelController {
             hardware_safety_signoff: false,
             sim_to_real_certified: false,
         })
+    }
+
+    /// Execute a real closed-loop rollout against a stateful [`GymEnvironment`] plant,
+    /// feeding each tick's environment observation through the attached world model (if any),
+    /// residual action head, and kinematic safety shield before stepping the plant and auditing
+    /// the resulting physical trajectory via [`audit_trajectory`].
+    pub fn run_gym_rollout(
+        &mut self,
+        env: &mut dyn GymEnvironment,
+        kinematics: &VehicleKinematics,
+        mu: f64,
+        ticks: u64,
+        dt_s: f64,
+    ) -> Result<GymRolloutReport, WorldModelError> {
+        if ticks == 0 || ticks > MAX_ROLLOUT_TICKS {
+            return Err(WorldModelError::WorkerFault {
+                detail: format!(
+                    "rollout ticks {ticks} outside admitted range 1..={MAX_ROLLOUT_TICKS}"
+                ),
+            });
+        }
+        if !dt_s.is_finite() || dt_s <= 0.0 || dt_s > 1.0 {
+            return Err(WorldModelError::WorkerFault {
+                detail: "rollout dt_s must be finite and in (0, 1] seconds".to_owned(),
+            });
+        }
+
+        let feat_dim = self.head.weight.cols;
+        let initial_pose = env.pose();
+        let mut poses = Vec::with_capacity(ticks as usize + 1);
+        let mut trajectory = Vec::with_capacity(ticks as usize + 1);
+        poses.push(initial_pose);
+        trajectory.push(TrajectoryPoint {
+            x_m: initial_pose.x_m,
+            y_m: initial_pose.y_m,
+            t_s: initial_pose.t_s,
+        });
+
+        let mut cmd_stream = Vec::with_capacity((ticks as usize).saturating_mul(24));
+        let mut max_abs_lateral_error_m = initial_pose.y_m.abs();
+        let mut collision_occurred = env.has_collided();
+        let mut min_clearance_m = f64::INFINITY;
+
+        for _ in 0..ticks {
+            let frame = env.observe(feat_dim)?;
+            let baseline = env.baseline_command();
+            let out = self.step(frame, baseline)?;
+            cmd_stream.extend_from_slice(&out.command.steer_rad.to_bits().to_le_bytes());
+            cmd_stream.extend_from_slice(&out.command.throttle.to_bits().to_le_bytes());
+            cmd_stream.extend_from_slice(&out.command.brake.to_bits().to_le_bytes());
+
+            env.step_plant(&out.command, dt_s)?;
+            let p = env.pose();
+            max_abs_lateral_error_m = max_abs_lateral_error_m.max(p.y_m.abs());
+            collision_occurred |= env.has_collided();
+            min_clearance_m = min_clearance_m.min(env.min_obstacle_clearance_m());
+            trajectory.push(TrajectoryPoint {
+                x_m: p.x_m,
+                y_m: p.y_m,
+                t_s: p.t_s,
+            });
+            poses.push(p);
+        }
+
+        let final_speed_mps = poses.last().map_or(0.0, |p| p.speed_mps);
+        let digest = domain_hash_hex("frob.wm.rollout_stream/1", &cmd_stream);
+        let rollout = RolloutReport {
+            controller_id: self.controller_id(),
+            model_id: self.model_id.clone(),
+            head_weight_id: self.head_weight_id.clone(),
+            ticks_completed: ticks,
+            shield_interventions: self.shield_interventions,
+            command_stream_digest: digest,
+            final_speed_mps,
+            execution_authorized: false,
+            hardware_safety_signoff: false,
+            sim_to_real_certified: false,
+        };
+        let physics_score = audit_trajectory(
+            "gym-rollout",
+            &trajectory,
+            kinematics,
+            mu,
+            STANDARD_GRAVITY_MPS2,
+        )?;
+        Ok(GymRolloutReport {
+            rollout,
+            poses,
+            trajectory,
+            physics_score,
+            max_abs_lateral_error_m,
+            collision_occurred,
+            min_obstacle_clearance_m: if min_clearance_m.is_finite() {
+                min_clearance_m
+            } else {
+                0.0
+            },
+        })
+    }
+}
+
+/// Instantaneous planar robot state inside a closed-loop gym environment.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GymPose {
+    pub x_m: f64,
+    pub y_m: f64,
+    pub yaw_rad: f64,
+    pub speed_mps: f64,
+    pub t_s: f64,
+}
+
+/// Static planar obstacle cylinder tracked by [`KinematicBicycleGym`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GymObstacle {
+    pub x_m: f64,
+    pub y_m: f64,
+    pub radius_m: f64,
+}
+
+/// Closed-loop plant/simulator interface driven tick-by-tick by [`WorldModelController`].
+/// Implementors may compute analytical/sensor observations (`KinematicBicycleGym`) or fetch
+/// rendered visual frames (e.g. WebGL2 `capture.mjs serve-gym` + BADAS 3.0 worker).
+pub trait GymEnvironment {
+    fn pose(&self) -> GymPose;
+    fn observe(&mut self, feat_dim: usize) -> Result<Vec<f64>, WorldModelError>;
+    fn baseline_command(&self) -> VehicleActionCmd;
+    fn step_plant(&mut self, cmd: &VehicleActionCmd, dt_s: f64) -> Result<(), WorldModelError>;
+    fn has_collided(&self) -> bool {
+        false
+    }
+    fn min_obstacle_clearance_m(&self) -> f64 {
+        f64::INFINITY
+    }
+}
+
+/// Complete closed-loop gym evaluation report pairing control stream telemetry with physical
+/// lawfulness scoring (`physics_audit::audit_trajectory`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct GymRolloutReport {
+    pub rollout: RolloutReport,
+    pub poses: Vec<GymPose>,
+    pub trajectory: Vec<TrajectoryPoint>,
+    pub physics_score: PhysicsLawfulnessScore,
+    pub max_abs_lateral_error_m: f64,
+    pub collision_occurred: bool,
+    pub min_obstacle_clearance_m: f64,
+}
+
+/// Deterministic D0 planar Ackermann bicycle gym plant with lane boundaries and static obstacles.
+#[derive(Debug, Clone, PartialEq)]
+pub struct KinematicBicycleGym {
+    pub pose: GymPose,
+    pub kinematics: VehicleKinematics,
+    pub mu: f64,
+    pub ego_radius_m: f64,
+    pub lane_half_width_m: f64,
+    pub target_speed_mps: f64,
+    pub obstacles: Vec<GymObstacle>,
+    pub min_clearance_observed_m: f64,
+    pub collided: bool,
+}
+
+impl KinematicBicycleGym {
+    pub fn new(
+        initial_pose: GymPose,
+        kinematics: VehicleKinematics,
+        mu: f64,
+        lane_half_width_m: f64,
+        target_speed_mps: f64,
+        obstacles: Vec<GymObstacle>,
+    ) -> Result<Self, WorldModelError> {
+        if !(initial_pose.x_m.is_finite()
+            && initial_pose.y_m.is_finite()
+            && initial_pose.yaw_rad.is_finite()
+            && initial_pose.speed_mps.is_finite()
+            && initial_pose.t_s.is_finite()
+            && initial_pose.speed_mps >= 0.0
+            && kinematics.wheelbase_m.is_finite()
+            && kinematics.wheelbase_m > 0.0
+            && mu.is_finite()
+            && mu > 0.0
+            && lane_half_width_m.is_finite()
+            && lane_half_width_m > 0.0
+            && target_speed_mps.is_finite()
+            && target_speed_mps >= 0.0)
+        {
+            return Err(WorldModelError::WorkerFault {
+                detail: "invalid KinematicBicycleGym parameters: finite positive kinematics/mu/lane required"
+                    .to_owned(),
+            });
+        }
+        let mut gym = Self {
+            pose: initial_pose,
+            kinematics,
+            mu,
+            ego_radius_m: 0.5 * kinematics.track_width_m.max(0.4),
+            lane_half_width_m,
+            target_speed_mps,
+            obstacles,
+            min_clearance_observed_m: f64::INFINITY,
+            collided: false,
+        };
+        gym.update_collision_state();
+        Ok(gym)
+    }
+
+    fn update_collision_state(&mut self) {
+        if self.pose.y_m.abs() > self.lane_half_width_m {
+            self.collided = true;
+        }
+        for obs in &self.obstacles {
+            let dist =
+                ((self.pose.x_m - obs.x_m).powi(2) + (self.pose.y_m - obs.y_m).powi(2)).sqrt();
+            let clearance = dist - (obs.radius_m + self.ego_radius_m);
+            self.min_clearance_observed_m = self.min_clearance_observed_m.min(clearance);
+            if clearance <= 0.0 {
+                self.collided = true;
+            }
+        }
+    }
+}
+
+impl GymEnvironment for KinematicBicycleGym {
+    fn pose(&self) -> GymPose {
+        self.pose
+    }
+
+    fn observe(&mut self, feat_dim: usize) -> Result<Vec<f64>, WorldModelError> {
+        if feat_dim == 0 {
+            return Err(WorldModelError::WorkerFault {
+                detail: "gym observe feat_dim must be >= 1".to_owned(),
+            });
+        }
+        let mut nearest_dx = 50.0_f64;
+        let mut nearest_dy = 0.0_f64;
+        let mut nearest_dist = 50.0_f64;
+        let cy = self.pose.yaw_rad.cos();
+        let sy = self.pose.yaw_rad.sin();
+        for obs in &self.obstacles {
+            let wx = obs.x_m - self.pose.x_m;
+            let wy = obs.y_m - self.pose.y_m;
+            // Express obstacle vector in ego body frame (+forward, +left).
+            let bx = wx * cy + wy * sy;
+            let by = -wx * sy + wy * cy;
+            if bx >= -self.ego_radius_m {
+                let d = (bx * bx + by * by).sqrt().max(0.0);
+                if d < nearest_dist {
+                    nearest_dist = d;
+                    nearest_dx = bx;
+                    nearest_dy = by;
+                }
+            }
+        }
+        let base_feats = [
+            -self.pose.y_m / self.lane_half_width_m,
+            wrap_angle(-self.pose.yaw_rad),
+            (self.target_speed_mps - self.pose.speed_mps) / self.target_speed_mps.max(1.0),
+            (50.0 - nearest_dist.min(50.0)) / 50.0,
+            nearest_dy / (nearest_dx.abs().max(1.0)),
+            self.pose.speed_mps / 30.0,
+        ];
+        Ok((0..feat_dim)
+            .map(|i| base_feats[i % base_feats.len()])
+            .collect())
+    }
+
+    fn baseline_command(&self) -> VehicleActionCmd {
+        let steer = (-0.35 * self.pose.y_m - 0.8 * wrap_angle(self.pose.yaw_rad)).clamp(
+            -self.kinematics.max_steer_rad,
+            self.kinematics.max_steer_rad,
+        );
+        let speed_err = self.target_speed_mps - self.pose.speed_mps;
+        let (throttle, brake) = if speed_err >= 0.0 {
+            ((speed_err * 0.4).clamp(0.0, 1.0), 0.0)
+        } else {
+            (0.0, ((-speed_err) * 0.4).clamp(0.0, 1.0))
+        };
+        VehicleActionCmd {
+            steer_rad: steer,
+            throttle,
+            brake,
+        }
+    }
+
+    fn step_plant(&mut self, cmd: &VehicleActionCmd, dt_s: f64) -> Result<(), WorldModelError> {
+        if !(cmd.steer_rad.is_finite()
+            && cmd.throttle.is_finite()
+            && cmd.brake.is_finite()
+            && dt_s.is_finite()
+            && dt_s > 0.0)
+        {
+            return Err(WorldModelError::WorkerFault {
+                detail: "step_plant requires finite command and positive dt_s".to_owned(),
+            });
+        }
+        let steer = cmd.steer_rad.clamp(
+            -self.kinematics.max_steer_rad,
+            self.kinematics.max_steer_rad,
+        );
+        let accel_raw = cmd.throttle.clamp(0.0, 1.0) * self.kinematics.max_accel_mps2
+            - cmd.brake.clamp(0.0, 1.0) * self.kinematics.max_brake_mps2;
+        let mu_accel_cap = self.mu * STANDARD_GRAVITY_MPS2;
+        let accel = accel_raw.clamp(-mu_accel_cap, mu_accel_cap);
+        let next_speed = (self.pose.speed_mps + accel * dt_s).max(0.0);
+        let avg_speed = 0.5 * (self.pose.speed_mps + next_speed);
+        let yaw_rate = (avg_speed / self.kinematics.wheelbase_m) * steer.tan();
+        let mid_yaw = self.pose.yaw_rad + 0.5 * yaw_rate * dt_s;
+        self.pose.x_m += avg_speed * mid_yaw.cos() * dt_s;
+        self.pose.y_m += avg_speed * mid_yaw.sin() * dt_s;
+        self.pose.yaw_rad = wrap_angle(self.pose.yaw_rad + yaw_rate * dt_s);
+        self.pose.speed_mps = next_speed;
+        self.pose.t_s += dt_s;
+        self.update_collision_state();
+        Ok(())
+    }
+
+    fn has_collided(&self) -> bool {
+        self.collided
+    }
+
+    fn min_obstacle_clearance_m(&self) -> f64 {
+        self.min_clearance_observed_m
     }
 }
 
@@ -1435,5 +1758,148 @@ mod tests {
             rep_a.command_stream_digest, rep_headless.command_stream_digest,
             "attached WorldModelBackend taps must modulate rollout controls"
         );
+    }
+
+    #[test]
+    fn closed_loop_gym_feeds_plant_state_and_passes_physics_audit() {
+        use std::sync::Arc;
+
+        use crate::backend::SyntheticMockWorldModel;
+        use frob_weights::linalg::Matrix;
+        use frob_weights::xray::Activation;
+
+        let spec = FrameWindowSpec {
+            num_frames: 4,
+            fps_num: 10,
+            fps_den: 1,
+            width: 32,
+            height: 32,
+            pad_policy: PadPolicy::RepeatFirst,
+        };
+        let mut weights = vec![0.0; 3 * 6];
+        weights[0] = 0.08;
+        let head = DenseLayer {
+            name: "head".to_owned(),
+            weight: Matrix::from_vec(3, 6, weights).unwrap(),
+            bias: vec![0.0; 3],
+            activation: Activation::Linear,
+        };
+        let backend = Arc::new(SyntheticMockWorldModel::new(spec.clone(), 6));
+        let kin = VehicleKinematics::zoo_ackermann();
+        let make_ctrl = || {
+            WorldModelController::new(
+                "wm:mock".to_owned(),
+                "w:head".to_owned(),
+                spec.clone(),
+                1,
+                head.clone(),
+                ShieldLimits::default(),
+            )
+            .unwrap()
+            .with_backend(backend.clone(), vec!["block_mid".to_owned()], 11)
+        };
+        let make_env = |initial_y: f64| {
+            KinematicBicycleGym::new(
+                GymPose {
+                    x_m: 0.0,
+                    y_m: initial_y,
+                    yaw_rad: 0.0,
+                    speed_mps: 3.0,
+                    t_s: 0.0,
+                },
+                kin,
+                0.85,
+                3.5,
+                3.0,
+                vec![GymObstacle {
+                    x_m: 25.0,
+                    y_m: 1.8,
+                    radius_m: 0.6,
+                }],
+            )
+            .unwrap()
+        };
+
+        let mut c1 = make_ctrl();
+        let mut c2 = make_ctrl();
+        let mut e1 = make_env(0.5);
+        let mut e2 = make_env(0.5);
+        let mut e_offset = make_env(-0.5);
+        let mut c3 = make_ctrl();
+
+        let rep1 = c1.run_gym_rollout(&mut e1, &kin, 0.85, 12, 0.1).unwrap();
+        let rep2 = c2.run_gym_rollout(&mut e2, &kin, 0.85, 12, 0.1).unwrap();
+        let rep_offset = c3
+            .run_gym_rollout(&mut e_offset, &kin, 0.85, 12, 0.1)
+            .unwrap();
+
+        assert_eq!(
+            rep1.rollout.command_stream_digest,
+            rep2.rollout.command_stream_digest
+        );
+        assert_eq!(rep1.poses, rep2.poses);
+        assert_eq!(rep1.poses.len(), 13);
+        assert!(rep1.poses.last().unwrap().x_m > 3.0);
+        assert!(!rep1.collision_occurred);
+        assert!(rep1.physics_score.is_physically_lawful(1e-6));
+        assert!(!rep1.physics_score.ackermann_infeasible);
+        assert!(!rep1.physics_score.phantom_cornering);
+        assert_ne!(
+            rep1.rollout.command_stream_digest, rep_offset.rollout.command_stream_digest,
+            "different gym plant states must produce different closed-loop observation streams"
+        );
+    }
+
+    #[test]
+    fn closed_loop_gym_flags_collision_with_in_lane_obstacle() {
+        use frob_weights::linalg::Matrix;
+        use frob_weights::xray::Activation;
+
+        let spec = FrameWindowSpec {
+            num_frames: 4,
+            fps_num: 10,
+            fps_den: 1,
+            width: 32,
+            height: 32,
+            pad_policy: PadPolicy::RepeatFirst,
+        };
+        let head = DenseLayer {
+            name: "head".to_owned(),
+            weight: Matrix::from_vec(3, 6, vec![0.0; 18]).unwrap(),
+            bias: vec![0.0; 3],
+            activation: Activation::Linear,
+        };
+        let kin = VehicleKinematics::zoo_ackermann();
+        let mut ctrl = WorldModelController::new(
+            "wm:mock".to_owned(),
+            "w:head".to_owned(),
+            spec,
+            1,
+            head,
+            ShieldLimits::default(),
+        )
+        .unwrap();
+        let mut env = KinematicBicycleGym::new(
+            GymPose {
+                x_m: 0.0,
+                y_m: 0.0,
+                yaw_rad: 0.0,
+                speed_mps: 3.0,
+                t_s: 0.0,
+            },
+            kin,
+            0.85,
+            3.5,
+            3.0,
+            vec![GymObstacle {
+                x_m: 2.0,
+                y_m: 0.0,
+                radius_m: 0.7,
+            }],
+        )
+        .unwrap();
+
+        let rep = ctrl.run_gym_rollout(&mut env, &kin, 0.85, 10, 0.1).unwrap();
+        assert!(rep.collision_occurred);
     }
 }

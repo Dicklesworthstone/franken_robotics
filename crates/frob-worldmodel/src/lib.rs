@@ -33,6 +33,10 @@ pub use backend::{
     decode_ipc_frame_with_limits, parse_ipc_rich_outputs, parse_worker_description,
     validate_ipc_job_request, verify_describe_handshake,
 };
+pub use controller::{
+    GymEnvironment, GymObstacle, GymPose, GymRolloutReport, KinematicBicycleGym, RolloutReport,
+    ShieldLimits, WorldModelController,
+};
 pub use export::{
     ExportDoorOptions, ExportPilotSummary, ExportedAuditBundle, PartnerAuditBundleInput,
     build_partner_audit_bundle, build_partner_audit_bundle_with_options, write_bundle_to_dir,

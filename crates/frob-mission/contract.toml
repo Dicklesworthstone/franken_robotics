@@ -1,0 +1,37 @@
+# Machine-readable crate contract for frob-mission (N25a-01, N34-08).
+
+[crate]
+name = "frob-mission"
+layer = 5
+rank = 8
+plane = "decision"
+determinism = "D0"
+evidence = "Estimated"
+gates = []
+refusals = ["FROB-REF-802"]
+
+[budgets]
+wall_ms = 5000
+memory_mib = 512
+cpu_core_s = 60
+gpu_s = 0
+referee_s = 60
+checker_s = 10
+
+[safe_mode]
+on_budget = "reference-path"
+on_calibration = "reference-path"
+
+[features]
+frontier-region = { tier = "F", kill = "KILL-AUGUR-REGION" }
+frontier-transport = { tier = "F", kill = "KILL-AUGUR-TRANSPORT" }
+frontier-separate = { tier = "F", kill = "KILL-AUGUR-SEPARATE" }
+frontier-probe = { tier = "F", kill = "KILL-AUGUR-PROBE" }
+frontier-dominance = { tier = "F", kill = "KILL-AUGUR-DOMINANCE" }
+frontier-labels = { tier = "F", kill = "KILL-AUGUR-LABELS" }
+frontier-family-gpu = { tier = "F", kill = "KILL-AUGUR-FAMILYKERNEL" }
+frontier-revalidate-implication = { tier = "F", kill = "KILL-AUGUR-REUSE" }
+frontier-transport-relation = { tier = "F", kill = "KILL-AUGUR-TRANSPORT" }
+moonshot-facility = { tier = "M", kill = "KILL-AUGUR-FACILITY" }
+moonshot-symevent = { tier = "M", kill = "KILL-AUGUR-SYMEVENT" }
+moonshot-shape-atlas = { tier = "M", kill = "KILL-AUGUR-PHASE" }

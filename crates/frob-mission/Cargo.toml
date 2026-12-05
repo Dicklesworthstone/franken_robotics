@@ -1,0 +1,43 @@
+[package]
+name = "frob-mission"
+version = { workspace = true }
+edition = { workspace = true }
+license-file = { workspace = true }
+repository = { workspace = true }
+authors = { workspace = true }
+publish = false
+description = "Semantic mission queries over design families, quantifier prefixes, cell partition search, and proof-rule proposal boundaries without linking frob-cert (N25a-01)."
+
+[package.metadata.frob]
+layer = 5
+rank = 8
+
+[dependencies]
+frob-arena = { path = "../frob-arena" }
+frob-core = { path = "../frob-core" }
+frob-scene = { path = "../frob-scene" }
+frob-spec = { path = "../frob-spec" }
+
+[dev-dependencies]
+frob-core = { path = "../frob-core", features = ["test-support"] }
+
+[features]
+default = []
+# Frontier [F] and Moonshot [M] mission mechanisms gated off by default per COMPREHENSIVE_PLAN §34.3 L-12 / N34-08.
+# VERBS-mission / N25c-03 / N25c-47 unprefixed option names (`transport-relation`, `shape-atlas`) correspond
+# to `frontier-transport-relation` and `moonshot-shape-atlas` under L-12 prefix enforcement.
+frontier-region = []
+frontier-transport = []
+frontier-separate = []
+frontier-probe = []
+frontier-dominance = []
+frontier-labels = []
+frontier-family-gpu = []
+frontier-revalidate-implication = []
+frontier-transport-relation = []
+moonshot-facility = []
+moonshot-symevent = []
+moonshot-shape-atlas = []
+
+[lints]
+workspace = true

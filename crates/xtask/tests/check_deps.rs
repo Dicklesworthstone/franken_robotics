@@ -1684,3 +1684,71 @@ fn xtask_tooling_allowlist_rejects_unpinned_unlisted_and_wrong_crate() {
         );
     }
 }
+
+#[test]
+fn mission_never_links_checker() {
+    // INV-AUGUR-08 / ADR-AUGUR-05 (N25a-01): frob-mission (layer 5.8) must never link frob-cert
+    // (layer 6.1). A clean frob-mission depending on frob-core passes check-deps; a planted edge
+    // to frob-cert is rejected by check-deps with L-9.cert-dependent and cert.writer-links-reader.
+    let ok = SynthEnv::new("mission-clean-deps");
+    ok.write_workspace(&["crates/*"], &[]);
+    ok.write_crate("crates/frob-core", "frob-core", "0", 1, "", "");
+    ok.write_crate("crates/frob-cert", "frob-cert", "6", 1, "", "");
+    write_file(
+        &ok.repo.join("crates/frob-cert/rust-toolchain.toml"),
+        "[toolchain]\nchannel = \"1.99.0\"\n",
+    );
+    ok.write_crate(
+        "crates/frob-mission",
+        "frob-mission",
+        "5",
+        8,
+        "[dependencies]\nfrob-core = { path = \"../frob-core\" }\n",
+        "",
+    );
+    ok.write_stack_lock("");
+    ok.generate_lockfile(&ok.repo);
+
+    let ok_roots = vec![WorkspaceRoot::core(&ok.repo)];
+    let ok_out = check_deps(&ok.repo, &ok_roots).expect("clean check_deps");
+    assert!(
+        ok_out.findings.is_empty(),
+        "clean frob-mission deps must pass check-deps, got {:?}",
+        ok_out.findings
+    );
+
+    let bad = SynthEnv::new("mission-links-cert");
+    bad.write_workspace(&["crates/*"], &[]);
+    bad.write_crate("crates/frob-core", "frob-core", "0", 1, "", "");
+    bad.write_crate("crates/frob-cert", "frob-cert", "6", 1, "", "");
+    write_file(
+        &bad.repo.join("crates/frob-cert/rust-toolchain.toml"),
+        "[toolchain]\nchannel = \"1.99.0\"\n",
+    );
+    bad.write_crate(
+        "crates/frob-mission",
+        "frob-mission",
+        "5",
+        8,
+        "[dependencies]\nfrob-core = { path = \"../frob-core\" }\nfrob-cert = { path = \"../frob-cert\" }\n",
+        "",
+    );
+    bad.write_stack_lock("");
+    bad.generate_lockfile(&bad.repo);
+
+    let bad_roots = vec![WorkspaceRoot::core(&bad.repo)];
+    let bad_out = check_deps(&bad.repo, &bad_roots).expect("planted check_deps");
+    let rules = rules_of(&bad_out.findings);
+    assert!(
+        rules.contains(&RULE_L9_CERT_DEPENDENT),
+        "expected L-9.cert-dependent for frob-mission -> frob-cert, got {rules:?}"
+    );
+    assert!(
+        bad_out.findings.iter().any(|f| {
+            f.subject == "frob-mission -> frob-cert"
+                && f.path == "crates/frob-mission/Cargo.toml"
+        }),
+        "expected offending edge subject and path, got {:?}",
+        bad_out.findings
+    );
+}

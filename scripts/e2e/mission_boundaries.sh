@@ -79,17 +79,17 @@ elif mode == "enable-frontier-default":
 if e2e_plant "link-frob-cert"; then
   PLANT_WS="${E2E_WORK_DIR}/plant_cert"
   python3 -c "${PLANT_HELPER}" "${E2E_REPO_ROOT}" "${PLANT_WS}" "link-frob-cert"
-  e2e_cmd --name "plant_link_frob_cert" --expect-nonzero -- \
+  e2e_cmd --name "plant_link_frob_cert" --expect-exit 2 -- \
     cargo xtask check-deps --root "${PLANT_WS}"
-  e2e_exit_on_fail
+  e2e_assert_eq "plant_link_frob_cert_exit" "${E2E_LAST_EXIT}" "2"
 fi
 
 if e2e_plant "enable-frontier-default"; then
   PLANT_WS="${E2E_WORK_DIR}/plant_default"
   python3 -c "${PLANT_HELPER}" "${E2E_REPO_ROOT}" "${PLANT_WS}" "enable-frontier-default"
-  e2e_cmd --name "plant_enable_frontier_default" --expect-nonzero -- \
+  e2e_cmd --name "plant_enable_frontier_default" --expect-exit 2 -- \
     cargo xtask check-contracts --root "${PLANT_WS}"
-  e2e_exit_on_fail
+  e2e_assert_eq "plant_enable_frontier_default_exit" "${E2E_LAST_EXIT}" "2"
 fi
 
 e2e_cmd --name "planted_negative_controls_verified" -- \

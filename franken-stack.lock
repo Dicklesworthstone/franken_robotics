@@ -22,6 +22,7 @@ frob-e2e = []
 frob-tenfold = []
 frob-tenfold-score = []
 frob-verify = []
+pilot-coupling-budget = []
 xtask = []
 
 [[foundation]]

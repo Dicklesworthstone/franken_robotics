@@ -4,9 +4,9 @@
 
 `frob-lemma` is Lemma's producer-side certificate writer at layer 6, rank 3.
 This partial BD-133 implementation serializes explicit rational candidates into
-the fixed-stance `lp-primal` inclusion profile and the fixed-box and affine RHS
-interval `lp-farkas` exclusion profiles accepted by the independent auditor's
-schema.
+the fixed-stance `lp-primal` and three-tick docking `finite-game` inclusion
+profiles, and the fixed-box and affine RHS interval `lp-farkas` exclusion
+profiles accepted by the independent auditor's schema.
 
 The writer constructs a candidate, not an audited result. It does not solve a
 linear program, establish separation, derive equations from a robot model, or
@@ -17,6 +17,10 @@ The separate `stance_primal` example derives exact four-foot allocations before
 calling the writer. Its constructive routine lives under `examples/support/` and
 is not exported by this library. Production mission proof search remains the
 responsibility of `frob-mission`.
+
+The `docking_game` example similarly derives a two-gain threshold-policy
+candidate under `examples/support/`. It leaves sensor ambiguity and packet
+timing failures for the independent auditor to decide.
 
 ## 2. Inputs
 
@@ -68,6 +72,32 @@ axes and +z up. First moment and torque have separate quantity tags; supplied
 torque values are preserved, not repaired. The writer accepts no passive
 authority, alternate law, general proof object, or extra assumptions that could
 be omitted during translation.
+
+### Three-tick docking input profile
+
+`bundle::docking::write_docking_bundle(&DockingBundleInput)` takes a
+`DockingContext` with model identifier and requested class, a `DockingGame`,
+and a supplied `ThresholdPolicy`. The game carries an ordered list of positive,
+unique `gains`, `command_bound`, `reading_error`, and `packet_arrival_time`.
+The gain is fixed per execution. The reading is velocity sampled at time 1
+plus an error anywhere in the closed interval `[-reading_error, reading_error]`.
+The cart starts at position and velocity zero and takes three one-second ticks;
+the exact terminal target is position 1 and velocity 0 in the fixed SI frame.
+
+The policy supplies a `probe` command at time 0 and a `threshold`, plus
+two-entry command arrays `without_packet`, `reading_le`, and `reading_gt` for
+the decisions at times 1 and 2. At each decision, the no-packet command applies
+until arrival; arrival exactly at the decision time is available. Once the
+packet has arrived, readings at or below the threshold use `reading_le`, and
+strictly greater readings use `reading_gt`. The library preserves every supplied
+command and threshold even when the policy cannot meet the mission.
+
+Initial state, target state, comparator, gain persistence, sample time, clock,
+actuator port, units, frame, deterministic causal policy class, and quantifier
+prefix are fixed by this closed profile. Its game has no implicit defaults in
+the emitted bytes: every normative value is written into the query and payload.
+The policy is a witness, so changing it changes the bundle without changing the
+queried game. General proof objects and extra assumptions are not accepted.
 
 ## 3. Outputs
 
@@ -125,6 +155,28 @@ Construction and writing to memory precede file I/O, so infeasibility or arithme
 failure writes no candidate files. Changing the default half-width to `1/5`
 finds that the first corner requires `t >= 165` and `t <= 160` and emits no bundle.
 
+The `docking_game` example writes a threshold-policy candidate:
+
+```sh
+cargo run -p frob-lemma --example docking_game -- /tmp/docking --bound 3/4 --epsilon 1/4 --arrival 1
+frob-verify --json --query /tmp/docking/docking-game.query.json /tmp/docking/docking-game.frobcert
+```
+
+For fixed gains 1 and 2 it derives `p = (U + 1/2)/2` and threshold
+`p + epsilon`. For each gain `g`, the terminal equalities give
+`u1 = 1/g - 2*p` and `u2 = p - 1/g`; these are the two continuation arrays.
+The no-packet fallback is `[0, 0]`. At the defaults, the emitted probe is `5/8`,
+threshold `7/8`, and continuations `[-1/4, -3/8]` and `[-3/4, 1/8]`.
+
+The example accepts exact rational `--bound`, `--epsilon`, and `--arrival`
+options. It emits a candidate when `--epsilon 5/16` makes a boundary reading
+ambiguous, or when `--arrival 3/2` delays the packet past the first continuation
+decision. It reports no verdict. These candidates exercise independent
+rejection instead of treating failed observation separation as a serialization
+error. Checked `i128`/`u128` arithmetic with gcd cancellation refuses an
+overflowing intermediate without rounding; such refusal happens before file
+I/O. Existing files are not overwritten.
+
 ## 4. Invariants
 
 - **Independent producer and reader:** The crate depends on `frob-core`, and
@@ -137,11 +189,14 @@ finds that the first corner requires `t >= 165` and `t <= 160` and emits no bund
 - **Exact encoding:** Payload numbers use reduced slash strings, omitting
   `/1` for integers. Domain endpoints use reduced `["numerator","denominator"]`
   pairs. No numerical field passes through a floating-point representation.
-- **Closed authority:** Both query and bundle contain exactly the authority
+- **Closed authority:** For the force profiles, query and bundle contain the authority
   assumption `independent-normal-force` with `survives = "grow"`. The policy
   is `independent-box` for the Farkas profiles, or `causal` with law `adjustable`
   for fixed stance. Both use `randomization = "none"`. `plant.policy_class` is
-  the plain BLAKE3 digest of the complete canonical policy object.
+  the plain BLAKE3 digest of the complete canonical policy object. Docking uses
+  empty assumption lists and a fixed causal class with nominal-design indexing,
+  one decision maker, and no randomization; its class object is hashed in the
+  same way.
 - **No authorization or review claim:** `NoAuthorization::VALUE` supplies all
   three false authorization flags. `review.equations_reviewed` is always false.
   No input can turn either into a positive assertion.
@@ -171,6 +226,14 @@ the class ceiling. A false supplied force allocation, duplicate corner, or
 incorrect supplied torque still serializes so that the independent auditor can
 reject the mathematical claim. The writer never runs the example's constructor.
 
+Docking uses `DockingError::InvalidInput` or `DockingError::Canonical`. Shape
+checks require a nonempty model of at most 4096 UTF-8 bytes, 1 through 64 unique
+positive gains, `1/2 <= command_bound <= 1`, a nonnegative reading-error radius,
+arrival at or after the time-1 sample, and a class at most `Certified`.
+Command-bound violations, incompatible observation branches, late arrival,
+and incorrect terminal motion remain mathematical failures for the auditor.
+They do not prevent candidate serialization.
+
 These errors are representation and scope refusals. A zero multiplier, an
 insufficient separating gap, or equality at an included threshold is a
 mathematical failure left to the independent auditor. Those structurally valid
@@ -188,7 +251,7 @@ exact rational forms, and ordered arrays determine the wire representation.
 
 `WrittenBundle` carries candidate bytes and integrity digests, with no auditor
 verdict and no validated-evidence constructor. Serialization success establishes
-representability only. Even a correctly audited mathematical separation does
+representability only. Even a correctly audited mathematical claim does
 not establish that the submitted equations model a physical robot or authorize
 execution, hardware use, or a transfer from simulation to reality.
 
@@ -222,6 +285,17 @@ this profile, at one fixed geometry and weight. The library permits 1 through
 The example's constructor is narrower: four rectangular feet with strictly
 positive half lengths. Neither API claims passive contact, unobserved loads,
 changing geometry, a spatial interval family, or a reviewed physical model.
+
+The docking profile writes `proof.kind = "finite-game"`, version 1,
+`profile = "three-tick-docking"`, horizon `"three-unit-ticks"`, and a
+`family-inclusion` claim over the closed singleton zero in chart
+`"fixed three-tick docking design"`. Its frame is
+`"docking rail 1D, +x toward dock"`, clock `"docking-clock"`, and actuator
+port `"actuator"`. The explicit game covers every listed fixed gain and the
+whole continuous reading-error interval. It does not claim arbitrary scenario
+trees, nonlinear dynamics, changing gains, different horizons or targets,
+multiple packets, or a production mission lowering. Scalars have the same core
+`Ratio` limits as the other writers; the auditor has independent resource limits.
 
 ## 9. Oracles
 
@@ -263,12 +337,33 @@ reserialization, and requires rejection of false allocations and resealed
 statement, law, type, flag, class, and query mutations. The library and its tests
 still have no dependency on `frob-cert`.
 
+`tests/bundle_docking.rs` checks complete canonical game binding, independent
+hash and empty-root preimage construction, ordered gain preservation, all fixed
+profile fields, requested classes and false flags, exact numerical extrema,
+structural refusals, and unchanged serialization of false policy witnesses.
+It exercises the example at several actuator bounds and at the ambiguous
+reading boundary, and verifies arithmetic exhaustion remains an explicit error.
+
+Its explicit ignored external gate requires a separately built auditor. It
+checks acceptance of the hand-written known answer, derived policies at both
+actuator-bound endpoints, and a known single gain whose successful fallback
+needs no timely packet. It checks independent rejection of equality-boundary
+ambiguity, late-packet failure, terminal and command failures, changed gain and
+threshold, resealed game/class/authorization mutations, and a different offered
+query. Accepted bundles reserialize byte for byte, and the auditor reports the
+exact terminal states. Run the gate with:
+
+```sh
+FROB_VERIFY_BIN=/absolute/path/frob-verify cargo test -p frob-lemma --test bundle_docking -- --ignored
+```
+
 ## 10. Known Gaps
 
-BD-133 remains partial. This slice provides a fixed-stance inclusion writer,
-two explicit Farkas writer profiles, and runnable emission examples. The
-rectangular witness constructor is an example only; no production mission
-engine or proof-search API has been added. This slice does not supply the other first-slice
+BD-133 remains partial. This slice provides fixed-stance and three-tick docking
+inclusion writers, two explicit Farkas writer profiles, and runnable emission
+examples. The rectangular witness and docking policy constructors are examples
+only; no production mission engine or proof-search API has been added. This
+slice does not supply the other first-slice
 mission writers, a general `ProofObject` adapter, dependency-class aggregation,
 review-marker construction, producer build provenance, multi-bundle Merkle
 assembly, or golden parity across the complete mission corpus.

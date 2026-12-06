@@ -15,6 +15,8 @@ pub mod export;
 #[path = "../fuzz_targets/mod.rs"]
 pub mod fuzz_targets;
 pub mod license;
+#[cfg(feature = "kitchen-demo")]
+pub mod lie_control;
 pub mod npy;
 pub mod physics_audit;
 pub mod probe;

@@ -1,0 +1,981 @@
+{
+  "schema": "frob.kitchen_demo.f3d_validation.v1",
+  "ok": true,
+  "generated_at": "2026-12-06T04:43:03.328Z",
+  "viewer_dir": "/Users/jemanuel/projects/franken_robotics/tools/kitchen_demo/viewer",
+  "entry": "/Users/jemanuel/projects/franken_robotics/tools/kitchen_demo/viewer/index.html",
+  "entry_exists": true,
+  "f3d_root": "/Users/jemanuel/projects/franken_threed",
+  "three_root": "/Users/jemanuel/projects/frankensim/apps/kitchen-studio/node_modules/three",
+  "toolchain": {
+    "f3d_package_name": "franken-threed-tools",
+    "f3d_package_version": "0.1.0",
+    "required_dependencies": {
+      "@rollup/plugin-commonjs": "29.0.3",
+      "acorn": "8.14.0",
+      "acorn-walk": "8.3.4",
+      "magic-string": "0.30.21",
+      "rollup": "4.63.1"
+    },
+    "native_node_modules_present": false,
+    "staging_used": true,
+    "staging_dir": "/tmp/f3d-tools",
+    "active_node_modules": "/tmp/f3d-tools/node_modules",
+    "install_status": "staged-cache-reused",
+    "register_hook_path": "/tmp/f3d-tools/_f3d_esm_register.mjs",
+    "f3d_repo_modified": false
+  },
+  "pinned_three_builds": {
+    "three_root": "/Users/jemanuel/projects/frankensim/apps/kitchen-studio/node_modules/three",
+    "version": "0.186.1",
+    "core_and_module_match_r186_pin": true,
+    "files": {
+      "three.core.js": {
+        "present": true,
+        "sha256": "9edde002b066a9a05676a6127f67735b62baf399bdea529f2f7e31657da769e6",
+        "expected_r186_sha256": "9edde002b066a9a05676a6127f67735b62baf399bdea529f2f7e31657da769e6",
+        "matches_r186_pin": true
+      },
+      "three.module.js": {
+        "present": true,
+        "sha256": "9052042d676cb0fdc1ddfefe193053f34b7ac0513a616fdac4535d49987812ea",
+        "expected_r186_sha256": "9052042d676cb0fdc1ddfefe193053f34b7ac0513a616fdac4535d49987812ea",
+        "matches_r186_pin": true
+      },
+      "three.tsl.js": {
+        "present": true,
+        "sha256": "6e6b92d8ce467818944f73815a96abadc6392fb34de577d479a23810b6aeeed0",
+        "expected_r186_sha256": "6e6b92d8ce467818944f73815a96abadc6392fb34de577d479a23810b6aeeed0",
+        "matches_r186_pin": true
+      },
+      "three.webgpu.js": {
+        "present": true,
+        "sha256": "15cfce5c653541704fd9a3463c39d3e8b854bb6265ccd854d7cfe74090625cc6",
+        "expected_r186_sha256": "a78400fa1d359e81fcc12b84ed0a89a7fbecb4b8373e28ae8f9d2b11f6ea13bc",
+        "matches_r186_pin": false
+      },
+      "three.webgpu.nodes.js": {
+        "present": true,
+        "sha256": "58c02e6398af620f8c9edb9022c3555180ded9b904f73995e285529c708d2166",
+        "expected_r186_sha256": "a6a3a3b59fff0496783cd77162f1733141af31d4b596a5a77004b4f1790d53f6",
+        "matches_r186_pin": false
+      }
+    }
+  },
+  "three_renderer_contract": {
+    "three_renderer_path": "/Users/jemanuel/projects/franken_threed/tools/ingest/three_renderer.mjs",
+    "three_renderer_exists": true,
+    "three_renderer_sha256": "e9bcc6c3f3b80e8cc5b5e8767913d793c02ddd1bad9140ea8d1d91f9d252d57d",
+    "exports_verified": true,
+    "required_exports": {
+      "createWebGPURendererClass": "function",
+      "createWebGLRendererClass": "function",
+      "createPMREMGeneratorClass": "function",
+      "F3DRendererError": "function",
+      "sourceThreeRendererConstructor": "function"
+    },
+    "webgpu_class_factory_ok": true,
+    "webgl_class_factory_ok": true,
+    "pmrem_class_factory_ok": true,
+    "error": null
+  },
+  "ast_and_import_check": {
+    "import_map": {
+      "imports": {
+        "three": "/vendor/three/build/three.module.js",
+        "three/addons/": "/vendor/three/examples/jsm/"
+      },
+      "scopes": {}
+    },
+    "viewer_files": [
+      {
+        "rel": "app.mjs",
+        "bytes": 21189,
+        "sha256": "a5ec0091a7cc48899bfe53eb13651c647743268a6f62e3ae98d50d56b9483382"
+      },
+      {
+        "rel": "f3d_renderer.mjs",
+        "bytes": 4817,
+        "sha256": "98c967f1b54387a9bd13e0b501045fc46da7a1000c316c4333662c75ead1557b"
+      },
+      {
+        "rel": "index.html",
+        "bytes": 15376,
+        "sha256": "6f8cdc2576aa859a7bcddda4f3921ac0fbca8914e0325e35259ee5fb11d93313"
+      },
+      {
+        "rel": "kitchen_scene.mjs",
+        "bytes": 10491,
+        "sha256": "3a9a019f0e4d29271ffdd9c7be8c0c4a4d00d3fbcb5f0475df106cee46bbe202"
+      },
+      {
+        "rel": "robots.mjs",
+        "bytes": 17688,
+        "sha256": "635c6cf5049838ac4b0aa7a953bc3cbc6621ae6dbec35fe3db80def9edea9c64"
+      }
+    ],
+    "module_reports": [
+      {
+        "file": "app.mjs",
+        "bytes": 21189,
+        "sha256": "a5ec0091a7cc48899bfe53eb13651c647743268a6f62e3ae98d50d56b9483382",
+        "static_imports": [
+          {
+            "specifier": "three",
+            "kind": "three",
+            "resolvedPath": "/Users/jemanuel/projects/frankensim/apps/kitchen-studio/node_modules/three/build/three.module.js",
+            "exists": true
+          },
+          {
+            "specifier": "three/addons/controls/OrbitControls.js",
+            "kind": "three",
+            "resolvedPath": "/Users/jemanuel/projects/frankensim/apps/kitchen-studio/node_modules/three/examples/jsm/controls/OrbitControls.js",
+            "exists": true
+          },
+          {
+            "specifier": "./f3d_renderer.mjs",
+            "kind": "local",
+            "resolvedPath": "/Users/jemanuel/projects/franken_robotics/tools/kitchen_demo/viewer/f3d_renderer.mjs",
+            "exists": true
+          },
+          {
+            "specifier": "./kitchen_scene.mjs",
+            "kind": "local",
+            "resolvedPath": "/Users/jemanuel/projects/franken_robotics/tools/kitchen_demo/viewer/kitchen_scene.mjs",
+            "exists": true
+          },
+          {
+            "specifier": "./robots.mjs",
+            "kind": "local",
+            "resolvedPath": "/Users/jemanuel/projects/franken_robotics/tools/kitchen_demo/viewer/robots.mjs",
+            "exists": true
+          }
+        ],
+        "dynamic_imports": [],
+        "renderer_constructors": []
+      },
+      {
+        "file": "f3d_renderer.mjs",
+        "bytes": 4817,
+        "sha256": "98c967f1b54387a9bd13e0b501045fc46da7a1000c316c4333662c75ead1557b",
+        "static_imports": [
+          {
+            "specifier": "three",
+            "kind": "three",
+            "resolvedPath": "/Users/jemanuel/projects/frankensim/apps/kitchen-studio/node_modules/three/build/three.module.js",
+            "exists": true
+          }
+        ],
+        "dynamic_imports": [
+          {
+            "specifier": "/vendor/three/build/three.webgpu.js",
+            "kind": "three",
+            "resolvedPath": "/Users/jemanuel/projects/frankensim/apps/kitchen-studio/node_modules/three/build/three.webgpu.js",
+            "exists": true
+          },
+          {
+            "specifier": "/f3d/three_renderer.mjs",
+            "kind": "f3d",
+            "resolvedPath": "/Users/jemanuel/projects/franken_threed/tools/ingest/three_renderer.mjs",
+            "exists": true
+          }
+        ],
+        "renderer_constructors": [
+          {
+            "name": "WebGPURenderer",
+            "line": 59
+          },
+          {
+            "name": "WebGLRenderer",
+            "line": 64
+          },
+          {
+            "name": "WebGLRenderer",
+            "line": 66
+          }
+        ]
+      },
+      {
+        "file": "kitchen_scene.mjs",
+        "bytes": 10491,
+        "sha256": "3a9a019f0e4d29271ffdd9c7be8c0c4a4d00d3fbcb5f0475df106cee46bbe202",
+        "static_imports": [
+          {
+            "specifier": "three",
+            "kind": "three",
+            "resolvedPath": "/Users/jemanuel/projects/frankensim/apps/kitchen-studio/node_modules/three/build/three.module.js",
+            "exists": true
+          },
+          {
+            "specifier": "three/addons/loaders/GLTFLoader.js",
+            "kind": "three",
+            "resolvedPath": "/Users/jemanuel/projects/frankensim/apps/kitchen-studio/node_modules/three/examples/jsm/loaders/GLTFLoader.js",
+            "exists": true
+          }
+        ],
+        "dynamic_imports": [],
+        "renderer_constructors": []
+      },
+      {
+        "file": "robots.mjs",
+        "bytes": 17688,
+        "sha256": "635c6cf5049838ac4b0aa7a953bc3cbc6621ae6dbec35fe3db80def9edea9c64",
+        "static_imports": [
+          {
+            "specifier": "three",
+            "kind": "three",
+            "resolvedPath": "/Users/jemanuel/projects/frankensim/apps/kitchen-studio/node_modules/three/build/three.module.js",
+            "exists": true
+          },
+          {
+            "specifier": "./kitchen_scene.mjs",
+            "kind": "local",
+            "resolvedPath": "/Users/jemanuel/projects/franken_robotics/tools/kitchen_demo/viewer/kitchen_scene.mjs",
+            "exists": true
+          }
+        ],
+        "dynamic_imports": [],
+        "renderer_constructors": []
+      }
+    ],
+    "syntax_errors": [],
+    "broken_imports": [],
+    "f3d_integration": {
+      "references_f3d_three_renderer": true,
+      "calls_createWebGPURendererClass": true,
+      "calls_createWebGLRendererClass": true,
+      "uses_preserveDrawingBuffer": true,
+      "direct_gpu_getContext_calls": []
+    }
+  },
+  "cli_ingest": {
+    "ok": true,
+    "exit_code": 0,
+    "duration_ms": 3745,
+    "stdout_excerpt": "Module graph bundle written to: /tmp/f3d-tools/f3d-graph-18520-1796532168306.json\nTotal modules: 114, Static imports: 226, Cycles: 0\nUnresolved facts: 6 context access, 3 forceWebGL",
+    "stderr_excerpt": ""
+  },
+  "route_analysis": {
+    "schema_version": "1.0.0",
+    "summary": {
+      "total_modules": 114,
+      "total_external_modules": 0,
+      "total_static_imports": 226,
+      "total_dynamic_imports": 12,
+      "unresolved_dynamic_imports": 0,
+      "cycles_count": 0,
+      "identical_content_pairs": 0,
+      "total_renderer_construction_sites": 3,
+      "total_unresolved_native_context_access": 6,
+      "totalUnresolvedNativeContextAccess": 6,
+      "total_unresolved_force_webgl": 3,
+      "totalUnresolvedForceWebGL": 3
+    },
+    "external_modules": [],
+    "cycles_count": 0,
+    "whole_graph_routing_facts": {
+      "has_opaque_gl_escapes": true,
+      "has_native_context_access": true,
+      "has_unresolved_context_access": true,
+      "has_unanalyzed_modules": false,
+      "construction_site_count": 3,
+      "escape_count": 1257
+    },
+    "viewer_app_routing_facts": {
+      "has_opaque_gl_escapes": true,
+      "has_raw_gl_or_context_escapes": false,
+      "has_native_context_access": false,
+      "has_unresolved_context_access": false,
+      "has_unanalyzed_modules": false,
+      "construction_sites": [
+        {
+          "module": "/viewer/f3d_renderer.mjs",
+          "constructor_name": "WebGPURenderer",
+          "force_webgl": "unresolved",
+          "source_span": {
+            "start": {
+              "line": 59,
+              "column": 19,
+              "offset": 2079
+            },
+            "end": {
+              "line": 59,
+              "column": 45,
+              "offset": 2105
+            }
+          }
+        },
+        {
+          "module": "/viewer/f3d_renderer.mjs",
+          "constructor_name": "WebGLRenderer",
+          "force_webgl": "unresolved",
+          "source_span": {
+            "start": {
+              "line": 64,
+              "column": 19,
+              "offset": 2421
+            },
+            "end": {
+              "line": 64,
+              "column": 78,
+              "offset": 2480
+            }
+          }
+        },
+        {
+          "module": "/viewer/f3d_renderer.mjs",
+          "constructor_name": "WebGLRenderer",
+          "force_webgl": "unresolved",
+          "source_span": {
+            "start": {
+              "line": 66,
+              "column": 19,
+              "offset": 2516
+            },
+            "end": {
+              "line": 66,
+              "column": 84,
+              "offset": 2581
+            }
+          }
+        }
+      ],
+      "raw_gl_or_context_escapes": [],
+      "renderer_resource_advisories": [
+        {
+          "type": "renderer_resource_escape",
+          "reason": "opaque-controls-canvas-input",
+          "source_span": {
+            "start": {
+              "line": 423,
+              "column": 13,
+              "offset": 16139
+            },
+            "end": {
+              "line": 423,
+              "column": 64,
+              "offset": 16190
+            }
+          },
+          "sourceSpan": {
+            "start": {
+              "line": 423,
+              "column": 13,
+              "offset": 16139
+            },
+            "end": {
+              "line": 423,
+              "column": 64,
+              "offset": 16190
+            }
+          },
+          "module_id": "/viewer/app.mjs",
+          "moduleId": "/viewer/app.mjs"
+        },
+        {
+          "type": "renderer_resource_escape",
+          "reason": "resource-container",
+          "source_span": {
+            "start": {
+              "line": 63,
+              "column": 66,
+              "offset": 2370
+            },
+            "end": {
+              "line": 63,
+              "column": 74,
+              "offset": 2378
+            }
+          },
+          "sourceSpan": {
+            "start": {
+              "line": 63,
+              "column": 66,
+              "offset": 2370
+            },
+            "end": {
+              "line": 63,
+              "column": 74,
+              "offset": 2378
+            }
+          },
+          "module_id": "/viewer/f3d_renderer.mjs",
+          "moduleId": "/viewer/f3d_renderer.mjs"
+        },
+        {
+          "type": "renderer_resource_escape",
+          "reason": "opaque-canvas-input",
+          "source_span": {
+            "start": {
+              "line": 66,
+              "column": 19,
+              "offset": 2516
+            },
+            "end": {
+              "line": 66,
+              "column": 84,
+              "offset": 2581
+            }
+          },
+          "sourceSpan": {
+            "start": {
+              "line": 66,
+              "column": 19,
+              "offset": 2516
+            },
+            "end": {
+              "line": 66,
+              "column": 84,
+              "offset": 2581
+            }
+          },
+          "module_id": "/viewer/f3d_renderer.mjs",
+          "moduleId": "/viewer/f3d_renderer.mjs"
+        },
+        {
+          "type": "renderer_resource_escape",
+          "reason": "opaque-canvas-method",
+          "source_span": {
+            "start": {
+              "line": 73,
+              "column": 6,
+              "offset": 2827
+            },
+            "end": {
+              "line": 73,
+              "column": 107,
+              "offset": 2928
+            }
+          },
+          "sourceSpan": {
+            "start": {
+              "line": 73,
+              "column": 6,
+              "offset": 2827
+            },
+            "end": {
+              "line": 73,
+              "column": 107,
+              "offset": 2928
+            }
+          },
+          "module_id": "/viewer/f3d_renderer.mjs",
+          "moduleId": "/viewer/f3d_renderer.mjs"
+        },
+        {
+          "type": "renderer_resource_escape",
+          "reason": "opaque-call-argument",
+          "source_span": {
+            "start": {
+              "line": 104,
+              "column": 6,
+              "offset": 4302
+            },
+            "end": {
+              "line": 104,
+              "column": 47,
+              "offset": 4343
+            }
+          },
+          "sourceSpan": {
+            "start": {
+              "line": 104,
+              "column": 6,
+              "offset": 4302
+            },
+            "end": {
+              "line": 104,
+              "column": 47,
+              "offset": 4343
+            }
+          },
+          "module_id": "/viewer/f3d_renderer.mjs",
+          "moduleId": "/viewer/f3d_renderer.mjs"
+        },
+        {
+          "type": "renderer_resource_escape",
+          "reason": "resource-container",
+          "source_span": {
+            "start": {
+              "line": 106,
+              "column": 8,
+              "offset": 4368
+            },
+            "end": {
+              "line": 106,
+              "column": 16,
+              "offset": 4376
+            }
+          },
+          "sourceSpan": {
+            "start": {
+              "line": 106,
+              "column": 8,
+              "offset": 4368
+            },
+            "end": {
+              "line": 106,
+              "column": 16,
+              "offset": 4376
+            }
+          },
+          "module_id": "/viewer/f3d_renderer.mjs",
+          "moduleId": "/viewer/f3d_renderer.mjs"
+        },
+        {
+          "type": "renderer_resource_escape",
+          "reason": "controls-contract-reflection",
+          "source_span": {
+            "start": {
+              "line": 53,
+              "column": 2,
+              "offset": 2142
+            },
+            "end": {
+              "line": 53,
+              "column": 15,
+              "offset": 2155
+            }
+          },
+          "sourceSpan": {
+            "start": {
+              "line": 53,
+              "column": 2,
+              "offset": 2142
+            },
+            "end": {
+              "line": 53,
+              "column": 15,
+              "offset": 2155
+            }
+          },
+          "module_id": "/viewer/kitchen_scene.mjs",
+          "moduleId": "/viewer/kitchen_scene.mjs"
+        }
+      ]
+    },
+    "route_decisions_viewer_scoped": {
+      "webgpu_capable": [
+        {
+          "module": "/viewer/f3d_renderer.mjs",
+          "constructor_name": "WebGPURenderer",
+          "route": "exact-backend",
+          "reasons": [
+            "unresolved-force-webgl",
+            "opaque-gl-escape"
+          ],
+          "source_span": {
+            "start": {
+              "line": 59,
+              "column": 19,
+              "offset": 2079
+            },
+            "end": {
+              "line": 59,
+              "column": 45,
+              "offset": 2105
+            }
+          }
+        },
+        {
+          "module": "/viewer/f3d_renderer.mjs",
+          "constructor_name": "WebGLRenderer",
+          "route": "exact-backend",
+          "reasons": [
+            "unresolved-force-webgl",
+            "explicit-source-selection"
+          ],
+          "source_span": {
+            "start": {
+              "line": 64,
+              "column": 19,
+              "offset": 2421
+            },
+            "end": {
+              "line": 64,
+              "column": 78,
+              "offset": 2480
+            }
+          }
+        },
+        {
+          "module": "/viewer/f3d_renderer.mjs",
+          "constructor_name": "WebGLRenderer",
+          "route": "exact-backend",
+          "reasons": [
+            "unresolved-force-webgl",
+            "explicit-source-selection"
+          ],
+          "source_span": {
+            "start": {
+              "line": 66,
+              "column": 19,
+              "offset": 2516
+            },
+            "end": {
+              "line": 66,
+              "column": 84,
+              "offset": 2581
+            }
+          }
+        }
+      ],
+      "webgl_only_headless": [
+        {
+          "module": "/viewer/f3d_renderer.mjs",
+          "constructor_name": "WebGPURenderer",
+          "route": "exact-backend",
+          "reasons": [
+            "unresolved-force-webgl",
+            "opaque-gl-escape"
+          ],
+          "source_span": {
+            "start": {
+              "line": 59,
+              "column": 19,
+              "offset": 2079
+            },
+            "end": {
+              "line": 59,
+              "column": 45,
+              "offset": 2105
+            }
+          }
+        },
+        {
+          "module": "/viewer/f3d_renderer.mjs",
+          "constructor_name": "WebGLRenderer",
+          "route": "exact-backend",
+          "reasons": [
+            "unresolved-force-webgl",
+            "explicit-source-selection"
+          ],
+          "source_span": {
+            "start": {
+              "line": 64,
+              "column": 19,
+              "offset": 2421
+            },
+            "end": {
+              "line": 64,
+              "column": 78,
+              "offset": 2480
+            }
+          }
+        },
+        {
+          "module": "/viewer/f3d_renderer.mjs",
+          "constructor_name": "WebGLRenderer",
+          "route": "exact-backend",
+          "reasons": [
+            "unresolved-force-webgl",
+            "explicit-source-selection"
+          ],
+          "source_span": {
+            "start": {
+              "line": 66,
+              "column": 19,
+              "offset": 2516
+            },
+            "end": {
+              "line": 66,
+              "column": 84,
+              "offset": 2581
+            }
+          }
+        }
+      ],
+      "strict_default": [
+        {
+          "module": "/viewer/f3d_renderer.mjs",
+          "constructor_name": "WebGPURenderer",
+          "route": "exact-backend",
+          "reasons": [
+            "unresolved-force-webgl",
+            "opaque-gl-escape"
+          ],
+          "source_span": {
+            "start": {
+              "line": 59,
+              "column": 19,
+              "offset": 2079
+            },
+            "end": {
+              "line": 59,
+              "column": 45,
+              "offset": 2105
+            }
+          }
+        },
+        {
+          "module": "/viewer/f3d_renderer.mjs",
+          "constructor_name": "WebGLRenderer",
+          "route": "exact-backend",
+          "reasons": [
+            "unresolved-force-webgl",
+            "explicit-source-selection"
+          ],
+          "source_span": {
+            "start": {
+              "line": 64,
+              "column": 19,
+              "offset": 2421
+            },
+            "end": {
+              "line": 64,
+              "column": 78,
+              "offset": 2480
+            }
+          }
+        },
+        {
+          "module": "/viewer/f3d_renderer.mjs",
+          "constructor_name": "WebGLRenderer",
+          "route": "exact-backend",
+          "reasons": [
+            "unresolved-force-webgl",
+            "explicit-source-selection"
+          ],
+          "source_span": {
+            "start": {
+              "line": 66,
+              "column": 19,
+              "offset": 2516
+            },
+            "end": {
+              "line": 66,
+              "column": 84,
+              "offset": 2581
+            }
+          }
+        }
+      ]
+    },
+    "route_decisions_whole_graph": {
+      "webgpu_capable": [
+        {
+          "module": "/viewer/f3d_renderer.mjs",
+          "constructor_name": "WebGPURenderer",
+          "route": "exact-backend",
+          "reasons": [
+            "unresolved-force-webgl",
+            "opaque-gl-escape"
+          ],
+          "source_span": {
+            "start": {
+              "line": 59,
+              "column": 19,
+              "offset": 2079
+            },
+            "end": {
+              "line": 59,
+              "column": 45,
+              "offset": 2105
+            }
+          }
+        },
+        {
+          "module": "/viewer/f3d_renderer.mjs",
+          "constructor_name": "WebGLRenderer",
+          "route": "exact-backend",
+          "reasons": [
+            "unresolved-force-webgl",
+            "explicit-source-selection"
+          ],
+          "source_span": {
+            "start": {
+              "line": 64,
+              "column": 19,
+              "offset": 2421
+            },
+            "end": {
+              "line": 64,
+              "column": 78,
+              "offset": 2480
+            }
+          }
+        },
+        {
+          "module": "/viewer/f3d_renderer.mjs",
+          "constructor_name": "WebGLRenderer",
+          "route": "exact-backend",
+          "reasons": [
+            "unresolved-force-webgl",
+            "explicit-source-selection"
+          ],
+          "source_span": {
+            "start": {
+              "line": 66,
+              "column": 19,
+              "offset": 2516
+            },
+            "end": {
+              "line": 66,
+              "column": 84,
+              "offset": 2581
+            }
+          }
+        }
+      ],
+      "webgl_only_headless": [
+        {
+          "module": "/viewer/f3d_renderer.mjs",
+          "constructor_name": "WebGPURenderer",
+          "route": "exact-backend",
+          "reasons": [
+            "unresolved-force-webgl",
+            "opaque-gl-escape"
+          ],
+          "source_span": {
+            "start": {
+              "line": 59,
+              "column": 19,
+              "offset": 2079
+            },
+            "end": {
+              "line": 59,
+              "column": 45,
+              "offset": 2105
+            }
+          }
+        },
+        {
+          "module": "/viewer/f3d_renderer.mjs",
+          "constructor_name": "WebGLRenderer",
+          "route": "exact-backend",
+          "reasons": [
+            "unresolved-force-webgl",
+            "explicit-source-selection"
+          ],
+          "source_span": {
+            "start": {
+              "line": 64,
+              "column": 19,
+              "offset": 2421
+            },
+            "end": {
+              "line": 64,
+              "column": 78,
+              "offset": 2480
+            }
+          }
+        },
+        {
+          "module": "/viewer/f3d_renderer.mjs",
+          "constructor_name": "WebGLRenderer",
+          "route": "exact-backend",
+          "reasons": [
+            "unresolved-force-webgl",
+            "explicit-source-selection"
+          ],
+          "source_span": {
+            "start": {
+              "line": 66,
+              "column": 19,
+              "offset": 2516
+            },
+            "end": {
+              "line": 66,
+              "column": 84,
+              "offset": 2581
+            }
+          }
+        }
+      ],
+      "strict_default": [
+        {
+          "module": "/viewer/f3d_renderer.mjs",
+          "constructor_name": "WebGPURenderer",
+          "route": "exact-backend",
+          "reasons": [
+            "unresolved-force-webgl",
+            "opaque-gl-escape"
+          ],
+          "source_span": {
+            "start": {
+              "line": 59,
+              "column": 19,
+              "offset": 2079
+            },
+            "end": {
+              "line": 59,
+              "column": 45,
+              "offset": 2105
+            }
+          }
+        },
+        {
+          "module": "/viewer/f3d_renderer.mjs",
+          "constructor_name": "WebGLRenderer",
+          "route": "exact-backend",
+          "reasons": [
+            "unresolved-force-webgl",
+            "explicit-source-selection"
+          ],
+          "source_span": {
+            "start": {
+              "line": 64,
+              "column": 19,
+              "offset": 2421
+            },
+            "end": {
+              "line": 64,
+              "column": 78,
+              "offset": 2480
+            }
+          }
+        },
+        {
+          "module": "/viewer/f3d_renderer.mjs",
+          "constructor_name": "WebGLRenderer",
+          "route": "exact-backend",
+          "reasons": [
+            "unresolved-force-webgl",
+            "explicit-source-selection"
+          ],
+          "source_span": {
+            "start": {
+              "line": 66,
+              "column": 19,
+              "offset": 2516
+            },
+            "end": {
+              "line": 66,
+              "column": 84,
+              "offset": 2581
+            }
+          }
+        }
+      ]
+    }
+  },
+  "app_build_probe": {
+    "attempted": true,
+    "ok": true,
+    "exit_code": 0,
+    "duration_ms": 10883,
+    "emitted_file_count": 10,
+    "emitted_files": [
+      "app.js",
+      "three.webgpu-UELSdINp.js",
+      "three_renderer-CpqeNVru.js",
+      "three_scene_uv-DGTy-gbE.js",
+      "three_fog-zfzDet9C.js",
+      "three_background-zCi7T9P7.js",
+      "three_environment-CrfuIoAS.js",
+      "animation_fog-kPtlkIdD.js",
+      "animation_environment_receiver-DJ8IXMX2.js",
+      "index.html"
+    ],
+    "entry_files": [
+      "app.js"
+    ],
+    "renderer_route": null,
+    "stdout_excerpt": "Runnable application build emitted to: /tmp/f3d-tools/f3d-app-build-18520-1796532172080\nEmitted files (10): app.js, three.webgpu-UELSdINp.js, three_renderer-CpqeNVru.js, three_scene_uv-DGTy-gbE.js, three_fog-zfzDet9C.js, three_background-zCi7T9P7.js, three_environment-CrfuIoAS.js, animation_fog-kPtlkIdD.js, animation_environment_receiver-DJ8IXMX2.js, index.html\nEntry files: app.js (multi-chunk: true)\nApplication build manifest written to: /tmp/f3d-tools/f3d-app-manifest-18520-1796532172080.json",
+    "stderr_excerpt": ""
+  },
+  "warnings": [
+    "FrankenThreeD static auto-rewrite advisories (7 renderer_resource_escape sites, e.g. OrbitControls/factory wrapper); runtime explicitly uses /f3d/three_renderer.mjs"
+  ],
+  "errors": []
+}

@@ -14,13 +14,19 @@ rank = 9
 
 [dependencies]
 frob-core = { path = "../frob-core" }
+frob-lie = { path = "../frob-lie", optional = true }
 frob-weights = { path = "../frob-weights" }
 
 [features]
 default = []
+kitchen-demo = ["dep:frob-lie"]
 # Registered GATE-WM-01 M0 mutation control (NC-0430): skips member-name traversal/grammar
 # check in the bounded stored-only `.npz` reader so the negative-control tier proves it is caught.
 nc-0430 = []
+
+[[example]]
+name = "kitchen_bridge"
+required-features = ["kitchen-demo"]
 
 [lints]
 workspace = true

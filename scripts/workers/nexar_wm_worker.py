@@ -17,9 +17,8 @@ Modes:
 Without --serve the original one-request protocol remains supported. With --serve,
 the worker accepts describe/infer/shutdown jobs until shutdown or clean EOF. Jobs
 use scratch-relative input names and BLAKE3 digests, never request-supplied host
-paths. BLAKE3 uses the checked-in, pure-stdlib implementation in
-tools/oracle/design_canon/blake3_ref.py; no Python packages are needed in synthetic
-mode. Live checkpoint inference still requires its optional ML dependencies.
+paths. Synthetic mode hashes with the checked-in, pure-stdlib BLAKE3 implementation.
+Live jobs can accelerate the same digest with the optional in-process blake3 package.
 """
 
 import argparse
@@ -76,6 +75,19 @@ def _blake3_module():
         spec.loader.exec_module(module)
         _BLAKE3 = module
     return _BLAKE3
+
+
+def _file_blake3(mode):
+    if mode == "nexar-hf":
+        try:
+            from blake3 import blake3
+        except ImportError:
+            pass
+        else:
+            native = blake3(max_threads=1)
+            return native.update, native.digest
+    reference = _blake3_module().Blake3Hasher()
+    return reference.update, reference.finalize
 
 
 def _name(value, *, limit: int = 128) -> str:
@@ -809,20 +821,24 @@ class WorkerSession:
             fd = os.open(path, flags)
         except OSError:
             raise WorkerError("invalid-input", "array is unavailable in scratch") from None
-        with os.fdopen(fd, "rb") as handle:
-            info = os.fstat(handle.fileno())
+        try:
+            info = os.fstat(fd)
             if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_ARRAY_BYTES:
                 raise WorkerError("invalid-input", "array exceeds file bounds")
-            blake3 = _blake3_module().Blake3Hasher()
+            update_blake3, finish_blake3 = _file_blake3(self.mode)
             synthetic = hashlib.blake2b(digest_size=32)
             count = 0
-            while chunk := handle.read(1024 * 1024):
+            while chunk := os.read(fd, 1024 * 1024):
                 count += len(chunk)
                 if count > MAX_ARRAY_BYTES:
                     raise WorkerError("invalid-input", "array exceeds file bounds")
-                blake3.update(chunk)
+                update_blake3(chunk)
                 synthetic.update(chunk)
-        return blake3.finalize().hex(), synthetic.digest(), count
+        except OSError:
+            raise WorkerError("invalid-input", "array is unavailable in scratch") from None
+        finally:
+            os.close(fd)
+        return finish_blake3().hex(), synthetic.digest(), count
 
     def handle(self, request: dict) -> dict:
         allowed = {"schema", "job", "job_id", "inputs", "params", "output_quota_bytes"}

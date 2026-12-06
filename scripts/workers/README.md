@@ -73,6 +73,18 @@ Synthetic mode needs only Python's standard library and the checked-in
 It produces deterministic synthetic predictions and `[1, latent_dim]`
 arrays. These are test data, not physical or learned-model evidence.
 
+Live workers use the single-threaded, in-process `blake3` binding when the
+worker interpreter has it installed. Both hashing implementations read the
+same bounded chunks from the same open file descriptor. Live workers use
+the checked-in reference if the binding is unavailable. On the kitchen
+runtime's macOS arm64 CPython 3.12 environment, install the pinned wheel with
+
+```sh
+printf '%s\n' 'blake3==1.0.12 --hash=sha256:6e260c7c2757b443df42696c7bf1ad70fa3ae0ea9b50bfbac068d6bb608942ff' |
+  uv pip install --python ~/projects/badas3/.venv/bin/python \
+    --only-binary=:all: --require-hashes --no-deps -r -
+```
+
 ## Seeded random-backbone controls
 
 Live `nexar-hf` jobs accept `init: "random"` to construct the local checkpoint's

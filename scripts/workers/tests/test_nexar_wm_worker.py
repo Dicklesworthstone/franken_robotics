@@ -4,6 +4,7 @@ These tests exercise the shipped worker and its files, not a stand-in worker.
 They do not constitute verification of a released Nexar checkpoint.
 """
 
+import hashlib
 import importlib.util
 import json
 import os
@@ -15,6 +16,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -41,6 +43,87 @@ def npy_bytes(values, shape):
         + encoded
         + struct.pack("<" + "d" * len(values), *values)
     )
+
+
+class WorkerFileDigestTests(unittest.TestCase):
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location("frob_file_digest_test", WORKER)
+        self.worker = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.worker)
+        temp = tempfile.TemporaryDirectory(prefix="frob-wm-digests-")
+        self.addCleanup(temp.cleanup)
+        self.scratch = Path(temp.name)
+        self.path = self.scratch / "frames.npy"
+        self.reference = self.worker.WorkerSession("synthetic", "", "cpu", 16, temp.name)
+        self.live = self.worker.WorkerSession("nexar-hf", "", "cpu", 16, temp.name)
+
+    @unittest.skipUnless(importlib.util.find_spec("blake3"), "optional native blake3 unavailable")
+    def test_native_matches_reference_across_block_chunk_and_read_boundaries(self):
+        lengths = (0, 1, 63, 64, 65, 1023, 1024, 1025, 2048, 2**20 - 1, 2**20, 2**20 + 1)
+        pattern = bytes(range(251)) * (lengths[-1] // 251 + 1)
+        for length in lengths:
+            with self.subTest(length=length):
+                data = pattern[:length]
+                self.path.write_bytes(data)
+                reference = self.reference._file_digests(self.path.name)
+                self.assertEqual(reference[1:], (hashlib.blake2b(data, digest_size=32).digest(), length))
+                with mock.patch.object(self.worker, "_blake3_module", side_effect=AssertionError):
+                    self.assertEqual(self.live._file_digests(self.path.name), reference)
+
+    def test_live_falls_back_to_reference_without_the_optional_binding(self):
+        data = b"camera\x00bytes" * 105
+        self.path.write_bytes(data)
+        expected = (BLAKE3.hash_hex(data), hashlib.blake2b(data, digest_size=32).digest(), len(data))
+        with mock.patch.dict(sys.modules, {"blake3": None}):
+            self.assertEqual(self.live._file_digests(self.path.name), expected)
+
+    def test_both_modes_refuse_missing_nonregular_and_oversized_inputs(self):
+        self.path.write_bytes(b"camera")
+        (self.scratch / "link").symlink_to(self.path)
+        (self.scratch / "directory").mkdir()
+        os.mkfifo(self.scratch / "pipe")
+        with (self.scratch / "huge").open("wb") as sparse:
+            sparse.truncate(self.worker.MAX_ARRAY_BYTES + 1)
+        for session in (self.reference, self.live):
+            for name in ("missing", "link", "directory", "pipe", "huge"):
+                with self.subTest(mode=session.mode, name=name):
+                    with self.assertRaises(self.worker.WorkerError) as refused:
+                        session._file_digests(name)
+                    self.assertEqual(refused.exception.status, "invalid-input")
+
+    def test_path_replacement_keeps_hashing_the_open_file_and_growth_remains_bounded(self):
+        read = os.read
+        original = b"original pixels"
+        replacement = self.scratch / "next.npy"
+
+        def rotate_before_read(fd, count):
+            if replacement.exists():
+                replacement.replace(self.path)
+            return read(fd, count)
+
+        def append_before_read(fd, count):
+            if self.path.stat().st_size == len(original):
+                with self.path.open("ab") as growing:
+                    growing.write(b"x")
+            return read(fd, count)
+
+        expected = (
+            BLAKE3.hash_hex(original), hashlib.blake2b(original, digest_size=32).digest(), len(original)
+        )
+        for session in (self.reference, self.live):
+            with self.subTest(mode=session.mode):
+                self.path.write_bytes(original)
+                replacement.write_bytes(b"next frame pixels")
+                with mock.patch.object(os, "read", rotate_before_read):
+                    self.assertEqual(session._file_digests(self.path.name), expected)
+                self.assertEqual(self.path.read_bytes(), b"next frame pixels")
+
+                self.path.write_bytes(original)
+                with mock.patch.object(self.worker, "MAX_ARRAY_BYTES", len(original)):
+                    with mock.patch.object(os, "read", append_before_read):
+                        with self.assertRaises(self.worker.WorkerError) as refused:
+                            session._file_digests(self.path.name)
+                self.assertEqual(refused.exception.status, "invalid-input")
 
 
 class WorkerProtocolTests(unittest.TestCase):

@@ -20,6 +20,7 @@ except ImportError:
 
 
 SCHEMA = "frob.wm.activation-checks/1"
+INTERCHANGE_READOUT_SCHEMA = "frob.wm.interchange-readout/1"
 MAX_ACTIVATION_BYTES = 256 * 1024 * 1024
 MAX_AFFINE_WORK = 2**31
 
@@ -49,6 +50,69 @@ def _numeric(value, label):
     return array
 
 
+def _interchange_readouts(fitted, latents, targets, base_rows, source_rows, edited,
+                         alpha, arm_names, checkpoint):
+    """Measure the existing fitted readout without inventing a calibration."""
+    checkpoint()
+    width, target_count = latents.shape[1], targets.shape[1]
+    normalization = fitted.document.get("normalization")
+    if not isinstance(normalization, dict) or set(normalization) != {"mean", "scale", "filters", "target_mean"}:
+        raise ActivationError("interchange readout requires authenticated fitted normalization")
+    arrays = {}
+    for role, descriptor in normalization.items():
+        checkpoint()
+        arrays[role] = _numeric(fitted.array(fitted.root / descriptor["name"]), "fitted readout " + role)
+    if (arrays["mean"].shape != (width,) or arrays["scale"].shape != (width,)
+            or arrays["filters"].shape != (width, target_count)
+            or arrays["target_mean"].shape != (target_count,) or np.any(arrays["scale"] <= 0)):
+        raise ActivationError("interchange readout normalization dimensions or scales are invalid")
+
+    def readout(values):
+        checkpoint()
+        with np.errstate(over="raise", invalid="raise", divide="raise", under="ignore"):
+            standardized = np.array(values, dtype=np.float64, copy=True)
+            standardized -= arrays["mean"]
+            standardized /= arrays["scale"]
+            projected = standardized @ arrays["filters"]
+            projected += arrays["target_mean"]
+        if not np.isfinite(projected).all():
+            raise ActivationError("interchange fitted readout exceeds finite numeric bounds")
+        return projected
+
+    base, source = readout(latents[base_rows]), readout(latents[source_rows])
+    observed = readout(edited)
+    with np.errstate(over="raise", invalid="raise", under="ignore"):
+        expected = base + alpha * (source - base)
+        residual = observed[:, 0] - expected
+    if not np.isfinite(expected).all() or not np.isfinite(residual).all():
+        raise ActivationError("interchange readout interpolation exceeds finite numeric bounds")
+    training_targets = targets[fitted.split["train_rows"]]
+    checkpoint()
+    return {
+        "schema": INTERCHANGE_READOUT_SCHEMA, "alpha": float(alpha),
+        "calibration_available": False, "normalization_source": "authenticated_training_fit",
+        "base_capture_rows": base_rows, "source_capture_rows": source_rows,
+        "arm_names": arm_names, "layout": "case_then_arm_then_target",
+        "base_readouts": base.tolist(), "source_readouts": source.tolist(),
+        "edited_readouts": observed.tolist(), "expected_primary_readouts": expected.tolist(),
+        "primary_interpolation_residuals": residual.tolist(),
+        "primary_interpolation_max_abs_by_target": np.max(np.abs(residual), axis=0).tolist(),
+        "training_label_ranges": {
+            "source": "captured_training_labels_only", "capture_rows": fitted.split["train_rows"],
+            "minimum": np.min(training_targets, axis=0).tolist(),
+            "maximum": np.max(training_targets, axis=0).tolist(),
+        },
+        "lawful_slope": None, "causal_use_verdict": None,
+        "scope": "uncalibrated fitted readouts of actual selected-dose interchange activations",
+        "limitations": [
+            "No independent validation calibration or physical units are established by these readouts.",
+            "Training label ranges are descriptive; uncalibrated readouts do not certify a physical in-range dose.",
+            "Interpolation residuals are diagnostics in readout coordinates; raw activation tolerances are not applied to them.",
+            "No lawful slope or causal-use verdict is inferred from these observations.",
+        ],
+    }
+
+
 def _collect(captured, fitted, campaign, rows, cases, selected, observations,
              *, alpha, atol, rtol, include_tokens, split_role, checkpoint):
     atol, rtol = _tolerance(atol, "activation atol"), _tolerance(rtol, "activation rtol")
@@ -59,6 +123,12 @@ def _collect(captured, fitted, campaign, rows, cases, selected, observations,
         raise ActivationError("activation split_role must be heldout or train")
     if split_role == "train" and include_tokens:
         raise ActivationError("training activation diagnostics do not support token probes")
+    method = getattr(fitted, "method", "leace")
+    if method not in ("leace", "interchange"):
+        raise ActivationError("activation diagnostics require LEACE or interchange factors")
+    interchange = method == "interchange"
+    if interchange and (split_role != "heldout" or include_tokens):
+        raise ActivationError("interchange activation diagnostics require heldout rows without token probes")
     if type(fitted.selection.get("invocation")) is not int or not 0 <= fitted.selection["invocation"] < 2**31:
         raise ActivationError("activation diagnostics require an explicit tap invocation selector")
     if not len(cases) == len(selected) == len(observations) or not cases:
@@ -67,13 +137,24 @@ def _collect(captured, fitted, campaign, rows, cases, selected, observations,
     train_rows, natural_rows = fitted.split["train_rows"], fitted.split["heldout_rows"]
     if any(type(picked.get("capture_row")) is not int for picked in selected):
         raise ActivationError("selected activation rows must be integer capture indices")
-    selected_rows = sorted({picked["capture_row"] for picked in selected})
+    base_rows = [picked["capture_row"] for picked in selected]
+    selected_rows = base_rows if interchange else sorted(set(base_rows))
     partition_rows = train_rows if split_role == "train" else natural_rows
     if (not train_rows or not natural_rows or not set(selected_rows) <= set(partition_rows)
             or len(rows) != len(fitted.split["row_groups"])):
         raise ActivationError("activation rows disagree with the fitted split")
     if any(picked.get("group_id") != fitted.split["row_groups"][picked["capture_row"]] for picked in selected):
         raise ActivationError("selected activation groups disagree with the fitted split")
+    source_rows = []
+    if interchange:
+        for case, picked in zip(cases, selected, strict=True):
+            index = picked.get("source_capture_row")
+            if type(index) is not int or index not in natural_rows:
+                raise ActivationError("interchange source activation row must belong to captured heldout rows")
+            group = fitted.split["row_groups"][index]
+            if picked.get("source_group_id") != group or case.get("source_group_id") != group:
+                raise ActivationError("interchange source activation group differs from its captured row")
+            source_rows.append(index)
     latents = _numeric(captured.array(captured.document["latents"]), "pooled captured latents")
     targets = _numeric(captured.array(captured.document["targets"]), "captured targets")
     if latents.ndim != 2 or latents.shape[0] != len(rows) or targets.ndim != 2 or targets.shape[0] != len(rows):
@@ -109,12 +190,29 @@ def _collect(captured, fitted, campaign, rows, cases, selected, observations,
     rank = primary[0].shape[1] if primary[0].ndim == 2 else 0
     if not rank or any(first.shape != (width, rank) or second.shape != (width, rank) for first, second in factors):
         raise ActivationError("activation factors have incompatible dimensions")
-    anchor = _numeric(fitted.array(fitted.root / fitted.anchor["name"]), "fitted anchor")
-    if anchor.shape != (width,):
-        raise ActivationError("LEACE activation anchor must have one feature-width vector")
-    if 2 * len(cases) * len(factors) * elements * rank > MAX_AFFINE_WORK:
+    anchor = None
+    if not interchange:
+        anchor = _numeric(fitted.array(fitted.root / fitted.anchor["name"]), "fitted anchor")
+        if anchor.shape != (width,):
+            raise ActivationError("LEACE activation anchor must have one feature-width vector")
+    affine_work = 2 * len(cases) * len(factors) * elements * rank
+    if interchange:
+        if targets.shape[1] != rank:
+            raise ActivationError("interchange readout targets disagree with the fitted concept rank")
+        affine_work += 2 * len(cases) * (2 + len(factors)) * width * rank
+    if affine_work > MAX_AFFINE_WORK:
         raise ActivationError("activation affine work exceeds its operation bound")
-    if 8 * width * (len(rows) + len(cases) * len(factors) + len(selected_rows)) > MAX_ACTIVATION_BYTES:
+    pooled_bytes = 8 * width * (len(rows) + len(cases) * len(factors) + len(selected_rows))
+    if interchange:
+        # Include input arrays, result copies, the largest standardized readout
+        # matrix, endpoint/interpolation matrices, fitted normalization and
+        # bounded raw-tap temporaries before allocating any of the new matrices.
+        pooled_bytes = 8 * (
+            2 * len(rows) * (width + rank) + 2 * len(cases) * len(factors) * width
+            + 6 * len(cases) * width + (8 + len(factors)) * len(cases) * rank
+            + 2 * len(factors) * width * rank + width * rank + 2 * width + rank + 6 * elements
+        )
+    if pooled_bytes > MAX_ACTIVATION_BYTES:
         raise ActivationError("pooled activation diagnostics exceed their aggregate byte bound")
 
     def checked(array, label):
@@ -203,7 +301,7 @@ def _collect(captured, fitted, campaign, rows, cases, selected, observations,
     del raw
 
     edited_pooled = np.empty((len(cases), len(factors), width), dtype=np.float64)
-    observed_pooled = np.empty((len(selected_rows), width), dtype=np.float64)
+    observed_pooled = None if interchange else np.empty((len(selected_rows), width), dtype=np.float64)
     observed_digests = {}
     max_errors = [0.] * len(factors)
     for case_index, (case, picked, (primary_observation, control_observations)) in enumerate(
@@ -214,6 +312,17 @@ def _collect(captured, fitted, campaign, rows, cases, selected, observations,
         if not _bit_equal(baseline, captured_tap(capture_row)):
             raise ActivationError("campaign baseline tap differs from the captured selected tap")
         baseline64 = np.asarray(baseline, dtype=np.float64)
+        if interchange:
+            source, source_descriptor = response_tap(case.get("source"), "infer")
+            if case["source"].get("model_mode") != case["baseline"].get("model_mode"):
+                raise ActivationError("source and baseline activation response model modes differ")
+            if not _bit_equal(source, captured_tap(source_rows[case_index])):
+                raise ActivationError("campaign source tap differs from the captured source tap")
+            supplied_anchor = campaign.reference(case["inputs"].get("anchor"))
+            source_identity = campaign.reference(source_descriptor)
+            if any(supplied_anchor.get(key) != source_identity.get(key) for key in ("name", "blake3", "bytes")):
+                raise ActivationError("interchange anchor is not the retained source tap")
+            anchor = np.asarray(source, dtype=np.float64)
         arms = [case, *case["control_arms"]]
         arm_observations = [primary_observation, *control_observations]
         if len(arms) != len(factors) or len(arm_observations) != len(factors):
@@ -248,20 +357,22 @@ def _collect(captured, fitted, campaign, rows, cases, selected, observations,
             edited_pooled[case_index, arm_index] = pooled(observed)
             if arm_index == 0:
                 fingerprint = hashlib.sha256(observed.tobytes(order="C")).digest()
-                if capture_row in observed_digests and observed_digests[capture_row] != fingerprint:
+                identity = (capture_row, source_rows[case_index]) if interchange else capture_row
+                if identity in observed_digests and observed_digests[identity] != fingerprint:
                     raise ActivationError("repeated selected capture row has conflicting edited checkpoint taps")
-                observed_digests[capture_row] = fingerprint
-                position = selected_positions[capture_row]
-                observed_pooled[position] = edited_pooled[case_index, arm_index]
-                if include_tokens:
-                    observed_tokens[position] = observed
+                observed_digests[identity] = fingerprint
+                if not interchange:
+                    position = selected_positions[capture_row]
+                    observed_pooled[position] = edited_pooled[case_index, arm_index]
+                    if include_tokens:
+                        observed_tokens[position] = observed
     checkpoint()
     result = {
         "train_pooled": latents[train_rows], "natural_heldout_pooled": latents[natural_rows],
-        "edited_pooled": edited_pooled, "observed_selected_pooled": observed_pooled,
+        "edited_pooled": edited_pooled,
         "selected_capture_rows": selected_rows,
         "diagnostics": {
-            "schema": SCHEMA, "edited_checkpoint_taps_verified": True,
+            "schema": SCHEMA, "method": method, "edited_checkpoint_taps_verified": True,
             "raw_capture_pooling_verified": True, "matched_control_taps_verified": True,
             "tap": fitted.tap, "selection": fitted.selection,
             "source_shape": list(shape), "source_dtype": dtype.str,
@@ -269,6 +380,7 @@ def _collect(captured, fitted, campaign, rows, cases, selected, observations,
             "split_role": split_role, "selected_capture_rows": selected_rows, "case_count": len(cases),
             "arm_names": ["primary", *[arm["name"] for arm in fitted.controls]],
             "affine_max_absolute_error_by_arm": max_errors,
+            "numeric_memory_bound_bytes": pooled_bytes,
             "atol": atol, "rtol": rtol,
             "limitations": [
                 "Worker exports do not attest the original model activation dtype; affine agreement uses caller tolerances.",
@@ -276,7 +388,20 @@ def _collect(captured, fitted, campaign, rows, cases, selected, observations,
             ],
         },
     }
-    if split_role == "heldout":
+    if interchange:
+        result.update(base_capture_rows=base_rows, source_capture_rows=source_rows)
+        result["diagnostics"].update(
+            base_capture_rows=base_rows, source_capture_rows=source_rows,
+            source_capture_taps_verified=True, source_anchor_identity_verified=True,
+            selected_row_layout="campaign_case_order_with_repeated_bases",
+        )
+        result["interchange_readout"] = _interchange_readouts(
+            fitted, latents, targets, base_rows, source_rows, edited_pooled, alpha,
+            result["diagnostics"]["arm_names"], checkpoint,
+        )
+    else:
+        result["observed_selected_pooled"] = observed_pooled
+    if not interchange and split_role == "heldout":
         result.update(heldout_capture_rows=selected_rows, observed_heldout_pooled=observed_pooled)
         result["diagnostics"]["heldout_capture_rows"] = selected_rows
     if include_tokens:
@@ -297,6 +422,9 @@ def collect_activation_data(captured, fitted, campaign, rows, cases, selected, o
     ``split_role`` defaults to heldout. Explicit train mode validates training
     campaign edits only, disallows token probes, and returns generic selected-row
     fields without labelling its observations as heldout measurements.
+    Interchange accepts heldout cases only, authenticates their retained source
+    anchors, keeps every base/source pair separate and reports uncalibrated
+    fitted readouts. It does not return unique-row LEACE erasure aliases.
     """
     if checkpoint is None:
         checkpoint = lambda: None
@@ -307,5 +435,5 @@ def collect_activation_data(captured, fitted, campaign, rows, cases, selected, o
                         checkpoint=checkpoint)
     except ActivationError:
         raise
-    except (KeyError, TypeError, IndexError, ValueError, OverflowError, FloatingPointError) as error:
+    except (KeyError, TypeError, IndexError, ValueError, OverflowError, FloatingPointError, MemoryError) as error:
         raise ActivationError("invalid activation diagnostic input: " + str(error)) from None

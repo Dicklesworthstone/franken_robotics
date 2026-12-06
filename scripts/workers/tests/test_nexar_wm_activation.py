@@ -82,6 +82,7 @@ class ActivationTests(unittest.TestCase):
         fit_arrays = {"u.npy": first, "v.npy": second, "anchor.npy": np.zeros(2),
                       "random_u.npy": np.asarray([[0.], [1.]]),
                       "random_v.npy": np.asarray([[0.], [1.]])}
+        self.fit_arrays = fit_arrays
         self.fitted = SimpleNamespace(
             root=Path("/fit"), primary={"u": {"name": "u.npy"}, "v": {"name": "v.npy"}},
             anchor={"name": "anchor.npy"}, tap="hidden", selection=copy.deepcopy(self.selection),
@@ -127,6 +128,61 @@ class ActivationTests(unittest.TestCase):
             self.cases.append(case)
             self.selected.append({"name": prefix, "capture_row": capture_row,
                                   "group_id": self.fitted.split["row_groups"][capture_row]})
+            self.observations.append((observations[0], observations[1:]))
+
+    def make_interchange_fixture(self, alpha=.25, base_rows=(2, 2), source_rows=(4, 5), *, joint=False):
+        self.make_fixture(alpha=alpha, capture_rows=base_rows)
+        self.fitted.method = "interchange"
+        self.fit_arrays.update({
+            "mean.npy": np.asarray([1., 2.]), "scale.npy": np.asarray([2., 4.]),
+            "filters.npy": np.asarray([[6.], [0.]]), "target_mean.npy": np.asarray([5.]),
+        })
+        if joint:
+            self.fit_arrays.update({
+                "u.npy": np.eye(2), "v.npy": np.eye(2),
+                "random_u.npy": np.asarray([[0., 1.], [1., 0.]]),
+                "random_v.npy": np.asarray([[0., 1.], [1., 0.]]),
+                "filters.npy": np.diag([6., 8.]), "target_mean.npy": np.asarray([5., 7.]),
+            })
+            self.capture.document["targets"] = self.capture.put("targets.npy", self.capture.arrays["latents.npy"])
+        self.fitted.document = {"normalization": {
+            role: {"name": role + ".npy"} for role in ("mean", "scale", "filters", "target_mean")
+        }}
+        factors = {name: self.run.put(name, self.fit_arrays[name]) for name in
+                   ("u.npy", "v.npy", "random_u.npy", "random_v.npy")}
+        self.zero = self.run.put("zero_u.npy", np.zeros_like(self.fit_arrays["u.npy"]))
+        self.observations = []
+        for index, (case, picked, source_row) in enumerate(zip(self.cases, self.selected, source_rows, strict=True)):
+            source_values = self.capture.arrays[self.rows[source_row]["tap"]["name"]]
+            source = self.response(f"case{index}_source", source_values, job="infer")
+            case["source"] = source
+            case["source_group_id"] = self.fitted.split["row_groups"][source_row]
+            picked.update(source_capture_row=source_row, source_group_id=case["source_group_id"])
+            case["inputs"] = {role: factors[role + ".npy"] for role in ("u", "v")}
+            case["inputs"]["anchor"] = copy.deepcopy(source["outputs"][0])
+            baseline = self.run.arrays[case["baseline"]["outputs"][0]["name"]]
+            observations = []
+            for arm_index, arm in enumerate([case, *case["control_arms"]]):
+                prefix = "" if arm_index == 0 else "random_"
+                arm["inputs"].update({role: factors[prefix + role + ".npy"] for role in ("u", "v")})
+                inputs = {**arm["inputs"], "anchor": case["inputs"]["anchor"]}
+                arm_prefix = f"case{index}a{arm_index}"
+                arm["controls"] = {
+                    "zero_edit": {"bit_identical": True, "response": self.response(
+                        arm_prefix + "_zero", baseline, inputs={**inputs, "u": self.zero}, alpha=1.)},
+                    "self_anchor": {"allclose": True, "atol": 0., "rtol": 0., "response": self.response(
+                        arm_prefix + "_self", baseline,
+                        inputs={**inputs, "anchor": case["baseline"]["outputs"][0]}, alpha=1.)},
+                }
+                first, second = (self.fit_arrays[prefix + role + ".npy"] for role in ("u", "v"))
+                updated = baseline - alpha * (((baseline - source_values) @ second) @ first.T)
+                observed = self.response(arm_prefix + "_edit", updated, inputs=inputs, alpha=alpha)
+                # A retained nonlinear head is distinct from the edited tap;
+                # readout diagnostics must measure the tap, not invert a head.
+                head = self.run.put(arm_prefix + ".nonlinear.npy", updated[..., 0].mean() ** 2)
+                observed["outputs"].append(head)
+                observed["heads"]["nonlinear"] = {"output": head}
+                observations.append({"alpha": alpha, "response": observed})
             self.observations.append((observations[0], observations[1:]))
 
     def response(self, name, value, *, job="infer-edit", inputs=None, alpha=None):
@@ -351,6 +407,138 @@ class ActivationTests(unittest.TestCase):
         self.assertFalse(np.array_equal(worker_order, early_scaling))
         result = self.collect()
         self.assertEqual(result["diagnostics"]["affine_max_absolute_error_by_arm"], [0., 0.])
+
+    def test_interchange_keeps_reused_bases_with_different_sources_and_observed_readouts(self):
+        self.make_interchange_fixture()
+        result = self.collect()
+        self.assertEqual(result["base_capture_rows"], [2, 2])
+        self.assertEqual(result["source_capture_rows"], [4, 5])
+        self.assertEqual(result["selected_capture_rows"], [2, 2])
+        np.testing.assert_array_equal(result["edited_pooled"], [
+            [[3.5, 2.], [3., 2.5]], [[3.75, 2.], [3., 2.75]],
+        ])
+        for alias in ("observed_selected_pooled", "observed_heldout_pooled", "heldout_capture_rows"):
+            self.assertNotIn(alias, result)
+        self.assertTrue(result["diagnostics"]["source_capture_taps_verified"])
+        self.assertTrue(result["diagnostics"]["source_anchor_identity_verified"])
+        dose = result["interchange_readout"]
+        self.assertEqual(dose["schema"], activation.INTERCHANGE_READOUT_SCHEMA)
+        self.assertFalse(dose["calibration_available"])
+        self.assertEqual(dose["base_readouts"], [[11.], [11.]])
+        self.assertEqual(dose["source_readouts"], [[17.], [20.]])
+        self.assertEqual(dose["edited_readouts"], [[[12.5], [11.]], [[13.25], [11.]]])
+        self.assertEqual(dose["expected_primary_readouts"], [[12.5], [13.25]])
+        self.assertEqual(dose["primary_interpolation_residuals"], [[0.], [0.]])
+        self.assertEqual(dose["training_label_ranges"]["minimum"], [-2.])
+        self.assertEqual(dose["training_label_ranges"]["maximum"], [2.])
+        self.assertIsNone(dose["lawful_slope"])
+        self.assertIsNone(dose["causal_use_verdict"])
+
+    def test_interchange_full_dose_takes_source_readout_and_joint_targets_are_supported(self):
+        self.make_interchange_fixture(alpha=1.)
+        dose = self.collect()["interchange_readout"]
+        self.assertEqual([arms[0] for arms in dose["edited_readouts"]], dose["source_readouts"])
+        self.make_interchange_fixture(joint=True)
+        dose = self.collect()["interchange_readout"]
+        self.assertEqual(dose["base_readouts"], [[11., 7.], [11., 7.]])
+        self.assertEqual(dose["source_readouts"], [[17., 11.], [20., 13.]])
+        self.assertEqual(dose["expected_primary_readouts"], [[12.5, 8.], [13.25, 8.5]])
+        self.assertEqual(dose["primary_interpolation_residuals"], [[0., 0.], [0., 0.]])
+        self.assertEqual(dose["training_label_ranges"]["minimum"], [-2., 0.])
+        self.assertEqual(dose["training_label_ranges"]["maximum"], [2., 0.])
+
+    def test_interchange_truthfully_rehashed_source_must_match_captured_raw_tokens(self):
+        self.make_interchange_fixture()
+        case = self.cases[0]
+        original = case["source"]
+        changed = self.run.arrays[original["outputs"][0]["name"]][::-1].copy()
+        case["source"] = self.response(original["job_id"], changed, job="infer")
+        case["inputs"]["anchor"] = copy.deepcopy(case["source"]["outputs"][0])
+        # Pooling alone cannot notice this source-token permutation. Its new
+        # descriptor is truthful; the raw capture comparison must catch it.
+        np.testing.assert_array_equal(changed.mean(axis=0), [5., 4.])
+        with self.assertRaisesRegex(activation.ActivationError, "source tap differs"):
+            self.collect()
+
+    def test_interchange_anchor_must_be_the_source_output_not_an_equivalent_or_changed_file(self):
+        for offset in (0., .25):
+            with self.subTest(offset=offset):
+                self.make_interchange_fixture()
+                case = self.cases[0]
+                source = self.run.arrays[case["source"]["outputs"][0]["name"]]
+                case["inputs"]["anchor"] = self.run.put("unrelated-anchor.npy", source + offset)
+                with self.assertRaisesRegex(activation.ActivationError, "anchor is not the retained source"):
+                    self.collect()
+
+    def test_interchange_sources_must_be_heldout_with_matching_groups(self):
+        for source_row in (0, -1, True, 9):
+            with self.subTest(source_row=source_row):
+                self.make_interchange_fixture()
+                self.selected[0]["source_capture_row"] = source_row
+                with self.assertRaisesRegex(activation.ActivationError, "source activation row"):
+                    self.collect()
+        self.make_interchange_fixture()
+        self.selected[0]["source_group_id"] = "held-d"
+        with self.assertRaisesRegex(activation.ActivationError, "source activation group"):
+            self.collect()
+
+    def test_interchange_requires_heldout_role_without_erasure_token_aliases(self):
+        self.make_interchange_fixture()
+        for settings in ({"split_role": "train"}, {"include_tokens": True}):
+            with self.subTest(settings=settings), self.assertRaisesRegex(activation.ActivationError, "interchange"):
+                self.collect(**settings)
+
+    def test_interchange_source_and_baseline_must_declare_the_same_model_mode(self):
+        self.make_interchange_fixture()
+        self.cases[0]["baseline"]["model_mode"] = "nexar-hf"
+        self.cases[0]["source"]["model_mode"] = "synthetic"
+        with self.assertRaisesRegex(activation.ActivationError, "model modes differ"):
+            self.collect()
+
+    def test_interchange_rechecks_controls_and_each_arm_against_its_actual_source_anchor(self):
+        for role in ("zero_edit", "self_anchor", "primary", "random"):
+            with self.subTest(role=role):
+                self.make_interchange_fixture()
+                if role in ("zero_edit", "self_anchor"):
+                    response = self.cases[0]["control_arms"][0]["controls"][role]["response"]
+                    message = "zero-edit activation" if role == "zero_edit" else "self-anchor activation"
+                else:
+                    response = (self.observations[0][0]["response"] if role == "primary" else
+                                self.observations[0][1][0]["response"])
+                    message = "affine edit"
+                descriptor = response["outputs"][0]
+                response["outputs"][0] = self.run.put(descriptor["name"], self.run.arrays[descriptor["name"]] + .1)
+                with self.assertRaisesRegex(activation.ActivationError, message):
+                    self.collect()
+
+    def test_interchange_readout_residual_is_not_compared_to_raw_activation_tolerance(self):
+        self.make_interchange_fixture()
+        self.fit_arrays["filters.npy"][0, 0] = 6e12
+        response = self.observations[0][0]["response"]
+        descriptor = response["outputs"][0]
+        response["outputs"][0] = self.run.put(descriptor["name"], self.run.arrays[descriptor["name"]] + 1e-9)
+        result = self.collect(atol=1e-8)
+        self.assertGreater(result["interchange_readout"]["primary_interpolation_residuals"][0][0], 1000.)
+        self.assertLess(result["diagnostics"]["affine_max_absolute_error_by_arm"][0], 1e-8)
+
+    def test_interchange_readout_shape_scale_finiteness_and_extra_work_are_bounded(self):
+        for role, value in (("scale.npy", np.asarray([1., 0.])),
+                            ("filters.npy", np.ones((2, 2))),
+                            ("filters.npy", np.full((2, 1), 1e308))):
+            with self.subTest(role=role, shape=value.shape):
+                self.make_interchange_fixture()
+                self.fit_arrays[role] = value
+                with self.assertRaises(activation.ActivationError):
+                    self.collect()
+        self.make_interchange_fixture()
+        with patch.object(activation, "MAX_ACTIVATION_BYTES", 500):
+            with self.assertRaisesRegex(activation.ActivationError, "aggregate byte"):
+                self.collect()
+        # Affine edits alone use 32 scalar multiply/add work units here;
+        # including the fitted readout projections raises the bound to 64.
+        with patch.object(activation, "MAX_AFFINE_WORK", 48):
+            with self.assertRaisesRegex(activation.ActivationError, "operation bound"):
+                self.collect()
 
     def test_cooperative_checkpoint_cancellation_is_not_swallowed(self):
         class Cancelled(RuntimeError):

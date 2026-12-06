@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
-import { Matrix4, Vector3 } from "three";
+import { Matrix4, Mesh, Raycaster, Vector3 } from "three";
 import { named, roster } from "./figures/archetypes";
 import { makers, type Body, type V3 } from "./figures/bodies";
-import { envelope, frames } from "./figures/envelope";
+import { envelope, frames, ownPlace } from "./figures/envelope";
 import { optimus, optimusCard } from "./figures/optimus";
+import { solid } from "./figures/three-kit";
 
 const body = optimus(false);
 const idle = optimus(true);
@@ -76,6 +77,31 @@ test("the left side mirrors the right", () => {
   }
 });
 
+test("the thigh fork and shin web meet the knee bearing in the full and distant models", () => {
+  const ray = new Raycaster();
+  const forward = new Vector3(-1, 0, 0);
+  for (const side of ["left", "right"]) {
+    for (const [name, samples, z] of [
+      [`${side}.hip.pitch`, [-0.34, -0.36, -0.38, -0.4, -0.415], 0.026],
+      [`${side}.knee`, [-0.02, -0.04, -0.05, -0.06, -0.08], 0.009],
+    ] as const) {
+      const link = body.links[index(body, name)]!;
+      // These load-bearing surfaces must remain after the close-up actuators and trim are hidden.
+      const meshes = link.parts.filter((p) => !p.fine && !p.coarse).map((p) => {
+        const mesh = new Mesh(solid(p.s, p.d));
+        mesh.matrixWorld.copy(ownPlace(p));
+        return mesh;
+      });
+      for (const y of samples) {
+        for (const lateral of [-z, z]) {
+          ray.set(new Vector3(0.2, y, lateral), forward);
+          expect(ray.intersectObjects(meshes, false).length).toBeGreaterThan(0);
+        }
+      }
+    }
+  }
+});
+
 test("a planted foot stands flat on the floor and does not slide, and no foot goes through the floor", () => {
   const g = { period: 1.1, duty: 0.62 };
   for (const [side, offset] of [["left", 0], ["right", 0.5]] as const) {
@@ -131,4 +157,5 @@ test("the physics card adds up", () => {
   expect(optimusCard.centreOfMassM[1]).toBeLessThan(1.15);
   expect(Math.abs(body.speed - optimusCard.nominalSpeed)).toBeLessThan(0.02);
   expect(Object.keys(optimusCard.actuators)).toHaveLength(6);
+  expect(optimusCard.battery).toEqual({ kWh: 2.3, volts: 52 });
 });

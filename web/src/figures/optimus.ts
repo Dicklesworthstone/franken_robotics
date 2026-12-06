@@ -5,12 +5,16 @@
  *
  * The joint layout is a reconstruction from what Tesla has shown. 28 body actuators (AI Day, 2022): 14 rotary
  * (waist yaw and pitch; per side shoulder pitch, roll and yaw, forearm roll, hip yaw and roll) and 14 linear (per side
- * elbow, two at the wrist, hip pitch, knee, two at the ankle). Gen 2 (2023) added a two-axis neck, an articulated toe
- * and hands of 11 joints driven by 6 motors, so each finger's second joint follows its first, and the thumb's last
- * follows the one before. Those coupled joints, and the toe, are passive here: 28 + 2 + 2·6 = 42 actuated.
+ * elbow, two at the wrist, hip pitch, knee, two at the ankle). Tesla showed a two-axis neck, articulated toes and
+ * faster 11-DoF hands with fingertip sensing in December 2023. This rig assigns six motors to each hand and couples
+ * the other finger joints. The two neck axes and twelve hand motors bring the modeled actuator count to 42.
  *
- * Sizes come from Tesla's stated height of 1.73 m and from measured photographs of the Gen 2 figure: shoulders
- * 0.53 m across their caps, knees 0.29 m across, the head 0.15 m wide narrowing to 0.13 m at the jaw.
+ * The simulation uses the 5 ft 8 in scale of the 2021 Tesla Bot concept (1.73 m rounded). Proportions come from
+ * photographs of Tesla's Gen 2 action figure. At this scale the shoulder caps span 0.53 m, the knees span 0.29 m,
+ * and the 0.15 m wide head narrows to 0.13 m at the jaw. Generation-specific references:
+ * https://www.youtube.com/watch?v=j0z4FweCy4M (2021 concept)
+ * https://www.youtube.com/watch?v=ODSJsviD_SU&t=1877s (2022 hardware and battery)
+ * https://www.youtube.com/watch?v=cpraXaw7dyc (Gen 2) and https://shop.tesla.com/product/tesla-bot-action-figure
  *
  * Axes as everywhere in the figures: x forward, y up, z to the right. A positive turn about z swings a hanging limb
  * forward, a positive turn about x swings it towards −z.
@@ -415,6 +419,8 @@ export function optimus(idle: boolean): Body {
         // narrowing to the knee, over the knee's ram.
         pod([0, 0.05, s * 0.004], [0.004, -0.11, s * 0.004], 0.076, 0.068, "gloss"),
         pod([0.006, -0.085, 0], [0.01, -0.355, 0], 0.066, 0.05, "pearl"),
+        // The thigh fork carries the transverse knee bearing between its two cheeks.
+        ...[-1, 1].map((side) => pod([-0.004, -0.31, side * 0.021], [0, -THIGH, side * 0.027], 0.021, 0.015, "satin")),
         ...fine([
           ...podSeam([0.006, -0.085, 0], [0.01, -0.355, 0], 0.066, 0.05, [0, 0, 1], 0.22, 0.85),
           ...podSeam([0.006, -0.085, 0], [0.01, -0.355, 0], 0.066, 0.05, [0, 0, -1], 0.22, 0.85),
@@ -437,6 +443,8 @@ export function optimus(idle: boolean): Body {
       parts: [
         cyl(0.04, 0.094, [0, 0, 0], "satin", "z"),
         ovoid([0.022, 0.034, 0.032], [0.03, 0.006, 0], "gloss"),
+        // The hinge turns with the shin. Its central web runs inside the calf fairing.
+        pod([0, 0.008, 0], [0.008, -0.12, 0], 0.033, 0.027, "satin"),
         // The shin: a white shell down to just above the ankle.
         pod([0.012, -0.05, 0], [0.016, -0.3, 0], 0.048, 0.035, "pearl"),
         // The ankle's two rams sit behind the calf, black, their rods on the heel either side of the joint: pushed
@@ -516,6 +524,7 @@ export interface Segment {
 export interface OptimusCard {
   id: "optimus";
   badge: string;
+  /** Model scale, in metres, chosen from the 2021 concept height. */
   heightM: number;
   /**
    * Tesla has published no mass for Gen 2 beyond its being 10 kg lighter than the robot it replaced; 63 kg is the
@@ -533,7 +542,8 @@ export interface OptimusCard {
   /** Which class drives each actuated joint; the names are the body's links, `*` either side. */
   joints: Record<string, string>;
   hand: { joints: number; motors: number; tactile: string[] };
-  battery: { kWh: number; volts: number; sittingW: number; walkingW: number };
+  /** Capacity and nominal voltage of the pack Tesla showed at AI Day 2022. */
+  battery: { kWh: number; volts: number };
   telemetry: string[];
 }
 
@@ -592,6 +602,6 @@ export const optimusCard: OptimusCard = {
     "*.ankle.roll": "linear-3900",
   },
   hand: { joints: 11, motors: 6, tactile: ["thumb", "index", "middle", "ring", "little"] },
-  battery: { kWh: 2.3, volts: 52, sittingW: 100, walkingW: 500 },
+  battery: { kWh: 2.3, volts: 52 },
   telemetry: ["joint.angle", "joint.velocity", "actuator.current", "actuator.temperature", "foot.force", "foot.torque", "fingertip.pressure", "imu.orientation", "imu.rate", "battery.soc"],
 };

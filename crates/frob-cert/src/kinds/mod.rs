@@ -1,5 +1,6 @@
 //! Closed proof-kind registry and rule identifier catalogue for `frob-cert` (N12-02).
 
+pub mod finite_game;
 pub mod interval_box;
 pub mod lp_farkas;
 pub mod lp_farkas_interval;

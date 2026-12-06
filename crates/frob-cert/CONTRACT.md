@@ -9,7 +9,7 @@
 - Byte sequences representing canonical JSON certificate bundles (`.frobcert`), supplied either directly to the library API (`frob_cert::audit_bytes`, `frob_cert::json::parse_canonical`) or as file paths on the `frob-verify` command line.
 - Optional `--reserialize <path>` output file path and `--json` output flag on `frob-verify`.
 - Exact integer strings (`"p"`), rational pairs (`["p","q"]`), slash rationals (`"p/q"` or `"p"`), and dyadic precision declarations `p` (`u32`) for interval arithmetic (`frob-cert/dyadic-1`).
-- The LP payload profiles below require strict slash-string rationals for every scalar; their vector entries are never rational-pair arrays or JSON numbers. The envelope's domain coordinates retain their documented rational-pair encoding.
+- The LP and finite-game payload profiles below require strict slash-string rationals for every scalar; their vector entries are never rational-pair arrays or JSON numbers. The envelope's domain coordinates retain their documented rational-pair encoding.
 - `frob-verify` reads no environment variables, opens no network sockets, and spawns no child processes.
 
 ## 3. Outputs
@@ -21,6 +21,7 @@
 - Accepting `lp-primal` bundles report `recomputed_values.vertices` in submitted vertex order. Each entry contains `sum_force_newton`, `first_moment_x_newton_meter`, `first_moment_y_newton_meter`, and the three-component `support_torque_newton_meter`, all recomputed exactly.
 - Accepting fixed-box `lp-farkas` bundles report the exact `z` vector, `beta`, `y_tw`, and strictly positive `gap` in `recomputed_values`. The affine RHS interval profile instead reports `z`, `beta`, and two `endpoints` in lower/upper order, each with `parameter`, `y_tw`, `gap`, and boolean `closed`. Exact scalar and vector entries are canonical rational strings. A zero gap at an open endpoint is a limiting value, not a claim of a positive uniform margin.
 - Accepting `interval-box` bundles report the independently recomputed dyadic `enclosure`, `assertion`, actual canonical DAG's `dag_blake3`, and `variables`, `split_parameters`, `nodes`, and charged `work` counts. The enclosure is never copied from the producer's claimed bounds.
+- Accepting `finite-game` bundles report `worlds`, `reachable_branches`, and `error_vertices`. Each endpoint replay contains the zero-based `world`, exact `gain`, `error`, `reading`, three `commands`, and terminal `position` and `velocity`, recomputed from the primitive transitions. Rationals use canonical slash strings.
 - `frob-verify` text or JSON verdict report on stdout, optional canonical re-serialization to `--reserialize <path>`, and exit codes: `0` (all accepted), `2` (none rejected, at least one unsupported), `3` (any rejected, unreadable input, or usage error).
 
 ## 4. Invariants
@@ -47,6 +48,7 @@
 - `lp-primal.authority`, `lp-farkas.authority` (`FROB-REF-829`): payload, policy or sole authority assumption does not admit independent normal forces.
 - `lp-farkas.separation` (`FROB-REF-829`): the fixed-system gap is nonpositive, or the affine interval's endpoint evidence does not establish strict separation at every admitted parameter. Equality at a closed endpoint and an identically zero gap reject.
 - `interval-box.check-failed` (`FROB-REF-829`): an empty or reversed box, invalid DAG, undefined interval operation, narrowed claimed enclosure, or independently recomputed enclosure that does not establish the requested sign.
+- `finite-game.check-failed` (`FROB-REF-829`): an empty or invalid hidden-gain support, negative reading-error radius, malformed command table, an out-of-bounds command, or a reachable execution that fails the exact terminal equalities. A rejected candidate does not establish that no other policy exists.
 - `hash.equations-digest`: the independently recomputed canonical JSON DAG digest differs from the statement's declared digest.
 - `law.present`, `law.class-kind`, `law.arguments-arrive`, `law.convexity-named`, `law.multilinear` (`FROB-REF-829`): the stance law is missing, has an unsupported class, uses unobserved arguments, omits its convexity argument, or fails to cover exactly the declared load rectangle.
 - `field.type`, `field.port-order` (`FROB-REF-829`): a typed moment or torque has incompatible metadata or components, or port associations disagree.
@@ -546,6 +548,157 @@ nodes and references also consume work. Limit exhaustion rejects with
 actual DAG with these limits; only the full auditor establishes envelope and
 query binding.
 
+### Three-tick docking `finite-game` profile (BD-132, partial)
+
+Version 1 checks a supplied deterministic causal policy for one fixed docking
+design. The hidden gain is chosen from a finite nonempty support and remains
+fixed for the execution. Position is measured in metres, velocity and packet
+error in metres per second, commands in metres per second squared, and time in
+seconds. Gain is dimensionless. The initial state is `(x,v) = (0,0)`. Commands
+are held over the three unit ticks, with exact transitions
+
+```text
+v[k+1] = v[k] + gain*u[k]
+x[k+1] = x[k] + v[k] + gain*u[k]/2
+```
+
+The position transition uses the velocity before that tick's update. The only
+informative packet samples `v[1]` at time 1 and reports `reading = v[1] + error`,
+where every real error in the closed interval `[-reading_error, reading_error]`
+is admitted. Decisions and immediate command latching occur at times 0, 1, and
+2. Delivery precedes a decision at the same instant, so a packet arriving
+exactly at time 1 is available to the second command. The required terminal
+state at time 3 is exactly `(1,0)`.
+
+The payload contains exactly `schema`, `profile`, `game`, and `policy`, with
+`schema = "frob.cert.payload.finite-game/1"` and
+`profile = "three-tick-docking"`. A complete `game` object is:
+
+```json
+{
+  "command_bound": "3/4",
+  "gain_persistence": "fixed-per-execution",
+  "gain_support": ["1", "2"],
+  "initial_position": "0",
+  "initial_velocity": "0",
+  "packet_arrival_time": "1",
+  "packet_sample_time": "1",
+  "reading_error": "1/4",
+  "terminal_comparator": "==",
+  "terminal_position": "1",
+  "terminal_velocity": "0"
+}
+```
+
+All keys are required and no additional keys are admitted. Scalars use reduced
+slash rational strings; integers omit `/1`. The gain support has between one
+and 64 unique positive rational entries. The profile requires
+`1/2 <= command_bound <= 1`, a nonnegative error radius, and an arrival time at
+or after sampling. Initial position and velocity, sampling time, terminal
+position and velocity, persistence, and comparator are fixed to the values in
+the example. Alternative dynamics, resampled gains, additional packets,
+different units, and broader terminal predicates require another profile.
+
+The closed policy has one common first command, a reading threshold, and one
+pair of later commands for each possible information condition:
+
+```json
+{
+  "probe": "5/8",
+  "reading_gt": ["-3/4", "1/8"],
+  "reading_le": ["-1/4", "-3/8"],
+  "threshold": "7/8",
+  "without_packet": ["0", "0"]
+}
+```
+
+Pair entries are commands at decisions 1 and 2. Before the packet arrives,
+the command comes from `without_packet`, independently of gain and reading.
+After arrival, `reading <= threshold` selects `reading_le`; otherwise it
+selects `reading_gt`. These sets partition the entire reading axis without
+overlap at equality. This policy language makes equal arrived histories choose
+equal commands by construction. There is no per-world command lookup. Every
+candidate command, including a command on an unreachable branch, must respect
+the actuator bound; the probe is checked first, followed by the three command
+pairs in the order `without_packet`, `reading_le`, `reading_gt`.
+
+For each gain `g` and probe `p`, the auditor independently computes the complete
+possible reading interval `[g*p - error_radius, g*p + error_radius]`. The lower
+branch is reachable exactly when the lower endpoint is at or below the
+threshold; the upper branch is reachable exactly when the upper endpoint is
+strictly above it. Every reachable branch is replayed through all three exact
+transitions, with packet availability checked at each decision. Both terminal
+equalities must hold. Error changes only the selected reading branch, and
+commands are constant within a branch, so these replays cover the full error
+interval. The checker separately recomputes both error-endpoint executions for
+the report, including two entries when the error radius is zero.
+
+`reachable_branches` counts the reachable reading branches separately for each
+world, even when the packet is late and both branches produce the same blind
+commands. It is not a count of distinct delivered histories. In this restricted
+binary-threshold policy language every reachable branch also contains an error
+endpoint; this fact would not justify endpoint sampling for arbitrary policy
+tables, which are outside the profile.
+
+For the example above, the reading intervals for gains 1 and 2 are `[3/8,7/8]`
+and `[1,3/2]`. Their commands are respectively `(5/8,-1/4,-3/8)` and
+`(5/8,-3/4,1/8)`, and both reach `(1,0)`. At error radius `5/16`, the reading
+`15/16` is shared by both worlds; a threshold at `15/16` routes that reading
+to one common continuation, which fails in one world. Equality cannot be
+converted to strict separation. A late packet likewise cannot silently select
+commands using a future reading.
+
+The complete envelope uses only `claim.kind = "family-inclusion"`, horizon
+`"three-unit-ticks"`, and the standard ordered mission quantifiers given above.
+The domain is the exact fixed-design marker:
+
+```json
+{"cell":{"closed":[true,true],"hi":["0","1"],"lo":["0","1"]},"chart":"fixed three-tick docking design"}
+```
+
+Definitions contain exactly `units = "SI"`,
+`frame = "docking rail 1D, +x toward dock"`, `clocks = ["docking-clock"]`, and
+`ports_ordered = ["actuator"]`. Extra origin, handedness, sign, or timing
+annotations reject. Assumptions, side conditions, required side conditions,
+and alpha spending are empty. Cost bounds, unresolved mass, `proof.receipt`,
+and `proof.equations_dag` are absent. The exact ordered primitive strings are:
+
+1. `v[k+1] = v[k] + gain*u[k]`
+2. `x[k+1] = x[k] + v[k] + gain*u[k]/2`
+3. `reading = v[1] + error`
+4. `abs(u[k]) <= command_bound`
+5. `x[3] == 1`
+6. `v[3] == 0`
+
+The closed `frob.mission.query/1` object has exactly `schema`, `model`,
+`assumptions`, `domain`, `policy_class`, `quantifiers`, and `statement`.
+Its statement copies exactly the payload's `schema`, `profile`, and complete
+`game`; the candidate `policy` is a witness rather than part of the requested
+game. The policy class is exactly
+`{"decision_makers":1,"indexing":"nominal-design","kind":"causal","randomization":"none"}`.
+The model and policy digest match the plant declaration, and the full offered
+query must match the embedded query canonically. The profile binds all game
+fields before parsing its arithmetic, including gain support, persistence,
+arrival time, reading error, bounds, and terminal predicates. Generic review,
+class-cap, weakest-input, and false-authorization rules remain in force.
+
+There are `2*(number_of_gains + 16)` numeric integer components in the payload,
+counting numerator and denominator of each rational, including implicit
+denominators of one. The caller's numeric-entry cap is checked before parsing.
+All parsing and arithmetic use the same bounded `ExactWork` as the LP profiles,
+with an 8,000,000-unit meter, conservative cubic limb charges, and the tighter of
+caller and compiled integer-bit limits on inputs, intermediates, and results.
+Even rational comparisons use bounded arithmetic. The fixed domain is
+recognized without numeric parsing before the generic domain reader can run.
+Unknown tagged schemas cannot fall back to the legacy numeric reader.
+
+The `recompute_game` helper checks a payload with those limits; only the full
+auditor establishes bundle and query binding. This is a witness checker, not a
+policy synthesizer or an impossibility checker. Rejecting one candidate does
+not prove a design infeasible. General scenario trees, continuous design cells,
+multiple observations, arbitrary reading partitions, and automatic conversion
+from the core `FiniteGamePayload` are not implemented by this profile.
+
 ## 9. Oracles
 
 - **BLAKE3 (`KA-223`):** Official BLAKE3 published test vectors checked in under `tests/vectors/blake3_official_vectors.json` (plain, keyed, and derive-key modes with extended 131-byte output across all standard boundary input lengths).
@@ -558,13 +711,14 @@ query binding.
 - **Box exclusion (`BD-132`, partial; KA-208):** `tests/lp_farkas.rs` contains the exact 165-versus-160 stance dual, strict-boundary and perturbed-dual controls, negative dual coordinates with positive floors, 384 independently constructed feasible systems that must never be excluded, dimension/entry/bit/work limits, complete query binding, and standalone CLI reports and byte-preserving reserialization.
 - **Affine interval exclusion (`BD-132`, partial; KA-208):** `tests/lp_farkas_interval.rs` contains the exact open stance threshold, increasing and decreasing gaps, zero and negative open endpoint controls, nonempty singleton and empty/reversed interval cases, positive-floor support, and 96 independently constructed feasible affine force segments that must never be excluded. It also covers complete parameter/statement/domain binding, unsupported profiles and coordinate aliases, caller bit limits through the complete envelope, intermediate overflow and work limits, fixed-profile compatibility, and standalone CLI verdicts and byte-preserving reserialization.
 - **Single-constraint interval certificates (`BD-132`, partial):** `tests/interval_box.rs` covers independently known nonlinear inclusion and exclusion bounds, outward rational rounding, all admitted operations, strict/open boundaries, undefined operations, a 20-variable box with one split variable, and a strong-coupling inconclusive control. It includes independently integer-evaluated counterexamples, narrowed producer bounds, resealed DAG/hash/query/domain mutations, malformed and cyclic nodes, unsupported units and metadata, caller limits including intermediate overflow, and standalone CLI query binding and byte-preserving reserialization.
+- **Causal docking witnesses (`BD-132`, partial):** `tests/finite_game.rs` uses exact known command sequences, an independent integer oracle for all 561 design points, exact boundary and late-packet controls, reachable reading branches, gain-support amendments, query and metadata mutations, caller resource limits, and standalone CLI replay with byte-preserving reserialization. The 217 rejected grid candidates are reported as rejected candidates, not as exclusion certificates.
 - **Cross-implementation oracles (downstream, `N12-10`):** Differential comparison in `frob-conformance` against `fs-blake3` and FrankenSymPy.
 - **Test and evidence conventions (`STD-TEST`):** All unit, property, negative-control, and end-to-end tests in `frob-cert` follow `docs/testing/CONVENTIONS.md`.
 
 ## 10. Known Gaps
 
-- The closed proof-kind registry has 28 kinds and six enabled checkers: `rational-ldlt`, `poly-identity`, `lp-primal`, `lp-farkas`, `interval-box`, and the existing `weight-patch-audit`. In the default build the other 22 kinds remain `not-implemented` and return `unsupported`; unknown kinds reject. The test-only `registry-fixture` feature instead marks `alpha-root` disabled.
-- `BD-132` remains partial. The LP profiles above cover a fixed stance with an adjustable rectangular-load law, fixed bounded linear systems, and one-dimensional affine RHS intervals with constant matrix, bounds, and dual. The interval profile covers one explicit dimensionless nonlinear constraint over a multidimensional box. The independent `frob-lemma` writers emit fixed-stance primal, fixed-box Farkas, and affine RHS Farkas candidates from explicit typed mathematical inputs; they return no auditor verdict. A configurable example derives exact rectangular-stance corner allocations, while production mission search remains outstanding. General geometry-to-constraint lowering, changing LP matrices/bounds, broader law/authority models, the other four first-slice mission checkers, writers for the remaining profiles, automatic general `ProofObject` interoperability, and public `frob prove verify` integration remain outstanding. These profiles do not by themselves complete GATE-LEMMA-03.
+- The closed proof-kind registry has 28 kinds and seven enabled checkers: `rational-ldlt`, `poly-identity`, `lp-primal`, `lp-farkas`, `interval-box`, `finite-game`, and the existing `weight-patch-audit`. In the default build the other 21 kinds remain `not-implemented` and return `unsupported`; unknown kinds reject. The test-only `registry-fixture` feature instead marks `alpha-root` disabled.
+- `BD-132` remains partial. The LP profiles above cover a fixed stance with an adjustable rectangular-load law, fixed bounded linear systems, and one-dimensional affine RHS intervals with constant matrix, bounds, and dual. The interval profile covers one explicit dimensionless nonlinear constraint over a multidimensional box. The finite-game profile checks a causal threshold policy for a fixed three-tick docking design with finite persistent gains and bounded reading error. The independent `frob-lemma` writers emit fixed-stance primal, fixed-box Farkas, and affine RHS Farkas candidates from explicit typed mathematical inputs; they return no auditor verdict. A configurable example derives exact rectangular-stance corner allocations, while production mission search remains outstanding. General geometry-to-constraint lowering, changing LP matrices/bounds, broader law/authority models, general finite scenario trees, the other three first-slice mission checkers, writers for the remaining profiles, automatic general `ProofObject` interoperability, and public `frob prove verify` integration remain outstanding. These profiles do not by themselves complete GATE-LEMMA-03.
 - `BD-027` remains partial: polynomial identities modulo relations, proposer-side proof production, and public proof verbs are still outstanding. Broader theorem-card and analysis applications require their own statement derivations. The independent auditor does not prove that an input model matches a physical robot or authorize hardware execution.
 - Transcendental functions (`sin`, `cos`, `exp`, `log`) are intentionally outside the M0 interval set and the `interval-box` grammar; nodes using them reject with `kind.out-of-scope`.
 - Multiplication and division use straightforward schoolbook and Knuth Algorithm D routines (within the 12,000-line readability cap); asymptotically faster algorithms (e.g., Karatsuba) are deferred unless profiling shows a certificate budget breach.

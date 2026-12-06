@@ -2,7 +2,7 @@
 
 - **Registry version:** `frob.cert.kinds/1`
 - **Registered proof kinds:** `28`
-- **Enabled checkers in this build:** `6`
+- **Enabled checkers in this build:** `7`
 - **Determinism class:** `D0`
 - **Authority:** Generated directly from `crates/frob-cert/src/kinds/registry.rs` (`cargo run -p frob-cert --example kind_registry -- --doc`). Do not edit by hand.
 
@@ -19,7 +19,7 @@
 | `lp-farkas` | 1 | Certified | S | mission | `enabled` | BD-132 | - | Exact A^T y and box support using force floors and capacities; strict fixed-RHS separation or affine-RHS interval endpoint gaps with open/closed boundary checks |
 | `conic-farkas` | 1 | Certified | F | mission | `not-implemented` | N12-16 | - | M^T y in the dual second-order cone by exact squaring; strict separation |
 | `lp-primal` | 1 | Certified | S | mission | `enabled` | BD-132 | - | An explicit static witness against the primitive equations at every vertex, with the convexity or monotonicity argument named |
-| `finite-game` | 1 | Certified | S | mission | `not-implemented` | BD-132 | - | A policy table against every world and error vertex; equal histories receive equal commands |
+| `finite-game` | 1 | Certified | S | mission | `enabled` | BD-132 | - | A policy table against every world and error vertex; equal histories receive equal commands |
 | `trace-witness` | 1 | Tested | S | mission | `not-implemented` | BD-132 | - | Format and digest of a replayed execution |
 | `partition` | 1 | Certified | S | mission | `not-implemented` | BD-132 | cell-certificates | That the listed cells cover the claimed region, interiors disjoint, and that each carries its own certificate |
 | `monotone-transport` | 1 | Certified | F | mission | `not-implemented` | N12-14 | source-certificate | A recorded monotonicity or polarity implication between two cells or two assumption sets |
@@ -132,7 +132,7 @@ Every rejection names a `RuleId` from this closed catalogue (`<area>.<rule>`).
 | `law.convexity-named` | `law` | FROB-REF-829 |
 | `law.multilinear` | `law` | FROB-REF-829 |
 | `law.present` | `law` | FROB-REF-829 |
-| `finite-game.check-failed` | `finite-game` | - |
+| `finite-game.check-failed` | `finite-game` | FROB-REF-829 |
 | `trace-witness.check-failed` | `trace-witness` | - |
 | `partition.check-failed` | `partition` | - |
 | `monotone-transport.check-failed` | `monotone-transport` | - |

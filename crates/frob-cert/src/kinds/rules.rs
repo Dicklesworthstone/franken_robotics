@@ -398,6 +398,7 @@ impl RuleId {
             | Self::FieldFrameMismatch
             | Self::FieldPortOrder
             | Self::IntervalBoxCheckFailed
+            | Self::FiniteGameCheckFailed
             | Self::LpFarkasCheckFailed
             | Self::LpFarkasBoundsQuery
             | Self::LpFarkasSeparation

@@ -531,7 +531,7 @@ pub const REGISTRY: &[KindRow] = &[
         recomputes: "A policy table against every world and error vertex; equal histories receive equal commands",
         requires_side_conditions: &[],
         payload_schema: "frob.cert.payload.finite-game/1",
-        status: KindStatus::NotImplemented,
+        status: KindStatus::Enabled,
     },
     KindRow {
         name: "trace-witness",
@@ -939,6 +939,9 @@ fn dispatch_in_table(
         }
         KindStatus::Enabled if row.name == "interval-box" && row.version == 1 => {
             Ok(&super::interval_box::CHECKER)
+        }
+        KindStatus::Enabled if row.name == "finite-game" && row.version == 1 => {
+            Ok(&super::finite_game::CHECKER)
         }
         KindStatus::Enabled if row.name == "lp-farkas" && row.version == 1 => {
             Ok(&super::lp_farkas::CHECKER)

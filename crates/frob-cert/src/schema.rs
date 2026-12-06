@@ -14,7 +14,7 @@ use crate::kinds::registry::{
     lookup_version, scope_for_claim_kind,
 };
 use crate::kinds::rules::RuleId;
-use crate::kinds::{interval_box, lp_farkas_interval};
+use crate::kinds::{finite_game, interval_box, lp_farkas_interval};
 use crate::limits::{COMPILED_LIMITS, Limits};
 use crate::rational::Rational;
 
@@ -590,6 +590,7 @@ pub fn validate_bundle_value(
             Some("lp-primal") => Some("frob.cert.payload.lp-primal/1"),
             Some("lp-farkas") => Some("frob.cert.payload.lp-farkas/1"),
             Some("interval-box") => Some(interval_box::PAYLOAD_SCHEMA),
+            Some("finite-game") => Some(finite_game::PAYLOAD_SCHEMA),
             _ => None,
         };
         if let (Some(expected), Some(schema)) = (
@@ -645,7 +646,18 @@ pub fn validate_bundle_value(
             .and_then(|payload| payload.get("schema"))
             .and_then(JsonValue::as_str)
             == Some(interval_box::PAYLOAD_SCHEMA);
-    let bounded_profile_payload = bounded_lp_payload || interval_box_payload;
+    let finite_game_payload = val
+        .get("proof")
+        .and_then(|proof| proof.get("kind"))
+        .and_then(JsonValue::as_str)
+        == Some("finite-game")
+        && val
+            .get("proof")
+            .and_then(|proof| proof.get("payload"))
+            .and_then(|payload| payload.get("schema"))
+            .and_then(JsonValue::as_str)
+            == Some(finite_game::PAYLOAD_SCHEMA);
+    let bounded_profile_payload = bounded_lp_payload || interval_box_payload || finite_game_payload;
 
     // 1.3 claim
     let claim_val = val.get("claim").unwrap();
@@ -702,6 +714,9 @@ pub fn validate_bundle_value(
     } else {
         if bounded_lp_payload {
             validate_fixed_lp_domain(val.get("domain").unwrap(), "domain")?;
+        }
+        if finite_game_payload {
+            finite_game::validate_raw_domain(val.get("domain").unwrap(), "domain")?;
         }
         Some(parse_domain(val.get("domain").unwrap(), "domain")?)
     };
@@ -858,8 +873,8 @@ pub fn validate_bundle_value(
     // RULE 4: Query match (`query.prefix`, `query.domain`, `query.assumptions`,
     //         `query.policy-class`; FROB-REF-826)
     // =========================================================================
-    let prebound_domain =
-        (affine_lp_payload || interval_box_payload).then(|| val.get("domain").unwrap());
+    let prebound_domain = (affine_lp_payload || interval_box_payload || finite_game_payload)
+        .then(|| val.get("domain").unwrap());
     let domain = match domain {
         Some(domain) => domain,
         None if interval_box_payload => parse_bound_interval_box_domain(
@@ -917,7 +932,7 @@ pub fn validate_bundle_value(
                 "a receipt is outside the single-constraint interval profile",
             ));
         }
-        if matches!(kind_row.name(), "rational-ldlt" | "poly-identity" | "lp-primal" | "lp-farkas") {
+        if matches!(kind_row.name(), "rational-ldlt" | "poly-identity" | "lp-primal" | "lp-farkas" | "finite-game") {
             for key in ["equations_dag", "receipt"] {
                 if val.get("proof").and_then(|p| p.get(key)).is_some() {
                     return Err(RuleRejection::new(

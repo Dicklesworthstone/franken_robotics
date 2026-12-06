@@ -121,6 +121,13 @@ export interface RobotPacket {
     z: number;
     yaw: number;
   };
+  raw_subgoal_blender_m?: {
+    x: number;
+    y: number;
+    z: number;
+    yaw: number;
+  };
+  contact_point_world_m?: [number, number] | null;
   planned_path_m: Vec3[];
   mission_leg: string;
   joints: {
@@ -582,6 +589,8 @@ interface InternalRobot {
   linear_vel_mps: Vec3;
   angular_vel_rps: Vec3;
   desired_pose_blender_m: { x: number; y: number; z: number; yaw: number };
+  raw_subgoal_blender_m: { x: number; y: number; z: number; yaw: number };
+  contact_point_world_m: [number, number] | null;
   goal_waypoint: string;
   goal_pos_m: Vec3;
   goal_yaw_rad: number;
@@ -615,6 +624,8 @@ function initialMechanics(archetypeId: string, muFloor = DRY_FLOOR_MU): RobotPac
       left_load_n: 0.5 * fn,
       right_load_n: 0.5 * fn,
       traction_force_n: 0,
+      traction_fx_n: 0,
+      traction_fy_n: 0,
       friction_cone_limit_n: muFloor * fn,
       friction_utilization: 0,
       slip_ratio: 0,
@@ -680,6 +691,8 @@ function buildRobot(
     linear_vel_mps: [0, 0, 0],
     angular_vel_rps: [0, 0, 0],
     desired_pose_blender_m: { x: startPos[0], y: startPos[1], z: startPos[2], yaw: startYaw },
+    raw_subgoal_blender_m: { x: startPos[0], y: startPos[1], z: startPos[2], yaw: startYaw },
+    contact_point_world_m: null,
     goal_waypoint,
     goal_pos_m: [...goal_pos_m],
     goal_yaw_rad,
@@ -732,16 +745,16 @@ function buildFleet(wps: KitchenWaypoint[]): InternalRobot[] {
       "#e89b3c",
       [7.362, 1.5, 0],
       Math.PI / 2,
-      ["walkin_cooler_apron", "blast_chiller_dock", "carrier_packout_apron", "receiving_dock_entry"],
+      ["spine_mid_junction", "combi_staging_north_entry", "carrier_packout_apron", "receiving_dock_entry"],
       wps,
     ),
     buildRobot(
       "omni-courier-01",
       "mecanum",
       "#47d4a8",
-      [7.362, 10.2, 0],
-      Math.PI / 2,
-      ["combi_staging_north_entry", "combi_rollin_1_dock", "dish_pit_return", "spine_mid_junction"],
+      [7.362, 11.4, 0],
+      -Math.PI / 2,
+      ["walkin_cooler_apron", "combi_staging_north_entry", "dish_pit_return", "spine_mid_junction"],
       wps,
     ),
     buildRobot(
@@ -860,6 +873,46 @@ export class CommissaryFleetController {
     this.hazards[hazard] = active;
   }
 
+  /** Apply choreographed traffic, friction, or obstacle test scenarios cleanly. */
+  setScenario(scenario: "shift" | "squeeze" | "wet_skid" | "blocked_aisle") {
+    if (scenario === "shift") {
+      this.hazards = { speedrack_aisle: false, combi_door: false, walkin_door: false, wet_floor: false };
+      const defaults = ["spine_mid_junction", "walkin_cooler_apron", "combi_staging_north_entry", "carrier_packout_apron"];
+      this.robots.forEach((r, idx) => this.setGoalWaypoint(r.id, defaults[idx % defaults.length]!));
+      return;
+    }
+    if (scenario === "squeeze") {
+      this.hazards = { speedrack_aisle: true, combi_door: false, walkin_door: false, wet_floor: false };
+      const tightNodes = ["spine_mid_junction", "combi_staging_north_entry", "spine_mid_junction", "combi_staging_north_entry"];
+      this.robots.forEach((r, idx) => {
+        const target = tightNodes[idx % tightNodes.length]!;
+        this.setGoalWaypoint(r.id, target);
+      });
+      return;
+    }
+    if (scenario === "wet_skid") {
+      this.hazards = { speedrack_aisle: false, combi_door: false, walkin_door: false, wet_floor: true };
+      const obs = this.activeObstacles();
+      this.robots.forEach((r, idx) => {
+        const fromSouth = idx % 2 === 0;
+        const laneX = 7.18 + (idx % 2) * 0.36;
+        const startY = fromSouth ? 6.2 - Math.floor(idx / 2) * 1.15 : 11.4 + Math.floor(idx / 2) * 1.15;
+        const pos: Vec3 = [laneX, startY, 0];
+        const spec = ARCHETYPE_CATALOG[r.archetype_id] ?? ARCHETYPE_CATALOG.ackermann!;
+        pushOutOfAabbs(pos, spec.collision_radius_m + 0.08, obs);
+        r.pose = { q: quatFromRpy(0, 0, fromSouth ? Math.PI / 2 : -Math.PI / 2), t: pos };
+        r.yaw_rad = fromSouth ? Math.PI / 2 : -Math.PI / 2;
+        this.setGoalPosition(r.id, [laneX, fromSouth ? 11.4 : 6.1, 0]);
+      });
+      return;
+    }
+    if (scenario === "blocked_aisle") {
+      this.hazards = { speedrack_aisle: true, combi_door: true, walkin_door: true, wet_floor: true };
+      const nodes = ["combi_rollin_1_dock", "walkin_cooler_apron", "blast_chiller_dock", "spine_mid_junction"];
+      this.robots.forEach((r, idx) => this.setGoalWaypoint(r.id, nodes[idx % nodes.length]!));
+    }
+  }
+
   setGoalWaypoint(robotId: string, waypoint: string) {
     const wp = this.map.waypoints.find((w) => w.node === waypoint);
     if (!wp) throw new Error(`unknown waypoint ${waypoint}`);
@@ -965,6 +1018,7 @@ export class CommissaryFleetController {
       const shiftedX = Math.max(0.45, Math.min(this.map.room_width_m - 0.45, activeSub[0] + nxLat * evasionLat + rx * 0.65));
       const shiftedY = Math.max(0.45, Math.min(this.map.room_depth_m - 0.45, activeSub[1] + nyLat * evasionLat + ry * 0.65));
       const desSteeredYaw = wrapAngle(desYaw + (isFocal ? wmSteer * 0.42 : 0));
+      robot.raw_subgoal_blender_m = { x: activeSub[0], y: activeSub[1], z: 0, yaw: desYaw };
       robot.desired_pose_blender_m = { x: shiftedX, y: shiftedY, z: 0, yaw: desSteeredYaw };
       const gDes: Se3Pose = { q: quatFromRpy(0, 0, desSteeredYaw), t: [shiftedX, shiftedY, 0] };
 
@@ -1064,11 +1118,11 @@ export class CommissaryFleetController {
         // Localized severe slip inside corridor spill [6.4..8.3, 6.95..10.65] when wet_floor is active
         const inSpill =
           this.hazards.wet_floor &&
-          robot.pose.t[0] >= 6.4 &&
-          robot.pose.t[0] <= 8.3 &&
-          robot.pose.t[1] >= 6.95 &&
-          robot.pose.t[1] <= 10.65;
-        const muLocal = this.hazards.wet_floor ? (inSpill ? 0.14 : WET_FLOOR_MU) : DRY_FLOOR_MU;
+          robot.pose.t[0] >= 6.2 &&
+          robot.pose.t[0] <= 8.5 &&
+          robot.pose.t[1] >= 6.8 &&
+          robot.pose.t[1] <= 10.8;
+        const muLocal = this.hazards.wet_floor ? (inSpill ? 0.11 : WET_FLOOR_MU) : DRY_FLOOR_MU;
 
         const mech = stepRobotMechanics({
           spec,
@@ -1156,6 +1210,7 @@ export class CommissaryFleetController {
           const mech = lastMech[idx]!;
           const forceMag = pgs.maxContactForce[idx] ?? 0;
           mech.contact.bumper_force_n = forceMag;
+          robot.contact_point_world_m = forceMag > 1.0 ? pgs.contactPoints[idx] ?? null : null;
           if (forceMag > 1.0) ctx.shieldActive = true;
 
           const gazeYaw = Math.max(-1.4, Math.min(1.4, wrapAngle(ctx.desYaw - rb.yaw)));
@@ -1265,6 +1320,8 @@ export class CommissaryFleetController {
             quat_xyzw: gq,
           },
           desired_pose_blender_m: { ...r.desired_pose_blender_m },
+          raw_subgoal_blender_m: { ...r.raw_subgoal_blender_m },
+          contact_point_world_m: r.contact_point_world_m ? ([...r.contact_point_world_m] as [number, number]) : null,
           planned_path_m: r.active_path.slice(r.active_path_idx).map((p) => [...p] as Vec3),
           mission_leg: r.mission_leg,
           joints: {

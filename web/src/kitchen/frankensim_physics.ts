@@ -72,6 +72,8 @@ export interface ContactTelemetry {
   left_load_n: number;
   right_load_n: number;
   traction_force_n: number;
+  traction_fx_n: number;
+  traction_fy_n: number;
   friction_cone_limit_n: number;
   friction_utilization: number;
   slip_ratio: number;
@@ -552,8 +554,9 @@ export function stepRobotMechanics(inp: MechanicsStepInput): MechanicsStepOutput
 
   // Advance `bodies.ts` phase clock so grounded feet & belts track true ground speed + turning rate
   const turningEquiv = Math.abs(nextW) * Math.max(0.24, halfTrack);
-  const effGroundRate = Math.max(nextSpeed, turningEquiv * 0.75);
-  const mechClockDelta = effGroundRate > 0.015 ? (effGroundRate * dt_s) / Math.max(0.15, spec.nominal_speed_mps) : 0;
+  const effGroundRate = Math.max(nextSpeed, turningEquiv * 0.78);
+  const gaitScale = spec.motionClass === 'legged' ? 1.45 : spec.motionClass === 'snake' ? 1.35 : 1.05;
+  const mechClockDelta = effGroundRate > 0.015 ? (effGroundRate * gaitScale * dt_s) / Math.max(0.15, spec.nominal_speed_mps) : 0;
 
   // Per-actuator telemetry breakdown matching morphology
   const mechPowerW = Math.abs(tauL * omegaLeftEst) + Math.abs(tauR * omegaRightEst) + Math.abs(tzTraction * nextW);
@@ -613,6 +616,8 @@ export function stepRobotMechanics(inp: MechanicsStepInput): MechanicsStepOutput
       left_load_n: leftLoad,
       right_load_n: rightLoad,
       traction_force_n: Math.hypot(fxTraction, fyTraction),
+      traction_fx_n: fxTraction,
+      traction_fy_n: fyTraction,
       friction_cone_limit_n: fFrictionLimit,
       friction_utilization: frictionUtil,
       slip_ratio: slipRatio,
@@ -691,7 +696,7 @@ export function solveFleetMulticontactPgs(
   roomW: number,
   roomD: number,
   dtS: number,
-): { impulseCounts: number[]; maxContactForce: number[] } {
+): { impulseCounts: number[]; maxContactForce: number[]; contactPoints: Array<[number, number] | null> } {
   const contacts: ContactManifold[] = [];
   const restitution = 0.22;
   const tauSolref = Math.max(dtS * 1.25, 0.018);
@@ -930,14 +935,21 @@ export function solveFleetMulticontactPgs(
 
   const impulseCounts = new Array<number>(bodies.length).fill(0);
   const maxContactForce = new Array<number>(bodies.length).fill(0);
+  const contactPoints = new Array<[number, number] | null>(bodies.length).fill(null);
   for (const c of contacts) {
     const f = c.lambdaN / Math.max(1e-4, dtS);
     impulseCounts[c.idxA]! += 1;
-    maxContactForce[c.idxA] = Math.max(maxContactForce[c.idxA]!, f);
+    if (f >= maxContactForce[c.idxA]!) {
+      maxContactForce[c.idxA] = f;
+      contactPoints[c.idxA] = [c.cx, c.cy];
+    }
     if (c.idxB >= 0) {
       impulseCounts[c.idxB]! += 1;
-      maxContactForce[c.idxB] = Math.max(maxContactForce[c.idxB]!, f);
+      if (f >= maxContactForce[c.idxB]!) {
+        maxContactForce[c.idxB] = f;
+        contactPoints[c.idxB] = [c.cx, c.cy];
+      }
     }
   }
-  return { impulseCounts, maxContactForce };
+  return { impulseCounts, maxContactForce, contactPoints };
 }

@@ -226,6 +226,10 @@ try {
   await page.waitForFunction(() => (window as any).__KITCHEN_DEMO__?.getStats?.().hazards?.speedrack_aisle === true, undefined, { timeout: 5_000 });
   await page.getByRole("button", { name: /Wet floor spill/ }).click();
   await page.waitForFunction(() => (window as any).__KITCHEN_DEMO__?.getStats?.().hazards?.wet_floor === true, undefined, { timeout: 5_000 });
+  await page.locator('[data-scenario="squeeze"]').click();
+  await page.waitForFunction(() => (window as any).__KITCHEN_DEMO__?.getStats?.().hazards?.speedrack_aisle === true, undefined, { timeout: 5_000 });
+  await page.locator('[data-scenario="wet_skid"]').click();
+  await page.waitForFunction(() => (window as any).__KITCHEN_DEMO__?.getStats?.().hazards?.wet_floor === true, undefined, { timeout: 5_000 });
   for (const [btnId, mode] of [
     ["#top-plan", "top"],
     ["#track", "track"],

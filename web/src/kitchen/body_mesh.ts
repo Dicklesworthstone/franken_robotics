@@ -205,6 +205,23 @@ interface BuiltRobotVisual {
   wmArcRibbons: Array<{ mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial }>;
 }
 
+const SKID_POOL_CAP = 96;
+const IMPACT_POOL_CAP = 24;
+
+interface SkidMark {
+  x: number;
+  z: number;
+  yaw: number;
+  life: number;
+}
+
+interface ImpactPulse {
+  x: number;
+  y: number;
+  z: number;
+  life: number;
+}
+
 export class KitchenCadFleet {
   readonly group = new THREE.Group();
   readonly visuals = new Map<string, BuiltRobotVisual>();
@@ -213,20 +230,65 @@ export class KitchenCadFleet {
   private readonly sharedBeaconGeo = new THREE.CylinderGeometry(0.11, 0.14, 0.06, 20);
   private readonly sharedMatCache = new Map<string, Record<Mat, THREE.MeshStandardMaterial>>();
 
+  private readonly skidMesh: THREE.InstancedMesh;
+  private readonly impactMesh: THREE.InstancedMesh;
+  private readonly skids: SkidMark[] = [];
+  private readonly impacts: ImpactPulse[] = [];
+  private skidCursor = 0;
+  private impactCursor = 0;
+  private lastSkidPos = new Map<string, [number, number]>();
+  private lastImpactAt = new Map<string, number>();
+
   private readonly _shoe = new THREE.Matrix4();
   private readonly _cell = new THREE.Matrix4();
   private readonly _swing = new THREE.Quaternion();
   private readonly _stretch = new THREE.Vector3(1, 1, 1);
   private readonly _worldVec = new THREE.Vector3();
+  private readonly _fxPos = new THREE.Vector3();
+  private readonly _fxQuat = new THREE.Quaternion();
+  private readonly _fxScale = new THREE.Vector3();
+  private readonly _fxMat = new THREE.Matrix4();
+
+  constructor() {
+    const skidGeo = new THREE.BoxGeometry(0.18, 0.004, 0.07);
+    const skidMat = new THREE.MeshBasicMaterial({ color: 0x0b1620, transparent: true, opacity: 0.48, depthWrite: false });
+    this.skidMesh = new THREE.InstancedMesh(skidGeo, skidMat, SKID_POOL_CAP);
+    this.skidMesh.frustumCulled = false;
+
+    const impGeo = new THREE.TorusGeometry(0.24, 0.024, 8, 24);
+    impGeo.rotateX(Math.PI / 2);
+    const impMat = new THREE.MeshBasicMaterial({ color: 0xff6b57, transparent: true, opacity: 0.88, depthWrite: false });
+    this.impactMesh = new THREE.InstancedMesh(impGeo, impMat, IMPACT_POOL_CAP);
+    this.impactMesh.layers.set(GUIDE_LAYER);
+    this.impactMesh.frustumCulled = false;
+
+    const hidden = new THREE.Matrix4().makeScale(0.0001, 0.0001, 0.0001);
+    hidden.setPosition(0, -10, 0);
+    for (let i = 0; i < SKID_POOL_CAP; i++) {
+      this.skids.push({ x: 0, z: -10, yaw: 0, life: 0 });
+      this.skidMesh.setMatrixAt(i, hidden);
+    }
+    for (let i = 0; i < IMPACT_POOL_CAP; i++) {
+      this.impacts.push({ x: 0, y: -10, z: 0, life: 0 });
+      this.impactMesh.setMatrixAt(i, hidden);
+    }
+    this.skidMesh.instanceMatrix.needsUpdate = true;
+    this.impactMesh.instanceMatrix.needsUpdate = true;
+    this.group.add(this.skidMesh, this.impactMesh);
+  }
 
   private materialsForAccent(accentHex: string): Record<Mat, THREE.MeshStandardMaterial> {
     let mats = this.sharedMatCache.get(accentHex);
     if (!mats) {
       mats = materials(accentHex);
-      // Tint white lacquer shell subtly with robot accent so silhouettes read sharply on quarry tile
-      mats.shell.color.lerp(new THREE.Color(accentHex), 0.16);
-      mats.shell.roughness = 0.36;
-      mats.steel.roughness = 0.3;
+      // Match bright landing-page ceramic shell + polished steel + bright LED trim backed by scene IBL
+      mats.shell.color.set('#eef4f0').lerp(new THREE.Color(accentHex), 0.24);
+      mats.shell.roughness = 0.34;
+      mats.steel.color.set('#b7c4be');
+      mats.steel.roughness = 0.24;
+      mats.steel.metalness = 0.9;
+      mats.dark.color.set('#283530');
+      mats.glow.emissiveIntensity = 1.65;
       this.sharedMatCache.set(accentHex, mats);
     }
     return mats;
@@ -540,23 +602,75 @@ export class KitchenCadFleet {
           this._swing.setFromAxisAngle(AXIS[link.joint as 'x' | 'y' | 'z'], angle);
           node.quaternion.multiply(this._swing);
         }
+
+        // Dynamic gaze pan on head/mast joints and live arm joints on mobile manipulators
+        if (link.name === 'head' || link.name === 'neck' || link.name === 'mast') {
+          this._swing.setFromAxisAngle(AXIS.y, (r.joints.mast_yaw_rad ?? 0) * 0.45);
+          node.quaternion.multiply(this._swing);
+        } else if (arch === 'mobile-manipulator' && r.joints.arm_joints_rad?.length >= 4) {
+          if (link.name.includes('shoulder')) {
+            this._swing.setFromAxisAngle(AXIS.z, (r.joints.arm_joints_rad[1]! + 0.5) * 0.45);
+            node.quaternion.multiply(this._swing);
+          } else if (link.name.includes('elbow')) {
+            this._swing.setFromAxisAngle(AXIS.z, (r.joints.arm_joints_rad[2]! - 0.9) * 0.45);
+            node.quaternion.multiply(this._swing);
+          }
+        }
+      }
+
+      // Smooth optical head/eye scan into turn & BADAS avoidance direction
+      vis.eyeAnchor.rotation.y = (r.joints.mast_yaw_rad ?? 0) * 0.42;
+
+      // Record tire/foot slip skid streaks & PGS collision impact sparks
+      const slipRatio = r.mechanics?.contact?.slip_ratio ?? 0;
+      const bumperForce = r.mechanics?.contact?.bumper_force_n ?? 0;
+      const latSlip = Math.abs(r.velocity.linear_mps[1] ?? 0);
+      const speedNow = r.velocity.speed_mps ?? 0;
+      if ((slipRatio > 0.03 || (r.mechanics?.contact?.mu_floor < 0.3 && latSlip > 0.14)) && speedNow > 0.08) {
+        const last = this.lastSkidPos.get(r.id);
+        if (!last || Math.hypot(p.x - last[0], p.y - last[1]) > 0.14) {
+          const trackOffset = arch === 'snake-crawler' ? 0 : 0.14;
+          const nx = -Math.sin(p.yaw) * trackOffset;
+          const ny = Math.cos(p.yaw) * trackOffset;
+          for (const side of trackOffset > 0 ? [-1, 1] : [0]) {
+            const slot = this.skids[this.skidCursor % SKID_POOL_CAP]!;
+            this.skidCursor++;
+            slot.x = p.x + side * nx;
+            slot.z = -(p.y + side * ny);
+            slot.yaw = p.yaw;
+            slot.life = 1.0;
+          }
+          this.lastSkidPos.set(r.id, [p.x, p.y]);
+        }
+      }
+      const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      if (bumperForce > 8 && nowMs - (this.lastImpactAt.get(r.id) ?? 0) > 160) {
+        const cp = r.contact_point_world_m ?? [p.x, p.y];
+        const imp = this.impacts[this.impactCursor % IMPACT_POOL_CAP]!;
+        this.impactCursor++;
+        imp.x = cp[0];
+        imp.y = Math.max(0.1, vis.body.height * 0.45);
+        imp.z = -cp[1];
+        imp.life = 1.0;
+        this.lastImpactAt.set(r.id, nowMs);
       }
 
       // 3D Camera eye frustum beam color + selection ring + Coulomb traction pad
       const risk = r.wm_fusion?.collision_risk ?? 0;
       const frustumColor = risk > 0.6 ? 0xff5a4f : risk > 0.3 ? 0xf2c37f : 0x5df2be;
       vis.frustumMat.color.setHex(frustumColor);
-      vis.frustumMat.opacity = isFocal ? 0.5 : 0.14;
+      vis.frustumMat.opacity = isFocal ? 0.56 : 0.14;
       vis.frustumMesh.visible = showGuides && !(suppressFocalFrustum && isFocal);
 
       vis.selectionRing.visible = showGuides;
-      vis.selectionMat.opacity = isFocal ? 0.95 : 0.45;
-      vis.selectionRing.scale.setScalar(isFocal ? 1.16 : 0.86);
+      vis.selectionMat.color.setHex(bumperForce > 8 ? 0xff6b57 : vis.colorHex);
+      vis.selectionMat.opacity = bumperForce > 8 ? 1.0 : isFocal ? 0.95 : 0.45;
+      vis.selectionRing.scale.setScalar(bumperForce > 8 ? 1.32 : isFocal ? 1.16 : 0.86);
 
       const muUtil = r.mechanics?.contact?.friction_utilization ?? 0;
-      const slipping = (r.mechanics?.contact?.slip_ratio ?? 0) > 0.02;
-      vis.tractionMat.color.setHex(slipping ? 0xff5a4f : muUtil > 0.72 ? 0xf2c37f : 0x5df2be);
-      vis.tractionMat.opacity = isFocal ? 0.78 : 0.3;
+      const slipping = slipRatio > 0.02;
+      vis.tractionMat.color.setHex(bumperForce > 8 || slipping ? 0xff5a4f : muUtil > 0.72 ? 0xf2c37f : 0x5df2be);
+      vis.tractionMat.opacity = isFocal ? 0.82 : 0.32;
       vis.tractionRing.visible = showGuides;
 
       const vx = r.velocity.linear_mps[0];
@@ -601,6 +715,42 @@ export class KitchenCadFleet {
         updateRibbonGeometry(entry.mesh.geometry, arcPts, arc.chosen ? 0.056 : 0.048, arc.chosen ? 0.026 : 0.012);
       }
     }
+
+    // Update instanced wet skid streaks and PGS contact shock rings
+    for (let i = 0; i < SKID_POOL_CAP; i++) {
+      const s = this.skids[i]!;
+      if (s.life > 0.02) {
+        s.life = Math.max(0, s.life - 0.0045);
+        this._fxPos.set(s.x, 0.017, s.z);
+        this._fxQuat.setFromAxisAngle(AXIS.y, s.yaw);
+        this._fxScale.set(1, 1, s.life);
+      } else {
+        this._fxPos.set(0, -10, 0);
+        this._fxQuat.identity();
+        this._fxScale.set(0.0001, 0.0001, 0.0001);
+      }
+      this._fxMat.compose(this._fxPos, this._fxQuat, this._fxScale);
+      this.skidMesh.setMatrixAt(i, this._fxMat);
+    }
+    this.skidMesh.instanceMatrix.needsUpdate = true;
+
+    for (let i = 0; i < IMPACT_POOL_CAP; i++) {
+      const p = this.impacts[i]!;
+      if (p.life > 0.02 && showGuides) {
+        p.life = Math.max(0, p.life - 0.04);
+        const expand = 0.55 + (1 - p.life) * 1.9;
+        this._fxPos.set(p.x, p.y, p.z);
+        this._fxQuat.identity();
+        this._fxScale.set(expand, Math.max(0.2, p.life), expand);
+      } else {
+        this._fxPos.set(0, -10, 0);
+        this._fxQuat.identity();
+        this._fxScale.set(0.0001, 0.0001, 0.0001);
+      }
+      this._fxMat.compose(this._fxPos, this._fxQuat, this._fxScale);
+      this.impactMesh.setMatrixAt(i, this._fxMat);
+    }
+    this.impactMesh.instanceMatrix.needsUpdate = true;
   }
 
   readEyeCamera(focalId: string, outPos: THREE.Vector3, outQuat: THREE.Quaternion): boolean {

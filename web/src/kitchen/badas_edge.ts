@@ -46,6 +46,7 @@ export class FpvWorldModel {
 
   private prevLuma: Float32Array | null = null;
   private prevTokens: Float32Array | null = null;
+  private prevPatch: Float32Array | null = null;
   private ringHashes: number[] = [];
   private riskSmooth = 0.08;
   private steerSmooth = 0;
@@ -54,6 +55,7 @@ export class FpvWorldModel {
   reset() {
     this.prevLuma = null;
     this.prevTokens = null;
+    this.prevPatch = null;
     this.ringHashes = [];
     this.riskSmooth = 0.08;
     this.steerSmooth = 0;
@@ -87,6 +89,7 @@ export class FpvWorldModel {
     meanLuma /= luma.length;
 
     const prev = this.prevLuma;
+    const prevP = this.prevPatch;
     const stride = 2;
     let frameHash = 0;
     const latent16 = new Array<number>(G).fill(0);
@@ -94,14 +97,16 @@ export class FpvWorldModel {
     for (let gy = 0; gy < G; gy++) {
       const y0 = gy * cellH;
       const y1 = Math.min(height - 2, (gy + 1) * cellH);
-      // Middle-to-lower horizon bands (rows 5..14) carry approaching rack/wall/robot proximity
-      const bandWeight = gy >= 5 && gy <= 14 ? 1.0 - Math.abs(gy - 9.5) / 8.0 : 0.25;
+      // Perspective corridor weighting: ignore distant ceiling/rafters unless foreground looms high; focus on rows 5..14
+      const bandWeight = gy >= 5 && gy <= 14 ? 1.08 - Math.abs(gy - 10.2) / 7.5 : gy < 4 ? 0.12 : 0.45;
       for (let gx = 0; gx < G; gx++) {
         const x0 = gx * cellW;
         const x1 = Math.min(width - 2, (gx + 1) * cellW);
-        let gradSum = 0;
+        let gxSum = 0;
+        let gySum = 0;
         let diffSum = 0;
         let warmAlert = 0;
+        let wetCyanAlert = 0;
         let samples = 0;
 
         for (let py = Math.max(1, y0); py < y1; py += stride) {
@@ -114,29 +119,38 @@ export class FpvWorldModel {
             const r = rgb[s]! / 255;
             const g = rgb[s + 1]! / 255;
             const b = rgb[s + 2]! / 255;
-            // Warm hazard hue (orange rack/bumper/warning strips/metallic specular)
-            const warm = Math.max(0, r - 0.5 * (g + b));
+            // Warm hazard hue (safety cones, racks, collision flares, warning beacons)
+            const warm = Math.max(0, r - 0.48 * (g + b));
+            // Glossy wet-spill cyan sheen on lower floor perspective band (gy >= 9)
+            const wetCyan = gy >= 9 ? Math.max(0, 0.55 * (g + b) - r - 0.1) : 0;
 
-            gradSum += gxVal + gyVal;
+            gxSum += gxVal;
+            gySum += gyVal;
             diffSum += dtVal;
             warmAlert += warm;
+            wetCyanAlert += wetCyan;
             samples++;
             if ((samples & 7) === 1) frameHash = (frameHash * 33 + Math.round(luma[idx]! * 255)) >>> 0;
           }
         }
 
         const n = Math.max(1, samples);
-        const edgeE = gradSum / n;
+        // Emphasize vertical object silhouettes (gxSum) over flat horizontal mortar joints
+        const edgeE = (1.35 * gxSum + 0.45 * gySum) / n;
         const flowE = diffSum / n;
         const hazardE = warmAlert / n;
-        const tokenScore = clamp((edgeE * 2.2 + flowE * 3.8 + hazardE * 2.1) * (0.45 + 0.75 * bandWeight), 0, 1);
-        patchRisk[gy * G + gx] = Number(tokenScore.toFixed(4));
-        colRisk[gx]! += tokenScore * bandWeight;
-        latent16[gx]! += tokenScore * 0.25 + edgeE * 0.35;
+        const wetE = wetCyanAlert / n;
+        const instant = clamp((edgeE * 2.1 + flowE * 3.4 + hazardE * 2.6 + wetE * 2.0) * (0.28 + 0.85 * bandWeight), 0, 1);
+        const cellIdx = gy * G + gx;
+        const smoothScore = prevP ? 0.55 * instant + 0.45 * prevP[cellIdx]! : instant;
+        patchRisk[cellIdx] = Number(smoothScore.toFixed(4));
+        colRisk[gx]! += smoothScore * bandWeight;
+        latent16[gx]! += smoothScore * 0.25 + edgeE * 0.35;
       }
     }
 
     this.prevLuma = luma;
+    this.prevPatch = Float32Array.from(patchRisk);
     this.ringHashes.push(frameHash);
     if (this.ringHashes.length > FpvWorldModel.RING_CAPACITY) {
       this.ringHashes.shift();

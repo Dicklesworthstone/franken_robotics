@@ -44,68 +44,231 @@ async function loadJson(url) {
 }
 
 function addLighting(scene, width, depth, ceiling) {
-  scene.add(new THREE.HemisphereLight(0xb8d4ea, 0x1c252c, 0.30));
-  const key = new THREE.DirectionalLight(0xffebd4, 0.68);
+  scene.add(new THREE.HemisphereLight(0xdaf0ff, 0x26333d, 0.58));
+  const key = new THREE.DirectionalLight(0xfff1dc, 1.32);
   key.target.position.set(width / 2, 0, -depth / 2);
-  key.position.copy(key.target.position).add(new THREE.Vector3(-9, 12, 8));
+  key.position.copy(key.target.position).add(new THREE.Vector3(-10, 14, 9));
   key.castShadow = true;
-  const radius = Math.hypot(width, depth) * 0.54;
-  Object.assign(key.shadow.camera, {left: -radius, right: radius, top: radius, bottom: -radius, near: 0.4, far: 40});
+  const radius = Math.hypot(width, depth) * 0.56;
+  Object.assign(key.shadow.camera, {left: -radius, right: radius, top: radius, bottom: -radius, near: 0.4, far: 44});
   key.shadow.camera.updateProjectionMatrix();
   key.shadow.mapSize.set(2048, 2048);
-  key.shadow.normalBias = 0.02;
+  key.shadow.normalBias = 0.018;
   key.shadow.bias = -0.0002;
   scene.add(key, key.target);
 
-  // Cool architectural rim light from opposite diagonal so stainless appliances & CAD bevels read cleanly
-  const fill = new THREE.DirectionalLight(0x74beff, 0.24);
+  // Cool sky fill / rim light from opposite diagonal so stainless bevels & CAD robots gleam
+  const fill = new THREE.DirectionalLight(0x7cc8ff, 0.52);
   fill.target.position.set(width / 2, 0, -depth / 2);
-  fill.position.copy(fill.target.position).add(new THREE.Vector3(9, 10, -8));
+  fill.position.copy(fill.target.position).add(new THREE.Vector3(11, 9, -9));
   scene.add(fill, fill.target);
 
-  const casing = matte(0x4c5860);
-  const diffuser = flat(0xe8c796);
+  const casing = matte(0x52616b);
+  const diffuser = new THREE.MeshStandardMaterial({
+    color: 0xffefd2,
+    emissive: 0xffdfad,
+    emissiveIntensity: 1.25,
+    roughness: 0.25,
+  });
   for (const x of [width * 0.25, width * 0.73]) {
     for (const z of [-depth * 0.25, -depth * 0.72]) {
-      const bay = new THREE.PointLight(0xffdfb2, 0.48, 10.0, 1.8);
+      const bay = new THREE.PointLight(0xffe6c2, 1.25, 11.5, 1.6);
       bay.position.set(x, ceiling - 0.37, z);
       scene.add(bay);
-      box(scene, casing, [2.15, 0.1, 0.32], [x, ceiling - 0.1, z]).layers.set(INTERIOR_LAYER);
-      box(scene, diffuser, [2.07, 0.03, 0.25], [x, ceiling - 0.157, z]).layers.set(INTERIOR_LAYER);
+      box(scene, casing, [2.25, 0.09, 0.34], [x, ceiling - 0.1, z]).layers.set(INTERIOR_LAYER);
+      box(scene, diffuser, [2.14, 0.032, 0.26], [x, ceiling - 0.155, z]).layers.set(INTERIOR_LAYER);
     }
   }
 }
 
+/** Procedural 128x64 studio equirectangular IBL so metals and clearcoat shells reflect bright architectural bays. */
+function makeStudioEnvironmentTexture() {
+  const w = 128;
+  const h = 64;
+  const data = new Uint8Array(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    const v = 1 - y / (h - 1); // 1 = zenith (+Y), 0 = nadir (-Y)
+    for (let x = 0; x < w; x++) {
+      const u = x / (w - 1);
+      const phi = u * Math.PI * 2;
+      let r = 0.08;
+      let g = 0.11;
+      let b = 0.14;
+      if (v > 0.52) {
+        // Upper studio dome + 2 bright overhead warm luminaire strips
+        const sky = (v - 0.52) / 0.48;
+        r = 0.28 + 0.32 * sky;
+        g = 0.36 + 0.36 * sky;
+        b = 0.46 + 0.34 * sky;
+        const stripA = Math.exp(-Math.pow((v - 0.78) * 10, 2)) * (0.55 + 0.45 * Math.cos(phi * 2));
+        const stripB = Math.exp(-Math.pow((v - 0.92) * 14, 2));
+        const softbox = Math.max(0, stripA) * 0.55 + stripB * 0.65;
+        r += softbox * 0.85;
+        g += softbox * 0.78;
+        b += softbox * 0.62;
+      } else if (v > 0.45) {
+        // Cool metallic horizon rim band
+        const band = 1 - Math.abs(v - 0.485) / 0.035;
+        r = 0.22 + 0.26 * band;
+        g = 0.32 + 0.32 * band;
+        b = 0.42 + 0.38 * band;
+      } else {
+        // Ground bounce (warm quarry tile tint)
+        const f = v / 0.45;
+        r = 0.09 + 0.10 * f;
+        g = 0.11 + 0.11 * f;
+        b = 0.13 + 0.12 * f;
+      }
+      const idx = (y * w + x) * 4;
+      data[idx] = Math.min(255, Math.max(0, Math.round(r * 255)));
+      data[idx + 1] = Math.min(255, Math.max(0, Math.round(g * 255)));
+      data[idx + 2] = Math.min(255, Math.max(0, Math.round(b * 255)));
+      data[idx + 3] = 255;
+    }
+  }
+  const tex = new THREE.DataTexture(data, w, h, THREE.RGBAFormat);
+  tex.mapping = THREE.EquirectangularReflectionMapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearFilter;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/** Generate directional brushed stainless steel color + roughness textures. */
+function makeStainlessTextures() {
+  const size = 128;
+  const col = new Uint8Array(size * size * 4);
+  const rgh = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    const streak = ((Math.sin(y * 1.9) * 7 + Math.cos(y * 0.63) * 5) | 0);
+    for (let x = 0; x < size; x++) {
+      const grain = (((x * 13 + y * 53) % 15) - 7) + streak;
+      const base = Math.min(228, Math.max(176, 202 + grain));
+      const rv = Math.min(130, Math.max(66, 92 - grain * 2));
+      const i = (y * size + x) * 4;
+      col.set([base - 4, base, base + 5, 255], i);
+      rgh.set([rv, rv, rv, 255], i);
+    }
+  }
+  const map = new THREE.DataTexture(col, size, size);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = map.wrapT = THREE.RepeatWrapping;
+  map.generateMipmaps = true;
+  map.minFilter = THREE.LinearMipmapLinearFilter;
+  map.magFilter = THREE.LinearFilter;
+  map.anisotropy = 8;
+  map.needsUpdate = true;
+
+  const roughnessMap = new THREE.DataTexture(rgh, size, size);
+  roughnessMap.wrapS = roughnessMap.wrapT = THREE.RepeatWrapping;
+  roughnessMap.generateMipmaps = true;
+  roughnessMap.minFilter = THREE.LinearMipmapLinearFilter;
+  roughnessMap.magFilter = THREE.LinearFilter;
+  roughnessMap.anisotropy = 8;
+  roughnessMap.needsUpdate = true;
+  return {map, roughnessMap};
+}
+
+/** Architectural insulated cooler & wall panel texture with vertical seams. */
+function makePanelTextures() {
+  const size = 128;
+  const col = new Uint8Array(size * size * 4);
+  const rgh = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const seam = x % 64 <= 1 || y <= 1;
+      const speck = ((x * 29 + y * 17) % 7) - 3;
+      const base = seam ? 114 : 158 + speck;
+      const rv = seam ? 205 : 158 + speck * 2;
+      const i = (y * size + x) * 4;
+      col.set([base - 3, base + 1, base + 5, 255], i);
+      rgh.set([rv, rv, rv, 255], i);
+    }
+  }
+  const map = new THREE.DataTexture(col, size, size);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = map.wrapT = THREE.RepeatWrapping;
+  map.generateMipmaps = true;
+  map.minFilter = THREE.LinearMipmapLinearFilter;
+  map.magFilter = THREE.LinearFilter;
+  map.anisotropy = 8;
+  map.needsUpdate = true;
+
+  const roughnessMap = new THREE.DataTexture(rgh, size, size);
+  roughnessMap.wrapS = roughnessMap.wrapT = THREE.RepeatWrapping;
+  roughnessMap.generateMipmaps = true;
+  roughnessMap.minFilter = THREE.LinearMipmapLinearFilter;
+  roughnessMap.magFilter = THREE.LinearFilter;
+  roughnessMap.anisotropy = 8;
+  roughnessMap.needsUpdate = true;
+  return {map, roughnessMap};
+}
+
+/** Assign world-scaled box UVs cleanly to untextured GLB meshes so procedural maps tile evenly without warnings. */
+function ensureBoxUvs(mesh, scale = 1.6) {
+  const geo = mesh.geometry;
+  const pos = geo?.attributes?.position;
+  if (!pos) return;
+  const norm = geo.attributes.normal;
+  const uv = new Float32Array(pos.count * 2);
+  for (let i = 0; i < pos.count; i++) {
+    const px = pos.getX(i);
+    const py = pos.getY(i);
+    const pz = pos.getZ(i);
+    const nx = norm ? Math.abs(norm.getX(i)) : 0;
+    const ny = norm ? Math.abs(norm.getY(i)) : 1;
+    const nz = norm ? Math.abs(norm.getZ(i)) : 0;
+    if (ny >= nx && ny >= nz) {
+      uv[i * 2] = px * scale;
+      uv[i * 2 + 1] = -pz * scale;
+    } else if (nx >= nz) {
+      uv[i * 2] = -pz * scale;
+      uv[i * 2 + 1] = py * scale;
+    } else {
+      uv[i * 2] = px * scale;
+      uv[i * 2 + 1] = py * scale;
+    }
+  }
+  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+}
+
 function finishPbrMaterials(model) {
+  const stainless = makeStainlessTextures();
+  const panel = makePanelTextures();
   const seen = new Set();
   model.traverse(obj => {
-    if (obj.isMesh && obj.geometry && !obj.geometry.attributes?.uv && obj.geometry.attributes?.position) {
-      obj.geometry.setAttribute(
-        'uv',
-        new THREE.BufferAttribute(new Float32Array(obj.geometry.attributes.position.count * 2), 2),
-      );
+    if (obj.isMesh && obj.geometry && obj.name !== 'arch_floor_quarry_tile') {
+      ensureBoxUvs(obj, 1.45);
     }
     for (const mat of [obj.material].flat()) {
       if (!mat || seen.has(mat)) continue;
       seen.add(mat);
       const name = (mat.name || '').toLowerCase();
-      if (name === 'quarry_tile_floor') continue;
-      if (typeof mat.metalness === 'number' && mat.metalness > 0.35) {
-        // Balanced brushed stainless: crisp bevel shading without WebGPU black/white clipping
-        mat.metalness = 0.28;
-        mat.roughness = Math.max(0.46, Math.min(0.62, mat.roughness || 0.50));
-        if (mat.color) {
-          mat.color.lerp(new THREE.Color(0x56626b), 0.65);
-          const lum = 0.299 * mat.color.r + 0.587 * mat.color.g + 0.114 * mat.color.b;
-          if (lum > 0.18) mat.color.multiplyScalar(0.18 / lum);
+      if (name === 'quarry_tile_floor' || mat.transmission > 0) continue;
+      const isMetal = typeof mat.metalness === 'number' && mat.metalness > 0.35;
+      if (isMetal) {
+        // Real brushed stainless steel backed by scene.environment IBL
+        mat.metalness = 0.78;
+        mat.roughness = 0.42;
+        mat.map = stainless.map;
+        mat.roughnessMap = stainless.roughnessMap;
+        if (mat.color) mat.color.setHex(0xdce5ec);
+      } else {
+        if (!mat.map && !mat.transparent) {
+          mat.map = panel.map;
+          mat.roughnessMap = panel.roughnessMap;
         }
-      } else if (mat.color) {
-        const lum = 0.299 * mat.color.r + 0.587 * mat.color.g + 0.114 * mat.color.b;
-        if (lum > 0.17) mat.color.multiplyScalar(0.17 / lum);
-        if (typeof mat.roughness === 'number') mat.roughness = Math.max(mat.roughness, 0.64);
+        if (mat.color) {
+          const lum = 0.299 * mat.color.r + 0.587 * mat.color.g + 0.114 * mat.color.b;
+          if (lum > 0.42) mat.color.multiplyScalar(0.42 / lum);
+          else if (lum < 0.12) mat.color.lerp(new THREE.Color(0x52606c), 0.55);
+        }
+        if (typeof mat.roughness === 'number') mat.roughness = Math.max(0.54, mat.roughness);
       }
-      if (typeof mat.emissiveIntensity === 'number' && mat.emissiveIntensity > 0.2) {
-        mat.emissiveIntensity = 0.2;
+      if (typeof mat.emissiveIntensity === 'number' && mat.emissiveIntensity > 0.25) {
+        mat.emissiveIntensity = 0.25;
       }
       mat.needsUpdate = true;
     }
@@ -115,8 +278,6 @@ function finishPbrMaterials(model) {
 function finishFloor(model) {
   model.getObjectByName('arch_floor_quarry_tile')?.traverse(mesh => {
     if (mesh.material?.name !== 'quarry_tile_floor' || mesh.material.map) return;
-    // The exemplar slab has no UVs. A meter-aligned repeat keeps the quarry
-    // tile joint scale consistent in both the overview and the low FPV camera.
     const position = mesh.geometry.attributes.position;
     const uv = new Float32Array(position.count * 2);
     for (let i = 0; i < position.count; i++) {
@@ -124,18 +285,27 @@ function finishFloor(model) {
       uv[i * 2 + 1] = -position.getZ(i) * 2.5;
     }
     mesh.geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-    const size = 64;
+    const size = 128;
     const pixels = new Uint8Array(size * size * 4);
+    const rough = new Uint8Array(size * size * 4);
+    const norm = new Uint8Array(size * size * 4);
     for (let y = 0; y < size; y++) {
       for (let x = 0; x < size; x++) {
         const i = (y * size + x) * 4;
-        const grout = x <= 1 || y <= 1;
+        const grout = x <= 3 || y <= 3;
+        const bevelX = x === 4 ? -32 : x === size - 1 ? 32 : 0;
+        const bevelY = y === 4 ? -32 : y === size - 1 ? 32 : 0;
         if (grout) {
-          pixels.set([38, 47, 54, 255], i);
+          pixels.set([30, 38, 46, 255], i);
+          rough.set([228, 228, 228, 255], i);
+          norm.set([128, 128, 255, 255], i);
         } else {
-          const grain = ((x * 19 + y * 7 + x * y) % 11) - 5;
-          const base = 78 + grain;
-          pixels.set([base, base + 7, base + 12, 255], i);
+          const grain = ((x * 23 + y * 13 + x * y) % 15) - 7;
+          const base = 76 + grain;
+          pixels.set([base, base + 8, base + 15, 255], i);
+          const rv = 112 + (grain * 2);
+          rough.set([rv, rv, rv, 255], i);
+          norm.set([128 + bevelX, 128 + bevelY, 255, 255], i);
         }
       }
     }
@@ -147,9 +317,29 @@ function finishFloor(model) {
     tile.magFilter = THREE.LinearFilter;
     tile.anisotropy = 8;
     tile.needsUpdate = true;
+
+    const roughMap = new THREE.DataTexture(rough, size, size);
+    roughMap.wrapS = roughMap.wrapT = THREE.RepeatWrapping;
+    roughMap.generateMipmaps = true;
+    roughMap.minFilter = THREE.LinearMipmapLinearFilter;
+    roughMap.magFilter = THREE.LinearFilter;
+    roughMap.anisotropy = 8;
+    roughMap.needsUpdate = true;
+
+    const normalMap = new THREE.DataTexture(norm, size, size);
+    normalMap.wrapS = normalMap.wrapT = THREE.RepeatWrapping;
+    normalMap.generateMipmaps = true;
+    normalMap.minFilter = THREE.LinearMipmapLinearFilter;
+    normalMap.magFilter = THREE.LinearFilter;
+    normalMap.anisotropy = 8;
+    normalMap.needsUpdate = true;
+
     mesh.material.map = tile;
-    mesh.material.roughness = 0.56;
-    mesh.material.metalness = 0.08;
+    mesh.material.roughnessMap = roughMap;
+    mesh.material.normalMap = normalMap;
+    mesh.material.normalScale.set(0.35, 0.35);
+    mesh.material.roughness = 0.58;
+    mesh.material.metalness = 0.14;
     mesh.material.polygonOffset = true;
     mesh.material.polygonOffsetFactor = 2;
     mesh.material.polygonOffsetUnits = 2;
@@ -244,7 +434,9 @@ export async function loadKitchen() {
   ]);
   const {width_m: width, depth_m: depth, ceiling_height_m: ceiling} = manifest.room_shell;
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x19242c);
+  scene.background = new THREE.Color(0x162028);
+  scene.environment = makeStudioEnvironmentTexture();
+  scene.environmentIntensity = 0.85;
   const model = gltf.scene;
   scene.add(model);
   // The GLB already uses the manifest's glTF frame. Convert only incoming Z-up data.
@@ -257,8 +449,8 @@ export async function loadKitchen() {
   finishPbrMaterials(model);
   finishFloor(model);
   finishGlazing(model);
-  box(scene, matte(0x29333b), [width + 0.72, 0.28, depth + 0.72], [width / 2, -0.27, -depth / 2]).receiveShadow = true;
-  box(scene, matte(0x1e2931), [140, 0.1, 140], [width / 2, -0.46, -depth / 2]).receiveShadow = true;
+  box(scene, matte(0x2e3942), [width + 0.72, 0.28, depth + 0.72], [width / 2, -0.27, -depth / 2]).receiveShadow = true;
+  box(scene, matte(0x1b252d), [140, 0.1, 140], [width / 2, -0.46, -depth / 2]).receiveShadow = true;
   addLighting(scene, width, depth, ceiling);
   const wayfinding = makeWayfinding(metadata);
   scene.add(wayfinding.group);
@@ -267,22 +459,67 @@ export async function loadKitchen() {
   const rack = makeRollingRack(model);
   scene.add(rack.pivot);
 
-  const wetSpill = new THREE.Mesh(
-    new THREE.CircleGeometry(1.15, 28),
+  // Shimmering glossy wet puddle + 3D yellow/black wet-floor warning cones
+  const puddleSize = 128;
+  const puddleRgba = new Uint8Array(puddleSize * puddleSize * 4);
+  for (let y = 0; y < puddleSize; y++) {
+    for (let x = 0; x < puddleSize; x++) {
+      const nx = (x / (puddleSize - 1)) * 2 - 1;
+      const ny = (y / (puddleSize - 1)) * 2 - 1;
+      const ang = Math.atan2(ny, nx);
+      const wobble = 0.82 + 0.12 * Math.sin(ang * 3 + 0.7) + 0.06 * Math.cos(ang * 5 - 0.4);
+      const dist = Math.hypot(nx, ny) / wobble;
+      const alpha = dist < 0.7 ? 0.78 : dist < 1.0 ? 0.78 * (1 - (dist - 0.7) / 0.3) : 0;
+      const ripple = 0.5 + 0.5 * Math.sin(dist * 18 + Math.cos(ang * 4));
+      const idx = (y * puddleSize + x) * 4;
+      puddleRgba[idx] = Math.round(74 + 42 * ripple);
+      puddleRgba[idx + 1] = Math.round(182 + 48 * ripple);
+      puddleRgba[idx + 2] = Math.round(238 + 16 * ripple);
+      puddleRgba[idx + 3] = Math.round(alpha * 255);
+    }
+  }
+  const puddleTex = new THREE.DataTexture(puddleRgba, puddleSize, puddleSize);
+  puddleTex.colorSpace = THREE.SRGBColorSpace;
+  puddleTex.magFilter = THREE.LinearFilter;
+  puddleTex.minFilter = THREE.LinearFilter;
+  puddleTex.needsUpdate = true;
+
+  const wetSpill = new THREE.Group();
+  const wetMesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(2.4, 4.1),
     new THREE.MeshStandardMaterial({
-      color: 0x3988b8,
-      roughness: 0.08,
-      metalness: 0.2,
+      map: puddleTex,
+      roughness: 0.05,
+      metalness: 0.35,
       transparent: true,
-      opacity: 0.62,
+      depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -2,
     }),
   );
-  wetSpill.rotation.x = -Math.PI / 2;
-  wetSpill.scale.set(0.8, 1.85, 1);
-  wetSpill.position.set(7.362, 0.014, -8.8);
+  wetMesh.rotation.x = -Math.PI / 2;
+  wetMesh.position.set(7.362, 0.015, -8.8);
+  wetSpill.add(wetMesh);
+
+  // Two compact 3D high-visibility yellow wet-floor hazard cones framing the spill cleanly
+  const coneBodyMat = new THREE.MeshStandardMaterial({color: 0xf7b731, roughness: 0.38, metalness: 0.05});
+  const coneCollarMat = new THREE.MeshStandardMaterial({color: 0xf0f4f8, roughness: 0.3, emissive: 0x334155, emissiveIntensity: 0.2});
+  const coneBaseMat = matte(0x1f272d);
+  for (const [cx, cz] of [[6.42, -7.15], [8.28, -10.45]]) {
+    const cone = new THREE.Group();
+    cone.position.set(cx, 0, cz);
+    const base = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.03, 0.26), coneBaseMat);
+    base.position.y = 0.015;
+    base.castShadow = true;
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.115, 0.46, 12), coneBodyMat);
+    body.position.y = 0.25;
+    body.castShadow = true;
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.082, 0.09, 12), coneCollarMat);
+    collar.position.y = 0.29;
+    cone.add(base, body, collar);
+    wetSpill.add(cone);
+  }
   wetSpill.visible = false;
   scene.add(wetSpill);
 

@@ -124,6 +124,9 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
     .goals { display: grid; gap: 6px; }
     .goals select, .goals button { width: 100%; padding: 0 8px; font-size: 11px; }
     .goals button { background: #3c3023; border-color: #7e6341; color: #ffdbab; font-weight: 660; }
+    .scenario-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
+    .scenario-grid button { min-height: 29px; padding: 0 6px; font: 600 9.5px var(--mono); background: #19262e; }
+    .scenario-grid button[aria-pressed="true"] { border-color: var(--mint); background: #163029; color: var(--mint); }
     .hazards { display: grid; gap: 5px; }
     .hazards button {
       display: flex; align-items: center; justify-content: space-between; width: 100%; gap: 5px;
@@ -154,28 +157,36 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
     .overlay[hidden] { display: none !important; }
     #route-key { position: absolute; top: 62px; left: 12px; padding: 4px 8px; border-radius: 4px; background: #111b22d9; font: 9px var(--mono); color: #d8e6e4; pointer-events: none; }
     #route-key i { font-style: normal; margin-left: 5px; }
-    #focal-pin {
-      position: absolute; pointer-events: none; transform: translate(-50%, -100%);
-      background: #121d23f0; border: 1px solid var(--pin, var(--warm));
-      border-radius: 4px; padding: 2px 6px; font: 650 10px var(--mono); color: var(--pin, var(--warm));
+    #fleet-pins { position: absolute; inset: 0; pointer-events: none; z-index: 1; }
+    .pin-chip {
+      position: absolute; pointer-events: auto; transform: translate(-50%, -100%);
+      background: #0f181ee8; border: 1px solid var(--pin, var(--line));
+      border-radius: 5px; padding: 2px 6px; min-height: 20px; font: 620 9.5px var(--mono);
+      color: var(--pin, var(--ink)); white-space: nowrap; box-shadow: 0 4px 12px #0007;
     }
-    #focal-pin::after { content: ""; position: absolute; top: 100%; left: 50%; height: 8px; width: 1px; background: var(--pin, var(--warm)); }
+    .pin-chip[data-focal="true"] { background: #18272ff5; border-width: 1.5px; font-weight: 700; z-index: 2; }
+    .pin-chip:not([data-focal="true"]) { opacity: .82; }
+    .pin-chip::after { content: ""; position: absolute; top: 100%; left: 50%; height: 7px; width: 1px; background: var(--pin, var(--warm)); }
 
     @keyframes flowPulse {
-      0%, 100% { opacity: .45; transform: translateX(0); }
-      50% { opacity: 1; transform: translateX(2px); }
+      0%, 100% { opacity: .55; transform: translateX(0); }
+      50% { opacity: 1; transform: translateX(3px); }
     }
 
     /* Causal Closed-Loop Dock */
     .pipeline-dock {
       position: absolute; left: 12px; right: 12px; bottom: 10px; z-index: 2;
-      display: grid; grid-template-columns: 196px 14px 256px 14px minmax(360px, 1fr); gap: 4px;
+      display: grid; grid-template-columns: 188px 64px 242px 64px minmax(360px, 1fr); gap: 4px;
       align-items: end; pointer-events: none;
     }
     .pipe-link {
-      display: grid; place-items: center; align-self: center;
-      color: var(--mint); font: 700 13px var(--mono); text-shadow: 0 0 8px #5df2be99;
+      display: grid; place-items: center; align-self: center; gap: 2px;
+      color: var(--mint); font: 700 10px var(--mono); text-shadow: 0 0 8px #5df2be99;
       animation: flowPulse 1.1s ease-in-out infinite;
+    }
+    .pipe-tag {
+      background: #102421e8; border: 1px solid #2b6859; color: #9cf8dc;
+      border-radius: 4px; padding: 1px 4px; font: 600 8px var(--mono); white-space: nowrap;
     }
     .card {
       pointer-events: auto; background: var(--panel); border: 1px solid #3c545d;
@@ -210,9 +221,11 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
     .wm-stats span { color: var(--dim); display: block; }
     .wm-stats b { color: var(--ink); font-weight: 600; font-size: 10px; }
 
-    .telemetry-split { display: grid; grid-template-columns: 124px minmax(0, 1fr); gap: 9px; align-items: start; }
+    .telemetry-split { display: grid; grid-template-columns: 204px minmax(0, 1fr); gap: 10px; align-items: start; }
+    .dual-canvas-row { display: grid; grid-template-columns: 112px 86px; gap: 6px; }
     .lie-diagram-wrap { display: grid; gap: 3px; }
-    #lie-diagram-canvas { width: 124px; height: 124px; border: 1px solid #2b3c44; border-radius: 4px; background: #091115; display: block; }
+    #lie-diagram-canvas { width: 112px; height: 112px; border: 1px solid #2b3c44; border-radius: 4px; background: #091115; display: block; }
+    #friction-cone-canvas { width: 86px; height: 112px; border: 1px solid #2b3c44; border-radius: 4px; background: #091115; display: block; }
     .telemetry-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
     .telemetry-head h2 { margin: 0; font-size: 11.5px; }
     #mission { margin: 1px 0 5px; font-size: 9.5px; }
@@ -244,9 +257,9 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
     #notice { margin: 8px 0 0; color: var(--warm); font-size: 10px; line-height: 1.35; overflow-wrap: anywhere; }
 
     @media (max-width: 1180px) {
-      .pipeline-dock { grid-template-columns: 165px 10px 215px 10px minmax(260px, 1fr); }
+      .pipeline-dock { grid-template-columns: 158px 44px 206px 44px minmax(260px, 1fr); }
       .telemetry-split { grid-template-columns: 1fr; }
-      #lie-diagram-canvas { display: none; }
+      .dual-canvas-row { display: none; }
       .kpi-grid { grid-template-columns: repeat(2, 1fr); }
       .actuators-grid { grid-template-columns: 1fr; }
     }
@@ -308,6 +321,15 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
         </form>
       </section>
       <section>
+        <h2>Physics scenarios</h2>
+        <div class="scenario-grid" id="scenarios">
+          <button type="button" data-scenario="shift" aria-pressed="true">Shift Patrol</button>
+          <button type="button" data-scenario="squeeze" aria-pressed="false">Traffic Squeeze</button>
+          <button type="button" data-scenario="wet_skid" aria-pressed="false">Wet Skid</button>
+          <button type="button" data-scenario="blocked_aisle" aria-pressed="false">Blocked Aisle</button>
+        </div>
+      </section>
+      <section>
         <h2>Hazards & friction</h2>
         <div class="hazards">
           <button type="button" data-hazard="speedrack_aisle" aria-pressed="false" disabled>Speed rack in aisle <i class="switch" aria-hidden="true"></i></button>
@@ -331,7 +353,10 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
           <button id="track" type="button" aria-pressed="false" title="Follow Moving Robot Orbit (F)" disabled>Chase</button>
           <button id="inspect" type="button" aria-pressed="false" title="Close-up CAD & Actuator Inspect (C)" disabled>Inspect</button>
           <button id="eye-pov" type="button" aria-pressed="false" title="Ride Focal Robot Optical Eye (E)" disabled>Eye POV</button>
+          <button id="speed-scale" type="button" title="Cycle Time Speed: 1x / 0.25x / 2x (M)">1× Speed</button>
           <button id="pause-sim" type="button" aria-pressed="false" title="Pause / Resume Physics (Space)">Pause</button>
+          <button id="step-sim" type="button" title="Step Single Physics Frame (.)" hidden>+1 Tick</button>
+          <button id="reset-sim" type="button" title="Reset Kitchen Simulation (R)">Reset</button>
           <button id="guides" type="button" aria-pressed="true" title="Toggle Overlays (G)">Guides</button>
           <button id="hide-hud" type="button" aria-pressed="false" title="Toggle HUD (H)">Hide HUD</button>
         </div>
@@ -340,7 +365,7 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
         <span id="route-label">Eye frustum · BADAS 5-arc rollout · SE(3) twist · traction cone</span>
         <i style="color:#ff8f86">X</i><i style="color:#a6f3a8">Y</i><i style="color:#a9c9ff">Z</i>
       </div>
-      <div class="overlay" id="focal-pin" hidden></div>
+      <div class="overlay" id="fleet-pins"></div>
 
       <div class="pipeline-dock overlay" id="pipeline-dock">
         <section class="card monitor" id="monitor" aria-label="Onboard camera feed into BADAS">
@@ -360,7 +385,10 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
           </div>
         </section>
 
-        <div class="pipe-link" aria-hidden="true" title="RGB tensor streamed into BADAS world model">➔</div>
+        <div class="pipe-link" aria-hidden="true" title="256x256 RGB tensor streamed into BADAS world model">
+          <span class="pipe-tag">256² RGB</span>
+          <span>━━➔</span>
+        </div>
 
         <section class="card wm-panel" id="wm-panel" aria-label="BADAS world model internal state">
           <div class="card-head">
@@ -385,7 +413,10 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
           </div>
         </section>
 
-        <div class="pipe-link" aria-hidden="true" title="World model steering & speed residual maps to SE(3) target frame">➔</div>
+        <div class="pipe-link" aria-hidden="true" title="World model steering & speed residual warps SE(3) target frame">
+          <span class="pipe-tag" id="pipe-steer-tag">Δδ · v*</span>
+          <span>━━➔</span>
+        </div>
 
         <section class="card telemetry" id="telemetry" aria-label="SE(3) Lie control and frankensim actuators">
           <div class="telemetry-head">
@@ -394,14 +425,20 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
           </div>
           <p id="mission" class="muted">Awaiting robot poses</p>
           <div class="telemetry-split">
-            <div class="lie-diagram-wrap">
-              <span class="eyebrow">3. SE(3) gₑ</span>
-              <canvas id="lie-diagram-canvas" width="124" height="124" aria-label="SE(3) Lie algebra twist and target frame"></canvas>
+            <div class="dual-canvas-row">
+              <div class="lie-diagram-wrap">
+                <span class="eyebrow">3. SE(3) gₑ / g_ref</span>
+                <canvas id="lie-diagram-canvas" width="112" height="112" aria-label="SE(3) Lie algebra twist and BADAS-warped target frame"></canvas>
+              </div>
+              <div class="lie-diagram-wrap">
+                <span class="eyebrow">Coulomb Cone</span>
+                <canvas id="friction-cone-canvas" width="86" height="112" aria-label="Coulomb traction cone limit versus active force"></canvas>
+              </div>
             </div>
             <div>
               <dl class="kpi-grid">
                 <div><dt>Speed</dt><dd id="speed">—</dd></div>
-                <div><dt>WM Risk</dt><dd id="risk">—</dd></div>
+                <div><dt>Shield</dt><dd id="risk">—</dd></div>
                 <div><dt>Clearance</dt><dd id="clearance">—</dd></div>
                 <div><dt>||log(gₑ)||</dt><dd id="pose-error">—</dd></div>
               </dl>

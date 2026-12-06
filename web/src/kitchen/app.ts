@@ -28,6 +28,7 @@ const fmt = (value: number | undefined, digits: number, unit = '') =>
 const press = (button: HTMLElement, down: boolean) => button.setAttribute('aria-pressed', String(down));
 
 const hazardButtons = [...document.querySelectorAll<HTMLButtonElement>('[data-hazard]')];
+const scenarioButtons = [...document.querySelectorAll<HTMLButtonElement>('[data-scenario]')];
 const fpvCanvas = $('fpv-canvas') as HTMLCanvasElement;
 const fpvContext = fpvCanvas.getContext('2d', {alpha: false})!;
 const fpvImage = fpvContext.createImageData(FPV_SIZE, FPV_SIZE);
@@ -41,6 +42,8 @@ const wmSparkCanvas = $('wm-spark-canvas') as HTMLCanvasElement;
 const wmSparkCtx = wmSparkCanvas.getContext('2d')!;
 const lieDiagramCanvas = $('lie-diagram-canvas') as HTMLCanvasElement;
 const lieDiagramCtx = lieDiagramCanvas.getContext('2d')!;
+const frictionConeCanvas = $('friction-cone-canvas') as HTMLCanvasElement;
+const frictionConeCtx = frictionConeCanvas.getContext('2d')!;
 
 const rgb = new Uint8Array(FPV_SIZE * FPV_SIZE * 3);
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -74,9 +77,14 @@ let envPmrem: THREE.PMREMGenerator | null = null;
 let envTarget: THREE.WebGLRenderTarget | null = null;
 let failure: string | null = null;
 let viewMode: 'overview' | 'top' | 'track' | 'inspect' | 'eye' = 'overview';
+let activeScenario: 'shift' | 'squeeze' | 'wet_skid' | 'blocked_aisle' = 'shift';
+let timeScale: 0.25 | 1 | 2 = 1;
+let stepOnce = false;
 let simPaused = false;
 let userOrbiting = false;
 let prevFollowPos: THREE.Vector3 | null = null;
+let glideTargetPos: THREE.Vector3 | null = null;
+let glideTargetLook: THREE.Vector3 | null = null;
 let showGuides = true;
 let showHeatmap = true;
 let hideHud = false;
@@ -94,6 +102,7 @@ let nextFpv = 0;
 let nextHud = 0;
 let rosterSignature = '';
 let actuatorSignature = '';
+let pinSignature = '';
 const pixelRequests: Array<{resolve: (pixels: ImageData) => void; reject: (err: unknown) => void}> = [];
 
 const camera = new THREE.PerspectiveCamera(42, 1, 0.18, 88);
@@ -123,6 +132,8 @@ function report(promise: Promise<unknown>) {
 function setViewMode(mode: 'overview' | 'top' | 'track' | 'inspect' | 'eye') {
   viewMode = mode;
   prevFollowPos = null;
+  glideTargetPos = null;
+  glideTargetLook = null;
   press($('overview'), mode === 'overview');
   press($('top-plan'), mode === 'top');
   press($('track'), mode === 'track');
@@ -205,6 +216,10 @@ async function sendCommand(payload: Record<string, unknown>) {
     }
   } else if (payload.cmd === 'toggle_hazard') {
     controller.toggleHazard(payload.hazard as HazardKey, Boolean(payload.active));
+  } else if (payload.cmd === 'set_scenario') {
+    activeScenario = payload.scenario as typeof activeScenario;
+    controller.setScenario(activeScenario);
+    for (const b of scenarioButtons) press(b, b.dataset.scenario === activeScenario);
   } else if (payload.cmd === 'set_archetype') {
     controller.setRobotArchetype(String(payload.robot_id), String(payload.archetype_id));
     edgeModel.reset();
@@ -284,6 +299,10 @@ function toggleHazard(hazard: HazardKey, active = !state.hazards?.[hazard]) {
   return sendCommand({cmd: 'toggle_hazard', hazard, active});
 }
 
+function setScenario(scenario: 'shift' | 'squeeze' | 'wet_skid' | 'blocked_aisle') {
+  return sendCommand({cmd: 'set_scenario', scenario});
+}
+
 function getMainCanvasPixels(): Promise<ImageData> {
   if (!view || failure) return Promise.reject(new Error('The kitchen renderer is unavailable'));
   return new Promise((resolve, reject) => pixelRequests.push({resolve, reject}));
@@ -342,6 +361,7 @@ function getLatestWm() {
   getLatestWm,
   setGoal,
   toggleHazard,
+  setScenario,
   selectFocal,
   setArchetype,
   addRobot,
@@ -427,28 +447,47 @@ function drawLieDiagram(robot: RobotPacket | undefined) {
   lieDiagramCtx.arc(cx, cy, 4, 0, Math.PI * 2);
   lieDiagramCtx.fill();
 
-  // Compute local displacement to desired frame g_des in body coordinates
+  // Compute local displacement to raw waypoint g_des & BADAS-warped g_ref in body frame
   const p = robot.pose_blender_m;
+  const rawDes = robot.raw_subgoal_blender_m ?? robot.goal_pose_blender_m;
   const des = robot.desired_pose_blender_m ?? robot.goal_pose_blender_m;
-  const dxW = des.x - p.x;
-  const dyW = des.y - p.y;
   const cos = Math.cos(-p.yaw);
   const sin = Math.sin(-p.yaw);
-  const bx = cos * dxW - sin * dyW; // forward (+up in canvas)
-  const by = sin * dxW + cos * dyW; // left (+left in canvas)
-  const scale = 26;
-  const tx = Math.max(12, Math.min(w - 12, cx - by * scale));
-  const ty = Math.max(12, Math.min(h - 12, cy - bx * scale));
+  const toBodyCanvas = (wx: number, wy: number): [number, number] => {
+    const dxW = wx - p.x;
+    const dyW = wy - p.y;
+    const bx = cos * dxW - sin * dyW;
+    const by = sin * dxW + cos * dyW;
+    const scale = 24;
+    return [
+      Math.max(10, Math.min(w - 10, cx - by * scale)),
+      Math.max(10, Math.min(h - 10, cy - bx * scale)),
+    ];
+  };
+  const [rx, ry] = toBodyCanvas(rawDes.x, rawDes.y);
+  const [tx, ty] = toBodyCanvas(des.x, des.y);
 
-  // Desired target frame g_des + geodesic SE(3) pull curve
+  // Raw waypoint g_des (dashed slate-amber)
+  lieDiagramCtx.strokeStyle = '#9aa69d';
+  lieDiagramCtx.lineWidth = 1.2;
+  lieDiagramCtx.setLineDash([2, 3]);
+  lieDiagramCtx.beginPath();
+  lieDiagramCtx.moveTo(cx, cy);
+  lieDiagramCtx.lineTo(rx, ry);
+  lieDiagramCtx.stroke();
+  lieDiagramCtx.setLineDash([]);
+  lieDiagramCtx.fillStyle = '#9aa69d';
+  lieDiagramCtx.beginPath();
+  lieDiagramCtx.arc(rx, ry, 2.8, 0, Math.PI * 2);
+  lieDiagramCtx.fill();
+
+  // BADAS-warped SE(3) target frame g_ref + geodesic pull curve
   lieDiagramCtx.strokeStyle = '#f2c37f';
-  lieDiagramCtx.lineWidth = 1.6;
-  lieDiagramCtx.setLineDash([3, 3]);
+  lieDiagramCtx.lineWidth = 1.7;
   lieDiagramCtx.beginPath();
   lieDiagramCtx.moveTo(cx, cy);
   lieDiagramCtx.quadraticCurveTo(cx, (cy + ty) * 0.5, tx, ty);
   lieDiagramCtx.stroke();
-  lieDiagramCtx.setLineDash([]);
 
   lieDiagramCtx.fillStyle = '#f2c37f';
   lieDiagramCtx.beginPath();
@@ -458,8 +497,8 @@ function drawLieDiagram(robot: RobotPacket | undefined) {
   // Body twist command vector (vx, vy) after WM fusion + Cayley step
   const vx = robot.velocity.linear_mps[0];
   const vy = robot.velocity.linear_mps[1];
-  const wx = cx - vy * 48;
-  const wy = cy - vx * 48;
+  const wx = cx - vy * 44;
+  const wy = cy - vx * 44;
   lieDiagramCtx.strokeStyle = '#5df2be';
   lieDiagramCtx.lineWidth = 2.4;
   lieDiagramCtx.beginPath();
@@ -473,12 +512,78 @@ function drawLieDiagram(robot: RobotPacket | undefined) {
 
   // Labels
   lieDiagramCtx.fillStyle = '#8fa4ab';
-  lieDiagramCtx.font = '9px monospace';
-  lieDiagramCtx.fillText('g', cx + 6, cy + 4);
+  lieDiagramCtx.font = '8.5px monospace';
+  lieDiagramCtx.fillText('g', cx + 5, cy + 4);
   lieDiagramCtx.fillStyle = '#f2c37f';
-  lieDiagramCtx.fillText('g_des', Math.min(w - 30, tx + 5), Math.max(12, ty - 4));
+  lieDiagramCtx.fillText('g_ref', Math.min(w - 30, tx + 4), Math.max(11, ty - 4));
   lieDiagramCtx.fillStyle = '#5df2be';
-  lieDiagramCtx.fillText('ξ', 6, 14);
+  lieDiagramCtx.fillText('ξ', 5, 13);
+}
+
+function drawFrictionCone(robot: RobotPacket | undefined) {
+  const w = frictionConeCanvas.width;
+  const h = frictionConeCanvas.height;
+  frictionConeCtx.clearRect(0, 0, w, h);
+  const cx = w / 2;
+  const cy = h * 0.52;
+  const maxR = Math.min(w, h) * 0.4;
+
+  // Reference dry (µ=0.72) outer envelope ring
+  frictionConeCtx.strokeStyle = '#1f3138';
+  frictionConeCtx.lineWidth = 1;
+  frictionConeCtx.beginPath();
+  frictionConeCtx.arc(cx, cy, maxR, 0, Math.PI * 2);
+  frictionConeCtx.stroke();
+
+  if (!robot) return;
+
+  const mu = robot.mechanics.contact.mu_floor;
+  const coneR = Math.max(7, maxR * (mu / 0.72));
+  const slip = robot.mechanics.contact.slip_ratio;
+  const util = robot.mechanics.contact.friction_utilization;
+  const bumperN = robot.mechanics.contact.bumper_force_n;
+
+  // Active Coulomb boundary circle scaled by active floor µ
+  frictionConeCtx.fillStyle = slip > 0.02 ? 'rgba(255, 105, 93, 0.14)' : 'rgba(93, 242, 190, 0.08)';
+  frictionConeCtx.beginPath();
+  frictionConeCtx.arc(cx, cy, coneR, 0, Math.PI * 2);
+  frictionConeCtx.fill();
+  frictionConeCtx.strokeStyle = slip > 0.02 ? '#ff695d' : util > 0.78 ? '#f2c37f' : '#5df2be';
+  frictionConeCtx.lineWidth = 1.6;
+  frictionConeCtx.beginPath();
+  frictionConeCtx.arc(cx, cy, coneR, 0, Math.PI * 2);
+  frictionConeCtx.stroke();
+
+  // Realized tangential traction vector F_t = (fx, fy) inside cone
+  const lim = Math.max(1, robot.mechanics.contact.friction_cone_limit_n);
+  const fxN = (robot.mechanics.contact.traction_fx_n ?? robot.mechanics.contact.traction_force_n) / lim;
+  const fyN = (robot.mechanics.contact.traction_fy_n ?? 0) / lim;
+  const mag = Math.hypot(fxN, fyN);
+  const clampScale = mag > 1 ? 1 / mag : 1;
+  const px = cx - fyN * clampScale * coneR;
+  const py = cy - fxN * clampScale * coneR;
+
+  frictionConeCtx.strokeStyle = slip > 0.02 ? '#ff695d' : '#f2c37f';
+  frictionConeCtx.lineWidth = 2;
+  frictionConeCtx.beginPath();
+  frictionConeCtx.moveTo(cx, cy);
+  frictionConeCtx.lineTo(px, py);
+  frictionConeCtx.stroke();
+
+  frictionConeCtx.fillStyle = slip > 0.02 ? '#ff695d' : '#eef1e9';
+  frictionConeCtx.beginPath();
+  frictionConeCtx.arc(px, py, 3.2, 0, Math.PI * 2);
+  frictionConeCtx.fill();
+
+  frictionConeCtx.font = '8.5px monospace';
+  frictionConeCtx.fillStyle = bumperN > 6 ? '#ff695d' : slip > 0.02 ? '#f2c37f' : '#9eb1b8';
+  frictionConeCtx.textAlign = 'center';
+  frictionConeCtx.fillText(
+    bumperN > 6 ? `HIT ${bumperN.toFixed(0)}N` : slip > 0.02 ? `SLIP ${(slip * 100).toFixed(0)}%` : `µ=${mu.toFixed(2)}`,
+    cx,
+    h - 6,
+  );
+  frictionConeCtx.textAlign = 'left';
 }
 
 function drawWmVisualizers(pred: WmPrediction | null) {
@@ -651,14 +756,22 @@ function updateHud(now: number) {
   const destination = robot?.goal_waypoint ?? (robot?.goal_pos_m ? 'custom target' : null);
   text('mission', destination ? `Patrol → ${pretty(destination)} · ${robot?.motion_class ?? ''}` : 'Awaiting poses');
   text('speed', fmt(robot?.velocity?.speed_mps, 2, ' m/s'));
-  text(
-    'risk',
-    fmt(
-      Number.isFinite(robot?.wm_fusion?.collision_risk) ? robot!.wm_fusion.collision_risk * 100 : undefined,
-      0,
-      '%',
-    ),
-  );
+  const bumperN = robot?.mechanics?.contact?.bumper_force_n ?? 0;
+  const slipNow = robot?.mechanics?.contact?.slip_ratio ?? 0;
+  const shieldEl = $('risk');
+  if (bumperN > 6) {
+    shieldEl.textContent = `HIT ${bumperN.toFixed(0)}N`;
+    shieldEl.style.color = '#ff695d';
+  } else if (slipNow > 0.03) {
+    shieldEl.textContent = `SKID ${(slipNow * 100).toFixed(0)}%`;
+    shieldEl.style.color = '#f2c37f';
+  } else if (robot?.wm_fusion?.shield_active) {
+    shieldEl.textContent = `GUARD ${(robot.wm_fusion.speed_scale * 100).toFixed(0)}%`;
+    shieldEl.style.color = '#f2c37f';
+  } else {
+    shieldEl.textContent = 'CLEAR';
+    shieldEl.style.color = '#5df2be';
+  }
   text('clearance', fmt(robot?.wm_fusion?.min_clearance_m, 2, ' m'));
   text('pose-error', fmt(robot?.lie_control?.log_error_norm, 2));
 
@@ -666,8 +779,10 @@ function updateHud(now: number) {
   text('wm-risk-pct', wm ? `${(wm.collision_risk * 100).toFixed(0)}%` : '—');
   text('wm-steer-bias', wm ? `${(wm.steering_rad >= 0 ? '+' : '') + wm.steering_rad.toFixed(2)} rad` : '—');
   text('wm-latent-norm', wm ? `${wm.latent_norm.toFixed(2)} / ${wm.latent_delta.toFixed(2)}` : '—');
+  text('pipe-steer-tag', wm ? `Δδ ${(wm.steering_rad >= 0 ? '+' : '') + wm.steering_rad.toFixed(2)}` : 'Δδ · v*');
 
   drawLieDiagram(robot);
+  drawFrictionCone(robot);
 
   if (robot) {
     // Show angular displacement budget sqrt(CAYLEY_BOUND_SQUARED) = 0.20 rad so bar is legible!
@@ -742,20 +857,30 @@ function showOverview() {
   const center = new THREE.Vector3(width_m / 2, 0.25, -depth_m / 2 + 2.2);
   const offset = new THREE.Vector3(9.6, 18.8, 15.2);
   if ($('viewport').clientWidth < $('viewport').clientHeight) offset.multiplyScalar(1.22);
-  camera.position.copy(center).add(offset);
-  camera.lookAt(center);
-  controls?.target.copy(center);
-  controls?.update();
+  const dest = center.clone().add(offset);
+  if (reducedMotion.matches || !controls) {
+    camera.position.copy(dest);
+    controls?.target.copy(center);
+    controls?.update();
+  } else {
+    glideTargetPos = dest;
+    glideTargetLook = center;
+  }
 }
 
 function showTopPlan() {
   setViewMode('top');
   const {width_m, depth_m} = kitchen.manifest.room_shell;
   const center = new THREE.Vector3(width_m / 2, 0, -depth_m / 2 + 1.8);
-  camera.position.set(width_m / 2, 26.5, -depth_m / 2 + 3.4);
-  camera.lookAt(center);
-  controls?.target.copy(center);
-  controls?.update();
+  const dest = new THREE.Vector3(width_m / 2, 26.5, -depth_m / 2 + 3.4);
+  if (reducedMotion.matches || !controls) {
+    camera.position.copy(dest);
+    controls?.target.copy(center);
+    controls?.update();
+  } else {
+    glideTargetPos = dest;
+    glideTargetLook = center;
+  }
 }
 
 /** Check if a world coordinate (Three Y-up -> Blender Z-up) is inside a wall or tall appliance AABB. */
@@ -783,11 +908,18 @@ function findClearCameraAroundRobot(r: RobotPacket, targetH: number, dist: numbe
     const cx = p.x - Math.cos(yawBack) * dist;
     const cy = p.y - Math.sin(yawBack) * dist;
     const cz = targetH + height;
-    // Verify both endpoint AND midpoint along sightline are unblocked
-    const mx = 0.5 * (p.x + cx);
-    const my = 0.5 * (p.y + cy);
-    const mz = 0.5 * (targetH + cz);
-    if (!isPointBlockedByFixture(cx, cy, cz) && !isPointBlockedByFixture(mx, my, mz)) {
+    // Check endpoint and two intermediate sightline points for clear line of sight
+    const mx1 = 0.35 * p.x + 0.65 * cx;
+    const my1 = 0.35 * p.y + 0.65 * cy;
+    const mz1 = 0.35 * targetH + 0.65 * cz;
+    const mx2 = 0.68 * p.x + 0.32 * cx;
+    const my2 = 0.68 * p.y + 0.32 * cy;
+    const mz2 = 0.68 * targetH + 0.32 * cz;
+    if (
+      !isPointBlockedByFixture(cx, cy, cz) &&
+      !isPointBlockedByFixture(mx1, my1, mz1) &&
+      !isPointBlockedByFixture(mx2, my2, mz2)
+    ) {
       return new THREE.Vector3(cx, cz, -cy);
     }
   }
@@ -804,16 +936,31 @@ function enterFollowPreset(mode: 'track' | 'inspect') {
   const dist = mode === 'inspect' ? Math.max(1.65, heightM * 1.75) : Math.max(2.45, heightM * 2.2);
   const h = mode === 'inspect' ? Math.max(0.55, heightM * 0.45) : Math.max(1.35, heightM * 0.95);
   const vantage = findClearCameraAroundRobot(r, targetH, dist, h);
-  controls.target.set(vis.container.position.x, targetH, vis.container.position.z);
-  camera.position.copy(vantage);
+  const look = new THREE.Vector3(vis.container.position.x, targetH, vis.container.position.z);
   prevFollowPos = vis.container.position.clone();
-  controls.update();
+  if (reducedMotion.matches) {
+    controls.target.copy(look);
+    camera.position.copy(vantage);
+    controls.update();
+  } else {
+    glideTargetPos = vantage;
+    glideTargetLook = look;
+  }
 }
 
 function updateActiveCamera(dt: number) {
   if (viewMode === 'eye') {
     cadFleet?.readEyeCamera(focal, camera.position, camera.quaternion);
     return;
+  }
+  if (glideTargetPos && glideTargetLook && controls) {
+    const k = 1 - Math.exp(-8.5 * Math.max(0.008, dt));
+    camera.position.lerp(glideTargetPos, k);
+    controls.target.lerp(glideTargetLook, k);
+    if (camera.position.distanceTo(glideTargetPos) < 0.04 && controls.target.distanceTo(glideTargetLook) < 0.03) {
+      glideTargetPos = null;
+      glideTargetLook = null;
+    }
   }
   if ((viewMode !== 'track' && viewMode !== 'inspect') || !controls || !cadFleet) return;
   const vis = cadFleet.visuals.get(focal);
@@ -825,7 +972,6 @@ function updateActiveCamera(dt: number) {
   const curPos = vis.container.position;
   if (!prevFollowPos) prevFollowPos = curPos.clone();
 
-  // Translate BOTH OrbitControls target and camera smoothly with robot motion -> user can drag/zoom freely at any angle!
   const stepX = curPos.x - prevFollowPos.x;
   const stepZ = curPos.z - prevFollowPos.z;
   controls.target.x += stepX;
@@ -833,10 +979,15 @@ function updateActiveCamera(dt: number) {
   controls.target.y += (targetH - controls.target.y) * Math.min(1, 7 * dt);
   camera.position.x += stepX;
   camera.position.z += stepZ;
+  if (glideTargetPos && glideTargetLook) {
+    glideTargetPos.x += stepX;
+    glideTargetPos.z += stepZ;
+    glideTargetLook.x += stepX;
+    glideTargetLook.z += stepZ;
+  }
   prevFollowPos.copy(curPos);
 
-  // If current orbit angle walks behind a tall fixture/wall, softly swing/lift camera to maintain clear line of sight
-  if (!userOrbiting) {
+  if (!userOrbiting && !glideTargetPos) {
     const camBx = camera.position.x;
     const camBy = -camera.position.z;
     const camBz = camera.position.y;
@@ -847,26 +998,65 @@ function updateActiveCamera(dt: number) {
       const dist = viewMode === 'inspect' ? Math.max(1.65, heightM * 1.75) : Math.max(2.45, heightM * 2.2);
       const h = viewMode === 'inspect' ? Math.max(0.55, heightM * 0.45) : Math.max(1.35, heightM * 0.95);
       const safe = findClearCameraAroundRobot(r, targetH, dist, h);
-      camera.position.lerp(safe, 1 - Math.exp(-5 * dt));
+      camera.position.lerp(safe, 1 - Math.exp(-5.5 * dt));
     }
   }
 }
 
-function placePin() {
-  const pin = $('focal-pin');
-  const pos = new THREE.Vector3();
-  const visible = viewMode !== 'eye' && Boolean(cadFleet?.labelAnchor(focal, pos));
-  pin.hidden = hideHud || !showGuides || !visible;
-  if (pin.hidden) return;
-  projection.copy(pos).project(camera);
-  pin.hidden = Math.abs(projection.x) > 0.94 || Math.abs(projection.y) > 0.85 || Math.abs(projection.z) > 1;
-  if (pin.hidden) return;
+function placePins() {
+  const host = $('fleet-pins');
+  const show = !hideHud && showGuides && viewMode !== 'eye' && Boolean(cadFleet);
+  host.hidden = !show;
+  if (!show || !cadFleet) return;
+
+  const sig = state.robots.map((r) => `${r.id}:${r.short}`).join('|');
+  if (sig !== pinSignature) {
+    pinSignature = sig;
+    host.innerHTML = '';
+    for (const r of state.robots) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pin-chip';
+      btn.dataset.pinRobot = r.id;
+      btn.style.setProperty('--pin', r.color ?? '#f2c37f');
+      btn.addEventListener('click', () => void report(selectFocal(r.id)));
+      btn.addEventListener('dblclick', () => {
+        void selectFocal(r.id)
+          .then(() => enterFollowPreset('inspect'))
+          .catch((error: Error) => announce(error.message));
+      });
+      host.append(btn);
+    }
+  }
+
   const {clientWidth, clientHeight} = $('viewport');
-  pin.style.left = `${((projection.x + 1) * clientWidth) / 2}px`;
-  pin.style.top = `${((1 - projection.y) * clientHeight) / 2}px`;
-  const r = state.robots.find((entry) => entry.id === focal);
-  pin.style.setProperty('--pin', r?.color ?? '#f2c37f');
-  text('focal-pin', r ? `${r.short} · ${r.label}` : focal);
+  const pos = new THREE.Vector3();
+  for (const r of state.robots) {
+    const chip = host.querySelector<HTMLButtonElement>(`[data-pin-robot="${r.id}"]`);
+    if (!chip) continue;
+    const isFocal = r.id === focal;
+    if (viewMode === 'inspect' && !isFocal) {
+      chip.hidden = true;
+      continue;
+    }
+    const ok = cadFleet.labelAnchor(r.id, pos);
+    if (!ok) {
+      chip.hidden = true;
+      continue;
+    }
+    projection.copy(pos).project(camera);
+    const offscreen = Math.abs(projection.x) > 0.94 || Math.abs(projection.y) > 0.86 || Math.abs(projection.z) > 1;
+    chip.hidden = offscreen;
+    if (offscreen) continue;
+    chip.style.left = `${((projection.x + 1) * clientWidth) / 2}px`;
+    chip.style.top = `${((1 - projection.y) * clientHeight) / 2}px`;
+    chip.dataset.focal = String(isFocal);
+    const hit = r.mechanics.contact.bumper_force_n > 6;
+    const slip = r.mechanics.contact.slip_ratio > 0.03;
+    chip.textContent = isFocal
+      ? `${r.short} · ${r.label}${hit ? ' [HIT]' : slip ? ' [SLIP]' : ''}`
+      : `${r.short} ${r.velocity.speed_mps.toFixed(2)}`;
+  }
 }
 
 function finishPixelRequests() {
@@ -921,6 +1111,14 @@ function bindViewportSelection(canvas: HTMLElement) {
       void report(selectFocal(clickedRobot));
     }
   });
+  canvas.addEventListener('dblclick', (e) => {
+    const clickedRobot = raycastRobotAt(e.clientX, e.clientY);
+    if (clickedRobot) {
+      void selectFocal(clickedRobot)
+        .then(() => enterFollowPreset('inspect'))
+        .catch((error: Error) => announce(error.message));
+    }
+  });
 }
 
 function configureView() {
@@ -932,7 +1130,11 @@ function configureView() {
   controls.minDistance = 1.1;
   controls.maxDistance = 58;
   controls.target.set(kitchen.manifest.room_shell.width_m / 2, 0.25, -kitchen.manifest.room_shell.depth_m / 2 + 2.2);
-  controls.addEventListener('start', () => { userOrbiting = true; });
+  controls.addEventListener('start', () => {
+    userOrbiting = true;
+    glideTargetPos = null;
+    glideTargetLook = null;
+  });
   controls.addEventListener('end', () => { userOrbiting = false; });
   controls.update();
 
@@ -980,8 +1182,10 @@ async function renderFrame(now: number) {
       view.resize();
       needsResize = false;
     }
-    if (!remoteLive && controller && !simPaused) {
-      state = controller.step(dt, {
+    if (!remoteLive && controller && (!simPaused || stepOnce)) {
+      const simDt = (stepOnce ? 1 / 30 : dt * timeScale);
+      stepOnce = false;
+      state = controller.step(simDt, {
         collision_risk: wm?.collision_risk ?? 0.05,
         steering_rad: wm?.steering_rad ?? 0,
         accel_mps2: wm?.accel_mps2 ?? 0,
@@ -995,12 +1199,12 @@ async function renderFrame(now: number) {
     }
 
     cadFleet?.sync(state.robots, focal, wm, showGuides, viewMode === 'eye');
-    kitchen.updateHazards(state, reducedMotion.matches ? 1 : dt);
+    kitchen.updateHazards(state, reducedMotion.matches ? 1 : dt * timeScale);
     updateActiveCamera(dt);
     if (controls?.enabled) controls.update();
     await view.render();
     finishPixelRequests();
-    placePin();
+    placePins();
     if (!fpvReadPending && now >= nextFpv && cadFleet?.visuals.has(focal) && now - receivedAt < 2000) {
       nextFpv = now + FPV_INTERVAL_MS;
       await captureOnboard(focal);
@@ -1049,6 +1253,12 @@ $('fpv-heatmap-toggle').addEventListener('click', () => {
 for (const button of hazardButtons) {
   button.addEventListener('click', () => report(toggleHazard(button.dataset.hazard as HazardKey)));
 }
+for (const button of scenarioButtons) {
+  button.addEventListener('click', () => {
+    const s = button.dataset.scenario as 'shift' | 'squeeze' | 'wet_skid' | 'blocked_aisle';
+    void report(setScenario(s));
+  });
+}
 $('overview').addEventListener('click', () => {
   if (controls) showOverview();
 });
@@ -1062,10 +1272,23 @@ $('eye-pov').addEventListener('click', () => {
   setViewMode('eye');
   updateActiveCamera(1);
 });
+$('speed-scale').addEventListener('click', () => {
+  timeScale = timeScale === 1 ? 0.25 : timeScale === 0.25 ? 2 : 1;
+  text('speed-scale', `${timeScale}× Speed`);
+});
 $('pause-sim').addEventListener('click', () => {
   simPaused = !simPaused;
   press($('pause-sim'), simPaused);
   text('pause-sim', simPaused ? 'Resume' : 'Pause');
+  $('step-sim').hidden = !simPaused;
+});
+$('step-sim').addEventListener('click', () => {
+  if (simPaused) stepOnce = true;
+});
+$('reset-sim').addEventListener('click', () => {
+  activeScenario = 'shift';
+  for (const b of scenarioButtons) press(b, b.dataset.scenario === 'shift');
+  void report(sendCommand({cmd: 'reset'}));
 });
 window.addEventListener('keydown', (e) => {
   if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
@@ -1075,6 +1298,9 @@ window.addEventListener('keydown', (e) => {
   else if (k === 'f') enterFollowPreset('track');
   else if (k === 'c') enterFollowPreset('inspect');
   else if (k === 'e') $('eye-pov').click();
+  else if (k === 'm') $('speed-scale').click();
+  else if (k === '.') $('step-sim').click();
+  else if (k === 'r') $('reset-sim').click();
   else if (k === 'g') $('guides').click();
   else if (k === 'h') $('hide-hud').click();
   else if (e.code === 'Space') { e.preventDefault(); $('pause-sim').click(); }

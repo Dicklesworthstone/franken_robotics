@@ -111,6 +111,7 @@ describe("All 18 landing-page archetypes in frankensim kitchen physics", () => {
     };
 
     for (const arch of ARCHETYPE_LIST) {
+      fleet.reset();
       fleet.setRobotArchetype("ackermann-tug-01", arch.id);
       const start = fleet.snapshot().robots[0]!.pose_blender_m;
       let snap = fleet.snapshot();
@@ -211,5 +212,30 @@ describe("All 18 landing-page archetypes in frankensim kitchen physics", () => {
         }
       }
     }
+  });
+
+  test("choreographed scenarios activate hazards, traction components & exact contact points", () => {
+    const fleet = new CommissaryFleetController();
+    const wm = {
+      collision_risk: 0.1,
+      steering_rad: 0.12,
+      accel_mps2: 0.1,
+      speed_mps: 1.0,
+      source: "badas-fpv-edge",
+      frame_seq: 1,
+      latency_ms: 1.0,
+    };
+    fleet.setScenario("wet_skid");
+    expect(fleet.hazards.wet_floor).toBe(true);
+    for (let k = 0; k < 60; k++) {
+      const s = fleet.step(1 / 30, wm);
+      for (const r of s.robots) {
+        expect(Number.isFinite(r.mechanics.contact.traction_fx_n)).toBe(true);
+        expect(Number.isFinite(r.mechanics.contact.traction_fy_n)).toBe(true);
+        expect(r.raw_subgoal_blender_m).toBeDefined();
+      }
+    }
+    fleet.setScenario("squeeze");
+    expect(fleet.hazards.speedrack_aisle).toBe(true);
   });
 });

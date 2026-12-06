@@ -718,7 +718,7 @@ and `group_provenance_attested` remain false. The measurements are observations;
 held-out re-probing, lawful-target calibration and causal-use verdicts remain
 separate work.
 
-### Analyze captured, fitted LEACE campaigns
+### Analyze captured, fitted intervention campaigns
 
 `nexar_wm_analysis.py` completes the capture → fit → campaign → effect-analysis
 path without running the checkpoint again. It authenticates the three reports,
@@ -740,9 +740,11 @@ Use the enclosing machine envelope described below. `--alpha` selects one
 already measured dose. `--effect-floor` is required: supply the positive floor
 chosen for the experiment in normalized effect units; the example value is not
 a universal tolerance. The command records these analysis choices but cannot
-attest that they were chosen before seeing results. It currently accepts LEACE
-bundles with at least one fitted random arm. Interchange needs separate lawful
-targets and treatment of shared donor groups.
+attest that they were chosen before seeing results. It accepts LEACE and
+interchange bundles with at least one fitted random arm. Interchange requires
+explicit activation tolerances and accounts for shared source recordings as
+described below. Calibrated physical doses and lawful-target slopes remain
+separate work.
 
 For each head, the normalization denominator is the population trace covariance
 of its **training** predictions: the mean squared Euclidean distance from the
@@ -809,6 +811,98 @@ activation checks, off-manifold diagnostics and readout retention with optional
 edited-training refits are available as steps below. Nuisance controls, lawful
 interchange, a complete self-repair assessment and a frozen complete protocol
 are still needed for the full UWM-08 conclusion.
+
+#### Analyze source-anchored interchange effects
+
+An interchange replaces the selected concept's representation with the source
+window's representation. The same analysis command now accepts a bundle fitted
+with `--method interchange` and the resulting fitted campaign. Both endpoints
+must be windows in the original capture's held-out partition. A case manifest
+uses the existing source fields:
+
+```json
+{
+  "schema": "frob.wm.intervention-cases/1",
+  "cases": [{
+    "name": "pair-01",
+    "group_id": "heldout_base_01",
+    "frames_npy": "base.npy",
+    "source_group_id": "heldout_source_01",
+    "source_frames_npy": "source.npy"
+  }]
+}
+```
+
+For an already captured dataset and prepared case manifest, the complete
+factor-to-analysis path is:
+
+```sh
+python3 scripts/workers/nexar_wm_fit.py \
+  --manifest /tmp/checkpoint-capture/fit-inputs.json --method interchange \
+  --ridge-alpha 0.000001 --random-controls 16 --seed 42 \
+  --mark private:partner --out-dir /tmp/interchange-factors
+
+python3 scripts/workers/nexar_wm_interventions.py \
+  --model-dir /path/to/admitted-checkpoint \
+  --fit-bundle /tmp/interchange-factors/fit.json \
+  --cases /path/to/interchange-cases.json --alphas 0,0.25,0.5,0.75,1 \
+  --seed 42 --mark private:partner --out-dir /tmp/interchange-campaign
+
+python3 scripts/workers/nexar_wm_analysis.py \
+  --capture /tmp/checkpoint-capture/capture.json \
+  --fit-bundle /tmp/interchange-factors/fit.json \
+  --campaign /tmp/interchange-campaign/report.json \
+  --alpha 0.5 --effect-floor 1e-8 --pairing-unit group \
+  --activation-atol 0.000001 --activation-rtol 0.000001 \
+  --mark private:partner --out-dir /tmp/interchange-analysis-half
+```
+
+Run each command inside the machine envelope. The forward seed and device
+must match the natural capture. Choose tolerances for the actual checkpoint;
+the example values are not universal tolerances. Each analysis selects one
+already measured dose, so other doses use distinct output directories.
+
+For every case, the analyzer binds base and source frame bytes and group labels
+to unique captured held-out rows. It checks that the retained source activation
+exactly reproduces the captured source and that the edit anchor is that source
+tensor. It then checks actual primary and random edited activations against
+the source-anchored affine operation, including zero-edit and self-anchor
+controls. Retained base and source prediction heads must also reproduce their
+captured predictions. A repeated base with a different source remains a
+distinct observation; it is not collapsed into one edited row.
+
+**Shared donors change the inference unit.** Each declared recording group is
+a graph vertex; each base/source pair connects its two groups. Shared bases,
+shared donors, role swaps and transitive connections all join the same
+component. In group mode, the estimator averages floored effects within each
+component and gives every component equal weight. Ten disjoint components are
+needed for paired bounds. Twelve cases using one donor are one component and
+produce descriptive effects with unavailable bounds. Clip mode also withholds
+bounds when components repeat. The A/A comparison uses the same grouping.
+`interchange_pairing` records the components and their membership; individual
+cases include both capture-row identities and their inference component.
+Distinct declared components do not prove independent recordings.
+
+`interchange_doses` reports **uncalibrated fitted readouts** of the base, source
+and observed edited representations for every arm. The primary interpolation
+target is `base + alpha * (source - base)`; its residual is reported beside the
+observed value. Scalar and joint concepts are supported. Training-label ranges
+are descriptive context. No physical-unit calibration, speed-floor admission,
+within-scene pairing, lawful slope or causal-use verdict is inferred from these
+readouts.
+
+Optional manifold diagnostics work with interchange. The common subset still
+requires every matched arm to be in domain, and its comparisons preserve the
+**full campaign's** components: dropping an intermediate connecting case must
+not create new independent units. Source tensors, source frames, prediction
+arrays and inherited private/licence marks all participate in the existing
+input budgets and final byte/report/lineage rechecks.
+
+The reusable `interchange_group_components` and `compare_interchange_effects`
+APIs live in `nexar_wm_effects.py`. The latter accepts `case_indices` for a
+filtered subset while keeping the original endpoint lists and dependency graph.
+Erasure re-probes, token-erasure checks and edited-training readout refits remain
+LEACE-specific and are rejected for interchange campaigns.
 
 #### Refit and score probes after erasure
 

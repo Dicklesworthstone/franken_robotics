@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Analyze held-out LEACE effects from authenticated capture/fit/campaign files.
+"""Analyze held-out intervention effects from authenticated campaign files.
 
 This offline stage recomputes changes from retained prediction arrays, using
 only captured training rows for head variance. Group labels and model identity
@@ -22,7 +22,10 @@ import numpy as np
 try:
     from .nexar_wm_activation import ActivationError, collect_activation_data
     from .nexar_wm_client import ClientError, _npy_metadata, _open_regular, _snapshot, hash_bytes
-    from .nexar_wm_effects import EffectError, compare_effects, normalized_head_effects, train_head_variance
+    from .nexar_wm_effects import (
+        EffectError, compare_effects, compare_interchange_effects,
+        interchange_group_components, normalized_head_effects, train_head_variance,
+    )
     from .nexar_wm_factors import MAX_ARRAY_BYTES
     from .nexar_wm_fit import FitError, _manifest as _fit_manifest
     from .nexar_wm_fitted import FittedBundle, _document, _group
@@ -38,7 +41,10 @@ try:
 except ImportError:
     from nexar_wm_activation import ActivationError, collect_activation_data
     from nexar_wm_client import ClientError, _npy_metadata, _open_regular, _snapshot, hash_bytes
-    from nexar_wm_effects import EffectError, compare_effects, normalized_head_effects, train_head_variance
+    from nexar_wm_effects import (
+        EffectError, compare_effects, compare_interchange_effects,
+        interchange_group_components, normalized_head_effects, train_head_variance,
+    )
     from nexar_wm_factors import MAX_ARRAY_BYTES
     from nexar_wm_fit import FitError, _manifest as _fit_manifest
     from nexar_wm_fitted import FittedBundle, _document, _group
@@ -253,8 +259,10 @@ def _same_identity(left, right, label):
 
 def _bind(captured, fitted, campaign, alpha, *, split_role="heldout"):
     capture, fit, run = captured.document, fitted.document, campaign.document
-    if fitted.method != "leace":
-        raise AnalysisError("effect analysis currently requires a LEACE fitted campaign")
+    if fitted.method not in ("leace", "interchange"):
+        raise AnalysisError("effect analysis requires a supported fitted intervention")
+    if split_role == "train" and fitted.method != "leace":
+        raise AnalysisError("edited training campaigns require a LEACE fitted intervention")
     if not fitted.controls:
         raise AnalysisError("effect analysis requires fitted random controls")
     if run.get("configuration", {}).get("split_role", "heldout") != split_role:
@@ -318,6 +326,9 @@ def _cases(captured, campaign, fitted, *, require_unique_capture_row=False, spli
         raise AnalysisError("analysis split role must be heldout or train")
     if campaign.document.get("configuration", {}).get("split_role", "heldout") != split_role:
         raise AnalysisError("case selection differs from the campaign split role")
+    interchange = fitted.method == "interchange"
+    if interchange and split_role != "heldout":
+        raise AnalysisError("interchange analysis requires heldout base and source rows")
     rows = captured.document.get("rows")
     if not isinstance(rows, list) or not 1 <= len(rows) <= 256 or len(rows) != len(fitted.split["row_groups"]):
         raise AnalysisError("capture rows disagree with the fitted split")
@@ -338,6 +349,24 @@ def _cases(captured, campaign, fitted, *, require_unique_capture_row=False, spli
     cases = campaign.document.get("cases")
     if not isinstance(cases, list) or not 1 <= len(cases) <= MAX_CASES:
         raise AnalysisError("invalid analysis campaign case count")
+
+    def capture_row(value, group):
+        frame = campaign.reference(value)
+        digest = frame["blake3"]
+        matches = eligible.get((group, digest), [])
+        if digest in other_digests:
+            raise AnalysisError("campaign frame bytes also occur in the opposite captured partition")
+        if not matches:
+            raise AnalysisError("campaign frame and group are absent from the selected captured partition")
+        if (require_unique_capture_row or interchange) and len(matches) != 1:
+            raise AnalysisError("activation diagnostics have ambiguous captured rows for the same frame and group")
+        if len(digest_groups[digest]) != 1:
+            raise AnalysisError("identical captured frame bytes have different declared groups")
+        campaign.read(frame)
+        index = matches[0]
+        captured.read(rows[index]["frames"])
+        return index
+
     selected, names = [], set()
     for case in cases:
         if not isinstance(case, dict):
@@ -346,23 +375,19 @@ def _cases(captured, campaign, fitted, *, require_unique_capture_row=False, spli
         if name.casefold() in names:
             raise AnalysisError("duplicate campaign case name")
         names.add(name.casefold())
-        if case.get("source") is not None or "source_group_id" in case:
+        inputs = case.get("inputs", {})
+        if not isinstance(inputs, dict):
+            raise AnalysisError("campaign case inputs are missing")
+        if not interchange and (case.get("source") is not None or "source_group_id" in case or "source_frames" in inputs):
             raise AnalysisError("LEACE analysis cannot use interchange sources")
-        frame = campaign.reference(case.get("inputs", {}).get("frames"))
-        digest = frame["blake3"]
-        matches = eligible.get((group, digest), [])
-        if digest in other_digests:
-            raise AnalysisError("campaign frame bytes also occur in the opposite captured partition")
-        if not matches:
-            raise AnalysisError("campaign frame and group are absent from the selected captured partition")
-        if require_unique_capture_row and len(matches) != 1:
-            raise AnalysisError("activation diagnostics have ambiguous captured rows for the same frame and group")
-        if len(digest_groups[digest]) != 1:
-            raise AnalysisError("identical captured frame bytes have different declared groups")
-        campaign.read(frame)
-        index = matches[0]
-        captured.read(rows[index]["frames"])
-        selected.append({"name": name, "group_id": group, "capture_row": index})
+        picked = {"name": name, "group_id": group, "capture_row": capture_row(inputs.get("frames"), group)}
+        if interchange:
+            if not isinstance(case.get("source"), dict):
+                raise AnalysisError("interchange case requires a retained source inference")
+            source_group = _group(case.get("source_group_id"))
+            picked.update(source_group_id=source_group,
+                          source_capture_row=capture_row(inputs.get("source_frames"), source_group))
+        selected.append(picked)
     return rows, cases, selected
 
 
@@ -399,7 +424,12 @@ def _campaign_observations(run, fitted, cases, alpha, budget):
     observations = []
     for case in cases:
         budget.checkpoint()
-        _factor_inputs(run, case["inputs"], {**fitted.primary, "anchor": fitted.anchor}, fitted)
+        expected = dict(fitted.primary)
+        if fitted.method == "leace":
+            expected["anchor"] = fitted.anchor
+        # Interchange anchors are the observed source tensors. Their identity
+        # and values are bound to the source capture by activation validation.
+        _factor_inputs(run, case["inputs"], expected, fitted)
         primary = _observation(case, alpha, run, fitted, case["inputs"])
         arms = case.get("control_arms")
         if not isinstance(arms, list) or len(arms) != len(fitted.controls):
@@ -545,9 +575,12 @@ def _manifold_diagnostics(activations, fitted, selected, ridge, checkpoint):
         "rule": "primary_and_every_random_arm_in_domain", "case_mask": common.tolist(),
         "case_indices": retained, "case_names": [selected[index]["name"] for index in retained],
         "case_count": len(retained),
-        "group_count": len({selected[index]["group_id"] for index in retained}),
+        "group_count": len({selected[index].get("inference_group_id", selected[index]["group_id"])
+                            for index in retained}),
         "conditioning": "post_intervention_descriptive_subset",
     }
+    if fitted.method == "interchange":
+        result["common_subset"]["group_basis"] = "full_campaign_base_source_components"
     result["limitations"].append(
         "Filtering conditions on edited states; filtered bounds describe that subset and do not establish causal robustness."
     )
@@ -618,10 +651,23 @@ def _analyze(*, capture, fit_bundle, campaign, out_dir, mark, alpha, effect_floo
         run = _Bundle(campaign, CAMPAIGN_SCHEMA, budget, stack, mark)
         fitted = FittedBundle(fit_bundle, mark=mark, deadline=budget.deadline, byte_quota=max(1, input_quota_bytes - budget.used))
         budget.charge(fitted.report_identity["bytes"] + sum(item["bytes"] for item in fitted.inventory.values()))
+        interchange = fitted.method == "interchange"
+        if interchange:
+            if not activation_requested:
+                raise AnalysisError("interchange analysis requires explicit activation_atol and activation_rtol")
+            if reprobe_ridge_alpha is not None or token_sample_size is not None or readout_training_campaigns:
+                raise AnalysisError("interchange does not support erasure probes or edited-training refits")
         heads = _bind(captured, fitted, run, alpha)
         rows, cases, selected = _cases(
             captured, run, fitted, require_unique_capture_row=reprobe_ridge_alpha is not None or activation_requested,
         )
+        interchange_pairing = None
+        if interchange:
+            interchange_pairing = interchange_group_components(
+                [case["group_id"] for case in selected], [case["source_group_id"] for case in selected],
+            )
+            for case, component in zip(selected, interchange_pairing["case_component_ids"], strict=True):
+                case["inference_group_id"] = component
         if aa_arm >= len(fitted.controls):
             raise AnalysisError("random A/A arm is outside the fitted control inventory")
         observations = _campaign_observations(run, fitted, cases, alpha, budget)
@@ -694,6 +740,12 @@ def _analyze(*, capture, fit_bundle, campaign, out_dir, mark, alpha, effect_floo
                 if baseline.dtype != captured_baseline.dtype or not np.array_equal(baseline, captured_baseline):
                     raise AnalysisError("campaign baseline differs from the captured heldout prediction")
                 del captured_baseline
+                if interchange:
+                    source = _response_head(run, case["source"], name, declaration)
+                    captured_source = _head(captured, rows[picked["source_capture_row"]].get("heads", {}).get(name), name, declaration)
+                    if source.dtype != captured_source.dtype or source.tobytes() != captured_source.tobytes():
+                        raise AnalysisError("campaign source differs from the captured heldout prediction")
+                    del source, captured_source
                 arms = [case, *case["control_arms"]]
                 effects = []
                 for arm, observation in zip(arms, [primary, *control_observations], strict=True):
@@ -705,19 +757,26 @@ def _analyze(*, capture, fit_bundle, campaign, out_dir, mark, alpha, effect_floo
                     effects.append(float(effect[0]))
                 primary_effects.append(effects[0])
                 random_effects.append(effects[1:])
-            results[name] = {
-                "normalization": normalization,
-                "comparison": compare_effects(primary_effects, random_effects, effect_floor=effect_floor,
-                                              group_ids=[case["group_id"] for case in selected],
-                                              pairing_unit=pairing_unit, aa_arm=aa_arm),
-            }
-            if in_domain_cases is not None:
-                results[name]["in_domain_comparison"] = compare_effects(
-                    [primary_effects[index] for index in in_domain_cases],
-                    [random_effects[index] for index in in_domain_cases], effect_floor=effect_floor,
-                    group_ids=[selected[index]["group_id"] for index in in_domain_cases],
+            def compare(case_indices=None):
+                indices = list(range(len(selected))) if case_indices is None else case_indices
+                primary_subset = [primary_effects[index] for index in indices]
+                random_subset = [random_effects[index] for index in indices]
+                if interchange:
+                    return compare_interchange_effects(
+                        primary_subset, random_subset, effect_floor=effect_floor,
+                        base_groups=[case["group_id"] for case in selected],
+                        source_groups=[case["source_group_id"] for case in selected],
+                        case_indices=case_indices, pairing_unit=pairing_unit, aa_arm=aa_arm,
+                    )
+                return compare_effects(
+                    primary_subset, random_subset, effect_floor=effect_floor,
+                    group_ids=[selected[index]["group_id"] for index in indices],
                     pairing_unit=pairing_unit, aa_arm=aa_arm,
-                ) if in_domain_cases else None
+                )
+
+            results[name] = {"normalization": normalization, "comparison": compare()}
+            if in_domain_cases is not None:
+                results[name]["in_domain_comparison"] = compare(in_domain_cases) if in_domain_cases else None
                 results[name]["in_domain_comparison_unavailable_reason"] = (
                     None if in_domain_cases else "no_cases_in_common_in_domain_subset"
                 )
@@ -801,7 +860,7 @@ def _analyze(*, capture, fit_bundle, campaign, out_dir, mark, alpha, effect_floo
                                                     captured.internal_mark, run.internal_mark, *run.artifact_marks,
                                                     *readout_marks))
         report = {
-            "schema": ANALYSIS_SCHEMA, "method": "leace", "tap": fitted.tap, "tap_selection": fitted.selection,
+            "schema": ANALYSIS_SCHEMA, "method": fitted.method, "tap": fitted.tap, "tap_selection": fitted.selection,
             "inputs": {"capture": captured.identity, "fit_bundle": fitted.report_identity, "campaign": run.identity,
                        **{role: readout.identity for role, readout in auxiliary_bundles}},
             "authenticated_artifacts": {
@@ -820,6 +879,8 @@ def _analyze(*, capture, fit_bundle, campaign, out_dir, mark, alpha, effect_floo
                          "output_quota_bytes": output_quota_bytes, "analysis_choices_preregistered": False},
             "split": fitted.split, "cases": selected, "heads": results, "pooled_reprobe": pooled_reprobe,
             "activation_checks": activations["diagnostics"] if activations is not None else None,
+            "interchange_pairing": interchange_pairing,
+            "interchange_doses": activations["interchange_readout"] if interchange else None,
             "token_reprobe": token_reprobe, "manifold": manifold,
             "readout_retention": readout_retention,
             "training_campaigns": [{"input_role": item["input_role"], "cases": item["selected"],
@@ -828,6 +889,9 @@ def _analyze(*, capture, fit_bundle, campaign, out_dir, mark, alpha, effect_floo
                        "training_frame_overlap_absent": True, "heldout_baseline_predictions_match": True,
                        "fitted_factor_values_checked": True, "head_controls_rechecked": True,
                        "edited_checkpoint_taps_verified": activations is not None,
+                       "heldout_source_membership_checked": interchange,
+                       "heldout_source_predictions_match": interchange,
+                       "source_anchor_activations_verified": interchange,
                        "token_level_erasure_verified": False},
             "model_identity_attested": False, "group_provenance_attested": False,
             "mark": derived_mark, "declared_dataset_scope": mark, "lineage_sources": sources,
@@ -841,9 +905,10 @@ def _analyze(*, capture, fit_bundle, campaign, out_dir, mark, alpha, effect_floo
                 "Optional token checks cover sampled positions only, use analytic training erasure and do not certify global erasure.",
                 "Optional manifold filtering is descriptive post-intervention conditioning, without a coverage guarantee.",
                 "Readout retention includes frozen probes and optional edited-training refits; low scores cannot exclude nonlinear or unmeasured code, and tap execution order is not attested.",
+                "Interchange readouts are uncalibrated; observed effects and interpolation residuals do not establish lawful physical slopes or scene-matched doses.",
                 "Nuisance separation, lawful interchange, self-repair and a frozen complete protocol remain required for causal-use verdicts.",
             ],
-            "scope": "held-out LEACE effect observations and conditional paired bounds; no causal-use verdict",
+            "scope": "held-out " + fitted.method + " effect observations and conditional paired bounds; no causal-use verdict",
         }
         def recheck_lineage():
             budget.checkpoint()
@@ -906,6 +971,10 @@ def analyze_campaign(*, capture, fit_bundle, campaign, out_dir, mark, alpha, eff
     At least one random arm is required; two enable its A/A comparison. Fewer
     than ten inference units still produce effects, with unavailable bounds.
     The output directory must be new. Failed runs leave no analysis.json.
+    Interchange requires explicit activation tolerances and captured heldout
+    source windows. Inference groups include all base/source connections, and
+    observed readout doses remain uncalibrated. Erasure-only probes and edited
+    training refits are unavailable for interchange.
     Supplying reprobe_ridge_alpha enables fixed-ridge pooled re-probes at dose
     one; an explicit complete group derangement optionally supplies a null.
     Explicit activation tolerances enable retained-tap verification. Token

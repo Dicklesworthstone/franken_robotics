@@ -489,7 +489,7 @@ pub const REGISTRY: &[KindRow] = &[
         tier: Tier::Solid,
         checker_bead: "BD-132",
         scopes: SCOPE_MISSION,
-        recomputes: "M^T y in the dual cone and r^T y < 0 in exact rationals (box form: y^T w > sum_i max(0, (A^T y)_i) * c_i)",
+        recomputes: "Exact A^T y and box support using force floors and capacities; strict fixed-RHS separation or affine-RHS interval endpoint gaps with open/closed boundary checks",
         requires_side_conditions: &[],
         payload_schema: "frob.cert.payload.lp-farkas/1",
         status: KindStatus::Enabled,

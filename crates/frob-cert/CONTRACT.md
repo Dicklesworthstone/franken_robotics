@@ -19,7 +19,7 @@
 - Accepting `rational-ldlt` bundles include independently recomputed exact pivots in `AuditReport.recomputed_values` and the JSON report's `recomputed_values.pivots` array.
 - Accepting `poly-identity` bundles report the independently normalized term count, zero residual term count, variable count, and consumed work budget in `recomputed_values`.
 - Accepting `lp-primal` bundles report `recomputed_values.vertices` in submitted vertex order. Each entry contains `sum_force_newton`, `first_moment_x_newton_meter`, `first_moment_y_newton_meter`, and the three-component `support_torque_newton_meter`, all recomputed exactly.
-- Accepting `lp-farkas` bundles report the exact `z` vector, `beta`, `y_tw`, and strictly positive `gap` in `recomputed_values`. The scalar and vector entries are canonical rational strings.
+- Accepting fixed-box `lp-farkas` bundles report the exact `z` vector, `beta`, `y_tw`, and strictly positive `gap` in `recomputed_values`. The affine RHS interval profile instead reports `z`, `beta`, and two `endpoints` in lower/upper order, each with `parameter`, `y_tw`, `gap`, and boolean `closed`. Exact scalar and vector entries are canonical rational strings. A zero gap at an open endpoint is a limiting value, not a claim of a positive uniform margin.
 - `frob-verify` text or JSON verdict report on stdout, optional canonical re-serialization to `--reserialize <path>`, and exit codes: `0` (all accepted), `2` (none rejected, at least one unsupported), `3` (any rejected, unreadable input, or usage error).
 
 ## 4. Invariants
@@ -44,7 +44,7 @@
 - `lp-primal.bounds-query`, `lp-farkas.bounds-query` (`FROB-REF-829`): the checked mathematical inputs, bounds or ordered ports differ from the query. The Farkas bounds check precedes multiplier parsing and separation arithmetic.
 - `lp-primal.balance`, `lp-primal.moment-x`, `lp-primal.moment-y`, `lp-primal.force-bounds` (`FROB-REF-829`): exact force or moment balance fails, or a force lies outside its declared floor and capacity.
 - `lp-primal.authority`, `lp-farkas.authority` (`FROB-REF-829`): payload, policy or sole authority assumption does not admit independent normal forces.
-- `lp-farkas.separation` (`FROB-REF-829`): the recomputed dual value does not strictly exceed the support of the force box; equality also rejects.
+- `lp-farkas.separation` (`FROB-REF-829`): the fixed-system gap is nonpositive, or the affine interval's endpoint evidence does not establish strict separation at every admitted parameter. Equality at a closed endpoint and an identically zero gap reject.
 - `law.present`, `law.class-kind`, `law.arguments-arrive`, `law.convexity-named`, `law.multilinear` (`FROB-REF-829`): the stance law is missing, has an unsupported class, uses unobserved arguments, omits its convexity argument, or fails to cover exactly the declared load rectangle.
 - `field.type`, `field.port-order` (`FROB-REF-829`): a typed moment or torque has incompatible metadata or components, or port associations disagree.
 - `kind.out-of-scope`, `schema.unknown-field`, `side.condition-rejected`: an LP bundle claims unsupported scope or carries equations or metadata outside its closed profile.
@@ -179,8 +179,9 @@ less than the plan's general million-term target and reject exhausted inputs wit
 
 ### Shared mission LP envelope (BD-132, partial)
 
-The version-1 `lp-primal` and `lp-farkas` profiles check static statements for one
-fixed design or linear system. They use a complete `frob.cert/1` envelope with
+The version-1 `lp-primal` and `lp-farkas` profiles check static statements for a
+fixed stance, a fixed linear system, or one interval of structurally affine
+right-hand sides. They use a complete `frob.cert/1` envelope with
 `claim.horizon = "static"` and this exact ordered string prefix in both the
 claim and embedded query:
 
@@ -206,16 +207,17 @@ and bundle have exactly this authority assumption, with no `class` or hash:
 [{"id":"authority","survives":"grow","value":"independent-normal-force"}]
 ```
 
-The design domain is the closed singleton zero. Use the following encoding,
-with the chart selected by the profile:
+The fixed-stance and fixed-box profiles use the closed singleton zero as their
+design domain. Use the following encoding, with the chart selected by the profile:
 
 ```json
 {"cell":{"closed":[true,true],"hi":["0","1"],"lo":["0","1"]},"chart":"fixed stance design"}
 ```
 
 Here `["0","1"]` is the rational pair for zero, not two coordinates.
-Both embedded queries require this exact coordinate and closure representation;
-`lp-farkas` uses chart `"fixed box linear system"`. Domains may contain only
+These fixed profiles require this exact coordinate and closure representation;
+fixed-box `lp-farkas` uses chart `"fixed box linear system"`. The affine RHS
+profile below defines a parameter interval instead. Domains may contain only
 `chart` and `cell`, and cells only `lo`, `hi`, and `closed`; legacy boundary
 aliases are rejected. Definitions contain only `units`, `frame`, `clocks`, and
 `ports_ordered`, with SI units, no clocks, the profile's fixed frame, and the
@@ -329,10 +331,84 @@ intermediates that would disappear after rational reduction. Dimension, entry,
 bit, or work exhaustion rejects with `limits.exceeded`.
 
 This profile proves infeasibility of the declared fixed bounded linear system.
-Parameterized cells, affine or rational RHS expressions, open thresholds,
-passive authority, additional equations, and an optimality claim are outside
-its scope. In particular, a witness at `v = 5` cannot establish the interval
-`v in (14/3, 6]`.
+It has no `profile` field and retains its original wire format. A witness at
+`v = 5` cannot establish the interval `v in (14/3, 6]`; that claim requires the
+separate structural profile below. Passive authority, additional equations,
+and an optimality claim remain outside both profiles.
+
+### Affine RHS interval `lp-farkas` profile
+
+The same proof kind and version admit `profile = "affine-rhs-interval"` under
+payload schema `"frob.cert.payload.lp-farkas/1"`. This profile requires the same
+static `family-exclusion` claim, scaled force-equation frame, independent-box
+policy, and sole authority assumption as the fixed-box profile.
+
+The closed statement contains exactly `schema`, `profile`, `parameter`,
+`ports_ordered`, `matrix`, `rhs_affine`, `capacities_newton`, and
+`force_floors_newton`. The payload repeats those fields and adds exactly
+`authority` and `multipliers`. `rhs_newton` is not admitted alongside this
+profile. The parameter object has exactly `name` and `unit`: the name matches
+`[A-Za-z][A-Za-z0-9_]{0,63}`, and the unit is either `"1"` or `"1/m"`.
+
+`rhs_affine` has exactly `offset` and `slope`, each a vector of strict rational
+strings with one entry per matrix row. It defines
+`w(t) = offset + slope*t`; offsets are in force units and slopes in force units
+per parameter unit. The matrix, force floors, capacities, and one submitted
+multiplier vector are constant throughout the interval. Their dimensions and
+force bounds follow the fixed-box rules. Nonlinear expressions, varying
+matrices or bounds, and endpoint-specific multiplier vectors are outside this
+profile.
+
+The exact ordered primitive equations are
+`A*f = rhs_offset + rhs_slope*parameter` and
+`force_floors_newton <= f <= capacities_newton`.
+The domain chart is `"affine box linear system"`, with one reduced rational
+pair for each endpoint and an explicit pair of closure booleans. For example:
+
+```json
+{"cell":{"closed":[false,true],"hi":["6","1"],"lo":["14","3"]},"chart":"affine box linear system"}
+```
+
+Slash-string endpoints, nested coordinate vectors, and extra domain or cell
+keys are rejected. The complete raw domain in the bundle, embedded query, and
+any offered query must agree before domain arithmetic. The complete statement,
+including parameter name and unit, must also match before witness arithmetic.
+Reversed intervals and singletons with either endpoint open are rejected.
+A closed singleton is accepted only when its recomputed gap is positive.
+
+The checker computes the fixed `z = transpose(A)*y` and complete box support
+`beta`, including positive floors at negative dual coordinates. It then
+recomputes both endpoint values of
+`g(t) = y*(offset + slope*t) - beta`. For a nondegenerate interval, acceptance
+requires all three conditions:
+
+1. Both endpoint gaps are nonnegative.
+2. Every closed endpoint has a strictly positive gap.
+3. At least one endpoint gap is strictly positive.
+
+Because `g` is affine, these conditions establish `g(t) > 0` at every admitted
+parameter. A negative endpoint limit rejects even when that endpoint is open;
+nearby interior points would still have negative gap. Zero gaps at both ends
+reject even when both are open. An open zero endpoint gives no strictly
+positive uniform lower bound for the gap over the interval.
+
+For the stance matrix with rows `[1,1,1,1]`, `[1,1,-1,-1]`, and `[1,-1,1,-1]`,
+use offset `[400,180,0]`, slope `[0,0,30]`, capacities `[160,160,160,160]`,
+zero floors, and multipliers `[0,1/2,1/2]`. The exact gap is `15*t - 70`.
+The domain `(14/3,6]` accepts with `z = [1,0,0,-1]`, `beta = 160`, and
+endpoint gaps `0` and `20`; closing the lower endpoint rejects. No sampled
+interior points or producer-supplied sign assertions establish this result.
+
+The limits are 64 rows, 64 ports, and `m*n + 3*m + 2*n + 2` numeric entries,
+including both domain endpoints. One 8,000,000-unit exact-work meter covers
+domain parsing, interval-width validation, all payload parsing, fixed support,
+and both endpoint computations. The envelope uses a separate bounded
+8,000,000-unit pass for domain ingress, then compares raw query domains without
+the legacy unmetered rational reader. The two passes together consume at most
+16,000,000 charged units. Both enforce caller and compiled integer-bit limits,
+including intermediate integer operations; the full computation uses the same
+conservative cubic limb charges as the fixed-box checker. Limit exhaustion
+rejects with `limits.exceeded`.
 
 ## 9. Oracles
 
@@ -344,13 +420,14 @@ its scope. In particular, a witness at `v = 5` cannot establish the interval
 - **Polynomial identities (`BD-027`, partial):** `tests/poly_identity.rs` covers the binomial identity and its coefficient mutant, the Hamilton quaternion product's multiplicative norm identity and its sign mutant, exact cancellation, variable renaming, malformed and unused cyclic nodes, bounded expansion/storage/work, query binding, and real CLI replay.
 - **Stance inclusion (`BD-132`, partial; KA-207):** `tests/lp_primal.rs` contains the four independent published force allocations, interior bilinear-law checks, a feasible positive-floor case, and resealed mutations of port associations, bounds, moments/torque, observations, law class, coverage, query scope and metadata. It also exercises numeric limits, registry dispatch and standalone CLI replay in an empty environment.
 - **Box exclusion (`BD-132`, partial; KA-208):** `tests/lp_farkas.rs` contains the exact 165-versus-160 stance dual, strict-boundary and perturbed-dual controls, negative dual coordinates with positive floors, 384 independently constructed feasible systems that must never be excluded, dimension/entry/bit/work limits, complete query binding, and standalone CLI reports and byte-preserving reserialization.
+- **Affine interval exclusion (`BD-132`, partial; KA-208):** `tests/lp_farkas_interval.rs` contains the exact open stance threshold, increasing and decreasing gaps, zero and negative open endpoint controls, nonempty singleton and empty/reversed interval cases, positive-floor support, and 96 independently constructed feasible affine force segments that must never be excluded. It also covers complete parameter/statement/domain binding, unsupported profiles and coordinate aliases, caller bit limits through the complete envelope, intermediate overflow and work limits, fixed-profile compatibility, and standalone CLI verdicts and byte-preserving reserialization.
 - **Cross-implementation oracles (downstream, `N12-10`):** Differential comparison in `frob-conformance` against `fs-blake3` and FrankenSymPy.
 - **Test and evidence conventions (`STD-TEST`):** All unit, property, negative-control, and end-to-end tests in `frob-cert` follow `docs/testing/CONVENTIONS.md`.
 
 ## 10. Known Gaps
 
 - The closed proof-kind registry has 28 kinds and five enabled checkers: `rational-ldlt`, `poly-identity`, `lp-primal`, `lp-farkas`, and the existing `weight-patch-audit`. In the default build the other 23 kinds remain `not-implemented` and return `unsupported`; unknown kinds reject. The test-only `registry-fixture` feature instead marks `alpha-root` disabled.
-- `BD-132` remains partial. The LP profiles above cover a fixed stance with an adjustable rectangular-load law and a fixed bounded linear system. Families of geometries, Farkas witnesses over parameter cells, broader law/authority models, the other five first-slice mission checkers, producer-side emission, and public `frob prove verify` integration remain outstanding. These profiles do not by themselves complete GATE-LEMMA-03.
+- `BD-132` remains partial. The LP profiles above cover a fixed stance with an adjustable rectangular-load law, fixed bounded linear systems, and one-dimensional affine RHS intervals with constant matrix, bounds, and dual. Families of geometries, nonlinear or multidimensional parameter cells, changing matrices/bounds, broader law/authority models, the other five first-slice mission checkers, producer-side emission, and public `frob prove verify` integration remain outstanding. These profiles do not by themselves complete GATE-LEMMA-03.
 - `BD-027` remains partial: polynomial identities modulo relations, proposer-side proof production, and public proof verbs are still outstanding. Broader theorem-card and analysis applications require their own statement derivations. The independent auditor does not prove that an input model matches a physical robot or authorize hardware execution.
 - Transcendental functions (`sin`, `cos`, `exp`, `log`) are intentionally outside the M0 interval set and yield `unsupported` unless rewritten in algebraic form by the producer.
 - Multiplication and division use straightforward schoolbook and Knuth Algorithm D routines (within the 12,000-line readability cap); asymptotically faster algorithms (e.g., Karatsuba) are deferred unless profiling shows a certificate budget breach.

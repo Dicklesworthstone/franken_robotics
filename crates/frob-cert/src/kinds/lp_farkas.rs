@@ -1,9 +1,10 @@
 //! Independent exact separation of a fixed bounded linear system (BD-132).
 //!
-//! This first profile proves only that A*f = w has no solution in the declared
+//! The fixed profile proves that A*f = w has no solution in the declared
 //! independent normal-force box. It binds that complete system, port ordering,
 //! authority and a closed singleton domain to the query before doing arithmetic.
-//! Parameterized cells, passive authority and additional equations are refused.
+//! An explicitly tagged affine-RHS interval profile is implemented separately;
+//! passive authority and additional equations are refused by both profiles.
 //! For z = transpose(A)*y, the box support is the sum of z_i*capacity_i when
 //! z_i >= 0 and z_i*floor_i otherwise. A certificate accepts only when y*w is
 //! strictly larger than that support. No producer-supplied result is trusted.
@@ -64,6 +65,14 @@ impl Checker for LpFarkasChecker {
     }
 
     fn check(&self, payload: &JsonValue) -> CheckVerdict {
+        if payload.get("profile").is_some() {
+            return rejected(RuleRejection::new(
+                RuleId::KindOutOfScope,
+                "proof.payload.profile",
+                "a tagged interval profile requires the complete bound domain",
+            ))
+            .verdict;
+        }
         match recompute_separation(payload, &COMPILED_LIMITS) {
             Ok(_) => CheckVerdict::Accept,
             Err(error) => rejected(error).verdict,
@@ -71,6 +80,16 @@ impl Checker for LpFarkasChecker {
     }
 
     fn check_bundle(&self, bundle: &Bundle, limits: &Limits) -> CheckOutcome {
+        if let Some(profile) = bundle.proof.payload.get("profile") {
+            if profile.as_str() != Some(super::lp_farkas_interval::PROFILE) {
+                return rejected(RuleRejection::new(
+                    RuleId::KindOutOfScope,
+                    "proof.payload.profile",
+                    "unknown lp-farkas profile",
+                ));
+            }
+            return super::lp_farkas_interval::check_bundle(bundle, limits);
+        }
         let result = bind_statement(bundle, limits)
             .and_then(|()| recompute_separation(&bundle.proof.payload, limits));
         match result {
@@ -92,11 +111,11 @@ impl Checker for LpFarkasChecker {
     }
 }
 
-fn rational_json(value: &Rational) -> JsonValue {
+pub(super) fn rational_json(value: &Rational) -> JsonValue {
     JsonValue::Str(value.to_slash_string())
 }
 
-fn rejected(error: RuleRejection) -> CheckOutcome {
+pub(super) fn rejected(error: RuleRejection) -> CheckOutcome {
     CheckOutcome {
         verdict: CheckVerdict::Reject {
             rule: error.rule,
@@ -109,7 +128,11 @@ fn rejected(error: RuleRejection) -> CheckOutcome {
     }
 }
 
-fn closed_object(value: &JsonValue, keys: &[&str], path: &str) -> Result<(), RuleRejection> {
+pub(super) fn closed_object(
+    value: &JsonValue,
+    keys: &[&str],
+    path: &str,
+) -> Result<(), RuleRejection> {
     let entries = value
         .as_obj()
         .ok_or_else(|| RuleRejection::new(RuleId::SchemaFieldType, path, "expected an object"))?;
@@ -118,7 +141,7 @@ fn closed_object(value: &JsonValue, keys: &[&str], path: &str) -> Result<(), Rul
             return Err(RuleRejection::new(
                 RuleId::SchemaUnknownField,
                 format!("{path}.{key}"),
-                "field is not part of the fixed lp-farkas profile",
+                "field is not part of this lp-farkas profile",
             ));
         }
         if entries[..index].iter().any(|(previous, _)| previous == key) {
@@ -132,7 +155,7 @@ fn closed_object(value: &JsonValue, keys: &[&str], path: &str) -> Result<(), Rul
     Ok(())
 }
 
-fn required<'a>(
+pub(super) fn required<'a>(
     value: &'a JsonValue,
     key: &str,
     path: &str,
@@ -142,7 +165,7 @@ fn required<'a>(
     })
 }
 
-fn array<'a>(
+pub(super) fn array<'a>(
     value: &'a JsonValue,
     key: &str,
     path: &str,
@@ -163,6 +186,26 @@ fn strings_match(value: &JsonValue, expected: &[&str]) -> bool {
 }
 
 fn bind_statement(bundle: &Bundle, limits: &Limits) -> Result<(), RuleRejection> {
+    bind_profile(
+        bundle,
+        limits,
+        STATEMENT_KEYS,
+        PRIMITIVE_EQUATIONS,
+        bind_fixed_domain,
+    )
+    .map(|_| ())
+}
+
+/// Shared complete-statement binding. The profile-specific domain callback runs
+/// in the same position as the original fixed-domain check, before authority and
+/// definitions validation and before any proof-witness arithmetic.
+pub(super) fn bind_profile(
+    bundle: &Bundle,
+    limits: &Limits,
+    statement_keys: &[&str],
+    primitive_equations: &[&str],
+    validate_domain: impl FnOnce(&Bundle, &JsonValue) -> Result<(), RuleRejection>,
+) -> Result<JsonValue, RuleRejection> {
     if bundle.claim.kind != "family-exclusion"
         || bundle.claim.horizon != "static"
         || !bundle
@@ -188,12 +231,12 @@ fn bind_statement(bundle: &Bundle, limits: &Limits) -> Result<(), RuleRejection>
             .primitive_equations
             .iter()
             .map(String::as_str)
-            .eq(PRIMITIVE_EQUATIONS.iter().copied())
+            .eq(primitive_equations.iter().copied())
     {
         return Err(RuleRejection::new(
             RuleId::SideConditionRejected,
             "proof.primitive_equations",
-            "only the fixed linear equalities and independent force box are checked; auxiliary conditions are not admitted",
+            "only the profile's linear equalities and independent force box are checked; auxiliary conditions are not admitted",
         ));
     }
     let query = parse_canonical(bundle.query.bytes.as_bytes(), limits).map_err(|error| {
@@ -229,56 +272,9 @@ fn bind_statement(bundle: &Bundle, limits: &Limits) -> Result<(), RuleRejection>
         ));
     }
     let statement = required(&query, "statement", "query.bytes.statement")?;
-    closed_object(statement, STATEMENT_KEYS, "query.bytes.statement")?;
-    if statement.get("schema").and_then(JsonValue::as_str) != Some(PAYLOAD_SCHEMA) {
-        return Err(RuleRejection::new(
-            RuleId::LpFarkasBoundsQuery,
-            "query.bytes.statement.schema",
-            "query statement must name the fixed lp-farkas schema",
-        ));
-    }
-    // Compare the complete raw statement before parsing any matrix entry, bound
-    // or multiplier. In particular, a raised capacity cannot hide behind an
-    // invalid multiplier or behind the later non-strict separation failure.
-    for key in STATEMENT_KEYS {
-        let agrees = match (statement.get(key), bundle.proof.payload.get(key)) {
-            (Some(expected), Some(actual)) => {
-                serialize_canonical(expected) == serialize_canonical(actual)
-            }
-            _ => false,
-        };
-        if !agrees {
-            return Err(RuleRejection::new(
-                RuleId::LpFarkasBoundsQuery,
-                format!("proof.payload.{key}"),
-                "linear system, force bounds and port ordering must exactly match the embedded query",
-            ));
-        }
-    }
+    bind_raw_statement_fields(statement, &bundle.proof.payload, statement_keys)?;
     let domain = required(&query, "domain", "query.bytes.domain")?;
-    closed_object(domain, &["chart", "cell"], "query.bytes.domain")?;
-    let cell = required(domain, "cell", "query.bytes.domain.cell")?;
-    closed_object(cell, &["lo", "hi", "closed"], "query.bytes.domain.cell")?;
-    let closed = cell.get("closed").and_then(JsonValue::as_arr);
-    if domain.get("chart").and_then(JsonValue::as_str) != Some(DOMAIN_CHART)
-        || !cell
-            .get("lo")
-            .is_some_and(|value| strings_match(value, &["0", "1"]))
-        || !cell
-            .get("hi")
-            .is_some_and(|value| strings_match(value, &["0", "1"]))
-        || !closed.is_some_and(|ends| ends == [JsonValue::Bool(true), JsonValue::Bool(true)])
-        || bundle.domain.chart != DOMAIN_CHART
-        || bundle.domain.cell.lo != [Rational::zero()]
-        || bundle.domain.cell.hi != [Rational::zero()]
-        || bundle.domain.cell.closed.as_deref() != Some(&[(true, true)])
-    {
-        return Err(RuleRejection::new(
-            RuleId::KindOutOfScope,
-            "domain",
-            "lp-farkas v1 covers only the fixed closed singleton; parameterized or open cells require another profile",
-        ));
-    }
+    validate_domain(bundle, domain)?;
     let policy = required(&query, "policy_class", "query.bytes.policy_class")?;
     closed_object(
         policy,
@@ -343,6 +339,68 @@ fn bind_statement(bundle: &Bundle, limits: &Limits) -> Result<(), RuleRejection>
             "fixed SI force equations require their declared frame, no clocks and the identical ordered ports",
         ));
     }
+    Ok(query)
+}
+
+/// Check the full raw mathematical statement without interpreting its numbers.
+pub(super) fn bind_raw_statement_fields(
+    statement: &JsonValue,
+    payload: &JsonValue,
+    statement_keys: &[&str],
+) -> Result<(), RuleRejection> {
+    closed_object(statement, statement_keys, "query.bytes.statement")?;
+    if statement.get("schema").and_then(JsonValue::as_str) != Some(PAYLOAD_SCHEMA) {
+        return Err(RuleRejection::new(
+            RuleId::LpFarkasBoundsQuery,
+            "query.bytes.statement.schema",
+            "query statement must name the lp-farkas schema",
+        ));
+    }
+    // A raised capacity cannot hide behind an invalid multiplier or the later
+    // non-strict separation failure. The interval ingress also invokes this
+    // before constructing its exact rational endpoints.
+    for key in statement_keys {
+        let agrees = match (statement.get(key), payload.get(key)) {
+            (Some(expected), Some(actual)) => {
+                serialize_canonical(expected) == serialize_canonical(actual)
+            }
+            _ => false,
+        };
+        if !agrees {
+            return Err(RuleRejection::new(
+                RuleId::LpFarkasBoundsQuery,
+                format!("proof.payload.{key}"),
+                "linear system, force bounds and port ordering must exactly match the embedded query",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn bind_fixed_domain(bundle: &Bundle, domain: &JsonValue) -> Result<(), RuleRejection> {
+    closed_object(domain, &["chart", "cell"], "query.bytes.domain")?;
+    let cell = required(domain, "cell", "query.bytes.domain.cell")?;
+    closed_object(cell, &["lo", "hi", "closed"], "query.bytes.domain.cell")?;
+    let closed = cell.get("closed").and_then(JsonValue::as_arr);
+    if domain.get("chart").and_then(JsonValue::as_str) != Some(DOMAIN_CHART)
+        || !cell
+            .get("lo")
+            .is_some_and(|value| strings_match(value, &["0", "1"]))
+        || !cell
+            .get("hi")
+            .is_some_and(|value| strings_match(value, &["0", "1"]))
+        || !closed.is_some_and(|ends| ends == [JsonValue::Bool(true), JsonValue::Bool(true)])
+        || bundle.domain.chart != DOMAIN_CHART
+        || bundle.domain.cell.lo != [Rational::zero()]
+        || bundle.domain.cell.hi != [Rational::zero()]
+        || bundle.domain.cell.closed.as_deref() != Some(&[(true, true)])
+    {
+        return Err(RuleRejection::new(
+            RuleId::KindOutOfScope,
+            "domain",
+            "lp-farkas v1 covers only the fixed closed singleton; parameterized or open cells require another profile",
+        ));
+    }
     Ok(())
 }
 
@@ -356,13 +414,13 @@ fn arithmetic_error(error: ArithError, path: &str) -> RuleRejection {
 
 /// Charge conservative cubic limb work for GCD and schoolbook arithmetic before
 /// executing it. A small entry count alone does not bound exact-arithmetic cost.
-struct ExactWork {
+pub(super) struct ExactWork {
     remaining: usize,
     bits: usize,
 }
 
 impl ExactWork {
-    fn new(limits: &Limits) -> Self {
+    pub(super) fn new(limits: &Limits) -> Self {
         Self {
             remaining: MAX_EXACT_WORK,
             bits: limits.max_bigint_bits.min(COMPILED_LIMITS.max_bigint_bits),
@@ -408,7 +466,11 @@ impl ExactWork {
         Ok(value)
     }
 
-    fn parse(&mut self, value: &JsonValue, path: &str) -> Result<Rational, RuleRejection> {
+    pub(super) fn parse(
+        &mut self,
+        value: &JsonValue,
+        path: &str,
+    ) -> Result<Rational, RuleRejection> {
         let text = value.as_str().ok_or_else(|| {
             RuleRejection::new(
                 RuleId::NumRationalForm,
@@ -447,7 +509,12 @@ impl ExactWork {
 
     // Check caller-selected bit limits on intermediate integers as well as on
     // reduced rational results; a reduction must not conceal an oversized step.
-    fn add(&mut self, a: &Rational, b: &Rational, path: &str) -> Result<Rational, RuleRejection> {
+    pub(super) fn add(
+        &mut self,
+        a: &Rational,
+        b: &Rational,
+        path: &str,
+    ) -> Result<Rational, RuleRejection> {
         self.operands(a, b, path)?;
         let compute = || -> Result<Rational, ArithError> {
             let gcd = a.den().gcd(b.den())?;
@@ -462,7 +529,12 @@ impl ExactWork {
         self.checked(compute(), path)
     }
 
-    fn mul(&mut self, a: &Rational, b: &Rational, path: &str) -> Result<Rational, RuleRejection> {
+    pub(super) fn mul(
+        &mut self,
+        a: &Rational,
+        b: &Rational,
+        path: &str,
+    ) -> Result<Rational, RuleRejection> {
         self.operands(a, b, path)?;
         let compute = || -> Result<Rational, ArithError> {
             let left_gcd = a.num().gcd(b.den())?;
@@ -479,11 +551,20 @@ impl ExactWork {
         self.checked(compute(), path)
     }
 
-    fn sub(&mut self, a: &Rational, b: &Rational, path: &str) -> Result<Rational, RuleRejection> {
+    pub(super) fn sub(
+        &mut self,
+        a: &Rational,
+        b: &Rational,
+        path: &str,
+    ) -> Result<Rational, RuleRejection> {
         self.add(a, &b.negate(), path)
     }
 
-    fn vector(&mut self, values: &[JsonValue], path: &str) -> Result<Vec<Rational>, RuleRejection> {
+    pub(super) fn vector(
+        &mut self,
+        values: &[JsonValue],
+        path: &str,
+    ) -> Result<Vec<Rational>, RuleRejection> {
         values
             .iter()
             .enumerate()

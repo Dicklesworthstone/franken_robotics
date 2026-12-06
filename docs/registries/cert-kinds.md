@@ -16,7 +16,7 @@
 | `interval-root` | 1 | Certified | F | kernel, analysis | `not-implemented` | N12-16 | - | Existence and uniqueness of a root in a box |
 | `taylor-box` | 1 | Certified | F | mission | `not-implemented` | N12-16 | - | The enclosure of a constraint over a box by a Taylor model: remainder bound and range |
 | `sos-gram` | 1 | Certified | F | mission | `not-implemented` | N12-16 | - | Nonnegativity of a polynomial on a box: exact polynomial identity of a rational Gram matrix and multipliers, and PSD by LDL^T over Q |
-| `lp-farkas` | 1 | Certified | S | mission | `enabled` | BD-132 | - | M^T y in the dual cone and r^T y < 0 in exact rationals (box form: y^T w > sum_i max(0, (A^T y)_i) * c_i) |
+| `lp-farkas` | 1 | Certified | S | mission | `enabled` | BD-132 | - | Exact A^T y and box support using force floors and capacities; strict fixed-RHS separation or affine-RHS interval endpoint gaps with open/closed boundary checks |
 | `conic-farkas` | 1 | Certified | F | mission | `not-implemented` | N12-16 | - | M^T y in the dual second-order cone by exact squaring; strict separation |
 | `lp-primal` | 1 | Certified | S | mission | `enabled` | BD-132 | - | An explicit static witness against the primitive equations at every vertex, with the convexity or monotonicity argument named |
 | `finite-game` | 1 | Certified | S | mission | `not-implemented` | BD-132 | - | A policy table against every world and error vertex; equal histories receive equal commands |

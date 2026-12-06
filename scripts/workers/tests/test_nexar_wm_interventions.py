@@ -7,6 +7,7 @@ worker and Hugging Face loader path.
 
 import copy
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -177,6 +178,117 @@ class LocalClient:
                 "shape": list(value.shape), "output": descriptor,
             }
         return response
+
+
+class LineageDigestTests(unittest.TestCase):
+    def setUp(self):
+        experiment._cached_lineage_digest.cache_clear()
+        self.addCleanup(experiment._cached_lineage_digest.cache_clear)
+        self.temp = tempfile.TemporaryDirectory(prefix="frob-wm-lineage-cache-")
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+
+    @staticmethod
+    def mark_payload(namespace="tenant-a"):
+        return json.dumps({
+            "schema": experiment.MARK_SCHEMA, "private_namespaces": [namespace],
+            "licences": ["research-only"], "parents": ["a" * 64, "b" * 64],
+        }, sort_keys=True).encode("utf-8")
+
+    def test_cached_digests_equal_the_existing_blake3_implementation(self):
+        payloads = [b"", b"lineage", self.mark_payload()]
+        expected = [experiment.hash_bytes(payload) for payload in payloads]
+        with patch.object(experiment, "hash_bytes", wraps=experiment.hash_bytes) as digest:
+            for payload, value in zip(payloads, expected, strict=True):
+                self.assertEqual(experiment._lineage_digest(payload), value)
+                self.assertEqual(experiment._lineage_digest(bytes(bytearray(payload))), value)
+            self.assertEqual(digest.call_count, len(payloads))
+
+    def test_identical_sidecars_share_hashing_but_are_each_read_and_parsed(self):
+        paths = {"first": self.root / "first.npy", "second": self.root / "second.npy"}
+        payload = self.mark_payload()
+        for path in paths.values():
+            Path(str(path) + ".mark.json").write_bytes(payload)
+        with (
+            patch.object(experiment, "hash_bytes", wraps=experiment.hash_bytes) as digest,
+            patch.object(experiment, "_metadata_bytes", wraps=experiment._metadata_bytes) as read,
+            patch.object(experiment.json, "loads", wraps=json.loads) as parse,
+        ):
+            first = experiment._lineage("public", paths)
+            second = experiment._lineage("public", paths)
+        self.assertEqual(first, second)
+        self.assertEqual(first[0]["private_namespaces"], ["tenant-a"])
+        self.assertEqual([item["role"] for item in first[1]], ["first", "second"])
+        self.assertEqual(digest.call_count, 1)
+        self.assertEqual(read.call_count, 4)
+        self.assertEqual(parse.call_count, 4)
+
+    def test_same_path_and_mtime_with_changed_bytes_changes_mark_and_digest(self):
+        path = self.root / "input.npy"
+        sidecar = Path(str(path) + ".mark.json")
+        sidecar.write_bytes(self.mark_payload("tenant-a"))
+        before = sidecar.stat()
+        with patch.object(experiment, "hash_bytes", wraps=experiment.hash_bytes) as digest:
+            first = experiment._lineage("public", {"input": path})
+            sidecar.write_bytes(self.mark_payload("tenant-b"))
+            os.utime(sidecar, ns=(before.st_atime_ns, before.st_mtime_ns))
+            self.assertEqual(sidecar.stat().st_size, before.st_size)
+            self.assertEqual(sidecar.stat().st_mtime_ns, before.st_mtime_ns)
+            second = experiment._lineage("public", {"input": path})
+        self.assertEqual(first[0]["private_namespaces"], ["tenant-a"])
+        self.assertEqual(second[0]["private_namespaces"], ["tenant-b"])
+        self.assertNotEqual(first[1][0]["blake3"], second[1][0]["blake3"])
+        self.assertEqual(digest.call_count, 2)
+        sidecar.write_bytes(b'{"schema":"invalid"}')
+        with self.assertRaisesRegex(experiment.ExperimentError, "invalid lineage sidecar"):
+            experiment._lineage("public", {"input": path})
+
+    def test_checkpoint_licence_is_reread_and_revalidated(self):
+        path = self.root / "model_license.toml"
+        path.write_text('license_id = "research-only"\n', encoding="utf-8")
+        with patch.object(experiment, "hash_bytes", wraps=experiment.hash_bytes) as digest:
+            first = experiment._lineage("public", {}, self.root)
+            self.assertEqual(experiment._lineage("public", {}, self.root), first)
+            self.assertEqual(digest.call_count, 1)
+            path.write_text('license_id = "different"\n', encoding="utf-8")
+            second = experiment._lineage("public", {}, self.root)
+            self.assertEqual(digest.call_count, 2)
+        self.assertEqual(second[0]["licences"], ["different"])
+        self.assertNotEqual(first[1][0]["blake3"], second[1][0]["blake3"])
+        path.write_text('license_id = []\n', encoding="utf-8")
+        with self.assertRaisesRegex(experiment.ExperimentError, "identifier is missing or invalid"):
+            experiment._lineage("public", {}, self.root)
+
+    def test_cache_evicts_older_payloads_with_a_fixed_entry_bound(self):
+        bound = experiment.MAX_CACHED_LINEAGE_DIGESTS
+        payloads = [str(index).encode("ascii") for index in range(bound + 1)]
+        with patch.object(experiment, "hash_bytes", wraps=experiment.hash_bytes) as digest:
+            for payload in payloads[:bound]:
+                experiment._lineage_digest(payload)
+            experiment._lineage_digest(payloads[0])
+            experiment._lineage_digest(payloads[bound])
+            self.assertEqual(digest.call_count, bound + 1)
+            experiment._lineage_digest(payloads[0])
+            self.assertEqual(digest.call_count, bound + 1)
+            experiment._lineage_digest(payloads[1])
+            self.assertEqual(digest.call_count, bound + 2)
+        self.assertEqual(experiment._cached_lineage_digest.cache_info().currsize, bound)
+
+    def test_large_payloads_bypass_cache_without_changing_the_digest(self):
+        boundary = b"a" * experiment.MAX_CACHED_LINEAGE_PAYLOAD_BYTES
+        oversized = boundary + b"a"
+        expected = {payload: experiment.hash_bytes(payload) for payload in (boundary, oversized)}
+        with patch.object(experiment, "hash_bytes", wraps=experiment.hash_bytes) as digest:
+            for payload in (boundary, oversized):
+                for _ in range(2):
+                    self.assertEqual(experiment._lineage_digest(payload), expected[payload])
+            self.assertEqual(digest.call_count, 3)
+        self.assertEqual(experiment._cached_lineage_digest.cache_info().currsize, 1)
+
+    def test_mutable_payloads_cannot_be_used_as_cache_keys(self):
+        with self.assertRaisesRegex(experiment.ExperimentError, "immutable bytes"):
+            experiment._lineage_digest(bytearray(self.mark_payload()))
+        self.assertEqual(experiment._cached_lineage_digest.cache_info().currsize, 0)
 
 
 @unittest.skipUnless(np is not None, "optional NumPy is required")

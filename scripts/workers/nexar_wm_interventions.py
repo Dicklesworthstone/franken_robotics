@@ -9,6 +9,7 @@ authorization. It reports observations, not a scientific causal verdict.
 
 import argparse
 from copy import deepcopy
+from functools import lru_cache
 import json
 import math
 import os
@@ -36,6 +37,8 @@ MAX_CASES = 64
 MAX_CAMPAIGN_FORWARDS = 4096
 MAX_CAMPAIGN_MEASUREMENTS = 65536
 MAX_CAMPAIGN_ARRAYS = 262144
+MAX_CACHED_LINEAGE_PAYLOAD_BYTES = 128 * 1024
+MAX_CACHED_LINEAGE_DIGESTS = 64
 DEFAULT_METADATA_QUOTA_BYTES = 128 * 1024 * 1024
 MAX_METADATA_QUOTA_BYTES = 512 * 1024 * 1024
 MAX_ARRAY_BYTES = 256 * 1024 * 1024
@@ -123,6 +126,26 @@ def _metadata_bytes(path):
         raise ExperimentError("lineage metadata is unavailable") from None
 
 
+@lru_cache(maxsize=MAX_CACHED_LINEAGE_DIGESTS)
+def _cached_lineage_digest(payload):
+    return hash_bytes(payload)
+
+
+def _lineage_digest(payload):
+    """Reuse a digest only for identical immutable bytes, never a file identity.
+
+    Campaign artifacts often share their full lineage sidecar. Caching these
+    small payloads avoids repeatedly compressing the same bytes while retaining
+    at most 8 MiB of payloads. Every caller still reads and validates its current
+    metadata; a file mutation necessarily produces a different cache key.
+    """
+    if type(payload) is not bytes:
+        raise ExperimentError("lineage digest requires immutable bytes")
+    if len(payload) > MAX_CACHED_LINEAGE_PAYLOAD_BYTES:
+        return hash_bytes(payload)
+    return _cached_lineage_digest(payload)
+
+
 def _mark_set(value):
     if not isinstance(value, list) or len(value) > 256:
         raise ExperimentError("invalid lineage set")
@@ -168,7 +191,7 @@ def _lineage(scope, paths, model_dir=None):
             or any(not isinstance(item, str) or not _DIGEST.fullmatch(item) for item in parents)
         ):
             raise ExperimentError("invalid lineage parents")
-        sources.append({"role": role, "blake3": hash_bytes(payload)})
+        sources.append({"role": role, "blake3": _lineage_digest(payload)})
 
     for role, path in paths.items():
         path = Path(path)
@@ -187,7 +210,7 @@ def _lineage(scope, paths, model_dir=None):
         if not isinstance(license_id, str) or not _ATOM.fullmatch(license_id):
             raise ExperimentError("checkpoint licence identifier is missing or invalid")
         licences.add(license_id)
-        sources.append({"role": "checkpoint_licence", "blake3": hash_bytes(payload)})
+        sources.append({"role": "checkpoint_licence", "blake3": _lineage_digest(payload)})
     if len(namespaces) > 256 or len(licences) > 256:
         raise ExperimentError("joined lineage exceeds its set bounds")
     return {

@@ -492,7 +492,7 @@ pub const REGISTRY: &[KindRow] = &[
         recomputes: "M^T y in the dual cone and r^T y < 0 in exact rationals (box form: y^T w > sum_i max(0, (A^T y)_i) * c_i)",
         requires_side_conditions: &[],
         payload_schema: "frob.cert.payload.lp-farkas/1",
-        status: KindStatus::NotImplemented,
+        status: KindStatus::Enabled,
     },
     KindRow {
         name: "conic-farkas",
@@ -518,7 +518,7 @@ pub const REGISTRY: &[KindRow] = &[
         recomputes: "An explicit static witness against the primitive equations at every vertex, with the convexity or monotonicity argument named",
         requires_side_conditions: &[],
         payload_schema: "frob.cert.payload.lp-primal/1",
-        status: KindStatus::NotImplemented,
+        status: KindStatus::Enabled,
     },
     KindRow {
         name: "finite-game",
@@ -936,6 +936,12 @@ fn dispatch_in_table(
         }
         KindStatus::Enabled if row.name == "rational-ldlt" && row.version == 1 => {
             Ok(&super::rational_ldlt::CHECKER)
+        }
+        KindStatus::Enabled if row.name == "lp-farkas" && row.version == 1 => {
+            Ok(&super::lp_farkas::CHECKER)
+        }
+        KindStatus::Enabled if row.name == "lp-primal" && row.version == 1 => {
+            Ok(&super::lp_primal::CHECKER)
         }
         KindStatus::Enabled if row.name == "weight-patch-audit" && row.version == 1 => {
             Ok(&super::weight_patch_audit::CHECKER)

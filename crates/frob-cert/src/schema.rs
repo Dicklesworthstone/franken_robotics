@@ -580,9 +580,44 @@ pub fn validate_bundle_value(
         }
     }
 
+    // Tagged LP profiles use bounded, typed numeric readers. Detect them before
+    // the generic domain reader or legacy payload heuristics perform arithmetic.
+    let bounded_lp_payload = matches!(
+        (
+            val.get("proof")
+                .and_then(|p| p.get("kind"))
+                .and_then(JsonValue::as_str),
+            val.get("proof")
+                .and_then(|p| p.get("payload"))
+                .and_then(|p| p.get("schema"))
+                .and_then(JsonValue::as_str),
+        ),
+        (Some("lp-primal"), Some("frob.cert.payload.lp-primal/1"))
+            | (Some("lp-farkas"), Some("frob.cert.payload.lp-farkas/1"))
+    );
+
     // 1.3 claim
     let claim_val = val.get("claim").unwrap();
     let claim_basic = parse_claim_structure(claim_val)?;
+    if bounded_lp_payload {
+        for (block, path) in [
+            (claim_val, "claim"),
+            (
+                val.get("proof").and_then(|p| p.get("payload")).unwrap(),
+                "proof.payload",
+            ),
+        ] {
+            for key in ["cost_bounds", "unresolved_mass"] {
+                if block.get(key).is_some() {
+                    return Err(RuleRejection::new(
+                        RuleId::KindOutOfScope,
+                        format!("{path}.{key}"),
+                        "the bounded LP profiles do not establish cost or probability claims",
+                    ));
+                }
+            }
+        }
+    }
 
     // 1.4 review (OPEN-AUGUR-8: required for mission claims, optional otherwise)
     let review = parse_review_marker(val.get("review"), &claim_basic.kind)?;
@@ -592,6 +627,15 @@ pub fn validate_bundle_value(
 
     // 1.6 definitions
     let definitions = parse_definitions(val.get("definitions").unwrap())?;
+    if bounded_lp_payload {
+        // The generic type omits these optional aliases. A proof must not
+        // silently discard a conflicting origin, handedness or sign convention.
+        check_closed_keys(
+            val.get("definitions").unwrap().as_obj().unwrap(),
+            &["clocks", "frame", "ports_ordered", "units"],
+            "definitions",
+        )?;
+    }
 
     // 1.7 assumptions
     let assumptions = parse_assumptions(val.get("assumptions").unwrap())?;
@@ -600,6 +644,9 @@ pub fn validate_bundle_value(
     let plant = parse_plant(val.get("plant").unwrap())?;
 
     // 1.9 domain (including R5 exact rational validation on cell bounds)
+    if bounded_lp_payload {
+        validate_fixed_lp_domain(val.get("domain").unwrap(), "domain")?;
+    }
     let domain = parse_domain(val.get("domain").unwrap(), "domain")?;
 
     // 1.10 proof (kind, version required; primitive_equations presence deferred to Rule 5 R2)
@@ -615,7 +662,9 @@ pub fn validate_bundle_value(
     let lineage = parse_lineage(val.get("lineage").unwrap())?;
 
     // 1.14 R5 interval declarations & exact rationals inside proof.payload and claim
-    validate_r5_intervals_in_value(&proof.payload, "proof.payload")?;
+    if !bounded_lp_payload {
+        validate_r5_intervals_in_value(&proof.payload, "proof.payload")?;
+    }
     if let Some(cb_val) = claim_val.get("cost_bounds") {
         validate_r5_intervals_in_value(cb_val, "claim.cost_bounds")?;
     }
@@ -752,16 +801,36 @@ pub fn validate_bundle_value(
     // RULE 4: Query match (`query.prefix`, `query.domain`, `query.assumptions`,
     //         `query.policy-class`; FROB-REF-826)
     // =========================================================================
+    if bounded_lp_payload {
+        for (bytes, path) in [
+            (Some(query.bytes.as_bytes()), "query.domain"),
+            (offered_query_bytes, "offered_query.domain"),
+        ] {
+            if let Some(bytes) = bytes {
+                let raw_query = parse_non_canonical(bytes, limits).map_err(|e| {
+                    RuleRejection::new(
+                        RuleId::QueryMismatch,
+                        "query.bytes",
+                        format!("query must be valid JSON: {e}"),
+                    )
+                })?;
+                let raw_domain = raw_query.get("domain").ok_or_else(|| {
+                    RuleRejection::new(RuleId::QueryDomain, path, "query is missing its domain")
+                })?;
+                validate_fixed_lp_domain(raw_domain, path)?;
+            }
+        }
+    }
     let q_bytes = offered_query_bytes.unwrap_or_else(|| query.bytes.as_bytes());
     validate_query_match(q_bytes, &claim_basic, &domain, &assumptions, &plant, limits)?;
     if kind_row.status() == KindStatus::Enabled {
-        if matches!(kind_row.name(), "rational-ldlt" | "poly-identity") {
+        if matches!(kind_row.name(), "rational-ldlt" | "poly-identity" | "lp-primal" | "lp-farkas") {
             for key in ["equations_dag", "receipt"] {
                 if val.get("proof").and_then(|p| p.get(key)).is_some() {
                     return Err(RuleRejection::new(
                         RuleId::SchemaUnknownField,
                         format!("proof.{key}"),
-                        "field is outside the implemented kernel proof profile",
+                        "field is outside the implemented proof profile",
                     ));
                 }
             }
@@ -821,7 +890,12 @@ pub fn validate_bundle_value(
     validate_side_conditions(kind_row, &proof)?;
 
     // R1: Typed fields in proof.payload (frame, origin, sign, units, torque vs first moment).
-    validate_typed_fields(&proof.payload, &definitions)?;
+    if !bounded_lp_payload {
+        // LP checkers validate their complete closed payload and typed vectors
+        // with the same exact-work meter as the proof arithmetic. The generic
+        // reader must not parse unsupported top-level vector annotations first.
+        validate_typed_fields(&proof.payload, &definitions)?;
+    }
 
     // R3: Minimum with matching lower bound, or open threshold with candidate + gap.
     let cost_bounds = validate_cost_bounds_opt(
@@ -1524,6 +1598,44 @@ fn parse_rational_coord_list(val: &JsonValue, path: &str) -> Result<Vec<Rational
         out.push(parse_rational_value(item, &format!("{path}[{i}]"))?);
     }
     Ok(out)
+}
+
+/// Check the supported fixed-design marker without parsing untrusted integers.
+/// Broader cells need a structural family proof, not a witness at one point.
+fn validate_fixed_lp_domain(val: &JsonValue, path: &str) -> Result<(), RuleRejection> {
+    let entries = val.as_obj().ok_or_else(|| {
+        RuleRejection::new(RuleId::KindOutOfScope, path, "LP domain must be an object")
+    })?;
+    check_closed_keys(entries, &["cell", "chart"], path)?;
+    let cell = val.get("cell").ok_or_else(|| {
+        RuleRejection::new(
+            RuleId::KindOutOfScope,
+            path,
+            "LP domain requires a fixed cell",
+        )
+    })?;
+    let cell_path = format!("{path}.cell");
+    let cell_entries = cell.as_obj().ok_or_else(|| {
+        RuleRejection::new(
+            RuleId::KindOutOfScope,
+            &cell_path,
+            "LP cell must be an object",
+        )
+    })?;
+    check_closed_keys(cell_entries, &["closed", "hi", "lo"], &cell_path)?;
+    let zero = JsonValue::Arr(vec![JsonValue::Str("0".into()), JsonValue::Str("1".into())]);
+    let closed = JsonValue::Arr(vec![JsonValue::Bool(true), JsonValue::Bool(true)]);
+    if cell.get("lo") != Some(&zero)
+        || cell.get("hi") != Some(&zero)
+        || cell.get("closed") != Some(&closed)
+    {
+        return Err(RuleRejection::new(
+            RuleId::KindOutOfScope,
+            cell_path,
+            "this LP profile proves only the closed singleton [0, 0] in its fixed-design chart",
+        ));
+    }
+    Ok(())
 }
 
 fn parse_domain(val: &JsonValue, path: &str) -> Result<Domain, RuleRejection> {

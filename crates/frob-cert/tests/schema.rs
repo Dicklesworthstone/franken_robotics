@@ -898,11 +898,13 @@ fn policy_class_mismatch_rejects() {
     let doc = load_stance_json();
     let embedded_q_str = doc.get("query").unwrap().get("bytes").unwrap().as_str().unwrap();
 
-    // Against its own embedded query, the bundle passes generic rules (returns Unsupported at M0).
+    // This schematic fixture passes generic rules; the implemented LP checker
+    // must still refuse its unsupported broad family and cost claim.
+    validate_bundle_bytes(&bytes, Some(embedded_q_str.as_bytes()), &COMPILED_LIMITS).unwrap();
     let own_rep = audit_bytes_with_query(&bytes, Some(embedded_q_str.as_bytes()), COMPILED_LIMITS, false);
     assert!(
-        own_rep.verdict.is_unsupported(),
-        "against its own query, stance golden must pass Rule 4 and reach Unsupported, got {:?}",
+        matches!(own_rep.verdict, Verdict::Reject { .. }),
+        "a schematic schema fixture must not establish a mission claim, got {:?}",
         own_rep.verdict
     );
 
@@ -945,17 +947,33 @@ fn policy_class_edited_rejects() {
 
 #[test]
 fn not_implemented_kind_runs_generic_rules() {
-    // At M0 lp-primal is not-implemented: golden gives Unsupported,
+// Use a registered kind whose checker is still not implemented:
     // while its quantifier-reordered mutant gives Reject(query.prefix), NOT Unsupported.
-    let golden_bytes = load_golden("stance_inclusion.frobcert");
+    let mut golden = load_stance_json();
+    obj_set(
+        obj_get_mut(&mut golden, "proof"),
+        "kind",
+        JsonValue::Str("interval-box".into()),
+    );
+    let golden_bytes = recompute_single_merkle_and_serialize(&mut golden);
     let golden_rep = audit_bytes(&golden_bytes);
     assert!(
-        matches!(golden_rep.verdict, Verdict::Unsupported { ref kind, .. } if kind == "lp-primal"),
-        "expected Unsupported(lp-primal), got {:?}",
+        matches!(golden_rep.verdict, Verdict::Unsupported { ref kind, .. } if kind == "interval-box"),
+        "expected Unsupported(interval-box), got {:?}",
         golden_rep.verdict
     );
 
-    let mut_bytes = load_golden("mutants/reject-query.prefix-quantifiers-reordered.frobcert");
+    let mut mutant = parse_canonical(
+        &load_golden("mutants/reject-query.prefix-quantifiers-reordered.frobcert"),
+        &COMPILED_LIMITS,
+    )
+    .unwrap();
+    obj_set(
+        obj_get_mut(&mut mutant, "proof"),
+        "kind",
+        JsonValue::Str("interval-box".into()),
+    );
+    let mut_bytes = recompute_single_merkle_and_serialize(&mut mutant);
     let mut_rep = audit_bytes(&mut_bytes);
     match mut_rep.verdict {
         Verdict::Reject { rule, refusal, .. } => {
@@ -963,6 +981,24 @@ fn not_implemented_kind_runs_generic_rules() {
             assert_eq!(refusal, Some(REFUSAL_QUERY_MISMATCH));
         }
         other => panic!("not-implemented kind with generic defect must Reject(query.prefix), got {other:?}"),
+    }
+}
+
+#[test]
+fn schematic_lp_goldens_never_establish_mission_claims() {
+    for fixture in [
+        "stance_inclusion.frobcert",
+        "six_entry/e1_inclusion_c03.frobcert",
+        "six_entry/e2_inclusion_c06a.frobcert",
+        "six_entry/e3_exclusion_c01_c04.frobcert",
+        "six_entry/e4_exclusion_c07_c12.frobcert",
+    ] {
+        let report = audit_bytes(&load_golden(fixture));
+        assert!(
+            matches!(report.verdict, Verdict::Reject { .. }),
+            "schematic fixture {fixture} must not be accepted as a mathematical proof: {:?}",
+            report.verdict
+        );
     }
 }
 

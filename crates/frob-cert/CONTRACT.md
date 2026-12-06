@@ -9,6 +9,7 @@
 - Byte sequences representing canonical JSON certificate bundles (`.frobcert`), supplied either directly to the library API (`frob_cert::audit_bytes`, `frob_cert::json::parse_canonical`) or as file paths on the `frob-verify` command line.
 - Optional `--reserialize <path>` output file path and `--json` output flag on `frob-verify`.
 - Exact integer strings (`"p"`), rational pairs (`["p","q"]`), slash rationals (`"p/q"` or `"p"`), and dyadic precision declarations `p` (`u32`) for interval arithmetic (`frob-cert/dyadic-1`).
+- The LP payload profiles below require strict slash-string rationals for every scalar; their vector entries are never rational-pair arrays or JSON numbers. The envelope's domain coordinates retain their documented rational-pair encoding.
 - `frob-verify` reads no environment variables, opens no network sockets, and spawns no child processes.
 
 ## 3. Outputs
@@ -17,6 +18,8 @@
 - Re-serialized canonical JSON bytes (byte-identical to any accepted canonical input; PO-LEMMA-01, KA-222).
 - Accepting `rational-ldlt` bundles include independently recomputed exact pivots in `AuditReport.recomputed_values` and the JSON report's `recomputed_values.pivots` array.
 - Accepting `poly-identity` bundles report the independently normalized term count, zero residual term count, variable count, and consumed work budget in `recomputed_values`.
+- Accepting `lp-primal` bundles report `recomputed_values.vertices` in submitted vertex order. Each entry contains `sum_force_newton`, `first_moment_x_newton_meter`, `first_moment_y_newton_meter`, and the three-component `support_torque_newton_meter`, all recomputed exactly.
+- Accepting `lp-farkas` bundles report the exact `z` vector, `beta`, `y_tw`, and strictly positive `gap` in `recomputed_values`. The scalar and vector entries are canonical rational strings.
 - `frob-verify` text or JSON verdict report on stdout, optional canonical re-serialization to `--reserialize <path>`, and exit codes: `0` (all accepted), `2` (none rejected, at least one unsupported), `3` (any rejected, unreadable input, or usage error).
 
 ## 4. Invariants
@@ -38,7 +41,14 @@
 - `kind.unknown`: bundle names an unknown or unregistered proof kind.
 - `rational-ldlt.check-failed`: the matrix is empty, nonsquare, asymmetric, or has a zero or negative exact pivot, or the requested matrix property is outside the checker payload's closed claim.
 - `poly-identity.check-failed`: expression structure is invalid or exact normal forms differ; a failed identity reports a nonzero residual coefficient and its exponent vector.
-- `query.mismatch`: an implemented proof's complete offered query differs from its embedded query, or its matrix statement/model does not match the checked payload and declared model.
+- `lp-primal.bounds-query`, `lp-farkas.bounds-query` (`FROB-REF-829`): the checked mathematical inputs, bounds or ordered ports differ from the query. The Farkas bounds check precedes multiplier parsing and separation arithmetic.
+- `lp-primal.balance`, `lp-primal.moment-x`, `lp-primal.moment-y`, `lp-primal.force-bounds` (`FROB-REF-829`): exact force or moment balance fails, or a force lies outside its declared floor and capacity.
+- `lp-primal.authority`, `lp-farkas.authority` (`FROB-REF-829`): payload, policy or sole authority assumption does not admit independent normal forces.
+- `lp-farkas.separation` (`FROB-REF-829`): the recomputed dual value does not strictly exceed the support of the force box; equality also rejects.
+- `law.present`, `law.class-kind`, `law.arguments-arrive`, `law.convexity-named`, `law.multilinear` (`FROB-REF-829`): the stance law is missing, has an unsupported class, uses unobserved arguments, omits its convexity argument, or fails to cover exactly the declared load rectangle.
+- `field.type`, `field.port-order` (`FROB-REF-829`): a typed moment or torque has incompatible metadata or components, or port associations disagree.
+- `kind.out-of-scope`, `schema.unknown-field`, `side.condition-rejected`: an LP bundle claims unsupported scope or carries equations or metadata outside its closed profile.
+- `query.mismatch`: an implemented proof's complete offered query differs from its embedded query, or its statement/model does not match the checked payload and declared model.
 
 ## 6. Determinism Class
 
@@ -167,6 +177,163 @@ using a conservative decimal-length estimate. These caps intentionally support
 less than the plan's general million-term target and reject exhausted inputs with
 `limits.exceeded`.
 
+### Shared mission LP envelope (BD-132, partial)
+
+The version-1 `lp-primal` and `lp-farkas` profiles check static statements for one
+fixed design or linear system. They use a complete `frob.cert/1` envelope with
+`claim.horizon = "static"` and this exact ordered string prefix in both the
+claim and embedded query:
+
+```json
+["exists_causal_policy_per_design","forall_admitted_worlds","forall_admitted_executions"]
+```
+
+Structured quantifier objects are outside these profiles. The claim class is at
+most `Certified`, subject to the generic weakest-input rules. The mission
+`review` marker is required, and all three authorization flags remain false.
+Cost bounds, unresolved mass, alpha spending, auxiliary side-condition proofs,
+`proof.equations_dag`, and `proof.receipt` are not admitted.
+
+`query.bytes` is canonical `frob.mission.query/1` JSON with exactly `schema`,
+`assumptions`, `domain`, `model`, `policy_class`, `quantifiers`, and `statement`;
+the primal profile also requires `observation_contract`. `model` equals
+`plant.model`; `plant.policy_class` is the digest of the complete policy object.
+Every mathematical input in the closed statement must equal its payload field.
+An externally offered query must match the entire embedded query. Both query
+and bundle have exactly this authority assumption, with no `class` or hash:
+
+```json
+[{"id":"authority","survives":"grow","value":"independent-normal-force"}]
+```
+
+The design domain is the closed singleton zero. Use the following encoding,
+with the chart selected by the profile:
+
+```json
+{"cell":{"closed":[true,true],"hi":["0","1"],"lo":["0","1"]},"chart":"fixed stance design"}
+```
+
+Here `["0","1"]` is the rational pair for zero, not two coordinates.
+Both embedded queries require this exact coordinate and closure representation;
+`lp-farkas` uses chart `"fixed box linear system"`. Domains may contain only
+`chart` and `cell`, and cells only `lo`, `hi`, and `closed`; legacy boundary
+aliases are rejected. Definitions contain only `units`, `frame`, `clocks`, and
+`ports_ordered`, with SI units, no clocks, the profile's fixed frame, and the
+same ordered ports as the statement and payload. Extra origin, handedness, or
+sign-convention annotations cannot silently alter the fixed frame.
+
+These formats describe mathematical inputs to the auditor. They do not assert
+automatic interoperability with the producer-side proof objects or establish
+that the declared equations correctly model a physical robot.
+
+### Fixed-stance `lp-primal` profile
+
+This profile requires `claim.kind = "family-inclusion"` and frame
+`"footprint centre, +z up"`. Its closed statement contains exactly `schema`
+(`"frob.cert.payload.lp-primal/1"`), `ports_ordered`, `coordinates_m`,
+`capacities_newton`, `force_floors_newton`, `weight_newton`, and `load_box`.
+Coordinates are ordered two-component vectors. Capacities and floors each have
+one entry per port, with `0 <= floor <= capacity`. Weight is strictly positive.
+Positive force floors are supported and checked explicitly.
+
+`load_box` has exactly `P_x` and `P_y`, each a two-entry `[lower, upper]` array
+of first moments in N*m with strictly positive width. The design and force
+bounds are fixed while the load varies over this closed rectangle.
+The payload repeats every statement field and adds exactly `authority`,
+`law_class`, `observed_before_decision`, `law`, and `vertices`. The policy is:
+
+```json
+{"authority":"independent-normal-force","kind":"causal","law":"adjustable","randomization":"none"}
+```
+
+The observation contract is
+`{"clock":"static","observed_before_decision":["P_x","P_y"]}`. The payload's
+`observed_before_decision` must be the same list. `law_class` is `"adjustable"`,
+and `law` has exactly these fields:
+
+- `kind = "multilinear-vertex"`;
+- `arguments = ["P_x","P_y"]`;
+- `box` equal to `load_box`;
+- `convexity = "affine-command-constraints-on-load-box"`.
+
+Exactly four distinct vertices must cover the four load-box corners. Each has
+exactly `first_moment`, `forces_newton`, and `torque`. Force vectors follow the
+declared port order. Moment and torque objects have exactly `frame`, `origin`,
+`quantity`, `sign`, `unit`, and `value`: frame as above, origin
+`"footprint centre"`, sign `"+z up right-hand"`, unit `"N*m"`, and quantity
+`"first-moment"` or `"torque"`. Their values have two or three components,
+respectively. The support torque must be `(P_y, -P_x, 0)`.
+
+The primitive equations are exactly, in order, `sum f = W`, `sum x·f = P_x`,
+`sum y·f = P_y`, and `force_floor <= f <= capacity`. The checker recomputes all
+three equalities and every force bound at each corner. Bilinear interpolation
+of the checked allocations preserves the equalities and the convex force box,
+so this proves feasibility throughout the declared load rectangle. The same
+vertices relabelled as an affine law, or chosen before observing either varying
+load moment, are rejected. This is not a family of changing geometries, a
+passive suspension model, or a dynamic controller certificate.
+
+At most 64 unique ports, each with a nonempty name of at most 256 bytes, are
+admitted. All exact payload scalars, including repeated law-box coordinates,
+count toward the numeric-entry limit: `8*n + 29` entries for `n` ports. The
+8,000,000-unit exact-work budget charges parsing and arithmetic before execution
+with conservative cubic 32-bit-limb cost. Parsed integers, intermediate integer
+products/sums, and reduced results obey the smaller of the caller's bit limit
+and the compiled 16,384-bit cap. A large intermediate cannot evade that cap by
+reducing to a small final rational. Entry, bit, and work exhaustion reject with
+`limits.exceeded`.
+
+The published stance specimen at half-width `3/14` uses forces
+`["160","130","110","0"]` at first moments `["60","30"]`, with support
+torque `["30","-60","0"]`; its other three corners are separately checked.
+
+### Fixed-box `lp-farkas` profile
+
+This profile requires `claim.kind = "family-exclusion"` and frame
+`"scaled linear equations in force units"`. The closed statement contains
+exactly `schema` (`"frob.cert.payload.lp-farkas/1"`), `ports_ordered`, `matrix`,
+`rhs_newton`, `capacities_newton`, and `force_floors_newton`. The payload repeats
+those fields and adds exactly `authority` and `multipliers`. The policy is:
+
+```json
+{"authority":"independent-normal-force","kind":"independent-box","randomization":"none"}
+```
+
+The matrix `A` is nonempty and rectangular, with one column per unique port;
+`rhs_newton` (`w`) and `multipliers` (`y`) each have one entry per row. Floors
+`l` and capacities `c` have one entry per port and obey `0 <= l <= c`. Matrix
+coefficients and multipliers are dimensionless: all rows are already scaled
+linear equations in force units. The exact ordered primitive equations are
+`A*f = w` and `force_floors_newton <= f <= capacities_newton`.
+
+The checker independently computes `z = transpose(A)*y`, `y_tw = y*w`, and
+the support of the complete force box:
+
+```text
+beta = sum(z_i * c_i for z_i >= 0) + sum(z_i * l_i for z_i < 0)
+gap = y_tw - beta
+```
+
+Acceptance requires `gap > 0` strictly. Zero multipliers, equality, and a
+negative gap cannot prove exclusion. Positive floors contribute at negative
+dual coordinates; discarding them would check a different system. At the
+published stance point with half-width `1/5`, the independent results are
+`z = ["1","0","0","-1"]`, `beta = "160"`, `y_tw = "165"`, and `gap = "5"`.
+
+There are at most 64 rows and 64 ports. For `m` rows and `n` ports, the numeric
+entry count is `m*n + 2*m + 2*n`. The exact-work budget is 8,000,000 units;
+parsing and arithmetic are charged before execution using conservative cubic
+32-bit-limb cost. Parsed integers and intermediate integer operations obey the
+smaller of the caller's bit limit and the compiled 16,384-bit cap, including
+intermediates that would disappear after rational reduction. Dimension, entry,
+bit, or work exhaustion rejects with `limits.exceeded`.
+
+This profile proves infeasibility of the declared fixed bounded linear system.
+Parameterized cells, affine or rational RHS expressions, open thresholds,
+passive authority, additional equations, and an optimality claim are outside
+its scope. In particular, a witness at `v = 5` cannot establish the interval
+`v in (14/3, 6]`.
+
 ## 9. Oracles
 
 - **BLAKE3 (`KA-223`):** Official BLAKE3 published test vectors checked in under `tests/vectors/blake3_official_vectors.json` (plain, keyed, and derive-key modes with extended 131-byte output across all standard boundary input lengths).
@@ -175,12 +342,16 @@ less than the plan's general million-term target and reject exhausted inputs wit
 - **Canonical round-trip (`KA-222`):** Byte-exact re-serialization and negative-control mutation builds (`nc-skip-key-order`, `nc-interval-mul-nearest`, `nc-dup-key-first-wins`).
 - **Rational LDLT (`BD-027`, partial):** `tests/rational_ldlt.rs` covers independent known answers, integer-built factorization oracles, permutations, nonpositive pivots, misleading producer annotations, strict encodings, resource limits, complete statement/query binding, and actual CLI verdicts and recomputed pivots.
 - **Polynomial identities (`BD-027`, partial):** `tests/poly_identity.rs` covers the binomial identity and its coefficient mutant, the Hamilton quaternion product's multiplicative norm identity and its sign mutant, exact cancellation, variable renaming, malformed and unused cyclic nodes, bounded expansion/storage/work, query binding, and real CLI replay.
+- **Stance inclusion (`BD-132`, partial; KA-207):** `tests/lp_primal.rs` contains the four independent published force allocations, interior bilinear-law checks, a feasible positive-floor case, and resealed mutations of port associations, bounds, moments/torque, observations, law class, coverage, query scope and metadata. It also exercises numeric limits, registry dispatch and standalone CLI replay in an empty environment.
+- **Box exclusion (`BD-132`, partial; KA-208):** `tests/lp_farkas.rs` contains the exact 165-versus-160 stance dual, strict-boundary and perturbed-dual controls, negative dual coordinates with positive floors, 384 independently constructed feasible systems that must never be excluded, dimension/entry/bit/work limits, complete query binding, and standalone CLI reports and byte-preserving reserialization.
 - **Cross-implementation oracles (downstream, `N12-10`):** Differential comparison in `frob-conformance` against `fs-blake3` and FrankenSymPy.
 - **Test and evidence conventions (`STD-TEST`):** All unit, property, negative-control, and end-to-end tests in `frob-cert` follow `docs/testing/CONVENTIONS.md`.
 
 ## 10. Known Gaps
 
-- The closed proof-kind registry has 27 kinds and two enabled arithmetic checkers: the fixed-matrix `rational-ldlt` and plain `poly-identity` profiles above. Full generic envelope validation is present. The other 25 proof kinds remain `not-implemented` and return `unsupported`; unknown kinds reject. `BD-027` remains partial: polynomial identities modulo relations, proposer-side proof production, and public proof verbs are still outstanding. Broader theorem-card and analysis applications also require their own statement derivations.
+- The closed proof-kind registry has 28 kinds and five enabled checkers: `rational-ldlt`, `poly-identity`, `lp-primal`, `lp-farkas`, and the existing `weight-patch-audit`. In the default build the other 23 kinds remain `not-implemented` and return `unsupported`; unknown kinds reject. The test-only `registry-fixture` feature instead marks `alpha-root` disabled.
+- `BD-132` remains partial. The LP profiles above cover a fixed stance with an adjustable rectangular-load law and a fixed bounded linear system. Families of geometries, Farkas witnesses over parameter cells, broader law/authority models, the other five first-slice mission checkers, producer-side emission, and public `frob prove verify` integration remain outstanding. These profiles do not by themselves complete GATE-LEMMA-03.
+- `BD-027` remains partial: polynomial identities modulo relations, proposer-side proof production, and public proof verbs are still outstanding. Broader theorem-card and analysis applications require their own statement derivations. The independent auditor does not prove that an input model matches a physical robot or authorize hardware execution.
 - Transcendental functions (`sin`, `cos`, `exp`, `log`) are intentionally outside the M0 interval set and yield `unsupported` unless rewritten in algebraic form by the producer.
 - Multiplication and division use straightforward schoolbook and Knuth Algorithm D routines (within the 12,000-line readability cap); asymptotically faster algorithms (e.g., Karatsuba) are deferred unless profiling shows a certificate budget breach.
 - The fourth clause of `GATE-WS-03` (corpus-wide verdict parity between standalone `frob-verify` and in-daemon `prove.verify`) is measured at M1 by `N25bp4-01`.

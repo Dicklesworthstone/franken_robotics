@@ -141,8 +141,22 @@ pub enum RuleId {
     TaylorBoxCheckFailed,
     SosGramCheckFailed,
     LpFarkasCheckFailed,
+    LpFarkasBoundsQuery,
+    LpFarkasSeparation,
+    LpFarkasAuthority,
     ConicFarkasCheckFailed,
     LpPrimalCheckFailed,
+    LpPrimalBoundsQuery,
+    LpPrimalBalance,
+    LpPrimalMomentX,
+    LpPrimalMomentY,
+    LpPrimalForceBounds,
+    LpPrimalAuthority,
+    LawClassKind,
+    LawArgumentsArrive,
+    LawConvexityNamed,
+    LawMultilinear,
+    LawPresent,
     FiniteGameCheckFailed,
     TraceWitnessCheckFailed,
     PartitionCheckFailed,
@@ -220,8 +234,22 @@ pub const RULE_CATALOGUE: &[RuleId] = &[
     RuleId::TaylorBoxCheckFailed,
     RuleId::SosGramCheckFailed,
     RuleId::LpFarkasCheckFailed,
+    RuleId::LpFarkasBoundsQuery,
+    RuleId::LpFarkasSeparation,
+    RuleId::LpFarkasAuthority,
     RuleId::ConicFarkasCheckFailed,
     RuleId::LpPrimalCheckFailed,
+    RuleId::LpPrimalBoundsQuery,
+    RuleId::LpPrimalBalance,
+    RuleId::LpPrimalMomentX,
+    RuleId::LpPrimalMomentY,
+    RuleId::LpPrimalForceBounds,
+    RuleId::LpPrimalAuthority,
+    RuleId::LawClassKind,
+    RuleId::LawArgumentsArrive,
+    RuleId::LawConvexityNamed,
+    RuleId::LawMultilinear,
+    RuleId::LawPresent,
     RuleId::FiniteGameCheckFailed,
     RuleId::TraceWitnessCheckFailed,
     RuleId::PartitionCheckFailed,
@@ -301,8 +329,22 @@ impl RuleId {
             Self::TaylorBoxCheckFailed => "taylor-box.check-failed",
             Self::SosGramCheckFailed => "sos-gram.check-failed",
             Self::LpFarkasCheckFailed => "lp-farkas.check-failed",
+            Self::LpFarkasBoundsQuery => "lp-farkas.bounds-query",
+            Self::LpFarkasSeparation => "lp-farkas.separation",
+            Self::LpFarkasAuthority => "lp-farkas.authority",
             Self::ConicFarkasCheckFailed => "conic-farkas.check-failed",
             Self::LpPrimalCheckFailed => "lp-primal.check-failed",
+            Self::LpPrimalBoundsQuery => "lp-primal.bounds-query",
+            Self::LpPrimalBalance => "lp-primal.balance",
+            Self::LpPrimalMomentX => "lp-primal.moment-x",
+            Self::LpPrimalMomentY => "lp-primal.moment-y",
+            Self::LpPrimalForceBounds => "lp-primal.force-bounds",
+            Self::LpPrimalAuthority => "lp-primal.authority",
+            Self::LawClassKind => "law.class-kind",
+            Self::LawArgumentsArrive => "law.arguments-arrive",
+            Self::LawConvexityNamed => "law.convexity-named",
+            Self::LawMultilinear => "law.multilinear",
+            Self::LawPresent => "law.present",
             Self::FiniteGameCheckFailed => "finite-game.check-failed",
             Self::TraceWitnessCheckFailed => "trace-witness.check-failed",
             Self::PartitionCheckFailed => "partition.check-failed",
@@ -354,7 +396,23 @@ impl RuleId {
             | Self::FieldType
             | Self::FieldUnitsMismatch
             | Self::FieldFrameMismatch
-            | Self::FieldPortOrder => Some(REFUSAL_SIDE_OR_FIELD),
+            | Self::FieldPortOrder
+            | Self::LpFarkasCheckFailed
+            | Self::LpFarkasBoundsQuery
+            | Self::LpFarkasSeparation
+            | Self::LpFarkasAuthority
+            | Self::LpPrimalCheckFailed
+            | Self::LpPrimalBoundsQuery
+            | Self::LpPrimalBalance
+            | Self::LpPrimalMomentX
+            | Self::LpPrimalMomentY
+            | Self::LpPrimalForceBounds
+            | Self::LpPrimalAuthority
+            | Self::LawClassKind
+            | Self::LawArgumentsArrive
+            | Self::LawConvexityNamed
+            | Self::LawMultilinear
+            | Self::LawPresent => Some(REFUSAL_SIDE_OR_FIELD),
             Self::FlagsMissing | Self::FlagsTrue => Some(REFUSAL_FLAG_VIOLATION),
             Self::ClassAboveKindCap | Self::ClassAboveInput | Self::ClassNoReceipt => {
                 Some(REFUSAL_CLASS_ABOVE_CAP)

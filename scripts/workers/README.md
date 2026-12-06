@@ -948,6 +948,61 @@ and are not causal robustness guarantees. The empirical threshold is not a
 coverage guarantee or proof of manifold membership. `assess_manifold` in
 `nexar_wm_manifold.py` supplies the bounded reusable numerical calculation.
 
+#### Check whether other read taps retain the erased variable
+
+An edit can remove a variable at one tap while another representation still
+encodes it. `--readout-capture` connects retained campaign reads to a probe
+trained only on natural training activations at that other tap. Collect the
+campaign with the existing `--read-tap` option, and capture the same windows,
+targets and split at each requested readout tap with `nexar_wm_capture.py`.
+Each additional capture uses its own input manifest naming that tap and its
+declared selector. No write capability is required at a readout tap.
+
+Add the following options to the analysis command:
+
+```sh
+--activation-atol 0.000001 --activation-rtol 0.000001 \
+--readout-capture /tmp/later-tap-capture/capture.json \
+--readout-ridge-alpha 0.000001
+```
+
+Repeat `--readout-capture` for up to eight different taps. The readout ridge
+penalty and both activation tolerances are required explicit choices. The
+additional capture must match the original capture's training/heldout split,
+row order, group labels, frame bytes, targets, seed, device, worker/configuration
+identities and declared model identity. Its tap selector must match the
+campaign's declaration, including an explicit invocation. Every raw captured
+tap must reproduce its pooled latent. Retained campaign baseline readouts must
+match that capture exactly, and zero-edit/self-anchor controls are rechecked
+for the primary and all random arms. Actual edited readouts are measured
+directly; the analyzer does not approximate nonlinear propagation by applying
+the edit-site affine matrix at another layer.
+
+`readout_retention` contains one result per tap. A single ridge readout is fitted
+on natural training rows, with train-only centering, population standardization,
+and intercept. Constant features use scale one. The same frozen coefficients
+then score natural and every edited heldout arm. Each target reports R², RMSE,
+and `retention_ratio = edited_r2 / natural_r2` when natural R² is finite and
+positive. Constant targets or a nonpositive baseline score have an explicit
+unavailable ratio; negative finite ratios remain negative. Repeated campaign
+cases remain repeated descriptive rows, with no independence claim or bootstrap
+interval. `nexar_wm_retention.py` provides the bounded numerical API.
+
+A ratio near one shows that this readout can still access the variable after
+the intervention. It is a useful warning when head effects are small. A low
+ratio cannot establish absence of self-repair: the variable could survive in a
+rotated or nonlinear representation that the frozen readout cannot recover.
+These probes are not independently refitted on edited training activations.
+Tap names and declarations also do not prove execution order or data dependence;
+`downstream_order_attested` stays false. The report therefore makes no
+self-repair or causal-use verdict.
+
+All additional capture reports and consumed arrays participate in the existing
+input byte budget, private/licence mark join and final publication-time rechecks.
+A readout's changed bytes or weakened lineage prevents successful publication.
+Per-readout activation storage and numerical input copies have separate 256 MiB
+bounds, and the aggregate JSON/output budget still applies across all taps.
+
 ## Checkpoint intervention experiments
 
 `nexar_wm_interventions.py` runs a paired intervention experiment through the

@@ -1,0 +1,27 @@
+[package]
+name = "frob-kitchen-wasm"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "MuJoCo-grade coupled Delassus multi-contact solver, Split-Mu 4-corner mechanics over frob-lie, and zero-alloc fused BADAS edge hyper-kernel for FrankenRobotics /kitchen."
+
+[workspace]
+
+[lib]
+name = "frob_kitchen_wasm"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+frob-core = { path = "../../crates/frob-core" }
+frob-lie = { path = "../../crates/frob-lie" }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+
+[lints.rust]
+unsafe_code = "forbid"

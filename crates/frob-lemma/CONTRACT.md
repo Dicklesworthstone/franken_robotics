@@ -3,16 +3,24 @@
 ## 1. Purpose
 
 `frob-lemma` is Lemma's producer-side certificate writer at layer 6, rank 3.
-This initial, partial BD-133 implementation serializes explicit rational
-box-separation candidates into the fixed-box and affine RHS interval
-`lp-farkas` profiles accepted by the independent auditor's schema.
+This partial BD-133 implementation serializes explicit rational candidates into
+the fixed-stance `lp-primal` inclusion profile and the fixed-box and affine RHS
+interval `lp-farkas` exclusion profiles accepted by the independent auditor's
+schema.
 
 The writer constructs a candidate, not an audited result. It does not solve a
 linear program, establish separation, derive equations from a robot model, or
 run `frob-verify`. The consumer must submit the returned bundle and query to
 the independent auditor before treating the candidate as evidence.
 
+The separate `stance_primal` example derives exact four-foot allocations before
+calling the writer. Its constructive routine lives under `examples/support/` and
+is not exported by this library. Production mission proof search remains the
+responsibility of `frob-mission`.
+
 ## 2. Inputs
+
+### Farkas input profiles
 
 `bundle::mission::write_farkas_bundle(&FarkasBundleInput)` takes these explicit
 mathematical inputs:
@@ -41,6 +49,25 @@ records, additional assumptions, frame overrides, or expression DAGs. Such
 records cannot enter the writer and then be silently omitted. In particular,
 `context.class` must already reflect the caller's evidence; this slice cannot
 derive the weakest class of a physical model's dependencies.
+
+### Fixed-stance input profile
+
+`bundle::stance::write_stance_bundle(&StanceBundleInput)` takes a complete fixed
+geometry and four supplied corner allocations. `StanceContext` carries the
+explicit model identifier, ordered ports, independent normal-force authority,
+and requested class. The remaining inputs are per-port two-dimensional
+`coordinates_m`, `capacities_newton`, `force_floors_newton`, a positive fixed
+`weight_newton`, and a `LoadBox` with strictly ordered closed ranges `px` and
+`py` in N*m. Each `StanceVertex` carries its `first_moment`, separate
+`support_torque`, and `forces_newton` in the same port order.
+
+The format fixes a deterministic causal adjustable `multilinear-vertex` law
+over that load rectangle, with both `P_x` and `P_y` observed before allocation.
+Weight is a fixed input. The origin is the footprint centre with right-handed
+axes and +z up. First moment and torque have separate quantity tags; supplied
+torque values are preserved, not repaired. The writer accepts no passive
+authority, alternate law, general proof object, or extra assumptions that could
+be omitted during translation.
 
 ## 3. Outputs
 
@@ -73,6 +100,31 @@ The example's printed hashes describe emitted candidates. They do not report
 an auditor verdict. Its last two modes deliberately emit invalid mathematical
 arguments for rejection by the auditor.
 
+The `stance_primal` example constructs and writes an inclusion candidate:
+
+```sh
+cargo run -p frob-lemma --example stance_primal -- /tmp/stance-primal --half-width 3/14
+frob-verify --json --query /tmp/stance-primal/stance-primal.query.json /tmp/stance-primal/stance-primal.frobcert
+```
+
+It accepts exact rational values for `--half-length`, `--half-width`, `--weight`,
+`--px lo hi`, `--py lo hi`, `--capacities c0 c1 c2 c3`, and
+`--floors l0 l1 l2 l3`. Its port order is `++`, `+-`, `-+`, `--`.
+For each load corner it derives `Sx = (W + Px/a)/2` and `Sy = (W + Py/b)/2`,
+then solves `f = [t, Sx-t, Sy-t, W-Sx-Sy+t]` by intersecting all eight floor
+and capacity inequalities. It chooses the lowest feasible `t`, deterministically.
+No force vector is hard-coded. The four allocations define a bilinear convex
+interpolation over the load rectangle; they do not imply one affine allocation
+law or a family of geometries.
+
+The example uses checked `i128`/`u128` rational arithmetic with gcd cancellation.
+An overflowing intermediate produces an arithmetic error, even if a larger
+representation could express the final result. An empty feasible interval gives
+a distinct `InfeasibleCorner` error. Neither error is an exclusion certificate.
+Construction and writing to memory precede file I/O, so infeasibility or arithmetic
+failure writes no candidate files. Changing the default half-width to `1/5`
+finds that the first corner requires `t >= 165` and `t <= 160` and emits no bundle.
+
 ## 4. Invariants
 
 - **Independent producer and reader:** The crate depends on `frob-core`, and
@@ -87,8 +139,9 @@ arguments for rejection by the auditor.
   pairs. No numerical field passes through a floating-point representation.
 - **Closed authority:** Both query and bundle contain exactly the authority
   assumption `independent-normal-force` with `survives = "grow"`. The policy
-  is `independent-box` with `randomization = "none"`, and `plant.policy_class`
-  is the plain BLAKE3 digest of that complete canonical policy object.
+  is `independent-box` for the Farkas profiles, or `causal` with law `adjustable`
+  for fixed stance. Both use `randomization = "none"`. `plant.policy_class` is
+  the plain BLAKE3 digest of the complete canonical policy object.
 - **No authorization or review claim:** `NoAuthorization::VALUE` supplies all
   three false authorization flags. `review.equations_reviewed` is always false.
   No input can turn either into a positive assertion.
@@ -110,6 +163,13 @@ matrix/vector lengths, negative or inverted force bounds, an invalid parameter
 identifier, a reversed or empty interval, or a class above `Certified`.
 `BundleError::Canonical` preserves errors from the independent canonical
 writer. Errors return no `WrittenBundle` and perform no library file writes.
+
+The stance writer similarly returns `StanceError::InvalidInput` or
+`StanceError::Canonical`. It checks model and port limits, complete vector
+lengths, force-box shape, positive fixed weight, positive load-range widths, and
+the class ceiling. A false supplied force allocation, duplicate corner, or
+incorrect supplied torque still serializes so that the independent auditor can
+reject the mathematical claim. The writer never runs the example's constructor.
 
 These errors are representation and scope refusals. A zero multiplier, an
 insufficient separating gap, or equality at an included threshold is a
@@ -134,7 +194,7 @@ execution, hardware use, or a transfer from simulation to reality.
 
 ## 8. Validity Domain
 
-This slice writes `proof.kind = "lp-farkas"`, version 1, for a static
+The Farkas profiles write `proof.kind = "lp-farkas"`, version 1, for a static
 `family-exclusion` claim with the exact mission quantifier prefix. The fixed
 frame is `"scaled linear equations in force units"`, units are SI, clocks and
 alpha spending are empty, and there are no auxiliary side-condition proofs.
@@ -147,12 +207,21 @@ force bounds, and one multiplier vector remain constant over the interval.
 Closed singletons are representable; a singleton with either endpoint open is
 empty and rejected. The primitive equations match the respective profile.
 
-Limits are 1 through 64 matrix rows and ports, 4096 UTF-8 bytes per model or
+Farkas limits are 1 through 64 matrix rows and ports, 4096 UTF-8 bytes per model or
 port identifier, and 64 ASCII bytes per parameter name. `OrderedPorts` ensures
 nonempty, unique port names. Scalars are restricted to values representable
 by the core `Ratio` type, including `i128::MIN` and a denominator of `2^127`.
 The auditor's larger arbitrary-precision range and its own arithmetic work
 budget are separate limits; writer success does not guarantee auditor acceptance.
+
+The stance profile writes `proof.kind = "lp-primal"`, version 1, and a static
+`family-inclusion` claim over the closed singleton zero in chart
+`"fixed stance design"`. The queried load rectangle is the whole world set for
+this profile, at one fixed geometry and weight. The library permits 1 through
+64 ports, each at most 256 UTF-8 bytes, and exactly four candidate vertices.
+The example's constructor is narrower: four rectangular feet with strictly
+positive half lengths. Neither API claims passive contact, unobserved loads,
+changing geometry, a spatial interval family, or a reviewed physical model.
 
 ## 9. Oracles
 
@@ -179,17 +248,34 @@ preimage test checks this writer's single-leaf root construction. These are
 distinct checks. Test definitions here do not constitute a recorded test run
 or a second-machine gate result.
 
+`tests/bundle_stance.rs` checks exact threshold allocations, asymmetric floors
+and capacities, non-centred load rectangles, and 36 bounded cases against an
+independent exhaustive force-enumeration oracle. It distinguishes infeasibility
+from arithmetic exhaustion and checks complete statement/query binding,
+canonical bytes and hashes, full-width rational preservation, classes, false
+flags, port-size limits, and serialization of false witnesses. The example's
+support tests exercise signed integer extrema and gcd cancellation.
+
+`tests/stance_interop.rs` has an explicit ignored external gate, requiring
+`FROB_VERIFY_BIN` when invoked. It submits hand-written known-answer inputs
+through this independent writer to the actual auditor, checks byte-identical
+reserialization, and requires rejection of false allocations and resealed
+statement, law, type, flag, class, and query mutations. The library and its tests
+still have no dependency on `frob-cert`.
+
 ## 10. Known Gaps
 
-BD-133 remains partial. This slice provides two explicit Farkas writer profiles
-and a runnable emission example. It does not supply the other first-slice
+BD-133 remains partial. This slice provides a fixed-stance inclusion writer,
+two explicit Farkas writer profiles, and runnable emission examples. The
+rectangular witness constructor is an example only; no production mission
+engine or proof-search API has been added. This slice does not supply the other first-slice
 mission writers, a general `ProofObject` adapter, dependency-class aggregation,
 review-marker construction, producer build provenance, multi-bundle Merkle
 assembly, or golden parity across the complete mission corpus.
 
 Public `prove.bundle`, `prove.verify`, and `prove.list` integration, stored
 answer export and cancellation, withheld-entry handling, and the mandatory
-check-before-answer gate remain outstanding. The example exports two files
+check-before-answer gate remain outstanding. The examples export two files
 without a transactional set-export protocol. This implementation does not
 complete GATE-LEMMA-04 or GATE-AUGUR-05, and does not claim their multi-machine
 or full-family acceptance criteria.

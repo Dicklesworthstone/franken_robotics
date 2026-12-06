@@ -1,7 +1,8 @@
 //! Producer-side certificate serialization, independent from the offline auditor.
 //!
-//! This initial BD-133 slice writes exact fixed-box and affine-RHS interval
-//! Farkas bundles from explicit mathematical inputs. It does not solve systems,
+//! This BD-133 slice writes exact fixed-stance inclusion and fixed-box or
+//! affine-RHS Farkas exclusion bundles from explicit mathematical inputs. The
+//! library does not solve systems,
 //! check witnesses, adapt arbitrary proof objects, or return audited evidence.
 //! Canonical JSON and hashing come from the producer's `frob-core` implementation.
 //! The crate has no dependency on `frob-cert`, including in tests.

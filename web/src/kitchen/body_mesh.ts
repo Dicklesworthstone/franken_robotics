@@ -1,7 +1,8 @@
 /**
  * Exact landing-page robot CAD builder & kinematic/dynamic Three.js driver for the
  * Commissary Kitchen demo (`web/src/figures/bodies.ts` + `three-kit.ts` + `envelope.ts`),
- * plus 3D closed-loop BADAS rollout & SE(3) Lie control visualizers.
+ * plus volumetric 3D closed-loop BADAS rollout ribbons, eye camera frustum beams,
+ * contact-traction floor pads, and SE(3) Lie control visualizers.
  */
 
 import * as THREE from 'three';
@@ -24,6 +25,153 @@ function blenderPosToThree(v: [number, number, number]): [number, number, number
   return [v[0], v[2], -v[1]];
 }
 
+const MAX_RIBBON_PTS = 64;
+
+/** Pre-allocate fixed-size ribbon buffers once so FrankenThreeD WebGPU never hits dynamic reallocation artifacts. */
+function initRibbonGeometry(geo: THREE.BufferGeometry, maxPts = MAX_RIBBON_PTS) {
+  const maxVerts = maxPts * 2;
+  const maxIndices = (maxPts - 1) * 6;
+  const pos = new Float32Array(maxVerts * 3);
+  const norm = new Float32Array(maxVerts * 3);
+  const uv = new Float32Array(maxVerts * 2);
+  const indices = new Uint16Array(maxIndices);
+  for (let i = 0; i < maxVerts; i++) {
+    norm[i * 3 + 1] = 1;
+    uv[i * 2] = Math.min(1, Math.floor(i / 2) / Math.max(1, maxPts - 1));
+    uv[i * 2 + 1] = i % 2;
+  }
+  for (let i = 1; i < maxPts; i++) {
+    const base = (i - 1) * 6;
+    const a = (i - 1) * 2;
+    const b = a + 1;
+    const c = i * 2;
+    const d = c + 1;
+    indices[base] = a;
+    indices[base + 1] = b;
+    indices[base + 2] = c;
+    indices[base + 3] = b;
+    indices[base + 4] = d;
+    indices[base + 5] = c;
+  }
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(norm, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  geo.setIndex(new THREE.BufferAttribute(indices, 1));
+  geo.setDrawRange(0, 0);
+}
+
+/** Mutate fixed-size ribbon vertex positions in-place cleanly. */
+function updateRibbonGeometry(geo: THREE.BufferGeometry, pts: Array<[number, number]>, y: number, halfWidth: number) {
+  const posAttr = geo.getAttribute('position') as THREE.BufferAttribute | undefined;
+  const uvAttr = geo.getAttribute('uv') as THREE.BufferAttribute | undefined;
+  if (!posAttr || !uvAttr) return;
+  const maxPts = Math.floor(posAttr.count / 2);
+  const count = Math.min(pts.length, maxPts);
+  if (count < 2) {
+    geo.setDrawRange(0, 0);
+    return;
+  }
+  const posArr = posAttr.array as Float32Array;
+  const uvArr = uvAttr.array as Float32Array;
+  let lastLx = pts[0]![0];
+  let lastLz = pts[0]![1];
+  for (let i = 0; i < count; i++) {
+    const prev = pts[Math.max(0, i - 1)]!;
+    const next = pts[Math.min(count - 1, i + 1)]!;
+    let dx = next[0] - prev[0];
+    let dz = next[1] - prev[1];
+    const len = Math.hypot(dx, dz) || 1;
+    dx /= len;
+    dz /= len;
+    const nx = -dz;
+    const nz = dx;
+    const v0 = i * 2;
+    const v1 = v0 + 1;
+    const lx0 = pts[i]![0] + nx * halfWidth;
+    const lz0 = pts[i]![1] + nz * halfWidth;
+    const lx1 = pts[i]![0] - nx * halfWidth;
+    const lz1 = pts[i]![1] - nz * halfWidth;
+    lastLx = pts[i]![0];
+    lastLz = pts[i]![1];
+    posArr[v0 * 3] = lx0;
+    posArr[v0 * 3 + 1] = y;
+    posArr[v0 * 3 + 2] = lz0;
+    posArr[v1 * 3] = lx1;
+    posArr[v1 * 3 + 1] = y;
+    posArr[v1 * 3 + 2] = lz1;
+    const u = i / (count - 1);
+    uvArr[v0 * 2] = u;
+    uvArr[v0 * 2 + 1] = 0;
+    uvArr[v1 * 2] = u;
+    uvArr[v1 * 2 + 1] = 1;
+  }
+  // Collapse unused trailing vertices safely onto the final endpoint to prevent stray triangles.
+  for (let i = count; i < maxPts; i++) {
+    const v0 = i * 2;
+    const v1 = v0 + 1;
+    posArr[v0 * 3] = lastLx;
+    posArr[v0 * 3 + 1] = y;
+    posArr[v0 * 3 + 2] = lastLz;
+    posArr[v1 * 3] = lastLx;
+    posArr[v1 * 3 + 1] = y;
+    posArr[v1 * 3 + 2] = lastLz;
+  }
+  posAttr.needsUpdate = true;
+  uvAttr.needsUpdate = true;
+  geo.setDrawRange(0, (count - 1) * 6);
+}
+
+/** Sleek volumetric frustum sightline rays in Three.js camera (-Z) optical coordinates. */
+function makeVolumetricFrustumMesh(mat: THREE.Material, fovDeg = 46, near = 0.05, far = 1.05): THREE.Mesh {
+  const halfH = Math.tan(((fovDeg * 0.5) * Math.PI) / 180);
+  const n = halfH * near;
+  const f = halfH * far;
+  const cornersN: [number, number, number][] = [
+    [-n, -n * 0.72, -near],
+    [n, -n * 0.72, -near],
+    [n, n * 0.72, -near],
+    [-n, n * 0.72, -near],
+  ];
+  const cornersF: [number, number, number][] = [
+    [-f, -f * 0.72, -far],
+    [f, -f * 0.72, -far],
+    [f, f * 0.72, -far],
+    [-f, f * 0.72, -far],
+  ];
+  const segs: Array<[[number, number, number], [number, number, number]]> = [];
+  for (let i = 0; i < 4; i++) {
+    segs.push([cornersN[i]!, cornersF[i]!]);
+    segs.push([cornersF[i]!, cornersF[(i + 1) % 4]!]);
+  }
+  const unit = new THREE.CylinderGeometry(0.0042, 0.0042, 1, 6);
+  const parts: THREE.BufferGeometry[] = [];
+  const pA = new THREE.Vector3();
+  const pB = new THREE.Vector3();
+  const dir = new THREE.Vector3();
+  const mid = new THREE.Vector3();
+  const q = new THREE.Quaternion();
+  const s = new THREE.Vector3(1, 1, 1);
+  const m = new THREE.Matrix4();
+  const up = new THREE.Vector3(0, 1, 0);
+  for (const [a, b] of segs) {
+    pA.set(...a);
+    pB.set(...b);
+    dir.subVectors(pB, pA);
+    const len = dir.length();
+    q.setFromUnitVectors(up, dir.normalize());
+    mid.addVectors(pA, pB).multiplyScalar(0.5);
+    s.set(1, len, 1);
+    m.compose(mid, q, s);
+    parts.push(unit.clone().applyMatrix4(m));
+  }
+  unit.dispose();
+  const combined = merged(parts);
+  for (const p of parts) p.dispose();
+  const mesh = new THREE.Mesh(combined, mat);
+  mesh.layers.set(GUIDE_LAYER);
+  return mesh;
+}
+
 interface PosedLink {
   link: Link;
   node: THREE.Group;
@@ -44,58 +192,45 @@ interface BuiltRobotVisual {
   mats: Record<Mat, THREE.MeshStandardMaterial>;
   eyeAnchor: THREE.Group;
   eyeCamera: THREE.Object3D;
-  frustumLines: THREE.LineSegments;
-  frustumMat: THREE.LineBasicMaterial;
+  frustumMesh: THREE.Mesh;
+  frustumMat: THREE.MeshBasicMaterial;
   selectionRing: THREE.Mesh;
   selectionMat: THREE.MeshBasicMaterial;
+  tractionRing: THREE.Mesh;
+  tractionMat: THREE.MeshBasicMaterial;
   goalBeacon: THREE.Mesh;
-  goalLine: THREE.Line;
-  routeLine: THREE.Line;
+  routeRibbon: THREE.Mesh;
   desiredTriad: THREE.AxesHelper;
   twistArrow: THREE.ArrowHelper;
-  wmArcLines: Array<{ line: THREE.Line; mat: THREE.LineBasicMaterial }>;
-}
-
-function makeFrustumGeometry(fovDeg = 76, near = 0.08, far = 2.8, aspect = 1): THREE.BufferGeometry {
-  const halfH = Math.tan(((fovDeg * 0.5) * Math.PI) / 180);
-  const halfW = halfH * aspect;
-  const nH = halfH * near;
-  const nW = halfW * near;
-  const fH = halfH * far;
-  const fW = halfW * far;
-
-  // Optical camera frame looks along -Z in Three.js
-  const pts = [
-    // Near plane to far plane edges
-    [-nW, -nH, -near, -fW, -fH, -far],
-    [nW, -nH, -near, fW, -fH, -far],
-    [nW, nH, -near, fW, fH, -far],
-    [-nW, nH, -near, -fW, fH, -far],
-    // Far rectangle
-    [-fW, -fH, -far, fW, -fH, -far],
-    [fW, -fH, -far, fW, fH, -far],
-    [fW, fH, -far, -fW, fH, -far],
-    [-fW, fH, -far, -fW, -fH, -far],
-  ];
-  const flat: number[] = [];
-  for (const seg of pts) flat.push(...seg);
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(flat, 3));
-  return geo;
+  wmArcRibbons: Array<{ mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial }>;
 }
 
 export class KitchenCadFleet {
   readonly group = new THREE.Group();
   readonly visuals = new Map<string, BuiltRobotVisual>();
-  private readonly sharedRingGeo = new THREE.RingGeometry(0.4, 0.46, 36);
-  private readonly sharedBeaconGeo = new THREE.SphereGeometry(0.08, 12, 10);
-  private readonly sharedFrustumGeo = makeFrustumGeometry(76, 0.08, 2.75, 1);
+  private readonly sharedRingGeo = new THREE.RingGeometry(0.42, 0.5, 36);
+  private readonly sharedTractionGeo = new THREE.RingGeometry(0.28, 0.34, 32);
+  private readonly sharedBeaconGeo = new THREE.CylinderGeometry(0.11, 0.14, 0.06, 20);
+  private readonly sharedMatCache = new Map<string, Record<Mat, THREE.MeshStandardMaterial>>();
 
   private readonly _shoe = new THREE.Matrix4();
   private readonly _cell = new THREE.Matrix4();
   private readonly _swing = new THREE.Quaternion();
   private readonly _stretch = new THREE.Vector3(1, 1, 1);
   private readonly _worldVec = new THREE.Vector3();
+
+  private materialsForAccent(accentHex: string): Record<Mat, THREE.MeshStandardMaterial> {
+    let mats = this.sharedMatCache.get(accentHex);
+    if (!mats) {
+      mats = materials(accentHex);
+      // Tint white lacquer shell subtly with robot accent so silhouettes read sharply on quarry tile
+      mats.shell.color.lerp(new THREE.Color(accentHex), 0.16);
+      mats.shell.roughness = 0.36;
+      mats.steel.roughness = 0.3;
+      this.sharedMatCache.set(accentHex, mats);
+    }
+    return mats;
+  }
 
   private markSelectable(root: THREE.Object3D, robotId: string) {
     root.traverse((obj) => {
@@ -105,7 +240,7 @@ export class KitchenCadFleet {
 
   private buildVisual(id: string, archetypeId: string, accentHex: string): BuiltRobotVisual {
     const body = makers[archetypeId]?.(false) ?? makers.ackermann!(false);
-    const mats = materials(accentHex);
+    const mats = this.materialsForAccent(accentHex);
     const container = new THREE.Group();
     container.name = `robot_${id}`;
 
@@ -170,85 +305,115 @@ export class KitchenCadFleet {
 
     container.add(modelRoot);
 
-    // Mount physical optical eye frame on the body link bearing its landing-page glass lenses
+    // Physical optical eye mount cleanly outside glass lens so zero self-clip occurs
     const spec = ARCHETYPE_CATALOG[archetypeId] ?? ARCHETYPE_CATALOG.ackermann!;
     const eyeHost = posed.find((p) => p.link.name === spec.eyeMount.linkName)?.node ?? modelRoot;
     const eyeAnchor = new THREE.Group();
     eyeAnchor.name = 'eye_mount';
-    eyeAnchor.position.set(...spec.eyeMount.localPos);
+    eyeAnchor.position.set(spec.eyeMount.localPos[0] + 0.035, spec.eyeMount.localPos[1], spec.eyeMount.localPos[2]);
     eyeAnchor.rotation.z = spec.eyeMount.pitchRad;
     const eyeCamera = new THREE.Group();
     eyeCamera.name = 'eye_optical_frame';
-    // Three.js camera looks down -Z; bodies.ts forward is +X -> rotateY(-PI/2)
     eyeCamera.rotation.y = -Math.PI / 2;
     eyeAnchor.add(eyeCamera);
     eyeHost.add(eyeAnchor);
 
-    // 3D FOV Frustum coming from robot eyes
-    const frustumMat = new THREE.LineBasicMaterial({ color: 0x47d4a8, transparent: true, opacity: 0.72 });
-    const frustumLines = new THREE.LineSegments(this.sharedFrustumGeo, frustumMat);
-    frustumLines.layers.set(GUIDE_LAYER);
-    eyeCamera.add(frustumLines);
+    // Volumetric 3D Camera Eye Frustum extending forward into kitchen
+    const frustumMat = new THREE.MeshBasicMaterial({ color: 0x5df2be, transparent: true, opacity: 0.72 });
+    const frustumMesh = makeVolumetricFrustumMesh(frustumMat);
+    disposables.push(frustumMesh.geometry);
+    eyeCamera.add(frustumMesh);
 
-    // Floor selection halo + subtle click target
     const colorNum = Number.parseInt(accentHex.replace('#', ''), 16) || 0x47d4a8;
     const selectionMat = new THREE.MeshBasicMaterial({
       color: colorNum,
       transparent: true,
-      opacity: 0.88,
+      opacity: 0.9,
       side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -2,
     });
     const selectionRing = new THREE.Mesh(this.sharedRingGeo, selectionMat);
     selectionRing.rotation.x = -Math.PI / 2;
-    selectionRing.position.y = 0.014;
+    selectionRing.position.y = 0.032;
     selectionRing.layers.set(GUIDE_LAYER);
     container.add(selectionRing);
 
-    // Body-frame SE(3) Lie twist velocity vector arrow
+    // Coulomb traction & normal-load indicator ring directly under contact footprint
+    const tractionMat = new THREE.MeshBasicMaterial({
+      color: 0x5df2be,
+      transparent: true,
+      opacity: 0.68,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -2,
+    });
+    const tractionRing = new THREE.Mesh(this.sharedTractionGeo, tractionMat);
+    tractionRing.rotation.x = -Math.PI / 2;
+    tractionRing.position.y = 0.026;
+    tractionRing.layers.set(GUIDE_LAYER);
+    container.add(tractionRing);
+
     const twistArrow = new THREE.ArrowHelper(
       new THREE.Vector3(1, 0, 0),
-      new THREE.Vector3(0, 0.25, 0),
-      0.55,
+      new THREE.Vector3(0, 0.28, 0),
+      0.65,
       0xffe08a,
-      0.16,
-      0.09,
+      0.18,
+      0.1,
     );
     twistArrow.layers.set(GUIDE_LAYER);
     container.add(twistArrow);
 
-    // World-space desired target frame g_des triad
-    const desiredTriad = new THREE.AxesHelper(0.35);
+    const desiredTriad = new THREE.AxesHelper(0.38);
     desiredTriad.layers.set(GUIDE_LAYER);
     this.group.add(desiredTriad);
 
-    // Goal beacon & guide line
     const goalBeacon = new THREE.Mesh(
       this.sharedBeaconGeo,
       new THREE.MeshBasicMaterial({ color: colorNum, transparent: true, opacity: 0.9 }),
     );
     goalBeacon.layers.set(GUIDE_LAYER);
-    const goalLine = new THREE.Line(
-      new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]),
-      new THREE.LineBasicMaterial({ color: colorNum, transparent: true, opacity: 0.55 }),
-    );
-    goalLine.layers.set(GUIDE_LAYER);
-    const routeLine = new THREE.Line(
-      new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]),
-      new THREE.LineBasicMaterial({ color: colorNum, transparent: true, opacity: 0.9 }),
-    );
-    routeLine.layers.set(GUIDE_LAYER);
-    this.group.add(goalBeacon, goalLine, routeLine);
 
-    // 5 BADAS counterfactual rollout arcs projected onto the floor in front of the focal robot
-    const wmArcLines: BuiltRobotVisual['wmArcLines'] = [];
+    const routeGeo = new THREE.BufferGeometry();
+    initRibbonGeometry(routeGeo, MAX_RIBBON_PTS);
+    const routeRibbon = new THREE.Mesh(
+      routeGeo,
+      new THREE.MeshBasicMaterial({
+        color: colorNum,
+        transparent: true,
+        opacity: 0.48,
+        side: THREE.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -3,
+      }),
+    );
+    routeRibbon.layers.set(GUIDE_LAYER);
+    routeRibbon.frustumCulled = false;
+    this.group.add(goalBeacon, routeRibbon);
+
+    // 5 Volumetric floor ribbons for BADAS counterfactual rollout trajectories
+    const wmArcRibbons: BuiltRobotVisual['wmArcRibbons'] = [];
     for (let i = 0; i < 5; i++) {
-      const mat = new THREE.LineBasicMaterial({ color: 0x47d4a8, transparent: true, opacity: 0.85 });
-      const geo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]);
-      const line = new THREE.Line(geo, mat);
-      line.layers.set(GUIDE_LAYER);
-      line.frustumCulled = false;
-      container.add(line);
-      wmArcLines.push({ line, mat });
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0x5df2be,
+        transparent: true,
+        opacity: 0.85,
+        side: THREE.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -3,
+      });
+      const arcGeo = new THREE.BufferGeometry();
+      initRibbonGeometry(arcGeo, MAX_RIBBON_PTS);
+      const mesh = new THREE.Mesh(arcGeo, mat);
+      mesh.layers.set(GUIDE_LAYER);
+      mesh.frustumCulled = false;
+      container.add(mesh);
+      wmArcRibbons.push({ mesh, mat });
     }
 
     this.markSelectable(container, id);
@@ -266,39 +431,38 @@ export class KitchenCadFleet {
       mats,
       eyeAnchor,
       eyeCamera,
-      frustumLines,
+      frustumMesh,
       frustumMat,
       selectionRing,
       selectionMat,
+      tractionRing,
+      tractionMat,
       goalBeacon,
-      goalLine,
-      routeLine,
+      routeRibbon,
       desiredTriad,
       twistArrow,
-      wmArcLines,
+      wmArcRibbons,
     };
   }
 
   private disposeVisual(v: BuiltRobotVisual) {
-    this.group.remove(v.container, v.desiredTriad, v.goalBeacon, v.goalLine, v.routeLine);
+    this.group.remove(v.container, v.desiredTriad, v.goalBeacon, v.routeRibbon);
     for (const g of v.disposables) g.dispose();
-    v.goalLine.geometry.dispose();
-    (v.goalLine.material as THREE.Material).dispose();
-    v.routeLine.geometry.dispose();
-    (v.routeLine.material as THREE.Material).dispose();
+    v.routeRibbon.geometry.dispose();
+    (v.routeRibbon.material as THREE.Material).dispose();
     (v.goalBeacon.material as THREE.Material).dispose();
     v.desiredTriad.dispose();
     v.twistArrow.dispose();
     v.frustumMat.dispose();
     v.selectionMat.dispose();
-    for (const arc of v.wmArcLines) {
-      arc.line.geometry.dispose();
+    v.tractionMat.dispose();
+    for (const arc of v.wmArcRibbons) {
+      arc.mesh.geometry.dispose();
       arc.mat.dispose();
     }
-    for (const mat of Object.values(v.mats)) mat.dispose();
   }
 
-  sync(robots: RobotPacket[], focalId: string, wm: WmPrediction | null, showGuides: boolean) {
+  sync(robots: RobotPacket[], focalId: string, wm: WmPrediction | null, showGuides: boolean, suppressFocalFrustum = false) {
     const activeIds = new Set(robots.map((r) => r.id));
     for (const [id, vis] of this.visuals.entries()) {
       if (!activeIds.has(id)) {
@@ -321,7 +485,6 @@ export class KitchenCadFleet {
       vis.container.position.set(p.x, p.z, -p.y);
       vis.container.rotation.set(0, p.yaw, 0);
 
-      // Pose internal CAD joints using arc-length-locked mech_clock_s + real dynamic attitude
       const t = r.joints.mech_clock_s ?? 0;
       const baseOff = vis.body.base?.(t) ?? {};
       const steer = r.joints.steer_rad ?? 0;
@@ -348,7 +511,6 @@ export class KitchenCadFleet {
 
         if (link.parent < 0) {
           node.position.set(baseOff.x ?? 0, vis.body.height + (baseOff.y ?? 0), baseOff.z ?? 0);
-          // Combine base walking/balance attitude with realized suspension/inverted-pendulum dynamics!
           const roll = (baseOff.roll ?? 0) + p.roll;
           const pitch = (arch === 'balancer-2w' ? 0 : (baseOff.pitch ?? 0)) + p.pitch;
           node.rotation.set(roll, baseOff.yaw ?? 0, pitch);
@@ -359,7 +521,6 @@ export class KitchenCadFleet {
         node.quaternion.copy(set);
 
         let angle = link.turn ? link.turn(t) : 0;
-        // Bind actual physics wheel rotations & Ackermann/Swerve steering directly when applicable
         if (arch === 'ackermann') {
           if (link.name === 'front.left.knuckle' || link.name === 'front.right.knuckle' || link.name === 'tie.rod') {
             angle = link.name === 'tie.rod' ? steer * 0.25 : steer;
@@ -381,69 +542,63 @@ export class KitchenCadFleet {
         }
       }
 
-      // Selection ring, frustum, Lie twist & desired pose guides
+      // 3D Camera eye frustum beam color + selection ring + Coulomb traction pad
       const risk = r.wm_fusion?.collision_risk ?? 0;
-      const frustumColor = risk > 0.62 ? 0xff5a4f : risk > 0.32 ? 0xffc65c : 0x5df2be;
+      const frustumColor = risk > 0.6 ? 0xff5a4f : risk > 0.3 ? 0xf2c37f : 0x5df2be;
       vis.frustumMat.color.setHex(frustumColor);
-      vis.frustumMat.opacity = isFocal ? 0.82 : 0.2;
-      vis.frustumLines.visible = showGuides;
+      vis.frustumMat.opacity = isFocal ? 0.5 : 0.14;
+      vis.frustumMesh.visible = showGuides && !(suppressFocalFrustum && isFocal);
 
       vis.selectionRing.visible = showGuides;
-      vis.selectionMat.opacity = isFocal ? 0.95 : 0.35;
-      vis.selectionRing.scale.setScalar(isFocal ? 1.12 : 0.85);
+      vis.selectionMat.opacity = isFocal ? 0.95 : 0.45;
+      vis.selectionRing.scale.setScalar(isFocal ? 1.16 : 0.86);
+
+      const muUtil = r.mechanics?.contact?.friction_utilization ?? 0;
+      const slipping = (r.mechanics?.contact?.slip_ratio ?? 0) > 0.02;
+      vis.tractionMat.color.setHex(slipping ? 0xff5a4f : muUtil > 0.72 ? 0xf2c37f : 0x5df2be);
+      vis.tractionMat.opacity = isFocal ? 0.78 : 0.3;
+      vis.tractionRing.visible = showGuides;
 
       const vx = r.velocity.linear_mps[0];
       const vy = r.velocity.linear_mps[1];
       const speed = Math.hypot(vx, vy);
       vis.twistArrow.visible = showGuides && isFocal && speed > 0.03;
       if (vis.twistArrow.visible) {
-        // Body frame in container: +X forward, -Z left (+vy in Blender -> -Z in Three)
         const dir = new THREE.Vector3(vx, 0, -vy).normalize();
         vis.twistArrow.setDirection(dir);
-        vis.twistArrow.setLength(0.28 + speed * 0.75, 0.14, 0.08);
+        vis.twistArrow.setLength(0.32 + speed * 0.85, 0.16, 0.09);
       }
 
-      // World desired pose triad
       const des = r.desired_pose_blender_m ?? r.goal_pose_blender_m;
       vis.desiredTriad.visible = showGuides && isFocal;
-      vis.desiredTriad.position.set(des.x, 0.04, -des.y);
+      vis.desiredTriad.position.set(des.x, 0.045, -des.y);
       vis.desiredTriad.rotation.set(0, des.yaw, 0);
 
-      // Goal beacon & line
       const gp = blenderPosToThree(r.goal_pos_m);
-      vis.goalBeacon.position.set(gp[0], 0.12, gp[2]);
+      vis.goalBeacon.position.set(gp[0], 0.072, gp[2]);
       vis.goalBeacon.visible = showGuides;
-      vis.goalLine.visible = showGuides && isFocal;
-      if (vis.goalLine.visible) {
-        vis.goalLine.geometry.setFromPoints([
-          new THREE.Vector3(p.x, 0.05, -p.y),
-          new THREE.Vector3(gp[0], 0.05, gp[2]),
-        ]);
+
+      const routePts: Array<[number, number]> = [[p.x, -p.y]];
+      for (const pt of r.planned_path_m ?? []) routePts.push([pt[0], -pt[1]]);
+      vis.routeRibbon.visible = showGuides && routePts.length >= 2;
+      if (vis.routeRibbon.visible) {
+        updateRibbonGeometry(vis.routeRibbon.geometry, routePts, 0.04, isFocal ? 0.032 : 0.018);
       }
 
-      const routePts = (r.planned_path_m ?? []).map((pt) => {
-        const tp = blenderPosToThree(pt);
-        return new THREE.Vector3(tp[0], 0.035, tp[2]);
-      });
-      vis.routeLine.visible = showGuides && routePts.length >= 1;
-      if (vis.routeLine.visible) {
-        vis.routeLine.geometry.setFromPoints([new THREE.Vector3(p.x, 0.035, -p.y), ...routePts]);
-      }
-
-      // Counterfactual BADAS rollout trajectories in robot frame (focal robot only)
+      // Volumetric 3D ribbons for the 5 BADAS counterfactual trajectories
       const arcs = isFocal && showGuides ? wm?.candidate_trajectories ?? [] : [];
-      for (let i = 0; i < vis.wmArcLines.length; i++) {
-        const entry = vis.wmArcLines[i]!;
+      for (let i = 0; i < vis.wmArcRibbons.length; i++) {
+        const entry = vis.wmArcRibbons[i]!;
         const arc = arcs[i];
         if (!arc || arc.points.length === 0) {
-          entry.line.visible = false;
+          entry.mesh.visible = false;
           continue;
         }
-        entry.line.visible = true;
-        entry.mat.color.setHex(arc.chosen ? 0x67f5c4 : arc.risk > 0.5 ? 0xff5a4f : 0xf2b950);
-        entry.mat.opacity = arc.chosen ? 0.96 : 0.42;
-        const pts = [new THREE.Vector3(0, 0.032, 0), ...arc.points.map(([fx, ly]) => new THREE.Vector3(fx, 0.032, -ly))];
-        entry.line.geometry.setFromPoints(pts);
+        entry.mesh.visible = true;
+        entry.mat.color.setHex(arc.chosen ? 0x67f5c4 : arc.risk > 0.48 ? 0xff5a4f : 0xf2c37f);
+        entry.mat.opacity = arc.chosen ? 0.94 : 0.44;
+        const arcPts: Array<[number, number]> = [[0, 0], ...arc.points.map(([fx, ly]) => [fx, -ly] as [number, number])];
+        updateRibbonGeometry(entry.mesh.geometry, arcPts, arc.chosen ? 0.056 : 0.048, arc.chosen ? 0.026 : 0.012);
       }
     }
   }
@@ -467,7 +622,7 @@ export class KitchenCadFleet {
 
   routes() {
     let plannedCount = 0;
-    for (const v of this.visuals.values()) if (v.routeLine.visible) plannedCount++;
+    for (const v of this.visuals.values()) if (v.routeRibbon.visible) plannedCount++;
     return { plannedCount, hasGuides: plannedCount > 0 };
   }
 }

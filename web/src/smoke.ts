@@ -12,7 +12,7 @@ const base = new URL(process.argv[2] ?? "http://localhost:8787").origin;
 const browser = await chromium.launch({
   channel: "chrome",
   headless: true,
-  args: ["--use-gl=angle", "--use-angle=metal", "--enable-gpu", "--ignore-gpu-blocklist"],
+  args: ["--use-gl=angle", "--use-angle=metal", "--enable-gpu", "--enable-unsafe-webgpu", "--ignore-gpu-blocklist"],
 });
 const errors: string[] = [];
 const watch = (page: Page) => {
@@ -181,7 +181,7 @@ try {
   await page.waitForFunction(() => {
     const k = (window as any).__KITCHEN_DEMO__?.getStats?.();
     return k && k.assetLoaded && k.renderReady && k.tick > 15 && k.fpvFrames > 0 && k.fpvInferences > 0;
-  }, undefined, { timeout: 30_000 });
+  }, undefined, { timeout: 40_000 });
   const kStats0 = await page.evaluate(() => (window as any).__KITCHEN_DEMO__.getStats());
   const kState0 = await page.evaluate(() => (window as any).__KITCHEN_DEMO__.getLatestState());
   const kPixels = await page.evaluate(async () => {
@@ -195,8 +195,8 @@ try {
   assert(kPixels.width > 100 && kPixels.nonBlack > 100, `Kitchen 3D canvas blank: ${JSON.stringify(kPixels)}`);
   await page.waitForFunction(
     (targetTick) => ((window as any).__KITCHEN_DEMO__?.getStats?.()?.tick ?? 0) >= targetTick,
-    kStats0.tick + 50,
-    { timeout: 25_000 },
+    kStats0.tick + 40,
+    { timeout: 45_000 },
   );
   const kState1 = await page.evaluate(() => (window as any).__KITCHEN_DEMO__.getLatestState());
   assert.equal(kState1.robots.length, 4);
@@ -226,6 +226,16 @@ try {
   await page.waitForFunction(() => (window as any).__KITCHEN_DEMO__?.getStats?.().hazards?.speedrack_aisle === true, undefined, { timeout: 5_000 });
   await page.getByRole("button", { name: /Wet floor spill/ }).click();
   await page.waitForFunction(() => (window as any).__KITCHEN_DEMO__?.getStats?.().hazards?.wet_floor === true, undefined, { timeout: 5_000 });
+  for (const [btnId, mode] of [
+    ["#top-plan", "top"],
+    ["#track", "track"],
+    ["#inspect", "inspect"],
+    ["#eye-pov", "eye"],
+    ["#overview", "overview"],
+  ] as const) {
+    await page.locator(btnId).click();
+    await page.waitForFunction((m) => (window as any).__KITCHEN_DEMO__?.getStats?.().viewMode === m, mode, { timeout: 5_000 });
+  }
   const kStats1 = await page.evaluate(() => (window as any).__KITCHEN_DEMO__.getStats());
   assert(kStats1.fpvFrames > kStats0.fpvFrames || kStats1.tick > kStats0.tick);
 

@@ -12,7 +12,7 @@ import { envelope } from '../figures/envelope';
 
 export const STANDARD_GRAVITY_MPS2 = 9.80665;
 export const DRY_FLOOR_MU = 0.72;
-export const WET_FLOOR_MU = 0.28;
+export const WET_FLOOR_MU = 0.16;
 const FLOOR_COULOMB_V_REG_MPS = 0.015;
 const BUMPER_STIFFNESS_N_M = 2800.0;
 const BUMPER_DAMPING_NS_M = 180.0;
@@ -221,7 +221,7 @@ function buildSpec(a: Archetype): ArchetypePhysicsSpec {
       const clearanceX = a.id === 'hexapod-radial' || a.id === 'octopod' || a.id === 'omni-3' ? 0.14 : 0.045;
       eyeLinkName = link.name;
       eyeLocal = [primary.p[0] + clearanceX, yVal + (a.id === 'snake-crawler' ? 0.035 : 0.015), zVal];
-      pitchRad = a.id === 'humanoid' ? -0.18 : a.id === 'snake-crawler' ? -0.03 : -0.085;
+      pitchRad = a.id === 'humanoid' ? -0.32 : a.id === 'biped-point' ? -0.24 : a.id === 'snake-crawler' ? -0.04 : -0.1;
       break;
     }
   }
@@ -498,12 +498,14 @@ export function stepRobotMechanics(inp: MechanicsStepInput): MechanicsStepOutput
   const ay = (fyTraction + fRollY + contactFyBody) / spec.mass_kg;
   const alphaZ = (tzTraction + tzScrub) / spec.inertia_zz_kgm2;
 
-  let nextVx = clamp(inp.vx_body_mps + ax * dt_s, -spec.max_speed_mps * 1.15, spec.max_speed_mps * 1.15);
+  // Under low-mu wet-spill slipping, lateral grip falls off so robots skid tangentially before catching traction!
+  const latDecay = spec.motionClass === 'holonomic' || spec.motionClass === 'legged' ? 0 : Math.max(1.2, 10.5 * (1.0 - 0.85 * slipRatio));
+  let nextVx = clamp(inp.vx_body_mps + ax * dt_s, -spec.max_speed_mps * 1.25, spec.max_speed_mps * 1.25);
   let nextVy =
-    spec.motionClass === 'holonomic' || spec.motionClass === 'legged'
-      ? clamp(inp.vy_body_mps + ay * dt_s, -spec.max_speed_mps * 0.9, spec.max_speed_mps * 0.9)
-      : clamp((inp.vy_body_mps + ay * dt_s) * Math.exp(-8.0 * dt_s), -0.35, 0.35);
-  let nextW = clamp(inp.omega_z_rps + alphaZ * dt_s, -spec.max_omega_rps * 1.2, spec.max_omega_rps * 1.2);
+    latDecay === 0
+      ? clamp(inp.vy_body_mps + ay * dt_s, -spec.max_speed_mps * 0.95, spec.max_speed_mps * 0.95)
+      : clamp((inp.vy_body_mps + ay * dt_s) * Math.exp(-latDecay * dt_s), -spec.max_speed_mps * 0.9, spec.max_speed_mps * 0.9);
+  let nextW = clamp(inp.omega_z_rps + alphaZ * dt_s, -spec.max_omega_rps * 1.25, spec.max_omega_rps * 1.25);
 
   // Near-zero deadband stop so robots settle crisply without numerical creep
   if (Math.abs(inp.cmd_vx_mps) < 1e-3 && Math.abs(nextVx) < 0.012 && Math.abs(contactFxBody) < 1.0) nextVx = 0;
@@ -618,4 +620,324 @@ export function stepRobotMechanics(inp: MechanicsStepInput): MechanicsStepOutput
       friction_heat_w: frictionHeatW,
     },
   };
+}
+
+/* ---------- MuJoCo-inspired PGS Multi-Contact + Solimp/Solref Friction Solver ---------- */
+
+export interface PlanarRigidBody {
+  id: string;
+  x: number;
+  y: number;
+  yaw: number;
+  /** World-frame velocity [m/s]. */
+  vxWorld: number;
+  vyWorld: number;
+  omegaZ: number;
+  mass: number;
+  inertiaZ: number;
+  /** Hull half-length (fore/aft capsule offset along local +X) and circle radius [m]. */
+  halfLen: number;
+  radius: number;
+}
+
+interface ContactManifold {
+  idxA: number;
+  idxB: number; // -1 for static obstacle / room wall
+  cx: number;
+  cy: number;
+  nx: number;
+  ny: number;
+  penetration: number;
+  armAx: number;
+  armAy: number;
+  armBx: number;
+  armBy: number;
+  invMassN: number;
+  invMassT: number;
+  biasVel: number;
+  mu: number;
+  lambdaN: number;
+  lambdaT: number;
+}
+
+/** Represent each robot cleanly as fore & aft bounding circles matching its wheelbase/track. */
+function hullCircles(b: PlanarRigidBody): Array<[number, number, number]> {
+  const c = Math.cos(b.yaw);
+  const s = Math.sin(b.yaw);
+  const off = Math.max(0, b.halfLen - b.radius * 0.55);
+  if (off < 0.03) return [[b.x, b.y, b.radius]];
+  const r = Math.max(0.18, b.radius * 0.86);
+  return [
+    [b.x + c * off, b.y + s * off, r],
+    [b.x - c * off, b.y - s * off, r],
+  ];
+}
+
+/** MuJoCo `solimp` smooth impedance sigmoid d(delta) in [0.85, 0.99]. */
+function mujocoSolimp(pen: number): number {
+  const w = 0.04;
+  const x = clamp(pen / w, 0, 1);
+  const s = x * x * (3 - 2 * x);
+  return 0.86 + 0.13 * s;
+}
+
+/**
+ * Projected Gauss-Seidel (PGS) multi-contact impulse & Coulomb friction solver
+ * across all dynamic robot-robot pairs and static kitchen fixtures/walls.
+ */
+export function solveFleetMulticontactPgs(
+  bodies: PlanarRigidBody[],
+  obstacles: Array<{ min_m: [number, number, number]; max_m: [number, number, number] }>,
+  roomW: number,
+  roomD: number,
+  dtS: number,
+): { impulseCounts: number[]; maxContactForce: number[] } {
+  const contacts: ContactManifold[] = [];
+  const restitution = 0.22;
+  const tauSolref = Math.max(dtS * 1.25, 0.018);
+
+  const pushContact = (
+    idxA: number,
+    idxB: number,
+    cx: number,
+    cy: number,
+    nx: number,
+    ny: number,
+    pen: number,
+    mu: number,
+  ) => {
+    if (pen <= 0) return;
+    const A = bodies[idxA]!;
+    const B = idxB >= 0 ? bodies[idxB]! : null;
+    const armAx = cx - A.x;
+    const armAy = cy - A.y;
+    const armBx = B ? cx - B.x : 0;
+    const armBy = B ? cy - B.y : 0;
+    const tx = -ny;
+    const ty = nx;
+    const rnA = armAx * ny - armAy * nx;
+    const rtA = armAx * ty - armAy * tx;
+    const rnB = B ? armBx * ny - armBy * nx : 0;
+    const rtB = B ? armBx * ty - armBy * tx : 0;
+
+    const invMA = 1 / A.mass;
+    const invIA = 1 / A.inertiaZ;
+    const invMB = B ? 1 / B.mass : 0;
+    const invIB = B ? 1 / B.inertiaZ : 0;
+    const imp = mujocoSolimp(pen);
+    const invMassN = (invMA + rnA * rnA * invIA + invMB + rnB * rnB * invIB) / imp;
+    const invMassT = (invMA + rtA * rtA * invIA + invMB + rtB * rtB * invIB) / imp;
+
+    // Pre-impact normal velocity for MuJoCo solref + restitution bias
+    const vAx = A.vxWorld - A.omegaZ * armAy;
+    const vAy = A.vyWorld + A.omegaZ * armAx;
+    const vBx = B ? B.vxWorld - B.omegaZ * armBy : 0;
+    const vBy = B ? B.vyWorld + B.omegaZ * armBx : 0;
+    const vn0 = (vAx - vBx) * nx + (vAy - vBy) * ny;
+    const bounce = vn0 < -0.18 ? -restitution * (vn0 + 0.18) : 0;
+    const penBias = (Math.max(0, pen - 0.0005) / tauSolref) * 0.9;
+
+    contacts.push({
+      idxA,
+      idxB,
+      cx,
+      cy,
+      nx,
+      ny,
+      penetration: pen,
+      armAx,
+      armAy,
+      armBx,
+      armBy,
+      invMassN,
+      invMassT,
+      biasVel: Math.max(penBias, bounce),
+      mu,
+      lambdaN: 0,
+      lambdaT: 0,
+    });
+  };
+
+  const hulls = bodies.map(hullCircles);
+
+  // 1. Dynamic robot <-> robot contacts
+  for (let i = 0; i < bodies.length; i++) {
+    for (let j = i + 1; j < bodies.length; j++) {
+      for (const [ax, ay, ar] of hulls[i]!) {
+        for (const [bx, by, br] of hulls[j]!) {
+          const dx = ax - bx;
+          const dy = ay - by;
+          const dist = Math.hypot(dx, dy);
+          const sumR = ar + br;
+          if (dist < sumR) {
+            const nx = dist > 1e-6 ? dx / dist : 1;
+            const ny = dist > 1e-6 ? dy / dist : 0;
+            const pen = sumR - dist;
+            const cx = bx + nx * (br - 0.5 * pen);
+            const cy = by + ny * (br - 0.5 * pen);
+            pushContact(i, j, cx, cy, nx, ny, pen, 0.44);
+          }
+        }
+      }
+    }
+  }
+
+  // 2. Dynamic robot <-> static fixtures, dynamic doors, speed rack & walls
+  for (let i = 0; i < bodies.length; i++) {
+    for (const [ax, ay, ar] of hulls[i]!) {
+      if (ax - ar < 0.05) pushContact(i, -1, 0.05, ay, 1, 0, ar + 0.05 - ax, 0.34);
+      if (ax + ar > roomW - 0.05) pushContact(i, -1, roomW - 0.05, ay, -1, 0, ax + ar - (roomW - 0.05), 0.34);
+      if (ay - ar < 0.05) pushContact(i, -1, ax, 0.05, 0, 1, ar + 0.05 - ay, 0.34);
+      if (ay + ar > roomD - 0.05) pushContact(i, -1, ax, roomD - 0.05, 0, -1, ay + ar - (roomD - 0.05), 0.34);
+
+      for (const obs of obstacles) {
+        const cx = clamp(ax, obs.min_m[0], obs.max_m[0]);
+        const cy = clamp(ay, obs.min_m[1], obs.max_m[1]);
+        const dx = ax - cx;
+        const dy = ay - cy;
+        const dist = Math.hypot(dx, dy);
+        if (dist < ar) {
+          let nx = 1;
+          let ny = 0;
+          if (dist > 1e-6) {
+            nx = dx / dist;
+            ny = dy / dist;
+          } else {
+            const l = Math.abs(ax - obs.min_m[0]);
+            const r = Math.abs(obs.max_m[0] - ax);
+            const b = Math.abs(ay - obs.min_m[1]);
+            const t = Math.abs(obs.max_m[1] - ay);
+            const m = Math.min(l, r, b, t);
+            if (m === l) { nx = -1; ny = 0; }
+            else if (m === r) { nx = 1; ny = 0; }
+            else if (m === b) { nx = 0; ny = -1; }
+            else { nx = 0; ny = 1; }
+          }
+          pushContact(i, -1, cx, cy, nx, ny, ar - dist, 0.34);
+        }
+      }
+    }
+  }
+
+  // 3. 10 PGS iterations solving coupled normal complementarity + elliptic Coulomb friction cone
+  for (let iter = 0; iter < 10; iter++) {
+    for (const c of contacts) {
+      const A = bodies[c.idxA]!;
+      const B = c.idxB >= 0 ? bodies[c.idxB]! : null;
+
+      // Normal impulse update
+      const vAx = A.vxWorld - A.omegaZ * c.armAy;
+      const vAy = A.vyWorld + A.omegaZ * c.armAx;
+      const vBx = B ? B.vxWorld - B.omegaZ * c.armBy : 0;
+      const vBy = B ? B.vyWorld + B.omegaZ * c.armBx : 0;
+      const vn = (vAx - vBx) * c.nx + (vAy - vBy) * c.ny;
+      const dLambdaN = -(vn - c.biasVel) / c.invMassN;
+      const nextLambdaN = Math.max(0, c.lambdaN + dLambdaN);
+      const actN = nextLambdaN - c.lambdaN;
+      c.lambdaN = nextLambdaN;
+
+      if (actN !== 0) {
+        const jnx = c.nx * actN;
+        const jny = c.ny * actN;
+        A.vxWorld += jnx / A.mass;
+        A.vyWorld += jny / A.mass;
+        A.omegaZ += (c.armAx * jny - c.armAy * jnx) / A.inertiaZ;
+        if (B) {
+          B.vxWorld -= jnx / B.mass;
+          B.vyWorld -= jny / B.mass;
+          B.omegaZ -= (c.armBx * jny - c.armBy * jnx) / B.inertiaZ;
+        }
+      }
+
+      // Tangential friction impulse clamped to Coulomb cone |lambda_t| <= mu * lambda_n
+      const tx = -c.ny;
+      const ty = c.nx;
+      const vAx2 = A.vxWorld - A.omegaZ * c.armAy;
+      const vAy2 = A.vyWorld + A.omegaZ * c.armAx;
+      const vBx2 = B ? B.vxWorld - B.omegaZ * c.armBy : 0;
+      const vBy2 = B ? B.vyWorld + B.omegaZ * c.armBx : 0;
+      const vt = (vAx2 - vBx2) * tx + (vAy2 - vBy2) * ty;
+      const maxT = c.mu * c.lambdaN;
+      const nextLambdaT = clamp(c.lambdaT - vt / c.invMassT, -maxT, maxT);
+      const actT = nextLambdaT - c.lambdaT;
+      c.lambdaT = nextLambdaT;
+
+      if (actT !== 0) {
+        const jtx = tx * actT;
+        const jty = ty * actT;
+        A.vxWorld += jtx / A.mass;
+        A.vyWorld += jty / A.mass;
+        A.omegaZ += (c.armAx * jty - c.armAy * jtx) / A.inertiaZ;
+        if (B) {
+          B.vxWorld -= jtx / B.mass;
+          B.vyWorld -= jty / B.mass;
+          B.omegaZ -= (c.armBx * jty - c.armBy * jtx) / B.inertiaZ;
+        }
+      }
+    }
+  }
+
+  // 4. Hard mass-weighted nonlinear position separation pass guaranteeing ZERO interpenetration
+  for (let pass = 0; pass < 4; pass++) {
+    const curHulls = bodies.map(hullCircles);
+    for (let i = 0; i < bodies.length; i++) {
+      for (let j = i + 1; j < bodies.length; j++) {
+        for (const [ax, ay, ar] of curHulls[i]!) {
+          for (const [bx, by, br] of curHulls[j]!) {
+            const dx = ax - bx;
+            const dy = ay - by;
+            const dist = Math.hypot(dx, dy);
+            const sumR = ar + br;
+            if (dist < sumR - 0.0004) {
+              const nx = dist > 1e-6 ? dx / dist : 1;
+              const ny = dist > 1e-6 ? dy / dist : 0;
+              const pen = sumR - dist;
+              const invA = 1 / bodies[i]!.mass;
+              const invB = 1 / bodies[j]!.mass;
+              const tot = invA + invB;
+              bodies[i]!.x += nx * pen * (invA / tot);
+              bodies[i]!.y += ny * pen * (invA / tot);
+              bodies[j]!.x -= nx * pen * (invB / tot);
+              bodies[j]!.y -= ny * pen * (invB / tot);
+            }
+          }
+        }
+      }
+      for (const [ax, ay, ar] of hullCircles(bodies[i]!)) {
+        if (ax - ar < 0.05) bodies[i]!.x += ar + 0.05 - ax;
+        if (ax + ar > roomW - 0.05) bodies[i]!.x -= ax + ar - (roomW - 0.05);
+        if (ay - ar < 0.05) bodies[i]!.y += ar + 0.05 - ay;
+        if (ay + ar > roomD - 0.05) bodies[i]!.y -= ay + ar - (roomD - 0.05);
+        for (const obs of obstacles) {
+          const cx = clamp(ax, obs.min_m[0], obs.max_m[0]);
+          const cy = clamp(ay, obs.min_m[1], obs.max_m[1]);
+          const dx = ax - cx;
+          const dy = ay - cy;
+          const dist = Math.hypot(dx, dy);
+          if (dist < ar - 0.0004) {
+            if (dist > 1e-6) {
+              const pen = ar - dist;
+              bodies[i]!.x += (dx / dist) * pen;
+              bodies[i]!.y += (dy / dist) * pen;
+            } else {
+              bodies[i]!.x += ar * 0.25;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  const impulseCounts = new Array<number>(bodies.length).fill(0);
+  const maxContactForce = new Array<number>(bodies.length).fill(0);
+  for (const c of contacts) {
+    const f = c.lambdaN / Math.max(1e-4, dtS);
+    impulseCounts[c.idxA]! += 1;
+    maxContactForce[c.idxA] = Math.max(maxContactForce[c.idxA]!, f);
+    if (c.idxB >= 0) {
+      impulseCounts[c.idxB]! += 1;
+      maxContactForce[c.idxB] = Math.max(maxContactForce[c.idxB]!, f);
+    }
+  }
+  return { impulseCounts, maxContactForce };
 }

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ARCHETYPE_LIST, DRY_FLOOR_MU, WET_FLOOR_MU } from "./kitchen/frankensim_physics";
+import { ARCHETYPE_LIST, DRY_FLOOR_MU, WET_FLOOR_MU, solveFleetMulticontactPgs } from "./kitchen/frankensim_physics";
 import { CommissaryFleetController, CAYLEY_BOUND_SQUARED, integrateCayleyBounded, quatFromRpy } from "./kitchen/lie_fleet";
 import { FpvWorldModel } from "./kitchen/badas_edge";
 
@@ -144,5 +144,72 @@ describe("All 18 landing-page archetypes in frankensim kitchen physics", () => {
     const hum = snap.robots.find((r) => r.id === spawnedId)!;
     expect(hum.archetype_id).toBe("humanoid");
     expect(hum.mechanics.contact.mu_floor).toBe(WET_FLOOR_MU);
+  });
+
+  test("MuJoCo PGS multi-contact enforces zero pass-through, momentum transfer & glancing spin", () => {
+    const heavy = {
+      id: "heavy",
+      x: 5.0,
+      y: 5.0,
+      yaw: 0,
+      vxWorld: 1.2,
+      vyWorld: 0,
+      omegaZ: 0,
+      mass: 50,
+      inertiaZ: 3.0,
+      halfLen: 0,
+      radius: 0.35,
+    };
+    const light = {
+      id: "light",
+      x: 5.65, // overlapping by 0.05m head-on
+      y: 5.0,
+      yaw: Math.PI,
+      vxWorld: -1.2,
+      vyWorld: 0,
+      omegaZ: 0,
+      mass: 15,
+      inertiaZ: 0.8,
+      halfLen: 0,
+      radius: 0.35,
+    };
+    const pBefore = heavy.mass * heavy.vxWorld + light.mass * light.vxWorld;
+    solveFleetMulticontactPgs([heavy, light], [], 15, 19, 0.016);
+    const pAfter = heavy.mass * heavy.vxWorld + light.mass * light.vxWorld;
+    expect(Math.abs(pAfter - pBefore)).toBeLessThan(1e-6);
+    expect(Math.hypot(heavy.x - light.x, heavy.y - light.y)).toBeGreaterThanOrEqual(0.7 - 0.001);
+    expect(light.vxWorld).toBeGreaterThan(0); // light robot rebounds rightward!
+
+    // Off-center glancing impact imparts real yaw torque
+    const carA = { ...heavy, halfLen: 0.4, radius: 0.32, x: 5.0, y: 5.0, vxWorld: 1.4, vyWorld: 0, omegaZ: 0 };
+    const carB = { ...light, halfLen: 0.35, radius: 0.32, x: 5.72, y: 5.32, yaw: 0, vxWorld: -1.2, vyWorld: 0, omegaZ: 0 };
+    solveFleetMulticontactPgs([carA, carB], [], 15, 19, 0.016);
+    expect(Math.abs(carA.omegaZ) + Math.abs(carB.omegaZ)).toBeGreaterThan(0.05);
+  });
+
+  test("fleet maintains strict non-penetration across opposing multi-robot corridor traffic", () => {
+    const fleet = new CommissaryFleetController();
+    const wm = {
+      collision_risk: 0.05,
+      steering_rad: 0,
+      accel_mps2: 0,
+      speed_mps: 1.0,
+      source: "badas-fpv-edge",
+      frame_seq: 1,
+      latency_ms: 1.0,
+    };
+    // Direct opposing traffic along spine
+    fleet.setGoalWaypoint("ackermann-tug-01", "dish_pit_return");
+    fleet.setGoalWaypoint("quadruped-spot-01", "receiving_dock_entry");
+    for (let k = 0; k < 240; k++) {
+      const s = fleet.step(1 / 30, wm);
+      for (let i = 0; i < s.robots.length; i++) {
+        for (let j = i + 1; j < s.robots.length; j++) {
+          const a = s.robots[i]!.pose_blender_m;
+          const b = s.robots[j]!.pose_blender_m;
+          expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThan(0.32);
+        }
+      }
+    }
   });
 });

@@ -11,11 +11,12 @@ import {
   ARCHETYPE_CATALOG,
   DRY_FLOOR_MU,
   WET_FLOOR_MU,
-  computeUnilateralContactForce,
+  solveFleetMulticontactPgs,
   stepRobotMechanics,
   type ActuatorTelemetry,
   type ContactTelemetry,
   type MotionClass,
+  type PlanarRigidBody,
 } from "./frankensim_physics";
 
 export const CAYLEY_BOUND_SQUARED = 0.04;
@@ -997,9 +998,11 @@ export class CommissaryFleetController {
         cmdVy = Math.max(-0.65 * spec.max_speed_mps, Math.min(0.65 * spec.max_speed_mps, xiFf.linear[1] * 0.25 + 1.8 * linE[1]));
         cmdWz = Math.max(-spec.max_omega_rps, Math.min(spec.max_omega_rps, 2.4 * angE[2]));
       } else if (spec.motionClass === "legged" || spec.motionClass === "snake") {
-        cmdVx = Math.max(-0.28 * spec.max_speed_mps, Math.min(spec.max_speed_mps * speedScale, xiFf.linear[0] * 0.4 + 1.7 * linE[0]));
-        cmdVy = spec.motionClass === "legged" ? Math.max(-0.32, Math.min(0.32, 1.0 * linE[1])) : 0;
-        cmdWz = Math.max(-spec.max_omega_rps, Math.min(spec.max_omega_rps, 2.4 * angE[2]));
+        // Align heading toward target corridor vector before walking forward so humanoid/quadruped never crabwalks into doorways
+        const headingFactor = Math.max(0.2, Math.cos(Math.min(Math.PI / 2, Math.abs(angE[2]))));
+        cmdVx = Math.max(-0.22 * spec.max_speed_mps, Math.min(spec.max_speed_mps * speedScale * headingFactor, xiFf.linear[0] * 0.4 + 1.65 * linE[0]));
+        cmdVy = spec.motionClass === "legged" && Math.abs(angE[2]) < 0.35 ? Math.max(-0.14, Math.min(0.14, 0.55 * linE[1])) : 0;
+        cmdWz = Math.max(-spec.max_omega_rps, Math.min(spec.max_omega_rps, 2.8 * angE[2]));
       } else {
         // diff / tracked / balancer: turn cleanly toward desired direction, forward drive along aligned arc
         const headingAlign = Math.max(0.15, Math.cos(Math.min(Math.PI / 2, Math.abs(angE[2]))));
@@ -1023,120 +1026,185 @@ export class CommissaryFleetController {
         shieldActive = true;
       }
 
-      // Compute unilateral Kelvin-Voigt contact forces (fs-roomba-wasm style) from current velocity
-      const cy = Math.cos(robot.yaw_rad);
-      const sy = Math.sin(robot.yaw_rad);
-      const velWorldX = cy * robot.linear_vel_mps[0] - sy * robot.linear_vel_mps[1];
-      const velWorldY = sy * robot.linear_vel_mps[0] + cy * robot.linear_vel_mps[1];
-      const bumper = computeUnilateralContactForce(
-        curPos[0],
-        curPos[1],
-        velWorldX,
-        velWorldY,
-        spec.collision_radius_m,
-        this.map.room_width_m,
-        this.map.room_depth_m,
-        obstacles,
-        peers,
-        robot.id,
-      );
-
-      // Step authentic frankensim multi-body, DC motor & Coulomb contact dynamics
-      const mech = stepRobotMechanics({
+      // Record per-robot Lie control commands; dynamics & MuJoCo PGS collisions execute in coupled substeps below
+      (robot as any)._pendingCmd = {
         spec,
-        dt_s: dt,
-        yaw_rad: robot.yaw_rad,
-        vx_body_mps: robot.linear_vel_mps[0],
-        vy_body_mps: robot.linear_vel_mps[1],
-        omega_z_rps: robot.angular_vel_rps[2],
-        pitch_rad: robot.pitch_rad,
-        pitch_rate_rps: robot.pitch_rate_rps,
-        roll_rad: robot.roll_rad,
-        roll_rate_rps: robot.roll_rate_rps,
-        steer_rad: robot.joints.steer_rad,
-        cmd_vx_mps: cmdVx,
-        cmd_vy_mps: cmdVy,
-        cmd_omega_rps: cmdWz,
-        contact_fx_world_n: bumper.fx,
-        contact_fy_world_n: bumper.fy,
-        mu_floor: muFloor,
-      });
-
-      // Keep pose flat in Z-plane while reflecting pitch/roll suspension dynamics cleanly on robot attitude
-      const twistCmd: Twist = {
-        angular: [0, 0, mech.next_omega_z_rps],
-        linear: [mech.next_vx_body_mps, mech.next_vy_body_mps, 0],
-      };
-      const { next, substeps, omegaH, admitted } = integrateCayleyBounded(robot.pose, twistCmd, dt);
-      const nextT: Vec3 = [
-        Math.max(spec.collision_radius_m + 0.08, Math.min(this.map.room_width_m - spec.collision_radius_m - 0.08, next.t[0])),
-        Math.max(spec.collision_radius_m + 0.08, Math.min(this.map.room_depth_m - spec.collision_radius_m - 0.08, next.t[1])),
-        0,
-      ];
-      // Emergency hard penetration failsafe only when unilateral spring force leaves residual overlap
-      pushOutOfAabbs(nextT, spec.collision_radius_m + 0.015, obstacles);
-
-      const [, , nextYaw] = quatToRpy(next.q);
-      robot.pose = { q: quatFromRpy(0, 0, nextYaw), t: nextT };
-      robot.roll_rad = mech.next_roll_rad;
-      robot.pitch_rad = mech.next_pitch_rad;
-      robot.roll_rate_rps = mech.next_roll_rate_rps;
-      robot.pitch_rate_rps = mech.next_pitch_rate_rps;
-      robot.yaw_rad = nextYaw;
-      robot.linear_vel_mps = [mech.next_vx_body_mps, mech.next_vy_body_mps, 0];
-      robot.angular_vel_rps = [mech.next_roll_rate_rps, mech.next_pitch_rate_rps, mech.next_omega_z_rps];
-
-      robot.joints.steer_rad = mech.next_steer_rad;
-      robot.joints.wheel_spin_rad += mech.wheel_spin_delta_rad;
-      robot.joints.left_wheel_rad += mech.left_wheel_delta_rad;
-      robot.joints.right_wheel_rad += mech.right_wheel_delta_rad;
-      robot.joints.mech_clock_s += mech.mech_clock_delta_s;
-      robot.joints.gait_phase += mech.mech_clock_delta_s * Math.PI * 2;
-      const gazeYaw = Math.max(-1.4, Math.min(1.4, wrapAngle(desYaw - nextYaw)));
-      robot.joints.mast_yaw_rad += (gazeYaw - robot.joints.mast_yaw_rad) * Math.min(1, 8 * dt);
-      robot.joints.mast_pitch_rad = Math.max(-0.35, Math.min(0.35, -0.08 + 0.12 * effRisk));
-      if (spec.id === "mobile-manipulator") {
-        const phase = robot.joints.mech_clock_s * 1.4;
-        const reach = 0.42 + 0.1 * Math.sin(phase);
-        robot.joints.ee_pos_blender_m = [
-          robot.pose.t[0] + reach * Math.cos(nextYaw),
-          robot.pose.t[1] + reach * Math.sin(nextYaw),
-          0.96 + 0.08 * Math.cos(phase * 0.7),
-        ];
-        robot.joints.arm_joints_rad = [
-          0.2 * Math.sin(phase),
-          -0.55 + 0.15 * Math.cos(phase),
-          0.95 - 0.18 * Math.sin(phase),
-          -0.4 + 0.1 * Math.cos(phase),
-          0.14 * Math.sin(phase * 1.5),
-          0.35 * phase,
-        ];
-        robot.joints.gripper_open = 0.5 + 0.4 * Math.sin(phase * 2);
-      }
-
-      robot.lie_control = {
-        log_error_norm: logErrNorm,
-        pos_error_m: posErr,
-        rot_error_rad: rotErr,
-        xi_error_6d: [angE[0], angE[1], angE[2], linE[0], linE[1], linE[2]],
-        cayley_omega_h: omegaH,
-        cayley_substeps: substeps,
-        cayley_admitted: admitted,
-        power_w: mech.mechanical_power_w,
+        cmdVx,
+        cmdVy,
+        cmdWz,
+        desYaw,
+        effRisk,
+        speedScale,
+        evasionLat,
+        minClear,
+        shieldActive,
+        logErrNorm,
+        posErr,
+        rotErr,
+        angE,
+        linE,
+        omegaH: 0,
+        substeps: 1,
+        admitted: true,
         chart,
       };
-      robot.mechanics = {
-        actuators: mech.actuators,
-        contact: mech.contact,
-      };
-      robot.wm_fusion = {
-        used_wm: wm.source !== "idle",
-        collision_risk: effRisk,
-        speed_scale: speedScale,
-        evasion_offset_m: evasionLat,
-        min_clearance_m: minClear,
-        shield_active: shieldActive,
-      };
+    }
+
+    // Coupled 4-substep multi-body integration + MuJoCo PGS multi-contact & Coulomb friction solver
+    const NUM_SUBSTEPS = 4;
+    const subDt = dt / NUM_SUBSTEPS;
+    let lastMech: Array<ReturnType<typeof stepRobotMechanics>> = [];
+
+    for (let sub = 0; sub < NUM_SUBSTEPS; sub++) {
+      const rigidBodies: PlanarRigidBody[] = [];
+
+      for (const robot of this.robots) {
+        const ctx = (robot as any)._pendingCmd;
+        const spec = ctx.spec;
+        // Localized severe slip inside corridor spill [6.4..8.3, 6.95..10.65] when wet_floor is active
+        const inSpill =
+          this.hazards.wet_floor &&
+          robot.pose.t[0] >= 6.4 &&
+          robot.pose.t[0] <= 8.3 &&
+          robot.pose.t[1] >= 6.95 &&
+          robot.pose.t[1] <= 10.65;
+        const muLocal = this.hazards.wet_floor ? (inSpill ? 0.14 : WET_FLOOR_MU) : DRY_FLOOR_MU;
+
+        const mech = stepRobotMechanics({
+          spec,
+          dt_s: subDt,
+          yaw_rad: robot.yaw_rad,
+          vx_body_mps: robot.linear_vel_mps[0],
+          vy_body_mps: robot.linear_vel_mps[1],
+          omega_z_rps: robot.angular_vel_rps[2],
+          pitch_rad: robot.pitch_rad,
+          pitch_rate_rps: robot.pitch_rate_rps,
+          roll_rad: robot.roll_rad,
+          roll_rate_rps: robot.roll_rate_rps,
+          steer_rad: robot.joints.steer_rad,
+          cmd_vx_mps: ctx.cmdVx,
+          cmd_vy_mps: ctx.cmdVy,
+          cmd_omega_rps: ctx.cmdWz,
+          contact_fx_world_n: 0,
+          contact_fy_world_n: 0,
+          mu_floor: muLocal,
+        });
+        if (sub === NUM_SUBSTEPS - 1) lastMech.push(mech);
+
+        const twistCmd: Twist = {
+          angular: [0, 0, mech.next_omega_z_rps],
+          linear: [mech.next_vx_body_mps, mech.next_vy_body_mps, 0],
+        };
+        const cay = integrateCayleyBounded(robot.pose, twistCmd, subDt);
+        const [, , nextYaw] = quatToRpy(cay.next.q);
+        const c = Math.cos(nextYaw);
+        const s = Math.sin(nextYaw);
+
+        robot.roll_rad = mech.next_roll_rad;
+        robot.pitch_rad = mech.next_pitch_rad;
+        robot.roll_rate_rps = mech.next_roll_rate_rps;
+        robot.pitch_rate_rps = mech.next_pitch_rate_rps;
+        robot.joints.steer_rad = mech.next_steer_rad;
+        robot.joints.wheel_spin_rad += mech.wheel_spin_delta_rad;
+        robot.joints.left_wheel_rad += mech.left_wheel_delta_rad;
+        robot.joints.right_wheel_rad += mech.right_wheel_delta_rad;
+        robot.joints.mech_clock_s += mech.mech_clock_delta_s;
+        robot.joints.gait_phase += mech.mech_clock_delta_s * Math.PI * 2;
+        ctx.omegaH = Math.max(ctx.omegaH, cay.omegaH);
+        ctx.substeps = Math.max(ctx.substeps, cay.substeps);
+        ctx.admitted = ctx.admitted && cay.admitted;
+
+        rigidBodies.push({
+          id: robot.id,
+          x: cay.next.t[0],
+          y: cay.next.t[1],
+          yaw: nextYaw,
+          vxWorld: c * mech.next_vx_body_mps - s * mech.next_vy_body_mps,
+          vyWorld: s * mech.next_vx_body_mps + c * mech.next_vy_body_mps,
+          omegaZ: mech.next_omega_z_rps,
+          mass: spec.mass_kg,
+          inertiaZ: spec.inertia_zz_kgm2,
+          halfLen: spec.wheelbase_m * 0.48,
+          radius: spec.collision_radius_m,
+        });
+      }
+
+      // Resolve coupled robot<->robot and robot<->fixture PGS impulses + non-penetration projection
+      const pgs = solveFleetMulticontactPgs(
+        rigidBodies,
+        obstacles,
+        this.map.room_width_m,
+        this.map.room_depth_m,
+        subDt,
+      );
+
+      for (let idx = 0; idx < this.robots.length; idx++) {
+        const robot = this.robots[idx]!;
+        const rb = rigidBodies[idx]!;
+        const c = Math.cos(rb.yaw);
+        const s = Math.sin(rb.yaw);
+        const vxBody = c * rb.vxWorld + s * rb.vyWorld;
+        const vyBody = -s * rb.vxWorld + c * rb.vyWorld;
+
+        robot.pose = { q: quatFromRpy(0, 0, rb.yaw), t: [rb.x, rb.y, 0] };
+        robot.yaw_rad = rb.yaw;
+        robot.linear_vel_mps = [vxBody, vyBody, 0];
+        robot.angular_vel_rps = [robot.roll_rate_rps, robot.pitch_rate_rps, rb.omegaZ];
+
+        if (sub === NUM_SUBSTEPS - 1) {
+          const ctx = (robot as any)._pendingCmd;
+          const mech = lastMech[idx]!;
+          const forceMag = pgs.maxContactForce[idx] ?? 0;
+          mech.contact.bumper_force_n = forceMag;
+          if (forceMag > 1.0) ctx.shieldActive = true;
+
+          const gazeYaw = Math.max(-1.4, Math.min(1.4, wrapAngle(ctx.desYaw - rb.yaw)));
+          robot.joints.mast_yaw_rad += (gazeYaw - robot.joints.mast_yaw_rad) * Math.min(1, 8 * dt);
+          robot.joints.mast_pitch_rad = Math.max(-0.35, Math.min(0.35, -0.08 + 0.12 * ctx.effRisk));
+          if (ctx.spec.id === "mobile-manipulator") {
+            const phase = robot.joints.mech_clock_s * 1.4;
+            const reach = 0.42 + 0.1 * Math.sin(phase);
+            robot.joints.ee_pos_blender_m = [
+              robot.pose.t[0] + reach * Math.cos(rb.yaw),
+              robot.pose.t[1] + reach * Math.sin(rb.yaw),
+              0.96 + 0.08 * Math.cos(phase * 0.7),
+            ];
+            robot.joints.arm_joints_rad = [
+              0.2 * Math.sin(phase),
+              -0.55 + 0.15 * Math.cos(phase),
+              0.95 - 0.18 * Math.sin(phase),
+              -0.4 + 0.1 * Math.cos(phase),
+              0.14 * Math.sin(phase * 1.5),
+              0.35 * phase,
+            ];
+            robot.joints.gripper_open = 0.5 + 0.4 * Math.sin(phase * 2);
+          }
+
+          robot.lie_control = {
+            log_error_norm: ctx.logErrNorm,
+            pos_error_m: ctx.posErr,
+            rot_error_rad: ctx.rotErr,
+            xi_error_6d: [ctx.angE[0], ctx.angE[1], ctx.angE[2], ctx.linE[0], ctx.linE[1], ctx.linE[2]],
+            cayley_omega_h: ctx.omegaH,
+            cayley_substeps: ctx.substeps,
+            cayley_admitted: ctx.admitted,
+            power_w: mech.mechanical_power_w,
+            chart: ctx.chart,
+          };
+          robot.mechanics = {
+            actuators: mech.actuators,
+            contact: mech.contact,
+          };
+          robot.wm_fusion = {
+            used_wm: wm.source !== "idle",
+            collision_risk: ctx.effRisk,
+            speed_scale: ctx.speedScale,
+            evasion_offset_m: ctx.evasionLat,
+            min_clearance_m: ctx.minClear,
+            shield_active: ctx.shieldActive,
+          };
+        }
+      }
     }
 
     this.tick++;

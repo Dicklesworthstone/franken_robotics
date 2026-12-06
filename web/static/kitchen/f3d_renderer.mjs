@@ -54,13 +54,23 @@ export async function createKitchenRenderer(host, scene, camera, requested, prev
     try {
       const config = {alpha: false, antialias: true};
       const gpu = {requestAdapter: async () => adapter};
+      const f3dOptions = {
+        gpu,
+        maxBindings: 16384,
+        maxDraws: 16384,
+        scene: {
+          maxGeometries: 4096,
+          maxInstanceMeshes: 1024,
+          maxNodes: 32768,
+        },
+      };
       if (route === 'webgpu') {
-        const WebGPURenderer = factories.createWebGPURendererClass(gpuThree, {gpu});
+        const WebGPURenderer = factories.createWebGPURendererClass(gpuThree, f3dOptions);
         renderer = new WebGPURenderer(config);
       } else if (route === 'webgl') {
         // The FrankenThreeD GL facade translates GL programs on a GPU device.
         // It also needs the GLSL shader libraries exported by the WebGL build.
-        const WebGLRenderer = factories.createWebGLRendererClass({...THREE, ...gpuThree}, {gpu});
+        const WebGLRenderer = factories.createWebGLRendererClass({...THREE, ...gpuThree}, f3dOptions);
         renderer = new WebGLRenderer({...config, preserveDrawingBuffer: true});
       } else {
         renderer = new THREE.WebGLRenderer({...config, preserveDrawingBuffer: true});
@@ -69,7 +79,8 @@ export async function createKitchenRenderer(host, scene, camera, requested, prev
       renderer.shadowMap.enabled = true;
       renderer.shadowMap.type = THREE.PCFShadowMap;
       renderer.outputColorSpace = THREE.SRGBColorSpace;
-      renderer.toneMapping = THREE.NoToneMapping;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 0.82;
       renderer.domElement.setAttribute('aria-label', 'Interactive overhead view of the commissary kitchen');
       const resize = () => {
         const width = Math.max(1, host.clientWidth);
@@ -86,7 +97,7 @@ export async function createKitchenRenderer(host, scene, camera, requested, prev
       resize();
       await render();
       target = route === 'webgpu'
-        ? new THREE.RenderTarget(FPV_SIZE, FPV_SIZE, {colorSpace: THREE.SRGBColorSpace})
+        ? new gpuThree.RenderTarget(FPV_SIZE, FPV_SIZE, {colorSpace: THREE.SRGBColorSpace})
         : new THREE.WebGLRenderTarget(FPV_SIZE, FPV_SIZE, {colorSpace: THREE.SRGBColorSpace});
       const fpvBuffer = new Uint8Array(FPV_SIZE * FPV_SIZE * 4);
       async function renderFpv(view) {

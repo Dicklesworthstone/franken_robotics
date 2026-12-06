@@ -39,6 +39,8 @@ const wmTrajCanvas = $('wm-traj-canvas') as HTMLCanvasElement;
 const wmTrajCtx = wmTrajCanvas.getContext('2d')!;
 const wmSparkCanvas = $('wm-spark-canvas') as HTMLCanvasElement;
 const wmSparkCtx = wmSparkCanvas.getContext('2d')!;
+const lieDiagramCanvas = $('lie-diagram-canvas') as HTMLCanvasElement;
+const lieDiagramCtx = lieDiagramCanvas.getContext('2d')!;
 
 const rgb = new Uint8Array(FPV_SIZE * FPV_SIZE * 3);
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -71,7 +73,10 @@ let controls: OrbitControls | null = null;
 let envPmrem: THREE.PMREMGenerator | null = null;
 let envTarget: THREE.WebGLRenderTarget | null = null;
 let failure: string | null = null;
-let tracking = false;
+let viewMode: 'overview' | 'top' | 'track' | 'inspect' | 'eye' = 'overview';
+let simPaused = false;
+let userOrbiting = false;
+let prevFollowPos: THREE.Vector3 | null = null;
 let showGuides = true;
 let showHeatmap = true;
 let hideHud = false;
@@ -91,13 +96,11 @@ let rosterSignature = '';
 let actuatorSignature = '';
 const pixelRequests: Array<{resolve: (pixels: ImageData) => void; reject: (err: unknown) => void}> = [];
 
-const camera = new THREE.PerspectiveCamera(42, 1, 0.08, 150);
+const camera = new THREE.PerspectiveCamera(42, 1, 0.18, 88);
 camera.layers.enable(GUIDE_LAYER);
 const onboard = new THREE.PerspectiveCamera(76, 1, 0.04, 45);
 onboard.layers.enable(INTERIOR_LAYER);
 const projection = new THREE.Vector3();
-const trackTarget = new THREE.Vector3();
-const trackDelta = new THREE.Vector3();
 const raycaster = new THREE.Raycaster();
 const pointerNdc = new THREE.Vector2();
 let pointerDownXY: [number, number] | null = null;
@@ -115,6 +118,26 @@ function announce(message: string) {
 
 function report(promise: Promise<unknown>) {
   void promise.catch((error: Error) => announce(error.message));
+}
+
+function setViewMode(mode: 'overview' | 'top' | 'track' | 'inspect' | 'eye') {
+  viewMode = mode;
+  prevFollowPos = null;
+  press($('overview'), mode === 'overview');
+  press($('top-plan'), mode === 'top');
+  press($('track'), mode === 'track');
+  press($('inspect'), mode === 'inspect');
+  press($('eye-pov'), mode === 'eye');
+  if (controls) controls.enabled = mode !== 'eye';
+  if (mode === 'eye') camera.layers.enable(INTERIOR_LAYER);
+  else camera.layers.disable(INTERIOR_LAYER);
+  const desiredNear = mode === 'eye' ? 0.045 : mode === 'inspect' ? 0.08 : 0.18;
+  const desiredFov = mode === 'eye' ? 76 : mode === 'inspect' ? 38 : 42;
+  if (camera.near !== desiredNear || camera.fov !== desiredFov) {
+    camera.near = desiredNear;
+    camera.fov = desiredFov;
+    camera.updateProjectionMatrix();
+  }
 }
 
 function syncFleetRoster() {
@@ -147,7 +170,10 @@ function syncFleetRoster() {
       <span class="robot-speed">${fmt(r.velocity?.speed_mps, 2)}</span>`;
     button.addEventListener('click', () => report(selectFocal(r.id)));
     row.append(button);
-    if (state.robots.length > 1 && !['ackermann-tug-01', 'omni-courier-01', 'quadruped-spot-01', 'mobile-manip-01'].includes(r.id)) {
+    if (
+      state.robots.length > 1 &&
+      !['ackermann-tug-01', 'omni-courier-01', 'quadruped-spot-01', 'mobile-manip-01'].includes(r.id)
+    ) {
       const rm = document.createElement('button');
       rm.type = 'button';
       rm.className = 'robot-remove';
@@ -274,6 +300,7 @@ function getStats() {
     rendererRequested: rendererRequest,
     rendererFallbacks: view?.attempts?.slice() ?? [],
     threeRevision: THREE.REVISION,
+    viewMode,
     tick: state.tick ?? null,
     robotCount: state.robots.length,
     robotIds: state.robots.map((robot) => robot.id),
@@ -371,8 +398,90 @@ function encodeRgb() {
   return btoa(bytes);
 }
 
+function drawLieDiagram(robot: RobotPacket | undefined) {
+  const w = lieDiagramCanvas.width;
+  const h = lieDiagramCanvas.height;
+  lieDiagramCtx.clearRect(0, 0, w, h);
+  const cx = w / 2;
+  const cy = h * 0.72;
+
+  // Background grid rings
+  lieDiagramCtx.strokeStyle = '#1d2d34';
+  lieDiagramCtx.lineWidth = 1;
+  for (const r of [24, 48, 72]) {
+    lieDiagramCtx.beginPath();
+    lieDiagramCtx.arc(cx, cy, r, Math.PI, Math.PI * 2);
+    lieDiagramCtx.stroke();
+  }
+
+  if (!robot) return;
+
+  // Body pose triad at g = (0, 0, 0) pointing straight up (-Y canvas = body +X)
+  lieDiagramCtx.strokeStyle = '#6b858e';
+  lieDiagramCtx.beginPath();
+  lieDiagramCtx.moveTo(cx, cy);
+  lieDiagramCtx.lineTo(cx, cy - 32);
+  lieDiagramCtx.stroke();
+  lieDiagramCtx.fillStyle = '#eef1e9';
+  lieDiagramCtx.beginPath();
+  lieDiagramCtx.arc(cx, cy, 4, 0, Math.PI * 2);
+  lieDiagramCtx.fill();
+
+  // Compute local displacement to desired frame g_des in body coordinates
+  const p = robot.pose_blender_m;
+  const des = robot.desired_pose_blender_m ?? robot.goal_pose_blender_m;
+  const dxW = des.x - p.x;
+  const dyW = des.y - p.y;
+  const cos = Math.cos(-p.yaw);
+  const sin = Math.sin(-p.yaw);
+  const bx = cos * dxW - sin * dyW; // forward (+up in canvas)
+  const by = sin * dxW + cos * dyW; // left (+left in canvas)
+  const scale = 26;
+  const tx = Math.max(12, Math.min(w - 12, cx - by * scale));
+  const ty = Math.max(12, Math.min(h - 12, cy - bx * scale));
+
+  // Desired target frame g_des + geodesic SE(3) pull curve
+  lieDiagramCtx.strokeStyle = '#f2c37f';
+  lieDiagramCtx.lineWidth = 1.6;
+  lieDiagramCtx.setLineDash([3, 3]);
+  lieDiagramCtx.beginPath();
+  lieDiagramCtx.moveTo(cx, cy);
+  lieDiagramCtx.quadraticCurveTo(cx, (cy + ty) * 0.5, tx, ty);
+  lieDiagramCtx.stroke();
+  lieDiagramCtx.setLineDash([]);
+
+  lieDiagramCtx.fillStyle = '#f2c37f';
+  lieDiagramCtx.beginPath();
+  lieDiagramCtx.arc(tx, ty, 3.8, 0, Math.PI * 2);
+  lieDiagramCtx.fill();
+
+  // Body twist command vector (vx, vy) after WM fusion + Cayley step
+  const vx = robot.velocity.linear_mps[0];
+  const vy = robot.velocity.linear_mps[1];
+  const wx = cx - vy * 48;
+  const wy = cy - vx * 48;
+  lieDiagramCtx.strokeStyle = '#5df2be';
+  lieDiagramCtx.lineWidth = 2.4;
+  lieDiagramCtx.beginPath();
+  lieDiagramCtx.moveTo(cx, cy);
+  lieDiagramCtx.lineTo(wx, wy);
+  lieDiagramCtx.stroke();
+  lieDiagramCtx.fillStyle = '#5df2be';
+  lieDiagramCtx.beginPath();
+  lieDiagramCtx.arc(wx, wy, 3, 0, Math.PI * 2);
+  lieDiagramCtx.fill();
+
+  // Labels
+  lieDiagramCtx.fillStyle = '#8fa4ab';
+  lieDiagramCtx.font = '9px monospace';
+  lieDiagramCtx.fillText('g', cx + 6, cy + 4);
+  lieDiagramCtx.fillStyle = '#f2c37f';
+  lieDiagramCtx.fillText('g_des', Math.min(w - 30, tx + 5), Math.max(12, ty - 4));
+  lieDiagramCtx.fillStyle = '#5df2be';
+  lieDiagramCtx.fillText('ξ', 6, 14);
+}
+
 function drawWmVisualizers(pred: WmPrediction | null) {
-  // 1. Attention heatmap over FPV camera
   fpvOverlayCtx.clearRect(0, 0, FPV_SIZE, FPV_SIZE);
   if (pred && pred.patch_risk_16x16?.length === 256) {
     const G = 16;
@@ -392,7 +501,6 @@ function drawWmVisualizers(pred: WmPrediction | null) {
       }
     }
 
-    // 2. 16x16 Spatial Token Risk Matrix canvas
     const w = wmPatchCanvas.width;
     const h = wmPatchCanvas.height;
     wmPatchCtx.clearRect(0, 0, w, h);
@@ -410,7 +518,6 @@ function drawWmVisualizers(pred: WmPrediction | null) {
     }
   }
 
-  // 3. 5 Candidate Trajectory Rollouts in Ego (Forward-Left) frame
   const tw = wmTrajCanvas.width;
   const th = wmTrajCanvas.height;
   wmTrajCtx.clearRect(0, 0, tw, th);
@@ -431,7 +538,6 @@ function drawWmVisualizers(pred: WmPrediction | null) {
     wmTrajCtx.beginPath();
     wmTrajCtx.moveTo(tw / 2, th - 10);
     for (const [fx, ly] of arc.points) {
-      // +fx forward = up (-y canvas), +ly left = left (-x canvas)
       wmTrajCtx.lineTo(tw / 2 - ly * scaleM, th - 10 - fx * scaleM);
     }
     wmTrajCtx.strokeStyle = arc.chosen ? '#5df2be' : arc.risk > 0.48 ? '#ff5e52' : '#f2c37f';
@@ -439,7 +545,6 @@ function drawWmVisualizers(pred: WmPrediction | null) {
     wmTrajCtx.stroke();
   }
 
-  // 4. Latent surprise Δz_t sparkline
   const sw = wmSparkCanvas.width;
   const sh = wmSparkCanvas.height;
   wmSparkCtx.clearRect(0, 0, sw, sh);
@@ -475,7 +580,8 @@ function publishOnboard(pixels: Uint8Array, bottomUp: boolean, robotId: string) 
   fpvContext.putImageData(fpvImage, 0, 0);
   fpvFrames++;
   fpvRobot = robotId;
-  text('fpv-robot', `${robotId} eye`);
+  const robot = state.robots.find((r) => r.id === robotId);
+  text('fpv-robot', robot ? `${robot.label} (${robot.short}) Eye` : `${robotId} eye`);
 
   if (remoteLive && socket?.readyState === WebSocket.OPEN && socket.bufferedAmount < 525_000) {
     socket.send(
@@ -529,6 +635,8 @@ function updateHud(now: number) {
   ($('swap-archetype') as HTMLButtonElement).disabled = !live || !robot;
   ($('add-robot') as HTMLButtonElement).disabled = !live || state.robots.length >= 8;
   ($('track') as HTMLButtonElement).disabled = !robot;
+  ($('inspect') as HTMLButtonElement).disabled = !robot;
+  ($('eye-pov') as HTMLButtonElement).disabled = !robot;
   for (const button of hazardButtons) {
     button.disabled = !live;
     const hazardKey = button.dataset.hazard as HazardKey;
@@ -554,35 +662,39 @@ function updateHud(now: number) {
   text('clearance', fmt(robot?.wm_fusion?.min_clearance_m, 2, ' m'));
   text('pose-error', fmt(robot?.lie_control?.log_error_norm, 2));
 
-  // BADAS World Model readout
   text('wm-ring-fill', `Ring ${wm?.window_fill ?? 0}/${wm?.window_capacity ?? 16}`);
   text('wm-risk-pct', wm ? `${(wm.collision_risk * 100).toFixed(0)}%` : '—');
   text('wm-steer-bias', wm ? `${(wm.steering_rad >= 0 ? '+' : '') + wm.steering_rad.toFixed(2)} rad` : '—');
   text('wm-latent-norm', wm ? `${wm.latent_norm.toFixed(2)} / ${wm.latent_delta.toFixed(2)}` : '—');
 
-  // SE(3) Lie + Frankensim Contact bars
+  drawLieDiagram(robot);
+
   if (robot) {
-    const cayleySq = robot.lie_control.cayley_omega_h ** 2;
-    const cayleyPct = Math.min(100, (cayleySq / CAYLEY_BOUND_SQUARED) * 100);
+    // Show angular displacement budget sqrt(CAYLEY_BOUND_SQUARED) = 0.20 rad so bar is legible!
+    const omegaH = robot.lie_control.cayley_omega_h;
+    const boundRad = Math.sqrt(CAYLEY_BOUND_SQUARED);
+    const cayleyPct = Math.min(100, Math.max(4, (omegaH / boundRad) * 100));
     const cayleyEl = $('cayley-bar-fill');
     cayleyEl.style.width = `${cayleyPct.toFixed(1)}%`;
     cayleyEl.style.background = cayleyPct > 85 ? '#f2c37f' : '#5df2be';
-    text('cayley-val', `${cayleySq.toFixed(4)} (${robot.lie_control.cayley_substeps}×)`);
+    text('cayley-val', `${omegaH.toFixed(3)}/${boundRad.toFixed(2)} (${robot.lie_control.cayley_substeps}×)`);
 
-    const muPct = Math.min(100, robot.mechanics.contact.friction_utilization * 100);
+    const muPct = Math.min(100, Math.max(4, robot.mechanics.contact.friction_utilization * 100));
     const muEl = $('friction-bar-fill');
+    const bumperN = robot.mechanics.contact.bumper_force_n;
     muEl.style.width = `${muPct.toFixed(1)}%`;
-    muEl.style.background = robot.mechanics.contact.slip_ratio > 0.02 ? '#ff695d' : muPct > 80 ? '#f2c37f' : '#5df2be';
+    muEl.style.background = bumperN > 5 || robot.mechanics.contact.slip_ratio > 0.02 ? '#ff695d' : muPct > 80 ? '#f2c37f' : '#5df2be';
     text(
       'friction-val',
-      `µ=${robot.mechanics.contact.mu_floor.toFixed(2)} (${(robot.mechanics.contact.slip_ratio * 100).toFixed(0)}% slip)`,
+      bumperN > 5
+        ? `µ=${robot.mechanics.contact.mu_floor.toFixed(2)} · HIT ${bumperN.toFixed(0)}N`
+        : `µ=${robot.mechanics.contact.mu_floor.toFixed(2)} · ${(robot.mechanics.contact.slip_ratio * 100).toFixed(0)}% slip`,
     );
 
     const lin = robot.velocity.linear_mps;
     const wz = robot.velocity.angular_rps[2];
-    text('lie-twist-readout', `v=[${lin[0].toFixed(2)}, ${lin[1].toFixed(2)}] m/s · ωz=${wz.toFixed(2)} r/s`);
+    text('lie-twist-readout', `vx=${lin[0].toFixed(2)} vy=${lin[1].toFixed(2)} ωz=${wz.toFixed(2)}`);
 
-    // Per-actuator torque telemetry
     const acts = robot.mechanics.actuators;
     const aSig = `${robot.id}:${acts.map((a) => a.name).join(',')}`;
     const host = $('actuator-bars');
@@ -591,13 +703,21 @@ function updateHud(now: number) {
       host.innerHTML = acts
         .map(
           (a, idx) =>
-            `<div class="act-item"><span class="act-name">${a.name}</span><span class="act-val" id="act-val-${idx}">—</span></div>`,
+            `<div class="act-item"><span class="act-name">${a.name}</span><div class="act-bar"><div class="act-fill" id="act-fill-${idx}"></div></div><span class="act-val" id="act-val-${idx}">—</span></div>`,
         )
         .join('');
     }
     acts.forEach((a, idx) => {
       const valEl = document.getElementById(`act-val-${idx}`);
+      const fillEl = document.getElementById(`act-fill-${idx}`);
       if (valEl) valEl.textContent = `${a.torque_nm >= 0 ? '+' : ''}${a.torque_nm.toFixed(1)} N·m`;
+      if (fillEl) {
+        const frac = Math.max(-1, Math.min(1, a.torque_nm / Math.max(1, a.max_torque_nm * 0.4)));
+        const pct = Math.abs(frac) * 50;
+        fillEl.style.left = frac >= 0 ? '50%' : `${50 - pct}%`;
+        fillEl.style.width = `${Math.max(2, pct)}%`;
+        fillEl.style.background = frac >= 0 ? '#5df2be' : '#f2c37f';
+      }
     });
 
     text('mech-power', fmt(robot.lie_control.power_w, 1, ' W'));
@@ -611,18 +731,16 @@ function updateHud(now: number) {
   text(
     'route-label',
     routes?.plannedCount
-      ? 'Eye frustum · BADAS rollout arcs · SE(3) twist'
+      ? 'Eye frustum · BADAS 5-arc rollout · SE(3) twist · traction cone'
       : 'Click any robot in 3D to inspect closed-loop control',
   );
 }
 
 function showOverview() {
-  tracking = false;
-  press($('overview'), true);
-  press($('track'), false);
+  setViewMode('overview');
   const {width_m, depth_m} = kitchen.manifest.room_shell;
-  const center = new THREE.Vector3(width_m / 2, 0.18, -depth_m / 2);
-  const offset = new THREE.Vector3(10.7, 24.2, 17.3);
+  const center = new THREE.Vector3(width_m / 2, 0.25, -depth_m / 2 + 2.2);
+  const offset = new THREE.Vector3(9.6, 18.8, 15.2);
   if ($('viewport').clientWidth < $('viewport').clientHeight) offset.multiplyScalar(1.22);
   camera.position.copy(center).add(offset);
   camera.lookAt(center);
@@ -630,21 +748,114 @@ function showOverview() {
   controls?.update();
 }
 
-function trackFocal(dt: number) {
-  if (!tracking || !controls || !cadFleet) return;
+function showTopPlan() {
+  setViewMode('top');
+  const {width_m, depth_m} = kitchen.manifest.room_shell;
+  const center = new THREE.Vector3(width_m / 2, 0, -depth_m / 2 + 1.8);
+  camera.position.set(width_m / 2, 26.5, -depth_m / 2 + 3.4);
+  camera.lookAt(center);
+  controls?.target.copy(center);
+  controls?.update();
+}
+
+/** Check if a world coordinate (Three Y-up -> Blender Z-up) is inside a wall or tall appliance AABB. */
+function isPointBlockedByFixture(bx: number, by: number, bz: number): boolean {
+  const obstacles = controller?.activeObstacles() ?? [];
+  const margin = 0.4;
+  if (bx < 0.35 || bx > kitchen.manifest.room_shell.width_m - 0.35 || by < 0.35 || by > kitchen.manifest.room_shell.depth_m - 0.35) {
+    return true;
+  }
+  for (const obs of obstacles) {
+    if (bz > obs.max_m[2] + 0.25) continue;
+    if (bx >= obs.min_m[0] - margin && bx <= obs.max_m[0] + margin && by >= obs.min_m[1] - margin && by <= obs.max_m[1] + margin) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Pick an unobstructed camera vantage at `(dist, height)` around focal robot, preferring behind-shoulder angle. */
+function findClearCameraAroundRobot(r: RobotPacket, targetH: number, dist: number, height: number): THREE.Vector3 {
+  const p = r.pose_blender_m;
+  const offsets = [0.25, -0.25, 0.78, -0.78, 1.35, -1.35, 2.1, -2.1, Math.PI];
+  for (const dYaw of offsets) {
+    const yawBack = p.yaw + dYaw;
+    const cx = p.x - Math.cos(yawBack) * dist;
+    const cy = p.y - Math.sin(yawBack) * dist;
+    const cz = targetH + height;
+    // Verify both endpoint AND midpoint along sightline are unblocked
+    const mx = 0.5 * (p.x + cx);
+    const my = 0.5 * (p.y + cy);
+    const mz = 0.5 * (targetH + cz);
+    if (!isPointBlockedByFixture(cx, cy, cz) && !isPointBlockedByFixture(mx, my, mz)) {
+      return new THREE.Vector3(cx, cz, -cy);
+    }
+  }
+  return new THREE.Vector3(p.x - Math.cos(p.yaw) * 1.4, targetH + 2.55, -(p.y - Math.sin(p.yaw) * 1.4));
+}
+
+function enterFollowPreset(mode: 'track' | 'inspect') {
+  const vis = cadFleet?.visuals.get(focal);
+  const r = state.robots.find((entry) => entry.id === focal);
+  if (!vis || !r || !controls) return;
+  setViewMode(mode);
+  const heightM = Math.max(0.4, vis.body.height * 1.9);
+  const targetH = mode === 'inspect' ? heightM * 0.52 : Math.max(0.32, vis.body.height * 0.85);
+  const dist = mode === 'inspect' ? Math.max(1.65, heightM * 1.75) : Math.max(2.45, heightM * 2.2);
+  const h = mode === 'inspect' ? Math.max(0.55, heightM * 0.45) : Math.max(1.35, heightM * 0.95);
+  const vantage = findClearCameraAroundRobot(r, targetH, dist, h);
+  controls.target.set(vis.container.position.x, targetH, vis.container.position.z);
+  camera.position.copy(vantage);
+  prevFollowPos = vis.container.position.clone();
+  controls.update();
+}
+
+function updateActiveCamera(dt: number) {
+  if (viewMode === 'eye') {
+    cadFleet?.readEyeCamera(focal, camera.position, camera.quaternion);
+    return;
+  }
+  if ((viewMode !== 'track' && viewMode !== 'inspect') || !controls || !cadFleet) return;
   const vis = cadFleet.visuals.get(focal);
-  if (!vis) return;
-  trackTarget.copy(vis.container.position);
-  trackTarget.y += Math.max(0.32, vis.body.height * 0.9);
-  trackDelta.subVectors(trackTarget, controls.target).multiplyScalar(1 - Math.exp(-6 * dt));
-  camera.position.add(trackDelta);
-  controls.target.add(trackDelta);
+  const r = state.robots.find((entry) => entry.id === focal);
+  if (!vis || !r) return;
+
+  const heightM = Math.max(0.4, vis.body.height * 1.9);
+  const targetH = viewMode === 'inspect' ? heightM * 0.52 : Math.max(0.32, vis.body.height * 0.85);
+  const curPos = vis.container.position;
+  if (!prevFollowPos) prevFollowPos = curPos.clone();
+
+  // Translate BOTH OrbitControls target and camera smoothly with robot motion -> user can drag/zoom freely at any angle!
+  const stepX = curPos.x - prevFollowPos.x;
+  const stepZ = curPos.z - prevFollowPos.z;
+  controls.target.x += stepX;
+  controls.target.z += stepZ;
+  controls.target.y += (targetH - controls.target.y) * Math.min(1, 7 * dt);
+  camera.position.x += stepX;
+  camera.position.z += stepZ;
+  prevFollowPos.copy(curPos);
+
+  // If current orbit angle walks behind a tall fixture/wall, softly swing/lift camera to maintain clear line of sight
+  if (!userOrbiting) {
+    const camBx = camera.position.x;
+    const camBy = -camera.position.z;
+    const camBz = camera.position.y;
+    const midBx = 0.5 * (r.pose_blender_m.x + camBx);
+    const midBy = 0.5 * (r.pose_blender_m.y + camBy);
+    const midBz = 0.5 * (targetH + camBz);
+    if (isPointBlockedByFixture(camBx, camBy, camBz) || isPointBlockedByFixture(midBx, midBy, midBz)) {
+      const dist = viewMode === 'inspect' ? Math.max(1.65, heightM * 1.75) : Math.max(2.45, heightM * 2.2);
+      const h = viewMode === 'inspect' ? Math.max(0.55, heightM * 0.45) : Math.max(1.35, heightM * 0.95);
+      const safe = findClearCameraAroundRobot(r, targetH, dist, h);
+      camera.position.lerp(safe, 1 - Math.exp(-5 * dt));
+    }
+  }
 }
 
 function placePin() {
   const pin = $('focal-pin');
   const pos = new THREE.Vector3();
-  const visible = Boolean(cadFleet?.labelAnchor(focal, pos));
+  const visible = viewMode !== 'eye' && Boolean(cadFleet?.labelAnchor(focal, pos));
   pin.hidden = hideHud || !showGuides || !visible;
   if (pin.hidden) return;
   projection.copy(pos).project(camera);
@@ -720,10 +931,11 @@ function configureView() {
   controls.maxPolarAngle = Math.PI / 2.07;
   controls.minDistance = 1.1;
   controls.maxDistance = 58;
-  controls.target.set(kitchen.manifest.room_shell.width_m / 2, 0.18, -kitchen.manifest.room_shell.depth_m / 2);
+  controls.target.set(kitchen.manifest.room_shell.width_m / 2, 0.25, -kitchen.manifest.room_shell.depth_m / 2 + 2.2);
+  controls.addEventListener('start', () => { userOrbiting = true; });
+  controls.addEventListener('end', () => { userOrbiting = false; });
   controls.update();
 
-  // Add metallic/clearcoat reflection environment for `three-kit.ts` machined steel & lacquer shells
   if (view.route !== 'webgpu' && view.renderer instanceof THREE.WebGLRenderer) {
     try {
       envTarget?.dispose();
@@ -731,9 +943,9 @@ function configureView() {
       envPmrem = new THREE.PMREMGenerator(view.renderer);
       envTarget = envPmrem.fromScene(new RoomEnvironment(), 0.04);
       kitchen.scene.environment = envTarget.texture;
-      kitchen.scene.environmentIntensity = 0.45;
+      kitchen.scene.environmentIntensity = 0.55;
     } catch {
-      // Keep rendering cleanly without PMREM if context restricts offscreen target
+      // Keep rendering cleanly without PMREM if restricted
     }
   }
 
@@ -768,7 +980,7 @@ async function renderFrame(now: number) {
       view.resize();
       needsResize = false;
     }
-    if (!remoteLive && controller) {
+    if (!remoteLive && controller && !simPaused) {
       state = controller.step(dt, {
         collision_risk: wm?.collision_risk ?? 0.05,
         steering_rad: wm?.steering_rad ?? 0,
@@ -782,10 +994,10 @@ async function renderFrame(now: number) {
       receivedAt = now;
     }
 
-    cadFleet?.sync(state.robots, focal, wm, showGuides);
+    cadFleet?.sync(state.robots, focal, wm, showGuides, viewMode === 'eye');
     kitchen.updateHazards(state, reducedMotion.matches ? 1 : dt);
-    trackFocal(dt);
-    controls?.update();
+    updateActiveCamera(dt);
+    if (controls?.enabled) controls.update();
     await view.render();
     finishPixelRequests();
     placePin();
@@ -794,7 +1006,7 @@ async function renderFrame(now: number) {
       await captureOnboard(focal);
     }
     if (now >= nextHud) {
-      nextHud = now + 100;
+      nextHud = now + 90;
       updateHud(now);
     }
   } catch (error: any) {
@@ -808,7 +1020,7 @@ async function renderFrame(now: number) {
     view.dispose();
     try {
       view = await createKitchenRenderer($('viewport'), kitchen.scene, camera, nextRoute, attempts);
-      tracking = false;
+      setViewMode('overview');
       configureView();
       showOverview();
     } catch (fallbackError: any) {
@@ -840,15 +1052,36 @@ for (const button of hazardButtons) {
 $('overview').addEventListener('click', () => {
   if (controls) showOverview();
 });
-$('track').addEventListener('click', () => {
-  const vis = cadFleet?.visuals.get(focal);
-  if (!vis || !controls) return;
-  tracking = true;
-  press($('overview'), false);
-  press($('track'), true);
-  controls.target.copy(vis.container.position).y += Math.max(0.32, vis.body.height * 0.9);
-  camera.position.copy(controls.target).add(new THREE.Vector3(2.35, 2.35, 3.05));
-  controls.update();
+$('top-plan').addEventListener('click', () => {
+  if (controls) showTopPlan();
+});
+$('track').addEventListener('click', () => enterFollowPreset('track'));
+$('inspect').addEventListener('click', () => enterFollowPreset('inspect'));
+$('eye-pov').addEventListener('click', () => {
+  if (!cadFleet?.visuals.has(focal)) return;
+  setViewMode('eye');
+  updateActiveCamera(1);
+});
+$('pause-sim').addEventListener('click', () => {
+  simPaused = !simPaused;
+  press($('pause-sim'), simPaused);
+  text('pause-sim', simPaused ? 'Resume' : 'Pause');
+});
+window.addEventListener('keydown', (e) => {
+  if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+  const k = e.key.toLowerCase();
+  if (k === 'o') showOverview();
+  else if (k === 't') showTopPlan();
+  else if (k === 'f') enterFollowPreset('track');
+  else if (k === 'c') enterFollowPreset('inspect');
+  else if (k === 'e') $('eye-pov').click();
+  else if (k === 'g') $('guides').click();
+  else if (k === 'h') $('hide-hud').click();
+  else if (e.code === 'Space') { e.preventDefault(); $('pause-sim').click(); }
+  else if (k >= '1' && k <= '8') {
+    const target = state.robots[Number(k) - 1];
+    if (target) void report(selectFocal(target.id));
+  }
 });
 $('guides').addEventListener('click', () => {
   showGuides = !showGuides;

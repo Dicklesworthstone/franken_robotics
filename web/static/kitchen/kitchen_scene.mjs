@@ -44,30 +44,72 @@ async function loadJson(url) {
 }
 
 function addLighting(scene, width, depth, ceiling) {
-  scene.add(new THREE.HemisphereLight(0xe7efff, 0x746459, 1.05));
-  const key = new THREE.DirectionalLight(0xffe6c7, 1.55);
+  scene.add(new THREE.HemisphereLight(0xb8d4ea, 0x1c252c, 0.30));
+  const key = new THREE.DirectionalLight(0xffebd4, 0.68);
   key.target.position.set(width / 2, 0, -depth / 2);
-  key.position.copy(key.target.position).add(new THREE.Vector3(-6, 16, 5));
+  key.position.copy(key.target.position).add(new THREE.Vector3(-9, 12, 8));
   key.castShadow = true;
-  const radius = Math.hypot(width, depth) * 0.53;
-  Object.assign(key.shadow.camera, {left: -radius, right: radius, top: radius, bottom: -radius, near: 0.4, far: 38});
+  const radius = Math.hypot(width, depth) * 0.54;
+  Object.assign(key.shadow.camera, {left: -radius, right: radius, top: radius, bottom: -radius, near: 0.4, far: 40});
   key.shadow.camera.updateProjectionMatrix();
   key.shadow.mapSize.set(2048, 2048);
-  key.shadow.normalBias = 0.022;
+  key.shadow.normalBias = 0.02;
   key.shadow.bias = -0.0002;
   scene.add(key, key.target);
 
-  const casing = matte(0x625b50);
-  const diffuser = flat(0xffe7bd);
+  // Cool architectural rim light from opposite diagonal so stainless appliances & CAD bevels read cleanly
+  const fill = new THREE.DirectionalLight(0x74beff, 0.24);
+  fill.target.position.set(width / 2, 0, -depth / 2);
+  fill.position.copy(fill.target.position).add(new THREE.Vector3(9, 10, -8));
+  scene.add(fill, fill.target);
+
+  const casing = matte(0x4c5860);
+  const diffuser = flat(0xe8c796);
   for (const x of [width * 0.25, width * 0.73]) {
     for (const z of [-depth * 0.25, -depth * 0.72]) {
-      const bay = new THREE.PointLight(0xffdfaa, 14, 8, 2);
+      const bay = new THREE.PointLight(0xffdfb2, 0.48, 10.0, 1.8);
       bay.position.set(x, ceiling - 0.37, z);
       scene.add(bay);
       box(scene, casing, [2.15, 0.1, 0.32], [x, ceiling - 0.1, z]).layers.set(INTERIOR_LAYER);
       box(scene, diffuser, [2.07, 0.03, 0.25], [x, ceiling - 0.157, z]).layers.set(INTERIOR_LAYER);
     }
   }
+}
+
+function finishPbrMaterials(model) {
+  const seen = new Set();
+  model.traverse(obj => {
+    if (obj.isMesh && obj.geometry && !obj.geometry.attributes?.uv && obj.geometry.attributes?.position) {
+      obj.geometry.setAttribute(
+        'uv',
+        new THREE.BufferAttribute(new Float32Array(obj.geometry.attributes.position.count * 2), 2),
+      );
+    }
+    for (const mat of [obj.material].flat()) {
+      if (!mat || seen.has(mat)) continue;
+      seen.add(mat);
+      const name = (mat.name || '').toLowerCase();
+      if (name === 'quarry_tile_floor') continue;
+      if (typeof mat.metalness === 'number' && mat.metalness > 0.35) {
+        // Balanced brushed stainless: crisp bevel shading without WebGPU black/white clipping
+        mat.metalness = 0.28;
+        mat.roughness = Math.max(0.46, Math.min(0.62, mat.roughness || 0.50));
+        if (mat.color) {
+          mat.color.lerp(new THREE.Color(0x56626b), 0.65);
+          const lum = 0.299 * mat.color.r + 0.587 * mat.color.g + 0.114 * mat.color.b;
+          if (lum > 0.18) mat.color.multiplyScalar(0.18 / lum);
+        }
+      } else if (mat.color) {
+        const lum = 0.299 * mat.color.r + 0.587 * mat.color.g + 0.114 * mat.color.b;
+        if (lum > 0.17) mat.color.multiplyScalar(0.17 / lum);
+        if (typeof mat.roughness === 'number') mat.roughness = Math.max(mat.roughness, 0.64);
+      }
+      if (typeof mat.emissiveIntensity === 'number' && mat.emissiveIntensity > 0.2) {
+        mat.emissiveIntensity = 0.2;
+      }
+      mat.needsUpdate = true;
+    }
+  });
 }
 
 function finishFloor(model) {
@@ -82,13 +124,19 @@ function finishFloor(model) {
       uv[i * 2 + 1] = -position.getZ(i) * 2.5;
     }
     mesh.geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-    const size = 32;
+    const size = 64;
     const pixels = new Uint8Array(size * size * 4);
     for (let y = 0; y < size; y++) {
       for (let x = 0; x < size; x++) {
         const i = (y * size + x) * 4;
-        const tone = x === 0 || y === 0 ? 136 : 172 + ((x * 19 + y * 7 + x * y) % 9);
-        pixels.set([tone, tone - 2, tone - 6, 255], i);
+        const grout = x <= 1 || y <= 1;
+        if (grout) {
+          pixels.set([38, 47, 54, 255], i);
+        } else {
+          const grain = ((x * 19 + y * 7 + x * y) % 11) - 5;
+          const base = 78 + grain;
+          pixels.set([base, base + 7, base + 12, 255], i);
+        }
       }
     }
     const tile = new THREE.DataTexture(pixels, size, size);
@@ -97,9 +145,14 @@ function finishFloor(model) {
     tile.generateMipmaps = true;
     tile.minFilter = THREE.LinearMipmapLinearFilter;
     tile.magFilter = THREE.LinearFilter;
-    tile.anisotropy = 4;
+    tile.anisotropy = 8;
     tile.needsUpdate = true;
     mesh.material.map = tile;
+    mesh.material.roughness = 0.56;
+    mesh.material.metalness = 0.08;
+    mesh.material.polygonOffset = true;
+    mesh.material.polygonOffsetFactor = 2;
+    mesh.material.polygonOffsetUnits = 2;
     mesh.material.needsUpdate = true;
   });
 }
@@ -135,16 +188,16 @@ function makeWayfinding(stateMetadata) {
     const marker = new THREE.Mesh(geometry, pin);
     marker.name = node;
     marker.rotation.x = -Math.PI / 2;
-    blenderPosition(pos_m, marker.position).y += 0.019;
+    blenderPosition(pos_m, marker.position).y += 0.021;
     group.add(marker);
     points.set(node, marker.position);
   }
   for (const {min_m, max_m} of stateMetadata.walk_mesh_corridors) {
     const a = blenderPosition(min_m);
     const b = blenderPosition(max_m);
-    const height = a.y + 0.012;
-    for (const x of [a.x, b.x]) box(group, edge, [0.018, 0.006, a.z - b.z], [x, height, (a.z + b.z) / 2]);
-    for (const z of [a.z, b.z]) box(group, edge, [b.x - a.x, 0.006, 0.018], [(a.x + b.x) / 2, height, z]);
+    const height = a.y + 0.008;
+    for (const x of [a.x, b.x]) box(group, edge, [0.018, 0.005, a.z - b.z], [x, height, (a.z + b.z) / 2]);
+    for (const z of [a.z, b.z]) box(group, edge, [b.x - a.x, 0.005, 0.018], [(a.x + b.x) / 2, height, z]);
   }
   group.traverse(object => object.layers.set(GUIDE_LAYER));
   return {group, waypoints, points};
@@ -201,6 +254,7 @@ export async function loadKitchen() {
     object.receiveShadow = true;
   });
   model.getObjectByName('arch_ceiling_slab')?.traverse(object => { object.layers.set(INTERIOR_LAYER); });
+  finishPbrMaterials(model);
   finishFloor(model);
   finishGlazing(model);
   box(scene, matte(0x29333b), [width + 0.72, 0.28, depth + 0.72], [width / 2, -0.27, -depth / 2]).receiveShadow = true;
@@ -220,12 +274,15 @@ export async function loadKitchen() {
       roughness: 0.08,
       metalness: 0.2,
       transparent: true,
-      opacity: 0.56,
+      opacity: 0.62,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -2,
     }),
   );
   wetSpill.rotation.x = -Math.PI / 2;
   wetSpill.scale.set(0.8, 1.85, 1);
-  wetSpill.position.set(7.362, 0.012, -8.8);
+  wetSpill.position.set(7.362, 0.014, -8.8);
   wetSpill.visible = false;
   scene.add(wetSpill);
 

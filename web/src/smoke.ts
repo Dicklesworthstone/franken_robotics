@@ -94,6 +94,28 @@ try {
   await page.keyboard.press("Escape");
   await palette.waitFor({ state: "hidden" });
 
+  /* A landing-page body opens as the selected robot in the kitchen. */
+  const stage = page.locator("#fig-stage");
+  const landingIds = await stage.getByRole("radio").evaluateAll((buttons) =>
+    buttons.map((button) => button.getAttribute("data-robot-id")).sort(),
+  );
+  assert(landingIds.includes("humanoid") && landingIds.includes("optimus"));
+  const optimus = stage.locator('button[data-robot-id="optimus"]');
+  await optimus.click();
+  const selected = stage.getByRole("radio", { checked: true });
+  const tryKitchen = stage.getByRole("link", { name: /^Try in kitchen with / });
+  assert.equal(await tryKitchen.getAttribute("href"), "/kitchen/?robot=optimus");
+  await optimus.press("ArrowLeft");
+  const neighbour = await selected.getAttribute("data-robot-id");
+  assert(neighbour && neighbour !== "optimus");
+  assert.equal(await tryKitchen.getAttribute("href"), `/kitchen/?robot=${encodeURIComponent(neighbour)}`);
+  await selected.press("ArrowRight");
+  assert.equal(await selected.getAttribute("data-robot-id"), "optimus");
+  await tryKitchen.focus();
+  await page.keyboard.press("Enter");
+  await page.waitForURL((url) => url.pathname === "/kitchen/" && url.searchParams.get("robot") === "optimus");
+  await page.waitForFunction(() => document.querySelector<HTMLSelectElement>("#archetype-select")?.value === "optimus");
+
   /* The library and the search page. */
   await page.goto("/plan/");
   assert((await page.locator('a[href^="/plan/"]').count()) >= 71);
@@ -212,7 +234,10 @@ try {
   const wmNow = await page.evaluate(() => (window as any).__KITCHEN_DEMO__.getLatestWm());
   assert.equal(wmNow?.patch_risk_16x16?.length, 256);
   assert.equal(wmNow?.candidate_trajectories?.length, 5);
-  assert.equal(await page.locator("#archetype-select option").count(), 18);
+  const kitchenIds = await page.locator("#archetype-select option").evaluateAll((options) =>
+    options.map((option) => option.getAttribute("value")).sort(),
+  );
+  assert.deepEqual(kitchenIds, landingIds, "Every landing-page robot must be selectable in the kitchen");
 
   // Swap focal body to landing-page Humanoid and spawn Tracked climber
   await page.locator("#archetype-select").selectOption("humanoid");

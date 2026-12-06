@@ -64,10 +64,57 @@ function fadeTexture() {
   return new CanvasTexture(c);
 }
 
+function mountPicker(root: HTMLElement, show?: (body: Body) => void) {
+  const buttons = $$<HTMLButtonElement>(root, ".stage-list button");
+  const kitchen = $<HTMLAnchorElement>(root, "[data-kitchen-link]");
+  const pick = (i: number, focus = false) => {
+    const a = roster[i]!;
+    const body = makers[a.id]!();
+    const button = buttons[i]!;
+    for (const [j, choice] of buttons.entries()) {
+      choice.setAttribute("aria-checked", String(i === j));
+      choice.tabIndex = i === j ? 0 : -1;
+    }
+    const list = button.parentElement!;
+    if (list.scrollWidth > list.clientWidth)
+      list.scrollTo({ left: button.offsetLeft - list.clientWidth / 2 + 80, behavior: reduced ? "auto" : "smooth" });
+    if (focus) button.focus({ preventScroll: true });
+    kitchen.href = `/kitchen/?robot=${encodeURIComponent(a.id)}`;
+    kitchen.setAttribute("aria-label", `Try in kitchen with ${a.name}`);
+    $(root, "[data-no]").textContent = `Body ${i + 1} of ${roster.length}`;
+    $(root, "[data-name]").textContent = a.name;
+    $(root, "[data-layout]").textContent = a.layout;
+    $(root, "[data-tests]").textContent = a.tests;
+    $(root, "[data-dof]").textContent = String(a.dof);
+    $(root, "[data-sym]").textContent = a.symmetry;
+    $(root, "[data-links]").textContent = String(body.links.length);
+    const num = (v: number) => (Math.abs(v) < 5e-4 ? "0" : v.toFixed(3).replace("-", "−"));
+    $(root, "[data-rows]").innerHTML = body.links
+      .map((l) => {
+        const active = l.joint !== "free" && l.joint !== "fixed" && !l.passive;
+        const name = l.belt ? "belt, passive" : l.joint === "free" || l.joint === "fixed" ? l.joint : `turn ${l.joint}${l.passive ? ", passive" : ""}`;
+        return `<tr><td>${l.name}</td><td>${l.parent < 0 ? "world" : body.links[l.parent]!.name}</td><td${active ? ' class="act"' : ""}>${name}</td><td>${l.at.map(num).join(" ")}</td></tr>`;
+      })
+      .join("");
+    $(root, ".datawrap").scrollTop = 0;
+    show?.(body);
+  };
+  for (const [i, button] of buttons.entries()) {
+    button.addEventListener("click", () => pick(i));
+    button.addEventListener("keydown", (e) => {
+      const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
+      if (!step) return;
+      e.preventDefault();
+      pick((i + step + buttons.length) % buttons.length, true);
+    });
+  }
+  pick(0);
+}
+
 export default function mount(root: HTMLElement) {
   const canvas = $<HTMLCanvasElement>(root, ".stage-view canvas");
   const gl = renderer(canvas);
-  if (!gl) return;
+  if (!gl) return mountPicker(root);
   const scene = lit(gl);
   const camera = new PerspectiveCamera(30, 1, 0.05, 60);
   const mats = materials();
@@ -109,7 +156,6 @@ export default function mount(root: HTMLElement) {
   let body: Body;
   let posed: Posed[] = [];
   let rootNode: Group | undefined;
-  let index = 0;
   let born = 0;
   let clock = 0;
   let size = 1;
@@ -133,12 +179,11 @@ export default function mount(root: HTMLElement) {
     grid.matrix.copy(uv);
   };
 
-  const build = (i: number) => {
-    index = i;
+  const build = (selectedBody: Body) => {
     if (rootNode) scene.remove(rootNode);
     for (const geo of made) geo.dispose();
     made = [];
-    body = makers[roster[i]!.id]!();
+    body = selectedBody;
     hull = envelope(body);
     posed = [];
     zoomGoal = 1;
@@ -202,23 +247,6 @@ export default function mount(root: HTMLElement) {
     }
     scene.add(rootNode!);
     born = performance.now();
-    const a = roster[i]!;
-    $(root, "[data-no]").textContent = `Body ${i + 1} of ${roster.length}`;
-    $(root, "[data-name]").textContent = a.name;
-    $(root, "[data-layout]").textContent = a.layout;
-    $(root, "[data-tests]").textContent = a.tests;
-    $(root, "[data-dof]").textContent = String(a.dof);
-    $(root, "[data-sym]").textContent = a.symmetry;
-    $(root, "[data-links]").textContent = String(body.links.length);
-    const num = (v: number) => (Math.abs(v) < 5e-4 ? "0" : v.toFixed(3).replace("-", "−"));
-    $(root, "[data-rows]").innerHTML = body.links
-      .map((l) => {
-        const active = l.joint !== "free" && l.joint !== "fixed" && !l.passive;
-        const name = l.belt ? "belt, passive" : l.joint === "free" || l.joint === "fixed" ? l.joint : `turn ${l.joint}${l.passive ? ", passive" : ""}`;
-        return `<tr><td>${l.name}</td><td>${l.parent < 0 ? "world" : body.links[l.parent]!.name}</td><td${active ? ' class="act"' : ""}>${name}</td><td>${l.at.map(num).join(" ")}</td></tr>`;
-      })
-      .join("");
-    $(root, ".datawrap").scrollTop = 0;
   };
 
   const stretch = new Vector3(1, 1, 1);
@@ -473,28 +501,9 @@ export default function mount(root: HTMLElement) {
     view.poke();
   });
 
-  const buttons = $$<HTMLButtonElement>(root, ".stage-list button");
-  const pick = (i: number, focus = false) => {
-    for (const [j, b] of buttons.entries()) {
-      b.setAttribute("aria-checked", String(i === j));
-      b.tabIndex = i === j ? 0 : -1;
-    }
-    const list = buttons[i]!.parentElement!;
-    if (list.scrollWidth > list.clientWidth)
-      list.scrollTo({ left: buttons[i]!.offsetLeft - list.clientWidth / 2 + 80, behavior: reduced ? "auto" : "smooth" });
-    if (focus) buttons[i]!.focus({ preventScroll: true });
-    build(i);
+  mountPicker(root, (selectedBody) => {
+    build(selectedBody);
     view.poke();
-  };
-  for (const [i, b] of buttons.entries()) {
-    b.addEventListener("click", () => pick(i));
-    b.addEventListener("keydown", (e) => {
-      const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
-      if (!step) return;
-      e.preventDefault();
-      pick((index + step + buttons.length) % buttons.length, true);
-    });
-  }
-  build(0);
+  });
   size = body!.size;
 }

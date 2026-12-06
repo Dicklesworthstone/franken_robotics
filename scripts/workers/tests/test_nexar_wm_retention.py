@@ -232,6 +232,133 @@ class ProbeRetentionTests(unittest.TestCase):
             np.testing.assert_array_equal(original, observed)
         self.assertEqual(settings, self.settings)
 
+    def test_edited_training_refit_recovers_changed_codes_that_frozen_probe_misses(self):
+        reencoded_train = np.column_stack([np.zeros(4), self.train[:, 0]])
+        reencoded_heldout = np.column_stack([np.zeros(3), self.heldout[:, 0]])
+        erased_train, reversed_train = self.train.copy(), self.train.copy()
+        erased_train[:, 0] = 0.
+        reversed_train[:, 0] *= -1
+        edited_train = np.stack([reencoded_train, erased_train, reversed_train], axis=1)
+        edited_heldout = self.edited.copy()
+        edited_heldout[:, 0] = reencoded_heldout
+        result = self.assess(edited_train_latents=edited_train, edited_heldout_latents=edited_heldout)
+        self.assertAlmostEqual(result["arms"][0]["targets"][0]["r2"], 0.)
+        self.assertAlmostEqual(result["arms"][2]["targets"][0]["r2"], -3.)
+        refitted = result["refitted"]
+        for index, expected in enumerate([1., 0., 1.]):
+            self.assertAlmostEqual(refitted["arms"][index]["targets"][0]["r2"], expected)
+            self.assertAlmostEqual(refitted["arms"][index]["targets"][0]["retention_ratio"], expected)
+        self.assertEqual([arm["effective_rank"] for arm in refitted["arms"]], [1, 0, 1])
+        self.assertEqual(refitted["normalization_source"], "natural_training_rows_only")
+        self.assertEqual(refitted["rank_cutoff_source"], "natural_training_decomposition")
+        self.assertEqual(refitted["singular_value_cutoff"], result["fit"]["singular_value_cutoff"])
+        self.assertFalse(refitted["edited_training_checkpoint_taps_verified"])
+        self.assertIsNone(result["self_repair_verdict"])
+        self.assertIsNone(result["causal_use_verdict"])
+        json.dumps(result, allow_nan=False)
+
+    def test_refit_uses_edited_training_center_for_intercept_without_rescaling(self):
+        shifted_train = np.repeat((self.train + [13., -5.])[:, None, :], 3, axis=1)
+        shifted_heldout = np.repeat((self.heldout + [13., -5.])[:, None, :], 3, axis=1)
+        result = self.assess(edited_train_latents=shifted_train, edited_heldout_latents=shifted_heldout)
+        for frozen, refitted in zip(result["arms"], result["refitted"]["arms"], strict=True):
+            self.assertLess(frozen["targets"][0]["r2"], 0.)
+            self.assertAlmostEqual(refitted["targets"][0]["r2"], 1.)
+        self.assertEqual(result["fit"]["normalization"]["mean"], [0., 7.])
+        np.testing.assert_allclose(result["fit"]["normalization"]["scale"], [np.sqrt(2.5), 1.])
+
+    def test_refit_does_not_magnify_machine_precision_erasure_residual(self):
+        tiny_train, tiny_heldout = self.train.copy(), self.heldout.copy()
+        tiny_train[:, 0] *= 1e-14
+        tiny_heldout[:, 0] *= 1e-14
+        result = self.assess(edited_train_latents=tiny_train[:, None, :],
+                             edited_heldout_latents=tiny_heldout[:, None, :], arm_names=["primary"])
+        primary = result["refitted"]["arms"][0]
+        self.assertEqual(primary["effective_rank"], 0)
+        self.assertEqual(primary["targets"][0]["r2"], 0.)
+        self.assertEqual(primary["targets"][0]["retention_ratio"], 0.)
+        self.assertGreater(result["refitted"]["singular_value_cutoff"], 1e-12)
+
+    def test_refit_fits_one_probe_per_arm_and_never_fits_heldout_features_or_labels(self):
+        edited_train = np.repeat(self.train[:, None, :], 3, axis=1)
+        fits = []
+        original = retention._ridge_weights
+
+        def capture_fit(*args):
+            result = original(*args)
+            fits.append(result[0].copy())
+            return result
+
+        with patch.object(retention, "_ridge_weights", side_effect=capture_fit):
+            baseline = self.assess(edited_train_latents=edited_train)
+            changed = self.assess(edited_train_latents=edited_train,
+                                  heldout_latents=self.heldout + 50.,
+                                  heldout_targets=self.heldout_targets * -3.,
+                                  edited_heldout_latents=self.edited + 27.)
+        self.assertEqual(len(fits), 8)
+        for original_fit, changed_fit in zip(fits[:4], fits[4:], strict=True):
+            np.testing.assert_array_equal(original_fit, changed_fit)
+        self.assertEqual(baseline["fit"], changed["fit"])
+        self.assertEqual(baseline["refitted"]["readout_count"], 3)
+        self.assertNotEqual(baseline["refitted"]["arms"], changed["refitted"]["arms"])
+
+    def test_observed_training_changes_refits_without_changing_frozen_readout(self):
+        positive = np.repeat(self.train[:, None, :], 3, axis=1)
+        negative = positive.copy()
+        negative[:, :, 0] *= -1
+        before = self.assess(edited_train_latents=positive)
+        after = self.assess(edited_train_latents=negative)
+        self.assertEqual(before["baseline"], after["baseline"])
+        self.assertEqual(before["arms"], after["arms"])
+        self.assertEqual(before["fit"], after["fit"])
+        self.assertAlmostEqual(before["refitted"]["arms"][0]["targets"][0]["r2"], 1.)
+        self.assertAlmostEqual(after["refitted"]["arms"][0]["targets"][0]["r2"], -3.)
+        np.testing.assert_array_equal(positive[:, 0], self.train)
+        np.testing.assert_array_equal(negative[:, 0, 0], -self.train[:, 0])
+
+    def test_refitted_ratios_preserve_unavailable_baselines(self):
+        edited_train = np.repeat(self.train[:, None, :], 3, axis=1)
+        for heldout_targets, reason in [(np.full((3, 1), 3.), "baseline_r2_unavailable"),
+                                       (6. - self.heldout_targets, "nonpositive_or_nonfinite_baseline_r2")]:
+            with self.subTest(reason=reason):
+                result = self.assess(edited_train_latents=edited_train, heldout_targets=heldout_targets)
+                for arm in result["refitted"]["arms"]:
+                    self.assertIsNone(arm["targets"][0]["retention_ratio"])
+                    self.assertEqual(arm["targets"][0]["retention_ratio_unavailable_reason"], reason)
+
+    def test_refit_requires_matching_numeric_training_row_and_arm_dimensions(self):
+        training = np.repeat(self.train[:, None, :], 3, axis=1)
+        for invalid in (training[:3], training[:, :2], training[:, :, :1], training[:, 0],
+                        training.astype(bool), training + np.nan):
+            with self.subTest(shape=invalid.shape, dtype=invalid.dtype), self.assertRaises(retention.RetentionError):
+                self.assess(edited_train_latents=invalid)
+
+    def test_edited_training_copy_and_decompositions_count_toward_admission(self):
+        baseline = self.assess()
+        self.assertIsNone(baseline["refitted"])
+        training = np.repeat(self.train[:, None, :], 3, axis=1)
+        for setting, limit in [("MAX_INPUT_BYTES", baseline["settings"]["input_float64_bytes"]),
+                               ("MAX_DENSE_WORK", baseline["settings"]["estimated_dense_work"])]:
+            with self.subTest(setting=setting), patch.object(retention, setting, limit):
+                self.assess()
+                with patch.object(retention, "_finite_copy") as copies, patch.object(retention, "_svd") as svd:
+                    with self.assertRaises(retention.RetentionError):
+                        self.assess(edited_train_latents=training)
+                    copies.assert_not_called()
+                    svd.assert_not_called()
+
+    def test_refitting_checks_cancellation_between_decompositions(self):
+        class Cancelled(RuntimeError):
+            pass
+        training = np.repeat(self.train[:, None, :], 3, axis=1)
+        with patch.object(retention, "_svd", wraps=retention._svd) as svd:
+            def cancel():
+                if svd.call_count == 2:
+                    raise Cancelled("stop after edited training decomposition")
+            with self.assertRaises(Cancelled):
+                self.assess(edited_train_latents=training, checkpoint=cancel)
+            self.assertEqual(svd.call_count, 2)
+
 
 if __name__ == "__main__":
     unittest.main()

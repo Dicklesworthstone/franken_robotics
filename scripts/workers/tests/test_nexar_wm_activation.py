@@ -55,7 +55,7 @@ class ActivationTests(unittest.TestCase):
     def setUp(self):
         self.make_fixture()
 
-    def make_fixture(self, alpha=1., first=None, second=None):
+    def make_fixture(self, alpha=1., first=None, second=None, capture_rows=(4, 2, 3)):
         self.alpha = alpha
         self.selection = {"output_path": [], "invocation": 0}
         raw = np.asarray([
@@ -95,7 +95,7 @@ class ActivationTests(unittest.TestCase):
         factors = {name: self.run.put(name, value) for name, value in fit_arrays.items()}
         self.zero = self.run.put("zero_u.npy", np.zeros_like(first))
         self.cases, self.selected, self.observations = [], [], []
-        for case_index, capture_row in enumerate([4, 2, 3]):
+        for case_index, capture_row in enumerate(capture_rows):
             prefix = f"case{case_index}"
             baseline = raw[capture_row]
             base_response = self.response(prefix + "_base", baseline, job="infer")
@@ -166,6 +166,64 @@ class ActivationTests(unittest.TestCase):
         self.assertNotIn("train_tokens", result)
         self.assertNotIn("heldout_tokens", result)
         self.assertNotIn("observed_heldout_tokens", result)
+
+    def test_explicit_training_partition_checks_actual_edits_without_heldout_labels(self):
+        self.make_fixture(capture_rows=(1, 0))
+        result = self.collect(split_role="train")
+        self.assertEqual(result["selected_capture_rows"], [0, 1])
+        np.testing.assert_array_equal(result["observed_selected_pooled"], [[0, 0], [0, 0]])
+        np.testing.assert_array_equal(result["edited_pooled"][:, 1], [[2, 0], [-2, 0]])
+        self.assertEqual(result["diagnostics"]["split_role"], "train")
+        self.assertEqual(result["diagnostics"]["selected_capture_rows"], [0, 1])
+        self.assertTrue(result["diagnostics"]["edited_checkpoint_taps_verified"])
+        self.assertNotIn("heldout_capture_rows", result)
+        self.assertNotIn("observed_heldout_pooled", result)
+        self.assertNotIn("heldout_capture_rows", result["diagnostics"])
+        self.assertNotIn("heldout_tokens", result)
+        # Natural heldout calibration remains accurately named and unchanged.
+        np.testing.assert_array_equal(result["natural_heldout_pooled"], [[3, 2], [4, 3], [5, 4], [6, 5]])
+
+    def test_default_heldout_fields_remain_compatible_with_generic_selected_fields(self):
+        result = self.collect(include_tokens=True)
+        self.assertEqual(result["heldout_capture_rows"], result["selected_capture_rows"])
+        self.assertIs(result["observed_heldout_pooled"], result["observed_selected_pooled"])
+        self.assertEqual(result["diagnostics"]["split_role"], "heldout")
+        self.assertEqual(result["diagnostics"]["heldout_capture_rows"], result["selected_capture_rows"])
+        self.assertIn("observed_heldout_tokens", result)
+
+    def test_training_campaign_cannot_enter_default_heldout_role(self):
+        self.make_fixture(capture_rows=(1, 0))
+        with self.assertRaisesRegex(activation.ActivationError, "fitted split"):
+            self.collect()
+
+    def test_requested_partition_rejects_wrong_role_and_mixed_rows(self):
+        with self.assertRaisesRegex(activation.ActivationError, "fitted split"):
+            self.collect(split_role="train")
+        self.make_fixture(capture_rows=(0, 2))
+        for role in ("train", "heldout"):
+            with self.subTest(role=role), self.assertRaisesRegex(activation.ActivationError, "fitted split"):
+                self.collect(split_role=role)
+        for role in (None, True, "validation", ["train"]):
+            with self.subTest(role=role), self.assertRaisesRegex(activation.ActivationError, "split_role"):
+                self.collect(split_role=role)
+
+    def test_training_partition_disallows_token_probes_and_wrong_group_identity(self):
+        self.make_fixture(capture_rows=(0, 1))
+        with self.assertRaisesRegex(activation.ActivationError, "do not support token"):
+            self.collect(split_role="train", include_tokens=True)
+        self.selected[0]["group_id"] = "held-a"
+        with self.assertRaisesRegex(activation.ActivationError, "selected activation groups"):
+            self.collect(split_role="train")
+
+    def test_training_edit_parity_and_full_capture_pooling_are_rechecked(self):
+        self.make_fixture(capture_rows=(0, 1))
+        self.mutate_response_array(self.observations[0][0]["response"], lambda a: a + .25)
+        with self.assertRaisesRegex(activation.ActivationError, "affine edit"):
+            self.collect(split_role="train")
+        self.make_fixture(capture_rows=(0, 1))
+        self.capture.arrays[self.rows[5]["tap"]["name"]] += 1
+        with self.assertRaisesRegex(activation.ActivationError, "pooled fitting"):
+            self.collect(split_role="train")
 
     def test_wrong_primary_actual_tap_is_rejected_even_with_plausible_metadata(self):
         self.mutate_response_array(self.observations[0][0]["response"], lambda a: a + .25)

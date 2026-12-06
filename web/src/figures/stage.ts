@@ -21,7 +21,7 @@ import {
 } from "three";
 import { $, $$, clamp, fit, loop, mix, reduced, smooth } from "./lib";
 import { envelope, ownPlace, placed, treads, type Envelope } from "./envelope";
-import { archetypes } from "./archetypes";
+import { roster } from "./archetypes";
 import { makers, type Body, type Link, type Mat, type Part } from "./bodies";
 import { lit, materials, merged, renderer, solid } from "./three-kit";
 
@@ -138,7 +138,7 @@ export default function mount(root: HTMLElement) {
     if (rootNode) scene.remove(rootNode);
     for (const geo of made) geo.dispose();
     made = [];
-    body = makers[archetypes[i]!.id]!();
+    body = makers[roster[i]!.id]!();
     hull = envelope(body);
     posed = [];
     zoomGoal = 1;
@@ -202,8 +202,8 @@ export default function mount(root: HTMLElement) {
     }
     scene.add(rootNode!);
     born = performance.now();
-    const a = archetypes[i]!;
-    $(root, "[data-no]").textContent = `Body ${i + 1} of ${archetypes.length}`;
+    const a = roster[i]!;
+    $(root, "[data-no]").textContent = `Body ${i + 1} of ${roster.length}`;
     $(root, "[data-name]").textContent = a.name;
     $(root, "[data-layout]").textContent = a.layout;
     $(root, "[data-tests]").textContent = a.tests;

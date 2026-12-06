@@ -7,9 +7,38 @@
  * points along its hub's velocity, and the floor moves the way the body drives (`travel`). A body made `idle`
  * waits on the spot: legs mark time and wheels hold still, which is how the crowd stands in front of the door.
  */
+import { optimus } from "./optimus";
+
 export type V3 = [number, number, number];
-export type Solid = "box" | "cyl" | "ball" | "cap" | "tire" | "ring" | "barrel" | "gear" | "hex" | "coil" | "arc" | "fender" | "web" | "pulley" | "bellows" | "fins" | "bolts";
-export type Mat = "shell" | "dark" | "steel" | "rubber" | "glow" | "amber" | "lens";
+export type Solid =
+  | "box"
+  | "cyl"
+  | "ball"
+  | "cap"
+  | "tire"
+  | "ring"
+  | "barrel"
+  | "gear"
+  | "hex"
+  | "coil"
+  | "arc"
+  | "fender"
+  | "web"
+  | "pulley"
+  | "bellows"
+  | "fins"
+  | "bolts"
+  | "ovoid"
+  | "egg"
+  | "pod"
+  | "pillow"
+  | "panel"
+  | "hull";
+/**
+ * Finishes. The first seven are the archetypes' own. A named robot keeps its maker's paint: `pearl` is a white body
+ * panel that no fleet colour tints, `gloss` piano-black lacquer, `satin` charcoal structure and `knit` black fabric.
+ */
+export type Mat = "shell" | "dark" | "steel" | "rubber" | "glow" | "amber" | "lens" | "pearl" | "gloss" | "satin" | "knit";
 
 export interface Part {
   s: Solid;
@@ -24,6 +53,11 @@ export interface Part {
    * its hub and its rim, about local y.
    * pulley: radius, width, depth of its groove. bellows: radius, length, folds. fins: radius, length, fins.
    * bolts: radius of their circle (0 for one at the middle), radius of a head, how many; heads face local +y.
+   * ovoid: an ellipsoid of half-sizes x, y, z. egg: the same, narrowing below its middle as a head does to its chin.
+   * pod: a limb shell along local y, its radius at +y, its whole length and its radius at −y, its ends domed.
+   * pillow: a moulded block of full sizes x, y, z whose edges round off by nearly half its thinnest side. panel: the
+   * same with firmer edges, rounded by a fifth of its thinnest side, as a moulded cover is. hull: a panel that keeps
+   * its full width and depth at its top and narrows to HULL_TAPER of them at its bottom, as a chest does to its waist.
    */
   d: V3;
   p: V3;
@@ -117,6 +151,14 @@ const tire = (r: number, w: number, rim: number, p: V3, m: Mat, axis: Axis = "z"
 
 /** How thick a fender's sheet is, as a fraction of its radius. */
 export const SHEET = 0.06;
+/** How far a pod's belly swells past a straight taper, as a fraction of its smaller end radius. */
+export const POD_BELLY = 0.08;
+/** How high a pod's end domes are, as a fraction of their radii: 0.7, or less where the pod is too short for that. */
+export const podDome = (top: number, len: number, bot: number) => Math.min(0.7, (0.999 * len) / (top + bot));
+/** How far an egg narrows from its middle to its lowest point, as a fraction of its half-sizes across. */
+export const EGG_TAPER = 0.24;
+/** What a hull's width and depth are at its bottom, as a fraction of those at its top. */
+export const HULL_TAPER = 0.8;
 
 /** How far a round solid reaches from its axis, and half its length along the axis. */
 export function girth(p: Part): [r: number, h: number] {
@@ -141,6 +183,16 @@ export function girth(p: Part): [r: number, h: number] {
     case "bellows":
     case "fins":
       return [a, b / 2];
+    case "ovoid":
+    case "egg":
+      return [Math.max(a, c), b];
+    case "pod":
+      // The belly of a pod stands out past both end radii by at most POD_BELLY of the smaller.
+      return [Math.max(a, c) + POD_BELLY * Math.min(a, c), b / 2];
+    case "pillow":
+    case "panel":
+    case "hull":
+      return [Math.hypot(a, c) / 2, b / 2];
     default:
       return [Math.max(a, c), b / 2];
   }
@@ -2808,6 +2860,8 @@ export const makers: Record<string, (idle?: boolean) => Body> = {
   "mobile-manipulator": (idle = false) => manipulator(idle),
   "snake-crawler": (idle = false) => snake(idle),
   "balancer-2w": (idle = false) => balancer(idle),
+  // Named robots follow the eighteen kinds, in the order of `named` in archetypes.ts.
+  optimus: (idle = false) => optimus(idle),
 };
 
 /* ---------- Belts ---------- */
@@ -2852,3 +2906,11 @@ export function shoes(b: Belt, s: number) {
   const n = Math.max(1, Math.round(total / b.pitch));
   return Array.from({ length: n }, (_, k) => along(b, s + (k * total) / n));
 }
+
+/**
+ * The drawing kit, for the named robots that are built in files of their own (optimus.ts). They draw with the same
+ * solids, finishes, machine elements and gait as the eighteen kinds, so the stage, the crowd and the kitchen treat
+ * them alike.
+ */
+export { Maker, TAU, ease, gate, lay, ball, box, cyl, cap, ring, add, scale, mid, gap, fine, bolts, screws, seam, seamOn, vent, cable, arc, bar, actuator, slab, strut, taper, still, trunk, twin };
+export type { Axis };

@@ -6,6 +6,8 @@ export interface Archetype {
   symmetry: string;
   layout: string;
   tests: string;
+  /** For a named robot, the archetype it is one of: its gait, its controller and its physics class are that kind's. */
+  of?: string;
 }
 
 export const archetypes: Archetype[] = [
@@ -154,3 +156,22 @@ export const archetypes: Archetype[] = [
     tests: "Has to balance from its very first step.",
   },
 ];
+
+/**
+ * Named robots: real machines, each one of the eighteen kinds above, drawn to their makers' published shape and
+ * numbers. `dof` counts actuated coordinates, as for the kinds; joints a linkage drives from another are passive.
+ */
+export const named: Archetype[] = [
+  {
+    id: "optimus",
+    of: "humanoid",
+    name: "Optimus",
+    dof: 42,
+    symmetry: "C₂",
+    layout: "Tesla’s humanoid: 28 body actuators, a two-axis neck, and hands of 11 joints driven by 6 motors each.",
+    tests: "Walks heel to toe on roller-screw knees and ankles, and sees through cameras behind its visor.",
+  },
+];
+
+/** Every body the stage shows and the kitchen can field: the eighteen kinds, then the named robots. */
+export const roster: Archetype[] = [...archetypes, ...named];

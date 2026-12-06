@@ -1,5 +1,5 @@
 import { chapterClose, chapterOpen, copy, figure, icon, section, seg, type Chapter, type Refs } from "../parts";
-import { archetypes } from "../figures/archetypes";
+import { roster } from "../figures/archetypes";
 
 export const body: Chapter = {
   id: "body",
@@ -12,7 +12,7 @@ export const body: Chapter = {
   thesis:
     "A robot is a set of modules with typed ports. Swap a motor, stretch a femur or bolt a wheel onto a leg, and the new body is ready to simulate with nothing to recompile.",
   sections: [
-    ["bodies", "Eighteen bodies to start from"],
+    ["bodies", "Nineteen bodies to start from"],
     ["preflight", "The two-second check"],
     ["batch", "256 robots in one batch"],
   ],
@@ -124,23 +124,23 @@ export const renderBody = (ref: Refs) =>
     ref,
     id: "bodies",
     eyebrow: "Starting points",
-    title: "Eighteen bodies to *start from*.",
+    title: "Nineteen bodies to *start from*.",
     kicker:
-      "A robot dog, a humanoid, a Mars-style rover, a snake. Each one is built from the table beside it, so stretching a link or moving a hip gives you a new machine.",
+      "A robot dog, a humanoid, a Mars-style rover, a snake and Tesla’s Optimus. Each one is built from the table beside it, so stretching a link or moving a hip gives you a new machine.",
     more: ["How a robot is described", "14"],
     body: figure({
       name: "stage",
       todo: "Pick a body, then drag to turn it",
       kind: "live",
       ref,
-      body: `<div class="stage"><div class="stage-list" role="radiogroup" aria-label="Body">${archetypes
+      body: `<div class="stage"><div class="stage-list" role="radiogroup" aria-label="Body">${roster
         .map(
           (a, i) =>
             `<button type="button" role="radio" aria-checked="${i === 0}" tabindex="${i === 0 ? 0 : -1}" data-i="${i}"><span class="num">${String(i + 1).padStart(2, "0")}</span><b>${a.name}</b><small>${a.dof}</small></button>`,
         )
         .join("")}</div>
-<div class="stage-view"><canvas tabindex="0" aria-label="A turning model of the selected robot. Drag, or use the arrow keys, to turn it; pinch, double-click or press plus and minus to look closer."></canvas><p class="stage-hint">Drag to turn · pinch to zoom</p><dl class="stage-hud"><div><dt>Motors</dt><dd data-dof>${archetypes[0]!.dof}</dd></div><div><dt>Symmetry</dt><dd data-sym>${archetypes[0]!.symmetry}</dd></div><div><dt>Links</dt><dd data-links></dd></div></dl></div>
-<div class="stage-info" aria-live="polite"><p class="micro" data-no>Body 1 of ${archetypes.length}</p><h4 data-name>${archetypes[0]!.name}</h4><p data-layout>${copy(archetypes[0]!.layout)}</p><p class="tests"><span data-tests>${copy(archetypes[0]!.tests)}</span></p><div class="datawrap"><table class="data"><thead><tr><th>link</th><th>parent</th><th>joint</th><th>offset, m</th></tr></thead><tbody data-rows></tbody></table></div></div></div>`,
+<div class="stage-view"><canvas tabindex="0" aria-label="A turning model of the selected robot. Drag, or use the arrow keys, to turn it; pinch, double-click or press plus and minus to look closer."></canvas><p class="stage-hint">Drag to turn · pinch to zoom</p><dl class="stage-hud"><div><dt>Motors</dt><dd data-dof>${roster[0]!.dof}</dd></div><div><dt>Symmetry</dt><dd data-sym>${roster[0]!.symmetry}</dd></div><div><dt>Links</dt><dd data-links></dd></div></dl></div>
+<div class="stage-info" aria-live="polite"><p class="micro" data-no>Body 1 of ${roster.length}</p><h4 data-name>${roster[0]!.name}</h4><p data-layout>${copy(roster[0]!.layout)}</p><p class="tests"><span data-tests>${copy(roster[0]!.tests)}</span></p><div class="datawrap"><table class="data"><thead><tr><th>link</th><th>parent</th><th>joint</th><th>offset, m</th></tr></thead><tbody data-rows></tbody></table></div></div></div>`,
     }),
   }) +
   section({

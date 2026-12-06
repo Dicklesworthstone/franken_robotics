@@ -1,0 +1,134 @@
+import { expect, test } from "bun:test";
+import { Matrix4, Vector3 } from "three";
+import { named, roster } from "./figures/archetypes";
+import { makers, type Body, type V3 } from "./figures/bodies";
+import { envelope, frames } from "./figures/envelope";
+import { optimus, optimusCard } from "./figures/optimus";
+
+const body = optimus(false);
+const idle = optimus(true);
+const index = (b: Body, name: string) => {
+  const i = b.links.findIndex((l) => l.name === name);
+  if (i < 0) throw new Error(`no link ${name}`);
+  return i;
+};
+/** Where a point of a link is in the world at time t, the body standing on the floor at the origin. */
+function where(b: Body, name: string, t: number, p: V3 = [0, 0, 0]) {
+  const world = frames(b).pose(t, new Matrix4());
+  return new Vector3(...p).applyMatrix4(world[index(b, name)]!);
+}
+
+test("Optimus is registered as a named humanoid, after the eighteen kinds, on the stage and in the makers", () => {
+  expect(named.map((a) => [a.id, a.of])).toEqual([["optimus", "humanoid"]]);
+  expect(roster.slice(-1)[0]!.id).toBe("optimus");
+  expect(roster.find((a) => a.id === a.of)).toBeUndefined();
+  expect(roster.find((a) => a.id === "humanoid")).toBeDefined();
+  expect(Object.keys(makers).slice(-1)).toEqual(["optimus"]);
+});
+
+test("Optimus stands 1.73 m tall, walking or still, and its landmarks are where the photographs put them", () => {
+  for (const b of [body, idle]) expect(Math.abs(envelope(b).height - 1.73)).toBeLessThan(0.02);
+  // Mid-stance of the left leg, when the pelvis rides highest.
+  const t = 0.31 * 1.1;
+  const y = (name: string, p?: V3) => where(body, name, t, p).y;
+  expect(Math.abs(y("left.hip.pitch") - 0.91)).toBeLessThan(0.02);
+  expect(Math.abs(y("left.knee") - 0.5)).toBeLessThan(0.03);
+  expect(Math.abs(y("left.ankle.pitch") - 0.092)).toBeLessThan(0.002);
+  expect(Math.abs(y("left.shoulder.roll") - 1.4)).toBeLessThan(0.02);
+  expect(Math.abs(y("left.elbow") - 1.12)).toBeLessThan(0.03);
+  const head = body.links[index(body, "head")]!;
+  const lenses = head.parts.filter((p) => p.m === "lens");
+  expect(lenses).toHaveLength(2);
+  for (const l of lenses) expect(Math.abs(y("head", l.p) - 1.62)).toBeLessThan(0.02);
+  // Shoulders 0.53 m across their caps, knees 0.29 m across.
+  const cap = body.links[index(body, "right.shoulder.roll")]!.parts.find((p) => p.s === "pod")!;
+  const across = (name: string) => where(body, `right.${name}`, t).z - where(body, `left.${name}`, t).z;
+  expect(Math.abs(across("shoulder.roll") + 2 * Math.max(cap.d[0], cap.d[2]) - 0.53)).toBeLessThan(0.02);
+  const knee = body.links[index(body, "right.knee")]!.parts[0]!;
+  expect(Math.abs(across("knee") + knee.d[1] - 0.29)).toBeLessThan(0.02);
+});
+
+test("Optimus actuates 42 coordinates: 28 in the body, two in the neck and six in each hand", () => {
+  const active = body.links.filter((l) => l.joint !== "free" && l.joint !== "fixed" && !l.passive).map((l) => l.name);
+  const count = (re: RegExp) => active.filter((n) => re.test(n)).length;
+  expect(count(/^waist\./)).toBe(2);
+  expect(count(/^neck\./)).toBe(2);
+  expect(count(/\.(shoulder|elbow|forearm|wrist)\b/)).toBe(14);
+  expect(count(/\.(hip|knee|ankle)\b/)).toBe(12);
+  expect(count(/\.hand\./)).toBe(12);
+  expect(active).toHaveLength(42);
+  // Each hand has eleven joints: the second joint of each finger and the thumb's last follow the motor before them.
+  const passive = body.links.filter((l) => l.passive).map((l) => l.name);
+  expect(passive.filter((n) => /\.hand\./.test(n))).toHaveLength(10);
+  expect(passive.filter((n) => /\.toe$/.test(n))).toHaveLength(2);
+  expect(body.links.filter((l) => l.name.startsWith("right.hand."))).toHaveLength(11);
+  // The physics card gives every body actuator a class.
+  const classed = (n: string) => optimusCard.joints[n] ?? optimusCard.joints[n.replace(/^(left|right)\./, "*.")];
+  for (const n of active.filter((n) => !/\.hand\./.test(n))) expect({ n, ok: optimusCard.actuators[classed(n) ?? ""] !== undefined }).toEqual({ n, ok: true });
+});
+
+test("the left side mirrors the right", () => {
+  for (const l of body.links.filter((l) => l.name.startsWith("left."))) {
+    const r = body.links[index(body, l.name.replace(/^left\./, "right."))]!;
+    // Adding 0 makes −0 and 0 the same number.
+    expect({ name: l.name, joint: r.joint, at: [r.at[0], r.at[1], 0 - r.at[2]] }).toEqual({ name: l.name, joint: l.joint, at: l.at.map((v) => v + 0) });
+    expect(r.parts.length).toBe(l.parts.length);
+  }
+});
+
+test("a planted foot stands flat on the floor and does not slide, and no foot goes through the floor", () => {
+  const g = { period: 1.1, duty: 0.62 };
+  for (const [side, offset] of [["left", 0], ["right", 0.5]] as const) {
+    let first: Vector3 | undefined;
+    for (let k = 1; k < 60; k++) {
+      // Inside the stance, away from its ends.
+      const t = ((k / 60) * g.duty * 0.98 + 0.005 - offset + 1) * g.period;
+      const sole = where(body, `${side}.ankle.roll`, t, [0.03, -0.092, 0]);
+      sole.x += body.speed * t;
+      first ??= sole.clone();
+      expect(sole.distanceTo(first)).toBeLessThan(0.0005);
+      expect(Math.abs(sole.y)).toBeLessThan(0.0005);
+      const world = frames(body).pose(t, new Matrix4());
+      const up = new Vector3().setFromMatrixColumn(world[index(body, `${side}.ankle.roll`)]!, 1);
+      expect(up.y).toBeGreaterThan(0.99999);
+    }
+  }
+  for (const b of [body, idle])
+    for (let k = 0; k < 240; k++) {
+      const t = (k / 240) * 2 * 1.21;
+      const world = frames(b).pose(t, new Matrix4());
+      for (const side of ["left", "right"]) {
+        const low: [string, V3][] = [
+          ...[-0.065, 0.125].flatMap((x) => [-0.047, 0.047].map((z): [string, V3] => [`${side}.ankle.roll`, [x, -0.092, z]])),
+          [`${side}.ankle.roll`, [-0.076, -0.056, 0]],
+          ...[0, 0.062].flatMap((x) => [-0.045, 0.045].map((z): [string, V3] => [`${side}.toe`, [x, -0.022, z]])),
+        ];
+        for (const [link, p] of low) expect(new Vector3(...p).applyMatrix4(world[index(b, link)]!).y).toBeGreaterThan(-0.0015);
+      }
+    }
+});
+
+test("the head looks straight ahead while the chest turns under it, and the hands swing clear of the hips", () => {
+  for (let k = 0; k < 40; k++) {
+    const t = (k / 40) * 1.1;
+    const world = frames(body).pose(t, new Matrix4());
+    const ahead = new Vector3().setFromMatrixColumn(world[index(body, "head")]!, 0);
+    expect(Math.abs(ahead.z)).toBeLessThan(0.01);
+    for (const side of [-1, 1]) {
+      const hand = new Vector3().setFromMatrixPosition(world[index(body, `${side < 0 ? "left" : "right"}.wrist.yaw`)]!);
+      expect(side * hand.z).toBeGreaterThan(0.2);
+    }
+  }
+});
+
+test("the physics card adds up", () => {
+  expect(optimusCard.massKg).toBeCloseTo(63, 6);
+  expect(optimusCard.segments.reduce((m, s) => m + s.massKg, 0)).toBeCloseTo(63, 6);
+  expect(optimusCard.inertiaYaw).toBeGreaterThan(0.5);
+  expect(optimusCard.inertiaYaw).toBeLessThan(2);
+  expect(Math.abs(optimusCard.centreOfMassM[2])).toBeLessThan(1e-9);
+  expect(optimusCard.centreOfMassM[1]).toBeGreaterThan(0.9);
+  expect(optimusCard.centreOfMassM[1]).toBeLessThan(1.15);
+  expect(Math.abs(body.speed - optimusCard.nominalSpeed)).toBeLessThan(0.02);
+  expect(Object.keys(optimusCard.actuators)).toHaveLength(6);
+});

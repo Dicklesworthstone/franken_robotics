@@ -1,13 +1,13 @@
 import { expect, test } from "bun:test";
 import { Matrix4, Vector3 } from "three";
-import { archetypes } from "./figures/archetypes";
+import { roster } from "./figures/archetypes";
 import { along, beltLength, makers, type Solid } from "./figures/bodies";
 import { envelope, frames, ownPlace, placed, treads } from "./figures/envelope";
 import { shapeOf } from "./figures/three-kit";
 
-test("every archetype is drawn with the actuated coordinates its row in the plan states", () => {
-  expect(Object.keys(makers)).toEqual(archetypes.map((a) => a.id));
-  for (const a of archetypes) {
+test("every archetype and named robot is drawn with the actuated coordinates its row states", () => {
+  expect(Object.keys(makers)).toEqual(roster.map((a) => a.id));
+  for (const a of roster) {
     const { links } = makers[a.id]!();
     const active = links.filter((l) => l.joint !== "free" && l.joint !== "fixed" && !l.passive);
     expect({ id: a.id, dof: active.length }).toEqual({ id: a.id, dof: a.dof });
@@ -25,7 +25,7 @@ test("links come after their parents and never produce a number that is not fini
 });
 
 test("what is drawn only close up lies inside the size the door test measures", () => {
-  for (const a of archetypes) {
+  for (const a of roster) {
     const body = makers[a.id]!();
     const plain = envelope(body);
     const close = envelope(body, true);
@@ -56,7 +56,7 @@ test("gears in mesh meet tooth to gap at every moment, which also holds them to 
   // Every train, and how many pairs mesh in it: a pair that drifted apart would drop out of the count.
   const trains: Record<string, number> = { "swerve-4": 4, "tri-wheel-stair": 12, "snake-crawler": 8 };
   const pairs: Record<string, number[]> = {};
-  for (const a of archetypes) {
+  for (const a of roster) {
     const body = makers[a.id]!();
     const { pose } = frames(body);
     const gears = body.links.flatMap((l, i) => l.parts.filter((p) => p.s === "gear").map((p) => ({ p, i, own: ownPlace(p) })));
@@ -163,6 +163,12 @@ test("every solid has finite geometry at every level of detail", () => {
     bellows: [0.02, 0.06, 6],
     fins: [0.03, 0.06, 18],
     bolts: [0.03, 0.003, 8],
+    ovoid: [0.05, 0.08, 0.04],
+    egg: [0.098, 0.1125, 0.076],
+    pod: [0.047, 0.17, 0.042],
+    pillow: [0.06, 0.02, 0.09],
+    panel: [0.22, 0.15, 0.29],
+    hull: [0.228, 0.31, 0.33],
   };
   for (const [s, d] of Object.entries(sizes))
     for (const q of [0, 1, 2] as const) {

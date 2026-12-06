@@ -26,7 +26,7 @@ import {
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { type Mat, rounding, SHEET, type Solid } from "./bodies";
+import { EGG_TAPER, HULL_TAPER, type Mat, POD_BELLY, podDome, rounding, SHEET, type Solid } from "./bodies";
 
 /** A renderer on the figure's own canvas, or a sentence in its place where WebGL is missing. */
 export function renderer(canvas: HTMLCanvasElement) {
@@ -80,7 +80,52 @@ export function materials(accent = "#4ade80"): Record<Mat, MeshStandardMaterial>
     glow,
     amber: m("#fbbf24", 0.4, 0.2),
     lens,
+    // A named robot's own paint: a warm white body panel under a satin clear coat, piano-black lacquer that holds a
+    // sharp reflection, charcoal structure, and black knit fabric that drinks the light.
+    pearl: new MeshPhysicalMaterial({ color: "#f4f4f0", roughness: 0.3, metalness: 0.02, clearcoat: 0.55, clearcoatRoughness: 0.16 }),
+    gloss: new MeshPhysicalMaterial({ color: "#060708", roughness: 0.16, metalness: 0.25, clearcoat: 1, clearcoatRoughness: 0.035 }),
+    satin: m("#1a1b1e", 0.44, 0.38),
+    knit: m("#121315", 0.96, 0),
   };
+}
+
+/**
+ * An egg's outline in unit coordinates, from its lowest point to its highest, as (radius, height): a circle whose
+ * radius shrinks below the middle by EGG_TAPER at the bottom, the way a head narrows to its jaw.
+ */
+export const eggRadius = (y: number) => (y < 0 ? 1 - EGG_TAPER * (-y) ** 1.6 : 1);
+function eggProfile(n: number) {
+  const pts: Vector2[] = [];
+  for (let i = 0; i <= n; i++) {
+    const a = Math.PI * (i / n - 0.5);
+    const y = Math.sin(a);
+    pts.push(new Vector2(Math.max(1e-6, Math.cos(a)) * eggRadius(y), y));
+  }
+  return pts;
+}
+/**
+ * A limb shell's outline along y: a dome of radius `bot` at the bottom, a dome of radius `top` at the top, and between
+ * them a taper with zero slope at both ends, so it meets each dome without a crease, swollen by a belly in the middle.
+ * The domes are podDome of their radius high.
+ */
+function podProfile(top: number, len: number, bot: number, n: number) {
+  const h = podDome(top, len, bot);
+  const [y0, y1] = [-len / 2 + h * bot, len / 2 - h * top];
+  const pts: Vector2[] = [];
+  for (let i = 0; i <= n; i++) {
+    const a = (Math.PI / 2) * (i / n);
+    pts.push(new Vector2(Math.max(1e-6, bot * Math.sin(a)), y0 - h * bot * Math.cos(a)));
+  }
+  for (let i = 1; i < 2 * n; i++) {
+    const u = i / (2 * n);
+    const r = bot + (top - bot) * u * u * (3 - 2 * u) + POD_BELLY * Math.min(top, bot) * Math.sin(Math.PI * u) ** 2;
+    pts.push(new Vector2(r, y0 + (y1 - y0) * u));
+  }
+  for (let i = 0; i <= n; i++) {
+    const a = (Math.PI / 2) * (1 - i / n);
+    pts.push(new Vector2(Math.max(1e-6, top * Math.sin(a)), y1 + h * top * Math.cos(a)));
+  }
+  return pts;
 }
 
 /** A tire's cross-section, rim to rim round the tread, as points of (radius, height). */
@@ -324,6 +369,35 @@ export function shapeOf(s: Solid, d: readonly [number, number, number], q: 0 | 1
           .translate(a * 0.88, 0, 0)
           .rotateY(((i + 0.5) / n) * Math.PI * 2);
       return merged([core, ...Array.from({ length: n }, (_, i) => fin(i))]);
+    }
+    case "ovoid":
+      return new SphereGeometry(1, [10, 16, 48][q]!, [7, 11, 32][q]!).scale(a, b, c);
+    case "egg":
+      return new LatheGeometry(eggProfile([6, 10, 36][q]!), [10, 16, 56][q]!).scale(a, b, c);
+    case "pod": {
+      const r = Math.max(a, c);
+      return new LatheGeometry(podProfile(a, b, c, [2, 3, 8][q]!), fine ? round(r * 700, 20, 64) : round(r * 260, q ? 10 : 7, q ? 18 : 12));
+    }
+    case "pillow":
+      return new RoundedBoxGeometry(a, b, c, [1, 2, 6][q]!, Math.min(a, b, c) * 0.42);
+    case "panel":
+      return new RoundedBoxGeometry(a, b, c, [1, 2, 5][q]!, Math.min(a, b, c) * 0.2);
+    case "hull": {
+      // A panel narrowed towards its bottom: every point drawn in towards the axis by k(y). Its normals turn by the
+      // inverse transpose of that map, so the rounding shades as smoothly as before, with no seam where faces meet.
+      const geo = new RoundedBoxGeometry(a, b, c, [1, 2, 5][q]!, Math.min(a, b, c) * 0.22);
+      const pos = geo.getAttribute("position");
+      const nor = geo.getAttribute("normal");
+      const slope = (1 - HULL_TAPER) / b;
+      for (let i = 0; i < pos.count; i++) {
+        const [x, y, z] = [pos.getX(i), pos.getY(i), pos.getZ(i)];
+        const k = HULL_TAPER + slope * (b / 2 + y);
+        const [nx, ny, nz] = [nor.getX(i), nor.getY(i), nor.getZ(i)];
+        const n = new Vector3(nx / k, ny - (slope * (x * nx + z * nz)) / k, nz / k).normalize();
+        pos.setXYZ(i, x * k, y, z * k);
+        nor.setXYZ(i, n.x, n.y, n.z);
+      }
+      return geo;
     }
     case "bolts": {
       // c socket-head screws on a circle of radius a, heads of radius b facing +y, centred on y = 0.

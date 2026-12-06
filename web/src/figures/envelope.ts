@@ -153,7 +153,7 @@ export function envelope(body: Body, close = false): Envelope {
             point(v.x, v.y, v.z);
           }
       }
-    } else if (p.s !== "box") {
+    } else if (p.s !== "box" && p.s !== "pillow" && p.s !== "panel" && p.s !== "hull") {
       // Round solids: a cylinder reaches h·|a·u| + r·√(1 − (a·u)²) along any direction u.
       axis.setFromMatrixColumn(m, 1);
       centre.setFromMatrixPosition(m);

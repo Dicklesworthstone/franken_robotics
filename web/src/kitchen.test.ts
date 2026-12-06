@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { ARCHETYPE_LIST, DRY_FLOOR_MU, WET_FLOOR_MU } from "./kitchen/frankensim_physics";
 import { CommissaryFleetController, CAYLEY_BOUND_SQUARED, integrateCayleyBounded, quatFromRpy } from "./kitchen/lie_fleet";
 import { FpvWorldModel } from "./kitchen/badas_edge";
 
@@ -87,5 +88,61 @@ describe("FpvWorldModel visual risk evaluator", () => {
     expect(p2.collision_risk).toBeGreaterThan(p1.collision_risk);
     expect(Math.abs(p2.steering_rad)).toBeGreaterThan(0.01);
     expect(p2.model_source).toBe("badas-fpv-edge");
+    expect(p2.patch_risk_16x16.length).toBe(256);
+    expect(p2.candidate_trajectories.length).toBe(5);
+    expect(p2.candidate_trajectories.filter((a) => a.chosen).length).toBe(1);
+    expect(p2.window_fill).toBe(2);
+    expect(p2.window_capacity).toBe(16);
+  });
+});
+
+describe("All 18 landing-page archetypes in frankensim kitchen physics", () => {
+  test("all 18 archetypes simulate with finite Lie + DC actuator + Coulomb contact states", () => {
+    expect(ARCHETYPE_LIST.length).toBe(18);
+    const fleet = new CommissaryFleetController();
+    const wm = {
+      collision_risk: 0.08,
+      steering_rad: 0.04,
+      accel_mps2: 0.15,
+      speed_mps: 0.9,
+      source: "badas-fpv-edge",
+      frame_seq: 1,
+      latency_ms: 1.2,
+    };
+
+    for (const arch of ARCHETYPE_LIST) {
+      fleet.setRobotArchetype("ackermann-tug-01", arch.id);
+      const start = fleet.snapshot().robots[0]!.pose_blender_m;
+      let snap = fleet.snapshot();
+      for (let i = 0; i < 45; i++) snap = fleet.step(1 / 30, wm);
+      const r = snap.robots[0]!;
+      const moved = Math.hypot(r.pose_blender_m.x - start.x, r.pose_blender_m.y - start.y);
+      expect(r.archetype_id).toBe(arch.id);
+      expect(moved).toBeGreaterThan(0.2);
+      expect(r.lie_control.cayley_admitted).toBe(true);
+      expect(r.mechanics.actuators.length).toBeGreaterThanOrEqual(2);
+      expect(r.mechanics.contact.mu_floor).toBe(DRY_FLOOR_MU);
+      expect(r.mechanics.contact.normal_load_total_n).toBeGreaterThan(100);
+      expect(r.mechanics.contact.traction_force_n).toBeLessThanOrEqual(r.mechanics.contact.friction_cone_limit_n + 1e-6);
+    }
+  });
+
+  test("spawning extra robot & toggling wet floor updates friction coefficient", () => {
+    const fleet = new CommissaryFleetController();
+    const spawnedId = fleet.addRobot("humanoid");
+    expect(fleet.robots.length).toBe(5);
+    fleet.toggleHazard("wet_floor", true);
+    const snap = fleet.step(1 / 30, {
+      collision_risk: 0.1,
+      steering_rad: 0,
+      accel_mps2: 0,
+      speed_mps: 0.85,
+      source: "badas-fpv-edge",
+      frame_seq: 3,
+      latency_ms: 1.0,
+    });
+    const hum = snap.robots.find((r) => r.id === spawnedId)!;
+    expect(hum.archetype_id).toBe("humanoid");
+    expect(hum.mechanics.contact.mu_floor).toBe(WET_FLOOR_MU);
   });
 });

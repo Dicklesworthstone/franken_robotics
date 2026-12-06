@@ -212,11 +212,29 @@ export async function loadKitchen() {
   const doors = findDoors(model, manifest);
   const rack = makeRollingRack(model);
   scene.add(rack.pivot);
+
+  const wetSpill = new THREE.Mesh(
+    new THREE.CircleGeometry(1.15, 28),
+    new THREE.MeshStandardMaterial({
+      color: 0x3988b8,
+      roughness: 0.08,
+      metalness: 0.2,
+      transparent: true,
+      opacity: 0.56,
+    }),
+  );
+  wetSpill.rotation.x = -Math.PI / 2;
+  wetSpill.scale.set(0.8, 1.85, 1);
+  wetSpill.position.set(7.362, 0.012, -8.8);
+  wetSpill.visible = false;
+  scene.add(wetSpill);
+
   const turn = new THREE.Quaternion();
   const a = new THREE.Vector3();
   const b = new THREE.Vector3();
   let deployment = 0;
   function updateHazards(state, dt) {
+    wetSpill.visible = Boolean(state?.hazards?.wet_floor);
     for (const hinge of doors) {
       const {hazard, door, rest, joint, axis} = hinge;
       const goal = state?.hazards?.[hazard] ? joint.angle_max_rad : joint.angle_min_rad;
@@ -238,5 +256,5 @@ export async function loadKitchen() {
     for (const caster of rack.casters) caster.rotation.z = travel / 0.075;
   }
 
-  return {scene, model, manifest, metadata, ...wayfinding, updateHazards, rack: rack.pivot, doors};
+  return {scene, model, manifest, metadata, ...wayfinding, updateHazards, rack: rack.pivot, doors, wetSpill};
 }

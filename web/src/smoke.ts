@@ -207,9 +207,25 @@ try {
     assert(moved > 0.15, `${r1.id} barely moved (${moved}m)`);
     assert.equal(r1.lie_control.cayley_admitted, true);
     assert(Number.isFinite(r1.lie_control.log_error_norm));
+    assert(r1.mechanics.actuators.length >= 2, `${r1.id} has no actuators`);
   }
+  const wmNow = await page.evaluate(() => (window as any).__KITCHEN_DEMO__.getLatestWm());
+  assert.equal(wmNow?.patch_risk_16x16?.length, 256);
+  assert.equal(wmNow?.candidate_trajectories?.length, 5);
+  assert.equal(await page.locator("#archetype-select option").count(), 18);
+
+  // Swap focal body to landing-page Humanoid and spawn Tracked climber
+  await page.locator("#archetype-select").selectOption("humanoid");
+  await page.locator("#swap-archetype").click();
+  await page.waitForFunction(() => (window as any).__KITCHEN_DEMO__?.getStats?.().robotArchetypes?.includes("humanoid"), undefined, { timeout: 5_000 });
+  await page.locator("#archetype-select").selectOption("tracked-flipper");
+  await page.locator("#add-robot").click();
+  await page.waitForFunction(() => (window as any).__KITCHEN_DEMO__?.getStats?.().robotCount === 5, undefined, { timeout: 5_000 });
+
   await page.getByRole("button", { name: "Speed rack in aisle" }).click();
   await page.waitForFunction(() => (window as any).__KITCHEN_DEMO__?.getStats?.().hazards?.speedrack_aisle === true, undefined, { timeout: 5_000 });
+  await page.getByRole("button", { name: /Wet floor spill/ }).click();
+  await page.waitForFunction(() => (window as any).__KITCHEN_DEMO__?.getStats?.().hazards?.wet_floor === true, undefined, { timeout: 5_000 });
   const kStats1 = await page.evaluate(() => (window as any).__KITCHEN_DEMO__.getStats());
   assert(kStats1.fpvFrames > kStats0.fpvFrames || kStats1.tick > kStats0.tick);
 

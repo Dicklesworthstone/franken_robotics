@@ -563,6 +563,7 @@ def _run_session(
     self_anchor_atol=1e-8, self_anchor_rtol=1e-6,
     total_output_quota_bytes=DEFAULT_TOTAL_OUTPUT_QUOTA_BYTES, wall_time_s=600,
     control_arms=(), cases=None, campaign=False, metadata_quota_bytes=None, fit_bundle=None,
+    split_role="heldout",
 ):
     """Run controls and an actual-model dose sweep, then write report.json.
 
@@ -580,6 +581,10 @@ def _run_session(
         raise ExperimentError("whole-session wall time must be positive")
     deadline = started + wall_time_s
     doses = _alphas(alphas)
+    if not isinstance(split_role, str) or split_role not in ("heldout", "train"):
+        raise ExperimentError("fitted campaign split_role must be heldout or train")
+    if split_role != "heldout" and (fit_bundle is None or not campaign):
+        raise ExperimentError("training split_role requires a fitted campaign")
     fitted = None
     if fit_bundle is not None:
         if not campaign or any(value is not None for value in (u, v, tap)) or control_arms != ():
@@ -639,7 +644,7 @@ def _run_session(
     if fitted is not None:
         control_manifest = fitted.control_manifest
     if campaign:
-        case_specs, case_manifest = fitted.cases(cases) if fitted is not None else _case_specs(cases)
+        case_specs, case_manifest = fitted.cases(cases, split_role=split_role) if fitted is not None else _case_specs(cases)
         _campaign_forward_count(case_specs, 1 + len(control_specs), doses)
         paths = {"u": u, "v": v}
     else:
@@ -1003,7 +1008,8 @@ def _run_session(
         report["measurements"] = [row for result in case_results for row in _measurement_rows(result)]
         report["requests"] = requests
         if fitted is not None:
-            report["fit_bundle"] = fitted.provenance()
+            report["configuration"]["split_role"] = split_role
+            report["fit_bundle"] = fitted.provenance(split_role=split_role)
     else:
         report.update(case_results[0])
         if control_specs:
@@ -1085,14 +1091,17 @@ def run_fitted_campaign(
     alphas=DEFAULT_ALPHAS, read_taps=(), seed=42, device="cpu", timeout_s=60,
     output_quota_bytes=DEFAULT_OUTPUT_QUOTA_BYTES, self_anchor_atol=1e-8, self_anchor_rtol=1e-6,
     total_output_quota_bytes=DEFAULT_TOTAL_OUTPUT_QUOTA_BYTES, wall_time_s=600,
-    metadata_quota_bytes=DEFAULT_METADATA_QUOTA_BYTES,
+    metadata_quota_bytes=DEFAULT_METADATA_QUOTA_BYTES, split_role="heldout",
 ):
-    """Measure declared held-out cases using one authenticated fitted bundle.
+    """Measure cases from one declared split using authenticated fitted factors.
 
     LEACE uses the fitted training mean; interchange requires each case's source
     window and source_group_id. Factors, tap and controls come from the bundle.
     Group and model provenance remain unattested. ``seed`` is the forward seed,
     independent of the seed previously used to fit the random controls.
+    The default ``split_role="heldout"`` preserves held-out effect evaluation.
+    Explicit ``split_role="train"`` admits LEACE training groups only, producing
+    training activations for diagnostic readout refits, never held-out effects.
     """
     return _run_session(
         campaign=True, fit_bundle=fit_bundle, cases=cases, model_dir=model_dir,
@@ -1100,7 +1109,7 @@ def run_fitted_campaign(
         alphas=alphas, read_taps=read_taps, seed=seed, device=device, timeout_s=timeout_s,
         output_quota_bytes=output_quota_bytes, self_anchor_atol=self_anchor_atol, self_anchor_rtol=self_anchor_rtol,
         total_output_quota_bytes=total_output_quota_bytes, wall_time_s=wall_time_s,
-        metadata_quota_bytes=metadata_quota_bytes,
+        metadata_quota_bytes=metadata_quota_bytes, split_role=split_role,
     )
 
 
@@ -1111,6 +1120,8 @@ def main(argv=None):
     for name in ("u", "v", "tap"):
         parser.add_argument("--" + name)
     parser.add_argument("--fit-bundle", help="Authenticated fit.json supplying factors, controls, tap and split")
+    parser.add_argument("--split-role", choices=("heldout", "train"),
+                        help="Fitted campaigns only: heldout (default), or train for diagnostic readout refits")
     inputs = parser.add_mutually_exclusive_group(required=True)
     inputs.add_argument("--frames-npy")
     inputs.add_argument("--cases", help="Bounded manifest of named cases and group identifiers")
@@ -1132,11 +1143,15 @@ def main(argv=None):
     args = vars(parser.parse_args(argv))
     campaign = args["cases"] is not None
     fit_bundle = args.pop("fit_bundle")
+    split_role = args.pop("split_role")
     if fit_bundle is not None:
         if not campaign or any(args[key] is not None for key in ("u", "v", "tap")) or args["control_arms"] != ():
             parser.error("--fit-bundle requires --cases and forbids --u, --v, --tap and --control-arms")
         for key in ("u", "v", "tap", "control_arms"):
             args.pop(key)
+        args["split_role"] = "heldout" if split_role is None else split_role
+    elif split_role is not None:
+        parser.error("--split-role requires --fit-bundle")
     elif any(args[key] is None for key in ("u", "v", "tap")):
         parser.error("manual interventions require --u, --v and --tap")
     if campaign:

@@ -251,13 +251,20 @@ def _same_identity(left, right, label):
         raise AnalysisError(label + " identity mismatch")
 
 
-def _bind(captured, fitted, campaign, alpha):
+def _bind(captured, fitted, campaign, alpha, *, split_role="heldout"):
     capture, fit, run = captured.document, fitted.document, campaign.document
     if fitted.method != "leace":
         raise AnalysisError("effect analysis currently requires a LEACE fitted campaign")
     if not fitted.controls:
         raise AnalysisError("effect analysis requires fitted random controls")
-    if run.get("fit_bundle") != fitted.provenance():
+    if run.get("configuration", {}).get("split_role", "heldout") != split_role:
+        raise AnalysisError("campaign split role does not match its analysis use")
+    provenance = run.get("fit_bundle")
+    if isinstance(provenance, dict) and "split_role" not in provenance:
+        # Historical fitted campaigns only admitted held-out groups. No other
+        # provenance field is relaxed when reading those reports.
+        provenance = {**provenance, "split_role": "heldout"}
+    if provenance != fitted.provenance(split_role=split_role):
         raise AnalysisError("campaign fitted-bundle provenance mismatch")
     if capture.get("split") != fitted.split or capture.get("tap") != fitted.tap:
         raise AnalysisError("capture and fit split or tap mismatch")

@@ -300,6 +300,28 @@ class CampaignAnalysisTests(unittest.TestCase):
         self.write_json(self.campaign_path, campaign)
         self.refusal()
 
+    def test_legacy_heldout_campaigns_without_split_role_remain_readable(self):
+        campaign = self.read_json(self.campaign_path)
+        campaign["configuration"].pop("split_role", None)
+        campaign["fit_bundle"].pop("split_role", None)
+        self.write_json(self.campaign_path, campaign)
+        report = self.analyze()
+        self.assertEqual(len(report["cases"]), 12)
+        self.assertTrue(report["checks"]["heldout_frame_membership_checked"])
+        self.assertEqual(report["heads"]["speed"]["comparison"]["bounds"]["n"], 12)
+
+    def test_training_campaign_role_cannot_be_scored_as_heldout_effects(self):
+        original = self.read_json(self.campaign_path)
+        for location, role in (("configuration", "train"), ("fit_bundle", "train"),
+                               ("configuration", "unknown"), ("configuration", True)):
+            with self.subTest(location=location, role=role):
+                campaign = copy.deepcopy(original)
+                campaign[location]["split_role"] = role
+                self.write_json(self.campaign_path, campaign)
+                with patch.object(analysis, "train_head_variance", wraps=analysis.train_head_variance) as normalize:
+                    self.refusal()
+                normalize.assert_not_called()
+
     def test_selector_seed_device_and_checkpoint_identity_mismatches_refuse(self):
         original = self.read_json(self.campaign_path)
         changes = [

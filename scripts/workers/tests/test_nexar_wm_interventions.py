@@ -6,6 +6,7 @@ worker and Hugging Face loader path.
 """
 
 import copy
+import io
 import json
 import os
 from pathlib import Path
@@ -762,6 +763,19 @@ class InterventionRunnerTests(unittest.TestCase):
             experiment.run_experiment(**args)
         self.assertEqual(sentinel.read_text(), "retain")
         self.assertEqual(self.client.instances, [])
+
+    def test_split_role_cli_is_exclusive_to_fitted_campaigns(self):
+        args = ["--model-dir", str(self.model_dir), "--out-dir", str(self.root / "manual-role"),
+                "--mark", "public", "--cases", str(self.root / "unused-cases.json"),
+                "--u", str(self.paths["u"]), "--v", str(self.paths["v"]), "--tap", "hidden"]
+        for role in ("train", "heldout"):
+            with patch("sys.stderr", new_callable=io.StringIO) as output:
+                with self.assertRaises(SystemExit) as refused:
+                    experiment.main(args + ["--split-role", role])
+            self.assertEqual(refused.exception.code, 2)
+            self.assertIn("--split-role requires --fit-bundle", output.getvalue())
+        self.assertEqual(self.client.instances, [])
+        self.assertFalse((self.root / "manual-role").exists())
 
     def test_total_quota_counts_staged_arrays_and_limits_each_inference(self):
         staged_bytes = sum(self.paths[role].stat().st_size for role in ("frames", "source", "u", "v"))

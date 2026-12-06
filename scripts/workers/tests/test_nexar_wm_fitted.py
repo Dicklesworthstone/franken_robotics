@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -20,6 +21,7 @@ except ImportError:
     np = None
 
 import nexar_wm_interventions as experiment  # noqa: E402
+from nexar_wm_fitted import FittedBundle  # noqa: E402
 from test_nexar_wm_interventions import LocalClient  # noqa: E402
 
 
@@ -77,6 +79,14 @@ class FittedCampaignTests(unittest.TestCase):
             result.update(source_group_id="heldout", source_frames_npy=self.root / "source.npy")
         return [result]
 
+    def training_cases(self):
+        result = []
+        for index, group in enumerate(("train-a", "train-a", "train-b", "train-b")):
+            path = self.root / f"train-{index}.npy"
+            np.save(path, self.latents[index:index + 1], allow_pickle=False)
+            result.append({"name": f"training-{index}", "group_id": group, "frames_npy": path})
+        return result
+
     def run_campaign(self, **changes):
         self.counter += 1
         self.out = self.root / f"campaign-{self.counter}"
@@ -96,6 +106,8 @@ class FittedCampaignTests(unittest.TestCase):
         report = self.run_campaign()
         self.assertEqual(report["fit_bundle"]["report"]["blake3"], experiment.hash_file(self.bundle))
         self.assertEqual(report["fit_bundle"]["method"], "leace")
+        self.assertEqual(report["configuration"]["split_role"], "heldout")
+        self.assertEqual(report["fit_bundle"]["split_role"], "heldout")
         self.assertTrue(report["fit_bundle"]["declared_heldout_membership_checked"])
         self.assertFalse(report["fit_bundle"]["model_identity_attested"])
         self.assertFalse(report["fit_bundle"]["group_provenance_attested"])
@@ -144,6 +156,84 @@ class FittedCampaignTests(unittest.TestCase):
                 self.run_campaign(cases=cases)
             self.assert_no_report()
         self.assertEqual(self.client.instances, [])
+
+    def test_explicit_training_diagnostics_retain_actual_edits_and_readouts(self):
+        report = self.run_campaign(cases=self.training_cases(), split_role="train", read_taps=["downstream"])
+        self.assertEqual(report["configuration"]["split_role"], "train")
+        self.assertEqual(report["fit_bundle"]["split_role"], "train")
+        self.assertTrue(report["fit_bundle"]["declared_training_membership_checked"])
+        self.assertFalse(report["fit_bundle"]["declared_heldout_membership_checked"])
+        self.assertIn("diagnostic inputs only", report["fit_bundle"]["scope"])
+        self.assertEqual(report["authorization"], experiment._authorization())
+        self.assertEqual([case["group_id"] for case in report["cases"]], ["train-a", "train-a", "train-b", "train-b"])
+        document = self.document()
+        factors = {role: np.load(self.bundle.parent / document["primary"][role]["name"], allow_pickle=False)
+                   for role in ("u", "v")}
+        anchor = np.load(self.bundle.parent / document["anchor"]["name"], allow_pickle=False)
+        for index, case in enumerate(report["cases"]):
+            response = case["observations"][-1]["response"]
+            expected = self.latents[index:index + 1] - ((self.latents[index:index + 1] - anchor) @ factors["v"]) @ factors["u"].T
+            for tap, values in (("hidden", expected), ("downstream", expected * np.array([2., 3.]))):
+                descriptor = next(item for item in response["outputs"] if item["name"] == response["job_id"] + "." + tap + ".npy")
+                self.assertEqual(experiment.hash_file(self.out / descriptor["name"]), descriptor["blake3"])
+                np.testing.assert_allclose(np.load(self.out / descriptor["name"], allow_pickle=False), values, atol=1e-12)
+            self.assertTrue(case["controls"]["zero_edit"]["bit_identical"])
+            self.assertTrue(case["controls"]["self_anchor"]["allclose"])
+            self.assertEqual(len(case["control_arms"]), 2)
+        persisted = json.loads((self.out / "report.json").read_text())
+        self.assertEqual(persisted["fit_bundle"], report["fit_bundle"])
+
+    def test_training_diagnostics_reject_heldout_unknown_and_mixed_groups_before_worker(self):
+        for group in ("heldout", "unknown"):
+            cases = self.training_cases()
+            cases[-1]["group_id"] = group
+            with self.assertRaisesRegex(experiment.ExperimentError, "training split"):
+                self.run_campaign(cases=cases, split_role="train")
+            self.assert_no_report()
+        with self.assertRaisesRegex(experiment.ExperimentError, "held out"):
+            self.run_campaign(cases=self.training_cases())
+        self.assertEqual(self.client.instances, [])
+
+    def test_training_diagnostics_require_leace_and_explicit_valid_split_role(self):
+        for role in (None, "", "training", "train ", True, [], 0):
+            with self.subTest(role=role), self.assertRaisesRegex(experiment.ExperimentError, "split_role"):
+                self.run_campaign(cases=self.training_cases(), split_role=role)
+            self.assert_no_report()
+        self.bundle = self.prepare(method="interchange")
+        with self.assertRaisesRegex(experiment.ExperimentError, "require LEACE"):
+            self.run_campaign(cases=self.cases(interchange=True), split_role="train")
+        self.assert_no_report()
+        self.assertEqual(self.client.instances, [])
+
+    def test_split_role_is_explicit_per_call_and_cannot_change_the_heldout_default(self):
+        fitted = FittedBundle(self.bundle, mark="public", deadline=time.monotonic() + 60,
+                              byte_quota=experiment.DEFAULT_TOTAL_OUTPUT_QUOTA_BYTES)
+        cases = self.training_cases()
+        fitted.cases(cases, split_role="train")
+        self.assertEqual(fitted.provenance(split_role="train")["split_role"], "train")
+        self.assertEqual(fitted.provenance()["split_role"], "heldout")
+        with self.assertRaisesRegex(experiment.ExperimentError, "held out"):
+            fitted.cases(cases)
+        heldout, _ = fitted.cases(self.cases())
+        self.assertEqual(heldout[0]["group_id"], "heldout")
+
+    def test_training_cli_records_role_with_relative_case_paths(self):
+        cases = self.root / "training-cases.json"
+        values = self.training_cases()
+        cases.write_text(json.dumps({"schema": experiment.CASES_SCHEMA, "cases": [
+            {**case, "frames_npy": Path(case["frames_npy"]).name} for case in values
+        ]}))
+        destination = self.root / "training-cli-result"
+        args = ["--model-dir", str(self.model), "--fit-bundle", str(self.bundle),
+                "--cases", str(cases), "--out-dir", str(destination), "--mark", "public",
+                "--split-role", "train", "--alphas", "0,1", "--read-tap", "downstream"]
+        with patch("sys.stdout", new_callable=io.StringIO) as output:
+            self.assertEqual(experiment.main(args), 0)
+        self.assertEqual(json.loads(output.getvalue())["cases"], 4)
+        report = json.loads((destination / "report.json").read_text())
+        self.assertEqual(report["configuration"]["split_role"], "train")
+        self.assertEqual(report["fit_bundle"]["split_role"], "train")
+        self.assertFalse(report["fit_bundle"]["declared_heldout_membership_checked"])
 
     def test_zero_control_bundle_runs_without_a_control_manifest(self):
         self.bundle = self.prepare(random_controls=0)

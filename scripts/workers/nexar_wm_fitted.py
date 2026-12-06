@@ -274,7 +274,20 @@ class FittedBundle:
             raise ExperimentError("fitted split has too few training rows")
         self.split, self.heldout = deepcopy(split), heldout
 
-    def cases(self, cases):
+    def _campaign_groups(self, split_role):
+        if not isinstance(split_role, str) or split_role not in ("heldout", "train"):
+            raise ExperimentError("fitted campaign split_role must be heldout or train")
+        if split_role == "train" and self.method != "leace":
+            raise ExperimentError("training diagnostic campaigns require LEACE factors")
+        return set(self.split["heldout_groups" if split_role == "heldout" else "train_groups"])
+
+    def cases(self, cases, *, split_role="heldout"):
+        """Bind case groups to one explicit split; training runs are diagnostic.
+
+        The default admits held-out cases only. Training captures for readout
+        refits must opt in and cannot mix held-out groups into the same run.
+        """
+        allowed_groups = self._campaign_groups(split_role)
         manifest = None
         if isinstance(cases, (str, os.PathLike)):
             path = Path(cases)
@@ -293,11 +306,13 @@ class FittedBundle:
                 required |= {"source_frames_npy", "source_group_id"}
             if not isinstance(case, dict) or set(case) != required:
                 raise ExperimentError("fitted cases require method-specific source groups and forbid manual anchors")
-            if _group(case["group_id"]) not in self.heldout:
-                raise ExperimentError("fitted campaign base group is not held out")
+            if _group(case["group_id"]) not in allowed_groups:
+                if split_role == "heldout":
+                    raise ExperimentError("fitted campaign base group is not held out")
+                raise ExperimentError("training diagnostic campaign base group is not in the training split")
             item = {key: value for key, value in case.items() if key != "source_group_id"}
             if self.method == "interchange":
-                if _group(case["source_group_id"]) not in self.heldout:
+                if _group(case["source_group_id"]) not in allowed_groups:
                     raise ExperimentError("fitted campaign source group is not held out")
             for role in ("frames_npy", "source_frames_npy"):
                 if role in item and manifest is not None:
@@ -339,13 +354,20 @@ class FittedBundle:
             raise ExperimentError("fitted lineage changed during the campaign")
         self.checkpoint()
 
-    def provenance(self):
-        return {
+    def provenance(self, *, split_role="heldout"):
+        self._campaign_groups(split_role)
+        result = {
             "report": dict(self.report_identity), "method": self.method, "rank": self.rank,
             "artifacts": deepcopy(self.inventory), "split": deepcopy(self.split),
             "declared_tap_selection": deepcopy(self.selection),
             "declared_model_weight_id": self.document.get("declared_model_weight_id"),
             "model_identity_attested": False, "group_provenance_attested": False,
-            "declared_heldout_membership_checked": True,
-            "scope": "digest-bound fitted factors and declared held-out membership; no causal-use verdict",
+            "split_role": split_role,
+            "declared_heldout_membership_checked": split_role == "heldout",
+            "scope": ("digest-bound fitted factors and declared held-out membership; no causal-use verdict"
+                      if split_role == "heldout" else
+                      "digest-bound fitted factors and declared training membership; diagnostic inputs only, not held-out effects or a causal-use verdict"),
         }
+        if split_role == "train":
+            result["declared_training_membership_checked"] = True
+        return result

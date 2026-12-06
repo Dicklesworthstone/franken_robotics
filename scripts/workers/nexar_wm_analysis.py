@@ -20,22 +20,28 @@ import time
 import numpy as np
 
 try:
+    from .nexar_wm_activation import ActivationError, collect_activation_data
     from .nexar_wm_client import ClientError, _npy_metadata, _open_regular, _snapshot, hash_bytes
     from .nexar_wm_effects import EffectError, compare_effects, normalized_head_effects, train_head_variance
     from .nexar_wm_factors import MAX_ARRAY_BYTES
     from .nexar_wm_fit import FitError, _manifest as _fit_manifest
     from .nexar_wm_fitted import FittedBundle, _document, _group
+    from .nexar_wm_manifold import ManifoldError, assess_manifold
+    from .nexar_wm_tokens import TokenReprobeError, assess_token_erasure
     from .nexar_wm_interventions import (
         CAMPAIGN_SCHEMA, MARK_SCHEMA, MAX_CAMPAIGN_ARRAYS, MAX_CASES,
         ExperimentError, _DIGEST, _FILE, _authorization, _edit_digest,
         _lineage, _mark_set, _validate_description,
     )
 except ImportError:
+    from nexar_wm_activation import ActivationError, collect_activation_data
     from nexar_wm_client import ClientError, _npy_metadata, _open_regular, _snapshot, hash_bytes
     from nexar_wm_effects import EffectError, compare_effects, normalized_head_effects, train_head_variance
     from nexar_wm_factors import MAX_ARRAY_BYTES
     from nexar_wm_fit import FitError, _manifest as _fit_manifest
     from nexar_wm_fitted import FittedBundle, _document, _group
+    from nexar_wm_manifold import ManifoldError, assess_manifold
+    from nexar_wm_tokens import TokenReprobeError, assess_token_erasure
     from nexar_wm_interventions import (
         CAMPAIGN_SCHEMA, MARK_SCHEMA, MAX_CAMPAIGN_ARRAYS, MAX_CASES,
         ExperimentError, _DIGEST, _FILE, _authorization, _edit_digest,
@@ -334,7 +340,7 @@ def _cases(captured, campaign, fitted, *, require_unique_capture_row=False):
         if not matches:
             raise AnalysisError("campaign frame and group are absent from captured heldout rows")
         if require_unique_capture_row and len(matches) != 1:
-            raise AnalysisError("pooled re-probe has ambiguous captured heldout rows for the same frame and group")
+            raise AnalysisError("activation diagnostics have ambiguous captured heldout rows for the same frame and group")
         if len(digest_groups[digest]) != 1:
             raise AnalysisError("identical captured frame bytes have different declared groups")
         campaign.read(frame)
@@ -420,8 +426,48 @@ def _encode(value, maximum, checkpoint):
     return bytes(result)
 
 
+def _manifold_diagnostics(activations, fitted, selected, ridge, checkpoint):
+    edited = activations["edited_pooled"]
+    case_count, arm_count, width = edited.shape
+    result = assess_manifold(
+        activations["train_pooled"], activations["natural_heldout_pooled"],
+        edited.reshape(case_count * arm_count, width), covariance_ridge=ridge,
+        quantile=.99, checkpoint=checkpoint,
+    )
+    arm_names = ["primary", *[arm["name"] for arm in fitted.controls]]
+    distances = np.asarray(result["edited_distances"]).reshape(case_count, arm_count)
+    in_domain = np.asarray(result["edited_in_domain"], dtype=bool).reshape(case_count, arm_count)
+    result["layout"] = {"order": "case_then_arm", "case_names": [row["name"] for row in selected],
+                        "arm_names": arm_names}
+    result["calibration"] = {"source": "all_captured_heldout_rows",
+                             "capture_rows": fitted.split["heldout_rows"]}
+    result["arms"] = [{
+        "name": name, "distances": distances[:, index].tolist(),
+        "in_domain": in_domain[:, index].tolist(),
+        "outlier_count": int(np.count_nonzero(~in_domain[:, index])),
+        "outlier_fraction": float(np.mean(~in_domain[:, index])),
+    } for index, name in enumerate(arm_names)]
+    # Paired estimators require exactly the same cases in all arms. Filtering
+    # each arm independently would change the estimand and break the pairing.
+    common = np.all(in_domain, axis=1)
+    retained = np.flatnonzero(common).tolist()
+    result["common_subset"] = {
+        "rule": "primary_and_every_random_arm_in_domain", "case_mask": common.tolist(),
+        "case_indices": retained, "case_names": [selected[index]["name"] for index in retained],
+        "case_count": len(retained),
+        "group_count": len({selected[index]["group_id"] for index in retained}),
+        "conditioning": "post_intervention_descriptive_subset",
+    }
+    result["limitations"].append(
+        "Filtering conditions on edited states; filtered bounds describe that subset and do not establish causal robustness."
+    )
+    return result, retained
+
+
 def _analyze(*, capture, fit_bundle, campaign, out_dir, mark, alpha, effect_floor, pairing_unit, aa_arm,
-             reprobe_ridge_alpha, reprobe_shuffle_groups, wall_time_s, input_quota_bytes, output_quota_bytes):
+             reprobe_ridge_alpha, reprobe_shuffle_groups, token_sample_size, token_seed,
+             activation_atol, activation_rtol, manifold_covariance_ridge,
+             wall_time_s, input_quota_bytes, output_quota_bytes):
     if type(wall_time_s) not in (int, float) or not math.isfinite(wall_time_s) or not 0 < wall_time_s <= 3600:
         raise AnalysisError("wall_time_s must be positive and at most one hour")
     for value in (input_quota_bytes, output_quota_bytes):
@@ -442,6 +488,26 @@ def _analyze(*, capture, fit_bundle, campaign, out_dir, mark, alpha, effect_floo
         if reprobe_ridge_alpha is None or not isinstance(reprobe_shuffle_groups, dict) or not 1 <= len(reprobe_shuffle_groups) <= 256:
             raise AnalysisError("re-probe group shuffle requires an enabled probe and a bounded group mapping")
         reprobe_shuffle_groups = {_group(key): _group(value) for key, value in reprobe_shuffle_groups.items()}
+    activation_requested = any(value is not None for value in (
+        activation_atol, activation_rtol, token_sample_size, manifold_covariance_ridge,
+    ))
+    if activation_requested and any(
+        type(value) not in (int, float) or not math.isfinite(value) or not 0 <= value <= 1
+        for value in (activation_atol, activation_rtol)
+    ):
+        raise AnalysisError("activation diagnostics require explicit finite activation_atol and activation_rtol between zero and one")
+    if token_sample_size is not None:
+        if type(token_sample_size) is not int or not 1 <= token_sample_size <= 64:
+            raise AnalysisError("token_sample_size must be an integer between one and 64")
+        if reprobe_ridge_alpha is None:
+            raise AnalysisError("token diagnostics require an enabled fixed-ridge erasure re-probe")
+    if type(token_seed) is not int or not 0 <= token_seed < 2**64:
+        raise AnalysisError("token_seed must be an unsigned 64-bit integer")
+    if manifold_covariance_ridge is not None and (
+        type(manifold_covariance_ridge) not in (int, float)
+        or not math.isfinite(manifold_covariance_ridge) or manifold_covariance_ridge <= 0
+    ):
+        raise AnalysisError("manifold_covariance_ridge must be finite and positive")
     budget = _Budget(wall_time_s, input_quota_bytes)
     out_dir = Path(out_dir)
     with ExitStack() as stack:
@@ -450,7 +516,9 @@ def _analyze(*, capture, fit_bundle, campaign, out_dir, mark, alpha, effect_floo
         fitted = FittedBundle(fit_bundle, mark=mark, deadline=budget.deadline, byte_quota=max(1, input_quota_bytes - budget.used))
         budget.charge(fitted.report_identity["bytes"] + sum(item["bytes"] for item in fitted.inventory.values()))
         heads = _bind(captured, fitted, run, alpha)
-        rows, cases, selected = _cases(captured, run, fitted, require_unique_capture_row=reprobe_ridge_alpha is not None)
+        rows, cases, selected = _cases(
+            captured, run, fitted, require_unique_capture_row=reprobe_ridge_alpha is not None or activation_requested,
+        )
         if aa_arm >= len(fitted.controls):
             raise AnalysisError("random A/A arm is outside the fitted control inventory")
         # Bind factor data and dose receipts once before any scientific summary.
@@ -470,6 +538,18 @@ def _analyze(*, capture, fit_bundle, campaign, out_dir, mark, alpha, effect_floo
                 _factor_inputs(run, arm.get("inputs"), factors, fitted)
                 controls.append(_observation(arm, alpha, run, fitted, {**arm["inputs"], "anchor": case["inputs"]["anchor"]}))
             observations.append((primary, controls))
+        activations = None
+        if activation_requested:
+            activations = collect_activation_data(
+                captured, fitted, run, rows, cases, selected, observations,
+                alpha=alpha, atol=activation_atol, rtol=activation_rtol,
+                include_tokens=token_sample_size is not None, checkpoint=budget.checkpoint,
+            )
+        manifold, in_domain_cases = None, None
+        if manifold_covariance_ridge is not None:
+            manifold, in_domain_cases = _manifold_diagnostics(
+                activations, fitted, selected, manifold_covariance_ridge, budget.checkpoint,
+            )
         results = {}
         config = run.document["configuration"]
         for name, declaration in heads.items():
@@ -509,6 +589,16 @@ def _analyze(*, capture, fit_bundle, campaign, out_dir, mark, alpha, effect_floo
                                               group_ids=[case["group_id"] for case in selected],
                                               pairing_unit=pairing_unit, aa_arm=aa_arm),
             }
+            if in_domain_cases is not None:
+                results[name]["in_domain_comparison"] = compare_effects(
+                    [primary_effects[index] for index in in_domain_cases],
+                    [random_effects[index] for index in in_domain_cases], effect_floor=effect_floor,
+                    group_ids=[selected[index]["group_id"] for index in in_domain_cases],
+                    pairing_unit=pairing_unit, aa_arm=aa_arm,
+                ) if in_domain_cases else None
+                results[name]["in_domain_comparison_unavailable_reason"] = (
+                    None if in_domain_cases else "no_cases_in_common_in_domain_subset"
+                )
         pooled_reprobe = None
         if reprobe_ridge_alpha is not None:
             try:
@@ -536,12 +626,43 @@ def _analyze(*, capture, fit_bundle, campaign, out_dir, mark, alpha, effect_floo
                         "name": arm["name"], "u": fitted.array(arm["u"]), "v": fitted.array(arm["v"]),
                     } for arm in fitted.controls],
                     shuffle_group_permutation=reprobe_shuffle_groups,
+                    observed_heldout_erased=(activations["observed_heldout_pooled"] if activations is not None else None),
                     checkpoint=budget.checkpoint,
                 )
             except ReprobeError as error:
                 raise AnalysisError(str(error)) from None
             pooled_reprobe["heldout_capture_rows"] = heldout_rows
-            pooled_reprobe["edited_checkpoint_taps_verified"] = False
+            pooled_reprobe["edited_checkpoint_taps_verified"] = activations is not None
+            if activations is not None:
+                pooled_reprobe["settings"]["primary_heldout_erasure_source"] = "authenticated_retained_edited_taps"
+                pooled_reprobe["settings"]["observed_heldout_erasure_parity_verified"] = True
+                pooled_reprobe["scope"] = (
+                    "fixed-ridge conditional diagnostics with analytic training/random erasure and "
+                    "authenticated primary held-out edited taps checked against the affine edit; "
+                    "no validation-selected probe or causal-use verdict"
+                )
+            budget.checkpoint()
+        token_reprobe = None
+        if token_sample_size is not None:
+            train_rows = fitted.split["train_rows"]
+            heldout_rows = activations["heldout_capture_rows"]
+            token_reprobe = assess_token_erasure(
+                activations["train_tokens"], activations["train_targets"],
+                activations["heldout_tokens"], activations["heldout_targets"],
+                u=fitted.array(fitted.root / fitted.primary["u"]["name"]),
+                v=fitted.array(fitted.root / fitted.primary["v"]["name"]),
+                anchor=fitted.array(fitted.root / fitted.anchor["name"]),
+                scale=fitted.array(fitted.root / fitted.document["normalization"]["scale"]["name"]),
+                train_groups=[fitted.split["row_groups"][index] for index in train_rows],
+                heldout_groups=[fitted.split["row_groups"][index] for index in heldout_rows],
+                ridge_alpha=reprobe_ridge_alpha, rank_rtol=fitted.document["settings"]["rank_rtol"],
+                sample_size=token_sample_size, seed=token_seed,
+                shuffle_group_permutation=reprobe_shuffle_groups,
+                observed_heldout_tokens=activations["observed_heldout_tokens"], checkpoint=budget.checkpoint,
+            )
+            token_reprobe["heldout_capture_rows"] = heldout_rows
+            token_reprobe["edited_checkpoint_taps_verified"] = True
+            token_reprobe["heldout_source"] = "authenticated_retained_edited_taps"
             budget.checkpoint()
         paths = {**captured.lineage_paths("capture"), **run.lineage_paths("campaign"), **fitted.lineage_paths}
         captured.recheck_lineage()
@@ -556,12 +677,18 @@ def _analyze(*, capture, fit_bundle, campaign, out_dir, mark, alpha, effect_floo
             "settings": {"alpha": float(alpha), "effect_floor": float(effect_floor), "pairing_unit": pairing_unit,
                          "aa_arm": aa_arm, "aa_arm_name": fitted.controls[aa_arm]["name"],
                          "reprobe_ridge_alpha": reprobe_ridge_alpha, "reprobe_shuffle_groups": reprobe_shuffle_groups,
+                         "token_sample_size": token_sample_size, "token_seed": str(token_seed),
+                         "activation_atol": activation_atol, "activation_rtol": activation_rtol,
+                         "manifold_covariance_ridge": manifold_covariance_ridge,
                          "wall_time_s": float(wall_time_s), "input_quota_bytes": input_quota_bytes,
                          "output_quota_bytes": output_quota_bytes, "analysis_choices_preregistered": False},
             "split": fitted.split, "cases": selected, "heads": results, "pooled_reprobe": pooled_reprobe,
+            "activation_checks": activations["diagnostics"] if activations is not None else None,
+            "token_reprobe": token_reprobe, "manifold": manifold,
             "checks": {"capture_fit_campaign_bound": True, "heldout_frame_membership_checked": True,
                        "training_frame_overlap_absent": True, "heldout_baseline_predictions_match": True,
                        "fitted_factor_values_checked": True, "head_controls_rechecked": True,
+                       "edited_checkpoint_taps_verified": activations is not None,
                        "token_level_erasure_verified": False},
             "model_identity_attested": False, "group_provenance_attested": False,
             "mark": derived_mark, "declared_dataset_scope": mark, "lineage_sources": sources,
@@ -572,7 +699,9 @@ def _analyze(*, capture, fit_bundle, campaign, out_dir, mark, alpha, effect_floo
                 "Each endpoint is one-sided 95%; their central interval is 90%, without simultaneous or post-selection coverage.",
                 "Worker statistics implement the N38a-08 formula; native canonical estimator parity is not verified.",
                 "Optional pooled re-probes are conditional diagnostics with fixed ridge, without validation selection or group-bootstrap uncertainty.",
-                "Token erasure re-probes, nuisance separation, lawful interchange, off-manifold and self-repair checks remain required for causal-use verdicts.",
+                "Optional token checks cover sampled positions only, use analytic training erasure and do not certify global erasure.",
+                "Optional manifold filtering is descriptive post-intervention conditioning, without a coverage guarantee.",
+                "Nuisance separation, lawful interchange, self-repair and a frozen complete protocol remain required for causal-use verdicts.",
             ],
             "scope": "held-out LEACE effect observations and conditional paired bounds; no causal-use verdict",
         }
@@ -622,6 +751,8 @@ def _analyze(*, capture, fit_bundle, campaign, out_dir, mark, alpha, effect_floo
 
 def analyze_campaign(*, capture, fit_bundle, campaign, out_dir, mark, alpha, effect_floor, pairing_unit="group", aa_arm=0,
                      reprobe_ridge_alpha=None, reprobe_shuffle_groups=None,
+                     token_sample_size=None, token_seed=0, activation_atol=None, activation_rtol=None,
+                     manifold_covariance_ridge=None,
                      wall_time_s=300, input_quota_bytes=DEFAULT_INPUT_QUOTA_BYTES, output_quota_bytes=DEFAULT_OUTPUT_QUOTA_BYTES):
     """Publish analysis.json only after complete numerical and byte validation.
 
@@ -630,15 +761,21 @@ def analyze_campaign(*, capture, fit_bundle, campaign, out_dir, mark, alpha, eff
     The output directory must be new. Failed runs leave no analysis.json.
     Supplying reprobe_ridge_alpha enables fixed-ridge pooled re-probes at dose
     one; an explicit complete group derangement optionally supplies a null.
+    Explicit activation tolerances enable retained-tap verification. Token
+    diagnostics additionally require token_sample_size and the ridge probe;
+    manifold_covariance_ridge enables distances and paired in-domain effects.
     """
     try:
         return _analyze(capture=capture, fit_bundle=fit_bundle, campaign=campaign, out_dir=out_dir, mark=mark,
                         alpha=alpha, effect_floor=effect_floor, pairing_unit=pairing_unit, aa_arm=aa_arm,
                         reprobe_ridge_alpha=reprobe_ridge_alpha, reprobe_shuffle_groups=reprobe_shuffle_groups,
+                        token_sample_size=token_sample_size, token_seed=token_seed,
+                        activation_atol=activation_atol, activation_rtol=activation_rtol,
+                        manifold_covariance_ridge=manifold_covariance_ridge,
                         wall_time_s=wall_time_s, input_quota_bytes=input_quota_bytes, output_quota_bytes=output_quota_bytes)
     except AnalysisError:
         raise
-    except (ClientError, ExperimentError, EffectError, FitError) as error:
+    except (ClientError, ExperimentError, EffectError, FitError, ActivationError, ManifoldError, TokenReprobeError) as error:
         raise AnalysisError(str(error)) from None
     except (OSError, TypeError, ValueError, KeyError, AttributeError, OverflowError, MemoryError, FloatingPointError):
         raise AnalysisError("local analysis input or output operation failed") from None
@@ -659,6 +796,11 @@ def main(argv=None):
     parser.add_argument("--aa-arm", type=int, default=0)
     parser.add_argument("--reprobe-ridge-alpha", type=float)
     parser.add_argument("--reprobe-shuffle-groups", type=_document)
+    parser.add_argument("--token-sample-size", type=int)
+    parser.add_argument("--token-seed", type=int, default=0)
+    parser.add_argument("--activation-atol", type=float)
+    parser.add_argument("--activation-rtol", type=float)
+    parser.add_argument("--manifold-covariance-ridge", type=float)
     parser.add_argument("--wall-time-s", type=float, default=300)
     parser.add_argument("--input-quota-bytes", type=int, default=DEFAULT_INPUT_QUOTA_BYTES)
     parser.add_argument("--output-quota-bytes", type=int, default=DEFAULT_OUTPUT_QUOTA_BYTES)

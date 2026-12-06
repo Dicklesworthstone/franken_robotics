@@ -587,6 +587,171 @@ class CampaignAnalysisTests(unittest.TestCase):
         self.assertEqual(json.loads(stderr.getvalue())["status"], "refused")
         self.assertNotIn("/private/do-not-disclose", stderr.getvalue())
 
+    def diagnostic_settings(self, **changes):
+        settings = {
+            "reprobe_ridge_alpha": 0., "reprobe_shuffle_groups": {"train-a": "train-b", "train-b": "train-a"},
+            "activation_atol": 1e-10, "activation_rtol": 1e-10,
+            "token_sample_size": 1, "token_seed": 31, "manifold_covariance_ridge": .25,
+        }
+        settings.update(changes)
+        return settings
+
+    def rewrite_array_and_descriptors(self, report_path, name, values):
+        """Keep byte claims truthful while planting a semantic inconsistency."""
+        path = report_path.parent / name
+        np.save(path, np.asarray(values), allow_pickle=False)
+        identity = {"blake3": capturing.hash_bytes(path.read_bytes()), "bytes": path.stat().st_size}
+        document = self.read_json(report_path)
+
+        def update(value):
+            if isinstance(value, dict):
+                if value.get("name") == name and "blake3" in value:
+                    value.update(identity)
+                for child in value.values():
+                    update(child)
+            elif isinstance(value, list):
+                for child in value:
+                    update(child)
+
+        update(document)
+        self.write_json(report_path, document)
+
+    def test_activation_token_and_manifold_diagnostics_use_retained_arrays(self):
+        report = self.analyze(**self.diagnostic_settings())
+        self.assertTrue(report["checks"]["edited_checkpoint_taps_verified"])
+        self.assertFalse(report["checks"]["token_level_erasure_verified"])
+        self.assertEqual(report["activation_checks"]["schema"], "frob.wm.activation-checks/1")
+        probe = report["pooled_reprobe"]
+        self.assertTrue(probe["edited_checkpoint_taps_verified"])
+        self.assertTrue(probe["settings"]["observed_heldout_erasure_parity_verified"])
+        self.assertEqual(probe["settings"]["primary_heldout_erasure_source"], "authenticated_retained_edited_taps")
+        token = report["token_reprobe"]
+        self.assertEqual(token["selection"]["positions"], [0])
+        self.assertEqual(token["selection"]["seed"], "31")
+        self.assertEqual(token["heldout_capture_rows"], list(range(4, 16)))
+        self.assertEqual(token["heldout_source"], "authenticated_retained_edited_taps")
+        self.assertTrue(token["edited_checkpoint_taps_verified"])
+        self.assertFalse(token["token_level_erasure_verified"])
+        manifold = report["manifold"]
+        self.assertEqual(manifold["sample_counts"], {"natural_heldout": 13, "edited_heldout": 48})
+        self.assertEqual(manifold["calibration"]["capture_rows"], list(range(4, 17)))
+        self.assertEqual(manifold["fit"]["training_rows"], 4)
+        np.testing.assert_allclose(manifold["fit"]["mean"], [0., 0.], atol=0, rtol=0)
+        np.testing.assert_allclose(manifold["fit"]["covariance_eigenvalues"], [1., 4.], atol=1e-12, rtol=0)
+        masks = np.asarray([arm["in_domain"] for arm in manifold["arms"]])
+        expected = np.all(masks, axis=0)
+        self.assertEqual(manifold["common_subset"]["case_mask"], expected.tolist())
+        indices = np.flatnonzero(expected).tolist()
+        for result in report["heads"].values():
+            filtered = result["in_domain_comparison"]
+            if indices:
+                original = result["comparison"]["effects"]
+                self.assertEqual(filtered["effects"]["primary"], [original["primary"][index] for index in indices])
+                self.assertEqual(filtered["effects"]["random"], [original["random"][index] for index in indices])
+            else:
+                self.assertIsNone(filtered)
+        self.assertIsNone(report["causal_use_verdict"])
+        self.assertFalse(any(report["authorization"].values()))
+
+    def test_wrong_edited_tap_with_truthful_digest_refuses_before_head_effects(self):
+        campaign = self.read_json(self.campaign_path)
+        response = campaign["cases"][0]["observations"][-1]["response"]
+        descriptor = next(item for item in response["outputs"] if item["name"].endswith(".hidden.npy"))
+        array = np.load(self.campaign_path.parent / descriptor["name"], allow_pickle=False)
+        self.rewrite_array_and_descriptors(self.campaign_path, descriptor["name"], array + .25)
+        with patch.object(analysis, "train_head_variance", wraps=analysis.train_head_variance) as normalize:
+            self.refusal(**self.diagnostic_settings())
+        normalize.assert_not_called()
+
+    def test_raw_training_tokens_must_match_the_pooled_fitting_representation(self):
+        captured = self.read_json(self.capture_path)
+        descriptor = captured["rows"][0]["tap"]
+        array = np.load(self.capture_path.parent / descriptor["name"], allow_pickle=False)
+        self.rewrite_array_and_descriptors(self.capture_path, descriptor["name"], array + .5)
+        with patch.object(analysis, "train_head_variance", wraps=analysis.train_head_variance) as normalize:
+            self.refusal(**self.diagnostic_settings())
+        normalize.assert_not_called()
+
+    def test_manifold_common_subset_preserves_groups_and_empty_results(self):
+        captured = self.read_json(self.capture_path)
+        campaign = self.run_campaign(rows=captured["rows"][4:])
+        classifier = analysis.assess_manifold
+        # Control only the geometric classification. Array authentication,
+        # real head effects and grouped paired statistics still run unchanged.
+        for retained in ([0, 1, 12], []):
+            def classify(*args, **kwargs):
+                result = classifier(*args, **kwargs)
+                mask = np.ones((13, 4), dtype=bool)
+                for index in range(13):
+                    if index not in retained:
+                        mask[index, 2] = False  # A random arm alone can exclude a case.
+                result["edited_in_domain"] = mask.reshape(-1).tolist()
+                result["edited_outliers"] = (~mask).reshape(-1).tolist()
+                result["outlier_count"] = int(np.count_nonzero(~mask))
+                result["outlier_fraction"] = float(np.mean(~mask))
+                return result
+
+            with self.subTest(retained=retained), patch.object(analysis, "assess_manifold", side_effect=classify):
+                report = self.analyze(campaign=campaign, activation_atol=1e-10, activation_rtol=1e-10,
+                                      manifold_covariance_ridge=.25)
+            self.assertEqual(report["manifold"]["common_subset"]["case_indices"], retained)
+            self.assertEqual(report["manifold"]["common_subset"]["group_count"], 2 if retained else 0)
+            for result in report["heads"].values():
+                self.assertEqual(result["comparison"]["pairing"]["case_count"], 13)
+                filtered = result["in_domain_comparison"]
+                if retained:
+                    effects = result["comparison"]["effects"]
+                    expected = analysis.compare_effects(
+                        [effects["primary"][index] for index in retained],
+                        [effects["random"][index] for index in retained], effect_floor=self.effect_floor,
+                        group_ids=[report["cases"][index]["group_id"] for index in retained], pairing_unit="group",
+                    )
+                    self.assertEqual(filtered, expected)
+                    self.assertEqual(filtered["pairing"]["unit_sizes"], [2, 1])
+                    self.assertIsNone(filtered["bounds"])
+                    self.assertEqual(filtered["bounds_unavailable_reason"], "fewer_than_ten_inference_units")
+                else:
+                    self.assertIsNone(filtered)
+                    self.assertEqual(result["in_domain_comparison_unavailable_reason"], "no_cases_in_common_in_domain_subset")
+
+    def test_activation_settings_require_explicit_bounded_tolerances(self):
+        invalid = [
+            {"activation_atol": 1e-6}, {"activation_rtol": 1e-6},
+            {"activation_atol": -.1, "activation_rtol": 0.},
+            {"activation_atol": float("nan"), "activation_rtol": 0.},
+            {"activation_atol": True, "activation_rtol": 0.},
+            {"manifold_covariance_ridge": .25},
+            {"activation_atol": 0., "activation_rtol": 0., "manifold_covariance_ridge": 0.},
+            {"activation_atol": 0., "activation_rtol": 0., "token_sample_size": 1},
+            self.diagnostic_settings(token_sample_size=65), self.diagnostic_settings(token_sample_size=True),
+            self.diagnostic_settings(token_seed=-1), self.diagnostic_settings(token_seed=2**64),
+            self.diagnostic_settings(token_seed=True),
+        ]
+        for settings in invalid:
+            with self.subTest(settings=settings):
+                self.refusal(**settings)
+
+    def test_activation_diagnostics_cli_exposes_all_numerical_choices(self):
+        out = self.destination("diagnostic-cli")
+        arguments = [
+            "--capture", str(self.capture_path), "--fit-bundle", str(self.fit_path),
+            "--campaign", str(self.campaign_path), "--out-dir", str(out),
+            "--mark", "public", "--alpha", "1", "--effect-floor", str(self.effect_floor),
+            "--reprobe-ridge-alpha", "0", "--activation-atol", "1e-10", "--activation-rtol", "1e-10",
+            "--token-sample-size", "1", "--token-seed", "31", "--manifold-covariance-ridge", ".25",
+        ]
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            result = analysis.main(arguments)
+        self.assertEqual(result, 0, stderr.getvalue())
+        report = self.read_json(out / "analysis.json")
+        self.assertEqual(report["settings"]["token_seed"], "31")
+        self.assertEqual(report["settings"]["token_sample_size"], 1)
+        self.assertEqual(report["settings"]["manifold_covariance_ridge"], .25)
+        self.assertTrue(report["checks"]["edited_checkpoint_taps_verified"])
+        self.assertEqual(report["token_reprobe"]["status"], "inconclusive")
+        self.assertIsNone(report["token_reprobe"]["sampled_erasure_passed"])
+
 
 if __name__ == "__main__":
     unittest.main()

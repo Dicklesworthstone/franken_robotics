@@ -795,10 +795,10 @@ has a 256 MiB cap. Generated JSON plus its mark share an 8 MiB cap, also bounded
 by `--output-quota-bytes`. `--wall-time-s` defaults to 300 seconds; atomic
 numerical operations still require the enclosing envelope.
 
-`causal_use_verdict` remains null. Pooled re-probes are available as the optional
-next step below. Token-level re-probes, nuisance controls, lawful interchange,
-off-manifold checks and self-repair measurements are still needed for the full
-UWM-08 conclusion.
+`causal_use_verdict` remains null. Pooled and sampled-token re-probes, retained
+activation checks and off-manifold diagnostics are available as optional steps
+below. Nuisance controls, lawful interchange, downstream self-repair and a frozen
+complete protocol are still needed for the full UWM-08 conclusion.
 
 #### Refit and score probes after erasure
 
@@ -849,11 +849,104 @@ fail even for a constant erased predictor. The result is a diagnostic, not a
 proof that an eraser is mathematically wrong or a causal-use conclusion.
 
 The reusable `assess_pooled_erasure` function lives in
-`nexar_wm_reprobe.py`. It applies the fitted linear edits to authenticated
-captured **pooled** latents. This does not verify edited checkpoint token taps,
-token-level residual information or downstream self-repair. These scores are
+`nexar_wm_reprobe.py`. By default it applies the fitted linear edits to captured
+**pooled** latents. Enabling activation verification below replaces the primary
+held-out erased features with the actual retained edited taps after pooling;
+training fits and random-control re-probes remain analytic. These scores are
 point measurements without group-bootstrap intervals, and the fixed probe
 settings do not fulfill UWM-02's validation-based probe-selection procedure.
+
+#### Verify edited activations and check token-level residuals
+
+Mean pooling can conceal an unerased code. For example, tokens `(v, v)` and
+`(v, -v)` average to `(v, 0)`. Erasing the first coordinate removes the pooled
+signal while each token still carries the variable in its second coordinate.
+The analyzer can refit probes at a seeded sample of token positions and score
+them on the **retained edited held-out activations**:
+
+```sh
+python3 scripts/workers/nexar_wm_analysis.py \
+  --capture /tmp/checkpoint-capture/capture.json \
+  --fit-bundle /tmp/speed-factors/fit.json \
+  --campaign /tmp/fitted-campaign/report.json \
+  --alpha 1 --effect-floor 1e-8 --pairing-unit group \
+  --reprobe-ridge-alpha 0.000001 \
+  --reprobe-shuffle-groups '{"train_a":"train_b","train_b":"train_a"}' \
+  --activation-atol 0.000001 --activation-rtol 0.000001 \
+  --token-sample-size 16 --token-seed 31 \
+  --manifold-covariance-ridge 0.001 \
+  --mark private:partner --out-dir /tmp/erasure-diagnostics
+```
+
+Choose the tolerances, ridge penalties, token count and seed for the experiment;
+the example values are not universal defaults. Both activation tolerances must
+be explicit finite numbers between zero and one. The captured tap must declare
+an explicit `invocation` selector: when a module runs repeatedly, edits to an
+earlier invocation can alter the input of a later invocation and invalidate a
+single affine parity calculation against the unedited final tap.
+
+`nexar_wm_activation.py` authenticates arrays through the same bounded bundle
+readers as the head analysis. It checks canonical tap identity, shape and dtype,
+recomputes every captured pooled latent from its raw tap, and requires exact
+agreement with the fitting representation. Campaign baseline taps must match
+their captured counterparts. Every primary and random arm's zero-edit tap must
+be bit-identical to baseline, and its self-anchor tap must match within the
+campaign's declared self-anchor tolerances. The selected edited tap must agree
+with `baseline - alpha * (((baseline - anchor) @ V) @ U.T)` within the supplied
+activation tolerances. Receipts, fitted factors, input bytes and lineage are
+rechecked before publication. A report with a truthful file digest but a wrong
+activation still refuses before head-effect measurements.
+
+Worker tap files use float64 even when a checkpoint computes in float32 or
+bfloat16. The saved dtype does not establish the original model arithmetic;
+parity therefore uses explicit tolerances without inferring a native dtype.
+These checks establish consistency of retained artifacts, not an attestation
+of checkpoint weights or of an external inference execution.
+
+`token_reprobe` reports the chosen positions, per-position and per-target scores,
+the shuffled null, and one of `sampled-pass`, `token-level-residual`, or
+`inconclusive`. Positions are selected uniformly without replacement using
+PCG64 and the supplied seed, independently of target values. A request larger
+than the available positions checks all of them. At most 64 positions may be
+requested. A residual at any checked position prevents a sampled pass, including
+when another position has an unavailable null. Missing or invalid null evidence
+cannot produce a pass. Training probes use analytically erased training tokens
+with the original training normalization; held-out targets never fit a probe.
+
+The report's `edited_checkpoint_taps_verified` flag records successful artifact
+and parity checks. `token_level_erasure_verified` remains false: sampling does
+not establish erasure at untested positions or erase nonlinear information.
+No sampled result produces a causal-use verdict. The reusable numerical API is
+`assess_token_erasure` in `nexar_wm_tokens.py`; callers outside this analyzer must
+authenticate supplied arrays themselves. Retained token matrices share a
+256 MiB bound, with additional token-count and estimated SVD-work bounds.
+
+#### Measure off-manifold states and preserve paired comparisons
+
+`--manifold-covariance-ridge` enables a regularized Mahalanobis diagnostic and
+requires the same explicit activation tolerances. Its mean and population
+covariance use only captured training latents. The cutoff is the empirical
+99th percentile of distances for **all captured held-out rows**, including
+windows absent from the campaign. No edited values influence this calibration.
+The positive scalar ridge is in raw feature units and must be chosen explicitly.
+
+Every selected primary and random edited tap is pooled and scored against that
+same metric and threshold. `manifold.arms` contains per-case distances, masks
+and each arm's outlier fraction. A distance strictly above the threshold is an
+outlier; equality is retained. The original head `comparison` keeps all cases.
+Each head's `in_domain_comparison` reruns the existing paired estimator on one
+common subset: a case is retained only when its primary **and every random arm**
+are within the threshold. Group aggregation and effect floors are recomputed
+on this subset, retaining equal group weights. Filtering arms independently
+would destroy the pairing and is not supported.
+
+An empty subset produces a null comparison with an explicit reason. Fewer than
+ten retained inference units still produce descriptive effects with unavailable
+bounds. The report lists retained case indices, names and group counts. This is
+post-intervention conditioning: filtered bounds describe the retained subset
+and are not causal robustness guarantees. The empirical threshold is not a
+coverage guarantee or proof of manifold membership. `assess_manifold` in
+`nexar_wm_manifold.py` supplies the bounded reusable numerical calculation.
 
 ## Checkpoint intervention experiments
 

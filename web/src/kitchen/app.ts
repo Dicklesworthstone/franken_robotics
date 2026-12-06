@@ -16,6 +16,8 @@ import {
   type RobotPacket,
 } from './lie_fleet';
 import {FpvWorldModel, type WmPrediction} from './badas_edge';
+import {CLIP_FRAMES, FRAME_PERIOD_S, WeightedCamera, type WorkerMode} from './weighted_camera';
+import {batchStaticMeshes} from './static_meshes';
 
 const $ = (id: string) => document.getElementById(id)!;
 const text = (id: string, value: string | number) => {
@@ -54,16 +56,21 @@ const rendererRequest =
 const externalWsUrl = query.get('wm_ws');
 
 const edgeModel = new FpvWorldModel();
+const opticalStream = new WeightedCamera();
 let controller: CommissaryFleetController | null = null;
 let state: FleetPacket | {robots: RobotPacket[]; hazards: Record<string, boolean>; tick?: number} = {
   robots: [],
   hazards: {},
 };
 let wm: WmPrediction | null = null;
-let wmMode: string = externalWsUrl ? 'remote-ws' : 'browser-edge';
+let workerMode: WorkerMode | null = null;
+let workerStatus = 'Connecting to model';
 let focal = 'ackermann-tug-01';
 let socket: WebSocket | null = null;
-let remoteLive = false;
+let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+let nextSampleS = 0;
+let predictionReceivedTick = 0;
+let applied: {robot_id: string; generation: number; frame_seq: number; received_tick: number; tick: number; source: string} | null = null;
 let receivedAt = -Infinity;
 let stateTransport: string | null = null;
 let shuttingDown = false;
@@ -90,6 +97,10 @@ let showHeatmap = true;
 let hideHud = false;
 let needsResize = false;
 let fps = 0;
+let simRate = 0;
+let sampleWallMs = 0;
+let sampleSimS = 0;
+let sampleRenders = 0;
 let latestFrame = 0;
 let fpvFrames = 0;
 let fpvInferences = 0;
@@ -100,9 +111,9 @@ let fpvReadError: Error | null = null;
 let fpvTransport: string | null = null;
 let nextFpv = 0;
 let nextHud = 0;
-let rosterSignature = '';
-let actuatorSignature = '';
-let pinSignature = '';
+let renderedRoster = '';
+let renderedActuators = '';
+let renderedPins = '';
 const pixelRequests: Array<{resolve: (pixels: ImageData) => void; reject: (err: unknown) => void}> = [];
 
 const camera = new THREE.PerspectiveCamera(42, 1, 0.18, 88);
@@ -114,7 +125,6 @@ const raycaster = new THREE.Raycaster();
 const pointerNdc = new THREE.Vector2();
 let pointerDownXY: [number, number] | null = null;
 
-// Populate all 18 landing-page archetypes cleanly in selector
 const archetypeSelect = $('archetype-select') as HTMLSelectElement;
 for (const spec of ARCHETYPE_LIST) {
   archetypeSelect.add(new Option(`${spec.name} · ${spec.dof} DoF`, spec.id));
@@ -131,6 +141,7 @@ function report(promise: Promise<unknown>) {
 
 function setViewMode(mode: 'overview' | 'top' | 'track' | 'inspect' | 'eye') {
   viewMode = mode;
+  needsResize = true;
   prevFollowPos = null;
   glideTargetPos = null;
   glideTargetLook = null;
@@ -152,8 +163,8 @@ function setViewMode(mode: 'overview' | 'top' | 'track' | 'inspect' | 'eye') {
 }
 
 function syncFleetRoster() {
-  const sig = state.robots.map((r) => `${r.id}:${r.archetype_id}:${r.color}`).join('|');
-  if (sig === rosterSignature) {
+  const rosterKey = state.robots.map((r) => `${r.id}:${r.archetype_id}:${r.color}`).join('|');
+  if (rosterKey === renderedRoster) {
     for (const r of state.robots) {
       const btn = document.querySelector<HTMLButtonElement>(`#fleet button.robot[data-robot="${r.id}"]`);
       if (!btn) continue;
@@ -164,7 +175,7 @@ function syncFleetRoster() {
     }
     return;
   }
-  rosterSignature = sig;
+  renderedRoster = rosterKey;
   const host = $('fleet');
   host.innerHTML = '';
   for (const r of state.robots) {
@@ -200,14 +211,11 @@ function syncFleetRoster() {
 }
 
 async function sendCommand(payload: Record<string, unknown>) {
-  if (remoteLive && socket?.readyState === WebSocket.OPEN) {
-    socket.send(JSON.stringify({type: 'command', ...payload}));
-    announce('');
-    return {ok: true};
-  }
   if (!controller) throw new Error('Kitchen simulation is still initializing');
   if (payload.cmd === 'select_focal') {
     controller.selectFocal(String(payload.robot_id));
+    focal = controller.focal_robot;
+    clearFpv();
   } else if (payload.cmd === 'set_goal') {
     if (typeof payload.waypoint === 'string') {
       controller.setGoalWaypoint(String(payload.robot_id), payload.waypoint);
@@ -216,26 +224,28 @@ async function sendCommand(payload: Record<string, unknown>) {
     }
   } else if (payload.cmd === 'toggle_hazard') {
     controller.toggleHazard(payload.hazard as HazardKey, Boolean(payload.active));
+    if (externalWsUrl) clearFpv();
   } else if (payload.cmd === 'set_scenario') {
     activeScenario = payload.scenario as typeof activeScenario;
     controller.setScenario(activeScenario);
+    clearFpv();
     for (const b of scenarioButtons) press(b, b.dataset.scenario === activeScenario);
   } else if (payload.cmd === 'set_archetype') {
     controller.setRobotArchetype(String(payload.robot_id), String(payload.archetype_id));
-    edgeModel.reset();
-    clearFpv();
+    if (payload.robot_id === focal) clearFpv();
   } else if (payload.cmd === 'add_robot') {
     focal = controller.addRobot(String(payload.archetype_id));
-    edgeModel.reset();
     clearFpv();
   } else if (payload.cmd === 'remove_robot') {
     controller.removeRobot(String(payload.robot_id));
-    focal = controller.focal_robot;
-    edgeModel.reset();
-    clearFpv();
+    if (focal !== controller.focal_robot) {
+      focal = controller.focal_robot;
+      clearFpv();
+    }
   } else if (payload.cmd === 'reset') {
     controller.reset();
-    edgeModel.reset();
+    focal = controller.focal_robot;
+    clearFpv();
   }
   state = controller.snapshot();
   receivedAt = performance.now();
@@ -247,13 +257,8 @@ async function sendCommand(payload: Record<string, unknown>) {
 
 async function selectFocal(robotId: string) {
   if (!state.robots.some((r) => r.id === robotId)) throw new Error(`Unknown robot · ${robotId}`);
-  focal = robotId;
-  nextFpv = 0;
-  clearFpv();
   const r = state.robots.find((entry) => entry.id === robotId);
   if (r?.archetype_id) archetypeSelect.value = r.archetype_id;
-  syncFleetRoster();
-  updateHud(performance.now());
   return sendCommand({cmd: 'select_focal', robot_id: robotId});
 }
 
@@ -308,6 +313,10 @@ function getMainCanvasPixels(): Promise<ImageData> {
   return new Promise((resolve, reject) => pixelRequests.push({resolve, reject}));
 }
 
+function physicsBackend(): string | null {
+  return 'engine_backend' in state && typeof state.engine_backend === 'string' ? state.engine_backend : null;
+}
+
 function getStats() {
   return {
     sceneId: kitchen?.manifest?.scene_id ?? null,
@@ -316,10 +325,12 @@ function getStats() {
     renderer: view?.label ?? null,
     rendererRoute: view?.route ?? null,
     rendererBackend: view?.backend ?? null,
+    physicsBackend: physicsBackend(),
     rendererRequested: rendererRequest,
     rendererFallbacks: view?.attempts?.slice() ?? [],
     threeRevision: THREE.REVISION,
     viewMode,
+    cameraSettled: !glideTargetPos,
     tick: state.tick ?? null,
     robotCount: state.robots.length,
     robotIds: state.robots.map((robot) => robot.id),
@@ -331,17 +342,22 @@ function getStats() {
     speedrackVisible: kitchen?.rack?.visible ?? false,
     wetFloorVisible: kitchen?.wetSpill?.visible ?? false,
     stateTransport,
-    stateLive: performance.now() - receivedAt < 2000,
-    wmMode,
+    stateLive: Boolean(controller && view && !failure),
+    wmMode: externalWsUrl ? workerMode ?? 'disconnected' : 'browser-edge',
     wmSource: wm?.model_source ?? null,
-    wmWindowFill: wm?.window_fill ?? 0,
+    wmWindowFill: externalWsUrl ? opticalStream.windowFill : wm?.window_fill ?? 0,
     wmLatentNorm: wm?.latent_norm ?? 0,
+    cameraGeneration: opticalStream.generation,
+    submittedFrames: opticalStream.sent,
+    waitingForPrediction: Boolean(workerMode && opticalStream.waiting),
+    lastAppliedPrediction: applied,
     fpvFrames,
     fpvInferences,
     fpvRobot,
     fpvTransport,
     fpvFrameShape: [FPV_SIZE, FPV_SIZE, 3],
     fps: Number(fps.toFixed(1)),
+    simSecondsPerWallSecond: Number(simRate.toFixed(2)),
     ...cadFleet?.routes(),
     error: failure,
   };
@@ -372,42 +388,67 @@ function getLatestWm() {
 function connectExternalWs() {
   if (!externalWsUrl || shuttingDown) return;
   try {
-    const conn = new WebSocket(externalWsUrl);
+    const address = new URL(externalWsUrl, location.href);
+    if (address.protocol === 'http:') address.protocol = 'ws:';
+    if (address.protocol === 'https:') address.protocol = 'wss:';
+    if (address.host !== location.host || address.protocol !== (location.protocol === 'https:' ? 'wss:' : 'ws:')) {
+      throw new Error('Open the kitchen on the same host and port as its model worker');
+    }
+    const conn = new WebSocket(address);
     socket = conn;
-    conn.addEventListener('open', () => {
-      remoteLive = true;
-      stateTransport = 'WebSocket';
-    });
     conn.addEventListener('message', (event) => {
+      if (socket !== conn || shuttingDown) return;
       try {
         const packet = JSON.parse(String(event.data));
-        if (packet.type === 'state' && Array.isArray(packet.state?.robots)) {
-          state = packet.state;
-          wm = packet.wm ?? wm;
-          wmMode = packet.wm_mode ?? 'remote-ws';
-          receivedAt = performance.now();
-          stateTransport = 'WebSocket';
+        if (packet.type === 'ready' && !workerMode && (packet.mode === 'nexar-hf' || packet.mode === 'synthetic')) {
+          workerMode = packet.mode;
+          workerStatus = '';
+          clearFpv();
+        } else if (packet.type === 'prediction' && workerMode) {
+          const result = opticalStream.accept(packet, workerMode);
+          if (result) {
+            wm = result;
+            predictionReceivedTick = controller?.tick ?? 0;
+            fpvInferences++;
+            drawWmVisualizers(result);
+          }
+        } else if (packet.type === 'error') {
+          throw new Error(String(packet.error ?? 'Kitchen worker error'));
+        } else if (packet.type === 'state') {
+          throw new Error('Start the local server with --web-kitchen to connect its camera worker');
         }
-      } catch {
-        // Ignore malformed external frames cleanly.
+      } catch (error) {
+        workerStatus = error instanceof Error ? error.message : 'Invalid worker reply';
+        conn.close();
       }
     });
     conn.addEventListener('close', () => {
-      remoteLive = false;
-      stateTransport = 'Frankensim + BADAS + SE(3)';
+      if (socket !== conn || shuttingDown) return;
+      socket = null;
+      workerMode = null;
+      workerStatus ||= 'Worker disconnected';
+      clearFpv();
+      reconnectTimer = setTimeout(connectExternalWs, 3000);
     });
-    conn.addEventListener('error', () => {
-      remoteLive = false;
-    });
-  } catch {
-    remoteLive = false;
+    conn.addEventListener('error', () => { workerStatus = 'Worker unavailable'; });
+  } catch (error) {
+    workerStatus = error instanceof Error ? error.message : 'Invalid worker address';
   }
 }
 
 function clearFpv() {
+  const focus = opticalStream.focus(focal);
+  if (workerMode && socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(focus));
+  edgeModel.reset();
+  wm = null;
+  applied = null;
+  predictionReceivedTick = 0;
+  nextSampleS = controller?.sim_time_s ?? 0;
+  nextFpv = 0;
   fpvContext.clearRect(0, 0, FPV_SIZE, FPV_SIZE);
-  fpvOverlayCtx.clearRect(0, 0, FPV_SIZE, FPV_SIZE);
+  drawWmVisualizers(null);
   fpvRobot = null;
+  fpvTransport = null;
   fpvSentAt = -Infinity;
   text('fpv-robot', 'No camera');
 }
@@ -588,6 +629,9 @@ function drawFrictionCone(robot: RobotPacket | undefined) {
 
 function drawWmVisualizers(pred: WmPrediction | null) {
   fpvOverlayCtx.clearRect(0, 0, FPV_SIZE, FPV_SIZE);
+  const w = wmPatchCanvas.width;
+  const h = wmPatchCanvas.height;
+  wmPatchCtx.clearRect(0, 0, w, h);
   if (pred && pred.patch_risk_16x16?.length === 256) {
     const G = 16;
     if (showHeatmap) {
@@ -606,9 +650,6 @@ function drawWmVisualizers(pred: WmPrediction | null) {
       }
     }
 
-    const w = wmPatchCanvas.width;
-    const h = wmPatchCanvas.height;
-    wmPatchCtx.clearRect(0, 0, w, h);
     const cw = w / G;
     const ch = h / G;
     for (let gy = 0; gy < G; gy++) {
@@ -621,6 +662,16 @@ function drawWmVisualizers(pred: WmPrediction | null) {
         wmPatchCtx.fillRect(gx * cw + 0.5, gy * ch + 0.5, cw - 1, ch - 1);
       }
     }
+  } else if (pred && pred === opticalStream.latest) {
+    // The pool tap has channel coordinates, not image coordinates.
+    const groups = pred.latent_summary;
+    const peak = Math.max(...groups, 1e-8);
+    const barWidth = w / groups.length;
+    wmPatchCtx.fillStyle = '#5df2be';
+    groups.forEach((v, i) => {
+      const height = v * (h - 4) / peak;
+      wmPatchCtx.fillRect(i * barWidth + 1, h - height, barWidth - 2, height);
+    });
   }
 
   const tw = wmTrajCanvas.width;
@@ -638,8 +689,18 @@ function drawWmVisualizers(pred: WmPrediction | null) {
   wmTrajCtx.arc(tw / 2, th - 10, 4, 0, Math.PI * 2);
   wmTrajCtx.fill();
 
-  const scaleM = (th - 20) / 2.35;
-  for (const arc of pred?.candidate_trajectories ?? []) {
+  const arcs = pred?.candidate_trajectories ?? [];
+  let scaleM = (th - 20) / 2.35;
+  if (pred && pred === opticalStream.latest) {
+    // BADAS trajectories cover 6.4 s of road travel. Fit the real meter coordinates to the panel.
+    for (const arc of arcs) for (const [forward, left] of arc.points) {
+      if (forward > 0) scaleM = Math.min(scaleM, (th - 12) / forward);
+      if (forward < 0) scaleM = Math.min(scaleM, 8 / -forward);
+      if (left !== 0) scaleM = Math.min(scaleM, (tw / 2 - 3) / Math.abs(left));
+    }
+  }
+  // Draw the chosen mode last so overlapping lower-probability paths do not obscure it.
+  for (const arc of [...arcs].sort((a, b) => Number(a.chosen) - Number(b.chosen))) {
     wmTrajCtx.beginPath();
     wmTrajCtx.moveTo(tw / 2, th - 10);
     for (const [fx, ly] of arc.points) {
@@ -649,16 +710,22 @@ function drawWmVisualizers(pred: WmPrediction | null) {
     wmTrajCtx.lineWidth = arc.chosen ? 2.6 : 1.25;
     wmTrajCtx.stroke();
   }
+  if (pred && pred === opticalStream.latest && arcs.length) {
+    wmTrajCtx.fillStyle = '#b1c0c4';
+    wmTrajCtx.font = '10px monospace';
+    wmTrajCtx.fillText(`${((th - 12) / scaleM).toFixed(0)} m`, 4, 12);
+  }
 
   const sw = wmSparkCanvas.width;
   const sh = wmSparkCanvas.height;
   wmSparkCtx.clearRect(0, 0, sw, sh);
   const hist = pred?.latent_history ?? [];
   if (hist.length > 1) {
+    const peak = Math.max(1, ...hist);
     wmSparkCtx.beginPath();
     for (let i = 0; i < hist.length; i++) {
       const x = (i / Math.max(1, hist.length - 1)) * (sw - 8) + 4;
-      const y = sh - 4 - Math.min(1, hist[i]!) * (sh - 8);
+      const y = sh - 4 - (hist[i]! / peak) * (sh - 8);
       if (i === 0) wmSparkCtx.moveTo(x, y);
       else wmSparkCtx.lineTo(x, y);
     }
@@ -688,17 +755,20 @@ function publishOnboard(pixels: Uint8Array, bottomUp: boolean, robotId: string) 
   const robot = state.robots.find((r) => r.id === robotId);
   text('fpv-robot', robot ? `${robot.label} (${robot.short}) Eye` : `${robotId} eye`);
 
-  if (remoteLive && socket?.readyState === WebSocket.OPEN && socket.bufferedAmount < 525_000) {
-    socket.send(
-      JSON.stringify({type: 'fpv', robot_id: robotId, width: FPV_SIZE, height: FPV_SIZE, rgb_base64: encodeRgb()}),
-    );
-    fpvSentAt = performance.now();
-    fpvTransport = 'WebSocket · BADAS';
-  } else {
+  fpvSentAt = performance.now();
+  if (workerMode && socket?.readyState === WebSocket.OPEN) {
+    if (socket.bufferedAmount < 525_000) {
+      socket.send(JSON.stringify(opticalStream.frame(encodeRgb())));
+      nextSampleS += FRAME_PERIOD_S;
+    }
+    fpvTransport = workerMode === 'nexar-hf' ? 'BADAS checkpoint' : 'Synthetic worker';
+  } else if (!externalWsUrl) {
     wm = edgeModel.infer(rgb, FPV_SIZE, FPV_SIZE, fpvFrames);
+    predictionReceivedTick = controller?.tick ?? 0;
     fpvInferences++;
-    fpvSentAt = performance.now();
-    fpvTransport = 'FPV → BADAS';
+    fpvTransport = 'Browser preview';
+  } else {
+    fpvTransport = 'Camera only';
   }
   drawWmVisualizers(wm);
 }
@@ -706,10 +776,11 @@ function publishOnboard(pixels: Uint8Array, bottomUp: boolean, robotId: string) 
 async function captureOnboard(robotId: string) {
   if (!cadFleet?.readEyeCamera(robotId, onboard.position, onboard.quaternion)) return;
   const activeView = view;
+  const generation = opticalStream.generation;
   const {readback} = await activeView.renderFpv(onboard);
   const pending = (readback as Promise<Uint8Array>)
     .then((pixels) => {
-      if (!shuttingDown && view === activeView && robotId === focal) {
+      if (!shuttingDown && view === activeView && robotId === focal && opticalStream.generation === generation) {
         publishOnboard(pixels, activeView.fpvBottomUp, robotId);
       }
     })
@@ -723,13 +794,18 @@ async function captureOnboard(robotId: string) {
 }
 
 function updateHud(now: number) {
-  const live = now - receivedAt < 2000;
+  const live = Boolean(controller && view && !failure);
   const robot = state.robots.find((entry) => entry.id === focal);
   const wmFresh = now - fpvSentAt < 1600 && fpvRobot === focal;
   $('connection').dataset.live = String(live);
-  text('connection-text', live ? `Live · ${stateTransport ?? 'Frankensim + SE(3)'}` : 'Awaiting simulation');
+  const awaitingModel = Boolean(workerMode && opticalStream.waiting);
+  text('connection-text', live ? (simPaused ? 'Paused' : 'Live · SE(3)') : 'Awaiting simulation');
+  if (view && fps > 0) {
+    text('renderer-badge', `${view.label} · ${fps.toFixed(0)} fps · ${simRate.toFixed(2)}× clock`);
+  }
   $('fpv-status').dataset.live = String(wmFresh);
-  text('fpv-status-text', wmFresh ? `RGB · ${fpvTransport}` : fpvRobot ? 'Stream paused' : 'Awaiting pose');
+  text('fpv-status-text', awaitingModel ? `Streaming · frame ${opticalStream.sent} · inferring` :
+    wmFresh ? `RGB · ${fpvTransport}` : fpvRobot ? 'Stream paused' : 'Awaiting pose');
   text('fleet-count', `${state.robots.length} / 8`);
 
   syncFleetRoster();
@@ -751,7 +827,7 @@ function updateHud(now: number) {
   text('focal-name', robot ? robot.label : 'Focal robot');
   text(
     'focal-arch-meta',
-    robot ? `${robot.archetype_id} · ${robot.dof} DoF · ${robot.mass_kg.toFixed(0)} kg` : '—',
+    robot ? `${robot.archetype_id} · ${robot.dof} DoF · ${robot.mass_kg.toFixed(0)} kg model` : '—',
   );
   const destination = robot?.goal_waypoint ?? (robot?.goal_pos_m ? 'custom target' : null);
   text('mission', destination ? `Patrol → ${pretty(destination)} · ${robot?.motion_class ?? ''}` : 'Awaiting poses');
@@ -775,11 +851,30 @@ function updateHud(now: number) {
   text('clearance', fmt(robot?.wm_fusion?.min_clearance_m, 2, ' m'));
   text('pose-error', fmt(robot?.lie_control?.log_error_norm, 2));
 
-  text('wm-ring-fill', `Ring ${wm?.window_fill ?? 0}/${wm?.window_capacity ?? 16}`);
+  const weighted = workerMode === 'nexar-hf';
+  text('model-title', externalWsUrl ? (weighted ? '2. BADAS 3.0 · checkpoint' : workerMode ? '2. Synthetic worker' : '2. Model offline') : '2. Browser vision preview');
+  text('wm-ring-fill', externalWsUrl
+    ? `Clip ${opticalStream.windowFill}/${CLIP_FRAMES}`
+    : `Ring ${wm?.window_fill ?? 0}/${wm?.window_capacity ?? CLIP_FRAMES}`);
+  text('wm-feature-label', externalWsUrl ? 'Pool · channel RMS' : 'Image risk grid');
+  const arcs = wm?.candidate_trajectories ?? [];
+  text('wm-trajectory-label', weighted ? `${arcs.length || 6} trajectory modes` : workerMode === 'synthetic' ? 'No trajectory head' : `${arcs.length} preview arcs`);
+  const model = opticalStream.latest;
+  const mode = model?.candidate_trajectories.findIndex(arc => arc.chosen) ?? -1;
+  const choice = model?.mode_probabilities[mode];
+  $('wm-mode-detail').hidden = choice === undefined;
+  if (choice !== undefined && model) {
+    text('wm-mode-detail', `Mode ${mode + 1} · ${(choice * 100).toFixed(1)}% · predicted speed ${model.speed_mps.toFixed(1)} m/s`);
+  }
+  ($('fpv-heatmap-toggle') as HTMLButtonElement).disabled = Boolean(externalWsUrl);
   text('wm-risk-pct', wm ? `${(wm.collision_risk * 100).toFixed(0)}%` : '—');
-  text('wm-steer-bias', wm ? `${(wm.steering_rad >= 0 ? '+' : '') + wm.steering_rad.toFixed(2)} rad` : '—');
+  text('wm-steer-bias', wm ? `${wm.steering_rad >= 0 ? '+' : ''}${(wm.steering_rad * 180 / Math.PI).toFixed(2)}°` : '—');
   text('wm-latent-norm', wm ? `${wm.latent_norm.toFixed(2)} / ${wm.latent_delta.toFixed(2)}` : '—');
-  text('pipe-steer-tag', wm ? `Δδ ${(wm.steering_rad >= 0 ? '+' : '') + wm.steering_rad.toFixed(2)}` : 'Δδ · v*');
+  const fusion = robot?.wm_fusion;
+  const targetShift = fusion?.used_wm ? fusion.evasion_offset_m * 1000 : null;
+  text('pipe-steer-tag', targetShift === null ? 'Δy · v*' : `${targetShift >= 0 ? '+' : ''}${targetShift.toFixed(1)} mm`);
+  text('target-shift', targetShift === null || !fusion ? 'Baseline' :
+    `Δy ${targetShift >= 0 ? '+' : ''}${targetShift.toFixed(1)} mm · v ×${fusion.speed_scale.toFixed(2)}`);
 
   drawLieDiagram(robot);
   drawFrictionCone(robot);
@@ -811,10 +906,10 @@ function updateHud(now: number) {
     text('lie-twist-readout', `vx=${lin[0].toFixed(2)} vy=${lin[1].toFixed(2)} ωz=${wz.toFixed(2)}`);
 
     const acts = robot.mechanics.actuators;
-    const aSig = `${robot.id}:${acts.map((a) => a.name).join(',')}`;
+    const actuatorKey = `${robot.id}:${acts.map((a) => a.name).join(',')}`;
     const host = $('actuator-bars');
-    if (aSig !== actuatorSignature) {
-      actuatorSignature = aSig;
+    if (actuatorKey !== renderedActuators) {
+      renderedActuators = actuatorKey;
       host.innerHTML = acts
         .map(
           (a, idx) =>
@@ -839,14 +934,18 @@ function updateHud(now: number) {
     text('lie-chart', robot.lie_control.chart);
   }
 
-  text('world-model', wm?.model_source ?? wmMode);
+  text('world-model', externalWsUrl ? wm?.model_source ?? (workerMode ? 'Collecting frames' : workerStatus) : 'Browser preview');
+  const engine = physicsBackend();
+  text('physics-engine', engine === 'rust-wasm-delassus-frob-lie' ? 'Rust / WASM' :
+    engine === 'ts-delassus-se3-fallback' ? 'TypeScript' : 'Browser');
+  text('applied-frame', applied ? `#${applied.frame_seq} → tick ${applied.tick}` : 'Baseline');
   text('latency', fmt(wm?.latency_ms, 1, ' ms'));
   text('tick', state.tick ?? '—');
   const routes = cadFleet?.routes();
   text(
     'route-label',
     routes?.plannedCount
-      ? 'Eye frustum · BADAS 5-arc rollout · SE(3) twist · traction cone'
+      ? 'Camera · predicted paths · SE(3) twist · traction cone'
       : 'Click any robot in 3D to inspect closed-loop control',
   );
 }
@@ -891,7 +990,7 @@ function isPointBlockedByFixture(bx: number, by: number, bz: number): boolean {
     return true;
   }
   for (const obs of obstacles) {
-    if (bz > obs.max_m[2] + 0.25) continue;
+    if (bz > obs.max_m[2] + 0.25 || bz < obs.min_m[2] - 0.25) continue;
     if (bx >= obs.min_m[0] - margin && bx <= obs.max_m[0] + margin && by >= obs.min_m[1] - margin && by <= obs.max_m[1] + margin) {
       return true;
     }
@@ -899,10 +998,12 @@ function isPointBlockedByFixture(bx: number, by: number, bz: number): boolean {
   return false;
 }
 
-/** Pick an unobstructed camera vantage at `(dist, height)` around focal robot, preferring behind-shoulder angle. */
+/** Inspect from the front quarter. Chase follows behind the shoulder. */
 function findClearCameraAroundRobot(r: RobotPacket, targetH: number, dist: number, height: number): THREE.Vector3 {
   const p = r.pose_blender_m;
-  const offsets = [0.25, -0.25, 0.78, -0.78, 1.35, -1.35, 2.1, -2.1, Math.PI];
+  const offsets = viewMode === 'inspect'
+    ? [2.58, -2.58, Math.PI, 2.1, -2.1, 1.35, -1.35, 0.7, -0.7, 0]
+    : [0.25, -0.25, 0.78, -0.78, 1.35, -1.35, 2.1, -2.1, Math.PI];
   for (const dYaw of offsets) {
     const yawBack = p.yaw + dYaw;
     const cx = p.x - Math.cos(yawBack) * dist;
@@ -926,6 +1027,18 @@ function findClearCameraAroundRobot(r: RobotPacket, targetH: number, dist: numbe
   return new THREE.Vector3(p.x - Math.cos(p.yaw) * 1.4, targetH + 2.55, -(p.y - Math.sin(p.yaw) * 1.4));
 }
 
+function inspectionDockOverlap() {
+  if (hideHud || viewMode !== 'inspect') return 0;
+  const stage = $('viewport').getBoundingClientRect();
+  return Math.max(0, Math.min(stage.height * 0.55, stage.bottom - $('pipeline-dock').getBoundingClientRect().top));
+}
+
+function followDistance(height: number) {
+  if (viewMode !== 'inspect') return Math.max(2.45, height * 2.2);
+  const available = 1 - inspectionDockOverlap() / Math.max(1, $('viewport').clientHeight);
+  return Math.max(1.65, height * 1.75) / available;
+}
+
 function enterFollowPreset(mode: 'track' | 'inspect') {
   const vis = cadFleet?.visuals.get(focal);
   const r = state.robots.find((entry) => entry.id === focal);
@@ -933,7 +1046,7 @@ function enterFollowPreset(mode: 'track' | 'inspect') {
   setViewMode(mode);
   const heightM = Math.max(0.4, vis.body.height * 1.9);
   const targetH = mode === 'inspect' ? heightM * 0.52 : Math.max(0.32, vis.body.height * 0.85);
-  const dist = mode === 'inspect' ? Math.max(1.65, heightM * 1.75) : Math.max(2.45, heightM * 2.2);
+  const dist = followDistance(heightM);
   const h = mode === 'inspect' ? Math.max(0.55, heightM * 0.45) : Math.max(1.35, heightM * 0.95);
   const vantage = findClearCameraAroundRobot(r, targetH, dist, h);
   const look = new THREE.Vector3(vis.container.position.x, targetH, vis.container.position.z);
@@ -995,7 +1108,7 @@ function updateActiveCamera(dt: number) {
     const midBy = 0.5 * (r.pose_blender_m.y + camBy);
     const midBz = 0.5 * (targetH + camBz);
     if (isPointBlockedByFixture(camBx, camBy, camBz) || isPointBlockedByFixture(midBx, midBy, midBz)) {
-      const dist = viewMode === 'inspect' ? Math.max(1.65, heightM * 1.75) : Math.max(2.45, heightM * 2.2);
+      const dist = followDistance(heightM);
       const h = viewMode === 'inspect' ? Math.max(0.55, heightM * 0.45) : Math.max(1.35, heightM * 0.95);
       const safe = findClearCameraAroundRobot(r, targetH, dist, h);
       camera.position.lerp(safe, 1 - Math.exp(-5.5 * dt));
@@ -1009,9 +1122,9 @@ function placePins() {
   host.hidden = !show;
   if (!show || !cadFleet) return;
 
-  const sig = state.robots.map((r) => `${r.id}:${r.short}`).join('|');
-  if (sig !== pinSignature) {
-    pinSignature = sig;
+  const pinKey = state.robots.map((r) => `${r.id}:${r.short}`).join('|');
+  if (pinKey !== renderedPins) {
+    renderedPins = pinKey;
     host.innerHTML = '';
     for (const r of state.robots) {
       const btn = document.createElement('button');
@@ -1169,8 +1282,8 @@ async function renderFrame(now: number) {
   if (shuttingDown) return;
   const elapsed = latestFrame ? now - latestFrame : 16.7;
   latestFrame = now;
-  fps = fps ? fps * 0.92 + (0.08 * 1000) / Math.max(1, elapsed) : 1000 / Math.max(1, elapsed);
-  const dt = Math.min(elapsed / 1000, 0.05);
+  // Discard long background pauses. A slow GPU can still advance the requested time in stable mechanics steps.
+  const dt = Math.min(elapsed / 1000, 0.5);
 
   try {
     if (fpvReadError) {
@@ -1180,32 +1293,64 @@ async function renderFrame(now: number) {
     }
     if (needsResize) {
       view.resize();
+      const viewport = $('viewport');
+      const overlap = inspectionDockOverlap();
+      if (overlap > 0) {
+        camera.setViewOffset(viewport.clientWidth, viewport.clientHeight, 0, overlap / 2, viewport.clientWidth, viewport.clientHeight);
+      } else if (camera.view?.enabled) {
+        camera.clearViewOffset();
+      }
       needsResize = false;
     }
-    if (!remoteLive && controller && (!simPaused || stepOnce)) {
-      const simDt = (stepOnce ? 1 / 30 : dt * timeScale);
+    let simDt = simPaused && !stepOnce ? 0 : (stepOnce ? 1 / 30 : dt * timeScale);
+    if (workerMode && controller) {
+      // Sample in simulation time even when WebGPU readback or the checkpoint is slower than real time.
+      simDt = Math.min(simDt, Math.max(0, nextSampleS - controller.sim_time_s));
+    }
+    if (controller && simDt > 1e-7) {
       stepOnce = false;
-      state = controller.step(simDt, {
-        collision_risk: wm?.collision_risk ?? 0.05,
+      const input = {
+        collision_risk: wm?.collision_risk ?? 0,
         steering_rad: wm?.steering_rad ?? 0,
         accel_mps2: wm?.accel_mps2 ?? 0,
-        speed_mps: wm?.speed_mps ?? 0.95,
-        source: wm?.model_source ?? 'badas-fpv-edge',
+        speed_mps: wm?.speed_mps ?? 0,
+        source: wm?.model_source ?? 'idle',
         frame_seq: wm?.frame_seq ?? 0,
-        latency_ms: wm?.latency_ms ?? 1,
-      });
-      stateTransport = 'Frankensim + BADAS + SE(3)';
+        latency_ms: wm?.latency_ms ?? 0,
+      };
+      const substeps = Math.ceil(simDt / (1 / 30));
+      for (let n = 0; n < substeps; n++) {
+        state = controller.step(simDt / substeps, input);
+        if (wm && applied?.frame_seq !== wm.frame_seq) {
+          applied = {robot_id: focal, generation: opticalStream.generation, frame_seq: wm.frame_seq,
+            received_tick: predictionReceivedTick, tick: controller.tick, source: wm.model_source};
+        }
+      }
+      stateTransport = 'Local SE(3) controller';
       receivedAt = now;
     }
 
     cadFleet?.sync(state.robots, focal, wm, showGuides, viewMode === 'eye');
-    kitchen.updateHazards(state, reducedMotion.matches ? 1 : dt * timeScale);
+    kitchen.updateHazards(state, simDt > 0 && reducedMotion.matches ? 1 : simDt);
     updateActiveCamera(dt);
     if (controls?.enabled) controls.update();
     await view.render();
+    sampleRenders++;
+    sampleWallMs += elapsed;
+    sampleSimS += simDt;
+    if (sampleWallMs >= 1000) {
+      fps = (1000 * sampleRenders) / sampleWallMs;
+      simRate = (1000 * sampleSimS) / sampleWallMs;
+      sampleRenders = 0;
+      sampleWallMs = 0;
+      sampleSimS = 0;
+    }
     finishPixelRequests();
     placePins();
-    if (!fpvReadPending && now >= nextFpv && cadFleet?.visuals.has(focal) && now - receivedAt < 2000) {
+    const sampleDue = workerMode && controller
+      ? controller.sim_time_s + 1e-7 >= nextSampleS
+      : now >= nextFpv;
+    if (!fpvReadPending && sampleDue && cadFleet?.visuals.has(focal)) {
       nextFpv = now + FPV_INTERVAL_MS;
       await captureOnboard(focal);
     }
@@ -1321,11 +1466,13 @@ $('hide-hud').addEventListener('click', () => {
   press($('hide-hud'), hideHud);
   text('hide-hud', hideHud ? 'Show HUD' : 'Hide HUD');
   $('pipeline-dock').hidden = hideHud;
+  needsResize = true;
   $('route-key').hidden = !showGuides || hideHud;
 });
 
 function stop() {
   shuttingDown = true;
+  clearTimeout(reconnectTimer);
   socket?.close();
   cancelAnimationFrame(animation);
   resizeWatch?.disconnect();
@@ -1341,12 +1488,16 @@ window.addEventListener('pagehide', (event) => {
 });
 
 async function start() {
-  connectExternalWs();
   kitchen = await loadKitchen();
   if (shuttingDown) return;
+  batchStaticMeshes(kitchen.model, kitchen.doors.map(({door}: {door: THREE.Object3D}) => door));
+  const props = kitchen.scene.getObjectByName('commissary_rich_props');
+  if (props) batchStaticMeshes(props);
   controller = new CommissaryFleetController(manifestFromKitchenFiles(kitchen.metadata, kitchen.manifest));
   state = controller.snapshot();
-  stateTransport = 'Frankensim + BADAS + SE(3)';
+  stateTransport = 'Local SE(3) controller';
+  clearFpv();
+  connectExternalWs();
   receivedAt = performance.now();
 
   const {width_m, depth_m} = kitchen.manifest.room_shell;
@@ -1355,19 +1506,34 @@ async function start() {
   for (const {node} of kitchen.waypoints) wpSelect.add(new Option(pretty(node), node));
   cadFleet = new KitchenCadFleet();
   kitchen.scene.add(cadFleet.group);
+  const requestedRobot = query.get('robot');
+  const requestedSpec = requestedRobot ? ARCHETYPE_LIST.find(spec => spec.id === requestedRobot) : undefined;
+  if (requestedSpec) {
+    const existing = state.robots.find(robot => robot.archetype_id === requestedSpec.id);
+    if (existing) await selectFocal(existing.id);
+    else await addRobot(requestedSpec.id);
+    archetypeSelect.value = requestedSpec.id;
+  } else if (requestedRobot) {
+    announce(`Unknown robot “${requestedRobot}”`);
+  }
   syncFleetRoster();
   showOverview();
-  text('stage-message', 'Preparing lighting and 18 CAD archetypes…');
+  text('stage-message', 'Preparing kitchen lighting and robot models…');
   view = await createKitchenRenderer($('viewport'), kitchen.scene, camera, rendererRequest);
   if (shuttingDown) {
     view.dispose();
     return;
   }
   configureView();
+  if (requestedSpec) {
+    cadFleet.sync(state.robots, focal, wm, showGuides, false);
+    enterFollowPreset('inspect');
+  }
   resizeWatch = new ResizeObserver(() => {
     needsResize = true;
   });
   resizeWatch.observe($('viewport'));
+  resizeWatch.observe($('pipeline-dock'));
   $('stage-message').hidden = true;
   animation = requestAnimationFrame(renderFrame);
 }

@@ -4,7 +4,7 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
   const path = "/kitchen/";
   const full = "Commissary Kitchen · FrankenRobotics";
   const description =
-    "Interactive 3D commercial commissary catering kitchen rendered with FrankenThreeD across all 18 FrankenRobotics archetypes, frankensim actuator/contact mechanics, live onboard eye camera into BADAS world model, and closed-loop SE(3) Lie-group control.";
+    "Select a robot in a FrankenThreeD commissary kitchen, look through its eye camera, and inspect contact forces and SE(3) control. The local demo connects the camera to the BADAS 3.0 checkpoint.";
 
   return `<!doctype html>
 <html lang="en">
@@ -220,6 +220,7 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
     .wm-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px 6px; margin-top: 5px; font: 9px/1.25 var(--mono); }
     .wm-stats span { color: var(--dim); display: block; }
     .wm-stats b { color: var(--ink); font-weight: 600; font-size: 10px; }
+    #wm-mode-detail { margin: 5px 0 0; color: var(--mint); font: 9px/1.4 var(--mono); }
 
     .telemetry-split { display: grid; grid-template-columns: 204px minmax(0, 1fr); gap: 10px; align-items: start; }
     .dual-canvas-row { display: grid; grid-template-columns: 112px 86px; gap: 6px; }
@@ -287,8 +288,9 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
           <a href="/plan/">Plan</a>
           <a href="/search/">Search</a>
           <a href="${escape(repo)}">GitHub</a>
+          <a href="${escape(repo)}/blob/main/web/README.md#run-the-kitchen-with-badas">Run with BADAS</a>
         </div>
-        <h1>Commissary Kitchen · BADAS → SE(3) → Frankensim</h1>
+        <h1>Commissary Kitchen</h1>
       </div>
     </div>
     <div class="status-track">
@@ -304,7 +306,7 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
         <p class="eyebrow" style="margin-top:6px">Click any robot in 3D to inspect</p>
       </section>
       <section>
-        <div class="section-title"><h2>All 18 landing-page bodies</h2><span class="eyebrow">Swap / Spawn</span></div>
+        <div class="section-title"><h2>Robot catalog</h2><span class="eyebrow">Swap / Spawn</span></div>
         <div class="catalog">
           <select id="archetype-select" aria-label="Choose robot archetype"></select>
           <div class="btn-row">
@@ -344,7 +346,7 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
       <div id="viewport"></div>
       <div class="stage-bar">
         <div class="view-info">
-          <strong>Kitchen floor · 18 CAD archetypes</strong>
+          <strong>Kitchen floor</strong>
           <p class="eyebrow mono" id="room-size">Commissary 3200</p>
         </div>
         <div class="view-controls">
@@ -362,16 +364,16 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
         </div>
       </div>
       <div class="overlay" id="route-key">
-        <span id="route-label">Eye frustum · BADAS 5-arc rollout · SE(3) twist · traction cone</span>
+        <span id="route-label">Camera · predicted paths · SE(3) twist · traction cone</span>
         <i style="color:#ff8f86">X</i><i style="color:#a6f3a8">Y</i><i style="color:#a9c9ff">Z</i>
       </div>
       <div class="overlay" id="fleet-pins"></div>
 
       <div class="pipeline-dock overlay" id="pipeline-dock">
-        <section class="card monitor" id="monitor" aria-label="Onboard camera feed into BADAS">
+        <section class="card monitor" id="monitor" aria-label="Selected robot’s onboard camera feed">
           <div class="card-head">
             <strong>1. Eye Camera</strong>
-            <button id="fpv-heatmap-toggle" type="button" aria-pressed="true">Attn</button>
+            <button id="fpv-heatmap-toggle" type="button" aria-pressed="true">Risk grid</button>
           </div>
           <div class="screen">
             <canvas id="fpv-canvas" width="256" height="256" aria-label="First-person camera from the focal robot"></canvas>
@@ -385,30 +387,31 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
           </div>
         </section>
 
-        <div class="pipe-link" aria-hidden="true" title="256x256 RGB tensor streamed into BADAS world model">
+        <div class="pipe-link" aria-hidden="true" title="Camera input, 256 × 256 RGB">
           <span class="pipe-tag">256² RGB</span>
           <span>━━➔</span>
         </div>
 
-        <section class="card wm-panel" id="wm-panel" aria-label="BADAS world model internal state">
+        <section class="card wm-panel" id="wm-panel" aria-labelledby="model-title">
           <div class="card-head">
-            <strong>2. BADAS World Model</strong>
+            <strong id="model-title">2. Camera model</strong>
             <span class="flow-tag" id="wm-ring-fill">Ring 0/16</span>
           </div>
           <div class="wm-grid">
             <div class="wm-box">
-              <span class="eyebrow">16×16 token risk</span>
-              <canvas id="wm-patch-canvas" width="128" height="128" aria-label="BADAS 16x16 spatial hazard activation grid"></canvas>
+              <span class="eyebrow" id="wm-feature-label">Image features</span>
+              <canvas id="wm-patch-canvas" width="128" height="128" aria-labelledby="wm-feature-label"></canvas>
             </div>
             <div class="wm-box">
-              <span class="eyebrow">5 rollout arcs</span>
-              <canvas id="wm-traj-canvas" width="128" height="128" aria-label="BADAS counterfactual rollout trajectories"></canvas>
+              <span class="eyebrow" id="wm-trajectory-label">Predicted paths</span>
+              <canvas id="wm-traj-canvas" width="128" height="128" aria-labelledby="wm-trajectory-label"></canvas>
             </div>
           </div>
+          <p id="wm-mode-detail" hidden></p>
           <canvas id="wm-spark-canvas" width="240" height="26" aria-label="Latent surprise Δz over time"></canvas>
           <div class="wm-stats">
-            <div><span>p(collision)</span><b id="wm-risk-pct">—</b></div>
-            <div><span>Steer Δδ</span><b id="wm-steer-bias">—</b></div>
+            <div><span>Model risk</span><b id="wm-risk-pct">—</b></div>
+            <div><span>Path heading</span><b id="wm-steer-bias">—</b></div>
             <div><span>Latent ||z||</span><b id="wm-latent-norm">—</b></div>
           </div>
         </section>
@@ -460,9 +463,12 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
               </div>
             </div>
           </div>
-          <div class="actuators-grid" id="actuator-bars"></div>
+          <div class="actuators-grid" id="actuator-bars" role="group" aria-label="Simulated actuator-group torques" title="Simulated torque by actuator group"></div>
           <div class="telemetry-footer">
+            <span>Solver <strong id="physics-engine">—</strong></span>
             <span>WM <strong id="world-model">—</strong></span>
+            <span>Applied <strong id="applied-frame">Baseline</strong></span>
+            <span>Lie target <strong id="target-shift">Baseline</strong></span>
             <span>Lat <strong id="latency">—</strong></span>
             <span>Chart <strong id="lie-chart">—</strong></span>
             <span>P <strong id="mech-power">—</strong></span>

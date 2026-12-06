@@ -1,30 +1,30 @@
 import { execFile, spawn } from 'node:child_process';
 import { constants } from 'node:fs';
 import { access, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
-import { endianness, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
 const runFile = promisify(execFile);
 const workerScript = fileURLToPath(new URL('../../scripts/workers/nexar_wm_worker.py', import.meta.url));
 const blake3Ref = fileURLToPath(new URL('../../tools/oracle/design_canon/blake3_ref.py', import.meta.url));
-const livePython = '/Users/jemanuel/projects/badas3/.venv/bin/python';
-const modelDir = '/Volumes/SANDISK_SSD/scratch/badas3-3.10.0';
+const livePython = process.env.BADAS3_PYTHON || fileURLToPath(new URL('../../../badas3/.venv/bin/python', import.meta.url));
+const modelDir = process.env.BADAS3_MODEL || '/Volumes/SANDISK_SSD/scratch/badas3-3.10.0';
 const schema = 'frob.wm.ipc/1';
 const ipcLimit = 1024 * 1024;
 const timeoutMs = 120_000;
-const windowSize = 16;
+export const windowSize = 16;
 export const frameSize = 256;
 const pixels = frameSize * frameSize;
 const rgbBytes = pixels * 3;
-const littleEndian = endianness() === 'LE';
-const floatBytes = Float32Array.BYTES_PER_ELEMENT;
+const latentGroupCount = 16;
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
 function makeNpyHeader() {
-  const dict = `{'descr': '<f4', 'fortran_order': False, 'shape': (${windowSize}, ${frameSize}, ${frameSize}, 3), }`;
+  // The checkpoint's video processor accepts native RGB bytes. Keeping that dtype
+  // also distinguishes near-black 0..1 byte values from normalized floats.
+  const dict = `{'descr': '|u1', 'fortran_order': False, 'shape': (${windowSize}, ${frameSize}, ${frameSize}, 3), }`;
   const padding = (64 - (10 + dict.length + 1) % 64) % 64;
   const header = Buffer.from(`\x93NUMPY\x01\x00\x00\x00${dict}${' '.repeat(padding)}\n`, 'latin1');
   header.writeUInt16LE(header.length - 10, 8);
@@ -32,20 +32,6 @@ function makeNpyHeader() {
 }
 
 const npyHeader = makeNpyHeader();
-
-function warmFrame(index) {
-  const frame = new Uint8Array(rgbBytes);
-  for (let y = 0; y < frameSize; y++) {
-    for (let x = 0; x < frameSize; x++) {
-      const offset = (y * frameSize + x) * 3;
-      const band = ((x + index * 3) >> 5) % 2;
-      frame[offset] = 52 + 14 * band + (y >> 1);
-      frame[offset + 1] = 65 + 12 * band + (y >> 2);
-      frame[offset + 2] = 74 + 10 * band + (y >> 2);
-    }
-  }
-  return frame;
-}
 
 async function chooseMode(requestedMode) {
   if (!['auto', 'synthetic', 'nexar-hf'].includes(requestedMode)) {
@@ -174,45 +160,80 @@ class WorkerClient {
   }
 }
 
-function latentSummary(npy, tap) {
-  if (npy.toString('latin1', 0, 8) !== '\x93NUMPY\x01\x00') {
+function readPooledChannels(npy, tap, previous) {
+  if (npy.length < 10 || npy.toString('latin1', 0, 8) !== '\x93NUMPY\x01\x00') {
     throw new Error('invalid latent .npy header');
   }
   const start = 10 + npy.readUInt16LE(8);
   const byteLength = npy.length - start;
-  if (byteLength <= 0 || byteLength % 8 || !npy.toString('ascii', 10, start).includes("'descr': '<f8'")) {
-    throw new Error('invalid latent .npy payload');
+  const header = npy.toString('ascii', 10, start);
+  const shape = /'shape':\s*\(1,\s*(\d+)\s*\)/.exec(header);
+  const count = Number(shape?.[1]);
+  if (!Number.isSafeInteger(count) || count < latentGroupCount || byteLength !== count * 8 || !header.includes("'descr': '<f8'")) {
+    throw new Error('expected one pooled float64 channel vector');
   }
-  const count = byteLength / 8;
+  if (previous && previous.length !== count) throw new Error('pooled channel count changed');
+  const channels = new Float64Array(count);
+  const bins = new Float64Array(latentGroupCount);
+  const binSizes = new Uint32Array(bins.length);
   let sum = 0;
   let sumSquares = 0;
+  let deltaSquares = 0;
   let min = Infinity;
   let max = -Infinity;
-  for (let offset = start; offset < npy.length; offset += 8) {
-    const value = npy.readDoubleLE(offset);
+  for (let i = 0; i < count; i++) {
+    const value = npy.readDoubleLE(start + 8 * i);
+    if (!Number.isFinite(value)) throw new Error('non-finite pooled activation');
+    channels[i] = value;
+    const bin = Math.floor(i * bins.length / count);
+    bins[bin] += value * value;
+    binSizes[bin]++;
+    if (previous) deltaSquares += (value - previous[i]) ** 2;
     sum += value;
     sumSquares += value * value;
     min = Math.min(min, value);
     max = Math.max(max, value);
   }
-  return { tap, count, mean: sum / count, rms: Math.sqrt(sumSquares / count), min, max };
+  return {
+    channels,
+    latent_summary: { tap, count, mean: sum / count, rms: Math.sqrt(sumSquares / count), min, max },
+    latent_norm: Math.sqrt(sumSquares),
+    latent_delta: Math.sqrt(deltaSquares),
+    latent_groups: Array.from(bins, (squareSum, bin) => Math.sqrt(squareSum / binSizes[bin])),
+  };
+}
+
+function validTrajectoryHeads({ trajectory_xy: modes, trajectory_mode_probs: probs, trajectory_best_mode: best }) {
+  return Array.isArray(modes) && modes.length === 6
+    && modes.every((path) => Array.isArray(path) && path.length === 64
+      && path.every((point) => Array.isArray(point) && point.length === 2 && point.every(Number.isFinite)))
+    && Array.isArray(probs) && probs.length === modes.length
+    && probs.every((p) => Number.isFinite(p) && p >= 0 && p <= 1)
+    && Math.abs(probs.reduce((sum, p) => sum + p, 0) - 1) < 1e-5
+    && Number.isInteger(best) && best >= 0 && best < modes.length;
 }
 
 export class BadasPipe {
-  #frames = Array.from({ length: windowSize }, (_, i) => warmFrame(i));
+  #frames = new Array(windowSize);
   #next = 0;
   #frameSeq = 0;
   #generation = 0;
+  #strideFrames;
+  #pendingWindow;
+  #wake;
+  #previous;
   #abort = new AbortController();
   #closing;
 
-  static async start(requestedMode = 'auto') {
+  static async start(requestedMode = 'auto', { strideFrames = 1 } = {}) {
+    if (!Number.isSafeInteger(strideFrames) || strideFrames < 1) throw new RangeError('strideFrames must be a positive integer');
     const mode = await chooseMode(requestedMode);
     const scratch = await mkdtemp(join(process.env.BIG_SCRATCH || tmpdir(), 'frob-kitchen-wm-'));
-    return new BadasPipe(mode, scratch);
+    return new BadasPipe(mode, scratch, strideFrames);
   }
 
-  constructor(mode, scratch) {
+  constructor(mode, scratch, strideFrames = 1) {
+    this.#strideFrames = strideFrames;
     this.mode = mode;
     this.scratch = scratch;
     this.latest = null;
@@ -227,23 +248,27 @@ export class BadasPipe {
       console.error(`[kitchen wm] ${this.error}`);
       this.worker.proc.kill();
     });
+    this.worker.proc.once('close', () => this.#wake?.());
   }
 
   resetFrames() {
-    this.#frames = Array.from({ length: windowSize }, (_, i) => warmFrame(i));
+    this.#frames.fill(undefined);
     this.#next = 0;
+    this.#frameSeq = 0;
     this.#generation++;
+    this.#pendingWindow = undefined;
+    this.#previous = undefined;
     this.latest = null;
   }
 
-  pushRgbFrame(rgb) {
+  pushRgbFrame(rgb, captureTimeS = performance.now() / 1000) {
     if (!(rgb instanceof Uint8Array) || rgb.length !== rgbBytes) {
       throw new TypeError('expected a 256×256 RGB Uint8Array');
     }
-    this.#pushFrame(Uint8Array.from(rgb));
+    this.#pushFrame(Uint8Array.from(rgb), captureTimeS);
   }
 
-  pushRgbaFrame(rgba) {
+  pushRgbaFrame(rgba, captureTimeS = performance.now() / 1000) {
     if (!(rgba instanceof Uint8Array || rgba instanceof Uint8ClampedArray) || rgba.length !== pixels * 4) {
       throw new TypeError('expected 256×256 RGBA bytes');
     }
@@ -253,24 +278,25 @@ export class BadasPipe {
       rgb[dst + 1] = rgba[src + 1];
       rgb[dst + 2] = rgba[src + 2];
     }
-    this.#pushFrame(rgb);
+    this.#pushFrame(rgb, captureTimeS);
   }
 
-  #pushFrame(rgb) {
+  #pushFrame(rgb, captureTimeS) {
+    if (!Number.isFinite(captureTimeS)) throw new RangeError('camera capture time must be finite seconds');
     this.#frames[this.#next] = rgb;
     this.#next = (this.#next + 1) % windowSize;
     this.#frameSeq++;
-  }
-
-  #encodeWindow() {
-    const npy = Buffer.allocUnsafe(npyHeader.length + windowSize * rgbBytes * floatBytes);
-    npyHeader.copy(npy);
-    const values = new Float32Array(npy.buffer, npy.byteOffset + npyHeader.length, windowSize * rgbBytes);
-    for (let i = 0; i < windowSize; i++) {
-      values.set(this.#frames[(this.#next + i) % windowSize], i * rgbBytes);
-    }
-    if (!littleEndian) npy.subarray(npyHeader.length).swap32();
-    return npy;
+    if (this.#frameSeq < windowSize || (this.#frameSeq - windowSize) % this.#strideFrames !== 0) return;
+    // Keep at most one waiting clip. References stay valid when later RGB frames
+    // replace their ring slots while the worker finishes an older prediction.
+    this.#pendingWindow = {
+      frames: this.#frames.slice(this.#next).concat(this.#frames.slice(0, this.#next)),
+      frameSeq: this.#frameSeq,
+      generation: this.#generation,
+      captureTimeS,
+    };
+    this.#wake?.();
+    this.#wake = undefined;
   }
 
   async #infer() {
@@ -278,64 +304,67 @@ export class BadasPipe {
     const { description } = await this.worker.request('describe', 'kitchen-describe');
     const live = this.mode === 'nexar-hf';
     if (live && (description?.model_type !== 'badas3' || description.input?.num_frames !== windowSize
-        || description.input.width !== frameSize || description.input.height !== frameSize)) {
-      throw new Error('checkpoint must accept 16 BADAS 3.0 frames at 256×256');
+        || description.input.width !== frameSize || description.input.height !== frameSize
+        || description.input.fps_num !== 8 || description.input.fps_den !== 1)) {
+      throw new Error('checkpoint must accept 16 BADAS 3.0 frames at 256×256 and 8 Hz');
     }
     const tap = live ? 'pool' : 'kitchen-summary';
     const id = 'kitchen-infer';
     const clipName = 'frames.npy';
     const clipPath = join(this.scratch, clipName);
     const latentPath = join(this.scratch, `${id}.${tap}.npy`);
-    let digest;
-    let encodedGeneration;
-    let encodedSeq;
-    let previousStarted;
-
     while (!signal.aborted) {
-      const started = performance.now();
-      const generation = this.#generation;
-      const frameSeq = this.#frameSeq;
-      // Snapshot the latest window once. New FPV frames can arrive while the worker runs.
-      if (generation !== encodedGeneration || frameSeq !== encodedSeq) {
-        await writeFile(clipPath, this.#encodeWindow(), { signal });
-        digest = await digestClip(clipPath, signal);
-        encodedGeneration = generation;
-        encodedSeq = frameSeq;
+      if (this.worker.error) throw this.worker.error;
+      if (!this.#pendingWindow) {
+        await new Promise((resolve) => { this.#wake = resolve; });
+        continue;
       }
+      const { frames, frameSeq, generation, captureTimeS } = this.#pendingWindow;
+      this.#pendingWindow = undefined;
+      const started = performance.now();
+      await writeFile(clipPath, Buffer.concat([npyHeader, ...frames]), { signal });
+      const digest = await digestClip(clipPath, signal);
       signal.throwIfAborted();
+      if (generation !== this.#generation) continue;
       const reply = await this.worker.request('infer', id, {
         inputs: [{ name: clipName, blake3: digest }],
         params: { seed: 42, tap_layers: [tap], pool_tokens: true },
         output_quota_bytes: 1024 * 1024,
       });
-      const latent = latentSummary(await readFile(latentPath), tap);
+      const npy = await readFile(latentPath);
       await rm(latentPath);
+      if (generation !== this.#generation || signal.aborted) continue;
       if (reply.model_mode !== (live ? 'badas3' : 'synthetic')
           || !Number.isFinite(reply.collision_risk) || !Number.isFinite(reply.speed_mps)) {
         throw new Error('world-model result has an unexpected model or non-finite risk or speed');
       }
-      this.inferenceCount++;
-      if (generation === this.#generation) {
-        const point = reply.trajectory_best_xy?.[12];
-        const steering = point?.[0] > 0 ? clamp(Math.atan2(point[1], point[0]), -0.45, 0.45) : 0;
-        const previous = this.latest;
-        const elapsed = (started - previousStarted) / 1000;
-        // BADAS reports a speed head but has no acceleration head.
-        const accel = live && previous && elapsed > 0 ? (reply.speed_mps - previous.speed_mps) / elapsed : 0;
-        previousStarted = started;
-        this.latest = {
-          collision_risk: reply.collision_risk,
-          steering_rad: steering,
-          accel_mps2: accel,
-          speed_mps: reply.speed_mps,
-          latent_summary: latent,
-          latency_ms: performance.now() - started,
-          inference_count: this.inferenceCount,
-          model_source: live ? 'badas3-mps' : 'synthetic',
-          frame_seq: frameSeq,
-        };
+      if (live && (!Number.isFinite(reply.risk_logit) || !validTrajectoryHeads(reply))) {
+        throw new Error('invalid BADAS3 risk logit or trajectory heads');
       }
-      await delay(Math.max(0, 125 - (performance.now() - started)), undefined, { signal });
+      const { channels, ...latent } = readPooledChannels(npy, tap, this.#previous?.channels);
+      const point = live ? reply.trajectory_xy[reply.trajectory_best_mode][12] : null;
+      const steering = point?.[0] > 0 ? clamp(Math.atan2(point[1], point[0]), -0.45, 0.45) : 0;
+      const elapsed = this.#previous ? captureTimeS - this.#previous.captureTimeS : 0;
+      // Acceleration is derived from successive observed speeds at the camera times.
+      const accel = live && elapsed > 0 ? (reply.speed_mps - this.#previous.speed) / elapsed : 0;
+      this.#previous = { channels, captureTimeS, speed: reply.speed_mps };
+      this.inferenceCount++;
+      this.latest = {
+        collision_risk: reply.collision_risk,
+        risk_logit: live ? reply.risk_logit : null,
+        steering_rad: steering,
+        accel_mps2: accel,
+        speed_mps: reply.speed_mps,
+        trajectory_xy: live ? reply.trajectory_xy : [],
+        trajectory_mode_probs: live ? reply.trajectory_mode_probs : [],
+        trajectory_best_mode: live ? reply.trajectory_best_mode : null,
+        ...latent,
+        latency_ms: performance.now() - started,
+        inference_count: this.inferenceCount,
+        model_source: live ? 'badas3-mps' : 'synthetic',
+        frame_seq: frameSeq,
+        capture_time_s: captureTimeS,
+      };
     }
   }
 
@@ -346,6 +375,7 @@ export class BadasPipe {
 
   async #stop() {
     this.#abort.abort();
+    this.#wake?.();
     await Promise.all([this.worker.close(), this.loop]);
     process.removeListener('exit', this.killOnExit);
     await rm(this.scratch, { recursive: true, force: true });

@@ -2,7 +2,7 @@
 set -euo pipefail
 
 usage() {
-  printf '%s\n' 'Usage: run_demo.sh [--port N] [--wm-mode auto|nexar-hf|synthetic] [--bridge-bin PATH] [--no-open]'
+  printf '%s\n' 'Usage: run_demo.sh [--port N] [--wm-mode auto|nexar-hf|synthetic] [--bridge-bin PATH | --web-kitchen [--site-root PATH] [--robot ID]] [--no-open]'
 }
 
 demo_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -11,11 +11,14 @@ envelope="$repo_root/scripts/lib/envelope.sh"
 port=18795
 wm_mode=auto
 bridge_bin=''
+web_kitchen=false
+site_root=''
+robot=''
 open_browser=true
 
 while (( $# > 0 )); do
   case "$1" in
-    --port|--wm-mode|--bridge-bin)
+    --port|--wm-mode|--bridge-bin|--site-root|--robot)
       if (( $# < 2 )) || [[ -z $2 || $2 == --* ]]; then
         printf '%s needs a value\n' "$1" >&2
         exit 2
@@ -24,9 +27,12 @@ while (( $# > 0 )); do
         --port) port=$2 ;;
         --wm-mode) wm_mode=$2 ;;
         --bridge-bin) bridge_bin=$2 ;;
+        --site-root) site_root=$2 ;;
+        --robot) robot=$2 ;;
       esac
       shift 2
       ;;
+    --web-kitchen) web_kitchen=true; shift ;;
     --no-open) open_browser=false; shift ;;
     -h|--help) usage; exit 0 ;;
     *) printf 'Unknown option %s\n' "$1" >&2; usage >&2; exit 2 ;;
@@ -45,6 +51,26 @@ case "$wm_mode" in
   auto|nexar-hf|synthetic) ;;
   *) printf '%s\n' '--wm-mode must be auto, nexar-hf, or synthetic' >&2; exit 2 ;;
 esac
+
+args=(--port "$port" --wm-mode "$wm_mode")
+if [[ $open_browser == true ]]; then
+  args+=(--open)
+fi
+if [[ $web_kitchen == true ]]; then
+  args+=(--web-kitchen)
+  if [[ -n $site_root ]]; then args+=(--site-root "$site_root"); fi
+  if [[ -n $robot ]]; then args+=(--robot "$robot"); fi
+  "$envelope" disk-preflight "${BIG_SCRATCH:-${TMPDIR:-/tmp}}" 0.1
+  exec "$envelope" run --class E0 --wall-s 3600 -- node "$demo_dir/server.mjs" "${args[@]}"
+fi
+if [[ -n $site_root ]]; then
+  printf '%s\n' '--site-root requires --web-kitchen' >&2
+  exit 2
+fi
+if [[ -n $robot ]]; then
+  printf '%s\n' '--robot requires --web-kitchen' >&2
+  exit 2
+fi
 
 if [[ -z $bridge_bin ]]; then
   target_dir=$("$envelope" target-dir frob-kitchen-bridge)
@@ -102,8 +128,4 @@ if [[ -z $bridge_bin ]]; then
 fi
 node "$demo_dir/server.mjs" --check-bridge-bin "$bridge_bin"
 
-args=(--port "$port" --wm-mode "$wm_mode" --bridge-bin "$bridge_bin")
-if [[ $open_browser == true ]]; then
-  args+=(--open)
-fi
-exec "$envelope" run --class E0 --wall-s 3600 -- node "$demo_dir/server.mjs" "${args[@]}"
+exec "$envelope" run --class E0 --wall-s 3600 -- node "$demo_dir/server.mjs" "${args[@]}" --bridge-bin "$bridge_bin"

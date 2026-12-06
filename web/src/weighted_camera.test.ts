@@ -1,0 +1,60 @@
+import {expect, test} from 'bun:test';
+import {WeightedCamera} from './kitchen/weighted_camera';
+
+function clip(camera: WeightedCamera, robot: string) {
+  const focus = camera.focus(robot);
+  for (let i = 1; i <= 16; i++) expect(camera.frame('rgb').frame_seq).toBe(i);
+  const points = Array.from({length: 64}, (_, i) => [i / 10, i / 20]);
+  return {type: 'prediction', robot_id: robot, generation: focus.generation, prediction: {
+    frame_seq: 16, capture_time_s: 15/8, model_source: 'badas3-mps', collision_risk: 0.1, risk_logit: -2.2,
+    speed_mps: 1, accel_mps2: 0, steering_rad: 0.3, latency_ms: 120, latent_norm: 3.3, latent_delta: 0,
+    latent_groups: Array(16).fill(0.4), latent_summary: {tap: 'pool', count: 1408},
+    trajectory_best_mode: 5, trajectory_xy: Array.from({length: 6}, () => points),
+    trajectory_mode_probs: [0.1, 0.1, 0.1, 0.1, 0.1, 0.5],
+  }};
+}
+
+test('streaming continues during inference and older windows cannot replace current control', () => {
+  const camera = new WeightedCamera();
+  const previous = clip(camera, 'humanoid-01');
+  const current = clip(camera, 'humanoid-01');
+  expect(camera.waiting).toBe(true);
+  expect(camera.frame('rgb').frame_seq).toBe(17);
+  expect(camera.accept(previous, 'nexar-hf')).toBeNull();
+  expect(camera.accept({...current, robot_id: 'other'}, 'nexar-hf')).toBeNull();
+  expect(camera.accept({...current, prediction: {...current.prediction, frame_seq: 15}}, 'nexar-hf')).toBeNull();
+  expect(camera.latest).toBeNull();
+  const result = camera.accept(current, 'nexar-hf')!;
+  expect(result.candidate_trajectories.filter(arc => arc.chosen).map(arc => arc.id)).toEqual(['mode_5']);
+  expect(result.mode_probabilities).toEqual(current.prediction.trajectory_mode_probs);
+  expect(result.patch_risk_16x16).toEqual([]);
+  expect(result.latent_channels).toBe(1408);
+  expect(camera.waiting).toBe(false);
+  expect(camera.accept(current, 'nexar-hf')).toBeNull();
+  for (let i = 18; i <= 64; i++) expect(camera.frame('rgb').frame_seq).toBe(i);
+  const newer = {...current, prediction: {...current.prediction, frame_seq: 48, capture_time_s: 47 / 8}};
+  expect(camera.accept(newer, 'nexar-hf')?.frame_seq).toBe(48);
+  expect(camera.waiting).toBe(true);
+  expect(camera.accept({...newer, prediction: {...newer.prediction, frame_seq: 32, capture_time_s: 31/8}}, 'nexar-hf')).toBeNull();
+  expect(camera.accept({...newer, prediction: {...newer.prediction, frame_seq: 80, capture_time_s: 79/8}}, 'nexar-hf')).toBeNull();
+  camera.focus('another-robot');
+  expect(camera.sent).toBe(0);
+  expect(camera.latest).toBeNull();
+});
+
+test('checkpoint identity, measured channels and multi-mode geometry are validated together', () => {
+  const camera = new WeightedCamera();
+  const packet = clip(camera, 'robot');
+  for (const change of [
+    {model_source: 'synthetic'}, {capture_time_s: 2}, {latent_norm: NaN}, {latent_summary: {tap: 'pool', count: 16}},
+    {trajectory_best_mode: 6}, {trajectory_mode_probs: Array(6).fill(0.9)}, {trajectory_xy: [[[0, 1]]]},
+  ]) {
+    expect(() => camera.accept({...packet, prediction: {...packet.prediction, ...change}}, 'nexar-hf')).toThrow();
+    expect(camera.latest).toBeNull();
+  }
+  const synthetic = camera.accept({...packet, prediction: {...packet.prediction,
+    model_source: 'synthetic', trajectory_xy: [], risk_logit: null, latent_summary: {tap: 'kitchen-summary', count: 64},
+  }}, 'synthetic')!;
+  expect(synthetic.model_source).toBe('synthetic');
+  expect(synthetic.candidate_trajectories).toEqual([]);
+});

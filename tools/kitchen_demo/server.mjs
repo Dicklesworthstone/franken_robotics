@@ -7,7 +7,7 @@ import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { BadasPipe, frameSize } from './badas_pipe.mjs';
+import { BadasPipe, frameSize, windowSize } from './badas_pipe.mjs';
 
 const demoDir = fileURLToPath(new URL('.', import.meta.url));
 const repo = resolve(demoDir, '../..');
@@ -39,6 +39,7 @@ const mime = new Map([
   ['.jpeg', 'image/jpeg'],
   ['.webp', 'image/webp'],
   ['.svg', 'image/svg+xml'],
+  ['.woff2', 'font/woff2'],
 ]);
 const defaultRobot = 'ackermann-tug-01';
 const robots = new Set([defaultRobot, 'omni-courier-01', 'quadruped-spot-01', 'mobile-manip-01']);
@@ -46,6 +47,7 @@ const hazards = new Set(['speedrack_aisle', 'combi_door', 'walkin_door']);
 const maxMessage = 384 * 1024;
 const utf8 = new TextDecoder('utf-8', { fatal: true });
 const dt = 1 / 30;
+const weightedKitchenPath = '/kitchen/?wm_ws=/ws';
 const inspectFile = promisify(execFile);
 
 class RequestError extends Error {
@@ -279,9 +281,8 @@ async function readJson(request) {
 
 function decodeFrame(packet) {
   const { width, height, rgb_base64: rgb, rgba_base64: rgba } = packet;
-  if (!robots.has(packet.robot_id) || width !== frameSize || height !== frameSize
-      || (rgb === undefined) === (rgba === undefined)) {
-    throw new RequestError(400, 'expected one 256×256 RGB or RGBA frame and a kitchen robot_id');
+  if (width !== frameSize || height !== frameSize || (rgb === undefined) === (rgba === undefined)) {
+    throw new RequestError(400, 'expected one 256×256 RGB or RGBA frame');
   }
   const encoded = rgb ?? rgba;
   const bytes = frameSize * frameSize * (rgb === undefined ? 4 : 3);
@@ -295,17 +296,77 @@ function decodeFrame(packet) {
   return decoded;
 }
 
+function sendPacket(socket, packet) {
+  if (!socket.writable || socket.writableEnded) return;
+  if (socket.writableLength > maxMessage) {
+    socket.destroy();
+    return;
+  }
+  socket.write(frame(1, Buffer.from(JSON.stringify(packet))));
+}
+
+// One socket owns the one pipe. Each focus, even a re-selection of the same robot,
+// starts a fresh camera window. The worker discards outstanding jobs across resets.
+function openCameraStream(socket, wm) {
+  let robotId;
+  let generation = 0;
+  let acceptedSeq = 0;
+  let publishedSeq = 0;
+  let reportedError = false;
+
+  function receive(packet) {
+    if (wm.error) throw new Error(wm.error);
+    if (packet.type === 'focus') {
+      if (typeof packet.robot_id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$/.test(packet.robot_id)
+          || !Number.isSafeInteger(packet.generation) || packet.generation <= generation) {
+        throw new RequestError(400, 'focus requires a robot ID and a newer positive integer generation');
+      }
+      wm.resetFrames();
+      robotId = packet.robot_id;
+      generation = packet.generation;
+      acceptedSeq = publishedSeq = 0;
+      return;
+    }
+    if (packet.type !== 'fpv') throw new RequestError(400, 'expected a focus or fpv message');
+    if (!robotId || packet.robot_id !== robotId || packet.generation !== generation) {
+      throw new RequestError(409, 'frame does not belong to the current camera generation');
+    }
+    if (!Number.isSafeInteger(packet.frame_seq) || packet.frame_seq !== acceptedSeq + 1) {
+      throw new RequestError(409, 'expected the next consecutive camera frame');
+    }
+    if (typeof packet.rgb_base64 !== 'string') throw new RequestError(400, 'camera frames must be RGB');
+    wm.pushRgbFrame(decodeFrame(packet), (packet.frame_seq - 1) / 8);
+    acceptedSeq++;
+  }
+
+  function publish() {
+    if (wm.error) {
+      if (!reportedError) sendPacket(socket, { type: 'error', error: wm.error });
+      reportedError = true;
+      return;
+    }
+    const prediction = wm.latest;
+    // Capture and physics continue while inference runs. The pipe keeps its newest
+    // complete pending clip and may skip an older one if inference falls behind.
+    if (!prediction || prediction.frame_seq <= publishedSeq || prediction.frame_seq > acceptedSeq) return;
+    sendPacket(socket, { type: 'prediction', robot_id: robotId, generation, prediction });
+    publishedSeq = prediction.frame_seq;
+  }
+
+  return { receive, publish };
+}
+
 function under(root, path) {
   const leaf = relative(root, path);
   return leaf && leaf !== '..' && !leaf.startsWith(`..${sep}`) && !isAbsolute(leaf);
 }
 
-async function serveFile(response, method, path) {
-  const urlPath = path === '/' ? '/viewer/index.html' : path;
-  const mount = [...mounts].find(([prefix]) => urlPath.startsWith(prefix));
+async function serveFile(response, method, path, siteRoot) {
+  const urlPath = !siteRoot && path === '/' ? '/viewer/index.html' : path;
+  const mount = siteRoot ? ['/', siteRoot] : [...mounts].find(([prefix]) => urlPath.startsWith(prefix));
   if (!mount) throw new RequestError(404, 'file not found');
   const [prefix, root] = mount;
-  const target = resolve(root, urlPath.slice(prefix.length));
+  const target = resolve(root, urlPath.slice(prefix.length), urlPath.endsWith('/') ? 'index.html' : '');
   if (!under(root, target)) throw new RequestError(404, 'file not found');
 
   let canonicalFile;
@@ -358,6 +419,10 @@ function parseArgs(argv) {
       options.openBrowser = true;
       continue;
     }
+    if (key === '--web-kitchen') {
+      options.webKitchen = true;
+      continue;
+    }
     const value = argv[++i];
     if (!value || value.startsWith('--')) throw new Error(`missing value for ${key}`);
     switch (key) {
@@ -371,9 +436,16 @@ function parseArgs(argv) {
         break;
       case '--bridge-bin': options.bridgeBin = resolve(value); break;
       case '--check-bridge-bin': options.checkBridgeBin = resolve(value); break;
+      case '--site-root': options.siteRoot = resolve(value); break;
+      case '--robot':
+        if (!/^[a-z][a-z0-9-]*$/.test(value)) throw new Error('invalid robot id');
+        options.robot = value;
+        break;
       default: throw new Error(`unknown option ${key}`);
     }
   }
+  if (options.siteRoot && !options.webKitchen) throw new Error('--site-root requires --web-kitchen');
+  if (options.robot && !options.webKitchen) throw new Error('--robot requires --web-kitchen');
   return options;
 }
 
@@ -460,10 +532,17 @@ async function findBridge(explicitPath) {
   throw new Error(`${errors.join('\n')}. Build it with run_demo.sh or pass --bridge-bin.`);
 }
 
-async function run({ port, mode, bridgeBin, openBrowser }) {
-  const bin = await findBridge(bridgeBin);
-  const wm = await BadasPipe.start(mode);
-  const bridge = new Bridge(bin);
+async function run({ port, mode, bridgeBin, openBrowser, webKitchen, robot, siteRoot = resolve(repo, 'web/out') }) {
+  if (webKitchen) {
+    const entry = join(siteRoot, 'kitchen/index.html');
+    if (!(await stat(entry).catch(() => null))?.isFile()) {
+      throw new Error(`missing built kitchen at ${entry}; run bun run build in web/ or supply --site-root`);
+    }
+  }
+  const bin = webKitchen ? undefined : await findBridge(bridgeBin);
+  const wm = webKitchen ? await BadasPipe.start(mode, { strideFrames: windowSize }) : await BadasPipe.start(mode);
+  const bridge = bin ? new Bridge(bin) : undefined;
+  let cameraStream;
   const clients = new Map();
   let latest;
   let focalRobot = defaultRobot;
@@ -473,6 +552,7 @@ async function run({ port, mode, bridgeBin, openBrowser }) {
   let stopping = false;
 
   function submitFpv(packet) {
+    if (!robots.has(packet.robot_id)) throw new RequestError(400, 'expected a kitchen robot_id');
     const decoded = decodeFrame(packet);
     if (packet.robot_id !== focalRobot) return { ok: true, accepted: false };
     if (packet.rgb_base64 === undefined) wm.pushRgbaFrame(decoded);
@@ -567,6 +647,28 @@ async function run({ port, mode, bridgeBin, openBrowser }) {
   async function handleHttp(request, response) {
     const path = readPath(request);
     const { method } = request;
+    if (webKitchen) {
+      if (!sameOrigin(request)) throw new RequestError(403, 'request origin must match the kitchen server');
+      if (method !== 'GET' && method !== 'HEAD') throw new RequestError(405, 'method not allowed');
+      if (path === '/api/health') {
+        return sendJson(response, wm.error ? 503 : 200, {
+          ok: !wm.error, wm_mode: wm.mode, wm_inferences: wm.inferenceCount, ws_clients: clients.size,
+          wm_error: wm.error ?? null,
+        });
+      }
+      if (path === '/kitchen' || path === '/kitchen/') {
+        const url = new URL(request.url, 'http://localhost');
+        if (path !== '/kitchen/' || !url.searchParams.has('wm_ws')) {
+          let location = weightedKitchenPath;
+          if (url.searchParams.size) {
+            if (!url.searchParams.has('wm_ws')) url.searchParams.set('wm_ws', '/ws');
+            location = `/kitchen/?${url.searchParams}`;
+          }
+          return response.writeHead(302, { Location: location, 'Cache-Control': 'no-store' }).end();
+        }
+      }
+      return serveFile(response, method, path, siteRoot);
+    }
     if (method === 'GET' && path === '/api/health') {
       const ok = Boolean(latest && bridge.alive && !wm.error);
       return sendJson(response, ok ? 200 : 503, {
@@ -618,24 +720,40 @@ async function run({ port, mode, bridgeBin, openBrowser }) {
     const accept = createHash('sha1').update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
     socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
     socket.setNoDelay(true);
-    socket.on('close', () => clients.delete(socket));
+    if (webKitchen && cameraStream) {
+      sendPacket(socket, { type: 'error', error: 'another tab owns the kitchen camera stream' });
+      return acceptWebSocket(socket, Buffer.alloc(0), () => {})(1013);
+    }
+    const stream = webKitchen ? openCameraStream(socket, wm) : undefined;
+    if (stream) {
+      cameraStream = stream;
+      sendPacket(socket, { type: 'ready', mode: wm.mode });
+    }
+    socket.on('close', () => {
+      clients.delete(socket);
+      if (stream && cameraStream === stream) {
+        cameraStream = undefined;
+        wm.resetFrames();
+      }
+    });
     const close = acceptWebSocket(socket, head, async (message) => {
       try {
         const packet = parseJson(message);
-        if (packet.type === 'fpv') submitFpv(packet);
+        if (stream) stream.receive(packet);
+        else if (packet.type === 'fpv') submitFpv(packet);
         else if (packet.type === 'cmd') {
           const result = await command(packet.payload);
           if (socket.writable) socket.write(frame(1, Buffer.from(JSON.stringify({ type: 'ack', ...result }))));
         } else throw new RequestError(400, 'unknown WebSocket message type');
       } catch (error) {
-        if (socket.writable) socket.write(frame(1, Buffer.from(JSON.stringify({ type: 'error', error: error.message }))));
+        sendPacket(socket, { type: 'error', error: error.message });
       }
     });
     clients.set(socket, close);
     if (latest && socket.writable) socket.write(stateFrame());
   });
 
-  const timer = setInterval(tick, dt * 1000);
+  const timer = setInterval(webKitchen ? () => cameraStream?.publish() : tick, dt * 1000);
   const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'];
   const stop = async () => {
     if (stopping) return;
@@ -645,7 +763,7 @@ async function run({ port, mode, bridgeBin, openBrowser }) {
     const closed = new Promise((done) => server.close(done));
     server.closeAllConnections();
     for (const close of clients.values()) close(1001);
-    await Promise.all([closed, bridge.close(), wm.close()]);
+    await Promise.all([closed, bridge?.close(), wm.close()]);
   };
   const onSignal = () => stop().catch(reportError);
   for (const signal of signals) process.on(signal, onSignal);
@@ -656,7 +774,8 @@ async function run({ port, mode, bridgeBin, openBrowser }) {
       server.listen(port, '127.0.0.1', onListen);
     });
     if (server.listening) {
-      const url = `http://127.0.0.1:${server.address().port}/`;
+      const entry = webKitchen ? weightedKitchenPath + (robot ? `&robot=${encodeURIComponent(robot)}` : '') : '/';
+      const url = `http://127.0.0.1:${server.address().port}${entry}`;
       console.log(`Kitchen demo listening at ${url} (${wm.mode})`);
       if (openBrowser) {
         const opener = spawn(process.platform === 'darwin' ? 'open' : 'xdg-open', [url], { stdio: 'ignore' });
@@ -679,7 +798,7 @@ try {
   const options = parseArgs(process.argv.slice(2));
   if (options?.checkBridgeBin) await checkBridgeBinary(options.checkBridgeBin);
   else if (options) await run(options);
-  else console.log('Usage: node server.mjs [--port N] [--wm-mode auto|nexar-hf|synthetic] [--bridge-bin PATH]');
+  else console.log('Usage: node server.mjs [--port N] [--wm-mode auto|nexar-hf|synthetic] [--bridge-bin PATH | --web-kitchen [--site-root PATH] [--robot ID]] [--open]');
 } catch (error) {
   reportError(error);
 }

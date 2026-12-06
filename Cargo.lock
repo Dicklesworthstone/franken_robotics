@@ -785,6 +785,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "frob-lemma"
+version = "0.0.1"
+dependencies = [
+ "frob-core",
+]
+
+[[package]]
 name = "frob-lie"
 version = "0.0.1"
 dependencies = [

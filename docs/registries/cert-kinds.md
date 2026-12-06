@@ -2,7 +2,7 @@
 
 - **Registry version:** `frob.cert.kinds/1`
 - **Registered proof kinds:** `28`
-- **Enabled checkers in this build:** `5`
+- **Enabled checkers in this build:** `6`
 - **Determinism class:** `D0`
 - **Authority:** Generated directly from `crates/frob-cert/src/kinds/registry.rs` (`cargo run -p frob-cert --example kind_registry -- --doc`). Do not edit by hand.
 
@@ -12,7 +12,7 @@
 |---|---:|---|---|---|---|---|---|---|
 | `poly-identity` | 1 | Certified | S | kernel, analysis | `enabled` | BD-027 | - | Normal-form equality of two polynomial expressions over Q |
 | `rational-ldlt` | 1 | Certified | S | kernel, analysis | `enabled` | BD-027 | - | Exact LDL^T with positive pivots |
-| `interval-box` | 1 | Certified | F | mission | `not-implemented` | BD-132 | - | Outward-rounded enclosure of a constraint over a box (split set at most six parameters) |
+| `interval-box` | 1 | Certified | F | mission | `enabled` | BD-132 | - | Outward-rounded enclosure of a constraint over a box (split set at most six parameters) |
 | `interval-root` | 1 | Certified | F | kernel, analysis | `not-implemented` | N12-16 | - | Existence and uniqueness of a root in a box |
 | `taylor-box` | 1 | Certified | F | mission | `not-implemented` | N12-16 | - | The enclosure of a constraint over a box by a Taylor model: remainder bound and range |
 | `sos-gram` | 1 | Certified | F | mission | `not-implemented` | N12-16 | - | Nonnegativity of a polynomial on a box: exact polynomial identity of a rational Gram matrix and multipliers, and PSD by LDL^T over Q |
@@ -111,7 +111,7 @@ Every rejection names a `RuleId` from this closed catalogue (`<area>.<rule>`).
 | `flags.true` | `flags` | FROB-REF-833 |
 | `poly-identity.check-failed` | `poly-identity` | - |
 | `rational-ldlt.check-failed` | `rational-ldlt` | - |
-| `interval-box.check-failed` | `interval-box` | - |
+| `interval-box.check-failed` | `interval-box` | FROB-REF-829 |
 | `interval-root.check-failed` | `interval-root` | - |
 | `taylor-box.check-failed` | `taylor-box` | - |
 | `sos-gram.check-failed` | `sos-gram` | - |

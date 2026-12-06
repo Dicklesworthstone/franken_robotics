@@ -397,6 +397,7 @@ impl RuleId {
             | Self::FieldUnitsMismatch
             | Self::FieldFrameMismatch
             | Self::FieldPortOrder
+            | Self::IntervalBoxCheckFailed
             | Self::LpFarkasCheckFailed
             | Self::LpFarkasBoundsQuery
             | Self::LpFarkasSeparation

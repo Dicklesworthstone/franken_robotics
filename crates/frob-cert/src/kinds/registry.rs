@@ -440,7 +440,7 @@ pub const REGISTRY: &[KindRow] = &[
         recomputes: "Outward-rounded enclosure of a constraint over a box (split set at most six parameters)",
         requires_side_conditions: &[],
         payload_schema: "frob.cert.payload.interval-box/1",
-        status: KindStatus::NotImplemented,
+        status: KindStatus::Enabled,
     },
     KindRow {
         name: "interval-root",
@@ -936,6 +936,9 @@ fn dispatch_in_table(
         }
         KindStatus::Enabled if row.name == "rational-ldlt" && row.version == 1 => {
             Ok(&super::rational_ldlt::CHECKER)
+        }
+        KindStatus::Enabled if row.name == "interval-box" && row.version == 1 => {
+            Ok(&super::interval_box::CHECKER)
         }
         KindStatus::Enabled if row.name == "lp-farkas" && row.version == 1 => {
             Ok(&super::lp_farkas::CHECKER)

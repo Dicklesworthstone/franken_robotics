@@ -9,12 +9,12 @@ use std::fmt;
 
 use crate::blake3;
 use crate::json::{JsonValue, parse_canonical, parse_non_canonical, serialize_canonical};
-use crate::kinds::lp_farkas_interval;
 use crate::kinds::registry::{
     CheckVerdict, Class, KindRow, KindStatus, Scope, check_class_cap, dispatch, lookup,
     lookup_version, scope_for_claim_kind,
 };
 use crate::kinds::rules::RuleId;
+use crate::kinds::{interval_box, lp_farkas_interval};
 use crate::limits::{COMPILED_LIMITS, Limits};
 use crate::rational::Rational;
 
@@ -233,6 +233,8 @@ pub struct BundleProof {
     pub kind: String,
     pub version: u32,
     pub primitive_equations: Vec<String>,
+    /// Actual primitive expression DAG, when the proof profile admits one.
+    pub equations_dag: Option<JsonValue>,
     pub payload: JsonValue,
     pub side_conditions: Vec<JsonValue>,
     pub required_side_conditions: Vec<String>,
@@ -581,12 +583,13 @@ pub fn validate_bundle_value(
         }
     }
 
-    // A present, unrecognized LP schema must not fall back to legacy numeric
+// A present, unrecognized bounded schema must not fall back to legacy numeric
     // readers. Schemaless historical format fixtures retain their R5 ordering.
     if let Some(proof) = val.get("proof") {
         let expected = match proof.get("kind").and_then(JsonValue::as_str) {
             Some("lp-primal") => Some("frob.cert.payload.lp-primal/1"),
             Some("lp-farkas") => Some("frob.cert.payload.lp-farkas/1"),
+            Some("interval-box") => Some(interval_box::PAYLOAD_SCHEMA),
             _ => None,
         };
         if let (Some(expected), Some(schema)) = (
@@ -599,7 +602,7 @@ pub fn validate_bundle_value(
             return Err(RuleRejection::new(
                 RuleId::SchemaUnknown,
                 "proof.payload.schema",
-                "unknown LP payload schema",
+                "unknown bounded proof payload schema",
             ));
         }
     }
@@ -631,11 +634,23 @@ pub fn validate_bundle_value(
             .and_then(|p| p.get("profile"))
             .and_then(JsonValue::as_str)
             == Some(lp_farkas_interval::PROFILE);
+    let interval_box_payload = val
+        .get("proof")
+        .and_then(|proof| proof.get("kind"))
+        .and_then(JsonValue::as_str)
+        == Some("interval-box")
+        && val
+            .get("proof")
+            .and_then(|proof| proof.get("payload"))
+            .and_then(|payload| payload.get("schema"))
+            .and_then(JsonValue::as_str)
+            == Some(interval_box::PAYLOAD_SCHEMA);
+    let bounded_profile_payload = bounded_lp_payload || interval_box_payload;
 
     // 1.3 claim
     let claim_val = val.get("claim").unwrap();
     let claim_basic = parse_claim_structure(claim_val)?;
-    if bounded_lp_payload {
+    if bounded_profile_payload {
         for (block, path) in [
             (claim_val, "claim"),
             (
@@ -648,7 +663,7 @@ pub fn validate_bundle_value(
                     return Err(RuleRejection::new(
                         RuleId::KindOutOfScope,
                         format!("{path}.{key}"),
-                        "the bounded LP profiles do not establish cost or probability claims",
+                        "the bounded mathematical profiles do not establish cost or probability claims",
                     ));
                 }
             }
@@ -663,7 +678,7 @@ pub fn validate_bundle_value(
 
     // 1.6 definitions
     let definitions = parse_definitions(val.get("definitions").unwrap())?;
-    if bounded_lp_payload {
+    if bounded_profile_payload {
         // The generic type omits these optional aliases. A proof must not
         // silently discard a conflicting origin, handedness or sign convention.
         check_closed_keys(
@@ -682,7 +697,7 @@ pub fn validate_bundle_value(
     // 1.9 domain (including R5 exact rational validation on cell bounds)
     // Affine LP endpoints are deferred until the complete raw statement and
     // domains have been bound in Rule 4, then use a bounded numeric reader.
-    let domain = if affine_lp_payload {
+    let domain = if affine_lp_payload || interval_box_payload {
         None
     } else {
         if bounded_lp_payload {
@@ -704,7 +719,7 @@ pub fn validate_bundle_value(
     let lineage = parse_lineage(val.get("lineage").unwrap())?;
 
     // 1.14 R5 interval declarations & exact rationals inside proof.payload and claim
-    if !bounded_lp_payload {
+    if !bounded_profile_payload {
         validate_r5_intervals_in_value(&proof.payload, "proof.payload")?;
     }
     if let Some(cb_val) = claim_val.get("cost_bounds") {
@@ -843,9 +858,17 @@ pub fn validate_bundle_value(
     // RULE 4: Query match (`query.prefix`, `query.domain`, `query.assumptions`,
     //         `query.policy-class`; FROB-REF-826)
     // =========================================================================
-    let prebound_domain = affine_lp_payload.then(|| val.get("domain").unwrap());
+    let prebound_domain =
+        (affine_lp_payload || interval_box_payload).then(|| val.get("domain").unwrap());
     let domain = match domain {
         Some(domain) => domain,
+        None if interval_box_payload => parse_bound_interval_box_domain(
+            val.get("domain").unwrap(),
+            &proof,
+            query.bytes.as_bytes(),
+            offered_query_bytes,
+            limits,
+        )?,
         None => parse_bound_lp_interval_domain(
             val.get("domain").unwrap(),
             &proof.payload,
@@ -885,6 +908,15 @@ pub fn validate_bundle_value(
         prebound_domain,
     )?;
     if kind_row.status() == KindStatus::Enabled {
+        if kind_row.name() == "interval-box"
+            && val.get("proof").and_then(|proof| proof.get("receipt")).is_some()
+        {
+            return Err(RuleRejection::new(
+                RuleId::SchemaUnknownField,
+                "proof.receipt",
+                "a receipt is outside the single-constraint interval profile",
+            ));
+        }
         if matches!(kind_row.name(), "rational-ldlt" | "poly-identity" | "lp-primal" | "lp-farkas") {
             for key in ["equations_dag", "receipt"] {
                 if val.get("proof").and_then(|p| p.get(key)).is_some() {
@@ -952,7 +984,7 @@ pub fn validate_bundle_value(
     validate_side_conditions(kind_row, &proof)?;
 
     // R1: Typed fields in proof.payload (frame, origin, sign, units, torque vs first moment).
-    if !bounded_lp_payload {
+    if !bounded_profile_payload {
         // LP checkers validate their complete closed payload and typed vectors
         // with the same exact-work meter as the proof arithmetic. The generic
         // reader must not parse unsupported top-level vector annotations first.
@@ -1700,6 +1732,53 @@ fn validate_fixed_lp_domain(val: &JsonValue, path: &str) -> Result<(), RuleRejec
     Ok(())
 }
 
+/// Bind the whole scalar constraint, actual DAG and all box coordinates before
+/// domain arithmetic. Offered domains are compared without the legacy parser.
+fn parse_bound_interval_box_domain(
+    domain: &JsonValue,
+    proof: &BundleProof,
+    embedded: &[u8],
+    offered: Option<&[u8]>,
+    limits: &Limits,
+) -> Result<Domain, RuleRejection> {
+    let dag = proof.equations_dag.as_ref().ok_or_else(|| {
+        RuleRejection::new(
+            RuleId::SideEquationsMissing,
+            "proof.equations_dag",
+            "the actual scalar-constraint DAG must travel in the bundle",
+        )
+    })?;
+    let query = parse_canonical(embedded, limits).map_err(|error| {
+        RuleRejection::new(RuleId::QueryMismatch, "query.bytes", error.to_string())
+    })?;
+    interval_box::bind_raw_statement(&query, &proof.payload, dag, domain)?;
+    if let Some(bytes) = offered {
+        let offered = parse_non_canonical(bytes, limits).map_err(|error| {
+            RuleRejection::new(RuleId::QueryMismatch, "query.bytes", error.to_string())
+        })?;
+        let offered_domain = offered.get("domain").ok_or_else(|| {
+            RuleRejection::new(RuleId::QueryDomain, "domain", "query is missing its domain")
+        })?;
+        interval_box::validate_domain_shape(offered_domain, "offered_query.domain")?;
+        if serialize_canonical(offered_domain) != serialize_canonical(domain) {
+            return Err(RuleRejection::new(
+                RuleId::QueryDomain,
+                "domain",
+                "offered query and bundle must contain the identical full parameter box",
+            ));
+        }
+        interval_box::bind_raw_statement(&offered, &proof.payload, dag, domain)?;
+        if serialize_canonical(&offered) != serialize_canonical(&query) {
+            return Err(RuleRejection::new(
+                RuleId::QueryMismatch,
+                "query.bytes",
+                "offered query differs from the complete embedded constraint query",
+            ));
+        }
+    }
+    interval_box::parse_bounded_domain(domain, limits)
+}
+
 /// Bind exact raw inputs before reading any affine-domain integer. The generic
 /// query checker subsequently reuses this raw binding instead of normalizing
 /// endpoints through its unmetered legacy rational reader.
@@ -1974,6 +2053,7 @@ fn parse_proof_structure<'a>(
             kind,
             version,
             primitive_equations,
+            equations_dag: val.get("equations_dag").cloned(),
             payload,
             side_conditions,
             required_side_conditions,

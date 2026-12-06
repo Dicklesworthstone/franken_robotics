@@ -20,6 +20,7 @@
 - Accepting `poly-identity` bundles report the independently normalized term count, zero residual term count, variable count, and consumed work budget in `recomputed_values`.
 - Accepting `lp-primal` bundles report `recomputed_values.vertices` in submitted vertex order. Each entry contains `sum_force_newton`, `first_moment_x_newton_meter`, `first_moment_y_newton_meter`, and the three-component `support_torque_newton_meter`, all recomputed exactly.
 - Accepting fixed-box `lp-farkas` bundles report the exact `z` vector, `beta`, `y_tw`, and strictly positive `gap` in `recomputed_values`. The affine RHS interval profile instead reports `z`, `beta`, and two `endpoints` in lower/upper order, each with `parameter`, `y_tw`, `gap`, and boolean `closed`. Exact scalar and vector entries are canonical rational strings. A zero gap at an open endpoint is a limiting value, not a claim of a positive uniform margin.
+- Accepting `interval-box` bundles report the independently recomputed dyadic `enclosure`, `assertion`, actual canonical DAG's `dag_blake3`, and `variables`, `split_parameters`, `nodes`, and charged `work` counts. The enclosure is never copied from the producer's claimed bounds.
 - `frob-verify` text or JSON verdict report on stdout, optional canonical re-serialization to `--reserialize <path>`, and exit codes: `0` (all accepted), `2` (none rejected, at least one unsupported), `3` (any rejected, unreadable input, or usage error).
 
 ## 4. Invariants
@@ -45,9 +46,11 @@
 - `lp-primal.balance`, `lp-primal.moment-x`, `lp-primal.moment-y`, `lp-primal.force-bounds` (`FROB-REF-829`): exact force or moment balance fails, or a force lies outside its declared floor and capacity.
 - `lp-primal.authority`, `lp-farkas.authority` (`FROB-REF-829`): payload, policy or sole authority assumption does not admit independent normal forces.
 - `lp-farkas.separation` (`FROB-REF-829`): the fixed-system gap is nonpositive, or the affine interval's endpoint evidence does not establish strict separation at every admitted parameter. Equality at a closed endpoint and an identically zero gap reject.
+- `interval-box.check-failed` (`FROB-REF-829`): an empty or reversed box, invalid DAG, undefined interval operation, narrowed claimed enclosure, or independently recomputed enclosure that does not establish the requested sign.
+- `hash.equations-digest`: the independently recomputed canonical JSON DAG digest differs from the statement's declared digest.
 - `law.present`, `law.class-kind`, `law.arguments-arrive`, `law.convexity-named`, `law.multilinear` (`FROB-REF-829`): the stance law is missing, has an unsupported class, uses unobserved arguments, omits its convexity argument, or fails to cover exactly the declared load rectangle.
 - `field.type`, `field.port-order` (`FROB-REF-829`): a typed moment or torque has incompatible metadata or components, or port associations disagree.
-- `kind.out-of-scope`, `schema.unknown-field`, `side.condition-rejected`: an LP bundle claims unsupported scope or carries equations or metadata outside its closed profile.
+- `kind.out-of-scope`, `schema.unknown-field`, `side.condition-rejected`: a bundle claims unsupported scope or carries equations or metadata outside its closed profile.
 - `query.mismatch`: an implemented proof's complete offered query differs from its embedded query, or its statement/model does not match the checked payload and declared model.
 
 ## 6. Determinism Class
@@ -410,6 +413,139 @@ including intermediate integer operations; the full computation uses the same
 conservative cubic limb charges as the fixed-box checker. Limit exhaustion
 rejects with `limits.exceeded`.
 
+### Dimensionless single-constraint `interval-box` profile (BD-132, partial)
+
+Version 1 independently evaluates one explicit scalar expression over a complete
+rational parameter box using the auditor's outward-rounded dyadic arithmetic.
+It certifies the inequality `expression <= 0` over that box, or strict failure
+of that inequality everywhere in the box. It does not infer additional
+constraints from a model name or establish that the expression describes a
+physical robot. The profile is `single-constraint-box`; multiple simultaneous
+constraints, physical quantity lowering, and broader mission specifications
+require separate profiles.
+
+The closed payload has exactly these fields:
+
+| Field | Required value or encoding |
+|---|---|
+| `schema` | `"frob.cert.payload.interval-box/1"` |
+| `profile` | `"single-constraint-box"` |
+| `variables` | Ordered array of objects containing exactly `name` and `unit`; each unit is `"1"` |
+| `split_set` | Array of unique declared variable names, with at most six entries |
+| `box` | The complete domain object below, with one coordinate per variable in the same order |
+| `comparator` | `"<="` |
+| `dag_blake3` | Lowercase hexadecimal plain BLAKE3 digest of the actual canonical JSON DAG |
+| `precision` | Positive integer dyadic precision `p`, within the integer-bit and work limits |
+| `assertion` | `"holds"` or `"fails"` |
+| `enclosure` | Object containing exactly `impl`, `precision`, `lo_grid`, and `hi_grid` |
+
+Variable names are unique and match `[A-Za-z][A-Za-z0-9_]{0,63}`. There are
+between one and 64 declared variables. The split cap applies only to the
+declared `split_set`; a 20-variable expression with one split variable is in
+scope. Every unsplit coordinate retains its full declared range and is still
+included in interval evaluation. An empty split set is permitted. This checker
+checks the supplied box; it does not perform a search or certify a subdivision
+of a different parent domain.
+
+The domain and payload box use this exact chart and nested coordinate encoding,
+including for a one-dimensional box:
+
+```json
+{"cell":{"closed":[[true,true]],"hi":[["1","2"]],"lo":[["-1","2"]]},"chart":"dimensionless parameter box"}
+```
+
+The domain has exactly `chart` and `cell`; the cell has exactly `lo`, `hi`, and
+`closed`. Coordinates are reduced integer-string pairs with positive
+denominators. Each closure entry is an ordered lower/upper pair of booleans.
+The three arrays have the same length. Reversed intervals and singletons with
+an open endpoint reject. Open nondegenerate boxes are evaluated on their
+closure, so an expression whose lower bound is zero at an excluded endpoint
+does not receive a strict `fails` certificate from this profile.
+
+The actual DAG is required in `proof.equations_dag`, with exactly `nodes` and
+`root`. The root and all child references are zero-based integer indices.
+References must point strictly backward. Every node is validated and evaluated,
+including nodes unreachable from the root; evaluation is iterative. These are
+the closed node forms:
+
+| Operation | JSON node fields |
+|---|---|
+| Rational constant | `{"op":"const","value":"3/7"}`; integers use `"3"`, never `"3/1"` |
+| Declared variable | `{"name":"x","op":"var"}` |
+| Sum or product | `{"args":[0,1],"op":"sum"}` or `"product"`; nonempty argument list |
+| Negation, absolute value, square root | `{"arg":0,"op":"neg"}`, `"abs"`, or `"sqrt"` |
+| Subtraction, division, minimum, maximum | `{"lhs":0,"op":"sub","rhs":1}`, `"div"`, `"min"`, or `"max"` |
+| Nonnegative integer power | `{"arg":0,"exponent":2,"op":"pow"}`; exponent at most 32 |
+
+Unknown operations are rejected with `kind.out-of-scope`. Division rejects when
+the denominator enclosure contains zero; square root rejects when its operand
+enclosure includes a negative number. Each constant and box endpoint is rounded
+outward at precision `p` before evaluation. Intermediate arithmetic uses the same
+precision, also with outward rounding. Dependency overestimation can therefore
+make a mathematically true statement inconclusive, in which case this profile
+rejects the submitted certificate.
+
+The declared digest is independently recomputed as
+`hex(BLAKE3(serialize_canonical(proof.equations_dag)))`. The complete DAG is also
+bound to the query; the checker never uses hash agreement as a substitute for
+evaluating its nodes. This canonical JSON representation and its plain digest
+are separate from the producer core's domain-separated binary `ExprDag`
+representation. No automatic conversion or interoperability is asserted.
+
+The claimed enclosure uses `impl = "frob-cert/dyadic-1"`, the same `precision`
+as the payload, and canonical integer-string endpoints. A grid endpoint `m`
+denotes `m * 2^-p`. Let the independently computed interval be `[L,U]` and the
+claimed interval be `[C,D]`. Acceptance requires `C <= L <= U <= D`, together
+with `U <= 0` for `holds`, or `L > 0` for `fails`. A broad claimed enclosure
+cannot rescue an inconclusive independent computation. For example,
+`x^2 - 1` over `[-1/2,1/2]` at precision 8 produces grid bounds `[-256,-192]`
+and establishes `holds`; replacing the constant `-1` by `1` produces
+`[256,320]` and establishes `fails`.
+
+The mission envelope uses horizon `"static"` and the same ordered three
+quantifiers as the mission LP profiles. `claim.kind` is `"family-inclusion"`
+exactly when the assertion is `holds`, and `"family-exclusion"` exactly when it
+is `fails`. The complete `frob.mission.query/1` object has exactly `schema`,
+`model`, `assumptions`, `domain`, `policy_class`, `quantifiers`, and `statement`.
+Its closed policy object is
+`{"kind":"static-single-constraint","randomization":"none"}`. The model
+matches `plant.model`, and the policy digest matches `plant.policy_class`.
+
+The closed query statement copies exactly the payload's `schema`, `profile`,
+`variables`, `split_set`, `box`, `comparator`, `dag_blake3`, and `precision`, and
+adds `dag` containing the complete actual `proof.equations_dag`. It omits the
+candidate's `assertion` and `enclosure`. The raw bundle domain, payload box,
+embedded query domain, full statement, DAG, and any offered query are bound
+before domain arithmetic. The claim and the computed sign are checked as part
+of acceptance. An externally offered query must match the entire embedded
+query canonically.
+
+Definitions have exactly `units = "SI"`,
+`frame = "dimensionless scalar parameter space"`, empty `clocks`, and empty
+`ports_ordered`; extra origin, handedness, or sign annotations reject. Bundle
+and query assumptions, side conditions, required side conditions, and alpha
+spending are empty. Cost bounds, unresolved mass, and `proof.receipt` are absent.
+The sole primitive equation is `"expression <= 0"`. Generic mission review,
+class-cap, weakest-input, and false-authorization-flag rules continue to apply.
+
+The DAG has at most 4,096 nodes and 16,384 child references. Parsing counts all
+numeric inputs, including both parts of rationals, grid endpoints, precisions,
+indices, and exponents. All integer inputs, results, and arithmetic
+intermediates respect the tighter of the caller's bit cap and the compiled
+16,384-bit cap. Conservative operation-specific scratch bounds are checked
+before arithmetic, so an operation may be refused even if cancellation or
+final dyadic rounding would produce a smaller result.
+
+There are two independent 8,000,000-unit meters: one for envelope domain
+ingress and one for the complete proof, including a second bounded pass over
+the box. The two passes together consume at most 16,000,000 charged units. The
+proof report's `work` is the latter meter's consumption. Numeric parsing and
+arithmetic are charged beforehand using conservative cubic 32-bit-limb costs;
+nodes and references also consume work. Limit exhaustion rejects with
+`limits.exceeded`. The public `recompute_enclosure` helper checks a payload and
+actual DAG with these limits; only the full auditor establishes envelope and
+query binding.
+
 ## 9. Oracles
 
 - **BLAKE3 (`KA-223`):** Official BLAKE3 published test vectors checked in under `tests/vectors/blake3_official_vectors.json` (plain, keyed, and derive-key modes with extended 131-byte output across all standard boundary input lengths).
@@ -421,14 +557,15 @@ rejects with `limits.exceeded`.
 - **Stance inclusion (`BD-132`, partial; KA-207):** `tests/lp_primal.rs` contains the four independent published force allocations, interior bilinear-law checks, a feasible positive-floor case, and resealed mutations of port associations, bounds, moments/torque, observations, law class, coverage, query scope and metadata. It also exercises numeric limits, registry dispatch and standalone CLI replay in an empty environment.
 - **Box exclusion (`BD-132`, partial; KA-208):** `tests/lp_farkas.rs` contains the exact 165-versus-160 stance dual, strict-boundary and perturbed-dual controls, negative dual coordinates with positive floors, 384 independently constructed feasible systems that must never be excluded, dimension/entry/bit/work limits, complete query binding, and standalone CLI reports and byte-preserving reserialization.
 - **Affine interval exclusion (`BD-132`, partial; KA-208):** `tests/lp_farkas_interval.rs` contains the exact open stance threshold, increasing and decreasing gaps, zero and negative open endpoint controls, nonempty singleton and empty/reversed interval cases, positive-floor support, and 96 independently constructed feasible affine force segments that must never be excluded. It also covers complete parameter/statement/domain binding, unsupported profiles and coordinate aliases, caller bit limits through the complete envelope, intermediate overflow and work limits, fixed-profile compatibility, and standalone CLI verdicts and byte-preserving reserialization.
+- **Single-constraint interval certificates (`BD-132`, partial):** `tests/interval_box.rs` covers independently known nonlinear inclusion and exclusion bounds, outward rational rounding, all admitted operations, strict/open boundaries, undefined operations, a 20-variable box with one split variable, and a strong-coupling inconclusive control. It includes independently integer-evaluated counterexamples, narrowed producer bounds, resealed DAG/hash/query/domain mutations, malformed and cyclic nodes, unsupported units and metadata, caller limits including intermediate overflow, and standalone CLI query binding and byte-preserving reserialization.
 - **Cross-implementation oracles (downstream, `N12-10`):** Differential comparison in `frob-conformance` against `fs-blake3` and FrankenSymPy.
 - **Test and evidence conventions (`STD-TEST`):** All unit, property, negative-control, and end-to-end tests in `frob-cert` follow `docs/testing/CONVENTIONS.md`.
 
 ## 10. Known Gaps
 
-- The closed proof-kind registry has 28 kinds and five enabled checkers: `rational-ldlt`, `poly-identity`, `lp-primal`, `lp-farkas`, and the existing `weight-patch-audit`. In the default build the other 23 kinds remain `not-implemented` and return `unsupported`; unknown kinds reject. The test-only `registry-fixture` feature instead marks `alpha-root` disabled.
-- `BD-132` remains partial. The LP profiles above cover a fixed stance with an adjustable rectangular-load law, fixed bounded linear systems, and one-dimensional affine RHS intervals with constant matrix, bounds, and dual. The independent `frob-lemma` writer emits fixed-box and affine RHS Farkas candidates from explicit typed mathematical inputs; it returns no auditor verdict. Families of geometries, nonlinear or multidimensional parameter cells, changing matrices/bounds, broader law/authority models, the other five first-slice mission checkers, writers for the remaining profiles, automatic general `ProofObject` interoperability, and public `frob prove verify` integration remain outstanding. These profiles do not by themselves complete GATE-LEMMA-03.
+- The closed proof-kind registry has 28 kinds and six enabled checkers: `rational-ldlt`, `poly-identity`, `lp-primal`, `lp-farkas`, `interval-box`, and the existing `weight-patch-audit`. In the default build the other 22 kinds remain `not-implemented` and return `unsupported`; unknown kinds reject. The test-only `registry-fixture` feature instead marks `alpha-root` disabled.
+- `BD-132` remains partial. The LP profiles above cover a fixed stance with an adjustable rectangular-load law, fixed bounded linear systems, and one-dimensional affine RHS intervals with constant matrix, bounds, and dual. The interval profile covers one explicit dimensionless nonlinear constraint over a multidimensional box. The independent `frob-lemma` writer emits fixed-box and affine RHS Farkas candidates from explicit typed mathematical inputs; it returns no auditor verdict. Geometry-to-constraint lowering, changing LP matrices/bounds, broader law/authority models, the other four first-slice mission checkers, writers for the remaining profiles, automatic general `ProofObject` interoperability, and public `frob prove verify` integration remain outstanding. These profiles do not by themselves complete GATE-LEMMA-03.
 - `BD-027` remains partial: polynomial identities modulo relations, proposer-side proof production, and public proof verbs are still outstanding. Broader theorem-card and analysis applications require their own statement derivations. The independent auditor does not prove that an input model matches a physical robot or authorize hardware execution.
-- Transcendental functions (`sin`, `cos`, `exp`, `log`) are intentionally outside the M0 interval set and yield `unsupported` unless rewritten in algebraic form by the producer.
+- Transcendental functions (`sin`, `cos`, `exp`, `log`) are intentionally outside the M0 interval set and the `interval-box` grammar; nodes using them reject with `kind.out-of-scope`.
 - Multiplication and division use straightforward schoolbook and Knuth Algorithm D routines (within the 12,000-line readability cap); asymptotically faster algorithms (e.g., Karatsuba) are deferred unless profiling shows a certificate budget breach.
 - The fourth clause of `GATE-WS-03` (corpus-wide verdict parity between standalone `frob-verify` and in-daemon `prove.verify`) is measured at M1 by `N25bp4-01`.

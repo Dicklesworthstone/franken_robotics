@@ -947,19 +947,19 @@ fn policy_class_edited_rejects() {
 
 #[test]
 fn not_implemented_kind_runs_generic_rules() {
-// Use a registered kind whose checker is still not implemented:
+    // Use a registered kind whose checker is still not implemented:
     // while its quantifier-reordered mutant gives Reject(query.prefix), NOT Unsupported.
     let mut golden = load_stance_json();
     obj_set(
         obj_get_mut(&mut golden, "proof"),
         "kind",
-        JsonValue::Str("interval-box".into()),
+        JsonValue::Str("taylor-box".into()),
     );
     let golden_bytes = recompute_single_merkle_and_serialize(&mut golden);
     let golden_rep = audit_bytes(&golden_bytes);
     assert!(
-        matches!(golden_rep.verdict, Verdict::Unsupported { ref kind, .. } if kind == "interval-box"),
-        "expected Unsupported(interval-box), got {:?}",
+        matches!(golden_rep.verdict, Verdict::Unsupported { ref kind, .. } if kind == "taylor-box"),
+        "expected Unsupported(taylor-box), got {:?}",
         golden_rep.verdict
     );
 
@@ -971,7 +971,7 @@ fn not_implemented_kind_runs_generic_rules() {
     obj_set(
         obj_get_mut(&mut mutant, "proof"),
         "kind",
-        JsonValue::Str("interval-box".into()),
+        JsonValue::Str("taylor-box".into()),
     );
     let mut_bytes = recompute_single_merkle_and_serialize(&mut mutant);
     let mut_rep = audit_bytes(&mut_bytes);

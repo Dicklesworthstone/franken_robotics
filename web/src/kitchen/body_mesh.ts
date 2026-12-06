@@ -9,6 +9,8 @@ import * as THREE from 'three';
 import { makers, type Body, type Link, type Mat, type Part } from '../figures/bodies';
 import { ownPlace, placed, treads } from '../figures/envelope';
 import { materials, merged, solid } from '../figures/three-kit';
+import { indexCadGeometry } from './indexed_cad';
+import { instanceRobotMeshes } from './robot_batches';
 import { ARCHETYPE_CATALOG } from './frankensim_physics';
 import type { WmPrediction } from './badas_edge';
 import type { RobotPacket } from './lie_fleet';
@@ -202,6 +204,7 @@ interface BuiltRobotVisual {
   routeRibbon: THREE.Mesh;
   desiredTriad: THREE.AxesHelper;
   twistArrow: THREE.ArrowHelper;
+  rigidInstances: ReturnType<typeof instanceRobotMeshes>;
   wmArcRibbons: Array<{ mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial }>;
 }
 
@@ -349,7 +352,7 @@ export class KitchenCadFleet {
           still.set(key, list);
         }
         for (const [key, list] of still) {
-          const geo = merged(list);
+          const geo = indexCadGeometry(merged(list));
           for (const g of list) g.dispose();
           disposables.push(geo);
           const [m, fine] = key.split(' ') as [Mat, string?];
@@ -365,6 +368,7 @@ export class KitchenCadFleet {
       else posed[link.parent]!.node.add(node);
     }
 
+    const rigidInstances = instanceRobotMeshes(modelRoot);
     container.add(modelRoot);
 
     // Physical optical eye mount cleanly outside glass lens so zero self-clip occurs
@@ -503,11 +507,13 @@ export class KitchenCadFleet {
       routeRibbon,
       desiredTriad,
       twistArrow,
+      rigidInstances,
       wmArcRibbons,
     };
   }
 
   private disposeVisual(v: BuiltRobotVisual) {
+    v.rigidInstances.dispose();
     this.group.remove(v.container, v.desiredTriad, v.goalBeacon, v.routeRibbon);
     for (const g of v.disposables) g.dispose();
     v.routeRibbon.geometry.dispose();
@@ -617,6 +623,8 @@ export class KitchenCadFleet {
           }
         }
       }
+
+      vis.rigidInstances.update();
 
       // Smooth optical head/eye scan into turn & BADAS avoidance direction
       vis.eyeAnchor.rotation.y = (r.joints.mast_yaw_rad ?? 0) * 0.42;

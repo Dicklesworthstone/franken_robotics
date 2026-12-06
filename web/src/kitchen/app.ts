@@ -18,6 +18,7 @@ import {
 import {FpvWorldModel, type WmPrediction} from './badas_edge';
 import {CLIP_FRAMES, FRAME_PERIOD_S, WeightedCamera, type WorkerMode} from './weighted_camera';
 import {batchStaticMeshes} from './static_meshes';
+import {fixtureMaterialSetup} from './fixture_materials';
 
 const $ = (id: string) => document.getElementById(id)!;
 const text = (id: string, value: string | number) => {
@@ -28,6 +29,8 @@ const pretty = (word?: string | null) => (word ?? '').replaceAll('_', ' ').repla
 const fmt = (value: number | undefined, digits: number, unit = '') =>
   typeof value === 'number' && Number.isFinite(value) ? value.toFixed(digits) + unit : '—';
 const press = (button: HTMLElement, down: boolean) => button.setAttribute('aria-pressed', String(down));
+
+let prepareFixtureMaterials: ReturnType<typeof fixtureMaterialSetup> | undefined;
 
 const hazardButtons = [...document.querySelectorAll<HTMLButtonElement>('[data-hazard]')];
 const scenarioButtons = [...document.querySelectorAll<HTMLButtonElement>('[data-scenario]')];
@@ -1368,7 +1371,7 @@ async function renderFrame(now: number) {
     const nextRoute = view.route === 'webgpu' ? 'webgl' : 'webgl2';
     view.dispose();
     try {
-      view = await createKitchenRenderer($('viewport'), kitchen.scene, camera, nextRoute, attempts);
+      view = await createKitchenRenderer($('viewport'), kitchen.scene, camera, nextRoute, attempts, prepareFixtureMaterials);
       setViewMode('overview');
       configureView();
       showOverview();
@@ -1493,6 +1496,7 @@ async function start() {
   batchStaticMeshes(kitchen.model, kitchen.doors.map(({door}: {door: THREE.Object3D}) => door));
   const props = kitchen.scene.getObjectByName('commissary_rich_props');
   if (props) batchStaticMeshes(props);
+  prepareFixtureMaterials = fixtureMaterialSetup(props ? [kitchen.model, props] : [kitchen.model]);
   controller = new CommissaryFleetController(manifestFromKitchenFiles(kitchen.metadata, kitchen.manifest));
   state = controller.snapshot();
   stateTransport = 'Local SE(3) controller';
@@ -1519,7 +1523,7 @@ async function start() {
   syncFleetRoster();
   showOverview();
   text('stage-message', 'Preparing kitchen lighting and robot models…');
-  view = await createKitchenRenderer($('viewport'), kitchen.scene, camera, rendererRequest);
+  view = await createKitchenRenderer($('viewport'), kitchen.scene, camera, rendererRequest, [], prepareFixtureMaterials);
   if (shuttingDown) {
     view.dispose();
     return;

@@ -24,7 +24,7 @@ async function findAdapter() {
   }
 }
 
-export async function createKitchenRenderer(host, scene, camera, requested, previousAttempts = []) {
+export async function createKitchenRenderer(host, scene, camera, requested, previousAttempts = [], prepareFixtureMaterials) {
   const attempts = [...previousAttempts];
   let adapter = requested === 'webgl2' ? null : await findAdapter();
   let factories;
@@ -51,6 +51,7 @@ export async function createKitchenRenderer(host, scene, camera, requested, prev
     const {label, backend} = choices[route];
     let renderer;
     let target;
+    let restoreFixtureMaterials;
     try {
       const config = {alpha: false, antialias: true};
       const gpu = {requestAdapter: async () => adapter};
@@ -76,6 +77,7 @@ export async function createKitchenRenderer(host, scene, camera, requested, prev
         renderer = new THREE.WebGLRenderer({...config, preserveDrawingBuffer: true});
       }
       await renderer.init?.();
+      if (route === 'webgpu') restoreFixtureMaterials = prepareFixtureMaterials?.(renderer.library);
       renderer.shadowMap.enabled = true;
       renderer.shadowMap.type = THREE.PCFShadowMap;
       renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -117,11 +119,13 @@ export async function createKitchenRenderer(host, scene, camera, requested, prev
         renderer, route, backend, label, attempts, render, resize, renderFpv,
         fpvBottomUp: route !== 'webgpu',
         dispose() {
+          restoreFixtureMaterials?.();
           target.dispose();
           renderer.dispose();
         },
       };
     } catch (error) {
+      restoreFixtureMaterials?.();
       target?.dispose();
       renderer?.dispose();
       attempts.push(`${label}: ${error.message}`);

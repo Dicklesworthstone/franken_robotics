@@ -2,6 +2,7 @@ import { blurbs } from "./blurbs";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { home, homeNav } from "./home";
+import { kitchenPage } from "./kitchen/page";
 import { origin, shell, type Shell } from "./layout";
 import { bytes, codeUnder, definitions, entries, ref, render, version, words } from "./plan";
 import { library, missing, reader, readerDock, search } from "./reader";
@@ -38,6 +39,22 @@ let client = "";
 for (const file of bundle.outputs) {
   const path = `/assets/${file.path.replace(/^\.?\//, "")}`;
   if (file.kind === "entry-point") client = path;
+  emit(path, new Uint8Array(await file.arrayBuffer()));
+}
+
+const kitchenBundle = await Bun.build({
+  entrypoints: [join(root, "src/kitchen/app.ts")],
+  target: "browser",
+  format: "esm",
+  minify: true,
+  external: ["three", "three/*", "/kitchen/*"],
+  naming: { entry: "[name]-[hash].[ext]", chunk: "[name]-[hash].[ext]" },
+});
+if (!kitchenBundle.success) throw new AggregateError(kitchenBundle.logs, "The kitchen app did not bundle");
+let kitchenScript = "";
+for (const file of kitchenBundle.outputs) {
+  const path = `/kitchen/${file.path.replace(/^\.?\//, "")}`;
+  if (file.kind === "entry-point") kitchenScript = path;
   emit(path, new Uint8Array(await file.arrayBuffer()));
 }
 
@@ -94,6 +111,13 @@ for (const entry of entries) {
 }
 page({ path: "/plan/", share: share("library", "Every section of the plan, over a field of walking robots."), title: "Plan library", body: library(), head: js, solid: true });
 page({ path: "/search/", share: share("search", "Find anything in the plan, over a cutaway apartment."), title: "Search the plan", body: search, head: js, solid: true });
+emit(
+  "kitchen/index.html",
+  kitchenPage({
+    appScript: kitchenScript,
+    share: share("kitchen", "Live 3D commissary catering kitchen simulation rendered in FrankenThreeD with closed-loop SE(3) Lie control and onboard pseudo-video."),
+  }),
+);
 emit("404.html", shell({ path: "/404/", share: share("home", ""), title: "Page not found", body: missing, head: js, solid: true, version: asset }));
 
 /* ---------- Files ---------- */
@@ -128,6 +152,7 @@ emit(
   "sitemap.xml",
   `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${[
     "/",
+    "/kitchen/",
     "/plan/",
     "/search/",
     ...entries.map((e) => e.url),

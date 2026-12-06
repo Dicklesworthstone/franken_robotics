@@ -1,0 +1,790 @@
+/** Mutable CPU-authored BufferGeometry residency for the explicit GPU renderer.
+ *
+ * Float32 position/normal/tangent/uv/RGB(A) streams and Uint8/Uint16/Uint32 indices are
+ * borrowed from ordinary Three.js BufferGeometry objects. Interleaved attributes
+ * share one upload history, GPU allocation and vertex slot. Float32 streams are
+ * uploaded byte-for-byte. Other element types (8/16/32-bit integers, normalized
+ * or not, and Float16BufferAttribute halves) use the GL ES 3.0 float-attribute
+ * conversion at upload: unsigned c/(2^n-1), signed max(c/(2^(n-1)-1), -1),
+ * non-normalized integers as their value, halves decoded exactly; each stays
+ * one f32 per element, so strides/offsets and upload ranges keep element units.
+ * The converted shadow is the GPU-visible history; no source array is replaced.
+ * Byte indices widen into uint32 storage. WebGL's fixed restart value 255 maps
+ * to 0xffffffff; native WebGPU keeps 255 as a vertex, matching its source upload.
+ *
+ * update() observes the pinned WebGLAttributes upload contract, NOT arbitrary
+ * CPU edits: first use uploads all bytes without clearing ranges; later uploads
+ * require a larger version, coalesce ranges exactly as r186, clear ranges before
+ * onUpload, and acknowledge the version AFTER the callback. Four-byte padding
+ * comes from the last GPU-visible shadow. A callback may throw after writes;
+ * those writes stay visible and the version stays unacknowledged, as upstream.
+ * Native WebGPU callers pass sourceAttributeCallbacks:false (program geometry
+ * selects it from attributeTypes): r186's native backend never reads that
+ * WebGL-only property. Native source capture owns its separate range history.
+ * Native Float16BufferAttribute vec2/vec4 inputs retain the pinned uploader's
+ * promoted Uint32 bytes and float16 vertex formats, with the promoted stride.
+ * They bypass the WebGL half-to-Float32 conversion above.
+ *
+ * Explicit API, not a WebGLRenderer replacement or arbitrary-object optimizer.
+ * Geometry shape/range validation errors are recoverable. Native errors/loss are
+ * terminal. Submit every draw using a version BEFORE the next update(); recording
+ * without submission does not capture GPU buffer contents. whenIdle() drains
+ * uploads and errors; it does not imply that external draws were submitted.
+ *
+ * maxBytes bounds GPU allocations and, separately, byte-for-byte CPU shadows.
+ * maxAttributes bounds retained source identities (including replaced ones).
+ * Geometry.dispose() releases residency but permits update() to recreate it;
+ * handle.dispose() permanently closes this adapter, never the source or device.
+ * maxInitialBytes and update({maxAdditionalBytes}) let an owner enforce an
+ * aggregate allocation budget. They cap additions before any writes/callbacks;
+ * same-storage uploads need no additional bytes. Per-handle bounds still apply.
+ *
+ * Published Float32 StorageBufferAttribute streams borrow compute's allocation
+ * directly, including padded vec3 positions/normals and instance matrices/RGB.
+ * Compute/precompile is their upload boundary; geometry never uploads them.
+ * Borrowed bytes are charged by compute, not duplicated in geometry/shadow
+ * budgets. Provide conservative source bounds or disable frustum culling for
+ * GPU-authored motion: no CPU readback is performed to recompute bounds.
+ */
+import {isComputeAttribute, computeAttributeSnapshot} from './gpu_compute_attributes.mjs';
+import {subscribeGpuDeviceLoss, waitForGpuWork} from './gpu_device_loss.mjs';
+
+export class BufferGeometryGpuError extends Error {
+  constructor(code, message) { super(`${code}: ${message}`); this.name = 'BufferGeometryGpuError'; this.code = code; }
+}
+const fail = (code, message) => { throw new BufferGeometryGpuError('GEOMETRY_GPU_' + code, message); };
+const states = new WeakMap(), instanceStates = new WeakMap();
+// Separate WebGL scene bridges cannot reconstruct one another's uploaded
+// bytes. PMREM's detached scene capture claims original attributes, while its
+// private copies use the existing GPU owner normally.
+const webglAttributeHistories = new WeakMap();
+function webglHistory(device, attribute) {
+  let attributes = webglAttributeHistories.get(device);
+  if (!attributes) webglAttributeHistories.set(device, attributes = new WeakMap());
+  let history = attributes.get(attribute);
+  if (!history) attributes.set(attribute, history = {residents: 0, snapshot: null});
+  return history;
+}
+export function claimWebGLGeometrySnapshot(device, attribute, owner) {
+  const history = webglHistory(device, attribute);
+  if (history.residents || history.snapshot && history.snapshot !== owner)
+    fail('HISTORY', 'PMREM scene inputs already have a separate WebGL geometry owner');
+  history.snapshot = owner;
+  return () => { if (history.snapshot === owner) history.snapshot = null; };
+}
+/** Detached WebGL deformation inputs also own the source upload history even
+ * though their GPU buffers contain decoded/copied values. Admit the complete
+ * input set before retaining any owner; interleaved views share one lease. */
+export function retainWebGLGeometryAttributes(device, attributes) {
+  const histories = [...new Set(Array.from(attributes, ownerOf))].map(attribute => webglHistory(device, attribute));
+  if (histories.some(history => history.snapshot))
+    fail('HISTORY', 'PMREM-captured attributes require disposal before moving to a separate WebGL deformation owner');
+  for (const history of histories) history.residents++;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    for (const history of histories) history.residents--;
+  };
+}
+const FIELDS = Object.freeze({position: [0, 3], normal: [1, 3], tangent: [2, 4], uv: [3, 2], color: [4, 0], uv1: [10, 2], uv2: [11, 2], uv3: [12, 2]});
+const align4 = n => Math.ceil(n / 4) * 4;
+function integer(n, min, max, name) {
+  if (!Number.isSafeInteger(n) || n < min || n > max) fail('SHAPE', `Invalid ${name}`);
+  return n;
+}
+function storage(array) {
+  if (!ArrayBuffer.isView(array) || array instanceof DataView ||
+      !(array.buffer instanceof ArrayBuffer) || array.buffer.resizable) fail('STORAGE', 'Expected a fixed, unshared typed array');
+  try { new Uint8Array(array.buffer, 0, 0); } catch { fail('STORAGE', 'Detached attribute storage'); }
+}
+function ownerOf(attribute) { return attribute.isInterleavedBufferAttribute ? attribute.data : attribute; }
+// r186 onUpload(disposeArray) may null an owner's array after its upload; upstream
+// never reads it again until the version changes. Remember the uploaded shape so
+// such owners stay drawable, and fail if a newer version arrives without data.
+const RELEASED = new WeakMap();
+// Recorded before the upload callback, which may release the array.
+const remember = (owner, array) => RELEASED.set(owner, {version: owner.version, length: array.length, byteLength: array.byteLength, witness: new array.constructor(0)});
+function sourceArray(owner) {
+  const array = owner?.array;
+  if (array != null) { storage(array); return {array, kind: array, length: array.length, byteLength: array.byteLength, elementType: array.constructor}; }
+  const r = RELEASED.get(owner);
+  if (!r || !Number.isSafeInteger(owner?.version) || owner.version > r.version)
+    fail('STORAGE', 'Attribute array was released before its pending upload');
+  return {array: null, kind: r.witness, length: r.length, byteLength: r.byteLength, elementType: r.witness.constructor};
+}
+const INTEGER_TYPES = [[Int8Array, 127], [Uint8Array, 255], [Uint8ClampedArray, 255], [Int16Array, 32767], [Uint16Array, 65535],
+  [Int32Array, 2147483647], [Uint32Array, 4294967295]];
+/** Element -> f32 conversion for one source storage, or null for exact Float32 bytes. */
+function conversionOf(array, normalized, half) {
+  if (half) {
+    if (!(array instanceof Uint16Array)) fail('FORMAT', 'Float16 attributes require Uint16Array storage');
+    return {key: 'half', element: halfToFloat};
+  }
+  if (array instanceof Float32Array) return null;
+  // Native Float16Array (r186 uploads it as HALF_FLOAT): elements read as exact numbers.
+  if (typeof Float16Array === 'function' && array instanceof Float16Array) return {key: 'Float16Array', element: v => v};
+  const type = INTEGER_TYPES.find(([C]) => array instanceof C);
+  if (!type) fail('FORMAT', 'Vertex streams require Float32, Float16 or 8/16/32-bit integer storage');
+  const [C, max] = type, signed = C === Int8Array || C === Int16Array || C === Int32Array;
+  // GL ES 3.0 2.1.6: signed normalized uses max(c / (2^(b-1) - 1), -1).
+  const element = !normalized ? (v => v) : signed ? (v => Math.max(v / max, -1)) : (v => v / max);
+  return {key: C.name + (normalized ? '/norm' : ''), element};
+}
+/** r186 IntType (constants.js): attributes with this gpuType bind with
+ * vertexAttribIPointer, so integer shader inputs read exact integers. */
+const INT_TYPE = 1013;
+/** Element -> 32-bit integer for an integer program input. GL's IPointer
+ * sign- or zero-extends the source element to 32 bits and the shader reads
+ * those bits as int or uint; Int32Array/Uint32Array stores do the same. */
+function integerConversionOf(array, scalar) {
+  const type = INTEGER_TYPES.find(([C]) => array instanceof C);
+  if (!type || type[0] === Uint8ClampedArray) fail('FORMAT', 'Integer attributes require 8/16/32-bit integer storage');
+  return {key: `int:${type[0].name}:${scalar}`, element: v => v, integer: scalar === 'uint' ? Uint32Array : Int32Array};
+}
+function indexProfile(array, attributeTypes = 'webgl') {
+  if (array instanceof Uint8Array) return {format: 'uint32', bytes: 4,
+    conversion: {key: `index:Uint8Array:${attributeTypes}`, integer: Uint32Array,
+      // WebGL2 enables fixed-index restart for every indexed topology. The
+      // pinned WebGPU uploader widens bytes without interpreting 255 as restart.
+      element: attributeTypes === 'webgpu' ? v => v : v => v === 255 ? 0xffffffff : v}};
+  if (array instanceof Uint16Array) return {format: 'uint16', bytes: 2, conversion: null};
+  if (array instanceof Uint32Array) return {format: 'uint32', bytes: 4, conversion: null};
+  fail('FORMAT', 'Indices require Uint8Array, Uint16Array or Uint32Array');
+}
+const halfView = new DataView(new ArrayBuffer(4));
+function halfToFloat(h) {
+  const sign = h & 0x8000 ? -1 : 1, exponent = (h >> 10) & 31, mantissa = h & 1023;
+  if (exponent === 0) return sign * mantissa * 2 ** -24;
+  if (exponent === 31) return mantissa ? NaN : sign * Infinity;
+  halfView.setUint32(0, ((h & 0x8000) << 16) | ((exponent + 112) << 23) | (mantissa << 13));
+  return halfView.getFloat32(0);
+}
+function describe(geometry, device) {
+  if (geometry?.isInstancedBufferGeometry || Object.values(geometry?.morphAttributes ?? {}).some(a => a.length))
+    fail('SHAPE', 'Instancing and morph deformation require their existing GPU paths');
+  const attributes = geometry?.attributes;
+  if (!attributes || !attributes.position) fail('SHAPE', 'Geometry requires a position attribute');
+  const owners = new Map();
+  const vertexCount = integer(attributes.position.count, 0, 0xffffffff, 'vertex count');
+  // Source insertion order is retained for upload callbacks, not shader slots.
+  for (const name of Object.keys(attributes)) {
+    if (!Object.hasOwn(FIELDS, name)) fail('SHAPE', `Unsupported geometry attribute: ${name}`);
+    const attribute = attributes[name], owner = ownerOf(attribute), source = sourceArray(owner), array = source.array;
+    if (attribute.isInstancedBufferAttribute || owner.isInstancedInterleavedBuffer) fail('SHAPE', 'Instance streams require the instancing path');
+    const conversion = conversionOf(source.kind, attribute.normalized === true, attribute.isFloat16BufferAttribute === true);
+    const [location, width] = FIELDS[name];
+    const borrowed = isComputeAttribute(owner) ? computeAttributeSnapshot(device, owner) : null;
+    // WGSL vec3 arrays have a four-component stride. The ordinary vertex
+    // shaders still consume xyz, without binding their padding as a fourth lane.
+    const itemSize = integer(borrowed && width === 3 && attribute.itemSize === 4 ? 3 : attribute.itemSize, 2, 4, 'item size');
+    if (width ? itemSize !== width : itemSize !== 3 && itemSize !== 4) fail('SHAPE', `Invalid ${name} width`);
+    const stride = borrowed ? borrowed.arrayStride / 4 : attribute.isInterleavedBufferAttribute ? integer(owner.stride, itemSize, 512, 'stride') : itemSize;
+    const offset = attribute.isInterleavedBufferAttribute ? integer(attribute.offset, 0, stride - itemSize, 'attribute offset') : 0;
+    const count = integer(attribute.count, vertexCount, 0xffffffff, 'attribute count');
+    if (count * stride > source.length) fail('SHAPE', 'Attribute count exceeds storage');
+    let entry = owners.get(owner);
+    if (!entry) owners.set(owner, entry = {owner, array, source, stride, attributes: [], requiredBytes: 0, conversion, borrowed});
+    if (entry.stride !== stride) fail('SHAPE', 'Shared attributes require one stride');
+    if (entry.conversion?.key !== conversion?.key) fail('FORMAT', 'Attributes sharing interleaved storage require one conversion profile');
+    entry.requiredBytes = Math.max(entry.requiredBytes, vertexCount ? ((vertexCount - 1) * stride + offset + itemSize) * 4 : 0);
+    entry.attributes.push({shaderLocation: location, offset: offset * 4, format: 'float32x' + itemSize});
+  }
+  const index = geometry.index ?? null;
+  let indexOwner = null, indexFormat = null, indexCount = 0;
+  if (index) {
+    if (index.isInterleavedBufferAttribute || index.itemSize !== 1 || index.normalized) fail('SHAPE', 'Expected scalar non-interleaved indices');
+    indexOwner = index;
+    const source = sourceArray(index);
+    const borrowed = isComputeAttribute(index) ? computeAttributeSnapshot(device, index, {index: true}) : null;
+    if (borrowed) {
+      indexFormat = borrowed.indexFormat; indexCount = integer(index.count, 0, borrowed.count, 'index count');
+      if (owners.has(index)) fail('SHAPE', 'Index and vertex source identities must be distinct');
+      owners.set(index, {owner: index, array: source.array, source, stride: 0, attributes: [],
+        requiredBytes: indexCount * 4, conversion: null, borrowed});
+    } else {
+      const profile = indexProfile(source.kind);
+      indexFormat = profile.format;
+      indexCount = integer(index.count, 0, source.length, 'index count');
+      if (owners.has(index)) fail('SHAPE', 'Index and vertex source identities must be distinct');
+      owners.set(index, {owner: index, array: source.array, source, stride: 0, attributes: [], requiredBytes: indexCount * profile.bytes, conversion: profile.conversion});
+    }
+  }
+  const streams = [...owners.values()].filter(e => e.stride !== 0);
+  // Stable layouts do not depend on object ids, buffer generations or insertion
+  // order of source properties. Canonicalize only binding slots, not callbacks.
+  streams.sort((a, b) => Math.min(...a.attributes.map(x => x.shaderLocation)) - Math.min(...b.attributes.map(x => x.shaderLocation)));
+  const layouts = streams.map(e => Object.freeze({arrayStride: e.stride * 4, stepMode: 'vertex',
+    attributes: Object.freeze(e.attributes.sort((a,b) => a.shaderLocation-b.shaderLocation).map(Object.freeze))}));
+  const channels = Object.freeze({normal: !!attributes.normal, tangent: !!attributes.tangent,
+    uv: !!attributes.uv, colorSize: attributes.color?.itemSize ?? 0,
+    ...Object.fromEntries(['uv1', 'uv2', 'uv3'].filter(name => attributes[name]).map(name => [name, true]))});
+  return {owners, streams, layouts: Object.freeze(layouts), signature: JSON.stringify(layouts), channels,
+    vertexCount, indexOwner, indexFormat, indexCount};
+}
+function range(geometry, extent) {
+  const source = geometry.drawRange ?? {start: 0, count: Infinity};
+  const start = integer(source.start, 0, Number.MAX_SAFE_INTEGER, 'draw-range start');
+  const count = source.count === Infinity ? Infinity : integer(source.count, 0, Number.MAX_SAFE_INTEGER, 'draw-range count');
+  const first = Math.min(start, extent);
+  return Object.freeze({first, count: Math.min(count, extent - first)});
+}
+function checkRanges(owner, length, sourceAttributeCallbacks) {
+  if (!Array.isArray(owner.updateRanges) || typeof owner.clearUpdateRanges !== 'function' ||
+      sourceAttributeCallbacks && typeof owner.onUploadCallback !== 'function') {
+    fail('SHAPE', 'Expected BufferAttribute upload methods and ranges');
+  }
+  for (const r of owner.updateRanges) {
+    integer(r?.start, 0, length, 'range start');
+    integer(r?.count, 0, length - r.start, 'range count');
+  }
+}
+// Deliberately the pinned source's +1, not an idealized half-open-range merge.
+function mergeRanges(ranges) {
+  ranges.sort((a,b) => a.start-b.start);
+  let mergeIndex = 0;
+  for (let i=1; i<ranges.length; i++) {
+    const previous = ranges[mergeIndex], current = ranges[i];
+    if (current.start <= previous.start + previous.count + 1) {
+      previous.count = Math.max(previous.count, current.start + current.count - previous.start);
+    } else ranges[++mergeIndex] = current;
+  }
+  ranges.length = mergeIndex + 1;
+}
+
+/** Internal renderer handshake; ordinary deformers return null. No public shape
+ * duck-typing admits fake buffers or a foreign device into the mutable path. */
+export function bufferGeometrySnapshot(handle, device) {
+  const state = states.get(handle);
+  if (!state) return null;
+  if (state.device !== device) fail('DEVICE', 'Geometry belongs to a different device');
+  state.live();
+  const snapshot = state.current();
+  if (!snapshot) fail('RELEASED', 'Call geometry.update() after releasing residency');
+  snapshot.assertCurrent?.();
+  return {...snapshot, source: state.geometry, drawRange: range(state.geometry, snapshot.indexBuffer ? snapshot.indexCount : snapshot.vertexCount)};
+}
+
+function createResidency(device, geometry, {
+  maxBytes = 64 * 1024 * 1024, maxInitialBytes = maxBytes, maxAttributes = 128, label = 'f3d-buffer-geometry',
+  sourceAttributeCallbacks = true, instanceHistory = null, sceneOwnedBuffers = false,
+} = {}, describeSource = describe, sourceRange = range, registry = states) {
+  integer(maxBytes, 1, Number.MAX_SAFE_INTEGER, 'byte budget');
+  integer(maxInitialBytes, 0, maxBytes, 'initial allocation budget');
+  integer(maxAttributes, 1, 65536, 'attribute budget');
+  if (typeof sourceAttributeCallbacks !== 'boolean') fail('OPTIONS', 'Expected a boolean source attribute callback profile');
+  if (typeof label !== 'string' || !device?.limits || typeof device.createBuffer !== 'function' ||
+      typeof device.queue?.writeBuffer !== 'function' || typeof device.queue.onSubmittedWorkDone !== 'function' ||
+      typeof device.pushErrorScope !== 'function' || typeof device.popErrorScope !== 'function' || typeof device.lost?.then !== 'function') {
+    fail('DEVICE', 'Lend a live WebGPU device');
+  }
+  const maximum = integer(device.limits.maxBufferSize, 4, Number.MAX_SAFE_INTEGER, 'device buffer limit');
+  let records = new Map(), retiredRecords = new Map(), allocatedBytes = 0, disposed = false, terminal = null, busy = false,
+    current = null, version = 0, generation = 0, pending = Promise.resolve(), rejectStopped, releaseDeviceLoss = null;
+  const stopped = new Promise((_, reject) => { rejectStopped = reject; }); stopped.catch(() => {});
+  const stats = {allocations: 0, uploads: 0, uploadedBytes: 0, updates: 0};
+  const worldMatrix = new Float64Array([1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]);
+  function destroyRecord(owner, record) {
+    if (record.closed) return;
+    record.closed = true; record.releasePrivate?.(); retiredRecords.delete(owner);
+    if (!record.borrowed) {
+      record.buffer.destroy(); allocatedBytes -= record.shadow.byteLength;
+      if (sourceAttributeCallbacks) webglHistory(device, owner).residents--;
+    }
+  }
+  function release() {
+    for (const [owner, record] of records) destroyRecord(owner, record);
+    for (const [owner, record] of retiredRecords) destroyRecord(owner, record);
+    records = new Map(); allocatedBytes = 0; current = null; generation++;
+  }
+  function retirePrivate(owner, record) {
+    if (busy) fail('REENTRANT', 'Cannot retire private geometry during an upload');
+    if (records.get(owner) !== record) return;
+    records.delete(owner); retiredRecords.set(owner, record); record.releasePrivate?.();
+    current = null; generation++;
+    // Wireframe layout replacement removes only its private edge index. Keep
+    // encoded draws alive until the synchronous scene has submitted them, and
+    // keep those bytes charged until that submission boundary closes.
+    instanceHistory.deferPrivateRelease(() => destroyRecord(owner, record));
+  }
+  function stop(error) {
+    if (!terminal) {
+      terminal = error; releaseDeviceLoss?.(); releaseDeviceLoss = null;
+      release(); rejectStopped(terminal);
+    }
+    return terminal;
+  }
+  function live() {
+    if (disposed) fail('DISPOSED', 'Geometry adapter is disposed');
+    if (terminal) throw terminal;
+  }
+  function native(fn) {
+    // Public attribute getters, range hooks and onUpload callbacks may issue
+    // unrelated work on this same device. Scope only our native operation so
+    // those effects cannot be captured as a geometry failure. Close every
+    // installed scope before returning to source code, even on setup failure.
+    let result, caught, failed = false, scopes = 0;
+    const reports = [];
+    try {
+      device.pushErrorScope('validation'); scopes++;
+      device.pushErrorScope('out-of-memory'); scopes++;
+      result = fn();
+    } catch (error) { caught = error; failed = true; }
+    finally {
+      while (scopes > 0) {
+        scopes--;
+        try { reports.push(Promise.resolve(device.popErrorScope())); }
+        catch (error) { reports.push(Promise.reject(error)); }
+      }
+    }
+    // A known upload failure must retire residency even if a sibling scope
+    // never settles. Successful uploads still wait for every scope below.
+    const errors = Promise.all(reports.map(report => report.then(error => {
+      if (error) throw new BufferGeometryGpuError('GEOMETRY_GPU_DEVICE', error.message || 'GPU upload failed');
+    }))).catch(error => { throw stop(error); });
+    pending = Promise.all([pending, errors]).then(() => {}); pending.catch(() => {});
+    if (failed) throw stop(caught);
+    return result;
+  }
+  function write(record, array, start, end, fullUpload = false) {
+    if (record.divisor > 1) {
+      if (start === end) return;
+      const {stride, divisor, conversion, shadow} = record;
+      // WebGPU steps once per instance. Repeat the complete source record, not
+      // individual components, without changing the authored array or shader.
+      // Only selected source elements change: neighboring elements in uploaded
+      // rows retain their GPU-visible history, including unversioned CPU edits.
+      const values = new (conversion?.integer ?? (conversion ? Float32Array : Uint32Array))(shadow.buffer);
+      const source = conversion ? array : new Uint32Array(array.buffer, array.byteOffset, array.length);
+      for (let row = Math.floor(start / stride); row < Math.ceil(end / stride); row++) {
+        const from = Math.max(start, row * stride), to = Math.min(end, (row + 1) * stride);
+        const base = row * divisor * stride;
+        for (let i = from; i < to; i++) values[base + i - row * stride] = conversion ? conversion.element(source[i]) : source[i];
+        for (let repeat = 1; repeat < divisor; repeat++)
+          shadow.copyWithin((base + repeat * stride) * 4, base * 4, (base + stride) * 4);
+      }
+      const from = Math.floor(start / stride) * stride * divisor * 4;
+      const to = Math.ceil(end / stride) * stride * divisor * 4;
+      native(() => device.queue.writeBuffer(record.buffer, from, shadow, from, to - from));
+      record.revision++; stats.uploads++; stats.uploadedBytes += to - from;
+      return;
+    }
+    if (record.conversion) {
+      if (end === start) return;
+      const floats = new (record.conversion.integer ?? Float32Array)(record.shadow.buffer, start * 4, end - start), element = record.conversion.element;
+      for (let i = start; i < end; i++) floats[i - start] = element(array[i]);
+      native(() => device.queue.writeBuffer(record.buffer, start * 4, record.shadow, start * 4, (end - start) * 4));
+      record.revision++; stats.uploads++; stats.uploadedBytes += (end - start) * 4;
+      return;
+    }
+    // Only the scene bridge owns these buffers exclusively. Public residency
+    // handles can lend their buffer to another GPU writer. A full upload there
+    // must overwrite it even when the CPU bytes match our previous shadow.
+    if (sceneOwnedBuffers && fullUpload && record.version >= 0 &&
+        array instanceof Float32Array && array.byteLength >= 64 * 1024) {
+      const next = new Uint32Array(array.buffer, array.byteOffset, array.length);
+      const previous = new Uint32Array(record.shadow.buffer, 0, array.length);
+      // Compare representations to preserve signed zeros and NaN payloads.
+      // Only trim the edges, leaving at most one write per full upload.
+      while (start < end && next[end - 1] === previous[end - 1]) end--;
+      while (start < end && next[start] === previous[start]) start++;
+    }
+    const from = start * array.BYTES_PER_ELEMENT, to = end * array.BYTES_PER_ELEMENT;
+    if (to !== from) writeBytes(record, from, new Uint8Array(array.buffer, array.byteOffset + from, to - from));
+  }
+  function writeBytes(record, from, bytes) {
+    record.shadow.set(bytes, from);
+    const offset = Math.floor(from / 4) * 4, limit = align4(from + bytes.byteLength);
+    native(() => device.queue.writeBuffer(record.buffer, offset, record.shadow, offset, limit - offset));
+    record.revision++; stats.uploads++; stats.uploadedBytes += limit-offset;
+  }
+  function update({maxAdditionalBytes = maxBytes} = {}) {
+    live(); if (busy) fail('REENTRANT', 'Cannot update geometry from an upload callback');
+    integer(maxAdditionalBytes, 0, maxBytes, 'additional allocation budget');
+    busy = true;
+    try {
+      const shape = describeSource(geometry, device);
+      sourceRange(geometry, shape.indexOwner ? shape.indexCount : shape.vertexCount);
+      let addedBytes = 0, addedCount = 0;
+      // Admission completes before any allocation, queue write, range mutation
+      // or callback. An invalid later attribute cannot partly upload the frame.
+      for (const {owner, source, requiredBytes, conversion, stride, borrowed, divisor = 1} of shape.owners.values()) {
+        integer(owner.version, 0, Number.MAX_SAFE_INTEGER, 'upload version');
+        if (sourceAttributeCallbacks && webglHistory(device, owner).snapshot)
+          fail('HISTORY', 'PMREM-captured attributes require disposal before moving to a separate WebGL scene owner');
+        const previous = records.get(owner);
+        if (previous && !!previous.borrowed !== !!borrowed) fail('SHAPE', 'Replace the attribute when changing its CPU/compute ownership');
+        if (borrowed) {
+          borrowed.assertCurrent();
+          if (conversion || divisor !== 1 || requiredBytes > borrowed.byteLength)
+            fail('SHAPE', 'Shared storage cannot be converted, repeated or read beyond its GPU allocation');
+          if (!previous) addedCount++;
+          continue; // Compute owns allocation, uploads, callbacks and the budget.
+        }
+        // Converted storage is one f32 per element; compare in resident bytes.
+        const logical = conversion ? source.length * 4 : source.byteLength;
+        const expanded = divisor > 1 ? Math.ceil(source.length / stride) * stride * divisor * 4 : logical;
+        if (!Number.isSafeInteger(expanded)) fail('LIMIT', 'Expanded attribute size exceeds the safe integer range');
+        const existing = records.get(owner), size = Math.max(4, align4(expanded));
+        if (sourceAttributeCallbacks && typeof owner.onUploadCallback !== 'function') fail('SHAPE', 'Expected onUploadCallback');
+        if (existing) {
+          if (existing.version >= owner.version && requiredBytes > existing.logicalBytes) fail('SHAPE', 'Geometry counts exceed resident storage');
+          if (existing.divisor !== divisor || ((divisor > 1 || existing.divisor > 1) && existing.stride !== stride))
+            fail('FORMAT', 'Changing a resident instance divisor or expanded stride requires a new attribute or release()');
+          if (existing.elementType !== source.elementType || existing.conversion?.key !== conversion?.key)
+            fail('FORMAT', 'Changing a resident element type or normalization requires a new attribute');
+          if (existing.version < owner.version) {
+            if (existing.logicalBytes !== logical) fail('RESIZE', 'Resizing a resident attribute is not supported; replace the attribute');
+            if (existing.version !== -1) checkRanges(owner, source.length, sourceAttributeCallbacks);
+          }
+        } else {
+          if (source.array === null) fail('STORAGE', 'A released attribute array cannot create a new residency');
+          if (size > maximum) fail('LIMIT', 'Attribute exceeds maxBufferSize');
+          addedCount++; addedBytes += size;
+        }
+      }
+      if (sourceAttributeCallbacks && instanceHistory)
+        instanceHistory.prepareRaw(shape.owners.values());
+      if (addedBytes > maxAdditionalBytes || allocatedBytes + addedBytes > maxBytes || records.size + addedCount > maxAttributes) fail('LIMIT', 'Geometry residency budget exceeded');
+      for (const entry of shape.owners.values()) {
+        const {owner, borrowed} = entry, array = owner.array;
+        if (borrowed) {
+          borrowed.assertCurrent();
+          if (records.get(owner)?.buffer !== borrowed.buffer) generation++;
+          records.set(owner, {buffer: borrowed.buffer, borrowed, logicalBytes: borrowed.byteLength, version: owner.version, revision: 0});
+          continue;
+        }
+        if (array == null) {
+          // Released after an earlier upload (onUpload disposeArray): nothing to read.
+          const r = records.get(owner);
+          if (r && r.version >= owner.version) continue;
+          fail('STORAGE', 'Attribute array was released before its pending upload');
+        }
+        // A previous onUpload may replace a later view without changing its
+        // shape. Read that current view here, as the source uploader does.
+        storage(array);
+        if (array.constructor !== entry.source.elementType || array.length !== entry.source.length) {
+          fail('SHAPE', 'An upload callback changed a later attribute storage shape');
+        }
+        integer(owner.version, 0, Number.MAX_SAFE_INTEGER, 'upload version');
+        let record = records.get(owner);
+        if (record && record.version !== -1 && record.version < owner.version) checkRanges(owner, array.length, sourceAttributeCallbacks);
+        const fresh = !record;
+        if (fresh) {
+          const divisor = entry.divisor ?? 1;
+          const size = Math.max(4, align4(divisor > 1 ? Math.ceil(array.length / entry.stride) * entry.stride * divisor * 4
+            : entry.conversion ? array.length * 4 : array.byteLength));
+          const shadow = new Uint8Array(size);
+          record = {buffer: native(() => device.createBuffer({label, size, usage: 4|8|16|32})),
+            shadow, logicalBytes: entry.conversion ? array.length * 4 : array.byteLength, elementType: array.constructor,
+            conversion: entry.conversion, divisor, stride: entry.stride, version: -1, revision: 0};
+          // Own the allocation even when an upload callback throws; retry the
+          // initial upload without retaining an orphan native buffer.
+          records.set(owner, record); allocatedBytes += size; stats.allocations++;
+          if (sourceAttributeCallbacks) webglHistory(device, owner).residents++;
+          record.releasePrivate = instanceHistory?.onPrivateRetire?.(owner, () => retirePrivate(owner, record));
+        }
+        if (sourceAttributeCallbacks && instanceHistory?.eligible(entry)) {
+          const writeSpan = sceneOwnedBuffers && !record.conversion && record.divisor === 1 &&
+            array instanceof Float32Array && array.byteLength >= 64 * 1024
+            ? (start, words) => writeBytes(record, start * 4, new Uint8Array(words.buffer, words.byteOffset, words.byteLength))
+            : undefined;
+          const state = instanceHistory.upload(owner, (accepted, ranges) => {
+            if (!ranges) {
+              write(record, accepted, 0, accepted.length, true);
+              return;
+            }
+            for (const {start, count} of ranges) {
+              write(record, accepted, start, count === 0 ? accepted.length : start + count);
+            }
+          }, () => {
+            remember(owner, array); owner.onUploadCallback();
+          }, record.historyRevision, writeSpan);
+          record.version = state.version; record.historyRevision = state.revision;
+        } else if (fresh) {
+          write(record, array, 0, array.length);
+          remember(owner, array);
+          if (sourceAttributeCallbacks) owner.onUploadCallback();
+          record.version = owner.version;
+        } else if (record.version < owner.version) {
+          const ranges = owner.updateRanges;
+          if (record.version === -1 || ranges.length === 0) write(record, array, 0, array.length, true);
+          else {
+            mergeRanges(ranges);
+            for (const r of ranges) {
+              // WebGL2's explicit length=0 copies the remaining source view.
+              write(record, array, r.start, r.count === 0 ? array.length : r.start + r.count);
+            }
+            owner.clearUpdateRanges();
+          }
+          remember(owner, array);
+          if (sourceAttributeCallbacks) owner.onUploadCallback();
+          record.version = owner.version;
+        }
+      }
+      const indexRecord = shape.indexOwner ? records.get(shape.indexOwner) : null;
+      // Topology lowering reads the uploaded history, never the author's current
+      // array. No mutable shadow view escapes. Revisions advance on actual writes,
+      // including writes followed by a throwing upload callback.
+      const Index = shape.indexFormat === 'uint16' ? Uint16Array : Uint32Array;
+      const indexData = indexRecord && !indexRecord.borrowed ? new Index(indexRecord.shadow.buffer, 0, indexRecord.logicalBytes / Index.BYTES_PER_ELEMENT) : null;
+      const shared = [...shape.owners.values()].flatMap(entry => entry.borrowed ? [entry.borrowed] : []);
+      // A CPU upload callback may have retired an earlier shared stream.
+      for (const borrowed of shared) borrowed.assertCurrent();
+      current = Object.freeze({
+        assertCurrent() { for (const borrowed of shared) borrowed.assertCurrent(); },
+        shared: Object.freeze(shared),
+        get indexRevision() { return indexRecord?.revision ?? 0; },
+        readIndex: indexData ? i => indexData[integer(i, 0, shape.indexCount - 1, 'resident index')] : null,
+        layouts: shape.layouts, signature: shape.signature, channels: shape.channels,
+        vertexBuffers: Object.freeze(shape.streams.map(e => records.get(e.owner).buffer)),
+        vertexCount: shape.vertexCount, indexBuffer: indexRecord?.buffer ?? null,
+        indexFormat: shape.indexFormat, indexCount: shape.indexCount, generation,
+        ...(shape.instanceCapacity !== undefined ? {instanceCapacity: shape.instanceCapacity, instanced: shape.instanced} : {})});
+      version++; stats.updates++;
+      return handle;
+    } finally { busy = false; }
+  }
+  const onDispose = () => {
+    if (busy) fail('REENTRANT', 'Cannot release geometry from an upload callback');
+    if (!disposed && !terminal) {
+      // WebGLGeometries removes the current selectors, not every attribute
+      // formerly used by this residency. A replaced attribute may still be
+      // shared by another geometry and must retain its GPU-visible history.
+      if (sourceAttributeCallbacks && instanceHistory && !instanceHistory.isPrivateGeometry?.(geometry)) {
+        const selected = geometry.isInstancedMesh ? [geometry.instanceMatrix, geometry.instanceColor]
+          : [...Object.values(geometry.attributes ?? {}), geometry.index];
+        for (const attribute of selected) if (attribute) instanceHistory.forget(ownerOf(attribute));
+      }
+      release();
+    }
+  };
+  const handle = Object.freeze({
+    update,
+    get vertexBuffer() { return current?.vertexBuffers[0] ?? null; },
+    get vertexCount() { return current?.vertexCount ?? 0; },
+    get version() { return version; },
+    get poseVersion() { return version; },
+    get bufferBytes() { return allocatedBytes; },
+    get shadowBytes() { return allocatedBytes; },
+    get diagnostics() { return Object.freeze({...stats, generation, residentAttributes: records.size, sharedAttributes: current?.shared.length ?? 0}); },
+    get disposed() { return disposed; },
+    get failed() { return terminal !== null; },
+    worldMatrix,
+    async whenIdle() {
+      live(); const uploaded = pending;
+      try { await waitForGpuWork(Promise.all([uploaded, device.queue.onSubmittedWorkDone(), ...(current?.shared ?? []).map(borrowed => borrowed.whenIdle())]), stopped); }
+      catch (error) { if (!disposed && !terminal) stop(error); throw error; }
+      live();
+    },
+    release() { live(); onDispose(); },
+    dispose() {
+      if (busy) fail('REENTRANT', 'Cannot dispose during upload');
+      if (!disposed) {
+        releaseDeviceLoss?.(); releaseDeviceLoss = null;
+        disposed = true; geometry.removeEventListener?.('dispose', onDispose); release();
+        rejectStopped(new BufferGeometryGpuError('GEOMETRY_GPU_DISPOSED', 'Geometry adapter is disposed'));
+      }
+    },
+  });
+  registry.set(handle, {device, geometry, live, current: () => current});
+  releaseDeviceLoss = subscribeGpuDeviceLoss(device.lost,
+    info => { if (!disposed) stop(new BufferGeometryGpuError('GEOMETRY_GPU_LOST', info?.message || 'Device lost')); },
+    error => { if (!disposed) stop(error); });
+  try { update({maxAdditionalBytes: maxInitialBytes}); geometry.addEventListener?.('dispose', onDispose); }
+  catch (error) { handle.dispose(); throw error; }
+  return handle;
+}
+
+/** Source-program attribute residency: every attribute a compiled program reads
+ * (reflection.attributes: {name, location, locations, components}) is taken from
+ * geometry.attributes by name, at the program's location, with the same upload,
+ * version, range and conversion contract as ordinary geometry. Instanced
+ * attributes use stepMode 'instance'. meshPerAttribute > 1 repeats complete
+ * records during versioned uploads, bounded by the existing GPU/shadow budgets;
+ * matrix attributes keep one location per column. Divisors and expanded strides
+ * are residency configuration: replace the attribute or release before changing
+ * them. Released CPU arrays remain usable until the next required upload.
+ * Attributes the geometry lacks are reported in
+ * `missing` so the renderer binds GL's constant (0, 0, 0, 1) default instead. */
+function describeProgram(program, attributeTypes) {
+  return (geometry, device) => {
+    const attributes = geometry?.attributes;
+    if (!attributes) fail('SHAPE', 'Expected a BufferGeometry');
+    // Programs read morph targets from WebGLMorphtargets' texture, not streams.
+    const owners = new Map(), missing = [];
+    const instanced = geometry.isInstancedBufferGeometry === true;
+    let vertexCount = attributes.position || geometry.vertexCount !== undefined
+      ? integer(attributes.position?.count ?? geometry.vertexCount, 0, 0xffffffff, 'vertex count') : null, instanceCapacity = Infinity;
+    for (const a of program) {
+      const attribute = attributes[a.name];
+      const integerInput = a.scalar !== 'float';
+      if (!attribute) {
+        if (integerInput) fail('FORMAT', `Integer attribute ${a.name} is missing; its GL default has no float constant stream`);
+        for (let k = 0; k < a.locations; k++) missing.push(a.location + k);
+        continue;
+      }
+      const owner = ownerOf(attribute), source = sourceArray(owner), array = source.array;
+      // WebGL selects IPointer through gpuType; source WebGPU instead derives
+      // integer inputs from the typed array and normalization. The native
+      // builder has already reflected that type (including ordinary Uint16
+      // skinIndex attributes), without changing the public attribute's gpuType.
+      const intType = attributeTypes === 'webgpu' ? integerInput : attribute.gpuType === INT_TYPE;
+      if (integerInput !== intType) fail('FORMAT', integerInput ? `Integer attribute ${a.name} needs gpuType IntType` : `Attribute ${a.name} has gpuType IntType but the program reads floats`);
+      if (intType && (attribute.normalized === true || attribute.isFloat16BufferAttribute === true)) fail('FORMAT', `Integer attribute ${a.name} cannot be normalized or half-float`);
+      const borrowed = isComputeAttribute(owner) ? computeAttributeSnapshot(device, owner, {integer: intType}) : null;
+      const nativeHalf = attributeTypes === 'webgpu' && attribute.isFloat16BufferAttribute === true;
+      if (nativeHalf && (borrowed || attribute.isInterleavedBufferAttribute || attribute.normalized !== false ||
+          !(source.kind instanceof Uint32Array) || ![2, 4].includes(attribute.itemSize)))
+        fail('FORMAT', 'Native half wrappers require source-promoted Uint32 vec2/vec4 storage');
+      // r186 promotes the wrapper's public array to Uint32, but still reads
+      // half-word vertex formats with the promoted stride. Keep those bytes
+      // and formats intact; converting each Uint16 value would change pixels.
+      const conversion = borrowed || nativeHalf ? null : intType ? integerConversionOf(source.kind, a.scalar) : conversionOf(source.kind, attribute.normalized === true, attribute.isFloat16BufferAttribute === true);
+      const perInstance = attribute.isInstancedBufferAttribute === true || owner.isInstancedInterleavedBuffer === true;
+      // The pinned WebGPU backend uses instance step mode directly and ignores
+      // meshPerAttribute. Repetition belongs only to the WebGL program route.
+      const divisor = perInstance && attributeTypes !== 'webgpu'
+        ? integer(owner.meshPerAttribute ?? attribute.meshPerAttribute, 1, 0xffffffff, 'meshPerAttribute') : 1;
+      const itemSize = integer(attribute.itemSize, 1, 16, 'item size');
+      if (borrowed && divisor !== 1) fail('FORMAT', 'Shared program attributes require instance divisor one');
+      if (borrowed && intType && ((a.scalar === 'uint' && borrowed.scalar !== Uint32Array) || (a.scalar === 'int' && borrowed.scalar !== Int32Array)))
+        fail('FORMAT', `Shared integer attribute ${a.name} storage signedness must match its shader input`);
+      const columns = a.locations, width = a.locations > 1 || borrowed ? a.components : Math.min(itemSize, 4);
+      if (borrowed && (!Number.isSafeInteger(width) || width < 1 || width > 4 || width > itemSize)) fail('SHAPE', 'Program input exceeds the shared attribute width');
+      if (columns > 1 && itemSize !== columns * a.components) fail('SHAPE', `Matrix attribute ${a.name} needs itemSize ${columns * a.components}`);
+      if (columns === 1 && itemSize > 4) fail('SHAPE', `Attribute ${a.name} itemSize exceeds a vector`);
+      const stride = borrowed ? borrowed.arrayStride / 4 : attribute.isInterleavedBufferAttribute ? integer(owner.stride, itemSize, 512, 'stride') : itemSize;
+      const offset = attribute.isInterleavedBufferAttribute ? integer(attribute.offset, 0, stride - itemSize, 'attribute offset') : 0;
+      const count = integer(attribute.count, 0, 0xffffffff, 'attribute count');
+      if (count && (count - 1) * stride + offset + itemSize > source.length) fail('SHAPE', 'Attribute count exceeds storage');
+      if (perInstance) instanceCapacity = Math.min(instanceCapacity, integer(count * divisor, 0, 0xffffffff, 'instance capacity'));
+      else vertexCount = vertexCount === null ? count : Math.min(vertexCount, count);
+      let entry = owners.get(owner);
+      if (!entry) owners.set(owner, entry = {owner, array, source, stride, divisor, attributes: [], requiredBytes: 0, conversion, borrowed, stepMode: perInstance ? 'instance' : 'vertex'});
+      if (entry.stride !== stride || entry.divisor !== divisor || entry.stepMode !== (perInstance ? 'instance' : 'vertex')) fail('SHAPE', 'Shared attributes require one stride, divisor and step mode');
+      if (entry.conversion?.key !== conversion?.key) fail('FORMAT', 'Attributes sharing interleaved storage require one conversion profile');
+      entry.requiredBytes = Math.max(entry.requiredBytes, count ? ((count - 1) * stride + offset + itemSize) * 4 : 0);
+      for (let k = 0; k < columns; k++)
+        entry.attributes.push({shaderLocation: a.location + k, offset: (offset + k * width) * 4,
+          format: (nativeHalf ? 'float16' : intType ? (a.scalar === 'uint' ? 'uint32' : 'sint32') : 'float32') + (width === 1 ? '' : 'x' + width)});
+    }
+    const index = geometry.index ?? null;
+    let indexOwner = null, indexFormat = null, indexCount = 0;
+    if (index) {
+      if (index.isInterleavedBufferAttribute || index.itemSize !== 1 || index.normalized) fail('SHAPE', 'Expected scalar non-interleaved indices');
+      const source = sourceArray(index), borrowed = isComputeAttribute(index) ? computeAttributeSnapshot(device, index, {index: true}) : null;
+      if (borrowed) {
+        indexOwner = index; indexFormat = borrowed.indexFormat; indexCount = integer(index.count, 0, borrowed.count, 'index count');
+        if (owners.has(index)) fail('SHAPE', 'Index and vertex source identities must be distinct');
+        owners.set(index, {owner: index, array: source.array, source, stride: 0, attributes: [], requiredBytes: indexCount * 4, conversion: null, borrowed});
+      } else {
+        const profile = indexProfile(source.kind, attributeTypes);
+        indexOwner = index; indexFormat = profile.format;
+        indexCount = integer(index.count, 0, source.length, 'index count');
+        if (owners.has(index)) fail('SHAPE', 'Index and vertex source identities must be distinct');
+        owners.set(index, {owner: index, array: source.array, source, stride: 0, attributes: [], requiredBytes: indexCount * profile.bytes, conversion: profile.conversion});
+      }
+    }
+    const streams = [...owners.values()].filter(e => e.stride !== 0);
+    streams.sort((x, y) => Math.min(...x.attributes.map(v => v.shaderLocation)) - Math.min(...y.attributes.map(v => v.shaderLocation)));
+    const layouts = Object.freeze(streams.map(e => Object.freeze({arrayStride: e.stride * 4, stepMode: e.stepMode,
+      attributes: Object.freeze(e.attributes.sort((x, y) => x.shaderLocation - y.shaderLocation).map(Object.freeze))})));
+    // r186 renderBufferDirect: without index or position, the draw range alone
+    // bounds the vertex count (an infinite range draws nothing).
+    if (vertexCount === null) {
+      const r = geometry.drawRange;
+      vertexCount = r && Number.isSafeInteger(r.count) ? integer(r.count, 0, 0xffffffff, 'draw-range count') + integer(r.start, 0, 0xffffffff, 'draw-range start') : 0;
+    }
+    return {owners, streams, layouts, signature: JSON.stringify([layouts, missing]), channels: Object.freeze({missing: Object.freeze(missing)}),
+      vertexCount, instanced, instanceCapacity, indexOwner, indexFormat, indexCount};
+  };
+}
+const programStates = new WeakMap();
+export function createGpuProgramGeometry(device, geometry, programAttributes, options) {
+  const attributeTypes = options?.attributeTypes ?? 'webgl';
+  if (!['webgl', 'webgpu'].includes(attributeTypes)) fail('FORMAT', 'Program attributes require source WebGL or WebGPU type semantics');
+  const handle = createResidency(device, geometry, {...options, sourceAttributeCallbacks: attributeTypes === 'webgl'},
+    describeProgram(programAttributes, attributeTypes), range, programStates);
+  return handle;
+}
+/** Program-geometry snapshot: buffers/layouts plus GL's missing constant locations. */
+export function programGeometrySnapshot(handle, device) {
+  const state = programStates.get(handle);
+  if (!state) fail('SHAPE', 'Expected a program geometry residency');
+  if (state.device !== device) fail('DEVICE', 'Geometry belongs to a different device');
+  state.live();
+  const snapshot = state.current();
+  if (!snapshot) fail('RELEASED', 'Call geometry.update() after releasing residency');
+  snapshot.assertCurrent?.();
+  return {...snapshot, source: state.geometry, drawRange: range(state.geometry, snapshot.indexBuffer ? snapshot.indexCount : snapshot.vertexCount)};
+}
+
+/** Ordinary vertex/index residency. Instance streams have a separate identity
+ * and budget so many InstancedMeshes may borrow one shared geometry allocation. */
+export function createGpuBufferGeometry(device, geometry, options) {
+  return createResidency(device, geometry, options);
+}
+
+function describeInstances(source, device) {
+  if (!source?.isInstancedMesh || source.morphTexture != null)
+    fail('SHAPE', 'Expected a rigid InstancedMesh without per-instance morph textures');
+  const owners = new Map(), streams = [];
+  let capacity = 0xffffffff;
+  for (const [name, width, location] of [['instanceMatrix',16,5], ['instanceColor',3,9]]) {
+    const owner = source[name];
+    if (name === 'instanceColor' && owner === null) continue;
+    const shared = isComputeAttribute(owner), stride = shared ? owner.itemSize : width;
+    if (!owner?.isInstancedBufferAttribute || owner.isInterleavedBufferAttribute ||
+        owner.meshPerAttribute !== 1 || (owner.itemSize !== width && !(shared && width === 3 && stride === 4)) || owner.normalized)
+      fail('SHAPE', `Expected an ordinary ${name} InstancedBufferAttribute`);
+    const storageSource = sourceArray(owner), array = storageSource.array;
+    if (!(storageSource.kind instanceof Float32Array) || owner.isFloat16BufferAttribute)
+      fail('FORMAT', 'Instance streams require non-normalized Float32 attributes');
+    const borrowed = shared && device ? computeAttributeSnapshot(device, owner) : null;
+    const count = integer(owner.count, 0, 0xffffffff, 'instance attribute count');
+    if (count * stride !== storageSource.length) fail('SHAPE', 'Instance count does not match storage');
+    capacity = Math.min(capacity, count);
+    const attributes = width === 16
+      ? [0,1,2,3].map(i => ({shaderLocation: location+i, offset: i*16, format: 'float32x4'}))
+      : [{shaderLocation: location, offset: 0, format: 'float32x3'}];
+    const entry = {owner, array, source: storageSource,
+      stride, requiredBytes: storageSource.byteLength, attributes, borrowed};
+    owners.set(owner, entry); streams.push(entry);
+  }
+  integer(source.count, 0, capacity, 'active instance count');
+  const layouts = Object.freeze(streams.map(e => Object.freeze({arrayStride: e.stride*4,
+    stepMode: 'instance', attributes: Object.freeze(e.attributes.map(Object.freeze))})));
+  return {owners, streams, layouts, signature: JSON.stringify(layouts),
+    channels: Object.freeze({instanced: true, instanceColor: source.instanceColor !== null}),
+    vertexCount: capacity, indexOwner: null, indexFormat: null, indexCount: 0};
+}
+/** Read source layout/count metadata without allocation, uploads or callbacks.
+ * Scene admission uses the same description as native residency, before writes.
+ * This is not a GPU handle and cannot be passed to the renderer as one. */
+export function inspectInstanceAttributes(source) {
+  const shape = describeInstances(source);
+  return Object.freeze({signature: shape.signature, capacity: shape.vertexCount,
+    instanceCount: source.count, channels: shape.channels});
+}
+function instanceRange(source, capacity) {
+  return {first: 0, count: integer(source.count, 0, capacity, 'active instance count')};
+}
+/** Own source matrix/RGB buffers, not the mesh, geometry, arrays or device.
+ * The exact geometry uploader also governs first-use, version/range, callback,
+ * failure, disposal and peak-allocation semantics here. No matrix repacking or
+ * per-instance frame traversal is introduced. count is live and independent of
+ * upload versions; changing stream layout requires material re-registration. */
+export function createGpuInstanceAttributes(device, source, options) {
+  return createResidency(device, source, options, describeInstances, instanceRange, instanceStates);
+}
+export function instanceAttributesSnapshot(handle, device) {
+  const state = instanceStates.get(handle);
+  if (!state) fail('SHAPE', 'Expected an instance residency handle');
+  if (state.device !== device) fail('DEVICE', 'Instances belong to a different device');
+  state.live();
+  const snapshot = state.current();
+  if (!snapshot) fail('RELEASED', 'Call instances.update() after releasing residency');
+  snapshot.assertCurrent?.();
+  return {...snapshot, instanceCount: instanceRange(state.geometry, snapshot.vertexCount).count};
+}

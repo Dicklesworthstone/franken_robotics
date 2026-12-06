@@ -1,0 +1,2503 @@
+/** Explicit, source-owned Three.js r186 Scene -> new WebGPU draw execution.
+ * The application supplies its pinned Three module, live scene and GPUDevice.
+ * No WebGLRenderer is constructed, no scene is cloned, and no frame loop is
+ * installed. prepare() is the explicit asynchronous structural-edit boundary;
+ * render(camera, attachments) remains synchronous and immediately submits.
+ *
+ * alphaMaps:true admits live source alphaMap opacity in color and masked
+ * shadow draws; scalar alpha testing may also coexist with transparent blends.
+ * See THREE_SCENE_ALPHA.md for the explicit profile and retained boundaries.
+ * textureTransforms:true admits independent live source texture matrices and
+ * uv/uv1/uv2/uv3 selection, including skin/morph and masked shadow draws. Channel
+ * edits require prepare(); matrix edits do not. See THREE_SCENE_UV.md.
+ * This admits rigid/instanced Mesh plus source skin/morph deformation. It
+ * is NOT a constructor replacement or complete Three.js renderer compatibility.
+ * Unsupported renderable families and shader/render hooks fail explicitly.
+ * fog:{} admits live source Fog/FogExp2 and material.fog exclusion without a
+ * new preparation boundary. Mixed receivers preserve order through color spans;
+ * camera depth is derived before GPU work. See THREE_SCENE_FOG.md.
+ * environment:{} filters a ready source HDR panorama for Standard materials;
+ * intensity/rotation remain live. background:{} draws an unfiltered ready HDR
+ * panorama behind perspective scenes. shadow:{} opts into one directional/spot map,
+ * shared animated casters and selective receivers; it is not filter parity.
+ * Ready byte/image/canvas textures receive
+ * owned native residency by default; a borrowed binding Map still overrides it.
+ * No network image decoding is started by scene preparation or rendering.
+ * See THREE_SCENE.md for the supported source and preparation contract.
+ */
+import {createGpuAnimationRenderer} from './animation_render.mjs';
+import {createGpuBufferGeometry, bufferGeometrySnapshot, createGpuInstanceAttributes,
+  instanceAttributesSnapshot, inspectInstanceAttributes,createGpuProgramGeometry,programGeometrySnapshot} from './gpu_buffer_geometry.mjs';
+import {createGpuThreeTextures,createThreeTextureBindings} from './three_textures.mjs';
+import {hasThreeDeformation, inspectThreeDeformation, createGpuThreeDeformation,
+  updateGpuThreeDeformations} from './three_deformation.mjs';
+import {createThreeSceneRaster} from './three_scene_raster.mjs';
+import {threeSpriteCount,threeSpriteWorldMatrix} from './three_sprites.mjs';
+import {hasThreeNodeProgram} from './three_node_program.mjs';
+import {applyThreePassMaterial, applyThreePassClear,
+  recordThreePassMaterial, recordThreePassClear} from './three_pass_state.mjs';
+export class ThreeSceneError extends Error {
+  constructor(code,message){super(`THREE_SCENE_${code}: ${message}`);this.name='ThreeSceneError';this.code='THREE_SCENE_'+code;}
+}
+const fail=(code,message)=>{throw new ThreeSceneError(code,message);};
+const integer=(n,min,max,label)=>{
+  if(!Number.isSafeInteger(n)||n<min||n>max)fail('LIMIT',`Invalid ${label}`);return n;
+};
+const finite=(n,label)=>{if(typeof n!=='number'||!Number.isFinite(n))fail('VALUE',`Invalid ${label}`);return n;};
+const same=(a,b)=>a.length===b.length&&a.every((v,i)=>v===b[i]);
+// A private pass changes only these raster fields. Geometry, shaders, texture
+// bindings and the remaining material raster stay on the prepared registration.
+const samePassRaster=(a,b)=>a===b||!!a&&!!b&&a.writeMask===b.writeMask&&
+  a.depthWriteEnabled===b.depthWriteEnabled&&a.stencilReference===b.stencilReference&&
+  (a.stencil===b.stencil||!!a.stencil&&!!b.stencil&&a.stencil.readMask===b.stencil.readMask&&
+    a.stencil.writeMask===b.stencil.writeMask&&['front','back'].every(face=>
+      ['compare','failOp','depthFailOp','passOp'].every(key=>a.stencil[face][key]===b.stencil[face][key])));
+const rgba=(color,alpha=1)=>[color.r,color.g,color.b,alpha];
+const rgb=color=>[color.r,color.g,color.b];
+const position=object=>{const e=object.matrixWorld.elements;return [e[12],e[13],e[14]];};
+const MAPS=[['map','baseColorTexture'],['normalMap','normalTexture'],['emissiveMap','emissiveTexture'],
+  ['aoMap','occlusionTexture'],['specularMap','specularTexture'],['gradientMap','gradientTexture'],['alphaMap','alphaTexture']];
+const COAT_MAPS=[['clearcoatMap','clearcoatTexture'],['clearcoatRoughnessMap','clearcoatRoughnessTexture'],
+  ['clearcoatNormalMap','clearcoatNormalTexture']];
+const PHYSICAL_SPECULAR_MAPS=[['specularIntensityMap','specularIntensityTexture'],['specularColorMap','specularColorTexture']];
+// Only opacity-bearing maps belong in depth materials. Never forward unrelated
+// color-map channel/transform keys into a masked shadow binding.
+const opacityFields=values=>Object.fromEntries(['baseColorTexture','alphaTexture']
+  .filter(key=>values?.[key]!==undefined).map(key=>[key,values[key]]));
+const DEPTH=['never','always','less','less-equal','equal','greater-equal','greater','not-equal'];
+// Source renderable family -> native primitive topology. LineLoop is excluded:
+// the r186 WebGPU renderer reports it and draws nothing (see render traversal).
+const topologyOf=object=>object.isPoints?'points':object.isLineSegments?'lines':object.isLine?'line-strip':'triangles';
+// Indexed line strips fix their index format in the native pipeline.
+const srgbEncode=rgb=>rgb.map(c=>c<=0.0031308?c*12.92:1.055*Math.pow(c,0.41666)-0.055);
+const stripSignature=(shape,topology)=>topology==='line-strip'&&shape.indexFormat?shape.signature+'|'+shape.indexFormat:shape.signature;
+const programSignature=(shape,native,topology)=>(native?'node-program:':'program:')+stripSignature(shape,native?topology:null);
+const drawable=object=>object.isMesh||object.isSprite||object.isPoints||(object.isLine&&!object.isLineLoop);
+
+export async function createGpuThreeScene(device,scene,{
+  three, textures=new Map(), autoTextures=true, texture:textureOptions={}, renderer:renderOptions={}, geometry:geometryOptions={},
+  maxNodes=16384,maxGeometries=256,maxBindings=1024,maxGeometryBytes=128*1024*1024,sortObjects=true,
+  maxInstanceMeshes=256,maxInstanceBytes=128*1024*1024,
+  deformation:deformationOptions={},maxDeformedMeshes=256,maxDeformationBytes=128*1024*1024,shadow=null,environment=null,background=null,fog=null,clipping=null,textureTransforms=false,alphaMaps=false,signal,
+  program:programSupport=null,overrideMaterial:initialOverride=undefined,nodeFrame:initialNodeFrame=null,backgroundState:initialBackgroundState=undefined,
+  materialFrame:initialMaterialFrame=null,sourceAttributeCallbacks=true,instanceHistory=null,
+}={}) {
+  if(three?.REVISION!=='186'||typeof three.Matrix4!=='function'||typeof three.Frustum!=='function'||
+      typeof three.Mesh!=='function'||!(scene instanceof three.Object3D))fail('SOURCE','Supply the pinned r186 module and an Object3D root');
+  if(typeof sourceAttributeCallbacks!=='boolean')fail('OPTIONS','Expected a boolean source attribute callback profile');
+  // WebGLRenderer accepts Mesh/Group/Line/Points roots. Its program state uses
+  // an empty Scene in that case, but traversal, matrix updates and callbacks
+  // still refer to the original root. Never clone, reparent or mutate it.
+  const root=scene;
+  if(root.isScene!==true)scene=new three.Scene();
+  // A pass may capture only the override selector while keeping source objects,
+  // callbacks, geometry and textures live. Never rewrite the caller's Scene
+  // across an asynchronous preparation boundary.
+  let passOverride=initialOverride===undefined?scene.overrideMaterial:initialOverride;
+  // Native graphs arrive as call-time draw packets from the facade. Preparation
+  // consumes descriptors only; it never replays NodeFrame updates or reads later
+  // values from the application's UniformNodes.
+  let passNodeFrame=initialNodeFrame;
+  // Native facade calls may wait for preparation after a retained helper has
+  // restored the public scene. Keep only this pass's background state here;
+  // the source Scene itself and its callback identity remain untouched.
+  let passBackgroundState=initialBackgroundState;
+  const backgroundScene=()=>passBackgroundState??scene;
+  // Fixed materials use per-request value views, while caches, disposal and
+  // source-visible draw identities continue to use the original materials.
+  let passMaterialFrame=initialMaterialFrame;
+  const capturedInstance=o=>passMaterialFrame?.instanceFrame?.objects.get(o)??o;
+  const materialState=m=>passMaterialFrame?.materials.get(m)??m;
+  const wireframeMaterial=m=>passMaterialFrame?.instanceFrame?.wireframes?.get(m)??materialState(m)?.wireframe===true;
+  const sourceMaterial=o=>passMaterialFrame?.objects.has(o)?passMaterialFrame.objects.get(o):o.material;
+  const sourceMaterials=o=>{const m=sourceMaterial(o);return Array.isArray(m)?m:[m];};
+  const colorMaterial=m=>m&&materialState(m).allowOverride===true&&passOverride!==null?passOverride:m;
+  const colorPhaseEnabled=original=>{
+    const state=materialState(original);
+    const transparent=state?.transparent===true||state?.transmission>0||state?.transmissionNode?.isNode===true||state?.backdropNode?.isNode===true;
+    return passNodeFrame?.phases?.[transparent?'transparent':'opaque']!==false;
+  };
+  const colorMaterials=o=>sourceMaterials(o).filter(m=>colorPhaseEnabled(m)||shadowEnabled&&o.castShadow).map(colorMaterial).map(materialState);
+  // Pinned AO passes restore hidden points/lines immediately after render().
+  // Their accepted exclusions follow the same admission and traversal path as
+  // native node packets, without changing the public objects during submission.
+  const excludedNodeObject=o=>passNodeFrame?.excludedObjects?.has(o)===true||passMaterialFrame?.excludedObjects?.has(o)===true;
+  const bundledNodeObject=o=>passNodeFrame?.bundleObjects?.has(o)===true;
+  const capturedNodeLight=o=>passNodeFrame?.nativeLights?.has(o)===true;
+  const capturedNodeObject=o=>passNodeFrame&&(passNodeFrame.objects.has(o)||colorMaterials(o).some(hasThreeNodeProgram));
+  // Ordinary facade draws can retain raw attribute history before entering the
+  // queue. Public geometry identities stay intact; only GPU inputs use the
+  // captured view. A null selection was culled or excluded at source capture.
+  const fixedGeometry=o=>passNodeFrame?.fixedGeometries?.get(o);
+  const executionGeometry=source=>passMaterialFrame?.instanceFrame?.geometryView?.(source)??instanceHistory?.geometryView?.(source)??source;
+  const fixedObject=o=>fixedGeometry(o)?.object??o;
+  const sourceChildren=o=>passNodeFrame?.sceneHierarchy?.get(o)??passNodeFrame?.fixedScene?.hierarchy.get(o)??passMaterialFrame?.instanceFrame?.hierarchy.get(o)??o.children;
+  const sourceOrder=o=>passNodeFrame?.fixedScene?.states.get(o)?.renderOrder??passMaterialFrame?.instanceFrame?.orders.get(o)??o.renderOrder;
+  const sourceLayers=(o,camera)=>{
+    const state=passNodeFrame?.fixedScene?.states.get(o);
+    const mask=state?.layers??passMaterialFrame?.instanceFrame?.layers.get(o);
+    return mask!==undefined?(mask&camera.layers.mask)!==0:o.layers.test(camera.layers);
+  };
+  const spriteCount=o=>threeSpriteCount(fixedObject(o));
+  const sourceGeometry=o=>fixedGeometry(o)?.source??o.geometry;
+  if(!(textures instanceof Map)||typeof sortObjects!=='boolean'||typeof autoTextures!=='boolean')fail('OPTIONS','Expected a texture binding Map and boolean texture/sorting options');
+  if(!textureOptions||typeof textureOptions!=='object'||Array.isArray(textureOptions))fail('OPTIONS','Expected texture ownership options');
+  for(const key of Object.keys(textureOptions))if(!['maxTextureBytes','maxTextures','maxPixels','label'].includes(key))fail('OPTIONS',`Unsupported texture option: ${key}`);
+  integer(maxNodes,1,1048576,'node capacity');integer(maxGeometries,1,65536,'geometry capacity');
+  integer(maxBindings,1,32768,'material binding capacity');integer(maxGeometryBytes,1,Number.MAX_SAFE_INTEGER,'geometry budget');
+  integer(maxInstanceMeshes,1,65536,'instance mesh capacity');integer(maxInstanceBytes,1,Number.MAX_SAFE_INTEGER,'instance budget');
+  if(renderOptions.format===null||renderOptions.indirectLights===false||renderOptions.threeLights===false||
+      (renderOptions.maxMeshes!==undefined&&renderOptions.maxMeshes!==2*maxBindings))
+    fail('OPTIONS','Source scenes require color, source light profiles and two preparation slots per binding');
+  for(const key of Object.keys(geometryOptions))if(!['maxAttributes','label'].includes(key))fail('OPTIONS',`Unsupported geometry option: ${key}`);
+  if(!deformationOptions||typeof deformationOptions!=='object'||Array.isArray(deformationOptions))fail('OPTIONS','Expected deformation limits');
+  deformationOptions={...deformationOptions};
+  for(const key of Object.keys(deformationOptions))if(!['maxVertices','maxJoints','maxMorphTargets','maxComponents'].includes(key))fail('OPTIONS',`Unsupported deformation option: ${key}`);
+  integer(maxDeformedMeshes,1,65536,'deformed mesh capacity');integer(maxDeformationBytes,1,Number.MAX_SAFE_INTEGER,'deformation budget');
+  if(signal!==undefined&&(!signal||typeof signal.aborted!=='boolean'||typeof signal.addEventListener!=='function'||
+      typeof signal.removeEventListener!=='function'))fail('OPTIONS','Expected AbortSignal');
+  if(fog!==null&&(!fog||typeof fog!=='object'||Array.isArray(fog)||Object.keys(fog).length))
+    fail('OPTIONS','Expected empty source fog options or null');
+  if(typeof textureTransforms!=='boolean'||(renderOptions.textureTransforms!==undefined&&renderOptions.textureTransforms!==textureTransforms))
+    fail('OPTIONS','renderer.textureTransforms must agree with the boolean source textureTransforms option');
+  if(typeof alphaMaps!=='boolean'||(renderOptions.alphaMaps!==undefined&&renderOptions.alphaMaps!==alphaMaps))
+    fail('OPTIONS','renderer.alphaMaps must agree with the boolean source alphaMaps option');
+  const uvApi=textureTransforms?await import('./three_scene_uv.mjs'):null;
+  const clippingEnabled=clipping!==null;
+  const maxClippingPlanes=integer(renderOptions.maxClippingPlanes??8,1,64,'clipping plane capacity');
+  if(renderOptions.clipping!==undefined&&renderOptions.clipping!==clippingEnabled)
+    fail('OPTIONS','renderer.clipping must agree with the source clipping:{} option');
+  if(clippingEnabled&&(!clipping||typeof clipping!=='object'||Array.isArray(clipping)))
+    fail('OPTIONS','Expected source clipping controls or null');
+  const clippingApi=clippingEnabled?await import('./animation_clipping.mjs'):null;
+  const fogEnabled=fog!==null;
+  if(renderOptions.fog!==undefined&&renderOptions.fog!==fogEnabled)
+    fail('OPTIONS','renderer.fog must agree with the source fog:{} option');
+  // Disabled packages do not import the optional native fog dependency graph.
+  const fogApi=fogEnabled?await import('./three_fog.mjs'):null;
+  if(shadow!==null&&(!shadow||typeof shadow!=='object'||Array.isArray(shadow)))fail('OPTIONS','Expected shadow options or null');
+  for(const key of Object.keys(shadow??{}))if(!['maxBytes','blend'].includes(key))fail('OPTIONS',`Unsupported source shadow option: ${key}`);
+  const shadowEnabled=shadow!==null,shadowBlend=shadow?.blend??'reject',maxShadowBytes=shadow?.maxBytes??64*1024*1024;
+  if(!['reject','skip'].includes(shadowBlend))fail('OPTIONS','Shadow blend policy must be reject or skip');
+  integer(maxShadowBytes,1,Number.MAX_SAFE_INTEGER,'shadow budget');
+  if(shadowEnabled&&renderOptions.shadows===false)fail('OPTIONS','Source shadows require receiver pipelines');
+  // Keep ordinary source-scene packages independent of this optional module.
+  const shadowApi=shadowEnabled?await import('./three_shadows.mjs'):null;
+  let shadowOwner=null,pendingShadow=null,casters=new Map(),shadowStats=null;
+  if(environment!==null&&(!environment||typeof environment!=='object'||Array.isArray(environment)))fail('OPTIONS','Expected environment options or null');
+  const environmentOptions=Object.freeze({...environment});
+  for(const key of Object.keys(environmentOptions))if(!['maxBytes','maxPixels','size','diffuseSize','lutSize','samples','maxSampleWork'].includes(key))
+    fail('OPTIONS',`Unsupported source environment option: ${key}`);
+  const environmentEnabled=environment!==null,maxEnvironmentBytes=environmentOptions.maxBytes??128*1024*1024;
+  integer(maxEnvironmentBytes,1,Number.MAX_SAFE_INTEGER,'environment budget');
+  if(environmentEnabled&&renderOptions.environment===false)fail('OPTIONS','Source environments require IBL pipelines');
+  const environmentApi=environmentEnabled?await import('./three_environment.mjs'):null;
+  let environmentOwner=null,pendingEnvironment=null;
+  if(background!==null&&(!background||typeof background!=='object'||Array.isArray(background)))fail('OPTIONS','Expected background options or null');
+  const backgroundOptions=Object.freeze({...background});
+  for(const key of Object.keys(backgroundOptions))if(!['maxBytes','maxPixels','label'].includes(key))fail('OPTIONS',`Unsupported source background option: ${key}`);
+  // Source program execution and the output transfer are independent. Offscreen
+  // programs/backgrounds write linear values into their native attachment.
+  const programBackgroundOwned=background!==null&&!!programSupport;
+  const backgroundEnabled=background!==null&&!programBackgroundOwned,maxBackgroundBytes=backgroundOptions.maxBytes??128*1024*1024;
+  integer(maxBackgroundBytes,1,Number.MAX_SAFE_INTEGER,'background budget');
+  if(backgroundEnabled&&renderOptions.outputTransfer==='srgb')fail('OPTIONS','Texture background passes do not encode shader-side sRGB output');
+  const backgroundApi=backgroundEnabled?await import('./three_background.mjs'):null;
+  let backgroundOwner=null,pendingBackground=null,backgroundPasses=0,backgroundColorPasses=0;
+  const sourceBackground=()=>{
+    const selected=backgroundScene().background;
+    return passNodeFrame?.phases?.opaque!==false&&!passNodeFrame?.background&&selected!==null&&!selected?.isColor?selected:null;
+  };
+  const sourceFog=()=>passNodeFrame?.sceneFogNode||passNodeFrame?.sceneHierarchy?null:scene.fog;
+  const stencilAttachment=['depth24plus-stencil8','depth32float-stencil8'].includes(renderOptions.depthFormat);
+  const sourceRaster=createThreeSceneRaster(three,{stencilAttachment,fail});
+  const models=new Map([
+    [three.MeshBasicMaterial.prototype,'unlit'],[three.MeshLambertMaterial.prototype,'lambert'],
+    [three.MeshPhongMaterial.prototype,'phong'],[three.MeshToonMaterial.prototype,'toon'],
+    [three.MeshStandardMaterial.prototype,'metallic-roughness'],
+    ...['LineBasicMaterial','PointsMaterial','SpriteMaterial'].filter(name=>typeof three[name]==='function').map(name=>[three[name].prototype,'unlit']),
+    // Node-material classes of the WebGPU build with every node slot null are the
+    // same shading models: the source WebGPU renderer converts the classic
+    // materials into exactly these classes. Any assigned node fails explicitly.
+    ...[['MeshBasicNodeMaterial','unlit'],['MeshLambertNodeMaterial','lambert'],['MeshPhongNodeMaterial','phong'],
+      ['MeshToonNodeMaterial','toon'],['MeshStandardNodeMaterial','metallic-roughness'],['LineBasicNodeMaterial','unlit'],
+      ['PointsNodeMaterial','unlit'],['SpriteNodeMaterial','unlit'],['MeshPhysicalMaterial','metallic-roughness'],['MeshPhysicalNodeMaterial','metallic-roughness'],
+      ['MeshNormalMaterial','normal'],['MeshNormalNodeMaterial','normal'],
+      ['MeshMatcapMaterial','matcap'],['MeshMatcapNodeMaterial','matcap']].filter(([name])=>typeof three[name]==='function').map(([name,model])=>[three[name].prototype,model]),
+  ]);
+  const geometries=new Map(),instances=new Map(),materials=new Map(),deformations=new Map();
+  const pendingDeformations=new Set(),deformationLifetime=new AbortController();
+  let textureOwner=null,textureScan=null,frameTextures=null,retainedTextures=new Set();
+  const batchHistoryBuffers=new Map();
+  let batchHistoryBytes=0,batchHistoryValidation=Promise.resolve(),passBatchHistory=null;
+  let programShadowMode=false,programShadowSticky=false,preparedShadowMode=false,programShadowOwner=null,programLightMode=false,nativeLightMode=false;
+  let preparedShadowOnly=false;
+  let programTransmissionMode=false,transmissionOwner=null,programViewportSize=null,transmissionCamera=null,transmissionView=null;
+  const ownedTextures=()=>textureOwner??=createGpuThreeTextures(device,{...textureOptions,three,webglVersioning:!!programSupport});
+  const textureBindings=createThreeTextureBindings(device,{
+    three,textures,autoTextures,ownedTextures,fail,
+    get textureScan(){return textureScan;},
+    get frameTextures(){return frameTextures;},
+    get pendingTextures(){return pendingTextures;},
+  });
+  const resourceFailed=()=>!!renderer?.failed||!!textureOwner?.failed||!!shadowOwner?.failed||!!pendingShadow?.failed||!!environmentOwner?.failed||!!pendingEnvironment?.failed||!!backgroundOwner?.failed||!!pendingBackground?.failed||[...geometries.values(),...programGpus(),...instances.values(),...deformations.values(),...pendingDeformations].some(g=>g.failed);
+  let programTargetSize=null;
+  let entries=[],lookup=new Map(),renderer,disposed=false,terminal=null,busy=false,preparing=false,prepareVersion=0,sourceDraws=0,logicalDraws=0,drawCalls=0;
+  // End the owner's wait without claiming to cancel already-issued GPU work.
+  // Renderer registration still retires its private resources if it resolves late.
+  let rejectStopped;
+  const stopped=new Promise((_,reject)=>{rejectStopped=reject;});stopped.catch(()=>{});
+  const vp=new three.Matrix4(),clip=new three.Matrix4(),frustum=new three.Frustum(),center=new three.Vector3();
+  // Program geometries: source -> attribute-layout key -> residency.
+  const programGeometries=new Map();
+  const programGpus=()=>[...programGeometries.values()].flatMap(m=>[...m.values()]);
+  const geometryBytes=()=>[...geometries.values(),...programGpus()].reduce((n,g)=>n+g.bufferBytes,0);
+  const instanceBytes=()=>[...instances.values()].reduce((n,g)=>n+g.bufferBytes,0);
+  // Meshes sharing source geometry share immutable deformer inputs; count those once.
+  // Meshes sharing source geometry share immutable deformer inputs through this
+  // token (see createGpuThreeDeformation's cache option); count those bytes once.
+  const deformationInputs={};
+  const deformationBytes=()=>(deformationInputs.bytes??0)+[...deformations.values(),...pendingDeformations].reduce((n,g)=>n+g.bufferBytes,0);
+  function live(){
+    if(disposed)fail('DISPOSED','Source scene bridge is disposed');if(terminal)throw terminal;
+    if(resourceFailed()){
+      terminal=new ThreeSceneError('DEVICE','A source-scene GPU resource failed');release();throw terminal;
+    }
+  }
+  function release(){
+    signal?.removeEventListener('abort',onAbort);
+    deformationLifetime.abort();
+    backgroundOwner?.dispose();pendingBackground?.dispose();backgroundOwner=null;pendingBackground=null;
+    environmentOwner?.dispose();pendingEnvironment?.dispose();environmentOwner=null;pendingEnvironment=null;
+    pmremOwner?.dispose();pmremOwner=null;programShadowOwner?.dispose();programShadowOwner=null;transmissionOwner?.dispose();transmissionOwner=null;shadowOwner?.dispose();pendingShadow?.dispose();shadowOwner=null;pendingShadow=null;casters.clear();
+    for(const entry of entries)entry.mesh.dispose();entries=[];lookup.clear();
+    for(const gpu of [...deformations.values(),...pendingDeformations])gpu.dispose();deformations.clear();pendingDeformations.clear();
+    for(const [m,state] of materials)m.removeEventListener('dispose',state.listener);materials.clear();
+    for(const gpu of geometries.values())gpu.dispose();geometries.clear();
+    for(const gpu of programGpus())gpu.dispose();programGeometries.clear();
+    for(const gpu of instances.values())gpu.dispose();instances.clear();renderer?.dispose();textureOwner?.dispose();
+    releaseBatchHistory();
+    textureBindings.dispose();
+  }
+  function onAbort(){
+    if(disposed||terminal)return;
+    terminal=new ThreeSceneError('ABORTED','Source scene initialization or lifetime was aborted');
+    rejectStopped(terminal);
+    if(!busy||preparing)release();
+  }
+  function failed(error){
+    if(resourceFailed()){terminal??=error;release();}
+    throw error;
+  }
+  function trackMaterial(m){
+    if(!materials.has(m)){
+      if(materials.size>=2*maxBindings)fail('LIMIT','Source material identity capacity exceeded');
+      const state={epoch:0,listener:null};
+      state.listener=()=>{state.epoch++;for(const entry of entries)if(entry.material===m)entry.mesh.dispose();};
+      materials.set(m,state);m.addEventListener('dispose',state.listener);
+    }
+    return materials.get(m).epoch;
+  }
+  const programDeformed=new WeakSet(),programHooked=new WeakSet(),programGeometries_=new WeakSet();
+  // InstancedMesh.morphTexture (setMorphAt): r186 programs read per-instance
+  // influences (USE_INSTANCING_MORPH); only the program route draws them.
+  const instancedMorph=object=>object.isInstancedMesh===true&&object.morphTexture!=null&&programRoute();
+  function geometryAdmission(g,object){
+    const fixed=fixedGeometry(object),view=fixed?.geometry??executionGeometry(g),groups=fixed?.groups??view?.groups;
+    const list=colorMaterials(object);
+    // Captured effect passes retain the source morph-atlas generation and bone
+    // palette. ShaderLib consumes those accepted inputs directly; rebuilding
+    // deformation from later CPU attributes would lose source upload history.
+    if(programRoute()&&passMaterialFrame?.instanceFrame?.deformations?.has(object))programDeformed.add(object);
+    const programs=list.every(m=>m?.isShaderMaterial)||(programRoute()&&list.every(m=>!m||programCapable(m)));
+    if(!(g instanceof three.BufferGeometry)||(view.isInstancedBufferGeometry&&!programs&&!capturedNodeObject(object)))fail('GEOMETRY','Expected source BufferGeometry');
+    // InstancedBufferGeometry (renderInstances over geometry.instanceCount) draws through programs.
+    if(view.isInstancedBufferGeometry)programGeometries_.add(g);
+    // Captured fixed views already proved rigid. A later geometry replacement
+    // cannot redirect an accepted draw into the live deformation owner.
+    if(!fixed&&hasThreeDeformation(object)&&!programDeformed.has(object)&&!programToneMapping()&&!programDepthMode()&&!capturedNodeObject(object)){
+      try{inspectThreeDeformation(object,{...deformationOptions,three,sourceAttributeCallbacks});}
+      catch(error){
+        // WebGL surface: what the core deformer refuses, the object's ShaderLib
+        // program skins/morphs itself (r186 shader path).
+        const list=colorMaterials(object);
+        if(!String(error?.code).startsWith('THREE_DEFORMATION_')||!programRoute()||!list.every(m=>!m||programCapable(m)))throw error;
+        programDeformed.add(object);
+      }
+    }
+    const owners=new Set(Object.values(view.attributes).map(a=>a.isInterleavedBufferAttribute?a.data:a));
+    if(view.index)owners.add(view.index);
+    if(!Array.isArray(groups)||groups.length>maxNodes)fail('LIMIT','Geometry group capacity exceeded');
+    // WebGL callbacks (e.g. onUpload(disposeArray)) run at this bridge's upload
+    // boundary. The native WebGPU source surface never reads this property.
+    if(sourceAttributeCallbacks)for(const owner of owners)if(typeof owner.onUploadCallback!=='function')fail('HOOK','Expected an attribute upload callback function');
+  }
+  function instanceAdmission(object){
+    if(typeof three.InstancedMesh!=='function'||!(object instanceof three.InstancedMesh))
+      fail('OBJECT','Expected a source InstancedMesh from the supplied module');
+    const shape=inspectInstanceAttributes(object);
+    for(const a of [object.instanceMatrix,object.instanceColor])if(sourceAttributeCallbacks&&a&&a.onUploadCallback!==three.BufferAttribute.prototype.onUploadCallback)
+      fail('HOOK','Effectful instance upload callbacks require the explicit instance API');
+    return shape;
+  }
+  function graph(){
+    if(fogEnabled)fogApi.inspectThreeFog(sourceFog(),three);
+    const nodes=[],seen=new Set(),stack=[root];
+    while(stack.length){
+      const object=capturedInstance(stack.pop());
+      if(!(object instanceof three.Object3D)||seen.has(object)||!Array.isArray(object.children))fail('GRAPH','Expected an acyclic source hierarchy');
+      seen.add(object);nodes.push(object);if(nodes.length>maxNodes)fail('LIMIT','Source node capacity exceeded');
+      // Accepted bundle packets own this entire subtree, including children
+      // removed or added while asynchronous pipeline preparation was pending.
+      if(bundledNodeObject(object))continue;
+      const children=sourceChildren(object);
+      if(children.length+stack.length+nodes.length>maxNodes)fail('LIMIT','Source node capacity exceeded');
+      for(let i=children.length-1;i>=0;i--)stack.push(children[i]);
+      // Source projection skips hidden objects before touching render hooks,
+      // materials or geometry. Keep hierarchy/capacity validation, while the
+      // accepted native capture retains inherited visibility through any await.
+      if(excludedNodeObject(object)||bundledNodeObject(object)||fixedGeometry(object)===null)continue;
+      // The synchronous source lifecycle already admitted every native draw.
+      // Scene after-hooks may have replaced its public geometry or callbacks;
+      // only the retained bindings and upload leases belong to this request.
+      if(passNodeFrame?.sceneHierarchy&&capturedNodeObject(object))continue;
+      // Suppressed color lists retain hierarchy traversal and shadow casters,
+      // but acquire no color material, geometry or upload work for this pass.
+      if(sourceMaterial(object)&&!sourceMaterials(object).some(colorPhaseEnabled)&&!(shadowEnabled&&object.castShadow))continue;
+      if(!fixedGeometry(object)&&(object.onBeforeRender!==three.Object3D.prototype.onBeforeRender||object.onAfterRender!==three.Object3D.prototype.onAfterRender)){
+        // WebGL surface: program draws run the callbacks around each draw, in
+        // draw order, as renderObject does; the core path never could.
+        const list=colorMaterials(object);
+        if(!capturedNodeObject(object)&&(!programRoute()||!(object.isMesh||object.isLine||object.isPoints)||!list.every(m=>!m||programCapable(m))))
+          fail('HOOK','Custom render callbacks are not admitted by this source bridge');
+        if(!capturedNodeObject(object))programHooked.add(object);
+      }
+      if(object.isMesh){
+        if(Array.isArray(sourceMaterial(object))&&sourceMaterial(object).length>maxBindings)fail('LIMIT','Source material array exceeds capacity');
+        if(!programRoute()&&!capturedNodeObject(object)&&colorMaterials(object).some(m=>m?.isSpriteMaterial||m?.isSpriteNodeMaterial))
+          fail('MATERIAL','Native sprite materials currently require a Sprite object');
+        if((object.isBatchedMesh&&!programRoute()&&!capturedNodeObject(object))||object.intersectsFrustum!==(object.isSkinnedMesh?three.SkinnedMesh?.prototype.intersectsFrustum:three.Mesh.prototype.intersectsFrustum))
+          fail('OBJECT','Use the explicit animation/instance path for this mesh family');
+        // BatchedMesh (WebGL surface): its ShaderLib program with r186's
+        // no-WEBGL_multi_draw path, one draw per multi-draw entry.
+        if(object.isBatchedMesh&&!capturedNodeObject(object)){
+          programDeformed.add(object);
+        }
+        if(!shadowEnabled&&!capturedNodeObject(object)&&(object.castShadow||object.receiveShadow))fail('SHADOW','Enable shadow:{} to own source shadows');
+        if(shadowEnabled){
+          if(typeof object.castShadow!=='boolean'||typeof object.receiveShadow!=='boolean')fail('SHADOW','Expected boolean source shadow flags');
+        }
+        geometryAdmission(sourceGeometry(object),object);
+        if(instancedMorph(object))programDeformed.add(object);
+        // Native draws already captured their instance storage and active count.
+        // Async preparation must not reread a later live instance configuration.
+        else if(object.isInstancedMesh&&!capturedNodeObject(object))instanceAdmission(object);
+      } else if(object.isLine||object.isPoints){
+        // One-pixel native lines/points with LineBasicMaterial/PointsMaterial.
+        // LineLoop: the WebGL surface draws it (gl.LINE_LOOP) through programs;
+        // elsewhere r186 WebGPU reports and skips it at draw time.
+        if(object.isLineLoop&&!programRoute()){}
+        else{
+          if(Array.isArray(sourceMaterial(object))&&sourceMaterial(object).length>maxBindings)fail('LIMIT','Source material array exceeds capacity');
+          if(object.intersectsFrustum!==(object.isPoints?three.Points:three.Line).prototype.intersectsFrustum)
+            fail('OBJECT','Custom frustum tests are not admitted');
+          // Line and point casters draw through the source program shadow port.
+          if(!capturedNodeObject(object)&&(object.castShadow||object.receiveShadow)&&!(programRoute()&&shadowEnabled))
+            fail('SHADOW','Line and point shadows are not admitted');
+          geometryAdmission(sourceGeometry(object),object);
+        }
+      } else if(object.isSprite){
+        const list=colorMaterials(object);
+        if(programRoute()){
+          // WebGL-authored sprites retain their existing SpriteMaterial program.
+          if(!list.every(m=>!m||programCapable(m)))fail('OBJECT','Sprites need a program-capable material');
+        }else{
+          if(!(object instanceof three.Sprite)||object.intersectsFrustum!==three.Sprite.prototype.intersectsFrustum)
+            fail('OBJECT','Expected a source Sprite without custom frustum tests');
+          // Captured native draws already validated their source material and
+          // effective override (including the renderer's shadow-pass material).
+          if(!capturedNodeObject(object)){
+            if(Array.isArray(sourceMaterial(object))||!list.every(m=>m?.isSpriteMaterial||m?.isSpriteNodeMaterial))
+              fail('MATERIAL','Native sprites require SpriteMaterial or SpriteNodeMaterial');
+            spriteCount(object);
+          }
+          geometryAdmission(sourceGeometry(object),object);
+        }
+      }
+    }
+    const activeNodes=nodes.filter(object=>!excludedNodeObject(object)&&!bundledNodeObject(object)&&fixedGeometry(object)!==null);
+    // Captured native programs own their light selection and uniform bytes.
+    // Fixed or mixed scenes still use the ordinary fixed-light admission below.
+    nativeLightMode=!!passNodeFrame&&activeNodes.every(object=>!drawable(object)||capturedNodeObject(object));
+    // Shadow ownership: the core's single projected map, or (WebGL surface) the
+    // r186 WebGLShadowMap port drawing depth/distance programs for every caster.
+    programShadowMode=wantsProgramShadows(activeNodes);
+    // Lights only the r186 programs shade (SH probes, rect-area LTC, projected spot maps)
+    // put every lit material on the program route, as shadow maps do.
+    programLightMode=programShadowMode||(programRoute()&&activeNodes.some(o=>o.isLight&&(o.isLightProbe||o.isRectAreaLight||(o.isSpotLight&&!!o.map))));
+    // Transmissive materials (r186 renderTransmissionPass) re-render the opaque
+    // list offscreen through programs: every draw takes the program route.
+    programTransmissionMode=passOverride===null&&programRoute()&&!!programSupport.createTransmission&&activeNodes.some(o=>sourceMaterials(o).some(m=>materialState(m)?.transmission>0));
+    for(const object of activeNodes){
+      if(!nativeLightMode&&!capturedNodeLight(object)&&(object.isLightProbeGrid||object.isLightProbe&&!programRoute()))fail('OBJECT',`Unsupported source renderable: ${object.type}`);
+      if(object.isLight&&!programLightMode&&!nativeLightMode&&!capturedNodeLight(object))light(object);
+      if(shadowEnabled&&object.isMesh&&object.castShadow&&!programShadowMode&&!capturedNodeObject(object)){
+        if(object.customDepthMaterial!=null||object.customDistanceMaterial!=null||
+            object.onBeforeShadow!==three.Object3D.prototype.onBeforeShadow||object.onAfterShadow!==three.Object3D.prototype.onAfterShadow)
+          fail('HOOK','Custom shadow materials and callbacks need their original renderer');
+        const source=sourceMaterials(object);
+        if(shadowBlend==='reject'&&source.some(m=>materialState(m)?.transparent))fail('SHADOW','BLEND casters require the explicit shadow.blend:skip policy');
+      }
+    }
+    if((!fogEnabled&&sourceFog()!==null)||(!environmentEnabled&&scene.environment!==null&&!passNodeFrame?.sceneEnvironmentNode&&!passNodeFrame?.sceneHierarchy&&!programEnvironmentOwned())||(!backgroundEnabled&&!programBackgroundOwned&&sourceBackground()!==null))
+      fail('SCENE','Enable source fog:{}, environment:{} or background:{} for the corresponding source effect');
+    if(backgroundEnabled&&sourceBackground()!==null){
+      backgroundApi.inspectThreeBackground(sourceBackground(),three,backgroundOptions);
+      backgroundApi.inspectThreeBackgroundState(backgroundScene());
+    }
+    if(coreEnvironment()!==null)environmentApi.inspectThreeEnvironment(scene.environment,three,environmentOptions);
+    if(shadowEnabled){
+      if(passOverride!==null&&!programRoute()&&!nativeLightMode)fail('SHADOW','Source shadow mode does not infer overrideMaterial depth semantics');
+      shadowLight(activeNodes);
+    }
+    return nodes;
+  }
+  function wantsProgramShadows(nodes){
+    if(!shadowEnabled||!programRoute()||!programSupport.createShadows)return false;
+    if(passMaterialFrame?.shadowFrame)return true;
+    const lights=nodes.filter(o=>!excludedNodeObject(o)&&o.isLight&&o.castShadow);
+    if(!lights.length)return false;
+    // Probe lighting selects ShaderLib even when a single shadow map could use
+    // the fixed path. Decide ownership before render's preparation check so a
+    // probe added to an already prepared shadow scene can transition safely.
+    if(nodes.some(o=>o.isLightProbe))return true;
+    // The native single-map owner derives casters from color bindings. With an
+    // override, preserve the ORIGINAL shadow materials through the program owner.
+    if(passOverride!==null||programShadowSticky||lights.length>1||programToneMapping()||programDepthMode()||nodes.some(o=>o.castShadow&&
+      (o.isLine||o.isPoints||o.isBatchedMesh||sourceMaterials(o).some(wireframeMaterial)||
+        o.customDepthMaterial!=null||o.customDistanceMaterial!=null||
+        o.onBeforeShadow!==three.Object3D.prototype.onBeforeShadow||o.onAfterShadow!==three.Object3D.prototype.onAfterShadow)))return true;
+    try{shadowApi.inspectThreeShadow(lights[0],three);return false;}
+    catch(error){if(String(error?.code).startsWith('THREE_SHADOW_'))return true;throw error;}
+  }
+  function shadowLight(nodes){
+    if(programShadowMode||nativeLightMode)return null;
+    const lights=nodes.filter(o=>!excludedNodeObject(o)&&o.isLight&&o.castShadow);
+    if(lights.length>1)fail('SHADOW','Only one source projected shadow light is admitted');
+    return lights[0]??null;
+  }
+  function light(source){
+    source=passNodeFrame?.fixedScene?.lights.get(source)??source;
+    if(source.castShadow){
+      if(!shadowEnabled)fail('SHADOW','A source shadow light cannot silently become an unshadowed light');
+      shadowApi.inspectThreeShadow(source,three);
+    }
+    let type;
+    if(source.isAmbientLight)type='ambient';else if(source.isHemisphereLight)type='hemisphere';
+    else if(source.isDirectionalLight||source.isSunLight)type='directional';else if(source.isPointLight)type='point';
+    else if(source.isSpotLight)type='spot';else fail('LIGHT',`Unsupported source light: ${source.type}`);
+    if(source.map)fail('LIGHT','Projected source light textures are not admitted');
+    const result={type,color:rgb(source.color),intensity:source.intensity};
+    if(result.color.some(v=>typeof v!=='number'||!Number.isFinite(v)||v<0||v>1)||
+        finite(source.intensity,'light intensity')<0||!Number.isFinite(Math.fround(source.intensity)))fail('LIGHT','Invalid source radiance');
+    if(type==='hemisphere'){result.direction=position(source);result.groundColor=rgb(source.groundColor);}
+    if(type==='point'||type==='spot'){
+      result.position=position(source);result.decay=source.decay;
+      if(finite(source.decay,'light decay')<0||finite(source.distance,'light distance')<0)fail('LIGHT','Invalid source light falloff');
+      if(source.distance!==0)result.range=source.distance;
+    }
+    if(type==='directional'||type==='spot'){
+      // r186 SunLight shines from its position toward the world origin (no target).
+      const a=position(source),b=source.isSunLight?[0,0,0]:position(source.target);result.direction=b.map((v,i)=>v-a[i]);
+    }
+    if(type==='spot'){
+      if(finite(source.angle,'spot angle')<0||source.angle>Math.PI/2||finite(source.penumbra,'spot penumbra')<0||source.penumbra>1)
+        fail('LIGHT','Invalid source spot cone');
+      result.outerConeAngle=source.angle;result.innerConeAngle=source.angle*(1-source.penumbra);
+    }
+    return result;
+  }
+  // Source planes and controls stay borrowed. Snapshot ordinary numeric data
+  // at a use boundary without invoking getters or changing Plane/Vector3 state.
+  function clippingValue(object,name,fallback){
+    const descriptor=Object.getOwnPropertyDescriptor(object,name);
+    if(!descriptor)return fallback;
+    if(!Object.hasOwn(descriptor,'value'))fail('CLIPPING','Clipping fields must be ordinary data properties');
+    return descriptor.value;
+  }
+  function sourcePlanes(planes){
+    if(!Array.isArray(planes)||planes.length>maxClippingPlanes)fail('CLIPPING','Invalid or excessive source clipping planes');
+    return clippingApi.snapshotAnimationClipping(Array.from(planes,plane=>{
+      if(!plane||Object.getPrototypeOf(plane)!==three.Plane?.prototype)fail('CLIPPING','Expected a pinned source Plane');
+      const normal=clippingValue(plane,'normal');
+      if(!normal||Object.getPrototypeOf(normal)!==three.Vector3.prototype)fail('CLIPPING','Expected a source Vector3 plane normal');
+      return ['x','y','z'].map(axis=>clippingValue(normal,axis)).concat(clippingValue(plane,'constant'));
+    }),maxClippingPlanes);
+  }
+  function clippingState(){
+    if(!clippingEnabled)return null;
+    for(const key of Object.keys(clipping))if(!['planes','localClippingEnabled'].includes(key))fail('CLIPPING',`Unsupported clipping control: ${key}`);
+    const localClippingEnabled=clippingValue(clipping,'localClippingEnabled',false);
+    if(typeof localClippingEnabled!=='boolean')fail('CLIPPING','localClippingEnabled must be boolean');
+    return {planes:sourcePlanes(clippingValue(clipping,'planes',[])),localClippingEnabled};
+  }
+  /** Current native binding for a source texture: an acknowledged caller binding,
+   * the owned residency, or a dimension-matched zero default while it loads.
+   * Program volume and morph arrays follow the same scan/update/retain lifetime
+   * as ordinary maps; they must not allocate or upload during description. */
+  function textureBinding(t,reflection=null,initialize=false){
+    const generated=pmremOwner?.binding(t)??programShadowOwner?.binding(t)??programSupport?.shadowBinding?.(t)??transmissionOwner?.binding(t);
+    if(generated)return generated;
+    // A scan needs the reflected depth/comparison type before the target or
+    // program shadow owner prepares its actual sampled attachment.
+    if(t?.isDepthTexture&&textureScan)return placeholderBinding(t,reflection);
+    return textureBindings.binding(t,reflection,{initialize});
+  }
+  function checkedBatchHistory(operation){
+    device.pushErrorScope('out-of-memory');device.pushErrorScope('validation');
+    let result,error;
+    try{result=operation();}catch(caught){error=caught;}
+    const validation=device.popErrorScope(),memory=device.popErrorScope();
+    batchHistoryValidation=Promise.all([batchHistoryValidation,validation,memory]).then(([,a,b])=>{
+      if(a||b)throw new ThreeSceneError('DEVICE',(a||b).message??'Batched texture history failed');
+    });
+    batchHistoryValidation.catch(error=>{terminal??=error;rejectStopped(terminal);if(!busy||preparing)release();});
+    if(error)throw error;return result;
+  }
+  function releaseBatchHistory(){
+    for(const buffers of batchHistoryBuffers.values())for(const buffer of buffers)buffer.destroy();
+    batchHistoryBuffers.clear();batchHistoryBytes=0;
+  }
+  // A BatchedMesh can request different IDs, matrices and colors in each shadow,
+  // transmission or child-camera callback. Capture uploaded texels, not CPU arrays:
+  // versionless CPU edits must never become visible through history replay.
+  // Buffers are reused only in later synchronous frames, after all consumers
+  // of this frame have been submitted to the same queue.
+  function captureBatchHistory(object,history){
+    const sources=[object._indirectTexture,object._matricesTexture,object._colorsTexture].filter(Boolean);
+    for(const source of sources){
+      textureBinding(source);
+      if(textures.has(source))fail('CAMERA','Batched texture history requires owned source texture residency');
+    }
+    textureOwner.update(sources);
+    return checkedBatchHistory(()=>{
+      let encoder=null;
+      const snapshots=sources.map(source=>{
+        const texture=textureOwner.nativeTexture(source),binding=textureOwner.binding(source);
+        const previous=history.latest.get(texture);
+        if(previous?.sourceVersion===binding.sourceVersion)return previous;
+        const shape=textureOwner.inspect(source,{initialize:true});
+        if(shape.layers!==1||shape.levels!==1||!['r32uint','rgba32float'].includes(shape.format))
+          fail('CAMERA','Batched texture histories require the source ID, matrix and color formats');
+        const bytesPerRow=Math.ceil(shape.width*shape.channels*shape.bpc/256)*256,size=bytesPerRow*shape.height;
+        integer(size,1,device.limits.maxBufferSize,'batched texture history size');
+        const buffers=batchHistoryBuffers.get(size)??[],index=history.used.get(size)??0;
+        let buffer=buffers[index];
+        if(!buffer){
+          if(size> (textureOptions.maxTextureBytes??128*1024*1024)-batchHistoryBytes-textureOwner.diagnostics.textureBytes)
+            fail('LIMIT','Batched texture histories exceed the shared texture byte budget');
+          buffer=device.createBuffer({label:'f3d-program-batch-history',size,usage:4|8});
+          buffers.push(buffer);batchHistoryBuffers.set(size,buffers);batchHistoryBytes+=size;
+        }
+        history.used.set(size,index+1);
+        const snapshot={texture,buffer,bytesPerRow,width:shape.width,height:shape.height,sourceVersion:binding.sourceVersion};
+        encoder??=device.createCommandEncoder({label:'f3d-program-batch-capture'});
+        encoder.copyTextureToBuffer({texture},{buffer,bytesPerRow,rowsPerImage:shape.height},[shape.width,shape.height,1]);
+        history.latest.set(texture,snapshot);return snapshot;
+      });
+      if(encoder)device.queue.submit([encoder.finish()]);
+      return snapshots;
+    });
+  }
+  function restoreBatchHistory(snapshots){
+    checkedBatchHistory(()=>{
+      const encoder=device.createCommandEncoder({label:'f3d-program-batch-restore'});
+      encodeBatchHistory(encoder,snapshots);
+      // Queue writes during later callbacks have already happened. Restore and
+      // submit before the corresponding draws, not merely before encoding them.
+      device.queue.submit([encoder.finish()]);
+    });
+  }
+  function encodeBatchHistory(encoder,snapshots){
+    for(const {texture,buffer,bytesPerRow,width,height} of snapshots)
+      encoder.copyBufferToTexture({buffer,bytesPerRow,rowsPerImage:height},{texture},[width,height,1]);
+  }
+  function captureProgramBatch(object){
+    if(!passBatchHistory)fail('FRAME','Batch pass capture requires an active source render');
+    passBatchHistory.objects.add(object);
+    const snapshots=captureBatchHistory(object,passBatchHistory);
+    return encoder=>encodeBatchHistory(encoder,snapshots);
+  }
+  // Program variants depend on the object (instancing, geometry streams), not
+  // only the material: WebGLPrograms.getParameters reads both.
+  const programVariant=object=>{
+    const geometry=executionGeometry(object.geometry),a=geometry.attributes;
+    return [object.isInstancedMesh===true,object.isInstancedMesh===true&&object.instanceColor!==null,!!a.normal,a.color?.itemSize??0,!!a.uv1,!!a.uv2,!!a.uv3,
+      geometry.index?.array.constructor.name??'',object.isSkinnedMesh===true?'skin:'+object.id:'',
+      ...['position','normal','color'].map(k=>a&&geometry.morphAttributes[k]?.length||0)].join(',');
+  };
+  // The attribute source a program reads: the geometry, or for InstancedMesh a
+  // per-object view adding instanceMatrix/instanceColor as WebGLRenderer binds them.
+  const programSources=new WeakMap(),wireSources=new WeakMap();
+  function programSource(object,wire=false){
+    const g=executionGeometry(object.geometry);
+    // Wireframe: r186 getWireframeAttribute's edge index over the same streams (gl.LINES).
+    if(wire){
+      const base=programSource(object),w=wireframeGeometry(g);
+      if(base===g)return w;
+      let view=wireSources.get(object);
+      if(!view||view.base!==base||view.wire!==w){
+        view={base,wire:w,geometry:g,attributes:base.attributes,get index(){return w.index;},get drawRange(){return w.drawRange;},morphAttributes:base.morphAttributes,isInstancedBufferGeometry:false};
+        wireSources.set(object,view);
+      }
+      return view;
+    }
+    if(object.isLineLoop)return loopGeometry(g);
+    // Indexed point programs retain source vertex IDs through the shared
+    // point-run lowering; gathering a second CPU geometry loses upload history.
+    if(!object.isInstancedMesh)return g;
+    let view=programSources.get(object);
+    const attributes={...g.attributes,instanceMatrix:object.instanceMatrix,...(object.instanceColor?{instanceColor:object.instanceColor}:{})};
+    if(!view||view.geometry!==g||Object.keys(attributes).some(k=>view.attributes[k]!==attributes[k])||Object.keys(view.attributes).length!==Object.keys(attributes).length){
+      view={geometry:g,attributes,get index(){return g.index;},get drawRange(){return g.drawRange;},morphAttributes:g.morphAttributes,isInstancedBufferGeometry:false};
+      programSources.set(object,view);
+    }
+    return view;
+  }
+  // Per-object program resources (instance streams, a skeleton's bone texture)
+  // make the object the record key.
+  const loopDrawn=object=>(object.isLineLoop===true||object.isSprite===true)&&programRoute();
+  /** gl.LINE_LOOP over the draw range as a line strip: a derived index that
+   * returns to the first vertex, sharing the source attributes. */
+  const loopViews=new WeakMap(),loopIds=new WeakMap();let loopId=0;
+  const idOfLoop=o=>{let id=loopIds.get(o);if(id===undefined)loopIds.set(o,id=++loopId);return id;};
+  function loopGeometry(g){
+    const index=g.index,count=g.attributes.position?.count??0,total=index?index.count:count,range=g.drawRange;
+    const start=Math.min(range.start,total),end=Math.min(total,range.count===Infinity?total:range.start+range.count);
+    const key=[index?idOfLoop(index)+':'+index.version:'',total,start,end,...Object.entries(g.attributes).map(([k,a])=>k+idOfLoop(a))].join(',');
+    let view=loopViews.get(g);
+    if(!view||view.key!==key){
+      const n=Math.max(0,end-start),indices=new (count>65535?Uint32Array:Uint16Array)(n?n+1:0);
+      for(let i=0;i<n;i++)indices[i]=index?index.array[start+i]:start+i;
+      if(n)indices[n]=indices[0];
+      const derived=new three.BufferGeometry();
+      for(const [name,attribute] of Object.entries(g.attributes))derived.setAttribute(name,attribute);
+      derived.setIndex(new three.BufferAttribute(indices,1));
+      view={key,geometry:derived};loopViews.set(g,view);
+    }
+    return view.geometry;
+  }
+  const programKeyOf=object=>object.isInstancedMesh||object.isSkinnedMesh?object:executionGeometry(object.geometry);
+  const programCapable=m=>m?.isShaderMaterial===true||(programRoute()&&programSupport.shaderLibMaterial(m));
+  // Program route on the WebGL surface: ShaderMaterial, and ShaderLib programs
+  // for built-in materials (WebGLRenderer's own GLSL) where the core lacks a feature.
+  const programRoute=()=>!!programSupport;
+  // WebGLRenderer tone-maps inside each material's shader (toneMapped), before
+  // blending and sRGB encoding. With tone mapping on the shader-encoded path,
+  // every draw is its ShaderLib program; anything else is a TONE_MAPPING error
+  // (the facade then keeps its whole-image output pass instead).
+  const programToneMapping=()=>programRoute()&&(programSupport.state?.().toneMapping??three.NoToneMapping)!==three.NoToneMapping;
+  // Non-sRGB WebGL canvas outputs need the source primary/transfer functions
+  // in each material. Offscreen programs keep their existing linear contract.
+  const programColorOutput=()=>programRoute()&&programSupport.state?.().canvasOutput===true&&
+    programSupport.state().outputColorSpace!==three.SRGBColorSpace;
+  // Source logarithmic/reversed depth changes shader and raster conventions,
+  // including shadow/deformation variants; every material uses its program.
+  const programReversedDepth=()=>programRoute()&&programSupport.state?.().reversedDepthBuffer===true;
+  const programDepthMode=()=>programRoute()&&(programSupport.state?.().logarithmicDepthBuffer===true||programReversedDepth());
+  // scene.environment read by programs through r186 PMREM instead of the core's
+  // panorama owner: always under in-shader tone mapping, otherwise when the core
+  // owner cannot take the source.
+  function programEnvironmentOwned(){
+    const env=scene.environment;
+    if(!programRoute()||!env)return false;
+    // Renderer-route PMREMGenerator.fromScene captures: r186 PMREM through programs.
+    if(programToneMapping()||programColorOutput()||programDepthMode()||!environmentEnabled||env.isF3DSceneEnvironment===true)return true;
+    try{environmentApi.inspectThreeEnvironment(env,three,environmentOptions);return false;}
+    catch(error){if(String(error?.code).startsWith('THREE_ENVIRONMENT_'))return true;throw error;}
+  }
+  // Captured native node programs bind the source PMREM atlas themselves.
+  // Keep the fixed environment owner only for scenes with fixed draws.
+  // A captured scene environment node overrides the ordinary texture even
+  // when fixed unlit draws share the pass.
+  const coreEnvironment=()=>environmentEnabled&&!nativeLightMode&&!passNodeFrame?.sceneEnvironmentNode&&!programEnvironmentOwned()?scene.environment:null;
+  let programCamera=null;
+  /** WebGLRenderer light collection order: depth-first, visible, camera layers. */
+  function programLightList(camera){
+    if(passMaterialFrame?.shadowFrame)return passMaterialFrame.shadowFrame.lights(camera);
+    const out=[],walk=o=>{if(!o.visible||excludedNodeObject(o))return;if(o.isLight&&(!camera||o.layers.test(camera.layers)))out.push(o);for(const c of o.children)walk(c);};
+    walk(root);return out;
+  }
+  function programEnvironment(m){
+    // WebGLRenderer.getProgram: environment for Lambert/Phong/Standard; PMREM unless
+    // Lambert/Phong carry their own envMap. Admitted: raw cube reflection/refraction maps.
+    const environment=(m.isMeshLambertMaterial||m.isMeshPhongMaterial||m.isMeshStandardMaterial)?scene.environment:null;
+    const usePMREM=m.isMeshStandardMaterial||(m.isMeshLambertMaterial&&!m.envMap)||(m.isMeshPhongMaterial&&!m.envMap);
+    // ShaderMaterial: material.envMap when it defines one (WebGLBackground's box).
+    const source=m.isShaderMaterial?(m.envMap??null):(m.envMap||environment);
+    if(!source)return {envMap:null,envMapRotation:m.envMapRotation};
+    const envMapRotation=m.envMap?m.envMapRotation:scene.environmentRotation;
+    if(source.isF3DSceneEnvironment===true||source.isF3DPMREMSource===true)return {envMap:pmremPlaceholder(source),envMapRotation};
+    if(usePMREM){
+      // WebGLEnvironments.getPMREM: cube-UV target once the source is complete.
+      const r=pmrem().lookup(source);
+      if(r.state==='ready')return {envMap:r.texture,envMapRotation};
+      if(r.state==='direct')return {envMap:source,envMapRotation};
+      if(r.state==='needed'){
+        if(textureScan){pmremRequests.add(source);textureBinding(source);}
+        else if(!pendingTextures.has(source))fail('PREPARE','A PMREM environment source is complete; prepare() generates it');
+      }
+      // Incomplete or still loading: r186 renders without the environment.
+      return {envMap:null,envMapRotation};
+    }
+    if(source.mapping===three.CubeUVReflectionMapping)return {envMap:source,envMapRotation};
+    if(source.mapping===three.EquirectangularReflectionMapping||source.mapping===three.EquirectangularRefractionMapping)
+      return {envMap:equirectCube(source),envMapRotation};
+    if(!source.isCubeTexture||![three.CubeReflectionMapping,three.CubeRefractionMapping].includes(source.mapping))
+      fail('TEXTURE','Equirectangular/render-target environment maps need cube conversion, not admitted yet');
+    return {envMap:source,envMapRotation};
+  }
+  let pmremOwner=null,pmremRequests=new Set(),cubeRequests=new Set(),sceneRequests=new Set(),frameSkeletons=null;
+  /** WebGLObjects.update: a skinned mesh's skeleton updates once per frame, on
+   * its first visible or shadow-casting draw. */
+  const updateObject=o=>{if(o.isSkinnedMesh&&frameSkeletons&&!frameSkeletons.has(o.skeleton)){frameSkeletons.add(o.skeleton);o.skeleton.update();}};
+  /** WebGLEnvironments.getCube for an equirect source: the converted cube
+   * render-target texture, or null while incomplete/loading (r186 renders
+   * without it); a complete source is generated at the preparation boundary. */
+  /** Renderer-route PMREMGenerator results (fromScene captures, fromCubemap
+   * sources): the cube-UV texture generated at preparation, else null. */
+  function pmremPlaceholder(t){
+    if(t.isF3DSceneEnvironment===true){
+      const r=pmrem().lookupScene(t);
+      if(r.state==='ready')return r.texture;
+      if(textureScan)sceneRequests.add(t);
+      else fail('PREPARE','A PMREM scene capture is generated at prepare()');
+      return null;
+    }
+    const source=t.f3dPMREMSource,r=pmrem().lookup(source);
+    if(r.state==='ready')return r.texture;
+    if(r.state==='needed'){
+      if(textureScan){pmremRequests.add(source);textureBinding(source);}
+      else if(!pendingTextures.has(source))fail('PREPARE','A PMREM cube source is complete; prepare() generates it');
+    }
+    return null;
+  }
+  function equirectCube(source){
+    const r=pmrem().lookupCube(source);
+    if(r.state==='ready')return r.texture;
+    if(r.state==='needed'){
+      if(textureScan){cubeRequests.add(source);textureBinding(source);}
+      else if(!pendingTextures.has(source))fail('PREPARE','An equirectangular environment is complete; prepare() converts it');
+    }
+    return null;
+  }
+  const programShadows=()=>programShadowOwner??=(programSupport.createShadows?.(device,{bindingOf:t=>textureBinding(t),
+    sourceOf:programSource,instanceHistory,sourceAttributeCallbacks,
+    clipping:programClippingControls,updateObject,captureBatch:captureProgramBatch})??
+    fail('SHADOW','Program shadow maps need the program shadow owner'));
+  // The renderer's shadowMap controls and the renderer object passed to shadow callbacks.
+  const shadowControls=()=>programSupport.state?.().shadowMap??{enabled:true,autoUpdate:true,needsUpdate:false,type:three.PCFShadowMap};
+  const shadowRenderer=()=>programSupport.state?.().renderer??null;
+  const castingLights=camera=>programLightList(camera).filter(l=>l.castShadow);
+  const shadowScene=()=>passMaterialFrame?.shadowFrame?.root??root;
+  const shadowBoundary=error=>{if(error?.code==='THREE_PROGRAM_SHADOW_PREPARE')fail('PREPARE',error.message);throw error;};
+  const transmission=()=>transmissionOwner??=(programSupport.createTransmission?.(device,{scene:root,bindingOf:t=>t?textureBinding(t):placeholderBinding(),captureBatch:captureProgramBatch})??
+    fail('MATERIAL','Transmission needs the program transmission owner'));
+  /** r186 transmissionRenderTarget[camera.id]: (camera.viewport || current viewport) x transmissionResolutionScale. */
+  function transmissionSize(camera){
+    const scale=shadowRenderer()?.transmissionResolutionScale??1,v=camera?.viewport;
+    const [w,h]=v?[v.z,v.w]:programViewportSize??[1,1];
+    return [w*scale,h*scale];
+  }
+  const transmissionTarget=()=>{
+    const camera=transmissionView??(programCamera?.isArrayCamera?programCamera.cameras[0]:programCamera)??(transmissionCamera??=new three.Camera());
+    return transmission().target(camera,...transmissionSize(camera));
+  };
+  function inTransmissionView(camera,run){
+    const previous=transmissionView;transmissionView=camera;
+    try{return run();}finally{transmissionView=previous;}
+  }
+  // WebGLClipping inputs for programs: the source Plane objects, not snapshots.
+  const programClippingControls=()=>clippingEnabled?{planes:clippingValue(clipping,'planes',[]),localClippingEnabled:clippingValue(clipping,'localClippingEnabled',false)===true}:null;
+  const pmrem=()=>pmremOwner??=(programSupport.createPMREM?.(device,t=>textureBinding(t))??fail('MATERIAL','PMREM environments need the program PMREM owner'));
+  // r186 WebGLBackground.addToRenderList on the program route: the same
+  // plane/box meshes and ShaderLib background programs, drawn first.
+  const programBackgroundMeshes={plane:null,box:null};
+  let bgRotation=null,bgFlip=null;
+  function programBackground(){
+    if(!programBackgroundOwned)return null;
+    return programToneMapping()?toneMappedProgram(programBackgroundMesh):programBackgroundMesh();
+  }
+  function programBackgroundMesh(){
+    bgRotation??=new three.Matrix4();bgFlip??=new three.Matrix3().set(-1,0,0,0,1,0,0,0,1);
+    let background=scene.background;
+    if(!background?.isTexture)return null;
+    if(background.isF3DSceneEnvironment===true||background.isF3DPMREMSource===true){
+      background=pmremPlaceholder(background);
+      if(!background)return null;
+    }else if(scene.backgroundBlurriness>0){
+      // WebGLEnvironments.get(background, usePMREM = true)
+      const r=pmrem().lookup(background);
+      if(r.state==='ready')background=r.texture;
+      else if(r.state==='direct'){}
+      else{
+        if(r.state==='needed'){
+          if(textureScan){pmremRequests.add(background);textureBinding(background);}
+          else if(!pendingTextures.has(background))fail('PREPARE','A PMREM background source is complete; prepare() generates it');
+        }
+        return null;
+      }
+    }else if(background.mapping===three.EquirectangularReflectionMapping||background.mapping===three.EquirectangularRefractionMapping){
+      // WebGLEnvironments.getCube: the converted cube render target.
+      background=equirectCube(background);
+      if(!background)return null;
+    }
+    const ShaderLib=three.ShaderLib,toneMapped=three.ColorManagement.getTransfer(background.colorSpace)!==three.SRGBTransfer;
+    if(background.isCubeTexture||background.mapping===three.CubeUVReflectionMapping){
+      let box=programBackgroundMeshes.box;
+      if(!box){
+        box=new three.Mesh(new three.BoxGeometry(1,1,1),new three.ShaderMaterial({name:'BackgroundCubeMaterial',uniforms:three.UniformsUtils.clone(ShaderLib.backgroundCube.uniforms),
+          vertexShader:ShaderLib.backgroundCube.vertexShader,fragmentShader:ShaderLib.backgroundCube.fragmentShader,side:three.BackSide,depthTest:false,depthWrite:false,fog:false,allowOverride:false}));
+        box.geometry.deleteAttribute('normal');box.geometry.deleteAttribute('uv');
+        box.onBeforeRender=function(renderer,scene,camera){this.matrixWorld.copyPosition(camera.matrixWorld);};
+        Object.defineProperty(box.material,'envMap',{get(){return this.uniforms.envMap.value;}});
+        programBackgroundMeshes.box=box;
+      }
+      const u=box.material.uniforms;
+      u.envMap.value=background;u.backgroundBlurriness.value=scene.backgroundBlurriness;u.backgroundIntensity.value=scene.backgroundIntensity;
+      u.backgroundRotation.value.setFromMatrix4(bgRotation.makeRotationFromEuler(scene.backgroundRotation)).transpose();
+      if(background.isCubeTexture&&background.isRenderTargetTexture===false)u.backgroundRotation.value.premultiply(bgFlip);
+      box.material.toneMapped=toneMapped;box.layers.enableAll();
+      return box;
+    }
+    let plane=programBackgroundMeshes.plane;
+    if(!plane){
+      plane=new three.Mesh(new three.PlaneGeometry(2,2),new three.ShaderMaterial({name:'BackgroundMaterial',uniforms:three.UniformsUtils.clone(ShaderLib.background.uniforms),
+        vertexShader:ShaderLib.background.vertexShader,fragmentShader:ShaderLib.background.fragmentShader,side:three.FrontSide,depthTest:false,depthWrite:false,fog:false,allowOverride:false}));
+      plane.geometry.deleteAttribute('normal');
+      Object.defineProperty(plane.material,'map',{get(){return this.uniforms.t2D.value;}});
+      programBackgroundMeshes.plane=plane;
+    }
+    const u=plane.material.uniforms;
+    u.t2D.value=background;u.backgroundIntensity.value=scene.backgroundIntensity;plane.material.toneMapped=toneMapped;
+    if(background.matrixAutoUpdate===true)background.updateMatrix();
+    u.uvTransform.value.copy(background.matrix);plane.layers.enableAll();
+    return plane;
+  }
+  function programDescription(m,topology,object,direct=null){
+    if(!programRoute())fail('MATERIAL',`Unsupported source material: ${m?.type}`);
+    if(!object)fail('MATERIAL','Program materials need their object for program assembly');
+    if(shadowEnabled&&object.castShadow&&!programShadowMode)fail('PROGRAM_SHADOW','Program shadow casters draw through the program shadow map');
+    const shadows=shadowEnabled&&castingLights(programCamera).length>0;
+    if(programSupport.needsLights(m)&&shadows&&!programShadowMode)
+      fail('PROGRAM_SHADOW','Programs receiving shadow-casting lights read the program shadow map');
+    const epoch=trackMaterial(m);
+    const {envMap,envMapRotation}=programEnvironment(m);
+    const sides=!direct&&m.transparent&&m.side===three.DoubleSide&&!m.forceSinglePass?[three.BackSide,three.FrontSide]:[m.side];
+    const fog=direct?direct.scene?.fog??null:scene.fog;
+    return sides.map(side=>{
+      const clip=programSupport.clippingState(programClippingControls(),m,direct?.camera??programCamera??new three.Camera());
+      const compileOptions={fog,side,envMap,shadows:programShadowMode&&shadows,clipping:{numPlanes:clip.numPlanes,numIntersection:clip.numIntersection}};
+      const compiled=programSupport.compile(m,object,compileOptions);
+      const reflection=compiled.program.reflection;
+      const refreshOptions={fog,envMap,envMapRotation,...(m.transmission>0?{transmissionRenderTarget:transmissionTarget()}:{})};
+      const previous=direct?.previous;
+      const retained=previous&&previous.material===m&&previous.camera===direct.camera&&previous.version===m.version&&
+        previous.desc.program.key===compiled.key&&m.uniformsNeedUpdate!==true?previous:null;
+      const uniforms=retained?null:programSupport.refresh(m,refreshOptions);
+      const sourceTextures=[],bindings=[],textureKey=[];
+      const samplers=programSupport.objectSamplers?.(m,object)??null;
+      for(const t of reflection.textures){
+        if(retained){
+          const index=sourceTextures.length,texture=retained.desc.programTextures[index],binding=retained.desc.options.textures[index];
+          sourceTextures.push(texture);bindings.push(binding);textureKey.push(texture,binding.view,binding.sampler);continue;
+        }
+        const value=samplers?.[t.name]??uniforms?.[t.name]?.value,texture=t.element===null?value:value?.[t.element];
+        if(texture!=null&&!(texture instanceof three.Texture))fail('TEXTURE',`Uniform ${t.name} is not a texture`);
+        if(texture&&t.dimension!==textureBindings.dimension(texture))fail('TEXTURE',`Uniform ${t.name} texture dimension differs from its sampler`);
+        const shadowMap=!!texture&&!!(programShadowOwner?.binding(texture)??programSupport?.shadowBinding?.(texture));
+        // A shadow sampler without a rendered map (r186 binds an incomplete unit).
+        if(!texture&&!textureScan&&/Shadow/.test(t.glslType))fail('SHADOW',`Shadow map ${t.name} was never rendered`);
+        if(direct&&texture&&!textures.has(texture)&&!shadowMap){
+          ownedTextures().prepare([texture]);retainedTextures.add(texture);
+        }
+        const binding=texture?textureBinding(texture,t,object.isBatchedMesh===true&&texture===object._indirectTexture):placeholderBinding(null,t);
+        if(texture&&t.comparison&&!shadowMap&&!textureScan&&
+            (!texture.isDepthTexture||!binding.samplerDescriptor?.compare))
+          fail('TEXTURE',`Sampler ${t.glslType} requires an acknowledged depth comparison binding`);
+        sourceTextures.push(texture??null);bindings.push({view:binding.view,sampler:binding.sampler,sampleType:binding.sampleType??'float',samplerDescriptor:binding.samplerDescriptor,depthReferenceClamp:binding.depthReferenceClamp});textureKey.push(texture??null,binding.view,binding.sampler);
+      }
+      const raster=programSupport.raster(m,{side,topology});
+      const options={program:compiled.program,textures:bindings,raster,topology,
+        ...(topology==='line-strip'&&programSource(object).index?{stripIndexFormat:programSource(object).index.array instanceof Uint16Array?'uint16':'uint32'}:{})};
+      const structural=[epoch,'program',compiled.key,topology,side,JSON.stringify(raster),...textureKey];
+      return {options,values:{},structural,clipped:null,program:compiled,programTextures:sourceTextures,programSide:side,programEnv:{envMap,envMapRotation},compileOptions,refreshOptions,retained};
+    });
+  }
+  /** Under in-shader tone mapping a draw the program route cannot take is a
+   * TONE_MAPPING error: the facade keeps its whole-image output pass instead. */
+  function toneMappedProgram(build){
+    try{return build();}
+    catch(error){
+      if(error?.code==='THREE_SCENE_PREPARE'||error?.code==='THREE_SCENE_LIMIT'||error?.code==='THREE_SCENE_TONE_MAPPING')throw error;
+      throw new ThreeSceneError('TONE_MAPPING',`In-shader tone mapping needs every draw on the program route: ${error.message}`);
+    }
+  }
+  function materialDescription(m,clippingFrame,topology='triangles',object=null){
+    if(materialState(m)?.isShaderMaterial)return programDescription(m,topology,object);
+    if(object&&programRoute()&&programSupport.shaderLibMaterial(m)){
+      // GL point sizes need the program route; elsewhere the core path renders
+      // what it admits and the ShaderLib program covers what it rejects.
+      // GL point sizes, dashed lines (lineDistance) and line loops need their programs.
+      // WebGL's normal ShaderLib writes packed normals directly. The native
+      // node-material/core path converts that display color from sRGB first;
+      // using it here corrupts normal-buffer inputs to every AO pass.
+      if(m.isPointsMaterial||m.isLineDashedMaterial||m.isMeshMatcapMaterial||m.isMeshNormalMaterial||object.isLineLoop||object.isSprite)return programDescription(m,topology,object);
+      // Keep GL stencil conversion on its existing ShaderLib route. The core
+      // material mapper below follows WebGPU's unsigned reference contract.
+      if((m.stencilWrite&&stencilAttachment)||programSupport.state?.().passState)return programDescription(m,topology,object);
+      if(programToneMapping())return toneMappedProgram(()=>programDescription(m,topology,object));
+      if(programColorOutput())return programDescription(m,topology,object);
+      if(programDepthMode())return programDescription(m,topology,object);
+      if(programTransmissionMode)return programDescription(m,topology,object);
+      // Shader hooks (onBeforeCompile/onBeforeRender) need the material's own program.
+      if(programDeformed.has(object)||programHooked.has(object)||programGeometries_.has(object.geometry)||
+        wireframeMaterial(m)&&(object.isInstancedMesh||hasThreeDeformation(object))||
+        m.onBeforeCompile!==three.Material.prototype.onBeforeCompile||m.onBeforeRender!==three.Material.prototype.onBeforeRender)return programDescription(m,topology,object);
+      // Program shadow maps are only read by programs: every receiver draws one.
+      if(programLightMode&&programSupport.needsLights(m))return programDescription(m,topology,object);
+      if(programEnvironmentOwned()&&(m.isMeshStandardMaterial||m.isMeshLambertMaterial||m.isMeshPhongMaterial))return programDescription(m,topology,object);
+      try{return coreDescription(m,clippingFrame,topology);}
+      catch(error){
+        if(error?.code!=='THREE_SCENE_MATERIAL'&&error?.code!=='THREE_SCENE_TEXTURE')throw error;
+        try{return programDescription(m,topology,object);}
+        catch(programError){throw new ThreeSceneError(programError.code?.replace(/^THREE_(SCENE|PROGRAM|WEBGL_PROGRAM)_/,'')||'MATERIAL',`${error.message}; ShaderLib route: ${programError.message}`);}
+      }
+    }
+    return coreDescription(m,clippingFrame,topology);
+  }
+  function coreDescription(m,clippingFrame,topology='triangles'){
+    const source=m;m=materialState(m);
+    if(programToneMapping())fail('TONE_MAPPING',`In-shader tone mapping needs every draw on the program route: ${m?.type}`);
+    if(programColorOutput())fail('MATERIAL',`The selected output color space needs the source material program: ${m?.type}`);
+    if(programDepthMode())fail('DEPTH_MODE',`The selected depth mode needs the source material program: ${m?.type}`);
+    const shading=models.get(Object.getPrototypeOf(m));
+    if(!shading)fail('MATERIAL',`Unsupported source material: ${m?.type}`);
+    const primitive=m.isLineBasicMaterial?'line':m.isPointsMaterial?'point':'surface';
+    // Wireframe meshes keep their full (lit, textured) material on line lists,
+    // as the source WebGPU renderer draws them.
+    const wire=wireframeMaterial(source)&&primitive==='surface'&&topology==='lines';
+    if(topology!=='triangles'&&!wire&&primitive==='surface'&&shading!=='unlit')
+      fail('MATERIAL',`Lit ${m.type} on ${topology} primitives is not admitted`);
+    if(topology!=='triangles'&&!wire&&(m.map||m.alphaMap))fail('MATERIAL','Textured line/point primitives are not admitted');
+    if(wire&&m.flatShading)fail('MATERIAL','Flat-shaded wireframes are not admitted');
+    for(const [key,descriptor] of Object.entries(Object.getOwnPropertyDescriptors(m)))
+      // r186 MeshPhysicalMaterial defines its own `reflectivity` accessor (an
+      // alias of ior, which is read directly); no other accessor is admitted.
+      if(!Object.hasOwn(descriptor,'value')&&!(key==='reflectivity'&&m.isMeshPhysicalMaterial))
+        fail('HOOK','Accessor-backed material fields are not admitted');
+    const nativePhysical=m.isMeshPhysicalMaterial&&!programRoute();
+    if(m.isMeshPhysicalMaterial){
+      // With every physical extension neutral, r186 shades Physical exactly as
+      // Standard: f0 = ((ior-1)/(ior+1))^2 * specularColor * specularIntensity = 0.04
+      // and F90 = 1. Native clearcoat adds the pinned dielectric lobe; every
+      // other active physical extension still requires its own implementation.
+      const extension=[...(nativePhysical?[]:['clearcoat']),'sheen','transmission','iridescence','anisotropy','dispersion'].find(k=>m[k]!==0)??
+        ((m._retroreflectivity??0)!==0?'retroreflectivity':null);
+      if(extension)fail('MATERIAL',`MeshPhysicalMaterial ${extension} is not admitted yet`);
+      if(!nativePhysical&&(m.ior!==1.5||m.specularIntensity!==1||m.specularColor.r!==1||m.specularColor.g!==1||m.specularColor.b!==1))
+        fail('MATERIAL','MeshPhysicalMaterial non-default ior/specular is not admitted yet');
+      const map=[...(nativePhysical?[]:[...COAT_MAPS,...PHYSICAL_SPECULAR_MAPS].map(([key])=>key)),'sheenColorMap','sheenRoughnessMap','transmissionMap',
+        'thicknessMap','iridescenceMap','iridescenceThicknessMap','anisotropyMap'].find(k=>m[k]!=null);
+      if(map)fail('MATERIAL',`MeshPhysicalMaterial ${map} is not admitted yet`);
+    }
+    if(m.isNodeMaterial){
+      for(const key of Object.keys(m))if(key.endsWith('Node')&&m[key]!==null)fail('MATERIAL',`Custom ${key} on ${m.type} requires the node shader path`);
+      if(!['unlit','normal','matcap'].includes(shading)&&m.lights!==true)fail('MATERIAL','Node materials with lights disabled are not admitted');
+    }
+    if(m.onBeforeRender!==three.Material.prototype.onBeforeRender||m.onBeforeCompile!==three.Material.prototype.onBeforeCompile||
+        m.customProgramCacheKey!==(m.isNodeMaterial?three.NodeMaterial:three.Material).prototype.customProgramCacheKey)fail('HOOK','Custom material shader/render hooks require their original component');
+    if((wireframeMaterial(source)&&topology==='triangles')||m.alphaHash||m.alphaToCoverage||(!clippingEnabled&&m.clippingPlanes?.length))
+      fail('MATERIAL','Wireframe, hashed/coverage alpha and clipping are not admitted');
+    const raster=sourceRaster(m,topology);
+    if(m.alphaMap&&!alphaMaps)fail('MATERIAL','Enable alphaMaps before drawing source opacity textures');
+    for(const key of ['lightMap','bumpMap','displacementMap','envMap'])if(m[key])fail('MATERIAL',`Unsupported source map: ${key}`);
+    if(![0,1,2].includes(m.side)||!Number.isInteger(m.depthFunc)||!DEPTH[m.depthFunc])fail('MATERIAL','Unsupported side/depth state');
+    if(finite(m.alphaTest,'alpha test')<0||m.alphaTest>1)fail('MATERIAL','Invalid source alpha test');
+    if(shadowEnabled&&m.shadowSide!=null&&![0,1,2].includes(m.shadowSide))fail('SHADOW','Invalid source shadowSide');
+    for(const key of ['transparent','vertexColors','depthTest','depthWrite','colorWrite','forceSinglePass'])
+      if(typeof m[key]!=='boolean')fail('MATERIAL',`Expected boolean ${key}`);
+    if(fogEnabled&&typeof m.fog!=='boolean')fail('MATERIAL','Expected boolean fog');
+    let clipped=null;
+    if(clippingEnabled){
+      const clipIntersection=m.clipIntersection,clipShadows=m.clipShadows;
+      if(typeof clipIntersection!=='boolean'||typeof clipShadows!=='boolean')fail('CLIPPING','Material clipping flags must be boolean');
+      const planes=clippingFrame.localClippingEnabled?m.clippingPlanes:null;
+      const clippingPlanes=planes===null?[]:sourcePlanes(planes);
+      if(clippingFrame.planes.length+clippingPlanes.length>maxClippingPlanes)fail('CLIPPING','Combined global and material planes exceed capacity');
+      clipped={clippingPlanes,clipIntersection,clipShadows};
+    }
+    const options={shading,...(topology==='triangles'?{}:{topology}),vertexColors:m.vertexColors,flatShading:shading==='unlit'?false:m.flatShading===true,
+      // r186 NodeBuilder.isOpaque(): only non-transparent NormalBlending forces
+      // output alpha to one; every other blending keeps the diffuse alpha.
+      alphaMode:m.transparent||m.blending!==three.NormalBlending?'BLEND':m.alphaTest>0?'MASK':'OPAQUE',alphaCutoff:m.alphaTest>0?m.alphaTest:0.5,alphaTest:m.alphaTest>0,
+      depthTest:m.depthTest,depthWrite:m.depthWrite,depthCompare:DEPTH[m.depthFunc],colorWrite:m.colorWrite};
+    Object.assign(options,raster.options);
+    const values={baseColor:m.color?rgba(m.color,m.opacity):[1,1,1,m.opacity],...raster.values};
+    let coat=null;
+    if(nativePhysical){
+      Object.assign(values,{ior:finite(m.ior,'ior'),specularIntensity:finite(m.specularIntensity,'specular intensity'),
+        specularColor:rgb(m.specularColor)});
+      if(values.ior<=0||values.specularIntensity<0)fail('VALUE','IOR must be positive and specular intensity nonnegative');
+      if(finite(m.clearcoat,'clearcoat')<0||m.clearcoat>1)fail('VALUE','Clearcoat must be in [0,1]');
+      if(m.clearcoat>0){
+        if(topology!=='triangles')fail('MATERIAL','Native clearcoat requires triangle surfaces');
+        coat={clearcoatFactor:m.clearcoat,clearcoatRoughnessFactor:finite(m.clearcoatRoughness,'clearcoat roughness'),
+          ...(m.clearcoatNormalMap?{clearcoatNormalScale:[m.clearcoatNormalScale.x,m.clearcoatNormalScale.y]}:{})};
+        if(coat.clearcoatRoughnessFactor<0||coat.clearcoatRoughnessFactor>1||
+          Object.values(coat).flat().some(v=>!Number.isFinite(Math.fround(finite(v,'clearcoat parameter')))))
+          fail('VALUE','Clearcoat parameters must fit finite f32 and roughness must be in [0,1]');
+        options.mutableClearcoat=true;
+      }
+    }
+    if(options.alphaTest)values.alphaCutoff=m.alphaTest;
+    if(!['unlit','normal','matcap'].includes(shading))values.emissiveFactor=rgb(m.emissive).map(v=>v*m.emissiveIntensity);
+    if(shading==='phong'){values.specularColor=rgb(m.specular);values.shininess=m.shininess;}
+    if(shading==='metallic-roughness'){values.metallicFactor=m.metalness;values.roughnessFactor=m.roughness;}
+    let transform=null;const textureKey=[],mapChannels={},mapTransforms={};
+    function texture(t,field){
+      const generated=field==='matcapTexture';
+      if(!(t instanceof three.Texture)||t.isCubeTexture||t.isVideoTexture||(!generated&&!textureTransforms&&t.channel!==0))fail('TEXTURE','Expected a current, ordinary UV0 texture binding');
+      const binding=textureBinding(t);
+      if(binding.sampleType&&binding.sampleType!=='float')fail('TEXTURE','Unfilterable float textures need the program route');
+      options[field]={view:binding.view,sampler:binding.sampler};textureKey.push(field,t,binding.view,binding.sampler);
+      if(textureTransforms&&field!=='gradientTexture'){
+        const coordinate=uvApi.threeTextureCoordinates(t,three,{generated});
+        if(!generated){mapChannels[field]=coordinate.channel;textureKey.push(coordinate.channel);}
+        mapTransforms[field]=coordinate.transform;
+      }else if(field!=='gradientTexture'){
+        if(t.matrixAutoUpdate)t.updateMatrix();const e=t.matrix.elements,next=[e[0],e[1],e[3],e[4],e[6],e[7]];
+        if(transform&&!same(transform,next))fail('TEXTURE','Independent mutable map transforms require an extended geometry profile');
+        transform=next;
+      }
+    }
+    for(const [source,field] of MAPS)if(m[source])texture(m[source],field);
+    if(shading==='matcap'&&m.matcap)texture(m.matcap,'matcapTexture');
+    if(coat)for(const [source,field] of COAT_MAPS)if(m[source])texture(m[source],field);
+    if(nativePhysical)for(const [source,field] of PHYSICAL_SPECULAR_MAPS)if(m[source])texture(m[source],field);
+    if(m.metalnessMap||m.roughnessMap){
+      if(m.metalnessMap===m.roughnessMap)texture(m.metalnessMap,'metallicRoughnessTexture');
+      else{
+        if(programRoute())fail('TEXTURE','Independent metallic and roughness maps use the source ShaderLib program on the WebGL route');
+        // Each source map has its own identity, channel and live UV transform.
+        // A missing map leaves its scalar factor intact, without a dummy image.
+        if(m.metalnessMap)texture(m.metalnessMap,'metallicTexture');
+        if(m.roughnessMap)texture(m.roughnessMap,'roughnessTexture');
+      }
+    }
+    if(m.normalMap){
+      if(m.normalMapType!==three.TangentSpaceNormalMap)fail('MATERIAL','The current profile requires tangent-space normal maps');
+      if(shading==='phong'&&m.normalScale.x!==m.normalScale.y)fail('MATERIAL','Phong normal maps require equal XY normal scale');
+      values.normalScale=[m.normalScale.x,m.normalScale.y];
+    }
+    if(m.aoMap)values.occlusionStrength=m.aoMapIntensity;
+    if(transform)values.uvTransform=transform;
+    for(const [key,value] of Object.entries(values))for(const word of Array.isArray(value)?value:[value])
+      if(!Number.isFinite(Math.fround(finite(word,key))))fail('VALUE',`${key} exceeds the material f32 profile`);
+    if(values.baseColor.some(v=>v<0)||m.opacity>1||(!['unlit','matcap'].includes(shading)&&values.baseColor.some(v=>v>1))||
+        values.emissiveFactor?.some(v=>v<0)||values.specularColor?.some(v=>v<0)||values.shininess<0||
+        values.metallicFactor<0||values.metallicFactor>1||values.roughnessFactor<0||values.roughnessFactor>1||
+        values.occlusionStrength<0||values.occlusionStrength>1)fail('VALUE','Source material is outside the admitted factor profile');
+    if(textureTransforms){options.mapChannels=mapChannels;values.mapTransforms=mapTransforms;}
+    const epoch=trackMaterial(source);
+    const sides=m.transparent&&m.side===three.DoubleSide&&!m.forceSinglePass?['back','front']:[['front','back','double'][m.side]];
+    return sides.map(side=>{
+      const config={...options,side};
+      const structural=[epoch,shading,topology,side,config.vertexColors,config.flatShading,config.alphaMode,config.alphaTest,!!coat,
+        config.depthTest,config.depthWrite,config.depthCompare,config.colorWrite,raster.key,...(shadowEnabled?[m.shadowSide??null]:[]),...textureKey];
+      return {options:config,values,structural,clipped,coat,...(fogEnabled?{receiveFog:m.fog}:{})};
+    });
+  }
+  // Derived wireframe geometries share the source attributes; only the edge
+  // index is owned. Rebuilt when the source index/position version or identity
+  // changes (r186 Geometries.getWireframeIndex), with drawRange scaled by two.
+  const wireframes=new WeakMap();
+  function wireframeGeometry(g){
+    if(instanceHistory?.wireframeGeometry)return instanceHistory.wireframeGeometry(g,{accept:busy&&!preparing});
+    const position=g.attributes.position,index=g.index;
+    if(!position)fail('GEOMETRY','Wireframe geometry requires positions');
+    const version=index?index.version:position.version,id=index??position;
+    let w=wireframes.get(g);
+    if(!w)wireframes.set(g,w={geometry:new three.BufferGeometry(),version:-1,id:null});
+    const derived=w.geometry;
+    for(const [name,attribute] of Object.entries(g.attributes))if(derived.attributes[name]!==attribute)derived.setAttribute(name,attribute);
+    for(const name of Object.keys(derived.attributes))if(!g.attributes[name])derived.deleteAttribute(name);
+    if(w.version!==version||w.id!==id){
+      const indices=[];
+      if(index){const a=index.array;for(let i=0;i<a.length;i+=3)indices.push(a[i],a[i+1],a[i+1],a[i+2],a[i+2],a[i]);}
+      else for(let i=0,l=position.array.length/3-1;i<l;i+=3)indices.push(i,i+1,i+1,i+2,i+2,i);
+      derived.setIndex(new (position.count>=65535?three.Uint32BufferAttribute:three.Uint16BufferAttribute)(indices,1));
+      w.version=version;w.id=id;
+    }
+    const range=g.drawRange;
+    derived.setDrawRange(range.start*2,range.count===Infinity?Infinity:range.count*2);
+    return derived;
+  }
+  // Textures whose source data is not ready yet (e.g. an image still loading).
+  let pendingTextures=new WeakSet();
+  function placeholderBinding(texture=null,reflection=null){
+    return textureBindings.placeholder(texture,reflection);
+  }
+  function nodeDescription(binding){
+    const {nodeProgram,raster,material}=binding;
+    const topology=nodeProgram.topology??(nodeProgram.wireframe?'lines':'triangles');
+    const stripIndexFormat=nodeProgram.stripIndexFormat;
+    return {nodeProgram,options:{nodeProgram,raster,topology,...(stripIndexFormat?{stripIndexFormat}:{})},values:{},clipped:null,
+      structural:[trackMaterial(material),'native-node',nodeProgram.key,topology,stripIndexFormat,JSON.stringify(raster)]};
+  }
+  function nativeDrawBinding(packet){
+    const desc=nodeDescription(packet.binding),records=lookup.get(packet.object)?.get(packet.material);
+    const binding=records?.find(e=>!e.mesh.disposed&&e.nodeProgram&&
+      e.programSource===(packet.binding.programGeometry??packet.binding.geometry)&&same(e.structural,desc.structural));
+    if(!binding)fail('PREPARE','Prepare the captured native node program before drawing it');
+    return {desc,binding};
+  }
+  function assertNativePrepared(nodeFrame){
+    live();
+    // Preparation is retryable only before resource transactions. In
+    // particular, borrowed framebuffer destinations terminalize callback
+    // failures because those callbacks may already have submitted GPU writes.
+    for(const packet of nodeFrame.draws)nativeDrawBinding(packet);
+  }
+  function desired(nodes){
+    const clippingFrame=clippingState();
+    const out=[],descriptions=new Map(),seen=new Map(),usedGeometry=new Set(),usedInstances=new Set(),usedDeformations=new Set();
+    const get=(m,topology='triangles',object=null)=>{
+      let byTopology=descriptions.get(m);if(!byTopology)descriptions.set(m,byTopology=new Map());
+      const key=programCapable(m)&&object?topology+'|'+programVariant(object):topology;
+      if(!byTopology.has(key)){
+        const describe=()=>materialDescription(m,clippingFrame,topology,object);
+        // Every child needs its own transmission sampler group even when it
+        // shares a material and shader with all other views. Keep these variants
+        // together so preparing a later child cannot evict an earlier binding.
+        const cameras=programCamera?.isArrayCamera&&m.transmission>0?programCamera.cameras:null;
+        byTopology.set(key,cameras?.length?cameras.flatMap(child=>inTransmissionView(child,describe)):describe());
+      }
+      return byTopology.get(key);
+    };
+    if(programRoute())programSupport.setLights(programLightList(programCamera));
+    for(const object of nodes)if(drawable(object)||loopDrawn(object)){
+      if(excludedNodeObject(object)||capturedNodeObject(object)||fixedGeometry(object)===null)continue;
+      const topology=topologyOf(object),fixed=fixedGeometry(object);
+      const g=fixed?.geometry??executionGeometry(object.geometry),instanceSource=!fixed&&object.isInstancedMesh?object:null;
+      const deformationSource=!fixed&&hasThreeDeformation(object)?object:null,key=deformationSource??instanceSource??g;
+      const instanceSignature=instanceSource&&!instancedMorph(instanceSource)?instanceAdmission(instanceSource).signature:null;
+      const source=sourceMaterials(object);
+      for(const original of source){
+        if(!original||!colorPhaseEnabled(original)&&!(shadowEnabled&&object.castShadow))continue;
+        // The original controls list admission, not the selected program. Do not
+        // compile its shader or upload its maps when an override suppresses them.
+        const m=colorMaterial(original);
+        const wire=object.isMesh&&wireframeMaterial(m);
+        const isProgram=programCapable(m)&&get(m,wire?'lines':topology,object).some(d=>d.program);
+        if(wire&&!isProgram&&(instanceSource||deformationSource))fail('MATERIAL','Wireframe instanced or deformed meshes are not admitted');
+        const t=wire?'lines':topology,geometry=wire?wireframeGeometry(g):g,itemKey=isProgram?programKeyOf(object):wire?geometry:key;
+        let set=seen.get(itemKey);if(!set)seen.set(itemKey,set=new Map());
+        const topologies=set.get(m)??new Set();if(topologies.has(t))continue;topologies.add(t);set.set(m,topologies);
+        usedGeometry.add(geometry);if(instanceSource&&!isProgram)usedInstances.add(instanceSource);
+        if(deformationSource)usedDeformations.add(deformationSource);
+        if(usedDeformations.size>maxDeformedMeshes)fail('LIMIT','Source deformed mesh capacity exceeded');
+        for(const desc of get(m,t,object)){
+          if(desc.program){out.push({key:itemKey,geometry,instanceSource:null,instanceSignature:null,deformationSource:null,material:m,desc,programSource:programSource(object,wire)});continue;}
+          if(textureTransforms)uvApi.checkThreeMapChannels(g,desc.options.mapChannels);
+          out.push({key:itemKey,geometry,instanceSource,instanceSignature,deformationSource,material:m,desc});
+          if(out.length>maxBindings||usedGeometry.size>maxGeometries||usedInstances.size>maxInstanceMeshes)fail('LIMIT','Source geometry/material binding capacity exceeded');
+        }
+      }
+    }
+    if(passNodeFrame)for(const binding of passNodeFrame.bindings){
+      usedGeometry.add(binding.geometry);
+      out.push({key:binding.object,geometry:binding.geometry,instanceSource:null,instanceSignature:null,deformationSource:null,
+        material:binding.material,desc:nodeDescription(binding),programSource:binding.programGeometry??binding.geometry});
+    }
+    const bg=programBackground();
+    if(bg)for(const desc of get(bg.material,'triangles',bg))out.push({key:programKeyOf(bg),geometry:bg.geometry,instanceSource:null,instanceSignature:null,deformationSource:null,material:bg.material,desc,programSource:programSource(bg)});
+    if(usedGeometry.size>maxGeometries||usedInstances.size>maxInstanceMeshes||out.length>maxBindings)fail('LIMIT','Source geometry/instance/material binding capacity exceeded');
+    return out;
+  }
+  /** Texture scan; a program draw that needs shadows the core map cannot give it
+   * switches this bridge to program shadow maps (sticky) and rescans. */
+  function scanWithShadowRoute(){
+    try{return scanTextures();}
+    catch(error){
+      if(error?.code!=='THREE_SCENE_PROGRAM_SHADOW'||programShadowSticky||!programSupport?.createShadows)throw error;
+      programShadowSticky=true;pendingTextures=new WeakSet();pmremRequests=new Set();cubeRequests=new Set();sceneRequests=new Set();
+      return scanTextures();
+    }
+  }
+  function scanTextures(){
+    textureScan=new Set();
+    try{
+      if(!passMaterialFrame?.shadowOnly)desired(graph());
+      if((programShadowMode||passMaterialFrame?.shadowOnly)&&passMaterialFrame?.shadowFrame){
+        const camera=passMaterialFrame.shadowFrame.camera;
+        programShadows().scanTextures(castingLights(camera),shadowScene(),camera,shadowControls(),shadowRenderer());
+      }
+      return textureScan;
+    }finally{textureScan=null;}
+  }
+  function sameDesired(a,b){return a.length===b.length&&a.every((item,i)=>item.key===b[i].key&&item.geometry===b[i].geometry&&item.programSource===b[i].programSource&&item.deformationSource===b[i].deformationSource&&item.instanceSignature===b[i].instanceSignature&&item.material===b[i].material&&same(item.desc.structural,b[i].desc.structural));}
+  function publish(next){
+    for(const entry of entries)if(!next.includes(entry))entry.mesh.dispose();
+    entries=next;lookup=new Map();const used=new Set(next.filter(e=>!e.deformation).map(e=>e.geometry)),usedInstances=new Set(next.map(e=>e.instanceSource)),usedMaterials=new Set();
+    for(const entry of next){
+      let byMaterial=lookup.get(entry.key);if(!byMaterial)lookup.set(entry.key,byMaterial=new Map());
+      let records=byMaterial.get(entry.material);if(!records)byMaterial.set(entry.material,records=[]);records.push(entry);usedMaterials.add(entry.material);
+    }
+    const usedDeformations=new Set(next.map(e=>e.deformation).filter(Boolean));
+    for(const [source,gpu] of deformations)if(!usedDeformations.has(gpu)){gpu.dispose();deformations.delete(source);}
+    for(const gpu of usedDeformations){deformations.set(gpu.source,gpu);pendingDeformations.delete(gpu);}
+    for(const [g,gpu] of geometries)if(!used.has(g)){gpu.dispose();geometries.delete(g);}
+    const usedProgramGpus=new Set(next.map(e=>e.programGeometry).filter(Boolean));
+    for(const [source,byKey] of programGeometries){
+      for(const [key,gpu] of byKey)if(!usedProgramGpus.has(gpu)){gpu.dispose();byKey.delete(key);}
+      if(!byKey.size)programGeometries.delete(source);
+    }
+    for(const [source,gpu] of instances)if(!usedInstances.has(source)){gpu.dispose();instances.delete(source);}
+    for(const [m,state] of materials)if(!usedMaterials.has(m)){m.removeEventListener('dispose',state.listener);materials.delete(m);}
+  }
+  /** One retry per mesh the core deformer refused at capture: the next pass
+   * describes it as its ShaderLib program. */
+  async function prepare(options={}){
+    if(!options||typeof options!=='object'||Array.isArray(options)||Object.keys(options).some(k=>!['overrideMaterial','nodeFrame','backgroundState','materialFrame'].includes(k)))
+      fail('OPTIONS','Expected preparation options with optional overrideMaterial, native node frame and background state');
+    const explicit=Object.hasOwn(options,'overrideMaterial');
+    const selected=explicit?options.overrideMaterial:scene.overrideMaterial;
+    for(let attempt=0;;attempt++){
+      try{passNodeFrame=options.nodeFrame??null;passBackgroundState=options.backgroundState;passMaterialFrame=options.materialFrame??null;return await prepareOnce(selected,!explicit);}
+      catch(error){if(error?.code!=='THREE_SCENE_DEFORMATION_ROUTE'||attempt>=8)throw error;}
+    }
+  }
+  async function prepareOnce(selectedOverride,observeLiveOverride){
+    live();if(busy)fail('REENTRANT','A source-scene operation is already running');busy=true;preparing=true;
+    passOverride=selectedOverride;
+    const created=[],added=[],addedInstances=[],createdDeformations=[],nextDeformations=new Map(),createdCasters=[];
+    let nextShadow=shadowOwner,nextEnvironment=environmentOwner,nextBackground=backgroundOwner;
+    const nextCasters=new Map();
+    try{
+      // Validate all source materials and texture inputs before allocating any
+      // textures. Temporary inspection placeholders never reach renderer.addMesh.
+      pendingTextures=new WeakSet();pmremRequests=new Set();cubeRequests=new Set();sceneRequests=new Set();
+      let owned;
+      owned=scanWithShadowRoute();
+      // The scan admits version-zero storage only for the built-in batching ids;
+      // ordinary unrequested sources remain typed defaults. No upload is implied.
+      // Preparation may grow source residency. Prior history consumers are
+      // already submitted; retire their cache before sharing that byte budget.
+      releaseBatchHistory();
+      // A later object can register a shared instance-morph Source during the
+      // scan. Earlier aliases then belong to that same borrowed history.
+      textureOwner?.prepare([...owned].filter(texture=>!textures.has(texture)),{initialize:true});
+      await Promise.race([textureBindings.prepare(),stopped]);live();
+      preparedShadowMode=programShadowMode;
+      if(programShadowMode||passMaterialFrame?.shadowOnly){
+        const camera=passMaterialFrame?.shadowFrame?.camera??programCamera??new three.Camera();
+        await Promise.race([programShadows().prepare(castingLights(camera),shadowScene(),camera,shadowControls(),shadowRenderer()),stopped]).catch(shadowBoundary);live();
+      }
+      if(passMaterialFrame?.shadowOnly){
+        textureOwner?.update(owned);retainedTextures=owned;textureOwner?.retain(owned);
+        preparedShadowOnly=true;prepareVersion++;return bridge;
+      }
+      // PMREM sources are owned textures now; generate their cube-UV targets
+      // before the descriptions that bind them.
+      for(const source of pmremRequests)if(!pendingTextures.has(source)){await Promise.race([pmrem().generate(source),stopped]);live();}
+      for(const source of cubeRequests)if(!pendingTextures.has(source)){await Promise.race([pmrem().convert(source),stopped]);live();}
+      for(const source of sceneRequests){await Promise.race([pmrem().generateScene(source),stopped]);live();}
+      const nodes=graph(),request=desired(nodes),next=[];
+      const selected=shadowEnabled?shadowLight(nodes):null;
+      const shadowSignature=selected?shadowApi.inspectThreeShadow(selected,three).signature:null;
+      const selectedBackground=backgroundEnabled?sourceBackground():null;
+      const backgroundSignature=selectedBackground?backgroundApi.inspectThreeBackground(selectedBackground,three,backgroundOptions).signature:null;
+      const selectedEnvironment=coreEnvironment();
+      const environmentSignature=selectedEnvironment?environmentApi.inspectThreeEnvironment(selectedEnvironment,three,environmentOptions).signature:null;
+      for(const item of request){
+        live();let gpu,signature,deformation=null;
+        if(item.desc.program||item.desc.nodeProgram){
+          const native=!!item.desc.nodeProgram,compiled=item.desc.nodeProgram??item.desc.program;
+          let byKey=programGeometries.get(item.programSource);
+          if(!byKey)programGeometries.set(item.programSource,byKey=new Map());
+          gpu=byKey.get(compiled.attributesKey);
+          if(!gpu){
+            gpu=(native?createGpuProgramGeometry:programSupport.createGeometry)(device,item.programSource,native?compiled.attributes:compiled.program.reflection.attributes,{...geometryOptions,maxBytes:maxGeometryBytes,
+              instanceHistory,sceneOwnedBuffers:true,
+              ...(native?{attributeTypes:'webgpu'}:{}),
+              maxInitialBytes:Math.max(0,maxGeometryBytes-geometryBytes())});
+            byKey.set(compiled.attributesKey,gpu);
+          }else gpu.update({maxAdditionalBytes:Math.max(0,maxGeometryBytes-geometryBytes())});
+          signature=programSignature((native?programGeometrySnapshot:programSupport.geometrySnapshot)(gpu,device),native,item.desc.options.topology);
+          let entry=lookup.get(item.key)?.get(item.material)?.find(e=>!e.mesh.disposed&&e.programGeometry===gpu&&e.signature===signature&&same(e.structural,item.desc.structural));
+          if(!entry){
+            const mesh=await Promise.race([renderer.addMesh(gpu,item.desc.options),stopped]);
+            entry={key:item.key,geometry:item.geometry,instanceSource:null,instanceSignature:null,material:item.material,structural:item.desc.structural,
+              topology:item.desc.options.topology,signature,deformation:null,mesh,programGeometry:gpu,programSource:item.programSource,nodeProgram:native};created.push(entry);live();
+          }
+          next.push(entry);
+          continue;
+        }
+        if(item.deformationSource){
+          deformation=nextDeformations.get(item.deformationSource);
+          if(!deformation){
+            const old=deformations.get(item.deformationSource);
+            if(old?.matches())deformation=old;
+            else{
+              const available=maxDeformationBytes-deformationBytes();
+              if(available<1)fail('LIMIT','Deformation replacement exceeds the old-plus-new GPU budget');
+              try{deformation=await createGpuThreeDeformation(device,item.deformationSource,{...deformationOptions,three,sourceAttributeCallbacks,
+                maxBytes:available,signal:deformationLifetime.signal,cache:deformationInputs});}
+              catch(error){
+                // Data the core deformer refuses at capture (e.g. a non-affine
+                // inverse bind): the object's ShaderLib program takes it instead.
+                const object=item.deformationSource,list=colorMaterials(object);
+                if(!String(error?.code).startsWith('THREE_DEFORMATION_')||!programRoute()||!list.every(m=>!m||programCapable(m)))throw error;
+                programDeformed.add(object);
+                fail('DEFORMATION_ROUTE','A deformed mesh moved to its ShaderLib program');
+              }
+              pendingDeformations.add(deformation);createdDeformations.push(deformation);live();
+            }
+            nextDeformations.set(item.deformationSource,deformation);
+          }
+          gpu=deformation.deformer;signature=deformation.signature;
+        }else{
+          gpu=geometries.get(item.geometry);
+          if(!gpu){
+            try{gpu=createGpuBufferGeometry(device,item.geometry,{...geometryOptions,maxBytes:maxGeometryBytes,sourceAttributeCallbacks,instanceHistory,sceneOwnedBuffers:true,
+              maxInitialBytes:Math.max(0,maxGeometryBytes-geometryBytes())});}
+            catch(error){
+              // WebGL surface: a geometry layout the core cannot stream (e.g. an
+              // extra lineDistance attribute) is drawn by its programs, which
+              // bind attributes by name and ignore the rest, as GL does.
+              if(error?.code!=='GEOMETRY_GPU_SHAPE'||!programRoute()||!programCapable(item.material))throw error;
+              programGeometries_.add(item.geometry);
+              fail('DEFORMATION_ROUTE','A geometry moved to its ShaderLib programs');
+            }
+            geometries.set(item.geometry,gpu);added.push(item.geometry);
+          }else gpu.update({maxAdditionalBytes:Math.max(0,maxGeometryBytes-geometryBytes())});
+          signature=stripSignature(bufferGeometrySnapshot(gpu,device),item.desc.options.topology);
+        }
+        let instanceGpu=null;
+        if(item.instanceSource){
+          instanceGpu=instances.get(item.instanceSource);
+          if(!instanceGpu){
+            instanceGpu=createGpuInstanceAttributes(device,item.instanceSource,{maxBytes:maxInstanceBytes,sourceAttributeCallbacks,instanceHistory,
+              maxInitialBytes:Math.max(0,maxInstanceBytes-instanceBytes()),label:'f3d-source-instances'});
+            instances.set(item.instanceSource,instanceGpu);addedInstances.push(item.instanceSource);
+          }else instanceGpu.update({maxAdditionalBytes:Math.max(0,maxInstanceBytes-instanceBytes())});
+        }
+        let entry=lookup.get(item.key)?.get(item.material)?.find(e=>!e.mesh.disposed&&e.geometry===item.geometry&&
+          e.deformation===deformation&&e.signature===signature&&e.instanceSignature===item.instanceSignature&&same(e.structural,item.desc.structural));
+        if(!entry){
+          const surface=deformation?{indices:deformation.surface.indices,texCoords:deformation.surface.texCoords,
+            vertexColors:item.desc.options.vertexColors?deformation.surface.vertexColors:null,
+            ...(textureTransforms?uvApi.threeDeformedMapCoordinates(item.desc.options.mapChannels,deformation.surface):{})}:{};
+          const mesh=await Promise.race([renderer.addMesh(gpu,{...item.desc.options,...item.desc.values,...item.desc.coat,...surface,...(instanceGpu?{instances:instanceGpu}:{})}),stopped]);
+          entry={key:item.key,geometry:item.geometry,instanceSource:item.instanceSource,instanceSignature:item.instanceSignature,
+            material:item.material,structural:item.desc.structural,topology:item.desc.options.topology,signature,deformation,mesh};created.push(entry);live();
+        }
+        next.push(entry);
+      }
+      if(transmissionOwner?.pending){await Promise.race([transmissionOwner.prepare(),stopped]);live();}
+      // Reuse a frozen map and existing caster registrations across unrelated
+      // preparation. Only source light/camera/extent replacement allocates a map.
+      // Charge the old map until its last submitted use has drained.
+      if(shadowEnabled){
+        if(!selected)nextShadow=null;
+        else if(!shadowOwner||shadowOwner.source!==selected||!shadowOwner.matches()){
+          const available=maxShadowBytes-(shadowOwner?.allocatedBytes??0);
+          if(available<1)fail('LIMIT','Shadow replacement exceeds the old-plus-new GPU budget');
+          nextShadow=await shadowApi.createGpuThreeShadow(device,selected,{three,maxBytes:available,clipping:clippingEnabled,maxClippingPlanes,textureTransforms,alphaMaps,alphaTextureComponent:programRoute()?'g':'r',
+            maxDraws:renderOptions.maxDraws??1024,maxMeshes:2*maxBindings,signal:deformationLifetime.signal});
+          pendingShadow=nextShadow;live();
+        }
+        if(nextShadow)for(let i=0;i<next.length;i++){
+          const entry=next[i],item=request[i],{options,values}=item.desc;
+          if(item.desc.program)continue;
+          // BLEND receivers remain fully rendered, but never acquire a guessed
+          // translucent depth material. Actual BLEND casters reject or skip.
+          if(options.alphaMode==='BLEND'||options.topology)continue;
+          let caster=nextShadow===shadowOwner?casters.get(entry):null;
+          if(!caster||caster.disposed){
+            const gpu=entry.deformation?.deformer??geometries.get(entry.geometry);
+            const surface=entry.deformation?{indices:entry.deformation.surface.indices,
+              texCoords:entry.deformation.surface.texCoords,
+              vertexColors:options.vertexColors?entry.deformation.surface.vertexColors:null}:{};
+            const baseChannels=textureTransforms?opacityFields(options.mapChannels):{};
+            const depth={...(textureTransforms?{mapChannels:baseChannels}:{}),shading:'unlit',alphaMode:options.alphaMode,alphaCutoff:options.alphaCutoff,alphaTest:options.alphaTest,
+              vertexColors:options.vertexColors,baseColor:values.baseColor,
+              // Native source profile: explicit shadowSide, otherwise reversed
+              // material side, matching the retained WebGL depth-map default.
+              side:['front','back','double'][materialState(item.material).shadowSide??[1,0,2][materialState(item.material).side]],
+              ...opacityFields(options),
+              ...(values.uvTransform?{uvTransform:values.uvTransform}:{}),...surface,
+              ...(textureTransforms&&entry.deformation?uvApi.threeDeformedMapCoordinates(baseChannels,entry.deformation.surface):{}),
+              ...(entry.instanceSource?{instances:instances.get(entry.instanceSource)}:{})};
+            caster=await Promise.race([nextShadow.addMesh(gpu,depth),stopped]);createdCasters.push(caster);live();
+          }
+          nextCasters.set(entry,caster);
+        }
+      }
+      // Filter only at an explicit preparation boundary. Keep the old map
+      // usable until the replacement and every preceding draw have completed.
+      if(environmentEnabled){
+        if(!selectedEnvironment)nextEnvironment=null;
+        else if(!environmentOwner||environmentOwner.source!==selectedEnvironment||!environmentOwner.matches()){
+          const available=maxEnvironmentBytes-(environmentOwner?.allocatedBytes??0);
+          if(available<1)fail('LIMIT','Environment replacement exceeds the old-plus-new GPU budget');
+          const construction=environmentApi.createGpuThreeEnvironment(device,selectedEnvironment,
+            {...environmentOptions,three,maxBytes:available,signal:deformationLifetime.signal}).then(value=>{
+              if(disposed||terminal){value.dispose();throw terminal??new ThreeSceneError('DISPOSED','Source scene is disposed');}
+              pendingEnvironment=value;return value;
+            });
+          nextEnvironment=await Promise.race([construction,stopped]);live();
+        }
+      }
+      // Keep the original-resolution background separate from the filtered IBL
+      // map. Replacements retain and charge the previous submitted resource.
+      if(backgroundEnabled){
+        if(!selectedBackground)nextBackground=null;
+        else if(!backgroundOwner||backgroundOwner.source!==selectedBackground||!backgroundOwner.matches()){
+          const available=maxBackgroundBytes-(backgroundOwner?.allocatedBytes??0);
+          if(available<1)fail('LIMIT','Background replacement exceeds the old-plus-new GPU budget');
+          const construction=backgroundApi.createGpuThreeBackground(device,selectedBackground,
+            {...backgroundOptions,three,maxBytes:available,format:renderOptions.format??'rgba8unorm',
+              sampleCount:renderOptions.sampleCount??1,signal:deformationLifetime.signal}).then(value=>{
+              if(disposed||terminal){value.dispose();throw terminal??new ThreeSceneError('DISPOSED','Source scene is disposed');}
+              pendingBackground=value;return value;
+            });
+          nextBackground=await Promise.race([construction,stopped]);live();
+        }
+      }
+      // Retirement must not reject a preceding submitted draw's dependency
+      // wait. Drain only when pruning whole owners (never on ordinary updates),
+      // then recheck source structure after this additional asynchronous boundary.
+      const usedGeometry=new Set(next.filter(e=>!e.deformation).map(e=>e.geometry)),usedInstances=new Set(next.map(e=>e.instanceSource));
+      const usedDeformations=new Set(next.map(e=>e.deformation).filter(Boolean));
+      const usedProgramGpus=new Set(next.map(e=>e.programGeometry).filter(Boolean));
+      if([...geometries.keys()].some(g=>!usedGeometry.has(g))||[...instances.keys()].some(s=>!usedInstances.has(s))||
+          [...deformations.values()].some(g=>!usedDeformations.has(g))||
+          [...programGeometries.values()].some(byKey=>[...byKey.values()].some(gpu=>!usedProgramGpus.has(gpu)))||
+          (shadowOwner&&(shadowOwner!==nextShadow||[...casters.keys()].some(e=>!nextCasters.has(e))))||
+          (environmentOwner&&environmentOwner!==nextEnvironment)||(backgroundOwner&&backgroundOwner!==nextBackground)){
+        await bridge.whenIdle();live();
+      }
+      // A layout can change while a pipeline await is outstanding, even when
+      // the source geometry identity is unchanged. Do not publish that stale
+      // registration; current content versions are uploaded at this boundary.
+      const checked=new Set();
+      for(const entry of next){
+        if(entry.programGeometry){
+          if(!checked.has(entry.programGeometry)){entry.programGeometry.update({maxAdditionalBytes:Math.max(0,maxGeometryBytes-geometryBytes())});checked.add(entry.programGeometry);}
+          const signature=programSignature((entry.nodeProgram?programGeometrySnapshot:programSupport.geometrySnapshot)(entry.programGeometry,device),entry.nodeProgram,entry.topology);
+          if(signature!==entry.signature)fail('CHANGED','Geometry layout changed during preparation');
+          continue;
+        }
+        if(entry.deformation){
+          entry.deformation.check();
+        }else{
+          const gpu=geometries.get(entry.geometry);
+          if(!checked.has(gpu)){gpu.update({maxAdditionalBytes:Math.max(0,maxGeometryBytes-geometryBytes())});checked.add(gpu);}
+          if(stripSignature(bufferGeometrySnapshot(gpu,device),entry.topology)!==entry.signature)fail('CHANGED','Geometry layout changed during preparation');
+        }
+        if(entry.instanceSource){
+          const native=instances.get(entry.instanceSource);
+          if(!checked.has(native)){native.update({maxAdditionalBytes:Math.max(0,maxInstanceBytes-instanceBytes())});checked.add(native);}
+          if(instanceAttributesSnapshot(native,device).signature!==entry.instanceSignature)fail('CHANGED','Instance layout changed during preparation');
+        }
+      }
+      if(observeLiveOverride&&scene.overrideMaterial!==selectedOverride)fail('CHANGED','Source override material changed during preparation');
+      if(!sameDesired(request,desired(graph())))fail('CHANGED','Source structure changed while pipelines were being prepared');
+      if(shadowEnabled){
+        const current=shadowLight(graph());
+        if(current!==selected||(current&&!same(shadowSignature,shadowApi.inspectThreeShadow(current,three).signature)))
+          fail('CHANGED','Source shadow light/camera/extent changed during preparation');
+        nextShadow?.check();
+      }
+      if(environmentEnabled){
+        const current=coreEnvironment();
+        if(current!==selectedEnvironment||(current&&!same(environmentSignature,environmentApi.inspectThreeEnvironment(current,three,environmentOptions).signature)))
+          fail('CHANGED','Source environment changed during preparation');
+        nextEnvironment?.check();
+        environmentApi.threeEnvironmentDescriptor(nextEnvironment,scene,three);
+      }
+      textureOwner?.update(owned);
+      // Material texture callbacks may change the source while acknowledging
+      // uploads. Recheck the background AFTER those callbacks, before publish.
+      if(backgroundEnabled){
+        const current=sourceBackground();
+        if(current!==selectedBackground||(current&&!same(backgroundSignature,backgroundApi.inspectThreeBackground(current,three,backgroundOptions).signature)))
+          fail('CHANGED','Source background changed during preparation');
+        nextBackground?.check();if(current)backgroundApi.inspectThreeBackgroundState(backgroundScene());
+      }
+      if(shadowOwner!==nextShadow){shadowOwner?.dispose();shadowStats=null;}
+      else for(const [entry,caster] of casters)if(!nextCasters.has(entry))caster.dispose();
+      shadowOwner=nextShadow;pendingShadow=null;casters=nextCasters;pmremOwner?.collect();
+      if(environmentOwner!==nextEnvironment)environmentOwner?.dispose();
+      environmentOwner=nextEnvironment;pendingEnvironment=null;
+      if(backgroundOwner!==nextBackground)backgroundOwner?.dispose();
+      backgroundOwner=nextBackground;pendingBackground=null;
+      publish(next);retainedTextures=owned;textureOwner?.retain(owned);preparedShadowOnly=false;prepareVersion++;return bridge;
+    }catch(error){
+      if(nextBackground!==backgroundOwner)nextBackground?.dispose();pendingBackground=null;
+      if(nextEnvironment!==environmentOwner)nextEnvironment?.dispose();pendingEnvironment=null;
+      for(const caster of createdCasters)caster.dispose();
+      if(nextShadow!==shadowOwner)nextShadow?.dispose();pendingShadow=null;
+      for(const entry of created)entry.mesh.dispose();
+      for(const gpu of createdDeformations){gpu.dispose();pendingDeformations.delete(gpu);}
+      for(const g of added){geometries.get(g)?.dispose();geometries.delete(g);}
+      for(const source of addedInstances){instances.get(source)?.dispose();instances.delete(source);}
+      if(!textureOwner?.disposed&&!textureOwner?.failed)textureOwner?.retain(retainedTextures);
+      return failed(error);
+    }finally{busy=false;preparing=false;passNodeFrame=null;passBackgroundState=undefined;passMaterialFrame=null;}
+  }
+  function checkCamera(camera){
+    if(!(camera instanceof three.Camera)||(!camera.isPerspectiveCamera&&!camera.isOrthographicCamera)||(camera.reversedDepth&&!nativeLightMode&&!programRoute()))
+      fail('CAMERA','Supply a perspective or orthographic source camera; reversed depth requires a complete native draw capture');
+    if(![three.WebGLCoordinateSystem,three.WebGPUCoordinateSystem].includes(camera.coordinateSystem))fail('CAMERA','Unknown source clip convention');
+  }
+  function cameraFrame(camera,matricesUpdated=false){
+    checkCamera(camera);
+    if(!matricesUpdated){
+      if(root.matrixWorldAutoUpdate===true)root.updateMatrixWorld();
+      if(camera.parent===null&&camera.matrixWorldAutoUpdate===true)camera.updateMatrixWorld();
+    }
+    vp.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
+    frustum.setFromProjectionMatrix(vp,camera.coordinateSystem,camera.reversedDepth);clip.copy(vp);
+    if(camera.coordinateSystem===three.WebGLCoordinateSystem&&!programReversedDepth())
+      for(let c=0;c<4;c++)clip.elements[c*4+2]=0.5*(vp.elements[c*4+2]+vp.elements[c*4+3]);
+    return camera.isOrthographicCamera?{viewDirection:[camera.matrixWorld.elements[8],camera.matrixWorld.elements[9],camera.matrixWorld.elements[10]]}:
+      {cameraPosition:position(camera)};
+  }
+  function arrayCameraViews(camera,profile,frame){
+    if(!camera.isArrayCamera)return null;
+    // WebGL sources draw camera-major and invoke callbacks with each child.
+    // Modern WebGPU sources draw object-major and share the parent's list.
+    if(camera.isMultiViewCamera||!Array.isArray(camera.cameras)||camera.cameras.length>256)
+      fail('CAMERA','Expected an ordinary ArrayCamera with at most 256 views');
+    const pixelRatio=profile.pixelRatio??1;
+    finite(pixelRatio,'array camera pixel ratio');if(pixelRatio<=0)fail('CAMERA','Expected positive camera pixel ratio');
+    // WebGL reads each child at renderScene entry, after callbacks in earlier
+    // views. Native WebGPU packets keep their existing eager capture contract.
+    return programRoute()?new Array(camera.cameras.length):
+      camera.cameras.map(child=>arrayCameraView(camera,child,profile,frame,pixelRatio));
+  }
+  function arrayCameraView(camera,child,profile,frame,pixelRatio=profile.pixelRatio??1){
+      checkCamera(child);if(child.isArrayCamera)fail('CAMERA','Nested ArrayCamera views are not admitted');
+      const projected=new three.Matrix4().multiplyMatrices(child.projectionMatrix,child.matrixWorldInverse);
+      const childFrustum=new three.Frustum().setFromProjectionMatrix(projected,child.coordinateSystem,child.reversedDepth);
+      const viewProjection=projected.elements.slice();
+      if(child.coordinateSystem===three.WebGLCoordinateSystem&&profile.clipSpace!=='webgpu'&&!programReversedDepth())
+        for(let c=0;c<4;c++)viewProjection[c*4+2]=0.5*(projected.elements[c*4+2]+projected.elements[c*4+3]);
+      if(viewProjection.some(n=>!Number.isFinite(Math.fround(n))))fail('CAMERA','ArrayCamera projection must fit finite f32');
+      // Source culling uses the child's convention, but the native renderer
+      // always uploads its raw matrix. A newly inserted WebGL-convention child
+      // is not reprojected while the parent's convention already matches.
+      const shadingCamera=profile.clipSpace==='webgpu'&&child.coordinateSystem!==three.WebGPUCoordinateSystem?
+        Object.assign(Object.create(child),{coordinateSystem:three.WebGPUCoordinateSystem}):child;
+      let viewport=null;
+      if(child.viewport){
+        const v=child.viewport;
+        viewport=[v.x,v.y,v.z,v.w].map(n=>Math.floor(finite(n,'array camera viewport')*pixelRatio));
+        if(viewport.some(n=>n<0))fail('CAMERA','ArrayCamera viewports must be nonnegative');
+        if(programRoute()){
+          const height=profile.targetSize?.[1]??programTargetSize?.[1];
+          if(!Number.isFinite(height))fail('CAMERA','WebGL ArrayCamera needs its physical framebuffer size');
+          viewport[1]=height-viewport[1]-viewport[3];
+        }
+        viewport.push(frame.viewport?.[4]??0,frame.viewport?.[5]??1);
+      }
+      return {camera:child,frustum:childFrustum,viewProjection,viewport,
+        lighting:{...((programRoute()?child:camera).isOrthographicCamera?{viewDirection:[child.matrixWorld.elements[8],child.matrixWorld.elements[9],child.matrixWorld.elements[10]]}:
+          {cameraPosition:position(child)}),viewMatrix:child.matrixWorldInverse.elements.slice()},
+        fog:fogEnabled&&!nativeLightMode?fogApi.threeFogDescriptor(sourceFog(),shadingCamera,three):null,
+        // Pinned Background inserts a default-layer mesh after parent culling.
+        background:backgroundOwner&&(child.layers.mask&1)!==0?backgroundOwner.capture(backgroundScene(),child):null};
+  }
+  function render(camera,frame,options={}){
+    live();if(busy)fail('REENTRANT','A source-scene operation is already running');busy=true;
+    let backgroundSubmitted=false,drawCallbacksRan=false;
+    const publicRenderer=programRoute()?shadowRenderer():null;
+    const passProgram=programSupport?.state?.(),passState=passProgram?.passState??null;
+    const previousDrawContext=publicRenderer?._programDrawContext;
+    const finishGeometrySubmission=instanceHistory?.beginPrivateSubmission?.();
+    try{
+      if(!frame||typeof frame!=='object')fail('FRAME','Supply borrowed render attachments');
+      if(!options||typeof options!=='object'||Array.isArray(options)||Object.keys(options).some(k=>!['overrideMaterial','matricesUpdated','nodeFrame','backgroundState','materialFrame','sortState','framebuffer','depthbuffer','onDrawCallbacks'].includes(k))||
+          options.onDrawCallbacks!==undefined&&typeof options.onDrawCallbacks!=='function')
+        fail('OPTIONS','Expected draw options with optional overrideMaterial, native node frame, background state and matrix-update flag');
+      passOverride=Object.hasOwn(options,'overrideMaterial')?options.overrideMaterial:scene.overrideMaterial;
+      passNodeFrame=options.nodeFrame??null;
+      passBackgroundState=options.backgroundState;
+      passMaterialFrame=options.materialFrame??null;
+      if(passMaterialFrame?.shadowOnly){
+        frameTextures=new Set();frameSkeletons=new Set();programCamera=camera;programSupport.beginFrame?.();
+        let submit;
+        try{submit=programShadows().render(castingLights(camera),shadowScene(),camera,shadowControls(),shadowRenderer(),{passState});}
+        catch(error){shadowBoundary(error);}
+        textureOwner?.update(frameTextures);
+        if(submit){submit();live();}
+        return bridge;
+      }
+      if(preparedShadowOnly)fail('PREPARE','Call prepare() before rendering color after a shadow-only pass');
+      const sorting=options.sortState?.sortObjects??passNodeFrame?.sortObjects??sortObjects;
+      // Framebuffer size for program gl_FragCoord; not a core renderer frame key.
+      programTargetSize=frame.targetSize??null;
+      programViewportSize=frame.viewportSize??null;
+      const arrayProfile=frame.arrayCamera??{};
+      const occlusion=frame.occlusion??null;
+      if(['targetSize','viewportSize','arrayCamera','occlusion'].some(key=>Object.hasOwn(frame,key))){
+        // Keep canvas attachment getters lazy until preparation checks pass.
+        // Spreading here acquires an image even when this draw must be deferred.
+        const descriptors=Object.getOwnPropertyDescriptors(frame);
+        delete descriptors.targetSize;delete descriptors.viewportSize;delete descriptors.arrayCamera;delete descriptors.occlusion;
+        frame=Object.defineProperties({},descriptors);
+      }
+      for(const key of ['draws','viewProjection','lighting','fog','clippingPlanes',...(shadowEnabled?['shadow']:[]),...(environmentEnabled?['environment']:[]),...(backgroundEnabled?['background']:[])])if(Object.hasOwn(frame,key))fail('FRAME',`${key} belongs to the source scene/camera`);
+      const clippingFrame=clippingState();
+      frameTextures=new Set();frameSkeletons=new Set();
+      const nodes=graph();
+      if(programShadowMode!==preparedShadowMode)fail('PREPARE','Shadow ownership changed; call prepare()');
+      if(shadowEnabled){
+        if(shadowLight(nodes)!==(shadowOwner?.source??null))fail('PREPARE','Call prepare() after changing the source shadow light');
+        shadowOwner?.check();
+      }
+      let environmentFrame=null;
+      if(environmentEnabled){
+        if(coreEnvironment()!==(environmentOwner?.source??null))fail('PREPARE','Call prepare() after changing the source environment');
+        environmentOwner?.check();
+        environmentFrame=environmentApi.threeEnvironmentDescriptor(environmentOwner,scene,three);
+      }
+      if(backgroundEnabled){
+        if(sourceBackground()!==(backgroundOwner?.source??null))fail('PREPARE','Call prepare() after changing the source background');
+        backgroundOwner?.check();
+      }
+      const lighting=cameraFrame(camera,options.matricesUpdated===true);lighting.lights=[];
+      const arrayViews=arrayCameraViews(camera,arrayProfile,frame);
+      const programArray=programRoute()&&arrayViews!==null;
+      const batchHistory=programRoute()?{used:new Map(),latest:new Map(),updates:new Map(),objects:new Set()}:null;
+      passBatchHistory=batchHistory;
+      const cullingFrustum=arrayViews&&!programArray?{
+        intersectsObject:object=>arrayViews.some(view=>view.frustum.intersectsObject(object)),
+        intersectsSprite:object=>arrayViews.some(view=>view.frustum.intersectsSprite(object)),
+      }:frustum;
+      if(programRoute()){programCamera=camera;programSupport.beginFrame?.();programSupport.setLights(programLightList(camera));programSupport.setLightsView(camera);}
+      // View rotation for view-space shading models (MeshNormalMaterial).
+      lighting.viewMatrix=camera.matrixWorldInverse.elements;
+      // Capture against this frame's updated camera before texture, geometry,
+      // deformation, shadow or background queue effects. Type/removal is live.
+      // An empty ArrayCamera has no culling frustums, but upstream's draw path
+      // falls back to the parent camera for objects with frustumCulled=false.
+      const singleCamera=arrayViews?.length===0?Object.assign(Object.create(camera),{isArrayCamera:false}):camera;
+      const fogFrame=fogEnabled&&!nativeLightMode&&!arrayViews?.length?fogApi.threeFogDescriptor(sourceFog(),singleCamera,three):null;
+      const backgroundFrame=!arrayViews?.length?backgroundOwner?.capture(backgroundScene(),singleCamera)??null:null;
+      const lightSources=[],casterObjects=[],casterItems=[],shadowDraws=[];
+      const opaque=[],transmissive=[],transparent=[],transmissionBacks=[],stack=[{object:root,groupOrder:0}],descriptions=new Map(),projectionOrder=new Map();
+      const get=(m,topology,object=null)=>{
+        let byTopology=descriptions.get(m);if(!byTopology)descriptions.set(m,byTopology=new Map());
+        const key=programCapable(m)&&object?topology+'|'+programVariant(object):topology;
+        if(!byTopology.has(key))byTopology.set(key,materialDescription(m,clippingFrame,topology,object));return byTopology.get(key);
+      };
+      function append(object,groupOrder,z,shadowPass=false){
+        const fixed=fixedGeometry(object);
+        if(capturedNodeObject(object)||fixed===null)return;
+        const source=fixed?.source??object.geometry,topology=topologyOf(object);
+        if(object.isSprite&&!programRoute()&&spriteCount(object)===0)return;
+        function push(original,sourceGroup){
+              const originalState=materialState(original);
+              // Required animated passes already projected their material
+              // selection. A later visible flag belongs to the next call.
+              const projected=passMaterialFrame?.instanceFrame?.deformations?.has(object);
+              if(!originalState||!projected&&!originalState.visible||!shadowPass&&!colorPhaseEnabled(original))return;
+              if(shadowPass&&originalState.transparent){
+                if(shadowBlend==='skip')return;
+                fail('SHADOW','BLEND casters require the explicit skip policy');
+              }
+              const material=shadowPass?original:colorMaterial(original);
+              // Source WebGPU wireframe: a derived edge index drawn as a line
+              // list, with draw ranges and groups scaled by two.
+              const wire=object.isMesh&&wireframeMaterial(material);
+              if(wire&&shadowPass)fail('SHADOW','Wireframe shadow casters are not admitted');
+              const selected=fixed?.geometry??executionGeometry(source),g=wire?wireframeGeometry(selected):selected;
+              const group=wire&&sourceGroup?{start:sourceGroup.start*2,count:sourceGroup.count*2,materialIndex:sourceGroup.materialIndex}:sourceGroup;
+              if(programCapable(material)&&get(material,wire?'lines':topology,object).some(d=>d.program)){
+                if(shadowPass)return;
+                const desc=get(material,wire?'lines':topology,object),records=lookup.get(programKeyOf(object))?.get(material);
+                const bindings=desc.map(d=>records?.find(e=>!e.mesh.disposed&&e.programGeometry&&same(e.structural,d.structural)));
+                if(bindings.some(e=>!e))fail('PREPARE','Call prepare() after changing geometry, program or texture bindings');
+                if(opaque.length+transmissive.length+transparent.length>=(renderOptions.maxDraws??1024))fail('LIMIT','Source draw list exceeds capacity');
+                updateObject(object);
+                // WebGLRenderList.push: transmission > 0 joins the transmissive list.
+                (originalState.transmission>0?transmissive:originalState.transparent?transparent:opaque).push({object,geometry:g,material,listMaterial:original,group,groupOrder,z,desc,bindings,shadowPass:false,program:true,
+                  sourceGeometry:source,sourceGroup,renderOrder:sourceOrder(object)});
+                return;
+              }
+              const instanceSource=!fixed&&object.isInstancedMesh?object:null;
+              const instanceSignature=instanceSource?instanceAdmission(instanceSource).signature:null;
+              const deformationSource=!fixed&&hasThreeDeformation(object)?object:null;
+              const desc=get(material,wire?'lines':topology),records=lookup.get(deformationSource??instanceSource??g)?.get(material);
+              if(textureTransforms)for(const d of desc)uvApi.checkThreeMapChannels(g,d.options.mapChannels);
+              const bindings=desc.map(d=>records?.find(e=>!e.mesh.disposed&&e.geometry===g&&
+                e.instanceSignature===instanceSignature&&same(e.structural,d.structural)));
+              if(bindings.some(e=>!e))fail('PREPARE','Call prepare() after changing geometry, instance layout, material structure or texture bindings');
+              if((shadowPass?casterItems.length:opaque.length+transmissive.length+transparent.length)>=(renderOptions.maxDraws??1024))fail('LIMIT','Source draw list exceeds capacity');
+              // Source list partition and sorting precede the draw-time override.
+              if(shadowPass&&bindings.some(e=>!casters.has(e)||casters.get(e).disposed))fail('PREPARE','Prepare the source caster material before drawing it');
+              (shadowPass?casterItems:originalState.transmission>0?transmissive:originalState.transparent?transparent:opaque).push({object,geometry:g,material,listMaterial:original,group,groupOrder,z,desc,bindings,shadowPass,
+                sourceGeometry:source,sourceGroup,renderOrder:sourceOrder(object)});
+            }
+        const selectedMaterial=sourceMaterial(object);
+        if(Array.isArray(selectedMaterial))for(const group of fixed?.groups??source.groups)push(selectedMaterial[group.materialIndex],group);
+        else push(selectedMaterial,null);
+      }
+      let visited=0;
+      while(stack.length){
+        const item=stack.pop(),object=capturedInstance(item.object);let groupOrder=item.groupOrder;
+        if(++visited>maxNodes)fail('LIMIT','Source traversal capacity exceeded');
+        projectionOrder.set(object,visited);
+        if(excludedNodeObject(object)||bundledNodeObject(object)||(passNodeFrame?.visibility?.get(object)??passMaterialFrame?.instanceFrame?.visibility.get(object)??object.visible!==false)===false)continue;
+        if(fixedGeometry(object)!==null&&sourceLayers(object,camera)){
+          if(object.isGroup)groupOrder=sourceOrder(object);
+          else if(object.isLOD){if(object.autoUpdate&&!passNodeFrame?.visibility?.has(object)&&!passMaterialFrame?.instanceFrame?.visibility.has(object))object.update(camera);}
+          else if(object.isLight&&!capturedNodeLight(object)){if(!programLightMode&&!nativeLightMode)lighting.lights.push(light(object));lightSources.push(object);}
+          else if(object.isLineLoop&&!programRoute()){
+            // Source r186 WebGPU behavior: report and draw nothing for this object.
+            (three.error??console.error)('Renderer: Objects of type THREE.LineLoop are not supported. Please use THREE.Line or THREE.LineSegments.');
+          }
+          else if((drawable(object)||loopDrawn(object))&&!capturedNodeObject(object)){
+            // A caster outside the viewing frustum can still shadow a receiver.
+            // Preserve source visibility/layers/LOD, but use the light frustum.
+            if(shadowOwner&&object.isMesh&&object.castShadow)casterObjects.push(object);
+            if(fixedGeometry(object)||!object.frustumCulled||object.intersectsFrustum(cullingFrustum)){
+            const g=sourceGeometry(object),fixed=fixedGeometry(object);
+            let z=fixed?.z??0;
+            if(sorting&&!fixed){
+              if(object.isSprite){
+                // Source sprite sorting uses its origin, never mutable geometry bounds.
+                const e=object.matrixWorld.elements,p=vp.elements;
+                z=p[2]*e[12]+p[6]*e[13]+p[10]*e[14]+p[14];
+              }else{
+                const bounds=object.boundingSphere!==undefined?object: g;
+                if(bounds.boundingSphere===null)bounds.computeBoundingSphere();
+                z=center.copy(bounds.boundingSphere.center).applyMatrix4(object.matrixWorld).applyMatrix4(vp).z;
+              }
+            }
+            append(object,groupOrder,z);
+            }
+          }
+        }
+        const children=sourceChildren(object);
+        for(let i=children.length-1;i>=0;i--)stack.push({object:children[i],groupOrder});
+      }
+      if(lighting.lights.length>8)fail('LIMIT','Visible source lights exceed the renderer capacity');
+      const lightIndex=shadowOwner?lightSources.indexOf(shadowOwner.source):-1;
+      const shadowFrame=lightIndex<0?null:shadowOwner.capture(camera);
+      if(shadowFrame?.update)for(const object of casterObjects)
+        if(!object.frustumCulled||shadowFrame.frustum===null||object.intersectsFrustum(shadowFrame.frustum))append(object,0,0,true);
+      let nativeBackground = null;
+      const bundleTail = [];
+      if(passNodeFrame)for(const packet of passNodeFrame.draws){
+        const {desc,binding}=nativeDrawBinding(packet);
+        const draw={...packet,desc:[desc],bindings:[binding],shadowPass:false,nodeProgram:true};
+        if(packet.nodeBundle)bundleTail.push(draw);
+        else if(packet.background)nativeBackground=draw;
+        else (packet.transmissionBack?transmissionBacks:packet.listMaterial.transparent?transparent:opaque).push(draw);
+      }
+      const sortLists=()=>{
+      if(sorting&&!passNodeFrame?.sortCaptured){
+        const order=(a,b)=>a.groupOrder-b.groupOrder||(a.renderOrder??a.object.renderOrder)-(b.renderOrder??b.object.renderOrder);
+        const variant=item=>(item.object.isInstancedMesh?2:0)+(item.object.isSkinnedMesh?1:0);
+        const opaqueDefault=(a,b)=>order(a,b)||(programRoute()?a.listMaterial.id-b.listMaterial.id||variant(a)-variant(b):0)||a.z-b.z||a.object.id-b.object.id;
+        const transparentDefault=(a,b)=>order(a,b)||b.z-a.z||a.object.id-b.object.id;
+        const sortItems=new Map();
+        const sourceItem=item=>{
+          if(!sortItems.has(item))sortItems.set(item,{id:item.object.id,object:item.object,
+            geometry:item.sourceGeometry??item.geometry,material:item.sourceMaterial??item.listMaterial,
+            ...(programRoute()?{materialVariant:variant(item)}:{}),
+            groupOrder:item.groupOrder,renderOrder:item.renderOrder,z:item.z,
+            group:item.sourceGroup??null,...(programRoute()?{}:{clippingContext:item.binding?.clippingContext})});
+          return sortItems.get(item);
+        };
+        const sortList=(list,custom,fallback)=>{
+          if(list.length>1)list.sort(custom?(a,b)=>custom(sourceItem(a),sourceItem(b)):fallback);
+        };
+        sortList(opaque,options.sortState?.opaqueSort,opaqueDefault);
+        // WebGLRenderList sorts transmissive before transparent. Preserve that
+        // observable comparator order, including source material/group identities.
+        sortList(transmissive,options.sortState?.transparentSort,transparentDefault);
+        sortList(transparent,options.sortState?.transparentSort,transparentDefault);
+        transmissionBacks.sort((a,b)=>order(a,b)||b.z-a.z||a.object.id-b.object.id);
+      }else if(!sorting&&passNodeFrame){
+        // Fixed and native packets are prepared separately, but disabling
+        // sorting preserves their original shared projection order.
+        const order=(a,b)=>projectionOrder.get(a.object)-projectionOrder.get(b.object);
+        opaque.sort(order);transparent.sort(order);transmissionBacks.sort(order);
+      }
+      };
+      const deferTransmissionSort=programRoute()&&transmissive.length>0&&passOverride===null;
+      if(!deferTransmissionSort)sortLists();
+      // Native sky draws lead even when fixed meshes share this scene or sorting is disabled.
+      if(nativeBackground)opaque.unshift(nativeBackground);
+      // WebGLBackground.addToRenderList: after sorting, the background mesh leads.
+      const bg=programBackground();
+      if(bg){
+        const desc=get(bg.material,'triangles',bg),records=lookup.get(programKeyOf(bg))?.get(bg.material);
+        const bindings=desc.map(d=>records?.find(e=>!e.mesh.disposed&&e.programGeometry&&same(e.structural,d.structural)));
+        if(bindings.some(e=>!e))fail('PREPARE','Call prepare() after changing the source background');
+        opaque.unshift({object:bg,geometry:bg.geometry,material:bg.material,listMaterial:bg.material,group:null,groupOrder:0,z:0,desc,bindings,shadowPass:false,program:true});
+      }
+      const items=[...opaque,...transmissive,...transmissionBacks,...transparent,...bundleTail],draws=[],drawObjects=[],framebufferCopies=[];
+      const transmissionVariants=new Map();
+      function itemForView(item,child){
+        if(!programArray||!item.program||!(item.material.transmission>0))return item;
+        let variants=transmissionVariants.get(child);
+        if(!variants)transmissionVariants.set(child,variants=new Map());
+        if(!variants.has(item)){
+          const desc=inTransmissionView(child,()=>programDescription(item.material,item.desc[0].options.topology,item.object));
+          const records=lookup.get(programKeyOf(item.object))?.get(item.material);
+          const bindings=desc.map(d=>records?.find(e=>!e.mesh.disposed&&e.programGeometry&&same(e.structural,d.structural)));
+          if(bindings.some(entry=>!entry))fail('PREPARE','ArrayCamera transmission sampler bindings need preparation');
+          variants.set(item,{...item,desc,bindings});
+        }
+        return variants.get(item);
+      }
+      if(programArray)for(const child of camera.cameras)for(const item of items)itemForView(item,child);
+      const copiesAtDraw = copies => {
+        if(copies?.length)framebufferCopies.push({index:draws.length,copies});
+      };
+      if(items.reduce((n,item)=>n+item.bindings.length*(item.object.isSprite&&!item.program&&!item.nodeProgram?spriteCount(item.object):1)*
+          (item.nodeProgram?item.nodeViews?.length??1:programArray?arrayViews.length:arrayViews?.length?arrayViews.filter(v=>sourceLayers(item.object,v.camera)).length:1),0)>(renderOptions.maxDraws??1024))
+        fail('LIMIT','Expanded source draws exceed capacity');
+      // Complete texture/material preflight first, then publish requested bytes
+      // before this frame's immediate draw submission. Stable views keep bundles
+      // valid; changing a sampler/storage description requires prepare().
+      // WebGLRenderer order: shadow maps render after the render list is built,
+      // then setupLights() reads their state; depth passes submit after uploads.
+      const updated=new Set(),activeDeformations=new Set();
+      const transmissionPasses=[],transmissionCameras=programArray?camera.cameras:[camera];
+      // renderTransmissionPass (skipped under overrideMaterial, as r186 does):
+      // prepare every child before callbacks, then run all children after the
+      // shadow maps and uploads and before any main-camera opaque draws.
+      if(transmissive.length&&passOverride===null){
+        const passItem=(item,d,i,side=d.programSide)=>{
+          const gpu=item.bindings[i].programGeometry,m=item.material,object=item.object;
+          if(!updated.has(gpu)){gpu.update({maxAdditionalBytes:Math.max(0,maxGeometryBytes-geometryBytes())});updated.add(gpu);}
+          return {object,material:m,group:item.group,side,gpu,sourceObject:object,topology:d.options.topology,stripIndexFormat:d.options.stripIndexFormat,
+            compile:()=>programSupport.compile(m,object,{...d.compileOptions,side,renderTarget:true}),
+            refresh:()=>programSupport.refresh(m,d.refreshOptions),
+            pack:(bytes,cam,size,reflection,drawId=null)=>{
+              const clip=programSupport.clippingState(programClippingControls(),m,cam);
+              return programSupport.pack(reflection,programSupport.refresh(m,d.refreshOptions),object,cam,bytes,{targetSize:size,material:m,textureBindings:d.options.textures,
+                values:{...(programSupport.bindsClippingPlanes(m)?{clippingPlanes:clip.planes}:{}),...(drawId!==null?{_gl_DrawID:drawId}:{})}});
+            }};
+        };
+        // r186 refreshes the material for the BackSide draw and again for its next draw.
+        const refreshed=item=>()=>programSupport.refresh(item.material,item.desc[0].refreshOptions);
+        for(const child of transmissionCameras){
+          checkCamera(child);if(child.isArrayCamera&&programArray)fail('CAMERA','Nested ArrayCamera views are not admitted');
+          const passItems=opaque.flatMap(original=>{
+            const item=itemForView(original,child);
+            return item.program?item.desc.map((d,i)=>({...passItem(item,d,i),listItem:original})):fail('MATERIAL','Transmission passes re-render opaque draws through programs');
+          });
+          const transmissiveItems=transmissive.map(original=>{
+            const item=itemForView(original,child);
+            return {object:item.object,material:item.material,listItem:original,
+              backSide:{...passItem(item,item.desc[0],0,three.BackSide),beforeDraw:refreshed(item),afterDraw:refreshed(item)}};
+          });
+          const [width,height]=transmissionSize(child);
+          programSupport.setLightsView(child);
+          const prepared=transmission().preflight(passItems,transmissiveItems,child,{width,height});
+          transmissionPasses.push({child,passItems,transmissiveItems,prepared});
+        }
+        programSupport.setLightsView(camera);
+        if(transmissionPasses.some(pass=>!pass.prepared))fail('PREPARE','Transmission pass programs need preparation');
+      }
+      if(deferTransmissionSort){
+        // User comparators are observable. Missing offscreen or per-view
+        // bindings must finish preparation before a comparator can run once.
+        const background=bg?opaque.shift():null;
+        sortLists();
+        if(background)opaque.unshift(background);
+        items.splice(0,items.length,...opaque,...transmissive,...transmissionBacks,...transparent,...bundleTail);
+        const order=new Map(items.map((item,index)=>[item,index]));
+        for(const pass of transmissionPasses){
+          pass.passItems.sort((a,b)=>order.get(a.listItem)-order.get(b.listItem));
+          pass.transmissiveItems.sort((a,b)=>order.get(a.listItem)-order.get(b.listItem));
+        }
+      }
+      let submitShadows=null;
+      if(programShadowMode){
+        try{submitShadows=programShadows().render(castingLights(camera),shadowScene(),camera,shadowControls(),shadowRenderer(),{passState});}catch(error){shadowBoundary(error);}
+        programSupport.setLights(programLightList(camera));programSupport.setLightsView(camera);
+      }
+      textureOwner?.update(frameTextures);
+      if(submitShadows){
+        // onAfterShadow can request another upload after its draw was captured.
+        // Save those accepted bytes before replay replaces the shared residency;
+        // restoring an older snapshot would leave a fresh version with stale texels.
+        for(const object of batchHistory.objects)captureBatchHistory(object,batchHistory);
+        submitShadows();
+      }
+      if(submitShadows&&batchHistory?.latest.size)restoreBatchHistory([...batchHistory.latest.values()]);
+      for(const [index,pass] of transmissionPasses.entries()){
+        if(transmissionCameras[index]!==pass.child)fail('CAMERA','A transmission callback replaced an unprepared child camera');
+        const [width,height]=transmissionSize(pass.child);
+        programSupport.setLightsView(pass.child);
+        // Once callbacks start, a later resource mutation must never retry and
+        // replay their effects or an already-submitted transmission prefix.
+        backgroundSubmitted=true;
+        try{transmission().render(pass.passItems,pass.transmissiveItems,pass.child,{width,height,prepared:pass.prepared,
+          background:backgroundScene().background,renderer:shadowRenderer(),sourceScene:root,passState})();}
+        catch(error){if(error?.code==='THREE_PROGRAM_TRANSMISSION_PREPARE')fail('PREPARE',error.message);throw error;}
+        if(batchHistory?.latest.size)restoreBatchHistory([...batchHistory.latest.values()]);
+      }
+      // WebGL builds and sorts one parent-frustum list, then renders each
+      // child's entire list. Pack uniforms and run callbacks in that same order;
+      // overlapping views and shared mutable uniforms make it observable.
+      let programSourceDraws=0;
+      const preparedDeformations=new Set();
+      let shadowSubmitted=false;
+      // GL clears before material selection. Resolve its masks once now, while
+      // leaving attachment getters lazy until a draw/callback prefix submits.
+      let clearPolicy={loadOp:frame.loadOp,depthLoadOp:frame.depthLoadOp,clearColor:frame.clearColor,
+        ...(frame.stencilLoadOp===undefined?{}:{stencilLoadOp:frame.stencilLoadOp,clearStencil:frame.clearStencil})};
+      let clearRequested=passProgram?.passClear;
+      if(backgroundScene().background?.isColor&&!passNodeFrame?.background){
+        clearPolicy.clearColor=rgba(backgroundScene().background);clearPolicy.loadOp='clear';
+        if(passProgram?.canvasOutput){
+          const color=backgroundScene().background.getRGB({},passProgram.outputColorSpace);
+          clearPolicy.clearColor=[color.r,color.g,color.b,1].map(c=>Math.max(0,Math.min(1,c)));
+        }else if(renderOptions.outputTransfer==='srgb')clearPolicy.clearColor=[...srgbEncode(clearPolicy.clearColor.slice(0,3)),1];
+        if(passState&&passProgram.passBackgroundClear){
+          clearRequested=passProgram.passBackgroundClear;
+          clearPolicy.loadOp=clearRequested.color?'clear':'load';
+          clearPolicy.depthLoadOp=clearRequested.depth?'clear':'load';
+          if(clearPolicy.stencilLoadOp!==undefined)clearPolicy.stencilLoadOp=clearRequested.stencil?'clear':'load';
+        }
+      }
+      if(passState)clearPolicy=applyThreePassClear(passState,clearPolicy,clearRequested);
+      else if(publicRenderer)recordThreePassClear(publicRenderer,clearPolicy,clearRequested);
+      const selectPassRaster=(material,raster)=>{
+        if(passState)return applyThreePassMaterial(passState,material,raster);
+        recordThreePassMaterial(publicRenderer,material);
+        return raster;
+      };
+      const passMesh=(binding,description,material)=>{
+        const raster=selectPassRaster(material,description.options.raster);
+        if(raster===description.options.raster)return binding.mesh;
+        const variants=binding.passVariants??=[];
+        const found=variants.find(entry=>!entry.mesh.disposed&&samePassRaster(entry.passRaster,raster));
+        if(found)return found.mesh;
+        // The existing owner charges each immutable binding and its uniforms.
+        // Never evict a registration referenced by an earlier pending draw.
+        entries=entries.filter(entry=>!entry.mesh.disposed);
+        if(entries.length>=maxBindings)fail('LIMIT','Postprocessing raster binding capacity exceeded');
+        const mesh=renderer.addProgramMeshImmediate(binding.programGeometry,{...description.options,raster});
+        const entry={...binding,mesh,passRaster:raster,passVariants:undefined,passVariant:true};
+        binding.passVariants=variants.filter(entry=>!entry.mesh.disposed);binding.passVariants.push(entry);entries.push(entry);
+        return mesh;
+      };
+      const preparedFrame=()=>{
+        const added=[...activeDeformations].filter(owner=>!preparedDeformations.has(owner));
+        if(added.length){live();updateGpuThreeDeformations(added);live();for(const owner of added)preparedDeformations.add(owner);}
+        const prepared={...frame,...clearPolicy,viewProjection:clip.elements,lighting,draws,
+          ...(clippingFrame?{clippingPlanes:clippingFrame.planes}:{})};
+        if(occlusion)prepared.occlusion={session:occlusion,objects:drawObjects};
+        if(fogEnabled)prepared.fog=fogFrame;
+        if(environmentEnabled)prepared.environment=environmentFrame;
+        if(shadowEnabled){
+          prepared.shadow=null;
+          if(shadowFrame){
+            if(!shadowSubmitted){shadowOwner.render(shadowFrame,shadowDraws);shadowSubmitted=true;live();}
+            prepared.shadow=shadowOwner.descriptor(shadowFrame,lightIndex);
+          }
+        }
+        return prepared;
+      };
+      // A source callback can read the color produced by the preceding draws.
+      // Submit that prefix now, then resume with load operations; no callback
+      // replay or CPU readback is involved. The same boundary serves hidden
+      // renderBufferDirect draws discovered during an addon callback.
+      const boundary={first:0,started:false,logical:0,calls:0,passes:0,direct:0};
+      const submitProgramSpans=(prepared,first,end,loaded=false)=>{
+        const boundaries=[first,...[...(batchHistory?.updates.keys()??[])].filter(index=>index>first&&index<end),end];
+        let logical=0,calls=0,passes=0;
+        for(let part=0;part<boundaries.length-1;part++){
+          const start=boundaries[part],snapshot=batchHistory?.updates.get(start);
+          if(snapshot)restoreBatchHistory(snapshot);
+          renderer.render({...prepared,draws:draws.slice(start,boundaries[part+1]),...(loaded?{loadOp:'load',depthLoadOp:'load',
+            ...(prepared.stencilLoadOp!==undefined?{stencilLoadOp:'load'}:{})}:{})});
+          backgroundSubmitted=true;loaded=true;
+          logical+=renderer.drawCount;calls+=renderer.drawCallCount;passes+=renderer.colorPassCount??1;live();
+        }
+        return {logical,calls,passes};
+      };
+      if(publicRenderer?._shaderEncodedOutput&&!programArray){
+        const target=publicRenderer.getRenderTarget(),face=publicRenderer._activeCubeFace,mip=publicRenderer._activeMipmapLevel;
+        const check=()=>{
+          if(publicRenderer.getRenderTarget()!==target||publicRenderer._activeCubeFace!==face||publicRenderer._activeMipmapLevel!==mip)
+            fail('FRAME','Draw-time framebuffer operations require the active render attachment');
+        };
+        const flush=()=>{
+          check();
+          if(boundary.started&&boundary.first===draws.length)return;
+          const prepared=preparedFrame();
+          const result=submitProgramSpans(prepared,boundary.first,draws.length,boundary.started);
+          boundary.started=true;boundary.first=draws.length;
+          boundary.logical+=result.logical;boundary.calls+=result.calls;boundary.passes+=result.passes;
+        };
+        publicRenderer._programDrawContext={check,flush,copy(owner,lease){
+          check();
+          const source=typeof options.framebuffer==='function'?options.framebuffer():options.framebuffer;
+          if(!source)fail('FRAME','Draw-time framebuffer copies require the borrowed resolved color texture');
+          owner.validateDispatch([lease]);
+          owner.withDispatch([lease],()=>{
+            const encoder=device.createCommandEncoder({label:'f3d-public-framebuffer-copy'});
+            if(owner.encodeFramebufferCopy(lease,encoder,source)!==false)device.queue.submit([encoder.finish()]);
+          });
+          live();
+        },draw(drawCamera,drawScene,geometry,material,object,group){
+          flush();
+          if(!(drawCamera instanceof three.Camera)||!(geometry instanceof three.BufferGeometry)||
+              !(object instanceof three.Object3D)||!material?.isShaderMaterial||
+              !(drawScene===null||drawScene instanceof three.Scene)||object.isBatchedMesh)
+            fail('SOURCE','Direct draws require source ShaderMaterial geometry, an ordinary object and camera');
+          if(draws.length>=(renderOptions.maxDraws??1024))fail('LIMIT','Direct source draws exceed frame capacity');
+          const sourceObject=object.geometry===geometry?object:Object.create(object,{geometry:{value:geometry}});
+          const wire=object.isMesh&&material.wireframe===true,topology=wire?'lines':topologyOf(object);
+          const frontFaceCW=object.isMesh===true&&(object.matrixWorld.determinantAffine?.()??object.matrixWorld.determinant())<0;
+          // renderBufferDirect does not call object/material draw hooks or update
+          // model-view matrices. It consumes the caches supplied by its caller.
+          const desc=programDescription(material,topology,sourceObject,{scene:drawScene,camera:drawCamera,previous:boundary.last})[0];
+          const raster=selectPassRaster(material,desc.options.raster);
+          const reflection=desc.program.program.reflection,bytes=new Uint8Array(reflection.uniformBufferSize);
+          const clipState=programSupport.clippingState(programClippingControls(),material,drawCamera);
+          const current=programSupport.pack(reflection,desc.retained?null:programSupport.uniformsFor(material),sourceObject,drawCamera,bytes,
+            {targetSize:programTargetSize,material,textureBindings:desc.options.textures,retainedUniforms:desc.retained,values:programSupport.bindsClippingPlanes(material)?{clippingPlanes:clipState.planes}:{}});
+          if(current.some((texture,index)=>(texture??null)!==desc.programTextures[index]))
+            fail('MATERIAL','A direct program changed sampler identities while packing its uniforms');
+          if(material.uniformsNeedUpdate===true)material.uniformsNeedUpdate=false;
+          boundary.last={object,geometry,material,camera:drawCamera,version:material.version,desc,bytes,receiveShadow:object.receiveShadow};
+          const source=programSource(sourceObject,wire);
+          let byKey=programGeometries.get(source);
+          if(!byKey){
+            if(geometries.size+programGeometries.size>=maxGeometries)fail('LIMIT','Direct geometry residency exceeds capacity');
+            programGeometries.set(source,byKey=new Map());
+          }
+          let gpu=byKey.get(desc.program.attributesKey);
+          if(!gpu){
+            gpu=programSupport.createGeometry(device,source,reflection.attributes,{...geometryOptions,maxBytes:maxGeometryBytes,sceneOwnedBuffers:true,
+              maxInitialBytes:Math.max(0,maxGeometryBytes-geometryBytes())});
+            byKey.set(desc.program.attributesKey,gpu);
+          }else gpu.update({maxAdditionalBytes:Math.max(0,maxGeometryBytes-geometryBytes())});
+          const signature=programSignature(programSupport.geometrySnapshot(gpu,device),false,topology);
+          let entry=entries.find(record=>record.direct&&!record.mesh.disposed&&record.material===material&&record.programGeometry===gpu&&
+            record.signature===signature&&same(record.structural,desc.structural)&&samePassRaster(record.passRaster,raster));
+          if(!entry){
+            entries=entries.filter(record=>!record.mesh.disposed);
+            if(entries.length>=maxBindings){
+              const oldest=entries.find(record=>record.direct);
+              if(!oldest)fail('LIMIT','Direct program binding capacity exceeded');
+              oldest.mesh.dispose();entries.splice(entries.indexOf(oldest),1);
+            }
+            const mesh=renderer.addProgramMeshImmediate(gpu,{...desc.options,raster});
+            entry={key:programKeyOf(sourceObject),geometry,material,programGeometry:gpu,programSource:source,topology,signature,
+              structural:desc.structural,mesh,direct:true,passRaster:raster};entries.push(entry);
+          }
+          const factor=wire?2:1,first=group===null?0:integer(group.start,0,Number.MAX_SAFE_INTEGER,'direct group start')*factor;
+          const count=group===null?0xffffffff:integer(group.count,0,Number.MAX_SAFE_INTEGER,'direct group count')*factor;
+          const instanceCount=object.isInstancedMesh?integer(object.count,0,0xffffffff,'direct instance count'):
+            geometry.isInstancedBufferGeometry?Math.min(geometry.instanceCount,0xffffffff):1;
+          draws.push({mesh:entry.mesh,first,count,programUniforms:bytes,frontFaceCW,instanceCount,source:boundary.last,
+            ...(fogEnabled?{receiveFog:false}:{}),...(shadowEnabled?{receiveShadow:false}:{}),...(environmentEnabled?{receiveEnvironment:false}:{})});
+          boundary.direct++;flush();
+        }};
+      }
+      function* executions(){
+        for(const item of casterItems)yield {item,view:null};
+        if(!programArray){for(const item of items)yield {item,view:null};return;}
+        // Upstream captures the array and its length once, then reads each
+        // element at that view's entry. Replacing a later element is observable;
+        // replacing camera.cameras or appending a view inside a callback is not.
+        const cameras=camera.cameras,count=cameras.length;
+        if(!Array.isArray(cameras)||count>256)fail('CAMERA','Expected at most 256 ordinary ArrayCamera views');
+        arrayViews.length=count;
+        let activeViewport=frame.viewport??null;
+        for(let index=0;index<count;index++){
+          const view=arrayCameraView(camera,cameras[index],arrayProfile,frame);
+          activeViewport=view.viewport??activeViewport;
+          // The effective viewport is used for both source program uniforms
+          // (including point sprites) and the eventual immutable GPU packet.
+          view.viewport=activeViewport;arrayViews[index]=view;
+          programSupport.setLightsView(view.camera);
+          for(const item of items){
+            // renderObjects checks layers immediately before each renderObject;
+            // previous callbacks may change this object or this child's layers.
+            if(!sourceLayers(item.object,view.camera))continue;
+            const instances=item.object.isSprite&&!item.program&&!item.nodeProgram?spriteCount(item.object):1;
+            if(draws.length+item.bindings.length*instances>(renderOptions.maxDraws??1024))fail('LIMIT','Expanded source draws exceed capacity');
+            programSourceDraws++;yield {item:itemForView(item,view.camera),view};
+          }
+        }
+      }
+      for(const {item,view} of executions()){
+        const drawCamera=item.shadowPass?shadowOwner.source.shadow.camera:view?.camera??camera;
+        if(item.nodeProgram){
+          const gpu=item.bindings[0].programGeometry;
+          if(!updated.has(gpu)){gpu.update({maxAdditionalBytes:Math.max(0,maxGeometryBytes-geometryBytes())});updated.add(gpu);}
+          if(item.bindings[0].signature!==programSignature(programGeometrySnapshot(gpu,device),true,item.bindings[0].topology))
+            fail('PREPARE','Native node geometry layout changed; prepare the captured program again');
+          copiesAtDraw(item.nodeFramebufferCopies);
+          drawObjects.push({object:item.object,material:item.material,native:true,views:item.nodeViews,
+            tested:item.occlusionTest===true,bundle:!!item.nodeBundle});
+          draws.push({mesh:item.bindings[0].mesh,first:item.first,count:item.count,instanceCount:item.instanceCount,firstInstance:item.firstInstance??0,nodeUniforms:item.nodeUniforms,nodeResources:item.nodeResources,nodeIndirect:item.nodeIndirect,frontFaceCW:item.frontFaceCW,nodeRangeCaptured:true,source:item,
+            ...(fogEnabled?{receiveFog:false}:{}),...(shadowEnabled?{receiveShadow:false}:{}),...(environmentEnabled?{receiveEnvironment:false}:{})});
+          copiesAtDraw(item.nodeFramebufferAfterCopies);
+          continue;
+        }
+        if(item.program){
+          const gpu=item.bindings[0].programGeometry;
+          if(!updated.has(gpu)){gpu.update({maxAdditionalBytes:Math.max(0,maxGeometryBytes-geometryBytes())});updated.add(gpu);}
+          if(item.bindings.some(e=>e.signature!=='program:'+programSupport.geometrySnapshot(gpu,device).signature))
+            fail('PREPARE','Program geometry layout changed; call prepare() before drawing it');
+          const object=item.object,start=item.group?integer(item.group.start,0,Number.MAX_SAFE_INTEGER,'group start'):0;
+          // Geometry extents are bounded to uint32. Point expansion validates
+          // the request before clipping it to the live geometry draw range.
+          const count=item.group?integer(item.group.count,0,Number.MAX_SAFE_INTEGER,'group count'):0xffffffff;
+          // renderObject: onBeforeRender, matrices, draw (uniforms packed now), onAfterRender.
+          const hooked=object.onBeforeRender!==three.Object3D.prototype.onBeforeRender||object.onAfterRender!==three.Object3D.prototype.onAfterRender;
+          if(hooked){drawCallbacksRan=true;object.onBeforeRender(shadowRenderer(),root,drawCamera,object.geometry,item.material,item.group);}
+          object.modelViewMatrix.multiplyMatrices(drawCamera.matrixWorldInverse,object.matrixWorld);
+          object.normalMatrix.getNormalMatrix(object.modelViewMatrix);
+          // renderBufferDirect: material.onBeforeRender(renderer, scene, camera, geometry, object, group).
+          if(item.material.onBeforeRender!==three.Material.prototype.onBeforeRender){drawCallbacksRan=true;item.material.onBeforeRender(shadowRenderer(),root,drawCamera,object.geometry,object,item.group);}
+          const frontFaceCW=object.isMesh===true&&object.matrixWorld.determinant()<0;
+          const g=object.geometry;
+          const instanceCount=object.isInstancedMesh?integer(object.count,0,0xffffffff,'instance count'):g.isInstancedBufferGeometry?Math.min(g.instanceCount,0xffffffff):1;
+          // BatchedMesh: onBeforeRender just rewrote the indirect ids; upload them
+          // (setProgram binds textures after the callback), then r186's
+          // no-multi-draw loop: _gl_DrawID = i, render(starts[i] / bytes, counts[i]).
+          if(object.isBatchedMesh){
+            const snapshot=captureBatchHistory(object,batchHistory);
+            if(object._multiDrawCount>0)batchHistory.updates.set(draws.length,snapshot);
+          }
+          const multi=object.isBatchedMesh?Array.from({length:object._multiDrawCount},(_,k)=>{
+            const index=item.geometry.index,bpe=index?index.array.BYTES_PER_ELEMENT:1;
+            return {id:k,first:object._multiDrawStarts[k]/bpe,count:object._multiDrawCounts[k]};
+          }):null;
+          for(let i=0;i<item.bindings.length;i++){
+            const d=item.desc[i],reflection=d.program.program.reflection;
+            if(programArray&&item.bindings.length===2){item.material.side=d.programSide;item.material.needsUpdate=true;}
+            const mesh=passMesh(item.bindings[i],d,item.material);
+            const clip=programSupport.clippingState(programClippingControls(),item.material,drawCamera);
+            for(const sub of multi??[null]){
+              const bytes=new Uint8Array(reflection.uniformBufferSize);
+              const values={...(programSupport.bindsClippingPlanes(item.material)?{clippingPlanes:clip.planes}:{}),...(sub?{_gl_DrawID:sub.id}:{})};
+              const targetSize=view?.viewport&&programTargetSize?[...programTargetSize.slice(0,2),...view.viewport.slice(2,4)]:programTargetSize;
+              const uniforms=programArray?programSupport.refresh(item.material,d.refreshOptions):programSupport.uniformsFor(item.material);
+              const current=programSupport.pack(reflection,uniforms,object,drawCamera,bytes,{targetSize,material:item.material,textureBindings:d.options.textures,values});
+              if(current.some((t,k)=>(t??null)!==d.programTextures[k]))fail('PREPARE','Program texture uniforms changed; call prepare()');
+              for(const t of current)if(t)frameTextures?.add(t);
+              // Programs evaluate fog/lighting in their own source; never core receivers.
+              if(programArray)drawObjects.push({object,material:item.material,view});
+              draws.push({mesh,first:sub?sub.first:start,count:sub?sub.count:count,programUniforms:bytes,frontFaceCW,instanceCount,source:item,
+                ...(sub?{programRangeCaptured:true}:{}),
+                ...(sub&&item.group?{programRangeGroup:{start:item.group.start*(item.material.wireframe?2:1),count:item.group.count*(item.material.wireframe?2:1)}}:{}),
+                ...(fogEnabled?{receiveFog:false}:{}),...(shadowEnabled?{receiveShadow:false}:{}),...(environmentEnabled?{receiveEnvironment:false}:{})});
+            }
+            if(programArray&&item.material.isShaderMaterial&&item.material.uniformsNeedUpdate===true)item.material.uniformsNeedUpdate=false;
+          }
+          if(programArray&&item.bindings.length===2)item.material.side=three.DoubleSide;
+          boundary.last=null;
+          if(hooked)object.onAfterRender(shadowRenderer(),root,drawCamera,object.geometry,item.material,item.group);
+          continue;
+        }
+        if(publicRenderer)recordThreePassMaterial(publicRenderer,item.material);
+        const deformation=item.bindings[0].deformation;
+        let shape;
+        if(deformation){
+          deformation.check();activeDeformations.add(deformation);
+          shape={signature:deformation.signature,indexBuffer:deformation.surface.indices,
+            indexCount:deformation.indexCount,vertexCount:deformation.vertexCount};
+        }else{
+          const gpu=geometries.get(item.geometry);
+          if(!updated.has(gpu)){gpu.update({maxAdditionalBytes:Math.max(0,maxGeometryBytes-geometryBytes())});updated.add(gpu);}
+          shape=bufferGeometrySnapshot(gpu,device);
+        }
+        const instanceSource=item.bindings[0].instanceSource;
+        if(instanceSource){
+          const native=instances.get(instanceSource);
+          if(!updated.has(native)){native.update({maxAdditionalBytes:Math.max(0,maxInstanceBytes-instanceBytes())});updated.add(native);}
+          if(item.bindings.some(e=>e.instanceSignature!==instanceAttributesSnapshot(native,device).signature))
+            fail('PREPARE','Instance layout changed; call prepare() before drawing it');
+        }
+        if(item.bindings.some(e=>e.signature!==stripSignature(shape,item.desc[0].options.topology)))fail('PREPARE','Geometry layout changed; call prepare() before drawing it');
+        const extent=shape.indexBuffer?shape.indexCount:shape.vertexCount;
+        const start=item.group?integer(item.group.start,0,Number.MAX_SAFE_INTEGER,'group start'):0;
+        const length=item.group?.count??Infinity;
+        if(length!==Infinity)integer(length,0,Number.MAX_SAFE_INTEGER,'group count');
+        let first=Math.min(start,extent),count=Math.min(length,extent-first);
+        if(deformation){
+          // Mutable BufferGeometry residency applies drawRange internally. The
+          // immutable core deformer instead needs the explicit intersection.
+          const range=item.geometry.drawRange;
+          const rangeStart=integer(range?.start,0,Number.MAX_SAFE_INTEGER,'draw range start'),rangeCount=range.count;
+          if(rangeCount!==Infinity)integer(rangeCount,0,Number.MAX_SAFE_INTEGER,'draw range count');
+          first=Math.min(Math.max(start,rangeStart),extent);
+          count=Math.max(0,Math.min(start+length,rangeStart+rangeCount,extent)-first);
+        }
+        // Array-camera nodes use private arrays of model-view/normal matrices;
+        // they do not overwrite the object's public single-camera caches.
+        if(!fixedGeometry(item.object)?.object&&(item.shadowPass||programArray||!arrayViews?.length)){
+          item.object.modelViewMatrix.multiplyMatrices(drawCamera.matrixWorldInverse,item.object.matrixWorld);
+          item.object.normalMatrix.getNormalMatrix(item.object.modelViewMatrix);
+        }
+        for(let i=0;i<item.bindings.length;i++){
+          if(programArray&&item.bindings.length===2&&!item.shadowPass){item.material.side=i===0?three.BackSide:three.FrontSide;item.material.needsUpdate=true;}
+          const values=item.desc[i].values,clipped=item.desc[i].clipped,worldMatrix=item.object.isSprite?
+            threeSpriteWorldMatrix(three,fixedObject(item.object),materialState(item.material),drawCamera):fixedObject(item.object).matrixWorld.elements;
+          // Later view callbacks may rewrite the public transform before these
+          // immutable per-view draw spans reach GPU packing.
+          const common={worldMatrix:programArray?worldMatrix.slice():worldMatrix,first,count};
+          if(!item.shadowPass&&item.desc[i].coat)item.bindings[i].mesh.setClearcoat(item.desc[i].coat);
+          if(item.shadowPass)shadowDraws.push({mesh:casters.get(item.bindings[i]),...common,baseColor:values.baseColor,
+            ...(textureTransforms?{mapTransforms:opacityFields(values.mapTransforms)}:{}),
+            ...(clipped?{clippingPlanes:clipped.clipShadows?clipped.clippingPlanes:[],clipIntersection:clipped.clipIntersection}:{}),
+            ...(values.uvTransform?{uvTransform:values.uvTransform}:{}),
+            ...(values.alphaCutoff!==undefined?{alphaCutoff:values.alphaCutoff}:{})});
+          else {for(let instance=0,instances=item.object.isSprite?spriteCount(item.object):1;instance<instances;instance++){
+            drawObjects.push({object:item.object,material:item.material,view});draws.push({mesh:item.bindings[i].mesh,...common,...values,source:item,
+            ...(clipped?{clippingPlanes:clipped.clippingPlanes,clipIntersection:clipped.clipIntersection}:{}),
+            ...(fogEnabled?{receiveFog:item.desc[i].receiveFog}:{}),
+            ...(shadowEnabled?{receiveShadow:item.object.receiveShadow}:{}),
+            ...(environmentEnabled?{receiveEnvironment:item.desc[i].options.shading==='metallic-roughness'}:{})});}}
+        }
+        if(programArray&&item.bindings.length===2&&!item.shadowPass)item.material.side=three.DoubleSide;
+        boundary.last=null;
+      }
+      // The retained WebGL behavior updates public versions twice per double-
+      // sided transparent item. Native ArrayCamera rendering selects its side
+      // pipelines without incrementing those source material versions.
+      for(const item of items)if(programRoute()&&!arrayViews&&item.bindings.length===2){
+        item.material.side=three.BackSide;item.material.needsUpdate=true;
+        item.material.side=three.FrontSide;item.material.needsUpdate=true;
+        item.material.side=three.DoubleSide;
+      }
+      const prepared=preparedFrame();
+      if(programArray){
+        // Clear once, then submit each camera's span with immutable packed
+        // uniforms. Empty arrays still clear, but never fall back to the parent.
+        renderer.render({...prepared,draws:[]});backgroundSubmitted=true;live();
+        const loaded={...prepared,loadOp:'load',depthLoadOp:'load',...(prepared.stencilLoadOp!==undefined?{stencilLoadOp:'load'}:{})};
+        let activeViewport=frame.viewport??null,first=0,passes=renderer.colorPassCount??1,backgrounds=0;
+        logicalDraws=0;drawCalls=0;
+        for(const view of arrayViews){
+          activeViewport=view.viewport??activeViewport;
+          let end=first;while(drawObjects[end]?.view===view)end++;
+          if(!activeViewport||activeViewport[2]!==0&&activeViewport[3]!==0){
+            if(view.background){backgroundOwner.render(view.background,{colorView:prepared.colorView,depthSlice:prepared.depthSlice,loadOp:'load',
+              viewport:activeViewport,scissor:frame.scissor??null,screenSize:arrayProfile.targetSize??null,timestamp:prepared.timestamp});backgrounds++;live();}
+            const boundaries=[first,...[...batchHistory.updates.keys()].filter(index=>index>first&&index<end),end];
+            for(let part=0;part<boundaries.length-1;part++){
+              const start=boundaries[part],snapshot=batchHistory.updates.get(start);
+              if(snapshot)restoreBatchHistory(snapshot);
+              renderer.render({...loaded,viewport:activeViewport,viewProjection:view.viewProjection,
+                lighting:{...view.lighting,lights:lighting.lights},draws:draws.slice(start,boundaries[part+1]),...(fogEnabled?{fog:view.fog}:{})});
+              logicalDraws+=renderer.drawCount;drawCalls+=renderer.drawCallCount;passes+=renderer.colorPassCount??1;live();
+            }
+          }
+          first=end;
+        }
+        // A final culled batch may still request texture uploads without any
+        // draws. Keep shared residency at the last source-visible upload after
+        // replaying the older versions consumed by preceding views.
+        if(batchHistory.latest.size)restoreBatchHistory([...batchHistory.latest.values()]);
+        sourceDraws=programSourceDraws;backgroundPasses=backgrounds;backgroundColorPasses=passes+backgrounds;
+      }else if(arrayViews?.length||passNodeFrame?.draws.some(draw=>draw.nodeViews!==null&&draw.nodeViews!==undefined)){
+        // One attachment clear precedes every view. A pass per ordered view span
+        // keeps camera/lighting uniforms immutable until its immediate submit,
+        // including overlapping viewports and transparent double-sided draws.
+        // These artificial boundaries share one source pass: retain multisample
+        // attachments until its final resolve, even if the source discards them.
+        const discardStores={},retainStores={};
+        for(const key of ['storeOp','depthStoreOp','stencilStoreOp'])if(prepared[key]==='discard'){
+          discardStores[key]='discard';retainStores[key]='store';
+        }
+        const discards=Object.keys(discardStores).length!==0;
+        renderer.render({...prepared,...retainStores,draws:[],...(occlusion?{occlusion:{session:occlusion,objects:[]}}:{})});backgroundSubmitted=true;live();
+        const loaded={...prepared,...retainStores,loadOp:'load',depthLoadOp:'load',...(prepared.stencilLoadOp!==undefined?{stencilLoadOp:'load'}:{})};
+        let activeViewport=frame.viewport??null,passes=renderer.colorPassCount??1,logical=0,calls=0,backgrounds=0,geometrySubmitted=false;
+        const finishPass=()=>{
+          renderer.render({...loaded,...discardStores,draws:[],...(occlusion?{occlusion:{session:occlusion,objects:[]}}:{})});
+          passes+=renderer.colorPassCount??1;live();
+        };
+        for(const view of arrayViews)if(view.background){
+          activeViewport=view.viewport??activeViewport;
+          if(activeViewport&&(activeViewport[2]===0||activeViewport[3]===0))continue;
+          backgroundOwner.render(view.background,{colorView:prepared.colorView,depthSlice:prepared.depthSlice,loadOp:'load',viewport:activeViewport,
+            scissor:frame.scissor??null,screenSize:arrayProfile.targetSize??null,timestamp:prepared.timestamp});
+          backgrounds++;live();
+        }
+        let nextCopy=0;
+        const copyAt=index=>{
+          while(framebufferCopies[nextCopy]?.index===index){
+            const source=typeof options.framebuffer==='function'?options.framebuffer():options.framebuffer;
+            if(!source)fail('FRAME','Native framebuffer copies require the borrowed resolved color texture');
+            const copies=framebufferCopies[nextCopy++].copies;
+            const copy=markers=>{
+              const encoder=device.createCommandEncoder({label:'f3d-native-framebuffer-copy'});
+              for(const marker of markers)passNodeFrame.textureOwner.encodeFramebufferCopy(marker.lease,encoder,source,options.depthbuffer);
+              device.queue.submit([encoder.finish()]);live();
+            };
+            // Unlike the artificial view boundaries, each ordinary source copy
+            // ends its pass with the requested stores, then resumes with loads.
+            if(discards)for(const marker of copies){finishPass();copy([marker]);}
+            else copy(copies);
+          }
+        };
+        for(let i=0;i<draws.length;){
+          copyAt(i);
+          const {object,material,native,views:nativeViews}=drawObjects[i];
+          const repetitions=object.isSprite&&!native?spriteCount(object):1;
+          const views=native?(nativeViews??[{viewport:null,uniforms:draws[i].nodeUniforms}]):arrayViews;
+          for(const view of views){
+          if(!native&&!sourceLayers(object,view.camera))continue;
+          const viewport=native&&view.viewport?[...view.viewport.map(n=>Math.floor(n*(arrayProfile.pixelRatio??1))),
+            frame.viewport?.[4]??0,frame.viewport?.[5]??1]:view.viewport;
+          activeViewport=viewport??activeViewport;
+          if(activeViewport&&(activeViewport[2]===0||activeViewport[3]===0))continue;
+          // NodeBuilder selects perspective attenuation from the ArrayCamera;
+          // its per-view matrix uniform still comes from the current child.
+          const draw=native?{...draws[i],nodeUniforms:view.uniforms}:object.isSprite?{...draws[i],worldMatrix:threeSpriteWorldMatrix(three,fixedObject(object),materialState(material),view.camera,
+            {perspective:camera.isPerspectiveCamera===true})}:draws[i];
+          // Source draws every instance in this view before advancing views;
+          // overlapping translucent viewports make that order observable.
+          for(let instance=0;instance<repetitions;instance++){
+            renderer.render({...loaded,viewport:activeViewport,viewProjection:native?prepared.viewProjection:view.viewProjection,
+              lighting:native?lighting:{...view.lighting,lights:lighting.lights},draws:[draw],
+              ...(occlusion?{occlusion:{session:occlusion,objects:[drawObjects[i]]}}:{}),...(fogEnabled?{fog:native?null:view.fog}:{})});
+            geometrySubmitted=true;logical+=renderer.drawCount;calls+=renderer.drawCallCount;passes+=renderer.colorPassCount??1;live();
+          }
+          }
+          i+=repetitions;
+        }
+        copyAt(draws.length);
+        // Apply source discards once all artificial view spans have finished.
+        // The initial clear resolves before background writes, so background-only
+        // frames still need the existing final resolve even without a discard.
+        if(discards||backgrounds&&!geometrySubmitted&&prepared.resolveTarget)finishPass();
+        logicalDraws=logical;drawCalls=calls;sourceDraws=items.reduce((n,item)=>n+(item.nodeProgram?
+          item.instanceCount===0||item.nodeIndirect?.skip?0:item.nodeViews?.length??1:arrayViews.filter(v=>sourceLayers(item.object,v.camera)).length),0);
+        backgroundPasses=backgrounds;backgroundColorPasses=passes+backgrounds;
+      }else{
+      if(backgroundFrame){
+        if(sourceBackground()!==backgroundOwner.source)fail('PREPARE','Source background changed during frame preparation');
+        backgroundOwner.render(backgroundFrame,{colorView:prepared.colorView,depthSlice:prepared.depthSlice,loadOp:prepared.loadOp,clearColor:prepared.clearColor,timestamp:prepared.timestamp});
+        backgroundSubmitted=true;live();
+        // Only color loads the prefix. The first geometry pass still honors the
+        // original depth clear/load policy; later receiver spans load both.
+        prepared.loadOp='load';
+      }
+      let passes=0;
+      if(boundary.started){
+        publicRenderer._programDrawContext.flush();
+        logicalDraws=boundary.logical;drawCalls=boundary.calls;passes=boundary.passes;
+      }else if(framebufferCopies.length){
+        // Source ViewportTextureNode updates execute during synchronous capture,
+        // but their reads belong here: after the preceding color draws. Every
+        // span submits before its copy, and copy plus mip generation share one
+        // encoder. Later spans load all attachments and restore viewport/scissor.
+        const source=typeof options.framebuffer==='function'?options.framebuffer():options.framebuffer;
+        if(!source)fail('FRAME','Native framebuffer copies require the borrowed resolved color texture');
+        let first=0,loaded=false;
+        logicalDraws=0;drawCalls=0;
+        const span=end=>{
+          renderer.render({...prepared,draws:draws.slice(first,end),
+            ...(occlusion?{occlusion:{session:occlusion,objects:drawObjects.slice(first,end)}}:{}),...(loaded?{loadOp:'load',depthLoadOp:'load',
+            ...(prepared.stencilLoadOp!==undefined?{stencilLoadOp:'load'}:{})}:{})});
+          backgroundSubmitted=true;loaded=true;first=end;
+          logicalDraws+=renderer.drawCount;drawCalls+=renderer.drawCallCount;passes+=renderer.colorPassCount??1;live();
+        };
+        for(const boundary of framebufferCopies){
+          if(!loaded||boundary.index!==first)span(boundary.index);
+          const encoder=device.createCommandEncoder({label:'f3d-native-framebuffer-copy'});
+          for(const marker of boundary.copies)passNodeFrame.textureOwner.encodeFramebufferCopy(marker.lease,encoder,source,options.depthbuffer);
+          device.queue.submit([encoder.finish()]);live();
+        }
+        span(draws.length);
+      }else if(batchHistory?.updates.size){
+        const result=submitProgramSpans(prepared,0,draws.length);
+        logicalDraws=result.logical;drawCalls=result.calls;passes=result.passes;
+      }else{
+        renderer.render(prepared);live();logicalDraws=renderer.drawCount;drawCalls=renderer.drawCallCount;passes=renderer.colorPassCount??1;
+      }
+      sourceDraws=boundary.direct+items.reduce((count,item)=>count+Number(!item.nodeProgram||item.instanceCount!==0&&!item.nodeIndirect?.skip),0);
+      backgroundPasses=backgroundFrame?1:0;
+      if(backgroundEnabled)backgroundColorPasses=passes+backgroundPasses;
+      }
+      if(!programArray&&batchHistory?.latest.size)restoreBatchHistory([...batchHistory.latest.values()]);
+      shadowStats=shadowFrame?Object.freeze({lightIndex,casters:shadowDraws.length,
+        mapVersion:shadowOwner.version,updated:shadowFrame.update}):null;
+      // Notify only after hooks and the complete source draw finish. The
+      // facade then reads live mip flags before the target owner filters them.
+      if(drawCallbacksRan)options.onDrawCallbacks?.();
+      return bridge;
+    }catch(error){
+      // A successful background prefix cannot be rolled back after color fails.
+      // Do not expose a partially submitted owner as safe for accidental retry.
+      if(backgroundSubmitted){terminal??=error;rejectStopped(terminal);}
+      return failed(error);
+    }finally{
+      if(publicRenderer)publicRenderer._programDrawContext=previousDrawContext;
+      finishGeometrySubmission?.();
+      busy=false;frameTextures=null;passNodeFrame=null;passBackgroundState=undefined;passMaterialFrame=null;passBatchHistory=null;if(disposed||terminal)release();
+    }
+  }
+  const bridge=Object.freeze({scene:root,prepare,render,assertNativePrepared,
+    getShader(object,material){
+      live();
+      const geometry=executionGeometry(object.geometry),keys=new Set([object,geometry]);
+      if(object.isMesh&&wireframeMaterial(material))keys.add(wireframeGeometry(geometry));
+      // Program meshes carry the original object key; fixed meshes share their
+      // source geometry/material key. The ordinary (front) side is last when
+      // a transparent DoubleSide material compiled both source passes.
+      const entry=entries.findLast(entry=>keys.has(entry.key)&&entry.material===material&&!entry.mesh.disposed);
+      return entry?renderer.getShader(entry.mesh):null;
+    },
+    get disposed(){return disposed;},get failed(){return terminal!==null||resourceFailed();},
+    get diagnostics(){return Object.freeze({prepareVersion,sourceDraws,logicalDraws,
+      drawCalls,geometryCount:geometries.size,geometryBytes:geometryBytes(),
+      instanceMeshCount:instances.size,instanceBytes:instanceBytes(),
+      deformedMeshCount:deformations.size,deformationBytes:deformationBytes(),
+      materialBindings:entries.filter(e=>!e.mesh.disposed).length,rendererBytes:renderer?.allocatedBytes??0,
+      textures:textureOwner?.diagnostics??null,
+      batchHistoryBytes,
+      shadowBytes:(shadowOwner?.allocatedBytes??0)+(pendingShadow?.allocatedBytes??0),shadowStats,
+      environmentBytes:(environmentOwner?.allocatedBytes??0)+(pendingEnvironment?.allocatedBytes??0),
+      backgroundBytes:(backgroundOwner?.allocatedBytes??0)+(pendingBackground?.allocatedBytes??0),backgroundPasses,
+      colorPasses:backgroundEnabled?backgroundColorPasses:shadowEnabled||environmentEnabled||fogEnabled?(renderer?.colorPassCount??0):null,
+      bundles:renderer?.bundleDiagnostics??null});},
+    async whenIdle(){live();try{await Promise.race([Promise.all([renderer.whenIdle(),programShadowOwner?.whenIdle(),transmissionOwner?.whenIdle(),textureOwner?.whenIdle(),batchHistoryValidation,shadowOwner?.whenIdle(),pendingShadow?.whenIdle(),environmentOwner?.whenIdle(),pendingEnvironment?.whenIdle(),backgroundOwner?.whenIdle(),pendingBackground?.whenIdle(),...[...geometries.values(),...programGpus(),...instances.values(),...deformations.values(),...pendingDeformations].map(g=>g.whenIdle())]),stopped]);live();return bridge;}catch(error){return failed(error);}},
+    dispose(){if(busy&&!preparing)fail('REENTRANT','Cannot dispose during source submission');if(!disposed){disposed=true;rejectStopped(new ThreeSceneError('DISPOSED','Source scene bridge is disposed'));release();}},
+  });
+  try{
+    // Source validation precedes even the renderer's uniform allocation.
+    signal?.addEventListener('abort',onAbort,{once:true});if(signal?.aborted)onAbort();live();
+    scanWithShadowRoute();
+    const construction=createGpuAnimationRenderer(device,{...renderOptions,textureTransforms,alphaMaps,alphaTextureComponent:programRoute()?'g':'r',clipping:clippingEnabled,...(backgroundEnabled?{format:renderOptions.format??'rgba8unorm',sampleCount:renderOptions.sampleCount??1}:{}),...(shadowEnabled?{shadows:true}:{}),...(environmentEnabled?{environment:true}:{}),...(fogEnabled?{fog:true}:{}),indirectLights:true,threeLights:true,maxMeshes:2*maxBindings}).then(value=>{
+      if(disposed||terminal){value.dispose();throw terminal??new ThreeSceneError('DISPOSED','Source scene is disposed');}
+      renderer=shadowEnabled?shadowApi.withThreeShadowReceivers(value,renderOptions.maxDraws??1024):value;
+      if(environmentEnabled)renderer=environmentApi.withThreeEnvironmentReceivers(renderer,renderOptions.maxDraws??1024);
+      if(fogEnabled)renderer=fogApi.withThreeFogReceivers(renderer,renderOptions.maxDraws??1024);
+      return renderer;
+    });
+    await Promise.race([construction,stopped]);live();await prepare({...(initialOverride===undefined?{}:{overrideMaterial:initialOverride}),nodeFrame:initialNodeFrame,backgroundState:initialBackgroundState,materialFrame:initialMaterialFrame});return bridge;
+  }catch(error){disposed=true;release();throw error;}
+}

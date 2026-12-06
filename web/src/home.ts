@@ -30,7 +30,7 @@ const hero = () => `
 <div class="wrap hero-copy"><p class="pill"><span class="joint on" aria-hidden="true"></span>Robotics lab for AI agents<i></i>Building M0 · 0 gates passed</p>
 <h1 class="d1" id="hero-title"><span>Name the job.</span> <span>Get <em class="g">every robot</em></span> <span>that can do it.</span></h1>
 <p class="lede">FrankenRobotics is a robotics lab that AI agents run. Give it a mission and a parts catalog. It designs the bodies, works out the controllers, tests them in thousands of worlds at once, and hands back every design that passes, with a build packet for the one you pick.</p>
-<div class="cta"><a class="btn go" href="#lab">See what it does${icon("down")}</a><a class="btn" href="${repo}">${icon("star")}Star on GitHub</a></div></div>
+<div class="cta"><a class="btn go" href="#lab">See what it does${icon("down")}</a><a class="btn" href="/kitchen/">Live kitchen demo${icon("right")}</a><a class="btn" href="${repo}">${icon("star")}Star on GitHub</a></div></div>
 <div class="wrap console-wrap"><div class="console"><div class="console-place"><p class="micro">Pick a place</p>${seg(
   "place",
   "Place",

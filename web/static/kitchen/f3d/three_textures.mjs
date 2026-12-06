@@ -1,0 +1,1029 @@
+/** Versioned source Texture residency for the explicit r186 scene bridge.
+ * Owns only GPU textures/samplers; never decodes URLs, replaces source images,
+ * closes caller images or controls playback. prepare() admits a whole set before
+ * allocations; update() uploads only requested texture/source versions. Native
+ * failures are terminal, callback exceptions preserve their source upload history.
+ *
+ * DataTextures: R/RG/RGBA, manual/generated mipmaps and RGBA row ranges
+ * across normalized byte, half/float and signed/unsigned integer storage.
+ * Packed RGB9E5/RGB11F data retains one Uint32 word per texel. Sampling does
+ * not require renderability; RGB11F mip generation checks its device feature.
+ * Decoded image/canvas/ImageData: browser external-copy sRGB profile.
+ * CubeTextures admit six matching byte/image faces with authored or generated
+ * mips. VideoTextures copy ready HTMLVideoElement frames into stable 2D residency,
+ * using the source's frame versions and built-in update() fallback. No frame
+ * callbacks, playback controls or frame loop are installed here.
+ * Native ImageBitmap copies preserve source flipY/premultiplyAlpha flags. The
+ * WebGL-compatible profile keeps those flags false (decode-time orientation).
+ * DataArrayTexture/Data3DTexture share this owner, its budgets and source versions.
+ * Byte/half/float volumes support padded full uploads and GPU-generated mipmaps;
+ * arrays also support source layerUpdates. See THREE_VOLUME_TEXTURES.md.
+ * Integer data (signed/unsigned 8/16/32-bit R/RG/RGBA) uses the same residency
+ * with exact typed storage and nearest sampling, including arrays and volumes.
+ * Compressed 2D/array/cube sources upload authored BC, ETC/EAC and ASTC blocks
+ * through this same owner; optional device features are checked before allocation.
+ * See THREE_COMPRESSED_TEXTURES.md for block layout and format boundaries.
+ * Native typed data uses tightly packed rows and ignores premultiplyAlpha;
+ * the WebGL-compatible profile retains unpack alignment. Allocated depth
+ * textures use their separate owner; external depth borrows native storage.
+ * See THREE_TEXTURES.md for source-state, color, bounds and completion contracts.
+ */
+import {subscribeGpuDeviceLoss} from './gpu_device_loss.mjs';
+
+export class ThreeTextureError extends Error {
+  constructor(code,message){super(`THREE_TEXTURE_${code}: ${message}`);this.name='ThreeTextureError';this.code='THREE_TEXTURE_'+code;}
+}
+const fail=(code,message)=>{throw new ThreeTextureError(code,message);};
+// GPU bakers must not start fresh CPU history for a texture already owned by
+// a WebGL scene pool. These weak keys observe ownership without owning pixels.
+const webglResidencies=new WeakMap(),webglSourceResidencies=new WeakMap();
+export const hasThreeWebGLTextureResidency=(device,texture)=>
+  (webglResidencies.get(device)?.get(texture)??0)>0||
+  (webglSourceResidencies.get(device)?.get(texture?.source)??0)>0;
+const integer=(v,min,max,label)=>{if(!Number.isSafeInteger(v)||v<min||v>max)fail('VALUE',`Invalid ${label}`);return v;};
+const instance=(value,name)=>typeof globalThis[name]==='function'&&value instanceof globalThis[name];
+// Same native downsample profile as gltf_textures.mjs. The source and destination
+// views select linear vs sRGB filtering; no gamma approximation or CPU mip bake.
+const MIP_SHADER=`
+@group(0) @binding(0) var source: texture_2d<f32>;
+@group(0) @binding(1) var linearSampler: sampler;
+@vertex fn vs(@builtin(vertex_index) i:u32) -> @builtin(position) vec4<f32> {
+  let p=vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));
+  return vec4<f32>(p*2.0-1.0,0.0,1.0);
+}
+@fragment fn fs(@builtin(position) p:vec4<f32>) -> @location(0) vec4<f32> {
+  let size=max(textureDimensions(source)/2u,vec2<u32>(1u));
+  return textureSampleLevel(source,linearSampler,p.xy/vec2<f32>(size),0.0);
+}`;
+
+// A 3D mip reduces all three axes. Each destination slice is a distinct color
+// attachment; firstInstance carries its index without a per-pass uniform buffer.
+// Pixel/slice centers map to floor-halved NPOT extents, including 1D tails.
+const VOLUME_MIP_SHADER=`
+@group(0) @binding(0) var source: texture_3d<f32>;
+@group(0) @binding(1) var linearSampler: sampler;
+struct Vertex {
+  @builtin(position) position: vec4<f32>,
+  @location(0) @interpolate(flat) slice: u32,
+}
+@vertex fn vs(@builtin(vertex_index) i:u32, @builtin(instance_index) slice:u32) -> Vertex {
+  let p=vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));
+  return Vertex(vec4<f32>(p*2.0-1.0,0.0,1.0),slice);
+}
+@fragment fn fs(v:Vertex) -> @location(0) vec4<f32> {
+  let size=max(textureDimensions(source)/2u,vec3<u32>(1u));
+  let p=vec3<f32>(v.position.xy,f32(v.slice)+0.5)/vec3<f32>(size);
+  return textureSampleLevel(source,linearSampler,p,0.0);
+}`;
+
+/** Metadata-only admission, shared with source backgrounds. No allocation,
+ * pixel copying, upload acknowledgement or GPU services. maxPixels bounds all
+ * base faces/layers/voxels together; maxTextureBytes includes every mip level.
+ */
+export function inspectThreeTexture(texture, three, limits={}) {
+  return textureInspector(three,limits)(texture);
+}
+function textureInspector(T,{
+  maxTextureBytes=128*1024*1024,maxPixels=16*1024*1024,maxDimension=32768,maxDimension3D=32768,maxLayers=2048,float32Filterable=false,features=new Set(),
+  imageSnapshots=null,mediaSnapshots=null,nativeTargetDescriptors=null,nativeCube=false,nativeMedia=false,
+}={}) {
+  if(T?.REVISION!=='186'||typeof T.Texture!=='function')fail('SOURCE','Supply the pinned r186 module');
+  integer(maxTextureBytes,1,Number.MAX_SAFE_INTEGER,'texture budget');
+  integer(maxPixels,1,Number.MAX_SAFE_INTEGER,'pixel capacity');integer(maxDimension,1,32768,'texture dimension');
+  integer(maxDimension3D,1,32768,'3D texture dimension');
+  integer(maxLayers,1,Number.MAX_SAFE_INTEGER,'texture layers');
+  if(!features||typeof features.has!=='function')fail('OPTIONS','Expected a device feature set');
+  if(typeof nativeCube!=='boolean')fail('OPTIONS','Expected a native cube upload profile');
+  const wraps=new Map([[T.ClampToEdgeWrapping,'clamp-to-edge'],[T.RepeatWrapping,'repeat'],[T.MirroredRepeatWrapping,'mirror-repeat']]);
+  const filters=new Map([[T.NearestFilter,['nearest','nearest',false]],[T.LinearFilter,['linear','nearest',false]],
+    [T.NearestMipmapNearestFilter,['nearest','nearest',true]],[T.NearestMipmapLinearFilter,['nearest','linear',true]],
+    [T.LinearMipmapNearestFilter,['linear','nearest',true]],[T.LinearMipmapLinearFilter,['linear','linear',true]]]);
+  function srgbTransfer(colorSpace) {
+    if(!nativeMedia||!T.ColorManagement){
+      if(![T.NoColorSpace,T.LinearSRGBColorSpace,T.SRGBColorSpace].includes(colorSpace))
+        fail('COLOR','Unsupported texture color space');
+      return colorSpace===T.SRGBColorSpace;
+    }
+    const management=T.ColorManagement;
+    if(colorSpace!==T.NoColorSpace&&(typeof colorSpace!=='string'||!management?.spaces?.[colorSpace]))
+      fail('COLOR','Native texture color space is not registered');
+    const transfer=management?.getTransfer(colorSpace);
+    if(transfer===undefined||transfer!==T.LinearTransfer&&transfer!==T.SRGBTransfer)
+      fail('COLOR','Native texture color spaces require the source linear or sRGB transfer');
+    // Native r186 selects a hardware transfer by registered metadata, even
+    // when ColorManagement.enabled is false. No extra primaries transform is added.
+    return transfer===T.SRGBTransfer;
+  }
+  // Ignore absent constants in descriptor-only clients. Never let an undefined
+  // format/type accidentally select an integer profile.
+  const integerChannels=new Map([['RedIntegerFormat',1],['RGIntegerFormat',2],['RGBAIntegerFormat',4]]
+    .filter(([name])=>Number.isInteger(T[name])).map(([name,n])=>[T[name],n]));
+  const integerTypes=new Map([
+    ['ByteType',Int8Array,'8sint','sint'],['UnsignedByteType',Uint8Array,'8uint','uint'],
+    ['ShortType',Int16Array,'16sint','sint'],['UnsignedShortType',Uint16Array,'16uint','uint'],
+    ['IntType',Int32Array,'32sint','sint'],['UnsignedIntType',Uint32Array,'32uint','uint'],
+  ].filter(([name])=>Number.isInteger(T[name])).map(([name,Kind,suffix,sampleType])=>[T[name],{Kind,suffix,sampleType}]));
+  const normalizedTypes=new Map([
+    ['ByteType',Int8Array,'8snorm'],['ShortType',Int16Array,'16snorm'],['UnsignedShortType',Uint16Array,'16unorm'],
+  ].filter(([name])=>Number.isInteger(T[name])).map(([name,Kind,suffix])=>[T[name],{Kind,suffix}]));
+  // Pinned r186 compressed formats. Block geometry belongs to storage, never
+  // to unpackAlignment. BC6H/RGTC/EAC do not have an sRGB view variant.
+  const compressedFormats=new Map([
+    ['RGBA_S3TC_DXT1_Format','bc1-rgba-unorm',4,4,8,'bc',true],
+    ['RGBA_S3TC_DXT3_Format','bc2-rgba-unorm',4,4,16,'bc',true],
+    ['RGBA_S3TC_DXT5_Format','bc3-rgba-unorm',4,4,16,'bc',true],
+    ['RED_RGTC1_Format','bc4-r-unorm',4,4,8,'bc',false],
+    ['SIGNED_RED_RGTC1_Format','bc4-r-snorm',4,4,8,'bc',false],
+    ['RED_GREEN_RGTC2_Format','bc5-rg-unorm',4,4,16,'bc',false],
+    ['SIGNED_RED_GREEN_RGTC2_Format','bc5-rg-snorm',4,4,16,'bc',false],
+    ['RGB_BPTC_SIGNED_Format','bc6h-rgb-float',4,4,16,'bc',false],
+    ['RGB_BPTC_UNSIGNED_Format','bc6h-rgb-ufloat',4,4,16,'bc',false],
+    ['RGBA_BPTC_Format','bc7-rgba-unorm',4,4,16,'bc',true],
+    ['RGB_ETC1_Format','etc2-rgb8unorm',4,4,8,'etc2',true],
+    ['RGB_ETC2_Format','etc2-rgb8unorm',4,4,8,'etc2',true],
+    ['RGBA_ETC2_EAC_Format','etc2-rgba8unorm',4,4,16,'etc2',true],
+    ['R11_EAC_Format','eac-r11unorm',4,4,8,'etc2',false],
+    ['SIGNED_R11_EAC_Format','eac-r11snorm',4,4,8,'etc2',false],
+    ['RG11_EAC_Format','eac-rg11unorm',4,4,16,'etc2',false],
+    ['SIGNED_RG11_EAC_Format','eac-rg11snorm',4,4,16,'etc2',false],
+    ...[[4,4],[5,4],[5,5],[6,5],[6,6],[8,5],[8,6],[8,8],[10,5],[10,6],[10,8],[10,10],[12,10],[12,12]]
+      .map(([w,h])=>[`RGBA_ASTC_${w}x${h}_Format`,`astc-${w}x${h}-unorm`,w,h,16,'astc',true]),
+    // KTX2Loader may return a CompressedTexture with uncompressed RGBA8 mips.
+    ['RGBAFormat','rgba8unorm',1,1,4,null,true],
+  ].filter(([name])=>Number.isInteger(T[name])).map(([name,...profile])=>[T[name],profile]));
+  function describeCompressed(t,initialize){
+    const cube=t.isCubeTexture===true,array=t.isCompressedArrayTexture===true;
+    if(t.isData3DTexture||t.isDataArrayTexture||t.isDataTexture||t.isVideoTexture||t.isDepthTexture||
+        t.isRenderTargetTexture||t.isFramebufferTexture||t.isExternalTexture||cube&&array||
+        (array?typeof T.CompressedArrayTexture!=='function'||!(t instanceof T.CompressedArrayTexture):
+          cube?!(typeof T.CompressedCubeTexture==='function'&&t instanceof T.CompressedCubeTexture)&&
+            !(typeof T.CubeTexture==='function'&&t instanceof T.CubeTexture):
+          typeof T.CompressedTexture!=='function'||!(t instanceof T.CompressedTexture)))
+      fail('SOURCE','Expected a source compressed 2D, array or cube texture');
+    if(!Number.isSafeInteger(t.version)||t.version<(initialize?0:1)||!Number.isSafeInteger(t.source?.version)||
+        t.source.version<0||t.source.dataReady!==true)fail('NOT_READY','Set needsUpdate after providing ready compressed mips');
+    if(cube&&(!Array.isArray(t.image)||t.image.length!==6))fail('SOURCE','Compressed cubes require six faces');
+    const chains=cube?t.image.map(face=>face?.mipmaps):[t.mipmaps];
+    if(chains.some(mips=>!Array.isArray(mips)))fail('MIPS','Expected compressed mip arrays');
+    if(chains.some(mips=>mips.length===0))fail('NOT_READY','Compressed mip data has not loaded');
+    const first=chains[0][0],image=cube?(t.image[0].image??t.image[0]):t.image;
+    const width=integer(image?.width??first?.width,1,maxDimension,'compressed width');
+    const height=integer(image?.height??first?.height,1,maxDimension,'compressed height');
+    const layers=cube?6:array?integer(t.image?.depth,1,maxLayers,'compressed layers'):1;
+    if(layers>maxLayers||width*height*layers>maxPixels)fail('LIMIT','Compressed texture exceeds layer or pixel capacity');
+    if(cube&&width!==height)fail('SOURCE','Compressed cube faces must be square');
+    const profile=compressedFormats.get(t.format);
+    if(!profile)fail('FORMAT','Compressed source has no supported WebGPU block format');
+    const [format,blockWidth,blockHeight,blockBytes,family,srgb]=profile;
+    if(family&&!features.has('texture-compression-'+family))fail('FEATURE',`Device did not enable texture-compression-${family}`);
+    if(family&&(width%blockWidth||height%blockHeight)&&!features.has('texture-compression-unaligned'))
+      fail('FEATURE','Unaligned compressed base extents require texture-compression-unaligned; pixels are never resized');
+    if(!family&&t.type!==T.UnsignedByteType)fail('FORMAT','Uncompressed CompressedTexture mips require RGBA8 bytes');
+    const srgbColor=srgbTransfer(t.colorSpace);
+    if(!nativeMedia&&srgbColor&&!srgb)fail('COLOR','Compressed format has no matching color-space view');
+    if(t.internalFormat!==null||t.compareFunction!=null||t.flipY!==false||t.premultiplyAlpha!==false||t.generateMipmaps!==false)
+      fail('FORMAT','Compressed uploads require authored mips, unchanged block orientation/alpha and no internal override');
+    if(t.onUpdate!==null&&typeof t.onUpdate!=='function')fail('SOURCE','Invalid upload callback');
+    if(![1,2,4,8].includes(t.unpackAlignment))fail('SOURCE','Invalid unpack alignment');
+    if(!Array.isArray(t.updateRanges)||t.updateRanges.length)fail('RANGE','Compressed textures do not use pixel updateRanges');
+    const levels=chains[0].length,full=1+Math.floor(Math.log2(Math.max(width,height)));
+    if(levels>full||chains.some(mips=>mips.length!==levels))fail('MIPS','Invalid or inconsistent compressed mip count');
+    const filter=filters.get(t.minFilter),mag=filters.get(t.magFilter);
+    if(!filter||!mag||mag[2]||!wraps.has(t.wrapS)||!wraps.has(t.wrapT)||array&&!wraps.has(t.wrapR))
+      fail('SAMPLER','Unsupported compressed texture sampling');
+    const anisotropy=integer(t.anisotropy,1,16,'anisotropy');
+    if(!nativeMedia&&anisotropy>1&&mag[0]==='linear'&&t.minFilter===T.NearestMipmapLinearFilter)
+      fail('SAMPLER','Anisotropic nearest minification requires an explicit sampler profile');
+    const sampler={addressModeU:wraps.get(t.wrapS),addressModeV:wraps.get(t.wrapT),magFilter:mag[0],minFilter:filter[0],
+      mipmapFilter:filter[1],lodMinClamp:0,lodMaxClamp:nativeMedia?32:filter[2]?levels-1:0,
+      maxAnisotropy:mag[0]==='linear'&&t.minFilter===T.LinearMipmapLinearFilter?anisotropy:1,
+      ...(array?{addressModeW:wraps.get(t.wrapR)}:{})};
+    let bytes=0;const uploads=[];
+    for(const [layer,mips] of chains.entries())for(const [level,mip] of mips.entries()){
+      const w=Math.max(1,width>>level),h=Math.max(1,height>>level);
+      if(mip?.width!==w||mip.height!==h)fail('MIPS','Compressed mip dimensions differ from their source extent');
+      const data=mip.data;
+      // Compression formats describe bytes, independently of the view's element
+      // type. In particular, the pinned KTX2 HDR worker returns BC6H blocks in a
+      // Uint16Array while retaining HalfFloatType on the public texture.
+      if(!ArrayBuffer.isView(data)||!(data.buffer instanceof ArrayBuffer)||data.buffer.resizable)
+        fail('STORAGE','Expected fixed unshared compressed buffer views');
+      try{new Uint8Array(data.buffer,0,0);}catch{fail('STORAGE','Compressed source blocks are detached');}
+      const row=Math.ceil(w/blockWidth)*blockBytes,rowsPerImage=Math.ceil(h/blockHeight);
+      const bytesPerRow=family||nativeMedia?row:Math.ceil(row/t.unpackAlignment)*t.unpackAlignment;
+      const sliceBytes=bytesPerRow*rowsPerImage,depth=array?layers:1,size=row*rowsPerImage*depth;
+      const required=(rowsPerImage*depth-1)*bytesPerRow+row;
+      if(family?data.byteLength!==size:data.byteLength<required||data.byteLength>sliceBytes*depth)
+        fail('STORAGE','Compressed mip blocks do not exactly fill every layer');
+      if(size>maxTextureBytes-bytes)fail('LIMIT','Compressed mip residency exceeds byte capacity');
+      bytes+=size;uploads.push({image:mip,level,layer,depth,bytesPerRow,rowsPerImage,sliceBytes,
+        copyWidth:Math.ceil(w/blockWidth)*blockWidth,copyHeight:rowsPerImage*blockHeight});
+    }
+    let layerUpdates=null;
+    if(array){
+      if(!(t.layerUpdates instanceof Set)||t.layerUpdates.size>layers||typeof t.clearLayerUpdates!=='function')
+        fail('RANGE','Expected a bounded compressed layerUpdates Set');
+      layerUpdates=[...t.layerUpdates];for(const layer of layerUpdates)integer(layer,0,layers-1,'updated layer');
+    }
+    const viewFormat=srgbColor&&srgb?format+'-srgb':format,viewDimension=cube?'cube':array?'2d-array':'2d';
+    const key=JSON.stringify(['compressed',t.format,width,height,layers,levels,format,viewFormat,viewDimension,sampler,family?null:nativeMedia?1:t.unpackAlignment]);
+    return {source:t.source,width,height,layers,levels,cube,array,layered:array,volume:false,blockUploads:true,
+      compressed:family!==null,bytes,format,viewFormat,viewDimension,sampler,key,data:true,manual:true,
+      uploads,images:uploads.map(u=>u.image),layerUpdates,sampleType:'float',blockWidth,blockHeight,blockBytes};
+  }
+  function dimensions(image,data,video=false,volume=false){
+    if(!image||image.complete===false)fail('NOT_READY','Source image has not loaded');
+    const media=video&&nativeMedia?mediaSnapshots?.get(image):null;
+    const frame=video&&nativeMedia&&instance(image,'VideoFrame'),bitmap=video&&nativeMedia&&instance(image,'ImageBitmap');
+    const videoWidth=media?.width??(frame?image.displayWidth:bitmap?image.width:image.videoWidth);
+    const videoHeight=media?.height??(frame?image.displayHeight:bitmap?image.height:image.videoHeight);
+    if(video&&!nativeMedia&&(!(videoWidth>0)||!(videoHeight>0)))fail('NOT_READY','Video has no decoded frame dimensions');
+    const limit=volume?maxDimension3D:maxDimension;
+    const width=integer(video?videoWidth||1:data?image.width:image.naturalWidth??image.width,1,limit,'image width');
+    const height=integer(video?videoHeight||1:data?image.height:image.naturalHeight??image.height,1,limit,'image height');
+    if(width*height>maxPixels)fail('LIMIT','Source exceeds pixel budget');return {width,height};
+  }
+  function describeExternal(t,texture){
+    if(!nativeMedia||typeof T.ExternalTexture!=='function'||!(t instanceof T.ExternalTexture)||
+        t.isCubeTexture||t.isArrayTexture||t.is3DTexture||t.isDataTexture||t.isStorageTexture||
+        t.isDataArrayTexture||t.isData3DTexture||t.isVideoTexture||t.isRenderTargetTexture||t.renderTarget!=null)
+      fail('SOURCE','External textures require the native source 2D color or depth profile');
+    if(!texture||typeof texture.createView!=='function'||
+        typeof globalThis.GPUTexture==='function'&&!(texture instanceof globalThis.GPUTexture)||
+        texture.dimension!=='2d'||texture.depthOrArrayLayers!==1||texture.sampleCount!==1||
+        !Number.isSafeInteger(texture.usage)||(texture.usage&4)===0)
+      fail('SOURCE','ExternalTexture requires a single-sample 2D GPUTexture with TEXTURE_BINDING usage');
+    const width=integer(texture.width,1,maxDimension,'external width');
+    const height=integer(texture.height,1,maxDimension,'external height');
+    const levels=integer(texture.mipLevelCount,1,1+Math.floor(Math.log2(Math.max(width,height))),'external mip levels');
+    if(width*height>maxPixels)fail('LIMIT','External texture exceeds the pixel capacity');
+    const format=texture.format,depth=t.isDepthTexture===true;
+    const integerFormat=/^(?:r|rg|rgba)(?:8|16|32)(sint|uint)$/.exec(format);
+    const integral=integerFormat!==null;
+    const depthTypes=new Map([['depth16unorm',T.UnsignedShortType],['depth24plus',T.UnsignedIntType],['depth32float',T.FloatType]]);
+    const comparisons=new Map([[T.NeverCompare,'never'],[T.LessCompare,'less'],[T.EqualCompare,'equal'],
+      [T.LessEqualCompare,'less-equal'],[T.GreaterCompare,'greater'],[T.NotEqualCompare,'not-equal'],
+      [T.GreaterEqualCompare,'greater-equal'],[T.AlwaysCompare,'always']]);
+    if(depth){
+      if(!depthTypes.has(format)||t.type!==depthTypes.get(format)||t.format!==T.DepthFormat||
+          levels!==1||t.normalized===true||t.colorSpace!==T.NoColorSpace)
+        fail('FORMAT','External depth requires one native depth-only mip, matching DepthFormat/type and NoColorSpace');
+      if(t.compareFunction!==null&&!comparisons.has(t.compareFunction))
+        fail('SAMPLER','External depth comparison requires a source compare function or null');
+    }else if(!integral&&!/^(?:r|rg|rgba)(?:8unorm|16float|32float)$|^(?:rgba|bgra)8unorm-srgb$|^bgra8unorm$/.test(format))
+      fail('FORMAT','External color sampling requires normalized byte, floating-point or integer GPU storage');
+    if(integral){
+      // WGSLNodeBuilder selects the shader component from Texture.type, not
+      // GPUTexture.format. Integer loads widen native 8/16-bit components to
+      // i32/u32 without converting or re-uploading the caller's image.
+      const type=integerFormat[1]==='sint'?T.IntType:T.UnsignedIntType;
+      if(t.type!==type||!integerChannels.has(t.format)||t.normalized===true||
+          t.colorSpace!==T.NoColorSpace||t.compareFunction!=null)
+        fail('FORMAT','External integer metadata requires a matching signed or unsigned source type, integer format and NoColorSpace');
+    }else if(!depth&&(![T.UnsignedByteType,T.HalfFloatType,T.FloatType].includes(t.type)||
+        ![T.RedFormat,T.RGFormat,T.RGBAFormat].includes(t.format)||t.compareFunction!=null))
+      fail('FORMAT','External color metadata requires a floating-point source sampler');
+    integer(t.version,0,Number.MAX_SAFE_INTEGER,'external texture version');
+    srgbTransfer(t.colorSpace);
+    const filter=filters.get(t.minFilter),mag=filters.get(t.magFilter);
+    if(!filter||!mag||mag[2]||!wraps.has(t.wrapS)||!wraps.has(t.wrapT))
+      fail('SAMPLER','Unsupported external texture sampling');
+    const anisotropy=integer(t.anisotropy,1,16,'anisotropy');
+    const filterable=!integral&&!depth&&(!format.endsWith('32float')||float32Filterable);
+    if(integral&&(mag[0]!=='nearest'||filter[0]!=='nearest'||filter[1]!=='nearest'))
+      fail('SAMPLER','External integer textures require nearest sampling');
+    if(!integral&&!depth&&!filterable&&(mag[0]==='linear'||filter[0]==='linear'||filter[1]==='linear'))
+      fail('SAMPLER','Linear external float32 sampling requires float32-filterable');
+    const sampler={addressModeU:wraps.get(t.wrapS),addressModeV:wraps.get(t.wrapT),
+      magFilter:mag[0],minFilter:filter[0],mipmapFilter:filter[1],lodMinClamp:0,lodMaxClamp:32,
+      maxAnisotropy:mag[0]==='linear'&&t.minFilter===T.LinearMipmapLinearFilter?anisotropy:1};
+    const comparisonSampler=depth&&t.compareFunction!==null?{...sampler,compare:comparisons.get(t.compareFunction)}:null;
+    // Pinned updateSampler forces ordinary depth reads to nearest, even when
+    // the same texture also has linearly filtered comparison bindings.
+    if(depth)Object.assign(sampler,{magFilter:'nearest',minFilter:'nearest',mipmapFilter:'nearest',maxAnisotropy:1});
+    // The caller owns these pixels and their GPU queue history. Texture image,
+    // flipY, premultiplication and generateMipmaps do not upload or alter them.
+    return {source:texture,externalTexture:texture,nativeAllocation:'external',native2D:true,
+      width,height,levels,layers:1,viewDimension:'2d',cube:false,volume:false,array:false,layered:false,
+      format,viewFormat:format,integral,sampleType:depth?'depth':integral?integerFormat[1]:filterable?'float':'unfilterable-float',sampler,
+      ...(depth?{comparisonSampler}:{}),
+      key:JSON.stringify(['external',width,height,levels,format,sampler]),bytes:0,
+      data:false,images:[],uploads:[],manual:true,renderable:(texture.usage&16)!==0};
+  }
+  function describe(t,{initialize=false,externalTexture}={}){
+    if(typeof initialize!=='boolean')fail('OPTIONS','initialize must be boolean');
+    if(t?.isExternalTexture)return describeExternal(t,externalTexture===undefined?t.sourceTexture:externalTexture);
+    const nativeTarget=nativeMedia&&nativeTargetDescriptors?.has(t)===true;
+    if(nativeTarget&&(t.isCompressedTexture||t.isCubeTexture&&t.image?.[0]?.isCompressedTexture))
+      fail('SOURCE','Detached target allocations require uncompressed color textures');
+    if(t instanceof T.Texture&&(t.isCompressedTexture===true||t.isCubeTexture===true&&t.image?.[0]?.isCompressedTexture===true))
+      return describeCompressed(t,initialize);
+    if(!(t instanceof T.Texture)||t.isDepthTexture||
+      t.isFramebufferTexture||t.isRenderTargetTexture&&!nativeTarget||t.isExternalTexture)
+      fail('SOURCE','Expected a data texture, VideoTexture or CubeTexture');
+    const video=t.isVideoTexture===true,cube=t.isCubeTexture===true;
+    const volume=t.isData3DTexture===true,nativeArray=nativeTarget&&t.isArrayTexture===true&&!volume;
+    const array=t.isDataArrayTexture===true||nativeArray,layered=volume||array;
+    // Native Textures.updateTexture allocates a one-texel default before the
+    // first requested upload, and full empty storage when dataReady is false.
+    // These are real zero-initialized GPU allocations, not captured CPU pixels.
+    const nativeAllocation=nativeTarget?'target':nativeMedia&&!video
+      ?t.version===0?(volume?null:'default'):t.source?.dataReady===false?'unready':null:null;
+    // RenderTarget(depth > 1) uses an ordinary Texture with isArrayTexture;
+    // detached clones keep that source class and allocate their own array.
+    if(layered&&(video||cube||t.isDataTexture||volume&&array||!nativeArray&&(
+        typeof T[volume?'Data3DTexture':'DataArrayTexture']!=='function'||
+        !(t instanceof T[volume?'Data3DTexture':'DataArrayTexture']))))
+      fail('SOURCE','Expected an unambiguous source Data3DTexture or DataArrayTexture');
+    if(!nativeAllocation&&(layered||t.isDataTexture)&&(!t.image||t.image.data==null))fail('NOT_READY','Source texture data has not loaded');
+    const layers=layered?nativeAllocation==='default'?1:
+      integer(nativeAllocation==='unready'?(t.image?.depth||1):t.image?.depth,1,volume?maxDimension3D:maxLayers,'image depth'):cube?6:1;
+    const media=video&&nativeMedia?mediaSnapshots?.get(t.image):null,frame=video&&t.isVideoFrameTexture===true;
+    const mediaDefault=video&&nativeMedia&&t.version===0;
+    if(video&&(typeof T.VideoTexture!=='function'||!(t instanceof T.VideoTexture)||cube||t.isDataTexture||
+        (frame? !nativeMedia||typeof T.VideoFrameTexture!=='function'||!(t instanceof T.VideoFrameTexture)||
+          t.update!==T.VideoFrameTexture.prototype.update||!media&&!mediaDefault&&!instance(t.image,'VideoFrame'):
+          !media&&!instance(t.image,'HTMLVideoElement')||typeof T.VideoTexture.prototype.update!=='function'||t.update!==T.VideoTexture.prototype.update)))
+      fail('SOURCE','Video requires a source VideoTexture/VideoFrameTexture, its media source and built-in update hook');
+    // HAVE_CURRENT_DATA is the platform value 2. Legacy uploads wait for a
+    // current frame; native queued media can retain its private previous frame.
+    const videoReady=video&&!mediaDefault&&(media?media.ready:frame? t.image.displayWidth>0&&t.image.displayHeight>0:
+      integer(t.image.readyState,0,4,'video readyState')>=2);
+    if(cube&&(typeof T.CubeTexture!=='function'||!(t instanceof T.CubeTexture)||
+        nativeAllocation!=='default'&&(!Array.isArray(t.image)||!t.image[0]||!nativeAllocation&&t.image.length!==6)))
+      fail('SOURCE','CubeTexture requires six ready source faces or a native loading allocation');
+    if(!volume&&layers>maxLayers)fail('LIMIT','Native texture array-layer limit is too small');
+    // Normalized/float and integer formats have distinct shader sample types.
+    // Copy integer bits verbatim; never normalize or cast them through Float32.
+    const integral=integerChannels.has(t.format),kind=integral?integerTypes.get(t.type):null;
+    const norm=integral?null:normalizedTypes.get(t.type);
+    const norm16=norm?.Kind.BYTES_PER_ELEMENT===2;
+    // r186 selects normalized 16-bit storage only with both the public flag
+    // and the enabled feature. Its integer fallback is not a float sampler.
+    // Its native allocation also requests renderability for signed 8-bit data.
+    if(norm&&!features.has('texture-formats-tier1'))
+      fail('FORMAT','Normalized integer textures require the source texture-formats-tier1 device feature');
+    if(norm16&&t.normalized!==true)
+      fail('FORMAT','16-bit normalized textures require normalized=true');
+    if(norm16&&cube)fail('FORMAT','Normalized 16-bit cubes require a source-compatible sampler path');
+    const packed=t.format===T.RGBFormat&&T.RGBFormat!==undefined
+      ?T.UnsignedInt5999Type!==undefined&&t.type===T.UnsignedInt5999Type?'rgb9e5ufloat'
+        :T.UnsignedInt101111Type!==undefined&&t.type===T.UnsignedInt101111Type?'rg11b10ufloat':null:null;
+    const bpc=packed?4:integral?(kind?.Kind.BYTES_PER_ELEMENT??0):norm?norm.Kind.BYTES_PER_ELEMENT:t.type===T.UnsignedByteType?1:t.type===T.HalfFloatType?2:t.type===T.FloatType?4:0;
+    if(!bpc||t.internalFormat!==null||t.compareFunction!=null)
+      fail('FORMAT','Expected supported non-depth storage without internal overrides');
+    // channels/bpc describe the physical array elements, not shader components:
+    // both packed RGB formats occupy one four-byte word, never three floats.
+    const channels=packed?1:integral?integerChannels.get(t.format):new Map([[T.RedFormat,1],[T.RGFormat,2],[T.RGBAFormat,4]]).get(t.format);
+    if(!channels)fail('FORMAT','Expected R, RG or RGBA storage, or packed RGB9E5/RGB11F data');
+    if(integral&&t.colorSpace!==T.NoColorSpace)fail('COLOR','Integer textures carry data, not color-space transfers');
+    const srgbColor=srgbTransfer(t.colorSpace),srgbView=channels===4&&bpc===1&&!norm&&!integral;
+    if(!nativeMedia&&srgbColor&&!srgbView)fail('COLOR','Unsupported transfer function or channel format');
+    if(!Number.isSafeInteger(t.version)||t.version<(video||initialize||nativeAllocation?0:1)||!Number.isSafeInteger(t.source?.version)||t.source.version<0||
+        !nativeAllocation&&t.source.dataReady!==true)
+      fail('NOT_READY','Set needsUpdate after providing ready source data');
+    if(t.onUpdate!==null&&typeof t.onUpdate!=='function')fail('SOURCE','Invalid upload callback');
+    const filter=filters.get(t.minFilter),mag=filters.get(t.magFilter);
+    if(!filter||!mag||mag[2]||!wraps.has(t.wrapS)||!wraps.has(t.wrapT))fail('SAMPLER','Unsupported texture sampling');
+    const wrapR=nativeArray&&t.wrapR===undefined?T.ClampToEdgeWrapping:t.wrapR;
+    if(layered&&!wraps.has(wrapR))fail('SAMPLER','Unsupported depth-axis wrapping');
+    for(const name of ['flipY','premultiplyAlpha','generateMipmaps'])if(typeof t[name]!=='boolean')fail('SOURCE',`Expected boolean ${name}`);
+    if(layered&&((t.flipY&&(!nativeMedia||volume))||t.premultiplyAlpha&&!nativeMedia))
+      fail('FORMAT','Layered transforms require native array uploads; the source cannot flip volume data');
+    if(![1,2,4,8].includes(t.unpackAlignment))fail('SOURCE','Invalid unpack alignment');
+    // WebGPUTextureUtils uses width * bytesPerTexel, independently of the
+    // WebGL UNPACK_ALIGNMENT setting, including selected array layers.
+    const alignment=nativeMedia?1:t.unpackAlignment;
+    const anisotropy=integer(t.anisotropy,1,16,'anisotropy');
+    // Native WebGPU enables anisotropy only when all filters are linear.
+    // The WebGL profile cannot change anisotropic nearest minification.
+    if(!nativeMedia&&anisotropy>1&&mag[0]==='linear'&&t.minFilter===T.NearestMipmapLinearFilter)
+      fail('SAMPLER','Anisotropic nearest minification requires an explicit sampler profile');
+    const maxAnisotropy=mag[0]==='linear'&&t.minFilter===T.LinearMipmapLinearFilter?anisotropy:1;
+    const data=layered||(cube?!nativeAllocation&&t.image[0]?.isDataTexture===true:t.isDataTexture===true);
+    if(!nativeAllocation&&(integral||norm||bpc!==1)&&(!data||video))fail('FORMAT','Integer, signed normalized, half-float and float storage require data textures');
+    if(integral&&(mag[0]!=='nearest'||filter[0]!=='nearest'||filter[1]!=='nearest'||anisotropy!==1))
+      fail('SAMPLER','Integer textures require nearest sampling without anisotropy');
+    if(!Array.isArray(t.mipmaps))fail('SOURCE','Expected source mipmaps');
+    // Native Textures.getMipLevels uses the length, but WebGPUTextureUtils
+    // uploads only image to level zero for uncompressed arrays and volumes.
+    // The other levels can receive GPU copies; their JS entries are never read.
+    const reservedMips=nativeMedia&&layered&&nativeAllocation!=='default'?t.mipmaps.length:0;
+    const generate=t.generateMipmaps&&!reservedMips;
+    if(integral&&generate)fail('MIPS','Integer textures require authored mip levels, not filtered mip generation');
+    // generateMipmap on half-float/float storage: render-pass box filtering, as for
+    // bytes; float32 needs float32-filterable (WebGL: OES_texture_float_linear).
+    if(!integral&&!packed&&bpc===4&&generate&&!float32Filterable)fail('MIPS','Generated float32 mipmaps need the float32-filterable device feature');
+    // Float32 linear filtering needs the device's float32-filterable feature (WebGL
+    // OES_texture_float_linear); never silently degrade to nearest.
+    const filterable=!integral&&!norm16&&(!!packed||bpc!==4||float32Filterable);
+    // The native node builder implements normalized-16 filtering with loads;
+    // its public controls do not require a hardware filtering sampler.
+    if(!filterable&&!(norm16&&nativeMedia)&&(mag[0]==='linear'||filter[0]==='linear'||filter[1]==='linear'))
+      fail('SAMPLER','Linear filtering of float32 textures needs the float32-filterable device feature');
+    const capturedImages=new WeakSet(),pendingImages=new WeakSet();let imagesPending=false;
+    const unwrap=image=>{
+      const capturedMedia=nativeMedia?mediaSnapshots?.get(image):null;
+      if(capturedMedia?.image){image=capturedMedia.image;capturedImages.add(image);}
+      const captured=imageSnapshots?.get(image);
+      if(captured){
+        if(captured===image){pendingImages.add(image);imagesPending=true;}
+        image=captured;capturedImages.add(image);
+      }
+      if(!cube)return image;
+      if(data){
+        if(typeof T.DataTexture!=='function'||!(image instanceof T.DataTexture)||image.isDataTexture!==true)
+          fail('SOURCE','Cube byte faces must all be source DataTextures');
+        return image.image;
+      }
+      return image;
+    };
+    const base=nativeAllocation==='default'?[{width:1,height:1}]:cube
+      ?nativeAllocation?[t.image[0]?.image??t.image[0]]:t.image.map(unwrap):[unwrap(t.image)];
+    if(nativeAllocation==='unready'&&(!base[0]||!cube&&base[0].complete===false))fail('NOT_READY','Source image is unavailable or incomplete');
+    const {width,height}=mediaDefault||nativeAllocation==='default'?{width:1,height:1}:nativeAllocation==='unready'||nativeTarget
+      ?{width:integer(base[0].width||1,1,volume?maxDimension3D:maxDimension,'image width'),height:integer(base[0].height||1,1,volume?maxDimension3D:maxDimension,'image height')}
+      :dimensions(base[0],data,video,volume),full=1+Math.floor(Math.log2(Math.max(width,height,volume?layers:1)));
+    if(cube&&width!==height)fail('SOURCE','Cube faces must be square');
+    if(width*height*layers>maxPixels)fail('LIMIT','All texture faces/layers/voxels together exceed the pixel budget');
+    const manual=!reservedMips&&nativeAllocation!=='default'&&t.mipmaps.length>0;
+    // r186's uncompressed array/3D branches upload only image at level zero.
+    // Do not reinterpret their ignored mipmaps array as an authored pyramid.
+    if(layered&&manual)fail('MIPS','Authored array and 3D mipmaps require an explicit source profile');
+    if(video&&(manual||t.generateMipmaps||filter[2]))
+      fail('MIPS','Live video uses the source single-level, non-mipmapped sampling profile');
+    // r186 uploads a 2D texture's authored mips (images, canvases or data) and
+    // then sets texture.generateMipmaps=false itself (see update()).
+    if(manual&&cube&&t.generateMipmaps&&!nativeTarget)fail('MIPS','Authored cube mips require generation disabled');
+    // r186 uncompressed cubes list ADDITIONAL mip levels; ordinary DataTextures
+    // include the base level in mipmaps. Do not drop or duplicate either base.
+    // The native target allocation computes generated levels from width/height,
+    // even for a deep volume. Explicit levels may still use its full 3D extent.
+    const generatedLevels=nativeTarget&&volume?1+Math.floor(Math.log2(Math.max(width,height))):full;
+    const levels=nativeAllocation==='default'?1:reservedMips||(manual?t.mipmaps.length+Number(cube):generate?generatedLevels:1);
+    if(levels>full||(!nativeMedia&&filter[2]&&levels!==full))fail('MIPS','Mipmapped filtering requires a complete source pyramid');
+    if(norm16&&!manual&&!reservedMips&&levels>1)fail('MIPS','Normalized 16-bit mipmaps require authored source levels');
+    const renderable=norm?features.has('texture-formats-tier1'):!packed||packed==='rg11b10ufloat'&&features.has('rg11b10ufloat-renderable');
+    if(nativeMedia&&array&&t.flipY&&(!filterable||!renderable))
+      fail('FORMAT','Native array flipY requires the source filterable render-attachment format');
+    if(packed&&!renderable&&!manual&&!reservedMips&&levels>1)
+      fail('MIPS',packed==='rgb9e5ufloat'?'RGB9E5 mipmaps require authored source levels':
+        'Generated RGB11F mipmaps need the rg11b10ufloat-renderable device feature');
+    const uploads=[];
+    if(nativeAllocation){ /* Source readiness controls allocation, not image validation or upload. */ }
+    else if(cube){
+      // Native WebGPU flips the +Y/-Y faces as well as each face's rows.
+      const faceLayer=layer=>nativeCube&&t.flipY&&[2,3].includes(layer)?5-layer:layer;
+      for(let layer=0;layer<6;layer++)uploads.push({image:base[layer],level:0,layer:faceLayer(layer)});
+      for(let mip=0;mip<t.mipmaps.length;mip++){
+        const faces=t.mipmaps[mip]?.image;
+        if(!Array.isArray(faces)||faces.length!==6)fail('MIPS','Each authored cube mip needs six faces');
+        for(let layer=0;layer<6;layer++)uploads.push({image:unwrap(faces[layer]),level:mip+1,layer:faceLayer(layer)});
+      }
+    }else for(const [level,image] of (manual?t.mipmaps:base).entries())uploads.push({image:unwrap(image),level,layer:0});
+    let bytes=0;
+    for(let level=0;level<levels;level++)bytes+=Math.max(1,width>>level)*Math.max(1,height>>level)*channels*bpc*(volume?Math.max(1,layers>>level):layers);
+    if(cube&&nativeAllocation==='default')bytes=24;
+    if(bytes>maxTextureBytes)fail('LIMIT','Texture exceeds byte budget');
+    if(!nativeAllocation&&data&&t.premultiplyAlpha&&!nativeMedia)fail('FORMAT','Premultiplied byte data requires an explicit upload profile');
+    for(const {image,level} of uploads){
+      if(!data){
+        const bitmap=instance(image,'ImageBitmap');
+        if(!(video||bitmap||pendingImages.has(image)||instance(image,'HTMLImageElement')||instance(image,'HTMLCanvasElement')||instance(image,'OffscreenCanvas')||instance(image,'ImageData')))
+          fail('SOURCE','Use decoded images, ImageBitmaps, canvases or ImageData');
+        // r186 WebGLTextures skips UNPACK_FLIP_Y/PREMULTIPLY for ImageBitmaps (their
+        // decode options already decided both) while WebGPUTextureUtils applies them.
+        // Native copies follow WebGPU; the WebGL-compatible profile admits
+        // only bitmap flags where both source renderers agree.
+        // A private bitmap captured from a mutable image/canvas retains that
+        // source's upload contract. It is not an application-authored ImageBitmap.
+        if(bitmap&&!capturedImages.has(image)&&!nativeMedia&&!(nativeCube&&cube)&&(t.flipY||t.premultiplyAlpha))
+          fail('SOURCE','ImageBitmap sources require flipY=false and premultiplyAlpha=false (orientation and alpha are decided at decode)');
+        if(channels!==4)fail('FORMAT','External images require RGBA storage');
+        if(instance(image,'ImageData')&&image.colorSpace&&image.colorSpace!=='srgb')fail('COLOR','ImageData requires the sRGB copy profile');
+      }
+      const extent=mediaDefault?{width:1,height:1}:dimensions(image,data,video,volume);
+      if(extent.width!==Math.max(1,width>>level)||extent.height!==Math.max(1,height>>level))fail('MIPS','Invalid face or authored mip dimensions');
+      if(data){
+        const a=image.data,Kind=packed?Uint32Array:integral?kind.Kind:norm?norm.Kind:bpc===1?Uint8Array:bpc===2?Uint16Array:Float32Array;
+        if(!(a instanceof Kind)||!(a.buffer instanceof ArrayBuffer)||a.buffer.resizable)fail('STORAGE',`Expected fixed, unshared ${Kind.name} source`);
+        try{new Uint8Array(a.buffer,0,0);}catch{fail('STORAGE','Source pixels are detached');}
+        const row=image.width*channels*bpc,pitch=Math.ceil(row/alignment)*alignment;
+        if(a.byteLength<((layered?layers:1)*image.height-1)*pitch+row)fail('STORAGE','Source pixels do not fill the unpacked image');
+      }
+    }
+    const images=uploads.map(entry=>entry.image);
+    if(!Array.isArray(t.updateRanges))fail('RANGE','Expected source update ranges');
+    if(!nativeAllocation&&t.updateRanges.length&&!(nativeMedia&&data&&!layered&&!cube)){
+      if(cube||layered||!data||manual||channels!==4||t.flipY)fail('RANGE','Partial source uploads require unflipped RGBA base pixels');
+      for(const r of t.updateRanges){
+        integer(r.start,0,width*height*4,'range start');integer(r.count,0,width*height*4-r.start,'range count');
+        const x=Math.floor(r.start/4)%width,count=Math.ceil(r.count/4);
+        if(x+count>width)fail('RANGE','Source partial updates must fit one pixel row');
+      }
+    }
+    let layerUpdates=null;
+    if(array&&!nativeAllocation){
+      if(!(t.layerUpdates instanceof Set)||t.layerUpdates.size>layers||typeof t.clearLayerUpdates!=='function')
+        fail('RANGE','Expected a bounded source layerUpdates Set and clearLayerUpdates hook');
+      layerUpdates=[...t.layerUpdates];
+      for(const layer of layerUpdates)integer(layer,0,layers-1,'updated layer');
+      // r186 slices partial-layer data with a tightly packed byte count. Do not
+      // silently switch its offset convention when UNPACK_ALIGNMENT adds padding.
+      if(layerUpdates.length&&width*channels*bpc%alignment!==0)
+        fail('RANGE','Partial layer uploads require tightly packed source rows');
+    }
+    const prefix=channels===4?'rgba':channels===2?'rg':'r';
+    const baseFormat=packed??(integral?prefix+kind.suffix:norm?prefix+norm.suffix:bpc===1?prefix+'8unorm':bpc===2?prefix+'16float':prefix+'32float');
+    // r186's cube default helper constructs an ordinary byte CubeTexture; its
+    // format argument keys the cache but is not forwarded to createTexture.
+    const cubeDefault=cube&&nativeAllocation==='default';
+    const viewFormat=cubeDefault?'rgba8unorm':srgbColor&&srgbView?'rgba8unorm-srgb':baseFormat,
+      format=nativeAllocation==='default'?viewFormat:baseFormat;
+    const sampler={addressModeU:wraps.get(t.wrapS),addressModeV:wraps.get(t.wrapT),magFilter:mag[0],minFilter:filter[0],
+      mipmapFilter:filter[1],lodMinClamp:0,lodMaxClamp:nativeMedia?32:filter[2]?levels-1:0,maxAnisotropy,...(layered?{addressModeW:wraps.get(wrapR)}:{})};
+    const viewDimension=volume?'3d':array?'2d-array':cube?'cube':'2d';
+    // Typed native uploads ignore alpha premultiplication. Ignored source
+    // metadata must not change the upload bytes or split compatible residency.
+    const premultiplyAlpha=nativeMedia&&data?false:t.premultiplyAlpha;
+    const key=JSON.stringify([width,height,levels,format,viewFormat,sampler,t.flipY,premultiplyAlpha,alignment,generate&&!manual,manual,data,...(nativeAllocation==='default'?['native-default',viewDimension,layers]:layered?[viewDimension,layers,reservedMips]:cube?['cube']:video?['video']:[])]);
+    return {source:t.source,width,height,levels,layers,cube,volume,array,layered,layerUpdates,viewDimension,video,videoReady,nativeMedia:nativeMedia&&video,nativeAllocation,reservedMips,
+      native2D:nativeMedia&&!layered&&!cube,native2DData:nativeMedia&&data&&!layered&&!cube,imagesPending,bytes,format,viewFormat,sampler,key,data,images,uploads,manual,channels,bpc,
+      integral,packed,renderable:cubeDefault||renderable,sampleType:integral?kind.sampleType:filterable?'float':'unfilterable-float',
+      nativeData:nativeMedia&&data,flipY:t.flipY,premultiplyAlpha,alignment};
+  }
+  return describe;
+}
+
+export function createGpuThreeTextures(device,{
+  three:T,maxTextureBytes=128*1024*1024,maxTextures=256,maxPixels=16*1024*1024,label='f3d-three-textures',
+  imageSnapshots=null,mediaSnapshots=null,nativeTargetDescriptors=null,nativeCube=false,nativeMedia=false,webglVersioning=false,
+}={}) {
+  if(T?.REVISION!=='186'||typeof T.Texture!=='function')fail('SOURCE','Supply the pinned r186 module');
+  integer(maxTextureBytes,1,Number.MAX_SAFE_INTEGER,'texture budget');integer(maxTextures,1,65536,'texture capacity');
+  integer(maxPixels,1,Number.MAX_SAFE_INTEGER,'pixel capacity');if(typeof label!=='string')fail('VALUE','Expected a label');
+  if(typeof webglVersioning!=='boolean')fail('OPTIONS','Expected a boolean WebGL upload profile');
+  const describe=textureInspector(T,{maxTextureBytes,maxPixels,imageSnapshots,mediaSnapshots,nativeTargetDescriptors,nativeCube,nativeMedia,features:device?.features??new Set(),float32Filterable:device?.features?.has?.('float32-filterable')===true,
+    maxDimension:device?.limits?.maxTextureDimension2D??32768,maxDimension3D:device?.limits?.maxTextureDimension3D??1,maxLayers:device?.limits?.maxTextureArrayLayers??1});
+  const records=new Map(),sources=new Map(),pipelines=new Map(),samplers=new Map();
+  let textureBytes=0,disposed=false,terminal=null,busy=false,pending=Promise.resolve(),mipSampler=null,rejectStop,releaseDeviceLoss=null;
+  const stopped=new Promise((_,reject)=>{rejectStop=reject;});stopped.catch(()=>{});
+  const stats={allocations:0,uploads:0,writeCalls:0,externalCopies:0,mipPasses:0};
+  function inspect(t,options){
+    const r=records.get(t),accepted=r?.description;
+    if(accepted?.externalTexture){
+      // r186 retains unchanged imports. Depth updates discard the backend
+      // record (without destroying external storage) before importing again;
+      // ordinary external colors instead require explicit disposal.
+      if(r.version===t.version)return describe(t,{...options,externalTexture:accepted.externalTexture});
+      if(t.isDepthTexture!==true)fail('INITIALIZED','ExternalTexture must be disposed before requesting reinitialization');
+    }
+    // WebGL checks Texture.version before reading upload/sampler parameters.
+    // Video's fallback hook can request a version from the current image, so
+    // only a built-in rVFC no-op may reuse accepted video metadata unchanged.
+    if(webglVersioning&&accepted&&r.version===t.version&&
+        (!accepted.video||accepted.nativeMedia||
+          t.update===T.VideoTexture.prototype.update&&instance(t.image,'HTMLVideoElement')&&
+          'requestVideoFrameCallback' in t.image))return accepted;
+    // setTextureCube binds WebGL's default cube before the first requested
+    // upload, even while CubeTextureLoader has only filled some face slots.
+    if(webglVersioning&&!nativeMedia&&!options?.initialize&&t?.isCubeTexture&&
+        t instanceof T.CubeTexture&&!t.isRenderTargetTexture&&!t.isDepthTexture&&t.version===0)
+      fail('NOT_READY','Cube texture has not requested its first upload');
+    const d=describe(t,options);
+    // A ready rVFC video has no source upload until its first requested version.
+    // Automatic bindings use their existing default texture while it is pending.
+    if(webglVersioning&&d.video&&!d.nativeMedia&&t.version===0&&
+        'requestVideoFrameCallback' in t.image)fail('NOT_READY','Video has not requested its first frame upload');
+    return d;
+  }
+  function remember(r,d){
+    if(!webglVersioning&&!d.externalTexture||r.description===d)return;
+    // Warm inspection needs metadata only. Do not keep replaced image/mipmap
+    // payloads alive; Source and GPU residency already have their existing owner.
+    const {images,uploads,layerUpdates,...description}=d;
+    r.description=Object.freeze({...description,sampler:Object.freeze({...d.sampler})});
+  }
+  function live(){if(disposed)fail('DISPOSED','Texture owner is disposed');if(terminal)throw terminal;}
+  function drop(t){const r=records.get(t);if(!r)return;t.removeEventListener('dispose',r.listener);records.delete(t);
+    if(webglVersioning){
+      for(const [registry,key] of [[webglResidencies,t],[webglSourceResidencies,r.resource.source]]){
+        const owners=registry.get(device),count=owners.get(key)-1;if(count)owners.set(key,count);else owners.delete(key);
+      }
+    }
+    if(--r.resource.refs===0){const a=r.resource;if(!a.external)a.texture.destroy();textureBytes-=a.bytes;sources.get(a.source)?.delete(a.key);
+      if(sources.get(a.source)?.size===0)sources.delete(a.source);}}
+  function release(){releaseDeviceLoss?.();releaseDeviceLoss=null;for(const t of [...records.keys()])drop(t);
+    for(const variants of sources.values())for(const r of variants.values())if(!r.external)r.texture.destroy();
+    sources.clear();textureBytes=0;pipelines.clear();samplers.clear();mipSampler=null;}
+  function stop(error){if(!terminal){terminal=error;release();rejectStop(error);}return terminal;}
+  // Scope only owned GPU work. Source getters, range clearing and onUpdate
+  // can issue their own GPU commands; their errors belong to the application.
+  function native(fn){return checked(fn,true);}
+  function checked(fn,terminalOnThrow=false){
+    let result,caught,failed=false,setup=true,scopes=0;const reports=[];
+    try{
+      device.pushErrorScope('validation');scopes++;
+      device.pushErrorScope('out-of-memory');scopes++;
+      setup=false;result=fn();
+    }catch(error){caught=error;failed=true;}
+    finally{
+      // Drain every scope that was installed, even when a later push or pop
+      // throws. Observe pop failures after returned allocations acquire owners.
+      while(scopes>0){scopes--;try{reports.push(Promise.resolve(device.popErrorScope()));}catch(error){reports.push(Promise.reject(error));}}
+    }
+    // Native scopes resolve with error payloads. Turn each payload into a
+    // rejection before joining so a stalled sibling cannot conceal failure.
+    const checked=Promise.all(reports.map(report=>report.then(error=>{
+      if(error)throw new ThreeTextureError('DEVICE',error.message||'Texture operation failed');
+    }))).catch(e=>{throw stop(e);});
+    pending=Promise.all([pending,checked]).then(()=>{});pending.catch(()=>{});
+    // writeTexture lends native storage to an explicit operation, whose own
+    // synchronous exception keeps its existing nonterminal caller semantics.
+    if(failed){if(setup||terminalOnThrow)throw stop(caught);throw caught;}
+    return result;
+  }
+  function samplerFor(descriptor){
+    const key=JSON.stringify(descriptor);let sampler=samplers.get(key);
+    if(!sampler){
+      sampler=native(()=>device.createSampler(descriptor));
+      // Existing bindings keep their sampler alive; the lookup cache itself
+      // stays bounded when an application repeatedly edits sampler controls.
+      if(samplers.size>=maxTextures)samplers.delete(samplers.keys().next().value);
+      samplers.set(key,sampler);
+    }
+    return sampler;
+  }
+  function plans(input,{initialize=false}={}){
+    live();const list=[];for(const t of input){if(list.length>=maxTextures)fail('LIMIT','Requested texture count exceeds capacity');list.push(t);}
+    return [...new Set(list)].map(t=>({t,d:inspect(t,{initialize:initialize||records.has(t)})}));
+  }
+  function validatePlans(list){
+    let addedBytes=0,addedCount=0;const newKeys=new Map();
+    for(const {t,d} of list){
+      if(d.imagesPending)fail('NOT_READY','Captured source image is still preparing');
+      if(d.video&&!d.nativeMedia&&!d.videoReady&&!match(t,d))fail('NOT_READY','A new video residency requires a current decoded frame');
+      if(!d.data&&!d.nativeAllocation&&typeof device.queue.copyExternalImageToTexture!=='function')
+        fail('DEVICE','External source uploads require GPUQueue.copyExternalImageToTexture');
+      if(!records.has(t))addedCount++;
+      if(!sources.get(d.source)?.has(d.key)){
+        let keys=newKeys.get(d.source);if(!keys)newKeys.set(d.source,keys=new Set());
+        if(!keys.has(d.key)){keys.add(d.key);addedBytes+=d.bytes;}
+      }
+    }
+    if(records.size+addedCount>maxTextures||textureBytes+addedBytes>maxTextureBytes)fail('LIMIT','Aggregate texture residency budget exceeded');
+  }
+  function match(t,d){const r=records.get(t);return r&&r.resource.source===d.source&&r.resource.key===d.key?r:null;}
+  function ranges(t,width){
+    const rs=t.updateRanges;rs.sort((a,b)=>a.start-b.start);let last=0;
+    const row=i=>Math.floor(Math.floor(i/4)/width);
+    for(let i=1;i<rs.length;i++){const a=rs[last],b=rs[i];
+      if(b.start<=a.start+a.count+1&&row(b.start)===row(a.start)&&row(b.start+b.count-1)===row(b.start))a.count=Math.max(a.count,b.start+b.count-a.start);
+      else rs[++last]=b;}
+    rs.length=last+1;return rs;
+  }
+  function downsample(resource,d,force=false){
+    if((d.manual||d.reservedMips)&&!force||d.levels===1)return;
+    const key=(d.volume?'3d/':'2d/')+d.viewFormat,code=d.volume?VOLUME_MIP_SHADER:MIP_SHADER;
+    let pipeline=pipelines.get(key);
+    if(!pipeline){pipeline=native(()=>device.createRenderPipeline({label:label+'/mips',layout:'auto',
+      vertex:{module:device.createShaderModule({code}),entryPoint:'vs'},
+      fragment:{module:device.createShaderModule({code}),entryPoint:'fs',targets:[{format:d.viewFormat}]},primitive:{topology:'triangle-list'}}));
+      pipelines.set(key,pipeline);}
+    mipSampler??=native(()=>device.createSampler({minFilter:'linear',magFilter:'linear'}));
+    const encoder=native(()=>device.createCommandEncoder({label:label+'/mips'}));
+    const drawMip=(level,layer)=>native(()=>{
+      const view=i=>resource.texture.createView({format:d.viewFormat,baseMipLevel:i,mipLevelCount:1,
+        ...(d.volume?{dimension:'3d'}:d.cube||d.array?{dimension:'2d',baseArrayLayer:layer,arrayLayerCount:1}:{})});
+      const group=device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries:[{binding:0,resource:view(level-1)},{binding:1,resource:mipSampler}]});
+      const pass=encoder.beginRenderPass({colorAttachments:[{view:view(level),...(d.volume?{depthSlice:layer}:{}),loadOp:'clear',storeOp:'store',clearValue:[0,0,0,0]}]});
+      pass.setPipeline(pipeline);pass.setBindGroup(0,group);
+      if(d.volume)pass.draw(3,1,0,layer);else pass.draw(3);
+      pass.end();stats.mipPasses++;
+    });
+    if(d.volume){
+      // Every source slice at level L must exist before reducing level L+1.
+      for(let level=1;level<d.levels;level++)for(let layer=0;layer<Math.max(1,d.layers>>level);layer++)drawMip(level,layer);
+    }else{
+      // Preserve the ordinary/cube command order: independent 2D layer chains.
+      for(let layer=0;layer<d.layers;layer++)for(let level=1;level<d.levels;level++)drawMip(level,layer);
+    }
+    native(()=>device.queue.submit([encoder.finish()]));
+  }
+  function upload(t,r,d){
+    if(d.externalTexture){r.version=t.version;r.resource.sourceVersion=t.source.version;return;}
+    if((!d.video||d.nativeMedia)&&t.version===0){r.version=0;return;}
+    if(d.video&&!d.nativeMedia){
+      if(!d.videoReady)return;
+      // The pinned hook is a no-op with requestVideoFrameCallback. On older
+      // hosts it requests one upload per consuming update, after set admission.
+      // Never subscribe, seek, play, pause or dispose the application's video.
+      t.update();
+    }
+    if(r.version===t.version)return;
+    // Target clones receive independent zero-initialized storage. Like the
+    // source Textures.updateTexture target branch, allocation never uploads an
+    // image, generates mips, or invokes the ordinary upload callback.
+    if(d.nativeAllocation==='target'){r.version=t.version;return;}
+    const a=r.resource;
+    if(a.sourceVersion!==t.source.version){
+      if(d.nativeAllocation==='unready'){ /* Keep allocated or GPU-seeded pixels until a ready requested version. */ }
+      else if(d.data){
+        if(d.blockUploads){
+          for(const u of d.uploads){
+            const data=new Uint8Array(u.image.data.buffer,u.image.data.byteOffset,u.image.data.byteLength);
+            const write=(layer,data,depth)=>{
+              native(()=>device.queue.writeTexture({texture:a.texture,mipLevel:u.level,origin:[0,0,layer]},data,
+                {bytesPerRow:u.bytesPerRow,rowsPerImage:u.rowsPerImage},[u.copyWidth,u.copyHeight,depth]));stats.writeCalls++;
+            };
+            if(d.layerUpdates?.length)for(const layer of d.layerUpdates)
+              write(layer,data.subarray(layer*u.sliceBytes,(layer+1)*u.sliceBytes),1);
+            else write(u.layer,data,u.depth);
+          }
+          if(d.layerUpdates?.length)t.clearLayerUpdates();
+        }else if(d.layered){
+          const row=d.width*d.channels*d.bpc,pitch=Math.ceil(row/d.alignment)*d.alignment;
+          const src=new Uint8Array(t.image.data.buffer,t.image.data.byteOffset,t.image.data.byteLength);
+          if(d.flipY){
+            // Source flips selected array layers independently. Reuse one
+            // private slice, preserve selection order and leave CPU data alone.
+            const data=new Uint8Array(row*d.height),slice=pitch*d.height;
+            const selected=d.layerUpdates?.length?d.layerUpdates:null;
+            for(let index=0;index<(selected?.length??d.layers);index++){
+              const layer=selected?selected[index]:index;
+              for(let y=0;y<d.height;y++)data.set(src.subarray(layer*slice+(d.height-1-y)*pitch,layer*slice+(d.height-1-y)*pitch+row),y*row);
+              native(()=>device.queue.writeTexture({texture:a.texture,origin:[0,0,layer]},data,
+                {bytesPerRow:row,rowsPerImage:d.height},[d.width,d.height,1]));stats.writeCalls++;
+            }
+            if(selected)t.clearLayerUpdates();
+          }else if(d.layerUpdates?.length){
+            const slice=pitch*d.height;
+            for(const layer of d.layerUpdates){
+              native(()=>device.queue.writeTexture({texture:a.texture,origin:[0,0,layer]},
+                src.subarray(layer*slice,(layer+1)*slice),{bytesPerRow:pitch,rowsPerImage:d.height},[d.width,d.height,1]));stats.writeCalls++;
+            }
+            t.clearLayerUpdates();
+          }else{
+            native(()=>device.queue.writeTexture({texture:a.texture},src,{bytesPerRow:pitch,rowsPerImage:d.height},[d.width,d.height,d.layers]));stats.writeCalls++;
+          }
+        }else if(t.updateRanges.length&&!d.native2DData){
+          // r186's ranges count RGBA components for every scalar type. GL's
+          // row/skip pixel state addresses the padded source in bytes. An
+          // intrinsic byte view also avoids invoking application subarray or
+          // species hooks that the pinned GL upload never calls.
+          const rowBytes=d.width*4*d.bpc,pitch=Math.ceil(rowBytes/d.alignment)*d.alignment;
+          for(const range of ranges(t,d.width)){
+            const pixel=Math.floor(range.start/4),x=pixel%d.width,y=Math.floor(pixel/d.width),width=Math.ceil(range.count/4);
+            if(width){const source=t.image.data,offset=y*pitch+x*4*d.bpc;
+              const data=new Uint8Array(source.buffer,source.byteOffset+offset,source.byteLength-offset);
+              native(()=>device.queue.writeTexture({texture:a.texture,origin:[x,y,0]},data,{bytesPerRow:pitch},[width,1,1]));}
+            if(width)stats.writeCalls++;
+          }
+          t.clearUpdateRanges();
+        }else for(const {level,layer,image} of d.uploads){
+          // Rows in bytes: GL UNPACK_ALIGNMENT pads each source row to the alignment.
+          const row=image.width*d.channels*d.bpc,pitch=Math.ceil(row/d.alignment)*d.alignment;
+          const src=new Uint8Array(image.data.buffer,image.data.byteOffset,image.data.byteLength);
+          let data=src;
+          // r186's typed-data helper flips the base after every authored mip
+          // upload, for 2D and cube data. Higher mip rows remain unchanged.
+          const flipY=(d.nativeData||nativeCube&&d.cube)&&d.manual?d.flipY&&level===0&&d.levels%2===1:d.flipY;
+          if(flipY){data=new Uint8Array(row*image.height);for(let y=0;y<image.height;y++)data.set(src.subarray((image.height-1-y)*pitch,(image.height-1-y)*pitch+row),y*row);}
+          const size=[image.width,image.height,1];
+          native(()=>device.queue.writeTexture({texture:a.texture,mipLevel:level,...(d.cube?{origin:[0,0,layer]}:{})},data,{bytesPerRow:flipY?row:pitch},size));stats.writeCalls++;
+        }
+      }else if(!d.video||d.videoReady)for(const {image,level,layer} of d.uploads){
+        native(()=>device.queue.copyExternalImageToTexture({source:image,flipY:d.flipY},
+          {texture:a.texture,colorSpace:'srgb',premultipliedAlpha:d.premultiplyAlpha,mipLevel:level,
+            ...(d.cube?{origin:[0,0,layer]}:{})},
+          [Math.max(1,d.width>>level),Math.max(1,d.height>>level)]));stats.externalCopies++;
+      }
+      downsample(a,d);if(!d.nativeAllocation)stats.uploads++;a.sourceVersion=t.source.version;
+      // WebGLTextures.uploadTexture: authored 2D mips turn generation off.
+      if(d.manual&&!d.cube&&!d.native2D)t.generateMipmaps=false;
+      // Upstream acknowledges the source BEFORE onUpdate, and the texture AFTER.
+      // A callback exception is not a driver error and is not replayed on retry.
+      if(t.onUpdate)t.onUpdate(t);
+    }
+    r.version=t.version;
+  }
+  // initialize:true reserves ready storage for a version-zero source without
+  // uploading its CPU bytes or mutating source versions. Built-in BatchedMesh
+  // requests its first indirect upload inside onBeforeRender, after preparation.
+  function prepare(input,{initialize=false,copyFrom=null,copyOnly=false}={}){
+    if(typeof initialize!=='boolean')fail('OPTIONS','initialize must be boolean');
+    const list=plans(input,{initialize});if(busy)fail('REENTRANT','Cannot prepare during a texture operation');busy=true;
+    try{
+      // Immutable sampled versions normally start from their captured CPU
+      // pixels. A copied destination instead preserves its preceding GPU
+      // content when detaching a shared allocation or applying a partial host
+      // update. This seed is issued once, before the existing uploader runs.
+      let seed=null;
+      if(copyFrom!==null){
+        if(list.length!==1)fail('OPTIONS','A GPU seed requires exactly one sampled destination');
+        seed=check(copyFrom);
+        const d=list[0].d,s=seed.d;
+        if(d.externalTexture||s.externalTexture)
+          fail('COPY','Borrowed external texture residency currently supports sampling only');
+        if(!['2d','2d-array','3d','cube'].includes(d.viewDimension)||d.viewDimension!==s.viewDimension||
+          d.levels!==s.levels||d.layers!==s.layers||d.width!==s.width||d.height!==s.height||d.format!==s.format)
+          fail('COPY','Sampled GPU seeds require matching complete mip and layer storage');
+        if(d.source===s.source&&d.key===s.key)fail('COPY','A sampled GPU seed requires independent storage');
+      }else if(copyOnly)fail('OPTIONS','A copy-only initialization requires a GPU seed');
+      validatePlans(list);
+      for(const {t,d} of list){
+        let r=match(t,d),created=false;
+        if(!r){
+          let resource=sources.get(d.source)?.get(d.key);
+          if(!resource){
+            const texture=d.externalTexture??native(()=>device.createTexture({label,size:[d.width,d.height,d.layers],format:d.format,
+              ...(d.layered?{dimension:d.volume?'3d':'2d'}:{}),
+              // COPY_SRC lets captured sampled inputs feed native texture copies.
+              // The allocation, upload versions and disposal owner stay shared.
+              viewFormats:d.format===d.viewFormat?[]:[d.viewFormat],mipLevelCount:d.levels,usage:d.integral||d.blockUploads||d.renderable===false?1|2|4:1|2|4|16}));
+            resource={texture,source:d.source,key:d.key,bytes:d.bytes,external:!!d.externalTexture,sourceVersion:-1,refs:0};
+            // Own immediately so a subsequent native view/sampler failure retires it.
+            let keys=sources.get(d.source);if(!keys)sources.set(d.source,keys=new Map());keys.set(d.key,resource);textureBytes+=d.bytes;
+            try{
+              resource.view=native(()=>texture.createView({format:d.viewFormat,...(d.cube||d.layered?{dimension:d.viewDimension}:{})}));
+              // Integer cubemaps are read through typed textureLoad after cube
+              // projection. This is another view of the same six owned layers,
+              // with the same upload history and disposal, not a copied image.
+              if(d.cube&&d.integral)resource.cubeArrayView=native(()=>texture.createView({format:d.viewFormat,dimension:'2d-array',baseArrayLayer:0,arrayLayerCount:6}));
+              resource.sampler=samplerFor(d.sampler);
+            }
+            catch(e){if(!d.externalTexture)texture.destroy();keys.delete(d.key);textureBytes=Math.max(0,textureBytes-d.bytes);throw e;}
+            if(!d.externalTexture)stats.allocations++;
+            created=true;
+          }
+          resource.refs++;drop(t);
+          r={resource,version:-1,listener:()=>{if(busy)fail('REENTRANT','Cannot dispose source during upload');drop(t);}};
+          records.set(t,r);t.addEventListener('dispose',r.listener);
+          if(webglVersioning)for(const [registry,key] of [[webglResidencies,t],[webglSourceResidencies,resource.source]]){
+            let owners=registry.get(device);if(!owners)registry.set(device,owners=new WeakMap());owners.set(key,(owners.get(key)??0)+1);
+          }
+        }
+        if(seed&&created){
+          const encoder=native(()=>device.createCommandEncoder({label:label+'/preserve-copy'}));
+          for(let level=0;level<d.levels;level++)native(()=>encoder.copyTextureToTexture(
+            {texture:seed.r.resource.texture,mipLevel:level,origin:[0,0,0]},
+            {texture:r.resource.texture,mipLevel:level,origin:[0,0,0]},
+            [Math.ceil(Math.max(1,d.width>>level)/(d.blockWidth??1))*(d.blockWidth??1),
+              Math.ceil(Math.max(1,d.height>>level)/(d.blockHeight??1))*(d.blockHeight??1),
+              d.volume?Math.max(1,d.layers>>level):d.layers]));
+          native(()=>device.queue.submit([encoder.finish()]));
+          if(copyOnly){r.resource.sourceVersion=t.source.version;r.version=t.version;}
+        }
+        remember(r,d);
+        if(!copyOnly)upload(t,r,d);
+      }
+      return api;
+    }finally{busy=false;}
+  }
+  function check(t){live();const d=inspect(t,{initialize:records.has(t)}),r=match(t,d);if(!r)fail('PREPARE','Prepare the current texture storage and sampler before drawing');return {r,d};}
+  function binding(t){const {r,d}=check(t);return Object.freeze({view:r.resource.view,sampler:r.resource.sampler,samplerDescriptor:Object.freeze({...d.sampler}),version:r.version,sourceVersion:r.resource.sourceVersion,
+    ...(r.resource.cubeArrayView?{cubeArrayView:r.resource.cubeArrayView}:{}),
+    ...(d.layered?{viewDimension:d.viewDimension}:{}),sampleType:d?.sampleType??'float',filtering:(d?.sampleType??'float')==='float'});}
+  function update(input){
+    const list=plans(input);if(busy)fail('REENTRANT','Cannot update during a texture operation');
+    for(const {t,d} of list)if(!match(t,d))fail('PREPARE','Texture structure changed; call prepare');
+    busy=true;try{for(const {t,d} of list){const r=match(t,d);remember(r,d);upload(t,r,d);}return api;}finally{busy=false;}
+  }
+  const api=Object.freeze({prepare,update,binding,inspect,
+    sampler(descriptor){live();return samplerFor(descriptor);},
+    validatePreparation(input){validatePlans(plans(input));},
+    // Borrowed native storage, for consumers such as the background renderer.
+    // The pool remains its sole owner; callers must not destroy this texture.
+    nativeTexture(t){return check(t).r.resource.texture;},
+    // The caller has already prepared both copy endpoints. Keep the submitted
+    // write in this owner's native validation and completion history.
+    writeTexture(t,run,{validation=null,generateMipmaps=false}={}){
+      live();if(busy)fail('REENTRANT','Cannot write during a texture operation');
+      if(typeof run!=='function')fail('OPTIONS','Expected a synchronous native texture write');
+      const {r,d}=check(t);if(!['2d','2d-array','3d','cube'].includes(d.viewDimension))
+        fail('COPY','Sampled writes require 2D, array, volume or cube storage');
+      if(d.externalTexture&&(d.externalTexture.usage&2)===0)
+        fail('COPY','External texture writes require native COPY_DST usage');
+      if(d.volume&&generateMipmaps)
+        fail('COPY','Ordinary volume copies do not generate mipmaps in the pinned native backend');
+      if(generateMipmaps&&d.levels>1&&(d.integral||d.sampleType==='unfilterable-float'||d.renderable===false))
+        fail('COPY','Generated sampled mips require filterable floating-point samples');
+      busy=true;
+      try{return checked(()=>{
+        const value=run(r.resource.texture);
+        if(value?.then){Promise.resolve(value).catch(()=>{});fail('OPTIONS','Native sampled writes cannot cross an await');}
+        live();if(generateMipmaps)downsample(r.resource,d,true);return value;
+      });}finally{
+        busy=false;
+        if(validation){pending=Promise.all([pending,validation]).then(()=>{}).catch(error=>{throw stop(error);});pending.catch(()=>{});}
+      }
+    },
+    retain(input){live();if(busy)fail('REENTRANT','Cannot evict during upload');const keep=new Set(input);for(const t of [...records.keys()])if(!keep.has(t))drop(t);},
+    get disposed(){return disposed;},get failed(){return terminal!==null;},
+    get diagnostics(){return Object.freeze({...stats,textureBytes,textures:records.size,resources:[...sources.values()].reduce((n,m)=>n+m.size,0)});},
+    get validation(){live();return Promise.race([pending,stopped]).then(()=>{live();});},
+    async whenIdle(){live();try{await Promise.race([Promise.all([pending,device.queue.onSubmittedWorkDone()]),stopped]);live();return api;}catch(e){if(!disposed)stop(e);throw e;}},
+    dispose(){if(busy)fail('REENTRANT','Cannot dispose during upload');if(!disposed){disposed=true;release();rejectStop(new ThreeTextureError('DISPOSED','Texture owner is disposed'));}},
+  });
+  if(!device?.limits||!Number.isSafeInteger(device.limits.maxTextureDimension2D)||typeof device.createTexture!=='function'||
+    typeof device.createSampler!=='function'||typeof device.queue?.writeTexture!=='function'||typeof device.queue.onSubmittedWorkDone!=='function'||
+    typeof device.pushErrorScope!=='function'||typeof device.popErrorScope!=='function'||typeof device.lost?.then!=='function')fail('DEVICE','Supply a WebGPU device with texture uploads');
+  releaseDeviceLoss=subscribeGpuDeviceLoss(device.lost,
+    info=>{if(!disposed)stop(new ThreeTextureError('LOST',info?.message||'Device lost'));},e=>{if(!disposed)stop(e);});
+  return api;
+}
+
+/** Source-scene binding policy over an existing shared texture owner.
+ * `state` exposes the bridge's borrowed bindings, lazy owner, and current scan,
+ * pending and frame sets. Getters keep those sets live across preparation retries.
+ * Real source textures, including program volumes and morph arrays, always use
+ * the same owner. Only bounded zero-initialized sampler defaults are private.
+ */
+export function createThreeTextureBindings(device,state) {
+  const defaults=new Map(),pendingBindings=new Set();let disposed=false;
+  const fail=(code,message)=>state.fail(code,message);
+  const dimension=t=>t?.isData3DTexture===true?'3d':(t?.isDataArrayTexture===true||t?.isCompressedArrayTexture===true)?'2d-array':t?.isCubeTexture===true?'cube':'2d';
+  function live(){if(disposed)fail('DISPOSED','Source texture bindings are disposed');}
+  function placeholder(t=null,reflection=null){
+    live();
+    const sourceDimension=reflection?.dimension??dimension(t),viewDimension=reflection?.viewDimension??sourceDimension;
+    const glsl=reflection?.glslType??'';
+    const T=state.three;
+    const integral=T&&['RedIntegerFormat','RGIntegerFormat','RGBAIntegerFormat'].some(k=>T[k]!==undefined&&t?.format===T[k]);
+    const signed=integral&&['ByteType','ShortType','IntType'].some(k=>T[k]!==undefined&&t.type===T[k]);
+    const sampleType=reflection?.sampleType??(reflection?.comparison?'depth':glsl.startsWith('u')?'uint':glsl.startsWith('i')?'sint':integral?signed?'sint':'uint':'float');
+    if(!['2d','2d-array','3d','cube'].includes(viewDimension)||!['float','uint','sint','depth'].includes(sampleType)||(sampleType==='depth'&&viewDimension==='3d'))
+      fail('TEXTURE','Unsupported default texture view dimension');
+    const key=sourceDimension+'/'+viewDimension+'/'+sampleType;
+    let result=defaults.get(key);
+    if(!result){
+      const format=sampleType==='depth'?'depth32float':sampleType==='uint'?'rgba8uint':sampleType==='sint'?'rgba8sint':'rgba8unorm';
+      const texture=device.createTexture({label:'f3d-default-texture',size:[1,1,sourceDimension==='cube'?6:1],
+        format,dimension:viewDimension==='3d'?'3d':'2d',usage:4});
+      try{
+        result=Object.freeze({texture,view:texture.createView({dimension:viewDimension}),
+          sampler:device.createSampler({label:'f3d-default-texture',...(sampleType==='depth'?{compare:'less-equal'}:{})}),
+          samplerDescriptor:Object.freeze({addressModeU:'clamp-to-edge',addressModeV:'clamp-to-edge',addressModeW:'clamp-to-edge',lodMaxClamp:0}),
+          viewDimension,sampleType,filtering:sampleType==='float'});
+      }catch(error){texture.destroy();throw error;}
+      defaults.set(key,result);
+    }
+    return result;
+  }
+  function binding(t,reflection=null,{initialize=false}={}){
+    live();
+    const checked=b=>{
+      const actual=b.sampleType??'float',expected=reflection?.sampleType;
+      if(expected&&actual!==expected&&!(expected==='float'&&actual==='unfilterable-float'))
+        fail('TEXTURE',`Sampler ${reflection.name??reflection.glslType??''} requires ${expected} storage, not ${actual}`);
+      if(reflection?.dimension==='cube'&&reflection.viewDimension==='2d-array'){
+        if(b.cubeArrayView)return {...b,view:b.cubeArrayView,viewDimension:'2d-array'};
+        if(b.viewDimension!=='2d-array')fail('TEXTURE','Integer cube sampling requires a layered view of the acknowledged cube image');
+      }
+      return b;
+    };
+    if(state.textures.has(t)){
+      const b=state.textures.get(t);
+      if(!b?.view||!b.sampler||b.version!==t.version||!b.webglVersioned&&b.sourceVersion!==t.source.version)
+        fail('TEXTURE','Supply a completed texture binding matching both texture and source upload versions');
+      if(b.ready){
+        if(!state.textureScan)fail('PREPARE','A captured borrowed texture is still preparing');
+        pendingBindings.add(b.ready);
+      }
+      return checked(b);
+    }
+    if(!state.autoTextures)fail('TEXTURE','Supply an acknowledged binding or enable automatic textures');
+    if(t.onUpdate!==null)fail('HOOK','Custom texture upload callbacks require the explicit texture owner');
+    const owner=state.ownedTextures(),scan=state.textureScan,pending=state.pendingTextures;
+    if(scan||pending.has(t)){
+      let shape;
+      try{shape=owner.inspect(t,{initialize});}
+      catch(error){
+        if(error?.code!=='THREE_TEXTURE_NOT_READY')throw error;
+        pending.add(t);return placeholder(t,reflection);
+      }
+      if(pending.has(t))fail('PREPARE','A source texture finished loading; prepare() binds it');
+      // Inspection tokens never reach addMesh: prepare() resolves them to the
+      // shared owner's native view/sampler after all real sources are admitted.
+      scan.add(t);
+      return checked({view:t,sampler:t,samplerDescriptor:shape.sampler,viewDimension:shape.viewDimension,sampleType:shape.sampleType,
+        ...(shape.cube&&shape.integral?{cubeArrayView:t}:{})});
+    }
+    let result;
+    try{result=owner.binding(t);}
+    catch(error){
+      // The renderer's deferred-preparation boundary recognizes scene errors,
+      // not the shared owner's lower-level error namespace.
+      // A material can introduce a still-loading texture after scene preparation.
+      // Rescan it so it joins the same placeholder-to-upload lifecycle.
+      if(error?.code==='THREE_TEXTURE_PREPARE'||error?.code==='THREE_TEXTURE_NOT_READY')fail('PREPARE',error.message);
+      throw error;
+    }
+    state.frameTextures?.add(t);
+    return checked(result);
+  }
+  return Object.freeze({binding,placeholder,dimension,
+    async prepare(){const pending=[...pendingBindings];pendingBindings.clear();await Promise.all(pending);live();},
+    dispose(){if(!disposed){disposed=true;for(const b of defaults.values())b.texture.destroy();defaults.clear();}},
+  });
+}

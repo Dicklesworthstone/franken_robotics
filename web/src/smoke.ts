@@ -126,7 +126,7 @@ try {
   }
 
   /* Share cards. */
-  for (const path of ["/", "/plan/", "/search/", "/plan/introduction/", "/plan/14/", "/plan/25/", "/plan/appendix-m/"]) {
+  for (const path of ["/", "/kitchen/", "/plan/", "/search/", "/plan/introduction/", "/plan/14/", "/plan/25/", "/plan/appendix-m/"]) {
     await page.goto(path);
     const meta = await page.evaluate(() =>
       Object.fromEntries(
@@ -171,6 +171,47 @@ try {
     await phone.locator(".menu summary").click();
     assert(await phone.locator(".menu nav").isVisible());
   }
+  await phone.goto("/kitchen/");
+  assert((await overflow(phone)) <= 0, `/kitchen/ scrolls sideways by ${await overflow(phone)} px`);
+  await phone.close();
+
+  /* Interactive 3D Commissary Kitchen demo at /kitchen (and /kitchen/). */
+  const kRes = await page.goto("/kitchen");
+  assert(kRes && kRes.status() < 400, `/kitchen returned ${kRes?.status()}`);
+  await page.waitForFunction(() => {
+    const k = (window as any).__KITCHEN_DEMO__?.getStats?.();
+    return k && k.assetLoaded && k.renderReady && k.tick > 15 && k.fpvFrames > 0 && k.fpvInferences > 0;
+  }, undefined, { timeout: 30_000 });
+  const kStats0 = await page.evaluate(() => (window as any).__KITCHEN_DEMO__.getStats());
+  const kState0 = await page.evaluate(() => (window as any).__KITCHEN_DEMO__.getLatestState());
+  const kPixels = await page.evaluate(async () => {
+    const img = await (window as any).__KITCHEN_DEMO__.getMainCanvasPixels();
+    let nonBlack = 0;
+    for (let i = 0; i < img.data.length; i += 16) {
+      if (img.data[i] > 12 || img.data[i + 1] > 12 || img.data[i + 2] > 12) nonBlack++;
+    }
+    return { width: img.width, height: img.height, nonBlack };
+  });
+  assert(kPixels.width > 100 && kPixels.nonBlack > 100, `Kitchen 3D canvas blank: ${JSON.stringify(kPixels)}`);
+  await page.waitForFunction(
+    (targetTick) => ((window as any).__KITCHEN_DEMO__?.getStats?.()?.tick ?? 0) >= targetTick,
+    kStats0.tick + 50,
+    { timeout: 25_000 },
+  );
+  const kState1 = await page.evaluate(() => (window as any).__KITCHEN_DEMO__.getLatestState());
+  assert.equal(kState1.robots.length, 4);
+  for (let i = 0; i < 4; i++) {
+    const r0 = kState0.robots[i];
+    const r1 = kState1.robots[i];
+    const moved = Math.hypot(r1.pose_blender_m.x - r0.pose_blender_m.x, r1.pose_blender_m.y - r0.pose_blender_m.y);
+    assert(moved > 0.15, `${r1.id} barely moved (${moved}m)`);
+    assert.equal(r1.lie_control.cayley_admitted, true);
+    assert(Number.isFinite(r1.lie_control.log_error_norm));
+  }
+  await page.getByRole("button", { name: "Speed rack in aisle" }).click();
+  await page.waitForFunction(() => (window as any).__KITCHEN_DEMO__?.getStats?.().hazards?.speedrack_aisle === true, undefined, { timeout: 5_000 });
+  const kStats1 = await page.evaluate(() => (window as any).__KITCHEN_DEMO__.getStats());
+  assert(kStats1.fpvFrames > kStats0.fpvFrames || kStats1.tick > kStats0.tick);
 
   /* Without JavaScript the text is all there. */
   const plain = await browser.newContext({ javaScriptEnabled: false, baseURL: base });

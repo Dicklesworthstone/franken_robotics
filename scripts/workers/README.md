@@ -655,9 +655,10 @@ tap and declared training/held-out split. They cannot be overridden with manual
 factor, tap, control or anchor arguments. Ordinary manual experiments and
 campaigns retain their existing interfaces.
 
-For a LEACE bundle, a case manifest contains only the held-out prepared window
-and its declared group. The runner automatically uses the raw training mean
-as the primary and random arms' anchor:
+For a LEACE bundle, a case manifest contains the prepared window and its
+declared group. The default `--split-role heldout` requires held-out groups.
+The runner automatically uses the raw training mean as the primary and random
+arms' anchor:
 
 ```json
 {
@@ -687,6 +688,14 @@ python3 scripts/workers/nexar_wm_interventions.py \
 Use the same enclosing machine envelope as other checkpoint experiments.
 The campaign seed governs forward passes; it is independent of the seed used
 earlier to draw random-control factors. Zero-control bundles are supported.
+
+For separate edited-training observations, LEACE campaigns also accept
+`--split-role train`. Every case must then belong to the fitted training groups;
+mixed, held-out or unknown groups refuse before inference. The fit itself is
+unchanged. The report records the explicit training role and does not claim
+held-out membership. This option requires `--fit-bundle` and is unavailable for
+interchange. Each campaign remains bounded to 64 cases. The readout analysis
+below can combine several training campaigns when a capture has more rows.
 
 Before inference, the runner checks every inventoried factor, normalization
 array and control manifest against its recorded byte length and digest. Files
@@ -796,9 +805,10 @@ by `--output-quota-bytes`. `--wall-time-s` defaults to 300 seconds; atomic
 numerical operations still require the enclosing envelope.
 
 `causal_use_verdict` remains null. Pooled and sampled-token re-probes, retained
-activation checks and off-manifold diagnostics are available as optional steps
-below. Nuisance controls, lawful interchange, downstream self-repair and a frozen
-complete protocol are still needed for the full UWM-08 conclusion.
+activation checks, off-manifold diagnostics and readout retention with optional
+edited-training refits are available as steps below. Nuisance controls, lawful
+interchange, a complete self-repair assessment and a frozen complete protocol
+are still needed for the full UWM-08 conclusion.
 
 #### Refit and score probes after erasure
 
@@ -990,18 +1000,77 @@ interval. `nexar_wm_retention.py` provides the bounded numerical API.
 
 A ratio near one shows that this readout can still access the variable after
 the intervention. It is a useful warning when head effects are small. A low
-ratio cannot establish absence of self-repair: the variable could survive in a
-rotated or nonlinear representation that the frozen readout cannot recover.
-These probes are not independently refitted on edited training activations.
-Tap names and declarations also do not prove execution order or data dependence;
-`downstream_order_attested` stays false. The report therefore makes no
-self-repair or causal-use verdict.
+frozen-probe ratio cannot establish absence of self-repair: the variable could
+survive in a rotated or nonlinear representation that the original readout
+cannot recover. Supply separate training campaigns as below to fit new linear
+readouts on the actual edited representations. Tap names and declarations do
+not prove execution order or data dependence; `downstream_order_attested` stays
+false. The report therefore makes no self-repair or causal-use verdict.
 
 All additional capture reports and consumed arrays participate in the existing
 input byte budget, private/licence mark join and final publication-time rechecks.
 A readout's changed bytes or weakened lineage prevents successful publication.
 Per-readout activation storage and numerical input copies have separate 256 MiB
 bounds, and the aggregate JSON/output budget still applies across all taps.
+
+#### Refit readouts on actual edited training activations
+
+A probe trained on natural activations can miss information that the model
+re-encodes after an intervention. To test this, collect a separate campaign
+using the same fit bundle, checkpoint configuration, seed, device, doses and
+read taps as the held-out campaign, but select the original captured training
+windows and declare their training role:
+
+```sh
+python3 scripts/workers/nexar_wm_interventions.py \
+  --model-dir /path/to/admitted-checkpoint \
+  --fit-bundle /tmp/speed-factors/fit.json \
+  --cases /path/to/training-cases.json --split-role train \
+  --read-tap encoder.later_block --alphas 0,1 \
+  --mark private:partner --seed 42 \
+  --out-dir /tmp/training-campaign
+```
+
+Run this within the same machine envelope as other checkpoint campaigns. Use
+the checkpoint's declared read-tap name in place of `encoder.later_block`.
+Every requested readout tap must be retained in both training and held-out
+campaigns. Natural captures at those taps must still match the original
+capture's windows, row order, targets and split.
+
+Add `--readout-training-campaign /tmp/training-campaign/report.json` to an
+analysis that already supplies `--readout-capture`, `--readout-ridge-alpha`,
+and both activation tolerances. Repeat the training-campaign option for up to
+eight batches, each with at most 64 cases. Together they must cover **every
+captured training row exactly once**. Batch order and case order may differ
+from capture order; the analyzer assembles observations by the authenticated
+capture row before fitting. Missing rows, duplicates, held-out rows, ambiguous
+frame identities, substituted factors and unmatched doses refuse.
+
+`readout_retention[*].probe.refitted` then contains a separately fitted ridge
+probe for the primary arm and each random arm. Each probe learns from that
+arm's observed edited training activations and original training labels. Its
+intercept uses the edited training mean. Standardization and the numerical
+rank cutoff remain fixed from natural training activations, so refitting does
+not magnify a tiny erasure residue into apparent recovered information.
+Held-out activations and targets are used only for scoring; the held-out head
+effects, pairing units and manifold calibration keep their original scope.
+The frozen scores remain available alongside refitted R², RMSE and retention
+ratios. Without training campaigns, `probe.refitted` is null.
+
+The checkpoint regression exercises a representation changing from
+`[speed, 0]` to `[0, speed]` after erasure. Its frozen probe has held-out R² zero,
+while a probe refitted on the actual edited training forwards has held-out R²
+one. This is a synthetic known-answer test, not evidence about a released
+checkpoint. Refitting can reveal surviving linear information; low scores
+still cannot exclude nonlinear information or reconstruction at unmeasured
+taps.
+
+Training campaigns undergo the same fitted-factor binding, raw edit parity,
+baseline and zero/self-anchor activation checks as held-out observations.
+`training_campaigns` and each readout's `training_checks` expose the selected
+rows and checks. All training reports, consumed arrays and private/licence
+marks enter the input budget and publication-time rechecks. Changed training
+bytes or lineage block publication of a successful `analysis.json`.
 
 ## Checkpoint intervention experiments
 

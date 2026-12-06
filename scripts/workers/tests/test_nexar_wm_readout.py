@@ -177,6 +177,45 @@ class ReadoutBindingTests(unittest.TestCase):
             self.assertIn(f"worker/frame_{index}.npy", self.readout.reads)
             self.assertIn(f"worker/capture_{index}.downstream.npy", self.readout.reads)
 
+    def test_training_partition_returns_selected_arrays_without_heldout_labels(self):
+        self.campaign.document["configuration"]["split_role"] = "train"
+        indices = [3, 0, 1, 2]
+        for case, picked, (primary, controls), capture_row in zip(
+                self.cases, self.selected, self.observations, indices, strict=True):
+            group = self.fitted.split["row_groups"][capture_row]
+            case["group_id"] = picked["group_id"] = group
+            picked["capture_row"] = capture_row
+            case["inputs"]["frames"] = self.campaign.put_array(
+                case["inputs"]["frames"]["name"], [[self.targets[capture_row, 0]]],
+            )
+            raw = self.raw[capture_row]
+            self.replace_response_array(case["baseline"], raw)
+            for arm_index, (arm, observation) in enumerate(zip(
+                    [case, *case["control_arms"]], [primary, *controls], strict=True)):
+                for control in arm["controls"].values():
+                    self.replace_response_array(control["response"], raw)
+                self.replace_response_array(observation["response"], raw**2 * (arm_index + 1) + .125)
+        result = self.collect(split_role="train")
+        self.assertEqual(result["selected_capture_rows"], indices)
+        self.assertEqual(result["diagnostics"]["split_role"], "train")
+        np.testing.assert_array_equal(result["selected_targets"], self.targets[indices])
+        np.testing.assert_array_equal(result["selected_latents"], self.raw[indices].mean(axis=1))
+        for arm_index in range(2):
+            expected = (self.raw[indices]**2 * (arm_index + 1) + .125).mean(axis=1)
+            np.testing.assert_array_equal(result["edited_selected_latents"][:, arm_index], expected)
+        self.assertFalse(any(key.startswith("heldout") or key == "edited_heldout_latents" for key in result))
+        self.assertNotIn("heldout_capture_rows", result["diagnostics"])
+        with self.assertRaisesRegex(readout.ReadoutError, "split role"):
+            self.collect()
+        self.selected[0]["capture_row"] = 4
+        with self.assertRaisesRegex(readout.ReadoutError, "partition window"):
+            self.collect(split_role="train")
+
+    def test_partition_role_must_be_explicit_and_match_the_campaign(self):
+        for role in ("train", "invalid", True, None):
+            with self.subTest(role=role), self.assertRaises(readout.ReadoutError):
+                self.collect(split_role=role)
+
     def test_wrong_training_frame_is_rejected_despite_truthful_descriptor(self):
         self.readout_rows[0]["frames"] = self.readout.put_array("worker/different.npy", [[123.]])
         with self.assertRaisesRegex(readout.ReadoutError, "frame identity"):

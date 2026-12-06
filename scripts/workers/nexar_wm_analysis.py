@@ -313,11 +313,16 @@ def _bind(captured, fitted, campaign, alpha, *, split_role="heldout"):
     return heads
 
 
-def _cases(captured, campaign, fitted, *, require_unique_capture_row=False):
+def _cases(captured, campaign, fitted, *, require_unique_capture_row=False, split_role="heldout"):
+    if split_role not in ("heldout", "train"):
+        raise AnalysisError("analysis split role must be heldout or train")
+    if campaign.document.get("configuration", {}).get("split_role", "heldout") != split_role:
+        raise AnalysisError("case selection differs from the campaign split role")
     rows = captured.document.get("rows")
     if not isinstance(rows, list) or not 1 <= len(rows) <= 256 or len(rows) != len(fitted.split["row_groups"]):
         raise AnalysisError("capture rows disagree with the fitted split")
-    heldout, train_digests, digest_groups = {}, set(), {}
+    eligible, other_digests, digest_groups = {}, set(), {}
+    allowed_rows = set(fitted.split[split_role + "_rows"])
     for index, row in enumerate(rows):
         if not isinstance(row, dict) or type(row.get("row")) is not int or row["row"] != index or row.get("group_id") != fitted.split["row_groups"][index]:
             raise AnalysisError("capture row identity differs from the fitted split")
@@ -326,10 +331,10 @@ def _cases(captured, campaign, fitted, *, require_unique_capture_row=False):
         frame = captured.reference(row.get("frames"))
         group, digest = row["group_id"], frame["blake3"]
         digest_groups.setdefault(digest, set()).add(group)
-        if index in fitted.split["train_rows"]:
-            train_digests.add(digest)
+        if index not in allowed_rows:
+            other_digests.add(digest)
         else:
-            heldout.setdefault((group, digest), []).append(index)
+            eligible.setdefault((group, digest), []).append(index)
     cases = campaign.document.get("cases")
     if not isinstance(cases, list) or not 1 <= len(cases) <= MAX_CASES:
         raise AnalysisError("invalid analysis campaign case count")
@@ -345,13 +350,13 @@ def _cases(captured, campaign, fitted, *, require_unique_capture_row=False):
             raise AnalysisError("LEACE analysis cannot use interchange sources")
         frame = campaign.reference(case.get("inputs", {}).get("frames"))
         digest = frame["blake3"]
-        matches = heldout.get((group, digest), [])
-        if digest in train_digests:
-            raise AnalysisError("campaign frame bytes also occur in captured training rows")
+        matches = eligible.get((group, digest), [])
+        if digest in other_digests:
+            raise AnalysisError("campaign frame bytes also occur in the opposite captured partition")
         if not matches:
-            raise AnalysisError("campaign frame and group are absent from captured heldout rows")
+            raise AnalysisError("campaign frame and group are absent from the selected captured partition")
         if require_unique_capture_row and len(matches) != 1:
-            raise AnalysisError("activation diagnostics have ambiguous captured heldout rows for the same frame and group")
+            raise AnalysisError("activation diagnostics have ambiguous captured rows for the same frame and group")
         if len(digest_groups[digest]) != 1:
             raise AnalysisError("identical captured frame bytes have different declared groups")
         campaign.read(frame)
@@ -387,6 +392,80 @@ def _observation(arm, alpha, campaign, fitted, factor_inputs):
     if receipt.get("blake3") != expected or receipt.get("tap") != fitted.tap or receipt.get("alpha") != alpha or selection != fitted.selection:
         raise AnalysisError("campaign edit receipt differs from the selected fitted intervention")
     return observation
+
+
+def _campaign_observations(run, fitted, cases, alpha, budget):
+    """Bind factor data and selected-dose receipts before numerical summaries."""
+    observations = []
+    for case in cases:
+        budget.checkpoint()
+        _factor_inputs(run, case["inputs"], {**fitted.primary, "anchor": fitted.anchor}, fitted)
+        primary = _observation(case, alpha, run, fitted, case["inputs"])
+        arms = case.get("control_arms")
+        if not isinstance(arms, list) or len(arms) != len(fitted.controls):
+            raise AnalysisError("campaign random-control inventory differs from the fit")
+        controls = []
+        for arm, expected in zip(arms, fitted.controls, strict=True):
+            if arm.get("name") != expected["name"] or arm.get("kind") != "random":
+                raise AnalysisError("campaign random-control names or order differ from the fit")
+            factors = {role: fitted.inventory[expected[role].name] for role in ("u", "v")}
+            _factor_inputs(run, arm.get("inputs"), factors, fitted)
+            controls.append(_observation(arm, alpha, run, fitted, {**arm["inputs"], "anchor": case["inputs"]["anchor"]}))
+        observations.append((primary, controls))
+    return observations
+
+
+def _training_runs(paths, captured, fitted, alpha, atol, rtol, mark, budget, stack):
+    """Authenticate separate training campaigns and require complete coverage."""
+    result, seen = [], set()
+    for index, path in enumerate(paths):
+        budget.checkpoint()
+        run = _Bundle(path, CAMPAIGN_SCHEMA, budget, stack, mark)
+        _bind(captured, fitted, run, alpha, split_role="train")
+        rows, cases, selected = _cases(captured, run, fitted, require_unique_capture_row=True, split_role="train")
+        for case in selected:
+            if case["capture_row"] in seen:
+                raise AnalysisError("edited training campaigns duplicate a captured training row")
+            seen.add(case["capture_row"])
+        observations = _campaign_observations(run, fitted, cases, alpha, budget)
+        activations = collect_activation_data(
+            captured, fitted, run, rows, cases, selected, observations,
+            alpha=alpha, atol=atol, rtol=rtol, split_role="train", checkpoint=budget.checkpoint,
+        )
+        result.append({"bundle": run, "cases": cases, "selected": selected, "observations": observations,
+                       "input_role": "training_campaign_" + str(index),
+                       "activation_checks": activations["diagnostics"]})
+        del activations
+    if paths and seen != set(fitted.split["train_rows"]):
+        raise AnalysisError("edited training campaigns must cover every captured training row exactly once")
+    return result
+
+
+def _edited_training_readout(captured, readout, fitted, rows, training_runs, natural, budget):
+    if not training_runs:
+        return None, []
+    train_rows = fitted.split["train_rows"]
+    width = natural["train_latents"].shape[1]
+    shape = (len(train_rows), 1 + len(fitted.controls), width)
+    other_bytes = sum(natural[key].nbytes for key in (
+        "train_latents", "train_targets", "heldout_latents", "heldout_targets", "edited_heldout_latents",
+    ))
+    if math.prod(shape) * 8 + other_bytes > MAX_ARRAY_BYTES:
+        raise AnalysisError("edited training readout exceeds the aggregate numerical input byte bound")
+    edited = np.empty(shape, dtype=np.float64)
+    positions = {row: index for index, row in enumerate(train_rows)}
+    checks = []
+    for item in training_runs:
+        budget.checkpoint()
+        data = collect_readout_data(
+            captured, readout, fitted, item["bundle"], rows, item["cases"], item["selected"], item["observations"],
+            split_role="train", checkpoint=budget.checkpoint,
+        )
+        for case_index, picked in enumerate(item["selected"]):
+            edited[positions[picked["capture_row"]]] = data["edited_selected_latents"][case_index]
+        checks.append({"input_role": item["input_role"], **data["diagnostics"]})
+        del data
+    return edited, checks
 
 
 def _head(bundle, entry, name, declaration):
@@ -478,7 +557,7 @@ def _manifold_diagnostics(activations, fitted, selected, ridge, checkpoint):
 def _analyze(*, capture, fit_bundle, campaign, out_dir, mark, alpha, effect_floor, pairing_unit, aa_arm,
              reprobe_ridge_alpha, reprobe_shuffle_groups, token_sample_size, token_seed,
              activation_atol, activation_rtol, manifold_covariance_ridge,
-             readout_captures, readout_ridge_alpha,
+             readout_captures, readout_ridge_alpha, readout_training_campaigns,
              wall_time_s, input_quota_bytes, output_quota_bytes):
     if type(wall_time_s) not in (int, float) or not math.isfinite(wall_time_s) or not 0 < wall_time_s <= 3600:
         raise AnalysisError("wall_time_s must be positive and at most one hour")
@@ -502,6 +581,10 @@ def _analyze(*, capture, fit_bundle, campaign, out_dir, mark, alpha, effect_floo
         reprobe_shuffle_groups = {_group(key): _group(value) for key, value in reprobe_shuffle_groups.items()}
     if not isinstance(readout_captures, (list, tuple)) or len(readout_captures) > 8:
         raise AnalysisError("readout_captures must be a list of at most eight capture reports")
+    if not isinstance(readout_training_campaigns, (list, tuple)) or len(readout_training_campaigns) > 8:
+        raise AnalysisError("readout_training_campaigns must be a list of at most eight campaign reports")
+    if readout_training_campaigns and not readout_captures:
+        raise AnalysisError("edited training campaigns require at least one readout capture")
     if readout_captures:
         if (type(readout_ridge_alpha) not in (int, float)
                 or not math.isfinite(readout_ridge_alpha) or readout_ridge_alpha < 0):
@@ -541,23 +624,7 @@ def _analyze(*, capture, fit_bundle, campaign, out_dir, mark, alpha, effect_floo
         )
         if aa_arm >= len(fitted.controls):
             raise AnalysisError("random A/A arm is outside the fitted control inventory")
-        # Bind factor data and dose receipts once before any scientific summary.
-        observations = []
-        for case in cases:
-            budget.checkpoint()
-            _factor_inputs(run, case["inputs"], {**fitted.primary, "anchor": fitted.anchor}, fitted)
-            primary = _observation(case, alpha, run, fitted, case["inputs"])
-            arms = case.get("control_arms")
-            if not isinstance(arms, list) or len(arms) != len(fitted.controls):
-                raise AnalysisError("campaign random-control inventory differs from the fit")
-            controls = []
-            for arm, expected in zip(arms, fitted.controls, strict=True):
-                if arm.get("name") != expected["name"] or arm.get("kind") != "random":
-                    raise AnalysisError("campaign random-control names or order differ from the fit")
-                factors = {role: fitted.inventory[expected[role].name] for role in ("u", "v")}
-                _factor_inputs(run, arm.get("inputs"), factors, fitted)
-                controls.append(_observation(arm, alpha, run, fitted, {**arm["inputs"], "anchor": case["inputs"]["anchor"]}))
-            observations.append((primary, controls))
+        observations = _campaign_observations(run, fitted, cases, alpha, budget)
         activations = None
         if activation_requested:
             activations = collect_activation_data(
@@ -565,6 +632,9 @@ def _analyze(*, capture, fit_bundle, campaign, out_dir, mark, alpha, effect_floo
                 alpha=alpha, atol=activation_atol, rtol=activation_rtol,
                 include_tokens=token_sample_size is not None, checkpoint=budget.checkpoint,
             )
+        training_runs = _training_runs(
+            readout_training_campaigns, captured, fitted, alpha, activation_atol, activation_rtol, mark, budget, stack,
+        )
         readout_bundles, readout_retention, readout_names = [], [], set()
         for path in readout_captures:
             budget.checkpoint()
@@ -577,20 +647,26 @@ def _analyze(*, capture, fit_bundle, campaign, out_dir, mark, alpha, effect_floo
             if tap.casefold() in readout_names:
                 raise AnalysisError("readout captures must select different tap names")
             readout_names.add(tap.casefold())
+            edited_train, training_checks = _edited_training_readout(captured, readout, fitted, rows, training_runs, data, budget)
             probe = assess_probe_retention(
                 data["train_latents"], data["train_targets"], data["heldout_latents"], data["heldout_targets"],
                 data["edited_heldout_latents"], train_groups=data["train_groups"],
                 heldout_groups=data["heldout_groups"], ridge_alpha=readout_ridge_alpha,
                 rank_rtol=fitted.document["settings"]["rank_rtol"],
                 arm_names=["primary", *[arm["name"] for arm in fitted.controls]], checkpoint=budget.checkpoint,
+                edited_train_latents=edited_train,
             )
             probe["edited_checkpoint_taps_verified"] = True
+            if edited_train is not None:
+                probe["refitted"]["edited_training_checkpoint_taps_verified"] = True
+                probe["refitted"]["training_capture_rows"] = fitted.split["train_rows"]
             readout_retention.append({
                 "tap": tap, "tap_selection": readout.document["tap_selection"],
                 "capture": readout.identity, "checks": data["diagnostics"], "probe": probe,
+                "training_checks": training_checks,
             })
             readout_bundles.append(readout)
-            del data
+            del data, edited_train
         manifold, in_domain_cases = None, None
         if manifold_covariance_ridge is not None:
             manifold, in_domain_cases = _manifold_diagnostics(
@@ -711,9 +787,11 @@ def _analyze(*, capture, fit_bundle, campaign, out_dir, mark, alpha, effect_floo
             token_reprobe["heldout_source"] = "authenticated_retained_edited_taps"
             budget.checkpoint()
         paths = {**captured.lineage_paths("capture"), **run.lineage_paths("campaign"), **fitted.lineage_paths}
+        auxiliary_bundles = [("readout_" + str(index), readout) for index, readout in enumerate(readout_bundles)]
+        auxiliary_bundles.extend((item["input_role"], item["bundle"]) for item in training_runs)
         readout_marks = []
-        for index, readout in enumerate(readout_bundles):
-            paths.update(readout.lineage_paths("readout_" + str(index)))
+        for role, readout in auxiliary_bundles:
+            paths.update(readout.lineage_paths(role))
             readout.recheck_lineage()
             readout_marks.extend([readout.observed_mark(), readout.internal_mark, *readout.artifact_marks])
         captured.recheck_lineage()
@@ -725,10 +803,10 @@ def _analyze(*, capture, fit_bundle, campaign, out_dir, mark, alpha, effect_floo
         report = {
             "schema": ANALYSIS_SCHEMA, "method": "leace", "tap": fitted.tap, "tap_selection": fitted.selection,
             "inputs": {"capture": captured.identity, "fit_bundle": fitted.report_identity, "campaign": run.identity,
-                       **{"readout_" + str(index): readout.identity for index, readout in enumerate(readout_bundles)}},
+                       **{role: readout.identity for role, readout in auxiliary_bundles}},
             "authenticated_artifacts": {
                 "capture": captured.consumed, "fit_bundle": fitted.inventory, "campaign": run.consumed,
-                **{"readout_" + str(index): readout.consumed for index, readout in enumerate(readout_bundles)},
+                **{role: readout.consumed for role, readout in auxiliary_bundles},
             },
             "settings": {"alpha": float(alpha), "effect_floor": float(effect_floor), "pairing_unit": pairing_unit,
                          "aa_arm": aa_arm, "aa_arm_name": fitted.controls[aa_arm]["name"],
@@ -737,12 +815,15 @@ def _analyze(*, capture, fit_bundle, campaign, out_dir, mark, alpha, effect_floo
                          "activation_atol": activation_atol, "activation_rtol": activation_rtol,
                          "manifold_covariance_ridge": manifold_covariance_ridge,
                          "readout_capture_count": len(readout_bundles), "readout_ridge_alpha": readout_ridge_alpha,
+                         "readout_training_campaign_count": len(training_runs),
                          "wall_time_s": float(wall_time_s), "input_quota_bytes": input_quota_bytes,
                          "output_quota_bytes": output_quota_bytes, "analysis_choices_preregistered": False},
             "split": fitted.split, "cases": selected, "heads": results, "pooled_reprobe": pooled_reprobe,
             "activation_checks": activations["diagnostics"] if activations is not None else None,
             "token_reprobe": token_reprobe, "manifold": manifold,
             "readout_retention": readout_retention,
+            "training_campaigns": [{"input_role": item["input_role"], "cases": item["selected"],
+                                    "activation_checks": item["activation_checks"]} for item in training_runs],
             "checks": {"capture_fit_campaign_bound": True, "heldout_frame_membership_checked": True,
                        "training_frame_overlap_absent": True, "heldout_baseline_predictions_match": True,
                        "fitted_factor_values_checked": True, "head_controls_rechecked": True,
@@ -759,7 +840,7 @@ def _analyze(*, capture, fit_bundle, campaign, out_dir, mark, alpha, effect_floo
                 "Optional pooled re-probes are conditional diagnostics with fixed ridge, without validation selection or group-bootstrap uncertainty.",
                 "Optional token checks cover sampled positions only, use analytic training erasure and do not certify global erasure.",
                 "Optional manifold filtering is descriptive post-intervention conditioning, without a coverage guarantee.",
-                "Optional readout retention uses frozen natural-training probes; low retention cannot exclude a changed code or self-repair, and tap execution order is not attested.",
+                "Readout retention includes frozen probes and optional edited-training refits; low scores cannot exclude nonlinear or unmeasured code, and tap execution order is not attested.",
                 "Nuisance separation, lawful interchange, self-repair and a frozen complete protocol remain required for causal-use verdicts.",
             ],
             "scope": "held-out LEACE effect observations and conditional paired bounds; no causal-use verdict",
@@ -782,14 +863,14 @@ def _analyze(*, capture, fit_bundle, campaign, out_dir, mark, alpha, effect_floo
         captured.recheck()
         run.recheck()
         fitted.recheck()
-        for readout in readout_bundles:
+        for _role, readout in auxiliary_bundles:
             readout.recheck()
         # Check bounded metadata again after the potentially longer array scan.
         captured.recheck_report()
         run.recheck_report()
         captured.recheck_lineage()
         run.recheck_lineage()
-        for readout in readout_bundles:
+        for _role, readout in auxiliary_bundles:
             readout.recheck_report()
             readout.recheck_lineage()
         recheck_lineage()
@@ -818,6 +899,7 @@ def analyze_campaign(*, capture, fit_bundle, campaign, out_dir, mark, alpha, eff
                      token_sample_size=None, token_seed=0, activation_atol=None, activation_rtol=None,
                      manifold_covariance_ridge=None,
                      readout_captures=(), readout_ridge_alpha=None,
+                     readout_training_campaigns=(),
                      wall_time_s=300, input_quota_bytes=DEFAULT_INPUT_QUOTA_BYTES, output_quota_bytes=DEFAULT_OUTPUT_QUOTA_BYTES):
     """Publish analysis.json only after complete numerical and byte validation.
 
@@ -831,6 +913,8 @@ def analyze_campaign(*, capture, fit_bundle, campaign, out_dir, mark, alpha, eff
     manifold_covariance_ridge enables distances and paired in-domain effects.
     Additional readout_captures with readout_ridge_alpha enable frozen probes
     on other retained read taps using matched natural training captures.
+    Optional readout_training_campaigns must cover every training row exactly
+    once, enabling separate refits on observed edited training activations.
     """
     try:
         return _analyze(capture=capture, fit_bundle=fit_bundle, campaign=campaign, out_dir=out_dir, mark=mark,
@@ -840,6 +924,7 @@ def analyze_campaign(*, capture, fit_bundle, campaign, out_dir, mark, alpha, eff
                         activation_atol=activation_atol, activation_rtol=activation_rtol,
                         manifold_covariance_ridge=manifold_covariance_ridge,
                         readout_captures=readout_captures, readout_ridge_alpha=readout_ridge_alpha,
+                        readout_training_campaigns=readout_training_campaigns,
                         wall_time_s=wall_time_s, input_quota_bytes=input_quota_bytes, output_quota_bytes=output_quota_bytes)
     except AnalysisError:
         raise
@@ -872,6 +957,7 @@ def main(argv=None):
     parser.add_argument("--manifold-covariance-ridge", type=float)
     parser.add_argument("--readout-capture", action="append", dest="readout_captures", default=[])
     parser.add_argument("--readout-ridge-alpha", type=float)
+    parser.add_argument("--readout-training-campaign", action="append", dest="readout_training_campaigns", default=[])
     parser.add_argument("--wall-time-s", type=float, default=300)
     parser.add_argument("--input-quota-bytes", type=int, default=DEFAULT_INPUT_QUOTA_BYTES)
     parser.add_argument("--output-quota-bytes", type=int, default=DEFAULT_OUTPUT_QUOTA_BYTES)

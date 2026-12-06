@@ -47,8 +47,10 @@ def _identity(left, right, label):
         raise ReadoutError(label + " identity differs from the original capture")
 
 
-def _collect(captured, readout, fitted, campaign, rows, cases, selected, observations, checkpoint):
+def _collect(captured, readout, fitted, campaign, rows, cases, selected, observations, split_role, checkpoint):
     checkpoint()
+    if split_role not in ("heldout", "train"):
+        raise ReadoutError("readout split_role must be heldout or train")
     original, document = captured.document, readout.document
     tap = _tap_name(document.get("tap"))
     if tap == fitted.tap or tap.replace("/", "_") == fitted.tap.replace("/", "_"):
@@ -60,6 +62,8 @@ def _collect(captured, readout, fitted, campaign, rows, cases, selected, observa
     if document.get("declared_model_weight_id") != original.get("declared_model_weight_id"):
         raise ReadoutError("readout declared model identity differs from the original capture")
     config = campaign.document["configuration"]
+    if config.get("split_role", "heldout") != split_role:
+        raise ReadoutError("readout campaign split role differs from the requested partition")
     if tap not in config.get("read_taps", []):
         raise ReadoutError("readout tap was not requested in the campaign")
     for key in ("seed", "device"):
@@ -131,10 +135,10 @@ def _collect(captured, readout, fitted, campaign, rows, cases, selected, observa
         raise ReadoutError("readout cases and selected observations disagree")
     capture_rows = [picked["capture_row"] for picked in selected]
     for case, picked, index in zip(cases, selected, capture_rows, strict=True):
-        if (type(index) is not int or index not in fitted.split["heldout_rows"]
+        if (type(index) is not int or index not in fitted.split[split_role + "_rows"]
                 or picked.get("group_id") != fitted.split["row_groups"][index]
                 or case.get("group_id") != picked["group_id"] or case.get("name") != picked.get("name")):
-            raise ReadoutError("readout case row or group differs from the selected heldout window")
+            raise ReadoutError("readout case row or group differs from the selected partition window")
         _identity(campaign.reference(case["inputs"]["frames"]),
                   readout.reference(readout_rows[index]["frames"]), "readout campaign frame")
 
@@ -253,15 +257,16 @@ def _collect(captured, readout, fitted, campaign, rows, cases, selected, observa
             del observed
         del baseline
     checkpoint()
-    return {
+    result = {
         "train_latents": latents[train_rows], "train_targets": targets[train_rows],
-        "heldout_latents": latents[capture_rows], "heldout_targets": targets[capture_rows],
-        "edited_heldout_latents": edited,
+        "selected_latents": latents[capture_rows], "selected_targets": targets[capture_rows],
+        "edited_selected_latents": edited,
         "train_groups": [fitted.split["row_groups"][index] for index in train_rows],
-        "heldout_groups": [fitted.split["row_groups"][index] for index in capture_rows],
+        "selected_groups": [fitted.split["row_groups"][index] for index in capture_rows],
+        "selected_capture_rows": capture_rows,
         "diagnostics": {
             "schema": SCHEMA, "tap": tap, "selection": selection, "edit_tap": fitted.tap,
-            "train_capture_rows": train_rows, "heldout_capture_rows": capture_rows,
+            "train_capture_rows": train_rows, "selected_capture_rows": capture_rows, "split_role": split_role,
             "arm_names": ["primary", *[arm["name"] for arm in fitted.controls]],
             "source_shape": list(shape), "source_dtype": dtype.str,
             "capture_frames_targets_split_bound": True, "raw_capture_pooling_verified": True,
@@ -269,7 +274,7 @@ def _collect(captured, readout, fitted, campaign, rows, cases, selected, observa
             "edited_checkpoint_taps_verified": True, "downstream_order_attested": False,
             "model_identity_attested": False, "group_provenance_attested": False,
             "numeric_memory_bound_bytes": pooled_bytes + 6 * raw_bytes,
-            "scope": "retained second-tap observations for fixed readout probes; no causal-use verdict",
+            "scope": "retained second-tap observations in the explicit data partition; no causal-use verdict",
             "limitations": [
                 "Different tap names and invocation selectors do not prove that the readout runs after the edit.",
                 "A fixed linear readout cannot rule out downstream reconstruction or nonlinear information.",
@@ -277,13 +282,20 @@ def _collect(captured, readout, fitted, campaign, rows, cases, selected, observa
             ],
         },
     }
+    if split_role == "heldout":
+        result.update(heldout_latents=result["selected_latents"], heldout_targets=result["selected_targets"],
+                      edited_heldout_latents=edited, heldout_groups=result["selected_groups"])
+        result["diagnostics"]["heldout_capture_rows"] = capture_rows
+    return result
 
 
 def collect_readout_data(captured, readout, fitted, campaign, rows, cases, selected, observations,
-                         *, checkpoint=None):
+                         *, split_role="heldout", checkpoint=None):
     """Collect pooled natural and actually edited readout activations.
 
-    Held-out outputs retain campaign case order, including repeated windows.
+    Selected outputs retain campaign case order, including repeated windows.
+    The default held-out role retains its historical output aliases. Explicit
+    training campaigns return only generic selected-row names for fitting.
     ``observations`` contains the already-bound primary/random pair per case.
     The caller must recheck all consumed bundle bytes and lineage before
     publication, just as it does for the original capture and campaign.
@@ -293,7 +305,7 @@ def collect_readout_data(captured, readout, fitted, campaign, rows, cases, selec
     if not callable(checkpoint):
         raise ReadoutError("checkpoint must be callable or absent")
     try:
-        return _collect(captured, readout, fitted, campaign, rows, cases, selected, observations, checkpoint)
+        return _collect(captured, readout, fitted, campaign, rows, cases, selected, observations, split_role, checkpoint)
     except (ActivationError, FitError, ExperimentError) as error:
         raise ReadoutError(str(error)) from None
     except (KeyError, TypeError, IndexError, OverflowError, FloatingPointError, MemoryError):

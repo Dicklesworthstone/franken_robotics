@@ -282,5 +282,169 @@ class EffectComparisonTests(unittest.TestCase):
                     self.compare(primary, random, **options)
 
 
+@unittest.skipUnless(np is not None, "optional NumPy is required")
+class InterchangeComparisonTests(unittest.TestCase):
+    def compare(self, primary, random, **changes):
+        options = {
+            "effect_floor": .01,
+            "base_groups": [f"base-{i:03d}" for i in range(len(primary))],
+            "source_groups": [f"source-{i:03d}" for i in range(len(primary))],
+        }
+        options.update(changes)
+        return effects.compare_interchange_effects(primary, random, **options)
+
+    def test_disjoint_pairs_have_ten_components_and_exact_known_bound(self):
+        result = self.compare([2.] * 10, [[1., 1.]] * 10)
+        self.assertEqual(result["method"], "interchange")
+        self.assertEqual(result["bounds"]["n"], 10)
+        self.assertEqual(result["bounds"]["lower_bound"], 2.)
+        self.assertEqual(result["bounds"]["upper_bound"], 2.)
+        self.assertEqual(result["aa"]["bounds"]["lower_bound"], 1.)
+        self.assertFalse(result["aa"]["clears_threshold"])
+        self.assertEqual(result["pairing"]["unit"], "declared_group_component")
+        self.assertEqual(result["pairing"]["estimand"], "geometric_mean_component_effect_ratio")
+        self.assertEqual(result["pairing"]["recording_group_count"], 20)
+        self.assertEqual(result["pairing"]["component_count"], 10)
+        self.assertEqual(result["pairing"]["unit_sizes"], [1] * 10)
+        self.assertFalse(result["group_independence_attested"])
+        self.assertEqual(result["schema"], effects.SCHEMA)
+        json.dumps(result, allow_nan=False)
+
+    def test_reused_source_or_base_is_one_inference_component(self):
+        for options in ({"source_groups": ["shared-source"] * 12},
+                        {"base_groups": ["shared-base"] * 12}):
+            with self.subTest(options=options):
+                result = self.compare([2.] * 12, [[1., 1.]] * 12, **options)
+                self.assertIsNone(result["bounds"])
+                self.assertEqual(result["bounds_unavailable_reason"], "fewer_than_ten_inference_units")
+                self.assertIsNone(result["aa"]["bounds"])
+                self.assertEqual(result["pairs"], {"a": [2.], "b": [1.]})
+                self.assertEqual(result["pairing"]["unit_sizes"], [12])
+                graph = result["interchange_pairing"]
+                self.assertEqual(graph["component_count"], 1)
+                self.assertEqual(graph["recording_group_count"], 13)
+                self.assertEqual(graph["components"][0]["case_indices"], list(range(12)))
+                self.assertEqual(len(set(graph["case_component_ids"])), 1)
+
+    def test_role_swaps_and_transitive_chains_join_before_aggregation(self):
+        result = self.compare(
+            [1., 3., 8., 5., 7.], [[1.]] * 5,
+            base_groups=["a", "c", "d", "e", "x"],
+            source_groups=["b", "b", "c", "f", "x"],
+        )
+        graph = result["interchange_pairing"]
+        self.assertEqual([entry["groups"] for entry in graph["components"]],
+                         [["a", "b", "c", "d"], ["e", "f"], ["x"]])
+        self.assertEqual([entry["case_indices"] for entry in graph["components"]], [[0, 1, 2], [3], [4]])
+        self.assertEqual(graph["case_component_ids"], ["component-00000"] * 3 + ["component-00001", "component-00002"])
+        self.assertEqual(result["pairs"], {"a": [4., 5., 7.], "b": [1., 1., 1.]})
+        self.assertEqual(result["pairing"]["unit_sizes"], [3, 1, 1])
+        self.assertEqual(graph["recording_group_count"], 7)
+
+    def test_component_names_are_invariant_to_case_order_and_endpoint_roles(self):
+        base, source = ["z", "d", "a", "q"], ["d", "a", "b", "q"]
+        graph = effects.interchange_group_components(base, source)
+        permutation = [3, 2, 0, 1]
+        reordered = effects.interchange_group_components(
+            [source[index] for index in permutation], [base[index] for index in permutation],
+        )
+        self.assertEqual(reordered["case_component_ids"], [graph["case_component_ids"][index] for index in permutation])
+        self.assertEqual([entry["groups"] for entry in reordered["components"]],
+                         [entry["groups"] for entry in graph["components"]])
+
+    def test_clip_mode_with_shared_endpoints_withholds_both_bounds(self):
+        result = self.compare([2.] * 12, [[1., 1.]] * 12,
+                              source_groups=["one-donor"] * 12, pairing_unit="clip")
+        self.assertEqual(len(result["pairs"]["a"]), 12)
+        self.assertIsNone(result["bounds"])
+        self.assertIsNone(result["aa"]["bounds"])
+        self.assertEqual(result["bounds_unavailable_reason"], "shared_base_or_source_groups_in_clip_mode")
+        self.assertEqual(result["aa"]["bounds_unavailable_reason"], result["bounds_unavailable_reason"])
+        unique = self.compare([2.] * 10, [[1., 1.]] * 10, pairing_unit="clip")
+        self.assertEqual(unique["bounds"]["n"], 10)
+        self.assertEqual(unique["bounds"]["lower_bound"], 2.)
+        self.assertEqual(unique["pairing"]["unit"], "clip")
+
+    def test_filtering_a_bridging_case_preserves_full_campaign_components(self):
+        # Removing b->c leaves a->b and c->d with no shared endpoint, but
+        # filtered analysis retains the full campaign's one component.
+        options = {"base_groups": ["a", "b", "c", "x"],
+                   "source_groups": ["b", "c", "d", "y"], "case_indices": [2, 0]}
+        result = self.compare([8., 2.], [[1., 1.]] * 2, **options)
+        graph = result["interchange_pairing"]
+        self.assertEqual(result["pairs"], {"a": [5.], "b": [1.]})
+        self.assertEqual(result["pairing"]["component_count"], 1)
+        self.assertEqual(result["pairing"]["recording_group_count"], 4)
+        self.assertEqual(result["pairing"]["unit_sizes"], [2])
+        self.assertEqual(graph["component_scope"], "full_campaign")
+        self.assertEqual(graph["component_count"], 2)
+        self.assertEqual(graph["recording_group_count"], 6)
+        self.assertEqual(graph["retained_component_count"], 1)
+        self.assertEqual(graph["retained_recording_group_count"], 4)
+        self.assertEqual(graph["retained_case_indices"], [2, 0])
+        self.assertEqual(graph["retained_case_component_ids"], ["component-00000"] * 2)
+        self.assertEqual(graph["case_component_ids"], ["component-00000"] * 3 + ["component-00001"])
+        self.assertEqual(graph["components"][0], {"id": "component-00000", "groups": ["a", "b", "c", "d"],
+                                                  "case_indices": [0, 1, 2]})
+        clip = self.compare([8., 2.], [[1., 1.]] * 2, pairing_unit="clip", **options)
+        self.assertEqual(clip["pairs"], {"a": [8., 2.], "b": [1., 1.]})
+        self.assertIsNone(clip["bounds"])
+        self.assertEqual(clip["bounds_unavailable_reason"], "shared_base_or_source_groups_in_clip_mode")
+
+    def test_subset_indices_validate_and_explicit_full_selection_matches_default(self):
+        for indices in ([], [0, 0], [0, 2], [-1, 0], [True, 1], [0., 1], "01", {0, 1}):
+            with self.subTest(indices=indices), self.assertRaises(effects.EffectError):
+                self.compare([2., 4.], [[1.], [1.]], case_indices=indices)
+        with self.assertRaises(effects.EffectError):
+            self.compare([2., 4.], [[1.], [1.]], case_indices=[0])
+        default = self.compare([2., 4.], [[1.], [1.]])
+        explicit = self.compare([2., 4.], [[1.], [1.]], case_indices=[0, 1])
+        self.assertEqual(default, explicit)
+
+    def test_flooring_aa_and_component_weighting_follow_known_arithmetic(self):
+        primary = [.02, .4] * 10
+        random = [[0., .4], [.3, 0.]] * 10
+        sources = [f"donor-{i:03d}" for i in range(10) for _ in range(2)]
+        result = self.compare(primary, random, source_groups=sources, effect_floor=.1)
+        np.testing.assert_allclose(result["pairs"]["a"], [.25] * 10, atol=1e-15)
+        np.testing.assert_allclose(result["pairs"]["b"], [.225] * 10, atol=1e-15)
+        self.assertAlmostEqual(result["bounds"]["lower_bound"], 10 / 9, places=14)
+        self.assertAlmostEqual(result["aa"]["bounds"]["lower_bound"], .8, places=14)
+        self.assertEqual(result["floor_counts"], {"primary": 10, "random_by_arm": [10, 10], "random_total": 20})
+        self.assertEqual(result["ranks"]["midrank"], [2., 3.] * 10)
+        # Repeating the first component's two cases gives that component no
+        # extra inference weight and cannot create more than ten units.
+        indices = [0, 1] * 20 + list(range(2, 20))
+        repeated = self.compare(
+            [primary[index] for index in indices], [random[index] for index in indices],
+            base_groups=[f"base-{index:03d}" for index in indices],
+            source_groups=[sources[index] for index in indices], effect_floor=.1,
+        )
+        self.assertEqual(repeated["bounds"]["n"], 10)
+        self.assertEqual(repeated["pairing"]["unit_sizes"][0], 40)
+        self.assertAlmostEqual(repeated["bounds"]["lower_bound"], result["bounds"]["lower_bound"], places=13)
+
+    def test_endpoint_shapes_names_counts_and_numeric_bounds_refuse(self):
+        for base, source in (
+            ([], []), (["a"], []), ("a", ["b"]), (["a"], "b"),
+            ([""], ["b"]), (["a"], ["b" * 129]), ([True], ["b"]), (["a"], [None]),
+        ):
+            with self.subTest(base=base, source=source):
+                with self.assertRaises(effects.EffectError):
+                    effects.interchange_group_components(base, source)
+        with self.assertRaises(effects.EffectError):
+            self.compare([1., 2.], [[1.], [1.]], base_groups=["a"], source_groups=["b"])
+        with self.assertRaises(effects.EffectError):
+            self.compare([1.], [[float("nan")]])
+        with self.assertRaises(effects.EffectError):
+            self.compare([1.], [[1.]], pairing_unit="pair")
+        with patch.object(effects, "MAX_SAMPLES", 2):
+            with self.assertRaises(effects.EffectError):
+                effects.interchange_group_components(["a"] * 3, ["b"] * 3)
+        with patch.object(effects, "MAX_ARRAY_BYTES", 8):
+            with self.assertRaises(effects.EffectError):
+                self.compare([1., 2.], [[1.], [1.]])
+
+
 if __name__ == "__main__":
     unittest.main()

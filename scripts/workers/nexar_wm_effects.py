@@ -352,3 +352,121 @@ def compare_effects(
         },
         "group_independence_attested": False,
     }
+
+
+def interchange_group_components(base_groups, source_groups):
+    """Group pairs connected by any declared base or donor recording.
+
+    Group names have one namespace across both roles. A donor reused by several
+    bases, a base reused by several donors, and a chain of role-swapped groups
+    therefore form one inference component. Union by size and path compression
+    avoid a quadratic pair-overlap matrix. Canonical component identifiers are
+    ordered by their smallest member name, independent of case order.
+
+    This describes declared sharing; distinct components are not an attestation
+    of independent recordings. Callers filtering cases can retain the original
+    ``case_component_ids`` instead of recomputing a smaller dependency graph.
+    """
+    if (not isinstance(base_groups, (list, tuple))
+            or not isinstance(source_groups, (list, tuple))
+            or not 1 <= len(base_groups) <= MAX_SAMPLES
+            or len(base_groups) != len(source_groups)):
+        raise EffectError("interchange requires equally sized bounded base and source group lists")
+    if any(not isinstance(group, str) or not 1 <= len(group) <= 128
+           for groups in (base_groups, source_groups) for group in groups):
+        raise EffectError("interchange requires one bounded group identifier per endpoint")
+    parents, sizes = {}, {}
+
+    def root(group):
+        while parents[group] != group:
+            parents[group] = parents[parents[group]]
+            group = parents[group]
+        return group
+
+    for base, source in zip(base_groups, source_groups, strict=True):
+        for group in (base, source):
+            if group not in parents:
+                parents[group], sizes[group] = group, 1
+        left, right = root(base), root(source)
+        if left != right:
+            if sizes[left] < sizes[right]:
+                left, right = right, left
+            parents[right] = left
+            sizes[left] += sizes[right]
+    members = {}
+    for group in sorted(parents):
+        members.setdefault(root(group), []).append(group)
+    ordered = sorted(members.values(), key=lambda groups: groups[0])
+    components, group_components = [], {}
+    for index, groups in enumerate(ordered):
+        name = f"component-{index:05d}"
+        components.append({"id": name, "groups": groups, "case_indices": []})
+        for group in groups:
+            group_components[group] = index
+    case_components = []
+    for index, base in enumerate(base_groups):
+        component = components[group_components[base]]
+        component["case_indices"].append(index)
+        case_components.append(component["id"])
+    return {
+        "basis": "connected_components_of_declared_base_and_source_groups",
+        "case_component_ids": case_components, "components": components,
+        "component_count": len(components), "recording_group_count": len(parents),
+    }
+
+
+def compare_interchange_effects(
+    primary_effects, random_effects, *, effect_floor, base_groups, source_groups,
+    pairing_unit="group", aa_arm=0, case_indices=None,
+):
+    """Compare interchange effects without counting reused donors independently.
+
+    The arithmetic and fixed-random-arm A/A comparison match ``compare_effects``.
+    Group mode averages floored effects within each connected component and
+    gives every component one weight. Clip mode returns descriptive case rows
+    but withholds bounds whenever any component contains multiple cases.
+
+    ``base_groups`` and ``source_groups`` always describe the full campaign.
+    When supplied, ``case_indices`` selects the numeric rows in that order and
+    must contain unique original indices. Components are formed before this
+    selection, so dropping a bridging case cannot create independent units.
+    """
+    primary = _array(primary_effects, "primary effects", max_rank=1)
+    components = interchange_group_components(base_groups, source_groups)
+    count = len(components["case_component_ids"])
+    if case_indices is None:
+        retained = list(range(count))
+    else:
+        if (not isinstance(case_indices, (list, tuple)) or not 1 <= len(case_indices) <= count
+                or any(type(index) is not int or not 0 <= index < count for index in case_indices)
+                or len(set(case_indices)) != len(case_indices)):
+            raise EffectError("interchange case indices must be unique bounded integers")
+        retained = list(case_indices)
+    if len(retained) != primary.size:
+        raise EffectError("interchange group endpoints and effect rows disagree")
+    retained_components = [components["case_component_ids"][index] for index in retained]
+    retained_groups = {groups[index] for groups in (base_groups, source_groups) for index in retained}
+    result = compare_effects(
+        primary, random_effects, effect_floor=effect_floor,
+        group_ids=retained_components, pairing_unit=pairing_unit, aa_arm=aa_arm,
+    )
+    result["method"] = "interchange"
+    result["interchange_pairing"] = {
+        **components, "base_groups": list(base_groups), "source_groups": list(source_groups),
+        "component_scope": "full_campaign", "retained_case_indices": retained,
+        "retained_case_component_ids": retained_components,
+        "retained_component_count": len(set(retained_components)),
+        "retained_recording_group_count": len(retained_groups),
+    }
+    result["pairing"].update(
+        component_count=len(set(retained_components)),
+        recording_group_count=len(retained_groups),
+    )
+    if pairing_unit == "group":
+        result["pairing"]["unit"] = "declared_group_component"
+        result["pairing"]["estimand"] = "geometric_mean_component_effect_ratio"
+    if result["bounds_unavailable_reason"] == "repeated_groups_in_clip_mode":
+        result["bounds_unavailable_reason"] = "shared_base_or_source_groups_in_clip_mode"
+        if result["aa"] is not None:
+            result["aa"]["bounds_unavailable_reason"] = result["bounds_unavailable_reason"]
+    return result

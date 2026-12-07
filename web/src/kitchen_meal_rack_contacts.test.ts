@@ -370,3 +370,43 @@ test("the dry-pasta tray is fully in bounds and balanced on the outer grate in a
     ),
   ).toBeGreaterThan(0.06);
 });
+
+test("the original griddle supports the entire soup hotel while both grocery trays stay on the range", async () => {
+  const batch = new KitchenMealService(stations, lab, "human"), props = await newProps();
+  batch.lots.base.at = batch.lots.beans.at = "soup";
+  props.update(batch);
+  const vessels = props.physical(batch), hotel = vessels.find((p) => p.id === "soup-pan")!.mesh;
+  const room = await model("assets/commissary_catering_3200.glb");
+  room.updateMatrixWorld(true);
+  // Include a few millimetres beyond the measured 325 × 265 mm flange.
+  for (const dx of [-0.166, -0.083, 0, 0.083, 0.166]) {
+    for (const dz of [-0.139, -0.07, 0, 0.07, 0.139]) {
+      const floor = hotel.localToWorld(new Vector3(dx, 0, dz));
+      const hit = new Raycaster(floor.clone().add(new Vector3(0, 0.022, 0)), new Vector3(0, -1, 0), 0, 0.027)
+        .intersectObject(room, true)[0];
+      expect(hit?.object.name).toBe("asset_nsf_griddle_48_mesh_1");
+      expect(hit!.point.y).toBeCloseTo(floor.y, 6);
+    }
+  }
+  const panShapes = visibleSolids(hotel), pose = kitchenLocalPoseFromThreeMatrix(hotel.matrixWorld);
+  const ladleStand = vessels.find((p) => p.id === "deep-stockpot-ladle-rest")!.mesh;
+  const standOrigin = ladleStand.getWorldPosition(new Vector3());
+  const standHit =
+    new Raycaster(standOrigin.clone().add(new Vector3(0, .024, 0)), new Vector3(0, -1, 0), 0, .033)
+      .intersectObject(room, true)[0];
+  expect(standHit?.object.name).toBe("asset_nsf_griddle_48_mesh_1");
+  expect(standHit!.point.y).toBeCloseTo(standOrigin.y, 5);
+  for (const id of ["base", "beans", "stockpot-soup"]) {
+    const body = vessels.find((p) => p.id === id)!.mesh;
+    expect(clearance(panShapes, pose, visibleSolids(body), kitchenLocalPoseFromThreeMatrix(body.matrixWorld)))
+      .toBeGreaterThan(0.05);
+  }
+  const food = hotel.getObjectByName("soup-serving-surface")!, level = () => food.position.y + 0.0005;
+  expect(food.visible).toBe(false);
+  batch.lots["soup-pan"].kg = 3;
+  props.update(batch);
+  expect(level()).toBeCloseTo(0.003 + 0.003 / (0.289 * 0.229), 6);
+  batch.lots["soup-pan"].kg = 6;
+  props.update(batch);
+  expect(level()).toBeCloseTo(0.003 + 0.006 / (0.289 * 0.229), 6);
+});

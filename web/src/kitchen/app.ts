@@ -17,7 +17,7 @@ import {
   type WmStepInput,
 } from './lie_fleet';
 import {FpvWorldModel, type WmPrediction} from './badas_edge';
-import {CLIP_FRAMES, FRAME_PERIOD_S, CrewCameras, WeightedCamera, type AppliedPrediction, type CrewCamera, type WorkerMode} from './weighted_camera';
+import {CLIP_FRAMES, FRAME_PERIOD_S, MAX_CONTROL_LAG_FRAMES, CrewCameras, WeightedCamera, type AppliedPrediction, type CrewCamera, type WorkerMode} from './weighted_camera';
 import {batchStaticMeshes} from './static_meshes';
 import {fixtureMaterialSetup} from './fixture_materials';
 import {createMealWorkcell, type MealWorkcell} from './meal_workcell';
@@ -351,6 +351,12 @@ function physicsBackend(): string | null {
   return 'engine_backend' in state && typeof state.engine_backend === 'string' ? state.engine_backend : null;
 }
 
+function serviceCameraHold() {
+  if (!externalWsUrl || !meal?.running || !controller?.robots.length) return null;
+  if (!workerMode || socket?.readyState !== WebSocket.OPEN) return 'connection';
+  return (rosterWorker ? crewCameras.inferenceBacklogFull : opticalStream.inferenceBacklogFull) ? 'inference' : null;
+}
+
 function getStats() {
   return {
     sceneId: kitchen?.manifest?.scene_id ?? null,
@@ -380,6 +386,7 @@ function getStats() {
     stateTransport,
     stateLive: Boolean(controller && view && !failure),
     wmMode: externalWsUrl ? workerMode ?? 'disconnected' : 'browser-edge',
+    serviceCameraHold: serviceCameraHold(),
     wmSource: wm?.model_source ?? null,
     wmWindowFill: externalWsUrl ? opticalStream.windowFill : wm?.window_fill ?? 0,
     wmLatentNorm: wm?.latent_norm ?? 0,
@@ -970,9 +977,12 @@ function updateHud(now: number) {
   const live = Boolean(controller && view && !failure);
   const robot = state.robots.find((entry) => entry.id === focal);
   const wmFresh = now - fpvSentAt < 1600 && fpvRobot === focal;
-  $('connection').dataset.live = String(live);
+  const cameraHold = serviceCameraHold();
+  $('connection').dataset.live = String(live && !cameraHold);
   const awaitingModel = Boolean(workerMode && opticalStream.waiting);
-  text('connection-text', live ? (simPaused ? 'Paused' : 'Live · SE(3)') : 'Awaiting simulation');
+  text('connection-text', !live ? 'Awaiting simulation' : cameraHold === 'connection' ? 'Shift held · reconnecting camera worker' :
+    cameraHold === 'inference' ? 'Shift held · awaiting prediction' :
+    simPaused ? 'Paused' : 'Live · SE(3)');
   if (view && fps > 0) {
     text('renderer-badge', `${view.label} · ${fps.toFixed(0)} fps · ${simRate.toFixed(2)}× clock`);
   }
@@ -1555,12 +1565,13 @@ async function renderFrame(now: number) {
       }
       needsResize = false;
     }
-    let simDt = simPaused && !stepOnce ? 0 : (stepOnce ? 1 / 30 : dt * timeScale);
+    const cameraHold = serviceCameraHold();
+    let simDt = cameraHold || simPaused && !stepOnce ? 0 : (stepOnce ? 1 / 30 : dt * timeScale);
     let fixedSteps: number | undefined;
     if (meal?.running && !(focal && workerMode)) {
       // Match the production mechanics replay across 60 Hz monitors, variable refresh
       // and slow draws. The optical worker has a separate exact 8 Hz capture boundary.
-      if (simPaused) serviceRemainderS = 0;
+      if (simPaused || cameraHold) serviceRemainderS = 0;
       serviceRemainderS += simDt;
       fixedSteps = Math.floor((serviceRemainderS + 1e-9) * 30);
       simDt = fixedSteps / 30;
@@ -1581,7 +1592,8 @@ async function renderFrame(now: number) {
       const input = command(rosterWorker ? null : wm);
       const crewInputs = new Map<string, WmStepInput>();
       for (const [id, {camera}] of crewCameras.streams) {
-        if (camera.latest && camera.sent - camera.latest.frame_seq <= 2 * CLIP_FRAMES) {
+        if (camera.latest && camera.latest.frame_seq > camera.lastInterrupted &&
+            camera.sent - camera.latest.frame_seq <= MAX_CONTROL_LAG_FRAMES) {
           crewInputs.set(id, command(camera.latest));
         }
       }
@@ -1629,7 +1641,7 @@ async function renderFrame(now: number) {
       : now >= nextFpv;
     if (rosterWorker && workerMode && controller && !fpvReadPending && sampleDue) {
       await captureCrew(controller.sim_time_s);
-    } else if (!rosterWorker && !fpvReadPending && sampleDue && cadFleet?.visuals.has(focal)) {
+    } else if (!cameraHold && !rosterWorker && !fpvReadPending && sampleDue && cadFleet?.visuals.has(focal)) {
       nextFpv = now + FPV_INTERVAL_MS;
       await captureOnboard(focal);
       // The weighted clock cannot advance until this exact sensor sample is published.
@@ -1811,6 +1823,7 @@ async function start() {
   kitchen.scene.add(cadFleet.group);
   if (serviceContacts) {
     meal = await createMealWorkcell({scene:kitchen.scene, manifest:kitchen.manifest, contacts:serviceContacts, controller, cadFleet,
+      clockHeld:()=>serviceCameraHold() !== null,
       onShowPass:dock=>showStation(dock,true), onShowStation:showStation,
       onRosterChange:()=>{
         serviceRemainderS=0;

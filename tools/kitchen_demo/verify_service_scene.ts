@@ -13,12 +13,17 @@ const { values } = parseArgs({
     timeout: { type: "string", default: "120" },
     screenshot: { type: "string" },
     video: { type: "string" },
+    station: { type: "string" },
+    follow: { type: "string" },
+    "video-from": { type: "string" },
     pours: { type: "string", default: "0" },
     job: { type: "string" },
     renderer: { type: "string", default: "webgl2" },
     mode: { type: "string", default: "hybrid" },
     opening: { type: "string", default: "storage" },
     complete: { type: "boolean", default: false },
+    checkpoint: { type: "boolean", default: false },
+    reconnect: { type: "boolean", default: false },
     speed: { type: "string", default: "1" },
   },
 });
@@ -31,6 +36,14 @@ assert(values.opening === "storage" || values.opening === "pass");
 assert(values.mode === "hybrid" || values.mode === "human");
 assert(values.speed === "1" || values.speed === "2");
 assert(Number.isInteger(pours) && pours >= 0 && pours <= 75);
+assert(!(values.follow && values.station), "Choose a robot or a station for the camera");
+if (values.reconnect) assert(values.url && values.mode === "hybrid", "Reconnect needs a live robot crew");
+if (values.checkpoint) {
+  assert(
+    values.url && values.mode === "hybrid",
+    "A checkpoint shift needs the local model launcher and robot crew",
+  );
+}
 if (!values.url) {
   assert(await Bun.file(resolve(site, "kitchen/index.html")).exists(), "Build the kitchen site first");
 }
@@ -62,7 +75,44 @@ try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors: string[] = [];
   page.on("pageerror", (e: Error) => errors.push(e.message));
-  const stats = () => page.evaluate(() => (window as any).__KITCHEN_DEMO__?.getStats());
+  if (values.reconnect) {
+    await page.addInitScript(() => {
+      let connected: WebSocket | undefined, blocked = false;
+      // Close Chrome's actual model socket. Images and predictions still use the native network implementation.
+      window.WebSocket = new Proxy(WebSocket, {
+        construct(WebSocketClass, args: [url: string | URL, protocols?: string | string[]]) {
+          const socket = new WebSocketClass(...args);
+          if (new URL(socket.url).pathname === "/ws") {
+            connected = socket;
+            if (blocked) socket.addEventListener("open", () => socket.close(1000), { once: true });
+          }
+          return socket;
+        },
+      });
+      (window as any).__holdKitchenCamera = (hold: boolean) => {
+        blocked = hold;
+        if (hold) connected?.close(1000, "Kitchen camera recovery check");
+      };
+    });
+  }
+  const stats = () =>
+    page.evaluate((checkpoint: boolean) => {
+      const kitchen = (window as any).__KITCHEN_DEMO__, frame = kitchen?.getStats();
+      if (!frame || !checkpoint) return frame;
+      frame.controls = kitchen.getLatestState().robots.map((r: any) => ({
+        id: r.id,
+        x: r.pose_blender_m.x,
+        y: r.pose_blender_m.y,
+        fusion: r.wm_fusion,
+        nominalYaw: r.raw_subgoal_blender_m.yaw,
+        targetYaw: r.desired_pose_blender_m.yaw,
+        motorPowerW: r.mechanics.actuators.reduce(
+          (sum: number, motor: { power_w: number }) => sum + Math.abs(motor.power_w),
+          0,
+        ),
+      }));
+      return frame;
+    }, Boolean(values.checkpoint));
   await page.goto(url.href);
   await page.waitForFunction(
     () => {
@@ -78,6 +128,62 @@ try {
   assert.equal(first.physicsBackend, "rust-wasm-delassus-frob-lie");
   assert.equal(first.meal.people.length, 2);
   assert(first.meal.people.every((p: any) => p.volumes === 15));
+  if (values.reconnect) {
+    const freshCrew = (generation: number) => {
+      const state = (window as any).__KITCHEN_DEMO__.getStats();
+      return state.crewCameras.length === 3 &&
+        state.crewCameras.every((c: any) =>
+          c.generation > generation && c.applied?.tick === c.applied?.received_tick + 1
+        );
+    };
+    const waitForCrew = async (generation: number) => {
+      try {
+        await page.waitForFunction(freshCrew, generation, { timeout: 120_000 });
+      } catch (error) {
+        const s = await stats();
+        console.error(
+          "Waiting for crew generation above",
+          generation,
+          s.wmMode,
+          s.tick,
+          s.crewCameras,
+          await page.locator("#world-model").textContent(),
+        );
+        throw error;
+      }
+    };
+    await waitForCrew(0);
+    const generation = Math.max(...(await stats()).crewCameras.map((c: any) => c.generation));
+    await page.evaluate(() => (window as any).__holdKitchenCamera(true));
+    await page.waitForFunction(() => {
+      const s = (window as any).__KITCHEN_DEMO__.getStats();
+      return s.serviceCameraHold === "connection" && !s.crewCameras.length;
+    });
+    const held = await stats();
+    await page.evaluate(() =>
+      new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())))
+    );
+    const still = await stats();
+    assert.equal(still.tick, held.tick);
+    assert.equal(still.meal.elapsedS, held.meal.elapsedS);
+    assert.deepEqual(still.meal.people, held.meal.people);
+    assert.equal(await page.locator("#meal-heat").isDisabled(), true);
+    console.log(JSON.stringify({ cameraHeld: { tick: held.tick, mealSeconds: held.meal.elapsedS } }));
+    await page.evaluate(() => (window as any).__holdKitchenCamera(false));
+    await waitForCrew(generation);
+    const resumed = await stats();
+    assert(resumed.tick > held.tick && resumed.meal.elapsedS > held.meal.elapsedS);
+    console.log(
+      JSON.stringify({
+        reconnected: {
+          heldTick: held.tick,
+          resumedTick: resumed.tick,
+          heldMealSeconds: held.meal.elapsedS,
+          generations: resumed.crewCameras.map((c: any) => c.generation),
+        },
+      }),
+    );
+  }
   if (values.mode !== "hybrid" || values.opening !== "storage") {
     await page.locator("#meal-crew").selectOption(values.mode);
     await page.locator("#meal-opening").selectOption(values.opening);
@@ -92,16 +198,85 @@ try {
   if (values.opening === "pass") {
     assert.equal(await page.locator("#meal-view").getAttribute("aria-pressed"), "true");
   }
-  if (values.video) {
-    await page.screencast.start({ path: resolve(values.video), size: { width: 1440, height: 900 } });
+  if (values.station) {
+    await page.locator("#meal-station-view").selectOption(values.station);
+    await page.waitForFunction(() => (window as any).__KITCHEN_DEMO__.getStats().viewMode === "station");
+  }
+  if (values.follow) {
+    assert(
+      first.robotIds.includes(values.follow) && values.mode === "hybrid",
+      "Choose a robot on this shift",
+    );
+    await page.locator(`#fleet button.robot[data-robot="${values.follow}"]`).click();
+    await page.locator("#track").click();
+    await page.waitForFunction(() => (window as any).__KITCHEN_DEMO__.getStats().viewMode === "track");
+    assert.equal(await page.locator("#workspace").getAttribute("data-hud-hidden"), "false");
+  }
+  let recording = Boolean(values.video && !values["video-from"]);
+  if (recording) {
+    await page.screencast.start({ path: resolve(values.video!), size: { width: 1440, height: 900 } });
   }
   const poured = (meal: { portions: { soup: number; pasta: number; broccoli: number } }) =>
     meal.portions.soup + meal.portions.pasta + meal.portions.broccoli;
   const start = performance.now();
   let last = await stats(), lastLog = -Infinity;
+  const traces = new Map<
+    string,
+    { x: number; y: number; job?: string; tick: number; firstSeq: number; latestSeq: number }
+  >();
+  const taskMotion = new Map<string, {
+    travelM: number;
+    peakMotorW: number;
+    peakTargetYawChangeRad: number;
+    yawFrame: number;
+  }>();
   while (performance.now() - start < 1000 * timeout) {
     last = await stats();
     assert(!last.error, last.error);
+    if (values.checkpoint) {
+      for (const camera of last.crewCameras) {
+        const robot = last.controls.find((r: { id: string }) => r.id === camera.robot), a = camera.applied;
+        if (
+          !robot?.fusion.used_wm || a?.source !== "badas3-mps" || a.robot_id !== camera.robot ||
+          a.generation !== camera.generation || a.tick !== a.received_tick + 1 ||
+          robot.fusion.frame_seq !== a.frame_seq || !(camera.latentNorm > 0)
+        ) continue;
+        const prev = traces.get(robot.id),
+          job = last.meal.assignments.find((job: { worker: string }) => job.worker === robot.id)?.id;
+        if (prev && prev.tick === last.tick) continue;
+        if (job) {
+          const key = [robot.id, job].join("/");
+          const task = taskMotion.get(key) ??
+            { travelM: 0, peakMotorW: 0, peakTargetYawChangeRad: 0, yawFrame: 0 };
+          if (prev && prev.job === job) task.travelM += Math.hypot(robot.x - prev.x, robot.y - prev.y);
+          task.peakMotorW = Math.max(task.peakMotorW, robot.motorPowerW);
+          // Compare the two poses the Lie controller actually consumed. A precision dock keeps the
+          // authored heading even if the camera requests steering, so it cannot earn this witness.
+          const dyaw = robot.targetYaw - robot.nominalYaw;
+          const turn = Math.atan2(Math.sin(dyaw), Math.cos(dyaw));
+          const requested = 0.42 * Math.max(-0.6, Math.min(0.6, camera.steeringRad));
+          if (Math.abs(turn - requested) < 1e-8 && Math.abs(turn) > task.peakTargetYawChangeRad) {
+            task.peakTargetYawChangeRad = Math.abs(turn);
+            task.yawFrame = a.frame_seq;
+          }
+          taskMotion.set(key, task);
+        }
+        traces.set(robot.id, {
+          x: robot.x,
+          y: robot.y,
+          job,
+          tick: last.tick,
+          firstSeq: prev?.firstSeq ?? a.frame_seq,
+          latestSeq: a.frame_seq,
+        });
+      }
+    }
+    if (
+      values.video && values["video-from"] && !recording && last.meal.completed.includes(values["video-from"])
+    ) {
+      await page.screencast.start({ path: resolve(values.video), size: { width: 1440, height: 900 } });
+      recording = true;
+    }
     if (
       last.meal.elapsedS >= seconds && (!values.job || last.meal.completed.includes(values.job)) &&
       (!values.complete || last.meal.finished) && poured(last.meal) >= pours
@@ -113,6 +288,10 @@ try {
           completed: last.meal.completed,
           portions: last.meal.portions,
           assignments: last.meal.assignments,
+          releases: last.meal.releases,
+          traffic: last.meal.traffic?.agents.map((
+            a: { id: string; state: string; waitFor?: string },
+          ) => [a.id, a.state, a.waitFor]),
           people: last.meal.people,
           contact: last.meal.contacts[0],
           ms: last.meal.contactStats?.ms,
@@ -124,7 +303,7 @@ try {
   }
   const final = await stats();
   if (values.screenshot) await page.screenshot({ path: values.screenshot });
-  if (values.video) await page.screencast.stop();
+  if (recording) await page.screencast.stop();
   console.log(
     JSON.stringify({
       renderer: final.renderer,
@@ -134,13 +313,42 @@ try {
       speed: values.speed,
       simRate: final.simSecondsPerWallSecond,
       meal: final.meal,
+      ...(values.checkpoint
+        ? {
+          cameraControls: Object.fromEntries(traces),
+          cameraDrivenJobs: Object.fromEntries(taskMotion),
+          cameras: final.crewCameras,
+        }
+        : {}),
       errors,
     }),
   );
+  if (values.video) assert(recording, "The requested recording milestone was never reached");
   assert.deepEqual(errors, []);
   assert.equal(final.meal.mode, values.mode);
   assert.equal(final.meal.startAt, values.opening);
   assert.equal(final.robotCount, values.mode === "human" ? 0 : 3);
+  if (values.checkpoint) {
+    assert.equal(final.wmMode, "nexar-hf");
+    if (values.renderer === "webgpu") assert.equal(final.rendererBackend, "WebGPU");
+    for (const robot of final.robotIds) {
+      const trace = traces.get(robot);
+      assert(
+        trace && trace.latestSeq > trace.firstSeq,
+        robot + " needs two distinct checkpoint outputs applied by its own controller",
+      );
+    }
+    const handlers = final.meal.history.filter((step: { id: string }) =>
+      !values.job || values.job === step.id
+    );
+    assert(
+      handlers.some((step: { worker: string; id: string }) => {
+        const task = taskMotion.get([step.worker, step.id].join("/"));
+        return task && task.travelM > 0.25 && task.peakMotorW > 0 && task.peakTargetYawChangeRad > 1e-8;
+      }),
+      "A robot must finish the requested job with measured travel, motor power and a camera-induced change in target heading",
+    );
+  }
   assert(final.meal.elapsedS >= seconds, "The service clock stalled");
   assert(
     final.meal.contactStats?.staticSolids > 1000 && final.meal.contactStats.bodies >= 30,

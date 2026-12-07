@@ -1,6 +1,7 @@
 import type {WmPrediction} from './badas_edge';
 
 export const CLIP_FRAMES = 16;
+export const MAX_CONTROL_LAG_FRAMES = 2 * CLIP_FRAMES;
 export const FRAME_PERIOD_S = 1 / 8;
 export type WorkerMode = 'nexar-hf' | 'synthetic';
 
@@ -49,6 +50,11 @@ export class WeightedCamera {
   get waiting() {
     const fresh = this.sent - this.lastInterrupted;
     return this.lastInterrupted + fresh - fresh % CLIP_FRAMES > Math.max(this.latest?.frame_seq ?? 0, this.lastInterrupted);
+  }
+
+  get inferenceBacklogFull() {
+    const since = Math.max(this.latest?.frame_seq ?? 0, this.lastInterrupted);
+    return this.sent - since >= MAX_CONTROL_LAG_FRAMES;
   }
 
   get windowFill() {
@@ -180,5 +186,10 @@ export class CrewCameras {
     let next = Infinity;
     for (const stream of this.streams.values()) next = Math.min(next, stream.nextSampleS);
     return next;
+  }
+
+  get inferenceBacklogFull() {
+    for (const {camera} of this.streams.values()) if (camera.inferenceBacklogFull) return true;
+    return false;
   }
 }

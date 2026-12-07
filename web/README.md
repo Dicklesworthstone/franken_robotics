@@ -26,7 +26,7 @@ bun run --cwd web build
 tools/kitchen_demo/run_demo.sh --web-kitchen --wm-mode nexar-hf --robot optimus
 ```
 
-The launcher opens the kitchen in a browser. Choose a body in **Robot catalog**, click **Add to kitchen**, then use **Inspect** for a close view or **Eye POV** to ride its camera. Clicking another robot switches the input camera and starts a fresh clip. The same selection controls the eye monitor, model display and actuator telemetry.
+The launcher opens the kitchen in a browser. Choose a body in **Robot catalog**, click **Add to kitchen**, then use **Inspect** for a close view or **Eye POV** to ride its camera. Clicking another robot switches the eye monitor, model display and actuator telemetry to the selected body. A newly installed body starts a fresh camera history.
 
 The family-service shift opens with two FrankenSim cooks, Optimus Gen 2, a Unitree G1 and the arm-equipped quadruped. **Menu** selects minestrone alone or minestrone and lemon broccoli for 25 people. **Crew** starts a repeatable mixed or cooks-only shift. Expand **Stations, temperatures and labour** to see assignments, cooking temperatures and elapsed work. **Advance cooking** runs the food clock while the parked crew waits for an unattended process. It stops at the next actionable task.
 
@@ -53,7 +53,7 @@ The worker uses the BADAS 3.0 checkpoint `empiricearth/badas-3.0@3.10.0`. Set `B
 
 The local BADAS worker takes 16 onboard RGB frames at 8 Hz of simulation time from each robot. One checkpoint serves the cameras in turn and keeps each robot’s newest complete clip when inference falls behind. Selecting a robot shows its eye view, six trajectory modes, selected mode probability and 16 groups of pooled channels. **Applied** identifies the input frame and first control tick that used the prediction. Switching views preserves the other robots’ histories and control. The road-trained checkpoint supplies risk and desired speed. The kitchen controller applies speed and contact limits. **Station camera** brings the cooler, cutting board and ranges into close view as the crew moves food through the kitchen.
 
-The renderer badge displays measured frames per second and the ratio of simulated time to wall time. A clock reading of 0.25× means that four seconds at the keyboard advance the kitchen by one second.
+If a camera gets 32 frames ahead of its latest usable prediction, the shift waits for inference. Losing the worker connection also holds the shift, including cooking and crew motion. Each camera starts a fresh clip after reconnection. The renderer badge displays frames per second and the ratio of simulated time to wall time. At 0.25×, four seconds at the keyboard advance the kitchen by one second.
 
 With the launcher running, this check clicks through from the landing page in Chrome, follows two camera clips into the controller, and checks camera switching on the active service fleet.
 
@@ -63,6 +63,14 @@ node tools/kitchen_demo/verify_weighted_camera.mjs --from-catalog --robot optimu
 ```
 
 Add `--peer quad-arm --video kitchen-camera.webm` to record Optimus, switch to the arm-dog, and watch a fresh prediction arrive through the dog's eye view.
+
+To follow the arm-dog delivering soup base from the pantry, use the port printed by the local launcher. Chrome measures each robot’s camera frames and checkpoint outputs, the next control tick, the applied steering change, travel and motor power during the assignment.
+
+```sh
+bun tools/kitchen_demo/verify_service_scene.ts \
+  --url 'http://127.0.0.1:18795/kitchen/?wm_ws=/ws&robot=quad-arm' \
+  --renderer webgpu --checkpoint --job base --follow quad-arm-01 --timeout 550
+```
 
 The original patrol has a controlled physical replay. This command runs the same predictions through two initially identical patrol fleets on the same fixed clock, with the model disabled in one. It measures the first divergent tick and the largest physical position and heading differences. Supply the port printed by the launcher.
 

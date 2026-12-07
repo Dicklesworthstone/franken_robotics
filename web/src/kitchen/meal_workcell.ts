@@ -46,6 +46,7 @@ interface WorkcellOptions {
   controller: CommissaryFleetController;
   cadFleet: KitchenCadFleet;
   onRosterChange?: () => void;
+  clockHeld?: () => boolean;
   onShowPass?: (dock: MealStations["pass"]) => void;
   onShowStation?: (dock: MealStations["pass"]) => void;
 }
@@ -1344,7 +1345,8 @@ export class MealWorkcell {
   }
   private canAdvanceHeat() {
     return Boolean(
-      this.batch && !this.batch.finished && !this.batch.assignments.size &&
+      this.batch && !this.options.clockHeld?.() && !this.batch.finished && !this.batch.assignments.size &&
+        !this.releasing.size &&
         this.people.every((f) => f.speed_m_s < 0.02) &&
         this.options.controller.robots.every((r) => Math.hypot(...r.linear_vel_mps) < 0.02),
     );

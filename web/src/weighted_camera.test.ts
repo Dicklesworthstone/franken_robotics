@@ -1,5 +1,5 @@
 import {expect, test} from 'bun:test';
-import {CrewCameras, WeightedCamera} from './kitchen/weighted_camera';
+import {CLIP_FRAMES, MAX_CONTROL_LAG_FRAMES, CrewCameras, WeightedCamera} from './kitchen/weighted_camera';
 
 function clip(camera: WeightedCamera, robot: string) {
   const focus = camera.focus(robot);
@@ -87,4 +87,27 @@ test('independent camera windows survive selection and reject output after a bod
   expect(fleet.accept(packet(1), 'nexar-hf', 14)).toBeNull();
   const returned = fleet.roster(ids, 16)!;
   expect(returned[1]!.generation).toBeGreaterThan(rows[1]!.generation);
+});
+
+test('the slowest camera bounds the crew clock and can resume after a result, clip restart or removal', () => {
+  const fleet = new CrewCameras(), ids = ['optimus-01', 'quad-arm-01'];
+  const rows = fleet.roster(ids, 0)!;
+  const fast = fleet.streams.get(ids[0]!)!.camera, slow = fleet.streams.get(ids[1]!)!.camera;
+  const result = clip(new WeightedCamera(), ids[1]!);
+  for (let f = 0; f < MAX_CONTROL_LAG_FRAMES - 1; f++) slow.frame('rgb');
+  expect(fleet.inferenceBacklogFull).toBe(false);
+  slow.frame('rgb');
+  expect(fleet.inferenceBacklogFull).toBe(true);
+  expect(fast.inferenceBacklogFull).toBe(false);
+  expect(fleet.accept({...result, ...rows[1], type:'crew_prediction', prediction:{...result.prediction,
+    window_first_seq:1, window_start_s:0, clip_blake3:'b'.repeat(64)}}, 'nexar-hf', 128)?.frame_seq).toBe(CLIP_FRAMES);
+  expect(fleet.inferenceBacklogFull).toBe(false);
+  for (let f = 0; f < CLIP_FRAMES; f++) slow.frame('rgb');
+  expect(fleet.inferenceBacklogFull).toBe(true);
+  slow.lastInterrupted = slow.sent;
+  expect(fleet.inferenceBacklogFull).toBe(false);
+  for (let f = 0; f < MAX_CONTROL_LAG_FRAMES; f++) slow.frame('rgb');
+  expect(fleet.inferenceBacklogFull).toBe(true);
+  fleet.roster([ids[0]!], 12);
+  expect(fleet.inferenceBacklogFull).toBe(false);
 });

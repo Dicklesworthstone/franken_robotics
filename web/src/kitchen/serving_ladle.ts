@@ -117,13 +117,24 @@ export class ServingLadle {
   get immersedKg() { return this.captured; }
   get fullAtThisPose() { return this.captured > 0 && this.captured + 1e-6 >= this.possible; }
 
-  /** Roll the cup on entry as the hotel gets shallower. Its lowest steel stays 2 mm
-   * above the surveyed floor, so the low corner of the rim must reach the broth. */
-  scoopRoll(yaw: number, pitch: number, floor: number, level: number, requestedKg: number) {
-    const origin = new Vector3(), hand: RigidPose = { p: [0, 0, 0], q: [0, 0, 0, 1] };
+  /** Seat the lowest point of the pressed cup 2 mm above the delivered hotel's actual floor. */
+  scoopRim(at: Vector3, rotation: Quaternion) {
+    const { source, pan } = this.kitchen(0);
+    const { lip, hx, hz, capacityKg } = pan.mouth;
+    const floor = source.localToWorld(lip.clone().addScaledVector(up, -0.004 - capacityKg / (4 * hx * hz * density)));
+    const normal = up.clone().transformDirection(source.matrixWorld);
+    const pose = orientedPose({ p: [0, 0, 0], q: [0, 0, 0, 1] }, rotation);
+    const low = this.tool.lowestPointFromRim(pose, new Vector3(), normal);
+    const gap = low.add(at).sub(floor).dot(normal);
+    return at.clone().addScaledVector(normal, 0.002 - gap);
+  }
+
+  /** Roll the cup until its low rim enters the broth at the accepted pan angle. */
+  scoopRoll(yaw: number, pitch: number, at: Vector3, level: number, requestedKg: number) {
+    const origin = new Vector3();
     const feasible = (roll: number) => {
       const rotation = servingOrientation(yaw, pitch, roll);
-      const rimHeight = floor + 0.002 + this.tool.depthBelowRim(orientedPose(hand, rotation));
+      const rimHeight = this.scoopRim(at, rotation).y;
       const cupAtAngle = cup.measure(origin, rotation);
       return level - rimHeight - cupAtAngle.edge.y >= 0.003 && cupAtAngle.kg <= requestedKg;
     };

@@ -5,7 +5,8 @@ import { MealProps } from "./kitchen/meal_props";
 import { KitchenMealService, mealStations } from "./kitchen/meal_service";
 import { measureKitchenLab } from "./kitchen/meal_thermal";
 import { flatHotelSeat, ServingPan } from "./kitchen/serving_pan";
-import type { RigidPose } from "./kitchen/spatial_contacts";
+import { servingOrientation } from "./kitchen/serving_ladle";
+import type { RigidPose, SolidShape } from "./kitchen/spatial_contacts";
 import * as wasm from "../static/kitchen/thermal/fs_kitchen_engine.js";
 
 const assets = new URL("../static/kitchen/", import.meta.url);
@@ -16,6 +17,31 @@ wasm.initSync({ module: await file("thermal/fs_kitchen_engine_bg.wasm").arrayBuf
 const lab = measureKitchenLab(wasm);
 const load = () => MealProps.load(stations, async id => (await new GLTFLoader().parseAsync(
   await file("meal/" + id + ".glb").arrayBuffer(), "")).scene);
+
+test("the metered ladle clears the actual steel floor at either inclination of a hand-delivered hotel", async () => {
+  const props = await load(), batch = new KitchenMealService(stations, lab, "human", "minestrone", "pass");
+  props.update(batch);
+  const hotel = props.cargo.get("soup-pan")!, ladle = props.physical(batch).find(p => p.id === "service-ladle")!.mesh;
+  const socket = ladle.getObjectByName("pour_target")!, steel = ladle.userData.contactShapes as SolidShape[];
+  for (const inclination of [0, 0.037, -0.09]) {
+    hotel.quaternion.setFromAxisAngle(new Vector3(0.57, 0, 0.82).normalize(), inclination);
+    const site = hotel.localToWorld(new Vector3(0.045, 0.032, -0.018));
+    for (const roll of [0.12, 0.70, 1.18]) {
+      const rotation = servingOrientation(1.57, 0.54, roll);
+      const command = props.tools.soup.scoopRim(site, rotation);
+      ladle.quaternion.copy(rotation);
+      ladle.position.add(command.clone().sub(socket.getWorldPosition(new Vector3())));
+      let least = Infinity;
+      for (const shape of steel) if (shape.kind === "hull") {
+        for (const [x, y, z] of shape.points) {
+          const local = hotel.worldToLocal(ladle.localToWorld(new Vector3(x, z, -y)));
+          least = Math.min(least, local.y - 0.003);
+        }
+      }
+      expect(least).toBeCloseTo(0.002, 5);
+    }
+  }
+});
 
 test("the empty soup hotel's whole footprint lands on the flat steel at the aisle-side delivery tolerance", async () => {
   const props = await load();

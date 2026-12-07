@@ -133,10 +133,10 @@ export class MealToolsWork {
           // The immersed edge can sit well below the visible surface. Size the wrist
           // clearance from the actual low steel, including the roll that meters the cup.
           for(let i=0;i<4;i++){
-            h.scoopRoll=this.soup.scoopRoll(frame.root.yaw,pitch,pan.floor,pan.surface??pan.floor,Math.max(0,stillNeeded));
+            h.scoopRoll=this.soup.scoopRoll(frame.root.yaw,pitch,work,pan.surface??pan.floor,Math.max(0,stillNeeded));
             const rotation=servingOrientation(frame.root.yaw,pitch,h.scoopRoll);
-            const rimY=pan.floor+0.002+s.tool.depthBelowRim(orientedPose(pose,rotation));
-            const grip=s.tool.pinchForWorkPoint(new Vector3(0,rimY,0),orientedPose(pose,rotation),new Vector3(),"pour_target");
+            const rim=this.soup.scoopRim(work,rotation);
+            const grip=s.tool.pinchForWorkPoint(rim,orientedPose(pose,rotation),new Vector3(),"pour_target");
             const shortfall=pan.rim+0.115-grip.y;
             if(shortfall<=0.0001||pitch>=0.70||i===3)break;
             pitch=Math.min(0.70,pitch+shortfall/0.22);
@@ -150,7 +150,7 @@ export class MealToolsWork {
         // for the contact solver's 1.5 mm skin and the real metal depth at the chosen angle.
         const low=s.tool.lowestPointFromRim(pose,new Vector3());
         if(h.component==="broccoli")work.sub(low).y+=0.0015;
-        else if(h.component==="soup")work.y=pan.floor-low.y+0.002;
+        else if(h.component==="soup")work.copy(this.soup.scoopRim(work,servingOrientation(frame.root.yaw,h.scoopPitch!,h.scoopRoll)));
         else work.y=Math.max(work.y,pan.floor-low.y+0.002);
         h.sourceRim=work.clone();
       }

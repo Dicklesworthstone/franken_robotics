@@ -159,9 +159,9 @@ export class MealUtensil {
     const rim=this.socket("pour_target").position,length=Math.hypot(rim.y,rim.z);
     return clamp(Math.asin(clamp(rise/length,-1,1))-Math.atan2(-rim.y,rim.z),0.37,0.70);
   }
-  /** World offset from the pouring socket to the lowest actual metal at this orientation. */
-  lowestPointFromRim(pose:RigidPose,out:Vector3){
-    const rotation=asThreeRotation(pose),vertical=up.clone().applyQuaternion(rotation.clone().invert());
+  /** World offset from the pouring socket to the metal nearest a supporting plane. */
+  lowestPointFromRim(pose:RigidPose,out:Vector3,normal=up){
+    const rotation=asThreeRotation(pose),vertical=normal.clone().applyQuaternion(rotation.clone().invert());
     let lowest=Infinity,count=0;
     for(const s of this.exterior)if(s.kind==="hull")for(const [x,y,z] of s.points){
       const h=x*vertical.x+z*vertical.y-y*vertical.z;

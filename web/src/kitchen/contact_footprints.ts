@@ -1,0 +1,108 @@
+import { Euler, Matrix4, Quaternion, Vector3 } from "three";
+import { makers, type Body } from "../figures/bodies";
+import { ownPlace, placed } from "../figures/envelope";
+import { solid } from "../figures/three-kit";
+
+// Each sampled direction defines an outward support plane in the body's forward/left frame.
+const directions = Array.from({ length: 24 }, (_, i) => {
+  const angle = i * 2 * Math.PI / 24;
+  return [Math.cos(angle), Math.sin(angle)] as const;
+});
+const skin = 0.003;
+const xAxis = new Vector3(1, 0, 0), yAxis = new Vector3(0, 1, 0), zAxis = new Vector3(0, 0, 1);
+const unit = new Vector3(1, 1, 1);
+
+interface ContactPose {
+  time: number; phase: number; speed: number; roll: number; pitch: number;
+  yawRate: number; gazeYaw: number; gazePitch: number; bumperForce: number;
+}
+
+function projectedRig(body: Body) {
+  const bounds = new Map<string, { center: Vector3; half: Vector3 }>();
+  const partsByLink = body.links.map((link) => link.parts.filter((part) => !part.coarse).map((part) => {
+    const key = part.s + ":" + part.d.join(",");
+    let box = bounds.get(key);
+    if (!box) {
+      const geometry = solid(part.s, part.d);
+      if (!geometry.boundingBox) geometry.computeBoundingBox();
+      const b = geometry.boundingBox!;
+      box = { center: b.getCenter(new Vector3()), half: b.getSize(new Vector3()).multiplyScalar(0.5) };
+      bounds.set(key, box);
+    }
+    return { part, own: ownPlace(part), ...box };
+  }));
+  const links = body.links.map((link) => ({
+    at: new Vector3(...link.at), set: link.set ? new Quaternion().setFromEuler(new Euler(...link.set)) : new Quaternion(),
+    axis: link.joint === "x" ? xAxis : link.joint === "y" ? yAxis : link.joint === "z" ? zAxis : null,
+    rest: link.turn?.(0) ?? 0, world: new Matrix4(),
+  }));
+  const baseRest = body.base?.(0) ?? {};
+  const center = new Vector3(), scale = new Vector3(), position = new Vector3();
+  const local = new Matrix4(), partMatrix = new Matrix4(), matrix = new Matrix4();
+  const turn = new Quaternion(), extra = new Quaternion(), lean = new Euler();
+  return (pose: ContactPose) => {
+    const { time, phase, speed, roll, pitch, yawRate, gazeYaw, gazePitch, bumperForce } = pose;
+    const blend = Math.min(1, speed / 0.14), brace = Math.min(0.28, bumperForce / 650);
+    const base = body.base?.(time) ?? {};
+    const offset = (key: "x" | "y" | "z" | "roll" | "yaw" | "pitch") =>
+      (baseRest[key] ?? 0) + ((base[key] ?? 0) - (baseRest[key] ?? 0)) * blend;
+    const support = directions.map(() => -Infinity);
+    for (const [i, link] of body.links.entries()) {
+      const rigid = links[i]!;
+      if (link.parent < 0) {
+        position.set(offset("x"), body.height + offset("y"), offset("z"));
+        turn.setFromEuler(lean.set(offset("roll") + roll, offset("yaw"), offset("pitch") + pitch + brace * 0.22));
+        rigid.world.compose(position, turn, unit);
+      } else {
+        turn.copy(rigid.set);
+        if (rigid.axis && link.turn) {
+          const angle = rigid.rest + (link.turn(time) - rigid.rest) * blend;
+          turn.multiply(extra.setFromAxisAngle(rigid.axis, angle));
+        }
+        // These are the kitchen rig's gaze, torso and arm commands applied after its gait rotation.
+        if (link.name === "neck.yaw") turn.multiply(extra.setFromAxisAngle(yAxis, gazeYaw * 0.65));
+        if (link.name === "neck.pitch") turn.multiply(extra.setFromAxisAngle(zAxis, gazePitch * 0.65));
+        if (link.name === "waist.yaw") turn.multiply(extra.setFromAxisAngle(yAxis, yawRate * 0.08));
+        if (link.name === "waist.pitch") turn.multiply(extra.setFromAxisAngle(zAxis, -pitch * 0.35 + brace * 0.35));
+        if (link.name.endsWith(".shoulder.pitch") || link.name.endsWith(".elbow")) {
+          const side = link.name.startsWith("left") ? 1 : -1;
+          const swing = link.name.endsWith(".elbow") ? -0.22 - 0.18 * blend : 0.24 * side * blend * Math.sin(phase);
+          turn.multiply(extra.setFromAxisAngle(zAxis, swing + brace * 0.45));
+        }
+        rigid.world.multiplyMatrices(links[link.parent]!.world, local.compose(rigid.at, turn, unit));
+      }
+      for (const p of partsByLink[i]!) {
+        const length = placed(p.part, p.own, time, partMatrix);
+        matrix.multiplyMatrices(rigid.world, partMatrix);
+        if (p.part.span && p.part.d[1]) matrix.scale(scale.set(1, length / p.part.d[1], 1));
+        center.copy(p.center).applyMatrix4(matrix);
+        const e = matrix.elements;
+        for (const [j, [x, left]] of directions.entries()) {
+          const z = -left;
+          const h = x * center.x + z * center.z
+            + Math.abs(x * e[0]! + z * e[2]!) * p.half.x
+            + Math.abs(x * e[4]! + z * e[6]!) * p.half.y
+            + Math.abs(x * e[8]! + z * e[10]!) * p.half.z;
+          support[j] = Math.max(support[j]!, h);
+        }
+      }
+    }
+    return support;
+  };
+}
+
+let optimusRig: ReturnType<typeof projectedRig> | undefined;
+
+/** Append a convex outline for the current articulated pose as id, vertex count, then local x/y pairs. */
+export function appendOptimusFootprint(out: number[], id: number, pose: ContactPose): void {
+  const rig = optimusRig ??= projectedRig(makers.optimus!(false));
+  const support = rig(pose);
+  out.push(id, directions.length);
+  for (const [i, [x, y]] of directions.entries()) {
+    const j = (i + 1) % directions.length;
+    const [u, v] = directions[j]!;
+    const det = x * v - y * u;
+    const h = support[i]! + skin, nextH = support[j]! + skin;
+    out.push((h * v - y * nextH) / det, (x * nextH - h * u) / det);
+  }
+}

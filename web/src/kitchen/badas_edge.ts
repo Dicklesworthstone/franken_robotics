@@ -1,16 +1,19 @@
 /**
- * Browser-side BADAS-architecture visual world-model evaluator over live
- * [256, 256, 3] onboard FPV pixel tensors, matching `nexar_wm_worker.py` /
- * `frob-worldmodel`:
- * - `T = 16` rolling temporal frame ring buffer (`FrameRingBuffer` window fill)
- * - `16 x 16` ViT spatial-temporal patch token hazard map (`patch_risk_16x16`)
- * - Multi-hypothesis ego-frame counterfactual rollout scoring (`5` arcs)
- * - Direct steering, acceleration & collision risk outputs into `SE(3)` Lie control
+ * Browser vision preview for the selected robot's RGB or RGBA camera.
+ * The Rust WASM kernel and TypeScript fallback use fixed image features on a
+ * 16×16 grid and score six acceleration/curvature candidates against recent
+ * frames. These features and rollout scores drive nominal SE(3) control when
+ * the preview is selected. The same-origin camera worker loads the learned
+ * BADAS 3.0 checkpoint separately.
  */
 
 export interface CandidateRolloutArc {
   id: string;
   steer_rad: number;
+  accel_mps2?: number;
+  kappa_inv_m?: number;
+  prob?: number;
+  ka266_lawful?: boolean;
   risk: number;
   chosen: boolean;
   /** Trajectory samples in robot forward-left ego frame [[forward_m, left_m], ...]. */
@@ -36,9 +39,106 @@ export interface WmPrediction {
   candidate_trajectories: CandidateRolloutArc[];
 }
 
+export interface KitchenWasmBindings {
+  WasmKitchenPhysics: new () => {
+    set_obstacles(data: Float64Array): void;
+    set_contact_heights(bodyHeights: Float64Array, obstacleBases: Float64Array): void;
+    set_peer_footprints?(outlines: Float64Array): void;
+    last_drive_effort(): Float64Array;
+    clear_state(): void;
+    step_fleet(room_w: number, room_d: number, dt_s: number, wet_floor: boolean, body_inputs: Float64Array): Float64Array;
+    free?: () => void;
+  };
+  WasmBadasKernel: new () => {
+    reset(): void;
+    infer_rgba(
+      pixels: Uint8Array,
+      channels: number,
+      width: number,
+      height: number,
+      frame_seq: number,
+      ego_speed_mps: number,
+      mu_est: number,
+      wheelbase_m: number,
+      max_steer_rad: number,
+    ): Float64Array;
+    free?: () => void;
+  };
+}
+
+let cachedWasmBindings: KitchenWasmBindings | null = null;
+let wasmInitPromise: Promise<KitchenWasmBindings | null> | null = null;
+
+export function isKitchenWasmReady(): boolean {
+  return cachedWasmBindings !== null;
+}
+
+export function getKitchenWasmBindings(): KitchenWasmBindings | null {
+  return cachedWasmBindings;
+}
+
+/** Lazily load and initialize compiled Rust WASM hyper-kernel + Delassus solver in browser or Bun. */
+export async function initKitchenWasm(): Promise<KitchenWasmBindings | null> {
+  if (cachedWasmBindings) return cachedWasmBindings;
+  if (wasmInitPromise) return wasmInitPromise;
+  wasmInitPromise = (async () => {
+    try {
+      if (typeof window !== 'undefined') {
+        const modUrl = '/kitchen/pkg/frob_kitchen_wasm.js';
+        const mod = (await import(/* @vite-ignore */ modUrl)) as unknown as KitchenWasmBindings & {
+          default?: (input: { module_or_path: RequestInfo | URL }) => Promise<unknown>;
+        };
+        if (typeof mod.default === 'function') {
+          await mod.default({ module_or_path: '/kitchen/pkg/frob_kitchen_wasm_bg.wasm' });
+        }
+        if (mod.WasmKitchenPhysics && mod.WasmBadasKernel) {
+          cachedWasmBindings = mod;
+          return cachedWasmBindings;
+        }
+      } else {
+        // Bun / Node test runtime: resolve static WASM bundle relative to web/src/kitchen/
+        const fs = await import('node:fs');
+        const path = await import('node:path');
+        const url = await import('node:url');
+        const dir = path.dirname(url.fileURLToPath(import.meta.url));
+        const pkgDir = path.resolve(dir, '../../static/kitchen/pkg');
+        const jsPath = path.join(pkgDir, 'frob_kitchen_wasm.js');
+        const wasmPath = path.join(pkgDir, 'frob_kitchen_wasm_bg.wasm');
+        if (fs.existsSync(jsPath) && fs.existsSync(wasmPath)) {
+          const mod = (await import(url.pathToFileURL(jsPath).href)) as unknown as KitchenWasmBindings & {
+            default?: (input: { module_or_path: BufferSource }) => Promise<unknown>;
+          };
+          const bytes = fs.readFileSync(wasmPath);
+          if (typeof mod.default === 'function') {
+            await mod.default({ module_or_path: bytes });
+          }
+          if (mod.WasmKitchenPhysics && mod.WasmBadasKernel) {
+            cachedWasmBindings = mod;
+            return cachedWasmBindings;
+          }
+        }
+      }
+    } catch {
+      // Fallback cleanly to synchronous TS engine if WASM binary is unavailable or blocked.
+    }
+    return null;
+  })();
+  return wasmInitPromise;
+}
+
 function clamp(value: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, value));
 }
+
+const GRAVITY_MPS2 = 9.80665;
+const MODES_AK: ReadonlyArray<[number, number]> = [
+  [0.42, -0.58],
+  [0.35, -0.28],
+  [0.52, 0.0],
+  [0.35, 0.28],
+  [0.42, 0.58],
+  [-1.45, 0.0],
+];
 
 export class FpvWorldModel {
   static readonly GRID = 16;
@@ -51,6 +151,11 @@ export class FpvWorldModel {
   private riskSmooth = 0.08;
   private steerSmooth = 0;
   private latentHistory: number[] = [];
+  private wasmKernel: InstanceType<KitchenWasmBindings['WasmBadasKernel']> | null = null;
+
+  constructor() {
+    void initKitchenWasm();
+  }
 
   reset() {
     this.prevLuma = null;
@@ -60,17 +165,117 @@ export class FpvWorldModel {
     this.riskSmooth = 0.08;
     this.steerSmooth = 0;
     this.latentHistory = [];
+    if (this.wasmKernel) this.wasmKernel.reset();
   }
 
   /**
-   * Run visual world-model inference directly on an interleaved RGB24 buffer
-   * of shape [height, width, 3] rendered from the robot's eye camera.
+   * Score an interleaved RGB24 or RGBA frame rendered from the focal robot's eye camera.
    */
-  infer(rgb: Uint8Array, width: number, height: number, frameSeq: number): WmPrediction {
+  infer(
+    rgb: Uint8Array,
+    width: number,
+    height: number,
+    frameSeq: number,
+    channels = 3,
+    egoSpeedMps = 0.85,
+    muEst = 0.72,
+    wheelbaseM = 0.65,
+    maxSteerRad = 0.52,
+  ): WmPrediction {
     const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    const expected = width * height * 3;
+    const ch = channels === 4 ? 4 : 3;
+    const expected = width * height * ch;
     if (width <= 0 || height <= 0 || rgb.length < expected) {
-      throw new Error(`Invalid FPV frame dimensions ${width}x${height}`);
+      throw new Error(`Invalid FPV frame dimensions ${width}x${height}x${ch}`);
+    }
+
+    // Fast path: compiled Rust WASM zero-alloc fused hyper-kernel
+    if (!this.wasmKernel && cachedWasmBindings?.WasmBadasKernel) {
+      try {
+        this.wasmKernel = new cachedWasmBindings.WasmBadasKernel();
+      } catch {
+        this.wasmKernel = null;
+      }
+    }
+    if (this.wasmKernel) {
+      const flat = this.wasmKernel.infer_rgba(
+        rgb,
+        ch,
+        width,
+        height,
+        frameSeq >>> 0,
+        egoSpeedMps,
+        muEst,
+        wheelbaseM,
+        maxSteerRad,
+      );
+      const collisionRisk = clamp(flat[0] ?? 0.08, 0.02, 0.96);
+      const riskLogit = flat[1] ?? Math.log(collisionRisk / (1 - collisionRisk));
+      const steeringRad = flat[2] ?? 0;
+      const accelMps2 = flat[3] ?? 0;
+      const speedMps = flat[4] ?? egoSpeedMps;
+      const windowFill = Math.round(flat[5] ?? 1);
+      const latentNorm = flat[6] ?? 0;
+      const latentDelta = flat[7] ?? 0;
+      this.latentHistory.push(Number(latentDelta.toFixed(4)));
+      if (this.latentHistory.length > 24) this.latentHistory.shift();
+
+      const patchRisk = new Array<number>(256);
+      for (let i = 0; i < 256; i++) patchRisk[i] = Number((flat[8 + i] ?? 0).toFixed(4));
+      const latent16 = new Array<number>(16).fill(0);
+      for (let gx = 0; gx < 16; gx++) {
+        let sum = 0;
+        for (let gy = 5; gy <= 14; gy++) sum += patchRisk[gy * 16 + gx] ?? 0;
+        latent16[gx] = Number((sum / 10).toFixed(4));
+      }
+
+      const candidateTrajectories: CandidateRolloutArc[] = [];
+      let ptr = 8 + 256;
+      const HORIZON = 16;
+      for (let m = 0; m < 6 && ptr + 8 + HORIZON * 2 <= flat.length; m++) {
+        const accel = flat[ptr + 1] ?? 0;
+        const kappa = flat[ptr + 2] ?? 0;
+        const steer = flat[ptr + 3] ?? 0;
+        const risk = flat[ptr + 4] ?? 0;
+        const prob = flat[ptr + 5] ?? 0;
+        const chosen = (flat[ptr + 6] ?? 0) > 0.5;
+        const lawful = (flat[ptr + 7] ?? 1) > 0.5;
+        ptr += 8;
+        const points: Array<[number, number]> = [];
+        for (let s = 0; s < HORIZON; s++) {
+          points.push([Number((flat[ptr++] ?? 0).toFixed(3)), Number((flat[ptr++] ?? 0).toFixed(3))]);
+        }
+        candidateTrajectories.push({
+          id: `mode_${m}`,
+          steer_rad: Number(steer.toFixed(4)),
+          accel_mps2: Number(accel.toFixed(3)),
+          kappa_inv_m: Number(kappa.toFixed(3)),
+          prob: Number(prob.toFixed(4)),
+          ka266_lawful: lawful,
+          risk: Number(risk.toFixed(4)),
+          chosen,
+          points,
+        });
+      }
+      const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      return {
+        frame_seq: frameSeq,
+        collision_risk: Number(collisionRisk.toFixed(4)),
+        risk_logit: Number(riskLogit.toFixed(4)),
+        steering_rad: Number(steeringRad.toFixed(4)),
+        accel_mps2: Number(accelMps2.toFixed(4)),
+        speed_mps: Number(speedMps.toFixed(4)),
+        latency_ms: Number(Math.max(0.08, t1 - t0).toFixed(2)),
+        model_source: 'badas-rust-wasm-hyper-kernel',
+        window_fill: windowFill,
+        window_capacity: FpvWorldModel.RING_CAPACITY,
+        latent_norm: Number(latentNorm.toFixed(4)),
+        latent_delta: Number(latentDelta.toFixed(4)),
+        latent_summary: latent16,
+        latent_history: [...this.latentHistory],
+        patch_risk_16x16: patchRisk,
+        candidate_trajectories: candidateTrajectories,
+      };
     }
 
     const G = FpvWorldModel.GRID;
@@ -81,7 +286,7 @@ export class FpvWorldModel {
     const colRisk = new Float32Array(G);
 
     let meanLuma = 0;
-    for (let p = 0, s = 0; p < luma.length; p++, s += 3) {
+    for (let p = 0, s = 0; p < luma.length; p++, s += ch) {
       const y = (0.299 * rgb[s]! + 0.587 * rgb[s + 1]! + 0.114 * rgb[s + 2]!) / 255.0;
       luma[p] = y;
       meanLuma += y;
@@ -115,7 +320,7 @@ export class FpvWorldModel {
             const gxVal = Math.abs(luma[idx + 1]! - luma[idx - 1]!);
             const gyVal = Math.abs(luma[idx + width]! - luma[idx - width]!);
             const dtVal = prev && prev.length === luma.length ? Math.abs(luma[idx]! - prev[idx]!) : 0;
-            const s = idx * 3;
+            const s = idx * ch;
             const r = rgb[s]! / 255;
             const g = rgb[s + 1]! / 255;
             const b = rgb[s + 2]! / 255;
@@ -175,32 +380,49 @@ export class FpvWorldModel {
     this.latentHistory.push(Number(latentDelta.toFixed(4)));
     if (this.latentHistory.length > 24) this.latentHistory.shift();
 
-    // Evaluate 5 counterfactual ego-frame trajectory arcs across the 16x16 spatial hazard field.
-    const steerHypotheses = [-0.46, -0.23, 0.0, 0.23, 0.46];
-    const horizonSteps = 10;
-    const stepForwardM = 0.22;
-    const rawArcs: Array<{ steer: number; risk: number; points: Array<[number, number]> }> = [];
+    // Evaluate 6 BADAS (a, kappa) counterfactual modes using closed-form stopping & KA-266 friction check
+    const rawArcs: Array<{
+      accel: number;
+      kappa: number;
+      steer: number;
+      risk: number;
+      ka266Lawful: boolean;
+      points: Array<[number, number]>;
+    }> = [];
+    const kappaMax = Math.tan(clamp(maxSteerRad, 0.15, 0.72)) / Math.max(0.25, wheelbaseM);
+    const aMax = Math.max(0.15, muEst) * GRAVITY_MPS2;
+    const v0 = Math.max(0.05, Math.abs(egoSpeedMps));
+    const dtC = 0.1;
 
-    for (const steer of steerHypotheses) {
+    for (const [aCmd, kRaw] of MODES_AK) {
+      const kappa = clamp(kRaw, -kappaMax * 1.15, kappaMax * 1.15);
+      const ka266Lawful =
+        Math.abs(kappa) <= kappaMax + 1e-4 && Math.hypot(aCmd, v0 * v0 * kappa) <= aMax + 1e-4;
+      const steer = clamp(Math.atan(kappa * wheelbaseM), -maxSteerRad, maxSteerRad);
       const pts: Array<[number, number]> = [];
       let x = 0;
       let y = 0;
-      let heading = 0;
       let arcRiskAcc = 0;
       let weightAcc = 0;
+      let prevS = 0;
+      let minS = 0;
 
-      for (let step = 0; step < horizonSteps; step++) {
-        heading += steer * 0.14;
-        x += stepForwardM * Math.cos(heading);
-        y += stepForwardM * Math.sin(heading);
+      for (let step = 1; step <= 16; step++) {
+        const tS = step * dtC;
+        const sUnclamped = v0 * tS + 0.5 * aCmd * tS * tS;
+        minS = Math.min(minS, sUnclamped);
+        const sStop = sUnclamped - minS;
+        const ds = Math.max(0, sStop - prevS);
+        prevS = sStop;
+        const heading = kappa * sStop;
+        x += ds * Math.cos(heading);
+        y += ds * Math.sin(heading);
         pts.push([Number(x.toFixed(3)), Number(y.toFixed(3))]);
 
-        // Project ego (forward=x, left=y) onto image patch columns & rows:
-        // Left (+y) maps toward image left (gx -> 0), Right (-y) toward gx -> 15.
         const latNorm = clamp(-y / (x * 0.85 + 0.35), -1, 1);
         const gx = Math.round(((latNorm + 1) * 0.5) * (G - 1));
-        const gy = clamp(Math.round(13 - (step / horizonSteps) * 7), 4, 14);
-        const w = 1.0 - step / (horizonSteps * 1.4);
+        const gy = clamp(Math.round(13 - (step / 16) * 7), 4, 14);
+        const w = 1.0 - step / 22.4;
         const localCell = patchRisk[gy * G + gx]!;
         const nbrLeft = patchRisk[gy * G + Math.max(0, gx - 1)]!;
         const nbrRight = patchRisk[gy * G + Math.min(G - 1, gx + 1)]!;
@@ -208,23 +430,33 @@ export class FpvWorldModel {
         weightAcc += w;
       }
 
-      const steerPenalty = Math.abs(steer) * 0.08;
+      const steerPenalty = Math.abs(steer) * 0.08 + (aCmd < 0 ? 0.04 : 0) + (ka266Lawful ? 0 : 0.24);
       const risk = clamp((arcRiskAcc / Math.max(1e-4, weightAcc)) * 1.18 + steerPenalty, 0, 0.99);
-      rawArcs.push({ steer, risk, points: pts });
+      rawArcs.push({ accel: aCmd, kappa, steer, risk, ka266Lawful, points: pts });
     }
+
+    let minR = Infinity;
+    for (const a of rawArcs) if (a.risk < minR) minR = a.risk;
+    const weights = rawArcs.map((a) => Math.exp(-(a.risk - minR) * 4.5));
+    const wSum = weights.reduce((s, v) => s + v, 0) || 1;
 
     let bestIdx = 2;
     let bestRisk = Infinity;
     for (let i = 0; i < rawArcs.length; i++) {
-      if (rawArcs[i]!.risk < bestRisk) {
-        bestRisk = rawArcs[i]!.risk;
+      const rVal = rawArcs[i]!.risk + (rawArcs[i]!.ka266Lawful ? 0 : 0.35);
+      if (rVal < bestRisk) {
+        bestRisk = rVal;
         bestIdx = i;
       }
     }
 
     const candidateTrajectories: CandidateRolloutArc[] = rawArcs.map((arc, idx) => ({
-      id: `arc_${idx}`,
-      steer_rad: arc.steer,
+      id: `mode_${idx}`,
+      steer_rad: Number(arc.steer.toFixed(4)),
+      accel_mps2: arc.accel,
+      kappa_inv_m: Number(arc.kappa.toFixed(3)),
+      prob: Number((weights[idx]! / wSum).toFixed(4)),
+      ka266_lawful: arc.ka266Lawful,
       risk: Number(arc.risk.toFixed(4)),
       chosen: idx === bestIdx,
       points: arc.points,
@@ -240,7 +472,7 @@ export class FpvWorldModel {
 
     const collisionRisk = clamp(this.riskSmooth, 0.02, 0.96);
     const riskLogit = Math.log(collisionRisk / (1 - collisionRisk));
-    const accelMps2 = collisionRisk > 0.56 ? -2.2 * (collisionRisk - 0.56) : 0.42 * (1 - collisionRisk);
+    const accelMps2 = collisionRisk > 0.56 ? -2.2 * (collisionRisk - 0.56) : rawArcs[bestIdx]!.accel;
     const speedMps = clamp(0.95 * (1 - 0.72 * collisionRisk), 0.16, 1.05);
     const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now();
 

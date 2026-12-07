@@ -13,11 +13,19 @@ import {
   WET_FLOOR_MU,
   solveFleetMulticontactPgs,
   stepRobotMechanics,
+  surfaceFrictionAt,
   type ActuatorTelemetry,
+  type ArchetypePhysicsSpec,
   type ContactTelemetry,
   type MotionClass,
   type PlanarRigidBody,
 } from "./frankensim_physics";
+import { getKitchenWasmBindings, initKitchenWasm, type KitchenWasmBindings } from "./badas_edge";
+import { Euler, Vector3 } from "three";
+import { makers, type Body } from "../figures/bodies";
+import { quadArmCommand, quadArmGripLocal } from "../figures/quad-arm";
+import { appendOptimusFootprint } from "./contact_footprints";
+import { coldRoomWalls } from "./cold_room_walls";
 
 export const CAYLEY_BOUND_SQUARED = 0.04;
 export const STANDARD_GRAVITY_MPS2 = 9.80665;
@@ -34,6 +42,14 @@ export interface Se3Pose {
 export interface Twist {
   angular: Vec3;
   linear: Vec3;
+}
+
+interface BodyForceTelemetry {
+  name: string;
+  force_n: number;
+  max_force_n: number;
+  velocity_mps: number;
+  power_w: number;
 }
 
 export interface Wrench {
@@ -77,6 +93,7 @@ export interface CommissaryManifest {
   room_depth_m: number;
   waypoints: KitchenWaypoint[];
   static_aabbs: KitchenAabb[];
+  service_static_aabbs?: KitchenAabb[];
   combi_door_aabb: [Vec3, Vec3];
   walkin_door_aabb: [Vec3, Vec3];
 }
@@ -93,6 +110,7 @@ export interface RobotPacket {
   motion_class: MotionClass;
   mass_kg: number;
   inertia_zz_kgm2: number;
+  payload?: { mass_kg: number; offset_body_m: Vec3 };
   pose_blender_m: {
     x: number;
     y: number;
@@ -155,11 +173,13 @@ export interface RobotPacket {
     chart: string;
   };
   mechanics: {
-    actuators: ActuatorTelemetry[];
-    contact: ContactTelemetry;
+    actuators: Array<ActuatorTelemetry | BodyForceTelemetry>;
+    contact: Omit<ContactTelemetry, "friction_heat_w"> & { friction_heat_w?: number };
   };
   wm_fusion: {
     used_wm: boolean;
+    source: string;
+    frame_seq: number;
     collision_risk: number;
     speed_scale: number;
     evasion_offset_m: number;
@@ -174,6 +194,7 @@ export interface FleetPacket {
   sim_time_s: number;
   scene_id: string;
   focal_robot: string;
+  engine_backend?: "rust-wasm-delassus-frob-lie" | "ts-delassus-se3-fallback";
   hazards: HazardState;
   waypoints: KitchenWaypoint[];
   obstacles_active: KitchenAabb[];
@@ -254,12 +275,20 @@ export function manifestFromKitchenFiles(siteMetadata: any, scene3d: any): Commi
         }))
     : BUILTIN_COMMISSARY.static_aabbs;
 
+  const shells = new Map<string, KitchenAabb[]>();
+  for (const fixture of Array.isArray(scene3d?.fixtures) ? scene3d.fixtures : []) {
+    if (typeof fixture?.fixture_id !== "string") continue;
+    const panels = coldRoomWalls(fixture);
+    if (panels) shells.set(fixture.fixture_id, panels);
+  }
+
   return {
     scene_id: typeof siteMetadata?.scene_id === "string" ? siteMetadata.scene_id : BUILTIN_COMMISSARY.scene_id,
     room_width_m: Number(scene3d?.room_shell?.width_m) || BUILTIN_COMMISSARY.room_width_m,
     room_depth_m: Number(scene3d?.room_shell?.depth_m) || BUILTIN_COMMISSARY.room_depth_m,
     waypoints: waypoints.length ? waypoints : BUILTIN_COMMISSARY.waypoints,
     static_aabbs: static_aabbs.length ? static_aabbs : BUILTIN_COMMISSARY.static_aabbs,
+    ...(shells.size ? { service_static_aabbs: static_aabbs.flatMap(box => shells.get(box.id) ?? [box]) } : {}),
     combi_door_aabb: [DEFAULT_COMBI_DOOR_MIN, DEFAULT_COMBI_DOOR_MAX],
     walkin_door_aabb: [DEFAULT_WALKIN_DOOR_MIN, DEFAULT_WALKIN_DOOR_MAX],
   };
@@ -598,11 +627,49 @@ interface InternalRobot {
   route_cursor: number;
   active_path: Vec3[];
   active_path_idx: number;
+  task: { dockYaw: number; toleranceM: number; precision: boolean; holding: boolean } | null;
+  workArm: { angles: number[]; opening: number } | undefined;
+  payload: { mass_kg: number; offset_body_m: Vec3 } | undefined;
   mission_leg: string;
   joints: RobotPacket["joints"];
   lie_control: RobotPacket["lie_control"];
   mechanics: RobotPacket["mechanics"];
   wm_fusion: RobotPacket["wm_fusion"];
+}
+
+let armDogBody: Body | undefined;
+
+function loadedSpec(robot: InternalRobot): ArchetypePhysicsSpec {
+  const base = ARCHETYPE_CATALOG[robot.archetype_id] ?? ARCHETYPE_CATALOG.ackermann!;
+  const load = robot.payload;
+  if (!load) return base;
+  const [x, y, z] = load.offset_body_m;
+  const total = base.mass_kg + load.mass_kg;
+  // The planar solver's rotation and force reference is the chassis origin.
+  return { ...base, mass_kg: total, inertia_zz_kgm2: base.inertia_zz_kgm2 + load.mass_kg * (x * x + y * y),
+    com_height_m: (base.mass_kg * base.com_height_m + load.mass_kg * z) / total };
+}
+
+function syncArmDog(robot: InternalRobot) {
+  if (robot.archetype_id !== "quad-arm") return;
+  const body = armDogBody ??= makers["quad-arm"]!(false);
+  const t = robot.joints.mech_clock_s;
+  const command = robot.workArm ?? quadArmCommand(t);
+  robot.joints.arm_joints_rad = command.angles;
+  robot.joints.gripper_open = command.opening;
+  const rest = body.base?.(0) ?? {};
+  const gait = body.base?.(t) ?? {};
+  const blend = Math.min(1, Math.hypot(robot.linear_vel_mps[0], robot.linear_vel_mps[1]) / 0.14);
+  const offset = (key: "x" | "y" | "z" | "roll" | "yaw" | "pitch") => (rest[key] ?? 0) + ((gait[key] ?? 0) - (rest[key] ?? 0)) * blend;
+  const brace = Math.min(0.28, robot.mechanics.contact.bumper_force_n / 650) * 0.22;
+  const grip = new Vector3(...quadArmGripLocal(command.angles, command.opening))
+    .applyEuler(new Euler(offset("roll") + robot.roll_rad, offset("yaw"), offset("pitch") + robot.pitch_rad + brace));
+  grip.x += offset("x");
+  grip.y += body.height + offset("y");
+  grip.z += offset("z");
+  const c = Math.cos(robot.yaw_rad), s = Math.sin(robot.yaw_rad);
+  robot.joints.ee_pos_blender_m = [robot.pose.t[0] + c * grip.x + s * grip.z,
+    robot.pose.t[1] + s * grip.x - c * grip.z, robot.pose.t[2] + grip.y];
 }
 
 function initialMechanics(archetypeId: string, muFloor = DRY_FLOOR_MU): RobotPacket["mechanics"] {
@@ -642,6 +709,7 @@ function shortCodeFor(archetypeId: string): string {
     "quad-mammal": "DOG",
     "mobile-manipulator": "ARM",
     humanoid: "HUM",
+    optimus: "OPT",
     "swerve-4": "SWV",
     "tracked-flipper": "TRK",
     "wheel-leg": "WLG",
@@ -674,7 +742,7 @@ function buildRobot(
   const goal_waypoint = patrol_route[0] ?? "receiving_dock_entry";
   const goal_pos_m: Vec3 = wps.find((w) => w.node === goal_waypoint)?.pos_m ?? [...startPos];
   const goal_yaw_rad = Math.atan2(goal_pos_m[1] - startPos[1], goal_pos_m[0] - startPos[0]);
-  return {
+  const robot: InternalRobot = {
     id,
     archetype_id: spec.id,
     kind: spec.id,
@@ -700,6 +768,9 @@ function buildRobot(
     route_cursor: 0,
     active_path: planCorridorRoute(startPos, goal_pos_m),
     active_path_idx: 0,
+    task: null,
+    workArm: undefined,
+    payload: undefined,
     mission_leg: `patrol -> ${goal_waypoint}`,
     joints: {
       steer_rad: 0,
@@ -728,6 +799,8 @@ function buildRobot(
     mechanics: initialMechanics(spec.id),
     wm_fusion: {
       used_wm: false,
+      source: "baseline",
+      frame_seq: 0,
       collision_risk: 0,
       speed_scale: 1,
       evasion_offset_m: 0,
@@ -735,9 +808,18 @@ function buildRobot(
       shield_active: false,
     },
   };
+  syncArmDog(robot);
+  return robot;
 }
 
-function buildFleet(wps: KitchenWaypoint[]): InternalRobot[] {
+function buildFleet(wps: KitchenWaypoint[], preset: "patrol" | "service"): InternalRobot[] {
+  if (preset === "service") {
+    return [
+      buildRobot("optimus-01", "optimus", ROSTER_COLORS[0]!, [6.20, 3.55, 0], Math.atan2(3.077 - 3.55, 4.872 - 6.20), ["walkin_cooler_apron"], wps),
+      buildRobot("g1-01", "g1", ROSTER_COLORS[1]!, [12.30, 9.20, 0], 0, ["combi_staging_north_entry"], wps),
+      buildRobot("quad-arm-01", "quad-arm", ROSTER_COLORS[2]!, [6.95, 1.55, 0], 0, ["carrier_packout_apron"], wps),
+    ];
+  }
   return [
     buildRobot(
       "ackermann-tug-01",
@@ -779,25 +861,55 @@ function buildFleet(wps: KitchenWaypoint[]): InternalRobot[] {
 }
 
 export class CommissaryFleetController {
-  readonly map: CommissaryManifest;
+  private readonly enclosedMap: CommissaryManifest;
+  private readonly serviceMap: CommissaryManifest;
+  private sceneHandlesColdDoors = false;
   tick = 0;
   sim_time_s = 0;
   focal_robot = "ackermann-tug-01";
   hazards: HazardState = { speedrack_aisle: false, combi_door: false, walkin_door: false, wet_floor: false };
   robots: InternalRobot[];
   private nextSpawnSeq = 1;
+  private shiftMode: "hybrid" | "human" | null = null;
+  private wasmPhysics: InstanceType<KitchenWasmBindings["WasmKitchenPhysics"]> | null = null;
+  private lastObsKey = "";
+  private motionAcceptance: ((start: FleetPacket, proposed: FleetPacket) => ReadonlyMap<string, number>) | null = null;
+  private activeBackend: "rust-wasm-delassus-frob-lie" | "ts-delassus-se3-fallback" = "ts-delassus-se3-fallback";
 
-  constructor(map: CommissaryManifest = BUILTIN_COMMISSARY) {
-    this.map = map;
-    this.robots = buildFleet(map.waypoints);
+  constructor(map: CommissaryManifest = BUILTIN_COMMISSARY, readonly preset: "patrol" | "service" = "patrol") {
+    this.enclosedMap = map;
+    this.serviceMap = map.service_static_aabbs ? { ...map, static_aabbs: map.service_static_aabbs } : map;
+    this.shiftMode = preset === "service" ? "hybrid" : null;
+    this.robots = [];
+    this.reset();
+    void initKitchenWasm();
+  }
+
+  get map(): CommissaryManifest {
+    return this.shiftMode && this.sceneHandlesColdDoors ? this.serviceMap : this.enclosedMap;
   }
 
   reset() {
     this.tick = 0;
     this.sim_time_s = 0;
     this.hazards = { speedrack_aisle: false, combi_door: false, walkin_door: false, wet_floor: false };
-    this.robots = buildFleet(this.map.waypoints);
-    this.focal_robot = "ackermann-tug-01";
+    this.robots = this.shiftMode === "human" ? [] : buildFleet(this.map.waypoints, this.shiftMode ? "service" : this.preset);
+    this.focal_robot = this.robots[0]?.id ?? "";
+    this.nextSpawnSeq = 1;
+    if (this.shiftMode === "hybrid") {
+      for (const robot of this.robots) this.setTaskPath(robot.id, [robot.pose.t], "Service staging");
+    }
+    this.wasmPhysics?.clear_state();
+    this.lastObsKey = "";
+  }
+
+  get serviceMode(): "hybrid" | "human" | null {
+    return this.shiftMode;
+  }
+
+  startServiceShift(mode: "hybrid" | "human"): void {
+    this.shiftMode = mode;
+    this.reset();
   }
 
   selectFocal(robotId: string) {
@@ -805,7 +917,7 @@ export class CommissaryFleetController {
     this.focal_robot = robotId;
   }
 
-  /** Swap an active fleet slot to ANY of the 18 landing-page archetypes cleanly. */
+  /** Replace an active body with one of the landing-page models. */
   setRobotArchetype(robotId: string, archetypeId: string) {
     const spec = ARCHETYPE_CATALOG[archetypeId];
     if (!spec) throw new Error(`unknown archetype ${archetypeId}`);
@@ -818,6 +930,9 @@ export class CommissaryFleetController {
     robot.short = shortCodeFor(spec.id);
     robot.mechanics = initialMechanics(spec.id, this.hazards.wet_floor ? WET_FLOOR_MU : DRY_FLOOR_MU);
     robot.joints.arm_joints_rad = spec.id === "mobile-manipulator" ? [0, -0.5, 0.9, -0.4, 0, 0] : [];
+    robot.workArm = undefined;
+    robot.payload = undefined;
+    syncArmDog(robot);
   }
 
   /** Spawn an additional landing-page archetype into a clear corridor cell (up to 8 active). */
@@ -825,9 +940,13 @@ export class CommissaryFleetController {
     const spec = ARCHETYPE_CATALOG[archetypeId];
     if (!spec) throw new Error(`unknown archetype ${archetypeId}`);
     if (this.robots.length >= 8) throw new Error("Maximum 8 concurrent kitchen robots reached");
-    const idx = this.nextSpawnSeq++;
-    const id = idOverride ?? `${archetypeId}-${String(idx).padStart(2, "0")}`;
-    if (this.robots.some((r) => r.id === id)) throw new Error(`duplicate robot ${id}`);
+    let idx = this.nextSpawnSeq;
+    let id = idOverride ?? `${archetypeId}-${String(idx).padStart(2, "0")}`;
+    while (this.robots.some((r) => r.id === id)) {
+      if (idOverride !== undefined) throw new Error(`duplicate robot ${id}`);
+      id = `${archetypeId}-${String(++idx).padStart(2, "0")}`;
+    }
+    this.nextSpawnSeq = idx + 1;
     const spawnSpots: Vec3[] = [
       [7.362, 4.2, 0],
       [9.6, 7.2, 0],
@@ -918,6 +1037,7 @@ export class CommissaryFleetController {
     if (!wp) throw new Error(`unknown waypoint ${waypoint}`);
     const robot = this.robots.find((r) => r.id === robotId);
     if (!robot) throw new Error(`unknown robot ${robotId}`);
+    robot.task = null;
     robot.active_path = planCorridorRoute([robot.pose.t[0], robot.pose.t[1], 0], wp.pos_m);
     robot.active_path_idx = 0;
     robot.goal_waypoint = waypoint;
@@ -928,6 +1048,7 @@ export class CommissaryFleetController {
   setGoalPosition(robotId: string, pos: Vec3) {
     const robot = this.robots.find((r) => r.id === robotId);
     if (!robot) throw new Error(`unknown robot ${robotId}`);
+    robot.task = null;
     const clamped: Vec3 = [
       Math.max(0.45, Math.min(this.map.room_width_m - 0.45, pos[0])),
       Math.max(0.45, Math.min(this.map.room_depth_m - 0.45, pos[1])),
@@ -940,6 +1061,76 @@ export class CommissaryFleetController {
     robot.mission_leg = `custom (${clamped[0].toFixed(2)}, ${clamped[1].toFixed(2)})`;
   }
 
+  /** Follow the supplied floor route in order and stay at its last waypoint until reassigned. */
+  setTaskPath(robotId: string, waypoints: Vec3[], label: string, docking?: { yaw: number; toleranceM: number }): void {
+    const robot = this.robots.find((r) => r.id === robotId);
+    if (!robot) throw new Error(`unknown robot ${robotId}`);
+    if (docking && (!Number.isFinite(docking.yaw) || !Number.isFinite(docking.toleranceM) || docking.toleranceM <= 0)) {
+      throw new Error("station docking requires a finite yaw and positive distance tolerance");
+    }
+    const path = waypoints.map(([x, y]): Vec3 => {
+      if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error("task waypoint must be finite");
+      return [Math.max(0.45, Math.min(this.map.room_width_m - 0.45, x)), Math.max(0.45, Math.min(this.map.room_depth_m - 0.45, y)), 0];
+    });
+    if (!path.length) path.push([robot.pose.t[0], robot.pose.t[1], 0]);
+    const goal = path[path.length - 1]!;
+    let dockYaw = robot.yaw_rad;
+    for (let i = path.length - 2; i >= -1; i--) {
+      const from = i < 0 ? robot.pose.t : path[i]!;
+      if (Math.hypot(goal[0] - from[0], goal[1] - from[1]) > 1e-6) {
+        dockYaw = Math.atan2(goal[1] - from[1], goal[0] - from[0]);
+        break;
+      }
+    }
+    robot.active_path = path;
+    robot.active_path_idx = 0;
+    robot.goal_pos_m = [...goal];
+    robot.goal_waypoint = label;
+    robot.mission_leg = label;
+    robot.task = { dockYaw: docking?.yaw ?? dockYaw, toleranceM: docking?.toleranceM ?? 0.24, precision: !!docking, holding: false };
+  }
+
+  isTaskDocked(robotId: string): boolean {
+    const robot = this.robots.find((r) => r.id === robotId);
+    if (!robot) throw new Error(`unknown robot ${robotId}`);
+    const task = robot.task;
+    return !!task?.holding
+      && Math.hypot(robot.pose.t[0] - robot.goal_pos_m[0], robot.pose.t[1] - robot.goal_pos_m[1]) <= task.toleranceM
+      && (ARCHETYPE_CATALOG[robot.archetype_id]?.motionClass === "ackermann" || Math.abs(wrapAngle(task.dockYaw - robot.yaw_rad)) < 0.035)
+      && Math.hypot(...robot.linear_vel_mps) < 0.025 && Math.abs(robot.angular_vel_rps[2]) < 0.055;
+  }
+
+  /** Keep an accepted arm-dog grasp until the owner releases or replaces it. */
+  setWorkArmCommand(robotId: string, command: { angles: number[]; opening: number } | undefined): void {
+    const robot = this.robots.find((r) => r.id === robotId);
+    if (!robot || robot.archetype_id !== "quad-arm") throw new Error(`no work arm on ${robotId}`);
+    if (command && (command.angles.length !== 6 || !command.angles.every(Number.isFinite)
+        || !Number.isFinite(command.opening) || command.opening < 0 || command.opening > 1)) {
+      throw new Error("work arm requires six finite joint angles and a normalized jaw opening");
+    }
+    robot.workArm = command ? { angles: [...command.angles], opening: command.opening } : undefined;
+    syncArmDog(robot);
+  }
+
+  /** Attach a point load at measured chassis-local forward, left and height coordinates, in metres. */
+  setPayload(robotId: string, kg: number, bodyOffset: Vec3 = [0, 0, 0]): void {
+    const robot = this.robots.find((r) => r.id === robotId);
+    if (!robot) throw new Error(`unknown robot ${robotId}`);
+    if (!Number.isFinite(kg) || kg < 0 || bodyOffset.length !== 3 || !bodyOffset.every(Number.isFinite)) {
+      throw new Error("payload requires a nonnegative mass and three finite body coordinates");
+    }
+    robot.payload = kg > 0 ? { mass_kg: kg, offset_body_m: [...bodyOffset] } : undefined;
+  }
+
+  /** The scene may limit each proposed body motion to its continuous, collision-free fraction. */
+  setMotionAcceptance(
+    acceptance: ((start: FleetPacket, proposed: FleetPacket) => ReadonlyMap<string, number>) | null,
+    scene?: { coldRoomDoors: boolean },
+  ): void {
+    this.motionAcceptance = acceptance;
+    this.sceneHandlesColdDoors = Boolean(acceptance && scene?.coldRoomDoors);
+  }
+
   activeObstacles(): KitchenAabb[] {
     const out = [...this.map.static_aabbs];
     if (this.hazards.speedrack_aisle) {
@@ -948,7 +1139,7 @@ export class CommissaryFleetController {
     if (this.hazards.combi_door) {
       out.push({ id: "hazard-combi-door", min_m: this.map.combi_door_aabb[0], max_m: this.map.combi_door_aabb[1] });
     }
-    if (this.hazards.walkin_door) {
+    if (this.hazards.walkin_door && !(this.shiftMode && this.sceneHandlesColdDoors)) {
       out.push({ id: "hazard-walkin-door", min_m: this.map.walkin_door_aabb[0], max_m: this.map.walkin_door_aabb[1] });
     }
     return out;
@@ -957,6 +1148,7 @@ export class CommissaryFleetController {
   step(dtS: number, wm: WmStepInput): FleetPacket {
     const dt = Math.max(1e-4, Math.min(0.1, Number.isFinite(dtS) ? dtS : 1 / 30));
     const obstacles = this.activeObstacles();
+    const start = this.motionAcceptance ? this.snapshot(obstacles) : null;
     const muFloor = this.hazards.wet_floor ? WET_FLOOR_MU : DRY_FLOOR_MU;
     const peers = this.robots.map((r) => {
       const spec = ARCHETYPE_CATALOG[r.archetype_id] ?? ARCHETYPE_CATALOG["ackermann"]!;
@@ -968,13 +1160,16 @@ export class CommissaryFleetController {
     const wmSpeed = Math.max(0, Math.min(2.5, wm.speed_mps || 0));
 
     for (const robot of this.robots) {
-      const spec = ARCHETYPE_CATALOG[robot.archetype_id] ?? ARCHETYPE_CATALOG["ackermann"]!;
+      const spec = loadedSpec(robot);
       const curPos = robot.pose.t;
       const subgoal = robot.active_path[robot.active_path_idx] ?? robot.goal_pos_m;
       const distSub = Math.hypot(subgoal[0] - curPos[0], subgoal[1] - curPos[1]);
-      if (distSub < 0.42 && robot.active_path_idx + 1 < robot.active_path.length) {
+      const lastWaypoint = robot.active_path_idx + 1 === robot.active_path.length;
+      if (robot.task && lastWaypoint) {
+        robot.task.holding = distSub <= robot.task.toleranceM;
+      } else if (distSub < (robot.task ? 0.24 : 0.42) && !lastWaypoint) {
         robot.active_path_idx++;
-      } else {
+      } else if (!robot.task) {
         const distGoal = Math.hypot(robot.goal_pos_m[0] - curPos[0], robot.goal_pos_m[1] - curPos[1]);
         if (distGoal < 0.48) {
           robot.route_cursor = (robot.route_cursor + 1) % robot.patrol_route.length;
@@ -992,32 +1187,41 @@ export class CommissaryFleetController {
       const dx = activeSub[0] - curPos[0];
       const dy = activeSub[1] - curPos[1];
       const subDist = Math.hypot(dx, dy);
-      const desYaw = subDist > 0.05 ? Math.atan2(dy, dx) : robot.goal_yaw_rad;
+      const precisionDock = robot.task?.precision && lastWaypoint && subDist <= 0.9;
+      const canSidestep = spec.motionClass === "legged" || spec.motionClass === "holonomic";
+      const directedDock = robot.task && (robot.task.holding || (precisionDock && canSidestep));
+      const desYaw = directedDock ? robot.task!.dockYaw : subDist > 0.05 ? Math.atan2(dy, dx) : robot.goal_yaw_rad;
       robot.goal_yaw_rad = desYaw;
 
+      const bodyObstacles = obstacles.filter((o) => o.min_m[2] <= spec.height_m + 0.04);
       const { minClear, rx, ry, dynAhead } = computeClearanceAndRepulsion(
         curPos,
         robot.yaw_rad,
-        spec.collision_radius_m,
+        Math.max(spec.collision_radius_m, spec.hull_half_wid_m),
         robot.id,
-        obstacles,
+        bodyObstacles,
         peers,
       );
 
       const isFocal = robot.id === this.focal_robot;
-      const effRisk = isFocal
+      const focalWmActive = isFocal && wm.source !== "idle";
+      const effRisk = focalWmActive
         ? Math.max(wmRisk, dynAhead ? 0.48 : 0)
-        : dynAhead ? 0.45 : wmRisk * 0.25;
+        : dynAhead
+          ? 0.45
+          : 0;
       let speedScale = effRisk > 0.65 ? 0.28 : effRisk > 0.35 ? 1 - (effRisk - 0.35) * 1.45 : 1;
-      if (wm.accel_mps2 < -0.5 && isFocal) speedScale *= 0.8;
+      if (focalWmActive && wm.accel_mps2 < -0.5) speedScale *= 0.8;
       speedScale = Math.max(0.22, Math.min(1.05, speedScale));
 
-      const evasionLat = isFocal ? Math.max(-0.38, Math.min(0.38, wmSteer * 0.55)) : 0;
+      const evasionLat = focalWmActive ? Math.max(-0.38, Math.min(0.38, wmSteer * 0.55)) : 0;
       const nxLat = -Math.sin(robot.yaw_rad);
       const nyLat = Math.cos(robot.yaw_rad);
-      const shiftedX = Math.max(0.45, Math.min(this.map.room_width_m - 0.45, activeSub[0] + nxLat * evasionLat + rx * 0.65));
-      const shiftedY = Math.max(0.45, Math.min(this.map.room_depth_m - 0.45, activeSub[1] + nyLat * evasionLat + ry * 0.65));
-      const desSteeredYaw = wrapAngle(desYaw + (isFocal ? wmSteer * 0.42 : 0));
+      // A route cleared for this task still has to make forward progress toward a nearby waypoint.
+      const repulsionScale = robot.task ? Math.min(0.65, 0.45 * subDist / Math.max(1e-9, Math.hypot(rx, ry))) : 0.65;
+      const shiftedX = precisionDock ? activeSub[0] : Math.max(0.45, Math.min(this.map.room_width_m - 0.45, activeSub[0] + nxLat * evasionLat + rx * repulsionScale));
+      const shiftedY = precisionDock ? activeSub[1] : Math.max(0.45, Math.min(this.map.room_depth_m - 0.45, activeSub[1] + nyLat * evasionLat + ry * repulsionScale));
+      const desSteeredYaw = wrapAngle(desYaw + (focalWmActive && !robot.task?.holding && !precisionDock ? wmSteer * 0.42 : 0));
       robot.raw_subgoal_blender_m = { x: activeSub[0], y: activeSub[1], z: 0, yaw: desYaw };
       robot.desired_pose_blender_m = { x: shiftedX, y: shiftedY, z: 0, yaw: desSteeredYaw };
       const gDes: Se3Pose = { q: quatFromRpy(0, 0, desSteeredYaw), t: [shiftedX, shiftedY, 0] };
@@ -1028,7 +1232,7 @@ export class CommissaryFleetController {
 
       const gEInv = se3Inverse(gE);
       const ffBase = spec.max_speed_mps * speedScale * Math.max(0.25, Math.min(1, subDist / 0.8));
-      const ffSpeed = Math.min(ffBase, isFocal && wmSpeed > 0.05 ? Math.max(0.45, wmSpeed * 1.15) : spec.max_speed_mps);
+      const ffSpeed = Math.min(ffBase, focalWmActive && wmSpeed > 0.05 ? Math.max(0.45, wmSpeed * 1.15) : spec.max_speed_mps);
       const xiFf = adjointTwist(gEInv, { angular: [0, 0, 0], linear: [ffSpeed, 0, 0] });
 
       const linE = xiE.linear;
@@ -1080,9 +1284,29 @@ export class CommissaryFleetController {
         shieldActive = true;
       }
 
+      if (precisionDock && canSidestep && !robot.task!.holding) {
+        // gE.t is the station displacement in the actual body frame. In the final
+        // approach, the authored hand/fixture stance is the control target.
+        const maxSpeed = Math.min(0.55, spec.max_speed_mps) * speedScale;
+        const gain = Math.min(1.8, maxSpeed / Math.max(subDist, 1e-6));
+        cmdVx = gE.t[0] * gain;
+        const lateralLimit = spec.motionClass === "legged" ? 0.18 : maxSpeed;
+        cmdVy = Math.max(-lateralLimit, Math.min(lateralLimit, gE.t[1] * gain));
+        cmdWz = Math.max(-spec.max_omega_rps, Math.min(spec.max_omega_rps, 2.4 * wrapAngle(robot.task!.dockYaw - robot.yaw_rad)));
+      }
+      if (robot.task?.holding) {
+        cmdVx = 0;
+        cmdVy = 0;
+        const yawError = wrapAngle(robot.task.dockYaw - robot.yaw_rad);
+        cmdWz = spec.motionClass === "ackermann" || Math.abs(yawError) < 0.01
+          ? 0 : Math.max(-spec.max_omega_rps, Math.min(spec.max_omega_rps, 2.4 * yawError));
+      }
+
       // Record per-robot Lie control commands; dynamics & MuJoCo PGS collisions execute in coupled substeps below
       (robot as any)._pendingCmd = {
         spec,
+        isFocal,
+        focalWmActive,
         cmdVx,
         cmdVy,
         cmdWz,
@@ -1104,6 +1328,260 @@ export class CommissaryFleetController {
       };
     }
 
+    const wasmMod = getKitchenWasmBindings();
+    if (!this.wasmPhysics && typeof wasmMod?.WasmKitchenPhysics?.prototype.last_drive_effort === "function") {
+      try {
+        this.wasmPhysics = new wasmMod.WasmKitchenPhysics();
+      } catch {
+        this.wasmPhysics = null;
+      }
+    }
+
+    if (this.wasmPhysics) {
+      this.activeBackend = "rust-wasm-delassus-frob-lie";
+      const bodyHeights = this.robots.map(
+        (robot) => (ARCHETYPE_CATALOG[robot.archetype_id] ?? ARCHETYPE_CATALOG.ackermann!).height_m,
+      );
+      const rosterKey = this.robots.map((r, i) => `${r.id}:${r.archetype_id}:${bodyHeights[i]}`).join("|");
+      const obsKey = rosterKey + "|" + obstacles.map(
+        (o) => `${o.id}:${o.min_m.join(",")},${o.max_m.join(",")}`,
+      ).join("|");
+      if (obsKey !== this.lastObsKey) {
+        const obsArr = new Float64Array(obstacles.length * 6);
+        const obstacleBases = new Float64Array(obstacles.length);
+        for (let i = 0; i < obstacles.length; i++) {
+          const o = obstacles[i]!;
+          obstacleBases[i] = o.min_m[2];
+          obsArr[i * 6 + 0] = i + 1;
+          obsArr[i * 6 + 1] = o.min_m[0];
+          obsArr[i * 6 + 2] = o.min_m[1];
+          obsArr[i * 6 + 3] = o.max_m[0];
+          obsArr[i * 6 + 4] = o.max_m[1];
+          obsArr[i * 6 + 5] = DRY_FLOOR_MU;
+        }
+        this.wasmPhysics.set_obstacles(obsArr);
+        this.wasmPhysics.set_contact_heights(Float64Array.from(bodyHeights), obstacleBases);
+        this.lastObsKey = obsKey;
+      }
+
+      const IN_STRIDE = 21;
+      const OUT_STRIDE = 30;
+      const NUM_SUBSTEPS = 2;
+      const subDt = dt / NUM_SUBSTEPS;
+      const bodyIn = new Float64Array(this.robots.length * IN_STRIDE);
+      const outlines: number[] = [];
+      for (let i = 0; i < this.robots.length; i++) {
+        const r = this.robots[i]!;
+        const ctx = (r as any)._pendingCmd;
+        const spec = ctx.spec;
+        const base = i * IN_STRIDE;
+        bodyIn[base + 0] = i + 1;
+        bodyIn[base + 1] = r.pose.t[0];
+        bodyIn[base + 2] = r.pose.t[1];
+        bodyIn[base + 3] = r.yaw_rad;
+        bodyIn[base + 4] = r.linear_vel_mps[0];
+        bodyIn[base + 5] = r.linear_vel_mps[1];
+        bodyIn[base + 6] = r.angular_vel_rps[2];
+        bodyIn[base + 7] = Math.max(spec.hull_half_len_m, spec.wheelbase_m * 0.48);
+        bodyIn[base + 8] = Math.max(spec.hull_half_wid_m, spec.track_width_m * 0.52);
+        bodyIn[base + 9] = spec.mass_kg;
+        bodyIn[base + 10] = spec.inertia_zz_kgm2;
+        bodyIn[base + 11] = spec.wheelbase_m;
+        bodyIn[base + 12] = spec.track_width_m;
+        bodyIn[base + 13] = spec.com_height_m;
+        bodyIn[base + 14] = r.desired_pose_blender_m.x;
+        bodyIn[base + 15] = r.desired_pose_blender_m.y;
+        bodyIn[base + 16] = r.desired_pose_blender_m.yaw;
+        bodyIn[base + 17] = ctx.cmdVx;
+        bodyIn[base + 18] = ctx.cmdVy;
+        bodyIn[base + 19] = ctx.cmdWz;
+        bodyIn[base + 20] = Math.max(0, spec.stall_torque_nm) / Math.max(1e-6, spec.wheel_radius_m * spec.mass_kg);
+        // The articulated polygon is used only for peer manifolds. Expand the native
+        // circumscribed broad phase by both bodies' possible travel over this tick.
+        if (r.archetype_id === "optimus" && this.wasmPhysics.set_peer_footprints && this.robots.some(peer => {
+          if (r === peer) return false;
+          const other = ARCHETYPE_CATALOG[peer.archetype_id] ?? ARCHETYPE_CATALOG.ackermann!;
+          const radius = Math.hypot(bodyIn[base + 7]!, bodyIn[base + 8]!)
+            + Math.hypot(Math.max(other.hull_half_len_m, other.wheelbase_m * 0.48),
+              Math.max(other.hull_half_wid_m, other.track_width_m * 0.52));
+          const travel = dt * (Math.max(spec.max_speed_mps, Math.hypot(...r.linear_vel_mps))
+            + Math.max(other.max_speed_mps, Math.hypot(...peer.linear_vel_mps)));
+          return Math.hypot(r.pose.t[0] - peer.pose.t[0], r.pose.t[1] - peer.pose.t[1]) <= radius + travel + 0.04;
+        })) {
+          appendOptimusFootprint(outlines, i + 1, {
+            time: r.joints.mech_clock_s, phase: r.joints.gait_phase,
+            speed: Math.hypot(r.linear_vel_mps[0], r.linear_vel_mps[1]), roll: r.roll_rad, pitch: r.pitch_rad,
+            yawRate: r.angular_vel_rps[2], gazeYaw: r.joints.mast_yaw_rad, gazePitch: r.joints.mast_pitch_rad,
+            bumperForce: r.mechanics.contact.bumper_force_n,
+          });
+        }
+      }
+      this.wasmPhysics.set_peer_footprints?.(Float64Array.from(outlines));
+
+      let out!: Float64Array;
+      for (let sub = 0; sub < NUM_SUBSTEPS; sub++) {
+        out = this.wasmPhysics.step_fleet(
+          this.map.room_width_m,
+          this.map.room_depth_m,
+          subDt,
+          this.hazards.wet_floor,
+          bodyIn,
+        );
+        if (sub + 1 < NUM_SUBSTEPS) {
+          for (let i = 0; i < this.robots.length; i++) {
+            const bi = i * IN_STRIDE;
+            const bo = i * OUT_STRIDE;
+            bodyIn[bi + 1] = out[bo + 0]!;
+            bodyIn[bi + 2] = out[bo + 1]!;
+            bodyIn[bi + 3] = out[bo + 2]!;
+            bodyIn[bi + 4] = out[bo + 3]!;
+            bodyIn[bi + 5] = out[bo + 4]!;
+            bodyIn[bi + 6] = out[bo + 5]!;
+          }
+        }
+      }
+
+      const driveEfforts = this.wasmPhysics.last_drive_effort();
+      const CHART_NAMES = ["Identity", "HalfTurnX", "HalfTurnY", "HalfTurnZ"];
+      for (let i = 0; i < this.robots.length; i++) {
+        const robot = this.robots[i]!;
+        const ctx = (robot as any)._pendingCmd;
+        const spec = ctx.spec;
+        const o = i * OUT_STRIDE;
+        const nx = out[o + 0]!;
+        const ny = out[o + 1]!;
+        const nyaw = out[o + 2]!;
+        const vx = out[o + 3]!;
+        const vy = out[o + 4]!;
+        const wz = out[o + 5]!;
+        const heave = out[o + 6]!;
+        const pitch = out[o + 7]!;
+        const roll = out[o + 8]!;
+        const slipRatio = out[o + 9]!;
+        const fzFl = out[o + 11]!;
+        const fzFr = out[o + 12]!;
+        const fzRl = out[o + 13]!;
+        const fzRr = out[o + 14]!;
+        const muFl = out[o + 15]!;
+        const muFr = out[o + 16]!;
+        const muRl = out[o + 17]!;
+        const muRr = out[o + 18]!;
+        const muEff = muFl === muFr && muFl === muRl && muFl === muRr ? muFl : out[o + 10]!;
+        const splitMuYaw = out[o + 19]!;
+        const maxForceN = out[o + 21]!;
+        const hasCp = out[o + 22]! > 0.5;
+        const cpX = out[o + 23]!;
+        const cpY = out[o + 24]!;
+        const logNormWasm = out[o + 26]!;
+        const powerW = out[o + 27]!;
+        const substepsWasm = Math.max(1, Math.round(out[o + 28]!));
+        const chartName = CHART_NAMES[Math.round(out[o + 29]!) % 4] ?? ctx.chart;
+
+        robot.pose = { q: quatFromRpy(roll, pitch, nyaw), t: [nx, ny, heave] };
+        robot.yaw_rad = nyaw;
+        robot.pitch_rad = pitch;
+        robot.roll_rad = roll;
+        robot.linear_vel_mps = [vx, vy, 0];
+        robot.angular_vel_rps = [0, 0, wz];
+        robot.contact_point_world_m = hasCp && maxForceN > 1.0 ? [cpX, cpY] : null;
+        if (maxForceN > 1.0) ctx.shieldActive = true;
+
+        const speed = Math.hypot(vx, vy);
+        const halfTrack = 0.5 * spec.track_width_m;
+        const slipFactor = 1.0 + 0.35 * slipRatio;
+        const rW = Math.max(0.05, spec.wheel_radius_m);
+        const leftDelta = (((vx - halfTrack * wz) * dt) / rW) * slipFactor;
+        const rightDelta = (((vx + halfTrack * wz) * dt) / rW) * slipFactor;
+        const effGroundRate = Math.max(speed, Math.abs(wz) * Math.max(0.24, halfTrack) * 0.78);
+        const gaitScale = spec.motionClass === "legged" ? 1.0 : spec.motionClass === "snake" ? 1.15 : 1.0;
+        const mechClockDelta =
+          effGroundRate > 0.015 ? (effGroundRate * gaitScale * dt) / Math.max(0.15, spec.nominal_speed_mps) : 0;
+
+        if (spec.motionClass === "ackermann") {
+          const targetSteer = Math.max(
+            -0.58,
+            Math.min(0.58, Math.atan2(wz * spec.wheelbase_m, Math.max(0.25, Math.abs(vx)))),
+          );
+          robot.joints.steer_rad += Math.max(-2.2 * dt, Math.min(2.2 * dt, targetSteer - robot.joints.steer_rad));
+        } else if (spec.motionClass === "holonomic") {
+          robot.joints.steer_rad = Math.atan2(vy, Math.max(0.05, speed));
+        }
+        robot.joints.wheel_spin_rad += 0.5 * (leftDelta + rightDelta);
+        robot.joints.left_wheel_rad += leftDelta;
+        robot.joints.right_wheel_rad += rightDelta;
+        robot.joints.mech_clock_s += mechClockDelta;
+        robot.joints.gait_phase += mechClockDelta * Math.PI * 2;
+        const gazeYaw = Math.max(-1.4, Math.min(1.4, wrapAngle(ctx.desYaw - nyaw)));
+        robot.joints.mast_yaw_rad += (gazeYaw - robot.joints.mast_yaw_rad) * Math.min(1, 8 * dt);
+        robot.joints.mast_pitch_rad = Math.max(-0.35, Math.min(0.35, -0.08 + 0.12 * ctx.effRisk));
+
+        const totalFz = fzFl + fzFr + fzRl + fzRr;
+        const driveOffset = i * 5;
+        const fx = driveEfforts[driveOffset]!;
+        const fy = driveEfforts[driveOffset + 1]!;
+        const yawMoment = driveEfforts[driveOffset + 2]!;
+        const forceLimit = driveEfforts[driveOffset + 3]!;
+        const yawLimit = driveEfforts[driveOffset + 4]!;
+        const traction = Math.hypot(fx, fy);
+        const coneLimit = muEff * totalFz;
+        robot.lie_control = {
+          log_error_norm: logNormWasm || ctx.logErrNorm,
+          pos_error_m: ctx.posErr,
+          rot_error_rad: ctx.rotErr,
+          xi_error_6d: [ctx.angE[0], ctx.angE[1], ctx.angE[2], ctx.linE[0], ctx.linE[1], ctx.linE[2]],
+          cayley_omega_h: Math.abs(wz) * subDt,
+          cayley_substeps: substepsWasm,
+          cayley_admitted: true,
+          power_w: powerW,
+          chart: chartName,
+        };
+        robot.mechanics = {
+          actuators: [
+            { name: "Forward drive", force_n: fx, max_force_n: forceLimit, velocity_mps: vx, power_w: fx * vx },
+            { name: "Lateral drive", force_n: fy, max_force_n: forceLimit, velocity_mps: vy, power_w: fy * vy },
+            { name: "Yaw drive", torque_nm: yawMoment, max_torque_nm: yawLimit, omega_rps: wz, power_w: yawMoment * wz },
+          ],
+          contact: {
+            mu_floor: muEff,
+            normal_load_total_n: totalFz,
+            front_load_n: fzFl + fzFr,
+            rear_load_n: fzRl + fzRr,
+            left_load_n: fzFl + fzRl,
+            right_load_n: fzFr + fzRr,
+            fl_load_n: fzFl,
+            fr_load_n: fzFr,
+            rl_load_n: fzRl,
+            rr_load_n: fzRr,
+            fl_mu: muFl,
+            fr_mu: muFr,
+            rl_mu: muRl,
+            rr_mu: muRr,
+            split_mu_yaw_nm: splitMuYaw,
+            traction_force_n: traction,
+            traction_fx_n: fx,
+            traction_fy_n: fy,
+            friction_cone_limit_n: coneLimit,
+            friction_utilization: traction / coneLimit,
+            slip_ratio: slipRatio,
+            bumper_force_n: maxForceN,
+          },
+        };
+        robot.wm_fusion = {
+          used_wm: ctx.focalWmActive,
+          source: ctx.focalWmActive ? wm.source : "baseline",
+          frame_seq: ctx.focalWmActive ? wm.frame_seq : 0,
+          collision_risk: ctx.effRisk,
+          speed_scale: ctx.speedScale,
+          evasion_offset_m: ctx.evasionLat,
+          min_clearance_m: ctx.minClear,
+          shield_active: ctx.shieldActive,
+        };
+      }
+      return this.finishStep(start, obstacles, nextTime);
+    }
+
+    this.activeBackend = "ts-delassus-se3-fallback";
+
     // Coupled 4-substep multi-body integration + MuJoCo PGS multi-contact & Coulomb friction solver
     const NUM_SUBSTEPS = 4;
     const subDt = dt / NUM_SUBSTEPS;
@@ -1115,14 +1593,7 @@ export class CommissaryFleetController {
       for (const robot of this.robots) {
         const ctx = (robot as any)._pendingCmd;
         const spec = ctx.spec;
-        // Localized severe slip inside corridor spill [6.4..8.3, 6.95..10.65] when wet_floor is active
-        const inSpill =
-          this.hazards.wet_floor &&
-          robot.pose.t[0] >= 6.2 &&
-          robot.pose.t[0] <= 8.5 &&
-          robot.pose.t[1] >= 6.8 &&
-          robot.pose.t[1] <= 10.8;
-        const muLocal = this.hazards.wet_floor ? (inSpill ? 0.11 : WET_FLOOR_MU) : DRY_FLOOR_MU;
+        const muLocal = surfaceFrictionAt(robot.pose.t[0], robot.pose.t[1], this.hazards.wet_floor);
 
         const mech = stepRobotMechanics({
           spec,
@@ -1178,8 +1649,9 @@ export class CommissaryFleetController {
           omegaZ: mech.next_omega_z_rps,
           mass: spec.mass_kg,
           inertiaZ: spec.inertia_zz_kgm2,
-          halfLen: spec.wheelbase_m * 0.48,
-          radius: spec.collision_radius_m,
+          halfLen: Math.max(spec.hull_half_len_m, spec.wheelbase_m * 0.48),
+          radius: Math.max(spec.hull_half_wid_m, spec.collision_radius_m),
+          heightM: spec.height_m,
         });
       }
 
@@ -1251,7 +1723,9 @@ export class CommissaryFleetController {
             contact: mech.contact,
           };
           robot.wm_fusion = {
-            used_wm: wm.source !== "idle",
+            used_wm: ctx.focalWmActive,
+            source: ctx.focalWmActive ? wm.source : "baseline",
+            frame_seq: ctx.focalWmActive ? wm.frame_seq : 0,
             collision_risk: ctx.effRisk,
             speed_scale: ctx.speedScale,
             evasion_offset_m: ctx.evasionLat,
@@ -1262,9 +1736,85 @@ export class CommissaryFleetController {
       }
     }
 
+    return this.finishStep(start, obstacles, nextTime);
+  }
+
+  private finishStep(start: FleetPacket | null, obstacles: KitchenAabb[], nextTime: number): FleetPacket {
+    for (const robot of this.robots) syncArmDog(robot);
     this.tick++;
     this.sim_time_s = nextTime;
-    return this.snapshot(obstacles);
+    const proposed = this.snapshot(obstacles);
+    if (!start || !this.motionAcceptance) return proposed;
+    const previousArms = this.robots.map(robot => robot.workArm);
+    let fractions: ReadonlyMap<string, number>;
+    let failed: { cause: unknown } | undefined;
+    try {
+      fractions = this.motionAcceptance(start, proposed);
+    } catch (cause) {
+      failed = { cause };
+      this.robots.forEach((robot, i) => { robot.workArm = previousArms[i]; });
+      fractions = new Map(start.robots.map((r) => [r.id, 0]));
+    }
+    let clipped = false;
+    for (const previous of start.robots) {
+      const fraction = fractions.get(previous.id);
+      if (fraction === undefined || (Number.isFinite(fraction) && fraction >= 1)) continue;
+      const robot = this.robots.find((r) => r.id === previous.id);
+      if (!robot) continue;
+      const t = Number.isFinite(fraction) ? Math.max(0, fraction) : 0;
+      const lerp = (a: number, b: number) => a + (b - a) * t;
+      const angle = (a: number, b: number) => t === 0 ? a : wrapAngle(a + wrapAngle(b - a) * t);
+      const p = previous.pose_blender_m;
+      robot.roll_rad = angle(p.roll, robot.roll_rad);
+      robot.pitch_rad = angle(p.pitch, robot.pitch_rad);
+      robot.yaw_rad = angle(p.yaw, robot.yaw_rad);
+      robot.pose = {
+        t: [lerp(p.x, robot.pose.t[0]), lerp(p.y, robot.pose.t[1]), lerp(p.z, robot.pose.t[2])],
+        q: quatFromRpy(robot.roll_rad, robot.pitch_rad, robot.yaw_rad),
+      };
+      const joints = robot.joints;
+      for (const key of ["steer_rad", "wheel_spin_rad", "left_wheel_rad", "right_wheel_rad", "mech_clock_s",
+        "gait_phase", "mast_yaw_rad", "mast_pitch_rad", "gripper_open"] as const) {
+        joints[key] = lerp(previous.joints[key], joints[key]);
+      }
+      joints.arm_joints_rad = joints.arm_joints_rad.map((v, i) => lerp(previous.joints.arm_joints_rad[i] ?? v, v));
+      joints.ee_pos_blender_m = joints.ee_pos_blender_m.map((v, i) => lerp(previous.joints.ee_pos_blender_m[i]!, v)) as Vec3;
+      clipped = true;
+      if (failed) {
+        robot.linear_vel_mps = previous.velocity.linear_mps;
+        robot.angular_vel_rps = previous.velocity.angular_rps;
+        robot.roll_rate_rps = previous.velocity.angular_rps[0];
+        robot.pitch_rate_rps = previous.velocity.angular_rps[1];
+        robot.mechanics = previous.mechanics;
+        robot.lie_control = previous.lie_control;
+        robot.wm_fusion = previous.wm_fusion;
+        robot.contact_point_world_m = previous.contact_point_world_m ?? null;
+        continue;
+      }
+      // The body can travel to impact during this tick. Its outgoing twist is zero at the accepted endpoint.
+      robot.linear_vel_mps = [0, 0, 0];
+      robot.angular_vel_rps = [0, 0, 0];
+      robot.roll_rate_rps = 0;
+      robot.pitch_rate_rps = 0;
+      robot.lie_control.power_w = 0;
+      for (const actuator of robot.mechanics.actuators) {
+        actuator.power_w = 0;
+        if ("omega_rps" in actuator) actuator.omega_rps = 0;
+        if ("velocity_mps" in actuator) actuator.velocity_mps = 0;
+      }
+      robot.wm_fusion.shield_active = true;
+      syncArmDog(robot);
+    }
+    // The next native step rebuilds contact warmstarts against the accepted poses.
+    if (clipped) this.lastObsKey = "";
+    if (failed) {
+      this.tick = start.tick;
+      this.sim_time_s = start.sim_time_s;
+      throw failed.cause;
+    }
+    // The scene can accept a new hand pose even if the chassis took its entire step.
+    return clipped || this.robots.some((robot, i) => robot.workArm !== previousArms[i])
+      ? this.snapshot(obstacles) : proposed;
   }
 
   snapshot(obstacles = this.activeObstacles()): FleetPacket {
@@ -1274,11 +1824,12 @@ export class CommissaryFleetController {
       sim_time_s: this.sim_time_s,
       scene_id: this.map.scene_id,
       focal_robot: this.focal_robot,
+      engine_backend: this.activeBackend,
       hazards: { ...this.hazards },
       waypoints: this.map.waypoints,
       obstacles_active: obstacles,
       robots: this.robots.map((r) => {
-        const spec = ARCHETYPE_CATALOG[r.archetype_id] ?? ARCHETYPE_CATALOG["ackermann"]!;
+        const spec = loadedSpec(r);
         const gq = quatFromRpy(0, 0, r.goal_yaw_rad);
         const bodyQuat = quatFromRpy(r.roll_rad, r.pitch_rad, r.yaw_rad);
         return {
@@ -1293,6 +1844,7 @@ export class CommissaryFleetController {
           motion_class: spec.motionClass,
           mass_kg: spec.mass_kg,
           inertia_zz_kgm2: spec.inertia_zz_kgm2,
+          ...(r.payload ? { payload: { mass_kg: r.payload.mass_kg, offset_body_m: [...r.payload.offset_body_m] as Vec3 } } : {}),
           pose_blender_m: {
             x: r.pose.t[0],
             y: r.pose.t[1],

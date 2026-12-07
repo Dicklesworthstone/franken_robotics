@@ -60,6 +60,9 @@ test("the original holding cabinet closes over a full hotel pan on attached slid
   const blocked = sweep(apron, transit);
   expect(blocked.fraction).toBeLessThan(.8);
   expect(blocked.contacts[0]?.b.node).toContain("cabinet_door");
+  const { installEquipmentContacts } = await import(new URL("../static/kitchen/equipment.mjs", import.meta.url).href);
+  const hardware = await Bun.file(new URL("../static/kitchen/fixtures/equipment_contacts.glb", import.meta.url)).arrayBuffer();
+  installEquipmentContacts(room, doc, (await new GLTFLoader().parseAsync(hardware, "")).scene);
   const movers = createKitchenMovers(room, doc);
   const contacts = new ServiceContacts(room, movers, undefined, doc.fixtures);
   const fleet = new CommissaryFleetController(manifestFromKitchenFiles(meta, doc), "service");
@@ -94,4 +97,31 @@ test("the original holding cabinet closes over a full hotel pan on attached slid
       expect(ray(point, down, .17, shell)).toBeDefined();
     }
   }
+  const openStop = leaf.angle;
+  for (let i = 0; i < 120; i++) {
+    contacts.resolve(empty, packet, packet, [], () => {}, [], new Map(), 1 / 30, []);
+  }
+  expect(leaf.angle).toBeLessThan(.005);
+  expect(contacts.applianceHeat().holdingOn).toBe(true);
+  expect(ray(outside, inward, 1.2)?.object.name).toContain("cabinet_door");
+  for (let i = 0; i < 100; i++) {
+    contacts.resolve(empty, packet, packet, [], () => {}, [], new Map(), 1 / 30, ["warmer_door"]);
+  }
+  expect(leaf.angle).toBeCloseTo(openStop, 5);
+  expect(contacts.last?.agents.get(door.name)?.contacts[0]?.b.fixture).toBe("fx_holding_cab_2");
+
+  // The same full-size pan left halfway out of the rack genuinely blocks the reverse swing.
+  const halfway = broccoliCargoMesh("side-pan");
+  fitSideCookBail(halfway, "pan");
+  warmerPanSeat(halfway, dock);
+  halfway.position.x -= .30;
+  halfway.updateMatrixWorld(true);
+  const inDoorway = [{id: "GN-in-doorway", mesh: halfway, holder: null}];
+  for (let i = 0; i < 120; i++) {
+    contacts.resolve(empty, packet, packet, [], () => {}, inDoorway, new Map(), 1 / 30, []);
+  }
+  expect(leaf.angle).toBeGreaterThan(.2);
+  expect(leaf.angle).toBeLessThan(openStop - .2);
+  expect(contacts.applianceHeat().holdingOn).toBe(false);
+  expect(contacts.last?.agents.get(door.name)?.contacts.some(c => c.b.fixture === "vessel:GN-in-doorway")).toBe(true);
 });

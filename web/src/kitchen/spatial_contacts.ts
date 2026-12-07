@@ -2193,7 +2193,20 @@ export class SpatialContactWorld {
       const room = Math.max(0, g.gap - pair.tau);
       const contact = (): Event => ({t, pair, gap: {...g, n: [...g.n], pa: [...g.pa], pb: [...g.pb]}});
       // At the contact level, a pair closing at first order is a contact (stepping on would only crawl toward it).
-      if (room <= CONTACT_TOLERANCE && a > CLOSING_RATE_FLOOR) return contact();
+      if (room <= CONTACT_TOLERANCE && a > CLOSING_RATE_FLOOR) {
+        // A remote corner can move toward the current world plane while the touching
+        // part of a hinged fixture rotates away from its stop.
+        if (!B && A.theta > nlerpAngle && this.agents.get(A.agentId)?.def.kind === 'kinematic') {
+          const end = Math.min(ga.s, tMax);
+          const advance = separatingFixtureTurn(A, ga, ca, cb, pa, g.n, pair.tau, t, end);
+          if (advance > 0) {
+            t += advance;
+            if (t >= end) return null;
+            continue;
+          }
+        }
+        return contact();
+      }
       // Otherwise step as far as the gap provably stays at or above the contact level: the root of
       // a·s + b·s²/2 = room. A pair at rest, sliding along its contact or turning about its normal (a <= 0, b = 0)
       // never closes.
@@ -2247,6 +2260,36 @@ export class SpatialContactWorld {
 }
 
 /* ---------- Pass helpers ---------- */
+
+/** Prove that the entire interval stays above the starting gap using a plane fixed
+ * to the turning fixture. In its frame each static obstacle point rotates through
+ * -theta while the origin translates. Its projected acceleration is bounded by
+ * K = radius*theta² + 2*theta*|translation|. Thus along an interval of length h
+ * its arc falls below its endpoint chord by at most K*s*(h-s)/2. If the endpoint
+ * support gap rises by K*h²/2, even the lowest point stays above the start for
+ * the whole interval. The bound includes all vertices and changes of support point. */
+function separatingFixtureTurn(
+  body: Body, group: Group, fixture: Convex, obstacle: Convex, from: RigidPose,
+  normal: Vec3, level: number, start: number, end: number,
+): number {
+  const sample: GapResult = {gap: 0, coresOverlap: false, n: [0, 0, 0], pa: [0, 0, 0], pb: [0, 0, 0]};
+  const initial = gapAlong(fixture, from, obstacle, null, normal, sample).gap;
+  if (initial < level) return 0;
+  const local: Vec3 = [0, 0, 0], direction: Vec3 = [0, 0, 0];
+  qRotInv(from.q, ...normal, local);
+  const p = obstacle.bc, origin = body.from.p, travel = Math.hypot(...body.dp);
+  const radius = Math.hypot(p[0] - origin[0], p[1] - origin[1], p[2] - origin[2]) + obstacle.br + travel;
+  const curvature = radius * body.theta * body.theta + 2 * body.theta * travel;
+  const pose: RigidPose = {p: [0, 0, 0], q: [0, 0, 0, 1]};
+  let span = end - start;
+  for (let i = 0; i < 8 && span > 1e-9; i++, span *= .5) {
+    poseAt(body, group, start + span, pose);
+    qRot(pose.q, ...local, direction);
+    const gap = gapAlong(fixture, pose, obstacle, null, direction, sample).gap;
+    if (gap - initial >= .5 * curvature * span * span + 1e-10) return span;
+  }
+  return 0;
+}
 
 function poseAt(body: Body, g: Group, t: number, out: RigidPose) {
   const u = g.kinematic ? t : Math.min(t, g.s);

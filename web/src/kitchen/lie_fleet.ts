@@ -670,7 +670,7 @@ function contactPose(r: InternalRobot): ContactPose {
 }
 
 function legSample(r: InternalRobot): LegSample | undefined {
-  if (r.archetype_id !== "g1" && r.archetype_id !== "optimus") return;
+  if (r.archetype_id !== "g1" && r.archetype_id !== "optimus" && r.archetype_id !== "quad-arm") return;
   return {x: r.pose.t[0], y: r.pose.t[1], z: r.pose.t[2], yaw: r.yaw_rad, roll: r.roll_rad, pitch: r.pitch_rad,
     time: r.joints.mech_clock_s, blend: r.joints.gait_blend ?? Math.min(1, Math.hypot(...r.linear_vel_mps) / 0.14),
     brace: r.joints.impact_brace ?? Math.min(0.28, r.mechanics.contact.bumper_force_n / 650), angles: r.joints.leg_angles_rad};

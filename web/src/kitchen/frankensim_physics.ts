@@ -8,7 +8,7 @@
 import * as THREE from 'three';
 import type { Archetype } from '../figures/archetypes';
 import * as figArchetypes from '../figures/archetypes';
-import { makers, type Body } from '../figures/bodies';
+import { makers, TROT, type Body } from '../figures/bodies';
 import { envelope, frames, ownPlace, placed } from '../figures/envelope';
 import { G1_GAIT } from '../figures/g1';
 import { OPTIMUS_GAIT, optimusCard } from '../figures/optimus';
@@ -22,10 +22,10 @@ const FLOOR_COULOMB_V_REG_MPS = 0.015;
 const BUMPER_STIFFNESS_N_M = 2800.0;
 const BUMPER_DAMPING_NS_M = 180.0;
 
-/** Clock speed for the authored gait. A biped takes another step before a stance
+/** Clock speed for the authored gait. Take another step before a stance
  * asks it to twist more than a quarter of a right angle either side of midstance. */
 export function gaitGroundRate(spec: ArchetypePhysicsSpec, speed: number, yawRate: number) {
-  const gait = spec.id === 'g1' ? G1_GAIT : spec.id === 'optimus' ? OPTIMUS_GAIT : undefined;
+  const gait = spec.id === 'g1' ? G1_GAIT : spec.id === 'optimus' ? OPTIMUS_GAIT : spec.id === 'quad-arm' ? TROT : undefined;
   const turningArm = gait ? spec.nominal_speed_mps * gait.duty * gait.period / (Math.PI / 4)
     : Math.max(0.24, spec.track_width_m / 2) * 0.78;
   return Math.max(speed, Math.abs(yawRate) * turningArm);
@@ -432,7 +432,7 @@ function buildSpec(a: Archetype & { of?: string }): ArchetypePhysicsSpec {
     hull_half_len_m: cadHull.halfLen,
     hull_half_wid_m: cadHull.halfWid,
     nominal_speed_mps: nominal,
-    gait_period_s: body.cycle,
+    gait_period_s: a.id === 'quad-arm' ? TROT.period : body.cycle,
     max_speed_mps: maxSpeed,
     max_omega_rps: maxOmega,
     collision_radius_m: a.id === 'optimus' ? 0.28 : Math.max(0.24, Math.min(cadHull.halfWid + 0.04, 0.42)),

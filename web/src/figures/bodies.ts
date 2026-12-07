@@ -448,8 +448,8 @@ function actuator(a: V3, pin: (t: number, motors?: MotorAngles) => V3, r: number
   ];
 }
 /** An actuator whose pin a lever carries round the joint at `j`: `arm` from it, turned by angle(t) about z. */
-const ram = (a: V3, j: V3, arm: V3, angle: (t: number) => number, r: number, seconds: number) =>
-  actuator(a, (t) => add(j, rot([0, 0, angle(t)], arm)), r, seconds);
+const ram = (a: V3, j: V3, arm: V3, angle: (t: number, motors?: MotorAngles) => number, r: number, seconds: number) =>
+  actuator(a, (t, motors) => add(j, rot([0, 0, angle(t, motors)], arm)), r, seconds);
 /** The lever a ram pulls: a clevis of two plates from the joint out to the pin at `arm`, in the child's frame. */
 const clevis = (arm: V3, r: number): Part[] => fine(twin((e) => [slab([0, 0, e * r * 0.72], [arm[0], arm[1], e * r * 0.72], r * 1.7, r * 0.34, "steel")]));
 
@@ -731,7 +731,7 @@ function leg(mk: Maker, o: Leg) {
   });
   // The knee's ball-screw actuator runs down the thigh on the side the knee points to, from a trunnion below the hip
   // to a lever on the shank: it pushes the knee into its bend and pulls it straight.
-  const knee = (t: number) => solve(t)[1];
+  const knee = (t: number, motors?: MotorAngles) => motors?.[o.name + ".shank"] ?? solve(t)[1];
   let [lo, hi] = [Infinity, -Infinity];
   for (let i = 0; i <= 480; i++) [lo, hi] = [Math.min(lo, knee(i * 0.025)), Math.max(hi, knee(i * 0.025))];
   const e = lo + hi < 0 ? 1 : -1;

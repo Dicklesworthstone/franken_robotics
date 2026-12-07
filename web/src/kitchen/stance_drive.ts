@@ -5,6 +5,7 @@ import {G1_GAIT, g1Legs, solve6} from "../figures/g1";
 import {OPTIMUS_GAIT} from "../figures/optimus";
 import {meshesReady, solid} from "../figures/three-kit";
 import {SOLE_FLOOR_MARGIN_M} from "./sole_contact";
+import {drivePaws, nominalPawAngles, quadStanceRig} from "./quad_stance";
 
 export type LegAngles = MotorAngles;
 export interface LegSample {
@@ -188,6 +189,7 @@ function rig(kind: string) {
 }
 
 export function nominalLegAngles(kind: string, s: LegSample): LegAngles {
+  if (kind === "quad-arm") return nominalPawAngles(s);
   const result: Record<string, number> = {};
   for (const chain of rig(kind).chains) {
     const q = angles(chain, s);
@@ -200,8 +202,8 @@ export function nominalLegAngles(kind: string, s: LegSample): LegAngles {
  * Swing follows the authored height, pitch and toe action and lands along the measured turn.
  * A saturated planar drive or collision leaves the motors on their open-loop increments. */
 export function driveStance(kind: string, previous: LegSample, next: LegSample, dt: number, tractionLost: boolean): LegAngles {
-  const {body, gait, chains, surfaces} = rig(kind), from = pelvis(body, previous), to = pelvis(body, next);
-  const result: Record<string, number> = {};
+  const body = kind === "quad-arm" ? quadStanceRig().body : rig(kind).body;
+  const from = pelvis(body, previous), to = pelvis(body, next);
   const clock = next.time - previous.time;
   const da = Math.atan2(Math.sin(next.yaw - previous.yaw), Math.cos(next.yaw - previous.yaw));
   // SE(2) logarithm of the actual root increment in the old chassis frame.
@@ -209,6 +211,27 @@ export function driveStance(kind: string, previous: LegSample, next: LegSample, 
   const sinc = (x: number) => Math.abs(x) < 1e-7 ? 1 : Math.sin(x) / x;
   const fwd = (Math.cos(mid) * dx + Math.sin(mid) * dy) / sinc(da / 2);
   const left = (-Math.sin(mid) * dx + Math.cos(mid) * dy) / sinc(da / 2);
+  // Replace the straight swing by the same phase on the measured SE(2) arc,
+  // including the different radii of the inside and outside feet.
+  const steerSwing = (target: Vector3, stride: number, along = stride) => {
+    if (clock <= 1e-8) return 0;
+    const ticksAhead = along / (body.speed * clock), turn = da * ticksAhead;
+    const half = turn / 2, extent = ticksAhead * sinc(half);
+    const offsetX = extent * (fwd * Math.cos(half) - left * Math.sin(half));
+    const offsetLeft = extent * (fwd * Math.sin(half) + left * Math.cos(half));
+    const local = scratch.copy(target).sub(new Vector3(next.x, next.z, -next.y)).applyAxisAngle(up, -next.yaw);
+    local.x -= stride;
+    local.applyAxisAngle(up, turn);
+    local.x += offsetX;
+    local.z -= offsetLeft;
+    local.applyAxisAngle(up, next.yaw);
+    target.x = next.x + local.x;
+    target.z = -next.y + local.z;
+    return turn;
+  };
+  if (kind === "quad-arm") return drivePaws(previous, next, from, to, dt, tractionLost, steerSwing);
+  const {gait, chains, surfaces} = rig(kind);
+  const result: Record<string, number> = {};
   for (const [side, chain] of chains.entries()) {
     const old = angles(chain, previous), nominal = angles(chain, next, true);
     let motor: number[];
@@ -235,20 +258,7 @@ export function driveStance(kind: string, previous: LegSample, next: LegSample, 
       } else if (clock > 1e-8) {
         goal.q.copy(nominalQ);
         const stride = foot(u, gait)[0] * next.blend;
-        const ticksAhead = stride / (body.speed * clock), turn = da * ticksAhead;
-        const half = turn / 2, extent = ticksAhead * sinc(half);
-        const offsetX = extent * (fwd * Math.cos(half) - left * Math.sin(half));
-        const offsetLeft = extent * (fwd * Math.sin(half) + left * Math.cos(half));
-        // Replace the straight stride by the same leg phase on the SE(2) arc. Account
-        // for the inner and outer foot being at different radii on that arc.
-        const local = scratch.copy(goal.p).sub(new Vector3(next.x, next.z, -next.y)).applyAxisAngle(up, -next.yaw);
-        local.x -= stride;
-        local.applyAxisAngle(up, turn);
-        local.x += offsetX;
-        local.z -= offsetLeft;
-        local.applyAxisAngle(up, next.yaw);
-        goal.p.x = next.x + local.x;
-        goal.p.z = -next.y + local.z;
+        const turn = steerSwing(goal.p, stride);
         goal.q.premultiply(rotation.setFromAxisAngle(up, turn));
       } else goal.q.copy(nominalQ);
       motor = reach(chain, to, goal, old, nominal, dt);

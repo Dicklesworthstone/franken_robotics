@@ -128,6 +128,7 @@ export function combiDeliveryRoute(
   const aligned = Math.abs(from[1] - aisleY) < .18;
   const staging = find("preptable-staging-scale"), lastCart = find("carrier-sealed-3");
   const outerX = (exitX + warmer.min_m[0]) / 2;
+  const northApronY = north.max_m[1] + turnRadiusM + .24;
   if (carryDressing && staging && lastCart && staging.min_m[1] - lastCart.max_m[1] < 2 * turnRadiusM &&
     from[0] < outerX - .12 && from[1] > aisleY + .22) {
     // The 0.89 m gap beside the scale table admits the body but cannot turn the loaded arm.
@@ -139,14 +140,19 @@ export function combiDeliveryRoute(
   } else if (from[0] < exitX + .04 && !(from[0] >= entryX - .07 && aligned)) {
     const prefix = pathTo(start, gate);
     if (!prefix.length && Math.hypot(start[0] - gate[0], start[1] - gate[1]) > .10) return [];
-    points.push(...prefix);
+    // Traffic can take the freezer load north of the scale table and all the
+    // way to the east aisle. Turning back toward the original west gate from
+    // there sweeps the leading corner of the GN into the upright of rack 8.
+    const east = lateralDock ? prefix.findIndex(p => p[0] >= exitX + .04 && p[1] >= northApronY) : -1;
+    if (east < 0) points.push(...prefix);
+    else points.push(...prefix.slice(0, east + 1), [outerX, prefix[east]![1]], [outerX, aisleY]);
   }
   const besideRack = from[0] < warmer.min_m[0] && from[1] > aisleY + .12;
   if (!points.length && from[0] >= exitX + .04 && (besideRack || from[1] > goal[1] + .22)) {
     // Align the loaded chassis north of the rack before following its east edge. A diagonal
     // shortcut to the centre of the passage steers the suspended GN pan through the top corner.
     const outer: FloorPoint = [outerX, aisleY];
-    const approach: FloorPoint = [outer[0], north.max_m[1] + turnRadiusM + .24];
+    const approach: FloorPoint = [outer[0], northApronY];
     const inPassage = Math.abs(from[0] - outer[0]) < .12 && from[1] < approach[1];
     if (!inPassage) {
       const prefix = pathTo(from, approach);

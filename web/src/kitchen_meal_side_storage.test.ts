@@ -93,6 +93,19 @@ test("a northern combi delivery aligns the suspended GN load before entering the
   room.updateMatrixWorld(true);
   const rackBounds = new Box3().setFromObject(room.getObjectByName("fx_speedrack_8")!, true);
   const radius = .90, x = (rack.max_m[0] + bank.min_m[0]) / 2;
+  // Accepted traffic path around the scale table during the five-member
+  // raw shift. Its final diagonal to the west gate hit the upright at 1.297 m.
+  const diversion: [number, number][] = [[7.30,12.90],[7.73,13.15],[11.55,13.16],[11.70,12.90],
+    [9.70,10.50],[9.63,9.28]];
+  const goalAtOven: [number, number] = [13.839, 10.3355];
+  const diverted = combiDeliveryRoute(walls, [7.42,13.02], goalAtOven, radius,
+    () => diversion, undefined, "broccoli-stock", true)!;
+  const crossed = diverted.findIndex(p => p[0] === x && p[1] >= rack.max_m[1] + radius + .24);
+  expect(crossed).toBeGreaterThan(0);
+  expect(diverted[crossed + 1]![0]).toBe(x);
+  expect(diverted[crossed + 1]![1]).toBeLessThan(rack.min_m[1]);
+  expect(diverted).not.toContainEqual(diversion[4]!);
+  expect(diverted.at(-1)).toEqual(goalAtOven);
   const route = (from: [number, number]) => combiDeliveryRoute(walls, from, [13.6506, 10.3355], radius,
     (a, b) => walk.route(a, b), undefined, "broccoli-stock")!;
   // The raw hybrid shift stalled at this actual root while the held pan struck rack 8 at 1.29 m.

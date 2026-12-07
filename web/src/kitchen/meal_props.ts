@@ -207,6 +207,8 @@ export class MealProps {
     this.root.add(this.soupAdditions.root);
     this.seat(passSoup,"soup-pan","soup");this.root.updateMatrixWorld(true);
     this.soupTransfer=new SoupPanTransfer(soupPot,passSoup,stirring.soupLadle(),stations.soup);
+    this.soupTransfer.bindRimHardware({produce:veg,vegetableRack:this.vegetablePour.rack,
+      ingredientRack:this.soupAdditions.physical().find(p=>p.id==="soup-addition-tipping-rest")!.mesh});
     this.root.add(this.soupTransfer.root);
     this.pastaPour=new PastaStockPour(this.cargo.get("dry-pasta")!,pastaPot,stations.pasta.yaw);
     this.root.add(this.pastaPour.root);
@@ -447,7 +449,7 @@ export class MealProps {
       const pan=this.hotelInterior;
       food.position.y=0.0025+Math.min(pan.height,total/(1000*pan.width*pan.depth));food.visible=total>0&&(component!=="pasta"||!this.pastaDrain.cookedPastaVisible);
     }
-    this.soupSurface.visible=batch.startAt!=="pass"&&batch.soupKettle.contentsKg>0;
+    this.soupSurface.visible=batch.startAt!=="pass"&&batch.soupKettle.contentsKg>0&&!this.soupTransfer.controlsKettle;
     // Catalog inside radius is 0.955 times the pot's nominal radius. Model the stirred food near 1 kg/L.
     this.soupSurface.position.y=0.012+Math.min(0.236,batch.soupKettle.contentsKg/(1000*Math.PI*0.148**2));
     const runoff=this.pastaDrain.separatedWaterKg;
@@ -457,6 +459,7 @@ export class MealProps {
     this.waterStream.visible=batch.fillingWater;
     for(const [id,node] of this.cargo) {
       const lot=batch.lots[id];
+      if(this.soupTransfer.ownsPhysical(id))continue;
       // Food inventory can reach zero on the last pour, but the 4-inch and 2-inch hotel pans stay on the steel.
       const onPass=id.endsWith("-pan")&&(lot.at==="pass"||lot.at==="served");
       const emptyCarrier=id==="produce"&&(this.vegetablePour.stationed||Boolean(lot.holder));
@@ -549,12 +552,12 @@ export class MealProps {
     return out.set(x-near*Math.cos(dock.yaw),z+(a.station==="soup"||a.station==="pasta"?0.18:0.04),-y+near*Math.sin(dock.yaw));
   }
   physical(batch:KitchenMealService,proposals:readonly StaffMotionProposal[]=[]):PhysicalProp[] {
-    return [...this.fixed.filter(p=>p.mesh.visible&&(p.mesh.parent!==this.family||this.family.visible)),
+    return [...this.fixed.filter(p=>p.mesh.visible&&!this.soupTransfer.ownsPhysical(p.id)&&(p.mesh.parent!==this.family||this.family.visible)),
       ...this.tools.physical(proposals),...this.stirring.physical(proposals).filter(p=>p.id!=="stove-ladle-soup"||!this.soupTransfer.controlsOriginal),...this.soupTransfer.physical(proposals),
-      ...this.pastaPour.physical(proposals),...this.pastaDrain.physical(proposals),...this.soupAdditions.physical(proposals),...this.broccoliFinish.physical(proposals),
+      ...this.pastaPour.physical(proposals),...this.pastaDrain.physical(proposals),...this.soupAdditions.physical(proposals).filter(p=>!this.soupTransfer.ownsPhysical(p.id)),...this.broccoliFinish.physical(proposals),
       ...Array.from(this.cargo,([id,mesh])=>({id,mesh,holder:batch.lots[id].holder,
         variant:id==="side-pan"?String(mesh.userData.portions):(id==="base"||id==="beans")&&this.soupAdditions.detached(id)?"without can":id==="dry-pasta"&&this.pastaPour.oilDetached?"without oil or carton":id==="dry-pasta"&&this.pastaPour.detached?"without carton":
-          id==="produce"&&this.diced.visible?"cut/"+this.vegetablePour.onTray:"raw"})).filter(p=>p.mesh.visible&&!(this.broccoliFinish.ownsCargo&&(p.id==="broccoli-stock"||p.id==="side-dressing")))];
+          id==="produce"&&this.diced.visible?"cut/"+this.vegetablePour.onTray:"raw"})).filter(p=>p.mesh.visible&&!this.soupTransfer.ownsPhysical(p.id)&&!(this.broccoliFinish.ownsCargo&&(p.id==="broccoli-stock"||p.id==="side-dressing")))];
   }
   loadFor(batch:KitchenMealService,owner:string):{kg:number;centre:Vector3;size_m?:[number,number,number]}|null {
     const accessory=this.pastaPour.loadFor(owner)??this.pastaDrain.loadFor(owner)??this.soupAdditions.loadFor(owner)??this.soupTransfer.loadFor(owner)??this.broccoliFinish.loadFor(owner);if(accessory)return accessory;

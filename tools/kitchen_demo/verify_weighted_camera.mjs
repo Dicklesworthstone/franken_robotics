@@ -1,7 +1,9 @@
 /** Exercise the running full-CAD kitchen against its local pretrained checkpoint. */
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { parseArgs } from 'node:util';
+import { fileURLToPath } from 'node:url';
 
 const { chromium } = createRequire(new URL('../../web/package.json', import.meta.url))('playwright-core');
 const { values } = parseArgs({ options: {
@@ -10,6 +12,7 @@ const { values } = parseArgs({ options: {
   physics: { type: 'string' },
   renderer: { type: 'string' },
   'from-catalog': { type: 'boolean', default: false },
+  'compare-motion': { type: 'boolean', default: false },
   screenshot: { type: 'string' },
 } });
 const browser = await chromium.launch({
@@ -74,12 +77,12 @@ try {
     const r = fleet.find(entry => entry.id === s.focalRobot);
     return {
       robot: r.id, archetype: r.archetype_id, renderer: s.rendererBackend, rendererFallbacks: s.rendererFallbacks,
-      physics: s.physicsBackend, displayFps: s.fps,
+      physics: s.physicsBackend, displayFps: s.fps, simulationRate: s.simSecondsPerWallSecond,
       generation: prediction.generation, applied: s.lastAppliedPrediction,
       latentChannels: prediction.latent_channels, groups: prediction.latent_summary.length,
       norm: prediction.latent_norm, modes: prediction.candidate_trajectories.map(arc => arc.points.length),
       chosen: prediction.candidate_trajectories.filter(arc => arc.chosen).length,
-      risk: prediction.collision_risk, steer: prediction.steering_rad, speed: prediction.speed_mps,
+      risk: prediction.collision_risk, steer: prediction.steering_rad, speed: prediction.speed_mps, acceleration: prediction.accel_mps2,
       captureTimeS: prediction.capture_time_s,
       latencyMs: prediction.latency_ms, fusion: r.wm_fusion, admitted: r.lie_control.cayley_admitted,
       floorMu: r.mechanics.contact.mu_floor, motors: r.mechanics.actuators.length,
@@ -107,6 +110,18 @@ try {
   assert(result.fusion.used_wm && result.admitted && result.motors > 0 && result.floorMu > 0);
   assert(Math.abs(result.fusion.evasion_offset_m - result.steer * 0.55) < 1e-7,
     'The selected trajectory heading must reach the Lie reference offset');
+  await page.waitForFunction(() => window.__KITCHEN_DEMO__.getStats().lastAppliedPrediction?.frame_seq === 32,
+    undefined, { timeout: 150000 });
+  const second = await page.evaluate(() => {
+    const p = window.__KITCHEN_DEMO__.getLatestWm();
+    return { source: p.model_source, frameSeq: p.frame_seq, captureTimeS: p.capture_time_s,
+      speed: p.speed_mps, acceleration: p.accel_mps2, risk: p.collision_risk, steer: p.steering_rad,
+      latentDelta: p.latent_delta, latencyMs: p.latency_ms };
+  });
+  const duration = second.captureTimeS - result.captureTimeS;
+  assert.equal(duration, 2);
+  assert(Math.abs(second.acceleration - (second.speed - result.speed) / duration) < 1e-6);
+  assert(second.latentDelta > 0, 'Moving eye-camera windows must exhibit a measured change in pooled features');
   if (values.screenshot) {
     await page.locator('#inspect').click();
     await page.waitForFunction(() => {
@@ -115,17 +130,6 @@ try {
     }, undefined, { timeout: 45000 });
     await page.screenshot({ path: values.screenshot });
   }
-  await page.waitForFunction(() => window.__KITCHEN_DEMO__.getStats().lastAppliedPrediction?.frame_seq === 32,
-    undefined, { timeout: 150000 });
-  const second = await page.evaluate(() => {
-    const p = window.__KITCHEN_DEMO__.getLatestWm();
-    return { captureTimeS: p.capture_time_s, speed: p.speed_mps, acceleration: p.accel_mps2,
-      latentDelta: p.latent_delta, latencyMs: p.latency_ms };
-  });
-  const duration = second.captureTimeS - result.captureTimeS;
-  assert.equal(duration, 2);
-  assert(Math.abs(second.acceleration - (second.speed - result.speed) / duration) < 1e-6);
-  assert(second.latentDelta > 0, 'Moving eye-camera windows must exhibit a measured change in pooled features');
   // A->B->A must not revive an older clip from the same robot ID.
   await page.evaluate(async id => {
     const k = window.__KITCHEN_DEMO__;
@@ -137,7 +141,20 @@ try {
   assert.equal(reset.wmSource, null);
   assert.equal(reset.lastAppliedPrediction, null);
   assert.deepEqual(errors, []);
-  console.log(JSON.stringify({ ...result, second, observedCameraLevels: boundary.levels, resetGeneration: reset.cameraGeneration }));
+  let controlReplay;
+  if (values['compare-motion']) {
+    const predictions = [
+      { ...result, source: result.applied.source, frameSeq: result.applied.frame_seq },
+      second,
+    ].map(p => ({
+      source: p.source, frame_seq: p.frameSeq, collision_risk: p.risk, steering_rad: p.steer,
+      accel_mps2: p.acceleration, speed_mps: p.speed, latency_ms: p.latencyMs,
+    }));
+    const input = { robot, archetype: result.archetype, backend: result.physics, warmupSteps: result.applied.received_tick, predictions };
+    const replay = fileURLToPath(new URL('./verify_control_response.ts', import.meta.url));
+    controlReplay = JSON.parse(execFileSync('bun', [replay], { input: JSON.stringify(input), encoding: 'utf8', timeout: 30000 }));
+  }
+  console.log(JSON.stringify({ ...result, second, controlReplay, observedCameraLevels: boundary.levels, resetGeneration: reset.cameraGeneration }));
 } finally {
   await browser.close();
 }

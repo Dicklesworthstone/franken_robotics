@@ -28,13 +28,20 @@ tools/kitchen_demo/run_demo.sh --web-kitchen --wm-mode nexar-hf --robot optimus
 
 The launcher opens the kitchen in a browser. Choose a body in **Robot catalog**, click **Add to kitchen**, then use **Inspect** for a close view or **Eye POV** to ride its camera. Clicking another robot switches the input camera and starts a fresh clip. The same selection controls the eye monitor, model display and actuator telemetry.
 
-Optimus is a named humanoid alongside the 18 robot classes. Its Gen 2 reconstruction has two head-mounted lenses and 11 moving joints in each hand. Link masses, joint assignments and the 63 kg total are simulation parameters. The shape and visible motion are based on [Tesla’s Gen 2 demonstration](https://www.youtube.com/watch?v=cpraXaw7dyc) and [Tesla’s scale figure](https://shop.tesla.com/product/tesla-bot-action-figure).
+Optimus Gen 2 uses the same articulated body on the landing page and in the kitchen. It has two head-mounted lenses and 11 moving joints in each hand. The renderer articulates 42 coordinates. The kitchen models locomotion with a planar body and aggregate drive forces. Link masses, actuator assignments and the 63 kg total are simulation parameters. The exterior follows Tesla’s Gen 2 demonstration and scale figure. [Gen 2 demonstration](https://www.youtube.com/watch?v=cpraXaw7dyc) · [Tesla scale figure](https://shop.tesla.com/product/tesla-bot-action-figure)
 
 The worker uses the BADAS 3.0 checkpoint `empiricearth/badas-3.0@3.10.0`. Set `BADAS3_MODEL` to its local directory and `BADAS3_PYTHON` to the MPS-capable Python environment if they differ from the defaults in `tools/kitchen_demo/badas_pipe.mjs`. A static site preview uses the browser vision heuristic. The **BADAS 3.0 · checkpoint** panel appears when the local model connects.
 
 Each prediction consumes 16 onboard RGB frames at 8 Hz of simulation time. Physics and capture continue during inference. When inference falls behind, the worker retains the newest complete clip for its next prediction. The model display shows the six trajectory modes, their selected mode’s probability and the RMS of 16 groups of pooled channels. **Applied** identifies the model’s input frame and the first control tick that used its result. The road-trained checkpoint’s risk and desired speed are model outputs. The kitchen controller applies its own speed and contact limits.
 
-With the launcher running, `node tools/kitchen_demo/verify_weighted_camera.mjs --robot humanoid` exercises two consecutive clips in Chrome, including camera switching and control.
+The renderer badge displays measured frames per second and the ratio of simulated time to wall time. A clock reading of 0.25× means that four seconds at the keyboard advance the kitchen by one second.
+
+With the launcher running, this check clicks through from the landing page in Chrome, follows two camera clips into the controller, and checks camera switching. It then replays those same predictions against an identical fleet running on the same fixed clock with its model disabled. The result reports the first tick at which the physical poses diverge and the maximum differences in position and heading.
+
+```sh
+node tools/kitchen_demo/verify_weighted_camera.mjs --from-catalog --robot optimus \
+  --renderer WebGPU --physics rust-wasm-delassus-frob-lie --compare-motion
+```
 
 ## Layout
 

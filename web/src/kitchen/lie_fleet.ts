@@ -645,7 +645,7 @@ interface InternalRobot {
   route_cursor: number;
   active_path: Vec3[];
   active_path_idx: number;
-  task: { dockYaw: number; toleranceM: number; precision: boolean; holding: boolean; reverseWaypoint?: number } | null;
+  task: { dockYaw: number; toleranceM: number; precision: boolean; holding: boolean; faceDockOnApproach: boolean; reverseWaypoint?: number } | null;
   workArm: { angles: number[]; opening: number } | undefined;
   payload: { mass_kg: number; offset_body_m: Vec3 } | undefined;
   mission_leg: string;
@@ -1095,7 +1095,7 @@ export class CommissaryFleetController {
   }
 
   /** Follow the supplied floor route in order and stay at its last waypoint until reassigned. */
-  setTaskPath(robotId: string, waypoints: Vec3[], label: string, docking?: { yaw: number; toleranceM: number }): void {
+  setTaskPath(robotId: string, waypoints: Vec3[], label: string, docking?: { yaw: number; toleranceM: number; faceDockOnApproach?: boolean }): void {
     const robot = this.robots.find((r) => r.id === robotId);
     if (!robot) throw new Error(`unknown robot ${robotId}`);
     if (docking && (!Number.isFinite(docking.yaw) || !Number.isFinite(docking.toleranceM) || docking.toleranceM <= 0)) {
@@ -1120,7 +1120,10 @@ export class CommissaryFleetController {
     robot.goal_pos_m = [...goal];
     robot.goal_waypoint = label;
     robot.mission_leg = label;
-    robot.task = { dockYaw: docking?.yaw ?? dockYaw, toleranceM: docking?.toleranceM ?? 0.24, precision: !!docking, holding: false };
+    const motion = ARCHETYPE_CATALOG[robot.archetype_id]?.motionClass;
+    robot.task = { dockYaw: docking?.yaw ?? dockYaw, toleranceM: docking?.toleranceM ?? 0.24,
+      precision: !!docking, holding: false,
+      faceDockOnApproach: docking?.faceDockOnApproach === true && (motion === "legged" || motion === "holonomic") };
   }
 
   isTaskDocked(robotId: string): boolean {
@@ -1194,9 +1197,12 @@ export class CommissaryFleetController {
       const subgoal = robot.active_path[robot.active_path_idx] ?? robot.goal_pos_m;
       const distSub = Math.hypot(subgoal[0] - curPos[0], subgoal[1] - curPos[1]);
       const lastWaypoint = robot.active_path_idx + 1 === robot.active_path.length;
+      const approachApron = robot.task?.faceDockOnApproach && robot.active_path_idx + 2 === robot.active_path.length;
       if (robot.task && lastWaypoint) {
         robot.task.holding = distSub <= robot.task.toleranceM;
-      } else if (distSub < (robot.task ? 0.24 : 0.42) && !lastWaypoint) {
+      } else if (!lastWaypoint && (approachApron
+        ? distSub < 0.035 && Math.abs(wrapAngle(robot.task!.dockYaw - robot.yaw_rad)) < 0.045
+        : distSub < (robot.task ? 0.24 : 0.42))) {
         robot.active_path_idx++;
       } else if (!robot.task) {
         const distGoal = Math.hypot(robot.goal_pos_m[0] - curPos[0], robot.goal_pos_m[1] - curPos[1]);
@@ -1216,8 +1222,12 @@ export class CommissaryFleetController {
       const dx = activeSub[0] - curPos[0];
       const dy = activeSub[1] - curPos[1];
       const subDist = Math.hypot(dx, dy);
-      const precisionDock = robot.task?.precision && lastWaypoint && subDist <= 0.9;
       const canSidestep = spec.motionClass === "legged" || spec.motionClass === "holonomic";
+      // A load that cannot turn at the station takes the final heading on the approach apron.
+      // Command body-frame translation through the normal actuators and swept contact solver.
+      const remaining = robot.active_path.length - robot.active_path_idx;
+      const faceOnApproach = robot.task?.faceDockOnApproach && (remaining === 1 || remaining === 2 && subDist <= 1.5);
+      const precisionDock = robot.task?.precision && ((lastWaypoint && subDist <= 0.9) || faceOnApproach);
       const directedDock = robot.task && (robot.task.holding || (precisionDock && canSidestep));
       const bodyObstacles = obstacles.filter((o) => o.min_m[2] <= spec.height_m + 0.04);
       const clearanceRadius = Math.max(spec.collision_radius_m, spec.hull_half_wid_m);
@@ -1242,7 +1252,7 @@ export class CommissaryFleetController {
       }
       const reverse = !directedDock && robot.task?.reverseWaypoint === robot.active_path_idx;
       // Slide past the fixture end before swinging toward the dock when a full pivot would jam.
-      const holdYaw = precisionDock && spec.motionClass === "legged" && !robot.task!.holding &&
+      const holdYaw = precisionDock && !faceOnApproach && spec.motionClass === "legged" && !robot.task!.holding &&
         !roomToTurn && Math.cos(robot.task!.dockYaw - robot.yaw_rad) < 0.9;
       const desYaw = holdYaw ? robot.yaw_rad : directedDock ? robot.task!.dockYaw :
         reverse ? wrapAngle(bearing + Math.PI) : bearing;

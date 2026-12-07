@@ -1,13 +1,16 @@
 import { expect, test } from "bun:test";
 import { Box3, Group, Scene, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import * as thermal from "../static/kitchen/thermal/fs_kitchen_engine.js";
+import { addPack } from "./figures/three-kit";
 import { initKitchenWasm } from "./kitchen/badas_edge";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
+import { ARCHETYPE_CATALOG } from "./kitchen/frankensim_physics";
 import { parseStaffManifest } from "./kitchen/kitchen_staff";
 import { CommissaryFleetController, manifestFromKitchenFiles } from "./kitchen/lie_fleet";
 import { type MovingFixtures, ServiceContacts } from "./kitchen/meal_contacts";
-import { combiDeliveryRoute, combiDepartureRoute, combiPanApron, combiPanEntry } from "./kitchen/meal_combi";
+import { combiBroadsideApron, combiDeliveryRoute, combiDepartureRoute, combiPanApron, combiPanEntry } from "./kitchen/meal_combi";
 import { KitchenWalkMap } from "./kitchen/meal_navigation";
 import { MealProps } from "./kitchen/meal_props";
 import { KitchenMealService, mealStations } from "./kitchen/meal_service";
@@ -78,32 +81,106 @@ test("the loaded turn fits outside the speed racks and the straight section appr
   expect(combiDepartureRoute(walls, home, [10, 8], (a, b) => walk.route(a, b))).toBeNull();
 });
 
+test("a northern combi delivery aligns the suspended GN load before entering the measured rack passage", async () => {
+  const layout = manifestFromKitchenFiles(metadata, manifest);
+  const walls = layout.static_aabbs;
+  const rack = walls.find(o => o.id === "speedrack-8")!, bank = walls.find(o => o.id === "holding-cab-1")!;
+  const walk = new KitchenWalkMap(layout.room_width_m, layout.room_depth_m, walls, .43, 1.85);
+  const room = await glb("assets/commissary_catering_3200.glb");
+  room.updateMatrixWorld(true);
+  const rackBounds = new Box3().setFromObject(room.getObjectByName("fx_speedrack_8")!, true);
+  const radius = .90, x = (rack.max_m[0] + bank.min_m[0]) / 2;
+  const route = (from: [number, number]) => combiDeliveryRoute(walls, from, [13.6506, 10.3355], radius,
+    (a, b) => walk.route(a, b), undefined, "broccoli-stock")!;
+  // The raw hybrid shift stalled at this actual root while the held pan struck rack 8 at 1.29 m.
+  const recovery = route([11.4810204, 11.3339444]);
+  const entrance = recovery.findIndex(p => Math.abs(p[0] - x) < 1e-6 && p[1] >= -rackBounds.min.z + radius + .23);
+  expect(entrance).toBeGreaterThanOrEqual(0);
+  const following = recovery[entrance + 1]!;
+  expect(following[0]).toBeCloseTo(x, 7);
+  expect(following[1]).toBeLessThan(rack.min_m[1]);
+  const inPassage = route([x, 10.8]);
+  expect(inPassage[0]![0]).toBeCloseTo(x, 7);
+  expect(inPassage[0]![1]).toBeLessThan(10.8);
+  const goal: [number, number] = [combiBroadsideApron(walls, radius)![0], 10.3355];
+  const legged = combiDeliveryRoute(walls, [5.17, 6.865], goal, radius, (a, b) => walk.route(a, b),
+    undefined, "broccoli-stock", true)!;
+  const apron = legged.at(-2)!, prior = legged.at(-3)!;
+  expect(apron[0]).toBeCloseTo(goal[0], 8);
+  expect(bank.min_m[1] - apron[1]).toBeGreaterThan(radius);
+  expect(Math.abs(Math.atan2(apron[1] - prior[1], apron[0] - prior[0]))).toBeLessThan(.20);
+  expect(combiDeliveryRoute(walls, apron, goal, radius, (a, b) => walk.route(a, b),
+    undefined, "broccoli-stock", true)).toEqual([goal]);
+});
+
+test("the loaded arm-dog turns broadside before backing through the measured combi passage under native drive", async () => {
+  expect(await initKitchenWasm()).toBeTruthy();
+  const layout = manifestFromKitchenFiles(metadata, manifest);
+  const oven = layout.static_aabbs.find(o => o.id === "combi-rollin-1")!;
+  const warmer = layout.static_aabbs.find(o => o.id === "holding-cab-1")!;
+  const spec = ARCHETYPE_CATALOG["quad-arm"]!;
+  const open = oven.min_m[0] - warmer.max_m[0];
+  expect(2 * spec.hull_half_len_m).toBeGreaterThan(open);
+  expect(2 * spec.hull_half_wid_m).toBeLessThan(open);
+  const goal: [number, number] = [combiBroadsideApron(layout.static_aabbs, .9)![0], 10.3355];
+  const route = combiDeliveryRoute(layout.static_aabbs, [12, 9.20], goal, .9, (_, b) => [b],
+    undefined, "broccoli-stock", true)!;
+  const apron = route.at(-2)!;
+  const fleet = new CommissaryFleetController(layout, "service");
+  const dog = fleet.robots.find(r => r.archetype_id === "quad-arm")!;
+  const yaw = stations.combi.yaw - Math.PI / 2;
+  dog.pose.t = [apron[0] - .16, apron[1] + .055, 0];
+  dog.yaw_rad = yaw + .20;
+  dog.pose.q = [0, 0, Math.sin(dog.yaw_rad / 2), Math.cos(dog.yaw_rad / 2)];
+  fleet.setPayload(dog.id, 2.20, [.61, 0, 1.20]);
+  fleet.setTaskPath(dog.id, [[...apron, 0], [...goal, 0]], "Seat the frozen broccoli pan",
+    { yaw, toleranceM: .012, faceDockOnApproach: true });
+  const idle = { source: "idle", frame_seq: 0, latency_ms: 0, collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0 };
+  expect(fleet.step(1 / 30, idle).engine_backend).toBe("rust-wasm-delassus-frob-lie");
+  expect(dog.active_path_idx).toBe(0);
+  expect(dog.raw_subgoal_blender_m.yaw).toBeCloseTo(yaw, 8);
+  let inBay = 0, minClear = Infinity;
+  for (let i = 0; i < 600 && !fleet.isTaskDocked(dog.id); i++) {
+    fleet.step(1 / 30, idle);
+    if (dog.pose.t[1] < warmer.min_m[1]) continue;
+    inBay++;
+    const halfX = Math.abs(Math.cos(dog.yaw_rad)) * spec.hull_half_len_m +
+      Math.abs(Math.sin(dog.yaw_rad)) * spec.hull_half_wid_m;
+    minClear = Math.min(minClear, dog.pose.t[0] - halfX - warmer.max_m[0], oven.min_m[0] - dog.pose.t[0] - halfX);
+  }
+  expect(inBay).toBeGreaterThan(4);
+  expect(minClear).toBeGreaterThan(.05);
+  expect(fleet.isTaskDocked(dog.id)).toBe(true);
+});
+
+async function startColdStores(mode: "human" | "hybrid") {
+  expect(await initKitchenWasm()).toBeTruthy();
+  const b = new KitchenMealService(stations, lab, mode, "soup-and-broccoli", "storage");
+  if (mode === "human") {
+    // Start the side at its cold stores so the two cooks enter the freezer and refrigerator jobs directly.
+    const prepared = new KitchenMealService(stations, lab, mode, "minestrone", "pass");
+    for (const job of prepared.completed) b.completed.add(job);
+    b.completed.add("serve");
+  } else {
+    await MeshoptDecoder.ready;
+    addPack("g1", new Uint8Array(await read("../figures/g1.bin").arrayBuffer()), MeshoptDecoder);
+  }
+  const room = await glb("assets/commissary_catering_3200.glb"), scene = new Scene();
+  const spec = manifest.room_shell, moving = createKitchenMovers(room, manifest);
+  const rich = addRichKitchenProps(scene, spec.width_m, spec.depth_m, spec.ceiling_height_m);
+  const contacts = new ServiceContacts(room, moving, rich, manifest.fixtures), cadFleet = new KitchenCadFleet();
+  scene.add(room, moving.rack, cadFleet.group);
+  const controller = new CommissaryFleetController(manifestFromKitchenFiles(metadata, manifest), "service");
+  const props = await MealProps.load(stations, (id) => glb("meal/" + id + ".glb"));
+  const cell = new MealWorkcell({ scene, controller, cadFleet, contacts, manifest }, stations, staff, lab, props);
+  cell.start(mode, "soup-and-broccoli", b);
+  return { b, cell, controller, props, contacts };
+}
+
 test(
   "the cooks take both cold loads, seat the broccoli behind the sealing oven door and wash the citrus",
   async () => {
-    expect(await initKitchenWasm()).toBeTruthy();
-    const b = new KitchenMealService(stations, lab, "human", "soup-and-broccoli", "storage");
-    // Start the side at its cold stores. Exclude the unrelated main-course docket so both cooks
-    // enter the side's genuine freezer and refrigerator jobs directly.
-    const prepared = new KitchenMealService(stations, lab, "human", "minestrone", "pass");
-    for (const job of prepared.completed) b.completed.add(job);
-    b.completed.add("serve");
-    const room = await glb("assets/commissary_catering_3200.glb"), scene = new Scene();
-    const spec = manifest.room_shell, moving = createKitchenMovers(room, manifest);
-    const rich = addRichKitchenProps(scene, spec.width_m, spec.depth_m, spec.ceiling_height_m);
-    const contacts = new ServiceContacts(room, moving, rich, manifest.fixtures),
-      cadFleet = new KitchenCadFleet();
-    scene.add(room, moving.rack, cadFleet.group);
-    const controller = new CommissaryFleetController(manifestFromKitchenFiles(metadata, manifest), "service");
-    const props = await MealProps.load(stations, (id) => glb("meal/" + id + ".glb"));
-    const cell = new MealWorkcell(
-      { scene, controller, cadFleet, contacts, manifest },
-      stations,
-      staff,
-      lab,
-      props,
-    );
-    cell.start("human", "soup-and-broccoli", b);
+    const { b, cell, controller, props, contacts } = await startColdStores("human");
     const caddy = props.cargo.get("side-lemons")!;
     const source = caddy.getWorldPosition(new Vector3()),
       g0 = props.cargoGripWorld("side-lemons", new Vector3(), "cook")!;
@@ -187,3 +264,33 @@ test(
   },
   120_000,
 );
+
+test("from raw storage the arm-dog carries the frozen GN pan to the combi, clears its handling bar and lets the sealed cavity heat the food", async () => {
+  const { b, cell, controller, props, contacts } = await startColdStores("hybrid");
+  const pan = props.cargo.get("broccoli-stock")!;
+  const origin = pan.getWorldPosition(new Vector3()), pos = new Vector3();
+  const idle = { source: "idle", frame_seq: 0, latency_ms: 0, collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0 };
+  let packet = controller.snapshot(), distance = 0, freezerOpen = false, broadside = false;
+  let heat = 0;
+  for (let i = 0; i < 4300 * 30 && b.elapsedS < 4300 && !heat; i++) {
+    cell.beforeStep(1 / 30, packet);
+    packet = controller.step(1 / 30, idle);
+    cell.afterStep(packet);
+    if (i % 30 === 0) cell.advanceCooking();
+    if (b.lots["broccoli-stock"].holder === "quad-arm-01") {
+      freezerOpen ||= contacts.canCollect("freezer", pan);
+      distance = Math.max(distance, origin.distanceTo(pan.getWorldPosition(pos)));
+      const r = packet.robots.find(r => r.id === "quad-arm-01")!.pose_blender_m;
+      broadside ||= r.x > 13.6 && r.y > 10 && Math.abs(Math.sin(r.yaw) + 1) < .005;
+    }
+    if (contacts.applianceHeat().steamOn) heat = b.side.steamHeatJ;
+  }
+  const state = cell.snapshot()!;
+  const diag = JSON.stringify({ assignments: state.assignments, releases: state.releases, contacts: state.contacts.slice(0, 2) });
+  expect(freezerOpen, diag).toBe(true);
+  expect(distance, diag).toBeGreaterThan(8.5);
+  expect(broadside, diag).toBe(true);
+  expect(b.completed.has("broccoli-stock"), diag).toBe(true);
+  expect(b.lots["broccoli-stock"].holder).toBeNull();
+  expect(heat, diag).toBeGreaterThan(0);
+}, 870_000);

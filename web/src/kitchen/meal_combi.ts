@@ -53,7 +53,7 @@ export function combiDepartureRoute(
   return [...route, clear, ...onward];
 }
 
-/** The loaded cook must enter the passage between the speed racks already facing the stove.
+/** A loaded carrier must enter the passage between the speed racks already facing the stove.
  * The room has space for the pan in a straight line; a full rotation beside rack 8 catches its corner. */
 export function combiDeliveryRoute(
   obstacles: readonly KitchenAabb[],
@@ -63,6 +63,7 @@ export function combiDeliveryRoute(
   pathTo: (a: FloorPoint, b: FloorPoint) => FloorPoint[],
   ovenLeaf?: Object3D,
   cargo?: "broccoli-stock" | "side-dressing",
+  canSidestep = false,
 ): FloorPoint[] | null {
   const find = (id: string) => obstacles.find((o) => o.id === id);
   const south = find("speedrack-7"),
@@ -89,7 +90,14 @@ export function combiDeliveryRoute(
     dressing ? (front + warmerEnd) / 2 : warmerEnd + .29,
     Math.min(southEdge - .06, warmer.min_m[1] - .17),
   ];
-  if (Math.hypot(goal[0] - from[0], goal[1] - from[1]) < .50 && from[1] <= goal[1] + .06) return null;
+  const distance = Math.hypot(goal[0] - from[0], goal[1] - from[1]);
+  const lateralDock = canSidestep && cargo === "broccoli-stock";
+  // Square the long chassis to the passage on open floor. Face south to keep the suspended
+  // pan clear of the open leaf while reversing north beside the oven.
+  const apron = combiBroadsideApron(obstacles, turnRadiusM)!;
+  if (lateralDock && Math.abs(from[0] - goal[0]) < .06 && from[1] >= apron[1] - .06 &&
+    from[1] <= oven.max_m[1] + .06) return [goal];
+  if (!lateralDock && distance < .50 && from[1] <= goal[1] + .06) return null;
   const points: FloorPoint[] = [];
   const freezer = find("walkin-freezer-10x14") ?? find("walkin-freezer-10x14/roof");
   let start = from;
@@ -109,13 +117,23 @@ export function combiDeliveryRoute(
     points.push(...prefix);
   }
   if (!points.length && from[0] >= exitX + .04 && from[1] > goal[1] + .22) {
-    // Arrivals from the north have to pass the holding bank on its west side before approaching the door.
+    // Align the loaded chassis north of the rack before following its east edge. A diagonal
+    // shortcut to the centre of the passage steers the suspended GN pan through the top corner.
     const outer: FloorPoint = [(exitX + warmer.min_m[0]) / 2, aisleY];
-    const prefix = pathTo(from, outer);
-    if (!prefix.length) return [];
-    points.push(...prefix, turn);
-  } else if (points.length || from[0] < turn[0] - .13) {
+    const approach: FloorPoint = [outer[0], north.max_m[1] + turnRadiusM + .24];
+    const inPassage = Math.abs(from[0] - outer[0]) < .12 && from[1] < approach[1];
+    if (!inPassage) {
+      const prefix = pathTo(from, approach);
+      if (!prefix.length && Math.hypot(from[0] - approach[0], from[1] - approach[1]) > .08) return [];
+      points.push(...prefix);
+    }
+    points.push(outer);
+    if (!lateralDock) points.push(turn);
+  } else if (!lateralDock && (points.length || from[0] < turn[0] - .13)) {
     points.push(turn);
+  }
+  if (lateralDock) {
+    return [...points, apron, goal];
   }
   // Stop before the pasta cook's station when raising the compact carrier at its external apron.
   if (caddyLift) return [...points, goal];
@@ -127,6 +145,13 @@ export function combiDeliveryRoute(
   }
   points.push(goal);
   return points;
+}
+
+/** Shared traffic reservation and chassis waypoint for the 1.59 m arm-dog swept hull. */
+export function combiBroadsideApron(obstacles: readonly KitchenAabb[], turnRadiusM: number): FloorPoint | null {
+  const oven = obstacles.find(o => o.id === "combi-rollin-1"), warmer = obstacles.find(o => o.id === "holding-cab-1");
+  if (!oven || !warmer || oven.min_m[0] <= warmer.max_m[0]) return null;
+  return [(warmer.max_m[0] + oven.min_m[0]) / 2, Math.min(oven.min_m[1], warmer.min_m[1]) - turnRadiusM - .10];
 }
 
 // Relative to FrankenSim's pan_seat_mid_rail. X points toward the oven back, Z toward the control bank.

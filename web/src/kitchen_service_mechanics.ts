@@ -95,6 +95,11 @@ let packet = controller.snapshot(),
   reportedJobs = 0,
   witness = cell.snapshot()!,
   witnessed = false;
+const checkSteamPan = values.menu === "soup-and-broccoli" && values.opening === "storage" &&
+  (values.job === "broccoli-stock" || values.complete);
+const steamPan = props.cargo.get("broccoli-stock")!;
+const panOrigin = steamPan.getWorldPosition(steamPan.position.clone()), panPosition = panOrigin.clone();
+const panTrip = { carrier: "", collectedFromOpenFreezer: false, travelM: 0, broadsideAtOven: false, sealedHeatJ: 0 };
 for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
   cell.beforeStep(dt, packet);
   packet = controller.step(dt, input);
@@ -102,6 +107,20 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
   if (tick % 30 === 0) {
     cell.advanceCooking();
     witness = cell.snapshot()!;
+    if (checkSteamPan) {
+      const holder = witness.lots["broccoli-stock"].holder;
+      if (holder) {
+        panTrip.carrier = holder;
+        panTrip.collectedFromOpenFreezer ||= contacts.canCollect("freezer", steamPan);
+        panTrip.travelM = Math.max(panTrip.travelM, panOrigin.distanceTo(steamPan.getWorldPosition(panPosition)));
+        const dog = packet.robots.find(r => r.id === holder && r.archetype_id === "quad-arm")?.pose_blender_m;
+        const [x, y] = stations.combi.approach;
+        panTrip.broadsideAtOven ||= Boolean(dog && Math.hypot(dog.x - x, dog.y - y) < .16 &&
+          Math.abs(Math.cos(dog.yaw - stations.combi.yaw)) < .08);
+      } else if (witness.completed.includes("broccoli-stock") && witness.cabinets.steamOn && witness.side) {
+        panTrip.sealedHeatJ = Math.max(panTrip.sealedHeatJ, witness.side.steamHeatJ);
+      }
+    }
     if (witness.elapsedS >= reportAt || witness.history.length > reportedJobs || witness.finished) {
       console.log(
         JSON.stringify({
@@ -143,7 +162,8 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
       reportAt = witness.elapsedS + interval;
       reportedJobs = witness.history.length;
     }
-    witnessed = Boolean(values.job && witness.completed.some((id) => id === values.job));
+    witnessed = Boolean(values.job && witness.completed.some((id) => id === values.job) &&
+      (values.job !== "broccoli-stock" || !checkSteamPan || panTrip.sealedHeatJ > 0));
     if (witnessed || witness.finished || witness.elapsedS >= limit) break;
   }
 }
@@ -155,6 +175,7 @@ console.log(
     menu: final.menu,
     elapsed: final.elapsedS,
     heatOnly: final.heatOnlyS,
+    steamPanTrip: checkSteamPan ? panTrip : undefined,
     jobs: final.completed,
     assignments: final.assignments,
     history: final.history,
@@ -178,6 +199,12 @@ console.log(
 assert.equal(packet.engine_backend, "rust-wasm-delassus-frob-lie");
 assert(final.contactStats && final.contactStats.staticSolids > 1000);
 if (values.job) assert(witnessed, "No witnessed completion of " + values.job);
+if (checkSteamPan) {
+  assert(panTrip.collectedFromOpenFreezer && panTrip.travelM > 8.5, "The measured pan must leave the open freezer in its carrier's grasp");
+  assert(final.history.some(h => h.id === "broccoli-stock" && h.worker === panTrip.carrier), "The carrying worker must place the pan");
+  assert(panTrip.sealedHeatJ > 0, "The released broccoli must receive heat behind the sealed combi door");
+  if (values.mode === "hybrid") assert(panTrip.broadsideAtOven, "The arm-dog must fit the loaded pan beside the oven and holding bank");
+}
 if (values.job === "knife" || values.complete && values.opening === "storage") {
   assert(final.carrotCuts.strokes > 0 && final.carrotCuts.fractureWorkJ > 0, "No measured carrot cuts");
 }

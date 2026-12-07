@@ -1,10 +1,46 @@
 import { expect, test } from "bun:test";
-import { Box3, BoxGeometry, type Group, Mesh, Scene, Vector3 } from "three";
+import { Box3, BoxGeometry, type Group, Mesh, Raycaster, Scene, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
 import { CommissaryFleetController, manifestFromKitchenFiles } from "./kitchen/lie_fleet";
 import { type MovingFixtures, ServiceContacts } from "./kitchen/meal_contacts";
 import type { PhysicalProp } from "./kitchen/meal_props";
+
+test("the physical spare cookware rests on GLB shelves and leaves both worktops clear", async () => {
+  const assets = new URL("../static/kitchen/assets/commissary_catering_3200.glb", import.meta.url);
+  const room = (await new GLTFLoader().parseAsync(await Bun.file(assets).arrayBuffer(), "")).scene;
+  const scene = new Scene();
+  const { addRichKitchenProps } = await import(
+    new URL("../static/kitchen/kitchen_scene.mjs", import.meta.url).href
+  );
+  const equipment: Group = addRichKitchenProps(scene, 15.24, 19.507, 3.658);
+  scene.add(room);
+  scene.updateMatrixWorld(true);
+  const pieces = equipment.children.filter((node) => node.name.startsWith("spare-"));
+  expect(pieces.length).toBe(14);
+  const checked = new Map<string, Box3>();
+  for (const piece of pieces) {
+    const bounds = new Box3().setFromObject(piece), table = piece.name.split("-").at(-1);
+    const support = piece.name.includes("-lid-")
+      ? equipment.getObjectByName("spare-pot-" + table)
+      : piece.name.includes("-knob-")
+      ? equipment.getObjectByName("spare-pot-lid-" + table)
+      : room.getObjectByName("fx_preptable_prep_" + table);
+    expect(support).toBeDefined();
+    const origin = bounds.getCenter(new Vector3());
+    origin.y = bounds.min.y + 0.008;
+    const ray = new Raycaster(origin, new Vector3(0, -1, 0), 0, 0.015);
+    const [hit] = ray.intersectObject(support!, true);
+    expect(hit, piece.name + " needs its named support").toBeDefined();
+    expect(Math.abs(hit!.point.y - bounds.min.y)).toBeLessThan(0.0002);
+    expect(bounds.max.y).toBeLessThan(0.874); // Underside of the worktop
+    for (const [name, other] of checked) {
+      const depth = bounds.clone().intersect(other).getSize(new Vector3());
+      expect(Math.min(depth.x, depth.y, depth.z), piece.name + " intersects " + name).toBeLessThan(0.0002);
+    }
+    checked.set(piece.name, bounds);
+  }
+});
 
 test("the actual cam door rises, stops against a solid in mid-air and clears after removal", async () => {
   const file = (name: string) =>

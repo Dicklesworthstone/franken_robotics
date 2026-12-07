@@ -396,7 +396,7 @@ function makeSafetyLaneTexture(chevron = false) {
   return tex;
 }
 
-function addRichKitchenProps(scene, width, depth, ceiling) {
+export function addRichKitchenProps(scene, width, depth, ceiling) {
   const props = new THREE.Group();
   props.name = 'commissary_rich_props';
 
@@ -520,34 +520,40 @@ function addRichKitchenProps(scene, width, depth, ceiling) {
     box(props, chrome, [0.028, 0.26, 0.032], [p.x + (p.x < 7 ? 0.012 : -0.012), p.y - 0.34, p.latchZ]);
   }
 
-  // 4. Commercial Prep-Table Culinary Props positioned on open tabletops without overlapping GLB slicers/boards
+  // Spare cookware sits on the GLB's 0.250 m lower shelving, below the 0.914 m work surface.
   const panGeo = new THREE.BoxGeometry(0.42, 0.09, 0.28);
   const stockGeo = new THREE.CylinderGeometry(0.135, 0.125, 0.22, 16);
   const lidGeo = new THREE.CylinderGeometry(0.14, 0.14, 0.015, 16);
   const boardGeo = new THREE.BoxGeometry(0.40, 0.020, 0.28);
   const toteGeo = new THREE.BoxGeometry(0.48, 0.30, 0.38);
 
+  const shelfY = 0.250;
   const prepSpots = [
-    {x: 3.24, z: -11.98, pot: true},
-    {x: 6.20, z: -11.98, pot: false},
-    {x: 3.24, z: -14.11, pot: false},
-    {x: 6.20, z: -14.11, pot: true},
+    {x: 3.00, z: -11.98, pot: true},
+    {x: 5.97, z: -11.98, pot: false},
+    {x: 3.00, z: -14.11, pot: false},
+    {x: 5.97, z: -14.11, pot: true},
   ];
-  for (const t of prepSpots) {
+  for (const [i, t] of prepSpots.entries()) {
     const board = new THREE.Mesh(boardGeo, t.pot ? cuttingGreen : cuttingWhite);
-    board.position.set(t.x - 0.14, 0.925, t.z + 0.12);
+    board.name = 'spare-board-' + (i + 1);
+    board.position.set(t.x - 0.29, shelfY + 0.010, t.z + 0.16);
     board.castShadow = true;
     const pan = new THREE.Mesh(panGeo, stainless);
-    pan.position.set(t.x + 0.06, 0.960, t.z - 0.12);
+    pan.name = 'spare-pan-' + (i + 1);
+    pan.position.set(t.x + 0.18, shelfY + 0.045, t.z);
     pan.castShadow = true;
     props.add(board, pan);
     if (t.pot) {
       const pot = new THREE.Mesh(stockGeo, stainless);
-      pot.position.set(t.x - 0.12, 1.026, t.z - 0.12);
+      pot.name = 'spare-pot-' + (i + 1);
+      pot.position.set(t.x - 0.29, shelfY + 0.11, t.z - 0.16);
       pot.castShadow = true;
       const lid = new THREE.Mesh(lidGeo, chrome);
-      lid.position.set(t.x - 0.12, 1.142, t.z - 0.12);
-      const knob = box(props, copperRim, [0.055, 0.024, 0.022], [t.x - 0.12, 1.162, t.z - 0.12]);
+      lid.name = 'spare-pot-lid-' + (i + 1);
+      lid.position.set(t.x - 0.29, shelfY + 0.2275, t.z - 0.16);
+      const knob = box(props, copperRim, [0.055, 0.024, 0.022], [t.x - 0.29, shelfY + 0.247, t.z - 0.16]);
+      knob.name = 'spare-pot-knob-' + (i + 1);
       props.add(pot, lid, knob);
     }
   }

@@ -33,6 +33,42 @@ export const minestroneIngredients = {
 const ingredients = minestroneIngredients;
 const produceKg = ingredients.onionKg + ingredients.carrotKg + ingredients.cabbageKg +
   ingredients.celeryKg + ingredients.spinachKg + ingredients.zucchiniKg;
+export interface SoupIngredientMass {
+  waterKg: number;
+  pasteKg: number;
+  seasoningKg: number;
+  beansKg: number;
+}
+export interface SoupLadleMass {
+  scoopedKg: number;
+  returnedKg: number;
+  depositedKg: number;
+  spilledKg: number;
+  remainingKg: number;
+  probeC: number | null;
+  complete: boolean;
+}
+export interface PastaDrainMass {
+  sourceWaterKg: number;
+  retainedWaterKg: number;
+  freeWaterInBasketKg: number;
+  drainedWaterKg: number;
+  runoffKg: number;
+  basketFoodKg: number;
+  pastaInPanKg: number;
+  oilInPanKg: number;
+  pastaSpilledKg: number;
+  oilSpilledKg: number;
+  spilledKg: number;
+  complete: boolean;
+}
+const soupDose = {
+  waterKg: ingredients.brothWaterKg,
+  pasteKg: ingredients.tomatoPasteKg,
+  seasoningKg: ingredients.beefBaseAndSeasoningKg,
+  beansKg: ingredients.beansDrainedKg,
+};
+const soupFields = ["waterKg", "pasteKg", "seasoningKg", "beansKg"] as const;
 
 export type Station =
   | "cooler"
@@ -271,7 +307,7 @@ const soupJobs = [
     label: "Fold beans into the simmering soup",
     from: "soup",
     to: "soup",
-    role: "prep",
+    role: "chef",
     seconds: 20,
     after: ["broth", "beans"],
   },
@@ -333,8 +369,24 @@ export interface ServedDish {
   pastaKg: number;
 }
 export class KitchenMealService {
-  readonly soup: Stockpot;
-  readonly pasta: Stockpot;
+  readonly soupKettle: Stockpot;
+  readonly soupLadle: Stockpot;
+  readonly soupHotel: Stockpot;
+  private ladled: SoupLadleMass | undefined;
+  get soup() {
+    return this.ladled && this.completed.has("probe") ? this.soupHotel : this.soupKettle;
+  }
+  readonly pastaKettle: Stockpot;
+  readonly pastaBasket: Stockpot;
+  readonly pastaHotel: Stockpot;
+  private drained: PastaDrainMass | undefined;
+  get pasta() {
+    return this.drained && this.completed.has("drain") ? this.pastaHotel : this.pastaKettle;
+  }
+  get heatJ() {
+    return this.soupKettle.suppliedJ + this.soupHotel.suppliedJ + this.pastaKettle.suppliedJ +
+      this.pastaHotel.suppliedJ;
+  }
   readonly completed = new Set<JobId>();
   readonly assignments = new Map<string, MealAssignment>();
   readonly history: { id: JobId; worker: string; atS: number }[] = [];
@@ -357,6 +409,14 @@ export class KitchenMealService {
   pastaDwellS = 0;
   pastaHotSeconds = 0;
   drainedKg = 0;
+  readonly vegetableLoadKg = produceKg;
+  readonly dryMacaroniKg = ingredients.macaroniDryKg;
+  macaroniInPotKg = 0;
+  spilledMacaroniKg = 0;
+  vegetablesInSoupKg = 0;
+  spilledVegetablesKg = 0;
+  readonly soupReceived: SoupIngredientMass = { waterKg: 0, pasteKg: 0, seasoningKg: 0, beansKg: 0 };
+  readonly soupSpilled: SoupIngredientMass = { waterKg: 0, pasteKg: 0, seasoningKg: 0, beansKg: 0 };
   constructor(
     readonly stations: MealStations,
     readonly lab: KitchenMeasurements,
@@ -367,8 +427,12 @@ export class KitchenMealService {
     this.side = new LemonBroccoliSide(lab);
     this.cutting = lab.createCarrotCutting();
     this.jobs = menu === "soup-and-broccoli" ? [...soupJobs, ...lemonBroccoliJobs] : soupJobs;
-    this.soup = new Stockpot(lab, 2.2);
-    this.pasta = new Stockpot(lab, 1.2);
+    this.soupKettle = new Stockpot(lab, 2.2);
+    this.soupLadle = new Stockpot(lab, 0.18);
+    this.soupHotel = new Stockpot(lab, 0.65);
+    this.pastaKettle = new Stockpot(lab, 1.2);
+    this.pastaBasket = new Stockpot(lab, 0.34);
+    this.pastaHotel = new Stockpot(lab, 0.65);
     function lot(at: MealLot["at"], kg: number): MealLot {
       return { at, kg, holder: null };
     }
@@ -480,13 +544,180 @@ export class KitchenMealService {
     return worker.role === "cook" ||
       (job.role !== "chef" && (worker.role === "humanoid" || job.role === "carry"));
   }
+  /** The accepted tray reports cumulative mass crossing the pot mouth or falling outside it. */
+  receiveVegetables(worker: string, receivedKg: number, spilledKg: number) {
+    const delivery = this.assignments.get(worker), tray = this.lots.produce;
+    if (delivery?.id !== "load-veg" || delivery.phase !== "deliver" || tray.holder !== worker) return false;
+    if (
+      !Number.isFinite(receivedKg) || !Number.isFinite(spilledKg) ||
+      receivedKg < this.vegetablesInSoupKg || spilledKg < this.spilledVegetablesKg ||
+      receivedKg + spilledKg > this.vegetableLoadKg + 1e-9
+    ) return false;
+    const spill = Math.min(spilledKg, this.vegetableLoadKg - this.vegetablesInSoupKg);
+    const intoPot = Math.max(this.vegetablesInSoupKg, Math.min(receivedKg, this.vegetableLoadKg - spill));
+    if (intoPot > this.vegetablesInSoupKg) this.soup.add(intoPot - this.vegetablesInSoupKg, 0, 8);
+    this.vegetablesInSoupKg = intoPot;
+    this.spilledVegetablesKg = spill;
+    tray.kg = Math.max(0, this.vegetableLoadKg - intoPot - spill);
+    return true;
+  }
+  /** The cook removes the carton from the staged carrier; its oil bottle stays for draining. */
+  receiveMacaroni(worker: string, receivedKg: number, spilledKg: number) {
+    const job = this.assignments.get(worker), lot = this.lots["dry-pasta"];
+    if (job?.id !== "pasta-in" || lot.at !== "pasta" || lot.holder) return false;
+    if (
+      !Number.isFinite(receivedKg) || !Number.isFinite(spilledKg) ||
+      receivedKg < this.macaroniInPotKg || spilledKg < this.spilledMacaroniKg ||
+      receivedKg + spilledKg > this.dryMacaroniKg + 1e-9
+    ) return false;
+    const spill = Math.min(spilledKg, this.dryMacaroniKg - this.macaroniInPotKg);
+    const intoPot = Math.max(this.macaroniInPotKg, Math.min(receivedKg, this.dryMacaroniKg - spill));
+    if (intoPot > this.macaroniInPotKg) this.pasta.add(intoPot - this.macaroniInPotKg, 0, 22);
+    this.macaroniInPotKg = intoPot;
+    this.spilledMacaroniKg = spill;
+    lot.kg = ingredients.oilKg + Math.max(0, this.dryMacaroniKg - intoPot - spill);
+    return true;
+  }
+  /** Receive cumulative crossings from the active pour. The water supply is separate from the pantry carrier. */
+  receiveSoupAddition(worker: string, received: SoupIngredientMass, spilled: SoupIngredientMass) {
+    const job = this.assignments.get(worker)?.id;
+    if (job !== "broth" && job !== "beans-in") return false;
+    const beans = job === "beans-in", lot = this.lots[beans ? "beans" : "base"];
+    if (lot.at !== "soup" || lot.holder) return false;
+    for (const key of soupFields) {
+      const r = received[key], s = spilled[key];
+      if (!Number.isFinite(r) || !Number.isFinite(s) || r < 0 || s < 0) return false;
+      if (beans !== (key === "beansKg")) {
+        if (r !== 0 || s !== 0) return false;
+      } else if (r < this.soupReceived[key] || s < this.soupSpilled[key] || r + s > soupDose[key] + 1e-9) {
+        return false;
+      }
+    }
+    let foodKg = 0, waterKg = 0, leftOnTray = 0;
+    for (const key of soupFields) {
+      if (beans !== (key === "beansKg")) continue;
+      const r = Math.min(received[key], soupDose[key]), s = Math.min(spilled[key], soupDose[key] - r);
+      const added = r - this.soupReceived[key];
+      if (key === "waterKg") waterKg += added;
+      else {
+        foodKg += added;
+        leftOnTray += Math.max(0, soupDose[key] - r - s);
+      }
+      this.soupReceived[key] = r;
+      this.soupSpilled[key] = s;
+    }
+    if (foodKg || waterKg) this.soup.add(foodKg, waterKg, 21);
+    lot.kg = leftOnTray;
+    return true;
+  }
+  /** A lifted strainer, the kettle it drains into, and the receiving hotel pan each keep their own heat and mass. */
+  receivePastaDrain(worker: string, r: PastaDrainMass) {
+    const lot = this.lots["dry-pasta"], prev = this.drained;
+    if (this.assignments.get(worker)?.id !== "drain" || lot.at !== "pasta" || lot.holder) return false;
+    const dry = this.macaroniInPotKg, wetKg = dry + r.retainedWaterKg;
+    const monotonic = [
+      "drainedWaterKg",
+      "pastaInPanKg",
+      "oilInPanKg",
+      "pastaSpilledKg",
+      "oilSpilledKg",
+    ] as const;
+    if (
+      ![
+        r.retainedWaterKg,
+        r.sourceWaterKg,
+        r.freeWaterInBasketKg,
+        r.runoffKg,
+        r.spilledKg,
+        ...monotonic.map((key) => r[key]),
+      ].every((x) => Number.isFinite(x) && x >= 0) ||
+      monotonic.some((key) => r[key] < (prev?.[key] ?? 0)) || !dry ||
+      r.retainedWaterKg > r.sourceWaterKg || r.drainedWaterKg > r.sourceWaterKg - r.retainedWaterKg + 1e-8 ||
+      r.pastaInPanKg + r.pastaSpilledKg > wetKg + 1e-8 ||
+      r.oilInPanKg + r.oilSpilledKg > ingredients.oilKg + 1e-8 ||
+      Math.abs(r.spilledKg - r.pastaSpilledKg - r.oilSpilledKg) > 1e-9 ||
+      prev && (prev.sourceWaterKg !== r.sourceWaterKg || prev.retainedWaterKg !== r.retainedWaterKg)
+    ) return false;
+    if (!r.drainedWaterKg) return !r.complete && !r.pastaInPanKg && !r.oilInPanKg && !r.spilledKg;
+    if (
+      Math.abs(r.sourceWaterKg - r.drainedWaterKg - r.freeWaterInBasketKg - r.retainedWaterKg) > 1e-8 ||
+      r.runoffKg > r.drainedWaterKg + 1e-9
+    ) return false;
+    if (
+      r.complete && (r.spilledKg > 0 || r.freeWaterInBasketKg > 1e-7 ||
+        r.pastaInPanKg < wetKg - 1e-8 || r.oilInPanKg < ingredients.oilKg - 1e-9)
+    ) return false;
+    if (!prev) {
+      // The immersed basket starts at the water temperature. Water below the
+      // lifted mesh stays in the original steel kettle throughout service.
+      const kettle = this.pastaKettle;
+      if (kettle.foodKg + 1e-9 < dry || kettle.waterKg + 1e-8 < r.retainedWaterKg + r.freeWaterInBasketKg) {
+        return false;
+      }
+      this.pastaBasket.temperatureC = kettle.temperatureC;
+      kettle.transferMass(
+        this.pastaBasket,
+        dry,
+        Math.min(kettle.waterKg, r.retainedWaterKg + r.freeWaterInBasketKg),
+      );
+    } else {
+      this.pastaBasket.transferMass(
+        this.pastaKettle,
+        0,
+        Math.min(this.pastaBasket.waterKg, r.drainedWaterKg - prev.drainedWaterKg),
+      );
+    }
+    const dryFraction = dry / wetKg;
+    const received = r.pastaInPanKg - (prev?.pastaInPanKg ?? 0);
+    const lost = r.pastaSpilledKg - (prev?.pastaSpilledKg ?? 0);
+    this.pastaBasket.transferMass(this.pastaHotel, received * dryFraction, received * (1 - dryFraction));
+    this.pastaBasket.transferMass(null, lost * dryFraction, lost * (1 - dryFraction));
+    const oil = r.oilInPanKg - (prev?.oilInPanKg ?? 0);
+    if (oil > 0) this.pastaHotel.add(oil, 0, 22);
+    lot.kg = Math.max(0, ingredients.oilKg - r.oilInPanKg - r.oilSpilledKg);
+    this.lots["pasta-pan"].kg = this.pastaHotel.contentsKg;
+    this.drainedKg = r.drainedWaterKg;
+    this.drained = { ...r };
+    return true;
+  }
+  /** Preserve the stirred soup's food, water and heat on every accepted scoop, return, landing and spill. */
+  receiveSoupLadle(worker: string, r: SoupLadleMass) {
+    if (this.assignments.get(worker)?.id !== "probe" || !this.completed.has("beans-in")) return false;
+    const prev = this.ladled;
+    const totals = ["scoopedKg", "returnedKg", "depositedKg", "spilledKg"] as const;
+    if (
+      totals.some((k) => !Number.isFinite(r[k]) || r[k] < (prev?.[k] ?? 0)) ||
+      !Number.isFinite(r.remainingKg) || r.remainingKg < 0 ||
+      (r.probeC !== null && !Number.isFinite(r.probeC))
+    ) return false;
+    const taken = r.scoopedKg - (prev?.scoopedKg ?? 0), back = r.returnedKg - (prev?.returnedKg ?? 0);
+    const pan = r.depositedKg - (prev?.depositedKg ?? 0), lost = r.spilledKg - (prev?.spilledKg ?? 0);
+    const inTransit = r.scoopedKg - r.returnedKg - r.depositedKg - r.spilledKg;
+    if (
+      taken > this.soupKettle.contentsKg + 1e-8 || inTransit < -1e-8 ||
+      Math.abs(r.remainingKg - (this.soupKettle.contentsKg - taken + back)) > 1e-6
+    ) return false;
+    if (
+      r.complete && (r.probeC === null || r.probeC < (165 - 32) * 5 / 9 || r.depositedKg <= 0 ||
+        r.spilledKg > 0 || inTransit > 1e-8)
+    ) return false;
+    this.soupKettle.transferMixedKg(this.soupLadle, taken);
+    this.soupLadle.transferMixedKg(this.soupKettle, back);
+    this.soupLadle.transferMixedKg(this.soupHotel, pan);
+    this.soupLadle.transferMixedKg(null, lost);
+    this.lots["soup-pan"].kg = this.soupHotel.contentsKg;
+    this.ladled = { ...r };
+    return true;
+  }
   private processReady(id: JobId) {
     if (isBroccoliJob(id)) return this.completed.has("beans-in") && this.side.ready(id);
     switch (id) {
       case "pasta-in":
-        return this.pasta.temperatureC >= this.lab.boilingC - 0.25;
+        // Start with boiling water. Keep stirring while the cold elbows absorb heat;
+        // the separate drain gate counts cooking time only near the boiling point.
+        return this.macaroniInPotKg > 0 || this.pasta.temperatureC >= this.lab.boilingC - 0.25;
       case "drain":
-        return this.pastaDwellS >= 8 * 60 && this.pastaHotSeconds >= 15;
+        return Boolean(this.drained) || this.pastaDwellS >= 8 * 60 && this.pastaHotSeconds >= 15;
       case "broth":
         return this.soupDwellS >= 15 * 60;
       case "beans-in":
@@ -516,13 +747,18 @@ export class KitchenMealService {
       dt,
       seated(pastaPan)
         ? "pass"
-        : !this.completed.has("water") || pastaPan.holder || pastaPan.at === "served"
+        : !this.completed.has("water") || pastaPan.holder || pastaPan.at === "served" ||
+            [...this.assignments.values()].some((a) => a.id === "drain")
         ? "off"
         : this.completed.has("drain")
         ? "hold"
         : "boil",
       shelf,
     );
+    if (this.drained) {
+      this.pastaBasket.advance(dt, "off");
+      (this.completed.has("drain") ? this.pastaKettle : this.pastaHotel).advance(dt, "off");
+    }
     this.soup.advance(
       dt,
       seated(soupPan)
@@ -534,6 +770,10 @@ export class KitchenMealService {
         : "simmer",
       shelf,
     );
+    if (this.ladled) {
+      this.soupLadle.advance(dt, "off");
+      (this.completed.has("probe") ? this.soupKettle : this.soupHotel).advance(dt, "off");
+    }
     if (this.completed.has("load-veg") && this.soup.temperatureC >= this.lab.boilingC - 8) {
       this.soupDwellS += dt;
     }
@@ -561,31 +801,52 @@ export class KitchenMealService {
         this.cutting.dispose();
         break;
       case "pasta-in":
-        this.pasta.add(ingredients.macaroniDryKg, 0, 22);
-        this.lots["dry-pasta"].at = "in-pot";
+        this.pasta.add(
+          Math.max(0, this.dryMacaroniKg - this.macaroniInPotKg - this.spilledMacaroniKg),
+          0,
+          22,
+        );
+        this.macaroniInPotKg = this.dryMacaroniKg - this.spilledMacaroniKg;
+        this.lots["dry-pasta"].kg = ingredients.oilKg;
         break;
       case "drain":
-        this.drainedKg = this.pasta.drainPasta(ingredients.macaroniDryKg);
-        this.pasta.add(ingredients.oilKg, 0, 22);
-        this.lots["pasta-pan"].kg = this.pasta.contentsKg;
+        if (!this.drained) {
+          this.drainedKg = this.pasta.drainPasta(this.macaroniInPotKg);
+          this.pasta.add(this.lots["dry-pasta"].kg, 0, 22);
+        }
+        this.lots["dry-pasta"].kg = 0;
+        this.lots["dry-pasta"].at = "in-pot";
+        this.lots["pasta-pan"].kg = this.drained ? this.pastaHotel.contentsKg : this.pasta.contentsKg;
         break;
       case "load-veg":
-        this.soup.add(produceKg, ingredients.firstWaterKg, 8);
-        this.lots.produce.at = "in-pot";
+        this.soup.add(this.lots.produce.kg, ingredients.firstWaterKg, 8);
+        this.vegetablesInSoupKg += this.lots.produce.kg;
+        this.lots.produce.kg = 0;
+        this.lots.produce.at = "soup";
         this.soupDwellS = 0;
         break;
       case "broth":
-        this.soup.add(this.lots.base.kg, ingredients.brothWaterKg, 21);
+        this.soup.add(
+          this.lots.base.kg,
+          Math.max(0, soupDose.waterKg - this.soupReceived.waterKg - this.soupSpilled.waterKg),
+          21,
+        );
+        for (const key of ["waterKg", "pasteKg", "seasoningKg"] as const) {
+          this.soupReceived[key] = soupDose[key] - this.soupSpilled[key];
+        }
+        this.lots.base.kg = 0;
         this.lots.base.at = "in-pot";
         this.soupDwellS = 0;
         break;
       case "beans-in":
         this.soup.add(this.lots.beans.kg, 0, 21);
+        this.soupReceived.beansKg = soupDose.beansKg - this.soupSpilled.beansKg;
+        this.lots.beans.kg = 0;
         this.lots.beans.at = "in-pot";
         this.soupDwellS = 0;
         break;
       case "probe":
-        this.lots["soup-pan"].kg = this.soup.contentsKg;
+        this.lots["soup-pan"].kg = this.ladled ? this.soupHotel.contentsKg : this.soup.contentsKg;
         break;
       case "serve":
         for (const component of ["soup", "pasta"] as const) {
@@ -601,10 +862,11 @@ export class KitchenMealService {
     }
     this.completed.add(job);
   }
-  private dispatch(crew: MealWorker[]) {
+  private dispatch(crew: MealWorker[], clearing: readonly Station[]) {
     const active = [...this.assignments.values()];
     const claimed = new Set(active.map((a) => a.id));
     const booked = new Set(active.flatMap((a) => [a.station, this.spec(a.id).to]));
+    for (const station of clearing) booked.add(station);
     for (const job of this.jobs) {
       const id = job.id as JobId;
       if (
@@ -624,10 +886,16 @@ export class KitchenMealService {
       const free = capable.filter((w) =>
         !this.assignments.has(w.id) && (!reserveCarrier || w.role !== "cook")
       );
-      // Leave knives and hot-pot work to an available cook; let robots do the carrying.
-      const cost = (w: MealWorker) =>
-        Math.hypot(w.position[0] - x, w.position[1] - y) +
-        (w.role === "cook" && job.role !== "chef" ? 18 : 0);
+      // A cook who just prepared the food at this bench can pick up the full tray.
+      // Sending another worker down a crowded aisle for that handoff costs walking time.
+      const preparedHere = job.role === "prep" && job.cargo
+        ? this.history.filter((h) => job.after.includes(h.id) && this.spec(h.id).to === job.from)
+        : [];
+      const cost = (w: MealWorker) => {
+        const walk = Math.hypot(w.position[0] - x, w.position[1] - y);
+        const adjacent = walk <= 1.1 && preparedHere.some((h) => h.worker === w.id);
+        return walk + (w.role === "cook" && job.role !== "chef" && !adjacent ? 18 : 0);
+      };
       free.sort((a, b) => cost(a) - cost(b) || a.id.localeCompare(b.id));
       const worker = free[0];
       if (!worker) continue;
@@ -664,7 +932,12 @@ export class KitchenMealService {
     this.interrupted.set(job.id, job.progress);
     this.assignments.delete(id);
   }
-  advance(dt: number, crew: MealWorker[], portions: "recipe" | "measured" = "recipe") {
+  advance(
+    dt: number,
+    crew: MealWorker[],
+    portions: "recipe" | "measured" = "recipe",
+    clearing: readonly Station[] = [],
+  ) {
     if (!Number.isFinite(dt) || dt <= 0 || dt > 2.5) {
       throw new Error("Meal clock requires a finite step in (0, 2.5] s");
     }
@@ -673,7 +946,7 @@ export class KitchenMealService {
     this.fillingWater = false;
     this.washingProduce = false;
     this.updateHeat(dt);
-    this.dispatch(crew);
+    this.dispatch(crew, clearing);
     for (const worker of crew) {
       if (worker.role === "cook") this.humanOnShiftS += dt;
       else if (this.mode === "hybrid") this.robotOnShiftS += dt;
@@ -704,9 +977,27 @@ export class KitchenMealService {
       }
       if (a.id === "wash") this.washingProduce = true;
       a.progress += active;
-      if (a.progress < job.seconds / (transfer ? 2 : 1)) continue;
+      // A measured maneuver already charged the cook throughout the actual
+      // pickup, flow, setdown and withdrawal. Its final receipt ends the job.
+      const transferred = portions === "measured" &&
+        (a.id === "drain" && this.drained?.complete || a.id === "probe" && this.ladled?.complete);
+      if (a.progress < job.seconds / (transfer ? 2 : 1) && !transferred) continue;
       if (portions === "measured") {
         if (a.id === "knife" && this.cutting.snapshot().strokes === 0) continue;
+        if (
+          a.id === "load-veg" && a.phase === "deliver" &&
+          this.vegetablesInSoupKg < this.vegetableLoadKg - 1e-9
+        ) continue;
+        if (a.id === "pasta-in" && this.macaroniInPotKg < this.dryMacaroniKg - 1e-9) continue;
+        if (a.id === "drain" && !this.drained?.complete) continue;
+        if (a.id === "probe" && !this.ladled?.complete) continue;
+        if (
+          a.id === "broth" &&
+          (["waterKg", "pasteKg", "seasoningKg"] as const).some((k) =>
+            this.soupReceived[k] < soupDose[k] - 1e-9
+          )
+        ) continue;
+        if (a.id === "beans-in" && this.soupReceived.beansKg < soupDose.beansKg - 1e-9) continue;
         if (a.id === "serve" && (this.portionsServed("soup") !== 25 || this.portionsServed("pasta") !== 25)) {
           continue;
         }

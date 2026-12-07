@@ -6,6 +6,7 @@ import {
   mealStations,
   type MealWorker,
   minestroneIngredients,
+  type PastaDrainMass,
 } from "./kitchen/meal_service";
 import { measureKitchenLab, Stockpot } from "./kitchen/meal_thermal";
 import { KitchenWalkMap } from "./kitchen/meal_navigation";
@@ -99,6 +100,282 @@ test("the measured recipe cannot turn elapsed knife work alone into cut produce"
   expect(batch.completed.has("knife")).toBe(false);
   expect(batch.history).toHaveLength(0);
   expect(batch.assignments.get(cook.id)?.id).toBe("knife");
+});
+
+test("only vegetables received through the stockpot mouth add mass to the measured batch", () => {
+  const batch = new KitchenMealService(stations, measured, "hybrid");
+  const cook: MealWorker = {
+    id: "prep",
+    role: "cook",
+    position: stations.soup.approach,
+    atDock: () => true,
+    handReady: () => true,
+  };
+  const total = batch.vegetableLoadKg, tray = batch.lots.produce;
+  expect(batch.receiveVegetables(cook.id, total, 0)).toBe(false);
+  tray.at = "board";
+  tray.holder = cook.id;
+  batch.assignments.set(cook.id, {
+    worker: cook.id,
+    id: "load-veg",
+    station: "soup",
+    phase: "deliver",
+    progress: 7.9,
+  });
+  expect(batch.receiveVegetables("wrong hand", 0.1, 0)).toBe(false);
+  expect(batch.receiveVegetables(cook.id, total + 0.1, 0)).toBe(false);
+  expect(batch.receiveVegetables(cook.id, total / 2, 0)).toBe(true);
+  expect(batch.receiveVegetables(cook.id, total / 2, 0)).toBe(true);
+  expect(batch.soup.foodKg).toBeCloseTo(total / 2, 10);
+  expect(batch.receiveVegetables(cook.id, total / 3, 0)).toBe(false);
+  batch.advance(1, [cook], "measured");
+  expect(batch.completed.has("load-veg")).toBe(false);
+  expect(tray.holder).toBe(cook.id);
+  expect(batch.soup.waterKg).toBe(0);
+  expect(batch.receiveVegetables(cook.id, total, 0)).toBe(true);
+  batch.advance(1, [cook], "measured");
+  expect(batch.soup.foodKg).toBeCloseTo(total, 10);
+  expect(batch.soup.waterKg).toBeCloseTo(minestroneIngredients.firstWaterKg, 10);
+  expect(tray).toMatchObject({ at: "soup", kg: 0, holder: null });
+  expect(batch.completed.has("load-veg")).toBe(true);
+});
+
+test("spilled vegetables come off the carrier and cannot finish the soup transfer", () => {
+  const batch = new KitchenMealService(stations, measured, "human");
+  const cook: MealWorker = {
+    id: "line",
+    role: "cook",
+    position: stations.soup.approach,
+    atDock: () => true,
+    handReady: () => true,
+  };
+  batch.lots.produce.holder = cook.id;
+  batch.assignments.set(cook.id, {
+    worker: cook.id,
+    id: "load-veg",
+    station: "soup",
+    phase: "deliver",
+    progress: 7.9,
+  });
+  expect(batch.receiveVegetables(cook.id, batch.vegetableLoadKg - 0.08, 0.08)).toBe(true);
+  batch.advance(1, [cook], "measured");
+  expect(batch.lots.produce.kg).toBeCloseTo(0, 10);
+  expect(batch.soup.foodKg + batch.spilledVegetablesKg).toBeCloseTo(batch.vegetableLoadKg, 10);
+  expect(batch.completed.has("load-veg")).toBe(false);
+});
+
+test("the pasta pot receives only the weighed macaroni and the staged carrier retains its oil", () => {
+  const batch = new KitchenMealService(stations, measured, "human"), dry = batch.dryMacaroniKg;
+  const lot = batch.lots["dry-pasta"];
+  batch.assignments.set("cook", {
+    worker: "cook",
+    id: "pasta-in",
+    phase: "collect",
+    station: "pasta",
+    progress: 0,
+  });
+  expect(batch.receiveMacaroni("cook", dry / 4, 0)).toBe(false);
+  lot.at = "pasta";
+  expect(batch.receiveMacaroni("other", 0.3, 0)).toBe(false);
+  expect(batch.receiveMacaroni("cook", dry / 2, 0.02)).toBe(true);
+  expect(batch.receiveMacaroni("cook", dry / 2, 0.02)).toBe(true);
+  expect(batch.pasta.foodKg).toBeCloseTo(dry / 2, 10);
+  expect(batch.receiveMacaroni("cook", dry, 0.02)).toBe(false);
+  expect(batch.receiveMacaroni("cook", dry - 0.02, 0.02)).toBe(true);
+  expect(lot.kg).toBeCloseTo(minestroneIngredients.oilKg, 10);
+  expect(batch.pasta.foodKg + batch.spilledMacaroniKg).toBeCloseTo(dry, 10);
+  const cook: MealWorker = {
+    id: "cook",
+    role: "cook",
+    position: stations.pasta.approach,
+    atDock: () => true,
+    handReady: () => true,
+  };
+  for (let i = 0; i < 30; i++) batch.advance(1, [cook], "measured");
+  expect(batch.completed.has("pasta-in")).toBe(false);
+});
+
+test("the cook can stir the measured macaroni while its water returns to a boil", () => {
+  const batch = new KitchenMealService(stations, measured, "human");
+  const cook: MealWorker = {
+    id: "line",
+    role: "cook",
+    position: stations.pasta.approach,
+    atDock: () => true,
+    handReady: () => true,
+  };
+  batch.lots["dry-pasta"].at = "pasta";
+  batch.assignments.set(cook.id, {
+    worker: cook.id,
+    id: "pasta-in",
+    phase: "collect",
+    station: "pasta",
+    progress: 0,
+  });
+  batch.pasta.add(0, 4, measured.boilingC);
+  expect(batch.receiveMacaroni(cook.id, batch.dryMacaroniKg, 0)).toBe(true);
+  expect(batch.pasta.temperatureC).toBeLessThan(measured.boilingC - 0.25);
+  for (let i = 0; i < 21; i++) batch.advance(1, [cook], "measured");
+  expect(batch.completed.has("pasta-in")).toBe(true);
+  expect(batch.pasta.foodKg).toBeCloseTo(batch.dryMacaroniKg, 10);
+  expect(batch.completed.has("drain")).toBe(false);
+});
+
+test("soup additions weigh the faucet and pantry stock separately and never credit a spill", () => {
+  const batch = new KitchenMealService(stations, measured, "human");
+  const zero = { waterKg: 0, pasteKg: 0, seasoningKg: 0, beansKg: 0 };
+  const dose = { ...zero, waterKg: 1.5, pasteKg: 0.1, seasoningKg: 0.03 }, lost = { ...zero, pasteKg: 0.012 };
+  const base = batch.lots.base, startKg = base.kg;
+  const job = { id: "broth", worker: "line", phase: "collect", station: "soup", progress: 0 } as const;
+  batch.assignments.set("line", job);
+  expect(batch.receiveSoupAddition("line", dose, lost)).toBe(false);
+  base.at = "soup";
+  base.holder = "carrier";
+  expect(batch.receiveSoupAddition("line", dose, lost)).toBe(false);
+  base.holder = null;
+  expect(batch.receiveSoupAddition("another cook", dose, lost)).toBe(false);
+  expect(batch.receiveSoupAddition("line", { ...dose, beansKg: 0.1 }, lost)).toBe(false);
+  expect(batch.receiveSoupAddition("line", dose, lost)).toBe(true);
+  expect(batch.receiveSoupAddition("line", dose, lost)).toBe(true);
+  expect(batch.soup.waterKg).toBe(1.5);
+  expect(batch.soup.foodKg).toBeCloseTo(0.13, 12);
+  expect(base.kg + batch.soup.foodKg + batch.soupSpilled.pasteKg).toBeCloseTo(startKg, 12);
+  expect(batch.receiveSoupAddition("line", { ...dose, waterKg: 1 }, lost)).toBe(false);
+  expect(batch.receiveSoupAddition("line", { ...dose, seasoningKg: 4 }, lost)).toBe(false);
+  batch.assignments.set("line", { ...job, id: "beans-in" });
+  batch.lots.beans.at = "soup";
+  expect(batch.receiveSoupAddition("line", { ...zero, beansKg: 0.45 }, { ...zero, beansKg: 0.01 })).toBe(
+    true,
+  );
+  expect(batch.soup.waterKg).toBe(1.5);
+  expect(batch.soup.foodKg).toBeCloseTo(0.58, 12);
+  expect(batch.lots.beans.kg + 0.45 + 0.01).toBeCloseTo(minestroneIngredients.beansDrainedKg, 12);
+});
+
+test("lifting the strainer conserves water and transfers only weighed macaroni and oil to the hotel pan", () => {
+  const batch = new KitchenMealService(stations, measured, "human"), dry = batch.dryMacaroniKg;
+  const retained = dry * 1.45, wet = dry + retained, oil = minestroneIngredients.oilKg;
+  const cook: MealWorker = {
+    id: "line",
+    role: "cook",
+    position: stations.pasta.approach,
+    handReady: () => true,
+    atDock: () => true,
+  };
+  batch.macaroniInPotKg = dry;
+  batch.lots["dry-pasta"] = { at: "pasta", holder: null, kg: oil };
+  batch.pastaKettle.temperatureC = measured.boilingC;
+  batch.pastaKettle.add(dry, 4, measured.boilingC);
+  batch.completed.add("pasta-in");
+  batch.pastaDwellS = 480;
+  batch.pastaHotSeconds = 16;
+  batch.assignments.set(cook.id, {
+    worker: cook.id,
+    id: "drain",
+    phase: "collect",
+    station: "pasta",
+    progress: 0,
+  });
+  batch.advance(0.1, [cook], "measured");
+  expect(batch.completed.has("drain")).toBe(false);
+  const lifted: PastaDrainMass = {
+    sourceWaterKg: 4,
+    retainedWaterKg: retained,
+    freeWaterInBasketKg: 0.2,
+    drainedWaterKg: 4 - retained - 0.2,
+    runoffKg: 0.3,
+    pastaInPanKg: 0,
+    oilInPanKg: 0,
+    pastaSpilledKg: 0,
+    oilSpilledKg: 0,
+    spilledKg: 0,
+    basketFoodKg: wet,
+    complete: false,
+  };
+  expect(batch.receivePastaDrain("other", lifted)).toBe(false);
+  expect(batch.receivePastaDrain(cook.id, { ...lifted, drainedWaterKg: 4 })).toBe(false);
+  expect(batch.pastaKettle.foodKg).toBeCloseTo(dry, 10);
+  expect(batch.receivePastaDrain(cook.id, lifted)).toBe(true);
+  expect(batch.pastaKettle.foodKg).toBe(0);
+  expect(batch.pastaKettle.waterKg).toBeCloseTo(lifted.drainedWaterKg, 9);
+  expect(batch.pastaBasket.contentsKg).toBeCloseTo(wet + 0.2, 9);
+  const poured: PastaDrainMass = {
+    ...lifted,
+    freeWaterInBasketKg: 0,
+    drainedWaterKg: 4 - retained,
+    runoffKg: 0.5,
+    pastaInPanKg: wet,
+    basketFoodKg: 0,
+  };
+  expect(batch.receivePastaDrain(cook.id, poured)).toBe(true);
+  expect(batch.receivePastaDrain(cook.id, poured)).toBe(true);
+  expect(batch.pastaBasket.contentsKg).toBeCloseTo(0, 9);
+  expect(batch.pastaKettle.waterKg).toBeCloseTo(4 - retained, 9);
+  expect(batch.pastaHotel.contentsKg).toBeCloseTo(wet, 9);
+  expect(batch.pastaHotel.temperatureC).toBeLessThan(batch.pastaKettle.temperatureC);
+  expect(batch.receivePastaDrain(cook.id, lifted)).toBe(false);
+  expect(batch.receivePastaDrain(cook.id, { ...poured, complete: true })).toBe(false);
+  expect(batch.receivePastaDrain(cook.id, { ...poured, oilInPanKg: oil, complete: true }))
+    .toBe(true);
+  batch.advance(0.1, [cook], "measured");
+  expect(batch.completed.has("drain")).toBe(true);
+  expect(batch.pasta).toBe(batch.pastaHotel);
+  expect(batch.lots["pasta-pan"].kg).toBeCloseTo(wet + oil, 9);
+  expect(batch.pastaHotel.contentsKg + batch.pastaKettle.contentsKg).toBeCloseTo(4 + dry + oil, 9);
+});
+
+test("ladled soup retains the measured heel, separates a return from a landing and keeps 25 portions on the pass", () => {
+  const batch = new KitchenMealService(stations, measured, "hybrid");
+  batch.soupKettle.temperatureC = 90;
+  batch.soupKettle.add(1, 3, 90);
+  batch.assignments.set("line", {
+    worker: "line",
+    id: "probe",
+    phase: "collect",
+    station: "soup",
+    progress: 0,
+  });
+  batch.completed.add("beans-in");
+  batch.soupDwellS = 1200;
+  const scoop = {
+    scoopedKg: 0.2,
+    returnedKg: 0,
+    depositedKg: 0,
+    spilledKg: 0,
+    remainingKg: 3.8,
+    probeC: 86,
+    complete: false,
+  };
+  expect(batch.receiveSoupLadle("other", scoop)).toBe(false);
+  expect(batch.receiveSoupLadle("line", { ...scoop, remainingKg: 3.9 })).toBe(false);
+  expect(batch.soupKettle.contentsKg).toBe(4);
+  expect(batch.receiveSoupLadle("line", scoop)).toBe(true);
+  expect(batch.soupLadle.contentsKg).toBeCloseTo(0.2, 10);
+  expect(batch.lots["soup-pan"].kg).toBe(0);
+  const tip = { ...scoop, returnedKg: 0.02, depositedKg: 0.18, remainingKg: 3.82 };
+  expect(batch.receiveSoupLadle("line", tip)).toBe(true);
+  expect(batch.receiveSoupLadle("line", tip)).toBe(true);
+  expect(batch.receiveSoupLadle("line", scoop)).toBe(false);
+  expect(batch.soupHotel.foodKg).toBeCloseTo(0.045, 10);
+  expect(batch.soupLadle.contentsKg).toBeCloseTo(0, 10);
+  const full = { ...tip, scoopedKg: 3.96, depositedKg: 3.94, remainingKg: 0.06, complete: true };
+  expect(batch.receiveSoupLadle("line", { ...full, probeC: 60 })).toBe(false);
+  expect(batch.receiveSoupLadle("line", full)).toBe(true);
+  batch.advance(1 / 30, [{
+    id: "line",
+    role: "cook",
+    position: stations.soup.approach,
+    atDock: () => true,
+    handReady: () => true,
+  }], "measured");
+  expect(batch.completed.has("probe")).toBe(true);
+  expect(batch.soup).toBe(batch.soupHotel);
+  expect(batch.soupKettle.contentsKg).toBeCloseTo(0.06, 9);
+  expect(batch.soupHotel.temperatureC).toBeLessThan(90);
+  batch.lots["soup-pan"].at = "pass";
+  for (let i = 0; i < 25; i++) expect(batch.servePortion("soup", i)).toBe(true);
+  expect(batch.dishes.reduce((kg, d) => kg + d.soupKg, 0)).toBeCloseTo(3.94, 9);
+  expect(batch.soupKettle.contentsKg).toBeCloseTo(0.06, 9);
 });
 
 test("FrankenSim supplies equipment physics, carrot fracture and pressure-dependent boiling", () => {

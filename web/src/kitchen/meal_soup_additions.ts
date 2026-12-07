@@ -762,8 +762,12 @@ export class SoupStockAdditions {
     const fwd = new Vector3(Math.cos(this.dock.yaw), 0, -Math.sin(this.dock.yaw));
     const side = new Vector3(Math.sin(this.dock.yaw), 0, Math.cos(this.dock.yaw));
     const shorterBeanReach = id === "beans" && preset === "p50";
+    // The shorter cook tips the stock measure from the stirring ladle's working
+    // line. This keeps the elbow past its parked handle during the high pour
+    // and lets the hand reach the ladle after the empty measure is set down.
+    const stockOffset = preset === "p50" ? 0.32 : 0.39;
     return this.pot.mouth.clone().addScaledVector(fwd, shorterBeanReach ? -0.271 : -0.23)
-      .addScaledVector(side, id === "beans" ? (shorterBeanReach ? -0.687 : -0.675) : 0.39);
+      .addScaledVector(side, id === "beans" ? (shorterBeanReach ? -0.687 : -0.675) : stockOffset);
   }
   plan(b: KitchenMealService, a: MealAssignment, preset?: StaffFrame["preset"] | "g1") {
     if (this.explicitEmpty) return null;

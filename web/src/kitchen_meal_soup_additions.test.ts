@@ -102,6 +102,7 @@ async function transfer(
   let retainedAtLoss: number | null = null;
   let airborneAtLoss = 0, receivedAtLoss = 0;
   let bearingTouches = 0, maximumWeightN = 0, minimumGapM = Infinity, minimumNormalZ = 1;
+  let armLadleGapM = Infinity;
   const initialFood = b.soup.foodKg, initialWater = b.soup.waterKg + b.soup.evaporatedKg;
   for (let tick = 0; tick < 4500; tick++) {
     const plan = adds.plan(b, a, preset)!;
@@ -180,6 +181,14 @@ async function transfer(
     const support = (tool: string, holder: string, fixture: string) =>
       contacts.supportsPlacement(tool, holder, fixture);
     const report = adds.observe(b, a, f, dt, support)!;
+    if (job === "broth" && preset === "p50" && ["tip", "empty", "level"].includes(report.phase)) {
+      const nearby = contacts.world.gapsBetween(
+        { agent: worker.id, link: "upper_arm_R" },
+        { fixture: "vessel:stove-ladle-soup" },
+        0.20,
+      );
+      for (const hit of nearby) armLadleGapM = Math.min(armLadleGapM, hit.gap_m);
+    }
     expect(receipt.remainingDose.waterKg - report.remainingDose.waterKg).toBeLessThanOrEqual(
       2.2 * 3.785411784 / 60 * dt + 1e-12,
     );
@@ -329,6 +338,13 @@ async function transfer(
   expect(receipt.spilled).toEqual({ waterKg: 0, pasteKg: 0, seasoningKg: 0, beansKg: 0 });
   expect(receipt.complete).toBe(true);
   if (job === "broth") {
+    if (preset === "p50") {
+      // A 42 mm clearance in this straight approach became actual upper-arm
+      // contact after the cook walked in from the board. Leave the full 50 mm
+      // staff arrival radius beside the parked steel during the entire tip.
+      expect(Number.isFinite(armLadleGapM)).toBe(true);
+      expect(armLadleGapM).toBeGreaterThan(0.05);
+    }
     expect(receipt.received.waterKg).toBeCloseTo(recipe.brothWaterKg, 9);
     expect(receipt.received.pasteKg).toBeCloseTo(recipe.tomatoPasteKg, 9);
     expect(receipt.received.seasoningKg).toBeCloseTo(recipe.beefBaseAndSeasoningKg, 9);
@@ -348,6 +364,7 @@ async function transfer(
       bearingTouches,
       minimumGapM,
       minimumNormalZ,
+      armLadleGapM: Number.isFinite(armLadleGapM) ? armLadleGapM : null,
       received: receipt.received,
       peakGrossWeightN: receipt.peakGrossWeightN,
       peakGravityMomentNm: receipt.peakGravityMomentNm,

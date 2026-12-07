@@ -198,6 +198,62 @@ test("cold steel, a door held off its gasket and a real broccoli load all affect
   expect(Math.abs(r.storedJ - (r.electricJ + r.doorJ + r.shellJ - r.foodJ))).toBeLessThan(1e-5);
 });
 
+test("the placed native combi meters steam, food and door heat through a complete frozen batch", async () => {
+  const assets = new URL("../static/kitchen/twin/", import.meta.url);
+  const api = await import(new URL("frob_kitchen_twin.js", assets).href);
+  api.initSync({ module: await Bun.file(new URL("frob_kitchen_twin_bg.wasm", assets)).arrayBuffer() });
+  const fitted = withRangeBurners(lab, api), doors = { ...closed, combi: .035 };
+  const plant = new KitchenAppliances(fitted, () => doors);
+  const nextShift = new KitchenAppliances(fitted, () => closed);
+  const side = new LemonBroccoliSide(fitted);
+  const pots = { soupKettle: new Stockpot(fitted, 2), pastaKettle: new Stockpot(fitted, 2) };
+  const meter = () => plant.snapshot(pots).combi;
+  try {
+    expect(side.pickup("broccoli-stock")).toBe(true);
+    expect(side.complete("broccoli-stock")).toBe(true);
+    for (let i = 0; i < 20; i++) plant.advance(1, side, 0);
+    expect(meter().electricJ).toBe(0);
+    expect(meter().feedWaterKg).toBe(0);
+    doors.combi = 0;
+    let seconds = 0, cycledWhileCooking = false;
+    while (seconds < 650 && side.tenderSeconds < 25) {
+      const previous = side.steamSeconds;
+      plant.advance(1, side, 0);
+      cycledWhileCooking ||= side.steamSeconds > previous && plant.combi.airC < fitted.boilingC - .3;
+      seconds++;
+    }
+    const hot = meter();
+    expect(hot.source).toBe("FrankenSim Oven");
+    expect(side.tenderSeconds).toBe(25);
+    expect(side.steamSeconds).toBeGreaterThan(300);
+    expect(side.steamSeconds).toBeLessThan(480);
+    expect(seconds).toBeGreaterThan(side.steamSeconds);
+    expect(cycledWhileCooking).toBe(true);
+    expect(hot.feedWaterKg!).toBeGreaterThan(side.condensateKg);
+    expect(hot.condensateSensibleJ!).toBeGreaterThan(0);
+    expect(hot.steamOutJ!).toBeGreaterThan(0);
+    expect(hot.foodJ).toBeCloseTo(side.equipmentHeatJ, 5);
+    expect(hot.storedJ).toBeCloseTo(hot.electricJ + hot.doorJ + hot.shellJ -
+      hot.foodJ - hot.steamOutJ! - hot.condensateSensibleJ!, 4);
+    expect(nextShift.combi.electricJ).toBe(0);
+    expect(nextShift.combi.airC).toBeCloseTo(22, 8);
+    doors.combi = 1.3;
+    plant.advance(.25, side, 0);
+    const opened = meter();
+    expect(opened.electricW).toBe(0);
+    expect(opened.feedWaterKg).toBe(hot.feedWaterKg);
+    expect(opened.doorJ).toBeLessThan(hot.doorJ);
+    expect(opened.airC).toBeLessThan(hot.airC);
+    expect(opened.steamCondensationW).toBe(0);
+    plant.dispose();
+    expect(meter()).toEqual(opened);
+    expect(() => plant.advance(.25, side, 0)).toThrow("finished kitchen shift");
+  } finally {
+    plant.dispose();
+    nextShift.dispose();
+  }
+});
+
 test("a corrupt accepted hinge leaves every food and equipment energy balance untouched", () => {
   const doors = { ...closed }, plant = new KitchenAppliances(lab, () => doors);
   const frozen = new LemonBroccoliSide(lab), soup = new Stockpot(lab, 2), pasta = new Stockpot(lab, 2);

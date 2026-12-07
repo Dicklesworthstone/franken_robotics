@@ -1,4 +1,5 @@
 import assembly from "../../static/kitchen/assets/commissary_catering_3200.fsim.json";
+import { addPlacedCombi, stepCombi, type KitchenTwinHandle } from "./appliance_twin";
 import { getKitchenWasmBindings, type KitchenWasmBindings } from "./badas_edge";
 import type { LemonBroccoliSide } from "./meal_side";
 import type { KitchenMeasurements, Stockpot } from "./meal_thermal";
@@ -127,6 +128,12 @@ class WalkIn {
 
 /** Air and a 1 mm stainless liner share a temperature. Steam generation and pan heating draw on the same element. */
 class HotCabinet {
+  private readonly oven?: { twin: KitchenTwinHandle; index: number; released: boolean };
+  private saturated = false;
+  private steamOutJ = 0;
+  private condensateSensibleJ = 0;
+  private feedWaterKg = 0;
+  private storedFromPortsJ = 0;
   private readonly doorWidth;
   private readonly height;
   private readonly capacityJK;
@@ -144,6 +151,7 @@ class HotCabinet {
     readonly setpointC: number,
     private flux: DoorFlux,
     private pressurePa: number,
+    createOven?: () => KitchenTwinHandle,
   ) {
     const f = fixture(id);
     // Where the assembly only specifies exterior dimensions, allow 40 mm of insulation per face.
@@ -155,8 +163,28 @@ class HotCabinet {
     this.ratedW = f.rated_power_w;
     this.capacityJK = area * 0.001 * steelDensity * steelCp + width * depth * this.height * 1.2 * airCp;
     this.shellUK = area * 0.035 / 0.04;
+    if (createOven) {
+      const twin = createOven();
+      try {
+        this.oven = { twin, index: addPlacedCombi(twin, f, tapC, roomC, pressurePa), released: false };
+      } catch (error) {
+        twin.free();
+        throw error;
+      }
+    }
   }
-  step(dt: number, angle: number, enable: boolean, foodJ: number) {
+  dispose() {
+    if (this.oven && !this.oven.released) {
+      this.oven.twin.free();
+      this.oven.released = true;
+    }
+  }
+  get disposed() { return this.oven?.released === true; }
+  get steamReady() {
+    return this.oven ? this.saturated : this.airC >= this.setpointC - 0.1;
+  }
+  step(dt: number, angle: number, enable: boolean, foodJ: number, latentJ = 0, condensedKg = 0) {
+    if (this.disposed) throw new Error("The oven belongs to a finished kitchen shift");
     this.doorRad = angle;
     const open = aperture(angle);
     // Only sensible exchange is charged to the dry cavity/liner state. Steam delivered to the food is charged below.
@@ -171,6 +199,31 @@ class HotCabinet {
       this.airC + kelvin,
       0.15,
     )[2]!;
+    if (this.oven) {
+      const doorHeatJ = doorW * dt, incomingJ = Math.max(0, doorHeatJ);
+      // The native oven accepts outward door heat and a signed sensible load. A warmer
+      // room supplies that node through the same sensible port; meter it at the door.
+      // The food already received the latent heat from the steam that condensed on it.
+      const out = stepCombi(this.oven.twin, this.oven.index, enable ? "steam" : "convection",
+        dt, enable ? this.setpointC : -kelvin, roomC, {
+          foodHeatJ: foodJ - latentJ - incomingJ, foodCondensedKg: condensedKg, pansJ: 0,
+          doorJ: Math.max(0, -doorHeatJ), doorOpen: !sealed(angle),
+        });
+      this.airC = out.cavityC;
+      // Native steam mode stays saturated as the thermostat cycles. Start the
+      // recipe clock once the sealed cavity reaches working temperature.
+      this.saturated = enable && sealed(angle) && (this.saturated || out.cavityC >= out.saturationC - .1);
+      this.electricW = out.electricW;
+      this.electricJ += out.electricW * dt;
+      this.doorJ += doorHeatJ;
+      this.shellJ -= out.wallW * dt;
+      this.foodJ += foodJ;
+      this.condensateSensibleJ += out.foodW * dt + incomingJ - foodJ;
+      this.steamOutJ += out.steamOutW * dt;
+      this.feedWaterKg += out.waterInKg;
+      this.storedFromPortsJ += (out.electricW - out.wallW - out.foodW - out.doorW - out.steamOutW) * dt;
+      return;
+    }
     const shellW = this.shellUK * (roomC - this.airC);
     const lossesJ = foodJ - (doorW + shellW) * dt;
     const inputJ = enable && sealed(angle)
@@ -195,7 +248,11 @@ class HotCabinet {
       doorJ: this.doorJ,
       shellJ: this.shellJ,
       foodJ: this.foodJ,
-      storedJ: (this.airC - roomC) * this.capacityJK,
+      // The native binding exposes all energy ports and the cavity temperature.
+      // Steam admitted or drained contributes to this change in stored energy.
+      storedJ: this.oven ? this.storedFromPortsJ : (this.airC - roomC) * this.capacityJK,
+      ...(this.oven && { source: "FrankenSim Oven", feedWaterKg: this.feedWaterKg,
+        condensateSensibleJ: this.condensateSensibleJ, steamOutJ: this.steamOutJ }),
     };
   }
 }
@@ -214,7 +271,7 @@ export class KitchenAppliances {
     this.cooler = new WalkIn("walkin-cooler-14x16", flux, lab.pressurePa);
     this.produceC = this.cooler.setpointC;
     this.freezer = new WalkIn("walkin-freezer-10x14", flux, lab.pressurePa);
-    this.combi = new HotCabinet("combi-rollin-1", lab.boilingC, flux, lab.pressurePa);
+    this.combi = new HotCabinet("combi-rollin-1", lab.boilingC, flux, lab.pressurePa, lab.createApplianceTwin);
     const holding = fixture("holding-cab-1");
     this.holding = new HotCabinet(
       holding.fixture_id,
@@ -223,6 +280,7 @@ export class KitchenAppliances {
       lab.pressurePa,
     );
   }
+  dispose() { this.combi.dispose(); }
   private conditionProduce(kg: number, seconds: number, sourceC: number, filmWm2K: number) {
     // Wetted area of the exposed tray, 0.30 × 0.22 m. Positive heat enters the produce.
     if (kg === 0 || seconds === 0) return 0;
@@ -241,6 +299,7 @@ export class KitchenAppliances {
     this.conditionProduce(kg, dt - sprayS, roomC, prepFilm);
   }
   advance(dt: number, side: LemonBroccoliSide | undefined, passHeatW: number, produce?: ProduceLoad) {
+    if (this.combi.disposed) throw new Error("The oven belongs to a finished kitchen shift");
     if (!Number.isFinite(dt) || dt <= 0 || dt > 2.5) throw new RangeError("Invalid appliance time step");
     if (
       produce && (!Number.isFinite(produce.kg) || produce.kg < 0 || (produce.inCooler && produce.washing))
@@ -262,8 +321,9 @@ export class KitchenAppliances {
       const h = Math.min(0.25, left);
       left -= h;
       const before = side?.equipmentHeatJ ?? 0;
+      const latentBefore = side?.steamHeatJ ?? 0, condensateBefore = side?.condensateKg ?? 0;
       side?.advance(h, {
-        steamOn: sealed(combi) && this.combi.airC >= this.combi.setpointC - 0.1,
+        steamOn: sealed(combi) && this.combi.steamReady,
         holdingOn: sealed(holding),
         passHeatW,
         freezerC: this.freezer.airC,
@@ -285,6 +345,8 @@ export class KitchenAppliances {
         combi,
         stage === "loading" || stage === "steaming",
         stage === "steaming" ? received : 0,
+        (side?.steamHeatJ ?? 0) - latentBefore,
+        (side?.condensateKg ?? 0) - condensateBefore,
       );
       this.holding.step(
         h,

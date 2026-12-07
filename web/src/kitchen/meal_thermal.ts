@@ -1,7 +1,7 @@
 import type * as KitchenLab from "../../static/kitchen/thermal/fs_kitchen_engine";
 import assembly from "../../static/kitchen/assets/commissary_catering_3200.fsim.json";
 import { CarrotCutting } from "./meal_fracture";
-import { loadKitchenTwin, rangeBurnerInputW, stepPot, type KitchenTwinBindings, type PotContents, type PotStep } from "./appliance_twin";
+import { loadKitchenTwin, rangeBurnerInputW, stepPot, type KitchenTwinBindings, type KitchenTwinHandle, type PotContents, type PotStep } from "./appliance_twin";
 
 type KettleSize = "20qt" | "8qt";
 type Setting = "off" | "boil" | "simmer" | "hold" | "pass";
@@ -21,6 +21,7 @@ export interface KitchenMeasurements {
   carrotPieces: number;
   cutReceipt: string;
   range?: Readonly<Record<KettleSize, RangeHead>>;
+  createApplianceTwin?(): KitchenTwinHandle;
   /** A fresh knife and contact history for one service shift. Its material WASM state is lazy. */
   createCarrotCutting(): CarrotCutting;
 }
@@ -139,7 +140,8 @@ export function withRangeBurners(measured: KitchenMeasurements, bindings: Kitche
     return { fullInputW, step: (pot, knob, dt) => stepPot(twin, index, knob, dt, pot, shape, roomK - 273.15, pressurePa) };
   }
   try {
-    return { ...measured, range: { "20qt": head("range-6b-1", 0.31, 0.259), "8qt": head("range-6b-2", 0.24, 0.179) } };
+    return { ...measured, createApplianceTwin: () => new bindings.KitchenTwin(),
+      range: { "20qt": head("range-6b-1", 0.31, 0.259), "8qt": head("range-6b-2", 0.24, 0.179) } };
   } catch (error) {
     twin.free();
     throw error;

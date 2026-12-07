@@ -240,7 +240,11 @@ export class MealWorkcell {
     }
     this.options.controller.setMotionAcceptance(null);
     this.options.controller.startServiceShift(mode);
-    if (this.batch !== initialBatch) this.batch?.cutting.dispose();
+    if (this.batch && this.batch !== initialBatch) {
+      this.batch.cutting.dispose();
+      this.batch.appliances?.dispose();
+      this.batch.appliances = undefined;
+    }
     this.cuttingWorker = undefined;
     this.vegetableTransfer = undefined;
     this.options.onRosterChange?.();
@@ -326,6 +330,8 @@ export class MealWorkcell {
   stop() {
     this.options.controller.setMotionAcceptance(null);
     this.batch?.cutting.dispose();
+    this.batch?.appliances?.dispose();
+    if (this.batch) this.batch.appliances = undefined;
     this.cuttingWorker = undefined;
     for (const r of this.options.controller.robots) {
       this.options.controller.setPayload(r.id, 0);

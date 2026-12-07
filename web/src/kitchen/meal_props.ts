@@ -335,6 +335,7 @@ export class MealProps {
       "service-ladle":{tool:ladle,park:ladleSeat.pose}},{
       boardY:()=>this.whole.getObjectByName("prep-board-insert")!.localToWorld(new Vector3(0,0.0075,0)).y,
       soupServing:()=>({source:passSoup,bowls:this.bowls.map(bowl=>bowl.soup),
+        support:this.root.parent?.getObjectByName("fx_"+this.stations.pass.fixture.replaceAll("-","_")),
         obstructions:[passPasta,this.cargo.get("side-pan")!,ladleSeat.rack,ladle.mesh]}),
       cookedElbows:this.pastaDrain.cookedElbows,
       pastaServing:()=>{

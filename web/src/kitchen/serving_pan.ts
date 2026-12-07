@@ -1,4 +1,5 @@
-import { Box3, BufferGeometry, Float32BufferAttribute, Matrix4, Mesh, type Object3D, Quaternion, Vector3 } from "three";
+import { Box3, BufferGeometry, Float32BufferAttribute, Matrix4, Mesh, type Object3D, Quaternion, Raycaster, Vector3 } from "three";
+import type { MealDock } from "./meal_service";
 import { receivingPan } from "./meal_soup_transfer";
 import { paintPrismaticSurface, positiveColumns } from "./stockpot_finish";
 import { HotPanCarry } from "./meal_hot_carry";
@@ -144,12 +145,36 @@ export class ServingPan {
 type FinishPhase = "grip" | "raise" | "over-bowl" | "pour" | "level" | "return" | "seat" | "clear" | "withdraw" | "done";
 type PanPose = { origin: Vector3; q: Quaternion };
 
+/** Find the closest level set-down on the fitted worktop. The cook can miss
+ * the lowering target by 8 mm, toward the aisle where the marine edge rolls up. */
+export function flatHotelSeat(origin: Vector3, rotation: Quaternion, steel: Box3, dock: MealDock, support: Object3D) {
+  const normal = new Vector3(Math.cos(dock.yaw), 0, -Math.sin(dock.yaw));
+  const height = dock.work[2], down = new Vector3(0, -1, 0), ray = new Raycaster();
+  ray.layers.mask = support.layers.mask;
+  const corners: Vector3[] = [];
+  for (const x of [steel.min.x, steel.max.x]) for (const z of [steel.min.z, steel.max.z]) {
+    corners.push(new Vector3(x, steel.min.y, z).applyQuaternion(rotation).add(origin));
+  }
+  for (let step = 0; step <= 10; step++) {
+    const inset = step * .008;
+    const onFlat = corners.every(corner => {
+      ray.set(corner.clone().addScaledVector(normal, inset - .008).setY(height + .10), down);
+      const hit = ray.intersectObject(support, false)[0];
+      return hit?.face && Math.abs(hit.point.y - height) < .0001 &&
+        hit.face.normal.clone().transformDirection(support.matrixWorld).y > .99999;
+    });
+    if (onFlat) return origin.clone().addScaledVector(normal, inset);
+  }
+  return undefined;
+}
+
 /** A cook staggers both hands on the folded rim. Both accepted hands
  * turn the corner above the receiver. The hotel returns to its own original seat. */
 export class ServingPanAction {
   private readonly carry: HotPanCarry;
   private readonly original: PanPose;
   private readonly seat: PanPose;
+  private readonly foundSeat: boolean;
   private readonly supportHeightM: number;
   private readonly axis: Vector3;
   private readonly corner: Vector3;
@@ -169,7 +194,7 @@ export class ServingPanAction {
   private lastMeter = -Infinity;
 
   constructor(readonly source: Object3D, private readonly bowls: readonly Object3D[], readonly worker: string,
-    supportHeightM: number, obstructions: readonly Object3D[] = []) {
+    dock: MealDock, support?: Object3D, obstructions: readonly Object3D[] = []) {
     this.original = this.pose();
     this.carry = new HotPanCarry(source, "serve");
     const g = this.carry.grips();
@@ -192,20 +217,24 @@ export class ServingPanAction {
     });
     const floor = Math.min(...this.solidCorners.map(p => p.y));
     this.baseCorners = this.solidCorners.filter(p => p.y <= floor + 0.001);
-    // The full hotel can arrive resting on one low edge. The bench supports the
-    // empty base level, with the same heading and lateral position as on arrival.
+    // The full hotel can arrive resting on one low edge. Level the empty base,
+    // then lower it onto the flat sheet clear of the worktable's raised edge.
     const resting = new Quaternion().setFromUnitVectors(up.clone().applyQuaternion(this.original.q), up)
       .multiply(this.original.q);
-    this.supportHeightM = supportHeightM - floor;
+    this.supportHeightM = dock.work[2] - floor;
     // Aim inside the 2 mm support band. A goal exactly on the nominal plane
     // tries to lower the first corner further after the steel has arrested it.
-    this.seat = { q: resting, origin: this.original.origin.clone().setY(this.supportHeightM + 0.001) };
+    const origin = this.original.origin.clone().setY(this.supportHeightM + 0.001);
+    const flat = support ? flatHotelSeat(origin, resting, new Box3().setFromPoints(this.solidCorners), dock, support) : origin;
+    this.foundSeat = flat !== undefined;
+    this.seat = { q: resting, origin: flat ?? origin };
     this.corner = mouth.lip.clone().add(new Vector3(Math.sign(local.x) * (mouth.hx + 0.018), 0, Math.sign(local.z) * (mouth.hz + 0.018)));
   }
   private pose(): PanPose {
     return { origin: this.source.getWorldPosition(new Vector3()), q: this.source.getWorldQuaternion(new Quaternion()) };
   }
   get held() { return this.phase !== "grip" && this.phase !== "clear" && this.phase !== "withdraw" && !this.done; }
+  get step() { return this.phase; }
   get done() { return this.phase === "done"; }
   private lifted(from: PanPose): PanPose {
     return { origin: from.origin.clone().addScaledVector(up, 0.17), q: from.q.clone() };
@@ -384,7 +413,7 @@ export class ServingPanAction {
       // Level the steel while both flanges are still above the table. If the
       // first corner touches on a slope the next downward stroke wedges it.
       const heights = this.baseCorners.map(p => p.clone().applyQuaternion(here.q).y);
-      if (Math.max(...heights) - Math.min(...heights) < 0.0005) this.switchTo("seat");
+      if (this.foundSeat && Math.max(...heights) - Math.min(...heights) < 0.0005) this.switchTo("seat");
       else if (this.waypoint.q.angleTo(this.seat.q) > 1e-6) {
         this.waypoint = undefined; this.revision++;
       }

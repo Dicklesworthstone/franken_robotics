@@ -1,20 +1,58 @@
 import { expect, test } from "bun:test";
-import { Mesh, Quaternion, Vector3 } from "three";
+import { Box3, Mesh, Quaternion, Raycaster, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { MealProps } from "./kitchen/meal_props";
 import { KitchenMealService, mealStations } from "./kitchen/meal_service";
 import { measureKitchenLab } from "./kitchen/meal_thermal";
-import { ServingPan } from "./kitchen/serving_pan";
+import { flatHotelSeat, ServingPan } from "./kitchen/serving_pan";
 import type { RigidPose } from "./kitchen/spatial_contacts";
 import * as wasm from "../static/kitchen/thermal/fs_kitchen_engine.js";
 
 const assets = new URL("../static/kitchen/", import.meta.url);
 const file = (p: string) => Bun.file(new URL(p, assets));
-const stations = mealStations((await file("assets/commissary_catering_3200.scene3d.v1.json").json()).fixtures);
+const manifest = await file("assets/commissary_catering_3200.scene3d.v1.json").json();
+const stations = mealStations(manifest.fixtures);
 wasm.initSync({ module: await file("thermal/fs_kitchen_engine_bg.wasm").arrayBuffer() });
 const lab = measureKitchenLab(wasm);
 const load = () => MealProps.load(stations, async id => (await new GLTFLoader().parseAsync(
   await file("meal/" + id + ".glb").arrayBuffer(), "")).scene);
+
+test("the empty soup hotel's whole footprint lands on the flat steel at the aisle-side delivery tolerance", async () => {
+  const props = await load();
+  props.update(new KitchenMealService(stations, lab, "human", "minestrone", "pass"));
+  const steel = props.cargo.get("soup-pan")!.getObjectByName("asset_nsf_hotel_pan_half_4in")!;
+  const footprint = new Box3().setFromObject(steel, true);
+  const scene = (await new GLTFLoader().parseAsync(await file("assets/commissary_catering_3200.glb").arrayBuffer(), "")).scene;
+  const fitted = (await new GLTFLoader().parseAsync(await file("fixtures/equipment_contacts.glb").arrayBuffer(), "")).scene;
+  const { installEquipmentContacts } = await import(new URL("equipment.mjs", assets).href);
+  installEquipmentContacts(scene, manifest, fitted);
+  scene.updateMatrixWorld(true);
+  const table = scene.getObjectByName("fx_" + stations.pass.fixture.replaceAll("-", "_"))!;
+  const ray = new Raycaster(), down = new Vector3(0, -1, 0);
+  ray.layers.mask = table.layers.mask;
+  const towardAisle = new Vector3(-Math.cos(stations.pass.yaw), 0, Math.sin(stations.pass.yaw));
+  const height = stations.pass.work[2];
+  const original = props.cargo.get("soup-pan")!.getWorldPosition(new Vector3());
+  const steelBox = footprint.clone().translate(original.clone().negate());
+  const flat = flatHotelSeat(original, new Quaternion(), steelBox, stations.pass, table);
+  expect(flat).toBeDefined();
+  const offset = flat!.sub(original);
+  expect(offset.dot(towardAisle)).toBeLessThan(0);
+  let raisedEdge = 0;
+  for (const x of [footprint.min.x, footprint.max.x]) for (const z of [footprint.min.z, footprint.max.z]) {
+    const from = new Vector3(x, height + .10, z).addScaledVector(towardAisle, .008);
+    ray.set(from, down);
+    raisedEdge = Math.max(raisedEdge, ray.intersectObject(table, false)[0]!.point.y - height);
+    ray.set(from.add(offset), down);
+    const hit = ray.intersectObject(table, false)[0]!;
+    expect(hit).toBeDefined();
+    expect(hit.point.y).toBeCloseTo(height, 5);
+    expect(hit.face!.normal.clone().transformDirection(hit.object.matrixWorld).y).toBeGreaterThan(.99999);
+  }
+  expect(raisedEdge).toBeGreaterThan(.010);
+  const overAisle = original.clone().addScaledVector(towardAisle, .60);
+  expect(flatHotelSeat(overAisle, new Quaternion(), steelBox, stations.pass, table)).toBeUndefined();
+});
 
 test("the visible broth has a horizontal, mass-dependent surface inside a tipped hotel", async () => {
   const p = await load(), pan = p.cargo.get("soup-pan")!, flow = new ServingPan(pan);

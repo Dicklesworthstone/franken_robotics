@@ -15,7 +15,7 @@ export interface ToolFixture {tool:MealUtensil; park:RigidPose}
 export interface ToolWorkGeometry {
   boardY():number;
   panInterior(component:Part):{floor:number;rim:number;surface?:number};
-  soupServing(ordinal:number):ServingVessels;
+  soupServing(ordinal:number):ServingVessels & {support?:import("three").Object3D};
   pastaServing():ServingVessels;
   cookedElbows:InstancedMesh;
   /** The actual carrot position, liquid/cooked food in its pan, or the opening of the receiving family bowl. */
@@ -23,6 +23,7 @@ export interface ToolWorkGeometry {
   stancePoint(job:MealAssignment["id"],component:Part,ordinal:number,phase:"rack"|"scoop"|"pour"):Vector3;
 }
 type Hold = {worker:string;job:MealAssignment["id"];step:Step;component:Part;ordinal:number;frame?:StaffFrame;contactAt:number;
+  finishedAt?:ToolPlan;
   finishSoup?:boolean;scoopPitch?:number;scoopRoll?:number;sourceRim?:Vector3;lastCut?:{at:number;mid:Vector3};command?:{phase:string;target:Vector3;stancePoint:Vector3;gesture:StaffGesture;revision:number;at:number}};
 type Slot = ToolFixture & {id:WorkToolId;accepted:RigidPose;hold?:Hold};
 const toThree=(p:RigidPose)=>new Vector3(p.p[0],p.p[2],-p.p[1]);
@@ -78,6 +79,7 @@ export class MealToolsWork {
   plan(b:KitchenMealService,a:MealAssignment):ToolPlan|null {
     const s=this.state(b,a);if(!s)return null;
     const h=s.hold;
+    if(h.step==="done"&&h.finishedAt)return h.finishedAt;
     if(h.step==="pan"&&this.pan)return this.pan.plan(b.portionsServed("soup"));
     const key=[s.id,h.step,h.component,h.ordinal].join("/");
     const preserveGripDuringWalk=s.id==="service-ladle"&&h.component==="soup"&&isHeld(h.step);
@@ -194,9 +196,16 @@ export class MealToolsWork {
     if(h.step==="pan"&&this.pan){
       const ordinal=b.portionsServed("soup"), pass=b.soupAtPass;
       const family=Math.min(b.familySoup.length-1,Math.floor(ordinal/5));
+      const withdrawal=this.pan.step==="withdraw"?this.pan.plan(ordinal):undefined;
       this.pan.update(f,ordinal,pass.airborneKg,b.soup.contentsKg,Math.max(0,5*pass.kgPerGuest-b.familySoup[family]!.contentsKg),onPassSteel);
       b.soupHeldAtPass=this.pan.held;
-      if(this.pan.done){this.pan=undefined;h.finishSoup=false;h.component="pasta";h.ordinal=b.portionsServed("pasta");h.step=h.ordinal<25?"pickup":"done";}
+      if(this.pan.done){
+        this.pan=undefined;h.finishSoup=false;h.component="pasta";h.ordinal=b.portionsServed("pasta");
+        h.step=h.ordinal<25?"pickup":"done";
+        // Both hands have cleared the supported hotel. Finish here, even when
+        // the scheduler still owes a fraction of a second of serving time.
+        if(h.step==="done"&&withdrawal)h.finishedAt={...withdrawal,key:"soup-pan/done/soup/"+ordinal};
+      }
       return h.step==="done";
     }
     if(f.phase!=="working"||priorTime!==undefined&&f.time_s<=priorTime+1e-7)return false;
@@ -209,8 +218,8 @@ export class MealToolsWork {
         hand.y-park.y>=0.067&&hand.distanceTo(park)>=0.075;
       if(clearOfTool){
         if(h.finishSoup){
-          const {source,bowls,obstructions}=this.geometry.soupServing(h.ordinal);
-          this.pan=new ServingPanAction(source,bowls,h.worker,b.stations.pass.work[2],obstructions);h.step="pan";
+          const {source,bowls,obstructions,support}=this.geometry.soupServing(h.ordinal);
+          this.pan=new ServingPanAction(source,bowls,h.worker,b.stations.pass,support,obstructions);h.step="pan";
         }else h.step="done";
       }
       return h.step==="done";

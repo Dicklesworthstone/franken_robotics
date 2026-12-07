@@ -83,6 +83,23 @@ function updateRibbonGeometry(geo: THREE.BufferGeometry, pts: Array<[number, num
   }
   const posArr = posAttr.array as Float32Array;
   const uvArr = uvAttr.array as Float32Array;
+  // Write and re-upload only values that changed: an unchanged route or prediction costs the renderer nothing.
+  let posChanged = false;
+  let uvChanged = false;
+  const putPos = (i: number, v: number) => {
+    const f = Math.fround(v);
+    if (posArr[i] !== f) {
+      posArr[i] = f;
+      posChanged = true;
+    }
+  };
+  const putUv = (i: number, v: number) => {
+    const f = Math.fround(v);
+    if (uvArr[i] !== f) {
+      uvArr[i] = f;
+      uvChanged = true;
+    }
+  };
   let lastLx = pts[0]![0];
   let lastLz = pts[0]![1];
   for (let i = 0; i < count; i++) {
@@ -103,31 +120,31 @@ function updateRibbonGeometry(geo: THREE.BufferGeometry, pts: Array<[number, num
     const lz1 = pts[i]![1] - nz * halfWidth;
     lastLx = pts[i]![0];
     lastLz = pts[i]![1];
-    posArr[v0 * 3] = lx0;
-    posArr[v0 * 3 + 1] = y;
-    posArr[v0 * 3 + 2] = lz0;
-    posArr[v1 * 3] = lx1;
-    posArr[v1 * 3 + 1] = y;
-    posArr[v1 * 3 + 2] = lz1;
+    putPos(v0 * 3, lx0);
+    putPos(v0 * 3 + 1, y);
+    putPos(v0 * 3 + 2, lz0);
+    putPos(v1 * 3, lx1);
+    putPos(v1 * 3 + 1, y);
+    putPos(v1 * 3 + 2, lz1);
     const u = i / (count - 1);
-    uvArr[v0 * 2] = u;
-    uvArr[v0 * 2 + 1] = 0;
-    uvArr[v1 * 2] = u;
-    uvArr[v1 * 2 + 1] = 1;
+    putUv(v0 * 2, u);
+    putUv(v0 * 2 + 1, 0);
+    putUv(v1 * 2, u);
+    putUv(v1 * 2 + 1, 1);
   }
   // Collapse unused trailing vertices safely onto the final endpoint to prevent stray triangles.
   for (let i = count; i < maxPts; i++) {
     const v0 = i * 2;
     const v1 = v0 + 1;
-    posArr[v0 * 3] = lastLx;
-    posArr[v0 * 3 + 1] = y;
-    posArr[v0 * 3 + 2] = lastLz;
-    posArr[v1 * 3] = lastLx;
-    posArr[v1 * 3 + 1] = y;
-    posArr[v1 * 3 + 2] = lastLz;
+    putPos(v0 * 3, lastLx);
+    putPos(v0 * 3 + 1, y);
+    putPos(v0 * 3 + 2, lastLz);
+    putPos(v1 * 3, lastLx);
+    putPos(v1 * 3 + 1, y);
+    putPos(v1 * 3 + 2, lastLz);
   }
-  posAttr.needsUpdate = true;
-  uvAttr.needsUpdate = true;
+  if (posChanged) posAttr.needsUpdate = true;
+  if (uvChanged) uvAttr.needsUpdate = true;
   geo.setDrawRange(0, (count - 1) * 6);
 }
 
@@ -472,6 +489,8 @@ export class KitchenCadFleet {
         transparent: true,
         opacity: 0.48,
         side: THREE.DoubleSide,
+        // Translucent guides blend in draw order; writing depth would let overlapping ones speckle.
+        depthWrite: false,
         polygonOffset: true,
         polygonOffsetFactor: -2,
         polygonOffsetUnits: -3,
@@ -507,6 +526,7 @@ export class KitchenCadFleet {
         transparent: true,
         opacity: 0.85,
         side: THREE.DoubleSide,
+        depthWrite: false,
         polygonOffset: true,
         polygonOffsetFactor: -2,
         polygonOffsetUnits: -3,
@@ -857,7 +877,8 @@ export class KitchenCadFleet {
         );
         entry.mat.opacity = arc.chosen ? 0.94 : isLawful ? 0.44 : 0.24;
         const arcPts: Array<[number, number]> = [[0, 0], ...arc.points.map(([fx, ly]) => [fx, -ly] as [number, number])];
-        updateRibbonGeometry(entry.mesh.geometry, arcPts, arc.chosen ? 0.056 : 0.048, arc.chosen ? 0.026 : 0.012);
+        // Each arc has its own height (1.5 mm apart, the chosen one on top), so no two ever share a plane.
+        updateRibbonGeometry(entry.mesh.geometry, arcPts, arc.chosen ? 0.058 : 0.044 + 0.0015 * i, arc.chosen ? 0.026 : 0.012);
       }
     }
 

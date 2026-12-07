@@ -140,7 +140,7 @@ try {
               ...G,
               PMREMGenerator: T.PMREMGenerator,
             });
-          direct = new Vanilla({ alpha: false, antialias: true });
+          direct = new Vanilla({ alpha: false, antialias: true, reversedDepthBuffer: true });
           await direct.init();
           direct.shadowMap.enabled = true;
           direct.shadowMap.type = T.PCFShadowMap;
@@ -154,6 +154,7 @@ try {
             : T.WebGLRenderTarget;
           target = new Target(FPV_SIZE, FPV_SIZE, {
             colorSpace: T.SRGBColorSpace,
+            depthTexture: new T.DepthTexture(FPV_SIZE, FPV_SIZE, T.FloatType),
           });
         } else {
           view = await createKitchenRenderer(
@@ -303,6 +304,60 @@ try {
         key.dispose();
       }
     }
+    async function fittedSurfaces(route: "webgpu" | "webgl" | "webgl2", reuseGpuCamera = false) {
+      const scene = new T.Scene(), eye = new T.PerspectiveCamera(76, 1, .04, 45);
+      if (reuseGpuCamera) {
+        eye.coordinateSystem = T.WebGPUCoordinateSystem;
+        eye._reversedDepth = true;
+        eye.updateProjectionMatrix();
+      }
+      const steel = new T.Mesh(new T.PlaneGeometry(8, 8), new T.MeshBasicMaterial({color: 0x284ddc}));
+      steel.position.z = -20;
+      steel.renderOrder = 2; // Last draw is the housing behind its inset display.
+      scene.add(steel);
+      const view = await createKitchenRenderer(host, scene, eye, route);
+      const face = new T.Mesh(steel.geometry, new T.MeshBasicMaterial({color: 0xe62a18}));
+      face.position.copy(steel.position);
+      face.renderOrder = 1;
+      scene.add(face); // Working instrument faces and meal tools arrive after renderer initialization.
+      const center = async () => {
+        const pixels = await (await view.renderFpv(eye)).readback;
+        const i = (FPV_SIZE + 1) * (FPV_SIZE / 2) * 4;
+        return Array.from(pixels.slice(i, i + 3)) as number[];
+      };
+      try {
+        if (view.route !== route) throw new Error(view.attempts.join(" · "));
+        const reversed = view.renderer.reversedDepthBuffer === true || view.renderer.capabilities?.reversedDepthBuffer === true;
+        face.material.polygonOffset = true;
+        face.material.polygonOffsetUnits = -4;
+        const faceOn = await center();
+        face.material.polygonOffsetUnits = 0;
+        face.material.polygonOffsetFactor = -.05;
+        steel.rotation.x = face.rotation.x = 1.2;
+        const grazing = await center();
+        const restored = face.material.polygonOffsetFactor === -.05 && face.material.polygonOffsetUnits === 0;
+        steel.rotation.x = face.rotation.x = 0;
+        face.material.polygonOffset = false;
+        face.position.z = steel.position.z + .00025;
+        const raised = await center();
+        face.position.z = steel.position.z - .00025;
+        const recessed = await center();
+        return {route, reversed, faceOn, grazing, raised, recessed, restored, cameraReversed:eye.reversedDepth};
+      } finally {
+        view.dispose();
+        steel.geometry.dispose();
+        steel.material.dispose();
+        face.material.dispose();
+      }
+    }
+    const surfaces = [];
+    for (const route of ["webgpu", "webgl", "webgl2"] as const) surfaces.push(await fittedSurfaces(route));
+    const context = WebGL2RenderingContext.prototype, extension = context.getExtension;
+    let ordinaryDepth;
+    try {
+      context.getExtension = function(name) { return name === "EXT_clip_control" ? null : extension.call(this, name); };
+      ordinaryDepth = await fittedSurfaces("webgl2", true);
+    } finally { context.getExtension = extension; }
     const { eyes: expected } = await capture(true),
       { eyes: actual, overrideLifetime, reusedShadowMaps: nativeReused } =
         await capture(false);
@@ -355,6 +410,8 @@ try {
       return changed;
     }
     return {
+      surfaces,
+      ordinaryDepth,
       referenceDifferences: expected.map((eye, i) =>
         changedPixels(eye, actual[i])
       ),
@@ -382,6 +439,14 @@ try {
   });
   console.log(JSON.stringify(evidence));
   assert.deepEqual(errors, []);
+  assert.equal(evidence.ordinaryDepth.reversed, false);
+  assert.equal(evidence.ordinaryDepth.cameraReversed, false);
+  assert(evidence.ordinaryDepth.faceOn[0]! > 2 * evidence.ordinaryDepth.faceOn[2]!, "A GL fallback must preserve the inset display");
+  for (const {route, reversed, faceOn, grazing, raised, recessed, restored} of evidence.surfaces) {
+    assert(reversed && restored, route + " must preserve the authored material across reversed-depth draws");
+    for (const rgb of [faceOn, grazing, raised]) assert(rgb[0]! > 2 * rgb[2]!, route + " lost the instrument face");
+    assert(recessed[2]! > 2 * recessed[0]!, route + " drew a recessed instrument through the steel");
+  }
   assert.deepEqual(
     evidence.overrideLifetime,
     { duringCapture: 0, onDispose: 1 },

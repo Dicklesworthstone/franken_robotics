@@ -136,7 +136,7 @@ export async function createKitchenRenderer(host, scene, camera, requested, prev
     let restoreFixtureMaterials;
     let shadows;
     try {
-      const config = {alpha: false, antialias: true};
+      const config = {alpha: false, antialias: true, reversedDepthBuffer: true};
       const gpu = {requestAdapter: async () => adapter};
       const f3dOptions = {
         gpu,
@@ -183,18 +183,47 @@ export async function createKitchenRenderer(host, scene, camera, requested, prev
       };
       if (route === 'webgpu') shadows = prepareKitchenShadows(gpuThree, renderer, scene);
       let previousEye;
-      const draw = (view, reuseShadow = false) => shadows ? shadows.render(view, reuseShadow) : renderer.isF3DRenderer
+      const renderScene = (view, reuseShadow) => shadows ? shadows.render(view, reuseShadow) : renderer.isF3DRenderer
         ? renderer.renderAsync(scene, view)
         : renderer.render(scene, view);
+      const reversed = renderer.reversedDepthBuffer === true || renderer.capabilities?.reversedDepthBuffer === true;
+      const draw = async (view, reuseShadow = false) => {
+        // The same onboard camera survives a renderer change. Stock GL only sets its reversed flag when enabling it.
+        if (route === 'webgl2' && (view.coordinateSystem !== THREE.WebGLCoordinateSystem || view.reversedDepth !== reversed)) {
+          view.coordinateSystem = THREE.WebGLCoordinateSystem;
+          view._reversedDepth = reversed;
+          view.updateProjectionMatrix();
+        }
+        if (!reversed) return renderScene(view, reuseShadow);
+        // The pinned GL renderers reverse slope bias themselves. Native WebGPU takes both biases verbatim.
+        // Read the current materials: new staff, swapped cabinet readouts and meal props can arrive mid-shift.
+        const biased = new Set();
+        const collect = material => { if (material?.polygonOffset) biased.add(material); };
+        scene.traverseVisible(node => {
+          if (Array.isArray(node.material)) node.material.forEach(collect);
+          else collect(node.material);
+        });
+        function changeDepthDirection() {
+          for (const material of biased) {
+            material.polygonOffsetUnits = -material.polygonOffsetUnits;
+            if (route === 'webgpu') material.polygonOffsetFactor = -material.polygonOffsetFactor;
+          }
+        }
+        changeDepthDirection();
+        try { return await renderScene(view, reuseShadow); }
+        finally { changeDepthDirection(); }
+      };
       const render = (view = camera) => {
         previousEye = undefined;
         return draw(view);
       };
       resize();
       await render();
+      const targetOptions = {colorSpace: THREE.SRGBColorSpace};
+      if (reversed) targetOptions.depthTexture = new THREE.DepthTexture(FPV_SIZE, FPV_SIZE, THREE.FloatType);
       target = route === 'webgpu'
-        ? new gpuThree.RenderTarget(FPV_SIZE, FPV_SIZE, {colorSpace: THREE.SRGBColorSpace})
-        : new THREE.WebGLRenderTarget(FPV_SIZE, FPV_SIZE, {colorSpace: THREE.SRGBColorSpace});
+        ? new gpuThree.RenderTarget(FPV_SIZE, FPV_SIZE, targetOptions)
+        : new THREE.WebGLRenderTarget(FPV_SIZE, FPV_SIZE, targetOptions);
       const fpvBuffer = new Uint8Array(FPV_SIZE * FPV_SIZE * 4);
       async function renderFpv(view, exposureTick) {
         const map = renderer.shadowMap, mask = view.layers.mask;

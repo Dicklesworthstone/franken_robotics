@@ -341,7 +341,7 @@ function finishFloor(model) {
     mesh.material.roughness = 0.58;
     mesh.material.metalness = 0.14;
     mesh.material.polygonOffset = true;
-    mesh.material.polygonOffsetFactor = 2;
+    mesh.material.polygonOffsetFactor = 0.05;
     mesh.material.polygonOffsetUnits = 2;
     mesh.material.needsUpdate = true;
   });
@@ -424,16 +424,15 @@ function isClosedOutwardSolid(geometry) {
   return true;
 }
 
-// Exact depth ties are settled by a constant bias of this many depth units, about 0.5 mm at 20 m in a 24-bit buffer.
-// A slope-scaled bias is not used: at oblique views it exceeds a 2 mm knife blade's height above its table. In a tie,
-// flush details (-1) beat closed solids (0), which beat open skins (+1), which beat glass (+2).
+// A twentieth of a pixel of slope covers raster snapping at a grazing angle while preserving the edge of a thin blade.
+// Four constant units settle a face-on tie. Flush details beat closed solids, then open skins and finally glazing.
 const TIE_UNITS = 4;
 // Small parts set flush into a housing's face (handles, display windows) win exact ties with that face.
 const FLUSH_DETAIL_MATERIALS = new Set(['polymer_handle_dark', 'digital_led_green']);
 
 function settleTies(material, units) {
   material.polygonOffset = true;
-  material.polygonOffsetFactor = 0;
+  material.polygonOffsetFactor = 0.05 * units / TIE_UNITS;
   material.polygonOffsetUnits = units;
   material.needsUpdate = true;
 }
@@ -832,9 +831,6 @@ export async function loadKitchen() {
       metalness: 0.35,
       transparent: true,
       depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -2,
     }),
   );
   wetMesh.rotation.x = -Math.PI / 2;

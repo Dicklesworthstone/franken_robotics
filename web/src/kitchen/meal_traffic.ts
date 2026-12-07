@@ -586,13 +586,16 @@ export class MealTraffic {
     for (const carrier of order) {
       const crossing = carrier.agent.activity === "crossing" && (carrier.agent.carrying_kg ?? 0) > 0;
       if ((!crossing && carrier.agent.activity !== "withdrawing") || !carrier.plan) continue;
-      if (crossing && !(carrier.plan.state === "hold" ||
-          this.givingWay(carrier) && this.time - carrier.since >= TRAFFIC_STALL_S)) continue;
       const blocked = blockers.get(carrier.agent.id);
       if (!blocked || blocked.fraction >= .98) continue;
       for (const id of blocked.agents) {
         const peer = this.tracks.get(id), away = blocked.away?.[id];
         if (!peer || !away || handled.has(id)) continue;
+        // A parked cook can stop the pan at chest height while the robot's floor route
+        // still reads clear. Have the cook step off that measured contact before re-routing.
+        const parkedCook = carrier.agent.kind === "robot" && peer.agent.kind === "person" && peer.agent.activity === "idle";
+        if (crossing && !parkedCook && !(carrier.plan.state === "hold" ||
+            this.givingWay(carrier) && this.time - carrier.since >= TRAFFIC_STALL_S)) continue;
         // A colleague can receive their next station job while still standing in the
         // pan's withdrawal path. Keep their queue reservation while they step clear.
         const queuedHere = peer.plan?.waitFor === carrier.agent.id &&

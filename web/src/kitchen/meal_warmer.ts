@@ -2,6 +2,15 @@ import { BoxGeometry, CylinderGeometry, Mesh, Object3D, Vector3 } from "three";
 import type { FloorPoint, MealDock } from "./meal_service";
 import type { KitchenAabb } from "./lie_fleet";
 
+/** Travel along the shelf normal until the entire carried pan can turn in front of the cabinet. */
+export function loadedCabinetBackstep(stance: FloorPoint, facing: number, cabinet: KitchenAabb, turnRadiusM: number): number {
+  const nx = Math.cos(facing), ny = Math.sin(facing);
+  const lip = Math.min(cabinet.min_m[0] * nx, cabinet.max_m[0] * nx) +
+    Math.min(cabinet.min_m[1] * ny, cabinet.max_m[1] * ny);
+  // The workcell can accept the stance 55 mm short. The remaining clearance covers the 1.5 mm contact skin.
+  return Math.max(0, stance[0] * nx + stance[1] * ny - lip + turnRadiusM + .058);
+}
+
 /** Back the whole cook beyond the arc of the actual leaf before it swings shut. */
 export function clearCabinetDoor(door: Object3D, from: FloorPoint, facing: number, body: KitchenAabb): FloorPoint {
   door.updateWorldMatrix(true, true);

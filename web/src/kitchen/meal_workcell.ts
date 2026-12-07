@@ -31,7 +31,7 @@ import {
 } from "./meal_service";
 import { type KitchenMeasurements, loadKitchenMeasurements } from "./meal_thermal";
 import { dockedChassisFootprint, KitchenWalkMap, servingPassAisles } from "./meal_navigation";
-import { clearCabinetDoor } from "./meal_warmer";
+import { clearCabinetDoor, loadedCabinetBackstep } from "./meal_warmer";
 import {
   convexHull,
   MealTraffic,
@@ -739,6 +739,13 @@ export class MealWorkcell {
         const backsteps = sweep?.cookware.length
           ? [Math.min(STAFF_FACING_WALK_MAX_M - 0.08, sweep.radius), 0.56, 0.46, 0.36, 0.25]
           : [0.56, 0.46, 0.36, 0.25];
+        if (worker.role === "cook" && motion.source === "warmer" && cargo === "side-pan" && sweep) {
+          const cabinet = this.options.controller.map.static_aabbs.find(fixture => fixture.id === this.stations.warmer.fixture);
+          if (cabinet) {
+            const distance = loadedCabinetBackstep(motion.stance, motion.yaw, cabinet, sweep.radius);
+            if (distance > backsteps[0]!) backsteps.unshift(Math.min(distance, STAFF_FACING_WALK_MAX_M - .02));
+          }
+        }
         for (const distance of backsteps) {
           if (motion.exit) break;
           const exit: FloorPoint = [

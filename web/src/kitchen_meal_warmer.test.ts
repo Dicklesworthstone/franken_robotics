@@ -8,7 +8,7 @@ import { type MovingFixtures, ServiceContacts, visibleSolids } from "./kitchen/m
 import { mealStations } from "./kitchen/meal_service";
 import { fitSideCookBail } from "./kitchen/meal_side_finish";
 import { broccoliCargoMesh } from "./kitchen/meal_side_props";
-import { clearCabinetDoor, warmerPanSeat } from "./kitchen/meal_warmer";
+import { clearCabinetDoor, loadedCabinetBackstep, warmerPanSeat } from "./kitchen/meal_warmer";
 import { KitchenStaffCrew, parseStaffManifest } from "./kitchen/kitchen_staff";
 import { staffTrafficAgent } from "./kitchen/meal_traffic";
 import { planarPose, type RigidPose, SpatialContactWorld } from "./kitchen/spatial_contacts";
@@ -138,6 +138,29 @@ test("the original holding cabinet closes over a full hotel pan on attached slid
   room.updateMatrixWorld(true);
   expect(ray(outside, inward, 1.4)?.object.name).toBe("holding cabinet insulated back");
   expect(sweep(apron, transit).fraction).toBe(1);
+  // The P50 cook's recorded first turn caught the hotel on the cabinet jamb at chest height.
+  const stance: [number, number] = [11.839092, 9.961486];
+  const before = planarPose(12.317731, 10.128106, .574037, 1.098640);
+  const turning = planarPose(12.335633, 10.041331, .440704, 1.098640);
+  const jam = sweep(before, turning);
+  expect(jam.fraction).toBeLessThan(.1);
+  expect(jam.contacts[0]?.b.node).toBe("holding cabinet right insulated wall");
+  const carried = pan.clone();
+  carried.position.set(before.p[0], before.p[2], -before.p[1]);
+  carried.rotation.y = .574037;
+  const envelope = new Box3().setFromObject(carried, true);
+  const reach = Math.hypot(
+    Math.max(Math.abs(envelope.min.x - stance[0]), Math.abs(envelope.max.x - stance[0])),
+    Math.max(Math.abs(-envelope.min.z - stance[1]), Math.abs(-envelope.max.z - stance[1])),
+  );
+  const cabinetBox = fleet.map.static_aabbs.find(f => f.id === dock.fixture)!;
+  const retreatM = loadedCabinetBackstep(stance, dock.yaw, cabinetBox, reach);
+  const backed = (pose: RigidPose): RigidPose => ({
+    p: [pose.p[0] - retreatM * Math.cos(dock.yaw), pose.p[1] - retreatM * Math.sin(dock.yaw), pose.p[2]], q: pose.q,
+  });
+  expect(retreatM).toBeGreaterThan(.055);
+  expect(sweep(before, backed(before)).fraction).toBe(1);
+  expect(sweep(backed(before), backed(turning)).fraction).toBe(1);
   const landed = sweep(transit, planarPose(x, -z, dock.yaw, y - .04));
   expect(landed.fraction).toBeGreaterThan(.45);
   expect(landed.fraction).toBeLessThan(.7);

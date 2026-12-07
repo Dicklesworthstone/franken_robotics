@@ -315,6 +315,58 @@ describe('meal traffic decisions with a robot', () => {
     return staffTrafficAgent(crew.frames()[0]!, activity);
   };
 
+  test('a frozen hotel pan meeting a parked cook at chest height clears the route while the arm dog holds its load', async () => {
+    const dog = robotAgent('quad-arm-01', 'quad-arm', 11.67891, 10.42980, -1.51109, 'crossing');
+    const at = {x: 12.18061, y: 9.52696, yaw: 1.83658}, cook = 'chef-line', id = 'broccoli-stock';
+    const crew = new KitchenStaffCrew(rigs);
+    crew.dispatch({staff_id: cook, seq: 1, preset: 'p95', at, goal: at, activity: 'walk'});
+    const person = staffTrafficAgent(crew.frames()[0]!, 'idle');
+    const manifest = await Bun.file(new URL(`${asset}.scene3d.v1.json`, import.meta.url)).json();
+    const loader = new GLTFLoader(), props = await MealProps.load(mealStations(manifest.fixtures), async name =>
+      (await loader.parseAsync(await Bun.file(new URL(`../static/kitchen/meal/${name}.glb`, import.meta.url)).arrayBuffer(), '')).scene);
+    const shapes = visibleSolids(props.cargo.get(id)!);
+    const world = new SpatialContactWorld({skin_m: .0015, slideIterations: 0});
+    world.addFixturesFromGltf(glbScene);
+    world.registerAgent(robotEnvelopeAgent(dog.id, ARCHETYPE_CATALOG['quad-arm']!));
+    world.registerAgent(staffAgentDef(cook, crew.frames()[0]!.volumes));
+    world.registerAgent(vesselAgentDef(id, [0, 0, 0], shapes));
+    const root = planarPose(dog.position[0], dog.position[1], dog.yaw), planted = {from:root, to:root};
+    // The measured pan pose and cabinet approach, sweeping the front flange towards the P95 torso.
+    const from: RigidPose = {p:[11.696, 9.829, 1.24154], q:[.01470366,.00816109,-.67882523,.73410728]};
+    const to: RigidPose = {p:[11.755, 9.703, 1.24154], q:from.q};
+    const hit = world.resolve([staffProposal(crew.propose(1/30)[0]!),
+      {id:dog.id, root:planted, links:{}, carried:{[id]:{from,to}}}]);
+    const panHit = hit.contacts.find(c => c.a.agent === id && c.b.agent === cook || c.b.agent === id && c.a.agent === cook);
+    expect(panHit?.point[2]).toBeGreaterThan(1.1);
+    const stopped = hit.agents.get(dog.id)!;
+    expect(stopped.fraction).toBeLessThan(.98);
+    const held = stopped.carried[id]!;
+    dog.carrying_kg = 2.5;
+    dog.footprint = convexHull([...dog.footprint, ...solidsFootprint(shapes.map(shape => ({shape, pose:held})))]);
+    const traffic = new MealTraffic(walkMap(),room.room_width_m,room.room_depth_m);
+    traffic.observe(0,[dog,person]);
+    traffic.plan(cook,person.position,person.position,at.yaw);
+    traffic.plan(dog.id,dog.position,[13.839,10.3355]);
+    const blockers = trafficBlockers(hit);
+    traffic.observe(1/6,[dog,person],blockers);
+    const bay = traffic.current(cook)!;
+    expect(bay.state).toBe('make-way');
+    expect(bay.waitFor).toBe(dog.id);
+    expect(bay.facing).toBe(at.yaw);
+    expect(traffic.current(dog.id)!.state).toBe('hold');
+    const move = trafficDispatch(bay,person.position), away = blockers.get(cook)!.away![dog.id]!;
+    crew.dispatch({staff_id:cook,seq:2,activity:'walk',goal:{x:move.stand[0],y:move.stand[1],yaw:at.yaw},
+      via:move.via.map(([x,y])=>({x,y})),walk_facing_rad:move.facing});
+    for (let tick=0; tick<90; tick++) {
+      const result = world.resolve([staffProposal(crew.propose(1/30)[0]!),
+        {id:dog.id,root:planted,links:{},carried:{[id]:{from:held,to:held}}}]);
+      crew.commitFraction(cook,result.agents.get(cook)!.fraction);
+    }
+    const end = crew.frames()[0]!.root;
+    expect((end.x-at.x)*away[0]+(end.y-at.y)*away[1]).toBeGreaterThan(.13);
+    expect(Math.hypot(end.x-move.stand[0],end.y-move.stand[1])).toBeLessThan(.05);
+  });
+
   test('the taller cook yields to the arm dog around the empty produce tray overhanging the range', async () => {
     const manifest = await Bun.file(new URL(`${asset}.scene3d.v1.json`, import.meta.url)).json();
     const stations = mealStations(manifest.fixtures), loader = new GLTFLoader();

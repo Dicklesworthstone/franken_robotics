@@ -8,6 +8,8 @@ export type ApplianceDoors = Record<"cooler" | "freezer" | "combi" | "holding", 
 const kelvin = 273.15;
 const ambient = assembly.ambient;
 const roomC = ambient.t_amb_k - kelvin;
+// Kitchen-lab's cold_chain_rig supplies the refrigerated air film. Values for prep air and rinse water are estimates.
+const coldFilm = 18.5, prepFilm = 8, rinseFilm = 140, tapC = 18;
 const steelDensity = 7930, steelCp = 500, airCp = 1006;
 interface ProduceLoad {
   kg: number;
@@ -220,6 +222,23 @@ export class KitchenAppliances {
       lab.pressurePa,
     );
   }
+  private conditionProduce(kg: number, seconds: number, sourceC: number, filmWm2K: number) {
+    // Wetted area of the exposed tray, 0.30 × 0.22 m. Positive heat enters the produce.
+    if (kg === 0 || seconds === 0) return 0;
+    const capacity = kg * 3600;
+    const changeC = (sourceC - this.produceC) * -Math.expm1(-0.30 * 0.22 * filmWm2K * seconds / capacity);
+    this.produceC += changeC;
+    return capacity * changeC;
+  }
+  /** Condition the tray on the drainboard for exactly the part of the step the sprayer ran. */
+  advanceSinkTray(dt: number, kg: number, sprayS: number) {
+    if (![dt, kg, sprayS].every(Number.isFinite) || dt <= 0 || dt > 2.5 || kg < 0 || sprayS < 0 || sprayS > dt) {
+      throw new RangeError("Invalid sink tray exposure");
+    }
+    this.produceKg = kg;
+    this.conditionProduce(kg, sprayS, tapC, rinseFilm);
+    this.conditionProduce(kg, dt - sprayS, roomC, prepFilm);
+  }
   advance(dt: number, side: LemonBroccoliSide | undefined, passHeatW: number, produce?: ProduceLoad) {
     if (!Number.isFinite(dt) || dt <= 0 || dt > 2.5) throw new RangeError("Invalid appliance time step");
     if (
@@ -250,16 +269,12 @@ export class KitchenAppliances {
         holdingAirC: this.holding.airC,
       });
       const received = (side?.equipmentHeatJ ?? 0) - before;
-      // The produce tray exposes 0.30 × 0.22 m. The cooler's air film comes from cold_chain_rig.
-      // Prep air (8 W/m²K), the rinse film (140 W/m²K) and the 18 °C cold tap are scenario estimates.
       let coolerFoodJ = 0;
       if (produce && produce.kg > 0) {
-        const sourceC = produce.inCooler ? this.cooler.airC : produce.washing ? 18 : roomC;
-        const conductance = 0.30 * 0.22 * (produce.inCooler ? 18.5 : produce.washing ? 140 : 8);
-        const capacity = produce.kg * 3600;
-        const changeC = (sourceC - this.produceC) * -Math.expm1(-conductance * h / capacity);
-        this.produceC += changeC;
-        if (produce.inCooler) coolerFoodJ = capacity * changeC;
+        const sourceC = produce.inCooler ? this.cooler.airC : produce.washing ? tapC : roomC;
+        const film = produce.inCooler ? coldFilm : produce.washing ? rinseFilm : prepFilm;
+        const heatJ = this.conditionProduce(produce.kg, h, sourceC, film);
+        if (produce.inCooler) coolerFoodJ = heatJ;
       }
       this.cooler.step(h, cooler, coolerFoodJ);
       this.freezer.step(h, freezer, stage === "freezer" ? received : 0);

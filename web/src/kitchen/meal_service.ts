@@ -897,7 +897,7 @@ export class KitchenMealService {
         return true;
     }
   }
-  private updateHeat(dt: number, cabinetHeat?: CabinetHeat) {
+  private updateHeat(dt: number, trayAtSink: boolean, cabinetHeat?: CabinetHeat) {
     const pastaPan = this.lots["pasta-pan"], soupPan = this.lots["soup-pan"], sidePan = this.lots["side-pan"];
     const seated = (pan: MealLot) => pan.at === "pass" && !pan.holder && pan.kg > 0 && (pan !== soupPan || !this.soupHeldAtPass);
     const occupied = [pastaPan, soupPan, sidePan].filter(seated).length;
@@ -907,9 +907,12 @@ export class KitchenMealService {
     };
     if (this.appliances) {
       const produce = this.lots.produce;
-      this.appliances.advance(dt, this.menu === "soup-and-broccoli" ? this.side : undefined, seated(sidePan) ? shelf.limitW : 0, {
-        kg: produce.kg, inCooler: produce.at === "cooler" && !produce.holder, washing: this.washingProduce,
-      });
+      this.appliances.advance(
+        dt,
+        this.menu === "soup-and-broccoli" ? this.side : undefined,
+        seated(sidePan) ? shelf.limitW : 0,
+        trayAtSink ? undefined : { kg: produce.kg, inCooler: produce.at === "cooler" && !produce.holder, washing: false },
+      );
     } else if (this.menu === "soup-and-broccoli") {
       this.side.advance(dt, { ...cabinetHeat, passHeatW: seated(sidePan) ? shelf.limitW : 0 });
     }
@@ -1148,9 +1151,12 @@ export class KitchenMealService {
     }
     if (this.finished) return;
     this.elapsedS += dt;
+    const tray = this.lots.produce;
+    const sinkKg = tray.at === "sink" && !tray.holder ? tray.kg : undefined;
+    let sprayS = 0;
     this.fillingWater = false;
     this.washingProduce = false;
-    this.updateHeat(dt, cabinetHeat);
+    this.updateHeat(dt, sinkKg !== undefined, cabinetHeat);
     this.dispatch(crew, clearing);
     for (const worker of crew) {
       if (worker.role === "cook") this.humanOnShiftS += dt;
@@ -1180,7 +1186,10 @@ export class KitchenMealService {
         this.pasta.add(0, ingredients.pastaWaterKg * active / job.seconds, 18);
         this.fillingWater = true;
       }
-      if (a.id === "wash") this.washingProduce = true;
+      if (a.id === "wash" && sinkKg !== undefined) {
+        sprayS = active;
+        this.washingProduce = active > 0;
+      }
       a.progress += active;
       // A measured maneuver already charged the cook throughout the actual
       // pickup, flow, setdown and withdrawal. Its final receipt ends the job.
@@ -1231,5 +1240,6 @@ export class KitchenMealService {
       this.history.push({ id: a.id, worker: worker.id, atS: this.elapsedS });
       this.assignments.delete(worker.id);
     }
+    if (sinkKg !== undefined) this.appliances?.advanceSinkTray(dt, sinkKg, sprayS);
   }
 }

@@ -3,6 +3,7 @@ import * as engine from "../static/kitchen/thermal/fs_kitchen_engine.js";
 import { KitchenAppliances } from "./kitchen/appliances";
 import { initKitchenWasm } from "./kitchen/badas_edge";
 import { LemonBroccoliSide } from "./kitchen/meal_side";
+import { KitchenMealService, mealStations } from "./kitchen/meal_service";
 import { measureKitchenLab, Stockpot } from "./kitchen/meal_thermal";
 
 engine.initSync({
@@ -67,6 +68,40 @@ test("a tray keeps its temperature from cooler to prep and rinse and only debits
   const last = plant.produceC;
   plant.advance(1, undefined, 0, tray);
   expect(plant.produceC).toBe(last);
+});
+
+test("only the sprayer time accepted at the sink changes the tray's temperature on that step", async () => {
+  const manifest = await Bun.file(new URL("../static/kitchen/assets/commissary_catering_3200.scene3d.v1.json", import.meta.url)).json();
+  const stations = mealStations(manifest.fixtures), service = new KitchenMealService(stations, lab, "human");
+  const plant = new KitchenAppliances(lab, () => closed);
+  service.appliances = plant;
+  const tray = service.lots.produce;
+  tray.at = "sink";
+  service.completed.add("produce");
+  let ready = false, expectedC = plant.produceC;
+  const operator = { id: "chef-prep", role: "cook" as const, position: stations.sink.approach, handReady: () => ready };
+  service.assignments.set(operator.id, { id: "wash", worker: operator.id, phase: "collect", progress: 88.625, station: "sink" });
+  function expectFilm(wetS: number, dryS: number) {
+    for (const [time, source, film] of [[wetS, 18, 140], [dryS, 22, 8]] as const) {
+      expectedC = source + (expectedC - source) * Math.exp(-film * 0.30 * 0.22 * time / (3600 * tray.kg));
+    }
+    expect(plant.produceC).toBeCloseTo(expectedC, 10);
+    expect(plant.cooler.foodJ).toBe(0);
+  }
+  service.advance(0.5, [operator]);
+  expect(service.washingProduce).toBe(false);
+  expectFilm(0, 0.5);
+  ready = true;
+  service.advance(0.875, [operator]);
+  expect(service.washingProduce).toBe(true);
+  expectFilm(0.875, 0);
+  service.advance(2, [operator]);
+  expect(service.completed.has("wash")).toBe(true);
+  expectFilm(0.5, 1.5);
+  service.advance(0.75, []);
+  expect(service.washingProduce).toBe(false);
+  expectFilm(0, 0.75);
+  expect(() => plant.advanceSinkTray(1, tray.kg, 1.1)).toThrow();
 });
 
 test("cold steel, a door held off its gasket and a real broccoli load all affect the steam cycle", () => {

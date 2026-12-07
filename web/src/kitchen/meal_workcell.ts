@@ -22,6 +22,7 @@ import {
   type FixtureRow,
   type FloorPoint,
   KitchenMealService,
+  minestroneIngredients,
   type MealAssignment,
   type MealMenu,
   type MealStations,
@@ -1658,6 +1659,14 @@ export class MealWorkcell {
     this.observeTraffic(dt, packet);
     this.clearBlockedPickups(b, members, packet, dt);
     const clearing = [...this.releasing.values()].filter(release => !release.clearOfStation).map(release => release.station);
+    const water = [...b.assignments.values()].find(a => a.id === "water");
+    const filler = this.props.pastaFiller;
+    if (water || filler.active) {
+      const touch = water && this.ready.get(water.worker)
+        ? this.contacts.grasp.staffControlContact(water.worker, "pasta-filler") : undefined;
+      filler.advance(dt, touch, minestroneIngredients.pastaWaterKg);
+      b.receivePastaWater(filler.snapshot());
+    }
     b.advance(dt, members, "measured", clearing, this.contacts.applianceHeat());
     this.props.update(b);
     for (const r of packet.robots) {
@@ -2344,6 +2353,7 @@ export class MealWorkcell {
       carrotCuts: b.cutting.snapshot(),
       vegetableTransfer: this.vegetableTransfer ?? null,
       pastaTransfer: this.props.pastaPour.snapshot(),
+      pastaFill: this.props.pastaFiller.snapshot(),
       pastaDrain: this.props.pastaDrain.snapshot(),
       soupTransfer: this.props.soupTransfer.snapshot(),
       soupAdditions: this.props.soupAdditions.snapshot(),

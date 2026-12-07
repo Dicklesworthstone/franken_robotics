@@ -30,7 +30,7 @@ export function stockpotOpening(pot:Object3D,size:"8qt"|"20qt"){
   const mouth=body.localToWorld(new Vector3(middle.x,bounds.max.y,middle.z));
   const fixtureFloor=body.localToWorld(new Vector3(middle.x,bounds.min.y,middle.z)).y;
   const radius=(bounds.max.x-bounds.min.x)/2;
-  return {mouth,fixtureFloor,radius,lid,apothem:radius*0.955*Math.cos(Math.PI/20)};
+  return {body,mouth,fixtureFloor,radius,lid,apothem:radius*0.955*Math.cos(Math.PI/20)};
 }
 function rail(root:Object3D,a:Vector3,b:Vector3,d:number,name:string){
   const axis=b.clone().sub(a),m=new Mesh(new CylinderGeometry(d/2,d/2,axis.length(),12),steel);

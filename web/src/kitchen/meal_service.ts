@@ -1,5 +1,6 @@
 import { type KitchenMeasurements, Stockpot } from "./meal_thermal";
 import type { KitchenAppliances } from "./appliances";
+import type { PotFillReading } from "./meal_pot_filler";
 import type { ServingLadleReading } from "./serving_ladle";
 import type { ServingPastaReading } from "./serving_pasta";
 import {
@@ -463,6 +464,7 @@ export class KitchenMealService {
   robotOnShiftS = 0;
   soupDwellS = 0;
   fillingWater = false;
+  pastaFill?: PotFillReading;
   washingProduce = false;
   pastaDwellS = 0;
   pastaHotSeconds = 0;
@@ -756,6 +758,21 @@ export class KitchenMealService {
     return true;
   }
   /** The cook removes the carton from the staged carrier; its oil bottle stays for draining. */
+  receivePastaWater(reading: PotFillReading) {
+    const previous = this.pastaFill;
+    if (!Object.values(reading).every(Number.isFinite) ||
+      Math.min(reading.drawnKg, reading.receivedKg, reading.airborneKg, reading.spilledKg) < -1e-9 ||
+      reading.receivedKg > ingredients.pastaWaterKg + 1e-8 ||
+      reading.drawnKg + 1e-9 < (previous?.drawnKg ?? 0) ||
+      reading.receivedKg + 1e-9 < (previous?.receivedKg ?? 0) ||
+      reading.spilledKg + 1e-9 < (previous?.spilledKg ?? 0) ||
+      Math.abs(reading.drawnKg - reading.receivedKg - reading.spilledKg - reading.airborneKg) > 1e-8) {
+      throw new Error("Invalid pasta pot-filler mass balance");
+    }
+    const entered = reading.receivedKg - (previous?.receivedKg ?? 0);
+    if (entered > 0) this.pastaKettle.add(0, entered, reading.supplyC);
+    this.pastaFill = reading;
+  }
   receiveMacaroni(worker: string, receivedKg: number, spilledKg: number) {
     const job = this.assignments.get(worker), lot = this.lots["dry-pasta"];
     if (job?.id !== "pasta-in" || lot.at !== "pasta" || lot.holder) return false;
@@ -1216,7 +1233,7 @@ export class KitchenMealService {
     const tray = this.lots.produce;
     const sinkKg = tray.at === "sink" && !tray.holder ? tray.kg : undefined;
     let sprayS = 0;
-    this.fillingWater = false;
+    this.fillingWater = portions === "measured" && (this.pastaFill?.flowKgS ?? 0) > 0;
     this.washingProduce = false;
     this.updateHeat(dt, sinkKg !== undefined, cabinetHeat);
     this.dispatch(crew, clearing);
@@ -1247,8 +1264,9 @@ export class KitchenMealService {
       if (
         lot && (a.phase === "collect" ? lot.at !== job.from || lot.holder !== null : lot.holder !== worker.id)
       ) continue;
-      const active = Math.min(dt, this.remainingWorkS(a));
-      if (a.id === "water") {
+      const measuredWater = a.id === "water" && portions === "measured";
+      const active = measuredWater ? (this.fillingWater ? dt : 0) : Math.min(dt, this.remainingWorkS(a));
+      if (a.id === "water" && portions === "recipe") {
         this.pasta.add(0, ingredients.pastaWaterKg * active / job.seconds, 18);
         this.fillingWater = true;
       }
@@ -1265,6 +1283,7 @@ export class KitchenMealService {
           a.id === "broccoli-finish" && this.side.finishComplete);
       if (a.progress < job.seconds / (transfer ? 2 : 1) && !transferred) continue;
       if (portions === "measured") {
+        if (a.id === "water" && (this.pastaFill?.receivedKg ?? 0) < ingredients.pastaWaterKg - 1e-8) continue;
         if (a.id === "soup-water" && !this.firstWater.complete) continue;
         if (a.id === "knife" && this.cutting.snapshot().strokes === 0) continue;
         if (

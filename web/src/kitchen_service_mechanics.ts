@@ -141,13 +141,22 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
   const working = controls.flatMap(control => {
     if (control.released) return [];
     const job = [...batch.assignments.values()].find(a => a.id === control.job);
-    return job ? [{control, job, prior:job.progress, water:batch.pastaKettle.waterKg,
+    return job ? [{control, job, prior:job.progress, water:batch.pastaKettle.waterKg, drawn:batch.pastaFill?.drawnKg ?? 0,
+      received:batch.pastaFill?.receivedKg ?? 0,
       touch:contacts.grasp.staffControlContact(job.worker, control.prop)}] : [];
   });
   cell.beforeStep(dt, packet);
-  for (const {control, job, prior, water, touch} of working) {
+  for (const {control, job, prior, water, drawn, received, touch} of working) {
     control.worker = job.worker;
     const worked = job.progress - prior;
+    if (control.job === "water") {
+      const fill = batch.pastaFill!;
+      const entered = fill.receivedKg - received;
+      assert(Math.abs((batch.pastaKettle.waterKg - water) - entered) < 1e-8, "Only this tick's measured rim crossing enters the 8 qt kettle");
+      if (fill.drawnKg > drawn) assert(touch && fill.flowKgS > 0 && fill.valveTravelM > 0);
+      if (!touch) assert.equal(fill.drawnKg, drawn);
+      control.waterKg += entered;
+    }
     if (!touch) {
       assert.equal(worked, 0, control.prop + " must remain idle while no right finger is on the knob");
       if (control.job === "water") assert(!batch.fillingWater, "The pot filler opened without physical finger contact");
@@ -158,8 +167,7 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
       control.workS += worked;
       control.deepestM = Math.min(control.deepestM, touch.gap_m);
       if (control.job === "water") {
-        assert(batch.fillingWater && batch.pastaKettle.waterKg > water);
-        control.waterKg += batch.pastaKettle.waterKg - water;
+        assert(batch.fillingWater && batch.pastaFill!.drawnKg > drawn);
       }
     }
   }
@@ -335,6 +343,7 @@ console.log(
     fixedControls: controls.length ? controls : undefined,
     carriedSoupSpilledKg: final.carriedSoupSpilledKg,
     pastaTransfer: final.pastaTransfer,
+    pastaFill: final.pastaFill,
     pastaDrain: final.pastaDrain,
     soupTransfer: final.soupTransfer,
     soupAdditions: final.soupAdditions,
@@ -349,7 +358,12 @@ for (const c of controls) {
   const audit = final.graspContacts.find(a => a.worker === c.worker && a.prop === c.prop);
   assert(audit?.enforced && !audit.overlapTicks.forbidden && !audit.overlapTicks["past-give"]);
   assert(c.released && c.workTicks > 30 && c.clearTicks > 0 && c.workS > 0);
-  if (c.job === "water") assert(Math.abs(c.waterKg - minestroneIngredients.pastaWaterKg) < 1e-6);
+  if (c.job === "water") {
+    assert(Math.abs(c.waterKg - minestroneIngredients.pastaWaterKg) < 1e-6);
+    const jet = final.pastaFill;
+    assert(Math.abs(jet.drawnKg - jet.receivedKg) < 1e-8 && jet.spilledKg === 0 && jet.airborneKg === 0);
+    assert(jet.peakValveTravelM > 0 && jet.peakFlowKgS > 0 && jet.valveTravelM === 0 && jet.flowKgS === 0);
+  }
 }
 for (const trip of trips) {
   assert(final.history.some(job => job.id === trip.food + "-pass" && job.worker === trip.carrier));

@@ -14,6 +14,7 @@ import {fitVegetableChute,VegetablePour} from "./meal_pour";
 import {StoveStirring} from "./meal_stirring";
 import {PastaStockPour} from "./meal_pasta_pour";
 import {PastaDrain} from "./meal_pasta_drain";
+import {PastaPotFiller} from "./meal_pot_filler";
 import {SoupStockAdditions} from "./meal_soup_additions";
 import {SoupPanTransfer} from "./meal_soup_transfer";
 import {BroccoliFinish,fitSideCookBail} from "./meal_side_finish";
@@ -124,6 +125,7 @@ export class MealProps {
   readonly vegetablePour:VegetablePour;
   readonly pastaPour:PastaStockPour;
   readonly pastaDrain:PastaDrain;
+  readonly pastaFiller:PastaPotFiller;
   readonly broccoliFinish:BroccoliFinish;
   readonly soupAdditions:SoupStockAdditions;
   readonly soupTransfer:SoupPanTransfer;
@@ -137,7 +139,7 @@ export class MealProps {
   private ladleSocket:Object3D;private ladleFood=new Map<string,Object3D>();private loadedFood?:Object3D;
   private soupSurface:Mesh; private pastaWater:Mesh;private pastaContents:Group;
   private rinse=new MealRinse();
-  private fillerValve:Object3D;private boardHandle:Object3D;private waterStream:Mesh;
+  private fillerValve:Mesh;private boardHandle:Object3D;
   private fixed:PhysicalProp[]=[];
   private deposited=new Map<string,{at:Station;pose:RigidPose}>();
   private held=new Map<string,RigidPose>();
@@ -251,13 +253,15 @@ export class MealProps {
     // A wall-mounted commercial pot filler reaches over the front burner.
     part(filler,new CylinderGeometry(0.013,0.013,0.57,12),steel,0.45,0.28,0.04);
     box(filler,[0.49,0.025,0.025],steel,0.215,0.55,0.04);
-    part(filler,new CylinderGeometry(0.015,0.015,0.10,12),steel,-0.02,0.50,0.04);
+    const nozzle=part(filler,new CylinderGeometry(0.015,0.015,0.10,12),steel,-0.02,0.50,0.04);
+    nozzle.name="pasta filler outlet";
     box(filler,[0.26,0.018,0.025],steel,-0.135,0.50,0.04);
     this.fillerValve=part(filler,new SphereGeometry(0.022,10,8),material(0x336b8c),-0.26,0.50,0.04);
     controlTouch(this.fillerValve,0.022);
-    this.waterStream=part(filler,new CylinderGeometry(0.004,0.005,0.36,8),material(0x8ac6db),-0.02,0.26,0.04);
-    this.waterStream.userData.liquid=true;this.waterStream.visible=false;
+    const waterStream=part(filler,new CylinderGeometry(0.0045,0.0045,1,8),material(0x8ac6db),0,0,0);
+    waterStream.name="pasta water jet";waterStream.userData.liquid=true;waterStream.visible=false;
     this.place(filler,stations.pasta,0,0);this.root.add(filler);this.fixed.push({id:"pasta-filler",mesh:filler,holder:null});
+    this.pastaFiller=new PastaPotFiller(pastaPot,nozzle,this.fillerValve,waterStream);
     for(const node of [this.rinse.equipment,this.rinse.channels,this.rinse.spray]){
       this.place(node,stations.sink,0,0);node.position.y=stations.sink.work[2];this.root.add(node);
     }
@@ -388,7 +392,7 @@ export class MealProps {
     node.position.set(x+along*s+across*c,z+0.004,-y+along*c-across*s);
     node.rotation.set(0,dock.yaw,0);
   }
-  reset(){this.deposited.clear();this.held.clear();this.tools.reset();this.vegetablePour.reset();this.pastaPour.reset();this.pastaDrain.reset();this.soupAdditions.reset();this.stirring.reset();this.soupTransfer.reset();this.broccoliFinish.reset();}
+  reset(){this.deposited.clear();this.held.clear();this.tools.reset();this.vegetablePour.reset();this.pastaPour.reset();this.pastaDrain.reset();this.pastaFiller.reset();this.soupAdditions.reset();this.stirring.reset();this.soupTransfer.reset();this.broccoliFinish.reset();}
   /** Accepted pan transforms are also the transforms drawn in both the main view and the optical stream. */
   accept(id:string,pose:RigidPose) {
     if(this.tools.accept(id,pose)){
@@ -503,7 +507,6 @@ export class MealProps {
     this.pastaWater.visible=runoff>0||batch.pasta.waterKg>0&&!batch.completed.has("drain");
     this.pastaWater.position.y=0.012+Math.min(0.155,(runoff||batch.pasta.waterKg+batch.pasta.foodKg)/(1000*Math.PI*0.1146**2));
     this.pastaContents.visible=batch.completed.has("pasta-in")&&!batch.completed.has("drain")&&this.pastaPour.snapshot().receivedKg===0;
-    this.waterStream.visible=batch.fillingWater;
     for(const [id,node] of this.cargo) {
       const lot=batch.lots[id];
       if(id==="soup-pan"&&this.tools.pan)continue;

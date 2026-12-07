@@ -107,6 +107,12 @@ export class ServicePanel {
       const gasJ = rings.reduce((sum, ring) => sum + ring.gasJ, 0);
       if (gasJ > 0) metric("Range gas used", `${(gasJ / 3_600_000).toFixed(3)} kWh`);
     }
+    if (batch.pastaFill && !batch.completed.has("pasta-in")) {
+      const tap = batch.pastaFill;
+      metric("8 qt pot filler", `${(tap.valveTravelM * 1000).toFixed(2)} mm · ${(tap.flowKgS * 1000).toFixed(1)} g/s`);
+      metric("Tap water in pasta kettle", `${tap.receivedKg.toFixed(3)} kg at ${tap.supplyC.toFixed(0)} °C inlet`);
+      if (tap.spilledKg > 0) metric("Tap water missed the kettle", `${(tap.spilledKg * 1000).toFixed(1)} g`);
+    }
     if (batch.pasta.contentsKg > 0) {
       metric(
         batch.completed.has("drain") ? "Pasta hotel pan" : "Pasta pot",

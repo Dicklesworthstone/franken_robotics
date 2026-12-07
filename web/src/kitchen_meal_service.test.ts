@@ -50,6 +50,57 @@ test("a serving shift opens with weighed hot pans and can count only food physic
   expect(batch.finished).toBe(true);
 });
 
+test("swapping a roster body redispatches partial work according to its installed hand", () => {
+  const batch = new KitchenMealService(stations, measured, "hybrid");
+  const rigid: MealWorker = {
+    id: "optimus-01",
+    role: "humanoid",
+    tool: "palm-support",
+    position: stations.cooler.approach,
+  };
+  const carrier: MealWorker = {
+    id: "g1-01",
+    role: "humanoid",
+    tool: "pinch",
+    position: stations.cooler.approach,
+  };
+  batch.advance(1, [rigid, carrier]);
+  expect(batch.assignments.has(rigid.id)).toBe(false);
+  expect(batch.assignments.get(carrier.id)?.id).toBe("produce");
+  expect(batch.assignments.get(carrier.id)?.progress).toBe(1);
+  batch.releaseWorker(carrier.id);
+  batch.advance(1, [{ ...rigid, tool: null }, { ...carrier, id: "replacement" }]);
+  expect(batch.assignments.has(carrier.id)).toBe(false);
+  expect(batch.assignments.get("replacement")?.progress).toBe(2);
+  for (let i = 0; i < 2; i++) batch.advance(1, [{ ...carrier, id: "replacement" }]);
+  expect(batch.lots.produce.holder).toBe("replacement");
+  expect(() => batch.releaseWorker("replacement")).toThrow("Place the carried load");
+  expect(batch.assignments.get("replacement")?.phase).toBe("deliver");
+});
+
+test("the measured recipe cannot turn elapsed knife work alone into cut produce", () => {
+  const batch = new KitchenMealService(stations, measured, "human");
+  const cook: MealWorker = {
+    id: "prep",
+    role: "cook",
+    position: stations.board.approach,
+    atDock: () => true,
+    handReady: () => true,
+  };
+  batch.assignments.set(cook.id, {
+    worker: cook.id,
+    id: "knife",
+    station: "board",
+    phase: "collect",
+    progress: 219.9,
+  });
+  batch.advance(1, [cook], "measured");
+  expect(batch.cutting.snapshot().strokes).toBe(0);
+  expect(batch.completed.has("knife")).toBe(false);
+  expect(batch.history).toHaveLength(0);
+  expect(batch.assignments.get(cook.id)?.id).toBe("knife");
+});
+
 test("FrankenSim supplies equipment physics, carrot fracture and pressure-dependent boiling", () => {
   const highAltitude = measureKitchenLab(lab, 83400);
   expect(highAltitude.boilingC).toBeLessThan(measured.boilingC - 3);

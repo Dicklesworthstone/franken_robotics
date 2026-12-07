@@ -176,8 +176,14 @@ function solveArm(arm: Drive[], grip: Contact, target: Vector3) {
   return angles;
 }
 
+export function workToolForArchetype(kind: string): WorkToolKind | null {
+  if (kind === "g1") return "palm-support";
+  return kind === "optimus" || kind === "quad-arm" ? "pinch" : null;
+}
+
 export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Object3D) {
-  if (kind !== "optimus" && kind !== "g1" && kind !== "quad-arm") return undefined;
+  const tool = workToolForArchetype(kind);
+  if (!tool) return undefined;
   if (kind === "g1" && !meshesReady(body)) return undefined;
   const nodes = new Map(posed.map(p => [p.link.name, p]));
   const dog = kind === "quad-arm";
@@ -221,7 +227,7 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
     return end.distanceTo(target) <= HANDLE_TOLERANCE_M && (kind === "g1" || Math.abs(gap - openingM) < 0.003);
   };
   return {
-    kind: (kind === "g1" ? "palm-support" : "pinch") as WorkToolKind,
+    kind: tool,
     captureGait() {
       if (trunk) {
         trunk.gait.copy(trunk.posed.node.quaternion);

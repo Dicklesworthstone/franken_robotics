@@ -50,6 +50,8 @@ export type FloorPoint = [number, number];
 export interface MealWorker {
   id: string;
   role: MealRole;
+  /** Physical end effector of the installed body. Legacy crew records omit this field. */
+  tool?: import("./work_grip").WorkToolKind | null;
   position: FloorPoint;
   /** Live workcells require the accepted hand to reach the object or workstation. */
   handReady?: (assignment: MealAssignment) => boolean;
@@ -337,10 +339,12 @@ export class KitchenMealService {
   readonly assignments = new Map<string, MealAssignment>();
   readonly history: { id: JobId; worker: string; atS: number }[] = [];
   private waitingSince = new Map<JobId, number>();
+  private interrupted = new Map<JobId, number>();
   readonly lots: Record<Cargo, MealLot>;
   readonly dishes: ServedDish[] = [];
   private portionCount = { soup: 0, pasta: 0 };
   readonly side: LemonBroccoliSide;
+  readonly cutting: ReturnType<KitchenMeasurements["createCarrotCutting"]>;
   private readonly jobs: readonly JobSpec[];
   elapsedS = 0;
   humanWorkS = 0;
@@ -361,6 +365,7 @@ export class KitchenMealService {
     readonly startAt: MealStart = "storage",
   ) {
     this.side = new LemonBroccoliSide(lab);
+    this.cutting = lab.createCarrotCutting();
     this.jobs = menu === "soup-and-broccoli" ? [...soupJobs, ...lemonBroccoliJobs] : soupJobs;
     this.soup = new Stockpot(lab, 2.2);
     this.pasta = new Stockpot(lab, 1.2);
@@ -468,7 +473,10 @@ export class KitchenMealService {
   }
   private eligible(worker: MealWorker, job: JobSpec) {
     if (this.mode === "human" && worker.role !== "cook") return false;
-    if (worker.id.startsWith("g1-") && job.cargo) return false; // The registered G1 has rigid hands.
+    const hand = worker.tool === undefined
+      ? (worker.id.startsWith("g1-") ? "palm-support" : "pinch")
+      : worker.tool;
+    if (!hand || (hand === "palm-support" && job.cargo)) return false;
     return worker.role === "cook" ||
       (job.role !== "chef" && (worker.role === "humanoid" || job.role === "carry"));
   }
@@ -549,6 +557,9 @@ export class KitchenMealService {
       if (job === "broccoli-serve") this.lots["side-pan"].at = "served";
     }
     switch (job) {
+      case "knife":
+        this.cutting.dispose();
+        break;
       case "pasta-in":
         this.pasta.add(ingredients.macaroniDryKg, 0, 22);
         this.lots["dry-pasta"].at = "in-pot";
@@ -625,9 +636,10 @@ export class KitchenMealService {
         id,
         worker: worker.id,
         phase: "collect",
-        progress: 0,
+        progress: this.interrupted.get(id) ?? 0,
         station: job.from,
       });
+      this.interrupted.delete(id);
       claimed.add(id);
       booked.add(job.from);
       booked.add(job.to);
@@ -643,6 +655,14 @@ export class KitchenMealService {
         : Math.hypot(worker.position[0] - p[0], worker.position[1] - p[1]) < 0.24
     ) return "prep";
     return a.phase === "deliver" ? "carry" : "walk";
+  }
+  /** Return an unfinished, unheld job to the crew when its worker's body is changed. */
+  releaseWorker(id: string) {
+    const job = this.assignments.get(id);
+    if (!job) return;
+    if (job.phase === "deliver") throw new Error("Place the carried load before changing this robot");
+    this.interrupted.set(job.id, job.progress);
+    this.assignments.delete(id);
   }
   advance(dt: number, crew: MealWorker[], portions: "recipe" | "measured" = "recipe") {
     if (!Number.isFinite(dt) || dt <= 0 || dt > 2.5) {
@@ -686,6 +706,7 @@ export class KitchenMealService {
       a.progress += active;
       if (a.progress < job.seconds / (transfer ? 2 : 1)) continue;
       if (portions === "measured") {
+        if (a.id === "knife" && this.cutting.snapshot().strokes === 0) continue;
         if (a.id === "serve" && (this.portionsServed("soup") !== 25 || this.portionsServed("pasta") !== 25)) {
           continue;
         }

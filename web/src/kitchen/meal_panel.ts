@@ -1,4 +1,4 @@
-import { KitchenMealService, type MealMenu, type MealWorker } from "./meal_service";
+import { KitchenMealService, type MealMenu, type MealStart, type MealWorker } from "./meal_service";
 
 const elapsed = (s: number) => `${Math.floor(s / 60)}m ${Math.floor(s % 60).toString().padStart(2, "0")}s`;
 export class ServicePanel {
@@ -9,16 +9,25 @@ export class ServicePanel {
   private heat = document.querySelector<HTMLButtonElement>("#meal-heat")!;
   private mode = document.querySelector<HTMLSelectElement>("#meal-crew")!;
   private menu = document.querySelector<HTMLSelectElement>("#meal-menu")!;
+  private opening = document.querySelector<HTMLSelectElement>("#meal-opening")!;
   private lastUpdate = -Infinity;
   private completed = new Map<string, { sec: number; humanSec: number; robotSec: number }>();
-  constructor(start: (mode: "hybrid" | "human", menu: MealMenu) => void, advanceHeat: () => void) {
+  constructor(
+    start: (mode: "hybrid" | "human", menu: MealMenu, startAt: MealStart) => void,
+    advanceHeat: () => void,
+    showPass: () => void,
+  ) {
     this.start.disabled = false;
     this.start.onclick = () =>
       start(
         this.mode.value === "human" ? "human" : "hybrid",
         this.menu.value === "minestrone" ? "minestrone" : "soup-and-broccoli",
+        this.opening.value === "pass" ? "pass" : "storage",
       );
     this.heat.onclick = advanceHeat;
+    const camera = document.querySelector<HTMLButtonElement>("#meal-view")!;
+    camera.disabled = false;
+    camera.onclick = showPass;
   }
   update(
     batch: KitchenMealService | null,
@@ -38,11 +47,21 @@ export class ServicePanel {
       this.readings.replaceChildren();
       return;
     }
-    this.progress.max = batch.jobCount;
-    this.progress.value = batch.completed.size;
+    const atPass = batch.startAt === "pass";
+    const components = batch.menu === "minestrone"
+      ? ["soup", "pasta"] as const
+      : ["soup", "pasta", "broccoli"] as const;
+    const served = components.reduce((total, component) => total + batch.portionsServed(component), 0);
+    this.progress.max = atPass ? components.length * 25 : batch.jobCount;
+    this.progress.value = atPass ? served : batch.history.length;
+    this.progress.setAttribute("aria-label", atPass ? "Portions served" : "Completed recipe steps");
+    const startLabel = atPass ? "From cooked pans" : "From raw storage";
+    const counts = atPass
+      ? `${served}/${this.progress.max} portions`
+      : `${batch.history.length}/${batch.jobCount} steps`;
     this.status.textContent = batch.finished
-      ? `Five family dishes at the pass · ${elapsed(batch.elapsedS)}`
-      : `${batch.completed.size}/${batch.jobCount} steps · ${elapsed(batch.elapsedS)}`;
+      ? `${startLabel} · Served 25 guests · ${elapsed(batch.elapsedS)}`
+      : `${startLabel} · ${counts} · ${elapsed(batch.elapsedS)}`;
     const list = document.createDocumentFragment();
     const metric = (name: string, value: string) => {
       const term = document.createElement("dt"), detail = document.createElement("dd");
@@ -66,13 +85,19 @@ export class ServicePanel {
     if (batch.menu === "soup-and-broccoli") {
       metric("Lemon broccoli", `${batch.side.stage} · ${batch.side.temperatureC.toFixed(1)} °C`);
     }
-    if (batch.completed.has("knife")) {
+    const cuts = batch.cutting.snapshot();
+    if (cuts.last) {
       metric(
-        "Carrot cut · FrankenSim",
-        `${batch.lab.carrotForceN.toFixed(1)} N · ${batch.lab.carrotFractureJ.toFixed(3)} J per model cut`,
+        "Knife strokes · FrankenSim",
+        `${cuts.strokes} · ${cuts.last.pushForceN.toFixed(1)} N last cut · ${
+          cuts.fractureWorkJ.toFixed(2)
+        } J total model fracture work`,
       );
     }
     metric("Active labour", `${elapsed(batch.humanWorkS)} human · ${elapsed(batch.robotWorkS)} robot`);
+    if (batch.startAt === "pass" || batch.lots["soup-pan"].at === "pass" || batch.finished) {
+      metric("Portions served", components.map((c) => `${batch.portionsServed(c)}/25 ${c}`).join(" · "));
+    }
     metric("Swept contacts this step", String(contactCount));
     if (batch.finished) {
       const first = batch.dishes[0]!;
@@ -86,15 +111,17 @@ export class ServicePanel {
           `${batch.side.dishes[0]!.cups} cups · ${batch.side.dishes[0]!.kg.toFixed(2)} kg`,
         );
       }
-      this.completed.set(batch.menu + "/" + batch.mode, {
-        sec: batch.elapsedS,
-        humanSec: batch.humanOnShiftS,
-        robotSec: batch.robotOnShiftS,
-      });
+      if (batch.startAt === "storage") {
+        this.completed.set(batch.menu + "/" + batch.mode, {
+          sec: batch.elapsedS,
+          humanSec: batch.humanOnShiftS,
+          robotSec: batch.robotOnShiftS,
+        });
+      }
     }
     const mixed = this.completed.get(batch.menu + "/hybrid"),
       human = this.completed.get(batch.menu + "/human");
-    if (mixed && human) {
+    if (batch.startAt === "storage" && mixed && human) {
       metric("Completed shifts", `Mixed ${elapsed(mixed.sec)} · cooks only ${elapsed(human.sec)}`);
       const paidSaved = human.humanSec - mixed.humanSec;
       if (paidSaved > 0 && mixed.robotSec > 0) {

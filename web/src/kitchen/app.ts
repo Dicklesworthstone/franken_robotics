@@ -95,7 +95,8 @@ let controls: OrbitControls | null = null;
 let envPmrem: THREE.PMREMGenerator | null = null;
 let envTarget: THREE.WebGLRenderTarget | null = null;
 let failure: string | null = null;
-let viewMode: 'overview' | 'top' | 'track' | 'inspect' | 'eye' = 'overview';
+type CameraView = 'overview' | 'top' | 'track' | 'inspect' | 'eye' | 'pass';
+let viewMode: CameraView = 'overview';
 let activeScenario: 'shift' | 'squeeze' | 'wet_skid' | 'blocked_aisle' = 'shift';
 let timeScale: 0.25 | 1 | 2 = 1;
 let stepOnce = false;
@@ -108,6 +109,7 @@ let glideTargetLook: THREE.Vector3 | null = null;
 let showGuides = true;
 let showHeatmap = true;
 let hideHud = false;
+let restoreRobotPanel = false;
 let needsResize = false;
 let fps = 0;
 let simRate = 0;
@@ -152,7 +154,11 @@ function report(promise: Promise<unknown>) {
   void promise.catch((error: Error) => announce(error.message));
 }
 
-function setViewMode(mode: 'overview' | 'top' | 'track' | 'inspect' | 'eye') {
+function setViewMode(mode: CameraView) {
+  if (mode !== 'pass' && restoreRobotPanel) {
+    restoreRobotPanel = false;
+    setPanelHidden(false);
+  }
   viewMode = mode;
   needsResize = true;
   prevFollowPos = null;
@@ -163,6 +169,7 @@ function setViewMode(mode: 'overview' | 'top' | 'track' | 'inspect' | 'eye') {
   press($('track'), mode === 'track');
   press($('inspect'), mode === 'inspect');
   press($('eye-pov'), mode === 'eye');
+  press($('meal-view'), mode === 'pass');
   if (controls) controls.enabled = mode !== 'eye';
   if (mode === 'eye') camera.layers.enable(INTERIOR_LAYER);
   else camera.layers.disable(INTERIOR_LAYER);
@@ -246,13 +253,17 @@ async function sendCommand(payload: Record<string, unknown>) {
     clearFpv();
     for (const b of scenarioButtons) press(b, b.dataset.scenario === activeScenario);
   } else if (payload.cmd === 'set_archetype') {
+    meal?.assertRobotCanChange(String(payload.robot_id));
     controller.setRobotArchetype(String(payload.robot_id), String(payload.archetype_id));
+    meal?.bodyChanged(String(payload.robot_id));
     if (payload.robot_id === focal) clearFpv();
   } else if (payload.cmd === 'add_robot') {
     focal = controller.addRobot(String(payload.archetype_id));
     clearFpv();
   } else if (payload.cmd === 'remove_robot') {
+    meal?.assertRobotCanChange(String(payload.robot_id));
     controller.removeRobot(String(payload.robot_id));
+    meal?.bodyChanged(String(payload.robot_id));
     if (focal !== controller.focal_robot) {
       focal = controller.focal_robot;
       clearFpv();
@@ -275,7 +286,9 @@ async function selectFocal(robotId: string) {
   if (!state.robots.some((r) => r.id === robotId)) throw new Error(`Unknown robot · ${robotId}`);
   const r = state.robots.find((entry) => entry.id === robotId);
   if (r?.archetype_id) archetypeSelect.value = r.archetype_id;
-  return sendCommand({cmd: 'select_focal', robot_id: robotId});
+  const result = await sendCommand({cmd: 'select_focal', robot_id: robotId});
+  if (viewMode === 'pass') enterFollowPreset('inspect');
+  return result;
 }
 
 function setArchetype(robotId: string, archetypeId?: string) {
@@ -1111,6 +1124,30 @@ function showOverview() {
   }
 }
 
+function showServingPass(dock: {work: [number,number,number]; yaw: number}) {
+  if (viewMode !== 'pass' && !hideHud) {
+    restoreRobotPanel = true;
+    setPanelHidden(true);
+  }
+  setViewMode('pass');
+  const [x,y,z] = dock.work;
+  const forward = new THREE.Vector3(Math.cos(dock.yaw),0,-Math.sin(dock.yaw));
+  const along = new THREE.Vector3(Math.sin(dock.yaw),0,Math.cos(dock.yaw));
+  const look = new THREE.Vector3(x,z+0.19,-y).addScaledVector(along,-0.36);
+  const distance = $('viewport').clientWidth < $('viewport').clientHeight ? 3.8 : 2.8;
+  // Look across the plated food toward the cook and keep the full length of the pass in view.
+  const dest = look.clone().addScaledVector(forward,distance).addScaledVector(along,0.95);
+  dest.y += 1.8;
+  if (reducedMotion.matches || !controls) {
+    camera.position.copy(dest);
+    controls?.target.copy(look);
+    controls?.update();
+  } else {
+    glideTargetPos = dest;
+    glideTargetLook = look;
+  }
+}
+
 function showTopPlan() {
   setViewMode('top');
   const {width_m, depth_m} = kitchen.manifest.room_shell;
@@ -1367,7 +1404,7 @@ function bindViewportSelection(canvas: HTMLElement) {
     pointerDownXY = null;
     if (dist > 6) return;
     const clickedRobot = raycastRobotAt(e.clientX, e.clientY);
-    if (clickedRobot && clickedRobot !== focal) {
+    if (clickedRobot && (clickedRobot !== focal || viewMode === 'pass')) {
       void report(selectFocal(clickedRobot));
     }
   });
@@ -1623,14 +1660,18 @@ $('guides').addEventListener('click', () => {
   else camera.layers.disable(GUIDE_LAYER);
   $('route-key').hidden = !showGuides || hideHud;
 });
-$('hide-hud').addEventListener('click', () => {
-  hideHud = !hideHud;
+function setPanelHidden(hidden: boolean) {
+  hideHud = hidden;
   press($('hide-hud'), hideHud);
   text('hide-hud', hideHud ? 'Show Panel' : 'Hide Panel');
   ($('workspace') as HTMLElement).dataset.hudHidden = String(hideHud);
   $('pipeline-dock').hidden = hideHud;
   needsResize = true;
   $('route-key').hidden = !showGuides || hideHud;
+}
+$('hide-hud').addEventListener('click', () => {
+  restoreRobotPanel = false;
+  setPanelHidden(!hideHud);
 });
 
 const mobileTabButtons = [...document.querySelectorAll<HTMLButtonElement>('#mobile-tabs button[data-tab]')];
@@ -1688,6 +1729,7 @@ async function start() {
   kitchen.scene.add(cadFleet.group);
   if (serviceContacts) {
     meal = await createMealWorkcell({scene:kitchen.scene, manifest:kitchen.manifest, contacts:serviceContacts, controller, cadFleet,
+      onShowPass:showServingPass,
       onRosterChange:()=>{
         serviceRemainderS=0;
         state=controller!.snapshot();focal=controller!.focal_robot;

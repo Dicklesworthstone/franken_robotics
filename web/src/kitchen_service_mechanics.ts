@@ -8,7 +8,7 @@ import { initKitchenWasm } from "./kitchen/badas_edge";
 import { CommissaryFleetController, manifestFromKitchenFiles } from "./kitchen/lie_fleet";
 import { parseStaffManifest } from "./kitchen/kitchen_staff";
 import { MealProps } from "./kitchen/meal_props";
-import { mealStations } from "./kitchen/meal_service";
+import { KitchenMealService, mealStations } from "./kitchen/meal_service";
 import { measureKitchenLab } from "./kitchen/meal_thermal";
 import { MealWorkcell } from "./kitchen/meal_workcell";
 import { ServiceContacts } from "./kitchen/meal_contacts";
@@ -21,6 +21,7 @@ const { values } = parseArgs({
   options: {
     seconds: { type: "string" },
     mode: { type: "string", default: "hybrid" },
+    opening: { type: "string", default: "storage" },
     menu: { type: "string", default: "soup-and-broccoli" },
     job: { type: "string" },
     complete: { type: "boolean", default: false },
@@ -31,11 +32,13 @@ const limit = Number(values.seconds ?? (values.complete ? 14400 : 120)), interva
 assert(Number.isFinite(limit) && limit > 0 && Number.isFinite(interval) && interval > 0);
 assert(!(values.job && values.complete), "Choose a single milestone or the entire menu");
 assert(values.mode === "human" || values.mode === "hybrid");
+assert(values.opening === "storage" || values.opening === "pass");
 assert(values.menu === "minestrone" || values.menu === "soup-and-broccoli");
 const read = (name: string) => Bun.file(new URL("../static/kitchen/" + name, import.meta.url));
 const sceneModule = new URL("../static/kitchen/kitchen_scene.mjs", import.meta.url).href;
-const { createKitchenMovers }: {
+const { createKitchenMovers, addRichKitchenProps }: {
   createKitchenMovers: (root: Scene | import("three").Group, manifest: unknown) => MovingFixtures;
+  addRichKitchenProps: (root: Scene, width: number, depth: number, ceiling: number) => import("three").Group;
 } = await import(sceneModule);
 await MeshoptDecoder.ready;
 addPack(
@@ -54,7 +57,9 @@ const scene = new Scene();
 scene.add(model);
 const movers = createKitchenMovers(model, manifest);
 scene.add(movers.rack);
-const contacts = new ServiceContacts(model, movers, undefined, manifest.fixtures);
+const room = manifest.room_shell;
+const equipment = addRichKitchenProps(scene, room.width_m, room.depth_m, room.ceiling_height_m);
+const contacts = new ServiceContacts(model, movers, equipment, manifest.fixtures);
 const cadFleet = new KitchenCadFleet();
 scene.add(cadFleet.group);
 const controller = new CommissaryFleetController(manifestFromKitchenFiles(metadata, manifest), "service");
@@ -70,7 +75,11 @@ const cell = new MealWorkcell(
   lab,
   props,
 );
-cell.start(values.mode, values.menu);
+cell.start(
+  values.mode,
+  values.menu,
+  new KitchenMealService(stations, lab, values.mode, values.menu, values.opening),
+);
 const dt = 1 / 30,
   input = {
     source: "idle",
@@ -107,6 +116,14 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
             effort: r.mechanics.actuators,
           })),
           contacts: witness.contacts.slice(0, 3),
+          carrotCuts: witness.carrotCuts.strokes,
+          releases: witness.releases,
+          traffic: witness.traffic?.agents.map(({ id, state, waitFor, reason }) => ({
+            id,
+            state,
+            waitFor,
+            reason,
+          })),
           ms: witness.contactStats?.ms,
         }),
       );
@@ -120,6 +137,7 @@ const final = cell.snapshot()!;
 console.log(
   JSON.stringify({
     mode: final.mode,
+    opening: final.startAt,
     menu: final.menu,
     elapsed: final.elapsedS,
     heatOnly: final.heatOnlyS,
@@ -132,11 +150,15 @@ console.log(
     staffedHours: { cooks: final.humanOnShiftS / 3600, robots: final.robotOnShiftS / 3600 },
     workHours: { cooks: final.humanWorkS / 3600, robots: final.robotWorkS / 3600 },
     heatedShelfWh: final.passHeatJ / 3600,
+    carrotCuts: final.carrotCuts,
   }),
 );
 assert.equal(packet.engine_backend, "rust-wasm-delassus-frob-lie");
 assert(final.contactStats && final.contactStats.staticSolids > 1000);
 if (values.job) assert(witnessed, "No witnessed completion of " + values.job);
+if (values.job === "knife" || values.complete && values.opening === "storage") {
+  assert(final.carrotCuts.strokes > 0 && final.carrotCuts.fractureWorkJ > 0, "No measured carrot cuts");
+}
 if (values.complete) {
   assert(final.finished, "The accepted physical service did not finish before the time limit");
   assert.equal(final.dishes.length, 5);

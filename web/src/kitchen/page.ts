@@ -807,8 +807,11 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
         <select id="meal-menu"><option value="soup-and-broccoli">Minestrone and lemon broccoli</option><option value="minestrone">Minestrone with macaroni</option></select>
         <label for="meal-crew">Crew</label>
         <select id="meal-crew"><option value="hybrid">Cooks and robots</option><option value="human">Cooks only</option></select>
+        <label for="meal-opening">Starting inventory</label>
+        <select id="meal-opening"><option value="storage">Raw ingredients in storage</option><option value="pass">Cooked pans at the pass</option></select>
         <div class="btn-row"><button id="meal-start" type="button" disabled>Start service</button>
-          <button id="meal-heat" type="button" disabled>Advance cooking</button></div>
+          <button id="meal-heat" type="button" disabled>Advance cooking</button>
+          <button id="meal-view" type="button" aria-pressed="false" disabled>View serving pass</button></div>
         <p id="meal-status" role="status">Preparing the kitchen</p>
         <progress id="meal-progress" value="0" max="17" aria-label="Completed recipe steps"></progress>
         <details><summary>Stations, temperatures and labour</summary>

@@ -32,14 +32,15 @@ The family-service shift opens with two FrankenSim cooks, Optimus Gen 2, a Unitr
 
 Minestrone includes chilled vegetables, washing and knife prep, separately cooked and drained pasta, three timed soup stages and five family serving dishes. The broccoli side starts with frozen florets, crosses the thawing transition, then steams, drains, receives fresh lemon dressing, and moves through hot holding. Labour times and estimated vessel heat losses are scenario parameters. Completed shifts of the same menu record paid crew time and the robot operating cost that would break even on saved cook hours. [USDA adult minestrone](https://fns-prod.azureedge.us/sites/default/files/resource-files/Minestrone%20Soup%20As%20Vegetable%2025%20Servings.pdf) · [Ohio lemon broccoli, page 25](https://web.archive.org/web/20240629030310id_/https://education.ohio.gov/getattachment/Topics/Other-Resources/Food-and-Nutrition/Resources-and-Tools-for-Food-and-Nutrition/Menus-that-Move/ES_Spring_Recipes.pdf.aspx#page=25)
 
-The kitchen-lab chef assets each have 29 bones. The renderer poses each skin from the same accepted skeleton that supplies 15 moving collision capsules. The 3D contact layer sweeps robot links, staff, fixtures and payloads through each proposed step. FrankenSim supplies the numerical kitchen equipment and example carrot-fracture measurements. Bulk pot energy, robot base dynamics and geometric contact shapes remain approximations.
+The kitchen-lab chef assets each have 29 bones. The renderer poses each skin from the same accepted skeleton that supplies 15 moving collision capsules. The 3D contact layer sweeps robot links, staff, fixtures and payloads through each proposed step. When the chef draws the blade down into the raw carrots, its accepted motion drives FrankenSim’s carrot cut model. The service panel shows the stroke count, the model force on the latest cut, and the accumulated fracture work. The model uses a reference carrot cross-section. Bulk pot energy, robot base dynamics and geometric contact shapes also use approximations.
 
-The pass has an 885 W thermostatic shelf. Soup, pasta and broccoli share its available heat while their pans rest on the steel. The meal counter weighs each portion as it leaves the serving utensil. [Heated shelf specification, page 4](https://www.hatcocorp.com/cms/SPECSHEETS/000000025276887-00003-20170901.PDF#page=4)
+The pass has an 885 W thermostatic shelf. Soup, pasta and broccoli share its available heat while their pans rest on the steel. The meal counter weighs each portion as it leaves the serving utensil. To watch plating from the first ladle pickup, select **Cooked pans at the pass** under **Starting inventory** and restart service. That shift begins with dressed broccoli and the two cooked pans at 65 °C, empty bowls and zero elapsed labour. The comparison of paid crew hours uses shifts that start with **Raw ingredients in storage**. [Heated shelf specification, page 4](https://www.hatcocorp.com/cms/SPECSHEETS/000000025276887-00003-20170901.PDF#page=4)
 
-Run these checks from the repository root. The first opens the built kitchen in Chrome and verifies a physical delivery. The second runs the same service at a fixed 30 Hz without drawing and checks every portion. Use `--mode human` for the cooks-only comparison. Its hours come from the accepted shift. A service that stalls exits with its last assignments and contacts.
+Run these checks from the repository root. The first opens the built kitchen in Chrome and verifies a cold-storage delivery. The second watches the cook portion the three hot components into family bowls and return the ladle. The last runs the raw-start shift at 30 Hz with the same equipment, crew and contact geometry. Use `--mode human` for a cooks-only shift. Its hours come from the accepted shift. A service that stalls exits with its last assignments and contacts.
 
 ```sh
 bun tools/kitchen_demo/verify_service_scene.ts --site web/out --job produce --seconds 35
+bun tools/kitchen_demo/verify_service_scene.ts --site web/out --opening pass --complete --speed 2 --timeout 420
 scripts/lib/envelope.sh run --class E0 --cores 2 --mem-gib 4 --wall-s 1500 -- \
   bun web/src/kitchen_service_mechanics.ts --complete --interval 90
 ```
@@ -60,6 +61,8 @@ With the launcher running, this check clicks through from the landing page in Ch
 node tools/kitchen_demo/verify_weighted_camera.mjs --from-catalog --robot optimus \
   --renderer WebGPU --physics rust-wasm-delassus-frob-lie
 ```
+
+Add `--peer quad-arm --video kitchen-camera.webm` to record Optimus, switch to the arm-dog, and watch a fresh prediction arrive through the dog's eye view.
 
 The original patrol has a controlled physical replay. This command runs the same predictions through two initially identical patrol fleets on the same fixed clock, with the model disabled in one. It measures the first divergent tick and the largest physical position and heading differences. Supply the port printed by the launcher.
 

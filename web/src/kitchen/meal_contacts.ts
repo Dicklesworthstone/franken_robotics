@@ -2,7 +2,7 @@ import { InstancedMesh, Matrix4, Mesh, Object3D, Quaternion, Vector3 } from "thr
 import { KitchenCadFleet } from "./body_mesh";
 import type { FleetPacket } from "./lie_fleet";
 import type { StaffMotionProposal } from "./kitchen_staff";
-import type { PhysicalProp } from "./meal_props";
+import type { FoodCutContact, PhysicalProp } from "./meal_props";
 import { ColdStockDoor } from "./cold_stock";
 import {
   type AgentProposal,
@@ -79,6 +79,8 @@ export class ServiceContacts {
   private placed = new Map<string, PlacedProp>();
   private nextGrips = new Map<string, LinkMotion>();
   private exempt = new Map<string, () => void>();
+  private foodPair: FoodCutContact | null = null;
+  private clearFoodContact?: () => void;
   private moving: MovingFixtures | undefined;
   private cold = new Map<string, ColdStockDoor>();
   constructor(
@@ -93,7 +95,7 @@ export class ServiceContacts {
     if (rich) {
       this.world.addFixturesFromGltf(rich, {
         skip: (n) => n instanceof Mesh && n.geometry.type === "PlaneGeometry",
-        fixtureId: (n) => "equipment/" + n.uuid,
+        fixtureId: (n) => "equipment/" + (n.name || rich.children.indexOf(n)),
       });
     }
     if (moving) {
@@ -129,12 +131,41 @@ export class ServiceContacts {
   cargoMotion(id: string) {
     return this.placed.get(id)?.motion;
   }
+  setCuttingPair(pair: FoodCutContact | null) {
+    if (this.foodPair === pair) return;
+    this.clearFoodContact?.();
+    this.foodPair = pair;
+    this.clearFoodContact = pair
+      ? this.world.allowCompliantContact(
+        { agent: "prep-knife", link: "body", shape: pair.bladeShapes },
+        { fixture: "vessel:produce", node: "body", shape: pair.foodShapes },
+        pair.depthM,
+      )
+      : undefined;
+  }
+  bladeTouch(worker: string) {
+    const pair = this.foodPair;
+    if (!pair) return undefined;
+    const touches = this.last?.agents.get(worker)?.touches.filter((c) =>
+      c.compliant && !c.penetrating && c.a.agent === "prep-knife" && c.a.link === "body" &&
+      c.b.fixture === "vessel:produce" && c.b.node === "body" &&
+      c.a.shape !== undefined && pair.bladeShapes.includes(c.a.shape) &&
+      c.b.shape !== undefined && pair.foodShapes.includes(c.b.shape)
+    );
+    return touches?.reduce<typeof touches[number] | undefined>(
+      (lowest, contact) => !lowest || contact.gap_m < lowest.gap_m ? contact : lowest,
+      undefined,
+    );
+  }
   supportsPlacement(cargo: string, worker: string, fixture: string) {
     const name = "fx_" + fixture.replaceAll("-", "_");
-    return this.last?.agents.get(worker)?.contacts.some((c) =>
+    const load = this.placed.get(cargo);
+    if (!load || load.holder !== worker) return false;
+    const contacted = this.last?.agents.get(worker)?.contacts.some((c) =>
       c.a.agent === cargo && c.b.fixture === name &&
       c.normal[2] > 0.88 && c.gap_m >= -0.002 && c.gap_m <= 0.002
-    ) ?? false;
+    );
+    return Boolean(contacted) || this.world.restingSupport(cargo, load.pose, name, 0.002, 0.88) !== null;
   }
   private fixtureAgent(node: Object3D) {
     this.world.registerAgent({
@@ -145,6 +176,7 @@ export class ServiceContacts {
     });
   }
   reset() {
+    this.setCuttingPair(null);
     for (const id of this.placed.keys()) this.world.removeAgent(id);
     for (const id of this.last?.agents.keys() ?? []) {
       if (!this.moving?.doors.some((h) => h.door.name === id)) this.world.removeAgent(id);

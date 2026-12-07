@@ -1,9 +1,117 @@
-import { BoxGeometry, BufferGeometry, CylinderGeometry, Float32BufferAttribute, Mesh, Object3D } from "three";
-import type { MealDock } from "./meal_service";
+import {
+  Box3,
+  BoxGeometry,
+  BufferGeometry,
+  CylinderGeometry,
+  Float32BufferAttribute,
+  Mesh,
+  Object3D,
+} from "three";
+import type { KitchenAabb } from "./lie_fleet";
+import type { FloorPoint, MealDock } from "./meal_service";
+
+/** Turn the wide GN pan toward the rails while its far corner is still south of the open leaf. */
+export function combiPanApron(goal: FloorPoint, yaw: number): FloorPoint {
+  const c = Math.cos(yaw), s = Math.sin(yaw);
+  return [goal[0] - .49 * c + .34 * s, goal[1] - .49 * s - .34 * c];
+}
+
+/** Translate the full 508 mm width across the control bezel before inserting straight along the rails. */
+export function combiPanEntry(goal: FloorPoint, yaw: number): FloorPoint {
+  return [goal[0] - .39 * Math.cos(yaw), goal[1] - .39 * Math.sin(yaw)];
+}
+
+/** Raise the compact caddy in front of the bank, then hold the oven heading through its bay. */
+export function combiCaddyApron(goal: FloorPoint, yaw: number): FloorPoint {
+  const c = Math.cos(yaw), s = Math.sin(yaw);
+  return [goal[0] - .26 * c + .24 * s, goal[1] - .26 * s - .24 * c];
+}
+
+/** The loaded cook must enter the passage between the speed racks already facing the stove.
+ * The room has space for the pan in a straight line; a full rotation beside rack 8 catches its corner. */
+export function combiDeliveryRoute(
+  obstacles: readonly KitchenAabb[],
+  from: FloorPoint,
+  goal: FloorPoint,
+  turnRadiusM: number,
+  pathTo: (a: FloorPoint, b: FloorPoint) => FloorPoint[],
+  ovenLeaf?: Object3D,
+  cargo?: "broccoli-stock" | "side-dressing",
+): FloorPoint[] | null {
+  const find = (id: string) => obstacles.find((o) => o.id === id);
+  const south = find("speedrack-7"),
+    north = find("speedrack-8"),
+    west = find("carrier-sealed-2"),
+    range = find("range-6b-2"),
+    warmer = find("holding-cab-1"),
+    oven = find("combi-rollin-1");
+  if (!south || !north || !west || !range || !warmer || !oven || !Number.isFinite(turnRadiusM)) return null;
+  const aisleY = (south.max_m[1] + north.min_m[1]) / 2,
+    rackX = Math.min(south.min_m[0], north.min_m[0]),
+    entryX = (west.max_m[0] + rackX) / 2,
+    exitX = Math.max(south.max_m[0], north.max_m[0]);
+  const front = Math.min(range.min_m[0], oven.min_m[0]), warmerEnd = warmer.max_m[0];
+  if (west.max_m[0] >= rackX || south.max_m[1] >= north.min_m[1] || front <= warmerEnd) return null;
+  const gate: FloorPoint = [entryX, aisleY];
+  const swept = ovenLeaf ? new Box3().setFromObject(ovenLeaf, true) : null;
+  const southEdge = Math.min(oven.min_m[1], swept && !swept.isEmpty() ? -swept.max.z : oven.min_m[1]);
+  const dressing = cargo ? cargo === "side-dressing" : goal[1] < (oven.min_m[1] + oven.max_m[1]) / 2;
+  const caddyLift = dressing && goal[0] < (front + warmerEnd) / 2;
+  const runoutX = Math.min(front - Math.max(turnRadiusM, .62) - .12, warmerEnd + (caddyLift ? -.15 : .12));
+  const turn: FloorPoint = [runoutX, aisleY];
+  const doorApproach: FloorPoint = [
+    dressing ? (front + warmerEnd) / 2 : warmerEnd + .29,
+    Math.min(southEdge - .06, warmer.min_m[1] - .17),
+  ];
+  if (Math.hypot(goal[0] - from[0], goal[1] - from[1]) < .50 && from[1] <= goal[1] + .06) return null;
+  const points: FloorPoint[] = [];
+  const freezer = find("walkin-freezer-10x14") ?? find("walkin-freezer-10x14/roof");
+  let start = from;
+  if (freezer) {
+    const freeEdge = freezer.max_m[0], middle = (freezer.min_m[1] + freezer.max_m[1]) / 2;
+    // Leave the hinge on the south side. Turning toward the racks immediately after the
+    // backstep sweeps the frozen pan into the end of the open walk-in door.
+    if (from[0] > freeEdge && from[0] < freeEdge + 1.55 && Math.abs(from[1] - middle) < .65) {
+      start = [freeEdge + 1.067 + turnRadiusM + .10, middle + .72];
+      points.push(start);
+    }
+  }
+  const aligned = Math.abs(from[1] - aisleY) < .18;
+  if (from[0] < exitX + .04 && !(from[0] >= entryX - .07 && aligned)) {
+    const prefix = pathTo(start, gate);
+    if (!prefix.length && Math.hypot(start[0] - gate[0], start[1] - gate[1]) > .10) return [];
+    points.push(...prefix);
+  }
+  if (!points.length && from[0] >= exitX + .04 && from[1] > goal[1] + .22) {
+    // Arrivals from the north have to pass the holding bank on its west side before approaching the door.
+    const outer: FloorPoint = [(exitX + warmer.min_m[0]) / 2, aisleY];
+    const prefix = pathTo(from, outer);
+    if (!prefix.length) return [];
+    points.push(...prefix, turn);
+  } else if (points.length || from[0] < turn[0] - .13) {
+    points.push(turn);
+  }
+  // Stop before the pasta cook's station when raising the compact carrier at its external apron.
+  if (caddyLift) return [...points, goal];
+  if (points.length || from[1] < doorApproach[1] - .07) points.push(doorApproach);
+  // Align with the narrow control-side caddy pocket before turning the carrier toward
+  // the cabinet. A diagonal approach swings its bottom across the neighbouring steam pan.
+  if (from[0] < goal[0] - .23) {
+    points.push(dressing ? [doorApproach[0] - .11, goal[1]] : [doorApproach[0], goal[1] - .22]);
+  }
+  points.push(goal);
+  return points;
+}
 
 // Relative to FrankenSim's pan_seat_mid_rail. X points toward the oven back, Z toward the control bank.
 export const steamPanSeat = { along: 0, across: -0.183, raise: 0.004 };
 export const dressingSeat = { along: 0.366, across: -0.218, raise: 0.238 };
+/** Heights of the accepted cook pinch while carrying the pan under the control bank or
+ * the caddy above its landing shelf. Include the two rigid bail heights in both measurements. */
+export function combiTransitPinchM(cargo: "broccoli-stock" | "side-dressing", dock: MealDock): number {
+  return dock.work[2] +
+    (cargo === "broccoli-stock" ? steamPanSeat.raise + .148 + .085 : dressingSeat.raise + .158 + .040);
+}
 export function combiSeat(node: Object3D, dock: MealDock, dressing: boolean) {
   const s = dressing ? dressingSeat : steamPanSeat, c = Math.cos(dock.yaw), n = Math.sin(dock.yaw);
   node.position.set(

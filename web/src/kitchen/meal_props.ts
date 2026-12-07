@@ -16,7 +16,7 @@ import {PastaStockPour} from "./meal_pasta_pour";
 import {PastaDrain} from "./meal_pasta_drain";
 import {SoupStockAdditions} from "./meal_soup_additions";
 import {SoupPanTransfer} from "./meal_soup_transfer";
-import {BroccoliFinish} from "./meal_side_finish";
+import {BroccoliFinish,fitSideCookBail} from "./meal_side_finish";
 import {combiSeat} from "./meal_combi";
 
 const material=(hex:number,metalness=0)=>new MeshStandardMaterial({color:hex,roughness:metalness ? 0.34 : 0.72,metalness});
@@ -113,6 +113,7 @@ function shapesAt(root:Object3D,point:Vector3){
 export class MealProps {
   readonly root=new Group();
   readonly cargo=new Map<CargoId,Object3D>();
+  private readonly sideCarrySizes=new Map<CargoId,[number,number,number]>();
   readonly tools:MealToolsWork;
   readonly vegetablePour:VegetablePour;
   readonly pastaPour:PastaStockPour;
@@ -177,7 +178,13 @@ export class MealProps {
       food.name=id+"-serving-surface";food.userData.liquid=true;this.panFood.set(id,food);
     }
     for(const id of ["broccoli-stock","side-lemons","side-dressing","side-pan"] as const)this.cargo.set(id,broccoliCargoMesh(id));
+    fitSideCookBail(this.cargo.get("side-lemons")!,"caddy");
     this.broccoliFinish=new BroccoliFinish(this.cargo.get("broccoli-stock")!,this.cargo.get("side-dressing")!,stations.combi,this.cargo.get("side-pan")!);
+    for(const id of ["broccoli-stock","side-lemons","side-dressing","side-pan"] as const){
+      // Each vessel is still unposed here. Its handles, food and shell are assembled in local metres.
+      const size=new Box3().setFromObject(this.cargo.get(id)!,true).getSize(new Vector3());
+      this.sideCarrySizes.set(id,[size.z,size.x,size.y]);
+    }
     this.root.add(this.broccoliFinish.root);
     for(const [id,group] of this.cargo){group.name="Meal cargo "+id;this.root.add(group);}
     for(const [pot,dock] of [[soupPot,stations.soup],[pastaPot,stations.pasta]] as const){
@@ -467,6 +474,11 @@ export class MealProps {
         if(!this.deposited.has(id))this.seat(node,id,"combi");
         continue;
       }
+      if(id==="side-dressing"&&lot.at==="sink"&&batch.side.completed.has("lemon-wash")&&!this.deposited.has(id)){
+        // Washing changes the caddy contents at the sink. Keep the actual supported carrier pose.
+        const carried=this.held.get("side-lemons");
+        if(carried){this.deposited.set(id,{at:"sink",pose:carried});this.held.delete("side-lemons");}
+      }
       if(id==="side-pan"&&lot.at==="combi"&&this.broccoliFinish.complete&&!this.deposited.has(id)){
         const pan=this.cargo.get("broccoli-stock")!;pan.updateWorldMatrix(true,false);
         this.deposited.set(id,{at:"combi",pose:kitchenLocalPoseFromThreeMatrix(pan.matrixWorld)});
@@ -544,7 +556,7 @@ export class MealProps {
         variant:id==="side-pan"?String(mesh.userData.portions):(id==="base"||id==="beans")&&this.soupAdditions.detached(id)?"without can":id==="dry-pasta"&&this.pastaPour.oilDetached?"without oil or carton":id==="dry-pasta"&&this.pastaPour.detached?"without carton":
           id==="produce"&&this.diced.visible?"cut/"+this.vegetablePour.onTray:"raw"})).filter(p=>p.mesh.visible&&!(this.broccoliFinish.ownsCargo&&(p.id==="broccoli-stock"||p.id==="side-dressing")))];
   }
-  loadFor(batch:KitchenMealService,owner:string) {
+  loadFor(batch:KitchenMealService,owner:string):{kg:number;centre:Vector3;size_m?:[number,number,number]}|null {
     const accessory=this.pastaPour.loadFor(owner)??this.pastaDrain.loadFor(owner)??this.soupAdditions.loadFor(owner)??this.soupTransfer.loadFor(owner)??this.broccoliFinish.loadFor(owner);if(accessory)return accessory;
     for(const [id,mesh] of this.cargo)if(batch.lots[id].holder===owner){
       // Nominal tare of the stainless hotel pan or small ingredient tray in kg.
@@ -552,7 +564,7 @@ export class MealProps {
       const packaging=id==="dry-pasta"?this.pastaPour.bottleTareKg+(this.pastaPour.detached?0:this.pastaPour.cartonTareKg):0;
       const centre=mesh.localToWorld(new Vector3(0,id.endsWith("pan")?0.054:0.045,0));
       const kg=id==="produce"?this.vegetablePour.carriedKg(batch.lots[id].kg):batch.lots[id].kg;
-      return {kg:kg+tare+packaging,centre};
+      return {kg:kg+tare+packaging,centre,size_m:this.sideCarrySizes.get(id)};
     }
     return null;
   }

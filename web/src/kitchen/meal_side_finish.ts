@@ -55,7 +55,9 @@ function apply(o: Object3D, p: RigidPose) {
   mat.decompose(o.position, o.quaternion, o.scale);
   o.updateWorldMatrix(false, true);
 }
-function handle(root: Object3D, full: boolean) {
+/** Fit an 18 mm cook's bail while retaining the low 24 mm opposing robot grip. */
+export function fitSideCookBail(root: Object3D, kind: "pan" | "caddy") {
+  const full = kind === "pan";
   const near = root.getObjectByName("meal_grip")!,
     x = near.position.x + (full ? 0.007 : -0.038),
     y = full ? 0.148 : 0.158;
@@ -183,11 +185,11 @@ export class BroccoliFinish {
     servingPan: Object3D,
   ) {
     this.root.name = "combi steam pan runoff and two dressing streams";
-    this.panBar = handle(pan, true);
-    this.caddyBar = handle(caddy, false);
+    this.panBar = fitSideCookBail(pan, "pan");
+    this.caddyBar = fitSideCookBail(caddy, "caddy");
     // The plated-food view keeps the original steam insert and its high cook's bail as portions leave.
     const servingShapes = servingPan.userData.contactShapes as SolidShape[], previous = servingShapes.length;
-    handle(servingPan, true);
+    fitSideCookBail(servingPan, "pan");
     (servingPan.userData.panShell as SolidShape[]).push(...servingShapes.slice(previous));
     combiSeat(this.basin, dock, false);
     this.level = this.basin.quaternion.clone();

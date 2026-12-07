@@ -47,6 +47,7 @@ interface WorkcellOptions {
   cadFleet: KitchenCadFleet;
   onRosterChange?: () => void;
   onShowPass?: (dock: MealStations["pass"]) => void;
+  onShowStation?: (dock: MealStations["pass"]) => void;
 }
 type Mode = "hybrid" | "human";
 interface Withdrawal {
@@ -153,6 +154,7 @@ export class MealWorkcell {
           this.start(mode, menu, new KitchenMealService(this.stations, this.lab, mode, menu, startAt)),
         () => this.advanceCooking(),
         () => this.options.onShowPass?.(this.stations.pass),
+        (id) => this.options.onShowStation?.(this.stations[id]),
       );
     }
     options.scene.add(props.root);

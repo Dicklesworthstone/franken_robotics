@@ -1,5 +1,5 @@
 import {expect, test} from 'bun:test';
-import {WeightedCamera} from './kitchen/weighted_camera';
+import {CrewCameras, WeightedCamera} from './kitchen/weighted_camera';
 
 function clip(camera: WeightedCamera, robot: string) {
   const focus = camera.focus(robot);
@@ -57,4 +57,34 @@ test('checkpoint identity, measured channels and multi-mode geometry are validat
   }}, 'synthetic')!;
   expect(synthetic.model_source).toBe('synthetic');
   expect(synthetic.candidate_trajectories).toEqual([]);
+});
+
+test('independent camera windows survive selection and reject output after a body swap or removal', () => {
+  const fleet = new CrewCameras();
+  const ids = ['optimus-01', 'quad-arm-01'];
+  const rows = fleet.roster(ids, 12)!;
+  const [humanoid, dog] = ids.map(id => fleet.streams.get(id)!);
+  expect(fleet.nextSampleS).toBe(12);
+  const sample = clip(new WeightedCamera(), ids[0]!);
+  const packet = (i: number) => ({...sample, ...rows[i], type:'crew_prediction', prediction:{
+    ...sample.prediction, window_first_seq:1, window_start_s:0, clip_blake3:'a'.repeat(64)}});
+  for (let i = 0; i < 16; i++) {
+    humanoid!.camera.frame('rgb');
+    if (i !== 15) dog!.camera.frame('rgb');
+  }
+  expect(fleet.accept(packet(1), 'nexar-hf', 10)).toBeNull();
+  expect(fleet.accept(packet(0), 'nexar-hf', 11)?.robot_id).toBe(ids[0]!);
+  expect(fleet.roster([...ids].reverse(), 13)).toBeNull();
+  dog!.camera.frame('rgb');
+  expect(fleet.accept(packet(1), 'nexar-hf', 12)?.robot_id).toBe(ids[1]!);
+  expect(humanoid!.receivedTick).toBe(11);
+  const swapped = fleet.roster(ids, 14, ids[0]!)!;
+  expect(swapped[0]!.generation).toBeGreaterThan(rows[0]!.generation);
+  expect(fleet.streams.get(ids[0]!)!.camera.sent).toBe(0);
+  expect(fleet.streams.get(ids[1]!)).toBe(dog!);
+  expect(fleet.accept(packet(0), 'nexar-hf', 13)).toBeNull();
+  fleet.roster([ids[0]!], 15);
+  expect(fleet.accept(packet(1), 'nexar-hf', 14)).toBeNull();
+  const returned = fleet.roster(ids, 16)!;
+  expect(returned[1]!.generation).toBeGreaterThan(rows[1]!.generation);
 });

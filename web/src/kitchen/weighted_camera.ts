@@ -33,22 +33,26 @@ export class WeightedCamera {
   robot = '';
   generation = 0;
   sent = 0;
+  lastInterrupted = 0;
   latest: CameraPrediction | null = null;
 
-  focus(robot: string) {
+  focus(robot: string, generation = this.generation + 1) {
+    if (!Number.isSafeInteger(generation) || generation <= this.generation) throw new RangeError('Stale camera generation');
     this.robot = robot;
-    this.generation++;
+    this.generation = generation;
     this.sent = 0;
+    this.lastInterrupted = 0;
     this.latest = null;
     return {type: 'focus', robot_id: robot, generation: this.generation};
   }
 
   get waiting() {
-    return this.sent - this.sent % CLIP_FRAMES > (this.latest?.frame_seq ?? 0);
+    const fresh = this.sent - this.lastInterrupted;
+    return this.lastInterrupted + fresh - fresh % CLIP_FRAMES > Math.max(this.latest?.frame_seq ?? 0, this.lastInterrupted);
   }
 
   get windowFill() {
-    return this.sent % CLIP_FRAMES || (this.waiting ? CLIP_FRAMES : 0);
+    return (this.sent - this.lastInterrupted) % CLIP_FRAMES || (this.waiting ? CLIP_FRAMES : 0);
   }
 
   frame(rgbBase64: string) {
@@ -59,14 +63,19 @@ export class WeightedCamera {
     };
   }
 
-  accept(packet: unknown, mode: WorkerMode): CameraPrediction | null {
-    if (!record(packet) || packet.type !== 'prediction' || packet.robot_id !== this.robot ||
-        packet.generation !== this.generation || !this.waiting) return null;
+  accept(packet: unknown, mode: WorkerMode, crew = false): CameraPrediction | null {
+    if (!record(packet) || packet.type !== (crew ? 'crew_prediction' : 'prediction') || packet.robot_id !== this.robot ||
+        packet.generation !== this.generation || (!crew && !this.waiting)) return null;
     const p = packet.prediction;
     if (!record(p)) return null;
     const seq = p.frame_seq;
-    if (!finite(seq) || !Number.isSafeInteger(seq) || seq % CLIP_FRAMES !== 0 ||
+    if (!finite(seq) || !Number.isSafeInteger(seq) || seq < CLIP_FRAMES || (!crew && seq % CLIP_FRAMES !== 0) ||
         seq <= (this.latest?.frame_seq ?? 0) || seq > this.sent) return null;
+    if (crew && (p.window_first_seq !== seq - CLIP_FRAMES + 1 ||
+        p.window_start_s !== (seq - CLIP_FRAMES) * FRAME_PERIOD_S ||
+        typeof p.clip_blake3 !== 'string' || !/^[0-9a-f]{64}$/.test(p.clip_blake3))) {
+      throw new Error('Invalid crew camera clip identity');
+    }
     const {collision_risk, steering_rad, speed_mps, accel_mps2, latency_ms, latent_norm, latent_delta, capture_time_s} = p;
     const summary = p.latent_summary;
     const groups = p.latent_groups;
@@ -113,5 +122,63 @@ export class WeightedCamera {
       patch_risk_16x16: [], candidate_trajectories: arcs, mode_probabilities: probabilities,
     };
     return this.latest;
+  }
+}
+
+export interface AppliedPrediction {
+  robot_id: string;
+  generation: number;
+  frame_seq: number;
+  received_tick: number;
+  tick: number;
+  source: string;
+}
+
+export interface CrewCamera {
+  camera: WeightedCamera;
+  nextSampleS: number;
+  receivedTick: number;
+  inferences: number;
+  applied: AppliedPrediction | null;
+}
+
+/** A changed body gets new optics even if it keeps its old fleet ID. Inspecting a robot leaves all clips running. */
+export class CrewCameras {
+  readonly streams = new Map<string, CrewCamera>();
+  private generation = 0;
+
+  roster(ids: readonly string[], nowS: number, renew: true | string | false = false) {
+    const wanted = new Set(ids);
+    let changed = false;
+    for (const id of this.streams.keys()) {
+      if (!wanted.has(id)) {
+        this.streams.delete(id);
+        changed = true;
+      }
+    }
+    for (const id of wanted) {
+      if (this.streams.has(id) && renew !== true && renew !== id) continue;
+      const camera = new WeightedCamera();
+      camera.focus(id, ++this.generation);
+      this.streams.set(id, {camera, nextSampleS: nowS, receivedTick: 0, inferences: 0, applied: null});
+      changed = true;
+    }
+    return changed ? [...this.streams.values()].map(({camera}) => ({robot_id: camera.robot, generation: camera.generation})) : null;
+  }
+
+  accept(packet: unknown, mode: WorkerMode, tick: number) {
+    if (!record(packet) || typeof packet.robot_id !== 'string') return null;
+    const stream = this.streams.get(packet.robot_id);
+    const prediction = stream?.camera.accept(packet, mode, true);
+    if (!stream || !prediction) return null;
+    stream.receivedTick = tick;
+    stream.inferences++;
+    return prediction;
+  }
+
+  get nextSampleS() {
+    let next = Infinity;
+    for (const stream of this.streams.values()) next = Math.min(next, stream.nextSampleS);
+    return next;
   }
 }

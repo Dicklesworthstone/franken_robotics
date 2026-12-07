@@ -1,4 +1,4 @@
-import { KitchenMealService, type MealMenu, type MealStart, type MealWorker } from "./meal_service";
+import { KitchenMealService, type MealMenu, type MealStart, type MealWorker, type Station } from "./meal_service";
 
 const elapsed = (s: number) => `${Math.floor(s / 60)}m ${Math.floor(s % 60).toString().padStart(2, "0")}s`;
 export class ServicePanel {
@@ -16,6 +16,7 @@ export class ServicePanel {
     start: (mode: "hybrid" | "human", menu: MealMenu, startAt: MealStart) => void,
     advanceHeat: () => void,
     showPass: () => void,
+    showStation: (station: Station) => void,
   ) {
     this.start.disabled = false;
     this.start.onclick = () =>
@@ -28,6 +29,11 @@ export class ServicePanel {
     const camera = document.querySelector<HTMLButtonElement>("#meal-view")!;
     camera.disabled = false;
     camera.onclick = showPass;
+    const station = document.querySelector<HTMLSelectElement>("#meal-station-view")!;
+    station.disabled = false;
+    station.onchange = () => {
+      if (station.value) showStation(station.value as Station);
+    };
   }
   update(
     batch: KitchenMealService | null,

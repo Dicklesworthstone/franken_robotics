@@ -52,6 +52,8 @@ try {
   }
   const initial = await page.evaluate(() => window.__KITCHEN_DEMO__.getStats());
   const robot = initial.focalRobot;
+  const crew = initial.crewCameras?.length > 0;
+  if (crew) assert.deepEqual(initial.crewCameras.map(c => c.robot).sort(), [...initial.robotIds].sort());
   if (addFromPicker) assert.equal(initial.robotCount, initial.fleetPreset === 'service' ? 4 : 5);
   if (values['compare-motion']) assert.equal(initial.fleetPreset,'patrol',
     'The isolated fleet replay uses the patrol route. Set scenario=patrol in --url to reproduce those initial conditions.');
@@ -86,6 +88,7 @@ try {
     return {
       robot: r.id, archetype: r.archetype_id, renderer: s.rendererBackend, rendererFallbacks: s.rendererFallbacks,
       physics: s.physicsBackend, displayFps: s.fps, simulationRate: s.simSecondsPerWallSecond,
+      cameraRender: s.cameraRender, opticalFallback: s.opticalFallback,
       generation: prediction.generation, applied, inferenceCount: s.fpvInferences,
       latentChannels: prediction.latent_channels, groups: prediction.latent_summary.length,
       norm: prediction.latent_norm, modes: prediction.candidate_trajectories.map(arc => arc.points.length),
@@ -104,11 +107,11 @@ try {
   if (values.renderer) assert.equal(result.renderer, values.renderer, result.rendererFallbacks.join('\n'));
   if (values.physics) {
     assert.equal(result.physics, values.physics);
-    assert.equal(result.baselinePeers, initial.robotCount - 1);
+    if (!crew) assert.equal(result.baselinePeers, initial.robotCount - 1);
   }
   assert.equal(result.generation, initial.cameraGeneration);
   assert.equal(result.applied.generation, result.generation);
-  assert(result.applied.frame_seq >= 16 && result.applied.frame_seq % 16 === 0);
+  assert(result.applied.frame_seq >= 16 && (crew || result.applied.frame_seq % 16 === 0));
   assert.equal(result.captureTimeS, (result.applied.frame_seq - 1) / 8);
   assert.equal(result.applied.tick, result.applied.received_tick + 1, 'The first step after receipt must consume the result');
   assert(result.applied.tick > boundary.tick);
@@ -131,7 +134,7 @@ try {
   const second = await nextObservation.jsonValue();
   const wallBetweenWindowsS = (performance.now() - firstResultWall) / 1000;
   const duration = second.captureTimeS - result.captureTimeS;
-  assert.equal(second.frameSeq % 16, 0);
+  if (!crew) assert.equal(second.frameSeq % 16, 0);
   assert.equal(duration, (second.frameSeq - result.applied.frame_seq) / 8);
   assert.equal(second.inferenceCount, result.inferenceCount + 1, 'Acceleration must compare consecutive model inferences');
   assert(Math.abs(second.acceleration - (second.speed - result.speed) / duration) < 1e-6);
@@ -149,14 +152,34 @@ try {
   const peerId = initial.robotIds.find((id, index) =>
     id !== robot && (!values.peer || initial.robotArchetypes[index] === values.peer));
   assert(peerId, 'Camera handoff requires a second robot in the kitchen');
+  let allCameras;
+  if (crew) {
+    const each = await page.waitForFunction(() => {
+      const demo = window.__KITCHEN_DEMO__, {crewCameras} = demo.getStats(), fleet = demo.getLatestState().robots;
+      return crewCameras.length === fleet.length && crewCameras.every(c => {
+        const r = fleet.find(entry => entry.id === c.robot), a = c.applied;
+        return a?.robot_id === c.robot && a.generation === c.generation && a.source === 'badas3-mps' &&
+          a.tick === a.received_tick + 1 && r?.wm_fusion.used_wm && r.wm_fusion.frame_seq === a.frame_seq &&
+          Number.isFinite(c.latentNorm) && c.latentNorm > 0;
+      }) && crewCameras;
+    }, undefined, {timeout:150000});
+    allCameras = await each.jsonValue();
+    assert(new Set(allCameras.map(c => c.latentNorm)).size > 1, 'Independent optical views must yield different encoder outputs');
+  }
   await page.locator(`#fleet button.robot[data-robot="${peerId}"]`).click();
   const startPeer = await page.evaluate(() => window.__KITCHEN_DEMO__.getStats());
   assert.equal(startPeer.focalRobot, peerId);
-  assert(startPeer.cameraGeneration > result.generation && startPeer.submittedFrames < 16);
-  assert.equal(startPeer.lastAppliedPrediction, null);
+  if (crew) {
+    const prior = allCameras.find(c => c.robot === peerId);
+    assert.equal(startPeer.cameraGeneration, prior.generation);
+    assert(startPeer.lastAppliedPrediction.frame_seq >= prior.applied.frame_seq);
+  } else {
+    assert(startPeer.cameraGeneration > result.generation && startPeer.submittedFrames < 16);
+    assert.equal(startPeer.lastAppliedPrediction, null);
+  }
   await page.waitForFunction(id => {
     const s = window.__KITCHEN_DEMO__.getStats();
-    return s.lastAppliedPrediction?.robot_id === id && s.lastAppliedPrediction.source === 'badas3-mps';
+    return s.fpvRobot === id && s.lastAppliedPrediction?.robot_id === id && s.lastAppliedPrediction.source === 'badas3-mps';
   }, peerId, { timeout: 150000 });
   const peer = await page.evaluate(previousId => {
     const k = window.__KITCHEN_DEMO__, s = k.getStats(), p = k.getLatestWm(), fleet = k.getLatestState().robots;
@@ -167,12 +190,12 @@ try {
   }, robot);
   assert.equal(peer.robot, peerId);
   assert.equal(peer.generation, startPeer.cameraGeneration);
-  assert(peer.applied.frame_seq >= 16 && peer.applied.frame_seq % 16 === 0);
+  assert(peer.applied.frame_seq >= 16 && (crew || peer.applied.frame_seq % 16 === 0));
   assert.equal(peer.applied.tick, peer.applied.received_tick + 1);
   assert.equal(peer.channels, 1408);
   assert(peer.latentNorm > 0 && Number.isFinite(peer.latentNorm));
-  assert.equal(peer.previousUsedModel, false);
-  assert.deepEqual(peer.activeRobots, [peerId]);
+  assert.equal(peer.previousUsedModel, crew);
+  assert.deepEqual(peer.activeRobots.sort(), crew ? [...initial.robotIds].sort() : [peerId]);
   if (values.video) {
     await page.locator('#eye-pov').click();
     await page.waitForFunction(after => {
@@ -181,12 +204,16 @@ try {
     }, peer.applied.frame_seq, { timeout: 150000 });
     await page.screencast.stop();
   }
-  // Returning to the first robot starts another camera generation with no stale prediction.
   await page.locator(`#fleet button.robot[data-robot="${robot}"]`).click();
   const reset = await page.evaluate(() => window.__KITCHEN_DEMO__.getStats());
-  assert(reset.cameraGeneration > result.generation && reset.submittedFrames < 16);
-  assert.equal(reset.wmSource, null);
-  assert.equal(reset.lastAppliedPrediction, null);
+  if (crew) {
+    assert.equal(reset.cameraGeneration, result.generation);
+    assert(reset.lastAppliedPrediction.frame_seq >= second.frameSeq);
+  } else {
+    assert(reset.cameraGeneration > result.generation && reset.submittedFrames < 16);
+    assert.equal(reset.wmSource, null);
+    assert.equal(reset.lastAppliedPrediction, null);
+  }
   assert.deepEqual(errors, []);
   let controlReplay;
   if (values['compare-motion']) {
@@ -201,7 +228,7 @@ try {
     const replay = fileURLToPath(new URL('./verify_control_response.ts', import.meta.url));
     controlReplay = JSON.parse(execFileSync('bun', [replay], { input: JSON.stringify(input), encoding: 'utf8', timeout: 30000 }));
   }
-  console.log(JSON.stringify({ ...result, second, peer, wallBetweenWindowsS, controlReplay, observedCameraLevels: boundary.levels, resetGeneration: reset.cameraGeneration }));
+  console.log(JSON.stringify({ ...result, second, peer, allCameras, wallBetweenWindowsS, controlReplay, observedCameraLevels: boundary.levels, resetGeneration: reset.cameraGeneration }));
 } finally {
   await browser.close();
 }

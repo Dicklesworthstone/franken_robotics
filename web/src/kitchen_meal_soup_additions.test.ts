@@ -37,12 +37,13 @@ const { createKitchenMovers, addRichKitchenProps }: {
 } = await import(new URL("kitchen_scene.mjs", dir).href);
 
 async function transfer(
-  job: "broth" | "beans-in",
+  job: "soup-water" | "broth" | "beans-in",
   preset: "p50" | "p95",
   fault?: "lid" | "no-rest" | "lost-rest",
+  sameRoom?: { props?: MealProps; batch?: KitchenMealService },
 ) {
-  const covered = fault === "lid";
-  const b = new KitchenMealService(st, lab, "human");
+  const covered = fault === "lid", first = job === "soup-water";
+  const b = sameRoom?.batch ?? new KitchenMealService(st, lab, "human");
   const worker: MealWorker = {
     id: preset === "p50" ? "chef-prep" : "chef-line",
     role: "cook",
@@ -53,16 +54,23 @@ async function transfer(
   for (let s = 0; s < 15000 && b.assignments.get(worker.id)?.id !== job; s++) b.advance(1, [worker]);
   const a = b.assignments.get(worker.id)!;
   expect(a.id).toBe(job);
-  const props = await MealProps.load(st, (id) => model("meal/" + id + ".glb")), adds = props.soupAdditions;
+  const props = sameRoom?.props ?? await MealProps.load(st, (id) => model("meal/" + id + ".glb")),
+    adds = props.soupAdditions;
+  if (sameRoom) {
+    sameRoom.props = props;
+    sameRoom.batch = b;
+  }
   // These transforms are the two-cook cold-start deposits, including the 0.74° tilt of the returned produce tray.
-  props.accept("base", planarPose(14.557403, 7.825395, 0, 0.914375));
-  props.accept("beans", planarPose(14.560291, 8.563998, 0, 0.914375));
-  props.accept("dry-pasta", planarPose(14.560326, 9.533988, 0, 0.914375));
-  props.vegetablePour.stockEmpty();
-  props.accept("produce", {
-    p: [14.39514118382406, 8.192999999996072, 1.258487926709856],
-    q: [6.584732759051802e-13, 0.006420843260980757, -1.0254960032193836e-10, 0.9999793861734438],
-  });
+  if (!first) {
+    props.accept("base", planarPose(14.557403, 7.825395, 0, 0.914375));
+    props.accept("beans", planarPose(14.560291, 8.563998, 0, 0.914375));
+    props.accept("dry-pasta", planarPose(14.560326, 9.533988, 0, 0.914375));
+    props.vegetablePour.stockEmpty();
+    props.accept("produce", {
+      p: [14.39514118382406, 8.192999999996072, 1.258487926709856],
+      q: [6.584732759051802e-13, 0.006420843260980757, -1.0254960032193836e-10, 0.9999793861734438],
+    });
+  }
   props.update(b);
   const removeSaddle = () => {
     const rest = adds.root.getObjectByName("stockpot can tipping rests")!;
@@ -84,10 +92,12 @@ async function transfer(
   fleet.startServiceShift("human");
   const packet = fleet.snapshot(), d = st.soup, dx = Math.cos(d.yaw), dy = Math.sin(d.yaw);
   const dt = 1 / 30, phases = new Set<string>();
-  const activeKey = job === "broth" ? "waterKg" : "beansKg";
-  const dose = adds.snapshot()[job === "broth" ? "broth" : "beans"].remainingDose;
+  const activeKey = job === "beans-in" ? "beansKg" : "waterKg";
+  const keyForJob = first ? "firstWater" : job === "broth" ? "broth" : "beans";
+  const dose = adds.snapshot()[keyForJob].remainingDose;
   let approach = 0, seq = 0, last = "", stuck = 0, priorMass = 0, lifted = false, returned = false;
-  let receipt = adds.snapshot()[job === "broth" ? "broth" : "beans"];
+  let receipt = adds.snapshot()[keyForJob];
+  let handAwayFrames = 0, remainingWithHandAway: number | null = null;
   let unsupportedFrames = 0;
   let retainedAtLoss: number | null = null;
   let airborneAtLoss = 0, receivedAtLoss = 0;
@@ -101,7 +111,12 @@ async function transfer(
       y = -plan.stancePoint.z - reach * dy;
       if (walk.clear([x, y], [x, y])) break;
     }
-    const goal = { x, y, yaw: d.yaw }, aim = plan.target.clone(), key = plan.key + "/" + approach;
+    const withdraw = first && !covered && receipt.phase === "press" &&
+      receipt.remainingDose.waterKg < dose.waterKg - 0.009 && handAwayFrames < 18;
+    const goal = { x, y, yaw: d.yaw },
+      aim = plan.target.clone(),
+      key = plan.key + "/" + approach + (withdraw ? "/release-valve" : "");
+    if (withdraw) aim.addScaledVector(new Vector3(dx, 0, -dy), -0.12);
     if (approach < 2) {
       aim.y += 0.14;
       if (!approach) {
@@ -165,7 +180,19 @@ async function transfer(
     const support = (tool: string, holder: string, fixture: string) =>
       contacts.supportsPlacement(tool, holder, fixture);
     const report = adds.observe(b, a, f, dt, support)!;
-    expect(b.receiveSoupAddition(worker.id, report.received, report.spilled)).toBe(true);
+    expect(receipt.remainingDose.waterKg - report.remainingDose.waterKg).toBeLessThanOrEqual(
+      2.2 * 3.785411784 / 60 * dt + 1e-12,
+    );
+    if (withdraw && palm.distanceTo(aim) < 0.014) {
+      remainingWithHandAway ??= report.remainingDose.waterKg;
+      expect(report.remainingDose.waterKg).toBe(remainingWithHandAway);
+      expect(remainingWithHandAway).toBeGreaterThan(0.015);
+      expect(report.valveTravelM).toBe(0);
+      expect(report.flowKgS).toBe(0);
+      handAwayFrames++;
+    }
+    expect(b.receiveSoupAddition(worker.id, report.received, report.spilled, report.complete)).toBe(true);
+    if (first) expect(b.firstWater.complete).toBe(report.complete);
     receipt = report;
     for (const id of ["waterKg", "pasteKg", "seasoningKg", "beansKg"] as const) {
       const accounted = report.received[id] + report.spilled[id] + report.remainingDose[id] +
@@ -179,6 +206,7 @@ async function transfer(
     }
     if (seq === 1 && f.phase !== "working") {
       expect(moved).toBe(0);
+      expect(report.remainingDose).toEqual(dose);
       expect(adds.loadFor(worker.id)).toBeNull();
     }
     const load = adds.loadFor(worker.id);
@@ -254,6 +282,19 @@ async function transfer(
     return;
   }
   if (!receipt.complete) throw new Error(JSON.stringify({ job, preset, last, receipt, phases: [...phases] }));
+  if (first) {
+    expect(handAwayFrames).toBe(18);
+    expect(receipt.peakFlowKgS).toBeCloseTo(2.2 * 3.785411784 / 60, 10);
+    expect(receipt.flowKgS).toBe(0);
+    expect([...phases]).toEqual(["valve", "press", "unpress"]);
+    expect(receipt.received.waterKg).toBeCloseTo(recipe.firstWaterKg, 10);
+    expect(receipt.received.pasteKg + receipt.received.seasoningKg + receipt.received.beansKg).toBe(0);
+    expect(receipt.spilled.waterKg + receipt.airborne.waterKg + receipt.remainingDose.waterKg).toBe(0);
+    expect(b.soup.waterKg + b.soup.evaporatedKg - initialWater).toBeCloseTo(recipe.firstWaterKg, 9);
+    expect(b.soup.foodKg).toBe(initialFood);
+    expect(adds.snapshot().broth.remainingDose.waterKg).toBe(recipe.brothWaterKg);
+    return;
+  }
   expect(bearingTouches).toBeGreaterThan(0);
   expect(maximumWeightN).toBeCloseTo(
     9.80665 *
@@ -343,5 +384,34 @@ test(
 test(
   "losing the saddle mid-pour preserves the remaining source mass and lets airborne beans land",
   () => transfer("beans-in", "p95", "lost-rest"),
+  120_000,
+);
+test(
+  "the staffed pot filler closes when released, finishing the half cup and later 13 cups independently",
+  async () => {
+    const room: { props?: MealProps; batch?: KitchenMealService } = {};
+    await transfer("soup-water", "p50", undefined, room);
+    await transfer("broth", "p50", undefined, room);
+    const faucet = room.props?.soupAdditions;
+    if (!faucet) throw new Error("Both charges must use the equipped kitchen's same pot filler");
+    const both = faucet.snapshot();
+    expect(both.firstWater.received.waterKg + both.broth.received.waterKg).toBeCloseTo(
+      recipe.firstWaterKg + recipe.brothWaterKg,
+      9,
+    );
+    expect(both.firstWater.complete && both.broth.complete).toBe(true);
+    faucet.reset();
+    expect(faucet.snapshot().firstWater.remainingDose.waterKg).toBe(recipe.firstWaterKg);
+    expect(faucet.snapshot().broth.remainingDose.waterKg).toBe(recipe.brothWaterKg);
+    expect(faucet.snapshot().firstWater.received.waterKg + faucet.snapshot().broth.received.waterKg).toBe(0);
+    faucet.stockEmpty();
+    expect(faucet.snapshot().firstWater.flowKgS).toBe(0);
+    expect(faucet.root.getObjectByName("metered potable water")?.visible).toBe(false);
+  },
+  120_000,
+);
+test(
+  "the half cup striking a closed pot cannot start the vegetable simmer",
+  () => transfer("soup-water", "p95", "lid"),
   120_000,
 );

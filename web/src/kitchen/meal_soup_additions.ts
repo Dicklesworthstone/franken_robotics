@@ -39,6 +39,9 @@ export interface SoupAdditionReceipt {
   spilled: SoupIngredientMass;
   remainingDose: SoupIngredientMass;
   airborne: SoupIngredientMass;
+  valveTravelM: number;
+  flowKgS: number;
+  peakFlowKgS: number;
   peakGrossWeightN: number;
   peakGravityMomentNm: number;
   bearingContacts: number;
@@ -224,12 +227,14 @@ type Phase =
   | "park"
   | "clear"
   | "done";
-type Work = {
+type Operator = {
   worker: string;
-  preset?: StaffFrame["preset"];
   phase: Phase;
   last: number;
   worldTime: number;
+};
+type Work = Operator & {
+  preset?: StaffFrame["preset"];
   peakWeightN: number;
   peakMomentNm: number;
   bearingContacts: number;
@@ -265,6 +270,29 @@ type Vessel = {
   spilled: SoupIngredientMass;
   w?: Work;
 };
+type Inventory = Pick<Vessel, "received" | "spilled">;
+type WaterCharge = {
+  limit: number;
+  drawn: number;
+  parcels: Parcel[];
+  travelM: number;
+  flowKgS: number;
+  peakFlowKgS: number;
+};
+const waterCharge = (limit: number): WaterCharge => ({
+  limit,
+  drawn: 0,
+  parcels: [],
+  travelM: 0,
+  flowKgS: 0,
+  peakFlowKgS: 0,
+});
+const operator = (worker: string, phase: Phase): Operator => ({
+  worker,
+  phase,
+  last: -Infinity,
+  worldTime: -Infinity,
+});
 const jobOf = (a: MealAssignment): Cargo | null =>
   a.id === "broth" ? "base" : a.id === "beans-in" ? "beans" : null;
 const waterStep = (p: Phase) => p === "valve" || p === "press" || p === "unpress";
@@ -272,6 +300,7 @@ const held = (p: Phase) => !waterStep(p) && p !== "pickup" && p !== "clear" && p
 // T&S B-0592-LF20 commercial pot filler, flow-controlled to 2.2 US gal/min.
 // https://www.tsbrass.com/products/manual-faucets/pot-kettle-fillers/B-0592-LF20
 const tapKgPerSecond = 2.2 * 3.785411784 / 60;
+const valveStrokeM = 0.015;
 const tapId = "soup-addition-water-valve";
 
 export class SoupStockAdditions {
@@ -282,11 +311,12 @@ export class SoupStockAdditions {
   private readonly outlet: Vector3;
   private readonly button: Vector3;
   private readonly stream: Mesh;
-  private readonly water: Parcel[] = [];
+  private readonly first: Inventory & { w?: Operator } = { received: emptyMass(), spilled: emptyMass() };
+  private readonly firstCharge = waterCharge(recipe.firstWaterKg);
+  private readonly brothCharge = waterCharge(recipe.brothWaterKg);
   private readonly vessels: Record<Cargo, Vessel>;
   private bearingWorld?: SpatialContactWorld;
   private bearingRules: (() => void)[] = [];
-  private drawnWater = 0;
   private explicitEmpty = false;
   constructor(baseTray: Object3D, beanTray: Object3D, soupPot: Object3D, private readonly dock: MealDock) {
     this.pot = stockpotOpening(soupPot, "20qt");
@@ -477,13 +507,14 @@ export class SoupStockAdditions {
   detached(id: Cargo) {
     return this.vessels[id].can.parent !== this.vessels[id].tray;
   }
+  private valveTarget(p: Phase) {
+    const point = this.button.clone(), extension = p === "press" ? 0.018 : p === "unpress" ? -0.22 : 0;
+    point.addScaledVector(new Vector3(Math.cos(this.dock.yaw), 0, -Math.sin(this.dock.yaw)), extension);
+    return { point, key: tapId + "/" + p };
+  }
   private target(v: Vessel) {
     const w = v.w!, p = w.phase, hinge = w.hinge;
-    if (waterStep(p)) {
-      const point = this.button.clone(), extension = p === "press" ? 0.018 : p === "unpress" ? -0.22 : 0;
-      point.add(new Vector3(Math.cos(this.dock.yaw), 0, -Math.sin(this.dock.yaw)).multiplyScalar(extension));
-      return { point, key: tapId + "/" + p };
-    }
+    if (waterStep(p)) return this.valveTarget(p);
     const at = v.grip.clone().applyQuaternion(v.level).add(v.pin);
     const high = Math.max(w.parkGrip.y + 0.14, at.y + 0.11), point = w.parkGrip.clone();
     const base = v === this.vessels.base;
@@ -532,17 +563,35 @@ export class SoupStockAdditions {
   private angle(v: Vessel) {
     return gripRotation(v.w!.hinge!, v.can.localToWorld(v.grip.clone()));
   }
+  private stance(id: Cargo, preset?: StaffFrame["preset"]) {
+    const fwd = new Vector3(Math.cos(this.dock.yaw), 0, -Math.sin(this.dock.yaw));
+    const side = new Vector3(Math.sin(this.dock.yaw), 0, Math.cos(this.dock.yaw));
+    const shorterBeanReach = id === "beans" && preset === "p50";
+    return this.pot.mouth.clone().addScaledVector(fwd, shorterBeanReach ? -0.271 : -0.23)
+      .addScaledVector(side, id === "beans" ? (shorterBeanReach ? -0.687 : -0.675) : 0.39);
+  }
   plan(b: KitchenMealService, a: MealAssignment, preset?: StaffFrame["preset"]) {
+    if (this.explicitEmpty) return null;
+    if (a.id === "soup-water") {
+      const w = this.first.w ??= operator(a.worker, "valve");
+      if (w.worker !== a.worker || w.phase === "done") return null;
+      const { point, key } = this.valveTarget(w.phase);
+      return {
+        key: key + "/first",
+        target: point,
+        stancePoint: this.stance("base"),
+        gesture: "touch" as const,
+        held: false,
+        toolId: tapId,
+      };
+    }
     const id = jobOf(a);
-    if (!id || this.explicitEmpty || b.lots[id].holder || b.lots[id].at !== "soup") return null;
+    if (!id || b.lots[id].holder || b.lots[id].at !== "soup") return null;
     const v = this.vessels[id];
     if (!v.w) {
       v.w = {
-        worker: a.worker,
+        ...operator(a.worker, id === "base" ? "valve" : "pickup"),
         preset,
-        phase: id === "base" ? "valve" : "pickup",
-        last: -Infinity,
-        worldTime: -Infinity,
         peakWeightN: 0,
         peakMomentNm: 0,
         bearingContacts: 0,
@@ -559,15 +608,10 @@ export class SoupStockAdditions {
     if (w.phase === "pickup" && v.can.parent === v.tray) this.root.attach(v.can);
     if (preset) w.preset = preset;
     const { point, key } = this.target(v), valve = waterStep(w.phase);
-    const fwd = new Vector3(Math.cos(this.dock.yaw), 0, -Math.sin(this.dock.yaw));
-    const side = new Vector3(Math.sin(this.dock.yaw), 0, Math.cos(this.dock.yaw));
-    const shorterBeanReach = id === "beans" && w.preset === "p50";
-    const stancePoint = this.pot.mouth.clone().addScaledVector(fwd, shorterBeanReach ? -0.271 : -0.23)
-      .addScaledVector(side, id === "beans" ? (shorterBeanReach ? -0.687 : -0.675) : 0.39);
     return {
       key,
       target: point,
-      stancePoint,
+      stancePoint: this.stance(id, w.preset),
       gesture: "touch" as const,
       held: held(w.phase),
       toolId: valve ? tapId : v.id,
@@ -633,7 +677,7 @@ export class SoupStockAdditions {
     }
     return { kg, centre: v.can.localToWorld(moment.divideScalar(kg).sub(v.shellBearing)) };
   }
-  private record(cargo: Vessel, id: Ingredient, kg: number, enters: boolean) {
+  private record(cargo: Inventory, id: Ingredient, kg: number, enters: boolean) {
     const tally = enters ? cargo.received : cargo.spilled;
     tally[id] += kg;
   }
@@ -642,7 +686,7 @@ export class SoupStockAdditions {
     return Math.hypot(p.x - m.x, p.z - m.z) <= this.pot.apothem - clearance;
   }
   private flight(
-    v: Vessel,
+    v: Inventory,
     id: Ingredient,
     parcels: Parcel[],
     dt: number,
@@ -669,22 +713,25 @@ export class SoupStockAdditions {
     }
     parcels.length = keep;
   }
-  private fill(v: Vessel, pressed: number, dt: number, bulkSurfaceY: number) {
-    const kg = Math.min(Math.max(0, recipe.brothWaterKg - this.drawnWater), tapKgPerSecond * pressed * dt);
+  private fill(v: Inventory, meter: WaterCharge, pressed: number, dt: number, bulkSurfaceY: number) {
+    const kg = Math.min(Math.max(0, meter.limit - meter.drawn), tapKgPerSecond * pressed * dt);
+    meter.travelM = pressed * valveStrokeM;
+    meter.flowKgS = kg / dt;
+    meter.peakFlowKgS = Math.max(meter.peakFlowKgS, meter.flowKgS);
     if (kg > 0) {
-      this.drawnWater += kg;
+      meter.drawn += kg;
       // Mass continuity fixes nozzle exit speed. Gravity then accelerates the
       // stream over the physical drop from the 9 mm aerator to the stockpot.
-      this.water.push({
+      meter.parcels.push({
         p: this.outlet.clone(),
         v: new Vector3(0, -tapKgPerSecond * pressed / (1000 * Math.PI * 0.0045 ** 2), 0),
         kg,
       });
     }
-    this.flight(v, "waterKg", this.water, dt, 0.0045, bulkSurfaceY);
-    this.stream.visible = this.water.length > 0;
+    this.flight(v, "waterKg", meter.parcels, dt, 0.0045, bulkSurfaceY);
+    this.stream.visible = meter.parcels.length > 0;
     if (this.stream.visible) {
-      const tip = this.water[this.water.length - 1]!.p, last = this.water[0]!.p;
+      const tip = meter.parcels[meter.parcels.length - 1]!.p, last = meter.parcels[0]!.p;
       this.stream.position.copy(tip).lerp(last, 0.5);
       this.stream.scale.y = Math.max(0.002, tip.y - last.y);
     }
@@ -755,44 +802,54 @@ export class SoupStockAdditions {
     supports?: (tool: string, holder: string, fixture: string) => boolean,
   ): SoupAdditionReceipt | null {
     const id = jobOf(a);
-    if (!id || b.lots[id].at !== "soup" || b.lots[id].holder || !Number.isFinite(dt) || dt < 0 || dt > 0.25) {
+    const first = a.id === "soup-water";
+    if (
+      (!first && !id) || id && (b.lots[id].at !== "soup" || b.lots[id].holder) || !Number.isFinite(dt) ||
+      dt < 0 || dt > 0.25
+    ) {
       return null;
     }
-    const v = this.vessels[id], w = v.w;
-    if (!w || a.worker !== w.worker || w.worker !== f.staff_id) return null;
+    const v = id ? this.vessels[id] : undefined, active = first ? this.first.w : v?.w;
+    if (!active || a.worker !== active.worker || active.worker !== f.staff_id) return null;
     if (
-      dt === 0 || !Number.isFinite(f.time_s) || f.time_s < w.last || b.elapsedS < w.worldTime ||
-      f.time_s === w.last && b.elapsedS === w.worldTime || w.phase === "done"
+      this.explicitEmpty || dt === 0 || !Number.isFinite(f.time_s) || f.time_s < active.last ||
+      b.elapsedS < active.worldTime ||
+      f.time_s === active.last && b.elapsedS === active.worldTime || active.phase === "done"
     ) {
       return this.receipt(v);
     }
-    w.last = f.time_s;
-    w.worldTime = b.elapsedS;
+    active.last = f.time_s;
+    active.worldTime = b.elapsedS;
     const area = 20 * this.pot.apothem ** 2 * Math.tan(Math.PI / 20);
     const bulkSurfaceY = Math.min(
       this.pot.mouth.y,
       this.pot.fixtureFloor + 0.012 + b.soup.contentsKg / (1000 * area),
     );
-    const palm = localPoint(f.sockets.pinch_grip_R),
-      grip = v.can.localToWorld(v.grip.clone()),
-      at = this.target(v).point;
-    const arrived = at.distanceTo(palm) < 0.020, taken = palm.distanceTo(grip.clone().add(w.offset)) < 0.025;
-    if (waterStep(w.phase)) {
+    const palm = localPoint(f.sockets.pinch_grip_R);
+    if (waterStep(active.phase)) {
+      const meter = first ? this.firstCharge : this.brothCharge, inventory = v ?? this.first;
+      const arrived = this.valveTarget(active.phase).point.distanceTo(palm) < 0.020;
       const forward = new Vector3(Math.cos(this.dock.yaw), 0, -Math.sin(this.dock.yaw));
       const delta = palm.clone().sub(this.button),
         depth = delta.dot(forward),
         side = delta.addScaledVector(forward, -depth).length();
-      const pressure = f.phase === "working" && w.phase === "press" && side < 0.014
-        ? Math.max(0, Math.min(1, depth / 0.015))
+      const pressure = f.phase === "working" && active.phase === "press" && side < 0.014 && depth <= 0.024
+        ? Math.max(0, Math.min(1, depth / valveStrokeM))
         : 0;
-      this.fill(v, pressure, dt, bulkSurfaceY);
+      this.fill(inventory, meter, pressure, dt, bulkSurfaceY);
       if (f.phase === "working") {
-        if (w.phase === "valve" && arrived) w.phase = "press";
-        else if (w.phase === "press" && v.received.waterKg >= recipe.brothWaterKg - 1e-8) w.phase = "unpress";
-        else if (w.phase === "unpress" && arrived) w.phase = "pickup";
+        if (active.phase === "valve" && arrived) active.phase = "press";
+        else if (active.phase === "press" && inventory.received.waterKg >= meter.limit - 1e-8) {
+          active.phase = "unpress";
+        } else if (active.phase === "unpress" && arrived && meter.parcels.length === 0) {
+          active.phase = first ? "done" : "pickup";
+        }
       }
       return this.receipt(v);
     }
+    if (!v?.w) return this.receipt(v);
+    const w = v.w, grip = v.can.localToWorld(v.grip.clone()), at = this.target(v).point;
+    const arrived = at.distanceTo(palm) < 0.020, taken = palm.distanceTo(grip.clone().add(w.offset)) < 0.025;
     const pin = v.can.getWorldPosition(new Vector3()), rotation = v.can.getWorldQuaternion(new Quaternion());
     const pinGap = pin.distanceTo(v.pin);
     const contacts = w.hinge || w.phase === "seat"
@@ -926,46 +983,67 @@ export class SoupStockAdditions {
     }
     return this.receipt(v);
   }
-  private receipt(v: Vessel): SoupAdditionReceipt {
+  private receipt(v?: Vessel): SoupAdditionReceipt {
     const remainingDose = emptyMass(), airborne = emptyMass();
+    const meter = !v ? this.firstCharge : v === this.vessels.base ? this.brothCharge : undefined;
+    const inventory = v ?? this.first, w = v?.w, phase = (v ? v.w : this.first.w)?.phase;
     if (!this.explicitEmpty) {
-      if (v === this.vessels.base) {
-        remainingDose.waterKg = Math.max(0, recipe.brothWaterKg - this.drawnWater);
-        airborne.waterKg = this.water.reduce((kg, p) => kg + (p.crossedRim ? 0 : p.kg), 0);
+      if (meter) {
+        remainingDose.waterKg = Math.max(0, meter.limit - meter.drawn);
+        airborne.waterKg = meter.parcels.reduce((kg, p) => kg + (p.crossedRim ? 0 : p.kg), 0);
       }
-      for (const c of v.cups) {
+      for (const c of v?.cups ?? []) {
         remainingDose[c.id] = (c.count - c.released) * c.individualKg;
         airborne[c.id] = c.flying.reduce((kg, p) => kg + (p.crossedRim ? 0 : p.kg), 0);
       }
     }
     return {
-      received: { ...v.received },
-      spilled: { ...v.spilled },
+      received: { ...inventory.received },
+      spilled: { ...inventory.spilled },
       remainingDose,
       airborne,
-      peakGrossWeightN: v.w?.peakWeightN ?? 0,
-      peakGravityMomentNm: v.w?.peakMomentNm ?? 0,
-      bearingContacts: v.w?.bearingContacts ?? 0,
-      peakLinerCompressionM: v.w?.peakCompressionM ?? 0,
-      peakStaticBearingVerticalN: v.w?.peakBearingN ?? 0,
-      peakStaticGripTangentialN: v.w?.peakGripN ?? 0,
-      complete: this.explicitEmpty || v.w?.phase === "done",
-      phase: this.explicitEmpty ? "stocked" : v.w?.phase ?? "waiting",
+      valveTravelM: meter?.travelM ?? 0,
+      flowKgS: meter?.flowKgS ?? 0,
+      peakFlowKgS: meter?.peakFlowKgS ?? 0,
+      peakGrossWeightN: w?.peakWeightN ?? 0,
+      peakGravityMomentNm: w?.peakMomentNm ?? 0,
+      bearingContacts: w?.bearingContacts ?? 0,
+      peakLinerCompressionM: w?.peakCompressionM ?? 0,
+      peakStaticBearingVerticalN: w?.peakBearingN ?? 0,
+      peakStaticGripTangentialN: w?.peakGripN ?? 0,
+      complete: this.explicitEmpty || phase === "done",
+      phase: this.explicitEmpty ? "stocked" : phase ?? "waiting",
     };
   }
   snapshot() {
-    return { broth: this.receipt(this.vessels.base), beans: this.receipt(this.vessels.beans) };
+    return {
+      firstWater: this.receipt(),
+      broth: this.receipt(this.vessels.base),
+      beans: this.receipt(this.vessels.beans),
+    };
   }
   stockEmpty() {
     if (this.explicitEmpty) return;
     this.explicitEmpty = true;
     this.stream.visible = false;
+    for (const meter of [this.firstCharge, this.brothCharge]) {
+      meter.travelM = 0;
+      meter.flowKgS = 0;
+    }
     for (const v of Object.values(this.vessels)) for (const c of v.cups) c.food.count = c.travel.count = 0;
   }
   reset() {
-    this.drawnWater = 0;
+    this.first.w = undefined;
+    this.first.received = emptyMass();
+    this.first.spilled = emptyMass();
+    for (const meter of [this.firstCharge, this.brothCharge]) {
+      meter.drawn = 0;
+      meter.travelM = 0;
+      meter.flowKgS = 0;
+      meter.peakFlowKgS = 0;
+      meter.parcels.length = 0;
+    }
     this.explicitEmpty = false;
-    this.water.length = 0;
     this.stream.visible = false;
     for (const v of Object.values(this.vessels)) {
       v.w = undefined;

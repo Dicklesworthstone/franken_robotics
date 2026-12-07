@@ -50,13 +50,21 @@ test("Optimus reaches with either hand, maintains coupled fingers, and opposes r
       const centres = [finger,thumb].map(f => f.node.localToWorld(new Vector3(...f.link.parts.find(p => p.m === "knit")!.p)));
       const rays = [centres[1]!.clone().sub(centres[0]!).normalize(), centres[0]!.clone().sub(centres[1]!).normalize()];
       const faces = [finger,thumb].map((f,i) => {
-        const radii = f.link.parts.find(p => p.m === "knit")!.d;
-        const local = rays[i]!.clone().applyQuaternion(f.node.getWorldQuaternion(new Quaternion()).invert());
-        const radius = 1 / local.divide(new Vector3(...radii)).length();
-        return centres[i]!.clone().addScaledVector(rays[i]!, radius);
+        const pad = f.link.parts.find(p => p.m === "knit")!;
+        const vertices = solid(pad.s, pad.d).getAttribute("position");
+        const localNormal = rays[i]!.clone().applyQuaternion(f.node.getWorldQuaternion(new Quaternion()).invert());
+        const vertex = new Vector3(), farthest = new Vector3();
+        let support = -Infinity;
+        for (let j = 0; j < vertices.count; j++) {
+          const projection = vertex.fromBufferAttribute(vertices, j).dot(localNormal);
+          if (projection > support) { support = projection; farthest.copy(vertex); }
+        }
+        return f.node.localToWorld(farthest.add(new Vector3(...pad.p)));
       });
-      expect(Math.abs(faces[0]!.distanceTo(faces[1]!) - width)).toBeLessThan(0.003);
-      expect(position.distanceTo(faces[0]!.lerp(faces[1]!, 0.5))).toBeLessThan(1e-9);
+      const measuredGap = faces[1]!.clone().sub(faces[0]!).dot(rays[0]!);
+      expect(Math.abs(measuredGap - width)).toBeLessThan(0.003);
+      // The analytic tangent point can fall between vertices of the rendered 48 × 32 fingertip mesh.
+      expect(position.distanceTo(faces[0]!.lerp(faces[1]!, 0.5))).toBeLessThan(0.00065);
       const mcp = posed(side + ".hand.index.mcp").node.rotation.x;
       expect(finger.node.rotation.x).toBeCloseTo(1.15 * mcp, 9);
       for (const [i,row] of vis.posed.entries()) expect(row.node.position.distanceTo(origins[i]!)).toBe(0);

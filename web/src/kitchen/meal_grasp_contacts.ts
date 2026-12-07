@@ -155,7 +155,7 @@ export class GraspContacts {
     if (kind === "g1") return { kind, side, selectors: pad(links.get(side + ".hand"), "rubber"), legacy };
     if (kind === "optimus") {
       const digits = [...links.values()].filter((l) => l.name.startsWith(side + ".hand."))
-        .map((l): PairSelector => ({ agent: worker, link: l.name }));
+        .flatMap((l) => pad(l, "knit"));
       return { kind, side, selectors: [...digits, ...pad(links.get(side + ".wrist.yaw"), "knit")], legacy };
     }
     return { kind, selectors: [], legacy };

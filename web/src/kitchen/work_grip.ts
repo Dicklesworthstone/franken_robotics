@@ -23,7 +23,8 @@ const rotation = new Quaternion();
 const reachFrame = new Quaternion().setFromAxisAngle(axes.z, -Math.PI / 2);
 const origin = new Vector3(), end = new Vector3(), aim = new Vector3(), toEnd = new Vector3();
 const direction = new Vector3(), axis = new Vector3(), cross = new Vector3();
-const leftPad = new Vector3(), rightPad = new Vector3(), localRay = new Vector3(), centre = new Vector3();
+const leftPad = new Vector3(), rightPad = new Vector3(), centre = new Vector3();
+const indexOffset = new Vector3(), thumbOffset = new Vector3();
 const closing = new Vector3();
 
 function driving(p: Posed, low: number, high: number, speed: number): Drive {
@@ -70,9 +71,15 @@ interface Contact {
   shape: (openingM: number) => number[];
 }
 
-function padRadius(posed: Posed, pad: Part, worldRay: Vector3) {
-  localRay.copy(worldRay).applyQuaternion(posed.node.getWorldQuaternion(rotation).invert());
-  return 1 / Math.hypot(localRay.x/pad.d[0], localRay.y/pad.d[1], localRay.z/pad.d[2]);
+/** Farthest point of the ellipsoidal fingertip in a contact plane's normal direction, relative to its centre. */
+function padSupport(posed: Posed, pad: Part, normal: Vector3, offset: Vector3) {
+  offset.copy(normal).applyQuaternion(posed.node.getWorldQuaternion(rotation).invert());
+  const [x, y, z] = pad.d;
+  const distance = Math.hypot(x * offset.x, y * offset.y, z * offset.z);
+  if (distance === 0) return 0;
+  offset.set(x * x * offset.x, y * y * offset.y, z * z * offset.z)
+    .divideScalar(distance).applyQuaternion(rotation.invert());
+  return distance;
 }
 
 function optimusPinch(nodes: Map<string, Posed>, side: Side): Contact {
@@ -92,8 +99,9 @@ function optimusPinch(nodes: Map<string, Posed>, side: Side): Contact {
     direction.subVectors(rightPad, leftPad);
     const length = direction.length();
     direction.divideScalar(length || 1);
-    const ri = padRadius(index, indexPad, direction), rt = padRadius(thumb, thumbPad, direction);
-    out.copy(leftPad).addScaledVector(direction, (length + ri - rt) / 2);
+    const ri = padSupport(index, indexPad, direction, indexOffset);
+    const rt = padSupport(thumb, thumbPad, direction, thumbOffset);
+    out.copy(leftPad).add(indexOffset).add(rightPad).sub(thumbOffset).multiplyScalar(0.5);
     if (quat) wrist.getWorldQuaternion(quat).multiply(reachFrame);
     return Math.max(0, length - ri - rt);
   };

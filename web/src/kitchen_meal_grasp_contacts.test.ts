@@ -37,6 +37,33 @@ tray.updateMatrixWorld(true);
 const anchor = tray.getObjectByName("meal_grip")!.getWorldPosition(new Vector3());
 const STEP_S = 1 / 30;
 
+test("only the five tactile fingertips and palm lining can deform on the active Optimus hand", () => {
+  const controller = new CommissaryFleetController(), id = controller.robots[0]!.id;
+  controller.setRobotArchetype(id, "optimus");
+  const robot = controller.snapshot().robots.find(r => r.id === id)!;
+  const cad = new KitchenCadFleet();
+  cad.sync([robot], id, null, false);
+  const visual = cad.visuals.get(id)!;
+  const grasp = new GraspContacts(new SpatialContactWorld());
+  for (const side of ["right", "left"] as const) {
+    cad.setWorkTarget(id, null);
+    const shoulder = visual.posed.find(({link}) => link.name === side + ".shoulder.pitch")!;
+    const target = shoulder.node.getWorldPosition(new Vector3())
+      .add(new Vector3(0.30, -0.16, side === "right" ? 0.06 : -0.06).applyQuaternion(visual.container.quaternion));
+    for (let i = 0; i < 65 && !cad.setWorkTarget(id, target, 0.024, 0.04); i++) cad.sync([robot], id, null, false);
+    expect(cad.workContactReached(id, target, 0.024)).toBe(true);
+    const hand = grasp.hand(id, cad);
+    expect(hand.side).toBe(side);
+    expect(hand.selectors.map(s => s.link).sort()).toEqual([
+      "hand.index.pip", "hand.little.pip", "hand.middle.pip", "hand.ring.pip", "hand.thumb.ip", "wrist.yaw",
+    ].map(name => side + "." + name));
+    for (const selector of hand.selectors) {
+      // CAD solids 0 and 1 of each distal digit are the rigid pin and phalanx shell.
+      expect(selector.shape).toEqual(selector.link === side + ".wrist.yaw" ? [1] : [2]);
+    }
+  }
+});
+
 /**
  * The real quad-arm (CAD links, work_grip jaw and analytic arm) beside the real base tray, its grip anchor placed at
  * the grip point the service used: 0.836 m ahead of and 0.566 m above the robot's model root. Contacts and grasp

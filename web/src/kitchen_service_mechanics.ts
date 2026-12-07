@@ -108,12 +108,42 @@ const produce = props.cargo.get("produce")!;
 const produceOrigin = produce.getWorldPosition(new Vector3()), trayPosition = new Vector3(), trayRotation = new Quaternion();
 const produceTrip = { carrier: "", opposedAtPickup: false, heldTicks: 0, maxTiltRad: 0, travelM: 0 };
 const checkTrayRelease = values.opening === "storage" && (values.job === "load-veg" || values.complete);
+const trips = (["pasta", "soup"] as const)
+  .filter((food) => values.opening === "storage" && (values.job === food + "-pass" || values.complete))
+  .map((food) => ({
+    food,
+    pan: food === "soup" ? "soup-pan" as const : "pasta-pan" as const,
+    first: undefined as Vector3 | undefined,
+    carrier: "",
+    heldTicks: 0,
+    travelM: 0,
+    maxTiltRad: 0,
+    loadedKg: 0,
+    support: undefined as { node?: string; normalZ: number; gapM: number } | undefined,
+  }));
+const deliveredAt = "fx_" + stations.pass.fixture.replaceAll("-", "_");
+const carriedPosition = new Vector3();
 let trayStance: { x: number; y: number } | undefined;
 let trayReleaseM: number | undefined;
 for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
   cell.beforeStep(dt, packet);
   packet = controller.step(dt, input);
   cell.afterStep(packet);
+  for (const trip of trips) {
+    if (trip.support) continue;
+    for (const actor of contacts.last?.agents.values() ?? []) {
+      const pose = actor.carried[trip.pan];
+      if (!pose) continue;
+      const [x, y, z] = pose.p;
+      carriedPosition.set(x, y, z);
+      trip.first ??= carriedPosition.clone();
+      trip.carrier = actor.id;
+      trip.heldTicks++;
+      trip.travelM = Math.max(trip.travelM, trip.first.distanceTo(carriedPosition));
+      const vertical = 1 - 2 * (pose.q[0] ** 2 + pose.q[1] ** 2);
+      trip.maxTiltRad = Math.max(trip.maxTiltRad, Math.acos(Math.min(1, Math.max(-1, vertical))));
+    }
+  }
   if (checkProduce && !witness.completed.includes("produce") && contacts.cargoMotion("produce")) {
     const holder = packet.robots.find(r => r.archetype_id === "optimus" && contacts.last?.agents.get(r.id)?.carried.produce);
     if (holder) {
@@ -129,6 +159,14 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
   if (tick % 30 === 0) {
     cell.advanceCooking();
     witness = cell.snapshot()!;
+    for (const trip of trips) {
+      if (!trip.heldTicks || trip.support) continue;
+      const lot = witness.lots[trip.pan];
+      if (lot.holder === trip.carrier) trip.loadedKg = Math.max(trip.loadedKg, lot.kg);
+      if (lot.holder || lot.at !== "pass") continue;
+      const support = contacts.world.restingSupport(trip.pan, null, deliveredAt, 0.002, 0.88);
+      if (support) trip.support = { node: support.b.node, normalZ: support.normal[2], gapM: support.gap_m };
+    }
     if (checkTrayRelease && trayReleaseM === undefined) {
       const cook = witness.history.find(job => job.id === "load-veg")?.worker;
       const root = witness.people.find(p => p.id === cook)?.root;
@@ -223,6 +261,7 @@ console.log(
     carrotCuts: final.carrotCuts,
     vegetableTransfer: final.vegetableTransfer,
     trayReleaseM,
+    hotPanTrips: trips.map(({ first: _first, ...trip }) => trip),
     pastaTransfer: final.pastaTransfer,
     pastaDrain: final.pastaDrain,
     soupTransfer: final.soupTransfer,
@@ -234,6 +273,13 @@ console.log(
 assert.equal(packet.engine_backend, "rust-wasm-delassus-frob-lie");
 assert(final.contactStats && final.contactStats.staticSolids > 1000);
 if (values.job) assert(witnessed, "No witnessed completion of " + values.job);
+for (const trip of trips) {
+  assert(final.history.some(job => job.id === trip.food + "-pass" && job.worker === trip.carrier));
+  assert(trip.heldTicks > 30 && trip.travelM > 8, trip.pan + " must cross the room in its carrier's grip");
+  assert(trip.loadedKg > 0 && trip.maxTiltRad < 8 * Math.PI / 180, trip.pan + " must travel loaded and upright");
+  assert(trip.support && trip.support.normalZ > 0.88 && Math.abs(trip.support.gapM) <= 0.002,
+    trip.pan + " must be released onto the assigned steel worktop");
+}
 if (checkProduce) {
   const audit = final.graspContacts.find(a => a.worker === produceTrip.carrier && a.prop === "produce");
   assert(audit?.enforced && !audit.overlapTicks.forbidden && !audit.overlapTicks["past-give"], "The produce carrier crossed a rigid finger or exceeded pad give");

@@ -115,7 +115,7 @@ function shapesAt(root:Object3D,point:Vector3){
 export class MealProps {
   readonly root=new Group();
   readonly cargo=new Map<CargoId,Object3D>();
-  private readonly sideCarrySizes=new Map<CargoId,[number,number,number]>();
+  private readonly carrySizes=new Map<CargoId,[number,number,number]>();
   readonly tools:MealToolsWork;
   readonly vegetablePour:VegetablePour;
   readonly pastaPour:PastaStockPour;
@@ -183,10 +183,10 @@ export class MealProps {
     for(const id of ["broccoli-stock","side-lemons","side-dressing","side-pan"] as const)this.cargo.set(id,broccoliCargoMesh(id));
     fitSideCookBail(this.cargo.get("side-lemons")!,"caddy");
     this.broccoliFinish=new BroccoliFinish(this.cargo.get("broccoli-stock")!,this.cargo.get("side-dressing")!,stations.combi,this.cargo.get("side-pan")!);
-    for(const id of ["broccoli-stock","side-lemons","side-dressing","side-pan"] as const){
+    for(const id of ["broccoli-stock","side-lemons","side-dressing","side-pan","pasta-pan","soup-pan"] as const){
       // Each vessel is still unposed here. Its handles, food and shell are assembled in local metres.
       const size=new Box3().setFromObject(this.cargo.get(id)!,true).getSize(new Vector3());
-      this.sideCarrySizes.set(id,[size.z,size.x,size.y]);
+      this.carrySizes.set(id,[size.z,size.x,size.y]);
     }
     this.root.add(this.broccoliFinish.root);
     for(const [id,group] of this.cargo){group.name="Meal cargo "+id;this.root.add(group);}
@@ -599,7 +599,7 @@ export class MealProps {
       const packaging=id==="dry-pasta"?this.pastaPour.bottleTareKg+(this.pastaPour.detached?0:this.pastaPour.cartonTareKg):0;
       const centre=mesh.localToWorld(new Vector3(0,id.endsWith("pan")?0.054:0.045,0));
       const kg=id==="produce"?this.vegetablePour.carriedKg(batch.lots[id].kg):batch.lots[id].kg;
-      return {kg:kg+tare+packaging,centre,size_m:this.sideCarrySizes.get(id)};
+      return {kg:kg+tare+packaging,centre,size_m:this.carrySizes.get(id)};
     }
     return null;
   }

@@ -611,7 +611,8 @@ export class MealWorkcell {
         if (vis) this.carryLocal.set(id, vis.container.worldToLocal(this.at.clone()));
         // Plan for the far corner of extended pans, trays and the quadruped arm through turns.
         const extended = worker.role === "arm-dog" || assignment.id === "load-veg" ||
-          cargo === "broccoli-stock" || cargo === "side-dressing" || cargo === "side-pan";
+          cargo === "broccoli-stock" || cargo === "side-dressing" || cargo === "side-pan" ||
+          cargo === "pasta-pan" || cargo === "soup-pan";
         const load = extended && cargo ? this.props.cargo.get(cargo) : undefined;
         if (load) {
           if (worker.role === "cook" && assignment.id === "load-veg") {
@@ -670,11 +671,14 @@ export class MealWorkcell {
         this.claimedTarget.delete(id);
         this.ready.delete(id);
         if (worker.role === "cook") {
-          // The freezer jamb leaves no room to swing the GN pan into a new grip
-          // until the cook has backed through the door with the accepted handle.
+          // Keep the accepted handle until the pan clears the freezer jamb or
+          // neighbouring range vessels. Regrasping here can sweep the loaded tray sideways.
+          const physical = this.props.loadFor(this.batch!, id);
+          const mass = physical?.kg ?? lot.kg + 0.28;
           const keepPinch = (motion.source === "sink" || motion.source === "board" ||
-            (motion.source === "freezer" && cargo === "broccoli-stock")) &&
-            lot.kg + 0.28 < HEAVY_DUAL_HAND_THRESHOLD_KG;
+            (motion.source === "freezer" && cargo === "broccoli-stock") ||
+            (motion.source === "pasta" && cargo === "pasta-pan")) &&
+            mass < HEAVY_DUAL_HAND_THRESHOLD_KG;
           this.crew.dispatch({
             staff_id: id,
             seq: ++this.commandSeq,
@@ -683,7 +687,8 @@ export class MealWorkcell {
             activity: "carry",
             carry_hand: keepPinch ? "right" : "both",
             keep_grip: keepPinch || cargo === "soup-pan",
-            load: { id: cargo!, mass_kg: lot.kg + 0.28, size_m: [0.30, 0.22, 0.10] },
+            load: this.measuredStaffLoad(id, cargo!) ??
+              { id: cargo!, mass_kg: mass, size_m: [0.30, 0.22, 0.10] },
           });
         } else {this.options.controller.setTaskPath(id, [[x, y, 0]], "Clear the shelf", {
             yaw: motion.yaw,
@@ -771,9 +776,12 @@ export class MealWorkcell {
     }
     if (!this.palm(worker.id, this.at)) return true;
     if (!release.target) {
-      if (worker.role === "cook" && release.job === "drain") {
-        // The emptied oil bottle and carton stay on their supports.
-        // Back clear with the accepted wrist pose before turning across the next range.
+      if (
+        worker.role === "cook" &&
+        (release.job === "drain" || release.job === "probe")
+      ) {
+        // The vessels stay on their supports. Hold the accepted wrists above the
+        // rim and back away before starting a gait that swings the arms down.
         const exit: FloorPoint = [
           release.stance[0] - 0.38 * Math.cos(release.yaw),
           release.stance[1] - 0.38 * Math.sin(release.yaw),
@@ -788,7 +796,7 @@ export class MealWorkcell {
             goal: { x: exit[0], y: exit[1], yaw: release.yaw },
             walk_facing_rad: release.yaw,
             activity: "carry",
-            carry_hand: "right",
+            carry_hand: release.job === "probe" ? "both" : "right",
             keep_grip: true,
           });
           return true;
@@ -1141,6 +1149,11 @@ export class MealWorkcell {
       const cargo = assignment && b.cargo(assignment.id);
       const loaded = cargo && b.lots[cargo].holder === worker.id;
       if (worker.role === "cook") {
+        const hotel = loaded && (cargo === "soup-pan" || cargo === "pasta-pan")
+          ? this.measuredStaffLoad(worker.id, cargo) : undefined;
+        const heldKg = loaded ? hotel?.mass_kg ?? b.lots[cargo].kg + 0.25 : undefined;
+        const oneHand = cargo !== "soup-pan" &&
+          (heldKg === undefined ? Boolean(tool?.held) : heldKg < HEAVY_DUAL_HAND_THRESHOLD_KG);
         this.crew.dispatch({
           staff_id: worker.id,
           seq: ++this.commandSeq,
@@ -1148,12 +1161,11 @@ export class MealWorkcell {
           via: decision.via.map(([x, y]) => ({ x, y })),
           walk_facing_rad: decision.facing,
           activity: loaded || tool?.held ? "carry" : "walk",
-          carry_hand: tool?.held || (loaded && b.lots[cargo].kg + 0.25 < HEAVY_DUAL_HAND_THRESHOLD_KG)
-            ? "right"
-            : "both",
-          load: loaded
+          carry_hand: oneHand ? "right" : "both",
+          keep_grip: Boolean(hotel),
+          load: hotel ?? (loaded
             ? { id: cargo, mass_kg: b.lots[cargo].kg + 0.25, size_m: [0.30, 0.22, 0.10] }
-            : undefined,
+            : undefined),
         });
       } else {
         const heading = decision.facing ?? ctrl.robots.find((r) => r.id === worker.id)!.yaw_rad;
@@ -1311,12 +1323,16 @@ export class MealWorkcell {
         }
         stage.leftApproach = left;
       }
-      const measuredLoad = left && tool?.held
+      const measuredLoad = holding && (cargo === "soup-pan" || cargo === "pasta-pan")
+        ? this.measuredStaffLoad(worker.id, cargo)
+        : left && tool?.held
         ? this.measuredStaffLoad(worker.id, tool.toolId)
         : ovenCargo && holding && !placing && approachFacing !== undefined
         ? this.measuredStaffLoad(worker.id, ovenCargo)
         : undefined;
       const keepWorkingGrip = Boolean(tool && "preserveGripDuringWalk" in tool && tool.preserveGripDuringWalk);
+      const needsBothHands = Boolean(left) || (holding && cargo === "soup-pan") ||
+        (measuredLoad?.mass_kg ?? 0) >= HEAVY_DUAL_HAND_THRESHOLD_KG;
       this.crew.dispatch({
         staff_id: worker.id,
         seq: ++this.commandSeq,
@@ -1330,7 +1346,7 @@ export class MealWorkcell {
           : assignment
           ? "prep"
           : "walk",
-        carry_hand: left
+        carry_hand: needsBothHands
           ? "both"
           : tool?.held || (holding && (assignment?.station === "soup" || assignment?.station === "pasta" ||
               assignment?.station === "board" ||
@@ -1900,6 +1916,8 @@ export class MealWorkcell {
           ? "pasta-filler"
           : a.id === "drain"
           ? "pasta-oil-bottle"
+          : a.id === "probe" && scoop && scoop.tippedKg > 0
+          ? "stockpot-soup"
           : a.id === "board-setup"
           ? "board-brush"
           : a.id === "knife"
@@ -1914,6 +1932,7 @@ export class MealWorkcell {
             job: a.id,
             station: a.station,
             object: item,
+            unheld: a.id === "probe",
             stance: [f.root.x, f.root.y],
             yaw: f.root.yaw,
           });

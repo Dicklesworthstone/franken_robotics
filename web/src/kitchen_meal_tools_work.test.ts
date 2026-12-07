@@ -317,6 +317,28 @@ test("the raw soup transfer asks for both original GN flanges and lifts its stoc
   expect(seat.leftTarget.distanceTo(seat.target)).toBeCloseTo(0.309,7);
 });
 
+test("both loaded range pans use the complete CAD footprint and the food plus pan tare", async () => {
+  const cookware = await props();
+  const { b } = atJob("pasta-pass");
+  for (const id of ["pasta-pan", "soup-pan"] as const) {
+    const lot = b.lots[id], hotel = cookware.cargo.get(id)!;
+    lot.holder = "working-cook";
+    const load = cookware.loadFor(b, lot.holder);
+    expect(load?.kg).toBeCloseTo(lot.kg + 0.82, 10);
+    const unposed = hotel.clone(true);
+    unposed.position.set(0, 0, 0);
+    unposed.quaternion.identity();
+    unposed.updateMatrixWorld(true);
+    const size = new Box3().setFromObject(unposed, true).getSize(new Vector3());
+    expect(load?.size_m).toEqual([size.z, size.x, size.y]);
+    expect(size.x).toBeGreaterThan(0.325);
+    expect(size.z).toBeGreaterThanOrEqual(0.2649);
+    expect(load?.centre.distanceTo(hotel.localToWorld(new Vector3(0, 0.054, 0)))).toBeLessThan(1e-7);
+    lot.holder = null;
+    expect(cookware.loadFor(b, "working-cook")).toBeNull();
+  }
+});
+
 test("a tray that rests on steel may settle in yaw; its actual height, tilt or an 81-mm sideways miss can still refuse deposition",async()=>{
   const {b,a}=atJob("produce"),p=await props();p.update(b);
   const assignment:MealAssignment={...a,phase:"deliver",station:"sink"};

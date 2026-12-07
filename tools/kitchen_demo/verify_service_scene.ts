@@ -79,7 +79,7 @@ try {
     await page.addInitScript(() => {
       let connected: WebSocket | undefined, blocked = false;
       // Close Chrome's actual model socket. Images and predictions still use the native network implementation.
-      window.WebSocket = new Proxy(WebSocket, {
+      globalThis.WebSocket = new Proxy(WebSocket, {
         construct(WebSocketClass, args: [url: string | URL, protocols?: string | string[]]) {
           const socket = new WebSocketClass(...args);
           if (new URL(socket.url).pathname === "/ws") {
@@ -357,6 +357,58 @@ try {
   if (values.job) assert(final.meal.completed.includes(values.job), "Did not complete " + values.job);
   if (values.job === "knife" || values.complete && values.opening === "storage") {
     assert(final.meal.carrotCuts.strokes > 0 && final.meal.carrotCuts.fractureWorkJ > 0);
+  }
+  if (values.job === "load-veg" || values.complete && values.opening === "storage") {
+    const transfer = final.meal.vegetableTransfer;
+    assert(transfer?.complete && transfer.receivedKg > 0 && transfer.remainingKg < 1e-9);
+    assert(transfer.spilledTotalKg < 1e-9 && transfer.airborneKg < 1e-9);
+  }
+  if (values.job === "soup-water" || values.complete && values.opening === "storage") {
+    const first = final.meal.soupAdditions.firstWater;
+    assert(
+      first.complete && Math.abs(first.received.waterKg - 0.11829411825) < 1e-8 &&
+        Object.values(first.spilled).every((kg) => kg === 0),
+      "First half cup at the kettle",
+    );
+  }
+  if (values.job === "pasta-in" || values.complete && values.opening === "storage") {
+    const carton = final.meal.pastaTransfer;
+    assert(
+      carton.complete && carton.receivedKg > 0 && carton.onCartonKg < 1e-9 &&
+        carton.airborneKg < 1e-9 && carton.spilledTotalKg < 1e-9,
+    );
+  }
+  if (values.job === "drain" || values.complete && values.opening === "storage") {
+    const drain = final.meal.pastaDrain;
+    assert(
+      drain.complete && drain.runoffKg > 0 && drain.pastaInPanKg > 0 && drain.oilInPanKg > 0 &&
+        drain.spilledKg === 0 && drain.basketFoodKg < 1e-8,
+    );
+  }
+  if (values.job === "probe" || values.complete && values.opening === "storage") {
+    const soup = final.meal.soupTransfer;
+    assert(
+      soup.complete && soup.probeC >= (165 - 32) * 5 / 9 && soup.depositedKg > 0 &&
+        soup.spilledKg === 0 && soup.carriedKg + soup.airborneKg < 1e-8,
+    );
+  }
+  for (const job of ["broth", "beans-in"]) {
+    if (values.job !== job && !(values.complete && values.opening === "storage")) continue;
+    const r = final.meal.soupAdditions[job === "broth" ? "broth" : "beans"];
+    assert(r.complete && Object.values(r.spilled).every((kg) => kg === 0));
+    assert(
+      job === "broth"
+        ? r.received.waterKg > 0 && r.received.pasteKg > 0 && r.received.seasoningKg > 0
+        : r.received.beansKg > 0,
+    );
+  }
+  if (values.job === "broccoli-finish" || values.complete && values.opening === "storage") {
+    const d = final.meal.broccoliFinish;
+    assert(
+      d.complete && d.drainedKg > 0 && d.juiceIntoPanKg > 0 && d.margarineIntoPanKg > 0 &&
+        d.juiceAirborneKg + d.margarineAirborneKg + d.juiceSpilledKg + d.margarineSpilledKg < 1e-8 &&
+        d.rocks > 0,
+    );
   }
   assert(poured(final.meal) >= pours, "The requested number of physical pours did not occur");
   if (values.complete) {

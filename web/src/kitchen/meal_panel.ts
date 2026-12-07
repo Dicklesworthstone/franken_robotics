@@ -6,6 +6,7 @@ import {
   type Station,
 } from "./meal_service";
 import type { GraspOverlap } from "./meal_grasp_contacts";
+import type { SoupAdditionReceipt } from "./meal_soup_additions";
 
 const elapsed = (s: number) => `${Math.floor(s / 60)}m ${Math.floor(s % 60).toString().padStart(2, "0")}s`;
 export class ServicePanel {
@@ -24,6 +25,7 @@ export class ServicePanel {
     advanceHeat: () => void,
     showPass: () => void,
     showStation: (station: Station) => void,
+    private readonly readFiller: () => SoupAdditionReceipt,
   ) {
     this.start.disabled = false;
     this.start.onclick = () =>
@@ -106,8 +108,19 @@ export class ServicePanel {
     if (batch.soupProbeC !== null) {
       metric("Immersed soup probe", `${batch.soupProbeC.toFixed(1)} °C`);
     }
-    if (batch.startAt === "storage" && batch.firstWater.receivedKg > 0 && !batch.completed.has("load-veg")) {
+    if (
+      batch.startAt === "storage" && !batch.completed.has("load-veg") &&
+      (batch.firstWater.receivedKg > 0 || [...batch.assignments.values()].some((a) => a.id === "soup-water"))
+    ) {
+      const filler = this.readFiller();
+      metric(
+        "Pot-filler valve",
+        `${(filler.valveTravelM * 1000).toFixed(2)} mm · ${(filler.flowKgS * 1000).toFixed(1)} g/s`,
+      );
       metric("First water in kettle", `${(batch.firstWater.receivedKg * 1000).toFixed(1)} g`);
+      if (batch.firstWater.spilledKg > 0) {
+        metric("Spilled water", `${(batch.firstWater.spilledKg * 1000).toFixed(1)} g`);
+      }
     }
     if (
       batch.startAt === "storage" &&

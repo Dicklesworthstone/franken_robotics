@@ -59,6 +59,8 @@ test("the combi controls sit on the oven and its handle follows the opening door
     expect(ray.intersectObject(equipment, true)).toHaveLength(0);
   }
   const movers = createKitchenMovers(room, manifest);
+  const contacts = new ServiceContacts(room, movers, equipment, manifest.fixtures);
+  expect(contacts.applianceHeat()).toEqual({ steamOn: true, holdingOn: true });
   const oven = room.getObjectByName("fx_combi_rollin_1")!;
   const door = oven.getObjectByName("fx_combi_rollin_1_cavity_door")!;
   const screen = oven.children.find((n) => n instanceof Mesh && n.material.name === "digital_led_green");
@@ -68,9 +70,12 @@ test("the combi controls sit on the oven and its handle follows the opening door
   const center = (node: typeof door) => new Box3().setFromObject(node, true).getCenter(new Vector3());
   const fixed = center(screen!), closed = center(latch!);
   movers.updateHazards(null, 1, ["combi_door"]);
+  expect(contacts.applianceHeat()).toEqual({ steamOn: false, holdingOn: true });
   room.updateMatrixWorld(true);
   expect(center(screen!).distanceTo(fixed)).toBeLessThan(1e-6);
   expect(center(latch!).distanceTo(closed)).toBeGreaterThan(0.5);
+  movers.updateHazards(null, 2, ["warmer_door"]);
+  expect(contacts.applianceHeat()).toEqual({ steamOn: true, holdingOn: false });
 });
 
 test("the actual cam door rises, stops against a solid in mid-air and clears after removal", async () => {

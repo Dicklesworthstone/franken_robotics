@@ -8,7 +8,7 @@ import { initKitchenWasm } from "./kitchen/badas_edge";
 import { CommissaryFleetController, manifestFromKitchenFiles } from "./kitchen/lie_fleet";
 import { parseStaffManifest } from "./kitchen/kitchen_staff";
 import { MealProps } from "./kitchen/meal_props";
-import { KitchenMealService, mealStations } from "./kitchen/meal_service";
+import { KitchenMealService, mealStations, minestroneIngredients } from "./kitchen/meal_service";
 import { measureKitchenLab } from "./kitchen/meal_thermal";
 import { MealWorkcell } from "./kitchen/meal_workcell";
 import { ServiceContacts } from "./kitchen/meal_contacts";
@@ -90,7 +90,11 @@ const dt = 1 / 30,
     accel_mps2: 0,
     speed_mps: 0,
   };
-let packet = controller.snapshot(), reportAt = 0, witness = cell.snapshot()!, witnessed = false;
+let packet = controller.snapshot(),
+  reportAt = 0,
+  reportedJobs = 0,
+  witness = cell.snapshot()!,
+  witnessed = false;
 for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
   cell.beforeStep(dt, packet);
   packet = controller.step(dt, input);
@@ -98,11 +102,13 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
   if (tick % 30 === 0) {
     cell.advanceCooking();
     witness = cell.snapshot()!;
-    if (witness.elapsedS >= reportAt || witness.finished) {
+    if (witness.elapsedS >= reportAt || witness.history.length > reportedJobs || witness.finished) {
       console.log(
         JSON.stringify({
           t: witness.elapsedS,
           jobs: witness.completed,
+          newlyCompleted: witness.history.slice(reportedJobs),
+          pickupHandoffs: witness.pickupHandoffs,
           assign: witness.assignments,
           people: witness.people,
           robots: packet.robots.map((r) => [r.id, r.pose_blender_m]),
@@ -117,6 +123,13 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
           })),
           contacts: witness.contacts.slice(0, 3),
           carrotCuts: witness.carrotCuts.strokes,
+          vegetableTransfer: witness.vegetableTransfer,
+          pastaTransfer: witness.pastaTransfer,
+          pastaDrain: witness.pastaDrain,
+          soupTransfer: witness.soupTransfer,
+          soupAdditions: witness.soupAdditions,
+          broccoliFinish: witness.broccoliFinish,
+          stoveTools: witness.stoveTools,
           releases: witness.releases,
           traffic: witness.traffic?.agents.map(({ id, state, waitFor, reason }) => ({
             id,
@@ -128,6 +141,7 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
         }),
       );
       reportAt = witness.elapsedS + interval;
+      reportedJobs = witness.history.length;
     }
     witnessed = Boolean(values.job && witness.completed.some((id) => id === values.job));
     if (witnessed || witness.finished || witness.elapsedS >= limit) break;
@@ -144,6 +158,7 @@ console.log(
     jobs: final.completed,
     assignments: final.assignments,
     history: final.history,
+    pickupHandoffs: final.pickupHandoffs,
     served: final.dishes,
     portions: final.portions,
     side: final.side,
@@ -151,6 +166,13 @@ console.log(
     workHours: { cooks: final.humanWorkS / 3600, robots: final.robotWorkS / 3600 },
     heatedShelfWh: final.passHeatJ / 3600,
     carrotCuts: final.carrotCuts,
+    vegetableTransfer: final.vegetableTransfer,
+    pastaTransfer: final.pastaTransfer,
+    pastaDrain: final.pastaDrain,
+    soupTransfer: final.soupTransfer,
+    soupAdditions: final.soupAdditions,
+    broccoliFinish: final.broccoliFinish,
+    stoveTools: final.stoveTools,
   }),
 );
 assert.equal(packet.engine_backend, "rust-wasm-delassus-frob-lie");
@@ -158,6 +180,69 @@ assert(final.contactStats && final.contactStats.staticSolids > 1000);
 if (values.job) assert(witnessed, "No witnessed completion of " + values.job);
 if (values.job === "knife" || values.complete && values.opening === "storage") {
   assert(final.carrotCuts.strokes > 0 && final.carrotCuts.fractureWorkJ > 0, "No measured carrot cuts");
+}
+if (values.job === "load-veg" || values.complete && values.opening === "storage") {
+  const poured = final.vegetableTransfer;
+  assert(
+    poured?.complete && poured.receivedKg > 0 && poured.remainingKg < 1e-9 &&
+      poured.spilledTotalKg < 1e-9,
+    "The accepted carrier did not empty into the soup pot and return to its rest",
+  );
+}
+if (values.job === "soup-water" || values.complete && values.opening === "storage") {
+  const water = final.soupAdditions.firstWater;
+  assert(
+    water.complete && Math.abs(water.received.waterKg - minestroneIngredients.firstWaterKg) < 1e-8 &&
+      Object.values(water.spilled).every((kg) => kg === 0),
+    "Half a cup must reach the kettle before the vegetables",
+  );
+}
+if (values.job === "pasta-in" || values.complete && values.opening === "storage") {
+  const macaroni = final.pastaTransfer;
+  assert(
+    macaroni.complete && macaroni.receivedKg > 0 && macaroni.spilledTotalKg < 1e-9 &&
+      macaroni.onCartonKg < 1e-9 && macaroni.airborneKg < 1e-9,
+    "The fed macaroni carton must finish on its rest",
+  );
+}
+if (values.job === "drain" || values.complete && values.opening === "storage") {
+  const d = final.pastaDrain;
+  assert(
+    d.complete && d.runoffKg > 0 && d.drainedWaterKg >= d.runoffKg && d.pastaInPanKg > 0 &&
+      d.oilInPanKg > 0 && d.spilledKg === 0 && d.basketFoodKg < 1e-8,
+    "Cooked pasta and oil must reach the hotel pan",
+  );
+}
+if (values.job === "probe" || values.complete && values.opening === "storage") {
+  const soup = final.soupTransfer;
+  assert(
+    soup.complete && soup.probeC !== null && soup.probeC >= (165 - 32) * 5 / 9 &&
+      soup.depositedKg > 0 && soup.spilledKg === 0 && soup.carriedKg + soup.airborneKg < 1e-8,
+    "The hot soup must cross into its service pan and the ladle must return",
+  );
+}
+for (
+  const [job, receipt] of [["broth", final.soupAdditions.broth], [
+    "beans-in",
+    final.soupAdditions.beans,
+  ]] as const
+) {
+  if (values.job !== job && !(values.complete && values.opening === "storage")) continue;
+  assert(
+    receipt.complete && Object.values(receipt.spilled).every((kg) => kg === 0),
+    "Food spilled during " + job,
+  );
+  const r = receipt.received;
+  assert(job === "broth" ? r.waterKg > 0 && r.pasteKg > 0 && r.seasoningKg > 0 : r.beansKg > 0, job);
+}
+if (values.job === "broccoli-finish" || values.complete && values.opening === "storage" && final.side) {
+  const d = final.broccoliFinish;
+  assert(
+    d.complete && d.drainedKg > 0 && d.juiceIntoPanKg > 0 && d.margarineIntoPanKg > 0 &&
+      d.juiceAirborneKg + d.margarineAirborneKg + d.juiceSpilledKg + d.margarineSpilledKg < 1e-8 &&
+      d.rocks > 0,
+    "The steamed broccoli must drain and receive its dressing in the supported pan",
+  );
 }
 if (values.complete) {
   assert(final.finished, "The accepted physical service did not finish before the time limit");

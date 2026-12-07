@@ -1,5 +1,6 @@
 import { Box3, Object3D, Quaternion, Vector3 } from "three";
 import {
+  CHEST_CARRY_RIGHT_M,
   HEAVY_DUAL_HAND_THRESHOLD_KG,
   KitchenStaffCrew,
   parseStaffManifest,
@@ -35,7 +36,16 @@ import {
   trafficDispatch,
 } from "./meal_traffic";
 import { ServiceContacts } from "./meal_contacts";
+import type { VegetableTransfer } from "./meal_pour";
 import { MealProps } from "./meal_props";
+import {
+  combiCaddyApron,
+  combiDeliveryRoute,
+  combiDepartureRoute,
+  combiPanApron,
+  combiPanEntry,
+  combiTransitPinchM,
+} from "./meal_combi";
 import { ServicePanel } from "./meal_panel";
 import { type WorkGripSnapshot, workToolForArchetype } from "./work_grip";
 
@@ -45,8 +55,8 @@ interface WorkcellOptions {
   manifest: { fixtures: FixtureRow[] };
   controller: CommissaryFleetController;
   cadFleet: KitchenCadFleet;
-  onRosterChange?: () => void;
   clockHeld?: () => boolean;
+  onRosterChange?: () => void;
   onShowPass?: (dock: MealStations["pass"]) => void;
   onShowStation?: (dock: MealStations["pass"]) => void;
 }
@@ -59,6 +69,7 @@ interface Withdrawal {
   steps: Vector3[];
   index: number;
   exit?: FloorPoint;
+  deliveryYaw?: number;
   cleared: boolean;
 }
 const gestures: Record<string, StaffGesture> = {
@@ -76,6 +87,9 @@ const chefs = [
   { id: "chef-prep", preset: "p50", x: 3.88, y: 13.05, yaw: 0 },
   { id: "chef-line", preset: "p95", x: 13.82, y: 9.78, yaw: 0 },
 ] as const;
+function atSoupPot(a: MealAssignment | undefined) {
+  return a?.id === "load-veg" && a.phase === "deliver";
+}
 
 export async function createMealWorkcell(options: WorkcellOptions) {
   const stations = mealStations(options.manifest.fixtures);
@@ -100,9 +114,14 @@ export class MealWorkcell {
   private routes = new Map<string, string>();
   private docks = new Map<string, FloorPoint>();
   private waiting = new Map<string, FloorPoint>();
+  private yieldBays = new Map<string, FloorPoint>();
   private ready = new Map<string, boolean>();
+  private blockedPickups = new Map<string, { job: string; fixture: string; seconds: number }>();
   private claimedTarget = new Map<string, Vector3>();
-  private handStages = new Map<string, { key: string; step: number; closing?: boolean }>();
+  private handStages = new Map<
+    string,
+    { key: string; step: number; implement?: string; closing?: boolean }
+  >();
   private staffAprons = new Map<string, { task: string; at: FloorPoint; facing: number; aligned: boolean }>();
   private intermediate = new Map<string, Vector3>();
   private commandSeq = 0;
@@ -120,19 +139,23 @@ export class MealWorkcell {
   private at = new Vector3();
   private blade = { belly: new Vector3(), heel: new Vector3(), tip: new Vector3() };
   private cuttingWorker?: string;
+  private vegetableTransfer?: VegetableTransfer & { phase: string };
   private carryLocal = new Map<string, Vector3>();
-  private loadedAisles = new Map<string, { radius: number; walk: KitchenWalkMap }>();
+  private loadedAisles = new Map<string, { radius: number; maps: KitchenWalkMap[] }>();
   private withdrawals = new Map<string, Withdrawal>();
   private releasing = new Map<
     string,
     {
       job: MealAssignment["id"];
+      station: MealAssignment["station"];
       object: string;
+      unheld?: boolean;
       stance: FloorPoint;
       yaw: number;
       target?: Vector3;
       exit?: FloorPoint;
       retreatLocal?: Vector3;
+      clearFinger?: Vector3;
       waistPitch?: number;
     }
   >();
@@ -147,6 +170,7 @@ export class MealWorkcell {
   ) {
     this.crew = new KitchenStaffCrew(rigs);
     this.contacts = options.contacts;
+    this.props.soupAdditions.connectBearings(this.contacts.world);
     const m = options.controller.map;
     this.walkMap = new KitchenWalkMap(m.room_width_m, m.room_depth_m, m.static_aabbs, 0.30, 1.85);
     if (typeof document !== "undefined") {
@@ -156,6 +180,7 @@ export class MealWorkcell {
         () => this.advanceCooking(),
         () => this.options.onShowPass?.(this.stations.pass),
         (id) => this.options.onShowStation?.(this.stations[id]),
+        () => this.props.soupAdditions.snapshot().firstWater,
       );
     }
     options.scene.add(props.root);
@@ -172,6 +197,7 @@ export class MealWorkcell {
     this.options.controller.startServiceShift(mode);
     if (this.batch !== initialBatch) this.batch?.cutting.dispose();
     this.cuttingWorker = undefined;
+    this.vegetableTransfer = undefined;
     this.options.onRosterChange?.();
     this.contacts.reset();
     this.props.reset();
@@ -180,6 +206,7 @@ export class MealWorkcell {
     this.givingWay.clear();
     this.withdrawals.clear();
     this.releasing.clear();
+    this.blockedPickups.clear();
     this.crew = new KitchenStaffCrew(this.rigs);
     this.batch = initialBatch ?? new KitchenMealService(this.stations, this.lab, mode, menu);
     this.pending = [];
@@ -193,9 +220,10 @@ export class MealWorkcell {
     this.heatOnlyS = 0;
     this.contactTicks = 0;
     this.waiting.clear();
+    this.yieldBays.clear();
     for (const r of this.options.controller.robots) {
-      // The fixed-hand G1 waits beside packout while the handlers use the range doors.
-      const bay: FloorPoint = [11.90, 7.56];
+      // Park beside speed rack 7, clear of the tray carrier's turn onto the hot line.
+      const bay: FloorPoint = [11.60, 8.48];
       this.waiting.set(
         r.id,
         r.archetype_id === "g1" && this.walkMap.clear(bay, bay) ? bay : [r.pose.t[0], r.pose.t[1]],
@@ -270,6 +298,7 @@ export class MealWorkcell {
     const workers: MealWorker[] = this.people.map((f) => ({
       id: f.staff_id,
       role: "cook",
+      available: !this.releasing.has(f.staff_id),
       position: [f.root.x, f.root.y],
       atDock: () => reached(f.staff_id, [f.root.x, f.root.y]),
       handReady: (a) => canAct(f.staff_id, a),
@@ -284,6 +313,8 @@ export class MealWorkcell {
         workers.push({
           id: robot.id,
           role,
+          archetype: robot.archetype_id,
+          available: !this.releasing.has(robot.id),
           tool: workToolForArchetype(robot.archetype_id),
           position: [robot.pose_blender_m.x, robot.pose_blender_m.y],
           atDock: () => reached(robot.id, [robot.pose_blender_m.x, robot.pose_blender_m.y]),
@@ -365,8 +396,14 @@ export class MealWorkcell {
   private path(from: FloorPoint, to: FloorPoint, worker: MealWorker) {
     const tall = this.people.some((p) => p.staff_id === worker.id && p.preset === "p95");
     const loaded = this.loadedAisles.get(worker.id);
-    const wide = loaded?.walk ?? (tall ? this.tallCookAisles : this.transitMaps.get(worker.role));
-    return this.aislePath(from, to, this.walkMap, wide, tall || Boolean(loaded));
+    if (loaded) {
+      for (const map of loaded.maps) {
+        const path = this.aislePath(from, to, this.walkMap, map, true, false);
+        if (path.length) return path;
+      }
+    }
+    const wide = tall ? this.tallCookAisles : this.transitMaps.get(worker.role);
+    return this.aislePath(from, to, this.walkMap, wide, tall);
   }
   private aislePath(
     from: FloorPoint,
@@ -374,6 +411,7 @@ export class MealWorkcell {
     narrow: KitchenWalkMap,
     wide?: KitchenWalkMap,
     tightGoal = false,
+    narrowFallback = true,
   ) {
     if (Math.hypot(from[0] - to[0], from[1] - to[1]) < 0.90 && narrow.clear(from, to)) return [to];
     if (!wide) return narrow.route(from, to);
@@ -403,7 +441,7 @@ export class MealWorkcell {
         }
       }
     }
-    return narrow.route(from, to);
+    return narrowFallback ? narrow.route(from, to) : [];
   }
   private palm(id: string, out: Vector3) {
     const staff = this.people.find((person) => person.staff_id === id);
@@ -413,6 +451,16 @@ export class MealWorkcell {
       return true;
     }
     return this.options.cadFleet.readToolFrame(id, out, new Quaternion());
+  }
+  private measuredStaffLoad(worker: string, object: string) {
+    const load = this.props.loadFor(this.batch!, worker);
+    if (!load?.size_m) return undefined;
+    return {
+      id: object,
+      mass_kg: load.kg,
+      size_m: load.size_m,
+      center_m: [load.centre.x, -load.centre.z, load.centre.y] as Vec3,
+    };
   }
   /** Dispatch knows the shared crew poses and parking spaces. Leave other bodies room to finish their steps. */
   private routeAroundCrew(worker: MealWorker, route: FloorPoint[]) {
@@ -540,24 +588,39 @@ export class MealWorkcell {
       if (motion.index === motion.steps.length) {
         const vis = this.options.cadFleet.visuals.get(id);
         if (vis) this.carryLocal.set(id, vis.container.worldToLocal(this.at.clone()));
-        // A pan projects beyond the quadruped's nose and sweeps a wider arc as it turns.
-        const load = worker.role === "arm-dog" && cargo ? this.props.cargo.get(cargo) : undefined;
+        // Plan for the far corner of extended pans, trays and the quadruped arm through turns.
+        const extended = worker.role === "arm-dog" || assignment.id === "load-veg" ||
+          cargo === "broccoli-stock" || cargo === "side-dressing" || cargo === "side-pan";
+        const load = extended && cargo ? this.props.cargo.get(cargo) : undefined;
         if (load) {
+          if (worker.role === "cook" && assignment.id === "load-veg") {
+            const gripYaw = this.people.find((p) => p.staff_id === id)!.root.yaw;
+            const front = new Vector3(1, 0, 0).applyQuaternion(load.getWorldQuaternion(new Quaternion()));
+            // Preserve the actual grasp left by whoever delivered the carrier to
+            // the board. Turn the cook so the tray comes square to the range roller.
+            const facing = this.stations[assignment.station].yaw + gripYaw - Math.atan2(-front.z, front.x);
+            motion.deliveryYaw = Math.atan2(Math.sin(facing), Math.cos(facing));
+          }
           const b = new Box3().setFromObject(load);
           const [x, y] = worker.position;
-          const radius = 0.05 + Math.hypot(
+          const atLift = Math.hypot(
             Math.max(Math.abs(b.min.x - x), Math.abs(b.max.x - x)),
             Math.max(Math.abs(-b.min.z - y), Math.abs(-b.max.z - y)),
           );
+          const fromHand = Math.hypot(
+            Math.max(Math.abs(b.min.x - this.at.x), Math.abs(b.max.x - this.at.x)),
+            Math.max(Math.abs(b.min.z - this.at.z), Math.abs(b.max.z - this.at.z)),
+          );
+          const radius = 0.05 + Math.max(atLift, worker.role === "cook" ? 0.36 + fromHand : 0);
           const map = this.options.controller.map;
+          // Try the full turning circle first. In a narrow aisle reserve the largest
+          // connected corridor, letting the swept articulated body check each turn.
+          const radii = [radius];
+          for (let r = radius - 0.06; r > 0.52; r -= 0.06) radii.push(r);
           this.loadedAisles.set(id, {
             radius,
-            walk: new KitchenWalkMap(
-              map.room_width_m,
-              map.room_depth_m,
-              map.static_aabbs,
-              radius,
-              1.85,
+            maps: radii.map((r) =>
+              new KitchenWalkMap(map.room_width_m, map.room_depth_m, map.static_aabbs, r, 1.85)
             ),
           });
         }
@@ -566,7 +629,11 @@ export class MealWorkcell {
     if (motion.index === motion.steps.length) {
       if (motion.cleared) return false;
       if (!motion.exit) {
+        if (worker.role === "cook" && motion.source === "board") {
+          motion.exit = this.retreatFromStation(worker, motion.stance, motion.yaw);
+        }
         for (const distance of [0.56, 0.46, 0.36, 0.25]) {
+          if (motion.exit) break;
           const exit: FloorPoint = [
             motion.stance[0] - distance * Math.cos(motion.yaw),
             motion.stance[1] - distance * Math.sin(motion.yaw),
@@ -582,7 +649,11 @@ export class MealWorkcell {
         this.claimedTarget.delete(id);
         this.ready.delete(id);
         if (worker.role === "cook") {
-          const keepPinch = motion.source === "sink" && lot.kg + 0.28 < HEAVY_DUAL_HAND_THRESHOLD_KG;
+          // The freezer jamb leaves no room to swing the GN pan into a new grip
+          // until the cook has backed through the door with the accepted handle.
+          const keepPinch = (motion.source === "sink" || motion.source === "board" ||
+            (motion.source === "freezer" && cargo === "broccoli-stock")) &&
+            lot.kg + 0.28 < HEAVY_DUAL_HAND_THRESHOLD_KG;
           this.crew.dispatch({
             staff_id: id,
             seq: ++this.commandSeq,
@@ -630,6 +701,39 @@ export class MealWorkcell {
       );}
     return true;
   }
+  private retreatFromStation(worker: MealWorker, stance: FloorPoint, yaw: number) {
+    const nearby: FloorPoint[] = [];
+    for (const other of this.lastPanel) {
+      if (
+        other.id !== worker.id &&
+        Math.hypot(other.position[0] - stance[0], other.position[1] - stance[1]) < 1.25
+      ) {
+        nearby.push(other.position);
+      }
+    }
+    let best: FloorPoint | undefined, bestScore = -Infinity;
+    for (const distance of [0.46, 0.38, 0.29]) {
+      for (const angle of [0, -Math.PI / 4, Math.PI / 4, -Math.PI / 2, Math.PI / 2]) {
+        const dx = -distance * Math.cos(yaw + angle), dy = -distance * Math.sin(yaw + angle);
+        const exit: FloorPoint = [stance[0] + dx, stance[1] + dy];
+        if (!this.walkMap.clear(worker.position, exit)) continue;
+        let score = distance - 0.04 * Math.abs(angle);
+        for (const p of nearby) {
+          const x = stance[0] - p[0], y = stance[1] - p[1];
+          // A colleague may already be against the arm or shoulder. Clear the
+          // current contact normal before attempting to turn toward the aisle.
+          const t = Math.max(0, Math.min(1, -(x * dx + y * dy) / (distance * distance)));
+          const gap = Math.hypot(x + dx * t, y + dy * t);
+          score -= 4 * Math.max(0, 0.85 - gap) + 2 * Math.max(0, 0.95 - Math.hypot(x + dx, y + dy));
+        }
+        if (score > bestScore) {
+          best = exit;
+          bestScore = score;
+        }
+      }
+    }
+    return best;
+  }
   private releasingHandle(worker: MealWorker, assignment?: MealAssignment) {
     const release = this.releasing.get(worker.id);
     if (!release || release.job === assignment?.id) return false;
@@ -643,6 +747,29 @@ export class MealWorkcell {
     }
     if (!this.palm(worker.id, this.at)) return true;
     if (!release.target) {
+      if (worker.role === "cook" && (release.job === "load-veg" || release.job === "drain")) {
+        // The emptied oil bottle, carton and vegetable tray stay on their supports.
+        // Back clear with the accepted wrist pose before turning across the next range.
+        const exit: FloorPoint = [
+          release.stance[0] - 0.38 * Math.cos(release.yaw),
+          release.stance[1] - 0.38 * Math.sin(release.yaw),
+        ];
+        if (this.walkMap.clear(worker.position, exit)) {
+          release.exit = exit;
+          release.target = this.at.clone();
+          this.ready.delete(worker.id);
+          this.crew.dispatch({
+            staff_id: worker.id,
+            seq: ++this.commandSeq,
+            goal: { x: exit[0], y: exit[1], yaw: release.yaw },
+            walk_facing_rad: release.yaw,
+            activity: "carry",
+            carry_hand: "right",
+            keep_grip: true,
+          });
+          return true;
+        }
+      }
       // Clear the handling bar along its approach before raising the unloaded wrist.
       // The quadruped's roll housing passes just below the tray's horizontal rim.
       const retreat = worker.role === "cook" ? 0.34 : 0.19;
@@ -677,15 +804,13 @@ export class MealWorkcell {
           toleranceM: 0.035,
         });}
     }
-    const opened = worker.role !== "cook" &&
+    const opened = worker.role === "cook" ||
       this.options.cadFleet.workContactReached(worker.id, this.at, 0.055);
-    if (!opened && this.at.distanceTo(release.target) > 0.03) return true;
-    for (const length of [0.46, 0.38, 0.29]) {
-      const exit: FloorPoint = [
-        release.stance[0] - length * Math.cos(release.yaw),
-        release.stance[1] - length * Math.sin(release.yaw),
-      ];
-      if (!this.walkMap.clear(worker.position, exit)) continue;
+    // Withdraw both pads before the first step raises the chassis. At the sink
+    // the wrist also needs to clear the rim and faucet before backing up.
+    if (!opened || release.clearFinger || this.at.distanceTo(release.target) > 0.03) return true;
+    const exit = this.retreatFromStation(worker, release.stance, release.yaw);
+    if (exit) {
       release.exit = exit;
       if (worker.role === "cook") {
         this.crew.dispatch({
@@ -716,47 +841,95 @@ export class MealWorkcell {
     const priorDock = this.docks.get(worker.id);
     const near = assignment && priorDock &&
       Math.hypot(worker.position[0] - priorDock[0], worker.position[1] - priorDock[1]) < 0.10;
-    const tool = assignment && this.props.tools.plan(b, assignment);
     const cook = worker.role === "cook" ? this.people.find((p) => p.staff_id === worker.id) : undefined;
+    const ovenCargo = assignment?.phase === "deliver" && assignment.station === "combi"
+      ? b.cargo(assignment.id)
+      : null;
+    const alignPan = cook && ovenCargo === "broccoli-stock";
+    const ovenLift = cook && (ovenCargo === "broccoli-stock" || ovenCargo === "side-dressing")
+      ? combiTransitPinchM(ovenCargo, this.stations.combi)
+      : undefined;
+    const valve = worker.archetype === "g1" && assignment?.id === "soup-water"
+      ? this.props.soupAdditions.robotValvePlan(b, assignment, this.options.cadFleet)
+      : undefined;
+    const dockYaw = assignment &&
+      (valve?.yaw ?? this.withdrawals.get(worker.id)?.deliveryYaw ?? this.stations[assignment.station].yaw);
+    const tool = assignment && this.toolPlan(b, assignment, cook?.preset);
+    const rangeTool = Boolean(
+      tool && (assignment?.station === "pasta" || assignment?.station === "soup" ||
+        assignment?.id === "broccoli-finish"),
+    );
+    const pour = atSoupPot(assignment) ? this.props.vegetablePour.plan(worker.role) : undefined;
+    const onFulcrum = pour && pour.phase !== "approach" && pour.phase !== "seat";
     const apron = this.staffAprons.get(worker.id);
-    const approachKey = assignment && assignment.id + "/" + assignment.station;
+    const approachKey = assignment &&
+      [assignment.id, assignment.station, rangeTool ? tool?.toolId : ""].join("/");
     const atApron = cook && apron && !apron.aligned && apron.task === approachKey &&
       Math.hypot(cook.root.x - apron.at[0], cook.root.y - apron.at[1]) < 0.055 &&
       Math.cos(cook.root.yaw - apron.facing) > Math.cos(0.045);
     if (atApron) {
+      if (ovenLift !== undefined && ovenCargo && Math.abs(cook.sockets.pinch_grip_R[2] - ovenLift) > 0.012) {
+        // Lift on free floor. Moving the feet first would push the pan flange into the fascia.
+        const liftKey = approachKey + "/lift";
+        if (this.routes.get(worker.id) !== liftKey) {
+          this.routes.set(worker.id, liftKey);
+          this.ready.delete(worker.id);
+          this.crew.dispatch({
+            staff_id: worker.id,
+            seq: ++this.commandSeq,
+            goal: { x: apron.at[0], y: apron.at[1], yaw: apron.facing },
+            walk_facing_rad: apron.facing,
+            activity: "carry",
+            carry_hand: "right",
+            carry_pinch_height_m: ovenLift,
+            load: this.measuredStaffLoad(worker.id, ovenCargo),
+          });
+        }
+        return;
+      }
       apron.aligned = true;
       this.routes.delete(worker.id);
     }
     const placing = cook && near && (!apron || apron.aligned && !atApron) &&
       (assignment?.phase === "deliver" || tool?.held) &&
       (cook.phase === "holding" || cook.phase === "working") &&
-      Math.abs(
-          Math.atan2(
-            Math.sin(cook.root.yaw - this.stations[assignment.station].yaw),
-            Math.cos(cook.root.yaw - this.stations[assignment.station].yaw),
-          ),
-        ) < 0.05;
+      dockYaw !== undefined && Math.cos(cook.root.yaw - dockYaw) > Math.cos(0.05);
     const taskKey = assignment
-      ? [assignment.id, assignment.phase, assignment.station, tool?.key ?? ""].join("/")
+      ? [assignment.id, assignment.phase, assignment.station, valve?.key ?? tool?.key ?? pour?.key ?? ""]
+        .join("/")
       : "idle";
     let stage = this.handStages.get(worker.id);
     if (!stage || stage.key !== taskKey) {
-      const sameOperation = stage?.key.split("/")[0] === assignment?.id;
-      stage = { key: taskKey, step: tool && sameOperation ? 2 : 0 };
+      const last = stage?.key.split("/");
+      const sameOperation = last?.[0] === assignment?.id;
+      const atSameVessel = sameOperation && last?.[1] === assignment?.phase &&
+        last?.[2] === assignment?.station;
+      // A returned tin and a racked ladle can be a metre apart on the same range.
+      // Approach the new handle from above before reaching over the parked vessels.
+      const continuingTool = tool && atSameVessel && stage?.implement === tool.toolId;
+      stage = { key: taskKey, implement: tool?.toolId, step: continuingTool || pour && atSameVessel ? 2 : 0 };
       this.handStages.set(worker.id, stage);
     }
     const routeKey = [taskKey, placing ? "place" : "route", stage.step].join("/");
     const key = routeKey + "/" + (this.traffic?.revision(worker.id) ?? 0);
-    if (this.routes.get(worker.id) === key) return;
+    if (this.routes.get(worker.id) === key) {
+      const prior = this.claimedTarget.get(worker.id);
+      if (!pour || !near || !prior || prior.distanceTo(pour.target) < 0.012) return;
+    }
     let point: FloorPoint = this.waiting.get(worker.id) ?? worker.position,
       yaw: number | undefined,
       target: Vector3 | undefined;
-    if (assignment) {
+    if (valve) {
+      point = valve.stand;
+      yaw = valve.yaw;
+      target = valve.target;
+    } else if (assignment) {
       const dock = this.stations[assignment.station];
       point = dock.approach;
-      yaw = dock.yaw;
-      target = this.target(assignment);
-      const n: FloorPoint = [Math.cos(yaw), Math.sin(yaw)], seat = tool?.stancePoint ?? target;
+      yaw = dockYaw!;
+      target = tool?.target ?? pour?.target ?? this.target(assignment);
+      const n: FloorPoint = [Math.cos(dock.yaw), Math.sin(dock.yaw)],
+        seat = tool?.stancePoint ?? pour?.stancePoint ?? target;
       // Choose a real reach point along the front of this fixture, with clearance on both sides.
       // The support height and arm configuration determine how far back a worker can stand.
       const cold = assignment.station === "cooler" || assignment.station === "freezer";
@@ -771,8 +944,10 @@ export class MealWorkcell {
         ? 0.14
         : delivery
         ? (hand === 1 ? 0.14 : -0.14)
+        : cook && ovenCargo === "broccoli-stock"
+        ? -CHEST_CARRY_RIGHT_M * this.crew.rig(cook.preset).profile.scale
         : worker.role === "cook" && assignment.phase === "deliver"
-        ? -0.16
+        ? onFulcrum ? -0.115 : -0.16
         : 0;
       const distance = rinse
         ? 0.587
@@ -783,8 +958,12 @@ export class MealWorkcell {
         : worker.role === "arm-dog"
         ? (hotLine && assignment.phase === "deliver" ? 0.84 : hotLine ? 0.65 : 0.81)
         : worker.role === "cook"
-        ? (cold || assignment.station === "pantry" ||
-            (assignment.phase === "deliver" && assignment.station === "sink")
+        ? (ovenCargo === "side-dressing"
+          ? 0.54
+          : pour
+          ? (onFulcrum ? 0.38 : 0.60)
+          : cold || assignment.station === "pantry" ||
+              (assignment.phase === "deliver" && assignment.station === "sink")
           ? 0.50
           : 0.36)
         : cold
@@ -808,17 +987,29 @@ export class MealWorkcell {
     if (
       cook && assignment && yaw !== undefined && (
         (assignment.station === "pantry" && assignment.phase === "collect") ||
+        rangeTool || ovenLift !== undefined ||
         (assignment.phase === "deliver" &&
           (assignment.station === "soup" || assignment.station === "pasta" || assignment.station === "board"))
       )
     ) {
       // Turn on the free floor before the last step. A cook turning at the dock
       // would swing the contents across the neighbouring range or shelving.
-      const position: FloorPoint = [point[0] - 0.65 * Math.cos(yaw), point[1] - 0.65 * Math.sin(yaw)];
+      const position: FloorPoint = alignPan
+        ? combiPanApron(point, yaw)
+        : ovenCargo === "side-dressing"
+        ? combiCaddyApron(point, yaw)
+        : [point[0] - 0.65 * Math.cos(yaw), point[1] - 0.65 * Math.sin(yaw)];
       if (this.walkMap.clear(position, point)) {
+        // The pasta carton and ladle share one stance. Reach for the new handle
+        // from that stance without walking back through the carton to realign.
+        const stillAligned = Boolean(
+          apron?.aligned && near &&
+            Math.hypot(cook.root.x - point[0], cook.root.y - point[1]) < 0.12 &&
+            Math.cos(cook.root.yaw - yaw) > Math.cos(0.075),
+        );
         const entry = apron && apron.task === approachKey
           ? apron
-          : { task: approachKey!, at: position, facing: yaw, aligned: false };
+          : { task: approachKey!, at: position, facing: yaw, aligned: stillAligned };
         this.staffAprons.set(worker.id, entry);
         if (!entry.aligned) {
           point = entry.at;
@@ -836,7 +1027,24 @@ export class MealWorkcell {
     // P95 cook and a loaded arm dog need wider static aisles than the bare traffic map.
     const decision = traffic?.waitFor ? trafficDispatch(traffic, worker.position) : undefined;
     const dispatchKey = routeKey + "/" + (traffic?.revision ?? 0);
+    const bay = this.yieldBays.get(worker.id);
+    if (bay && (assignment || !traffic?.waitFor)) {
+      this.yieldBays.delete(worker.id);
+      if (
+        !assignment && Math.hypot(worker.position[0] - bay[0], worker.position[1] - bay[1]) <
+          (worker.role === "cook" ? 0.12 : 0.26)
+      ) {
+        // A completed yield becomes the idle worker's new parking position. Changing
+        // its requested goal during the step cancels the reservation under the carrier.
+        this.waiting.set(worker.id, [...worker.position]);
+        this.routes.delete(worker.id);
+        return;
+      }
+    }
     if (decision && !decision.toGoal) {
+      if (!assignment && (traffic?.state === "make-way" || traffic?.state === "yield")) {
+        this.yieldBays.set(worker.id, [...decision.stand]);
+      }
       this.givingWay.add(worker.id);
       this.routes.set(worker.id, dispatchKey);
       this.docks.set(worker.id, point);
@@ -902,8 +1110,41 @@ export class MealWorkcell {
         if (toEntry.length) route = [...toEntry, point];
       }
     }
-    if (!route.length) return;
-    route = decision?.toGoal ? [...decision.via, point] : this.routeAroundCrew(worker, route);
+    const trafficVia = decision?.toGoal ? decision.via : [];
+    const aroundCrew = (from: FloorPoint, to: FloorPoint) =>
+      this.routeAroundCrew({ ...worker, position: from }, this.path(from, to, worker));
+    const departure = cook && !tool?.held && !Object.values(b.lots).some((lot) => lot.holder === worker.id)
+      ? combiDepartureRoute(ctrl.map.static_aabbs, worker.position, trafficVia[0] ?? point, aroundCrew)
+      : null;
+    const ovenRoute = !(ovenLift !== undefined && this.staffAprons.get(worker.id)?.aligned) &&
+        (ovenCargo === "broccoli-stock" || ovenCargo === "side-dressing")
+      ? combiDeliveryRoute(
+        ctrl.map.static_aabbs,
+        trafficVia.at(-1) ?? worker.position,
+        point,
+        this.loadedAisles.get(worker.id)?.radius ?? 0.66,
+        aroundCrew,
+        this.options.scene.getObjectByName("fx_combi_rollin_1_cavity_door"),
+        ovenCargo,
+      )
+      : null;
+    if (alignPan && this.staffAprons.get(worker.id)?.aligned && yaw !== undefined) {
+      const entry = combiPanEntry(point, yaw);
+      const dx = worker.position[0] - entry[0], dy = worker.position[1] - entry[1];
+      // Square the full GN pan to the open rail before advancing past the control fascia.
+      const inLine = dx * Math.cos(yaw) + dy * Math.sin(yaw) >= -0.03 &&
+        Math.abs(-dx * Math.sin(yaw) + dy * Math.cos(yaw)) < 0.035;
+      route = inLine ? [point] : [entry, point];
+    } else if (departure) {
+      if (!departure.length) return;
+      route = trafficVia.length ? [...departure, ...trafficVia.slice(1), point] : departure;
+    } else if (ovenRoute) {
+      if (!ovenRoute.length) return;
+      route = [...trafficVia, ...ovenRoute];
+    } else {
+      if (!route.length) return;
+      route = decision?.toGoal ? [...trafficVia, point] : this.routeAroundCrew(worker, route);
+    }
     this.routes.set(worker.id, dispatchKey);
     this.docks.set(worker.id, point);
     this.ready.delete(worker.id);
@@ -922,20 +1163,23 @@ export class MealWorkcell {
         aim = target.clone().addScaledVector(inward, -back!);
         aim.y += up!;
         this.intermediate.set(worker.id, aim);
-      } else if (stage.step < 2) {
+      } else if (!valve && stage.step < 2 && (!pour || pour.phase === "approach")) {
         const n = new Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
         const frontal = assignment?.id === "water" ||
           worker.role === "arm-dog" && assignment?.phase === "collect";
         aim = target.clone();
-        aim.y += frontal ? (worker.role === "arm-dog" ? 0 : 0.015) : 0.14;
+        aim.y = ovenLift ?? aim.y + (frontal ? (worker.role === "arm-dog" ? 0 : 0.015) : pour ? 0.012 : 0.14);
         if (stage.step === 0) {
           const pointWorld = new Vector3(point[0], aim.y, -point[1]);
-          aim.copy(pointWorld).addScaledVector(n, worker.role === "arm-dog" ? 0.44 : 0.20);
-          const rangeDelivery = worker.role === "cook" && assignment?.phase === "deliver" &&
-            (assignment.station === "soup" || assignment.station === "pasta");
-          if ((assignment?.id === "wash" && worker.role === "humanoid") || rangeDelivery) {
-            // Line up on the working side of the fixture before extending. A loaded tray
-            // otherwise sweeps into the neighboring stockpot when the cook leans forward.
+          // Raise the empty hand on the aisle side of the macaroni carrier rim first.
+          const carton = tool?.toolId === "macaroni-carton" && !tool.held;
+          aim.copy(pointWorld).addScaledVector(n, carton ? 0.055 : worker.role === "arm-dog" ? 0.44 : 0.20);
+          const applianceDelivery = worker.role === "cook" && assignment?.phase === "deliver" &&
+            (assignment.station === "soup" || assignment.station === "pasta" ||
+              assignment.station === "combi");
+          if (carton || (assignment?.id === "wash" && worker.role === "humanoid") || applianceDelivery) {
+            // Align the load in front of the opening. A diagonal reach can sweep a full
+            // pan into a neighboring stockpot or the wall of the combi's rail pocket.
             const sideways = target.clone().sub(pointWorld);
             sideways.y = 0;
             sideways.addScaledVector(n, -sideways.dot(n));
@@ -948,7 +1192,7 @@ export class MealWorkcell {
     if (worker.role === "cook") {
       const cargo = assignment && b.cargo(assignment.id);
       const holding = cargo && b.lots[cargo].holder === worker.id;
-      if (holding && placing && aim && stage.step >= 2) {
+      if (holding && placing && aim && stage.step >= 2 && !pour) {
         aim = aim.clone();
         aim.y -= 0.015;
       }
@@ -956,6 +1200,15 @@ export class MealWorkcell {
         const from = route[i - 1] ?? worker.position;
         return total + Math.hypot(p[0] - from[0], p[1] - from[1]);
       }, 0);
+      const left =
+        stage.step >= 2 && aim && tool && "leftTarget" in tool && tool.leftTarget instanceof Vector3
+          ? tool.leftTarget
+          : undefined;
+      const measuredLoad = left && tool?.held
+        ? this.measuredStaffLoad(worker.id, tool.toolId)
+        : ovenCargo && holding && !placing && approachFacing !== undefined
+        ? this.measuredStaffLoad(worker.id, ovenCargo)
+        : undefined;
       this.crew.dispatch({
         staff_id: worker.id,
         seq: ++this.commandSeq,
@@ -964,21 +1217,35 @@ export class MealWorkcell {
         walk_facing_rad: walkLength <= STAFF_FACING_WALK_MAX_M - 0.02
           ? (passStep ? yaw : approachFacing)
           : undefined,
-        activity: (holding || tool?.held) && !placing ? "carry" : assignment ? "prep" : "walk",
-        carry_hand:
-          tool?.held || (holding && (assignment?.station === "soup" || assignment?.station === "pasta" ||
-              assignment?.station === "board") &&
+        activity: (holding || tool?.held) && !placing && !onFulcrum && !rangeTool
+          ? "carry"
+          : assignment
+          ? "prep"
+          : "walk",
+        carry_hand: left
+          ? "both"
+          : tool?.held || (holding && (assignment?.station === "soup" || assignment?.station === "pasta" ||
+              assignment?.station === "board" ||
+              (cargo === "side-lemons" && assignment?.station === "sink") ||
+              ovenCargo === "side-dressing" || ovenCargo === "broccoli-stock") &&
               b.lots[cargo].kg + 0.25 < HEAVY_DUAL_HAND_THRESHOLD_KG)
-            ? "right"
-            : "both",
+          ? "right"
+          : "both",
         gesture: stage.step < 2 || !assignment || assignment.phase === "deliver"
           ? "touch"
           : tool?.gesture ?? gestures[assignment.id] ?? "touch",
-        free_hand: assignment?.id === "knife" ? "tuck" : undefined,
+        free_hand: !left && (assignment?.id === "knife" || rangeTool) ? "tuck" : undefined,
+        carry_pinch_height_m:
+          holding && !placing && approachFacing !== undefined && walkLength <= STAFF_FACING_WALK_MAX_M - 0.02
+            ? ovenLift
+            : undefined,
         work_point: aim ? { x: aim.x, y: -aim.z, z: aim.y } : undefined,
-        load: holding && !placing
-          ? { id: cargo, mass_kg: b.lots[cargo].kg + 0.25, size_m: [0.30, 0.22, 0.10] }
-          : undefined,
+        left_work_point: left ? { x: left.x, y: -left.z, z: left.y } : undefined,
+        preserve_work_grip: Boolean(tool && "preserveGripDuringWalk" in tool && tool.preserveGripDuringWalk),
+        load: measuredLoad ??
+          (holding && !placing
+            ? { id: cargo, mass_kg: b.lots[cargo].kg + 0.25, size_m: [0.30, 0.22, 0.10] }
+            : undefined),
       });
     } else {
       const atSameDock = priorDock && priorDock[0] === point[0] && priorDock[1] === point[1] &&
@@ -992,17 +1259,62 @@ export class MealWorkcell {
           assignment && yaw !== undefined
             ? {
               yaw,
-              toleranceM:
-                assignment.id === "wash" || this.sinkPickup(assignment) || this.coldPickup(assignment) ||
+              toleranceM: valve || assignment.id === "wash" || this.sinkPickup(assignment) ||
+                  this.coldPickup(assignment) ||
                   (worker.role === "humanoid" && assignment.phase === "deliver")
-                  ? 0.008
-                  : worker.role === "arm-dog"
-                  ? 0.012
-                  : 0.035,
+                ? 0.008
+                : worker.role === "arm-dog"
+                ? 0.012
+                : 0.035,
             }
             : undefined,
         );
       }
+    }
+  }
+  private clearBlockedPickups(
+    batch: KitchenMealService,
+    members: MealWorker[],
+    packet: FleetPacket,
+    dt: number,
+  ) {
+    for (const robot of packet.robots) {
+      const id = robot.id, a = batch.assignments.get(id), cargo = a && batch.cargo(a.id);
+      const resolved = this.contacts.last?.agents.get(id);
+      const strike = a?.phase === "collect" && cargo && !batch.lots[cargo].holder &&
+        !this.ready.get(id) && resolved && resolved.fraction < 0.02 &&
+        resolved.contacts.find((c) =>
+          c.a.agent === id && c.b.fixture &&
+          /hand|finger|index|middle|thumb|jaw|gripper|wrist/i.test(c.a.link ?? "") &&
+          !c.compliant && c.b.fixture !== "vessel:" + cargo
+        );
+      if (!strike || !a || !cargo || !strike.b.fixture) {
+        this.blockedPickups.delete(id);
+        continue;
+      }
+      const prior = this.blockedPickups.get(id), fixture = strike.b.fixture;
+      const seconds = prior?.job === a.id && prior.fixture === fixture ? prior.seconds + dt : dt;
+      this.blockedPickups.set(id, { job: a.id, fixture, seconds });
+      if (seconds < 8 || !this.palm(id, this.at) || !batch.passBlockedPickup(id, fixture, members)) continue;
+      // Open the unloaded hand along the measured normal before clearing the station.
+      const [nx, ny, nz] = strike.normal, pose = robot.pose_blender_m;
+      const normal = new Vector3(nx, nz, -ny);
+      const offset = new Vector3(-0.12 * Math.cos(pose.yaw), 0.025, 0.12 * Math.sin(pose.yaw));
+      offset.addScaledVector(normal, Math.max(0, 0.08 - offset.dot(normal)));
+      this.releasing.set(id, {
+        job: a.id,
+        station: a.station,
+        object: cargo,
+        unheld: true,
+        stance: [pose.x, pose.y],
+        yaw: pose.yaw,
+        target: this.at.clone().add(offset),
+      });
+      this.options.controller.setTaskPath(id, [[pose.x, pose.y, 0]], "Withdraw from blocked pickup", {
+        yaw: pose.yaw,
+        toleranceM: 0.035,
+      });
+      this.blockedPickups.delete(id);
     }
   }
   beforeStep(dt: number, packet: FleetPacket) {
@@ -1012,7 +1324,9 @@ export class MealWorkcell {
     this.props.update(b);
     const members = this.workers(packet);
     this.observeTraffic(dt, packet);
-    b.advance(dt, members, "measured");
+    this.clearBlockedPickups(b, members, packet, dt);
+    const clearing = [...this.releasing.values()].map((release) => release.station);
+    b.advance(dt, members, "measured", clearing, this.contacts.applianceHeat());
     this.props.update(b);
     for (const r of packet.robots) {
       const load = this.props.loadFor(b, r.id), vis = this.options.cadFleet.visuals.get(r.id);
@@ -1045,12 +1359,48 @@ export class MealWorkcell {
       // Hold the accepted joint configuration while backing away with the pan.
       // Resolving the same grip again can rotate the vessel into the faucet.
       if (withdraw && !withdraw.cleared && withdraw.index === withdraw.steps.length && carry) continue;
+      if (releasing?.exit && releasing.job === "wash") continue;
       const release = releasing?.retreatLocal && vis
         ? vis.container.localToWorld(releasing.retreatLocal.clone())
         : releasing?.target;
       if (release && cad.readToolFrame(r.id, this.at, new Quaternion())) {
-        const delta = release.clone().sub(this.at).clampLength(0, 0.28 * this.stepSeconds);
+        if (releasing?.job === "wash" && !releasing.exit) {
+          if (releasing.clearFinger && this.at.distanceTo(releasing.clearFinger) < 0.009) {
+            releasing.clearFinger = undefined;
+          }
+          const move = this.contacts.last?.agents.get(r.id);
+          const touch = move && move.fraction < 0.95 &&
+            move.contacts.find((c) =>
+              c.a.agent === r.id && c.a.link?.includes(".hand.") && c.b.fixture === "vessel:produce"
+            );
+          if (!releasing.clearFinger && touch) {
+            // A tray can settle obliquely on the drainboard. Back the exposed
+            // fingers clear of its real rim before retracting the open wrist.
+            const [nx, ny, nz] = touch.normal, normal = new Vector3(nx, nz, -ny);
+            const toward = release.clone().sub(this.at).dot(normal);
+            if (toward < 0.035) {
+              releasing.clearFinger = this.at.clone().addScaledVector(normal, 0.05);
+              release.addScaledVector(normal, 0.05 - toward);
+            }
+          }
+        }
+        const delta = (releasing?.clearFinger ?? release).clone().sub(this.at).clampLength(
+          0,
+          0.28 * this.stepSeconds,
+        );
         cad.setWorkTarget(r.id, this.at.clone().add(delta), 0.055, this.stepSeconds, releasing?.waistPitch);
+        continue;
+      }
+      if (r.archetype_id === "g1" && a?.id === "soup-water") {
+        const valve = this.props.soupAdditions.robotValvePlan(this.batch!, a, cad);
+        const aligned = valve && (valve.engageDistanceM > 0.05 ||
+          Math.cos(r.pose_blender_m.yaw - valve.yaw) > Math.cos(0.05));
+        cad.setWorkTarget(
+          r.id,
+          valve && atWork && aligned && separation < valve.engageDistanceM ? valve.target : null,
+          0.024,
+          this.stepSeconds,
+        );
         continue;
       }
       let requested = withdraw?.steps[withdraw.index] ??
@@ -1079,17 +1429,21 @@ export class MealWorkcell {
         atWork && separation < 1.20 && a?.phase === "deliver" && withdraw?.cleared &&
         cad.readToolFrame(r.id, this.at, new Quaternion())
       ) {
-        const delta = this.props.seatDelta(this.batch!, a, new Vector3());
+        const pouring = atSoupPot(a), docked = this.options.controller.isTaskDocked(r.id);
+        const delta = pouring
+          ? this.props.vegetablePour.plan(r.archetype_id === "quad-arm" ? "arm-dog" : "humanoid").target.sub(
+            this.at,
+          )
+          : this.props.seatDelta(this.batch!, a, new Vector3());
         if (delta) {
           const overhead = a.station === "board" || a.station === "sink" ? 0.16 : 0.085;
-          const docked = this.options.controller.isTaskDocked(r.id);
           if (!docked && carry && vis) {
             // Keep the accepted grasp tucked on its own shoulder while the chassis turns.
             const carryTarget = vis.container.localToWorld(carry.clone());
             delta.x = carryTarget.x - this.at.x;
             delta.z = carryTarget.z - this.at.z;
             delta.y = Math.max(carryTarget.y - this.at.y, delta.y + overhead);
-          } else {
+          } else if (!pouring) {
             // Clear the rim horizontally, then lower the accepted load onto the steel.
             if (a.station === "board") {
               // Present the washed vegetables on the near half of the 457 mm deep
@@ -1132,19 +1486,41 @@ export class MealWorkcell {
       cad.setWorkTarget(r.id, requested, opening, this.stepSeconds, lowBoard ? -0.32 : undefined);
     }
   }
+  private toolPlan(batch: KitchenMealService, assignment: MealAssignment, preset?: StaffFrame["preset"]) {
+    return this.props.tools.plan(batch, assignment) ??
+      this.props.pastaPour.plan(batch, assignment) ?? this.props.pastaDrain.plan(batch, assignment) ??
+      this.props.soupAdditions.plan(batch, assignment, preset) ??
+      this.props.soupTransfer.plan(batch, assignment, preset) ??
+      this.props.broccoliFinish.plan(batch, assignment, preset) ??
+      this.props.stirring.plan(batch, assignment, preset);
+  }
   private accept(a: FleetPacket, b: FleetPacket) {
     const cad = this.options.cadFleet, prior = new Map<string, WorkGripSnapshot | undefined>();
     const intent = new Map<string, string>();
+    const valveRobot = a.robots.find((r) =>
+      r.archetype_id === "g1" && this.batch!.assignments.get(r.id)?.id === "soup-water"
+    );
+    this.props.soupAdditions.prepareRobotValve(valveRobot && this.batch!.assignments.get(valveRobot.id), cad);
     for (const [worker, job] of this.batch!.assignments) {
+      // Only rubber pad contact with the moving valve face can admit this stroke.
+      if (worker === valveRobot?.id) continue;
       const cargo = this.batch!.cargo(job.id);
-      const tool = this.props.tools.plan(this.batch!, job);
+      const tool = this.toolPlan(this.batch!, job);
       if (tool) intent.set(worker, tool.toolId);
       else if (cargo) intent.set(worker, cargo);
       else if (job.id === "water") intent.set(worker, "pasta-filler");
       else if (job.id === "board-setup") intent.set(worker, "board-brush");
       else if (job.id === "wash") intent.set(worker, "rinse-sprayer");
     }
-    for (const [id, release] of this.releasing) if (release.target) intent.set(id, release.object);
+    for (const [id, release] of this.releasing) {
+      if (release.target && !release.unheld) {
+        // The same steel caddy now holds the squeezed dressing on the sink.
+        const object = release.object === "side-lemons" && this.batch!.side.completed.has("lemon-wash")
+          ? "side-dressing"
+          : release.object;
+        intent.set(id, object);
+      }
+    }
     const doorAt: Partial<Record<MealAssignment["station"], string>> = {
       cooler: "walkin_door",
       freezer: "freezer_door",
@@ -1154,6 +1530,11 @@ export class MealWorkcell {
     const openDoors = [...this.batch!.assignments.values()].flatMap((job) =>
       doorAt[job.station] ? [doorAt[job.station]!] : []
     );
+    for (const release of this.releasing.values()) {
+      // The cook still occupies the doorway while retracting from the seated pan.
+      const door = doorAt[release.station];
+      if (door) openDoors.push(door);
+    }
     for (const [id, withdraw] of this.withdrawals) {
       const door = doorAt[withdraw.source], worker = this.lastPanel.find((w) => w.id === id);
       if (
@@ -1175,6 +1556,11 @@ export class MealWorkcell {
       intent,
       this.stepSeconds,
       openDoors,
+      (id, holder, grip) => {
+        if (id !== "produce" || !atSoupPot(this.batch!.assignments.get(holder))) return null;
+        const worker = this.lastPanel.find((w) => w.id === holder);
+        return worker ? this.props.vegetablePour.motion(grip, worker.role, this.stepSeconds) : null;
+      },
     );
     for (const [id, checkpoint] of prior) cad.restoreWorkGrip(id, checkpoint, accepted.get(id) ?? 0);
     for (const r of b.robots) {
@@ -1223,10 +1609,28 @@ export class MealWorkcell {
     }
     const cad = this.options.cadFleet;
     this.pose(packet, false);
+    const carrier = this.batch.lots.produce.holder;
+    if (carrier && atSoupPot(this.batch.assignments.get(carrier)) && this.palm(carrier, this.at)) {
+      const worker = this.lastPanel.find((w) => w.id === carrier);
+      if (worker) {
+        const transfer = this.props.vegetablePour.observe(
+          this.stepSeconds,
+          this.batch.vegetableLoadKg,
+          worker.role,
+          this.at,
+        );
+        this.vegetableTransfer = { ...transfer, phase: this.props.vegetablePour.plan(worker.role).phase };
+        this.batch.receiveVegetables(carrier, transfer.receivedKg, transfer.spilledTotalKg);
+      }
+    }
     const setDown = (id: string) => {
       const b = this.batch!, a = b.assignments.get(id);
       if (a?.phase !== "deliver" || this.withdrawals.get(id)?.cleared !== true) return false;
       const cargo = b.cargo(a.id);
+      if (atSoupPot(a)) {
+        return this.vegetableTransfer?.complete === true &&
+          this.contacts.supportsPlacement("produce", id, "vessel:soup-tipping-rest");
+      }
       return Boolean(
         cargo && b.lots[cargo].holder === id && this.props.nearSeat(b, a) &&
           this.contacts.supportsPlacement(cargo, id, this.stations[a.station].fixture),
@@ -1246,6 +1650,13 @@ export class MealWorkcell {
         via = this.intermediate.get(w.id),
         stage = this.handStages.get(w.id);
       const a = this.batch.assignments.get(w.id);
+      if (a?.id === "soup-water" && w.archetype_id === "g1") {
+        const dose = this.props.soupAdditions.observeRobotWater(this.batch, a, cad, this.stepSeconds);
+        const accepted = dose &&
+          this.batch.receiveSoupAddition(w.id, dose.received, dose.spilled, dose.complete);
+        this.ready.set(w.id, Boolean(accepted && dose?.complete));
+        continue;
+      }
       const needsAlign = w.archetype_id === "quad-arm" && a?.phase === "collect" ||
         w.archetype_id === "optimus" && this.coldPickup(a);
       const atPickup = !needsAlign || this.options.controller.isTaskDocked(w.id);
@@ -1271,6 +1682,7 @@ export class MealWorkcell {
         if (item) {
           this.releasing.set(w.id, {
             job: a.id,
+            station: a.station,
             object: item,
             stance: [w.pose_blender_m.x, w.pose_blender_m.y],
             yaw: w.pose_blender_m.yaw,
@@ -1297,14 +1709,41 @@ export class MealWorkcell {
       const hand = f.sockets.pinch_grip_R;
       this.at.set(hand[0], hand[2], -hand[1]);
       const via = this.intermediate.get(f.staff_id), stage = this.handStages.get(f.staff_id);
-      if (via && stage && this.at.distanceTo(via) < 0.065) stage.step++;
+      // The caddy has only 16 mm of side clearance inside the appliance pocket.
+      const tolerance = a.station === "combi" && a.phase === "deliver" ? 0.008 : 0.065;
+      if (via && stage && this.at.distanceTo(via) < tolerance) stage.step++;
       const residual = f.audit.task_error_m.right;
       const touching = f.gesture === "touch"
         ? this.at.distanceTo(target) < 0.035
         : residual !== null && residual < 0.035 && this.at.distanceTo(target) < 0.16;
-      const toolReady = via
+      const pasta = a.id === "pasta-in" && !this.props.pastaPour.complete;
+      if (pasta) {
+        const transfer = this.props.pastaPour.observe(this.batch, a, f, this.stepSeconds);
+        if (transfer) this.batch.receiveMacaroni(f.staff_id, transfer.receivedKg, transfer.spilledTotalKg);
+      }
+      const supported = (tool: string, holder: string, fixture: string) =>
+        this.contacts.supportsPlacement(tool, holder, fixture);
+      const addition = this.props.soupAdditions.observe(this.batch, a, f, this.stepSeconds, supported);
+      const added = addition &&
+        this.batch.receiveSoupAddition(f.staff_id, addition.received, addition.spilled, addition.complete);
+      const drain = this.props.pastaDrain.observe(this.batch, a, f, this.stepSeconds);
+      const drained = drain && this.batch.receivePastaDrain(f.staff_id, drain) && drain.complete;
+      const scoop = this.props.soupTransfer.observe(this.batch, a, f, this.stepSeconds);
+      const ladled = scoop && this.batch.receiveSoupLadle(f.staff_id, scoop) && scoop.complete;
+      const dressing = this.props.broccoliFinish.observe(this.batch, a, f, this.stepSeconds, supported);
+      const dressed = dressing && this.batch.side.receiveFinish(dressing) && dressing.complete;
+      const toolReady = via || pasta || addition && !addition.complete
         ? false
-        : this.props.tools.observe(this.batch, a, f, Boolean(this.contacts.bladeTouch(f.staff_id)));
+        : a.id === "soup-water"
+        ? Boolean(added && addition?.complete)
+        : a.id === "drain"
+        ? Boolean(drained)
+        : a.id === "probe"
+        ? Boolean(ladled)
+        : a.id === "broccoli-finish"
+        ? Boolean(dressed)
+        : this.props.tools.observe(this.batch, a, f, Boolean(this.contacts.bladeTouch(f.staff_id))) ??
+          this.props.stirring.observe(this.batch, a, f);
       this.ready.set(
         f.staff_id,
         a.phase === "deliver" ? setDown(f.staff_id) : (toolReady ?? (f.phase === "working" && touching)),
@@ -1314,16 +1753,21 @@ export class MealWorkcell {
           ? this.batch.cargo(a.id)
           : a.id === "water"
           ? "pasta-filler"
+          : a.id === "drain"
+          ? "pasta-oil-bottle"
           : a.id === "board-setup"
           ? "board-brush"
           : a.id === "knife"
           ? "prep-knife"
+          : a.id === "pasta-in" || a.id === "broth" || a.id === "beans-in"
+          ? this.props.stirring.plan(this.batch, a)?.toolId
           : a.id === "wash"
           ? "rinse-sprayer"
           : null;
         if (item) {
           this.releasing.set(f.staff_id, {
             job: a.id,
+            station: a.station,
             object: item,
             stance: [f.root.x, f.root.y],
             yaw: f.root.yaw,
@@ -1341,11 +1785,15 @@ export class MealWorkcell {
       this.lastPanel,
       this.canAdvanceHeat(),
       this.contacts.last?.contacts.length ?? 0,
+      false,
+      this.contacts.grasp.last,
     );
   }
   private canAdvanceHeat() {
+    const cabinets = this.contacts.applianceHeat();
     return Boolean(
       this.batch && !this.options.clockHeld?.() && !this.batch.finished && !this.batch.assignments.size &&
+        (this.batch.menu === "minestrone" || cabinets.steamOn && cabinets.holdingOn) &&
         !this.releasing.size &&
         this.people.every((f) => f.speed_m_s < 0.02) &&
         this.options.controller.robots.every((r) => Math.hypot(...r.linear_vel_mps) < 0.02),
@@ -1355,8 +1803,9 @@ export class MealWorkcell {
   advanceCooking() {
     if (!this.canAdvanceHeat() || !this.batch) return 0;
     const before = this.batch.elapsedS, workers = this.workers(this.options.controller.snapshot());
+    const cabinets = this.contacts.applianceHeat();
     for (let i = 0; i < 900 && !this.batch.assignments.size && !this.batch.finished; i++) {
-      this.batch.advance(1, workers, "measured");
+      this.batch.advance(1, workers, "measured", [], cabinets);
     }
     const change = this.batch.elapsedS - before;
     this.heatOnlyS += change;
@@ -1366,6 +1815,7 @@ export class MealWorkcell {
       this.canAdvanceHeat(),
       this.contacts.last?.contacts.length ?? 0,
       true,
+      this.contacts.grasp.last,
     );
     return change;
   }
@@ -1380,6 +1830,7 @@ export class MealWorkcell {
       heatOnlyS: this.heatOnlyS,
       completed: b.history.map((entry) => entry.id),
       finished: b.finished,
+      graspContacts: [...this.contacts.grasp.audit.values()],
       traffic: this.traffic?.snapshot(),
       releases: [...this.releasing.entries()].map(([id, r]) => ({
         id,
@@ -1440,7 +1891,8 @@ export class MealWorkcell {
         pasta: b.portionsServed("pasta"),
         broccoli: b.portionsServed("broccoli"),
       },
-      heatJ: b.soup.suppliedJ + b.pasta.suppliedJ,
+      heatJ: b.heatJ,
+      spilledSoupHeatJ: b.spilledSoupHeatJ,
       passHeatJ: b.soup.passHeatJ + b.pasta.passHeatJ + b.side.passHeatJ,
       temperaturesC: { soup: b.soup.temperatureC, pasta: b.pasta.temperatureC },
       lab: this.lab,
@@ -1460,11 +1912,19 @@ export class MealWorkcell {
       contactTicks: this.contactTicks,
       cutting: this.people.map((f) => this.contacts.bladeTouch(f.staff_id)).find(Boolean) ?? null,
       carrotCuts: b.cutting.snapshot(),
+      vegetableTransfer: this.vegetableTransfer ?? null,
+      pastaTransfer: this.props.pastaPour.snapshot(),
+      pastaDrain: this.props.pastaDrain.snapshot(),
+      soupTransfer: this.props.soupTransfer.snapshot(),
+      soupAdditions: this.props.soupAdditions.snapshot(),
+      broccoliFinish: this.props.broccoliFinish.snapshot(),
+      stoveTools: this.props.stirring.snapshot(),
       humanWorkS: b.humanWorkS,
       robotWorkS: b.robotWorkS,
       humanOnShiftS: b.humanOnShiftS,
       robotOnShiftS: b.robotOnShiftS,
       history: b.history,
+      pickupHandoffs: b.pickupHandoffs,
     };
   }
   get running() {
@@ -1489,9 +1949,11 @@ export class MealWorkcell {
     this.carryLocal.delete(id);
     this.loadedAisles.delete(id);
     this.givingWay.delete(id);
+    this.yieldBays.delete(id);
   }
   dispose() {
     this.stop();
+    this.props.soupAdditions.connectBearings(null);
     this.options.scene.remove(this.props.root);
     if (this.staff) this.options.scene.remove(this.staff.group);
   }

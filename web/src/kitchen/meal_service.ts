@@ -85,6 +85,7 @@ export type Station =
   | "pass"
   | keyof typeof lemonBroccoliDocks;
 export type MealMenu = "minestrone" | "soup-and-broccoli";
+type CabinetHeat = { steamOn: boolean; holdingOn: boolean };
 export type MealStart = "storage" | "pass";
 export type MealRole = "cook" | "humanoid" | "arm-dog";
 export type FloorPoint = [number, number];
@@ -94,6 +95,8 @@ export interface MealWorker {
   /** Physical end effector of the installed body. Legacy crew records omit this field. */
   tool?: import("./work_grip").WorkToolKind | null;
   archetype?: string;
+  /** A worker retracting a hand from the last task still occupies its station. */
+  available?: boolean;
   position: FloorPoint;
   /** Live workcells require the accepted hand to reach the object or workstation. */
   handReady?: (assignment: MealAssignment) => boolean;
@@ -798,7 +801,7 @@ export class KitchenMealService {
         return true;
     }
   }
-  private updateHeat(dt: number) {
+  private updateHeat(dt: number, cabinetHeat?: CabinetHeat) {
     const pastaPan = this.lots["pasta-pan"], soupPan = this.lots["soup-pan"], sidePan = this.lots["side-pan"];
     const seated = (pan: MealLot) => pan.at === "pass" && !pan.holder && pan.kg > 0;
     const occupied = [pastaPan, soupPan, sidePan].filter(seated).length;
@@ -807,7 +810,7 @@ export class KitchenMealService {
       setpointC: servingShelf.setpointC,
     };
     if (this.menu === "soup-and-broccoli") {
-      this.side.advance(dt, { passHeatW: seated(sidePan) ? shelf.limitW : 0 });
+      this.side.advance(dt, { ...cabinetHeat, passHeatW: seated(sidePan) ? shelf.limitW : 0 });
     }
     this.pasta.advance(
       dt,
@@ -964,7 +967,7 @@ export class KitchenMealService {
       ) &&
         this.elapsedS - since < 90;
       const free = capable.filter((w) =>
-        !this.assignments.has(w.id) && (!reserveCarrier || w.role !== "cook")
+        w.available !== false && !this.assignments.has(w.id) && (!reserveCarrier || w.role !== "cook")
       );
       // A cook who just prepared the food at this bench can pick up the full tray.
       // Sending another worker down a crowded aisle for that handoff costs walking time.
@@ -1014,7 +1017,7 @@ export class KitchenMealService {
     const tried = this.blockedCarriers.get(assignment.id) ?? new Set<string>();
     const available = crew.some((w) =>
       w.id !== worker && !tried.has(w.id) &&
-      !this.assignments.has(w.id) && this.eligible(w, job)
+      w.available !== false && !this.assignments.has(w.id) && this.eligible(w, job)
     );
     if (!available) return false;
     tried.add(worker);
@@ -1037,6 +1040,7 @@ export class KitchenMealService {
     crew: MealWorker[],
     portions: "recipe" | "measured" = "recipe",
     clearing: readonly Station[] = [],
+    cabinetHeat?: CabinetHeat,
   ) {
     if (!Number.isFinite(dt) || dt <= 0 || dt > 2.5) {
       throw new Error("Meal clock requires a finite step in (0, 2.5] s");
@@ -1045,7 +1049,7 @@ export class KitchenMealService {
     this.elapsedS += dt;
     this.fillingWater = false;
     this.washingProduce = false;
-    this.updateHeat(dt);
+    this.updateHeat(dt, cabinetHeat);
     this.dispatch(crew, clearing);
     for (const worker of crew) {
       if (worker.role === "cook") this.humanOnShiftS += dt;

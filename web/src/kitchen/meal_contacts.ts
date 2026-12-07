@@ -31,8 +31,10 @@ interface PosedBody {
   grip?: RigidPose;
 }
 interface Door {
+  hazard: string;
   door: Object3D;
   angle: number;
+  joint: { angle_min_rad: number };
 }
 export interface MovingFixtures {
   doors: Door[];
@@ -137,6 +139,15 @@ export class ServiceContacts {
   canCollect(station: string, mesh: Object3D | undefined) {
     const door = this.cold.get(station);
     return !door || Boolean(mesh && door.canWithdraw(mesh));
+  }
+  applianceHeat() {
+    // At 0.005 rad the free edge of the 0.8 m door is within 4 mm of the seal.
+    // Read the angle accepted by CCD, including a door held open against a cook or pan.
+    const sealed = (id: string) => {
+      const hinge = this.moving?.doors.find((h) => h.hazard === id);
+      return Boolean(hinge && Math.abs(hinge.angle - hinge.joint.angle_min_rad) <= 0.005);
+    };
+    return { steamOn: sealed("combi_door"), holdingOn: sealed("warmer_door") };
   }
   cargoMotion(id: string) {
     return this.placed.get(id)?.motion;

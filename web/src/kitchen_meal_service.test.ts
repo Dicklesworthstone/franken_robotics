@@ -23,6 +23,24 @@ const metadata = await Bun.file(new URL(assets + "site_metadata.json", import.me
 const room = manifestFromKitchenFiles(metadata, manifest), stations = mealStations(manifest.fixtures);
 const walk = new KitchenWalkMap(room.room_width_m, room.room_depth_m, room.static_aabbs, 0.3, 1.74);
 
+test("the staffed meal clock supplies steam only while the combi door seals", () => {
+  const batch = new KitchenMealService(stations, measured, "human", "soup-and-broccoli");
+  expect(batch.side.pickup("broccoli-stock")).toBe(true);
+  expect(batch.side.complete("broccoli-stock")).toBe(true);
+  const stepWithSteam = (steamOn: boolean) =>
+    batch.advance(1, [], "measured", [], { steamOn, holdingOn: true });
+  for (let i = 0; i < 30; i++) stepWithSteam(false);
+  expect(batch.side.steamSeconds).toBe(0);
+  expect(batch.side.steamHeatJ).toBe(0);
+  expect(batch.side.ambientHeatJ).toBeGreaterThan(0);
+  for (let i = 0; i < 10; i++) stepWithSteam(true);
+  const supplied = batch.side.steamHeatJ;
+  expect(batch.side.steamSeconds).toBe(10);
+  expect(supplied).toBeGreaterThan(0);
+  stepWithSteam(false);
+  expect(batch.side.steamHeatJ).toBe(supplied);
+});
+
 test("a serving shift opens with weighed hot pans and can count only food physically transferred", () => {
   const batch = new KitchenMealService(stations, measured, "hybrid", "soup-and-broccoli", "pass");
   expect(batch.jobCount).toBe(2);
@@ -321,7 +339,7 @@ test("the installed G1 palm can operate the kettle filler while a cook covers a 
   const cook: MealWorker = { id: "line", role: "cook", position: here };
   const renamed: MealWorker = { ...g1, id: "g1-01", archetype: "optimus", tool: "pinch" };
   for (const mode of ["hybrid", "human"] as const) {
-    for (const situation of ["available", "occupied", "absent"] as const) {
+    for (const situation of ["available", "occupied", "withdrawing", "absent"] as const) {
       const batch = new KitchenMealService(stations, measured, mode);
       batch.completed.add("board");
       if (situation === "occupied") {
@@ -333,7 +351,9 @@ test("the installed G1 palm can operate the kettle filler while a cook covers a 
           progress: 0,
         });
       }
-      const crew = situation === "absent" ? [renamed, cook] : [renamed, g1, cook];
+      const crew = situation === "absent"
+        ? [renamed, cook]
+        : [renamed, { ...g1, available: situation !== "withdrawing" }, cook];
       batch.advance(1 / 30, crew, "measured", ["cooler", "freezer", "pantry", "pasta", "board", "sink"]);
       const operator = mode === "hybrid" && situation === "available" ? g1 : cook;
       expect(batch.assignments.get(operator.id)?.id).toBe("soup-water");

@@ -3,6 +3,19 @@ import type {WmPrediction} from './badas_edge';
 export const CLIP_FRAMES = 16;
 export const MAX_CONTROL_LAG_FRAMES = 2 * CLIP_FRAMES;
 export const FRAME_PERIOD_S = 1 / 8;
+export const OPTICAL_STEP_S = FRAME_PERIOD_S / 4;
+
+/** Consume whole mechanics ticks. A pending exposure owns its physical pose until the camera reads it. */
+export function fixedMechanicsSteps(elapsedS: number, stepS: number, untilExposureS = Infinity) {
+  const elapsedTicks = Math.floor((elapsedS + 1e-9) / stepS);
+  const availableTicks = Math.max(0, Math.floor((untilExposureS + 1e-9) / stepS));
+  return {
+    steps: Math.min(elapsedTicks, availableTicks),
+    // A slow sensor can drop wall time, but cannot create a backlog of physical steps.
+    remainderS: Math.max(0, elapsedS - elapsedTicks * stepS),
+  };
+}
+
 export type WorkerMode = 'nexar-hf' | 'synthetic';
 export interface CameraExposure {
   tick: number;

@@ -17,7 +17,7 @@ import {
   type WmStepInput,
 } from './lie_fleet';
 import {FpvWorldModel, type WmPrediction} from './badas_edge';
-import {CLIP_FRAMES, FRAME_PERIOD_S, MAX_CONTROL_LAG_FRAMES, CrewCameras, WeightedCamera, encodeCameraRgb, type AppliedPrediction, type CameraExposure, type CrewCamera, type WorkerMode} from './weighted_camera';
+import {CLIP_FRAMES, FRAME_PERIOD_S, MAX_CONTROL_LAG_FRAMES, OPTICAL_STEP_S, CrewCameras, WeightedCamera, encodeCameraRgb, fixedMechanicsSteps, type AppliedPrediction, type CameraExposure, type CrewCamera, type WorkerMode} from './weighted_camera';
 import {batchStaticMeshes} from './static_meshes';
 import {fixtureMaterialSetup} from './fixture_materials';
 import {createMealWorkcell, type MealWorkcell} from './meal_workcell';
@@ -1594,22 +1594,19 @@ async function renderFrame(now: number) {
       needsResize = false;
     }
     const cameraHold = serviceCameraHold();
-    let simDt = cameraHold || simPaused && !stepOnce ? 0 : (stepOnce ? 1 / 30 : dt * timeScale);
-    let fixedSteps: number | undefined;
-    if (meal?.running && !(focal && workerMode)) {
-      // Match the production mechanics replay across 60 Hz monitors, variable refresh
-      // and slow draws. The optical worker has a separate exact 8 Hz capture boundary.
-      if (simPaused || cameraHold) serviceRemainderS = 0;
-      serviceRemainderS += simDt;
-      fixedSteps = Math.floor((serviceRemainderS + 1e-9) * 30);
-      simDt = fixedSteps / 30;
-      serviceRemainderS = Math.max(0, serviceRemainderS - simDt);
-    } else serviceRemainderS = 0;
     const sampleAt = rosterWorker ? crewCameras.nextSampleS : nextSampleS;
-    if (focal && workerMode && controller) {
-      // Sample in simulation time even when WebGPU readback or the checkpoint is slower than real time.
-      simDt = Math.min(simDt, Math.max(0, sampleAt - controller.sim_time_s));
-    }
+    const untilExposureS = focal && workerMode && controller ? sampleAt - controller.sim_time_s : undefined;
+    const stepS = untilExposureS === undefined ? 1 / 30 : OPTICAL_STEP_S;
+    let simDt = cameraHold || simPaused && !stepOnce ? 0 : (stepOnce ? stepS : dt * timeScale);
+    let fixedSteps: number | undefined;
+    if (meal?.running || untilExposureS !== undefined) {
+      // Every optical interval contains four equal native ticks, at any display refresh rate.
+      if (simPaused || cameraHold) serviceRemainderS = 0;
+      const budget = fixedMechanicsSteps(serviceRemainderS + simDt, stepS, untilExposureS);
+      fixedSteps = budget.steps;
+      simDt = fixedSteps * stepS;
+      serviceRemainderS = budget.remainderS;
+    } else serviceRemainderS = 0;
     if (controller && simDt > 1e-7) {
       stepOnce = false;
       const command = (p: WmPrediction | null): WmStepInput => ({

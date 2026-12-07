@@ -1,5 +1,41 @@
 import {expect, test} from 'bun:test';
-import {CLIP_FRAMES, MAX_CONTROL_LAG_FRAMES, CrewCameras, WeightedCamera, encodeCameraRgb} from './kitchen/weighted_camera';
+import {CLIP_FRAMES, FRAME_PERIOD_S, MAX_CONTROL_LAG_FRAMES, OPTICAL_STEP_S, CrewCameras, WeightedCamera, encodeCameraRgb, fixedMechanicsSteps} from './kitchen/weighted_camera';
+import {initKitchenWasm} from './kitchen/badas_edge';
+import {CommissaryFleetController} from './kitchen/lie_fleet';
+
+test('fast, slow and uneven displays expose the same accepted native poses every four mechanics ticks', async () => {
+  expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
+  const drive = (draws: number[]) => {
+    const fleet = new CommissaryFleetController(undefined, 'service');
+    const start = fleet.snapshot().robots.find(r => r.id === 'optimus-01')!.pose_blender_m;
+    fleet.setTaskPath('optimus-01', [[start.x + 1.2, start.y, 0]], 'camera clock test');
+    const input = {source: 'idle', frame_seq: 0, latency_ms: 0, collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0};
+    const frames = [];
+    let until = 0, remainder = 0;
+    for (let draw = 0; draw < 2000 && frames.length < CLIP_FRAMES; draw++) {
+      const budget = fixedMechanicsSteps(remainder + draws[draw % draws.length]!, OPTICAL_STEP_S, until - fleet.sim_time_s);
+      remainder = budget.remainderS;
+      for (let i = 0; i < budget.steps; i++) fleet.step(OPTICAL_STEP_S, input);
+      if (fleet.sim_time_s + 1e-9 >= until) {
+        const robot = fleet.snapshot().robots.find(r => r.id === 'optimus-01')!;
+        frames.push({t: fleet.sim_time_s, tick: fleet.tick, pose: robot.pose_blender_m});
+        until += FRAME_PERIOD_S;
+      }
+    }
+    expect(frames.length).toBe(CLIP_FRAMES);
+    expect(Math.abs(frames.at(-1)!.pose.x - start.x)).toBeGreaterThan(.10);
+    return frames;
+  };
+  const fast = drive([1 / 144]);
+  expect(fast.map(f => f.tick)).toEqual(Array.from({length: CLIP_FRAMES}, (_, i) => i * 4));
+  expect(fast.map(f => f.t)).toEqual(Array.from({length: CLIP_FRAMES}, (_, i) => i / 8));
+  expect(drive([1 / 60])).toEqual(fast);
+  expect(drive([.28, .22])).toEqual(fast);
+  expect(drive([.007, .024, .09, .012])).toEqual(fast);
+  // A blocked exposure holds still without banking a burst of future steps.
+  expect(fixedMechanicsSteps(.5, OPTICAL_STEP_S, 0)).toEqual({steps: 0, remainderS: 0});
+  expect(fixedMechanicsSteps(1 / 30, 1 / 30)).toEqual({steps: 1, remainderS: 0});
+});
 
 test('camera wire encoding preserves each RGB byte and the bounds of its typed-array view', () => {
   const backing = Uint8Array.from({length: 256 * 256 * 3 + 4}, (_, i) => i % 256);

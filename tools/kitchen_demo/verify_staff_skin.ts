@@ -66,41 +66,49 @@ try {
     const started = performance.now();
     const view = await KitchenStaffView.load(manifest, ["p50", "p95"]);
     const loadMs = performance.now() - started;
-    const crew = new KitchenStaffCrew(manifest);
-    crew.dispatch({
-      staff_id: "prep",
-      preset: "p50",
-      seq: 1,
-      at: { x: 0, y: 0.56, yaw: 0 },
-      goal: { x: 0, y: 0.56 },
-      activity: "walk",
-    });
-    crew.dispatch({
-      staff_id: "line",
-      preset: "p95",
-      seq: 1,
-      at: { x: -3.5, y: -0.58, yaw: 0 },
-      goal: { x: 2, y: -0.58 },
-      activity: "walk",
-    });
-    let frames = crew.frames();
+    function placeCrew(x: number, y: number) {
+      const crew = new KitchenStaffCrew(manifest);
+      crew.dispatch({
+        staff_id: "prep",
+        preset: "p50",
+        seq: 1,
+        at: { x, y: y + 0.56, yaw: 0 },
+        goal: { x, y: y + 0.56 },
+        activity: "walk",
+      });
+      crew.dispatch({
+        staff_id: "line",
+        preset: "p95",
+        seq: 1,
+        at: { x: x - 3.5, y: y - 0.58, yaw: 0 },
+        goal: { x: x + 2, y: y - 0.58 },
+        activity: "walk",
+      });
+      const initial = crew.frames();
+      crew.dispatch({
+        staff_id: "prep",
+        preset: "p50",
+        seq: 2,
+        goal: { x, y: y + 0.56 },
+        activity: "prep",
+        work_point: { x: x + 0.48, y: y + 0.53, z: 1.16 },
+        gesture: "touch",
+      });
+      return { crew, initial };
+    }
+    const { crew, initial } = placeCrew(0, 0);
+    const offset = new T.Vector3(9, 0, -13);
+    const shiftedCrew = placeCrew(offset.x, -offset.z).crew;
+    let frames = initial;
     view.sync(frames);
     const before = new Map(
       frames.map(
         (f) => [f.staff_id, view.object(f.staff_id).getObjectByName("index_02_R").quaternion.clone()],
       ),
     );
-    crew.dispatch({
-      staff_id: "prep",
-      preset: "p50",
-      seq: 2,
-      goal: { x: 0, y: 0.56 },
-      activity: "prep",
-      work_point: { x: 0.48, y: 0.53, z: 1.16 },
-      gesture: "touch",
-    });
     for (let t = 0; t < 111; t++) {
       frames = crew.step(1 / 30);
+      shiftedCrew.step(1 / 30);
       view.sync(frames);
     }
     const scene = new T.Scene();
@@ -158,6 +166,25 @@ try {
         fingerCurlRad: before.get(f.staff_id).angleTo(root.getObjectByName("index_02_R").quaternion),
       };
     });
+    // Translate an accepted pose across the room. Every visible corner must translate rigidly,
+    // including the apron straps whose joint weights were fitted to the underlying jacket.
+    const surfaces = frames.flatMap((f) => view.meshes(f.staff_id)).map((mesh) => ({
+      mesh,
+      before: Array.from(
+        { length: mesh.geometry.getAttribute("position").count },
+        (_, i) => mesh.getVertexPosition(i, new T.Vector3()).applyMatrix4(mesh.matrixWorld),
+      ),
+    }));
+    view.sync(shiftedCrew.frames());
+    let skinTranslationErrorM = 0;
+    const posed = new T.Vector3();
+    for (const { mesh, before } of surfaces) {
+      before.forEach((p, i) => {
+        mesh.getVertexPosition(i, posed).applyMatrix4(mesh.matrixWorld);
+        skinTranslationErrorM = Math.max(skinTranslationErrorM, posed.sub(p).distanceTo(offset));
+      });
+    }
+    view.sync(frames);
     const { createKitchenRenderer } = await import("/kitchen/f3d_renderer.mjs");
     const { fixtureMaterialSetup } = await import("/fixture_materials.js");
     const host = document.createElement("div");
@@ -172,12 +199,13 @@ try {
       fixtureMaterialSetup([scene]),
     );
     await rendered.render();
-    return { route: rendered.route, attempts: rendered.attempts, loadMs, readings };
+    return { route: rendered.route, attempts: rendered.attempts, loadMs, readings, skinTranslationErrorM };
   }, values.renderer);
   console.log(JSON.stringify(evidence));
   if (positionals[0]) await page.screenshot({ path: positionals[0] });
   assert.deepEqual(errors, []);
   assert.equal(evidence.route, values.renderer, JSON.stringify(evidence.attempts));
+  assert(evidence.skinTranslationErrorM < 1e-5, "Translating the cook must preserve every body part");
   const readings = evidence.readings;
   assert.deepEqual(readings.map((r) => r.phase).sort(), ["walking", "working"]);
   for (const r of readings) {

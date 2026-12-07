@@ -215,10 +215,16 @@ function fitApronStraps(apron: SkinnedMesh, jacket: SkinnedMesh, chestY: number)
     const influences = [...weights].sort((a, b) => b[1] - a[1]).slice(0, 4);
     const total = influences.reduce((sum, [, w]) => sum + w, 0);
     if (!total) continue;
-    for (let k = 0; k < 4; k++) {
+    // The donor stores normalized bytes. Preserve their exact sum after rounding, or
+    // world translation scales a corner's position by 254/255 or 256/255.
+    let primary = 1;
+    for (let k = 1; k < 4; k++) {
       skin.setComponent(i, k, influences[k]?.[0] ?? 0);
       weight.setComponent(i, k, (influences[k]?.[1] ?? 0) / total);
+      primary -= weight.getComponent(i, k);
     }
+    skin.setComponent(i, 0, influences[0]![0]);
+    weight.setComponent(i, 0, primary);
     n.normalize();
     const gap = v.subVectors(p, nearest).dot(n);
     if (gap < 0.003) p.addScaledVector(n, mix * Math.min(0.004, 0.003 - gap));

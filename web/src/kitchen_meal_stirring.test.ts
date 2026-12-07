@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { Group, Scene, Vector3 } from "three";
+import { Group, type Object3D, Scene, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import * as engine from "../static/kitchen/thermal/fs_kitchen_engine.js";
 import { measureKitchenLab } from "./kitchen/meal_thermal";
@@ -58,6 +58,7 @@ for (
       expect(a.id).toBe(name);
       const read = (id: string) => model("meal/" + id + ".glb");
       const props = await MealProps.load(st, read), stir = props.stirring;
+      const returnedCans: { id: string; mesh: Object3D; holder: null }[] = [];
       // Production's two-cook cold opening lands each carrier on its own support.
       props.accept("base", planarPose(14.557403, 7.825395, 0, 0.914375));
       props.accept("beans", planarPose(14.560291, 8.563998, 0, 0.914375));
@@ -80,6 +81,24 @@ for (
             }
             : props.vegetablePour.parkedPose(),
         );
+        // The physical pour returns independent empty cans to the original trays.
+        // Keep each shell and its raised handle at the accepted set-down pose.
+        for (
+          const [cargo, pose] of [
+            ["base", planarPose(14.5912378313, 7.8843797793, 1.05, 0.9412058502)],
+            ["beans", planarPose(14.560291, 8.469998, -Math.PI / 2, 0.9409269713)],
+          ] as const
+        ) {
+          if (cargo === "beans" && name !== "beans-in") continue;
+          const id = "soup-addition-" + cargo, mesh = props.cargo.get(cargo)?.getObjectByName(id);
+          if (!mesh) throw new Error("Missing returned soup vessel " + id);
+          props.soupAdditions.root.attach(mesh);
+          expect(props.soupAdditions.accept(id, pose)).toBe(true);
+          mesh.traverse((node) => {
+            if (node.userData.liquid) node.visible = false;
+          });
+          returnedCans.push({ id, mesh, holder: null });
+        }
       }
       props.update(b);
       if (name !== "pasta-in") {
@@ -162,7 +181,7 @@ for (
           packet,
           motions,
           () => {},
-          props.physical(b, motions),
+          [...props.physical(b, motions), ...returnedCans],
           new Map([[worker.id, plan.toolId]]),
           dt,
           [],

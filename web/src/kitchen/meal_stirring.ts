@@ -240,8 +240,9 @@ export class StoveStirring {
       // The shorter reach needs 100 mm more access between the staged broth
       // carrier and the parked produce tray.
       stancePoint.addScaledVector(new Vector3(Math.sin(s.yaw), 0, Math.cos(s.yaw)), -0.100);
-    } else if (pot === "soup" && h.job === "broth") {
-      // Leave the taller cook's tucked hand clear of the returned stock measures.
+    } else if (pot === "soup") {
+      // The empty stock measures stay on their carrier through the bean stir. Keep
+      // the taller cook's tucked hand behind that bail for both soup operations.
       stancePoint.addScaledVector(new Vector3(Math.cos(s.yaw), 0, -Math.sin(s.yaw)), -0.131);
       stancePoint.addScaledVector(new Vector3(Math.sin(s.yaw), 0, Math.cos(s.yaw)), -0.022);
     }

@@ -28,8 +28,9 @@ test("the mechanics replay stops the elevated warmer door on the adjacent cabine
   expect(() => installEquipmentContacts(model, manifest, missing)).toThrow("Incomplete");
   expect(first.geometry).toBe(original);
   const targets = installEquipmentContacts(model, manifest, pack) as Map<string, Mesh>;
-  expect([...targets.keys()].filter(key => !key.endsWith("__table"))).toHaveLength(12);
+  expect([...targets.keys()].filter(key => !key.endsWith("__table") && !key.endsWith("__sink"))).toHaveLength(12);
   expect([...targets.keys()].filter(key => key.endsWith("__table"))).toHaveLength(9);
+  expect(targets.has("veg-sink-prep-1__sink")).toBe(true);
   const neighbor = targets.get("holding-cab-2__cabinet_door");
   expect(neighbor).toBeDefined();
   const { createKitchenMovers } = await import(new URL("kitchen_scene.mjs", assets).href);
@@ -178,6 +179,26 @@ test("the native Optimus chassis strikes the surveyed worktable face and loses t
   expect(low.tangentialImpulse).toBeGreaterThan(0);
   expect(dry.tangentialImpulse).toBeGreaterThan(10 * low.tangentialImpulse);
   expect(dry.tangentialSpeed).toBeLessThan(low.tangentialSpeed - .30);
+});
+
+test("the prep sink retains its pitched receiving steel, open bowl, physical drain and fixed supply shank", async () => {
+  const assets = new URL("../static/kitchen/", import.meta.url);
+  const manifest = await Bun.file(new URL("assets/commissary_catering_3200.scene3d.v1.json", assets)).json();
+  const pack = await new GLTFLoader().parseAsync(await Bun.file(new URL("fixtures/equipment_contacts.glb", assets)).arrayBuffer(), "");
+  const targets = installEquipmentContacts(room.clone(true), manifest, pack.scene) as Map<string, Mesh>;
+  const sink = targets.get("veg-sink-prep-1__sink")!, ray = new Raycaster();
+  ray.layers.set(31);
+  function hits(x: number, depth: number, y: number) {
+    ray.set(sink.localToWorld(new Vector3(x, y, -depth)), new Vector3(0, -1, 0));
+    return ray.intersectObject(sink, false).map(hit => sink.worldToLocal(hit.point).y);
+  }
+  const left = hits(.75, .21, 1.3)[0]!, centre = hits(.90, .21, 1.3)[0]!, right = hits(1.12, .21, 1.3)[0]!;
+  expect(centre).toBeCloseTo(.920736, 5);
+  expect((right - left) / .37).toBeCloseTo(.015 / .579, 5);
+  expect(hits(.10, .34, 1.2)[0]).toBeCloseTo(.5824, 5);
+  expect(hits(.335, .335, 1)[0]).toBeCloseTo(.5884, 5);
+  expect(hits(.335, .698, 1.062).some(h => h >= 1.04 && h < 1.062)).toBe(true);
+  expect(hits(.335, .448, 1.055)[0]).toBeCloseTo(1.052, 3);
 });
 
 test("contact facets are fitted in the mechanical part's frame and invisible to the rendering camera", () => {

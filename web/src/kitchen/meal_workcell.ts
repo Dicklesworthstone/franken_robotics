@@ -226,6 +226,8 @@ export class MealWorkcell {
       );
     }
     options.scene.add(props.root);
+    const sink = options.scene.getObjectByName("fx_" + stations.sink.fixture.replaceAll("-", "_"));
+    if (sink) props.rinse.fitSink(sink);
     if (staff) options.scene.add(staff.group);
     props.root.visible = false;
     if (staff) staff.group.visible = false;
@@ -1661,7 +1663,7 @@ export class MealWorkcell {
       filler.advance(dt, touch, minestroneIngredients.pastaWaterKg);
       b.receivePastaWater(filler.snapshot());
     }
-    b.advance(dt, members, "measured", clearing, this.contacts.applianceHeat());
+    b.advance(dt, members, "measured", clearing, this.contacts.applianceHeat(), () => this.props.rinseCoverage());
     this.props.update(b);
     for (const r of packet.robots) {
       const load = this.props.loadFor(b, r.id), vis = this.options.cadFleet.visuals.get(r.id);

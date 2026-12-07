@@ -1219,7 +1219,7 @@ function showOverview() {
   }
 }
 
-function showStation(dock: {work: [number,number,number]; yaw: number}, pass = false) {
+function showStation(dock: {work: [number,number,number]; yaw: number; fixture: string}, pass = false) {
   if (!hideHud) {
     restoreRobotPanel = true;
     setPanelHidden(true);
@@ -1228,12 +1228,23 @@ function showStation(dock: {work: [number,number,number]; yaw: number}, pass = f
   const [x,y,z] = dock.work;
   const forward = new THREE.Vector3(Math.cos(dock.yaw),0,-Math.sin(dock.yaw));
   const along = new THREE.Vector3(Math.sin(dock.yaw),0,Math.cos(dock.yaw));
-  const look = new THREE.Vector3(x,z+0.19,-y).addScaledVector(along,pass ? -0.36 : 0);
-  const distance = $('viewport').clientWidth < $('viewport').clientHeight ? 3.8 : 2.8;
-  // Look across the plated food toward the cook and keep the full length of the pass in view.
-  const dest = look.clone().addScaledVector(forward,pass ? distance : -distance * 0.55).addScaledVector(along,pass ? 0.95 : 1.05);
-  dest.y += pass ? 1.8 : 1.16;
-  if (!pass && isPointBlockedByFixture(dest.x, -dest.z, dest.y)) dest.addScaledVector(along, -2.10);
+  const portrait = $('viewport').clientWidth < $('viewport').clientHeight;
+  const look = new THREE.Vector3(x,z,-y), dest = new THREE.Vector3();
+  if (dock.fixture === 'veg-sink-prep-1') {
+    // Look along the drainboard from the basin end so the cook's body leaves the nozzle and tray in view.
+    look.addScaledVector(along,-.13).addScaledVector(forward,.085);
+    look.y += .086;
+    const zoom = portrait ? 1.28 : 1;
+    dest.copy(look).addScaledVector(along,-1.24 * zoom).addScaledVector(forward,-.47 * zoom);
+    dest.y += .72 * zoom;
+  } else {
+    look.addScaledVector(along,pass ? -0.36 : 0);
+    look.y += .19;
+    const distance = portrait ? 3.8 : 2.8;
+    dest.copy(look).addScaledVector(forward,pass ? distance : -distance * 0.55).addScaledVector(along,pass ? 0.95 : 1.05);
+    dest.y += pass ? 1.8 : 1.16;
+    if (!pass && isPointBlockedByFixture(dest.x, -dest.z, dest.y)) dest.addScaledVector(along, -2.10);
+  }
   if (reducedMotion.matches || !controls) {
     camera.position.copy(dest);
     controls?.target.copy(look);

@@ -7,7 +7,7 @@ import {visibleSolids} from "./meal_contacts";
 import type {StaffMotionProposal} from "./kitchen_staff";
 import {bowlShellContacts,broccoliCargoMesh,broccoliPourPoint,broccoliServingBowl,broccoliScoopPoint,broccoliSpoonful,setBroccoliBowlPortions,setBroccoliIceFraction,setBroccoliPanPortions} from "./meal_side_props";
 import {lemonBroccoliRecipe,servingShelf} from "./meal_side";
-import {MealRinse} from "./meal_rinse";
+import {MealRinse,seatOnPrepDrainboard} from "./meal_rinse";
 import {fitCookwareGrain, MealUtensil} from "./meal_utensils";
 import {MealToolsWork} from "./meal_tools_work";
 import {fitVegetableChute,VegetablePour} from "./meal_pour";
@@ -138,7 +138,7 @@ export class MealProps {
   private readonly hotelInterior:{width:number;depth:number;height:number};
   private ladleSocket:Object3D;private ladleFood=new Map<string,Object3D>();private loadedFood?:Object3D;
   private soupSurface:Mesh; private pastaWater:Mesh;private pastaContents:Group;
-  private rinse=new MealRinse();
+  readonly rinse=new MealRinse();
   private fillerValve:Mesh;private boardHandle:Object3D;
   private fixed:PhysicalProp[]=[];
   private deposited=new Map<string,{at:Station;pose:RigidPose}>();
@@ -418,6 +418,9 @@ export class MealProps {
     obj.updateMatrixWorld(true);
   }
   private seat(node:Object3D,id:CargoId,at:Station){
+    if(at==="sink"){
+      this.place(node,this.stations.sink,0,0);seatOnPrepDrainboard(node);return;
+    }
     if(at==="combi"){combiSeat(node,this.stations.combi,id==="side-dressing");return;}
     if(at==="warmer"&&id==="side-pan"){warmerPanSeat(node,this.stations.warmer);return;}
     const side=id==="soup-pan" ? -0.31 : id==="pasta-pan" ? 0.30 : id==="beans" ? 0.30 : id==="base" ? -0.30 : id==="side-lemons"?0.22:0;
@@ -553,8 +556,9 @@ export class MealProps {
       }
     }
     this.root.updateMatrixWorld(true);
-    this.rinse.update(batch.washingProduce&&batch.lots.produce.at==="sink"&&!batch.lots.produce.holder,this.whole);
+    this.rinse.update(batch.rinseValveOpen&&batch.lots.produce.at==="sink"&&!batch.lots.produce.holder,this.whole);
   }
+  rinseCoverage(){return this.rinse.exposure(this.whole);}
   private seatProbe=new Object3D();
   private seatOrigin=new Vector3();private seatUp=new Vector3();
   /** Only the steel blade and the row of four raw carrots under its edge can yield during an active cut. */

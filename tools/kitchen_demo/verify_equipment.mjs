@@ -15,7 +15,7 @@ const contactPack = '/kitchen/fixtures/equipment_contacts.glb';
 const bundle = await Bun.build({
   entrypoints: ['meal_contacts', 'body_mesh', 'lie_fleet', 'meal_thermal', 'fixture_materials',
     'badas_edge', 'appliances', 'meal_side', 'meal_side_props', 'meal_combi', 'meal_service',
-    'kitchen_staff', 'staff_rig', 'meal_props', 'meal_workcell'].map(
+    'kitchen_staff', 'staff_rig', 'meal_props', 'meal_workcell', 'spatial_contacts'].map(
     name => resolve(web, 'src/kitchen', name + '.ts')),
   target: 'browser', format: 'esm', splitting: true, naming: {entry: '[name].[ext]'}, external: ['three', 'three/*'],
 });
@@ -68,9 +68,9 @@ try {
     const source = equipmentHardware(k.model, k.manifest);
     const facets = [...source.values()].reduce((n, mesh) => n + mesh.geometry.getAttribute('position').count / 3, 0);
     const tableParts = [...source.keys()].filter(key => key.endsWith('__table'));
-    check(tableParts.length === 9 && source.size - tableParts.length === 12 &&
+    check(tableParts.length === 9 && source.has('veg-sink-prep-1__sink') && source.size - tableParts.length - 1 === 12 &&
       facets === [...e.fixtures.values()].reduce((n, f) => n + f.contactTriangles, 0),
-      'The replay must receive every worktable, door pull and burner control');
+      'The replay must receive the sink, every worktable, door pull and burner control');
     if (bake) {
       const {GLTFExporter} = await import('/GLTFExporter.js');
       const material = new T.MeshStandardMaterial();
@@ -102,8 +102,8 @@ try {
       const frameError = item.built.group.matrixWorld.elements.reduce((n, x, i) =>
         Math.max(n, Math.abs(x - item.physical.matrixWorld.elements[i])), 0);
       check(frameError < 1e-6 && item.contactTriangles > 0, 'Incomplete fixture fit: ' + id);
-      if (item.family === 'worktable') {
-        check(item.moving.length === 0 && !item.physical.layers.isEnabled(0), 'Unexpected moving or duplicate table: ' + id);
+      if (item.family === 'worktable' || item.family === 'prep-sink') {
+        check(item.moving.length === 0 && !item.physical.layers.isEnabled(0), 'Unexpected moving or duplicate fixture: ' + id);
         fixtures.push({id, triangles: item.built.tris, hardwareFacets: item.contactTriangles, frameError});
         continue;
       }
@@ -356,6 +356,7 @@ try {
         live = ctrl.step(1 / 30, noPrediction);
         cell.afterStep(live);
       }
+      cell.syncVisuals();
       check(staff.group.children.length === 2 && meal.cargo.get('pasta-pan').visible, 'Serving crew and GN missing at the pass');
       const baseline = (await new GLTFLoader().loadAsync('/kitchen/assets/commissary_catering_3200.glb')).scene;
       finishPbrMaterials(baseline);
@@ -386,6 +387,65 @@ try {
       check(worktablePixels > 500 && movingPixels === 0,
         'Unexpected worktable camera difference: ' + JSON.stringify({worktablePixels, movingPixels}));
       globalThis.showPassTable = async fitted => {tableMode(fitted); await view.render();};
+      globalThis.showRawRinse = async () => {
+        const raw = new KitchenMealService(stations, lab, 'human', 'minestrone', 'storage');
+        cell.start('human', 'minestrone', raw);
+        live = ctrl.snapshot();
+        for (let tick = 0; tick < 30 * 300 && !raw.washingProduce; tick++) {
+          cell.beforeStep(1 / 30, live);
+          live = ctrl.step(1 / 30, noPrediction);
+          cell.afterStep(live);
+        }
+        cell.syncVisuals();
+        const water = meal.rinse.spray, fraction = meal.rinseCoverage();
+        check(raw.completed.has('produce') && raw.rinseValveOpen && raw.washingProduce && water.visible && fraction > 0,
+          'No raw produce and open spray at the measured sink: ' + JSON.stringify([...raw.completed]));
+        camera.position.set(.73, 1.72, -18.57);
+        camera.lookAt(1.97, 1.00, -19.04);
+        const wet = await pixels();
+        water.visible = false;
+        const dry = await pixels(), repeated = await pixels();
+        water.visible = true;
+        let sprayPixels = 0, drift = 0;
+        for (let i = 0; i < wet.length; i += 4) {
+          if (changed(wet, dry, i)) sprayPixels++;
+          if (changed(dry, repeated, i)) drift++;
+        }
+        check(sprayPixels > 10 && drift === 0, 'Unexpected sink spray camera change: ' + JSON.stringify({sprayPixels, drift}));
+        await view.render();
+        globalThis.displaceRinseTray = async () => {
+          const {kitchenLocalPoseFromThreeMatrix} = await import('/spatial_contacts.js');
+          const sink = e.fixtures.get('veg-sink-prep-1').physical, tray = meal.cargo.get('produce');
+          const pose = kitchenLocalPoseFromThreeMatrix(tray.matrixWorld);
+          const at = sink.worldToLocal(tray.getWorldPosition(new T.Vector3())), dx = 1.091 - at.x;
+          const moved = {p: [pose.p[0] + dx, pose.p[1], pose.p[2] + dx * .015 / .579], q: pose.q};
+          const support = contacts.world.restingSupport('produce', moved, sink.name, .002, .88);
+          check(support && support.gap_m >= -.002, 'Displaced tray lacks real drainboard support: ' + JSON.stringify({at, moved}));
+          const washing = [...raw.assignments.values()].find(a => a.id === 'wash'), progress = washing.progress;
+          const airOnly = new KitchenAppliances(lab, () => contacts.applianceDoors()), kg = raw.lots.produce.kg;
+          const beforeC = raw.appliances.produceC;
+          airOnly.produceC = beforeC;
+          airOnly.advanceSinkTray(3 / 30, kg, 0);
+          const expectedDryC = airOnly.produceC;
+          airOnly.produceC = beforeC;
+          airOnly.advanceSinkTray(3 / 30, kg, 3 / 30);
+          const expectedWetC = airOnly.produceC;
+          meal.accept('produce', moved);
+          for (let tick = 0; tick < 3; tick++) {
+            cell.beforeStep(1 / 30, live);
+            live = ctrl.step(1 / 30, noPrediction);
+            cell.afterStep(live);
+          }
+          const fraction = meal.rinseCoverage(), elapsed = washing.progress - progress;
+          check(raw.rinseValveOpen && !raw.washingProduce && fraction === 0 && elapsed === 0,
+            'Off-target flow washed the original tray: ' + JSON.stringify({fraction, elapsed, dx, open:raw.rinseValveOpen}));
+          const acceptedC = raw.appliances.produceC;
+          check(Math.abs(acceptedC - expectedDryC) < 1e-8 && Math.abs(acceptedC - expectedWetC) > 1e-5,
+            'Open-water heat reached a dry tray: ' + JSON.stringify({acceptedC, expectedDryC, expectedWetC}));
+          return {displacedM: dx, supportGapM: support.gap_m, fraction, creditedS: elapsed, acceptedC, expectedDryC, expectedWetC};
+        };
+        return {elapsedS: raw.elapsedS, fraction, sprayPixels};
+      };
       return worktablePixels;
     };
     return {route: view.route, fixtures, clearPortalRays, closedFasciaRays, travel, blocked, released: gate.angle, leafError, closerError,
@@ -397,7 +457,7 @@ try {
     await writeFile(resolve(root, '.' + contactPack), Buffer.from(result.data, 'base64'));
     console.log(JSON.stringify({parts: result.parts, facets: result.facets, file: contactPack}));
   } else {
-    assert.equal(result.fixtures.length, 19);
+    assert.equal(result.fixtures.length, 20);
     if (values.out) {
       const views = [
         ['range', [13.23, 1.50, -8.00], [14.50, 0.84, -8.36]],
@@ -416,6 +476,9 @@ try {
         await page.screenshot({path: resolve(values.out, 'serving-table-' + name + '.png')});
       }
     }
+    result.rinse = await page.evaluate(() => globalThis.showRawRinse());
+    if (values.out) await page.screenshot({path: resolve(values.out, 'vegetable-rinse.png')});
+    result.displacedRinse = await page.evaluate(() => globalThis.displaceRinseTray());
     assert.deepEqual(errors, []);
     console.log(JSON.stringify(result));
   }

@@ -343,7 +343,7 @@ test("both loaded range pans use the complete CAD footprint and the food plus pa
 test("a tray that rests on steel may settle in yaw; its actual height, tilt or an 81-mm sideways miss can still refuse deposition",async()=>{
   const {b,a}=atJob("produce"),p=await props();p.update(b);
   const assignment:MealAssignment={...a,phase:"deliver",station:"sink"};
-  const [x,y,z]=stations.sink.work,q:[number,number,number,number]=[0,0,Math.sin(0.55),Math.cos(0.55)];
+  const [x,y,weld]=stations.sink.work,z=weld+.00673575,q:[number,number,number,number]=[0,0,Math.sin(0.55),Math.cos(0.55)];
   p.accept("produce",{p:[x-0.041,y-0.034,z+0.000375],q});
   expect(p.nearSeat(b,assignment)).toBe(true);
   expect(p.seatDelta(b,assignment,new Vector3())!.toArray()).toEqual([
@@ -358,6 +358,11 @@ test("a tray that rests on steel may settle in yaw; its actual height, tilt or a
 
 test("a cook actuates the actual clear rinse lever; spray follows the loaded tray to its outlet, the drainboard and the sink",async()=>{
   const {b,a}=atJob("wash"),p=await props();p.update(b);
+  const load=async(path:string)=>(await new GLTFLoader().parseAsync(await Bun.file(new URL(path,dir)).arrayBuffer(),"")).scene;
+  const model=await load("assets/commissary_catering_3200.glb");
+  const {installEquipmentContacts}=await import(new URL("equipment.mjs",dir).href);
+  const targets=installEquipmentContacts(model,raw,await load("fixtures/equipment_contacts.glb"));
+  p.rinse.fitSink(targets.get("veg-sink-prep-1__sink"));
   const crew=new KitchenStaffCrew(rig),d=stations.sink,tray=p.cargo.get("produce")!,target=p.targetFor(b,a,new Vector3());
   const tool=p.physical(b).find(p=>p.id==="rinse-sprayer")!,spray=p.root.getObjectByName("rinse-water")!;
   const lever=tool.mesh.getObjectByName("rinse-trigger")!,head=tool.mesh.getObjectByName("spray rose")!.getWorldPosition(new Vector3());
@@ -367,16 +372,39 @@ test("a cook actuates the actual clear rinse lever; spray follows the loaded tra
   expect(Math.hypot(veg.x-head.x,veg.z-head.z)).toBeLessThan(0.01);
   const strainer=p.root.getObjectByName("basin strainer")!.getWorldPosition(new Vector3());
   const sink=raw.fixtures.find((f:{fixture_id:string})=>f.fixture_id===d.fixture).pose;
-  expect(strainer.x-sink.x_m).toBeCloseTo(0.32,3);expect(strainer.y).toBeGreaterThan(0.58);expect(strainer.y).toBeLessThan(0.62);
+  expect(strainer.x-sink.x_m).toBeCloseTo(.335,5);
+  expect(-strainer.z-sink.y_m).toBeCloseTo(.335,5);
+  expect(strainer.y).toBeCloseTo(.5884,5);
   expect(tray.getObjectByName("produce drain")).toBeDefined();expect(spray.visible).toBe(false);
   const goal={x:target.x-0.36*Math.cos(d.yaw),y:-target.z-0.36*Math.sin(d.yaw),yaw:d.yaw};
   crew.dispatch({staff_id:a.worker,seq:1,preset:"p50",at:goal,goal,activity:"prep",gesture:"touch",work_point:{x:target.x,y:-target.z,z:target.y}});
-  for(let i=0;i<120&&!spray.visible;i++){
-    crew.propose(1/30);crew.commitFraction(a.worker,1);const f=crew.frames()[0]!,hand=f.sockets.pinch_grip_R;
+  function press(){
+    crew.propose(1/30);crew.commitFraction(a.worker,1);
+    const f=crew.frames()[0]!,hand=f.sockets.pinch_grip_R;
     b.advance(1/30,[{id:a.worker,role:"cook",position:[f.root.x,f.root.y],atDock:()=>f.phase==="working",
-      handReady:()=>new Vector3(hand[0],hand[2],-hand[1]).distanceTo(target)<0.022}]);p.update(b);
+      handReady:()=>new Vector3(hand[0],hand[2],-hand[1]).distanceTo(target)<0.022}],
+      "measured",[],undefined,()=>p.rinseCoverage());
+    p.update(b);
   }
+  for(let i=0;i<120&&!spray.visible;i++)press();
   expect(b.washingProduce).toBe(true);expect(spray.visible).toBe(true);expect(spray.children).toHaveLength(10);
+  expect(p.rinseCoverage()).toBe(1);
+  const seated=kitchenLocalPoseFromThreeMatrix(tray.matrixWorld);
+  p.accept("produce",{p:[seated.p[0]+.128,seated.p[1],seated.p[2]],q:seated.q});p.update(b);
+  const fraction=p.rinseCoverage(),before=a.progress;
+  expect(fraction).toBeGreaterThan(0);expect(fraction).toBeLessThan(1);
+  press();expect(a.progress-before).toBeCloseTo(fraction/30,8);
+  const progress=a.progress;
+  // Move the real tray clear of the fixed rose while the same hand holds the valve.
+  p.accept("produce",{p:[seated.p[0]+.38,seated.p[1],seated.p[2]],q:seated.q});p.update(b);
+  press();expect(b.rinseValveOpen).toBe(true);expect(b.washingProduce).toBe(false);
+  expect(p.rinseCoverage()).toBe(0);expect(a.progress).toBe(progress);
+  // The centre stream now strikes the formed steel at the middle of the sloping drainboard.
+  const endpoint=spray.children[6]!.localToWorld(new Vector3(0,.5,0));
+  expect(endpoint.x-sink.x_m).toBeCloseTo(.90,4);expect(endpoint.y).toBeCloseTo(.920736,5);
+  expect(spray.children[7]!.visible).toBe(false);
+  p.accept("produce",seated);p.update(b);press();
+  expect(b.washingProduce).toBe(true);expect(a.progress).toBeGreaterThan(progress);
   b.advance(1/30,[{id:a.worker,role:"cook",position:[0,0],atDock:()=>true,handReady:()=>false}]);p.update(b);
   expect(b.washingProduce).toBe(false);expect(spray.visible).toBe(false);
 });

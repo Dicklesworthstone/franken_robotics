@@ -11,6 +11,7 @@ const families = new Map([
   ['NSF-HOLDING-CABINET', 'holding'],
   ['NSF-PREPTABLE-48', 'worktable'],
   ['NSF-PREPTABLE-96', 'worktable'],
+  ['NSF-VEG-PREP-SINK-48IN', 'prep-sink'],
 ]);
 
 // The donor's gas ports are instanced custom GLSL. Use the same port bases, directions and jet
@@ -127,6 +128,7 @@ export function equipmentHardware(model, manifest) {
     const fixture = model.getObjectByName(spec.gltf_node);
     if (!fixture) throw new Error('Missing fixture for ' + spec.fixture_id);
     if (family === 'worktable') add(spec.fixture_id + '__table', fixture);
+    if (family === 'prep-sink') add(spec.fixture_id + '__sink', fixture);
     for (const joint of spec.joints.filter(j => j.joint_id.includes('door'))) {
       const leaf = fixture.getObjectByName(joint.node_name);
       const handles = [];
@@ -400,7 +402,7 @@ export function createEquipmentTwin(scene, physicalModel, manifest, doors) {
     new THREE.Matrix4().copy(layer.matrixWorld).invert().multiply(physical.matrixWorld)
       .decompose(built.group.position, built.group.quaternion, built.group.scale);
     const setJets = family === 'range' ? gasJets(built) : null;
-    const display = family === 'range' || family === 'worktable' ? null : instrumentScreen(built, family);
+    const display = family === 'range' || family === 'worktable' || family === 'prep-sink' ? null : instrumentScreen(built, family);
     const emitters = [];
     const glowing = new Set(built.hooks.glows);
     built.group.traverse(node => {
@@ -419,6 +421,12 @@ export function createEquipmentTwin(scene, physicalModel, manifest, doors) {
       moving.push({physical: mechanical, drawing, follow: followPhysicalJoint(mechanical, drawing)});
     }
     let contactTriangles = 0;
+    if (family === 'prep-sink') {
+      // The service branch tees into the fixed mixer. The swing spout and lever waste
+      // stay in their installed position while the separate spray paddle operates.
+      contactTriangles = fitContactHardware(physical, [built.group], null);
+      if (!contactTriangles) throw new Error('Missing drainboard, basin or faucet on ' + spec.fixture_id);
+    }
     if (tableKey) {
       if (table) {
         physical.geometry = table.geometry;
@@ -467,7 +475,7 @@ export function createEquipmentTwin(scene, physicalModel, manifest, doors) {
     time += step;
     for (const [id, item] of fixtures) {
       const {family, built, active} = item;
-      if (family === 'worktable') continue;
+      if (family === 'worktable' || family === 'prep-sink') continue;
       const reading = thermal?.[family];
       const state = reading?.fixture === id ? reading : undefined;
       item.display?.(state);

@@ -22,9 +22,9 @@ import {
 } from "./frankensim_physics";
 import { getKitchenWasmBindings, initKitchenWasm, type KitchenWasmBindings } from "./badas_edge";
 import { Euler, Vector3 } from "three";
-import { makers, type Body } from "../figures/bodies";
+import { makers, TROT, type Body } from "../figures/bodies";
 import { quadArmCommand, quadArmGripLocal } from "../figures/quad-arm";
-import { advanceOptimusStance, appendOptimusFootprint, type ContactPose } from "./contact_footprints";
+import { advanceContactStance, appendOptimusFootprint, type ContactPose } from "./contact_footprints";
 import { coldRoomWalls } from "./cold_room_walls";
 
 export const CAYLEY_BOUND_SQUARED = 0.04;
@@ -686,9 +686,9 @@ function syncArmDog(robot: InternalRobot) {
   robot.joints.gripper_open = command.opening;
   const rest = body.base?.(0) ?? {};
   const gait = body.base?.(t) ?? {};
-  const blend = Math.min(1, Math.hypot(robot.linear_vel_mps[0], robot.linear_vel_mps[1]) / 0.14);
+  const blend = robot.joints.gait_blend ?? Math.min(1, Math.hypot(robot.linear_vel_mps[0], robot.linear_vel_mps[1]) / 0.14);
   const offset = (key: "x" | "y" | "z" | "roll" | "yaw" | "pitch") => (rest[key] ?? 0) + ((gait[key] ?? 0) - (rest[key] ?? 0)) * blend;
-  const brace = Math.min(0.28, robot.mechanics.contact.bumper_force_n / 650) * 0.22;
+  const brace = (robot.joints.impact_brace ?? Math.min(0.28, robot.mechanics.contact.bumper_force_n / 650)) * 0.22;
   const grip = new Vector3(...quadArmGripLocal(command.angles, command.opening))
     .applyEuler(new Euler(offset("roll") + robot.roll_rad, offset("yaw"), offset("pitch") + robot.pitch_rad + brace));
   grip.x += offset("x");
@@ -1495,7 +1495,7 @@ export class CommissaryFleetController {
               speed: Math.max(0, speed - braking * subDt) };
             appendOptimusFootprint(outlines, bodyIn[bi]!, current, pose);
           } else {
-            pose = advanceOptimusStance(previous, sensed, subDt);
+            pose = advanceContactStance(previous, sensed, subDt);
             appendOptimusFootprint(outlines, bodyIn[bi]!, previous, pose);
           }
           articulatedBodies.set(i, pose);
@@ -1820,10 +1820,10 @@ export class CommissaryFleetController {
 
   private finishStep(start: FleetPacket | null, obstacles: KitchenAabb[], nextTime: number, articulated?: ReadonlyMap<number, ContactPose>): FleetPacket {
     for (const [i, robot] of this.robots.entries()) {
-      if (robot.archetype_id === "optimus" && robot.joints.gait_blend !== undefined && articulated?.get(i)?.gaitBlend === undefined) {
+      if (robot.joints.gait_blend !== undefined && articulated?.get(i)?.gaitBlend === undefined) {
         // Rejoin free gait continuously after a scene contact releases, on either backend.
         const measured = contactPose(robot);
-        const next = advanceOptimusStance(measured, measured, nextTime - this.sim_time_s);
+        const next = advanceContactStance(measured, measured, nextTime - this.sim_time_s, robot.archetype_id === "quad-arm" ? TROT.period : undefined);
         const atTarget = next.gaitBlend === Math.min(1, measured.speed / 0.14) && next.impactBrace === Math.min(0.28, measured.bumperForce / 650);
         robot.joints.gait_blend = atTarget ? undefined : next.gaitBlend;
         robot.joints.impact_brace = atTarget ? undefined : next.impactBrace;
@@ -1866,9 +1866,9 @@ export class CommissaryFleetController {
         "gait_phase", "mast_yaw_rad", "mast_pitch_rad", "gripper_open"] as const) {
         joints[key] = lerp(previous.joints[key], joints[key]);
       }
-      if (robot.archetype_id === "optimus") {
+      if (robot.archetype_id === "optimus" || robot.archetype_id === "quad-arm") {
         // Keep the accepted limb configuration when a cook or fixture stops the
-        // chassis. Recomputing its gait from the outgoing zero twist would move a foot after CCD.
+        // chassis. Recomputing gait from the outgoing zero twist moves planted feet and a loaded jaw after CCD.
         const proposedBlend = joints.gait_blend ?? Math.min(1, Math.hypot(...robot.linear_vel_mps) / 0.14);
         joints.gait_blend = lerp(previous.joints.gait_blend ?? Math.min(1, previous.velocity.speed_mps / 0.14), proposedBlend);
         joints.impact_brace = lerp(previous.joints.impact_brace ?? Math.min(0.28, previous.mechanics.contact.bumper_force_n / 650),

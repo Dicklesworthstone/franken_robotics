@@ -1086,7 +1086,7 @@ export function walker(q: QuadSpec, idle = false): Body {
   };
 }
 
-const TROT: Step = { period: 0.62, duty: 0.56, stride: 0.24, lift: 0.085 };
+export const TROT: Step = { period: 0.62, duty: 0.56, stride: 0.24, lift: 0.085 };
 
 function radial(legs: number, o: { r: number; coxa: number; l1: number; l2: number; hang: number; out: number; gait: Step; tripod: boolean }, idle: boolean): Body {
   const mk = new Maker();

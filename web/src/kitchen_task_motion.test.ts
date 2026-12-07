@@ -425,3 +425,40 @@ test("the arm dog's six commanded joints place its reported grip at the two rend
     cad.sync([], "", null, false);
   }
 });
+
+test("stopping a loaded trotting chassis preserves both accepted jaw faces through a rejected stride", async () => {
+  assert((await initKitchenWasm())?.WasmKitchenPhysics);
+  const fleet = new CommissaryFleetController({ ...BUILTIN_COMMISSARY, static_aabbs: [] }, "service");
+  const id = "quad-arm-01";
+  for (const r of fleet.robots.filter(r => r.id !== id)) fleet.removeRobot(r.id);
+  const cad = new KitchenCadFleet();
+  const command = { angles: [0.15, 0.75, -1.3, 0.1, 0.55, 0.15], opening: 0.145 };
+  fleet.setWorkArmCommand(id, command);
+  fleet.setTaskPath(id, [[8.2, 2.2, 0]], "Carry frozen hotel pan");
+  const pads = (packet: ReturnType<typeof fleet.snapshot>) => {
+    cad.sync(packet.robots, packet.focal_robot, null, false);
+    cad.group.updateMatrixWorld(true);
+    const links = cad.visuals.get(id)!.posed;
+    return ["arm.pad.fixed", "arm.pad.moving"].map(name =>
+      links.find(l => l.link.name === name)!.node.getWorldPosition(new Vector3()));
+  };
+  let packet = fleet.snapshot();
+  for (let i = 0; i < 20; i++) packet = fleet.step(dt, idle);
+  expect(packet.engine_backend).toBe("rust-wasm-delassus-frob-lie");
+  expect(packet.robots[0]!.velocity.speed_mps).toBeGreaterThan(0.14);
+  const accepted = pads(packet), grip = packet.robots[0]!.joints.ee_pos_blender_m;
+  fleet.setMotionAcceptance(() => new Map([[id, 0]]));
+  for (let i = 0; i < 3; i++) {
+    const clipped = fleet.step(dt, idle), actual = pads(clipped);
+    expect(clipped.robots[0]!.velocity.speed_mps).toBe(0);
+    expect(actual[0]!.distanceTo(accepted[0]!)).toBeLessThan(1e-8);
+    expect(actual[1]!.distanceTo(accepted[1]!)).toBeLessThan(1e-8);
+    expect(new Vector3(...clipped.robots[0]!.joints.ee_pos_blender_m).distanceTo(new Vector3(...grip))).toBeLessThan(1e-8);
+  }
+  fleet.setMotionAcceptance(null);
+  let resumed = fleet.snapshot();
+  for (let i = 0; i < 12; i++) resumed = fleet.step(dt, idle);
+  expect(resumed.robots[0]!.velocity.speed_mps).toBeGreaterThan(0.05);
+  expect(pads(resumed)[0]!.distanceTo(accepted[0]!)).toBeGreaterThan(0.04);
+  cad.sync([], "", null, false);
+});

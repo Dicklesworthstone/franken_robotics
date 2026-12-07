@@ -25,9 +25,9 @@ const gaitBlend = (pose: ContactPose) => pose.gaitBlend ?? Math.min(1, pose.spee
 const impactBrace = (pose: ContactPose) => pose.impactBrace ?? Math.min(0.28, pose.bumperForce / 650);
 
 /** Sample the joint command before rigid-body contact. A contact impulse changes the next servo sample. */
-export function advanceOptimusStance(previous: ContactPose, sampled: ContactPose, dt: number): ContactPose {
+export function advanceContactStance(previous: ContactPose, sampled: ContactPose, dt: number, periodS = articulatedBody().cycle!): ContactPose {
   // A unit-range sinusoid of the authored gait period has maximum slope pi / period.
-  const maxChange = dt * Math.PI / articulatedBody().cycle!;
+  const maxChange = dt * Math.PI / periodS;
   const move = (from: number, to: number, limit: number) => Math.abs(to - from) <= limit
     ? to : from + Math.sign(to - from) * limit;
   return { ...sampled,
@@ -35,6 +35,7 @@ export function advanceOptimusStance(previous: ContactPose, sampled: ContactPose
     impactBrace: move(impactBrace(previous), Math.min(0.28, sampled.bumperForce / 650), maxChange * 0.28),
   };
 }
+export { advanceContactStance as advanceOptimusStance };
 
 function projectedRig(body: Body) {
   const bounds = new Map<string, { center: Vector3; half: Vector3 }>();

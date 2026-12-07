@@ -102,6 +102,14 @@ test("a ladle's physical rim follows a real scoop and rolls for dispensing, with
   expect(Math.max(...heights)-Math.min(...heights)).toBeGreaterThan(0.055);
   expect(Math.min(...normals)).toBeGreaterThan(0.75);
   const f=crew.frames()[0]!;
+  const rise=0.143,pitch=ladle.scoopPitchForRise(rise);
+  const shallow=ladle.heldPose(f,"scoop",undefined,pitch);ladle.applyPose(shallow);
+  const actualRise=asThree(f.sockets.pinch_grip_R).y-ladle.socketWorld("pour_target",new Vector3()).y;
+  expect(actualRise).toBeGreaterThanOrEqual(rise-1e-7);
+  expect(ladle.depthBelowRim(shallow)).toBeCloseTo(ladle.socketWorld("pour_target",new Vector3()).y-
+    new Box3().setFromObject(ladle.mesh,true).min.y,8);
+  expect(new Vector3(0,1,0).transformDirection(ladle.mesh.matrixWorld).y).toBeGreaterThan(0.76);
+  expect(()=>ladle.scoopPitchForRise(NaN)).toThrow();
   ladle.applyPose(ladle.heldPose(f,"carry"));
   expect(new Vector3(0,1,0).transformDirection(ladle.mesh.matrixWorld).y).toBeGreaterThan(0.99);
   expect(ladle.socketWorld("pour_target",new Vector3()).y).toBeGreaterThan(asThree(f.sockets.pinch_grip_R).y+0.010);

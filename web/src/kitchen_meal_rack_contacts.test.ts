@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { Box3, Mesh, Quaternion, Raycaster, Triangle, Vector3 } from "three";
+import { Box3, Mesh, Object3D, Quaternion, Raycaster, Triangle, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
 import { CommissaryFleetController } from "./kitchen/lie_fleet";
@@ -30,7 +30,7 @@ const lab = measureKitchenLab(engine);
 const newProps = () => MealProps.load(stations, (id) => model("meal/" + id + ".glb"));
 const asThree = (p: Vec3) => new Vector3(p[0], p[2], -p[1]);
 
-function atJob(job: "knife" | "serve") {
+function atJob(job: "knife" | "serve" | "produce") {
   const batch = new KitchenMealService(stations, lab, "human", "soup-and-broccoli");
   const cook: MealWorker = {
     id: "chef-prep",
@@ -183,6 +183,43 @@ test("stockpots and the opened hotel pans admit a ladle through their original r
       });
       expect(catalogDisks).toHaveLength(2);
       expect(catalogDisks.every((d) => !d.visible && d.userData.liquid)).toBe(true);
+    }
+  }
+});
+
+test("the 154 mm cook bail clears the original robot pickup and both grips follow the true cooler and sink seats", async () => {
+  const { batch, a } = atJob("produce"), props = await newProps();
+  for (const destination of ["cooler", "sink"] as const) {
+    batch.lots.produce.at = destination;
+    props.update(batch);
+    const task = {
+      ...a,
+      station: destination,
+      phase: destination === "cooler" ? "collect" as const : "deliver" as const,
+    };
+    const tray = props.cargo.get("produce")!, pose = kitchenLocalPoseFromThreeMatrix(tray.matrixWorld);
+    const metal = visibleSolids(tray), high = props.targetFor(batch, task, new Vector3(), "cook");
+    const low = props.targetFor(batch, task, new Vector3(), "humanoid");
+    expect(high.distanceTo(props.cargoGripWorld("produce", new Vector3(), "cook")!)).toBeLessThan(1e-9);
+    expect(low.distanceTo(props.cargoGripWorld("produce", new Vector3())!)).toBeLessThan(1e-9);
+    expect(high.y - low.y).toBeCloseTo(0.072, 8);
+    for (const v of [high, low]) {
+      const witness: SolidShape = { kind: "sphere", c: [v.x, -v.z, v.y], r: 0.002 };
+      expect(clearance([witness], null, metal, pose)).toBeLessThan(-0.001);
+    }
+    const approach: SolidShape = { kind: "sphere", c: [low.x, -low.z, high.y], r: 0.023 };
+    expect(clearance([approach], null, metal, pose)).toBeGreaterThan(0.027);
+    const legs: Object3D[] = [];
+    tray.traverse((n) => {
+      if (n.name === "welded bail support") legs.push(n);
+    });
+    expect(legs).toHaveLength(2);
+    const wall = tray.getObjectByName("prep-board-insert")!.parent!;
+    const foodTray = visibleSolids(wall), wallPose = kitchenLocalPoseFromThreeMatrix(wall.matrixWorld);
+    for (const leg of legs) {
+      expect(
+        clearance(visibleSolids(leg), kitchenLocalPoseFromThreeMatrix(leg.matrixWorld), foodTray, wallPose),
+      ).toBeLessThan(0.001);
     }
   }
 });

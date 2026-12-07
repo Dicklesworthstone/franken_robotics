@@ -1,7 +1,7 @@
 import { Box3, BoxGeometry, Group, Matrix4, Mesh, MeshStandardMaterial, Object3D, Quaternion, Raycaster, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import type { StaffFrame, StaffMotionProposal } from "./kitchen_staff";
-import { shapesFromObject, type LinkMotion, type RigidPose, type Vec3 } from "./spatial_contacts";
+import { shapesFromObject, type LinkMotion, type RigidPose, type SolidShape, type Vec3 } from "./spatial_contacts";
 
 export type MealUtensilKind="knife"|"ladle";
 export type UtensilUse="chop"|"stir"|"scoop"|"pour"|"carry";
@@ -53,11 +53,29 @@ export class MealUtensil {
   }
   socketWorld(name:Socket,out:Vector3) {return this.socket(name).getWorldPosition(out);}
 
+  /** Minimum inclination of the published handle to keep the hand above a known serving-pan rim. */
+  scoopPitchForRise(rise:number){
+    if(!Number.isFinite(rise))throw new RangeError("Invalid ladle clearance");
+    const rim=this.socket("pour_target").position,length=Math.hypot(rim.y,rim.z);
+    return clamp(Math.asin(clamp(rise/length,-1,1))-Math.atan2(-rim.y,rim.z),0.37,0.70);
+  }
+  /** Vertical distance from the pouring socket to the lowest actual metal at this orientation. */
+  depthBelowRim(pose:RigidPose){
+    const vertical=up.clone().applyQuaternion(asThreeRotation(pose).invert());
+    const shapes=this.mesh.userData.contactShapes as SolidShape[];
+    let lowest=Infinity;
+    for(const s of shapes)if(s.kind==="hull")for(const [x,y,z] of s.points){
+      lowest=Math.min(lowest,x*vertical.x+z*vertical.y-y*vertical.z);
+    }
+    if(!Number.isFinite(lowest))throw new Error("Catalog utensil has no metal hull");
+    return this.socket("pour_target").position.dot(vertical)-lowest;
+  }
   /** Kitchen-frame pose, pure at either end of a swept proposal. The knife rocks about the board when its
    * real pinch is in reach of the supplied plane. The ladle levels as the accepted hand lifts on a scoop. */
-  heldPose(frame:HandFrame,use:UtensilUse,boardY?:number):RigidPose {
+  heldPose(frame:HandFrame,use:UtensilUse,boardY?:number,minScoopPitch=0.37):RigidPose {
     if((use==="chop")!==(this.kind==="knife"))throw new RangeError("Invalid gesture for "+this.kind);
     if(boardY!==undefined&&!Number.isFinite(boardY))throw new RangeError("Invalid board height");
+    if(!Number.isFinite(minScoopPitch)||minScoopPitch<0||minScoopPitch>0.70)throw new RangeError("Invalid ladle inclination");
     const pinch=inThree(frame.sockets.pinch_grip_R), lower=inThree(frame.sockets.grip_R);
     const fwd=new Vector3(Math.cos(frame.root.yaw),0,-Math.sin(frame.root.yaw));
     const across=new Vector3().crossVectors(up,fwd);
@@ -72,7 +90,7 @@ export class MealUtensil {
       const inclination=Math.atan2(line.y,Math.hypot(line.x,line.z));
       // When walking, keep the forward end slightly raised and unrolled. The half-filled ladle stays
       // upright and follows the cook's facing as the arm clears the vessel's side and adjacent bowls.
-      dip=use==="carry"?-0.12:use==="stir"?1.08:use==="pour"?0.20:clamp(1.42-inclination,0.37,0.68);
+      dip=use==="carry"?-0.12:use==="stir"?1.08:use==="pour"?0.20:Math.max(minScoopPitch,clamp(1.42-inclination,0.37,0.68));
       if(use==="pour")roll=clamp(0.82+0.40*inclination,0.75,1.32);
     }
     const forward=fwd.multiplyScalar(Math.cos(dip)).addScaledVector(up,-Math.sin(dip));
@@ -84,9 +102,9 @@ export class MealUtensil {
     return asKitchenPose(pinch,q);
   }
 
-  heldMotion(p:StaffMotionProposal,use:UtensilUse,boardY?:number):LinkMotion {
-    return {from:this.heldPose({root:p.from,sockets:p.sockets_from},use,boardY),
-      to:this.heldPose({root:p.to,sockets:p.sockets_to},use,boardY)};
+  heldMotion(p:StaffMotionProposal,use:UtensilUse,boardY?:number,minScoopPitch=0.37):LinkMotion {
+    return {from:this.heldPose({root:p.from,sockets:p.sockets_from},use,boardY,minScoopPitch),
+      to:this.heldPose({root:p.to,sockets:p.sockets_to},use,boardY,minScoopPitch)};
   }
 
   /** Put the CAD's lowest metal or polymer point on the work surface, centered over this Three world point.

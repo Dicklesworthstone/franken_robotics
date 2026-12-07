@@ -66,6 +66,16 @@ function perform(b:KitchenMealService,a:MealAssignment,p:MealProps,limit:number,
     actor.commitFraction(a.worker,1);
     const f=actor.frames()[0]!,before=b.portionsServed("soup")+b.portionsServed("pasta")+b.portionsServed("broccoli");
     const ready=p.tools.observe(b,a,f)===true;
+    if(plan.key.includes("/scoop/")&&p.tools.plan(b,a)?.key.includes("/lift-scoop/")){
+      const c=plan.key.split("/")[2];
+      if(c==="soup"||c==="pasta"){
+        const pan=p.cargo.get(c==="soup"?"soup-pan":"pasta-pan")!;
+        const surface=pan.getObjectByName(c+"-serving-surface")!.localToWorld(new Vector3(0,0.002,0)).y;
+        const base=pan.getWorldPosition(new Vector3()).y+0.003;
+        const bottom=new Box3().setFromObject(prop.mesh,true).min.y;
+        expect(bottom).toBeGreaterThanOrEqual(base-0.00101);expect(bottom).toBeLessThanOrEqual(surface+0.00201);
+      }
+    }
     if(a.id==="knife"&&ready&&plan.key.includes("/work/")&&!frozenCutChecked){
       // Redisplaying the same accepted frame after a completely clipped sweep cannot keep feeding the prep clock.
       expect(p.tools.observe(b,a,f)).toBe(false);frozenCutChecked=true;

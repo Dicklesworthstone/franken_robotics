@@ -11,12 +11,13 @@ export interface ToolPlan { key:string; target:Vector3; stancePoint:Vector3; hel
 export interface ToolFixture {tool:MealUtensil; park:RigidPose}
 export interface ToolWorkGeometry {
   boardY():number;
+  panInterior(component:Part):{floor:number;rim:number;surface?:number};
   /** The actual carrot position, liquid/cooked food in its pan, or the opening of the receiving family bowl. */
   foodPoint(job:MealAssignment["id"],component:Part,ordinal:number,receiving:boolean):Vector3;
   stancePoint(job:MealAssignment["id"],component:Part,ordinal:number,phase:"rack"|"scoop"|"pour"):Vector3;
 }
 type Hold = {worker:string;job:MealAssignment["id"];step:Step;component:Part;ordinal:number;frame?:StaffFrame;contactAt:number;
-  lastCut?:{at:number;mid:Vector3};command?:{phase:string;target:Vector3;stancePoint:Vector3;gesture:StaffGesture;revision:number;at:number}};
+  scoopPitch?:number;minimumRimY?:number;lastCut?:{at:number;mid:Vector3};command?:{phase:string;target:Vector3;stancePoint:Vector3;gesture:StaffGesture;revision:number;at:number}};
 type Slot = ToolFixture & {id:WorkToolId;accepted:RigidPose;hold?:Hold};
 const toThree=(p:RigidPose)=>new Vector3(p.p[0],p.p[2],-p.p[1]);
 const kq=(p:RigidPose)=>new Quaternion(...p.q);
@@ -67,7 +68,19 @@ export class MealToolsWork {
       // Choose the blade's working angle for a palm above the board and contact on its forward belly.
       // The live held pose still solves the real tip against the actual board, using the accepted hand height.
       const board=h.step==="work"?pinch(frame).y-Math.max(0.138,work.y-this.geometry.boardY()+0.119):undefined;
-      const pose=s.tool.heldPose(frame,useOf(s),board);
+      const pan=h.step==="scoop"||h.step==="over-pan"?this.geometry.panInterior(h.component):null;
+      if(pan){
+        // The actual P50 hand extends about 77 mm below the pinch at this reach. Raise the handle
+        // on shallow food to keep that hand clear while the bowl still enters the contents.
+        h.scoopPitch=s.tool.scoopPitchForRise(pan.rim+0.094-work.y);
+      }
+      const pose=s.tool.heldPose(frame,useOf(s),board,h.scoopPitch);
+      if(pan){
+        // The last pasta portions form a shallow layer. Graze its bottom with enough clearance
+        // for the contact solver's 1.5 mm skin and the real metal depth at the chosen angle.
+        h.minimumRimY=pan.floor+s.tool.depthBelowRim(pose)+0.002;
+        work.y=Math.max(work.y,h.minimumRimY);
+      }
       s.tool.pinchForWorkPoint(work,pose,target,h.step==="work"?"blade_belly":"pour_target");
       if(h.step==="over-pan"||h.step==="over-bowl")target.y=travelY;
       if(h.step==="work"){
@@ -90,9 +103,9 @@ export class MealToolsWork {
     const h=s.hold,hand=pinch(f),park=toThree(s.park);
     if(f.staff_id!==h.worker)return false;
     const p=toThree(s.accepted),near=(v:Vector3,r:number)=>hand.distanceTo(v)<=r;
-    h.frame=f;
+    const priorTime=h.frame?.time_s;h.frame=f;
     if(h.step==="done")return true;
-    if(f.phase!=="working")return false;
+    if(f.phase!=="working"||priorTime!==undefined&&f.time_s<=priorTime+1e-7)return false;
     if(h.step==="pickup"){
       if(near(p,0.018))h.step="lift";
       return false;
@@ -138,7 +151,11 @@ export class MealToolsWork {
     const rim=s.tool.socketWorld("pour_target",new Vector3());
     const bowlNormal=new Vector3(0,1,0).transformDirection(s.tool.mesh.matrixWorld);
     const onSource=h.step==="scoop";
-    const touches=rim.distanceTo(work)<(onSource?0.026:0.035) && (onSource?bowlNormal.y>0.76:bowlNormal.y<0.59);
+    if(onSource&&h.minimumRimY!==undefined)work.y=Math.max(work.y,h.minimumRimY);
+    const pan=onSource?this.geometry.panInterior(h.component):null;
+    const bottom=pan?rim.y-s.tool.depthBelowRim(s.accepted):0;
+    const inFood=!pan||bottom>=pan.floor-0.001&&(pan.surface===undefined||bottom<=pan.surface+0.002);
+    const touches=inFood&&rim.distanceTo(work)<(onSource?0.026:0.035) && (onSource?bowlNormal.y>0.76:bowlNormal.y<0.59);
     const command=h.command;
     if(!touches&&command&&f.time_s-command.at>0.45&&near(command.target,0.022)&&rim.distanceTo(work)>0.022){
       // Between stations the settled wrist pitch changes. Correct the actual rim error once the pinch is on its
@@ -163,7 +180,7 @@ export class MealToolsWork {
       let motion:LinkMotion|undefined;
       if(proposal&&h){
         const walking=h.step==="over-pan"||h.step==="over-bowl";
-        const to=s.tool.heldMotion(proposal,walking?"carry":useOf(s),h.step==="work"?this.geometry.boardY():undefined).to;
+        const to=s.tool.heldMotion(proposal,walking?"carry":useOf(s),h.step==="work"?this.geometry.boardY():undefined,h.scoopPitch).to;
         // Lift straight out of the vessel at the accepted angle. Carry the bowl upright across adjacent dishes.
         const straight=h.step==="lift-scoop"||h.step==="lift-pour";
         const level=h.step==="lift"||h.step==="return"||h.step==="reseat";

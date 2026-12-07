@@ -1,11 +1,11 @@
 import {Box3, BoxGeometry, CapsuleGeometry, CylinderGeometry, Group, InstancedMesh, LatheGeometry, Matrix4, Mesh,
   MeshStandardMaterial, Object3D, SphereGeometry, TorusGeometry, Vector2, Vector3} from "three";
 import {GLTFLoader} from "three/addons/loaders/GLTFLoader.js";
-import type {KitchenMealService, MealAssignment, MealDock, MealStations, Station} from "./meal_service";
+import type {KitchenMealService, MealAssignment, MealDock, MealRole, MealStations, Station} from "./meal_service";
 import type {LinkMotion,RigidPose} from "./spatial_contacts";
 import type {StaffMotionProposal} from "./kitchen_staff";
 import {bowlShellContacts,broccoliCargoMesh,broccoliServingBowl,broccoliScoopPoint,setBroccoliBowlPortions,setBroccoliPanPortions} from "./meal_side_props";
-import {servingShelf} from "./meal_side";
+import {lemonBroccoliRecipe,servingShelf} from "./meal_side";
 import {MealRinse} from "./meal_rinse";
 import {MealUtensil} from "./meal_utensils";
 import {MealToolsWork} from "./meal_tools_work";
@@ -76,12 +76,29 @@ function grocery(kind: "base"|"beans"|"dry-pasta") {
   return out;
 }
 /** An opposed pinch closes on a physical 24 mm stainless handling bar. */
-function handlingBar(root:Object3D){
+function handlingBar(root:Object3D,produceCarrier=false){
   const bounds=new Box3().setFromObject(root),x=bounds.min.x-0.024,y=0.082;
   const handle=part(root,new CylinderGeometry(0.012,0.012,0.092,14),bowlSteel,x,y,0);
   handle.rotation.x=Math.PI/2;
   for(const z of [-0.041,0.041])box(root,[0.032,0.020,0.015],bowlSteel,x+0.013,y,z);
   const anchor=new Object3D();anchor.name="meal_grip";anchor.position.set(x,y,0);root.add(anchor);
+  if(!produceCarrier)return;
+  const lowWallX=x+0.028;
+  for(const z of [-0.041,0.041])box(root,[0.010,0.052,0.015],bowlSteel,lowWallX,0.060,z);
+  // Fit the cook's higher fixed bail on the adjoining side. The centre of the original
+  // robot bar keeps a clear vertical approach and both handles have live collision solids.
+  const highX=x+0.022,highY=0.154,sideZ=0.106;
+  const bail=part(root,new CylinderGeometry(0.012,0.012,0.104,14),bowlSteel,highX,highY,sideZ);
+  bail.rotation.z=Math.PI/2;bail.name="cook bail";
+  for(const end of [-1,1]){
+    const top=new Vector3(highX+end*0.044,highY,sideZ);
+    const foot=new Vector3(end<0?lowWallX:top.x,0.037,sideZ-0.002);
+    const axis=top.clone().sub(foot),mid=foot.clone().lerp(top,0.5);
+    const leg=part(root,new CylinderGeometry(0.007,0.007,axis.length(),12),bowlSteel,mid.x,mid.y,mid.z);
+    leg.quaternion.setFromUnitVectors(new Vector3(0,1,0),axis.normalize());
+    leg.name="welded bail support";
+  }
+  const cook=new Object3D();cook.name="meal_grip_cook";cook.position.copy(bail.position);root.add(cook);
 }
 type CargoId=keyof KitchenMealService["lots"];
 export interface PhysicalProp {id:string; mesh:Object3D; holder:string|null; variant?:string; motion?:LinkMotion}
@@ -126,9 +143,10 @@ export class MealProps {
     const veg=new Group();veg.add(this.whole,this.diced);this.diced.visible=false;
     this.cargo.set("produce",veg);
     for(const id of ["base","beans","dry-pasta"] as const)this.cargo.set(id,grocery(id));
+    const servingPanHeightM=new Box3().setFromObject(pan,true).getSize(new Vector3()).y;
     const passPasta=pan.clone(true),passSoup=pan.clone(true);
     this.cargo.set("soup-pan",passSoup);this.cargo.set("pasta-pan",passPasta);
-    for(const n of this.cargo.values())handlingBar(n);
+    for(const [id,n] of this.cargo)handlingBar(n,id==="produce");
     for(const [id,parcel] of [["soup",passSoup],["pasta",passPasta]] as const){
       const food=box(parcel,[0.285,0.004,0.227],id==="soup"?tomatoRed:yellow,0,0.047,0);
       food.name=id+"-serving-surface";food.userData.liquid=true;this.panFood.set(id,food);
@@ -230,6 +248,12 @@ export class MealProps {
     this.tools=new MealToolsWork({"prep-knife":{tool:knife,park:knifeSeat.pose},
       "service-ladle":{tool:ladle,park:ladleSeat.pose}},{
       boardY:()=>this.whole.getObjectByName("prep-board-insert")!.localToWorld(new Vector3(0,0.0075,0)).y,
+      panInterior:c=>{
+        const veg=c==="broccoli",pan=this.cargo.get(veg?"side-pan":c==="soup"?"soup-pan":"pasta-pan")!;
+        return {floor:pan.localToWorld(new Vector3(0,veg?0.004:0.003,0)).y,
+          rim:pan.localToWorld(new Vector3(0,veg?lemonBroccoliRecipe.panSizeM[2]:servingPanHeightM,0)).y,
+          surface:veg?undefined:this.panFood.get(c)!.localToWorld(new Vector3(0,0.002,0)).y};
+      },
       stancePoint:(job,c,ordinal,phase)=>{
         if(job==="knife")return knifeSeat.rack.getWorldPosition(new Vector3()).lerp(
           this.whole.getObjectByName("carrot-on-board")!.getWorldPosition(new Vector3()),0.55);
@@ -358,8 +382,9 @@ export class MealProps {
   private seatProbe=new Object3D();
   private seatOrigin=new Vector3();private seatUp=new Vector3();
   /** The accepted handling bar in renderer world coordinates. */
-  cargoGripWorld(id:CargoId,out:Vector3):Vector3|null {
-    return this.cargo.get(id)?.getObjectByName("meal_grip")?.getWorldPosition(out)??null;
+  cargoGripWorld(id:CargoId,out:Vector3,role?:MealRole):Vector3|null {
+    const grip=id==="produce"&&role==="cook"?"meal_grip_cook":"meal_grip";
+    return this.cargo.get(id)?.getObjectByName(grip)?.getWorldPosition(out)??null;
   }
   /** Translation from the accepted cargo origin to its nominal seat, in renderer world coordinates. */
   seatDelta(batch:KitchenMealService,a:MealAssignment,out:Vector3):Vector3|null {
@@ -382,7 +407,7 @@ export class MealProps {
     // A shallow tray can settle in yaw. The rim must remain level enough to hold its contents.
     return Math.hypot(d.x-to.x,d.z-to.z)<=0.08 && Math.abs(d.y-to.y)<=0.012 && up.y>=Math.cos(8*Math.PI/180);
   }
-  targetFor(batch:KitchenMealService,a:MealAssignment,out:Vector3) {
+  targetFor(batch:KitchenMealService,a:MealAssignment,out:Vector3,role?:MealRole) {
     const tool=this.tools.plan(batch,a);if(tool)return out.copy(tool.target);
     if(a.id==="water")return this.fillerValve.getWorldPosition(out);
     if(a.id==="wash")return this.rinse.lever.getWorldPosition(out);
@@ -390,7 +415,7 @@ export class MealProps {
     const id=batch.cargo(a.id), obj=id && this.cargo.get(id);
     const dock=this.stations[a.station];
     if(id && obj){
-      const grip=obj.getObjectByName("meal_grip");
+      const grip=obj.getObjectByName(id==="produce"&&role==="cook"?"meal_grip_cook":"meal_grip");
       if(!grip)throw new Error("Missing cooking vessel handle on "+id);
       if(a.phase==="collect")grip.getWorldPosition(out);
       else {this.seat(this.seatProbe,id,a.station);this.seatProbe.localToWorld(out.copy(grip.position));}

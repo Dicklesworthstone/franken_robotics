@@ -10,6 +10,7 @@ import {lemonBroccoliRecipe,servingShelf} from "./meal_side";
 import {MealRinse} from "./meal_rinse";
 import {ladleLiquidSurface,MealUtensil} from "./meal_utensils";
 import {MealToolsWork} from "./meal_tools_work";
+import {fitVegetableChute,VegetablePour} from "./meal_pour";
 
 const material=(hex:number,metalness=0)=>new MeshStandardMaterial({color:hex,roughness:metalness ? 0.34 : 0.72,metalness});
 const bowlSteel=material(0xb9c9d0,0.72), tomatoRed=material(0xa94124), green=material(0x588940);
@@ -47,6 +48,7 @@ function produce(chopped:boolean) {
       }
       out.add(dice);
     }
+    fitVegetableChute(out);
   } else {
     for(let i=0;i<4;i++){
       const carrot=part(out,new CylinderGeometry(0.014,0.003,0.134,10),harvest,-0.082+i*0.018,0.043,0.008);
@@ -117,6 +119,7 @@ export class MealProps {
   readonly root=new Group();
   readonly cargo=new Map<CargoId,Object3D>();
   readonly tools:MealToolsWork;
+  readonly vegetablePour:VegetablePour;
   private readonly cutPair:FoodCutContact;
   private whole=produce(false); private diced=produce(true);
   private family=new Group();
@@ -183,6 +186,9 @@ export class MealProps {
         }
       });
     }
+    this.vegetablePour=new VegetablePour(veg,this.diced,soupPot,stations.soup.yaw);
+    this.root.add(this.vegetablePour.rack,this.vegetablePour.piecesInWorld);
+    this.fixed.push({id:"soup-tipping-rest",mesh:this.vegetablePour.rack,holder:null});
     this.soupSurface=part(soupPot,new CylinderGeometry(0.147,0.146,0.003,28),tomatoRed,0,0.015,0);
     this.soupSurface.userData.liquid=true;
     const water=new MeshStandardMaterial({color:0x82adb8,roughness:0.15,transparent:true,opacity:0.53,depthWrite:false});
@@ -323,7 +329,7 @@ export class MealProps {
     node.position.set(x+along*s+across*c,z+0.004,-y+along*c-across*s);
     node.rotation.set(0,dock.yaw,0);
   }
-  reset(){this.deposited.clear();this.held.clear();this.tools.reset();}
+  reset(){this.deposited.clear();this.held.clear();this.tools.reset();this.vegetablePour.reset();}
   /** Accepted pan transforms are also the transforms drawn in both the main view and the optical stream. */
   accept(id:string,pose:RigidPose) {
     if(this.tools.accept(id,pose))return;
@@ -358,6 +364,7 @@ export class MealProps {
       at==="pantry"?-0.21:0);
   }
   update(batch:KitchenMealService) {
+    if(batch.startAt==="pass")this.vegetablePour.stockEmpty();
     this.whole.visible=!batch.completed.has("knife");this.diced.visible=!this.whole.visible;
     const load=this.tools.portion(),inSpoon=load?.component,remaining=25-batch.portionsServed("broccoli");
     setBroccoliPanPortions(this.cargo.get("side-pan")!,remaining-(inSpoon==="broccoli"?1:0));
@@ -414,8 +421,10 @@ export class MealProps {
       const lot=batch.lots[id];
       // Food inventory can reach zero on the last pour, but the 4-inch and 2-inch hotel pans stay on the steel.
       const onPass=id.endsWith("-pan")&&(lot.at==="pass"||lot.at==="served");
-      node.visible=onPass||lot.kg>0 && lot.at!=="in-pot" && lot.at!=="served";
+      const emptyCarrier=id==="produce"&&(this.vegetablePour.stationed||Boolean(lot.holder));
+      node.visible=emptyCarrier||onPass||lot.kg>0 && lot.at!=="in-pot" && lot.at!=="served";
       if(!node.visible)continue;
+      if(id==="produce"&&batch.startAt==="pass"&&!lot.holder){this.applyPose(node,this.vegetablePour.parkedPose());continue;}
       if(!lot.holder && lot.at!=="in-pot"){
         const at=lot.at==="served"?"pass":lot.at;
         const pose=this.held.get(id);
@@ -482,14 +491,15 @@ export class MealProps {
     return [...this.fixed.filter(p=>p.mesh.visible&&(p.mesh.parent!==this.family||this.family.visible)),
       ...this.tools.physical(proposals),
       ...Array.from(this.cargo,([id,mesh])=>({id,mesh,holder:batch.lots[id].holder,
-        variant:id==="side-pan"?String(mesh.userData.portions):id==="produce"&&this.diced.visible?"cut":"raw"})).filter(p=>p.mesh.visible)];
+        variant:id==="side-pan"?String(mesh.userData.portions):id==="produce"&&this.diced.visible?"cut/"+this.vegetablePour.onTray:"raw"})).filter(p=>p.mesh.visible)];
   }
   loadFor(batch:KitchenMealService,owner:string) {
     for(const [id,mesh] of this.cargo)if(batch.lots[id].holder===owner){
       // Nominal tare of the stainless hotel pan or small ingredient tray in kg.
       const tare=id.endsWith("pan")||id==="broccoli-stock"?0.82:0.28;
       const centre=mesh.localToWorld(new Vector3(0,id.endsWith("pan")?0.054:0.045,0));
-      return {kg:batch.lots[id].kg+tare,centre};
+      const kg=id==="produce"?this.vegetablePour.carriedKg(batch.lots[id].kg):batch.lots[id].kg;
+      return {kg:kg+tare,centre};
     }
     return null;
   }

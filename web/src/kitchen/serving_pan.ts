@@ -1,0 +1,316 @@
+import { BufferGeometry, Float32BufferAttribute, Matrix4, Mesh, type Object3D, Quaternion, Vector3 } from "three";
+import { receivingPan } from "./meal_soup_transfer";
+import { paintPrismaticSurface, positiveColumns } from "./stockpot_finish";
+import { HotPanCarry } from "./meal_hot_carry";
+import type { StaffFrame, StaffMotionProposal } from "./kitchen_staff";
+import type { RigidPose } from "./spatial_contacts";
+
+const density = 1000, gravity = 9.80665;
+const up = new Vector3(0, 1, 0);
+type Discharge = { kg: number; at: Vector3; velocity: Vector3 };
+
+/** Hydrostatic overflow of the catalog straight-sided half GN into free flight.
+ * The original pan has a 3 mm bottom, a 4 mm folded lip and an 18 mm interior inset. */
+export class ServingPan {
+  readonly mouth: ReturnType<typeof receivingPan>;
+  private readonly centre: Vector3;
+  private readonly half: number[];
+  private readonly inner: Vector3[];
+  private readonly outer: Vector3[];
+  private readonly footprint: Vector3[];
+
+  constructor(private readonly pan: Object3D) {
+    const g = this.mouth = receivingPan(pan);
+    const height = g.capacityKg / (4 * g.hx * g.hz * density);
+    this.centre = g.lip.clone().addScaledVector(up, -0.004 - height / 2);
+    this.half = [g.hx, height / 2, g.hz];
+    this.inner = [];
+    this.outer = [];
+    this.footprint = [];
+    for (const [x, z] of [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const) {
+      this.footprint.push(new Vector3(x * g.hx, 0, z * g.hz));
+      // The rolled return begins 16 mm inboard of the true outside edge.
+      this.inner.push(g.lip.clone().add(new Vector3(x * (g.hx + 0.002), 0, z * (g.hz + 0.002))));
+      this.outer.push(g.lip.clone().add(new Vector3(x * (g.hx + 0.018), 0, z * (g.hz + 0.018))));
+    }
+  }
+
+  /** Exactly integrate the clipped cuboid in its local axes. Choosing the largest
+   * gravity component keeps sections well conditioned even with the pan on edge. */
+  private below(level: number, n: number[]) {
+    let axis = 0;
+    for (let i = 1; i < 3; i++) if (Math.abs(n[i]!) > Math.abs(n[axis]!)) axis = i;
+    const a = (axis + 1) % 3, b = (axis + 2) % 3;
+    const columns = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sz]) => {
+      const x = sx! * this.half[a]!, z = sz! * this.half[b]!;
+      return { x, z, h: this.half[axis]! + (level - n[a]! * x - n[b]! * z) / Math.abs(n[axis]!) };
+    });
+    return Math.max(0, positiveColumns(columns, 0).v - positiveColumns(columns, 2 * this.half[axis]!).v) * density;
+  }
+
+  /** The still liquid below the lowest folded edge at this inclination. */
+  retainedAt(q: Quaternion) {
+    const n = up.clone().applyQuaternion(q.clone().invert());
+    const rim = Math.min(...this.inner.map((p, i) => Math.max(p.dot(n), this.outer[i]!.dot(n))));
+    return this.below(rim - this.centre.dot(n), n.toArray());
+  }
+  private surfaceLevel(kg: number, n: number[]) {
+    const span = this.half.reduce((s, half, i) => s + half * Math.abs(n[i]!), 0);
+    let lo = -span, hi = span;
+    for (let i = 0; i < 28; i++) {
+      const middle = (lo + hi) / 2;
+      if (this.below(middle, n) < kg) lo = middle; else hi = middle;
+    }
+    return (lo + hi) / 2;
+  }
+  /** Render the same horizontal plane that drives the jets, inside the tilted steel. */
+  paint(kg: number) {
+    const name = "free surface in the tipped soup hotel";
+    const q = this.pan.getWorldQuaternion(new Quaternion()), n = up.clone().applyQuaternion(q.invert());
+    let surface = this.pan.getObjectByName(name);
+    if (kg <= 1e-6 || n.y > 1 - 1e-9) {
+      if (surface) surface.visible = false;
+      return false;
+    }
+    if (!surface) {
+      const levelFood = this.pan.getObjectByName("soup-serving-surface");
+      if (!(levelFood instanceof Mesh)) throw new Error("Serving pan has no liquid material");
+      const geometry = new BufferGeometry();
+      // A plane cuts a rectangular prism in at most six sides.
+      for (const attribute of ["position", "normal"]) geometry.setAttribute(attribute, new Float32BufferAttribute(6 * 3 * 3, 3));
+      surface = new Mesh(geometry, levelFood.material);
+      surface.name = name; surface.userData.liquid = true; surface.frustumCulled = false;
+      this.pan.add(surface);
+    }
+    if (!(surface instanceof Mesh)) throw new Error("Hotel free surface is not a mesh");
+    surface.visible = true;
+    const floor = this.centre.clone().addScaledVector(up, -this.half[1]!);
+    const level = this.surfaceLevel(kg, n.toArray()) + this.centre.dot(n);
+    paintPrismaticSurface(surface.geometry, this.footprint, floor, 2 * this.half[1]!, n, level);
+    return true;
+  }
+
+  discharge(stockKg: number, dt: number, trial?: PanPose): Discharge[] {
+    if (!(stockKg > 0 && dt > 0) || !Number.isFinite(stockKg + dt)) return [];
+    this.pan.updateWorldMatrix(true, false);
+    const q = trial?.q ?? this.pan.getWorldQuaternion(new Quaternion());
+    const origin = trial?.origin ?? this.pan.getWorldPosition(new Vector3());
+    const world = (p: Vector3) => p.clone().applyQuaternion(q).add(origin);
+    const centre = world(this.centre);
+    const v = up.clone().applyQuaternion(q.clone().invert());
+    if (v.y >= 1 - 1e-12 && stockKg <= this.mouth.capacityKg) return [];
+    const n = v.toArray();
+    const inside = this.inner.map(world);
+    const outside = this.outer.map(world);
+    const barriers = inside.map((p, i) => Math.max(p.y, outside[i]!.y));
+    const spillLevel = Math.min(...barriers) - centre.y;
+    const available = stockKg - this.below(spillLevel, n);
+    if (available <= 1e-10) return [];
+    const level = this.surfaceLevel(stockKg, n) + centre.y;
+    const streams: Discharge[] = [];
+    for (let i = 0; i < 4; i++) {
+      let a = i, b = (i + 1) % 4;
+      if (barriers[a]! > barriers[b]!) [a, b] = [b, a];
+      const head = level - barriers[a]!, rise = barriers[b]! - barriers[a]!;
+      if (head <= 0) continue;
+      const wet = rise > 1e-12 ? Math.min(1, head / rise) : 1;
+      const length = inside[a]!.distanceTo(inside[b]!);
+      // Integrate the ordinary rectangular sharp-crested weir along the two
+      // sides of a low corner. Separate jets can land in different receivers.
+      for (let j = 0; j < 4; j++) {
+        const t = wet * (j + 0.5) / 4, h = Math.max(0, head - t * rise);
+        const kg = (2 / 3) * 0.64 * density * Math.sqrt(2 * gravity) * h ** 1.5 * length * wet / 4 * dt;
+        const at = outside[a]!.clone().lerp(outside[b]!, t);
+        const velocity = at.clone().sub(inside[a]!.clone().lerp(inside[b]!, t));
+        velocity.y = 0;
+        velocity.normalize().multiplyScalar(0.45 * Math.sqrt(2 * gravity * h));
+        streams.push({ kg, at, velocity });
+      }
+    }
+    const weight = streams.reduce((s, p) => s + p.kg, 0);
+    if (weight > available) for (const p of streams) p.kg *= available / weight;
+    return streams;
+  }
+}
+
+type FinishPhase = "grip" | "raise" | "over-bowl" | "pour" | "level" | "return" | "seat" | "clear" | "done";
+type PanPose = { origin: Vector3; q: Quaternion };
+
+/** A cook staggers both hands on the folded rim. Both accepted hands
+ * turn the corner above the receiver. The hotel returns to its own original seat. */
+export class ServingPanAction {
+  private readonly carry: HotPanCarry;
+  private readonly original: PanPose;
+  private readonly axis: Vector3;
+  private readonly corner: Vector3;
+  private readonly flow: ServingPan;
+  private readonly localGripAxis: Vector3;
+  private readonly solidCorners: Vector3[] = [];
+  private readonly railTop: number;
+  private readonly localNear: Vector3;
+  private phase: FinishPhase = "grip";
+  private waypoint?: PanPose;
+  private revision = 0;
+  private dish = 0;
+  private returning = false;
+  private stockKg = 0;
+  private pourAngle = 0;
+  private lastMeter = -Infinity;
+
+  constructor(readonly source: Object3D, private readonly bowls: readonly Object3D[], readonly worker: string) {
+    this.original = this.pose();
+    this.carry = new HotPanCarry(source, "serve");
+    const g = this.carry.grips();
+    const downhill = g.left.clone().sub(g.right).normalize();
+    this.axis = up.clone().cross(downhill).normalize();
+    const local = downhill.applyQuaternion(this.original.q.clone().invert());
+    this.localGripAxis = local.clone();
+    this.flow = new ServingPan(source);
+    const mouth = this.flow.mouth;
+    this.railTop = source.localToWorld(mouth.lip.clone()).y;
+    source.updateWorldMatrix(true, true);
+    source.traverseVisible(n => {
+      if (!(n instanceof Mesh) || n.userData.liquid) return;
+      if (!n.geometry.boundingBox) n.geometry.computeBoundingBox();
+      const box = n.geometry.boundingBox!;
+      for (const x of [box.min.x,box.max.x]) for (const y of [box.min.y,box.max.y]) for (const z of [box.min.z,box.max.z]) {
+        this.solidCorners.push(source.worldToLocal(n.localToWorld(new Vector3(x,y,z))));
+      }
+    });
+    this.corner = mouth.lip.clone().add(new Vector3(Math.sign(local.x) * (mouth.hx + 0.018), 0, Math.sign(local.z) * (mouth.hz + 0.018)));
+    this.localNear = source.worldToLocal(g.left);
+  }
+  private pose(): PanPose {
+    return { origin: this.source.getWorldPosition(new Vector3()), q: this.source.getWorldQuaternion(new Quaternion()) };
+  }
+  get held() { return this.phase !== "grip" && this.phase !== "clear" && this.phase !== "done"; }
+  get done() { return this.phase === "done"; }
+  private lifted(): PanPose {
+    return { origin: this.original.origin.clone().addScaledVector(up, 0.17), q: this.original.q.clone() };
+  }
+  private atBowl(angle: number): PanPose {
+    const q = new Quaternion().setFromAxisAngle(this.axis, angle).multiply(this.original.q);
+    const dish = this.bowls[this.dish]!;
+    const mouth = dish.localToWorld(new Vector3(0, 0.124, 0));
+    const origin = mouth.clone().sub(this.corner.clone().applyQuaternion(q));
+    const n = up.clone().applyQuaternion(q.clone().invert());
+    const low = Math.min(...this.solidCorners.map(p => p.dot(n)));
+    const rimY = dish.localToWorld(new Vector3(0, 0.089, 0)).y;
+    // The chef crosses the adjacent pasta hotel and the ceramic rims on the
+    // way to each family. Keep the entire steel underside above those edges.
+    origin.y = Math.max(origin.y, Math.max(this.railTop, rimY) + 0.016 - low);
+    if (angle > 0) {
+      const jets = this.flow.discharge(this.stockKg, 1 / 30, { origin, q });
+      const kg = jets.reduce((s, j) => s + j.kg, 0);
+      if (kg > 0) {
+        const land = new Vector3();
+        for (const jet of jets) {
+          const t = Math.sqrt(2 * Math.max(0, jet.at.y - rimY) / gravity);
+          land.addScaledVector(jet.at.clone().addScaledVector(jet.velocity, t), jet.kg / kg);
+        }
+        origin.x += mouth.x - land.x;
+        origin.z += mouth.z - land.z;
+      }
+    }
+    return { q, origin };
+  }
+  private meterAngle(stockKg: number, stillNeededKg: number) {
+    if (this.dish === this.bowls.length - 1 && stockKg < 0.025) return 1.72;
+    const here = this.pose(), present = this.localGripAxis.clone().applyQuaternion(here.q);
+    // Re-evaluate the *accepted* flange inclination. A two-hand carry does not
+    // command twist about the line between the two actual grips. Aim for a
+    // declining flow as the outstanding family weight (including flight) shrinks.
+    const sample = 1 / 30, wanted = sample * Math.min(0.065, Math.max(0, stillNeededKg) / 1.4);
+    let lo = 0, hi = 1.72;
+    for (let i = 0; i < 26; i++) {
+      const angle = (lo + hi) / 2;
+      const desired = this.localGripAxis.clone().applyQuaternion(this.original.q).applyAxisAngle(this.axis, angle);
+      const q = new Quaternion().setFromUnitVectors(present, desired).multiply(here.q);
+      const sent = this.flow.discharge(stockKg, sample, { origin: here.origin, q }).reduce((sum, jet) => sum + jet.kg, 0);
+      if (sent < wanted) lo = angle; else hi = angle;
+    }
+    return hi;
+  }
+  private goal(): PanPose {
+    if (this.phase === "raise" || this.phase === "return") return this.lifted();
+    if (this.phase === "over-bowl" || this.phase === "level") return this.atBowl(0);
+    if (this.phase === "pour") return this.atBowl(this.pourAngle);
+    return this.original;
+  }
+  private switchTo(next: FinishPhase) { this.phase = next; this.waypoint = undefined; this.revision++; }
+  private reached(a: PanPose, b: PanPose) {
+    return a.origin.distanceTo(b.origin) < 0.007 && a.q.angleTo(b.q) < 0.034;
+  }
+  private target() {
+    if (this.waypoint) return this.waypoint;
+    const here = this.pose(), goal = this.goal();
+    const distance = here.origin.distanceTo(goal.origin), angle = here.q.angleTo(goal.q);
+    const stepAngle = this.phase === "pour" ? 0.045 : 0.12;
+    const t = Math.min(1, 0.045 / Math.max(1e-8, distance), stepAngle / Math.max(1e-8, angle));
+    return this.waypoint = { origin: here.origin.lerp(goal.origin, t), q: here.q.slerp(goal.q, t) };
+  }
+  plan(ordinal: number) {
+    const point = this.target(), g = this.carry.gripsAt(point.origin, point.q);
+    if (this.phase === "clear" || this.done) { g.right.y += 0.09; g.left.y += 0.09; }
+    const stancePoint = g.right.clone().lerp(g.left, 0.5);
+    if (this.phase === "grip" || this.phase === "raise") {
+      // Approach the back flange around the vacant outside corner. Standing
+      // square to the pan puts the rear forearm down through its sidewall.
+      stancePoint.addScaledVector(new Vector3(0, 0, -1).applyQuaternion(this.original.q), 0.13);
+    }
+    return { key: ["soup-pan", this.phase, "soup", ordinal].join("/") + "@" + this.revision,
+      toolId: "soup-pan" as const, target: g.right, leftTarget: g.left, held: this.held,
+      stancePoint, gesture: "touch" as const,
+      preserveGripDuringWalk: this.held };
+  }
+  update(f: StaffFrame, ordinal: number, airborne: number, stockKg: number, familyNeedKg: number) {
+    if (this.done || f.staff_id !== this.worker || f.phase !== "working") return;
+    this.stockKg = stockKg;
+    const here = this.pose();
+    if (this.phase === "clear") {
+      const left = f.sockets.grip_L, target = this.localNear.clone().applyQuaternion(this.original.q).add(this.original.origin);
+      if (left[2] - target.y > 0.055) this.switchTo("done");
+      return;
+    }
+    if (!this.carry.atGrip(f)) return;
+    if (this.phase === "grip") { this.dish = Math.floor(ordinal / 5); this.switchTo("raise"); return; }
+    if (this.phase === "pour" && (ordinal >= 25 || this.dish !== Math.floor(ordinal / 5))) {
+      this.returning = ordinal >= 25;
+      this.switchTo("level"); return;
+    }
+    if (this.phase === "pour" && f.time_s - this.lastMeter >= 0.20) {
+      this.lastMeter = f.time_s;
+      const angle = this.meterAngle(stockKg, familyNeedKg - airborne);
+      if (Math.abs(this.pourAngle - angle) > 1e-8) {
+        this.pourAngle = angle;
+        this.waypoint = undefined; this.revision++;
+      }
+    }
+    if (!this.waypoint || !this.reached(here, this.waypoint)) return;
+    if (!this.reached(here, this.goal())) { this.waypoint = undefined; this.revision++; return; }
+    if (this.phase === "raise") this.switchTo("over-bowl");
+    else if (this.phase === "over-bowl") {
+      this.pourAngle = this.meterAngle(stockKg, familyNeedKg - airborne);
+      this.lastMeter = f.time_s;
+      this.switchTo("pour");
+    }
+    else if (this.phase === "level" && airborne < 1e-8) {
+      if (this.returning) this.switchTo("return");
+      else { this.dish = Math.floor(ordinal / 5); this.switchTo("over-bowl"); }
+    } else if (this.phase === "return") this.switchTo("seat");
+    else if (this.phase === "seat") this.switchTo("clear");
+  }
+  physical(proposals: readonly StaffMotionProposal[]) {
+    const actor = this.held && proposals.find(p => p.staff_id === this.worker);
+    return { id: "soup-pan", mesh: this.source, holder: this.held ? this.worker : null,
+      motion: actor ? this.carry.motion(actor, true) : undefined };
+  }
+  accept(pose: RigidPose) {
+    const at = new Vector3(pose.p[0], pose.p[2], -pose.p[1]);
+    const q = new Quaternion(pose.q[0], pose.q[2], -pose.q[1], pose.q[3]);
+    const world = new Matrix4().compose(at, q, new Vector3(1, 1, 1));
+    if (this.source.parent) world.premultiply(this.source.parent.matrixWorld.clone().invert());
+    world.decompose(this.source.position, this.source.quaternion, this.source.scale);
+    this.source.updateWorldMatrix(false, true);
+  }
+}

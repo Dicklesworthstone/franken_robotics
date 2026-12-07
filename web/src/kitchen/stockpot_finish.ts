@@ -53,7 +53,7 @@ type Column = { x: number; z: number; h: number };
 
 /** Exact integrals of positive height above each triangle of the kettle floor.
  * The planar free surface is clipped against the actual twenty-sided bore. */
-function positiveColumns(vertices: Column[], offset: number): Section {
+export function positiveColumns(vertices: Column[], offset: number): Section {
   const wet: Column[] = [];
   for (let i = 0; i < vertices.length; i++) {
     const a = vertices[i]!, b = vertices[(i + 1) % vertices.length]!, da = a.h - offset, db = b.h - offset;
@@ -82,6 +82,47 @@ export interface RimHardware {
   produce: Object3D;
   vegetableRack: Object3D;
   ingredientRack: Object3D;
+}
+
+/** Triangulate the level liquid plane inside the actual polygonal bore of a vessel. */
+export function paintPrismaticSurface(
+  geometry: BufferGeometry, footprint: readonly Vector3[], floor: Vector3,
+  height: number, n: Vector3, level: number,
+) {
+  const outline: Vector3[] = [];
+  const edge = (a: Vector3, b: Vector3) => {
+    const da = a.dot(n) - level, db = b.dot(n) - level;
+    if ((da < 0) === (db < 0)) return;
+    const v = a.clone().lerp(b, da / (da - db));
+    if (!outline.some((o) => o.distanceToSquared(v) < 1e-14)) outline.push(v);
+  };
+  for (let i = 0; i < footprint.length; i++) {
+    const a = footprint[i]!.clone().add(floor), b = footprint[(i + 1) % footprint.length]!.clone().add(floor);
+    const c = a.clone().addScaledVector(up, height), d = b.clone().addScaledVector(up, height);
+    edge(a, b); edge(c, d); edge(a, c);
+  }
+  const middle = new Vector3();
+  for (const v of outline) middle.add(v);
+  if (outline.length) middle.divideScalar(outline.length);
+  const tangent = Math.abs(n.x) < 0.8 ? new Vector3(1, 0, 0) : new Vector3(0, 1, 0);
+  tangent.addScaledVector(n, -tangent.dot(n)).normalize();
+  const bitangent = n.clone().cross(tangent);
+  const angle = (v: Vector3) => {
+    const r = v.clone().sub(middle);
+    return Math.atan2(r.dot(bitangent), r.dot(tangent));
+  };
+  outline.sort((a, b) => angle(a) - angle(b));
+  const position = geometry.getAttribute("position"), normal = geometry.getAttribute("normal");
+  let j = 0;
+  for (let i = 0; i < outline.length; i++) {
+    for (const v of [middle, outline[i]!, outline[(i + 1) % outline.length]!]) {
+      position.setXYZ(j, v.x, v.y, v.z);
+      normal.setXYZ(j++, n.x, n.y, n.z);
+    }
+  }
+  position.needsUpdate = true;
+  normal.needsUpdate = true;
+  geometry.setDrawRange(0, j);
 }
 
 /** Geometry and statics of the original 20 qt cylinder, its two original loop handles,
@@ -329,43 +370,7 @@ export class StockpotFinish {
     this.surface.visible = this.assembly && kg > 1e-6;
     if (!this.surface.visible) return;
     const p = this.pose(), q = rotation(p), n = up.clone().applyQuaternion(q.clone().invert());
-    const level = worldLevel - vector(p.p).y, outline: Vector3[] = [];
-    const edge = (a: Vector3, b: Vector3) => {
-      const da = a.dot(n) - level, db = b.dot(n) - level;
-      if ((da < 0) === (db < 0)) return;
-      const v = a.clone().lerp(b, da / (da - db));
-      if (!outline.some((o) => o.distanceToSquared(v) < 1e-14)) outline.push(v);
-    };
-    for (let i = 0; i < this.footprint.length; i++) {
-      const a = this.footprint[i]!.clone().add(this.floor),
-        b = this.footprint[(i + 1) % 20]!.clone().add(this.floor);
-      const c = a.clone().addScaledVector(up, this.height), d = b.clone().addScaledVector(up, this.height);
-      edge(a, b);
-      edge(c, d);
-      edge(a, c);
-    }
-    const middle = new Vector3();
-    for (const v of outline) middle.add(v);
-    if (outline.length) middle.divideScalar(outline.length);
-    const tangent = new Vector3(1, 0, 0).addScaledVector(n, -n.x).normalize(),
-      bitangent = n.clone().cross(tangent);
-    const angle = (v: Vector3) => {
-      const r = v.clone().sub(middle);
-      return Math.atan2(r.dot(bitangent), r.dot(tangent));
-    };
-    outline.sort((a, b) => angle(a) - angle(b));
-    const position = this.surface.geometry.getAttribute("position"),
-      normal = this.surface.geometry.getAttribute("normal");
-    let j = 0;
-    for (let i = 0; i < outline.length; i++) {
-      for (const v of [middle, outline[i]!, outline[(i + 1) % outline.length]!]) {
-        position.setXYZ(j, v.x, v.y, v.z);
-        normal.setXYZ(j++, n.x, n.y, n.z);
-      }
-    }
-    position.needsUpdate = true;
-    normal.needsUpdate = true;
-    this.surface.geometry.setDrawRange(0, j);
+    paintPrismaticSurface(this.surface.geometry, this.footprint, this.floor, this.height, n, worldLevel - vector(p.p).y);
   }
   load(kg: number) {
     const tare = 2.2 + this.hardwareKg,

@@ -184,9 +184,11 @@ class LadleVolume {
     return { kg: parts * this.kg / this.layers.length, edge: edge.clone().applyQuaternion(q).add(rim) };
   }
 }
-const volume = new LadleVolume();
+/** Both eight-ounce catalog utensils use the same measured pressed steel cup. */
+export const catalogLadleVolume = new LadleVolume();
+const volume = catalogLadleVolume;
 
-function receivingPan(pan: Object3D) {
+export function receivingPan(pan: Object3D) {
   let shell: Mesh | undefined;
   pan.traverse((n) => {
     if (!shell && n instanceof Mesh && n.material.name === "brushed_ss304") shell = n;

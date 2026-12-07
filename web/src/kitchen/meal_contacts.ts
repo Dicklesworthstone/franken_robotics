@@ -189,11 +189,9 @@ export class ServiceContacts {
     const name = fixture.startsWith("vessel:") ? fixture : "fx_" + fixture.replaceAll("-", "_");
     const load = this.placed.get(cargo);
     if (!load || load.holder !== worker) return false;
-    const contacted = this.last?.agents.get(worker)?.contacts.some((c) =>
-      c.a.agent === cargo && c.b.fixture === name &&
-      c.normal[2] > 0.88 && c.gap_m >= -0.002 && c.gap_m <= 0.002
-    );
-    return Boolean(contacted) || this.world.restingSupport(cargo, load.pose, name, 0.002, 0.88) !== null;
+    // Rejected sweeps can record a collision on the shelf while the accepted
+    // hand is still above it. Only the carried object's final pose bears weight.
+    return this.world.restingSupport(cargo, load.pose, name, 0.002, 0.88) !== null;
   }
   private fixtureAgent(node: Object3D) {
     this.world.registerAgent({
@@ -439,7 +437,12 @@ export class ServiceContacts {
           const id = p.staff_id, i = people.indexOf(p);
           const clipped = this.last.agents.get(id)!;
           if (clipped.contacts.length) blockers.set(id, clipped.contacts);
-          const f = freeze ? 0 : (scale.get(id) ?? 1) * clipped.fraction;
+          // The interpolated time of impact can be almost the end of the
+          // trial even when re-solving that wrist lands on the support again.
+          // Bisect a rejected refit toward the accepted starting posture.
+          const priorScale = scale.get(id);
+          const f = freeze ? 0 : priorScale === undefined ? clipped.fraction
+            : priorScale * Math.min(0.5, clipped.fraction);
           scale.set(id, f);
           people[i] = refit.pose(id, f);
           proposals[staffStart + i] = proposePerson(people[i]!);

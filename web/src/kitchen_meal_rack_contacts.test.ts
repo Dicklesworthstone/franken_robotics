@@ -99,11 +99,18 @@ for (const job of ["knife", "serve"] as const) {
             new Map([[a.worker, id]]),
             dt,
             [],
+            undefined,
+            {
+              pose: (worker, fraction) => crew.previewFraction(worker, fraction),
+              physical: (people) => props.physical(batch, people),
+            },
           );
           const accepted = contacts.last!.agents.get(a.worker)!;
           if (accepted.carried[id]) {
             props.accept(id, accepted.carried[id]!);
             carriedFrames++;
+            const support = contacts.world.restingSupport(id, accepted.carried[id]!, "vessel:" + id + "-rest", 0.002, 0.88);
+            expect(contacts.supportsPlacement(id, a.worker, "vessel:" + id + "-rest")).toBe(support !== null);
           }
           crew.commitFraction(a.worker, accepted.fraction);
           const f = crew.frames()[0]!, hand = asThree(f.sockets.pinch_grip_R);
@@ -133,12 +140,14 @@ for (const job of ["knife", "serve"] as const) {
       // back without preparing a serving. Every intermediate metal pose must be returned by ServiceContacts.
       move(high, near(high, 0.015));
       expect(mesh.getWorldPosition(new Vector3()).y - park.y).toBeGreaterThan(0.12);
+      expect(contacts.supportsPlacement(id, a.worker, "vessel:" + id + "-rest")).toBe(false);
       expect(clearance(metal, kitchenLocalPoseFromThreeMatrix(mesh.matrixWorld), rails, rackPose))
         .toBeGreaterThan(0.09);
       move(park, () => mesh.getWorldPosition(new Vector3()).distanceTo(park) < 0.004);
       const seated = clearance(metal, kitchenLocalPoseFromThreeMatrix(mesh.matrixWorld), rails, rackPose);
       expect(seated).toBeGreaterThan(-0.002);
       expect(seated).toBeLessThan(0.002);
+      expect(contacts.supportsPlacement(id, a.worker, "vessel:" + id + "-rest")).toBe(true);
       expect(carriedFrames).toBeGreaterThan(4);
       expect(contacts.last!.stats.staticSolids).toBeGreaterThan(1000);
     },
@@ -202,7 +211,10 @@ test("the 154 mm cook bail clears the original robot pickup and both grips follo
     const low = props.targetFor(batch, task, new Vector3(), "humanoid");
     expect(high.distanceTo(props.cargoGripWorld("produce", new Vector3(), "cook")!)).toBeLessThan(1e-9);
     expect(low.distanceTo(props.cargoGripWorld("produce", new Vector3())!)).toBeLessThan(1e-9);
-    expect(high.y - low.y).toBeCloseTo(0.072, 8);
+    // The sink pitches the entire tray toward its drain. The welded bars keep
+    // their 72 mm separation along the tray's own vertical at both stations.
+    const cookBail = tray.worldToLocal(high.clone()), robotBar = tray.worldToLocal(low.clone());
+    expect(cookBail.y - robotBar.y).toBeCloseTo(0.072, 8);
     for (const v of [high, low]) {
       const witness: SolidShape = { kind: "sphere", c: [v.x, -v.z, v.y], r: 0.002 };
       expect(clearance([witness], null, metal, pose)).toBeLessThan(-0.001);

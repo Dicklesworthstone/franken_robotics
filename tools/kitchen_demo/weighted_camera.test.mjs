@@ -69,7 +69,10 @@ test('selected-camera windows stay isolated through reselects, late frames and t
     assert.equal(foreign.status, 403);
     const health = async () => (await fetch(origin + '/api/health', { signal: t.signal })).json();
     const wsUrl = origin.replace('http:', 'ws:') + '/ws';
-    const ready = { type: 'ready', mode: 'synthetic' };
+    const ready = {
+      type: 'ready', mode: 'synthetic',
+      crew: { protocol: 'frob.kitchen.crew/1', window_frames: 16, fps: 8, width: 256, height: 256, max_robots: 8 },
+    };
     const active = camera(t, wsUrl);
     assert.deepEqual(await active.next(), ready);
     const second = camera(t, wsUrl);

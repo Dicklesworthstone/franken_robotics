@@ -33,6 +33,11 @@ function makeNpyHeader() {
 
 const npyHeader = makeNpyHeader();
 
+/** The worker's clip input: 16 RGB frames as one native-byte .npy. */
+export function encodeClip(frames) {
+  return Buffer.concat([npyHeader, ...frames]);
+}
+
 async function chooseMode(requestedMode) {
   if (!['auto', 'synthetic', 'nexar-hf'].includes(requestedMode)) {
     throw new Error('--wm-mode must be auto, nexar-hf, or synthetic');
@@ -49,7 +54,7 @@ async function chooseMode(requestedMode) {
   }
 }
 
-async function digestClip(path, signal) {
+export async function digestClip(path, signal) {
   const options = { signal, timeout: timeoutMs };
   let result;
   try {
@@ -213,15 +218,104 @@ function validTrajectoryHeads({ trajectory_xy: modes, trajectory_mode_probs: pro
     && Number.isInteger(best) && best >= 0 && best < modes.length;
 }
 
+/** Most robots a camera socket may track at once (`crew_track`). */
+export const crewLimit = 8;
+/** The checkpoint's camera clock: one frame every 1/8 s. */
+export const framePeriodS = 1 / 8;
+const captureToleranceS = 1e-6;
+const robotIdPattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$/;
+const servedLogLimit = 256;
+const validCamera = (robotId, generation) => typeof robotId === 'string' && robotIdPattern.test(robotId)
+  && Number.isSafeInteger(generation) && generation >= 1;
+
+function sameBytes(a, b) {
+  return a.length === b.length && Buffer.from(a.buffer, a.byteOffset, a.length).equals(Buffer.from(b.buffer, b.byteOffset, b.length));
+}
+
+/**
+ * One camera's history: a ring of the last 16 frames of its current contiguous run, at most one complete clip
+ * waiting for the worker (the newest), and its own latest result. `stride` frames between clips (16: disjoint).
+ */
+class CameraHistory {
+  frames = new Array(windowSize);
+  next = 0;
+  run = 0;
+  pending;
+  previous;
+  latest = null;
+  inferenceCount = 0;
+  dropped = 0;
+  restarts = 0;
+  published = 0;
+  closed = false;
+  // Crew cameras only: the last accepted frame, for order, cadence and frozen-frame checks.
+  lastSeq = 0;
+  lastCapture = -Infinity;
+  lastRgb;
+  // Whether this generation's frames carry the renderer's exposure tick (fixed by its first frame), and the last one.
+  exposed;
+  lastExposure = -1;
+
+  constructor(key, robotId, generation, stride, crew) {
+    this.key = key;
+    this.robotId = robotId;
+    this.generation = generation;
+    this.stride = stride;
+    this.crew = crew;
+  }
+
+  clear() {
+    this.frames.fill(undefined);
+    this.next = 0;
+    this.run = 0;
+    this.pending = undefined;
+  }
+
+  /** Frames of the current run not yet in a complete clip. */
+  get partial() {
+    return this.run < windowSize ? this.run : (this.run - windowSize) % this.stride;
+  }
+
+  /** Discard the partial window: the next accepted frame starts a new one. True when frames were discarded. */
+  restart() {
+    const discarded = this.partial > 0;
+    if (discarded) this.restarts++;
+    this.run = 0;
+    return discarded;
+  }
+
+  /** Appends a frame of the current run; returns the clip it completes, if any (and the waiting clip it replaced). */
+  append(rgb, frameSeq, captureTimeS, exposureTick) {
+    this.frames[this.next] = { rgb, frameSeq, captureTimeS, exposureTick };
+    this.next = (this.next + 1) % windowSize;
+    this.run++;
+    if (this.run < windowSize || (this.run - windowSize) % this.stride !== 0) return {};
+    // References stay valid when later frames replace their ring slots while the worker runs an older clip.
+    const window = this.frames.slice(this.next).concat(this.frames.slice(0, this.next));
+    const replaced = this.pending;
+    if (replaced) this.dropped++;
+    this.pending = {
+      frames: window.map((f) => f.rgb),
+      firstSeq: window[0].frameSeq,
+      firstExposure: window[0].exposureTick,
+      exposureTick,
+      frameSeq: frameSeq,
+      startS: window[0].captureTimeS,
+      captureTimeS,
+      generation: this.generation,
+      completedAt: performance.now(),
+    };
+    return { completed: this.pending, replaced };
+  }
+}
+
 export class BadasPipe {
-  #frames = new Array(windowSize);
-  #next = 0;
-  #frameSeq = 0;
-  #generation = 0;
-  #strideFrames;
-  #pendingWindow;
+  #selected;
+  #crew = new Map();
+  #crewGenerations = new Map();
+  #order = [];
+  #cursor = 0;
   #wake;
-  #previous;
   #abort = new AbortController();
   #closing;
 
@@ -233,39 +327,47 @@ export class BadasPipe {
   }
 
   constructor(mode, scratch, strideFrames = 1) {
-    this.#strideFrames = strideFrames;
     this.mode = mode;
     this.scratch = scratch;
-    this.latest = null;
     this.inferenceCount = 0;
+    /** The last inferences served, oldest first: which camera, which clip, how long it waited and ran. */
+    this.served = [];
+    this.#selected = new CameraHistory('selected', null, 0, strideFrames, false);
+    this.#order.push(this.#selected);
     this.worker = new WorkerClient(mode, scratch);
     this.killOnExit = () => this.worker.proc.kill();
     process.once('exit', this.killOnExit);
     this.loop = this.#infer().catch((error) => {
       if (this.#abort.signal.aborted) return;
       this.error = error.message;
-      this.latest = null;
+      for (const history of this.#order) history.latest = null;
       console.error(`[kitchen wm] ${this.error}`);
       this.worker.proc.kill();
     });
     this.worker.proc.once('close', () => this.#wake?.());
   }
 
+  /* ---------- The selected camera (legacy protocol) ---------- */
+
+  /** The selected camera's latest prediction. */
+  get latest() {
+    return this.#selected.latest;
+  }
+
   resetFrames() {
-    this.#frames.fill(undefined);
-    this.#next = 0;
-    this.#frameSeq = 0;
-    this.#generation++;
-    this.#pendingWindow = undefined;
-    this.#previous = undefined;
-    this.latest = null;
+    const h = this.#selected;
+    h.clear();
+    h.generation++;
+    h.previous = undefined;
+    h.latest = null;
+    h.lastSeq = 0;
   }
 
   pushRgbFrame(rgb, captureTimeS = performance.now() / 1000) {
     if (!(rgb instanceof Uint8Array) || rgb.length !== rgbBytes) {
       throw new TypeError('expected a 256×256 RGB Uint8Array');
     }
-    this.#pushFrame(Uint8Array.from(rgb), captureTimeS);
+    this.#pushSelected(Uint8Array.from(rgb), captureTimeS);
   }
 
   pushRgbaFrame(rgba, captureTimeS = performance.now() / 1000) {
@@ -278,25 +380,150 @@ export class BadasPipe {
       rgb[dst + 1] = rgba[src + 1];
       rgb[dst + 2] = rgba[src + 2];
     }
-    this.#pushFrame(rgb, captureTimeS);
+    this.#pushSelected(rgb, captureTimeS);
   }
 
-  #pushFrame(rgb, captureTimeS) {
+  #pushSelected(rgb, captureTimeS) {
     if (!Number.isFinite(captureTimeS)) throw new RangeError('camera capture time must be finite seconds');
-    this.#frames[this.#next] = rgb;
-    this.#next = (this.#next + 1) % windowSize;
-    this.#frameSeq++;
-    if (this.#frameSeq < windowSize || (this.#frameSeq - windowSize) % this.#strideFrames !== 0) return;
-    // Keep at most one waiting clip. References stay valid when later RGB frames
-    // replace their ring slots while the worker finishes an older prediction.
-    this.#pendingWindow = {
-      frames: this.#frames.slice(this.#next).concat(this.#frames.slice(0, this.#next)),
-      frameSeq: this.#frameSeq,
-      generation: this.#generation,
-      captureTimeS,
-    };
+    const h = this.#selected;
+    const { completed } = h.append(rgb, ++h.lastSeq, captureTimeS);
+    if (completed) this.#poke();
+  }
+
+  /* ---------- Crew cameras: one independent history per robot ---------- */
+
+  /**
+   * Start (or restart, with a newer generation) the robot's own camera history. Other robots and the selected camera
+   * are untouched; a clip or result of the robot's earlier generation is discarded.
+   */
+  trackCrew(robotId, generation) {
+    if (!validCamera(robotId, generation)) return { ok: false, reason: 'invalid' };
+    if (generation <= (this.#crewGenerations.get(robotId) ?? 0)) return { ok: false, reason: 'late' };
+    const old = this.#crew.get(robotId);
+    if (!old && this.#crew.size >= crewLimit) return { ok: false, reason: 'capacity' };
+    if (old) this.#remove(old);
+    const h = new CameraHistory(`crew:${robotId}`, robotId, generation, windowSize, true);
+    this.#crew.set(robotId, h);
+    this.#crewGenerations.set(robotId, generation);
+    this.#order.push(h);
+    return { ok: true };
+  }
+
+  untrackCrew(robotId, generation) {
+    if (!validCamera(robotId, generation)) return { ok: false, reason: 'invalid' };
+    const h = this.#crew.get(robotId);
+    if (!h) return { ok: false, reason: 'untracked' };
+    if (generation !== h.generation) return { ok: false, reason: generation < h.generation ? 'late' : 'mixed' };
+    this.#remove(h);
+    this.#crew.delete(robotId);
+    return { ok: true };
+  }
+
+  /** Forget every crew camera (the camera socket closed); generations start afresh. */
+  resetCrew() {
+    for (const h of this.#crew.values()) this.#remove(h);
+    this.#crew.clear();
+    this.#crewGenerations.clear();
+  }
+
+  /**
+   * One crew frame. Accepted only as the next frame of the robot's current generation: frame_seq after the last
+   * accepted one and its capture time 1/8 s on (a forward jump starts a new window). Late (older generation, earlier
+   * sequence, time or exposure tick), mixed (a generation not tracked) and frozen frames are rejected and never
+   * buffered; a frozen one also discards the partial window. Frozen: the same capture time or exposure tick as the last
+   * frame, or, for a camera that sends no exposure ticks, the same bytes. With a strictly increasing exposure tick an
+   * unchanged image is a fresh observation of a still scene. A generation either always sends `exposure_tick` (a
+   * non-negative integer, the simulation tick the frame was rendered at) or never does.
+   * @returns {{accepted: boolean, reason?: string, restarted?: boolean, dropped?: {frame_seq: number}}}
+   */
+  pushCrewFrame(robotId, generation, frameSeq, captureTimeS, rgb, exposureTick) {
+    if (!validCamera(robotId, generation)) return { accepted: false, reason: 'invalid' };
+    const h = this.#crew.get(robotId);
+    if (!h) return { accepted: false, reason: 'untracked' };
+    if (generation !== h.generation) return { accepted: false, reason: generation < h.generation ? 'late' : 'mixed' };
+    if (!Number.isSafeInteger(frameSeq) || frameSeq < 1 || !Number.isFinite(captureTimeS)
+        || !(rgb instanceof Uint8Array) || rgb.length !== rgbBytes) {
+      return { accepted: false, reason: 'invalid' };
+    }
+    const exposed = exposureTick !== undefined;
+    if ((exposed && (!Number.isSafeInteger(exposureTick) || exposureTick < 0)) || (h.lastSeq > 0 && exposed !== h.exposed)) {
+      return { accepted: false, reason: 'invalid' };
+    }
+    let restarted = false;
+    if (h.lastSeq > 0) {
+      if (frameSeq <= h.lastSeq || captureTimeS < h.lastCapture || (exposed && exposureTick < h.lastExposure)) {
+        return { accepted: false, reason: 'late' };
+      }
+      const frozen = captureTimeS === h.lastCapture
+        || (exposed ? exposureTick === h.lastExposure : sameBytes(rgb, h.lastRgb));
+      if (frozen) {
+        // A stalled camera: the clip would hold a repeated sample. Its window starts again after it.
+        h.restart();
+        h.lastSeq = frameSeq;
+        h.lastCapture = captureTimeS;
+        return { accepted: false, reason: 'frozen' };
+      }
+      const contiguous = frameSeq === h.lastSeq + 1 && Math.abs(captureTimeS - h.lastCapture - framePeriodS) <= captureToleranceS;
+      if (!contiguous) restarted = h.restart();
+    }
+    const copy = Uint8Array.from(rgb);
+    h.lastSeq = frameSeq;
+    h.lastCapture = captureTimeS;
+    h.lastRgb = copy;
+    h.exposed = exposed;
+    if (exposed) h.lastExposure = exposureTick;
+    const { completed, replaced } = h.append(copy, frameSeq, captureTimeS, exposureTick);
+    if (completed) this.#poke();
+    return { accepted: true, restarted, ...(replaced ? { dropped: { frame_seq: replaced.frameSeq } } : {}) };
+  }
+
+  /** Crew predictions not yet taken, in robot track order. */
+  takeCrewPredictions() {
+    const out = [];
+    for (const h of this.#crew.values()) {
+      if (!h.latest || h.latest.frame_seq <= h.published) continue;
+      h.published = h.latest.frame_seq;
+      out.push({ robot_id: h.robotId, generation: h.generation, prediction: h.latest });
+    }
+    return out;
+  }
+
+  /** Per-robot counters, for receipts. */
+  crewStats() {
+    return [...this.#crew.values()].map((h) => ({
+      robot_id: h.robotId, generation: h.generation, last_seq: h.lastSeq, inferences: h.inferenceCount,
+      dropped: h.dropped, restarts: h.restarts, waiting: Boolean(h.pending), latest_seq: h.latest?.frame_seq ?? null,
+    }));
+  }
+
+  #remove(h) {
+    h.closed = true;
+    h.pending = undefined;
+    const index = this.#order.indexOf(h);
+    if (index < 0) return;
+    this.#order.splice(index, 1);
+    if (index < this.#cursor) this.#cursor--;
+    if (this.#cursor >= this.#order.length) this.#cursor = 0;
+  }
+
+  #poke() {
     this.#wake?.();
     this.#wake = undefined;
+  }
+
+  /** Round robin: the first camera at or after the cursor with a waiting clip; the cursor moves past it. */
+  #nextClip() {
+    const n = this.#order.length;
+    for (let i = 0; i < n; i++) {
+      const index = (this.#cursor + i) % n;
+      const history = this.#order[index];
+      if (!history.pending) continue;
+      const clip = history.pending;
+      history.pending = undefined;
+      this.#cursor = (index + 1) % n;
+      return { history, clip };
+    }
+    return null;
   }
 
   async #infer() {
@@ -313,19 +540,21 @@ export class BadasPipe {
     const clipName = 'frames.npy';
     const clipPath = join(this.scratch, clipName);
     const latentPath = join(this.scratch, `${id}.${tap}.npy`);
+    // A clip whose camera was reset, re-tracked or untracked meanwhile is never inferred or published.
+    const stale = (history, clip) => history.closed || clip.generation !== history.generation;
     while (!signal.aborted) {
       if (this.worker.error) throw this.worker.error;
-      if (!this.#pendingWindow) {
+      const next = this.#nextClip();
+      if (!next) {
         await new Promise((resolve) => { this.#wake = resolve; });
         continue;
       }
-      const { frames, frameSeq, generation, captureTimeS } = this.#pendingWindow;
-      this.#pendingWindow = undefined;
+      const { history, clip } = next;
       const started = performance.now();
-      await writeFile(clipPath, Buffer.concat([npyHeader, ...frames]), { signal });
+      await writeFile(clipPath, encodeClip(clip.frames), { signal });
       const digest = await digestClip(clipPath, signal);
       signal.throwIfAborted();
-      if (generation !== this.#generation) continue;
+      if (stale(history, clip)) continue;
       const reply = await this.worker.request('infer', id, {
         inputs: [{ name: clipName, blake3: digest }],
         params: { seed: 42, tap_layers: [tap], pool_tokens: true },
@@ -333,7 +562,7 @@ export class BadasPipe {
       });
       const npy = await readFile(latentPath);
       await rm(latentPath);
-      if (generation !== this.#generation || signal.aborted) continue;
+      if (stale(history, clip) || signal.aborted) continue;
       if (reply.model_mode !== (live ? 'badas3' : 'synthetic')
           || !Number.isFinite(reply.collision_risk) || !Number.isFinite(reply.speed_mps)) {
         throw new Error('world-model result has an unexpected model or non-finite risk or speed');
@@ -341,15 +570,18 @@ export class BadasPipe {
       if (live && (!Number.isFinite(reply.risk_logit) || !validTrajectoryHeads(reply))) {
         throw new Error('invalid BADAS3 risk logit or trajectory heads');
       }
-      const { channels, ...latent } = readPooledChannels(npy, tap, this.#previous?.channels);
+      const { channels, ...latent } = readPooledChannels(npy, tap, history.previous?.channels);
       const point = live ? reply.trajectory_xy[reply.trajectory_best_mode][12] : null;
       const steering = point?.[0] > 0 ? clamp(Math.atan2(point[1], point[0]), -0.45, 0.45) : 0;
-      const elapsed = this.#previous ? captureTimeS - this.#previous.captureTimeS : 0;
-      // Acceleration is derived from successive observed speeds at the camera times.
-      const accel = live && elapsed > 0 ? (reply.speed_mps - this.#previous.speed) / elapsed : 0;
-      this.#previous = { channels, captureTimeS, speed: reply.speed_mps };
+      const previous = history.previous;
+      const elapsed = previous ? clip.captureTimeS - previous.captureTimeS : 0;
+      // Acceleration is derived from successive observed speeds of this camera at its capture times.
+      const accel = live && elapsed > 0 ? (reply.speed_mps - previous.speed) / elapsed : 0;
+      history.previous = { channels, captureTimeS: clip.captureTimeS, speed: reply.speed_mps };
       this.inferenceCount++;
-      this.latest = {
+      history.inferenceCount++;
+      const finished = performance.now();
+      const prediction = {
         collision_risk: reply.collision_risk,
         risk_logit: live ? reply.risk_logit : null,
         steering_rad: steering,
@@ -359,12 +591,29 @@ export class BadasPipe {
         trajectory_mode_probs: live ? reply.trajectory_mode_probs : [],
         trajectory_best_mode: live ? reply.trajectory_best_mode : null,
         ...latent,
-        latency_ms: performance.now() - started,
+        latency_ms: finished - started,
         inference_count: this.inferenceCount,
         model_source: live ? 'badas3-mps' : 'synthetic',
-        frame_seq: frameSeq,
-        capture_time_s: captureTimeS,
+        frame_seq: clip.frameSeq,
+        capture_time_s: clip.captureTimeS,
       };
+      if (history.crew) {
+        Object.assign(prediction, {
+          window_first_seq: clip.firstSeq,
+          window_start_s: clip.startS,
+          clip_blake3: digest,
+          robot_inference_count: history.inferenceCount,
+          queue_ms: started - clip.completedAt,
+          ...(clip.exposureTick === undefined ? {} : { window_first_exposure_tick: clip.firstExposure, exposure_tick: clip.exposureTick }),
+        });
+      }
+      history.latest = prediction;
+      this.served.push({
+        camera: history.key, generation: clip.generation, frame_seq: clip.frameSeq, clip_blake3: digest,
+        queue_ms: started - clip.completedAt, latency_ms: finished - started, inference_count: this.inferenceCount,
+        collision_risk: reply.collision_risk,
+      });
+      if (this.served.length > servedLogLimit) this.served.shift();
     }
   }
 

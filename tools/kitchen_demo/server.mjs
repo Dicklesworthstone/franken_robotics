@@ -7,7 +7,7 @@ import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { BadasPipe, frameSize, windowSize } from './badas_pipe.mjs';
+import { BadasPipe, crewLimit, frameSize, windowSize } from './badas_pipe.mjs';
 
 const demoDir = fileURLToPath(new URL('.', import.meta.url));
 const repo = resolve(demoDir, '../..');
@@ -314,8 +314,38 @@ function openCameraStream(socket, wm) {
   let publishedSeq = 0;
   let reportedError = false;
 
+  // Crew cameras (frob.kitchen.crew/1): one independent history per robot. A bad crew message is answered with a
+  // crew_reject for that robot only; it never closes the socket or touches another camera.
+  const reject = (packet, reason) => sendPacket(socket, {
+    type: 'crew_reject', robot_id: typeof packet.robot_id === 'string' ? packet.robot_id.slice(0, 96) : null,
+    generation: Number.isSafeInteger(packet.generation) ? packet.generation : null,
+    frame_seq: Number.isSafeInteger(packet.frame_seq) ? packet.frame_seq : null, reason,
+  });
+  function receiveCrew(packet) {
+    if (packet.type === 'crew_track' || packet.type === 'crew_untrack') {
+      const result = packet.type === 'crew_track'
+        ? wm.trackCrew(packet.robot_id, packet.generation)
+        : wm.untrackCrew(packet.robot_id, packet.generation);
+      if (!result.ok) reject(packet, result.reason);
+      return;
+    }
+    let rgb;
+    try {
+      if (typeof packet.rgb_base64 !== 'string' || packet.rgba_base64 !== undefined) throw new Error('RGB only');
+      rgb = decodeFrame(packet);
+    } catch {
+      return reject(packet, 'invalid');
+    }
+    const result = wm.pushCrewFrame(packet.robot_id, packet.generation, packet.frame_seq, packet.capture_time_s, rgb, packet.exposure_tick);
+    if (!result.accepted) return reject(packet, result.reason);
+    if (result.dropped) {
+      sendPacket(socket, { type: 'crew_drop', robot_id: packet.robot_id, generation: packet.generation, frame_seq: result.dropped.frame_seq, reason: 'stale' });
+    }
+  }
+
   function receive(packet) {
     if (wm.error) throw new Error(wm.error);
+    if (packet.type === 'crew_track' || packet.type === 'crew_untrack' || packet.type === 'crew_fpv') return receiveCrew(packet);
     if (packet.type === 'focus') {
       if (typeof packet.robot_id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$/.test(packet.robot_id)
           || !Number.isSafeInteger(packet.generation) || packet.generation <= generation) {
@@ -348,6 +378,7 @@ function openCameraStream(socket, wm) {
     const prediction = wm.latest;
     // Capture and physics continue while inference runs. The pipe keeps its newest
     // complete pending clip and may skip an older one if inference falls behind.
+    for (const result of wm.takeCrewPredictions()) sendPacket(socket, { type: 'crew_prediction', ...result });
     if (!prediction || prediction.frame_seq <= publishedSeq || prediction.frame_seq > acceptedSeq) return;
     sendPacket(socket, { type: 'prediction', robot_id: robotId, generation, prediction });
     publishedSeq = prediction.frame_seq;
@@ -727,13 +758,17 @@ async function run({ port, mode, bridgeBin, openBrowser, webKitchen, robot, site
     const stream = webKitchen ? openCameraStream(socket, wm) : undefined;
     if (stream) {
       cameraStream = stream;
-      sendPacket(socket, { type: 'ready', mode: wm.mode });
+      sendPacket(socket, {
+        type: 'ready', mode: wm.mode,
+        crew: { protocol: 'frob.kitchen.crew/1', window_frames: windowSize, fps: 8, width: frameSize, height: frameSize, max_robots: crewLimit },
+      });
     }
     socket.on('close', () => {
       clients.delete(socket);
       if (stream && cameraStream === stream) {
         cameraStream = undefined;
         wm.resetFrames();
+        wm.resetCrew();
       }
     });
     const close = acceptWebSocket(socket, head, async (message) => {

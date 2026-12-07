@@ -26,10 +26,28 @@ async function findAdapter() {
 
 export async function createKitchenRenderer(host, scene, camera, requested, previousAttempts = [], prepareFixtureMaterials) {
   const attempts = [...previousAttempts];
-  let adapter = requested === 'webgl2' ? null : await findAdapter();
+  // Stock three.js draws the kitchen first. FrankenThreeD's renderers capture
+  // and translate the whole scene again on every frame: on an M-series Mac in
+  // Chrome they draw this kitchen at 2 to 4 frames a second where three.js
+  // holds 60, with a 1.1 GB heap against 36 MB. They stay one query away
+  // (?renderer=webgpu or ?renderer=webgl), and their 2.9 MB of modules and the
+  // WebGPU adapter are only fetched when one of their routes is tried.
+  const routes = requested === 'webgl2' ? ['webgl2']
+    : requested === 'webgl' ? ['webgl', 'webgl2']
+    : requested === 'webgpu' ? ['webgpu', 'webgl', 'webgl2']
+    : ['webgl2', 'webgpu', 'webgl'];
+  let adapter = null;
   let factories;
   let gpuThree;
-  if (adapter) {
+  let f3dLoaded = false;
+  async function loadFrankenThreeD() {
+    if (f3dLoaded) return;
+    f3dLoaded = true;
+    adapter = await findAdapter();
+    if (!adapter) {
+      attempts.push('No WebGPU adapter for the FrankenThreeD renderers');
+      return;
+    }
     try {
       // Both r186 builds share three.core.js. The WebGPU namespace adds the
       // base Renderer and node libraries the FrankenThreeD factories use.
@@ -40,13 +58,10 @@ export async function createKitchenRenderer(host, scene, camera, requested, prev
     } catch (error) {
       attempts.push(`FrankenThreeD modules: ${error.message}`);
     }
-  } else if (requested !== 'webgl2') {
-    attempts.push('No WebGPU adapter for the FrankenThreeD renderers');
   }
 
-  const routes = requested === 'webgl2' ? ['webgl2']
-    : requested === 'webgl' ? ['webgl', 'webgl2'] : ['webgpu', 'webgl', 'webgl2'];
   for (const route of routes) {
+    if (route !== 'webgl2') await loadFrankenThreeD();
     if (route !== 'webgl2' && (!factories || !adapter)) continue;
     const {label, backend} = choices[route];
     let renderer;

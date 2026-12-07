@@ -145,6 +145,22 @@ export class ServingPan {
 type FinishPhase = "grip" | "raise" | "over-bowl" | "pour" | "level" | "return" | "seat" | "clear" | "withdraw" | "done";
 type PanPose = { origin: Vector3; q: Quaternion };
 
+/** Level the base about its lowest corner without pushing that corner through the worktop. */
+export function levelHotelAtCorner(pose: PanPose, feet: readonly Vector3[], supportY: number): PanPose | undefined {
+  let low = Infinity, high = -Infinity, pivot: Vector3 | undefined;
+  for (const foot of feet) {
+    const y = foot.clone().applyQuaternion(pose.q).y + pose.origin.y;
+    if (y < low) { low = y; pivot = foot; }
+    high = Math.max(high, y);
+  }
+  if (!pivot || high - low <= .0005 || low > supportY + .015) return;
+  const q = new Quaternion().setFromUnitVectors(up.clone().applyQuaternion(pose.q), up).multiply(pose.q);
+  const point = pivot.clone().applyQuaternion(pose.q).add(pose.origin);
+  // Leave finger control enough room to level the opposite flange before descending again.
+  point.y = Math.max(point.y, supportY + .003);
+  return {q, origin:point.sub(pivot.clone().applyQuaternion(q))};
+}
+
 /** Find the closest level set-down on the fitted worktop. The cook can miss
  * the lowering target by 8 mm, toward the aisle where the marine edge rolls up. */
 export function flatHotelSeat(origin: Vector3, rotation: Quaternion, steel: Box3, dock: MealDock, support: Object3D) {
@@ -311,6 +327,11 @@ export class ServingPanAction {
   private target() {
     if (this.waypoint) return this.waypoint;
     const here = this.pose(), goal = this.goal();
+    if (this.phase === "seat") {
+      const floorY = this.supportHeightM + this.baseCorners[0]!.y;
+      const level = levelHotelAtCorner(here, this.baseCorners, floorY);
+      if (level) return this.waypoint = level;
+    }
     const distance = here.origin.distanceTo(goal.origin), angle = here.q.angleTo(goal.q);
     const stepAngle = this.phase === "pour" ? 0.045 : 0.12;
     const t = Math.min(1, 0.045 / Math.max(1e-8, distance), stepAngle / Math.max(1e-8, angle));
@@ -398,9 +419,12 @@ export class ServingPanAction {
     if (this.phase === "seat") {
       // A wrist can reach the last intermediate waypoint while the base still
       // hovers 10 mm over the steel. Keep lowering toward the actual seat.
-      if (this.waypoint.origin.distanceToSquared(this.seat.origin) > 1e-12 ||
+      // The collision solver may accept a low corner after the final wrist
+      // target was issued. Replan from the weight-bearing pose on that tick.
+      const correction = levelHotelAtCorner(here, this.baseCorners, this.supportHeightM + this.baseCorners[0]!.y);
+      if (correction || this.waypoint.origin.distanceToSquared(this.seat.origin) > 1e-12 ||
         this.waypoint.q.angleTo(this.seat.q) > 1e-6) {
-        this.waypoint = undefined; this.revision++;
+        this.waypoint = correction; this.revision++;
       }
       return;
     }

@@ -4,7 +4,8 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { MealProps } from "./kitchen/meal_props";
 import { KitchenMealService, mealStations } from "./kitchen/meal_service";
 import { measureKitchenLab } from "./kitchen/meal_thermal";
-import { flatHotelSeat, ServingPan } from "./kitchen/serving_pan";
+import { KitchenStaffCrew, parseStaffManifest } from "./kitchen/kitchen_staff";
+import { flatHotelSeat, levelHotelAtCorner, ServingPan, ServingPanAction } from "./kitchen/serving_pan";
 import { servingOrientation } from "./kitchen/serving_ladle";
 import type { RigidPose, SolidShape } from "./kitchen/spatial_contacts";
 import * as wasm from "../static/kitchen/thermal/fs_kitchen_engine.js";
@@ -41,6 +42,61 @@ test("the metered ladle clears the actual steel floor at either inclination of a
       expect(least).toBeCloseTo(0.002, 5);
     }
   }
+});
+
+test("the empty hotel levels about its contacting corner without dragging it across or into the pass", async () => {
+  const props = await load(), hotel = props.cargo.get("soup-pan")!;
+  const shell = hotel.getObjectByName("asset_nsf_hotel_pan_half_4in") as Mesh;
+  shell.geometry.computeBoundingBox();
+  const box = shell.geometry.boundingBox!, feet: Vector3[] = [];
+  for (const x of [box.min.x,box.max.x]) for (const z of [box.min.z,box.max.z]) {
+    feet.push(hotel.worldToLocal(shell.localToWorld(new Vector3(x,box.min.y,z))));
+  }
+  // The P95's accepted final pose after serving all 25 guests from raw ingredients.
+  const here = {origin:new Vector3(5.39210812,.916551113,-13.93607727),
+    q:new Quaternion(.003350254,.724030468,.000697775,.689759502).normalize()};
+  const tabletop = stations.pass.work[2];
+  const at = (pose: typeof here) => feet.map(p => p.clone().applyQuaternion(pose.q).add(pose.origin));
+  const before = at(here), pivot = before.reduce((i,p,k) => p.y < before[i]!.y ? k : i, 0);
+  expect(before[pivot]!.y - tabletop).toBeLessThan(.002);
+  expect(Math.max(...before.map(p=>p.y)) - tabletop).toBeGreaterThan(.003);
+  const leveled = levelHotelAtCorner(here,feet,tabletop)!;
+  const after = at(leveled);
+  expect(new Vector3(after[pivot]!.x,0,after[pivot]!.z).distanceTo(
+    new Vector3(before[pivot]!.x,0,before[pivot]!.z))).toBeLessThan(1e-8);
+  for (const p of after) expect(p.y - tabletop).toBeCloseTo(.003, 7);
+  expect(levelHotelAtCorner(leveled,feet,tabletop)).toBeUndefined();
+  expect(levelHotelAtCorner({...here,origin:here.origin.clone().add(new Vector3(0,.10,0))},feet,tabletop)).toBeUndefined();
+});
+
+test("a low corner arrested after the last lowering command gives the cook a new wrist target", async () => {
+  const props = await load(), hotel = props.cargo.get("soup-pan")!;
+  const flat = new Quaternion(0, .72195565254, 0, .69193932954).normalize();
+  hotel.position.set(5.39315122534, .915, -13.93597709137);
+  hotel.quaternion.copy(flat);
+  const action = new ServingPanAction(hotel, [], "line", stations.pass);
+  // Restore the last command and the measured rejected descent of the two-cook service.
+  Object.assign(action, { phase: "seat", waypoint: action["seat"] });
+  hotel.position.set(5.39210812027, .91655111272, -13.93607726920);
+  hotel.quaternion.set(.00335025398, .72403046816, .00069777515, .68975950163).normalize();
+  const rigs = parseStaffManifest(await file("staff/staff_rig_manifest.json").json());
+  const crew = new KitchenStaffCrew(rigs), hands = action["carry"].grips();
+  const workPoint = (v: Vector3) => ({ x: v.x, y: -v.z, z: v.y });
+  const stance = { x: 5.1837, y: 13.4265, yaw: Math.PI / 2 };
+  crew.dispatch({staff_id: "line", seq: 1, preset: "p95", at: stance, goal: stance,
+    activity: "prep", gesture: "touch", carry_hand: "both", work_point: workPoint(hands.right),
+    left_work_point: workPoint(hands.left)});
+  for (let i = 0; i < 120; i++) crew.step(1/30);
+  const frame = crew.frames()[0]!;
+  expect(frame.phase).toBe("working");
+  expect(action["carry"].atGrip(frame)).toBe(true);
+  const before = action.plan(25);
+  action.update(frame, 25, 0, 0, 0, () => false);
+  const after = action.plan(25);
+  expect(after.key).not.toBe(before.key);
+  expect(after.target.y).toBeGreaterThan(before.target.y + .001);
+  expect(after.leftTarget.y).toBeGreaterThan(before.leftTarget.y + .001);
+  expect(action.step).toBe("seat");
 });
 
 test("the empty soup hotel's whole footprint lands on the flat steel at the aisle-side delivery tolerance", async () => {

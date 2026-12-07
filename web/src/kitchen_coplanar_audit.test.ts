@@ -89,6 +89,14 @@ describe("depth buffers and vantage", () => {
       .toBe("VISIBLE");
   });
 
+  test("a face that looks down from below every camera's reach is out of sight", () => {
+    const low = (y: number) => findPlanePairs(...Object.values(soup(
+      quad([0, y, 0], [1, 0, 0], [0, 0, 1]), quad([0.2, y, 0.2], [0.5, 0, 0], [0, 0, 0.5]))) as [number[], number[]], opts)[0]!;
+    // Two faces looking down (-y) 14 mm up: no camera gets under them. At 1 m a robot's eye can.
+    expect(classifyPair(low(0.014), [meta(), meta({ look: "handle" })], cameras, nowhere).class).toBe("hidden");
+    expect(classifyPair(low(1), [meta(), meta({ look: "handle" })], cameras, nowhere).class).toBe("VISIBLE");
+  });
+
   test("faces that look down are only seen from inside the room", () => {
     const main = kitchenCameras(25, 70).find((c) => c.name === "main")!;
     expect(visibleDistanceM(main, 4)).toBe(70);

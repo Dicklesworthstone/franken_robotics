@@ -65,6 +65,11 @@ export interface CameraSpec {
    */
   maxUpwardDistanceM?: number;
   /**
+   * Lowest height the camera reaches above the floor [m]. A face that looks down can only be seen from below it, so
+   * a face lower than this, looking down, is out of the camera's sight.
+   */
+  minHeightM?: number;
+  /**
    * Depth buffer: `standard` 24-bit perspective depth, `log` three.js's logarithmic depth (written per fragment),
    * `reversed` reversed-Z into a 32-bit float buffer. Default `standard`.
    */
@@ -415,7 +420,11 @@ export function classifyPair(
     const bFaces = pair.sameFacing ? aFaces : !aFaces;
     if (drawn(A.side, aFaces) && drawn(B.side, bFaces)) sides.push(viewer);
   }
-  const viewers = cameras.filter((c) => (c.layers & A.layers) !== 0 && (c.layers & B.layers) !== 0);
+  // A camera sees the pair from a side only if it can stand there: a face that looks down, below the camera's
+  // lowest reach, is out of its sight.
+  const reachable = (cam: CameraSpec, s: 1 | -1) => !(s * pair.facingA[1] < -0.2 && pair.at[1] < (cam.minHeightM ?? 0));
+  const viewers = cameras.filter((c) =>
+    (c.layers & A.layers) !== 0 && (c.layers & B.layers) !== 0 && sides.some((s) => reachable(c, s)));
   if (!sides.length || !viewers.length) return result("hidden");
   // Probe just beyond the farther face on each viewing side: inside a closed solid, nothing can look from there.
   const reach = pair.maxSeparationM + 0.002;
@@ -427,7 +436,8 @@ export function classifyPair(
   for (const cam of viewers) {
     // The farthest a camera can be while looking at the faces from a side that draws both: from below (the
     // faces looking down at it) it is inside the room.
-    const z = Math.max(cam.near, ...sides.map((s) => visibleDistanceM(cam, pair.areaM2, s * pair.facingA[1] < -0.2)));
+    const z = Math.max(cam.near, ...sides.filter((s) => reachable(cam, s))
+      .map((s) => visibleDistanceM(cam, pair.areaM2, s * pair.facingA[1] < -0.2)));
     const required = requiredSeparationM(cam, z);
     const unit = depthUnitM(cam, z);
     const snap = pixelM(cam, z) / 2 ** SUBPIXEL_BITS;
@@ -636,22 +646,24 @@ export function kitchenCameras(roomDiagonalM: number, overviewReachM: number, op
   const DEFAULT = 1, GUIDE = 2, INTERIOR = 4;
   const common = { depth: options.depth ?? "standard", maxUpwardDistanceM: roomDiagonalM } as const;
   return [
-    // Overview, top plan, follow and station views: near 0.18 m, far 88 m, 42°, orbit out to `overviewReachM`.
+    // Overview, top plan, follow and station views: near 0.18 m, far 88 m, 42°, orbit out to `overviewReachM`, never
+    // below 5 cm (the orbit stops 3° above the horizon of a target on or above the floor). The follow, eye and robot
+    // cameras ride on robots, at least 15 cm up.
     {
       name: "main", near: 0.18, far: 88, fovDeg: 42, heightPx: 1350, layers: DEFAULT | GUIDE, maxDistanceM: overviewReachM,
-      nearScale: options.mainNearScale ?? 0, nearScaleOffsetM: roomDiagonalM / 2, ...common,
+      nearScale: options.mainNearScale ?? 0, nearScaleOffsetM: roomDiagonalM / 2, minHeightM: 0.05, ...common,
     },
     // Inspect follows a robot at near 0.08 m, 38°, and sees across the room.
-    { name: "inspect", near: 0.08, far: 88, fovDeg: 38, heightPx: 1350, layers: DEFAULT | GUIDE, maxDistanceM: roomDiagonalM, ...common },
+    { name: "inspect", near: 0.08, far: 88, fovDeg: 38, heightPx: 1350, layers: DEFAULT | GUIDE, maxDistanceM: roomDiagonalM, minHeightM: 0.15, ...common },
     // The main camera in eye mode: near 0.045 m, 76°, the interior layer on.
     {
       name: "eye-view", near: 0.045, far: 88, fovDeg: 76, heightPx: 1350, layers: DEFAULT | GUIDE | INTERIOR,
-      maxDistanceM: roomDiagonalM, ...common,
+      maxDistanceM: roomDiagonalM, minHeightM: 0.15, ...common,
     },
     // The robots' onboard cameras: 256² at near 0.04 m, far 45 m, 76°, the interior layer on, no guides.
     {
       name: "robot-eye", near: 0.04, far: 45, fovDeg: 76, heightPx: 256, layers: DEFAULT | INTERIOR,
-      maxDistanceM: roomDiagonalM, ...common,
+      maxDistanceM: roomDiagonalM, minHeightM: 0.15, ...common,
     },
   ];
 }

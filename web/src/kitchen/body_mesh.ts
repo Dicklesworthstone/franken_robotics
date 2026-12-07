@@ -407,20 +407,22 @@ export class KitchenCadFleet {
     eyeHost.add(eyeAnchor);
 
     // Volumetric 3D Camera Eye Frustum extending forward into kitchen
-    const frustumMat = new THREE.MeshBasicMaterial({ color: 0x5df2be, transparent: true, opacity: 0.72 });
+    // Translucent guides write no depth: they blend over each other in draw order instead of speckling.
+    const frustumMat = new THREE.MeshBasicMaterial({ color: 0x5df2be, transparent: true, opacity: 0.72, depthWrite: false });
     const frustumMesh = makeVolumetricFrustumMesh(frustumMat);
     disposables.push(frustumMesh.geometry);
     eyeCamera.add(frustumMesh);
 
     const colorNum = Number.parseInt(accentHex.replace('#', ''), 16) || 0x47d4a8;
+    // The floor rings float 26-32 mm above the floor, which every camera's depth resolves, so they need no polygon
+    // offset; an offset of a whole pixel's slope drew them over the robot's own feet. They write no depth, so two
+    // robots' rings at one height blend rather than fight.
     const selectionMat = new THREE.MeshBasicMaterial({
       color: colorNum,
       transparent: true,
       opacity: 0.9,
       side: THREE.DoubleSide,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -2,
+      depthWrite: false,
     });
     const selectionRing = new THREE.Mesh(this.sharedRingGeo, selectionMat);
     selectionRing.rotation.x = -Math.PI / 2;
@@ -434,9 +436,7 @@ export class KitchenCadFleet {
       transparent: true,
       opacity: 0.68,
       side: THREE.DoubleSide,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -2,
+      depthWrite: false,
     });
     const tractionRing = new THREE.Mesh(this.sharedTractionGeo, tractionMat);
     tractionRing.rotation.x = -Math.PI / 2;
@@ -461,7 +461,8 @@ export class KitchenCadFleet {
 
     const goalBeacon = new THREE.Mesh(
       this.sharedBeaconGeo,
-      new THREE.MeshBasicMaterial({ color: colorNum, transparent: true, opacity: 0.9 }),
+      // Robots sharing a goal draw their beacons in one place: without depth writes they blend.
+      new THREE.MeshBasicMaterial({ color: colorNum, transparent: true, opacity: 0.9, depthWrite: false }),
     );
     goalBeacon.layers.set(GUIDE_LAYER);
 
@@ -476,9 +477,6 @@ export class KitchenCadFleet {
         side: THREE.DoubleSide,
         // Translucent guides blend in draw order; writing depth would let overlapping ones speckle.
         depthWrite: false,
-        polygonOffset: true,
-        polygonOffsetFactor: -2,
-        polygonOffsetUnits: -3,
       }),
     );
     routeRibbon.layers.set(GUIDE_LAYER);
@@ -491,9 +489,6 @@ export class KitchenCadFleet {
       opacity: 0.22,
       side: THREE.DoubleSide,
       depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
     });
     const lidarGeo = new THREE.RingGeometry(0.24, 1.45, 28, 1, -0.58 * Math.PI, 1.16 * Math.PI);
     disposables.push(lidarGeo);
@@ -512,9 +507,6 @@ export class KitchenCadFleet {
         opacity: 0.85,
         side: THREE.DoubleSide,
         depthWrite: false,
-        polygonOffset: true,
-        polygonOffsetFactor: -2,
-        polygonOffsetUnits: -3,
       });
       const arcGeo = new THREE.BufferGeometry();
       initRibbonGeometry(arcGeo, MAX_RIBBON_PTS);
@@ -603,6 +595,10 @@ export class KitchenCadFleet {
       const p = r.pose_blender_m;
       vis.container.position.set(p.x, p.z, -p.y);
       vis.container.rotation.set(0, p.yaw, 0);
+      // The floor rings keep their height above the floor (32 and 26 mm), not above the robot's base frame: a
+      // base pose a few millimetres down would otherwise lay them onto the floor's wayfinding marks (21 mm).
+      vis.selectionRing.position.y = 0.032 - p.z;
+      vis.tractionRing.position.y = 0.026 - p.z;
 
       const t = r.joints.mech_clock_s ?? 0;
       const baseOff = vis.body.base?.(t) ?? {};

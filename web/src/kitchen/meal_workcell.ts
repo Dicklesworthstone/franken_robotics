@@ -595,7 +595,10 @@ export class MealWorkcell {
         : 0.20;
       const clear = lift.clone().addScaledVector(new Vector3(-Math.cos(yaw), 0, Math.sin(yaw)), reach);
       const carry = clear.clone();
-      carry.y += worker.role === "arm-dog" ? 0.17 : 0.065;
+      // Back out on the same rail before raising the pan under the next shelf.
+      if (cargo !== "side-pan" || lot.at !== "combi" && lot.at !== "warmer") {
+        carry.y += worker.role === "arm-dog" ? 0.17 : 0.065;
+      }
       motion = {
         job: assignment.id,
         source: lot.at,
@@ -690,7 +693,8 @@ export class MealWorkcell {
           const mass = physical?.kg ?? lot.kg + 0.28;
           const keepPinch = (motion.source === "sink" || motion.source === "board" ||
             (motion.source === "freezer" && cargo === "broccoli-stock") ||
-            (motion.source === "pasta" && cargo === "pasta-pan")) &&
+            (motion.source === "pasta" && cargo === "pasta-pan") ||
+            ((motion.source === "combi" || motion.source === "warmer") && cargo === "side-pan")) &&
             mass < HEAVY_DUAL_HAND_THRESHOLD_KG;
           this.crew.dispatch({
             staff_id: id,
@@ -1398,7 +1402,7 @@ export class MealWorkcell {
           : tool?.held || (holding && (assignment?.station === "soup" || assignment?.station === "pasta" ||
               assignment?.station === "board" ||
               (cargo === "side-lemons" && assignment?.station === "sink") ||
-              ovenCargo === "side-dressing" || ovenCargo === "broccoli-stock") &&
+                  cargo === "side-pan" || ovenCargo === "side-dressing" || ovenCargo === "broccoli-stock") &&
               b.lots[cargo].kg + 0.25 < HEAVY_DUAL_HAND_THRESHOLD_KG)
           ? "right"
           : "both",

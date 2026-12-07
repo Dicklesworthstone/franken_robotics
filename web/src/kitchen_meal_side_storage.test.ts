@@ -14,6 +14,7 @@ import { combiBroadsideApron, combiCookExit, combiDeliveryRoute, combiDepartureR
 import { KitchenWalkMap } from "./kitchen/meal_navigation";
 import { MealProps } from "./kitchen/meal_props";
 import { KitchenMealService, mealStations } from "./kitchen/meal_service";
+import { lemonBroccoliRecipe } from "./kitchen/meal_side";
 import { measureKitchenLab } from "./kitchen/meal_thermal";
 import { MealWorkcell } from "./kitchen/meal_workcell";
 
@@ -355,11 +356,14 @@ test(
   120_000,
 );
 
-test("from raw storage the arm-dog loads the combi and Optimus carries the citrus from the cooler through washing to the oven shelf", async () => {
+test("from raw storage the arm-dog and Optimus supply the combi and the cook withdraws the dressed GN pan through the open front", async () => {
   const { b, cell, controller, props, contacts, cadFleet } = await startColdStores("hybrid");
   const pan = props.cargo.get("broccoli-stock")!, caddy = props.cargo.get("side-lemons")!;
   const dressing = props.cargo.get("side-dressing")!, raised = dressing.getObjectByName("meal_grip_cook")!;
   const rawBail = caddy.getObjectByName("meal_grip_cook")!;
+  const cooked = props.cargo.get("side-pan")!, metal = cooked.getObjectByName("hotel-pan")!;
+  const ovenFront = controller.map.static_aabbs.find(w => w.id === stations.combi.fixture)!.min_m[0];
+  const metalBounds = new Box3();
   const shelf = new Group(), normal = new Vector3(Math.cos(stations.combi.yaw), 0, -Math.sin(stations.combi.yaw));
   combiSeat(shelf, stations.combi, true);
   const origin = pan.getWorldPosition(new Vector3()), citrusOrigin = caddy.getWorldPosition(new Vector3());
@@ -371,9 +375,10 @@ test("from raw storage the arm-dog loads the combi and Optimus carries the citru
   let dressingOrigin: Vector3 | undefined, dressingTravelM = 0, graspedRaisedBail = false, supportedSquare = false;
   let furthestInsert = -Infinity, backtrackM = 0;
   let sealedAfterDressing = false;
+  let dressingAtSealKg = 0, extracted = false, carryTemperatureC = 0, loadedKg = 0;
   // The heat step reads the last accepted door angle. Its first positive joules
   // arrive on the tick after the solver first accepts the fully sealed leaf.
-  for (let i = 0; i < 4300 * 30 && b.elapsedS < 4300 && !(sealedAfterDressing && heat > 0); i++) {
+  for (let i = 0; i < 5000 * 30 && b.elapsedS < 5000 && !extracted; i++) {
     cell.beforeStep(1 / 30, packet);
     packet = controller.step(1 / 30, idle);
     cell.afterStep(packet);
@@ -420,6 +425,16 @@ test("from raw storage the arm-dog loads the combi and Optimus carries the citru
       heat = Math.max(heat, b.side.steamHeatJ);
       sealedAfterDressing ||= b.completed.has("lemon-dressing") && b.lots["side-dressing"].at === "combi" &&
         !b.lots["side-dressing"].holder;
+      if (sealedAfterDressing) dressingAtSealKg = Math.max(dressingAtSealKg, b.lots["side-dressing"].kg);
+    }
+    const cook = b.lots["side-pan"].holder;
+    if (cook && b.completed.has("broccoli-finish") && contacts.last?.agents.get(cook)?.carried["side-pan"]) {
+      metalBounds.setFromObject(metal, true);
+      if (metalBounds.max.x < ovenFront - .05) {
+        extracted = true;
+        carryTemperatureC = b.side.temperatureC;
+        loadedKg = b.lots["side-pan"].kg;
+      }
     }
   }
   const state = cell.snapshot()!;
@@ -446,5 +461,10 @@ test("from raw storage the arm-dog loads the combi and Optimus carries the citru
   expect(b.completed.has("lemon-wash"), diag).toBe(true);
   expect(b.lots["side-lemons"].holder).toBeNull();
   expect(b.side.rindKg).toBeGreaterThan(0);
-  expect(b.lots["side-dressing"].kg).toBeGreaterThan(0);
+  expect(dressingAtSealKg).toBeGreaterThan(0);
+  expect(extracted, diag).toBe(true);
+  expect(loadedKg, diag).toBeGreaterThan(2.5);
+  expect(carryTemperatureC, diag).toBeGreaterThan(lemonBroccoliRecipe.hotHoldC);
+  expect(state.broccoliFinish.rocks).toBe(4);
+  expect(state.broccoliFinish.juiceSpilledKg + state.broccoliFinish.margarineSpilledKg).toBe(0);
 }, 870_000);

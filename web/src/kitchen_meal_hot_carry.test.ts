@@ -87,7 +87,7 @@ test("both staggered serving grips lie on the rolled steel of the real half GN",
   }
 });
 
-test("contact registration measures both real pairs of GN flanges and keeps the full base out of the grasp", () => {
+test("contact registration measures the carry, range and serving pairs on GN flanges and keeps the full base out of the grasp", () => {
   const { pan, carry } = fixture(), world = new SpatialContactWorld(), grasp = new GraspContacts(world);
   const solids = visibleSolids(pan), id = "soup-pan";
   expect(solids).toHaveLength(9);
@@ -101,7 +101,7 @@ test("contact registration measures both real pairs of GN flanges and keeps the 
   const touchedSolids = (point: Vector3) =>
     world.solidsNear(id, kitchen(pan.worldToLocal(point.clone())), 0).map((hit) => hit.shape);
   // The contact world is measured at spawn, before service changes hands.
-  for (const grips of [carry.grips(), new HotPanCarry(pan, "serve").grips()]) {
+  for (const grips of [carry.grips(), new HotPanCarry(pan, "range").grips(), new HotPanCarry(pan, "serve").grips()]) {
     for (const point of [grips.left, grips.right]) {
       const touched = touchedSolids(point);
       expect(touched.length).toBeGreaterThan(0);
@@ -112,7 +112,7 @@ test("contact registration measures both real pairs of GN flanges and keeps the 
   expect(floor.length).toBeGreaterThan(0);
   expect(floor.some((i) => registered.includes(i))).toBe(false);
   expect(touchedSolids(hardware.localToWorld(new Vector3(0.1625, 0.098, -0.1325)))).toHaveLength(0);
-  expect(hardware.children.filter((node) => node.name.startsWith("gn_"))).toHaveLength(4);
+  expect(hardware.children.filter((node) => node.name.startsWith("gn_"))).toHaveLength(6);
   const position = hardware.geometry.getAttribute("position"), index = hardware.geometry.getIndex()!;
   expect(index.count / 3).toBe(108);
   for (let triangle = 0; triangle < index.count; triangle += 3) {

@@ -436,7 +436,7 @@ export class KettleFinishAction {
   private gripSamples = 0;
   private peakGripError = 0;
   private peakTilt = 0;
-  constructor(readonly kettle: StockpotFinish, private pan: Object3D) {}
+  constructor(readonly kettle: StockpotFinish, private pan: Object3D, private readonly trayRest: Vector3) {}
   reset() {
     if (this.trayInitial && this.kettle.bindings) apply(this.kettle.bindings.produce, this.trayInitial);
     this.trayInitial = this.trayPark = this.trayAccepted = undefined;
@@ -455,10 +455,9 @@ export class KettleFinishAction {
     this.trayInitial = this.trayAccepted = current(tray);
     const bb = new Box3().setFromObject(tray);
     this.trayOriginalGrip = tray.worldToLocal(handle.getWorldPosition(new Vector3()));
-    const pan = this.pan.getWorldPosition(new Vector3()), center = bb.getCenter(new Vector3());
-    // This currently free patch on the same catalog griddle is 0.65 m
-    // toward the aisle end of the plate; the hotel and ladle remain on their supports.
-    const shift = new Vector3(pan.x - center.x, pan.y + .0008 - bb.min.y, pan.z + .65 - center.z);
+    const center = bb.getCenter(new Vector3());
+    // The emptied tray travels to its own clear patch on the fitted griddle.
+    const shift = new Vector3(this.trayRest.x - center.x, this.trayRest.y + .0008 - bb.min.y, this.trayRest.z - center.z);
     this.trayPark = pose(vector(this.trayInitial.p).add(shift), rotation(this.trayInitial));
   }
   private trayStage() {
@@ -515,9 +514,11 @@ export class KettleFinishAction {
   }
   private potGoal() {
     const k = this.kettle, lip = this.pan.getWorldPosition(new Vector3());
-    lip.x += .015;
+    // Pour near the centre of the GN opening so the attached kettle hardware
+    // clears the deep ladle on its griddle stand while both wrists roll.
+    lip.x += .029;
     lip.y += .56;
-    lip.z += .075;
+    lip.z += .035;
     if (this.task === "lift-kettle" || this.task === "back-kettle") {
       return k.translated(new Vector3(0, .19, 0));
     }

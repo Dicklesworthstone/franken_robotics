@@ -213,7 +213,7 @@ export class MealProps {
     this.soupAdditions=new SoupStockAdditions(this.cargo.get("base")!,this.cargo.get("beans")!,soupPot,stations.soup);
     this.root.add(this.soupAdditions.root);
     this.seat(passSoup,"soup-pan","soup");this.root.updateMatrixWorld(true);
-    this.hotPan=new HotPanCarry(passSoup);
+    this.hotPan=new HotPanCarry(passSoup,"range");
     this.soupTransfer=new SoupPanTransfer(soupPot,passSoup,stirring.soupLadle(),stations.soup);
     this.soupTransfer.bindRimHardware({produce:veg,vegetableRack:this.vegetablePour.rack,
       ingredientRack:this.soupAdditions.physical().find(p=>p.id==="soup-addition-tipping-rest")!.mesh});
@@ -407,7 +407,8 @@ export class MealProps {
       if(at==="soup"&&id==="soup-pan"){
         // The entire half hotel rests on the neighbouring idle 48-inch griddle plate. Its surveyed
         // top is 79.6 mm below this range's work height. Both ingredient trays stay on their burners.
-        this.place(node,this.stations.soup,0.743,0.104);node.position.y=this.stations.soup.work[2]-0.0796;return;
+        // The whole GN footprint fits on the griddle with room for both wrists past the pot filler.
+        this.place(node,this.stations.soup,1.013,0.090);node.position.y=this.stations.soup.work[2]-0.0796;return;
       }
       // The two ranges face +kitchen X. Negative "along" is the positive-Y end of the stovetop.
       // The dry carton goes on the outer end of the pasta range. Leave 7 mm between the
@@ -417,7 +418,7 @@ export class MealProps {
       return;
     }
     if(at==="pass"&&(id==="soup-pan"||id==="pasta-pan"||id==="side-pan")){
-      const along=id==="soup-pan"?-0.452:id==="pasta-pan"?-0.168:0.257;
+      const along=id==="soup-pan"?-0.502:id==="pasta-pan"?-0.113:0.257;
       this.place(node,this.stations[at],along,-0.207);
       // Present the long broccoli insert with its raised lifting bail away from the ladle working edge.
       if(id==="side-pan")node.rotateY(Math.PI);

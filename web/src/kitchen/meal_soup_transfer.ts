@@ -258,10 +258,12 @@ export class SoupPanTransfer {
     private readonly dock: MealDock,
   ) {
     this.opening = stockpotOpening(pot, "20qt");
-    this.finish = new KettleFinishAction(new StockpotFinish(pot), pan);
     this.aperture = receivingPan(pan);
     this.forward = new Vector3(Math.cos(dock.yaw), 0, -Math.sin(dock.yaw));
     this.along = new Vector3(Math.sin(dock.yaw), 0, Math.cos(dock.yaw));
+    const plate = new Vector3(dock.work[0], pan.getWorldPosition(new Vector3()).y, -dock.work[1]);
+    const trayRest = plate.clone().addScaledVector(this.forward, 0.104).addScaledVector(this.along, 1.623);
+    this.finish = new KettleFinishAction(new StockpotFinish(pot), pan, trayRest);
     const shelf = donor.tool.mesh.parent!.getObjectByName("stove-ladle-soup-rest")!;
     const originalSaddle = shelf.children.find((n) => n.getObjectByName("counter shoe"));
     if (!originalSaddle) throw new Error("Soup burner lacks its measured two-saddle utensil shelf");
@@ -274,10 +276,7 @@ export class SoupPanTransfer {
     this.stirrerPose = donor.park;
     this.parkingPose = poseAt(vec(donor.park.p).addScaledVector(this.forward, 0.124), rotation(donor.park));
     // The two steel feet and the hotel pan use separate patches of the original griddle plate.
-    const support = pan.getWorldPosition(new Vector3()).addScaledVector(this.forward, -0.10).addScaledVector(
-      this.along,
-      0.33,
-    );
+    const support = plate.addScaledVector(this.forward, 0.004).addScaledVector(this.along, 1.303);
     const tool = new StockpotLadle(donor.tool, support, dock.yaw + 1.42);
     this.ladle = { tool, park: tool.park };
     this.accepted = tool.park;

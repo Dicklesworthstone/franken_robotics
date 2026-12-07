@@ -11,6 +11,7 @@ import { MealProps } from "./kitchen/meal_props";
 import { KitchenMealService, mealStations, minestroneIngredients } from "./kitchen/meal_service";
 import { measureKitchenLab } from "./kitchen/meal_thermal";
 import { MealWorkcell } from "./kitchen/meal_workcell";
+import { ServingPan } from "./kitchen/serving_pan";
 import { ServiceContacts } from "./kitchen/meal_contacts";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import { addPack } from "./figures/three-kit";
@@ -128,6 +129,10 @@ const trips = (["pasta", "soup"] as const)
   }));
 const deliveredAt = "fx_" + stations.pass.fixture.replaceAll("-", "_");
 const carriedPosition = new Vector3();
+const soupCapacity = new ServingPan(props.cargo.get("soup-pan")!);
+const soupAttitude = new Quaternion();
+let minSoupFreeboardKg: number | undefined;
+let maxSoupGripErrorM = 0;
 const wristPosition = new Vector3(), wristRotation = new Quaternion(), gripToPan = new Quaternion();
 let trayStance: { x: number; y: number } | undefined;
 let trayReleaseM: number | undefined;
@@ -141,6 +146,14 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
       const pose = actor.carried[trip.pan];
       if (!pose) continue;
       const [x, y, z] = pose.p;
+      if (trip.food === "soup") {
+        const error = cell.soupCarryGripErrorM(actor.id);
+        assert(error !== undefined, "Both staff hands must support the soup pan throughout the transfer");
+        maxSoupGripErrorM = Math.max(maxSoupGripErrorM, error);
+        const [qx, qy, qz, qw] = pose.q;
+        const remaining = soupCapacity.retainedAt(soupAttitude.set(qx, qz, -qy, qw)) - witness.lots["soup-pan"].kg;
+        minSoupFreeboardKg = Math.min(minSoupFreeboardKg ?? remaining, remaining);
+      }
       carriedPosition.set(x, y, z);
       trip.first ??= carriedPosition.clone();
       if (Math.hypot(x - trip.first.x, y - trip.first.y) < 0.09) {
@@ -258,6 +271,7 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
     }
     witnessed = Boolean(values.job && witness.completed.some((id) => id === values.job) &&
       (values.job !== "load-veg" || trayReleaseM !== undefined) &&
+      (values.job !== "soup-pass" || !witness.releases.some(release => release.object === "soup-pan")) &&
       (values.job !== "broccoli-stock" || !checkSteamPan || panTrip.sealedHeatJ > 0));
     if (witnessed || witness.finished || witness.elapsedS >= limit) break;
   }
@@ -286,6 +300,8 @@ console.log(
     carrotCuts: final.carrotCuts,
     vegetableTransfer: final.vegetableTransfer,
     trayReleaseM,
+    minSoupFreeboardKg,
+    maxSoupGripErrorM,
     hotPanTrips: trips.map(({ first: _first, gripToPan: _gripToPan, pickupChassis: _pickupChassis, ...trip }) => trip),
     carriedSoupSpilledKg: final.carriedSoupSpilledKg,
     pastaTransfer: final.pastaTransfer,
@@ -309,6 +325,10 @@ for (const trip of trips) {
     assert(trip.gripToPan && trip.maxGripFrameErrorRad < 0.035, "The full pan orientation must follow the accepted wrist");
   }
   assert(trip.loadedKg > 0 && trip.maxTiltRad < 8 * Math.PI / 180, trip.pan + " must travel loaded and upright");
+  if (trip.food === "soup") {
+    assert(maxSoupGripErrorM <= 0.015, "An accepted hand left its physical flange before the pan was seated");
+    assert(minSoupFreeboardKg !== undefined && minSoupFreeboardKg >= 0, "Stock overtopped the flanges during the hot carry");
+  }
   if (trip.food === "soup") assert.equal(final.carriedSoupSpilledKg, 0, "Hot soup spilled on the route to service");
   assert(trip.support && trip.support.normalZ > 0.88 && Math.abs(trip.support.gapM) <= 0.002,
     trip.pan + " must be released onto the assigned steel worktop");

@@ -283,7 +283,7 @@ test("both cooler parcels clear the surveyed open portal and remain supported; t
   }
 });
 
-test("the raw soup transfer asks for both original GN flanges and lifts its stock only after the cook grasps them",async()=>{
+test("the raw soup transfer balances both long GN flanges and lifts its stock only after the cook grasps them",async()=>{
   const {b,a}=atJob("soup-pass"),p=await props(),staff=new KitchenStaffCrew(rig);
   p.update(b);
   const plan=p.soupPassPlan(b,a)!,d=stations.soup,centre=plan.stancePoint;
@@ -298,7 +298,7 @@ test("the raw soup transfer asks for both original GN flanges and lifts its stoc
     staff.commitFraction(a.worker,1);
     if(a.phase==="collect")b.advance(1/30,[worker],"measured");
   };
-  expect(plan.target.distanceTo(plan.leftTarget)).toBeCloseTo(0.309,7);
+  expect(plan.target.distanceTo(plan.leftTarget)).toBeCloseTo(Math.hypot(0.249,0.190),7);
   expect(plan.target).toEqual(p.targetFor(b,a,new Vector3(),"cook"));
   dispatch(1,plan.target,plan.leftTarget.clone().add(new Vector3(0,0.05,0)));
   for(let i=0;i<330;i++)tick();
@@ -314,7 +314,7 @@ test("the raw soup transfer asks for both original GN flanges and lifts its stoc
   const seat=p.soupPassPlan(b,a)!;
   expect(seat.held).toBe(true);expect(seat.preserveGripDuringWalk).toBe(true);
   expect(seat.target.y).toBeCloseTo(stations.pass.work[2]+0.004+0.098,6);
-  expect(seat.leftTarget.distanceTo(seat.target)).toBeCloseTo(0.309,7);
+  expect(seat.leftTarget.distanceTo(seat.target)).toBeCloseTo(Math.hypot(0.249,0.190),7);
 });
 
 test("both loaded range pans use the complete CAD footprint and the food plus pan tare", async () => {

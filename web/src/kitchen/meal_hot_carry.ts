@@ -9,6 +9,8 @@ const worldPoint = (v: readonly [number, number, number]) => new Vector3(v[0], v
 const flangeSites = {
   gn_carry_left: [0.008, 0.1325],
   gn_carry_right: [0.317, 0.1325],
+  gn_range_left: [0.2575, 0.257],
+  gn_range_right: [0.0675, 0.008],
   gn_serve_left: [0.235, 0.257],
   gn_serve_right: [0.008, 0.116],
 } as const;
@@ -75,13 +77,15 @@ export class HotPanCarry {
   private readonly right: Vector3;
   private readonly centre: Vector3;
   private readonly basis: Quaternion;
-  constructor(private readonly pan: Object3D, placement: "carry" | "serve" = "carry") {
+  constructor(private readonly pan: Object3D, placement: "carry" | "range" | "serve" = "carry") {
     const steel = pan.getObjectByName("asset_nsf_hotel_pan_half_4in");
     if (!(steel instanceof Mesh)) throw new Error("Missing FrankenSim half hotel-pan steel shell");
     // The folded flange continues around the 325 by 265 mm opening. At the pass
     // the right hand takes the near end while the left supports the far half
     // of the outside wall. Both grips sit 8 mm inboard on straight steel.
-    // Install both pairs before the vessel is first registered. The solver
+    // At the range the cook faces a long edge. The diagonal pair on the two
+    // long flanges straddles the centre of mass and clears the water-valve post.
+    // Install every pair before the vessel is first registered. The solver
     // measures the flange segments under these sites separately from the added
     // transport bar and from the rest of the pan's base and walls.
     for (const [name, [x, z]] of Object.entries(flangeSites)) {
@@ -114,12 +118,12 @@ export class HotPanCarry {
   gripsAt(origin: Vector3, q: Quaternion) {
     return { right: this.right.clone().applyQuaternion(q).add(origin), left: this.left.clone().applyQuaternion(q).add(origin) };
   }
-  private error(s: Hands) {
+  gripErrorM(s: Hands) {
     const g = this.grips();
     return Math.max(g.right.distanceTo(worldPoint(s.pinch_grip_R)), g.left.distanceTo(worldPoint(s.grip_L)));
   }
   atGrip(f: { sockets: Hands }) {
-    return this.error(f.sockets) <= gripToleranceM;
+    return this.gripErrorM(f.sockets) <= gripToleranceM;
   }
   /** Align the rigid pan to both successive accepted hands. Gravity fixes the
    * remaining roll about the rim line with the food below the grips. A lone
@@ -127,7 +131,7 @@ export class HotPanCarry {
   motion(p: { sockets_from: Hands; sockets_to: Hands }, tipping = false): LinkMotion {
     this.pan.updateWorldMatrix(true, false);
     const from = kitchenLocalPoseFromThreeMatrix(this.pan.matrixWorld);
-    if (this.error(p.sockets_from) > gripToleranceM) return { from, to: from };
+    if (this.gripErrorM(p.sockets_from) > gripToleranceM) return { from, to: from };
     const near = worldPoint(p.sockets_to.grip_L), far = worldPoint(p.sockets_to.pinch_grip_R);
     const axis = far.clone().sub(near);
     if (

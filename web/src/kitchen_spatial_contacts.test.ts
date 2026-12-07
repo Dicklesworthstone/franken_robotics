@@ -645,6 +645,122 @@ test('overlapping solids report their exact penetration, and one that starts ins
   expect(push(-0.05).agents.get('left')!.fraction).toBe(1);
 });
 
+/* ---------- Resting support ---------- */
+
+test('a carried pan rests on a named fixture only where its own solids are held up within 2 mm', () => {
+  const world = new SpatialContactWorld({skin_m: 0.0015});
+  // A range top at z = 0.9 with a backsplash rising behind it (front face y = 0.30, top z = 1.15), a counter of the
+  // same height beside it, a shelf above it (underside z = 1.29) and a floor.
+  world.addFixture('range', [
+    {shape: {kind: 'box', c: [0, 0, 0.85], half: [0.4, 0.3, 0.05]}, node: 'top'},
+    {shape: {kind: 'box', c: [0, 0.33, 1.0], half: [0.4, 0.03, 0.15]}, node: 'backsplash'},
+  ]);
+  world.addFixture('counter', [{shape: {kind: 'box', c: [1.2, 0, 0.45], half: [0.4, 0.3, 0.45]}}]);
+  world.addFixture('shelf', [{shape: {kind: 'box', c: [0, -0.1, 1.3], half: [0.4, 0.2, 0.01]}}]);
+  world.addFixture('floor', [{shape: {kind: 'box', c: [0, 0, -0.05], half: [5, 5, 0.05]}}]);
+  // The pan's frame sits at the middle of its base: a 32 x 24 x 5 cm body and a handle along +x.
+  const body: SolidShape = {kind: 'box', c: [0, 0, 0.025], half: [0.16, 0.12, 0.025]};
+  const handle: SolidShape = {kind: 'box', c: [0.26, 0, 0.04], half: [0.1, 0.015, 0.008]};
+  world.registerAgent({id: 'carrier', kind: 'robot', planar: false, links: [{id: 'torso', shapes: [{kind: 'capsule', a: [0, 0, 0.3], b: [0, 0, 1.5], r: 0.2}]}]});
+  const base = planarPose(-1.2, 0, 0);
+  world.setAgentPose('carrier', base);
+  const seat = (x: number, y: number, z: number, pitch = 0): RigidPose => {
+    const q = new Quaternion().setFromEuler(new Euler(0, pitch, 0));
+    return {p: [x, y, z], q: [q.x, q.y, q.z, q.w]};
+  };
+  // Set the pan down on the range through the solver, as the workcell does: it stops at the 1.5 mm skin.
+  const r = world.resolve([{
+    id: 'carrier', root: {from: base, to: base}, links: {torso: {from: base, to: base}},
+    carried: {pan: {from: seat(0, 0, 0.95), to: seat(0, 0, 0.88), shapes: [body, handle]}},
+  }]).agents.get('carrier')!;
+  expect(r.fraction).toBeLessThan(1);
+  const accepted = r.carried.pan!;
+  const stop = r.contacts.find((c) => c.b.fixture === 'range');
+  assert(stop, 'the range must stop the pan');
+  const held = world.restingSupport('pan', accepted, 'range');
+  assert(held, 'the set-down pan must rest on the range');
+  expect(held.a).toEqual({agent: 'pan', link: 'body', shape: 0});
+  expect(held.b).toEqual({fixture: 'range', node: 'top', shape: 0});
+  expect(held.gap_m).toBeGreaterThanOrEqual(0.0015);
+  expect(held.gap_m).toBeLessThan(0.0016);
+  expect(held.gap_m).toBeCloseTo(stop.gap_m, 12);
+  for (let k = 0; k < 3; k++) {
+    expect(held.normal[k]).toBeCloseTo(stop.normal[k]!, 12);
+    expect(held.normal[k]).toBeCloseTo([0, 0, 1][k]!, 12);
+  }
+  expect(held.point[2]).toBeCloseTo(0.9 + held.gap_m / 2, 9);
+  // With no pose given, the committed one is used.
+  expect(world.restingOn('pan', null, 'range')).toBe(true);
+
+  const top = 0.9;
+  const support = (pose: RigidPose, fixture = 'range') => world.restingSupport('pan', pose, fixture);
+  // Touching exactly, 0.3 nm clear (the replay's case) or 1.9 mm clear: held, normal straight up.
+  for (const clear of [0, 3e-10, 0.0019]) {
+    const s = support(seat(0, 0, top + clear));
+    assert(s, `clear ${clear}`);
+    expect(s.gap_m).toBeCloseTo(clear, 12);
+    expect(s.normal[2]).toBeGreaterThan(1 - 1e-12);
+  }
+  // Floating 2.1 mm or 5 cm up: no support.
+  expect(world.restingOn('pan', seat(0, 0, top + 0.0021), 'range')).toBe(false);
+  expect(world.restingOn('pan', seat(0, 0, top + 0.05), 'range')).toBe(false);
+  // Sunk 1 mm into the top: held (exact depth, normal up); 2.5 mm: no.
+  const sunk = support(seat(0, 0, top - 0.001));
+  assert(sunk, 'sunk 1 mm');
+  expect(sunk.gap_m).toBeCloseTo(-0.001, 12);
+  expect(sunk.normal[2]).toBeGreaterThan(1 - 1e-12);
+  expect(world.restingOn('pan', seat(0, 0, top - 0.0025), 'range')).toBe(false);
+  // Resting on the range is not resting on anything else.
+  for (const other of ['counter', 'shelf', 'floor']) expect(world.restingOn('pan', seat(0, 0, top), other)).toBe(false);
+  expect(() => world.restingOn('pan', seat(0, 0, top), 'stove')).toThrow(/unknown fixture/);
+  // Tilted 4 degrees: the body's bottom edge on the handle side is lowest (11 mm below the base's middle, against
+  // 7 mm above for the handle's tip). Within 1 mm of the top that edge holds the pan up, along the top's own normal;
+  // 3 mm up it does not.
+  const pitch = (4 * Math.PI) / 180;
+  const corners = (pose: RigidPose, shapes: SolidShape[]) => shapes.flatMap((s) => {
+    const b = s as Extract<SolidShape, {kind: 'box'}>;
+    const out: number[] = [];
+    for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) {
+      out.push(transformPoint(pose, [b.c[0] + sx * b.half[0], b.c[1] + sy * b.half[1], b.c[2] + sz * b.half[2]])[2]);
+    }
+    return out;
+  });
+  const lowest = (pose: RigidPose) => Math.min(...corners(pose, [body, handle]));
+  const tilted = (above: number) => {
+    const p = seat(0, 0, 1, pitch);
+    return seat(0, 0, 1 + top + above - lowest(p), pitch);
+  };
+  expect(Math.min(...corners(tilted(0), [body]))).toBeLessThan(Math.min(...corners(tilted(0), [handle])) - 0.015);
+  const tip = support(tilted(0.001));
+  assert(tip, 'tilted, its low edge 1 mm up');
+  expect(tip.a.shape).toBe(0);
+  expect(tip.gap_m).toBeCloseTo(0.001, 12);
+  expect(tip.normal[2]).toBeGreaterThan(1 - 1e-12);
+  expect(world.restingOn('pan', tilted(0.003), 'range')).toBe(false);
+  // Against the backsplash's face, not over the top: touching it, pressed 1 mm into it, or with its base 1 mm below
+  // the backsplash's top, the pan has a sideways contact and no support.
+  const beside = 0.3 - 0.12;
+  for (const pose of [seat(0, beside, 1.0), seat(0, beside + 0.001, 1.0), seat(0, beside, 1.149)]) {
+    expect(world.restingOn('pan', pose, 'range')).toBe(false);
+  }
+  // On top of the backsplash: held by it.
+  const onSplash = support(seat(0, 0.33, 1.15 + 0.0005));
+  assert(onSplash, 'on the backsplash');
+  expect(onSplash.b).toEqual({fixture: 'range', node: 'backsplash', shape: 1});
+  // Turned so that only the handle reaches over the backsplash, 0.5 mm above it: the handle is the solid held.
+  const byHandle = support({p: [0, 0.07, 1.15 - 0.032 + 0.0005], q: quatFromYaw(Math.PI / 2)});
+  assert(byHandle, 'the handle on the backsplash');
+  expect(byHandle.a).toEqual({agent: 'pan', link: 'body', shape: 1});
+  expect(byHandle.b.node).toBe('backsplash');
+  expect(byHandle.gap_m).toBeCloseTo(0.0005, 12);
+  // Pressed up under the shelf: touching from below is no support.
+  expect(world.restingOn('pan', seat(0, -0.1, 1.29 - 0.05), 'shelf')).toBe(false);
+  expect(world.restingOn('pan', seat(0, -0.1, 1.29 - 0.05 - 0.001), 'shelf')).toBe(false);
+  // The floor is a fixture like any other once registered (glTF imports leave floor meshes out by default).
+  expect(world.restingOn('pan', seat(0.5, 1, 0.0004), 'floor')).toBe(true);
+  expect(world.restingOn('pan', seat(0.5, 1, 0.0004), 'range')).toBe(false);
+});
+
 /* ---------- Single-solid exemptions and hinge mounts ---------- */
 
 test('shape selectors exempt one solid of a fixture or a link, and contacts report the indices', () => {
@@ -800,6 +916,65 @@ function sweepVessel(world: SpatialContactWorld, id: string, shapes: SolidShape[
   world.setAgentPose(id, a);
   return world.resolve([{id, root: {from: a, to: b}, links: {body: {from: a, to: b}}}]).agents.get(id)!;
 }
+
+test('a pan set down on the real range, prep table or another pan rests on what stopped it and on nothing beside it', () => {
+  // The workcell's contact world (1.5 mm skin) with two ranges, the griddle and a prep table from the commissary.
+  const fixtures = ['fx_range_6b_1', 'fx_range_6b_2', 'fx_griddle_48_1', 'fx_preptable_prep_1'];
+  const world = new SpatialContactWorld({skin_m: 0.0015});
+  for (const id of fixtures) world.addFixture(id, kitchen.fixtureSolids(id).map((s) => ({shape: s.solid, node: s.node})));
+  world.registerAgent({id: 'carrier', kind: 'robot', planar: false, links: [{id: 'torso', shapes: [{kind: 'sphere', c: [0, 0, 0], r: 0.1}]}]});
+  const sheet: SolidShape = {kind: 'box', c: [0, 0, 0.0127], half: [0.165, 0.229, 0.0127]};
+  const middle = (id: string) => {
+    const b = aabbOf(id);
+    return [(b.min_m[0] + b.max_m[0]) / 2, (b.min_m[1] + b.max_m[1]) / 2] as const;
+  };
+  // Lowered from 1.15 m toward 0.6 m until something stops it. The pan set down before is left out of the proposal,
+  // so it stays behind as the fixture `vessel:<id>`.
+  const setDown = (vessel: string, [x, y]: readonly [number, number]) => {
+    const base: RigidPose = {p: [x - 1.5, y, 0.5], q: [0, 0, 0, 1]};
+    world.setAgentPose('carrier', base);
+    const from: RigidPose = {p: [x, y, 1.15], q: [0, 0, 0, 1]}, to: RigidPose = {p: [x, y, 0.6], q: [0, 0, 0, 1]};
+    const r = world.resolve([{
+      id: 'carrier', root: {from: base, to: base}, links: {torso: {from: base, to: base}},
+      carried: {[vessel]: {from, to, shapes: [sheet]}},
+    }]).agents.get('carrier')!;
+    expect(r.fraction).toBeLessThan(1);
+    return {stop: r.contacts[0]!, pose: r.carried[vessel]!};
+  };
+  const restsOnly = (vessel: string, pose: RigidPose, on: string) => {
+    const s = world.restingSupport(vessel, pose, on);
+    assert(s, `${vessel} must rest on ${on}`);
+    expect(s.gap_m).toBeGreaterThan(0.0015 - 1e-9);
+    expect(s.gap_m).toBeLessThan(0.0016);
+    expect(s.normal[2]).toBeGreaterThan(1 - 1e-9);
+    for (const other of [...fixtures, ...world.fixtureIds().filter((f) => f.startsWith('vessel:'))]) {
+      if (other !== on) expect(world.restingOn(vessel, pose, other)).toBe(false);
+    }
+    // One millimetre higher it floats.
+    expect(world.restingOn(vessel, {p: [pose.p[0], pose.p[1], pose.p[2] + 0.001], q: pose.q}, on)).toBe(false);
+    return s;
+  };
+
+  // On the range's grate.
+  const onRange = setDown('pan-1', middle('fx_range_6b_1'));
+  expect(onRange.stop.b.fixture).toBe('fx_range_6b_1');
+  const grate = restsOnly('pan-1', onRange.pose, 'fx_range_6b_1');
+  expect(grate.gap_m).toBeLessThanOrEqual(onRange.stop.gap_m + 1e-12);
+  // On the prep table's worktop (its solid 0), and on its undershelf (solid 5) when slid in at 1 mm above it.
+  const onTable = setDown('pan-2', middle('fx_preptable_prep_1'));
+  expect(onTable.stop.b).toEqual({fixture: 'fx_preptable_prep_1', node: 'fx_preptable_prep_1', shape: 0});
+  expect(restsOnly('pan-2', onTable.pose, 'fx_preptable_prep_1').b.shape).toBe(0);
+  const shelfTop = world.fixtureSolids('fx_preptable_prep_1').find((s) => s.shape === 5)!.aabb[5]!;
+  const under = world.restingSupport('pan-2', {p: [onTable.pose.p[0], onTable.pose.p[1], shelfTop + 0.001], q: onTable.pose.q}, 'fx_preptable_prep_1');
+  assert(under, 'the pan must rest on the undershelf');
+  expect(under.b.shape).toBe(5);
+  expect(under.gap_m).toBeCloseTo(0.001, 9);
+  expect(under.normal[2]).toBeGreaterThan(1 - 1e-9);
+  // On the first pan, which the replay knows as a placed vessel: held by it, not by the range 25 mm below.
+  const stacked = setDown('pan-3', middle('fx_range_6b_1'));
+  expect(stacked.stop.b.fixture).toBe('vessel:pan-1');
+  restsOnly('pan-3', stacked.pose, 'vessel:pan-1');
+});
 
 test('a sheet pan slides into the open slots of the speed rack while its rails stop it between them', () => {
   const box = aabbOf('fx_speedrack_1');

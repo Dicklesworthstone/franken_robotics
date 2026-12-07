@@ -113,6 +113,19 @@ export interface ContactPoint {
   /** The pair already overlapped at the start of the step, deeper than the skin allows. */
   penetrating?: boolean;
 }
+/** A fixture solid holding up a vessel solid (see `SpatialContactWorld.restingSupport`). */
+export interface RestingSupport {
+  /** The vessel's solid: its agent, link and shape index. */
+  a: ContactSide;
+  /** The fixture's solid. */
+  b: ContactSide;
+  /** Surface gap at the queried pose: clearance above the fixture, or (negative) how far the vessel sits into it. */
+  gap_m: number;
+  /** Contact normal from the fixture toward the vessel. */
+  normal: Vec3;
+  /** Midway between the nearest points. */
+  point: Vec3;
+}
 export interface AgentResolution {
   id: string;
   /** Share of the proposed articulation that was executed. Re-pose the rig at this phase. */
@@ -989,6 +1002,9 @@ interface Event {
 }
 
 const MAX_CA_ITERATIONS = 64;
+/** Support queries: core distances under this fix no normal; the vessel is then raised by SUPPORT_LIFT to read one. */
+const SUPPORT_TOUCH = 1e-7;
+const SUPPORT_LIFT = 1e-5;
 /**
  * Closing rates at or below this (metres per step) count as none at the contact level: they come from the last bits
  * of a contact normal against a tangent motion. Such a pair still only advances as far as its gap provably allows.
@@ -1291,6 +1307,69 @@ export class SpatialContactWorld {
     const a = this.agents.get(id);
     if (!a?.committed || !a.committedRoot) return null;
     return {root: clonePose(a.committedRoot), links: Object.fromEntries([...a.committed].map(([k, v]) => [k, clonePose(v)]))};
+  }
+
+  /**
+   * How a named fixture holds up a vessel at `pose`: the vessel's world pose, as accepted (null: its committed pose).
+   * The result comes from the actual solids, the vessel's own in its frame (as carried) and the fixture's as
+   * registered. A pair supports when:
+   * - its surface gap lies within `tolerance_m`, whether above the fixture or sunk into it by no more than that;
+   * - its contact normal (from the fixture toward the vessel) has an upward component of at least `minUp`
+   *   (default cos 45°).
+   *
+   * Where the surfaces touch so closely that the gap fixes no normal (core distance under 0.1 µm), the normal is
+   * measured with the vessel raised 10 µm, and raising it must open the gap: a solid beside the vessel or above it
+   * gives no support. Returns the supporting pair with the smallest gap magnitude, or null. Whether the vessel's
+   * weight lies over its supports is not judged.
+   */
+  restingSupport(vesselId: string, pose: RigidPose | null, fixtureId: string, tolerance_m = 0.002, minUp = Math.SQRT1_2): RestingSupport | null {
+    const v = this.mustAgent(vesselId);
+    const at = pose ?? v.committedRoot;
+    if (!at) throw new Error(`spatial_contacts: ${vesselId} has no pose to test for support`);
+    const indices = this.fixtures.get(fixtureId);
+    if (!indices) throw new Error(`spatial_contacts: unknown fixture ${fixtureId}`);
+    if (!(Number.isFinite(tolerance_m) && tolerance_m >= 0)) throw new Error('spatial_contacts: support tolerance must be a finite length >= 0');
+    if (!(minUp > 0 && minUp <= 1)) throw new Error('spatial_contacts: minUp must lie in (0, 1]');
+    const raised: RigidPose = {p: [at.p[0], at.p[1], at.p[2] + SUPPORT_LIFT], q: at.q};
+    const g: GapResult = {gap: 0, coresOverlap: false, n: [0, 0, 1], pa: [0, 0, 0], pb: [0, 0, 0]};
+    const lifted: GapResult = {gap: 0, coresOverlap: false, n: [0, 0, 1], pa: [0, 0, 0], pb: [0, 0, 0]};
+    const box = new Float64Array(6);
+    let best: RestingSupport | null = null;
+    for (const recs of v.links.values()) {
+      for (const rec of recs) {
+        solidAabb(rec.cv, at, box, tolerance_m);
+        for (const i of indices) {
+          const s = this.statics[i]!;
+          if (!overlaps(box, s.aabb)) continue;
+          gapBetween(this.gjk, rec.cv, at, s.cv, null, g);
+          if (g.gap > tolerance_m || g.gap < -tolerance_m) continue;
+          const radii = rec.cv.radius + s.cv.radius;
+          let n: Vec3 = g.n, pa: Vec3 = g.pa;
+          const pb: Vec3 = g.pb;
+          if (Math.abs(g.gap + radii) < SUPPORT_TOUCH) {
+            gapBetween(this.gjk, rec.cv, raised, s.cv, null, lifted);
+            if (lifted.gap + radii < SUPPORT_TOUCH || lifted.gap - g.gap < 0.5 * SUPPORT_LIFT * minUp) continue;
+            n = lifted.n;
+            pa = [lifted.pa[0], lifted.pa[1], lifted.pa[2] - SUPPORT_LIFT];
+          }
+          if (!(n[2] >= minUp)) continue;
+          if (best && Math.abs(best.gap_m) <= Math.abs(g.gap)) continue;
+          const b: ContactSide = {fixture: fixtureId, shape: s.index};
+          if (s.node !== undefined) b.node = s.node;
+          if (s.mount !== undefined) b.mount = s.mount;
+          best = {
+            a: {agent: vesselId, link: rec.link, shape: rec.index}, b, gap_m: g.gap, normal: [n[0], n[1], n[2]],
+            point: [(pa[0] + pb[0]) / 2, (pa[1] + pb[1]) / 2, (pa[2] + pb[2]) / 2],
+          };
+        }
+      }
+    }
+    return best;
+  }
+
+  /** Whether a named fixture holds up a vessel at `pose`, as `restingSupport` finds it. */
+  restingOn(vesselId: string, pose: RigidPose | null, fixtureId: string, tolerance_m = 0.002): boolean {
+    return this.restingSupport(vesselId, pose, fixtureId, tolerance_m) !== null;
   }
 
   private mustAgent(id: string): AgentState {

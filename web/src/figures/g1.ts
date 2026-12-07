@@ -131,7 +131,8 @@ function legIK(axles: Axle[], target: V3, seed: readonly number[]) {
     const e = [...sub3(target, p), 0.5 * (R[5] - R[7]), 0.5 * (R[6] - R[2]), 0.5 * (R[1] - R[3])];
     if (Math.hypot(...e) < 1e-12) break;
     const J = e.map((_, row) => axes.map((a, i) => (row < 3 ? cross(a, sub3(p, origins[i]!))[row]! : a[row - 3]!)));
-    // Damped least squares, which steps calmly where the knee straightens.
+    // Gauss–Newton on the normal equations, with a trace of damping only so that the solve never meets a singular
+    // matrix: the walk keeps the knee bent, well clear of the straight leg where the step would grow.
     const JtJ = axes.map((_, i) => axes.map((__, k) => J.reduce((s, r) => s + r[i]! * r[k]!, 0) + (i === k ? 1e-9 : 0)));
     const Jte = axes.map((_, i) => J.reduce((s, r, row) => s + r[i]! * e[row]!, 0));
     const dq = solve6(JtJ, Jte);

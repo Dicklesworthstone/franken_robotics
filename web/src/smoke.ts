@@ -99,7 +99,11 @@ try {
   const landingIds = await stage.getByRole("radio").evaluateAll((buttons) =>
     buttons.map((button) => button.getAttribute("data-robot-id")).sort(),
   );
-  assert(landingIds.includes("humanoid") && landingIds.includes("optimus"));
+  assert(landingIds.includes("humanoid") && landingIds.includes("optimus") && landingIds.includes("g1"));
+  // The G1 is drawn with Unitree's own meshes, from a pack fetched only when it is picked.
+  const pack = page.waitForResponse((r) => new URL(r.url()).pathname === "/figures/g1.bin");
+  await stage.locator('button[data-robot-id="g1"]').click();
+  assert.equal((await pack).status(), 200);
   const optimus = stage.locator('button[data-robot-id="optimus"]');
   await optimus.click();
   const selected = stage.getByRole("radio", { checked: true });

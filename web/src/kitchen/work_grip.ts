@@ -5,6 +5,8 @@ import { QUAD_ARM, QUAD_ARM_JOINTS, quadArmOpeningForHandle, quadArmReach } from
 import { meshesReady, solid } from "../figures/three-kit";
 
 export const HANDLE_TOLERANCE_M = 0.012;
+/** A grip asked to open by more than this first opens about what it holds, before it moves (see `set`). */
+const OPEN_FIRST_M = 0.001;
 export type WorkToolKind = "pinch" | "palm-support";
 export interface WorkGripSnapshot {
   readonly rig: symbol;
@@ -21,7 +23,8 @@ const rotation = new Quaternion();
 const reachFrame = new Quaternion().setFromAxisAngle(axes.z, -Math.PI / 2);
 const origin = new Vector3(), end = new Vector3(), aim = new Vector3(), toEnd = new Vector3();
 const direction = new Vector3(), axis = new Vector3(), cross = new Vector3();
-const leftPad = new Vector3(), rightPad = new Vector3(), localRay = new Vector3();
+const leftPad = new Vector3(), rightPad = new Vector3(), localRay = new Vector3(), centre = new Vector3();
+const closing = new Vector3();
 
 function driving(p: Posed, low: number, high: number, speed: number): Drive {
   return { posed: p, axis: axes[p.link.joint as Axis], low, high, speed, angle: 0, gait: new Quaternion() };
@@ -153,11 +156,11 @@ function dogGrip(nodes: Map<string, Posed>): Contact {
 }
 
 /** Solve on the rigid link axes. Only joint rotations change, so inter-joint distances stay fixed. */
-function solveArm(arm: Drive[], grip: Contact, target: Vector3) {
+function solveArm(arm: Drive[], grip: Contact, target: Vector3, within = 0.002) {
   const angles = arm.map(d => d.angle);
   for (let pass = 0; pass < 28; pass++) {
     grip.frame(end);
-    if (end.distanceToSquared(target) < 0.002 ** 2) break;
+    if (end.distanceToSquared(target) < within ** 2) break;
     for (let j = arm.length - 1; j >= 0; j--) {
       const motor = arm[j]!, node = motor.posed.node;
       node.getWorldPosition(origin);
@@ -204,6 +207,11 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
   });
   const rig = Symbol();
   let hand = hands[0]!, activeMask = 0;
+  /**
+   * The grip centre, and the direction across the pads, when the hand began to open about what it holds; null when
+   * it is not letting go.
+   */
+  let letGo: { centre: Vector3; across: Vector3 } | null = null;
   const held = (i: number) => (activeMask & (1 << i)) !== 0;
   const redraw = () => {
     if (trunk && activeMask) apply(trunk, trunk.angle);
@@ -221,6 +229,7 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
       }
     });
     activeMask = 0;
+    letGo = null;
   };
   const meets = (target: Vector3, openingM: number) => {
     const gap = hand.contact.frame(end);
@@ -276,6 +285,43 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
           b.arm[0]!.posed.node.getWorldPosition(origin).distanceToSquared(target) ? a : b);
       }
       if (hand.arm[0]!.posed.node.getWorldPosition(origin).distanceTo(target) > (dog ? 1.05 : kind === "g1" ? 0.57 : 0.75)) return false;
+      const step = Math.min(dt, 0.15);
+      // Synchronize arrival at a joint-space waypoint. Independent clipping can initially
+      // drive the loaded pinch down into its shelf while the slower shoulder catches up.
+      const driveArm = (desired: readonly number[]) => {
+        let fraction = 1;
+        for (const [i, a] of desired.entries()) {
+          const drive = hand.arm[i]!, delta = Math.abs(a - drive.angle);
+          if (delta > 0) fraction = Math.min(fraction, step * drive.speed / delta);
+        }
+        for (const [i, a] of desired.entries()) {
+          const drive = hand.arm[i]!;
+          drive.angle += (a - drive.angle) * fraction;
+          apply(drive, drive.angle);
+        }
+      };
+      if (activeMask && hand.contact.drives.length && hand.contact.frame(centre) < openingM - OPEN_FIRST_M) {
+        // Let go before moving away. A grip asked to open wider first opens about what it holds, the waist held: the
+        // arm follows the opening digits so that the grip centre keeps the place across the pads it had when the hand
+        // began to open, and every pad leaves the handle. Along the pads the centre goes where the digits take it; the
+        // arm is not pushed after it. Opening with the arm still would leave one pad on the handle; moving while closed
+        // drags the pads through it. A hand already as open as it goes moves on at that opening.
+        closing.subVectors(rightPad, leftPad).normalize();
+        const open = hand.contact.shape(openingM);
+        if (open.some((a, i) => Math.abs(a - hand.contact.drives[i]!.angle) > 1e-9)) {
+          letGo ??= { centre: centre.clone(), across: closing.clone() };
+          open.forEach((a, i) => slew(hand.contact.drives[i]!, a, step));
+          hand.contact.frame(end);
+          centre.subVectors(letGo.centre, end).projectOnVector(letGo.across).add(end);
+          const hold = dog
+            ? quadArmReach(root.worldToLocal(aim.copy(centre)).toArray(), hand.contact.drives[0]!.angle * 2 / Math.PI)?.angles
+            : solveArm(hand.arm, hand.contact, centre, 0.0005);
+          if (hold) driveArm(hold);
+          else for (const d of hand.arm) apply(d, d.angle);
+          return false;
+        }
+      }
+      letGo = null;
       if (trunk) slew(trunk, MathUtils.clamp(waistPitch, trunk.low, trunk.high), Math.min(dt, 0.15));
       const width = hand.contact.shape(openingM);
       width.forEach((a,i) => apply(hand.contact.drives[i]!, a));
@@ -288,18 +334,7 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
         return false;
       }
       activeMask = 1 << hands.indexOf(hand);
-      const step = Math.min(dt, 0.15);
-      // Synchronize arrival at a joint-space waypoint. Independent clipping can initially
-      // drive the loaded pinch down into its shelf while the slower shoulder catches up.
-      let fraction=1;
-      for(const [i,a] of desired.entries()){
-        const drive=hand.arm[i]!,delta=Math.abs(a-drive.angle);
-        if(delta>0)fraction=Math.min(fraction,step*drive.speed/delta);
-      }
-      for(const [i,a] of desired.entries()){
-        const drive=hand.arm[i]!;
-        drive.angle+=(a-drive.angle)*fraction;apply(drive,drive.angle);
-      }
+      driveArm(desired);
       width.forEach((a,i) => slew(hand.contact.drives[i]!, a, step));
       return meets(target, openingM);
     },

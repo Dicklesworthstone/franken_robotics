@@ -117,6 +117,54 @@ test("the arm dog approaches the target at finite speed and clears a target or r
   cad.sync([], id, null, false);
 });
 
+test("a grip asked to open wider first opens about what it holds, every pad leaving it, and only then moves away", () => {
+  for (const kind of ["quad-arm", "optimus"]) {
+    const { id, cad, vis, sync, posed, position, rotation, shoulderTarget, reach } = fixture(kind);
+    const target = kind === "quad-arm" ? vis.modelRoot.localToWorld(new Vector3(0.62, 0.30, 0.08)) : shoulderTarget("left", 0.33, -0.18);
+    reach(target, 0.024);
+    const side = cad.saveWorkGrip(id)!.hand === 1 ? "left" : "right";
+    const pads = () => kind === "quad-arm"
+      ? ["arm.pad.fixed", "arm.pad.moving"].map((n) => posed(n).node.getWorldPosition(new Vector3()))
+      : [side + ".hand.index.pip", side + ".hand.thumb.ip"].map((n) => {
+        const f = posed(n);
+        return f.node.localToWorld(new Vector3(...f.link.parts.find((p) => p.m === "knit")!.p));
+      });
+    const [a0, b0] = pads() as [Vector3, Vector3];
+    const across = b0.clone().sub(a0).normalize();
+    cad.readToolFrame(id, position, rotation);
+    const held = position.clone();
+    const away = held.clone().add(new Vector3(-0.08, 0.05, 0.03));
+    // Opening: the centre keeps its place across the pads, each pad moves off its side, and the hand goes nowhere.
+    let opening = 0, width = 0.024;
+    for (; opening < 60; opening++) {
+      sync();
+      if (cad.setWorkTarget(id, away, 0.055, 1 / 30)) break;
+      cad.readToolFrame(id, position, rotation);
+      if (cad.workContactReached(id, position, 0.055)) break;
+      expect(Math.abs(position.clone().sub(held).dot(across))).toBeLessThan(kind === "quad-arm" ? 1e-6 : 0.001);
+      expect(position.distanceTo(away)).toBeGreaterThan(held.distanceTo(away) - 0.01);
+      const [a, b] = pads() as [Vector3, Vector3];
+      expect(a.clone().sub(held).dot(across)).toBeLessThan(a0.clone().sub(held).dot(across) + 1e-6);
+      expect(b.clone().sub(held).dot(across)).toBeGreaterThan(b0.clone().sub(held).dot(across) - 1e-6);
+      const now = a.distanceTo(b);
+      expect(now).toBeGreaterThan(width - 1e-6);
+      width = now;
+    }
+    expect(opening).toBeGreaterThan(1);
+    expect(opening).toBeLessThan(20);
+    // Open, it moves to the target at that opening.
+    let reached = false;
+    for (let t = 0; t < 90 && !reached; t++) {
+      sync();
+      reached = cad.setWorkTarget(id, away, 0.055, 0.04);
+    }
+    expect(reached).toBe(true);
+    cad.readToolFrame(id, position, rotation);
+    expect(position.distanceTo(away)).toBeLessThanOrEqual(HANDLE_TOLERANCE_M);
+    cad.sync([], id, null, false);
+  }
+});
+
 test("Optimus leans over the board on its waist motor with planted ankles and a reversible swept pose", () => {
   const {id,cad,posed,position,rotation,sync,shoulderTarget} = fixture("optimus");
   const target = shoulderTarget("right", 0.46, -0.24);

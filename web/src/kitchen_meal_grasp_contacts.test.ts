@@ -1,0 +1,269 @@
+import { expect, test } from "bun:test";
+import { Quaternion, Vector3 } from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { QUAD_ARM } from "./figures/quad-arm";
+import { KitchenCadFleet } from "./kitchen/body_mesh";
+import { CommissaryFleetController } from "./kitchen/lie_fleet";
+import { visibleSolids } from "./kitchen/meal_contacts";
+import { GraspContacts, type GraspPairAudit, PAD_GIVE_M } from "./kitchen/meal_grasp_contacts";
+import { MealProps } from "./kitchen/meal_props";
+import { mealStations } from "./kitchen/meal_service";
+import { HANDLE_TOLERANCE_M } from "./kitchen/work_grip";
+import {
+  type AgentProposal,
+  type AgentResolution,
+  bodyLinkShapes,
+  composePose,
+  invertPose,
+  kitchenLocalPoseFromThreeMatrix,
+  poseFromThreeMatrix,
+  type RigidPose,
+  SpatialContactWorld,
+  vesselAgentDef,
+} from "./kitchen/spatial_contacts";
+
+const dir = new URL("../static/kitchen/", import.meta.url);
+const asset = (path: string) => Bun.file(new URL(path, dir));
+const loader = new GLTFLoader();
+const model = async (path: string) => (await loader.parseAsync(await asset(path).arrayBuffer(), "")).scene;
+const scene = await asset("assets/commissary_catering_3200.scene3d.v1.json").json();
+const props = await MealProps.load(mealStations(scene.fixtures), (id) => model("meal/" + id + ".glb"));
+// The service's base tray, with the handling bar, brackets and cook bail meal_props builds on it.
+const tray = props.cargo.get("base")!;
+tray.removeFromParent();
+tray.position.set(0, 0, 0);
+tray.rotation.set(0, 0, 0);
+tray.updateMatrixWorld(true);
+const anchor = tray.getObjectByName("meal_grip")!.getWorldPosition(new Vector3());
+const STEP_S = 1 / 30;
+
+/**
+ * The real quad-arm (CAD links, work_grip jaw and analytic arm) beside the real base tray, its grip anchor placed at
+ * the grip point the service used: 0.836 m ahead of and 0.566 m above the robot's model root. Contacts and grasp
+ * rules are registered as ServiceContacts registers them.
+ */
+function rig(enforce: boolean) {
+  const world = new SpatialContactWorld({ skin_m: 0.0015, slideIterations: 0 });
+  const grasp = new GraspContacts(world, { enforce: (kind) => enforce && kind === "quad-arm" });
+  const fleet = new CommissaryFleetController(), id = fleet.robots[0]!.id;
+  fleet.setRobotArchetype(id, "quad-arm");
+  const robot = fleet.snapshot().robots.find((r) => r.id === id)!;
+  robot.pose_blender_m = { ...robot.pose_blender_m, x: 2, y: 1, yaw: 0, roll: 0, pitch: 0 };
+  const cad = new KitchenCadFleet();
+  const sync = () => cad.sync([robot], id, null, false);
+  sync();
+  const vis = cad.visuals.get(id)!;
+  world.registerAgent({
+    id,
+    kind: "robot",
+    links: vis.posed.map(({ link }) => ({ id: link.name, shapes: bodyLinkShapes(link) })).filter((l) => l.shapes.length),
+  });
+  const root = vis.modelRoot.getWorldPosition(new Vector3());
+  const grip = root.clone().add(new Vector3(0.836, 0.566, 0));
+  tray.position.copy(grip).sub(anchor);
+  tray.updateMatrixWorld(true);
+  world.registerAgent(vesselAgentDef("base", [0, 0, 0], visibleSolids(tray)));
+  const handles = grasp.measure("base", tray);
+  const placed = kitchenLocalPoseFromThreeMatrix(tray.matrixWorld);
+  world.detachVessel("base", placed);
+
+  const links = () => {
+    cad.group.updateMatrixWorld(true);
+    return Object.fromEntries(vis.posed.map(({ link, node }) => [link.name, poseFromThreeMatrix(node.matrixWorld)]));
+  };
+  const reach = (target: Vector3, width: number) => {
+    for (let i = 0; i < 90; i++) {
+      sync();
+      if (cad.setWorkTarget(id, target, width, 0.04)) return;
+    }
+    throw new Error("quad-arm did not reach its target");
+  };
+  /** One service tick: the grip moves toward `target` and the contact world accepts a fraction of it. */
+  const step = (target: Vector3, width: number, offset?: RigidPose): AgentResolution => {
+    sync();
+    const prior = cad.saveWorkGrip(id);
+    const base = poseFromThreeMatrix(vis.modelRoot.matrixWorld), a = links();
+    world.setAgentPose(id, base, a);
+    cad.setWorkTarget(id, target, width, STEP_S);
+    const b = links();
+    const proposal: AgentProposal = {
+      id,
+      root: { from: base, to: base },
+      links: Object.fromEntries(Object.keys(b).map((k) => [k, { from: a[k]!, to: b[k]! }])),
+    };
+    // A held tray rides rigidly on the jaw's fixed pad.
+    if (offset) {
+      proposal.carried = {
+        base: { from: composePose(a[QUAD_ARM.fixedPad]!, offset), to: composePose(b[QUAD_ARM.fixedPad]!, offset) },
+      };
+    }
+    const r = world.resolve([proposal]).agents.get(id)!;
+    cad.restoreWorkGrip(id, prior, r.fraction);
+    grasp.observe();
+    return r;
+  };
+  const pickup = new Map([[id, "base"]]), free = new Map<string, string | null>([["base", null]]);
+  grasp.update(pickup, free, cad);
+  const hold = () => {
+    world.attachVessel("base", id);
+    grasp.update(pickup, new Map([["base", id]]), cad);
+    return composePose(invertPose(links()[QUAD_ARM.fixedPad]!), placed);
+  };
+  const audit = (): GraspPairAudit => grasp.audit.get(id + "\u0000base")!;
+  const tool = () => {
+    const at = new Vector3();
+    cad.readToolFrame(id, at, new Quaternion());
+    return at;
+  };
+  return { world, grasp, id, root, grip, handles, reach, step, hold, audit, tool };
+}
+
+/** Close the open jaw on the bar it was placed around; the steps it took. */
+function closeOnBar(r: ReturnType<typeof rig>) {
+  const steps: AgentResolution[] = [];
+  r.reach(r.grip.clone().add(new Vector3(-0.10, 0, 0)), 0.065);
+  // Insert the open jaw around the bar along the approach, then close it.
+  for (let i = 0; i < 30; i++) steps.push(r.step(r.grip, 0.065));
+  for (let i = 0; i < 30; i++) steps.push(r.step(r.grip, 0.024));
+  return steps;
+}
+
+test("the base tray's handle is its handling bar and cook bail, measured from their anchors and nothing else", () => {
+  const r = rig(true);
+  expect(r.handles.length).toBe(2);
+  const solids = visibleSolids(tray);
+  // Each handle solid holds a grip anchor; the brackets and the tray body hold neither.
+  for (const name of ["meal_grip", "meal_grip_cook"]) {
+    const at = tray.getObjectByName(name)!.getWorldPosition(new Vector3()).sub(tray.position);
+    const near = r.world.solidsNear("base", [at.x, -at.z, at.y], 0).map((s) => s.shape);
+    expect(near.length).toBe(1);
+    expect(r.handles).toContain(near[0]!);
+  }
+  expect(solids.length).toBeGreaterThan(r.handles.length + 4);
+});
+
+/**
+ * How far past its give a pad may start a step. The contact world stops a press exactly at the give, but a partly
+ * accepted step is restored in joint space (`restoreWorkGrip`, as the workcell does), while the world interpolates
+ * link poses; the next step starts from the joint-space pose. On the quad-arm jaw that differs by up to 3.6 µm.
+ * Starting there, the pad may not press deeper. The audit still reports such a tick as past the give.
+ */
+const RESTORE_M = 1e-5;
+
+/** Every contact of these steps: pads on the handle within their give, anything else stopped short of touching. */
+function bounded(r: ReturnType<typeof rig>, steps: AgentResolution[]) {
+  const pads: string[] = [QUAD_ARM.fixedPad, QUAD_ARM.movingPad];
+  let pressed = 0, stopped = 0;
+  for (const s of steps) {
+    for (const c of [...s.contacts, ...s.touches]) {
+      if (c.compliant) {
+        expect(pads).toContain(c.a.link!);
+        expect(r.handles).toContain(c.b.shape!);
+        expect(c.gap_m).toBeGreaterThan(-PAD_GIVE_M - RESTORE_M);
+        pressed++;
+      } else {
+        expect(c.gap_m).toBeGreaterThan(0);
+        stopped++;
+      }
+    }
+  }
+  return { pressed, stopped };
+}
+
+test("the real quad-arm closes its rubber pads on the measured bar by at most their give", () => {
+  const r = rig(true);
+  const steps = closeOnBar(r);
+  // The open jaw goes around the bar; its fixed finger, 20 mm past the pads, is stopped at the tray's wall short of
+  // the anchor, and the pads close on the bar from there.
+  const seen = bounded(r, steps);
+  expect(seen.pressed).toBeGreaterThan(0);
+  const wall = steps.flatMap((s) => s.contacts).find((c) => !c.compliant);
+  expect(wall?.a.link).toBe("arm.wrist.roll");
+  expect(r.handles).not.toContain(wall!.b.shape!);
+  expect(r.tool().distanceTo(r.grip)).toBeLessThan(HANDLE_TOLERANCE_M);
+  // Squeezing a 24 mm bar to 12 mm: the pads stop pressed in by the give, and are reported doing so.
+  let stopped: AgentResolution | undefined;
+  for (let i = 0; i < 20; i++) {
+    const s = r.step(r.grip, 0.012);
+    if (s.fraction < 1) stopped ??= s;
+  }
+  expect(stopped).toBeDefined();
+  expect(stopped!.contacts.every((c) => c.compliant && r.handles.includes(c.b.shape!))).toBe(true);
+  // The stopping step's accepted pose holds the pad exactly at its give.
+  const stop = stopped!.contacts.find((c) => c.toi > 0)!;
+  expect(stop.gap_m).toBeCloseTo(-PAD_GIVE_M, 9);
+  bounded(r, [stopped!]);
+  const a = r.audit();
+  expect(a.enforced).toBe(true);
+  expect(a.overlapTicks.forbidden).toBe(0);
+  expect(a.deepest["pad-on-handle"]).toBeLessThan(-0.001);
+  // Held at the give, the joint-space restore leaves the pad a few micrometres past it, and the audit says so.
+  expect(a.deepest["past-give"]).toBeLessThan(-PAD_GIVE_M - 1e-6);
+  expect(a.deepest["past-give"]).toBeGreaterThan(-PAD_GIVE_M - RESTORE_M);
+});
+
+test("the closed jaw slips along the bar and over its shorter brackets without crossing them", () => {
+  const r = rig(true);
+  closeOnBar(r);
+  // The brackets are 20 mm tall on a 24 mm bar: the pads pass above and below them, and graze, never cross, a corner.
+  const along = r.grip.clone().add(new Vector3(0, 0, 0.05));
+  const steps: AgentResolution[] = [];
+  for (let i = 0; i < 40; i++) steps.push(r.step(along, 0.024));
+  const seen = bounded(r, steps);
+  expect(seen.pressed).toBeGreaterThan(0);
+  expect(seen.stopped).toBeGreaterThan(0);
+  expect(r.tool().distanceTo(along)).toBeLessThan(0.002);
+  const a = r.audit();
+  expect(a.overlapTicks["past-give"] + a.overlapTicks.forbidden).toBe(0);
+});
+
+test("pressed across the bar, a pad stops at its give; the legacy exemption lets it through and the audit flags it", () => {
+  const press = (enforce: boolean) => {
+    const r = rig(enforce);
+    closeOnBar(r);
+    const start = r.tool(), down = start.clone().add(new Vector3(0, -0.012, 0));
+    const steps: AgentResolution[] = [];
+    for (let i = 0; i < 20; i++) steps.push(r.step(down, 0.024));
+    return { r, steps, moved: start.distanceTo(r.tool()) };
+  };
+  const held = press(true), legacy = press(false);
+  // The upper pad bears on the top of the bar: refused once it is in by the give, and reported as a press.
+  const stop = held.steps.find((s) => s.fraction < 1);
+  expect(stop).toBeDefined();
+  expect(stop!.contacts.some((c) => c.compliant && c.a.link === QUAD_ARM.movingPad)).toBe(true);
+  bounded(held.r, held.steps);
+  expect(held.moved).toBeLessThan(PAD_GIVE_M + 0.001);
+  expect(held.r.audit().overlapTicks.forbidden).toBe(0);
+  expect(held.r.audit().deepest["past-give"]).toBeGreaterThan(-PAD_GIVE_M - RESTORE_M);
+  // Exempt, the same command drives the pad through the bar: what a bounded grasp refuses, the audit measures.
+  expect(legacy.moved).toBeGreaterThan(0.01);
+  const a = legacy.r.audit();
+  expect(a.enforced).toBe(false);
+  expect(Math.min(a.deepest["past-give"], a.deepest.forbidden)).toBeLessThan(-0.005);
+});
+
+test("a carried tray is swept against its own carrier: drawn back, it stops at the robot's chassis", () => {
+  const carry = (enforce: boolean) => {
+    const r = rig(enforce);
+    closeOnBar(r);
+    const offset = r.hold();
+    const back = r.root.clone().add(new Vector3(0.33, 0.15, 0));
+    const steps: AgentResolution[] = [];
+    for (let i = 0; i < 120; i++) steps.push(r.step(back, 0.024, offset));
+    return { r, steps };
+  };
+  const held = carry(true), legacy = carry(false);
+  const stop = held.steps.find((s) => s.fraction < 1 && s.contacts.some((c) => !c.compliant));
+  expect(stop).toBeDefined();
+  const blocking = stop!.contacts.find((c) => !c.compliant)!;
+  const sides = [blocking.a, blocking.b];
+  // The tray against its carrier's own body, neither side a pad.
+  expect(sides.some((s) => s.agent === "base")).toBe(true);
+  expect(sides.some((s) => s.agent === held.r.id && s.link !== QUAD_ARM.fixedPad && s.link !== QUAD_ARM.movingPad))
+    .toBe(true);
+  expect(blocking.gap_m).toBeGreaterThan(0);
+  expect(held.r.audit().overlapTicks.forbidden).toBe(0);
+  // Unswept, the same motion carries the tray into the chassis, and the audit measures the crossing.
+  expect(legacy.steps.every((s) => s.fraction === 1)).toBe(true);
+  expect(legacy.r.audit().deepest.forbidden).toBeLessThan(-0.002);
+});

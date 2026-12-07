@@ -1,0 +1,279 @@
+import { Matrix4, type Object3D, Vector3 } from "three";
+import type { Link } from "../figures/bodies";
+import { QUAD_ARM } from "../figures/quad-arm";
+import {
+  bodyLinkShapeIndices,
+  type ContactPoint,
+  type ContactSide,
+  kitchenFromThree,
+  type PairSelector,
+  type SpatialContactWorld,
+} from "./spatial_contacts";
+
+/** Named anchors a handle is measured from: cargo handling bars and cook bails, and catalog utensil grip sockets. */
+export const GRIP_ANCHORS = ["meal_grip", "meal_grip_cook", "pinch_grip_R", "grip_R"] as const;
+/** How far a soft hand surface (knit, rubber) may press into a handle, in metres. */
+export const PAD_GIVE_M = 0.002;
+/** The hand links a whole prop was exempted against before grasp contact: kept only where a grasp is not enforced. */
+export const LEGACY_HAND = /finger|thumb|jaw|gripper|palm|hand|index|middle|ring|pinky|little|^arm\.pad\./i;
+/** An overlap shallower than this (1 µm) is a touch, not a crossing. */
+const OVERLAP_M = 1e-6;
+
+/** The parts of the CAD fleet a grasp needs: each robot's archetype, posed links and active hand. */
+export interface GraspFleet {
+  visuals: ReadonlyMap<string, { archetypeId: string; posed: ReadonlyArray<{ link: Link }> }>;
+  saveWorkGrip(robotId: string): { hand: number; activeMask: number } | undefined;
+}
+
+/**
+ * A worker's hand, as the solids that may hold a handle. `selectors` are the active hand's fingers and palm pad;
+ * `legacy` are the links a prop was formerly exempted against wholesale.
+ */
+export interface GraspHand {
+  kind: string;
+  side?: "left" | "right";
+  selectors: PairSelector[];
+  legacy: string[];
+}
+
+/** pad-on-handle: an active-hand solid on a measured handle within the give. Anything else overlapping is a fault. */
+export type GraspClass = "pad-on-handle" | "past-give" | "forbidden";
+
+export interface GraspOverlap {
+  worker: string;
+  prop: string;
+  held: boolean;
+  enforced: boolean;
+  kind: GraspClass;
+  contact: ContactPoint;
+}
+
+export interface GraspPairAudit {
+  worker: string;
+  prop: string;
+  enforced: boolean;
+  /** Ticks this worker intended or held the prop. */
+  ticks: number;
+  /** Ticks with any overlap of each class. */
+  overlapTicks: Record<GraspClass, number>;
+  /** Deepest overlap seen of each class (a negative gap, metres); 0 when none. */
+  deepest: Record<GraspClass, number>;
+  /** The deepest overlap of each class, as last reported. */
+  worst: Partial<Record<GraspClass, GraspOverlap>>;
+}
+
+export interface GraspOptions {
+  give_m?: number;
+  /** Whether a worker of this archetype (`staff` for the crew) holds by bounded contact. Default: none. */
+  enforce?: (kind: string, worker: string) => boolean;
+}
+
+interface Pair {
+  worker: string;
+  prop: string;
+  hand: GraspHand;
+  handles: readonly number[];
+  enforced: boolean;
+  held: boolean;
+}
+
+/**
+ * Grasp contact for the meal service: which solids of which hand may meet which solids of a prop, and how deep.
+ *
+ * An enforced grasp replaces the old exemption of every hand link against the whole prop:
+ * - the active hand's fingers and palm pad may press a measured handle by up to the give;
+ * - every other solid of the worker collides with every solid of the prop, the handle's brackets and the vessel body
+ *   included, whether the prop is placed (pickup and release) or carried;
+ * - a carried prop is swept against its own carrier.
+ *
+ * A grasp that is not enforced keeps the old exemption. Either way `observe` measures every overlap between the
+ * worker and the prop at the accepted poses, so nothing it allows is hidden.
+ */
+export class GraspContacts {
+  private readonly handles = new Map<string, number[]>();
+  private readonly rules = new Map<string, Array<() => void>>();
+  private readonly sweeps = new Map<string, () => void>();
+  private pairs: Pair[] = [];
+  readonly audit = new Map<string, GraspPairAudit>();
+  last: GraspOverlap[] = [];
+  readonly give: number;
+
+  constructor(private readonly world: SpatialContactWorld, private readonly options: GraspOptions = {}) {
+    this.give = options.give_m ?? PAD_GIVE_M;
+    if (!(this.give > 0)) throw new Error("grasp give must be a length > 0");
+  }
+
+  /**
+   * Measure a registered prop's handle: the solids, in its vessel frame, that hold one of its grip anchors. A prop
+   * without anchors (or whose anchors lie in no solid) has no handle, and no grasp of it can be enforced.
+   */
+  measure(prop: string, mesh: Object3D): number[] {
+    mesh.updateWorldMatrix(true, true);
+    const inv = new Matrix4().copy(mesh.matrixWorld).invert(), at = new Vector3(), found = new Set<number>();
+    for (const name of GRIP_ANCHORS) {
+      const anchor = mesh.getObjectByName(name);
+      if (!anchor) continue;
+      anchor.getWorldPosition(at).applyMatrix4(inv);
+      for (const s of this.world.solidsNear(prop, kitchenFromThree(at.x, at.y, at.z), 0)) found.add(s.shape);
+    }
+    const shapes = [...found].sort((a, b) => a - b);
+    this.handles.set(prop, shapes);
+    return shapes;
+  }
+
+  handleOf(prop: string): readonly number[] {
+    return this.handles.get(prop) ?? [];
+  }
+
+  /** The hand a worker holds with now: its active side's fingers and palm pad (or its jaw pads, or both hands). */
+  hand(worker: string, fleet: GraspFleet): GraspHand {
+    const vis = fleet.visuals.get(worker);
+    if (!vis) {
+      return {
+        kind: "staff",
+        selectors: [{ agent: worker, link: "hand_R" }, { agent: worker, link: "hand_L" }],
+        legacy: ["hand_L", "hand_R"],
+      };
+    }
+    const kind = vis.archetypeId;
+    const links = new Map(vis.posed.map(({ link }) => [link.name, link]));
+    const legacy = [...links.keys()].filter((name) => LEGACY_HAND.test(name));
+    const pad = (link: Link | undefined, material: string): PairSelector[] => {
+      if (!link) return [];
+      const shape = bodyLinkShapeIndices(link, (p) => p.m === material);
+      return shape.length ? [{ agent: worker, link: link.name, shape }] : [];
+    };
+    if (kind === "quad-arm") {
+      return {
+        kind,
+        selectors: [QUAD_ARM.fixedPad, QUAD_ARM.movingPad].filter((n) => links.has(n)).map((link) => ({ agent: worker, link })),
+        legacy,
+      };
+    }
+    // work_grip orders the hands right, then left.
+    const side = fleet.saveWorkGrip(worker)?.hand === 1 ? "left" : "right";
+    if (kind === "g1") return { kind, side, selectors: pad(links.get(side + ".hand"), "rubber"), legacy };
+    if (kind === "optimus") {
+      const digits = [...links.values()].filter((l) => l.name.startsWith(side + ".hand."))
+        .map((l): PairSelector => ({ agent: worker, link: l.name }));
+      return { kind, side, selectors: [...digits, ...pad(links.get(side + ".wrist.yaw"), "knit")], legacy };
+    }
+    return { kind, selectors: [], legacy };
+  }
+
+  /**
+   * Set this tick's grasp rules from the workers' intended props and the props' holders. Call once a tick after every
+   * prop is registered and measured, before the contact step.
+   */
+  update(intent: ReadonlyMap<string, string>, holders: ReadonlyMap<string, string | null>, fleet: GraspFleet) {
+    const wanted = new Map<string, { worker: string; prop: string }>();
+    for (const [worker, prop] of intent) wanted.set(worker + "\u0000" + prop, { worker, prop });
+    for (const [prop, holder] of holders) if (holder) wanted.set(holder + "\u0000" + prop, { worker: holder, prop });
+    const keep = new Set<string>(), sweep = new Set<string>();
+    this.pairs = [];
+    for (const { worker, prop } of wanted.values()) {
+      if (!this.world.hasAgent(prop)) continue;
+      const hand = this.hand(worker, fleet), handles = this.handleOf(prop);
+      const enforced = Boolean(this.options.enforce?.(hand.kind, worker)) && handles.length > 0 &&
+        hand.selectors.length > 0;
+      const held = holders.get(prop) === worker;
+      this.pairs.push({ worker, prop, hand, handles, enforced, held });
+      if (enforced) {
+        const key = ["give", worker, prop, hand.side ?? "", handles.join(",")].join("|");
+        keep.add(key);
+        if (!this.rules.has(key)) {
+          this.rules.set(
+            key,
+            hand.selectors.map((s) =>
+              this.world.allowCompliantContact(s, { agent: prop, shape: handles }, this.give)
+            ),
+          );
+        }
+        if (held) sweep.add(worker);
+      } else {
+        for (const link of hand.legacy) {
+          const key = ["exempt", worker, prop, link].join("|");
+          keep.add(key);
+          if (!this.rules.has(key)) this.rules.set(key, [this.world.allowContact({ agent: worker, link }, { agent: prop })]);
+        }
+      }
+    }
+    for (const [key, clear] of this.rules) {
+      if (keep.has(key)) continue;
+      for (const c of clear) c();
+      this.rules.delete(key);
+    }
+    for (const worker of sweep) if (!this.sweeps.has(worker)) this.sweeps.set(worker, this.world.sweepCarried(worker));
+    for (const [worker, stop] of this.sweeps) {
+      if (sweep.has(worker)) continue;
+      stop();
+      this.sweeps.delete(worker);
+    }
+  }
+
+  /** Every overlap between each grasping worker and its prop at the accepted poses, classified. Call after the step. */
+  observe(): GraspOverlap[] {
+    const out: GraspOverlap[] = [];
+    for (const p of this.pairs) {
+      if (!this.world.hasAgent(p.worker) || !this.world.hasAgent(p.prop)) continue;
+      const key = p.worker + "\u0000" + p.prop;
+      let audit = this.audit.get(key);
+      if (!audit) {
+        audit = {
+          worker: p.worker,
+          prop: p.prop,
+          enforced: p.enforced,
+          ticks: 0,
+          overlapTicks: { "pad-on-handle": 0, "past-give": 0, forbidden: 0 },
+          deepest: { "pad-on-handle": 0, "past-give": 0, forbidden: 0 },
+          worst: {},
+        };
+        this.audit.set(key, audit);
+      }
+      audit.enforced = p.enforced;
+      audit.ticks++;
+      const seen = new Set<GraspClass>();
+      for (const contact of this.world.gapsBetween({ agent: p.worker }, { agent: p.prop }, 0)) {
+        if (!(contact.gap_m < -OVERLAP_M)) continue;
+        const byHand = p.hand.selectors.some((s) => covers(s, contact.a));
+        const onHandle = contact.b.shape !== undefined && p.handles.includes(contact.b.shape);
+        const kind: GraspClass = !byHand || !onHandle
+          ? "forbidden"
+          : contact.gap_m >= -this.give - OVERLAP_M
+          ? "pad-on-handle"
+          : "past-give";
+        const o: GraspOverlap = { worker: p.worker, prop: p.prop, held: p.held, enforced: p.enforced, kind, contact };
+        out.push(o);
+        seen.add(kind);
+        if (contact.gap_m < audit.deepest[kind]) {
+          audit.deepest[kind] = contact.gap_m;
+          audit.worst[kind] = o;
+        }
+      }
+      for (const kind of seen) audit.overlapTicks[kind]++;
+    }
+    this.last = out;
+    return out;
+  }
+
+  /** Grasps whose overlaps went past the give or outside the hand and handle: what a bounded grasp would refuse. */
+  faults(): GraspPairAudit[] {
+    return [...this.audit.values()].filter((a) => a.deepest["past-give"] < 0 || a.deepest.forbidden < 0);
+  }
+
+  reset() {
+    for (const clear of this.rules.values()) for (const c of clear) c();
+    for (const stop of this.sweeps.values()) stop();
+    this.rules.clear();
+    this.sweeps.clear();
+    this.pairs = [];
+    this.audit.clear();
+    this.last = [];
+  }
+}
+
+function covers(sel: PairSelector, side: ContactSide): boolean {
+  return sel.agent === side.agent && (sel.link === undefined || sel.link === side.link) &&
+    (sel.shape === undefined || side.shape !== undefined &&
+        (typeof sel.shape === "number" ? sel.shape === side.shape : sel.shape.includes(side.shape)));
+}

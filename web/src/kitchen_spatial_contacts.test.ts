@@ -973,6 +973,54 @@ test('a carried pan collides with its own carrier except where it is held, when 
   expect(on.turning.contacts).toEqual([]);
 });
 
+test('sweepCarried sweeps one carrier against its own load, counted per caller, and gapsBetween measures without stepping', () => {
+  const world = new SpatialContactWorld({skin_m: 0.0015, slideIterations: 0});
+  const torso: SolidShape = {kind: 'box', c: [0, 0, 1.0], half: [0.15, 0.2, 0.3]};
+  const panShapes: SolidShape[] = [{kind: 'box', c: [0.2, 0, 0.05], half: [0.16, 0.12, 0.05]}];
+  const base = (y: number) => planarPose(0, y, 0);
+  for (const [id, y] of [['near', 0], ['far', 5]] as const) {
+    world.registerAgent({id, kind: 'robot', planar: false, links: [{id: 'torso', shapes: [torso]}]});
+    world.setAgentPose(id, base(y), {torso: base(y)});
+  }
+  const panAt = (x: number, y: number): RigidPose => ({p: [x, y, 1.0], q: [0, 0, 0, 1]});
+  // Each carrier swings its pan back into its own torso's front face (x = 0.15).
+  const swing = () => world.resolve((['near', 'far'] as const).map((id) => {
+    const y = id === 'near' ? 0 : 5;
+    world.setAgentPose(id, base(y), {torso: base(y)});
+    return {id, root: {from: base(y), to: base(y)}, links: {torso: {from: base(y), to: base(y)}},
+      carried: {[id + '-pan']: {from: panAt(0.5, y), to: panAt(0, y), shapes: panShapes}}};
+  }));
+  expect(swing().agents.get('near')!.fraction).toBe(1);
+  const stopA = world.sweepCarried('near'), stopB = world.sweepCarried('near');
+  expect(world.sweepsCarried('near')).toBe(true);
+  expect(world.sweepsCarried('far')).toBe(false);
+  const swept = swing();
+  expect(swept.agents.get('near')!.fraction).toBeLessThan(1);
+  expect(swept.agents.get('near')!.contacts[0]).toMatchObject({a: {agent: 'near-pan'}, b: {agent: 'near', link: 'torso'}});
+  expect(swept.agents.get('near')!.carried['near-pan']!.p[0]).toBeGreaterThan(0.15 + 0.16 - 0.2 + 0.0015 - 1e-9);
+  expect(swept.agents.get('far')!.fraction).toBe(1);
+  // Two callers asked; it stays on until both stop.
+  stopA();
+  stopA();
+  expect(world.sweepsCarried('near')).toBe(true);
+  stopB();
+  expect(world.sweepsCarried('near')).toBe(false);
+  expect(swing().agents.get('near')!.fraction).toBe(1);
+
+  // gapsBetween: committed poses only, the first selector's solid on side a, and only pairs within the distance.
+  world.setAgentPose('near', base(0), {torso: base(0)});
+  world.setAgentPose('far', planarPose(0.35, 0, 0), {torso: planarPose(0.35, 0, 0)});
+  const gaps = world.gapsBetween({agent: 'near'}, {agent: 'far'}, 0.1);
+  expect(gaps.length).toBe(1);
+  expect(gaps[0]).toMatchObject({a: {agent: 'near', link: 'torso'}, b: {agent: 'far', link: 'torso'}});
+  expect(gaps[0]!.gap_m).toBeCloseTo(0.05, 9);
+  expect(gaps[0]!.normal[0]).toBeCloseTo(-1, 9);
+  expect(world.gapsBetween({agent: 'far'}, {agent: 'near'}, 0.1)[0]!.a.agent).toBe('far');
+  expect(world.gapsBetween({agent: 'near'}, {agent: 'far'}, 0.049)).toEqual([]);
+  expect(() => world.gapsBetween({agent: 'near'}, {agent: 'far'}, -1)).toThrow();
+  expect(() => world.gapsBetween({agent: 'near'}, {agent: 'far'}, NaN)).toThrow();
+});
+
 /* ---------- Single-solid exemptions and hinge mounts ---------- */
 
 test('shape selectors exempt one solid of a fixture or a link, and contacts report the indices', () => {

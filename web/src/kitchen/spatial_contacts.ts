@@ -1035,6 +1035,8 @@ export class SpatialContactWorld {
   readonly slideIterations: number;
   readonly cell: number;
   readonly carrierContact: boolean;
+  /** Carriers whose loads are swept against them by `sweepCarried`, with how many callers asked. */
+  private readonly sweptCarriers = new Map<string, number>();
   private readonly statics: StaticSolid[] = [];
   private readonly grid = new Map<number, number[]>();
   private readonly fixtures = new Map<string, number[]>();
@@ -1372,12 +1374,53 @@ export class SpatialContactWorld {
   }
 
   /**
+   * Every pair of solids, one named by each selector, whose exact gap at the committed poses is at most `within_m`
+   * (negative: overlapping by that depth), as contacts from `a`'s side, toi 1. Placed vessels and fixtures count where
+   * they lie, a carried load where its carrier last put it, and a load against its own carrier too. Solids of one agent
+   * are never paired with each other. This measures a grasp: which solids of a hand touch which of a vessel, and how
+   * deep.
+   */
+  gapsBetween(a: PairSelector, b: PairSelector, within_m: number): ContactPoint[] {
+    if (!(Number.isFinite(within_m) && within_m >= 0)) throw new Error('spatial_contacts: gapsBetween needs a distance >= 0');
+    return this.pairsWithin([[a, b]], within_m, true).map(({x, y, g}) => this.touchContact(x, y, g, false));
+  }
+
+  /** A pair found at the committed poses, as a contact from x's side. */
+  private touchContact(x: ShapeRec, y: ShapeRec, g: GapResult, compliant: boolean): ContactPoint {
+    const side = (rec: ShapeRec): ContactSide => {
+      if ((rec as StaticSolid).aabb && rec.fixture !== undefined) {
+        const b: ContactSide = {fixture: rec.fixture, shape: rec.index};
+        if (rec.node !== undefined) b.node = rec.node;
+        if (rec.mount !== undefined) b.mount = rec.mount;
+        return b;
+      }
+      return {agent: rec.agent, link: rec.link, shape: rec.index};
+    };
+    return {
+      a: side(x), b: side(y), toi: 1, pass: 0,
+      point: [(g.pa[0] + g.pb[0]) / 2, (g.pa[1] + g.pb[1]) / 2, (g.pa[2] + g.pb[2]) / 2],
+      normal: [...g.n], gap_m: g.gap, ...(compliant ? {compliant: true} : {}),
+    };
+  }
+
+  /**
    * The compliant pairs touching at the committed poses, gap at most the skin. Each rule's solids are found by its
    * selectors, so a pad on the handle of a carried load counts as well as one on a placed vessel.
    */
   private compliantTouches(): Array<{x: ShapeRec; y: ShapeRec; yStatic: boolean; g: GapResult}> {
+    if (!this.compliance.length) return [];
+    return this.pairsWithin(this.compliance.map(({a, b}) => [a, b] as const), this.skin, false);
+  }
+
+  /**
+   * Pairs of solids named by each selector pair, at most `within` apart at the committed poses. Unordered pairs are
+   * found from both sides once; `ordered` keeps x on the first selector's side.
+   */
+  private pairsWithin(
+    rules: ReadonlyArray<readonly [PairSelector, PairSelector]>, within: number, ordered: boolean,
+  ): Array<{x: ShapeRec; y: ShapeRec; yStatic: boolean; g: GapResult}> {
     const out: Array<{x: ShapeRec; y: ShapeRec; yStatic: boolean; g: GapResult}> = [];
-    if (!this.compliance.length) return out;
+    const margin = Math.max(within, this.skin);
     type Held = {rec: ShapeRec; pose: RigidPose | null; owner: string; isStatic: boolean; box: Float64Array};
     const solidsOf = (sel: PairSelector): Held[] => {
       const found: Held[] = [];
@@ -1390,7 +1433,7 @@ export class SpatialContactWorld {
           for (const rec of recs) {
             if (!selects(sel, rec)) continue;
             const box = new Float64Array(6);
-            solidAabb(rec.cv, pose, box, this.skin);
+            solidAabb(rec.cv, pose, box, margin);
             found.push({rec, pose, owner: id, isStatic: false, box});
           }
         }
@@ -1405,20 +1448,22 @@ export class SpatialContactWorld {
       return found;
     };
     const pairSeen = new Map<ShapeRec, Set<ShapeRec>>();
-    for (const {a, b} of this.compliance) {
+    for (const [a, b] of rules) {
       const left = solidsOf(a), right = solidsOf(b);
-      for (const [xs, ys] of [[left, right], [right, left]] as const) {
+      const orders: ReadonlyArray<readonly [Held[], Held[]]> = ordered ? [[left, right]] : [[left, right], [right, left]];
+      for (const [xs, ys] of orders) {
         for (const x of xs) {
-          if (x.isStatic) continue;
+          // Unordered, a moving solid leads; ordered, x keeps its side and only fixture pairs are left out.
+          if (x.isStatic && !ordered) continue;
           for (const y of ys) {
-            if (x.owner === y.owner || !overlaps(x.box, y.box)) continue;
+            if ((x.isStatic && y.isStatic) || x.owner === y.owner || !overlaps(x.box, y.box)) continue;
             const done = pairSeen.get(x.rec) ?? new Set<ShapeRec>();
             if (done.has(y.rec) || pairSeen.get(y.rec)?.has(x.rec)) continue;
             done.add(y.rec);
             pairSeen.set(x.rec, done);
             const g: GapResult = {gap: 0, coresOverlap: false, n: [0, 0, 1], pa: [0, 0, 0], pb: [0, 0, 0]};
             gapBetween(this.gjk, x.rec.cv, x.pose, y.rec.cv, y.pose, g);
-            if (g.gap <= this.skin) out.push({x: x.rec, y: y.rec, yStatic: y.isStatic, g});
+            if (g.gap <= within) out.push({x: x.rec, y: y.rec, yStatic: y.isStatic, g});
           }
         }
       }
@@ -1686,20 +1731,7 @@ export class SpatialContactWorld {
       return this.agents.get(rec.agent)?.carrier ?? rec.agent;
     };
     for (const {x, y, yStatic, g} of this.compliantTouches()) {
-      const side = (rec: ShapeRec): ContactSide => {
-        if ((rec as StaticSolid).aabb && rec.fixture !== undefined) {
-          const b: ContactSide = {fixture: rec.fixture, shape: rec.index};
-          if (rec.node !== undefined) b.node = rec.node;
-          if (rec.mount !== undefined) b.mount = rec.mount;
-          return b;
-        }
-        return {agent: rec.agent, link: rec.link, shape: rec.index};
-      };
-      const c: ContactPoint = {
-        a: side(x), b: side(y), toi: 1, pass: 0,
-        point: [(g.pa[0] + g.pb[0]) / 2, (g.pa[1] + g.pb[1]) / 2, (g.pa[2] + g.pb[2]) / 2],
-        normal: [...g.n], gap_m: g.gap, compliant: true,
-      };
+      const c = this.touchContact(x, y, g, true);
       const ox = ownerOf(x), oy = yStatic ? undefined : ownerOf(y);
       if (ox !== undefined) out.get(ox)?.touches.push(c);
       if (oy !== undefined && oy !== ox) out.get(oy)?.touches.push(flipContact(c));
@@ -1718,9 +1750,31 @@ export class SpatialContactWorld {
   }
 
   /**
-   * Pairs between a carried vessel and its own carrier's link, when carrierContact is on. They are swept within the
-   * group like fixture pairs: a contact stops the whole group. A link that holds the vessel still over the step (the
-   * same relative pose at both ends) cannot meet it anew and is left out.
+   * Sweep the loads `carrier` carries against its own solids, as `carrierContact` does for every carrier, under the
+   * same exemptions and compliant pairs. Returns a function that stops it.
+   */
+  sweepCarried(carrier: string): () => void {
+    const n = (this.sweptCarriers.get(carrier) ?? 0) + 1;
+    this.sweptCarriers.set(carrier, n);
+    let done = false;
+    return () => {
+      if (done) return;
+      done = true;
+      const left = (this.sweptCarriers.get(carrier) ?? 1) - 1;
+      if (left > 0) this.sweptCarriers.set(carrier, left);
+      else this.sweptCarriers.delete(carrier);
+    };
+  }
+
+  /** Whether loads carried by `carrier` are swept against it (`carrierContact`, or `sweepCarried`). */
+  sweepsCarried(carrier: string): boolean {
+    return this.carrierContact || this.sweptCarriers.has(carrier);
+  }
+
+  /**
+   * Pairs between a carried vessel and its own carrier's link, when its carrier is swept (`sweepsCarried`). They are
+   * swept within the group like fixture pairs: a contact stops the whole group. A link that holds the vessel still over
+   * the step (the same relative pose at both ends) cannot meet it anew and is left out.
    */
   private carrierPairs(bodies: Body[], groups: Group[], i: number, j: number, out: ShapePair[][]) {
     const P = bodies[i]!, Q = bodies[j]!;
@@ -1730,6 +1784,7 @@ export class SpatialContactWorld {
     if (this.agents.get(P.agentId)?.carrier === Q.agentId) [vi, li] = [i, j];
     else if (this.agents.get(Q.agentId)?.carrier === P.agentId) [vi, li] = [j, i];
     else return;
+    if (!this.sweepsCarried(bodies[li]!.agentId)) return;
     const V = bodies[vi]!, L = bodies[li]!;
     if (!overlaps(V.aabb, L.aabb)) return;
     const r0 = composePose(invertPose(V.from), L.from), r1 = composePose(invertPose(V.to), L.to);
@@ -1849,7 +1904,7 @@ export class SpatialContactWorld {
         const B = bodies[bj]!;
         if (B.aabb[0]! > A.aabb[3]!) break;
         if (A.group === B.group) {
-          if (this.carrierContact) this.carrierPairs(bodies, groups, bi, bj, staticPairs);
+          if (this.carrierContact || this.sweptCarriers.size) this.carrierPairs(bodies, groups, bi, bj, staticPairs);
           continue;
         }
         const ga = groups[A.group]!, gb = groups[B.group]!;

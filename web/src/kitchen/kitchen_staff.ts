@@ -1,0 +1,1795 @@
+/**
+ * Kitchen staff: FrankenSim's anthropometric chef rigs walking, carrying and prepping in the /kitchen scene.
+ *
+ * Source. The rigs are frankensim `assets/kitchens/staff/` exactly: `chef_rig_p05/p50/p95.glb` and
+ * `staff_rig_manifest.json` (schema `fs.kitchen.staff_rig.v1`, copied byte for byte into
+ * `web/static/kitchen/staff/`). Locomotion, gait, arm and leg IK, torso reach, centre-of-mass balance, carry
+ * and knife-guard rules are ported from frankensim `crates/fs-mbd/src/kitchen_human/ik.rs`
+ * (`solve_whole_body_pose`, `update_bipedal_gait`, `solve_arm_2link_ik`) and `kitchen_human.rs`
+ * (`WalkTo` / `HeavyDualHandCarry` stepping: 0.025 m stop radius, 0.05 m arrival radius, 4 rad/s walking turn,
+ * 3 rad/s arrival turn, carry speed `max(0.78 v, 0.45)`). Collision capsules are the manifest's 15 per rig,
+ * with upstream `build_body_capsules_world` ids and radii, posed by the same bones that skin the mesh.
+ *
+ * Upstream's solver returns joint positions that are not one rigid skeleton, which a skinned mesh needs. Where
+ * that matters this port departs from upstream, and says so here:
+ *  1. Swing feet travel continuously from lift-off to touchdown. A foot touches down 0.6 step ahead of the root
+ *     along the direction of travel and lifts 0.4 step behind it, which keeps hip extension inside the manifest's
+ *     -15 degree limit (upstream plants 0.14 step ahead, which leaves the stance foot 0.36 m behind and makes the
+ *     next swing foot jump back by about 0.3 m).
+ *  2. The pelvis lowers just enough that both feet stay within 0.995 of leg length (upstream keeps hip height and
+ *     clamps the leg, so its ankles leave their anchors late in stance).
+ *  3. Free arms hang relaxed (elbow bent 25 degrees), swing opposite to the legs and hang symmetrically when
+ *     standing. Upstream holds free hands 0.14 m above knuckle height, which bends the elbows to about 90 degrees and
+ *     drives the shoulder to its -45 degree flexion limit; it swings the arm on the same side as the swinging leg;
+ *     and it holds the right hand 0.12 m further forward than the left when standing.
+ *  2b. A planted foot pivots on its ball (heel rise) or heel (toe rise) once the ankle reaches the end of its
+ *     range, and a swinging foot pitches into range, so measured ankle angles stay inside the manifest's limits.
+ *  4. The chest turns towards the hands' side (upstream's shoulder placement turns it away, opposite to the sign
+ *     its neck yaw uses).
+ *  5. Settling steps, not a snap, bring the feet back under the body after arriving or turning on the spot.
+ *  6. Speed changes at up to 1.5 m/s^2, braking to stop at the goal (upstream starts and stops at full speed, which
+ *     makes the first step from standing last 0.16 s).
+ *  7. Hands land on their targets: fs-mbd's arm solver chooses the elbow direction, and an exact two-bone solve
+ *     then places the grip on the target when it is in reach (upstream's four damped iterations leave carry grips
+ *     3.5 to 4.6 cm short).
+ *  8. The torso hinges further forward when a task target is out of the arms' reach from the upright shoulders
+ *     (upstream flexes only by the forward distance, so a tall cook at a low board stays out of reach). Targets
+ *     still out of reach are approached with a soft limit, so the elbow never snaps straight.
+ * Bone lengths are the GLB's; every reported joint angle, foot skate, gaze error and blade clearance is measured
+ * from the posed bones, not copied from the commanded value.
+ *
+ * Frame. Kitchen x/y on the floor, z up, metres; yaw 0 faces +x. This is the rig's Blender frame and the frame of
+ * `RobotPacket`. A three.js point is `(x, z, -y)`, which is the manifest's `blender_to_gltf_matrix`.
+ */
+
+export type Vec3 = [number, number, number];
+/** Quaternion in three.js order: x, y, z, w. */
+export type Quat = [number, number, number, number];
+
+export const STAFF_MANIFEST_SCHEMA_ID = 'fs.kitchen.staff_rig.v1';
+export const STAFF_PRESETS = ['p05', 'p50', 'p95'] as const;
+export type StaffPreset = (typeof STAFF_PRESETS)[number];
+export type StaffActivity = 'walk' | 'carry' | 'prep';
+export type StaffPart = 'torso' | 'head' | 'arm' | 'hand' | 'leg' | 'foot';
+export type StaffPhase = 'walking' | 'turning' | 'settling' | 'standing' | 'holding' | 'working';
+export type StanceFoot = 'both' | 'left' | 'right';
+
+/** fs-mbd kitchen_human constants. */
+export const FOOT_SWING_CLEARANCE_M = 0.065;
+export const MAX_FOOT_SKATE_M = 0.005;
+export const MAX_STANCE_FOOT_Z_ERR_M = 0.001;
+export const MIN_CLAW_BLADE_OFFSET_M = 0.025;
+export const HEAVY_DUAL_HAND_THRESHOLD_KG = 5.0;
+export const MAX_JOINT_OMEGA_RAD_S = 8.0;
+/** fs-mbd `kitchen_human_motion` scenarios walk staff at 0.95 to 1.1 m/s. */
+export const DEFAULT_MAX_WALK_SPEED_M_S = 1.05;
+const WALK_TURN_RATE_RAD_S = 4.0;
+const ARRIVE_TURN_RATE_RAD_S = 3.0;
+const STOP_RADIUS_M = 0.025;
+const ARRIVE_RADIUS_M = 0.05;
+/** Body masses from fs-mbd `AnthropometricPreset::profile`; the manifest carries none. */
+const BODY_MASS_KG: Record<StaffPreset, number> = {p05: 52.0, p50: 74.0, p95: 96.0};
+
+const SETTLE_SPEED_M_S = 0.6;
+const SETTLE_CLEARANCE_M = 0.035;
+const SETTLE_TOLERANCE_M = 0.06;
+const SETTLE_YAW_TOLERANCE_RAD = 0.35;
+const LEG_REACH_FRACTION = 0.995;
+const HAND_TARGET_SPEED_M_S = 2.5;
+const TORSO_RATE_RAD_S = 1.5;
+const NECK_RATE_RAD_S = 4.0;
+const PELVIS_SHIFT_RATE_M_S = 0.5;
+const STRIDE_LEAD_RATE_M_S = 2.0;
+/** Touchdown lead as a fraction of the step (correction 1). */
+const TOUCHDOWN_LEAD_STEPS = 0.6;
+const CHOP_HZ = 2.2;
+const RELAXED_ELBOW_DEG = 25;
+const WALK_ACCEL_M_S2 = 1.5;
+/** A hand moving between a free hang and a task grip takes this long, starting and ending at rest [s]. */
+const HAND_TRANSITION_S = 0.6;
+/** Arm reach the torso hinge aims a task target inside, and where the soft reach limit starts (fractions). */
+const ARM_TASK_REACH = 0.94;
+const ARM_SOFT_FRACTION = 0.04;
+/** Fraction of a swing over which a toe bent at lift-off straightens. */
+const TOE_RELAX_SWING = 0.5;
+const MAX_HEEL_RISE_RAD = 30 * (Math.PI / 180);
+const MAX_TOE_RISE_RAD = 15 * (Math.PI / 180);
+/** A swinging foot, free of the floor, pitches no faster than this [rad/s]. */
+const SWING_FOOT_PITCH_RATE_RAD_S = 6;
+const CHOP_LIFT_M = 0.03;
+
+// ---------------------------------------------------------------------------------------------------------------
+// Manifest
+
+export interface StaffManifestBone {
+  name: string;
+  parent: string | null;
+  head_blender_m: Vec3;
+  tail_blender_m: Vec3;
+  length_m: number;
+  use_deform: boolean;
+}
+export interface StaffManifestCapsule {
+  bone_name: string;
+  capsule_id: string;
+  p0_m: Vec3;
+  p1_m: Vec3;
+  radius_m: number;
+}
+export interface StaffManifestRig {
+  preset_key: StaffPreset;
+  label: string;
+  anthropometric_id: string;
+  anthropometrics_si: Record<string, number>;
+  bones: StaffManifestBone[];
+  collision_capsules: StaffManifestCapsule[];
+  joint_rom_deg: Record<string, [number, number]>;
+  glb_filename: string;
+  glb_sha256_hex: string;
+  glb_bytes: number;
+}
+export interface StaffRigManifest {
+  schema_id: string;
+  schema_version: number;
+  required_bone_names: string[];
+  rigs: Record<StaffPreset, StaffManifestRig>;
+}
+
+const ANTHRO_KEYS = [
+  'standing_height_m', 'eye_height_m', 'shoulder_height_m', 'elbow_height_m', 'knuckle_height_m', 'hip_height_m',
+  'knee_height_m', 'ankle_height_m', 'shoulder_breadth_m', 'chest_depth_m', 'upper_arm_m', 'forearm_m',
+  'hand_length_m', 'shoe_length_m', 'shoe_width_m', 'torso_capsule_radius_m',
+] as const;
+const ROM_KEYS = [
+  'neck_pitch', 'neck_yaw', 'shoulder_flex', 'shoulder_abd', 'elbow_flex', 'wrist_flex', 'torso_flex', 'torso_yaw',
+  'hip_flex', 'knee_flex', 'ankle_pitch',
+] as const;
+type RomKey = (typeof ROM_KEYS)[number];
+export type JointRom = Record<RomKey, [number, number]>;
+/** The capsule ids upstream `build_body_capsules_world` emits, in its order. */
+export const STAFF_CAPSULE_IDS = [
+  'torso_lower', 'torso_upper', 'head_neck', 'upper_arm_L', 'upper_arm_R', 'forearm_L', 'forearm_R', 'hand_L',
+  'hand_R', 'thigh_L', 'thigh_R', 'shin_L', 'shin_R', 'foot_L', 'foot_R',
+] as const;
+const SOCKET_NAMES = ['gaze_target', 'carry_chest', 'grip_L', 'grip_R', 'claw_grip_L', 'pinch_grip_R'] as const;
+export type StaffSocket = (typeof SOCKET_NAMES)[number];
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+const isFiniteNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+const isVec3 = (v: unknown): v is Vec3 => Array.isArray(v) && v.length === 3 && v.every(isFiniteNumber);
+
+/** Validate the FrankenSim staff manifest; throws with the first problem found. */
+export function parseStaffManifest(json: unknown): StaffRigManifest {
+  const fail = (why: string): never => {
+    throw new Error(`staff_rig_manifest: ${why}`);
+  };
+  if (!isRecord(json)) return fail('not an object');
+  if (json.schema_id !== STAFF_MANIFEST_SCHEMA_ID) fail(`schema_id ${String(json.schema_id)} is not ${STAFF_MANIFEST_SCHEMA_ID}`);
+  if (json.schema_version !== 1) fail(`schema_version ${String(json.schema_version)} is not 1`);
+  const required = json.required_bone_names;
+  if (!Array.isArray(required) || !required.every(n => typeof n === 'string')) return fail('required_bone_names missing');
+  if (!isRecord(json.rigs)) return fail('rigs missing');
+  for (const preset of STAFF_PRESETS) {
+    const rig = json.rigs[preset];
+    if (!isRecord(rig)) return fail(`rig ${preset} missing`);
+    if (rig.preset_key !== preset) fail(`rig ${preset} has preset_key ${String(rig.preset_key)}`);
+    const anthro = rig.anthropometrics_si;
+    if (!isRecord(anthro)) return fail(`${preset}: anthropometrics_si missing`);
+    for (const key of ANTHRO_KEYS) if (!isFiniteNumber(anthro[key]) || anthro[key] <= 0) fail(`${preset}: ${key} invalid`);
+    const rom = rig.joint_rom_deg;
+    if (!isRecord(rom)) return fail(`${preset}: joint_rom_deg missing`);
+    for (const key of ROM_KEYS) {
+      const r = rom[key];
+      const [lo, hi] = Array.isArray(r) ? (r as unknown[]) : [];
+      if (!Array.isArray(r) || r.length !== 2 || !isFiniteNumber(lo) || !isFiniteNumber(hi) || lo > hi) fail(`${preset}: rom ${key} invalid`);
+    }
+    const bones = rig.bones;
+    if (!Array.isArray(bones)) return fail(`${preset}: bones missing`);
+    const seen = new Set<string>();
+    for (const b of bones) {
+      if (!isRecord(b) || typeof b.name !== 'string') return fail(`${preset}: malformed bone`);
+      if (!isVec3(b.head_blender_m) || !isVec3(b.tail_blender_m) || !isFiniteNumber(b.length_m)) fail(`${preset}: bone ${b.name} geometry`);
+      if (b.parent !== null && (typeof b.parent !== 'string' || !seen.has(b.parent))) fail(`${preset}: bone ${b.name} parent ${String(b.parent)} not listed before it`);
+      const len = Math.hypot(...sub(b.tail_blender_m as Vec3, b.head_blender_m as Vec3));
+      if (Math.abs(len - (b.length_m as number)) > 1e-4) fail(`${preset}: bone ${b.name} length ${len} vs ${String(b.length_m)}`);
+      seen.add(b.name);
+    }
+    for (const name of required as string[]) if (!seen.has(name)) fail(`${preset}: required bone ${name} missing`);
+    const caps = rig.collision_capsules;
+    if (!Array.isArray(caps)) return fail(`${preset}: collision_capsules missing`);
+    const ids = caps.map(c => (isRecord(c) ? c.capsule_id : undefined));
+    if (ids.join() !== STAFF_CAPSULE_IDS.join()) fail(`${preset}: capsule ids ${ids.join()} differ from fs-mbd's fifteen`);
+    for (const c of caps as Record<string, unknown>[]) {
+      if (typeof c.bone_name !== 'string' || !seen.has(c.bone_name)) fail(`${preset}: capsule ${String(c.capsule_id)} bone`);
+      if (!isVec3(c.p0_m) || !isVec3(c.p1_m) || !isFiniteNumber(c.radius_m) || c.radius_m <= 0) fail(`${preset}: capsule ${String(c.capsule_id)} geometry`);
+    }
+    if (typeof rig.glb_filename !== 'string' || typeof rig.glb_sha256_hex !== 'string' || !/^[0-9a-f]{64}$/.test(rig.glb_sha256_hex)) fail(`${preset}: glb identity`);
+    if (!isFiniteNumber(rig.glb_bytes)) fail(`${preset}: glb_bytes`);
+  }
+  return json as unknown as StaffRigManifest;
+}
+
+/** SHA-256 of a GLB against the manifest; throws on mismatch. Uses WebCrypto (browser and Bun). */
+export async function verifyStaffGlb(manifest: StaffRigManifest, preset: StaffPreset, bytes: ArrayBuffer): Promise<void> {
+  const rig = manifest.rigs[preset];
+  if (bytes.byteLength !== rig.glb_bytes) throw new Error(`${rig.glb_filename}: ${bytes.byteLength} bytes, manifest says ${rig.glb_bytes}`);
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  const hex = Array.from(digest, b => b.toString(16).padStart(2, '0')).join('');
+  if (hex !== rig.glb_sha256_hex) throw new Error(`${rig.glb_filename}: sha256 ${hex} is not the manifest's ${rig.glb_sha256_hex}`);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Vector and quaternion helpers
+
+const add = (a: Vec3, b: Vec3): Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const scale = (a: Vec3, s: number): Vec3 => [a[0] * s, a[1] * s, a[2] * s];
+const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const norm = (a: Vec3) => Math.hypot(a[0], a[1], a[2]);
+const dist = (a: Vec3, b: Vec3) => norm(sub(a, b));
+const unit = (a: Vec3): Vec3 => {
+  const n = norm(a);
+  return n > 1e-12 ? scale(a, 1 / n) : [0, 0, 0];
+};
+const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
+const DEG = 180 / Math.PI;
+const RAD = Math.PI / 180;
+const wrapAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+const angleDelta = (from: number, to: number) => wrapAngle(to - from);
+const approach = (cur: number, target: number, maxStep: number) => cur + clamp(target - cur, -maxStep, maxStep);
+const approachVec = (cur: Vec3, target: Vec3, maxStep: number): Vec3 => {
+  const d = sub(target, cur);
+  const n = norm(d);
+  return n <= maxStep || n < 1e-12 ? target : add(cur, scale(d, maxStep / n));
+};
+const smoothstep = (u: number) => u * u * (3 - 2 * u);
+
+const AXIS_X: Vec3 = [1, 0, 0];
+const AXIS_Y: Vec3 = [0, 1, 0];
+const AXIS_Z: Vec3 = [0, 0, 1];
+export const QUAT_IDENTITY: Quat = [0, 0, 0, 1];
+
+function qMul(a: Quat, b: Quat): Quat {
+  const [ax, ay, az, aw] = a;
+  const [bx, by, bz, bw] = b;
+  return [
+    aw * bx + ax * bw + ay * bz - az * by,
+    aw * by - ax * bz + ay * bw + az * bx,
+    aw * bz + ax * by - ay * bx + az * bw,
+    aw * bw - ax * bx - ay * by - az * bz,
+  ];
+}
+function qNormalize(q: Quat): Quat {
+  const n = Math.hypot(q[0], q[1], q[2], q[3]);
+  return n > 1e-12 ? [q[0] / n, q[1] / n, q[2] / n, q[3] / n] : [0, 0, 0, 1];
+}
+const qConj = (q: Quat): Quat => [-q[0], -q[1], -q[2], q[3]];
+function qAxis(axis: Vec3, angle: number): Quat {
+  const s = Math.sin(angle / 2);
+  return [axis[0] * s, axis[1] * s, axis[2] * s, Math.cos(angle / 2)];
+}
+/** Rotate `v` by unit quaternion `q`. */
+export function qRotate(q: Quat, v: Vec3): Vec3 {
+  const u: Vec3 = [q[0], q[1], q[2]];
+  const t = scale(cross(u, v), 2);
+  return add(add(v, scale(t, q[3])), cross(u, t));
+}
+/** Shortest rotation taking unit vector `a` to unit vector `b`. */
+function qFromTo(a: Vec3, b: Vec3): Quat {
+  const d = dot(a, b);
+  if (d < -1 + 1e-12) {
+    let axis = cross(AXIS_X, a);
+    if (norm(axis) < 1e-6) axis = cross(AXIS_Y, a);
+    return qAxis(unit(axis), Math.PI);
+  }
+  const c = cross(a, b);
+  return qNormalize([c[0], c[1], c[2], 1 + d]);
+}
+/** Geodesic angle between two rotations [rad]. */
+export function qAngle(a: Quat, b: Quat): number {
+  const d = Math.abs(a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3]);
+  return 2 * Math.acos(Math.min(1, d));
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Rig
+
+export interface StaffRoot {
+  x: number;
+  y: number;
+  yaw: number;
+}
+
+interface Profile {
+  H: number;
+  eye: number;
+  shoulder: number;
+  elbow: number;
+  knuckle: number;
+  hip: number;
+  ankle: number;
+  breadth: number;
+  chest: number;
+  upperArm: number;
+  forearm: number;
+  hand: number;
+  shoeLength: number;
+  shoeWidth: number;
+  torsoRadius: number;
+  mass: number;
+  scale: number;
+}
+
+interface RigBone {
+  name: string;
+  parent: number;
+  head: Vec3;
+  tail: Vec3;
+}
+
+interface RigCapsule {
+  capsule_id: string;
+  part: StaffPart;
+  bone: string;
+  radius_m: number;
+  p0: Vec3;
+  p1: Vec3;
+  b0: number;
+  b1: number;
+}
+
+/** One FrankenSim rig prepared for posing. */
+export interface StaffRig {
+  preset: StaffPreset;
+  label: string;
+  profile: Readonly<Profile>;
+  rom: JointRom;
+  bones: readonly RigBone[];
+  boneIndex: ReadonlyMap<string, number>;
+  capsules: readonly RigCapsule[];
+  glbFilename: string;
+}
+
+function partOf(capsuleId: string): StaffPart {
+  if (capsuleId.startsWith('torso')) return 'torso';
+  if (capsuleId === 'head_neck') return 'head';
+  if (capsuleId.startsWith('upper_arm') || capsuleId.startsWith('forearm')) return 'arm';
+  if (capsuleId.startsWith('hand')) return 'hand';
+  if (capsuleId.startsWith('foot')) return 'foot';
+  return 'leg';
+}
+
+function segmentDistance(p: Vec3, a: Vec3, b: Vec3): number {
+  const ab = sub(b, a);
+  const t = clamp(dot(sub(p, a), ab) / Math.max(dot(ab, ab), 1e-18), 0, 1);
+  return dist(p, add(a, scale(ab, t)));
+}
+
+export function prepareStaffRig(manifest: StaffRigManifest, preset: StaffPreset): StaffRig {
+  const m = manifest.rigs[preset];
+  const a = m.anthropometrics_si as Record<(typeof ANTHRO_KEYS)[number], number>;
+  const profile: Profile = {
+    H: a.standing_height_m,
+    eye: a.eye_height_m,
+    shoulder: a.shoulder_height_m,
+    elbow: a.elbow_height_m,
+    knuckle: a.knuckle_height_m,
+    hip: a.hip_height_m,
+    ankle: a.ankle_height_m,
+    breadth: a.shoulder_breadth_m,
+    chest: a.chest_depth_m,
+    upperArm: a.upper_arm_m,
+    forearm: a.forearm_m,
+    hand: a.hand_length_m,
+    shoeLength: a.shoe_length_m,
+    shoeWidth: a.shoe_width_m,
+    torsoRadius: a.torso_capsule_radius_m,
+    mass: BODY_MASS_KG[preset],
+    scale: a.standing_height_m / 1.715,
+  };
+  const boneIndex = new Map<string, number>();
+  const bones: RigBone[] = m.bones.map((b, i) => {
+    boneIndex.set(b.name, i);
+    return {name: b.name, parent: b.parent === null ? -1 : boneIndex.get(b.parent)!, head: b.head_blender_m, tail: b.tail_blender_m};
+  });
+  const children = (i: number) => bones.flatMap((b, j) => (b.parent === i ? [j] : []));
+  const descendants = (i: number): number[] => children(i).flatMap(c => [c, ...descendants(c)]);
+  // Each capsule end rides on the bone whose rest segment it lies on: the capsule's bone, its parent or a
+  // descendant (ties go to the capsule's own bone). This keeps volumes and skin on the same bones.
+  const attach = (point: Vec3, bone: number) => {
+    const parent = bones[bone]!.parent;
+    const candidates = [bone, ...(parent >= 0 ? [parent] : []), ...descendants(bone)];
+    let best = bone;
+    let bestD = Infinity;
+    for (const c of candidates) {
+      const b = bones[c]!;
+      const d = segmentDistance(point, b.head, b.tail);
+      if (d < bestD - 1e-9) {
+        best = c;
+        bestD = d;
+      }
+    }
+    return best;
+  };
+  const capsules: RigCapsule[] = m.collision_capsules.map(c => {
+    const bone = boneIndex.get(c.bone_name)!;
+    return {
+      capsule_id: c.capsule_id,
+      part: partOf(c.capsule_id),
+      bone: c.bone_name,
+      radius_m: c.radius_m,
+      p0: c.p0_m,
+      p1: c.p1_m,
+      b0: attach(c.p0_m, bone),
+      b1: attach(c.p1_m, bone),
+    };
+  });
+  return {
+    preset,
+    label: m.label,
+    profile,
+    rom: m.joint_rom_deg as JointRom,
+    bones,
+    boneIndex,
+    capsules,
+    glbFilename: m.glb_filename,
+  };
+}
+
+const bone = (rig: StaffRig, name: string) => {
+  const i = rig.boneIndex.get(name);
+  if (i === undefined) throw new Error(`staff rig ${rig.preset} has no bone ${name}`);
+  return i;
+};
+
+/** fs-mbd `cook_local_to_world`: local x right, y forward, z up. */
+export function cookLocalToWorld(root: StaffRoot, local: Vec3): Vec3 {
+  const s = Math.sin(root.yaw);
+  const c = Math.cos(root.yaw);
+  return [root.x + local[1] * c + local[0] * s, root.y + local[1] * s - local[0] * c, local[2]];
+}
+/** fs-mbd `world_to_cook_local`. */
+export function worldToCookLocal(root: StaffRoot, world: Vec3): Vec3 {
+  const s = Math.sin(root.yaw);
+  const c = Math.cos(root.yaw);
+  const dx = world[0] - root.x;
+  const dy = world[1] - root.y;
+  return [dx * s - dy * c, dx * c + dy * s, world[2]];
+}
+/** Rotation taking the rig's frame (facing +y) to the kitchen frame at `yaw` (facing (cos yaw, sin yaw)). */
+const yawQuat = (yaw: number) => qAxis(AXIS_Z, yaw - Math.PI / 2);
+
+// ---------------------------------------------------------------------------------------------------------------
+// Gait (fs-mbd update_bipedal_gait, with corrections 1 and 5 from the header)
+
+interface FootState {
+  /** Floor point under the ankle; z is the lift. */
+  pos: Vec3;
+  yaw: number;
+  liftPos: Vec3;
+  liftYaw: number;
+}
+interface GaitState {
+  swing: 'left' | 'right' | null;
+  u: number;
+  /** Root travel this swing lasts [m]: until the stance foot is (1 - lead) step behind; half a step when settling. */
+  swingDist: number;
+  /** Gait cycle phase in [0, 1): [0, 0.5) while the right foot swings. */
+  phase: number;
+  /** How far ahead of the root a foot touches down [m]: 0.6 step while walking, 0 when settling. */
+  lead: number;
+  /** Path length left to the goal [m]; touchdowns are not predicted past it. */
+  travelLeft: number;
+  /** Root speed over swing speed: the root travel per unit of swing progress, as a fraction of swingDist. */
+  travelRatio: number;
+  left: FootState;
+  right: FootState;
+}
+
+function kitchenStep(p: Profile) {
+  return clamp(0.28 * p.H, 0.42, 0.54);
+}
+
+function nominalFoot(root: StaffRoot, p: Profile, side: 'left' | 'right'): Vec3 {
+  const hx = 0.215 * p.breadth;
+  return cookLocalToWorld(root, [side === 'left' ? -hx : hx, 0, 0]);
+}
+
+function footNeedsSettling(foot: FootState, root: StaffRoot, p: Profile, side: 'left' | 'right') {
+  const nominal = nominalFoot(root, p, side);
+  return (
+    Math.hypot(foot.pos[0] - nominal[0], foot.pos[1] - nominal[1]) > SETTLE_TOLERANCE_M ||
+    Math.abs(angleDelta(foot.yaw, root.yaw)) > SETTLE_YAW_TOLERANCE_RAD
+  );
+}
+
+function newGait(root: StaffRoot, p: Profile): GaitState {
+  const l = nominalFoot(root, p, 'left');
+  const r = nominalFoot(root, p, 'right');
+  return {
+    swing: null,
+    u: 0,
+    swingDist: 0,
+    phase: 0,
+    lead: 0,
+    travelLeft: 0,
+    travelRatio: 0,
+    left: {pos: l, yaw: root.yaw, liftPos: l, liftYaw: root.yaw},
+    right: {pos: r, yaw: root.yaw, liftPos: r, liftYaw: root.yaw},
+  };
+}
+
+/** Root travel left before the current swing touches down [m]. */
+function swingAhead(g: GaitState, walking: boolean) {
+  return walking ? Math.min((1 - clamp(g.u, 0, 1)) * g.swingDist * g.travelRatio, g.travelLeft) : 0;
+}
+
+/** Touchdown point, aimed at where the root will be when the swing ends so the foot lands at rest. */
+function swingTarget(g: GaitState, root: StaffRoot, moveDir: [number, number], walking: boolean, p: Profile, side: 'left' | 'right'): Vec3 {
+  const ahead = swingAhead(g, walking);
+  const n = nominalFoot({x: root.x + moveDir[0] * ahead, y: root.y + moveDir[1] * ahead, yaw: root.yaw}, p, side);
+  return [n[0] + moveDir[0] * g.lead, n[1] + moveDir[1] * g.lead, 0];
+}
+
+function stepGait(g: GaitState, root: StaffRoot, speed: number, moveDir: [number, number], travelLeft: number, p: Profile, dt: number) {
+  const step = kitchenStep(p);
+  const walking = speed >= 0.03;
+  g.travelLeft = travelLeft;
+  // A swing never runs slower than a settling step, so when the root slows to a stop the step in flight finishes
+  // at that pace instead of jumping to it.
+  const effective = Math.max(speed, SETTLE_SPEED_M_S);
+  g.travelRatio = walking ? speed / effective : 0;
+  // The lead shrinks near the goal, so the last steps shorten and the feet end under the body.
+  const leadWanted = walking ? Math.min(TOUCHDOWN_LEAD_STEPS * step, Math.max(travelLeft - swingAhead(g, walking), 0)) : 0;
+  g.lead = approach(g.lead, leadWanted, STRIDE_LEAD_RATE_M_S * Math.max(dt, 0));
+  const foot = (side: 'left' | 'right') => (side === 'left' ? g.left : g.right);
+  const begin = (side: 'left' | 'right', u: number) => {
+    const f = foot(side);
+    f.liftPos = [f.pos[0], f.pos[1], 0];
+    f.liftYaw = f.yaw;
+    g.swing = side;
+    g.u = u;
+    if (walking) {
+      // The first step from standing is short: it lasts until the stance foot is (1 - lead) step behind.
+      const stanceFoot = foot(side === 'left' ? 'right' : 'left');
+      const ahead = (stanceFoot.pos[0] - root.x) * moveDir[0] + (stanceFoot.pos[1] - root.y) * moveDir[1];
+      g.swingDist = clamp(ahead + (1 - TOUCHDOWN_LEAD_STEPS) * step, 0.2 * step, 1.2 * step);
+    } else g.swingDist = 0.5 * step;
+  };
+  if (g.swing === null) {
+    const settleL = footNeedsSettling(g.left, root, p, 'left');
+    const settleR = footNeedsSettling(g.right, root, p, 'right');
+    if (!walking && !settleL && !settleR) return;
+    let side: 'left' | 'right';
+    if (walking) {
+      // Swing the trailing foot first.
+      const along = (f: FootState) => (f.pos[0] - root.x) * moveDir[0] + (f.pos[1] - root.y) * moveDir[1];
+      side = along(g.left) <= along(g.right) ? 'left' : 'right';
+    } else {
+      const err = (side: 'left' | 'right') => dist(foot(side).pos, nominalFoot(root, p, side));
+      side = settleL && (!settleR || err('left') >= err('right')) ? 'left' : 'right';
+    }
+    begin(side, 0);
+  }
+  g.u += (effective * Math.max(dt, 0)) / g.swingDist;
+  while (g.swing !== null && g.u >= 1) {
+    const planted = g.swing;
+    const f = foot(planted);
+    const overshoot = (g.u - 1) * g.swingDist; // root travel past touchdown this tick [m]
+    g.u = 1;
+    f.pos = swingTarget(g, root, moveDir, walking, p, planted);
+    f.yaw = root.yaw;
+    const other = planted === 'left' ? 'right' : 'left';
+    if (walking || footNeedsSettling(foot(other), root, p, other)) {
+      begin(other, 0);
+      g.u = overshoot / g.swingDist;
+    } else {
+      g.swing = null;
+      g.u = 0;
+    }
+  }
+  if (g.swing !== null) {
+    const side = g.swing;
+    const f = foot(side);
+    const u = clamp(g.u, 0, 1);
+    const s = smoothstep(u);
+    const target = swingTarget(g, root, moveDir, walking, p, side);
+    const clearance = SETTLE_CLEARANCE_M + (FOOT_SWING_CLEARANCE_M - SETTLE_CLEARANCE_M) * clamp(speed / SETTLE_SPEED_M_S, 0, 1);
+    const lift = clearance * Math.sin(Math.PI * u);
+    f.pos = [f.liftPos[0] + (target[0] - f.liftPos[0]) * s, f.liftPos[1] + (target[1] - f.liftPos[1]) * s, lift];
+    f.yaw = f.liftYaw + angleDelta(f.liftYaw, root.yaw) * s;
+    g.phase = side === 'right' ? 0.5 * u : 0.5 + 0.5 * u;
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// fs-mbd solve_arm_2link_ik, ported line for line (cook-local frame)
+
+interface ArmSolution {
+  elbow: Vec3;
+  hand: Vec3;
+}
+
+function solveArm2Link(shoulder: Vec3, target: Vec3, side: number, p: Profile, rom: JointRom): ArmSolution {
+  const l1 = p.upperArm;
+  const l2 = p.forearm + 0.48 * p.hand;
+  const diff = sub(target, shoulder);
+  let d = norm(diff);
+  const maxReach = (l1 + l2) * 0.992;
+  const minReach = Math.abs(l1 - l2) + 0.04;
+  if (d < 1e-6) d = minReach;
+  const cd = clamp(d, minReach, maxReach);
+  const cosElbow = clamp((l1 * l1 + l2 * l2 - cd * cd) / (2 * l1 * l2), -1, 1);
+  const elbowFlexDeg = clamp((Math.PI - Math.acos(cosElbow)) * DEG, rom.elbow_flex[0], rom.elbow_flex[1]);
+  const dir = scale(diff, 1 / d);
+  const rawFlexDeg = Math.atan2(dir[1], -dir[2]) * DEG;
+  const cosAlpha = clamp((l1 * l1 + cd * cd - l2 * l2) / (2 * l1 * cd), -1, 1);
+  const alphaDeg = Math.acos(cosAlpha) * DEG;
+  const flexDeg = clamp(rawFlexDeg - 0.35 * alphaDeg, rom.shoulder_flex[0], rom.shoulder_flex[1]);
+  const outward = side * dir[0];
+  const lateralPlane = Math.max(Math.hypot(dir[1], -dir[2]), 1e-4);
+  const abdDeg = clamp(Math.atan2(Math.max(outward, 0), lateralPlane) * DEG, rom.shoulder_abd[0], rom.shoulder_abd[1]);
+  let fl = flexDeg * RAD;
+  let ab = abdDeg * RAD;
+  let el = elbowFlexDeg * RAD;
+  const evalArm = (fl: number, ab: number, el: number): ArmSolution => {
+    const sf = Math.sin(fl);
+    const cf = Math.cos(fl);
+    const sa = Math.sin(ab);
+    const ca = Math.cos(ab);
+    const uDir: Vec3 = [side * sa, sf * ca, -cf * ca];
+    const elbow = add(shoulder, scale(uDir, l1));
+    const sf2 = Math.sin(fl + el);
+    const cf2 = Math.cos(fl + el);
+    const fDir: Vec3 = [side * sa * 0.65, sf2 * ca, -cf2 * ca];
+    const fNorm = Math.max(norm(fDir), 1e-6);
+    return {elbow, hand: add(elbow, scale(fDir, l2 / fNorm))};
+  };
+  const eps = 1e-4;
+  const lambda2 = 0.015;
+  for (let k = 0; k < 4; k++) {
+    const cur = evalArm(fl, ab, el).hand;
+    const err = sub(target, cur);
+    if (norm(err) < 0.002) break;
+    const jf = scale(sub(evalArm(fl + eps, ab, el).hand, cur), 1 / eps);
+    const ja = scale(sub(evalArm(fl, ab + eps, el).hand, cur), 1 / eps);
+    const je = scale(sub(evalArm(fl, ab, el + eps).hand, cur), 1 / eps);
+    const df = dot(jf, err) / (dot(jf, jf) + lambda2);
+    const da = dot(ja, err) / (dot(ja, ja) + lambda2);
+    const de = dot(je, err) / (dot(je, je) + lambda2);
+    fl = clamp(fl + clamp(df, -0.25, 0.25), rom.shoulder_flex[0] * RAD, rom.shoulder_flex[1] * RAD);
+    ab = clamp(ab + clamp(da, -0.25, 0.25), rom.shoulder_abd[0] * RAD, rom.shoulder_abd[1] * RAD);
+    el = clamp(el + clamp(de, -0.25, 0.25), rom.elbow_flex[0] * RAD, rom.elbow_flex[1] * RAD);
+  }
+  return evalArm(fl, ab, el);
+}
+
+/** Two-bone leg in 3D: knee bends towards `pole`; reproduces fs-mbd `solve_leg_2link_ik` in the sagittal plane. */
+function solveLeg(hip: Vec3, ankle: Vec3, l1: number, l2: number, pole: Vec3): Vec3 {
+  const d = sub(ankle, hip);
+  const n = norm(d);
+  const u = n > 1e-9 ? scale(d, 1 / n) : ([0, 0, -1] as Vec3);
+  const reach = clamp(n, Math.abs(l1 - l2) + 1e-6, l1 + l2);
+  const cosA = clamp((l1 * l1 + reach * reach - l2 * l2) / (2 * l1 * reach), -1, 1);
+  const sinA = Math.sqrt(1 - cosA * cosA);
+  let perp = sub(pole, scale(u, dot(pole, u)));
+  if (norm(perp) < 1e-9) perp = sub(AXIS_Y, scale(u, dot(AXIS_Y, u)));
+  return add(hip, scale(add(scale(u, cosA), scale(unit(perp), sinA)), l1));
+}
+
+/** fs-mbd `point_in_bipedal_support_polygon`. */
+function inSupportPolygon(com: [number, number], left: Vec3, right: Vec3, yaw: number, p: Profile) {
+  const fwd: [number, number] = [Math.cos(yaw), Math.sin(yaw)];
+  const rgt: [number, number] = [Math.sin(yaw), -Math.cos(yaw)];
+  const heel = -0.32 * p.shoeLength;
+  const toe = 0.78 * p.shoeLength;
+  const hw = 0.55 * p.shoeWidth;
+  let minF = Infinity;
+  let maxF = -Infinity;
+  let minR = Infinity;
+  let maxR = -Infinity;
+  for (const f of [left, right]) {
+    for (const df of [heel, toe]) {
+      for (const dr of [-hw, hw]) {
+        const cx = f[0] + fwd[0] * df + rgt[0] * dr;
+        const cy = f[1] + fwd[1] * df + rgt[1] * dr;
+        const pf = cx * fwd[0] + cy * fwd[1];
+        const pr = cx * rgt[0] + cy * rgt[1];
+        minF = Math.min(minF, pf);
+        maxF = Math.max(maxF, pf);
+        minR = Math.min(minR, pr);
+        maxR = Math.max(maxR, pr);
+      }
+    }
+  }
+  const cf = com[0] * fwd[0] + com[1] * fwd[1];
+  const cr = com[0] * rgt[0] + com[1] * rgt[1];
+  return cf >= minF - 1e-4 && cf <= maxF + 1e-4 && cr >= minR - 1e-4 && cr <= maxR + 1e-4;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Public frame types
+
+export interface StaffDispatch {
+  /** Stable person id, e.g. `cook-01`. */
+  staff_id: string;
+  /** Increases with every accepted command for this person; a stale or repeated seq is ignored. */
+  seq: number;
+  /** Rig size; only read on the first dispatch (default p50). */
+  preset?: StaffPreset;
+  /** Where the person appears on the first dispatch (default: the goal). */
+  at?: {x: number; y: number; yaw?: number};
+  /** Accepted goal on the floor (kitchen frame); `yaw` is the facing on arrival. */
+  goal: {x: number; y: number; yaw?: number};
+  /** Accepted intermediate points, walked in order before the goal. */
+  via?: {x: number; y: number}[];
+  activity: StaffActivity;
+  /** prep: the point the hands work at, e.g. on a counter (default: 0.45 m ahead at elbow height − 0.10 m). */
+  work_point?: {x: number; y: number; z: number};
+  /** carry: the vessel held at both handles; size_m = [handle-to-handle width, depth, height]. */
+  load?: {id: string; mass_kg: number; size_m: Vec3};
+  max_walk_speed_m_s?: number;
+}
+
+export interface StaffVolume {
+  /** Stable `${staff_id}/${capsule_id}`. */
+  id: string;
+  staff_id: string;
+  capsule_id: string;
+  part: StaffPart;
+  /** The bone the capsule belongs to in the manifest. */
+  bone: string;
+  p0: Vec3;
+  p1: Vec3;
+  radius_m: number;
+}
+
+export interface StaffCarriedVolume {
+  /** Stable `${staff_id}/load/${load_id}`. */
+  id: string;
+  staff_id: string;
+  load_id: string;
+  mass_kg: number;
+  center: Vec3;
+  /** Unit box axes in the kitchen frame: across the handles, forward, up. */
+  axes: [Vec3, Vec3, Vec3];
+  /** The same orientation as a yaw about +z [rad] and a quaternion [x, y, z, w] (box frame to kitchen frame). */
+  yaw: number;
+  q: Quat;
+  half_m: Vec3;
+  /** Volume ids of the hands holding it (their contact with it is the grip, not a collision). */
+  held_by: [string, string];
+}
+
+export interface StaffBonePose {
+  head: Vec3;
+  tail: Vec3;
+  /** Rotation from the bind pose to now, in the kitchen frame (head moves rest → `head`). */
+  q: Quat;
+}
+
+export interface StaffJointAnglesDeg {
+  neck_pitch: number;
+  neck_yaw: number;
+  torso_flex: number;
+  torso_yaw: number;
+  shoulder_flex_l: number;
+  shoulder_abd_l: number;
+  elbow_flex_l: number;
+  wrist_flex_l: number;
+  shoulder_flex_r: number;
+  shoulder_abd_r: number;
+  elbow_flex_r: number;
+  wrist_flex_r: number;
+  hip_flex_l: number;
+  knee_flex_l: number;
+  ankle_pitch_l: number;
+  hip_flex_r: number;
+  knee_flex_r: number;
+  ankle_pitch_r: number;
+}
+
+export interface StaffAudit {
+  /** Measured from the posed bones against the manifest's joint_rom_deg. */
+  joint_angles_deg: StaffJointAnglesDeg;
+  rom_violations: string[];
+  stance: StanceFoot;
+  /** Horizontal slide of planted feet since the previous frame, at the sole point they pivot on [m]. */
+  stance_skate_m: number;
+  /** |height of the lowest sole point| of planted feet [m]. */
+  stance_z_err_m: number;
+  max_joint_omega_rad_s: number;
+  /** Distance from each hand's grip socket to its target [m] (null when the hand is free). */
+  hand_error_m: {left: number | null; right: number | null};
+  /** Angle between the head's forward axis and the eye-to-target ray [deg]. */
+  gaze_error_deg: number;
+  com_inside_support: boolean;
+  /** prep: claw_grip_L distance behind the blade plane through pinch_grip_R [m]. */
+  blade_claw_clearance_m: number | null;
+}
+
+export interface StaffFrame {
+  staff_id: string;
+  seq: number;
+  preset: StaffPreset;
+  label: string;
+  activity: StaffActivity;
+  phase: StaffPhase;
+  time_s: number;
+  root: StaffRoot;
+  speed_m_s: number;
+  gait_phase: number;
+  bones: Record<string, StaffBonePose>;
+  sockets: Record<StaffSocket, Vec3>;
+  volumes: StaffVolume[];
+  carried: StaffCarriedVolume | null;
+  gaze_target: Vec3;
+  audit: StaffAudit;
+}
+
+export interface StaffMotionProposal {
+  staff_id: string;
+  dt_s: number;
+  from: StaffRoot;
+  to: StaffRoot;
+  /** Posed at both ends of the step, for a swept test. */
+  volumes_from: StaffVolume[];
+  volumes_to: StaffVolume[];
+  carried_from: StaffCarriedVolume | null;
+  carried_to: StaffCarriedVolume | null;
+  /** Socket points (grips, carry chest, gaze) at both ends of the step. */
+  sockets_from: Record<StaffSocket, Vec3>;
+  sockets_to: Record<StaffSocket, Vec3>;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Pose solve
+
+interface SmoothState {
+  init: boolean;
+  handL: Vec3 | null;
+  handR: Vec3 | null;
+  tf: number;
+  ty: number;
+  shiftY: number;
+  neckYaw: number;
+  neckPitch: number;
+  /** Toe bend relative to the foot [rad] (positive lifts the toe), and its value at the last lift-off. */
+  toe: {L: number; R: number};
+  toeLift: {L: number; R: number};
+  wasSwinging: {L: boolean; R: boolean};
+  /** Each foot's pitch on the previous frame, and at the last lift-off. */
+  footPitch: {L: number; R: number};
+  liftPitch: {L: number; R: number};
+  /** Pelvis height on the previous frame [m]. */
+  pelvisZ: number | null;
+  /** Per hand: whether it was on a task target last frame, and the current hand-over from `from` (cook-local). */
+  handTask: {L: boolean; R: boolean};
+  handFrom: {L: Vec3 | null; R: Vec3 | null};
+  handT: {L: number; R: number};
+}
+
+interface SimState {
+  root: StaffRoot;
+  time: number;
+  gait: GaitState;
+  smooth: SmoothState;
+  prevLocal: Quat[] | null;
+  /** Posed ball and heel sole points of each foot on the previous frame. */
+  prevAnkles: {left: [Vec3, Vec3]; right: [Vec3, Vec3]; stance: StanceFoot} | null;
+}
+
+interface Plan {
+  to: StaffRoot;
+  /** Path length left to the goal from `to` [m]. */
+  remaining: number;
+  speed: number;
+  moveDir: [number, number];
+  arrived: boolean;
+  aligned: boolean;
+}
+
+interface Targets {
+  left: Vec3 | null;
+  right: Vec3 | null;
+  gaze: Vec3;
+  guard: boolean;
+  carry: {load: NonNullable<StaffDispatch['load']> | null} | null;
+  carriedMass: number;
+}
+
+function defaultWorkPoint(root: StaffRoot, p: Profile): Vec3 {
+  return cookLocalToWorld(root, [0, 0.45 * p.scale, p.elbow - 0.1]);
+}
+
+function carryHold(d: StaffDispatch, p: Profile) {
+  const load = d.load ?? null;
+  const width = load ? load.size_m[0] : 0;
+  const depth = load ? load.size_m[1] : 0;
+  const halfSpan = load ? clamp(0.5 * width + 0.02, 0.1, 0.3) : 0.16 * p.scale;
+  const carryY = Math.max(0.5 * p.chest + 0.2, load ? p.torsoRadius + 0.5 * depth + 0.04 : 0);
+  const carryZ = p.elbow - 0.04;
+  return {halfSpan, carryY, carryZ};
+}
+
+function activityTargets(d: StaffDispatch, rig: StaffRig, st: SimState, plan: Plan, waypoint: {x: number; y: number}): Targets {
+  const p = rig.profile;
+  const root = st.root;
+  const moving = plan.speed > 0.02;
+  const ahead = moving
+    ? ([waypoint.x, waypoint.y, p.eye - 0.15] as Vec3)
+    : cookLocalToWorld(root, [0, 1.25, p.eye - 0.1]);
+  if (d.activity === 'carry') {
+    const {halfSpan, carryY, carryZ} = carryHold(d, p);
+    return {
+      left: cookLocalToWorld(root, [-halfSpan, carryY, carryZ]),
+      right: cookLocalToWorld(root, [halfSpan, carryY, carryZ]),
+      gaze: ahead,
+      guard: false,
+      carry: {load: d.load ?? null},
+      carriedMass: d.load?.mass_kg ?? 0,
+    };
+  }
+  if (d.activity === 'prep' && plan.arrived && plan.aligned) {
+    // fs-mbd KnifePinchAndClaw: pinch_grip_R on the knife, claw_grip_L >= 25 mm behind the blade plane.
+    const w = d.work_point ? ([d.work_point.x, d.work_point.y, d.work_point.z] as Vec3) : defaultWorkPoint(root, p);
+    const right: Vec3 = [Math.sin(root.yaw), -Math.cos(root.yaw), 0];
+    const chop = CHOP_LIFT_M * 0.5 * (1 - Math.cos(2 * Math.PI * CHOP_HZ * st.time));
+    return {
+      left: add(w, scale(right, -0.07)),
+      right: add(add(w, scale(right, 0.07)), [0, 0, 0.02 + chop]),
+      gaze: w,
+      guard: true,
+      carry: null,
+      carriedMass: 0,
+    };
+  }
+  return {left: null, right: null, gaze: ahead, guard: false, carry: null, carriedMass: 0};
+}
+
+interface Solved {
+  bones: Record<string, StaffBonePose>;
+  local: Quat[];
+  sockets: Record<StaffSocket, Vec3>;
+  volumes: StaffVolume[];
+  carried: StaffCarriedVolume | null;
+  gaze: Vec3;
+  audit: StaffAudit;
+  stance: StanceFoot;
+  ankles: {left: [Vec3, Vec3]; right: [Vec3, Vec3]};
+}
+
+function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimState, plan: Plan, dt: number, waypoint: {x: number; y: number}): Solved {
+  const p = rig.profile;
+  const rom = rig.rom;
+  st.time += Math.max(dt, 0);
+  st.root = plan.to;
+  const root = st.root;
+  stepGait(st.gait, root, plan.speed, plan.moveDir, plan.remaining, p, dt);
+  const g = st.gait;
+  const stance: StanceFoot = g.swing === null ? 'both' : g.swing === 'left' ? 'right' : 'left';
+  const t = activityTargets(d, rig, st, plan, waypoint);
+  const sm = st.smooth;
+  const snap = !sm.init || dt <= 0;
+
+  // Free hands hang with the elbow bent 25 degrees and swing opposite to the legs while walking (correction 3);
+  // fs-mbd's lateral offset and swing amplitude.
+  const shHalf = 0.415 * p.breadth;
+  const swing = plan.speed > 0.05 ? 0.16 * Math.sin(2 * Math.PI * g.phase) * p.scale : 0;
+  const armL2 = p.forearm + 0.48 * p.hand;
+  const hang = Math.sqrt(p.upperArm ** 2 + armL2 ** 2 + 2 * p.upperArm * armL2 * Math.cos(RELAXED_ELBOW_DEG * RAD));
+  const freeHand = (sign: number, y: number): Vec3 => {
+    const x = sign * (shHalf + 0.05 * p.scale);
+    const drop = Math.sqrt(Math.max(hang * hang - (0.05 * p.scale) ** 2 - y * y, 0));
+    return [x, y, p.shoulder - drop];
+  };
+  const freeL = freeHand(-1, 0.04 * p.scale + swing);
+  const freeR = freeHand(1, 0.04 * p.scale - swing);
+  // Switching between a free hang and a task grip, the hand moves along a smoothstep from where it was.
+  const handOver = (side: 'L' | 'R', task: Vec3 | null, free: Vec3): Vec3 => {
+    const want = task ? worldToCookLocal(root, task) : free;
+    const current = side === 'L' ? sm.handL : sm.handR;
+    if (!snap && current && sm.handTask[side] !== (task !== null)) {
+      sm.handFrom[side] = current;
+      sm.handT[side] = 0;
+    }
+    sm.handTask[side] = task !== null;
+    const from = sm.handFrom[side];
+    if (snap || !from || sm.handT[side] >= HAND_TRANSITION_S) return want;
+    sm.handT[side] = Math.min(sm.handT[side] + dt, HAND_TRANSITION_S);
+    const s = smoothstep(sm.handT[side] / HAND_TRANSITION_S);
+    return add(from, scale(sub(want, from), s));
+  };
+  const wantL = handOver('L', t.left, freeL);
+  const wantR = handOver('R', t.right, freeR);
+  const handStep = HAND_TARGET_SPEED_M_S * dt;
+  sm.handL = snap || !sm.handL ? wantL : approachVec(sm.handL, wantL, handStep);
+  sm.handR = snap || !sm.handR ? wantR : approachVec(sm.handR, wantR, handStep);
+
+  // Knife guard on the (smoothed) claw target.
+  let bladeNormal: Vec3 | null = null;
+  if (t.guard) {
+    const n: Vec3 = [-1, 0, 0]; // towards the left hand, in cook-local
+    const signed = dot(sub(sm.handL, sm.handR), n);
+    const safe = MIN_CLAW_BLADE_OFFSET_M + 0.005;
+    if (signed < safe) sm.handL = add(sm.handL, scale(n, safe - signed));
+    bladeNormal = n;
+  }
+
+  // Torso reach and twist from explicit hand targets (fs-mbd step 3; twist sign per correction 4).
+  const explicit = [t.left ? sm.handL : null, t.right ? sm.handR : null].filter((h): h is Vec3 => h !== null);
+  let maxForward = 0;
+  let meanRight = 0;
+  for (const h of explicit) {
+    maxForward = Math.max(maxForward, h[1]);
+    meanRight += h[0];
+  }
+  if (explicit.length) meanRight /= explicit.length;
+  const comfort = 0.78 * (p.upperArm + p.forearm);
+  let tfDeg = clamp(Math.atan2(Math.max(maxForward - comfort, 0), 0.45 * p.H) * DEG, rom.torso_flex[0], rom.torso_flex[1]);
+  const tyDeg = clamp(Math.atan2(meanRight, 0.65) * DEG * 0.25, rom.torso_yaw[0], rom.torso_yaw[1]);
+  const spineLen = p.shoulder - p.hip;
+  // Correction 8: the smallest further hinge that brings every task target within the arm's reach, with the
+  // shoulders placed by the skeleton's own spine chain.
+  {
+    const armReach = ARM_TASK_REACH * (p.upperArm + p.forearm + 0.48 * p.hand);
+    const tasks: ['L' | 'R', Vec3][] = [];
+    if (t.left) tasks.push(['L', worldToCookLocal(root, t.left)]);
+    if (t.right) tasks.push(['R', worldToCookLocal(root, t.right)]);
+    const spineShare: Record<string, number> = {pelvis: 0.15, spine_01: 0.28, spine_02: 0.3, spine_03: 0.27};
+    const shoulderAt = (side: 'L' | 'R', tfRad: number, tyRad: number): Vec3 => {
+      const chain = ['pelvis', 'spine_01', 'spine_02', 'spine_03', `clavicle_${side}`, `upper_arm_${side}`].map(nm => rig.bones[bone(rig, nm)]!);
+      const share = (nm: string) => qMul(qAxis(AXIS_Z, -(spineShare[nm] ?? 0) * tyRad), qAxis(AXIS_X, -(spineShare[nm] ?? 0) * tfRad));
+      let q = share('pelvis');
+      let at: Vec3 = [0, -0.2 * Math.sin(tfRad) * p.scale, sm.pelvisZ ?? p.hip];
+      for (let k = 1; k < chain.length; k++) {
+        at = add(at, qRotate(q, sub(chain[k]!.head, chain[k - 1]!.head)));
+        q = qMul(q, share(chain[k]!.name));
+      }
+      return at;
+    };
+    const deficit = (deg: number) => {
+      let worst = -Infinity;
+      for (const [side, target] of tasks) worst = Math.max(worst, dist(shoulderAt(side, deg * RAD, tyDeg * RAD), target) - armReach);
+      return worst;
+    };
+    if (tasks.length && deficit(tfDeg) > 0) {
+      let best = tfDeg;
+      let bestDeficit = deficit(tfDeg);
+      for (let deg = Math.ceil(tfDeg); deg <= rom.torso_flex[1]; deg += 1) {
+        const dd = deficit(deg);
+        if (dd < bestDeficit) {
+          best = deg;
+          bestDeficit = dd;
+        }
+        if (dd <= 0) break;
+      }
+      tfDeg = best;
+    }
+  }
+  let shiftY = -0.2 * Math.sin(tfDeg * RAD) * p.scale;
+  const comXY = (tf: number, shift: number): [number, number] => {
+    const s = Math.sin(tf * RAD);
+    const c = Math.cos(tf * RAD);
+    const upperY = shift + 0.52 * spineLen * s;
+    const loadM = Math.max(t.carriedMass, 0);
+    const loadY = shift + 0.72 * spineLen * s + 0.24 * c;
+    const localY = (0.14 * shift + 0.54 * upperY + loadM * loadY) / (p.mass + loadM);
+    const w = cookLocalToWorld(root, [0, localY, 0]);
+    return [w[0], w[1]];
+  };
+  const lf = g.left.pos;
+  const rf = g.right.pos;
+  for (let k = 0; k < 8 && !inSupportPolygon(comXY(tfDeg, shiftY), lf, rf, root.yaw, p); k++) {
+    shiftY = Math.max(shiftY - 0.022, -0.14 * p.scale);
+    tfDeg *= 0.82;
+  }
+  if (!inSupportPolygon(comXY(tfDeg, shiftY), lf, rf, root.yaw, p)) {
+    const mid = worldToCookLocal(root, [0.5 * (lf[0] + rf[0]), 0.5 * (lf[1] + rf[1]), 0]);
+    shiftY = clamp(mid[1], -0.12 * p.scale, 0.12 * p.scale);
+    tfDeg = clamp(tfDeg, -10, 18);
+  }
+  sm.tf = snap ? tfDeg * RAD : approach(sm.tf, tfDeg * RAD, TORSO_RATE_RAD_S * dt);
+  sm.ty = snap ? tyDeg * RAD : approach(sm.ty, tyDeg * RAD, TORSO_RATE_RAD_S * dt);
+  sm.shiftY = snap ? shiftY : approach(sm.shiftY, shiftY, PELVIS_SHIFT_RATE_M_S * dt);
+  const tf = sm.tf;
+  const ty = sm.ty;
+  const comInside = inSupportPolygon(comXY(tf * DEG, sm.shiftY), lf, rf, root.yaw, p);
+
+  // Pelvis: upstream height, lowered just enough that both ankles are within reach (correction 2).
+  const bones = rig.bones;
+  const iPelvis = bone(rig, 'pelvis');
+  const iThighL = bone(rig, 'thigh_L');
+  const iThighR = bone(rig, 'thigh_R');
+  const iShinL = bone(rig, 'shin_L');
+  const iShinR = bone(rig, 'shin_R');
+  const iFootL = bone(rig, 'foot_L');
+  const iFootR = bone(rig, 'foot_R');
+  const pelvisRest = bones[iPelvis]!.head;
+  const thighLen = dist(bones[iThighL]!.head, bones[iShinL]!.head);
+  const shinLen = dist(bones[iShinL]!.head, bones[iFootL]!.head);
+  const ankleRestZ = bones[iFootL]!.head[2];
+  const qRoot = yawQuat(root.yaw);
+  const spineQ = (f: number) => qMul(qAxis(AXIS_Z, -f * ty), qAxis(AXIS_X, -f * tf));
+  const qPelvis = qMul(qRoot, spineQ(0.15));
+  const ankleTarget = (f: FootState): Vec3 => [f.pos[0], f.pos[1], f.pos[2] + ankleRestZ];
+  const pelvisXY = cookLocalToWorld(root, [0, sm.shiftY, 0]);
+  const hipOffset = {
+    L: qRotate(qPelvis, sub(bones[iThighL]!.head, pelvisRest)),
+    R: qRotate(qPelvis, sub(bones[iThighR]!.head, pelvisRest)),
+  };
+  const reach = LEG_REACH_FRACTION * (thighLen + shinLen);
+  const walking = plan.speed >= 0.03;
+
+  // Legs. Every foot rests on a floor point (lifted while it swings) and may pivot on its ball (heel rise,
+  // pitch < 0) or its heel (toe rise, pitch > 0): as far as the leg needs to reach it, and further if the ankle
+  // would otherwise leave its range. A swinging foot starts from its lift-off pitch and rises to clear the floor.
+  const sole = (side: 'L' | 'R') => {
+    const footHead = bones[side === 'L' ? iFootL : iFootR]!.head;
+    const capsule = rig.capsules.find(c => c.capsule_id === `foot_${side}`)!;
+    const toe = bones[bone(rig, `toe_${side}`)]!;
+    return {
+      heel: [footHead[0], capsule.p0[1], 0] as Vec3,
+      ball: [footHead[0], toe.head[1], 0] as Vec3,
+      tip: [footHead[0], toe.tail[1], 0] as Vec3,
+      toeHead: toe.head,
+      ankle: footHead,
+    };
+  };
+  const soles = {L: sole('L'), R: sole('R')};
+  const gaitSide = (side: 'L' | 'R') => (side === 'L' ? 'left' : 'right') as 'left' | 'right';
+  const footOf = (side: 'L' | 'R') => (side === 'L' ? g.left : g.right);
+  const swingFade = 1 - smoothstep(clamp(g.u / TOE_RELAX_SWING, 0, 1));
+  for (const side of ['L', 'R'] as const) {
+    if (g.swing === gaitSide(side) && !sm.wasSwinging[side]) {
+      // Lift-off: the swing starts from the pose the foot had on the floor (heel raised, toe bent).
+      sm.liftPitch[side] = sm.footPitch[side];
+      sm.toeLift[side] = sm.toe[side];
+    }
+  }
+  const toeBend = (side: 'L' | 'R') => sm.toeLift[side] * swingFade;
+  const pivotAnkle = (side: 'L' | 'R', floor: Vec3, flat: Quat, pitch: number): Vec3 => {
+    const sl = soles[side];
+    const pivotRest = pitch < 0 ? sl.ball : sl.heel;
+    const pivot = add(floor, qRotate(flat, sub(pivotRest, [sl.ankle[0], sl.ankle[1], 0])));
+    return add(pivot, qRotate(qMul(flat, qAxis(AXIS_X, pitch)), sub(sl.ankle, pivotRest)));
+  };
+  /** +1 for a foot ahead of its hip (it reaches by raising the toe), -1 behind (by raising the heel). */
+  const pivotDirection = (floor: Vec3, hip: Vec3, flat: Quat) => (dot(sub(floor, hip), qRotate(flat, AXIS_Y)) >= 0 ? 1 : -1);
+  const pivotLimit = (direction: number) => (direction > 0 ? MAX_TOE_RISE_RAD : -MAX_HEEL_RISE_RAD);
+
+  // Pelvis: upstream height, lowered only as far as the feet need with their pivots used (correction 2). While a
+  // foot swings, the height its touchdown will need is approached across the swing rather than at the end.
+  const neutralZ = p.hip - 0.015 * Math.sin(Math.abs(tf));
+  const zToReach = (side: 'L' | 'R', floor: Vec3, flat: Quat, pelvisAt: Vec3) => {
+    const off = hipOffset[side];
+    const hip = add(pelvisAt, off);
+    const ankle = pivotAnkle(side, floor, flat, pivotLimit(pivotDirection(floor, hip, flat)));
+    const h = Math.hypot(hip[0] - ankle[0], hip[1] - ankle[1]);
+    return ankle[2] - off[2] + Math.sqrt(Math.max(reach * reach - h * h, 0));
+  };
+  let pelvisZ = neutralZ;
+  for (const side of ['L', 'R'] as const) {
+    const f = footOf(side);
+    pelvisZ = Math.min(pelvisZ, zToReach(side, f.pos, yawQuat(f.yaw), [pelvisXY[0], pelvisXY[1], neutralZ]));
+    if (g.swing === gaitSide(side)) {
+      const ahead = swingAhead(g, walking);
+      const later: Vec3 = [pelvisXY[0] + plan.moveDir[0] * ahead, pelvisXY[1] + plan.moveDir[1] * ahead, neutralZ];
+      const touchdown = swingTarget(g, root, plan.moveDir, walking, p, gaitSide(side));
+      const zTouchdown = Math.min(zToReach(side, touchdown, yawQuat(root.yaw), later), neutralZ);
+      pelvisZ = Math.min(pelvisZ, neutralZ + (zTouchdown - neutralZ) * smoothstep(clamp(g.u, 0, 1)));
+    }
+  }
+  const pelvisWorld: Vec3 = [pelvisXY[0], pelvisXY[1], pelvisZ];
+  sm.pelvisZ = pelvisZ;
+
+  const solveLegSide = (side: 'L' | 'R') => {
+    const f = footOf(side);
+    const sl = soles[side];
+    const hip = add(pelvisWorld, hipOffset[side]);
+    const pole = qRotate(qPelvis, AXIS_Y);
+    const flat = yawQuat(f.yaw);
+    const floor: Vec3 = [f.pos[0], f.pos[1], f.pos[2]];
+    const swinging = g.swing === gaitSide(side);
+    const limit = pivotLimit(pivotDirection(floor, hip, flat));
+    const reaches = (pitch: number) => dist(pivotAnkle(side, floor, flat, pitch), hip) <= reach + 1e-9;
+    let pitch = swinging ? sm.liftPitch[side] * swingFade : 0;
+    for (let k = 0; k < 6; k++) {
+      if (!reaches(pitch)) {
+        if (reaches(limit)) {
+          let lo = pitch;
+          let hi = limit;
+          for (let it = 0; it < 40; it++) {
+            const mid = 0.5 * (lo + hi);
+            if (reaches(mid)) hi = mid;
+            else lo = mid;
+          }
+          pitch = hi;
+        } else pitch = limit;
+      }
+      const ankle = pivotAnkle(side, floor, flat, pitch);
+      const knee = solveLeg(hip, ankle, thighLen, shinLen, pole);
+      const d = qRotate(qConj(qMul(flat, qAxis(AXIS_X, pitch))), unit(sub(ankle, knee)));
+      const ankleDeg = -Math.atan2(d[1], -d[2]) * DEG;
+      const want = clamp(ankleDeg, rom.ankle_pitch[0] + 1, rom.ankle_pitch[1] - 1);
+      if (Math.abs(want - ankleDeg) < 0.02) break;
+      pitch += (want - ankleDeg) * RAD;
+    }
+    if (swinging && !snap) pitch = approach(sm.footPitch[side], pitch, SWING_FOOT_PITCH_RATE_RAD_S * dt);
+    const footQ = qMul(flat, qAxis(AXIS_X, pitch));
+    let ankle = pivotAnkle(side, floor, flat, pitch);
+    if (swinging) {
+      const toeQ = qMul(footQ, qAxis(AXIS_X, toeBend(side)));
+      const toeHead = add(ankle, qRotate(footQ, sub(sl.toeHead, sl.ankle)));
+      const lowest = Math.min(
+        ...[sl.heel, sl.ball].map(pt => ankle[2] + qRotate(footQ, sub(pt, sl.ankle))[2]),
+        toeHead[2] + qRotate(toeQ, sub(sl.tip, sl.toeHead))[2],
+      );
+      ankle = [ankle[0], ankle[1], ankle[2] - Math.min(lowest, 0)];
+    }
+    return {knee: solveLeg(hip, ankle, thighLen, shinLen, pole), ankle, footQ, flat, pitch};
+  };
+  const legs = {L: solveLegSide('L'), R: solveLegSide('R')};
+
+  // Forward kinematics and IK over the GLB skeleton, parents first.
+  const n = bones.length;
+  const Q: Quat[] = new Array<Quat>(n);
+  const P: Vec3[] = new Array<Vec3>(n);
+  const fk = (i: number): Vec3 => {
+    const b = bones[i]!;
+    return add(P[b.parent]!, qRotate(Q[b.parent]!, sub(b.head, bones[b.parent]!.head)));
+  };
+  const swingTo = (i: number, restVec: Vec3, want: Vec3): Quat => {
+    const parentQ = Q[bones[i]!.parent]!;
+    return qNormalize(qMul(qFromTo(unit(qRotate(parentQ, restVec)), unit(want)), parentQ));
+  };
+  const arms: Record<'L' | 'R', ArmSolution | null> = {L: null, R: null};
+  let gazeYaw = sm.neckYaw;
+  let gazePitch = sm.neckPitch;
+  for (let i = 0; i < n; i++) {
+    const b = bones[i]!;
+    const name = b.name;
+    const side: 'L' | 'R' = name.endsWith('_L') ? 'L' : 'R';
+    if (name === 'root') {
+      Q[i] = qRoot;
+      P[i] = [root.x, root.y, 0];
+    } else if (name === 'pelvis') {
+      Q[i] = qPelvis;
+      P[i] = pelvisWorld;
+    } else if (name === 'spine_01' || name === 'spine_02' || name === 'spine_03') {
+      const f = name === 'spine_01' ? 0.28 : name === 'spine_02' ? 0.3 : 0.27;
+      Q[i] = qMul(Q[b.parent]!, spineQ(f));
+      P[i] = fk(i);
+    } else if (name === 'neck') {
+      P[i] = fk(i);
+      // Gaze in the chest frame, from the eyes; neck takes 0.45 and head 0.55 of it (fs-mbd split).
+      const chest = Q[b.parent]!;
+      const eyeRest: Vec3 = [0, 0, p.eye];
+      const eye = add(P[i]!, qRotate(chest, sub(eyeRest, b.head)));
+      const look = qRotate(qConj(chest), sub(t.gaze, eye));
+      const wantYaw = clamp(Math.atan2(look[0], Math.max(look[1], 0.05)), rom.neck_yaw[0] * RAD, rom.neck_yaw[1] * RAD);
+      const wantPitch = clamp(Math.atan2(-look[2], Math.max(Math.hypot(look[0], look[1]), 0.05)), rom.neck_pitch[0] * RAD, rom.neck_pitch[1] * RAD);
+      gazeYaw = snap ? wantYaw : approach(sm.neckYaw, wantYaw, NECK_RATE_RAD_S * dt);
+      gazePitch = snap ? wantPitch : approach(sm.neckPitch, wantPitch, NECK_RATE_RAD_S * dt);
+      Q[i] = qMul(chest, qMul(qAxis(AXIS_Z, -0.45 * gazeYaw), qAxis(AXIS_X, -0.45 * gazePitch)));
+    } else if (name === 'head') {
+      P[i] = fk(i);
+      Q[i] = qMul(Q[b.parent]!, qMul(qAxis(AXIS_Z, -0.55 * gazeYaw), qAxis(AXIS_X, -0.55 * gazePitch)));
+    } else if (name === 'upper_arm_L' || name === 'upper_arm_R') {
+      P[i] = fk(i);
+      const shoulderLocal = worldToCookLocal(root, P[i]!);
+      const target = side === 'L' ? sm.handL : sm.handR;
+      const sol = solveArm2Link(shoulderLocal, target, side === 'L' ? -1 : 1, p, rom);
+      // Correction 7: keep fs-mbd's elbow direction, place the grip exactly.
+      const l2 = p.forearm + 0.48 * p.hand;
+      // Soft reach limit: past (1 - ARM_SOFT_FRACTION) of full reach the grip approaches full extension
+      // exponentially, so the elbow straightens smoothly instead of at an unbounded rate.
+      const full = p.upperArm + l2;
+      const soft = ARM_SOFT_FRACTION * full;
+      const toTarget = sub(target, shoulderLocal);
+      const dTarget = norm(toTarget);
+      const dSoft = full - soft;
+      const reachTo = dTarget > dSoft ? add(shoulderLocal, scale(toTarget, (dSoft + soft * (1 - Math.exp(-(dTarget - dSoft) / soft))) / dTarget)) : target;
+      const elbowLocal = solveLeg(shoulderLocal, reachTo, p.upperArm, l2, sub(sol.elbow, shoulderLocal));
+      const handLocal = add(elbowLocal, scale(unit(sub(reachTo, elbowLocal)), l2));
+      arms[side] = {elbow: cookLocalToWorld(root, elbowLocal), hand: cookLocalToWorld(root, handLocal)};
+      const fore = bones[bone(rig, `forearm_${side}`)]!;
+      Q[i] = swingTo(i, sub(fore.head, b.head), sub(arms[side]!.elbow, P[i]!));
+    } else if (name === 'forearm_L' || name === 'forearm_R') {
+      P[i] = fk(i);
+      const grip = bones[bone(rig, `grip_${side}`)]!;
+      Q[i] = swingTo(i, sub(grip.head, b.head), sub(arms[side]!.hand, P[i]!));
+    } else if (name === 'thigh_L' || name === 'thigh_R') {
+      P[i] = fk(i);
+      const shin = bones[side === 'L' ? iShinL : iShinR]!;
+      Q[i] = swingTo(i, sub(shin.head, b.head), sub(legs[side].knee, P[i]!));
+    } else if (name === 'shin_L' || name === 'shin_R') {
+      P[i] = fk(i);
+      const foot = bones[side === 'L' ? iFootL : iFootR]!;
+      Q[i] = swingTo(i, sub(foot.head, b.head), sub(legs[side].ankle, P[i]!));
+    } else if (name === 'foot_L' || name === 'foot_R') {
+      P[i] = fk(i);
+      Q[i] = legs[side].footQ;
+    } else if (name === 'toe_L' || name === 'toe_R') {
+      // A planted toe stays flat on the floor while the heel rises; after lift-off it straightens over the first
+      // half of the swing.
+      P[i] = fk(i);
+      const swinging = g.swing === (side === 'L' ? 'left' : 'right');
+      const footPitch = legs[side].pitch;
+      sm.toe[side] = swinging ? toeBend(side) : -Math.min(footPitch, 0);
+      sm.wasSwinging[side] = swinging;
+      sm.footPitch[side] = footPitch;
+      Q[i] = qMul(Q[b.parent]!, qAxis(AXIS_X, sm.toe[side]));
+    } else {
+      // Rigid children: clavicles, hands (straight wrist), sockets, toes.
+      Q[i] = Q[b.parent]!;
+      P[i] = fk(i);
+    }
+  }
+  sm.neckYaw = gazeYaw;
+  sm.neckPitch = gazePitch;
+  sm.init = true;
+
+  const posed = (i: number, rest: Vec3): Vec3 => add(P[i]!, qRotate(Q[i]!, sub(rest, bones[i]!.head)));
+  const bonePoses: Record<string, StaffBonePose> = {};
+  for (let i = 0; i < n; i++) {
+    const b = bones[i]!;
+    bonePoses[b.name] = {head: P[i]!, tail: posed(i, b.tail), q: Q[i]!};
+  }
+  const sockets = Object.fromEntries(SOCKET_NAMES.map(s => [s, P[bone(rig, s)]!])) as Record<StaffSocket, Vec3>;
+  // Each end rides its bone; a capsule spanning a bending joint is then held at its manifest length about its
+  // midpoint, so every volume is a rigid capsule (the contact solver moves capsules as rigid links).
+  const volumes: StaffVolume[] = rig.capsules.map(c => {
+    const a = posed(c.b0, c.p0);
+    const b = posed(c.b1, c.p1);
+    const mid = scale(add(a, b), 0.5);
+    const half = scale(unit(sub(b, a)), 0.5 * dist(c.p0, c.p1));
+    return {
+      id: `${staffId}/${c.capsule_id}`,
+      staff_id: staffId,
+      capsule_id: c.capsule_id,
+      part: c.part,
+      bone: c.bone,
+      p0: sub(mid, half),
+      p1: add(mid, half),
+      radius_m: c.radius_m,
+    };
+  });
+
+  // Carried vessel: between the posed grips, rim at grip height, squared to the body.
+  let carried: StaffCarriedVolume | null = null;
+  if (t.carry?.load) {
+    const load = t.carry.load;
+    const gl = sockets.grip_L;
+    const gr = sockets.grip_R;
+    const across = unit([gr[0] - gl[0], gr[1] - gl[1], 0]);
+    const fwd: Vec3 = [Math.cos(root.yaw), Math.sin(root.yaw), 0];
+    const forward = unit(sub(fwd, scale(across, dot(fwd, across))));
+    const rim = 0.5 * (gl[2] + gr[2]);
+    carried = {
+      id: `${staffId}/load/${load.id}`,
+      staff_id: staffId,
+      load_id: load.id,
+      mass_kg: load.mass_kg,
+      center: [0.5 * (gl[0] + gr[0]), 0.5 * (gl[1] + gr[1]), rim - 0.5 * load.size_m[2]],
+      axes: [across, forward, AXIS_Z],
+      yaw: Math.atan2(across[1], across[0]),
+      q: qAxis(AXIS_Z, Math.atan2(across[1], across[0])),
+      half_m: [0.5 * load.size_m[0], 0.5 * load.size_m[1], 0.5 * load.size_m[2]],
+      held_by: [`${staffId}/hand_L`, `${staffId}/hand_R`],
+    };
+  }
+
+  // Audits, all measured from the posed skeleton.
+  const local = Q.map((q, i) => (bones[i]!.parent < 0 ? q : qNormalize(qMul(qConj(Q[bones[i]!.parent]!), q))));
+  let maxOmega = 0;
+  if (st.prevLocal && dt > 1e-9) {
+    for (let i = 0; i < n; i++) maxOmega = Math.max(maxOmega, qAngle(st.prevLocal[i]!, local[i]!) / dt);
+  }
+  st.prevLocal = local;
+  // Planted feet: the lowest sole point must be on the floor, and some sole contact (ball or heel, whichever the
+  // foot pivots on) must not slide.
+  const contacts = (side: 'L' | 'R'): [Vec3, Vec3] => {
+    const i = side === 'L' ? iFootL : iFootR;
+    return [posed(i, soles[side].ball), posed(i, soles[side].heel)];
+  };
+  const ankles = {left: contacts('L'), right: contacts('R')};
+  let skate = 0;
+  let zErr = 0;
+  for (const s of ['left', 'right'] as const) {
+    const planted = stance === 'both' || stance === s;
+    if (!planted) continue;
+    const [ball, heel] = ankles[s];
+    zErr = Math.max(zErr, Math.abs(Math.min(ball[2], heel[2])));
+    const prev = st.prevAnkles;
+    if (prev && (prev.stance === 'both' || prev.stance === s)) {
+      const slide = (a: Vec3, b: Vec3) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+      skate = Math.max(skate, Math.min(slide(ball, prev[s][0]), slide(heel, prev[s][1])));
+    }
+  }
+  st.prevAnkles = {left: ankles.left, right: ankles.right, stance};
+
+  const dirOf = (a: string, b: string) => unit(sub(P[bone(rig, b)]!, P[bone(rig, a)]!));
+  const inFrame = (q: Quat, v: Vec3) => qRotate(qConj(q), v);
+  const angleBetween = (a: Vec3, b: Vec3) => Math.acos(clamp(dot(a, b), -1, 1)) * DEG;
+  const chestQ = Q[bone(rig, 'spine_03')]!;
+  const shoulderAngles = (s: 'L' | 'R') => {
+    const dd = inFrame(chestQ, dirOf(`upper_arm_${s}`, `forearm_${s}`));
+    const sign = s === 'L' ? -1 : 1;
+    return {
+      flex: Math.atan2(dd[1], -dd[2]) * DEG,
+      abd: Math.atan2(Math.max(sign * dd[0], 0), Math.max(Math.hypot(dd[1], -dd[2]), 1e-4)) * DEG,
+    };
+  };
+  const legAngles = (s: 'L' | 'R') => {
+    const thigh = inFrame(qPelvis, dirOf(`thigh_${s}`, `shin_${s}`));
+    const shinWorld = dirOf(`shin_${s}`, `foot_${s}`);
+    const shinFoot = inFrame(Q[bone(rig, `foot_${s}`)]!, shinWorld);
+    return {
+      hip: Math.atan2(thigh[1], -thigh[2]) * DEG,
+      knee: angleBetween(dirOf(`thigh_${s}`, `shin_${s}`), shinWorld),
+      ankle: -Math.atan2(shinFoot[1], -shinFoot[2]) * DEG,
+    };
+  };
+  const elbow = (s: 'L' | 'R') => angleBetween(dirOf(`upper_arm_${s}`, `forearm_${s}`), dirOf(`forearm_${s}`, `hand_${s}`));
+  const shL = shoulderAngles('L');
+  const shR = shoulderAngles('R');
+  const legL = legAngles('L');
+  const legR = legAngles('R');
+  const angles: StaffJointAnglesDeg = {
+    neck_pitch: gazePitch * DEG,
+    neck_yaw: gazeYaw * DEG,
+    torso_flex: tf * DEG,
+    torso_yaw: ty * DEG,
+    shoulder_flex_l: shL.flex,
+    shoulder_abd_l: shL.abd,
+    elbow_flex_l: elbow('L'),
+    wrist_flex_l: 0,
+    shoulder_flex_r: shR.flex,
+    shoulder_abd_r: shR.abd,
+    elbow_flex_r: elbow('R'),
+    wrist_flex_r: 0,
+    hip_flex_l: legL.hip,
+    knee_flex_l: legL.knee,
+    ankle_pitch_l: legL.ankle,
+    hip_flex_r: legR.hip,
+    knee_flex_r: legR.knee,
+    ankle_pitch_r: legR.ankle,
+  };
+  const romOf: Record<keyof StaffJointAnglesDeg, RomKey> = {
+    neck_pitch: 'neck_pitch', neck_yaw: 'neck_yaw', torso_flex: 'torso_flex', torso_yaw: 'torso_yaw',
+    shoulder_flex_l: 'shoulder_flex', shoulder_abd_l: 'shoulder_abd', elbow_flex_l: 'elbow_flex', wrist_flex_l: 'wrist_flex',
+    shoulder_flex_r: 'shoulder_flex', shoulder_abd_r: 'shoulder_abd', elbow_flex_r: 'elbow_flex', wrist_flex_r: 'wrist_flex',
+    hip_flex_l: 'hip_flex', knee_flex_l: 'knee_flex', ankle_pitch_l: 'ankle_pitch',
+    hip_flex_r: 'hip_flex', knee_flex_r: 'knee_flex', ankle_pitch_r: 'ankle_pitch',
+  };
+  const violations: string[] = [];
+  for (const key of Object.keys(angles) as (keyof StaffJointAnglesDeg)[]) {
+    const [lo, hi] = rom[romOf[key]];
+    const v = angles[key];
+    if (!Number.isFinite(v) || v < lo - 1e-6 || v > hi + 1e-6) violations.push(`${key}=${v.toFixed(2)} outside [${lo}, ${hi}]`);
+  }
+  const headQ = Q[bone(rig, 'head')]!;
+  const eye = posed(bone(rig, 'head'), [0, 0, p.eye]);
+  const gazeError = angleBetween(qRotate(headQ, AXIS_Y), unit(sub(t.gaze, eye)));
+  const handErr = (s: 'L' | 'R', target: Vec3 | null) => (target ? dist(sockets[`grip_${s}`], target) : null);
+  let bladeClearance: number | null = null;
+  if (bladeNormal) {
+    const nWorld = sub(cookLocalToWorld(root, bladeNormal), cookLocalToWorld(root, [0, 0, 0]));
+    bladeClearance = dot(sub(sockets.claw_grip_L, sockets.pinch_grip_R), unit(nWorld));
+  }
+  return {
+    bones: bonePoses,
+    local,
+    sockets,
+    volumes,
+    carried,
+    gaze: t.gaze,
+    stance,
+    ankles,
+    audit: {
+      joint_angles_deg: angles,
+      rom_violations: violations,
+      stance,
+      stance_skate_m: skate,
+      stance_z_err_m: zErr,
+      max_joint_omega_rad_s: maxOmega,
+      hand_error_m: {
+        left: handErr('L', t.left ? cookLocalToWorld(root, sm.handL) : null),
+        right: handErr('R', t.right ? cookLocalToWorld(root, sm.handR) : null),
+      },
+      gaze_error_deg: gazeError,
+      com_inside_support: comInside,
+      blade_claw_clearance_m: bladeClearance,
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Crew
+
+interface Member {
+  id: string;
+  rig: StaffRig;
+  dispatch: StaffDispatch;
+  waypoints: {x: number; y: number}[];
+  state: SimState;
+  solved: Solved;
+  plan: Plan;
+  pending: {state: SimState; solved: Solved; plan: Plan; dt: number; waypoints: {x: number; y: number}[]} | null;
+}
+
+function pathLength(waypoints: readonly {x: number; y: number}[], x: number, y: number) {
+  let total = 0;
+  for (const wp of waypoints) {
+    total += Math.hypot(wp.x - x, wp.y - y);
+    x = wp.x;
+    y = wp.y;
+  }
+  return total;
+}
+
+function checkFinite(label: string, ...values: (number | undefined)[]) {
+  for (const v of values) if (v !== undefined && !Number.isFinite(v)) throw new Error(`staff dispatch: ${label} is not finite`);
+}
+
+/**
+ * The kitchen's staff. Pure TypeScript (no DOM, no three.js): dispatches in, posed frames and volumes out.
+ *
+ * Each tick: `propose(dt)` → (contacts accept or clamp each proposal) → `commit(id, accepted)`; any proposal not
+ * committed is applied as proposed at the next `propose` or `frames()`. `step(dt)` does both with no contacts.
+ */
+export class KitchenStaffCrew {
+  private readonly rigs = new Map<StaffPreset, StaffRig>();
+  private readonly members = new Map<string, Member>();
+
+  constructor(private readonly manifest: StaffRigManifest) {}
+
+  rig(preset: StaffPreset): StaffRig {
+    let rig = this.rigs.get(preset);
+    if (!rig) {
+      rig = prepareStaffRig(this.manifest, preset);
+      this.rigs.set(preset, rig);
+    }
+    return rig;
+  }
+
+  ids(): string[] {
+    return [...this.members.keys()];
+  }
+
+  /** Apply an accepted command; returns false for a stale or repeated seq. */
+  dispatch(cmd: StaffDispatch): boolean {
+    if (!cmd.staff_id) throw new Error('staff dispatch: staff_id is empty');
+    checkFinite('seq', cmd.seq);
+    checkFinite('goal', cmd.goal.x, cmd.goal.y, cmd.goal.yaw);
+    for (const v of cmd.via ?? []) checkFinite('via', v.x, v.y);
+    if (cmd.work_point) checkFinite('work_point', cmd.work_point.x, cmd.work_point.y, cmd.work_point.z);
+    if (cmd.load) checkFinite('load', cmd.load.mass_kg, ...cmd.load.size_m);
+    if (cmd.at) checkFinite('at', cmd.at.x, cmd.at.y, cmd.at.yaw);
+    if (!['walk', 'carry', 'prep'].includes(cmd.activity)) throw new Error(`staff dispatch: activity ${String(cmd.activity)}`);
+    const existing = this.members.get(cmd.staff_id);
+    if (existing) {
+      if (cmd.seq <= existing.dispatch.seq) return false;
+      existing.pending = null; // proposed under the previous command
+      existing.dispatch = cmd;
+      existing.waypoints = [...(cmd.via ?? []), cmd.goal];
+      return true;
+    }
+    const preset = cmd.preset ?? 'p50';
+    if (!STAFF_PRESETS.includes(preset)) throw new Error(`staff dispatch: preset ${String(preset)}`);
+    const rig = this.rig(preset);
+    const at = cmd.at ?? cmd.goal;
+    const root: StaffRoot = {x: at.x, y: at.y, yaw: at.yaw ?? cmd.goal.yaw ?? 0};
+    const state: SimState = {
+      root,
+      time: 0,
+      gait: newGait(root, rig.profile),
+      smooth: {init: false, handL: null, handR: null, tf: 0, ty: 0, shiftY: 0, neckYaw: 0, neckPitch: 0, toe: {L: 0, R: 0}, toeLift: {L: 0, R: 0}, wasSwinging: {L: false, R: false}, footPitch: {L: 0, R: 0}, liftPitch: {L: 0, R: 0}, pelvisZ: null, handTask: {L: false, R: false}, handFrom: {L: null, R: null}, handT: {L: HAND_TRANSITION_S, R: HAND_TRANSITION_S}},
+      prevLocal: null,
+      prevAnkles: null,
+    };
+    const plan: Plan = {to: root, remaining: 0, speed: 0, moveDir: [Math.cos(root.yaw), Math.sin(root.yaw)], arrived: false, aligned: false};
+    const waypoints = [...(cmd.via ?? []), cmd.goal];
+    const solved = solvePose(cmd.staff_id, cmd, rig, state, plan, 0, waypoints[0]!);
+    this.members.set(cmd.staff_id, {id: cmd.staff_id, rig, dispatch: cmd, waypoints, state, solved, plan, pending: null});
+    return true;
+  }
+
+  /** Remove a person from the scene. */
+  release(staffId: string): boolean {
+    return this.members.delete(staffId);
+  }
+
+  private targetYaw(m: Member): number {
+    const d = m.dispatch;
+    if (d.goal.yaw !== undefined) return d.goal.yaw;
+    if (d.activity === 'prep' && d.work_point) return Math.atan2(d.work_point.y - m.state.root.y, d.work_point.x - m.state.root.x);
+    return m.state.root.yaw;
+  }
+
+  /** fs-mbd WalkTo stepping toward the next accepted waypoint (obstacles are the contacts layer's job). */
+  private locomote(m: Member, dt: number): {plan: Plan; waypoints: {x: number; y: number}[]} {
+    const r = m.state.root;
+    const waypoints = [...m.waypoints];
+    const vmax = m.dispatch.max_walk_speed_m_s ?? DEFAULT_MAX_WALK_SPEED_M_S;
+    const maxSpeed = m.dispatch.activity === 'carry' ? Math.max(0.78 * vmax, 0.45) : vmax;
+    let x = r.x;
+    let y = r.y;
+    let yaw = r.yaw;
+    let speed = 0;
+    let moveDir: [number, number] = m.plan.moveDir;
+    // Correction 6: accelerate and brake at WALK_ACCEL_M_S2, stopping on the goal.
+    const remaining = pathLength(waypoints, x, y);
+    const brake = Math.sqrt(2 * WALK_ACCEL_M_S2 * Math.max(remaining - STOP_RADIUS_M, 0));
+    const vNow = clamp(Math.min(maxSpeed, brake, m.plan.speed + WALK_ACCEL_M_S2 * Math.max(dt, 0)), 0, maxSpeed);
+    let budget = Math.max(vNow, remaining > STOP_RADIUS_M ? 0.05 : 0) * Math.max(dt, 0);
+    while (waypoints.length) {
+      const wp = waypoints[0]!;
+      const final = waypoints.length === 1;
+      const dx = wp.x - x;
+      const dy = wp.y - y;
+      const d = Math.hypot(dx, dy);
+      if (final ? d <= STOP_RADIUS_M : d <= ARRIVE_RADIUS_M) {
+        if (final) break;
+        waypoints.shift();
+        continue;
+      }
+      const stepLen = Math.min(budget, d);
+      if (stepLen <= 0) break;
+      moveDir = [dx / d, dy / d];
+      x += moveDir[0] * stepLen;
+      y += moveDir[1] * stepLen;
+      budget -= stepLen;
+      if (budget <= 1e-12 || final) break;
+    }
+    const travelled = Math.hypot(x - r.x, y - r.y);
+    speed = dt > 0 ? travelled / dt : 0;
+    if (this.arrivedAt(m, waypoints, x, y)) yaw = wrapAngle(yaw + clamp(angleDelta(yaw, this.targetYaw(m)), -ARRIVE_TURN_RATE_RAD_S * dt, ARRIVE_TURN_RATE_RAD_S * dt));
+    else if (speed > 0.02) yaw = wrapAngle(yaw + clamp(angleDelta(yaw, Math.atan2(moveDir[1], moveDir[0])), -WALK_TURN_RATE_RAD_S * dt, WALK_TURN_RATE_RAD_S * dt));
+    return {plan: this.planAt(m, waypoints, {x, y, yaw}, speed, moveDir), waypoints};
+  }
+
+  private arrivedAt(m: Member, waypoints: {x: number; y: number}[], x: number, y: number) {
+    const last = waypoints[waypoints.length - 1] ?? m.dispatch.goal;
+    return waypoints.length <= 1 && Math.hypot(last.x - x, last.y - y) <= ARRIVE_RADIUS_M;
+  }
+
+  private planAt(m: Member, waypoints: {x: number; y: number}[], to: StaffRoot, speed: number, moveDir: [number, number]): Plan {
+    const arrived = this.arrivedAt(m, waypoints, to.x, to.y);
+    const aligned = arrived && Math.abs(angleDelta(to.yaw, this.targetYaw(m))) < 0.05;
+    const remaining = Math.max(pathLength(waypoints, to.x, to.y) - STOP_RADIUS_M, 0);
+    return {to, remaining, speed, moveDir, arrived, aligned};
+  }
+
+  private apply(m: Member, p: NonNullable<Member['pending']>) {
+    m.state = p.state;
+    m.solved = p.solved;
+    m.plan = p.plan;
+    m.waypoints = p.waypoints;
+    m.pending = null;
+  }
+
+  /**
+   * Propose every person's next step, posed at both ends. Nothing moves until `commit`: a proposal that is not
+   * committed before the next `propose` or `dispatch` is dropped, and the person keeps the committed pose.
+   */
+  propose(dt: number): StaffMotionProposal[] {
+    checkFinite('dt', dt);
+    const out: StaffMotionProposal[] = [];
+    for (const m of this.members.values()) {
+      m.pending = null;
+      const {plan, waypoints} = this.locomote(m, dt);
+      const state = structuredClone(m.state);
+      const solved = solvePose(m.id, m.dispatch, m.rig, state, plan, dt, waypoints[0] ?? m.dispatch.goal);
+      m.pending = {state, solved, plan, dt, waypoints};
+      out.push({
+        staff_id: m.id,
+        dt_s: dt,
+        from: {...m.state.root},
+        to: {...plan.to},
+        volumes_from: m.solved.volumes,
+        volumes_to: solved.volumes,
+        carried_from: m.solved.carried,
+        carried_to: solved.carried,
+        sockets_from: m.solved.sockets,
+        sockets_to: solved.sockets,
+      });
+    }
+    return out;
+  }
+
+  /**
+   * Accept a proposal. `fraction` is the share of the step the contacts layer executed: the person is re-posed
+   * `fraction * dt` into the step with the root at `accepted`. At fraction 0 nothing advances (no joint, no gait,
+   * no clock) and the committed pose stays the proposal's `volumes_from`.
+   */
+  commit(staffId: string, accepted: StaffRoot, fraction = 1): void {
+    const m = this.members.get(staffId);
+    if (!m?.pending) return;
+    checkFinite('accepted root', accepted.x, accepted.y, accepted.yaw);
+    checkFinite('fraction', fraction);
+    const p = m.pending;
+    m.pending = null;
+    const f = clamp(fraction, 0, 1);
+    if (f <= 0) return;
+    const same =
+      f >= 1 - 1e-12 &&
+      Math.hypot(accepted.x - p.plan.to.x, accepted.y - p.plan.to.y) < 1e-9 &&
+      Math.abs(angleDelta(accepted.yaw, p.plan.to.yaw)) < 1e-9;
+    if (same) {
+      this.apply(m, p);
+      return;
+    }
+    const dt = p.dt * f;
+    const from = m.state.root;
+    const moved = Math.hypot(accepted.x - from.x, accepted.y - from.y);
+    const moveDir: [number, number] = moved > 1e-9 ? [(accepted.x - from.x) / moved, (accepted.y - from.y) / moved] : p.plan.moveDir;
+    // Only the vias the accepted root actually reached are consumed.
+    const waypoints = [...m.waypoints];
+    while (waypoints.length > 1 && Math.hypot(waypoints[0]!.x - accepted.x, waypoints[0]!.y - accepted.y) <= ARRIVE_RADIUS_M) waypoints.shift();
+    const plan = this.planAt(m, waypoints, {x: accepted.x, y: accepted.y, yaw: wrapAngle(accepted.yaw)}, dt > 0 ? moved / dt : 0, moveDir);
+    const state = structuredClone(m.state);
+    const solved = solvePose(m.id, m.dispatch, m.rig, state, plan, dt, waypoints[0] ?? m.dispatch.goal);
+    this.apply(m, {state, solved, plan, dt, waypoints});
+  }
+
+  /** Accept `fraction` of the proposed step, with the root interpolated along it (contacts without sliding). */
+  commitFraction(staffId: string, fraction: number): void {
+    const m = this.members.get(staffId);
+    if (!m?.pending) return;
+    checkFinite('fraction', fraction);
+    const f = clamp(fraction, 0, 1);
+    const a = m.state.root;
+    const b = m.pending.plan.to;
+    this.commit(staffId, {x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f, yaw: wrapAngle(a.yaw + angleDelta(a.yaw, b.yaw) * f)}, f);
+  }
+
+  /** propose + commit as proposed (no contacts layer). */
+  step(dt: number): StaffFrame[] {
+    for (const proposal of this.propose(dt)) this.commit(proposal.staff_id, proposal.to);
+    return this.frames();
+  }
+
+  /** Committed volumes of everyone. */
+  volumes(): StaffVolume[] {
+    return [...this.members.values()].flatMap(m => m.solved.volumes);
+  }
+
+  frames(): StaffFrame[] {
+    const out: StaffFrame[] = [];
+    for (const m of this.members.values()) {
+      const s = m.solved;
+      const plan = m.plan;
+      const d = m.dispatch;
+      const phase: StaffPhase =
+        plan.speed > 0.02
+          ? 'walking'
+          : !plan.arrived || !plan.aligned
+            ? plan.arrived ? 'turning' : 'standing'
+            : m.state.gait.swing !== null
+              ? 'settling'
+              : d.activity === 'prep' ? 'working' : d.activity === 'carry' ? 'holding' : 'standing';
+      out.push({
+        staff_id: m.id,
+        seq: d.seq,
+        preset: m.rig.preset,
+        label: m.rig.label,
+        activity: d.activity,
+        phase,
+        time_s: m.state.time,
+        root: {...m.state.root},
+        speed_m_s: plan.speed,
+        gait_phase: m.state.gait.phase,
+        bones: s.bones,
+        sockets: s.sockets,
+        volumes: s.volumes,
+        carried: s.carried,
+        gaze_target: s.gaze,
+        audit: s.audit,
+      });
+    }
+    return out;
+  }
+}

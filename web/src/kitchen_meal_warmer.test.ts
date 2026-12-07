@@ -8,7 +8,9 @@ import { type MovingFixtures, ServiceContacts, visibleSolids } from "./kitchen/m
 import { mealStations } from "./kitchen/meal_service";
 import { fitSideCookBail } from "./kitchen/meal_side_finish";
 import { broccoliCargoMesh } from "./kitchen/meal_side_props";
-import { warmerPanSeat } from "./kitchen/meal_warmer";
+import { clearCabinetDoor, warmerPanSeat } from "./kitchen/meal_warmer";
+import { KitchenStaffCrew, parseStaffManifest } from "./kitchen/kitchen_staff";
+import { staffTrafficAgent } from "./kitchen/meal_traffic";
 import { planarPose, type RigidPose, SpatialContactWorld } from "./kitchen/spatial_contacts";
 
 const source = new URL("../static/kitchen/assets/", import.meta.url);
@@ -17,6 +19,63 @@ const meta = await Bun.file(new URL("commissary_catering_3200.site_metadata.json
 const { createKitchenMovers }: { createKitchenMovers: (room: Group, spec: unknown) => MovingFixtures } =
   await import(new URL("../kitchen_scene.mjs", source).href);
 const dock = mealStations(doc.fixtures).warmer;
+
+test("the prep cook can clear the actual holding door so the broccoli can hot-hold", async () => {
+  const roomBytes = await Bun.file(new URL("commissary_catering_3200.glb", source)).arrayBuffer();
+  const hardwareBytes = await Bun.file(new URL("../fixtures/equipment_contacts.glb", source)).arrayBuffer();
+  const {installEquipmentContacts} = await import(new URL("../equipment.mjs", source).href);
+  const rig = parseStaffManifest(await Bun.file(new URL("../staff/staff_rig_manifest.json", source)).json());
+  const at = {x:11.91, y:10.41, yaw:0};
+  async function openStation() {
+    const loader = new GLTFLoader(), room = (await loader.parseAsync(roomBytes, "")).scene;
+    installEquipmentContacts(room, doc, (await loader.parseAsync(hardwareBytes, "")).scene);
+    const movers = createKitchenMovers(room, doc);
+    const contacts = new ServiceContacts(room, movers, undefined, doc.fixtures);
+    const door = movers.doors.find(h => h.hazard === "warmer_door")!;
+    const fleet = new CommissaryFleetController(manifestFromKitchenFiles(meta, doc), "service");
+    fleet.startServiceShift("human");
+    const packet = fleet.snapshot(), bodies = new KitchenCadFleet(), dt = 1/30;
+    const crew = new KitchenStaffCrew(rig);
+    const tick = (open: boolean) => {
+      const proposed = crew.propose(dt);
+      contacts.resolve(bodies, packet, packet, proposed, () => {}, [], new Map(), dt, open ? ["warmer_door"] : []);
+      for (const proposal of proposed) {
+        crew.commitFraction(proposal.staff_id, contacts.last!.agents.get(proposal.staff_id)!.fraction);
+      }
+      return contacts.last!.agents.get(door.door.name)?.contacts.some(c => c.b.agent === "prep");
+    };
+    for (let i = 0; i < 120; i++) tick(true);
+    expect(door.angle).toBeGreaterThan(2.8);
+    crew.dispatch({staff_id:"prep", seq:1, preset:"p50", at, goal:at, activity:"walk"});
+    return {tick, door:door.door, crew, contacts};
+  }
+  const occupied = await openStation();
+  for (let i = 0; i < 120; i++) occupied.tick(false);
+  expect(occupied.contacts.applianceHeat().holdingOn).toBe(false);
+  expect(occupied.tick(false)).toBe(true);
+
+  const clearing = await openStation();
+  const cook = staffTrafficAgent(clearing.crew.frames()[0]!, "withdrawing");
+  const xs = cook.footprint.map(p => p[0]), ys = cook.footprint.map(p => p[1]);
+  const end = clearCabinetDoor(clearing.door, cook.position, dock.yaw, {id:cook.id,
+    min_m:[Math.min(...xs), Math.min(...ys), 0], max_m:[Math.max(...xs), Math.max(...ys), 2]});
+  // A cook already outside the arc never crosses the hinge to reach the opposite edge.
+  const hinge = clearing.door.getWorldPosition(new Vector3());
+  for (const side of [-1, 1]) {
+    const x = hinge.x + side * 3, y = -hinge.z;
+    expect(clearCabinetDoor(clearing.door, [x, y], dock.yaw, {
+      id: cook.id, min_m: [x - .25, y - .25, 0], max_m: [x + .25, y + .25, 1.9],
+    })).toEqual([x, y]);
+  }
+  clearing.crew.dispatch({staff_id:"prep", seq:2, goal:{x:end[0], y:end[1], yaw:at.yaw}, walk_facing_rad:at.yaw, activity:"walk"});
+  for (let i = 0; i < 180; i++) clearing.tick(true);
+  const root = clearing.crew.frames()[0]!.root;
+  expect(Math.hypot(root.x - end[0], root.y - end[1])).toBeLessThan(.065);
+  let contactsOnClosing = 0;
+  for (let i = 0; i < 120; i++) if (clearing.tick(false)) contactsOnClosing++;
+  expect(contactsOnClosing).toBe(0);
+  expect(clearing.contacts.applianceHeat().holdingOn).toBe(true);
+});
 
 test("the original holding cabinet closes over a full hotel pan on attached slides behind its original handle", async () => {
   const bytes = await Bun.file(new URL("commissary_catering_3200.glb", source)).arrayBuffer();

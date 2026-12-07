@@ -31,6 +31,7 @@ import {
 } from "./meal_service";
 import { type KitchenMeasurements, loadKitchenMeasurements } from "./meal_thermal";
 import { dockedChassisFootprint, KitchenWalkMap, servingPassAisles } from "./meal_navigation";
+import { clearCabinetDoor } from "./meal_warmer";
 import {
   convexHull,
   MealTraffic,
@@ -838,6 +839,7 @@ export class MealWorkcell {
         });
         return true;
       }
+      if (worker.role === "cook" && release.station === "warmer") this.waiting.set(worker.id, release.exit);
       this.releasing.delete(worker.id);
       this.routes.delete(worker.id);
       return false;
@@ -956,12 +958,20 @@ export class MealWorkcell {
     const egress = corridor && this.walkMap.clear(worker.position, corridor[0]) &&
       this.walkMap.clear(corridor[0], corridor[1]) ? corridor : undefined;
     const passBody = release.station === "pass" && worker.archetype ? ARCHETYPE_CATALOG[worker.archetype] : undefined;
-    const exit = egress?.[1] ??
-      (
+    const cookAtCabinet = worker.role === "cook" && release.station === "warmer"
+      ? this.people.find(person => person.staff_id === worker.id) : undefined;
+    const leaf = cookAtCabinet && this.options.scene.getObjectByName("fx_holding_cab_1_door");
+    const beyondLeaf = cookAtCabinet && leaf &&
+      clearCabinetDoor(leaf, worker.position, this.stations.warmer.yaw, staffFootprint(cookAtCabinet));
+    const cabinetExit = beyondLeaf &&
+      Math.hypot(beyondLeaf[0] - worker.position[0], beyondLeaf[1] - worker.position[1]) <= STAFF_FACING_WALK_MAX_M &&
+      this.walkMap.clear(worker.position, beyondLeaf) ? beyondLeaf : undefined;
+    const exit = cabinetExit ?? egress?.[1] ?? (
       release.station === "combi" && (release.object === "side-dressing" || broadsidePan) &&
         this.walkMap.clear(worker.position, awayFromOvenHinge)
         ? awayFromOvenHinge
-        : this.retreatFromStation(worker, release.stance, release.yaw, passBody && dockedChassisFootprint(release.yaw, passBody)));
+        : this.retreatFromStation(worker, release.stance, release.yaw, passBody && dockedChassisFootprint(release.yaw, passBody))
+    );
     // Keep the released hand clear at the dock until there is room to move the whole chassis.
     if (!exit && passBody) return true;
     if (exit) {

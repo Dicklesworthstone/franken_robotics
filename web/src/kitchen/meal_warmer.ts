@@ -1,5 +1,32 @@
 import { BoxGeometry, CylinderGeometry, Mesh, Object3D, Vector3 } from "three";
-import type { MealDock } from "./meal_service";
+import type { FloorPoint, MealDock } from "./meal_service";
+import type { KitchenAabb } from "./lie_fleet";
+
+/** Back the whole cook beyond the arc of the actual leaf before it swings shut. */
+export function clearCabinetDoor(door: Object3D, from: FloorPoint, facing: number, body: KitchenAabb): FloorPoint {
+  door.updateWorldMatrix(true, true);
+  const hinge = door.getWorldPosition(new Vector3()), vertex = new Vector3();
+  let leafRadius = 0;
+  door.traverseVisible(part => {
+    if (!(part instanceof Mesh)) return;
+    const positions = part.geometry.getAttribute("position");
+    for (let i = 0; i < positions.count; i++) {
+      vertex.fromBufferAttribute(positions, i).applyMatrix4(part.matrixWorld);
+      leafRadius = Math.max(leafRadius, Math.hypot(vertex.x - hinge.x, vertex.z - hinge.z));
+    }
+  });
+  const dx = Math.max(from[0] - body.min_m[0], body.max_m[0] - from[0]);
+  const dy = Math.max(from[1] - body.min_m[1], body.max_m[1] - from[1]);
+  // The release controller accepts the last 65 mm of a backstep. Leave the whole
+  // body outside the sweep even at that point and through its subsequent turn.
+  const radius = leafRadius + Math.hypot(dx, dy) + .067;
+  const x = from[0] - hinge.x, y = from[1] + hinge.z;
+  if (Math.hypot(x, y) >= radius) return [from[0], from[1]];
+  const nx = -Math.cos(facing), ny = -Math.sin(facing);
+  const across = x * ny - y * nx, along = x * nx + y * ny;
+  const retreat = Math.sqrt(Math.max(0, radius * radius - across * across)) - along;
+  return [from[0] + retreat * nx, from[1] + retreat * ny];
+}
 
 // A full-size steam pan is 305 x 508 mm. Universal holding cabinet slides use 6.4 mm wire
 // on 38.1 mm adjustment increments (Metro C5, spec 13.93, pp. 2–3).

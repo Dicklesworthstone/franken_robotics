@@ -19,6 +19,19 @@ const staticFriction=0.38,slidingFriction=0.27;
 const steel=new MeshStandardMaterial({color:0xaab9bf,metalness:0.76,roughness:0.35});
 const v=(p:RigidPose)=>new Vector3(p.p[0],p.p[2],-p.p[1]);
 const surface=(x:number)=>boardTop+Math.max(0,Math.min(1,(x-rampStart)/(rampEnd-rampStart)))*(rampTop-boardTop);
+/** The FrankenSim catalog builds a 20-sided inner wall at 95.5% of the outer radius. */
+export function stockpotOpening(pot:Object3D,size:"8qt"|"20qt"){
+  let body:Mesh|undefined;
+  pot.traverse(n=>{if(n instanceof Mesh&&n.material.name==="brushed_ss304"&&!n.name.toLowerCase().includes("lid")&&!body)body=n;});
+  const lid=pot.getObjectByName("asset_nsf_stockpot_"+size+"_lid");
+  if(!body||!lid)throw new Error("Missing catalog stockpot body or lid: "+size);
+  body.geometry.computeBoundingBox();body.updateWorldMatrix(true,false);
+  const bounds=body.geometry.boundingBox!,middle=bounds.getCenter(new Vector3());
+  const mouth=body.localToWorld(new Vector3(middle.x,bounds.max.y,middle.z));
+  const fixtureFloor=body.localToWorld(new Vector3(middle.x,bounds.min.y,middle.z)).y;
+  const radius=(bounds.max.x-bounds.min.x)/2;
+  return {mouth,fixtureFloor,radius,lid,apothem:radius*0.955*Math.cos(Math.PI/20)};
+}
 function rail(root:Object3D,a:Vector3,b:Vector3,d:number,name:string){
   const axis=b.clone().sub(a),m=new Mesh(new CylinderGeometry(d/2,d/2,axis.length(),12),steel);
   m.name=name;m.position.copy(a).lerp(b,0.5);m.quaternion.setFromUnitVectors(up,axis.normalize());root.add(m);
@@ -58,23 +71,12 @@ export class VegetablePour {
   private startedEmpty=false;
 
   constructor(private readonly tray:Object3D,diced:Group,pot:Object3D,yaw:number){
-    // The catalog's 20-sided stainless body is distinct from the removable lid, water disk and foam.
-    let body:Mesh|undefined;
-    pot.traverse(n=>{if(n instanceof Mesh&&n.material.name==="brushed_ss304"&&!n.name.toLowerCase().includes("lid")&&!body)body=n;});
-    if(!body)throw new Error("The catalog stockpot has no steel body");
-    const lid=pot.getObjectByName("asset_nsf_stockpot_20qt_lid");
-    if(!lid)throw new Error("The catalog stockpot has no lid");this.lid=lid;
-    body.geometry.computeBoundingBox();
-    const bounds=body.geometry.boundingBox!,middle=bounds.getCenter(new Vector3());
-    body.updateWorldMatrix(true,false);
-    this.mouth=body.localToWorld(new Vector3(middle.x,bounds.max.y,middle.z));
-    this.potBottom=body.localToWorld(new Vector3(middle.x,bounds.min.y,middle.z)).y+0.012;
-    this.fixtureFloor=this.potBottom-0.012;
-    // FrankenSim's _build_stockpot uses 0.955 of the outer radius and 20 facets on the inner wall.
-    this.aperture=(bounds.max.x-bounds.min.x)*0.5*0.955*Math.cos(Math.PI/20);
+    const opening=stockpotOpening(pot,"20qt");
+    this.mouth=opening.mouth;this.lid=opening.lid;this.fixtureFloor=opening.fixtureFloor;
+    this.potBottom=this.fixtureFloor+0.012;this.aperture=opening.apothem;
     this.upright=new Quaternion().setFromAxisAngle(up,yaw);
     this.rack.name="stockpot vegetable tipping rest";this.rack.position.copy(this.mouth);this.rack.quaternion.copy(this.upright);
-    const radius=(bounds.max.x-bounds.min.x)*0.5,front=-0.144,h=0.070;
+    const radius=opening.radius,front=-0.144,h=0.070;
     const rollerCentre=new Vector3(front,h,0);
     this.fulcrum=rollerCentre.clone().applyQuaternion(this.upright).add(this.mouth);
     const roller=new Mesh(new CylinderGeometry(0.009,0.009,0.058,24),steel);

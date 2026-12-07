@@ -229,7 +229,7 @@ export function staffTrafficAgent(frame: StaffFrame, activity: TrafficActivity, 
   };
 }
 
-/** The agent a contact side belongs to: a carried load (`<carrier>/load/<id>`) counts as its carrier. */
+/** Inline staff loads from staffProposal carry their owner's ID in the contact name. */
 function contactOwner(agent: string) {
   const k = agent.indexOf("/load/");
   return k < 0 ? agent : agent.slice(0, k);
@@ -242,6 +242,13 @@ function contactOwner(agent: string) {
 export function trafficBlockers(resolution: FrameResolution | null | undefined): Map<string, TrafficBlocker> {
   const out = new Map<string, TrafficBlocker>();
   if (!resolution) return out;
+  // Original cookware retains its own agent ID in contact witnesses. The
+  // accepted carrier result records custody for this frame, including handoffs.
+  const carriers = new Map<string, string>();
+  for (const [id, result] of resolution.agents) {
+    for (const vessel of Object.keys(result.carried)) carriers.set(vessel, contactOwner(id));
+  }
+  const ownerOf = (id: string | undefined) => id === undefined ? undefined : carriers.get(id) ?? contactOwner(id);
   const sums = new Map<string, Map<string, FloorPoint>>();
   for (const [id, r] of resolution.agents) {
     const self = contactOwner(id);
@@ -250,10 +257,10 @@ export function trafficBlockers(resolution: FrameResolution | null | undefined):
     const sum = sums.get(self) ?? new Map<string, FloorPoint>();
     sums.set(self, sum);
     for (const c of r.contacts) {
-      const aSelf = c.a.agent !== undefined && contactOwner(c.a.agent) === self;
-      const other = aSelf ? c.b.agent : c.a.agent;
-      if (!other || contactOwner(other) === self) continue;
-      const owner = contactOwner(other);
+      const a = ownerOf(c.a.agent), b = ownerOf(c.b.agent);
+      const aSelf = a === self;
+      const owner = aSelf ? b : b === self ? a : undefined;
+      if (!owner || owner === self) continue;
       agents.add(owner);
       // The normal points the way `a` separates from `b`.
       const s = aSelf ? 1 : -1;

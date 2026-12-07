@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test";
-import { Box3, Group, Mesh, Raycaster, Vector3 } from "three";
+import { Box3, Group, Mesh, MeshPhysicalMaterial, Raycaster, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { KitchenStaffCrew, parseStaffManifest, type StaffGesture } from "./kitchen/kitchen_staff";
-import { ladleLiquidSurface, MealUtensil, type MealUtensilKind } from "./kitchen/meal_utensils";
+import { MealProps } from "./kitchen/meal_props";
+import { mealStations } from "./kitchen/meal_service";
+import { fitCookwareGrain, ladleLiquidSurface, MealUtensil, type MealUtensilKind } from "./kitchen/meal_utensils";
 import { interpolatePose, solidGap, type RigidPose, type SolidShape, type Vec3 } from "./kitchen/spatial_contacts";
 
 const assets=new URL("../static/kitchen/meal/",import.meta.url);
@@ -44,6 +46,60 @@ function verifyVisibleContact(tool:MealUtensil,pose:RigidPose,expectedCount:numb
   expect(shapes.length).toBeGreaterThan(1);
   expect(largestGap).toBeLessThan(0.00001);
 }
+
+test("the original NSF cookware keeps its steel reflectance and every metal face has a usable brush direction", async () => {
+  const ids = ["NSF-HOTEL-PAN-HALF-4IN","NSF-STOCKPOT-8QT","NSF-STOCKPOT-20QT","NSF-CHEF-KNIFE-8IN","NSF-LADLE-8OZ"];
+  let steelParts = 0, otherMaterials = 0, metalFaces = 0;
+  for (const id of ids) {
+    const data = await Bun.file(new URL(id + ".glb", assets)).arrayBuffer();
+    const root = (await new GLTFLoader().parseAsync(data, "")).scene;
+    const meshes: Mesh[] = [];
+    root.traverse(n => { if (n instanceof Mesh) meshes.push(n); });
+    const source = meshes.map(n => ({geometry:n.geometry, material:n.material, index:n.geometry.index,
+      p:n.geometry.getAttribute("position"), normals:n.geometry.getAttribute("normal"), uv:n.geometry.getAttribute("uv")}));
+    fitCookwareGrain(root);
+    for (const [i, mesh] of meshes.entries()) {
+      const original = source[i]!, g = mesh.geometry, mat = mesh.material;
+      const uv = g.getAttribute("uv");
+      expect(g).toBe(original.geometry); expect(g.index).toBe(original.index); expect(mat).toBe(original.material);
+      expect(g.getAttribute("position")).toBe(original.p); expect(g.getAttribute("normal")).toBe(original.normals);
+      if (!(mat instanceof MeshPhysicalMaterial) || mat.name !== "brushed_ss304") {
+        expect(uv).toBe(original.uv); otherMaterials++; continue;
+      }
+      steelParts++;
+      expect(mat.metalness).toBeCloseTo(0.94,5); expect(mat.roughness).toBeCloseTo(0.28,5);
+      expect(mat.anisotropy).toBeCloseTo(0.65,5); expect(uv.count).toBe(original.p.count);
+      const v = (j: number) => new Vector3().fromBufferAttribute(original.p, j);
+      const index = g.index!;
+      for (let k=0;k<index.count;k+=3) {
+        const a=index.getX(k), b=index.getX(k+1), c=index.getX(k+2);
+        const cross = v(b).sub(v(a)).cross(v(c).sub(v(a))).length();
+        if (cross < 1e-12) continue;
+        const area = (uv.getX(b)-uv.getX(a))*(uv.getY(c)-uv.getY(a)) - (uv.getY(b)-uv.getY(a))*(uv.getX(c)-uv.getX(a));
+        expect(Math.abs(area)/cross).toBeGreaterThan(id === "NSF-HOTEL-PAN-HALF-4IN" ? 0.99 : 1e-4);
+        metalFaces++;
+      }
+      fitCookwareGrain(root);
+      expect(g.getAttribute("uv")).toBe(uv);
+    }
+  }
+  expect(steelParts).toBe(7); expect(otherMaterials).toBeGreaterThan(0); expect(metalFaces).toBeGreaterThan(1100);
+
+  const room = await Bun.file(new URL("../assets/commissary_catering_3200.scene3d.v1.json", assets)).json();
+  const props = await MealProps.load(mealStations(room.fixtures), async id => {
+    const bytes = await Bun.file(new URL(id + ".glb", assets)).arrayBuffer();
+    return (await new GLTFLoader().parseAsync(bytes, "")).scene;
+  });
+  const fitted = new Set<string>();
+  props.root.traverse(n => {
+    if (!(n instanceof Mesh) || !(n.material instanceof MeshPhysicalMaterial) || n.material.name !== "brushed_ss304") return;
+    expect(n.geometry.hasAttribute("uv") || n.geometry.hasAttribute("tangent"), n.name).toBe(true);
+    fitted.add(n.name);
+  });
+  expect([...fitted].some(name => name.includes("hotel_pan"))).toBe(true);
+  expect([...fitted].some(name => name.includes("stockpot"))).toBe(true);
+  expect([...fitted].some(name => name.includes("ladle"))).toBe(true);
+});
 
 test("the catalog knife and hollow ladle rest on a rotated counter with their rendered metal inside the registered 3D solids", async()=>{
   const counter=new Vector3(2.3,1.0,-4.1);

@@ -1,9 +1,32 @@
-import { Box3, BoxGeometry, Group, LatheGeometry, Matrix4, Mesh, MeshStandardMaterial, Object3D, Quaternion, Raycaster, Vector2, Vector3 } from "three";
+import { Box3, BoxGeometry, BufferAttribute, Group, LatheGeometry, Matrix4, Mesh, MeshPhysicalMaterial, MeshStandardMaterial, Object3D, Quaternion, Raycaster, Vector2, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import type { StaffFrame, StaffMotionProposal } from "./kitchen_staff";
 import { shapesFromObject, type LinkMotion, type RigidPose, type SolidShape, type Vec3 } from "./spatial_contacts";
 
 export type MealUtensilKind="knife"|"ladle";
+
+/** The original NSF equipment exports brushed steel without its tangent frame.
+ * Use the metric face projections of FrankenSim kitchen-web's shop.boxUVs. */
+export function fitCookwareGrain(asset: Object3D) {
+  asset.traverse(node => {
+    if (!(node instanceof Mesh) || !(node.material instanceof MeshPhysicalMaterial) ||
+        node.material.name !== "brushed_ss304" || node.material.anisotropy <= 0) return;
+    const geometry = node.geometry;
+    if (geometry.hasAttribute("uv") || geometry.hasAttribute("tangent")) return;
+    const position = geometry.getAttribute("position"), normal = geometry.getAttribute("normal");
+    if (!position || !normal) return;
+    const uv = new BufferAttribute(new Float32Array(position.count * 2), 2);
+    for (let i = 0; i < position.count; i++) {
+      const x = Math.abs(normal.getX(i)), y = Math.abs(normal.getY(i)), z = Math.abs(normal.getZ(i));
+      if (y >= x && y >= z) uv.setXY(i, position.getX(i), position.getZ(i));
+      else if (x >= z) uv.setXY(i, position.getZ(i), position.getY(i));
+      else uv.setXY(i, position.getX(i), position.getY(i));
+    }
+    geometry.setAttribute("uv", uv);
+  });
+  return asset;
+}
+
 export type UtensilUse="chop"|"stir"|"scoop"|"pour"|"carry";
 type Socket="pinch_grip_R"|"grip_R"|"claw_zone_L"|"pour_target"|"blade_edge"|"blade_belly"|"blade_tip"|"blade_heel";
 type HandFrame={root:Pick<StaffFrame["root"],"yaw">;sockets:Pick<StaffFrame["sockets"],"pinch_grip_R"|"grip_R">};
@@ -105,7 +128,7 @@ export class MealUtensil {
   static async load(kind:MealUtensilKind, read?:(id:string)=>Promise<Object3D>){
     const id=catalog[kind].id;
     const model=read?await read(id):(await new GLTFLoader().loadAsync("/kitchen/meal/"+id+".glb")).scene;
-    return new MealUtensil(kind,model);
+    return new MealUtensil(kind,fitCookwareGrain(model));
   }
   private constructor(readonly kind:MealUtensilKind,model:Object3D) {
     const asset=catalog[kind], grip=inThree(asset.sockets[asset.grip]!);

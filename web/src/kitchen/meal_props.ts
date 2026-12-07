@@ -8,7 +8,7 @@ import type {StaffMotionProposal} from "./kitchen_staff";
 import {bowlShellContacts,broccoliCargoMesh,broccoliPourPoint,broccoliServingBowl,broccoliScoopPoint,broccoliSpoonful,setBroccoliBowlPortions,setBroccoliIceFraction,setBroccoliPanPortions} from "./meal_side_props";
 import {lemonBroccoliRecipe,servingShelf} from "./meal_side";
 import {MealRinse} from "./meal_rinse";
-import {MealUtensil} from "./meal_utensils";
+import {fitCookwareGrain, MealUtensil} from "./meal_utensils";
 import {MealToolsWork} from "./meal_tools_work";
 import {fitVegetableChute,VegetablePour} from "./meal_pour";
 import {StoveStirring} from "./meal_stirring";
@@ -155,7 +155,10 @@ export class MealProps {
     const [soup,pasta,pan,knife,ladle,stirring]=await Promise.all([this.vessel("NSF-STOCKPOT-20QT",load),
       this.vessel("NSF-STOCKPOT-8QT",load),this.vessel("NSF-HOTEL-PAN-HALF-4IN",load),MealUtensil.load("knife",load),
       MealUtensil.load("ladle",load),StoveStirring.load(stations,load)]);
-    return new MealProps(stations,soup,pasta,pan,knife,ladle,stirring);
+    const props = new MealProps(stations,soup,pasta,pan,knife,ladle,stirring);
+    // The deep ladle cuts and bends a fresh mesh from the original stainless shank during assembly.
+    fitCookwareGrain(props.root);
+    return props;
   }
   private constructor(private stations:MealStations,soupPot:Group,pastaPot:Group,pan:Group,readonly knife:MealUtensil,ladle:MealUtensil,readonly stirring:StoveStirring) {
     this.root.name="Family service cookware and ingredients";

@@ -53,6 +53,8 @@ export const STAFF_MANIFEST_SCHEMA_ID = 'fs.kitchen.staff_rig.v1';
 export const STAFF_PRESETS = ['p05', 'p50', 'p95'] as const;
 export type StaffPreset = (typeof STAFF_PRESETS)[number];
 export type StaffActivity = 'walk' | 'carry' | 'prep';
+/** How a carry is held (`StaffDispatch.carry_hand`). */
+export type StaffCarryHand = 'both' | 'right';
 /**
  * What the hands do at a prep work point:
  * - `chop` (default): fs-mbd KnifePinchAndClaw. The right grip chops 7 cm right of the work point, and the left
@@ -103,6 +105,16 @@ const RELAXED_ELBOW_DEG = 25;
 const WALK_ACCEL_M_S2 = 1.5;
 /** A hand moving between a free hang and a task grip takes this long, starting and ending at rest [s]. */
 const HAND_TRANSITION_S = 0.6;
+/**
+ * One-handed carry (`carry_hand: 'right'`): the right pinch is held at chest height, this share of the way from the
+ * elbow to the shoulder height (p50: 1.247 m), in front of the right chest.
+ */
+export const STAFF_CHEST_CARRY_SHARE = 0.52;
+/** Of the one-handed hold: distance in front of the torso surface and right of the midline, at p50 size [m]. */
+const CHEST_CARRY_AHEAD_M = 0.12;
+const CHEST_CARRY_RIGHT_M = 0.12;
+/** Forward reach of a two-handed carry's load from the hips, for the balance model [m]. */
+const BOTH_CARRY_AHEAD_M = 0.24;
 /** Arm reach the torso hinge aims a task target inside, and where the soft reach limit starts (fractions). */
 const ARM_TASK_REACH = 0.94;
 const ARM_SOFT_FRACTION = 0.04;
@@ -128,6 +140,8 @@ const TOE_RELAX_SWING = 0.5;
 const TOE_LAND_SWING = 0.5;
 /** Length of a step taken straight backward, as a fraction of the forward step. */
 const BACKSTEP_LENGTH_SCALE = 0.45;
+/** A swing target keeps clear across the body of a stance foot pointing within this of the facing [rad]. */
+const CROSS_GUARD_YAW_RAD = 0.2;
 const MAX_HEEL_RISE_RAD = 30 * (Math.PI / 180);
 const MAX_TOE_RISE_RAD = 15 * (Math.PI / 180);
 /** A swinging foot, free of the floor, pitches no faster than this [rad/s]. */
@@ -561,11 +575,23 @@ function swingAhead(g: GaitState, walking: boolean) {
   return walking ? Math.min((1 - clamp(g.u, 0, 1)) * g.swingDist * g.travelRatio, g.travelLeft) : 0;
 }
 
-/** Touchdown point, aimed at where the root will be when the swing ends so the foot lands at rest. */
+/**
+ * Touchdown point, aimed at where the root will be when the swing ends so the foot lands at rest. It never crosses
+ * the other foot: across the body it stays at least a shoe width (+1 cm) on its own side of it, so stepping sideways
+ * is a step out with the leading foot and a step together with the trailing one.
+ */
 function swingTarget(g: GaitState, root: StaffRoot, moveDir: [number, number], walking: boolean, p: Profile, side: 'left' | 'right'): Vec3 {
   const ahead = swingAhead(g, walking);
   const n = nominalFoot({x: root.x + moveDir[0] * ahead, y: root.y + moveDir[1] * ahead, yaw: root.yaw}, p, side);
-  return [n[0] + moveDir[0] * g.lead, n[1] + moveDir[1] * g.lead, 0];
+  const target: Vec3 = [n[0] + moveDir[0] * g.lead, n[1] + moveDir[1] * g.lead, 0];
+  const other = side === 'left' ? g.right : g.left;
+  // Only while the stance foot points where the body faces: mid-turn, across the body means nothing to it.
+  if (Math.abs(angleDelta(other.yaw, root.yaw)) > CROSS_GUARD_YAW_RAD) return target;
+  const rgt: [number, number] = [Math.sin(root.yaw), -Math.cos(root.yaw)];
+  const across = (target[0] - other.pos[0]) * rgt[0] + (target[1] - other.pos[1]) * rgt[1];
+  const gap = p.shoeWidth + 0.01;
+  const push = side === 'left' ? Math.min(-gap - across, 0) : Math.max(gap - across, 0);
+  return [target[0] + rgt[0] * push, target[1] + rgt[1] * push, 0];
 }
 
 function stepGait(g: GaitState, root: StaffRoot, speed: number, moveDir: [number, number], travelLeft: number, p: Profile, dt: number) {
@@ -595,7 +621,10 @@ function stepGait(g: GaitState, root: StaffRoot, speed: number, moveDir: [number
       // The first step from standing is short: it lasts until the stance foot is (1 - lead) step behind.
       const stanceFoot = foot(side === 'left' ? 'right' : 'left');
       const ahead = (stanceFoot.pos[0] - root.x) * moveDir[0] + (stanceFoot.pos[1] - root.y) * moveDir[1];
-      g.swingDist = clamp(ahead + (1 - TOUCHDOWN_LEAD_STEPS) * step, 0.2 * step, 1.2 * step);
+      // A leading foot stepping out first (sideways) has the whole step to cover: it takes at least half a step. A
+      // first step back, landing out of sight on a raised heel, takes at least 0.4 of one.
+      const leads = (f.pos[0] - root.x) * moveDir[0] + (f.pos[1] - root.y) * moveDir[1] > ahead;
+      g.swingDist = clamp(ahead + (1 - TOUCHDOWN_LEAD_STEPS) * step, (leads ? 0.5 : backward > 0.5 ? 0.4 : 0.2) * step, 1.2 * step);
     } else g.swingDist = 0.5 * step;
   };
   if (g.swing === null) {
@@ -604,9 +633,10 @@ function stepGait(g: GaitState, root: StaffRoot, speed: number, moveDir: [number
     if (!walking && !settleL && !settleR) return;
     let side: 'left' | 'right';
     if (walking) {
-      // Swing the trailing foot first.
+      // Swing the trailing foot first; stepping mostly sideways, the leading foot steps out first.
       const along = (f: FootState) => (f.pos[0] - root.x) * moveDir[0] + (f.pos[1] - root.y) * moveDir[1];
-      side = along(g.left) <= along(g.right) ? 'left' : 'right';
+      const sideways = Math.abs(moveDir[0] * Math.sin(root.yaw) - moveDir[1] * Math.cos(root.yaw)) > Math.SQRT1_2;
+      side = along(g.left) <= along(g.right) !== sideways ? 'left' : 'right';
     } else {
       const err = (side: 'left' | 'right') => dist(foot(side).pos, nominalFoot(root, p, side));
       side = settleL && (!settleR || err('left') >= err('right')) ? 'left' : 'right';
@@ -770,8 +800,19 @@ export interface StaffDispatch {
   work_point?: {x: number; y: number; z: number};
   /** prep: what the hands do at the work point (default `chop`); see `StaffGesture`. */
   gesture?: StaffGesture;
-  /** carry: the vessel held at both handles; size_m = [handle-to-handle width, depth, height]. */
+  /**
+   * carry: the vessel; size_m = [handle-to-handle width, depth, height]. Held at both handles, or with
+   * `carry_hand: 'right'` by its near edge in the right pinch.
+   */
   load?: {id: string; mass_kg: number; size_m: Vec3};
+  /**
+   * carry: `both` (default) holds `load` at both handles at elbow height. `right` carries one-handed: the right pinch
+   * (`pinch_grip_R`) held still at chest height in front of the right chest (`STAFF_CHEST_CARRY_SHARE`; p50 1.247 m)
+   * through walking, turning and standing, the left hand hanging still at the side (no arm swing). Without a `load`
+   * this carries the utensil the workcell holds at `pinch_grip_R`, upright as for a pour; with one, the vessel (under
+   * `HEAVY_DUAL_HAND_THRESHOLD_KG`, else refused) is held level by its near edge, extending ahead of the hand.
+   */
+  carry_hand?: StaffCarryHand;
   max_walk_speed_m_s?: number;
   /**
    * Hold this facing (kitchen yaw [rad]) while walking the via points and goal, instead of turning to the direction
@@ -815,8 +856,8 @@ export interface StaffCarriedVolume {
   yaw: number;
   q: Quat;
   half_m: Vec3;
-  /** Volume ids of the hands holding it (their contact with it is the grip, not a collision). */
-  held_by: [string, string];
+  /** Volume ids of the hands holding it (their contact with it is the grip, not a collision): both, or `hand_R` alone. */
+  held_by: string[];
 }
 
 export interface StaffBonePose {
@@ -974,8 +1015,10 @@ interface Targets {
   gaze: Vec3;
   guard: boolean;
   gesture: StaffGesture | null;
-  carry: {load: NonNullable<StaffDispatch['load']> | null} | null;
+  carry: {load: NonNullable<StaffDispatch['load']> | null; hand: StaffCarryHand} | null;
   carriedMass: number;
+  /** Forward distance of the carried mass from the hips, for the balance model [m]. */
+  carryAhead: number;
 }
 
 const GRIPS = {L: 'grip_L', R: 'grip_R'} as const;
@@ -994,6 +1037,11 @@ function carryHold(d: StaffDispatch, p: Profile) {
   return {halfSpan, carryY, carryZ};
 }
 
+/** The one-handed carry's right pinch, cook-local: chest height, in front of the right chest. */
+function chestCarryHold(p: Profile): Vec3 {
+  return [CHEST_CARRY_RIGHT_M * p.scale, p.torsoRadius + CHEST_CARRY_AHEAD_M * p.scale, p.elbow + STAFF_CHEST_CARRY_SHARE * (p.shoulder - p.elbow)];
+}
+
 function activityTargets(d: StaffDispatch, rig: StaffRig, st: SimState, plan: Plan, waypoint: {x: number; y: number}): Targets {
   const p = rig.profile;
   const root = st.root;
@@ -1002,7 +1050,22 @@ function activityTargets(d: StaffDispatch, rig: StaffRig, st: SimState, plan: Pl
   const ahead = moving
     ? ([waypoint.x, waypoint.y, p.eye - 0.15] as Vec3)
     : cookLocalToWorld(root, [0, 1.25, p.eye - 0.1]);
-  const none = {wrist: {L: 0, R: 0}, guard: false, gesture: null, carry: null, carriedMass: 0};
+  const none = {wrist: {L: 0, R: 0}, guard: false, gesture: null, carry: null, carriedMass: 0, carryAhead: BOTH_CARRY_AHEAD_M};
+  if (d.activity === 'carry' && d.carry_hand === 'right') {
+    const hold = chestCarryHold(p);
+    const right = cookLocalToWorld(root, hold);
+    return {
+      ...none,
+      left: null,
+      right,
+      sockets: {L: 'grip_L', R: 'pinch_grip_R'},
+      reach: {L: null, R: right},
+      gaze: ahead,
+      carry: {load: d.load ?? null, hand: 'right'},
+      carriedMass: d.load?.mass_kg ?? 0,
+      carryAhead: hold[1] + (d.load ? 0.5 * d.load.size_m[1] : 0),
+    };
+  }
   if (d.activity === 'carry') {
     const {halfSpan, carryY, carryZ} = carryHold(d, p);
     const left = cookLocalToWorld(root, [-halfSpan, carryY, carryZ]);
@@ -1014,7 +1077,7 @@ function activityTargets(d: StaffDispatch, rig: StaffRig, st: SimState, plan: Pl
       sockets: GRIPS,
       reach: {L: left, R: right},
       gaze: ahead,
-      carry: {load: d.load ?? null},
+      carry: {load: d.load ?? null, hand: 'both'},
       carriedMass: d.load?.mass_kg ?? 0,
     };
   }
@@ -1106,7 +1169,9 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
   // Free hands hang with the elbow bent 25 degrees and swing opposite to the legs while walking (correction 3);
   // fs-mbd's lateral offset and swing amplitude.
   const shHalf = 0.415 * p.breadth;
-  const swing = plan.speed > 0.05 ? 0.16 * Math.sin(2 * Math.PI * g.phase) * p.scale : 0;
+  // A one-handed carry keeps the other arm still at the side, clear of what the person walks past.
+  const still = t.carry?.hand === 'right';
+  const swing = plan.speed > 0.05 && !still ? 0.16 * Math.sin(2 * Math.PI * g.phase) * p.scale : 0;
   const armL2 = p.forearm + 0.48 * p.hand;
   const hang = Math.sqrt(p.upperArm ** 2 + armL2 ** 2 + 2 * p.upperArm * armL2 * Math.cos(RELAXED_ELBOW_DEG * RAD));
   const freeHand = (sign: number, y: number): Vec3 => {
@@ -1114,7 +1179,7 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
     const drop = Math.sqrt(Math.max(hang * hang - (0.05 * p.scale) ** 2 - y * y, 0));
     return [x, y, p.shoulder - drop];
   };
-  const freeL = freeHand(-1, 0.04 * p.scale + swing);
+  const freeL = freeHand(-1, (still ? 0 : 0.04 * p.scale) + swing);
   const freeR = freeHand(1, 0.04 * p.scale - swing);
   // Correction 9: the arm solve places the controlled socket. Its rest offset from the elbow joint (forearm head),
   // through the wrist bent `wrist` about the rest axis normal to the forearm, is the arm's second link.
@@ -1134,7 +1199,7 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
   const arm = {L: armGeometry('L', t.sockets.L, sm.wrist.L), R: armGeometry('R', t.sockets.R, sm.wrist.R)};
   // Switching between a free hang and a task grip, to another gesture or to another socket, the controlled socket
   // moves along a smoothstep from where it was, starting and ending at the gesture's own pace.
-  const mode = t.gesture ?? (t.carry ? 'carry' : 'free');
+  const mode = t.gesture ?? (t.carry ? `carry-${t.carry.hand}` : 'free');
   const modeChanged = sm.handMode !== mode;
   sm.handMode = mode;
   const handOver = (side: 'L' | 'R', task: Vec3 | null, free: Vec3): Vec3 => {
@@ -1232,7 +1297,7 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
     const c = Math.cos(tf * RAD);
     const upperY = shift + 0.52 * spineLen * s;
     const loadM = Math.max(t.carriedMass, 0);
-    const loadY = shift + 0.72 * spineLen * s + 0.24 * c;
+    const loadY = shift + 0.72 * spineLen * s + t.carryAhead * c;
     const localY = (0.14 * shift + 0.54 * upperY + loadM * loadY) / (p.mass + loadM);
     const w = cookLocalToWorld(root, [0, localY, 0]);
     return [w[0], w[1]];
@@ -1397,7 +1462,9 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
     const footQ = qMul(flat, qAxis(AXIS_X, pitch));
     let ankle = pivotAnkle(side, floor, flat, pitch);
     if (swinging) {
-      const toeQ = qMul(footQ, qAxis(AXIS_X, toeBend(side)));
+      // The toe as the toe bone poses it: a heel-raised landing bends it flat, so its tip does not hold the foot up.
+      const landing = smoothstep(clamp((g.u - (1 - TOE_LAND_SWING)) / TOE_LAND_SWING, 0, 1));
+      const toeQ = qMul(footQ, qAxis(AXIS_X, toeBend(side) - Math.min(pitch, 0) * landing));
       const toeHead = add(ankle, qRotate(footQ, sub(sl.toeHead, sl.ankle)));
       const lowest = Math.min(
         ...[sl.heel, sl.ball].map(pt => ankle[2] + qRotate(footQ, sub(pt, sl.ankle))[2]),
@@ -1540,7 +1607,26 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
 
   // Carried vessel: between the posed grips, rim at grip height, squared to the body.
   let carried: StaffCarriedVolume | null = null;
-  if (t.carry?.load) {
+  if (t.carry?.load && t.carry.hand === 'right') {
+    // One-handed: level and squared to the body, its near edge (midpoint) in the right pinch, rim at the pinch.
+    const load = t.carry.load;
+    const pinch = sockets.pinch_grip_R;
+    const forward: Vec3 = [Math.cos(root.yaw), Math.sin(root.yaw), 0];
+    const across: Vec3 = [Math.sin(root.yaw), -Math.cos(root.yaw), 0];
+    const yaw = Math.atan2(across[1], across[0]);
+    carried = {
+      id: `${staffId}/load/${load.id}`,
+      staff_id: staffId,
+      load_id: load.id,
+      mass_kg: load.mass_kg,
+      center: [pinch[0] + 0.5 * load.size_m[1] * forward[0], pinch[1] + 0.5 * load.size_m[1] * forward[1], pinch[2] - 0.5 * load.size_m[2]],
+      axes: [across, forward, AXIS_Z],
+      yaw,
+      q: qAxis(AXIS_Z, yaw),
+      half_m: [0.5 * load.size_m[0], 0.5 * load.size_m[1], 0.5 * load.size_m[2]],
+      held_by: [`${staffId}/hand_R`],
+    };
+  } else if (t.carry?.load) {
     const load = t.carry.load;
     const gl = sockets.grip_L;
     const gr = sockets.grip_R;
@@ -1768,6 +1854,12 @@ export class KitchenStaffCrew {
     if (cmd.at) checkFinite('at', cmd.at.x, cmd.at.y, cmd.at.yaw);
     if (!['walk', 'carry', 'prep'].includes(cmd.activity)) throw new Error(`staff dispatch: activity ${String(cmd.activity)}`);
     if (cmd.gesture !== undefined && !STAFF_GESTURES.includes(cmd.gesture)) throw new Error(`staff dispatch: gesture ${String(cmd.gesture)}`);
+    if (cmd.carry_hand !== undefined && cmd.carry_hand !== 'both' && cmd.carry_hand !== 'right') {
+      throw new Error(`staff dispatch: carry_hand ${String(cmd.carry_hand)}`);
+    }
+    if (cmd.activity === 'carry' && cmd.carry_hand === 'right' && cmd.load && cmd.load.mass_kg >= HEAVY_DUAL_HAND_THRESHOLD_KG) {
+      throw new Error(`staff dispatch: a one-handed carry holds less than ${HEAVY_DUAL_HAND_THRESHOLD_KG} kg, not ${cmd.load.mass_kg} kg`);
+    }
     const existing = this.members.get(cmd.staff_id);
     if (cmd.walk_facing_rad !== undefined) {
       checkFinite('walk_facing_rad', cmd.walk_facing_rad);

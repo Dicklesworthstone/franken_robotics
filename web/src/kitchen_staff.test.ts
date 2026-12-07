@@ -4,7 +4,9 @@ import {
   MAX_FOOT_SKATE_M,
   MAX_STANCE_FOOT_Z_ERR_M,
   MIN_CLAW_BLADE_OFFSET_M,
+  HEAVY_DUAL_HAND_THRESHOLD_KG,
   STAFF_CAPSULE_IDS,
+  STAFF_CHEST_CARRY_SHARE,
   STAFF_FACING_WALK_MAX_M,
   STAFF_FACING_WALK_MAX_SPEED_M_S,
   STAFF_GESTURES,
@@ -343,14 +345,14 @@ describe('facing-held walks (service backstep)', () => {
     });
   }
 
-  test('a turn-around from standing (no facing held) now stays inside the joint-rate bound; it peaked at 28 rad/s', () => {
+  test('a turn-around from standing (no facing held) peaks under 13 rad/s; it peaked at 28, then 15', () => {
     for (const preset of STAFF_PRESETS) {
       const crew = atDock(preset, 'walk');
       crew.dispatch({staff_id: 'cook', seq: 2, goal: {x: DOCK.x + 4, y: DOCK.y}, activity: 'walk'});
       let turned = false;
       for (let k = 0; k < 360; k++) {
         const f = crew.step(DT)[0]!;
-        healthy(f);
+        healthy(f, 13);
         turned ||= yawErr(f.root.yaw, 0) < 0.05;
       }
       // Without walk_facing_rad the cook turns to the direction of travel, as before.
@@ -373,6 +375,33 @@ describe('facing-held walks (service backstep)', () => {
     expect(yawErr(turn.frames()[0]!.root.yaw, Math.PI / 2)).toBeLessThan(0.05);
   });
 
+  for (const preset of STAFF_PRESETS) {
+    test(`${preset}: 0.45 m pass sidesteps step out and together without crossing, and land without a jolt`, () => {
+      // Sideways, the leading foot steps out first and the trailing foot never crosses it (they crossed, and the
+      // COM left the support for 3 frames). The swing's floor check bends the toe flat as the toe bone does, so a
+      // heel-raised swing foot ends where it is planted, not 36 mm above it (a 23.9 rad/s landing jolt).
+      const right: [number, number] = [Math.sin(DOCK.yaw), -Math.cos(DOCK.yaw)];
+      const fwd: [number, number] = [Math.cos(DOCK.yaw), Math.sin(DOCK.yaw)];
+      for (const [dx, dy] of [right, [-right[0], -right[1]], [-fwd[0], -fwd[1]]] as [number, number][]) {
+        for (const hand of [undefined, 'right'] as const) {
+          const crew = atDock(preset, 'walk');
+          const activity = hand ? 'carry' : 'walk';
+          crew.dispatch({staff_id: 'cook', seq: 2, goal: {x: DOCK.x + 0.45 * dx, y: DOCK.y + 0.45 * dy}, activity, carry_hand: hand, walk_facing_rad: DOCK.yaw});
+          const rgt: [number, number] = [Math.sin(DOCK.yaw), -Math.cos(DOCK.yaw)];
+          for (let k = 0; k < 240; k++) {
+            const f = crew.step(DT)[0]!;
+            healthy(f, 12);
+            // The left foot stays left of the right, a shoe width apart (centre lines).
+            const across = (f.bones.foot_R!.head[0] - f.bones.foot_L!.head[0]) * rgt[0] + (f.bones.foot_R!.head[1] - f.bones.foot_L!.head[1]) * rgt[1];
+            expect(across).toBeGreaterThan(manifest.rigs[preset].anthropometrics_si.shoe_width_m!);
+          }
+          const f = crew.frames()[0]!;
+          expect(Math.hypot(f.root.x - DOCK.x - 0.45 * dx, f.root.y - DOCK.y - 0.45 * dy)).toBeLessThan(0.05);
+        }
+      }
+    });
+  }
+
   test('a facing-held walk is bounded and validated', () => {
     const crew = atDock('p50', 'walk');
     expect(() => crew.dispatch({staff_id: 'cook', seq: 2, goal: {x: DOCK.x + STAFF_FACING_WALK_MAX_M + 0.1, y: DOCK.y}, activity: 'walk', walk_facing_rad: DOCK.yaw})).toThrow('facing-held walk');
@@ -380,6 +409,127 @@ describe('facing-held walks (service backstep)', () => {
     expect(() => crew.dispatch({staff_id: 'cook', seq: 3, via: [{x: DOCK.x + 0.7, y: DOCK.y}], goal: {x: DOCK.x, y: DOCK.y + 0.6}, activity: 'walk', walk_facing_rad: DOCK.yaw})).toThrow('facing-held walk');
     expect(() => crew.dispatch({staff_id: 'cook', seq: 4, goal: {x: DOCK.x + 0.45, y: DOCK.y}, activity: 'walk', walk_facing_rad: Number.NaN})).toThrow('walk_facing_rad');
     expect(crew.dispatch({staff_id: 'cook', seq: 5, goal: {x: DOCK.x + STAFF_FACING_WALK_MAX_M, y: DOCK.y}, activity: 'walk', walk_facing_rad: DOCK.yaw})).toBe(true);
+  });
+});
+
+describe('one-handed chest carry (carry_hand: right)', () => {
+  const PAN = {id: 'base-tray', mass_kg: 2.5, size_m: [0.33, 0.46, 0.04] as Vec3};
+  /** Cook-local [right, forward, up] of a kitchen point. */
+  const localOf = (f: StaffFrame, p: Vec3) => worldToCookLocal(f.root, p);
+  for (const preset of STAFF_PRESETS) {
+    for (const load of [null, PAN]) {
+      test(`${preset} ${load ? 'light pan' : 'utensil'}: the right pinch stays at chest height through the walk and turn, the left arm hangs still`, () => {
+        const dispatch: StaffDispatch = {
+          staff_id: 'cook', seq: 1, preset, at: {x: 0, y: 0, yaw: 0}, goal: {x: 4, y: 0, yaw: Math.PI / 2},
+          activity: 'carry', carry_hand: 'right', ...(load ? {load} : {}),
+        };
+        const frames = run(dispatch);
+        const a = manifest.rigs[preset].anthropometrics_si as Record<'elbow_height_m' | 'shoulder_height_m' | 'torso_capsule_radius_m' | 'shoulder_breadth_m', number>;
+        const chestZ = a.elbow_height_m + STAFF_CHEST_CARRY_SHARE * (a.shoulder_height_m - a.elbow_height_m);
+        if (preset === 'p50') expect(chestZ).toBeCloseTo(1.247, 3);
+        const phases = new Set<string>();
+        const leftY: number[] = [];
+        for (const f of frames) {
+          phases.add(f.phase);
+          expect(f.audit.rom_violations).toEqual([]);
+          expect(f.audit.stance_skate_m).toBeLessThan(MAX_FOOT_SKATE_M);
+          expect(f.audit.stance_z_err_m).toBeLessThan(MAX_STANCE_FOOT_Z_ERR_M);
+          expect(f.audit.max_joint_omega_rad_s).toBeLessThan(JOINT_RATE_BOUND_RAD_S);
+          expect(f.audit.com_inside_support).toBe(true);
+          expect(f.hand_sockets).toEqual({left: null, right: 'pinch_grip_R'});
+          expect(f.hand_targets.left).toBeNull();
+          expect(f.audit.hand_error_m.right!).toBeLessThan(1e-4);
+          const pinch = localOf(f, f.sockets.pinch_grip_R);
+          expect(Math.abs(f.sockets.pinch_grip_R[2] - chestZ)).toBeLessThan(1e-4);
+          expect(pinch[0]).toBeGreaterThan(0.05); // right of the midline
+          expect(pinch[1]).toBeGreaterThan(a.torso_capsule_radius_m + 0.05); // in front of the chest
+          const left = localOf(f, f.sockets.grip_L);
+          expect(left[0]).toBeLessThan(-0.5 * a.shoulder_breadth_m); // at the side, outside the shoulder line
+          if (f.phase === 'walking') leftY.push(left[1]);
+          if (!load) {
+            expect(f.carried).toBeNull();
+            continue;
+          }
+          const pan = f.carried!;
+          expect(pan.held_by).toEqual(['cook/hand_R']);
+          expect(pan.mass_kg).toBe(PAN.mass_kg);
+          // Level, squared to the body, its near edge midpoint in the pinch and its rim at pinch height.
+          expect(pan.axes[2]).toEqual([0, 0, 1]);
+          expect(Math.abs(pan.yaw - (f.root.yaw - Math.PI / 2))).toBeLessThan(1e-9);
+          const nearEdge: Vec3 = [pan.center[0] - pan.half_m[1] * pan.axes[1][0], pan.center[1] - pan.half_m[1] * pan.axes[1][1], pan.center[2] + pan.half_m[2]];
+          expect(dist(nearEdge, f.sockets.pinch_grip_R)).toBeLessThan(1e-9);
+          // Clear of the torso, the head and the hanging left arm.
+          for (const v of f.volumes.filter(v => v.part === 'torso' || v.part === 'head' || v.capsule_id.endsWith('_L'))) {
+            for (let i = 0; i <= 20; i++) {
+              const s = i / 20;
+              const p: Vec3 = [v.p0[0] + (v.p1[0] - v.p0[0]) * s, v.p0[1] + (v.p1[1] - v.p0[1]) * s, v.p0[2] + (v.p1[2] - v.p0[2]) * s];
+              expect(pointToBox(p, pan)).toBeGreaterThan(v.radius_m);
+            }
+          }
+        }
+        // No arm swing: the left hand stays within 5 mm fore-aft while walking.
+        expect(leftY.length).toBeGreaterThan(60);
+        expect(Math.max(...leftY) - Math.min(...leftY)).toBeLessThan(0.005);
+        expect(phases.has('walking')).toBe(true);
+        const last = frames.at(-1)!;
+        expect(last.phase).toBe('holding');
+        expect(Math.hypot(last.root.x - 4, last.root.y)).toBeLessThan(0.05);
+        expect(last.root.yaw).toBeCloseTo(Math.PI / 2, 2);
+      });
+    }
+  }
+
+  test('with a held facing (a short pass sidestep) the pinch keeps its height and the pan its yaw', () => {
+    const crew = new KitchenStaffCrew(manifest);
+    const at = {x: 2, y: 2, yaw: Math.PI};
+    crew.dispatch({staff_id: 'cook', seq: 1, preset: 'p50', at, goal: at, activity: 'carry', carry_hand: 'right', load: PAN});
+    for (let k = 0; k < 60; k++) crew.step(DT);
+    crew.dispatch({staff_id: 'cook', seq: 2, goal: {x: 2, y: 2.45}, activity: 'carry', carry_hand: 'right', load: PAN, walk_facing_rad: Math.PI});
+    let last: StaffFrame | null = null;
+    for (let k = 0; k < 4 * 60; k++) {
+      const f = crew.step(DT)[0]!;
+      expect(Math.abs(f.root.yaw - Math.PI)).toBeLessThan(1e-9);
+      expect(f.sockets.pinch_grip_R[2]).toBeCloseTo(1.247, 3);
+      expect(Math.abs(f.carried!.yaw - Math.PI / 2)).toBeLessThan(1e-9);
+      expect(f.audit.max_joint_omega_rad_s).toBeLessThan(JOINT_RATE_BOUND_RAD_S);
+      expect(f.audit.com_inside_support).toBe(true);
+      last = f;
+    }
+    expect(Math.hypot(last!.root.x - 2, last!.root.y - 2.45)).toBeLessThan(0.05);
+  });
+
+  test('switching between a two-handed carry, the chest carry and a ladle hands the pinch over smoothly', () => {
+    const crew = new KitchenStaffCrew(manifest);
+    const at = {x: 3, y: 3, yaw: 0};
+    crew.dispatch({staff_id: 'cook', seq: 1, preset: 'p50', at, goal: at, activity: 'carry'});
+    for (let k = 0; k < 60; k++) crew.step(DT);
+    let prev = crew.step(DT)[0]!.sockets.pinch_grip_R;
+    const steps: StaffDispatch[] = [
+      {staff_id: 'cook', seq: 2, goal: at, activity: 'carry', carry_hand: 'right'},
+      {staff_id: 'cook', seq: 3, goal: at, activity: 'prep', gesture: 'ladle', work_point: {x: 3.45, y: 2.9, z: 0.95}},
+      {staff_id: 'cook', seq: 4, goal: at, activity: 'carry', carry_hand: 'right'},
+      {staff_id: 'cook', seq: 5, goal: at, activity: 'carry', carry_hand: 'both'},
+    ];
+    for (const d of steps) {
+      expect(crew.dispatch(d)).toBe(true);
+      for (let k = 0; k < 90; k++) {
+        const f = crew.step(DT)[0]!;
+        // The hand target moves at most 2.5 m/s; the posed pinch follows within the solver's reach.
+        expect(dist(f.sockets.pinch_grip_R, prev) / DT).toBeLessThan(2.6);
+        expect(f.audit.max_joint_omega_rad_s).toBeLessThan(JOINT_RATE_BOUND_RAD_S);
+        prev = f.sockets.pinch_grip_R;
+      }
+    }
+  });
+
+  test('a one-handed carry refuses a heavy load and an unknown hand', () => {
+    const crew = new KitchenStaffCrew(manifest);
+    const at = {x: 0, y: 0};
+    const heavy = {id: 'stockpot', mass_kg: HEAVY_DUAL_HAND_THRESHOLD_KG, size_m: [0.36, 0.3, 0.25] as Vec3};
+    expect(() => crew.dispatch({staff_id: 'cook', seq: 1, at, goal: at, activity: 'carry', carry_hand: 'right', load: heavy})).toThrow('one-handed');
+    expect(() => crew.dispatch({staff_id: 'cook', seq: 2, at, goal: at, activity: 'carry', carry_hand: 'left' as never})).toThrow('carry_hand');
+    expect(crew.dispatch({staff_id: 'cook', seq: 3, at, goal: at, activity: 'carry', carry_hand: 'right', load: {...heavy, mass_kg: 4.9}})).toBe(true);
+    expect(crew.dispatch({staff_id: 'cook', seq: 4, at, goal: at, activity: 'carry', carry_hand: 'both', load: heavy})).toBe(true);
   });
 });
 

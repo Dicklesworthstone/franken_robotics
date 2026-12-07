@@ -709,6 +709,9 @@ function makeRollingRack(model) {
   const rack = template.clone(true);
   rack.position.set(0, 0, 0);
   rack.quaternion.identity();
+  // This cart travels along the room's x axis. Its wheel axles stay
+  // perpendicular to travel and the swivel forks stay upright above them.
+  for (const caster of rack.children.filter(n => n.name.includes('_caster_'))) caster.rotation.y = Math.PI / 2;
   const bounds = new THREE.Box3().setFromObject(rack);
   const center = bounds.getCenter(new THREE.Vector3());
   rack.position.set(-center.x, -bounds.min.y, -center.z);
@@ -716,15 +719,15 @@ function makeRollingRack(model) {
   pivot.name = 'hazard-speedrack';
   pivot.visible = false;
   pivot.add(rack);
-  const casters = rack.children.filter(object => object.name.includes('_caster_'));
-  return {pivot, casters, size: bounds.getSize(new THREE.Vector3())};
+  return pivot;
 }
 
 /** The same measured hinges and rack poses drive the browser scene and the mechanics replay. */
-export function createKitchenMovers(model, manifest) {
-  const doors = findDoors(model, manifest), rack = makeRollingRack(model);
+export function createKitchenMovers(model, manifest, doors = findDoors(model, manifest)) {
+  const rack = makeRollingRack(model);
+  const rackBounds = new THREE.Box3().setFromObject(rack, true);
   const turn = new THREE.Quaternion(), a = new THREE.Vector3(), b = new THREE.Vector3();
-  rack.pivot.userData.deployment = 0;
+  rack.userData.deployment = 0;
   function updateHazards(state, dt, openDoors = []) {
     for (const hinge of doors) {
       const {hazard, door, rest, joint, axis} = hinge;
@@ -735,18 +738,28 @@ export function createKitchenMovers(model, manifest) {
     }
     const obstacle = state?.dynamic_obstacles?.find(entry => entry.id === 'hazard-speedrack');
     const active = obstacle?.active ?? Boolean(state?.hazards?.speedrack_aisle);
-    const deployment = THREE.MathUtils.damp(rack.pivot.userData.deployment, active ? 1 : 0, 4.5, dt);
-    rack.pivot.userData.deployment = deployment;
-    rack.pivot.visible = active || deployment > 0.025;
-    if (!rack.pivot.visible) return;
+    const deployment = THREE.MathUtils.damp(rack.userData.deployment, active ? 1 : 0, 4.5, dt);
+    rack.userData.deployment = deployment;
+    rack.visible = active || deployment > 0.025;
+    if (!rack.visible) return;
     blenderPosition(obstacle?.min_m ?? [6.95, 7.2, 0], a);
     blenderPosition(obstacle?.max_m ?? [7.65, 7.9, 1.8], b);
-    const travel = (1 - deployment) * 0.85;
-    rack.pivot.position.set((a.x + b.x) / 2 + travel, a.y, (a.z + b.z) / 2);
-    rack.pivot.scale.set((b.x - a.x) / rack.size.x, (b.y - a.y) / rack.size.y, (a.z - b.z) / rack.size.z);
-    for (const caster of rack.casters) caster.rotation.z = travel / 0.075;
+    const centreX = (a.x + b.x) / 2, centreY = -(a.z + b.z) / 2;
+    // The surveyed insulated carriers border the east end of this aisle.
+    // Park on the open side of their near faces before rolling into service.
+    let runout = .85;
+    for (const {world_aabb_m: box} of manifest.fixtures) {
+      if (!box || box.min_m[0] < centreX ||
+          box.min_m[1] > centreY - rackBounds.min.z || box.max_m[1] < centreY - rackBounds.max.z ||
+          box.min_m[2] > a.y + rackBounds.max.y || box.max_m[2] < a.y + rackBounds.min.y) continue;
+      runout = Math.min(runout, box.min_m[0] - centreX - rackBounds.max.x - .015);
+    }
+    const travel = (1 - deployment) * Math.max(0, runout);
+    // The traffic bound locates the obstacle. Its surveyed steel and wheels
+    // keep their dimensions as the chassis crosses the aisle.
+    rack.position.set(centreX + travel, a.y, -centreY);
   }
-  return {doors,rack:rack.pivot,updateHazards};
+  return {doors, rack, updateHazards};
 }
 
 export async function loadKitchen() {
@@ -780,9 +793,10 @@ export async function loadKitchen() {
   const wayfinding = makeWayfinding(metadata);
   scene.add(wayfinding.group);
 
-  const movers = createKitchenMovers(model, manifest);
+  const doors = findDoors(model, manifest);
+  const equipment = createEquipmentTwin(scene, model, manifest, doors);
+  const movers = createKitchenMovers(model, manifest, doors);
   scene.add(movers.rack);
-  const equipment = createEquipmentTwin(scene, model, manifest, movers.doors);
 
   // Shimmering glossy wet puddle + 3D yellow/black wet-floor warning cones
   const puddleSize = 128;

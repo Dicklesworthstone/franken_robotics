@@ -12,6 +12,7 @@ const families = new Map([
   ['NSF-PREPTABLE-48', 'worktable'],
   ['NSF-PREPTABLE-96', 'worktable'],
   ['NSF-VEG-PREP-SINK-48IN', 'prep-sink'],
+  ['NSF-SPEEDRACK-20PAN', 'speed-rack'],
 ]);
 
 // The donor's gas ports are instanced custom GLSL. Use the same port bases, directions and jet
@@ -115,6 +116,87 @@ function doorPull(joint, spec, family) {
   return facets;
 }
 
+// The rack's original mesh and four swivel pivots are also cloned for the
+// moving obstacle. Put the workshop steel directly on those physical nodes.
+function rackParts(fixture, spec) {
+  const parts = new Map([['frame', fixture]]);
+  for (const joint of spec.joints) {
+    const swivel = fixture.getObjectByName(joint.node_name);
+    for (const mesh of swivel?.children ?? []) {
+      const surface = mesh.userData.rackSurface ?? mesh.material?.name;
+      if (surface !== 'brushed_ss304' && surface !== 'polymer_handle_dark') continue;
+      const key = joint.joint_id + '/' + surface;
+      if (parts.has(key)) throw new Error('Duplicate caster surface on ' + spec.fixture_id + '/' + key);
+      parts.set(key, mesh);
+    }
+  }
+  if (parts.size !== 9) throw new Error('Incomplete speed rack frame or caster on ' + spec.fixture_id);
+  return parts;
+}
+
+function rackGeometry(target, meshes) {
+  const geometry = new THREE.BufferGeometry(), materials = [];
+  const arrays = {position: [], normal: [], uv: []};
+  const inverse = target.matrixWorld.clone().invert(), local = new THREE.Matrix4();
+  const p = new THREE.Vector3(), normal = new THREE.Vector3(), uv = new THREE.Vector2(), normalMatrix = new THREE.Matrix3();
+  for (const mesh of meshes) {
+    local.multiplyMatrices(inverse, mesh.matrixWorld);
+    normalMatrix.getNormalMatrix(local);
+    const g = mesh.geometry, index = g.index, attributes = g.attributes;
+    const count = index?.count ?? attributes.position.count;
+    geometry.addGroup(arrays.position.length / 3, count, materials.length);
+    materials.push(mesh.material);
+    for (let i = 0; i < count; i++) {
+      const j = index ? index.getX(i) : i;
+      p.fromBufferAttribute(attributes.position, j).applyMatrix4(local);
+      normal.fromBufferAttribute(attributes.normal, j).applyNormalMatrix(normalMatrix);
+      uv.fromBufferAttribute(attributes.uv, j);
+      arrays.position.push(p.x, p.y, p.z);
+      arrays.normal.push(normal.x, normal.y, normal.z);
+      arrays.uv.push(uv.x, uv.y);
+    }
+  }
+  if (!materials.length) throw new Error('Missing speed rack surface on ' + target.name);
+  for (const [name, array] of Object.entries(arrays)) {
+    geometry.setAttribute(name, new THREE.Float32BufferAttribute(array, name === 'uv' ? 2 : 3));
+  }
+  return {geometry, materials};
+}
+
+function fitSpeedRack(fixture, spec, dimensions, cache) {
+  const parts = rackParts(fixture, spec), key = spec.local_extents_m.join('/');
+  let fitted = cache.get(key);
+  if (!fitted) {
+    const donor = buildFixture(spec.archetype_id, dimensions, 2);
+    donor.group.matrixAutoUpdate = false;
+    donor.group.matrix.copy(fixture.matrixWorld);
+    donor.group.updateMatrixWorld(true);
+    fitted = new Map();
+    // A service rack starts empty. The twenty pairs of slides belong to its
+    // frame. Removable trays enter the kitchen through the meal inventory.
+    fitted.set('frame', rackGeometry(fixture, donor.group.children.filter(n => n.isMesh && n.visible)));
+    for (const joint of spec.joints) {
+      const meshes = donor.joints.get(joint.joint_id).children.filter(n => n.isMesh && n.visible);
+      for (const surface of ['brushed_ss304', 'polymer_handle_dark']) {
+        const id = joint.joint_id + '/' + surface;
+        fitted.set(id, rackGeometry(parts.get(id), meshes.filter(n =>
+          (n.material.metalness >= .5) === (surface === 'brushed_ss304'))));
+      }
+    }
+    cache.set(key, fitted);
+  }
+  let triangles = 0;
+  for (const [id, mesh] of parts) {
+    const {geometry, materials} = fitted.get(id);
+    if (id !== 'frame') mesh.userData.rackSurface = id.split('/')[1];
+    mesh.geometry = geometry;
+    mesh.material = materials;
+    triangles += geometry.attributes.position.count / 3;
+  }
+  return {family: 'speed-rack', physical: fixture, built: {group: fixture, tris: triangles},
+    moving: [], contactTriangles: triangles};
+}
+
 /** Named GLB hardware shared by the drawing and the mechanics-only kitchen, in each part's own frame. */
 export function equipmentHardware(model, manifest) {
   const parts = new Map();
@@ -127,6 +209,10 @@ export function equipmentHardware(model, manifest) {
     if (!family) continue;
     const fixture = model.getObjectByName(spec.gltf_node);
     if (!fixture) throw new Error('Missing fixture for ' + spec.fixture_id);
+    if (family === 'speed-rack') {
+      for (const [id, part] of rackParts(fixture, spec)) add(spec.fixture_id + '__' + id.replace('/', '__'), part);
+      continue;
+    }
     if (family === 'worktable') add(spec.fixture_id + '__table', fixture);
     if (family === 'prep-sink') add(spec.fixture_id + '__sink', fixture);
     for (const joint of spec.joints.filter(j => j.joint_id.includes('door'))) {
@@ -372,7 +458,7 @@ function instrumentScreen(built, family) {
 /** Install the same dimensioned workshop models and moving parts used by FrankenSim's cooking chapters. */
 export function createEquipmentTwin(scene, physicalModel, manifest, doors) {
   const layer = new THREE.Group(), fixtures = new Map(), originalMeshes = new Set();
-  const worktables = new Map();
+  const worktables = new Map(), speedRacks = new Map();
   layer.name = 'FrankenSim kitchen-web equipment';
   scene.add(layer);
   physicalModel.updateWorldMatrix(true, true);
@@ -383,6 +469,10 @@ export function createEquipmentTwin(scene, physicalModel, manifest, doors) {
     if (!physical) throw new Error('Missing fixture for ' + spec.fixture_id);
     const [w, d, h] = spec.local_extents_m;
     const dimensions = {w, d, h};
+    if (family === 'speed-rack') {
+      fixtures.set(spec.fixture_id, fitSpeedRack(physical, spec, dimensions, speedRacks));
+      continue;
+    }
     if (spec.fixture_id === 'combi-rollin-1') {
       const pan = spec.sockets.find(s => s.socket_id === 'pan_seat_mid_rail');
       // The retrofit's encoder is 150 mm above the pan's seat and 88 mm below the dressing shelf.
@@ -475,7 +565,7 @@ export function createEquipmentTwin(scene, physicalModel, manifest, doors) {
     time += step;
     for (const [id, item] of fixtures) {
       const {family, built, active} = item;
-      if (family === 'worktable' || family === 'prep-sink') continue;
+      if (family === 'worktable' || family === 'prep-sink' || family === 'speed-rack') continue;
       const reading = thermal?.[family];
       const state = reading?.fixture === id ? reading : undefined;
       item.display?.(state);

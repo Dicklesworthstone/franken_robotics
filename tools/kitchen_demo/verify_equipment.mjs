@@ -68,14 +68,19 @@ try {
     const source = equipmentHardware(k.model, k.manifest);
     const facets = [...source.values()].reduce((n, mesh) => n + mesh.geometry.getAttribute('position').count / 3, 0);
     const tableParts = [...source.keys()].filter(key => key.endsWith('__table'));
-    check(tableParts.length === 9 && source.has('veg-sink-prep-1__sink') && source.size - tableParts.length - 1 === 12 &&
+    const rackParts = [...source.keys()].filter(key => key.startsWith('speedrack-'));
+    check(tableParts.length === 9 && rackParts.length === 8 * 9 && source.has('veg-sink-prep-1__sink') &&
+      source.size - tableParts.length - rackParts.length - 1 === 12 &&
       facets === [...e.fixtures.values()].reduce((n, f) => n + f.contactTriangles, 0),
       'The replay must receive the sink, every worktable, door pull and burner control');
     if (bake) {
       const {GLTFExporter} = await import('/GLTFExporter.js');
       const material = new T.MeshStandardMaterial();
+      const positions = new Map();
       const meshes = [...source].map(([name, mesh]) => {
-        const part = new T.Mesh(mesh.geometry, material);
+        if (!positions.has(mesh.geometry)) positions.set(mesh.geometry,
+          new T.BufferGeometry().setAttribute('position', mesh.geometry.attributes.position));
+        const part = new T.Mesh(positions.get(mesh.geometry), material);
         part.name = name;
         return part;
       });
@@ -102,6 +107,13 @@ try {
       const frameError = item.built.group.matrixWorld.elements.reduce((n, x, i) =>
         Math.max(n, Math.abs(x - item.physical.matrixWorld.elements[i])), 0);
       check(frameError < 1e-6 && item.contactTriangles > 0, 'Incomplete fixture fit: ' + id);
+      if (item.family === 'speed-rack') {
+        check(item.built.group === item.physical && item.physical.layers.isEnabled(0) &&
+          item.physical.geometry.groups.length > 0 && item.contactTriangles > 1000,
+          'The visible steel and colliding rack must share their physical nodes: ' + id);
+        fixtures.push({id, triangles: item.built.tris, hardwareFacets: item.contactTriangles, frameError});
+        continue;
+      }
       if (item.family === 'worktable' || item.family === 'prep-sink') {
         check(item.moving.length === 0 && !item.physical.layers.isEnabled(0), 'Unexpected moving or duplicate fixture: ' + id);
         fixtures.push({id, triangles: item.built.tris, hardwareFacets: item.contactTriangles, frameError});
@@ -116,6 +128,37 @@ try {
       check(legacy === 0 && drawing > 0, 'Double or missing leaf at ' + id + ': ' + legacy + '/' + drawing);
       fixtures.push({id, triangles: item.built.tris, hardwareFacets: item.contactTriangles, frameError});
     }
+    // Sweep at the height where the arm-dog's suspended GN arrested on rack 8.
+    // Its left post is solid and the air between the two banks of pan runners is clear.
+    const rack = e.fixtures.get('speedrack-8').physical;
+    function rackSweep(start, end, radius = .012) {
+      const id = 'rack-clearance-probe', pos = new T.Vector3();
+      const at = (point) => {
+        rack.localToWorld(pos.fromArray(point));
+        return {p: [pos.x, -pos.z, pos.y], q: [0, 0, 0, 1]};
+      };
+      const motion = {from: at(start), to: at(end)};
+      contacts.world.registerAgent({id, kind: 'vessel', planar: false,
+        links: [{id: 'probe', shapes: [{kind: 'sphere', c: [0, 0, 0], r: radius}]}]});
+      const result = contacts.world.resolve([{id, root: motion, links: {probe: motion}}]).agents.get(id);
+      contacts.world.removeAgent(id);
+      return result;
+    }
+    const striking = rackSweep([.012,1.2968,.10], [.012,1.2968,-.74]);
+    const clearing = rackSweep([.2605,1.2968,.10], [.2605,1.2968,-.74]);
+    const slide = rackSweep([-.09,1.2785,-.33], [.10,1.2785,-.33], .006);
+    const betweenSlides = rackSweep([-.09,1.3165,-.33], [.10,1.3165,-.33], .006);
+    check(striking.fraction < .20 && striking.contacts.some(c => c.b.fixture === rack.name) &&
+      clearing.fraction === 1 && slide.fraction < .7 && slide.contacts.some(c => c.b.fixture === rack.name) &&
+      betweenSlides.fraction === 1, 'The post and folded runners must arrest only sweeps through their steel');
+    const rolling = k.rack.getObjectByName('fx_speedrack_1');
+    k.updateHazards({hazards: {speedrack_aisle: true}}, .2);
+    check(k.rack.visible && k.rack.scale.equals(new T.Vector3(1, 1, 1)) &&
+      rolling.geometry === e.fixtures.get('speedrack-1').physical.geometry &&
+      rolling.children.filter(c => c.name.includes('_caster_')).every(c =>
+        Math.abs(c.rotation.y - Math.PI / 2) < 1e-6 && c.rotation.z === 0),
+      'The rolling cart must keep the fitted frame and all upright caster pivots');
+    for (let i = 0; i < 40; i++) k.updateHazards({hazards: {}}, .1);
     // Trace the robot's dressing entry through the actual, locally adapted fascia. The neighbouring
     // stock cabinet has no such receiving bay. Both retain their separate physical doors.
     const working = e.fixtures.get('combi-rollin-1'), stock = e.fixtures.get('combi-rollin-2');
@@ -161,7 +204,8 @@ try {
     check(!screen.visible, 'Stale cavity reading after reset');
     const ctrl = new CommissaryFleetController(manifestFromKitchenFiles(k.metadata, k.manifest), 'service');
     ctrl.startServiceShift('human');
-    const frame = ctrl.snapshot(), cad = new KitchenCadFleet();
+    let frame = ctrl.snapshot();
+    const cad = new KitchenCadFleet();
     const gate = k.doors.find(h => h.hazard === 'walkin_door'), cooler = e.fixtures.get('walkin-cooler-14x16');
     const pair = cooler.moving[0], rod = cooler.built.joints.get('closer_rod');
     const clevis = new T.Vector3(-0.35, 0, 0), pin = pair.drawing.worldToLocal(rod.localToWorld(clevis.clone()));
@@ -175,6 +219,33 @@ try {
         .distanceTo(pair.physical.localToWorld(restCorner.clone())));
       closerError = Math.max(closerError, pair.drawing.localToWorld(pin.clone()).distanceTo(rod.localToWorld(clevis.clone())));
     }
+    ctrl.toggleHazard('speedrack_aisle', true);
+    frame = ctrl.snapshot();
+    step([]);
+    const rollingStart = k.rack.position.x;
+    check(!contacts.last.agents.get(k.rack.name)?.contacts.some(c => c.penetrating),
+      'The rolling cart must start clear of the surveyed insulated carriers');
+    const overhead = new T.Mesh(new T.BoxGeometry(.055, .065, .04));
+    overhead.position.copy(rolling.localToWorld(new T.Vector3(.012,1.2968,-.012)));
+    overhead.position.x -= .24;
+    k.scene.add(overhead);
+    overhead.updateMatrixWorld();
+    const obstacle = [{id: 'case-ahead-of-rack-post', holder: null, mesh: overhead}];
+    for (let i = 0; i < 38; i++) step([], obstacle);
+    const arrested = k.rack.position.x;
+    check(arrested < rollingStart - .10 && contacts.last.agents.get(k.rack.name)?.contacts.some(
+      c => c.b.fixture === 'vessel:case-ahead-of-rack-post'), 'Moving rack missed the case suspended in front of its post: ' +
+      JSON.stringify({rollingStart, arrested, at: overhead.position.toArray(), hits: contacts.last.agents.get(k.rack.name)?.contacts.slice(0, 3)}));
+    for (let i = 0; i < 10; i++) step([], obstacle);
+    check(Math.abs(arrested - k.rack.position.x) < .001, 'Rack advanced through the suspended case');
+    overhead.removeFromParent();
+    for (let i = 0; i < 40; i++) step([]);
+    const rollingEnd = k.rack.position.x;
+    check(arrested - rollingEnd > .10 && Math.abs(rollingEnd - (6.95 + 7.65) / 2) < .002,
+      'Releasing the obstruction did not free the cart to reach the aisle');
+    ctrl.toggleHazard('speedrack_aisle', false);
+    frame = ctrl.snapshot();
+    for (let i = 0; i < 45; i++) step([]);
     let halfway;
     const all = k.doors.map(h => h.hazard);
     for (let i = 0; i < 60; i++) {
@@ -209,6 +280,7 @@ try {
     for (let i = 0; i < 60; i++) step(['walkin_door']);
     check(gate.angle > 1.85 && leafError < 1e-6 && closerError < 1e-6,
       'Released door failed to follow its physical pin: ' + JSON.stringify({released: gate.angle, leafError, closerError}));
+    const released = gate.angle;
 
     const lab = await loadKitchenMeasurements(), soup = new Stockpot(lab, 3), pasta = new Stockpot(lab, 2);
     const {initKitchenWasm} = await import('/badas_edge.js');
@@ -448,7 +520,9 @@ try {
       };
       return worktablePixels;
     };
-    return {route: view.route, fixtures, clearPortalRays, closedFasciaRays, travel, blocked, released: gate.angle, leafError, closerError,
+    return {route: view.route, fixtures, clearPortalRays, closedFasciaRays, travel, blocked, released, leafError, closerError,
+      rackSweeps: {post: striking.fraction, channel: clearing.fraction, runner: slide.fraction, between: betweenSlides.fraction},
+      rollingRack: {start: rollingStart, arrested, end: rollingEnd, obstructionHeightM: overhead.position.y},
       gasW: measured.gasW, panW: measured.panW, litPorts: ports.count, eyePixels: drawn,
       steamCondensationW: closed.combi.steamCondensationW, steamPixels};
   }, {route: values.renderer, bake: values['bake-contacts'], packUrl: contactPack});
@@ -457,12 +531,13 @@ try {
     await writeFile(resolve(root, '.' + contactPack), Buffer.from(result.data, 'base64'));
     console.log(JSON.stringify({parts: result.parts, facets: result.facets, file: contactPack}));
   } else {
-    assert.equal(result.fixtures.length, 20);
+    assert.equal(result.fixtures.length, 28);
     if (values.out) {
       const views = [
         ['range', [13.23, 1.50, -8.00], [14.50, 0.84, -8.36]],
         ['combi', [13.37, 1.44, -9.63], [14.54, 1.00, -10.43]],
         ['walkin', [7.65, 1.72, -1.85], [4.85, 1.10, -2.71]],
+        ['speed-rack', [11.74, 1.59, -11.82], [10.76, .96, -10.34]],
       ];
       for (const [name, eye, target] of views) {
         await page.evaluate(([eye, target]) => globalThis.aimEquipment(eye, target), [eye, target]);

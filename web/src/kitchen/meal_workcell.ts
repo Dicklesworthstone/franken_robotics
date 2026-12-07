@@ -1721,10 +1721,11 @@ export class MealWorkcell {
       const dressSink = raisedCaddy && a?.id === "lemon-dressing" && (a.phase === "collect" || withdraw?.source === "sink" && !withdraw.cleared) &&
         this.options.controller.isTaskDocked(r.id);
       const pitch = lowBoard || lowCaddy || dressSink ? -.32 : lemonDock ? -.22 : undefined;
-      const precision = precisionTray ? (a.phase === "deliver" ? "carry" : "approach") : undefined;
+      const carryingHotel = r.archetype_id === "optimus" && a?.id === "pasta-pass" && a.phase === "deliver";
+      const precision = carryingHotel ? "carry" : precisionTray ? (a.phase === "deliver" ? "carry" : "approach") : undefined;
       const liftAttitude = caddyEntry?.wrist ?? (withdraw && !withdraw.cleared ? withdraw.liftAttitude : undefined);
       cad.setWorkTarget(r.id, requested, opening, this.stepSeconds, pitch,
-        liftAttitude ? { attitude: liftAttitude } : precision && { precision });
+        liftAttitude ? { attitude: liftAttitude, precision } : precision && { precision });
     }
   }
   private toolPlan(batch: KitchenMealService, assignment: MealAssignment, preset?: StaffFrame["preset"]) {

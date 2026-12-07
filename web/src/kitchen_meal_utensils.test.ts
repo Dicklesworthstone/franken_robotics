@@ -1,0 +1,118 @@
+import { expect, test } from "bun:test";
+import { Box3, Group, Mesh, Vector3 } from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { KitchenStaffCrew, parseStaffManifest, type StaffGesture } from "./kitchen/kitchen_staff";
+import { MealUtensil, type MealUtensilKind } from "./kitchen/meal_utensils";
+import { interpolatePose, solidGap, type RigidPose, type SolidShape, type Vec3 } from "./kitchen/spatial_contacts";
+
+const assets=new URL("../static/kitchen/meal/",import.meta.url);
+const manifest=parseStaffManifest(await Bun.file(new URL("../static/kitchen/staff/staff_rig_manifest.json",import.meta.url)).json());
+const asThree=(v:Vec3)=>new Vector3(v[0],v[2],-v[1]);
+const tools=async(kind:MealUtensilKind)=>MealUtensil.load(kind,async id=>{
+  const bytes=await Bun.file(new URL(id+".glb",assets)).arrayBuffer();
+  const sha=kind==="knife"?"c7a1354b0d819eb8b3a19e8a728d68acf326768d9bf9c0c022d8ff72b1c7dce2":
+    "3c58d2177a6cbde0ab8a3fad45e45f04ca6d396e3164bc4a014aa82bf4ba68b6";
+  expect(new Bun.CryptoHasher("sha256").update(bytes).digest("hex")).toBe(sha);
+  return (await new GLTFLoader().parseAsync(bytes,"")).scene;
+});
+function chef(gesture:StaffGesture) {
+  const crew=new KitchenStaffCrew(manifest);
+  crew.dispatch({staff_id:"cook",seq:1,activity:"prep",gesture,preset:"p50",at:{x:0,y:0,yaw:0},goal:{x:0,y:0,yaw:0},
+    work_point:{x:0.33,y:0,z:1}});
+  for(let i=0;i<90;i++)crew.step(1/60);
+  return crew;
+}
+function verifyVisibleContact(tool:MealUtensil,pose:RigidPose,expectedCount:number) {
+  tool.applyPose(pose);
+  const shapes=tool.mesh.userData.contactShapes as SolidShape[], pt=new Vector3();
+  let faces=0,vertices=0,largestGap=0;
+  tool.mesh.traverse(n=>{
+    if(!(n instanceof Mesh))return;
+    const index=n.geometry.getIndex(), attr=n.geometry.getAttribute("position"),count=index?.count??attr.count;
+    faces+=count/3;
+    const seen=new Set<number>();
+    for(let i=0;i<count;i++){
+      const v=index?index.getX(i):i;
+      if(seen.has(v))continue;
+      seen.add(v);vertices++;
+      pt.fromBufferAttribute(attr,v).applyMatrix4(n.matrixWorld);
+      const point:SolidShape={kind:"sphere",r:0,c:[pt.x,-pt.z,pt.y]};
+      largestGap=Math.max(largestGap,Math.min(...shapes.map(s=>solidGap(s,pose,point,null).gap)));
+    }
+  });
+  expect(faces).toBe(expectedCount);expect(vertices).toBeGreaterThan(50);
+  expect(shapes.length).toBeGreaterThan(1);
+  expect(largestGap).toBeLessThan(0.00001);
+}
+
+test("the authentic 68- and 60-triangle utensils rest on a rotated counter with their metal geometry inside the registered 3D solids", async()=>{
+  const counter=new Vector3(2.3,1.0,-4.1);
+  for(const kind of ["knife","ladle"] as const) {
+    const utensil=await tools(kind), holder=new Group();
+    holder.position.set(-1.4,0.2,1.8);holder.rotation.y=0.78;holder.add(utensil.mesh);
+    const pose=utensil.parkedPose(counter,-1.01);verifyVisibleContact(utensil,pose,kind==="knife"?68:60);
+    const bounds=new Box3().setFromObject(utensil.mesh,true);
+    expect(bounds.min.y).toBeCloseTo(counter.y,7);
+    const grip=utensil.socketWorld(kind==="knife"?"pinch_grip_R":"grip_R",new Vector3());
+    expect(grip.distanceTo(asThree(pose.p))).toBeLessThan(1e-9);
+    if(kind==="knife"){
+      expect(bounds.max.y-bounds.min.y).toBeCloseTo(0.022,6);
+      expect(utensil.socketWorld("grip_R",new Vector3()).distanceTo(grip)).toBeCloseTo(0.063,7);
+    }else{
+      expect(bounds.max.y-bounds.min.y).toBeCloseTo(0.072,6);
+      expect(utensil.socketWorld("pour_target",new Vector3()).y-counter.y).toBeCloseTo(0.048,7);
+    }
+  }
+});
+
+test("the accepted cook pinch rocks the CAD edge against the board while its heel lifts clear through repeated chops",async()=>{
+  const knife=await tools("knife"),crew=chef("chop"),heights:number[]=[], heels:number[]=[];
+  for(let i=0;i<100;i++){
+    const frame=crew.step(1/60)[0]!,pose=knife.heldPose(frame,"chop",1);
+    knife.applyPose(pose);
+    expect(knife.socketWorld("pinch_grip_R",new Vector3()).distanceTo(asThree(frame.sockets.pinch_grip_R))).toBeLessThan(1e-10);
+    expect(knife.socketWorld("blade_tip",new Vector3()).y).toBeCloseTo(1,8);
+    heights.push(knife.socketWorld("blade_edge",new Vector3()).y);
+    heels.push(knife.socketWorld("blade_heel",new Vector3()).y);
+    const tip=knife.socketWorld("blade_tip",new Vector3()),heel=knife.socketWorld("blade_heel",new Vector3());
+    expect(tip.distanceTo(heel)).toBeCloseTo(0.21775,8);
+    expect(knife.pinchForWorkPoint(knife.socketWorld("blade_edge",new Vector3()),pose,new Vector3())
+      .distanceTo(asThree(frame.sockets.pinch_grip_R))).toBeLessThan(1e-9);
+  }
+  expect(Math.max(...heights)-Math.min(...heights)).toBeGreaterThan(0.010);
+  expect(Math.max(...heels)-Math.min(...heels)).toBeGreaterThan(0.020);
+  expect(Math.min(...heels)).toBeGreaterThanOrEqual(1);
+  const high=crew.frames()[0]!,unreachable=knife.heldPose(high,"chop",0);
+  knife.applyPose(unreachable);
+  expect(knife.socketWorld("blade_tip",new Vector3()).y).toBeGreaterThan(0.7);
+});
+
+test("a ladle's physical rim follows a real scoop and rolls for dispensing, with consistent swept and accepted poses", async()=>{
+  const ladle=await tools("ladle"),crew=chef("ladle"),heights:number[]=[],normals:number[]=[];
+  for(let i=0;i<165;i++) {
+    const f=crew.step(1/60)[0]!,p=ladle.heldPose(f,"scoop");
+    ladle.applyPose(p);
+    expect(ladle.socketWorld("grip_R",new Vector3()).distanceTo(asThree(f.sockets.pinch_grip_R))).toBeLessThan(1e-9);
+    const rim=ladle.socketWorld("pour_target",new Vector3());
+    heights.push(rim.y);
+    const normal=new Vector3(0,1,0).transformDirection(ladle.mesh.matrixWorld);
+    normals.push(normal.y);
+    expect(rim.distanceTo(asThree(f.sockets.pinch_grip_R))).toBeCloseTo(Math.hypot(0.2259,0.014),7);
+  }
+  expect(Math.max(...heights)-Math.min(...heights)).toBeGreaterThan(0.055);
+  expect(Math.min(...normals)).toBeGreaterThan(0.75);
+  const f=crew.frames()[0]!;
+  ladle.applyPose(ladle.heldPose(f,"pour"));
+  expect(new Vector3(0,1,0).transformDirection(ladle.mesh.matrixWorld).y).toBeLessThan(0.63);
+  const p=crew.propose(1/30)[0]!,motion=ladle.heldMotion(p,"scoop");
+  expect(motion.from.p).toEqual(p.sockets_from.pinch_grip_R);
+  expect(motion.to.p).toEqual(p.sockets_to.pinch_grip_R);
+  for(const fraction of [0,0.37,1,0]){
+    const accepted=interpolatePose(motion,fraction);
+    const hand=asThree(p.sockets_from.pinch_grip_R).lerp(asThree(p.sockets_to.pinch_grip_R),fraction);
+    verifyVisibleContact(ladle,accepted,60);
+    expect(ladle.socketWorld("grip_R",new Vector3()).distanceTo(hand)).toBeLessThan(1e-9);
+  }
+  expect(()=>ladle.heldPose(f,"chop")).toThrow();
+  expect(()=>ladle.socketWorld("blade_edge",new Vector3())).toThrow();
+});

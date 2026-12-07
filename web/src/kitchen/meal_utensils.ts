@@ -1,0 +1,112 @@
+import { Box3, Group, Matrix4, Mesh, Object3D, Quaternion, Vector3 } from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import type { StaffFrame, StaffMotionProposal } from "./kitchen_staff";
+import { shapesFromObject, type LinkMotion, type RigidPose, type Vec3 } from "./spatial_contacts";
+
+export type MealUtensilKind="knife"|"ladle";
+export type UtensilUse="chop"|"stir"|"scoop"|"pour";
+type Socket="pinch_grip_R"|"grip_R"|"claw_zone_L"|"pour_target"|"blade_edge"|"blade_tip"|"blade_heel";
+type HandFrame={root:Pick<StaffFrame["root"],"yaw">;sockets:Pick<StaffFrame["sockets"],"pinch_grip_R"|"grip_R">};
+const up=new Vector3(0,1,0), one=new Vector3(1,1,1);
+const clamp=(n:number,lo:number,hi:number)=>Math.max(lo,Math.min(hi,n));
+const inThree=(p:Vec3)=>new Vector3(p[0],p[2],-p[1]);
+const asKitchenPose=(p:Vector3,q:Quaternion):RigidPose=>({p:[p.x,-p.z,p.y],q:[q.x,-q.z,q.y,q.w]});
+const asThreeRotation=(p:RigidPose)=>new Quaternion(p.q[0],p.q[2],-p.q[1],p.q[3]);
+
+// Source coordinates in metres from FrankenSim assets/kitchens/equipment/<id>.scene3d.v1.json.
+// Blade tip, middle and heel lie along the lower edge of the source GLB's actual 0.21775 m steel face.
+const catalog:Record<MealUtensilKind,{id:string; grip:Socket; sockets:Partial<Record<Socket,Vec3>>}>={
+  knife:{id:"NSF-CHEF-KNIFE-8IN",grip:"pinch_grip_R",sockets:{
+    pinch_grip_R:[0.02496,0.22975,0.011],grip_R:[0.02496,0.29275,0.011],claw_zone_L:[0.024,0.0762125,0.011],
+    blade_tip:[0,0,0.011],blade_edge:[0,0.108875,0.011],blade_heel:[0,0.21775,0.011]}},
+  ladle:{id:"NSF-LADLE-8OZ",grip:"grip_R",sockets:{grip_R:[0.051,0.2769,0.062],pour_target:[0.051,0.051,0.048]}},
+};
+
+/** The render mesh and collision solids share a local origin at the catalogued grasp socket. */
+export class MealUtensil {
+  readonly mesh=new Group();
+  private readonly sockets=new Map<Socket,Object3D>();
+  private readonly bounds=new Box3();
+  static async load(kind:MealUtensilKind, read?:(id:string)=>Promise<Object3D>){
+    const id=catalog[kind].id;
+    const model=read?await read(id):(await new GLTFLoader().loadAsync("/kitchen/meal/"+id+".glb")).scene;
+    return new MealUtensil(kind,model);
+  }
+  private constructor(readonly kind:MealUtensilKind,model:Object3D) {
+    const asset=catalog[kind], grip=inThree(asset.sockets[asset.grip]!);
+    this.mesh.name=asset.id;
+    const relative=new Group();
+    relative.position.copy(grip).negate();relative.add(model);this.mesh.add(relative);
+    model.traverse(node=>{if(node instanceof Mesh){node.castShadow=true;node.receiveShadow=true;}});
+    for(const [name,point] of Object.entries(asset.sockets)) {
+      const socket=new Object3D();socket.name=name;socket.position.copy(inThree(point)).sub(grip);
+      this.mesh.add(socket);this.sockets.set(name as Socket,socket);
+    }
+    this.bounds.setFromObject(this.mesh,true);
+    if(this.bounds.isEmpty())throw new Error("Empty catalog utensil "+asset.id);
+    this.mesh.userData.contactShapes=shapesFromObject(this.mesh);
+  }
+  private socket(name:Socket) {
+    const found=this.sockets.get(name);
+    if(!found)throw new RangeError(this.kind+" has no "+name+" socket");
+    return found;
+  }
+  socketWorld(name:Socket,out:Vector3) {return this.socket(name).getWorldPosition(out);}
+
+  /** Kitchen-frame pose, pure at either end of a swept proposal. The knife rocks about the board when its
+   * real pinch is in reach of the supplied plane. The ladle levels as the accepted hand lifts on a scoop. */
+  heldPose(frame:HandFrame,use:UtensilUse,boardY?:number):RigidPose {
+    if((use==="chop")!==(this.kind==="knife"))throw new RangeError("Invalid gesture for "+this.kind);
+    if(boardY!==undefined&&!Number.isFinite(boardY))throw new RangeError("Invalid board height");
+    const pinch=inThree(frame.sockets.pinch_grip_R), lower=inThree(frame.sockets.grip_R);
+    const fwd=new Vector3(Math.cos(frame.root.yaw),0,-Math.sin(frame.root.yaw));
+    const across=new Vector3().crossVectors(up,fwd);
+    let dip:number, roll=0;
+    if(use==="chop") {
+      const tip=this.socket("blade_tip").position;
+      dip=boardY===undefined?0.10:Math.asin(clamp((pinch.y-boardY)/Math.hypot(tip.x,tip.z),-1,1))-
+        Math.atan2(-tip.x,tip.z);
+      dip=clamp(dip,0,Math.PI/4);
+    } else {
+      const line=pinch.clone().sub(lower);
+      const inclination=Math.atan2(line.y,Math.hypot(line.x,line.z));
+      dip=use==="stir"?1.08:use==="pour"?0.20:clamp(1.42-inclination,-0.08,0.90);
+      if(use==="pour")roll=clamp(0.82+0.40*inclination,0.75,1.32);
+    }
+    const forward=fwd.multiplyScalar(Math.cos(dip)).addScaledVector(up,-Math.sin(dip));
+    const normal=new Vector3().crossVectors(forward,across);
+    const basis=use==="chop"?new Matrix4().makeBasis(normal,across.clone().negate(),forward):
+      new Matrix4().makeBasis(across,normal,forward);
+    const q=new Quaternion().setFromRotationMatrix(basis);
+    if(roll)q.multiply(new Quaternion().setFromAxisAngle(new Vector3(0,0,1),roll));
+    return asKitchenPose(pinch,q);
+  }
+
+  heldMotion(p:StaffMotionProposal,use:UtensilUse,boardY?:number):LinkMotion {
+    return {from:this.heldPose({root:p.from,sockets:p.sockets_from},use,boardY),
+      to:this.heldPose({root:p.to,sockets:p.sockets_to},use,boardY)};
+  }
+
+  /** Put the CAD's lowest metal or polymer point on the work surface, centered over this Three world point.
+   * The knife lies flat; the ladle sits bowl-up. The long axis points in the supplied kitchen yaw. */
+  parkedPose(surface:Vector3,yaw:number):RigidPose {
+    const q=new Quaternion().setFromAxisAngle(up,yaw+Math.PI/2);
+    const support=this.bounds.getCenter(new Vector3());support.y=this.bounds.min.y;
+    return asKitchenPose(surface.clone().sub(support.applyQuaternion(q)),q);
+  }
+
+  /** Hand target for an actual tool edge or bowl rim to reach a desired Three world point at this orientation. */
+  pinchForWorkPoint(target:Vector3,pose:RigidPose,out:Vector3) {
+    const local=this.socket(this.kind==="knife"?"blade_edge":"pour_target").position;
+    return out.copy(local).applyQuaternion(asThreeRotation(pose)).negate().add(target);
+  }
+
+  /** Draw the same accepted kitchen-frame pose as the contact solver, including a clipped stroke. */
+  applyPose(pose:RigidPose) {
+    const world=new Matrix4().compose(inThree(pose.p),asThreeRotation(pose),one);
+    const parent=this.mesh.parent;
+    if(parent){parent.updateWorldMatrix(true,false);world.premultiply(parent.matrixWorld.clone().invert());}
+    world.decompose(this.mesh.position,this.mesh.quaternion,this.mesh.scale);
+    this.mesh.updateWorldMatrix(false,true);
+  }
+}

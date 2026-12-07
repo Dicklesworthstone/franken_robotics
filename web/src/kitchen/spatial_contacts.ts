@@ -1,0 +1,1937 @@
+/**
+ * Continuous 3D solid contact for the kitchen: staff bodies, posed robot links, fixtures and carried vessels.
+ *
+ * A proposed step for every moving agent is resolved here before it enters the scene. All proposals of one
+ * `resolve` move at the same time. Each link moves rigidly (lerp of position, slerp of rotation), and the first
+ * time of contact of every candidate pair comes from conservative advancement on the GJK distance between the two
+ * solids, so a fast move cannot tunnel and a rotating arm is caught in mid-swing. Contact events are handled in time
+ * order. Every yielding party stops at first touch, then slides its remaining root translation along the contact
+ * normals, and the slide is swept as well.
+ *
+ * Frame: the kitchen (Blender) world, x and y on the floor, z up, metres, the frame of `RobotPacket.pose_blender_m`
+ * and of the fixture manifest. A three.js world point (x, y, z) is the kitchen point (x, -z, y).
+ */
+import {Matrix4, Mesh, Object3D, Quaternion, Vector3, Euler} from 'three';
+import type {Link, Part} from '../figures/bodies';
+import type {ArchetypePhysicsSpec} from './frankensim_physics';
+
+export type Vec3 = [number, number, number];
+/** Unit quaternion [x, y, z, w], the order `lie_fleet` uses. */
+export type Quat = [number, number, number, number];
+export interface RigidPose {
+  p: Vec3;
+  q: Quat;
+}
+
+/** A convex solid, in its link frame for agents and in the world frame for fixtures. Cylinders lie along local z. */
+export type SolidShape =
+  | {kind: 'sphere'; c: Vec3; r: number}
+  | {kind: 'capsule'; a: Vec3; b: Vec3; r: number}
+  | {kind: 'box'; c: Vec3; q?: Quat; half: Vec3; r?: number}
+  | {kind: 'cylinder'; c: Vec3; q?: Quat; halfHeight: number; rTop: number; rBottom: number}
+  | {kind: 'ellipsoid'; c: Vec3; q?: Quat; half: Vec3}
+  | {kind: 'hull'; points: Vec3[]; r?: number};
+
+export type ContactAgentKind = 'human' | 'robot' | 'vessel' | 'kinematic';
+export interface ContactLinkDef {
+  id: string;
+  shapes: SolidShape[];
+}
+export interface ContactAgentDef {
+  id: string;
+  kind: ContactAgentKind;
+  links: ContactLinkDef[];
+  /** `kinematic` agents are never clipped: the others yield to them. Defaults to `kinematic` for that kind. */
+  authority?: 'yield' | 'kinematic';
+  /** Keep slides on the floor plane. Defaults to true for humans and robots. */
+  planar?: boolean;
+}
+export interface LinkMotion {
+  from: RigidPose;
+  to: RigidPose;
+}
+export interface AgentProposal {
+  id: string;
+  root: LinkMotion;
+  /** World poses of the registered links at both ends of the step. A missing link follows the root rigidly. */
+  links: Record<string, LinkMotion>;
+  /**
+   * World poses of carried vessels at both ends. A vessel id the world does not know is registered from `shapes` (in
+   * the vessel frame) and attached to this agent. A vessel attached without a link offset that a later proposal of its
+   * carrier leaves out is set down where it was last held.
+   */
+  carried?: Record<string, LinkMotion & {shapes?: SolidShape[]}>;
+}
+export interface ContactSide {
+  agent?: string;
+  link?: string;
+  fixture?: string;
+  node?: string;
+  shape: number;
+}
+/** Picks solids by owner: every field given must match. */
+export interface PairSelector {
+  agent?: string;
+  link?: string;
+  fixture?: string;
+  node?: string;
+}
+export interface ContactPoint {
+  a: ContactSide;
+  b: ContactSide;
+  /** Fraction of the step at first touch, in the pass that found it. */
+  toi: number;
+  /** 0: the proposal, 1 and up: the slide passes. */
+  pass: number;
+  point: Vec3;
+  /** Unit normal from b toward a. */
+  normal: Vec3;
+  gap_m: number;
+  /** The pair already overlapped at the start of the step, deeper than the skin allows. */
+  penetrating?: boolean;
+}
+export interface AgentResolution {
+  id: string;
+  /** Share of the proposed articulation that was executed. Re-pose the rig at this phase. */
+  fraction: number;
+  root: RigidPose;
+  links: Record<string, RigidPose>;
+  carried: Record<string, RigidPose>;
+  /** Translation added by the slide passes. */
+  slide: Vec3;
+  slid: boolean;
+  contacts: ContactPoint[];
+}
+export interface ContactStats {
+  staticSolids: number;
+  bodies: number;
+  staticPairs: number;
+  dynamicPairs: number;
+  gjkCalls: number;
+  events: number;
+  passes: number;
+  maxLinkRotation_rad: number;
+  ms: number;
+}
+export interface FrameResolution {
+  agents: Map<string, AgentResolution>;
+  contacts: ContactPoint[];
+  stats: ContactStats;
+}
+export interface SpatialContactOptions {
+  /** Gap kept at first touch. */
+  skin_m?: number;
+  /** Gap below which a pair already in contact may come no closer. */
+  floor_m?: number;
+  slideIterations?: number;
+  /** Plan-view cell of the static grid. */
+  cell_m?: number;
+}
+
+const IDQ: Quat = [0, 0, 0, 1];
+const ZERO: Vec3 = [0, 0, 0];
+
+/* ---------- Quaternion and vector arithmetic ---------- */
+
+function qMul(a: Quat, b: Quat): Quat {
+  return [
+    a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+    a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+    a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+    a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2],
+  ];
+}
+function qNorm(q: Quat): Quat {
+  const n = Math.hypot(q[0], q[1], q[2], q[3]) || 1;
+  return [q[0] / n, q[1] / n, q[2] / n, q[3] / n];
+}
+/** Rotate (x, y, z) by q, writing into out[o..o+2]. */
+function qRot(q: Quat, x: number, y: number, z: number, out: number[] | Float64Array, o = 0) {
+  const qx = q[0], qy = q[1], qz = q[2], qw = q[3];
+  const tx = 2 * (qy * z - qz * y), ty = 2 * (qz * x - qx * z), tz = 2 * (qx * y - qy * x);
+  out[o] = x + qw * tx + qy * tz - qz * ty;
+  out[o + 1] = y + qw * ty + qz * tx - qx * tz;
+  out[o + 2] = z + qw * tz + qx * ty - qy * tx;
+}
+/** Rotate by the inverse of q. */
+function qRotInv(q: Quat, x: number, y: number, z: number, out: number[] | Float64Array, o = 0) {
+  const qx = -q[0], qy = -q[1], qz = -q[2], qw = q[3];
+  const tx = 2 * (qy * z - qz * y), ty = 2 * (qz * x - qx * z), tz = 2 * (qx * y - qy * x);
+  out[o] = x + qw * tx + qy * tz - qz * ty;
+  out[o + 1] = y + qw * ty + qz * tx - qx * tz;
+  out[o + 2] = z + qw * tz + qx * ty - qy * tx;
+}
+/** Rotation angle from a to b along the shorter way, in [0, pi]. */
+export function quatAngle(a: Quat, b: Quat): number {
+  const d = Math.abs(a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3]);
+  return 2 * Math.acos(Math.min(1, d));
+}
+function qSlerp(a: Quat, b: Quat, t: number, out: Quat) {
+  let bx = b[0], by = b[1], bz = b[2], bw = b[3];
+  let cos = a[0] * bx + a[1] * by + a[2] * bz + a[3] * bw;
+  if (cos < 0) {
+    cos = -cos;
+    bx = -bx; by = -by; bz = -bz; bw = -bw;
+  }
+  let k0: number, k1: number;
+  if (cos > 0.9999995) {
+    k0 = 1 - t;
+    k1 = t;
+  } else {
+    const th = Math.acos(cos), s = Math.sin(th);
+    k0 = Math.sin((1 - t) * th) / s;
+    k1 = Math.sin(t * th) / s;
+  }
+  out[0] = k0 * a[0] + k1 * bx;
+  out[1] = k0 * a[1] + k1 * by;
+  out[2] = k0 * a[2] + k1 * bz;
+  out[3] = k0 * a[3] + k1 * bw;
+  const n = Math.hypot(out[0], out[1], out[2], out[3]) || 1;
+  out[0] /= n; out[1] /= n; out[2] /= n; out[3] /= n;
+}
+export function quatFromYaw(yaw: number): Quat {
+  return [0, 0, Math.sin(yaw / 2), Math.cos(yaw / 2)];
+}
+/** The smallest rotation taking unit vector u to unit vector v. */
+export function quatBetween(u: Vec3, v: Vec3): Quat {
+  const d = u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+  if (d < -0.999999) {
+    // Half a turn about any axis normal to u.
+    const ax: Vec3 = Math.abs(u[0]) < 0.9 ? [0, -u[2], u[1]] : [-u[1], u[0], 0];
+    const n = Math.hypot(...ax);
+    return [ax[0] / n, ax[1] / n, ax[2] / n, 0];
+  }
+  return qNorm([u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0], 1 + d]);
+}
+export function composePose(a: RigidPose, b: RigidPose): RigidPose {
+  const p: number[] = [0, 0, 0];
+  qRot(a.q, b.p[0], b.p[1], b.p[2], p);
+  return {p: [a.p[0] + p[0]!, a.p[1] + p[1]!, a.p[2] + p[2]!], q: qNorm(qMul(a.q, b.q))};
+}
+export function invertPose(a: RigidPose): RigidPose {
+  const p: number[] = [0, 0, 0];
+  qRotInv(a.q, -a.p[0], -a.p[1], -a.p[2], p);
+  return {p: [p[0]!, p[1]!, p[2]!], q: [-a.q[0], -a.q[1], -a.q[2], a.q[3]]};
+}
+/** Pose at fraction t of a rigid motion: position lerped, rotation slerped. */
+export function interpolatePose(m: LinkMotion, t: number): RigidPose {
+  const q: Quat = [0, 0, 0, 1];
+  qSlerp(m.from.q, m.to.q, t, q);
+  const a = m.from.p, b = m.to.p;
+  return {p: [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t], q};
+}
+export function transformPoint(pose: RigidPose, v: Vec3): Vec3 {
+  const out: number[] = [0, 0, 0];
+  qRot(pose.q, v[0], v[1], v[2], out);
+  return [out[0]! + pose.p[0], out[1]! + pose.p[1], out[2]! + pose.p[2]];
+}
+
+/* ---------- Convex solids: support mappings ---------- */
+
+const K_POINT = 0, K_SEGMENT = 1, K_BOX = 2, K_CYL = 3, K_ELLIPSOID = 4, K_HULL = 5;
+
+interface Convex {
+  kind: number;
+  c: Vec3;
+  q: Quat | null;
+  /** Segment ends, box half sizes, ellipsoid half sizes. */
+  a: Vec3;
+  b: Vec3;
+  /** Cylinder half height and end radii. */
+  hh: number;
+  rTop: number;
+  rBot: number;
+  pts: Float64Array | null;
+  /** Inflation of the core. */
+  radius: number;
+  /** Bounding sphere of the inflated solid in the owner frame. */
+  bc: Vec3;
+  br: number;
+}
+
+function compileShape(s: SolidShape): Convex {
+  const base: Convex = {
+    kind: K_POINT, c: [0, 0, 0], q: null, a: [0, 0, 0], b: [0, 0, 0], hh: 0, rTop: 0, rBot: 0, pts: null,
+    radius: 0, bc: [0, 0, 0], br: 0,
+  };
+  const finite = (v: number) => {
+    if (!Number.isFinite(v)) throw new Error(`spatial_contacts: non-finite ${s.kind} dimension`);
+    return v;
+  };
+  switch (s.kind) {
+    case 'sphere':
+      base.c = [...s.c];
+      base.radius = finite(s.r);
+      base.bc = [...s.c];
+      base.br = s.r;
+      break;
+    case 'capsule': {
+      base.kind = K_SEGMENT;
+      base.a = [...s.a];
+      base.b = [...s.b];
+      base.radius = finite(s.r);
+      base.bc = [(s.a[0] + s.b[0]) / 2, (s.a[1] + s.b[1]) / 2, (s.a[2] + s.b[2]) / 2];
+      base.br = Math.hypot(s.b[0] - s.a[0], s.b[1] - s.a[1], s.b[2] - s.a[2]) / 2 + s.r;
+      break;
+    }
+    case 'box':
+      base.kind = K_BOX;
+      base.c = [...s.c];
+      base.q = s.q ? qNorm([...s.q]) : null;
+      base.a = [Math.abs(finite(s.half[0])), Math.abs(finite(s.half[1])), Math.abs(finite(s.half[2]))];
+      base.radius = s.r ?? 0;
+      base.bc = [...s.c];
+      base.br = Math.hypot(...base.a) + base.radius;
+      break;
+    case 'cylinder':
+      base.kind = K_CYL;
+      base.c = [...s.c];
+      base.q = s.q ? qNorm([...s.q]) : null;
+      base.hh = Math.abs(finite(s.halfHeight));
+      base.rTop = Math.abs(finite(s.rTop));
+      base.rBot = Math.abs(finite(s.rBottom));
+      base.bc = [...s.c];
+      base.br = Math.hypot(base.hh, Math.max(base.rTop, base.rBot));
+      break;
+    case 'ellipsoid':
+      base.kind = K_ELLIPSOID;
+      base.c = [...s.c];
+      base.q = s.q ? qNorm([...s.q]) : null;
+      base.a = [Math.abs(finite(s.half[0])), Math.abs(finite(s.half[1])), Math.abs(finite(s.half[2]))];
+      base.bc = [...s.c];
+      base.br = Math.max(...base.a);
+      break;
+    case 'hull': {
+      if (!s.points.length) throw new Error('spatial_contacts: empty hull');
+      base.kind = K_HULL;
+      const pts = new Float64Array(s.points.length * 3);
+      let cx = 0, cy = 0, cz = 0;
+      s.points.forEach((p, i) => {
+        pts[3 * i] = finite(p[0]);
+        pts[3 * i + 1] = finite(p[1]);
+        pts[3 * i + 2] = finite(p[2]);
+        cx += p[0]; cy += p[1]; cz += p[2];
+      });
+      const n = s.points.length;
+      base.pts = pts;
+      base.radius = s.r ?? 0;
+      base.bc = [cx / n, cy / n, cz / n];
+      let br = 0;
+      for (let i = 0; i < n; i++) {
+        br = Math.max(br, Math.hypot(pts[3 * i]! - base.bc[0], pts[3 * i + 1]! - base.bc[1], pts[3 * i + 2]! - base.bc[2]));
+      }
+      base.br = br + base.radius;
+      break;
+    }
+  }
+  return base;
+}
+
+const _sd: number[] = [0, 0, 0];
+/** Support point of the core of `cv` in owner-frame direction d. */
+function supportCore(cv: Convex, dx: number, dy: number, dz: number, out: number[], o: number) {
+  switch (cv.kind) {
+    case K_POINT:
+      out[o] = cv.c[0]; out[o + 1] = cv.c[1]; out[o + 2] = cv.c[2];
+      return;
+    case K_SEGMENT: {
+      const da = cv.a[0] * dx + cv.a[1] * dy + cv.a[2] * dz;
+      const db = cv.b[0] * dx + cv.b[1] * dy + cv.b[2] * dz;
+      const e = da >= db ? cv.a : cv.b;
+      out[o] = e[0]; out[o + 1] = e[1]; out[o + 2] = e[2];
+      return;
+    }
+    case K_HULL: {
+      const pts = cv.pts!;
+      let best = -Infinity, bi = 0;
+      for (let i = 0; i < pts.length; i += 3) {
+        const v = pts[i]! * dx + pts[i + 1]! * dy + pts[i + 2]! * dz;
+        if (v > best) {
+          best = v;
+          bi = i;
+        }
+      }
+      out[o] = pts[bi]!; out[o + 1] = pts[bi + 1]!; out[o + 2] = pts[bi + 2]!;
+      return;
+    }
+  }
+  // Solids with their own frame: turn the direction into it.
+  let lx = dx, ly = dy, lz = dz;
+  if (cv.q) {
+    qRotInv(cv.q, dx, dy, dz, _sd);
+    lx = _sd[0]!; ly = _sd[1]!; lz = _sd[2]!;
+  }
+  let sx: number, sy: number, sz: number;
+  if (cv.kind === K_BOX) {
+    sx = lx >= 0 ? cv.a[0] : -cv.a[0];
+    sy = ly >= 0 ? cv.a[1] : -cv.a[1];
+    sz = lz >= 0 ? cv.a[2] : -cv.a[2];
+  } else if (cv.kind === K_CYL) {
+    const rad = Math.hypot(lx, ly);
+    const ux = rad > 1e-12 ? lx / rad : 0, uy = rad > 1e-12 ? ly / rad : 0;
+    const top = cv.rTop * rad + cv.hh * lz, bot = cv.rBot * rad - cv.hh * lz;
+    if (top >= bot) {
+      sx = cv.rTop * ux; sy = cv.rTop * uy; sz = cv.hh;
+    } else {
+      sx = cv.rBot * ux; sy = cv.rBot * uy; sz = -cv.hh;
+    }
+  } else {
+    // Ellipsoid of half sizes h: support = H^2 d / |H d|.
+    const hx = cv.a[0], hy = cv.a[1], hz = cv.a[2];
+    const n = Math.hypot(hx * lx, hy * ly, hz * lz) || 1;
+    sx = (hx * hx * lx) / n; sy = (hy * hy * ly) / n; sz = (hz * hz * lz) / n;
+  }
+  if (cv.q) {
+    qRot(cv.q, sx, sy, sz, _sd);
+    sx = _sd[0]!; sy = _sd[1]!; sz = _sd[2]!;
+  }
+  out[o] = cv.c[0] + sx; out[o + 1] = cv.c[1] + sy; out[o + 2] = cv.c[2] + sz;
+}
+
+const _ld: number[] = [0, 0, 0];
+/** Support of the core in world direction d, for a solid placed at `pose` (null: already in world). */
+function supportWorld(cv: Convex, pose: RigidPose | null, dx: number, dy: number, dz: number, out: number[], o: number) {
+  if (!pose) {
+    supportCore(cv, dx, dy, dz, out, o);
+    return;
+  }
+  qRotInv(pose.q, dx, dy, dz, _ld);
+  supportCore(cv, _ld[0]!, _ld[1]!, _ld[2]!, out, o);
+  qRot(pose.q, out[o]!, out[o + 1]!, out[o + 2]!, out, o);
+  out[o] = out[o]! + pose.p[0];
+  out[o + 1] = out[o + 1]! + pose.p[1];
+  out[o + 2] = out[o + 2]! + pose.p[2];
+}
+
+/** World AABB of the inflated solid at a pose: [minx, miny, minz, maxx, maxy, maxz]. */
+function solidAabb(cv: Convex, pose: RigidPose | null, out: Float64Array, inflate = 0) {
+  const s: number[] = [0, 0, 0];
+  const r = cv.radius + inflate;
+  for (let axis = 0; axis < 3; axis++) {
+    const d0 = axis === 0 ? 1 : 0, d1 = axis === 1 ? 1 : 0, d2 = axis === 2 ? 1 : 0;
+    supportWorld(cv, pose, d0, d1, d2, s, 0);
+    out[3 + axis] = s[axis]! + r;
+    supportWorld(cv, pose, -d0, -d1, -d2, s, 0);
+    out[axis] = s[axis]! - r;
+  }
+}
+
+/* ---------- GJK closest points between two cores ---------- */
+
+/** Result of a distance query between two inflated solids. */
+export interface GapResult {
+  /** Signed surface gap: core distance minus both radii (negative: overlap). */
+  gap: number;
+  /** The cores intersect: the gap is a bound, not a depth. */
+  coresOverlap: boolean;
+  /** Unit normal from B toward A. */
+  n: Vec3;
+  /** Nearest surface points. */
+  pa: Vec3;
+  pb: Vec3;
+}
+
+class Gjk {
+  // Simplex: up to four vertices of A-B with their A and B support points.
+  readonly w = new Float64Array(12);
+  readonly sa = new Float64Array(12);
+  readonly sb = new Float64Array(12);
+  readonly lambda = new Float64Array(4);
+  n = 0;
+  calls = 0;
+  private readonly tmpA: number[] = [0, 0, 0];
+  private readonly tmpB: number[] = [0, 0, 0];
+
+  private push(ax: number, ay: number, az: number, bx: number, by: number, bz: number) {
+    const i = 3 * this.n;
+    this.sa[i] = ax; this.sa[i + 1] = ay; this.sa[i + 2] = az;
+    this.sb[i] = bx; this.sb[i + 1] = by; this.sb[i + 2] = bz;
+    this.w[i] = ax - bx; this.w[i + 1] = ay - by; this.w[i + 2] = az - bz;
+    this.n++;
+  }
+  private readonly keptW = new Float64Array(12);
+  private readonly keptSa = new Float64Array(12);
+  private readonly keptSb = new Float64Array(12);
+  private keep(indices: number[], weights: number[]) {
+    const w = this.keptW, sa = this.keptSa, sb = this.keptSb;
+    for (let i = 0; i < 3 * this.n; i++) {
+      w[i] = this.w[i]!;
+      sa[i] = this.sa[i]!;
+      sb[i] = this.sb[i]!;
+    }
+    this.n = 0;
+    for (let k = 0; k < indices.length; k++) {
+      const i = 3 * indices[k]!;
+      const j = 3 * this.n;
+      for (let c = 0; c < 3; c++) {
+        this.w[j + c] = w[i + c]!;
+        this.sa[j + c] = sa[i + c]!;
+        this.sb[j + c] = sb[i + c]!;
+      }
+      this.lambda[this.n] = weights[k]!;
+      this.n++;
+    }
+  }
+  /** Closest point of the triangle (i, j, k) of the simplex to the origin: [indices, weights, distSq]. */
+  private triangle(i: number, j: number, k: number): [number[], number[], number] {
+    const w = this.w;
+    const ax = w[3 * i]!, ay = w[3 * i + 1]!, az = w[3 * i + 2]!;
+    const bx = w[3 * j]!, by = w[3 * j + 1]!, bz = w[3 * j + 2]!;
+    const cx = w[3 * k]!, cy = w[3 * k + 1]!, cz = w[3 * k + 2]!;
+    const abx = bx - ax, aby = by - ay, abz = bz - az;
+    const acx = cx - ax, acy = cy - ay, acz = cz - az;
+    const pt = (u: number, v: number, x: number): [number[], number[], number] => {
+      const px = u * ax + v * bx + x * cx, py = u * ay + v * by + x * cy, pz = u * az + v * bz + x * cz;
+      const idx: number[] = [], wts: number[] = [];
+      if (u > 0) { idx.push(i); wts.push(u); }
+      if (v > 0) { idx.push(j); wts.push(v); }
+      if (x > 0) { idx.push(k); wts.push(x); }
+      return [idx, wts, px * px + py * py + pz * pz];
+    };
+    const d1 = -(abx * ax + aby * ay + abz * az), d2 = -(acx * ax + acy * ay + acz * az);
+    if (d1 <= 0 && d2 <= 0) return pt(1, 0, 0);
+    const d3 = -(abx * bx + aby * by + abz * bz), d4 = -(acx * bx + acy * by + acz * bz);
+    if (d3 >= 0 && d4 <= d3) return pt(0, 1, 0);
+    const vc = d1 * d4 - d3 * d2;
+    if (vc <= 0 && d1 >= 0 && d3 <= 0) {
+      const v = d1 / (d1 - d3);
+      return pt(1 - v, v, 0);
+    }
+    const d5 = -(abx * cx + aby * cy + abz * cz), d6 = -(acx * cx + acy * cy + acz * cz);
+    if (d6 >= 0 && d5 <= d6) return pt(0, 0, 1);
+    const vb = d5 * d2 - d1 * d6;
+    if (vb <= 0 && d2 >= 0 && d6 <= 0) {
+      const v = d2 / (d2 - d6);
+      return pt(1 - v, 0, v);
+    }
+    const va = d3 * d6 - d5 * d4;
+    if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) {
+      const v = (d4 - d3) / (d4 - d3 + (d5 - d6));
+      return pt(0, 1 - v, v);
+    }
+    const sum = va + vb + vc;
+    if (!(Math.abs(sum) > 1e-300)) {
+      // Degenerate (collinear) triangle: the best of its edges.
+      const e = [this.segment(i, j), this.segment(j, k), this.segment(i, k)];
+      return e.reduce((best, cur) => (cur[2] < best[2] ? cur : best));
+    }
+    const v = vb / sum, x = vc / sum;
+    return pt(1 - v - x, v, x);
+  }
+  private segment(i: number, j: number): [number[], number[], number] {
+    const w = this.w;
+    const ax = w[3 * i]!, ay = w[3 * i + 1]!, az = w[3 * i + 2]!;
+    const dx = w[3 * j]! - ax, dy = w[3 * j + 1]! - ay, dz = w[3 * j + 2]! - az;
+    const len = dx * dx + dy * dy + dz * dz;
+    let t = len > 1e-300 ? -(ax * dx + ay * dy + az * dz) / len : 0;
+    t = Math.min(1, Math.max(0, t));
+    const px = ax + t * dx, py = ay + t * dy, pz = az + t * dz;
+    const d = px * px + py * py + pz * pz;
+    if (t <= 0) return [[i], [1], d];
+    if (t >= 1) return [[j], [1], d];
+    return [[i, j], [1 - t, t], d];
+  }
+  /** Reduce the simplex to the subset supporting its closest point; false when the origin is enclosed. */
+  private solve(): boolean {
+    if (this.n === 1) {
+      this.lambda[0] = 1;
+      return true;
+    }
+    if (this.n === 2) {
+      const [idx, wts] = this.segment(0, 1);
+      this.keep(idx, wts);
+      return true;
+    }
+    if (this.n === 3) {
+      const [idx, wts] = this.triangle(0, 1, 2);
+      this.keep(idx, wts);
+      return true;
+    }
+    // Tetrahedron: the origin is inside unless it lies beyond some face.
+    const w = this.w;
+    const faces: Array<[number, number, number, number]> = [[0, 1, 2, 3], [0, 1, 3, 2], [0, 2, 3, 1], [1, 2, 3, 0]];
+    let best: [number[], number[], number] | null = null;
+    let outside = false;
+    for (const [i, j, k, l] of faces) {
+      const ax = w[3 * i]!, ay = w[3 * i + 1]!, az = w[3 * i + 2]!;
+      const ux = w[3 * j]! - ax, uy = w[3 * j + 1]! - ay, uz = w[3 * j + 2]! - az;
+      const vx = w[3 * k]! - ax, vy = w[3 * k + 1]! - ay, vz = w[3 * k + 2]! - az;
+      const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+      const sOrigin = -(nx * ax + ny * ay + nz * az);
+      const sOther = nx * (w[3 * l]! - ax) + ny * (w[3 * l + 1]! - ay) + nz * (w[3 * l + 2]! - az);
+      const nn = Math.hypot(nx, ny, nz);
+      // A face whose plane separates the origin from the fourth vertex (or a flat tetrahedron) is a candidate.
+      if (sOrigin * sOther < 0 || Math.abs(sOther) <= 1e-14 * Math.max(nn, 1e-300)) {
+        outside = true;
+        const cand = this.triangle(i, j, k);
+        if (!best || cand[2] < best[2]) best = cand;
+      }
+    }
+    if (!outside || !best) return false;
+    this.keep(best[0], best[1]);
+    return true;
+  }
+
+  /**
+   * Core distance between A at pose PA and B at pose PB. Writes the witness points of the cores to pa/pb.
+   * Returns -1 when the cores intersect.
+   */
+  distance(A: Convex, PA: RigidPose | null, B: Convex, PB: RigidPose | null, pa: number[], pb: number[]): number {
+    this.calls++;
+    const ta = this.tmpA, tb = this.tmpB;
+    // First direction: between the bounding centres.
+    const ca = PA ? transformPoint(PA, A.bc) : A.bc, cb = PB ? transformPoint(PB, B.bc) : B.bc;
+    let dx = cb[0] - ca[0], dy = cb[1] - ca[1], dz = cb[2] - ca[2];
+    if (dx * dx + dy * dy + dz * dz < 1e-24) { dx = 1; dy = 0; dz = 0; }
+    this.n = 0;
+    supportWorld(A, PA, -dx, -dy, -dz, ta, 0);
+    supportWorld(B, PB, dx, dy, dz, tb, 0);
+    this.push(ta[0]!, ta[1]!, ta[2]!, tb[0]!, tb[1]!, tb[2]!);
+    this.lambda[0] = 1;
+    let vx = this.w[0]!, vy = this.w[1]!, vz = this.w[2]!;
+    let vv = vx * vx + vy * vy + vz * vz;
+    for (let iter = 0; iter < 64; iter++) {
+      if (vv < 1e-24) return this.finish(pa, pb, true);
+      supportWorld(A, PA, -vx, -vy, -vz, ta, 0);
+      supportWorld(B, PB, vx, vy, vz, tb, 0);
+      const wx = ta[0]! - tb[0]!, wy = ta[1]! - tb[1]!, wz = ta[2]! - tb[2]!;
+      // Converged when the new support point cannot bring the simplex closer.
+      if (vv - (vx * wx + vy * wy + vz * wz) <= 1e-11 * vv + 1e-20) break;
+      // A repeated vertex also means convergence.
+      let repeated = false;
+      for (let i = 0; i < this.n; i++) {
+        if (Math.abs(this.w[3 * i]! - wx) + Math.abs(this.w[3 * i + 1]! - wy) + Math.abs(this.w[3 * i + 2]! - wz) < 1e-15) {
+          repeated = true;
+        }
+      }
+      if (repeated) break;
+      this.push(ta[0]!, ta[1]!, ta[2]!, tb[0]!, tb[1]!, tb[2]!);
+      if (!this.solve()) return this.finish(pa, pb, true);
+      let nx = 0, ny = 0, nz = 0;
+      for (let i = 0; i < this.n; i++) {
+        const l = this.lambda[i]!;
+        nx += l * this.w[3 * i]!; ny += l * this.w[3 * i + 1]!; nz += l * this.w[3 * i + 2]!;
+      }
+      const nvv = nx * nx + ny * ny + nz * nz;
+      if (nvv >= vv) {
+        // No progress: keep the better of the two.
+        if (nvv > vv * (1 + 1e-12)) break;
+      }
+      vx = nx; vy = ny; vz = nz; vv = nvv;
+    }
+    return this.finish(pa, pb, false);
+  }
+  private finish(pa: number[], pb: number[], overlap: boolean): number {
+    let ax = 0, ay = 0, az = 0, bx = 0, by = 0, bz = 0;
+    for (let i = 0; i < this.n; i++) {
+      const l = this.lambda[i]!;
+      ax += l * this.sa[3 * i]!; ay += l * this.sa[3 * i + 1]!; az += l * this.sa[3 * i + 2]!;
+      bx += l * this.sb[3 * i]!; by += l * this.sb[3 * i + 1]!; bz += l * this.sb[3 * i + 2]!;
+    }
+    pa[0] = ax; pa[1] = ay; pa[2] = az;
+    pb[0] = bx; pb[1] = by; pb[2] = bz;
+    return overlap ? -1 : Math.hypot(ax - bx, ay - by, az - bz);
+  }
+}
+
+const sharedGjk = new Gjk();
+
+function gapBetween(gjk: Gjk, A: Convex, PA: RigidPose | null, B: Convex, PB: RigidPose | null, out: GapResult) {
+  const pa: number[] = [0, 0, 0], pb: number[] = [0, 0, 0];
+  const d = gjk.distance(A, PA, B, PB, pa, pb);
+  if (d > 1e-12) {
+    const nx = (pa[0]! - pb[0]!) / d, ny = (pa[1]! - pb[1]!) / d, nz = (pa[2]! - pb[2]!) / d;
+    out.gap = d - A.radius - B.radius;
+    out.coresOverlap = false;
+    out.n = [nx, ny, nz];
+    out.pa = [pa[0]! - nx * A.radius, pa[1]! - ny * A.radius, pa[2]! - nz * A.radius];
+    out.pb = [pb[0]! + nx * B.radius, pb[1]! + ny * B.radius, pb[2]! + nz * B.radius];
+    return out;
+  }
+  // The cores touch or cross: no depth, only a direction between the bounding centres.
+  const ca = PA ? transformPoint(PA, A.bc) : A.bc, cb = PB ? transformPoint(PB, B.bc) : B.bc;
+  let nx = ca[0] - cb[0], ny = ca[1] - cb[1], nz = ca[2] - cb[2];
+  const nn = Math.hypot(nx, ny, nz);
+  if (nn > 1e-12) { nx /= nn; ny /= nn; nz /= nn; } else { nx = 0; ny = 0; nz = 1; }
+  out.gap = -(A.radius + B.radius) - Math.max(d, 0);
+  out.coresOverlap = true;
+  out.n = [nx, ny, nz];
+  out.pa = [pa[0]!, pa[1]!, pa[2]!];
+  out.pb = [pb[0]!, pb[1]!, pb[2]!];
+  return out;
+}
+
+/** Surface gap between two solids at two poses (null: the shape is already in the world frame). */
+export function solidGap(a: SolidShape, poseA: RigidPose | null, b: SolidShape, poseB: RigidPose | null): GapResult {
+  const out: GapResult = {gap: 0, coresOverlap: false, n: [0, 0, 1], pa: [0, 0, 0], pb: [0, 0, 0]};
+  return gapBetween(sharedGjk, compileShape(a), poseA, compileShape(b), poseB, out);
+}
+
+/* ---------- Bodies in one pass ---------- */
+
+interface ShapeRec {
+  cv: Convex;
+  /** Agent or fixture that owns the shape, for reports. */
+  agent?: string;
+  fixture?: string;
+  link?: string;
+  node?: string;
+  index: number;
+  /** Farthest point of the solid from its owner's origin (agent links; fixtures do not turn). */
+  reach?: number;
+}
+interface StaticSolid extends ShapeRec {
+  aabb: Float64Array;
+}
+interface AgentState {
+  def: ContactAgentDef;
+  kinematic: boolean;
+  planar: boolean;
+  links: Map<string, ShapeRec[]>;
+  /** Largest distance of any of a link's solids from the link origin. */
+  reach: Map<string, number>;
+  committed: Map<string, RigidPose> | null;
+  committedRoot: RigidPose | null;
+  /** Set while carried by another agent. */
+  carrier: string | null;
+  carrierLink: string | null;
+  carrierOffset: RigidPose | null;
+  /** Ids of fixtures standing for this vessel while it is set down. */
+  placed: boolean;
+}
+
+interface Body {
+  group: number;
+  shapes: ShapeRec[];
+  from: RigidPose;
+  to: RigidPose;
+  dp: Vec3;
+  theta: number;
+  reach: number;
+  aabb: Float64Array;
+  /** Swept box of each shape over the pass. */
+  shapeAabbs: Float64Array[];
+  linkId: string;
+  agentId: string;
+}
+interface Group {
+  id: string;
+  kinematic: boolean;
+  moving: boolean;
+  /** Fraction of this pass's motion executed. */
+  s: number;
+  bodies: number[];
+  contacts: ContactPoint[];
+}
+interface ShapePair {
+  bi: number;
+  si: number;
+  /** Second body, or -1 for a static solid. */
+  bj: number;
+  sj: number;
+  solid: StaticSolid | null;
+  /** Gap below which the pair is in contact; set from the gap at the start of the pass. */
+  tau: number;
+  initialOverlap: boolean;
+  /** The bounding spheres stay farther apart than the skin for the whole pass: the pair cannot touch. */
+  apart?: boolean;
+}
+interface Event {
+  t: number;
+  pair: ShapePair;
+  gap: GapResult;
+}
+
+const MAX_CA_ITERATIONS = 64;
+
+/**
+ * The contact world: fixture solids, registered agents and their last committed poses.
+ */
+export class SpatialContactWorld {
+  readonly skin: number;
+  readonly floor: number;
+  readonly slideIterations: number;
+  readonly cell: number;
+  private readonly statics: StaticSolid[] = [];
+  private readonly grid = new Map<number, number[]>();
+  private readonly fixtures = new Map<string, number[]>();
+  private readonly agents = new Map<string, AgentState>();
+  private readonly gjk = new Gjk();
+  private readonly ignored: Array<[PairSelector, PairSelector]> = [];
+
+  constructor(options: SpatialContactOptions = {}) {
+    this.skin = options.skin_m ?? 0.003;
+    this.floor = options.floor_m ?? this.skin / 4;
+    this.slideIterations = options.slideIterations ?? 2;
+    this.cell = options.cell_m ?? 0.5;
+    if (!(this.skin > this.floor && this.floor > 0)) throw new Error('spatial_contacts: need skin > floor > 0');
+  }
+
+  /* ----- fixtures ----- */
+
+  get staticSolidCount() {
+    let n = 0;
+    for (const indices of this.fixtures.values()) n += indices.length;
+    return n;
+  }
+  fixtureIds(): string[] {
+    return [...this.fixtures.keys()];
+  }
+
+  addFixture(id: string, solids: Array<{shape: SolidShape; node?: string}>) {
+    if (this.fixtures.has(id)) this.removeFixture(id);
+    const indices: number[] = [];
+    solids.forEach(({shape, node}, index) => {
+      const cv = compileShape(shape);
+      const aabb = new Float64Array(6);
+      solidAabb(cv, null, aabb);
+      const rec: StaticSolid = {cv, fixture: id, node, index, aabb};
+      const at = this.statics.length;
+      this.statics.push(rec);
+      indices.push(at);
+      for (const key of this.cellsOf(aabb)) {
+        const list = this.grid.get(key);
+        if (list) list.push(at);
+        else this.grid.set(key, [at]);
+      }
+    });
+    this.fixtures.set(id, indices);
+  }
+
+  removeFixture(id: string) {
+    const indices = this.fixtures.get(id);
+    if (!indices) return;
+    const gone = new Set(indices);
+    for (const [key, list] of this.grid) {
+      const kept = list.filter((i) => !gone.has(i));
+      if (kept.length) this.grid.set(key, kept);
+      else this.grid.delete(key);
+    }
+    // Keep indices stable: a removed solid stays as a tombstone that no cell references.
+    this.fixtures.delete(id);
+  }
+
+  /**
+   * Register the solids of a kitchen glTF scene (three.js Y-up world). Each top-level node is a fixture. Its meshes
+   * are split into connected components: a convex component becomes one convex solid, a non-convex one keeps its
+   * triangles, so openings and the space under raised equipment stay open. Call before `batchStaticMeshes`.
+   */
+  addFixturesFromGltf(
+    root: Object3D,
+    options: {
+      /** Node names left out with their subtrees. Default: the floor and the walk-in's PVC strip curtain. */
+      exclude?: RegExp;
+      /** Further subtrees to leave out, e.g. door leaves and rolling racks registered as kinematic agents. */
+      skip?: (node: Object3D) => boolean;
+      fixtureId?: (node: Object3D) => string;
+    } = {},
+  ): string[] {
+    const exclude = options.exclude ?? /floor|pvc_strip/i;
+    const skip = (node: Object3D) => exclude.test(node.name) || (options.skip?.(node) ?? false);
+    root.updateMatrixWorld(true);
+    const added: string[] = [];
+    for (const node of root.children) {
+      if (skip(node)) continue;
+      const solids: Array<{shape: SolidShape; node?: string}> = [];
+      const walk = (child: Object3D) => {
+        if (skip(child)) return;
+        if (child instanceof Mesh && !('isInstancedMesh' in child) && !('isSkinnedMesh' in child)) {
+          for (const shape of meshSolids(child)) solids.push({shape, node: child.name});
+        }
+        for (const c of child.children) walk(c);
+      };
+      walk(node);
+      if (!solids.length) continue;
+      const id = options.fixtureId ? options.fixtureId(node) : node.name;
+      this.addFixture(id, solids);
+      added.push(id);
+    }
+    return added;
+  }
+
+  private cellsOf(aabb: Float64Array): number[] {
+    const c = this.cell;
+    const x0 = Math.floor(aabb[0]! / c), x1 = Math.floor(aabb[3]! / c);
+    const y0 = Math.floor(aabb[1]! / c), y1 = Math.floor(aabb[4]! / c);
+    const keys: number[] = [];
+    for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) keys.push(gridKey(x, y));
+    return keys;
+  }
+
+  /* ----- agents ----- */
+
+  registerAgent(def: ContactAgentDef) {
+    const links = new Map<string, ShapeRec[]>();
+    const reach = new Map<string, number>();
+    for (const link of def.links) {
+      const recs = link.shapes.map((shape, index): ShapeRec => {
+        const cv = compileShape(shape);
+        return {cv, agent: def.id, link: link.id, index, reach: Math.hypot(...cv.bc) + cv.br};
+      });
+      links.set(link.id, recs);
+      reach.set(link.id, recs.reduce((m, r) => Math.max(m, r.reach!), 0));
+    }
+    const prior = this.agents.get(def.id);
+    const kinematic = (def.authority ?? (def.kind === 'kinematic' ? 'kinematic' : 'yield')) === 'kinematic';
+    this.agents.set(def.id, {
+      def,
+      kinematic,
+      planar: def.planar ?? (def.kind === 'human' || def.kind === 'robot'),
+      links,
+      reach,
+      committed: prior?.committed ?? null,
+      committedRoot: prior?.committedRoot ?? null,
+      carrier: prior?.carrier ?? null,
+      carrierLink: prior?.carrierLink ?? null,
+      carrierOffset: prior?.carrierOffset ?? null,
+      placed: prior?.placed ?? false,
+    });
+  }
+
+  removeAgent(id: string) {
+    const a = this.agents.get(id);
+    if (!a) return;
+    if (a.placed) this.removeFixture(vesselFixtureId(id));
+    this.agents.delete(id);
+  }
+
+  hasAgent(id: string) {
+    return this.agents.has(id);
+  }
+
+  /** Place an agent without a sweep (spawn, teleport). Links missing from `links` follow the root rigidly. */
+  setAgentPose(id: string, root: RigidPose, links: Record<string, RigidPose> = {}) {
+    const a = this.mustAgent(id);
+    const committed = new Map<string, RigidPose>();
+    for (const linkId of a.links.keys()) {
+      const given = links[linkId];
+      if (given) committed.set(linkId, clonePose(given));
+      else if (a.committed?.get(linkId) && a.committedRoot) {
+        committed.set(linkId, composePose(root, composePose(invertPose(a.committedRoot), a.committed.get(linkId)!)));
+      } else committed.set(linkId, clonePose(root));
+    }
+    a.committed = committed;
+    a.committedRoot = clonePose(root);
+  }
+
+  /**
+   * Carry a vessel. With a link and an offset, the vessel follows that link of the carrier; without them, each
+   * proposal of the carrier must give the vessel's motion in `carried`. A carried vessel never touches its carrier.
+   */
+  attachVessel(vesselId: string, carrierId: string, linkId?: string, offset?: RigidPose) {
+    const v = this.mustAgent(vesselId);
+    this.mustAgent(carrierId);
+    if (v.placed) {
+      this.removeFixture(vesselFixtureId(vesselId));
+      v.placed = false;
+    }
+    v.carrier = carrierId;
+    v.carrierLink = linkId ?? null;
+    v.carrierOffset = offset ? clonePose(offset) : null;
+  }
+
+  /** Set a vessel down: it becomes a static solid at `placed`, which agents then sweep against. */
+  detachVessel(vesselId: string, placed: RigidPose) {
+    const v = this.mustAgent(vesselId);
+    v.carrier = null;
+    v.carrierLink = null;
+    v.carrierOffset = null;
+    const solids: Array<{shape: SolidShape; node?: string}> = [];
+    for (const [linkId, recs] of v.links) {
+      for (const rec of recs) solids.push({shape: placeShape(v.def.links.find((l) => l.id === linkId)!.shapes[rec.index]!, placed), node: linkId});
+    }
+    this.addFixture(vesselFixtureId(vesselId), solids);
+    // The set-down vessel keeps its agent id, so contact exemptions written for it still apply.
+    for (const i of this.fixtures.get(vesselFixtureId(vesselId))!) this.statics[i]!.agent = vesselId;
+    v.placed = true;
+    this.setAgentPose(vesselId, placed);
+  }
+
+  /**
+   * Let an intended contact through, e.g. `{agent: 'chef-prep', link: 'hand_R'}` with `{agent: 'stockpot-1'}` while
+   * stirring, or a hand with a counter's worktop node. Every field a selector names must match; fields it leaves out
+   * match anything. Every other pair keeps colliding. Returns a function that removes the exemption.
+   */
+  allowContact(a: PairSelector, b: PairSelector): () => void {
+    const entry: [PairSelector, PairSelector] = [{...a}, {...b}];
+    this.ignored.push(entry);
+    return () => {
+      const i = this.ignored.indexOf(entry);
+      if (i >= 0) this.ignored.splice(i, 1);
+    };
+  }
+
+  private exempt(x: ShapeRec, y: ShapeRec): boolean {
+    for (const [a, b] of this.ignored) {
+      if ((selects(a, x) && selects(b, y)) || (selects(a, y) && selects(b, x))) return true;
+    }
+    return false;
+  }
+
+  committedPose(id: string): {root: RigidPose; links: Record<string, RigidPose>} | null {
+    const a = this.agents.get(id);
+    if (!a?.committed || !a.committedRoot) return null;
+    return {root: clonePose(a.committedRoot), links: Object.fromEntries([...a.committed].map(([k, v]) => [k, clonePose(v)]))};
+  }
+
+  private mustAgent(id: string): AgentState {
+    const a = this.agents.get(id);
+    if (!a) throw new Error(`spatial_contacts: unknown agent ${id}`);
+    return a;
+  }
+
+  /* ----- resolution ----- */
+
+  /**
+   * Resolve one step of simultaneous proposals against the fixtures, the stationary agents and each other.
+   * The accepted poses are committed and returned.
+   */
+  resolve(proposals: AgentProposal[]): FrameResolution {
+    const t0 = performance.now();
+    const gjkCalls0 = this.gjk.calls;
+    const stats: ContactStats = {
+      staticSolids: this.statics.length, bodies: 0, staticPairs: 0, dynamicPairs: 0, gjkCalls: 0, events: 0, passes: 0,
+      maxLinkRotation_rad: 0, ms: 0,
+    };
+    const byId = new Map<string, AgentProposal>();
+    for (const p of proposals) {
+      if (byId.has(p.id)) throw new Error(`spatial_contacts: two proposals for ${p.id}`);
+      const a = this.mustAgent(p.id);
+      if (a.carrier) throw new Error(`spatial_contacts: ${p.id} is carried by ${a.carrier}; propose the carrier`);
+      byId.set(p.id, p);
+    }
+    // Vessels picked up or set down by this step's proposals.
+    for (const p of proposals) {
+      for (const [vid, m] of Object.entries(p.carried ?? {})) {
+        let v = this.agents.get(vid);
+        if (!v) {
+          if (!m.shapes?.length) throw new Error(`spatial_contacts: ${p.id} carries unknown vessel ${vid} without shapes`);
+          this.registerAgent({id: vid, kind: 'vessel', links: [{id: 'body', shapes: m.shapes}]});
+          v = this.agents.get(vid)!;
+        }
+        if (v.carrier !== p.id) this.attachVessel(vid, p.id);
+        if (!v.committedRoot) this.setAgentPose(vid, m.from);
+      }
+    }
+    for (const [vid, v] of this.agents) {
+      const p = v.carrier ? byId.get(v.carrier) : undefined;
+      if (p && !v.carrierLink && !p.carried?.[vid] && v.committedRoot) this.detachVessel(vid, v.committedRoot);
+    }
+
+    // Link motions for every agent that takes part: proposed, or stationary at its committed pose.
+    const motions = new Map<string, {root: LinkMotion; links: Map<string, LinkMotion>; carried: Map<string, LinkMotion>}>();
+    for (const [id, a] of this.agents) {
+      if (a.carrier || a.placed) continue;
+      const p = byId.get(id);
+      const links = new Map<string, LinkMotion>();
+      let root: LinkMotion;
+      if (p) {
+        root = {from: clonePose(p.root.from), to: clonePose(p.root.to)};
+        for (const linkId of a.links.keys()) {
+          const m = p.links[linkId];
+          if (m) links.set(linkId, {from: clonePose(m.from), to: clonePose(m.to)});
+          else {
+            const rel = this.relativeToRoot(a, linkId);
+            links.set(linkId, {from: composePose(root.from, rel), to: composePose(root.to, rel)});
+          }
+        }
+      } else {
+        if (!a.committed || !a.committedRoot) continue;
+        root = {from: clonePose(a.committedRoot), to: clonePose(a.committedRoot)};
+        for (const [linkId, pose] of a.committed) links.set(linkId, {from: clonePose(pose), to: clonePose(pose)});
+      }
+      motions.set(id, {root, links, carried: new Map()});
+    }
+    // Carried vessels ride in their carrier's group.
+    for (const [id, v] of this.agents) {
+      if (!v.carrier) continue;
+      const carrier = motions.get(v.carrier);
+      if (!carrier) continue;
+      const p = byId.get(v.carrier);
+      let m: LinkMotion | undefined = p?.carried?.[id];
+      if (!m && v.carrierLink && v.carrierOffset) {
+        const lm = carrier.links.get(v.carrierLink);
+        if (!lm) throw new Error(`spatial_contacts: ${v.carrier} has no link ${v.carrierLink} for ${id}`);
+        m = {from: composePose(lm.from, v.carrierOffset), to: composePose(lm.to, v.carrierOffset)};
+      }
+      if (!m && v.committedRoot) m = {from: clonePose(v.committedRoot), to: clonePose(v.committedRoot)};
+      if (!m) throw new Error(`spatial_contacts: no motion for carried vessel ${id}`);
+      carrier.carried.set(id, {from: clonePose(m.from), to: clonePose(m.to)});
+    }
+
+    // Pass 0: the proposals as given.
+    const groupIds = [...motions.keys()];
+    const fraction = new Map<string, number>();
+    const contacts = new Map<string, ContactPoint[]>();
+    const all: ContactPoint[] = [];
+    {
+      const pass = this.buildPass(groupIds, (id) => motions.get(id)!, byId, stats);
+      this.runPass(pass, 0, stats);
+      for (const g of pass.groups) {
+        fraction.set(g.id, g.s);
+        contacts.set(g.id, [...g.contacts]);
+      }
+      all.push(...pass.found);
+    }
+
+    // Accepted poses after pass 0.
+    const accepted = new Map<string, {root: RigidPose; links: Map<string, RigidPose>; carried: Map<string, RigidPose>}>();
+    for (const [id, m] of motions) {
+      const s = fraction.get(id) ?? 1;
+      accepted.set(id, {
+        root: interpolatePose(m.root, s),
+        links: new Map([...m.links].map(([k, lm]) => [k, interpolatePose(lm, s)])),
+        carried: new Map([...m.carried].map(([k, lm]) => [k, interpolatePose(lm, s)])),
+      });
+    }
+
+    // Slide passes: the clipped yielding agents translate along their contact normals.
+    const slide = new Map<string, Vec3>();
+    for (let iteration = 1; iteration <= this.slideIterations; iteration++) {
+      const sliding = new Map<string, Vec3>();
+      for (const [id, m] of motions) {
+        const a = this.agents.get(id)!;
+        if (a.kinematic || !byId.has(id)) continue;
+        const cs = contacts.get(id) ?? [];
+        if (!cs.length) continue;
+        const acc = accepted.get(id)!;
+        const remaining: Vec3 = [
+          m.root.to.p[0] - acc.root.p[0], m.root.to.p[1] - acc.root.p[1], m.root.to.p[2] - acc.root.p[2],
+        ];
+        const r = slideTranslation(remaining, cs, this.skin, a.planar);
+        if (Math.hypot(...r) < 1e-6) continue;
+        sliding.set(id, r);
+      }
+      if (!sliding.size) break;
+      const slideMotion = (id: string) => {
+        const acc = accepted.get(id)!;
+        const r = sliding.get(id) ?? ZERO;
+        const shift = (p: RigidPose): LinkMotion => ({from: clonePose(p), to: {p: [p.p[0] + r[0], p.p[1] + r[1], p.p[2] + r[2]], q: [...p.q]}});
+        return {
+          root: shift(acc.root),
+          links: new Map([...acc.links].map(([k, p]) => [k, shift(p)])),
+          carried: new Map([...acc.carried].map(([k, p]) => [k, shift(p)])),
+        };
+      };
+      const pass = this.buildPass(groupIds, slideMotion, sliding, stats);
+      this.runPass(pass, iteration, stats);
+      for (const g of pass.groups) {
+        const r = sliding.get(g.id);
+        if (!r) continue;
+        const s = g.s;
+        const acc = accepted.get(g.id)!;
+        const move = (p: RigidPose): RigidPose => ({p: [p.p[0] + r[0] * s, p.p[1] + r[1] * s, p.p[2] + r[2] * s], q: p.q});
+        acc.root = move(acc.root);
+        for (const [k, p] of acc.links) acc.links.set(k, move(p));
+        for (const [k, p] of acc.carried) acc.carried.set(k, move(p));
+        const prev = slide.get(g.id) ?? [0, 0, 0];
+        slide.set(g.id, [prev[0] + r[0] * s, prev[1] + r[1] * s, prev[2] + r[2] * s]);
+        contacts.get(g.id)!.push(...g.contacts);
+      }
+      all.push(...pass.found);
+    }
+
+    // Commit and report.
+    const out = new Map<string, AgentResolution>();
+    for (const [id, acc] of accepted) {
+      const a = this.agents.get(id)!;
+      a.committedRoot = clonePose(acc.root);
+      a.committed = new Map([...acc.links].map(([k, p]) => [k, clonePose(p)]));
+      for (const [vid, pose] of acc.carried) this.setAgentPose(vid, pose);
+      if (!byId.has(id)) continue;
+      const s = slide.get(id) ?? [0, 0, 0];
+      out.set(id, {
+        id,
+        fraction: fraction.get(id) ?? 1,
+        root: clonePose(acc.root),
+        links: Object.fromEntries([...acc.links].map(([k, p]) => [k, clonePose(p)])),
+        carried: Object.fromEntries([...acc.carried].map(([k, p]) => [k, clonePose(p)])),
+        slide: s,
+        slid: Math.hypot(...s) > 0,
+        contacts: contacts.get(id) ?? [],
+      });
+    }
+    stats.gjkCalls = this.gjk.calls - gjkCalls0;
+    stats.ms = performance.now() - t0;
+    return {agents: out, contacts: all, stats};
+  }
+
+  /** A link's pose relative to the root, from the last commit; the root frame itself when never committed. */
+  private relativeToRoot(a: AgentState, linkId: string): RigidPose {
+    if (a.committed?.get(linkId) && a.committedRoot) {
+      return composePose(invertPose(a.committedRoot), a.committed.get(linkId)!);
+    }
+    return {p: [0, 0, 0], q: [...IDQ]};
+  }
+
+  private buildPass(
+    groupIds: string[],
+    motionOf: (id: string) => {root: LinkMotion; links: Map<string, LinkMotion>; carried: Map<string, LinkMotion>},
+    movers: Map<string, unknown>,
+    stats: ContactStats,
+  ) {
+    const bodies: Body[] = [];
+    const groups: Group[] = [];
+    for (const id of groupIds) {
+      const a = this.agents.get(id)!;
+      const m = motionOf(id);
+      const g: Group = {id, kinematic: a.kinematic, moving: false, s: 1, bodies: [], contacts: []};
+      const addBody = (agentId: string, linkId: string, shapes: ShapeRec[], lm: LinkMotion, reach: number) => {
+        const dp: Vec3 = [lm.to.p[0] - lm.from.p[0], lm.to.p[1] - lm.from.p[1], lm.to.p[2] - lm.from.p[2]];
+        const theta = quatAngle(lm.from.q, lm.to.q);
+        const moving = movers.has(id) && (Math.hypot(...dp) > 1e-12 || theta > 1e-12);
+        if (moving) g.moving = true;
+        stats.maxLinkRotation_rad = Math.max(stats.maxLinkRotation_rad, theta);
+        const shapeAabbs = shapes.map((s) => {
+          const box = new Float64Array(6);
+          sweptAabb([s], lm, theta, box);
+          return box;
+        });
+        const aabb = new Float64Array([Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]);
+        for (const box of shapeAabbs) {
+          for (let i = 0; i < 3; i++) {
+            aabb[i] = Math.min(aabb[i]!, box[i]!);
+            aabb[i + 3] = Math.max(aabb[i + 3]!, box[i + 3]!);
+          }
+        }
+        g.bodies.push(bodies.length);
+        bodies.push({group: groups.length, shapes, from: lm.from, to: lm.to, dp, theta, reach, aabb, shapeAabbs, linkId, agentId});
+      };
+      for (const [linkId, lm] of m.links) addBody(id, linkId, a.links.get(linkId)!, lm, a.reach.get(linkId)!);
+      for (const [vid, lm] of m.carried) {
+        const v = this.agents.get(vid)!;
+        for (const [linkId, shapes] of v.links) addBody(vid, linkId, shapes, lm, v.reach.get(linkId)!);
+      }
+      groups.push(g);
+    }
+    stats.bodies = Math.max(stats.bodies, bodies.length);
+    return {bodies, groups, found: [] as ContactPoint[]};
+  }
+
+  /** Time-ordered events for one pass; sets each group's executed fraction. */
+  private runPass(pass: {bodies: Body[]; groups: Group[]; found: ContactPoint[]}, passIndex: number, stats: ContactStats) {
+    const {bodies, groups} = pass;
+    stats.passes++;
+    const staticPairs: ShapePair[][] = groups.map(() => []);
+    const dynamicPairs = new Map<number, ShapePair[]>();
+
+    // Broad phase against the fixtures: moving yielding groups only (kinematic ones pass through fixtures).
+    for (let bi = 0; bi < bodies.length; bi++) {
+      const body = bodies[bi]!;
+      const g = groups[body.group]!;
+      if (!g.moving || g.kinematic) continue;
+      const seen = new Set<number>();
+      const candidates: number[] = [];
+      const box = body.aabb;
+      for (const key of this.cellsOf(box)) {
+        for (const si of this.grid.get(key) ?? []) {
+          if (seen.has(si)) continue;
+          seen.add(si);
+          const s = this.statics[si]!;
+          if (overlaps(box, s.aabb)) candidates.push(si);
+        }
+      }
+      if (!candidates.length) continue;
+      body.shapes.forEach((shape, si) => {
+        const shapeBox = body.shapeAabbs[si]!;
+        for (const ci of candidates) {
+          const solid = this.statics[ci]!;
+          if (!overlaps(shapeBox, solid.aabb)) continue;
+          if (this.ignored.length && this.exempt(shape, solid)) continue;
+          staticPairs[body.group]!.push({bi, si, bj: -1, sj: solid.index, solid, tau: NaN, initialOverlap: false});
+        }
+      });
+    }
+
+    // Broad phase between bodies: sort and sweep on x.
+    const order = bodies.map((_, i) => i).sort((i, j) => bodies[i]!.aabb[0]! - bodies[j]!.aabb[0]!);
+    for (let k = 0; k < order.length; k++) {
+      const bi = order[k]!;
+      const A = bodies[bi]!;
+      for (let l = k + 1; l < order.length; l++) {
+        const bj = order[l]!;
+        const B = bodies[bj]!;
+        if (B.aabb[0]! > A.aabb[3]!) break;
+        if (A.group === B.group) continue;
+        const ga = groups[A.group]!, gb = groups[B.group]!;
+        if (!ga.moving && !gb.moving) continue;
+        if (ga.kinematic && gb.kinematic) continue;
+        if (!overlaps(A.aabb, B.aabb)) continue;
+        const key = pairKey(A.group, B.group, groups.length);
+        const list = dynamicPairs.get(key) ?? [];
+        A.shapes.forEach((sa, si) => {
+          const boxA = A.shapeAabbs[si]!;
+          if (!overlaps(boxA, B.aabb)) return;
+          B.shapes.forEach((sb, sj) => {
+            if (!overlaps(boxA, B.shapeAabbs[sj]!)) return;
+            if (this.ignored.length && this.exempt(sa, sb)) return;
+            // Orient pairs so that bi belongs to the lower group index.
+            if (A.group < B.group) list.push({bi, si, bj, sj, solid: null, tau: NaN, initialOverlap: false});
+            else list.push({bi: bj, si: sj, bj: bi, sj: si, solid: null, tau: NaN, initialOverlap: false});
+          });
+        });
+        if (list.length) dynamicPairs.set(key, list);
+      }
+    }
+    for (const l of staticPairs) stats.staticPairs += l.length;
+    for (const l of dynamicPairs.values()) stats.dynamicPairs += l.length;
+
+    // First events.
+    const staticEvent: Array<Event | null> = groups.map((g, gi) =>
+      g.moving && !g.kinematic ? this.earliest(staticPairs[gi]!, bodies, groups, 0) : null);
+    const pairEvent = new Map<number, Event | null>();
+    for (const [key, list] of dynamicPairs) pairEvent.set(key, this.earliest(list, bodies, groups, 0));
+
+    // Pairs whose cores already crossed when the pass began are reported; they cannot block (no depth to hold).
+    if (passIndex === 0) {
+      const report = (pair: ShapePair) => {
+        if (!pair.initialOverlap || pair.tau !== -Infinity) return;
+        const body = bodies[pair.bi]!;
+        const g: GapResult = {gap: 0, coresOverlap: true, n: [0, 0, 1], pa: [0, 0, 0], pb: [0, 0, 0]};
+        const pa: RigidPose = {p: [0, 0, 0], q: [0, 0, 0, 1]}, pb: RigidPose = {p: [0, 0, 0], q: [0, 0, 0, 1]};
+        poseAt(body, groups[body.group]!, 0, pa);
+        const other = pair.bj >= 0 ? bodies[pair.bj]! : null;
+        if (other) poseAt(other, groups[other.group]!, 0, pb);
+        gapBetween(this.gjk, body.shapes[pair.si]!.cv, pa, other ? other.shapes[pair.sj]!.cv : pair.solid!.cv, other ? pb : null, g);
+        const c = this.contactFor({t: 0, pair, gap: g}, bodies, passIndex);
+        groups[body.group]!.contacts.push(c);
+        if (other) groups[other.group]!.contacts.push(flipContact(c));
+        pass.found.push(c);
+      };
+      for (const list of staticPairs) list.forEach(report);
+      for (const list of dynamicPairs.values()) list.forEach(report);
+    }
+
+    for (let guard = 0; guard < 4 * groups.length + 8; guard++) {
+      let best: Event | null = null;
+      let bestIsStatic = true;
+      let bestKey = -1;
+      for (let gi = 0; gi < staticEvent.length; gi++) {
+        const e = staticEvent[gi];
+        if (e && (!best || e.t < best.t)) {
+          best = e;
+          bestIsStatic = true;
+          bestKey = gi;
+        }
+      }
+      for (const [key, e] of pairEvent) {
+        if (e && (!best || e.t < best.t)) {
+          best = e;
+          bestIsStatic = false;
+          bestKey = key;
+        }
+      }
+      if (!best) break;
+      const ev: Event = best;
+      const bestKind = bestIsStatic ? 'static' : 'pair';
+      stats.events++;
+      const stopped: number[] = [];
+      const A = bodies[ev.pair.bi]!;
+      const ga = groups[A.group]!;
+      const contactA = this.contactFor(ev, bodies, passIndex);
+      if (bestKind === 'static') {
+        staticEvent[bestKey] = null;
+        if (ga.s > ev.t) {
+          ga.s = ev.t;
+          stopped.push(A.group);
+        }
+        ga.contacts.push(contactA);
+        pass.found.push(contactA);
+      } else {
+        pairEvent.set(bestKey, null);
+        const B = bodies[ev.pair.bj]!;
+        const gb = groups[B.group]!;
+        const contactB = flipContact(contactA);
+        for (const [g, gi, c] of [[ga, A.group, contactA], [gb, B.group, contactB]] as const) {
+          g.contacts.push(c);
+          if (!g.kinematic && g.s > ev.t) {
+            g.s = ev.t;
+            stopped.push(gi);
+          }
+        }
+        pass.found.push(contactA);
+      }
+      // Clipped groups no longer move after ev.t: their fixture events lapse and their pairs are re-timed.
+      for (const gi of stopped) {
+        staticEvent[gi] = null;
+        for (const [key, list] of dynamicPairs) {
+          const [x, y] = unpairKey(key, groups.length);
+          if ((x !== gi && y !== gi) || (bestKind === 'pair' && key === bestKey)) continue;
+          const gx = groups[x]!, gy = groups[y]!;
+          const movesAfter = (g: Group) => g.moving && (g.kinematic || g.s > ev.t);
+          pairEvent.set(key, movesAfter(gx) || movesAfter(gy) ? this.earliest(list, bodies, groups, ev.t) : null);
+        }
+      }
+    }
+  }
+
+  private contactFor(ev: Event, bodies: Body[], passIndex: number): ContactPoint {
+    const A = bodies[ev.pair.bi]!;
+    const ra = A.shapes[ev.pair.si]!;
+    const a: ContactSide = {agent: ra.agent, link: ra.link, shape: ra.index};
+    let b: ContactSide;
+    if (ev.pair.solid) b = {fixture: ev.pair.solid.fixture, node: ev.pair.solid.node, shape: ev.pair.solid.index};
+    else {
+      const rb = bodies[ev.pair.bj]!.shapes[ev.pair.sj]!;
+      b = {agent: rb.agent, link: rb.link, shape: rb.index};
+    }
+    const g = ev.gap;
+    return {
+      a, b, toi: ev.t, pass: passIndex,
+      point: [(g.pa[0] + g.pb[0]) / 2, (g.pa[1] + g.pb[1]) / 2, (g.pa[2] + g.pb[2]) / 2],
+      normal: [...g.n], gap_m: g.gap, penetrating: ev.pair.initialOverlap || undefined,
+    };
+  }
+
+  /** Earliest contact over a list of pairs from time t0, pruned by the best found so far. */
+  private earliest(pairs: ShapePair[], bodies: Body[], groups: Group[], t0: number): Event | null {
+    let best: Event | null = null;
+    for (const pair of pairs) {
+      const e = this.pairToi(pair, bodies, groups, t0, best ? best.t : 1);
+      if (e && (!best || e.t < best.t)) best = e;
+    }
+    return best;
+  }
+
+  /**
+   * Conservative advancement on one pair. The gap along the current closest direction n can shrink no faster than
+   * the relative translation along n plus each link's rotation angle times its reach, so stepping by
+   * (gap - tau) / rate never steps past first contact.
+   */
+  private pairToi(pair: ShapePair, bodies: Body[], groups: Group[], t0: number, tMax: number): Event | null {
+    const A = bodies[pair.bi]!;
+    const ga = groups[A.group]!;
+    const B = pair.bj >= 0 ? bodies[pair.bj]! : null;
+    const gb = B ? groups[B.group]! : null;
+    const recA = A.shapes[pair.si]!, recB = B ? B.shapes[pair.sj]! : null;
+    const ca = recA.cv;
+    const cb = recB ? recB.cv : pair.solid!.cv;
+    // How far a point of each solid can be from its link's origin: the lever arm of the link's rotation.
+    const reachA = recA.reach ?? A.reach, reachB = B ? recB!.reach ?? B.reach : 0;
+    const pa: RigidPose = {p: [0, 0, 0], q: [0, 0, 0, 1]};
+    const pb: RigidPose = {p: [0, 0, 0], q: [0, 0, 0, 1]};
+    const gap: GapResult = {gap: 0, coresOverlap: false, n: [0, 0, 1], pa: [0, 0, 0], pb: [0, 0, 0]};
+    const at = (t: number) => {
+      poseAt(A, ga, t, pa);
+      if (B) poseAt(B, gb!, t, pb);
+      return gapBetween(this.gjk, ca, pa, cb, B ? pb : null, gap);
+    };
+    if (pair.apart) return null;
+    let startGap: GapResult | null = null;
+    if (Number.isNaN(pair.tau)) {
+      // Before any GJK: bounding spheres that cannot close to the skin over the whole pass never touch. Points of a
+      // solid move at most the link's translation plus its rotation angle times the solid's reach.
+      const sa = transformPoint(A.from, ca.bc), sb = B ? transformPoint(B.from, cb.bc) : cb.bc;
+      const travel = Math.hypot(...A.dp) + A.theta * reachA + (B ? Math.hypot(...B.dp) + B.theta * reachB : 0);
+      if (Math.hypot(sa[0] - sb[0], sa[1] - sb[1], sa[2] - sb[2]) - ca.br - cb.br - travel > this.skin) {
+        pair.apart = true;
+        return null;
+      }
+      // The contact level comes from the gap at the start of the pass.
+      const g0 = at(0);
+      if (t0 === 0) startGap = g0;
+      pair.initialOverlap = g0.coresOverlap || g0.gap < 0;
+      if (g0.coresOverlap) {
+        pair.tau = -Infinity;
+      } else if (g0.gap >= this.skin + this.floor) {
+        pair.tau = this.skin;
+      } else if (g0.gap - this.floor >= this.floor) {
+        pair.tau = Math.min(this.skin, g0.gap - this.floor);
+      } else {
+        pair.tau = g0.gap - 1e-5;
+      }
+    }
+    // Cores already crossing: there is no depth to hold, so the pair is reported (see `penetrations`) and does not
+    // block.
+    if (pair.tau === -Infinity) return null;
+    const tol = 1e-4;
+    let t = t0;
+    for (let iter = 0; iter < MAX_CA_ITERATIONS; iter++) {
+      // The first look at a fresh pair is the gap that set its contact level.
+      const g = iter === 0 && startGap ? startGap : at(t);
+      if (g.coresOverlap || g.gap - pair.tau <= tol) {
+        // At the contact level: a contact unless the pair provably cannot close from here on. A false stop at the
+        // start of a pass is recovered by the slide pass, whose pure translations have exact rates.
+        if (t > t0 || g.coresOverlap || this.closingRate(A, ga, reachA, B, gb, reachB, g.n, t) > 0) {
+          return {t, pair, gap: {...g, n: [...g.n], pa: [...g.pa], pb: [...g.pb]}};
+        }
+        return null;
+      }
+      const rate = this.closingRate(A, ga, reachA, B, gb, reachB, g.n, t);
+      if (rate <= 0) return null;
+      t += (g.gap - pair.tau) / rate;
+      if (t >= tMax) return null;
+    }
+    // Out of iterations: stop here, which is before contact.
+    const g = at(t);
+    return {t, pair, gap: {...g, n: [...g.n], pa: [...g.pa], pb: [...g.pb]}};
+  }
+
+  /** Upper bound on how fast the gap along n (B toward A) can close per unit of step time after t. */
+  private closingRate(A: Body, ga: Group, reachA: number, B: Body | null, gb: Group | null, reachB: number, n: Vec3, t: number) {
+    const part = (body: Body, g: Group, reach: number, sign: number) => {
+      if (!g.moving || (!g.kinematic && g.s <= t)) return 0;
+      const along = sign * (body.dp[0] * n[0] + body.dp[1] * n[1] + body.dp[2] * n[2]);
+      // A group clipped later in the step moves, then stands still: a separating translation may stop separating.
+      const trans = !g.kinematic && g.s < 1 ? Math.max(0, along) : along;
+      return trans + body.theta * reach;
+    };
+    return part(A, ga, reachA, -1) + (B && gb ? part(B, gb, reachB, 1) : 0);
+  }
+}
+
+/* ---------- Pass helpers ---------- */
+
+function poseAt(body: Body, g: Group, t: number, out: RigidPose) {
+  const u = g.kinematic ? t : Math.min(t, g.s);
+  const f = body.from, to = body.to;
+  out.p[0] = f.p[0] + (to.p[0] - f.p[0]) * u;
+  out.p[1] = f.p[1] + (to.p[1] - f.p[1]) * u;
+  out.p[2] = f.p[2] + (to.p[2] - f.p[2]) * u;
+  if (body.theta > 0) qSlerp(f.q, to.q, u, out.q);
+  else {
+    out.q[0] = f.q[0]; out.q[1] = f.q[1]; out.q[2] = f.q[2]; out.q[3] = f.q[3];
+  }
+}
+
+/**
+ * World AABB of shapes over a rigid motion: the boxes at both ends, grown by how far a rotating point can stray from
+ * the straight line between its end positions (at most its distance from the link origin times the angle).
+ */
+function sweptAabb(shapes: ShapeRec[], m: LinkMotion, theta: number, out: Float64Array) {
+  out[0] = out[1] = out[2] = Infinity;
+  out[3] = out[4] = out[5] = -Infinity;
+  const box = new Float64Array(6);
+  for (const s of shapes) {
+    // One centimetre covers the skin and the floor.
+    const pad = theta * (Math.hypot(...s.cv.bc) + s.cv.br) + 0.01;
+    for (const pose of [m.from, m.to]) {
+      solidAabb(s.cv, pose, box, pad);
+      for (let i = 0; i < 3; i++) {
+        out[i] = Math.min(out[i]!, box[i]!);
+        out[i + 3] = Math.max(out[i + 3]!, box[i + 3]!);
+      }
+    }
+  }
+}
+
+function overlaps(a: Float64Array, b: Float64Array) {
+  return a[0]! <= b[3]! && b[0]! <= a[3]! && a[1]! <= b[4]! && b[1]! <= a[4]! && a[2]! <= b[5]! && b[2]! <= a[5]!;
+}
+function gridKey(x: number, y: number) {
+  return (x + 32768) * 65536 + (y + 32768);
+}
+function pairKey(a: number, b: number, n: number) {
+  return a < b ? a * n + b : b * n + a;
+}
+function unpairKey(key: number, n: number): [number, number] {
+  return [Math.floor(key / n), key % n];
+}
+function flipContact(c: ContactPoint): ContactPoint {
+  return {...c, a: c.b, b: c.a, normal: [-c.normal[0], -c.normal[1], -c.normal[2]]};
+}
+function selects(sel: PairSelector, rec: ShapeRec): boolean {
+  return (sel.agent === undefined || sel.agent === rec.agent) && (sel.link === undefined || sel.link === rec.link) &&
+    (sel.fixture === undefined || sel.fixture === rec.fixture) && (sel.node === undefined || sel.node === rec.node);
+}
+function clonePose(p: RigidPose): RigidPose {
+  return {p: [p.p[0], p.p[1], p.p[2]], q: [p.q[0], p.q[1], p.q[2], p.q[3]]};
+}
+function vesselFixtureId(id: string) {
+  return `vessel:${id}`;
+}
+
+/**
+ * The remaining translation after first contact, with the parts that run into the contact normals removed, plus a
+ * push back out to the skin where a contact sits closer than that.
+ */
+function slideTranslation(remaining: Vec3, contacts: ContactPoint[], skin: number, planar: boolean): Vec3 {
+  const r: Vec3 = [...remaining];
+  const normals = contacts.filter((c) => !c.penetrating).map((c) => {
+    const n: Vec3 = [...c.normal];
+    if (planar) {
+      n[2] = 0;
+      const l = Math.hypot(n[0], n[1]);
+      if (l < 1e-9) return null;
+      n[0] /= l; n[1] /= l;
+    }
+    return {n, gap: c.gap_m};
+  }).filter((x): x is {n: Vec3; gap: number} => x !== null);
+  for (let sweep = 0; sweep < 3; sweep++) {
+    for (const {n} of normals) {
+      const d = r[0] * n[0] + r[1] * n[1] + r[2] * n[2];
+      if (d < 0) {
+        r[0] -= d * n[0]; r[1] -= d * n[1]; r[2] -= d * n[2];
+      }
+    }
+  }
+  // Two opposing walls (a crease): keep only the motion along both.
+  for (const {n} of normals) {
+    if (r[0] * n[0] + r[1] * n[1] + r[2] * n[2] < -1e-9) return [0, 0, 0];
+  }
+  let push: Vec3 = [0, 0, 0];
+  for (const {n, gap} of normals) {
+    const lack = skin - gap;
+    if (lack > 0) push = [push[0] + n[0] * lack, push[1] + n[1] * lack, push[2] + n[2] * lack];
+  }
+  if (planar) {
+    r[2] = 0;
+    push[2] = 0;
+  }
+  const pushLength = Math.hypot(...push);
+  if (pushLength > skin) push = [push[0] * skin / pushLength, push[1] * skin / pushLength, push[2] * skin / pushLength];
+  return [r[0] + push[0], r[1] + push[1], r[2] + push[2]];
+}
+
+function placeShape(shape: SolidShape, pose: RigidPose): SolidShape {
+  switch (shape.kind) {
+    case 'sphere':
+      return {...shape, c: transformPoint(pose, shape.c)};
+    case 'capsule':
+      return {...shape, a: transformPoint(pose, shape.a), b: transformPoint(pose, shape.b)};
+    case 'box':
+    case 'cylinder':
+    case 'ellipsoid':
+      return {...shape, c: transformPoint(pose, shape.c), q: qNorm(qMul(pose.q, shape.q ?? IDQ))};
+    case 'hull':
+      return {...shape, points: shape.points.map((p) => transformPoint(pose, p))};
+  }
+}
+
+/* ---------- Fixture meshes ---------- */
+
+/** three.js world (Y up) to the kitchen frame (Z up). */
+export function kitchenFromThree(x: number, y: number, z: number): Vec3 {
+  return [x, -z, y];
+}
+/** The kitchen frame to three.js world. */
+export function threeFromKitchen(v: Vec3): Vec3 {
+  return [v[0], v[2], -v[1]];
+}
+const Q_THREE_TO_KITCHEN: Quat = [Math.SQRT1_2, 0, 0, Math.SQRT1_2];
+/**
+ * Kitchen pose of a three.js node whose solids are in its own three.js local frame (`bodyLinkShapes`,
+ * `shapesFromObject(node, 'three')`).
+ */
+export function poseFromThreeMatrix(m: Matrix4): RigidPose {
+  const p = new Vector3(), q = new Quaternion(), s = new Vector3();
+  m.decompose(p, q, s);
+  return {p: kitchenFromThree(p.x, p.y, p.z), q: qNorm(qMul(Q_THREE_TO_KITCHEN, [q.x, q.y, q.z, q.w]))};
+}
+/**
+ * Kitchen pose of a three.js node whose solids are in its local frame with kitchen axes (`shapesFromObject(node)`).
+ * A node at three position (x, 0, -y) turned by `rotation.y = yaw` gives `planarPose(x, y, yaw)`.
+ */
+export function kitchenLocalPoseFromThreeMatrix(m: Matrix4): RigidPose {
+  const pose = poseFromThreeMatrix(m);
+  return {p: pose.p, q: qNorm(qMul(pose.q, [-Math.SQRT1_2, 0, 0, Math.SQRT1_2]))};
+}
+
+/**
+ * Solids of a three.js subtree (a prop, a door leaf, a rack) in the root's local frame: with kitchen axes (z up) by
+ * default, or the root's three.js axes. Meshes are split as fixtures are, so a pan's walls stay walls and its inside
+ * stays open.
+ */
+export function shapesFromObject(root: Object3D, axes: 'kitchen' | 'three' = 'kitchen'): SolidShape[] {
+  root.updateMatrixWorld(true);
+  const toRoot = root.matrixWorld.clone().invert();
+  const shapes: SolidShape[] = [];
+  const m = new Matrix4();
+  root.traverse((node) => {
+    if (!(node instanceof Mesh) || 'isInstancedMesh' in node || 'isSkinnedMesh' in node) return;
+    m.multiplyMatrices(toRoot, node.matrixWorld);
+    shapes.push(...meshSolids(node, m, axes));
+  });
+  return shapes;
+}
+
+/**
+ * Convex solids of one mesh: each connected component of welded vertices becomes a convex hull if it is convex, or
+ * its own triangles if not. By default in the kitchen world frame; with `transform`, in the frame that matrix maps
+ * the mesh into (three.js axes, converted to kitchen axes unless `axes` is 'three').
+ */
+export function meshSolids(mesh: Mesh, transform: Matrix4 = mesh.matrixWorld, axes: 'kitchen' | 'three' = 'kitchen'): SolidShape[] {
+  const geometry = mesh.geometry;
+  const pos = geometry.getAttribute('position');
+  if (!pos) return [];
+  const index = geometry.getIndex();
+  const v = new Vector3();
+  const world: Vec3[] = [];
+  for (let i = 0; i < pos.count; i++) {
+    v.fromBufferAttribute(pos, i).applyMatrix4(transform);
+    world.push(axes === 'kitchen' ? kitchenFromThree(v.x, v.y, v.z) : [v.x, v.y, v.z]);
+  }
+  // Weld coincident vertices.
+  const weld = new Map<string, number>();
+  const id = new Int32Array(pos.count);
+  const points: Vec3[] = [];
+  for (let i = 0; i < pos.count; i++) {
+    const p = world[i]!;
+    const key = `${Math.round(p[0] * 1e5)},${Math.round(p[1] * 1e5)},${Math.round(p[2] * 1e5)}`;
+    let w = weld.get(key);
+    if (w === undefined) {
+      w = points.length;
+      weld.set(key, w);
+      points.push(p);
+    }
+    id[i] = w;
+  }
+  const triCount = index ? index.count / 3 : pos.count / 3;
+  const tris: Array<[number, number, number]> = [];
+  for (let t = 0; t < triCount; t++) {
+    const i0 = index ? index.getX(3 * t) : 3 * t, i1 = index ? index.getX(3 * t + 1) : 3 * t + 1, i2 = index ? index.getX(3 * t + 2) : 3 * t + 2;
+    const tri: [number, number, number] = [id[i0]!, id[i1]!, id[i2]!];
+    if (tri[0] === tri[1] || tri[1] === tri[2] || tri[0] === tri[2]) continue;
+    tris.push(tri);
+  }
+  // Connected components by shared vertices.
+  const parent = points.map((_, i) => i);
+  const find = (x: number): number => {
+    while (parent[x] !== x) {
+      parent[x] = parent[parent[x]!]!;
+      x = parent[x]!;
+    }
+    return x;
+  };
+  for (const [a, b, c] of tris) {
+    const ra = find(a);
+    for (const o of [b, c]) {
+      const ro = find(o);
+      if (ro !== ra) parent[ro] = ra;
+    }
+  }
+  const components = new Map<number, Array<[number, number, number]>>();
+  for (const tri of tris) {
+    const r = find(tri[0]);
+    const list = components.get(r);
+    if (list) list.push(tri);
+    else components.set(r, [tri]);
+  }
+  const solids: SolidShape[] = [];
+  for (const comp of components.values()) {
+    const vids = [...new Set(comp.flat())];
+    const verts = vids.map((i) => points[i]!);
+    let extent = 0;
+    for (const p of verts) for (const q of verts) extent = Math.max(extent, Math.abs(p[0] - q[0]), Math.abs(p[1] - q[1]), Math.abs(p[2] - q[2]));
+    const eps = Math.max(1e-5, extent * 1e-4);
+    if (isConvex(comp, points, verts, eps)) solids.push({kind: 'hull', points: verts});
+    else for (const [a, b, c] of comp) solids.push({kind: 'hull', points: [points[a]!, points[b]!, points[c]!]});
+  }
+  return solids;
+}
+
+function isConvex(tris: Array<[number, number, number]>, points: Vec3[], verts: Vec3[], eps: number) {
+  for (const [ia, ib, ic] of tris) {
+    const a = points[ia]!, b = points[ib]!, c = points[ic]!;
+    const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+    const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+    let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    const nn = Math.hypot(nx, ny, nz);
+    if (nn < 1e-14) continue;
+    nx /= nn; ny /= nn; nz /= nn;
+    for (const p of verts) {
+      if (nx * (p[0] - a[0]) + ny * (p[1] - a[1]) + nz * (p[2] - a[2]) > eps) return false;
+    }
+  }
+  return true;
+}
+
+/* ---------- Adapters: staff, robots, vessels ---------- */
+
+/** One posed staff collision capsule in the kitchen frame (the shape NobleHollow's crew publishes). */
+export interface StaffVolume {
+  id: string;
+  staff_id: string;
+  capsule_id: string;
+  part?: string;
+  p0: Vec3;
+  p1: Vec3;
+  radius_m: number;
+}
+export interface CarriedLoad {
+  id: string;
+  center: Vec3;
+  /** Half sizes of the load's box, used when the world first sees the load. */
+  half_m?: Vec3;
+  /** Solids of the load in its own frame, in place of the box. */
+  shapes?: SolidShape[];
+  yaw: number;
+  q?: Quat;
+}
+export interface StaffMotionProposal {
+  staff_id: string;
+  from: {x: number; y: number; yaw: number};
+  to: {x: number; y: number; yaw: number};
+  volumes_from: StaffVolume[];
+  volumes_to: StaffVolume[];
+  carried_from?: CarriedLoad | null;
+  carried_to?: CarriedLoad | null;
+}
+
+function capsuleFrame(v: StaffVolume): {pose: RigidPose; axis: Vec3; length: number} {
+  const d: Vec3 = [v.p1[0] - v.p0[0], v.p1[1] - v.p0[1], v.p1[2] - v.p0[2]];
+  const length = Math.hypot(...d);
+  const axis: Vec3 = length > 1e-9 ? [d[0] / length, d[1] / length, d[2] / length] : [0, 0, 1];
+  const mid: Vec3 = [(v.p0[0] + v.p1[0]) / 2, (v.p0[1] + v.p1[1]) / 2, (v.p0[2] + v.p1[2]) / 2];
+  return {pose: {p: mid, q: quatBetween([0, 0, 1], axis)}, axis, length};
+}
+
+/** A staff member as a contact agent: one rigid link per capsule, centred on it, its axis along local z. */
+export function staffAgentDef(staffId: string, volumes: StaffVolume[]): ContactAgentDef {
+  return {
+    id: staffId,
+    kind: 'human',
+    links: volumes.map((v) => {
+      const {length} = capsuleFrame(v);
+      return {id: v.capsule_id, shapes: [{kind: 'capsule', a: [0, 0, -length / 2], b: [0, 0, length / 2], r: v.radius_m}]};
+    }),
+  };
+}
+
+/** A carried load (tray, pan, pot) as a vessel agent. */
+export function vesselAgentDef(id: string, half: Vec3, shapes?: SolidShape[]): ContactAgentDef {
+  return {id, kind: 'vessel', links: [{id: 'body', shapes: shapes ?? [{kind: 'box', c: [0, 0, 0], half}]}]};
+}
+
+function loadPose(l: CarriedLoad): RigidPose {
+  return {p: [...l.center], q: l.q ? qNorm([...l.q]) : quatFromYaw(l.yaw)};
+}
+
+/**
+ * A staff proposal from capsule pairs at both ends. Each capsule moves as a rigid segment: its midpoint is lerped and
+ * its axis turns along the shorter arc, so its length must match at both ends.
+ */
+export function staffProposal(p: StaffMotionProposal): AgentProposal {
+  const to = new Map(p.volumes_to.map((v) => [v.capsule_id, v]));
+  const links: Record<string, LinkMotion> = {};
+  for (const v0 of p.volumes_from) {
+    const v1 = to.get(v0.capsule_id);
+    if (!v1) throw new Error(`spatial_contacts: ${p.staff_id} capsule ${v0.capsule_id} missing at the end of the step`);
+    const f0 = capsuleFrame(v0), f1 = capsuleFrame(v1);
+    if (Math.abs(f0.length - f1.length) > 1e-3) {
+      throw new Error(`spatial_contacts: ${p.staff_id} capsule ${v0.capsule_id} changes length by ${(f1.length - f0.length).toFixed(4)} m`);
+    }
+    const q1 = qNorm(qMul(quatBetween(f0.axis, f1.axis), f0.pose.q));
+    links[v0.capsule_id] = {from: f0.pose, to: {p: f1.pose.p, q: q1}};
+  }
+  const proposal: AgentProposal = {
+    id: p.staff_id,
+    root: {from: {p: [p.from.x, p.from.y, 0], q: quatFromYaw(p.from.yaw)}, to: {p: [p.to.x, p.to.y, 0], q: quatFromYaw(p.to.yaw)}},
+    links,
+  };
+  if (p.carried_from && p.carried_to) {
+    const load = p.carried_from;
+    if (load.id !== p.carried_to.id) throw new Error('spatial_contacts: carried load changes identity within a step');
+    const shapes = load.shapes ?? (load.half_m ? [{kind: 'box', c: [0, 0, 0], half: load.half_m} satisfies SolidShape] : undefined);
+    proposal.carried = {[load.id]: {from: loadPose(load), to: loadPose(p.carried_to), shapes}};
+  }
+  return proposal;
+}
+
+/** Robot pose in the kitchen frame from its planar pose. */
+export function planarPose(x: number, y: number, yaw: number, z = 0): RigidPose {
+  return {p: [x, y, z], q: quatFromYaw(yaw)};
+}
+
+/** A robot as one rigid 3D box of its hull footprint and its real height, for co-occupancy with staff. */
+export function robotEnvelopeAgent(id: string, spec: Pick<ArchetypePhysicsSpec, 'height_m' | 'hull_half_len_m' | 'hull_half_wid_m'>): ContactAgentDef {
+  const h = spec.height_m;
+  return {
+    id,
+    kind: 'robot',
+    links: [{id: 'base', shapes: [{kind: 'box', c: [0, 0, h / 2], half: [spec.hull_half_len_m, spec.hull_half_wid_m, h / 2]}]}],
+  };
+}
+
+const Q_Z_TO_Y: Quat = [-Math.SQRT1_2, 0, 0, Math.SQRT1_2];
+
+/**
+ * Solids of one CAD link (`figures/bodies`) in the link's own frame. Round solids lie along local y. Fine parts lie
+ * inside the rest of the body; coarse parts stand in for fine ones; parts that stretch between moving points are left
+ * out. Hollow parts (arcs, fenders) become a chain of segments that leaves their opening empty.
+ */
+export function bodyLinkShapes(link: Link): SolidShape[] {
+  const shapes: SolidShape[] = [];
+  for (const part of link.parts) {
+    if (part.fine || part.coarse || part.span) continue;
+    shapes.push(...partShapes(part));
+  }
+  return shapes;
+}
+
+function partShapes(part: Part): SolidShape[] {
+  const tq = new Quaternion().setFromEuler(new Euler(...(part.r ?? [0, 0, 0])));
+  const q: Quat = [tq.x, tq.y, tq.z, tq.w];
+  const c: Vec3 = [...part.p];
+  const d = part.d;
+  const alongY = (rTop: number, length: number, rBottom: number): SolidShape => ({
+    kind: 'cylinder', c, q: qNorm(qMul(q, Q_Z_TO_Y)), halfHeight: length / 2, rTop, rBottom,
+  });
+  const s = String(part.s);
+  switch (s) {
+    case 'box':
+    case 'pillow':
+    case 'panel':
+    case 'hull':
+      return [{kind: 'box', c, q, half: [d[0] / 2, d[1] / 2, d[2] / 2]}];
+    case 'ball':
+      return [{kind: 'sphere', c, r: d[0]}];
+    case 'ovoid':
+    case 'egg':
+      return [{kind: 'ellipsoid', c, q, half: [d[0], d[1], d[2]]}];
+    case 'cap': {
+      const r = Math.max(d[0], d[2]);
+      const a = transformPoint({p: c, q}, [0, -d[1] / 2, 0]), b = transformPoint({p: c, q}, [0, d[1] / 2, 0]);
+      return [{kind: 'capsule', a, b, r}];
+    }
+    case 'pod': {
+      // A limb shell with domed ends: the hull of the end spheres, kept convex as a capsule of the larger radius.
+      const r = Math.max(d[0], d[2]);
+      const half = Math.max(0, d[1] / 2 - r);
+      const a = transformPoint({p: c, q}, [0, -half, 0]), b = transformPoint({p: c, q}, [0, half, 0]);
+      return [{kind: 'capsule', a, b, r}];
+    }
+    case 'cyl':
+      return [alongY(d[0], d[1], d[2])];
+    case 'barrel':
+      return [alongY(Math.max(d[0], d[2]), d[1], Math.max(d[0], d[2]))];
+    case 'tire':
+    case 'gear':
+    case 'pulley':
+    case 'web':
+    case 'bellows':
+    case 'fins':
+    case 'hex':
+      return [alongY(d[0], d[1], d[0])];
+    case 'coil':
+      return [alongY(d[0] * 1.15, d[1], d[0] * 1.15)];
+    case 'ring':
+      return [alongY(d[0] + d[1], 2 * d[1], d[0] + d[1])];
+    case 'arc':
+    case 'fender': {
+      // Sweep about local y from local x: a chain of short segments along the arc.
+      const radius = d[0], tube = s === 'arc' ? d[1] : 0.01 * radius + 0.004, sweep = d[2];
+      const steps = Math.max(2, Math.ceil(Math.abs(sweep) / 0.35));
+      const out: SolidShape[] = [];
+      for (let i = 0; i < steps; i++) {
+        const a0 = (sweep * i) / steps, a1 = (sweep * (i + 1)) / steps;
+        const pa = transformPoint({p: c, q}, [radius * Math.cos(a0), 0, -radius * Math.sin(a0)]);
+        const pb = transformPoint({p: c, q}, [radius * Math.cos(a1), 0, -radius * Math.sin(a1)]);
+        if (s === 'arc') out.push({kind: 'capsule', a: pa, b: pb, r: tube});
+        else {
+          const w = transformPoint({p: [0, 0, 0], q}, [0, d[1] / 2, 0]);
+          out.push({kind: 'hull', r: tube, points: [
+            [pa[0] - w[0], pa[1] - w[1], pa[2] - w[2]], [pa[0] + w[0], pa[1] + w[1], pa[2] + w[2]],
+            [pb[0] - w[0], pb[1] - w[1], pb[2] - w[2]], [pb[0] + w[0], pb[1] + w[1], pb[2] + w[2]],
+          ]});
+        }
+      }
+      return out;
+    }
+    case 'bolts':
+      return [];
+    default:
+      if (s.startsWith('mesh:')) return [{kind: 'box', c, q, half: [d[0] / 2, d[1] / 2, d[2] / 2]}];
+      return [{kind: 'box', c, q, half: [d[0] / 2, d[1] / 2, d[2] / 2]}];
+  }
+}

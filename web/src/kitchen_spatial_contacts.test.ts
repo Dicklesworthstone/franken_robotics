@@ -1,0 +1,715 @@
+import {beforeAll, expect, test} from 'bun:test';
+import assert from 'node:assert/strict';
+import {Euler, Group, Quaternion, Vector3} from 'three';
+import {GLTFLoader} from 'three/examples/jsm/loaders/GLTFLoader.js';
+import {makers, type Body, type Link} from './figures/bodies';
+import {ARCHETYPE_CATALOG} from './kitchen/frankensim_physics';
+import {
+  SpatialContactWorld, bodyLinkShapes, interpolatePose, planarPose, poseFromThreeMatrix, quatFromYaw, robotEnvelopeAgent,
+  solidGap, staffAgentDef, staffProposal, transformPoint,
+  type AgentProposal, type CarriedLoad, type RigidPose, type SolidShape, type StaffVolume, type Vec3,
+} from './kitchen/spatial_contacts';
+
+/* ---------- Independent references ---------- */
+
+function mulberry32(seed: number) {
+  let a = seed;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
+
+/** Closest distance between two segments (Ericson, Real-Time Collision Detection, 5.1.9). */
+function segmentDistance(p1: Vec3, q1: Vec3, p2: Vec3, q2: Vec3) {
+  const d1 = sub(q1, p1), d2 = sub(q2, p2), r = sub(p1, p2);
+  const a = dot(d1, d1), e = dot(d2, d2), f = dot(d2, r);
+  let s = 0, t = 0;
+  if (a > 1e-12 || e > 1e-12) {
+    if (a <= 1e-12) t = clamp01(f / e);
+    else {
+      const c = dot(d1, r);
+      if (e <= 1e-12) s = clamp01(-c / a);
+      else {
+        const b = dot(d1, d2), den = a * e - b * b;
+        s = den !== 0 ? clamp01((b * f - c * e) / den) : 0;
+        t = (b * s + f) / e;
+        if (t < 0) { t = 0; s = clamp01(-c / a); } else if (t > 1) { t = 1; s = clamp01((b - c) / a); }
+      }
+    }
+  }
+  return Math.hypot(p1[0] + d1[0] * s - p2[0] - d2[0] * t, p1[1] + d1[1] * s - p2[1] - d2[1] * t, p1[2] + d1[2] * s - p2[2] - d2[2] * t);
+}
+/** Distance from a point to an oriented box, through three.js rotations. */
+function pointBoxDistance(p: Vec3, c: Vec3, q: Quaternion, half: Vec3) {
+  const local = new Vector3(p[0] - c[0], p[1] - c[1], p[2] - c[2]).applyQuaternion(q.clone().invert());
+  const dx = Math.max(0, Math.abs(local.x) - half[0]), dy = Math.max(0, Math.abs(local.y) - half[1]), dz = Math.max(0, Math.abs(local.z) - half[2]);
+  return Math.hypot(dx, dy, dz);
+}
+function randomQuaternion(rnd: () => number) {
+  const u1 = rnd(), u2 = rnd() * 2 * Math.PI, u3 = rnd() * 2 * Math.PI;
+  return new Quaternion(Math.sqrt(1 - u1) * Math.sin(u2), Math.sqrt(1 - u1) * Math.cos(u2), Math.sqrt(u1) * Math.sin(u3), Math.sqrt(u1) * Math.cos(u3));
+}
+
+/* ---------- The P50 chef of FrankenSim's staff rig ---------- */
+
+// assets/kitchens/staff/staff_rig_manifest.json (fs.kitchen.staff_rig.v1, frankensim b6efa4f152), rig p50, rest
+// pose facing +y: capsule id, p0, p1, radius.
+const P50: Array<[string, Vec3, Vec3, number]> = [
+  ['torso_lower', [0, 0, 0.892], [0, 0, 1.1233], 0.1927],
+  ['torso_upper', [0, 0, 1.1233], [0, 0, 1.406], 0.205],
+  ['head_neck', [0, 0, 1.436], [0, 0, 1.635], 0.098],
+  ['upper_arm_L', [-0.18592, 0, 1.406], [-0.326244, 0, 1.09083], 0.052],
+  ['upper_arm_R', [0.18592, 0, 1.406], [0.326244, 0, 1.09083], 0.052],
+  ['forearm_L', [-0.326244, 0, 1.09083], [-0.420518, 0.017958, 0.844888], 0.044],
+  ['forearm_R', [0.326244, 0, 1.09083], [0.420518, 0.017958, 0.844888], 0.044],
+  ['hand_L', [-0.420518, 0.017958, 0.844888], [-0.486939, 0.030611, 0.671613], 0.04],
+  ['hand_R', [0.420518, 0.017958, 0.844888], [0.486939, 0.030611, 0.671613], 0.04],
+  ['thigh_L', [-0.09632, 0, 0.892], [-0.09632, 0, 0.49], 0.082],
+  ['thigh_R', [0.09632, 0, 0.892], [0.09632, 0, 0.49], 0.082],
+  ['shin_L', [-0.09632, 0, 0.49], [-0.09632, 0, 0.076], 0.056],
+  ['shin_R', [0.09632, 0, 0.49], [0.09632, 0, 0.076], 0.056],
+  ['foot_L', [-0.09632, -0.06072, 0.038], [-0.09632, 0.1932, 0.038], 0.052],
+  ['foot_R', [0.09632, -0.06072, 0.038], [0.09632, 0.1932, 0.038], 0.052],
+];
+/** Rotate p about the rest-frame x axis through pivot by angle a. */
+function pitchAbout(p: Vec3, pivot: Vec3, a: number): Vec3 {
+  const y = p[1] - pivot[1], z = p[2] - pivot[2];
+  return [p[0], pivot[1] + y * Math.cos(a) - z * Math.sin(a), pivot[2] + y * Math.sin(a) + z * Math.cos(a)];
+}
+/** Posed chef capsules: heading yaw (from +x), arms and legs swung by `swing` radians, every capsule rigid. */
+function chefVolumes(id: string, x: number, y: number, yaw: number, swing = 0, edit?: (cap: string, p: Vec3) => Vec3): StaffVolume[] {
+  const turn = yaw - Math.PI / 2, c = Math.cos(turn), s = Math.sin(turn);
+  const place = (p: Vec3): Vec3 => [x + c * p[0] - s * p[1], y + s * p[0] + c * p[1], p[2]];
+  return P50.map(([capsule_id, p0, p1, radius_m]) => {
+    const side = capsule_id.endsWith('_L') ? 1 : -1;
+    const pose = (p: Vec3): Vec3 => {
+      let q = p;
+      if (/arm|hand/.test(capsule_id)) q = pitchAbout(q, [side * -0.18592, 0, 1.406], side * swing);
+      if (/thigh|shin|foot/.test(capsule_id)) q = pitchAbout(q, [side * -0.09632, 0, 0.892], -side * swing * 0.6);
+      return place(edit ? edit(capsule_id, q) : q);
+    };
+    return {id: `${id}/${capsule_id}`, staff_id: id, capsule_id, p0: pose(p0), p1: pose(p1), radius_m};
+  });
+}
+function staffStep(id: string, from: [number, number, number, number], to: [number, number, number, number], load?: [CarriedLoad, CarriedLoad]) {
+  return staffProposal({
+    staff_id: id,
+    from: {x: from[0], y: from[1], yaw: from[2]},
+    to: {x: to[0], y: to[1], yaw: to[2]},
+    volumes_from: chefVolumes(id, from[0], from[1], from[2], from[3]),
+    volumes_to: chefVolumes(id, to[0], to[1], to[2], to[3]),
+    carried_from: load?.[0],
+    carried_to: load?.[1],
+  });
+}
+function capsuleShape(v: StaffVolume): SolidShape {
+  return {kind: 'capsule', a: v.p0, b: v.p1, r: v.radius_m};
+}
+/** Smallest surface gap between two posed agents' world solids. */
+function minGap(a: SolidShape[], b: SolidShape[]) {
+  let m = Infinity;
+  for (const x of a) for (const y of b) m = Math.min(m, solidGap(x, null, y, null).gap);
+  return m;
+}
+/** World solids of an agent from its accepted link poses. */
+function worldShapes(links: Record<string, RigidPose>, local: Record<string, SolidShape[]>) {
+  const out: SolidShape[] = [];
+  for (const [id, pose] of Object.entries(links)) for (const s of local[id] ?? []) out.push(placeShape(s, pose));
+  return out;
+}
+function placeShape(s: SolidShape, pose: RigidPose): SolidShape {
+  if (s.kind === 'capsule') return {...s, a: transformPoint(pose, s.a), b: transformPoint(pose, s.b)};
+  if (s.kind === 'sphere') return {...s, c: transformPoint(pose, s.c)};
+  if (s.kind === 'hull') return {...s, points: s.points.map((p) => transformPoint(pose, p))};
+  const q = new Quaternion(...pose.q).multiply(new Quaternion(...(s.q ?? [0, 0, 0, 1])));
+  return {...s, c: transformPoint(pose, s.c), q: [q.x, q.y, q.z, q.w]} as SolidShape;
+}
+function staffLocal(vols: StaffVolume[]): Record<string, SolidShape[]> {
+  const def = staffAgentDef('x', vols);
+  return Object.fromEntries(def.links.map((l) => [l.id, l.shapes]));
+}
+
+/* ---------- Solver against closed forms ---------- */
+
+test('GJK gaps match closed-form distances for capsules, spheres against boxes, and triangles', () => {
+  const rnd = mulberry32(17);
+  const v = (scale = 1): Vec3 => [(rnd() - 0.5) * scale, (rnd() - 0.5) * scale, (rnd() - 0.5) * scale];
+  let capsules = 0;
+  for (let i = 0; i < 600; i++) {
+    const a0 = v(), a1 = v(), b0 = v(2), b1 = v(2), ra = 0.02 + 0.05 * rnd(), rb = 0.02 + 0.05 * rnd();
+    const ref = segmentDistance(a0, a1, b0, b1) - ra - rb;
+    if (ref < 1e-3) continue;
+    const g = solidGap({kind: 'capsule', a: a0, b: a1, r: ra}, null, {kind: 'capsule', a: b0, b: b1, r: rb}, null);
+    expect(Math.abs(g.gap - ref)).toBeLessThan(1e-7);
+    // The witness points are a gap apart along the normal.
+    expect(Math.abs(dot(sub(g.pa, g.pb), g.n) - g.gap)).toBeLessThan(1e-7);
+    capsules++;
+  }
+  expect(capsules).toBeGreaterThan(200);
+
+  let boxes = 0;
+  for (let i = 0; i < 600; i++) {
+    const q = randomQuaternion(rnd), c = v(0.5), half: Vec3 = [0.05 + 0.3 * rnd(), 0.05 + 0.3 * rnd(), 0.05 + 0.3 * rnd()];
+    const p = v(3), r = 0.01 + 0.1 * rnd();
+    const ref = pointBoxDistance(p, c, q, half) - r;
+    if (ref < 1e-3) continue;
+    const box: SolidShape = {kind: 'box', c: [0, 0, 0], half};
+    // The box is posed rather than written in world coordinates, to exercise the pose path as well.
+    const g = solidGap({kind: 'sphere', c: p, r}, null, box, {p: c, q: [q.x, q.y, q.z, q.w]});
+    expect(Math.abs(g.gap - ref)).toBeLessThan(1e-7);
+    boxes++;
+  }
+  expect(boxes).toBeGreaterThan(300);
+
+  // A triangle against a sphere: the dense barycentric sample is an upper bound within its spacing.
+  for (let i = 0; i < 40; i++) {
+    const a = v(), b = v(), c = v(), p = v(3);
+    const g = solidGap({kind: 'hull', points: [a, b, c]}, null, {kind: 'sphere', c: p, r: 0}, null);
+    let sampled = Infinity;
+    const n = 160;
+    for (let u = 0; u <= n; u++) for (let w = 0; u + w <= n; w++) {
+      const x: Vec3 = [0, 1, 2].map((k) => a[k]! + (b[k]! - a[k]!) * (u / n) + (c[k]! - a[k]!) * (w / n)) as Vec3;
+      sampled = Math.min(sampled, Math.hypot(...sub(x, p)));
+    }
+    const spacing = Math.max(Math.hypot(...sub(b, a)), Math.hypot(...sub(c, a))) / n;
+    expect(g.gap).toBeLessThanOrEqual(sampled + 1e-9);
+    expect(g.gap).toBeGreaterThan(sampled - spacing);
+  }
+});
+
+test('a fast solid stops at a thin wall that an end-pose check jumps over, then slides along it', () => {
+  const world = new SpatialContactWorld();
+  const wall: SolidShape = {kind: 'box', c: [1, 0, 0.5], half: [0.01, 3, 0.5]};
+  world.addFixture('wall', [{shape: wall}]);
+  const ball: SolidShape = {kind: 'sphere', c: [0, 0, 0.3], r: 0.05};
+  world.registerAgent({id: 'ball', kind: 'robot', links: [{id: 'base', shapes: [ball]}]});
+  const from = planarPose(0, 0, 0), to = planarPose(3, 0, 0);
+  // Both end poses are clear: the wall lies wholly between them.
+  expect(solidGap(ball, from, wall, null).gap).toBeGreaterThan(0.5);
+  expect(solidGap(ball, to, wall, null).gap).toBeGreaterThan(1.5);
+  world.setAgentPose('ball', from);
+  const straight = world.resolve([{id: 'ball', root: {from, to}, links: {base: {from, to}}}]).agents.get('ball')!;
+  expect(straight.root.p[0]).toBeLessThan(1 - 0.01 - 0.05);
+  const gap = solidGap(ball, straight.links.base!, wall, null).gap;
+  expect(gap).toBeGreaterThanOrEqual(world.floor - 1e-6);
+  expect(gap).toBeLessThan(world.skin + 1e-3);
+  expect(straight.contacts[0]?.b.fixture).toBe('wall');
+  expect(straight.contacts[0]?.normal[0]).toBeCloseTo(-1, 6);
+
+  // Heading into the wall at an angle, the remaining motion slides along it.
+  world.setAgentPose('ball', from);
+  const angled = world.resolve([{id: 'ball', root: {from, to: planarPose(3, 2, 0)}, links: {base: {from, to: planarPose(3, 2, 0)}}}]).agents.get('ball')!;
+  expect(angled.slid).toBe(true);
+  expect(angled.root.p[0]).toBeLessThan(1 - 0.01 - 0.05);
+  expect(angled.root.p[1]).toBeGreaterThan(1.99);
+  expect(solidGap(ball, angled.links.base!, wall, null).gap).toBeGreaterThanOrEqual(world.floor - 1e-6);
+});
+
+test('a swinging forearm is caught mid-arc by a moving carried tray that end-pose checks miss', () => {
+  const world = new SpatialContactWorld();
+  const forearm: SolidShape = {kind: 'capsule', a: [0.1, 0, 0], b: [0.6, 0, 0], r: 0.04};
+  const torso: SolidShape = {kind: 'capsule', a: [0, 0, -0.25], b: [0, 0, 0.25], r: 0.2};
+  const tray: SolidShape = {kind: 'box', c: [0, 0, 0], half: [0.12, 0.08, 0.01]};
+  world.registerAgent({id: 'cook', kind: 'human', links: [{id: 'forearm_R', shapes: [forearm]}]});
+  world.registerAgent({id: 'runner', kind: 'human', links: [{id: 'torso', shapes: [torso]}]});
+  // The forearm swings a quarter turn about the elbow; the tray sits on its arc, carried toward it.
+  const armFrom: RigidPose = {p: [0, 0, 1], q: quatFromYaw(0)}, armTo: RigidPose = {p: [0, 0, 1], q: quatFromYaw(Math.PI / 2)};
+  const trayAt = (t: number): RigidPose => ({p: [0.2475, 0.2475 - 0.02 * t, 1], q: [0, 0, 0, 1]});
+  const torsoAt = (t: number): RigidPose => ({p: [0.25, 0.75 - 0.02 * t, 1], q: [0, 0, 0, 1]});
+  world.setAgentPose('cook', armFrom, {forearm_R: armFrom});
+  world.setAgentPose('runner', torsoAt(0), {torso: torsoAt(0)});
+  expect(solidGap(forearm, armFrom, tray, trayAt(0)).gap).toBeGreaterThan(0.05);
+  expect(solidGap(forearm, armTo, tray, trayAt(1)).gap).toBeGreaterThan(0.05);
+  let firstTouch = 1;
+  for (let k = 0; k <= 20000; k++) {
+    const t = k / 20000;
+    if (solidGap(forearm, interpolatePose({from: armFrom, to: armTo}, t), tray, trayAt(t)).gap <= world.skin) {
+      firstTouch = t;
+      break;
+    }
+  }
+  expect(firstTouch).toBeGreaterThan(0.1);
+  expect(firstTouch).toBeLessThan(0.9);
+
+  const result = world.resolve([
+    {id: 'cook', root: {from: armFrom, to: armTo}, links: {forearm_R: {from: armFrom, to: armTo}}},
+    {id: 'runner', root: {from: torsoAt(0), to: torsoAt(1)}, links: {torso: {from: torsoAt(0), to: torsoAt(1)}},
+      carried: {'tray-1': {from: trayAt(0), to: trayAt(1), shapes: [tray]}}},
+  ]);
+  const cook = result.agents.get('cook')!, runner = result.agents.get('runner')!;
+  expect(cook.fraction).toBeLessThanOrEqual(firstTouch + 1e-9);
+  expect(cook.fraction).toBeGreaterThan(firstTouch - 0.005);
+  expect(runner.fraction).toBe(cook.fraction);
+  const touch = cook.contacts.find((c) => c.b.agent === 'tray-1');
+  assert(touch, 'the forearm must report the tray');
+  expect(touch.a.link).toBe('forearm_R');
+  // Along the accepted motion the pair never closes below the floor gap.
+  for (let k = 0; k <= 400; k++) {
+    const t = (k / 400) * cook.fraction;
+    expect(solidGap(forearm, interpolatePose({from: armFrom, to: armTo}, t), tray, trayAt(t)).gap).toBeGreaterThanOrEqual(world.floor - 1e-6);
+  }
+  expect(solidGap(forearm, cook.links.forearm_R!, tray, runner.carried['tray-1']!).gap).toBeGreaterThanOrEqual(world.floor - 1e-6);
+});
+
+test('a low robot passes under a carried tray at a disjoint height; the same tray lowered stops it', () => {
+  const spec = ARCHETYPE_CATALOG['diff-drive'];
+  assert(spec);
+  const trayHalf: Vec3 = [0.25, 0.18, 0.012];
+  for (const [trayZ, passes] of [[0.9, true], [0.25, false]] as const) {
+    const world = new SpatialContactWorld();
+    const bot = robotEnvelopeAgent('bot', spec);
+    world.registerAgent(bot);
+    const chef = chefVolumes('chef-line', 0, 0.85, -Math.PI / 2);
+    world.registerAgent(staffAgentDef('chef-line', chef));
+    const load: CarriedLoad = {id: 'tray', center: [0, 0.45, trayZ], half_m: trayHalf, yaw: 0};
+    // In plan the robot's path crosses the tray.
+    expect(Math.abs(0.3 - 0.45)).toBeLessThan(spec.hull_half_wid_m + trayHalf[1]);
+    let pose = planarPose(-1.5, 0.3, 0);
+    world.setAgentPose('bot', pose);
+    const contacts: string[] = [];
+    for (let step = 0; step < 30; step++) {
+      const next = planarPose(pose.p[0] + 0.1, 0.3, 0);
+      const r = world.resolve([
+        {id: 'bot', root: {from: pose, to: next}, links: {base: {from: pose, to: next}}},
+        staffStep('chef-line', [0, 0.85, -Math.PI / 2, 0], [0, 0.85, -Math.PI / 2, 0], [load, load]),
+      ]);
+      const a = r.agents.get('bot')!;
+      for (const c of a.contacts) contacts.push(`${c.b.agent ?? c.b.fixture}`);
+      pose = a.root;
+    }
+    const trayBox: SolidShape = {kind: 'box', c: [0, 0.45, trayZ], half: trayHalf};
+    const botBox = placeShape(bot.links[0]!.shapes[0]!, pose);
+    if (passes) {
+      expect(pose.p[0]).toBeCloseTo(1.5, 9);
+      expect(contacts).toEqual([]);
+    } else {
+      expect(pose.p[0]).toBeLessThan(-trayHalf[0] - spec.hull_half_len_m);
+      expect(contacts).toContain('tray');
+      expect(solidGap(botBox, null, trayBox, null).gap).toBeGreaterThanOrEqual(world.floor - 1e-6);
+    }
+    // The chef stood clear of the robot either way.
+    expect(minGap([botBox], chef.map(capsuleShape))).toBeGreaterThan(0.01);
+  }
+});
+
+test('two chefs walking head-on stop together at first touch and stay apart', () => {
+  const world = new SpatialContactWorld();
+  const a0 = chefVolumes('chef-prep', 0, 0, 0), b0 = chefVolumes('chef-line', 1.4, 0, Math.PI);
+  world.registerAgent(staffAgentDef('chef-prep', a0));
+  world.registerAgent(staffAgentDef('chef-line', b0));
+  let a: [number, number, number, number] = [0, 0, 0, 0], b: [number, number, number, number] = [1.4, 0, Math.PI, 0];
+  const local = staffLocal(a0);
+  for (let step = 0; step < 6; step++) {
+    const swing = 0.3 * Math.sin(step);
+    const r = world.resolve([
+      staffStep('chef-prep', a, [a[0] + 0.4, 0, 0, swing]),
+      staffStep('chef-line', b, [b[0] - 0.4, 0, Math.PI, -swing]),
+    ]);
+    const ra = r.agents.get('chef-prep')!, rb = r.agents.get('chef-line')!;
+    // Mirror images reach first touch at the same instant.
+    expect(Math.abs(ra.fraction - rb.fraction)).toBeLessThan(1e-9);
+    expect(minGap(worldShapes(ra.links, local), worldShapes(rb.links, local))).toBeGreaterThanOrEqual(world.floor - 1e-6);
+    const f = ra.fraction;
+    a = [ra.root.p[0], ra.root.p[1], 0, a[3] + (swing - a[3]) * f];
+    b = [rb.root.p[0], rb.root.p[1], Math.PI, b[3] + (-swing - b[3]) * f];
+  }
+  // They met in the middle and stopped there.
+  expect(a[0]).toBeGreaterThan(0.25);
+  expect(b[0] - a[0]).toBeLessThan(0.8);
+});
+
+test('seeded crowd: no pair ever closes below the floor gap along the accepted motion', () => {
+  const rnd = mulberry32(4242);
+  const world = new SpatialContactWorld({slideIterations: 1});
+  const starts = Array.from({length: 6}, (_, i): [number, number] => [0.6 + (i % 3) * 2.2, 0.6 + Math.floor(i / 3) * 4.2]);
+  // Random posts (none within a metre of a start), a table on legs with its knee space open, and a non-convex fence of
+  // two triangles.
+  const statics: SolidShape[] = [];
+  while (statics.length < 10) {
+    const c: Vec3 = [rnd() * 6, rnd() * 6, 0.4];
+    const half: Vec3 = [0.1 + 0.3 * rnd(), 0.1 + 0.3 * rnd(), 0.4];
+    const yaw = rnd() * 3;
+    if (starts.some(([x, y]) => Math.hypot(c[0] - x, c[1] - y) < 1.0 + Math.hypot(half[0], half[1]))) continue;
+    statics.push({kind: 'box', c, q: quatFromYaw(yaw), half});
+  }
+  statics.push({kind: 'box', c: [3, 3, 0.9], half: [0.6, 0.4, 0.02]});
+  for (const [x, y] of [[2.45, 2.65], [3.55, 2.65], [2.45, 3.35], [3.55, 3.35]] as const) statics.push({kind: 'box', c: [x, y, 0.44], half: [0.03, 0.03, 0.44]});
+  statics.push({kind: 'hull', points: [[0.5, 6.1, 0], [1.5, 6.2, 0], [1.0, 6.15, 1.2]]}, {kind: 'hull', points: [[1.5, 6.2, 0], [2.4, 5.8, 0], [2.0, 6.0, 1.1]]});
+  statics.forEach((shape, i) => world.addFixture(`s${i}`, [{shape}]));
+
+  // Agents: tall cylinders and low boxes, each with an arm that swings about a shoulder at 1 m.
+  const shoulderOf = (root: RigidPose) => transformPoint(root, [0, 0.25, 1.0]);
+  const agents = starts.map(([x, y], i) => {
+    const base: SolidShape = i % 2 ? {kind: 'box', c: [0, 0, 0.3], half: [0.25, 0.18, 0.3]} : {kind: 'capsule', a: [0, 0, 0.25], b: [0, 0, 1.4], r: 0.2};
+    const arm: SolidShape = {kind: 'capsule', a: [0, 0, 0], b: [0.45, 0, 0], r: 0.04};
+    const id = `a${i}`;
+    world.registerAgent({id, kind: i % 2 ? 'robot' : 'human', links: [{id: 'base', shapes: [base]}, {id: 'arm', shapes: [arm]}]});
+    const yaw = rnd() * 6;
+    const root = planarPose(x, y, yaw);
+    const links = {base: root, arm: {p: shoulderOf(root), q: quatFromYaw(yaw)}};
+    world.setAgentPose(id, root, links);
+    return {id, base, arm, yaw, links};
+  });
+  type Links = {base: RigidPose; arm: RigidPose};
+  const worldOf = (g: (typeof agents)[number], links: Links) => [placeShape(g.base, links.base), placeShape(g.arm, links.arm)];
+  let worst = Infinity;
+  const check = (shapesAt: (k: number) => SolidShape[][], dynamic: boolean, samples = 48) => {
+    for (let k = 0; k <= samples; k++) {
+      const placed = shapesAt(k / samples);
+      for (let i = 0; i < placed.length; i++) {
+        for (const s of placed[i]!) for (const fixed of statics) worst = Math.min(worst, solidGap(s, null, fixed, null).gap);
+        if (dynamic) for (let j = i + 1; j < placed.length; j++) worst = Math.min(worst, minGap(placed[i]!, placed[j]!));
+      }
+    }
+  };
+  // Every agent starts clear of everything.
+  check(() => agents.map((g) => worldOf(g, g.links)), true, 0);
+  expect(worst).toBeGreaterThan(0.05);
+
+  let contacts = 0, clipped = 0, slid = 0, travelled = 0;
+  for (let step = 0; step < 40; step++) {
+    const motions = agents.map((g) => {
+      const heading = g.yaw + (rnd() - 0.5), d = 0.05 + 0.3 * rnd(), yaw = g.yaw + (rnd() - 0.5) * 0.8, swing = (rnd() - 0.5) * 1.6;
+      const p = g.links.base.p;
+      const root = planarPose(p[0] + d * Math.cos(heading), p[1] + d * Math.sin(heading), yaw);
+      return {g, from: g.links, to: {base: root, arm: {p: shoulderOf(root), q: quatFromYaw(yaw + swing)}} as Links, yaw};
+    });
+    const r = world.resolve(motions.map(({g, from, to}): AgentProposal => ({
+      id: g.id, root: {from: from.base, to: to.base},
+      links: {base: {from: from.base, to: to.base}, arm: {from: from.arm, to: to.arm}},
+    })));
+    contacts += r.contacts.length;
+    const accepted = motions.map(({g, from, to, yaw}) => {
+      const a = r.agents.get(g.id)!;
+      // Pass 0: every agent on its own proposal until its own first touch, all at once.
+      const at = (t: number): Links => {
+        const u = Math.min(t, a.fraction);
+        return {base: interpolatePose({from: from.base, to: to.base}, u), arm: interpolatePose({from: from.arm, to: to.arm}, u)};
+      };
+      return {g, a, at, yaw};
+    });
+    check((t) => accepted.map(({g, at}) => worldOf(g, at(t))), true);
+    // The slide pass: each slide's path against the fixtures, and every pair where the slides end.
+    const shifted = (a: (typeof accepted)[number], s: number): Links => {
+      const end = a.at(1), d = a.a.slide;
+      const move = (p: RigidPose): RigidPose => ({p: [p.p[0] + d[0] * s, p.p[1] + d[1] * s, p.p[2] + d[2] * s], q: p.q});
+      return {base: move(end.base), arm: move(end.arm)};
+    };
+    check((s) => accepted.map((x) => worldOf(x.g, shifted(x, s))), false);
+    check(() => accepted.map((x) => worldOf(x.g, shifted(x, 1))), true, 0);
+    for (const x of accepted) {
+      const {g, a} = x;
+      // What was reported is what was traced.
+      const end = shifted(x, 1);
+      for (const k of [0, 1, 2] as const) {
+        expect(a.links.base!.p[k]).toBeCloseTo(end.base.p[k], 9);
+        expect(a.links.arm!.p[k]).toBeCloseTo(end.arm.p[k], 9);
+      }
+      if (a.fraction < 1) clipped++;
+      if (a.slid) slid++;
+      travelled += Math.hypot(a.root.p[0] - g.links.base.p[0], a.root.p[1] - g.links.base.p[1]);
+      g.links = {base: a.links.base!, arm: a.links.arm!};
+      g.yaw = 2 * Math.atan2(a.root.q[2], a.root.q[3]);
+    }
+  }
+  // The crowd met often, and still got around.
+  expect(contacts).toBeGreaterThan(30);
+  expect(clipped).toBeGreaterThan(20);
+  expect(slid).toBeGreaterThan(5);
+  expect(travelled).toBeGreaterThan(20);
+  // Nothing came closer than the floor gap, less the advancement tolerance.
+  expect(worst).toBeGreaterThan(world.floor - 2e-4);
+});
+
+test('staff capsules stay rigid, and a zero fraction leaves every joint where it was', () => {
+  const from = chefVolumes('chef-prep', 2, 2, 0);
+  // A capsule that stretches is a rig error, not a motion.
+  expect(() => staffProposal({
+    staff_id: 'chef-prep', from: {x: 2, y: 2, yaw: 0}, to: {x: 2, y: 2, yaw: 0}, volumes_from: from,
+    volumes_to: from.map((v) => (v.capsule_id === 'forearm_R' ? {...v, p1: [v.p1[0], v.p1[1], v.p1[2] - 0.05]} : v)),
+  })).toThrow(/changes length/);
+  // Raise both forearms and hands 10 cm under a shelf that already rests 1 mm above the right hand: closer than two
+  // floor gaps, so the pair holds where it is.
+  const raise = (cap: string, p: Vec3): Vec3 => (/forearm|hand/.test(cap) ? [p[0], p[1], p[2] + 0.1] : p);
+  const to = chefVolumes('chef-prep', 2, 2, 0, 0, raise);
+  const hand = from.find((v) => v.capsule_id === 'hand_R')!;
+  const top = Math.max(hand.p0[2], hand.p1[2]) + hand.radius_m;
+  const world = new SpatialContactWorld();
+  expect(0.001).toBeLessThan(2 * world.floor);
+  world.addFixture('shelf', [{shape: {kind: 'box', c: [(hand.p0[0] + hand.p1[0]) / 2, (hand.p0[1] + hand.p1[1]) / 2, top + 0.001 + 0.01], half: [0.06, 0.06, 0.01]}}]);
+  world.registerAgent(staffAgentDef('chef-prep', from));
+  const p = staffProposal({staff_id: 'chef-prep', from: {x: 2, y: 2, yaw: 0}, to: {x: 2, y: 2, yaw: 0}, volumes_from: from, volumes_to: to});
+  const r = world.resolve([p]).agents.get('chef-prep')!;
+  expect(r.fraction).toBe(0);
+  for (const v of from) {
+    const pose = r.links[v.capsule_id]!;
+    const length = Math.hypot(...sub(v.p1, v.p0));
+    const a = transformPoint(pose, [0, 0, -length / 2]), b = transformPoint(pose, [0, 0, length / 2]);
+    for (let k = 0; k < 3; k++) {
+      expect(a[k]).toBeCloseTo(v.p0[k]!, 9);
+      expect(b[k]).toBeCloseTo(v.p1[k]!, 9);
+    }
+  }
+  // With the shelf gone the same proposal executes whole, and the capsules keep their lengths.
+  const free = new SpatialContactWorld();
+  free.registerAgent(staffAgentDef('chef-prep', from));
+  const whole = free.resolve([p]).agents.get('chef-prep')!;
+  expect(whole.fraction).toBe(1);
+  const raised = to.find((v) => v.capsule_id === 'hand_R')!;
+  const endTop = transformPoint(whole.links.hand_R!, [0, 0, Math.hypot(...sub(raised.p1, raised.p0)) / 2]);
+  for (let k = 0; k < 3; k++) expect(endTop[k]).toBeCloseTo(raised.p1[k]!, 9);
+});
+
+/* ---------- The commissary kitchen's own geometry ---------- */
+
+const asset = '../static/kitchen/assets/commissary_catering_3200';
+let kitchen: SpatialContactWorld;
+let manifest: {fixtures: Array<{gltf_node: string; world_aabb_m: {min_m: Vec3; max_m: Vec3}}>};
+const aabbOf = (node: string) => {
+  const f = manifest.fixtures.find((x) => x.gltf_node === node);
+  assert(f, `missing fixture ${node}`);
+  return f.world_aabb_m;
+};
+beforeAll(async () => {
+  manifest = await Bun.file(new URL(`${asset}.scene3d.v1.json`, import.meta.url)).json();
+  const glb = await new GLTFLoader().parseAsync(await Bun.file(new URL(`${asset}.glb`, import.meta.url)).arrayBuffer(), '');
+  kitchen = new SpatialContactWorld();
+  const ids = kitchen.addFixturesFromGltf(glb.scene);
+  expect(ids.length).toBeGreaterThan(70);
+});
+
+function sweepVessel(world: SpatialContactWorld, id: string, shapes: SolidShape[], from: Vec3, to: Vec3) {
+  if (!world.hasAgent(id)) world.registerAgent({id, kind: 'vessel', planar: false, links: [{id: 'body', shapes}]});
+  const a: RigidPose = {p: from, q: [0, 0, 0, 1]}, b: RigidPose = {p: to, q: [0, 0, 0, 1]};
+  world.setAgentPose(id, a);
+  return world.resolve([{id, root: {from: a, to: b}, links: {body: {from: a, to: b}}}]).agents.get(id)!;
+}
+
+test('a sheet pan slides into the open slots of the speed rack while its rails stop it between them', () => {
+  const box = aabbOf('fx_speedrack_1');
+  const x = (box.min_m[0] + box.max_m[0]) / 2, mid = (box.min_m[1] + box.max_m[1]) / 2;
+  const insert = (half: Vec3) => {
+    const runs: boolean[] = [];
+    for (let k = 0; k <= 140; k++) {
+      const z = 0.25 + k * 0.01;
+      const r = sweepVessel(kitchen, 'sheet-pan', [{kind: 'box', c: [0, 0, 0], half}], [x, box.min_m[1] - half[1] - 0.05, z], [x, mid, z]);
+      runs.push(r.fraction === 1);
+      if (r.fraction < 1) expect(r.contacts.some((c) => c.b.fixture === 'fx_speedrack_1')).toBe(true);
+      kitchen.removeAgent('sheet-pan');
+    }
+    let changes = 0;
+    for (let i = 1; i < runs.length; i++) if (runs[i] !== runs[i - 1]) changes++;
+    return {open: runs.filter(Boolean).length, changes, runs};
+  };
+  // A full sheet pan (18 x 26 in) rides the rails: it slides in at slot heights and meets a rail between them.
+  const full = insert([0.2286, 0.3302, 0.0127]);
+  expect(full.open).toBeGreaterThan(141 / 4);
+  expect(full.open).toBeLessThan(141 * 3 / 4);
+  // Fifteen or more slots, each entered and left: the rack's bounding box would refuse every height.
+  expect(full.changes).toBeGreaterThan(30);
+  // A half sheet pan is narrower than the rails' span and passes at every height: nothing between them is filled.
+  const half = insert([0.165, 0.229, 0.0127]);
+  expect(half.open).toBe(141);
+  expect(box.min_m[2]).toBeLessThanOrEqual(0.25);
+  expect(box.max_m[2]).toBeGreaterThanOrEqual(1.65);
+});
+
+test('a hand lowers into the open hotel pan and stops on its bottom, below the rim', () => {
+  const box = aabbOf('fx_hotelpan_prep_1');
+  const x = (box.min_m[0] + box.max_m[0]) / 2, y = (box.min_m[1] + box.max_m[1]) / 2;
+  const hand: SolidShape = {kind: 'capsule', a: [0, 0, -0.09], b: [0, 0, 0.09], r: 0.04};
+  const r = sweepVessel(kitchen, 'probe-hand', [hand], [x, y, 1.3], [x, y, 0.85]);
+  const bottomOfHand = r.root.p[2] - 0.09 - 0.04;
+  // The pan's bounding box is solid from 0.914 m to its rim: the hand went past where that box begins.
+  expect(bottomOfHand).toBeLessThan(box.max_m[2] - 0.05);
+  expect(bottomOfHand).toBeGreaterThan(box.min_m[2]);
+  expect(r.contacts[0]?.b.fixture).toBe('fx_hotelpan_prep_1');
+  expect(r.contacts[0]?.normal[2]).toBeGreaterThan(0.99);
+});
+
+test('a tray lifted overhead stops under the kettle hood, and rises freely in the aisle in front of it', () => {
+  const hood = aabbOf('fx_hood_kettle_12ft');
+  const half: Vec3 = [0.23, 0.165, 0.012];
+  const world = kitchen;
+  // The chef stands in the aisle facing the kettle, clear of the shelving behind and the kettle in front.
+  world.registerAgent(staffAgentDef('chef-line', chefVolumes('chef-line', 13.55, 3.0, 0)));
+  const lift = (x: number) => {
+    const id = `tray-${x}`;
+    const from: CarriedLoad = {id, center: [x, 3.0, 1.1], half_m: half, yaw: 0};
+    const p = staffStep('chef-line', [13.55, 3.0, 0, 0], [13.55, 3.0, 0, 0], [from, {...from, center: [x, 3.0, 2.4]}]);
+    const r = world.resolve([p]).agents.get('chef-line')!;
+    world.removeAgent(id);
+    return r;
+  };
+  // Under the hood's front edge, above the kettle's rim.
+  const under = lift(14.1);
+  const top = under.carried['tray-14.1']!.p[2] + half[2];
+  expect(under.fraction).toBeLessThan(1);
+  expect(top).toBeLessThan(hood.min_m[2]);
+  expect(top).toBeGreaterThan(hood.min_m[2] - world.skin - 1e-3);
+  const stop = under.contacts.find((c) => c.b.fixture === 'fx_hood_kettle_12ft');
+  assert(stop, 'the tray must meet the hood');
+  expect(stop.a.agent).toBe('tray-14.1');
+  expect(stop.normal[2]).toBeLessThan(-0.99);
+  // A step back, clear of the hood's footprint, the same lift goes all the way.
+  const aisle = lift(13.75);
+  expect(aisle.fraction).toBe(1);
+  expect(aisle.carried['tray-13.75']!.p[2]).toBeCloseTo(2.4, 9);
+  world.removeAgent('chef-line');
+});
+
+test('an exempted hand may press into the worktop while the rest of the chef still collides with the table', () => {
+  const box = aabbOf('fx_preptable_prep_1');
+  const world = kitchen;
+  // The chef faces the table (−y) from the aisle, 0.42 m back from its front edge, the right hand clear of the slicer.
+  const x = 2.85, y = box.max_m[1] + 0.42, yaw = -Math.PI / 2;
+  const at = {x, y, yaw};
+  const start = chefVolumes('chef-prep', x, y, yaw);
+  world.registerAgent(staffAgentDef('chef-prep', start));
+  // The right hand reaches 0.55 m forward, over the front of the worktop and 1 cm above it, then presses 3 cm down.
+  const hand = start.find((v) => v.capsule_id === 'hand_R')!;
+  const lift = box.max_m[2] + 0.01 - (Math.min(hand.p0[2], hand.p1[2]) - hand.radius_m);
+  const reach = (depth: number) => (cap: string, p: Vec3): Vec3 => (cap === 'hand_R' ? [p[0], p[1] + 0.55, p[2] + lift - depth] : p);
+  const above = chefVolumes('chef-prep', x, y, yaw, 0, reach(0));
+  const pressed = chefVolumes('chef-prep', x, y, yaw, 0, reach(0.03));
+  const spawn = (vols: StaffVolume[]) => {
+    const p = staffProposal({staff_id: 'chef-prep', from: at, to: at, volumes_from: vols, volumes_to: vols});
+    world.setAgentPose('chef-prep', p.root.from, Object.fromEntries(Object.entries(p.links).map(([k, m]) => [k, m.from])));
+  };
+  const press = () => {
+    spawn(above);
+    return world.resolve([staffProposal({staff_id: 'chef-prep', from: at, to: at, volumes_from: above, volumes_to: pressed})]).agents.get('chef-prep')!;
+  };
+  const blocked = press();
+  expect(blocked.fraction).toBeLessThan(0.5);
+  expect(blocked.contacts.some((c) => c.a.link === 'hand_R' && c.b.fixture === 'fx_preptable_prep_1')).toBe(true);
+  const undo = world.allowContact({agent: 'chef-prep', link: 'hand_R'}, {fixture: 'fx_preptable_prep_1'});
+  const exempt = press();
+  expect(exempt.fraction).toBe(1);
+  expect(exempt.contacts).toEqual([]);
+  // With the exemption still in force, walking into the table stops the body at its edge.
+  spawn(start);
+  const walk = world.resolve([staffStep('chef-prep', [x, y, yaw, 0], [x, y - 0.4, yaw, 0])]).agents.get('chef-prep')!;
+  undo();
+  expect(walk.fraction).toBeLessThan(1);
+  const stop = walk.contacts.find((c) => c.b.fixture === 'fx_preptable_prep_1');
+  assert(stop, 'the body must meet the table');
+  expect(stop.a.link).not.toBe('hand_R');
+  world.removeAgent('chef-prep');
+});
+
+/* ---------- Cost of a real step ---------- */
+
+const AXIS = {x: new Vector3(1, 0, 0), y: new Vector3(0, 1, 0), z: new Vector3(0, 0, 1)};
+function cadRobot(kind: string) {
+  const maker = makers[kind];
+  assert(maker, `no maker for ${kind}`);
+  const body: Body = maker(false);
+  const nodes: Array<{link: Link; node: Group; id: string}> = [];
+  const container = new Group();
+  body.links.forEach((link, i) => {
+    const node = new Group();
+    nodes.push({link, node, id: `${i}:${link.name}`});
+    if (link.parent < 0) container.add(node);
+    else nodes[link.parent]!.node.add(node);
+  });
+  const pose = (x: number, y: number, yaw: number, t: number) => {
+    container.position.set(x, 0, -y);
+    container.rotation.set(0, yaw, 0);
+    for (const {link, node} of nodes) {
+      if (link.parent < 0) {
+        node.position.set(0, body.height, 0);
+        continue;
+      }
+      node.position.set(...link.at);
+      node.quaternion.setFromEuler(new Euler(...(link.set ?? [0, 0, 0])));
+      if ((link.joint === 'x' || link.joint === 'y' || link.joint === 'z') && link.turn) {
+        node.quaternion.multiply(new Quaternion().setFromAxisAngle(AXIS[link.joint], link.turn(t)));
+      }
+    }
+    container.updateMatrixWorld(true);
+    return Object.fromEntries(nodes.map(({node, id}) => [id, poseFromThreeMatrix(node.matrixWorld)]));
+  };
+  const links = nodes.map(({link, id}) => ({id, shapes: bodyLinkShapes(link)}));
+  return {pose, links, kind};
+}
+
+test('two chefs with trays and three full CAD robots resolve each step within budget among the fixtures', () => {
+  const world = kitchen;
+  // Each robot heads for a speed rack or across the chefs' lane; the chefs pass each other with trays, one of them
+  // toward the tilt skillet.
+  const robots = [['diff-drive', 10.0, 6.0, 0], ['humanoid', 12.0, 5.5, -Math.PI / 2], ['quad-mammal', 12.0, 7.2, Math.PI]] as const;
+  const cads = robots.map(([kind, x, y, yaw], i) => {
+    const cad = cadRobot(kind);
+    const id = `robot-${i}`;
+    const solidLinks = cad.links.filter((l) => l.shapes.length);
+    world.registerAgent({id, kind: 'robot', links: solidLinks});
+    const ids = new Set(solidLinks.map((l) => l.id));
+    const posed = cad.pose(x, y, yaw, 0);
+    const rootId = cad.links[0]!.id;
+    const pick = (all: Record<string, RigidPose>) => Object.fromEntries(Object.entries(all).filter(([k]) => ids.has(k)));
+    world.setAgentPose(id, posed[rootId]!, pick(posed));
+    return {id, cad, yaw, rootId, pick, root: posed[rootId]!, links: pick(posed), solids: solidLinks.reduce((n, l) => n + l.shapes.length, 0)};
+  });
+  const robotSolids = cads.map((c) => `${c.cad.kind} ${c.solids}`).join(', ');
+  type ChefState = [number, number, number, number];
+  const chefs: Array<{id: string; s: ChefState; tray: string}> = [
+    {id: 'chef-prep', s: [11.0, 4.6, 0, 0], tray: 'pan-a'},
+    {id: 'chef-line', s: [13.0, 4.0, Math.PI, 0], tray: 'pan-b'},
+  ];
+  for (const c of chefs) world.registerAgent(staffAgentDef(c.id, chefVolumes(c.id, c.s[0], c.s[1], c.s[2])));
+  const dt = 1 / 30;
+  const times: number[] = [];
+  let contacts = 0, gjk = 0;
+  for (let step = 0; step < 90; step++) {
+    const t = step * dt;
+    const proposals: AgentProposal[] = [];
+    for (const r of cads) {
+      const v = 0.5, x = r.root.p[0] + v * dt * Math.cos(r.yaw), y = r.root.p[1] + v * dt * Math.sin(r.yaw);
+      const to = r.cad.pose(x, y, r.yaw, t + dt);
+      const links: AgentProposal['links'] = {};
+      for (const [id, pose] of Object.entries(r.pick(to))) links[id] = {from: r.links[id]!, to: pose};
+      proposals.push({id: r.id, root: {from: r.root, to: to[r.rootId]!}, links});
+    }
+    for (const c of chefs) {
+      const swing = 0.35 * Math.sin(2 * Math.PI * 0.9 * (t + dt));
+      const next: ChefState = [c.s[0] + 1.0 * dt * Math.cos(c.s[2]), c.s[1] + 1.0 * dt * Math.sin(c.s[2]), c.s[2], swing];
+      const load = (s: ChefState): CarriedLoad => ({id: c.tray, center: [s[0] + 0.45 * Math.cos(s[2]), s[1] + 0.45 * Math.sin(s[2]), 1.0], half_m: [0.165, 0.229, 0.012], yaw: s[2]});
+      proposals.push(staffStep(c.id, c.s, next, [load(c.s), load(next)]));
+    }
+    const r = world.resolve(proposals);
+    contacts += r.contacts.length;
+    gjk += r.stats.gjkCalls;
+    times.push(r.stats.ms);
+    // The next step starts from what was accepted.
+    for (const robot of cads) {
+      const a = r.agents.get(robot.id)!;
+      robot.root = a.root;
+      robot.links = a.links;
+    }
+    for (const c of chefs) {
+      const a = r.agents.get(c.id)!;
+      const swing = 0.35 * Math.sin(2 * Math.PI * 0.9 * (t + dt));
+      c.s = [a.root.p[0], a.root.p[1], c.s[2], c.s[3] + (swing - c.s[3]) * a.fraction];
+    }
+  }
+  times.sort((a, b) => a - b);
+  const mean = times.reduce((a, b) => a + b, 0) / times.length;
+  const p95 = times[Math.floor(times.length * 0.95)]!;
+  console.log(`spatial_contacts step (robots ${robotSolids} solids; 2 chefs x 15 capsules; 2 trays; ${world.staticSolidCount} fixture solids): mean ${mean.toFixed(2)} ms, p95 ${p95.toFixed(2)} ms, max ${times[times.length - 1]!.toFixed(2)} ms, ${(gjk / times.length).toFixed(0)} GJK calls a step, ${contacts} contacts`);
+  // The robots and chefs met the racks, the skillet and each other.
+  expect(contacts).toBeGreaterThan(10);
+  expect(mean).toBeLessThan(8);
+  expect(p95).toBeLessThan(16);
+  for (const c of cads) world.removeAgent(c.id);
+  for (const c of chefs) {
+    world.removeAgent(c.id);
+    world.removeAgent(c.tray);
+  }
+});

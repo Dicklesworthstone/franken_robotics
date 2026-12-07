@@ -4,13 +4,86 @@ import {BoxGeometry, CylinderGeometry, Euler, Group, InstancedMesh, Matrix4, Mes
 import {GLTFLoader} from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {makers, type Body, type Link} from './figures/bodies';
 import {ARCHETYPE_CATALOG} from './kitchen/frankensim_physics';
+import {KitchenStaffCrew, parseStaffManifest} from './kitchen/kitchen_staff';
 import {
   SpatialContactWorld, bodyLinkShapeIndices, bodyLinkShapes, composePose, interpolatePose, planarPose, poseFromThreeMatrix,
   quatAngle, quatFromYaw, robotEnvelopeAgent, shapesFromObject, solidGap, staffAgentDef, staffProposal, transformPoint, vesselAgentDef,
-  type AgentProposal, type CarriedLoad, type RigidPose, type SolidShape, type StaffVolume, type Vec3,
+  type AgentProposal, type CarriedLoad, type LinkMotion, type RigidPose, type SolidShape, type StaffVolume, type Vec3,
 } from './kitchen/spatial_contacts';
 
 /* ---------- Independent references ---------- */
+
+test('the actual withdrawing P50 boot and moving arm-dog shank clear each other through the entire camera and service steps', async () => {
+  const link = makers['quad-arm']!(false).links.find(l => l.name === 'fore.left.shank')!;
+  const shank = bodyLinkShapes(link)[2]!;
+  const rig = parseStaffManifest(await Bun.file(new URL('../static/kitchen/staff/staff_rig_manifest.json', import.meta.url)).json());
+  const crew = new KitchenStaffCrew(rig);
+  crew.dispatch({staff_id: 'chef-prep', preset: 'p50', seq: 1, goal: {x: 0, y: 0}, activity: 'walk'});
+  const shoe = staffAgentDef('chef-prep', crew.frames()[0]!.volumes).links.find(l => l.id === 'foot_R')!.shapes[0]!;
+  // Recorded world poses at the pantry crossing, translated together by [-12,-4,0].
+  const dog: LinkMotion = {
+    from: {p: [.07036600, .73494888, .29578082], q: [.44731343, .54331935, .19470150, .68323210]},
+    to: {p: [.06615889, .72871568, .27734738], q: [.43878865, .55486080, .18000023, .68351586]},
+  };
+  const cook: LinkMotion = {
+    from: {p: [-.01874746, .68394035, .04687208], q: [.12434393, .67024205, 0, .73165168]},
+    to: {p: [-.01444106, .68314142, .04107479], q: [.13054614, .70367341, 0, .69842783]},
+  };
+  const initial = solidGap(shank, dog.from, shoe, cook.from).gap;
+  expect(initial).toBeCloseTo(.00059512, 6);
+  for (const hz of [30, 32]) {
+    const a = {from: dog.from, to: interpolatePose(dog, 30 / hz)};
+    const b = {from: cook.from, to: interpolatePose(cook, 30 / hz)};
+    const world = new SpatialContactWorld({skin_m: .0015, slideIterations: 0});
+    world.registerAgent({id: 'dog', kind: 'robot', links: [{id: 'shank', shapes: [shank]}]});
+    world.registerAgent({id: 'cook', kind: 'human', links: [{id: 'shoe', shapes: [shoe]}]});
+    for (let i = 1; i <= 128; i++) {
+      const t = i / 128;
+      expect(solidGap(shank, interpolatePose(a, t), shoe, interpolatePose(b, t)).gap).toBeGreaterThan(initial);
+    }
+    const pass = (shankMotion: LinkMotion) => world.resolve([
+      {id: 'dog', root: shankMotion, links: {shank: shankMotion}}, {id: 'cook', root: b, links: {shoe: b}},
+    ]);
+    const result = pass(a);
+    expect(result.agents.get('dog')!.fraction).toBe(1);
+    expect(result.agents.get('cook')!.fraction).toBe(1);
+    // A later command has a wider gap at the end but closes to 0.08 mm on the way.
+    const inward: LinkMotion = {from: dog.from, to: {
+      p: [.06858048, .74830414, .34835210], q: [.48699927, .53625233, .22148610, .65284688],
+    }};
+    const near = {from: inward.from, to: interpolatePose(inward, 30 / hz)};
+    expect(solidGap(shank, near.to, shoe, b.to).gap).toBeGreaterThan(.01);
+    expect(solidGap(shank, interpolatePose(near, .16), shoe, interpolatePose(b, .16)).gap).toBeLessThan(.00015);
+    const retry = pass(near);
+    expect(retry.agents.get('dog')!.fraction).toBeLessThan(.16);
+    expect(retry.agents.get('cook')!.fraction).toBeLessThan(.16);
+  }
+});
+
+test('two moving links with clear endpoints still stop where the rotating tip cuts across the other one', () => {
+  const tip: SolidShape = {kind: 'sphere', c: [.30, 0, 0], r: .005};
+  const bead: SolidShape = {kind: 'sphere', c: [0, 0, 0], r: .005};
+  const radians = Math.PI / 180;
+  const a = {from: planarPose(0, 0, -20 * radians), to: planarPose(0, 0, 20 * radians)};
+  const before = planarPose(.30 * Math.cos(-18 * radians), .30 * Math.sin(-18 * radians), 0);
+  const b = {from: before, to: planarPose(before.p[0] + .0003, before.p[1], .08)};
+  for (const hz of [30, 32]) {
+    const arm = {from: a.from, to: interpolatePose(a, 30 / hz)};
+    const other = {from: b.from, to: interpolatePose(b, 30 / hz)};
+    expect(solidGap(tip, arm.from, bead, other.from).gap).toBeGreaterThan(0);
+    expect(solidGap(tip, arm.to, bead, other.to).gap).toBeGreaterThan(.15);
+    expect(solidGap(tip, interpolatePose(arm, .05), bead, interpolatePose(other, .05)).gap).toBeLessThan(-.008);
+    const world = new SpatialContactWorld({skin_m: .0015, slideIterations: 0});
+    world.registerAgent({id: 'arm', kind: 'robot', links: [{id: 'tip', shapes: [tip]}]});
+    world.registerAgent({id: 'other', kind: 'robot', links: [{id: 'nose', shapes: [bead]}]});
+    const result = world.resolve([
+      {id: 'arm', root: arm, links: {tip: arm}}, {id: 'other', root: other, links: {nose: other}},
+    ]);
+    expect(result.contacts.length).toBeGreaterThan(0);
+    expect(result.agents.get('arm')!.fraction).toBeLessThan(.05);
+    expect(result.agents.get('other')!.fraction).toBeLessThan(.05);
+  }
+});
 
 function mulberry32(seed: number) {
   let a = seed;

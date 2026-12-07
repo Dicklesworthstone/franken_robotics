@@ -526,13 +526,6 @@ export function addRichKitchenProps(scene, _width, _depth, ceiling) {
   const cambroSlate = new THREE.MeshStandardMaterial({color: 0x334155, roughness: 0.42, metalness: 0.12});
   const copperRim = new THREE.MeshStandardMaterial({color: 0xd97706, metalness: 0.82, roughness: 0.28});
 
-  const hoodStrip = new THREE.MeshStandardMaterial({
-    color: 0xfff7ed,
-    emissive: 0xffedd5,
-    emissiveIntensity: 1.35,
-    roughness: 0.2,
-  });
-
   // 1. Floor central AGV safety highway striping & receiving-dock caution chevron apron (y = 0.011, non-coplanar)
   const laneTex = makeSafetyLaneTexture(false);
   laneTex.repeat.set(9, 1);
@@ -591,13 +584,6 @@ export function addRichKitchenProps(scene, _width, _depth, ceiling) {
     rod.castShadow = false;
   }
 
-  // Stainless Type-I grease canopy above combi-rollin & steam-kettle bays
-  const canopyA = box(overhead, stainless, [1.52, 0.48, 2.95], [14.32, 2.52, -11.15]);
-  canopyA.castShadow = true;
-  box(overhead, hoodStrip, [0.10, 0.025, 2.55], [13.78, 2.275, -11.15]);
-  const canopyB = box(overhead, stainless, [1.56, 0.48, 3.25], [14.12, 2.48, -15.55]);
-  canopyB.castShadow = true;
-  box(overhead, hoodStrip, [0.10, 0.025, 2.85], [13.56, 2.235, -15.55]);
   overhead.traverse(obj => obj.layers.set(INTERIOR_LAYER));
   props.add(overhead);
 

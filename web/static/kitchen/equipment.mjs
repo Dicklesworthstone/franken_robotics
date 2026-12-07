@@ -13,6 +13,9 @@ const families = new Map([
   ['NSF-PREPTABLE-96', 'worktable'],
   ['NSF-VEG-PREP-SINK-48IN', 'prep-sink'],
   ['NSF-SPEEDRACK-20PAN', 'speed-rack'],
+  ['NSF-HOOD-TYPE1-CANOPY-144IN', 'canopy'],
+  ['NSF-HOOD-TYPE1-CANOPY-288IN', 'canopy'],
+  ['NSF-HOOD-TYPE2-CONDENSATE', 'canopy'],
 ]);
 
 // The donor's gas ports are instanced custom GLSL. Use the same port bases, directions and jet
@@ -197,6 +200,23 @@ function fitSpeedRack(fixture, spec, dimensions, cache) {
     moving: [], contactTriangles: triangles};
 }
 
+function canopySteel(fixture) {
+  const steel = fixture.isMesh ? fixture : fixture.children.find(n => n.material?.name === 'brushed_ss304');
+  if (!steel?.isMesh) throw new Error('Missing surveyed canopy shell on ' + fixture.name);
+  return steel;
+}
+
+// A type I survey has separate primitives for its backsplash and pilot light. Their fitted sheet,
+// vapour-proof glass and lamp are now part of the same rigid steel assembly as the filter bank.
+function retireCanopyProxies(fixture) {
+  const steel = canopySteel(fixture);
+  for (const node of fixture.children) {
+    if (node.isMesh && node !== steel && ['stainless_backsplash', 'digital_led_green'].includes(node.material?.name)) {
+      node.geometry = new THREE.BufferGeometry();
+    }
+  }
+}
+
 /** Named GLB hardware shared by the drawing and the mechanics-only kitchen, in each part's own frame. */
 export function equipmentHardware(model, manifest) {
   const parts = new Map();
@@ -215,6 +235,7 @@ export function equipmentHardware(model, manifest) {
     }
     if (family === 'worktable') add(spec.fixture_id + '__table', fixture);
     if (family === 'prep-sink') add(spec.fixture_id + '__sink', fixture);
+    if (family === 'canopy') add(spec.fixture_id + '__canopy', canopySteel(fixture));
     for (const joint of spec.joints.filter(j => j.joint_id.includes('door'))) {
       const leaf = fixture.getObjectByName(joint.node_name);
       const handles = [];
@@ -242,6 +263,9 @@ export function installEquipmentContacts(model, manifest, pack) {
   for (const [name, target] of targets) {
     target.geometry = fitted.get(name);
     target.layers.set(CONTACT_LAYER);
+  }
+  for (const spec of manifest.fixtures) {
+    if (families.get(spec.archetype_id) === 'canopy') retireCanopyProxies(model.getObjectByName(spec.gltf_node));
   }
   return targets;
 }
@@ -492,7 +516,7 @@ export function createEquipmentTwin(scene, physicalModel, manifest, doors) {
     new THREE.Matrix4().copy(layer.matrixWorld).invert().multiply(physical.matrixWorld)
       .decompose(built.group.position, built.group.quaternion, built.group.scale);
     const setJets = family === 'range' ? gasJets(built) : null;
-    const display = family === 'range' || family === 'worktable' || family === 'prep-sink' ? null : instrumentScreen(built, family);
+    const display = ['combi', 'holding', 'freezer', 'cooler'].includes(family) ? instrumentScreen(built, family) : null;
     const emitters = [];
     const glowing = new Set(built.hooks.glows);
     built.group.traverse(node => {
@@ -511,6 +535,13 @@ export function createEquipmentTwin(scene, physicalModel, manifest, doors) {
       moving.push({physical: mechanical, drawing, follow: followPhysicalJoint(mechanical, drawing)});
     }
     let contactTriangles = 0;
+    if (family === 'canopy') {
+      // All structural parts share the surveyed overhead frame. The donor's light pools
+      // have depthWrite disabled; the bulbs, glass globes and their cages are solid.
+      contactTriangles = fitContactHardware(canopySteel(physical), [built.group], null);
+      if (!contactTriangles) throw new Error('Missing canopy steel on ' + spec.fixture_id);
+      retireCanopyProxies(physical);
+    }
     if (family === 'prep-sink') {
       // The service branch tees into the fixed mixer. The swing spout and lever waste
       // stay in their installed position while the separate spray paddle operates.
@@ -565,7 +596,7 @@ export function createEquipmentTwin(scene, physicalModel, manifest, doors) {
     time += step;
     for (const [id, item] of fixtures) {
       const {family, built, active} = item;
-      if (family === 'worktable' || family === 'prep-sink' || family === 'speed-rack') continue;
+      if (family === 'worktable' || family === 'prep-sink' || family === 'speed-rack' || family === 'canopy') continue;
       const reading = thermal?.[family];
       const state = reading?.fixture === id ? reading : undefined;
       item.display?.(state);

@@ -69,10 +69,11 @@ try {
     const facets = [...source.values()].reduce((n, mesh) => n + mesh.geometry.getAttribute('position').count / 3, 0);
     const tableParts = [...source.keys()].filter(key => key.endsWith('__table'));
     const rackParts = [...source.keys()].filter(key => key.startsWith('speedrack-'));
-    check(tableParts.length === 9 && rackParts.length === 8 * 9 && source.has('veg-sink-prep-1__sink') &&
-      source.size - tableParts.length - rackParts.length - 1 === 12 &&
+    const canopyParts = [...source.keys()].filter(key => key.endsWith('__canopy'));
+    check(tableParts.length === 9 && rackParts.length === 8 * 9 && canopyParts.length === 3 && source.has('veg-sink-prep-1__sink') &&
+      source.size - tableParts.length - rackParts.length - canopyParts.length - 1 === 12 &&
       facets === [...e.fixtures.values()].reduce((n, f) => n + f.contactTriangles, 0),
-      'The replay must receive the sink, every worktable, door pull and burner control');
+      'The replay must receive the overhead canopies, sink, worktables, door pulls and burner controls');
     if (bake) {
       const {GLTFExporter} = await import('/GLTFExporter.js');
       const material = new T.MeshStandardMaterial();
@@ -107,6 +108,13 @@ try {
       const frameError = item.built.group.matrixWorld.elements.reduce((n, x, i) =>
         Math.max(n, Math.abs(x - item.physical.matrixWorld.elements[i])), 0);
       check(frameError < 1e-6 && item.contactTriangles > 0, 'Incomplete fixture fit: ' + id);
+      if (item.family === 'canopy') {
+        let legacy = 0;
+        item.physical.traverseVisible(n => { if (n.isMesh && n.layers.isEnabled(0)) legacy++; });
+        check(legacy === 0 && item.moving.length === 0 && item.contactTriangles > 500, 'Missing overhead canopy on ' + id);
+        fixtures.push({id, triangles: item.built.tris, hardwareFacets: item.contactTriangles, frameError});
+        continue;
+      }
       if (item.family === 'speed-rack') {
         check(item.built.group === item.physical && item.physical.layers.isEnabled(0) &&
           item.physical.geometry.groups.length > 0 && item.contactTriangles > 1000,
@@ -131,10 +139,10 @@ try {
     // Sweep at the height where the arm-dog's suspended GN arrested on rack 8.
     // Its left post is solid and the air between the two banks of pan runners is clear.
     const rack = e.fixtures.get('speedrack-8').physical;
-    function rackSweep(start, end, radius = .012) {
-      const id = 'rack-clearance-probe', pos = new T.Vector3();
+    function fixtureSweep(fixture, start, end, radius = .012) {
+      const id = 'fixture-clearance-probe', pos = new T.Vector3();
       const at = (point) => {
-        rack.localToWorld(pos.fromArray(point));
+        fixture.localToWorld(pos.fromArray(point));
         return {p: [pos.x, -pos.z, pos.y], q: [0, 0, 0, 1]};
       };
       const motion = {from: at(start), to: at(end)};
@@ -143,6 +151,14 @@ try {
       const result = contacts.world.resolve([{id, root: motion, links: {probe: motion}}]).agents.get(id);
       contacts.world.removeAgent(id);
       return result;
+    }
+    const rackSweep = (from, to, radius) => fixtureSweep(rack, from, to, radius);
+    for (const spec of k.manifest.fixtures.filter(f => canopyParts.includes(f.fixture_id + '__canopy'))) {
+      const item = e.fixtures.get(spec.fixture_id), z = -spec.local_extents_m[1] * .46;
+      const skirt = fixtureSweep(item.physical, [-.08, .16, z], [.09, .16, z], .008);
+      const below = fixtureSweep(item.physical, [-.08, -.075, z], [.09, -.075, z], .008);
+      check(skirt.fraction < .6 && skirt.contacts.some(c => c.b.fixture === item.physical.name) && below.fraction === 1,
+        'The overhead skirt must stop the elevated wrist and admit the same sweep below it on ' + spec.fixture_id);
     }
     const striking = rackSweep([.012,1.2968,.10], [.012,1.2968,-.74]);
     const clearing = rackSweep([.2605,1.2968,.10], [.2605,1.2968,-.74]);
@@ -531,13 +547,14 @@ try {
     await writeFile(resolve(root, '.' + contactPack), Buffer.from(result.data, 'base64'));
     console.log(JSON.stringify({parts: result.parts, facets: result.facets, file: contactPack}));
   } else {
-    assert.equal(result.fixtures.length, 28);
+    assert.equal(result.fixtures.length, 31);
     if (values.out) {
       const views = [
         ['range', [13.23, 1.50, -8.00], [14.50, 0.84, -8.36]],
         ['combi', [13.37, 1.44, -9.63], [14.54, 1.00, -10.43]],
         ['walkin', [7.65, 1.72, -1.85], [4.85, 1.10, -2.71]],
         ['speed-rack', [11.74, 1.59, -11.82], [10.76, .96, -10.34]],
+        ['extraction-canopy', [12.72, 1.69, -9.22], [14.58, 2.44, -7.95]],
       ];
       for (const [name, eye, target] of views) {
         await page.evaluate(([eye, target]) => globalThis.aimEquipment(eye, target), [eye, target]);

@@ -1635,3 +1635,30 @@ test('two chefs with trays and three full CAD robots resolve each step within bu
     world.removeAgent(c.tray);
   }
 });
+test('a dense column admits motion below the extraction hood and sees every replacement and elevated crossing', () => {
+  const world = new SpatialContactWorld({skin_m: .0015, slideIterations: 0});
+  const overhead = Array.from({length: 96}, (_, i) => ({
+    shape: {kind: 'sphere' as const, c: [.20, .20, 2.1 + .011 * i] as Vec3, r: .004},
+  }));
+  world.addFixture('canopy', overhead);
+  function sweep(from: RigidPose, to: RigidPose) {
+    const motion = {from, to};
+    world.registerAgent({id: 'ladle', kind: 'vessel', planar: false,
+      links: [{id: 'tip', shapes: [{kind: 'sphere', c: [0, 0, 0], r: .01}]}]});
+    const result = world.resolve([{id: 'ladle', root: motion, links: {tip: motion}}]).agents.get('ladle')!;
+    world.removeAgent('ladle');
+    return result;
+  }
+  const from = planarPose(.02, .20, 0, .6), to = planarPose(.39, .20, 0, .6);
+  expect(sweep(from, to).fraction).toBe(1);
+  world.addFixture('pan', [{shape: {kind: 'sphere', c: [.2, .2, .6], r: .025}}]);
+  const pan = sweep(from, to);
+  expect(pan.fraction).toBeLessThan(.5);
+  expect(pan.contacts.some(hit => hit.b.fixture === 'pan')).toBe(true);
+  world.addFixture('pan', [{shape: {kind: 'sphere', c: [.2, .2, 3.6], r: .025}}]);
+  expect(sweep(from, to).fraction).toBe(1);
+  const lifted = sweep(planarPose(.2, .2, 0, .6), planarPose(.2, .2, 0, 3.4));
+  expect(lifted.fraction).toBeGreaterThan(.51);
+  expect(lifted.fraction).toBeLessThan(.54);
+  expect(lifted.contacts.some(hit => hit.b.fixture === 'canopy' && hit.b.shape === 0)).toBe(true);
+});

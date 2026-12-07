@@ -1069,6 +1069,7 @@ export class SpatialContactWorld {
   private readonly statics: Array<StaticSolid | undefined> = [];
   private readonly freeStaticSlots: number[] = [];
   private readonly grid = new Map<number, number[]>();
+  private readonly heightBands = new WeakMap<number[], Map<number, number[]>>();
   private readonly fixtures = new Map<string, number[]>();
   private readonly agents = new Map<string, AgentState>();
   private readonly gjk = new Gjk();
@@ -1114,7 +1115,10 @@ export class SpatialContactWorld {
       indices.push(at);
       for (const key of this.cellsOf(aabb)) {
         const list = this.grid.get(key);
-        if (list) list.push(at);
+        if (list) {
+          list.push(at);
+          this.heightBands.delete(list);
+        }
         else this.grid.set(key, [at]);
       }
     }
@@ -1247,6 +1251,29 @@ export class SpatialContactWorld {
     const keys: number[] = [];
     for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) keys.push(gridKey(x, y));
     return keys;
+  }
+
+  /** Skip distant shelves and overhead equipment in a dense floor cell while preserving candidate order. */
+  private atHeight(column: number[], box: Float64Array): number[] {
+    if (column.length < 64) return column;
+    const level = Math.floor(box[2]! / this.cell), low = level * this.cell, high = (level + 2) * this.cell;
+    if (box[2]! < low || box[5]! > high) return column;
+    let bands = this.heightBands.get(column);
+    if (!bands) {
+      bands = new Map();
+      this.heightBands.set(column, bands);
+    }
+    let kept = bands.get(level);
+    if (!kept) {
+      // Bound storage for a probe that visits many altitudes in the same column.
+      if (bands.size >= 16) bands.clear();
+      kept = column.filter(i => {
+        const bounds = this.statics[i]!.aabb;
+        return bounds[2]! <= high && bounds[5]! >= low;
+      });
+      bands.set(level, kept);
+    }
+    return kept;
   }
 
   /* ----- agents ----- */
@@ -1910,7 +1937,9 @@ export class SpatialContactWorld {
       candidates.length = 0;
       const box = body.aabb;
       for (const key of this.cellsOf(box)) {
-        for (const si of this.grid.get(key) ?? []) {
+        const column = this.grid.get(key);
+        if (!column) continue;
+        for (const si of this.atHeight(column, box)) {
           if (seen.has(si)) continue;
           seen.add(si);
           const s = this.statics[si]!;

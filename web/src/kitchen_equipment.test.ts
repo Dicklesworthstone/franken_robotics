@@ -28,7 +28,11 @@ test("the mechanics replay stops the elevated warmer door on the adjacent cabine
   expect(() => installEquipmentContacts(model, manifest, missing)).toThrow("Incomplete");
   expect(first.geometry).toBe(original);
   const targets = installEquipmentContacts(model, manifest, pack) as Map<string, Mesh>;
-  expect([...targets.keys()].filter(key => !key.endsWith("__table") && !key.endsWith("__sink"))).toHaveLength(12);
+  expect([...targets.keys()].filter(key => key.endsWith("_door") || key.endsWith("__knobs"))).toHaveLength(12);
+  expect([...targets.keys()].filter(key => key.startsWith("speedrack-"))).toHaveLength(8 * 9);
+  expect([...targets.keys()].filter(key => key.endsWith("__canopy")).sort()).toEqual([
+    "hood-hotline-24ft__canopy", "hood-kettle-12ft__canopy", "hood-type2-dish__canopy",
+  ]);
   expect([...targets.keys()].filter(key => key.endsWith("__table"))).toHaveLength(9);
   expect(targets.has("veg-sink-prep-1__sink")).toBe(true);
   const neighbor = targets.get("holding-cab-2__cabinet_door");

@@ -1,5 +1,17 @@
 import {expect, test} from 'bun:test';
-import {CLIP_FRAMES, MAX_CONTROL_LAG_FRAMES, CrewCameras, WeightedCamera} from './kitchen/weighted_camera';
+import {CLIP_FRAMES, MAX_CONTROL_LAG_FRAMES, CrewCameras, WeightedCamera, encodeCameraRgb} from './kitchen/weighted_camera';
+
+test('camera wire encoding preserves each RGB byte and the bounds of its typed-array view', () => {
+  const backing = Uint8Array.from({length: 256 * 256 * 3 + 4}, (_, i) => i % 256);
+  for (const length of [0, 1, 2, 3, 8191, 8192, 8193, 256 * 256 * 3]) {
+    const rgb = backing.subarray(2, 2 + length);
+    const expected = Buffer.from(rgb).toString('base64');
+    expect(encodeCameraRgb(rgb)).toBe(expected);
+    // Older engines have no typed-array base64 method. Exercise that path on this view only.
+    Object.defineProperty(rgb, 'toBase64', {value: undefined});
+    expect(encodeCameraRgb(rgb)).toBe(expected);
+  }
+});
 
 function clip(camera: WeightedCamera, robot: string) {
   const focus = camera.focus(robot);

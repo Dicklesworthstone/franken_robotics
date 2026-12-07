@@ -5,6 +5,14 @@ export const MAX_CONTROL_LAG_FRAMES = 2 * CLIP_FRAMES;
 export const FRAME_PERIOD_S = 1 / 8;
 export type WorkerMode = 'nexar-hf' | 'synthetic';
 
+/** Encode the captured RGB view for the camera socket, including on browsers predating toBase64(). */
+export function encodeCameraRgb(rgb: Uint8Array): string {
+  if (typeof rgb.toBase64 === 'function') return rgb.toBase64();
+  let bytes = '';
+  for (let i = 0; i < rgb.length; i += 8192) bytes += String.fromCharCode(...rgb.subarray(i, i + 8192));
+  return btoa(bytes);
+}
+
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }

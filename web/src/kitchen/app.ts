@@ -17,7 +17,7 @@ import {
   type WmStepInput,
 } from './lie_fleet';
 import {FpvWorldModel, type WmPrediction} from './badas_edge';
-import {CLIP_FRAMES, FRAME_PERIOD_S, MAX_CONTROL_LAG_FRAMES, CrewCameras, WeightedCamera, type AppliedPrediction, type CrewCamera, type WorkerMode} from './weighted_camera';
+import {CLIP_FRAMES, FRAME_PERIOD_S, MAX_CONTROL_LAG_FRAMES, CrewCameras, WeightedCamera, encodeCameraRgb, type AppliedPrediction, type CrewCamera, type WorkerMode} from './weighted_camera';
 import {batchStaticMeshes} from './static_meshes';
 import {fixtureMaterialSetup} from './fixture_materials';
 import {createMealWorkcell, type MealWorkcell} from './meal_workcell';
@@ -533,12 +533,6 @@ function clearFpv(renew: true | string | false = false) {
   text('fpv-robot', 'No camera');
 }
 
-function encodeRgb() {
-  let bytes = '';
-  for (let i = 0; i < rgb.length; i += 8192) bytes += String.fromCharCode(...rgb.subarray(i, i + 8192));
-  return btoa(bytes);
-}
-
 function drawLieDiagram(robot: RobotPacket | undefined) {
   const w = lieDiagramCanvas.width;
   const h = lieDiagramCanvas.height;
@@ -904,7 +898,7 @@ function publishOnboard(pixels: Uint8Array, bottomUp: boolean, robotId: string, 
   }
   if (workerMode && socket?.readyState === WebSocket.OPEN) {
     if (socket.bufferedAmount < 525_000) {
-      const frame = (stream?.camera ?? opticalStream).frame(encodeRgb());
+      const frame = (stream?.camera ?? opticalStream).frame(encodeCameraRgb(rgb));
       socket.send(JSON.stringify(stream ? {...frame, type: 'crew_fpv', capture_time_s: (frame.frame_seq - 1) * FRAME_PERIOD_S,
         exposure_tick: controller!.tick} : frame));
       if (stream) stream.nextSampleS += FRAME_PERIOD_S;

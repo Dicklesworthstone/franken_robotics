@@ -1,5 +1,16 @@
+import type { ArchetypePhysicsSpec } from "./frankensim_physics";
 import type { KitchenAabb } from "./lie_fleet";
 import type { FloorPoint } from "./meal_service";
+
+/** Support of the floor solver's chassis over the accepted dock heading, including 8 mm of placement allowance. */
+export function dockedChassisFootprint(yaw: number, body: ArchetypePhysicsSpec) {
+  const length = Math.max(body.hull_half_len_m, body.wheelbase_m * .48);
+  const width = Math.max(body.hull_half_wid_m, body.track_width_m * .52);
+  const c = Math.abs(Math.cos(yaw)), s = Math.abs(Math.sin(yaw));
+  const x = length * c + width * s, y = length * s + width * c;
+  const turn = Math.sin(.035);
+  return {halfX: x + y * turn + .008, halfY: y + x * turn + .008};
+}
 
 /** Centre lines of the narrow aisles on both sides of the serving table.
  * A tall cook can walk between the tables, but the remaining clearance is
@@ -62,10 +73,10 @@ export class KitchenWalkMap {
     this.cols = Math.ceil(width / this.size);
     this.rows = Math.ceil(depth / this.size);
     this.blocks = obstacles.filter((b) => b.min_m[2] < height && b.max_m[2] > 0.025).map((b) => ({
-      loX: b.min_m[0] - radius,
-      hiX: b.max_m[0] + radius,
-      loY: b.min_m[1] - radius,
-      hiY: b.max_m[1] + radius,
+      loX: b.min_m[0],
+      hiX: b.max_m[0],
+      loY: b.min_m[1],
+      hiY: b.max_m[1],
     }));
     this.open = new Uint8Array(this.rows * this.cols);
     for (let i = 0; i < this.open.length; i++) {
@@ -76,17 +87,19 @@ export class KitchenWalkMap {
   private point(i: number): FloorPoint {
     return [(i % this.cols + 0.5) * this.size, (Math.floor(i / this.cols) + 0.5) * this.size];
   }
-  clear(a: FloorPoint, b: FloorPoint): boolean {
+  clear(a: FloorPoint, b: FloorPoint, footprint?: {halfX: number; halfY: number}): boolean {
+    const halfX = footprint?.halfX ?? this.radius, halfY = footprint?.halfY ?? this.radius;
     for (const p of [a, b]) {
       if (
-        p[0] < this.radius || p[0] > this.width - this.radius || p[1] < this.radius ||
-        p[1] > this.depth - this.radius
+        p[0] < halfX || p[0] > this.width - halfX || p[1] < halfY ||
+        p[1] > this.depth - halfY
       ) return false;
     }
     for (const block of this.blocks) {
       let enter = 0, leave = 1;
       for (const i of [0, 1] as const) {
-        const lo = i === 0 ? block.loX : block.loY, hi = i === 0 ? block.hiX : block.hiY, d = b[i] - a[i];
+        const lo = i === 0 ? block.loX - halfX : block.loY - halfY;
+        const hi = i === 0 ? block.hiX + halfX : block.hiY + halfY, d = b[i] - a[i];
         if (Math.abs(d) < 1e-10) {
           if (a[i] < lo || a[i] > hi) {
             leave = -1;
@@ -101,6 +114,31 @@ export class KitchenWalkMap {
       if (enter <= leave) return false;
     }
     return true;
+  }
+  /** Pick a backstep away from the work surface and from the nearest crew, without sweeping into a fixture. */
+  retreat(from: FloorPoint, stance: FloorPoint, yaw: number, crew: readonly FloorPoint[],
+    footprint?: {halfX: number; halfY: number}): FloorPoint | undefined {
+    let best: FloorPoint | undefined, bestScore = -Infinity;
+    for (const distance of [0.46, 0.38, 0.29]) {
+      for (const angle of [0, -Math.PI / 4, Math.PI / 4, -Math.PI / 2, Math.PI / 2]) {
+        const dx = -distance * Math.cos(yaw + angle), dy = -distance * Math.sin(yaw + angle);
+        const exit: FloorPoint = [stance[0] + dx, stance[1] + dy];
+        if (!this.clear(from, exit, footprint)) continue;
+        let score = distance - 0.04 * Math.abs(angle);
+        for (const p of crew) {
+          const x = stance[0] - p[0], y = stance[1] - p[1];
+          // Clear the current arm or shoulder contact before turning toward the aisle.
+          const t = Math.max(0, Math.min(1, -(x * dx + y * dy) / (distance * distance)));
+          const gap = Math.hypot(x + dx * t, y + dy * t);
+          score -= 4 * Math.max(0, 0.85 - gap) + 2 * Math.max(0, 0.95 - Math.hypot(x + dx, y + dy));
+        }
+        if (score > bestScore) {
+          best = exit;
+          bestScore = score;
+        }
+      }
+    }
+    return best;
   }
   private nearby(p: FloorPoint) {
     const col = Math.floor(p[0] / this.size), row = Math.floor(p[1] / this.size);

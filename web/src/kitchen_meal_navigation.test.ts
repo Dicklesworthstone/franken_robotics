@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
-import { manifestFromKitchenFiles } from "./kitchen/lie_fleet";
-import { KitchenWalkMap } from "./kitchen/meal_navigation";
+import { initKitchenWasm } from "./kitchen/badas_edge";
+import { ARCHETYPE_CATALOG } from "./kitchen/frankensim_physics";
+import { CommissaryFleetController, manifestFromKitchenFiles, quatFromRpy } from "./kitchen/lie_fleet";
+import { dockedChassisFootprint, KitchenWalkMap } from "./kitchen/meal_navigation";
 import { mealStations } from "./kitchen/meal_service";
 
 const assets = "../static/kitchen/assets/commissary_catering_3200.";
@@ -27,3 +29,46 @@ for (const [radius, height] of [[0.27, 1.60], [0.32, 1.74]] as const) {
     expect(map.route([1, 2], docks[0]![1].approach)).toEqual([]); // Inside the walk-in shell.
   });
 }
+
+test("the released Optimus steps away from the pass without driving its back into the opposite prep table", async () => {
+  expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
+  const walls = room.service_static_aabbs!;
+  const walk = new KitchenWalkMap(room.room_width_m, room.room_depth_m, walls, .30, 1.85);
+  const opposite = walls.find(box => box.id === "preptable-prep-2")!;
+  // Final accepted base at the raw pasta GN deposit, before opening the hand.
+  const stance: [number, number] = [5.888204064, 13.214096512], yaw = 1.580382940;
+  const body = ARCHETYPE_CATALOG.optimus!, chassis = dockedChassisFootprint(yaw, body);
+  const original = walk.retreat(stance, stance, yaw, [])!, fitted = walk.retreat(stance, stance, yaw, [], chassis)!;
+  expect(walk.clear(stance, original)).toBe(true);
+  expect(walk.clear(stance, original, chassis)).toBe(false);
+  expect(walk.clear(stance, fitted, chassis)).toBe(true);
+  expect(fitted[1] - opposite.max_m[1]).toBeGreaterThan(chassis.halfY);
+  expect(stance[1] - fitted[1]).toBeGreaterThan(.29);
+  expect(Math.hypot(fitted[0] - stance[0], fitted[1] - stance[1])).toBeGreaterThan(.44);
+  const idle = {source: "idle", frame_seq: 0, latency_ms: 0, collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0};
+  function drive(goal: [number, number]) {
+    const fleet = new CommissaryFleetController(room, "service");
+    const robot = fleet.robots.find(r => r.archetype_id === "optimus")!;
+    robot.pose.t = [...stance, 0];
+    robot.yaw_rad = yaw;
+    robot.pose.q = quatFromRpy(0, 0, yaw);
+    fleet.setTaskPath(robot.id, [[...goal, 0]], "Clear the work surface", {yaw, toleranceM: .035});
+    let packet = fleet.snapshot(), peakBumperN = 0;
+    for (let i = 0; i < 360; i++) {
+      packet = fleet.step(1 / 30, idle);
+      const r = packet.robots.find(r => r.id === robot.id)!;
+      peakBumperN = Math.max(peakBumperN, r.mechanics.contact.bumper_force_n);
+    }
+    expect(packet.engine_backend).toBe("rust-wasm-delassus-frob-lie");
+    const {x, y} = packet.robots.find(r => r.id === robot.id)!.pose_blender_m;
+    return {docked: fleet.isTaskDocked(robot.id), y, missM: Math.hypot(x - goal[0], y - goal[1]), peakBumperN};
+  }
+  const blocked = drive(original), clear = drive(fitted);
+  expect(blocked.docked).toBe(false);
+  expect(blocked.peakBumperN).toBeGreaterThan(100);
+  expect(blocked.missM).toBeGreaterThan(.065);
+  expect(blocked.y - opposite.max_m[1]).toBeCloseTo(body.hull_half_len_m, 2);
+  expect(clear.docked).toBe(true);
+  expect(clear.missM).toBeLessThan(.035);
+  expect(clear.peakBumperN).toBe(0);
+});

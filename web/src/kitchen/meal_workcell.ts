@@ -30,7 +30,7 @@ import {
   type MealWorker,
 } from "./meal_service";
 import { type KitchenMeasurements, loadKitchenMeasurements } from "./meal_thermal";
-import { KitchenWalkMap, servingPassAisles } from "./meal_navigation";
+import { dockedChassisFootprint, KitchenWalkMap, servingPassAisles } from "./meal_navigation";
 import {
   convexHull,
   MealTraffic,
@@ -774,7 +774,7 @@ export class MealWorkcell {
       );}
     return true;
   }
-  private retreatFromStation(worker: MealWorker, stance: FloorPoint, yaw: number) {
+  private retreatFromStation(worker: MealWorker, stance: FloorPoint, yaw: number, footprint?: {halfX: number; halfY: number}) {
     const nearby: FloorPoint[] = [];
     for (const other of this.lastPanel) {
       if (
@@ -784,28 +784,7 @@ export class MealWorkcell {
         nearby.push(other.position);
       }
     }
-    let best: FloorPoint | undefined, bestScore = -Infinity;
-    for (const distance of [0.46, 0.38, 0.29]) {
-      for (const angle of [0, -Math.PI / 4, Math.PI / 4, -Math.PI / 2, Math.PI / 2]) {
-        const dx = -distance * Math.cos(yaw + angle), dy = -distance * Math.sin(yaw + angle);
-        const exit: FloorPoint = [stance[0] + dx, stance[1] + dy];
-        if (!this.walkMap.clear(worker.position, exit)) continue;
-        let score = distance - 0.04 * Math.abs(angle);
-        for (const p of nearby) {
-          const x = stance[0] - p[0], y = stance[1] - p[1];
-          // A colleague may already be against the arm or shoulder. Clear the
-          // current contact normal before attempting to turn toward the aisle.
-          const t = Math.max(0, Math.min(1, -(x * dx + y * dy) / (distance * distance)));
-          const gap = Math.hypot(x + dx * t, y + dy * t);
-          score -= 4 * Math.max(0, 0.85 - gap) + 2 * Math.max(0, 0.95 - Math.hypot(x + dx, y + dy));
-        }
-        if (score > bestScore) {
-          best = exit;
-          bestScore = score;
-        }
-      }
-    }
-    return best;
+    return this.walkMap.retreat(worker.position, stance, yaw, nearby, footprint);
   }
   private releasingHandle(worker: MealWorker, assignment?: MealAssignment) {
     const release = this.releasing.get(worker.id);
@@ -940,12 +919,15 @@ export class MealWorkcell {
     }, this.people.map(staffFootprint));
     const egress = corridor && this.walkMap.clear(worker.position, corridor[0]) &&
       this.walkMap.clear(corridor[0], corridor[1]) ? corridor : undefined;
+    const passBody = release.station === "pass" && worker.archetype ? ARCHETYPE_CATALOG[worker.archetype] : undefined;
     const exit = egress?.[1] ??
       (
       release.station === "combi" && (release.object === "side-dressing" || broadsidePan) &&
         this.walkMap.clear(worker.position, awayFromOvenHinge)
         ? awayFromOvenHinge
-        : this.retreatFromStation(worker, release.stance, release.yaw));
+        : this.retreatFromStation(worker, release.stance, release.yaw, passBody && dockedChassisFootprint(release.yaw, passBody)));
+    // Keep the released hand clear at the dock until there is room to move the whole chassis.
+    if (!exit && passBody) return true;
     if (exit) {
       release.exit = exit;
       if (worker.role === "cook") {

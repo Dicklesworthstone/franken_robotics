@@ -349,7 +349,7 @@ const soupJobs = [
     role: "prep",
     seconds: 14,
     cargo: "pasta-pan",
-    after: ["drain", "probe"],
+    after: ["drain"],
   },
   {
     id: "soup-pass",
@@ -886,8 +886,9 @@ export class KitchenMealService {
       case "probe":
         return this.soupDwellS >= 20 * 60 && this.soup.temperatureC >= (165 - 32) * 5 / 9;
       case "pasta-pass":
+        return this.pasta.temperatureC >= 60;
       case "soup-pass":
-        return Math.min(this.soup.temperatureC, this.pasta.temperatureC) >= 60;
+        return this.soup.temperatureC >= 60;
       case "serve":
         // An emptied pan cools while the chef finishes the other component and
         // returns the utensils. Only the food still being served needs hot holding.
@@ -916,33 +917,19 @@ export class KitchenMealService {
     } else if (this.menu === "soup-and-broccoli") {
       this.side.advance(dt, { ...cabinetHeat, passHeatW: seated(sidePan) ? shelf.limitW : 0 });
     }
-    this.pasta.advance(
-      dt,
-      seated(pastaPan)
-        ? "pass"
-        : !this.completed.has("water") || pastaPan.holder || pastaPan.at === "served" ||
-            [...this.assignments.values()].some((a) => a.id === "drain")
-        ? "off"
-        : this.completed.has("drain")
-        ? "hold"
-        : "boil",
-      shelf,
-    );
+    // Each center ring heats its kettle. The receiving hotels sit on the outer grate
+    // and the adjoining idle griddle until a carrier seats them on the heated pass.
+    const pastaOnRing = this.completed.has("water") && !this.completed.has("drain") &&
+      pastaPan.at === "pasta" && !pastaPan.holder &&
+      ![...this.assignments.values()].some((a) => a.id === "drain");
+    this.pasta.advance(dt, seated(pastaPan) ? "pass" : pastaOnRing ? "boil" : "off", shelf);
     if (this.drained) {
       this.pastaBasket.advance(dt, "off");
       (this.completed.has("drain") ? this.pastaKettle : this.pastaHotel).advance(dt, "off");
     }
-    this.soup.advance(
-      dt,
-      seated(soupPan)
-        ? "pass"
-        : soupPan.holder || soupPan.at === "pass" || soupPan.at === "served" || !this.completed.has("load-veg")
-        ? "off"
-        : this.completed.has("probe")
-        ? "hold"
-        : "simmer",
-      shelf,
-    );
+    const soupOnRing = this.completed.has("load-veg") && !this.completed.has("probe") &&
+      soupPan.at === "soup" && !soupPan.holder;
+    this.soup.advance(dt, seated(soupPan) ? "pass" : soupOnRing ? "simmer" : "off", shelf);
     if (this.ladled) {
       this.soupLadle.advance(dt, "off");
       (this.completed.has("probe") ? this.soupKettle : this.soupHotel).advance(dt, "off");
@@ -1073,9 +1060,9 @@ export class KitchenMealService {
       const free = capable.filter((w) =>
         w.available !== false && !this.assignments.has(w.id) && (!reserveCarrier || w.role !== "cook")
       );
-      // A cook who just prepared the food at this bench can pick up the full tray.
-      // Sending another worker down a crowded aisle for that handoff costs walking time.
-      const preparedHere = job.role === "prep" && job.cargo
+      // Keep ingredient handoffs at the prep bench local. For a trip to hot holding,
+      // let an available carrier free the cook to stay with the other kettles.
+      const preparedHere = job.role === "prep" && job.cargo && job.to !== "pass"
         ? this.history.filter((h) => job.after.includes(h.id) && this.spec(h.id).to === job.from)
         : [];
       const cost = (w: MealWorker) => {

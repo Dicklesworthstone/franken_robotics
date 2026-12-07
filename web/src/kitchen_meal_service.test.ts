@@ -743,6 +743,59 @@ test("moving between prepared and measured service preserves the original soup s
   expect(batch.soup.contentsKg).toBe(0);
 });
 
+test("a filled hotel cools on its unpowered receiving surface and its own temperature admits the carry to hot holding", () => {
+  for (const component of ["pasta", "soup"] as const) {
+    const b = new KitchenMealService(stations, measured, "human", "minestrone", "pass");
+    const other = component === "pasta" ? "soup" : "pasta";
+    b.lots["pasta-pan"].at = "pasta";
+    b.lots["soup-pan"].at = "soup";
+    b[component].temperatureC = 64;
+    b[other].temperatureC = 25;
+    for (let i = 0; i < 30; i++) b.advance(1, [], "measured");
+    for (const vessel of [b.pastaHotel, b.soupHotel]) {
+      expect(vessel.burner().gasJ).toBe(0);
+      expect(vessel.suppliedJ).toBe(0);
+    }
+    expect(b[component].temperatureC).toBeLessThan(64);
+    expect(b[component].temperatureC).toBeGreaterThan(60);
+    b.completed.delete(`${component}-pass`);
+    if (component === "pasta") b.completed.delete("probe");
+    const cook: MealWorker = { id: "cook", role: "cook", position: stations[component].approach, atDock: () => false };
+    const hotC = b[component].temperatureC;
+    b[component].temperatureC = 59;
+    b.advance(1, [cook], "measured");
+    expect(b.assignments.get(cook.id)).toBeUndefined();
+    b[component].temperatureC = hotC;
+    b.advance(1, [cook], "measured");
+    expect(b.assignments.get(cook.id)?.id).toBe(`${component}-pass`);
+    const hotel = b.lots[`${component}-pan`];
+    hotel.at = "pass";
+    hotel.holder = cook.id;
+    b.advance(1, [], "measured");
+    expect(b[component].passHeatJ).toBe(0);
+    hotel.holder = null;
+    b.advance(1, [], "measured");
+    expect(b[component].passHeatJ).toBeGreaterThan(0);
+    expect(b[component].burner().gasJ).toBe(0);
+  }
+});
+
+test("a nearby free carrier takes the drained hotel while the cook stays on the line", () => {
+  for (const available of [true, false]) {
+    const b = new KitchenMealService(stations, measured, "hybrid", "minestrone", "pass");
+    b.lots["pasta-pan"].at = "pasta";
+    b.completed.delete("pasta-pass");
+    b.completed.delete("probe");
+    b.history.push({ id: "drain", worker: "line", atS: 0 });
+    const [x, y] = stations.pasta.approach;
+    const cook: MealWorker = { id: "line", role: "cook", position: [x, y], atDock: () => false };
+    const carrier: MealWorker = { id: "optimus-01", archetype: "optimus", role: "humanoid",
+      tool: "pinch", position: [x + 1.2, y], available, atDock: () => false };
+    b.advance(1, [cook, carrier], "measured");
+    expect(b.assignments.get(available ? carrier.id : cook.id)?.id).toBe("pasta-pass");
+  }
+});
+
 test("a lifted hotel receives no stove power on the pass and chilled steel cannot hold up work on hot pasta", () => {
   const b = new KitchenMealService(stations, measured, "human", "minestrone", "pass");
   const worker: MealWorker = { id: "line", role: "cook", position: stations.pass.approach, atDock: () => true, handReady: () => true };

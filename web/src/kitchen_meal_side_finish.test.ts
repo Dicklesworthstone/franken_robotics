@@ -163,6 +163,29 @@ for (
       const leaf = moving.doors.find((h) => h.door.name === "fx_combi_rollin_1_cavity_door")!;
       expect(leaf.angle, JSON.stringify(contacts.last!.agents.get(leaf.door.name)?.contacts[0]))
         .toBeCloseTo(3 * Math.PI / 4, 3);
+      if (!rejection) {
+        for (let i = 0; i < 140 && leaf.angle > .000001; i++) {
+          contacts.resolve(cad, packet, packet, [], () => {}, p.physical(b), new Map(), 1 / 30, []);
+        }
+        expect(contacts.applianceHeat().steamOn).toBe(true);
+        expect(leaf.angle).toBeCloseTo(0, 5);
+        const bar = p.cargo.get("broccoli-stock")!.getObjectByName("handling-bar")!;
+        const tip = new Box3().setFromObject(bar, true).min.x;
+        const glass = new Raycaster(
+          new Vector3(tip, bar.getWorldPosition(new Vector3()).y + .040, -stations.combi.work[1]),
+          new Vector3(-1, 0, 0),
+          0,
+          .08,
+        ).intersectObject(leaf.door, true)[0];
+        expect(glass?.object.name).toContain("cavity_door");
+        expect(glass!.distance).toBeGreaterThan(.020);
+        for (let i = 0; i < 70; i++) {
+          contacts.resolve(cad, packet, packet, [], () => {}, p.physical(b), new Map(), 1 / 30, [
+            "combi_door",
+          ]);
+        }
+        expect(contacts.applianceHeat().steamOn).toBe(false);
+      }
       const stock = p.cargo.get("broccoli-stock")!, start = stock.getWorldPosition(new Vector3());
       const initial = b.side.drainableKg, dt = 1 / 30, yaw = stations.combi.yaw;
       if (rejection === "shelf") {

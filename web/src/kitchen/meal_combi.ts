@@ -130,7 +130,10 @@ export function combiDeliveryRoute(
 }
 
 // Relative to FrankenSim's pan_seat_mid_rail. X points toward the oven back, Z toward the control bank.
-export const steamPanSeat = { along: 0, across: -0.183, raise: 0.004 };
+const troughSeat = { along: 0, across: -0.183, raise: 0.004 };
+// Slide the 305 mm pan 25 mm beyond the trough centre. Its fixed front handling bar
+// then clears the inner face of the original closed glass by more than 20 mm.
+export const steamPanSeat = { ...troughSeat, across: troughSeat.across + .025 };
 export const dressingSeat = { along: 0.366, across: -0.218, raise: 0.238 };
 /** Heights of the accepted cook pinch while carrying the pan under the control bank or
  * the caddy above its landing shelf. Include the two rigid bail heights in both measurements. */
@@ -138,14 +141,20 @@ export function combiTransitPinchM(cargo: "broccoli-stock" | "side-dressing", do
   return dock.work[2] +
     (cargo === "broccoli-stock" ? steamPanSeat.raise + .148 + .085 : dressingSeat.raise + .158 + .040);
 }
-export function combiSeat(node: Object3D, dock: MealDock, dressing: boolean) {
-  const s = dressing ? dressingSeat : steamPanSeat, c = Math.cos(dock.yaw), n = Math.sin(dock.yaw);
+function seat(node: Object3D, dock: MealDock, s: typeof troughSeat) {
+  const c = Math.cos(dock.yaw), n = Math.sin(dock.yaw);
   node.position.set(
     dock.work[0] + c * s.across + n * s.along,
     dock.work[2] + s.raise,
     -dock.work[1] - n * s.across + c * s.along,
   );
   node.rotation.set(0, dock.yaw, 0);
+}
+export function combiSeat(node: Object3D, dock: MealDock, dressing: boolean) {
+  seat(node, dock, dressing ? dressingSeat : steamPanSeat);
+}
+export function combiTroughSeat(node: Object3D, dock: MealDock) {
+  seat(node, dock, troughSeat);
 }
 
 /** Fit the donor's closed preview housing with the finite oven cavity behind its original door.
@@ -229,7 +238,7 @@ export function fitBroccoliCombi(model: Object3D) {
   }
   plate("combi insulated back wall", left, fascia, 0.04, top, -back, -back + 0.048);
   plate("combi insulated crown", left, fascia, top - 0.043, top, -back + 0.048, -front - .008);
-  const z = -(0.42 + steamPanSeat.across);
+  const z = -(0.42 + troughSeat.across);
   // A removable perforated steam pan rests on two strips above the sloping condensate receiver.
   for (const side of [-1, 1]) {
     const x = centre + side * 0.203;

@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test";
-import { Box3, Object3D, Raycaster, Vector3 } from "three";
+import { Box3, type Group, Object3D, Raycaster, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { fitBroccoliCombi } from "./kitchen/meal_combi";
-import { visibleSolids } from "./kitchen/meal_contacts";
+import { KitchenCadFleet } from "./kitchen/body_mesh";
+import { CommissaryFleetController, manifestFromKitchenFiles } from "./kitchen/lie_fleet";
+import { type MovingFixtures, ServiceContacts, visibleSolids } from "./kitchen/meal_contacts";
 import { mealStations } from "./kitchen/meal_service";
 import { fitSideCookBail } from "./kitchen/meal_side_finish";
 import { broccoliCargoMesh } from "./kitchen/meal_side_props";
@@ -11,6 +13,9 @@ import { planarPose, type RigidPose, SpatialContactWorld } from "./kitchen/spati
 
 const source = new URL("../static/kitchen/assets/", import.meta.url);
 const doc = await Bun.file(new URL("commissary_catering_3200.scene3d.v1.json", source)).json();
+const meta = await Bun.file(new URL("commissary_catering_3200.site_metadata.json", source)).json();
+const { createKitchenMovers }: { createKitchenMovers: (room: Group, spec: unknown) => MovingFixtures } =
+  await import(new URL("../kitchen_scene.mjs", source).href);
 const dock = mealStations(doc.fixtures).warmer;
 
 test("the original holding cabinet closes over a full hotel pan on attached slides behind its original handle", async () => {
@@ -55,7 +60,19 @@ test("the original holding cabinet closes over a full hotel pan on attached slid
   const blocked = sweep(apron, transit);
   expect(blocked.fraction).toBeLessThan(.8);
   expect(blocked.contacts[0]?.b.node).toContain("cabinet_door");
-  door.rotation.y -= 3.054326191;
+  const movers = createKitchenMovers(room, doc);
+  const contacts = new ServiceContacts(room, movers, undefined, doc.fixtures);
+  const fleet = new CommissaryFleetController(manifestFromKitchenFiles(meta, doc), "service");
+  fleet.startServiceShift("human");
+  const packet = fleet.snapshot(), empty = new KitchenCadFleet();
+  for (let i = 0; i < 100; i++) {
+    contacts.resolve(empty, packet, packet, [], () => {}, [], new Map(), 1 / 30, ["warmer_door"]);
+  }
+  const leaf = movers.doors.find((h) => h.door === door)!;
+  // The installed neighboring warmer's latch stops the original 175° door at about 162°.
+  expect(leaf.angle).toBeGreaterThan(2.8);
+  expect(leaf.angle).toBeLessThan(2.85);
+  expect(contacts.last?.agents.get(door.name)?.contacts[0]?.b.fixture).toBe("fx_holding_cab_2");
   room.updateMatrixWorld(true);
   expect(ray(outside, inward, 1.4)?.object.name).toBe("holding cabinet insulated back");
   expect(sweep(apron, transit).fraction).toBe(1);

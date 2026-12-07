@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { Group, Scene, Vector3 } from "three";
+import { Box3, Group, Scene, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import * as thermal from "../static/kitchen/thermal/fs_kitchen_engine.js";
 import { initKitchenWasm } from "./kitchen/badas_edge";
@@ -7,7 +7,7 @@ import { KitchenCadFleet } from "./kitchen/body_mesh";
 import { parseStaffManifest } from "./kitchen/kitchen_staff";
 import { CommissaryFleetController, manifestFromKitchenFiles } from "./kitchen/lie_fleet";
 import { type MovingFixtures, ServiceContacts } from "./kitchen/meal_contacts";
-import { combiDeliveryRoute, combiPanApron, combiPanEntry } from "./kitchen/meal_combi";
+import { combiDeliveryRoute, combiDepartureRoute, combiPanApron, combiPanEntry } from "./kitchen/meal_combi";
 import { KitchenWalkMap } from "./kitchen/meal_navigation";
 import { MealProps } from "./kitchen/meal_props";
 import { KitchenMealService, mealStations } from "./kitchen/meal_service";
@@ -69,10 +69,17 @@ test("the loaded turn fits outside the speed racks and the straight section appr
   expect(goal[1] - apron[1]).toBeCloseTo(.34, 6);
   expect(entry[1]).toBeCloseTo(goal[1], 6);
   expect(goal[0] - entry[0]).toBeCloseTo(.39, 6);
+  const home: [number, number] = [3.88, 13.05];
+  const depart = combiDepartureRoute(walls, [13.60, 10.45], home, (a, b) => walk.route(a, b))!;
+  const clear = depart.find((p) => p[1] < boxes("combi-rollin-1").min_m[1])!;
+  expect(clear[0] - boxes("holding-cab-1").max_m[0]).toBeGreaterThan(.34);
+  expect(new Box3().setFromObject(door.door, true).min.x - clear[0]).toBeGreaterThan(.35);
+  expect(depart.at(-1)).toEqual(home);
+  expect(combiDepartureRoute(walls, home, [10, 8], (a, b) => walk.route(a, b))).toBeNull();
 });
 
 test(
-  "the cooks lift both cold stores from their walk-ins and carry the citrus to the sink",
+  "the cooks take both cold loads, seat the broccoli behind the sealing oven door and wash the citrus",
   async () => {
     expect(await initKitchenWasm()).toBeTruthy();
     const b = new KitchenMealService(stations, lab, "human", "soup-and-broccoli", "storage");
@@ -113,13 +120,16 @@ test(
     };
     const dt = 1 / 30;
     let packet = controller.snapshot(), held = 0, furthest = 0, open = false, owner = "";
-    let frozenHeld = 0, frozenOpen = false;
+    let frozenHeld = 0, frozenOpen = false, ovenAisle = false, panCarryM = 0, sealedWithStock = false;
     const freezerPan = props.cargo.get("broccoli-stock")!;
-    for (let t = 0; t < 180 / dt && !(frozenHeld > 10 && b.completed.has("lemon-wash")); t++) {
+    const panSource = freezerPan.getWorldPosition(new Vector3()), panPosition = new Vector3();
+    for (let t = 0; t < 180 / dt && !(sealedWithStock && b.completed.has("lemon-wash")); t++) {
       cell.beforeStep(dt, packet);
       packet = controller.step(dt, idle);
       cell.afterStep(packet);
       if (t % 30 === 0) cell.advanceCooking();
+      sealedWithStock ||= b.completed.has("broccoli-stock") && contacts.applianceHeat().steamOn &&
+        b.side.steamHeatJ > 0;
       const holder = b.lots["side-lemons"].holder;
       if (holder) {
         if (held === 0) {
@@ -143,6 +153,9 @@ test(
         }
         frozenHeld++;
         frozenOpen ||= contacts.canCollect("freezer", freezerPan);
+        freezerPan.getWorldPosition(panPosition);
+        panCarryM = Math.max(panCarryM, panPosition.distanceTo(panSource));
+        ovenAisle ||= panPosition.x > 13.40 && -panPosition.z > 9.20;
       }
     }
     const last = cell.snapshot()!;
@@ -155,6 +168,9 @@ test(
       furthest,
       frozenHeld,
       frozenOpen,
+      ovenAisle,
+      panCarryM,
+      sealedWithStock,
       side: b.side.stage,
     });
     expect(held, diagnostic).toBeGreaterThan(10);
@@ -165,6 +181,9 @@ test(
     expect(b.side.rindKg).toBeGreaterThan(0);
     expect(frozenHeld, diagnostic).toBeGreaterThan(10);
     expect(frozenOpen, diagnostic).toBe(true);
+    expect(panCarryM, diagnostic).toBeGreaterThan(8.5);
+    expect(ovenAisle, diagnostic).toBe(true);
+    expect(sealedWithStock, diagnostic).toBe(true);
   },
   120_000,
 );

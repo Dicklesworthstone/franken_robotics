@@ -12,7 +12,7 @@ import {
   Vector3,
 } from "three";
 import type { StaffFrame, StaffMotionProposal } from "./kitchen_staff";
-import { combiSeat } from "./meal_combi";
+import { combiTroughSeat } from "./meal_combi";
 import type { KitchenMealService, MealAssignment, MealDock } from "./meal_service";
 import { type BroccoliFinishMass, lemonBroccoliRecipe as recipe } from "./meal_side";
 import {
@@ -191,7 +191,7 @@ export class BroccoliFinish {
     const servingShapes = servingPan.userData.contactShapes as SolidShape[], previous = servingShapes.length;
     fitSideCookBail(servingPan, "pan");
     (servingPan.userData.panShell as SolidShape[]).push(...servingShapes.slice(previous));
-    combiSeat(this.basin, dock, false);
+    combiTroughSeat(this.basin, dock);
     this.level = this.basin.quaternion.clone();
     const metal = pan.getObjectByName("hotel-pan");
     if (!(metal instanceof Mesh) || !metal.geometry.userData.perforations?.length) {

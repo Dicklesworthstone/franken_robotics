@@ -2158,7 +2158,8 @@ export class MealWorkcell {
         ? Boolean(dressed)
         : a.id === "soup-pass" && a.phase === "collect"
         ? f.phase === "working" && this.props.hotPan.atGrip(f)
-        : this.props.tools.observe(this.batch, a, f, Boolean(this.contacts.bladeTouch(f.staff_id))) ??
+        : this.props.tools.observe(this.batch, a, f, Boolean(this.contacts.bladeTouch(f.staff_id)),
+          () => supported("soup-pan", f.staff_id, this.stations.pass.fixture)) ??
           this.props.stirring.observe(this.batch, a, f);
       this.ready.set(
         f.staff_id,

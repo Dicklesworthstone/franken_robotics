@@ -65,6 +65,8 @@ test(
     const carried = new Set<string>(), poured = new Set<string>();
     let ladledFlorets = 0, previousServingWork = 0, largestServingWorkLoss = 0;
     let lastSoupKg = 0;
+    let holdingHotel = false;
+    let emptyHotelSeat: { position: Vector3; rotation: Quaternion } | undefined;
     const airbornePasta = new Set<number>();
     // All three stocked vessels are solid before either cook starts. Measure their
     // complete fitted steel envelopes in the original serving-counter arrangement.
@@ -112,6 +114,24 @@ test(
       const rim = ladle.mesh.getObjectByName("pour_target")!;
       const filling = props.tools.portion();
       const pan = props.tools.pan;
+      if (holdingHotel && !pan?.held) {
+        const hotel = props.cargo.get("soup-pan")!;
+        const steel = hotel.getObjectByName("asset_nsf_hotel_pan_half_4in") as Mesh;
+        const vertices = steel.geometry.getAttribute("position");
+        steel.geometry.computeBoundingBox();
+        const bottom = steel.geometry.boundingBox!.min.y;
+        const heights = new Set<number>();
+        for (let i = 0; i < vertices.count; i++) {
+          if (vertices.getY(i) === bottom) {
+            heights.add(steel.localToWorld(new Vector3().fromBufferAttribute(vertices, i)).y);
+          }
+        }
+        expect(heights.size).toBeGreaterThan(0);
+        for (const y of heights) expect(Math.abs(y - stations.pass.work[2])).toBeLessThan(0.002);
+        expect(contacts.supportsPlacement("soup-pan", "chef-prep", stations.pass.fixture)).toBe(true);
+        emptyHotelSeat = { position: hotel.getWorldPosition(new Vector3()), rotation: hotel.getWorldQuaternion(new Quaternion()) };
+      }
+      holdingHotel = Boolean(pan?.held);
       const pasta = batch.pastaAtPass;
       if (pasta && pasta.airborneKg > 0) airbornePasta.add(pasta.ordinal);
       if (pan?.held && batch.portionsServed("soup") < 25) {
@@ -211,6 +231,10 @@ test(
     expect(actual.contactStats!.staticSolids).toBeGreaterThan(1000);
     expect(batch.finished, JSON.stringify(actual.assignments)).toBe(true);
     expect(batch.history.map((h) => h.id)).toEqual(["serve", "broccoli-serve"]);
+    expect(emptyHotelSeat).toBeDefined();
+    const parkedHotel = props.cargo.get("soup-pan")!;
+    expect(parkedHotel.getWorldPosition(new Vector3()).distanceTo(emptyHotelSeat!.position)).toBeLessThan(1e-8);
+    expect(parkedHotel.getWorldQuaternion(new Quaternion()).angleTo(emptyHotelSeat!.rotation)).toBeLessThan(1e-6);
     expect(carried.size).toBe(25 * components.length);
     expect(poured.size).toBe(25 * components.length);
     expect(ladledFlorets).toBe(105);

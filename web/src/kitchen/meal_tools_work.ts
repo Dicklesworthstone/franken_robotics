@@ -169,7 +169,7 @@ export class MealToolsWork {
     return {key,target,stancePoint:stancePoint.clone(),held:isHeld(h.step),gesture,toolId:s.id,preserveGripDuringWalk};
   }
 
-  observe(b:KitchenMealService,a:MealAssignment,f:StaffFrame,bladeTouch?:boolean):boolean|null {
+  observe(b:KitchenMealService,a:MealAssignment,f:StaffFrame,bladeTouch?:boolean,onPassSteel?:()=>boolean):boolean|null {
     const s=this.state(b,a);if(!s)return null;
     const h=s.hold,hand=pinch(f),park=toThree(s.park);
     if(f.staff_id!==h.worker)return false;
@@ -194,7 +194,7 @@ export class MealToolsWork {
     if(h.step==="pan"&&this.pan){
       const ordinal=b.portionsServed("soup"), pass=b.soupAtPass;
       const family=Math.min(b.familySoup.length-1,Math.floor(ordinal/5));
-      this.pan.update(f,ordinal,pass.airborneKg,b.soup.contentsKg,Math.max(0,5*pass.kgPerGuest-b.familySoup[family]!.contentsKg));
+      this.pan.update(f,ordinal,pass.airborneKg,b.soup.contentsKg,Math.max(0,5*pass.kgPerGuest-b.familySoup[family]!.contentsKg),onPassSteel);
       b.soupHeldAtPass=this.pan.held;
       if(this.pan.done){this.pan=undefined;h.finishSoup=false;h.component="pasta";h.ordinal=b.portionsServed("pasta");h.step=h.ordinal<25?"pickup":"done";}
       return h.step==="done";
@@ -210,7 +210,7 @@ export class MealToolsWork {
       if(clearOfTool){
         if(h.finishSoup){
           const {source,bowls,obstructions}=this.geometry.soupServing(h.ordinal);
-          this.pan=new ServingPanAction(source,bowls,h.worker,obstructions);h.step="pan";
+          this.pan=new ServingPanAction(source,bowls,h.worker,b.stations.pass.work[2],obstructions);h.step="pan";
         }else h.step="done";
       }
       return h.step==="done";

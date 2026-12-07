@@ -391,7 +391,11 @@ export class MealProps {
   reset(){this.deposited.clear();this.held.clear();this.tools.reset();this.vegetablePour.reset();this.pastaPour.reset();this.pastaDrain.reset();this.soupAdditions.reset();this.stirring.reset();this.soupTransfer.reset();this.broccoliFinish.reset();}
   /** Accepted pan transforms are also the transforms drawn in both the main view and the optical stream. */
   accept(id:string,pose:RigidPose) {
-    if(this.tools.accept(id,pose)||this.soupTransfer.accept(id,pose)||this.stirring.accept(id,pose)||this.pastaPour.accept(id,pose)||this.pastaDrain.accept(id,pose)||this.soupAdditions.accept(id,pose)||this.broccoliFinish.accept(id,pose))return;
+    if(this.tools.accept(id,pose)){
+      if(id==="soup-pan")this.held.set(id,pose);
+      return;
+    }
+    if(this.soupTransfer.accept(id,pose)||this.stirring.accept(id,pose)||this.pastaPour.accept(id,pose)||this.pastaDrain.accept(id,pose)||this.soupAdditions.accept(id,pose)||this.broccoliFinish.accept(id,pose))return;
     this.held.set(id,pose);
     const obj=this.cargo.get(id as CargoId);
     if(obj)this.applyPose(obj,pose);

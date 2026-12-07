@@ -149,6 +149,8 @@ type PanPose = { origin: Vector3; q: Quaternion };
 export class ServingPanAction {
   private readonly carry: HotPanCarry;
   private readonly original: PanPose;
+  private readonly seat: PanPose;
+  private readonly supportHeightM: number;
   private readonly axis: Vector3;
   private readonly corner: Vector3;
   private readonly flow: ServingPan;
@@ -167,7 +169,7 @@ export class ServingPanAction {
   private lastMeter = -Infinity;
 
   constructor(readonly source: Object3D, private readonly bowls: readonly Object3D[], readonly worker: string,
-    obstructions: readonly Object3D[] = []) {
+    supportHeightM: number, obstructions: readonly Object3D[] = []) {
     this.original = this.pose();
     this.carry = new HotPanCarry(source, "serve");
     const g = this.carry.grips();
@@ -190,6 +192,14 @@ export class ServingPanAction {
     });
     const floor = Math.min(...this.solidCorners.map(p => p.y));
     this.baseCorners = this.solidCorners.filter(p => p.y <= floor + 0.001);
+    // The full hotel can arrive resting on one low edge. The bench supports the
+    // empty base level, with the same heading and lateral position as on arrival.
+    const resting = new Quaternion().setFromUnitVectors(up.clone().applyQuaternion(this.original.q), up)
+      .multiply(this.original.q);
+    this.supportHeightM = supportHeightM - floor;
+    // Aim inside the 2 mm support band. A goal exactly on the nominal plane
+    // tries to lower the first corner further after the steel has arrested it.
+    this.seat = { q: resting, origin: this.original.origin.clone().setY(this.supportHeightM + 0.001) };
     this.corner = mouth.lip.clone().add(new Vector3(Math.sign(local.x) * (mouth.hx + 0.018), 0, Math.sign(local.z) * (mouth.hz + 0.018)));
   }
   private pose(): PanPose {
@@ -197,8 +207,8 @@ export class ServingPanAction {
   }
   get held() { return this.phase !== "grip" && this.phase !== "clear" && this.phase !== "withdraw" && !this.done; }
   get done() { return this.phase === "done"; }
-  private lifted(): PanPose {
-    return { origin: this.original.origin.clone().addScaledVector(up, 0.17), q: this.original.q.clone() };
+  private lifted(from: PanPose): PanPose {
+    return { origin: from.origin.clone().addScaledVector(up, 0.17), q: from.q.clone() };
   }
   private atBowl(angle: number): PanPose {
     const q = new Quaternion().setFromAxisAngle(this.axis, angle).multiply(this.original.q);
@@ -253,10 +263,11 @@ export class ServingPanAction {
     return hi;
   }
   private goal(): PanPose {
-    if (this.phase === "raise" || this.phase === "return") return this.lifted();
+    if (this.phase === "raise") return this.lifted(this.original);
+    if (this.phase === "return") return this.lifted(this.seat);
     if (this.phase === "over-bowl" || this.phase === "level") return this.atBowl(0);
     if (this.phase === "pour") return this.atBowl(this.pourAngle);
-    return this.original;
+    return this.phase === "grip" ? this.original : this.seat;
   }
   private switchTo(next: FinishPhase) { this.phase = next; this.waypoint = undefined; this.revision++; }
   private reached(a: PanPose, b: PanPose) {
@@ -274,7 +285,7 @@ export class ServingPanAction {
   private handTargets() {
     const point = this.target(), g = this.carry.gripsAt(point.origin, point.q);
     if (this.phase === "clear" || this.phase === "withdraw" || this.done) {
-      const back = this.phase === "clear" ? 0 : -0.19;
+      const back = this.phase === "clear" ? 0 : -0.28;
       const offset = new Vector3(back, 0.145, 0).applyQuaternion(this.original.q);
       g.right.add(offset); g.left.add(offset);
     }
@@ -318,7 +329,7 @@ export class ServingPanAction {
       stancePoint, gesture: "touch" as const,
       preserveGripDuringWalk: this.held || this.phase === "clear" || this.phase === "withdraw" };
   }
-  update(f: StaffFrame, ordinal: number, airborne: number, stockKg: number, familyNeedKg: number) {
+  update(f: StaffFrame, ordinal: number, airborne: number, stockKg: number, familyNeedKg: number, onSteel?: () => boolean) {
     if (this.done || f.staff_id !== this.worker || f.phase !== "working") return;
     this.stockKg = stockKg;
     const here = this.pose();
@@ -343,18 +354,18 @@ export class ServingPanAction {
         this.waypoint = undefined; this.revision++;
       }
     }
-    if (this.phase === "seat" && here.origin.distanceTo(this.original.origin) < 0.007 &&
+    if (this.phase === "seat" && here.origin.distanceTo(this.seat.origin) < 0.007 &&
       this.baseCorners.every(p => {
         const actualY = p.clone().applyQuaternion(here.q).y + here.origin.y;
-        const seatedY = p.clone().applyQuaternion(this.original.q).y + this.original.origin.y;
+        const seatedY = p.clone().applyQuaternion(this.seat.q).y + this.supportHeightM;
         return Math.abs(actualY - seatedY) < 0.002;
-      })) { this.switchTo("clear"); return; }
+      }) && onSteel?.()) { this.switchTo("clear"); return; }
     if (!this.waypoint || !this.reached(here, this.waypoint)) return;
     if (this.phase === "seat") {
       // A wrist can reach the last intermediate waypoint while the base still
       // hovers 10 mm over the steel. Keep lowering toward the actual seat.
-      if (this.waypoint.origin.distanceToSquared(this.original.origin) > 1e-12 ||
-        this.waypoint.q.angleTo(this.original.q) > 1e-6) {
+      if (this.waypoint.origin.distanceToSquared(this.seat.origin) > 1e-12 ||
+        this.waypoint.q.angleTo(this.seat.q) > 1e-6) {
         this.waypoint = undefined; this.revision++;
       }
       return;
@@ -369,7 +380,15 @@ export class ServingPanAction {
     else if (this.phase === "level" && airborne < 1e-8) {
       if (this.returning) this.switchTo("return");
       else { this.dish = Math.floor(ordinal / 5); this.switchTo("over-bowl"); }
-    } else if (this.phase === "return") this.switchTo("seat");
+    } else if (this.phase === "return") {
+      // Level the steel while both flanges are still above the table. If the
+      // first corner touches on a slope the next downward stroke wedges it.
+      const heights = this.baseCorners.map(p => p.clone().applyQuaternion(here.q).y);
+      if (Math.max(...heights) - Math.min(...heights) < 0.0005) this.switchTo("seat");
+      else if (this.waypoint.q.angleTo(this.seat.q) > 1e-6) {
+        this.waypoint = undefined; this.revision++;
+      }
+    }
   }
   physical(proposals: readonly StaffMotionProposal[]) {
     const actor = this.held && proposals.find(p => p.staff_id === this.worker);

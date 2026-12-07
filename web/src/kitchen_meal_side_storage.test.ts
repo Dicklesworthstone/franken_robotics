@@ -378,6 +378,15 @@ test("a cook rounds the fitted pass to the ladle and an idle cook clears the ser
   expect(bay[0]).toBeCloseTo((board.min_m[0] + board.max_m[0]) / 2, 6);
   expect(bay[1]).toBeCloseTo(route[2]![1], 6);
   expect(aisles.waitingBay(bay)).toBeUndefined();
+  // The actual P95 cook's free left hand reaches the southwest steel corner if
+  // the body turns for the range immediately after parking the service ladle.
+  const rackingStance: [number, number] = [4.31647, 13.42966];
+  const back = aisles.backFromRack(rackingStance)!;
+  expect(back[0]).toBe(rackingStance[0]);
+  expect(back[1]).toBeCloseTo(bay[1], 6);
+  expect(fullStride.clear(rackingStance, rackingStance)).toBe(false);
+  expect(fullStride.clear(back, back)).toBe(true);
+  expect(aisles.backFromRack(back)).toBeUndefined();
 });
 
 test("from raw storage the arm-dog and Optimus supply the combi and the cook serves the same hot GN into five family bowls", async () => {

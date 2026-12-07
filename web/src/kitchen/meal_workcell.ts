@@ -811,13 +811,14 @@ export class MealWorkcell {
     }
     if (!this.palm(worker.id, this.at)) return true;
     if (!release.target) {
+      const fromRack = release.object === "service-ladle" ? this.passAisles?.backFromRack(release.stance) : undefined;
       if (
         worker.role === "cook" &&
-        (release.job === "drain" || release.job === "probe")
+        (release.job === "drain" || release.job === "probe" || fromRack)
       ) {
-        // The vessels stay on their supports. Hold the accepted wrists above the
-        // rim and back away before starting a gait that swings the arms down.
-        const exit: FloorPoint = [
+        // Leave the tool on its support. Back away without lowering the working
+        // wrist beside the rim or swinging the free hand through the table.
+        const exit: FloorPoint = fromRack ?? [
           release.stance[0] - 0.38 * Math.cos(release.yaw),
           release.stance[1] - 0.38 * Math.sin(release.yaw),
         ];
@@ -2182,6 +2183,8 @@ export class MealWorkcell {
           ? "stockpot-soup"
           : a.id === "knife"
           ? "prep-knife"
+          : (a.id === "serve" || a.id === "broccoli-serve") && this.passAisles?.backFromRack([f.root.x, f.root.y])
+          ? "service-ladle"
           : a.id === "pasta-in" || a.id === "broth" || a.id === "beans-in"
           ? this.props.stirring.plan(this.batch, a)?.toolId
           : a.id === "wash"
@@ -2192,7 +2195,7 @@ export class MealWorkcell {
             job: a.id,
             station: a.station,
             object: item,
-            unheld: a.id === "probe",
+            unheld: a.id === "probe" || item === "service-ladle",
             stance: [f.root.x, f.root.y],
             yaw: f.root.yaw,
           });

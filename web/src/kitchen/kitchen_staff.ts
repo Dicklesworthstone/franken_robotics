@@ -807,13 +807,15 @@ export interface StaffDispatch {
   activity: StaffActivity;
   /** prep: the point the hands work at, e.g. on a counter (default: 0.45 m ahead at elbow height − 0.10 m). */
   work_point?: {x: number; y: number; z: number};
+  /** Optional second handle for a prep touch. The authored left palm grip and right pinch follow separate targets. */
+  left_work_point?: {x: number; y: number; z: number};
   /** prep: what the hands do at the work point (default `chop`); see `StaffGesture`. */
   gesture?: StaffGesture;
   /**
    * carry: the vessel; size_m = [handle-to-handle width, depth, height]. Held at both handles, or with
    * `carry_hand: 'right'` by its near edge in the right pinch.
    */
-  load?: {id: string; mass_kg: number; size_m: Vec3};
+  load?: {id: string; mass_kg: number; size_m: Vec3; center_m?: Vec3};
   /**
    * carry: `both` (default) holds `load` at both handles at elbow height. `right` carries one-handed: the right pinch
    * (`pinch_grip_R`) held still at chest height in front of the right chest (`STAFF_CHEST_CARRY_SHARE`; p50 1.247 m)
@@ -842,6 +844,9 @@ export interface StaffDispatch {
    * `walk_facing_rad`, for another activity, or for someone not yet on the floor.
    */
   keep_grip?: boolean;
+  /** For a loaded prep transfer, preserve the last accepted grip coordinates on the walk
+   * and engage the new work point when the cook reaches the station. */
+  preserve_work_grip?: boolean;
   max_walk_speed_m_s?: number;
   /**
    * Hold this facing (kitchen yaw [rad]) while walking the via points and goal, instead of turning to the direction
@@ -1093,7 +1098,8 @@ function activityTargets(d: StaffDispatch, rig: StaffRig, st: SimState, plan: Pl
     ? ([waypoint.x, waypoint.y, p.eye - 0.15] as Vec3)
     : cookLocalToWorld(root, [0, 1.25, p.eye - 0.1]);
   const none = {wrist: {L: 0, R: 0}, guard: false, gesture: null, carry: null, carriedMass: 0, carryAhead: BOTH_CARRY_AHEAD_M};
-  if (d.activity === 'carry' && d.keep_grip && st.kept) {
+  const keepWorkingGrip = d.activity === 'prep' && d.preserve_work_grip && (!plan.arrived || !plan.aligned);
+  if ((d.activity === 'carry' && d.keep_grip || keepWorkingGrip) && st.kept) {
     // The hands stay as accepted when this was dispatched, riding with the body; the load hangs from them.
     const k = st.kept;
     const left = cookLocalToWorld(root, k.L.at);
@@ -1110,7 +1116,8 @@ function activityTargets(d: StaffDispatch, rig: StaffRig, st: SimState, plan: Pl
       gaze: ahead,
       carry: {load: d.load ?? null, hand},
       carriedMass: d.load?.mass_kg ?? 0,
-      carryAhead: hand === 'right' ? k.R.at[1] + 0.5 * depth : 0.5 * (k.L.at[1] + k.R.at[1]),
+      carryAhead: d.load?.center_m ? worldToCookLocal(root, d.load.center_m)[1] :
+        hand === 'right' ? k.R.at[1] + 0.5 * depth : 0.5 * (k.L.at[1] + k.R.at[1]),
     };
   }
   if (d.activity === 'carry' && d.carry_hand === 'right') {
@@ -1153,8 +1160,12 @@ function activityTargets(d: StaffDispatch, rig: StaffRig, st: SimState, plan: Pl
     const time = st.time;
     const task = {...none, gaze: w, gesture};
     if (gesture === 'touch') {
-      // A grasp or press: the pinch socket rests on the work point and stays there.
-      return {...task, left: null, right: w, sockets: {L: 'grip_L', R: 'pinch_grip_R'}, reach: {L: null, R: w}};
+      const l = d.left_work_point;
+      const left: Vec3 | null = l ? [l.x, l.y, l.z] : null;
+      const midpoint = left ? scale(add(left, w), 0.5) : null;
+      return {...task, left, right: w, sockets: {L: 'grip_L', R: 'pinch_grip_R'}, reach: {L: left, R: w},
+        carriedMass: midpoint ? d.load?.mass_kg ?? 0 : 0,
+        carryAhead: midpoint ? Math.max(0, worldToCookLocal(root, d.load?.center_m ?? midpoint)[1]) : BOTH_CARRY_AHEAD_M};
     }
     if (gesture === 'stir') {
       const phi = 2 * Math.PI * STIR_HZ * time;
@@ -1267,7 +1278,7 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
   const arm = {L: armGeometry('L', t.sockets.L, sm.wrist.L), R: armGeometry('R', t.sockets.R, sm.wrist.R)};
   // Switching between a free hang and a task grip, to another gesture or to another socket, the controlled socket
   // moves along a smoothstep from where it was, starting and ending at the gesture's own pace.
-  const mode = t.gesture ?? (t.carry ? (d.keep_grip && st.kept ? 'carry-kept' : `carry-${t.carry.hand}`) : 'free');
+  const mode = t.gesture ?? (t.carry ? ((d.keep_grip || d.preserve_work_grip) && st.kept ? 'carry-kept' : `carry-${t.carry.hand}`) : 'free');
   const modeChanged = sm.handMode !== mode;
   sm.handMode = mode;
   const handOver = (side: 'L' | 'R', task: Vec3 | null, free: Vec3, tucked = false): Vec3 => {
@@ -1946,6 +1957,14 @@ export class KitchenStaffCrew {
       throw new Error(`staff dispatch: a one-handed carry holds less than ${HEAVY_DUAL_HAND_THRESHOLD_KG} kg, not ${cmd.load.mass_kg} kg`);
     }
     const existing = this.members.get(cmd.staff_id);
+    if (cmd.left_work_point && (cmd.activity !== 'prep' || cmd.gesture !== 'touch' ||
+      ![cmd.left_work_point.x, cmd.left_work_point.y, cmd.left_work_point.z].every(Number.isFinite))) {
+      throw new Error('staff dispatch: a second handle needs a finite prep touch target');
+    }
+    if (cmd.load?.center_m && !cmd.load.center_m.every(Number.isFinite)) throw new Error('staff dispatch: invalid load center');
+    if (cmd.preserve_work_grip && (cmd.activity !== 'prep' || !existing || cmd.keep_grip)) {
+      throw new Error('staff dispatch: preserving a working grip requires an existing prep transfer');
+    }
     if (cmd.keep_grip !== undefined && typeof cmd.keep_grip !== 'boolean') throw new Error(`staff dispatch: keep_grip ${String(cmd.keep_grip)}`);
     if (cmd.keep_grip) {
       if (cmd.activity !== 'carry' || cmd.walk_facing_rad === undefined) {
@@ -1970,8 +1989,8 @@ export class KitchenStaffCrew {
       if (cmd.seq <= existing.dispatch.seq) return false;
       existing.pending = null; // proposed under the previous command
       // keep_grip: the hands as accepted on the last committed frame (kept as they were across re-sent dispatches).
-      if (!cmd.keep_grip) existing.state.kept = null;
-      else if (!existing.dispatch.keep_grip || !existing.state.kept) {
+      if (!cmd.keep_grip && !cmd.preserve_work_grip) existing.state.kept = null;
+      else if (cmd.preserve_work_grip || !existing.dispatch.keep_grip || !existing.state.kept) {
         const sm = existing.state.smooth;
         const root = existing.state.root;
         const at = (socket: StaffSocket) => worldToCookLocal(root, existing.solved.sockets[socket]);

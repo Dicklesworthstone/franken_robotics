@@ -1,8 +1,7 @@
 /**
- * Three.js view of the FrankenSim kitchen staff: the exact chef GLBs from
- * `frankensim/assets/kitchens/staff` (checked byte for byte against `staff_rig_manifest.json`), skinned and posed
- * every frame from `KitchenStaffCrew` frames. The GLBs carry no animation clips and none are made here: every bone
- * transform comes from the solved skeleton, and the mesh is the GLB's own skin on those bones.
+ * FrankenSim's detailed kitchen-web cooks drawn from `KitchenStaffCrew`'s accepted poses. The source rig
+ * and its collision capsules are described by `staff_rig_manifest.json`. The detailed skin is fitted to
+ * those joints once per cohort. The original manifest GLBs remain readable for offline rig checks.
  *
  * Frames. The crew works in the kitchen frame (x, y on the floor, z up, metres). Three.js is y-up, and a kitchen
  * point (x, y, z) is the three.js point (x, z, -y): the manifest's `blender_to_gltf_matrix`, the same mapping as
@@ -11,14 +10,14 @@
  *
  * Posing. A crew bone pose is a rigid map M_b of the kitchen frame: rest head h_b goes to the posed head, rotated by
  * q_b. In three.js that map is C M_b C^-1, with C the axis change above, and the bone's world matrix becomes
- * C M_b C^-1 W_b, where W_b is the bone's rest world matrix in the GLB. Since the GLB's bind pose is its rest pose,
- * every vertex then moves rigidly with the bones it is weighted to, which `kitchen_staff_rig.test.ts` checks against
- * the crew's own bone and capsule poses.
+ * C M_b C^-1 W_b, where W_b is the bind frame fitted to the cohort. Vertices blend the transforms of
+ * their influencing bones. The detailed fingers and apron tails inherit the accepted wrist and thigh motion.
  */
 import {Bone, Group, Matrix4, Quaternion, SkinnedMesh, Vector3, type Object3D} from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {clone as cloneSkinned} from 'three/addons/utils/SkeletonUtils.js';
 import {verifyStaffGlb, type StaffFrame, type StaffPreset, type StaffRigManifest, type Vec3} from './kitchen_staff';
+import {loadStaffSkins, poseFingers, type StaffSkin} from './staff_skin';
 
 /** Where the page serves the staff GLBs and manifest (`web/static/kitchen/staff`). */
 export const STAFF_ASSET_BASE = '/kitchen/staff/';
@@ -26,6 +25,14 @@ export const STAFF_ASSET_BASE = '/kitchen/staff/';
 interface Template {
   preset: StaffPreset;
   scene: Object3D;
+  skin?: StaffSkin;
+}
+
+interface BoundBone {
+  bone: Bone;
+  rest: Matrix4;
+  posed: Matrix4;
+  parentRest: Matrix4 | null;
 }
 
 interface Person {
@@ -35,14 +42,17 @@ interface Person {
   /** The body's material primitives, all skinned to one skeleton. */
   meshes: SkinnedMesh[];
   /** Skeleton bones by manifest name, with their rest world matrices (instance-root space). */
-  bones: Map<string, {bone: Bone; rest: Matrix4; parentRest: Matrix4 | null}>;
+  bones: Map<string, BoundBone>;
   restHead: Map<string, Vec3>;
+  fingers: Bone[];
+  lastTime?: number;
 }
 
 const tmpM = new Matrix4();
 const tmpQ = new Quaternion();
 const tmpV = new Vector3();
 const tmpS = new Vector3();
+const identity = new Matrix4();
 
 /** Kitchen point to three.js point. */
 const toThree = (v: Vec3, out = new Vector3()) => out.set(v[0], v[2], -v[1]);
@@ -69,21 +79,13 @@ export class KitchenStaffView {
     this.group.name = 'kitchen-staff';
   }
 
-  /** Fetch, verify (byte count and SHA-256 from the manifest) and parse the GLBs of these presets. */
+  /** Prepare the exact detailed bodies and clothing used in FrankenSim kitchen-web. */
   static async load(manifest: StaffRigManifest, presets: readonly StaffPreset[], base = STAFF_ASSET_BASE): Promise<KitchenStaffView> {
-    const unique = [...new Set(presets)];
-    const glbs = await Promise.all(
-      unique.map(async preset => {
-        const url = base + manifest.rigs[preset].glb_filename;
-        const res = await fetch(url);
-        if (!res.ok) throw new Error(`kitchen staff: ${url} answered ${res.status}`);
-        return [preset, await res.arrayBuffer()] as const;
-      }),
-    );
-    return KitchenStaffView.fromGlbBytes(manifest, Object.fromEntries(glbs) as Partial<Record<StaffPreset, ArrayBuffer>>);
+    const skins = await loadStaffSkins(base, [...new Set(presets)].map(p => manifest.rigs[p]));
+    return new KitchenStaffView(manifest, new Map(skins.map(([preset, skin]) => [preset, {preset, scene: skin.scene, skin}])));
   }
 
-  /** Same as `load`, from GLB bytes already in hand (tests, workers). */
+  /** Draw the manifest's original skinned collider rigs, from hash-verified bytes in hand. */
   static async fromGlbBytes(manifest: StaffRigManifest, glbs: Partial<Record<StaffPreset, ArrayBuffer>>): Promise<KitchenStaffView> {
     const templates = new Map<StaffPreset, Template>();
     const loader = new GLTFLoader();
@@ -147,22 +149,33 @@ export class KitchenStaffView {
         meshes.push(node);
         // The bind-pose bounds do not follow the bones: never cull a walking person by them.
         node.frustumCulled = false;
-        node.castShadow = true;
-        node.receiveShadow = true;
+        if (!template.skin) {
+          node.castShadow = true;
+          node.receiveShadow = true;
+        }
       }
     });
     if (!meshes.length) throw new Error(`kitchen staff: ${preset} clone has no skinned mesh`);
-    const bones = new Map<string, {bone: Bone; rest: Matrix4; parentRest: Matrix4 | null}>();
+    // SkeletonUtils clones a skeleton for each material primitive. Their joint palettes are
+    // identical. Give all eleven parts of this person one per-frame upload.
+    const skeleton = meshes[0]!.skeleton;
+    for (const mesh of meshes.slice(1)) mesh.bind(skeleton, mesh.bindMatrix);
+    const bones = new Map<string, BoundBone>();
+    const fingers: Bone[] = [];
     for (const bone of meshes[0]!.skeleton.bones) {
+      if (template.skin?.fingers.has(bone.name)) fingers.push(bone);
+      // Finger phalanges and the two apron tails inherit their driven ancestors in the detailed body.
+      if (template.skin && !template.skin.rest.has(bone.name)) continue;
       const parent = bone.parent;
       bones.set(bone.name, {
         bone,
-        rest: bone.matrixWorld.clone(),
+        rest: template.skin?.rest.get(bone.name) ?? bone.matrixWorld.clone(),
+        posed: new Matrix4(),
         parentRest: parent && !(parent instanceof Bone) ? parent.matrixWorld.clone() : null,
       });
     }
     const restHead = new Map(this.manifest.rigs[preset].bones.map(b => [b.name, b.head_blender_m]));
-    const person: Person = {staffId, preset, root, meshes, bones, restHead};
+    const person: Person = {staffId, preset, root, meshes, bones, restHead, fingers};
     this.people.set(staffId, person);
     this.group.add(root);
     return person;
@@ -185,18 +198,23 @@ export class KitchenStaffView {
   }
 
   private pose(person: Person, f: StaffFrame) {
-    const world = new Map<string, Matrix4>();
     for (const [name, entry] of person.bones) {
       const pose = f.bones[name];
       const restHead = person.restHead.get(name);
       if (!pose || !restHead) throw new Error(`kitchen staff: frame for ${f.staff_id} lacks bone ${name}`);
-      world.set(name, posedBoneMatrix(restHead, pose.head, pose.q, entry.rest));
+      posedBoneMatrix(restHead, pose.head, pose.q, entry.rest, entry.posed);
     }
-    for (const [name, entry] of person.bones) {
+    for (const entry of person.bones.values()) {
       const parent = entry.bone.parent;
-      const parentWorld = parent instanceof Bone ? world.get(parent.name) : entry.parentRest;
-      tmpM.copy(parentWorld ?? new Matrix4()).invert().multiply(world.get(name)!);
+      const parentWorld = parent instanceof Bone ? person.bones.get(parent.name)?.posed : entry.parentRest;
+      tmpM.copy(parentWorld ?? identity).invert().multiply(entry.posed);
       tmpM.decompose(entry.bone.position, entry.bone.quaternion, entry.bone.scale);
+    }
+    const skin = this.templates.get(person.preset)?.skin;
+    if (skin) {
+      const dt = person.lastTime === undefined || f.time_s < person.lastTime ? Infinity : f.time_s - person.lastTime;
+      poseFingers(person.fingers, skin.fingers, f, dt);
+      person.lastTime = f.time_s;
     }
     person.root.updateMatrixWorld(true);
   }
@@ -205,6 +223,7 @@ export class KitchenStaffView {
     const person = this.people.get(staffId);
     if (!person) return;
     this.group.remove(person.root);
+    person.meshes[0]!.skeleton.dispose();
     this.people.delete(staffId);
   }
 

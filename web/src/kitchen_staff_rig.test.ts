@@ -56,6 +56,24 @@ function midWalkFrames(): StaffFrame[] {
 }
 
 describe('chef GLBs', () => {
+  test('the detailed visual bodies are the published kitchen-web cohorts with their texture atlases', async () => {
+    const hashes = {
+      p05: '7c60cd792fc7ba7483e08521d9e1afcdee1cc62ef21ab1fac86cc3576e8e520f',
+      p50: '2c20e84099f983afd6a4f7b00a80fb1e5cd4d2e27caeaf42479640d6a2900513',
+      p95: '5cfb94bbbce60fef95af1ce298a4a225f9608443be16ed368440be70221a7d3f',
+    };
+    for (const preset of STAFF_PRESETS) {
+      const bytes = await Bun.file(new URL(`${preset}.glb`, STAFF_DIR)).arrayBuffer();
+      expect(new Bun.CryptoHasher('sha256').update(bytes).digest('hex')).toBe(hashes[preset]);
+      const n = new DataView(bytes).getUint32(12, true);
+      const gltf = JSON.parse(new TextDecoder().decode(new Uint8Array(bytes, 20, n)));
+      expect(gltf.skins[0].joints).toHaveLength(61);
+      expect(gltf.meshes.map((m: {name: string}) => m.name)).toContain('eyes');
+      expect(gltf.meshes).toHaveLength(11);
+      expect(gltf.images.filter((im: {mimeType: string}) => im.mimeType === 'image/webp')).toHaveLength(9);
+    }
+  });
+
   test('bind pose is the manifest rest pose: every skin joint sits on its manifest head', async () => {
     for (const preset of STAFF_PRESETS) {
       const gltf = await new GLTFLoader().parseAsync(glbs[preset].slice(0), '');

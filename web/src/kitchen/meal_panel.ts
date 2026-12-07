@@ -1,4 +1,11 @@
-import { KitchenMealService, type MealMenu, type MealStart, type MealWorker, type Station } from "./meal_service";
+import {
+  KitchenMealService,
+  type MealMenu,
+  type MealStart,
+  type MealWorker,
+  type Station,
+} from "./meal_service";
+import type { GraspOverlap } from "./meal_grasp_contacts";
 
 const elapsed = (s: number) => `${Math.floor(s / 60)}m ${Math.floor(s % 60).toString().padStart(2, "0")}s`;
 export class ServicePanel {
@@ -41,6 +48,7 @@ export class ServicePanel {
     heatAllowed: boolean,
     contactCount: number,
     force = false,
+    handContacts: readonly GraspOverlap[] = [],
   ) {
     const now = performance.now();
     if (!force && now - this.lastUpdate < 500) return;
@@ -81,13 +89,62 @@ export class ServicePanel {
     }
     if (batch.pasta.contentsKg > 0) {
       metric(
-        "Pasta pot",
+        batch.completed.has("drain") ? "Pasta hotel pan" : "Pasta pot",
         `${batch.pasta.temperatureC.toFixed(1)} °C · ${batch.pasta.contentsKg.toFixed(2)} kg`,
       );
     }
-    if (batch.soup.contentsKg > 0) {
-      metric("Soup pot", `${batch.soup.temperatureC.toFixed(1)} °C · ${batch.soup.contentsKg.toFixed(2)} kg`);
+    for (
+      const [name, vessel] of [["Soup stockpot", batch.soupKettle], [
+        "Soup hotel pan",
+        batch.soupHotel,
+      ]] as const
+    ) {
+      if (vessel.contentsKg > 0) {
+        metric(name, `${vessel.temperatureC.toFixed(1)} °C · ${vessel.contentsKg.toFixed(2)} kg`);
+      }
     }
+    if (batch.soupProbeC !== null) {
+      metric("Immersed soup probe", `${batch.soupProbeC.toFixed(1)} °C`);
+    }
+    if (batch.startAt === "storage" && batch.firstWater.receivedKg > 0 && !batch.completed.has("load-veg")) {
+      metric("First water in kettle", `${(batch.firstWater.receivedKg * 1000).toFixed(1)} g`);
+    }
+    if (
+      batch.startAt === "storage" &&
+      (batch.vegetablesInSoupKg || [...batch.assignments.values()].some((a) => a.id === "load-veg"))
+    ) {
+      metric(
+        "Vegetables in stockpot",
+        `${batch.vegetablesInSoupKg.toFixed(3)} / ${batch.vegetableLoadKg.toFixed(3)} kg`,
+      );
+      if (batch.spilledVegetablesKg > 0) {
+        metric("Spilled vegetables", `${batch.spilledVegetablesKg.toFixed(3)} kg`);
+      }
+    }
+    if (
+      batch.startAt === "storage" &&
+      (batch.macaroniInPotKg || [...batch.assignments.values()].some((a) => a.id === "pasta-in"))
+    ) {
+      metric(
+        "Dry macaroni added",
+        `${batch.macaroniInPotKg.toFixed(3)} / ${batch.dryMacaroniKg.toFixed(3)} kg`,
+      );
+      if (batch.spilledMacaroniKg > 0) metric("Spilled macaroni", `${batch.spilledMacaroniKg.toFixed(3)} kg`);
+      if (batch.pastaDwellS > 0 && !batch.completed.has("drain")) {
+        metric("Macaroni time near boiling", elapsed(batch.pastaDwellS));
+      }
+    }
+    if (batch.drainedKg > 0) metric("Water left in kettle", `${batch.pastaKettle.waterKg.toFixed(3)} kg`);
+    const stock = batch.soupReceived;
+    if (stock.waterKg + stock.pasteKg + stock.seasoningKg > 0) {
+      metric(
+        "Soup additions",
+        `${stock.waterKg.toFixed(3)} kg water · ${stock.pasteKg.toFixed(3)} kg paste · ${
+          stock.seasoningKg.toFixed(3)
+        } kg base and herbs`,
+      );
+    }
+    if (stock.beansKg > 0) metric("Beans added", `${stock.beansKg.toFixed(3)} kg`);
     if (batch.menu === "soup-and-broccoli") {
       metric("Lemon broccoli", `${batch.side.stage} · ${batch.side.temperatureC.toFixed(1)} °C`);
     }
@@ -105,6 +162,20 @@ export class ServicePanel {
       metric("Portions served", components.map((c) => `${batch.portionsServed(c)}/25 ${c}`).join(" · "));
     }
     metric("Swept contacts this step", String(contactCount));
+    const overlap = handContacts.reduce<GraspOverlap | undefined>(
+      (worst, pair) =>
+        pair.kind !== "pad-on-handle" && pair.contact.gap_m < -0.00001 &&
+          (!worst || pair.contact.gap_m < worst.contact.gap_m)
+          ? pair
+          : worst,
+      undefined,
+    );
+    if (overlap) {
+      metric(
+        "Unresolved solid overlap",
+        `${overlap.worker} · ${overlap.prop} · ${(-1000 * overlap.contact.gap_m).toFixed(1)} mm`,
+      );
+    }
     if (batch.finished) {
       const first = batch.dishes[0]!;
       metric(

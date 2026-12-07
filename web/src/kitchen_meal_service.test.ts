@@ -105,6 +105,60 @@ test("the measured recipe cannot turn elapsed knife work alone into cut produce"
   expect(batch.assignments.get(cook.id)?.id).toBe("knife");
 });
 
+test("a blocked pickup goes to a free compatible carrier and the ingredient stays on its shelf", () => {
+  const batch = new KitchenMealService(stations, measured, "hybrid");
+  const robot: MealWorker = {
+    id: "optimus-01",
+    role: "humanoid",
+    tool: "pinch",
+    position: stations.board.approach,
+  };
+  const cook: MealWorker = {
+    id: "prep",
+    role: "cook",
+    position: stations.board.approach,
+    handReady: () => false,
+  };
+  const flatPalm: MealWorker = {
+    id: "g1-01",
+    role: "humanoid",
+    tool: "palm-support",
+    position: robot.position,
+  };
+  const job = { id: "load-veg", worker: robot.id, phase: "collect", station: "board", progress: 1 } as const;
+  for (
+    const done of [
+      "board-setup",
+      "water",
+      "base",
+      "produce",
+      "dry",
+      "beans",
+      "wash",
+      "board",
+      "knife",
+      "soup-water",
+    ] as const
+  ) batch.completed.add(done);
+  batch.lots.produce.at = "board";
+  batch.assignments.set(robot.id, job);
+  expect(batch.passBlockedPickup(robot.id, "prep table", [robot, flatPalm])).toBe(false);
+  batch.lots.produce.holder = robot.id;
+  expect(batch.passBlockedPickup(robot.id, "prep table", [robot, cook])).toBe(false);
+  batch.lots.produce.holder = null;
+  expect(batch.passBlockedPickup(robot.id, "prep table", [robot, cook, flatPalm])).toBe(true);
+  batch.advance(0.1, [robot, cook, flatPalm], "measured", ["board"]);
+  expect(batch.assignments.has(cook.id)).toBe(false);
+  batch.advance(0.1, [robot, cook, flatPalm], "measured");
+  expect(batch.assignments.get(cook.id)).toMatchObject({ id: "load-veg", phase: "collect", progress: 0 });
+  expect(batch.lots.produce).toMatchObject({ at: "board", holder: null, kg: batch.vegetableLoadKg });
+  expect(batch.pickupHandoffs.map((h) => [h.worker, h.job, h.fixture])).toEqual([[
+    robot.id,
+    "load-veg",
+    "prep table",
+  ]]);
+});
+
 test("only vegetables received through the stockpot mouth add mass to the measured batch", () => {
   const batch = new KitchenMealService(stations, measured, "hybrid");
   const cook: MealWorker = {
@@ -253,6 +307,41 @@ test("soup additions weigh the faucet and pantry stock separately and never cred
   expect(batch.soup.waterKg).toBe(1.5);
   expect(batch.soup.foodKg).toBeCloseTo(0.58, 12);
   expect(batch.lots.beans.kg + 0.45 + 0.01).toBeCloseTo(minestroneIngredients.beansDrainedKg, 12);
+});
+
+test("the installed G1 palm can operate the kettle filler while a cook covers a missing or busy G1", () => {
+  const here = stations.soup.approach;
+  const g1: MealWorker = {
+    id: "previous-tug",
+    archetype: "g1",
+    role: "humanoid",
+    tool: "palm-support",
+    position: here,
+  };
+  const cook: MealWorker = { id: "line", role: "cook", position: here };
+  const renamed: MealWorker = { ...g1, id: "g1-01", archetype: "optimus", tool: "pinch" };
+  for (const mode of ["hybrid", "human"] as const) {
+    for (const situation of ["available", "occupied", "absent"] as const) {
+      const batch = new KitchenMealService(stations, measured, mode);
+      batch.completed.add("board");
+      if (situation === "occupied") {
+        batch.assignments.set(g1.id, {
+          worker: g1.id,
+          id: "water",
+          station: "pasta",
+          phase: "collect",
+          progress: 0,
+        });
+      }
+      const crew = situation === "absent" ? [renamed, cook] : [renamed, g1, cook];
+      batch.advance(1 / 30, crew, "measured", ["cooler", "freezer", "pantry", "pasta", "board", "sink"]);
+      const operator = mode === "hybrid" && situation === "available" ? g1 : cook;
+      expect(batch.assignments.get(operator.id)?.id).toBe("soup-water");
+      expect(batch.assignments.has(renamed.id)).toBe(false);
+      expect(batch.firstWater.receivedKg).toBe(0);
+      expect(batch.completed.has("soup-water")).toBe(false);
+    }
+  }
 });
 
 test("the first half cup reaches the unlit soup kettle before the vegetables and stays separate from broth", () => {
@@ -448,6 +537,49 @@ test("spilled soup carries sensible heat out of the ladle exactly once", () => {
   expect(batch.soupLadle.contentsKg).toBeCloseTo(0.15, 12);
   expect(batch.soupHotel.contentsKg).toBe(0);
   expect(batch.receiveSoupLadle("cook", { ...spill, depositedKg: 0.15, complete: true })).toBe(false);
+});
+
+test("a two-handle kettle pour transports its heat through the air without warming the unused ladle", () => {
+  const b = new KitchenMealService(stations, measured, "human");
+  b.completed.add("beans-in");
+  b.assignments.set("cook", { worker: "cook", id: "probe", station: "soup", phase: "collect", progress: 0 });
+  b.soupKettle.temperatureC = 93;
+  b.soupKettle.add(1, 3, 93);
+  const note = {
+    scoopedKg: 1,
+    returnedKg: 0,
+    depositedKg: 0,
+    spilledKg: 0,
+    remainingKg: 3,
+    probeC: 92,
+    complete: false,
+    tippedKg: 1,
+    tippedDepositedKg: 0,
+    tippedSpilledKg: 0,
+    tippedAirborneKg: 1,
+  };
+  expect(b.receiveSoupLadle("cook", { ...note, tippedAirborneKg: 0 })).toBe(false);
+  expect(b.receiveSoupLadle("cook", note)).toBe(true);
+  expect(b.soupInFlight.temperatureC).toBeCloseTo(93, 10);
+  expect(b.soupLadle.temperatureC).toBe(22);
+  const landed = {
+    ...note,
+    depositedKg: 0.9,
+    spilledKg: 0.1,
+    tippedDepositedKg: 0.9,
+    tippedSpilledKg: 0.1,
+    tippedAirborneKg: 0,
+  };
+  expect(b.receiveSoupLadle("cook", { ...landed, tippedDepositedKg: 1.1 })).toBe(false);
+  expect(b.receiveSoupLadle("cook", landed)).toBe(true);
+  expect(b.receiveSoupLadle("cook", landed)).toBe(true);
+  expect(b.soupHotel.foodKg).toBeCloseTo(0.225, 10);
+  expect(b.soupKettle.contentsKg + b.soupHotel.contentsKg + b.soupInFlight.contentsKg + 0.1).toBeCloseTo(
+    4,
+    10,
+  );
+  expect(b.spilledSoupHeatJ).toBeCloseTo(0.1 * (0.25 * 3600 + 0.75 * 4184) * 93, 7);
+  expect(b.soupLadle.contentsKg).toBe(0);
 });
 
 test("FrankenSim supplies equipment physics, carrot fracture and pressure-dependent boiling", () => {

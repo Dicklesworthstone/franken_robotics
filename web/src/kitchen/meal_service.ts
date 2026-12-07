@@ -47,6 +47,11 @@ export interface SoupLadleMass {
   remainingKg: number;
   probeC: number | null;
   complete: boolean;
+  /** Direct flow from the tilted kettle, included in the corresponding gross counters above. */
+  tippedKg?: number;
+  tippedDepositedKg?: number;
+  tippedSpilledKg?: number;
+  tippedAirborneKg?: number;
 }
 export interface PastaDrainMass {
   sourceWaterKg: number;
@@ -88,6 +93,7 @@ export interface MealWorker {
   role: MealRole;
   /** Physical end effector of the installed body. Legacy crew records omit this field. */
   tool?: import("./work_grip").WorkToolKind | null;
+  archetype?: string;
   position: FloorPoint;
   /** Live workcells require the accepted hand to reach the object or workstation. */
   handReady?: (assignment: MealAssignment) => boolean;
@@ -262,7 +268,7 @@ const soupJobs = [
     to: "soup",
     role: "chef",
     seconds: 4,
-    after: ["knife"],
+    after: ["board"],
   },
   {
     id: "load-veg",
@@ -380,6 +386,7 @@ export interface ServedDish {
 export class KitchenMealService {
   readonly soupKettle: Stockpot;
   readonly soupLadle: Stockpot;
+  readonly soupInFlight: Stockpot;
   readonly soupHotel: Stockpot;
   private ladled: SoupLadleMass | undefined;
   spilledSoupHeatJ = 0;
@@ -409,6 +416,8 @@ export class KitchenMealService {
   readonly history: { id: JobId; worker: string; atS: number }[] = [];
   private waitingSince = new Map<JobId, number>();
   private interrupted = new Map<JobId, number>();
+  private blockedCarriers = new Map<JobId, Set<string>>();
+  readonly pickupHandoffs: { job: JobId; worker: string; fixture: string; atS: number }[] = [];
   readonly lots: Record<Cargo, MealLot>;
   readonly dishes: ServedDish[] = [];
   private portionCount = { soup: 0, pasta: 0 };
@@ -447,6 +456,7 @@ export class KitchenMealService {
     this.jobs = menu === "soup-and-broccoli" ? [...soupJobs, ...lemonBroccoliJobs] : soupJobs;
     this.soupKettle = new Stockpot(lab, 2.2);
     this.soupLadle = new Stockpot(lab, 0.18);
+    this.soupInFlight = new Stockpot(lab, 0);
     this.soupHotel = new Stockpot(lab, 0.65);
     this.pastaKettle = new Stockpot(lab, 1.2);
     this.pastaBasket = new Stockpot(lab, 0.34);
@@ -559,6 +569,9 @@ export class KitchenMealService {
       ? (worker.id.startsWith("g1-") ? "palm-support" : "pinch")
       : worker.tool;
     if (!hand || (hand === "palm-support" && job.cargo)) return false;
+    if (job.id === "soup-water") {
+      return worker.role === "cook" || (worker.archetype === "g1" && hand === "palm-support");
+    }
     return worker.role === "cook" ||
       (job.role !== "chef" && (worker.role === "humanoid" || job.role === "carry"));
   }
@@ -733,6 +746,16 @@ export class KitchenMealService {
     const taken = r.scoopedKg - (prev?.scoopedKg ?? 0), back = r.returnedKg - (prev?.returnedKg ?? 0);
     const pan = r.depositedKg - (prev?.depositedKg ?? 0), lost = r.spilledKg - (prev?.spilledKg ?? 0);
     const inTransit = r.scoopedKg - r.returnedKg - r.depositedKg - r.spilledKg;
+    const tipped = (r.tippedKg ?? 0) - (prev?.tippedKg ?? 0);
+    const landed = (r.tippedDepositedKg ?? 0) - (prev?.tippedDepositedKg ?? 0);
+    const spilled = (r.tippedSpilledKg ?? 0) - (prev?.tippedSpilledKg ?? 0);
+    const airborne = r.tippedAirborneKg ?? 0;
+    if (
+      ![tipped, landed, spilled, airborne].every((kg) => Number.isFinite(kg) && kg >= 0) ||
+      tipped > taken + 1e-8 || landed > pan + 1e-8 || spilled > lost + 1e-8 ||
+      Math.abs(this.soupInFlight.contentsKg + tipped - landed - spilled - airborne) > 1e-8 ||
+      inTransit < airborne - 1e-8
+    ) return false;
     if (
       taken > this.soupKettle.contentsKg + 1e-8 || inTransit < -1e-8 ||
       Math.abs(r.remainingKg - (this.soupKettle.contentsKg - taken + back)) > 1e-6
@@ -741,10 +764,13 @@ export class KitchenMealService {
       r.complete && (r.probeC === null || r.probeC < (165 - 32) * 5 / 9 || r.depositedKg <= 0 ||
         r.spilledKg > 0 || inTransit > 1e-8)
     ) return false;
-    this.soupKettle.transferMixedKg(this.soupLadle, taken);
+    this.soupKettle.transferMixedKg(this.soupInFlight, tipped);
+    this.soupKettle.transferMixedKg(this.soupLadle, Math.max(0, taken - tipped));
     this.soupLadle.transferMixedKg(this.soupKettle, back);
-    this.soupLadle.transferMixedKg(this.soupHotel, pan);
-    this.spilledSoupHeatJ += this.soupLadle.transferMixedKg(null, lost);
+    this.soupInFlight.transferMixedKg(this.soupHotel, landed);
+    this.soupLadle.transferMixedKg(this.soupHotel, Math.max(0, pan - landed));
+    this.spilledSoupHeatJ += this.soupInFlight.transferMixedKg(null, spilled) +
+      this.soupLadle.transferMixedKg(null, Math.max(0, lost - spilled));
     this.lots["soup-pan"].kg = this.soupHotel.contentsKg;
     this.ladled = { ...r };
     return true;
@@ -925,7 +951,10 @@ export class KitchenMealService {
         !job.after.every((dep) => this.completed.has(dep as JobId)) || !this.processReady(id)
       ) continue;
       const [x, y] = this.stations[job.from].approach;
-      const capable = crew.filter((w) => this.eligible(w, job));
+      const refused = this.blockedCarriers.get(id);
+      const eligible = crew.filter((w) => this.eligible(w, job));
+      const unblocked = refused && eligible.filter((w) => !refused.has(w.id));
+      const capable = unblocked?.length ? unblocked : eligible;
       const since = this.waitingSince.get(id) ?? this.elapsedS;
       this.waitingSince.set(id, since);
       // A stock run can wait for an assigned carrier while the cooks stay on their line.
@@ -945,7 +974,8 @@ export class KitchenMealService {
       const cost = (w: MealWorker) => {
         const walk = Math.hypot(w.position[0] - x, w.position[1] - y);
         const adjacent = walk <= 1.1 && preparedHere.some((h) => h.worker === w.id);
-        return walk + (w.role === "cook" && job.role !== "chef" && !adjacent ? 18 : 0);
+        return walk +
+          (w.role === "cook" && (job.role !== "chef" || id === "soup-water") && !adjacent ? 18 : 0);
       };
       free.sort((a, b) => cost(a) - cost(b) || a.id.localeCompare(b.id));
       const worker = free[0];
@@ -975,11 +1005,30 @@ export class KitchenMealService {
     ) return "prep";
     return a.phase === "deliver" ? "carry" : "walk";
   }
+  /** Release an obstructed, unheld pickup only when an eligible colleague can take it. */
+  passBlockedPickup(worker: string, fixture: string, crew: MealWorker[]) {
+    const assignment = this.assignments.get(worker);
+    if (!assignment || assignment.phase !== "collect") return false;
+    const job = this.spec(assignment.id), lot = job.cargo && this.lots[job.cargo];
+    if (!lot || lot.holder || lot.at !== job.from) return false;
+    const tried = this.blockedCarriers.get(assignment.id) ?? new Set<string>();
+    const available = crew.some((w) =>
+      w.id !== worker && !tried.has(w.id) &&
+      !this.assignments.has(w.id) && this.eligible(w, job)
+    );
+    if (!available) return false;
+    tried.add(worker);
+    this.blockedCarriers.set(assignment.id, tried);
+    this.pickupHandoffs.push({ job: assignment.id, worker, fixture, atS: this.elapsedS });
+    this.assignments.delete(worker);
+    return true;
+  }
   /** Return an unfinished, unheld job to the crew when its worker's body is changed. */
   releaseWorker(id: string) {
     const job = this.assignments.get(id);
+    if (job?.phase === "deliver") throw new Error("Place the carried load before changing this robot");
+    for (const tried of this.blockedCarriers.values()) tried.delete(id);
     if (!job) return;
-    if (job.phase === "deliver") throw new Error("Place the carried load before changing this robot");
     this.interrupted.set(job.id, job.progress);
     this.assignments.delete(id);
   }
@@ -1032,7 +1081,8 @@ export class KitchenMealService {
       // pickup, flow, setdown and withdrawal. Its final receipt ends the job.
       const transferred = portions === "measured" &&
         (a.id === "soup-water" && this.firstWater.complete || a.id === "drain" && this.drained?.complete ||
-          a.id === "probe" && this.ladled?.complete);
+          a.id === "probe" && this.ladled?.complete ||
+          a.id === "broccoli-finish" && this.side.finishComplete);
       if (a.progress < job.seconds / (transfer ? 2 : 1) && !transferred) continue;
       if (portions === "measured") {
         if (a.id === "soup-water" && !this.firstWater.complete) continue;
@@ -1044,6 +1094,7 @@ export class KitchenMealService {
         if (a.id === "pasta-in" && this.macaroniInPotKg < this.dryMacaroniKg - 1e-9) continue;
         if (a.id === "drain" && !this.drained?.complete) continue;
         if (a.id === "probe" && !this.ladled?.complete) continue;
+        if (a.id === "broccoli-finish" && !this.side.finishComplete) continue;
         if (
           a.id === "broth" &&
           (["waterKg", "pasteKg", "seasoningKg"] as const).some((k) =>

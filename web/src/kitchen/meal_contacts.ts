@@ -4,6 +4,8 @@ import type { FleetPacket } from "./lie_fleet";
 import type { StaffMotionProposal } from "./kitchen_staff";
 import type { FoodCutContact, PhysicalProp } from "./meal_props";
 import { ColdStockDoor } from "./cold_stock";
+import { fitBroccoliCombi } from "./meal_combi";
+import { GraspContacts, type GraspOptions } from "./meal_grasp_contacts";
 import {
   type AgentProposal,
   bodyLinkShapes,
@@ -45,6 +47,7 @@ interface PlacedProp {
   pose: RigidPose;
   motion?: LinkMotion;
 }
+type HeldMotion = (cargo: string, worker: string, grip: LinkMotion) => LinkMotion | null;
 export function visibleSolids(root: Object3D) {
   if (Array.isArray(root.userData.contactShapes)) return root.userData.contactShapes as SolidShape[];
   root.updateWorldMatrix(true, true);
@@ -71,6 +74,9 @@ function upright(pos: Vector3, rotation: Quaternion) {
   return planarPose(pos.x, -pos.z, Math.atan2(-v.z, v.x), pos.y);
 }
 
+/** Archetypes whose grasps are held by bounded pad-on-handle contact; the rest keep the audited exemption. */
+export const SERVICE_GRASP: GraspOptions = { enforce: (kind) => kind === "quad-arm" };
+
 /** Feed accepted crew and proposed vehicle motion into a single continuous 3D contact step. */
 export class ServiceContacts {
   readonly world = new SpatialContactWorld({ skin_m: 0.0015, slideIterations: 0 });
@@ -78,7 +84,8 @@ export class ServiceContacts {
   private bodyIdentity = new Map<string, Object3D>();
   private placed = new Map<string, PlacedProp>();
   private nextGrips = new Map<string, LinkMotion>();
-  private exempt = new Map<string, () => void>();
+  /** Which hand solids may hold which handle solids, and how deep; an audit of every hand-prop overlap. */
+  readonly grasp: GraspContacts;
   private foodPair: FoodCutContact | null = null;
   private clearFoodContact?: () => void;
   private moving: MovingFixtures | undefined;
@@ -88,9 +95,12 @@ export class ServiceContacts {
     moving?: MovingFixtures,
     rich?: Object3D,
     coldFixtures?: ConstructorParameters<typeof ColdStockDoor>[0][],
+    grasp: GraspOptions = SERVICE_GRASP,
   ) {
+    this.grasp = new GraspContacts(this.world, grasp);
     this.moving = moving;
     const leaves = new Set(moving?.doors.map((h) => h.door));
+    fitBroccoliCombi(model);
     this.world.addFixturesFromGltf(model, { skip: (n) => leaves.has(n) });
     if (rich) {
       this.world.addFixturesFromGltf(rich, {
@@ -158,7 +168,7 @@ export class ServiceContacts {
     );
   }
   supportsPlacement(cargo: string, worker: string, fixture: string) {
-    const name = "fx_" + fixture.replaceAll("-", "_");
+    const name = fixture.startsWith("vessel:") ? fixture : "fx_" + fixture.replaceAll("-", "_");
     const load = this.placed.get(cargo);
     if (!load || load.holder !== worker) return false;
     const contacted = this.last?.agents.get(worker)?.contacts.some((c) =>
@@ -181,8 +191,7 @@ export class ServiceContacts {
     for (const id of this.last?.agents.keys() ?? []) {
       if (!this.moving?.doors.some((h) => h.door.name === id)) this.world.removeAgent(id);
     }
-    for (const clear of this.exempt.values()) clear();
-    this.exempt.clear();
+    this.grasp.reset();
     this.placed.clear();
     this.bodyIdentity.clear();
     this.last = null;
@@ -260,6 +269,7 @@ export class ServiceContacts {
     proposals: AgentProposal[],
     intent: Map<string, string>,
     cad: KitchenCadFleet,
+    supportedMotion?: HeldMotion,
   ) {
     const visible = new Set(physical.map((p) => p.id));
     for (const id of this.placed.keys()) {
@@ -268,34 +278,13 @@ export class ServiceContacts {
         this.placed.delete(id);
       }
     }
-    const currentExempt = new Set<string>();
-    for (const [worker, id] of intent) {
-      const vis = cad.visuals.get(worker);
-      const hands = vis
-        ? vis.posed.filter((p) =>
-          /finger|thumb|jaw|gripper|palm|hand|index|middle|ring|pinky|little|^arm\.pad\./i.test(p.link.name)
-        ).map((p) => p.link.name)
-        : ["hand_L", "hand_R"];
-      for (const link of hands) {
-        const key = [worker, link, id].join("/");
-        currentExempt.add(key);
-        if (!this.exempt.has(key)) {
-          this.exempt.set(key, this.world.allowContact({ agent: worker, link }, { agent: id }));
-        }
-      }
-    }
-    for (const [key, clear] of this.exempt) {
-      if (!currentExempt.has(key)) {
-        clear();
-        this.exempt.delete(key);
-      }
-    }
     for (const p of physical) {
       let placed = this.placed.get(p.id);
       const current = kitchenLocalPoseFromThreeMatrix(p.mesh.matrixWorld);
       if (!placed || placed.variant !== p.variant) {
         if (placed) this.world.removeAgent(p.id);
         this.world.registerAgent(vesselAgentDef(p.id, [0, 0, 0], visibleSolids(p.mesh)));
+        this.grasp.measure(p.id, p.mesh);
         this.world.detachVessel(p.id, current);
         placed = { variant: p.variant, holder: null, pose: current };
         this.placed.set(p.id, placed);
@@ -317,10 +306,15 @@ export class ServiceContacts {
         this.world.attachVessel(p.id, p.holder);
         placed.holder = p.holder;
       }
-      const motion = { from: placed.pose, to: p.motion?.to ?? composePose(grip.to, placed.offset) };
+      const motion = {
+        from: placed.pose,
+        to: p.motion?.to ?? supportedMotion?.(p.id, p.holder, grip)?.to ??
+          composePose(grip.to, placed.offset),
+      };
       placed.motion = motion;
       (proposal.carried ??= {})[p.id] = motion;
     }
+    this.grasp.update(intent, new Map(physical.map((p) => [p.id, p.holder])), cad);
   }
   resolve(
     cad: KitchenCadFleet,
@@ -332,6 +326,7 @@ export class ServiceContacts {
     intent: Map<string, string>,
     dt: number,
     openDoors: string[],
+    supportedMotion?: HeldMotion,
   ) {
     pose(from, false);
     const previous = this.robots(cad, from);
@@ -367,9 +362,10 @@ export class ServiceContacts {
         to: planarPose(b[0], b[1], to.yaw, b[2]),
       });
     }
-    this.props(physical, proposals, intent, cad);
+    this.props(physical, proposals, intent, cad, supportedMotion);
     const acceptFixtures = this.fixtures(to, dt, openDoors, proposals);
     this.last = this.world.resolve(proposals);
+    this.grasp.observe();
     acceptFixtures();
     for (const a of this.last.agents.values()) {
       for (const [id, pose] of Object.entries(a.carried)) {

@@ -287,7 +287,10 @@ export class ServingPanAction {
       this.phase === "seat" || this.phase === "clear" || this.phase === "withdraw") {
       // Approach the back flange around the vacant outside corner. Standing
       // square to the pan puts the rear forearm down through its sidewall.
-      stancePoint.addScaledVector(new Vector3(0, 0, -1).applyQuaternion(this.original.q), 0.13);
+      const returning = this.phase !== "grip" && this.phase !== "raise";
+      // Give the trailing forearm room outside the wall before setting the empty
+      // pan down. Once its weight is on the steel the cook releases both flanges.
+      stancePoint.addScaledVector(new Vector3(0, 0, -1).applyQuaternion(this.original.q), returning ? 0.19 : 0.13);
     }
     if (this.phase === "over-bowl" || this.phase === "pour" || this.phase === "level") {
       // Keep the elbow on the aisle side of a raised bail while tipping. As the

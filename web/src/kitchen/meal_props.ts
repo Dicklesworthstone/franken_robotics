@@ -418,7 +418,8 @@ export class MealProps {
       return;
     }
     if(at==="pass"&&(id==="soup-pan"||id==="pasta-pan"||id==="side-pan")){
-      const along=id==="soup-pan"?-0.502:id==="pasta-pan"?-0.113:0.257;
+      // Leave space between the rolled edges of the full broccoli GN and the half pasta hotel.
+      const along=id==="soup-pan"?-0.502:id==="pasta-pan"?-0.150:0.257;
       this.place(node,this.stations[at],along,-0.207);
       // Present the long broccoli insert with its raised lifting bail away from the ladle working edge.
       if(id==="side-pan")node.rotateY(Math.PI);

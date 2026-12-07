@@ -66,6 +66,13 @@ test(
     let ladledFlorets = 0;
     let lastSoupKg = 0;
     const pastaPan = props.cargo.get("pasta-pan")!;
+    // All three stocked vessels are solid before either cook starts. Measure their
+    // complete fitted steel envelopes in the original serving-counter arrangement.
+    const hotels = (["soup-pan", "pasta-pan", "side-pan"] as const).map(id =>
+      new Box3().setFromObject(props.cargo.get(id)!, true));
+    for (let i = 1; i < hotels.length; i++) {
+      expect(hotels[i]!.min.x - hotels[i - 1]!.max.x).toBeGreaterThan(0.002);
+    }
     const pastaSteel = pastaPan.getObjectByName("asset_nsf_hotel_pan_half_4in")!;
     const pastaLip = new Box3().setFromObject(pastaSteel, true).max.y;
     const rack = props.physical(batch).find((p) => p.id === "service-ladle")!.mesh;

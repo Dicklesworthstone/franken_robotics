@@ -14,7 +14,7 @@ type Discharge = { kg: number; at: Vector3; velocity: Vector3 };
 export class ServingPan {
   readonly mouth: ReturnType<typeof receivingPan>;
   private readonly centre: Vector3;
-  private readonly half: number[];
+  private readonly half: [number, number, number];
   private readonly inner: Vector3[];
   private readonly outer: Vector3[];
   private readonly footprint: Vector3[];
@@ -106,7 +106,15 @@ export class ServingPan {
     const spillLevel = Math.min(...barriers) - centre.y;
     const available = stockKg - this.below(spillLevel, n);
     if (available <= 1e-10) return [];
-    const level = this.surfaceLevel(stockKg, n) + centre.y;
+    let level = this.surfaceLevel(stockKg, n) + centre.y;
+    if (stockKg > this.mouth.capacityKg) {
+      // Clipping the interior prism saturates at its rated capacity. Surplus stock
+      // stands above the folded rim and supplies a finite head even at zero roll.
+      const [hx, hy, hz] = this.half;
+      const projectedArea = 4 * (hy * hz * Math.abs(v.x) + hx * hz * Math.abs(v.y) + hx * hy * Math.abs(v.z));
+      const extraHead = (stockKg - this.mouth.capacityKg) / (density * projectedArea);
+      level = Math.max(level, spillLevel + centre.y) + extraHead;
+    }
     const streams: Discharge[] = [];
     for (let i = 0; i < 4; i++) {
       let a = i, b = (i + 1) % 4;

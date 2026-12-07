@@ -1823,6 +1823,7 @@ export class MealWorkcell {
     for (const agent of this.contacts.last!.agents.values()) {
       for (const [id, pose] of Object.entries(agent.carried)) {
         this.props.accept(id, pose);
+        if (id === "soup-pan") this.props.advanceSoupCarry(this.batch!, agent.id, this.stepSeconds);
       }
     }
     if (this.contacts.last?.contacts.length) this.contactTicks++;
@@ -2153,6 +2154,7 @@ export class MealWorkcell {
       },
       heatJ: b.heatJ,
       spilledSoupHeatJ: b.spilledSoupHeatJ,
+      carriedSoupSpilledKg: b.carriedSoupSpilledKg,
       servingSoup: b.soupAtPass,
       passHeatJ: b.soup.passHeatJ + b.pasta.passHeatJ + b.side.passHeatJ,
       temperaturesC: { soup: b.soup.temperatureC, pasta: b.pasta.temperatureC },

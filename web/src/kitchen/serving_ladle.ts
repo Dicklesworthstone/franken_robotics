@@ -151,6 +151,9 @@ export class ServingLadle {
     return this.vessels = { source, pan: new ServingPan(source), dishes: bowls.map(bowlAperture) };
   }
   paintPan(kg: number) { return this.kitchen(0).pan.paint(kg); }
+  carriedPanDischargeKg(stockKg: number, dt: number) {
+    return this.kitchen(0).pan.discharge(stockKg, dt).reduce((kg, stream) => kg + stream.kg, 0);
+  }
 
   private overPan(world: Vector3, margin = 0) {
     const g = this.vessels!;

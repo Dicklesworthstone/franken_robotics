@@ -405,8 +405,18 @@ export class KitchenMealService {
   private servingReading?: ServingLadleReading;
   private ladled: SoupLadleMass | undefined;
   spilledSoupHeatJ = 0;
+  carriedSoupSpilledKg = 0;
   get soupProbeC() {
     return this.ladled?.probeC ?? null;
+  }
+  spillCarriedSoup(worker: string, kg: number) {
+    const lot = this.lots["soup-pan"], job = this.assignments.get(worker);
+    if (lot.holder !== worker || job?.id !== "soup-pass" || job.phase !== "deliver" ||
+      !Number.isFinite(kg) || kg <= 0 || kg > this.soupHotel.contentsKg + 1e-10) return;
+    const before = this.soupHotel.contentsKg;
+    this.spilledSoupHeatJ += this.soupHotel.transferMixedKg(null, kg);
+    this.carriedSoupSpilledKg += before - this.soupHotel.contentsKg;
+    lot.kg = this.soupHotel.contentsKg;
   }
   get soup() {
     return this.startAt === "pass" || this.ladled && this.completed.has("probe")

@@ -287,6 +287,7 @@ console.log(
     vegetableTransfer: final.vegetableTransfer,
     trayReleaseM,
     hotPanTrips: trips.map(({ first: _first, gripToPan: _gripToPan, pickupChassis: _pickupChassis, ...trip }) => trip),
+    carriedSoupSpilledKg: final.carriedSoupSpilledKg,
     pastaTransfer: final.pastaTransfer,
     pastaDrain: final.pastaDrain,
     soupTransfer: final.soupTransfer,
@@ -308,6 +309,7 @@ for (const trip of trips) {
     assert(trip.gripToPan && trip.maxGripFrameErrorRad < 0.035, "The full pan orientation must follow the accepted wrist");
   }
   assert(trip.loadedKg > 0 && trip.maxTiltRad < 8 * Math.PI / 180, trip.pan + " must travel loaded and upright");
+  if (trip.food === "soup") assert.equal(final.carriedSoupSpilledKg, 0, "Hot soup spilled on the route to service");
   assert(trip.support && trip.support.normalZ > 0.88 && Math.abs(trip.support.gapM) <= 0.002,
     trip.pan + " must be released onto the assigned steel worktop");
 }

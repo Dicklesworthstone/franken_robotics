@@ -5,6 +5,7 @@ import { MealProps } from "./kitchen/meal_props";
 import { KitchenMealService, mealStations } from "./kitchen/meal_service";
 import { measureKitchenLab } from "./kitchen/meal_thermal";
 import { ServingPan } from "./kitchen/serving_pan";
+import type { RigidPose } from "./kitchen/spatial_contacts";
 import * as wasm from "../static/kitchen/thermal/fs_kitchen_engine.js";
 
 const assets = new URL("../static/kitchen/", import.meta.url);
@@ -33,6 +34,45 @@ test("the visible broth has a horizontal, mass-dependent surface inside a tipped
   expect(pan.getObjectByName("free surface in the tipped soup hotel")!.visible).toBe(false);
   pan.quaternion.identity(); pan.updateMatrixWorld(true);
   expect(flow.paint(0.7)).toBe(false);
+});
+
+test("a carried hotel loses the mixed food, water and sensible heat crossing its lowest steel flange", async () => {
+  const p = await load(), b = new KitchenMealService(stations, lab, "human", "minestrone", "pass");
+  const lot = b.lots["soup-pan"], hotel = b.soupHotel, dt = 1 / 30;
+  lot.at = "soup";
+  lot.holder = "line";
+  b.assignments.set("line", { id: "soup-pass", worker: "line", phase: "deliver", station: "pass", progress: 0 });
+  p.update(b);
+  const stock = hotel.contentsKg, food = hotel.foodKg, water = hotel.waterKg;
+  const upright: RigidPose = { p: [8, 9, 1.04], q: [0, 0, 0, 1] };
+  const tilt = 0.21;
+  p.accept("soup-pan", upright);
+  p.advanceSoupCarry(b, "line", dt);
+  expect(b.carriedSoupSpilledKg).toBe(0);
+  p.accept("soup-pan", { p: upright.p, q: [Math.sin(tilt / 2), 0, 0, Math.cos(tilt / 2)] });
+  p.advanceSoupCarry(b, "other", dt);
+  expect(hotel.contentsKg).toBe(stock);
+  for (let i = 0; i < 90; i++) p.advanceSoupCarry(b, "line", dt);
+  const spilled = b.carriedSoupSpilledKg;
+  expect(spilled).toBeGreaterThan(0.15);
+  expect(lot.kg).toBe(hotel.contentsKg);
+  expect(lot.kg + spilled).toBeCloseTo(stock, 10);
+  expect((food - hotel.foodKg) / spilled).toBeCloseTo(food / stock, 10);
+  expect((water - hotel.waterKg) / spilled).toBeCloseTo(water / stock, 10);
+  const lostHeatJ = ((food - hotel.foodKg) * 3600 + (water - hotel.waterKg) * 4184) * hotel.temperatureC;
+  expect(b.spilledSoupHeatJ).toBeCloseTo(lostHeatJ, 6);
+  expect(b.portionsServed("soup")).toBe(0);
+  p.accept("soup-pan", upright);
+  for (let i = 0; i < 15; i++) p.advanceSoupCarry(b, "line", dt);
+  expect(b.carriedSoupSpilledKg).toBe(spilled);
+  // The rim also passes surplus liquid from a level, overfilled hotel.
+  const capacity = new ServingPan(p.cargo.get("soup-pan")!).mouth.capacityKg;
+  hotel.add(0, capacity + 0.3 - hotel.contentsKg, hotel.temperatureC);
+  lot.kg = hotel.contentsKg;
+  for (let i = 0; i < 90; i++) p.advanceSoupCarry(b, "line", dt);
+  expect(b.carriedSoupSpilledKg - spilled).toBeGreaterThan(0.1);
+  expect(hotel.contentsKg).toBeGreaterThanOrEqual(capacity - 1e-8);
+  expect(lot.kg).toBe(hotel.contentsKg);
 });
 
 for (const aim of ["assigned", "neighbor", "counter", "cold"] as const) {

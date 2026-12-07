@@ -385,6 +385,11 @@ export class MealProps {
     const obj=this.cargo.get(id as CargoId);
     if(obj)this.applyPose(obj,pose);
   }
+  advanceSoupCarry(batch:KitchenMealService,worker:string,dt:number) {
+    // Only the solver's accepted vessel attitude reaches this measurement.
+    const kg=this.tools.soup.carriedPanDischargeKg(batch.soupHotel.contentsKg,dt);
+    if(kg>0)batch.spillCarriedSoup(worker,kg);
+  }
   private applyPose(obj:Object3D,pose:RigidPose) {
     obj.position.set(pose.p[0],pose.p[2],-pose.p[1]);
     obj.quaternion.set(pose.q[0],pose.q[2],-pose.q[1],pose.q[3]);

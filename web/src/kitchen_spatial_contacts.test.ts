@@ -466,6 +466,68 @@ test('staff capsules stay rigid, and a zero fraction leaves every joint where it
   for (let k = 0; k < 3; k++) expect(endTop[k]).toBeCloseTo(raised.p1[k]!, 9);
 });
 
+/* ---------- Resting contact ---------- */
+
+test('a load resting on a shelf lets its carrier work, slide it and turn it, and still refuses any approach', () => {
+  // A shelf top at z = 1.0 and a sheet pan resting on it 0.3 nm clear, carried by a two-link robot standing beside it.
+  const shelf: SolidShape = {kind: 'box', c: [0, 0, 0.98], half: [0.6, 0.4, 0.02]};
+  const panHalf: Vec3 = [0.25, 0.17, 0.02];
+  const pan: SolidShape = {kind: 'box', c: [0, 0, 0], half: panHalf};
+  const rest = 1.0 + panHalf[2] + 3e-10;
+  const torso: SolidShape = {kind: 'capsule', a: [0, 0, 0.3], b: [0, 0, 1.5], r: 0.2};
+  const arm: SolidShape = {kind: 'capsule', a: [0, 0, 0], b: [0.4, 0, 0], r: 0.04};
+  const base = planarPose(-0.9, 0, 0);
+  const shoulder: RigidPose = {p: [-0.9, 0.25, 1.3], q: [0, 0, 0, 1]};
+  const panAt = (x: number, y: number, z: number, yaw = 0, tilt = 0): RigidPose => {
+    // Tilt about the pan's own y axis, after its yaw.
+    const q = new Quaternion().setFromEuler(new Euler(0, tilt, yaw, 'ZYX'));
+    return {p: [x, y, z], q: [q.x, q.y, q.z, q.w]};
+  };
+  const step = (panFrom: RigidPose, panTo: RigidPose, armTurn = 0) => {
+    const world = new SpatialContactWorld();
+    world.addFixture('shelf', [{shape: shelf}]);
+    world.registerAgent({id: 'carrier', kind: 'robot', planar: false, links: [{id: 'torso', shapes: [torso]}, {id: 'arm', shapes: [arm]}]});
+    world.setAgentPose('carrier', base, {torso: base, arm: shoulder});
+    const armTo: RigidPose = {p: shoulder.p, q: quatFromYaw(armTurn)};
+    const r = world.resolve([{
+      id: 'carrier', root: {from: base, to: base},
+      links: {torso: {from: base, to: base}, arm: {from: shoulder, to: armTo}},
+      carried: {pan: {from: panFrom, to: panTo, shapes: [pan]}},
+    }]).agents.get('carrier')!;
+    // Along the accepted motion the pan never comes closer to the shelf than it started, less 10 µm.
+    let closest = Infinity;
+    for (let k = 0; k <= 200; k++) {
+      const u = (k / 200) * r.fraction;
+      closest = Math.min(closest, solidGap(pan, interpolatePose({from: panFrom, to: panTo}, u), shelf, null).gap);
+    }
+    return {r, closest};
+  };
+  const still = panAt(0, 0, rest);
+  // The arm swings while the pan stays put on the shelf.
+  const working = step(still, still, 0.6);
+  expect(working.r.fraction).toBe(1);
+  // The pan slides 10 cm along the shelf, turns 30 degrees about the vertical, or both.
+  expect(step(still, panAt(0.1, 0.05, rest)).r.fraction).toBe(1);
+  expect(step(still, panAt(0, 0, rest, Math.PI / 6)).r.fraction).toBe(1);
+  expect(step(still, panAt(0.1, 0, rest, Math.PI / 6), 0.3).r.fraction).toBe(1);
+  // It lifts straight up.
+  expect(step(still, panAt(0, 0, rest + 0.05)).r.fraction).toBe(1);
+  // Lifting while it tilts: the low edge, 0.25 m out, rises 5 mm and comes down 4.4 mm, so it clears.
+  expect(step(still, panAt(0, 0, rest + 0.005, 0, 0.0175)).r.fraction).toBe(1);
+  // Approaches are refused at once: pressed down 2.44 mm, or tilted so an edge drops 4.4 mm while the centre
+  // rises 2 mm.
+  for (const to of [panAt(0, 0, rest - 0.00244), panAt(0, 0, rest + 0.002, 0, 0.0175), panAt(0.1, 0, rest - 0.001)]) {
+    const blocked = step(still, to, 0.6);
+    expect(blocked.r.fraction).toBeLessThan(0.01);
+    expect(blocked.closest).toBeGreaterThan(3e-10 - 1e-5 - 1e-9);
+    expect(blocked.r.contacts[0]?.b).toEqual({fixture: 'shelf', shape: 0});
+    expect(blocked.r.contacts[0]?.normal[2]).toBeGreaterThan(0.999);
+  }
+  for (const to of [still, panAt(0.1, 0.05, rest), panAt(0, 0, rest, Math.PI / 6), panAt(0, 0, rest + 0.005, 0, 0.0175)]) {
+    expect(step(still, to).closest).toBeGreaterThan(3e-10 - 1e-5 - 1e-9);
+  }
+});
+
 /* ---------- Single-solid exemptions and hinge mounts ---------- */
 
 test('shape selectors exempt one solid of a fixture or a link, and contacts report the indices', () => {

@@ -781,6 +781,11 @@ interface Event {
 }
 
 const MAX_CA_ITERATIONS = 64;
+/**
+ * Closing rates at or below this (metres per step) count as none at the contact level: they come from the last bits
+ * of a contact normal against a tangent motion. Such a pair still only advances as far as its gap provably allows.
+ */
+const CLOSING_RATE_FLOOR = 1e-9;
 
 /**
  * The contact world: fixture solids, registered agents and their last committed poses.
@@ -1573,20 +1578,19 @@ export class SpatialContactWorld {
       if (g.coresOverlap) return {t, pair, gap: {...g, n: [...g.n], pa: [...g.pa], pb: [...g.pb]}};
       // Along n the gap closes by at most a·s + b·s²/2 over the next s of step time.
       const [a, b] = this.closingBound(A, ga, ca, pa, reachA, B, gb, cb, pb, reachB, g.n, t);
-      if (g.gap - pair.tau <= tol) {
-        // At the contact level: a contact unless the pair is opening. An opening pair keeps at least this gap until
-        // s = -2a/b, so it may advance that far and look again.
-        if (a >= 0) return {t, pair, gap: {...g, n: [...g.n], pa: [...g.pa], pb: [...g.pb]}};
-        if (!(b > 0)) return null;
-        t += (-2 * a) / b;
-      } else {
-        const room = g.gap - pair.tau;
-        let s: number;
-        if (b > 1e-15) s = (2 * room) / (a + Math.sqrt(a * a + 2 * b * room));
-        else if (a > 0) s = room / a;
-        else return null;
-        t += s;
-      }
+      const room = Math.max(0, g.gap - pair.tau);
+      const contact = (): Event => ({t, pair, gap: {...g, n: [...g.n], pa: [...g.pa], pb: [...g.pb]}});
+      // At the contact level, a pair closing at first order is a contact (stepping on would only crawl toward it).
+      if (room <= tol && a > CLOSING_RATE_FLOOR) return contact();
+      // Otherwise step as far as the gap provably stays at or above the contact level: the root of
+      // a·s + b·s²/2 = room. A pair at rest, sliding along its contact or turning about its normal (a <= 0, b = 0)
+      // never closes.
+      let s: number;
+      if (b > 1e-15) s = a >= 0 ? (2 * room) / (a + Math.sqrt(a * a + 2 * b * room)) : (-a + Math.sqrt(a * a + 2 * b * room)) / b;
+      else if (a > 0) s = room / a;
+      else return null;
+      if (!(s > 1e-12)) return contact();
+      t += s;
       if (t >= tMax) return null;
     }
     // Out of iterations: stop here, which is before contact.

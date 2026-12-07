@@ -1338,8 +1338,33 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
       : HAND_TARGET_SPEED_M_S;
     return approachVec(from, want, speed * dt);
   };
-  sm.handL = moveHand(sm.handL, wantL, t.left);
-  sm.handR = moveHand(sm.handR, wantR, t.right);
+  if (!snap && d.load && t.gesture === 'touch' && t.left && t.right && sm.handL && sm.handR) {
+    // Both wrists hold the same rigid vessel. Stepping independently tilts a level pan when
+    // one flange has farther to travel. Move the midpoint and rotate the pair together.
+    const half = scale(sub(sm.handL, sm.handR), 0.5), nextHalf = scale(sub(wantL, wantR), 0.5);
+    const radius = norm(half), nextRadius = norm(nextHalf);
+    const centre = scale(add(sm.handL, sm.handR), 0.5);
+    const shift = sub(scale(add(wantL, wantR), 0.5), centre);
+    const turn = qFromTo(unit(half), unit(nextHalf));
+    const angle = qAngle(QUAT_IDENTITY, turn);
+    // Bound each wrist's path by translation, arc length and any measured change in span.
+    const travel = norm(shift) + Math.max(radius, nextRadius) * angle + Math.abs(nextRadius - radius);
+    const speed = Math.min(HAND_TARGET_SPEED_M_S, Math.sqrt(2 * TOUCH_BRAKE_M_S2 * travel));
+    const u = travel < 1e-9 ? 1 : Math.min(1, speed * dt / travel);
+    if (u === 1 || radius < 1e-9 || nextRadius < 1e-9) {
+      sm.handL = add(sm.handL, scale(sub(wantL, sm.handL), u));
+      sm.handR = add(sm.handR, scale(sub(wantR, sm.handR), u));
+    } else {
+      const axis = unit([turn[0], turn[1], turn[2]]);
+      const offset = scale(qRotate(qAxis(axis, angle * u), unit(half)), radius + u * (nextRadius - radius));
+      const mid = add(centre, scale(shift, u));
+      sm.handL = add(mid, offset);
+      sm.handR = sub(mid, offset);
+    }
+  } else {
+    sm.handL = moveHand(sm.handL, wantL, t.left);
+    sm.handR = moveHand(sm.handR, wantR, t.right);
+  }
 
   // Knife guard on the (smoothed) claw target.
   let bladeNormal: Vec3 | null = null;

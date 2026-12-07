@@ -39,6 +39,7 @@ const JOINT_RATE_BOUND_RAD_S = 15;
 const DT = 1 / 60;
 
 const dist = (a: Vec3, b: Vec3) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+const lerp3 = (a: Vec3, b: Vec3, u: number): Vec3 => [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u, a[2] + (b[2] - a[2]) * u];
 const len = (v: StaffVolume) => dist(v.p0, v.p1);
 
 function scenario(activity: StaffActivity, preset: StaffPreset): StaffDispatch {
@@ -666,6 +667,88 @@ describe('prep gestures', () => {
     }
     expect(lowest).toBeLessThan(1e-4);
     expect(highest).toBeGreaterThan(0.1 * (1 - Math.cos(0.9)) - 1e-3);
+  });
+
+  for (const preset of STAFF_PRESETS) {
+    test(`${preset}: free_hand tuck holds the free left hand at the chest on a one-handed reach, above a counter top, inside the shoulder line`, () => {
+      // The P50 reaching right for a knife on a rack hit the underside of the prep table beside it with the hanging
+      // left hand (lowest left-arm point 0.52 / 0.60 / 0.66 m for p05 / p50 / p95; now 0.88 / 1.01 / 1.11 m).
+      const a = manifest.rigs[preset].anthropometrics_si as Record<'shoulder_breadth_m', number>;
+      for (const gesture of ['touch', 'stir', 'ladle', 'chop'] as const) {
+        for (const [ahead, right, z] of [[0.62, 0.18, 0.98], [0.7, 0, 1.05], [0.5, 0.25, 0.92]]) {
+          const crew = new KitchenStaffCrew(manifest);
+          const at = {x: 2, y: 2, yaw: 0};
+          crew.dispatch({staff_id: 'cook', seq: 1, preset, at, goal: at, activity: 'walk'});
+          for (let k = 0; k < 60; k++) crew.step(DT);
+          crew.dispatch({staff_id: 'cook', seq: 2, goal: at, activity: 'prep', gesture, free_hand: 'tuck', work_point: {x: 2 + ahead!, y: 2 - right!, z: z!}});
+          let lowest = Infinity;
+          for (let k = 0; k < 180; k++) {
+            const f = crew.step(DT)[0]!;
+            expect(f.audit.rom_violations).toEqual([]);
+            expect(f.audit.max_joint_omega_rad_s).toBeLessThan(JOINT_RATE_BOUND_RAD_S);
+            expect(f.audit.com_inside_support).toBe(true);
+            expect(f.hand_sockets.left).toBeNull();
+            if (k < Math.ceil(0.6 / DT)) continue; // the hand-over
+            for (const v of f.volumes.filter(v => v.capsule_id === 'hand_L' || v.capsule_id === 'forearm_L')) {
+              lowest = Math.min(lowest, v.p0[2] - v.radius_m, v.p1[2] - v.radius_m);
+            }
+            const grip = worldToCookLocal(f.root, f.sockets.grip_L);
+            expect(grip[0]).toBeLessThan(0);
+            expect(grip[0]).toBeGreaterThan(-0.5 * a.shoulder_breadth_m);
+          }
+          expect(lowest).toBeGreaterThan(0.875);
+          // Back to walking, the arm swings free again, handed over without a jolt.
+          crew.dispatch({staff_id: 'cook', seq: 3, goal: {x: 3, y: 2}, activity: 'walk'});
+          for (let k = 0; k < 120; k++) expect(crew.step(DT)[0]!.audit.max_joint_omega_rad_s).toBeLessThan(JOINT_RATE_BOUND_RAD_S);
+        }
+      }
+    });
+  }
+
+  test('knife from the rack (svc-mech-46): the chop claw reaches into the prep table edge; free_hand tuck keeps the left arm clear', () => {
+    // chef-prep at the board stance faces the prep table, its front face 0.322 m ahead, top 0.914 m; the knife
+    // target is 0.382 m ahead, 0.132 m right, 1.034 m high. Laid out here facing +x from (2, 2).
+    const table = {min: [2.322, -0.055, 0], max: [3.084, 2.383, 0.914]};
+    const clearance = (q: Vec3, r: number) => Math.hypot(...[0, 1, 2].map(k => Math.max(table.min[k]! - q[k]!, 0, q[k]! - table.max[k]!))) - r;
+    for (const preset of STAFF_PRESETS) {
+      for (const free_hand of [undefined, 'tuck'] as const) {
+        const crew = new KitchenStaffCrew(manifest);
+        const at = {x: 2, y: 2, yaw: 0};
+        crew.dispatch({staff_id: 'cook', seq: 1, preset, at, goal: at, activity: 'walk'});
+        for (let k = 0; k < 60; k++) crew.step(DT);
+        crew.dispatch({staff_id: 'cook', seq: 2, goal: at, activity: 'prep', gesture: 'chop', free_hand, work_point: {x: 2.382, y: 1.868, z: 1.034}});
+        let least = Infinity;
+        for (let k = 0; k < 240; k++) {
+          const f = crew.step(DT)[0]!;
+          expect(f.audit.rom_violations).toEqual([]);
+          expect(f.audit.max_joint_omega_rad_s).toBeLessThan(JOINT_RATE_BOUND_RAD_S);
+          expect(f.audit.com_inside_support).toBe(true);
+          for (const v of f.volumes.filter(v => ['upper_arm_L', 'forearm_L', 'hand_L'].includes(v.capsule_id))) {
+            for (let i = 0; i <= 10; i++) least = Math.min(least, clearance(lerp3(v.p0, v.p1, i / 10), v.radius_m));
+          }
+          if (free_hand === 'tuck' && k > 60) {
+            expect(f.hand_sockets.left).toBeNull();
+            expect(f.audit.blade_claw_clearance_m).toBeNull();
+            expect(f.audit.hand_error_m.right!).toBeLessThan(0.005);
+          }
+        }
+        if (free_hand === 'tuck') expect(least).toBeGreaterThan(0.07);
+        else expect(least).toBeLessThan(0); // the reported contact, reproduced
+      }
+    }
+  });
+
+  test('without free_hand the free left hand still hangs at the side; an unknown free_hand is refused', () => {
+    const crew = new KitchenStaffCrew(manifest);
+    const at = {x: 2, y: 2, yaw: 0};
+    crew.dispatch({staff_id: 'cook', seq: 1, preset: 'p50', at, goal: at, activity: 'walk'});
+    for (let k = 0; k < 60; k++) crew.step(DT);
+    crew.dispatch({staff_id: 'cook', seq: 2, goal: at, activity: 'prep', gesture: 'touch', work_point: {x: 2.62, y: 1.82, z: 0.98}});
+    for (let k = 0; k < 120; k++) crew.step(DT);
+    const grip = worldToCookLocal(crew.frames()[0]!.root, crew.frames()[0]!.sockets.grip_L);
+    expect(grip[0]).toBeLessThan(-0.2);
+    expect(grip[2]).toBeLessThan(0.8);
+    expect(() => crew.dispatch({staff_id: 'cook', seq: 3, goal: at, activity: 'prep', gesture: 'touch', free_hand: 'pocket' as never})).toThrow('free_hand');
   });
 
   test('switching gestures in place hands the socket over smoothly', () => {

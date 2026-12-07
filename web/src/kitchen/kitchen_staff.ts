@@ -113,6 +113,15 @@ export const STAFF_CHEST_CARRY_SHARE = 0.52;
 /** Of the one-handed hold: distance in front of the torso surface and right of the midline, at p50 size [m]. */
 const CHEST_CARRY_AHEAD_M = 0.12;
 const CHEST_CARRY_RIGHT_M = 0.12;
+/**
+ * The tucked free hand (`free_hand: 'tuck'`): its grip rests this far in front of the torso surface at p50 size [m],
+ * this fraction of the torso radius left of the midline, and this share of the way from elbow to shoulder height.
+ */
+const TUCK_AHEAD_M = 0.05;
+const TUCK_RIGHT_FRACTION = 0.55;
+const TUCK_HEIGHT_SHARE = 0.6;
+/** Share of the hand-over by which a tucking hand's rise leads its forward travel. */
+const TUCK_RISE_LEAD = 0.1;
 /** Forward reach of a two-handed carry's load from the hips, for the balance model [m]. */
 const BOTH_CARRY_AHEAD_M = 0.24;
 /** Arm reach the torso hinge aims a task target inside, and where the soft reach limit starts (fractions). */
@@ -813,6 +822,15 @@ export interface StaffDispatch {
    * `HEAVY_DUAL_HAND_THRESHOLD_KG`, else refused) is held level by its near edge, extending ahead of the hand.
    */
   carry_hand?: StaffCarryHand;
+  /**
+   * prep: what the left hand does when the right works alone. `hang` (default): with `touch`, `stir` or `ladle` it
+   * hangs at the side, and `chop` uses it as the claw. `tuck`: with `touch`, `stir`, `ladle` or `chop` (which then
+   * drops the claw, e.g. taking a knife from a rack) its grip rests against the front of the lower chest, left of the
+   * midline (p50: about 1.27 m high, 0.26 m ahead of the root, 0.11 m left), riding with the torso as it leans and
+   * twists, so it cannot dangle under or reach over the edge of a counter. It sits above a counter in front, so a
+   * tall vessel there can be in its way. `wash` keeps both hands scrubbing either way.
+   */
+  free_hand?: 'hang' | 'tuck';
   max_walk_speed_m_s?: number;
   /**
    * Hold this facing (kitchen yaw [rad]) while walking the via points and goal, instead of turning to the direction
@@ -981,6 +999,11 @@ interface SmoothState {
   handMode: string;
   prevSockets: Record<StaffSocket, Vec3> | null;
   wrist: {L: number; R: number};
+  /** Where a tucked free left hand rests, cook-local, from last frame's posed chest; whether it was tucked. */
+  tuck: Vec3 | null;
+  handTucked: {L: boolean; R: boolean};
+  /** The current hand-over tucks the hand (1), untucks it (-1), or neither (0). */
+  tuckMove: {L: number; R: number};
 }
 
 interface SimState {
@@ -1130,10 +1153,13 @@ function activityTargets(d: StaffDispatch, rig: StaffRig, st: SimState, plan: Pl
     }
     // chop: fs-mbd KnifePinchAndClaw with the palm grips 7 cm either side of the work point; the claw is guarded
     // >= 25 mm behind the blade plane through pinch_grip_R.
+    // `free_hand: 'tuck'` leaves the claw out: the right hand works alone (taking a knife from a rack) and the left
+    // tucks at the chest instead of reaching over the counter edge below the work point.
     const chop = CHOP_LIFT_M * 0.5 * (1 - Math.cos(2 * Math.PI * CHOP_HZ * time));
-    const left = add(w, scale(right, -CHOP_SIDE_M));
+    const claw = d.free_hand !== 'tuck';
+    const left = claw ? add(w, scale(right, -CHOP_SIDE_M)) : null;
     const knife = add(add(w, scale(right, CHOP_SIDE_M)), [0, 0, 0.02 + chop]);
-    return {...task, left, right: knife, sockets: GRIPS, guard: true, reach: {L: left, R: knife}};
+    return {...task, left, right: knife, sockets: GRIPS, guard: claw, reach: {L: left, R: knife}};
   }
   return {...none, left: null, right: null, sockets: GRIPS, reach: {L: null, R: null}, gaze: ahead};
 }
@@ -1179,7 +1205,10 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
     const drop = Math.sqrt(Math.max(hang * hang - (0.05 * p.scale) ** 2 - y * y, 0));
     return [x, y, p.shoulder - drop];
   };
-  const freeL = freeHand(-1, (still ? 0 : 0.04 * p.scale) + swing);
+  // `free_hand: 'tuck'` on a one-handed gesture holds the free left hand against the front of the chest, riding with
+  // the torso: it cannot dangle under a counter's edge as the torso leans over it.
+  const tuckL = d.free_hand === 'tuck' && Boolean(t.gesture && t.left === null) && sm.tuck !== null;
+  const freeL = tuckL ? sm.tuck! : freeHand(-1, (still ? 0 : 0.04 * p.scale) + swing);
   const freeR = freeHand(1, 0.04 * p.scale - swing);
   // Correction 9: the arm solve places the controlled socket. Its rest offset from the elbow joint (forearm head),
   // through the wrist bent `wrist` about the rest axis normal to the forearm, is the arm's second link.
@@ -1202,7 +1231,7 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
   const mode = t.gesture ?? (t.carry ? `carry-${t.carry.hand}` : 'free');
   const modeChanged = sm.handMode !== mode;
   sm.handMode = mode;
-  const handOver = (side: 'L' | 'R', task: Vec3 | null, free: Vec3): Vec3 => {
+  const handOver = (side: 'L' | 'R', task: Vec3 | null, free: Vec3, tucked = false): Vec3 => {
     const want = task ? worldToCookLocal(root, task) : free;
     const socket = t.sockets[side];
     const socketChanged = sm.handSocket[side] !== socket || (modeChanged && task !== null);
@@ -1212,19 +1241,30 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
       if (side === 'L') sm.handL = current;
       else sm.handR = current;
     }
-    if (!snap && current && (sm.handTask[side] !== (task !== null) || socketChanged)) {
+    const tuckChanged = !task && sm.handTucked[side] !== tucked;
+    if (!snap && current && (sm.handTask[side] !== (task !== null) || socketChanged || tuckChanged)) {
       sm.handFrom[side] = current;
       sm.handT[side] = 0;
+      sm.tuckMove[side] = tuckChanged ? (tucked ? 1 : -1) : 0;
     }
+    sm.handTucked[side] = !task && tucked;
     sm.handSocket[side] = socket;
     sm.handTask[side] = task !== null;
     const from = sm.handFrom[side];
     if (snap || !from || sm.handT[side] >= HAND_TRANSITION_S) return want;
     sm.handT[side] = Math.min(sm.handT[side] + dt, HAND_TRANSITION_S);
-    const s = smoothstep(sm.handT[side] / HAND_TRANSITION_S);
-    return add(from, scale(sub(want, from), s));
+    const u = sm.handT[side] / HAND_TRANSITION_S;
+    // Tucking, the hand's rise leads its forward travel a little (untucking, its return leads its drop), so it
+    // passes higher over the edge of a counter in front. A longer lead folds the elbow past its range.
+    const span = 1 - TUCK_RISE_LEAD;
+    const early = smoothstep(clamp(u / span, 0, 1));
+    const late = smoothstep(clamp((u - TUCK_RISE_LEAD) / span, 0, 1));
+    const move = sm.tuckMove[side];
+    const sH = move > 0 ? late : move < 0 ? early : smoothstep(u);
+    const sV = move > 0 ? early : move < 0 ? late : smoothstep(u);
+    return [from[0] + (want[0] - from[0]) * sH, from[1] + (want[1] - from[1]) * sH, from[2] + (want[2] - from[2]) * sV];
   };
-  const wantL = handOver('L', t.left, freeL);
+  const wantL = handOver('L', t.left, freeL, tuckL);
   const wantR = handOver('R', t.right, freeR);
   const handStep = HAND_TARGET_SPEED_M_S * dt;
   sm.handL = snap || !sm.handL ? wantL : approachVec(sm.handL, wantL, handStep);
@@ -1505,6 +1545,11 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
       const f = name === 'spine_01' ? 0.28 : name === 'spine_02' ? 0.3 : 0.27;
       Q[i] = qMul(Q[b.parent]!, spineQ(f));
       P[i] = fk(i);
+      if (name === 'spine_02') {
+        // The tucked left hand's grip: at the lower chest, left of the midline, a hand's thickness off the torso.
+        const rest: Vec3 = [-TUCK_RIGHT_FRACTION * p.torsoRadius, p.torsoRadius + TUCK_AHEAD_M * p.scale, p.elbow + TUCK_HEIGHT_SHARE * (p.shoulder - p.elbow)];
+        sm.tuck = worldToCookLocal(root, add(P[i]!, qRotate(Q[i]!, sub(rest, b.head))));
+      }
     } else if (name === 'neck') {
       P[i] = fk(i);
       // Gaze in the chest frame, from the eyes; neck takes 0.45 and head 0.55 of it (fs-mbd split).
@@ -1854,6 +1899,7 @@ export class KitchenStaffCrew {
     if (cmd.at) checkFinite('at', cmd.at.x, cmd.at.y, cmd.at.yaw);
     if (!['walk', 'carry', 'prep'].includes(cmd.activity)) throw new Error(`staff dispatch: activity ${String(cmd.activity)}`);
     if (cmd.gesture !== undefined && !STAFF_GESTURES.includes(cmd.gesture)) throw new Error(`staff dispatch: gesture ${String(cmd.gesture)}`);
+    if (cmd.free_hand !== undefined && cmd.free_hand !== 'hang' && cmd.free_hand !== 'tuck') throw new Error(`staff dispatch: free_hand ${String(cmd.free_hand)}`);
     if (cmd.carry_hand !== undefined && cmd.carry_hand !== 'both' && cmd.carry_hand !== 'right') {
       throw new Error(`staff dispatch: carry_hand ${String(cmd.carry_hand)}`);
     }
@@ -1885,7 +1931,7 @@ export class KitchenStaffCrew {
       root,
       time: 0,
       gait: newGait(root, rig.profile),
-      smooth: {init: false, handL: null, handR: null, tf: 0, ty: 0, shiftY: 0, neckYaw: 0, neckPitch: 0, toe: {L: 0, R: 0}, toeLift: {L: 0, R: 0}, wasSwinging: {L: false, R: false}, footPitch: {L: 0, R: 0}, liftPitch: {L: 0, R: 0}, pelvisZ: null, handTask: {L: false, R: false}, handFrom: {L: null, R: null}, handT: {L: HAND_TRANSITION_S, R: HAND_TRANSITION_S}, handSocket: {L: 'grip_L', R: 'grip_R'}, handMode: 'free', prevSockets: null, wrist: {L: 0, R: 0}},
+      smooth: {init: false, handL: null, handR: null, tf: 0, ty: 0, shiftY: 0, neckYaw: 0, neckPitch: 0, toe: {L: 0, R: 0}, toeLift: {L: 0, R: 0}, wasSwinging: {L: false, R: false}, footPitch: {L: 0, R: 0}, liftPitch: {L: 0, R: 0}, pelvisZ: null, handTask: {L: false, R: false}, handFrom: {L: null, R: null}, handT: {L: HAND_TRANSITION_S, R: HAND_TRANSITION_S}, handSocket: {L: 'grip_L', R: 'grip_R'}, handMode: 'free', prevSockets: null, wrist: {L: 0, R: 0}, tuck: null, handTucked: {L: false, R: false}, tuckMove: {L: 0, R: 0}},
       prevLocal: null,
       prevAnkles: null,
     };

@@ -584,6 +584,20 @@ export class MealTraffic {
     for (const t of order) {
       if (!t.plan || handled.has(t.agent.id)) continue;
       this.progress(t);
+      // At a station the workcell owns the loaded withdrawal. A parked
+      // colleague still has to respond when it physically arrests that step.
+      if (t.agent.activity === "withdrawing") {
+        const blocked = blockers.get(t.agent.id);
+        if (blocked && blocked.fraction < .98) for (const id of blocked.agents) {
+          const peer = this.tracks.get(id), away = blocked.away?.[id];
+          if (peer?.agent.activity !== "idle" || !away || handled.has(id) ||
+              this.givingWayTo(peer, t) && this.moving(peer)) continue;
+          if (this.separateWaitingPeer(t, peer, away)) {
+            handled.add(id);
+            break;
+          }
+        }
+      }
       if (isProtected(t.agent)) continue;
       const state = t.plan.state;
       const parked = state === "hold" || state === "blocked" || ((state === "yield" || state === "make-way" || state === "queue") && this.arrived(t));
@@ -813,6 +827,17 @@ export class MealTraffic {
     t.progressLeft = pathLength(this.ahead(t));
     const by = blocked?.agents.map(id => this.tracks.get(id)).find((o): o is Track => Boolean(o));
     if (by) {
+      // A cook backing out can be pinned between a colleague and the range.
+      // If that colleague is holding for this very step, waiting longer cannot
+      // separate their arms. Let the waiting body step off the measured contact.
+      const away = blocked?.away?.[by.agent.id];
+      if (away && this.givingWayTo(t, by) && by.plan?.state === "hold" && by.plan.waitFor === t.agent.id &&
+          !isProtected(by.agent) && !handled.has(by.agent.id) && this.separateWaitingPeer(t, by, away)) {
+        this.setPlan(t, "hold", [t.agent.position], by.agent.id, `${by.agent.id} stepping clear`);
+        handled.add(t.agent.id);
+        handled.add(by.agent.id);
+        return;
+      }
       if (this.givingWayTo(by, t) && !this.moving(by) && !handled.has(by.agent.id)) {
         // It parked in our way after all: it steps off our corridor as it now runs.
         handled.add(t.agent.id);
@@ -887,6 +912,14 @@ export class MealTraffic {
     const back = this.escape(t, [], this.zonesFor(t).concat(parked), undefined, [turnClear]);
     if (!back || pathLength([p, ...back]) <= 1.5 * ARRIVE_M) return null;
     return truncate([p, ...back], limit).slice(1);
+  }
+
+  /** Step the waiting body off the measured contact, keeping its current facing. */
+  private separateWaitingPeer(t: Track, peer: Track, away: FloorPoint) {
+    const back = this.stepBack(peer, t, [-away[0], -away[1]], true);
+    if (!back) return false;
+    this.setPlan(peer, "make-way", back, t.agent.id, `separate from ${t.agent.id}`, peer.agent.yaw);
+    return true;
   }
 
   /** Does the way ahead of `t` lead against `away` (into whoever it is in contact with)? */

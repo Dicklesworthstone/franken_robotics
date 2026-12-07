@@ -45,6 +45,7 @@ function perform(b:KitchenMealService,a:MealAssignment,p:MealProps,limit:number,
   const dt=1/30,poses=new Map<string,Vector3>();
   let last="",receipt="",seq=0,anyContact=false,released=false,heldOnce=false,blockedChecked=false;
   let peakW=0,minPourC=Infinity,frozenCutChecked=false,flangesCleared=false,hoverChecked=false;
+  let rackHoverChecked=false;
   const parkedRotation=p.knife.mesh.getWorldQuaternion(new Quaternion());
   let liftingEdge:{rotation:Quaternion;bellyY:number}|undefined;
   const start=b.elapsedS,electricity=()=>b.soup.passHeatJ+b.pasta.passHeatJ+b.side.passHeatJ;
@@ -54,7 +55,16 @@ function perform(b:KitchenMealService,a:MealAssignment,p:MealProps,limit:number,
     world.addFixture(tableId,tableSolids);
     world.registerAgent(vesselAgentDef("soup-pan",[0,0,0],visibleSolids(hotel)));
   }
-  const onSteel=()=>Boolean(world.restingSupport("soup-pan",kitchenLocalPoseFromThreeMatrix(hotel.matrixWorld),tableId,.002,.88));
+  const id=a.id==="knife"?"prep-knife":"service-ladle", rackId=id+"-rest";
+  const parts=p.physical(b), utensil=parts.find(prop=>prop.id===id)!.mesh, rack=parts.find(prop=>prop.id===rackId)!.mesh;
+  world.registerAgent(vesselAgentDef(id,[0,0,0],visibleSolids(utensil)));
+  world.registerAgent(vesselAgentDef(rackId,[0,0,0],visibleSolids(rack)));
+  world.detachVessel(rackId,kitchenLocalPoseFromThreeMatrix(rack.matrixWorld));
+  const supports=(tool:string,worker:string,fixture:string)=>{
+    const body=tool===id?utensil:hotel;
+    return worker===a.worker&&Boolean(world.restingSupport(tool,kitchenLocalPoseFromThreeMatrix(body.matrixWorld),
+      fixture===stations.pass.fixture?tableId:fixture,.002,.88));
+  };
   for(let i=0;i<limit;i++){
     p.update(b);
     const plan=p.tools.plan(b,a)!;
@@ -95,6 +105,20 @@ function perform(b:KitchenMealService,a:MealAssignment,p:MealProps,limit:number,
         expect(b.portionsServed("broccoli")+b.portionsServed("soup")+b.portionsServed("pasta")).toBe(portions);
         blockedChecked=true;continue;
       }
+      if(plan.key.includes("/reseat/")&&!rackHoverChecked) {
+        // Four millimetres is inside the wrist's alignment tolerance but
+        // outside the load-bearing contact skin of the original rack.
+        const hover=plan.target.y+.004,from=prop.motion.from.p[2],to=prop.motion.to.p[2];
+        if(from>hover&&to<=hover) {
+          const fraction=(from-hover)/(from-to);
+          p.accept(id,interpolatePose(prop.motion,fraction));actor.commitFraction(a.worker,fraction);
+          expect(utensil.getWorldPosition(new Vector3()).distanceTo(plan.target)).toBeLessThan(.006);
+          expect(supports(id,a.worker,"vessel:"+rackId)).toBe(false);
+          expect(p.tools.observe(b,a,actor.frames()[0]!,bladeTouch,supports)).toBe(false);
+          expect(p.tools.plan(b,a)?.held).toBe(true);
+          rackHoverChecked=true;continue;
+        }
+      }
       if(plan.key.startsWith("soup-pan/seat/")&&!hoverChecked) {
         const floor=stations.pass.work[2],hover=floor+0.010;
         const fromZ=prop.motion.from.p[2],toZ=prop.motion.to.p[2];
@@ -104,8 +128,8 @@ function perform(b:KitchenMealService,a:MealAssignment,p:MealProps,limit:number,
           const fraction=(fromZ-hover)/(fromZ-toZ);
           p.accept(prop.id,interpolatePose(prop.motion,fraction));
           actor.commitFraction(a.worker,fraction);
-          expect(onSteel()).toBe(false);
-          expect(p.tools.observe(b,a,actor.frames()[0]!,undefined,onSteel)).toBe(false);
+          expect(supports("soup-pan",a.worker,stations.pass.fixture)).toBe(false);
+          expect(p.tools.observe(b,a,actor.frames()[0]!,undefined,supports)).toBe(false);
           expect(p.tools.plan(b,a)?.held).toBe(true);
           expect(prop.mesh.getWorldPosition(new Vector3()).y-floor).toBeCloseTo(0.010,8);
           hoverChecked=true;continue;
@@ -115,7 +139,7 @@ function perform(b:KitchenMealService,a:MealAssignment,p:MealProps,limit:number,
     }
     actor.commitFraction(a.worker,1);
     const f=actor.frames()[0]!,before=b.portionsServed("soup")+b.portionsServed("pasta")+b.portionsServed("broccoli");
-    const ready=p.tools.observe(b,a,f,bladeTouch,onSteel)===true;
+    const ready=p.tools.observe(b,a,f,bladeTouch,supports)===true;
     if(plan.key.startsWith("soup-pan/withdraw/")&&!p.tools.pan){
       // The cook can go back to the rack only once *both* actual hand sockets
       // are above the rim and back on its aisle side.
@@ -170,9 +194,9 @@ function perform(b:KitchenMealService,a:MealAssignment,p:MealProps,limit:number,
       if(b.completed.has(a.id)&&released)break;
     }else if(ready&&released&&p.tools.plan(b,a)?.key.includes("/done/"))break;
   }
-  const supported=a.id==="serve"&&onSteel();
+  const supported=a.id==="serve"&&supports("soup-pan",a.worker,stations.pass.fixture);
   p.root.removeFromParent();
-  return {keys:[...keys],anyContact,released,heldOnce,blockedChecked,frozenCutChecked,flangesCleared,hoverChecked,supported,poses,receipt,peakW,minPourC,elapsed:b.elapsedS-start};
+  return {keys:[...keys],anyContact,released,heldOnce,blockedChecked,frozenCutChecked,flangesCleared,hoverChecked,rackHoverChecked,supported,poses,receipt,peakW,minPourC,elapsed:b.elapsedS-start};
 }
 
 test("real knife must be picked up from the board, meet the actual carrot and return to support before hand contact clears",async()=>{
@@ -181,6 +205,7 @@ test("real knife must be picked up from the board, meet the actual carrot and re
   expect([...new Set(result.keys.map(k=>k.split("/")[1]))]).toEqual(["pickup","lift","over-board","work","lift-cut","return","reseat","clear","done"]);
   expect(result.anyContact).toBe(true);expect(result.heldOnce).toBe(true);expect(result.released).toBe(true);
   expect(result.blockedChecked).toBe(true);expect(result.frozenCutChecked).toBe(true);
+  expect(result.rackHoverChecked).toBe(true);
   const parked=p.physical(b).find(v=>v.id==="prep-knife")!;
   expect(parked.holder).toBeNull();
   const bottom=new Box3().setFromObject(parked.mesh,true).min.y;
@@ -215,6 +240,7 @@ test("one cook visibly portions all 25 guests from the actual soup and pasta pan
   expect(result.released,result.receipt).toBe(true);expect(b.completed.has("serve"),result.receipt).toBe(true);
   expect(result.flangesCleared,result.receipt).toBe(true);
   expect(result.hoverChecked,result.receipt).toBe(true);
+  expect(result.rackHoverChecked,result.receipt).toBe(true);
   expect(b.portionsServed("soup")).toBe(25);expect(b.portionsServed("pasta")).toBe(25);
   expect(b.dishes).toHaveLength(5);
   expect(b.soup.contentsKg).toBeLessThan(1e-8);

@@ -145,6 +145,35 @@ const blindAisle = (variant: 'outside' | 'inside', useTraffic: boolean) => {
 };
 
 describe('meal traffic on the real kitchen floor', () => {
+  test('the idle line cook clears a loaded withdrawal stopped by its forearm at the pasta range', () => {
+    // Original P50 torso–P95 forearm contact while backing the full hotel
+    // away from the range. Neither planner had an outstanding walking goal.
+    const crew = new KitchenStaffCrew(rigs);
+    for (const [id, preset, at] of [
+      ['chef-prep', 'p50', {x:13.590016, y:8.841762, yaw:0}],
+      ['chef-line', 'p95', {x:13.024987, y:8.857253, yaw:1.684462}],
+    ] as const) crew.dispatch({staff_id:id,preset,at,goal:at,activity:'walk',seq:1});
+    const frame = (id: string) => crew.frames().find(f => f.staff_id === id)!;
+    const carrier = staffTrafficAgent(frame('chef-prep'), 'withdrawing');
+    const run = (activity: TrafficAgent['activity'], fraction: number) => {
+      const peer = staffTrafficAgent(frame('chef-line'), activity);
+      const map = walkMap(), traffic = new MealTraffic(map, room.room_width_m, room.room_depth_m);
+      traffic.plan(carrier.id, carrier.position, carrier.position, carrier.yaw);
+      const prior = traffic.plan(peer.id, peer.position, peer.position, peer.yaw);
+      const norm = Math.hypot(.966142508, -.249785441);
+      const away: FloorPoint = [.966142508 / norm, -.249785441 / norm];
+      traffic.observe(.2, [carrier, peer], new Map([[carrier.id, {fraction, agents: [peer.id], away: {[peer.id]: away}}]]));
+      return {map, peer, away, plan: traffic.current(peer.id)!, prior};
+    };
+    const blocked = run('idle',0), end = blocked.plan.route.at(-1)!;
+    expect(blocked.plan.state).toBe('make-way');
+    expect(blocked.plan.waitFor).toBe(carrier.id);
+    expect(blocked.plan.facing).toBe(blocked.peer.yaw);
+    expect(blocked.map.clear(blocked.peer.position,end)).toBe(true);
+    expect((end[0]-blocked.peer.position[0])*-blocked.away[0] +
+      (end[1]-blocked.peer.position[1])*-blocked.away[1]).toBeGreaterThan(.15);
+    for (const control of [run('idle',1),run('working',0)]) expect(control.plan).toEqual(control.prior);
+  });
   for (const variant of ['outside', 'inside'] as const) {
     test(`blind aisle (${variant}): opposing loaded cooks pass without touching; one gives way, as the rules rank them`, () => {
       const {floor, arrived} = blindAisle(variant, true);

@@ -3,7 +3,7 @@ import type { KitchenMealService, MealAssignment } from "./meal_service";
 import type { StaffFrame, StaffGesture, StaffMotionProposal } from "./kitchen_staff";
 import { MealUtensil, type UtensilUse } from "./meal_utensils";
 import type { LinkMotion, RigidPose } from "./spatial_contacts";
-import { orientedPose, ServingLadle, servingOrientation, type ServingVessels } from "./serving_ladle";
+import { bowlAperture, orientedPose, ServingLadle, servingOrientation, type ServingVessels } from "./serving_ladle";
 import { ServingPanAction } from "./serving_pan";
 import { ServingPasta } from "./serving_pasta";
 
@@ -171,7 +171,8 @@ export class MealToolsWork {
     return {key,target,stancePoint:stancePoint.clone(),held:isHeld(h.step),gesture,toolId:s.id,preserveGripDuringWalk};
   }
 
-  observe(b:KitchenMealService,a:MealAssignment,f:StaffFrame,bladeTouch?:boolean,onPassSteel?:()=>boolean):boolean|null {
+  observe(b:KitchenMealService,a:MealAssignment,f:StaffFrame,bladeTouch?:boolean,
+    supports?: (tool:string, holder:string, fixture:string)=>boolean):boolean|null {
     const s=this.state(b,a);if(!s)return null;
     const h=s.hold,hand=pinch(f),park=toThree(s.park);
     if(f.staff_id!==h.worker)return false;
@@ -197,7 +198,8 @@ export class MealToolsWork {
       const ordinal=b.portionsServed("soup"), pass=b.soupAtPass;
       const family=Math.min(b.familySoup.length-1,Math.floor(ordinal/5));
       const withdrawal=this.pan.step==="withdraw"?this.pan.plan(ordinal):undefined;
-      this.pan.update(f,ordinal,pass.airborneKg,b.soup.contentsKg,Math.max(0,5*pass.kgPerGuest-b.familySoup[family]!.contentsKg),onPassSteel);
+      this.pan.update(f,ordinal,pass.airborneKg,b.soup.contentsKg,Math.max(0,5*pass.kgPerGuest-b.familySoup[family]!.contentsKg),
+        () => Boolean(supports?.("soup-pan",h.worker,b.stations.pass.fixture)));
       b.soupHeldAtPass=this.pan.held;
       if(this.pan.done){
         this.pan=undefined;h.finishSoup=false;h.component="pasta";h.ordinal=b.portionsServed("pasta");
@@ -219,7 +221,7 @@ export class MealToolsWork {
       if(clearOfTool){
         if(h.finishSoup){
           const {source,bowls,obstructions,support}=this.geometry.soupServing(h.ordinal);
-          this.pan=new ServingPanAction(source,bowls,h.worker,b.stations.pass,support,obstructions);h.step="pan";
+          this.pan=new ServingPanAction(source,bowls.map(bowlAperture),h.worker,b.stations.pass,support,obstructions);h.step="pan";
         }else h.step="done";
       }
       return h.step==="done";
@@ -234,7 +236,8 @@ export class MealToolsWork {
       return false;
     }
     if(h.step==="reseat"){
-      if(p.distanceTo(park)<=0.006&&kq(s.accepted).angleTo(kq(s.park))<0.04)h.step="clear";
+      if(p.distanceTo(park)<=0.006&&kq(s.accepted).angleTo(kq(s.park))<0.04&&
+        supports?.(s.id,h.worker,"vessel:"+s.id+"-rest"))h.step="clear";
       return false;
     }
     if(h.step==="over-board"){

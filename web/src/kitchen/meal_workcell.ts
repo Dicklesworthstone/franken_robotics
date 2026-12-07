@@ -1068,8 +1068,11 @@ export class MealWorkcell {
     const pour = atSoupPot(assignment) ? this.props.vegetablePour.plan(worker.role) : undefined;
     const onFulcrum = pour && pour.phase !== "approach" && pour.phase !== "seat";
     const apron = this.staffAprons.get(worker.id);
+    // The drain sequence backs away from the basket, steps along the aisle,
+    // then approaches the oil. Starting a second range approach at the tool
+    // change would turn the cook's hand into the oven door before that retreat.
     const approachKey = assignment &&
-      [assignment.id, assignment.station, rangeTool ? tool?.toolId : ""].join("/");
+      [assignment.id, assignment.station, rangeTool && assignment.id !== "drain" ? tool?.toolId : ""].join("/");
     const atApron = cook && apron && !apron.aligned && apron.task === approachKey &&
       Math.hypot(cook.root.x - apron.at[0], cook.root.y - apron.at[1]) < 0.055 &&
       Math.cos(cook.root.yaw - apron.facing) > Math.cos(0.045);
@@ -1337,15 +1340,18 @@ export class MealWorkcell {
         const heldKg = loaded ? hotel?.mass_kg ?? b.lots[cargo].kg + 0.25 : undefined;
         const oneHand = cargo !== "soup-pan" &&
           (heldKg === undefined ? Boolean(tool?.held) : heldKg < HEAVY_DUAL_HAND_THRESHOLD_KG);
+        const shortHold = hotel && !decision.via.length &&
+          Math.hypot(decision.stand[0] - worker.position[0], decision.stand[1] - worker.position[1]) < STAFF_FACING_WALK_MAX_M - .02;
+        const facing = decision.facing ?? (shortHold ? cook?.root.yaw : undefined);
         this.crew.dispatch({
           staff_id: worker.id,
           seq: ++this.commandSeq,
           goal: { x: decision.stand[0], y: decision.stand[1], yaw: decision.facing ?? decision.yaw },
           via: decision.via.map(([x, y]) => ({ x, y })),
-          walk_facing_rad: decision.facing,
+          walk_facing_rad: facing,
           activity: loaded || tool?.held ? "carry" : "walk",
           carry_hand: oneHand ? "right" : "both",
-          keep_grip: Boolean(hotel),
+          keep_grip: Boolean(hotel && facing !== undefined),
           load: hotel ?? (loaded
             ? { id: cargo, mass_kg: b.lots[cargo].kg + 0.25, size_m: [0.30, 0.22, 0.10] }
             : undefined),
@@ -2172,8 +2178,7 @@ export class MealWorkcell {
         ? Boolean(dressed)
         : a.id === "soup-pass" && a.phase === "collect"
         ? f.phase === "working" && this.props.hotPan.atGrip(f)
-        : this.props.tools.observe(this.batch, a, f, Boolean(this.contacts.bladeTouch(f.staff_id)),
-          () => supported("soup-pan", f.staff_id, this.stations.pass.fixture)) ??
+        : this.props.tools.observe(this.batch, a, f, Boolean(this.contacts.bladeTouch(f.staff_id)), supported) ??
           this.props.stirring.observe(this.batch, a, f);
       this.ready.set(
         f.staff_id,

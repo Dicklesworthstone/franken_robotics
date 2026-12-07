@@ -184,6 +184,7 @@ export class ServingPanAction {
   private readonly baseCorners: Vector3[];
   private readonly railTop: number;
   private readonly obstructions: Box3[];
+  private readonly towardCook: Vector3;
   private phase: FinishPhase = "grip";
   private waypoint?: PanPose;
   private revision = 0;
@@ -193,8 +194,9 @@ export class ServingPanAction {
   private pourAngle = 0;
   private lastMeter = -Infinity;
 
-  constructor(readonly source: Object3D, private readonly bowls: readonly Object3D[], readonly worker: string,
+  constructor(readonly source: Object3D, private readonly bowls: readonly {shell: Object3D; height: number; radius: number}[], readonly worker: string,
     dock: MealDock, support?: Object3D, obstructions: readonly Object3D[] = []) {
+    this.towardCook = new Vector3(-Math.cos(dock.yaw), 0, Math.sin(dock.yaw));
     this.original = this.pose();
     this.carry = new HotPanCarry(source, "serve");
     const g = this.carry.grips();
@@ -242,10 +244,13 @@ export class ServingPanAction {
   private atBowl(angle: number): PanPose {
     const q = new Quaternion().setFromAxisAngle(this.axis, angle).multiply(this.original.q);
     const dish = this.bowls[this.dish]!;
-    const mouth = dish.localToWorld(new Vector3(0, 0.124, 0));
+    // Tip over the near third of the ceramic opening. Reaching across its
+    // centre at full tilt puts the upper flange beyond the cook's right hand.
+    const mouth = dish.shell.localToWorld(new Vector3(0, dish.height + 0.035, 0))
+      .addScaledVector(this.towardCook, dish.radius / 3);
     const origin = mouth.clone().sub(this.corner.clone().applyQuaternion(q));
     const bounds = new Box3().setFromPoints(this.solidCorners.map(p=>p.clone().applyQuaternion(q).add(origin)));
-    const rimY = dish.localToWorld(new Vector3(0, 0.089, 0)).y;
+    const rimY = dish.shell.localToWorld(new Vector3(0, dish.height, 0)).y;
     // Lift before sliding over the whole bench. Once at the family, retain
     // clearance above any pan, rack or metal utensil within the tipped footprint.
     const crossing = this.phase === "over-bowl" || this.phase === "level";

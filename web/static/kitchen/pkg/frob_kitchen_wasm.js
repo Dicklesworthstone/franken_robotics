@@ -107,6 +107,15 @@ export class WasmKitchenPhysics {
         wasm.wasmkitchenphysics_set_obstacles(this.__wbg_ptr, ptr0, len0);
     }
     /**
+     * Replace dynamic peer outlines: each row is body id, vertex count, then x/y pairs.
+     * @param {Float64Array} packed
+     */
+    set_peer_footprints(packed) {
+        const ptr0 = passArrayF64ToWasm0(packed, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        wasm.wasmkitchenphysics_set_peer_footprints(this.__wbg_ptr, ptr0, len0);
+    }
+    /**
      * Step all robots simultaneously over `dt_s` with coupled Delassus contact resolution.
      *
      * Input per robot (`BODY_INPUT_STRIDE = 21`):

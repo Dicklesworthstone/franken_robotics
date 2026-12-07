@@ -82,6 +82,10 @@ pub struct BodyContactReport {
 pub struct DelassusContactSolver {
     warmstart: BTreeMap<ContactKey, (f64, f64)>,
     contacts: Vec<ContactPoint>,
+    contact_origins: Vec<[f64; 2]>,
+    body_heights_m: Vec<f64>,
+    obstacle_min_z_m: Vec<f64>,
+    peer_footprints: BTreeMap<u32, Vec<[f64; 2]>>,
 }
 
 impl Default for DelassusContactSolver {
@@ -96,11 +100,43 @@ impl DelassusContactSolver {
         Self {
             warmstart: BTreeMap::new(),
             contacts: Vec::with_capacity(64),
+            contact_origins: Vec::new(),
+            body_heights_m: Vec::new(),
+            obstacle_min_z_m: Vec::new(),
+            peer_footprints: BTreeMap::new(),
         }
     }
 
     pub fn clear_warmstart(&mut self) {
         self.warmstart.clear();
+    }
+
+    /// Per-body convex outlines in counterclockwise local forward/left order. An absent
+    /// outline uses the original OBB; fixture and room contacts retain their broad hull.
+    pub fn set_peer_footprints(&mut self, mut packed: &[f64]) {
+        self.peer_footprints.clear();
+        while let [id, count, coordinates @ ..] = packed {
+            let n = *count as usize;
+            if !(3..=64).contains(&n) || coordinates.len() < 2 * n {
+                break;
+            }
+            let (row, tail) = coordinates.split_at(2 * n);
+            if id.is_finite() && row.iter().all(|v| v.is_finite()) {
+                self.peer_footprints
+                    .insert(*id as u32, row.as_chunks::<2>().0.to_vec());
+            }
+            packed = tail;
+        }
+    }
+
+    /// Heights follow the ordering of the packed body and obstacle rows. Empty
+    /// arrays keep the planar API's conservative, full-height fixtures.
+    pub fn set_contact_heights(&mut self, body_heights_m: &[f64], obstacle_min_z_m: &[f64]) {
+        self.body_heights_m.clear();
+        self.body_heights_m.extend_from_slice(body_heights_m);
+        self.obstacle_min_z_m.clear();
+        self.obstacle_min_z_m.extend_from_slice(obstacle_min_z_m);
+        self.clear_warmstart();
     }
 
     /// Solve coupled simultaneous normal complementarity & Coulomb friction across all
@@ -127,7 +163,17 @@ impl DelassusContactSolver {
         // 2. Narrowphase: OBB <-> room perimeter walls & static/dynamic AABB obstacles
         for i in 0..n_b {
             self.collide_obb_walls(bodies, i, room_w, room_d, 0.36);
-            for obs in obstacles {
+            let body_height = self.body_heights_m.get(i).copied();
+            for (j, obs) in obstacles.iter().enumerate() {
+                // Allow the same 4 cm chassis/articulation margin as the kitchen controller.
+                if let (Some(height), Some(&base)) = (body_height, self.obstacle_min_z_m.get(j))
+                    && height.is_finite()
+                    && height >= 0.0
+                    && base.is_finite()
+                    && base > height + 0.04
+                {
+                    continue;
+                }
                 self.collide_obb_aabb(bodies, i, *obs);
             }
         }
@@ -168,8 +214,10 @@ impl DelassusContactSolver {
                 (0.0, 0.0, 0.0, 0.0)
             };
 
-            c.w_nn = (a.inv_mass + rn_a * rn_a * a.inv_inertia + inv_mb + rn_b * rn_b * inv_ib).max(1e-9);
-            c.w_tt = (a.inv_mass + rt_a * rt_a * a.inv_inertia + inv_mb + rt_b * rt_b * inv_ib).max(1e-9);
+            c.w_nn = (a.inv_mass + rn_a * rn_a * a.inv_inertia + inv_mb + rn_b * rn_b * inv_ib)
+                .max(1e-9);
+            c.w_tt = (a.inv_mass + rt_a * rt_a * a.inv_inertia + inv_mb + rt_b * rt_b * inv_ib)
+                .max(1e-9);
             c.w_nt = rn_a * rt_a * a.inv_inertia + rn_b * rt_b * inv_ib;
 
             // MuJoCo 5th-order polynomial solimp impedance curve d(r) in [d_min, d_max]
@@ -200,7 +248,11 @@ impl DelassusContactSolver {
             let k_ref = 1.0 / (d_max * d_max * tc * tc * dr * dr);
             let b_ref = 2.0 / (d_max * tc);
             let gap = (c.penetration - 0.0006).max(0.0);
-            let bounce = if vn0 < -0.22 { -0.24 * (vn0 + 0.22) } else { 0.0 };
+            let bounce = if vn0 < -0.22 {
+                -0.24 * (vn0 + 0.22)
+            } else {
+                0.0
+            };
             let target_vn = ((k_ref * gap * dt) / (1.0 + b_ref * dt)).max(bounce);
             c.bias_vn = target_vn.min(3.5);
 
@@ -225,8 +277,8 @@ impl DelassusContactSolver {
         for _ in 0..16 {
             for k in 0..self.contacts.len() {
                 let c = self.contacts[k];
-                let tx = -c.ny;
-                let ty = c.nx;
+                let _tx = -c.ny;
+                let _ty = c.nx;
 
                 let (vn, _) = rel_vel(bodies, &c);
                 let eff_wn = c.w_nn + c.reg_n;
@@ -259,7 +311,11 @@ impl DelassusContactSolver {
             }
         }
 
-        // 5. Hard mass-weighted nonlinear penetration cleanup pass so resting contacts never sink
+        // The penetration belongs to the pose at detection. Each projection on either
+        // body changes the remaining gap for every point of every touching manifold.
+        self.contact_origins.clear();
+        self.contact_origins
+            .extend(bodies.iter().map(|b| [b.x, b.y]));
         for _ in 0..4 {
             for c in &self.contacts {
                 if c.penetration <= 0.0005 {
@@ -267,20 +323,21 @@ impl DelassusContactSolver {
                 }
                 let idx_a = c.idx_a;
                 let idx_b = c.idx_b;
-                // Re-measure live geometric separation along saved contact normal to avoid over-correction
-                let ax = bodies[idx_a].x;
-                let ay = bodies[idx_a].y;
-                let (bx, by, inv_mb) = if idx_b < n_b {
-                    (bodies[idx_b].x, bodies[idx_b].y, bodies[idx_b].inv_mass)
-                } else {
-                    (0.0, 0.0, 0.0)
+                let moved = |i: usize| {
+                    (bodies[i].x - self.contact_origins[i][0]) * c.nx
+                        + (bodies[i].y - self.contact_origins[i][1]) * c.ny
                 };
-                let _ = (ax, ay, bx, by);
+                let (moved_b, inv_mb) = if idx_b < n_b {
+                    (moved(idx_b), bodies[idx_b].inv_mass)
+                } else {
+                    (0.0, 0.0)
+                };
+                let remaining = c.penetration - (moved(idx_a) - moved_b);
                 let tot = bodies[idx_a].inv_mass + inv_mb;
-                if tot <= 1e-12 {
+                if remaining <= 0.0005 || tot <= 1e-12 {
                     continue;
                 }
-                let corr = (c.penetration * 0.42).min(0.025);
+                let corr = (remaining * 0.42).min(0.025);
                 bodies[idx_a].x += c.nx * corr * (bodies[idx_a].inv_mass / tot);
                 bodies[idx_a].y += c.ny * corr * (bodies[idx_a].inv_mass / tot);
                 if idx_b < n_b {
@@ -330,7 +387,14 @@ impl DelassusContactSolver {
         }
     }
 
-    fn collide_obb_walls(&mut self, bodies: &[ObbBody], idx: usize, room_w: f64, room_d: f64, mu: f64) {
+    fn collide_obb_walls(
+        &mut self,
+        bodies: &[ObbBody],
+        idx: usize,
+        room_w: f64,
+        room_d: f64,
+        mu: f64,
+    ) {
         let b = &bodies[idx];
         let corners = obb_corners(b.x, b.y, b.yaw, b.half_len, b.half_wid);
         let mut slot_x0 = 0u8;
@@ -341,41 +405,121 @@ impl DelassusContactSolver {
         for &[cx, cy] in &corners {
             if cx < margin && slot_x0 < 2 {
                 self.push_contact(ContactPoint {
-                    key: ContactKey { a_id: b.id, b_kind_id: 1_000_001, slot: slot_x0 },
-                    idx_a: idx, idx_b: usize::MAX, cx, cy, nx: 1.0, ny: 0.0,
-                    penetration: margin - cx, mu,
-                    arm_ax: 0.0, arm_ay: 0.0, arm_bx: 0.0, arm_by: 0.0,
-                    w_nn: 1.0, w_tt: 1.0, w_nt: 0.0, reg_n: 0.0, reg_t: 0.0, bias_vn: 0.0, lambda_n: 0.0, lambda_t: 0.0,
+                    key: ContactKey {
+                        a_id: b.id,
+                        b_kind_id: 1_000_001,
+                        slot: slot_x0,
+                    },
+                    idx_a: idx,
+                    idx_b: usize::MAX,
+                    cx,
+                    cy,
+                    nx: 1.0,
+                    ny: 0.0,
+                    penetration: margin - cx,
+                    mu,
+                    arm_ax: 0.0,
+                    arm_ay: 0.0,
+                    arm_bx: 0.0,
+                    arm_by: 0.0,
+                    w_nn: 1.0,
+                    w_tt: 1.0,
+                    w_nt: 0.0,
+                    reg_n: 0.0,
+                    reg_t: 0.0,
+                    bias_vn: 0.0,
+                    lambda_n: 0.0,
+                    lambda_t: 0.0,
                 });
                 slot_x0 += 1;
             }
             if cx > room_w - margin && slot_x1 < 2 {
                 self.push_contact(ContactPoint {
-                    key: ContactKey { a_id: b.id, b_kind_id: 1_000_002, slot: slot_x1 },
-                    idx_a: idx, idx_b: usize::MAX, cx, cy, nx: -1.0, ny: 0.0,
-                    penetration: cx - (room_w - margin), mu,
-                    arm_ax: 0.0, arm_ay: 0.0, arm_bx: 0.0, arm_by: 0.0,
-                    w_nn: 1.0, w_tt: 1.0, w_nt: 0.0, reg_n: 0.0, reg_t: 0.0, bias_vn: 0.0, lambda_n: 0.0, lambda_t: 0.0,
+                    key: ContactKey {
+                        a_id: b.id,
+                        b_kind_id: 1_000_002,
+                        slot: slot_x1,
+                    },
+                    idx_a: idx,
+                    idx_b: usize::MAX,
+                    cx,
+                    cy,
+                    nx: -1.0,
+                    ny: 0.0,
+                    penetration: cx - (room_w - margin),
+                    mu,
+                    arm_ax: 0.0,
+                    arm_ay: 0.0,
+                    arm_bx: 0.0,
+                    arm_by: 0.0,
+                    w_nn: 1.0,
+                    w_tt: 1.0,
+                    w_nt: 0.0,
+                    reg_n: 0.0,
+                    reg_t: 0.0,
+                    bias_vn: 0.0,
+                    lambda_n: 0.0,
+                    lambda_t: 0.0,
                 });
                 slot_x1 += 1;
             }
             if cy < margin && slot_y0 < 2 {
                 self.push_contact(ContactPoint {
-                    key: ContactKey { a_id: b.id, b_kind_id: 1_000_003, slot: slot_y0 },
-                    idx_a: idx, idx_b: usize::MAX, cx, cy, nx: 0.0, ny: 1.0,
-                    penetration: margin - cy, mu,
-                    arm_ax: 0.0, arm_ay: 0.0, arm_bx: 0.0, arm_by: 0.0,
-                    w_nn: 1.0, w_tt: 1.0, w_nt: 0.0, reg_n: 0.0, reg_t: 0.0, bias_vn: 0.0, lambda_n: 0.0, lambda_t: 0.0,
+                    key: ContactKey {
+                        a_id: b.id,
+                        b_kind_id: 1_000_003,
+                        slot: slot_y0,
+                    },
+                    idx_a: idx,
+                    idx_b: usize::MAX,
+                    cx,
+                    cy,
+                    nx: 0.0,
+                    ny: 1.0,
+                    penetration: margin - cy,
+                    mu,
+                    arm_ax: 0.0,
+                    arm_ay: 0.0,
+                    arm_bx: 0.0,
+                    arm_by: 0.0,
+                    w_nn: 1.0,
+                    w_tt: 1.0,
+                    w_nt: 0.0,
+                    reg_n: 0.0,
+                    reg_t: 0.0,
+                    bias_vn: 0.0,
+                    lambda_n: 0.0,
+                    lambda_t: 0.0,
                 });
                 slot_y0 += 1;
             }
             if cy > room_d - margin && slot_y1 < 2 {
                 self.push_contact(ContactPoint {
-                    key: ContactKey { a_id: b.id, b_kind_id: 1_000_004, slot: slot_y1 },
-                    idx_a: idx, idx_b: usize::MAX, cx, cy, nx: 0.0, ny: -1.0,
-                    penetration: cy - (room_d - margin), mu,
-                    arm_ax: 0.0, arm_ay: 0.0, arm_bx: 0.0, arm_by: 0.0,
-                    w_nn: 1.0, w_tt: 1.0, w_nt: 0.0, reg_n: 0.0, reg_t: 0.0, bias_vn: 0.0, lambda_n: 0.0, lambda_t: 0.0,
+                    key: ContactKey {
+                        a_id: b.id,
+                        b_kind_id: 1_000_004,
+                        slot: slot_y1,
+                    },
+                    idx_a: idx,
+                    idx_b: usize::MAX,
+                    cx,
+                    cy,
+                    nx: 0.0,
+                    ny: -1.0,
+                    penetration: cy - (room_d - margin),
+                    mu,
+                    arm_ax: 0.0,
+                    arm_ay: 0.0,
+                    arm_bx: 0.0,
+                    arm_by: 0.0,
+                    w_nn: 1.0,
+                    w_tt: 1.0,
+                    w_nt: 0.0,
+                    reg_n: 0.0,
+                    reg_t: 0.0,
+                    bias_vn: 0.0,
+                    lambda_n: 0.0,
+                    lambda_t: 0.0,
                 });
                 slot_y1 += 1;
             }
@@ -394,17 +538,50 @@ impl DelassusContactSolver {
             return;
         }
         let dummy_b = ObbBody {
-            id: obs.id, x: b_cx, y: b_cy, yaw: 0.0,
-            vx: 0.0, vy: 0.0, omega: 0.0, inv_mass: 0.0, inv_inertia: 0.0,
-            half_len: b_hl, half_wid: b_hw,
+            id: obs.id,
+            x: b_cx,
+            y: b_cy,
+            yaw: 0.0,
+            vx: 0.0,
+            vy: 0.0,
+            omega: 0.0,
+            inv_mass: 0.0,
+            inv_inertia: 0.0,
+            half_len: b_hl,
+            half_wid: b_hw,
         };
-        if let Some((nx, ny, pts)) = sat_clip_obbs(a, &dummy_b) {
+        if let Some(ContactManifold {
+            normal: [nx, ny],
+            points: pts,
+        }) = sat_clip_obbs(a, &dummy_b)
+        {
             for (slot, &(cx, cy, pen)) in pts.iter().enumerate() {
                 self.push_contact(ContactPoint {
-                    key: ContactKey { a_id: a.id, b_kind_id: 2_000_000 + u64::from(obs.id), slot: slot as u8 },
-                    idx_a: idx, idx_b: usize::MAX, cx, cy, nx, ny, penetration: pen, mu: obs.mu,
-                    arm_ax: 0.0, arm_ay: 0.0, arm_bx: 0.0, arm_by: 0.0,
-                    w_nn: 1.0, w_tt: 1.0, w_nt: 0.0, reg_n: 0.0, reg_t: 0.0, bias_vn: 0.0, lambda_n: 0.0, lambda_t: 0.0,
+                    key: ContactKey {
+                        a_id: a.id,
+                        b_kind_id: 2_000_000 + u64::from(obs.id),
+                        slot: slot as u8,
+                    },
+                    idx_a: idx,
+                    idx_b: usize::MAX,
+                    cx,
+                    cy,
+                    nx,
+                    ny,
+                    penetration: pen,
+                    mu: obs.mu,
+                    arm_ax: 0.0,
+                    arm_ay: 0.0,
+                    arm_bx: 0.0,
+                    arm_by: 0.0,
+                    w_nn: 1.0,
+                    w_tt: 1.0,
+                    w_nt: 0.0,
+                    reg_n: 0.0,
+                    reg_t: 0.0,
+                    bias_vn: 0.0,
+                    lambda_n: 0.0,
+                    lambda_t: 0.0,
                 });
             }
         }
@@ -419,13 +596,47 @@ impl DelassusContactSolver {
         if dx * dx + dy * dy > max_d * max_d {
             return;
         }
-        if let Some((nx, ny, pts)) = sat_clip_obbs(a, b) {
+        let outline_a = self.peer_footprints.get(&a.id);
+        let outline_b = self.peer_footprints.get(&b.id);
+        let manifold = if outline_a.is_some() || outline_b.is_some() {
+            let pa = world_footprint(a, outline_a.map(Vec::as_slice));
+            let pb = world_footprint(b, outline_b.map(Vec::as_slice));
+            convex_footprint_contact(&pa, &pb)
+        } else {
+            sat_clip_obbs(a, b)
+        };
+        if let Some(ContactManifold {
+            normal: [nx, ny],
+            points: pts,
+        }) = manifold
+        {
             for (slot, &(cx, cy, pen)) in pts.iter().enumerate() {
                 self.push_contact(ContactPoint {
-                    key: ContactKey { a_id: a.id, b_kind_id: u64::from(b.id), slot: slot as u8 },
-                    idx_a, idx_b, cx, cy, nx, ny, penetration: pen, mu,
-                    arm_ax: 0.0, arm_ay: 0.0, arm_bx: 0.0, arm_by: 0.0,
-                    w_nn: 1.0, w_tt: 1.0, w_nt: 0.0, reg_n: 0.0, reg_t: 0.0, bias_vn: 0.0, lambda_n: 0.0, lambda_t: 0.0,
+                    key: ContactKey {
+                        a_id: a.id,
+                        b_kind_id: u64::from(b.id),
+                        slot: slot as u8,
+                    },
+                    idx_a,
+                    idx_b,
+                    cx,
+                    cy,
+                    nx,
+                    ny,
+                    penetration: pen,
+                    mu,
+                    arm_ax: 0.0,
+                    arm_ay: 0.0,
+                    arm_bx: 0.0,
+                    arm_by: 0.0,
+                    w_nn: 1.0,
+                    w_tt: 1.0,
+                    w_nt: 0.0,
+                    reg_n: 0.0,
+                    reg_t: 0.0,
+                    bias_vn: 0.0,
+                    lambda_n: 0.0,
+                    lambda_t: 0.0,
                 });
             }
         }
@@ -484,9 +695,111 @@ pub fn obb_corners(x: f64, y: f64, yaw: f64, hl: f64, hw: f64) -> [[f64; 2]; 4] 
     ]
 }
 
+struct ContactManifold {
+    normal: [f64; 2],
+    points: Vec<(f64, f64, f64)>,
+}
+
+fn world_footprint(body: &ObbBody, outline: Option<&[[f64; 2]]>) -> Vec<[f64; 2]> {
+    let l = body.half_len;
+    let w = body.half_wid;
+    let corners = [[l, w], [-l, w], [-l, -w], [l, -w]];
+    let (s, c) = body.yaw.sin_cos();
+    outline
+        .unwrap_or(&corners)
+        .iter()
+        .map(|&[x, y]| [body.x + c * x - s * y, body.y + s * x + c * y])
+        .collect()
+}
+
+#[derive(Clone, Copy)]
+struct PolygonFace {
+    index: usize,
+    normal: [f64; 2],
+    separation: f64,
+}
+
+fn outward_normal(a: [f64; 2], b: [f64; 2]) -> Option<[f64; 2]> {
+    let dx = b[0] - a[0];
+    let dy = b[1] - a[1];
+    let len = dx.hypot(dy);
+    (len > 1e-9).then(|| [dy / len, -dx / len])
+}
+
+fn separating_face(a: &[[f64; 2]], b: &[[f64; 2]]) -> Option<PolygonFace> {
+    let mut best: Option<PolygonFace> = None;
+    for (i, &p) in a.iter().enumerate() {
+        let Some(normal) = outward_normal(p, a[(i + 1) % a.len()]) else {
+            continue;
+        };
+        let separation = b
+            .iter()
+            .map(|q| (q[0] - p[0]) * normal[0] + (q[1] - p[1]) * normal[1])
+            .fold(f64::INFINITY, f64::min);
+        if separation >= 0.0 {
+            return None;
+        }
+        if best.is_none_or(|f| separation > f.separation) {
+            best = Some(PolygonFace {
+                index: i,
+                normal,
+                separation,
+            });
+        }
+    }
+    best
+}
+
+/// Polytope SAT and incident-edge clipping. The PGS consumes the same contact wrench
+/// and lever arms as for an OBB after the actual articulated outline reaches its peer.
+fn convex_footprint_contact(a: &[[f64; 2]], b: &[[f64; 2]]) -> Option<ContactManifold> {
+    let fa = separating_face(a, b)?;
+    let fb = separating_face(b, a)?;
+    let (reference, incident, face, sign) = if fa.separation >= fb.separation {
+        (a, b, fa, -1.0)
+    } else {
+        (b, a, fb, 1.0)
+    };
+    let [nx, ny] = face.normal;
+    let p = reference[face.index];
+    let q = reference[(face.index + 1) % reference.len()];
+    let length = (q[0] - p[0]).hypot(q[1] - p[1]);
+    let tangent_projection = |v: [f64; 2]| (v[0] - p[0]) * -ny + (v[1] - p[1]) * nx;
+    let incident_edge = incident
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &v)| {
+            let next = incident[(i + 1) % incident.len()];
+            outward_normal(v, next).map(|n| (i, n[0] * nx + n[1] * ny))
+        })
+        .min_by(|u, v| u.1.total_cmp(&v.1))?
+        .0;
+    let e = incident[incident_edge];
+    let f = incident[(incident_edge + 1) % incident.len()];
+    let clipped = clip_segment_interval(
+        e,
+        tangent_projection(e),
+        f,
+        tangent_projection(f),
+        0.0,
+        length,
+    );
+    let points: Vec<_> = clipped
+        .into_iter()
+        .filter_map(|v| {
+            let depth = -(v[0] - p[0]) * nx - (v[1] - p[1]) * ny;
+            (depth >= -1e-9).then_some((v[0], v[1], depth.max(1e-6)))
+        })
+        .collect();
+    (!points.is_empty()).then_some(ContactManifold {
+        normal: [sign * nx, sign * ny],
+        points,
+    })
+}
+
 /// 2D Separating Axis Theorem + Sutherland-Hodgman incident-edge clipping returning up to 2 contacts.
 /// Returned normal `(nx, ny)` pushes `a` away from `b` (`B -> A`).
-fn sat_clip_obbs(a: &ObbBody, b: &ObbBody) -> Option<(f64, f64, Vec<(f64, f64, f64)>)> {
+fn sat_clip_obbs(a: &ObbBody, b: &ObbBody) -> Option<ContactManifold> {
     let ca = a.yaw.cos();
     let sa = a.yaw.sin();
     let cb = b.yaw.cos();
@@ -575,16 +888,28 @@ fn sat_clip_obbs(a: &ObbBody, b: &ObbBody) -> Option<(f64, f64, Vec<(f64, f64, f
         let ex = inc_body.x + inc_u[0] * sg * inc_body.half_len;
         let ey = inc_body.y + inc_u[1] * sg * inc_body.half_len;
         (
-            [ex + inc_v[0] * inc_body.half_wid, ey + inc_v[1] * inc_body.half_wid],
-            [ex - inc_v[0] * inc_body.half_wid, ey - inc_v[1] * inc_body.half_wid],
+            [
+                ex + inc_v[0] * inc_body.half_wid,
+                ey + inc_v[1] * inc_body.half_wid,
+            ],
+            [
+                ex - inc_v[0] * inc_body.half_wid,
+                ey - inc_v[1] * inc_body.half_wid,
+            ],
         )
     } else {
         let sg = if dv > 0.0 { -1.0 } else { 1.0 };
         let ex = inc_body.x + inc_v[0] * sg * inc_body.half_wid;
         let ey = inc_body.y + inc_v[1] * sg * inc_body.half_wid;
         (
-            [ex + inc_u[0] * inc_body.half_len, ey + inc_u[1] * inc_body.half_len],
-            [ex - inc_u[0] * inc_body.half_len, ey - inc_u[1] * inc_body.half_len],
+            [
+                ex + inc_u[0] * inc_body.half_len,
+                ey + inc_u[1] * inc_body.half_len,
+            ],
+            [
+                ex - inc_u[0] * inc_body.half_len,
+                ey - inc_u[1] * inc_body.half_len,
+            ],
         )
     };
 
@@ -609,11 +934,10 @@ fn sat_clip_obbs(a: &ObbBody, b: &ObbBody) -> Option<(f64, f64, Vec<(f64, f64, f
         // Fallback single deepest witness point
         out.push((0.5 * (a.x + b.x), 0.5 * (a.y + b.y), min_pen));
     }
-    Some((
-        face_n[0] * flip_to_b_to_a,
-        face_n[1] * flip_to_b_to_a,
-        out,
-    ))
+    Some(ContactManifold {
+        normal: [face_n[0] * flip_to_b_to_a, face_n[1] * flip_to_b_to_a],
+        points: out,
+    })
 }
 
 fn clip_segment_interval(

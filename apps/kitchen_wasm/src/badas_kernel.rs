@@ -18,6 +18,14 @@ pub const K_MODES: usize = 6;
 pub const HORIZON_STEPS: usize = 16; // 1.6s at dt = 0.1s (matching BADAS3 dt=0.1s control grid)
 pub const DT_CONTROL_S: f64 = 0.1;
 
+pub struct CameraFrame<'a> {
+    pub pixels: &'a [u8],
+    pub channels: usize,
+    pub width: usize,
+    pub height: usize,
+    pub frame_seq: u64,
+}
+
 #[derive(Clone, Debug)]
 pub struct RolloutMode {
     pub id: usize,
@@ -117,7 +125,11 @@ impl BadasEdgeHyperKernel {
             .sum::<f64>()
             / (look as f64);
         let is_spike = (raw_prob - recent_avg > 0.4) && (recent_avg < 0.3);
-        let base = if is_spike { recent_avg + 0.15 } else { raw_prob };
+        let base = if is_spike {
+            recent_avg + 0.15
+        } else {
+            raw_prob
+        };
         let prev = self.risk_hist.last().map_or(base, |x| x.1);
         let alpha = if base > prev && base > 0.5 {
             0.7
@@ -167,16 +179,19 @@ impl BadasEdgeHyperKernel {
     /// Single-pass zero-alloc fused inference directly from interleaved RGB (`[H, W, 3]`) or RGBA (`[H, W, 4]`).
     pub fn infer(
         &mut self,
-        pixels: &[u8],
-        channels: usize,
-        width: usize,
-        height: usize,
-        frame_seq: u64,
+        frame: CameraFrame<'_>,
         ego_speed_mps: f64,
         mu_est: f64,
         wheelbase_m: f64,
         max_steer_rad: f64,
     ) -> BadasKernelOutput {
+        let CameraFrame {
+            pixels,
+            channels,
+            width,
+            height,
+            frame_seq,
+        } = frame;
         let n_pix = width.saturating_mul(height);
         if self.luma_curr.len() != n_pix {
             self.luma_curr.resize(n_pix, 0.0);
@@ -240,7 +255,8 @@ impl BadasEdgeHyperKernel {
                         let idx = row + px;
                         let lc = self.luma_curr[idx];
                         let edge_x = (self.luma_curr[idx + 1] - self.luma_curr[idx - 1]).abs();
-                        let edge_y = (self.luma_curr[idx + width] - self.luma_curr[idx - width]).abs();
+                        let edge_y =
+                            (self.luma_curr[idx + width] - self.luma_curr[idx - width]).abs();
                         let dt = if has_prev {
                             (lc - self.luma_prev[idx]).abs()
                         } else {
@@ -284,9 +300,10 @@ impl BadasEdgeHyperKernel {
                     0.0
                 };
 
-                let instant = ((edge_e * 2.15 + flow_e * 3.1 + tubelet_d * 1.4 + warm_e * 2.5 + wet_e * 2.0)
-                    * (0.28 + 0.85 * band_w))
-                    .clamp(0.0, 1.0);
+                let instant =
+                    ((edge_e * 2.15 + flow_e * 3.1 + tubelet_d * 1.4 + warm_e * 2.5 + wet_e * 2.0)
+                        * (0.28 + 0.85 * band_w))
+                        .clamp(0.0, 1.0);
                 let ema = if self.ring_fill > 0 {
                     0.55 * instant + 0.45 * self.patch_ema[cell_idx]
                 } else {
@@ -329,71 +346,93 @@ impl BadasEdgeHyperKernel {
 
         // 3. Evaluate K=6 BADAS anchored `(a, kappa)` modes via exact `integrate_forward_stopping`,
         // pinhole camera projection into `patch_ema`, and exact `KA-266` + Coulomb physics audit!
-        let steer_anchors = [-0.50_f64, -0.26, -0.06, 0.0, 0.26, 0.50];
+        // Modes 0..4 = kinematic cruise arcs across [-0.50..+0.50]; Mode 5 = emergency brake-in-lane.
+        let steer_anchors = [-0.50_f64, -0.26, 0.0, 0.26, 0.50, 0.0];
+        let accel_anchors = [0.15_f64, 0.18, 0.24, 0.18, 0.15, -1.45];
         let v0 = ego_speed_mps.clamp(0.35, 1.25);
         let max_kappa_ka266 = max_steer_rad.tan() / wheelbase_m.max(0.25);
         let friction_accel_max = mu_est.clamp(0.08, 1.0) * 9.80665;
-        let mut raw_modes: [(f64, f64, f64, f64, bool, [[f64; 2]; HORIZON_STEPS]); K_MODES] =
-            std::array::from_fn(|i| {
-                let steer = steer_anchors[i];
-                // Convert target steer to physically admissible curvature kappa & braking mode (idx 3 = brake-in-lane)
-                let kappa_raw = steer / wheelbase_m.max(0.35);
-                let accel = if i == 3 { -1.35 } else { 0.15 * (1.0 - steer.abs()) };
-                let pts = Self::integrate_forward_stopping(v0, accel, kappa_raw, DT_CONTROL_S);
+        let mut modes: [RolloutMode; K_MODES] = std::array::from_fn(|i| {
+            let steer = steer_anchors[i];
+            let accel = accel_anchors[i];
+            let kappa_raw = steer / wheelbase_m.max(0.35);
+            let pts = Self::integrate_forward_stopping(v0, accel, kappa_raw, DT_CONTROL_S);
 
-                // Check exact KA-266 curvature & Coulomb friction circle ||(a_x, v^2 kappa)|| <= mu * g
-                let lat_a = v0 * v0 * kappa_raw.abs();
-                let total_a = (accel * accel + lat_a * lat_a).sqrt();
-                let lawful = kappa_raw.abs() <= max_kappa_ka266 * 1.05 && total_a <= friction_accel_max * 1.05;
+            // Check exact KA-266 curvature & Coulomb friction circle ||(a_x, v^2 kappa)|| <= mu * g
+            let lat_a = v0 * v0 * kappa_raw.abs();
+            let total_a = (accel * accel + lat_a * lat_a).sqrt();
+            let lawful =
+                kappa_raw.abs() <= max_kappa_ka266 * 1.05 && total_a <= friction_accel_max * 1.05;
 
-                // Pinhole projection of candidate path (fx, ly) into the 16x16 visual risk map
-                let mut acc_risk = 0.0_f64;
-                let mut acc_w = 0.0_f64;
-                let tan_half_fov = (76.0_f64 * 0.5).to_radians().tan();
-                for (step, &[fx, ly]) in pts.iter().enumerate() {
-                    let depth = fx.max(0.28);
-                    let u_norm = (-ly / (depth * tan_half_fov)).clamp(-1.0, 1.0);
-                    let gx = (((u_norm + 1.0) * 0.5) * ((GRID - 1) as f64)).round() as usize;
-                    // Perspective ground projection v_norm: near points at bottom rows (13), far near horizon (6)
-                    let gy = ((13.5 - (depth / 2.2) * 7.5).round() as isize).clamp(4, 14) as usize;
-                    let w = 1.0 - (step as f64) / ((HORIZON_STEPS as f64) * 1.35);
-                    let c0 = f64::from(self.patch_ema[gy * GRID + gx]);
-                    let cl = f64::from(self.patch_ema[gy * GRID + gx.saturating_sub(1)]);
-                    let cr = f64::from(self.patch_ema[gy * GRID + (gx + 1).min(GRID - 1)]);
-                    acc_risk += w * (0.60 * c0 + 0.20 * cl + 0.20 * cr);
-                    acc_w += w;
-                }
-                let physics_penalty = if lawful { 0.0 } else { 0.18 };
-                let lane_bias = steer.abs() * 0.07 + if i == 3 { 0.09 } else { 0.0 };
-                let risk = ((acc_risk / acc_w.max(1e-4)) * 1.15 + lane_bias + physics_penalty).clamp(0.0, 0.99);
-                (accel, kappa_raw, steer, risk, lawful, pts)
-            });
+            // Pinhole projection of candidate path (fx, ly) into the 16x16 visual risk map
+            let mut acc_risk = 0.0_f64;
+            let mut acc_w = 0.0_f64;
+            let tan_half_fov = (76.0_f64 * 0.5).to_radians().tan();
+            for (step, &[fx, ly]) in pts.iter().enumerate() {
+                let depth = fx.max(0.28);
+                let u_norm = (-ly / (depth * tan_half_fov)).clamp(-1.0, 1.0);
+                let gx = (((u_norm + 1.0) * 0.5) * ((GRID - 1) as f64)).round() as usize;
+                // Perspective ground projection v_norm: near points at bottom rows (13), far near horizon (6)
+                let gy = ((13.5 - (depth / 2.2) * 7.5).round() as isize).clamp(4, 14) as usize;
+                let w = 1.0 - (step as f64) / ((HORIZON_STEPS as f64) * 1.35);
+                let c0 = f64::from(self.patch_ema[gy * GRID + gx]);
+                let cl = f64::from(self.patch_ema[gy * GRID + gx.saturating_sub(1)]);
+                let cr = f64::from(self.patch_ema[gy * GRID + (gx + 1).min(GRID - 1)]);
+                acc_risk += w * (0.60 * c0 + 0.20 * cl + 0.20 * cr);
+                acc_w += w;
+            }
+            let physics_penalty = if lawful { 0.0 } else { 0.18 };
+            let lane_bias = steer.abs() * 0.07 + if i == 5 { 0.09 } else { 0.0 };
+            let risk = ((acc_risk / acc_w.max(1e-4)) * 1.25 + lane_bias + physics_penalty)
+                .clamp(0.0, 0.99);
+            RolloutMode {
+                id: i,
+                accel_mps2: accel,
+                kappa_inv_m: kappa_raw,
+                steer_rad: steer,
+                risk,
+                prob: 0.0,
+                chosen: false,
+                ka266_lawful: lawful,
+                points: pts,
+            }
+        });
+
+        // Forward visual hazard peak in center-corridor band (rows 5..12, cols 5..11)
+        let mut fwd_peak = 0.0_f64;
+        for gy in 5..=12 {
+            for gx in 5..=11 {
+                fwd_peak = fwd_peak.max(f64::from(self.patch_ema[gy * GRID + gx]));
+            }
+        }
 
         // Rank modes & compute Boltzmann softmax selector weights
-        let mut best_idx = 3usize;
+        let mut best_idx = 2usize;
         let mut best_risk = f64::INFINITY;
         let mut exp_logits = [0.0_f64; K_MODES];
         let mut exp_sum = 0.0_f64;
-        for (i, &mut (_, _, _, risk, _, _)) in raw_modes.iter_mut().enumerate() {
-            if risk < best_risk {
-                best_risk = risk;
+        for (i, mode) in modes.iter().enumerate() {
+            let eff_r = mode.risk + if mode.ka266_lawful { 0.0 } else { 0.35 };
+            if eff_r < best_risk {
+                best_risk = eff_r;
                 best_idx = i;
             }
-            let l = (-5.5 * risk).exp();
+            let l = (-5.5 * mode.risk).exp();
             exp_logits[i] = l;
             exp_sum += l;
         }
 
-        let center_risk = raw_modes[3].3.min(raw_modes[2].3);
-        let raw_window_risk = (0.62 * center_risk
-            + 0.38 * best_risk
+        let cruise_risk = modes[2].risk;
+        let raw_window_risk = (0.55 * cruise_risk
+            + 0.25 * fwd_peak
+            + 0.20 * best_risk.min(0.99)
             + 0.12 * latent_delta
             + if mean_luma < 0.05 { 0.10 } else { 0.0 })
         .clamp(0.02, 0.96);
         let collision_risk = self.smooth_risk(raw_window_risk).clamp(0.02, 0.96);
         let risk_logit = (collision_risk / (1.0 - collision_risk)).ln();
 
-        let best_steer = raw_modes[best_idx].2;
+        let best_steer = modes[best_idx].steer_rad;
         self.steer_smooth = 0.58 * self.steer_smooth + 0.42 * best_steer;
 
         let mut patch_out = [0.0_f64; GRID_CELLS];
@@ -401,20 +440,10 @@ impl BadasEdgeHyperKernel {
             patch_out[i] = f64::from(self.patch_ema[i]);
         }
 
-        let modes = std::array::from_fn(|i| {
-            let (accel_mps2, kappa_inv_m, steer_rad, risk, ka266_lawful, points) = raw_modes[i];
-            RolloutMode {
-                id: i,
-                accel_mps2,
-                kappa_inv_m,
-                steer_rad,
-                risk,
-                prob: exp_logits[i] / exp_sum.max(1e-9),
-                chosen: i == best_idx,
-                ka266_lawful,
-                points,
-            }
-        });
+        for (mode, logit) in modes.iter_mut().zip(exp_logits) {
+            mode.prob = logit / exp_sum.max(1e-9);
+            mode.chosen = mode.id == best_idx;
+        }
 
         let accel_out = if collision_risk > 0.56 {
             -2.2 * (collision_risk - 0.56)

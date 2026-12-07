@@ -41,6 +41,10 @@ export class WasmKitchenPhysics {
      */
     set_obstacles(data: Float64Array): void;
     /**
+     * Replace dynamic peer outlines: each row is body id, vertex count, then x/y pairs.
+     */
+    set_peer_footprints(packed: Float64Array): void;
+    /**
      * Step all robots simultaneously over `dt_s` with coupled Delassus contact resolution.
      *
      * Input per robot (`BODY_INPUT_STRIDE = 21`):
@@ -73,6 +77,7 @@ export interface InitOutput {
     readonly wasmkitchenphysics_new: () => number;
     readonly wasmkitchenphysics_set_contact_heights: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly wasmkitchenphysics_set_obstacles: (a: number, b: number, c: number) => void;
+    readonly wasmkitchenphysics_set_peer_footprints: (a: number, b: number, c: number) => void;
     readonly wasmkitchenphysics_step_fleet: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number];
     readonly __wbindgen_externrefs: WebAssembly.Table;
     readonly __wbindgen_malloc: (a: number, b: number) => number;

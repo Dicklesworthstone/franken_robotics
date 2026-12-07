@@ -212,8 +212,14 @@ function qRotInv(q: Quat, x: number, y: number, z: number, out: number[] | Float
 }
 /** Rotation angle from a to b along the shorter way, in [0, pi]. */
 export function quatAngle(a: Quat, b: Quat): number {
-  const d = Math.abs(quatDot(a, b));
-  return 2 * Math.acos(Math.min(1, d));
+  const dot = quatDot(a, b);
+  if (Math.abs(dot) > nlerpCosine) {
+    // Near identity the unit-quaternion chord retains small rotations that acos(dot) loses to rounding.
+    const sign = dot < 0 ? -1 : 1;
+    const x = a[0] - sign * b[0], y = a[1] - sign * b[1], z = a[2] - sign * b[2], w = a[3] - sign * b[3];
+    return 4 * Math.asin(Math.sqrt(x*x + y*y + z*z + w*w) / 2);
+  }
+  return 2 * Math.acos(Math.abs(dot));
 }
 function quatDot(a: Quat, b: Quat) {
   return a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];

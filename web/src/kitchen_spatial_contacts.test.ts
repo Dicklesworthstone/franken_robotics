@@ -6,7 +6,7 @@ import {makers, type Body, type Link} from './figures/bodies';
 import {ARCHETYPE_CATALOG} from './kitchen/frankensim_physics';
 import {
   SpatialContactWorld, bodyLinkShapeIndices, bodyLinkShapes, composePose, interpolatePose, planarPose, poseFromThreeMatrix,
-  quatFromYaw, robotEnvelopeAgent, shapesFromObject, solidGap, staffAgentDef, staffProposal, transformPoint, vesselAgentDef,
+  quatAngle, quatFromYaw, robotEnvelopeAgent, shapesFromObject, solidGap, staffAgentDef, staffProposal, transformPoint, vesselAgentDef,
   type AgentProposal, type CarriedLoad, type RigidPose, type SolidShape, type StaffVolume, type Vec3,
 } from './kitchen/spatial_contacts';
 
@@ -55,6 +55,21 @@ function randomQuaternion(rnd: () => number) {
   const u1 = rnd(), u2 = rnd() * 2 * Math.PI, u3 = rnd() * 2 * Math.PI;
   return new Quaternion(Math.sqrt(1 - u1) * Math.sin(u2), Math.sqrt(1 - u1) * Math.cos(u2), Math.sqrt(u1) * Math.sin(u3), Math.sqrt(u1) * Math.cos(u3));
 }
+
+test('sub-microradian turns and fixed relative wrist poses survive both quaternion signs', () => {
+  const rnd = mulberry32(19);
+  for (let i = 0; i < 32; i++) {
+    const base = randomQuaternion(rnd);
+    const a = base.toArray();
+    for (const angle of [0, 1e-11, 1e-9, 1e-7, 1e-3, 0.0021, 0.1]) {
+      const b = base.clone().multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), angle)).toArray();
+      const reverse: typeof b = [-b[0], -b[1], -b[2], -b[3]];
+      for (const other of [b, reverse]) {
+        expect(Math.abs(quatAngle(a, other) - angle)).toBeLessThan(angle < 0.002 ? 2e-15 : 2e-12);
+      }
+    }
+  }
+});
 
 /* ---------- The P50 chef of FrankenSim's staff rig ---------- */
 

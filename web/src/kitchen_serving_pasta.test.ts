@@ -1,0 +1,111 @@
+import {beforeAll, expect, test} from "bun:test";
+import {InstancedMesh, Matrix4, Scene, Vector3} from "three";
+import {GLTFLoader} from "three/addons/loaders/GLTFLoader.js";
+import {initKitchenWasm} from "./kitchen/badas_edge";
+import {KitchenCadFleet} from "./kitchen/body_mesh";
+import {CommissaryFleetController, manifestFromKitchenFiles} from "./kitchen/lie_fleet";
+import {parseStaffManifest} from "./kitchen/kitchen_staff";
+import {MealProps} from "./kitchen/meal_props";
+import {KitchenMealService, mealStations} from "./kitchen/meal_service";
+import {ServiceContacts, type MovingFixtures} from "./kitchen/meal_contacts";
+import {measureKitchenLab} from "./kitchen/meal_thermal";
+import {MealWorkcell} from "./kitchen/meal_workcell";
+import * as heat from "../static/kitchen/thermal/fs_kitchen_engine.js";
+
+const dir = new URL("../static/kitchen/", import.meta.url), loader = new GLTFLoader();
+const read = (p: string) => Bun.file(new URL(p, dir));
+const load = async (p: string) => (await loader.parseAsync(await read(p).arrayBuffer(), "")).scene;
+const manifest = await read("assets/commissary_catering_3200.scene3d.v1.json").json();
+const metadata = await read("assets/commissary_catering_3200.site_metadata.json").json();
+const station = mealStations(manifest.fixtures), rigs = parseStaffManifest(await read("staff/staff_rig_manifest.json").json());
+const {createKitchenMovers, addRichKitchenProps} = await import(new URL("kitchen_scene.mjs", dir).href);
+heat.initSync({module: await read("thermal/fs_kitchen_engine_bg.wasm").arrayBuffer()});
+const lab = measureKitchenLab(heat);
+beforeAll(async () => {expect(await initKitchenWasm()).toBeTruthy();});
+
+// Both cases start at the public cooked-inventory opening. The P50 cook still has to walk,
+// grip the original steel, immerse it, clear the GN and roll it over the table.
+for (const moved of [false, true]) {
+  test(moved ? "moving the real ceramic after release makes an unfunded macaroni share spill" :
+    "the real cook delivers a funded macaroni share after visible gravitational flight and ceramic contact", async () => {
+    const batch = new KitchenMealService(station, lab, "human", "soup-and-broccoli", "pass");
+    const room = await load("assets/commissary_catering_3200.glb"), scene = new Scene();
+    const movers: MovingFixtures = createKitchenMovers(room, manifest), cad = new KitchenCadFleet();
+    scene.add(room, movers.rack, cad.group);
+    const shell = manifest.room_shell;
+    const equipment = addRichKitchenProps(scene, shell.width_m, shell.depth_m, shell.ceiling_height_m);
+    const contacts = new ServiceContacts(room, movers, equipment, manifest.fixtures);
+    const fleet = new CommissaryFleetController(manifestFromKitchenFiles(metadata, manifest), "service");
+    const props = await MealProps.load(station, id => load("meal/" + id + ".glb"));
+    const cell = new MealWorkcell({scene, controller: fleet, contacts, cadFleet: cad, manifest}, station, rigs, lab, props);
+    cell.start("human", "soup-and-broccoli", batch);
+    const bowl = props.physical(batch).find(p => p.id === "service-bowl-1")!.mesh;
+    const oldFill = bowl.getObjectByName("pasta-in-bowl") as InstancedMesh;
+    const steel = props.physical(batch).find(p => p.id === "service-ladle")!.mesh;
+    const rim = steel.getObjectByName("pour_target")!;
+    const cooked = props.tools.pasta.root.getObjectByName("cooked macaroni at the family bowls") as InstancedMesh;
+    expect(cooked.geometry).toBe(props.pastaDrain.cookedElbows.geometry);
+    const sourceCount = props.pastaDrain.cookedElbows.count;
+    expect(sourceCount).toBe(768);
+    const stock = batch.pasta.contentsKg, dt = 1 / 30, m = new Matrix4(), vertex = new Vector3();
+    let packet = fleet.snapshot(), peakHeld = 0, peakAir = 0, sawMovingSteel = false, shifted = false;
+    const bowlFloorY = bowl.getWorldPosition(new Vector3()).y;
+    let minY = Infinity, maxY = -Infinity, frames = 0;
+    for (let tick = 0; tick < 30 / dt; tick++) {
+      cell.beforeStep(dt, packet);
+      packet = fleet.step(dt, {source:"idle",frame_seq:0,latency_ms:0,collision_risk:0,steering_rad:0,accel_mps2:0,speed_mps:0});
+      cell.afterStep(packet);
+      cell.syncVisuals();
+      const r = batch.pastaAtPass;
+      if (!r) continue;
+      const bowls = r.settledKgByBowl.reduce((a, b) => a + b, 0);
+      expect(batch.pasta.contentsKg + r.heldKg + r.airborneKg + bowls + r.spilledKg).toBeCloseTo(stock, 8);
+      expect(batch.pastaInLadle.contentsKg).toBeCloseTo(r.heldKg, 8);
+      expect(batch.pastaInFlight.contentsKg).toBeCloseTo(r.airborneKg, 8);
+      expect(oldFill.count).toBe(0);
+      const held = rim.getObjectByName("spoonful-pasta") as InstancedMesh | undefined;
+      expect(props.pastaDrain.cookedElbows.count + (held?.count ?? 0) + cooked.count).toBe(sourceCount);
+      peakHeld = Math.max(peakHeld, r.heldKg); peakAir = Math.max(peakAir, r.airborneKg);
+      if (r.heldKg > 0) {
+        expect(held?.geometry).toBe(cooked.geometry);
+        expect(held!.count).toBeGreaterThan(0);
+        sawMovingSteel ||= Boolean(contacts.last?.agents.get("chef-prep")?.carried["service-ladle"]);
+      }
+      if (r.airborneKg > 1e-7 && !bowls) {
+        expect(batch.portionsServed("pasta")).toBe(0);
+        for (let i = 0; i < cooked.count; i++) {
+          cooked.getMatrixAt(i,m); vertex.setFromMatrixPosition(m);
+          expect(vertex.toArray().every(Number.isFinite)).toBe(true);
+          minY = Math.min(minY,vertex.y); maxY = Math.max(maxY,vertex.y);
+        }
+        frames++;
+        // Put the dish beneath the stainless table. The hand can finish its accepted
+        // pour, but the real tabletop now intercepts it before it can reach ceramic.
+        if (moved && !shifted) { bowl.position.y -= 0.55; bowl.updateWorldMatrix(true, true); shifted = true; }
+      }
+      if (r.heldKg < 1e-8 && r.airborneKg < 1e-8) break;
+    }
+    expect(sawMovingSteel).toBe(true);
+    expect(peakHeld).toBeCloseTo(stock / 25, 8);
+    // The narrowing steel outlet meters the elbows: multiple pieces fly, while their neighbours still occupy the cup.
+    expect(peakAir).toBeGreaterThan(stock / 768);
+    expect(peakAir).toBeLessThan(peakHeld);
+    expect(frames).toBeGreaterThan(2);
+    expect(maxY).toBeGreaterThan(bowlFloorY + 0.11); expect(maxY - minY).toBeGreaterThan(0.07);
+    const receipt = batch.pastaAtPass!;
+    expect(receipt.airborneKg + receipt.heldKg).toBeLessThan(1e-8);
+    if (moved) {
+      expect(shifted).toBe(true);
+      expect(batch.portionsServed("pasta")).toBe(0);
+      expect(batch.familyPasta[0]!.contentsKg).toBe(0);
+      expect(receipt.settledKgByBowl.every(kg => kg === 0)).toBe(true);
+      expect(receipt.spilledKg).toBeCloseTo(stock / 25, 8);
+      expect(batch.servingPastaSpilledHeatJ).toBeGreaterThan(0);
+    } else {
+      expect(batch.portionsServed("pasta")).toBe(1);
+      expect(receipt.spilledKg).toBe(0);
+      expect(batch.dishes[0]!.pastaKg).toBeCloseTo(stock / 25, 8);
+      expect(batch.familyPasta[0]!.temperatureC).toBeGreaterThan(60);
+    }
+  }, 90000);
+}

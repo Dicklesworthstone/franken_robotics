@@ -1,10 +1,11 @@
-import { Line3, Quaternion, Vector3 } from "three";
+import { InstancedMesh, Line3, Quaternion, Vector3 } from "three";
 import type { KitchenMealService, MealAssignment } from "./meal_service";
 import type { StaffFrame, StaffGesture, StaffMotionProposal } from "./kitchen_staff";
 import { MealUtensil, type UtensilUse } from "./meal_utensils";
 import type { LinkMotion, RigidPose } from "./spatial_contacts";
 import { orientedPose, ServingLadle, servingOrientation, type ServingVessels } from "./serving_ladle";
 import { ServingPanAction } from "./serving_pan";
+import { ServingPasta } from "./serving_pasta";
 
 type Part="soup"|"pasta"|"broccoli";
 type Step="pickup"|"lift"|"over-board"|"work"|"lift-cut"|"over-pan"|"scoop"|"lift-scoop"|"over-bowl"|"pour"|"lift-pour"|"return"|"reseat"|"clear"|"pan"|"done";
@@ -15,6 +16,8 @@ export interface ToolWorkGeometry {
   boardY():number;
   panInterior(component:Part):{floor:number;rim:number;surface?:number};
   soupServing(ordinal:number):ServingVessels;
+  pastaServing():ServingVessels;
+  cookedElbows:InstancedMesh;
   /** The actual carrot position, liquid/cooked food in its pan, or the opening of the receiving family bowl. */
   foodPoint(job:MealAssignment["id"],component:Part,ordinal:number,receiving:boolean):Vector3;
   stancePoint(job:MealAssignment["id"],component:Part,ordinal:number,phase:"rack"|"scoop"|"pour"):Vector3;
@@ -36,15 +39,18 @@ const cuttingYaw=-0.61;
 export class MealToolsWork {
   private readonly slots:Record<WorkToolId,Slot>;
   readonly soup:ServingLadle;
+  readonly pasta:ServingPasta;
   pan?:ServingPanAction;
   constructor(fixtures:Record<WorkToolId,ToolFixture>,private readonly geometry:ToolWorkGeometry) {
     const slot=(id:WorkToolId):Slot=>({id,...fixtures[id],accepted:fixtures[id].park});
     this.slots={"prep-knife":slot("prep-knife"),"service-ladle":slot("service-ladle")};
     this.soup=new ServingLadle(fixtures["service-ladle"].tool,geometry.soupServing);
+    this.pasta=new ServingPasta(fixtures["service-ladle"].tool,geometry.pastaServing,geometry.cookedElbows);
     this.reset();
   }
   reset() {
     this.soup.reset();
+    this.pasta.reset();
     this.pan=undefined;
     for(const s of Object.values(this.slots)){s.hold=undefined;s.accepted=s.park;s.tool.applyPose(s.park);}
   }
@@ -113,6 +119,10 @@ export class MealToolsWork {
         h.scoopPitch=s.tool.scoopPitchForRise(pan.rim+0.094-work.y);
       }
       let pose=s.tool.heldPose(frame,useOf(s),board,h.scoopPitch,h.step==="work"?cuttingYaw:0);
+      if(s.id==="service-ladle"&&h.component==="pasta"&&h.step==="pour") {
+        // Cooked elbows clear the folded steel lip when the wrist rolls past vertical.
+        pose=orientedPose(pose,servingOrientation(frame.root.yaw,0,1.9));
+      }
       if (s.id==="service-ladle" && h.component==="soup") {
         let pitch=pan?h.scoopPitch??0.37:0;
         if (pan) {
@@ -167,6 +177,11 @@ export class MealToolsWork {
     const priorTime=h.frame?.time_s;h.frame=f;
     if(h.step==="done")return true;
     const servingSoup=s.id==="service-ladle"&&h.component==="soup";
+    const servingPasta=s.id==="service-ladle"&&h.component==="pasta";
+    if(servingPasta&&this.pasta.active) {
+      this.pasta.observe(f.time_s);
+      b.receiveServingPasta(a.worker,this.pasta.reading(h.ordinal));
+    }
     if(servingSoup && (isHeld(h.step)||h.step==="pan")) {
       const pan=this.geometry.panInterior("soup");
       const ordinal=h.step==="pan"?Math.min(24,b.portionsServed("soup")):h.ordinal;
@@ -275,9 +290,13 @@ export class MealToolsWork {
       if(onSource){
         const atScoopAngle=!servingSoup||s.tool.mesh.getWorldQuaternion(new Quaternion()).angleTo(
           servingOrientation(f.root.yaw,h.scoopPitch??0.37,h.scoopRoll??0))<1e-6;
-        if(atScoopAngle&&(!servingSoup||this.soup.fullAtThisPose)){h.step="lift-scoop";h.contactAt=f.time_s;}
+        const filled=servingPasta&&this.pasta.scoop(f.time_s,b.pastaScoopKg(h.ordinal),b.pasta.contentsKg);
+        if(filled)b.receiveServingPasta(a.worker,this.pasta.reading(h.ordinal));
+        if(atScoopAngle&&(!servingSoup||this.soup.fullAtThisPose)&&(!servingPasta||filled)){h.step="lift-scoop";h.contactAt=f.time_s;}
       }
-      else if(servingSoup ? this.soup.heldKg<=1e-8&&b.soupAtPass.airborneKg<=1e-8 : b.servePortion(h.component,h.ordinal)){
+      else if(servingSoup ? this.soup.heldKg<=1e-8&&b.soupAtPass.airborneKg<=1e-8 :
+        servingPasta ? b.pastaAtPass && b.pastaAtPass.heldKg<=1e-8 && b.pastaAtPass.airborneKg<=1e-8 :
+        b.servePortion(h.component,h.ordinal)){
         h.step="lift-pour";h.contactAt=f.time_s;
       }
     }
@@ -301,7 +320,8 @@ export class MealToolsWork {
         const level=h.step==="lift"||h.step==="return"||h.step==="reseat";
         const soup=s.id==="service-ladle"&&h.component==="soup";
         const dipping=h.step==="scoop"||h.step==="lift-scoop";
-        const angle=soup?servingOrientation(proposal.to.yaw,dipping?h.scoopPitch??0.37:0,dipping?h.scoopRoll:h.step==="pour"||h.step==="lift-pour"?2.0:0):undefined;
+        const angle=soup?servingOrientation(proposal.to.yaw,dipping?h.scoopPitch??0.37:0,dipping?h.scoopRoll:h.step==="pour"||h.step==="lift-pour"?2.0:0):
+          s.id==="service-ladle"&&h.component==="pasta"&&h.step==="pour"?servingOrientation(proposal.to.yaw,0,1.9):undefined;
         const rot=level?kq(s.park):angle?kq(orientedPose(to,angle)):straight?kq(s.accepted):kq(to);
         const turn=kq(s.accepted).rotateTowards(rot,3.4*proposal.dt_s);
         to.q=[turn.x,turn.y,turn.z,turn.w];motion={from:s.accepted,to};

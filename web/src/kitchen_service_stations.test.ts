@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { Box3, LatheGeometry, Mesh, Quaternion, Raycaster, Scene, Vector3 } from "three";
+import { Box3, InstancedMesh, LatheGeometry, Mesh, Quaternion, Raycaster, Scene, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { initKitchenWasm } from "./kitchen/badas_edge";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
@@ -63,9 +63,9 @@ test(
       components.map((c) => [c, c === "broccoli" ? batch.side.panKg : batch[c].contentsKg]),
     );
     const carried = new Set<string>(), poured = new Set<string>();
-    let ladledFlorets = 0;
+    let ladledFlorets = 0, previousServingWork = 0, largestServingWorkLoss = 0;
     let lastSoupKg = 0;
-    const pastaPan = props.cargo.get("pasta-pan")!;
+    const airbornePasta = new Set<number>();
     // All three stocked vessels are solid before either cook starts. Measure their
     // complete fitted steel envelopes in the original serving-counter arrangement.
     const hotels = (["soup-pan", "pasta-pan", "side-pan"] as const).map(id =>
@@ -73,8 +73,6 @@ test(
     for (let i = 1; i < hotels.length; i++) {
       expect(hotels[i]!.min.x - hotels[i - 1]!.max.x).toBeGreaterThan(0.002);
     }
-    const pastaSteel = pastaPan.getObjectByName("asset_nsf_hotel_pan_half_4in")!;
-    const pastaLip = new Box3().setFromObject(pastaSteel, true).max.y;
     const rack = props.physical(batch).find((p) => p.id === "service-ladle")!.mesh;
     const park = rack.getWorldPosition(new Vector3()), parkQ = rack.getWorldQuaternion(new Quaternion());
     const energy = () => batch.soup.passHeatJ + batch.pasta.passHeatJ + batch.side.passHeatJ;
@@ -102,6 +100,11 @@ test(
       packet = controller.step(dt, output);
       cell.afterStep(packet);
       cell.syncVisuals();
+      const serving = [...batch.assignments.values()].find(a => a.id === "serve");
+      if (serving) {
+        largestServingWorkLoss = Math.max(largestServingWorkLoss, previousServingWork - serving.progress);
+        previousServingWork = serving.progress;
+      }
       const heatJ = energy();
       peakFoodW = Math.max(peakFoodW, (heatJ - priorHeatJ) / dt);
       priorHeatJ = heatJ;
@@ -109,6 +112,8 @@ test(
       const rim = ladle.mesh.getObjectByName("pour_target")!;
       const filling = props.tools.portion();
       const pan = props.tools.pan;
+      const pasta = batch.pastaAtPass;
+      if (pasta && pasta.airborneKg > 0) airbornePasta.add(pasta.ordinal);
       if (pan?.held && batch.portionsServed("soup") < 25) {
         const key = "soup/" + batch.portionsServed("soup");
         const carriedPan = contacts.last!.agents.get("chef-prep")!.carried["soup-pan"];
@@ -131,7 +136,12 @@ test(
             );
             ladledFlorets += florets;
           } else {
-            if (filling.component === "pasta") expect(food!.name).toBe("spoonful-pasta");
+            if (filling.component === "pasta") {
+              expect(food).toBeInstanceOf(InstancedMesh);
+              expect((food as InstancedMesh).geometry).toBe(props.pastaDrain.cookedElbows.geometry);
+              expect((food as InstancedMesh).count).toBeGreaterThan(0);
+              expect(batch.pastaInLadle.contentsKg).toBeGreaterThan(0);
+            }
             if (filling.component === "soup") {
               const normal = new Vector3(0, 1, 0).transformDirection(ladle.mesh.matrixWorld);
               const from = food!.getWorldPosition(new Vector3()).addScaledVector(normal, 0.12);
@@ -169,15 +179,29 @@ test(
           expect(batch.familySoup[Math.floor(prior / 5)]!.contentsKg)
             .toBeGreaterThanOrEqual((1 + prior % 5) * batch.soupAtPass.kgPerGuest - 1e-8);
           expect(batch.soupAtPass.spilledKg).toBe(0);
+        } else if (c === "pasta") {
+          const landed = props.tools.pasta.lastLanding!;
+          const shell = dish.children.find((n): n is Mesh<LatheGeometry> =>
+            n instanceof Mesh && n.geometry instanceof LatheGeometry && !n.userData.liquid)!;
+          const at = shell.worldToLocal(landed.world.clone());
+          const profile = shell.geometry.parameters.points, lip = Math.max(...profile.map(p => p.y));
+          const radius = Math.min(...profile.filter(p => p.y === lip).map(p => p.x));
+          expect(landed.bowl).toBe(Math.floor(prior / 5));
+          expect(airbornePasta.has(prior)).toBe(true);
+          expect(Math.hypot(at.x, at.z)).toBeLessThan(radius);
+          expect(at.y).toBeGreaterThan(0);
+          const elbow = props.pastaDrain.cookedElbows.geometry;
+          elbow.computeBoundingSphere();
+          expect(at.y).toBeLessThan(lip + 2 * elbow.boundingSphere!.radius);
+          expect(pasta!.airborneKg + pasta!.heldKg + pasta!.spilledKg).toBeLessThan(1e-8);
+          expect(pasta!.settledKgByBowl[landed.bowl]!).toBeCloseTo((1 + prior % 5) * source.get("pasta")! / 25, 8);
         } else {
-          const target = c === "broccoli" ? broccoliPourPoint(dish) : dish.localToWorld(new Vector3(0, 0.148, 0));
-          // Measure where the ladle clears the fitted pasta pan's steel flange.
-          if (c === "pasta") target.y = Math.max(target.y, pastaLip + 0.12);
+          const target = broccoliPourPoint(dish);
           expect(rim.getWorldPosition(new Vector3()).distanceTo(target)).toBeLessThan(0.035);
           expect(new Vector3(0, 1, 0).transformDirection(ladle.mesh.matrixWorld).y).toBeLessThan(0.59);
         }
         const receivedC = c === "soup" ? batch.familySoup[Math.floor(prior / 5)]!.temperatureC :
-          c === "pasta" ? batch.pasta.temperatureC : batch.side.temperatureC;
+          c === "pasta" ? batch.familyPasta[Math.floor(prior / 5)]!.temperatureC : batch.side.temperatureC;
         expect(receivedC).toBeGreaterThanOrEqual(c === "broccoli" ? (135 - 32) * 5 / 9 : 60);
         poured.add(key);
       });
@@ -190,6 +214,7 @@ test(
     expect(carried.size).toBe(25 * components.length);
     expect(poured.size).toBe(25 * components.length);
     expect(ladledFlorets).toBe(105);
+    expect(largestServingWorkLoss).toBeLessThan(1e-8);
     expect(props.physical(batch).find((p) => p.id === "service-ladle")!.holder).toBeNull();
     expect(rack.getWorldPosition(new Vector3()).distanceTo(park)).toBeLessThan(0.006);
     expect(rack.getWorldQuaternion(new Quaternion()).angleTo(parkQ)).toBeLessThan(0.04);

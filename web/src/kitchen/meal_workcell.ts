@@ -2311,6 +2311,7 @@ export class MealWorkcell {
       spilledSoupHeatJ: b.spilledSoupHeatJ,
       carriedSoupSpilledKg: b.carriedSoupSpilledKg,
       servingSoup: b.soupAtPass,
+      servingPasta: b.pastaAtPass,
       passHeatJ: b.soup.passHeatJ + b.pasta.passHeatJ + b.side.passHeatJ,
       temperaturesC: { soup: b.soup.temperatureC, pasta: b.pasta.temperatureC },
       appliances: this.equipmentState(),

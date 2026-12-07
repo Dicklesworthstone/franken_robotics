@@ -32,7 +32,7 @@ const bead = new SphereGeometry(1, 8, 6);
 type Parcel = { kg: number; mesh: Mesh; at: Vector3; velocity: Vector3; fromPan: boolean };
 
 /** Measured from the innermost run of the actual ceramic lathe, from its floor to its lip. */
-function bowlAperture(root: Object3D) {
+export function bowlAperture(root: Object3D) {
   const shell = root.children.find((n): n is Mesh<LatheGeometry> =>
     n instanceof Mesh && n.geometry instanceof LatheGeometry && !n.userData.liquid
   );

@@ -191,6 +191,12 @@ export class ServicePanel {
     metric("Active labour", `${elapsed(batch.humanWorkS)} human · ${elapsed(batch.robotWorkS)} robot`);
     if (batch.startAt === "pass" || batch.lots["soup-pan"].at === "pass" || batch.finished) {
       metric("Portions served", components.map((c) => `${batch.portionsServed(c)}/25 ${c}`).join(" · "));
+      const pasta = batch.pastaAtPass;
+      if (pasta) {
+        const grams = (kg: number) => (1000 * kg).toFixed(1) + " g";
+        const caught = pasta.settledKgByBowl.reduce((total, kg) => total + kg, 0);
+        metric("Serving macaroni", `${grams(pasta.heldKg)} in ladle · ${grams(pasta.airborneKg)} in flight · ${grams(caught)} in bowls · ${grams(pasta.spilledKg)} spilled`);
+      }
     }
     metric("Swept contacts this step", String(contactCount));
     const overlap = handContacts.reduce<GraspOverlap | undefined>(

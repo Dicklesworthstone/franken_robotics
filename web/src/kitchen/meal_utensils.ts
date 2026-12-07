@@ -25,7 +25,7 @@ const catalog:Record<MealUtensilKind,{id:string; grip:Socket; sockets:Partial<Re
 // In the source GLB the 12-sided, 102 mm steel bowl is solid-capped at its pour socket.
 // These inner radii and heights from the bottom fit inside the measured exterior and enclose
 // 236.68 mL to the rim, matching the catalog's eight US fluid ounces (236.59 mL).
-const cupProfile=[[0,0.002],[0.021,0.003],[0.031,0.006],[0.039,0.015],[0.043,0.026],[0.047,0.040],[0.0498,0.048]] as const;
+export const cupProfile=[[0,0.002],[0.021,0.003],[0.031,0.006],[0.039,0.015],[0.043,0.026],[0.047,0.040],[0.0498,0.048]] as const;
 
 /** Free surface in the upright catalog bowl, relative to the authored pour socket. */
 export function ladleLiquidSurface(volumeM3:number){

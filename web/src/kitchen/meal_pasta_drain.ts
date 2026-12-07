@@ -333,6 +333,10 @@ export class PastaDrain {
   get cookedPastaVisible() {
     return this.panElbows.count > 0;
   }
+  /** Serving draws the same cooked elbow mesh and material as the strained hotel stock. */
+  get cookedElbows() {
+    return this.panElbows;
+  }
   snapshot(): DrainReceipt {
     const w = this.live;
     return {
@@ -352,11 +356,32 @@ export class PastaDrain {
     };
   }
   stockEmpty() {
+    if (this.openingStock) return;
     this.openingStock = true;
+    // The public pass opening starts after draining. Place its funded cooked
+    // inventory in the original GN, layer by layer, using the same elbow CAD.
+    const {lip, halfX, halfZ, floor} = this.vessel;
+    cookedGeo.computeBoundingSphere();
+    const diameter = 2 * cookedGeo.boundingSphere!.radius;
+    const columns = Math.max(1, Math.floor(2 * halfX / diameter));
+    const rows = Math.max(1, Math.floor(2 * halfZ / diameter));
+    const flat = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), Math.PI / 2);
+    const matrix = new Matrix4(), p = new Vector3(), q = new Quaternion();
+    this.panElbows.count = this.panElbows.instanceMatrix.count;
+    for (let i = 0; i < this.panElbows.count; i++) {
+      const layer = Math.floor(i / (rows * columns));
+      p.set(lip.x + (2 * (i % columns + 0.5) / columns - 1) * halfX,
+        floor + (1 + 2 * layer) * cookedGeo.parameters.tube,
+        lip.z + (2 * (Math.floor(i / columns) % rows + 0.5) / rows - 1) * halfZ);
+      q.setFromAxisAngle(up, i * Math.PI * (3 - Math.sqrt(5))).multiply(flat);
+      this.panElbows.setMatrixAt(i, matrix.compose(p, q, one));
+    }
+    this.panElbows.instanceMatrix.needsUpdate = true;
   }
   portion(remaining: number) {
-    if (this.live?.phase === "done") {
-      this.panElbows.count = Math.round(this.bits.length * Math.max(0, Math.min(1, remaining)));
+    if (this.live?.phase === "done" || this.openingStock) {
+      const initial = this.openingStock ? this.panElbows.instanceMatrix.count : Math.round(this.live!.deposited / this.food());
+      this.panElbows.count = Math.round(initial * Math.max(0, Math.min(1, remaining)));
     }
   }
   reset() {

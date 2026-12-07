@@ -242,13 +242,6 @@ export class MealProps {
     }
     this.pastaContents.add(elbows);pastaPot.add(this.pastaContents);
     this.ladleSocket=ladle.mesh.getObjectByName("pour_target")!;
-    const spoonPasta=new InstancedMesh(elbows.geometry,yellow,30);
-    for(let i=0;i<30;i++){
-      const layer=Math.floor(i/10),angle=i*2.40,r=(0.026+layer*0.004)*Math.sqrt((i%10+0.5)/10);
-      matrix.makeRotationX(Math.PI/2).multiply(new Matrix4().makeRotationZ(angle)).setPosition(r*Math.cos(angle),-0.030+layer*0.012,r*Math.sin(angle));
-      spoonPasta.setMatrixAt(i,matrix);
-    }
-    this.ladleFood.set("pasta",spoonPasta);
     for(const count of [4,5] as const){
       const greens=broccoliSpoonful(count);greens.position.y=-0.032;this.ladleFood.set("broccoli-"+count,greens);
     }
@@ -336,6 +329,12 @@ export class MealProps {
       boardY:()=>this.whole.getObjectByName("prep-board-insert")!.localToWorld(new Vector3(0,0.0075,0)).y,
       soupServing:()=>({source:passSoup,bowls:this.bowls.map(bowl=>bowl.soup),
         obstructions:[passPasta,this.cargo.get("side-pan")!,ladleSeat.rack,ladle.mesh]}),
+      cookedElbows:this.pastaDrain.cookedElbows,
+      pastaServing:()=>{
+        const counter=this.root.parent?.getObjectByName("fx_"+this.stations.pass.fixture.replaceAll("-","_"));
+        return {source:passPasta,bowls:this.bowls.map(b=>b.soup),
+          obstructions:[passSoup,passPasta,this.cargo.get("side-pan")!,ladleSeat.rack,...(counter?[counter]:[])]};
+      },
       panInterior:c=>{
         const veg=c==="broccoli",pan=this.cargo.get(veg?"side-pan":c==="soup"?"soup-pan":"pasta-pan")!;
         return {floor:pan.localToWorld(new Vector3(0,veg?0.004:0.003,0)).y,
@@ -366,7 +365,11 @@ export class MealProps {
         if(receiving){
           const bowl=this.bowls[Math.min(4,Math.floor(ordinal/5))]!;
           if(c==="broccoli")return broccoliPourPoint(bowl.side);
-          const point=bowl.soup.localToWorld(new Vector3(0,0.148,0));
+          // Five spoonfuls share one family dish. Lay successive portions around
+          // its open center instead of building one narrow column under the spout.
+          const guest=ordinal%5, angle=(guest-1)*Math.PI/2;
+          const spread=c==="pasta"&&guest?0.041:0;
+          const point=bowl.soup.localToWorld(new Vector3(spread*Math.cos(angle),0.148,spread*Math.sin(angle)));
           // The chef reaches across the pans to the rear row. Keep the rolled
           // handle and the underside of the P50 hand above their real flanges.
           const steel=this.cargo.get(c==="soup"?"soup-pan":"pasta-pan")!;
@@ -377,7 +380,7 @@ export class MealProps {
         return this.panFood.get(c)!.localToWorld(new Vector3(0,0.029,0));
       },
     });
-    this.root.add(this.tools.soup.root);
+    this.root.add(this.tools.soup.root,this.tools.pasta.root);
   }
   private place(node:Object3D,dock:MealDock,along:number,across:number){
     const [x,y,z]=dock.work;
@@ -439,7 +442,10 @@ export class MealProps {
   update(batch:KitchenMealService) {
     if(batch.menu==="soup-and-broccoli"&&batch.startAt!=="pass")setBroccoliIceFraction(this.cargo.get("broccoli-stock")!,batch.side.iceFraction);
     if(batch.startAt==="pass"){this.vegetablePour.stockEmpty();this.pastaPour.stockEmpty();this.pastaDrain.stockEmpty();this.soupAdditions.stockEmpty();}
-    if(batch.completed.has("drain")){this.pastaPour.drain();this.pastaDrain.portion(1-batch.portionsServed("pasta")/25);}
+    if(batch.completed.has("drain")){
+      this.pastaPour.drain();
+      this.pastaDrain.portion(batch.pastaAtPass?batch.pasta.contentsKg/batch.initialPastaAtPassKg:1-batch.portionsServed("pasta")/25);
+    }
     this.whole.visible=!batch.completed.has("knife");this.diced.visible=!this.whole.visible;
     const load=this.tools.portion(),inSpoon=load?.component,remaining=25-batch.portionsServed("broccoli");
     setBroccoliPanPortions(this.cargo.get("side-pan")!,remaining-(inSpoon==="broccoli"?1:0));
@@ -455,7 +461,10 @@ export class MealProps {
       const sideProp=this.fixed.find(p=>p.mesh===bowl.side);
       if(sideProp)sideProp.variant=String(veg);
       const dish=batch.dishes[i],kg=(dish?.soupKg??0)+(dish?.pastaKg??0);
-      const pastaServed=Math.max(0,Math.min(5,batch.portionsServed("pasta")-i*5));
+      const physicalPasta=batch.pastaAtPass?.settledKgByBowl[i]??0;
+      const planningKg=Math.max(0,(dish?.pastaKg??0)-physicalPasta);
+      const pastaServed=batch.pastaAtPass?Math.round(planningKg*25/batch.initialPastaAtPassKg):
+        Math.max(0,Math.min(5,batch.portionsServed("pasta")-i*5));
       if(bowl.kg===kg)continue;
       bowl.kg=kg;bowl.liquid.visible=Boolean(dish?.soupKg);bowl.pasta.count=pastaServed*5;
       // Convert the weighed cooked food to volume at the nominal density of soup (1 kg/L).
@@ -477,7 +486,7 @@ export class MealProps {
     }
     for(const [component,food] of this.panFood){
       const stock=batch.lots[component==="soup"?"soup-pan":"pasta-pan"].kg,portions=25-batch.portionsServed(component);
-      const total=stock-(component==="pasta"&&inSpoon===component&&portions?stock/portions:0);
+      const total=stock-(component==="pasta"&&!batch.pastaAtPass&&inSpoon===component&&portions?stock/portions:0);
       const pan=this.hotelInterior;
       const tilted=component==="soup"&&this.tools.soup.paintPan(total);
       food.position.y=0.0025+Math.min(pan.height,total/(1000*pan.width*pan.depth));

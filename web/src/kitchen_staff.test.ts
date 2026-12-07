@@ -534,6 +534,93 @@ describe('one-handed chest carry (carry_hand: right)', () => {
   });
 });
 
+describe('keep_grip: a loaded backstep holding the accepted pinch', () => {
+  const pan = {id: 'sink-pan', mass_kg: 1.8, size_m: [0.3, 0.22, 0.08] as [number, number, number]};
+  // At a sink facing +x from (2, 2): grasp in the basin, lift, withdraw toward the body (touch, pinch_grip_R).
+  const withdrawn = (preset: StaffPreset) => {
+    const crew = new KitchenStaffCrew(manifest);
+    const at = {x: 2, y: 2, yaw: 0};
+    crew.dispatch({staff_id: 'cook', seq: 1, preset, at, goal: at, activity: 'walk'});
+    for (let k = 0; k < 60; k++) crew.step(DT);
+    let seq = 2;
+    for (const [z, ahead, n] of [[0.95, 0.55, 90], [1.12, 0.55, 60], [1.12, 0.42, 60]] as const) {
+      crew.dispatch({staff_id: 'cook', seq: seq++, goal: at, activity: 'prep', gesture: 'touch', work_point: {x: 2 + ahead, y: 1.85, z}});
+      for (let k = 0; k < n; k++) crew.step(DT);
+    }
+    return {crew, seq};
+  };
+  const backstep = (keep: boolean, seq: number) => ({
+    staff_id: 'cook', seq, goal: {x: 1.55, y: 2, yaw: 0}, activity: 'carry' as const, load: pan, carry_hand: 'right' as const,
+    keep_grip: keep || undefined, walk_facing_rad: 0,
+  });
+
+  for (const preset of STAFF_PRESETS) {
+    test(`${preset}: the pinch that withdrew the pan rides with the body through a 0.45 m backstep, the pan hanging from it`, () => {
+      const {crew, seq} = withdrawn(preset);
+      const f0 = crew.frames()[0]!;
+      const p0 = worldToCookLocal(f0.root, f0.sockets.pinch_grip_R);
+      crew.dispatch(backstep(true, seq));
+      let arrived = false;
+      for (let k = 0; k < 150; k++) {
+        const f = crew.step(DT)[0]!;
+        const p = worldToCookLocal(f.root, f.sockets.pinch_grip_R);
+        expect(dist(p, p0)).toBeLessThan(0.005);
+        expect(f.hand_sockets.right).toBe('pinch_grip_R');
+        expect(Math.abs(f.root.yaw)).toBeLessThan(0.02);
+        expect(f.audit.rom_violations).toEqual([]);
+        expect(f.audit.max_joint_omega_rad_s).toBeLessThan(JOINT_RATE_BOUND_RAD_S);
+        expect(f.audit.com_inside_support).toBe(true);
+        // The pan: its mass, held by the right hand, near edge in the pinch, level, ahead of it.
+        const c = f.carried!;
+        expect(c.mass_kg).toBe(pan.mass_kg);
+        expect(c.held_by).toEqual(['cook/hand_R']);
+        const cl = worldToCookLocal(f.root, c.center);
+        expect(cl[1] - p[1]).toBeCloseTo(0.5 * pan.size_m[1], 6);
+        expect(p[2] - cl[2]).toBeCloseTo(0.5 * pan.size_m[2], 6);
+        arrived ||= Math.hypot(f.root.x - 1.55, f.root.y - 2) < 0.03;
+      }
+      expect(arrived).toBe(true);
+      // Then the ordinary carry: the pinch hands over to the chest hold without a jolt.
+      crew.dispatch({...backstep(false, seq + 1), walk_facing_rad: undefined, goal: {x: 1.55, y: 2, yaw: 0}});
+      for (let k = 0; k < 90; k++) expect(crew.step(DT)[0]!.audit.max_joint_omega_rad_s).toBeLessThan(JOINT_RATE_BOUND_RAD_S);
+    });
+  }
+
+  test('without keep_grip the same backstep moves the pinch to the carry hold, out from where it withdrew', () => {
+    const {crew, seq} = withdrawn('p50');
+    const f0 = crew.frames()[0]!;
+    const p0 = worldToCookLocal(f0.root, f0.sockets.pinch_grip_R);
+    crew.dispatch(backstep(false, seq));
+    let moved = 0;
+    for (let k = 0; k < 150; k++) {
+      const f = crew.step(DT)[0]!;
+      moved = Math.max(moved, dist(worldToCookLocal(f.root, f.sockets.pinch_grip_R), p0));
+    }
+    expect(moved).toBeGreaterThan(0.1);
+  });
+
+  test('a re-sent keep_grip dispatch keeps the first capture; refusals', () => {
+    const {crew, seq} = withdrawn('p50');
+    crew.dispatch(backstep(true, seq));
+    for (let k = 0; k < 30; k++) crew.step(DT);
+    const f1 = crew.frames()[0]!;
+    const p1 = worldToCookLocal(f1.root, f1.sockets.pinch_grip_R);
+    crew.dispatch(backstep(true, seq + 1));
+    for (let k = 0; k < 30; k++) {
+      const f = crew.step(DT)[0]!;
+      expect(dist(worldToCookLocal(f.root, f.sockets.pinch_grip_R), p1)).toBeLessThan(0.005);
+    }
+    const fresh = new KitchenStaffCrew(manifest);
+    expect(() => fresh.dispatch({...backstep(true, 1), preset: 'p50', at: {x: 2, y: 2, yaw: 0}})).toThrow('already on the floor');
+    expect(() => crew.dispatch({...backstep(true, seq + 2), walk_facing_rad: undefined})).toThrow('facing-held walk');
+    expect(() => crew.dispatch({...backstep(true, seq + 2), activity: 'walk'})).toThrow('facing-held walk');
+    expect(() => crew.dispatch({...backstep(true, seq + 2), keep_grip: 'yes' as never})).toThrow('keep_grip');
+    // Only the right pinch is holding: a two-handed keep is refused.
+    const {crew: other, seq: s2} = withdrawn('p50');
+    expect(() => other.dispatch({...backstep(true, s2), carry_hand: 'both'})).toThrow('both hands');
+  });
+});
+
 describe('prep gestures', () => {
   const WORK = {x: 2.5, y: 0.2, z: 0.91};
   const W: Vec3 = [WORK.x, WORK.y, WORK.z];

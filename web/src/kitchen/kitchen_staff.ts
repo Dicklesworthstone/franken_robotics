@@ -831,6 +831,17 @@ export interface StaffDispatch {
    * tall vessel there can be in its way. `wash` keeps both hands scrubbing either way.
    */
   free_hand?: 'hang' | 'tuck';
+  /**
+   * carry on a facing-held walk (`walk_facing_rad`, at most `STAFF_FACING_WALK_MAX_M`): keep the hands where they
+   * are instead of moving them to the carry hold. At dispatch, each hand's controlled socket (e.g. the right pinch
+   * that lifted a pan out of a sink) is taken as accepted on the last committed frame, relative to the root, with
+   * its wrist flex; for this dispatch the hands hold those positions as the person backsteps, riding with the body,
+   * so a load withdrawn from a sink or an oven comes straight back out, not swung to the side. The load hangs from the
+   * kept pinch (`carry_hand: 'right'`) or between the kept grips (`both`) with its mass, and the balance model takes
+   * its actual forward distance. A later dispatch without it hands over to the ordinary carry hold. Refused without
+   * `walk_facing_rad`, for another activity, or for someone not yet on the floor.
+   */
+  keep_grip?: boolean;
   max_walk_speed_m_s?: number;
   /**
    * Hold this facing (kitchen yaw [rad]) while walking the via points and goal, instead of turning to the direction
@@ -1014,6 +1025,14 @@ interface SimState {
   prevLocal: Quat[] | null;
   /** Posed ball and heel sole points of each foot on the previous frame. */
   prevAnkles: {left: [Vec3, Vec3]; right: [Vec3, Vec3]; stance: StanceFoot} | null;
+  /** `StaffDispatch.keep_grip`: the hands' controlled sockets, cook-local, and wrist flex as accepted at dispatch. */
+  kept?: KeptGrip | null;
+}
+
+interface KeptGrip {
+  L: {socket: StaffSocket; at: Vec3};
+  R: {socket: StaffSocket; at: Vec3};
+  wrist: {L: number; R: number};
 }
 
 interface Plan {
@@ -1074,6 +1093,26 @@ function activityTargets(d: StaffDispatch, rig: StaffRig, st: SimState, plan: Pl
     ? ([waypoint.x, waypoint.y, p.eye - 0.15] as Vec3)
     : cookLocalToWorld(root, [0, 1.25, p.eye - 0.1]);
   const none = {wrist: {L: 0, R: 0}, guard: false, gesture: null, carry: null, carriedMass: 0, carryAhead: BOTH_CARRY_AHEAD_M};
+  if (d.activity === 'carry' && d.keep_grip && st.kept) {
+    // The hands stay as accepted when this was dispatched, riding with the body; the load hangs from them.
+    const k = st.kept;
+    const left = cookLocalToWorld(root, k.L.at);
+    const right = cookLocalToWorld(root, k.R.at);
+    const hand = d.carry_hand ?? 'both';
+    const depth = d.load ? d.load.size_m[1] : 0;
+    return {
+      ...none,
+      left,
+      right,
+      sockets: {L: k.L.socket, R: k.R.socket},
+      wrist: {...k.wrist},
+      reach: {L: left, R: right},
+      gaze: ahead,
+      carry: {load: d.load ?? null, hand},
+      carriedMass: d.load?.mass_kg ?? 0,
+      carryAhead: hand === 'right' ? k.R.at[1] + 0.5 * depth : 0.5 * (k.L.at[1] + k.R.at[1]),
+    };
+  }
   if (d.activity === 'carry' && d.carry_hand === 'right') {
     const hold = chestCarryHold(p);
     const right = cookLocalToWorld(root, hold);
@@ -1228,7 +1267,7 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
   const arm = {L: armGeometry('L', t.sockets.L, sm.wrist.L), R: armGeometry('R', t.sockets.R, sm.wrist.R)};
   // Switching between a free hang and a task grip, to another gesture or to another socket, the controlled socket
   // moves along a smoothstep from where it was, starting and ending at the gesture's own pace.
-  const mode = t.gesture ?? (t.carry ? `carry-${t.carry.hand}` : 'free');
+  const mode = t.gesture ?? (t.carry ? (d.keep_grip && st.kept ? 'carry-kept' : `carry-${t.carry.hand}`) : 'free');
   const modeChanged = sm.handMode !== mode;
   sm.handMode = mode;
   const handOver = (side: 'L' | 'R', task: Vec3 | null, free: Vec3, tucked = false): Vec3 => {
@@ -1907,6 +1946,18 @@ export class KitchenStaffCrew {
       throw new Error(`staff dispatch: a one-handed carry holds less than ${HEAVY_DUAL_HAND_THRESHOLD_KG} kg, not ${cmd.load.mass_kg} kg`);
     }
     const existing = this.members.get(cmd.staff_id);
+    if (cmd.keep_grip !== undefined && typeof cmd.keep_grip !== 'boolean') throw new Error(`staff dispatch: keep_grip ${String(cmd.keep_grip)}`);
+    if (cmd.keep_grip) {
+      if (cmd.activity !== 'carry' || cmd.walk_facing_rad === undefined) {
+        throw new Error('staff dispatch: keep_grip holds the hands only on a carry along a facing-held walk (walk_facing_rad)');
+      }
+      if (!existing) throw new Error('staff dispatch: keep_grip needs someone already on the floor, holding something');
+      const held = existing.state.smooth.handTask;
+      const keeping = existing.dispatch.keep_grip && existing.state.kept;
+      if (!keeping && !(cmd.carry_hand === 'right' ? held.R : held.L && held.R)) {
+        throw new Error(`staff dispatch: keep_grip with carry_hand ${cmd.carry_hand ?? 'both'} needs ${cmd.carry_hand === 'right' ? 'the right hand' : 'both hands'} holding when dispatched`);
+      }
+    }
     if (cmd.walk_facing_rad !== undefined) {
       checkFinite('walk_facing_rad', cmd.walk_facing_rad);
       const from = existing?.state.root ?? cmd.at ?? cmd.goal;
@@ -1918,6 +1969,18 @@ export class KitchenStaffCrew {
     if (existing) {
       if (cmd.seq <= existing.dispatch.seq) return false;
       existing.pending = null; // proposed under the previous command
+      // keep_grip: the hands as accepted on the last committed frame (kept as they were across re-sent dispatches).
+      if (!cmd.keep_grip) existing.state.kept = null;
+      else if (!existing.dispatch.keep_grip || !existing.state.kept) {
+        const sm = existing.state.smooth;
+        const root = existing.state.root;
+        const at = (socket: StaffSocket) => worldToCookLocal(root, existing.solved.sockets[socket]);
+        existing.state.kept = {
+          L: {socket: sm.handSocket.L, at: at(sm.handSocket.L)},
+          R: {socket: sm.handSocket.R, at: at(sm.handSocket.R)},
+          wrist: {...sm.wrist},
+        };
+      }
       existing.dispatch = cmd;
       existing.waypoints = [...(cmd.via ?? []), cmd.goal];
       return true;

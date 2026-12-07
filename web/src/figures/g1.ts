@@ -171,11 +171,18 @@ const FINISH: Record<string, Mat> = {
   left_rubber_hand: "rubber",
   right_rubber_hand: "rubber",
 };
+/**
+ * Meshes moved a little in their link's frame, off a face that a neighbouring link's mesh nearly shares. The inner side
+ * of Unitree's right foot (right_ankle_roll_link.STL) stands only 0.4 to 0.8 mm nearer the body's middle than the inner
+ * side of the right shin (right_knee_link.STL), where the two overlap through much of the stride and flicker through
+ * each other; 0.6 mm more toward the middle keeps the foot a clear millimetre in front. The left pair is more than 3 mm apart.
+ */
+const NUDGE: Record<string, V3> = { right_ankle_roll_link: [0, 0, -0.0006] };
 /** A link's meshes as parts, moved by `shift` in its frame. */
 function meshes(link: string, shift: V3 = [0, 0, 0]): Part[] {
   return (G1_LINKS[link]?.meshes ?? []).map((m) => {
     const name = m.file.replace(/\.stl$/i, "");
-    return { s: `mesh:g1/${name}`, d: m.size, p: add3(m.centre, shift), m: FINISH[name] ?? m.mat };
+    return { s: `mesh:g1/${name}`, d: m.size, p: add3(add3(m.centre, shift), NUDGE[name] ?? [0, 0, 0]), m: FINISH[name] ?? m.mat };
   });
 }
 /*

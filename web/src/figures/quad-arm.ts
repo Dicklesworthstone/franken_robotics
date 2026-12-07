@@ -103,13 +103,16 @@ export function quadArmReach(target: V3, opening: number) {
   return { angles: [yaw, shoulderPitch, elbow, 0, wrist, 0], opening: Math.max(0, Math.min(1, opening)) };
 }
 
-/** A reduction housing, output shaft and retaining screws on both faces of a pitch joint. */
+/**
+ * A reduction housing, output shaft and retaining screws on both faces of a pitch joint. The screws are sunk 0.5 mm into
+ * the satin cover, so that their socket floors, half way down the heads, stand 0.6 mm clear of its face.
+ */
 function pitchDrive(radius: number, width: number): Part[] {
   const parts = [cyl(radius, width, origin, "graphite", "z")];
   for (const side of [-1, 1]) {
     const face: V3 = [0, 0, side * width / 2];
     parts.push(cyl(radius * 0.82, 0.006, face, "satin", "z"), ring(radius * 0.66, 0.0017, face, "steel", "z"),
-      bolts(radius * 0.48, 0.002, 6, [0, 0, face[2] + side * 0.003], side > 0 ? "z" : "-z"));
+      bolts(radius * 0.48, 0.002, 6, [0, 0, face[2] + side * 0.0036], side > 0 ? "z" : "-z"));
   }
   return parts;
 }

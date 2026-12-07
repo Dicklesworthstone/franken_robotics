@@ -435,9 +435,10 @@ function actuator(a: V3, pin: (t: number) => V3, r: number, seconds: number, acr
     const n = Math.hypot(...d);
     return [add(a, scale(d, from(n) / n)), add(a, scale(d, to(n) / n))];
   };
+  // The barrel ends inside its collar, so that their two end faces never lie in one plane and flicker through each other.
   return [
     bar(r * 0.42, "steel", (t) => along(t, (n) => n - stroke, (n) => n - 0.6 * r)),
-    bar(r, "dark", (t) => along(t, () => -0.2 * r, () => barrel)),
+    bar(r, "dark", (t) => along(t, () => -0.2 * r, () => barrel - 0.35 * r)),
     bar(r * 1.22, "steel", (t) => along(t, () => barrel - 0.7 * r, () => barrel)),
     { s: "fins", d: [r * 1.28, r * 2.6, 14], p: a, m: "dark", fine: true, span: (t) => along(t, () => -2.9 * r, () => -0.3 * r) },
     bar(r * 1.1, "steel", (t) => along(t, () => -3.25 * r, () => -2.9 * r)),
@@ -1014,8 +1015,9 @@ function hull(L: number, W: number, top: number, k: number): Part[] {
     ]),
     ...screws([L * 0.64, 0.024, W * 0.78], [0, top + 0.008, 0], "y", 0.012),
     ...fine([
+      // A port in a steel boss, standing 1 mm proud of the boss's face so that the two never share a plane.
       cyl(0.011, 0.006, [-(L / 2 + 0.11), 0.045, 0.05], "steel", "x"),
-      cyl(0.006, 0.002, [-(L / 2 + 0.1124), 0.045, 0.05], "dark", "x"),
+      cyl(0.006, 0.002, [-(L / 2 + 0.113), 0.045, 0.05], "dark", "x"),
       cyl(0.0085, 0.005, [-(L / 2 + 0.11), 0.045, -0.05], "glow", "x"),
     ]),
   ];

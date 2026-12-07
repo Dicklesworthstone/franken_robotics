@@ -140,7 +140,9 @@ try {
   assert.equal(first.meal.people.length, 2);
   assert(first.meal.people.every((p: any) => p.volumes === 15));
   assert.deepEqual([...first.equipmentFixtures].sort(), [
-    "combi-rollin-1", "combi-rollin-2", "combi-rollin-3", "holding-cab-1", "holding-cab-2", "holding-cab-3",
+    "combi-rollin-1", "combi-rollin-2", "combi-rollin-3", "dish-clean-table", "dish-soiled-table",
+    "holding-cab-1", "holding-cab-2", "holding-cab-3", "preptable-prep-1", "preptable-prep-2",
+    "preptable-prep-3", "preptable-prep-4", "preptable-prep-5", "preptable-prep-6", "preptable-staging-scale",
     "range-6b-1", "range-6b-2", "walkin-cooler-14x16", "walkin-freezer-10x14",
   ]);
   const plant = first.meal.appliances;
@@ -225,6 +227,7 @@ try {
   if (values.station) {
     await page.locator("#meal-station-view").selectOption(values.station);
     await page.waitForFunction(() => (window as any).__KITCHEN_DEMO__.getStats().viewMode === "station");
+    assert(await page.locator("#meal-readings").isVisible(), "Choosing a station must expose its physical readings");
   }
   if (values.follow) {
     assert(
@@ -329,6 +332,20 @@ try {
     await Bun.sleep(500);
   }
   const final = await stats();
+  if (final.meal.appliances.range["range-6b-1"].gasJ + final.meal.appliances.range["range-6b-2"].gasJ > 0) {
+    // The service panel refreshes on its own clock. Compare the displayed input
+    // and delivered heat with both actual vessels at the same browser instant.
+    await page.waitForFunction(() => {
+      const range = (window as any).__KITCHEN_DEMO__.getStats().meal.appliances.range;
+      const terms = [...document.querySelectorAll("#meal-readings dt")];
+      const burners = [["range-6b-1", "Soup burner · 20 qt"], ["range-6b-2", "Pasta burner · 8 qt"]] as const;
+      return burners.every(([id, label]) => {
+        const term = terms.find(node => node.textContent === label), ring = range[id];
+        return term?.nextElementSibling?.textContent ===
+          `${(ring.gasW / 1000).toFixed(2)} kW gas · ${(ring.panW / 1000).toFixed(2)} kW to pot`;
+      });
+    }, null, { timeout: 7000 });
+  }
   if (values.screenshot) await page.screenshot({ path: values.screenshot });
   if (recording) await page.screencast.stop();
   console.log(

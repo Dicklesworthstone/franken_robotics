@@ -10,7 +10,7 @@ import { MealProps } from "./kitchen/meal_props";
 import { KitchenMealService, mealStations } from "./kitchen/meal_service";
 import { servingShelf } from "./kitchen/meal_side";
 import { broccoliPourPoint } from "./kitchen/meal_side_props";
-import { measureKitchenLab } from "./kitchen/meal_thermal";
+import { measureKitchenLab, withRangeBurners } from "./kitchen/meal_thermal";
 import { MealWorkcell } from "./kitchen/meal_workcell";
 import * as thermal from "../static/kitchen/thermal/fs_kitchen_engine.js";
 
@@ -23,7 +23,9 @@ const metadata = await read("assets/commissary_catering_3200.site_metadata.json"
 const stations = mealStations(manifest.fixtures);
 const rigs = parseStaffManifest(await read("staff/staff_rig_manifest.json").json());
 thermal.initSync({ module: await read("thermal/fs_kitchen_engine_bg.wasm").arrayBuffer() });
-const lab = measureKitchenLab(thermal);
+const twin = await import(new URL("twin/frob_kitchen_twin.js", dir).href);
+twin.initSync({ module: await read("twin/frob_kitchen_twin_bg.wasm").arrayBuffer() });
+const lab = withRangeBurners(measureKitchenLab(thermal), twin);
 const { createKitchenMovers, addRichKitchenProps }: {
   createKitchenMovers: (model: import("three").Group, manifest: unknown) => MovingFixtures;
   addRichKitchenProps: (scene: Scene, width: number, depth: number, ceiling: number) => import("three").Group;
@@ -39,6 +41,8 @@ test(
     expect(await initKitchenWasm()).toBeTruthy();
     const batch = new KitchenMealService(stations, lab, "human", "soup-and-broccoli", "pass");
     const full = await model("assets/commissary_catering_3200.glb");
+    const { installEquipmentContacts } = await import(new URL("equipment.mjs", dir).href);
+    installEquipmentContacts(full, manifest, await model("fixtures/equipment_contacts.glb"));
     const movers = createKitchenMovers(full, manifest), scene = new Scene();
     const room = manifest.room_shell;
     const equipment = addRichKitchenProps(scene, room.width_m, room.depth_m, room.ceiling_height_m);
@@ -265,5 +269,5 @@ test(
       }),
     );
   },
-  160_000,
+  420_000,
 );

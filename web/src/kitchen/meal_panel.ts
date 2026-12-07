@@ -41,7 +41,10 @@ export class ServicePanel {
     const station = document.querySelector<HTMLSelectElement>("#meal-station-view")!;
     station.disabled = false;
     station.onchange = () => {
-      if (station.value) showStation(station.value as Station);
+      if (!station.value) return;
+      showStation(station.value as Station);
+      const details = this.readings.closest("details");
+      if (details) details.open = true;
     };
   }
   update(
@@ -101,11 +104,14 @@ export class ServicePanel {
         metric("Combi cavity", `${plant.combi.airC.toFixed(1)} °C · ${(plant.combi.electricW / 1000).toFixed(1)} kW`);
         metric("Holding cabinet air", `${plant.holding.airC.toFixed(1)} °C · ${Math.round(plant.holding.electricW)} W`);
       }
-      const rings = Object.values(plant.range);
-      const gas = rings.reduce((sum, ring) => sum + ring.gasW, 0);
-      if (gas > 0) metric("Range gas input", `${(gas / 1000).toFixed(2)} kW`);
-      const gasJ = rings.reduce((sum, ring) => sum + ring.gasJ, 0);
-      if (gasJ > 0) metric("Range gas used", `${(gasJ / 3_600_000).toFixed(3)} kWh`);
+      const soupRing = plant.range["range-6b-1"], pastaRing = plant.range["range-6b-2"];
+      const gasJ = soupRing.gasJ + pastaRing.gasJ;
+      if (gasJ > 0) {
+        for (const [label, ring] of [["Soup burner · 20 qt", soupRing], ["Pasta burner · 8 qt", pastaRing]] as const) {
+          metric(label, `${(ring.gasW / 1000).toFixed(2)} kW gas · ${(ring.panW / 1000).toFixed(2)} kW to pot`);
+        }
+        metric("Range gas used", `${(gasJ / 3_600_000).toFixed(3)} kWh`);
+      }
     }
     if (batch.pastaFill && !batch.completed.has("pasta-in")) {
       const tap = batch.pastaFill;

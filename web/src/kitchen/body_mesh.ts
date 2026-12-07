@@ -673,7 +673,7 @@ export class KitchenCadFleet {
       for (const linkPose of vis.posed) {
         const { link, node, set, belt, moving } = linkPose;
         for (const { part, mesh, own } of moving) {
-          const len = placed(part, own, t, mesh.matrix);
+          const len = placed(part, own, t, mesh.matrix, r.joints.leg_angles_rad);
           if (part.span) mesh.matrix.scale(this._stretch.set(1, len / part.d[1], 1));
           mesh.matrixWorldNeedsUpdate = true;
         }
@@ -704,7 +704,8 @@ export class KitchenCadFleet {
         node.position.set(...link.at);
         node.quaternion.copy(set);
 
-        let angle = link.turn ? THREE.MathUtils.lerp(link.turn(0), link.turn(t), motionBlend) : 0;
+        let angle = r.joints.leg_angles_rad?.[link.name] ??
+          (link.turn ? THREE.MathUtils.lerp(link.turn(0), link.turn(t), motionBlend) : 0);
         if (arch === 'quad-arm' && r.joints.arm_joints_rad?.length === 6) {
           angle = quadArmLinkAngle(link.name, r.joints.arm_joints_rad, r.joints.gripper_open) ?? angle;
         } else if (arch === 'ackermann') {

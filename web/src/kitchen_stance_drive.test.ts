@@ -1,0 +1,142 @@
+import {beforeAll, expect, test} from "bun:test";
+import {Vector3} from "three";
+import {MeshoptDecoder} from "three/examples/jsm/libs/meshopt_decoder.module.js";
+import {G1_JOINTS} from "./figures/g1_model";
+import {addPack} from "./figures/three-kit";
+import {initKitchenWasm} from "./kitchen/badas_edge";
+import {KitchenCadFleet} from "./kitchen/body_mesh";
+import {BUILTIN_COMMISSARY, CommissaryFleetController, type RobotPacket} from "./kitchen/lie_fleet";
+import {WET_FLOOR_MU} from "./kitchen/frankensim_physics";
+import type {FootContact} from "./kitchen/sole_contact";
+
+beforeAll(async () => {
+  await MeshoptDecoder.ready;
+  addPack("g1", new Uint8Array(await Bun.file(new URL("../static/figures/g1.bin", import.meta.url)).arrayBuffer()), MeshoptDecoder);
+  expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
+});
+const noPrediction = {source: "idle", frame_seq: 0, collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0, latency_ms: 0};
+type Rig = NonNullable<ReturnType<KitchenCadFleet["visuals"]["get"]>>;
+type Soles = {left: FootContact; right: FootContact};
+
+function travel(a: Soles, b: Soles) {
+  let length = 0, points = 0;
+  for (const side of ["left", "right"] as const) {
+    if (!a[side].nearFloor || !b[side].nearFloor) continue;
+    length += b[side].stanceTravelM! - a[side].stanceTravelM!;
+    points++;
+  }
+  return {length, points};
+}
+
+function motorPins(rig: Rig, side: "left" | "right") {
+  // The eye mesh belongs to the parent link. Its clevis belongs to a separate
+  // moving distal link. Measure their world-space separation in the actual scene.
+  const hip = rig.posed.find(p => p.link.name === side + ".hip.pitch")!;
+  const knee = rig.posed.find(p => p.link.name === side + ".knee")!;
+  const ankle = rig.posed.find(p => p.link.name === side + ".ankle.roll")!;
+  const eyes = [...hip.moving, ...knee.moving].filter(p => p.part.s === "ball" && p.part.span);
+  expect(eyes.length).toBe(3);
+  const clevis = [
+    knee.node.localToWorld(new Vector3(-0.036, 0.034, 0)),
+    ankle.node.localToWorld(new Vector3(-0.052, 0.012, -0.021)),
+    ankle.node.localToWorld(new Vector3(-0.052, 0.012, 0.021)),
+  ];
+  return Math.max(...eyes.map(({mesh}, i) => mesh.getWorldPosition(new Vector3()).distanceTo(clevis[i]!)));
+}
+
+const limits = G1_JOINTS.filter(j => j.limit && /_hip_|_knee_|_ankle_/.test(j.name)).map(j => ({
+  name: j.name.replace(/_joint$/, "").replaceAll("_", "."),
+  sign: Math.sign(j.axis![0] || -j.axis![1] || j.axis![2]),
+  ...j.limit!,
+}));
+
+function maneuver(kind: "optimus" | "g1", wet: boolean) {
+  const fleet = new CommissaryFleetController({...BUILTIN_COMMISSARY, static_aabbs: []}, "service");
+  const id = kind + "-01";
+  for (const other of [...fleet.robots]) if (other.id !== id) fleet.removeRobot(other.id);
+  const robot = fleet.robots[0]!;
+  // The service map's actual spill covers this point. Point both robots across
+  // the aisle so the maneuver requires a substantial, measured change of heading.
+  robot.pose.t = [7.15, 8.2, 0];
+  fleet.toggleHazard("wet_floor", wet);
+  const dir = robot.yaw_rad + 1.2;
+  fleet.setTaskPath(id, [[7.15 + 2.5 * Math.cos(dir), 8.2 + 2.5 * Math.sin(dir), 0]], "Cross aisle");
+  const cad = new KitchenCadFleet(), straight = new KitchenCadFleet();
+  const read = (source: KitchenCadFleet, r: RobotPacket, t: number) => {
+    source.sync([r], id, null, false);
+    source.sampleAcceptedSoles(t);
+    return source.visuals.get(id)!.soles!.reading!;
+  };
+  const start = fleet.snapshot().robots[0]!;
+  let previous = read(cad, start, 0), oldStraight = read(straight, start, 0);
+  let old = start, dry = 0, nominal = 0, drySamples = 0, nominalSamples = 0;
+  let saturated = 0, slipping = 0, swing = 0, maxLoss = 0, maxYawSpeed = 0, pinError = 0, limitError = 0, worstRate = 0;
+  let openLoopChecks = 0, excessYaw = 0;
+  for (let i = 1; i <= 100; i++) {
+    const dt = 1 / 50, packet = fleet.step(dt, noPrediction), r = packet.robots[0]!;
+    expect(packet.engine_backend).toBe("rust-wasm-delassus-frob-lie");
+    const c = r.mechanics.contact, angles = r.joints.leg_angles_rad!;
+    expect(Object.keys(angles).length).toBe(12);
+    const soles = read(cad, r, i);
+    // Same accepted chassis, phase, bend and bumper response. Remove only the
+    // new commands to measure what the unsteered CAD gait would have done.
+    const unsteered = read(straight, {...r, joints: {...r.joints, leg_angles_rad: undefined}}, i);
+    const current = travel(previous, soles), original = travel(oldStraight, unsteered);
+    if (c.slip_ratio < 1e-6 && Math.abs(r.velocity.angular_rps[2]) > 0.3) {
+      dry += current.length; drySamples += current.points;
+      nominal += original.length; nominalSamples += original.points;
+    }
+    if (c.slip_ratio > 0.05 && c.mu_floor <= WET_FLOOR_MU + 1e-6) {
+      saturated += current.points; slipping += current.length;
+      // Rejected traction must not be turned into a virtual welded foot. These
+      // real hip-yaw motors may move only through the remaining authored increment.
+      if (old.joints.leg_angles_rad) for (const {link} of cad.visuals.get(id)!.posed.filter(p => p.link.name.endsWith(".hip.yaw"))) {
+        const commanded = (p: RobotPacket) => {
+          const blend = p.joints.gait_blend ?? Math.min(1, p.velocity.speed_mps / 0.14);
+          return link.turn!(0) * (1 - blend) + link.turn!(p.joints.mech_clock_s) * blend;
+        };
+        const turn = angles[link.name]! - old.joints.leg_angles_rad[link.name]!;
+        excessYaw = Math.max(excessYaw, Math.abs(turn) - Math.abs(commanded(r) - commanded(old)));
+        openLoopChecks++;
+      }
+    }
+    maxLoss = Math.max(c.slip_ratio, maxLoss);
+    maxYawSpeed = Math.max(maxYawSpeed, Math.abs(r.velocity.angular_rps[2]));
+    swing = Math.max(swing, soles.left.floorGapM, soles.right.floorGapM);
+    if (kind === "optimus") for (const side of ["left", "right"] as const) pinError = Math.max(pinError, motorPins(cad.visuals.get(id)!, side));
+    if (kind === "g1") for (const joint of limits) {
+      const urdf = joint.sign * angles[joint.name]!;
+      limitError = Math.max(limitError, joint.lower - urdf, urdf - joint.upper);
+      if (old.joints.leg_angles_rad) worstRate = Math.max(worstRate, Math.abs(angles[joint.name]! - old.joints.leg_angles_rad[joint.name]!) / (dt * joint.velocity));
+    }
+    previous = soles; oldStraight = unsteered; old = r;
+  }
+  cad.sync([], "", null, false);
+  straight.sync([], "", null, false);
+  return {dry, nominal, drySamples, nominalSamples, saturated, slipping, swing, maxLoss, maxYawSpeed, pinError, limitError, worstRate, openLoopChecks, excessYaw};
+}
+
+for (const kind of ["g1", "optimus"] as const) {
+  test(kind + " steers its actual planted shoes through a native turn while lifting the swing foot", () => {
+    const r = maneuver(kind, false);
+    expect(r.maxYawSpeed).toBeGreaterThan(1.3);
+    expect(r.swing).toBeGreaterThan(0.035);
+    expect(r.drySamples).toBeGreaterThan(20);
+    expect(r.nominalSamples).toBeGreaterThan(20);
+    expect(r.nominal).toBeGreaterThan(0.08);
+    expect(r.dry / r.drySamples).toBeLessThan(0.15 * r.nominal / r.nominalSamples);
+    if (kind === "optimus") expect(r.pinError).toBeLessThan(2e-7);
+    else {
+      expect(r.limitError).toBeLessThan(1e-8);
+      expect(r.worstRate).toBeLessThanOrEqual(1.000001);
+    }
+  });
+  test(kind + " preserves native traction clipping and measurable CAD travel on a real spill", () => {
+    const r = maneuver(kind, true);
+    expect(r.maxLoss).toBeGreaterThan(0.2);
+    expect(r.saturated).toBeGreaterThan(4);
+    expect(r.slipping).toBeGreaterThan(0.015);
+    expect(r.openLoopChecks).toBeGreaterThan(4);
+    expect(r.excessYaw).toBeLessThan(1e-9);
+  });
+}

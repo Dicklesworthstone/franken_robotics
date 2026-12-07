@@ -125,10 +125,11 @@ function onHead(y: number, round: number, off: number): V3 {
   return [p[0] + (off * p[0]) / a ** 2 / n, p[1] + (off * p[1]) / b ** 2 / n, p[2] + (off * p[2]) / c ** 2 / n];
 }
 
+export const OPTIMUS_GAIT: Step = { period: 1.1, duty: 0.62, stride: 0.41, lift: 0.07 };
+
 export function optimus(idle: boolean): Body {
   const mk = new Maker();
-  const g0: Step = { period: 1.1, duty: 0.62, stride: 0.41, lift: 0.07 };
-  const g = idle ? still(g0) : g0;
+  const g = idle ? still(OPTIMUS_GAIT) : OPTIMUS_GAIT;
   const hip = idle ? HIP_IDLE : HIP;
   const phase = (t: number, side: number) => t / g.period + (side < 0 ? 0 : 0.5);
   // The pelvis rides highest over the planted foot at mid-stance and shifts sideways over it.
@@ -426,7 +427,7 @@ export function optimus(idle: boolean): Body {
           // The knee's ram, its rod out of the bottom of the shell to the lever behind the knee.
           ...actuator(
             [-0.03, -0.14, 0],
-            (t) => add([0, -THIGH, 0], rot([0, 0, solve(t)[2]!], [-0.036, 0.034, 0])),
+            (t, motors) => add([0, -THIGH, 0], rot([0, 0, motors?.[n + ".knee"] ?? solve(t)[2]!], [-0.036, 0.034, 0])),
             0.012,
             g.period * 2,
           ),
@@ -452,9 +453,10 @@ export function optimus(idle: boolean): Body {
         ...[-1, 1].flatMap((e) =>
           actuator(
             [-0.05, -0.135, e * 0.021],
-            (t) => {
-              const a = solve(t);
-              return add([0, -SHIN, 0], rot([0, 0, a[3]!], rot([a[4]!, 0, 0], [-0.052, 0.012, e * 0.021])));
+            (t, motors) => {
+              const pitch = motors?.[n + ".ankle.pitch"] ?? solve(t)[3]!;
+              const roll = motors?.[n + ".ankle.roll"] ?? solve(t)[4]!;
+              return add([0, -SHIN, 0], rot([0, 0, pitch], rot([roll, 0, 0], [-0.052, 0.012, e * 0.021])));
             },
             0.0105,
             g.period * 2,

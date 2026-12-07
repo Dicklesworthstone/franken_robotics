@@ -2,6 +2,7 @@ import { Euler, Matrix4, Quaternion, Vector3 } from "three";
 import { makers, type Body } from "../figures/bodies";
 import { ownPlace, placed } from "../figures/envelope";
 import { solid } from "../figures/three-kit";
+import type {LegAngles} from "./stance_drive";
 
 // Each sampled direction defines an outward support plane in the body's forward/left frame.
 const directions = Array.from({ length: 24 }, (_, i) => {
@@ -15,7 +16,7 @@ const unit = new Vector3(1, 1, 1);
 export interface ContactPose {
   time: number; phase: number; speed: number; roll: number; pitch: number;
   yawRate: number; gazeYaw: number; gazePitch: number; bumperForce: number;
-  gaitBlend?: number; impactBrace?: number;
+  gaitBlend?: number; impactBrace?: number; legAngles?: LegAngles;
 }
 
 let optimusBody: Body | undefined;
@@ -76,7 +77,7 @@ function projectedRig(body: Body) {
       } else {
         turn.copy(rigid.set);
         if (rigid.axis && link.turn) {
-          const angle = rigid.rest + (link.turn(time) - rigid.rest) * blend;
+          const angle = pose.legAngles?.[link.name] ?? rigid.rest + (link.turn(time) - rigid.rest) * blend;
           turn.multiply(extra.setFromAxisAngle(rigid.axis, angle));
         }
         // These are the kitchen rig's gaze, torso and arm commands applied after its gait rotation.
@@ -92,7 +93,7 @@ function projectedRig(body: Body) {
         rigid.world.multiplyMatrices(links[link.parent]!.world, local.compose(rigid.at, turn, unit));
       }
       for (const p of partsByLink[i]!) {
-        const length = placed(p.part, p.own, time, partMatrix);
+        const length = placed(p.part, p.own, time, partMatrix, pose.legAngles);
         matrix.multiplyMatrices(rigid.world, partMatrix);
         if (p.part.span && p.part.d[1]) matrix.scale(scale.set(1, length / p.part.d[1], 1));
         center.copy(p.center).applyMatrix4(matrix);

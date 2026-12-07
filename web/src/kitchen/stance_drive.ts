@@ -1,0 +1,259 @@
+import {Euler, MathUtils, Quaternion, Vector3} from "three";
+import {foot, makers, type Axis, type Body, type Link, type Step, type MotorAngles} from "../figures/bodies";
+import {ownPlace} from "../figures/envelope";
+import {G1_GAIT, g1Legs, solve6} from "../figures/g1";
+import {OPTIMUS_GAIT} from "../figures/optimus";
+import {meshesReady, solid} from "../figures/three-kit";
+import {SOLE_FLOOR_MARGIN_M} from "./sole_contact";
+
+export type LegAngles = MotorAngles;
+export interface LegSample {
+  x: number; y: number; z: number; roll: number; pitch: number; yaw: number;
+  time: number; blend: number; brace: number; angles?: LegAngles;
+}
+
+const axes = {x: new Vector3(1, 0, 0), y: new Vector3(0, 1, 0), z: new Vector3(0, 0, 1)};
+const up = axes.y;
+const bounded = MathUtils.clamp;
+type Band = readonly [low: number, high: number, velocity: number];
+// Operating bounds for this Gen 2 reconstruction. Tesla has not published its joint ROM/rate table.
+const optimusBand: Record<string, Band> = {
+  "hip.yaw": [-0.9, 0.9, 3.2], "hip.roll": [-0.6, 0.6, 4.5], "hip.pitch": [-1.1, 1.65, 6],
+  knee: [-2.3, 0, 8], "ankle.pitch": [-0.9, 1.0, 6], "ankle.roll": [-0.48, 0.48, 4.5],
+};
+
+function leg(body: Body, kind: string, side: "left" | "right") {
+  const names = new Map<string, Band>();
+  if (kind === "g1") for (const axle of g1Legs.legAxles(side === "left" ? -1 : 1)) {
+    const {lower, upper, velocity} = axle.urdf.limit!;
+    const a = axle.sign * lower, b = axle.sign * upper;
+    names.set(axle.urdf.name.replace(/_joint$/, "").replaceAll("_", "."), [Math.min(a, b), Math.max(a, b), velocity]);
+  }
+  const links: Link[] = [];
+  let index = body.links.findIndex(l => l.name === side + ".ankle.roll");
+  while (index >= 0 && body.links[index]!.parent >= 0) {
+    const link = body.links[index]!;
+    links.unshift(link);
+    index = link.parent;
+  }
+  return links.map(link => ({
+    link, rest: link.turn!(0), at: new Vector3(...link.at), axis: axes[link.joint as Axis],
+    set: link.set ? new Quaternion().setFromEuler(new Euler(...link.set)) : new Quaternion(),
+    band: names.get(link.name) ?? optimusBand[link.name.slice(side.length + 1)]!,
+    origin: new Vector3(), worldAxis: new Vector3(), linearAxis: new Vector3(),
+  }));
+}
+type Leg = ReturnType<typeof leg>;
+type Frame = {p: Vector3; q: Quaternion};
+const frame = (): Frame => ({p: new Vector3(), q: new Quaternion()});
+const scratch = new Vector3(), rotation = new Quaternion(), euler = new Euler();
+
+function pelvis(body: Body, s: LegSample): Frame {
+  const neutral = body.base?.(0) ?? {}, gait = body.base?.(s.time) ?? {};
+  const value = (k: keyof typeof gait) => MathUtils.lerp(neutral[k] ?? 0, gait[k] ?? 0, s.blend);
+  const q = new Quaternion().setFromAxisAngle(up, s.yaw);
+  const p = new Vector3(value("x"), body.height + value("y"), value("z")).applyQuaternion(q);
+  p.add(scratch.set(s.x, s.z, -s.y));
+  q.multiply(rotation.setFromEuler(euler.set(value("roll") + s.roll, value("yaw"), value("pitch") + s.pitch + 0.22 * s.brace)));
+  return {p, q};
+}
+
+function angles(chain: Leg, s: LegSample, nominal = false) {
+  return chain.map(({link, rest}) => (!nominal ? s.angles?.[link.name] : undefined) ??
+    MathUtils.lerp(rest, link.turn!(s.time), s.blend));
+}
+
+function forward(chain: Leg, pelvis: Frame, values: number[], out: Frame) {
+  out.p.copy(pelvis.p);
+  out.q.copy(pelvis.q);
+  for (const [i, j] of chain.entries()) {
+    out.p.add(scratch.copy(j.at).applyQuaternion(out.q));
+    out.q.multiply(j.set);
+    j.origin.copy(out.p);
+    j.worldAxis.copy(j.axis).applyQuaternion(out.q);
+    out.q.multiply(rotation.setFromAxisAngle(j.axis, values[i]!));
+  }
+  return out;
+}
+
+function heading(orientation: Quaternion) {
+  const forward = scratch.copy(axes.x).applyQuaternion(orientation);
+  return Math.atan2(-forward.z, forward.x);
+}
+
+interface SoleSurface {vertices: Vector3[]; toe?: Link}
+function soleSurfaces(body: Body, side: "left" | "right") {
+  const surfaces: SoleSurface[] = [];
+  for (const name of ["ankle.roll", "toe"]) {
+    const link = body.links.find(l => l.name === side + "." + name);
+    if (!link) continue;
+    for (const p of link.parts.filter(p => p.s === "optimus-shoe" || p.s === "optimus-toe" || p.s === "mesh:g1/" + side + "_ankle_roll_link")) {
+      const raw = solid(p.s, p.d).getAttribute("position"), local = ownPlace(p);
+      // The triangulated CAD repeats vertices along edges and UV seams. Preserve
+      // each distinct material position exactly, including the rockers at heel and toe.
+      const unique = new Map<string, Vector3>();
+      for (let i = 0; i < raw.count; i++) {
+        const v = new Vector3().fromBufferAttribute(raw, i);
+        const key = v.x + "," + v.y + "," + v.z;
+        if (!unique.has(key)) unique.set(key, v.applyMatrix4(local));
+      }
+      surfaces.push({vertices: [...unique.values()], toe: name === "toe" ? link : undefined});
+    }
+  }
+  return surfaces;
+}
+
+function surfaceFrame(ankle: Frame, s: LegSample, toe?: Link): Frame {
+  if (!toe) return ankle;
+  const toeAngle = MathUtils.lerp(toe.turn!(0), toe.turn!(s.time), s.blend);
+  return {p: new Vector3(...toe.at).applyQuaternion(ankle.q).add(ankle.p),
+    q: ankle.q.clone().multiply(rotation.setFromAxisAngle(axes.z, toeAngle))};
+}
+
+// Use the same material at the midpoint of the roll, even when the heel gives way to the toe.
+function solePivot(surfaces: SoleSurface[], a: Frame, b: Frame, previous: LegSample, next: LegSample) {
+  let ga = Infinity, gb = Infinity, low = Infinity;
+  const before = new Vector3(), after = new Vector3(), down = new Vector3(), downNext = new Vector3();
+  for (const {vertices, toe} of surfaces) {
+    const old = surfaceFrame(a, previous, toe), goal = surfaceFrame(b, next, toe);
+    down.copy(up).applyQuaternion(rotation.copy(old.q).invert());
+    downNext.copy(up).applyQuaternion(rotation.copy(goal.q).invert());
+    for (const v of vertices) {
+      const y0 = old.p.y + down.dot(v), y1 = goal.p.y + downNext.dot(v);
+      ga = Math.min(ga, y0);
+      gb = Math.min(gb, y1);
+      if (y0 + y1 >= low) continue;
+      low = y0 + y1;
+      before.copy(v).applyQuaternion(old.q).add(old.p);
+      after.copy(v).applyQuaternion(goal.q).add(goal.p);
+    }
+  }
+  return {ga, gb, before, after};
+}
+
+// A damped SE(3) leg servo. Both the endpoint and columns of its geometric Jacobian come from
+// the same six drawn rigid links. Limits bound the absolute motor position, including during swing.
+function reach(chain: Leg, pelvis: Frame, goal: Frame, old: number[], nominal: number[], dt: number) {
+  const bounds = chain.map(({band: [lo, hi, speed]}, i) =>
+    [Math.max(lo, old[i]! - speed * dt), Math.min(hi, old[i]! + speed * dt)] as const);
+  const q = nominal.map((v, i) => bounded(v, ...bounds[i]!));
+  // Express orientation error as motion at the outside of the foot, in metres,
+  // so that an inadmissible yaw cannot drag a whole stance foot through the floor.
+  const shoeRadius = 0.12;
+  const tip = frame();
+  for (let iter = 0; iter < 7; iter++) {
+    forward(chain, pelvis, q, tip);
+    const d = scratch.subVectors(goal.p, tip.p);
+    const er = rotation.copy(tip.q).invert().premultiply(goal.q);
+    const sign = er.w < 0 ? -2 : 2;
+    const e = [d.x, d.y, d.z, sign * er.x * shoeRadius, sign * er.y * shoeRadius, sign * er.z * shoeRadius];
+    if (Math.hypot(...e) < 0.00001) break;
+    const j = chain.map(({worldAxis, origin, linearAxis}) => {
+      linearAxis.subVectors(tip.p, origin).crossVectors(worldAxis, linearAxis);
+      return [linearAxis.x, linearAxis.y, linearAxis.z, worldAxis.x * shoeRadius, worldAxis.y * shoeRadius, worldAxis.z * shoeRadius];
+    });
+    const dot = (a: number[], b: number[]) => a.reduce((sum, v, i) => sum + v * b[i]!, 0);
+    let free = j.map((_, i) => i);
+    let step: number[];
+    while (true) {
+      const normal = free.map(i => free.map(k => dot(j[i]!, j[k]!) + (i === k ? 0.000025 : 0)));
+      step = solve6(normal, free.map(i => dot(j[i]!, e)));
+      const inward = free.filter((i, k) => !(q[i]! <= bounds[i]![0] + 1e-8 && step[k]! < 0) &&
+        !(q[i]! >= bounds[i]![1] - 1e-8 && step[k]! > 0));
+      if (inward.length === free.length) break;
+      free = inward;
+    }
+    let change = 0;
+    for (const [k, i] of free.entries()) {
+      const delta = step[k]!;
+      const value = bounded(q[i]! + bounded(delta, -0.24, 0.24), ...bounds[i]!);
+      change += Math.abs(value - q[i]!);
+      q[i] = value;
+    }
+    if (change < 0.000001) break;
+  }
+  return q;
+}
+
+const rigs = new Map<string, {body: Body; gait: Step; chains: Leg[]; surfaces?: SoleSurface[][]}>();
+function rig(kind: string) {
+  let r = rigs.get(kind);
+  if (!r) {
+    const body = makers[kind]!(false);
+    r = {body, gait: kind === "g1" ? G1_GAIT : OPTIMUS_GAIT, chains: [leg(body, kind, "left"), leg(body, kind, "right")]};
+    rigs.set(kind, r);
+  }
+  if (!r.surfaces && meshesReady(r.body)) r.surfaces = [soleSurfaces(r.body, "left"), soleSurfaces(r.body, "right")];
+  return r;
+}
+
+export function nominalLegAngles(kind: string, s: LegSample): LegAngles {
+  const result: Record<string, number> = {};
+  for (const chain of rig(kind).chains) {
+    const q = angles(chain, s);
+    chain.forEach((j, i) => { result[j.link.name] = q[i]!; });
+  }
+  return result;
+}
+
+/** A stance foot retains its horizontal position and heading through the measured chassis step.
+ * Swing follows the authored height, pitch and toe action and lands along the measured turn.
+ * A saturated planar drive or collision leaves the motors on their open-loop increments. */
+export function driveStance(kind: string, previous: LegSample, next: LegSample, dt: number, tractionLost: boolean): LegAngles {
+  const {body, gait, chains, surfaces} = rig(kind), from = pelvis(body, previous), to = pelvis(body, next);
+  const result: Record<string, number> = {};
+  const clock = next.time - previous.time;
+  const da = Math.atan2(Math.sin(next.yaw - previous.yaw), Math.cos(next.yaw - previous.yaw));
+  // SE(2) logarithm of the actual root increment in the old chassis frame.
+  const mid = previous.yaw + da / 2, dx = next.x - previous.x, dy = next.y - previous.y;
+  const sinc = (x: number) => Math.abs(x) < 1e-7 ? 1 : Math.sin(x) / x;
+  const fwd = (Math.cos(mid) * dx + Math.sin(mid) * dy) / sinc(da / 2);
+  const left = (-Math.sin(mid) * dx + Math.cos(mid) * dy) / sinc(da / 2);
+  for (const [side, chain] of chains.entries()) {
+    const old = angles(chain, previous), nominal = angles(chain, next, true);
+    let motor: number[];
+    if (tractionLost) {
+      const was = angles(chain, previous, true);
+      motor = old.map((v, i) => {
+        const [lo, hi, speed] = chain[i]!.band;
+        return bounded(v + bounded(nominal[i]! - was[i]!, -speed * dt, speed * dt), lo, hi);
+      });
+    } else {
+      const goal = forward(chain, to, nominal, frame());
+      const u = next.time / gait.period + side / 2, prior = previous.time / gait.period + side / 2;
+      const phase = u - Math.floor(u);
+      const planned = Math.floor(u) === Math.floor(prior) && prior - Math.floor(prior) < gait.duty && phase < gait.duty;
+      const planted = forward(chain, from, old, frame()), nominalQ = goal.q.clone();
+      goal.q.premultiply(rotation.setFromAxisAngle(up, heading(planted.q) - heading(goal.q)));
+      const pivot = surfaces ? solePivot(surfaces[side]!, planted, goal, previous, next) : undefined;
+      if (planned || (pivot && pivot.ga <= SOLE_FLOOR_MARGIN_M)) {
+        goal.p.x += (pivot?.before ?? planted.p).x - (pivot?.after ?? goal.p).x;
+        goal.p.z += (pivot?.before ?? planted.p).z - (pivot?.after ?? goal.p).z;
+        // A stance target can meet the surveyed slab by rotating its real motors. When
+        // lifting, keep the material from scraping sideways until the sole actually clears it.
+        if (pivot && phase < gait.duty && pivot.ga <= SOLE_FLOOR_MARGIN_M && Math.abs(pivot.gb) <= 0.025) goal.p.y -= pivot.gb;
+      } else if (clock > 1e-8) {
+        goal.q.copy(nominalQ);
+        const stride = foot(u, gait)[0] * next.blend;
+        const ticksAhead = stride / (body.speed * clock), turn = da * ticksAhead;
+        const half = turn / 2, extent = ticksAhead * sinc(half);
+        const offsetX = extent * (fwd * Math.cos(half) - left * Math.sin(half));
+        const offsetLeft = extent * (fwd * Math.sin(half) + left * Math.cos(half));
+        // Replace the straight stride by the same leg phase on the SE(2) arc. Account
+        // for the inner and outer foot being at different radii on that arc.
+        const local = scratch.copy(goal.p).sub(new Vector3(next.x, next.z, -next.y)).applyAxisAngle(up, -next.yaw);
+        local.x -= stride;
+        local.applyAxisAngle(up, turn);
+        local.x += offsetX;
+        local.z -= offsetLeft;
+        local.applyAxisAngle(up, next.yaw);
+        goal.p.x = next.x + local.x;
+        goal.p.z = -next.y + local.z;
+        goal.q.premultiply(rotation.setFromAxisAngle(up, turn));
+      } else goal.q.copy(nominalQ);
+      motor = reach(chain, to, goal, old, nominal, dt);
+    }
+    chain.forEach((j, i) => { result[j.link.name] = motor[i]!; });
+  }
+  return result;
+}

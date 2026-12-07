@@ -1,5 +1,5 @@
 import { Euler, Matrix4, Quaternion, Vector3 } from "three";
-import { girth, isMesh, isOptimusShell, SHEET, shoes, type Body, type Link, type Part } from "./bodies";
+import { girth, isMesh, isOptimusShell, SHEET, shoes, type Body, type Link, type MotorAngles, type Part } from "./bodies";
 
 const AXIS = { x: new Vector3(1, 0, 0), y: new Vector3(0, 1, 0), z: new Vector3(0, 0, 1) };
 const ONE = new Vector3(1, 1, 1);
@@ -78,9 +78,9 @@ const shift = new Matrix4();
  * Where a part is in its link at time t: its own place `own`, turned about its axle when it spins, or set between its
  * two points when it spans them. Returns its length along local y, which a span stretches.
  */
-export function placed(p: Part, own: Matrix4, t: number, out: Matrix4): number {
+export function placed(p: Part, own: Matrix4, t: number, out: Matrix4, motors?: MotorAngles): number {
   if (p.span) {
-    const [a, b] = p.span(t);
+    const [a, b] = p.span(t, motors);
     pa.set(...a);
     pb.set(...b);
     pd.subVectors(pb, pa);

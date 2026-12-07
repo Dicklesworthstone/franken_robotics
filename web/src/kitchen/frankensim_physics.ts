@@ -10,7 +10,8 @@ import type { Archetype } from '../figures/archetypes';
 import * as figArchetypes from '../figures/archetypes';
 import { makers, type Body } from '../figures/bodies';
 import { envelope, frames, ownPlace, placed } from '../figures/envelope';
-import { optimusCard } from '../figures/optimus';
+import { G1_GAIT } from '../figures/g1';
+import { OPTIMUS_GAIT, optimusCard } from '../figures/optimus';
 import { QUAD_ARM } from '../figures/quad-arm';
 import { solid } from '../figures/three-kit';
 
@@ -20,6 +21,15 @@ export const WET_FLOOR_MU = 0.14;
 const FLOOR_COULOMB_V_REG_MPS = 0.015;
 const BUMPER_STIFFNESS_N_M = 2800.0;
 const BUMPER_DAMPING_NS_M = 180.0;
+
+/** Clock speed for the authored gait. A biped takes another step before a stance
+ * asks it to twist more than a quarter of a right angle either side of midstance. */
+export function gaitGroundRate(spec: ArchetypePhysicsSpec, speed: number, yawRate: number) {
+  const gait = spec.id === 'g1' ? G1_GAIT : spec.id === 'optimus' ? OPTIMUS_GAIT : undefined;
+  const turningArm = gait ? spec.nominal_speed_mps * gait.duty * gait.period / (Math.PI / 4)
+    : Math.max(0.24, spec.track_width_m / 2) * 0.78;
+  return Math.max(speed, Math.abs(yawRate) * turningArm);
+}
 
 function aabbSignedDist2D(x: number, y: number, minX: number, minY: number, maxX: number, maxY: number): number {
   const dx = Math.max(0, minX - x, x - maxX);
@@ -679,8 +689,7 @@ export function stepRobotMechanics(inp: MechanicsStepInput): MechanicsStepOutput
   const centerWheelDelta = 0.5 * (leftDelta + rightDelta);
 
   // Advance `bodies.ts` phase clock so grounded feet & belts match true ground stride speed (1.0x for legged)
-  const turningEquiv = Math.abs(nextW) * Math.max(0.24, halfTrack);
-  const effGroundRate = Math.max(nextSpeed, turningEquiv * 0.78);
+  const effGroundRate = gaitGroundRate(spec, nextSpeed, nextW);
   const gaitScale = spec.motionClass === 'legged' ? 1.0 : spec.motionClass === 'snake' ? 1.15 : 1.0;
   const mechClockDelta = effGroundRate > 0.015 ? (effGroundRate * gaitScale * dt_s) / Math.max(0.15, spec.nominal_speed_mps) : 0;
 

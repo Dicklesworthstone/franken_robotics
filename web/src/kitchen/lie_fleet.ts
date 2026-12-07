@@ -14,6 +14,7 @@ import {
   solveFleetMulticontactPgs,
   stepRobotMechanics,
   surfaceFrictionAt,
+  gaitGroundRate,
   type ActuatorTelemetry,
   type ArchetypePhysicsSpec,
   type ContactTelemetry,
@@ -25,6 +26,7 @@ import { Euler, Vector3 } from "three";
 import { makers, type Body } from "../figures/bodies";
 import { quadArmCommand, quadArmGripLocal } from "../figures/quad-arm";
 import { advanceContactStance, appendOptimusFootprint, type ContactPose } from "./contact_footprints";
+import { driveStance, nominalLegAngles, type LegAngles, type LegSample } from "./stance_drive";
 import { coldRoomWalls } from "./cold_room_walls";
 
 export const CAYLEY_BOUND_SQUARED = 0.04;
@@ -157,6 +159,7 @@ export interface RobotPacket {
     gait_phase: number;
     gait_blend?: number;
     impact_brace?: number;
+    leg_angles_rad?: LegAngles;
     mast_yaw_rad: number;
     mast_pitch_rad: number;
     arm_joints_rad: number[];
@@ -663,7 +666,15 @@ function contactPose(r: InternalRobot): ContactPose {
     speed: Math.hypot(r.linear_vel_mps[0], r.linear_vel_mps[1]), yawRate: r.angular_vel_rps[2],
     roll: r.roll_rad, pitch: r.pitch_rad, gazeYaw: r.joints.mast_yaw_rad, gazePitch: r.joints.mast_pitch_rad,
     bumperForce: r.mechanics.contact.bumper_force_n, gaitBlend: r.joints.gait_blend, impactBrace: r.joints.impact_brace,
+    legAngles: r.joints.leg_angles_rad,
   };
+}
+
+function legSample(r: InternalRobot): LegSample | undefined {
+  if (r.archetype_id !== "g1" && r.archetype_id !== "optimus") return;
+  return {x: r.pose.t[0], y: r.pose.t[1], z: r.pose.t[2], yaw: r.yaw_rad, roll: r.roll_rad, pitch: r.pitch_rad,
+    time: r.joints.mech_clock_s, blend: r.joints.gait_blend ?? Math.min(1, Math.hypot(...r.linear_vel_mps) / 0.14),
+    brace: r.joints.impact_brace ?? Math.min(0.28, r.mechanics.contact.bumper_force_n / 650), angles: r.joints.leg_angles_rad};
 }
 
 function loadedSpec(robot: InternalRobot): ArchetypePhysicsSpec {
@@ -962,6 +973,7 @@ export class CommissaryFleetController {
     robot.mechanics = initialMechanics(spec.id, this.hazards.wet_floor ? WET_FLOOR_MU : DRY_FLOOR_MU);
     robot.joints.gait_blend = undefined;
     robot.joints.impact_brace = undefined;
+    robot.joints.leg_angles_rad = undefined;
     robot.joints.arm_joints_rad = spec.id === "mobile-manipulator" ? [0, -0.5, 0.9, -0.4, 0, 0] : [];
     robot.workArm = undefined;
     robot.payload = undefined;
@@ -1186,6 +1198,8 @@ export class CommissaryFleetController {
     const dt = Math.max(1e-4, Math.min(0.1, Number.isFinite(dtS) ? dtS : 1 / 30));
     const obstacles = this.activeObstacles();
     const start = this.motionAcceptance ? this.snapshot(obstacles) : null;
+    const oldLegs = this.robots.map(legSample);
+    const lostTraction = new Set<string>();
     const peers = this.robots.map((r) => {
       const spec = ARCHETYPE_CATALOG[r.archetype_id] ?? ARCHETYPE_CATALOG["ackermann"]!;
       return { id: r.id, x: r.pose.t[0], y: r.pose.t[1], pos: [...r.pose.t] as Vec3, r: spec.collision_radius_m };
@@ -1485,29 +1499,42 @@ export class CommissaryFleetController {
           const bi = i * IN_STRIDE, bo = i * OUT_STRIDE;
           const speed = Math.hypot(bodyIn[bi + 4]!, bodyIn[bi + 5]!);
           const yawRate = bodyIn[bi + 6]!;
-          const groundRate = Math.max(speed, Math.abs(yawRate) * Math.max(0.24, spec.track_width_m / 2) * 0.78);
+          const groundRate = gaitGroundRate(spec, speed, yawRate);
           const clockStep = groundRate > 0.015 ? subDt * groundRate / Math.max(0.15, spec.nominal_speed_mps) : 0;
           // Read the actual preceding substep, including the change of stance after a body impulse.
           const sensed = {
             time: previous.time + clockStep, phase: previous.phase + 2 * Math.PI * clockStep,
-            speed, yawRate, roll: sub ? out[bo + 8]! : r.roll_rad, pitch: sub ? out[bo + 7]! : r.pitch_rad,
+            speed: groundRate, yawRate, roll: sub ? out[bo + 8]! : r.roll_rad, pitch: sub ? out[bo + 7]! : r.pitch_rad,
             gazeYaw: r.joints.mast_yaw_rad, gazePitch: r.joints.mast_pitch_rad,
             bumperForce: sub ? out[bo + 21]! : r.mechanics.contact.bumper_force_n,
+            legAngles: previous.legAngles,
           };
           let pose: ContactPose;
+          let current = previous;
           if (previous.gaitBlend === undefined) {
             // In free gait the drive can brake over this half-step. Sweep the current
             // stance and its corresponding stopped or slowed endpoint.
-            const current = { ...sensed, time: r.joints.mech_clock_s + sub * clockStep,
+            current = { ...sensed, time: r.joints.mech_clock_s + sub * clockStep,
               phase: r.joints.gait_phase + sub * 2 * Math.PI * clockStep };
             const braking = Math.min(bodyIn[bi + 20]!, r.mechanics.contact.mu_floor * STANDARD_GRAVITY_MPS2);
             pose = { ...current, time: current.time + clockStep, phase: current.phase + 2 * Math.PI * clockStep,
-              speed: Math.max(0, speed - braking * subDt) };
-            appendOptimusFootprint(outlines, bodyIn[bi]!, current, pose);
+              speed: gaitGroundRate(spec, Math.max(0, speed - braking * subDt), yawRate) };
           } else {
             pose = advanceContactStance(previous, sensed, subDt);
-            appendOptimusFootprint(outlines, bodyIn[bi]!, previous, pose);
           }
+          // Stage the motor sweep before asking the native peer solver about this half-step.
+          // The scene CCD below also checks all the actual resulting link motions after the solve.
+          const sample = (p: ContactPose): LegSample => ({
+            x: 0, y: 0, z: r.pose.t[2], yaw: 0, roll: p.roll, pitch: p.pitch, time: p.time,
+            blend: p.gaitBlend ?? Math.min(1, p.speed / 0.14), brace: p.impactBrace ?? Math.min(0.28, p.bumperForce / 650), angles: p.legAngles,
+          });
+          const forecast = sample(pose), da = yawRate * subDt, c = Math.cos(da / 2), s = Math.sin(da / 2);
+          forecast.x = subDt * (c * bodyIn[bi + 4]! - s * bodyIn[bi + 5]!);
+          forecast.y = subDt * (s * bodyIn[bi + 4]! + c * bodyIn[bi + 5]!);
+          forecast.yaw = da;
+          pose.legAngles = driveStance(r.archetype_id, sample(current), forecast, subDt,
+            (sub ? out[bo + 9]! : r.mechanics.contact.slip_ratio) > 1e-6 || sensed.bumperForce > 0);
+          appendOptimusFootprint(outlines, bodyIn[bi]!, current, pose);
           articulatedBodies.set(i, pose);
         }
         if (outlines.length || sub === 0) this.wasmPhysics.set_peer_footprints?.(Float64Array.from(outlines));
@@ -1520,6 +1547,7 @@ export class CommissaryFleetController {
         );
         for (let i = 0; i < this.robots.length; i++) {
           const bo = i * OUT_STRIDE, force = out[bo + 21]!;
+          if (oldLegs[i] && (out[bo + 9]! > 1e-6 || force > 0)) lostTraction.add(this.robots[i]!.id);
           if (out[bo + 22]! > 0.5 && force > peakContacts[i]!.force) {
             peakContacts[i] = { force, x: out[bo + 23]!, y: out[bo + 24]! };
           }
@@ -1593,7 +1621,7 @@ export class CommissaryFleetController {
         const rW = Math.max(0.05, spec.wheel_radius_m);
         const leftDelta = (((vx - halfTrack * wz) * dt) / rW) * slipFactor;
         const rightDelta = (((vx + halfTrack * wz) * dt) / rW) * slipFactor;
-        const effGroundRate = Math.max(speed, Math.abs(wz) * Math.max(0.24, halfTrack) * 0.78);
+        const effGroundRate = gaitGroundRate(spec, speed, wz);
         const gaitScale = spec.motionClass === "legged" ? 1.0 : spec.motionClass === "snake" ? 1.15 : 1.0;
         const mechClockDelta =
           effGroundRate > 0.015 ? (effGroundRate * gaitScale * dt) / Math.max(0.15, spec.nominal_speed_mps) : 0;
@@ -1675,7 +1703,7 @@ export class CommissaryFleetController {
         };
         robot.wm_fusion = ctx.fusion;
       }
-      return this.finishStep(start, obstacles, nextTime, articulatedBodies);
+      return this.finishStep(start, obstacles, nextTime, oldLegs, lostTraction, articulatedBodies);
     }
 
     this.activeBackend = "ts-delassus-se3-fallback";
@@ -1713,6 +1741,7 @@ export class CommissaryFleetController {
           mu_floor: muLocal,
         });
         if (sub === NUM_SUBSTEPS - 1) lastMech.push(mech);
+        if (mech.contact.slip_ratio > 1e-6) lostTraction.add(robot.id);
 
         const twistCmd: Twist = {
           angular: [0, 0, mech.next_omega_z_rps],
@@ -1765,6 +1794,7 @@ export class CommissaryFleetController {
       for (let idx = 0; idx < this.robots.length; idx++) {
         const robot = this.robots[idx]!;
         const rb = rigidBodies[idx]!;
+        if ((pgs.maxContactForce[idx] ?? 0) > 0) lostTraction.add(robot.id);
         const c = Math.cos(rb.yaw);
         const s = Math.sin(rb.yaw);
         const vxBody = c * rb.vxWorld + s * rb.vyWorld;
@@ -1825,10 +1855,11 @@ export class CommissaryFleetController {
       }
     }
 
-    return this.finishStep(start, obstacles, nextTime);
+    return this.finishStep(start, obstacles, nextTime, oldLegs, lostTraction);
   }
 
-  private finishStep(start: FleetPacket | null, obstacles: KitchenAabb[], nextTime: number, articulated?: ReadonlyMap<number, ContactPose>): FleetPacket {
+  private finishStep(start: FleetPacket | null, obstacles: KitchenAabb[], nextTime: number, oldLegs: (LegSample | undefined)[],
+    lostTraction: ReadonlySet<string>, articulated?: ReadonlyMap<number, ContactPose>): FleetPacket {
     for (const [i, robot] of this.robots.entries()) {
       if (robot.joints.gait_blend !== undefined && articulated?.get(i)?.gaitBlend === undefined) {
         // Rejoin free gait continuously after a scene contact releases, on either backend.
@@ -1837,6 +1868,18 @@ export class CommissaryFleetController {
         const atTarget = next.gaitBlend === Math.min(1, measured.speed / 0.14) && next.impactBrace === Math.min(0.28, measured.bumperForce / 650);
         robot.joints.gait_blend = atTarget ? undefined : next.gaitBlend;
         robot.joints.impact_brace = atTarget ? undefined : next.impactBrace;
+      }
+      const oldLeg = oldLegs[i];
+      if (oldLeg) {
+        const dt = nextTime - this.sim_time_s;
+        const spec = ARCHETYPE_CATALOG[robot.archetype_id]!;
+        const pivotSpeed = gaitGroundRate(spec, 0, robot.angular_vel_rps[2]);
+        if (pivotSpeed > Math.hypot(...robot.linear_vel_mps)) {
+          // An in-place turn still has a step cycle; the native odometer includes this same arc.
+          const amount = dt * Math.PI / spec.gait_period_s!;
+          robot.joints.gait_blend = oldLeg.blend + Math.max(-amount, Math.min(amount, Math.min(1, pivotSpeed / 0.14) - oldLeg.blend));
+        }
+        robot.joints.leg_angles_rad = driveStance(robot.archetype_id, oldLeg, legSample(robot)!, dt, lostTraction.has(robot.id));
       }
       syncArmDog(robot);
     }
@@ -1872,6 +1915,12 @@ export class CommissaryFleetController {
         q: quatFromRpy(robot.roll_rad, robot.pitch_rad, robot.yaw_rad),
       };
       const joints = robot.joints;
+      if (joints.leg_angles_rad) {
+        const oldLeg = oldLegs[this.robots.indexOf(robot)]!;
+        const previousAngles = oldLeg.angles ?? nominalLegAngles(robot.archetype_id, oldLeg);
+        joints.leg_angles_rad = Object.fromEntries(Object.entries(joints.leg_angles_rad)
+          .map(([key, value]) => [key, lerp(previousAngles[key]!, value)]));
+      }
       for (const key of ["steer_rad", "wheel_spin_rad", "left_wheel_rad", "right_wheel_rad", "mech_clock_s",
         "gait_phase", "mast_yaw_rad", "mast_pitch_rad", "gripper_open"] as const) {
         joints[key] = lerp(previous.joints[key], joints[key]);
@@ -1985,6 +2034,7 @@ export class CommissaryFleetController {
           mission_leg: r.mission_leg,
           joints: {
             ...r.joints,
+            ...(r.joints.leg_angles_rad ? {leg_angles_rad: {...r.joints.leg_angles_rad}} : {}),
             arm_joints_rad: [...r.joints.arm_joints_rad],
             ee_pos_blender_m: [...r.joints.ee_pos_blender_m] as Vec3,
           },

@@ -68,6 +68,7 @@ export type Mat =
   | "graphite"
   | "led";
 
+export type MotorAngles = Readonly<Record<string, number>>;
 export interface Part {
   s: Solid;
   /**
@@ -109,7 +110,7 @@ export interface Part {
    * Set each moment between two points of its link, its local y running from the first to the second and its
    * length stretched to fit: a rod between two pins, a piston from its trunnion, a tendon between two pulleys.
    */
-  span?: (t: number) => [V3, V3];
+  span?: (t: number, motors?: MotorAngles) => [V3, V3];
 }
 /** A track: copies of the link's parts, `pitch` apart, round a loop from x = 0 to x = len with ends of radius r. */
 export interface Belt {
@@ -411,7 +412,7 @@ function lamp(d: V3, p: V3, face: Face): Part[] {
 /** A bent tube: radius R round local y, tube radius tube, from local x through `sweep` radians. */
 const arc = (R: number, tube: number, sweep: number, p: V3, m: Mat, axis: Axis = "y"): Part => ({ s: "arc", d: [R, tube, sweep], p, m, r: lay(axis), fine: true });
 /** A rod that is put between two moving points each moment. */
-const bar = (r: number, m: Mat, ends: (t: number) => [V3, V3]): Part => {
+const bar = (r: number, m: Mat, ends: NonNullable<Part["span"]>): Part => {
   const [a, b] = ends(0);
   return { s: "cyl", d: [r, Math.hypot(...gap(a, b)), r], p: mid(a, b), m, fine: true, span: ends };
 };
@@ -421,7 +422,7 @@ const bar = (r: number, m: Mat, ends: (t: number) => [V3, V3]): Part => {
  * at pin(t), both in one link's frame. How long the barrel and the rod are follows from how near and how far the
  * pins come over `seconds`. The trunnion's pin lies along `across`; the rod ends in a spherical eye.
  */
-function actuator(a: V3, pin: (t: number) => V3, r: number, seconds: number, across: Axis = "z"): Part[] {
+function actuator(a: V3, pin: (t: number, motors?: MotorAngles) => V3, r: number, seconds: number, across: Axis = "z"): Part[] {
   let [lo, hi] = [Infinity, 0];
   for (let i = 0; i <= 480; i++) {
     const d = Math.hypot(...gap(a, pin((i / 480) * seconds)));
@@ -430,20 +431,20 @@ function actuator(a: V3, pin: (t: number) => V3, r: number, seconds: number, acr
   const barrel = lo - 2.2 * r;
   const stroke = hi - barrel + 1.2 * r;
   /** Two points along the line from the trunnion to the pin, `from` and `to` metres from the trunnion. */
-  const along = (t: number, from: (n: number) => number, to: (n: number) => number): [V3, V3] => {
-    const d = gap(a, pin(t));
+  const along = (from: (n: number) => number, to: (n: number) => number): NonNullable<Part["span"]> => (t, motors) => {
+    const d = gap(a, pin(t, motors));
     const n = Math.hypot(...d);
     return [add(a, scale(d, from(n) / n)), add(a, scale(d, to(n) / n))];
   };
   // The barrel ends inside its collar, so that their two end faces never lie in one plane and flicker through each other.
   return [
-    bar(r * 0.42, "steel", (t) => along(t, (n) => n - stroke, (n) => n - 0.6 * r)),
-    bar(r, "dark", (t) => along(t, () => -0.2 * r, () => barrel - 0.35 * r)),
-    bar(r * 1.22, "steel", (t) => along(t, () => barrel - 0.7 * r, () => barrel)),
-    { s: "fins", d: [r * 1.28, r * 2.6, 14], p: a, m: "dark", fine: true, span: (t) => along(t, () => -2.9 * r, () => -0.3 * r) },
-    bar(r * 1.1, "steel", (t) => along(t, () => -3.25 * r, () => -2.9 * r)),
+    bar(r * 0.42, "steel", along((n) => n - stroke, (n) => n - 0.6 * r)),
+    bar(r, "dark", along(() => -0.2 * r, () => barrel - 0.35 * r)),
+    bar(r * 1.22, "steel", along(() => barrel - 0.7 * r, () => barrel)),
+    { s: "fins", d: [r * 1.28, r * 2.6, 14], p: a, m: "dark", fine: true, span: along(() => -2.9 * r, () => -0.3 * r) },
+    bar(r * 1.1, "steel", along(() => -3.25 * r, () => -2.9 * r)),
     { ...cyl(r * 0.45, r * 2.9, a, "steel", across), fine: true },
-    { s: "ball", d: [r * 0.62, r * 0.62, r * 0.62], p: pin(0), m: "steel", fine: true, span: (t) => along(t, (n) => n - 0.31 * r, (n) => n + 0.31 * r) },
+    { s: "ball", d: [r * 0.62, r * 0.62, r * 0.62], p: pin(0), m: "steel", fine: true, span: along((n) => n - 0.31 * r, (n) => n + 0.31 * r) },
   ];
 }
 /** An actuator whose pin a lever carries round the joint at `j`: `arm` from it, turned by angle(t) about z. */

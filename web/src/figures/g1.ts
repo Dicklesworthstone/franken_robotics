@@ -99,7 +99,7 @@ function legFrames(axles: Axle[], q: readonly number[]) {
   return { p, R, origins, axes };
 }
 /** Solves the 6×6 system A·x = b by elimination with partial pivoting. */
-function solve6(A: number[][], b: number[]) {
+export function solve6(A: number[][], b: number[]) {
   const n = b.length;
   const M = A.map((row, i) => [...row, b[i]!]);
   for (let c = 0; c < n; c++) {
@@ -216,7 +216,7 @@ const CAPS = {
 };
 
 /** The walk: 0.8 s a cycle, each foot down 60% of it, 0.336 m a stride, so 0.7 m/s. */
-const GAIT: Step = { period: 0.8, duty: 0.6, stride: 0.336, lift: 0.08 };
+export const G1_GAIT: Step = { period: 0.8, duty: 0.6, stride: 0.336, lift: 0.08 };
 
 /** The figures' name for a URDF joint: left_hip_pitch_joint is left.hip.pitch. */
 const NAME: Record<string, string> = { head_joint: "head", left_hand_palm_joint: "left.hand", right_hand_palm_joint: "right.hand" };
@@ -224,7 +224,7 @@ const figName = (j: string) => NAME[j] ?? j.replace(/_joint$/, "").replace(/_/g,
 
 export function g1(idle: boolean): Body {
   const mk = new Maker();
-  const g = idle ? still(GAIT) : GAIT;
+  const g = idle ? still(G1_GAIT) : G1_GAIT;
   const seed = idle ? STAND : WALK;
   const at = stance(seed);
   const phase = (t: number, side: number) => t / g.period + (side < 0 ? 0 : 0.5);
@@ -407,7 +407,7 @@ function card(): G1Card {
     massKg: mass,
     centreOfMassM: [com[0], com[2] + height, -com[1]],
     inertiaYaw,
-    nominalSpeed: GAIT.stride / (GAIT.duty * GAIT.period),
+    nominalSpeed: G1_GAIT.stride / (G1_GAIT.duty * G1_GAIT.period),
     maxSpeed: 2,
     joints,
     battery: { cells: 13, mAh: 9000, hours: 2 },

@@ -11,6 +11,9 @@
 //!   heat into the pot bottom, the lid and side-wall losses, IF97 water, and steam once the pot is
 //!   at the boil. The kitchen owns what is in the pot, so the step is stateless; only the burner,
 //!   whose probe flame is costly to solve, is kept ([`hob::Burner`]). A test holds it to `run_day`.
+//! - [`combi::Combi`]: a combination oven, FrankenSim's `Oven` (fan-stirred cavity, thermostat,
+//!   steam generator and IF97 steam books) fitted as FrankenSim's cook-yield fits it to the ASTM
+//!   F2861 record of a measured 22.4 kW, twelve-pan electric combi.
 
 #![forbid(unsafe_code)]
 // fs-cli's modules carry the CLI's wrappers and grades, which the twins do not call.
@@ -21,6 +24,7 @@ pub mod kitchen_appliance;
 #[path = "../../../../frankensim/crates/fs-cli/src/kitchen_food.rs"]
 pub mod kitchen_food;
 
+pub mod combi;
 pub mod hob;
 
 #[cfg(target_arch = "wasm32")]

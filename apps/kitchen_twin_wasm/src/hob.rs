@@ -198,10 +198,22 @@ pub fn step_pot(
         let mut load = PotLoad::new(p_pa, state.water_kg, 1.0, state.solids_j_k, state.temp_k)?;
         let h_boil = load.enthalpy_j(load.t_boil_k)?;
         if dh > h_boil {
-            boiled_kg = ((dh - h_boil) / h_fg).min(load.water_kg);
-            load.water_kg -= boiled_kg;
-            room_w += boiled_kg * h_fg / dt_s;
-            state.temp_k = load.t_boil_k;
+            let past_boil_j = dh - h_boil;
+            let all_water_j = load.water_kg * h_fg;
+            if past_boil_j > all_water_j && state.solids_j_k > 0.0 {
+                // The pot boils dry within the step (FrankenSim's day run stops here with "the pot
+                // boiled dry"; a kitchen pot goes on): the last water leaves as steam and the rest of
+                // the heat takes the dry steel and food past the boil, so no energy is lost.
+                boiled_kg = load.water_kg;
+                load.water_kg = 0.0;
+                room_w += all_water_j / dt_s;
+                state.temp_k = load.t_boil_k + (past_boil_j - all_water_j) / state.solids_j_k;
+            } else {
+                boiled_kg = (past_boil_j / h_fg).min(load.water_kg);
+                load.water_kg -= boiled_kg;
+                room_w += boiled_kg * h_fg / dt_s;
+                state.temp_k = load.t_boil_k;
+            }
         } else {
             state.temp_k = load.temperature_k(dh, state.temp_k)?;
         }
@@ -334,6 +346,30 @@ mod tests {
         }
         assert!((boiled + small.water_kg - 0.118).abs() < 1.0e-12, "mass books");
         assert!(boiled > 0.0);
+    }
+
+    /// A wet charge too small for one step's heat boils dry inside the step: the last water leaves as
+    /// steam and the remaining heat takes the steel past the boil. The step's energy books close.
+    #[test]
+    fn boiling_dry_within_a_step_keeps_its_energy() {
+        let pot = stockpot();
+        let burner = Burner::new(10_250.0, 0.0, pot.diameter_m, ROOM_K, P_PA).expect("burner");
+        // 0.1 g: its latent heat (about 0.23 kJ) is far under the 3 kJ or so a full flame puts into a pot
+        // near the boil in one second.
+        let (t0, water0, solids) = (373.0, 1.0e-4, 1.2 * 500.0);
+        let mut state = PotState { temp_k: t0, water_kg: water0, solids_j_k: solids };
+        let (dt, sh) = (1.0, shape(&pot));
+        let s = step_pot(Some((&burner, 1.0)), sh, &mut state, ROOM_K, P_PA, dt).expect("step");
+        assert_eq!(state.water_kg, 0.0);
+        assert!((s.boiled_kg - water0).abs() < 1e-15);
+        assert!(state.temp_k > s.boiling_k, "{} K", state.temp_k);
+        // Net heat into the pot = water's sensible rise to the boil + its latent heat + the steel's
+        // and food's whole rise.
+        let (t_boil, h_fg) = saturation(P_PA).expect("saturation");
+        let load = PotLoad::new(P_PA, water0, 1.0, solids, t0).expect("load");
+        let into_pot_j = dt * (s.pot_w - s.loss_w);
+        let accounted_j = load.enthalpy_j(t_boil).expect("h") + water0 * h_fg + solids * (state.temp_k - t_boil);
+        assert!((into_pot_j - accounted_j).abs() < 1e-9 * into_pot_j, "{into_pot_j} J vs {accounted_j} J");
     }
 
     /// The burner's flame solve is the cost of a step; measure it (printed, not asserted).

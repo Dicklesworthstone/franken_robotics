@@ -2,6 +2,7 @@
 
 use wasm_bindgen::prelude::*;
 
+use crate::combi::{Combi, measured_combi_spec, placed_combi_spec};
 use crate::hob::{Burner, PotShape, PotState, step_pot};
 
 /// Values [`KitchenTwin::step_pot`] returns, in order.
@@ -19,11 +20,28 @@ pub const POT_FIELDS: [&str; 11] = [
     "boiling_k",
 ];
 
+/// Values [`KitchenTwin::step_combi`] returns, in order.
+pub const COMBI_FIELDS: [&str; 12] = [
+    "cavity_k",
+    "saturation_k",
+    "electric_w",
+    "wall_w",
+    "food_w",
+    "pans_w",
+    "door_w",
+    "steam_out_w",
+    "water_in_kg",
+    "vented_kg",
+    "leaked_kg",
+    "drained_kg",
+];
+
 /// The kitchen's appliance twins. Burners are built once per placed burner; pots are stepped
-/// statelessly, because the kitchen owns what is in them.
+/// statelessly, because the kitchen owns what is in them. Each combination oven keeps its own state.
 #[wasm_bindgen]
 pub struct KitchenTwin {
     burners: Vec<Burner>,
+    combis: Vec<Combi>,
 }
 
 #[wasm_bindgen]
@@ -31,7 +49,7 @@ impl KitchenTwin {
     #[wasm_bindgen(constructor)]
     #[must_use]
     pub fn new() -> Self {
-        Self { burners: Vec::new() }
+        Self { burners: Vec::new(), combis: Vec::new() }
     }
 
     /// The field names of [`Self::step_pot`]'s result, in order.
@@ -115,6 +133,101 @@ impl KitchenTwin {
             s.vapour_kg_s,
             s.boiled_kg,
             s.boiling_k,
+        ])
+    }
+
+    /// The field names of [`Self::step_combi`]'s result, in order.
+    #[must_use]
+    pub fn combi_fields() -> Vec<String> {
+        COMBI_FIELDS.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    /// A combination oven, cold, at room temperature `room_k` and site pressure `p_pa`: FrankenSim's
+    /// oven model fitted to the measured ASTM F2861 22.4 kW twelve-pan combi, its steam generator fed
+    /// with supply water at `water_in_k`. Returns the oven's index.
+    ///
+    /// # Errors
+    /// FrankenSim's refusal of the fit, room or pressure, as the message.
+    pub fn add_combi(&mut self, water_in_k: f64, room_k: f64, p_pa: f64) -> Result<usize, JsError> {
+        let spec = measured_combi_spec(water_in_k).map_err(|e| JsError::new(&e))?;
+        self.combis.push(Combi::new(&spec, room_k, p_pa).map_err(|e| JsError::new(&e))?);
+        Ok(self.combis.len() - 1)
+    }
+
+    /// An installed combination oven of total rating `rated_w` and cavity `cavity_*_m`, cold, scaled
+    /// from the measured F2861 combi as `combi::placed_combi_spec` documents (the rating and cavity
+    /// known; the element and generator shares, wall, cavity capacity and steam leak estimated).
+    /// Returns the oven's index.
+    ///
+    /// # Errors
+    /// FrankenSim's refusal of the fit, rating, cavity, room or pressure, as the message.
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_placed_combi(
+        &mut self,
+        rated_w: f64,
+        cavity_w_m: f64,
+        cavity_d_m: f64,
+        cavity_h_m: f64,
+        water_in_k: f64,
+        room_k: f64,
+        p_pa: f64,
+    ) -> Result<usize, JsError> {
+        let spec = placed_combi_spec(rated_w, [cavity_w_m, cavity_d_m, cavity_h_m], water_in_k)
+            .map_err(|e| JsError::new(&e))?;
+        self.combis.push(Combi::new(&spec, room_k, p_pa).map_err(|e| JsError::new(&e))?);
+        Ok(self.combis.len() - 1)
+    }
+
+    /// `[food_h_w_m2_k, cavity width, depth, height (m), element_w]` of combi `i`, for the food's heat.
+    ///
+    /// # Errors
+    /// No such oven.
+    pub fn combi_spec(&self, i: u32) -> Result<Vec<f64>, JsError> {
+        let c = self.combis.get(i as usize).ok_or_else(|| JsError::new(&format!("no combi {i}")))?;
+        let s = c.spec();
+        Ok(vec![s.food_h_w_m2_k, s.cavity_m[0], s.cavity_m[1], s.cavity_m[2], s.element_w])
+    }
+
+    /// Step combi `i` by `dt_s` (at most 60 s) in steam (`steam`) or convection mode at `setpoint_k`.
+    /// The kitchen gives the heat the cavity gave the food over the step and the steam that condensed
+    /// on it, the heat into the pans, and the heat that left through the open door. While `door_open`
+    /// the interlock holds the elements and generator off. Returns [`COMBI_FIELDS`]: the cavity
+    /// temperature after the step, and the step's mean rates and masses.
+    ///
+    /// # Errors
+    /// FrankenSim's refusal, as the message.
+    #[allow(clippy::too_many_arguments)]
+    pub fn step_combi(
+        &mut self,
+        i: u32,
+        steam: bool,
+        dt_s: f64,
+        setpoint_k: f64,
+        room_k: f64,
+        food_heat_j: f64,
+        food_condensed_kg: f64,
+        pans_j: f64,
+        door_j: f64,
+        door_open: bool,
+    ) -> Result<Vec<f64>, JsError> {
+        let c = self.combis.get_mut(i as usize).ok_or_else(|| JsError::new(&format!("no combi {i}")))?;
+        let s = c
+            .step(steam, dt_s, setpoint_k, room_k, food_heat_j, food_condensed_kg, pans_j, door_j, door_open)
+            .map_err(|e| JsError::new(&e))?;
+        let o = s.oven;
+        Ok(vec![
+            c.cavity_k(),
+            c.saturation_k(),
+            o.electric_j / dt_s,
+            o.wall_j / dt_s,
+            o.food_j / dt_s,
+            o.pans_j / dt_s,
+            s.door_j / dt_s,
+            o.steam_out_j / dt_s,
+            o.water_in_kg,
+            o.vented_kg,
+            o.leaked_kg,
+            o.drained_kg,
         ])
     }
 

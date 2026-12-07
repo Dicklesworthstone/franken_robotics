@@ -289,6 +289,27 @@ export class ServingPanAction {
       // square to the pan puts the rear forearm down through its sidewall.
       stancePoint.addScaledVector(new Vector3(0, 0, -1).applyQuaternion(this.original.q), 0.13);
     }
+    if (this.phase === "over-bowl" || this.phase === "pour" || this.phase === "level") {
+      // Keep the elbow on the aisle side of a raised bail while tipping. As the
+      // wrist passes its far edge, step back in to keep both flange grips in reach.
+      const forward = new Vector3(1, 0, 0).applyQuaternion(this.original.q);
+      forward.setY(0).normalize();
+      const across = new Vector3(-forward.z, 0, forward.x);
+      const toCenter = new Vector3(), size = new Vector3();
+      let backstep = 0;
+      for (const obstruction of this.obstructions) {
+        if (obstruction.max.y <= this.railTop + 0.020) continue;
+        obstruction.getCenter(toCenter).sub(g.right);
+        obstruction.getSize(size);
+        const halfWidth = 0.5 * (Math.abs(across.x) * size.x + Math.abs(across.z) * size.z);
+        const halfDepth = 0.5 * (Math.abs(forward.x) * size.x + Math.abs(forward.z) * size.z);
+        const depth = toCenter.dot(forward);
+        if (Math.abs(toCenter.dot(across)) <= halfWidth + 0.080 && Math.abs(depth) <= halfDepth + 0.120) {
+          backstep = Math.max(backstep, Math.min(0.085, depth + halfDepth));
+        }
+      }
+      stancePoint.addScaledVector(forward, -backstep);
+    }
     return { key: ["soup-pan", this.phase, "soup", ordinal].join("/") + "@" + this.revision,
       toolId: "soup-pan" as const, target: g.right, leftTarget: g.left, held: this.held,
       stancePoint, gesture: "touch" as const,

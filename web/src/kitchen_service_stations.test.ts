@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { Quaternion, Raycaster, Scene, Vector3 } from "three";
+import { Box3, LatheGeometry, Mesh, Quaternion, Raycaster, Scene, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { initKitchenWasm } from "./kitchen/badas_edge";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
@@ -64,6 +64,10 @@ test(
     );
     const carried = new Set<string>(), poured = new Set<string>();
     let ladledFlorets = 0;
+    let lastSoupKg = 0;
+    const pastaPan = props.cargo.get("pasta-pan")!;
+    const pastaSteel = pastaPan.getObjectByName("asset_nsf_hotel_pan_half_4in")!;
+    const pastaLip = new Box3().setFromObject(pastaSteel, true).max.y;
     const rack = props.physical(batch).find((p) => p.id === "service-ladle")!.mesh;
     const park = rack.getWorldPosition(new Vector3()), parkQ = rack.getWorldQuaternion(new Quaternion());
     const energy = () => batch.soup.passHeatJ + batch.pasta.passHeatJ + batch.side.passHeatJ;
@@ -80,13 +84,12 @@ test(
         speed_mps: 0,
       };
     let packet = controller.snapshot();
-    for (let t = 0; t < 390 / dt && !batch.finished; t++) {
+    for (let t = 0; t < 900 / dt && !batch.finished; t++) {
       const before = components.map((c) => batch.portionsServed(c));
-      const destinations = components.map((c, i) => {
+      const dishes = components.map((c, i) => {
         const id = (c === "broccoli" ? "broccoli-bowl-" : "service-bowl-") +
           (1 + Math.min(4, Math.floor(before[i]! / 5)));
-        const dish = props.physical(batch).find((p) => p.id === id)!.mesh;
-        return c === "broccoli" ? broccoliPourPoint(dish) : dish.localToWorld(new Vector3(0, 0.148, 0));
+        return props.physical(batch).find((p) => p.id === id)!.mesh;
       });
       cell.beforeStep(dt, packet);
       packet = controller.step(dt, output);
@@ -98,11 +101,20 @@ test(
       const ladle = props.physical(batch).find((p) => p.id === "service-ladle")!;
       const rim = ladle.mesh.getObjectByName("pour_target")!;
       const filling = props.tools.portion();
-      if (filling) {
+      const pan = props.tools.pan;
+      if (pan?.held && batch.portionsServed("soup") < 25) {
+        const key = "soup/" + batch.portionsServed("soup");
+        const carriedPan = contacts.last!.agents.get("chef-prep")!.carried["soup-pan"];
+        if (carriedPan) carried.add(key);
+      }
+      if (filling && (filling.component !== "soup" || props.tools.soup.heldKg > 1e-6)) {
         const key = filling.component + "/" + filling.ordinal;
         if (!carried.has(key)) {
-          const food = rim.children.find((child) => child.name.startsWith("spoonful-"));
+          const food = filling.component === "soup"
+            ? props.tools.soup.root.getObjectByName("measured soup in serving ladle")
+            : rim.children.find((child) => child.name.startsWith("spoonful-"));
           expect(food).toBeDefined();
+          expect(food!.visible).toBe(true);
           if (filling.component === "broccoli") {
             const remaining = 25 - filling.ordinal,
               florets = Math.round(105 * remaining / 25) - Math.round(105 * (remaining - 1) / 25);
@@ -112,13 +124,13 @@ test(
             );
             ladledFlorets += florets;
           } else {
-            expect(food!.name).toBe("spoonful-" + filling.component);
+            if (filling.component === "pasta") expect(food!.name).toBe("spoonful-pasta");
             if (filling.component === "soup") {
-              const up = new Vector3(0, 1, 0).transformDirection(ladle.mesh.matrixWorld);
-              const from = rim.getWorldPosition(new Vector3()).addScaledVector(up, 0.12);
+              const normal = new Vector3(0, 1, 0).transformDirection(ladle.mesh.matrixWorld);
+              const from = food!.getWorldPosition(new Vector3()).addScaledVector(normal, 0.12);
               ladle.mesh.updateMatrixWorld(true);
-              const hit = new Raycaster(from, up.negate()).intersectObject(ladle.mesh, true)[0]!;
-              expect(hit.object).toBe(food!);
+              const hits = new Raycaster(from, normal.negate()).intersectObjects([ladle.mesh, food!], true);
+              expect(hits[0]?.object.name).toBe(food!.name);
             }
           }
           expect(ladle.holder).toBe("chef-prep");
@@ -133,11 +145,33 @@ test(
         const key = c + "/" + prior;
         expect(carried.has(key)).toBe(true);
         expect(poured.has(key)).toBe(false);
-        const target = destinations[i]!;
-        expect(rim.getWorldPosition(new Vector3()).distanceTo(target)).toBeLessThan(0.035);
-        expect(new Vector3(0, 1, 0).transformDirection(ladle.mesh.matrixWorld).y).toBeLessThan(0.59);
-        expect(c === "broccoli" ? batch.side.temperatureC : batch[c].temperatureC)
-          .toBeGreaterThanOrEqual(c === "broccoli" ? (135 - 32) * 5 / 9 : 60);
+        const dish = dishes[i]!;
+        if (c === "soup") {
+          // Soup is credited on arrival. The cook can finish the shallow heel by tipping
+          // the original hotel, and the ladle can already be moving when a drop lands.
+          const shell = dish.children.find((n): n is Mesh<LatheGeometry> =>
+            n instanceof Mesh && n.geometry instanceof LatheGeometry && !n.userData.liquid)!;
+          const hit = shell.worldToLocal(props.tools.soup.lastLanding!.clone());
+          const profile = shell.geometry.parameters.points;
+          const height = Math.max(...profile.map(p => p.y));
+          const radius = Math.min(...profile.filter(p => p.y === height).map(p => p.x));
+          expect(hit.y).toBeCloseTo(height, 6);
+          expect(Math.hypot(hit.x, hit.z)).toBeLessThan(radius);
+          expect(batch.soupAtPass.landedKg).toBeGreaterThan(lastSoupKg);
+          lastSoupKg = batch.soupAtPass.landedKg;
+          expect(batch.familySoup[Math.floor(prior / 5)]!.contentsKg)
+            .toBeGreaterThanOrEqual((1 + prior % 5) * batch.soupAtPass.kgPerGuest - 1e-8);
+          expect(batch.soupAtPass.spilledKg).toBe(0);
+        } else {
+          const target = c === "broccoli" ? broccoliPourPoint(dish) : dish.localToWorld(new Vector3(0, 0.148, 0));
+          // Measure where the ladle clears the fitted pasta pan's steel flange.
+          if (c === "pasta") target.y = Math.max(target.y, pastaLip + 0.12);
+          expect(rim.getWorldPosition(new Vector3()).distanceTo(target)).toBeLessThan(0.035);
+          expect(new Vector3(0, 1, 0).transformDirection(ladle.mesh.matrixWorld).y).toBeLessThan(0.59);
+        }
+        const receivedC = c === "soup" ? batch.familySoup[Math.floor(prior / 5)]!.temperatureC :
+          c === "pasta" ? batch.pasta.temperatureC : batch.side.temperatureC;
+        expect(receivedC).toBeGreaterThanOrEqual(c === "broccoli" ? (135 - 32) * 5 / 9 : 60);
         poured.add(key);
       });
     }

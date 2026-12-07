@@ -367,6 +367,115 @@ function finishGlazing(model) {
   });
 }
 
+// True when every shell of the geometry is closed, consistently wound and encloses positive volume. Corners are
+// welded by position (0.01 mm), since the export splits vertices along hard edges.
+function isClosedOutwardSolid(geometry) {
+  const position = geometry.attributes.position;
+  const index = geometry.index;
+  if (!position || position.count < 4) return false;
+  const ids = new Int32Array(position.count);
+  const welded = new Map();
+  const corners = [];
+  for (let i = 0; i < position.count; i++) {
+    const x = position.getX(i), y = position.getY(i), z = position.getZ(i);
+    const key = `${Math.round(x * 1e5)},${Math.round(y * 1e5)},${Math.round(z * 1e5)}`;
+    let id = welded.get(key);
+    if (id === undefined) {
+      id = welded.size;
+      welded.set(key, id);
+      corners.push(x, y, z);
+    }
+    ids[i] = id;
+  }
+  const count = welded.size;
+  const shell = new Int32Array(count).map((_, i) => i);
+  const root = i => {
+    while (shell[i] !== i) i = shell[i] = shell[shell[i]];
+    return i;
+  };
+  const edges = new Map();
+  const volume = new Map();
+  const corner = index ? i => ids[index.getX(i)] : i => ids[i];
+  const end = index ? index.count : position.count;
+  const triangles = [];
+  for (let t = 0; t + 2 < end; t += 3) {
+    const a = corner(t), b = corner(t + 1), c = corner(t + 2);
+    if (a === b || b === c || c === a) continue;
+    triangles.push(a, b, c);
+    for (const key of [a * count + b, b * count + c, c * count + a]) edges.set(key, (edges.get(key) ?? 0) + 1);
+    shell[root(a)] = root(b);
+    shell[root(b)] = root(c);
+  }
+  if (!triangles.length) return false;
+  // Closed and consistently wound: each directed edge is matched by as many reverse edges.
+  for (const [key, uses] of edges) {
+    const from = Math.floor(key / count);
+    if ((edges.get((key - from * count) * count + from) ?? 0) !== uses) return false;
+  }
+  for (let t = 0; t < triangles.length; t += 3) {
+    const [a, b, c] = [triangles[t] * 3, triangles[t + 1] * 3, triangles[t + 2] * 3];
+    const [ax, ay, az, bx, by, bz, cx, cy, cz] =
+      [corners[a], corners[a + 1], corners[a + 2], corners[b], corners[b + 1], corners[b + 2], corners[c], corners[c + 1], corners[c + 2]];
+    const signed = ax * (by * cz - bz * cy) - ay * (bx * cz - bz * cx) + az * (bx * cy - by * cx);
+    const key = root(triangles[t]);
+    volume.set(key, (volume.get(key) ?? 0) + signed / 6);
+  }
+  for (const v of volume.values()) if (v < -1e-9) return false;
+  return true;
+}
+
+// Exact depth ties are settled by a constant bias of this many depth units, about 0.5 mm at 20 m in a 24-bit buffer.
+// A slope-scaled bias is not used: at oblique views it exceeds a 2 mm knife blade's height above its table. In a tie,
+// flush details (-1) beat closed solids (0), which beat open skins (+1), which beat glass (+2).
+const TIE_UNITS = 4;
+// Small parts set flush into a housing's face (handles, display windows) win exact ties with that face.
+const FLUSH_DETAIL_MATERIALS = new Set(['polymer_handle_dark', 'digital_led_green']);
+
+function settleTies(material, units) {
+  material.polygonOffset = true;
+  material.polygonOffsetFactor = 0;
+  material.polygonOffsetUnits = units;
+  material.needsUpdate = true;
+}
+
+// The fixture GLB's materials arrive double-sided. Where two closed solids touch (a handle on a door, a rack against
+// a wall), the touching faces sit at one depth facing opposite ways, and drawn double-sided the hidden face's back
+// fights the visible face. A closed, outward-wound solid never shows a back face from outside, so it is drawn
+// front-sided, and its shadow still casts from both sides as before. Open meshes (a door skin, a knife) keep a
+// double-sided copy of their material that loses exact ties to the solids it touches. Transparent pieces keep both
+// sides, since a glass slab shows two surfaces, and lose exact ties to the opaque faces they are set into.
+function finishSidedness(model) {
+  model.updateWorldMatrix(true, true);
+  const closedGeometry = new Map();
+  const users = new Map();
+  model.traverse(mesh => {
+    if (!mesh.isMesh || Array.isArray(mesh.material) || mesh.material.side !== THREE.DoubleSide) return;
+    let closed = closedGeometry.get(mesh.geometry);
+    if (closed === undefined) closedGeometry.set(mesh.geometry, closed = isClosedOutwardSolid(mesh.geometry));
+    const entry = users.get(mesh.material) ?? {closed: [], open: []};
+    entry[closed && mesh.matrixWorld.determinant() > 0 ? 'closed' : 'open'].push(mesh);
+    users.set(mesh.material, entry);
+  });
+  for (const [material, {closed, open}] of users) {
+    if (material.transparent) {
+      settleTies(material, 2 * TIE_UNITS);
+      continue;
+    }
+    let doubleSided = material;
+    if (closed.length) {
+      if (open.length) {
+        doubleSided = material.clone();
+        for (const mesh of open) mesh.material = doubleSided;
+      }
+      material.side = THREE.FrontSide;
+      material.shadowSide = THREE.DoubleSide;
+      material.needsUpdate = true;
+      if (FLUSH_DETAIL_MATERIALS.has(material.name)) settleTies(material, -TIE_UNITS);
+    }
+    if (open.length) settleTies(doubleSided, TIE_UNITS);
+  }
+}
+
 function makeSafetyLaneTexture(chevron = false) {
   const w = 128;
   const h = 32;
@@ -689,6 +798,7 @@ export async function loadKitchen() {
   finishPbrMaterials(model);
   finishFloor(model);
   finishGlazing(model);
+  finishSidedness(model);
   box(scene, matte(0x2e3942), [width + 0.72, 0.28, depth + 0.72], [width / 2, -0.27, -depth / 2]).receiveShadow = true;
   box(scene, matte(0x1b252d), [140, 0.1, 140], [width / 2, -0.46, -depth / 2]).receiveShadow = true;
   addLighting(scene, width, depth, ceiling);

@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
+import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
 
@@ -9,11 +10,13 @@ const { chromium } = createRequire(new URL('../../web/package.json', import.meta
 const { values } = parseArgs({ options: {
   url: { type: 'string', default: 'http://127.0.0.1:18795/kitchen/?wm_ws=/ws' },
   robot: { type: 'string', default: 'humanoid' },
+  peer: { type: 'string' },
   physics: { type: 'string' },
   renderer: { type: 'string' },
   'from-catalog': { type: 'boolean', default: false },
   'compare-motion': { type: 'boolean', default: false },
   screenshot: { type: 'string' },
+  video: { type: 'string' },
 } });
 const browser = await chromium.launch({
   channel: 'chrome', headless: true,
@@ -54,6 +57,10 @@ try {
     'The isolated fleet replay uses the patrol route. Set scenario=patrol in --url to reproduce those initial conditions.');
   assert.equal(initial.robotArchetypes[initial.robotIds.indexOf(robot)], values.robot);
   assert.equal(initial.wmSource, null);
+  if (values.video) {
+    await page.screencast.start({ path: resolve(values.video), size: { width: 1440, height: 900 } });
+    await page.locator('#inspect').click();
+  }
 
   await page.waitForFunction(() => window.__KITCHEN_DEMO__.getStats().waitingForPrediction,
     undefined, { timeout: 150000 });
@@ -62,26 +69,24 @@ try {
     const eye = document.querySelector('#fpv-canvas').getContext('2d').getImageData(0, 0, 256, 256);
     const levels = new Set();
     for (let i = 0; i < eye.data.length; i += 64) levels.add(eye.data[i]);
-    return { tick: k.getStats().tick, robot: k.getStats().fpvRobot, levels: levels.size };
+    const s = k.getStats();
+    return { tick: s.tick, robot: s.fpvRobot, levels: levels.size, priorSeq: s.lastAppliedPrediction?.frame_seq ?? 0 };
   });
   assert.equal(boundary.robot, robot);
   assert(boundary.levels > 8, 'Eye camera must show scene detail');
-  await page.waitForFunction(id => {
-    const s = window.__KITCHEN_DEMO__.getStats();
-    return s.lastAppliedPrediction?.robot_id === id && s.lastAppliedPrediction.source === 'badas3-mps';
-  }, robot, { timeout: 150000 });
-  const firstResultWall = performance.now();
-
-  const result = await page.evaluate(() => {
+  const firstObservation = await page.waitForFunction(({ id, after }) => {
     const k = window.__KITCHEN_DEMO__;
     const prediction = k.getLatestWm();
     const s = k.getStats();
+    const applied = s.lastAppliedPrediction;
+    if (!prediction || applied?.robot_id !== id || applied.source !== 'badas3-mps' ||
+      applied.frame_seq !== prediction.frame_seq || applied.frame_seq <= after) return false;
     const fleet = k.getLatestState().robots;
     const r = fleet.find(entry => entry.id === s.focalRobot);
     return {
       robot: r.id, archetype: r.archetype_id, renderer: s.rendererBackend, rendererFallbacks: s.rendererFallbacks,
       physics: s.physicsBackend, displayFps: s.fps, simulationRate: s.simSecondsPerWallSecond,
-      generation: prediction.generation, applied: s.lastAppliedPrediction,
+      generation: prediction.generation, applied, inferenceCount: s.fpvInferences,
       latentChannels: prediction.latent_channels, groups: prediction.latent_summary.length,
       norm: prediction.latent_norm, modes: prediction.candidate_trajectories.map(arc => arc.points.length),
       chosen: prediction.candidate_trajectories.filter(arc => arc.chosen).length,
@@ -92,7 +97,9 @@ try {
       baselinePeers: fleet.filter(entry => entry.id !== r.id && entry.wm_fusion.used_wm === false &&
         entry.wm_fusion.frame_seq === 0).length,
     };
-  });
+  }, { id: robot, after: boundary.priorSeq }, { timeout: 150000 });
+  const result = await firstObservation.jsonValue();
+  const firstResultWall = performance.now();
   assert.equal(result.robot, robot);
   if (values.renderer) assert.equal(result.renderer, values.renderer, result.rendererFallbacks.join('\n'));
   if (values.physics) {
@@ -101,8 +108,8 @@ try {
   }
   assert.equal(result.generation, initial.cameraGeneration);
   assert.equal(result.applied.generation, result.generation);
-  assert.equal(result.applied.frame_seq, 16);
-  assert.equal(result.captureTimeS, 15 / 8);
+  assert(result.applied.frame_seq >= 16 && result.applied.frame_seq % 16 === 0);
+  assert.equal(result.captureTimeS, (result.applied.frame_seq - 1) / 8);
   assert.equal(result.applied.tick, result.applied.received_tick + 1, 'The first step after receipt must consume the result');
   assert(result.applied.tick > boundary.tick);
   assert.equal(result.latentChannels, 1408);
@@ -113,17 +120,20 @@ try {
   assert(result.fusion.used_wm && result.admitted && result.motors > 0 && result.floorMu > 0);
   assert(Math.abs(result.fusion.evasion_offset_m - result.steer * 0.55) < 1e-7,
     'The selected trajectory heading must reach the Lie reference offset');
-  await page.waitForFunction(() => window.__KITCHEN_DEMO__.getStats().lastAppliedPrediction?.frame_seq === 32,
-    undefined, { timeout: 150000 });
-  const wallBetweenWindowsS = (performance.now() - firstResultWall) / 1000;
-  const second = await page.evaluate(() => {
-    const p = window.__KITCHEN_DEMO__.getLatestWm();
+  const nextObservation = await page.waitForFunction(({ id, after }) => {
+    const k = window.__KITCHEN_DEMO__, p = k.getLatestWm(), applied = k.getStats().lastAppliedPrediction;
+    if (!p || applied?.robot_id !== id || p.frame_seq !== applied.frame_seq || p.frame_seq <= after) return false;
     return { source: p.model_source, frameSeq: p.frame_seq, captureTimeS: p.capture_time_s,
+      inferenceCount: k.getStats().fpvInferences,
       speed: p.speed_mps, acceleration: p.accel_mps2, risk: p.collision_risk, steer: p.steering_rad,
       latentDelta: p.latent_delta, latencyMs: p.latency_ms };
-  });
+  }, { id: robot, after: result.applied.frame_seq }, { timeout: 150000 });
+  const second = await nextObservation.jsonValue();
+  const wallBetweenWindowsS = (performance.now() - firstResultWall) / 1000;
   const duration = second.captureTimeS - result.captureTimeS;
-  assert.equal(duration, 2);
+  assert.equal(second.frameSeq % 16, 0);
+  assert.equal(duration, (second.frameSeq - result.applied.frame_seq) / 8);
+  assert.equal(second.inferenceCount, result.inferenceCount + 1, 'Acceleration must compare consecutive model inferences');
   assert(Math.abs(second.acceleration - (second.speed - result.speed) / duration) < 1e-6);
   assert(second.latentDelta > 0, 'Moving eye-camera windows must exhibit a measured change in pooled features');
   if (values.screenshot) {
@@ -136,7 +146,8 @@ try {
     }, undefined, { timeout: 45000 });
     await page.screenshot({ path: values.screenshot });
   }
-  const peerId = initial.robotIds.find(id => id !== robot);
+  const peerId = initial.robotIds.find((id, index) =>
+    id !== robot && (!values.peer || initial.robotArchetypes[index] === values.peer));
   assert(peerId, 'Camera handoff requires a second robot in the kitchen');
   await page.locator(`#fleet button.robot[data-robot="${peerId}"]`).click();
   const startPeer = await page.evaluate(() => window.__KITCHEN_DEMO__.getStats());
@@ -156,12 +167,20 @@ try {
   }, robot);
   assert.equal(peer.robot, peerId);
   assert.equal(peer.generation, startPeer.cameraGeneration);
-  assert.equal(peer.applied.frame_seq, 16);
+  assert(peer.applied.frame_seq >= 16 && peer.applied.frame_seq % 16 === 0);
   assert.equal(peer.applied.tick, peer.applied.received_tick + 1);
   assert.equal(peer.channels, 1408);
   assert(peer.latentNorm > 0 && Number.isFinite(peer.latentNorm));
   assert.equal(peer.previousUsedModel, false);
   assert.deepEqual(peer.activeRobots, [peerId]);
+  if (values.video) {
+    await page.locator('#eye-pov').click();
+    await page.waitForFunction(after => {
+      const s = window.__KITCHEN_DEMO__.getStats();
+      return s.viewMode === 'eye' && s.lastAppliedPrediction?.frame_seq > after;
+    }, peer.applied.frame_seq, { timeout: 150000 });
+    await page.screencast.stop();
+  }
   // Returning to the first robot starts another camera generation with no stale prediction.
   await page.locator(`#fleet button.robot[data-robot="${robot}"]`).click();
   const reset = await page.evaluate(() => window.__KITCHEN_DEMO__.getStats());

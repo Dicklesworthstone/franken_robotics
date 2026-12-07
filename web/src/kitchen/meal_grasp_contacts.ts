@@ -1,6 +1,7 @@
 import { Matrix4, type Object3D, Vector3 } from "three";
 import type { Link } from "../figures/bodies";
 import { QUAD_ARM } from "../figures/quad-arm";
+import { handModel } from "./staff_hand_contacts";
 import {
   bodyLinkShapeIndices,
   type ContactPoint,
@@ -18,6 +19,7 @@ export const PAD_GIVE_M = 0.002;
 export const LEGACY_HAND = /finger|thumb|jaw|gripper|palm|hand|index|middle|ring|pinky|little|^arm\.pad\./i;
 /** An overlap shallower than this (1 µm) is a touch, not a crossing. */
 const OVERLAP_M = 1e-6;
+const staffHandLinks = handModel("p50").bones.map((b) => b.name);
 
 /** The parts of the CAD fleet a grasp needs: each robot's archetype, posed links and active hand. */
 export interface GraspFleet {
@@ -131,8 +133,8 @@ export class GraspContacts {
     if (!vis) {
       return {
         kind: "staff",
-        selectors: [{ agent: worker, link: "hand_R" }, { agent: worker, link: "hand_L" }],
-        legacy: ["hand_L", "hand_R"],
+        selectors: staffHandLinks.map((link) => ({ agent: worker, link })),
+        legacy: staffHandLinks,
       };
     }
     const kind = vis.archetypeId;

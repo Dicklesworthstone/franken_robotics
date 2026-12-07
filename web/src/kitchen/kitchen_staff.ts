@@ -45,6 +45,9 @@
  * `RobotPacket`. A three.js point is `(x, z, -y)`, which is the manifest's `blender_to_gltf_matrix`.
  */
 
+import { handPoses, type StaffDigitAngles } from './staff_hand_contacts';
+import type { RigidPose } from './spatial_contacts';
+
 export type Vec3 = [number, number, number];
 /** Quaternion in three.js order: x, y, z, w. */
 export type Quat = [number, number, number, number];
@@ -94,6 +97,8 @@ const SETTLE_TOLERANCE_M = 0.06;
 const SETTLE_YAW_TOLERANCE_RAD = 0.35;
 const LEG_REACH_FRACTION = 0.995;
 const HAND_TARGET_SPEED_M_S = 2.5;
+// A deliberate set-down must be able to brake to rest within the remaining reach.
+const TOUCH_BRAKE_M_S2 = 6;
 const TORSO_RATE_RAD_S = 1.5;
 const NECK_RATE_RAD_S = 4.0;
 const PELVIS_SHIFT_RATE_M_S = 0.5;
@@ -970,6 +975,8 @@ export interface StaffFrame {
   hand_sockets: {left: StaffSocket | null; right: StaffSocket | null};
   /** Where each controlled socket is commanded to be this frame, kitchen frame (null for a free hand). */
   hand_targets: {left: Vec3 | null; right: Vec3 | null};
+  /** Accepted local finger rotations, in the kitchen frame. */
+  digit_angles?: StaffDigitAngles;
 }
 
 export interface StaffMotionProposal {
@@ -985,6 +992,7 @@ export interface StaffMotionProposal {
   /** Socket points (grips, carry chest, gaze) at both ends of the step. */
   sockets_from: Record<StaffSocket, Vec3>;
   sockets_to: Record<StaffSocket, Vec3>;
+  hands?: {preset: StaffPreset; from: Record<string,RigidPose>; to: Record<string,RigidPose>};
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1027,6 +1035,7 @@ interface SmoothState {
 
 interface SimState {
   root: StaffRoot;
+  digits?: StaffDigitAngles;
   time: number;
   gait: GaitState;
   smooth: SmoothState;
@@ -1219,6 +1228,7 @@ function activityTargets(d: StaffDispatch, rig: StaffRig, st: SimState, plan: Pl
 
 interface Solved {
   bones: Record<string, StaffBonePose>;
+  handPoses: Record<string,RigidPose>;
   local: Quat[];
   sockets: Record<StaffSocket, Vec3>;
   volumes: StaffVolume[];
@@ -1319,9 +1329,17 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
   };
   const wantL = handOver('L', t.left, freeL, tuckL);
   const wantR = handOver('R', t.right, freeR);
-  const handStep = HAND_TARGET_SPEED_M_S * dt;
-  sm.handL = snap || !sm.handL ? wantL : approachVec(sm.handL, wantL, handStep);
-  sm.handR = snap || !sm.handR ? wantR : approachVec(sm.handR, wantR, handStep);
+  const moveHand = (from: Vec3 | null, want: Vec3, work: Vec3 | null): Vec3 => {
+    if (snap || !from) return want;
+    // Brake for the destination. The smooth handover's moving waypoint has
+    // its own acceleration profile and is not a new stop at every tick.
+    const speed = t.gesture === 'touch' && work
+      ? Math.min(HAND_TARGET_SPEED_M_S, Math.sqrt(2 * TOUCH_BRAKE_M_S2 * dist(from, worldToCookLocal(root, work))))
+      : HAND_TARGET_SPEED_M_S;
+    return approachVec(from, want, speed * dt);
+  };
+  sm.handL = moveHand(sm.handL, wantL, t.left);
+  sm.handR = moveHand(sm.handR, wantR, t.right);
 
   // Knife guard on the (smoothed) claw target.
   let bladeNormal: Vec3 | null = null;
@@ -1855,15 +1873,17 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
     const nWorld = sub(cookLocalToWorld(root, bladeNormal), cookLocalToWorld(root, [0, 0, 0]));
     bladeClearance = dot(sub(sockets.claw_grip_L, sockets.pinch_grip_R), unit(nWorld));
   }
+  const handSockets = {left: t.left ? t.sockets.L : null, right: t.right ? t.sockets.R : null};
   return {
     bones: bonePoses,
+    handPoses: handPoses(rig.preset,bonePoses,handSockets,t.gesture,st.digits ??= {},dt),
     local,
     sockets,
     volumes,
     carried,
     gaze: t.gaze,
     gesture: t.gesture,
-    handSockets: {left: t.left ? t.sockets.L : null, right: t.right ? t.sockets.R : null},
+    handSockets,
     handTargets: {left: t.left, right: t.right},
     stance,
     ankles,
@@ -2144,6 +2164,7 @@ export class KitchenStaffCrew {
         carried_to: solved.carried,
         sockets_from: m.solved.sockets,
         sockets_to: solved.sockets,
+        hands: {preset:m.rig.preset,from:m.solved.handPoses,to:solved.handPoses},
       });
     }
     return out;
@@ -2240,6 +2261,7 @@ export class KitchenStaffCrew {
         gesture: s.gesture,
         hand_sockets: s.handSockets,
         hand_targets: s.handTargets,
+        digit_angles: m.state.digits,
       });
     }
     return out;

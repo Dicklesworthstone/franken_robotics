@@ -1151,7 +1151,10 @@ export class MealWorkcell {
       return;
     }
     this.givingWay.delete(worker.id);
-    const passStep = worker.role === "cook" && assignment?.station === "pass" && tool?.held &&
+    // Sidestep along the counter from the ladle stand to the hotel pan. Turning
+    // to walk sideways here sweeps the empty cook's fingers through the counter.
+    const passStep = worker.role === "cook" && assignment?.station === "pass" &&
+      (tool?.held || tool?.toolId === "soup-pan") &&
       Math.hypot(worker.position[0] - point[0], worker.position[1] - point[1]) <
         STAFF_FACING_WALK_MAX_M - 0.02 &&
       this.walkMap.clear(worker.position, point);

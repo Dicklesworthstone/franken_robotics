@@ -1,5 +1,7 @@
 import { Bone, Group, Matrix4, Quaternion, Skeleton, SkinnedMesh, Triangle, Vector3 } from "three";
-import type { StaffFrame, StaffManifestRig, StaffPreset, Vec3 } from "./kitchen_staff";
+import type { ConvexHull } from "three/addons/math/ConvexHull.js";
+import type { Quat, StaffFrame, StaffManifestRig, StaffPreset, Vec3 } from "./kitchen_staff";
+import type { StaffHandModel } from "./staff_hand_contacts";
 
 /** Only the public surface used from FrankenSim's generated kitchen-web module. */
 interface DetailedStaff {
@@ -293,6 +295,91 @@ export async function loadStaffSkins(base: string, rigs: StaffManifestRig[]) {
   }));
 }
 
+const fingerName = /^(?:thumb|index|middle|ring|pinky)_0[123]_[LR]$/;
+const handName = /^hand_[LR]$/;
+const handPoint = (p: Vector3): Vec3 => [p.x, -p.z, p.y];
+const handRotation = (q: Quaternion): Quat => [q.x, -q.z, q.y, q.w];
+
+/** Partition the published skin's triangles at the dominant deform bone. Each phalanx
+ * owns the convex envelope of its own faces, leaving the opening between the fingers.
+ * Points are measured in that segment's frame under all five rendered grip poses. */
+export function measureStaffHands(skin: StaffSkin, Hull: new () => ConvexHull): StaffHandModel {
+  let body: SkinnedMesh | undefined;
+  skin.scene.traverse((n) => {
+    if (n instanceof SkinnedMesh && n.name.endsWith("-skin")) body = n;
+  });
+  if (!body) throw new Error("Missing detailed kitchen-web skin");
+  const mesh = body,
+    g = mesh.geometry,
+    joints = g.getAttribute("skinIndex"),
+    weights = g.getAttribute("skinWeight");
+  const skeleton = mesh.skeleton, index = g.getIndex();
+  if (!index) throw new Error("The detailed kitchen-web body is not indexed");
+  const rows = new Map<string, { bone: Bone; vertices: Set<number>; samples: Vector3[] }>();
+  for (const bone of skeleton.bones) {
+    if (handName.test(bone.name) || fingerName.test(bone.name)) {
+      rows.set(bone.name, { bone, vertices: new Set(), samples: [] });
+    }
+  }
+  for (let t = 0; t < index.count; t += 3) {
+    const ids = [index.getX(t), index.getX(t + 1), index.getX(t + 2)];
+    const sum = new Map<number, number>();
+    for (const v of ids) {
+      for (let k = 0; k < 4; k++) {
+        const weight = weights.getComponent(v, k);
+        if (!weight) continue;
+        const j = joints.getComponent(v, k);
+        sum.set(j, (sum.get(j) ?? 0) + weight);
+      }
+    }
+    const [strongest] = [...sum].sort((a, b) => b[1] - a[1]);
+    const row = strongest && rows.get(skeleton.bones[strongest[0]]!.name);
+    if (row) { for (const v of ids) row.vertices.add(v); }
+  }
+  const angles = ["relax", "flat", "tool", "claw", "bar"] as const;
+  for (const shape of angles) {
+    for (const { bone } of rows.values()) {
+      const pose = skin.fingers.get(bone.name);
+      if (pose) bone.quaternion.copy(pose[shape]);
+    }
+    skin.scene.updateMatrixWorld(true);
+    for (const { bone, vertices, samples } of rows.values()) {
+      const into = bone.matrixWorld.clone().invert().multiply(mesh.matrixWorld);
+      for (const v of vertices) samples.push(mesh.getVertexPosition(v, new Vector3()).applyMatrix4(into));
+    }
+  }
+  skeleton.pose();
+  skin.scene.updateMatrixWorld(true);
+  const basis = (side: string) =>
+    handRotation(new Quaternion().setFromRotationMatrix(skin.rest.get("hand_" + side)!));
+  const bones: StaffHandModel["bones"] = [];
+  // Skinning order in a glTF is arbitrary. Traverse the actual joint hierarchy.
+  skin.scene.traverse((bone) => {
+    if (!(bone instanceof Bone)) return;
+    const row = rows.get(bone.name);
+    if (!row) return;
+    const vertices = new Set<Vector3>();
+    const hull = new Hull().setFromPoints(row.samples);
+    for (const face of hull.faces) {
+      let edge = face.edge;
+      do {
+        vertices.add(edge.head().point);
+        edge = edge.next;
+      } while (edge !== face.edge);
+    }
+    if (vertices.size < 4) throw new Error("Detailed skin has no solid " + bone.name);
+    const pose = skin.fingers.get(bone.name);
+    bones.push({
+      name: bone.name,
+      parent: bone.parent!.name,
+      origin: handPoint(bone.position),
+      angles: pose ? Object.fromEntries(angles.map((a) => [a, handRotation(pose[a])])) : {},
+      vertices: [...vertices].map(handPoint),
+    });
+  });
+  return { basis: { L: basis("L"), R: basis("R") }, bones };
+}
+
 export function poseFingers(
   bones: readonly Bone[],
   poses: StaffSkin["fingers"],
@@ -300,6 +387,11 @@ export function poseFingers(
   dt: number,
 ) {
   for (const b of bones) {
+    const accepted = frame.digit_angles?.[b.name];
+    if (accepted) {
+      b.quaternion.set(accepted[0],accepted[2],-accepted[1],accepted[3]);
+      continue;
+    }
     const socket = b.name.endsWith("_L") ? frame.hand_sockets.left : frame.hand_sockets.right;
     let shape: HandShape = "relax";
     if (socket) {

@@ -93,6 +93,23 @@ test("the accepted cook pinch rocks the CAD edge against the board while its hee
   expect(knife.socketWorld("blade_tip",new Vector3()).y).toBeGreaterThan(0.7);
 });
 
+test("an 18 mm solid can enter the ladle's measured serving cavity and is stopped by its real heel and wall",async()=>{
+  const ladle=await tools("ladle"),surface=new Vector3(1.7,0.92,-3.4);
+  const pose=ladle.parkedPose(surface,0.73);
+  ladle.applyPose(pose);
+  const rim=ladle.socketWorld("pour_target",new Vector3());
+  const steel=ladle.mesh.userData.contactShapes as SolidShape[];
+  const gap=(x:number,y:number,radius:number)=>{
+    const pt=rim.clone().add(new Vector3(x,y,0).applyQuaternion(ladle.mesh.quaternion));
+    return Math.min(...steel.map(s=>solidGap(s,pose,{kind:"sphere",c:[pt.x,-pt.z,pt.y],r:radius},null).gap));
+  };
+  for(let drop=0;drop<=0.033;drop+=0.001)expect(gap(0,-drop,0.009)).toBeGreaterThan(0.001);
+  expect(gap(0,-0.039,0.009)).toBeLessThan(-0.001);
+  expect(gap(0.0438,-0.022,0.002)).toBeLessThan(-0.001);
+  expect(gap(0.055,-0.022,0.002)).toBeGreaterThan(0.006);
+  expect(gap(0.030,-0.022,0.002)).toBeGreaterThan(0.007);
+});
+
 test("a ladle's physical rim follows a real scoop and rolls for dispensing, with consistent swept and accepted poses", async()=>{
   const ladle=await tools("ladle"),crew=chef("ladle"),heights:number[]=[],normals:number[]=[];
   for(let i=0;i<165;i++) {

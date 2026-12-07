@@ -308,9 +308,9 @@ export class MealProps {
       this.bowls.push({soup:dish,side,liquid,pasta:servedPasta,kg:-1});
     }
     this.root.add(this.family);
-    // Park utensils on the empty left apron. This keeps the fifth family's
-    // receiver clear of the rack while the chef tips the shallow hotel heel.
-    const rackPoint=new Object3D();this.place(rackPoint,stations.pass,-1.23,-0.075);
+    // The board occupies x 4.400–5.010 m. The remaining 238 mm of bare steel
+    // on its left supports the whole stand and keeps the family receivers free.
+    const rackPoint=new Object3D();this.place(rackPoint,stations.pass,-1.620,-0.025);
     rackPoint.position.y=stations.pass.work[2];const ladleSeat=ladle.rack(rackPoint.position,stations.pass.yaw);
     // The transfer arm approaches the board from the aisle with a 0.30 m tray.
     // Keep the knife on the exposed steel at the left end, outside that swept load.

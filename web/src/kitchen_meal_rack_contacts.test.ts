@@ -294,6 +294,10 @@ test("the pass supports every broccoli bowl and the ladle stand outside the orig
     "counter shoe",
   )!;
   const bounds = new Box3().setFromObject(shoe, true);
+  const tableBounds = new Box3().setFromObject(full.getObjectByName("fx_preptable_prep_4")!, true);
+  const boardBounds = new Box3().setFromObject(roomShapes[0]!, true);
+  expect(bounds.min.x - tableBounds.min.x).toBeGreaterThan(0.06);
+  expect(boardBounds.min.x - bounds.max.x).toBeGreaterThan(0.06);
   for (const x of [bounds.min.x + 0.001, bounds.max.x - 0.001]) {
     for (const z of [bounds.min.z + 0.001, bounds.max.z - 0.001]) {
       expect(bounds.min.y).toBeCloseTo(support(x, z), 5);

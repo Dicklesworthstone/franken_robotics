@@ -311,7 +311,22 @@ export class ServingPanAction {
         this.waypoint = undefined; this.revision++;
       }
     }
+    if (this.phase === "seat" && here.origin.distanceTo(this.original.origin) < 0.007 &&
+      this.baseCorners.every(p => {
+        const actualY = p.clone().applyQuaternion(here.q).y + here.origin.y;
+        const seatedY = p.clone().applyQuaternion(this.original.q).y + this.original.origin.y;
+        return Math.abs(actualY - seatedY) < 0.002;
+      })) { this.switchTo("clear"); return; }
     if (!this.waypoint || !this.reached(here, this.waypoint)) return;
+    if (this.phase === "seat") {
+      // A wrist can reach the last intermediate waypoint while the base still
+      // hovers 10 mm over the steel. Keep lowering toward the actual seat.
+      if (this.waypoint.origin.distanceToSquared(this.original.origin) > 1e-12 ||
+        this.waypoint.q.angleTo(this.original.q) > 1e-6) {
+        this.waypoint = undefined; this.revision++;
+      }
+      return;
+    }
     if (!this.reached(here, this.goal())) { this.waypoint = undefined; this.revision++; return; }
     if (this.phase === "raise") this.switchTo("over-bowl");
     else if (this.phase === "over-bowl") {
@@ -323,12 +338,6 @@ export class ServingPanAction {
       if (this.returning) this.switchTo("return");
       else { this.dish = Math.floor(ordinal / 5); this.switchTo("over-bowl"); }
     } else if (this.phase === "return") this.switchTo("seat");
-    else if (this.phase === "seat" && here.origin.distanceTo(this.original.origin) < 0.007 &&
-      this.baseCorners.every(p => {
-        const actualY = p.clone().applyQuaternion(here.q).y + here.origin.y;
-        const seatedY = p.clone().applyQuaternion(this.original.q).y + this.original.origin.y;
-        return Math.abs(actualY - seatedY) < 0.002;
-      })) this.switchTo("clear");
   }
   physical(proposals: readonly StaffMotionProposal[]) {
     const actor = this.held && proposals.find(p => p.staff_id === this.worker);

@@ -64,11 +64,44 @@ function openLadleBowl(model:Object3D) {
   inside.castShadow=true;inside.receiveShadow=true;body.add(inside);
 }
 
+/** The pressed-steel cup has a solid bottom and a wall at each side of every
+ * dodecagonal layer. A single convex hull across its exterior would fill it. */
+function ladleSteel(exterior:SolidShape[],rim:Vector3):SolidShape[] {
+  const outer=exterior.find(s=>s.kind==="hull" && s.points.some(p=>p[2]<rim.y-0.0479));
+  if(!outer || outer.kind!=="hull")throw new Error("Missing catalog ladle bowl");
+  const bottom=Math.min(...outer.points.map(p=>p[2])),height=rim.y-bottom;
+  const endRadius=(z:number)=>Math.max(...outer.points.filter(p=>Math.abs(p[2]-z)<1e-6)
+    .map(p=>Math.hypot(p[0]-rim.x,p[1]+rim.z)));
+  const heel=endRadius(bottom),lip=endRadius(rim.y);
+  if(!(height>0 && lip>heel && heel>0))throw new Error("Invalid catalog ladle rings");
+  const outside=(y:number)=>heel+(lip-heel)*y/height;
+  const point=(r:number,y:number,i:number):Vec3=>{
+    const a=i*Math.PI/6;
+    return [rim.x+r*Math.sin(a),-rim.z-r*Math.cos(a),bottom+y];
+  };
+  const baseY=cupProfile[0][1];
+  const base:SolidShape={kind:"hull",points:Array.from({length:12},(_,i)=>
+    [point(heel,0,i),point(outside(baseY),baseY,i)]).flat()};
+  const steel=exterior.map(s=>s===outer?base:s);
+  for(let j=1;j<cupProfile.length;j++){
+    const low=cupProfile[j-1]!,high=cupProfile[j]!;
+    for(let i=0;i<12;i++){
+      const points:Vec3[]=[];
+      for(const [r,y] of [low,high])for(const sector of [i,i+1]){
+        points.push(point(r,y,sector),point(outside(y),y,sector));
+      }
+      steel.push({kind:"hull",points});
+    }
+  }
+  return steel;
+}
+
 /** The render mesh and collision solids share a local origin at the catalogued grasp socket. */
 export class MealUtensil {
   readonly mesh=new Group();
   private readonly sockets=new Map<Socket,Object3D>();
   private readonly bounds=new Box3();
+  private readonly exterior:SolidShape[];
   static async load(kind:MealUtensilKind, read?:(id:string)=>Promise<Object3D>){
     const id=catalog[kind].id;
     const model=read?await read(id):(await new GLTFLoader().loadAsync("/kitchen/meal/"+id+".glb")).scene;
@@ -86,7 +119,8 @@ export class MealUtensil {
     }
     this.bounds.setFromObject(this.mesh,true);
     if(this.bounds.isEmpty())throw new Error("Empty catalog utensil "+asset.id);
-    this.mesh.userData.contactShapes=shapesFromObject(this.mesh);
+    this.exterior=shapesFromObject(this.mesh);
+    this.mesh.userData.contactShapes=kind==="ladle"?ladleSteel(this.exterior,this.socket("pour_target").position):this.exterior;
     if(kind==="ladle")openLadleBowl(model);
   }
   private socket(name:Socket) {
@@ -105,9 +139,8 @@ export class MealUtensil {
   /** World offset from the pouring socket to the lowest actual metal at this orientation. */
   lowestPointFromRim(pose:RigidPose,out:Vector3){
     const rotation=asThreeRotation(pose),vertical=up.clone().applyQuaternion(rotation.clone().invert());
-    const shapes=this.mesh.userData.contactShapes as SolidShape[];
     let lowest=Infinity,count=0;
-    for(const s of shapes)if(s.kind==="hull")for(const [x,y,z] of s.points){
+    for(const s of this.exterior)if(s.kind==="hull")for(const [x,y,z] of s.points){
       const h=x*vertical.x+z*vertical.y-y*vertical.z;
       if(h<lowest-1e-8){lowest=h;out.set(x,z,-y);count=1;}
       else if(Math.abs(h-lowest)<1e-8){out.x+=x;out.y+=z;out.z-=y;count++;}

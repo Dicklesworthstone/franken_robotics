@@ -12,7 +12,7 @@ const { values, positionals } = parseArgs({
 assert(values.renderer === "webgpu" || values.renderer === "webgl2");
 const web = resolve(import.meta.dir, "../../web");
 const staged = await Bun.build({
-  entrypoints: ["staff_rig", "kitchen_staff", "fixture_materials"].map((name) =>
+  entrypoints: ["staff_rig", "kitchen_staff", "staff_hand_contacts", "spatial_contacts", "fixture_materials"].map((name) =>
     resolve(web, "src/kitchen", name + ".ts")
   ),
   target: "browser",
@@ -61,6 +61,8 @@ try {
   const evidence = await page.evaluate(async (route: string) => {
     const { KitchenStaffView } = await import("/staff_rig.js");
     const { parseStaffManifest, KitchenStaffCrew } = await import("/kitchen_staff.js");
+    const { handModel } = await import("/staff_hand_contacts.js");
+    const { solidGap } = await import("/spatial_contacts.js");
     const T = await import("three");
     const manifest = parseStaffManifest(await (await fetch("/kitchen/staff/staff_rig_manifest.json")).json());
     const started = performance.now();
@@ -121,6 +123,7 @@ try {
     const camera = new T.PerspectiveCamera(32, 1000 / 740, 0.05, 25);
     camera.position.set(3.85, 1.64, 0.70);
     camera.lookAt(0, 1.02, 0);
+    const proposals = crew.propose(1 / 30);
     const readings = frames.map((f) => {
       const root = view.object(f.staff_id), meshes = view.meshes(f.staff_id);
       const skeleton = meshes[0].skeleton, p = new T.Vector3();
@@ -136,10 +139,26 @@ try {
         lowestShoeM = Math.min(lowestShoeM, shoes.getVertexPosition(i, p).applyMatrix4(shoes.matrixWorld).y);
       }
       const body = meshes.find((m) => m.name.endsWith("-skin"));
+      const poses = proposals.find((m) => m.staff_id === f.staff_id).hands.from;
+      const hands = new Map(handModel(f.preset).bones.map((b) => [b.name, {kind:"hull",points:b.vertices}]));
+      let handJointErrorM = 0, handAngleErrorRad = 0, fingerSurfaceGapM = 0, testedSkinVertices = 0;
+      for (const name of hands.keys()) {
+        const joint = skeleton.bones.find((b) => b.name === name), {p:[x,y,z],q} = poses[name];
+        handJointErrorM = Math.max(handJointErrorM,joint.getWorldPosition(p).distanceTo(new T.Vector3(x,z,-y)));
+        handAngleErrorRad = Math.max(handAngleErrorRad,joint.getWorldQuaternion(new T.Quaternion())
+          .angleTo(new T.Quaternion(q[0],q[2],-q[1],q[3]).normalize()));
+      }
       let nearestFingerM = Infinity;
       const socket = f.sockets.pinch_grip_R, target = new T.Vector3(socket[0], socket[2], -socket[1]);
       const idx = body.geometry.getAttribute("skinIndex"), weight = body.geometry.getAttribute("skinWeight");
       for (let i = 0; i < idx.count; i++) {
+        const name = body.skeleton.bones[idx.getX(i)].name;
+        if (weight.getX(i) >= 0.98 && hands.has(name) && !name.startsWith("hand_")) {
+          body.getVertexPosition(i,p).applyMatrix4(body.matrixWorld);
+          fingerSurfaceGapM = Math.max(fingerSurfaceGapM,
+            solidGap(hands.get(name),poses[name],{kind:"sphere",c:[p.x,-p.z,p.y],r:0},null).gap);
+          testedSkinVertices++;
+        }
         if (
           !(weight.getX(i) > 0.5 && /^(thumb|index)_0[23]_R$/.test(body.skeleton.bones[idx.getX(i)].name))
         ) continue;
@@ -161,6 +180,7 @@ try {
         joints: skeleton.bones.length,
         palettes: new Set(meshes.map((m) => m.skeleton)).size,
         errorM,
+        handJointErrorM, handAngleErrorRad, fingerSurfaceGapM, testedSkinVertices, handSolids: hands.size,
         lowestShoeM,
         nearestFingerM,
         fingerCurlRad: before.get(f.staff_id).angleTo(root.getObjectByName("index_02_R").quaternion),
@@ -215,6 +235,9 @@ try {
     assert(r.tris > 40000 && r.joints === 61 && r.palettes === 1);
     assert(r.sourceSkinPixels >= 512 * 512 && r.material === "MeshPhysicalMaterial");
     assert(r.errorM < 1e-5, "Drawn wrist, grip and every other physical joint must agree");
+    assert.equal(r.handSolids,32);
+    assert(r.handJointErrorM < 1e-5 && r.handAngleErrorRad < 1e-5, "Each finger solid must follow its rendered joint");
+    assert(r.testedSkinVertices > 400 && r.fingerSurfaceGapM < 0.0015, "Each rigid fingertip vertex must stay inside the collision skin");
     assert(Math.abs(r.lowestShoeM) < 0.016, "The detailed shoe must land on the floor");
   }
   const prep = readings.find((r) => r.id === "prep");

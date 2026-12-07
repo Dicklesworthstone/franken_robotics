@@ -1,7 +1,8 @@
 import { Matrix4, Mesh, Object3D, Quaternion, Vector3 } from "three";
 import { KitchenCadFleet } from "./body_mesh";
 import type { FleetPacket } from "./lie_fleet";
-import type { StaffMotionProposal } from "./kitchen_staff";
+import type { StaffMotionProposal, StaffPreset } from "./kitchen_staff";
+import { handModel } from "./staff_hand_contacts";
 import type { FoodCutContact, PhysicalProp } from "./meal_props";
 import { ColdStockDoor } from "./cold_stock";
 import { fitBroccoliCombi } from "./meal_combi";
@@ -75,6 +76,7 @@ export class ServiceContacts {
   readonly world = new SpatialContactWorld({ skin_m: 0.0015, slideIterations: 0 });
   last: FrameResolution | null = null;
   private bodyIdentity = new Map<string, Object3D>();
+  private staffPresets = new Map<string, StaffPreset | undefined>();
   private placed = new Map<string, PlacedProp>();
   private nextGrips = new Map<string, LinkMotion>();
   /** Which hand solids may hold which handle solids, and how deep; an audit of every hand-prop overlap. */
@@ -368,12 +370,30 @@ export class ServiceContacts {
         this.bodyIdentity.delete(id);
       }
     }
+    for (const id of this.staffPresets.keys()) {
+      if (!staff.some((p) => p.staff_id === id)) {
+        this.world.removeAgent(id);
+        this.staffPresets.delete(id);
+      }
+    }
     for (const person of staff) {
-      if (!this.world.hasAgent(person.staff_id)) {
-        this.world.registerAgent(staffAgentDef(person.staff_id, person.volumes_from));
+      const preset = person.hands?.preset;
+      if (!this.world.hasAgent(person.staff_id) || this.staffPresets.get(person.staff_id) !== preset) {
+        const body = staffAgentDef(person.staff_id, person.volumes_from);
+        if (person.hands) {
+          const hands = handModel(person.hands.preset).bones;
+          body.links = body.links.filter((link) => link.id !== "hand_R" && link.id !== "hand_L");
+          for (const bone of hands) body.links.push({ id: bone.name, shapes: [{ kind: "hull", points: bone.vertices }] });
+        }
+        this.world.registerAgent(body);
+        this.staffPresets.set(person.staff_id, preset);
       }
       const { staff_id, from, to, volumes_from, volumes_to } = person;
-      proposals.push(staffProposal({ staff_id, from, to, volumes_from, volumes_to }));
+      const body = staffProposal({ staff_id, from, to, volumes_from, volumes_to });
+      if (person.hands) for (const [name, pose] of Object.entries(person.hands.to)) {
+        body.links[name] = { from: person.hands.from[name]!, to: pose };
+      }
+      proposals.push(body);
       const a = person.sockets_from.pinch_grip_R, b = person.sockets_to.pinch_grip_R;
       this.nextGrips.set(staff_id, {
         from: planarPose(a[0], a[1], from.yaw, a[2]),

@@ -16,6 +16,7 @@ import type { Stockpot } from "./meal_thermal";
 import { ladleLiquidSurface, type MealUtensil } from "./meal_utensils";
 import type { RigidPose } from "./spatial_contacts";
 import { StockpotLadle } from "./stockpot_ladle";
+import { KettleFinishAction, type RimHardware, StockpotFinish } from "./stockpot_finish";
 
 type Batch = { soupKettle: Stockpot };
 type ParkingStep = "take-stirrer" | "lift-stirrer" | "shift-stirrer" | "seat-stirrer" | "leave-stirrer";
@@ -50,12 +51,14 @@ type Step =
   | "over-pan"
   | "pour"
   | "right"
+  | "fold-from-pan"
   | "back-pan"
   | "back-range"
   | "unlevel"
   | "return"
   | "reseat"
   | "clear"
+  | "finish"
   | "done";
 const id = "deep-stockpot-ladle", up = new Vector3(0, 1, 0), xAxis = new Vector3(1, 0, 0);
 const hotC = (165 - 32) * 5 / 9, density = 1000, gravity = 9.80665;
@@ -76,7 +79,7 @@ const parking = (s: Step): s is ParkingStep => parkStages.includes(s as ParkingS
 const beforePickup = (s: Step) =>
   ["fold-after", "back", "rack-aisle", "rack-arrive", "rack-high"].includes(s);
 const held = (s: Step) =>
-  !beforePickup(s) && !["grasp", "clear", "done", "take-stirrer", "leave-stirrer"].includes(s);
+  !beforePickup(s) && !["grasp", "clear", "finish", "done", "take-stirrer", "leave-stirrer"].includes(s);
 const kettleSteps: readonly Step[] = [
   "turn",
   "alongside",
@@ -87,11 +90,19 @@ const kettleSteps: readonly Step[] = [
   "out",
   "turn-out",
 ];
-const atPan = (step: Step) => ["cross", "pan-apron", "over-pan", "pour", "right", "back-pan"].includes(step);
+const atPan = (step: Step) =>
+  ["cross", "pan-apron", "over-pan", "pour", "right", "fold-from-pan", "back-pan"].includes(step);
 const steel = new MeshStandardMaterial({ color: 0xb3b5ae, metalness: 0.70, roughness: 0.34 });
 const soupMat = new MeshStandardMaterial({ color: 0x994624, roughness: 0.27 });
 
 export interface SoupTransferReading {
+  kettleGripSamples: number;
+  peakKettleGripErrorM: number;
+  peakKettleTiltRad: number;
+  tippedKg: number;
+  tippedDepositedKg: number;
+  tippedSpilledKg: number;
+  tippedAirborneKg: number;
   phase: Step | "idle";
   scoopedKg: number;
   depositedKg: number;
@@ -192,7 +203,7 @@ function receivingPan(pan: Object3D) {
   return { lip, hx, hz, capacityKg };
 }
 
-type Parcel = { at: Vector3; velocity: Vector3; kg: number; mesh: Mesh };
+type Parcel = { at: Vector3; velocity: Vector3; kg: number; mesh: Mesh; tipped: boolean };
 
 /** One cook exchanges the burner stirring ladle for a deep, instrumented eight-ounce ladle.
  * Fluid crossings, probe readings and tool custody use the accepted solid poses. */
@@ -200,6 +211,11 @@ export class SoupPanTransfer {
   readonly root = new Group();
   readonly toolId = id;
   private readonly ladle: { tool: StockpotLadle; park: RigidPose };
+  private readonly finish: KettleFinishAction;
+  private needsFinish = false;
+  private tipped = 0;
+  private tippedReceived = 0;
+  private tippedLost = 0;
   private readonly secondSaddle: Object3D;
   private readonly parkingPose: RigidPose;
   private stirrerPose: RigidPose;
@@ -240,6 +256,7 @@ export class SoupPanTransfer {
     private readonly dock: MealDock,
   ) {
     this.opening = stockpotOpening(pot, "20qt");
+    this.finish = new KettleFinishAction(new StockpotFinish(pot), pan);
     this.aperture = receivingPan(pan);
     this.forward = new Vector3(Math.cos(dock.yaw), 0, -Math.sin(dock.yaw));
     this.along = new Vector3(Math.sin(dock.yaw), 0, Math.cos(dock.yaw));
@@ -274,6 +291,9 @@ export class SoupPanTransfer {
     this.root.name = "stockpot to hotel pan transfer";
   }
   reset() {
+    this.finish.reset();
+    this.needsFinish = false;
+    this.tipped = this.tippedReceived = this.tippedLost = 0;
     this.active = undefined;
     this.accepted = this.ladle.park;
     this.ladle.tool.applyPose(this.accepted);
@@ -316,6 +336,15 @@ export class SoupPanTransfer {
   }
   get controlsOriginal() {
     return Boolean(this.active);
+  }
+  get controlsKettle() {
+    return this.finish.kettle.assembly;
+  }
+  ownsPhysical(name: string) {
+    return this.finish.owns(name);
+  }
+  bindRimHardware(hardware: RimHardware) {
+    this.finish.kettle.bind(hardware);
   }
   private chooseScoop(remaining: number) {
     const depth = this.surface(remaining) - this.floor();
@@ -401,14 +430,17 @@ export class SoupPanTransfer {
       hand.y = step === "at-range" ? mouth.y - 0.045 : high - 0.04;
       return hand;
     }
-    if (["fold-pan", "cross", "pan-apron", "back-pan", "back-range"].includes(step)) {
+    if (["fold-pan", "cross", "pan-apron", "fold-from-pan", "back-pan", "back-range"].includes(step)) {
       const hand = this.stance(step).addScaledVector(this.forward, -0.28);
-      hand.y = mouth.y + (step === "pan-apron" ? 0.32 : 0.18);
+      hand.y = mouth.y + (step === "pan-apron" || step === "fold-from-pan" ? 0.32 : 0.18);
       return hand;
     }
     if (["grasp", "lift", "return", "reseat", "clear", "done"].includes(step)) {
       if (step === "lift" || step === "return") park.y += 0.28;
-      if (step === "clear" || step === "done") park.y += 0.115;
+      if (step === "clear" || step === "done") {
+        park.y += 0.15;
+        park.addScaledVector(this.forward, -0.18);
+      }
       return park;
     }
     const q = this.orientation(step), p = poseAt(new Vector3(), q);
@@ -456,7 +488,7 @@ export class SoupPanTransfer {
       at.addScaledVector(this.along, pan.sub(at).dot(this.along) + 0.23);
     }
     if (["fold-pan", "cross", "back-pan", "back-range"].includes(step)) {
-      at.addScaledVector(this.forward, -0.16);
+      at.addScaledVector(this.forward, -0.28);
     }
     if (
       [
@@ -487,10 +519,20 @@ export class SoupPanTransfer {
     }
     return at;
   }
-  plan(b: Batch, a: MealAssignment, preset?: StaffFrame["preset"]) {
+  plan(b: Batch, a: MealAssignment, preset?: StaffFrame["preset"]): {
+    key: string;
+    target: Vector3;
+    leftTarget?: Vector3;
+    stancePoint: Vector3;
+    gesture: "touch";
+    held: boolean;
+    toolId: string;
+    preserveGripDuringWalk?: boolean;
+  } | null {
     if (!this.ownership(b, a)) return null;
     const h = this.active!;
     if (preset) h.preset = preset;
+    if (h.step === "finish") return this.finish.plan(h.preset);
     const angular = h.step === "pour"
       ? this.tilt
       : h.step === "level" || h.step === "unlevel"
@@ -503,6 +545,16 @@ export class SoupPanTransfer {
       stancePoint: this.stance(h.step),
       gesture: "touch" as const,
       held: held(h.step),
+      preserveGripDuringWalk: [
+        "fold-pan",
+        "cross",
+        "pan-apron",
+        "back-pan",
+        "back-range",
+        "unlevel",
+        "return",
+        "reseat",
+      ].includes(h.step),
       toolId: parking(h.step) ? "stove-ladle-soup" : id,
     };
   }
@@ -514,6 +566,7 @@ export class SoupPanTransfer {
       holder: null,
     }];
     const h = this.active;
+    if (h) rows.push(...this.finish.physical(h.worker, proposals));
     if (h) {
       const holder = parking(h.step) && held(h.step) ? h.worker : null;
       const p = proposals.find((s) => s.staff_id === holder);
@@ -541,6 +594,7 @@ export class SoupPanTransfer {
     }];
   }
   accept(name: string, pose: RigidPose) {
+    if (this.finish.accept(name, pose)) return true;
     if (name === "stove-ladle-soup" && this.controlsOriginal) {
       this.stirrerPose = pose;
       this.donor.tool.applyPose(pose);
@@ -551,7 +605,10 @@ export class SoupPanTransfer {
     this.ladle.tool.applyPose(pose);
     return true;
   }
-  loadFor(owner: string) {
+  loadFor(owner: string): { kg: number; centre: Vector3; size_m?: [number, number, number] } | null {
+    if (this.active?.worker === owner && this.active.step === "finish") {
+      return this.finish.load(this.referenceKg - this.chargedKg + this.backKg);
+    }
     if (owner !== this.active?.worker || !held(this.active.step)) return null;
     if (parking(this.active.step)) {
       return { kg: 0.18, centre: this.donor.tool.mesh.localToWorld(new Vector3(0, 0, 0.1)) };
@@ -583,20 +640,21 @@ export class SoupPanTransfer {
     }
     return true;
   }
-  private release(kg: number, edge: Vector3, velocity: Vector3) {
+  private release(kg: number, edge: Vector3, velocity: Vector3, tipped = false) {
     const mesh = this.idleDrops.pop() ?? new Mesh(this.stream, soupMat);
-    mesh.name = "soup crossing from ladle";
+    mesh.name = tipped ? "soup crossing from tipped stockpot" : "soup crossing from ladle";
     mesh.userData.liquid = true;
     if (!mesh.parent) this.root.add(mesh);
     mesh.visible = true;
     mesh.position.copy(edge);
     const radius = Math.cbrt(3 * kg / (4 * Math.PI * density));
     mesh.scale.set(radius, radius, radius);
-    this.parcels.push({ at: edge.clone(), velocity, kg, mesh });
-    this.carried = Math.max(0, this.carried - kg);
+    this.parcels.push({ at: edge.clone(), velocity, kg, mesh, tipped });
+    if (!tipped) this.carried = Math.max(0, this.carried - kg);
   }
   private fall(dt: number) {
     const panLip = this.pan.localToWorld(this.aperture.lip.clone()), opening = this.opening;
+    const supportY = Math.min(opening.fixtureFloor, this.pan.getWorldPosition(new Vector3()).y);
     for (let i = this.parcels.length - 1; i >= 0; i--) {
       const p = this.parcels[i]!, old = p.at.clone();
       p.at.addScaledVector(p.velocity, dt);
@@ -608,7 +666,7 @@ export class SoupPanTransfer {
         old.y >= y && p.at.y < y ? old.clone().lerp(p.at, (old.y - y) / (old.y - p.at.y)) : undefined;
       const kettle = crossing(opening.mouth.y), pan = crossing(panLip.y);
       const local = pan ? this.pan.worldToLocal(pan) : undefined, a = this.aperture;
-      if (kettle && this.overKettle(kettle)) this.backKg += p.kg;
+      if (!p.tipped && kettle && this.overKettle(kettle)) this.backKg += p.kg;
       else if (
         local && this.pan.visible &&
         up.clone().applyQuaternion(this.pan.getWorldQuaternion(new Quaternion())).y > 0.98 &&
@@ -617,8 +675,14 @@ export class SoupPanTransfer {
         const inside = Math.min(p.kg, Math.max(0, a.capacityKg - this.dischargedKg));
         this.dischargedKg += inside;
         this.lostKg += p.kg - inside;
-      } else if (p.at.y < this.opening.fixtureFloor - 0.02) this.lostKg += p.kg;
-      else continue;
+        if (p.tipped) {
+          this.tippedReceived += inside;
+          this.tippedLost += p.kg - inside;
+        }
+      } else if (p.at.y < supportY) {
+        this.lostKg += p.kg;
+        if (p.tipped) this.tippedLost += p.kg;
+      } else continue;
       p.mesh.visible = false;
       this.idleDrops.push(p.mesh);
       this.parcels.splice(i, 1);
@@ -643,6 +707,20 @@ export class SoupPanTransfer {
     this.referenceKg = b.soupKettle.contentsKg + this.chargedKg - this.backKg;
     this.fall(stepS);
     if (h.step === "done") return this.snapshot();
+    if (h.step === "finish") {
+      const flow = this.finish.update(f, b.soupKettle.contentsKg, stepS, this.parcels.length);
+      if (flow.kg > 0) {
+        this.chargedKg += flow.kg;
+        this.tipped += flow.kg;
+        this.release(flow.kg, flow.edge, flow.velocity, true);
+      }
+      if (this.finish.complete) {
+        this.heelBottom = this.finish.heel.bottom;
+        this.heelLip = this.finish.heel.lip;
+        if (this.lostKg === 0) h.step = "done";
+      }
+      return this.snapshot();
+    }
     const hand = vec(f.sockets.pinch_grip_R), attached = hand.distanceTo(grip(this.accepted)) < 0.022;
     if (parking(h.step) || beforePickup(h.step)) {
       const near = hand.distanceTo(this.target(h.step, b.soupKettle.contentsKg)) < 0.018;
@@ -816,10 +894,15 @@ export class SoupPanTransfer {
         else this.tilt = Math.min(1.95, this.tilt + 0.12);
         break;
       case "right":
+        this.chooseScoop(source.contentsKg);
+        this.needsFinish = this.scoopPitch > 0 && Boolean(this.finish.kettle.bindings);
+        h.step = "fold-from-pan";
+        break;
+      case "fold-from-pan":
         h.step = "back-pan";
         break;
       case "back-pan":
-        h.step = "back-range";
+        h.step = this.needsFinish ? "return" : "back-range";
         break;
       case "back-range":
         h.step = "unlevel";
@@ -837,13 +920,20 @@ export class SoupPanTransfer {
         if (grip(this.accepted).distanceTo(grip(this.ladle.park)) < 0.006) h.step = "clear";
         break;
       case "clear":
-        if (hand.distanceTo(grip(this.accepted)) > 0.075 && this.dischargedKg > 0) h.step = "done";
+        if (hand.distanceTo(grip(this.accepted)) > 0.075 && this.dischargedKg > 0) {
+          h.step = this.needsFinish ? "finish" : "done";
+        }
         break;
     }
     return this.snapshot();
   }
   snapshot(): SoupTransferReading {
     return {
+      ...this.finish.motion,
+      tippedKg: this.tipped,
+      tippedDepositedKg: this.tippedReceived,
+      tippedSpilledKg: this.tippedLost,
+      tippedAirborneKg: this.parcels.reduce((s, p) => s + (p.tipped ? p.kg : 0), 0),
       phase: this.active?.step ?? "idle",
       strokes: this.strokes,
       scoopedKg: this.chargedKg,

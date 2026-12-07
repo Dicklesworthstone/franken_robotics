@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { Group, Scene, Vector3 } from "three";
+import { Group, Mesh, Scene, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import * as engine from "../static/kitchen/thermal/fs_kitchen_engine.js";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
@@ -12,6 +12,7 @@ import { MealProps } from "./kitchen/meal_props";
 import { KitchenMealService, mealStations, type MealWorker } from "./kitchen/meal_service";
 import { measureKitchenLab } from "./kitchen/meal_thermal";
 import { kitchenLocalPoseFromThreeMatrix, planarPose } from "./kitchen/spatial_contacts";
+import { StockpotFinish } from "./kitchen/stockpot_finish";
 
 const dir = new URL("../static/kitchen/", import.meta.url);
 const data = (p: string) => Bun.file(new URL(p, dir));
@@ -32,18 +33,45 @@ const kitchenScene: {
 } = await import(new URL("kitchen_scene.mjs", dir).href);
 const walk = new KitchenWalkMap(room.room_width_m, room.room_depth_m, room.static_aabbs, 0.30, 1.85);
 function thermalJ(b: KitchenMealService) {
-  return ([[b.soupKettle, 2.2], [b.soupLadle, 0.18], [b.soupHotel, 0.65]] as const).reduce(
-    (j, [pot, steel]) => {
-      return j + (steel * 500 + pot.foodKg * 3600 + pot.waterKg * 4184) * pot.temperatureC;
-    },
-    0,
-  );
+  return ([[b.soupKettle, 2.2], [b.soupLadle, 0.18], [b.soupInFlight, 0], [b.soupHotel, 0.65]] as const)
+    .reduce(
+      (j, [pot, steel]) => {
+        return j + (steel * 500 + pot.foodKg * 3600 + pot.waterKg * 4184) * pot.temperatureC;
+      },
+      0,
+    );
 }
 
-for (const [preset, slidePan] of [["p50", false], ["p95", false], ["p50", true]] as const) {
+test("the rolled kettle lip bounds the real heel as the two loop handles rotate", async () => {
+  const props = await MealProps.load(st, (id) => model("meal/" + id + ".glb"));
+  const batch = new KitchenMealService(st, lab, "human");
+  const mesh = props.physical(batch).find((p) => p.id === "stockpot-soup")!.mesh;
+  const kettle = new StockpotFinish(mesh), wet = 3.6876151600669553;
+  const normal = kettle.fluid(wet), floor = kettle.opening.fixtureFloor + .012;
+  const area = 10 * kettle.radius ** 2 * Math.sin(Math.PI / 10);
+  expect(normal.level - floor).toBeCloseTo(wet / (1000 * area), 6);
+  expect(normal.centre.y - floor).toBeCloseTo((normal.level - floor) / 2, 6);
+  const pin = kettle.opening.mouth.clone(), heights: number[] = [];
+  let capacity = Infinity;
+  for (const angle of [0, .2, .6, .9, 1.1, 1.3, 1.48, Math.PI / 2 - .012]) {
+    const pose = kettle.over(pin, angle), hands = kettle.hands(pose), fluid = kettle.fluid(wet, pose);
+    heights.push(hands.leftTarget.y - hands.target.y);
+    expect(fluid.capacityKg).toBeLessThanOrEqual(capacity + 1e-7);
+    capacity = fluid.capacityKg;
+    expect(fluid.edge.distanceTo(pin)).toBeLessThan(1e-7);
+  }
+  expect(heights.at(-1)!).toBeGreaterThan(.35);
+  expect(capacity).toBeGreaterThan(0);
+  expect(capacity).toBeLessThan(.060);
+});
+
+for (
+  const [preset, displaced] of [["p50", null], ["p95", null], ["p50", "ladle"], ["p50", "kettle"]] as const
+) {
+  const slidePan = displaced !== null;
   const title = slidePan
-    ? "moving the hotel after release spills the airborne soup and its heat"
-    : preset + " weighs and probes one accepted soup stroke in the furnished kitchen";
+    ? "moving the hotel after " + displaced + " release spills the airborne soup and its heat"
+    : preset + " probes, ladles, tips and reseats the 25-serving kettle in the furnished kitchen";
   test(title, async () => {
     const b = new KitchenMealService(st, lab, "human");
     const worker: MealWorker = {
@@ -64,12 +92,21 @@ for (const [preset, slidePan] of [["p50", false], ["p95", false], ["p50", true]]
     props.soupAdditions.stockEmpty();
     props.accept("produce", props.vegetablePour.parkedPose());
     props.update(b);
+    // This isolated hot opening bypasses the earlier cook who physically
+    // returned these cans to their carriers. Keep the loaded carrier solids at
+    // the two recorded raw-run transforms for the entire maneuver.
+    for (const ingredient of ["base", "beans", "dry-pasta"] as const) {
+      props.cargo.get(ingredient)!.visible = true;
+      expect(props.physical(b).some((p) => p.id === ingredient)).toBe(true);
+    }
     const opening = stockpotOpening(props.physical(b).find((p) => p.id === "stockpot-soup")!.mesh, "20qt");
     const transfer = props.soupTransfer,
       kitchen = await model("assets/commissary_catering_3200.glb"),
       sh = manifest.room_shell;
     const hotel = props.physical(b).find((p) => p.id === "soup-pan")!.mesh;
     const originalHotel = kitchenLocalPoseFromThreeMatrix(hotel.matrixWorld);
+    const kettle = props.physical(b).find((p) => p.id === "stockpot-soup")!.mesh;
+    const originalKettle = kitchenLocalPoseFromThreeMatrix(kettle.matrixWorld);
     const contacts = new ServiceContacts(
       kitchen,
       kitchenScene.createKitchenMovers(kitchen, manifest),
@@ -92,16 +129,37 @@ for (const [preset, slidePan] of [["p50", false], ["p95", false], ["p50", true]]
       airborne = false,
       blocked = 0,
       obstacleUp = false;
-    let slide = 0, moveReceiver = false;
+    let slide = 0, moveReceiver = false, firstStrokeKg = 0, maxCarriedKg = 0;
+    let kettleBlocked = 0, shelfUp = false;
     let previous = transfer.snapshot();
-    for (let tick = 0; tick < 7000; tick++) {
+    for (let tick = 0; tick < 26000; tick++) {
       if (moveReceiver) {
         // A 0.7 m/s slide along the supporting griddle begins after release.
         slide = Math.min(0.145, slide + 0.7 * dt);
         const [x, y, z] = originalHotel.p;
-        props.accept("soup-pan", { p: [x, y + slide, z], q: originalHotel.q });
+        props.accept("soup-pan", {
+          p: [x, y + (displaced === "kettle" ? -slide : slide), z],
+          q: originalHotel.q,
+        });
       }
       const plan = transfer.plan(b, a, preset)!;
+      if (!shelfUp && plan.key.startsWith("soup-kettle/lift-kettle/")) {
+        const top = new Vector3(0, -Infinity, 0), vertex = new Vector3();
+        kettle.traverseVisible((node) => {
+          if (node instanceof Mesh && !node.userData.liquid) {
+            const position = node.geometry.getAttribute("position");
+            for (let i = 0; i < position.count; i++) {
+              vertex.fromBufferAttribute(position, i).applyMatrix4(node.matrixWorld);
+              if (vertex.y > top.y) top.copy(vertex);
+            }
+          }
+        });
+        // A steel bracket 35 mm above the highest vertex on an attached rim fixture.
+        contacts.world.addFixture("soup-test-overhang", [{
+          shape: { kind: "box", c: [top.x, -top.z, top.y + .040], half: [.026, .026, .005] },
+        }]);
+        shelfUp = true;
+      }
       const key = plan.key + "/" + stage, aim = plan.target.clone(), seat = plan.stancePoint;
       let x = 0, y = 0;
       for (let r = 0.36; r < 1.05; r += 0.025) {
@@ -117,6 +175,11 @@ for (const [preset, slidePan] of [["p50", false], ["p95", false], ["p50", true]]
         }
       }
       if (key !== last) {
+        const loaded = plan.held ? transfer.loadFor(worker.id) : null;
+        if (loaded?.size_m && plan.leftTarget) {
+          maxCarriedKg = Math.max(maxCarriedKg, loaded.kg);
+          expect(loaded.centre.y).toBeGreaterThan(.85);
+        }
         crew.dispatch({
           staff_id: worker.id,
           preset,
@@ -125,10 +188,22 @@ for (const [preset, slidePan] of [["p50", false], ["p95", false], ["p50", true]]
           goal: { x, y, yaw: d.yaw },
           walk_facing_rad: d.yaw,
           activity: "prep",
-          carry_hand: plan.held ? "right" : "both",
+          carry_hand: plan.held && !plan.leftTarget ? "right" : "both",
+          preserve_work_grip: plan.preserveGripDuringWalk,
+          load: loaded?.size_m
+            ? {
+              id: plan.toolId,
+              mass_kg: loaded.kg,
+              size_m: loaded.size_m,
+              center_m: [loaded.centre.x, -loaded.centre.z, loaded.centre.y],
+            }
+            : undefined,
           free_hand: "tuck",
           gesture: plan.gesture,
           work_point: { x: aim.x, y: -aim.z, z: aim.y },
+          left_work_point: plan.leftTarget
+            ? { x: plan.leftTarget.x, y: -plan.leftTarget.z, z: plan.leftTarget.y }
+            : undefined,
         });
         same = 0;
         last = key;
@@ -153,7 +228,17 @@ for (const [preset, slidePan] of [["p50", false], ["p95", false], ["p50", true]]
       const realHand = new Vector3(hand[0], hand[2], -hand[1]);
       if (stage < 2 && realHand.distanceTo(aim) < 0.065) stage++;
       const r = transfer.observe(b, a, frame, dt)!;
+      if (
+        shelfUp && kettleBlocked < 5 && result.fraction < .001 &&
+        result.contacts.some((c) => c.a.agent === "stockpot-soup" && c.b.fixture === "soup-test-overhang")
+      ) {
+        expect(r.tippedKg).toBe(0);
+        expect(r.complete).toBe(false);
+        if (++kettleBlocked === 5) contacts.world.removeFixture("soup-test-overhang");
+      }
       expect(b.receiveSoupLadle(worker.id, r)).toBe(true);
+      if (r.phase === "right" && firstStrokeKg === 0) firstStrokeKg = r.scoopedKg;
+      expect(r.tippedKg).toBeCloseTo(r.tippedDepositedKg + r.tippedSpilledKg + r.tippedAirborneKg, 9);
       expect(r.scoopedKg).toBeCloseTo(
         r.returnedKg + r.spilledKg + r.depositedKg + r.carriedKg + r.airborneKg,
         9,
@@ -162,7 +247,10 @@ for (const [preset, slidePan] of [["p50", false], ["p95", false], ["p50", true]]
       expect(transfer.observe(b, a, frame, dt)).toEqual(r);
       submerged ||= r.tipImmersionM >= 0.012;
       airborne ||= r.airborneKg > 0;
-      if (slidePan && r.carriedKg < 1e-8 && r.airborneKg > 0.001) moveReceiver = true;
+      if (
+        displaced === "ladle" && r.carriedKg < 1e-8 && r.airborneKg > 0.001 ||
+        displaced === "kettle" && r.tippedAirborneKg > .001
+      ) moveReceiver = true;
       if (!obstacleUp && r.phase === "dip") {
         // Insert a removable steel guard across the clear stockpot mouth from above.
         const center = opening.mouth;
@@ -203,28 +291,64 @@ for (const [preset, slidePan] of [["p50", false], ["p95", false], ["p50", true]]
           }),
         );
       }
-      if (slidePan ? moveReceiver && !r.airborneKg : r.phase === "right" && r.strokes === 1) break;
+      if (
+        displaced === "kettle"
+          ? r.tippedSpilledKg > .001
+          : slidePan
+          ? moveReceiver && !r.airborneKg
+          : r.complete
+      ) break;
     }
     const r = transfer.snapshot();
     if (slidePan) {
       expect(slide).toBeGreaterThan(0.04);
       expect(r.spilledKg).toBeGreaterThan(0.001);
       expect(b.spilledSoupHeatJ).toBeGreaterThan(0);
+      expect(r.complete).toBe(false);
+      if (displaced === "ladle") {
+        expect(r.scoopedKg).toBeGreaterThan(.20);
+        expect(r.scoopedKg).toBeLessThan(.237);
+      } else {
+        expect(r.tippedSpilledKg).toBeGreaterThan(.001);
+        expect(r.tippedKg).toBeCloseTo(r.tippedAirborneKg + r.tippedDepositedKg + r.tippedSpilledKg, 9);
+      }
     } else {
-      expect(r.phase).toBe("right");
+      expect(r.complete).toBe(true);
+      expect(firstStrokeKg).toBeGreaterThan(.20);
+      expect(firstStrokeKg).toBeLessThan(.237);
+      expect(r.tippedDepositedKg).toBeGreaterThan(3.5);
+      expect(r.remainingKg).toBeGreaterThan(0);
+      expect(r.remainingKg).toBeLessThan(.060);
+      expect(r.heelBottomClearanceM!).toBeLessThan(.012);
+      expect(r.strokes).toBeGreaterThanOrEqual(7);
+      expect(r.kettleGripSamples).toBeGreaterThan(100);
+      expect(r.peakKettleGripErrorM).toBeLessThan(.022);
+      expect(r.peakKettleTiltRad).toBeGreaterThan(1.53);
+      expect(maxCarriedKg).toBeGreaterThan(6.85);
+      expect(kettleBlocked).toBe(5);
+      expect(transfer.controlsKettle).toBe(false);
+      const returned = kitchenLocalPoseFromThreeMatrix(kettle.matrixWorld);
+      expect(Math.hypot(...returned.p.map((v, i) => v - originalKettle.p[i]!))).toBeLessThan(.006);
+      expect(Math.abs(returned.q.reduce((s, v, i) => s + v * originalKettle.q[i]!, 0))).toBeGreaterThan(
+        .9999,
+      );
       expect(r.spilledKg).toBe(0);
     }
     expect(blocked).toBe(5);
     expect(submerged && airborne).toBe(true);
     expect(r.probeC!).toBeGreaterThanOrEqual((165 - 32) * 5 / 9);
     expect(r.probeC!).toBeLessThanOrEqual(sourceC);
-    expect(r.scoopedKg).toBeGreaterThan(0.200);
-    expect(r.scoopedKg).toBeLessThan(0.237);
-    expect(r.depositedKg + r.spilledKg).toBeCloseTo(r.scoopedKg, 9);
-    expect(r.returnedKg + r.airborneKg + r.carriedKg).toBeLessThan(1e-8);
+    expect(r.depositedKg + r.spilledKg + r.airborneKg + r.carriedKg + r.returnedKg).toBeCloseTo(
+      r.scoopedKg,
+      9,
+    );
+    if (displaced !== "kettle") expect(r.returnedKg + r.airborneKg + r.carriedKg).toBeLessThan(1e-8);
     const foodFraction = initialFood / (initialFood + initialWater);
-    expect(b.soupHotel.foodKg + b.soupKettle.foodKg + r.spilledKg * foodFraction).toBeCloseTo(initialFood, 9);
-    expect(b.soupHotel.waterKg + b.soupKettle.waterKg + r.spilledKg * (1 - foodFraction)).toBeCloseTo(
+    expect(b.soupHotel.foodKg + b.soupKettle.foodKg + b.soupInFlight.foodKg + r.spilledKg * foodFraction)
+      .toBeCloseTo(initialFood, 9);
+    expect(
+      b.soupHotel.waterKg + b.soupKettle.waterKg + b.soupInFlight.waterKg + r.spilledKg * (1 - foodFraction),
+    ).toBeCloseTo(
       initialWater,
       9,
     );

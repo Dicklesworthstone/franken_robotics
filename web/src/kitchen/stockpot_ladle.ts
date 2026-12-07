@@ -12,6 +12,7 @@ import {
   Vector3,
 } from "three";
 import type { MealUtensil } from "./meal_utensils";
+import { convexHull } from "./meal_traffic";
 import { type RigidPose, shapesFromObject } from "./spatial_contacts";
 
 const up = new Vector3(0, 1, 0);
@@ -36,6 +37,7 @@ export class StockpotLadle {
   readonly cup = new Object3D();
   readonly steelCentre = new Vector3();
   readonly park: RigidPose;
+  readonly supportMarginM: number;
   readonly bendRad = 1.36;
   private readonly points: Vector3[] = [];
 
@@ -127,8 +129,8 @@ export class StockpotLadle {
     this.cup.position.copy(source.mesh.getObjectByName("pour_target")!.position).applyMatrix4(weld);
     this.mesh.add(this.cup);
 
-    // The cup has a flat faceted base. It sits on a silicone-lined shoe; a fork
-    // takes the overturning moment from the inclined handle without covering its grip.
+    // The geometric centre of mass projects inside the flat twelve-sided foot.
+    // A level silicone shoe supports the empty utensil from below.
     this.rest.position.copy(support);
     const base = new Mesh(new BoxGeometry(0.15, 0.008, 0.17), steel);
     base.name = "griddle ladle footing";
@@ -145,15 +147,16 @@ export class StockpotLadle {
     const rim = support.clone().addScaledVector(up, 0.012 - lowest.y);
     const pinch = rim.clone().sub(this.cup.position.clone().applyQuaternion(q));
     this.park = asPose(pinch, q);
-    const mid = this.cup.position.clone().lerp(new Vector3(), 0.64).applyQuaternion(q).add(pinch).sub(
-      support,
-    );
-    const cross = new Vector3(Math.sin(yaw), 0, Math.cos(yaw)).multiplyScalar(0.015);
-    for (const side of [-1, 1]) {
-      const tip = mid.clone().addScaledVector(cross, side);
-      const foot = tip.clone();
-      foot.y = 0.008;
-      rod(this.rest, foot, tip, 0.003);
+    const seated = this.points.map((v) => v.clone().applyQuaternion(q).add(pinch));
+    const baseY = support.y + .012;
+    const hull = convexHull(seated.filter((v) => v.y < baseY + .0001).map((v) => [v.x, v.z]));
+    const centre = this.steelCentre.clone().applyQuaternion(q).add(pinch);
+    this.supportMarginM = Math.min(...hull.map(([x, z], i) => {
+      const next = hull[(i + 1) % hull.length]!, dx = next[0] - x, dz = next[1] - z;
+      return (dx * (centre.z - z) - dz * (centre.x - x)) / Math.hypot(dx, dz);
+    }));
+    if (hull.length < 3 || this.supportMarginM <= 0) {
+      throw new Error("The stockpot ladle overturns on its shoe");
     }
     this.applyPose(this.park);
   }

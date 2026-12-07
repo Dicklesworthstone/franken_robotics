@@ -11,6 +11,7 @@ export interface WorkGripSnapshot {
   readonly hand: number;
   readonly activeMask: number;
   readonly angles: readonly (readonly number[])[];
+  readonly waistPitch?: number;
 }
 type Side = "right" | "left";
 type Posed = { link: Link; node: Object3D; set: Quaternion };
@@ -180,6 +181,10 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
   if (kind === "g1" && !meshesReady(body)) return undefined;
   const nodes = new Map(posed.map(p => [p.link.name, p]));
   const dog = kind === "quad-arm";
+  // The Gen 2 rig has a separate pitch joint above the pelvis. Keep both feet
+  // planted during a low handoff; these conservative limits are scenario parameters.
+  const trunk = kind === "optimus" ? driving(nodes.get("waist.pitch")!, -0.40, 0.08, 0.55) : undefined;
+  let neutralPitch = 0;
   const sides: Side[] = dog ? ["right"] : ["right", "left"];
   const hands = sides.map(side => {
     const contact = dog ? dogGrip(nodes) : kind === "g1" ? g1Palm(nodes, side) : optimusPinch(nodes, side);
@@ -195,9 +200,14 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
   let hand = hands[0]!, activeMask = 0;
   const held = (i: number) => (activeMask & (1 << i)) !== 0;
   const redraw = () => {
+    if (trunk && activeMask) apply(trunk, trunk.angle);
     hands.forEach((h, i) => { if (held(i)) for (const d of h.all) apply(d, d.angle); });
   };
   const reset = () => {
+    if (trunk && activeMask) {
+      trunk.posed.node.quaternion.copy(trunk.gait);
+      trunk.angle = neutralPitch;
+    }
     hands.forEach((h, i) => {
       if (held(i)) for (const d of h.all) {
         d.posed.node.quaternion.copy(d.gait);
@@ -213,6 +223,12 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
   return {
     kind: (kind === "g1" ? "palm-support" : "pinch") as WorkToolKind,
     captureGait() {
+      if (trunk) {
+        trunk.gait.copy(trunk.posed.node.quaternion);
+        neutralPitch = motorAngle(trunk);
+        if (activeMask) apply(trunk, trunk.angle);
+        else trunk.angle = neutralPitch;
+      }
       for (const [i,h] of hands.entries()) for (const d of h.all) {
         d.gait.copy(d.posed.node.quaternion);
         if (held(i)) apply(d, d.angle);
@@ -223,7 +239,8 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
     active: () => activeMask !== 0,
     meets,
     save(): WorkGripSnapshot {
-      return { rig, hand: hands.indexOf(hand), activeMask, angles: hands.map(h => h.all.map(d => d.angle)) };
+      return { rig, hand: hands.indexOf(hand), activeMask, angles: hands.map(h => h.all.map(d => d.angle)),
+        waistPitch: trunk?.angle };
     },
     restore(prior: WorkGripSnapshot, fraction: number, proposed?: WorkGripSnapshot) {
       if (prior.rig !== rig || (proposed && proposed.rig !== rig) || !Number.isFinite(fraction) || fraction < 0 || fraction > 1) return false;
@@ -231,6 +248,10 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
       const endHand = proposed?.hand ?? hands.indexOf(hand);
       hand = hands[fraction === 0 || !endMask ? prior.hand : endHand]!;
       activeMask = fraction === 0 ? prior.activeMask : fraction === 1 ? endMask : endMask | prior.activeMask;
+      if (trunk && prior.waistPitch !== undefined) {
+        trunk.angle = MathUtils.lerp(prior.waistPitch, proposed?.waistPitch ?? trunk.angle, fraction);
+        apply(trunk, trunk.angle);
+      }
       for (const [i,h] of hands.entries()) for (const [j,d] of h.all.entries()) {
         d.angle = MathUtils.lerp(prior.angles[i]![j]!, proposed?.angles[i]![j] ?? d.angle, fraction);
         apply(d, d.angle);
@@ -241,14 +262,15 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
       return dog ? { angles: hand.arm.map(d => d.angle), opening: hand.contact.drives[0]!.angle * 2 / Math.PI } : undefined;
     },
     frame(out: Vector3, quat: Quaternion) { hand.contact.frame(out, quat); },
-    set(target: Vector3 | null, openingM: number, dt: number) {
+    set(target: Vector3 | null, openingM: number, dt: number, waistPitch = neutralPitch) {
       if (!target) { reset(); return false; }
-      if (![target.x, target.y, target.z, openingM, dt].every(Number.isFinite) || openingM < 0 || dt < 0) return false;
+      if (![target.x, target.y, target.z, openingM, dt, waistPitch].every(Number.isFinite) || openingM < 0 || dt < 0) return false;
       if (!activeMask && hands.length > 1) {
         hand = hands.reduce((a, b) => a.arm[0]!.posed.node.getWorldPosition(origin).distanceToSquared(target) <=
           b.arm[0]!.posed.node.getWorldPosition(origin).distanceToSquared(target) ? a : b);
       }
       if (hand.arm[0]!.posed.node.getWorldPosition(origin).distanceTo(target) > (dog ? 1.05 : kind === "g1" ? 0.57 : 0.75)) return false;
+      if (trunk) slew(trunk, MathUtils.clamp(waistPitch, trunk.low, trunk.high), Math.min(dt, 0.15));
       const width = hand.contact.shape(openingM);
       width.forEach((a,i) => apply(hand.contact.drives[i]!, a));
       let desired: number[] | undefined;

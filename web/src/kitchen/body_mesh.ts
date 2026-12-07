@@ -915,10 +915,10 @@ export class KitchenCadFleet {
   }
 
   /** Command a handle in world metres after sync. A true result measures at most 12 mm of position error. */
-  setWorkTarget(robotId: string, target: THREE.Vector3 | null, openingM = 0.024, dtSeconds = 1/60): boolean {
+  setWorkTarget(robotId: string, target: THREE.Vector3 | null, openingM = 0.024, dtSeconds = 1/60, waistPitch?: number): boolean {
     const vis = this.visuals.get(robotId);
     if (!vis?.workGrip || (!target && !vis.workGrip.active())) return false;
-    const reached = vis.workGrip.set(target, openingM, dtSeconds);
+    const reached = vis.workGrip.set(target, openingM, dtSeconds, waistPitch);
     vis.rigidInstances.update();
     return reached;
   }

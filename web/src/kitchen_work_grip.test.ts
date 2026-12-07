@@ -117,6 +117,30 @@ test("the arm dog approaches the target at finite speed and clears a target or r
   cad.sync([], id, null, false);
 });
 
+test("Optimus leans over the board on its waist motor with planted ankles and a reversible swept pose", () => {
+  const {id,cad,posed,position,rotation,sync,shoulderTarget} = fixture("optimus");
+  const target = shoulderTarget("right", 0.46, -0.24);
+  const ankles = ["left", "right"].map(side => posed(side + ".ankle.roll").node);
+  const feet = ankles.map(n => n.getWorldPosition(new Vector3()));
+  const before = cad.saveWorkGrip(id)!;
+  cad.setWorkTarget(id, target, 0.024, 1/30, -0.32);
+  const proposed = cad.saveWorkGrip(id)!;
+  expect(before.waistPitch! - proposed.waistPitch!).toBeCloseTo(0.55/30, 8);
+  expect(cad.restoreWorkGrip(id, before, 0.5, proposed)).toBe(true);
+  expect(cad.saveWorkGrip(id)!.waistPitch).toBeCloseTo((before.waistPitch! + proposed.waistPitch!)/2, 10);
+  for (let i=0;i<75;i++) {
+    sync();
+    cad.setWorkTarget(id,target,0.024,1/30,-0.32);
+  }
+  expect(cad.saveWorkGrip(id)!.waistPitch).toBeCloseTo(-0.32,7);
+  expect(cad.readToolFrame(id,position,rotation)).toBe(true);
+  expect(position.distanceTo(target)).toBeLessThanOrEqual(HANDLE_TOLERANCE_M);
+  for (const [i,node] of ankles.entries()) expect(node.getWorldPosition(new Vector3()).distanceTo(feet[i]!)).toBeLessThan(1e-9);
+  cad.setWorkTarget(id,null);
+  sync();
+  expect(cad.saveWorkGrip(id)!.waistPitch).toBeCloseTo(before.waistPitch!,9);
+});
+
 test("swept work restores the original grasp, accepts only the admitted joint fraction and redraws without drift", () => {
   for (const kind of ["quad-arm", "optimus"]) {
     const { id, cad, vis, sync, position, rotation, shoulderTarget } = fixture(kind);

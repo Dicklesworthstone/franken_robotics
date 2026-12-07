@@ -4,6 +4,7 @@ import {mkdir, writeFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 import {resolve, sep} from 'node:path';
 import {parseArgs} from 'node:util';
+import {kitchenPage} from '../../web/src/kitchen/page.ts';
 
 const {values} = parseArgs({options: {renderer: {type: 'string', default: 'webgl2'}, out: {type: 'string'}, 'bake-contacts': {type: 'boolean'}}});
 assert(['webgl2', 'webgpu'].includes(values.renderer), 'Choose webgl2 or webgpu');
@@ -13,7 +14,8 @@ const {chromium} = require('playwright-core');
 const contactPack = '/kitchen/fixtures/equipment_contacts.glb';
 const bundle = await Bun.build({
   entrypoints: ['meal_contacts', 'body_mesh', 'lie_fleet', 'meal_thermal', 'fixture_materials',
-    'badas_edge', 'appliances', 'meal_side', 'meal_side_props', 'meal_combi', 'meal_service'].map(
+    'badas_edge', 'appliances', 'meal_side', 'meal_side_props', 'meal_combi', 'meal_service',
+    'kitchen_staff', 'staff_rig', 'meal_props', 'meal_workcell'].map(
     name => resolve(web, 'src/kitchen', name + '.ts')),
   target: 'browser', format: 'esm', splitting: true, naming: {entry: '[name].[ext]'}, external: ['three', 'three/*'],
 });
@@ -30,6 +32,7 @@ const html = `<link rel="icon" href="data:,"><style>*{margin:0}#view{width:100vw
 const server = Bun.serve({hostname: '127.0.0.1', port: 0, async fetch(req) {
   const p = new URL(req.url).pathname;
   if (p === '/') return new Response(html, {headers: {'content-type': 'text/html'}});
+  if (p === '/service-page') return new Response(kitchenPage({appScript: '', share: {src: '', alt: ''}}), {headers: {'content-type': 'text/html'}});
   if (p === '/GLTFExporter.js') return new Response(Bun.file(require.resolve('three/examples/jsm/exporters/GLTFExporter.js')), {headers: {'content-type': 'text/javascript'}});
   if (modules.has(p)) return new Response(modules.get(p), {headers: {'content-type': 'text/javascript'}});
   const path = resolve(root, '.' + p), file = Bun.file(path);
@@ -51,7 +54,7 @@ try {
   await page.goto(server.url.href);
   const result = await page.evaluate(async ({route, bake, packUrl}) => {
     const T = await import('three');
-    const {loadKitchen} = await import('/kitchen/kitchen_scene.mjs');
+    const {loadKitchen, finishPbrMaterials} = await import('/kitchen/kitchen_scene.mjs');
     const {createKitchenRenderer} = await import('/kitchen/f3d_renderer.mjs');
     const {fixtureMaterialSetup} = await import('/fixture_materials.js');
     const {ServiceContacts} = await import('/meal_contacts.js');
@@ -64,8 +67,10 @@ try {
     const {equipmentHardware, installEquipmentContacts} = await import('/kitchen/equipment.mjs');
     const source = equipmentHardware(k.model, k.manifest);
     const facets = [...source.values()].reduce((n, mesh) => n + mesh.geometry.getAttribute('position').count / 3, 0);
-    check(source.size === 12 && facets === [...e.fixtures.values()].reduce((n, f) => n + f.contactTriangles, 0),
-      'The replay must receive every fitted door pull and burner control');
+    const tableParts = [...source.keys()].filter(key => key.endsWith('__table'));
+    check(tableParts.length === 9 && source.size - tableParts.length === 12 &&
+      facets === [...e.fixtures.values()].reduce((n, f) => n + f.contactTriangles, 0),
+      'The replay must receive every worktable, door pull and burner control');
     if (bake) {
       const {GLTFExporter} = await import('/GLTFExporter.js');
       const material = new T.MeshStandardMaterial();
@@ -96,7 +101,13 @@ try {
     for (const [id, item] of e.fixtures) {
       const frameError = item.built.group.matrixWorld.elements.reduce((n, x, i) =>
         Math.max(n, Math.abs(x - item.physical.matrixWorld.elements[i])), 0);
-      check(frameError < 1e-6 && item.moving.length === 1 && item.contactTriangles > 0, 'Incomplete fixture fit: ' + id);
+      check(frameError < 1e-6 && item.contactTriangles > 0, 'Incomplete fixture fit: ' + id);
+      if (item.family === 'worktable') {
+        check(item.moving.length === 0 && !item.physical.layers.isEnabled(0), 'Unexpected moving or duplicate table: ' + id);
+        fixtures.push({id, triangles: item.built.tris, hardwareFacets: item.contactTriangles, frameError});
+        continue;
+      }
+      check(item.moving.length === 1, 'Missing moving joint on ' + id);
       // The accepted GLB leaf stays in contact queries but only the linked detailed surface is drawn.
       const joint = item.moving[0];
       let legacy = 0, drawing = 0;
@@ -205,13 +216,14 @@ try {
     const {LemonBroccoliSide} = await import('/meal_side.js');
     const {broccoliCargoMesh, setBroccoliIceFraction} = await import('/meal_side_props.js');
     const {combiSeat} = await import('/meal_combi.js');
-    const {mealStations} = await import('/meal_service.js');
+    const {KitchenMealService, mealStations} = await import('/meal_service.js');
+    const stations = mealStations(k.manifest.fixtures);
     check(await initKitchenWasm(), 'The appliance test needs the native door exchange');
     const plant = new KitchenAppliances(lab, () => contacts.applianceDoors());
     const frozen = new LemonBroccoliSide(lab), kettles = {soupKettle: soup, pastaKettle: pasta};
     const pan = broccoliCargoMesh('broccoli-stock');
     k.scene.add(pan);
-    combiSeat(pan, mealStations(k.manifest.fixtures).combi, false);
+    combiSeat(pan, stations.combi, false);
     pan.updateWorldMatrix(true, true);
     const panOnRack = [{id: 'broccoli-stock', mesh: pan, holder: null}];
     const wisps = item => {
@@ -323,6 +335,59 @@ try {
       camera.lookAt(...target);
       await view.render();
     };
+    // Starting a shift resets the appliances. Capture the powered drawings first, then the actual staffed pass.
+    globalThis.measureWorktables = async () => {
+      const {MealProps} = await import('/meal_props.js'), {MealWorkcell} = await import('/meal_workcell.js');
+      const {parseStaffManifest} = await import('/kitchen_staff.js'), {KitchenStaffView} = await import('/staff_rig.js');
+      const rigs = parseStaffManifest(await (await fetch('/kitchen/staff/staff_rig_manifest.json')).json());
+      const pageText = await (await fetch('/service-page')).text();
+      const panel = new DOMParser().parseFromString(pageText, 'text/html').getElementById('meal-service');
+      panel.hidden = true;
+      document.body.append(panel);
+      const staff = await KitchenStaffView.load(rigs, ['p50', 'p95']);
+      const meal = await MealProps.load(stations);
+      const cell = new MealWorkcell({scene: k.scene, controller: ctrl, cadFleet: cad, contacts, manifest: k.manifest},
+        stations, rigs, lab, meal, staff);
+      cell.start('human', 'soup-and-broccoli', new KitchenMealService(stations, lab, 'human', 'soup-and-broccoli', 'pass'));
+      const noPrediction = {source:'idle', frame_seq:0, latency_ms:0, collision_risk:0, steering_rad:0, accel_mps2:0, speed_mps:0};
+      let live = ctrl.snapshot();
+      for (let tick = 0; tick < 90; tick++) {
+        cell.beforeStep(1 / 30, live);
+        live = ctrl.step(1 / 30, noPrediction);
+        cell.afterStep(live);
+      }
+      check(staff.group.children.length === 2 && meal.cargo.get('pasta-pan').visible, 'Serving crew and GN missing at the pass');
+      const baseline = (await new GLTFLoader().loadAsync('/kitchen/assets/commissary_catering_3200.glb')).scene;
+      finishPbrMaterials(baseline);
+      const tables = [...e.fixtures.values()].filter(item => item.family === 'worktable').map(item => {
+        const original = item.physical.clone(false);
+        original.geometry = baseline.getObjectByName(item.physical.name).geometry;
+        original.castShadow = true;
+        original.receiveShadow = true;
+        original.layers.set(0);
+        original.visible = false;
+        item.physical.parent.add(original);
+        return {original, drawing: item.built.group};
+      });
+      function tableMode(fitted) {
+        for (const t of tables) {t.original.visible = !fitted; t.drawing.visible = fitted;}
+        camera.position.set(6.94, 1.48, -12.76);
+        camera.lookAt(5.16, .79, -14.10);
+      }
+      tableMode(false);
+      const coarse = await pixels();
+      tableMode(true);
+      const formed = await pixels(), repeat = await pixels();
+      let worktablePixels = 0, movingPixels = 0;
+      for (let i = 0; i < coarse.length; i += 4) {
+        if (changed(coarse, formed, i)) worktablePixels++;
+        if (changed(formed, repeat, i)) movingPixels++;
+      }
+      check(worktablePixels > 500 && movingPixels === 0,
+        'Unexpected worktable camera difference: ' + JSON.stringify({worktablePixels, movingPixels}));
+      globalThis.showPassTable = async fitted => {tableMode(fitted); await view.render();};
+      return worktablePixels;
+    };
     return {route: view.route, fixtures, clearPortalRays, closedFasciaRays, travel, blocked, released: gate.angle, leafError, closerError,
       gasW: measured.gasW, panW: measured.panW, litPorts: ports.count, eyePixels: drawn,
       steamCondensationW: closed.combi.steamCondensationW, steamPixels};
@@ -332,7 +397,7 @@ try {
     await writeFile(resolve(root, '.' + contactPack), Buffer.from(result.data, 'base64'));
     console.log(JSON.stringify({parts: result.parts, facets: result.facets, file: contactPack}));
   } else {
-    assert.equal(result.fixtures.length, 10);
+    assert.equal(result.fixtures.length, 19);
     if (values.out) {
       const views = [
         ['range', [13.23, 1.50, -8.00], [14.50, 0.84, -8.36]],
@@ -344,6 +409,14 @@ try {
         await page.screenshot({path: resolve(values.out, name + '.png')});
       }
     }
+    result.worktablePixels = await page.evaluate(() => globalThis.measureWorktables());
+    if (values.out) {
+      for (const [name, fitted] of [['before', false], ['after', true]]) {
+        await page.evaluate(fitted => globalThis.showPassTable(fitted), fitted);
+        await page.screenshot({path: resolve(values.out, 'serving-table-' + name + '.png')});
+      }
+    }
+    assert.deepEqual(errors, []);
     console.log(JSON.stringify(result));
   }
 } finally {

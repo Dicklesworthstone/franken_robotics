@@ -1,9 +1,12 @@
 import { expect, test } from "bun:test";
-import { Box3, Group, Matrix4, Mesh, Quaternion, Vector3 } from "three";
+import { Box3, Group, Matrix4, Mesh, Quaternion, Raycaster, Vector3 } from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { initKitchenWasm } from "./kitchen/badas_edge";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
+import { ARCHETYPE_CATALOG, DRY_FLOOR_MU } from "./kitchen/frankensim_physics";
 import { CommissaryFleetController } from "./kitchen/lie_fleet";
-import { ServiceContacts, type MovingFixtures } from "./kitchen/meal_contacts";
+import { ServiceContacts, visibleSolids, type MovingFixtures } from "./kitchen/meal_contacts";
+import { kitchenLocalPoseFromThreeMatrix, SpatialContactWorld, vesselAgentDef } from "./kitchen/spatial_contacts";
 
 const glb = Bun.file(new URL("../static/kitchen/assets/commissary_catering_3200.glb", import.meta.url));
 const room = (await new GLTFLoader().parseAsync(await glb.arrayBuffer(), "")).scene;
@@ -25,7 +28,8 @@ test("the mechanics replay stops the elevated warmer door on the adjacent cabine
   expect(() => installEquipmentContacts(model, manifest, missing)).toThrow("Incomplete");
   expect(first.geometry).toBe(original);
   const targets = installEquipmentContacts(model, manifest, pack) as Map<string, Mesh>;
-  expect(targets.size).toBe(12);
+  expect([...targets.keys()].filter(key => !key.endsWith("__table"))).toHaveLength(12);
+  expect([...targets.keys()].filter(key => key.endsWith("__table"))).toHaveLength(9);
   const neighbor = targets.get("holding-cab-2__cabinet_door");
   expect(neighbor).toBeDefined();
   const { createKitchenMovers } = await import(new URL("kitchen_scene.mjs", assets).href);
@@ -68,6 +72,112 @@ test("a fitted fixture drawing transports every point about the accepted GLB hin
     const expected = physical.localToWorld(corner.clone().applyMatrix4(bind));
     expect(skin.localToWorld(corner.clone()).distanceTo(expected)).toBeLessThan(1e-8);
   }
+});
+
+test("the original GN rests on the surveyed steel, catches the marine lip and passes through clear space below the worktop", async () => {
+  const model = room.clone(true), assets = new URL("../static/kitchen/", import.meta.url);
+  const manifest = await Bun.file(new URL("assets/commissary_catering_3200.scene3d.v1.json", assets)).json();
+  const load = async (name: string) => (await new GLTFLoader().parseAsync(await Bun.file(new URL(name, assets)).arrayBuffer(), "")).scene;
+  const targets = installEquipmentContacts(model, manifest, await load("fixtures/equipment_contacts.glb")) as Map<string, Mesh>;
+  model.updateMatrixWorld(true);
+  const ray = new Raycaster();
+  ray.layers.set(31);
+  let marine = 0, bullnose = 0;
+  for (const f of manifest.fixtures) {
+    if (!f.archetype_id.startsWith("NSF-PREPTABLE-")) continue;
+    const target = targets.get(f.fixture_id + "__table")!, [width, depth] = f.local_extents_m;
+    const top = f.sockets.find((s: {socket_id: string}) => s.socket_id === "pan_seat_center").local_pos_m[2];
+    const sample = (depthFromFront: number) => {
+      ray.set(target.localToWorld(new Vector3(width / 2, top + .10, -depthFromFront)), new Vector3(0, -1, 0));
+      return ray.intersectObject(target, false)[0]!.point.y;
+    };
+    const bounds = new Box3().setFromObject(target, true);
+    expect(bounds.min.x).toBeCloseTo(f.world_aabb_m.min_m[0], 5);
+    expect(bounds.max.x).toBeCloseTo(f.world_aabb_m.max_m[0], 5);
+    expect(-bounds.max.z).toBeCloseTo(f.world_aabb_m.min_m[1], 5);
+    expect(-bounds.min.z).toBeCloseTo(f.world_aabb_m.max_m[1], 5);
+    expect(bounds.min.y).toBeCloseTo(0, 6);
+    expect(sample(depth / 2)).toBeCloseTo(top, 6);
+    if (f.archetype_id.endsWith("-96")) {
+      expect(sample(.006) - top).toBeGreaterThan(.011);
+      marine++;
+    } else {
+      expect(sample(.006)).toBeLessThan(top);
+      bullnose++;
+    }
+  }
+  expect([marine, bullnose]).toEqual([6, 3]);
+  const fixed = new Group(), table = targets.get("preptable-prep-4__table")!.clone();
+  fixed.add(table);
+  const world = new SpatialContactWorld();
+  world.addFixturesFromGltf(fixed);
+  const pan = await load("meal/NSF-HOTEL-PAN-HALF-4IN.glb"), group = new Group();
+  const bounds = new Box3().setFromObject(pan, true), center = bounds.getCenter(new Vector3());
+  pan.position.set(-center.x, -bounds.min.y, -center.z);
+  group.add(pan);
+  world.registerAgent(vesselAgentDef("pasta-pan", [0, 0, 0], visibleSolids(group)));
+  function pose(height: number, depth: number) {
+    group.position.copy(table.localToWorld(new Vector3(.55, height, -depth)));
+    group.updateMatrixWorld(true);
+    return kitchenLocalPoseFromThreeMatrix(group.matrixWorld);
+  }
+  const top = .914, tolerance = .002;
+  const support = world.restingSupport("pasta-pan", pose(top + .0015, .38), table.name, tolerance, .88);
+  expect(support?.b.fixture).toBe(table.name);
+  expect(support!.normal[2]).toBeCloseTo(1, 5);
+  expect(support!.gap_m).toBeCloseTo(.0015, 5);
+  expect(world.restingSupport("pasta-pan", pose(top + .015, .38), table.name, tolerance, .88)).toBeNull();
+  function acrossFront(height: number) {
+    const root = {from: pose(height, .38), to: pose(height, -.24)};
+    return world.resolve([{id: "pasta-pan", root, links: {}}]).agents.get("pasta-pan")!;
+  }
+  const caught = acrossFront(top + .0015), lifted = acrossFront(top + .018), under = acrossFront(.50);
+  expect(caught.fraction).toBeLessThan(.6);
+  expect(caught.contacts.some(c => c.b.fixture === table.name)).toBe(true);
+  expect(lifted.fraction).toBe(1);
+  expect(under.fraction).toBe(1);
+});
+
+test("the native Optimus chassis strikes the surveyed worktable face and loses tangential momentum to friction", async () => {
+  const assets = new URL("../static/kitchen/", import.meta.url);
+  const manifest = await Bun.file(new URL("assets/commissary_catering_3200.scene3d.v1.json", assets)).json();
+  const pack = await new GLTFLoader().parseAsync(await Bun.file(new URL("fixtures/equipment_contacts.glb", assets)).arrayBuffer(), "");
+  const model = room.clone(true);
+  const targets = installEquipmentContacts(model, manifest, pack.scene) as Map<string, Mesh>;
+  const bounds = new Box3().setFromObject(targets.get("preptable-prep-4__table")!, true);
+  const front = -bounds.max.z, rear = -bounds.min.z, spec = ARCHETYPE_CATALOG.optimus!;
+  const x = bounds.getCenter(new Vector3()).x, y = front - spec.hull_half_wid_m - .001;
+  const bindings = await initKitchenWasm();
+  if (!bindings) throw new Error("The kitchen's compiled contact solver is required");
+  const {WasmKitchenPhysics} = bindings;
+  function impact(coefficient: number) {
+    const native = new WasmKitchenPhysics();
+    try {
+      native.set_obstacles(Float64Array.of(1, bounds.min.x, front, bounds.max.x, rear, coefficient));
+      native.set_contact_heights(Float64Array.of(spec.height_m), Float64Array.of(bounds.min.y));
+      const body = Float64Array.of(1, x, y, 0, .8, .6, 0, spec.hull_half_len_m, spec.hull_half_wid_m,
+        spec.mass_kg, spec.inertia_zz_kgm2, spec.wheelbase_m, spec.track_width_m, spec.com_height_m,
+        x + 1, y + .5, 0, .8, .6, 0, 0);
+      const step = () => native.step_fleet(manifest.room_shell.width_m, manifest.room_shell.depth_m, 1 / 120, false, body);
+      const approach = step();
+      expect(approach[20]).toBe(0);
+      body.set(approach.subarray(0, 6), 1);
+      const contact = step();
+      expect(contact[20]).toBeGreaterThan(0);
+      expect(contact[21]).toBeGreaterThan(0);
+      expect(contact[22]).toBe(1);
+      expect(contact[24]).toBeCloseTo(front, 5);
+      expect(contact[4]).toBeLessThanOrEqual(0);
+      return {tangentialSpeed: contact[3]!, tangentialImpulse: contact[25]!};
+    } finally {
+      native.free?.();
+    }
+  }
+  // Hold the approach and body fixed, changing only the obstacle coefficient.
+  const dry = impact(DRY_FLOOR_MU), low = impact(.035);
+  expect(low.tangentialImpulse).toBeGreaterThan(0);
+  expect(dry.tangentialImpulse).toBeGreaterThan(10 * low.tangentialImpulse);
+  expect(dry.tangentialSpeed).toBeLessThan(low.tangentialSpeed - .30);
 });
 
 test("contact facets are fitted in the mechanical part's frame and invisible to the rendering camera", () => {

@@ -234,7 +234,7 @@ function ensureBoxUvs(mesh, scale = 1.6) {
   geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
 }
 
-function finishPbrMaterials(model) {
+export function finishPbrMaterials(model) {
   const stainless = makeStainlessTextures();
   const panel = makePanelTextures();
   const seen = new Set();

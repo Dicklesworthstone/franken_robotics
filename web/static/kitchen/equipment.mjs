@@ -9,6 +9,8 @@ const families = new Map([
   ['NSF-WALKIN-COOLER-14X16', 'cooler'],
   ['NSF-WALKIN-FREEZER-10X14', 'freezer'],
   ['NSF-HOLDING-CABINET', 'holding'],
+  ['NSF-PREPTABLE-48', 'worktable'],
+  ['NSF-PREPTABLE-96', 'worktable'],
 ]);
 
 // The donor's gas ports are instanced custom GLSL. Use the same port bases, directions and jet
@@ -124,6 +126,7 @@ export function equipmentHardware(model, manifest) {
     if (!family) continue;
     const fixture = model.getObjectByName(spec.gltf_node);
     if (!fixture) throw new Error('Missing fixture for ' + spec.fixture_id);
+    if (family === 'worktable') add(spec.fixture_id + '__table', fixture);
     for (const joint of spec.joints.filter(j => j.joint_id.includes('door'))) {
       const leaf = fixture.getObjectByName(joint.node_name);
       const handles = [];
@@ -186,6 +189,19 @@ function bindDoorCloser(built) {
     if (length > 0) body.quaternion.setFromUnitVectors(axis, direction.multiplyScalar(1 / length));
     rod.position.x = reach - length;
   };
+}
+
+function fitWorktable(built, w, d) {
+  // The donor sweeps 16-gauge sheet about its perimeter centreline. The room survey
+  // measures the finished outside faces. Preserve the upright seat and the lip's rise.
+  const drawing = built.group, bounds = new THREE.Box3().setFromObject(drawing, true);
+  const scaleX = w / (bounds.max.x - bounds.min.x), scaleZ = d / (bounds.max.z - bounds.min.z);
+  drawing.scale.set(scaleX, 1, scaleZ);
+  drawing.position.set(-bounds.min.x * scaleX, 0, -bounds.max.z * scaleZ);
+  const fixture = new THREE.Group();
+  fixture.name = built.id;
+  fixture.add(drawing);
+  built.group = fixture;
 }
 
 // Subtract a rectangular service opening from a fixed skin. A broad panel can cross the entire
@@ -354,6 +370,7 @@ function instrumentScreen(built, family) {
 /** Install the same dimensioned workshop models and moving parts used by FrankenSim's cooking chapters. */
 export function createEquipmentTwin(scene, physicalModel, manifest, doors) {
   const layer = new THREE.Group(), fixtures = new Map(), originalMeshes = new Set();
+  const worktables = new Map();
   layer.name = 'FrankenSim kitchen-web equipment';
   scene.add(layer);
   physicalModel.updateWorldMatrix(true, true);
@@ -371,7 +388,11 @@ export function createEquipmentTwin(scene, physicalModel, manifest, doors) {
     }
     // This upstream variant leaves the working pan slides empty for the real broccoli load.
     const archetype = family === 'holding' ? 'NSF-HOLDING-CABINET-EMPTY' : spec.archetype_id;
-    const built = buildFixture(archetype, dimensions, 2);
+    // The fixed tables repeat at surveyed positions. Share the donor's drawing and collision buffers.
+    const tableKey = family === 'worktable' ? [archetype, w, d, h].join('/') : null;
+    const table = tableKey && worktables.get(tableKey);
+    const built = table ? {...table.built, group: table.built.group.clone()} : buildFixture(archetype, dimensions, 2);
+    if (tableKey && !table) fitWorktable(built, w, d);
     physical.traverse(node => { if (node.isMesh) originalMeshes.add(node); });
     // The manifest glTF and the workshop express the same fixture frame (+Y up, +Z out).
     layer.add(built.group);
@@ -379,7 +400,7 @@ export function createEquipmentTwin(scene, physicalModel, manifest, doors) {
     new THREE.Matrix4().copy(layer.matrixWorld).invert().multiply(physical.matrixWorld)
       .decompose(built.group.position, built.group.quaternion, built.group.scale);
     const setJets = family === 'range' ? gasJets(built) : null;
-    const display = family === 'range' ? null : instrumentScreen(built, family);
+    const display = family === 'range' || family === 'worktable' ? null : instrumentScreen(built, family);
     const emitters = [];
     const glowing = new Set(built.hooks.glows);
     built.group.traverse(node => {
@@ -398,6 +419,18 @@ export function createEquipmentTwin(scene, physicalModel, manifest, doors) {
       moving.push({physical: mechanical, drawing, follow: followPhysicalJoint(mechanical, drawing)});
     }
     let contactTriangles = 0;
+    if (tableKey) {
+      if (table) {
+        physical.geometry = table.geometry;
+        contactTriangles = table.contactTriangles;
+      } else {
+        // The GLB has one owner for the entire table. Use the actual rolled lip, top sheet,
+        // leg gussets, feet and undershelf. Empty space between them stays traversable.
+        contactTriangles = fitContactHardware(physical, [built.group], null);
+        if (!contactTriangles) throw new Error('No worktable solids on ' + spec.fixture_id);
+        worktables.set(tableKey, {built, geometry: physical.geometry, contactTriangles});
+      }
+    }
     for (const joint of moving) contactTriangles += doorPull(joint, spec, family);
     if (family === 'range') {
       const knobs = [...built.joints].filter(([name]) => /^knob_\d+$/.test(name)).map(([, knob]) => knob);
@@ -434,6 +467,7 @@ export function createEquipmentTwin(scene, physicalModel, manifest, doors) {
     time += step;
     for (const [id, item] of fixtures) {
       const {family, built, active} = item;
+      if (family === 'worktable') continue;
       const reading = thermal?.[family];
       const state = reading?.fixture === id ? reading : undefined;
       item.display?.(state);

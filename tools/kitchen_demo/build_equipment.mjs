@@ -33,7 +33,7 @@ function source(path) {
 }
 const result = await esbuild.build({
   stdin: {
-    contents: "import './hotline'; import './ovens'; import './cold'; export {buildFixture} from './index';",
+    contents: "import './hotline'; import './ovens'; import './cold'; import './support'; export {buildFixture} from './index';",
     sourcefile: 'commissary-equipment.ts',
   },
   banner: {js: `// Generated from FrankenSim kitchen-web models tree ${tree} by tools/kitchen_demo/build_equipment.mjs\n/*\n${license.trim()}\n*/`},

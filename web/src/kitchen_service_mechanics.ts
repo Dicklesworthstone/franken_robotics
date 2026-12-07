@@ -119,6 +119,7 @@ const trips = (["pasta", "soup"] as const)
     travelM: 0,
     maxTiltRad: 0,
     loadedKg: 0,
+    riseAtRangeM: 0,
     support: undefined as { node?: string; normalZ: number; gapM: number } | undefined,
   }));
 const deliveredAt = "fx_" + stations.pass.fixture.replaceAll("-", "_");
@@ -137,6 +138,9 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
       const [x, y, z] = pose.p;
       carriedPosition.set(x, y, z);
       trip.first ??= carriedPosition.clone();
+      if (Math.hypot(x - trip.first.x, y - trip.first.y) < 0.09) {
+        trip.riseAtRangeM = Math.max(trip.riseAtRangeM, z - trip.first.z);
+      }
       trip.carrier = actor.id;
       trip.heldTicks++;
       trip.travelM = Math.max(trip.travelM, trip.first.distanceTo(carriedPosition));
@@ -276,6 +280,10 @@ if (values.job) assert(witnessed, "No witnessed completion of " + values.job);
 for (const trip of trips) {
   assert(final.history.some(job => job.id === trip.food + "-pass" && job.worker === trip.carrier));
   assert(trip.heldTicks > 30 && trip.travelM > 8, trip.pan + " must cross the room in its carrier's grip");
+  if (values.mode === "hybrid" && values.job === "pasta-pass") {
+    assert.equal(packet.robots.find(r => r.id === trip.carrier)?.archetype_id, "optimus");
+    assert(trip.riseAtRangeM > 0.04, "The robot must lift the pasta above the range before drawing it into the aisle");
+  }
   assert(trip.loadedKg > 0 && trip.maxTiltRad < 8 * Math.PI / 180, trip.pan + " must travel loaded and upright");
   assert(trip.support && trip.support.normalZ > 0.88 && Math.abs(trip.support.gapM) <= 0.002,
     trip.pan + " must be released onto the assigned steel worktop");

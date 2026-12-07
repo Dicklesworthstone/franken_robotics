@@ -71,6 +71,7 @@ interface Withdrawal {
   source: keyof MealStations;
   stance: FloorPoint;
   yaw: number;
+  liftAttitude?: Quaternion;
   steps: Vector3[];
   index: number;
   exit?: FloorPoint;
@@ -602,6 +603,12 @@ export class MealWorkcell {
         cleared: false,
       };
       this.withdrawals.set(id, motion);
+      if (worker.archetype === "optimus" && cargo === "pasta-pan") {
+        // The accepted handle sits beside the bean carrier. Rotating during
+        // the first lift swings the far rim sideways into its neighbour.
+        const attitude = new Quaternion();
+        if (this.options.cadFleet.readToolFrame(id, this.at, attitude)) motion.liftAttitude = attitude;
+      }
     }
     const goal = motion.steps[motion.index];
     if (goal && this.palm(id, this.at) && this.at.distanceTo(goal) < 0.025) {
@@ -1638,7 +1645,9 @@ export class MealWorkcell {
         this.options.controller.isTaskDocked(r.id);
       const pitch = lowBoard || lowCaddy || dressSink ? -.32 : lemonDock ? -.22 : undefined;
       const precision = precisionTray ? (a.phase === "deliver" ? "carry" : "approach") : undefined;
-      cad.setWorkTarget(r.id, requested, opening, this.stepSeconds, pitch, precision && { precision });
+      const liftAttitude = withdraw && !withdraw.cleared ? withdraw.liftAttitude : undefined;
+      cad.setWorkTarget(r.id, requested, opening, this.stepSeconds, pitch,
+        liftAttitude ? { attitude: liftAttitude } : precision && { precision });
     }
   }
   private toolPlan(batch: KitchenMealService, assignment: MealAssignment, preset?: StaffFrame["preset"]) {

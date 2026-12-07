@@ -120,6 +120,8 @@ const trips = (["pasta", "soup"] as const)
     maxTiltRad: 0,
     loadedKg: 0,
     riseAtRangeM: 0,
+    retreatBeforeStepM: 0,
+    pickupChassis: undefined as Vector3 | undefined,
     gripToPan: undefined as Quaternion | undefined,
     maxGripFrameErrorRad: 0,
     support: undefined as { node?: string; normalZ: number; gapM: number } | undefined,
@@ -149,7 +151,16 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
       trip.travelM = Math.max(trip.travelM, trip.first.distanceTo(carriedPosition));
       const vertical = 1 - 2 * (pose.q[0] ** 2 + pose.q[1] ** 2);
       trip.maxTiltRad = Math.max(trip.maxTiltRad, Math.acos(Math.min(1, Math.max(-1, vertical))));
-      if (trip.pan === "pasta-pan" && packet.robots.some(r => r.id === actor.id && r.archetype_id === "optimus")) {
+      const robot = trip.pan === "pasta-pan" ? packet.robots.find(r => r.id === actor.id) : undefined;
+      if (robot?.archetype_id === "optimus") {
+        const chassis = robot.pose_blender_m;
+        trip.pickupChassis ??= new Vector3(chassis.x, chassis.y, 0);
+        if (Math.hypot(chassis.x - trip.pickupChassis.x, chassis.y - trip.pickupChassis.y) < 0.015 &&
+          z - trip.first.z > 0.035) {
+          const yaw = stations.pasta.yaw;
+          const retreat = (trip.first.x - x) * Math.cos(yaw) + (trip.first.y - y) * Math.sin(yaw);
+          trip.retreatBeforeStepM = Math.max(trip.retreatBeforeStepM, retreat);
+        }
         assert(cadFleet.readToolFrame(actor.id, wristPosition, wristRotation));
         const [qx, qy, qz, qw] = pose.q;
         gripToPan.set(qx, qz, -qy, qw).premultiply(wristRotation.invert());
@@ -275,7 +286,7 @@ console.log(
     carrotCuts: final.carrotCuts,
     vegetableTransfer: final.vegetableTransfer,
     trayReleaseM,
-    hotPanTrips: trips.map(({ first: _first, gripToPan: _gripToPan, ...trip }) => trip),
+    hotPanTrips: trips.map(({ first: _first, gripToPan: _gripToPan, pickupChassis: _pickupChassis, ...trip }) => trip),
     pastaTransfer: final.pastaTransfer,
     pastaDrain: final.pastaDrain,
     soupTransfer: final.soupTransfer,
@@ -293,6 +304,7 @@ for (const trip of trips) {
   if (values.mode === "hybrid" && values.job === "pasta-pass") {
     assert.equal(packet.robots.find(r => r.id === trip.carrier)?.archetype_id, "optimus");
     assert(trip.riseAtRangeM > 0.04, "The robot must lift the pasta above the range before drawing it into the aisle");
+    assert(trip.retreatBeforeStepM > 0.16, "The lifted hotel must clear the range before the chassis backs away");
     assert(trip.gripToPan && trip.maxGripFrameErrorRad < 0.035, "The full pan orientation must follow the accepted wrist");
   }
   assert(trip.loadedKg > 0 && trip.maxTiltRad < 8 * Math.PI / 180, trip.pan + " must travel loaded and upright");

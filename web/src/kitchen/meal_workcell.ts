@@ -604,9 +604,10 @@ export class MealWorkcell {
         source: lot.at,
         stance: [...worker.position],
         yaw,
-        // At the sink the shallow carrier already clears the steel after the level 72 mm lift.
-        // Hold that height through departure so the fingers stay opposite the bar.
-        steps: cargo === "produce" && lot.at === "sink" && this.options.cadFleet.visuals.get(id)?.archetypeId === "optimus"
+        // Once the Optimus wrist has lifted the supported pan and drawn it into
+        // the aisle, maintain that pinch height through the first backward step.
+        steps: this.options.cadFleet.visuals.get(id)?.archetypeId === "optimus" &&
+            (cargo === "produce" && lot.at === "sink" || cargo === "pasta-pan" && lot.at === "pasta")
           ? [lift, clear] : [lift, clear, carry],
         index: 0,
         cleared: false,

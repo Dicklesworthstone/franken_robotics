@@ -1472,6 +1472,8 @@ async function renderFrame(now: number) {
     if (!fpvReadPending && sampleDue && cadFleet?.visuals.has(focal)) {
       nextFpv = now + FPV_INTERVAL_MS;
       await captureOnboard(focal);
+      // The weighted clock cannot advance until this exact sensor sample is published.
+      if (workerMode) await fpvReadPending;
     }
     if (now >= nextHud) {
       nextHud = now + 90;

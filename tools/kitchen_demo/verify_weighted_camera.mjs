@@ -68,6 +68,7 @@ try {
     const s = window.__KITCHEN_DEMO__.getStats();
     return s.lastAppliedPrediction?.robot_id === id && s.lastAppliedPrediction.source === 'badas3-mps';
   }, robot, { timeout: 150000 });
+  const firstResultWall = performance.now();
 
   const result = await page.evaluate(() => {
     const k = window.__KITCHEN_DEMO__;
@@ -112,6 +113,7 @@ try {
     'The selected trajectory heading must reach the Lie reference offset');
   await page.waitForFunction(() => window.__KITCHEN_DEMO__.getStats().lastAppliedPrediction?.frame_seq === 32,
     undefined, { timeout: 150000 });
+  const wallBetweenWindowsS = (performance.now() - firstResultWall) / 1000;
   const second = await page.evaluate(() => {
     const p = window.__KITCHEN_DEMO__.getLatestWm();
     return { source: p.model_source, frameSeq: p.frame_seq, captureTimeS: p.capture_time_s,
@@ -123,6 +125,8 @@ try {
   assert(Math.abs(second.acceleration - (second.speed - result.speed) / duration) < 1e-6);
   assert(second.latentDelta > 0, 'Moving eye-camera windows must exhibit a measured change in pooled features');
   if (values.screenshot) {
+    const guides = page.locator('#guides');
+    if (await guides.getAttribute('aria-pressed') === 'true') await guides.click();
     await page.locator('#inspect').click();
     await page.waitForFunction(() => {
       const s = window.__KITCHEN_DEMO__.getStats();
@@ -154,7 +158,7 @@ try {
     const replay = fileURLToPath(new URL('./verify_control_response.ts', import.meta.url));
     controlReplay = JSON.parse(execFileSync('bun', [replay], { input: JSON.stringify(input), encoding: 'utf8', timeout: 30000 }));
   }
-  console.log(JSON.stringify({ ...result, second, controlReplay, observedCameraLevels: boundary.levels, resetGeneration: reset.cameraGeneration }));
+  console.log(JSON.stringify({ ...result, second, wallBetweenWindowsS, controlReplay, observedCameraLevels: boundary.levels, resetGeneration: reset.cameraGeneration }));
 } finally {
   await browser.close();
 }

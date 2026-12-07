@@ -1,0 +1,106 @@
+import { expect, test } from "bun:test";
+import { Mesh, Quaternion, Vector3 } from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { MealProps } from "./kitchen/meal_props";
+import { KitchenMealService, mealStations } from "./kitchen/meal_service";
+import { measureKitchenLab } from "./kitchen/meal_thermal";
+import { ServingPan } from "./kitchen/serving_pan";
+import * as wasm from "../static/kitchen/thermal/fs_kitchen_engine.js";
+
+const assets = new URL("../static/kitchen/", import.meta.url);
+const file = (p: string) => Bun.file(new URL(p, assets));
+const stations = mealStations((await file("assets/commissary_catering_3200.scene3d.v1.json").json()).fixtures);
+wasm.initSync({ module: await file("thermal/fs_kitchen_engine_bg.wasm").arrayBuffer() });
+const lab = measureKitchenLab(wasm);
+const load = () => MealProps.load(stations, async id => (await new GLTFLoader().parseAsync(
+  await file("meal/" + id + ".glb").arrayBuffer(), "")).scene);
+
+test("the visible broth has a horizontal, mass-dependent surface inside a tipped hotel", async () => {
+  const p = await load(), pan = p.cargo.get("soup-pan")!, flow = new ServingPan(pan);
+  pan.quaternion.setFromAxisAngle(new Vector3(1, 0, -1).normalize(), 1.22);
+  pan.updateMatrixWorld(true);
+  const height = (kg: number) => {
+    expect(flow.paint(kg)).toBe(true);
+    const surface = pan.getObjectByName("free surface in the tipped soup hotel") as Mesh;
+    const xyz = surface.geometry.getAttribute("position"), count = surface.geometry.drawRange.count;
+    expect(count).toBeGreaterThanOrEqual(9);
+    const y = Array.from({ length: count }, (_, i) => surface.localToWorld(new Vector3().fromBufferAttribute(xyz, i)).y);
+    expect(Math.max(...y) - Math.min(...y)).toBeLessThan(4e-8);
+    return y[0]!;
+  };
+  expect(height(0.7)).toBeGreaterThan(height(0.3));
+  expect(flow.paint(0)).toBe(false);
+  expect(pan.getObjectByName("free surface in the tipped soup hotel")!.visible).toBe(false);
+  pan.quaternion.identity(); pan.updateMatrixWorld(true);
+  expect(flow.paint(0.7)).toBe(false);
+});
+
+for (const aim of ["assigned", "neighbor", "counter", "cold"] as const) {
+  test({
+    assigned: "a GN tipped over the family bowl loses exactly the airborne and received soup and their sensible heat",
+    neighbor: "a GN over the neighbouring family bowl fills that real bowl and earns zero assigned shares",
+    counter: "a tipped GN held over bare counter spills the actual heel and credits zero guests",
+    cold: "a cold GN still drains by gravity into its family bowl without earning a hot serving",
+  }[aim], async () => {
+    const p = await load(), b = new KitchenMealService(stations, lab, "human", "minestrone", "pass");
+    b.assignments.set("line", { worker: "line", id: "serve", phase: "collect", station: "pass", progress: 0 });
+    // Isolate the final shallow heel in the original catalog vessel.
+    b.soup.transferMixedKg(null, b.soup.contentsKg - 0.70);
+    if (aim === "cold") b.soup.temperatureC = 42;
+    b.lots["soup-pan"].kg = b.soup.contentsKg;
+    p.update(b);
+    const stock = b.soup.contentsKg, initialFood = b.soup.foodKg, initialWater = b.soup.waterKg;
+    const pan = p.cargo.get("soup-pan")!, flow = new ServingPan(pan);
+    expect(flow.discharge(stock, 1 / 30)).toEqual([]);
+    expect(flow.retainedAt(pan.getWorldQuaternion(new Quaternion()))).toBeCloseTo(flow.mouth.capacityKg, 9);
+    pan.quaternion.copy(new Quaternion().setFromAxisAngle(new Vector3(1, 0, -1).normalize(), 1.25));
+    pan.updateMatrixWorld(true);
+    const jets = flow.discharge(stock, 1 / 30);
+    expect(jets.length).toBeGreaterThan(0);
+    const jetKg = jets.reduce((sum, j) => sum + j.kg, 0);
+    const at = jets.reduce((sum, j) => sum.addScaledVector(j.at, j.kg), new Vector3()).divideScalar(jetKg);
+    const bowl = p.physical(b).find(o => o.id === "service-bowl-1")!.mesh;
+    const mouth = bowl.localToWorld(new Vector3(0, 0.12, 0));
+    const neighbor = p.physical(b).find(o => o.id === "service-bowl-2")!.mesh.localToWorld(new Vector3(0, 0.12, 0));
+    if (aim === "neighbor") mouth.copy(neighbor);
+    if (aim === "counter") {
+      const across = neighbor.sub(mouth).cross(new Vector3(0, 1, 0)).normalize();
+      mouth.addScaledVector(across, 0.45);
+    }
+    pan.position.add(mouth.sub(at));
+    pan.updateMatrixWorld(true);
+    let flightSeen = false;
+    for (let i = 0; i < 600; i++) {
+      const read = p.tools.soup.observe(i / 60, b.portionsServed("soup"), {
+        held: false, dip: false, withdraw: false, floor: 0, level: 0, stockKg: b.soup.contentsKg,
+      }, []);
+      expect(b.receiveServingLadle("line", read)).toBe(true);
+      flightSeen ||= read.airborneKg > 0;
+    }
+    const pass = b.soupAtPass, caught = b.familySoup.reduce((s, d) => s + d.contentsKg, 0);
+    expect(flightSeen).toBe(true);
+    expect(pass.tippedKg).toBeGreaterThan(0.25);
+    expect(b.soup.contentsKg + 1e-8).toBeGreaterThanOrEqual(flow.retainedAt(pan.getWorldQuaternion(new Quaternion())));
+    expect(pass.heldKg).toBe(0);
+    expect(b.soup.contentsKg + pass.airborneKg + pass.spilledKg + caught).toBeCloseTo(stock, 9);
+    if (aim === "counter") {
+      expect(caught).toBe(0);
+      expect(b.portionsServed("soup")).toBe(0);
+      expect(pass.spilledKg).toBeGreaterThan(0.25);
+      expect(b.servingSpilledHeatJ).toBeGreaterThan(65000);
+    } else if (aim === "neighbor") {
+      expect(b.familySoup[0]!.contentsKg).toBe(0);
+      expect(b.familySoup[1]!.contentsKg).toBeGreaterThan(0.25);
+      expect(pass.spilledKg).toBe(0);
+      expect(b.portionsServed("soup")).toBe(0);
+    } else {
+      expect(b.familySoup[0]!.contentsKg).toBeGreaterThan(0.25);
+      expect(pass.spilledKg).toBe(0);
+      expect(b.familySoup[0]!.foodKg / caught).toBeCloseTo(initialFood / stock, 9);
+      expect(b.familySoup[0]!.waterKg / caught).toBeCloseTo(initialWater / stock, 9);
+      expect(b.familySoup[0]!.temperatureC).toBeCloseTo(b.soup.temperatureC, 8);
+      if (aim === "cold") expect(b.portionsServed("soup")).toBe(0);
+      else expect(b.portionsServed("soup")).toBeGreaterThan(0);
+    }
+  });
+}

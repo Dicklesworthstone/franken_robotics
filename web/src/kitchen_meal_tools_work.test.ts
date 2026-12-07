@@ -57,9 +57,13 @@ function perform(b:KitchenMealService,a:MealAssignment,p:MealProps,limit:number,
       if(liftingEdge&&plan.key.includes("/reseat/"))
         expect(p.knife.mesh.getWorldQuaternion(new Quaternion()).angleTo(parkedRotation)).toBeLessThan(0.021);
       const d=stations[a.station], n=[Math.cos(d.yaw),Math.sin(d.yaw)];
-      const goal={x:plan.target.x-0.36*n[0]!,y:-plan.target.z-0.36*n[1]!,yaw:d.yaw};
+      const centre=plan.leftTarget?plan.target.clone().lerp(plan.leftTarget,0.5):plan.target;
+      const goal={x:centre.x-0.36*n[0]!,y:-centre.z-0.36*n[1]!,yaw:d.yaw};
       actor.dispatch({staff_id:a.worker,seq:++seq,preset:"p50",...(last?{}:{at:goal}),goal,activity:"prep",
-        gesture:plan.gesture,work_point:{x:plan.target.x,y:-plan.target.z,z:plan.target.y}});
+        gesture:plan.gesture,work_point:{x:plan.target.x,y:-plan.target.z,z:plan.target.y},
+        preserve_work_grip:plan.preserveGripDuringWalk,
+        walk_facing_rad:plan.leftTarget?d.yaw:undefined,
+        left_work_point:plan.leftTarget?{x:plan.leftTarget.x,y:-plan.leftTarget.z,z:plan.leftTarget.y}:undefined});
       last=plan.key;
     }
     const motions=actor.propose(dt),prop=p.physical(b,motions).find(s=>s.id===plan.toolId)!;
@@ -95,11 +99,13 @@ function perform(b:KitchenMealService,a:MealAssignment,p:MealProps,limit:number,
       expect(p.tools.observe(b,a,f)).toBe(false);frozenCutChecked=true;
     }
     if(i===limit-1)receipt=JSON.stringify({key:plan.key,phase:f.phase,hand:f.sockets.pinch_grip_R,target:plan.target.toArray(),
+      left:f.sockets.grip_L,leftTarget:plan.leftTarget?.toArray(),acceptedPosition:prop.mesh.getWorldPosition(new Vector3()).toArray(),
       rim:prop.mesh.getObjectByName("pour_target")?.getWorldPosition(new Vector3()).toArray(),temperatures:[b.soup.temperatureC,b.pasta.temperatureC,b.side.temperatureC],
-      portions:[b.portionsServed("soup"),b.portionsServed("pasta"),b.portionsServed("broccoli")],recent:[...keys].slice(-5)});
+      portions:[b.portionsServed("soup"),b.portionsServed("pasta"),b.portionsServed("broccoli")],soupAtPass:b.soupAtPass,
+      serving:b.familySoup.map(d=>d.contentsKg),remainingSoupKg:b.soup.contentsKg,recent:[...keys].slice(-5)});
     const after=b.portionsServed("soup")+b.portionsServed("pasta")+b.portionsServed("broccoli");
     if(after>before){
-      const at=prop.mesh.getObjectByName("pour_target")!.getWorldPosition(new Vector3());
+      const at=prop.id==="soup-pan"?p.tools.soup.lastLanding!.clone():prop.mesh.getObjectByName("pour_target")!.getWorldPosition(new Vector3());
       poses.set(plan.key.split("@")[0]!,at);
       const component=plan.key.split("/")[2]!;
       minPourC=Math.min(minPourC,component==="broccoli"?b.side.temperatureC:component==="soup"?b.soup.temperatureC:b.pasta.temperatureC);
@@ -110,7 +116,7 @@ function perform(b:KitchenMealService,a:MealAssignment,p:MealProps,limit:number,
       b.advance(dt,[{id:a.worker,role:"cook",position:[f.root.x,f.root.y],atDock:()=>f.phase==="working",handReady:()=>ready}]);
       peakW=Math.max(peakW,(electricity()-joules)/dt);
       if(b.completed.has(a.id)&&released)break;
-    }else if(ready&&released)break;
+    }else if(ready&&released&&p.tools.plan(b,a)?.key.includes("/done/"))break;
   }
   return {keys:[...keys],anyContact,released,heldOnce,blockedChecked,frozenCutChecked,poses,receipt,peakW,minPourC,elapsed:b.elapsedS-start};
 }
@@ -149,9 +155,12 @@ test("one cook visibly portions all 25 guests from the actual soup and pasta pan
   const {b,a}=atJob("serve"),p=await props();
   const result=perform(b,a,p,26000,true);
   expect(result.poses.size,result.receipt).toBe(50);
-  expect(result.released).toBe(true);expect(b.completed.has("serve")).toBe(true);
+  expect(result.released,result.receipt).toBe(true);expect(b.completed.has("serve"),result.receipt).toBe(true);
   expect(b.portionsServed("soup")).toBe(25);expect(b.portionsServed("pasta")).toBe(25);
   expect(b.dishes).toHaveLength(5);
+  expect(b.soup.contentsKg).toBeLessThan(1e-8);
+  expect(b.soupAtPass.spilledKg).toBe(0);
+  for(const bowl of b.familySoup)expect(bowl.contentsKg).toBeCloseTo(5*b.soupAtPass.kgPerGuest,7);
   expect(result.minPourC).toBeGreaterThanOrEqual(60);expect(result.peakW).toBeGreaterThan(0);
   expect(result.peakW).toBeLessThanOrEqual(servingShelf.ratedW*servingShelf.transferEfficiency+1e-6);
   p.update(b);
@@ -183,7 +192,7 @@ test("a genuine final scoop for each soup component goes to the fifth bowl; its 
   const lastMass=b.dishes[4]!.soupKg+b.dishes[4]!.pastaKg;
   const result=perform(b,a,p,2700);
   expect(result.heldOnce).toBe(true);expect(result.released,result.receipt).toBe(true);
-  expect([...result.poses.keys()].sort()).toEqual(["service-ladle/pour/pasta/24","service-ladle/pour/soup/24"]);
+  expect([...result.poses.keys()].sort(),result.receipt).toEqual(["service-ladle/pour/pasta/24","soup-pan/pour/soup/24"]);
   expect(b.portionsServed("soup")).toBe(25);expect(b.portionsServed("pasta")).toBe(25);
   expect(b.dishes[4]!.soupKg+b.dishes[4]!.pastaKg).toBeGreaterThan(lastMass);
   p.update(b);
@@ -239,6 +248,40 @@ test("both cooler parcels clear the surveyed open portal and remain supported; t
     expect(box.min.x).toBeGreaterThanOrEqual(pass.min_m[0]-0.001);expect(box.max.x).toBeLessThanOrEqual(pass.max_m[0]+0.001);
     expect(-box.max.z).toBeGreaterThanOrEqual(pass.min_m[1]-0.001);expect(-box.min.z).toBeLessThanOrEqual(pass.max_m[1]+0.001);
   }
+});
+
+test("the raw soup transfer asks for both original GN flanges and lifts its stock only after the cook grasps them",async()=>{
+  const {b,a}=atJob("soup-pass"),p=await props(),staff=new KitchenStaffCrew(rig);
+  p.update(b);
+  const plan=p.soupPassPlan(b,a)!,d=stations.soup,centre=plan.stancePoint;
+  const goal={x:centre.x-0.36*Math.cos(d.yaw),y:-centre.z-0.36*Math.sin(d.yaw),yaw:d.yaw};
+  const coordinate=(v:Vector3)=>({x:v.x,y:-v.z,z:v.y});
+  const dispatch=(seq:number,r:Vector3,l:Vector3)=>staff.dispatch({staff_id:a.worker,seq,preset:"p50",
+    ...(seq===1?{at:goal}:{}),goal,activity:"prep",gesture:"touch",work_point:coordinate(r),left_work_point:coordinate(l)});
+  const worker:MealWorker={id:a.worker,role:"cook",position:[goal.x,goal.y],atDock:()=>true,handReady:()=>p.hotPan.atGrip(staff.frames()[0]!)};
+  const tick=()=>{
+    const motion=staff.propose(1/30),pan=p.physical(b,motion).find(o=>o.id==="soup-pan")!;
+    if(pan.motion)p.accept("soup-pan",pan.motion.to);
+    staff.commitFraction(a.worker,1);
+    if(a.phase==="collect")b.advance(1/30,[worker],"measured");
+  };
+  expect(plan.target.distanceTo(plan.leftTarget)).toBeCloseTo(0.309,7);
+  expect(plan.target).toEqual(p.targetFor(b,a,new Vector3(),"cook"));
+  dispatch(1,plan.target,plan.leftTarget.clone().add(new Vector3(0,0.05,0)));
+  for(let i=0;i<330;i++)tick();
+  expect(a.phase).toBe("collect");expect(b.lots["soup-pan"].holder).toBeNull();
+  dispatch(2,plan.target,plan.leftTarget);
+  for(let i=0;i<360;i++)tick();
+  expect(a.phase).toBe("deliver");expect(b.lots["soup-pan"].holder).toBe(a.worker);
+  const before=p.cargo.get("soup-pan")!.getWorldPosition(new Vector3()),lift=new Vector3(0,0.065,0);
+  dispatch(3,plan.target.clone().add(lift),plan.leftTarget.clone().add(lift));
+  for(let i=0;i<45;i++)tick();
+  expect(p.cargo.get("soup-pan")!.getWorldPosition(new Vector3()).y-before.y).toBeCloseTo(0.065,3);
+  expect(p.hotPan.atGrip(staff.frames()[0]!)).toBe(true);
+  const seat=p.soupPassPlan(b,a)!;
+  expect(seat.held).toBe(true);expect(seat.preserveGripDuringWalk).toBe(true);
+  expect(seat.target.y).toBeCloseTo(stations.pass.work[2]+0.004+0.098,6);
+  expect(seat.leftTarget.distanceTo(seat.target)).toBeCloseTo(0.309,7);
 });
 
 test("a tray that rests on steel may settle in yaw; its actual height, tilt or an 81-mm sideways miss can still refuse deposition",async()=>{

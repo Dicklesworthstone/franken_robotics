@@ -1,4 +1,4 @@
-import { BufferGeometry, Float32BufferAttribute, Matrix4, Mesh, type Object3D, Quaternion, Vector3 } from "three";
+import { Box3, BufferGeometry, Float32BufferAttribute, Matrix4, Mesh, type Object3D, Quaternion, Vector3 } from "three";
 import { receivingPan } from "./meal_soup_transfer";
 import { paintPrismaticSurface, positiveColumns } from "./stockpot_finish";
 import { HotPanCarry } from "./meal_hot_carry";
@@ -147,6 +147,7 @@ export class ServingPanAction {
   private readonly localGripAxis: Vector3;
   private readonly solidCorners: Vector3[] = [];
   private readonly railTop: number;
+  private readonly obstructions: Box3[];
   private readonly localNear: Vector3;
   private phase: FinishPhase = "grip";
   private waypoint?: PanPose;
@@ -157,7 +158,8 @@ export class ServingPanAction {
   private pourAngle = 0;
   private lastMeter = -Infinity;
 
-  constructor(readonly source: Object3D, private readonly bowls: readonly Object3D[], readonly worker: string) {
+  constructor(readonly source: Object3D, private readonly bowls: readonly Object3D[], readonly worker: string,
+    obstructions: readonly Object3D[] = []) {
     this.original = this.pose();
     this.carry = new HotPanCarry(source, "serve");
     const g = this.carry.grips();
@@ -168,6 +170,7 @@ export class ServingPanAction {
     this.flow = new ServingPan(source);
     const mouth = this.flow.mouth;
     this.railTop = source.localToWorld(mouth.lip.clone()).y;
+    this.obstructions = obstructions.filter(n=>n.visible).map(n=>new Box3().setFromObject(n,true));
     source.updateWorldMatrix(true, true);
     source.traverseVisible(n => {
       if (!(n instanceof Mesh) || n.userData.liquid) return;
@@ -193,12 +196,16 @@ export class ServingPanAction {
     const dish = this.bowls[this.dish]!;
     const mouth = dish.localToWorld(new Vector3(0, 0.124, 0));
     const origin = mouth.clone().sub(this.corner.clone().applyQuaternion(q));
-    const n = up.clone().applyQuaternion(q.clone().invert());
-    const low = Math.min(...this.solidCorners.map(p => p.dot(n)));
+    const bounds = new Box3().setFromPoints(this.solidCorners.map(p=>p.clone().applyQuaternion(q).add(origin)));
     const rimY = dish.localToWorld(new Vector3(0, 0.089, 0)).y;
-    // The chef crosses the adjacent pasta hotel and the ceramic rims on the
-    // way to each family. Keep the entire steel underside above those edges.
-    origin.y = Math.max(origin.y, Math.max(this.railTop, rimY) + 0.016 - low);
+    // Lift before sliding over the whole bench. Once at the family, retain
+    // clearance above any pan, rack or metal utensil within the tipped footprint.
+    const crossing = this.phase === "over-bowl" || this.phase === "level";
+    const top = this.obstructions.reduce((high, b) => crossing ||
+      (b.min.x < bounds.max.x + 0.025 && b.max.x > bounds.min.x - 0.025 &&
+       b.min.z < bounds.max.z + 0.025 && b.max.z > bounds.min.z - 0.025)
+      ? Math.max(high,b.max.y) : high, Math.max(this.railTop, rimY));
+    origin.y += Math.max(0,top + 0.016 - bounds.min.y);
     if (angle > 0) {
       const jets = this.flow.discharge(this.stockKg, 1 / 30, { origin, q });
       const kg = jets.reduce((s, j) => s + j.kg, 0);

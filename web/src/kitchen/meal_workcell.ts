@@ -120,7 +120,7 @@ export class MealWorkcell {
   private claimedTarget = new Map<string, Vector3>();
   private handStages = new Map<
     string,
-    { key: string; step: number; implement?: string; closing?: boolean }
+    { key: string; step: number; implement?: string; closing?: boolean; leftApproach?: Vector3 }
   >();
   private staffAprons = new Map<string, { task: string; at: FloorPoint; facing: number; aligned: boolean }>();
   private intermediate = new Map<string, Vector3>();
@@ -661,7 +661,7 @@ export class MealWorkcell {
             walk_facing_rad: motion.yaw,
             activity: "carry",
             carry_hand: keepPinch ? "right" : "both",
-            keep_grip: keepPinch,
+            keep_grip: keepPinch || cargo === "soup-pan",
             load: { id: cargo!, mass_kg: lot.kg + 0.28, size_m: [0.30, 0.22, 0.10] },
           });
         } else {this.options.controller.setTaskPath(id, [[x, y, 0]], "Clear the shelf", {
@@ -685,6 +685,8 @@ export class MealWorkcell {
     this.claimedTarget.set(id, aim);
     const [x, y] = motion.stance;
     if (worker.role === "cook") {
+      const rims = cargo === "soup-pan" ? this.props.hotPan.grips() : undefined;
+      const left = rims?.left.sub(rims.right).add(aim);
       this.crew.dispatch({
         staff_id: id,
         seq: ++this.commandSeq,
@@ -692,6 +694,7 @@ export class MealWorkcell {
         activity: "prep",
         gesture: "touch",
         work_point: { x: aim.x, y: -aim.z, z: aim.y },
+        left_work_point: left && { x: left.x, y: -left.z, z: left.y },
       });
     } else {this.options.controller.setTaskPath(
         id,
@@ -1200,15 +1203,30 @@ export class MealWorkcell {
         const from = route[i - 1] ?? worker.position;
         return total + Math.hypot(p[0] - from[0], p[1] - from[1]);
       }, 0);
-      const left =
+      let left = assignment?.id === "soup-pass" && holding && aim && tool && "leftTarget" in tool && tool.leftTarget instanceof Vector3
+        ? tool.leftTarget.clone().sub(tool.target).add(aim) :
         stage.step >= 2 && aim && tool && "leftTarget" in tool && tool.leftTarget instanceof Vector3
           ? tool.leftTarget
           : undefined;
+      stage.leftApproach = undefined;
+      if (tool?.toolId === "soup-pan" && "leftTarget" in tool && tool.leftTarget instanceof Vector3 &&
+        !tool.held && aim && yaw !== undefined && stage.step < 2) {
+        // Lift both empty hands on the aisle side before reaching over the
+        // steel. The rear hand otherwise crosses the tabletop from below.
+        left = tool.leftTarget.clone();
+        left.y = aim.y;
+        if (stage.step === 0) {
+          const inward = new Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
+          left.addScaledVector(inward, aim.clone().sub(left).dot(inward));
+        }
+        stage.leftApproach = left;
+      }
       const measuredLoad = left && tool?.held
         ? this.measuredStaffLoad(worker.id, tool.toolId)
         : ovenCargo && holding && !placing && approachFacing !== undefined
         ? this.measuredStaffLoad(worker.id, ovenCargo)
         : undefined;
+      const keepWorkingGrip = Boolean(tool && "preserveGripDuringWalk" in tool && tool.preserveGripDuringWalk);
       this.crew.dispatch({
         staff_id: worker.id,
         seq: ++this.commandSeq,
@@ -1217,7 +1235,7 @@ export class MealWorkcell {
         walk_facing_rad: walkLength <= STAFF_FACING_WALK_MAX_M - 0.02
           ? (passStep ? yaw : approachFacing)
           : undefined,
-        activity: (holding || tool?.held) && !placing && !onFulcrum && !rangeTool
+        activity: (holding || tool?.held) && !placing && !onFulcrum && !rangeTool && !keepWorkingGrip
           ? "carry"
           : assignment
           ? "prep"
@@ -1241,7 +1259,7 @@ export class MealWorkcell {
             : undefined,
         work_point: aim ? { x: aim.x, y: -aim.z, z: aim.y } : undefined,
         left_work_point: left ? { x: left.x, y: -left.z, z: left.y } : undefined,
-        preserve_work_grip: Boolean(tool && "preserveGripDuringWalk" in tool && tool.preserveGripDuringWalk),
+        preserve_work_grip: keepWorkingGrip,
         load: measuredLoad ??
           (holding && !placing
             ? { id: cargo, mass_kg: b.lots[cargo].kg + 0.25, size_m: [0.30, 0.22, 0.10] }
@@ -1487,7 +1505,7 @@ export class MealWorkcell {
     }
   }
   private toolPlan(batch: KitchenMealService, assignment: MealAssignment, preset?: StaffFrame["preset"]) {
-    return this.props.tools.plan(batch, assignment) ??
+    return this.props.tools.plan(batch, assignment) ?? this.props.soupPassPlan(batch, assignment) ??
       this.props.pastaPour.plan(batch, assignment) ?? this.props.pastaDrain.plan(batch, assignment) ??
       this.props.soupAdditions.plan(batch, assignment, preset) ??
       this.props.soupTransfer.plan(batch, assignment, preset) ??
@@ -1711,7 +1729,10 @@ export class MealWorkcell {
       const via = this.intermediate.get(f.staff_id), stage = this.handStages.get(f.staff_id);
       // The caddy has only 16 mm of side clearance inside the appliance pocket.
       const tolerance = a.station === "combi" && a.phase === "deliver" ? 0.008 : 0.065;
-      if (via && stage && this.at.distanceTo(via) < tolerance) stage.step++;
+      if (via && stage && this.at.distanceTo(via) < tolerance) {
+        const left = f.sockets.grip_L;
+        if (!stage.leftApproach || stage.leftApproach.distanceTo(new Vector3(left[0], left[2], -left[1])) < tolerance) stage.step++;
+      }
       const residual = f.audit.task_error_m.right;
       const touching = f.gesture === "touch"
         ? this.at.distanceTo(target) < 0.035
@@ -1742,6 +1763,8 @@ export class MealWorkcell {
         ? Boolean(ladled)
         : a.id === "broccoli-finish"
         ? Boolean(dressed)
+        : a.id === "soup-pass" && a.phase === "collect"
+        ? f.phase === "working" && this.props.hotPan.atGrip(f)
         : this.props.tools.observe(this.batch, a, f, Boolean(this.contacts.bladeTouch(f.staff_id))) ??
           this.props.stirring.observe(this.batch, a, f);
       this.ready.set(
@@ -1893,6 +1916,7 @@ export class MealWorkcell {
       },
       heatJ: b.heatJ,
       spilledSoupHeatJ: b.spilledSoupHeatJ,
+      servingSoup: b.soupAtPass,
       passHeatJ: b.soup.passHeatJ + b.pasta.passHeatJ + b.side.passHeatJ,
       temperaturesC: { soup: b.soup.temperatureC, pasta: b.pasta.temperatureC },
       lab: this.lab,

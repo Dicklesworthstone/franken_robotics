@@ -9,6 +9,7 @@ import {
   type PastaDrainMass,
 } from "./kitchen/meal_service";
 import { measureKitchenLab, Stockpot } from "./kitchen/meal_thermal";
+import type { ServingLadleReading } from "./kitchen/serving_ladle";
 import { KitchenWalkMap } from "./kitchen/meal_navigation";
 import { manifestFromKitchenFiles } from "./kitchen/lie_fleet";
 
@@ -658,6 +659,106 @@ test("each accepted pour transfers one guest's share once, into five-guest bowls
     expect(dish.soupKg).toBeCloseTo(start[0]! / 5, 10);
     expect(dish.pastaKg).toBeCloseTo(start[1]! / 5, 10);
   }
+});
+
+test("a moving soup portion carries its measured solids, water and heat until it lands in the assigned bowl", () => {
+  const batch = new KitchenMealService(stations, measured, "human", "minestrone", "pass");
+  batch.assignments.set("line", { id: "serve", worker: "line", station: "pass", phase: "collect", progress: 0 });
+  const initialKg = batch.soup.contentsKg, initialFoodKg = batch.soup.foodKg, initialWaterKg = batch.soup.waterKg;
+  const target = batch.servingTargetKg("soup", 0), temperature = batch.soup.temperatureC;
+  const reading: ServingLadleReading = {
+    component: "soup", ordinal: 0, withdrawnKg: target, returnedKg: 0, heldKg: target, airborneKg: 0,
+    landedKg: 0, spilledKg: 0, settledKgByBowl: [0, 0, 0, 0, 0],
+  };
+  expect(batch.receiveServingLadle("line", reading)).toBe(true);
+  expect(batch.servingLadle.contentsKg).toBeCloseTo(target, 12);
+  expect(batch.servingLadle.temperatureC).toBeCloseTo(temperature, 10);
+  expect(batch.portionsServed("soup")).toBe(0);
+  expect(batch.servePortion("soup", 0)).toBe(false);
+  reading.heldKg = 0;
+  reading.airborneKg = target;
+  expect(batch.receiveServingLadle("line", reading)).toBe(true);
+  expect(batch.servingLadle.contentsKg).toBe(0);
+  expect(batch.servingStream.contentsKg).toBeCloseTo(target, 12);
+  expect(batch.familySoup[0]!.contentsKg).toBe(0);
+  reading.airborneKg = 0;
+  reading.landedKg = target;
+  reading.settledKgByBowl = [target, 0, 0, 0, 0];
+  expect(batch.receiveServingLadle("line", reading)).toBe(true);
+  expect(batch.receiveServingLadle("line", reading)).toBe(true);
+  expect(batch.portionsServed("soup")).toBe(1);
+  expect(batch.familySoup[0]!.temperatureC).toBeCloseTo(temperature, 10);
+  expect(batch.soup.foodKg + batch.familySoup[0]!.foodKg).toBeCloseTo(initialFoodKg, 12);
+  expect(batch.soup.waterKg + batch.familySoup[0]!.waterKg).toBeCloseTo(initialWaterKg, 12);
+  expect(batch.soup.contentsKg + batch.familySoup[0]!.contentsKg).toBeCloseTo(initialKg, 12);
+});
+
+test("spills, returns and the neighbouring family's bowl cannot serve the assigned guest", () => {
+  const batch = new KitchenMealService(stations, measured, "human", "minestrone", "pass");
+  batch.assignments.set("line", { id: "serve", worker: "line", station: "pass", phase: "collect", progress: 0 });
+  const temperature = batch.soup.temperatureC, foodRatio = batch.soup.foodKg / batch.soup.contentsKg;
+  const initialKg = batch.soup.contentsKg, target = batch.servingTargetKg("soup", 0);
+  const reading: ServingLadleReading = {
+    component: "soup", ordinal: 0, withdrawnKg: target, returnedKg: 0, heldKg: target, airborneKg: 0,
+    landedKg: 0, spilledKg: 0, settledKgByBowl: [0, 0, 0, 0, 0],
+  };
+  expect(batch.receiveServingLadle("other", reading)).toBe(false);
+  expect(batch.receiveServingLadle("line", { ...reading, heldKg: NaN })).toBe(false);
+  expect(batch.receiveServingLadle("line", { ...reading, withdrawnKg: initialKg + 1, heldKg: initialKg + 1 })).toBe(false);
+  batch.soup.temperatureC = 42;
+  expect(batch.receiveServingLadle("line", reading)).toBe(false);
+  batch.soup.temperatureC = temperature;
+  expect(batch.soup.contentsKg).toBe(initialKg);
+  expect(batch.receiveServingLadle("line", reading)).toBe(true);
+  const back = target / 4, spill = target / 4, other = target - back - spill;
+  const settled = { ...reading, heldKg: 0, returnedKg: back, spilledKg: spill, landedKg: other,
+    settledKgByBowl: [0, other, 0, 0, 0] };
+  expect(batch.receiveServingLadle("line", { ...settled, settledKgByBowl: [target, 0, 0, 0, 0] })).toBe(false);
+  expect(batch.receiveServingLadle("line", settled)).toBe(true);
+  expect(batch.receiveServingLadle("line", reading)).toBe(false);
+  expect(batch.familySoup[1]!.contentsKg).toBeCloseTo(other, 12);
+  expect(batch.familySoup[0]!.contentsKg).toBe(0);
+  expect(batch.soup.contentsKg + spill + other).toBeCloseTo(initialKg, 12);
+  expect(batch.servingSpilledHeatJ).toBeCloseTo(spill * (3600 * foodRatio + 4184 * (1 - foodRatio)) * temperature, 6);
+  expect(batch.portionsServed("soup")).toBe(0);
+});
+
+test("moving between prepared and measured service preserves the original soup share and all earlier bowl contents", () => {
+  const batch = new KitchenMealService(stations, measured, "human", "minestrone", "pass");
+  const share = batch.soup.contentsKg / 25;
+  for (let i = 0; i < 24; i++) expect(batch.servePortion("soup", i)).toBe(true);
+  expect(batch.servingTargetKg("soup", 24)).toBeCloseTo(share, 12);
+  const prior = batch.dishes.map(d => d.soupKg);
+  expect(prior[4]).toBeCloseTo(4 * share, 12);
+  batch.assignments.set("line", { id: "serve", worker: "line", station: "pass", phase: "collect", progress: 0 });
+  const amount = batch.soup.contentsKg;
+  const reading: ServingLadleReading = { component: "soup", ordinal: 24, withdrawnKg: amount, returnedKg: 0,
+    landedKg: 0, spilledKg: 0, heldKg: amount, airborneKg: 0, settledKgByBowl: [0, 0, 0, 0, 0] };
+  expect(batch.receiveServingLadle("line", reading)).toBe(true);
+  expect(batch.portionsServed("soup")).toBe(24);
+  expect(batch.receiveServingLadle("line", { ...reading, heldKg: 0, landedKg: amount, settledKgByBowl: [0, 0, 0, 0, amount] })).toBe(true);
+  expect(batch.portionsServed("soup")).toBe(25);
+  expect(batch.dishes.slice(0, 4).map(d => d.soupKg)).toEqual(prior.slice(0, 4));
+  expect(batch.dishes[4]!.soupKg).toBeCloseTo(5 * share, 12);
+  expect(batch.soup.contentsKg).toBe(0);
+});
+
+test("a lifted hotel receives no stove power on the pass and chilled steel cannot hold up work on hot pasta", () => {
+  const b = new KitchenMealService(stations, measured, "human", "minestrone", "pass");
+  const worker: MealWorker = { id: "line", role: "cook", position: stations.pass.approach, atDock: () => true, handReady: () => true };
+  b.advance(1, [worker], "measured");
+  const firstJ = b.soup.suppliedJ, firstC = b.soup.temperatureC;
+  b.soupHeldAtPass = true;
+  for (let i = 0; i < 10; i++) b.advance(1, [worker], "measured");
+  expect(b.soup.suppliedJ).toBe(firstJ);
+  expect(b.soup.temperatureC).toBeLessThan(firstC);
+  for (let i = 0; i < 25; i++) expect(b.servePortion("soup", i)).toBe(true);
+  b.soup.temperatureC = 31;
+  b.advance(1, [worker], "measured");
+  expect(b.assignments.get(worker.id)!.progress).toBeGreaterThan(0);
+  b.pasta.temperatureC = 42;
+  b.advance(1, [worker], "measured");
+  expect(b.assignments.get(worker.id)!.progress).toBe(0);
 });
 
 test("a worker at the cold-store dock has to secure the handle before taking custody", () => {

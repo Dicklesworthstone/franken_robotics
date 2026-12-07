@@ -1,4 +1,5 @@
 import { type KitchenMeasurements, Stockpot } from "./meal_thermal";
+import type { ServingLadleReading } from "./serving_ladle";
 import {
   type BroccoliCargo,
   isBroccoliJob,
@@ -12,6 +13,7 @@ import {
 export const minestroneSource =
   "https://fns-prod.azureedge.us/sites/default/files/resource-files/Minestrone%20Soup%20As%20Vegetable%2025%20Servings.pdf";
 const ounceKg = 0.028349523125;
+export const adultSoupPortionKg = 8.5 * ounceKg;
 const cupKgWater = 0.2365882365;
 export const minestroneIngredients = {
   onionKg: 4.5 * ounceKg,
@@ -391,6 +393,14 @@ export class KitchenMealService {
   readonly soupLadle: Stockpot;
   readonly soupInFlight: Stockpot;
   readonly soupHotel: Stockpot;
+  readonly servingLadle: Stockpot;
+  readonly servingStream: Stockpot;
+  readonly familySoup: Stockpot[];
+  servingSpilledHeatJ = 0;
+  private servingSoupKg = 0;
+  private servingGuestLandedKg = 0;
+  soupHeldAtPass = false;
+  private servingReading?: ServingLadleReading;
   private ladled: SoupLadleMass | undefined;
   spilledSoupHeatJ = 0;
   get soupProbeC() {
@@ -461,6 +471,10 @@ export class KitchenMealService {
     this.soupLadle = new Stockpot(lab, 0.18);
     this.soupInFlight = new Stockpot(lab, 0);
     this.soupHotel = new Stockpot(lab, 0.65);
+    // These three inventories track the sensible heat of the transported food.
+    this.servingLadle = new Stockpot(lab, 0);
+    this.servingStream = new Stockpot(lab, 0);
+    this.familySoup = Array.from({ length: 5 }, () => new Stockpot(lab, 0));
     this.pastaKettle = new Stockpot(lab, 1.2);
     this.pastaBasket = new Stockpot(lab, 0.34);
     this.pastaHotel = new Stockpot(lab, 0.65);
@@ -545,8 +559,80 @@ export class KitchenMealService {
       ? this.side.dishes.reduce((n, d) => n + d.portions, 0)
       : this.portionCount[component];
   }
+  /** Allocate the measured hot batch to 25 covers in five shared bowls. */
+  servingTargetKg(component: "soup", ordinal: number) {
+    if (component !== "soup" || !Number.isInteger(ordinal) || ordinal < 0 || ordinal >= 25) return 0;
+    const lot = this.lots["soup-pan"];
+    if (!this.servingSoupKg && lot.at === "pass" && !lot.holder) this.servingSoupKg = this.soup.contentsKg;
+    return this.servingSoupKg / 25;
+  }
+  get soupAtPass() {
+    const kgPerGuest = this.servingTargetKg("soup", 0);
+    return {
+      kgPerGuest,
+      adultPortionsByWeight: Math.floor(this.servingSoupKg / adultSoupPortionKg),
+      heldKg: this.servingLadle.contentsKg,
+      airborneKg: this.servingStream.contentsKg,
+      tippedKg: this.servingReading?.tippedKg ?? 0,
+      landedKg: this.servingReading?.landedKg ?? 0,
+      spilledKg: this.servingReading?.spilledKg ?? 0,
+      returnedKg: this.servingReading?.returnedKg ?? 0,
+    };
+  }
+  /** Reconcile accepted scoop, flight and catch measurements before crediting a guest's share. */
+  receiveServingLadle(worker: string, reading: ServingLadleReading): boolean {
+    const { ordinal, settledKgByBowl: bowls } = reading, job = this.assignments.get(worker);
+    if (job?.id !== "serve" || job.station !== "pass" || reading.component !== "soup" ||
+      !Number.isInteger(ordinal) || ordinal < 0 || ordinal >= 25 || bowls.length !== this.familySoup.length ||
+      ![reading.withdrawnKg, reading.tippedKg ?? 0, reading.returnedKg, reading.landedKg, reading.spilledKg,
+        reading.heldKg, reading.airborneKg, ...bowls].every(kg => Number.isFinite(kg) && kg >= 0)) return false;
+    const previous = this.servingReading;
+    const taken = reading.withdrawnKg - (previous?.withdrawnKg ?? 0);
+    const tipped = (reading.tippedKg ?? 0) - (previous?.tippedKg ?? 0);
+    const back = reading.returnedKg - (previous?.returnedKg ?? 0);
+    const spilled = reading.spilledKg - (previous?.spilledKg ?? 0);
+    const landed = reading.landedKg - (previous?.landedKg ?? 0);
+    const caught = bowls.map((kg, i) => kg - (previous?.settledKgByBowl[i] ?? 0));
+    const launched = reading.airborneKg - (previous?.airborneKg ?? 0) + back + spilled + landed;
+    const epsilon = 1e-8;
+    if ([taken, tipped, back, spilled, landed, ...caught].some(kg => kg < 0) || launched < tipped - epsilon ||
+      tipped > taken + epsilon ||
+      taken > this.soup.contentsKg + epsilon ||
+      Math.abs(caught.reduce((sum, kg) => sum + kg, 0) - landed) > epsilon ||
+      Math.abs(this.servingLadle.contentsKg + taken - launched - reading.heldKg) > epsilon ||
+      Math.abs(reading.withdrawnKg - reading.returnedKg - reading.landedKg - reading.spilledKg -
+        reading.airborneKg - reading.heldKg) > epsilon) return false;
+    if (ordinal !== this.portionCount.soup) {
+      return ordinal === previous?.ordinal && !taken && !back && !spilled && !landed && Math.abs(launched) <= epsilon;
+    }
+    const lot = this.lots["soup-pan"], target = this.servingTargetKg("soup", ordinal);
+    if (lot.at !== "pass" || lot.holder || target <= 0 || taken - tipped > epsilon && this.soup.temperatureC < 60) return false;
+    this.soup.transferMixedKg(this.servingStream, tipped);
+    this.soup.transferMixedKg(this.servingLadle, Math.max(0, taken - tipped));
+    this.servingLadle.transferMixedKg(this.servingStream, Math.max(0, launched - tipped));
+    this.servingStream.transferMixedKg(this.soup, back);
+    this.servingSpilledHeatJ += this.servingStream.transferMixedKg(null, spilled);
+    for (const [i, kg] of caught.entries()) {
+      if (!kg) continue;
+      this.servingStream.transferMixedKg(this.familySoup[i]!, kg);
+      const dish = this.dishes[i] ??= { soupKg: 0, pastaKg: 0 };
+      dish.soupKg = this.familySoup[i]!.contentsKg;
+    }
+    lot.kg = this.soup.contentsKg;
+    this.servingReading = { ...reading, settledKgByBowl: [...bowls] };
+    const bowl = Math.floor(ordinal / 5);
+    this.servingGuestLandedKg += caught[bowl]!;
+    if ((reading.heldKg <= epsilon && reading.airborneKg <= epsilon || (reading.tippedKg ?? 0) > 0 && caught[bowl]! > 0) &&
+      this.familySoup[bowl]!.contentsKg + epsilon >= (1 + ordinal % 5) * target && this.familySoup[bowl]!.temperatureC >= 60 &&
+      this.servingGuestLandedKg > 0) {
+      this.portionCount.soup++;
+      this.servingGuestLandedKg = 0;
+    }
+    return true;
+  }
   /** Transfer the next guest's share into its family bowl after a completed ladle stroke. */
   servePortion(component: "soup" | "pasta" | "broccoli", ordinal: number): boolean {
+    if (component === "soup" && this.servingReading) return false;
     if (component === "broccoli") {
       const served = this.side.servePortion(ordinal);
       if (served) this.lots["side-pan"].kg = this.side.panKg;
@@ -559,9 +645,13 @@ export class KitchenMealService {
     if (lot.at !== "pass" || lot.holder || pot.contentsKg <= 0 || pot.temperatureC < 60) return false;
     const bowl = Math.floor(ordinal / 5), dish = this.dishes[bowl] ?? { soupKg: 0, pastaKg: 0 };
     this.dishes[bowl] = dish;
-    const kg = pot.transferFraction(1 / (25 - ordinal));
-    if (component === "soup") dish.soupKg += kg;
-    else dish.pastaKg += kg;
+    if (component === "soup") {
+      // Prepared shifts can switch to the physical service station between covers.
+      // Keep the original batch share and the food already in each bowl.
+      this.servingTargetKg("soup", ordinal);
+      pot.transferMixedKg(this.familySoup[bowl]!, pot.contentsKg / (25 - ordinal));
+      dish.soupKg = this.familySoup[bowl]!.contentsKg;
+    } else dish.pastaKg += pot.transferFraction(1 / (25 - ordinal));
     this.portionCount[component]++;
     lot.kg = pot.contentsKg;
     return true;
@@ -795,15 +885,19 @@ export class KitchenMealService {
         return this.soupDwellS >= 20 * 60 && this.soup.temperatureC >= (165 - 32) * 5 / 9;
       case "pasta-pass":
       case "soup-pass":
-      case "serve":
         return Math.min(this.soup.temperatureC, this.pasta.temperatureC) >= 60;
+      case "serve":
+        // An emptied pan cools while the chef finishes the other component and
+        // returns the utensils. Only the food still being served needs hot holding.
+        return (this.portionsServed("soup") === 25 || this.soup.temperatureC >= 60) &&
+          (this.portionsServed("pasta") === 25 || this.pasta.temperatureC >= 60);
       default:
         return true;
     }
   }
   private updateHeat(dt: number, cabinetHeat?: CabinetHeat) {
     const pastaPan = this.lots["pasta-pan"], soupPan = this.lots["soup-pan"], sidePan = this.lots["side-pan"];
-    const seated = (pan: MealLot) => pan.at === "pass" && !pan.holder && pan.kg > 0;
+    const seated = (pan: MealLot) => pan.at === "pass" && !pan.holder && pan.kg > 0 && (pan !== soupPan || !this.soupHeldAtPass);
     const occupied = [pastaPan, soupPan, sidePan].filter(seated).length;
     const shelf = {
       limitW: occupied ? servingShelf.ratedW * servingShelf.transferEfficiency / occupied : 0,
@@ -832,7 +926,7 @@ export class KitchenMealService {
       dt,
       seated(soupPan)
         ? "pass"
-        : soupPan.holder || soupPan.at === "served" || !this.completed.has("load-veg")
+        : soupPan.holder || soupPan.at === "pass" || soupPan.at === "served" || !this.completed.has("load-veg")
         ? "off"
         : this.completed.has("probe")
         ? "hold"

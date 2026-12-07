@@ -262,7 +262,7 @@ export class KitchenCadFleet {
   private readonly sharedRingGeo = new THREE.RingGeometry(0.42, 0.5, 36);
   private readonly sharedTractionGeo = new THREE.RingGeometry(0.28, 0.34, 32);
   private readonly sharedBeaconGeo = new THREE.CylinderGeometry(0.11, 0.14, 0.06, 20);
-  private readonly sharedMatCache = new Map<string, Record<Mat, THREE.MeshStandardMaterial>>();
+  private readonly bodyMaterials = materials();
 
   private readonly skidMesh: THREE.InstancedMesh;
   private readonly impactMesh: THREE.InstancedMesh;
@@ -312,23 +312,6 @@ export class KitchenCadFleet {
     this.group.add(this.skidMesh, this.impactMesh);
   }
 
-  private materialsForAccent(accentHex: string): Record<Mat, THREE.MeshStandardMaterial> {
-    let mats = this.sharedMatCache.get(accentHex);
-    if (!mats) {
-      mats = materials(accentHex);
-      // Match bright landing-page ceramic shell + polished steel + bright LED trim backed by scene IBL
-      mats.shell.color.set('#eef4f0').lerp(new THREE.Color(accentHex), 0.24);
-      mats.shell.roughness = 0.34;
-      mats.steel.color.set('#b7c4be');
-      mats.steel.roughness = 0.24;
-      mats.steel.metalness = 0.9;
-      mats.dark.color.set('#283530');
-      mats.glow.emissiveIntensity = 1.65;
-      this.sharedMatCache.set(accentHex, mats);
-    }
-    return mats;
-  }
-
   private markSelectable(root: THREE.Object3D, robotId: string) {
     root.traverse((obj) => {
       obj.userData.robotId = robotId;
@@ -342,7 +325,7 @@ export class KitchenCadFleet {
     if (!meshReadySnapshot && typeof loader.meshesFor === 'function') {
       void loader.meshesFor(body).catch(() => {});
     }
-    const mats = this.materialsForAccent(accentHex);
+    const mats = this.bodyMaterials;
     const container = new THREE.Group();
     container.name = `robot_${id}`;
 
@@ -410,7 +393,7 @@ export class KitchenCadFleet {
     const rigidInstances = instanceRobotMeshes(modelRoot);
     container.add(modelRoot);
 
-    // Physical optical eye mount cleanly outside glass lens so zero self-clip occurs
+    // The optical frame inherits the pose of the link carrying its lens.
     const spec = ARCHETYPE_CATALOG[archetypeId] ?? ARCHETYPE_CATALOG.ackermann!;
     const eyeHost = posed.find((p) => p.link.name === spec.eyeMount.linkName)?.node ?? modelRoot;
     const eyeAnchor = new THREE.Group();
@@ -777,8 +760,6 @@ export class KitchenCadFleet {
       vis.workGrip?.captureGait();
       vis.rigidInstances.update();
 
-      // Smooth optical head/eye scan only on mastless fixed heads without neck.yaw/neck.pitch links
-      vis.eyeAnchor.rotation.y = hasNeckJoints ? 0 : gazeYaw * 0.42;
       const risk = r.wm_fusion?.collision_risk ?? 0;
       const hasLidarSensor = r.motion_class !== 'legged' && arch !== 'optimus' && arch !== 'g1';
       vis.lidarSweep.visible = showGuides && isFocal && hasLidarSensor;

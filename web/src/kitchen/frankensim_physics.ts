@@ -337,18 +337,17 @@ function buildSpec(a: Archetype & { of?: string }): ArchetypePhysicsSpec {
   for (const link of body.links) {
     const lenses = link.parts.filter((p) => p.m === 'lens');
     if (lenses.length > 0) {
-      // Average stereo eye pair cleanly when symmetric, otherwise take foremost sensor.
+      // BADAS takes one RGB exposure. Use the left physical lens of a stereo pair.
       const sorted = [...lenses].sort((p, q) => q.p[0] - p.p[0] || q.p[1] - p.p[1]);
       const primary = sorted[0]!;
       const paired = sorted.find(
-        (p) => Math.abs(p.p[0] - primary.p[0]) < 0.015 && Math.abs(p.p[1] - primary.p[1]) < 0.015 && Math.abs(p.p[2] + primary.p[2]) < 0.015 && Math.abs(p.p[2]) > 0.005,
+        (p) => p.p[2] * primary.p[2] < 0 && Math.abs(p.p[0] - primary.p[0]) < 0.015 &&
+          Math.abs(p.p[1] - primary.p[1]) < 0.015 && Math.abs(p.p[2] + primary.p[2]) < 0.015 && Math.abs(p.p[2]) > 0.005,
       );
-      const yVal = primary.p[1];
-      const zVal = paired ? 0 : primary.p[2];
-      // Bilateral visor lens pairs (like Optimus) already clear geometry at 0 extra forward offset; keep offset only for single mast cameras.
+      const lens = paired && paired.p[2] < primary.p[2] ? paired : primary;
       const clearanceX = paired ? 0.0 : archClass === 'hexapod-radial' || archClass === 'octopod' || archClass === 'omni-3' ? 0.14 : 0.045;
       eyeLinkName = link.name;
-      eyeLocal = [primary.p[0] + clearanceX, yVal + (paired ? 0.0 : archClass === 'snake-crawler' ? 0.035 : 0.015), zVal];
+      eyeLocal = [lens.p[0] + clearanceX, lens.p[1] + (paired ? 0.0 : archClass === 'snake-crawler' ? 0.035 : 0.015), lens.p[2]];
       pitchRad = archClass === 'humanoid' ? -0.32 : archClass === 'biped-point' ? -0.24 : archClass === 'snake-crawler' ? -0.04 : -0.1;
       break;
     }

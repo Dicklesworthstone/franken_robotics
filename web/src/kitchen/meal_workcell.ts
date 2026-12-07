@@ -179,7 +179,7 @@ export class MealWorkcell {
   private cuttingWorker?: string;
   private vegetableTransfer?: VegetableTransfer & { phase: string };
   private carryLocal = new Map<string, Vector3>();
-  private loadedAisles = new Map<string, { radius: number; maps: KitchenWalkMap[] }>();
+  private loadedAisles = new Map<string, { radius: number; maps: KitchenWalkMap[]; cookware: KitchenAabb[] }>();
   private withdrawals = new Map<string, Withdrawal>();
   private releasing = new Map<
     string,
@@ -420,6 +420,14 @@ export class MealWorkcell {
           ),
         ]);
       }
+      const takeoff = this.withdrawals.get(agent.id);
+      if (agent.kind === "person" && takeoff?.exit && !takeoff.cleared) {
+        // A loaded cook walks this segment with the accepted grip and heading.
+        // The next worker waiting for the range must leave the trailing elbow
+        // as well as the pan room for that backwards step.
+        const dx = takeoff.exit[0] - agent.position[0], dy = takeoff.exit[1] - agent.position[1];
+        agent.reach = [...(agent.reach ?? []), ...agent.footprint.map(([x,y]): FloorPoint => [x + dx, y + dy])];
+      }
       return agent;
     };
     const agents: TrafficAgent[] = this.people.map((person) =>
@@ -565,7 +573,7 @@ export class MealWorkcell {
         return clear;
       })
     ) return route;
-    const obstacles = [...static_aabbs, ...blocks];
+    const obstacles = [...static_aabbs, ...(this.loadedAisles.get(worker.id)?.cookware ?? []), ...blocks];
     const aisles = new KitchenWalkMap(width, depth, obstacles, 0.30, 1.85);
     const stride = worker.role === "arm-dog"
       ? 0.62
@@ -686,14 +694,29 @@ export class MealWorkcell {
           );
           const radius = 0.05 + Math.max(atLift, worker.role === "cook" ? 0.36 + fromHand : 0);
           const map = this.options.controller.map;
+          // A parked pan or provision bin can project past the surveyed range front.
+          // Reserve the solids that intersect the moving pan's height through a turn.
+          const cookware: KitchenAabb[] = [];
+          if (worker.role === "cook" && (motion.source === "pasta" || motion.source === "soup")) {
+            for (const key of this.props.cargo.keys()) {
+              if (key === cargo) continue;
+              const id = "vessel:" + key;
+              for (const {aabb} of this.contacts.world.fixtureSolids(id)) {
+                const [x0,y0,z0,x1,y1,z1] = aabb;
+                if (z1! < b.min.y || z0! > b.max.y) continue;
+                cookware.push({id, min_m: [x0!,y0!,z0!], max_m: [x1!,y1!,z1!]});
+              }
+            }
+          }
+          const obstacles = [...map.static_aabbs, ...cookware];
           // Try the full turning circle first. In a narrow aisle reserve the largest
           // connected corridor, letting the swept articulated body check each turn.
           const radii = [radius];
           for (let r = radius - 0.06; r > 0.52; r -= 0.06) radii.push(r);
           this.loadedAisles.set(id, {
-            radius,
+            radius, cookware,
             maps: radii.map((r) =>
-              new KitchenWalkMap(map.room_width_m, map.room_depth_m, map.static_aabbs, r, 1.85)
+              new KitchenWalkMap(map.room_width_m, map.room_depth_m, obstacles, r, 1.85)
             ),
           });
         }
@@ -705,7 +728,11 @@ export class MealWorkcell {
         if (worker.role === "cook" && motion.source === "board") {
           motion.exit = this.retreatFromStation(worker, motion.stance, motion.yaw);
         }
-        for (const distance of [0.56, 0.46, 0.36, 0.25]) {
+        const sweep = this.loadedAisles.get(id);
+        const backsteps = sweep?.cookware.length
+          ? [Math.min(STAFF_FACING_WALK_MAX_M - 0.08, sweep.radius), 0.56, 0.46, 0.36, 0.25]
+          : [0.56, 0.46, 0.36, 0.25];
+        for (const distance of backsteps) {
           if (motion.exit) break;
           const exit: FloorPoint = [
             motion.stance[0] - distance * Math.cos(motion.yaw),
@@ -1685,7 +1712,8 @@ export class MealWorkcell {
     }
     for (const w of members) this.direct(w, b.assignments.get(w.id));
     this.lastPanel = members;
-    this.pending = this.crew.propose(dt);
+    this.pending = this.crew.propose(dt).map(p => this.traffic?.waitingForSeparation(p.staff_id)
+      ? this.crew.previewFraction(p.staff_id, 0) : p);
   }
   private pose(packet: FleetPacket, advance: boolean) {
     const cad = this.options.cadFleet;
@@ -1989,7 +2017,8 @@ export class MealWorkcell {
         const worker = this.lastPanel.find((w) => w.id === holder);
         return worker ? this.props.vegetablePour.motion(grip, worker.role, this.stepSeconds * timeScale) : null;
       },
-      {pose: (id, f) => this.crew.previewFraction(id, f), physical: people => this.props.physical(this.batch!, people)},
+      {pose: (id, f) => this.crew.previewFraction(id, this.pending.find(p => p.staff_id === id)?.dt_s === 0 ? 0 : f),
+       physical: people => this.props.physical(this.batch!, people)},
     );
     for (const [id, checkpoint] of prior) cad.restoreWorkGrip(id, checkpoint, accepted.get(id) ?? 0);
     for (const r of b.robots) {
@@ -2012,7 +2041,7 @@ export class MealWorkcell {
     for (const proposal of this.pending) {
       const r = this.contacts.last!.agents.get(proposal.staff_id);
       const fraction = r?.fraction ?? 0;
-      this.crew.commitFraction(proposal.staff_id, fraction);
+      this.crew.commitFraction(proposal.staff_id, proposal.dt_s === 0 ? 0 : fraction);
     }
     this.pending = [];
     return accepted;

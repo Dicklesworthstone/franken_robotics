@@ -163,16 +163,23 @@ describe('meal traffic on the real kitchen floor', () => {
       const norm = Math.hypot(.966142508, -.249785441);
       const away: FloorPoint = [.966142508 / norm, -.249785441 / norm];
       traffic.observe(.2, [carrier, peer], new Map([[carrier.id, {fraction, agents: [peer.id], away: {[peer.id]: away}}]]));
-      return {map, peer, away, plan: traffic.current(peer.id)!, prior};
+      return {map, peer, away, traffic, plan: traffic.current(peer.id)!, prior};
     };
     const blocked = run('idle',0), end = blocked.plan.route.at(-1)!;
     expect(blocked.plan.state).toBe('make-way');
     expect(blocked.plan.waitFor).toBe(carrier.id);
+    expect(blocked.traffic.waitingForSeparation(carrier.id)).toBe(true);
+    expect(blocked.traffic.waitingForSeparation(blocked.peer.id)).toBe(false);
     expect(blocked.plan.facing).toBe(blocked.peer.yaw);
     expect(blocked.map.clear(blocked.peer.position,end)).toBe(true);
     expect((end[0]-blocked.peer.position[0])*-blocked.away[0] +
       (end[1]-blocked.peer.position[1])*-blocked.away[1]).toBeGreaterThan(.15);
-    for (const control of [run('idle',1),run('working',0)]) expect(control.plan).toEqual(control.prior);
+    blocked.traffic.observe(.2, [carrier, {...blocked.peer, position:end}], new Map());
+    expect(blocked.traffic.waitingForSeparation(carrier.id)).toBe(false);
+    for (const control of [run('idle',1),run('working',0)]) {
+      expect(control.plan).toEqual(control.prior);
+      expect(control.traffic.waitingForSeparation(carrier.id)).toBe(false);
+    }
   });
   for (const variant of ['outside', 'inside'] as const) {
     test(`blind aisle (${variant}): opposing loaded cooks pass without touching; one gives way, as the rules rank them`, () => {

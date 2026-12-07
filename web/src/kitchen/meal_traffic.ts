@@ -581,23 +581,34 @@ export class MealTraffic {
     for (const [id, t] of [...this.tracks]) if (!seen.has(id) && t.plan === null) this.tracks.delete(id);
     const order = [...this.tracks.values()].filter(t => seen.has(t.agent.id)).sort((x, y) => (x.agent.id < y.agent.id ? -1 : 1));
     const handled = new Set<string>();
+    // A stationary colleague can arrest the carrier's next step even after the
+    // pan has cleared its shelf. Give the measured contact priority over routes.
+    for (const carrier of order) {
+      const crossing = carrier.agent.activity === "crossing" && (carrier.agent.carrying_kg ?? 0) > 0;
+      if ((!crossing && carrier.agent.activity !== "withdrawing") || !carrier.plan) continue;
+      if (crossing && !(carrier.plan.state === "hold" ||
+          this.givingWay(carrier) && this.time - carrier.since >= TRAFFIC_STALL_S)) continue;
+      const blocked = blockers.get(carrier.agent.id);
+      if (!blocked || blocked.fraction >= .98) continue;
+      for (const id of blocked.agents) {
+        const peer = this.tracks.get(id), away = blocked.away?.[id];
+        if (!peer || !away || handled.has(id)) continue;
+        // A colleague can receive their next station job while still standing in the
+        // pan's withdrawal path. Keep their queue reservation while they step clear.
+        const queuedHere = peer.plan?.waitFor === carrier.agent.id &&
+          (peer.plan.state === "queue" || peer.plan.state === "hold" || peer.plan.state === "make-way");
+        if (peer.agent.activity !== "idle" && (isProtected(peer.agent) || !queuedHere)) continue;
+        const leaving = this.givingWayTo(peer, carrier) && this.moving(peer);
+        if (!leaving && !this.separateWaitingPeer(carrier, peer, away)) continue;
+        if (crossing) this.setPlan(carrier, "hold", [carrier.agent.position], id, `${id} stepping clear`, carrier.agent.yaw);
+        handled.add(carrier.agent.id);
+        if (!leaving) handled.add(id);
+        break;
+      }
+    }
     for (const t of order) {
       if (!t.plan || handled.has(t.agent.id)) continue;
       this.progress(t);
-      // At a station the workcell owns the loaded withdrawal. A parked
-      // colleague still has to respond when it physically arrests that step.
-      if (t.agent.activity === "withdrawing") {
-        const blocked = blockers.get(t.agent.id);
-        if (blocked && blocked.fraction < .98) for (const id of blocked.agents) {
-          const peer = this.tracks.get(id), away = blocked.away?.[id];
-          if (peer?.agent.activity !== "idle" || !away || handled.has(id) ||
-              this.givingWayTo(peer, t) && this.moving(peer)) continue;
-          if (this.separateWaitingPeer(t, peer, away)) {
-            handled.add(id);
-            break;
-          }
-        }
-      }
       if (isProtected(t.agent)) continue;
       const state = t.plan.state;
       const parked = state === "hold" || state === "blocked" || ((state === "yield" || state === "make-way" || state === "queue") && this.arrived(t));
@@ -920,6 +931,17 @@ export class MealTraffic {
     if (!back) return false;
     this.setPlan(peer, "make-way", back, t.agent.id, `separate from ${t.agent.id}`, peer.agent.yaw);
     return true;
+  }
+
+  /** Keep the carrier stationary until its neighbour has completed the short, facing-held step away. */
+  waitingForSeparation(id: string): boolean {
+    const carrier = this.tracks.get(id);
+    if (!carrier || carrier.agent.activity !== "withdrawing" && carrier.plan?.state !== "hold") return false;
+    for (const peer of this.tracks.values()) {
+      if (peer.plan?.state === "make-way" && peer.plan.waitFor === id &&
+          peer.plan.facing !== undefined && this.moving(peer)) return true;
+    }
+    return false;
   }
 
   /** Does the way ahead of `t` lead against `away` (into whoever it is in contact with)? */

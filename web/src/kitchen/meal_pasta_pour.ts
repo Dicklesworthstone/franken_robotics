@@ -19,6 +19,7 @@ import { kitchenLocalPoseFromThreeMatrix, type LinkMotion, type RigidPose } from
 const up = new Vector3(0, 1, 0), scale = new Vector3(1, 1, 1);
 const bearing = new Vector3(0.070, 0.063, 0), handle = new Vector3(-0.102, 0.226, -0.037);
 const cartonSeat = new Vector3(-0.014, 0.0135, -0.014);
+const oilSeat = new Vector3(-0.054, 0.0135, 0.082);
 const back = -0.082, end = 0.126, slope = 0.36, floor = (x: number) => 0.006 + (x - back) * slope;
 const shell = new MeshStandardMaterial({ color: 0xd9ad61, roughness: 0.86 });
 const green = new MeshStandardMaterial({ color: 0x46694b, roughness: 0.81 });
@@ -75,6 +76,7 @@ type Grain = {
   state: "carton" | "air" | "pot" | "spill";
   speed: number;
   layer: number;
+  insideInsert?: boolean;
 };
 type Phase =
   | "pickup"
@@ -117,6 +119,9 @@ export class PastaStockPour {
   /** Tare estimates for the paperboard carton with its steel sling and the empty oil bottle. */
   readonly cartonTareKg = 0.105;
   readonly bottleTareKg = 0.012;
+  readonly oilBottle = new Group();
+  readonly oilGrip = new Vector3(-0.052, 0.238, 0.050);
+  readonly oilNozzle = new Vector3(0.014, 0.096, 0);
   private readonly pot: ReturnType<typeof stockpotOpening>;
   private readonly level: Quaternion;
   private readonly pivot: Vector3;
@@ -132,6 +137,8 @@ export class PastaStockPour {
   private readonly laneFront = new Float64Array(64);
   private explicitEmpty = false;
   private drained = false;
+  private captured = false;
+  private insert?: { rimY: number; innerRadius: number };
   constructor(private readonly tray: Object3D, pot: Object3D, yaw: number) {
     this.pot = stockpotOpening(pot, "8qt");
     // The fixed pot filler crosses the opposite side of the opening. Approach the front outside quadrant.
@@ -217,11 +224,14 @@ export class PastaStockPour {
       );
     }
     // The separate closed 54 g bottle stays on the level tray throughout pouring.
-    const oil = rod(
-      tray,
+    this.oilBottle.name = "sealed post-drain oil";
+    this.oilBottle.position.copy(oilSeat);
+    tray.add(this.oilBottle);
+    rod(
+      this.oilBottle,
       "retained canola oil bottle",
-      new Vector3(0.084, 0.012, 0.071),
-      new Vector3(0.084, 0.085, 0.071),
+      new Vector3(0, 0, 0),
+      new Vector3(0, 0.073, 0),
       0.018,
       new MeshStandardMaterial({
         color: 0xd4decd,
@@ -231,19 +241,51 @@ export class PastaStockPour {
         depthWrite: false,
       }),
     );
-    oil.name = "sealed post-drain oil";
     // Model the recipe's quarter cup using 0.92 kg/L for the quantity display.
     const bottleRadius = 0.0163, depth = minestroneIngredients.oilKg / (920 * Math.PI * bottleRadius ** 2);
     this.oilContents = rod(
-      tray,
+      this.oilBottle,
       "reserved canola oil",
-      new Vector3(0.084, 0.013, 0.071),
-      new Vector3(0.084, 0.013 + depth, 0.071),
+      new Vector3(0, 0.001, 0),
+      new Vector3(0, 0.001 + depth, 0),
       bottleRadius,
       new MeshStandardMaterial({ color: 0xac963d, roughness: 0.42 }),
     );
     this.oilContents.userData.liquid = true;
-    rod(tray, "oil cap", new Vector3(0.084, 0.084, 0.071), new Vector3(0.084, 0.095, 0.071), 0.011, green);
+    rod(
+      this.oilBottle,
+      "dispensing closure",
+      new Vector3(0, 0.073, 0),
+      new Vector3(0, 0.083, 0),
+      0.011,
+      green,
+    );
+    rod(this.oilBottle, "self-closing pour valve", new Vector3(0, 0.080, 0), this.oilNozzle, 0.0035, green);
+    for (const side of [-1, 1]) {
+      const shoulder = new Vector3(-0.014, 0.082, side * 0.009);
+      rod(
+        this.oilBottle,
+        "bottle handling sleeve",
+        new Vector3(-0.014, 0.022, side * 0.009),
+        shoulder,
+        0.0032,
+      );
+      rod(
+        this.oilBottle,
+        "bent pouring handle",
+        shoulder,
+        this.oilGrip.clone().add(new Vector3(0, 0, side * 0.018)),
+        0.0032,
+      );
+    }
+    rod(
+      this.oilBottle,
+      "bottle sleeve grip",
+      this.oilGrip.clone().add(new Vector3(0, 0, -0.020)),
+      this.oilGrip.clone().add(new Vector3(0, 0, 0.020)),
+      0.005,
+      green,
+    );
     this.rest.name = "pasta-carton-rest";
     this.rest.position.copy(this.pot.mouth);
     this.rest.quaternion.copy(this.level);
@@ -289,6 +331,33 @@ export class PastaStockPour {
   get detached() {
     return this.mesh.parent !== this.tray;
   }
+  get oilDetached() {
+    return this.oilBottle.parent !== this.tray;
+  }
+  fitStrainingInsert(rimY: number, innerRadius: number) {
+    this.insert = { rimY, innerRadius };
+  }
+  setOilKg(kg: number) {
+    const fraction = Math.max(0, Math.min(1, kg / minestroneIngredients.oilKg));
+    this.oilContents.visible = fraction > 1e-8;
+    this.oilContents.scale.y = fraction;
+    const depth = minestroneIngredients.oilKg / (920 * Math.PI * 0.0163 ** 2);
+    this.oilContents.position.y = 0.001 + fraction * depth / 2;
+  }
+  /** The draining insert takes custody of the same settled elbow positions after boiling. */
+  takeCookedElbows() {
+    if (
+      this.explicitEmpty || this.captured || !this.complete || this.received !== elbows ||
+      !this.bits.every((b) => b.state === "pot" && b.insideInsert)
+    ) return null;
+    this.captured = true;
+    this.outside.count = 0;
+    return this.bits.map((b) => ({
+      point: b.p.clone(),
+      spin: new Quaternion().setFromRotationMatrix(b.spin),
+      dryKg: oneKg,
+    }));
+  }
   get complete() {
     return this.active?.phase === "done" || this.explicitEmpty;
   }
@@ -317,6 +386,11 @@ export class PastaStockPour {
     this.active = undefined;
     this.explicitEmpty = false;
     this.drained = false;
+    this.captured = false;
+    this.tray.add(this.oilBottle);
+    this.oilBottle.position.copy(oilSeat);
+    this.oilBottle.quaternion.identity();
+    this.setOilKg(minestroneIngredients.oilKg);
     this.oilContents.visible = true;
     this.received =
       this.spilled =
@@ -330,6 +404,7 @@ export class PastaStockPour {
     for (const g of this.bits) {
       g.p.copy(g.start);
       g.state = "carton";
+      g.insideInsert = false;
       g.speed = 0;
       g.v.set(0, 0, 0);
     }
@@ -614,9 +689,16 @@ export class PastaStockPour {
         : covered
         ? origin.y + 0.022
         : this.pot.fixtureFloor + 0.006;
-      if (b.state === "pot" && radius > limit) {
-        b.p.x = origin.x + (b.p.x - origin.x) * limit / radius;
-        b.p.z = origin.z + (b.p.z - origin.z) * limit / radius;
+      const insert = this.insert;
+      if (b.state === "pot" && insert && oy >= insert.rimY && b.p.y < insert.rimY) {
+        const t = (oy - insert.rimY) / (oy - b.p.y);
+        b.insideInsert = Math.hypot(ox + t * (b.p.x - ox) - origin.x, oz + t * (b.p.z - oz) - origin.z) <=
+          insert.innerRadius;
+      }
+      const wall = b.insideInsert ? insert!.innerRadius : limit;
+      if (b.state === "pot" && radius > wall) {
+        b.p.x = origin.x + (b.p.x - origin.x) * wall / radius;
+        b.p.z = origin.z + (b.p.z - origin.z) * wall / radius;
         b.v.x = b.v.z = 0;
       }
       if (b.state !== "air" && b.p.y < surface) {
@@ -630,7 +712,7 @@ export class PastaStockPour {
     this.root.updateWorldMatrix(true, false);
     const inv = this.root.matrixWorld.clone().invert(), m = new Matrix4();
     for (const b of this.bits) {
-      if (this.drained && b.state === "pot") continue;
+      if ((this.drained || this.captured) && b.state === "pot") continue;
       const source = b.state === "carton", mesh = source ? this.stored : this.outside;
       m.copy(source ? b.shake : b.spin).setPosition(b.p);
       if (!source) m.premultiply(inv);

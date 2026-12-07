@@ -55,7 +55,9 @@ function apply(o: Object3D, p: RigidPose) {
   mat.decompose(o.position, o.quaternion, o.scale);
   o.updateWorldMatrix(false, true);
 }
-/** Fit an 18 mm cook's bail while retaining the low 24 mm opposing robot grip. */
+export const raisedBailDiameterM = .018;
+
+/** Fit a raised lifting bail while retaining the low 24 mm opposing grip. */
 export function fitSideCookBail(root: Object3D, kind: "pan" | "caddy") {
   const full = kind === "pan";
   const near = root.getObjectByName("meal_grip")!,
@@ -74,7 +76,7 @@ export function fitSideCookBail(root: Object3D, kind: "pan" | "caddy") {
   for (const s of [-1, 1]) {
     rod(new Vector3(near.position.x + 0.026, full ? 0.039 : 0.023, s * 0.046), end(s), 0.005);
   }
-  rod(end(-1), end(1), 0.009);
+  rod(end(-1), end(1), raisedBailDiameterM / 2);
   const marker = new Object3D();
   marker.name = "meal_grip_cook";
   // The wrist closes 24 mm toward the cavity on the caddy's continuous 92 mm bar.

@@ -41,6 +41,7 @@ import { ServiceContacts } from "./meal_contacts";
 import { coldPickupStance } from "./cold_room_walls";
 import type { VegetableTransfer } from "./meal_pour";
 import { MealProps } from "./meal_props";
+import { raisedBailDiameterM } from "./meal_side_finish";
 import {
   combiBroadsideApron,
   combiCaddyApron,
@@ -91,6 +92,10 @@ const chefs = [
   { id: "chef-prep", preset: "p50", x: 3.88, y: 13.05, yaw: 0 },
   { id: "chef-line", preset: "p95", x: 13.82, y: 9.78, yaw: 0 },
 ] as const;
+/** The upper 18 mm bar leaves the knuckles clear of the drainboard when returning for the dressing. */
+function takesRaisedCaddyBail(archetype: string | undefined, a: MealAssignment | undefined) {
+  return archetype === "optimus" && a?.id === "lemon-dressing";
+}
 function atSoupPot(a: MealAssignment | undefined) {
   return a?.id === "load-veg" && a.phase === "deliver";
 }
@@ -335,7 +340,9 @@ export class MealWorkcell {
   }
   private target(a: MealAssignment) {
     const cook = this.people.some((f) => f.staff_id === a.worker);
-    return this.props.targetFor(this.batch!, a, new Vector3(), cook ? "cook" : undefined);
+    const robot = this.options.controller.robots.find(r => r.id === a.worker);
+    return this.props.targetFor(this.batch!, a, new Vector3(), cook ? "cook" : undefined,
+      takesRaisedCaddyBail(robot?.archetype_id, a));
   }
   private observeTraffic(dt: number, packet: FleetPacket) {
     const b = this.batch!;
@@ -972,7 +979,8 @@ export class MealWorkcell {
         retrieve = worker.role === "humanoid" && this.sinkPickup(assignment);
       const delivery = worker.role === "humanoid" && assignment.phase === "deliver";
       const hand = delivery ? this.options.cadFleet.saveWorkGrip(worker.id)?.hand : undefined;
-      const citrusBody = worker.archetype === "optimus" && assignment.id === "lemon-wash"
+      const citrusBody = worker.archetype === "optimus" &&
+        (assignment.id === "lemon-wash" || assignment.id === "lemon-dressing")
         ? ARCHETYPE_CATALOG.optimus : undefined;
       const shoulder = rinse
         ? 0.20
@@ -1008,7 +1016,7 @@ export class MealWorkcell {
       // The dock admits 8 mm of translation and 0.035 rad of yaw. Keep the full CAD hull
       // clear throughout that window while the accepted hand, caddy and shoes move independently.
       const c = Math.cos(.035), s = Math.sin(.035);
-      if (citrusBody && assignment.phase === "deliver") {
+      if (citrusBody && assignment.station === "sink") {
         const sink = ctrl.map.static_aabbs.find(box => box.id === dock.fixture);
         if (sink) {
           const face = (n[0] >= 0 ? sink.min_m[0] : sink.max_m[0]) * n[0] +
@@ -1573,7 +1581,8 @@ export class MealWorkcell {
       const lowBoard = a?.station === "board" && a.phase === "deliver" && withdraw?.cleared &&
         r.archetype_id === "optimus" && this.options.controller.isTaskDocked(r.id);
       const stage = this.handStages.get(r.id);
-      let opening = 0.024;
+      const raisedCaddy = takesRaisedCaddyBail(r.archetype_id, a);
+      let opening = raisedCaddy ? raisedBailDiameterM : .024;
       if (alignPickup && target && stage) {
         // Insert the lower finger under the bar while the upper finger is open.
         // Sliding an already closed jaw against the cylinder catches its mounting steel.
@@ -1587,7 +1596,9 @@ export class MealWorkcell {
         this.options.controller.isTaskDocked(r.id);
       // Keep the shelf lean while the caddy pulls clear. Bow lower only over the sink drainboard.
       const lowCaddy = lemonDock && a.phase === "deliver" && withdraw?.cleared && separation < .05;
-      const pitch = lowBoard || lowCaddy ? -.32 : lemonDock ? -.22 : undefined;
+      const dressSink = raisedCaddy && (a?.phase === "collect" || withdraw?.source === "sink" && !withdraw.cleared) &&
+        this.options.controller.isTaskDocked(r.id);
+      const pitch = lowBoard || lowCaddy || dressSink ? -.32 : lemonDock ? -.22 : undefined;
       cad.setWorkTarget(r.id, requested, opening, this.stepSeconds, pitch);
     }
   }
@@ -1774,7 +1785,8 @@ export class MealWorkcell {
       this.ready.set(
         w.id,
         a?.phase === "deliver" ? setDown(w.id) : Boolean(
-          !via && target && cad.workContactReached(w.id, target, 0.024) &&
+          !via && target &&
+            cad.workContactReached(w.id, target, takesRaisedCaddyBail(w.archetype_id, a) ? raisedBailDiameterM : .024) &&
             (a?.id !== "wash" || this.options.controller.isTaskDocked(w.id)),
         ),
       );

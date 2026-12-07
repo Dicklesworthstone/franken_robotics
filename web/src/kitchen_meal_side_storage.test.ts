@@ -183,7 +183,7 @@ async function startColdStores(mode: "human" | "hybrid") {
   const props = await MealProps.load(stations, (id) => glb("meal/" + id + ".glb"));
   const cell = new MealWorkcell({ scene, controller, cadFleet, contacts, manifest }, stations, staff, lab, props);
   cell.start(mode, "soup-and-broccoli", b);
-  return { b, cell, controller, props, contacts };
+  return { b, cell, controller, props, contacts, cadFleet };
 }
 
 test(
@@ -279,15 +279,17 @@ test(
 );
 
 test("from raw storage the arm-dog loads the sealing combi and Optimus seats the citrus caddy on the sink drainboard", async () => {
-  const { b, cell, controller, props, contacts } = await startColdStores("hybrid");
+  const { b, cell, controller, props, contacts, cadFleet } = await startColdStores("hybrid");
   const pan = props.cargo.get("broccoli-stock")!, caddy = props.cargo.get("side-lemons")!;
+  const dressing = props.cargo.get("side-dressing")!, raised = dressing.getObjectByName("meal_grip_cook")!;
   const origin = pan.getWorldPosition(new Vector3()), citrusOrigin = caddy.getWorldPosition(new Vector3());
   const pos = new Vector3();
   const idle = { source: "idle", frame_seq: 0, latency_ms: 0, collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0 };
   let packet = controller.snapshot(), distance = 0, freezerOpen = false, broadside = false;
   let heat = 0, citrusTravelM = 0, coolerOpen = false, drainboardSupport = false, sinkRetreatM = 0;
   let sinkRoot: [number, number] | undefined;
-  for (let i = 0; i < 4300 * 30 && b.elapsedS < 4300 && !(heat > 0 && sinkRetreatM > .20); i++) {
+  let dressingOrigin: Vector3 | undefined, dressingTravelM = 0, graspedRaisedBail = false;
+  for (let i = 0; i < 4300 * 30 && b.elapsedS < 4300 && !(heat > 0 && sinkRetreatM > .20 && dressingTravelM > 3); i++) {
     cell.beforeStep(1 / 30, packet);
     packet = controller.step(1 / 30, idle);
     cell.afterStep(packet);
@@ -310,6 +312,12 @@ test("from raw storage the arm-dog loads the sealing combi and Optimus seats the
       const root = packet.robots.find(r => r.id === "optimus-01")!.pose_blender_m;
       sinkRetreatM = Math.max(sinkRetreatM, Math.hypot(root.x - sinkRoot[0], root.y - sinkRoot[1]));
     }
+    if (b.lots["side-dressing"].holder === "optimus-01") {
+      if (!dressingOrigin) dressingOrigin = dressing.getWorldPosition(new Vector3());
+      dressingTravelM = Math.max(dressingTravelM, dressingOrigin.distanceTo(dressing.getWorldPosition(pos)));
+      graspedRaisedBail ||= cadFleet.workContactReached("optimus-01", raised.getWorldPosition(pos), .018) &&
+        !cadFleet.workContactReached("optimus-01", pos, .024);
+    }
     if (contacts.applianceHeat().steamOn) heat = Math.max(heat, b.side.steamHeatJ);
   }
   const state = cell.snapshot()!;
@@ -324,6 +332,8 @@ test("from raw storage the arm-dog loads the sealing combi and Optimus seats the
   expect(citrusTravelM, diag).toBeGreaterThan(14);
   expect(drainboardSupport, diag).toBe(true);
   expect(sinkRetreatM, diag).toBeGreaterThan(.20);
+  expect(graspedRaisedBail, diag).toBe(true);
+  expect(dressingTravelM, diag).toBeGreaterThan(3);
   expect(b.completed.has("lemon-wash"), diag).toBe(true);
   expect(b.lots["side-lemons"].holder).toBeNull();
   expect(b.side.rindKg).toBeGreaterThan(0);

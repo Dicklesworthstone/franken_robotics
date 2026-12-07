@@ -558,7 +558,7 @@ export class MealProps {
     return {key:"soup-pan/"+a.phase,toolId:"soup-pan" as const,gesture:"touch" as const,held,
       preserveGripDuringWalk:held,target:grips.right,leftTarget:grips.left,stancePoint:grips.right.clone().lerp(grips.left,0.5)};
   }
-  targetFor(batch:KitchenMealService,a:MealAssignment,out:Vector3,role?:MealRole) {
+  targetFor(batch:KitchenMealService,a:MealAssignment,out:Vector3,role?:MealRole,raisedBail=false) {
     const tool=this.tools.plan(batch,a)??this.soupPassPlan(batch,a);if(tool)return out.copy(tool.target);
     if(a.id==="water")return this.fillerValve.getWorldPosition(out);
     if(a.id==="wash")return this.rinse.lever.getWorldPosition(out);
@@ -566,7 +566,7 @@ export class MealProps {
     const id=batch.cargo(a.id), obj=id && this.cargo.get(id);
     const dock=this.stations[a.station];
     if(id && obj){
-      const grip=cargoHandle(obj,role);
+      const grip=raisedBail?obj.getObjectByName("meal_grip_cook"):cargoHandle(obj,role);
       if(!grip)throw new Error("Missing cooking vessel handle on "+id);
       if(a.phase==="collect")grip.getWorldPosition(out);
       else {this.seat(this.seatProbe,id,a.station);this.seatProbe.localToWorld(out.copy(grip.position));}

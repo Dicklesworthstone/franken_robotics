@@ -156,6 +156,34 @@ describe('posed people in the scene', () => {
     expect(view.group.children).toHaveLength(0);
   });
 
+  test('drawn hands follow the gestures: the pinch bone sits on the work point and a bent wrist carries its skin', async () => {
+    const view = await KitchenStaffView.fromGlbBytes(manifest, {p50: glbs.p50.slice(0)});
+    const work = {x: 4.9, y: 13.2, z: 0.92};
+    for (const gesture of ['touch', 'ladle'] as const) {
+      const crew = new KitchenStaffCrew(manifest);
+      crew.dispatch({staff_id: 'chef-prep', seq: 1, preset: 'p50', at: {x: 3.88, y: 13.05, yaw: 0}, goal: {x: 4.4, y: 13.05}, activity: 'prep', work_point: work, gesture});
+      let f = crew.frames()[0]!;
+      // Into the gesture, past its hand-over, at the top of a ladle scoop (1.25 s period).
+      for (let k = 0; k < 600 && !(f.gesture === gesture && Math.abs(f.audit.joint_angles_deg.wrist_flex_r - (gesture === 'ladle' ? 25 : 0)) < 0.5 && f.time_s > 4); k++) f = crew.step(1 / 60)[0]!;
+      expect(f.gesture).toBe(gesture);
+      view.sync([f]);
+      const meshes = view.meshes('chef-prep');
+      const pinch = meshes[0]!.skeleton.bones.find(b => b.name === 'pinch_grip_R')!;
+      expect(dist(toKitchen(pinch.getWorldPosition(new Vector3())), f.sockets.pinch_grip_R)).toBeLessThan(1e-6);
+      if (gesture === 'touch') expect(dist(f.sockets.pinch_grip_R, [work.x, work.y, work.z])).toBeLessThan(1e-6);
+      else expect(f.audit.joint_angles_deg.wrist_flex_r).toBeGreaterThan(24.5);
+      const rest = new Map(manifest.rigs.p50.bones.map(b => [b.name, b]));
+      const hand = meshes.flatMap(m => rigidVertices(m).map(v => ({...v, m}))).filter(v => v.bone === 'hand_R');
+      expect(hand.length).toBeGreaterThan(10);
+      for (const v of hand) {
+        const pose = f.bones.hand_R!;
+        const expected = add(pose.head, qRotate(pose.q, sub(v.rest, rest.get('hand_R')!.head_blender_m)));
+        const skinned = toKitchen(v.m.applyBoneTransform(v.i, new Vector3().fromBufferAttribute(v.m.geometry.getAttribute('position'), v.i)).applyMatrix4(v.m.matrixWorld));
+        expect(dist(skinned, expected)).toBeLessThan(1e-5);
+      }
+    }
+  });
+
   test('a frame for a preset the view did not load is an error, not a stand-in', async () => {
     const view = await KitchenStaffView.fromGlbBytes(manifest, {p50: glbs.p50.slice(0)});
     const crew = new KitchenStaffCrew(manifest);

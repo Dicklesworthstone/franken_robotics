@@ -35,6 +35,9 @@
  *  8. The torso hinges further forward when a task target is out of the arms' reach from the upright shoulders
  *     (upstream flexes only by the forward distance, so a tall cook at a low board stays out of reach). Targets
  *     still out of reach are approached with a soft limit, so the elbow never snaps straight.
+ *  9. Prep gestures beyond fs-mbd's chop. Each gesture names the socket it controls (pinch_grip_R for a grasp,
+ *     stir, ladle or wash; grip_R for the default chop) and the arm solve places that socket, not the palm, on its
+ *     target, with the wrist angle the gesture asks for.
  * Bone lengths are the GLB's; every reported joint angle, foot skate, gaze error and blade clearance is measured
  * from the posed bones, not copied from the commanded value.
  *
@@ -50,6 +53,19 @@ export const STAFF_MANIFEST_SCHEMA_ID = 'fs.kitchen.staff_rig.v1';
 export const STAFF_PRESETS = ['p05', 'p50', 'p95'] as const;
 export type StaffPreset = (typeof STAFF_PRESETS)[number];
 export type StaffActivity = 'walk' | 'carry' | 'prep';
+/**
+ * What the hands do at a prep work point:
+ * - `chop` (default): fs-mbd KnifePinchAndClaw. The right grip chops 7 cm right of the work point, and the left
+ *   claw stays at least 25 mm behind the blade.
+ * - `touch`: pinch_grip_R held still exactly on the work point (grasp, press, place). The left hand hangs free.
+ * - `stir`: pinch_grip_R circles the work point (radius 35 mm, 0.7 Hz). The left hand hangs free.
+ * - `wash`: both hands scrub around the work point, 60 mm either side of it, 30 mm fore and aft at 1.4 Hz, with
+ *   the wrists rocking 10 degrees.
+ * - `ladle`: pinch_grip_R scoops from the work point along a 0.10 m-radius arc towards the body and up (0.9 rad,
+ *   0.4 Hz), tilting the wrist up to 25 degrees.
+ */
+export type StaffGesture = 'chop' | 'touch' | 'stir' | 'wash' | 'ladle';
+export const STAFF_GESTURES: readonly StaffGesture[] = ['chop', 'touch', 'stir', 'wash', 'ladle'];
 export type StaffPart = 'torso' | 'head' | 'arm' | 'hand' | 'leg' | 'foot';
 export type StaffPhase = 'walking' | 'turning' | 'settling' | 'standing' | 'holding' | 'working';
 export type StanceFoot = 'both' | 'left' | 'right';
@@ -90,6 +106,19 @@ const HAND_TRANSITION_S = 0.6;
 /** Arm reach the torso hinge aims a task target inside, and where the soft reach limit starts (fractions). */
 const ARM_TASK_REACH = 0.94;
 const ARM_SOFT_FRACTION = 0.04;
+/** Gesture paths (correction 9). */
+const CHOP_SIDE_M = 0.07;
+const STIR_RADIUS_M = 0.035;
+const STIR_HZ = 0.7;
+const WASH_HALF_SPAN_M = 0.06;
+const WASH_AMPLITUDE_M = 0.03;
+const WASH_HZ = 1.4;
+const WASH_WRIST_RAD = 10 * (Math.PI / 180);
+const LADLE_RADIUS_M = 0.1;
+const LADLE_SWEEP_RAD = 0.9;
+const LADLE_HZ = 0.4;
+const LADLE_WRIST_RAD = 25 * (Math.PI / 180);
+const WRIST_RATE_RAD_S = 3;
 /** Fraction of a swing over which a toe bent at lift-off straightens. */
 const TOE_RELAX_SWING = 0.5;
 const MAX_HEEL_RISE_RAD = 30 * (Math.PI / 180);
@@ -727,6 +756,8 @@ export interface StaffDispatch {
   activity: StaffActivity;
   /** prep: the point the hands work at, e.g. on a counter (default: 0.45 m ahead at elbow height − 0.10 m). */
   work_point?: {x: number; y: number; z: number};
+  /** prep: what the hands do at the work point (default `chop`); see `StaffGesture`. */
+  gesture?: StaffGesture;
   /** carry: the vessel held at both handles; size_m = [handle-to-handle width, depth, height]. */
   load?: {id: string; mass_kg: number; size_m: Vec3};
   max_walk_speed_m_s?: number;
@@ -800,8 +831,11 @@ export interface StaffAudit {
   /** |height of the lowest sole point| of planted feet [m]. */
   stance_z_err_m: number;
   max_joint_omega_rad_s: number;
-  /** Distance from each hand's grip socket to its target [m] (null when the hand is free). */
+  /** Distance from each hand's controlled socket to its smoothed target, the arm solve's residual [m]. */
   hand_error_m: {left: number | null; right: number | null};
+  /** Distance from each hand's controlled socket to the commanded target in `hand_targets` [m]; it falls to the
+   *  solve's residual once a hand-over finishes (null when the hand is free). */
+  task_error_m: {left: number | null; right: number | null};
   /** Angle between the head's forward axis and the eye-to-target ray [deg]. */
   gaze_error_deg: number;
   com_inside_support: boolean;
@@ -826,6 +860,12 @@ export interface StaffFrame {
   carried: StaffCarriedVolume | null;
   gaze_target: Vec3;
   audit: StaffAudit;
+  /** The prep gesture being performed this frame (null while walking, turning, carrying or standing). */
+  gesture: StaffGesture | null;
+  /** The socket each hand places on its target (null for a free hand). */
+  hand_sockets: {left: StaffSocket | null; right: StaffSocket | null};
+  /** Where each controlled socket is commanded to be this frame, kitchen frame (null for a free hand). */
+  hand_targets: {left: Vec3 | null; right: Vec3 | null};
 }
 
 export interface StaffMotionProposal {
@@ -868,6 +908,12 @@ interface SmoothState {
   handTask: {L: boolean; R: boolean};
   handFrom: {L: Vec3 | null; R: Vec3 | null};
   handT: {L: number; R: number};
+  /** The socket each hand placed last frame, every socket's position last frame (kitchen), and the wrist angles. */
+  handSocket: {L: StaffSocket; R: StaffSocket};
+  /** What the hands were doing last frame: a gesture, `carry` or `free`. */
+  handMode: string;
+  prevSockets: Record<StaffSocket, Vec3> | null;
+  wrist: {L: number; R: number};
 }
 
 interface SimState {
@@ -891,13 +937,22 @@ interface Plan {
 }
 
 interface Targets {
+  /** Commanded positions of the controlled sockets (kitchen frame), null for a free hand. */
   left: Vec3 | null;
   right: Vec3 | null;
+  sockets: {L: StaffSocket; R: StaffSocket};
+  /** Wrist flex the gesture asks for [rad]. */
+  wrist: {L: number; R: number};
+  /** Fixed points the torso hinge keeps in reach for the whole gesture (its farthest extent), kitchen frame. */
+  reach: {L: Vec3 | null; R: Vec3 | null};
   gaze: Vec3;
   guard: boolean;
+  gesture: StaffGesture | null;
   carry: {load: NonNullable<StaffDispatch['load']> | null} | null;
   carriedMass: number;
 }
+
+const GRIPS = {L: 'grip_L', R: 'grip_R'} as const;
 
 function defaultWorkPoint(root: StaffRoot, p: Profile): Vec3 {
   return cookLocalToWorld(root, [0, 0.45 * p.scale, p.elbow - 0.1]);
@@ -920,32 +975,77 @@ function activityTargets(d: StaffDispatch, rig: StaffRig, st: SimState, plan: Pl
   const ahead = moving
     ? ([waypoint.x, waypoint.y, p.eye - 0.15] as Vec3)
     : cookLocalToWorld(root, [0, 1.25, p.eye - 0.1]);
+  const none = {wrist: {L: 0, R: 0}, guard: false, gesture: null, carry: null, carriedMass: 0};
   if (d.activity === 'carry') {
     const {halfSpan, carryY, carryZ} = carryHold(d, p);
+    const left = cookLocalToWorld(root, [-halfSpan, carryY, carryZ]);
+    const right = cookLocalToWorld(root, [halfSpan, carryY, carryZ]);
     return {
-      left: cookLocalToWorld(root, [-halfSpan, carryY, carryZ]),
-      right: cookLocalToWorld(root, [halfSpan, carryY, carryZ]),
+      ...none,
+      left,
+      right,
+      sockets: GRIPS,
+      reach: {L: left, R: right},
       gaze: ahead,
-      guard: false,
       carry: {load: d.load ?? null},
       carriedMass: d.load?.mass_kg ?? 0,
     };
   }
   if (d.activity === 'prep' && plan.arrived && plan.aligned) {
-    // fs-mbd KnifePinchAndClaw: pinch_grip_R on the knife, claw_grip_L >= 25 mm behind the blade plane.
     const w = d.work_point ? ([d.work_point.x, d.work_point.y, d.work_point.z] as Vec3) : defaultWorkPoint(root, p);
     const right: Vec3 = [Math.sin(root.yaw), -Math.cos(root.yaw), 0];
-    const chop = CHOP_LIFT_M * 0.5 * (1 - Math.cos(2 * Math.PI * CHOP_HZ * st.time));
-    return {
-      left: add(w, scale(right, -0.07)),
-      right: add(add(w, scale(right, 0.07)), [0, 0, 0.02 + chop]),
-      gaze: w,
-      guard: true,
-      carry: null,
-      carriedMass: 0,
-    };
+    const fwd: Vec3 = [Math.cos(root.yaw), Math.sin(root.yaw), 0];
+    const up: Vec3 = [0, 0, 1];
+    const at = (...terms: [Vec3, number][]) => terms.reduce((acc, [v, k]) => add(acc, scale(v, k)), w);
+    const gesture = d.gesture ?? 'chop';
+    const time = st.time;
+    const task = {...none, gaze: w, gesture};
+    if (gesture === 'touch') {
+      // A grasp or press: the pinch socket rests on the work point and stays there.
+      return {...task, left: null, right: w, sockets: {L: 'grip_L', R: 'pinch_grip_R'}, reach: {L: null, R: w}};
+    }
+    if (gesture === 'stir') {
+      const phi = 2 * Math.PI * STIR_HZ * time;
+      return {
+        ...task,
+        left: null,
+        right: at([right, STIR_RADIUS_M * Math.cos(phi)], [fwd, STIR_RADIUS_M * Math.sin(phi)]),
+        sockets: {L: 'grip_L', R: 'pinch_grip_R'},
+        reach: {L: null, R: at([fwd, STIR_RADIUS_M])},
+      };
+    }
+    if (gesture === 'wash') {
+      const s = Math.sin(2 * Math.PI * WASH_HZ * time);
+      return {
+        ...task,
+        left: at([right, -WASH_HALF_SPAN_M], [fwd, -WASH_AMPLITUDE_M * s]),
+        right: at([right, WASH_HALF_SPAN_M], [fwd, WASH_AMPLITUDE_M * s]),
+        sockets: {L: 'grip_L', R: 'pinch_grip_R'},
+        wrist: {L: -WASH_WRIST_RAD * s, R: WASH_WRIST_RAD * s},
+        reach: {L: at([right, -WASH_HALF_SPAN_M], [fwd, WASH_AMPLITUDE_M]), R: at([right, WASH_HALF_SPAN_M], [fwd, WASH_AMPLITUDE_M])},
+      };
+    }
+    if (gesture === 'ladle') {
+      // A scoop: from the work point along a circle about a pivot LADLE_RADIUS_M above it, towards the body.
+      const u = 0.5 * (1 - Math.cos(2 * Math.PI * LADLE_HZ * time));
+      const beta = LADLE_SWEEP_RAD * u;
+      return {
+        ...task,
+        left: null,
+        right: at([up, LADLE_RADIUS_M * (1 - Math.cos(beta))], [fwd, -LADLE_RADIUS_M * Math.sin(beta)]),
+        sockets: {L: 'grip_L', R: 'pinch_grip_R'},
+        wrist: {L: 0, R: LADLE_WRIST_RAD * u},
+        reach: {L: null, R: w},
+      };
+    }
+    // chop: fs-mbd KnifePinchAndClaw with the palm grips 7 cm either side of the work point; the claw is guarded
+    // >= 25 mm behind the blade plane through pinch_grip_R.
+    const chop = CHOP_LIFT_M * 0.5 * (1 - Math.cos(2 * Math.PI * CHOP_HZ * time));
+    const left = add(w, scale(right, -CHOP_SIDE_M));
+    const knife = add(add(w, scale(right, CHOP_SIDE_M)), [0, 0, 0.02 + chop]);
+    return {...task, left, right: knife, sockets: GRIPS, guard: true, reach: {L: left, R: knife}};
   }
-  return {left: null, right: null, gaze: ahead, guard: false, carry: null, carriedMass: 0};
+  return {...none, left: null, right: null, sockets: GRIPS, reach: {L: null, R: null}, gaze: ahead};
 }
 
 interface Solved {
@@ -955,6 +1055,9 @@ interface Solved {
   volumes: StaffVolume[];
   carried: StaffCarriedVolume | null;
   gaze: Vec3;
+  gesture: StaffGesture | null;
+  handSockets: StaffFrame['hand_sockets'];
+  handTargets: StaffFrame['hand_targets'];
   audit: StaffAudit;
   stance: StanceFoot;
   ankles: {left: [Vec3, Vec3]; right: [Vec3, Vec3]};
@@ -986,14 +1089,42 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
   };
   const freeL = freeHand(-1, 0.04 * p.scale + swing);
   const freeR = freeHand(1, 0.04 * p.scale - swing);
-  // Switching between a free hang and a task grip, the hand moves along a smoothstep from where it was.
+  // Correction 9: the arm solve places the controlled socket. Its rest offset from the elbow joint (forearm head),
+  // through the wrist bent `wrist` about the rest axis normal to the forearm, is the arm's second link.
+  for (const side of ['L', 'R'] as const) {
+    sm.wrist[side] = snap ? t.wrist[side] : approach(sm.wrist[side], t.wrist[side], WRIST_RATE_RAD_S * dt);
+  }
+  const armGeometry = (side: 'L' | 'R', socket: StaffSocket, wrist: number) => {
+    const upper = rig.bones[bone(rig, `upper_arm_${side}`)]!;
+    const fore = rig.bones[bone(rig, `forearm_${side}`)]!;
+    const hand = rig.bones[bone(rig, `hand_${side}`)]!;
+    const along = unit(sub(hand.head, fore.head));
+    const axis = unit(sub(AXIS_X, scale(along, dot(AXIS_X, along))));
+    const wristQ = qAxis(axis, wrist);
+    const link = add(sub(hand.head, fore.head), qRotate(wristQ, sub(rig.bones[bone(rig, socket)]!.head, hand.head)));
+    return {l1: dist(upper.head, fore.head), link, l2: norm(link), wristQ, axis};
+  };
+  const arm = {L: armGeometry('L', t.sockets.L, sm.wrist.L), R: armGeometry('R', t.sockets.R, sm.wrist.R)};
+  // Switching between a free hang and a task grip, to another gesture or to another socket, the controlled socket
+  // moves along a smoothstep from where it was, starting and ending at the gesture's own pace.
+  const mode = t.gesture ?? (t.carry ? 'carry' : 'free');
+  const modeChanged = sm.handMode !== mode;
+  sm.handMode = mode;
   const handOver = (side: 'L' | 'R', task: Vec3 | null, free: Vec3): Vec3 => {
     const want = task ? worldToCookLocal(root, task) : free;
-    const current = side === 'L' ? sm.handL : sm.handR;
-    if (!snap && current && sm.handTask[side] !== (task !== null)) {
+    const socket = t.sockets[side];
+    const socketChanged = sm.handSocket[side] !== socket || (modeChanged && task !== null);
+    let current = side === 'L' ? sm.handL : sm.handR;
+    if (!snap && current && socketChanged && sm.prevSockets) {
+      current = worldToCookLocal(root, sm.prevSockets[socket]);
+      if (side === 'L') sm.handL = current;
+      else sm.handR = current;
+    }
+    if (!snap && current && (sm.handTask[side] !== (task !== null) || socketChanged)) {
       sm.handFrom[side] = current;
       sm.handT[side] = 0;
     }
+    sm.handSocket[side] = socket;
     sm.handTask[side] = task !== null;
     const from = sm.handFrom[side];
     if (snap || !from || sm.handT[side] >= HAND_TRANSITION_S) return want;
@@ -1033,10 +1164,10 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
   // Correction 8: the smallest further hinge that brings every task target within the arm's reach, with the
   // shoulders placed by the skeleton's own spine chain.
   {
-    const armReach = ARM_TASK_REACH * (p.upperArm + p.forearm + 0.48 * p.hand);
+    const armReach = (side: 'L' | 'R') => ARM_TASK_REACH * (arm[side].l1 + arm[side].l2);
     const tasks: ['L' | 'R', Vec3][] = [];
-    if (t.left) tasks.push(['L', worldToCookLocal(root, t.left)]);
-    if (t.right) tasks.push(['R', worldToCookLocal(root, t.right)]);
+    if (t.reach.L) tasks.push(['L', worldToCookLocal(root, t.reach.L)]);
+    if (t.reach.R) tasks.push(['R', worldToCookLocal(root, t.reach.R)]);
     const spineShare: Record<string, number> = {pelvis: 0.15, spine_01: 0.28, spine_02: 0.3, spine_03: 0.27};
     const shoulderAt = (side: 'L' | 'R', tfRad: number, tyRad: number): Vec3 => {
       const chain = ['pelvis', 'spine_01', 'spine_02', 'spine_03', `clavicle_${side}`, `upper_arm_${side}`].map(nm => rig.bones[bone(rig, nm)]!);
@@ -1051,7 +1182,7 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
     };
     const deficit = (deg: number) => {
       let worst = -Infinity;
-      for (const [side, target] of tasks) worst = Math.max(worst, dist(shoulderAt(side, deg * RAD, tyDeg * RAD), target) - armReach);
+      for (const [side, target] of tasks) worst = Math.max(worst, dist(shoulderAt(side, deg * RAD, tyDeg * RAD), target) - armReach(side));
       return worst;
     };
     if (tasks.length && deficit(tfDeg) > 0) {
@@ -1281,25 +1412,27 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
       const shoulderLocal = worldToCookLocal(root, P[i]!);
       const target = side === 'L' ? sm.handL : sm.handR;
       const sol = solveArm2Link(shoulderLocal, target, side === 'L' ? -1 : 1, p, rom);
-      // Correction 7: keep fs-mbd's elbow direction, place the grip exactly.
-      const l2 = p.forearm + 0.48 * p.hand;
-      // Soft reach limit: past (1 - ARM_SOFT_FRACTION) of full reach the grip approaches full extension
+      // Correction 7: keep fs-mbd's elbow direction, place the controlled socket exactly (correction 9).
+      const {l1, l2} = arm[side];
+      // Soft reach limit: past (1 - ARM_SOFT_FRACTION) of full reach the socket approaches full extension
       // exponentially, so the elbow straightens smoothly instead of at an unbounded rate.
-      const full = p.upperArm + l2;
+      const full = l1 + l2;
       const soft = ARM_SOFT_FRACTION * full;
       const toTarget = sub(target, shoulderLocal);
       const dTarget = norm(toTarget);
       const dSoft = full - soft;
       const reachTo = dTarget > dSoft ? add(shoulderLocal, scale(toTarget, (dSoft + soft * (1 - Math.exp(-(dTarget - dSoft) / soft))) / dTarget)) : target;
-      const elbowLocal = solveLeg(shoulderLocal, reachTo, p.upperArm, l2, sub(sol.elbow, shoulderLocal));
+      const elbowLocal = solveLeg(shoulderLocal, reachTo, l1, l2, sub(sol.elbow, shoulderLocal));
       const handLocal = add(elbowLocal, scale(unit(sub(reachTo, elbowLocal)), l2));
       arms[side] = {elbow: cookLocalToWorld(root, elbowLocal), hand: cookLocalToWorld(root, handLocal)};
       const fore = bones[bone(rig, `forearm_${side}`)]!;
       Q[i] = swingTo(i, sub(fore.head, b.head), sub(arms[side]!.elbow, P[i]!));
     } else if (name === 'forearm_L' || name === 'forearm_R') {
       P[i] = fk(i);
-      const grip = bones[bone(rig, `grip_${side}`)]!;
-      Q[i] = swingTo(i, sub(grip.head, b.head), sub(arms[side]!.hand, P[i]!));
+      Q[i] = swingTo(i, arm[side].link, sub(arms[side]!.hand, P[i]!));
+    } else if (name === 'hand_L' || name === 'hand_R') {
+      P[i] = fk(i);
+      Q[i] = qNormalize(qMul(Q[b.parent]!, arm[side].wristQ));
     } else if (name === 'thigh_L' || name === 'thigh_R') {
       P[i] = fk(i);
       const shin = bones[side === 'L' ? iShinL : iShinR]!;
@@ -1433,6 +1566,18 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
     };
   };
   const elbow = (s: 'L' | 'R') => angleBetween(dirOf(`upper_arm_${s}`, `forearm_${s}`), dirOf(`forearm_${s}`, `hand_${s}`));
+  // Wrist flex: the hand bone's turn against the forearm about the wrist axis, measured from the posed bones.
+  const wristFlex = (s: 'L' | 'R') => {
+    const fore = bonePoses[`forearm_${s}`]!;
+    const hand = bonePoses[`hand_${s}`]!;
+    const restFore = rig.bones[bone(rig, `forearm_${s}`)]!;
+    const restHand = rig.bones[bone(rig, `hand_${s}`)]!;
+    const signed = (df: Vec3, dh: Vec3, axis: Vec3) => Math.atan2(dot(cross(df, dh), axis), dot(df, dh));
+    const axis = arm[s].axis;
+    const now = signed(unit(sub(hand.head, fore.head)), unit(sub(hand.tail, hand.head)), qRotate(fore.q, axis));
+    const rest = signed(unit(sub(restHand.head, restFore.head)), unit(sub(restHand.tail, restHand.head)), axis);
+    return wrapAngle(now - rest) * DEG;
+  };
   const shL = shoulderAngles('L');
   const shR = shoulderAngles('R');
   const legL = legAngles('L');
@@ -1445,11 +1590,11 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
     shoulder_flex_l: shL.flex,
     shoulder_abd_l: shL.abd,
     elbow_flex_l: elbow('L'),
-    wrist_flex_l: 0,
+    wrist_flex_l: wristFlex('L'),
     shoulder_flex_r: shR.flex,
     shoulder_abd_r: shR.abd,
     elbow_flex_r: elbow('R'),
-    wrist_flex_r: 0,
+    wrist_flex_r: wristFlex('R'),
     hip_flex_l: legL.hip,
     knee_flex_l: legL.knee,
     ankle_pitch_l: legL.ankle,
@@ -1473,7 +1618,8 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
   const headQ = Q[bone(rig, 'head')]!;
   const eye = posed(bone(rig, 'head'), [0, 0, p.eye]);
   const gazeError = angleBetween(qRotate(headQ, AXIS_Y), unit(sub(t.gaze, eye)));
-  const handErr = (s: 'L' | 'R', target: Vec3 | null) => (target ? dist(sockets[`grip_${s}`], target) : null);
+  const handErr = (s: 'L' | 'R', target: Vec3 | null) => (target ? dist(sockets[t.sockets[s]], target) : null);
+  sm.prevSockets = sockets;
   let bladeClearance: number | null = null;
   if (bladeNormal) {
     const nWorld = sub(cookLocalToWorld(root, bladeNormal), cookLocalToWorld(root, [0, 0, 0]));
@@ -1486,6 +1632,9 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
     volumes,
     carried,
     gaze: t.gaze,
+    gesture: t.gesture,
+    handSockets: {left: t.left ? t.sockets.L : null, right: t.right ? t.sockets.R : null},
+    handTargets: {left: t.left, right: t.right},
     stance,
     ankles,
     audit: {
@@ -1499,6 +1648,7 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
         left: handErr('L', t.left ? cookLocalToWorld(root, sm.handL) : null),
         right: handErr('R', t.right ? cookLocalToWorld(root, sm.handR) : null),
       },
+      task_error_m: {left: handErr('L', t.left), right: handErr('R', t.right)},
       gaze_error_deg: gazeError,
       com_inside_support: comInside,
       blade_claw_clearance_m: bladeClearance,
@@ -1569,6 +1719,7 @@ export class KitchenStaffCrew {
     if (cmd.load) checkFinite('load', cmd.load.mass_kg, ...cmd.load.size_m);
     if (cmd.at) checkFinite('at', cmd.at.x, cmd.at.y, cmd.at.yaw);
     if (!['walk', 'carry', 'prep'].includes(cmd.activity)) throw new Error(`staff dispatch: activity ${String(cmd.activity)}`);
+    if (cmd.gesture !== undefined && !STAFF_GESTURES.includes(cmd.gesture)) throw new Error(`staff dispatch: gesture ${String(cmd.gesture)}`);
     const existing = this.members.get(cmd.staff_id);
     if (existing) {
       if (cmd.seq <= existing.dispatch.seq) return false;
@@ -1586,7 +1737,7 @@ export class KitchenStaffCrew {
       root,
       time: 0,
       gait: newGait(root, rig.profile),
-      smooth: {init: false, handL: null, handR: null, tf: 0, ty: 0, shiftY: 0, neckYaw: 0, neckPitch: 0, toe: {L: 0, R: 0}, toeLift: {L: 0, R: 0}, wasSwinging: {L: false, R: false}, footPitch: {L: 0, R: 0}, liftPitch: {L: 0, R: 0}, pelvisZ: null, handTask: {L: false, R: false}, handFrom: {L: null, R: null}, handT: {L: HAND_TRANSITION_S, R: HAND_TRANSITION_S}},
+      smooth: {init: false, handL: null, handR: null, tf: 0, ty: 0, shiftY: 0, neckYaw: 0, neckPitch: 0, toe: {L: 0, R: 0}, toeLift: {L: 0, R: 0}, wasSwinging: {L: false, R: false}, footPitch: {L: 0, R: 0}, liftPitch: {L: 0, R: 0}, pelvisZ: null, handTask: {L: false, R: false}, handFrom: {L: null, R: null}, handT: {L: HAND_TRANSITION_S, R: HAND_TRANSITION_S}, handSocket: {L: 'grip_L', R: 'grip_R'}, handMode: 'free', prevSockets: null, wrist: {L: 0, R: 0}},
       prevLocal: null,
       prevAnkles: null,
     };
@@ -1788,6 +1939,9 @@ export class KitchenStaffCrew {
         carried: s.carried,
         gaze_target: s.gaze,
         audit: s.audit,
+        gesture: s.gesture,
+        hand_sockets: s.handSockets,
+        hand_targets: s.handTargets,
       });
     }
     return out;

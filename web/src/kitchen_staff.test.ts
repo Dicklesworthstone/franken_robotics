@@ -5,6 +5,7 @@ import {
   MAX_STANCE_FOOT_Z_ERR_M,
   MIN_CLAW_BLADE_OFFSET_M,
   STAFF_CAPSULE_IDS,
+  STAFF_GESTURES,
   STAFF_PRESETS,
   cookLocalToWorld,
   parseStaffManifest,
@@ -15,6 +16,7 @@ import {
   type StaffCarriedVolume,
   type StaffDispatch,
   type StaffFrame,
+  type StaffGesture,
   type StaffPreset,
   type StaffVolume,
   type Vec3,
@@ -265,5 +267,176 @@ describe('dispatch and commit protocol', () => {
     expect(dist(back, local)).toBeLessThan(1e-12);
     // yaw 0 faces +x: forward (local y) is kitchen +x.
     expect(dist(cookLocalToWorld({x: 0, y: 0, yaw: 0}, [0, 1, 0]), [1, 0, 0])).toBeLessThan(1e-12);
+  });
+});
+
+describe('prep gestures', () => {
+  const WORK = {x: 2.5, y: 0.2, z: 0.91};
+  const W: Vec3 = [WORK.x, WORK.y, WORK.z];
+  const prep = (preset: StaffPreset, gesture?: StaffGesture): StaffDispatch => ({
+    staff_id: 'chef-prep', seq: 1, preset, at: {x: 0, y: 0, yaw: 0}, goal: {x: 2, y: 0}, activity: 'prep', work_point: WORK,
+    ...(gesture ? {gesture} : {}),
+  });
+  /** Frames of the gesture once its 0.6 s hand-over from the walk-in hang has finished. */
+  const settled = (frames: StaffFrame[]) => {
+    const first = frames.findIndex(f => f.gesture !== null);
+    expect(first).toBeGreaterThan(0);
+    const out = frames.slice(first + 40);
+    expect(out.length).toBeGreaterThan(200);
+    for (const f of out) expect(f.phase).toBe('working');
+    return out;
+  };
+  /** Cook-local unit axes of the person at a frame. */
+  const axes = (f: StaffFrame) => ({
+    fwd: [Math.cos(f.root.yaw), Math.sin(f.root.yaw), 0] as Vec3,
+    right: [Math.sin(f.root.yaw), -Math.cos(f.root.yaw), 0] as Vec3,
+  });
+  const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const minus = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+  const healthy = (f: StaffFrame) => {
+    expect(f.audit.rom_violations).toEqual([]);
+    expect(f.audit.stance_skate_m).toBeLessThan(MAX_FOOT_SKATE_M);
+    expect(f.audit.max_joint_omega_rad_s).toBeLessThan(JOINT_RATE_BOUND_RAD_S);
+    expect(f.audit.com_inside_support).toBe(true);
+  };
+
+  for (const preset of STAFF_PRESETS) {
+    test(`${preset} touch: pinch_grip_R rests exactly on the work point and stays there`, () => {
+      const frames = run(prep(preset, 'touch'), 8);
+      let prev: Vec3 | null = null;
+      for (const f of settled(frames)) {
+        healthy(f);
+        expect(f.gesture).toBe('touch');
+        expect(f.hand_sockets).toEqual({left: null, right: 'pinch_grip_R'});
+        expect(f.hand_targets).toEqual({left: null, right: W});
+        expect(dist(f.sockets.pinch_grip_R, W)).toBeLessThan(1e-6);
+        expect(f.audit.task_error_m.right!).toBeLessThan(1e-6);
+        expect(f.audit.blade_claw_clearance_m).toBeNull();
+        if (prev) expect(dist(f.sockets.pinch_grip_R, prev)).toBeLessThan(1e-9);
+        prev = f.sockets.pinch_grip_R;
+      }
+    });
+  }
+
+  test('chop stays the default and unchanged: palm grips 7 cm either side, claw guarded, pinch off the point', () => {
+    const plain = run(prep('p50'), 7);
+    const chop = run(prep('p50', 'chop'), 7);
+    expect(chop.map(f => f.sockets)).toEqual(plain.map(f => f.sockets));
+    for (const f of settled(plain)) {
+      healthy(f);
+      expect(f.gesture).toBe('chop');
+      expect(f.hand_sockets).toEqual({left: 'grip_L', right: 'grip_R'});
+      const {right} = axes(f);
+      // Left grip 7 cm left of the work point; the knife grip 7 cm right of it and 20 to 50 mm above.
+      expect(dist(f.sockets.grip_L, [W[0] - 0.07 * right[0], W[1] - 0.07 * right[1], W[2]])).toBeLessThan(1e-6);
+      const knife = minus(f.sockets.grip_R, W);
+      expect(dot(knife, right)).toBeCloseTo(0.07, 6);
+      expect(knife[2]).toBeGreaterThan(0.02 - 1e-6);
+      expect(knife[2]).toBeLessThan(0.05 + 1e-6);
+      expect(f.audit.blade_claw_clearance_m!).toBeGreaterThanOrEqual(MIN_CLAW_BLADE_OFFSET_M);
+      // Why a grasp needs `touch`: under chop the pinch socket is 5 to 9 cm from the work point.
+      expect(dist(f.sockets.pinch_grip_R, W)).toBeGreaterThan(0.05);
+    }
+  });
+
+  test('stir circles pinch_grip_R 35 mm around the work point at its height', () => {
+    const frames = settled(run(prep('p95', 'stir'), 8));
+    const angles: number[] = [];
+    for (const f of frames) {
+      healthy(f);
+      expect(f.audit.task_error_m.right!).toBeLessThan(1e-6);
+      const d = minus(f.sockets.pinch_grip_R, W);
+      expect(Math.hypot(d[0], d[1])).toBeCloseTo(0.035, 6);
+      expect(Math.abs(d[2])).toBeLessThan(1e-6);
+      angles.push(Math.atan2(d[1], d[0]));
+    }
+    // At 0.7 Hz the socket goes all the way round.
+    const bins = new Set(angles.map(a => Math.floor(((a + Math.PI) / (2 * Math.PI)) * 12)));
+    expect(bins.size).toBe(12);
+  });
+
+  test('wash scrubs both hands either side of the work point with the wrists rocking', () => {
+    const frames = settled(run(prep('p05', 'wash'), 8));
+    let wristMin = Infinity;
+    let wristMax = -Infinity;
+    for (const f of frames) {
+      healthy(f);
+      expect(f.hand_sockets).toEqual({left: 'grip_L', right: 'pinch_grip_R'});
+      expect(f.audit.task_error_m.left!).toBeLessThan(1e-6);
+      expect(f.audit.task_error_m.right!).toBeLessThan(1e-6);
+      const {fwd, right} = axes(f);
+      const l = minus(f.sockets.grip_L, W);
+      const r = minus(f.sockets.pinch_grip_R, W);
+      expect(dot(l, right)).toBeCloseTo(-0.06, 6);
+      expect(dot(r, right)).toBeCloseTo(0.06, 6);
+      expect(Math.abs(dot(r, fwd))).toBeLessThan(0.03 + 1e-6);
+      expect(dot(l, fwd)).toBeCloseTo(-dot(r, fwd), 6);
+      const a = f.audit.joint_angles_deg;
+      expect(a.wrist_flex_l).toBeCloseTo(-a.wrist_flex_r, 6);
+      wristMin = Math.min(wristMin, a.wrist_flex_r);
+      wristMax = Math.max(wristMax, a.wrist_flex_r);
+    }
+    expect(wristMin).toBeLessThan(-9.5);
+    expect(wristMax).toBeGreaterThan(9.5);
+    expect(Math.max(-wristMin, wristMax)).toBeLessThan(10 + 1e-6);
+  });
+
+  test('ladle scoops pinch_grip_R from the work point towards the body and tilts the wrist with the lift', () => {
+    const frames = settled(run(prep('p50', 'ladle'), 8));
+    const pivot: Vec3 = [W[0], W[1], W[2] + 0.1];
+    let lowest = Infinity;
+    let highest = -Infinity;
+    for (const f of frames) {
+      healthy(f);
+      expect(f.audit.task_error_m.right!).toBeLessThan(1e-6);
+      const {fwd, right} = axes(f);
+      const d = minus(f.sockets.pinch_grip_R, W);
+      expect(dist(f.sockets.pinch_grip_R, pivot)).toBeCloseTo(0.1, 6);
+      expect(Math.abs(dot(d, right))).toBeLessThan(1e-6);
+      expect(dot(d, fwd)).toBeLessThan(1e-6);
+      lowest = Math.min(lowest, d[2]);
+      highest = Math.max(highest, d[2]);
+      // The wrist tilts in step with the sweep: 25 degrees at the top of the 0.9 rad arc. The sweep angle is read
+      // back from where the socket is on the arc.
+      const sweep = Math.atan2(-dot(d, fwd), 0.1 - d[2]);
+      expect(f.audit.joint_angles_deg.wrist_flex_r).toBeCloseTo((25 * sweep) / 0.9, 1);
+    }
+    expect(lowest).toBeLessThan(1e-4);
+    expect(highest).toBeGreaterThan(0.1 * (1 - Math.cos(0.9)) - 1e-3);
+  });
+
+  test('switching gestures in place hands the socket over smoothly', () => {
+    const crew = new KitchenStaffCrew(manifest);
+    const base = prep('p05');
+    crew.dispatch(base);
+    for (let k = 0; k < 300; k++) crew.step(DT);
+    let seq = 1;
+    for (const gesture of ['touch', 'stir', 'ladle', 'wash', 'chop', 'touch'] as const) {
+      expect(crew.dispatch({...base, seq: ++seq, gesture})).toBe(true);
+      let prev = crew.frames()[0]!.sockets.pinch_grip_R;
+      for (let k = 0; k < 90; k++) {
+        const f = crew.step(DT)[0]!;
+        healthy(f);
+        expect(f.phase).toBe('working');
+        expect(dist(f.sockets.pinch_grip_R, prev) / DT).toBeLessThan(0.5);
+        prev = f.sockets.pinch_grip_R;
+      }
+      const f = crew.frames()[0]!;
+      expect(f.gesture).toBe(gesture);
+      expect(f.audit.task_error_m.right!).toBeLessThan(1e-6);
+    }
+    expect(dist(crew.frames()[0]!.sockets.pinch_grip_R, W)).toBeLessThan(1e-6);
+  });
+
+  test('gestures are reported only while performed, and an unknown gesture is refused', () => {
+    expect(STAFF_GESTURES).toEqual(['chop', 'touch', 'stir', 'wash', 'ladle']);
+    const frames = run(prep('p50', 'touch'), 6);
+    expect(frames[0]!.gesture).toBeNull();
+    expect(frames[0]!.hand_sockets).toEqual({left: null, right: null});
+    expect(frames.at(-1)!.gesture).toBe('touch');
+    const walk = run(scenario('walk', 'p50'), 1);
+    expect(walk.every(f => f.gesture === null)).toBe(true);
+    const crew = new KitchenStaffCrew(manifest);
+    expect(() => crew.dispatch({...prep('p50'), gesture: 'juggle' as StaffGesture})).toThrow('gesture');
   });
 });

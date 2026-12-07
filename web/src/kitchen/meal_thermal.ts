@@ -61,6 +61,7 @@ export class Stockpot {
   waterKg = 0;
   evaporatedKg = 0;
   suppliedJ = 0;
+  passHeatJ = 0;
   constructor(readonly lab: KitchenMeasurements, private steelKg: number) {}
 
   get contentsKg() {
@@ -82,17 +83,34 @@ export class Stockpot {
   }
 
   /** Positive heat above the pressure-dependent boiling point leaves as water vapor. */
-  advance(dt: number, setting: "off" | "boil" | "simmer" | "hold") {
+  advance(
+    dt: number,
+    setting: "off" | "boil" | "simmer" | "hold" | "pass",
+    shelf?: { limitW: number; setpointC: number },
+  ) {
     if (this.contentsKg === 0 || dt <= 0) return;
+    if (
+      setting === "pass" &&
+      (!shelf || !Number.isFinite(shelf.limitW) || shelf.limitW < 0 || !Number.isFinite(shelf.setpointC))
+    ) {
+      throw new RangeError("Heated shelf needs a finite power allocation and thermostat setpoint");
+    }
     const boiling = this.lab.boilingC;
-    const target = setting === "boil" ? boiling + 1 : setting === "simmer" ? boiling - 4 : 66;
+    const target = setting === "pass"
+      ? shelf!.setpointC
+      : setting === "boil"
+      ? boiling + 1
+      : setting === "simmer"
+      ? boiling - 4
+      : 66;
     // Commercial gas ring rated 10 kW as in the source stove. A cook turns it down at the target.
-    const full = 10_000 * this.lab.gasEfficiency;
+    const full = setting === "pass" ? shelf!.limitW : 10_000 * this.lab.gasEfficiency;
     const lossW = 5.5 * (this.temperatureC - ambientC);
     const powerW = setting === "off"
       ? 0
-      : Math.min(full, Math.max(0, lossW + (target - this.temperatureC) * 230));
+      : Math.min(full, Math.max(0, lossW + (target - this.temperatureC) * (setting === "pass" ? 18 : 230)));
     this.suppliedJ += powerW * dt;
+    if (setting === "pass") this.passHeatJ += powerW * dt;
     const energy = (powerW - lossW) * dt;
     const sensible = Math.min(energy, (boiling - this.temperatureC) * this.capacity);
     this.temperatureC += sensible / this.capacity;

@@ -5,6 +5,7 @@ import {
   lemonBroccoliDocks,
   lemonBroccoliJobs,
   LemonBroccoliSide,
+  servingShelf,
 } from "./meal_side";
 
 /** USDA CACFP adult minestrone, 25-serving batch. Keep the pasta separate through hot holding. */
@@ -91,6 +92,13 @@ export function mealStations(fixtures: FixtureRow[]): MealStations {
       work[0] += offset * lateral[0] + 0.34 * normal[0];
       work[1] += offset * lateral[1] + 0.34 * normal[1];
       work[2] -= 0.06;
+    }
+    if (id === "veg-sink-prep-1") {
+      // FrankenSim's grip_R is on the faucet. The 48-inch sink's right drainboard
+      // spans x=0.64…1.219 m at counter height; set down the tray on that steel.
+      work[0] += 0.58 * lateral[0] - 0.13 * normal[0];
+      work[1] += 0.58 * lateral[1] - 0.13 * normal[1];
+      work[2] -= 0.14;
     }
     const offset = (work[0] - stance[0]) * lateral[0] + (work[1] - stance[1]) * lateral[1];
     stance[0] += offset * lateral[0];
@@ -321,8 +329,10 @@ export class KitchenMealService {
   readonly completed = new Set<JobId>();
   readonly assignments = new Map<string, MealAssignment>();
   readonly history: { id: JobId; worker: string; atS: number }[] = [];
+  private waitingSince = new Map<JobId, number>();
   readonly lots: Record<Cargo, MealLot>;
   readonly dishes: ServedDish[] = [];
+  private portionCount = { soup: 0, pasta: 0 };
   readonly side: LemonBroccoliSide;
   private readonly jobs: readonly JobSpec[];
   elapsedS = 0;
@@ -331,6 +341,8 @@ export class KitchenMealService {
   humanOnShiftS = 0;
   robotOnShiftS = 0;
   soupDwellS = 0;
+  fillingWater = false;
+  washingProduce = false;
   pastaDwellS = 0;
   pastaHotSeconds = 0;
   drainedKg = 0;
@@ -372,11 +384,41 @@ export class KitchenMealService {
   cargo(id: JobId) {
     return this.spec(id).cargo;
   }
+  remainingWorkS(a: MealAssignment) {
+    const job = this.spec(a.id);
+    return Math.max(0, job.seconds / (job.from === job.to ? 1 : 2) - a.progress);
+  }
   get jobCount() {
     return this.jobs.length;
   }
   get finished() {
     return this.completed.has("serve") && (this.menu === "minestrone" || this.side.finished);
+  }
+  portionsServed(component: "soup" | "pasta" | "broccoli") {
+    return component === "broccoli"
+      ? this.side.dishes.reduce((n, d) => n + d.portions, 0)
+      : this.portionCount[component];
+  }
+  /** Transfer the next guest's share into its family bowl after a completed ladle stroke. */
+  servePortion(component: "soup" | "pasta" | "broccoli", ordinal: number): boolean {
+    if (component === "broccoli") {
+      const served = this.side.servePortion(ordinal);
+      if (served) this.lots["side-pan"].kg = this.side.panKg;
+      return served;
+    }
+    if (
+      !Number.isInteger(ordinal) || ordinal < 0 || ordinal >= 25 || ordinal !== this.portionCount[component]
+    ) return false;
+    const lot = this.lots[component === "soup" ? "soup-pan" : "pasta-pan"], pot = this[component];
+    if (lot.at !== "pass" || lot.holder || pot.contentsKg <= 0 || pot.temperatureC < 60) return false;
+    const bowl = Math.floor(ordinal / 5), dish = this.dishes[bowl] ?? { soupKg: 0, pastaKg: 0 };
+    this.dishes[bowl] = dish;
+    const kg = pot.transferFraction(1 / (25 - ordinal));
+    if (component === "soup") dish.soupKg += kg;
+    else dish.pastaKg += kg;
+    this.portionCount[component]++;
+    lot.kg = pot.contentsKg;
+    return true;
   }
   private eligible(worker: MealWorker, job: JobSpec) {
     if (this.mode === "human" && worker.role !== "cook") return false;
@@ -406,15 +448,37 @@ export class KitchenMealService {
     }
   }
   private updateHeat(dt: number) {
-    if (this.menu === "soup-and-broccoli") this.side.advance(dt);
-    const pastaPan = this.lots["pasta-pan"], soupPan = this.lots["soup-pan"];
+    const pastaPan = this.lots["pasta-pan"], soupPan = this.lots["soup-pan"], sidePan = this.lots["side-pan"];
+    const seated = (pan: MealLot) => pan.at === "pass" && !pan.holder && pan.kg > 0;
+    const occupied = [pastaPan, soupPan, sidePan].filter(seated).length;
+    const shelf = {
+      limitW: occupied ? servingShelf.ratedW * servingShelf.transferEfficiency / occupied : 0,
+      setpointC: servingShelf.setpointC,
+    };
+    if (this.menu === "soup-and-broccoli") {
+      this.side.advance(dt, { passHeatW: seated(sidePan) ? shelf.limitW : 0 });
+    }
     this.pasta.advance(
       dt,
-      pastaPan.holder || pastaPan.at === "pass" ? "off" : this.completed.has("drain") ? "hold" : "boil",
+      seated(pastaPan)
+        ? "pass"
+        : !this.completed.has("water") || pastaPan.holder || pastaPan.at === "served"
+        ? "off"
+        : this.completed.has("drain")
+        ? "hold"
+        : "boil",
+      shelf,
     );
     this.soup.advance(
       dt,
-      soupPan.holder || soupPan.at === "pass" ? "off" : this.completed.has("probe") ? "hold" : "simmer",
+      seated(soupPan)
+        ? "pass"
+        : soupPan.holder || soupPan.at === "served"
+        ? "off"
+        : this.completed.has("probe")
+        ? "hold"
+        : "simmer",
+      shelf,
     );
     if (this.completed.has("load-veg") && this.soup.temperatureC >= this.lab.boilingC - 8) {
       this.soupDwellS += dt;
@@ -429,7 +493,7 @@ export class KitchenMealService {
       if (!this.side.complete(job)) throw new Error("Side dish is not ready for " + job);
       if (job === "broccoli-stock") this.lots["broccoli-stock"].at = "in-pot";
       if (job === "lemon-wash") {
-        this.lots["side-dressing"].kg = this.lots["side-lemons"].kg;
+        this.lots["side-dressing"].kg = this.side.cargoKg("side-dressing");
         this.lots["side-lemons"].at = "in-pot";
       }
       if (job === "broccoli-finish") {
@@ -439,9 +503,6 @@ export class KitchenMealService {
       if (job === "broccoli-serve") this.lots["side-pan"].at = "served";
     }
     switch (job) {
-      case "water":
-        this.pasta.add(0, ingredients.pastaWaterKg, 18);
-        break;
       case "pasta-in":
         this.pasta.add(ingredients.macaroniDryKg, 0, 22);
         this.lots["dry-pasta"].at = "in-pot";
@@ -470,11 +531,12 @@ export class KitchenMealService {
         this.lots["soup-pan"].kg = this.soup.contentsKg;
         break;
       case "serve":
-        for (let remaining = 5; remaining > 0; remaining--) {
-          this.dishes.push({
-            soupKg: this.soup.transferFraction(1 / remaining),
-            pastaKg: this.pasta.transferFraction(1 / remaining),
-          });
+        for (const component of ["soup", "pasta"] as const) {
+          for (let i = this.portionCount[component]; i < 25; i++) {
+            if (!this.servePortion(component, i)) {
+              throw new Error("Serving requires both hot pans at the pass");
+            }
+          }
         }
         this.lots["pasta-pan"].at = "served";
         this.lots["soup-pan"].at = "served";
@@ -485,15 +547,26 @@ export class KitchenMealService {
   private dispatch(crew: MealWorker[]) {
     const active = [...this.assignments.values()];
     const claimed = new Set(active.map((a) => a.id));
-    const booked = new Set(active.map((a) => a.station));
+    const booked = new Set(active.flatMap((a) => [a.station, this.spec(a.id).to]));
     for (const job of this.jobs) {
       const id = job.id as JobId;
       if (
-        this.completed.has(id) || claimed.has(id) || booked.has(job.from) ||
+        this.completed.has(id) || claimed.has(id) || booked.has(job.from) || booked.has(job.to) ||
         !job.after.every((dep) => this.completed.has(dep as JobId)) || !this.processReady(id)
       ) continue;
       const [x, y] = this.stations[job.from].approach;
-      const free = crew.filter((w) => !this.assignments.has(w.id) && this.eligible(w, job));
+      const capable = crew.filter((w) => this.eligible(w, job));
+      const since = this.waitingSince.get(id) ?? this.elapsedS;
+      this.waitingSince.set(id, since);
+      // A stock run can wait for an assigned carrier while the cooks stay on their line.
+      // A cook takes over if the queue has waited a full prep cycle without a robot.
+      const reserveCarrier = this.mode === "hybrid" && job.role === "carry" && capable.some((w) =>
+        w.role !== "cook"
+      ) &&
+        this.elapsedS - since < 90;
+      const free = capable.filter((w) =>
+        !this.assignments.has(w.id) && (!reserveCarrier || w.role !== "cook")
+      );
       // Leave knives and hot-pot work to an available cook; let robots do the carrying.
       const cost = (w: MealWorker) =>
         Math.hypot(w.position[0] - x, w.position[1] - y) +
@@ -501,6 +574,7 @@ export class KitchenMealService {
       free.sort((a, b) => cost(a) - cost(b) || a.id.localeCompare(b.id));
       const worker = free[0];
       if (!worker) continue;
+      this.waitingSince.delete(id);
       this.assignments.set(worker.id, {
         id,
         worker: worker.id,
@@ -510,13 +584,18 @@ export class KitchenMealService {
       });
       claimed.add(id);
       booked.add(job.from);
+      booked.add(job.to);
     }
   }
   action(worker: MealWorker): MealAction {
     const a = this.assignments.get(worker.id);
     if (!a) return "idle";
     const p = this.stations[a.station].approach;
-    if (Math.hypot(worker.position[0] - p[0], worker.position[1] - p[1]) < 0.24) return "prep";
+    if (
+      worker.atDock
+        ? worker.atDock(a)
+        : Math.hypot(worker.position[0] - p[0], worker.position[1] - p[1]) < 0.24
+    ) return "prep";
     return a.phase === "deliver" ? "carry" : "walk";
   }
   advance(dt: number, crew: MealWorker[]) {
@@ -525,6 +604,8 @@ export class KitchenMealService {
     }
     if (this.finished) return;
     this.elapsedS += dt;
+    this.fillingWater = false;
+    this.washingProduce = false;
     this.updateHeat(dt);
     this.dispatch(crew);
     for (const worker of crew) {
@@ -550,7 +631,13 @@ export class KitchenMealService {
       if (
         lot && (a.phase === "collect" ? lot.at !== job.from || lot.holder !== null : lot.holder !== worker.id)
       ) continue;
-      a.progress += dt;
+      const active = Math.min(dt, this.remainingWorkS(a));
+      if (a.id === "water") {
+        this.pasta.add(0, ingredients.pastaWaterKg * active / job.seconds, 18);
+        this.fillingWater = true;
+      }
+      if (a.id === "wash") this.washingProduce = true;
+      a.progress += active;
       if (a.progress < job.seconds / (transfer ? 2 : 1)) continue;
       if (transfer && a.phase === "collect") {
         if (isBroccoliJob(a.id)) {

@@ -54,6 +54,32 @@ test("an immobilized crew cannot acquire food or start a burner from across the 
   expect(batch.soup.suppliedJ + batch.pasta.suppliedJ).toBe(0);
 });
 
+test("each accepted pour transfers one guest's share once, into five-guest bowls", () => {
+  const batch = new KitchenMealService(stations, measured, "hybrid");
+  batch.soup.add(1, 7, 94);
+  batch.pasta.add(1, 1, 94);
+  expect(batch.servePortion("soup", 0)).toBe(false);
+  batch.lots["soup-pan"].at = "pass";
+  batch.lots["pasta-pan"].at = "pass";
+  const start = [batch.soup.contentsKg, batch.pasta.contentsKg];
+  expect(batch.servePortion("pasta", 1)).toBe(false);
+  expect(batch.servePortion("pasta", -1)).toBe(false);
+  expect(batch.servePortion("soup", 0)).toBe(true);
+  expect(batch.dishes[0]!.soupKg).toBeCloseTo(start[0]! / 25, 10);
+  expect(batch.dishes[0]!.pastaKg).toBe(0);
+  expect(batch.servePortion("soup", 0)).toBe(false);
+  for (const part of ["soup", "pasta"] as const) {
+    for (let i = batch.portionsServed(part); i < 25; i++) expect(batch.servePortion(part, i)).toBe(true);
+    expect(batch.servePortion(part, 25)).toBe(false);
+    expect(batch[part].contentsKg).toBe(0);
+  }
+  expect(batch.dishes).toHaveLength(5);
+  for (const dish of batch.dishes) {
+    expect(dish.soupKg).toBeCloseTo(start[0]! / 5, 10);
+    expect(dish.pastaKg).toBeCloseTo(start[1]! / 5, 10);
+  }
+});
+
 test("a worker at the cold-store dock has to secure the handle before taking custody", () => {
   const batch = new KitchenMealService(stations, measured, "hybrid");
   let secured = false;

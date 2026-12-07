@@ -261,7 +261,17 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
       }
       activeMask = 1 << hands.indexOf(hand);
       const step = Math.min(dt, 0.15);
-      desired.forEach((a,i) => slew(hand.arm[i]!, a, step));
+      // Synchronize arrival at a joint-space waypoint. Independent clipping can initially
+      // drive the loaded pinch down into its shelf while the slower shoulder catches up.
+      let fraction=1;
+      for(const [i,a] of desired.entries()){
+        const drive=hand.arm[i]!,delta=Math.abs(a-drive.angle);
+        if(delta>0)fraction=Math.min(fraction,step*drive.speed/delta);
+      }
+      for(const [i,a] of desired.entries()){
+        const drive=hand.arm[i]!;
+        drive.angle+=(a-drive.angle)*fraction;apply(drive,drive.angle);
+      }
       width.forEach((a,i) => slew(hand.contact.drives[i]!, a, step));
       return meets(target, openingM);
     },

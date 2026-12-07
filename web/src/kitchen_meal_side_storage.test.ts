@@ -103,6 +103,13 @@ test("a northern combi delivery aligns the suspended GN load before entering the
   expect(inPassage[0]![0]).toBeCloseTo(x, 7);
   expect(inPassage[0]![1]).toBeLessThan(10.8);
   const goal: [number, number] = [combiBroadsideApron(walls, radius)![0], 10.3355];
+  // The loaded robot resumed here after yielding to the line cook. It must clear
+  // the south end of the holding cabinet before crossing toward the oven apron.
+  const resumed = combiDeliveryRoute(walls, [11.7209, 10.33545], goal, radius, (a, b) => walk.route(a, b),
+    undefined, "broccoli-stock", true)!;
+  expect(resumed[0]![0]).toBeCloseTo(x, 7);
+  expect(resumed[0]![1]).toBeLessThan(rack.min_m[1] - .65);
+  expect(resumed.at(-2)).toEqual(combiBroadsideApron(walls, radius)!);
   const legged = combiDeliveryRoute(walls, [5.17, 6.865], goal, radius, (a, b) => walk.route(a, b),
     undefined, "broccoli-stock", true)!;
   const apron = legged.at(-2)!, prior = legged.at(-3)!;
@@ -271,14 +278,16 @@ test(
   120_000,
 );
 
-test("from raw storage the arm-dog carries the frozen GN pan to the combi, clears its handling bar and lets the sealed cavity heat the food", async () => {
+test("from raw storage the arm-dog loads the sealing combi and Optimus seats the citrus caddy on the sink drainboard", async () => {
   const { b, cell, controller, props, contacts } = await startColdStores("hybrid");
-  const pan = props.cargo.get("broccoli-stock")!;
-  const origin = pan.getWorldPosition(new Vector3()), pos = new Vector3();
+  const pan = props.cargo.get("broccoli-stock")!, caddy = props.cargo.get("side-lemons")!;
+  const origin = pan.getWorldPosition(new Vector3()), citrusOrigin = caddy.getWorldPosition(new Vector3());
+  const pos = new Vector3();
   const idle = { source: "idle", frame_seq: 0, latency_ms: 0, collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0 };
   let packet = controller.snapshot(), distance = 0, freezerOpen = false, broadside = false;
-  let heat = 0;
-  for (let i = 0; i < 4300 * 30 && b.elapsedS < 4300 && !heat; i++) {
+  let heat = 0, citrusTravelM = 0, coolerOpen = false, drainboardSupport = false, sinkRetreatM = 0;
+  let sinkRoot: [number, number] | undefined;
+  for (let i = 0; i < 4300 * 30 && b.elapsedS < 4300 && !(heat > 0 && sinkRetreatM > .20); i++) {
     cell.beforeStep(1 / 30, packet);
     packet = controller.step(1 / 30, idle);
     cell.afterStep(packet);
@@ -289,7 +298,19 @@ test("from raw storage the arm-dog carries the frozen GN pan to the combi, clear
       const r = packet.robots.find(r => r.id === "quad-arm-01")!.pose_blender_m;
       broadside ||= r.x > 13.6 && r.y > 10 && Math.abs(Math.sin(r.yaw) + 1) < .005;
     }
-    if (contacts.applianceHeat().steamOn) heat = b.side.steamHeatJ;
+    if (b.lots["side-lemons"].holder === "optimus-01") {
+      coolerOpen ||= contacts.canCollect("cooler", caddy);
+      citrusTravelM = Math.max(citrusTravelM, citrusOrigin.distanceTo(caddy.getWorldPosition(pos)));
+      if (citrusTravelM > 14) drainboardSupport ||= contacts.supportsPlacement("side-lemons", "optimus-01", stations.sink.fixture);
+      if (drainboardSupport && !sinkRoot) {
+        const root = packet.robots.find(r => r.id === "optimus-01")!.pose_blender_m;
+        sinkRoot = [root.x, root.y];
+      }
+    } else if (sinkRoot && b.completed.has("lemon-wash")) {
+      const root = packet.robots.find(r => r.id === "optimus-01")!.pose_blender_m;
+      sinkRetreatM = Math.max(sinkRetreatM, Math.hypot(root.x - sinkRoot[0], root.y - sinkRoot[1]));
+    }
+    if (contacts.applianceHeat().steamOn) heat = Math.max(heat, b.side.steamHeatJ);
   }
   const state = cell.snapshot()!;
   const diag = JSON.stringify({ assignments: state.assignments, releases: state.releases, contacts: state.contacts.slice(0, 2) });
@@ -299,4 +320,12 @@ test("from raw storage the arm-dog carries the frozen GN pan to the combi, clear
   expect(b.completed.has("broccoli-stock"), diag).toBe(true);
   expect(b.lots["broccoli-stock"].holder).toBeNull();
   expect(heat, diag).toBeGreaterThan(0);
+  expect(coolerOpen, diag).toBe(true);
+  expect(citrusTravelM, diag).toBeGreaterThan(14);
+  expect(drainboardSupport, diag).toBe(true);
+  expect(sinkRetreatM, diag).toBeGreaterThan(.20);
+  expect(b.completed.has("lemon-wash"), diag).toBe(true);
+  expect(b.lots["side-lemons"].holder).toBeNull();
+  expect(b.side.rindKg).toBeGreaterThan(0);
+  expect(b.lots["side-dressing"].kg).toBeGreaterThan(0);
 }, 870_000);

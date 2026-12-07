@@ -116,7 +116,8 @@ export function combiDeliveryRoute(
     if (!prefix.length && Math.hypot(start[0] - gate[0], start[1] - gate[1]) > .10) return [];
     points.push(...prefix);
   }
-  if (!points.length && from[0] >= exitX + .04 && from[1] > goal[1] + .22) {
+  const besideRack = from[0] < warmer.min_m[0] && from[1] > aisleY + .12;
+  if (!points.length && from[0] >= exitX + .04 && (besideRack || from[1] > goal[1] + .22)) {
     // Align the loaded chassis north of the rack before following its east edge. A diagonal
     // shortcut to the centre of the passage steers the suspended GN pan through the top corner.
     const outer: FloorPoint = [(exitX + warmer.min_m[0]) / 2, aisleY];

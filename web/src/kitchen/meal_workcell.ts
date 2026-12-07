@@ -38,6 +38,7 @@ import {
   trafficDispatch,
 } from "./meal_traffic";
 import { ServiceContacts } from "./meal_contacts";
+import { coldPickupStance } from "./cold_room_walls";
 import type { VegetableTransfer } from "./meal_pour";
 import { MealProps } from "./meal_props";
 import {
@@ -971,6 +972,8 @@ export class MealWorkcell {
         retrieve = worker.role === "humanoid" && this.sinkPickup(assignment);
       const delivery = worker.role === "humanoid" && assignment.phase === "deliver";
       const hand = delivery ? this.options.cadFleet.saveWorkGrip(worker.id)?.hand : undefined;
+      const citrusBody = worker.archetype === "optimus" && assignment.id === "lemon-wash"
+        ? ARCHETYPE_CATALOG.optimus : undefined;
       const shoulder = rinse
         ? 0.20
         : retrieve
@@ -982,7 +985,7 @@ export class MealWorkcell {
         : worker.role === "cook" && assignment.phase === "deliver"
         ? onFulcrum ? -0.115 : -0.16
         : 0;
-      const distance = rinse
+      let distance = rinse
         ? 0.587
         : delivery && assignment.station === "board"
         ? 0.665
@@ -1000,8 +1003,20 @@ export class MealWorkcell {
           ? 0.50
           : 0.36)
         : cold
-        ? 0.52
+        ? (citrusBody ? 0.60 : 0.52)
         : 0.39;
+      // The dock admits 8 mm of translation and 0.035 rad of yaw. Keep the full CAD hull
+      // clear throughout that window while the accepted hand, caddy and shoes move independently.
+      const c = Math.cos(.035), s = Math.sin(.035);
+      if (citrusBody && assignment.phase === "deliver") {
+        const sink = ctrl.map.static_aabbs.find(box => box.id === dock.fixture);
+        if (sink) {
+          const face = (n[0] >= 0 ? sink.min_m[0] : sink.max_m[0]) * n[0] +
+            (n[1] >= 0 ? sink.min_m[1] : sink.max_m[1]) * n[1];
+          const forward = citrusBody.hull_half_len_m * c + citrusBody.hull_half_wid_m * s + .008;
+          distance = Math.max(distance, seat.x * n[0] - seat.z * n[1] - face + forward);
+        }
+      }
       for (let reach = distance; reach < 1.05; reach += 0.025) {
         const candidate: FloorPoint = [
           seat.x - reach * n[0] + shoulder * n[1],
@@ -1011,6 +1026,12 @@ export class MealWorkcell {
           point = candidate;
           break;
         }
+      }
+      if (citrusBody && this.coldPickup(assignment)) {
+        const fixture = this.options.manifest.fixtures.find(f => f.fixture_id === dock.fixture);
+        const width = citrusBody.hull_half_wid_m * c + citrusBody.hull_half_len_m * s + .008;
+        const aligned = fixture && coldPickupStance(fixture, point, width);
+        if (aligned && this.walkMap.clear(aligned, aligned)) point = aligned;
       }
       if (dogApron) {
         const broadside: FloorPoint = [dogApron[0], point[1]];
@@ -1423,14 +1444,17 @@ export class MealWorkcell {
         ? vis.container.localToWorld(releasing.retreatLocal.clone())
         : releasing?.target;
       if (release && cad.readToolFrame(r.id, this.at, new Quaternion())) {
-        if (releasing?.job === "wash" && !releasing.exit) {
+        if (releasing && !releasing.exit && (releasing.job === "wash" || releasing.job === "lemon-wash")) {
           if (releasing.clearFinger && this.at.distanceTo(releasing.clearFinger) < 0.009) {
             releasing.clearFinger = undefined;
           }
           const move = this.contacts.last?.agents.get(r.id);
+          const sink = "fx_" + this.stations.sink.fixture.replaceAll("-", "_");
+          const caddy = releasing.job === "lemon-wash" ? "vessel:side-dressing" : "vessel:produce";
           const touch = move && move.fraction < 0.95 &&
             move.contacts.find((c) =>
-              c.a.agent === r.id && c.a.link?.includes(".hand.") && c.b.fixture === "vessel:produce"
+              c.a.agent === r.id && c.a.link?.includes(".hand.") &&
+              (c.b.fixture === caddy || (releasing.job === "lemon-wash" && c.b.fixture === sink))
             );
           if (!releasing.clearFinger && touch) {
             // A tray can settle obliquely on the drainboard. Back the exposed
@@ -1447,7 +1471,10 @@ export class MealWorkcell {
           0,
           0.28 * this.stepSeconds,
         );
-        cad.setWorkTarget(r.id, this.at.clone().add(delta), 0.055, this.stepSeconds, releasing?.waistPitch);
+        // Opening the low citrus grip first pushes its lower finger into the stainless drainboard.
+        // Lift the contacting knuckle with the accepted grip before driving the fingers apart.
+        const opening = releasing?.job === "lemon-wash" && releasing.clearFinger ? .024 : .055;
+        cad.setWorkTarget(r.id, this.at.clone().add(delta), opening, this.stepSeconds, releasing?.waistPitch);
         continue;
       }
       if (r.archetype_id === "g1" && a?.id === "soup-water") {
@@ -1556,7 +1583,12 @@ export class MealWorkcell {
         ) stage.closing = true;
         if (!stage.closing) opening = 0.065;
       }
-      cad.setWorkTarget(r.id, requested, opening, this.stepSeconds, lowBoard ? -0.32 : undefined);
+      const lemonDock = r.archetype_id === "optimus" && a?.id === "lemon-wash" &&
+        this.options.controller.isTaskDocked(r.id);
+      // Keep the shelf lean while the caddy pulls clear. Bow lower only over the sink drainboard.
+      const lowCaddy = lemonDock && a.phase === "deliver" && withdraw?.cleared && separation < .05;
+      const pitch = lowBoard || lowCaddy ? -.32 : lemonDock ? -.22 : undefined;
+      cad.setWorkTarget(r.id, requested, opening, this.stepSeconds, pitch);
     }
   }
   private toolPlan(batch: KitchenMealService, assignment: MealAssignment, preset?: StaffFrame["preset"]) {

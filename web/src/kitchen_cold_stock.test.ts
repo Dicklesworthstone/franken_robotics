@@ -2,6 +2,8 @@ import { expect, test } from "bun:test";
 import { BoxGeometry, Group, Mesh, Object3D, Triangle, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { ColdStockDoor } from "./kitchen/cold_stock";
+import { coldPickupStance, coldRoomWalls } from "./kitchen/cold_room_walls";
+import { ARCHETYPE_CATALOG } from "./kitchen/frankensim_physics";
 import { broccoliCargoMesh } from "./kitchen/meal_side_props";
 import { mealStations } from "./kitchen/meal_service";
 
@@ -9,6 +11,23 @@ const base="../static/kitchen/assets/commissary_catering_3200";
 const scene=await Bun.file(new URL(base+".scene3d.v1.json",import.meta.url)).json();
 const model=(await new GLTFLoader().parseAsync(await Bun.file(new URL(base+".glb",import.meta.url)).arrayBuffer(),"")).scene;
 const stations=mealStations(scene.fixtures);
+
+test("the selected Optimus stance fits its full body across the real cooler opening at the citrus bar", () => {
+  const f = scene.fixtures.find((f: {fixture_id: string}) => f.fixture_id === stations.cooler.fixture);
+  const walls = coldRoomWalls(f)!;
+  const left = walls.find(w => w.id.endsWith("/left-jamb"))!, right = walls.find(w => w.id.endsWith("/right-jamb"))!;
+  const body = ARCHETYPE_CATALOG.optimus!, old: [number, number] = [5.249, 2.4335];
+  const width = body.hull_half_wid_m * Math.cos(.035) + body.hull_half_len_m * Math.sin(.035) + .008;
+  const aligned = coldPickupStance(f, old, width)!;
+  expect(old[0] - body.hull_half_len_m).toBeLessThan(left.max_m[0]);
+  expect(old[1] - body.hull_half_wid_m).toBeLessThan(left.max_m[1]);
+  expect(aligned[0]).toBeCloseTo(old[0], 7);
+  expect(aligned[1] - left.max_m[1]).toBeCloseTo(width, 7);
+  expect(right.min_m[1] - aligned[1]).toBeGreaterThan(width);
+  expect(coldPickupStance(f, aligned, width)).toEqual(aligned);
+  expect(coldPickupStance(f, old, (right.min_m[1] - left.max_m[1]) / 2 + .01)).toBeNull();
+});
+
 function installed(which:"freezer"|"cooler") {
   const dock=stations[which], f=scene.fixtures.find((s:{fixture_id:string})=>s.fixture_id===dock.fixture);
   const j=f.joints.find((j:{joint_id:string})=>j.joint_id==="cam_lift_door");

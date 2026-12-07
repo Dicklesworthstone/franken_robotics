@@ -117,7 +117,7 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
         const [x, y] = stations.combi.approach;
         panTrip.broadsideAtOven ||= Boolean(dog && Math.hypot(dog.x - x, dog.y - y) < .16 &&
           Math.abs(Math.cos(dog.yaw - stations.combi.yaw)) < .08);
-      } else if (witness.completed.includes("broccoli-stock") && witness.cabinets.steamOn && witness.side) {
+      } else if (witness.completed.includes("broccoli-stock") && contacts.applianceHeat().steamOn && witness.side) {
         panTrip.sealedHeatJ = Math.max(panTrip.sealedHeatJ, witness.side.steamHeatJ);
       }
     }

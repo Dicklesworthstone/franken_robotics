@@ -464,6 +464,7 @@ version = "0.1.0"
 dependencies = [
  "frob-core",
  "frob-lie",
+ "fs-airflow",
  "wasm-bindgen",
 ]
 
@@ -482,6 +483,13 @@ name = "fs-ad"
 version = "0.0.1"
 dependencies = [
  "fs-la",
+ "fs-math",
+]
+
+[[package]]
+name = "fs-airflow"
+version = "0.0.1"
+dependencies = [
  "fs-math",
 ]
 

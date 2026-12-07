@@ -1,0 +1,150 @@
+import { expect, test } from "bun:test";
+import * as engine from "../static/kitchen/thermal/fs_kitchen_engine.js";
+import { KitchenAppliances } from "./kitchen/appliances";
+import { initKitchenWasm } from "./kitchen/badas_edge";
+import { LemonBroccoliSide } from "./kitchen/meal_side";
+import { measureKitchenLab, Stockpot } from "./kitchen/meal_thermal";
+
+engine.initSync({
+  module: await Bun.file(new URL("../static/kitchen/thermal/fs_kitchen_engine_bg.wasm", import.meta.url))
+    .arrayBuffer(),
+});
+const lab = measureKitchenLab(engine);
+const native = await initKitchenWasm();
+const closed = { cooler: 0, freezer: 0, combi: 0, holding: 0 };
+
+test("real commissary walk-ins respond independently to partial, full and sealed apertures and balance heat", () => {
+  expect(typeof native?.kitchen_door_exchange).toBe("function");
+  const doors = { ...closed }, plant = new KitchenAppliances(lab, () => doors);
+  expect(plant.cooler.airC).toBeCloseTo(3, 9);
+  expect(plant.freezer.airC).toBeCloseTo(-18, 9);
+  const frozen = new LemonBroccoliSide(lab);
+  plant.advance(0.25, frozen, 0);
+  expect(plant.freezer.infiltrationW).toBe(0);
+  doors.freezer = Math.PI / 6;
+  plant.advance(0.25, frozen, 0);
+  const half = plant.freezer.infiltrationW;
+  doors.freezer = Math.PI / 2;
+  plant.advance(0.25, frozen, 0);
+  expect(half).toBeGreaterThan(100);
+  expect(plant.freezer.infiltrationW / half).toBeCloseTo(2, 2);
+  expect(plant.freezer.frostLoadW).toBeGreaterThan(0);
+  expect(plant.cooler.infiltrationW).toBe(0);
+  for (let t = 0; t < 90; t++) plant.advance(1, frozen, 0);
+  expect(frozen.temperatureC).toBeGreaterThan(-18);
+  expect(plant.freezer.doorMoistureKg).toBeGreaterThan(0);
+  expect(plant.freezer.foodJ).toBeCloseTo(frozen.equipmentHeatJ, 8);
+  doors.freezer = 0;
+  doors.cooler = Math.PI / 2;
+  plant.advance(1, frozen, 0);
+  expect(plant.freezer.infiltrationW).toBe(0);
+  expect(plant.cooler.infiltrationW).toBeGreaterThan(0);
+  expect(plant.cooler.frostLoadW).toBe(0);
+  expect(plant.freezer.snapshot().capacityW).toBe(3800);
+  expect(plant.cooler.snapshot().capacityW).toBe(4200);
+  for (const r of [plant.cooler.snapshot(), plant.freezer.snapshot()]) {
+    expect(Math.abs(r.storedJ - (r.doorJ + r.shellJ - r.coolingJ - r.foodJ))).toBeLessThan(1e-5);
+    expect(r.coolingW).toBeLessThanOrEqual(r.capacityW);
+  }
+});
+
+test("a tray keeps its temperature from cooler to prep and rinse and only debits the cooler while inside", () => {
+  const doors = { ...closed, cooler: 1.2 }, plant = new KitchenAppliances(lab, () => doors);
+  const tray = { kg: 0.88, inCooler: true, washing: false };
+  for (let t = 0; t < 90; t++) plant.advance(1, undefined, 0, tray);
+  const chilled = plant.produceC;
+  expect(chilled).toBeGreaterThan(3);
+  expect(plant.cooler.foodJ).toBeCloseTo((chilled - 3) * tray.kg * 3600, 7);
+  tray.inCooler = false;
+  const withdrawn = plant.cooler.foodJ;
+  plant.advance(1, undefined, 0, tray);
+  const airWarmup = plant.produceC - chilled;
+  tray.washing = true;
+  plant.advance(1, undefined, 0, tray);
+  expect(plant.produceC - chilled).toBeGreaterThan(2 * airWarmup);
+  expect(plant.cooler.foodJ).toBe(withdrawn);
+  tray.kg = 0;
+  const last = plant.produceC;
+  plant.advance(1, undefined, 0, tray);
+  expect(plant.produceC).toBe(last);
+});
+
+test("cold steel, a door held off its gasket and a real broccoli load all affect the steam cycle", () => {
+  const doors = { ...closed, combi: 0.035 }, plant = new KitchenAppliances(lab, () => doors);
+  const side = new LemonBroccoliSide(lab);
+  expect(side.pickup("broccoli-stock")).toBe(true);
+  expect(side.complete("broccoli-stock")).toBe(true);
+  for (let i = 0; i < 40; i++) plant.advance(1, side, 0);
+  expect(plant.combi.electricJ).toBe(0);
+  expect(side.condensateKg).toBe(0);
+  doors.combi = 0;
+  plant.advance(0.25, side, 0);
+  expect(plant.combi.airC).toBeLessThan(25);
+  expect(plant.combi.electricW).toBe(37_200);
+  expect(side.condensateKg).toBe(0);
+  for (let i = 0; i < 160; i++) plant.advance(1, side, 0);
+  expect(side.condensateKg).toBeGreaterThan(0);
+  expect(plant.combi.foodJ).toBeCloseTo(side.equipmentHeatJ, 7);
+  const temperature = plant.combi.airC, condensate = side.condensateKg;
+  doors.combi = 1.3;
+  const initialDoorJ = plant.combi.doorJ;
+  const exchange = native!.kitchen_door_exchange!(
+    0.689,
+    1.680,
+    Math.sin(doors.combi),
+    1,
+    lab.pressurePa,
+    295.15,
+    0.48,
+    temperature + 273.15,
+    0.15,
+  );
+  plant.advance(0.25, side, 0);
+  expect(plant.combi.doorJ - initialDoorJ).toBeCloseTo(exchange[2]! * 0.25, 8);
+  plant.advance(1.75, side, 0);
+  expect(plant.combi.electricW).toBe(0);
+  expect(plant.combi.airC).toBeLessThan(temperature);
+  expect(side.condensateKg).toBe(condensate);
+  const r = plant.combi.snapshot();
+  expect(Math.abs(r.storedJ - (r.electricJ + r.doorJ + r.shellJ - r.foodJ))).toBeLessThan(1e-5);
+});
+
+test("a corrupt accepted hinge leaves every food and equipment energy balance untouched", () => {
+  const doors = { ...closed }, plant = new KitchenAppliances(lab, () => doors);
+  const frozen = new LemonBroccoliSide(lab), soup = new Stockpot(lab, 2), pasta = new Stockpot(lab, 2);
+  const initial = plant.snapshot(soup, pasta), foodJ = frozen.equipmentHeatJ;
+  const warming = { kg: 0.88, inCooler: false, washing: true };
+  for (const value of [NaN, -0.01, Infinity]) {
+    doors.holding = value;
+    expect(() => plant.advance(1, frozen, 0, warming)).toThrow("Invalid appliance door travel");
+    expect(plant.snapshot(soup, pasta)).toEqual(initial);
+    expect(frozen.equipmentHeatJ).toBe(foodJ);
+  }
+});
+
+test("the gas meter follows the measured valve curve and unloading a pan stops metering", () => {
+  const pot = new Stockpot(lab, 2.2);
+  pot.add(0, 4, 22);
+  pot.advance(1, "boil");
+  const full = pot.burner();
+  expect(full.gasW).toBe(lab.gasRingW);
+  expect(full.panW).toBeCloseTo(full.gasW * lab.gasEfficiency, 6);
+  pot.temperatureC = 65;
+  pot.advance(1, "hold");
+  const low = pot.burner();
+  expect(low.gasW).toBeGreaterThan(low.panW);
+  expect(low.gasW).toBeLessThan(full.gasW);
+  expect(low.panW / low.gasW).toBeGreaterThan(lab.gasEfficiency);
+  pot.transferMixedKg(null, pot.contentsKg);
+  const emptySteelC = pot.temperatureC;
+  pot.advance(1, "off");
+  expect(pot.temperatureC).toBeLessThan(emptySteelC);
+  expect(pot.burner().gasW).toBe(0);
+  expect(pot.burner().gasJ).toBe(low.gasJ);
+  const empty = new Stockpot(lab, 0);
+  empty.add(0, 0, 10);
+  expect(Number.isFinite(empty.temperatureC)).toBe(true);
+  expect(() => pot.advance(NaN, "boil")).toThrow();
+  expect(() => lab.gasInputFor(NaN)).toThrow();
+  expect(() => pot.drainPasta(-1)).toThrow();
+});

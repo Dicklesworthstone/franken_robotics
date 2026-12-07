@@ -35,6 +35,7 @@ assert(seconds > 0 && timeout > 0 && timeout < 3500);
 assert(values.opening === "storage" || values.opening === "pass");
 assert(values.mode === "hybrid" || values.mode === "human");
 assert(values.speed === "1" || values.speed === "2");
+assert(["webgpu", "webgl", "webgl2"].includes(values.renderer!));
 assert(Number.isInteger(pours) && pours >= 0 && pours <= 75);
 assert(!(values.follow && values.station), "Choose a robot or a station for the camera");
 if (values.reconnect) assert(values.url && values.mode === "hybrid", "Reconnect needs a live robot crew");
@@ -124,10 +125,26 @@ try {
   );
   const first = await stats();
   assert(!first.error, first.error);
+  const checkRenderer = (s: { rendererRoute: string; renderer: string; rendererFallbacks: string[] }) =>
+    assert.equal(s.rendererRoute, values.renderer, [s.renderer, ...s.rendererFallbacks].join("\n"));
+  checkRenderer(first);
   assert.deepEqual(first.robotArchetypes, ["optimus", "g1", "quad-arm"]);
   assert.equal(first.physicsBackend, "rust-wasm-delassus-frob-lie");
   assert.equal(first.meal.people.length, 2);
   assert(first.meal.people.every((p: any) => p.volumes === 15));
+  assert.deepEqual([...first.equipmentFixtures].sort(), [
+    "combi-rollin-1", "combi-rollin-2", "combi-rollin-3", "holding-cab-1", "holding-cab-2", "holding-cab-3",
+    "range-6b-1", "range-6b-2", "walkin-cooler-14x16", "walkin-freezer-10x14",
+  ]);
+  const plant = first.meal.appliances;
+  assert(Math.abs(plant.cooler.setpointC - 3) < 1e-9);
+  assert.equal(plant.cooler.capacityW, 4200);
+  assert(Math.abs(plant.freezer.setpointC + 18) < 1e-9);
+  assert.equal(plant.freezer.capacityW, 3800);
+  for (const room of [plant.cooler, plant.freezer]) {
+    assert(Number.isFinite(room.airC));
+    assert(Math.abs(room.storedJ - (room.doorJ + room.shellJ - room.coolingJ - room.foodJ)) < 1e-5);
+  }
   if (values.reconnect) {
     const freshCrew = (generation: number) => {
       const state = (window as any).__KITCHEN_DEMO__.getStats();
@@ -233,6 +250,7 @@ try {
   while (performance.now() - start < 1000 * timeout) {
     last = await stats();
     assert(!last.error, last.error);
+    checkRenderer(last);
     if (values.checkpoint) {
       for (const camera of last.crewCameras) {
         const robot = last.controls.find((r: { id: string }) => r.id === camera.robot), a = camera.applied;
@@ -309,6 +327,8 @@ try {
   console.log(
     JSON.stringify({
       renderer: final.renderer,
+      rendererRoute: final.rendererRoute,
+      rendererFallbacks: final.rendererFallbacks,
       physics: final.physicsBackend,
       robots: final.robotArchetypes,
       fps: final.fps,
@@ -327,12 +347,12 @@ try {
   );
   if (values.video) assert(recording, "The requested recording milestone was never reached");
   assert.deepEqual(errors, []);
+  checkRenderer(final);
   assert.equal(final.meal.mode, values.mode);
   assert.equal(final.meal.startAt, values.opening);
   assert.equal(final.robotCount, values.mode === "human" ? 0 : 3);
   if (values.checkpoint) {
     assert.equal(final.wmMode, "nexar-hf");
-    if (values.renderer === "webgpu") assert.equal(final.rendererBackend, "WebGPU");
     for (const robot of final.robotIds) {
       const trace = traces.get(robot);
       assert(

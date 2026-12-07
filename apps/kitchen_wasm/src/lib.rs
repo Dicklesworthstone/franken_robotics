@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod appliances;
 pub mod badas_kernel;
 pub mod mujoco_contact;
 pub mod vehicle_dyn;

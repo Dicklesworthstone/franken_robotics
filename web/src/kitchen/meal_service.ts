@@ -1,4 +1,5 @@
 import { type KitchenMeasurements, Stockpot } from "./meal_thermal";
+import type { KitchenAppliances } from "./appliances";
 import type { ServingLadleReading } from "./serving_ladle";
 import {
   type BroccoliCargo,
@@ -389,6 +390,7 @@ export interface ServedDish {
   pastaKg: number;
 }
 export class KitchenMealService {
+  appliances?: KitchenAppliances;
   readonly soupKettle: Stockpot;
   readonly soupLadle: Stockpot;
   readonly soupInFlight: Stockpot;
@@ -679,7 +681,7 @@ export class KitchenMealService {
     ) return false;
     const spill = Math.min(spilledKg, this.vegetableLoadKg - this.vegetablesInSoupKg);
     const intoPot = Math.max(this.vegetablesInSoupKg, Math.min(receivedKg, this.vegetableLoadKg - spill));
-    if (intoPot > this.vegetablesInSoupKg) this.soup.add(intoPot - this.vegetablesInSoupKg, 0, 8);
+    if (intoPot > this.vegetablesInSoupKg) this.soup.add(intoPot - this.vegetablesInSoupKg, 0, this.appliances?.produceC ?? 8);
     this.vegetablesInSoupKg = intoPot;
     this.spilledVegetablesKg = spill;
     tray.kg = Math.max(0, this.vegetableLoadKg - intoPot - spill);
@@ -903,7 +905,12 @@ export class KitchenMealService {
       limitW: occupied ? servingShelf.ratedW * servingShelf.transferEfficiency / occupied : 0,
       setpointC: servingShelf.setpointC,
     };
-    if (this.menu === "soup-and-broccoli") {
+    if (this.appliances) {
+      const produce = this.lots.produce;
+      this.appliances.advance(dt, this.menu === "soup-and-broccoli" ? this.side : undefined, seated(sidePan) ? shelf.limitW : 0, {
+        kg: produce.kg, inCooler: produce.at === "cooler" && !produce.holder, washing: this.washingProduce,
+      });
+    } else if (this.menu === "soup-and-broccoli") {
       this.side.advance(dt, { ...cabinetHeat, passHeatW: seated(sidePan) ? shelf.limitW : 0 });
     }
     this.pasta.advance(
@@ -993,7 +1000,7 @@ export class KitchenMealService {
         }
         break;
       case "load-veg":
-        this.soup.add(this.lots.produce.kg, 0, 8);
+        this.soup.add(this.lots.produce.kg, 0, this.appliances?.produceC ?? 8);
         this.vegetablesInSoupKg += this.lots.produce.kg;
         this.lots.produce.kg = 0;
         this.lots.produce.at = "soup";

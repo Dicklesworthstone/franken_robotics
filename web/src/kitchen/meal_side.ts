@@ -95,6 +95,8 @@ export class LemonBroccoliSide {
   steamHeatJ = 0;
   passHeatJ = 0;
   ambientHeatJ = 0;
+  /** Net energy received by this food across a simulated appliance boundary. */
+  equipmentHeatJ = 0;
   drainedKg = 0;
   rindKg = 0;
   panKg = 0;
@@ -237,25 +239,31 @@ export class LemonBroccoliSide {
   }
 
   /** Steamer temperature comes from the real pressure-dependent FrankenSim lab measurement. */
-  advance(dt: number, equipment: {steamOn?: boolean; holdingOn?: boolean; passHeatW?: number} = {}) {
+  advance(dt: number, equipment: {steamOn?: boolean; holdingOn?: boolean; passHeatW?: number;
+    freezerC?: number; combiAirC?: number; holdingAirC?: number} = {}) {
     if (!Number.isFinite(dt) || dt < 0 || dt > 60) throw new RangeError("Side clock requires 0–60 finite seconds");
     const passW=equipment.passHeatW??0;
     if(!Number.isFinite(passW)||passW<0)throw new RangeError("Serving-shelf power must be finite and nonnegative");
-    if (dt === 0 || this.stage === "freezer" || this.finished) return;
+    for (const airC of [equipment.freezerC, equipment.combiAirC, equipment.holdingAirC]) {
+      if (airC !== undefined && !Number.isFinite(airC)) throw new RangeError("Invalid appliance air temperature");
+    }
+    if (dt === 0 || this.finished || (this.stage === "freezer" && equipment.freezerC === undefined)) return;
     // Integrate the fusion transition and continuous probe dwell at subsecond resolution.
     for (let remaining = dt; remaining > 0;) {
       const seconds = Math.min(0.5, remaining);
       remaining -= seconds;
       const before = this.temperatureC;
-      if (this.stage === "loading" || this.stage === "steaming") {
+      if (this.stage === "freezer" || this.stage === "loading" || this.stage === "steaming") {
         const steam = this.stage === "steaming" && equipment.steamOn !== false && !this.observedFinish;
-        const sourceC = steam ? this.lab.boilingC : ambientC;
+        const sourceC = this.stage === "freezer" ? equipment.freezerC! :
+          this.stage === "steaming" ? equipment.combiAirC ?? (steam ? this.lab.boilingC : ambientC) : ambientC;
         const conductance = steam ? steamConductance : 3.5;
         const capacity = broccoliKg * (this.enthalpyJ < 0 ? coldCp : warmCp);
         const heatJ = this.iceFraction > 0 && this.iceFraction < 1 ?
           conductance * (sourceC - before) * seconds :
           capacity * (sourceC - before) * -Math.expm1(-conductance * seconds / capacity);
         this.enthalpyJ += heatJ;
+        if (this.stage === "freezer" || this.stage === "steaming") this.equipmentHeatJ += heatJ;
         if (steam) {
           this.steamSeconds += seconds;
           this.steamHeatJ += heatJ;
@@ -275,8 +283,10 @@ export class LemonBroccoliSide {
           lossUK*(before-ambientC)+18*(servingShelf.setpointC-before))) : 0;
         this.passHeatJ+=heatW*seconds;
         // Constant capped input and Newton cooling across each substep. A carried pan only exchanges heat with the room.
-        const targetC=held?65:ambientC+heatW/lossUK;
+        const targetC=this.stage==="holding" && equipment.holdingAirC!==undefined
+          ? equipment.holdingAirC : held?65:ambientC+heatW/lossUK;
         this.dressedC+=(targetC-before)*-Math.expm1(-(held?18:lossUK)*seconds/capacity);
+        if (this.stage === "holding") this.equipmentHeatJ += (this.dressedC-before)*capacity;
         if (this.dressedC < lemonBroccoliRecipe.hotHoldC) this.hotHoldBreached = true;
         if (this.stage === "holding" && this.dressedC >= lemonBroccoliRecipe.hotHoldC) this.hotHoldSeconds += seconds;
       }

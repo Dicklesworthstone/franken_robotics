@@ -40,6 +40,8 @@ export interface WmPrediction {
 }
 
 export interface KitchenWasmBindings {
+  kitchen_door_exchange?(widthM: number, heightM: number, aperture: number, curtain: number,
+    pressurePa: number, ambientK: number, ambientRh: number, enclosureK: number, enclosureRh: number): Float64Array;
   WasmKitchenPhysics: new () => {
     set_obstacles(data: Float64Array): void;
     set_contact_heights(bodyHeights: Float64Array, obstacleBases: Float64Array): void;
@@ -77,47 +79,37 @@ export function getKitchenWasmBindings(): KitchenWasmBindings | null {
   return cachedWasmBindings;
 }
 
+/** Initialize one generated wasm-bindgen package from the same assets on the site and in native replay. */
+async function loadKitchenPackage<T>(path: string): Promise<T> {
+  const browser = typeof window !== 'undefined';
+  const root = browser ? new URL('/kitchen/', location.href) : new URL('../../static/kitchen/', import.meta.url);
+  const script = new URL(path + '.js', root).href, wasm = new URL(path + '_bg.wasm', root);
+  const bindings = await import(/* @vite-ignore */ script) as T & {
+    default: (input: {module_or_path: URL | BufferSource}) => Promise<unknown>;
+  };
+  const bytes = browser ? wasm : await (await import('node:fs/promises')).readFile(wasm);
+  await bindings.default({module_or_path: bytes});
+  return bindings;
+}
+
 /** Lazily load and initialize compiled Rust WASM hyper-kernel + Delassus solver in browser or Bun. */
-export async function initKitchenWasm(): Promise<KitchenWasmBindings | null> {
-  if (cachedWasmBindings) return cachedWasmBindings;
+export function initKitchenWasm(): Promise<KitchenWasmBindings | null> {
   if (wasmInitPromise) return wasmInitPromise;
   wasmInitPromise = (async () => {
     try {
-      if (typeof window !== 'undefined') {
-        const modUrl = '/kitchen/pkg/frob_kitchen_wasm.js';
-        const mod = (await import(/* @vite-ignore */ modUrl)) as unknown as KitchenWasmBindings & {
-          default?: (input: { module_or_path: RequestInfo | URL }) => Promise<unknown>;
-        };
-        if (typeof mod.default === 'function') {
-          await mod.default({ module_or_path: '/kitchen/pkg/frob_kitchen_wasm_bg.wasm' });
-        }
-        if (mod.WasmKitchenPhysics && mod.WasmBadasKernel) {
-          cachedWasmBindings = mod;
-          return cachedWasmBindings;
-        }
-      } else {
-        // Bun / Node test runtime: resolve static WASM bundle relative to web/src/kitchen/
-        const fs = await import('node:fs');
-        const path = await import('node:path');
-        const url = await import('node:url');
-        const dir = path.dirname(url.fileURLToPath(import.meta.url));
-        const pkgDir = path.resolve(dir, '../../static/kitchen/pkg');
-        const jsPath = path.join(pkgDir, 'frob_kitchen_wasm.js');
-        const wasmPath = path.join(pkgDir, 'frob_kitchen_wasm_bg.wasm');
-        if (fs.existsSync(jsPath) && fs.existsSync(wasmPath)) {
-          const mod = (await import(url.pathToFileURL(jsPath).href)) as unknown as KitchenWasmBindings & {
-            default?: (input: { module_or_path: BufferSource }) => Promise<unknown>;
-          };
-          const bytes = fs.readFileSync(wasmPath);
-          if (typeof mod.default === 'function') {
-            await mod.default({ module_or_path: bytes });
-          }
-          if (mod.WasmKitchenPhysics && mod.WasmBadasKernel) {
-            cachedWasmBindings = mod;
-            return cachedWasmBindings;
-          }
+      let bindings = await loadKitchenPackage<KitchenWasmBindings>('pkg/frob_kitchen_wasm');
+      if (!bindings.WasmKitchenPhysics || !bindings.WasmBadasKernel) return null;
+      if (typeof bindings.kitchen_door_exchange !== 'function') {
+        // Previously distributed fleet bundles can load the same native doorway solver independently.
+        try {
+          const air = await loadKitchenPackage<Pick<KitchenWasmBindings, 'kitchen_door_exchange'>>('thermal/frob_kitchen_airflow');
+          if (typeof air.kitchen_door_exchange === 'function') bindings = {...bindings, kitchen_door_exchange: air.kitchen_door_exchange};
+        } catch {
+          // Patrol can still use its native chassis and camera. The service workcell checks its thermal dependency.
         }
       }
+      cachedWasmBindings = bindings;
+      return cachedWasmBindings;
     } catch {
       // Fallback cleanly to synchronous TS engine if WASM binary is unavailable or blocked.
     }

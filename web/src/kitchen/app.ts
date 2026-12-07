@@ -367,6 +367,7 @@ function getStats() {
     rendererBackend: view?.backend ?? null,
     physicsBackend: physicsBackend(),
     fleetPreset: controller?.preset ?? null,
+    equipmentFixtures: [...(kitchen?.equipment?.fixtures.keys() ?? [])],
     meal: meal?.snapshot() ?? null,
     rendererRequested: rendererRequest,
     rendererFallbacks: view?.attempts?.slice() ?? [],
@@ -1624,6 +1625,7 @@ async function renderFrame(now: number) {
     cadFleet?.sync(state.robots, focal, wm, showGuides, viewMode === 'eye');
     meal?.syncVisuals();
     if (!meal?.running) kitchen.updateHazards(state, simDt > 0 && reducedMotion.matches ? 1 : simDt);
+    kitchen.equipment?.update(meal?.equipmentState() ?? null, simDt);
     updateActiveCamera(dt);
     if (controls?.enabled) controls.update();
     await view.render();
@@ -1806,6 +1808,7 @@ async function start() {
   kitchen.updateHazards(null,0);
   const props = kitchen.scene.getObjectByName('commissary_rich_props');
   const serviceContacts = practical ? new ServiceContacts(kitchen.model,kitchen,props,kitchen.manifest.fixtures) : null;
+  kitchen.equipment?.prepareContacts();
   batchStaticMeshes(kitchen.model, kitchen.doors.map(({door}: {door: THREE.Object3D}) => door));
   if (props) batchStaticMeshes(props);
   // The scene also contains the shared robot CAD, cooks and cookware by renderer initialization.

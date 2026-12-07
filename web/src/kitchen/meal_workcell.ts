@@ -14,6 +14,8 @@ import type { KitchenStaffView } from "./staff_rig";
 import { KitchenCadFleet } from "./body_mesh";
 import { CommissaryFleetController, type FleetPacket, type KitchenAabb, type Vec3 } from "./lie_fleet";
 import { ARCHETYPE_CATALOG } from "./frankensim_physics";
+import { KitchenAppliances } from "./appliances";
+import { initKitchenWasm } from "./badas_edge";
 import {
   type FixtureRow,
   type FloorPoint,
@@ -94,7 +96,7 @@ function atSoupPot(a: MealAssignment | undefined) {
 
 export async function createMealWorkcell(options: WorkcellOptions) {
   const stations = mealStations(options.manifest.fixtures);
-  const [rigs, measurements, props, { KitchenStaffView }] = await Promise.all([
+  const [rigs, measurements, props, { KitchenStaffView }, physics] = await Promise.all([
     fetch("/kitchen/staff/staff_rig_manifest.json").then(async (r) => {
       if (!r.ok) throw new Error("Kitchen staff rig manifest unavailable");
       return parseStaffManifest(await r.json());
@@ -102,7 +104,9 @@ export async function createMealWorkcell(options: WorkcellOptions) {
     loadKitchenMeasurements(),
     MealProps.load(stations),
     import("./staff_rig"),
+    initKitchenWasm(),
   ]);
+  if (!physics?.kitchen_door_exchange) throw new Error("FrankenSim appliance doorway solver is unavailable");
   const view = await KitchenStaffView.load(rigs, chefs.map((c) => c.preset));
   return new MealWorkcell(options, stations, rigs, measurements, props, view);
 }
@@ -210,6 +214,9 @@ export class MealWorkcell {
     this.blockedPickups.clear();
     this.crew = new KitchenStaffCrew(this.rigs);
     this.batch = initialBatch ?? new KitchenMealService(this.stations, this.lab, mode, menu);
+    if (Object.values(this.contacts.applianceDoors()).every((angle) => angle !== null)) {
+      this.batch.appliances ??= new KitchenAppliances(this.lab, () => this.contacts.applianceDoors());
+    }
     this.pending = [];
     this.routes.clear();
     this.docks.clear();
@@ -1889,6 +1896,10 @@ export class MealWorkcell {
     );
     return change;
   }
+  equipmentState() {
+    const batch = this.batch;
+    return batch?.appliances?.snapshot(batch.soup, batch.pasta) ?? null;
+  }
   snapshot() {
     if (!this.batch) return null;
     const b = this.batch;
@@ -1966,6 +1977,7 @@ export class MealWorkcell {
       servingSoup: b.soupAtPass,
       passHeatJ: b.soup.passHeatJ + b.pasta.passHeatJ + b.side.passHeatJ,
       temperaturesC: { soup: b.soup.temperatureC, pasta: b.pasta.temperatureC },
+      appliances: this.equipmentState(),
       lab: this.lab,
       side: b.menu === "soup-and-broccoli"
         ? {

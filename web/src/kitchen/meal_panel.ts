@@ -89,6 +89,21 @@ export class ServicePanel {
       const a = batch.assignments.get(w.id);
       if (a) metric(w.id, `${batch.label(a.id)} · ${batch.action(w)}`);
     }
+    if (batch.appliances) {
+      const plant = batch.appliances.snapshot(batch.soup, batch.pasta);
+      for (const [label, box] of [["Walk-in cooler", plant.cooler], ["Walk-in freezer", plant.freezer]] as const) {
+        const degrees = Math.round(box.doorRad * 180 / Math.PI);
+        const door = box.doorRad === 0 ? "sealed" : degrees === 0 ? "<1° open" : `${degrees}° open`;
+        metric(label, `${box.airC.toFixed(1)} °C · ${door} · ${Math.round(box.infiltrationW)} W through door`);
+      }
+      if (plant.produceC !== null) metric("Raw vegetables", `${plant.produceC.toFixed(1)} °C`);
+      if (batch.menu === "soup-and-broccoli") {
+        metric("Combi cavity", `${plant.combi.airC.toFixed(1)} °C · ${(plant.combi.electricW / 1000).toFixed(1)} kW`);
+        metric("Holding cabinet air", `${plant.holding.airC.toFixed(1)} °C · ${Math.round(plant.holding.electricW)} W`);
+      }
+      const gas = Object.values(plant.range).reduce((sum, ring) => sum + ring.gasW, 0);
+      if (gas > 0) metric("Range gas input", `${(gas / 1000).toFixed(2)} kW`);
+    }
     if (batch.pasta.contentsKg > 0) {
       metric(
         batch.completed.has("drain") ? "Pasta hotel pan" : "Pasta pot",

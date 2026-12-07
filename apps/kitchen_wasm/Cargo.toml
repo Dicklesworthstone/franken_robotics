@@ -12,6 +12,7 @@ name = "frob_kitchen_wasm"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+fs-airflow = { path = "../../../frankensim/crates/fs-airflow", default-features = false }
 frob-core = { path = "../../crates/frob-core" }
 frob-lie = { path = "../../crates/frob-lie" }
 

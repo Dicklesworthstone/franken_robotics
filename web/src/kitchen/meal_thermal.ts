@@ -131,7 +131,7 @@ export class Stockpot {
     return drain;
   }
 
-  /** Move the measured constituents and their sensible heat to another vessel. */
+  /** Move the constituents and return the sensible energy they carried, in joules relative to 0 °C. */
   transferMass(to: Stockpot | null, foodKg: number, waterKg: number) {
     if (
       to === this || !Number.isFinite(foodKg) || !Number.isFinite(waterKg) ||
@@ -143,15 +143,16 @@ export class Stockpot {
     this.foodKg -= food;
     this.waterKg -= water;
     if (to && (food || water)) to.add(food, water, this.temperatureC);
+    return (food * 3600 + water * waterHeatJkgK) * this.temperatureC;
   }
 
   transferMixedKg(to: Stockpot | null, kg: number) {
     if (!Number.isFinite(kg) || kg < 0 || kg > this.contentsKg + 1e-8) {
       throw new RangeError("Ladle transfer exceeds the mixed contents");
     }
-    if (kg === 0 || this.contentsKg === 0) return;
+    if (kg === 0 || this.contentsKg === 0) return 0;
     const fraction = Math.min(1, kg / this.contentsKg);
-    this.transferMass(to, this.foodKg * fraction, this.waterKg * fraction);
+    return this.transferMass(to, this.foodKg * fraction, this.waterKg * fraction);
   }
 
   transferFraction(fraction: number) {

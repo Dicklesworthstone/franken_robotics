@@ -138,7 +138,7 @@ test("only vegetables received through the stockpot mouth add mass to the measur
   expect(batch.receiveVegetables(cook.id, total, 0)).toBe(true);
   batch.advance(1, [cook], "measured");
   expect(batch.soup.foodKg).toBeCloseTo(total, 10);
-  expect(batch.soup.waterKg).toBeCloseTo(minestroneIngredients.firstWaterKg, 10);
+  expect(batch.soup.waterKg).toBe(0);
   expect(tray).toMatchObject({ at: "soup", kg: 0, holder: null });
   expect(batch.completed.has("load-veg")).toBe(true);
 });
@@ -253,6 +253,42 @@ test("soup additions weigh the faucet and pantry stock separately and never cred
   expect(batch.soup.waterKg).toBe(1.5);
   expect(batch.soup.foodKg).toBeCloseTo(0.58, 12);
   expect(batch.lots.beans.kg + 0.45 + 0.01).toBeCloseTo(minestroneIngredients.beansDrainedKg, 12);
+});
+
+test("the first half cup reaches the unlit soup kettle before the vegetables and stays separate from broth", () => {
+  const batch = new KitchenMealService(stations, measured, "human");
+  const cook: MealWorker = {
+    id: "line",
+    role: "cook",
+    position: stations.soup.approach,
+    atDock: () => true,
+    handReady: () => true,
+  };
+  const zero = { waterKg: 0, pasteKg: 0, seasoningKg: 0, beansKg: 0 };
+  const target = minestroneIngredients.firstWaterKg;
+  const dose = { ...zero, waterKg: target };
+  batch.assignments.set(cook.id, {
+    id: "soup-water",
+    worker: cook.id,
+    phase: "collect",
+    station: "soup",
+    progress: 4,
+  });
+  expect(batch.receiveSoupAddition("other", dose, zero, true)).toBe(false);
+  expect(batch.receiveSoupAddition(cook.id, { ...dose, beansKg: 0.01 }, zero, true)).toBe(false);
+  expect(batch.receiveSoupAddition(cook.id, dose, { ...zero, waterKg: target / 2 }, true)).toBe(false);
+  expect(batch.receiveSoupAddition(cook.id, { ...dose, waterKg: target / 2 }, zero, true)).toBe(true);
+  expect(batch.firstWater.complete).toBe(false);
+  expect(batch.receiveSoupAddition(cook.id, dose, zero)).toBe(true);
+  batch.advance(1, [cook], "measured");
+  expect(batch.completed.has("soup-water")).toBe(false);
+  expect(batch.soupKettle.suppliedJ).toBe(0);
+  expect(batch.soupKettle.waterKg).toBeCloseTo(target, 12);
+  expect(batch.soupReceived.waterKg).toBe(0);
+  expect(batch.receiveSoupAddition(cook.id, dose, zero, true)).toBe(true);
+  batch.advance(1, [cook], "measured");
+  expect(batch.completed.has("soup-water")).toBe(true);
+  expect(batch.soupKettle.waterKg).toBeCloseTo(target, 12);
 });
 
 test("lifting the strainer conserves water and transfers only weighed macaroni and oil to the hotel pan", () => {
@@ -379,6 +415,39 @@ test("ladled soup retains the measured heel, separates a return from a landing a
   for (let i = 0; i < 25; i++) expect(batch.servePortion("soup", i)).toBe(true);
   expect(batch.dishes.reduce((kg, d) => kg + d.soupKg, 0)).toBeCloseTo(3.94, 9);
   expect(batch.soupKettle.contentsKg).toBeCloseTo(0.06, 9);
+});
+
+test("spilled soup carries sensible heat out of the ladle exactly once", () => {
+  const batch = new KitchenMealService(stations, measured, "human");
+  batch.soupKettle.temperatureC = 90;
+  batch.soupKettle.add(1, 3, 90);
+  batch.completed.add("beans-in");
+  batch.assignments.set("cook", {
+    worker: "cook",
+    id: "probe",
+    phase: "collect",
+    station: "soup",
+    progress: 0,
+  });
+  const scoop = {
+    scoopedKg: 0.2,
+    returnedKg: 0,
+    depositedKg: 0,
+    spilledKg: 0,
+    remainingKg: 3.8,
+    probeC: 86,
+    complete: false,
+  };
+  expect(batch.receiveSoupLadle("cook", scoop)).toBe(true);
+  const hotC = batch.soupLadle.temperatureC;
+  expect(hotC).toBeLessThan(90);
+  const spill = { ...scoop, spilledKg: 0.05 };
+  expect(batch.receiveSoupLadle("cook", spill)).toBe(true);
+  expect(batch.receiveSoupLadle("cook", spill)).toBe(true);
+  expect(batch.spilledSoupHeatJ).toBeCloseTo((0.0125 * 3600 + 0.0375 * 4184) * hotC, 8);
+  expect(batch.soupLadle.contentsKg).toBeCloseTo(0.15, 12);
+  expect(batch.soupHotel.contentsKg).toBe(0);
+  expect(batch.receiveSoupLadle("cook", { ...spill, depositedKg: 0.15, complete: true })).toBe(false);
 });
 
 test("FrankenSim supplies equipment physics, carrot fracture and pressure-dependent boiling", () => {

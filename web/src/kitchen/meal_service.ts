@@ -256,6 +256,15 @@ const soupJobs = [
     after: ["board", "board-setup"],
   },
   {
+    id: "soup-water",
+    label: "Meter half a cup of water into the soup kettle",
+    from: "soup",
+    to: "soup",
+    role: "chef",
+    seconds: 4,
+    after: ["knife"],
+  },
+  {
     id: "load-veg",
     label: "Bring the cut vegetables to the soup pot",
     from: "board",
@@ -263,7 +272,7 @@ const soupJobs = [
     role: "prep",
     seconds: 16,
     cargo: "produce",
-    after: ["knife"],
+    after: ["knife", "soup-water"],
   },
   {
     id: "beans",
@@ -373,6 +382,10 @@ export class KitchenMealService {
   readonly soupLadle: Stockpot;
   readonly soupHotel: Stockpot;
   private ladled: SoupLadleMass | undefined;
+  spilledSoupHeatJ = 0;
+  get soupProbeC() {
+    return this.ladled?.probeC ?? null;
+  }
   get soup() {
     return this.startAt === "pass" || this.ladled && this.completed.has("probe")
       ? this.soupHotel
@@ -419,6 +432,7 @@ export class KitchenMealService {
   spilledMacaroniKg = 0;
   vegetablesInSoupKg = 0;
   spilledVegetablesKg = 0;
+  readonly firstWater = { receivedKg: 0, spilledKg: 0, complete: false };
   readonly soupReceived: SoupIngredientMass = { waterKg: 0, pasteKg: 0, seasoningKg: 0, beansKg: 0 };
   readonly soupSpilled: SoupIngredientMass = { waterKg: 0, pasteKg: 0, seasoningKg: 0, beansKg: 0 };
   constructor(
@@ -583,8 +597,30 @@ export class KitchenMealService {
     return true;
   }
   /** Receive cumulative crossings from the active pour. The water supply is separate from the pantry carrier. */
-  receiveSoupAddition(worker: string, received: SoupIngredientMass, spilled: SoupIngredientMass) {
+  receiveSoupAddition(
+    worker: string,
+    received: SoupIngredientMass,
+    spilled: SoupIngredientMass,
+    withdrawn = false,
+  ) {
     const job = this.assignments.get(worker)?.id;
+    if (job === "soup-water") {
+      const r = received.waterKg, s = spilled.waterKg, prev = this.firstWater;
+      if (
+        !Number.isFinite(r) || !Number.isFinite(s) || r < prev.receivedKg || s < prev.spilledKg ||
+        r + s > ingredients.firstWaterKg + 1e-9 ||
+        (["pasteKg", "seasoningKg", "beansKg"] as const).some((key) =>
+          received[key] !== 0 || spilled[key] !== 0
+        )
+      ) return false;
+      const inPot = Math.min(r, ingredients.firstWaterKg - Math.min(s, ingredients.firstWaterKg));
+      const added = inPot - prev.receivedKg;
+      if (added > 0) this.soupKettle.add(0, added, 21);
+      prev.receivedKg = Math.max(inPot, prev.receivedKg);
+      prev.spilledKg = s;
+      prev.complete ||= withdrawn && s === 0 && inPot >= ingredients.firstWaterKg - 1e-9;
+      return true;
+    }
     if (job !== "broth" && job !== "beans-in") return false;
     const beans = job === "beans-in", lot = this.lots[beans ? "beans" : "base"];
     if (lot.at !== "soup" || lot.holder) return false;
@@ -708,7 +744,7 @@ export class KitchenMealService {
     this.soupKettle.transferMixedKg(this.soupLadle, taken);
     this.soupLadle.transferMixedKg(this.soupKettle, back);
     this.soupLadle.transferMixedKg(this.soupHotel, pan);
-    this.soupLadle.transferMixedKg(null, lost);
+    this.spilledSoupHeatJ += this.soupLadle.transferMixedKg(null, lost);
     this.lots["soup-pan"].kg = this.soupHotel.contentsKg;
     this.ladled = { ...r };
     return true;
@@ -767,7 +803,7 @@ export class KitchenMealService {
       dt,
       seated(soupPan)
         ? "pass"
-        : soupPan.holder || soupPan.at === "served"
+        : soupPan.holder || soupPan.at === "served" || !this.completed.has("load-veg")
         ? "off"
         : this.completed.has("probe")
         ? "hold"
@@ -822,8 +858,19 @@ export class KitchenMealService {
         this.lots["dry-pasta"].at = "in-pot";
         this.lots["pasta-pan"].kg = this.drained ? this.pastaHotel.contentsKg : this.pasta.contentsKg;
         break;
+      case "soup-water":
+        // The recipe-only scheduler has no valve. The staffed kitchen supplies each increment from its tap.
+        if (!this.firstWater.complete) {
+          this.soupKettle.add(
+            0,
+            Math.max(0, ingredients.firstWaterKg - this.firstWater.receivedKg - this.firstWater.spilledKg),
+            21,
+          );
+          this.firstWater.receivedKg = ingredients.firstWaterKg - this.firstWater.spilledKg;
+        }
+        break;
       case "load-veg":
-        this.soup.add(this.lots.produce.kg, ingredients.firstWaterKg, 8);
+        this.soup.add(this.lots.produce.kg, 0, 8);
         this.vegetablesInSoupKg += this.lots.produce.kg;
         this.lots.produce.kg = 0;
         this.lots.produce.at = "soup";
@@ -984,9 +1031,11 @@ export class KitchenMealService {
       // A measured maneuver already charged the cook throughout the actual
       // pickup, flow, setdown and withdrawal. Its final receipt ends the job.
       const transferred = portions === "measured" &&
-        (a.id === "drain" && this.drained?.complete || a.id === "probe" && this.ladled?.complete);
+        (a.id === "soup-water" && this.firstWater.complete || a.id === "drain" && this.drained?.complete ||
+          a.id === "probe" && this.ladled?.complete);
       if (a.progress < job.seconds / (transfer ? 2 : 1) && !transferred) continue;
       if (portions === "measured") {
+        if (a.id === "soup-water" && !this.firstWater.complete) continue;
         if (a.id === "knife" && this.cutting.snapshot().strokes === 0) continue;
         if (
           a.id === "load-veg" && a.phase === "deliver" &&

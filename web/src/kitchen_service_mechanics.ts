@@ -107,6 +107,9 @@ const checkProduce = values.mode === "hybrid" && values.opening === "storage" &&
 const produce = props.cargo.get("produce")!;
 const produceOrigin = produce.getWorldPosition(new Vector3()), trayPosition = new Vector3(), trayRotation = new Quaternion();
 const produceTrip = { carrier: "", opposedAtPickup: false, heldTicks: 0, maxTiltRad: 0, travelM: 0 };
+const checkTrayRelease = values.opening === "storage" && (values.job === "load-veg" || values.complete);
+let trayStance: { x: number; y: number } | undefined;
+let trayReleaseM: number | undefined;
 for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
   cell.beforeStep(dt, packet);
   packet = controller.step(dt, input);
@@ -126,6 +129,15 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
   if (tick % 30 === 0) {
     cell.advanceCooking();
     witness = cell.snapshot()!;
+    if (checkTrayRelease && trayReleaseM === undefined) {
+      const cook = witness.history.find(job => job.id === "load-veg")?.worker;
+      const root = witness.people.find(p => p.id === cook)?.root;
+      if (root && witness.releases.some(r => r.id === cook && r.object === "produce")) {
+        trayStance ??= { x: root.x, y: root.y };
+      } else if (root && trayStance) {
+        trayReleaseM = Math.hypot(root.x - trayStance.x, root.y - trayStance.y);
+      }
+    }
     if (checkSteamPan) {
       const holder = witness.lots["broccoli-stock"].holder;
       if (holder) {
@@ -182,6 +194,7 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
       reportedJobs = witness.history.length;
     }
     witnessed = Boolean(values.job && witness.completed.some((id) => id === values.job) &&
+      (values.job !== "load-veg" || trayReleaseM !== undefined) &&
       (values.job !== "broccoli-stock" || !checkSteamPan || panTrip.sealedHeatJ > 0));
     if (witnessed || witness.finished || witness.elapsedS >= limit) break;
   }
@@ -209,6 +222,7 @@ console.log(
     heatedShelfWh: final.passHeatJ / 3600,
     carrotCuts: final.carrotCuts,
     vegetableTransfer: final.vegetableTransfer,
+    trayReleaseM,
     pastaTransfer: final.pastaTransfer,
     pastaDrain: final.pastaDrain,
     soupTransfer: final.soupTransfer,
@@ -238,6 +252,7 @@ if (values.job === "knife" || values.complete && values.opening === "storage") {
 }
 if (values.job === "load-veg" || values.complete && values.opening === "storage") {
   const poured = final.vegetableTransfer;
+  assert(trayReleaseM !== undefined && trayReleaseM > 0.20, "The tipping cook must clear the supported tray under contact");
   assert(
     poured?.complete && poured.receivedKg > 0 && poured.remainingKg < 1e-9 &&
       poured.spilledTotalKg < 1e-9,

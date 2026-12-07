@@ -771,8 +771,8 @@ export class MealWorkcell {
     }
     if (!this.palm(worker.id, this.at)) return true;
     if (!release.target) {
-      if (worker.role === "cook" && (release.job === "load-veg" || release.job === "drain")) {
-        // The emptied oil bottle, carton and vegetable tray stay on their supports.
+      if (worker.role === "cook" && release.job === "drain") {
+        // The emptied oil bottle and carton stay on their supports.
         // Back clear with the accepted wrist pose before turning across the next range.
         const exit: FloorPoint = [
           release.stance[0] - 0.38 * Math.cos(release.yaw),
@@ -808,8 +808,19 @@ export class MealWorkcell {
         fromLoad.y = 0;
         if (fromLoad.lengthSq() > 0.0004) out.copy(fromLoad).normalize();
       }
-      release.target = this.at.clone().addScaledVector(out, retreat);
-      release.target.y += lift;
+      if (worker.role === "cook" && release.job === "load-veg") {
+        // Withdraw the empty hand from the tipping rest before the first step swings the forearm.
+        const contact = this.contacts.last?.agents.get(worker.id)?.contacts.find(c =>
+          c.a.agent === worker.id && c.a.link === "forearm_R" && c.b.fixture === "vessel:produce");
+        if (contact) {
+          const [nx, ny, nz] = contact.normal;
+          out.set(nx, nz, -ny);
+        }
+        release.target = this.at.clone().addScaledVector(out, contact ? 0.14 : 0.16);
+      } else {
+        release.target = this.at.clone().addScaledVector(out, retreat);
+        release.target.y += lift;
+      }
       const aim = release.target, [x, y] = release.stance;
       this.claimedTarget.set(worker.id, aim);
       this.intermediate.delete(worker.id);

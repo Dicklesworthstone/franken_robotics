@@ -12,9 +12,10 @@ const require = createRequire(new URL('../../web/package.json', import.meta.url)
 const {chromium} = require('playwright-core');
 const contactPack = '/kitchen/fixtures/equipment_contacts.glb';
 const bundle = await Bun.build({
-  entrypoints: ['meal_contacts', 'body_mesh', 'lie_fleet', 'meal_thermal', 'fixture_materials'].map(
+  entrypoints: ['meal_contacts', 'body_mesh', 'lie_fleet', 'meal_thermal', 'fixture_materials',
+    'badas_edge', 'appliances', 'meal_side', 'meal_side_props', 'meal_combi', 'meal_service'].map(
     name => resolve(web, 'src/kitchen', name + '.ts')),
-  target: 'browser', format: 'esm', external: ['three', 'three/*'],
+  target: 'browser', format: 'esm', splitting: true, naming: {entry: '[name].[ext]'}, external: ['three', 'three/*'],
 });
 if (!bundle.success) throw new AggregateError(bundle.logs, 'Equipment browser test build failed');
 const modules = new Map(bundle.outputs.map(output => [output.path.replace(/^\./, ''), output]));
@@ -199,6 +200,60 @@ try {
       'Released door failed to follow its physical pin: ' + JSON.stringify({released: gate.angle, leafError, closerError}));
 
     const lab = await loadKitchenMeasurements(), soup = new Stockpot(lab, 3), pasta = new Stockpot(lab, 2);
+    const {initKitchenWasm} = await import('/badas_edge.js');
+    const {KitchenAppliances} = await import('/appliances.js');
+    const {LemonBroccoliSide} = await import('/meal_side.js');
+    const {broccoliCargoMesh, setBroccoliIceFraction} = await import('/meal_side_props.js');
+    const {combiSeat} = await import('/meal_combi.js');
+    const {mealStations} = await import('/meal_service.js');
+    check(await initKitchenWasm(), 'The appliance test needs the native door exchange');
+    const plant = new KitchenAppliances(lab, () => contacts.applianceDoors());
+    const frozen = new LemonBroccoliSide(lab), kettles = {soupKettle: soup, pastaKettle: pasta};
+    const pan = broccoliCargoMesh('broccoli-stock');
+    k.scene.add(pan);
+    combiSeat(pan, mealStations(k.manifest.fixtures).combi, false);
+    pan.updateWorldMatrix(true, true);
+    const panOnRack = [{id: 'broccoli-stock', mesh: pan, holder: null}];
+    const wisps = item => {
+      let group;
+      item.built.group.traverse(n => {
+        if (n.children.length && n.children.every(c => c.isSprite)) group = n;
+      });
+      check(group?.children.length === 50, 'Missing upstream steam sprites on ' + item.built.id);
+      return group;
+    };
+    const steam = wisps(working);
+    const idleSteam = [...e.fixtures.values()].filter(item => item.family === 'combi' && item !== working).map(wisps);
+    check(idleSteam.length === 2, 'The two spare combis must be installed');
+    check(frozen.pickup('broccoli-stock') && frozen.complete('broccoli-stock'), 'Frozen pan missing');
+    function expose(dt) {
+      plant.advance(dt, frozen, 0);
+      setBroccoliIceFraction(pan, frozen.iceFraction);
+      const reading = plant.snapshot(kettles);
+      e.update(reading, dt);
+      return reading;
+    }
+    for (let i = 0; i < 75; i++) step([], panOnRack);
+    const cold = expose(.25).combi;
+    check(cold.doorRad <= .005 && cold.electricW > 0 && cold.steamCondensationW === 0 && !steam.visible,
+      'A sealed oven preheating from cold showed steam');
+    for (let i = 0; i < 55; i++) expose(2.5);
+    const steamed = expose(.25);
+    check(steamed.combi.steamCondensationW > 0 && steam.visible && idleSteam.every(group => !group.visible) &&
+      steam.children.every(s => s.material.opacity > 0), 'Measured condensation did not illuminate the working cavity');
+    e.update(null, 0);
+    check(!steam.visible, 'Steam persisted after the cooking state was reset');
+    for (let i = 0; i < 35; i++) step(['combi_door'], panOnRack);
+    e.update(steamed, 0);
+    check(!steam.visible, 'A previous heat reading overrode the open physical leaf');
+    const opened = expose(.25).combi;
+    check(opened.doorRad > .5 && opened.steamCondensationW === 0 && opened.electricW === 0 &&
+      !steam.visible && idleSteam.every(group => !group.visible), 'The open oven continued showing active steam');
+    for (let i = 0; i < 75; i++) step([], panOnRack);
+    for (let i = 0; i < 40; i++) expose(2.5);
+    const closed = expose(.25);
+    check(closed.combi.doorRad <= .005 && closed.combi.steamCondensationW > 0 && steam.visible,
+      'No steam after the accepted oven door resealed');
     soup.add(1, 4, 4);
     const heat = () => e.update({range: {'range-6b-1': soup.burner(), 'range-6b-2': pasta.burner()}}, 0);
     const jets = id => e.fixtures.get(id).built.group.getObjectByName('Gas jets at the burner ports');
@@ -247,13 +302,30 @@ try {
           Math.abs(withRange[i + 2] - withoutRange[i + 2]) > 16) drawn++;
     }
     check(drawn > 1000 && withRange.length === 256 * 256 * 4, 'Equipment did not reach the eye camera: ' + drawn);
+    e.update(plant.snapshot(kettles), 1 / 30);
+    camera.position.set(13.37, 1.44, -9.63);
+    camera.lookAt(14.54, 1.0, -10.43);
+    const wet = await pixels();
+    steam.visible = false;
+    const dry = await pixels();
+    const unchanged = await pixels();
+    steam.visible = true;
+    let steamPixels = 0, unchangedPixels = 0;
+    const changed = (a, b, i) => Math.abs(a[i] - b[i]) > 2 ||
+      Math.abs(a[i + 1] - b[i + 1]) > 2 || Math.abs(a[i + 2] - b[i + 2]) > 2;
+    for (let i = 0; i < wet.length; i += 4) {
+      if (changed(wet, dry, i)) steamPixels++;
+      if (changed(dry, unchanged, i)) unchangedPixels++;
+    }
+    check(unchangedPixels === 0 && steamPixels > 50, 'Unexpected eye-camera delta: ' + JSON.stringify({steamPixels, unchangedPixels}));
     globalThis.aimEquipment = async (eye, target) => {
       camera.position.fromArray(eye);
       camera.lookAt(...target);
       await view.render();
     };
     return {route: view.route, fixtures, clearPortalRays, closedFasciaRays, travel, blocked, released: gate.angle, leafError, closerError,
-      gasW: measured.gasW, panW: measured.panW, litPorts: ports.count, eyePixels: drawn};
+      gasW: measured.gasW, panW: measured.panW, litPorts: ports.count, eyePixels: drawn,
+      steamCondensationW: closed.combi.steamCondensationW, steamPixels};
   }, {route: values.renderer, bake: values['bake-contacts'], packUrl: contactPack});
   assert.deepEqual(errors, []);
   if (values['bake-contacts']) {

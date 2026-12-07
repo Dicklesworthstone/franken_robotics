@@ -107,18 +107,27 @@ test("only the sprayer time accepted at the sink changes the tray's temperature 
 test("cold steel, a door held off its gasket and a real broccoli load all affect the steam cycle", () => {
   const doors = { ...closed, combi: 0.035 }, plant = new KitchenAppliances(lab, () => doors);
   const side = new LemonBroccoliSide(lab);
+  const kettles = { soupKettle: new Stockpot(lab, 2), pastaKettle: new Stockpot(lab, 2) };
+  const steamW = () => plant.snapshot(kettles).combi.steamCondensationW;
+  expect(steamW()).toBe(0);
   expect(side.pickup("broccoli-stock")).toBe(true);
   expect(side.complete("broccoli-stock")).toBe(true);
   for (let i = 0; i < 40; i++) plant.advance(1, side, 0);
   expect(plant.combi.electricJ).toBe(0);
+  expect(steamW()).toBe(0);
   expect(side.condensateKg).toBe(0);
   doors.combi = 0;
   plant.advance(0.25, side, 0);
   expect(plant.combi.airC).toBeLessThan(25);
   expect(plant.combi.electricW).toBe(37_200);
+  expect(steamW()).toBe(0);
   expect(side.condensateKg).toBe(0);
   for (let i = 0; i < 160; i++) plant.advance(1, side, 0);
   expect(side.condensateKg).toBeGreaterThan(0);
+  const steamJ = side.steamHeatJ;
+  plant.advance(1.375, side, 0);
+  expect(steamW()).toBeGreaterThan(0);
+  expect(steamW() * 1.375).toBeCloseTo(side.steamHeatJ - steamJ, 7);
   expect(plant.combi.foodJ).toBeCloseTo(side.equipmentHeatJ, 7);
   const temperature = plant.combi.airC, condensate = side.condensateKg;
   doors.combi = 1.3;
@@ -135,6 +144,7 @@ test("cold steel, a door held off its gasket and a real broccoli load all affect
     0.15,
   );
   plant.advance(0.25, side, 0);
+  expect(steamW()).toBe(0);
   expect(plant.combi.doorJ - initialDoorJ).toBeCloseTo(exchange[2]! * 0.25, 8);
   plant.advance(1.75, side, 0);
   expect(plant.combi.electricW).toBe(0);

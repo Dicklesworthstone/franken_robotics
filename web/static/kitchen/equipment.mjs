@@ -447,6 +447,11 @@ export function createEquipmentTwin(scene, physicalModel, manifest, doors) {
         load = powerFraction(state?.electricW, state?.capacityW);
         built.hooks.set?.('heat', load);
         built.hooks.set?.('fan', load);
+        if (family === 'combi') {
+          // The thermal reading covers the preceding step. A door that just opened already broke its seal.
+          const sealed = active && Math.abs(active.angle - active.joint.angle_min_rad) <= 0.005;
+          built.hooks.set?.('steam', sealed ? powerFraction(state?.steamCondensationW, state?.capacityW) : 0);
+        }
         // FrankenThreeD's node conversion shares Color/Texture objects but copies scalar intensities.
         for (const {mesh, source} of item.emitters) if (mesh.material !== source) {
           mesh.material.emissiveIntensity = source.emissiveIntensity;

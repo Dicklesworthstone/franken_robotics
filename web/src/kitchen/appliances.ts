@@ -207,6 +207,7 @@ export class KitchenAppliances {
   readonly holding;
   produceC;
   private produceKg = 0;
+  private steamCondensationW = 0;
   constructor(lab: KitchenMeasurements, private doors: () => ApplianceDoors) {
     const flux = getKitchenWasmBindings()?.kitchen_door_exchange;
     if (!flux) throw new Error("FrankenSim appliance doorway solver is unavailable");
@@ -255,6 +256,7 @@ export class KitchenAppliances {
       throw new RangeError("Invalid appliance door travel");
     }
     const stage = side?.stage;
+    const initialSteamJ = side?.steamHeatJ ?? 0;
     this.produceKg = produce?.kg ?? 0;
     for (let left = dt; left > 0;) {
       const h = Math.min(0.25, left);
@@ -291,6 +293,8 @@ export class KitchenAppliances {
         stage === "holding" ? received : 0,
       );
     }
+    // Report only latent heat that actually reached the food over this entire solver step.
+    this.steamCondensationW = ((side?.steamHeatJ ?? 0) - initialSteamJ) / dt;
   }
   snapshot({ soupKettle, pastaKettle }: { soupKettle: Stockpot; pastaKettle: Stockpot }) {
     return {
@@ -298,7 +302,7 @@ export class KitchenAppliances {
       produceC: this.produceKg > 0 ? this.produceC : null,
       cooler: this.cooler.snapshot(),
       freezer: this.freezer.snapshot(),
-      combi: this.combi.snapshot(),
+      combi: { ...this.combi.snapshot(), steamCondensationW: this.steamCondensationW },
       holding: this.holding.snapshot(),
       range: { "range-6b-1": soupKettle.burner(), "range-6b-2": pastaKettle.burner() },
     };

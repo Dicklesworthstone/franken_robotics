@@ -1,0 +1,350 @@
+import { InstancedMesh, Matrix4, Mesh, Object3D, Quaternion, Vector3 } from "three";
+import { KitchenCadFleet } from "./body_mesh";
+import type { FleetPacket } from "./lie_fleet";
+import type { StaffMotionProposal } from "./kitchen_staff";
+import type { PhysicalProp } from "./meal_props";
+import { ColdStockDoor } from "./cold_stock";
+import {
+  type AgentProposal,
+  bodyLinkShapes,
+  composePose,
+  type FrameResolution,
+  invertPose,
+  kitchenLocalPoseFromThreeMatrix,
+  type LinkMotion,
+  meshSolids,
+  planarPose,
+  poseFromThreeMatrix,
+  type RigidPose,
+  type SolidShape,
+  SpatialContactWorld,
+  staffAgentDef,
+  staffProposal,
+  vesselAgentDef,
+} from "./spatial_contacts";
+
+interface PosedBody {
+  root: RigidPose;
+  links: Record<string, RigidPose>;
+  grip?: RigidPose;
+}
+interface Door {
+  door: Object3D;
+  angle: number;
+}
+export interface MovingFixtures {
+  doors: Door[];
+  rack: Object3D;
+  wetSpill?: Object3D;
+  updateHazards(state: FleetPacket, dt: number, openDoors?: string[]): void;
+}
+interface PlacedProp {
+  variant?: string;
+  holder: string | null;
+  offset?: RigidPose;
+  pose: RigidPose;
+  motion?: LinkMotion;
+}
+export function visibleSolids(root: Object3D) {
+  if (Array.isArray(root.userData.contactShapes)) return root.userData.contactShapes as SolidShape[];
+  root.updateWorldMatrix(true, true);
+  const inv = root.matrixWorld.clone().invert(),
+    local = new Matrix4(),
+    instance = new Matrix4(),
+    placed = new Matrix4();
+  const shapes: SolidShape[] = [];
+  root.traverseVisible((node) => {
+    if (!(node instanceof Mesh) || node.userData.liquid) return;
+    local.multiplyMatrices(inv, node.matrixWorld);
+    if (node instanceof InstancedMesh) {
+      for (let i = 0; i < node.count; i++) {
+        node.getMatrixAt(i, instance);
+        placed.multiplyMatrices(local, instance);
+        shapes.push(...meshSolids(node, placed));
+      }
+    } else shapes.push(...meshSolids(node, local));
+  });
+  return shapes;
+}
+function upright(pos: Vector3, rotation: Quaternion) {
+  const v = new Vector3(1, 0, 0).applyQuaternion(rotation);
+  return planarPose(pos.x, -pos.z, Math.atan2(-v.z, v.x), pos.y);
+}
+
+/** Feed accepted crew and proposed vehicle motion into a single continuous 3D contact step. */
+export class ServiceContacts {
+  readonly world = new SpatialContactWorld({ skin_m: 0.0015, slideIterations: 0 });
+  last: FrameResolution | null = null;
+  private bodyIdentity = new Map<string, Object3D>();
+  private placed = new Map<string, PlacedProp>();
+  private nextGrips = new Map<string, LinkMotion>();
+  private exempt = new Map<string, () => void>();
+  private moving: MovingFixtures | undefined;
+  private cold = new Map<string, ColdStockDoor>();
+  constructor(
+    model: Object3D,
+    moving?: MovingFixtures,
+    rich?: Object3D,
+    coldFixtures?: ConstructorParameters<typeof ColdStockDoor>[0][],
+  ) {
+    this.moving = moving;
+    const leaves = new Set(moving?.doors.map((h) => h.door));
+    this.world.addFixturesFromGltf(model, { skip: (n) => leaves.has(n) });
+    if (rich) {
+      this.world.addFixturesFromGltf(rich, {
+        skip: (n) => n instanceof Mesh && n.geometry.type === "PlaneGeometry",
+        fixtureId: (n) => "equipment/" + n.uuid,
+      });
+    }
+    if (moving) {
+      for (const { door } of moving.doors) {
+        this.fixtureAgent(door);
+        let housing = door.parent;
+        while (housing?.parent && housing.parent !== model) housing = housing.parent;
+        if (housing && housing !== model) {
+          const pivot = door.getWorldPosition(new Vector3());
+          // Only the axial bearing and its jamb can meet the leaf throughout its rated travel.
+          this.world.allowHingeMount({ agent: door.name }, housing.name, {
+            pivot: [pivot.x, -pivot.z],
+            radius_m: 0.10,
+          });
+        }
+        const fixture = coldFixtures?.find((f) =>
+          f.fixture_id.startsWith("walkin-") &&
+          "fx_" + f.fixture_id.replaceAll("-", "_") + "_cam_door" === door.name
+        );
+        if (fixture) {
+          this.cold.set(
+            fixture.fixture_id.includes("cooler") ? "cooler" : "freezer",
+            new ColdStockDoor(fixture, door),
+          );
+        }
+      }
+    }
+  }
+  canCollect(station: string, mesh: Object3D | undefined) {
+    const door = this.cold.get(station);
+    return !door || Boolean(mesh && door.canWithdraw(mesh));
+  }
+  cargoMotion(id: string) {
+    return this.placed.get(id)?.motion;
+  }
+  supportsPlacement(cargo: string, worker: string, fixture: string) {
+    const name = "fx_" + fixture.replaceAll("-", "_");
+    return this.last?.agents.get(worker)?.contacts.some((c) =>
+      c.a.agent === cargo && c.b.fixture === name &&
+      c.normal[2] > 0.88 && c.gap_m >= -0.002 && c.gap_m <= 0.002
+    ) ?? false;
+  }
+  private fixtureAgent(node: Object3D) {
+    this.world.registerAgent({
+      id: node.name,
+      kind: "kinematic",
+      authority: "yield",
+      links: [{ id: "body", shapes: visibleSolids(node) }],
+    });
+  }
+  reset() {
+    for (const id of this.placed.keys()) this.world.removeAgent(id);
+    for (const id of this.last?.agents.keys() ?? []) {
+      if (!this.moving?.doors.some((h) => h.door.name === id)) this.world.removeAgent(id);
+    }
+    for (const clear of this.exempt.values()) clear();
+    this.exempt.clear();
+    this.placed.clear();
+    this.bodyIdentity.clear();
+    this.last = null;
+  }
+  private fixtures(state: FleetPacket, dt: number, openDoors: string[], proposals: AgentProposal[]) {
+    const moving = this.moving;
+    if (!moving) return () => {};
+    const nodes = [
+      ...moving.doors.map((h) => h.door),
+      moving.rack,
+      ...moving.wetSpill ? [moving.wetSpill] : [],
+    ];
+    const deployment = moving.rack.userData.deployment ?? 0;
+    const before = nodes.map((n) => ({
+      pos: n.position.clone(),
+      q: n.quaternion.clone(),
+      visible: n.visible,
+      pose: kitchenLocalPoseFromThreeMatrix(n.matrixWorld),
+    }));
+    const angles = moving.doors.map((h) => h.angle);
+    moving.updateHazards(state, dt, openDoors);
+    nodes.forEach((node, i) => {
+      if (!node.visible) {
+        if (this.world.hasAgent(node.name)) this.world.removeAgent(node.name);
+        return;
+      }
+      if (!this.world.hasAgent(node.name)) this.fixtureAgent(node);
+      node.updateWorldMatrix(true, true);
+      const to = kitchenLocalPoseFromThreeMatrix(node.matrixWorld),
+        from = before[i]!.visible ? before[i]!.pose : to;
+      proposals.push({ id: node.name, root: { from, to }, links: { body: { from, to } } });
+    });
+    return () => {
+      nodes.forEach((node, i) => {
+        const fraction = this.last?.agents.get(node.name)?.fraction ?? 1;
+        if (fraction === 1) return;
+        const prev = before[i]!;
+        node.position.lerp(prev.pos, 1 - fraction);
+        node.quaternion.slerp(prev.q, 1 - fraction);
+        const hinge = moving.doors[i];
+        if (hinge) hinge.angle = angles[i]! + fraction * (hinge.angle - angles[i]!);
+        if (node === moving.rack) {
+          node.userData.deployment = deployment + fraction * (node.userData.deployment - deployment);
+        }
+        node.updateWorldMatrix(true, true);
+      });
+    };
+  }
+  private robots(cad: KitchenCadFleet, packet: FleetPacket) {
+    cad.group.updateMatrixWorld(true);
+    const result = new Map<string, PosedBody>();
+    for (const r of packet.robots) {
+      const v = cad.visuals.get(r.id);
+      if (!v) continue;
+      if (this.bodyIdentity.get(r.id) !== v.modelRoot) {
+        const links = v.posed.map(({ link }) => ({ id: link.name, shapes: bodyLinkShapes(link) })).filter(
+          (l) => l.shapes.length,
+        );
+        this.world.registerAgent({ id: r.id, kind: "robot", links });
+        this.bodyIdentity.set(r.id, v.modelRoot);
+      }
+      const links: Record<string, RigidPose> = {};
+      for (const { link, node } of v.posed) links[link.name] = poseFromThreeMatrix(node.matrixWorld);
+      const pos = new Vector3(), rot = new Quaternion();
+      result.set(r.id, {
+        root: poseFromThreeMatrix(v.modelRoot.matrixWorld),
+        links,
+        grip: cad.readToolFrame(r.id, pos, rot) ? upright(pos, rot) : undefined,
+      });
+    }
+    return result;
+  }
+  private props(
+    physical: PhysicalProp[],
+    proposals: AgentProposal[],
+    intent: Map<string, string>,
+    cad: KitchenCadFleet,
+  ) {
+    const visible = new Set(physical.map((p) => p.id));
+    for (const id of this.placed.keys()) {
+      if (!visible.has(id)) {
+        this.world.removeAgent(id);
+        this.placed.delete(id);
+      }
+    }
+    const currentExempt = new Set<string>();
+    for (const [worker, id] of intent) {
+      const vis = cad.visuals.get(worker);
+      const hands = vis
+        ? vis.posed.filter((p) =>
+          /finger|thumb|jaw|gripper|palm|hand|index|middle|ring|pinky|little|^arm\.pad\./i.test(p.link.name)
+        ).map((p) => p.link.name)
+        : ["hand_L", "hand_R"];
+      for (const link of hands) {
+        const key = [worker, link, id].join("/");
+        currentExempt.add(key);
+        if (!this.exempt.has(key)) {
+          this.exempt.set(key, this.world.allowContact({ agent: worker, link }, { agent: id }));
+        }
+      }
+    }
+    for (const [key, clear] of this.exempt) {
+      if (!currentExempt.has(key)) {
+        clear();
+        this.exempt.delete(key);
+      }
+    }
+    for (const p of physical) {
+      let placed = this.placed.get(p.id);
+      const current = kitchenLocalPoseFromThreeMatrix(p.mesh.matrixWorld);
+      if (!placed || placed.variant !== p.variant) {
+        if (placed) this.world.removeAgent(p.id);
+        this.world.registerAgent(vesselAgentDef(p.id, [0, 0, 0], visibleSolids(p.mesh)));
+        this.world.detachVessel(p.id, current);
+        placed = { variant: p.variant, holder: null, pose: current };
+        this.placed.set(p.id, placed);
+      }
+      if (!p.holder) {
+        const changed = current.p.some((v, i) => Math.abs(v - placed.pose.p[i]!) > 1e-7) ||
+          Math.abs(current.q.reduce((sum, v, i) => sum + v * placed.pose.q[i]!, 0)) < 1 - 1e-9;
+        if (placed.holder || changed) this.world.detachVessel(p.id, current);
+        placed.holder = null;
+        placed.offset = undefined;
+        placed.motion = undefined;
+        placed.pose = current;
+        continue;
+      }
+      const proposal = proposals.find((q) => q.id === p.holder), grip = this.nextGrips.get(p.holder);
+      if (!proposal || !grip) continue;
+      if (placed.holder !== p.holder || !placed.offset) {
+        placed.offset = composePose(invertPose(grip.from), placed.pose);
+        this.world.attachVessel(p.id, p.holder);
+        placed.holder = p.holder;
+      }
+      const motion = { from: placed.pose, to: p.motion?.to ?? composePose(grip.to, placed.offset) };
+      placed.motion = motion;
+      (proposal.carried ??= {})[p.id] = motion;
+    }
+  }
+  resolve(
+    cad: KitchenCadFleet,
+    from: FleetPacket,
+    to: FleetPacket,
+    staff: StaffMotionProposal[],
+    pose: (p: FleetPacket, advance: boolean) => void,
+    physical: PhysicalProp[],
+    intent: Map<string, string>,
+    dt: number,
+    openDoors: string[],
+  ) {
+    pose(from, false);
+    const previous = this.robots(cad, from);
+    pose(to, true);
+    const next = this.robots(cad, to);
+    const proposals: AgentProposal[] = [];
+    this.nextGrips.clear();
+    for (const [id, b] of next) {
+      const a = previous.get(id);
+      if (!a) continue;
+      const links: AgentProposal["links"] = {};
+      for (const [link, end] of Object.entries(b.links)) {
+        links[link] = { from: a.links[link] ?? end, to: end };
+      }
+      proposals.push({ id, root: { from: a.root, to: b.root }, links });
+      if (a.grip && b.grip) this.nextGrips.set(id, { from: a.grip, to: b.grip });
+    }
+    for (const id of this.bodyIdentity.keys()) {
+      if (!next.has(id)) {
+        this.world.removeAgent(id);
+        this.bodyIdentity.delete(id);
+      }
+    }
+    for (const person of staff) {
+      if (!this.world.hasAgent(person.staff_id)) {
+        this.world.registerAgent(staffAgentDef(person.staff_id, person.volumes_from));
+      }
+      const { staff_id, from, to, volumes_from, volumes_to } = person;
+      proposals.push(staffProposal({ staff_id, from, to, volumes_from, volumes_to }));
+      const a = person.sockets_from.pinch_grip_R, b = person.sockets_to.pinch_grip_R;
+      this.nextGrips.set(staff_id, {
+        from: planarPose(a[0], a[1], from.yaw, a[2]),
+        to: planarPose(b[0], b[1], to.yaw, b[2]),
+      });
+    }
+    this.props(physical, proposals, intent, cad);
+    const acceptFixtures = this.fixtures(to, dt, openDoors, proposals);
+    this.last = this.world.resolve(proposals);
+    acceptFixtures();
+    for (const a of this.last.agents.values()) {
+      for (const [id, pose] of Object.entries(a.carried)) {
+        const placed = this.placed.get(id);
+        if (placed) placed.pose = pose;
+      }
+    }
+    return new Map([...this.last.agents].map(([id, accepted]) => [id, accepted.fraction]));
+  }
+}

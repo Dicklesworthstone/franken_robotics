@@ -600,6 +600,8 @@ function findDoors(model, manifest) {
   const names = {
     combi_door: 'fx_combi_rollin_1_cavity_door',
     walkin_door: 'fx_walkin_cooler_14x16_cam_door',
+    freezer_door: 'fx_walkin_freezer_10x14_cam_door',
+    warmer_door: 'fx_holding_cab_1_door',
   };
   const joints = manifest.fixtures.flatMap(fixture => fixture.joints ?? []);
   return Object.entries(names).map(([hazard, name]) => {
@@ -608,7 +610,7 @@ function findDoors(model, manifest) {
     if (!door || !joint) throw new Error(`Missing door articulation · ${name}`);
     const axis = blenderPosition({x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1]}[joint.hinge_axis]);
     // Blender exported these mesh origins at the joint pivots.
-    return {hazard, door, axis, angle: joint.angle_min_rad, rest: door.quaternion.clone(), joint};
+    return {hazard, door, axis, angle: joint.angle_min_rad, rest: door.quaternion.clone(), restY: door.position.y, joint};
   });
 }
 
@@ -627,6 +629,35 @@ function makeRollingRack(model) {
   pivot.add(rack);
   const casters = rack.children.filter(object => object.name.includes('_caster_'));
   return {pivot, casters, size: bounds.getSize(new THREE.Vector3())};
+}
+
+/** The same measured hinges and rack poses drive the browser scene and the mechanics replay. */
+export function createKitchenMovers(model, manifest) {
+  const doors = findDoors(model, manifest), rack = makeRollingRack(model);
+  const turn = new THREE.Quaternion(), a = new THREE.Vector3(), b = new THREE.Vector3();
+  rack.pivot.userData.deployment = 0;
+  function updateHazards(state, dt, openDoors = []) {
+    for (const hinge of doors) {
+      const {hazard, door, rest, joint, axis} = hinge;
+      const goal = state?.hazards?.[hazard] || openDoors.includes(hazard) ? joint.angle_max_rad : joint.angle_min_rad;
+      hinge.angle = THREE.MathUtils.damp(hinge.angle, goal, 5, dt);
+      door.quaternion.copy(rest).premultiply(turn.setFromAxisAngle(axis, -hinge.angle));
+      if (joint.joint_id === 'cam_lift_door') door.position.y = hinge.restY + 0.024 * hinge.angle / Math.PI;
+    }
+    const obstacle = state?.dynamic_obstacles?.find(entry => entry.id === 'hazard-speedrack');
+    const active = obstacle?.active ?? Boolean(state?.hazards?.speedrack_aisle);
+    const deployment = THREE.MathUtils.damp(rack.pivot.userData.deployment, active ? 1 : 0, 4.5, dt);
+    rack.pivot.userData.deployment = deployment;
+    rack.pivot.visible = active || deployment > 0.025;
+    if (!rack.pivot.visible) return;
+    blenderPosition(obstacle?.min_m ?? [6.95, 7.2, 0], a);
+    blenderPosition(obstacle?.max_m ?? [7.65, 7.9, 1.8], b);
+    const travel = (1 - deployment) * 0.85;
+    rack.pivot.position.set((a.x + b.x) / 2 + travel, a.y, (a.z + b.z) / 2);
+    rack.pivot.scale.set((b.x - a.x) / rack.size.x, (b.y - a.y) / rack.size.y, (a.z - b.z) / rack.size.z);
+    for (const caster of rack.casters) caster.rotation.z = travel / 0.075;
+  }
+  return {doors,rack:rack.pivot,updateHazards};
 }
 
 export async function loadKitchen() {
@@ -659,9 +690,8 @@ export async function loadKitchen() {
   const wayfinding = makeWayfinding(metadata);
   scene.add(wayfinding.group);
 
-  const doors = findDoors(model, manifest);
-  const rack = makeRollingRack(model);
-  scene.add(rack.pivot);
+  const movers = createKitchenMovers(model, manifest);
+  scene.add(movers.rack);
 
   // Shimmering glossy wet puddle + 3D yellow/black wet-floor warning cones
   const puddleSize = 128;
@@ -704,6 +734,8 @@ export async function loadKitchen() {
   );
   wetMesh.rotation.x = -Math.PI / 2;
   wetMesh.position.set(7.362, 0.015, -8.8);
+  wetMesh.userData.liquid = true;
+  wetSpill.name = 'wet-floor-warning-cones';
   wetSpill.add(wetMesh);
 
   // Two compact 3D high-visibility yellow wet-floor hazard cones framing the spill cleanly
@@ -727,12 +759,9 @@ export async function loadKitchen() {
   wetSpill.visible = false;
   scene.add(wetSpill);
 
-  const turn = new THREE.Quaternion();
-  const a = new THREE.Vector3();
-  const b = new THREE.Vector3();
-  let deployment = 0;
   let wetTime = 0;
-  function updateHazards(state, dt) {
+  function updateHazards(state, dt, openDoors) {
+    movers.updateHazards(state, dt, openDoors);
     wetSpill.visible = Boolean(state?.hazards?.wet_floor);
     if (wetSpill.visible) {
       wetTime += Math.max(0, dt || 0.016);
@@ -740,26 +769,7 @@ export async function loadKitchen() {
       wetMesh.material.emissiveIntensity = 0.22 + 0.14 * Math.sin(wetTime * 3.1);
       wetMesh.material.roughness = 0.04 + 0.03 * Math.cos(wetTime * 2.3);
     }
-    for (const hinge of doors) {
-      const {hazard, door, rest, joint, axis} = hinge;
-      const goal = state?.hazards?.[hazard] ? joint.angle_max_rad : joint.angle_min_rad;
-      hinge.angle = THREE.MathUtils.damp(hinge.angle, goal, 5, dt);
-      // Both leaves extend along local +X. A clockwise swing moves them
-      // outward into the fixture's registered world-space door sweep.
-      door.quaternion.copy(rest).premultiply(turn.setFromAxisAngle(axis, -hinge.angle));
-    }
-    const obstacle = state?.dynamic_obstacles?.find(entry => entry.id === 'hazard-speedrack');
-    const active = obstacle?.active ?? Boolean(state?.hazards?.speedrack_aisle);
-    deployment = THREE.MathUtils.damp(deployment, active ? 1 : 0, 4.5, dt);
-    rack.pivot.visible = active || deployment > 0.025;
-    if (!rack.pivot.visible) return;
-    blenderPosition(obstacle?.min_m ?? [6.95, 7.2, 0], a);
-    blenderPosition(obstacle?.max_m ?? [7.65, 7.9, 1.8], b);
-    const travel = (1 - deployment) * 0.85;
-    rack.pivot.position.set((a.x + b.x) / 2 + travel, a.y, (a.z + b.z) / 2);
-    rack.pivot.scale.set((b.x - a.x) / rack.size.x, (b.y - a.y) / rack.size.y, (a.z - b.z) / rack.size.z);
-    for (const caster of rack.casters) caster.rotation.z = travel / 0.075;
   }
 
-  return {scene, model, manifest, metadata, ...wayfinding, updateHazards, rack: rack.pivot, doors, wetSpill};
+  return {scene, model, manifest, metadata, ...wayfinding, ...movers, updateHazards, wetSpill};
 }

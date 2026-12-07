@@ -3,7 +3,12 @@ import { Group, Scene, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import * as engine from "../static/kitchen/thermal/fs_kitchen_engine.js";
 import { measureKitchenLab } from "./kitchen/meal_thermal";
-import { KitchenMealService, mealStations, type MealWorker } from "./kitchen/meal_service";
+import {
+  KitchenMealService,
+  mealStations,
+  type MealWorker,
+  minestroneIngredients,
+} from "./kitchen/meal_service";
 import { MealProps } from "./kitchen/meal_props";
 import { KitchenStaffCrew, parseStaffManifest } from "./kitchen/kitchen_staff";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
@@ -77,6 +82,21 @@ for (
         );
       }
       props.update(b);
+      if (name !== "pasta-in") {
+        // Begin at the measured pour checkpoint while keeping the original
+        // metal trays and empty tin shells in the collision world. The separate
+        // soup addition tests drive both tins from their actual worker grasps.
+        const zero = { waterKg: 0, pasteKg: 0, seasoningKg: 0, beansKg: 0 };
+        const dose = name === "broth"
+          ? {
+            ...zero,
+            waterKg: minestroneIngredients.brothWaterKg,
+            pasteKg: minestroneIngredients.tomatoPasteKg,
+            seasoningKg: minestroneIngredients.beefBaseAndSeasoningKg,
+          }
+          : { ...zero, beansKg: minestroneIngredients.beansDrainedKg };
+        expect(b.receiveSoupAddition(worker.id, dose, zero)).toBe(true);
+      }
       const kitchen = await model("assets/commissary_catering_3200.glb"), shell = m.room_shell;
       const contacts = new ServiceContacts(
         kitchen,

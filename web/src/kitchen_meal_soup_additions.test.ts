@@ -1,0 +1,347 @@
+import { expect, test } from "bun:test";
+import { Group, Scene, Vector3 } from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import * as engine from "../static/kitchen/thermal/fs_kitchen_engine.js";
+import { KitchenCadFleet } from "./kitchen/body_mesh";
+import { KitchenStaffCrew, parseStaffManifest } from "./kitchen/kitchen_staff";
+import { CommissaryFleetController, manifestFromKitchenFiles } from "./kitchen/lie_fleet";
+import { type MovingFixtures, ServiceContacts } from "./kitchen/meal_contacts";
+import { KitchenWalkMap } from "./kitchen/meal_navigation";
+import { MealProps } from "./kitchen/meal_props";
+import {
+  KitchenMealService,
+  mealStations,
+  type MealWorker,
+  minestroneIngredients as recipe,
+} from "./kitchen/meal_service";
+import { measureKitchenLab } from "./kitchen/meal_thermal";
+import { planarPose } from "./kitchen/spatial_contacts";
+
+const dir = new URL("../static/kitchen/", import.meta.url);
+const file = (p: string) => Bun.file(new URL(p, dir));
+const loader = new GLTFLoader();
+const model = async (p: string) => (await loader.parseAsync(await file(p).arrayBuffer(), "")).scene;
+const manifest = await file("assets/commissary_catering_3200.scene3d.v1.json").json();
+const st = mealStations(manifest.fixtures);
+const rig = parseStaffManifest(await file("staff/staff_rig_manifest.json").json());
+const room = manifestFromKitchenFiles(
+  await file("assets/commissary_catering_3200.site_metadata.json").json(),
+  manifest,
+);
+const walk = new KitchenWalkMap(room.room_width_m, room.room_depth_m, room.static_aabbs, 0.30, 1.85);
+engine.initSync({ module: await file("thermal/fs_kitchen_engine_bg.wasm").arrayBuffer() });
+const lab = measureKitchenLab(engine);
+const { createKitchenMovers, addRichKitchenProps }: {
+  createKitchenMovers: (g: Group, m: unknown) => MovingFixtures;
+  addRichKitchenProps: (s: Scene, w: number, d: number, h: number) => Group;
+} = await import(new URL("kitchen_scene.mjs", dir).href);
+
+async function transfer(
+  job: "broth" | "beans-in",
+  preset: "p50" | "p95",
+  fault?: "lid" | "no-rest" | "lost-rest",
+) {
+  const covered = fault === "lid";
+  const b = new KitchenMealService(st, lab, "human");
+  const worker: MealWorker = {
+    id: preset === "p50" ? "chef-prep" : "chef-line",
+    role: "cook",
+    position: [0, 0],
+    atDock: () => true,
+    handReady: (a) => a.id !== job,
+  };
+  for (let s = 0; s < 15000 && b.assignments.get(worker.id)?.id !== job; s++) b.advance(1, [worker]);
+  const a = b.assignments.get(worker.id)!;
+  expect(a.id).toBe(job);
+  const props = await MealProps.load(st, (id) => model("meal/" + id + ".glb")), adds = props.soupAdditions;
+  // These transforms are the two-cook cold-start deposits, including the 0.74° tilt of the returned produce tray.
+  props.accept("base", planarPose(14.557403, 7.825395, 0, 0.914375));
+  props.accept("beans", planarPose(14.560291, 8.563998, 0, 0.914375));
+  props.accept("dry-pasta", planarPose(14.560326, 9.533988, 0, 0.914375));
+  props.vegetablePour.stockEmpty();
+  props.accept("produce", {
+    p: [14.39514118382406, 8.192999999996072, 1.258487926709856],
+    q: [6.584732759051802e-13, 0.006420843260980757, -1.0254960032193836e-10, 0.9999793861734438],
+  });
+  props.update(b);
+  const removeSaddle = () => {
+    const rest = adds.root.getObjectByName("stockpot can tipping rests")!;
+    rest.position.x += 0.45;
+    rest.updateWorldMatrix(true, true);
+  };
+  if (fault === "no-rest") removeSaddle();
+  const kitchen = await model("assets/commissary_catering_3200.glb"), shell = manifest.room_shell;
+  const contacts = new ServiceContacts(
+    kitchen,
+    createKitchenMovers(kitchen, manifest),
+    addRichKitchenProps(new Scene(), shell.width_m, shell.depth_m, shell.ceiling_height_m),
+    manifest.fixtures,
+  );
+  adds.connectBearings(contacts.world);
+  const cad = new KitchenCadFleet(),
+    fleet = new CommissaryFleetController(room, "service"),
+    crew = new KitchenStaffCrew(rig);
+  fleet.startServiceShift("human");
+  const packet = fleet.snapshot(), d = st.soup, dx = Math.cos(d.yaw), dy = Math.sin(d.yaw);
+  const dt = 1 / 30, phases = new Set<string>();
+  const activeKey = job === "broth" ? "waterKg" : "beansKg";
+  const dose = adds.snapshot()[job === "broth" ? "broth" : "beans"].remainingDose;
+  let approach = 0, seq = 0, last = "", stuck = 0, priorMass = 0, lifted = false, returned = false;
+  let receipt = adds.snapshot()[job === "broth" ? "broth" : "beans"];
+  let unsupportedFrames = 0;
+  let retainedAtLoss: number | null = null;
+  let airborneAtLoss = 0, receivedAtLoss = 0;
+  let bearingTouches = 0, maximumWeightN = 0, minimumGapM = Infinity, minimumNormalZ = 1;
+  const initialFood = b.soup.foodKg, initialWater = b.soup.waterKg + b.soup.evaporatedKg;
+  for (let tick = 0; tick < 4500; tick++) {
+    const plan = adds.plan(b, a, preset)!;
+    let x = 0, y = 0;
+    for (let reach = 0.36; reach < 1.05; reach += 0.025) {
+      x = plan.stancePoint.x - reach * dx;
+      y = -plan.stancePoint.z - reach * dy;
+      if (walk.clear([x, y], [x, y])) break;
+    }
+    const goal = { x, y, yaw: d.yaw }, aim = plan.target.clone(), key = plan.key + "/" + approach;
+    if (approach < 2) {
+      aim.y += 0.14;
+      if (!approach) {
+        aim.x = x + 0.20 * dx;
+        aim.z = -y - 0.20 * dy;
+      }
+    }
+    if (key !== last) {
+      crew.dispatch({
+        staff_id: worker.id,
+        preset,
+        seq: ++seq,
+        ...(seq === 1 ? { at: { x: x - 0.70 * dx, y: y - 0.70 * dy, yaw: d.yaw } } : {}),
+        goal,
+        walk_facing_rad: d.yaw,
+        activity: "prep",
+        carry_hand: plan.held ? "right" : "both",
+        free_hand: "tuck",
+        gesture: plan.gesture,
+        work_point: { x: aim.x, y: -aim.z, z: aim.y },
+      });
+      if (last.split("/").slice(0, 2).join("/") !== plan.key.split("/").slice(0, 2).join("/")) stuck = 0;
+      last = key;
+      phases.add(plan.key.split("/")[1]!);
+    }
+    const motions = crew.propose(dt);
+    contacts.resolve(
+      cad,
+      packet,
+      packet,
+      motions,
+      () => {},
+      props.physical(b, motions),
+      new Map([[worker.id, plan.toolId]]),
+      dt,
+      [],
+    );
+    const r = contacts.last!.agents.get(worker.id)!;
+    for (const c of r.touches) {
+      if (c.a.agent === plan.toolId && c.b.fixture === "vessel:soup-addition-tipping-rest" && c.compliant) {
+        expect(c.gap_m).toBeGreaterThanOrEqual(-0.000451);
+        expect(c.penetrating).not.toBe(true);
+        if (c.normal[2] > 0.90) {
+          bearingTouches++;
+          minimumGapM = Math.min(minimumGapM, c.gap_m);
+          minimumNormalZ = Math.min(minimumNormalZ, c.normal[2]);
+        }
+      }
+    }
+    for (const [id, p] of Object.entries(r.carried)) if (p) props.accept(id, p);
+    crew.commitFraction(worker.id, r.fraction);
+    const f = crew.frames()[0]!,
+      hand = f.sockets.pinch_grip_R,
+      palm = new Vector3(hand[0], hand[2], -hand[1]);
+    if (approach < 2 && aim.distanceTo(palm) < 0.065) approach++;
+    if (covered) {
+      const lid = props.root.getObjectByName("asset_nsf_stockpot_20qt_lid")!;
+      expect(lid).toBeDefined();
+      lid.visible = true;
+    }
+    const support = (tool: string, holder: string, fixture: string) =>
+      contacts.supportsPlacement(tool, holder, fixture);
+    const report = adds.observe(b, a, f, dt, support)!;
+    expect(b.receiveSoupAddition(worker.id, report.received, report.spilled)).toBe(true);
+    receipt = report;
+    for (const id of ["waterKg", "pasteKg", "seasoningKg", "beansKg"] as const) {
+      const accounted = report.received[id] + report.spilled[id] + report.remainingDose[id] +
+        report.airborne[id];
+      expect(accounted).toBeCloseTo(dose[id], 9);
+    }
+    const moved = Object.values(report.received).reduce((n, v) => n + v, 0);
+    if (moved > priorMass + 1e-10) {
+      stuck = 0;
+      priorMass = moved;
+    }
+    if (seq === 1 && f.phase !== "working") {
+      expect(moved).toBe(0);
+      expect(adds.loadFor(worker.id)).toBeNull();
+    }
+    const load = adds.loadFor(worker.id);
+    if (plan.held && load) {
+      lifted = true;
+      maximumWeightN = Math.max(maximumWeightN, load.kg * 9.80665);
+    }
+    if (report.complete) {
+      returned = adds.loadFor(worker.id) === null;
+      break;
+    }
+    if (covered && report.spilled[activeKey] > 0.03) break;
+    if (fault === "lost-rest" && retainedAtLoss === null && report.received.beansKg > 0.03) {
+      retainedAtLoss = report.remainingDose.beansKg;
+      airborneAtLoss = report.airborne.beansKg;
+      receivedAtLoss = report.received.beansKg;
+      removeSaddle();
+    } else if (retainedAtLoss !== null) {
+      expect(report.remainingDose.beansKg).toBe(retainedAtLoss);
+      expect(report.phase).toBe("seat");
+      if (++unsupportedFrames === 24) break;
+    }
+    if (fault === "no-rest" && report.phase === "seat" && palm.distanceTo(plan.target) < 0.005) {
+      expect(support(plan.toolId, worker.id, "vessel:soup-addition-tipping-rest")).toBe(false);
+      if (++unsupportedFrames === 24) break;
+    }
+    if (++stuck > 270) {
+      throw new Error(
+        JSON.stringify({
+          job,
+          preset,
+          key,
+          goal,
+          target: plan.target.toArray(),
+          palm: palm.toArray(),
+          root: f.root,
+          receipt,
+          contacts: r.contacts.slice(0, 3).map((
+            c,
+          ) => [c.a.agent, c.a.link, c.a.shape, c.b.fixture, c.b.shape, c.point, c.gap_m]),
+        }),
+      );
+    }
+    const duplicate = adds.observe(b, a, f, dt, support)!;
+    expect(duplicate).toEqual(receipt);
+    // A cook holding an already tilted, supported tin can stop moving. The
+    // independent kitchen clock still carries the falling food and stove heat.
+    b.advance(dt, [worker], "measured");
+  }
+  if (fault === "no-rest") {
+    expect(unsupportedFrames).toBe(24);
+    expect(receipt.received.beansKg + receipt.spilled.beansKg + receipt.airborne.beansKg).toBe(0);
+    expect(receipt.remainingDose.beansKg).toBeCloseTo(recipe.beansDrainedKg, 9);
+    expect(receipt.complete).toBe(false);
+    return;
+  }
+  if (fault === "lost-rest") {
+    expect(unsupportedFrames).toBe(24);
+    expect(receipt.received.beansKg).toBeGreaterThan(0.03);
+    expect(receipt.remainingDose.beansKg).toBeGreaterThan(0.05);
+    expect(airborneAtLoss).toBeGreaterThan(0);
+    expect(receipt.airborne.beansKg).toBeCloseTo(0, 9);
+    expect(receipt.received.beansKg).toBeCloseTo(receivedAtLoss + airborneAtLoss, 9);
+    expect(receipt.complete).toBe(false);
+    return;
+  }
+  if (covered) {
+    expect(receipt.received[activeKey]).toBe(0);
+    expect(receipt.spilled[activeKey]).toBeGreaterThan(0.03);
+    expect(receipt.complete).toBe(false);
+    expect(b.soup.foodKg).toBe(initialFood);
+    expect(b.soup.waterKg + b.soup.evaporatedKg).toBeCloseTo(initialWater, 9);
+    return;
+  }
+  if (!receipt.complete) throw new Error(JSON.stringify({ job, preset, last, receipt, phases: [...phases] }));
+  expect(bearingTouches).toBeGreaterThan(0);
+  expect(maximumWeightN).toBeCloseTo(
+    9.80665 *
+      (job === "broth"
+        ? 0.12 + recipe.tomatoPasteKg + recipe.beefBaseAndSeasoningKg
+        : 0.16 + recipe.beansDrainedKg),
+    8,
+  );
+  expect(receipt.peakGrossWeightN).toBeCloseTo(maximumWeightN, 8);
+  expect(receipt.peakGravityMomentNm).toBeGreaterThan(0.05);
+  expect(receipt.peakGravityMomentNm).toBeLessThan(maximumWeightN * 0.4);
+  expect(receipt.bearingContacts).toBeGreaterThan(0);
+  expect(receipt.peakLinerCompressionM).toBeGreaterThan(0);
+  expect(receipt.peakLinerCompressionM).toBeLessThanOrEqual(0.000451);
+  expect(receipt.peakStaticBearingVerticalN).toBeGreaterThan(0);
+  expect(receipt.peakStaticGripTangentialN).toBeGreaterThan(0);
+  expect(lifted && returned).toBe(true);
+  expect([...phases]).toEqual(
+    expect.arrayContaining([
+      "pickup",
+      "lift",
+      "over",
+      "seat",
+      "tip",
+      "empty",
+      "level",
+      "return",
+      "park",
+      "clear",
+    ]),
+  );
+  expect(receipt.spilled).toEqual({ waterKg: 0, pasteKg: 0, seasoningKg: 0, beansKg: 0 });
+  expect(receipt.complete).toBe(true);
+  if (job === "broth") {
+    expect(receipt.received.waterKg).toBeCloseTo(recipe.brothWaterKg, 9);
+    expect(receipt.received.pasteKg).toBeCloseTo(recipe.tomatoPasteKg, 9);
+    expect(receipt.received.seasoningKg).toBeCloseTo(recipe.beefBaseAndSeasoningKg, 9);
+    expect(receipt.received.beansKg).toBe(0);
+    expect(b.soup.waterKg + b.soup.evaporatedKg - initialWater).toBeCloseTo(recipe.brothWaterKg, 8);
+    expect(b.soup.foodKg - initialFood).toBeCloseTo(recipe.tomatoPasteKg + recipe.beefBaseAndSeasoningKg, 8);
+  } else {
+    expect(receipt.received.beansKg).toBeCloseTo(recipe.beansDrainedKg, 9);
+    expect(receipt.received.waterKg + receipt.received.pasteKg + receipt.received.seasoningKg).toBe(0);
+    expect(b.soup.foodKg - initialFood).toBeCloseTo(recipe.beansDrainedKg, 8);
+  }
+  expect(b.lots[job === "broth" ? "base" : "beans"].kg).toBeCloseTo(0, 9);
+  console.info(
+    JSON.stringify({
+      job,
+      preset,
+      bearingTouches,
+      minimumGapM,
+      minimumNormalZ,
+      received: receipt.received,
+      peakGrossWeightN: receipt.peakGrossWeightN,
+      peakGravityMomentNm: receipt.peakGravityMomentNm,
+      peakStaticBearingVerticalN: receipt.peakStaticBearingVerticalN,
+      peakStaticGripTangentialN: receipt.peakStaticGripTangentialN,
+    }),
+  );
+}
+
+for (const job of ["broth", "beans-in"] as const) {
+  for (const preset of ["p50", "p95"] as const) {
+    test(
+      preset + " physically delivers and returns the " + job + " sources in the equipped kitchen",
+      () => transfer(job, preset),
+      120_000,
+    );
+  }
+}
+test(
+  "the closed stockpot rejects metered water and keeps the broth step open",
+  () => transfer("broth", "p50", "lid"),
+  120_000,
+);
+test(
+  "falling beans striking the lid are counted as spilled and never heat the soup",
+  () => transfer("beans-in", "p95", "lid"),
+  120_000,
+);
+test(
+  "a tin held over the pot cannot tip on a missing steel saddle",
+  () => transfer("beans-in", "p95", "no-rest"),
+  120_000,
+);
+test(
+  "losing the saddle mid-pour preserves the remaining source mass and lets airborne beans land",
+  () => transfer("beans-in", "p95", "lost-rest"),
+  120_000,
+);

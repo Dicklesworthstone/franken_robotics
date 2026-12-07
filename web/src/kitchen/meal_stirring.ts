@@ -178,6 +178,9 @@ export class StoveStirring {
     }
     return { pot, s, h: s.active };
   }
+  soupLadle() {
+    return { tool: this.slots.soup.tool, park: this.slots.soup.park };
+  }
   private surface(b: KitchenMealService, pot: Pot, s: Slot) {
     return s.center.y + 0.012 +
       Math.min(pot === "pasta" ? 0.155 : 0.236, b[pot].contentsKg / (1000 * Math.PI * s.radius ** 2));
@@ -237,6 +240,10 @@ export class StoveStirring {
       // The shorter reach needs 100 mm more access between the staged broth
       // carrier and the parked produce tray.
       stancePoint.addScaledVector(new Vector3(Math.sin(s.yaw), 0, Math.cos(s.yaw)), -0.100);
+    } else if (pot === "soup" && h.job === "broth") {
+      // Leave the taller cook's tucked hand clear of the returned stock measures.
+      stancePoint.addScaledVector(new Vector3(Math.cos(s.yaw), 0, -Math.sin(s.yaw)), -0.131);
+      stancePoint.addScaledVector(new Vector3(Math.sin(s.yaw), 0, Math.cos(s.yaw)), -0.022);
     }
     return {
       key: s.id + "/" + h.step,

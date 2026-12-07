@@ -67,7 +67,7 @@ export interface GraspPairAudit {
 export interface GraspOptions {
   give_m?: number;
   /** Whether a worker of this archetype (`staff` for the crew) holds by bounded contact. Default: none. */
-  enforce?: (kind: string, worker: string) => boolean;
+  enforce?: (kind: string, worker: string, prop: string) => boolean;
 }
 
 interface Pair {
@@ -127,6 +127,23 @@ export class GraspContacts {
     return this.handles.get(prop) ?? [];
   }
 
+  /** The index and thumb must meet opposite sides of the same solid bar at the last accepted pose. */
+  opposedPinch(worker: string, prop: string, fleet: GraspFleet): boolean {
+    if (!this.world.hasAgent(worker) || !this.world.hasAgent(prop)) return false;
+    const hand = this.hand(worker, fleet);
+    if (hand.kind !== "optimus") return false;
+    const handle = this.handleOf(prop);
+    if (!handle.length) return false;
+    const contacts = (joint: string) => {
+      const pad = hand.selectors.find(s => s.link === hand.side + joint);
+      return pad ? this.world.gapsBetween(pad, { agent: prop, shape: handle }, this.world.skin)
+        .filter(c => c.gap_m >= -this.give - OVERLAP_M) : [];
+    };
+    const index = contacts(".hand.index.pip"), thumb = contacts(".hand.thumb.ip");
+    return index.some(a => thumb.some(b => a.b.shape === b.b.shape &&
+      a.normal[0] * b.normal[0] + a.normal[1] * b.normal[1] + a.normal[2] * b.normal[2] < -0.5));
+  }
+
   /** The hand a worker holds with now: its active side's fingers and palm pad (or its jaw pads, or both hands). */
   hand(worker: string, fleet: GraspFleet): GraspHand {
     const vis = fleet.visuals.get(worker);
@@ -176,7 +193,7 @@ export class GraspContacts {
     for (const { worker, prop } of wanted.values()) {
       if (!this.world.hasAgent(prop)) continue;
       const hand = this.hand(worker, fleet), handles = this.handleOf(prop);
-      const enforced = Boolean(this.options.enforce?.(hand.kind, worker)) && handles.length > 0 &&
+      const enforced = Boolean(this.options.enforce?.(hand.kind, worker, prop)) && handles.length > 0 &&
         hand.selectors.length > 0;
       const held = holders.get(prop) === worker;
       this.pairs.push({ worker, prop, hand, handles, enforced, held });

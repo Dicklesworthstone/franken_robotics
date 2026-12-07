@@ -69,7 +69,9 @@ function upright(pos: Vector3, rotation: Quaternion) {
 }
 
 /** Archetypes whose grasps are held by bounded pad-on-handle contact; the rest keep the audited exemption. */
-export const SERVICE_GRASP: GraspOptions = { enforce: (kind) => kind === "quad-arm" };
+export const SERVICE_GRASP: GraspOptions = {
+  enforce: (kind, _worker, prop) => kind === "quad-arm" || kind === "optimus" && prop === "produce",
+};
 
 /** Feed accepted crew and proposed vehicle motion into a single continuous 3D contact step. */
 export class ServiceContacts {
@@ -253,7 +255,7 @@ export class ServiceContacts {
       });
     };
   }
-  private robots(cad: KitchenCadFleet, packet: FleetPacket) {
+  private robots(cad: KitchenCadFleet, packet: FleetPacket, intent: ReadonlyMap<string, string>) {
     cad.group.updateMatrixWorld(true);
     const result = new Map<string, PosedBody>();
     for (const r of packet.robots) {
@@ -271,8 +273,8 @@ export class ServiceContacts {
       const pos = new Vector3(), rot = new Quaternion();
       let grip: RigidPose | undefined;
       if (cad.readToolFrame(r.id, pos, rot)) {
-        // The dog's two pads clamp a rigid handle, including when the chassis pitches or rolls.
-        grip = r.archetype_id === "quad-arm"
+        // Preserve all three wrist rotations at a rigid pinch so the vessel follows its two contact surfaces.
+        grip = r.archetype_id === "quad-arm" || r.archetype_id === "optimus" && intent.get(r.id) === "produce"
           ? { p: [pos.x, -pos.z, pos.y], q: [rot.x, -rot.z, rot.y, rot.w] }
           : upright(pos, rot);
       }
@@ -349,9 +351,9 @@ export class ServiceContacts {
     supportedMotion?: HeldMotion,
   ) {
     pose(from, false);
-    const previous = this.robots(cad, from);
+    const previous = this.robots(cad, from, intent);
     pose(to, true);
-    const next = this.robots(cad, to);
+    const next = this.robots(cad, to, intent);
     const proposals: AgentProposal[] = [];
     this.nextGrips.clear();
     for (const [id, b] of next) {

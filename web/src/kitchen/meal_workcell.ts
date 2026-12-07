@@ -306,6 +306,8 @@ export class MealWorkcell {
     const canAct = (id: string, a: MealAssignment) => {
       if (!this.ready.get(id)) return false;
       const cargo = this.batch?.cargo(a.id);
+      if (a.phase === "collect" && cargo === "produce" && this.options.cadFleet.visuals.get(id)?.archetypeId === "optimus" &&
+          !this.contacts.grasp.opposedPinch(id, cargo, this.options.cadFleet)) return false;
       return a.phase !== "collect" || !cargo ||
         this.contacts.canCollect(a.station, this.props.cargo.get(cargo));
     };
@@ -592,7 +594,10 @@ export class MealWorkcell {
         source: lot.at,
         stance: [...worker.position],
         yaw,
-        steps: [lift, clear, carry],
+        // At the sink the shallow carrier already clears the steel after the level 72 mm lift.
+        // Hold that height through departure so the fingers stay opposite the bar.
+        steps: cargo === "produce" && lot.at === "sink" && this.options.cadFleet.visuals.get(id)?.archetypeId === "optimus"
+          ? [lift, clear] : [lift, clear, carry],
         index: 0,
         cleared: false,
       };
@@ -1240,10 +1245,12 @@ export class MealWorkcell {
         this.intermediate.set(worker.id, aim);
       } else if (!valve && stage.step < 2 && (!pour || pour.phase === "approach")) {
         const n = new Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
-        const frontal = assignment?.id === "water" ||
-          worker.role === "arm-dog" && assignment?.phase === "collect";
+        const precisionPickup = assignment?.phase === "collect" && assignment.id === "produce" &&
+          this.options.controller.robots.some(robot => robot.id === worker.id && robot.archetype_id === "optimus");
+        const barAhead = precisionPickup || worker.role === "arm-dog" && assignment?.phase === "collect";
+        const frontal = assignment?.id === "water" || barAhead;
         aim = target.clone();
-        aim.y = ovenLift ?? aim.y + (frontal ? (worker.role === "arm-dog" ? 0 : 0.015) : pour ? 0.012 : 0.14);
+        aim.y = ovenLift ?? aim.y + (barAhead ? 0 : frontal ? 0.015 : pour ? 0.012 : 0.14);
         if (stage.step === 0) {
           const pointWorld = new Vector3(point[0], aim.y, -point[1]);
           // Raise the empty hand on the aisle side of the macaroni carrier rim first.
@@ -1523,7 +1530,8 @@ export class MealWorkcell {
           ? carriedGrip
           : null);
       const retrieve = this.sinkPickup(a) && r.archetype_id === "optimus";
-      const alignPickup = r.archetype_id === "quad-arm" && a?.phase === "collect";
+      const precisionTray = r.archetype_id === "optimus" && a && this.batch!.cargo(a.id) === "produce";
+      const alignPickup = (r.archetype_id === "quad-arm" || precisionTray) && a?.phase === "collect";
       const atShelf = r.archetype_id === "optimus" && this.coldPickup(a);
       if (
         (a?.id === "wash" || retrieve || atShelf || alignPickup) &&
@@ -1591,9 +1599,9 @@ export class MealWorkcell {
         // Sliding an already closed jaw against the cylinder catches its mounting steel.
         if (
           stage.step >= 2 && cad.readToolFrame(r.id, this.at, new Quaternion()) &&
-          this.at.distanceTo(target) < 0.010
+          this.at.distanceTo(target) < (precisionTray ? 0.002 : 0.010)
         ) stage.closing = true;
-        if (!stage.closing) opening = 0.065;
+        if (!stage.closing) opening = precisionTray ? 0.048 : 0.065;
       }
       const lemonDock = r.archetype_id === "optimus" && a?.id === "lemon-wash" &&
         this.options.controller.isTaskDocked(r.id);
@@ -1602,7 +1610,8 @@ export class MealWorkcell {
       const dressSink = raisedCaddy && (a?.phase === "collect" || withdraw?.source === "sink" && !withdraw.cleared) &&
         this.options.controller.isTaskDocked(r.id);
       const pitch = lowBoard || lowCaddy || dressSink ? -.32 : lemonDock ? -.22 : undefined;
-      cad.setWorkTarget(r.id, requested, opening, this.stepSeconds, pitch);
+      const precision = precisionTray ? (a.phase === "deliver" ? "carry" : "approach") : undefined;
+      cad.setWorkTarget(r.id, requested, opening, this.stepSeconds, pitch, precision && { precision });
     }
   }
   private toolPlan(batch: KitchenMealService, assignment: MealAssignment, preset?: StaffFrame["preset"]) {

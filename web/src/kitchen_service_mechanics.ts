@@ -1,7 +1,7 @@
 /** Run a fixed-clock catering shift with the production fleet, staff rigs, cookware and contact solver. */
 import assert from "node:assert/strict";
 import { parseArgs } from "node:util";
-import { Scene } from "three";
+import { Quaternion, Scene, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
 import { initKitchenWasm } from "./kitchen/badas_edge";
@@ -103,10 +103,26 @@ const checkSteamPan = values.menu === "soup-and-broccoli" && values.opening === 
 const steamPan = props.cargo.get("broccoli-stock")!;
 const panOrigin = steamPan.getWorldPosition(steamPan.position.clone()), panPosition = panOrigin.clone();
 const panTrip = { carrier: "", collectedFromOpenFreezer: false, travelM: 0, broadsideAtOven: false, sealedHeatJ: 0 };
+const checkProduce = values.mode === "hybrid" && values.opening === "storage" && (values.job === "produce" || values.complete);
+const produce = props.cargo.get("produce")!;
+const produceOrigin = produce.getWorldPosition(new Vector3()), trayPosition = new Vector3(), trayRotation = new Quaternion();
+const produceTrip = { carrier: "", opposedAtPickup: false, heldTicks: 0, maxTiltRad: 0, travelM: 0 };
 for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
   cell.beforeStep(dt, packet);
   packet = controller.step(dt, input);
   cell.afterStep(packet);
+  if (checkProduce && !witness.completed.includes("produce") && contacts.cargoMotion("produce")) {
+    const holder = packet.robots.find(r => r.archetype_id === "optimus" && contacts.last?.agents.get(r.id)?.carried.produce);
+    if (holder) {
+      produceTrip.carrier = holder.id;
+      if (!produceTrip.heldTicks) produceTrip.opposedAtPickup = contacts.grasp.opposedPinch(holder.id, "produce", cadFleet);
+      produceTrip.heldTicks++;
+      produce.getWorldQuaternion(trayRotation);
+      const up = Math.max(-1, Math.min(1, 1 - 2 * (trayRotation.x ** 2 + trayRotation.z ** 2)));
+      produceTrip.maxTiltRad = Math.max(produceTrip.maxTiltRad, Math.acos(up));
+      produceTrip.travelM = Math.max(produceTrip.travelM, produceOrigin.distanceTo(produce.getWorldPosition(trayPosition)));
+    }
+  }
   if (tick % 30 === 0) {
     cell.advanceCooking();
     witness = cell.snapshot()!;
@@ -179,6 +195,8 @@ console.log(
     elapsed: final.elapsedS,
     heatOnly: final.heatOnlyS,
     steamPanTrip: checkSteamPan ? panTrip : undefined,
+    produceTrip: checkProduce ? { ...produceTrip, grasp: final.graspContacts.find(
+      a => a.worker === produceTrip.carrier && a.prop === "produce") } : undefined,
     jobs: final.completed,
     assignments: final.assignments,
     history: final.history,
@@ -202,6 +220,13 @@ console.log(
 assert.equal(packet.engine_backend, "rust-wasm-delassus-frob-lie");
 assert(final.contactStats && final.contactStats.staticSolids > 1000);
 if (values.job) assert(witnessed, "No witnessed completion of " + values.job);
+if (checkProduce) {
+  const audit = final.graspContacts.find(a => a.worker === produceTrip.carrier && a.prop === "produce");
+  assert(audit?.enforced && !audit.overlapTicks.forbidden && !audit.overlapTicks["past-give"], "The produce carrier crossed a rigid finger or exceeded pad give");
+  assert(produceTrip.opposedAtPickup && produceTrip.heldTicks > 30 && produceTrip.travelM > 10, "Both pads must engage the bar before the tray crosses the kitchen");
+  assert(produceTrip.maxTiltRad < Math.PI / 36, "Raw vegetables must travel within five degrees of level");
+  assert(final.history.some(h => h.id === "produce" && h.worker === produceTrip.carrier), "The grasping robot must deliver the tray");
+}
 if (checkSteamPan) {
   assert(panTrip.collectedFromOpenFreezer && panTrip.travelM > 8.5, "The measured pan must leave the open freezer in its carrier's grasp");
   assert(final.history.some(h => h.id === "broccoli-stock" && h.worker === panTrip.carrier), "The carrying worker must place the pan");

@@ -4,6 +4,8 @@ const cupL = 0.2365882365;
 const broccoliKg = 5.25 * 0.45359237;
 const juiceKg = 0.5 * cupL * 1.03;
 const margarineKg = 0.5 * cupL * 0.95;
+const cookedBroccoliKg = 25 * 0.092;
+const dressedPanKg = cookedBroccoliKg + juiceKg + margarineKg;
 
 /** Ohio's Menus that Move, spring K–8, Lemon Broccoli, 25 half-cup portions. */
 export const lemonBroccoliRecipe = {
@@ -17,7 +19,7 @@ export const lemonBroccoliRecipe = {
   panSizeM: [12 * 0.0254, 20 * 0.0254, 2 * 0.0254],
   broccoliKg, juiceCups: 0.5, margarineCups: 0.5, juiceKg, margarineKg,
   // Approximate masses for two whole lemons and the two published liquid volumes.
-  wholeLemons: 2, wholeLemonKg: 0.220, cookedBroccoliKg: 25 * 0.092,
+  wholeLemons: 2, wholeLemonKg: 0.220, cookedBroccoliKg,
 } as const;
 
 /** Hatco's flush-top GRSBF-42-I fitted in the 48-inch service table. The three pans share one element. */
@@ -84,6 +86,7 @@ export class LemonBroccoliSide {
   drainedKg = 0;
   rindKg = 0;
   panKg = 0;
+  private openingPanKg = 0;
   private enthalpyJ = broccoliKg * coldCp * (freezerC - freezingC);
   private dressedC = 0;
   private readonly dressingCapacity = juiceKg * 3_900 + margarineKg * 2_000;
@@ -92,21 +95,31 @@ export class LemonBroccoliSide {
   constructor(readonly lab: Pick<KitchenMeasurements, "boilingC">) {
     if (!Number.isFinite(lab.boilingC) || lab.boilingC < 50 || lab.boilingC > 120) throw new RangeError("Invalid steamer boiling point");
   }
+  /** Admit an already-dressed pan as opening inventory at its declared temperature.
+   * On-shift prep, steam, discard, hot holding and portions all start at zero. */
+  stockPreparedPan(temperatureC:number):void {
+    if(this.stage!=="freezer"||this.picked.size||this.completed.size)throw new Error("Prepared inventory requires a fresh side");
+    if(!Number.isFinite(temperatureC)||temperatureC<0||temperatureC>this.lab.boilingC)
+      throw new RangeError("Prepared pan temperature must lie between 0 °C and the local boiling point");
+    this.openingPanKg=dressedPanKg;this.panKg=dressedPanKg;
+    this.dressedC=temperatureC;this.hotHoldBreached=temperatureC<lemonBroccoliRecipe.hotHoldC;
+    this.stage="pass";
+  }
   get temperatureC() {
-    if (this.completed.has("broccoli-finish")) return this.dressedC;
+    if (this.openingPanKg || this.completed.has("broccoli-finish")) return this.dressedC;
     const h = this.enthalpyJ / broccoliKg;
     return freezingC + (h < 0 ? h/coldCp : h > fusionJkg ? (h - fusionJkg)/warmCp : 0);
   }
   /** Fraction of the batch's initially freezable water that remains ice. */
-  get iceFraction() { return Math.max(0, Math.min(1, 1 - this.enthalpyJ/(fusionJkg*broccoliKg))); }
+  get iceFraction() { return this.openingPanKg?0:Math.max(0, Math.min(1, 1 - this.enthalpyJ/(fusionJkg*broccoliKg))); }
   get condensateKg() { return this.steamHeatJ / latentSteamJkg; }
   get overcookSeconds() { return Math.max(0, this.steamSeconds - lemonBroccoliRecipe.steamMaxS); }
   get finished() { return this.stage === "served"; }
 
   /** Source mass plus condensing steam is accounted for in food, peel, pan drain and plated portions. */
   massBalance() {
-    const sourcedKg = broccoliKg + lemonBroccoliRecipe.wholeLemonKg + margarineKg + this.condensateKg;
-    const inProcessKg = this.completed.has("broccoli-finish") ? 0 : broccoliKg + this.condensateKg +
+    const sourcedKg = this.openingPanKg || broccoliKg + lemonBroccoliRecipe.wholeLemonKg + margarineKg + this.condensateKg;
+    const inProcessKg = this.openingPanKg || this.completed.has("broccoli-finish") ? 0 : broccoliKg + this.condensateKg +
       this.cargoKg("side-lemons") + this.cargoKg("side-dressing");
     const servedKg = this.dishes.reduce((total, d) => total + d.kg, 0);
     return { sourcedKg, inProcessKg, panKg:this.panKg, servedKg, rindKg:this.rindKg, drainedKg:this.drainedKg,
@@ -115,6 +128,7 @@ export class LemonBroccoliSide {
 
   /** Cargo weight at this moment; juice is weighed only after pressing, and the discarded peel leaves at the sink. */
   cargoKg(cargo: BroccoliCargo) {
+    if(this.openingPanKg&&cargo!=="side-pan")return 0;
     switch (cargo) {
       case "broccoli-stock": return this.completed.has("broccoli-stock") ? 0 : broccoliKg;
       case "side-lemons": return this.completed.has("lemon-wash") ? 0 : lemonBroccoliRecipe.wholeLemonKg + margarineKg;
@@ -125,7 +139,8 @@ export class LemonBroccoliSide {
 
   ready(id: BroccoliJob) {
     const job = jobs.get(id)!;
-    if (this.completed.has(id) || !job.after.every(k => this.completed.has(k))) return false;
+    if (this.completed.has(id))return false;
+    if (this.openingPanKg ? id!=="broccoli-serve" : !job.after.every(k => this.completed.has(k))) return false;
     if (id === "broccoli-finish") return this.stage === "steaming" && this.steamSeconds >= lemonBroccoliRecipe.steamMinS && this.tenderSeconds >= textureDwellS;
     if (id === "broccoli-pass") return this.picked.has(id) || (!this.hotHoldBreached && this.temperatureC >= lemonBroccoliRecipe.hotHoldC);
     if (id === "broccoli-serve") return this.stage === "pass" && (this.servedPortions===lemonBroccoliRecipe.portions ||
@@ -163,7 +178,7 @@ export class LemonBroccoliSide {
     if (id === "broccoli-finish") {
       // USDA's 92 g per cooked ½ cup estimates the drip loss. Steam condensate drains with that liquid.
       this.drainedKg = broccoliKg - lemonBroccoliRecipe.cookedBroccoliKg + this.condensateKg;
-      this.panKg = lemonBroccoliRecipe.cookedBroccoliKg + juiceKg + margarineKg;
+      this.panKg = dressedPanKg;
       const hotCapacity = lemonBroccoliRecipe.cookedBroccoliKg * warmCp;
       this.dressedC = (hotCapacity*this.temperatureC + this.dressingCapacity*dressingC)/this.dressedCapacity;
       this.stage = "dressed";
@@ -211,8 +226,7 @@ export class LemonBroccoliSide {
         }
       } else {
         const held = this.stage === "holding" && equipment.holdingOn !== false;
-        const fullKg=lemonBroccoliRecipe.cookedBroccoliKg+juiceKg+margarineKg;
-        const capacity=0.82*500+this.dressedCapacity*this.panKg/fullKg; // Stainless hotel pan and remaining food.
+        const capacity=0.82*500+this.dressedCapacity*this.panKg/dressedPanKg; // Stainless hotel pan and remaining food.
         const lossUK=5,limitW=Math.min(passW,servingShelf.ratedW*servingShelf.transferEfficiency);
         const heatW=this.stage==="pass"&&this.panKg>0 ? Math.min(limitW,Math.max(0,
           lossUK*(before-ambientC)+18*(servingShelf.setpointC-before))) : 0;

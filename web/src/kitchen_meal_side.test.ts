@@ -158,3 +158,29 @@ test("the real service shelf's one-third power share holds the remaining half cu
   expect(warm.servePortion(19)).toBe(true);expect(cold.servePortion(19)).toBe(false);
   expect(warm.massBalance().residualKg).toBeCloseTo(0,10);
 });
+
+test("a declared cooked pan starts at the pass with paid-in food mass and zero credited work, heat or portions",()=>{
+  const side=new LemonBroccoliSide(seaLevel),full=recipe.cookedBroccoliKg+recipe.juiceKg+recipe.margarineKg;
+  for(const t of [NaN,-1,seaLevel.boilingC+1])expect(()=>side.stockPreparedPan(t)).toThrow(RangeError);
+  side.stockPreparedPan(68);
+  expect(side.stage).toBe("pass");expect(side.temperatureC).toBe(68);expect(side.iceFraction).toBe(0);
+  expect([side.steamSeconds,side.tenderSeconds,side.hotHoldSeconds,side.steamHeatJ,side.ambientHeatJ,side.passHeatJ]).toEqual([0,0,0,0,0,0]);
+  expect(side.dishes).toHaveLength(0);expect(side.completed.size).toBe(0);
+  expect(side.massBalance()).toEqual({sourcedKg:full,inProcessKg:0,panKg:full,servedKg:0,rindKg:0,drainedKg:0,residualKg:0});
+  expect(side.cargoKg("side-pan")).toBe(full);
+  for(const raw of ["broccoli-stock","side-lemons","side-dressing"] as const)expect(side.cargoKg(raw)).toBe(0);
+  for(const job of lemonBroccoliJobs)expect(side.ready(job.id)).toBe(job.id==="broccoli-serve");
+  expect(()=>side.stockPreparedPan(70)).toThrow();
+  expect(side.servePortion(1)).toBe(false);
+  for(let i=0;i<25;i++){
+    side.advance(1,{passHeatW:100});expect(side.servePortion(i)).toBe(true);expect(side.servePortion(i)).toBe(false);
+  }
+  expect(side.complete("broccoli-serve")).toBe(true);expect([...side.completed]).toEqual(["broccoli-serve"]);
+  expect(side.passHeatJ).toBeGreaterThan(0);expect(side.passHeatJ).toBeLessThanOrEqual(2500);
+  expect(side.dishes.map(d=>d.portions)).toEqual([5,5,5,5,5]);expect(side.panKg).toBe(0);
+  expect(side.massBalance().servedKg).toBeCloseTo(full,12);
+  const tooCold=new LemonBroccoliSide(seaLevel);tooCold.stockPreparedPan(55);
+  expect(tooCold.ready("broccoli-serve")).toBe(false);expect(tooCold.servePortion(0)).toBe(false);
+  const inFlight=new LemonBroccoliSide(seaLevel);expect(inFlight.pickup("lemon-wash")).toBe(true);
+  expect(()=>inFlight.stockPreparedPan(68)).toThrow();expect(inFlight.cargoKg("broccoli-stock")).toBe(recipe.broccoliKg);
+});

@@ -3,7 +3,8 @@ import { Box3, Color, CylinderGeometry, Group, InstancedMesh, Matrix4, Mesh, Ray
 import { broccoliCargoMesh, broccoliPourPoint, broccoliScoopPoint, broccoliServingBowl, broccoliSpoonful,
   setBroccoliBowlPortions, setBroccoliPanPortions } from "./kitchen/meal_side_props";
 import { lemonBroccoliRecipe, type BroccoliCargo } from "./kitchen/meal_side";
-import type { SolidShape } from "./kitchen/spatial_contacts";
+import { type SolidShape, SpatialContactWorld, vesselAgentDef } from "./kitchen/spatial_contacts";
+import { GraspContacts } from "./kitchen/meal_grasp_contacts";
 
 const cargos: BroccoliCargo[] = ["broccoli-stock","side-lemons","side-dressing","side-pan"];
 const up = new Vector3(0,1,0);
@@ -53,11 +54,21 @@ test("every named grasp is centered on its rendered 24 mm D-bar and on the coinc
     }
     const shapes=cargo.userData.contactShapes as SolidShape[];
     expect(shapes.length).toBeLessThanOrEqual(13);
-    const centreLocal=[grip.position.x,-grip.position.z,grip.position.y];
-    const physicalBar=shapes.filter(s=>s.kind==="capsule" &&
-      [s.a,s.b].some(p=>Math.hypot(...p.map((v,n)=>v-centreLocal[n]!))<1e-8));
-    expect(physicalBar.length).toBe(2);
-    expect(physicalBar.every(s=>s.kind==="capsule"&&s.r===0.012)).toBe(true);
+    const world=new SpatialContactWorld();
+    world.registerAgent(vesselAgentDef(id,[0.3,0.3,0.1],shapes));
+    const handles=new GraspContacts(world).measure(id,cargo);
+    // The pads extend 15 mm either side of the commanded frame. Each can press the same
+    // 24 mm steel shaft. Beyond the shaft, the bent returns still block the gripper.
+    for(const side of [-0.015,0,0.015]) {
+      const touches=world.solidsNear(id,[grip.position.x,side,grip.position.y],0);
+      expect(touches.some(c=>handles.includes(c.shape)&&shapes[c.shape]?.kind==="capsule")).toBe(true);
+      const axis=cargo.localToWorld(new Vector3(grip.position.x,grip.position.y,-side));
+      const hit=new Raycaster(axis.clone().addScaledVector(up,0.06),up.clone().negate()).intersectObject(bar);
+      expect(hit[0]!.point.distanceTo(axis)).toBeCloseTo(0.012,5);
+    }
+    const mountingEnd=world.solidsNear(id,[grip.position.x+0.030,0.046,grip.position.y],0);
+    expect(mountingEnd.length).toBeGreaterThan(0);
+    expect(mountingEnd.every(c=>!handles.includes(c.shape))).toBe(true);
     for(const s of shapes) {
       const below=s.kind==="hull"?Math.min(...s.points.map(p=>p[2])):s.kind==="box"?s.c[2]-s.half[2]-(s.r??0):
         s.kind==="capsule"?Math.min(s.a[2],s.b[2])-s.r:0;

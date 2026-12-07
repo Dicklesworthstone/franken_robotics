@@ -1,5 +1,5 @@
 import {
-  Box3, BufferGeometry, CatmullRomCurve3, Color, CylinderGeometry, Float32BufferAttribute, Group, IcosahedronGeometry,
+  Box3, BufferGeometry, Color, CubicBezierCurve3, CurvePath, CylinderGeometry, Float32BufferAttribute, Group, IcosahedronGeometry, LineCurve3,
   InstancedMesh, LatheGeometry, Matrix4, Mesh, MeshStandardMaterial, Object3D, Quaternion, TubeGeometry, Vector2, Vector3,
 } from "three";
 import { lemonBroccoliRecipe, type BroccoliCargo } from "./meal_side";
@@ -118,10 +118,12 @@ function mesh(node: Group, geom: BufferGeometry, mat: MeshStandardMaterial, x=0,
 }
 
 function handle(width: number, y: number) {
-  const x=-width/2;
-  return new CatmullRomCurve3([new Vector3(x+0.008,y,-0.046),new Vector3(x-0.015,y,-0.041),
-    new Vector3(x-0.022,y,-0.028),new Vector3(x-0.022,y,0),new Vector3(x-0.022,y,0.028),
-    new Vector3(x-0.015,y,0.041),new Vector3(x+0.008,y,0.046)]);
+  const point=(x:number,z:number)=>new Vector3(x-width/2,y,z);
+  const a=point(-0.022,-0.028),b=point(-0.022,0.028),path=new CurvePath<Vector3>();
+  path.add(new CubicBezierCurve3(point(0.008,-0.046),point(-0.010,-0.046),point(-0.022,-0.040),a));
+  path.add(new LineCurve3(a,b));
+  path.add(new CubicBezierCurve3(b,point(-0.022,0.040),point(-0.010,0.046),point(0.008,0.046)));
+  return path;
 }
 const panBar=handle(lemonBroccoliRecipe.panSizeM[0],0.040), caddyBar=handle(0.19,0.025);
 const panHandle=new TubeGeometry(panBar,20,0.012,8,false), caddyHandle=new TubeGeometry(caddyBar,20,0.012,8,false);
@@ -150,9 +152,13 @@ function convexContact(mesh:Mesh):SolidShape {
   return {kind:"hull",points:[...supports].map(toKitchen)};
 }
 
-function barContacts(path:CatmullRomCurve3,segments=8):SolidShape[] {
-  const points=path.getSpacedPoints(segments).map(toKitchen);
-  return points.slice(1).map((b,i)=>({kind:"capsule",a:points[i]!,b,r:0.012}));
+function barContacts(path:CurvePath<Vector3>,segments=8):SolidShape[] {
+  // Both straight half-shafts meet at the grasp frame, so the soft pads can contact
+  // their full width. The curved returns remain independent hard solids.
+  return path.curves.flatMap(curve=>{
+    const points=curve.getSpacedPoints(curve instanceof LineCurve3?2:(segments-2)/2).map(toKitchen);
+    return points.slice(1).map((b,i)=>({kind:"capsule" as const,a:points[i]!,b,r:0.012}));
+  });
 }
 
 /** The bottom and four convex rolled wall sectors share the exact vertices of the open full-size pan. */

@@ -27,6 +27,31 @@ export function combiCaddyApron(goal: FloorPoint, yaw: number): FloorPoint {
   return [goal[0] - .26 * c + .24 * s, goal[1] - .26 * s - .24 * c];
 }
 
+/** An empty cook leaves the narrow oven/holding-bank aisle facing south before walking to
+ * another station. Turning north at the rails puts a shoe inside the original 135-degree leaf. */
+export function combiDepartureRoute(
+  obstacles: readonly KitchenAabb[],
+  from: FloorPoint,
+  goal: FloorPoint,
+  pathTo: (a: FloorPoint, b: FloorPoint) => FloorPoint[],
+): FloorPoint[] | null {
+  const oven = obstacles.find((box) => box.id === "combi-rollin-1"),
+    warmer = obstacles.find((box) => box.id === "holding-cab-1");
+  if (!oven || !warmer || Math.hypot(goal[0] - from[0], goal[1] - from[1]) < 1.6) return null;
+  const open = oven.min_m[0] - warmer.max_m[0];
+  if (
+    open < .72 || from[0] < warmer.max_m[0] + .12 || from[0] > oven.min_m[0] + .04 ||
+    from[1] < oven.min_m[1] - .06 || from[1] > oven.max_m[1] + .15
+  ) return null;
+  const lane = warmer.max_m[0] + Math.min(.36, open / 3);
+  const clear: FloorPoint = [lane, Math.min(oven.min_m[1] - .45, warmer.min_m[1] - .55)];
+  const onward = pathTo(clear, goal);
+  if (!onward.length) return [];
+  const route: FloorPoint[] = [];
+  if (Math.abs(from[0] - lane) > .045) route.push([lane, from[1]]);
+  return [...route, clear, ...onward];
+}
+
 /** The loaded cook must enter the passage between the speed racks already facing the stove.
  * The room has space for the pan in a straight line; a full rotation beside rack 8 catches its corner. */
 export function combiDeliveryRoute(

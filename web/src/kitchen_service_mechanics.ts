@@ -103,7 +103,8 @@ const checkSteamPan = values.menu === "soup-and-broccoli" && values.opening === 
   (values.job === "broccoli-stock" || values.complete);
 const steamPan = props.cargo.get("broccoli-stock")!;
 const panOrigin = steamPan.getWorldPosition(steamPan.position.clone()), panPosition = panOrigin.clone();
-const panTrip = { carrier: "", collectedFromOpenFreezer: false, travelM: 0, broadsideAtOven: false, sealedHeatJ: 0 };
+const panTrip = { carrier: "", collectedFromOpenFreezer: false, pickupTick: -1, freezerAngleRad: 0,
+  heldTicks: 0, pickupGapM: undefined as number | undefined, travelM: 0, broadsideAtOven: false, sealedHeatJ: 0 };
 const checkProduce = values.mode === "hybrid" && values.opening === "storage" && (values.job === "produce" || values.complete);
 const produce = props.cargo.get("produce")!;
 const produceOrigin = produce.getWorldPosition(new Vector3()), trayPosition = new Vector3(), trayRotation = new Quaternion();
@@ -153,7 +154,21 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
       received:batch.pastaFill?.receivedKg ?? 0,
       touch:contacts.grasp.staffControlContact(job.worker, control.prop)}] : [];
   });
+  const frozen = batch.lots["broccoli-stock"];
+  const collectingFrozen = checkSteamPan && !panTrip.carrier && frozen.at === "freezer" && !frozen.holder &&
+    [...batch.assignments.values()].some(a => a.id === "broccoli-stock" && a.phase === "collect");
+  const opening = collectingFrozen ? contacts.applianceDoors().freezer : null;
+  const clearsDoor = opening !== null && opening > 0 && contacts.canCollect("freezer", steamPan);
   cell.beforeStep(dt, packet);
+  if (checkSteamPan && frozen.holder && !panTrip.carrier) {
+    // At the next whole-second report the pan may already be outside the jamb.
+    // Check the accepted door and original shelf pose immediately before ownership changed.
+    assert(collectingFrozen && opening !== null && clearsDoor, "The freezer must clear the frozen pan on its pickup tick");
+    panTrip.carrier = frozen.holder;
+    panTrip.collectedFromOpenFreezer = true;
+    panTrip.pickupTick = tick;
+    panTrip.freezerAngleRad = opening;
+  }
   for (const {control, job, prior, water, drawn, received, touch} of working) {
     control.worker = job.worker;
     const worked = job.progress - prior;
@@ -181,6 +196,22 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
   }
   packet = controller.step(dt, input);
   cell.afterStep(packet);
+  if (checkSteamPan && frozen.holder) {
+    const carried = contacts.last?.agents.get(frozen.holder)?.carried["broccoli-stock"];
+    if (carried) {
+      if (!panTrip.heldTicks) {
+        const [x, y, z] = contacts.cargoMotion("broccoli-stock")!.from.p;
+        panTrip.pickupGapM = panOrigin.distanceTo(panPosition.set(x, z, -y));
+      }
+      const [x, y, z] = carried.p;
+      panTrip.heldTicks++;
+      panTrip.travelM = Math.max(panTrip.travelM, panOrigin.distanceTo(panPosition.set(x, z, -y)));
+      const dog = packet.robots.find(r => r.id === frozen.holder && r.archetype_id === "quad-arm")?.pose_blender_m;
+      const [cx, cy] = stations.combi.approach;
+      panTrip.broadsideAtOven ||= Boolean(dog && Math.hypot(dog.x - cx, dog.y - cy) < .16 &&
+        Math.abs(Math.cos(dog.yaw - stations.combi.yaw)) < .08);
+    }
+  }
   if (checkBeans && !beanTrip.support) {
     for (const actor of contacts.last?.agents.values() ?? []) {
       const tray = actor.carried.beans;
@@ -281,19 +312,9 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
         trayReleaseM = Math.hypot(root.x - trayStance.x, root.y - trayStance.y);
       }
     }
-    if (checkSteamPan) {
-      const holder = witness.lots["broccoli-stock"].holder;
-      if (holder) {
-        panTrip.carrier = holder;
-        panTrip.collectedFromOpenFreezer ||= contacts.canCollect("freezer", steamPan);
-        panTrip.travelM = Math.max(panTrip.travelM, panOrigin.distanceTo(steamPan.getWorldPosition(panPosition)));
-        const dog = packet.robots.find(r => r.id === holder && r.archetype_id === "quad-arm")?.pose_blender_m;
-        const [x, y] = stations.combi.approach;
-        panTrip.broadsideAtOven ||= Boolean(dog && Math.hypot(dog.x - x, dog.y - y) < .16 &&
-          Math.abs(Math.cos(dog.yaw - stations.combi.yaw)) < .08);
-      } else if (witness.completed.includes("broccoli-stock") && contacts.applianceHeat().steamOn && witness.side) {
-        panTrip.sealedHeatJ = Math.max(panTrip.sealedHeatJ, witness.side.steamHeatJ);
-      }
+    if (checkSteamPan && !frozen.holder && witness.completed.includes("broccoli-stock") &&
+        contacts.applianceHeat().steamOn && witness.side) {
+      panTrip.sealedHeatJ = Math.max(panTrip.sealedHeatJ, witness.side.steamHeatJ);
     }
     if (witness.elapsedS >= reportAt || witness.history.length > reportedJobs || witness.finished) {
       console.log(
@@ -439,7 +460,9 @@ if (checkBeans) {
     "The original bean tray must rest on its assigned soup range");
 }
 if (checkSteamPan) {
-  assert(panTrip.collectedFromOpenFreezer && panTrip.travelM > 8.5, "The measured pan must leave the open freezer in its carrier's grasp");
+  assert(panTrip.collectedFromOpenFreezer && panTrip.heldTicks > 30 && panTrip.pickupGapM !== undefined &&
+    panTrip.pickupGapM <= .002 && panTrip.travelM > 8.5,
+    "The original frozen pan must travel from the open freezer in its carrier's accepted grip");
   assert(final.history.some(h => h.id === "broccoli-stock" && h.worker === panTrip.carrier), "The carrying worker must place the pan");
   assert(panTrip.sealedHeatJ > 0, "The released broccoli must receive heat behind the sealed combi door");
   if (values.mode === "hybrid") assert(panTrip.broadsideAtOven, "The arm-dog must fit the loaded pan beside the oven and holding bank");

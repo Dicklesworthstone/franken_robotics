@@ -143,7 +143,9 @@ try {
     "combi-rollin-1", "combi-rollin-2", "combi-rollin-3", "dish-clean-table", "dish-soiled-table",
     "holding-cab-1", "holding-cab-2", "holding-cab-3", "preptable-prep-1", "preptable-prep-2",
     "preptable-prep-3", "preptable-prep-4", "preptable-prep-5", "preptable-prep-6", "preptable-staging-scale",
-    "range-6b-1", "range-6b-2", "veg-sink-prep-1", "walkin-cooler-14x16", "walkin-freezer-10x14",
+    "range-6b-1", "range-6b-2", "speedrack-1", "speedrack-2", "speedrack-3", "speedrack-4",
+    "speedrack-5", "speedrack-6", "speedrack-7", "speedrack-8", "veg-sink-prep-1",
+    "walkin-cooler-14x16", "walkin-freezer-10x14",
   ]);
   const plant = first.meal.appliances;
   assert(Math.abs(plant.cooler.setpointC - 3) < 1e-9);

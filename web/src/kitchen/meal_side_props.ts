@@ -104,9 +104,24 @@ function convexContact(mesh:Mesh):SolidShape {
   return {kind:"hull",points:[...supports].map(toKitchen)};
 }
 
-function barContacts(path:CatmullRomCurve3):SolidShape[] {
-  const points=path.getSpacedPoints(8).map(toKitchen);
+function barContacts(path:CatmullRomCurve3,segments=8):SolidShape[] {
+  const points=path.getSpacedPoints(segments).map(toKitchen);
   return points.slice(1).map((b,i)=>({kind:"capsule",a:points[i]!,b,r:0.012}));
+}
+
+/** The bottom and four convex rolled wall sectors share the exact vertices of the open full-size pan. */
+function openPanContacts(geo:BufferGeometry):SolidShape[] {
+  const vertices=geo.getAttribute("position");
+  const at=(level:number,i:number)=>toKitchen(new Vector3().fromBufferAttribute(vertices,level*24+i%24));
+  const floor:Vec3[]=[];
+  for(let i=0;i<24;i++)floor.push(at(0,i),at(7,i));
+  const result:SolidShape[]=[{kind:"hull",points:floor}];
+  for(let side=0;side<4;side++){
+    const points:Vec3[]=[];
+    for(let i=0;i<=6;i++)for(let level=0;level<8;level++)points.push(at(level,3+side*6+i));
+    result.push({kind:"hull",points});
+  }
+  return result;
 }
 
 function vessel(full: boolean, frosted: boolean) {
@@ -114,7 +129,8 @@ function vessel(full: boolean, frosted: boolean) {
   const shell=mesh(out,full?fullPan:caddy,frosted?coldSteel:steel);
   shell.name=full?"hotel-pan":"ingredient-caddy";
   mesh(out,full?panHandle:caddyHandle,steel).name="handling-bar";
-  out.userData.contactShapes=[convexContact(shell),...barContacts(full?panBar:caddyBar)];
+  out.userData.contactShapes=full&&!frosted ? [...openPanContacts(fullPan),...barContacts(panBar,6)] :
+    [convexContact(shell),...barContacts(full?panBar:caddyBar)];
   // Centre of the near 24 mm bar. The workcell can bind its grip to the same physical bar for every side parcel.
   const grip=new Object3D();
   grip.name="meal_grip"; grip.position.set(-width/2-0.022,full?0.040:0.025,0); out.add(grip);
@@ -202,7 +218,14 @@ export function broccoliCargoMesh(id: BroccoliCargo): Group {
   const full=id==="broccoli-stock" || id==="side-pan";
   const out=vessel(full,id==="broccoli-stock");
   out.name=id;
-  if(full) addFood(out,false,id==="broccoli-stock");
+  if(full){
+    addFood(out,false,id==="broccoli-stock");
+    if(id==="side-pan"){
+      out.userData.fullFoodContact=out.userData.contactShapes.pop();
+      out.userData.panShell=out.userData.contactShapes;
+      setBroccoliPanPortions(out,25);
+    }
+  }
   else if(id==="side-lemons") {
     for(const side of [-1,1]) {
       const fruit=mesh(out,lemon,yellow,-0.020,0.036,side*0.054);
@@ -265,8 +288,7 @@ export function setBroccoliBowlPortions(bowl:Group,portions:number) {
   if(!Number.isInteger(portions)||portions<0||portions>5)throw new RangeError("Invalid broccoli bowl portion count");
   if(bowl.userData.portions===portions)return;
   const count=Math.round(21*portions/5),lower=Math.min(9,count),top=count-lower;
-  const counts:Record<string,number>={stems:count*5,"lower-crowns":lower*4,crowns:top*4,buds:top*28};
-  bowl.traverse(n=>{if(n instanceof InstancedMesh)n.count=counts[n.name]??n.count;});
+  floretCounts(bowl,lower,top);
   const shapes=bowlShellContacts(0.043,0.103,0.058);
   const bulk=bowl.userData.fullFoodContact as SolidShape;
   if(portions>0&&bulk.kind==="ellipsoid"){
@@ -275,3 +297,32 @@ export function setBroccoliBowlPortions(bowl:Group,portions:number) {
   }
   bowl.userData.contactShapes=shapes;bowl.userData.portions=portions;
 }
+
+function floretCounts(container:Object3D,lower:number,top:number){
+  const counts:Record<string,number>={stems:(lower+top)*5,"lower-crowns":lower*4,crowns:top*4,buds:top*28};
+  container.traverse(n=>{if(n instanceof InstancedMesh)n.count=counts[n.name]??n.count;});
+}
+
+/** As each portion leaves, keep the steel, its open interior, its actual bar, and the remaining florets. */
+export function setBroccoliPanPortions(container:Object3D,portions:number){
+  if(!Number.isInteger(portions)||portions<0||portions>25)throw new RangeError("Invalid pan portion count");
+  if(container.userData.portions===portions)return;
+  const count=Math.round(105*portions/25),lower=Math.min(60,count),top=count-lower;
+  floretCounts(container,lower,top);
+  const pieces=container.getObjectByName(top?"crowns":"lower-crowns") as InstancedMesh;
+  const scoop=new Vector3(0,0.055,0),m=new Matrix4();
+  const shapes=[...container.userData.panShell] as SolidShape[];
+  if(pieces.count){
+    pieces.getMatrixAt(pieces.count-4,m);
+    scoop.setFromMatrixPosition(m);scoop.y=Math.max(0.055,scoop.y+0.038);
+    // Bound only the still-visible instanced geometry in the pan's own frame.
+    const box=new Box3();
+    container.traverse(n=>{if(n instanceof InstancedMesh&&n.count){n.computeBoundingBox();box.union(n.boundingBox!);}});
+    const c=box.getCenter(new Vector3()),half=box.getSize(new Vector3()).multiplyScalar(0.5);
+    shapes.push({kind:"box",c:toKitchen(c),half:[half.x,half.z,half.y]});
+  }
+  container.userData.scoop=scoop;container.userData.contactShapes=shapes;container.userData.portions=portions;
+}
+
+/** The 8-ounce bowl's interior lies below its catalog rim socket. Aim it at one of the remaining florets. */
+export function broccoliScoopPoint(container:Object3D){return container.localToWorld((container.userData.scoop as Vector3).clone());}

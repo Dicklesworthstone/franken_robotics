@@ -1,0 +1,378 @@
+import {Box3, BoxGeometry, CapsuleGeometry, CylinderGeometry, Group, InstancedMesh, LatheGeometry, Matrix4, Mesh,
+  MeshStandardMaterial, Object3D, SphereGeometry, TorusGeometry, Vector2, Vector3} from "three";
+import {GLTFLoader} from "three/addons/loaders/GLTFLoader.js";
+import type {KitchenMealService, MealAssignment, MealDock, MealStations, Station} from "./meal_service";
+import type {LinkMotion,RigidPose} from "./spatial_contacts";
+import type {StaffMotionProposal} from "./kitchen_staff";
+import {bowlShellContacts,broccoliCargoMesh,broccoliServingBowl,broccoliScoopPoint,setBroccoliBowlPortions,setBroccoliPanPortions} from "./meal_side_props";
+import {servingShelf} from "./meal_side";
+import {MealRinse} from "./meal_rinse";
+import {MealUtensil} from "./meal_utensils";
+import {MealToolsWork} from "./meal_tools_work";
+
+const material=(hex:number,metalness=0)=>new MeshStandardMaterial({color:hex,roughness:metalness ? 0.34 : 0.72,metalness});
+const bowlSteel=material(0xb9c9d0,0.72), tomatoRed=material(0xa94124), green=material(0x588940);
+const ivory=material(0xe9d5a8), yellow=material(0xe7be65), harvest=material(0xe67a27), celery=material(0x9abe68);
+function part(parent: Object3D, geometry: Mesh["geometry"], mat: MeshStandardMaterial, x:number,y:number,z:number) {
+  const mesh=new Mesh(geometry,mat); mesh.position.set(x,y,z); parent.add(mesh); return mesh;
+}
+function box(parent:Object3D, size:[number,number,number], mat:MeshStandardMaterial, x:number,y:number,z:number) {
+  return part(parent,new BoxGeometry(...size),mat,x,y,z);
+}
+function tray(drain=false) {
+  const group=new Group();
+  box(group,[0.30,0.012,0.22],bowlSteel,0,0.006,0);
+  for(const side of [-1,1]) {
+    if(drain&&side===-1){
+      for(const end of [-1,1])box(group,[0.119,0.050,0.008],bowlSteel,end*0.0905,0.027,-0.106);
+      box(group,[0.062,0.010,0.008],bowlSteel,0,0.047,-0.106);
+      const outlet=new Object3D();outlet.name="produce drain";outlet.position.set(0,0.014,-0.111);group.add(outlet);
+    }else box(group,[0.30,0.050,0.008],bowlSteel,0,0.027,side*0.106);
+    box(group,[0.008,0.050,0.22],bowlSteel,side*0.146,0.027,0);
+  }
+  return group;
+}
+function produce(chopped:boolean) {
+  const out=tray(true);
+  box(out,[0.275,0.015,0.193],ivory,0,0.0205,0).name="prep-board-insert";
+  if(chopped) {
+    const transform=new Matrix4();
+    for(const [j,mat] of [harvest,green,celery,ivory].entries()) {
+      const dice=new InstancedMesh(new BoxGeometry(0.018,0.017,0.019),mat,24);
+      for(let i=0;i<24;i++) {
+        const n=i*4+j;
+        transform.makeRotationY(n*2.31).setPosition((n%11-5)*0.023,0.032+Math.floor(n/55)*0.022,(Math.floor(n/11)%5-2)*0.030);
+        dice.setMatrixAt(i,transform);
+      }
+      out.add(dice);
+    }
+  } else {
+    for(let i=0;i<4;i++){
+      const carrot=part(out,new CylinderGeometry(0.014,0.003,0.134,10),harvest,-0.082+i*0.018,0.043,0.008);
+      carrot.rotation.x=Math.PI*0.47;carrot.rotation.z=i*0.07;
+      if(i===1)carrot.name="carrot-on-board";
+    }
+    const zucchini=part(out,new CapsuleGeometry(0.024,0.085,4,14),green,0.051,0.045,-0.025);
+    zucchini.rotation.x=1.25;
+    for(let i=0;i<2;i++)part(out,new SphereGeometry(0.033+i*0.003,14,10),i?celery:ivory,0.025+0.059*i,0.049,0.058);
+    for(let i=0;i<4;i++) {
+      const leaf=part(out,new SphereGeometry(0.027,8,6),green,-0.09+i*0.023,0.059,-0.064);
+      leaf.scale.set(0.64,0.25,1);
+    }
+  }
+  return out;
+}
+
+function grocery(kind: "base"|"beans"|"dry-pasta") {
+  const out=tray();
+  if(kind==="dry-pasta"){
+    const pack=box(out,[0.16,0.10,0.055],yellow,0,0.062,0);
+    const band=box(pack,[0.16,0.017,0.057],green,0,0.003,0);
+    band.name="Pasta carton label";
+  }else for(let i=0;i<2;i++){
+    part(out,new CylinderGeometry(0.041,0.041,0.095,18),bowlSteel,(i-0.5)*0.094,0.061,0);
+    part(out,new CylinderGeometry(0.042,0.042,0.067,18),kind==="base"?tomatoRed:ivory,(i-0.5)*0.094,0.06,0);
+  }
+  return out;
+}
+/** An opposed pinch closes on a physical 24 mm stainless handling bar. */
+function handlingBar(root:Object3D){
+  const bounds=new Box3().setFromObject(root),x=bounds.min.x-0.024,y=0.082;
+  const handle=part(root,new CylinderGeometry(0.012,0.012,0.092,14),bowlSteel,x,y,0);
+  handle.rotation.x=Math.PI/2;
+  for(const z of [-0.041,0.041])box(root,[0.032,0.020,0.015],bowlSteel,x+0.013,y,z);
+  const anchor=new Object3D();anchor.name="meal_grip";anchor.position.set(x,y,0);root.add(anchor);
+}
+type CargoId=keyof KitchenMealService["lots"];
+export interface PhysicalProp {id:string; mesh:Object3D; holder:string|null; variant?:string; motion?:LinkMotion}
+
+export class MealProps {
+  readonly root=new Group();
+  readonly cargo=new Map<CargoId,Object3D>();
+  readonly tools:MealToolsWork;
+  private whole=produce(false); private diced=produce(true);
+  private family=new Group();
+  private bowls:{soup:Group;side:Group;liquid:Mesh;pasta:InstancedMesh;kg:number}[]=[];
+  private panFood=new Map<"soup"|"pasta",Mesh>();
+  private soupSurface:Mesh; private pastaContents:Group;
+  private rinse=new MealRinse();
+  private fillerValve:Object3D;private boardHandle:Object3D;private waterStream:Mesh;
+  private fixed:PhysicalProp[]=[];
+  private deposited=new Map<string,{at:Station;pose:RigidPose}>();
+  private held=new Map<string,RigidPose>();
+  private static async vessel(id:string,load:(id:string)=>Promise<Object3D>){
+    const asset=await load(id);
+    const bounds=new Box3().setFromObject(asset),center=bounds.getCenter(new Vector3());
+    asset.position.set(-center.x,-bounds.min.y,-center.z);
+    const placed=new Group();placed.add(asset);return placed;
+  }
+  static async load(stations:MealStations,read?:(id:string)=>Promise<Object3D>) {
+    const loader=new GLTFLoader();
+    const load=read??(async id=>(await loader.loadAsync("/kitchen/meal/"+id+".glb")).scene);
+    const [soup,pasta,pan,knife,ladle]=await Promise.all([this.vessel("NSF-STOCKPOT-20QT",load),
+      this.vessel("NSF-STOCKPOT-8QT",load),this.vessel("NSF-HOTEL-PAN-HALF-4IN",load),MealUtensil.load("knife",load),MealUtensil.load("ladle",load)]);
+    return new MealProps(stations,soup,pasta,pan,knife,ladle);
+  }
+  private constructor(private stations:MealStations,soupPot:Group,pastaPot:Group,pan:Group,knife:MealUtensil,ladle:MealUtensil) {
+    this.root.name="Family service cookware and ingredients";
+    for(const [id,dock] of [["cooler",stations.cooler],["freezer",stations.freezer]] as const){
+      const shelf=new Group();
+      const halfSpan=id==="cooler"?0.425:0.35;
+      box(shelf,[0.31,0.018,2*halfSpan],bowlSteel,0,-0.009,0);
+      for(const x of [-0.12,0.12])for(const z of [-halfSpan+0.04,halfSpan-0.04])
+        box(shelf,[0.022,dock.work[2],0.022],bowlSteel,x,-dock.work[2]/2-0.018,z);
+      this.place(shelf,dock,id==="cooler"?-0.09:0,0.10);this.root.add(shelf);this.fixed.push({id:id+"-shelf",mesh:shelf,holder:null});
+    }
+    const veg=new Group();veg.add(this.whole,this.diced);this.diced.visible=false;
+    this.cargo.set("produce",veg);
+    for(const id of ["base","beans","dry-pasta"] as const)this.cargo.set(id,grocery(id));
+    const passPasta=pan.clone(true),passSoup=pan.clone(true);
+    this.cargo.set("soup-pan",passSoup);this.cargo.set("pasta-pan",passPasta);
+    for(const n of this.cargo.values())handlingBar(n);
+    for(const [id,parcel] of [["soup",passSoup],["pasta",passPasta]] as const){
+      const food=box(parcel,[0.285,0.004,0.227],id==="soup"?tomatoRed:yellow,0,0.047,0);
+      food.name=id+"-serving-surface";food.userData.liquid=true;this.panFood.set(id,food);
+    }
+    for(const id of ["broccoli-stock","side-lemons","side-dressing","side-pan"] as const)this.cargo.set(id,broccoliCargoMesh(id));
+    for(const [id,group] of this.cargo){group.name="Meal cargo "+id;this.root.add(group);}
+    for(const [pot,dock] of [[soupPot,stations.soup],[pastaPot,stations.pasta]] as const){
+      this.place(pot,dock,0,0);this.root.add(pot);
+      this.fixed.push({id:dock===stations.soup?"stockpot-soup":"stockpot-pasta",mesh:pot,holder:null});
+      // Both published stockpots include a separate, removable lid.
+      pot.traverse(node=>{if(node.name.toLowerCase().includes("lid"))node.visible=false;});
+    }
+    this.soupSurface=part(soupPot,new CylinderGeometry(0.124,0.123,0.009,28),tomatoRed,0,0.055,0);
+    this.soupSurface.userData.liquid=true;
+    this.pastaContents=new Group();
+    const elbows=new InstancedMesh(new TorusGeometry(0.009,0.0038,6,8,Math.PI*1.24),yellow,45),matrix=new Matrix4();
+    for(let i=0;i<45;i++){
+      const r=0.078*Math.sqrt((i+0.5)/45),angle=i*2.39996;
+      matrix.makeRotationX(Math.PI/2).multiply(new Matrix4().makeRotationZ(angle)).setPosition(Math.cos(angle)*r,0.062,Math.sin(angle)*r);
+      elbows.setMatrixAt(i,matrix);
+    }
+    this.pastaContents.add(elbows);pastaPot.add(this.pastaContents);
+    const filler=new Group(),steel=bowlSteel;
+    // A wall-mounted commercial pot filler reaches over the front burner.
+    part(filler,new CylinderGeometry(0.013,0.013,0.57,12),steel,0.45,0.28,0.04);
+    box(filler,[0.49,0.025,0.025],steel,0.215,0.55,0.04);
+    part(filler,new CylinderGeometry(0.015,0.015,0.10,12),steel,-0.02,0.50,0.04);
+    box(filler,[0.26,0.018,0.025],steel,-0.135,0.50,0.04);
+    this.fillerValve=part(filler,new SphereGeometry(0.022,10,8),material(0x336b8c),-0.26,0.50,0.04);
+    this.waterStream=part(filler,new CylinderGeometry(0.004,0.005,0.36,8),material(0x8ac6db),-0.02,0.26,0.04);
+    this.waterStream.userData.liquid=true;this.waterStream.visible=false;
+    this.place(filler,stations.pasta,0,0);this.root.add(filler);this.fixed.push({id:"pasta-filler",mesh:filler,holder:null});
+    for(const node of [this.rinse.equipment,this.rinse.channels,this.rinse.spray]){
+      this.place(node,stations.sink,0,0);node.position.y=stations.sink.work[2];this.root.add(node);
+    }
+    this.fixed.push({id:"rinse-sprayer",mesh:this.rinse.equipment,holder:null});
+    const boardBrush=new Group(),bristles=material(0xe5d7be);
+    box(boardBrush,[0.092,0.024,0.060],bristles,0,0.012,0);
+    part(boardBrush,new CylinderGeometry(0.014,0.018,0.090,10),material(0x9ca584),0,0.063,0);
+    this.boardHandle=part(boardBrush,new SphereGeometry(0.025,12,10),material(0x8a9a86),0,0.115,0);
+    this.place(boardBrush,stations.board,-0.09,-0.09);this.root.add(boardBrush);this.fixed.push({id:"board-brush",mesh:boardBrush,holder:null});
+    // The OEM flush-mounted aluminum shelf replaces part of the source prep tabletop. Its top shares the
+    // existing fixture's measured support plane. The thermostat and pilot light sit on the aisle-side apron.
+    const heater=new Group(),height=servingShelf.heightM;
+    heater.name=servingShelf.model;
+    const graphite=material(0x43494c,0.65),aluminum=material(0x849194,0.72);
+    box(heater,[servingShelf.depthM,height,servingShelf.widthM],bowlSteel,0,-height/2,0);
+    box(heater,[servingShelf.depthM-0.018,0.001,servingShelf.widthM-0.018],aluminum,0,0.0005,0);
+    box(heater,[0.012,0.048,0.110],graphite,-0.254,-0.045,0.42);
+    const dial=part(heater,new CylinderGeometry(0.015,0.015,0.013,14),graphite,-0.266,-0.045,0.44);dial.rotation.z=Math.PI/2;
+    part(heater,new SphereGeometry(0.005,8,6),material(0xcb8233),-0.261,-0.045,0.393);
+    this.place(heater,stations.pass,-0.024,-0.106);heater.position.y=stations.pass.work[2];
+    // The surveyed static prep table already provides the flush top's collision surface at this height.
+    this.root.add(heater);
+    const ceramic=new LatheGeometry([[0,0],[0.061,0],[0.070,0.007],[0.085,0.045],[0.098,0.086],
+      [0.098,0.089],[0.094,0.089],[0.081,0.047],[0.066,0.010],[0,0.007]].map(([r,h])=>new Vector2(r,h)),32);
+    for(let i=0;i<5;i++){
+      const dish=new Group();
+      part(dish,ceramic,ivory,0,0,0);
+      dish.userData.contactShapes=bowlShellContacts(0.061,0.098,0.089);
+      const liquid=part(dish,new CylinderGeometry(1,1,0.003,28),tomatoRed,0,0.009,0);
+      liquid.name="soup-in-bowl";liquid.userData.liquid=true;
+      const servedPasta=new InstancedMesh(elbows.geometry,yellow,25);
+      servedPasta.name="pasta-in-bowl";servedPasta.userData.liquid=true;servedPasta.count=0;
+      dish.add(servedPasta);
+      this.place(dish,stations.pass,(i-2)*0.208-0.024,0.06);
+      this.family.add(dish);
+      this.fixed.push({id:"service-bowl-"+(i+1),mesh:dish,holder:null});
+      const side=broccoliServingBowl(0);this.place(side,stations.pass,(i-2)*0.208-0.024,0.269);
+      this.family.add(side);this.fixed.push({id:"broccoli-bowl-"+(i+1),mesh:side,holder:null});
+      this.bowls.push({soup:dish,side,liquid,pasta:servedPasta,kg:-1});
+    }
+    this.root.add(this.family);
+    const rest=new Group();
+    box(rest,[0.365,0.006,0.106],steel,0,-0.003,0);
+    this.place(rest,stations.pass,0.553,0.158);this.root.add(rest);
+    this.fixed.push({id:"service-ladle-rest",mesh:rest,holder:null});
+    const knifeSeat=new Group();this.place(knifeSeat,stations.board,-0.225,0.025);
+    this.root.add(knife.mesh,ladle.mesh);
+    this.tools=new MealToolsWork({"prep-knife":{tool:knife,park:knife.parkedPose(knifeSeat.position,stations.board.yaw)},
+      "service-ladle":{tool:ladle,park:ladle.parkedPose(rest.position,stations.pass.yaw)}},{
+      boardY:()=>this.whole.getObjectByName("prep-board-insert")!.localToWorld(new Vector3(0,0.0075,0)).y,
+      foodPoint:(job,c,ordinal,receiving)=>{
+        if(job==="knife")return this.whole.getObjectByName("carrot-on-board")!.getWorldPosition(new Vector3());
+        if(receiving){
+          const bowl=this.bowls[Math.min(4,Math.floor(ordinal/5))]!;
+          return (c==="broccoli"?bowl.side:bowl.soup).localToWorld(new Vector3(0,c==="broccoli"?0.120:0.148,0));
+        }
+        if(c==="broccoli")return broccoliScoopPoint(this.cargo.get("side-pan")!);
+        return this.panFood.get(c)!.localToWorld(new Vector3(0,0.029,0));
+      },
+    });
+  }
+  private place(node:Object3D,dock:MealDock,along:number,across:number){
+    const [x,y,z]=dock.work;
+    const c=Math.cos(dock.yaw),s=Math.sin(dock.yaw);
+    node.position.set(x+along*s+across*c,z+0.004,-y+along*c-across*s);
+    node.rotation.set(0,dock.yaw,0);
+  }
+  reset(){this.deposited.clear();this.held.clear();this.tools.reset();}
+  /** Accepted pan transforms are also the transforms drawn in both the main view and the optical stream. */
+  accept(id:string,pose:RigidPose) {
+    if(this.tools.accept(id,pose))return;
+    this.held.set(id,pose);
+    const obj=this.cargo.get(id as CargoId);
+    if(obj)this.applyPose(obj,pose);
+  }
+  private applyPose(obj:Object3D,pose:RigidPose) {
+    obj.position.set(pose.p[0],pose.p[2],-pose.p[1]);
+    obj.quaternion.set(pose.q[0],pose.q[2],-pose.q[1],pose.q[3]);
+    obj.updateMatrixWorld(true);
+  }
+  private seat(node:Object3D,id:CargoId,at:Station){
+    const side=id==="soup-pan" ? -0.31 : id==="pasta-pan" ? 0.30 : id==="beans" ? 0.30 : id==="base" ? -0.30 : id==="side-lemons"?0.22:0;
+    const cold=at==="cooler"||at==="freezer";
+    if(at==="cooler"){
+      this.place(node,this.stations.cooler,id==="side-lemons"?-0.34:0,0);return;
+    }
+    if(at==="soup"||at==="pasta"){
+      // The two ranges face +kitchen X. Negative "along" is the positive-Y end of the stovetop.
+      const along=id==="beans"||id==="soup-pan"?-0.37:0.37;
+      this.place(node,this.stations[at],along,-0.055);
+      return;
+    }
+    if(at==="pass"&&(id==="soup-pan"||id==="pasta-pan"||id==="side-pan")){
+      const along=id==="soup-pan"?-0.452:id==="pasta-pan"?-0.168:0.257;
+      this.place(node,this.stations[at],along,-0.207);return;
+    }
+    this.place(node,this.stations[at],at==="pantry"||at==="pass"||cold ? side : 0,
+      at==="pantry"?-0.21:0);
+  }
+  update(batch:KitchenMealService) {
+    this.whole.visible=!batch.completed.has("knife");this.diced.visible=!this.whole.visible;
+    setBroccoliPanPortions(this.cargo.get("side-pan")!,25-batch.portionsServed("broccoli"));
+    for(const [i,bowl] of this.bowls.entries()){
+      bowl.side.visible=batch.menu==="soup-and-broccoli";
+      const veg=batch.side.dishes[i]?.portions??0;
+      setBroccoliBowlPortions(bowl.side,veg);
+      const sideProp=this.fixed.find(p=>p.mesh===bowl.side);
+      if(sideProp)sideProp.variant=String(veg);
+      const dish=batch.dishes[i],kg=(dish?.soupKg??0)+(dish?.pastaKg??0);
+      const pastaServed=Math.max(0,Math.min(5,batch.portionsServed("pasta")-i*5));
+      if(bowl.kg===kg)continue;
+      bowl.kg=kg;bowl.liquid.visible=Boolean(dish?.soupKg);bowl.pasta.count=pastaServed*5;
+      // Convert the weighed cooked food to volume at the nominal density of soup (1 kg/L).
+      // Invert the frustum's volume to place the meniscus against the actual ceramic profile.
+      let low=0,high=0.078;
+      for(let j=0;j<12;j++){
+        const h=(low+high)/2,r=0.065+0.029*h/0.078;
+        if(Math.PI*h*(0.065**2+0.065*r+r*r)/3<kg/1000)low=h;else high=h;
+      }
+      const radius=0.065+0.029*low/0.078;
+      bowl.liquid.position.y=0.008+low;bowl.liquid.scale.set(radius,1,radius);
+      const m=new Matrix4();
+      for(let j=0;j<bowl.pasta.count;j++){
+        const angle=j*2.39996,r=radius*0.83*Math.sqrt((j+0.5)/25);
+        m.makeRotationX(Math.PI/2).multiply(new Matrix4().makeRotationZ(angle)).setPosition(r*Math.cos(angle),0.010+low,r*Math.sin(angle));
+        bowl.pasta.setMatrixAt(j,m);
+      }
+      bowl.pasta.instanceMatrix.needsUpdate=true;bowl.pasta.computeBoundingSphere();
+    }
+    for(const [component,food] of this.panFood){
+      const total=batch.lots[component==="soup"?"soup-pan":"pasta-pan"].kg;
+      food.position.y=0.006+Math.min(0.087,total/(1000*0.285*0.227));food.visible=total>0;
+    }
+    this.soupSurface.visible=batch.soup.contentsKg>0 && batch.lots["soup-pan"].kg===0;
+    this.soupSurface.position.y=0.029+Math.min(0.17,batch.soup.contentsKg*0.017);
+    this.pastaContents.visible=batch.completed.has("pasta-in")&&!batch.completed.has("drain");
+    this.waterStream.visible=batch.fillingWater;
+    for(const [id,node] of this.cargo) {
+      const lot=batch.lots[id];
+      // Food inventory can reach zero on the last pour, but the 4-inch and 2-inch hotel pans stay on the steel.
+      const onPass=id.endsWith("-pan")&&(lot.at==="pass"||lot.at==="served");
+      node.visible=onPass||lot.kg>0 && lot.at!=="in-pot" && lot.at!=="served";
+      if(!node.visible)continue;
+      if(!lot.holder && lot.at!=="in-pot"){
+        const at=lot.at==="served"?"pass":lot.at;
+        const pose=this.held.get(id);
+        if(pose){this.deposited.set(id,{at,pose});this.held.delete(id);}
+        const placed=this.deposited.get(id);
+        if(placed?.at===at)this.applyPose(node,placed.pose);
+        else this.seat(node,id,at);
+      }
+    }
+    this.root.updateMatrixWorld(true);
+    this.rinse.update(batch.washingProduce&&batch.lots.produce.at==="sink"&&!batch.lots.produce.holder,this.whole);
+  }
+  private seatProbe=new Object3D();
+  private seatOrigin=new Vector3();private seatUp=new Vector3();
+  /** The accepted handling bar in renderer world coordinates. */
+  cargoGripWorld(id:CargoId,out:Vector3):Vector3|null {
+    return this.cargo.get(id)?.getObjectByName("meal_grip")?.getWorldPosition(out)??null;
+  }
+  /** Translation from the accepted cargo origin to its nominal seat, in renderer world coordinates. */
+  seatDelta(batch:KitchenMealService,a:MealAssignment,out:Vector3):Vector3|null {
+    const id=batch.cargo(a.id),obj=id?this.cargo.get(id):null;
+    if(!obj?.visible||!id)return null;
+    this.seat(this.seatProbe,id,a.station);
+    return out.copy(this.seatProbe.position).sub(obj.getWorldPosition(this.seatOrigin));
+  }
+  /** During a set-down the solver may stop the vessel on a different part of the supporting steel.
+   * This geometric check is paired with a live upward contact at the assigned fixture by the workcell. */
+  nearSeat(batch:KitchenMealService,a:MealAssignment):boolean {
+    const id=batch.cargo(a.id);
+    if(!id)return false;
+    const obj=this.cargo.get(id);
+    if(!obj?.visible)return false;
+    this.seat(this.seatProbe,id,a.station);
+    obj.getWorldPosition(this.seatOrigin);
+    const d=this.seatOrigin,to=this.seatProbe.position;
+    const up=obj.localToWorld(this.seatUp.set(0,1,0)).sub(d).normalize();
+    // A shallow tray can settle in yaw. The rim must remain level enough to hold its contents.
+    return Math.hypot(d.x-to.x,d.z-to.z)<=0.08 && Math.abs(d.y-to.y)<=0.012 && up.y>=Math.cos(8*Math.PI/180);
+  }
+  targetFor(batch:KitchenMealService,a:MealAssignment,out:Vector3) {
+    const tool=this.tools.plan(batch,a);if(tool)return out.copy(tool.target);
+    if(a.id==="water")return this.fillerValve.getWorldPosition(out);
+    if(a.id==="wash")return this.rinse.lever.getWorldPosition(out);
+    if(a.id==="board-setup")return this.boardHandle.getWorldPosition(out);
+    const id=batch.cargo(a.id), obj=id && this.cargo.get(id);
+    const dock=this.stations[a.station];
+    if(id && obj){
+      const grip=obj.getObjectByName("meal_grip");
+      if(!grip)throw new Error("Missing cooking vessel handle on "+id);
+      if(a.phase==="collect")grip.getWorldPosition(out);
+      else {this.seat(this.seatProbe,id,a.station);this.seatProbe.localToWorld(out.copy(grip.position));}
+      return out;
+    }
+    const [x,y,z]=dock.work,near=a.station==="board"?0.075:0.12;
+    return out.set(x-near*Math.cos(dock.yaw),z+(a.station==="soup"||a.station==="pasta"?0.18:0.04),-y+near*Math.sin(dock.yaw));
+  }
+  physical(batch:KitchenMealService,proposals:readonly StaffMotionProposal[]=[]):PhysicalProp[] {
+    return [...this.fixed.filter(p=>p.mesh.visible&&(p.mesh.parent!==this.family||this.family.visible)),
+      ...this.tools.physical(proposals),
+      ...Array.from(this.cargo,([id,mesh])=>({id,mesh,holder:batch.lots[id].holder,
+        variant:id==="side-pan"?String(mesh.userData.portions):id==="produce"&&this.diced.visible?"cut":"raw"})).filter(p=>p.mesh.visible)];
+  }
+  loadFor(batch:KitchenMealService,owner:string) {
+    for(const [id,mesh] of this.cargo)if(batch.lots[id].holder===owner){
+      // Nominal tare of the stainless hotel pan or small ingredient tray in kg.
+      const tare=id.endsWith("pan")||id==="broccoli-stock"?0.82:0.28;
+      const centre=mesh.localToWorld(new Vector3(0,id.endsWith("pan")?0.054:0.045,0));
+      return {kg:batch.lots[id].kg+tare,centre};
+    }
+    return null;
+  }
+}

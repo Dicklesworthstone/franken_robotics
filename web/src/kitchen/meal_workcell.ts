@@ -33,6 +33,7 @@ import { KitchenWalkMap, servingPassAisles } from "./meal_navigation";
 import {
   convexHull,
   MealTraffic,
+  solidsFootprint,
   staffTrafficAgent,
   type TrafficActivity,
   type TrafficAgent,
@@ -287,7 +288,15 @@ export class MealWorkcell {
     this.options.controller.setMotionAcceptance((a, b) => this.accept(a, b), { coldRoomDoors: true });
     const map = this.options.controller.map;
     this.walkMap = new KitchenWalkMap(map.room_width_m, map.room_depth_m, map.static_aabbs, 0.30, 1.85);
-    this.traffic = new MealTraffic(this.walkMap, map.room_width_m, map.room_depth_m);
+    this.traffic = new MealTraffic(this.walkMap, map.room_width_m, map.room_depth_m, {
+      yieldObstacles: () => {
+        if (!this.props.vegetablePour.stationed) return [];
+        // Once emptied, the upright tray overhangs the range at shoulder height.
+        // Detaching it publishes its accepted steel solids. Picking it up removes them.
+        const id = "vessel:produce", solids = this.contacts.world.fixtureSolids(id);
+        return solids.length ? [{id, footprint: solidsFootprint(solids.map(s => ({shape: s.solid, pose: null})))}] : [];
+      },
+    });
     this.passAisles = servingPassAisles(map.static_aabbs, this.stations.pass.fixture, this.stations.board.fixture);
     this.trafficSeconds = 0.16;
     this.transitMaps.clear();

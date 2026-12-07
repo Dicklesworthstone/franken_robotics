@@ -457,6 +457,8 @@ function turnRadius(a: TrafficAgent) {
 export interface MealTrafficOptions {
   /** Grid cell [m] (default 0.1). */
   cell_m?: number;
+  /** Accepted floor footprints of stationed equipment that projects into a worker's way out. */
+  yieldObstacles?: () => Array<{id: string; footprint: FloorPoint[]}>;
 }
 
 export class MealTraffic {
@@ -469,7 +471,7 @@ export class MealTraffic {
   private readonly tracks = new Map<string, Track>();
   private time = 0;
 
-  constructor(private readonly walk: KitchenWalkMap, width_m: number, depth_m: number, options: MealTrafficOptions = {}) {
+  constructor(private readonly walk: KitchenWalkMap, width_m: number, depth_m: number, private readonly options: MealTrafficOptions = {}) {
     this.cell = options.cell_m ?? TRAFFIC_CELL_M;
     this.cols = Math.ceil(width_m / this.cell);
     this.rows = Math.ceil(depth_m / this.cell);
@@ -871,7 +873,8 @@ export class MealTraffic {
     const p = t.agent.position;
     const need = turnRadius(t.agent) + TRAFFIC_MARGIN_M;
     const limit = t.agent.kind === "person" || short ? BACKSTEP_M : ESCAPE_SEARCH_M;
-    const others = this.zonesFor(t, other.agent.id);
+    const parked = this.yieldZones();
+    const others = this.zonesFor(t, other.agent.id).concat(parked);
     if (away) {
       const now = hullDistance(p, other.agent.footprint);
       // A robot counts as there within its stop radius: aim that much further, so it really covers the distance.
@@ -881,7 +884,7 @@ export class MealTraffic {
       if (this.walk.clear(p, q) && this.footprintClear(t, q, others)) return [q];
     }
     const turnClear = zone(other.agent.id, need, other.agent.footprint);
-    const back = this.escape(t, [], this.zonesFor(t), undefined, [turnClear]);
+    const back = this.escape(t, [], this.zonesFor(t).concat(parked), undefined, [turnClear]);
     if (!back || pathLength([p, ...back]) <= 1.5 * ARRIVE_M) return null;
     return truncate([p, ...back], limit).slice(1);
   }
@@ -919,13 +922,14 @@ export class MealTraffic {
     // Already giving way to someone else: stay off their corridor too, and no detour home yet.
     const first = this.givingWay(t) && t.plan!.waitFor !== w.agent.id ? this.tracks.get(t.plan!.waitFor!) : undefined;
     if (first && this.moving(first)) extra = [...extra, this.corridorOf(first)];
-    const hard = this.zonesFor(t);
+    const parked = this.yieldZones();
+    const hard = this.zonesFor(t).concat(parked);
     const escape = this.escape(t, [corridor, ...extra], hard);
     let detour: {route: FloorPoint[]; length: number} | null = null;
     if (state === "yield" && t.goal && !first) {
       // A detour enters the corridor at most to leave it.
       const {firm, movable} = this.routeZones(t, w.agent.id);
-      const d = this.search(t, t.goal, firm.concat(movable), [corridor]);
+      const d = this.search(t, t.goal, firm.concat(movable, parked), [corridor]);
       // ... and does not wander off: at most DETOUR_FACTOR times the straight distance plus DETOUR_EXTRA_M.
       const cap = DETOUR_FACTOR * Math.hypot(t.goal[0] - t.agent.position[0], t.goal[1] - t.agent.position[1]) + DETOUR_EXTRA_M;
       if (d && d.length <= cap && d.inCorridor <= 2 * this.cell + this.exitLength(t, corridor, hard)) detour = d;
@@ -988,7 +992,7 @@ export class MealTraffic {
   }
 
   private queue(t: Track, occupant: string | null) {
-    const at = this.escape(t, [], this.zonesFor(t), t.goal!);
+    const at = this.escape(t, [], this.zonesFor(t).concat(this.yieldZones()), t.goal!);
     this.setPlan(t, "queue", at ?? [t.agent.position], occupant, occupant ? `${occupant} at the goal` : "goal occupied");
   }
 
@@ -1008,6 +1012,10 @@ export class MealTraffic {
     t.plan = {id: t.agent.id, state, route: route.map(p => [p[0], p[1]] as FloorPoint), goal: t.goal ?? t.agent.position,
       goalYaw: t.goalYaw, waitFor, facing, reason, revision: t.revision};
     this.events.push({t: this.time, id: t.agent.id, state, waitFor, reason, revision: t.revision, at: [t.agent.position[0], t.agent.position[1]]});
+  }
+
+  private yieldZones(): Zone[] {
+    return (this.options.yieldObstacles?.() ?? []).map(({id, footprint}) => zone(id, TRAFFIC_MARGIN_M, footprint));
   }
 
   /** Everyone else as obstacles for `t`: their footprints, and around those at a task their reach. */

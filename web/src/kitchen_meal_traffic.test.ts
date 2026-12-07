@@ -1,5 +1,6 @@
 import {beforeAll, describe, expect, test} from 'bun:test';
 import {GLTFLoader} from 'three/examples/jsm/loaders/GLTFLoader.js';
+import * as thermal from '../static/kitchen/thermal/fs_kitchen_engine.js';
 import {KitchenCadFleet} from './kitchen/body_mesh';
 import {ARCHETYPE_CATALOG} from './kitchen/frankensim_physics';
 import {KitchenStaffCrew, parseStaffManifest, type StaffFrame, type StaffMotionProposal, type StaffPreset, type StaffRigManifest} from './kitchen/kitchen_staff';
@@ -7,7 +8,8 @@ import {CommissaryFleetController, manifestFromKitchenFiles, quatFromRpy} from '
 import {visibleSolids} from './kitchen/meal_contacts';
 import {MealProps} from './kitchen/meal_props';
 import {KitchenWalkMap} from './kitchen/meal_navigation';
-import {mealStations, minestroneIngredients, type FloorPoint} from './kitchen/meal_service';
+import {KitchenMealService, mealStations, minestroneIngredients, type FloorPoint} from './kitchen/meal_service';
+import {measureKitchenLab} from './kitchen/meal_thermal';
 import {
   MealTraffic,
   convexHull,
@@ -276,6 +278,65 @@ describe('meal traffic decisions with a robot', () => {
     crew.dispatch({staff_id: id, seq: 1, preset: 'p50', at: {x, y, yaw}, goal: {x, y, yaw}, activity: 'walk'});
     return staffTrafficAgent(crew.frames()[0]!, activity);
   };
+
+  test('the taller cook yields to the arm dog around the empty produce tray overhanging the range', async () => {
+    const manifest = await Bun.file(new URL(`${asset}.scene3d.v1.json`, import.meta.url)).json();
+    const stations = mealStations(manifest.fixtures), loader = new GLTFLoader();
+    const props = await MealProps.load(stations, async id => {
+      const file = Bun.file(new URL(`../static/kitchen/meal/${id}.glb`, import.meta.url));
+      return (await loader.parseAsync(await file.arrayBuffer(), '')).scene;
+    });
+    const wasm = await Bun.file(new URL('../static/kitchen/thermal/fs_kitchen_engine_bg.wasm', import.meta.url)).arrayBuffer();
+    thermal.initSync({module: wasm});
+    props.update(new KitchenMealService(stations, measureKitchenLab(thermal), 'hybrid', 'soup-and-broccoli', 'pass'));
+    const world = new SpatialContactWorld({skin_m: .0015, slideIterations: 0});
+    world.addFixturesFromGltf(glbScene);
+    const tray = props.cargo.get('produce')!;
+    world.registerAgent(vesselAgentDef('produce', [0, 0, 0], visibleSolids(tray)));
+    world.detachVessel('produce', props.vegetablePour.parkedPose());
+    const id = 'vessel:produce', solids = world.fixtureSolids(id);
+    const footprint = solidsFootprint(solids.map(s => ({shape: s.solid, pose: null})));
+    const at = {x: 13.87, y: 9.76, yaw: 1.06}, cook = 'chef-line';
+    const dog = robotAgent('quad-arm-01', 'quad-arm', 11.935, 9.633, -1.06, 'crossing');
+    const target: FloorPoint = [13.839, 8.804];
+    function makeWay(aware: boolean) {
+      const crew = new KitchenStaffCrew(rigs);
+      crew.dispatch({staff_id: cook, preset: 'p95', seq: 1, at, goal: at, activity: 'walk'});
+      const frame = crew.frames()[0]!, chef = staffTrafficAgent(frame, 'idle');
+      const traffic = new MealTraffic(walkMap(), room.room_width_m, room.room_depth_m, {
+        yieldObstacles: () => aware ? [{id, footprint}] : [],
+      });
+      traffic.observe(0, [chef, dog]);
+      traffic.plan(cook, chef.position, chef.position);
+      traffic.plan(dog.id, dog.position, target);
+      traffic.observe(1 / 6, [chef, dog]);
+      const plan = traffic.current(cook)!;
+      expect(plan.state).toBe('make-way');
+      expect(plan.waitFor).toBe(dog.id);
+      const d = trafficDispatch(plan, chef.position);
+      crew.dispatch({staff_id: cook, seq: 2, activity: 'walk',
+        goal: {x:d.stand[0], y:d.stand[1], yaw:d.yaw}, via:d.via.map(([x, y]) => ({x, y})), walk_facing_rad:d.facing});
+      world.registerAgent(staffAgentDef(cook, frame.volumes));
+      const hits = new Set<string>();
+      let contactHeightM = 0;
+      for (let tick = 0; tick < 150; tick++) {
+        const proposal = crew.propose(1 / 30)[0]!, resolved = world.resolve([staffProposal(proposal)]);
+        crew.commitFraction(cook, resolved.agents.get(cook)!.fraction);
+        for (const contact of resolved.contacts) {
+          hits.add(contact.a.link + '/' + contact.b.fixture);
+          if (contact.b.fixture === id) contactHeightM = Math.max(contactHeightM, contact.point[2]);
+        }
+      }
+      const root = crew.frames()[0]!.root;
+      return {hits, contactHeightM, distance: Math.hypot(root.x - d.stand[0], root.y - d.stand[1])};
+    }
+    const direct = makeWay(false), around = makeWay(true);
+    expect(direct.hits.has('upper_arm_L/' + id)).toBe(true);
+    expect(direct.contactHeightM).toBeGreaterThan(1.3);
+    expect(direct.distance).toBeGreaterThan(.5);
+    expect(around.hits.size).toBe(0);
+    expect(around.distance).toBeLessThan(.03);
+  });
 
   test('an idle robot parked at the board stand makes way off a footprint that really clears it (svc-mech-44)', () => {
     const optimus = Object.keys(ARCHETYPE_CATALOG).find(k => k.includes('optimus'))!;

@@ -7,7 +7,7 @@
 
 import * as THREE from 'three';
 import { makers, type Body, type Link, type Mat, type Part } from '../figures/bodies';
-import { QUAD_ARM, quadArmLinkAngle } from '../figures/quad-arm';
+import { quadArmLinkAngle } from '../figures/quad-arm';
 import { ownPlace, placed, treads } from '../figures/envelope';
 import * as threeKit from '../figures/three-kit';
 const { materials, merged, solid } = threeKit;
@@ -18,6 +18,7 @@ type ThreeKitMeshLoader = {
 };
 import { indexCadGeometry } from './indexed_cad';
 import { instanceRobotMeshes } from './robot_batches';
+import { buildWorkGrip, type WorkGripSnapshot } from './work_grip';
 import { ARCHETYPE_CATALOG } from './frankensim_physics';
 import type { WmPrediction } from './badas_edge';
 import type { RobotPacket } from './lie_fleet';
@@ -197,7 +198,7 @@ interface BuiltRobotVisual {
   modelRoot: THREE.Group;
   body: Body;
   posed: PosedLink[];
-  gripPads?: { fixed: THREE.Object3D; moving: THREE.Object3D };
+  workGrip: ReturnType<typeof buildWorkGrip>;
   disposables: THREE.BufferGeometry[];
   meshReadySnapshot: boolean;
   mats: Record<Mat, THREE.MeshStandardMaterial>;
@@ -522,8 +523,6 @@ export class KitchenCadFleet {
     this.markSelectable(container, id);
     this.group.add(container);
 
-    const fixedPad = modelRoot.getObjectByName(QUAD_ARM.fixedPad);
-    const movingPad = modelRoot.getObjectByName(QUAD_ARM.movingPad);
     return {
       id,
       archetypeId,
@@ -532,7 +531,7 @@ export class KitchenCadFleet {
       modelRoot,
       body,
       posed,
-      gripPads: fixedPad && movingPad ? { fixed: fixedPad, moving: movingPad } : undefined,
+      workGrip: buildWorkGrip(archetypeId, body, posed, modelRoot),
       disposables,
       meshReadySnapshot,
       mats,
@@ -751,6 +750,7 @@ export class KitchenCadFleet {
         }
       }
 
+      vis.workGrip?.captureGait();
       vis.rigidInstances.update();
 
       // Smooth optical head/eye scan only on mastless fixed heads without neck.yaw/neck.pitch links
@@ -906,15 +906,55 @@ export class KitchenCadFleet {
     return true;
   }
 
-  /** World-space midpoint between the two inner jaw faces, with the fixed finger pointing along local +x. */
+  /** Actual contact between pads, or on the fixed rubber palm. Local +x points along the working hand. */
   readToolFrame(robotId: string, outPos: THREE.Vector3, outQuat: THREE.Quaternion): boolean {
-    const grip = this.visuals.get(robotId)?.gripPads;
+    const grip = this.visuals.get(robotId)?.workGrip;
     if (!grip) return false;
-    grip.fixed.getWorldPosition(outPos);
-    grip.moving.getWorldPosition(this._worldVec);
-    outPos.lerp(this._worldVec, 0.5);
-    grip.fixed.getWorldQuaternion(outQuat);
+    grip.frame(outPos, outQuat);
     return true;
+  }
+
+  /** Command a handle in world metres after sync. A true result measures at most 12 mm of position error. */
+  setWorkTarget(robotId: string, target: THREE.Vector3 | null, openingM = 0.024, dtSeconds = 1/60): boolean {
+    const vis = this.visuals.get(robotId);
+    if (!vis?.workGrip || (!target && !vis.workGrip.active())) return false;
+    const reached = vis.workGrip.set(target, openingM, dtSeconds);
+    vis.rigidInstances.update();
+    return reached;
+  }
+
+  workToolKind(robotId: string) {
+    return this.visuals.get(robotId)?.workGrip?.kind;
+  }
+
+  /** Post-contact measurement on the accepted pose; it never proposes another motor step. */
+  workContactReached(robotId: string, target: THREE.Vector3, openingM = 0.024): boolean {
+    return this.visuals.get(robotId)?.workGrip?.meets(target, openingM) ?? false;
+  }
+
+  saveWorkGrip(robotId: string) {
+    return this.visuals.get(robotId)?.workGrip?.save();
+  }
+
+  /** Commit a swept fraction of a proposed joint motion. A checkpoint is valid only for its original robot. */
+  restoreWorkGrip(robotId: string, prior: WorkGripSnapshot | undefined, acceptedFraction = 0, proposed?: WorkGripSnapshot): boolean {
+    const vis = this.visuals.get(robotId);
+    if (!vis?.workGrip || !prior || !vis.workGrip.restore(prior, acceptedFraction, proposed)) return false;
+    vis.rigidInstances.update();
+    return true;
+  }
+
+  /** Reapply the accepted work pose without running IK or advancing the actuator clocks. */
+  applyWorkPose(robotId: string) {
+    const vis = this.visuals.get(robotId);
+    if (!vis?.workGrip?.active()) return;
+    vis.workGrip.redraw();
+    vis.rigidInstances.update();
+  }
+
+  /** Current arm dog command for dynamic collision extents and telemetry, including any swept-motion clipping. */
+  readWorkArmCommand(robotId: string) {
+    return this.visuals.get(robotId)?.workGrip?.armCommand();
   }
 
   labelAnchor(focalId: string, outPos: THREE.Vector3): boolean {

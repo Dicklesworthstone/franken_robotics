@@ -1,0 +1,152 @@
+import { expect, test } from "bun:test";
+import { Quaternion, Vector3 } from "three";
+import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
+import { addPack, solid } from "./figures/three-kit";
+import { KitchenCadFleet } from "./kitchen/body_mesh";
+import { CommissaryFleetController } from "./kitchen/lie_fleet";
+import { HANDLE_TOLERANCE_M } from "./kitchen/work_grip";
+
+function fixture(kind: string) {
+  const fleet = new CommissaryFleetController(), id = fleet.robots[0]!.id;
+  fleet.setRobotArchetype(id, kind);
+  const robot = fleet.snapshot().robots.find(r => r.id === id)!;
+  robot.pose_blender_m = { ...robot.pose_blender_m, x: 3.8, y: 2.9, yaw: 0.81, roll: 0.055, pitch: -0.04 };
+  const cad = new KitchenCadFleet();
+  const sync = () => cad.sync([robot], id, null, false);
+  sync();
+  const vis = cad.visuals.get(id)!;
+  const posed = (name: string) => vis.posed.find(p => p.link.name === name)!;
+  const shoulderTarget = (side: string, forward: number, up: number) =>
+    posed(side + ".shoulder.pitch").node.getWorldPosition(new Vector3()).add(
+      new Vector3(forward, up, side === "right" ? 0.06 : -0.06).applyQuaternion(vis.container.quaternion));
+  const position = new Vector3(), rotation = new Quaternion();
+  const reach = (target: Vector3, width: number) => {
+    let accepted = false;
+    for (let i = 0; i < 65; i++) {
+      sync();
+      accepted = cad.setWorkTarget(id, target, width, 0.04);
+      if (accepted) break;
+    }
+    expect(accepted).toBe(true);
+    expect(cad.workContactReached(id, target, width)).toBe(true);
+    expect(cad.readToolFrame(id, position, rotation)).toBe(true);
+    expect(position.distanceTo(target)).toBeLessThanOrEqual(HANDLE_TOLERANCE_M);
+  };
+  return { id, cad, sync, vis, posed, position, rotation, shoulderTarget, reach };
+}
+
+test("Optimus reaches with either hand, maintains coupled fingers, and opposes real fingertips against the handle", () => {
+  const { id,cad,vis,sync,posed,position,rotation,shoulderTarget,reach } = fixture("optimus");
+  expect(cad.workToolKind(id)).toBe("pinch");
+  const gait = vis.posed.map(p => p.node.quaternion.clone());
+  const origins = vis.posed.map(p => p.node.position.clone());
+  for (const side of ["right", "left"]) {
+    const target = shoulderTarget(side, 0.34, -0.16);
+    expect(cad.setWorkTarget(id, target, 0.024, 0.01)).toBe(false);
+    for (const [i, row] of vis.posed.entries()) expect(row.node.quaternion.angleTo(gait[i]!)).toBeLessThan(0.05);
+    for (const width of [0.050, 0.024, 0.015]) {
+      reach(target, width);
+      const finger = posed(side + ".hand.index.pip"), thumb = posed(side + ".hand.thumb.ip");
+      const centres = [finger,thumb].map(f => f.node.localToWorld(new Vector3(...f.link.parts.find(p => p.m === "knit")!.p)));
+      const rays = [centres[1]!.clone().sub(centres[0]!).normalize(), centres[0]!.clone().sub(centres[1]!).normalize()];
+      const faces = [finger,thumb].map((f,i) => {
+        const radii = f.link.parts.find(p => p.m === "knit")!.d;
+        const local = rays[i]!.clone().applyQuaternion(f.node.getWorldQuaternion(new Quaternion()).invert());
+        const radius = 1 / local.divide(new Vector3(...radii)).length();
+        return centres[i]!.clone().addScaledVector(rays[i]!, radius);
+      });
+      expect(Math.abs(faces[0]!.distanceTo(faces[1]!) - width)).toBeLessThan(0.003);
+      expect(position.distanceTo(faces[0]!.lerp(faces[1]!, 0.5))).toBeLessThan(1e-9);
+      const mcp = posed(side + ".hand.index.mcp").node.rotation.x;
+      expect(finger.node.rotation.x).toBeCloseTo(1.15 * mcp, 9);
+      for (const [i,row] of vis.posed.entries()) expect(row.node.position.distanceTo(origins[i]!)).toBe(0);
+    }
+    const before = position.clone();
+    expect(cad.setWorkTarget(id, new Vector3(300,3,20), 0.024, 0.1)).toBe(false);
+    cad.readToolFrame(id, position, rotation);
+    expect(position.distanceTo(before)).toBeLessThan(1e-8);
+    cad.setWorkTarget(id, null);
+    sync();
+    for (const [i,row] of vis.posed.entries()) expect(row.node.quaternion.angleTo(gait[i]!)).toBeLessThan(1e-7);
+  }
+  cad.sync([], id, null, false);
+});
+
+test("Unitree's fixed rubber palm supports a target at a vertex of its decoded OEM hand", async () => {
+  // The regular G1 loader tests also verify the unpopulated geometry cache; isolate this real pack load.
+  if (process.env.FROB_G1_HAND_TEST !== "1") {
+    const child = Bun.spawnSync([process.execPath, "test", import.meta.path, "-t", "decoded OEM hand"], {
+      env: { ...process.env, FROB_G1_HAND_TEST: "1" },
+    });
+    if (child.exitCode !== 0) throw new Error(child.stdout.toString() + child.stderr.toString());
+    return;
+  }
+  await MeshoptDecoder.ready;
+  addPack("g1", new Uint8Array(await Bun.file(new URL("../static/figures/g1.bin", import.meta.url)).arrayBuffer()), MeshoptDecoder);
+  const { id,cad,posed,shoulderTarget,position,reach } = fixture("g1");
+  expect(cad.workToolKind(id)).toBe("palm-support");
+  for (const side of ["right", "left"]) {
+    cad.setWorkTarget(id,null);
+    reach(shoulderTarget(side, 0.30, -0.16), 0.024);
+    const hand = posed(side + ".hand"), part = hand.link.parts.find(p => p.m === "rubber")!;
+    expect(hand.link.joint).toBe("fixed");
+    const local = hand.node.worldToLocal(position.clone()).sub(new Vector3(...part.p));
+    const vertices = solid(part.s, part.d).getAttribute("position");
+    expect(vertices.count).toBeGreaterThan(400);
+    let closest = Infinity;
+    for (let i = 0; i < vertices.count; i++) closest = Math.min(closest, new Vector3().fromBufferAttribute(vertices,i).distanceTo(local));
+    expect(closest).toBeLessThan(1e-8);
+  }
+  cad.sync([], id, null, false);
+});
+
+test("the arm dog approaches the target at finite speed and clears a target or rejects an oversized handle", () => {
+  const { id,cad,vis,posed,position,reach } = fixture("quad-arm");
+  expect(cad.workToolKind(id)).toBe("pinch");
+  const target = vis.modelRoot.localToWorld(new Vector3(0.62, 0.31, -0.08));
+  expect(cad.setWorkTarget(id,target,0.024,0.012)).toBe(false);
+  expect(cad.workContactReached(id,target,0.024)).toBe(false);
+  reach(target, 0.024);
+  expect(cad.workContactReached(id,target,0.080)).toBe(false);
+  const a = posed("arm.pad.fixed").node.getWorldPosition(new Vector3()), b = posed("arm.pad.moving").node.getWorldPosition(new Vector3());
+  expect(Math.abs(a.distanceTo(b) - 0.024)).toBeLessThan(0.003);
+  expect(a.lerp(b,0.5).distanceTo(position)).toBeLessThan(1e-9);
+  for (let t = 0; t < 20; t++) expect(cad.setWorkTarget(id,target,0.25,0.05)).toBe(false);
+  expect(cad.setWorkTarget(id, null)).toBe(false);
+  expect(cad.setWorkTarget("unknown", target)).toBe(false);
+  cad.sync([], id, null, false);
+});
+
+test("swept work restores the original grasp, accepts only the admitted joint fraction and redraws without drift", () => {
+  for (const kind of ["quad-arm", "optimus"]) {
+    const { id, cad, vis, sync, position, rotation, shoulderTarget } = fixture(kind);
+    cad.readToolFrame(id, position, rotation);
+    const startPosition = position.clone();
+    const prior = cad.saveWorkGrip(id)!;
+    const target = kind === "quad-arm" ? vis.modelRoot.localToWorld(new Vector3(0.62, 0.30, 0.08)) : shoulderTarget("left", 0.33, -0.18);
+    cad.setWorkTarget(id, target, 0.024, 0.13);
+    const proposal = cad.saveWorkGrip(id)!;
+    const moved = proposal.angles.some((hand,i) => hand.some((a,j) => Math.abs(a - prior.angles[i]![j]!) > 0.02));
+    expect(moved).toBe(true);
+    if (kind === "optimus") expect(proposal.hand).not.toBe(prior.hand);
+    for (const f of [0.25, 0.75, 1, 0]) {
+      expect(cad.restoreWorkGrip(id, prior, f, proposal)).toBe(true);
+      const accepted = cad.saveWorkGrip(id)!;
+      for (const [i,hand] of accepted.angles.entries()) for (const [j,a] of hand.entries()) {
+        expect(a).toBeCloseTo(prior.angles[i]![j]! * (1-f) + proposal.angles[i]![j]! * f, 12);
+      }
+      cad.readToolFrame(id, position, rotation);
+      const held = position.clone(), heldRotation = rotation.clone();
+      for (let redraw = 0; redraw < 3; redraw++) { sync(); cad.applyWorkPose(id); }
+      cad.readToolFrame(id, position, rotation);
+      expect(position.distanceTo(held)).toBeLessThan(1e-8);
+      expect(rotation.angleTo(heldRotation)).toBeLessThan(1e-7);
+      if (kind === "quad-arm") expect(cad.readWorkArmCommand(id)!.angles).toEqual(accepted.angles[0]!.slice(0,6));
+    }
+    expect(cad.saveWorkGrip(id)!.hand).toBe(prior.hand);
+    expect(position.distanceTo(startPosition)).toBeLessThan(1e-8);
+    expect(cad.restoreWorkGrip(id, prior, 1.2)).toBe(false);
+    expect(cad.restoreWorkGrip(id, { ...prior, rig: Symbol() }, 0)).toBe(false);
+    cad.sync([], id, null, false);
+  }
+});

@@ -7,6 +7,17 @@ const { chromium } = createRequire(
   new URL("../../web/package.json", import.meta.url),
 )("playwright-core");
 const root = resolve(import.meta.dir, "../../web/static");
+const materials = await Bun.build({
+  entrypoints: [resolve(root, "../src/kitchen/fixture_materials.ts")],
+  target: "browser",
+  external: ["three"],
+});
+if (!materials.success) {
+  throw new AggregateError(
+    materials.logs,
+    "Cannot build the kitchen material adapter",
+  );
+}
 const html =
   `<link rel="icon" href="data:,"><style>#view{width:256px;height:256px}</style><div id="view"></div>
 <script type="importmap">{"imports":{"three":"/kitchen/vendor/three/build/three.module.js","three/webgpu":"/kitchen/vendor/three/build/three.webgpu.js","three/tsl":"/kitchen/vendor/three/build/three.tsl.js"}}</script>`;
@@ -17,6 +28,11 @@ const server = Bun.serve({
     const path = new URL(req.url).pathname;
     if (path === "/") {
       return new Response(html, { headers: { "content-type": "text/html" } });
+    }
+    if (path === "/materials.js") {
+      return new Response(materials.outputs[0], {
+        headers: { "content-type": "text/javascript" },
+      });
     }
     const file = resolve(root, "." + path);
     if (!file.startsWith(root + sep) || !await Bun.file(file).exists()) {
@@ -48,6 +64,7 @@ try {
   const evidence = await page.evaluate(async () => {
     const T = await import("three");
     const G = await import("three/webgpu");
+    const { fixtureMaterialSetup } = await import("/materials.js");
     const { createWebGPURendererClass } = await import(
       "/kitchen/f3d/three_renderer.mjs"
     );
@@ -59,16 +76,33 @@ try {
       const scene = new T.Scene();
       const floor = new T.Mesh(
         new T.BoxGeometry(12, 0.1, 12),
-        new G.MeshStandardNodeMaterial({ color: 0xcccccc }),
+        new T.MeshStandardMaterial({ color: 0xcccccc }),
       );
       floor.receiveShadow = true;
       const caster = new T.Mesh(
         new T.BoxGeometry(0.8, 0.6, 0.9),
-        new G.MeshStandardNodeMaterial(),
+        new T.MeshStandardMaterial(),
       );
       caster.position.set(2.5, 2.1, 0);
       caster.castShadow = true;
       caster.layers.set(1);
+      // These fixtures have identical shader features and different texture uniforms.
+      // A shared graph must sample each fixture's own texture.
+      const swatches = [[0xee, 0x20, 0x18], [0x15, 0x30, 0xe2]].map(
+        (rgb, i) => {
+          const map = new T.DataTexture(new Uint8Array([...rgb, 255]), 1, 1);
+          map.colorSpace = T.SRGBColorSpace;
+          map.needsUpdate = true;
+          const mesh = new T.Mesh(
+            new T.BoxGeometry(0.45, 0.2, 0.45),
+            new T.MeshStandardMaterial({ map }),
+          );
+          mesh.position.set(i === 0 ? -0.8 : 0.8, 0.15, -1.1);
+          mesh.receiveShadow = true;
+          scene.add(mesh);
+          return mesh;
+        },
+      );
       const key = new T.DirectionalLight(0xffffff, 3);
       key.position.set(6, 7, 1);
       key.shadow.mapSize.set(512, 512);
@@ -84,6 +118,12 @@ try {
       camera.position.set(0, 6, 0);
       camera.up.set(0, 0, -1);
       camera.lookAt(0, 0, 0);
+      const alphaMap = new T.DataTexture(
+        new Uint8Array([255, 255, 255, 64, 255, 255, 255, 255]),
+        2,
+        1,
+      );
+      alphaMap.needsUpdate = true;
       let view, direct, target;
       try {
         if (reference) {
@@ -101,48 +141,69 @@ try {
             colorSpace: T.SRGBColorSpace,
           });
         } else {
-          view = await createKitchenRenderer(host, scene, camera, "webgpu");
+          view = await createKitchenRenderer(
+            host,
+            scene,
+            camera,
+            "webgpu",
+            [],
+            fixtureMaterialSetup([scene]),
+          );
           if (view.route !== "webgpu") {
             throw new Error(view.attempts.join(" · "));
           }
+          if (
+            swatches.some((m) =>
+              !Object.hasOwn(m.material, "customProgramCacheKey")
+            )
+          ) throw new Error("Fixture program sharing was not exercised");
         }
+        const expose = async () => {
+          // ShadowNode updates once per camera per renderer animation frame. These are
+          // successive physical exposures, each after the source clock has advanced.
+          const renderer = direct ?? view.renderer,
+            previous = renderer.info.frame;
+          for (let waits = 0; renderer.info.frame === previous; waits++) {
+            if (waits === 30) {
+              throw new Error("The source renderer animation clock stalled");
+            }
+            await new Promise(requestAnimationFrame);
+          }
+          if (!reference) {
+            return new Uint8Array(
+              await (await view.renderFpv(camera)).readback,
+            );
+          }
+          direct.setRenderTarget(target);
+          try {
+            await direct.renderAsync(scene, camera);
+            return new Uint8Array(
+              await direct.readRenderTargetPixelsAsync(
+                target,
+                0,
+                0,
+                FPV_SIZE,
+                FPV_SIZE,
+              ),
+            );
+          } finally {
+            direct.setRenderTarget(null);
+          }
+        };
         const eyes: Uint8Array[] = [];
         for (const z of [-0.7, 0.7]) {
           caster.position.z = z;
           for (const withCaster of [false, true]) {
             if (withCaster) camera.layers.enable(1);
             else camera.layers.disable(1);
-            // ShadowNode updates once per camera per renderer animation frame. These are
-            // successive physical exposures, each after the source clock has advanced.
-            const renderer = direct ?? view.renderer,
-              previous = renderer.info.frame;
-            for (let waits = 0; renderer.info.frame === previous; waits++) {
-              if (waits === 30) {
-                throw new Error("The source renderer animation clock stalled");
-              }
-              await new Promise(requestAnimationFrame);
-            }
-            if (reference) {
-              direct.setRenderTarget(target);
-              await direct.renderAsync(scene, camera);
-              eyes.push(
-                new Uint8Array(
-                  await direct.readRenderTargetPixelsAsync(
-                    target,
-                    0,
-                    0,
-                    FPV_SIZE,
-                    FPV_SIZE,
-                  ),
-                ),
-              );
-              direct.setRenderTarget(null);
-            } else {
-              eyes.push(
-                new Uint8Array(await (await view.renderFpv(camera)).readback),
-              );
-            }
+            eyes.push(await expose());
           }
+        }
+        caster.material.map = alphaMap;
+        caster.material.needsUpdate = true;
+        for (const threshold of [0.125, 0.75, 0.125]) {
+          caster.material.alphaTest = threshold;
+          eyes.push(await expose());
         }
         return eyes;
       } finally {
@@ -150,13 +211,24 @@ try {
         target?.dispose();
         direct?.dispose();
         floor.geometry.dispose();
+        alphaMap.dispose();
         floor.material.dispose();
         caster.geometry.dispose();
         caster.material.dispose();
+        for (const swatch of swatches) {
+          swatch.material.map.dispose();
+          swatch.material.dispose();
+          swatch.geometry.dispose();
+        }
         key.dispose();
       }
     }
     const expected = await capture(true), actual = await capture(false);
+    let redPixels = 0, bluePixels = 0;
+    for (let p = 0; p < actual[0].length; p += 4) {
+      if (actual[0][p] > 2 * actual[0][p + 2]) redPixels++;
+      if (actual[0][p + 2] > 2 * actual[0][p]) bluePixels++;
+    }
     // The WebGPU-backed GL facade records PMREM through the WebGL API.
     const scene = new T.Scene(),
       camera = new T.PerspectiveCamera(45, 1, 0.1, 20);
@@ -205,6 +277,10 @@ try {
       motionWithCaster: changedPixels(actual[1], actual[3]),
       motionWithoutCaster: changedPixels(actual[0], actual[2]),
       visibleShadow: changedPixels(actual[0], actual[1]),
+      alphaCutout: changedPixels(actual[4], actual[5]),
+      restoredAlpha: changedPixels(actual[4], actual[6]),
+      redPixels,
+      bluePixels,
       facadeCenter,
       facadeCorner,
     };
@@ -212,13 +288,17 @@ try {
   console.log(JSON.stringify(evidence));
   assert.deepEqual(errors, []);
   assert(
+    evidence.redPixels > 500 && evidence.bluePixels > 500,
+    "Both fixture textures must retain their own color",
+  );
+  assert(
     evidence.facadeCenter[0] > evidence.facadeCenter[2] &&
       evidence.facadeCorner[2] > evidence.facadeCorner[0],
     "The WebGPU-backed GL facade must return the red lit object and blue background",
   );
   assert.deepEqual(
     evidence.referenceDifferences,
-    [0, 0, 0, 0],
+    [0, 0, 0, 0, 0, 0, 0],
     "Both layer masks and shadow poses must match every RGBA byte",
   );
   assert(
@@ -228,6 +308,12 @@ try {
   assert(
     evidence.visibleShadow > 150,
     "An eligible off-camera solid must darken the floor in the sensor",
+  );
+  assert(evidence.alphaCutout > 150, "A cutout must open a hole in the shadow");
+  assert.equal(
+    evidence.restoredAlpha,
+    0,
+    "Restoring the alpha threshold must restore the original shadow",
   );
   assert.equal(
     evidence.motionWithoutCaster,

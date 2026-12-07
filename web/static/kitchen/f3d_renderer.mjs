@@ -59,6 +59,10 @@ function prepareKitchenShadows(three, renderer, scene) {
             throw error;
           }
           await renderer.waitForGPU();
+          // The source override alternates between opaque and alpha-cutout casters. It
+          // invalidates its shader version on each threshold crossing. The completed
+          // shadow map owns the pixels; release those transient programs after the fence.
+          node.disposeShadowMaterial();
           if (node.shadowMap.depthTexture.version === depthVersion) updates[i].needed = false;
           light.shadow.autoUpdate = false;
           light.shadow.needsUpdate = false;

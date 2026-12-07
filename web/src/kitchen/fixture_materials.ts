@@ -16,6 +16,16 @@ export function fixtureMaterialSetup(roots: readonly Object3D[]) {
       if (cached) return cached;
       const next = library.fromMaterial(source);
       if (!next || next === source) return source;
+      // Give FrankenThreeD the r186 RenderObject sharing path. Its ordinary fallback builds
+      // a full WGSL graph for every shadow receiver, even when their shader features agree.
+      // Keep the node library's complete key and leave the per-draw uniforms with each mesh.
+      if ('isMeshStandardNodeMaterial' in next && !Object.hasOwn(next, 'customProgramCacheKey')) {
+        const sourceKey = next.customProgramCacheKey;
+        Object.defineProperty(next, 'customProgramCacheKey', {
+          configurable: true, writable: true,
+          value(this: Material) { return sourceKey.call(this); },
+        });
+      }
       converted.set(source, next);
       return next;
     }

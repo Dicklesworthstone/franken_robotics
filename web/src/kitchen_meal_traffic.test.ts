@@ -10,6 +10,7 @@ import {
   convexHull,
   hullDistance,
   solidsFootprint,
+  staffFootprint,
   staffTrafficAgent,
   trafficBlockers,
   trafficDispatch,
@@ -221,5 +222,89 @@ describe('meal traffic decisions with a robot', () => {
     again.observe(0, [chef, robotAgent('optimus-01', optimus, 1.65, 13.05, Math.PI / 2, 'idle')]);
     again.plan('chef-prep', chef.position, goal, Math.PI / 2);
     expect(again.current('optimus-01')).toEqual(asked);
+  });
+
+  test('a robot pressed into a standing chef while detouring steps back along the contact normal, holding its heading (svc-mech-50)', () => {
+    // svc-mech-50: Optimus detoured east along y ~ 13.0 round chef-prep walking west to the board; the chef stopped
+    // for it, Optimus ran its hip into the chef's hand and stayed pressed there, the chef holding for it, 90 s and
+    // more. Kinematic floor: each walks its plan; a move that makes the footprints touch is refused, as the contacts
+    // layer does, and reported as a blocker with the direction away from the other.
+    type Mover = {id: string; kind: 'person' | 'robot'; x: number; y: number; yaw: number; goal: FloorPoint; speed: number; arrived: number | null};
+    const run = () => {
+      const traffic = new MealTraffic(walkMap(), room.room_width_m, room.room_depth_m);
+      const crew = new KitchenStaffCrew(rigs);
+      crew.dispatch({staff_id: 'chef-prep', seq: 1, preset: 'p50', at: {x: 0, y: 0, yaw: 0}, goal: {x: 0, y: 0, yaw: 0}, activity: 'walk'});
+      const chefShape = staffFootprint(crew.frames()[0]!);
+      const envelope = robotEnvelopeAgent('optimus-01', ARCHETYPE_CATALOG['optimus']!);
+      const movers: Mover[] = [
+        {id: 'chef-prep', kind: 'person', x: 6.9, y: 13.42, yaw: Math.PI, goal: [1.5597, 13.4136], speed: 1.0, arrived: null},
+        {id: 'optimus-01', kind: 'robot', x: 4.2, y: 13.05, yaw: 0, goal: [7.6, 12.9], speed: 0.7, arrived: null},
+      ];
+      const footprint = (m: Mover): FloorPoint[] => m.kind === 'person'
+        ? chefShape.map(([a, b]) => [m.x + a * Math.cos(m.yaw) - b * Math.sin(m.yaw), m.y + a * Math.sin(m.yaw) + b * Math.cos(m.yaw)])
+        : solidsFootprint(envelope.links[0]!.shapes.map(shape => ({shape, pose: planarPose(m.x, m.y, m.yaw)})));
+      const touching = (p: FloorPoint[], q: FloorPoint[]) => {
+        const hp = convexHull(p), hq = convexHull(q);
+        return p.some(v => hullDistance(v, hq) < 0.01) || q.some(v => hullDistance(v, hp) < 0.01);
+      };
+      const dt = 1 / 6; // the workcell observes traffic about every 0.16 s
+      let blockers = new Map<string, {fraction: number; agents: string[]; away: Record<string, FloorPoint>}>();
+      let pinned = 0;
+      const steps: Array<{facing?: number; yaw: number; route: FloorPoint[]; away: FloorPoint}> = [];
+      for (let k = 0, time = dt; k < 60 / dt && movers.some(m => m.arrived === null); k++, time += dt) {
+        traffic.observe(dt, movers.map(m => ({id: m.id, kind: m.kind, position: [m.x, m.y] as FloorPoint, yaw: m.yaw, footprint: footprint(m), activity: m.arrived === null ? 'crossing' as const : 'idle' as const})), blockers);
+        const was = blockers;
+        blockers = new Map();
+        const next = movers.map(m => {
+          const plan = traffic.plan(m.id, [m.x, m.y], m.goal);
+          if (m.id === 'optimus-01' && plan.reason === 'step back from chef-prep' && !steps.some(s => s.route === plan.route)) {
+            steps.push({facing: plan.facing, yaw: m.yaw, route: plan.route, away: was.get(m.id)?.away['chef-prep'] ?? [0, 0]});
+          }
+          let budget = m.speed * dt, x = m.x, y = m.y, yaw = m.yaw;
+          for (const w of plan.route) {
+            const d = Math.hypot(w[0] - x, w[1] - y);
+            if (d < 1e-6) continue;
+            const s = Math.min(budget, d);
+            if (plan.facing === undefined) yaw = Math.atan2(w[1] - y, w[0] - x);
+            x += ((w[0] - x) / d) * s;
+            y += ((w[1] - y) / d) * s;
+            budget -= s;
+            if (budget <= 1e-9) break;
+          }
+          return {...m, x, y, yaw: plan.facing ?? yaw};
+        });
+        next.forEach((n, i) => {
+          const m = movers[i]!, o = movers[1 - i]!;
+          const into = touching(footprint(n), footprint(next[1 - i]!)) || touching(footprint(n), footprint(o));
+          const apart = touching(footprint(m), footprint(o)) && Math.hypot(n.x - o.x, n.y - o.y) > Math.hypot(m.x - o.x, m.y - o.y);
+          if (!into || apart) return Object.assign(m, {x: n.x, y: n.y, yaw: n.yaw});
+          const l = Math.hypot(m.x - o.x, m.y - o.y);
+          blockers.set(m.id, {fraction: 0, agents: [o.id], away: {[o.id]: [(m.x - o.x) / l, (m.y - o.y) / l]}});
+          if (m.id === 'optimus-01') pinned++;
+        });
+        for (const m of movers) if (m.arrived === null && Math.hypot(m.x - m.goal[0], m.y - m.goal[1]) < (m.kind === 'robot' ? 0.25 : 0.12)) m.arrived = time;
+      }
+      return {movers, pinned, steps, events: traffic.events};
+    };
+    const {movers, pinned, steps, events} = run();
+    // The detour that pressed into the standing chef, as logged.
+    expect(events.some(e => e.id === 'optimus-01' && e.state === 'detour' && e.waitFor === 'chef-prep')).toBe(true);
+    expect(events.some(e => e.id === 'chef-prep' && e.state === 'hold' && e.reason === 'optimus-01 giving way')).toBe(true);
+    // One short step straight back out of contact, along the contact's away direction, the heading held.
+    expect(steps.length).toBe(1);
+    const [step] = steps;
+    expect(step!.facing).toBe(step!.yaw);
+    expect(step!.route.length).toBe(1);
+    const at = events.find(e => e.id === 'optimus-01' && e.reason === 'step back from chef-prep')!.at;
+    const dx = step!.route[0]![0] - at[0], dy = step!.route[0]![1] - at[1];
+    expect(Math.hypot(dx, dy)).toBeLessThan(1.2);
+    expect((dx * step!.away[0] + dy * step!.away[1]) / Math.hypot(dx, dy)).toBeGreaterThan(0.99);
+    // Pressed for a few frames (half a second), not for good; both get where they are going.
+    expect(pinned).toBeLessThan(6);
+    for (const m of movers) expect(m.arrived, m.id).not.toBeNull();
+    expect(movers.find(m => m.id === 'optimus-01')!.arrived!).toBeLessThan(15);
+    expect(movers.find(m => m.id === 'chef-prep')!.arrived!).toBeLessThan(25);
+    // Deterministic.
+    expect(JSON.stringify(run().events)).toBe(JSON.stringify(events));
   });
 });

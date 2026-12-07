@@ -69,8 +69,9 @@ export interface TrafficPlan {
   /** The agent it gives way to or waits on. */
   waitFor: string | null;
   /**
-   * Walk the route holding this facing (kitchen yaw [rad]) instead of turning to it: a person's short backstep out of
-   * contact, at most `STAFF_FACING_WALK_MAX_M` long (`StaffDispatch.walk_facing_rad`).
+   * Walk the route holding this facing (kitchen yaw [rad]) instead of turning to it: a short backstep or sidestep out
+   * of contact, at most `STAFF_FACING_WALK_MAX_M` long. A person walks it facing (`StaffDispatch.walk_facing_rad`); a
+   * robot drives it holding this heading (its base strafes or reverses; turning would sweep whoever it touches).
    */
   facing?: number;
   reason: string;
@@ -720,7 +721,17 @@ export class MealTraffic {
     if (handled.has(other.agent.id)) return;
     handled.add(t.agent.id);
     const pinned = Boolean(blocked && blocked.fraction < 0.98 && blocked.agents.includes(other.agent.id));
-    if (this.givingWayTo(t, other)) return;
+    if (this.givingWayTo(t, other)) {
+      // Giving way round it, but pressed into it where it now stands (it stopped for us): a short step straight out
+      // of contact along the measured normal, holding the facing (a turn would sweep it), then on once it has gone.
+      // (svc-mech-50: Optimus's detour, planned while chef-prep walked towards it, ran its hip into the chef's hand.)
+      const away = blocked?.away?.[other.agent.id];
+      if (pinned && away && !this.moving(other) && this.headsInto(t, away)) {
+        const back = this.stepBack(t, other, away, true);
+        if (back) this.setPlan(t, "yield", back, other.agent.id, `step back from ${other.agent.id}`, t.agent.yaw);
+      }
+      return;
+    }
     if (this.givingWayTo(other, t)) {
       // Wait while it steps aside. Parked short of our way: around it (it is firm now), else back out of contact.
       if (this.moving(other)) {
@@ -849,14 +860,16 @@ export class MealTraffic {
    * direction when the floor allows (a sideways step slides along the contact, which the contacts layer refuses), else
    * the nearest such point. At most BACKSTEP_M for a person, who walks it facing as they stand.
    */
-  private stepBack(t: Track, other: Track, away: FloorPoint | undefined): FloorPoint[] | null {
+  private stepBack(t: Track, other: Track, away: FloorPoint | undefined, short = false): FloorPoint[] | null {
     const p = t.agent.position;
     const need = turnRadius(t.agent) + TRAFFIC_MARGIN_M;
-    const limit = t.agent.kind === "person" ? BACKSTEP_M : ESCAPE_SEARCH_M;
+    const limit = t.agent.kind === "person" || short ? BACKSTEP_M : ESCAPE_SEARCH_M;
     const others = this.zonesFor(t, other.agent.id);
     if (away) {
       const now = hullDistance(p, other.agent.footprint);
-      const d = Math.min(limit, Math.max(1.5 * ARRIVE_M, need - now + this.cell));
+      // A robot counts as there within its stop radius: aim that much further, so it really covers the distance.
+      const overshoot = t.agent.kind === "robot" ? stopRadius(t.agent) : 0;
+      const d = Math.min(limit, Math.max(1.5 * ARRIVE_M, need - now + this.cell) + overshoot);
       const q: FloorPoint = [p[0] + away[0] * d, p[1] + away[1] * d];
       if (this.walk.clear(p, q) && this.footprintClear(t, q, others)) return [q];
     }
@@ -864,6 +877,13 @@ export class MealTraffic {
     const back = this.escape(t, [], this.zonesFor(t), undefined, [turnClear]);
     if (!back || pathLength([p, ...back]) <= 1.5 * ARRIVE_M) return null;
     return truncate([p, ...back], limit).slice(1);
+  }
+
+  /** Does the way ahead of `t` lead against `away` (into whoever it is in contact with)? */
+  private headsInto(t: Track, away: FloorPoint) {
+    const p = t.agent.position;
+    const next = this.ahead(t).slice(1).find(q => Math.hypot(q[0] - p[0], q[1] - p[1]) > this.cell);
+    return next !== undefined && (next[0] - p[0]) * away[0] + (next[1] - p[1]) * away[1] < 0;
   }
 
   /** Does `w`'s remaining corridor cross the way `t` would walk to its goal? */

@@ -1,7 +1,9 @@
 import {
   BoxGeometry,
+  type BufferGeometry,
   Color,
   CylinderGeometry,
+  Euler,
   Group,
   InstancedMesh,
   Matrix4,
@@ -12,6 +14,8 @@ import {
   SphereGeometry,
   Vector3,
 } from "three";
+import { solid } from "../figures/three-kit";
+import type { KitchenCadFleet } from "./body_mesh";
 import type { StaffFrame, StaffMotionProposal } from "./kitchen_staff";
 import { visibleSolids } from "./meal_contacts";
 import { stockpotOpening } from "./meal_pour";
@@ -23,9 +27,11 @@ import {
   type SoupIngredientMass,
 } from "./meal_service";
 import {
+  bodyLinkShapeIndices,
   kitchenLocalPoseFromThreeMatrix,
   type LinkMotion,
   meshSolids,
+  type PairSelector,
   type RigidPose,
   type SolidShape,
   type SpatialContactWorld,
@@ -40,8 +46,11 @@ export interface SoupAdditionReceipt {
   remainingDose: SoupIngredientMass;
   airborne: SoupIngredientMass;
   valveTravelM: number;
+  peakValveTravelM: number;
   flowKgS: number;
   peakFlowKgS: number;
+  jetDynamicPressurePa: number;
+  peakJetDynamicPressurePa: number;
   peakGrossWeightN: number;
   peakGravityMomentNm: number;
   bearingContacts: number;
@@ -276,6 +285,7 @@ type WaterCharge = {
   drawn: number;
   parcels: Parcel[];
   travelM: number;
+  peakTravelM: number;
   flowKgS: number;
   peakFlowKgS: number;
 };
@@ -284,6 +294,7 @@ const waterCharge = (limit: number): WaterCharge => ({
   drawn: 0,
   parcels: [],
   travelM: 0,
+  peakTravelM: 0,
   flowKgS: 0,
   peakFlowKgS: 0,
 });
@@ -300,8 +311,58 @@ const held = (p: Phase) => !waterStep(p) && p !== "pickup" && p !== "clear" && p
 // T&S B-0592-LF20 commercial pot filler, flow-controlled to 2.2 US gal/min.
 // https://www.tsbrass.com/products/manual-faucets/pot-kettle-fillers/B-0592-LF20
 const tapKgPerSecond = 2.2 * 3.785411784 / 60;
+const nozzleRadiusM = 0.0045;
+const waterDensity = 1000;
+const nozzleArea = Math.PI * nozzleRadiusM ** 2;
+const jetSpeed = (kgPerSecond: number) => kgPerSecond / (waterDensity * nozzleArea);
+// Dynamic head at the aerator, derived from the delivered mass flow. The
+// supply gauge pressure and the lever spring's force curve are independent.
+const jetPressure = (kgPerSecond: number) => 0.5 * waterDensity * jetSpeed(kgPerSecond) ** 2;
 const valveStrokeM = 0.015;
 const tapId = "soup-addition-water-valve";
+const leverRadius = 0.014, leverLength = 0.040;
+const faces = Array.from({ length: 12 }, (_, i) => {
+  const angle = (i + 0.5) * Math.PI / 6;
+  return { x: Math.sin(angle), z: Math.cos(angle) };
+});
+const faceApothem = leverRadius * Math.cos(Math.PI / 12);
+type ValvePad = { selector: PairSelector; node: Object3D; geometry: BufferGeometry; mounting: Matrix4 };
+/** Greatest axial position of real rubber over the end of the twelve-sided
+ * lever. Clip each original CAD triangle to the actual plunger perimeter.
+ * A triangle can cover the entire face even when all three vertices miss it. */
+function rubberTravel(geometry: BufferGeometry, padToLever: Matrix4) {
+  const positions = geometry.getAttribute("position"), indices = geometry.index;
+  const count = indices?.count ?? positions.count, tri = [new Vector3(), new Vector3(), new Vector3()];
+  let maxY = -leverLength / 2;
+  for (let i = 0; i < count; i += 3) {
+    let corner = i;
+    for (const vertex of tri) {
+      vertex.fromBufferAttribute(positions, indices ? indices.getX(corner) : corner).applyMatrix4(padToLever);
+      corner++;
+    }
+    if (
+      tri.every((p) => p.y <= maxY) || tri.every((p) => p.x < -leverRadius) ||
+      tri.every((p) => p.x > leverRadius) || tri.every((p) => p.z < -leverRadius) ||
+      tri.every((p) => p.z > leverRadius)
+    ) continue;
+    let polygon = tri;
+    for (const face of faces) {
+      const clipped: Vector3[] = [];
+      let before = polygon[polygon.length - 1]!, gap = faceApothem - before.x * face.x - before.z * face.z;
+      for (const after of polygon) {
+        const next = faceApothem - after.x * face.x - after.z * face.z;
+        if ((gap < 0) !== (next < 0)) clipped.push(before.clone().lerp(after, gap / (gap - next)));
+        if (next >= 0) clipped.push(after);
+        before = after;
+        gap = next;
+      }
+      polygon = clipped;
+      if (!polygon.length) break;
+    }
+    for (const p of polygon) maxY = Math.max(maxY, p.y);
+  }
+  return maxY + leverLength / 2;
+}
 
 export class SoupStockAdditions {
   readonly root = new Group();
@@ -310,6 +371,22 @@ export class SoupStockAdditions {
   private readonly stands = new Group();
   private readonly outlet: Vector3;
   private readonly button: Vector3;
+  private readonly forward: Vector3;
+  private readonly lever: Mesh;
+  private readonly leverRest: Vector3;
+  private readonly leverShape: number;
+  private robotValve?: {
+    worker: string;
+    rig: Object3D;
+    pads: ValvePad[];
+    active?: ValvePad;
+    stop?: () => void;
+  };
+  private robotApproach = 0;
+  private readonly robotOffset = new Vector3();
+  private dryContactS = 0;
+  private alignmentTries = 0;
+  private alignment?: { retreat: Vector3; shift: Vector3; correction: Vector3; clear: boolean };
   private readonly stream: Mesh;
   private readonly first: Inventory & { w?: Operator } = { received: emptyMass(), spilled: emptyMass() };
   private readonly firstCharge = waterCharge(recipe.firstWaterKg);
@@ -323,6 +400,7 @@ export class SoupStockAdditions {
     const fwd = new Vector3(Math.cos(dock.yaw), 0, -Math.sin(dock.yaw)),
       along = new Vector3(Math.sin(dock.yaw), 0, Math.cos(dock.yaw)),
       mouth = this.pot.mouth;
+    this.forward = fwd;
     const mounted = mouth.clone().addScaledVector(fwd, 0.46).addScaledVector(along, -0.065);
     mounted.y = this.pot.fixtureFloor + 0.97;
     this.outlet = mouth.clone().addScaledVector(fwd, 0.020).addScaledVector(along, -0.065);
@@ -333,20 +411,25 @@ export class SoupStockAdditions {
     rod(this.tap, "pot filler aerator", bend, this.outlet, 0.010);
     this.button = mouth.clone().addScaledVector(fwd, -0.19).addScaledVector(along, 0.70);
     this.button.y = this.pot.fixtureFloor + 0.50;
-    const mount = this.button.clone().addScaledVector(fwd, 0.040);
-    rod(this.tap, "hold-to-fill water lever", this.button, mount, 0.014, black);
+    const mount = this.button.clone().addScaledVector(fwd, leverLength);
+    this.leverShape = visibleSolids(this.tap).length;
+    this.lever = rod(this.tap, "hold-to-fill water lever", this.button, mount, leverRadius, black);
+    this.leverRest = this.lever.position.clone();
     const bracket = this.button.clone().addScaledVector(fwd, 0.10);
     bracket.y -= 0.16;
     rod(this.tap, "water valve bracket", mount, bracket, 0.009);
     const foot = bracket.clone();
     foot.y = this.pot.fixtureFloor - 0.006;
     rod(this.tap, "range-mounted water valve support", bracket, foot, 0.009);
+    // Retain the undeformed spring envelope for CCD. Only the pressing pad
+    // can shorten this plunger along its guide, up to the mechanical stop.
+    this.tap.userData.contactShapes = visibleSolids(this.tap);
     this.tap.name = tapId;
     this.root.add(this.tap);
     this.stands.name = "stockpot can tipping rests";
     this.root.add(this.stands);
     this.stream = new Mesh(
-      new CylinderGeometry(0.0045, 0.004, 1, 9),
+      new CylinderGeometry(nozzleRadiusM, 0.004, 1, 9),
       new MeshStandardMaterial({ color: 0x9bc8d6, transparent: true, opacity: 0.60, depthWrite: false }),
     );
     this.stream.name = "metered potable water";
@@ -487,6 +570,7 @@ export class SoupStockAdditions {
   }
   connectBearings(world: SpatialContactWorld | null) {
     if (world === this.bearingWorld) return;
+    this.clearRobotValve();
     for (const release of this.bearingRules) release();
     this.bearingRules = [];
     this.bearingWorld = world ?? undefined;
@@ -503,6 +587,117 @@ export class SoupStockAdditions {
         );
       }
     }
+  }
+  private clearRobotValve() {
+    this.robotValve?.stop?.();
+    this.robotValve = undefined;
+  }
+  private resetRobotApproach() {
+    this.clearRobotValve();
+    this.robotApproach = this.alignmentTries = this.dryContactS = 0;
+    this.robotOffset.set(0, 0, 0);
+    this.alignment = undefined;
+  }
+  prepareRobotValve(a: MealAssignment | undefined, cad: KitchenCadFleet) {
+    const vis = a && cad.visuals.get(a.worker);
+    const world = this.bearingWorld;
+    if (
+      !a || a.id !== "soup-water" || !vis || vis.archetypeId !== "g1" ||
+      vis.workGrip?.kind !== "palm-support" ||
+      !world || this.explicitEmpty ||
+      this.first.w?.phase === "done"
+    ) {
+      this.clearRobotValve();
+      return;
+    }
+    if (this.robotValve?.worker !== a.worker || this.robotValve.rig !== vis.modelRoot) {
+      this.clearRobotValve();
+      const pads = vis.posed.flatMap(({ link, node }) => {
+        if (link.name !== "left.hand" && link.name !== "right.hand") return [];
+        const shape = bodyLinkShapeIndices(link, (part) => part.m === "rubber");
+        const part = link.parts.find((p) => p.m === "rubber");
+        if (!part || !shape.length) return [];
+        const q = part.r ? new Quaternion().setFromEuler(new Euler(...part.r)) : new Quaternion();
+        return [{
+          selector: { agent: a.worker, link: link.name, shape },
+          node,
+          geometry: solid(part.s, part.d),
+          mounting: new Matrix4().compose(new Vector3(...part.p), q, unit),
+        }];
+      });
+      this.robotValve = { worker: a.worker, rig: vis.modelRoot, pads };
+    }
+    // The guide allows compressive travel from the exposed face only. First
+    // stop the active hand at the ordinary CCD skin; a flank or rear approach
+    // keeps its hard contact, as do the wrist, the inactive hand and the bracket.
+    const hand = cad.saveWorkGrip(a.worker)?.hand === 1 ? "left.hand" : "right.hand";
+    const valve = this.robotValve, pad = valve.pads.find((p) => p.selector.link === hand);
+    const near = pad && world.gapsBetween(pad.selector, this.leverSelector(), 0.003).some((c) => {
+      const frontNormal = -(c.normal[0] * this.forward.x - c.normal[1] * this.forward.z);
+      const axial = localPoint(c.point).sub(this.button).dot(this.forward);
+      return frontNormal > 0.25 && axial < (pad === valve.active ? valveStrokeM + 0.003 : 0.003);
+    });
+    const active = near ? pad : undefined;
+    if (active !== valve.active) {
+      valve.stop?.();
+      valve.active = active;
+      valve.stop = active
+        ? world.allowCompliantContact(active.selector, this.leverSelector(), valveStrokeM)
+        : undefined;
+    }
+  }
+  private leverSelector(): PairSelector {
+    return { fixture: "vessel:" + tapId, node: "body", shape: [this.leverShape] };
+  }
+  robotValvePlan(b: KitchenMealService, a: MealAssignment, cad: KitchenCadFleet) {
+    if (a.id !== "soup-water" || cad.workToolKind(a.worker) !== "palm-support") return null;
+    const plan = this.plan(b, a, "g1"), vis = cad.visuals.get(a.worker), active = this.first.w;
+    const shoulder = vis?.posed.find((posed) => posed.link.name === "right.shoulder.pitch");
+    if (!plan || !vis || !shoulder || !active) return null;
+    const final = plan.stancePoint.clone().addScaledVector(this.forward, -0.375);
+    const stage = this.robotApproach, stand = final.clone();
+    if (stage < 2) stand.addScaledVector(this.forward, -0.30);
+    const target = plan.target;
+    if (stage === 0) {
+      // Raise the rubber hand on the aisle side of the griddle before aiming
+      // it over the fascia. The right shoulder comes from the live OEM rig.
+      shoulder.node.getWorldPosition(target).addScaledVector(this.forward, 0.11).y += 0.03;
+    } else if (stage === 1) {
+      target.addScaledVector(this.forward, -0.52).y -= 0.08;
+    } else if (stage < 4) {
+      // As the feet close the final 300 mm, keep a level working hand ahead
+      // of the torso. Its command follows actual chassis travel on each tick.
+      const fromChassis = final.clone().sub(vis.container.getWorldPosition(new Vector3()));
+      const remaining = Math.min(0.30, Math.max(0, fromChassis.dot(this.forward)));
+      target.addScaledVector(this.forward, -(stage === 2 ? 0.14 : 0.065) - remaining);
+    } else {
+      // The leading fingertips of the fixed rubber palm project forward of
+      // its control vertex. The independent face sensor measures their contact.
+      target.addScaledVector(this.forward, -0.025);
+    }
+    if (stage >= 3 && this.first.w?.phase !== "unpress") target.add(this.robotOffset);
+    if (this.alignment) target.copy(this.alignment.clear ? this.alignment.shift : this.alignment.retreat);
+    const goal = target.clone(), palm = new Vector3();
+    if (stage >= 3 && cad.readToolFrame(a.worker, palm, new Quaternion())) {
+      // The service only needs a partial valve opening. Hold a measured
+      // depression while metering, and approach the hard stop slowly enough
+      // for joint-space interpolation to follow the accepted Cartesian sweep.
+      const holding = active.phase === "press" && this.firstCharge.travelM >= 0.0015;
+      if (holding) target.copy(palm);
+      else {
+        const step = active.phase === "press" ? 0.0012 : 0.003;
+        target.sub(palm).clampLength(0, step).add(palm);
+      }
+    }
+    return {
+      key: plan.key + "/g1/" + stage + (this.alignment ? this.alignment.clear ? "/align" : "/retract" : ""),
+      target,
+      goal,
+      stand: [stand.x, -stand.z] as [number, number],
+      yaw: this.dock.yaw + Math.PI / 2,
+      engageDistanceM: stage < 2 ? 0.05 : 0.36,
+      toolId: tapId,
+    };
   }
   detached(id: Cargo) {
     return this.vessels[id].can.parent !== this.vessels[id].tray;
@@ -570,7 +765,7 @@ export class SoupStockAdditions {
     return this.pot.mouth.clone().addScaledVector(fwd, shorterBeanReach ? -0.271 : -0.23)
       .addScaledVector(side, id === "beans" ? (shorterBeanReach ? -0.687 : -0.675) : 0.39);
   }
-  plan(b: KitchenMealService, a: MealAssignment, preset?: StaffFrame["preset"]) {
+  plan(b: KitchenMealService, a: MealAssignment, preset?: StaffFrame["preset"] | "g1") {
     if (this.explicitEmpty) return null;
     if (a.id === "soup-water") {
       const w = this.first.w ??= operator(a.worker, "valve");
@@ -579,12 +774,18 @@ export class SoupStockAdditions {
       return {
         key: key + "/first",
         target: point,
-        stancePoint: this.stance("base"),
+        stancePoint: preset === "g1"
+          ? this.button.clone().addScaledVector(
+            new Vector3(Math.sin(this.dock.yaw), 0, Math.cos(this.dock.yaw)),
+            -0.09,
+          )
+          : this.stance("base"),
         gesture: "touch" as const,
         held: false,
         toolId: tapId,
       };
     }
+    if (preset === "g1") return null;
     const id = jobOf(a);
     if (!id || b.lots[id].holder || b.lots[id].at !== "soup") return null;
     const v = this.vessels[id];
@@ -716,6 +917,8 @@ export class SoupStockAdditions {
   private fill(v: Inventory, meter: WaterCharge, pressed: number, dt: number, bulkSurfaceY: number) {
     const kg = Math.min(Math.max(0, meter.limit - meter.drawn), tapKgPerSecond * pressed * dt);
     meter.travelM = pressed * valveStrokeM;
+    meter.peakTravelM = Math.max(meter.peakTravelM, meter.travelM);
+    this.poseLever(meter.travelM);
     meter.flowKgS = kg / dt;
     meter.peakFlowKgS = Math.max(meter.peakFlowKgS, meter.flowKgS);
     if (kg > 0) {
@@ -724,17 +927,153 @@ export class SoupStockAdditions {
       // stream over the physical drop from the 9 mm aerator to the stockpot.
       meter.parcels.push({
         p: this.outlet.clone(),
-        v: new Vector3(0, -tapKgPerSecond * pressed / (1000 * Math.PI * 0.0045 ** 2), 0),
+        v: new Vector3(0, -jetSpeed(tapKgPerSecond * pressed), 0),
         kg,
       });
     }
-    this.flight(v, "waterKg", meter.parcels, dt, 0.0045, bulkSurfaceY);
+    this.flight(v, "waterKg", meter.parcels, dt, nozzleRadiusM, bulkSurfaceY);
     this.stream.visible = meter.parcels.length > 0;
     if (this.stream.visible) {
       const tip = meter.parcels[meter.parcels.length - 1]!.p, last = meter.parcels[0]!.p;
       this.stream.position.copy(tip).lerp(last, 0.5);
       this.stream.scale.y = Math.max(0.002, tip.y - last.y);
     }
+  }
+  private poseLever(travelM: number) {
+    this.lever.position.copy(this.leverRest).addScaledVector(this.forward, travelM / 2);
+    this.lever.scale.y = 1 - travelM / leverLength;
+  }
+  private padTravel(pad: ValvePad) {
+    this.tap.updateWorldMatrix(true, false);
+    pad.node.updateWorldMatrix(true, false);
+    const transform = new Matrix4().compose(this.leverRest, this.lever.quaternion, unit)
+      .premultiply(this.tap.matrixWorld).invert().multiply(pad.node.matrixWorld).multiply(pad.mounting);
+    return rubberTravel(pad.geometry, transform);
+  }
+  private alignRubber(pad: ValvePad, palm: Vector3, normal: Vector3) {
+    // A box corner can reach the stem while every real fingertip misses the
+    // face. Use the actual OEM vertices to centre reachable rubber, clearing
+    // the lever axially before shifting the wrist across its face.
+    const positions = pad.geometry.getAttribute("position"),
+      tangent = new Vector3(),
+      correction = new Vector3();
+    const world = new Matrix4().multiplyMatrices(pad.node.matrixWorld, pad.mounting);
+    let best = Infinity;
+    for (let i = 0; i < positions.count; i++) {
+      tangent.fromBufferAttribute(positions, i).applyMatrix4(world).sub(this.button);
+      const depth = tangent.dot(this.forward);
+      if (depth <= 0) continue;
+      tangent.addScaledVector(this.forward, -depth);
+      const radius = tangent.length(), score = radius + 2 * Math.max(0, 0.004 - depth);
+      if (radius > 0.050 || score >= best) continue;
+      best = score;
+      correction.copy(tangent).negate();
+    }
+    if (!Number.isFinite(best) || correction.lengthSq() < 0.003 ** 2) return;
+    correction.clampLength(0, 0.030);
+    const retreat = palm.clone().addScaledVector(normal, 0.050);
+    this.alignment = { retreat, shift: retreat.clone().add(correction), correction, clear: false };
+    this.alignmentTries++;
+  }
+  private bulkSurface(b: KitchenMealService) {
+    const area = 20 * this.pot.apothem ** 2 * Math.tan(Math.PI / 20);
+    return Math.min(this.pot.mouth.y, this.pot.fixtureFloor + 0.012 + b.soup.contentsKg / (1000 * area));
+  }
+  private meterValve(
+    v: Vessel | undefined,
+    active: Operator,
+    pressed: number,
+    arrived: boolean,
+    working: boolean,
+    dt: number,
+    bulkSurfaceY: number,
+  ) {
+    const meter = v ? this.brothCharge : this.firstCharge, inventory = v ?? this.first;
+    this.fill(inventory, meter, working && active.phase !== "valve" ? pressed : 0, dt, bulkSurfaceY);
+    if (working) {
+      if (active.phase === "valve" && arrived) active.phase = "press";
+      else if (active.phase === "press" && inventory.received.waterKg >= meter.limit - 1e-8) {
+        active.phase = "unpress";
+      } else if (active.phase === "unpress" && arrived && meter.parcels.length === 0) {
+        active.phase = v ? "pickup" : "done";
+      }
+    }
+    return this.receipt(v);
+  }
+  /** Read the resolved G1 rubber pad and the accepted CAD tool frame. Calling this
+   * twice at the same kitchen time cannot draw or credit a second dose. */
+  observeRobotWater(b: KitchenMealService, a: MealAssignment, cad: KitchenCadFleet, dt: number) {
+    const active = this.first.w, contact = this.robotValve, world = this.bearingWorld;
+    if (
+      a.id !== "soup-water" || !active || a.worker !== active.worker || !Number.isFinite(dt) ||
+      dt < 0 || dt > 0.25
+    ) return null;
+    if (this.explicitEmpty || dt === 0 || b.elapsedS <= active.worldTime || active.phase === "done") {
+      return this.receipt();
+    }
+    active.worldTime = b.elapsedS;
+    const palm = new Vector3(),
+      working = contact?.worker === a.worker && !!world &&
+        cad.workToolKind(a.worker) === "palm-support" && cad.readToolFrame(a.worker, palm, new Quaternion());
+    const plan = working && this.robotValvePlan(b, a, cad);
+    const container = cad.visuals.get(a.worker)?.container;
+    if (plan && this.alignment && palm.distanceTo(plan.goal) <= 0.010) {
+      if (!this.alignment.clear) this.alignment.clear = true;
+      else {
+        this.robotOffset.add(this.alignment.correction);
+        this.alignment = undefined;
+      }
+    }
+    if (plan && container && this.robotApproach < 4) {
+      const base = container.getWorldPosition(new Vector3());
+      const distance = Math.hypot(base.x - plan.stand[0], -base.z - plan.stand[1]);
+      const atStand = distance <= (this.robotApproach >= 2 ? 0.009 : 0.05);
+      const reached = palm.distanceTo(plan.goal) < (this.robotApproach === 0 ? 0.040 : 0.021);
+      if (reached && atStand) this.robotApproach++;
+    }
+    let depth = 0, onFace = false, envelopeM = 0;
+    const away = new Vector3();
+    if (working) {
+      const pad = contact.active;
+      if (pad) {
+        for (const c of world.gapsBetween(pad.selector, this.leverSelector(), 0.0015)) {
+          const normal = -(c.normal[0] * this.forward.x - c.normal[1] * this.forward.z);
+          // Oblique fingers contact the circular edge of the broad-phase
+          // hand envelope. The actual triangle/face intersection below
+          // determines the axial displacement of the guided plunger.
+          if (normal <= 0 || c.gap_m < -valveStrokeM - 0.0005) continue;
+          onFace = true;
+          if (-c.gap_m > envelopeM) {
+            envelopeM = -c.gap_m;
+            away.set(c.normal[0], c.normal[2], -c.normal[1]);
+          }
+          depth = Math.max(depth, -c.gap_m / normal);
+        }
+        if (onFace) {
+          const travel = this.padTravel(pad);
+          onFace = travel > 0;
+          depth = travel <= valveStrokeM + 0.0005 ? Math.min(depth, travel) : 0;
+        }
+        const dryStop = this.robotApproach >= 3 && !this.alignment && this.alignmentTries < 3 &&
+          this.firstCharge.drawn === 0 && envelopeM > 0.012 && depth === 0;
+        this.dryContactS = dryStop ? this.dryContactS + dt : 0;
+        if (this.dryContactS >= 0.30) {
+          this.alignRubber(pad, palm, away);
+          this.dryContactS = 0;
+        }
+      }
+    }
+    const arrived = working && (active.phase === "valve" && onFace ||
+      this.valveTarget(active.phase).point.distanceTo(palm) < 0.020);
+    return this.meterValve(
+      undefined,
+      active,
+      Math.min(1, depth / valveStrokeM),
+      Boolean(arrived),
+      Boolean(working),
+      dt,
+      this.bulkSurface(b),
+    );
   }
   private pour(v: Vessel, dt: number, accepted: boolean, bulkSurfaceY: number) {
     const q = v.can.getWorldQuaternion(new Quaternion());
@@ -820,32 +1159,18 @@ export class SoupStockAdditions {
     }
     active.last = f.time_s;
     active.worldTime = b.elapsedS;
-    const area = 20 * this.pot.apothem ** 2 * Math.tan(Math.PI / 20);
-    const bulkSurfaceY = Math.min(
-      this.pot.mouth.y,
-      this.pot.fixtureFloor + 0.012 + b.soup.contentsKg / (1000 * area),
-    );
+    const bulkSurfaceY = this.bulkSurface(b);
     const palm = localPoint(f.sockets.pinch_grip_R);
     if (waterStep(active.phase)) {
-      const meter = first ? this.firstCharge : this.brothCharge, inventory = v ?? this.first;
       const arrived = this.valveTarget(active.phase).point.distanceTo(palm) < 0.020;
       const forward = new Vector3(Math.cos(this.dock.yaw), 0, -Math.sin(this.dock.yaw));
       const delta = palm.clone().sub(this.button),
         depth = delta.dot(forward),
         side = delta.addScaledVector(forward, -depth).length();
-      const pressure = f.phase === "working" && active.phase === "press" && side < 0.014 && depth <= 0.024
+      const pressure = f.phase === "working" && active.phase !== "valve" && side < 0.014 && depth <= 0.024
         ? Math.max(0, Math.min(1, depth / valveStrokeM))
         : 0;
-      this.fill(inventory, meter, pressure, dt, bulkSurfaceY);
-      if (f.phase === "working") {
-        if (active.phase === "valve" && arrived) active.phase = "press";
-        else if (active.phase === "press" && inventory.received.waterKg >= meter.limit - 1e-8) {
-          active.phase = "unpress";
-        } else if (active.phase === "unpress" && arrived && meter.parcels.length === 0) {
-          active.phase = first ? "done" : "pickup";
-        }
-      }
-      return this.receipt(v);
+      return this.meterValve(v, active, pressure, arrived, f.phase === "working", dt, bulkSurfaceY);
     }
     if (!v?.w) return this.receipt(v);
     const w = v.w, grip = v.can.localToWorld(v.grip.clone()), at = this.target(v).point;
@@ -1003,8 +1328,11 @@ export class SoupStockAdditions {
       remainingDose,
       airborne,
       valveTravelM: meter?.travelM ?? 0,
+      peakValveTravelM: meter?.peakTravelM ?? 0,
       flowKgS: meter?.flowKgS ?? 0,
       peakFlowKgS: meter?.peakFlowKgS ?? 0,
+      jetDynamicPressurePa: jetPressure(meter?.flowKgS ?? 0),
+      peakJetDynamicPressurePa: jetPressure(meter?.peakFlowKgS ?? 0),
       peakGrossWeightN: w?.peakWeightN ?? 0,
       peakGravityMomentNm: w?.peakMomentNm ?? 0,
       bearingContacts: w?.bearingContacts ?? 0,
@@ -1025,6 +1353,8 @@ export class SoupStockAdditions {
   stockEmpty() {
     if (this.explicitEmpty) return;
     this.explicitEmpty = true;
+    this.resetRobotApproach();
+    this.poseLever(0);
     this.stream.visible = false;
     for (const meter of [this.firstCharge, this.brothCharge]) {
       meter.travelM = 0;
@@ -1033,12 +1363,15 @@ export class SoupStockAdditions {
     for (const v of Object.values(this.vessels)) for (const c of v.cups) c.food.count = c.travel.count = 0;
   }
   reset() {
+    this.resetRobotApproach();
+    this.poseLever(0);
     this.first.w = undefined;
     this.first.received = emptyMass();
     this.first.spilled = emptyMass();
     for (const meter of [this.firstCharge, this.brothCharge]) {
       meter.drawn = 0;
       meter.travelM = 0;
+      meter.peakTravelM = 0;
       meter.flowKgS = 0;
       meter.peakFlowKgS = 0;
       meter.parcels.length = 0;

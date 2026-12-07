@@ -2119,10 +2119,11 @@ export class MealWorkcell {
       const hand = f.sockets.pinch_grip_R;
       this.at.set(hand[0], hand[2], -hand[1]);
       const via = this.intermediate.get(f.staff_id), stage = this.handStages.get(f.staff_id);
+      // The bean tray clears the neighboring hotel's rolled lip by 17.5 mm at its nominal seat.
       // The caddy has 16 mm of pocket clearance. Before lowering the full soup hotel,
       // both wrists must reach the hover together to keep stock below the low flange.
       const tolerance = a.phase === "deliver" &&
-          (a.station === "combi" || a.station === "warmer" || a.id === "broccoli-pass" || a.id === "soup-pass")
+          (a.station === "combi" || a.station === "warmer" || a.id === "broccoli-pass" || a.id === "soup-pass" || a.id === "beans")
         ? 0.008 : 0.065;
       if (via && stage && this.at.distanceTo(via) < tolerance) {
         const left = f.sockets.grip_L;

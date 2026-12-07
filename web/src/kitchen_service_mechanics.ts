@@ -109,6 +109,11 @@ const produce = props.cargo.get("produce")!;
 const produceOrigin = produce.getWorldPosition(new Vector3()), trayPosition = new Vector3(), trayRotation = new Quaternion();
 const produceTrip = { carrier: "", opposedAtPickup: false, heldTicks: 0, maxTiltRad: 0, travelM: 0 };
 const checkTrayRelease = values.opening === "storage" && (values.job === "load-veg" || values.complete);
+const checkBeans = values.opening === "storage" && (values.job === "beans" || values.complete);
+const beanTray = props.cargo.get("beans")!, beanStart = beanTray.getWorldPosition(new Vector3());
+const beanTrip = { worker: "", heldTicks: 0, pickupGapM: Infinity, travelM: 0, neighborContacts: 0,
+  support: undefined as {node: string | undefined; normalZ: number; gapM: number} | undefined };
+const beanRange = "fx_" + stations.soup.fixture.replaceAll("-", "_");
 const controls = (["board-setup", "water"] as const)
   .filter(job => values.opening === "storage" && (values.job === job || values.complete))
   .map(job => ({job, prop:fixedControlFor(job)!, worker:"", workTicks:0, clearTicks:0, workS:0, deepestM:0, waterKg:0, released:false}));
@@ -176,6 +181,27 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
   }
   packet = controller.step(dt, input);
   cell.afterStep(packet);
+  if (checkBeans && !beanTrip.support) {
+    for (const actor of contacts.last?.agents.values() ?? []) {
+      const tray = actor.carried.beans;
+      if (!tray) continue;
+      beanTrip.worker = actor.id;
+      if (beanTrip.heldTicks === 0) {
+        const from = contacts.cargoMotion("beans")!.from.p;
+        beanTrip.pickupGapM = beanStart.distanceTo(carriedPosition.set(from[0], from[2], -from[1]));
+      }
+      const [x,y,z] = tray.p;
+      const distance = beanStart.distanceTo(carriedPosition.set(x,z,-y));
+      beanTrip.heldTicks++;
+      beanTrip.travelM = Math.max(beanTrip.travelM, distance);
+      beanTrip.neighborContacts += actor.contacts.filter(c =>
+        c.a.agent === "beans" && c.b.fixture === "vessel:pasta-pan").length;
+    }
+    if (beanTrip.heldTicks && !batch.lots.beans.holder && batch.lots.beans.at === "soup") {
+      const rest = contacts.world.restingSupport("beans", null, beanRange, .002, .88);
+      if (rest) beanTrip.support = {node: rest.b.node, normalZ: rest.normal[2], gapM: rest.gap_m};
+    }
+  }
   for (const trip of trips) {
     if (trip.support) continue;
     for (const actor of contacts.last?.agents.values() ?? []) {
@@ -327,6 +353,7 @@ console.log(
     elapsed: final.elapsedS,
     heatOnly: final.heatOnlyS,
     steamPanTrip: checkSteamPan ? panTrip : undefined,
+    beanTrayTrip: checkBeans ? beanTrip : undefined,
     produceTrip: checkProduce ? { ...produceTrip, grasp: final.graspContacts.find(
       a => a.worker === produceTrip.carrier && a.prop === "produce") } : undefined,
     jobs: final.completed,
@@ -399,6 +426,17 @@ if (checkProduce) {
   assert(produceTrip.opposedAtPickup && produceTrip.heldTicks > 30 && produceTrip.travelM > 10, "Both pads must engage the bar before the tray crosses the kitchen");
   assert(produceTrip.maxTiltRad < Math.PI / 36, "Raw vegetables must travel within five degrees of level");
   assert(final.history.some(h => h.id === "produce" && h.worker === produceTrip.carrier), "The grasping robot must deliver the tray");
+}
+if (checkBeans) {
+  const {min_m: lo, max_m: hi} = controller.map.static_aabbs.find(b => b.id === stations.soup.fixture)!;
+  const toRange = Math.hypot(Math.max(lo[0] - beanStart.x, 0, beanStart.x - hi[0]),
+    Math.max(lo[1] + beanStart.z, 0, -beanStart.z - hi[1]));
+  assert(beanTrip.pickupGapM < .001 && beanTrip.heldTicks > 30 && beanTrip.travelM >= toRange,
+    "The original bean carrier must travel from dry storage in a worker's grasp");
+  assert(final.history.some(h => h.id === "beans" && h.worker === beanTrip.worker));
+  assert.equal(beanTrip.neighborContacts, 0, "Lowering the tray must clear the neighboring pasta hotel's rolled rim");
+  assert(beanTrip.support && beanTrip.support.normalZ > .88 && Math.abs(beanTrip.support.gapM) <= .002,
+    "The original bean tray must rest on its assigned soup range");
 }
 if (checkSteamPan) {
   assert(panTrip.collectedFromOpenFreezer && panTrip.travelM > 8.5, "The measured pan must leave the open freezer in its carrier's grasp");

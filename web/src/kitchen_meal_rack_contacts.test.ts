@@ -260,6 +260,25 @@ test("all pantry trays give cooks 72 mm more wrist clearance and preserve the do
   }
 });
 
+test("the bean tray's descent past the neighboring rolled hotel requires a precise lateral approach", async () => {
+  const { batch } = atJob("beans"), props = await newProps();
+  batch.lots.beans.at = "soup";
+  batch.lots.beans.holder = null;
+  props.update(batch);
+  const tray = props.cargo.get("beans")!, hotel = props.cargo.get("pasta-pan")!;
+  const beanSteel = visibleSolids(tray), hotelSteel = visibleSolids(hotel);
+  const trayPose = kitchenLocalPoseFromThreeMatrix(tray.matrixWorld);
+  const hotelPose = kitchenLocalPoseFromThreeMatrix(hotel.matrixWorld);
+  const lipHeight = new Box3().setFromObject(hotel).max.y;
+  // Sample where the moving tray base passes through the height of the four-millimetre lip.
+  const sideGap = (towardHotelM: number) => clearance(beanSteel, {
+    p: [trayPose.p[0], trayPose.p[1] + towardHotelM, lipHeight - .002], q: trayPose.q,
+  }, hotelSteel, hotelPose);
+  expect(sideGap(0)).toBeGreaterThan(.017);
+  expect(sideGap(.008)).toBeGreaterThan(.009);
+  expect(sideGap(.065)).toBeLessThan(-.001);
+});
+
 test("the pass supports every broccoli bowl and the ladle stand outside the original prep board, knife and serving pans", async () => {
   const props = await newProps(),
     batch = new KitchenMealService(stations, lab, "human", "soup-and-broccoli", "pass");

@@ -20,6 +20,14 @@ export const lemonBroccoliRecipe = {
   wholeLemons: 2, wholeLemonKg: 0.220, cookedBroccoliKg: 25 * 0.092,
 } as const;
 
+/** Hatco's flush-top GRSBF-42-I fitted in the 48-inch service table. The three pans share one element. */
+export const servingShelf = {
+  model: "Hatco GRSBF-42-I", widthM:1.105, depthM:0.533, heightM:0.057, ratedW:885, voltage:120,
+  source:"https://www.hatcocorp.com/cms/SPECSHEETS/000000025276887-00003-20170901.PDF#page=4",
+  // Scenario settings. The manufacturer specifies electrical input, not food-side coupling or this thermostat setting.
+  transferEfficiency:0.85, setpointC:65,
+} as const;
+
 export const lemonBroccoliDocks = {
   freezer: { fixture: "walkin-freezer-10x14", interaction: "handle_pull" },
   combi: { fixture: "combi-rollin-1", interaction: "pan_seat_mid_rail" },
@@ -65,11 +73,13 @@ export class LemonBroccoliSide {
   readonly completed = new Set<BroccoliJob>();
   private readonly picked = new Set<BroccoliJob>();
   readonly dishes: BroccoliDish[] = [];
+  private servedPortions = 0;
   steamSeconds = 0;
   tenderSeconds = 0;
   hotHoldSeconds = 0;
   hotHoldBreached = false;
   steamHeatJ = 0;
+  passHeatJ = 0;
   ambientHeatJ = 0;
   drainedKg = 0;
   rindKg = 0;
@@ -118,7 +128,8 @@ export class LemonBroccoliSide {
     if (this.completed.has(id) || !job.after.every(k => this.completed.has(k))) return false;
     if (id === "broccoli-finish") return this.stage === "steaming" && this.steamSeconds >= lemonBroccoliRecipe.steamMinS && this.tenderSeconds >= textureDwellS;
     if (id === "broccoli-pass") return this.picked.has(id) || (!this.hotHoldBreached && this.temperatureC >= lemonBroccoliRecipe.hotHoldC);
-    if (id === "broccoli-serve") return this.stage === "pass" && !this.hotHoldBreached && this.temperatureC >= lemonBroccoliRecipe.hotHoldC;
+    if (id === "broccoli-serve") return this.stage === "pass" && (this.servedPortions===lemonBroccoliRecipe.portions ||
+      !this.hotHoldBreached && this.temperatureC >= lemonBroccoliRecipe.hotHoldC);
     return true;
   }
 
@@ -130,6 +141,16 @@ export class LemonBroccoliSide {
     if (id === "broccoli-stock") this.stage = "loading";
     if (id === "broccoli-hold") this.stage = "to-warmer";
     if (id === "broccoli-pass") this.stage = "to-pass";
+    return true;
+  }
+
+  /** Deposit one of the 25 half-cup portions into its actual family dish. A repeated pour cannot debit the pan twice. */
+  servePortion(ordinal:number) {
+    if(ordinal!==this.servedPortions || ordinal>=lemonBroccoliRecipe.portions || !this.ready("broccoli-serve"))return false;
+    const index=Math.floor(ordinal/5),kg=this.panKg/(lemonBroccoliRecipe.portions-ordinal);
+    const dish=this.dishes[index]??(this.dishes[index]={portions:0,cups:0,kg:0});
+    dish.portions++;dish.cups+=lemonBroccoliRecipe.cupsPerPortion;dish.kg+=kg;this.panKg-=kg;
+    this.servedPortions++;
     return true;
   }
 
@@ -150,11 +171,7 @@ export class LemonBroccoliSide {
     if (id === "broccoli-hold") this.stage = "holding";
     if (id === "broccoli-pass") this.stage = "pass";
     if (id === "broccoli-serve") {
-      for (let bowls = 5; bowls > 0; bowls--) {
-        const kg = this.panKg/bowls;
-        this.dishes.push({portions:5, cups:5*lemonBroccoliRecipe.cupsPerPortion, kg});
-        this.panKg -= kg;
-      }
+      while(this.servedPortions<lemonBroccoliRecipe.portions)if(!this.servePortion(this.servedPortions))return false;
       this.stage = "served";
     }
     this.completed.add(id);
@@ -162,8 +179,10 @@ export class LemonBroccoliSide {
   }
 
   /** Steamer temperature comes from the real pressure-dependent FrankenSim lab measurement. */
-  advance(dt: number, equipment: {steamOn?: boolean; holdingOn?: boolean} = {}) {
+  advance(dt: number, equipment: {steamOn?: boolean; holdingOn?: boolean; passHeatW?: number} = {}) {
     if (!Number.isFinite(dt) || dt < 0 || dt > 60) throw new RangeError("Side clock requires 0–60 finite seconds");
+    const passW=equipment.passHeatW??0;
+    if(!Number.isFinite(passW)||passW<0)throw new RangeError("Serving-shelf power must be finite and nonnegative");
     if (dt === 0 || this.stage === "freezer" || this.finished) return;
     // Integrate the fusion transition and continuous probe dwell at subsecond resolution.
     for (let remaining = dt; remaining > 0;) {
@@ -192,9 +211,15 @@ export class LemonBroccoliSide {
         }
       } else {
         const held = this.stage === "holding" && equipment.holdingOn !== false;
-        // Covered pan at a 65 °C holding setpoint, or exchanging sensible heat with room air in transit.
-        const targetC = held ? 65 : ambientC;
-        this.dressedC += (targetC - before) * -Math.expm1(-(held ? 18 : 5) * seconds/this.dressedCapacity);
+        const fullKg=lemonBroccoliRecipe.cookedBroccoliKg+juiceKg+margarineKg;
+        const capacity=0.82*500+this.dressedCapacity*this.panKg/fullKg; // Stainless hotel pan and remaining food.
+        const lossUK=5,limitW=Math.min(passW,servingShelf.ratedW*servingShelf.transferEfficiency);
+        const heatW=this.stage==="pass"&&this.panKg>0 ? Math.min(limitW,Math.max(0,
+          lossUK*(before-ambientC)+18*(servingShelf.setpointC-before))) : 0;
+        this.passHeatJ+=heatW*seconds;
+        // Constant capped input and Newton cooling across each substep. A carried pan only exchanges heat with the room.
+        const targetC=held?65:ambientC+heatW/lossUK;
+        this.dressedC+=(targetC-before)*-Math.expm1(-(held?18:lossUK)*seconds/capacity);
         if (this.dressedC < lemonBroccoliRecipe.hotHoldC) this.hotHoldBreached = true;
         if (this.stage === "holding" && this.dressedC >= lemonBroccoliRecipe.hotHoldC) this.hotHoldSeconds += seconds;
       }

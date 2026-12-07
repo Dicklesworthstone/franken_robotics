@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { Box3, Color, CylinderGeometry, Group, InstancedMesh, Matrix4, Mesh, Raycaster, Vector3 } from "three";
-import { broccoliCargoMesh, broccoliServingBowl } from "./kitchen/meal_side_props";
+import { broccoliCargoMesh, broccoliServingBowl, setBroccoliBowlPortions } from "./kitchen/meal_side_props";
 import { lemonBroccoliRecipe, type BroccoliCargo } from "./kitchen/meal_side";
 import type { SolidShape } from "./kitchen/spatial_contacts";
 
@@ -111,4 +111,20 @@ test("an entire batch has five bowls' worth of posed florets, sensible draw cost
     const rim=meshAt(g,g===bowl?"ceramic-bowl":"hotel-pan");
     expect(new Box3().setFromObject(instances(g,"crowns")).max.y).toBeGreaterThan(new Box3().setFromObject(rim).max.y);
   }
+});
+
+test("each half cup adds actual florets to the same ceramic bowl and eventually fills its cooked-food hull",()=>{
+  const bowl=broccoliServingBowl(0),ceramic=meshAt(bowl,"ceramic-bowl");
+  const emptyShapes=(bowl.userData.contactShapes as SolidShape[]).length;
+  let last=-1;
+  for(let n=0;n<=5;n++){
+    setBroccoliBowlPortions(bowl,n);
+    const count=(instances(bowl,"lower-crowns").count+instances(bowl,"crowns").count)/4;
+    expect(count).toBeGreaterThan(last);last=count;
+    expect(meshAt(bowl,"ceramic-bowl")).toBe(ceramic);
+    expect(bowl.userData.contactShapes).toHaveLength(emptyShapes+(n>0?1:0));
+  }
+  expect(last).toBe(21);
+  setBroccoliBowlPortions(bowl,0);expect(instances(bowl,"crowns").count).toBe(0);
+  expect(instances(bowl,"lower-crowns").count).toBe(0);
 });

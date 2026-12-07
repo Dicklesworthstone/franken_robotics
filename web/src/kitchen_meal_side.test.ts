@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import * as wasm from "../static/kitchen/thermal/fs_kitchen_engine.js";
 import { measureKitchenLab } from "./kitchen/meal_thermal";
-import { LemonBroccoliSide, lemonBroccoliDocks, lemonBroccoliJobs, lemonBroccoliRecipe as recipe, type BroccoliJob } from "./kitchen/meal_side";
+import { LemonBroccoliSide, lemonBroccoliDocks, lemonBroccoliJobs, lemonBroccoliRecipe as recipe, servingShelf, type BroccoliJob } from "./kitchen/meal_side";
 
 wasm.initSync({module:await Bun.file(new URL("../static/kitchen/thermal/fs_kitchen_engine_bg.wasm",import.meta.url)).arrayBuffer()});
 const seaLevel = measureKitchenLab(wasm);
@@ -103,6 +103,13 @@ test("five family-style dishes retain every portion and close food, discard and 
   expect(side.hotHoldSeconds).toBe(600);
   expect(side.temperatureC).toBeGreaterThan(recipe.hotHoldC);
   transfer(side,"broccoli-pass");
+  expect(side.servePortion(1)).toBe(false);
+  const panBefore=side.panKg;
+  for(let i=0;i<6;i++)expect(side.servePortion(i)).toBe(true);
+  expect(side.servePortion(5)).toBe(false);
+  expect(side.dishes.map(d=>d.portions)).toEqual([5,1]);
+  expect(side.panKg).toBeCloseTo(panBefore*19/25,12);
+  expect(Math.abs(side.massBalance().residualKg)).toBeLessThan(1e-12);
   expect(side.complete("broccoli-serve")).toBe(true);
   expect(side.complete("broccoli-serve")).toBe(false);
   expect(side.dishes).toHaveLength(5);
@@ -132,4 +139,22 @@ test("a cold holding cabinet and extended counter time withhold food from hot se
   expect(delayed.complete("broccoli-pass")).toBe(true);
   expect(delayed.complete("broccoli-serve")).toBe(false);
   expect(delayed.massBalance().panKg).toBeGreaterThan(2.5);
+});
+
+test("the real service shelf's one-third power share holds the remaining half cups while an unpowered pan cools",()=>{
+  const share=servingShelf.ratedW*servingShelf.transferEfficiency/3;
+  const pans=[load(),load()];
+  for(const side of pans){
+    steam(side);side.complete("broccoli-finish");transfer(side,"broccoli-hold");
+    // An offered station circuit cannot supply a carried pan.
+    expect(side.pickup("broccoli-pass")).toBe(true);side.advance(8,{passHeatW:share});
+    expect(side.passHeatJ).toBe(0);expect(side.complete("broccoli-pass")).toBe(true);
+    for(let i=0;i<19;i++)expect(side.servePortion(i)).toBe(true);
+  }
+  const [warm,cold]=pans as [LemonBroccoliSide,LemonBroccoliSide];
+  for(let t=0;t<1500;t+=5){warm.advance(5,{passHeatW:share});cold.advance(5);}
+  expect(warm.passHeatJ).toBeGreaterThan(0);expect(warm.passHeatJ).toBeLessThanOrEqual(1500*share);
+  expect(warm.temperatureC).toBeCloseTo(servingShelf.setpointC,1);expect(cold.temperatureC).toBeLessThan(recipe.hotHoldC);
+  expect(warm.servePortion(19)).toBe(true);expect(cold.servePortion(19)).toBe(false);
+  expect(warm.massBalance().residualKg).toBeCloseTo(0,10);
 });

@@ -236,12 +236,42 @@ function addFood(out:Group,bowl:boolean,frozen:boolean) {
   out.userData.contactShapes.push(shape);
 }
 
-export function broccoliServingBowl(): Group {
+/** The bottom and a ring of tapered ceramic wall sectors leave the genuine bowl opening free for a ladle. */
+export function bowlShellContacts(foot:number,rim:number,height:number):SolidShape[] {
+  const shapes:SolidShape[]=[{kind:"cylinder",c:[0,0,0.003],halfHeight:0.003,rBottom:foot,rTop:foot}];
+  const profiles=[[foot,0,rim*0.82,height*0.47],[rim*0.82,height*0.47,rim,height]];
+  for(const [r0,z0,r1,z1] of profiles as [number,number,number,number][])for(let i=0;i<12;i++){
+    const points:Vec3[]=[];
+    for(const angle of [i*Math.PI/6,(i+1)*Math.PI/6])for(const [r,z] of [[r0,z0],[r1,z1]] as [number,number][])
+      for(const thick of [0,0.004])points.push([(r-thick)*Math.cos(angle),(r-thick)*Math.sin(angle),z]);
+    shapes.push({kind:"hull",points});
+  }
+  return shapes;
+}
+
+export function broccoliServingBowl(portions=5): Group {
   const out=new Group();out.name="lemon-broccoli-family-bowl";
   const ceramic=mesh(out,servingBowl,bowlGlaze);
   ceramic.name="ceramic-bowl";
-  out.userData.contactShapes=[convexContact(ceramic)];
+  out.userData.contactShapes=bowlShellContacts(0.043,0.103,0.058);
   addFood(out,true,false);
-  out.userData.portions=5;
+  out.userData.fullFoodContact=(out.userData.contactShapes as SolidShape[]).pop();
+  setBroccoliBowlPortions(out,portions);
   return out;
+}
+
+/** Fill from the lower layer first. All four instanced batches advance by whole branched florets. */
+export function setBroccoliBowlPortions(bowl:Group,portions:number) {
+  if(!Number.isInteger(portions)||portions<0||portions>5)throw new RangeError("Invalid broccoli bowl portion count");
+  if(bowl.userData.portions===portions)return;
+  const count=Math.round(21*portions/5),lower=Math.min(9,count),top=count-lower;
+  const counts:Record<string,number>={stems:count*5,"lower-crowns":lower*4,crowns:top*4,buds:top*28};
+  bowl.traverse(n=>{if(n instanceof InstancedMesh)n.count=counts[n.name]??n.count;});
+  const shapes=bowlShellContacts(0.043,0.103,0.058);
+  const bulk=bowl.userData.fullFoodContact as SolidShape;
+  if(portions>0&&bulk.kind==="ellipsoid"){
+    const f=portions/5,h=bulk.half[2]*(0.45+0.55*f);
+    shapes.push({...bulk,c:[bulk.c[0],bulk.c[1],bulk.c[2]-bulk.half[2]+h],half:[bulk.half[0]*Math.sqrt(f),bulk.half[1]*Math.sqrt(f),h]});
+  }
+  bowl.userData.contactShapes=shapes;bowl.userData.portions=portions;
 }

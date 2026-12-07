@@ -1,12 +1,12 @@
 import {beforeAll, expect, test} from 'bun:test';
 import assert from 'node:assert/strict';
-import {Euler, Group, Quaternion, Vector3} from 'three';
+import {BoxGeometry, CylinderGeometry, Euler, Group, Mesh, Quaternion, Vector3} from 'three';
 import {GLTFLoader} from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {makers, type Body, type Link} from './figures/bodies';
 import {ARCHETYPE_CATALOG} from './kitchen/frankensim_physics';
 import {
-  SpatialContactWorld, bodyLinkShapes, interpolatePose, planarPose, poseFromThreeMatrix, quatFromYaw, robotEnvelopeAgent,
-  solidGap, staffAgentDef, staffProposal, transformPoint,
+  SpatialContactWorld, bodyLinkShapeIndices, bodyLinkShapes, composePose, interpolatePose, planarPose, poseFromThreeMatrix,
+  quatFromYaw, robotEnvelopeAgent, shapesFromObject, solidGap, staffAgentDef, staffProposal, transformPoint, vesselAgentDef,
   type AgentProposal, type CarriedLoad, type RigidPose, type SolidShape, type StaffVolume, type Vec3,
 } from './kitchen/spatial_contacts';
 
@@ -759,6 +759,218 @@ test('a carried pan rests on a named fixture only where its own solids are held 
   // The floor is a fixture like any other once registered (glTF imports leave floor meshes out by default).
   expect(world.restingOn('pan', seat(0.5, 1, 0.0004), 'floor')).toBe(true);
   expect(world.restingOn('pan', seat(0.5, 1, 0.0004), 'range')).toBe(false);
+});
+
+/* ---------- Compliant grasp contact ---------- */
+
+test('a gripper pad presses a measured handle bar by at most its give, slips along it, and every other solid collides', () => {
+  const world = new SpatialContactWorld({skin_m: 0.0015, slideIterations: 0});
+  // A pan set down on the counter: body, a 24 mm handling bar along y at x = -0.2, z = 1.08, and its two brackets.
+  const panBody: SolidShape = {kind: 'box', c: [0, 0, 0.05], half: [0.16, 0.12, 0.05]};
+  const bar: SolidShape = {kind: 'capsule', a: [-0.2, -0.046, 0.08], b: [-0.2, 0.046, 0.08], r: 0.012};
+  const bracket = (y: number): SolidShape => ({kind: 'box', c: [-0.18, y, 0.08], half: [0.02, 0.008, 0.008]});
+  world.registerAgent(vesselAgentDef('pan', [0, 0, 0], [panBody, bar, bracket(-0.054), bracket(0.054)]));
+  world.detachVessel('pan', {p: [0, 0, 1], q: [0, 0, 0, 1]});
+  expect(world.solidsNear('pan', [-0.2, 0, 0.08], 0.0005).map((s) => s.shape)).toEqual([1]);
+  // A gripper: two rubber pads (8 mm thick along x) and the jaw that carries them.
+  const pad: SolidShape = {kind: 'box', c: [0, 0, 0], half: [0.004, 0.01, 0.01]};
+  world.registerAgent({id: 'gripper', kind: 'robot', planar: false, links: [
+    {id: 'arm.pad.moving', shapes: [pad]},
+    {id: 'arm.jaw', shapes: [{kind: 'box', c: [0, 0, 0], half: [0.01, 0.01, 0.03]}]},
+  ]});
+  world.allowCompliantContact({agent: 'gripper', link: 'arm.pad.moving'}, {agent: 'pan', shape: 1}, 0.002);
+  const base = planarPose(-0.8, 0, 0);
+  const barX = -0.2, barZ = 1.08, r = 0.012;
+  // The pad closes on the bar from outside the pan (-x): its face sits `press` into the bar's surface (negative: clear).
+  const padAt = (press: number, y = 0): RigidPose => ({p: [barX - r - 0.004 + press, y, barZ], q: [0, 0, 0, 1]});
+  const jawAway: RigidPose = {p: [barX - 0.3, 0, barZ + 0.2], q: [0, 0, 0, 1]};
+  const step = (padFrom: RigidPose, padTo: RigidPose, jawFrom = jawAway, jawTo = jawAway) => {
+    world.setAgentPose('gripper', base, {'arm.pad.moving': padFrom, 'arm.jaw': jawFrom});
+    const res = world.resolve([{id: 'gripper', root: {from: base, to: base}, links: {
+      'arm.pad.moving': {from: padFrom, to: padTo}, 'arm.jaw': {from: jawFrom, to: jawTo},
+    }}]).agents.get('gripper')!;
+    let deepest = Infinity;
+    for (let k = 0; k <= 200; k++) {
+      const u = (k / 200) * res.fraction;
+      deepest = Math.min(deepest, solidGap(pad, interpolatePose({from: padFrom, to: padTo}, u), bar, {p: [0, 0, 1], q: [0, 0, 0, 1]}).gap);
+    }
+    return {res, deepest};
+  };
+
+  // Closing on the bar, commanded 5 mm in: it stops pressed in by the 2 mm give, reports the stop as compliant, and
+  // never went deeper.
+  const closing = step(padAt(-0.02), padAt(0.005));
+  expect(closing.res.fraction).toBeLessThan(1);
+  expect(closing.deepest).toBeGreaterThan(-0.002 - 1e-9);
+  const stop = closing.res.contacts[0]!;
+  expect(stop).toMatchObject({compliant: true, b: {fixture: 'vessel:pan', node: 'body', shape: 1}});
+  expect(stop.gap_m).toBeGreaterThan(-0.002 - 1e-12);
+  expect(stop.gap_m).toBeLessThan(-0.002 + 1e-4);
+  expect(stop.normal[0]).toBeCloseTo(-1, 9);
+  expect(closing.res.touches.length).toBe(1);
+  expect(closing.res.touches[0]!.gap_m).toBeCloseTo(stop.gap_m, 9);
+
+  // Pressed 1 mm: accepted whole, nothing blocks, the touch reports the press along the bar's normal.
+  const held = step(padAt(-0.02), padAt(0.001));
+  expect(held.res.fraction).toBe(1);
+  expect(held.res.contacts).toEqual([]);
+  expect(held.res.touches).toEqual([expect.objectContaining({
+    compliant: true, a: {agent: 'gripper', link: 'arm.pad.moving', shape: 0}, b: {fixture: 'vessel:pan', node: 'body', shape: 1},
+  })]);
+  expect(held.res.touches[0]!.gap_m).toBeCloseTo(-0.001, 12);
+  expect(held.res.touches[0]!.normal[0]).toBeCloseTo(-1, 12);
+  // Slipping 3 cm along the bar while pressed, or rolling 0.3 rad about the press normal: free, never deeper.
+  const slip = step(padAt(0.001), padAt(0.001, 0.03));
+  expect(slip.res.fraction).toBe(1);
+  expect(slip.deepest).toBeGreaterThan(-0.001 - 1e-9);
+  const rolled: RigidPose = {p: padAt(0.001).p, q: [Math.sin(0.15), 0, 0, Math.cos(0.15)]};
+  expect(step(padAt(0.001), rolled).res.fraction).toBe(1);
+  // Releasing: free, and once clear by more than the skin it is no longer reported.
+  const release = step(padAt(0.001), padAt(-0.02));
+  expect(release.res.fraction).toBe(1);
+  expect(release.res.touches).toEqual([]);
+  // Started 3 mm in, past its give: it may come out, not go further in.
+  const past = step(padAt(0.003), padAt(0.004));
+  expect(past.res.fraction).toBeLessThan(0.01);
+  expect(past.res.contacts[0]).toMatchObject({compliant: true, penetrating: true});
+  expect(past.deepest).toBeGreaterThan(-0.003 - 1e-5 - 1e-9);
+  expect(step(padAt(0.003), padAt(-0.01)).res.fraction).toBe(1);
+
+  // The pad against the pan's body (not the handle) and the jaw against the bar: ordinary contacts, kept at the skin.
+  const intoBody = step({p: [0.2, 0, 1.05], q: [0, 0, 0, 1]}, {p: [0.15, 0, 1.05], q: [0, 0, 0, 1]});
+  expect(intoBody.res.fraction).toBeLessThan(1);
+  expect(intoBody.res.contacts[0]).toMatchObject({b: {fixture: 'vessel:pan', shape: 0}});
+  expect(intoBody.res.contacts[0]!.compliant).toBeUndefined();
+  expect(intoBody.res.contacts[0]!.gap_m).toBeGreaterThanOrEqual(0.0015);
+  const jawFrom: RigidPose = {p: [barX - 0.05, 0, barZ], q: [0, 0, 0, 1]}, jawTo: RigidPose = {p: [barX, 0, barZ], q: [0, 0, 0, 1]};
+  const jaw = step(padAt(-0.05, 0.3), padAt(-0.05, 0.3), jawFrom, jawTo);
+  expect(jaw.res.fraction).toBeLessThan(1);
+  expect(jaw.res.contacts[0]).toMatchObject({a: {link: 'arm.jaw'}, b: {fixture: 'vessel:pan', shape: 1}});
+  expect(jaw.res.contacts[0]!.gap_m).toBeGreaterThanOrEqual(0.0015);
+  // The wholesale exemption ServiceContacts uses today lets the jaw pass straight through the bar and the pan.
+  const undo = world.allowContact({agent: 'gripper', link: 'arm.jaw'}, {agent: 'pan'});
+  const ghost = step(padAt(-0.05, 0.3), padAt(-0.05, 0.3), jawFrom, {p: [0, 0, 1.05], q: [0, 0, 0, 1]});
+  expect(ghost.res.fraction).toBe(1);
+  expect(solidGap({kind: 'box', c: [0, 0, 0], half: [0.01, 0.01, 0.03]}, {p: [0, 0, 1.05], q: [0, 0, 0, 1]}, panBody, {p: [0, 0, 1], q: [0, 0, 0, 1]}).gap).toBeLessThan(-0.009);
+  undo();
+});
+
+test('real pads and a mesh-measured handle: the robots name their pad solids, and the quad-arm pad presses the bar by its give', () => {
+  // Pads: the solids bodyLinkShapes builds from exactly the parts work_grip measures.
+  const same = (link: Link, pick: (p: Link['parts'][number]) => boolean) => {
+    const idx = bodyLinkShapeIndices(link, pick);
+    const parts = link.parts.filter(pick);
+    expect(idx.map((i) => bodyLinkShapes(link)[i])).toEqual(bodyLinkShapes({...link, parts}));
+    return idx;
+  };
+  const optimus = makers.optimus!(false);
+  const digits = optimus.links.filter((l) => /\.pip$|\.thumb\.ip$/.test(l.name));
+  expect(digits.length).toBe(10);
+  for (const link of digits) expect(same(link, (p) => p.m === 'knit')).toEqual([2]);
+  for (const side of ['left', 'right']) expect(same(makers.g1!(false).links.find((l) => l.name === `${side}.hand`)!, (p) => p.m === 'rubber')).toEqual([0]);
+  const quad = makers['quad-arm']!(false);
+  const padLink = quad.links.find((l) => l.name === 'arm.pad.moving')!;
+  expect(same(padLink, (p) => p.m === 'rubber')).toEqual([0]);
+
+  // A tray with a 24 mm handling bar as meal_props builds it: a 14-sided cylinder mesh, measured from its grip anchor.
+  const tray = new Group();
+  const trayBody = new Mesh(new BoxGeometry(0.3, 0.06, 0.2));
+  trayBody.position.set(0, 0.03, 0);
+  const barMesh = new Mesh(new CylinderGeometry(0.012, 0.012, 0.092, 14));
+  barMesh.position.set(-0.174, 0.082, 0);
+  barMesh.rotation.x = Math.PI / 2;
+  tray.add(trayBody, barMesh);
+  const solids = shapesFromObject(tray);
+  const world = new SpatialContactWorld({skin_m: 0.0015, slideIterations: 0});
+  world.registerAgent(vesselAgentDef('tray', [0, 0, 0], solids));
+  const near = world.solidsNear('tray', [-0.174, 0, 0.082], 0.0005);
+  expect(near.length).toBe(1);
+  const handle = near[0]!.shape;
+  const barSolid = solids[handle]!;
+  assert(barSolid.kind === 'hull');
+  expect(barSolid.points.length).toBe(30);
+  const placed: RigidPose = {p: [1, 2, 0.9], q: [0, 0, 0, 1]};
+  world.detachVessel('tray', placed);
+  // The bar's flat on the far side from the tray, along -x: 0.012 cos(pi/14) from its axis.
+  const face = placed.p[0] + Math.min(...barSolid.points.map((p) => p[0]));
+  expect(face).toBeCloseTo(1 - 0.174 - 0.012 * Math.cos(Math.PI / 14), 9);
+
+  // The real moving pad, turned square to the world, closes on that flat.
+  const padSolid = bodyLinkShapes(padLink)[0]!;
+  assert(padSolid.kind === 'box');
+  const pq = padSolid.q ?? [0, 0, 0, 1];
+  const align = new Quaternion(pq[0], pq[1], pq[2], pq[3]).invert();
+  const off = new Vector3(...padSolid.c).applyQuaternion(align);
+  const padAt = (press: number, y = 0): RigidPose => ({
+    p: [face - padSolid.half[0] + press - off.x, placed.p[1] + y - off.y, placed.p[2] + 0.082 - off.z],
+    q: [align.x, align.y, align.z, align.w],
+  });
+  world.registerAgent({id: 'quad', kind: 'robot', planar: false, links: [{id: padLink.name, shapes: bodyLinkShapes(padLink)}]});
+  world.allowCompliantContact({agent: 'quad', link: padLink.name, shape: same(padLink, (p) => p.m === 'rubber')}, {agent: 'tray', shape: handle}, 0.002);
+  const base = planarPose(0, 2, 0);
+  const step = (from: RigidPose, to: RigidPose) => {
+    world.setAgentPose('quad', base, {[padLink.name]: from});
+    return world.resolve([{id: 'quad', root: {from: base, to: base}, links: {[padLink.name]: {from, to}}}]).agents.get('quad')!;
+  };
+  const closing = step(padAt(-0.02), padAt(0.005));
+  expect(closing.fraction).toBeLessThan(1);
+  expect(closing.contacts[0]).toMatchObject({compliant: true, b: {fixture: 'vessel:tray', shape: handle}});
+  expect(closing.contacts[0]!.gap_m).toBeGreaterThan(-0.002 - 1e-12);
+  expect(closing.contacts[0]!.gap_m).toBeLessThan(-0.002 + 1e-4);
+  const pressed = step(padAt(-0.02), padAt(0.001));
+  expect(pressed.fraction).toBe(1);
+  expect(pressed.touches.length).toBe(1);
+  expect(pressed.touches[0]!.gap_m).toBeCloseTo(-0.001, 9);
+  expect(pressed.touches[0]!.normal[0]).toBeCloseTo(-1, 9);
+  expect(step(padAt(0.001), padAt(0.001, 0.02)).fraction).toBe(1);
+});
+
+test('a carried pan collides with its own carrier except where it is held, when carrier contact is on', () => {
+  const run = (carrierContact: boolean) => {
+    const world = new SpatialContactWorld({skin_m: 0.0015, slideIterations: 0, carrierContact});
+    const torso: SolidShape = {kind: 'box', c: [0, 0, 1.0], half: [0.15, 0.2, 0.3]};
+    const pad: SolidShape = {kind: 'box', c: [0, 0, 0], half: [0.004, 0.01, 0.01]};
+    world.registerAgent({id: 'carrier', kind: 'robot', planar: false, links: [{id: 'torso', shapes: [torso]}, {id: 'hand', shapes: [pad]}]});
+    world.allowCompliantContact({agent: 'carrier', link: 'hand'}, {agent: 'pan', shape: 1}, 0.002);
+    const panShapes: SolidShape[] = [
+      {kind: 'box', c: [0.2, 0, 0.05], half: [0.16, 0.12, 0.05]},
+      {kind: 'capsule', a: [0, -0.046, 0.08], b: [0, 0.046, 0.08], r: 0.012},
+    ];
+    // The hand holds the bar with its pad pressed 1 mm in; the pan hangs in front of the torso.
+    const panAt = (x: number, yaw = 0): RigidPose => ({p: [x, 0, 1.0], q: quatFromYaw(yaw)});
+    const handOf = (pan: RigidPose): RigidPose => composePose(pan, {p: [-(0.012 + 0.004 - 0.001), 0, 0.08], q: [0, 0, 0, 1]});
+    const base = planarPose(0, 0, 0);
+    const carry = (from: RigidPose, to: RigidPose, rootTo = base) => {
+      world.setAgentPose('carrier', base, {torso: base, hand: handOf(from)});
+      const torsoTo = composePose(rootTo, {p: [0, 0, 0], q: [0, 0, 0, 1]});
+      return world.resolve([{id: 'carrier', root: {from: base, to: rootTo},
+        links: {torso: {from: base, to: torsoTo}, hand: {from: handOf(from), to: handOf(to)}},
+        carried: {pan: {from, to, shapes: panShapes}}}]).agents.get('carrier')!;
+    };
+    // Held still, then carried out and back: the pad's press on the bar is reported every step.
+    const out = carry(panAt(0.4), panAt(0.5));
+    // Swung back toward the torso's front face (x = 0.15): the handle bar, which trails the pan, meets it first.
+    const into = carry(panAt(0.5), panAt(0));
+    // Carrier and load turning together about the torso, held rigidly: nothing between them closes.
+    const turning = carry(panAt(0.5), {p: [0, 0.5, 1.0], q: quatFromYaw(Math.PI / 2)}, planarPose(0, 0, Math.PI / 2));
+    return {out, into, turning};
+  };
+  const on = run(true), off = run(false);
+  for (const r of [on, off]) {
+    expect(r.out.fraction).toBe(1);
+    expect(r.out.touches).toEqual([expect.objectContaining({compliant: true, a: {agent: 'carrier', link: 'hand', shape: 0}, b: {agent: 'pan', link: 'body', shape: 1}})]);
+    expect(r.out.touches[0]!.gap_m).toBeCloseTo(-0.001, 9);
+  }
+  // With carrier contact the pan stops at the torso's skin; without it, it passes into the torso as before.
+  expect(on.into.fraction).toBeLessThan(1);
+  expect(on.into.contacts[0]).toMatchObject({a: {agent: 'pan', link: 'body', shape: 1}, b: {agent: 'carrier', link: 'torso', shape: 0}});
+  expect(on.into.contacts[0]!.compliant).toBeUndefined();
+  expect(on.into.contacts[0]!.gap_m).toBeGreaterThanOrEqual(0.0015);
+  expect(on.into.contacts[0]!.normal[0]).toBeCloseTo(1, 9);
+  expect(on.into.carried.pan!.p[0]).toBeGreaterThan(0.15 + 0.012 + 0.0015 - 1e-9);
+  expect(off.into.fraction).toBe(1);
+  expect(on.turning.fraction).toBe(1);
+  expect(on.turning.contacts).toEqual([]);
 });
 
 /* ---------- Single-solid exemptions and hinge mounts ---------- */

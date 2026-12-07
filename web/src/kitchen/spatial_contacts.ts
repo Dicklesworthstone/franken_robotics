@@ -79,10 +79,10 @@ export interface PairSelector {
   fixture?: string;
   node?: string;
   /**
-   * One solid: its index within the link's `shapes`, or within the fixture as `fixtureSolids` lists it and as
-   * `ContactSide.shape` reports it.
+   * One solid, or several: its index within the link's `shapes` (see `bodyLinkShapeIndices`, `solidsNear`), or within
+   * the fixture as `fixtureSolids` lists it and as `ContactSide.shape` reports it.
    */
-  shape?: number;
+  shape?: number | readonly number[];
   /** Fixture solids inside a hinge mount's bearing region, by the id `allowHingeMount` returned. */
   mount?: string;
 }
@@ -110,8 +110,10 @@ export interface ContactPoint {
   /** Unit normal from b toward a. */
   normal: Vec3;
   gap_m: number;
-  /** The pair already overlapped at the start of the step, deeper than the skin allows. */
+  /** The pair already overlapped at the start of the step, deeper than the skin allows (or its give, if compliant). */
   penetrating?: boolean;
+  /** A compliant pair (`allowCompliantContact`): a negative gap down to its give is the press, not a fault. */
+  compliant?: boolean;
 }
 /** A fixture solid holding up a vessel solid (see `SpatialContactWorld.restingSupport`). */
 export interface RestingSupport {
@@ -136,6 +138,11 @@ export interface AgentResolution {
   /** Translation added by the slide passes. */
   slide: Vec3;
   slid: boolean;
+  /**
+   * Compliant pairs (`allowCompliantContact`) of this agent's solids that touch at the accepted poses, gap at most the
+   * skin, pressing or not, carried loads included. `toi` is 1. Only a press past the give blocks, in `contacts`.
+   */
+  touches: ContactPoint[];
   contacts: ContactPoint[];
 }
 export interface ContactStats {
@@ -162,6 +169,12 @@ export interface SpatialContactOptions {
   slideIterations?: number;
   /** Plan-view cell of the static grid. */
   cell_m?: number;
+  /**
+   * Carried vessels also collide with their own carrier's solids, under the same exemptions and compliant pairs as
+   * any other contact. A solid the carrier holds still relative to the vessel over the step is not swept against it.
+   * Default false: a carried vessel never touches its carrier.
+   */
+  carrierContact?: boolean;
 }
 
 const IDQ: Quat = [0, 0, 0, 1];
@@ -994,6 +1007,8 @@ interface ShapePair {
   sep?: Vec3;
   /** The contacts the pass reported for that starting overlap, which a later stop on the same pair updates. */
   reported?: ContactPoint[];
+  /** Admissible press of a compliant pair (`allowCompliantContact`), metres. */
+  give?: number;
 }
 interface Event {
   t: number;
@@ -1019,12 +1034,14 @@ export class SpatialContactWorld {
   readonly floor: number;
   readonly slideIterations: number;
   readonly cell: number;
+  readonly carrierContact: boolean;
   private readonly statics: StaticSolid[] = [];
   private readonly grid = new Map<number, number[]>();
   private readonly fixtures = new Map<string, number[]>();
   private readonly agents = new Map<string, AgentState>();
   private readonly gjk = new Gjk();
   private readonly ignored: Array<[PairSelector, PairSelector]> = [];
+  private readonly compliance: Array<{a: PairSelector; b: PairSelector; depth: number}> = [];
   private mountCount = 0;
 
   constructor(options: SpatialContactOptions = {}) {
@@ -1032,6 +1049,7 @@ export class SpatialContactWorld {
     this.floor = options.floor_m ?? this.skin / 4;
     this.slideIterations = options.slideIterations ?? 2;
     this.cell = options.cell_m ?? 0.5;
+    this.carrierContact = options.carrierContact ?? false;
     if (!(this.skin > this.floor && this.floor > 0)) throw new Error('spatial_contacts: need skin > floor > 0');
   }
 
@@ -1296,6 +1314,118 @@ export class SpatialContactWorld {
     };
   }
 
+  /**
+   * A finite-compliance contact between named solids, such as a gripper's rubber pad
+   * (`{agent, link, shape: bodyLinkShapeIndices(...)}`) and the measured handle of a vessel
+   * (`{agent: vessel, shape: solidsNear(...)}`).
+   * - The pair may press in by up to `depth_m`, the pad's give, and slide or turn along the contact freely.
+   * - A crossing deeper than that is blocked like any contact. If the pair already starts deeper, it may come out but
+   *   not go further in.
+   * - Every solid either selector leaves out keeps colliding as usual.
+   * - Each step the pair is reported in `AgentResolution.touches` while it touches (gap at most the skin).
+   *
+   * An `allowContact` exemption covering the same pair takes precedence for blocking. Returns a function that removes
+   * the rule.
+   */
+  allowCompliantContact(a: PairSelector, b: PairSelector, depth_m: number): () => void {
+    if (!(Number.isFinite(depth_m) && depth_m > 0)) throw new Error('spatial_contacts: compliant depth must be a length > 0');
+    const entry = {a: {...a}, b: {...b}, depth: depth_m};
+    this.compliance.push(entry);
+    return () => {
+      const i = this.compliance.indexOf(entry);
+      if (i >= 0) this.compliance.splice(i, 1);
+    };
+  }
+
+  /** The give of the deepest compliant rule covering a pair, or 0. */
+  private giveOf(x: ShapeRec, y: ShapeRec): number {
+    let give = 0;
+    for (const {a, b, depth} of this.compliance) {
+      if ((selects(a, x) && selects(b, y)) || (selects(a, y) && selects(b, x))) give = Math.max(give, depth);
+    }
+    return give;
+  }
+
+  /** An agent's solids as registered, each in its link's frame, with the index selectors and contacts use. */
+  agentSolids(id: string): Array<{link: string; shape: number; solid: SolidShape}> {
+    const a = this.mustAgent(id);
+    return a.def.links.flatMap((l) => l.shapes.map((solid, shape) => ({link: l.id, shape, solid})));
+  }
+
+  /**
+   * An agent's solids within `within_m` of a point given in their link's frame (a vessel's: the vessel frame), nearest
+   * first, by their exact surface distance (negative inside). This is how a measured grip anchor names its handle.
+   */
+  solidsNear(id: string, point: Vec3, within_m: number, link?: string): Array<{link: string; shape: number; gap_m: number}> {
+    const a = this.mustAgent(id);
+    const probe = compileShape({kind: 'sphere', c: [...point], r: 0});
+    const g: GapResult = {gap: 0, coresOverlap: false, n: [0, 0, 1], pa: [0, 0, 0], pb: [0, 0, 0]};
+    const out: Array<{link: string; shape: number; gap_m: number}> = [];
+    for (const [linkId, recs] of a.links) {
+      if (link !== undefined && linkId !== link) continue;
+      for (const rec of recs) {
+        gapBetween(this.gjk, rec.cv, null, probe, null, g);
+        if (g.gap <= within_m) out.push({link: linkId, shape: rec.index, gap_m: g.gap});
+      }
+    }
+    return out.sort((x, y) => x.gap_m - y.gap_m);
+  }
+
+  /**
+   * The compliant pairs touching at the committed poses, gap at most the skin. Each rule's solids are found by its
+   * selectors, so a pad on the handle of a carried load counts as well as one on a placed vessel.
+   */
+  private compliantTouches(): Array<{x: ShapeRec; y: ShapeRec; yStatic: boolean; g: GapResult}> {
+    const out: Array<{x: ShapeRec; y: ShapeRec; yStatic: boolean; g: GapResult}> = [];
+    if (!this.compliance.length) return out;
+    type Held = {rec: ShapeRec; pose: RigidPose | null; owner: string; isStatic: boolean; box: Float64Array};
+    const solidsOf = (sel: PairSelector): Held[] => {
+      const found: Held[] = [];
+      for (const [id, a] of this.agents) {
+        if (sel.agent !== undefined && sel.agent !== id) continue;
+        if (a.placed || !a.committed) continue;
+        for (const [linkId, recs] of a.links) {
+          const pose = a.committed.get(linkId);
+          if (!pose) continue;
+          for (const rec of recs) {
+            if (!selects(sel, rec)) continue;
+            const box = new Float64Array(6);
+            solidAabb(rec.cv, pose, box, this.skin);
+            found.push({rec, pose, owner: id, isStatic: false, box});
+          }
+        }
+      }
+      const fixtureIds = sel.fixture !== undefined ? [sel.fixture] : sel.agent !== undefined ? [vesselFixtureId(sel.agent)] : [...this.fixtures.keys()];
+      for (const fid of fixtureIds) {
+        for (const i of this.fixtures.get(fid) ?? []) {
+          const s = this.statics[i]!;
+          if (selects(sel, s)) found.push({rec: s, pose: null, owner: s.agent ?? `fixture:${fid}`, isStatic: true, box: s.aabb});
+        }
+      }
+      return found;
+    };
+    const pairSeen = new Map<ShapeRec, Set<ShapeRec>>();
+    for (const {a, b} of this.compliance) {
+      const left = solidsOf(a), right = solidsOf(b);
+      for (const [xs, ys] of [[left, right], [right, left]] as const) {
+        for (const x of xs) {
+          if (x.isStatic) continue;
+          for (const y of ys) {
+            if (x.owner === y.owner || !overlaps(x.box, y.box)) continue;
+            const done = pairSeen.get(x.rec) ?? new Set<ShapeRec>();
+            if (done.has(y.rec) || pairSeen.get(y.rec)?.has(x.rec)) continue;
+            done.add(y.rec);
+            pairSeen.set(x.rec, done);
+            const g: GapResult = {gap: 0, coresOverlap: false, n: [0, 0, 1], pa: [0, 0, 0], pb: [0, 0, 0]};
+            gapBetween(this.gjk, x.rec.cv, x.pose, y.rec.cv, y.pose, g);
+            if (g.gap <= this.skin) out.push({x: x.rec, y: y.rec, yStatic: y.isStatic, g});
+          }
+        }
+      }
+    }
+    return out;
+  }
+
   private exempt(x: ShapeRec, y: ShapeRec): boolean {
     for (const [a, b] of this.ignored) {
       if ((selects(a, x) && selects(b, y)) || (selects(a, y) && selects(b, x))) return true;
@@ -1547,7 +1677,32 @@ export class SpatialContactWorld {
         slide: s,
         slid: Math.hypot(...s) > 0,
         contacts: contacts.get(id) ?? [],
+        touches: [],
       });
+    }
+    // Compliant pairs touching at the accepted poses, on the side of each proposing agent (or its carrier).
+    const ownerOf = (rec: ShapeRec) => {
+      if (rec.agent === undefined) return undefined;
+      return this.agents.get(rec.agent)?.carrier ?? rec.agent;
+    };
+    for (const {x, y, yStatic, g} of this.compliantTouches()) {
+      const side = (rec: ShapeRec): ContactSide => {
+        if ((rec as StaticSolid).aabb && rec.fixture !== undefined) {
+          const b: ContactSide = {fixture: rec.fixture, shape: rec.index};
+          if (rec.node !== undefined) b.node = rec.node;
+          if (rec.mount !== undefined) b.mount = rec.mount;
+          return b;
+        }
+        return {agent: rec.agent, link: rec.link, shape: rec.index};
+      };
+      const c: ContactPoint = {
+        a: side(x), b: side(y), toi: 1, pass: 0,
+        point: [(g.pa[0] + g.pb[0]) / 2, (g.pa[1] + g.pb[1]) / 2, (g.pa[2] + g.pb[2]) / 2],
+        normal: [...g.n], gap_m: g.gap, compliant: true,
+      };
+      const ox = ownerOf(x), oy = yStatic ? undefined : ownerOf(y);
+      if (ox !== undefined) out.get(ox)?.touches.push(c);
+      if (oy !== undefined && oy !== ox) out.get(oy)?.touches.push(flipContact(c));
     }
     stats.gjkCalls = this.gjk.calls - gjkCalls0;
     stats.ms = performance.now() - t0;
@@ -1560,6 +1715,40 @@ export class SpatialContactWorld {
       return composePose(invertPose(a.committedRoot), a.committed.get(linkId)!);
     }
     return {p: [0, 0, 0], q: [...IDQ]};
+  }
+
+  /**
+   * Pairs between a carried vessel and its own carrier's link, when carrierContact is on. They are swept within the
+   * group like fixture pairs: a contact stops the whole group. A link that holds the vessel still over the step (the
+   * same relative pose at both ends) cannot meet it anew and is left out.
+   */
+  private carrierPairs(bodies: Body[], groups: Group[], i: number, j: number, out: ShapePair[][]) {
+    const P = bodies[i]!, Q = bodies[j]!;
+    const g = groups[P.group]!;
+    if (!g.moving || g.kinematic) return;
+    let vi: number, li: number;
+    if (this.agents.get(P.agentId)?.carrier === Q.agentId) [vi, li] = [i, j];
+    else if (this.agents.get(Q.agentId)?.carrier === P.agentId) [vi, li] = [j, i];
+    else return;
+    const V = bodies[vi]!, L = bodies[li]!;
+    if (!overlaps(V.aabb, L.aabb)) return;
+    const r0 = composePose(invertPose(V.from), L.from), r1 = composePose(invertPose(V.to), L.to);
+    const still = Math.hypot(r1.p[0] - r0.p[0], r1.p[1] - r0.p[1], r1.p[2] - r0.p[2]) < 1e-9 && quatAngle(r0.q, r1.q) < 1e-9;
+    if (still) return;
+    V.shapes.forEach((sv, si) => {
+      const boxV = V.shapeAabbs[si]!;
+      if (!overlaps(boxV, L.aabb)) return;
+      L.shapes.forEach((sl, sj) => {
+        if (!overlaps(boxV, L.shapeAabbs[sj]!)) return;
+        if (this.ignored.length && this.exempt(sv, sl)) return;
+        const pair: ShapePair = {bi: vi, si, bj: li, sj, solid: null, tau: NaN, initialOverlap: false};
+        if (this.compliance.length) {
+          const give = this.giveOf(sv, sl);
+          if (give > 0) pair.give = give;
+        }
+        out[V.group]!.push(pair);
+      });
+    });
   }
 
   private buildPass(
@@ -1640,7 +1829,12 @@ export class SpatialContactWorld {
           const solid = this.statics[ci]!;
           if (!overlaps(shapeBox, solid.aabb)) continue;
           if (this.ignored.length && this.exempt(shape, solid)) continue;
-          staticPairs[body.group]!.push({bi, si, bj: -1, sj: solid.index, solid, tau: NaN, initialOverlap: false});
+          const pair: ShapePair = {bi, si, bj: -1, sj: solid.index, solid, tau: NaN, initialOverlap: false};
+          if (this.compliance.length) {
+            const give = this.giveOf(shape, solid);
+            if (give > 0) pair.give = give;
+          }
+          staticPairs[body.group]!.push(pair);
         }
       });
     }
@@ -1654,7 +1848,10 @@ export class SpatialContactWorld {
         const bj = order[l]!;
         const B = bodies[bj]!;
         if (B.aabb[0]! > A.aabb[3]!) break;
-        if (A.group === B.group) continue;
+        if (A.group === B.group) {
+          if (this.carrierContact) this.carrierPairs(bodies, groups, bi, bj, staticPairs);
+          continue;
+        }
         const ga = groups[A.group]!, gb = groups[B.group]!;
         if (!ga.moving && !gb.moving) continue;
         if (ga.kinematic && gb.kinematic) continue;
@@ -1668,8 +1865,14 @@ export class SpatialContactWorld {
             if (!overlaps(boxA, B.shapeAabbs[sj]!)) return;
             if (this.ignored.length && this.exempt(sa, sb)) return;
             // Orient pairs so that bi belongs to the lower group index.
-            if (A.group < B.group) list.push({bi, si, bj, sj, solid: null, tau: NaN, initialOverlap: false});
-            else list.push({bi: bj, si: sj, bj: bi, sj: si, solid: null, tau: NaN, initialOverlap: false});
+            const pair: ShapePair = A.group < B.group
+              ? {bi, si, bj, sj, solid: null, tau: NaN, initialOverlap: false}
+              : {bi: bj, si: sj, bj: bi, sj: si, solid: null, tau: NaN, initialOverlap: false};
+            if (this.compliance.length) {
+              const give = this.giveOf(sa, sb);
+              if (give > 0) pair.give = give;
+            }
+            list.push(pair);
           });
         });
         if (list.length) dynamicPairs.set(key, list);
@@ -1699,7 +1902,7 @@ export class SpatialContactWorld {
         const c = this.contactFor({t: 0, pair, gap: g}, bodies, passIndex);
         groups[body.group]!.contacts.push(c);
         pair.reported = [c];
-        if (other) {
+        if (other && other.group !== body.group) {
           const f = flipContact(c);
           groups[other.group]!.contacts.push(f);
           pair.reported.push(f);
@@ -1798,6 +2001,7 @@ export class SpatialContactWorld {
       a, b, toi: ev.t, pass: passIndex,
       point: [(g.pa[0] + g.pb[0]) / 2, (g.pa[1] + g.pb[1]) / 2, (g.pa[2] + g.pb[2]) / 2],
       normal: [...g.n], gap_m: g.gap, penetrating: ev.pair.initialOverlap || undefined,
+      ...(ev.pair.give ? {compliant: true} : {}),
     };
   }
 
@@ -1856,8 +2060,11 @@ export class SpatialContactWorld {
       // The contact level comes from the gap at the start of the pass.
       const g0 = at(0);
       if (t0 === 0) startGap = g0;
-      pair.initialOverlap = g0.coresOverlap || g0.gap < 0;
-      if (g0.coresOverlap) {
+      pair.initialOverlap = pair.give ? g0.gap + pair.give < 0 : g0.coresOverlap || g0.gap < 0;
+      if (pair.give) {
+        // A compliant pair may press in to its give; already there or deeper, no further than it starts.
+        pair.tau = g0.gap + pair.give >= this.floor ? -pair.give : g0.gap - 1e-5;
+      } else if (g0.coresOverlap) {
         // Held along the exit direction at the depth it started with.
         pair.sep = [g0.n[0], g0.n[1], g0.n[2]];
         pair.tau = g0.gap - 1e-5;
@@ -1884,7 +2091,9 @@ export class SpatialContactWorld {
     for (let iter = 0; iter < MAX_CA_ITERATIONS; iter++) {
       // The first look at a fresh pair is the gap that set its contact level.
       const g = iter === 0 && startGap ? startGap : look(t);
-      if (g.coresOverlap && !sep) return {t, pair, gap: {...g, n: [...g.n], pa: [...g.pa], pb: [...g.pb]}};
+      // Crossing cores stop an ordinary pair at once. A compliant pair presses on: its gap there is the exact depth
+      // along the EPA normal, which bounds the true gap from below as any separating direction does.
+      if (g.coresOverlap && !sep && !pair.give) return {t, pair, gap: {...g, n: [...g.n], pa: [...g.pa], pb: [...g.pb]}};
       // Along n the gap closes by at most a·s + b·s²/2 over the next s of step time.
       const [a, b] = this.closingBound(A, ga, ca, pa, reachA, B, gb, cb, pb, reachB, g.n, t);
       const room = Math.max(0, g.gap - pair.tau);
@@ -2104,7 +2313,8 @@ function planarHullCorners(points: Vec3[], n: Vec3): Vec3[] {
 function selects(sel: PairSelector, rec: ShapeRec): boolean {
   return (sel.agent === undefined || sel.agent === rec.agent) && (sel.link === undefined || sel.link === rec.link) &&
     (sel.fixture === undefined || sel.fixture === rec.fixture) && (sel.node === undefined || sel.node === rec.node) &&
-    (sel.shape === undefined || sel.shape === rec.index) && (sel.mount === undefined || sel.mount === rec.mount);
+    (sel.shape === undefined || (typeof sel.shape === 'number' ? sel.shape === rec.index : sel.shape.includes(rec.index))) &&
+    (sel.mount === undefined || sel.mount === rec.mount);
 }
 function clonePose(p: RigidPose): RigidPose {
   return {p: [p.p[0], p.p[1], p.p[2]], q: [p.q[0], p.q[1], p.q[2], p.q[3]]};
@@ -2431,6 +2641,23 @@ export function bodyLinkShapes(link: Link): SolidShape[] {
     shapes.push(...partShapes(part));
   }
   return shapes;
+}
+
+/**
+ * Indices, within `bodyLinkShapes(link)`, of the solids that come from the parts `pick` chooses: a measured pad such
+ * as the knit fingertip of an Optimus digit (`p => p.m === 'knit'`) or the rubber palm of a G1 hand, for a selector's
+ * `shape`.
+ */
+export function bodyLinkShapeIndices(link: Link, pick: (part: Part, index: number) => boolean): number[] {
+  const out: number[] = [];
+  let k = 0;
+  link.parts.forEach((part, i) => {
+    if (part.fine || part.coarse || part.span) return;
+    const n = partShapes(part).length;
+    if (pick(part, i)) for (let j = 0; j < n; j++) out.push(k + j);
+    k += n;
+  });
+  return out;
 }
 
 function partShapes(part: Part): SolidShape[] {

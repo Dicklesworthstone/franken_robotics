@@ -309,6 +309,7 @@ export class MealWorkcell {
       map.static_aabbs,
       0.66,
       1.85,
+      true,
     );
     for (const [role, radius] of [["cook", 0.43], ["humanoid", 0.55], ["arm-dog", 0.62]] as const) {
       this.transitMaps.set(
@@ -575,6 +576,7 @@ export class MealWorkcell {
       obstacles,
       Math.max(stride, this.loadedAisles.get(worker.id)?.radius ?? 0),
       1.85,
+      stride === .66,
     );
     start = worker.position;
     const result: FloorPoint[] = [];

@@ -66,6 +66,8 @@ interface Block {
 export class KitchenWalkMap {
   private readonly blocks: Block[];
   private readonly size = 0.20;
+  private readonly xs: number[];
+  private readonly ys: number[];
   private readonly cols: number;
   private readonly rows: number;
   private readonly open: Uint8Array;
@@ -76,23 +78,42 @@ export class KitchenWalkMap {
     obstacles: KitchenAabb[],
     private radius: number,
     height: number,
+    fitAisles = false,
   ) {
-    this.cols = Math.ceil(width / this.size);
-    this.rows = Math.ceil(depth / this.size);
     this.blocks = obstacles.filter((b) => b.min_m[2] < height && b.max_m[2] > 0.025).map((b) => ({
       loX: b.min_m[0],
       hiX: b.max_m[0],
       loY: b.min_m[1],
       hiY: b.max_m[1],
     }));
+    this.xs = this.samples(width, "loX", "hiX", "loY", "hiY", fitAisles);
+    this.ys = this.samples(depth, "loY", "hiY", "loX", "hiX", fitAisles);
+    this.cols = this.xs.length;
+    this.rows = this.ys.length;
     this.open = new Uint8Array(this.rows * this.cols);
     for (let i = 0; i < this.open.length; i++) {
       const p = this.point(i);
       this.open[i] = Number(this.clear(p, p));
     }
   }
+  private samples(
+    extent: number, low: keyof Block, high: keyof Block, crossLow: keyof Block, crossHigh: keyof Block, fit: boolean,
+  ) {
+    const samples = Array.from({length: Math.ceil(extent / this.size)}, (_, i) => (i + .5) * this.size);
+    if (!fit) return samples;
+    // Add the middle of a physically usable corridor only when the regular grid misses it.
+    // Both opposing fixtures must span the same part of the floor.
+    for (const a of this.blocks) for (const b of this.blocks) {
+      const start = a[high] + this.radius, end = b[low] - this.radius;
+      if (end <= start || end - start >= this.size ||
+        a[crossHigh] < b[crossLow] || b[crossHigh] < a[crossLow] ||
+        samples.some(p => p > start && p < end)) continue;
+      samples.push((start + end) / 2);
+    }
+    return samples.sort((a, b) => a - b);
+  }
   private point(i: number): FloorPoint {
-    return [(i % this.cols + 0.5) * this.size, (Math.floor(i / this.cols) + 0.5) * this.size];
+    return [this.xs[i % this.cols]!, this.ys[Math.floor(i / this.cols)]!];
   }
   clear(a: FloorPoint, b: FloorPoint, footprint?: {halfX: number; halfY: number}): boolean {
     const halfX = footprint?.halfX ?? this.radius, halfY = footprint?.halfY ?? this.radius;
@@ -148,10 +169,13 @@ export class KitchenWalkMap {
     return best;
   }
   private nearby(p: FloorPoint) {
-    const col = Math.floor(p[0] / this.size), row = Math.floor(p[1] / this.size);
+    const baseX = Math.floor(p[0] / this.size), baseY = Math.floor(p[1] / this.size);
+    const col = this.xs.findIndex(x => x >= (baseX - 1.5) * this.size - 1e-9);
+    const row = this.ys.findIndex(y => y >= (baseY - 1.5) * this.size - 1e-9);
+    if (col < 0 || row < 0) return -1;
     let nearest = -1, best = Infinity;
-    for (let y = Math.max(0, row - 2); y <= Math.min(this.rows - 1, row + 2); y++) {
-      for (let x = Math.max(0, col - 2); x <= Math.min(this.cols - 1, col + 2); x++) {
+    for (let y = row; y < this.rows && this.ys[y]! <= (baseY + 2.5) * this.size + 1e-9; y++) {
+      for (let x = col; x < this.cols && this.xs[x]! <= (baseX + 2.5) * this.size + 1e-9; x++) {
         const i = y * this.cols + x;
         if (!this.open[i]) continue;
         const q = this.point(i), d = Math.hypot(p[0] - q[0], p[1] - q[1]);

@@ -3,13 +3,34 @@ import { initKitchenWasm } from "./kitchen/badas_edge";
 import { ARCHETYPE_CATALOG } from "./kitchen/frankensim_physics";
 import { CommissaryFleetController, manifestFromKitchenFiles, quatFromRpy } from "./kitchen/lie_fleet";
 import { dockedChassisFootprint, KitchenWalkMap } from "./kitchen/meal_navigation";
-import { mealStations } from "./kitchen/meal_service";
+import { type FloorPoint, mealStations } from "./kitchen/meal_service";
 
 const assets = "../static/kitchen/assets/commissary_catering_3200.";
 const model = await Bun.file(new URL(assets + "scene3d.v1.json", import.meta.url)).json();
 const metadata = await Bun.file(new URL(assets + "site_metadata.json", import.meta.url)).json();
 const room = manifestFromKitchenFiles(metadata, model);
 const docks = Object.entries(mealStations(model.fixtures));
+
+test("a P95 walk keeps its full turning radius through both surveyed prep-table aisles", () => {
+  const radius = .66, map = new KitchenWalkMap(room.room_width_m, room.room_depth_m, room.static_aabbs, radius, 1.85, true);
+  for (const index of [2, 4]) {
+    const south = room.static_aabbs.find(b => b.id === "preptable-prep-" + index)!;
+    const north = room.static_aabbs.find(b => b.id === "preptable-prep-" + (index + 2))!;
+    const y = (south.max_m[1] + north.min_m[1]) / 2;
+    const from: FloorPoint = [south.max_m[0] + radius + .15, y + .34], to: FloorPoint = [2, y];
+    expect(north.min_m[1] - south.max_m[1] - 2 * radius).toBeCloseTo(.052, 6);
+    expect(map.clear(from, to)).toBe(false);
+    const path = map.route(from, to);
+    expect(path.at(-1)).toEqual(to);
+    let p = from;
+    for (const next of path) {
+      expect(map.clear(p, next)).toBe(true);
+      p = next;
+    }
+    const outside: FloorPoint = [to[0], y + .030];
+    expect(map.clear(outside, outside)).toBe(false);
+  }
+});
 
 for (const [radius, height] of [[0.27, 1.60], [0.32, 1.74]] as const) {
   test(`the actual food stations are connected with ${radius} m clearance`, () => {

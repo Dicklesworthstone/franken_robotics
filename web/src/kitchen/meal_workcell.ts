@@ -1376,9 +1376,12 @@ export class MealWorkcell {
         STAFF_FACING_WALK_MAX_M - 0.02 &&
       this.walkMap.clear(worker.position, point);
     let route = passStep ? [point] : this.path(worker.position, point, worker);
+    const panPickup = worker.archetype === "optimus" && assignment?.id === "pasta-pass" && assignment.phase === "collect";
+    const robot = panPickup && ctrl.robots.find(r => r.id === worker.id);
+    const turnBeforeRange = robot && yaw !== undefined && Math.cos(robot.yaw_rad - yaw) < Math.cos(.08);
     if (
       !passStep && assignment && yaw !== undefined &&
-      Math.hypot(worker.position[0] - point[0], worker.position[1] - point[1]) > 0.90
+      (turnBeforeRange || Math.hypot(worker.position[0] - point[0], worker.position[1] - point[1]) > 0.90)
     ) {
       const cold = assignment.station === "cooler" || assignment.station === "freezer";
       // The open walk-in leaf projects more than a metre into the aisle. Line up the
@@ -1595,7 +1598,7 @@ export class MealWorkcell {
           assignment && yaw !== undefined
             ? {
               yaw,
-              faceDockOnApproach: faceOven,
+              faceDockOnApproach: faceOven || panPickup,
               toleranceM: valve || assignment.id === "wash" || this.sinkPickup(assignment) ||
                   this.coldPickup(assignment) || (worker.archetype === "optimus" && assignment.id === "pasta-pass") ||
                   (worker.role === "humanoid" && assignment.phase === "deliver")
@@ -1707,6 +1710,10 @@ export class MealWorkcell {
       // Hold the accepted joint configuration while backing away with the pan.
       // Resolving the same grip again can rotate the vessel into the faucet.
       if (withdraw && !withdraw.cleared && withdraw.index === withdraw.steps.length && carry) continue;
+      // The pinched GN is already in its carrying pose. Hold the accepted
+      // motor angles through the aisle. Solve a new reach at the serving table.
+      if (r.archetype_id === "optimus" && a?.id === "pasta-pass" && a.phase === "deliver" &&
+          withdraw?.cleared && carry && separation >= 1.20) continue;
       if (releasing?.exit && releasing.job === "wash") continue;
       const release = releasing?.retreatLocal && vis
         ? vis.container.localToWorld(releasing.retreatLocal.clone())

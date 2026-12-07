@@ -57,6 +57,29 @@ export interface KitchenTwinHandle {
     doorJ: number,
     doorOpen: boolean,
   ): Float64Array;
+  add_cabinet(ratedW: number, wM: number, dM: number, hM: number, setpointK: number, roomK: number, roomRh: number, pressurePa: number): number;
+  step_cabinet(i: number, dtS: number, setpointK: number, roomK: number, roomRh: number, doorOpen: number): Float64Array;
+  add_gas_griddle(ratedW: number, setpointK: number, roomK: number, pressurePa: number): number;
+  step_gas_griddle(i: number, dtS: number, setpointK: number, roomK: number, foodW: Float64Array, covered: Float64Array): Float64Array;
+  add_tilt_skillet(ratedW: number, roomK: number, pressurePa: number): number;
+  step_tilt_skillet(
+    i: number, dtS: number, setpointK: number, tempK: number, waterKg: number, solidsJK: number, lidded: boolean,
+    roomK: number, roomRh: number,
+  ): Float64Array;
+  add_kettle(elementW: number, capacityM3: number, roomK: number, pressurePa: number): number;
+  step_kettle(
+    i: number, dtS: number, jacketSetK: number, tempK: number, waterKg: number, solidsJK: number, lidded: boolean,
+    roomK: number, roomRh: number,
+  ): Float64Array;
+  add_gas_fryer(ratedW: number, setpointK: number, roomK: number, pressurePa: number): number;
+  fryer_gas_side(i: number): Float64Array;
+  fryer_drop_fries(i: number, vat: number, basket: number, massKg: number): void;
+  fryer_switch(i: number, vat: number, on: boolean): void;
+  step_gas_fryer(i: number, dtS: number, setpointK: number): Float64Array;
+  add_dishwasher(machineW: number, boosterW: number, pressurePa: number): number;
+  step_dishwasher(i: number, dtS: number, racksPerHour: number, wareInK: number, roomK: number, roomRh: number): Float64Array;
+  add_microwave(food: string, massKg: number, t0K: number, dishLM: number, dishWM: number, pressurePa: number): number;
+  step_microwave(i: number, dtS: number, level: number, doorOpen: boolean, roomK: number, roomRh: number): Float64Array;
   free(): void;
 }
 
@@ -234,4 +257,88 @@ export function rangeBurnerInputW(fixture: { archetype_id: string; rated_power_w
   const burners = /-(\d+)B$/.exec(fixture.archetype_id)?.[1];
   if (!burners) throw new Error(`${fixture.archetype_id} is not a multi-burner range`);
   return fixture.rated_power_w / Number(burners);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Hot-line twins: each `step*` is one step of the twin, its result named. See the crate's module docs for each model's
+// physics, what is FrankenSim's own and what is estimated.
+// ---------------------------------------------------------------------------------------------------------------------
+
+type Fixture = { rated_power_w: number; width_mm: number; depth_mm: number; height_mm: number; si_parameters?: Record<string, number | undefined> };
+const c = (k: number) => k - kelvin;
+
+/** A holding cabinet (FrankenSim's `HoldingCabinet`, its F2140 grade's fitted class) built from an assembly fixture. */
+export function addCabinet(twin: KitchenTwinHandle, f: Fixture, setpointC: number, roomC: number, roomRh: number, pressurePa: number) {
+  return twin.add_cabinet(f.rated_power_w, f.width_mm / 1000, f.depth_mm / 1000, f.height_mm / 1000, setpointC + kelvin, roomC + kelvin, roomRh, pressurePa);
+}
+
+/** One cabinet step, the door open by `doorOpen` (0 shut .. 1 wide). Food is not coupled (see the crate's `Cabinet`). */
+export function stepCabinet(twin: KitchenTwinHandle, i: number, dtS: number, setpointC: number, roomC: number, roomRh: number, doorOpen: number) {
+  const v = twin.step_cabinet(i, dtS, setpointC + kelvin, roomC + kelvin, roomRh, doorOpen);
+  return { insideC: c(v[0]!), elementW: v[1]!, envelopeW: v[2]!, doorW: v[3]!, skinC: c(v[4]!), rh: v[5]! };
+}
+
+/** The gas griddle's four zones: heat into food and fraction covered, per zone. */
+export function stepGasGriddle(
+  twin: KitchenTwinHandle, i: number, dtS: number, setpointC: number, roomC: number, foodW: number[], covered: number[],
+) {
+  const v = twin.step_gas_griddle(i, dtS, setpointC + kelvin, roomC + kelvin, Float64Array.from(foodW), Float64Array.from(covered));
+  return {
+    zoneSurfaceC: [c(v[0]!), c(v[1]!), c(v[2]!), c(v[3]!)],
+    zonesFiring: v[4]!, gasW: v[5]!, plateW: v[6]!, flueW: v[7]!, foodW: v[8]!, surfaceLossW: v[9]!,
+  };
+}
+
+/** What a skillet or kettle holds: the kitchen owns it. */
+export interface Contents { temperatureC: number; waterKg: number; solidsJK: number }
+
+export function stepTiltSkillet(
+  twin: KitchenTwinHandle, i: number, dtS: number, setpointC: number, contents: Contents, lidded: boolean, roomC: number, roomRh: number,
+) {
+  const v = twin.step_tilt_skillet(
+    i, dtS, setpointC + kelvin, contents.temperatureC + kelvin, contents.waterKg, contents.solidsJK, lidded, roomC + kelvin, roomRh,
+  );
+  return {
+    temperatureC: c(v[0]!), waterKg: v[1]!, contentsW: v[2]!, elementW: v[3]!,
+    zoneSurfaceC: [c(v[4]!), c(v[5]!), c(v[6]!)], evaporatedKg: v[7]!, boiledKg: v[8]!, topRoomW: v[9]!,
+  };
+}
+
+export function stepKettle(
+  twin: KitchenTwinHandle, i: number, dtS: number, jacketSetC: number, contents: Contents, lidded: boolean, roomC: number, roomRh: number,
+) {
+  const v = twin.step_kettle(
+    i, dtS, jacketSetC + kelvin, contents.temperatureC + kelvin, contents.waterKg, contents.solidsJK, lidded, roomC + kelvin, roomRh,
+  );
+  return {
+    temperatureC: c(v[0]!), waterKg: v[1]!, jacketC: c(v[2]!), jacketGaugePa: v[3]!, elementW: v[4]!, productW: v[5]!,
+    jacketLossW: v[6]!, evaporatedKg: v[7]!, boiledKg: v[8]!, cutoff: v[9]! === 1,
+  };
+}
+
+export function stepGasFryer(twin: KitchenTwinHandle, i: number, dtS: number, setpointC: number) {
+  const v = twin.step_gas_fryer(i, dtS, setpointC + kelvin);
+  return {
+    oilC: [c(v[0]!), c(v[1]!)], gasW: v[2]!, oilW: v[3]!, flueW: v[4]!, tripped: [v[5]! === 1, v[6]! === 1],
+    lifted: v[7]!, liftedCoreC: c(v[8]!), liftedWaterLoss: v[9]!,
+  };
+}
+
+export function stepDishwasher(twin: KitchenTwinHandle, i: number, dtS: number, racksPerHour: number, wareInC: number, roomC: number, roomRh: number) {
+  const v = twin.step_dishwasher(i, dtS, racksPerHour, wareInC + kelvin, roomC + kelvin, roomRh);
+  return {
+    tankC: c(v[0]!), boosterC: c(v[1]!), tankHeaterW: v[2]!, boosterHeaterW: v[3]!, motorsW: v[4]!, waterKgS: v[5]!,
+    vapourKgS: v[6]!, wareW: v[7]!, roomW: v[8]!,
+  };
+}
+
+/** The microwave's food cards (FrankenSim's kitchen-v1 foods). */
+export type MicrowaveFood = "broccoli-floret-raw" | "pasta-semolina-cooked" | "potato-russet-whole" | "sauce-marinara-tomato";
+
+export function stepMicrowave(twin: KitchenTwinHandle, i: number, dtS: number, level: number, doorOpen: boolean, roomC: number, roomRh: number) {
+  const v = twin.step_microwave(i, dtS, level, doorOpen, roomC + kelvin, roomRh);
+  return {
+    meanC: c(v[0]!), coldestC: c(v[1]!), hottestC: c(v[2]!), surfaceC: c(v[3]!), absorbedW: v[4]!, electricW: v[5]!,
+    reflected: v[6]!, penetrationM: v[7]!, edgeRefusal: v[8]! === 1, waterKg: v[9]!,
+  };
 }

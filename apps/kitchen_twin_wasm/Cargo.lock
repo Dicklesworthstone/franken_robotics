@@ -459,8 +459,10 @@ dependencies = [
  "fs-alloc",
  "fs-convection",
  "fs-em",
+ "fs-evidence",
  "fs-exec",
  "fs-gas",
+ "fs-kitchen",
  "fs-material",
  "fs-math",
  "fs-multiphase",
@@ -882,6 +884,15 @@ version = "0.0.1"
 dependencies = [
  "fs-evidence",
  "fs-math",
+]
+
+[[package]]
+name = "fs-kitchen"
+version = "0.0.1"
+dependencies = [
+ "fs-exec",
+ "fs-math",
+ "fs-ports",
 ]
 
 [[package]]

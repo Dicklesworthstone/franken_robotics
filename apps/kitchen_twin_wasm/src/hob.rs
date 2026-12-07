@@ -237,7 +237,7 @@ pub fn step_pot(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kitchen_appliance::{DayAppliance, OperatingDay, run_day, with_cx};
+    use crate::kitchen_appliance::{DayAppliance, HobBurner, OperatingDay, run_day, with_cx};
 
     const ROOM_K: f64 = 295.15;
     const P_PA: f64 = 101_325.0;
@@ -285,6 +285,7 @@ mod tests {
                     input_hhv_w: input_w,
                     pilot_hhv_w: pilot_w,
                     pot: pot.clone(),
+                    burner: HobBurner::default(),
                 },
                 &day,
                 cx,

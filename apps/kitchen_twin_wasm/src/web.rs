@@ -42,6 +42,13 @@ pub const COMBI_FIELDS: [&str; 12] = [
 pub struct KitchenTwin {
     burners: Vec<Burner>,
     combis: Vec<Combi>,
+    pub(crate) cabinets: Vec<crate::cabinet::Cabinet>,
+    pub(crate) griddles: Vec<crate::griddle::GasGriddle>,
+    pub(crate) skillets: Vec<crate::skillet::TiltSkillet>,
+    pub(crate) kettles: Vec<crate::kettle::Kettle>,
+    pub(crate) fryers: Vec<crate::fryer::GasFryer>,
+    pub(crate) dishwashers: Vec<crate::dish::Dishwasher>,
+    pub(crate) microwaves: Vec<crate::microwave::Microwave>,
 }
 
 #[wasm_bindgen]
@@ -49,7 +56,17 @@ impl KitchenTwin {
     #[wasm_bindgen(constructor)]
     #[must_use]
     pub fn new() -> Self {
-        Self { burners: Vec::new(), combis: Vec::new() }
+        Self {
+            burners: Vec::new(),
+            combis: Vec::new(),
+            cabinets: Vec::new(),
+            griddles: Vec::new(),
+            skillets: Vec::new(),
+            kettles: Vec::new(),
+            fryers: Vec::new(),
+            dishwashers: Vec::new(),
+            microwaves: Vec::new(),
+        }
     }
 
     /// The field names of [`Self::step_pot`]'s result, in order.

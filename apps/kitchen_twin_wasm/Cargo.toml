@@ -18,8 +18,11 @@ crate-type = ["cdylib", "rlib"]
 fs-airflow = { path = "../../../frankensim/crates/fs-airflow", features = ["component"] }
 fs-alloc = { path = "../../../frankensim/crates/fs-alloc" }
 fs-convection = { path = "../../../frankensim/crates/fs-convection" }
-fs-em = { path = "../../../frankensim/crates/fs-em", features = ["component"] }
+fs-em = { path = "../../../frankensim/crates/fs-em", features = ["component", "plane-wave"] }
+fs-evidence = { path = "../../../frankensim/crates/fs-evidence" }
 fs-exec = { path = "../../../frankensim/crates/fs-exec" }
+# FrankenSim's kitchen safety interlocks (UL 197 high limit, boil-dry cutoff).
+fs-kitchen = { path = "../../../frankensim/crates/fs-kitchen" }
 fs-gas = { path = "../../../frankensim/crates/fs-gas", features = ["component"] }
 fs-material = { path = "../../../frankensim/crates/fs-material", features = ["component"] }
 fs-math = { path = "../../../frankensim/crates/fs-math" }

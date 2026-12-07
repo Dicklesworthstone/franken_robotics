@@ -168,6 +168,9 @@ test("one cook visibly portions all 25 guests from the actual soup and pasta pan
   const {b,a}=atJob("serve"),p=await props();
   const result=perform(b,a,p,26000,true);
   expect(result.poses.size,result.receipt).toBe(50);
+  const plated=[...result.poses.keys()].map(key=>key.split("/")[2]);
+  expect(plated.slice(0,25)).toEqual(Array(25).fill("pasta"));
+  expect(plated.slice(25)).toEqual(Array(25).fill("soup"));
   expect(result.released,result.receipt).toBe(true);expect(b.completed.has("serve"),result.receipt).toBe(true);
   expect(result.flangesCleared,result.receipt).toBe(true);
   expect(b.portionsServed("soup")).toBe(25);expect(b.portionsServed("pasta")).toBe(25);

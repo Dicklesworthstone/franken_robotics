@@ -63,7 +63,8 @@ export class MealToolsWork {
     if(s.hold?.job!==a.id||s.hold.worker!==a.worker){
       // A second worker cannot acquire an implement still in someone else's custody.
       if(s.hold&&s.hold.step!=="done")return null;
-      const component:Part=a.id==="broccoli-serve"?"broccoli":b.portionsServed("soup")<=b.portionsServed("pasta")?"soup":"pasta";
+      // The USDA recipe places the macaroni in the bowls before the minestrone is ladled over it.
+      const component:Part=a.id==="broccoli-serve"?"broccoli":b.portionsServed("pasta")<25?"pasta":"soup";
       s.hold={worker:a.worker,job:a.id,step:"pickup",component,ordinal:b.portionsServed(component),contactAt:-Infinity};
     }
     return s as Slot&{hold:Hold};
@@ -237,7 +238,7 @@ export class MealToolsWork {
         else{
           if(a.id==="serve"&&b.portionsServed(h.component)>h.ordinal){
             const other=h.component==="soup"?"pasta":"soup";
-            if(b.portionsServed(other)<25)h.component=other;
+            if(b.portionsServed(h.component)>=25&&b.portionsServed(other)<25)h.component=other;
           }
           h.ordinal=b.portionsServed(h.component);h.step=h.ordinal>=25?"return":"over-pan";
         }

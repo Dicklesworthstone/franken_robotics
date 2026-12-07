@@ -5,7 +5,7 @@ import { MealUtensil, type UtensilUse } from "./meal_utensils";
 import type { LinkMotion, RigidPose } from "./spatial_contacts";
 
 type Part="soup"|"pasta"|"broccoli";
-type Step="pickup"|"lift"|"over-board"|"work"|"over-pan"|"scoop"|"lift-scoop"|"over-bowl"|"pour"|"lift-pour"|"return"|"reseat"|"clear"|"done";
+type Step="pickup"|"lift"|"over-board"|"work"|"lift-cut"|"over-pan"|"scoop"|"lift-scoop"|"over-bowl"|"pour"|"lift-pour"|"return"|"reseat"|"clear"|"done";
 export type WorkToolId="prep-knife"|"service-ladle";
 export interface ToolPlan { key:string; target:Vector3; stancePoint:Vector3; held:boolean; gesture:StaffGesture; toolId:WorkToolId }
 export interface ToolFixture {tool:MealUtensil; park:RigidPose}
@@ -26,6 +26,8 @@ const utensilOf=(job:MealAssignment["id"]):WorkToolId|null=>job==="knife"?"prep-
 const isHeld=(s:Step)=>s!=="pickup"&&s!=="clear"&&s!=="done";
 const atDish=(s:Step)=>s==="over-bowl"||s==="pour"||s==="lift-pour";
 const useOf=(s:Slot):UtensilUse=>s.id==="prep-knife"?"chop":s.hold&&atDish(s.hold.step)?"pour":"scoop";
+// A diagonal right-handed draw brings the heel clear of the near transport bar.
+const cuttingYaw=-0.61;
 
 /** Custody advances only from the accepted cook and the accepted transform returned by the contact solver. */
 export class MealToolsWork {
@@ -40,6 +42,10 @@ export class MealToolsWork {
   portion(){
     const h=this.slots["service-ladle"].hold;
     return h&&(h.step==="lift-scoop"||h.step==="over-bowl"||h.step==="pour")?{component:h.component,ordinal:h.ordinal}:null;
+  }
+  get bladeInRow(){
+    const step=this.slots["prep-knife"].hold?.step;
+    return step==="work"||step==="lift-cut";
   }
   get cutting(){return this.slots["prep-knife"].hold?.step==="work";}
   private state(b:KitchenMealService,a:MealAssignment) {
@@ -67,10 +73,14 @@ export class MealToolsWork {
     if(h.step==="lift-scoop"||h.step==="lift-pour"){
       target.copy(toThree(s.accepted));target.y=travelY;
     }
+    if(h.step==="lift-cut"){
+      // Lift the accepted edge clear of the entire carrot row before turning it flat for the rack.
+      target.copy(toThree(s.accepted));target.y+=0.10;
+    }
     if(h.step==="over-board"){
       const above=this.geometry.foodPoint(a.id,h.component,h.ordinal,false);
       above.y+=0.14;
-      s.tool.pinchForWorkPoint(above,s.tool.heldPose(h.frame!,"chop"),target,"blade_belly");
+      s.tool.pinchForWorkPoint(above,s.tool.heldPose(h.frame!,"chop",undefined,undefined,cuttingYaw),target,"blade_belly");
     }
     if(h.step==="work"||h.step==="scoop"||h.step==="pour"||h.step==="over-pan"||h.step==="over-bowl"){
       const work=this.geometry.foodPoint(a.id,h.component,h.ordinal,atDish(h.step));
@@ -84,7 +94,7 @@ export class MealToolsWork {
         // on shallow food to keep that hand clear while the bowl still enters the contents.
         h.scoopPitch=s.tool.scoopPitchForRise(pan.rim+0.094-work.y);
       }
-      const pose=s.tool.heldPose(frame,useOf(s),board,h.scoopPitch);
+      const pose=s.tool.heldPose(frame,useOf(s),board,h.scoopPitch,h.step==="work"?cuttingYaw:0);
       if(pan){
         // The last pasta portions form a shallow layer. Graze its bottom with enough clearance
         // for the contact solver's 1.5 mm skin and the real metal depth at the chosen angle.
@@ -129,7 +139,9 @@ export class MealToolsWork {
     // A blocked stroke leaves its old metal pose in the scene. Only a real hand gripping that pose can advance it.
     if(!near(p,0.022))return false;
     if(h.step==="lift"||h.step==="return"){
-      if(p.y-park.y>=(s.id==="service-ladle"?0.142:0.072) && Math.hypot(p.x-park.x,p.z-park.z)<0.035)
+      // Turn the blade flat above its magnetic support before the hand starts lowering it onto the rails.
+      const aligned=s.id!=="prep-knife"||h.step!=="return"||kq(s.accepted).angleTo(kq(s.park))<0.02;
+      if(aligned&&p.y-park.y>=(s.id==="service-ladle"?0.142:0.072) && Math.hypot(p.x-park.x,p.z-park.z)<0.035)
         h.step=h.step==="return"?"reseat":s.id==="prep-knife"?"over-board":"over-pan";
       return false;
     }
@@ -139,6 +151,12 @@ export class MealToolsWork {
     }
     if(h.step==="over-board"){
       if(h.command&&near(h.command.target,0.025))h.step="work";
+      return false;
+    }
+    if(h.step==="lift-cut"){
+      const rowY=this.geometry.foodPoint(a.id,h.component,h.ordinal,false).y;
+      const edgeY=Math.min(s.tool.socketWorld("blade_tip",new Vector3()).y,s.tool.socketWorld("blade_heel",new Vector3()).y);
+      if(h.command&&near(h.command.target,0.025)&&edgeY>rowY+0.035)h.step="return";
       return false;
     }
     if(h.step==="over-pan"||h.step==="over-bowl"||h.step==="lift-scoop"||h.step==="lift-pour"){
@@ -161,7 +179,7 @@ export class MealToolsWork {
       h.lastCut={at:f.time_s,mid};
       if(moving&&bladeTouch!==false&&f.gesture==="chop"&&edge.closestPointToPoint(work,true,new Vector3()).distanceTo(work)<0.019)h.contactAt=f.time_s;
       const cutting=Boolean(moving&&f.gesture==="chop"&&f.time_s-h.contactAt<0.50);
-      if(cutting&&b.remainingWorkS(a)<=0.30){h.step="return";return false;}
+      if(cutting&&b.remainingWorkS(a)<=0.30){h.step="lift-cut";return false;}
       return cutting;
     }
     const rim=s.tool.socketWorld("pour_target",new Vector3());
@@ -198,9 +216,10 @@ export class MealToolsWork {
         const walking=h.step==="over-pan"||h.step==="over-bowl";
         // Sweep the edge just above the polymer insert. The same 1.5 mm contact skin protects
         // the board throughout a fast wrist rotation while the edge still cuts into the carrot.
-        const to=s.tool.heldMotion(proposal,walking?"carry":useOf(s),h.step==="work"?this.geometry.boardY()+0.0025:undefined,h.scoopPitch).to;
+        const to=s.tool.heldMotion(proposal,walking?"carry":useOf(s),h.step==="work"?this.geometry.boardY()+0.0025:undefined,h.scoopPitch,
+          h.step==="work"||h.step==="over-board"?cuttingYaw:0).to;
         // Lift straight out of the vessel at the accepted angle. Carry the bowl upright across adjacent dishes.
-        const straight=h.step==="lift-scoop"||h.step==="lift-pour";
+        const straight=h.step==="lift-cut"||h.step==="lift-scoop"||h.step==="lift-pour";
         const level=h.step==="lift"||h.step==="return"||h.step==="reseat";
         const rot=straight?kq(s.accepted):level?kq(s.park):kq(to);
         const turn=kq(s.accepted).rotateTowards(rot,3.4*proposal.dt_s);

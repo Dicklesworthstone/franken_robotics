@@ -118,12 +118,14 @@ export class MealUtensil {
   depthBelowRim(pose:RigidPose){return -this.lowestPointFromRim(pose,new Vector3()).y;}
   /** Kitchen-frame pose, pure at either end of a swept proposal. The knife rocks about the board when its
    * real pinch is in reach of the supplied plane. The ladle levels as the accepted hand lifts on a scoop. */
-  heldPose(frame:HandFrame,use:UtensilUse,boardY?:number,minScoopPitch=0.37):RigidPose {
+  heldPose(frame:HandFrame,use:UtensilUse,boardY?:number,minScoopPitch=0.37,knifeYaw=0):RigidPose {
     if((use==="chop")!==(this.kind==="knife"))throw new RangeError("Invalid gesture for "+this.kind);
     if(boardY!==undefined&&!Number.isFinite(boardY))throw new RangeError("Invalid board height");
     if(!Number.isFinite(minScoopPitch)||minScoopPitch<0||minScoopPitch>0.70)throw new RangeError("Invalid ladle inclination");
+    if(!Number.isFinite(knifeYaw))throw new RangeError("Invalid knife angle");
     const pinch=inThree(frame.sockets.pinch_grip_R), lower=inThree(frame.sockets.grip_R);
-    const fwd=new Vector3(Math.cos(frame.root.yaw),0,-Math.sin(frame.root.yaw));
+    const yaw=frame.root.yaw+(this.kind==="knife"?knifeYaw:0);
+    const fwd=new Vector3(Math.cos(yaw),0,-Math.sin(yaw));
     const across=new Vector3().crossVectors(up,fwd);
     let dip:number, roll=0;
     if(use==="chop") {
@@ -149,9 +151,9 @@ export class MealUtensil {
     return asKitchenPose(pinch,q);
   }
 
-  heldMotion(p:StaffMotionProposal,use:UtensilUse,boardY?:number,minScoopPitch=0.37):LinkMotion {
-    return {from:this.heldPose({root:p.from,sockets:p.sockets_from},use,boardY,minScoopPitch),
-      to:this.heldPose({root:p.to,sockets:p.sockets_to},use,boardY,minScoopPitch)};
+  heldMotion(p:StaffMotionProposal,use:UtensilUse,boardY?:number,minScoopPitch=0.37,knifeYaw=0):LinkMotion {
+    return {from:this.heldPose({root:p.from,sockets:p.sockets_from},use,boardY,minScoopPitch,knifeYaw),
+      to:this.heldPose({root:p.to,sockets:p.sockets_to},use,boardY,minScoopPitch,knifeYaw)};
   }
 
   /** Put the CAD's lowest metal or polymer point on the work surface, centered over this Three world point.

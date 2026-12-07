@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { Box3, InstancedMesh, Vector3 } from "three";
+import { Box3, InstancedMesh, Quaternion, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { KitchenStaffCrew, parseStaffManifest } from "./kitchen/kitchen_staff";
 import { MealProps } from "./kitchen/meal_props";
@@ -36,12 +36,26 @@ function perform(b:KitchenMealService,a:MealAssignment,p:MealProps,limit:number,
   const dt=1/30,poses=new Map<string,Vector3>();
   let last="",receipt="",seq=0,anyContact=false,released=false,heldOnce=false,blockedChecked=false;
   let peakW=0,minPourC=Infinity,frozenCutChecked=false;
+  const parkedRotation=p.knife.mesh.getWorldQuaternion(new Quaternion());
+  let liftingEdge:{rotation:Quaternion;bellyY:number}|undefined;
   const start=b.elapsedS,electricity=()=>b.soup.passHeatJ+b.pasta.passHeatJ+b.side.passHeatJ;
   for(let i=0;i<limit;i++){
     p.update(b);
     const plan=p.tools.plan(b,a)!;
     keys.add(plan.key);
     if(last!==plan.key){
+      if(plan.key.includes("/lift-cut/")){
+        expect(p.tools.cutting).toBe(false);
+        expect(p.cutContact(b)?.foodShapes).toEqual([8,9,10,11]);
+        liftingEdge={rotation:p.knife.mesh.getWorldQuaternion(new Quaternion()),bellyY:p.knife.socketWorld("blade_belly",new Vector3()).y};
+      }
+      if(liftingEdge&&plan.key.includes("/return/")){
+        expect(p.cutContact(b)).toBeNull();
+        expect(p.knife.socketWorld("blade_belly",new Vector3()).y-liftingEdge.bellyY).toBeGreaterThan(0.07);
+        expect(p.knife.mesh.getWorldQuaternion(new Quaternion()).angleTo(liftingEdge.rotation)).toBeLessThan(0.001);
+      }
+      if(liftingEdge&&plan.key.includes("/reseat/"))
+        expect(p.knife.mesh.getWorldQuaternion(new Quaternion()).angleTo(parkedRotation)).toBeLessThan(0.021);
       const d=stations[a.station], n=[Math.cos(d.yaw),Math.sin(d.yaw)];
       const goal={x:plan.target.x-0.36*n[0]!,y:-plan.target.z-0.36*n[1]!,yaw:d.yaw};
       actor.dispatch({staff_id:a.worker,seq:++seq,preset:"p50",...(last?{}:{at:goal}),goal,activity:"prep",
@@ -104,7 +118,7 @@ function perform(b:KitchenMealService,a:MealAssignment,p:MealProps,limit:number,
 test("real knife must be picked up from the board, meet the actual carrot and return to support before hand contact clears",async()=>{
   const {b,a}=atJob("knife"),p=await props();
   const result=perform(b,a,p,11000);
-  expect([...new Set(result.keys.map(k=>k.split("/")[1]))]).toEqual(["pickup","lift","over-board","work","return","reseat","clear","done"]);
+  expect([...new Set(result.keys.map(k=>k.split("/")[1]))]).toEqual(["pickup","lift","over-board","work","lift-cut","return","reseat","clear","done"]);
   expect(result.anyContact).toBe(true);expect(result.heldOnce).toBe(true);expect(result.released).toBe(true);
   expect(result.blockedChecked).toBe(true);expect(result.frozenCutChecked).toBe(true);
   const parked=p.physical(b).find(v=>v.id==="prep-knife")!;

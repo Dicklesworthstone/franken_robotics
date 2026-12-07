@@ -57,7 +57,7 @@ function produce(chopped:boolean) {
     zucchini.rotation.x=1.25;
     for(let i=0;i<2;i++)part(out,new SphereGeometry(0.033+i*0.003,14,10),i?celery:ivory,0.025+0.059*i,0.049,0.058);
     for(let i=0;i<4;i++) {
-      const leaf=part(out,new SphereGeometry(0.027,8,6),green,-0.09+i*0.023,0.059,-0.064);
+      const leaf=part(out,new SphereGeometry(0.027,8,6),green,0.044+i*0.023,0.059,-0.072);
       leaf.scale.set(0.64,0.25,1);
     }
   }
@@ -142,7 +142,7 @@ export class MealProps {
       this.vessel("NSF-STOCKPOT-8QT",load),this.vessel("NSF-HOTEL-PAN-HALF-4IN",load),MealUtensil.load("knife",load),MealUtensil.load("ladle",load)]);
     return new MealProps(stations,soup,pasta,pan,knife,ladle);
   }
-  private constructor(private stations:MealStations,soupPot:Group,pastaPot:Group,pan:Group,knife:MealUtensil,ladle:MealUtensil) {
+  private constructor(private stations:MealStations,soupPot:Group,pastaPot:Group,pan:Group,readonly knife:MealUtensil,ladle:MealUtensil) {
     this.root.name="Family service cookware and ingredients";
     for(const [id,dock] of [["cooler",stations.cooler],["freezer",stations.freezer]] as const){
       const shelf=new Group();
@@ -307,7 +307,7 @@ export class MealProps {
         return c==="broccoli"?stance.addScaledVector(tangent,phase==="pour"?-0.12:-0.10):stance;
       },
       foodPoint:(job,c,ordinal,receiving)=>{
-        if(job==="knife")return this.whole.getObjectByName("carrot-on-board")!.getWorldPosition(new Vector3());
+        if(job==="knife")return this.whole.getObjectByName("carrot-on-board")!.localToWorld(new Vector3(0,-0.046,0));
         if(receiving){
           const bowl=this.bowls[Math.min(4,Math.floor(ordinal/5))]!;
           return c==="broccoli"?broccoliPourPoint(bowl.side):bowl.soup.localToWorld(new Vector3(0,0.148,0));
@@ -433,7 +433,7 @@ export class MealProps {
   /** Only the steel blade and the row of four raw carrots under its edge can yield during an active cut. */
   cutContact(batch:KitchenMealService):FoodCutContact|null {
     const lot=batch.lots.produce;
-    return this.tools.cutting&&lot.at==="board"&&!lot.holder&&this.whole.visible?this.cutPair:null;
+    return this.tools.bladeInRow&&lot.at==="board"&&!lot.holder&&this.whole.visible?this.cutPair:null;
   }
   /** The accepted handling bar in renderer world coordinates. */
   cargoGripWorld(id:CargoId,out:Vector3,role?:MealRole):Vector3|null {

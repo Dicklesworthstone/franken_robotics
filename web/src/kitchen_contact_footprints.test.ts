@@ -4,6 +4,7 @@ import { Mesh, Vector3 } from "three";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
 import { initKitchenWasm } from "./kitchen/badas_edge";
 import { appendOptimusFootprint } from "./kitchen/contact_footprints";
+import { ARCHETYPE_CATALOG } from "./kitchen/frankensim_physics";
 import { CommissaryFleetController, quatFromRpy, type RobotPacket } from "./kitchen/lie_fleet";
 
 test("Optimus peer contacts follow the projected articulated CAD through turns, gait and bracing", () => {
@@ -61,9 +62,13 @@ test("a rejected chassis advance keeps the accepted Optimus toe pose after the o
   fleet.setTaskPath(robot.id, [[10.2, 1.6, 0]], "Carry stock along the aisle");
   const idle = { source: "idle", frame_seq: 0, collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0, latency_ms: 0 };
   let walking = fleet.snapshot().robots[0]!;
-  for (let i = 0; i < 90 && walking.joints.mech_clock_s < 0.3; i++) {
+  // Exercise a fully engaged stride at the same foot phase, after the startup ramp.
+  const at = ARCHETYPE_CATALOG.optimus!.gait_period_s! + 0.3;
+  for (let i = 0; i < 180 && walking.joints.mech_clock_s < at; i++) {
     walking = fleet.step(1 / 30, idle).robots[0]!;
   }
+  expect(walking.joints.mech_clock_s).toBeGreaterThanOrEqual(at);
+  expect(walking.joints.gait_blend ?? Math.min(1, walking.velocity.speed_mps / 0.14)).toBe(1);
   expect(walking.velocity.speed_mps).toBeGreaterThan(0.2);
   const cad = new KitchenCadFleet();
   const toeTip = (r: RobotPacket) => {

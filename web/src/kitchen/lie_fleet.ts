@@ -24,7 +24,7 @@ import { getKitchenWasmBindings, initKitchenWasm, type KitchenWasmBindings } fro
 import { Euler, Vector3 } from "three";
 import { makers, type Body } from "../figures/bodies";
 import { quadArmCommand, quadArmGripLocal } from "../figures/quad-arm";
-import { advanceContactStance, appendOptimusFootprint, type ContactPose } from "./contact_footprints";
+import { advanceContactStance, advanceGaitBlend, appendOptimusFootprint, type ContactPose } from "./contact_footprints";
 import { driveStance, nominalLegAngles, type LegAngles, type LegSample } from "./stance_drive";
 import { coldRoomWalls } from "./cold_room_walls";
 
@@ -1539,6 +1539,11 @@ export class CommissaryFleetController {
             const braking = Math.min(bodyIn[bi + 20]!, r.mechanics.contact.mu_floor * STANDARD_GRAVITY_MPS2);
             pose = { ...current, time: current.time + clockStep, phase: current.phase + 2 * Math.PI * clockStep,
               speed: gaitGroundRate(spec, Math.max(0, speed - braking * subDt), yawRate) };
+            // The free native substep can cross walking speed in a single solve.
+            // Start its swept CAD at the accepted engagement, including when braking.
+            current.gaitBlend = Math.min(1, previous.speed / 0.14);
+            const blend = advanceGaitBlend(current.gaitBlend, pose.speed, subDt, spec.gait_period_s);
+            if (blend !== Math.min(1, pose.speed / 0.14)) pose.gaitBlend = blend;
           } else {
             pose = advanceContactStance(previous, sensed, subDt);
           }
@@ -1893,12 +1898,11 @@ export class CommissaryFleetController {
       if (oldLeg) {
         const dt = nextTime - this.sim_time_s;
         const spec = ARCHETYPE_CATALOG[robot.archetype_id]!;
-        const pivotSpeed = gaitGroundRate(spec, 0, robot.angular_vel_rps[2]);
-        if (pivotSpeed > Math.hypot(...robot.linear_vel_mps)) {
-          // An in-place turn still has a step cycle; the native odometer includes this same arc.
-          const amount = dt * Math.PI / spec.gait_period_s!;
-          robot.joints.gait_blend = oldLeg.blend + Math.max(-amount, Math.min(amount, Math.min(1, pivotSpeed / 0.14) - oldLeg.blend));
-        }
+        const speed = Math.hypot(...robot.linear_vel_mps);
+        // A loaded start can saturate traction and reach walking speed in one tick.
+        // Engage the gait from its accepted amplitude before applying any open-loop motor increment.
+        const blend = advanceGaitBlend(oldLeg.blend, gaitGroundRate(spec, speed, robot.angular_vel_rps[2]), dt, spec.gait_period_s!);
+        robot.joints.gait_blend = blend === Math.min(1, speed / 0.14) && robot.joints.impact_brace === undefined ? undefined : blend;
         robot.joints.leg_angles_rad = driveStance(robot.archetype_id, oldLeg, legSample(robot)!, dt, lostTraction.has(robot.id));
       }
       syncArmDog(robot);

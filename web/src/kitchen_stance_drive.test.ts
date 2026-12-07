@@ -6,7 +6,7 @@ import {addPack} from "./figures/three-kit";
 import {initKitchenWasm} from "./kitchen/badas_edge";
 import {KitchenCadFleet} from "./kitchen/body_mesh";
 import {BUILTIN_COMMISSARY, CommissaryFleetController, type RobotPacket} from "./kitchen/lie_fleet";
-import {WET_FLOOR_MU} from "./kitchen/frankensim_physics";
+import {ARCHETYPE_CATALOG, WET_FLOOR_MU} from "./kitchen/frankensim_physics";
 import type {FootContact} from "./kitchen/sole_contact";
 
 beforeAll(async () => {
@@ -117,6 +117,34 @@ function maneuver(kind: "optimus" | "g1", wet: boolean) {
 }
 
 for (const kind of ["g1", "optimus"] as const) {
+  test(kind + " engages its gait progressively on a loaded dock withdrawal", () => {
+    const fleet = new CommissaryFleetController({...BUILTIN_COMMISSARY, static_aabbs: []}, "service");
+    const carrier = fleet.robots.find(r => r.archetype_id === kind)!;
+    for (const other of [...fleet.robots]) if (other !== carrier) fleet.removeRobot(other.id);
+    const [x, y] = carrier.pose.t, yaw = carrier.yaw_rad, dt = 1 / 30;
+    const back = [-Math.cos(yaw), -Math.sin(yaw)] as const;
+    fleet.setPayload(carrier.id, 3.2, [0.42, 0.08, 1.03]);
+    fleet.setTaskPath(carrier.id, [[x + 0.55 * back[0], y + 0.55 * back[1], 0]], "Withdraw loaded tray",
+      {yaw, toleranceM: 0.035, faceDockOnApproach: true});
+    const period = ARCHETYPE_CATALOG[kind]!.gait_period_s!;
+    let prior = 0, peakSlip = 0, reverseM = 0, engagedUnderAcceleration = false, reachedFullGait = false;
+    for (let i = 0; i < 60; i++) {
+      const packet = fleet.step(dt, noPrediction), robot = packet.robots[0]!;
+      expect(packet.engine_backend).toBe("rust-wasm-delassus-frob-lie");
+      const blend = robot.joints.gait_blend ?? Math.min(1, robot.velocity.speed_mps / 0.14);
+      expect(Math.abs(blend - prior)).toBeLessThanOrEqual(dt * Math.PI / period + 1e-10);
+      engagedUnderAcceleration ||= robot.velocity.linear_mps[0] < -0.14 && blend < 0.5;
+      reachedFullGait ||= blend === 1;
+      peakSlip = Math.max(peakSlip, robot.mechanics.contact.slip_ratio);
+      reverseM = (robot.pose_blender_m.x - x) * back[0] + (robot.pose_blender_m.y - y) * back[1];
+      prior = blend;
+    }
+    expect(engagedUnderAcceleration).toBe(true);
+    // The loaded Gen 2 saturates on the first dry reverse step in the real cooler.
+    if (kind === "optimus") expect(peakSlip).toBeGreaterThan(0.2);
+    expect(reachedFullGait).toBe(true);
+    expect(reverseM).toBeGreaterThan(0.4);
+  });
   test(kind + " steers its actual planted shoes through a native turn while lifting the swing foot", () => {
     const r = maneuver(kind, false);
     expect(r.maxYawSpeed).toBeGreaterThan(1.3);

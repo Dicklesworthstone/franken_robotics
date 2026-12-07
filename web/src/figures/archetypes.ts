@@ -158,8 +158,8 @@ export const archetypes: Archetype[] = [
 ];
 
 /**
- * Named robots: real machines, each one of the eighteen kinds above, drawn to their makers' published shape and
- * numbers. `dof` counts actuated coordinates, as for the kinds; joints a linkage drives from another are passive.
+ * Named configurations of the eighteen kinds. `dof` counts actuated coordinates, as for the kinds; joints a
+ * linkage drives from another are passive.
  */
 export const named: Archetype[] = [
   {
@@ -170,6 +170,15 @@ export const named: Archetype[] = [
     symmetry: "C₂",
     layout: "Tesla’s humanoid: 28 body actuators, a two-axis neck, and hands of 11 joints driven by 6 motors each.",
     tests: "Walks heel to toe on roller-screw knees and ankles, and sees through cameras behind its visor.",
+  },
+  {
+    id: "quad-arm",
+    of: "quad-mammal",
+    name: "Robot dog with arm",
+    dof: 19,
+    symmetry: "C₂",
+    layout: "The four-legged trotter carries a six-axis arm sized from Boston Dynamics’ Spot Arm drawings.",
+    tests: "Opens its powered jaw to grasp a tote handle, then folds the load toward its shoulders for transport.",
   },
   {
     id: "g1",

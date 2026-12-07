@@ -9,6 +9,7 @@
  */
 import { g1 } from "./g1";
 import { optimus } from "./optimus";
+import { quadArm } from "./quad-arm";
 import type { OptimusShell } from "./optimus-shells";
 
 export type V3 = [number, number, number];
@@ -2897,6 +2898,7 @@ export const makers: Record<string, (idle?: boolean) => Body> = {
   "balancer-2w": (idle = false) => balancer(idle),
   // Named robots follow the eighteen kinds, in the order of `named` in archetypes.ts.
   optimus: (idle = false) => optimus(idle),
+  "quad-arm": (idle = false) => quadArm(makers["quad-mammal"]!(idle), idle),
   g1: (idle = false) => g1(idle),
 };
 

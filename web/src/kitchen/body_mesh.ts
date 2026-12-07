@@ -7,6 +7,7 @@
 
 import * as THREE from 'three';
 import { makers, type Body, type Link, type Mat, type Part } from '../figures/bodies';
+import { QUAD_ARM, quadArmLinkAngle } from '../figures/quad-arm';
 import { ownPlace, placed, treads } from '../figures/envelope';
 import * as threeKit from '../figures/three-kit';
 const { materials, merged, solid } = threeKit;
@@ -196,6 +197,7 @@ interface BuiltRobotVisual {
   modelRoot: THREE.Group;
   body: Body;
   posed: PosedLink[];
+  gripPads?: { fixed: THREE.Object3D; moving: THREE.Object3D };
   disposables: THREE.BufferGeometry[];
   meshReadySnapshot: boolean;
   mats: Record<Mat, THREE.MeshStandardMaterial>;
@@ -520,6 +522,8 @@ export class KitchenCadFleet {
     this.markSelectable(container, id);
     this.group.add(container);
 
+    const fixedPad = modelRoot.getObjectByName(QUAD_ARM.fixedPad);
+    const movingPad = modelRoot.getObjectByName(QUAD_ARM.movingPad);
     return {
       id,
       archetypeId,
@@ -528,6 +532,7 @@ export class KitchenCadFleet {
       modelRoot,
       body,
       posed,
+      gripPads: fixedPad && movingPad ? { fixed: fixedPad, moving: movingPad } : undefined,
       disposables,
       meshReadySnapshot,
       mats,
@@ -678,7 +683,9 @@ export class KitchenCadFleet {
         node.quaternion.copy(set);
 
         let angle = link.turn ? THREE.MathUtils.lerp(link.turn(0), link.turn(t), motionBlend) : 0;
-        if (arch === 'ackermann') {
+        if (arch === 'quad-arm' && r.joints.arm_joints_rad?.length === 6) {
+          angle = quadArmLinkAngle(link.name, r.joints.arm_joints_rad, r.joints.gripper_open) ?? angle;
+        } else if (arch === 'ackermann') {
           if (link.name === 'front.left.knuckle') {
             angle = leftSteer;
           } else if (link.name === 'front.right.knuckle') {
@@ -896,6 +903,17 @@ export class KitchenCadFleet {
     if (!vis) return false;
     vis.eyeCamera.getWorldPosition(outPos);
     vis.eyeCamera.getWorldQuaternion(outQuat);
+    return true;
+  }
+
+  /** World-space midpoint between the two inner jaw faces, with the fixed finger pointing along local +x. */
+  readToolFrame(robotId: string, outPos: THREE.Vector3, outQuat: THREE.Quaternion): boolean {
+    const grip = this.visuals.get(robotId)?.gripPads;
+    if (!grip) return false;
+    grip.fixed.getWorldPosition(outPos);
+    grip.moving.getWorldPosition(this._worldVec);
+    outPos.lerp(this._worldVec, 0.5);
+    grip.fixed.getWorldQuaternion(outQuat);
     return true;
   }
 

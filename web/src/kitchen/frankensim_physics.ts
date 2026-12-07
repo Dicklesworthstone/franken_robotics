@@ -11,6 +11,7 @@ import * as figArchetypes from '../figures/archetypes';
 import { makers, type Body } from '../figures/bodies';
 import { envelope, frames, ownPlace, placed } from '../figures/envelope';
 import { optimusCard } from '../figures/optimus';
+import { QUAD_ARM } from '../figures/quad-arm';
 import { solid } from '../figures/three-kit';
 
 export const STANDARD_GRAVITY_MPS2 = 9.80665;
@@ -356,6 +357,7 @@ function buildSpec(a: Archetype & { of?: string }): ArchetypePhysicsSpec {
     'tracked-flipper': 48.0,
     ackermann: 36.0,
     'rocker-bogie': 34.0,
+    'quad-arm': QUAD_ARM.massKg,
     'quad-mammal': 24.0,
     'wheel-leg': 28.0,
     'swerve-4': 26.0,

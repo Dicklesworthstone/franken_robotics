@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { roster } from "./figures/archetypes";
 import { ARCHETYPE_LIST, DRY_FLOOR_MU, WET_FLOOR_MU, solveFleetMulticontactPgs } from "./kitchen/frankensim_physics";
 import { CommissaryFleetController, CAYLEY_BOUND_SQUARED, integrateCayleyBounded, quatFromRpy } from "./kitchen/lie_fleet";
 import { FpvWorldModel } from "./kitchen/badas_edge";
@@ -96,9 +97,9 @@ describe("FpvWorldModel visual risk evaluator", () => {
   });
 });
 
-describe("All 18 landing-page archetypes in frankensim kitchen physics", () => {
-  test("all 18 archetypes simulate with finite Lie + DC actuator + Coulomb contact states", () => {
-    expect(ARCHETYPE_LIST.length).toBe(18);
+describe("The landing-page fleet in kitchen physics", () => {
+  test("all archetypes simulate with finite Lie + DC actuator + Coulomb contact states", () => {
+    expect(ARCHETYPE_LIST.map(row => row.id)).toEqual(roster.map(row => row.id));
     const fleet = new CommissaryFleetController();
     const wm = {
       collision_risk: 0.08,

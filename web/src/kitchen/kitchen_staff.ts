@@ -121,6 +121,13 @@ const LADLE_WRIST_RAD = 25 * (Math.PI / 180);
 const WRIST_RATE_RAD_S = 3;
 /** Fraction of a swing over which a toe bent at lift-off straightens. */
 const TOE_RELAX_SWING = 0.5;
+/**
+ * Final fraction of a swing over which the toe bends to lie flat under a heel that will land raised (a backward or
+ * turning step lands ball first), so touchdown does not snap it.
+ */
+const TOE_LAND_SWING = 0.5;
+/** Length of a step taken straight backward, as a fraction of the forward step. */
+const BACKSTEP_LENGTH_SCALE = 0.45;
 const MAX_HEEL_RISE_RAD = 30 * (Math.PI / 180);
 const MAX_TOE_RISE_RAD = 15 * (Math.PI / 180);
 /** A swinging foot, free of the floor, pitches no faster than this [rad/s]. */
@@ -562,12 +569,17 @@ function swingTarget(g: GaitState, root: StaffRoot, moveDir: [number, number], w
 }
 
 function stepGait(g: GaitState, root: StaffRoot, speed: number, moveDir: [number, number], travelLeft: number, p: Profile, dt: number) {
-  const step = kitchenStep(p);
+  // Steps taken backward (travel against the facing: a backstep, or the first steps of a turn-around) shorten, so a
+  // foot touches down within the leg's reach behind the hip; within 90 degrees of the facing the step is unchanged.
+  const backward = clamp(-(moveDir[0] * Math.cos(root.yaw) + moveDir[1] * Math.sin(root.yaw)), 0, 1);
+  const lengthScale = 1 - (1 - BACKSTEP_LENGTH_SCALE) * backward;
+  const step = kitchenStep(p) * lengthScale;
   const walking = speed >= 0.03;
   g.travelLeft = travelLeft;
   // A swing never runs slower than a settling step, so when the root slows to a stop the step in flight finishes
   // at that pace instead of jumping to it.
-  const effective = Math.max(speed, SETTLE_SPEED_M_S);
+  // A shorter backward step keeps the forward step's duration (cadence), so its swing floor pace scales with it.
+  const effective = Math.max(speed, SETTLE_SPEED_M_S * lengthScale);
   g.travelRatio = walking ? speed / effective : 0;
   // The lead shrinks near the goal, so the last steps shorten and the feet end under the body.
   const leadWanted = walking ? Math.min(TOUCHDOWN_LEAD_STEPS * step, Math.max(travelLeft - swingAhead(g, walking), 0)) : 0;
@@ -761,7 +773,21 @@ export interface StaffDispatch {
   /** carry: the vessel held at both handles; size_m = [handle-to-handle width, depth, height]. */
   load?: {id: string; mass_kg: number; size_m: Vec3};
   max_walk_speed_m_s?: number;
+  /**
+   * Hold this facing (kitchen yaw [rad]) while walking the via points and goal, instead of turning to the direction
+   * of travel: a short service backstep or sidestep, e.g. 0.45 m straight back out of a walk-in with a tray, keeping
+   * the dock yaw. The feet step along the travel direction (backward placements for a backstep) and the gaze stays
+   * ahead. Bounded: the path from where the person stands may be at most `STAFF_FACING_WALK_MAX_M` long (longer is
+   * refused), and it is walked at most at `STAFF_FACING_WALK_MAX_SPEED_M_S`. On arrival the person faces `goal.yaw`
+   * if given, else this facing.
+   */
+  walk_facing_rad?: number;
 }
+
+/** Longest path a facing-held walk (`StaffDispatch.walk_facing_rad`) may cover [m]. */
+export const STAFF_FACING_WALK_MAX_M = 1.2;
+/** Speed cap of a facing-held walk [m/s]: backward and side steps are short and slow. */
+export const STAFF_FACING_WALK_MAX_SPEED_M_S = 0.4;
 
 export interface StaffVolume {
   /** Stable `${staff_id}/${capsule_id}`. */
@@ -971,7 +997,8 @@ function carryHold(d: StaffDispatch, p: Profile) {
 function activityTargets(d: StaffDispatch, rig: StaffRig, st: SimState, plan: Plan, waypoint: {x: number; y: number}): Targets {
   const p = rig.profile;
   const root = st.root;
-  const moving = plan.speed > 0.02;
+  // While walking the eyes lead to the next waypoint, except on a facing-held walk, where they stay ahead.
+  const moving = plan.speed > 0.02 && d.walk_facing_rad === undefined;
   const ahead = moving
     ? ([waypoint.x, waypoint.y, p.eye - 0.15] as Vec3)
     : cookLocalToWorld(root, [0, 1.25, p.eye - 0.1]);
@@ -1326,6 +1353,25 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
     const limit = pivotLimit(pivotDirection(floor, hip, flat));
     const reaches = (pitch: number) => dist(pivotAnkle(side, floor, flat, pitch), hip) <= reach + 1e-9;
     let pitch = swinging ? sm.liftPitch[side] * swingFade : 0;
+    if (swinging) {
+      // A foot that will land behind the hip with its heel raised (a backward or turning step) raises the heel on
+      // the way down, over the last half of the swing, instead of finding that pitch at touchdown.
+      const ahead = swingAhead(g, walking);
+      const tdFloor = swingTarget(g, root, plan.moveDir, walking, p, gaitSide(side));
+      const tdFlat = yawQuat(root.yaw);
+      const tdHip = add([pelvisXY[0] + plan.moveDir[0] * ahead, pelvisXY[1] + plan.moveDir[1] * ahead, pelvisZ], hipOffset[side]);
+      const tdReaches = (q: number) => dist(pivotAnkle(side, tdFloor, tdFlat, q), tdHip) <= reach + 1e-9;
+      if (!tdReaches(0) && pivotDirection(tdFloor, tdHip, tdFlat) < 0) {
+        let lo = 0;
+        let hi = -MAX_HEEL_RISE_RAD;
+        for (let it = 0; it < 30; it++) {
+          const mid = 0.5 * (lo + hi);
+          if (tdReaches(mid)) hi = mid;
+          else lo = mid;
+        }
+        pitch += hi * smoothstep(clamp((g.u - (1 - TOE_LAND_SWING)) / TOE_LAND_SWING, 0, 1));
+      }
+    }
     for (let k = 0; k < 6; k++) {
       if (!reaches(pitch)) {
         if (reaches(limit)) {
@@ -1446,11 +1492,13 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
       Q[i] = legs[side].footQ;
     } else if (name === 'toe_L' || name === 'toe_R') {
       // A planted toe stays flat on the floor while the heel rises; after lift-off it straightens over the first
-      // half of the swing.
+      // half of the swing. A foot coming down heel raised (behind the hip: a backward or turning step) lands ball
+      // first, its toe bending flat over the last half of the swing.
       P[i] = fk(i);
       const swinging = g.swing === (side === 'L' ? 'left' : 'right');
       const footPitch = legs[side].pitch;
-      sm.toe[side] = swinging ? toeBend(side) : -Math.min(footPitch, 0);
+      const landing = smoothstep(clamp((g.u - (1 - TOE_LAND_SWING)) / TOE_LAND_SWING, 0, 1));
+      sm.toe[side] = swinging ? toeBend(side) - Math.min(footPitch, 0) * landing : -Math.min(footPitch, 0);
       sm.wasSwinging[side] = swinging;
       sm.footPitch[side] = footPitch;
       Q[i] = qMul(Q[b.parent]!, qAxis(AXIS_X, sm.toe[side]));
@@ -1721,6 +1769,14 @@ export class KitchenStaffCrew {
     if (!['walk', 'carry', 'prep'].includes(cmd.activity)) throw new Error(`staff dispatch: activity ${String(cmd.activity)}`);
     if (cmd.gesture !== undefined && !STAFF_GESTURES.includes(cmd.gesture)) throw new Error(`staff dispatch: gesture ${String(cmd.gesture)}`);
     const existing = this.members.get(cmd.staff_id);
+    if (cmd.walk_facing_rad !== undefined) {
+      checkFinite('walk_facing_rad', cmd.walk_facing_rad);
+      const from = existing?.state.root ?? cmd.at ?? cmd.goal;
+      const length = pathLength([...(cmd.via ?? []), cmd.goal], from.x, from.y);
+      if (length > STAFF_FACING_WALK_MAX_M + 1e-9) {
+        throw new Error(`staff dispatch: a facing-held walk covers at most ${STAFF_FACING_WALK_MAX_M} m, not ${length.toFixed(3)} m`);
+      }
+    }
     if (existing) {
       if (cmd.seq <= existing.dispatch.seq) return false;
       existing.pending = null; // proposed under the previous command
@@ -1756,6 +1812,7 @@ export class KitchenStaffCrew {
   private targetYaw(m: Member): number {
     const d = m.dispatch;
     if (d.goal.yaw !== undefined) return d.goal.yaw;
+    if (d.walk_facing_rad !== undefined) return d.walk_facing_rad;
     if (d.activity === 'prep' && d.work_point) return Math.atan2(d.work_point.y - m.state.root.y, d.work_point.x - m.state.root.x);
     return m.state.root.yaw;
   }
@@ -1765,7 +1822,9 @@ export class KitchenStaffCrew {
     const r = m.state.root;
     const waypoints = [...m.waypoints];
     const vmax = m.dispatch.max_walk_speed_m_s ?? DEFAULT_MAX_WALK_SPEED_M_S;
-    const maxSpeed = m.dispatch.activity === 'carry' ? Math.max(0.78 * vmax, 0.45) : vmax;
+    const facing = m.dispatch.walk_facing_rad;
+    const gaitSpeed = m.dispatch.activity === 'carry' ? Math.max(0.78 * vmax, 0.45) : vmax;
+    const maxSpeed = facing === undefined ? gaitSpeed : Math.min(gaitSpeed, STAFF_FACING_WALK_MAX_SPEED_M_S);
     let x = r.x;
     let y = r.y;
     let yaw = r.yaw;
@@ -1798,7 +1857,11 @@ export class KitchenStaffCrew {
     const travelled = Math.hypot(x - r.x, y - r.y);
     speed = dt > 0 ? travelled / dt : 0;
     if (this.arrivedAt(m, waypoints, x, y)) yaw = wrapAngle(yaw + clamp(angleDelta(yaw, this.targetYaw(m)), -ARRIVE_TURN_RATE_RAD_S * dt, ARRIVE_TURN_RATE_RAD_S * dt));
-    else if (speed > 0.02) yaw = wrapAngle(yaw + clamp(angleDelta(yaw, Math.atan2(moveDir[1], moveDir[0])), -WALK_TURN_RATE_RAD_S * dt, WALK_TURN_RATE_RAD_S * dt));
+    else if (speed > 0.02) {
+      // A facing-held walk keeps (or turns to) its commanded facing; the gait steps along moveDir regardless.
+      const heading = facing ?? Math.atan2(moveDir[1], moveDir[0]);
+      yaw = wrapAngle(yaw + clamp(angleDelta(yaw, heading), -WALK_TURN_RATE_RAD_S * dt, WALK_TURN_RATE_RAD_S * dt));
+    }
     return {plan: this.planAt(m, waypoints, {x, y, yaw}, speed, moveDir), waypoints};
   }
 

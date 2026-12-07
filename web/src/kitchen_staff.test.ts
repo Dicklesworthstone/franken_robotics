@@ -5,6 +5,8 @@ import {
   MAX_STANCE_FOOT_Z_ERR_M,
   MIN_CLAW_BLADE_OFFSET_M,
   STAFF_CAPSULE_IDS,
+  STAFF_FACING_WALK_MAX_M,
+  STAFF_FACING_WALK_MAX_SPEED_M_S,
   STAFF_GESTURES,
   STAFF_PRESETS,
   cookLocalToWorld,
@@ -267,6 +269,117 @@ describe('dispatch and commit protocol', () => {
     expect(dist(back, local)).toBeLessThan(1e-12);
     // yaw 0 faces +x: forward (local y) is kitchen +x.
     expect(dist(cookLocalToWorld({x: 0, y: 0, yaw: 0}, [0, 1, 0]), [1, 0, 0])).toBeLessThan(1e-12);
+  });
+});
+
+describe('facing-held walks (service backstep)', () => {
+  /** The walk-in cooler dock: the cook faces into the walk-in (-x); the doorway is behind the tray. */
+  const DOCK = {x: 5.48, y: 2.77, yaw: Math.PI};
+  const TRAY = {id: 'sheet-pan', mass_kg: 6, size_m: [0.33, 0.46, 0.06] as Vec3};
+  const yawErr = (yaw: number, want: number) => Math.abs(Math.atan2(Math.sin(yaw - want), Math.cos(yaw - want)));
+  /** A crew with one cook settled at the dock holding the tray (or empty-handed). */
+  const atDock = (preset: StaffPreset, activity: 'carry' | 'walk' = 'carry') => {
+    const crew = new KitchenStaffCrew(manifest);
+    crew.dispatch({staff_id: 'cook', seq: 1, preset, at: DOCK, goal: DOCK, activity, ...(activity === 'carry' ? {load: TRAY} : {})});
+    for (let k = 0; k < 90; k++) crew.step(DT);
+    return crew;
+  };
+  const healthy = (f: StaffFrame, rateBound = JOINT_RATE_BOUND_RAD_S) => {
+    expect(f.audit.rom_violations).toEqual([]);
+    expect(f.audit.stance_skate_m).toBeLessThan(MAX_FOOT_SKATE_M);
+    expect(f.audit.stance_z_err_m).toBeLessThan(MAX_STANCE_FOOT_Z_ERR_M);
+    expect(f.audit.max_joint_omega_rad_s).toBeLessThan(rateBound);
+    expect(f.audit.com_inside_support).toBe(true);
+  };
+
+  for (const preset of STAFF_PRESETS) {
+    test(`${preset}: a loaded 0.45 m backstep keeps the dock yaw, steps the feet back and never moves the tray toward the door`, () => {
+      const crew = atDock(preset);
+      const start = crew.frames()[0]!;
+      const goal = {x: DOCK.x + 0.45, y: DOCK.y};
+      expect(crew.dispatch({staff_id: 'cook', seq: 2, goal, activity: 'carry', load: TRAY, walk_facing_rad: DOCK.yaw})).toBe(true);
+      const plants: Record<'L' | 'R', number[]> = {L: [], R: []};
+      let prev = start;
+      let walked = false;
+      for (let k = 0; k < 240; k++) {
+        const f = crew.step(DT)[0]!;
+        // Backward steps are shorter and land ball first; they stay well inside the suite's joint-rate bound.
+        healthy(f, 12);
+        expect(yawErr(f.root.yaw, DOCK.yaw)).toBeLessThan(1e-12);
+        expect(f.speed_m_s).toBeGreaterThanOrEqual(0);
+        expect(f.speed_m_s).toBeLessThanOrEqual(STAFF_FACING_WALK_MAX_SPEED_M_S + 1e-12);
+        walked ||= f.phase === 'walking';
+        // Straight out: never toward the door, never sideways; the tray goes with the body.
+        expect(f.root.x).toBeGreaterThanOrEqual(prev.root.x - 1e-12);
+        expect(Math.abs(f.root.y - DOCK.y)).toBeLessThan(1e-9);
+        expect(f.carried!.center[0]).toBeGreaterThanOrEqual(start.carried!.center[0] - 1e-9);
+        expect(f.audit.hand_error_m.left!).toBeLessThan(1e-4);
+        expect(f.audit.hand_error_m.right!).toBeLessThan(1e-4);
+        // The eyes stay ahead, on the tray side, rather than turning to the waypoint behind.
+        expect(Math.abs(f.audit.joint_angles_deg.neck_yaw)).toBeLessThan(1);
+        for (const side of ['L', 'R'] as const) {
+          const ankle = f.bones[`foot_${side}`]!.head;
+          // Each foot stays on its own side of the body.
+          expect(Math.sign(worldToCookLocal(f.root, ankle)[0])).toBe(side === 'L' ? -1 : 1);
+          const other = side === 'L' ? 'right' : 'left';
+          if (prev.audit.stance === other && f.audit.stance !== other) plants[side].push(ankle[0]);
+        }
+        prev = f;
+      }
+      expect(walked).toBe(true);
+      // Touchdowns alternate backward: every one lands behind the feet's start and behind that foot's last one.
+      expect(plants.L.length + plants.R.length).toBeGreaterThanOrEqual(3);
+      for (const side of ['L', 'R'] as const) {
+        let last = start.bones[`foot_${side}`]!.head[0];
+        for (const x of plants[side]) {
+          expect(x).toBeGreaterThan(last);
+          last = x;
+        }
+      }
+      const end = prev;
+      expect(Math.hypot(end.root.x - goal.x, end.root.y - goal.y)).toBeLessThan(0.05);
+      expect(end.phase).toBe('holding');
+      expect(end.audit.stance).toBe('both');
+    });
+  }
+
+  test('a turn-around from standing (no facing held) now stays inside the joint-rate bound; it peaked at 28 rad/s', () => {
+    for (const preset of STAFF_PRESETS) {
+      const crew = atDock(preset, 'walk');
+      crew.dispatch({staff_id: 'cook', seq: 2, goal: {x: DOCK.x + 4, y: DOCK.y}, activity: 'walk'});
+      let turned = false;
+      for (let k = 0; k < 360; k++) {
+        const f = crew.step(DT)[0]!;
+        healthy(f);
+        turned ||= yawErr(f.root.yaw, 0) < 0.05;
+      }
+      // Without walk_facing_rad the cook turns to the direction of travel, as before.
+      expect(turned).toBe(true);
+    }
+  });
+
+  test('sidesteps hold the facing too; arrival faces goal.yaw when given, else the held facing', () => {
+    const side = atDock('p50');
+    side.dispatch({staff_id: 'cook', seq: 2, goal: {x: DOCK.x, y: DOCK.y + 0.3}, activity: 'carry', load: TRAY, walk_facing_rad: DOCK.yaw});
+    for (let k = 0; k < 180; k++) {
+      const f = side.step(DT)[0]!;
+      healthy(f, 12);
+      expect(yawErr(f.root.yaw, DOCK.yaw)).toBeLessThan(1e-12);
+    }
+    expect(side.frames()[0]!.root.y).toBeGreaterThan(DOCK.y + 0.25);
+    const turn = atDock('p50', 'walk');
+    turn.dispatch({staff_id: 'cook', seq: 2, goal: {x: DOCK.x + 0.45, y: DOCK.y, yaw: Math.PI / 2}, activity: 'walk', walk_facing_rad: DOCK.yaw});
+    for (let k = 0; k < 240; k++) healthy(turn.step(DT)[0]!);
+    expect(yawErr(turn.frames()[0]!.root.yaw, Math.PI / 2)).toBeLessThan(0.05);
+  });
+
+  test('a facing-held walk is bounded and validated', () => {
+    const crew = atDock('p50', 'walk');
+    expect(() => crew.dispatch({staff_id: 'cook', seq: 2, goal: {x: DOCK.x + STAFF_FACING_WALK_MAX_M + 0.1, y: DOCK.y}, activity: 'walk', walk_facing_rad: DOCK.yaw})).toThrow('facing-held walk');
+    // Via points count toward the length.
+    expect(() => crew.dispatch({staff_id: 'cook', seq: 3, via: [{x: DOCK.x + 0.7, y: DOCK.y}], goal: {x: DOCK.x, y: DOCK.y + 0.6}, activity: 'walk', walk_facing_rad: DOCK.yaw})).toThrow('facing-held walk');
+    expect(() => crew.dispatch({staff_id: 'cook', seq: 4, goal: {x: DOCK.x + 0.45, y: DOCK.y}, activity: 'walk', walk_facing_rad: Number.NaN})).toThrow('walk_facing_rad');
+    expect(crew.dispatch({staff_id: 'cook', seq: 5, goal: {x: DOCK.x + STAFF_FACING_WALK_MAX_M, y: DOCK.y}, activity: 'walk', walk_facing_rad: DOCK.yaw})).toBe(true);
   });
 });
 

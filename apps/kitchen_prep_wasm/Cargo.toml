@@ -1,0 +1,39 @@
+[package]
+name = "frob-kitchen-prep-wasm"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Digital twins of the /kitchen demo's motor-driven prep equipment (rotary slicer, S-blade food processor, planetary mixer) and its portion scale: FrankenSim's induction machine (fs-phs), Atkins cutting and population-balance comminution (fs-solid cutting, compiled unchanged) and Choi-Okos food properties (fs-thermochem) on FrankenSim's food cards."
+
+# Its own workspace, like apps/kitchen_twin_wasm: a browser build never depends on the state of
+# unrelated native crates.
+[workspace]
+
+[lib]
+name = "frob_kitchen_prep"
+crate-type = ["cdylib", "rlib"]
+
+# fs-phs for the induction machines; the crates fs-solid's `cutting` module (compiled through
+# #[path], unchanged) calls; fs-thermochem for food properties from the matdb food cards.
+[dependencies]
+fs-exec = { path = "../../../frankensim/crates/fs-exec" }
+fs-matdb = { path = "../../../frankensim/crates/fs-matdb" }
+fs-math = { path = "../../../frankensim/crates/fs-math" }
+fs-phs = { path = "../../../frankensim/crates/fs-phs" }
+fs-qty = { path = "../../../frankensim/crates/fs-qty" }
+fs-thermochem = { path = "../../../frankensim/crates/fs-thermochem" }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "=0.2.128"
+asupersync = { path = "../../../asupersync", default-features = false, features = ["wasm-browser-prod"] }
+getrandom = { version = "0.4", features = ["wasm_js"] }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+debug = false
+
+[lints.rust]
+unsafe_code = "forbid"

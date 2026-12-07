@@ -7,6 +7,7 @@
  * points along its hub's velocity, and the floor moves the way the body drives (`travel`). A body made `idle`
  * waits on the spot: legs mark time and wheels hold still, which is how the crowd stands in front of the door.
  */
+import { g1 } from "./g1";
 import { optimus } from "./optimus";
 
 export type V3 = [number, number, number];
@@ -33,12 +34,34 @@ export type Solid =
   | "pod"
   | "pillow"
   | "panel"
-  | "hull";
+  | "hull"
+  | MeshSolid;
 /**
- * Finishes. The first seven are the archetypes' own. A named robot keeps its maker's paint: `pearl` is a white body
- * panel that no fleet colour tints, `gloss` piano-black lacquer, `satin` charcoal structure and `knit` black fabric.
+ * A maker's own mesh, `mesh:<pack>/<name>`: drawn from the pack's baked triangles once they have loaded (three-kit's
+ * meshesFor), and measured meanwhile, as everywhere else, by its box: `d` is the box's size and `p` its centre.
  */
-export type Mat = "shell" | "dark" | "steel" | "rubber" | "glow" | "amber" | "lens" | "pearl" | "gloss" | "satin" | "knit";
+export type MeshSolid = `mesh:${string}/${string}`;
+export const isMesh = (s: Solid): s is MeshSolid => s.startsWith("mesh:");
+/**
+ * Finishes. The first seven are the archetypes' own. A named robot keeps its maker's paint, which no fleet colour
+ * tints: `pearl` is a white body panel, `gloss` piano-black lacquer, `satin` charcoal structure, `knit` black fabric,
+ * `alloy` a silver-white satin shell, `graphite` dark grey moulding and `led` the maker's own blue light.
+ */
+export type Mat =
+  | "shell"
+  | "dark"
+  | "steel"
+  | "rubber"
+  | "glow"
+  | "amber"
+  | "lens"
+  | "pearl"
+  | "gloss"
+  | "satin"
+  | "knit"
+  | "alloy"
+  | "graphite"
+  | "led";
 
 export interface Part {
   s: Solid;
@@ -58,6 +81,7 @@ export interface Part {
    * pillow: a moulded block of full sizes x, y, z whose edges round off by nearly half its thinnest side. panel: the
    * same with firmer edges, rounded by a fifth of its thinnest side, as a moulded cover is. hull: a panel that keeps
    * its full width and depth at its top and narrows to HULL_TAPER of them at its bottom, as a chest does to its waist.
+   * mesh:…: the full size of the mesh's box, which is centred on p.
    */
   d: V3;
   p: V3;
@@ -157,12 +181,19 @@ export const POD_BELLY = 0.08;
 export const podDome = (top: number, len: number, bot: number) => Math.min(0.7, (0.999 * len) / (top + bot));
 /** How far an egg narrows from its middle to its lowest point, as a fraction of its half-sizes across. */
 export const EGG_TAPER = 0.24;
+/**
+ * An egg's outline in unit coordinates, at height y from −1 (its lowest point) to 1: how much of its half-sizes across
+ * it keeps there, narrowing below its middle the way a head narrows to its jaw.
+ */
+export const eggRadius = (y: number) => (y < 0 ? 1 - EGG_TAPER * (-y) ** 1.6 : 1);
 /** What a hull's width and depth are at its bottom, as a fraction of those at its top. */
 export const HULL_TAPER = 0.8;
 
 /** How far a round solid reaches from its axis, and half its length along the axis. */
 export function girth(p: Part): [r: number, h: number] {
   const [a, b, c] = p.d;
+  // A mesh is held by its box.
+  if (isMesh(p.s)) return [Math.hypot(a, c) / 2, b / 2];
   switch (p.s) {
     case "ring":
     case "arc":
@@ -2862,6 +2893,7 @@ export const makers: Record<string, (idle?: boolean) => Body> = {
   "balancer-2w": (idle = false) => balancer(idle),
   // Named robots follow the eighteen kinds, in the order of `named` in archetypes.ts.
   optimus: (idle = false) => optimus(idle),
+  g1: (idle = false) => g1(idle),
 };
 
 /* ---------- Belts ---------- */
@@ -2908,9 +2940,9 @@ export function shoes(b: Belt, s: number) {
 }
 
 /**
- * The drawing kit, for the named robots that are built in files of their own (optimus.ts). They draw with the same
- * solids, finishes, machine elements and gait as the eighteen kinds, so the stage, the crowd and the kitchen treat
- * them alike.
+ * The drawing kit, for the named robots that are built in files of their own (optimus.ts, g1.ts). They draw with the
+ * same solids, finishes, machine elements and gait as the eighteen kinds, so the stage, the crowd and the kitchen
+ * treat them alike.
  */
 export { Maker, TAU, ease, gate, lay, ball, box, cyl, cap, ring, add, scale, mid, gap, fine, bolts, screws, seam, seamOn, vent, cable, arc, bar, actuator, slab, strut, taper, still, trunk, twin };
 export type { Axis };

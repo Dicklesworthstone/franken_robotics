@@ -126,7 +126,7 @@ export const renderBody = (ref: Refs) =>
     eyebrow: "Starting points",
     title: `${roster.length} bodies to *start from*.`,
     kicker:
-      "A robot dog, a humanoid, a Mars-style rover, a snake and Tesla’s Optimus Gen 2. Each one is built from the table beside it, so stretching a link or moving a hip gives you a new machine.",
+      "A robot dog, a humanoid, a Mars-style rover, a snake, Tesla’s Optimus Gen 2 and Unitree’s G1. Each one is built from the table beside it, so stretching a link or moving a hip gives you a new machine.",
     more: ["How a robot is described", "14"],
     body: figure({
       name: "stage",

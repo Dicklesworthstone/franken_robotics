@@ -1,5 +1,7 @@
 import {
   BoxGeometry,
+  BufferAttribute,
+  BufferGeometry,
   CapsuleGeometry,
   Color,
   Curve,
@@ -21,12 +23,12 @@ import {
   TorusGeometry,
   Vector2,
   WebGLRenderer,
-  type BufferGeometry,
 } from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
-import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { EGG_TAPER, HULL_TAPER, type Mat, POD_BELLY, podDome, rounding, SHEET, type Solid } from "./bodies";
+import { mergeGeometries, toCreasedNormals } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { type Body, eggRadius, HULL_TAPER, isMesh, type Mat, type MeshSolid, POD_BELLY, podDome, rounding, SHEET, type Solid } from "./bodies";
+import { G1_LINKS, G1_PACK } from "./g1_model";
 
 /** A renderer on the figure's own canvas, or a sentence in its place where WebGL is missing. */
 export function renderer(canvas: HTMLCanvasElement) {
@@ -61,6 +63,10 @@ export function materials(accent = "#4ade80"): Record<Mat, MeshStandardMaterial>
   const glow = m(accent, 0.4, 0);
   glow.emissive = new Color(accent);
   glow.emissiveIntensity = 1.5;
+  // A maker's own light keeps its colour whatever the fleet's accent: Unitree's is an ice blue.
+  const led = m("#1f8fff", 0.4, 0);
+  led.emissive = new Color("#1f8fff");
+  led.emissiveIntensity = 1.1;
   // Painted shells carry a clear lacquer; sensor windows are dark glass with a little light inside.
   const shell = new MeshPhysicalMaterial({ color: "#e4ece7", roughness: 0.42, metalness: 0.04, clearcoat: 0.7, clearcoatRoughness: 0.22 });
   const lens = new MeshPhysicalMaterial({
@@ -86,14 +92,14 @@ export function materials(accent = "#4ade80"): Record<Mat, MeshStandardMaterial>
     gloss: new MeshPhysicalMaterial({ color: "#060708", roughness: 0.16, metalness: 0.25, clearcoat: 1, clearcoatRoughness: 0.035 }),
     satin: m("#1a1b1e", 0.44, 0.38),
     knit: m("#121315", 0.96, 0),
+    // Silver-white satin over a metal flake, and dark grey moulding.
+    alloy: new MeshPhysicalMaterial({ color: "#d3d6da", roughness: 0.34, metalness: 0.42, clearcoat: 0.45, clearcoatRoughness: 0.24 }),
+    graphite: m("#26282c", 0.48, 0.3),
+    led,
   };
 }
 
-/**
- * An egg's outline in unit coordinates, from its lowest point to its highest, as (radius, height): a circle whose
- * radius shrinks below the middle by EGG_TAPER at the bottom, the way a head narrows to its jaw.
- */
-export const eggRadius = (y: number) => (y < 0 ? 1 - EGG_TAPER * (-y) ** 1.6 : 1);
+/** An egg's outline from its lowest point to its highest, as (radius, height): a circle narrowed by eggRadius. */
 function eggProfile(n: number) {
   const pts: Vector2[] = [];
   for (let i = 0; i <= n; i++) {
@@ -282,6 +288,7 @@ export function shapeOf(s: Solid, d: readonly [number, number, number], q: 0 | 1
   const [a, b, c] = d;
   const round = (r: number, lo: number, hi: number) => Math.round(Math.min(hi, Math.max(lo, r)));
   const fine = q === 2;
+  if (isMesh(s)) return meshShape(s, d);
   switch (s) {
     case "ball":
       return new SphereGeometry(a, [9, 14, 40][q]!, [6, 9, 26][q]!);
@@ -473,11 +480,103 @@ function tread(R: number, w: number, rim: number) {
   return merged([casing, ring]);
 }
 
+/* ---------- Makers' meshes ---------- */
+
+interface PackMesh {
+  size: readonly [number, number, number];
+  verts: number;
+  tris: number;
+  at: number;
+  vbytes: number;
+  ibytes: number;
+}
+/** The packs of baked meshes: where each is served, and where each of its meshes lies in it. */
+const PACKS: Record<string, { url: string; meshes: Record<string, PackMesh> }> = {
+  g1: { url: G1_PACK, meshes: Object.fromEntries(Object.values(G1_LINKS).flatMap((l) => l.meshes.map((m) => [m.file.replace(/\.stl$/i, ""), m]))) },
+};
+/** The solid that draws a mesh of a pack, by the name of its file without the extension. */
+export const meshSolid = (pack: string, name: string): MeshSolid => `mesh:${pack}/${name}`;
+const packOf = (s: MeshSolid) => s.slice(5, s.indexOf("/"));
+/** Past this angle between them, in radians, a mesh's faces meet at an edge rather than shading into each other. */
+const CREASE = 0.6;
+const meshes = new Map<string, BufferGeometry>();
+const loading = new Map<string, Promise<void>>();
+
+/** What decodes meshoptimizer's compressed buffers: three's MeshoptDecoder, once it is ready. */
+export interface MeshDecoder {
+  decodeVertexBuffer(target: Uint8Array, count: number, size: number, source: Uint8Array, filter?: string): void;
+  decodeIndexBuffer(target: Uint8Array, count: number, size: number, source: Uint8Array): void;
+}
+/**
+ * Turns a pack's bytes into geometry for each of its meshes: positions back from 16 bits across their box, centred
+ * on it as their parts are, and normals that shade curved faces smoothly and keep machined edges sharp.
+ */
+export function addPack(name: string, bytes: Uint8Array, decoder: MeshDecoder) {
+  const pack = PACKS[name];
+  if (!pack) throw new Error(`no mesh pack ${name}`);
+  for (const [mesh, m] of Object.entries(pack.meshes)) {
+    const q = new Uint16Array(m.verts * 4);
+    decoder.decodeVertexBuffer(new Uint8Array(q.buffer), m.verts, 8, bytes.subarray(m.at, m.at + m.vbytes));
+    const index = new Uint32Array(m.tris * 3);
+    decoder.decodeIndexBuffer(new Uint8Array(index.buffer), index.length, 4, bytes.subarray(m.at + m.vbytes, m.at + m.vbytes + m.ibytes));
+    const pos = new Float32Array(m.verts * 3);
+    for (let i = 0; i < m.verts; i++) for (let a = 0; a < 3; a++) pos[3 * i + a] = (q[4 * i + a]! / 65535 - 0.5) * m.size[a]!;
+    const raw = new BufferGeometry();
+    raw.setAttribute("position", new BufferAttribute(pos, 3));
+    raw.setIndex(new BufferAttribute(index, 1));
+    const geo = toCreasedNormals(raw, CREASE);
+    raw.dispose();
+    // The kit's solids all carry uv, and geometries merge only when their attributes match.
+    geo.setAttribute("uv", new BufferAttribute(new Float32Array(geo.getAttribute("position").count * 2), 2));
+    meshes.set(meshSolid(name, mesh), geo);
+  }
+}
+function loadPack(name: string) {
+  let done = loading.get(name);
+  if (!done) {
+    done = (async () => {
+      const [{ MeshoptDecoder }, bytes] = await Promise.all([
+        import("three/examples/jsm/libs/meshopt_decoder.module.js"),
+        fetch(PACKS[name]!.url).then((r) => {
+          if (!r.ok) throw new Error(`${PACKS[name]!.url}: ${r.status}`);
+          return r.arrayBuffer();
+        }),
+      ]);
+      await MeshoptDecoder.ready;
+      addPack(name, new Uint8Array(bytes), MeshoptDecoder);
+    })();
+    loading.set(name, done);
+    // A load that failed is tried again the next time it is asked for.
+    done.catch(() => loading.delete(name));
+  }
+  return done;
+}
+/** Whether every mesh a body draws has loaded, so that solid() draws it and not its box. */
+export const meshesReady = (body: Body) => body.links.every((l) => l.parts.every((p) => !isMesh(p.s) || meshes.has(p.s)));
+/** Loads the packs whose meshes a body draws. Settles at once for a body that draws none, as most do. */
+export function meshesFor(body: Body): Promise<void> {
+  const packs = new Set<string>();
+  for (const l of body.links) for (const p of l.parts) if (isMesh(p.s) && !meshes.has(p.s)) packs.add(packOf(p.s));
+  return Promise.all([...packs].map(loadPack)).then(() => undefined);
+}
+/** A mesh's geometry, or while its pack loads, its box with its edges softened. */
+function meshShape(s: MeshSolid, d: readonly [number, number, number]) {
+  const geo = meshes.get(s);
+  if (geo) return geo.clone();
+  return new RoundedBoxGeometry(d[0], d[1], d[2], 1, Math.min(...d) * 0.2);
+}
+
 const cache = new Map<string, BufferGeometry>();
-/** Geometry for one solid seen close, made once. */
+/** Geometry for one solid seen close, made once. A mesh's box stands in for it, uncached, until its pack has loaded. */
 export function solid(s: Solid, d: readonly [number, number, number]) {
   const key = s + d.map((v) => v.toFixed(4)).join();
   let geo = cache.get(key);
-  if (!geo) cache.set(key, (geo = shapeOf(s, d, 2)));
+  if (geo) return geo;
+  if (isMesh(s) && !meshes.has(s)) {
+    // In a browser, start the pack loading, so that the next time the body is built it is drawn as it is.
+    if (typeof location !== "undefined") loadPack(packOf(s)).catch(() => {});
+    return meshShape(s, d);
+  }
+  cache.set(key, (geo = shapeOf(s, d, 2)));
   return geo;
 }

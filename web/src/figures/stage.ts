@@ -23,7 +23,7 @@ import { $, $$, clamp, fit, loop, mix, reduced, smooth } from "./lib";
 import { envelope, ownPlace, placed, treads, type Envelope } from "./envelope";
 import { roster } from "./archetypes";
 import { makers, type Body, type Link, type Mat, type Part } from "./bodies";
-import { lit, materials, merged, renderer, solid } from "./three-kit";
+import { lit, materials, merged, meshesFor, meshesReady, renderer, solid } from "./three-kit";
 
 const AXIS = { x: new Vector3(1, 0, 0), y: new Vector3(0, 1, 0), z: new Vector3(0, 0, 1) };
 
@@ -67,7 +67,9 @@ function fadeTexture() {
 function mountPicker(root: HTMLElement, show?: (body: Body) => void) {
   const buttons = $$<HTMLButtonElement>(root, ".stage-list button");
   const kitchen = $<HTMLAnchorElement>(root, "[data-kitchen-link]");
+  let picked = -1;
   const pick = (i: number, focus = false) => {
+    picked = i;
     const a = roster[i]!;
     const body = makers[a.id]!();
     const button = buttons[i]!;
@@ -97,7 +99,13 @@ function mountPicker(root: HTMLElement, show?: (body: Body) => void) {
       })
       .join("");
     $(root, ".datawrap").scrollTop = 0;
-    show?.(body);
+    // A body drawn with its maker's own meshes is shown once they have loaded, unless another has been picked
+    // meanwhile; if they cannot load, it is shown with their boxes.
+    if (meshesReady(body)) show?.(body);
+    else {
+      const then = () => picked === i && show?.(body);
+      void meshesFor(body).then(then, then);
+    }
   };
   for (const [i, button] of buttons.entries()) {
     button.addEventListener("click", () => pick(i));

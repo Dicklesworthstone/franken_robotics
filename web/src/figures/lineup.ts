@@ -95,6 +95,9 @@ const PAINT: Record<Mat, string> = {
   gloss: "#060708",
   satin: "#1a1b1e",
   knit: "#121315",
+  alloy: "#d3d6da",
+  graphite: "#26282c",
+  led: "#5ab0ff",
 };
 /** How each finish takes the light, as roughness and metalness: lacquer, anodised metal, steel, rubber, glass. */
 const SURFACE: Record<Mat, readonly [number, number]> = {
@@ -109,6 +112,9 @@ const SURFACE: Record<Mat, readonly [number, number]> = {
   gloss: [0.16, 0.25],
   satin: [0.44, 0.38],
   knit: [0.96, 0],
+  alloy: [0.34, 0.42],
+  graphite: [0.48, 0.3],
+  led: [0.4, 0],
 };
 function shape(p: Part, fine: boolean): BufferGeometry {
   const geo = shapeOf(p.s, p.d, fine ? 1 : 0);

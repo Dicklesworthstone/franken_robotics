@@ -28,6 +28,7 @@ import {
   aim,
   cable,
   cyl,
+  eggRadius,
   fine,
   foot,
   gap,
@@ -115,11 +116,10 @@ const FINGERS = [
 /**
  * A point on the egg of the head, from the egg's centre: at height y (−1 to 1 of its half-height) and `round` radians
  * round from straight ahead towards +z, lifted off the surface by `off`. The egg narrows below its middle as the
- * renderer draws it (eggRadius in three-kit.ts, kept equal here so as not to load the renderer).
+ * renderer draws it, by the kit's eggRadius.
  */
 function onHead(y: number, round: number, off: number): V3 {
-  const k = y < 0 ? 1 - 0.24 * (-y) ** 1.6 : 1;
-  const r = Math.sqrt(Math.max(0, 1 - y * y)) * k;
+  const r = Math.sqrt(Math.max(0, 1 - y * y)) * eggRadius(y);
   const [a, b, c] = HEAD;
   const p: V3 = [a * r * Math.cos(round), b * y, c * r * Math.sin(round)];
   const n = Math.hypot(p[0] / a ** 2, p[1] / b ** 2, p[2] / c ** 2) || 1;

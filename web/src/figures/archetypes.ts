@@ -165,11 +165,20 @@ export const named: Archetype[] = [
   {
     id: "optimus",
     of: "humanoid",
-    name: "Optimus",
+    name: "Optimus Gen 2",
     dof: 42,
     symmetry: "C₂",
     layout: "Tesla’s humanoid: 28 body actuators, a two-axis neck, and hands of 11 joints driven by 6 motors each.",
     tests: "Walks heel to toe on roller-screw knees and ankles, and sees through cameras behind its visor.",
+  },
+  {
+    id: "g1",
+    of: "humanoid",
+    name: "Unitree G1",
+    dof: 29,
+    symmetry: "C₂",
+    layout: "Unitree’s humanoid, drawn from Unitree’s own CAD: six joints in each leg, three at the waist and seven in each arm.",
+    tests: "Walks on bent knees, and sees the floor ahead through a depth camera and a lidar in its head.",
   },
 ];
 

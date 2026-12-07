@@ -19,12 +19,13 @@ function where(b: Body, name: string, t: number, p: V3 = [0, 0, 0]) {
   return new Vector3(...p).applyMatrix4(world[index(b, name)]!);
 }
 
-test("Optimus is registered as a named humanoid, after the eighteen kinds, on the stage and in the makers", () => {
-  expect(named.map((a) => [a.id, a.of])).toEqual([["optimus", "humanoid"]]);
-  expect(roster.slice(-1)[0]!.id).toBe("optimus");
+test("Optimus is registered as a named humanoid, the first after the eighteen kinds, on the stage and in the makers", () => {
+  expect(named[0]).toMatchObject({ id: "optimus", of: "humanoid", name: "Optimus Gen 2" });
+  expect(roster.findIndex((a) => a.id === "optimus")).toBe(roster.length - named.length);
+  expect(roster.length - named.length).toBe(18);
   expect(roster.find((a) => a.id === a.of)).toBeUndefined();
   expect(roster.find((a) => a.id === "humanoid")).toBeDefined();
-  expect(Object.keys(makers).slice(-1)).toEqual(["optimus"]);
+  expect(Object.keys(makers).indexOf("optimus")).toBe(18);
 });
 
 test("Optimus stands 1.73 m tall, walking or still, and its landmarks are where the photographs put them", () => {

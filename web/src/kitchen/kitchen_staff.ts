@@ -112,7 +112,7 @@ const HAND_TRANSITION_S = 0.6;
 export const STAFF_CHEST_CARRY_SHARE = 0.52;
 /** Of the one-handed hold: distance in front of the torso surface and right of the midline, at p50 size [m]. */
 const CHEST_CARRY_AHEAD_M = 0.12;
-const CHEST_CARRY_RIGHT_M = 0.12;
+export const CHEST_CARRY_RIGHT_M = 0.12;
 /**
  * The tucked free hand (`free_hand: 'tuck'`): its grip rests this far in front of the torso surface at p50 size [m],
  * this fraction of the torso radius left of the midline, and this share of the way from elbow to shoulder height.
@@ -824,6 +824,9 @@ export interface StaffDispatch {
    * `HEAVY_DUAL_HAND_THRESHOLD_KG`, else refused) is held level by its near edge, extending ahead of the hand.
    */
   carry_hand?: StaffCarryHand;
+  /** Absolute kitchen-floor height of the loaded right pinch on a short facing-held appliance approach [m].
+   * The articulated arm moves there at its normal bounded speed. A blocked proposal keeps its accepted pose. */
+  carry_pinch_height_m?: number;
   /**
    * prep: what the left hand does when the right works alone. `hang` (default): with `touch`, `stir` or `ladle` it
    * hangs at the side, and `chop` uses it as the claw. `tuck`: with `touch`, `stir`, `ladle` or `chop` (which then
@@ -1085,8 +1088,8 @@ function carryHold(d: StaffDispatch, p: Profile) {
 }
 
 /** The one-handed carry's right pinch, cook-local: chest height, in front of the right chest. */
-function chestCarryHold(p: Profile): Vec3 {
-  return [CHEST_CARRY_RIGHT_M * p.scale, p.torsoRadius + CHEST_CARRY_AHEAD_M * p.scale, p.elbow + STAFF_CHEST_CARRY_SHARE * (p.shoulder - p.elbow)];
+function chestCarryHold(p: Profile, height = p.elbow + STAFF_CHEST_CARRY_SHARE * (p.shoulder - p.elbow)): Vec3 {
+  return [CHEST_CARRY_RIGHT_M * p.scale, p.torsoRadius + CHEST_CARRY_AHEAD_M * p.scale, height];
 }
 
 function activityTargets(d: StaffDispatch, rig: StaffRig, st: SimState, plan: Plan, waypoint: {x: number; y: number}): Targets {
@@ -1121,7 +1124,7 @@ function activityTargets(d: StaffDispatch, rig: StaffRig, st: SimState, plan: Pl
     };
   }
   if (d.activity === 'carry' && d.carry_hand === 'right') {
-    const hold = chestCarryHold(p);
+    const hold = chestCarryHold(p, d.carry_pinch_height_m);
     const right = cookLocalToWorld(root, hold);
     return {
       ...none,
@@ -1422,11 +1425,9 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
   const pelvisRest = bones[iPelvis]!.head;
   const thighLen = dist(bones[iThighL]!.head, bones[iShinL]!.head);
   const shinLen = dist(bones[iShinL]!.head, bones[iFootL]!.head);
-  const ankleRestZ = bones[iFootL]!.head[2];
   const qRoot = yawQuat(root.yaw);
   const spineQ = (f: number) => qMul(qAxis(AXIS_Z, -f * ty), qAxis(AXIS_X, -f * tf));
   const qPelvis = qMul(qRoot, spineQ(0.15));
-  const ankleTarget = (f: FootState): Vec3 => [f.pos[0], f.pos[1], f.pos[2] + ankleRestZ];
   const pelvisXY = cookLocalToWorld(root, [0, sm.shiftY, 0]);
   const hipOffset = {
     L: qRotate(qPelvis, sub(bones[iThighL]!.head, pelvisRest)),
@@ -1957,6 +1958,20 @@ export class KitchenStaffCrew {
       throw new Error(`staff dispatch: a one-handed carry holds less than ${HEAVY_DUAL_HAND_THRESHOLD_KG} kg, not ${cmd.load.mass_kg} kg`);
     }
     const existing = this.members.get(cmd.staff_id);
+    if (cmd.carry_pinch_height_m !== undefined) {
+      const height = cmd.carry_pinch_height_m;
+      checkFinite('carry_pinch_height_m', height);
+      if (cmd.activity !== 'carry' || cmd.carry_hand !== 'right' || !cmd.load || cmd.keep_grip || cmd.walk_facing_rad === undefined) {
+        throw new Error('staff dispatch: carry_pinch_height_m needs a loaded right-hand facing hold');
+      }
+      const preset = existing?.rig.preset ?? cmd.preset ?? 'p50';
+      if (!STAFF_PRESETS.includes(preset)) throw new Error(`staff dispatch: preset ${String(preset)}`);
+      const p = (existing?.rig ?? this.rig(preset)).profile;
+      // A shelf transfer keeps the handled vessel between the forearm and the face for this cook's stature.
+      if (height < p.elbow - 0.35 * p.forearm || height > p.eye) {
+        throw new Error('staff dispatch: carry_pinch_height_m is outside the rig’s shelf-carry range');
+      }
+    }
     if (cmd.left_work_point && (cmd.activity !== 'prep' || cmd.gesture !== 'touch' ||
       ![cmd.left_work_point.x, cmd.left_work_point.y, cmd.left_work_point.z].every(Number.isFinite))) {
       throw new Error('staff dispatch: a second handle needs a finite prep touch target');

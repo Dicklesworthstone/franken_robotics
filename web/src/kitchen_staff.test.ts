@@ -415,6 +415,43 @@ describe('facing-held walks (service backstep)', () => {
 
 describe('one-handed chest carry (carry_hand: right)', () => {
   const PAN = {id: 'base-tray', mass_kg: 2.5, size_m: [0.33, 0.46, 0.04] as Vec3};
+  for (const preset of STAFF_PRESETS) {
+    test(`${preset}: the loaded FK pinch holds both oven clearances and its accepted height survives stopped motion`, () => {
+      const crew = new KitchenStaffCrew(manifest), at = {x: 2, y: 2, yaw: 0};
+      const cmd: StaffDispatch = {staff_id: 'cook', seq: 1, at, goal: at, preset,
+        activity: 'carry', carry_hand: 'right', load: PAN, walk_facing_rad: 0};
+      crew.dispatch(cmd);
+      for (let n = 0; n < 30; n++) crew.step(DT);
+      let seq = 1;
+      for (const [height, y] of [[1.163, 2.25], [1.362, 2.50]] as const) {
+        crew.dispatch({...cmd, seq: ++seq, goal: {x: at.x, y, yaw: 0}, carry_pinch_height_m: height});
+        const start = crew.frames()[0]!.sockets.pinch_grip_R;
+        crew.propose(DT);
+        crew.commitFraction('cook', 0);
+        expect(crew.frames()[0]!.sockets.pinch_grip_R).toEqual(start);
+        let movingAtHeight = 0;
+        for (let n = 0; n < 150; n++) {
+          const frame = crew.step(DT)[0]!;
+          expect(frame.audit.rom_violations).toEqual([]);
+          expect(frame.audit.com_inside_support).toBe(true);
+          expect(frame.audit.max_joint_omega_rad_s).toBeLessThan(JOINT_RATE_BOUND_RAD_S);
+          expect(frame.carried?.held_by).toEqual(['cook/hand_R']);
+          if (frame.phase === 'walking' && Math.abs(frame.sockets.pinch_grip_R[2] - height) < 0.001) movingAtHeight++;
+        }
+        expect(movingAtHeight).toBeGreaterThan(3);
+        expect(crew.frames()[0]!.sockets.pinch_grip_R[2]).toBeCloseTo(height, 4);
+      }
+    });
+  }
+  test('a shelf-specific pinch height requires an attainable loaded right-hand facing hold', () => {
+    const crew = new KitchenStaffCrew(manifest), at = {x: 2, y: 2, yaw: 0};
+    const cmd: StaffDispatch = {staff_id: 'cook', seq: 1, at, goal: at, preset: 'p50',
+      activity: 'carry', carry_hand: 'right', load: PAN, walk_facing_rad: 0, carry_pinch_height_m: 1.198};
+    for (const bad of [{carry_pinch_height_m: NaN}, {carry_pinch_height_m: 2.3}, {carry_pinch_height_m: 0.1},
+        {load: undefined}, {walk_facing_rad: undefined}, {carry_hand: 'both' as const}, {keep_grip: true}]) {
+      expect(() => crew.dispatch({...cmd, ...bad})).toThrow('carry_pinch_height_m');
+    }
+  });
   /** Cook-local [right, forward, up] of a kitchen point. */
   const localOf = (f: StaffFrame, p: Vec3) => worldToCookLocal(f.root, p);
   for (const preset of STAFF_PRESETS) {

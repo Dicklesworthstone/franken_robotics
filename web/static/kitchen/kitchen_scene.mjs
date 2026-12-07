@@ -4,7 +4,6 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 const ASSET = '/kitchen/assets/commissary_catering_3200';
 export const GUIDE_LAYER = 1;
 export const INTERIOR_LAYER = 2;
-const Y = new THREE.Vector3(0, 1, 0);
 const BELT = new THREE.BoxGeometry(1, 1, 1);
 const BASIS = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
 const INVERSE_BASIS = BASIS.clone().invert();
@@ -505,7 +504,7 @@ function makeSafetyLaneTexture(chevron = false) {
   return tex;
 }
 
-export function addRichKitchenProps(scene, width, depth, ceiling) {
+export function addRichKitchenProps(scene, _width, _depth, ceiling) {
   const props = new THREE.Group();
   props.name = 'commissary_rich_props';
 
@@ -527,18 +526,6 @@ export function addRichKitchenProps(scene, width, depth, ceiling) {
   const cambroSlate = new THREE.MeshStandardMaterial({color: 0x334155, roughness: 0.42, metalness: 0.12});
   const copperRim = new THREE.MeshStandardMaterial({color: 0xd97706, metalness: 0.82, roughness: 0.28});
 
-  const ledCold = new THREE.MeshStandardMaterial({
-    color: 0x102833,
-    emissive: 0x38bdf8,
-    emissiveIntensity: 1.5,
-    roughness: 0.2,
-  });
-  const ledHot = new THREE.MeshStandardMaterial({
-    color: 0x2b1212,
-    emissive: 0xf97316,
-    emissiveIntensity: 1.65,
-    roughness: 0.2,
-  });
   const hoodStrip = new THREE.MeshStandardMaterial({
     color: 0xfff7ed,
     emissive: 0xffedd5,
@@ -614,21 +601,7 @@ export function addRichKitchenProps(scene, width, depth, ceiling) {
   overhead.traverse(obj => obj.layers.set(INTERIOR_LAYER));
   props.add(overhead);
 
-  // 3. Illuminated Digital Thermostats & Chrome Latch Hardware on Coolers / Freezers / Combis / Holding Cabs
-  const panels = [
-    {x: 4.888, y: 1.56, z: -1.65, mat: ledCold, latchZ: -2.02},
-    {x: 4.278, y: 1.56, z: -5.85, mat: ledCold, latchZ: -6.22},
-    {x: 14.118, y: 1.42, z: -10.85, mat: ledHot, latchZ: -10.52},
-    {x: 14.118, y: 1.42, z: -12.20, mat: ledHot, latchZ: -11.88},
-    {x: 12.456, y: 1.48, z: -10.27, mat: ledHot, latchZ: -10.12},
-    {x: 12.456, y: 1.48, z: -11.17, mat: ledHot, latchZ: -11.02},
-  ];
-  for (const p of panels) {
-    box(props, hangerIron, [0.018, 0.14, 0.22], [p.x, p.y, p.z]);
-    box(props, p.mat, [0.008, 0.055, 0.14], [p.x + (p.x < 7 ? 0.008 : -0.008), p.y + 0.015, p.z]);
-    box(props, chrome, [0.028, 0.26, 0.032], [p.x + (p.x < 7 ? 0.012 : -0.012), p.y - 0.34, p.latchZ]);
-  }
-
+  // The fixture GLB supplies the appliance controls and the handles on each hinged door.
   // Spare cookware sits on the GLB's 0.250 m lower shelving, below the 0.914 m work surface.
   const panGeo = new THREE.BoxGeometry(0.42, 0.09, 0.28);
   const stockGeo = new THREE.CylinderGeometry(0.135, 0.125, 0.22, 16);

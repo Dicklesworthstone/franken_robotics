@@ -22,13 +22,41 @@ type Piece = {
   state: "held" | "air" | "dish" | "spill"; bowl: number;
   quietS: number; quietOrigin: Vector3;
   probes: Probe[];
+  rest?: Placement;
 };
 type Probe = {offset: Vector3; radius: number};
+type Placement = {frame: Object3D; local: Matrix4};
 type Surface = {
   mesh: Mesh; bowl: number; matrix: Matrix4; bounds: Box3; triangles: {t: Triangle; bounds: Box3}[];
-  placement?: {dish: Object3D; local: Matrix4};
+  placement?: Placement;
 };
-type Hit = {at: number; n: Vector3; depth: number; bowl: number; interior: boolean};
+type Hit = {at: number; n: Vector3; depth: number; bowl: number; interior: boolean; frame?: Object3D};
+
+function sweepElbows(a: Piece, b: Piece, dt: number, reach: number, limit: number) {
+  const delta = a.p.clone().sub(b.p), travel = a.v.clone().sub(b.v).multiplyScalar(dt), travel2 = travel.lengthSq();
+  const near = travel2 ? Math.max(0, Math.min(limit, -delta.dot(travel) / travel2)) : 0;
+  if (delta.clone().addScaledVector(travel, near).lengthSq() > 4 * reach * reach) return;
+  let first: {at: number; n: Vector3; depth: number} | undefined;
+  const d = new Vector3();
+  for (const u of a.probes) for (const v of b.probes) {
+    d.copy(delta).add(u.offset).sub(v.offset);
+    const radius = u.radius + v.radius, d2 = d.lengthSq(), gap = d2 - radius * radius;
+    const toward = -d.dot(travel);
+    if (gap < -1e-9) {
+      const distance = Math.sqrt(d2), depth = radius - distance;
+      if (distance > 1e-10 && (!first || first.depth < depth)) first = {at:0, n:d.clone().divideScalar(distance), depth};
+      continue;
+    }
+    if (toward <= 1e-13 || first?.at === 0) continue;
+    const discriminant = toward * toward - travel2 * gap;
+    if (discriminant <= 0) continue;
+    // This form also resolves the roundoff-sensitive root at nearly touching contact.
+    const at = Math.max(0, gap / (toward + Math.sqrt(discriminant)));
+    if (at >= (first?.at ?? limit)) continue;
+    first = {at, n:d.clone().addScaledVector(travel, at).normalize(), depth:0};
+  }
+  return first;
+}
 
 // Bound each straight section of the original curved tube separately. Every
 // triangle of that CAD band lies in its sphere because all six vertices do.
@@ -66,7 +94,7 @@ function surface(mesh: Mesh, bowl: number): Surface {
 
 function updateSurface(s: Surface) {
   const mesh = s.mesh;
-  const owner = s.placement?.dish ?? mesh;
+  const owner = s.placement?.frame ?? mesh;
   owner.updateWorldMatrix(true, false);
   const world = s.placement ? owner.matrixWorld.clone().multiply(s.placement.local) : mesh.matrixWorld;
   if (world.equals(s.matrix)) return;
@@ -123,11 +151,12 @@ function supportsWeight(normals: Vector3[]) {
   return false;
 }
 
-/** Equal-mass cooked elbow parcels. The bounding sphere encloses every actual cooked CAD vertex.
- * Airborne pieces hit the moving receiver geometry and previously deposited pieces before a bowl is credited. */
+/** Cooked elbows move against the ladle, one another and surveyed serving surfaces.
+ * The dish receives mass only when its ceramic or supported food arrests a fall. */
 export class ServingPasta {
   readonly root = new Group();
   private readonly held: InstancedMesh;
+  private readonly airborne: InstancedMesh;
   private readonly outside: InstancedMesh;
   private readonly radius: number;
   private readonly bands: Probe[];
@@ -154,11 +183,13 @@ export class ServingPasta {
     this.bands = elbowBands(cooked.geometry);
     this.probeReach = Math.max(...this.bands.map(p => p.offset.length() + p.radius));
     this.held = new InstancedMesh(cooked.geometry, cooked.material, Math.ceil(cooked.instanceMatrix.count / 25));
+    this.airborne = new InstancedMesh(cooked.geometry, cooked.material, this.held.instanceMatrix.count);
     this.outside = new InstancedMesh(cooked.geometry, cooked.material, cooked.instanceMatrix.count);
     this.held.name = "spoonful-pasta"; this.outside.name = "cooked macaroni at the family bowls";
+    this.airborne.name = "macaroni in flight";
     this.root.name = "Cooked macaroni service";
-    this.root.add(this.outside);
-    for (const m of [this.held, this.outside]) { m.frustumCulled = false; m.userData.liquid = true; }
+    this.root.add(this.outside, this.airborne);
+    for (const m of [this.held, this.airborne, this.outside]) { m.frustumCulled = false; m.userData.liquid = true; }
     this.reset();
   }
 
@@ -166,7 +197,7 @@ export class ServingPasta {
     this.pieces.length = this.surfaces.length = this.bowls.length = 0;
     this.dishes.fill(0); this.taken = this.spilled = this.piecesPerKg = 0; this.prior = undefined; this.lastScoop = -Infinity;
     this.lastLanding = undefined;
-    this.held.count = this.outside.count = 0; this.held.removeFromParent();
+    this.held.count = this.airborne.count = this.outside.count = 0; this.held.removeFromParent();
   }
 
   get active() { return this.taken > 0; }
@@ -234,7 +265,7 @@ export class ServingPasta {
           // outside of the ceramic, or on adjacent steel, cannot credit the dish.
           const interior = Boolean(dish && local && (local.y < dish.height || s.placement) &&
             Math.hypot(local.x, local.z) + this.radius <= dish.radius * Math.cos(Math.PI / dish.segments));
-          first = {...hit, bowl: s.bowl, interior};
+          first = {...hit, bowl: s.bowl, interior, frame: s.placement?.frame ?? s.mesh};
         }
       }
     }
@@ -266,13 +297,87 @@ export class ServingPasta {
     return result;
   }
 
+  private settle(p: Piece, hit: Hit) {
+    p.v.set(0, 0, 0);
+    if (hit.interior) {
+      this.lastLanding = {bowl: hit.bowl, world: p.p.clone()};
+      p.state = "dish"; p.bowl = hit.bowl;
+      this.dishes[hit.bowl]! += p.kg;
+    } else {p.state = "spill"; this.spilled += p.kg;}
+    const frame = hit.interior ? this.bowls[hit.bowl]!.shell : hit.frame ?? this.root;
+    const world = new Matrix4().compose(p.p, p.q, unit);
+    p.rest = {frame, local: frame.matrixWorld.clone().invert().multiply(world)};
+    // Spilled food is solid too. An elbow resting on the counter must support
+    // the rest of a missed scoop at its original rendered tube surface.
+    const support = surface(this.outside, p.bowl);
+    support.placement = p.rest;
+    updateSurface(support); this.surfaces.push(support);
+  }
+
+  private advanceAir(flying: Piece[], dt: number) {
+    if (!flying.length) return;
+    const accepted = new Map<Piece, Vector3>(), supported = new Set<Piece>();
+    for (const p of flying) {p.v.y -= gravity * dt / 2; accepted.set(p, new Vector3());}
+    let remaining = dt;
+    // Every mobile piece advances to the same first event. A leading piece can
+    // strike ceramic in the middle of a fall, immediately changing the fate of
+    // a following elbow even when their starting velocities were identical.
+    for (let count = 0; count < 8 * flying.length && remaining > 1e-8; count++) {
+      let first: {piece: Piece; hit: Hit; other?: Piece} | undefined;
+      for (let i = 0; i < flying.length; i++) {
+        const p = flying[i]!;
+        if (p.state !== "air") continue;
+        const hit = this.collision(p, p.v.clone().multiplyScalar(remaining));
+        if (hit && (!first || hit.at < first.hit.at)) first = {piece:p,hit};
+        for (let j = 0; j < i; j++) {
+          const b = flying[j]!;
+          if (b.state !== "air") continue;
+          const pair = sweepElbows(p, b, remaining, this.probeReach, first?.hit.at ?? 1);
+          if (pair && (!first || pair.at < first.hit.at)) first = {piece:p,other:b,hit:{...pair,bowl:-1,interior:false}};
+        }
+      }
+      const interval = remaining * (first?.hit.at ?? 1);
+      if (interval > 0) for (const p of flying) if (p.state === "air") {
+        p.p.addScaledVector(p.v, interval); accepted.get(p)!.addScaledVector(p.v, interval);
+      }
+      remaining -= interval;
+      if (!first) break;
+      const {piece:p,hit,other} = first;
+      const relative = other ? p.v.clone().sub(other.v) : p.v.clone(), vn = Math.min(0, relative.dot(hit.n));
+      const tangent = relative.addScaledVector(hit.n, -relative.dot(hit.n));
+      const friction = Math.min(tangent.length(), -foodFriction * vn);
+      const change = hit.n.clone().multiplyScalar(-vn).addScaledVector(tangent.normalize(), -friction);
+      const share = other ? other.kg / (p.kg + other.kg) : 1;
+      p.v.addScaledVector(change, share);
+      p.p.addScaledVector(hit.n, (hit.depth + 0.000002) * share);
+      if (other) {
+        other.v.addScaledVector(change, share - 1);
+        other.p.addScaledVector(hit.n, (hit.depth + 0.000002) * (share - 1));
+        continue;
+      }
+      if (hit.n.y > 0.05) supported.add(p);
+      if (p.v.lengthSq() > 0.14 ** 2) continue;
+      if (supportsWeight([hit.n]) || supportsWeight(this.supportNormals(p,hit.bowl)) ||
+          supported.has(p) && p.quietS >= 0.20) this.settle(p,hit);
+    }
+    for (const p of flying) {
+      if (p.state !== "air") continue;
+      if (remaining > 1e-8) p.v.copy(accepted.get(p)!).divideScalar(dt);
+      p.v.y -= gravity * dt / 2;
+      if (!supported.has(p) || p.p.distanceToSquared(p.quietOrigin) > 0.0001 ** 2) {
+        p.quietOrigin.copy(p.p); p.quietS = 0;
+      } else p.quietS += dt;
+    }
+  }
+
   observe(time: number) {
     const old = this.prior;
     if (!old || time <= old.time) return;
     const at = this.rim.getWorldPosition(new Vector3()), q = this.rim.getWorldQuaternion(new Quaternion());
     const duration = time - old.time;
     this.prior = {at, q, time};
-    if (!this.pieces.some(p => p.state === "held" || p.state === "air")) {this.draw(); return;}
+    const mobile = this.pieces.filter(p => p.state === "held" || p.state === "air");
+    if (!mobile.length) {this.draw(); return;}
     for (const s of this.surfaces) updateSurface(s);
     const steps = Math.max(1, Math.ceil(duration * 120)), dt = duration / steps;
     for (let i = 1; i <= steps; i++) {
@@ -280,7 +385,9 @@ export class ServingPasta {
       const priorRim = old.at.clone().lerp(at, (i - 1) / steps);
       const rotation = old.q.clone().slerp(q, fraction), was = old.q.clone().slerp(q, (i - 1) / steps);
       const localG = new Vector3(0, -gravity, 0).applyQuaternion(rotation.clone().invert());
-      for (const p of this.pieces) {
+      const flying = mobile.filter(p => p.state === "air");
+      this.advanceAir(flying, dt);
+      for (const p of mobile) {
         if (p.state === "held") {
           const from = p.p.clone().applyQuaternion(was).add(priorRim);
           const bed = cupBed(p.p), normalLoad = Math.max(0, -localG.dot(bed.n));
@@ -304,64 +411,14 @@ export class ServingPasta {
           const outlet = p.p.clone().applyQuaternion(rotation).add(rim);
           // Two curved elbows cannot occupy the same exit at once. The leading
           // solid must fall clear before its neighbour can cross the steel.
-          if (this.pieces.some(other => other.state === "air" && other.p.distanceToSquared(outlet) < 4 * this.radius ** 2)) {
+          if (mobile.some(other => other.state === "air" &&
+              other.p.distanceToSquared(outlet) < 4 * this.probeReach ** 2)) {
             p.p.copy(start); p.v.set(0, 0, 0); continue;
           }
           p.p.copy(outlet);
           p.v.subVectors(p.p, from).multiplyScalar(1 / dt);
           p.q.premultiply(rotation); p.state = "air";
           p.probes = this.bands.map(b => ({offset: b.offset.clone().applyQuaternion(p.q), radius: b.radius}));
-          continue;
-        }
-        if (p.state !== "air") continue;
-        p.v.y -= gravity * dt / 2;
-        let remaining = dt;
-        const normals: Vector3[] = [];
-        const acceptedTravel = new Vector3();
-        let loadBearing = false;
-        for (let contact = 0; contact < 5 && remaining > 1e-8; contact++) {
-          const step = p.v.clone().multiplyScalar(remaining), hit = this.collision(p, step);
-          if (!hit) {p.p.add(step); remaining = 0; break;}
-          acceptedTravel.addScaledVector(step, hit.at);
-          p.p.addScaledVector(step, hit.at).addScaledVector(hit.n, hit.depth + 0.000002);
-          remaining *= 1 - hit.at;
-          const vn = Math.min(0, p.v.dot(hit.n));
-          p.v.addScaledVector(hit.n, -vn);
-          const tangent = p.v.length();
-          if (tangent) p.v.multiplyScalar(Math.max(0, 1 + foodFriction * vn / tangent));
-          normals.push(hit.n);
-          loadBearing ||= hit.n.y > 0.05;
-          if (p.v.lengthSq() > 0.14 ** 2) continue;
-          // The individual face impulses of a wedged tube may cycle even after its
-          // accepted centre stops moving. Require sustained contact under gravity
-          // in the same micron-scale neighbourhood before putting that contact island to sleep.
-          const resting = supportsWeight(normals) || supportsWeight(this.supportNormals(p, hit.bowl)) ||
-            loadBearing && p.quietS >= 0.20;
-          if (!resting) continue;
-          p.v.set(0, 0, 0);
-          if (hit.interior) {
-            const dish = this.bowls[hit.bowl]!.shell;
-            this.lastLanding = {bowl: hit.bowl, world: p.p.clone()};
-            p.state = "dish"; p.bowl = hit.bowl;
-            dish.worldToLocal(p.p); p.q.premultiply(dish.getWorldQuaternion(new Quaternion()).invert());
-            // Once resting, its full toroidal tube (including the hole) supports
-            // incoming food at exactly the matrix used for the rendered instance.
-            const support = surface(this.outside, hit.bowl);
-            support.placement = {dish, local: new Matrix4().compose(p.p, p.q, unit)};
-            updateSurface(support); this.surfaces.push(support);
-            this.dishes[hit.bowl]! += p.kg;
-          } else {p.state = "spill"; this.spilled += p.kg;}
-          break;
-        }
-        if (p.state === "air") {
-          // A tight cluster can exhaust the contact iterations without admitting
-          // a measurable step. Discard velocity from rejected time; otherwise a
-          // stationary, supported elbow keeps integrating gravitational energy.
-          if (remaining > 1e-8) p.v.copy(acceptedTravel).divideScalar(dt);
-          p.v.y -= gravity * dt / 2;
-          if (!loadBearing || p.p.distanceToSquared(p.quietOrigin) > 0.0001 ** 2) {
-            p.quietOrigin.copy(p.p); p.quietS = 0;
-          } else p.quietS += dt;
         }
       }
     }
@@ -370,17 +427,18 @@ export class ServingPasta {
 
   private draw() {
     const matrix = new Matrix4();
-    this.held.count = this.outside.count = 0;
+    this.held.count = this.airborne.count = this.outside.count = 0;
     for (const p of this.pieces) {
       matrix.compose(p.p, p.q, unit);
       if (p.state === "held") this.held.setMatrixAt(this.held.count++, matrix);
+      else if (p.state === "air") this.airborne.setMatrixAt(this.airborne.count++, matrix);
       else {
-        if (p.state === "dish") matrix.premultiply(this.bowls[p.bowl]!.shell.matrixWorld);
+        if (p.rest) matrix.multiplyMatrices(p.rest.frame.matrixWorld, p.rest.local);
         this.outside.setMatrixAt(this.outside.count++, matrix);
       }
     }
     if (this.held.count && !this.held.parent) this.rim.add(this.held);
     if (!this.held.count) this.held.removeFromParent();
-    this.held.instanceMatrix.needsUpdate = this.outside.instanceMatrix.needsUpdate = true;
+    this.held.instanceMatrix.needsUpdate = this.airborne.instanceMatrix.needsUpdate = this.outside.instanceMatrix.needsUpdate = true;
   }
 }

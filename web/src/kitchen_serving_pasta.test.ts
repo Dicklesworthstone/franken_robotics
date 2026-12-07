@@ -1,5 +1,5 @@
 import {beforeAll, expect, test} from "bun:test";
-import {InstancedMesh, Matrix4, Scene, Vector3} from "three";
+import {InstancedMesh, Matrix4, Scene, TorusGeometry, Vector3} from "three";
 import {GLTFLoader} from "three/addons/loaders/GLTFLoader.js";
 import {initKitchenWasm} from "./kitchen/badas_edge";
 import {KitchenCadFleet} from "./kitchen/body_mesh";
@@ -23,6 +23,25 @@ heat.initSync({module: await read("thermal/fs_kitchen_engine_bg.wasm").arrayBuff
 const lab = measureKitchenLab(heat);
 beforeAll(async () => {expect(await initKitchenWasm()).toBeTruthy();});
 
+// Sample material lying strictly inside the rendered, faceted noodle. These
+// inscribed spheres are independent of the solver's enclosing band spheres.
+function flightClearance(mesh: InstancedMesh<TorusGeometry>) {
+  const {radius, tube, arc, tubularSegments, radialSegments} = mesh.geometry.parameters;
+  const ring = (k:number) => new Vector3(radius*Math.cos(k*arc/tubularSegments),radius*Math.sin(k*arc/tubularSegments),0);
+  const local: Vector3[] = [];
+  for (let k=1;k<tubularSegments-1;k++) local.push(ring(k).lerp(ring(k+1),0.5));
+  const inside = tube*Math.cos(Math.PI/radialSegments)*Math.cos(arc/(2*tubularSegments));
+  const pieces: Vector3[][] = [], matrix = new Matrix4();
+  for (let i=0;i<mesh.count;i++) {
+    mesh.getMatrixAt(i,matrix); pieces.push(local.map(p=>p.clone().applyMatrix4(matrix)));
+  }
+  let gap = Infinity;
+  for (let i=0;i<pieces.length;i++) for (let j=0;j<i;j++) for (const a of pieces[i]!) for (const b of pieces[j]!) {
+    gap = Math.min(gap,a.distanceTo(b)-2*inside);
+  }
+  return gap;
+}
+
 // Both cases start at the public cooked-inventory opening. The P50 cook still has to walk,
 // grip the original steel, immerse it, clear the GN and roll it over the table.
 for (const moved of [false, true]) {
@@ -44,13 +63,14 @@ for (const moved of [false, true]) {
     const steel = props.physical(batch).find(p => p.id === "service-ladle")!.mesh;
     const rim = steel.getObjectByName("pour_target")!;
     const cooked = props.tools.pasta.root.getObjectByName("cooked macaroni at the family bowls") as InstancedMesh;
+    const flight = props.tools.pasta.root.getObjectByName("macaroni in flight") as InstancedMesh<TorusGeometry>;
     expect(cooked.geometry).toBe(props.pastaDrain.cookedElbows.geometry);
     const sourceCount = props.pastaDrain.cookedElbows.count;
     expect(sourceCount).toBe(768);
     const stock = batch.pasta.contentsKg, dt = 1 / 30, m = new Matrix4(), vertex = new Vector3();
     let packet = fleet.snapshot(), peakHeld = 0, peakAir = 0, sawMovingSteel = false, shifted = false;
     const bowlFloorY = bowl.getWorldPosition(new Vector3()).y;
-    let minY = Infinity, maxY = -Infinity, frames = 0;
+    let minY = Infinity, maxY = -Infinity, frames = 0, closestTubes = Infinity;
     for (let tick = 0; tick < 30 / dt; tick++) {
       cell.beforeStep(dt, packet);
       packet = fleet.step(dt, {source:"idle",frame_seq:0,latency_ms:0,collision_risk:0,steering_rad:0,accel_mps2:0,speed_mps:0});
@@ -64,7 +84,8 @@ for (const moved of [false, true]) {
       expect(batch.pastaInFlight.contentsKg).toBeCloseTo(r.airborneKg, 8);
       expect(oldFill.count).toBe(0);
       const held = rim.getObjectByName("spoonful-pasta") as InstancedMesh | undefined;
-      expect(props.pastaDrain.cookedElbows.count + (held?.count ?? 0) + cooked.count).toBe(sourceCount);
+      expect(props.pastaDrain.cookedElbows.count + (held?.count ?? 0) + flight.count + cooked.count).toBe(sourceCount);
+      if (flight.count > 1) closestTubes = Math.min(closestTubes,flightClearance(flight));
       peakHeld = Math.max(peakHeld, r.heldKg); peakAir = Math.max(peakAir, r.airborneKg);
       if (r.heldKg > 0) {
         expect(held?.geometry).toBe(cooked.geometry);
@@ -73,8 +94,8 @@ for (const moved of [false, true]) {
       }
       if (r.airborneKg > 1e-7 && !bowls) {
         expect(batch.portionsServed("pasta")).toBe(0);
-        for (let i = 0; i < cooked.count; i++) {
-          cooked.getMatrixAt(i,m); vertex.setFromMatrixPosition(m);
+        for (let i = 0; i < flight.count; i++) {
+          flight.getMatrixAt(i,m); vertex.setFromMatrixPosition(m);
           expect(vertex.toArray().every(Number.isFinite)).toBe(true);
           minY = Math.min(minY,vertex.y); maxY = Math.max(maxY,vertex.y);
         }
@@ -94,6 +115,10 @@ for (const moved of [false, true]) {
     expect(maxY).toBeGreaterThan(bowlFloorY + 0.11); expect(maxY - minY).toBeGreaterThan(0.07);
     const receipt = batch.pastaAtPass!;
     expect(receipt.airborneKg + receipt.heldKg).toBeLessThan(1e-8);
+    for (let i = 0; i < cooked.count; i++) {
+      cooked.getMatrixAt(i,m);
+      expect(m.determinant()).toBeCloseTo(1,5);
+    }
     if (moved) {
       expect(shifted).toBe(true);
       expect(batch.portionsServed("pasta")).toBe(0);
@@ -106,6 +131,8 @@ for (const moved of [false, true]) {
       expect(receipt.spilledKg).toBe(0);
       expect(batch.dishes[0]!.pastaKg).toBeCloseTo(stock / 25, 8);
       expect(batch.familyPasta[0]!.temperatureC).toBeGreaterThan(60);
+      expect(closestTubes).toBeLessThan(0.004);
+      expect(closestTubes).toBeGreaterThan(-0.00001);
     }
   }, 90000);
 }

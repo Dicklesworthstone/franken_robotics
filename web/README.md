@@ -28,6 +28,22 @@ tools/kitchen_demo/run_demo.sh --web-kitchen --wm-mode nexar-hf --robot optimus
 
 The launcher opens the kitchen in a browser. Choose a body in **Robot catalog**, click **Add to kitchen**, then use **Inspect** for a close view or **Eye POV** to ride its camera. Clicking another robot switches the input camera and starts a fresh clip. The same selection controls the eye monitor, model display and actuator telemetry.
 
+The family-service shift opens with two FrankenSim cooks, Optimus Gen 2, a Unitree G1 and the arm-equipped quadruped. **Menu** selects minestrone alone or minestrone and lemon broccoli for 25 people. **Crew** starts a repeatable mixed or cooks-only shift. Expand **Stations, temperatures and labour** to see assignments, cooking temperatures and elapsed work. **Advance cooking** runs the food clock while the parked crew waits for an unattended process. It stops at the next actionable task.
+
+Minestrone includes chilled vegetables, washing and knife prep, separately cooked and drained pasta, three timed soup stages and five family serving dishes. The broccoli side starts with frozen florets, crosses the thawing transition, then steams, drains, receives fresh lemon dressing, and moves through hot holding. Labour times and estimated vessel heat losses are scenario parameters. Completed shifts of the same menu record paid crew time and the robot operating cost that would break even on saved cook hours. [USDA adult minestrone](https://fns-prod.azureedge.us/sites/default/files/resource-files/Minestrone%20Soup%20As%20Vegetable%2025%20Servings.pdf) · [Ohio lemon broccoli, page 25](https://web.archive.org/web/20240629030310id_/https://education.ohio.gov/getattachment/Topics/Other-Resources/Food-and-Nutrition/Resources-and-Tools-for-Food-and-Nutrition/Menus-that-Move/ES_Spring_Recipes.pdf.aspx#page=25)
+
+The kitchen-lab chef assets each have 29 bones. The renderer poses each skin from the same accepted skeleton that supplies 15 moving collision capsules. The 3D contact layer sweeps robot links, staff, fixtures and payloads through each proposed step. FrankenSim supplies the numerical kitchen equipment and example carrot-fracture measurements. Bulk pot energy, robot base dynamics and geometric contact shapes remain approximations.
+
+The pass has an 885 W thermostatic shelf. Soup, pasta and broccoli share its available heat while their pans rest on the steel. The meal counter weighs each portion as it leaves the serving utensil. [Heated shelf specification, page 4](https://www.hatcocorp.com/cms/SPECSHEETS/000000025276887-00003-20170901.PDF#page=4)
+
+Run these checks from the repository root. The first opens the built kitchen in Chrome and verifies a physical delivery. The second runs the same service at a fixed 30 Hz without drawing and checks every portion. Use `--mode human` for the cooks-only comparison. Its hours come from the accepted shift. A service that stalls exits with its last assignments and contacts.
+
+```sh
+bun tools/kitchen_demo/verify_service_scene.ts --site web/out --job produce --seconds 35
+scripts/lib/envelope.sh run --class E0 --cores 2 --mem-gib 4 --wall-s 1500 -- \
+  bun web/src/kitchen_service_mechanics.ts --complete --interval 90
+```
+
 Optimus Gen 2 uses the same articulated body on the landing page and in the kitchen. It has two head-mounted lenses and 11 moving joints in each hand. The renderer articulates 42 coordinates. The kitchen models locomotion with a planar body and aggregate drive forces. Link masses, actuator assignments and the 63 kg total are simulation parameters. The exterior follows Tesla’s Gen 2 demonstration and scale figure. [Gen 2 demonstration](https://www.youtube.com/watch?v=cpraXaw7dyc) · [Tesla scale figure](https://shop.tesla.com/product/tesla-bot-action-figure)
 
 The Unitree G1 is drawn from Unitree’s own description of it: `g1_29dof_rev_1_0.urdf` and its meshes in [unitreerobotics/unitree_ros](https://github.com/unitreerobotics/unitree_ros/tree/de7f712acbe0b9dde77ca4e1c35183396c2a9b82/robots/g1_description) (BSD-3-Clause). Its 29 joints sit where the URDF puts them and stay inside its limits. `g1Card` in `src/figures/g1.ts` gives physics the URDF’s 33.3 kg of links, their centre of mass and yaw inertia, and each joint’s torque and speed limits. The meshes are simplified to within 0.7 mm into `static/figures/g1.bin`, with Unitree’s licence beside it, and load only when a G1 is shown. To bake them again from a checkout of unitree_ros, run `bun src/bake-g1.ts <unitree_ros>/robots/g1_description <commit>` in `web/`. It rewrites the pack, the licence and `src/figures/g1_model.ts`.
@@ -38,10 +54,18 @@ Each prediction consumes 16 onboard RGB frames at 8 Hz of simulation time. Physi
 
 The renderer badge displays measured frames per second and the ratio of simulated time to wall time. A clock reading of 0.25× means that four seconds at the keyboard advance the kitchen by one second.
 
-With the launcher running, this check clicks through from the landing page in Chrome, follows two camera clips into the controller, and checks camera switching. It then replays those same predictions against an identical fleet running on the same fixed clock with its model disabled. The result reports the first tick at which the physical poses diverge and the maximum differences in position and heading.
+With the launcher running, this check clicks through from the landing page in Chrome, follows two camera clips into the controller, and checks camera switching on the active service fleet.
 
 ```sh
 node tools/kitchen_demo/verify_weighted_camera.mjs --from-catalog --robot optimus \
+  --renderer WebGPU --physics rust-wasm-delassus-frob-lie
+```
+
+The original patrol has a controlled physical replay. This command runs the same predictions through two initially identical patrol fleets on the same fixed clock, with the model disabled in one. It measures the first divergent tick and the largest physical position and heading differences. Supply the port printed by the launcher.
+
+```sh
+node tools/kitchen_demo/verify_weighted_camera.mjs --robot optimus \
+  --url 'http://127.0.0.1:18795/kitchen/?scenario=patrol&robot=optimus&wm_ws=/ws' \
   --renderer WebGPU --physics rust-wasm-delassus-frob-lie --compare-motion
 ```
 

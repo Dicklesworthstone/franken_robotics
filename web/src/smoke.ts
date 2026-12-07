@@ -210,10 +210,26 @@ try {
   /* Interactive 3D Commissary Kitchen demo at /kitchen (and /kitchen/). */
   const kRes = await page.goto("/kitchen");
   assert(kRes && kRes.status() < 400, `/kitchen returned ${kRes?.status()}`);
+  const kitchenFailure=async(stage:string)=>{
+    const state=await page.evaluate(()=>{
+      const k=(window as any).__KITCHEN_DEMO__?.getStats?.();
+      return k&&{renderer:k.renderer,error:k.error,tick:k.tick,meal:k.meal?.elapsedS,frames:k.fpvFrames,inferences:k.fpvInferences};
+    });
+    throw new Error(`${stage} at ${page.url()}: ${JSON.stringify(state)} ${errors.join(", ")}`);
+  };
+  await page.waitForFunction(() => {
+    const k = (window as any).__KITCHEN_DEMO__?.getStats?.();
+    return k?.renderReady && k.meal?.elapsedS > 0.3;
+  }, undefined, {timeout: 40_000}).catch(()=>kitchenFailure("Family service startup"));
+  const service = await page.evaluate(() => (window as any).__KITCHEN_DEMO__.getStats());
+  assert.deepEqual(service.robotArchetypes, ["optimus", "g1", "quad-arm"]);
+  assert.deepEqual(service.meal.people.map((p: {volumes:number}) => p.volumes), [15, 15]);
+  assert(service.meal.contactStats.staticSolids > 1000);
+  await page.goto("/kitchen/?scenario=patrol");
   await page.waitForFunction(() => {
     const k = (window as any).__KITCHEN_DEMO__?.getStats?.();
     return k && k.assetLoaded && k.renderReady && k.tick > 15 && k.fpvFrames > 0 && k.fpvInferences > 0;
-  }, undefined, { timeout: 40_000 });
+  }, undefined, { timeout: 40_000 }).catch(()=>kitchenFailure("Patrol camera startup"));
   const kStats0 = await page.evaluate(() => (window as any).__KITCHEN_DEMO__.getStats());
   const kState0 = await page.evaluate(() => (window as any).__KITCHEN_DEMO__.getLatestState());
   const kPixels = await page.evaluate(async () => {

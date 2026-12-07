@@ -19,8 +19,16 @@ import {FpvWorldModel, type WmPrediction} from './badas_edge';
 import {CLIP_FRAMES, FRAME_PERIOD_S, WeightedCamera, type WorkerMode} from './weighted_camera';
 import {batchStaticMeshes} from './static_meshes';
 import {fixtureMaterialSetup} from './fixture_materials';
+import {createMealWorkcell, type MealWorkcell} from './meal_workcell';
+import {ServiceContacts} from './meal_contacts';
 
 const $ = (id: string) => document.getElementById(id)!;
+function label(value: string, className = '') {
+  const node = document.createElement('span');
+  node.className = className;
+  node.textContent = value;
+  return node;
+}
 const text = (id: string, value: string | number) => {
   const el = $(id);
   if (el.textContent !== String(value)) el.textContent = String(value);
@@ -54,13 +62,14 @@ const rgb = new Uint8Array(FPV_SIZE * FPV_SIZE * 3);
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const query = new URLSearchParams(location.search);
 const rendererOption = query.get('renderer');
-const rendererRequest =
-  rendererOption && ['webgpu', 'webgl', 'webgl2'].includes(rendererOption) ? rendererOption : 'auto';
 const externalWsUrl = query.get('wm_ws');
+const rendererRequest =
+  rendererOption && ['webgpu', 'webgl', 'webgl2'].includes(rendererOption) ? rendererOption : externalWsUrl ? 'webgpu' : 'auto';
 
 const edgeModel = new FpvWorldModel();
 const opticalStream = new WeightedCamera();
 let controller: CommissaryFleetController | null = null;
+let meal: MealWorkcell | null = null;
 let state: FleetPacket | {robots: RobotPacket[]; hazards: Record<string, boolean>; tick?: number} = {
   robots: [],
   hazards: {},
@@ -91,6 +100,7 @@ let activeScenario: 'shift' | 'squeeze' | 'wet_skid' | 'blocked_aisle' = 'shift'
 let timeScale: 0.25 | 1 | 2 = 1;
 let stepOnce = false;
 let simPaused = false;
+let serviceRemainderS = 0;
 let userOrbiting = false;
 let prevFollowPos: THREE.Vector3 | null = null;
 let glideTargetPos: THREE.Vector3 | null = null;
@@ -180,7 +190,7 @@ function syncFleetRoster() {
   }
   renderedRoster = rosterKey;
   const host = $('fleet');
-  host.innerHTML = '';
+  host.replaceChildren();
   for (const r of state.robots) {
     const row = document.createElement('div');
     row.className = 'robot-row';
@@ -190,9 +200,10 @@ function syncFleetRoster() {
     button.dataset.robot = r.id;
     button.style.setProperty('--robot', r.color ?? '#47d4a8');
     press(button, r.id === focal);
-    button.innerHTML = `<span class="robot-icon" aria-hidden="true">${r.short}</span>
-      <span><span class="robot-name">${r.label}</span><span class="robot-drive">${r.drive}</span></span>
-      <span class="robot-speed">${fmt(r.velocity?.speed_mps, 2)}</span>`;
+    const icon = label(r.short, 'robot-icon'), identity = document.createElement('span');
+    icon.setAttribute('aria-hidden', 'true');
+    identity.append(label(r.label, 'robot-name'), label(r.drive, 'robot-drive'));
+    button.append(icon, identity, label(fmt(r.velocity?.speed_mps, 2), 'robot-speed'));
     button.addEventListener('click', () => report(selectFocal(r.id)));
     row.append(button);
     if (
@@ -229,6 +240,7 @@ async function sendCommand(payload: Record<string, unknown>) {
     controller.toggleHazard(payload.hazard as HazardKey, Boolean(payload.active));
     if (externalWsUrl) clearFpv();
   } else if (payload.cmd === 'set_scenario') {
+    meal?.stop();
     activeScenario = payload.scenario as typeof activeScenario;
     controller.setScenario(activeScenario);
     clearFpv();
@@ -248,6 +260,7 @@ async function sendCommand(payload: Record<string, unknown>) {
   } else if (payload.cmd === 'reset') {
     controller.reset();
     focal = controller.focal_robot;
+    if (controller.preset === 'service') meal?.start('hybrid');
     clearFpv();
   }
   state = controller.snapshot();
@@ -329,6 +342,8 @@ function getStats() {
     rendererRoute: view?.route ?? null,
     rendererBackend: view?.backend ?? null,
     physicsBackend: physicsBackend(),
+    fleetPreset: controller?.preset ?? null,
+    meal: meal?.snapshot() ?? null,
     rendererRequested: rendererRequest,
     rendererFallbacks: view?.attempts?.slice() ?? [],
     threeRevision: THREE.REVISION,
@@ -441,7 +456,7 @@ function connectExternalWs() {
 
 function clearFpv() {
   const focus = opticalStream.focus(focal);
-  if (workerMode && socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(focus));
+  if (focal && workerMode && socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(focus));
   edgeModel.reset();
   wm = null;
   applied = null;
@@ -763,20 +778,23 @@ function drawWmVisualizers(pred: WmPrediction | null) {
   const modeBarsEl = document.getElementById('wm-mode-bars');
   if (modeBarsEl) {
     if (!arcs.length) {
-      modeBarsEl.innerHTML = '';
+      modeBarsEl.replaceChildren();
     } else {
       const probs = pred && pred === opticalStream.latest && opticalStream.latest.mode_probabilities?.length === arcs.length
         ? opticalStream.latest.mode_probabilities
         : null;
-      modeBarsEl.innerHTML = arcs
-        .map((arc, idx) => {
+      modeBarsEl.replaceChildren(...arcs.map((arc, idx) => {
           const p = probs ? probs[idx]! : arc.prob;
           const pctStr = typeof p === 'number' ? `${(p * 100).toFixed(0)}%` : `r${(arc.risk * 100).toFixed(0)}%`;
           const steerDeg = ((arc.steer_rad * 180) / Math.PI).toFixed(0);
           const lawful = (arc as { ka266_lawful?: boolean }).ka266_lawful !== false;
-          return `<div class="wm-mode-pill" data-chosen="${String(arc.chosen)}" data-lawful="${String(lawful)}"><span>M${idx + 1} (${Number(steerDeg) >= 0 ? '+' : ''}${steerDeg}°)</span><span>${pctStr}</span></div>`;
-        })
-        .join('');
+          const mode = document.createElement('div');
+          mode.className = 'wm-mode-pill';
+          mode.dataset.chosen = String(arc.chosen);
+          mode.dataset.lawful = String(lawful);
+          mode.append(label(`M${idx + 1} (${Number(steerDeg) >= 0 ? '+' : ''}${steerDeg}°)`), label(pctStr));
+          return mode;
+        }));
     }
   }
 
@@ -841,7 +859,7 @@ function publishOnboard(pixels: Uint8Array, bottomUp: boolean, robotId: string) 
     );
     predictionReceivedTick = controller?.tick ?? 0;
     fpvInferences++;
-    fpvTransport = wm.model_source === 'badas-rust-wasm-hyper-kernel' ? 'Rust WASM BADAS' : 'Browser preview';
+    fpvTransport = wm.model_source === 'badas-rust-wasm-hyper-kernel' ? 'Rust vision preview' : 'Browser preview';
   } else {
     fpvTransport = 'Camera only';
   }
@@ -905,7 +923,7 @@ function updateHud(now: number) {
     robot ? `${robot.archetype_id} · ${robot.dof} DoF · ${robot.mass_kg.toFixed(0)} kg model` : '—',
   );
   const destination = robot?.goal_waypoint ?? (robot?.goal_pos_m ? 'custom target' : null);
-  text('mission', destination ? `Patrol → ${pretty(destination)} · ${robot?.motion_class ?? ''}` : 'Awaiting poses');
+  text('mission', destination ? `${meal?.running ? 'Kitchen task' : 'Patrol'} · ${pretty(destination)} · ${robot?.motion_class ?? ''}` : 'Awaiting poses');
   text('speed', fmt(robot?.velocity?.speed_mps, 2, ' m/s'));
   const bumperN = robot?.mechanics?.contact?.bumper_force_n ?? 0;
   const slipNow = robot?.mechanics?.contact?.slip_ratio ?? 0;
@@ -927,6 +945,10 @@ function updateHud(now: number) {
   text('pose-error', fmt(robot?.lie_control?.log_error_norm, 2));
 
   const weighted = workerMode === 'nexar-hf';
+  text('vision-feed-description', weighted ? 'This robot’s camera supplies the 16-frame RGB clip for the BADAS checkpoint.'
+    : externalWsUrl ? (workerMode ? 'This robot’s camera supplies the synthetic worker.' : 'Waiting for the camera worker to connect.')
+    : 'This robot’s camera supplies the browser vision preview.');
+  text('control-source-title', weighted ? '3. BADAS → SE(3) control' : '3. Vision → SE(3) control');
   text('model-title', externalWsUrl ? (weighted ? '2. BADAS 3.0 · checkpoint' : workerMode ? '2. Synthetic worker' : '2. Model offline') : '2. Browser vision preview');
   text('wm-ring-fill', externalWsUrl
     ? `Clip ${opticalStream.windowFill}/${CLIP_FRAMES}`
@@ -958,7 +980,7 @@ function updateHud(now: number) {
     ? `Clip ${opticalStream.windowFill}/${CLIP_FRAMES}`
     : `Ring ${wm?.window_fill ?? 0} / ${wm?.window_capacity ?? CLIP_FRAMES}`);
   text('vision-fps-tag', wm ? `${wm.latency_ms.toFixed(1)} ms · #${wm.frame_seq}` : '—');
-  text('bridge-source-badge', fusion?.used_wm ? (wm?.model_source ?? 'World Model') : 'Nominal SE(3)');
+  text('bridge-source-badge', fusion?.used_wm ? (weighted ? 'BADAS checkpoint' : externalWsUrl ? 'Synthetic worker' : 'Browser preview') : 'Nominal SE(3)');
   text('bridge-wm-val', wm ? `δ=${wm.steering_rad >= 0 ? '+' : ''}${(wm.steering_rad * 180 / Math.PI).toFixed(1)}° · v=${wm.speed_mps.toFixed(2)}` : 'No WM input');
   text('bridge-shift-val', targetShift === null || !fusion ? 'Δy +0.0 mm' : `Δy ${targetShift >= 0 ? '+' : ''}${targetShift.toFixed(1)} mm · ×${fusion.speed_scale.toFixed(2)}`);
   text('bridge-xi-val', robot ? `||log||=${robot.lie_control.log_error_norm.toFixed(2)} · P=${robot.lie_control.power_w.toFixed(0)}W` : '—');
@@ -1022,12 +1044,18 @@ function updateHud(now: number) {
     const host = $('actuator-bars');
     if (actuatorKey !== renderedActuators) {
       renderedActuators = actuatorKey;
-      host.innerHTML = acts
-        .map(
-          (a, idx) =>
-            `<div class="act-item"><span class="act-name">${a.name}</span><div class="act-bar"><div class="act-fill" id="act-fill-${idx}"></div></div><span class="act-val" id="act-val-${idx}">—</span></div>`,
-        )
-        .join('');
+      host.replaceChildren(...acts.map((a, idx) => {
+        const row = document.createElement('div'), bar = document.createElement('div');
+        const fill = document.createElement('div'), value = label('—', 'act-val');
+        row.className = 'act-item';
+        bar.className = 'act-bar';
+        fill.className = 'act-fill';
+        fill.id = `act-fill-${idx}`;
+        value.id = `act-val-${idx}`;
+        bar.append(fill);
+        row.append(label(a.name, 'act-name'), bar, value);
+        return row;
+      }));
     }
     acts.forEach((a, idx) => {
       const valEl = document.getElementById(`act-val-${idx}`);
@@ -1244,7 +1272,7 @@ function placePins() {
   const pinKey = state.robots.map((r) => `${r.id}:${r.short}`).join('|');
   if (pinKey !== renderedPins) {
     renderedPins = pinKey;
-    host.innerHTML = '';
+    host.replaceChildren();
     for (const r of state.robots) {
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -1422,7 +1450,17 @@ async function renderFrame(now: number) {
       needsResize = false;
     }
     let simDt = simPaused && !stepOnce ? 0 : (stepOnce ? 1 / 30 : dt * timeScale);
-    if (workerMode && controller) {
+    let fixedSteps: number | undefined;
+    if (meal?.running && !(focal && workerMode)) {
+      // Match the production mechanics replay across 60 Hz monitors, variable refresh
+      // and slow draws. The optical worker has a separate exact 8 Hz capture boundary.
+      if (simPaused) serviceRemainderS = 0;
+      serviceRemainderS += simDt;
+      fixedSteps = Math.floor((serviceRemainderS + 1e-9) * 30);
+      simDt = fixedSteps / 30;
+      serviceRemainderS = Math.max(0, serviceRemainderS - simDt);
+    } else serviceRemainderS = 0;
+    if (focal && workerMode && controller) {
       // Sample in simulation time even when WebGPU readback or the checkpoint is slower than real time.
       simDt = Math.min(simDt, Math.max(0, nextSampleS - controller.sim_time_s));
     }
@@ -1437,9 +1475,11 @@ async function renderFrame(now: number) {
         frame_seq: wm?.frame_seq ?? 0,
         latency_ms: wm?.latency_ms ?? 0,
       };
-      const substeps = Math.ceil(simDt / (1 / 30));
+      const substeps = fixedSteps ?? Math.ceil(simDt / (1 / 30));
       for (let n = 0; n < substeps; n++) {
+        if (meal) meal.beforeStep(simDt / substeps, state as FleetPacket);
         state = controller.step(simDt / substeps, input);
+        meal?.afterStep(state);
         if (wm && applied?.frame_seq !== wm.frame_seq) {
           applied = {robot_id: focal, generation: opticalStream.generation, frame_seq: wm.frame_seq,
             received_tick: predictionReceivedTick, tick: controller.tick, source: wm.model_source};
@@ -1450,7 +1490,8 @@ async function renderFrame(now: number) {
     }
 
     cadFleet?.sync(state.robots, focal, wm, showGuides, viewMode === 'eye');
-    kitchen.updateHazards(state, simDt > 0 && reducedMotion.matches ? 1 : simDt);
+    meal?.syncVisuals();
+    if (!meal?.running) kitchen.updateHazards(state, simDt > 0 && reducedMotion.matches ? 1 : simDt);
     updateActiveCamera(dt);
     if (controls?.enabled) controls.update();
     await view.render();
@@ -1604,6 +1645,7 @@ for (const btn of mobileTabButtons) {
 
 function stop() {
   shuttingDown = true;
+  meal?.dispose();
   clearTimeout(reconnectTimer);
   socket?.close();
   cancelAnimationFrame(animation);
@@ -1622,11 +1664,16 @@ window.addEventListener('pagehide', (event) => {
 async function start() {
   kitchen = await loadKitchen();
   if (shuttingDown) return;
-  batchStaticMeshes(kitchen.model, kitchen.doors.map(({door}: {door: THREE.Object3D}) => door));
+  const practical = query.get('scenario') !== 'patrol';
+  kitchen.updateHazards(null,0);
   const props = kitchen.scene.getObjectByName('commissary_rich_props');
+  const serviceContacts = practical ? new ServiceContacts(kitchen.model,kitchen,props,kitchen.manifest.fixtures) : null;
+  batchStaticMeshes(kitchen.model, kitchen.doors.map(({door}: {door: THREE.Object3D}) => door));
   if (props) batchStaticMeshes(props);
-  prepareFixtureMaterials = fixtureMaterialSetup(props ? [kitchen.model, props] : [kitchen.model]);
-  controller = new CommissaryFleetController(manifestFromKitchenFiles(kitchen.metadata, kitchen.manifest));
+  // The scene also contains the shared robot CAD, cooks and cookware by renderer initialization.
+  prepareFixtureMaterials = fixtureMaterialSetup([kitchen.scene]);
+  controller = new CommissaryFleetController(manifestFromKitchenFiles(kitchen.metadata, kitchen.manifest), practical ? 'service' : 'patrol');
+  focal = controller.focal_robot;
   state = controller.snapshot();
   stateTransport = 'Local SE(3) controller';
   clearFpv();
@@ -1639,6 +1686,22 @@ async function start() {
   for (const {node} of kitchen.waypoints) wpSelect.add(new Option(pretty(node), node));
   cadFleet = new KitchenCadFleet();
   kitchen.scene.add(cadFleet.group);
+  if (serviceContacts) {
+    meal = await createMealWorkcell({scene:kitchen.scene, manifest:kitchen.manifest, contacts:serviceContacts, controller, cadFleet,
+      onRosterChange:()=>{
+        serviceRemainderS=0;
+        state=controller!.snapshot();focal=controller!.focal_robot;
+        clearFpv();syncFleetRoster();if(!focal && view)showOverview();
+      }});
+    if (shuttingDown) { meal.dispose(); return; }
+    meal.start('hybrid');
+    for (const button of scenarioButtons) press(button, false);
+  } else {
+    text('meal-status', 'Patrol scenario');
+    const startService = $('meal-start') as HTMLButtonElement;
+    startService.disabled = false;
+    startService.onclick = () => { const u=new URL(location.href); u.searchParams.delete('scenario'); location.assign(u.href); };
+  }
   const requestedRobot = query.get('robot');
   const requestedSpec = requestedRobot ? ARCHETYPE_LIST.find(spec => spec.id === requestedRobot) : undefined;
   if (requestedSpec) {

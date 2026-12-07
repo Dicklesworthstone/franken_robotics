@@ -31,7 +31,6 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
   <meta name="twitter:image" content="${host + o.share.src}">
   <meta name="twitter:image:alt" content="${escape(o.share.alt)}">
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
-  <script type="module" src="${escape(o.appScript)}"></script>
   <script type="importmap">
     {
       "imports": {
@@ -43,6 +42,7 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
       }
     }
   </script>
+  <script type="module" src="${escape(o.appScript)}"></script>
   <style>
     :root {
       color-scheme: dark;
@@ -217,6 +217,14 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
     .scenario-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
     .scenario-grid button { min-height: 34px; padding: 0 6px; font: 600 10px var(--mono); background: #16232b; }
     .scenario-grid button[aria-pressed="true"] { border-color: var(--mint); background: #15332b; color: var(--mint); }
+    .meal-service select, .meal-service button { font-family: inherit; font-size: 12px; min-height: 34px; }
+    .meal-service select { width: 100%; margin: 3px 0 7px; }
+    .meal-service progress { accent-color: var(--mint); width: 100%; height: 5px; }
+    .meal-service dl { margin: 6px 0; font-size: 11px; }
+    .meal-service dd { margin: 0 0 5px; color: var(--mint); }
+    .meal-service p, .meal-service summary, .meal-service label { font-size: 12px; }
+    .meal-service p { margin: 5px 0; }
+    .meal-service summary { cursor: pointer; }
     .hazards { display: grid; gap: 6px; }
     .hazards button {
       display: flex;
@@ -793,6 +801,20 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
   </header>
   <main class="workspace" id="workspace" data-mobile-tab="vision" data-hud-hidden="false">
     <aside class="rail" aria-label="Fleet controls">
+      <section class="meal-service" id="meal-service" aria-label="Family-style catering">
+        <div class="section-title"><h2>Family-style service</h2><span class="eyebrow">25 guests</span></div>
+        <label for="meal-menu">Menu</label>
+        <select id="meal-menu"><option value="soup-and-broccoli">Minestrone and lemon broccoli</option><option value="minestrone">Minestrone with macaroni</option></select>
+        <label for="meal-crew">Crew</label>
+        <select id="meal-crew"><option value="hybrid">Cooks and robots</option><option value="human">Cooks only</option></select>
+        <div class="btn-row"><button id="meal-start" type="button" disabled>Start service</button>
+          <button id="meal-heat" type="button" disabled>Advance cooking</button></div>
+        <p id="meal-status" role="status">Preparing the kitchen</p>
+        <progress id="meal-progress" value="0" max="17" aria-label="Completed recipe steps"></progress>
+        <details><summary>Stations, temperatures and labour</summary>
+          <dl id="meal-readings"></dl><a href="https://fns-prod.azureedge.us/sites/default/files/resource-files/Minestrone%20Soup%20As%20Vegetable%2025%20Servings.pdf" target="_blank" rel="noreferrer">USDA minestrone</a> · <a href="https://web.archive.org/web/20240629030310id_/https://education.ohio.gov/getattachment/Topics/Other-Resources/Food-and-Nutrition/Resources-and-Tools-for-Food-and-Nutrition/Menus-that-Move/ES_Spring_Recipes.pdf.aspx#page=25" target="_blank" rel="noreferrer">Ohio lemon broccoli</a>
+        </details>
+      </section>
       <section class="rail-fleet">
         <div class="section-title"><h2>Active fleet</h2><span class="eyebrow" id="fleet-count">0 / 8</span></div>
         <div class="fleet" id="fleet" aria-label="Select focal robot"></div>
@@ -886,7 +908,7 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
             <span class="screen-id mono" id="fpv-robot">No camera</span>
           </div>
           <div class="vision-meta">
-            <p class="vision-desc">Live headless eye render captured directly from the focal robot's binocular/mast lens frame and streamed into BADAS.</p>
+            <p class="vision-desc" id="vision-feed-description">Camera mounted on the selected robot.</p>
             <div class="vision-kv">
               <div><span>Resolution</span><b>256 × 256 RGB</b></div>
               <div><span>Optics FOV</span><b>76° pinhole</b></div>
@@ -942,7 +964,7 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
 
       <section class="card bridge-card" id="causal-bridge-card" aria-label="Causal World Model to SE(3) Lie Control Transform">
         <div class="card-head">
-          <strong>3. Causal Transform: BADAS → SE(3)</strong>
+          <strong id="control-source-title">3. Vision → SE(3) control</strong>
           <span class="flow-tag" id="bridge-source-badge">Baseline</span>
         </div>
         <div class="bridge-chain">

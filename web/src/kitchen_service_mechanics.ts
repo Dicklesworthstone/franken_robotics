@@ -1,0 +1,148 @@
+/** Run a fixed-clock catering shift with the production fleet, staff rigs, cookware and contact solver. */
+import assert from "node:assert/strict";
+import { parseArgs } from "node:util";
+import { Scene } from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { KitchenCadFleet } from "./kitchen/body_mesh";
+import { initKitchenWasm } from "./kitchen/badas_edge";
+import { CommissaryFleetController, manifestFromKitchenFiles } from "./kitchen/lie_fleet";
+import { parseStaffManifest } from "./kitchen/kitchen_staff";
+import { MealProps } from "./kitchen/meal_props";
+import { mealStations } from "./kitchen/meal_service";
+import { measureKitchenLab } from "./kitchen/meal_thermal";
+import { MealWorkcell } from "./kitchen/meal_workcell";
+import { ServiceContacts } from "./kitchen/meal_contacts";
+import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
+import { addPack } from "./figures/three-kit";
+import type { MovingFixtures } from "./kitchen/meal_contacts";
+import * as thermal from "../static/kitchen/thermal/fs_kitchen_engine.js";
+
+const { values } = parseArgs({
+  options: {
+    seconds: { type: "string" },
+    mode: { type: "string", default: "hybrid" },
+    menu: { type: "string", default: "soup-and-broccoli" },
+    job: { type: "string" },
+    complete: { type: "boolean", default: false },
+    interval: { type: "string", default: "10" },
+  },
+});
+const limit = Number(values.seconds ?? (values.complete ? 14400 : 120)), interval = Number(values.interval);
+assert(Number.isFinite(limit) && limit > 0 && Number.isFinite(interval) && interval > 0);
+assert(!(values.job && values.complete), "Choose a single milestone or the entire menu");
+assert(values.mode === "human" || values.mode === "hybrid");
+assert(values.menu === "minestrone" || values.menu === "soup-and-broccoli");
+const read = (name: string) => Bun.file(new URL("../static/kitchen/" + name, import.meta.url));
+const sceneModule = new URL("../static/kitchen/kitchen_scene.mjs", import.meta.url).href;
+const { createKitchenMovers }: {
+  createKitchenMovers: (root: Scene | import("three").Group, manifest: unknown) => MovingFixtures;
+} = await import(sceneModule);
+await MeshoptDecoder.ready;
+addPack(
+  "g1",
+  new Uint8Array(await Bun.file(new URL("../static/figures/g1.bin", import.meta.url)).arrayBuffer()),
+  MeshoptDecoder,
+);
+const loader = new GLTFLoader(), modelBytes = await read("assets/commissary_catering_3200.glb").arrayBuffer();
+const model = (await loader.parseAsync(modelBytes, "")).scene;
+const manifest = await read("assets/commissary_catering_3200.scene3d.v1.json").json();
+const metadata = await read("assets/commissary_catering_3200.site_metadata.json").json();
+assert(await initKitchenWasm(), "The mechanics replay needs the production Rust kernel");
+thermal.initSync({ module: await read("thermal/fs_kitchen_engine_bg.wasm").arrayBuffer() });
+const lab = measureKitchenLab(thermal), stations = mealStations(manifest.fixtures);
+const scene = new Scene();
+scene.add(model);
+const movers = createKitchenMovers(model, manifest);
+scene.add(movers.rack);
+const contacts = new ServiceContacts(model, movers, undefined, manifest.fixtures);
+const cadFleet = new KitchenCadFleet();
+scene.add(cadFleet.group);
+const controller = new CommissaryFleetController(manifestFromKitchenFiles(metadata, manifest), "service");
+const props = await MealProps.load(
+  stations,
+  async (id) => (await loader.parseAsync(await read("meal/" + id + ".glb").arrayBuffer(), "")).scene,
+);
+const rigs = parseStaffManifest(await read("staff/staff_rig_manifest.json").json());
+const cell = new MealWorkcell(
+  { scene, controller, cadFleet, contacts, manifest },
+  stations,
+  rigs,
+  lab,
+  props,
+);
+cell.start(values.mode, values.menu);
+const dt = 1 / 30,
+  input = {
+    source: "idle",
+    frame_seq: 0,
+    latency_ms: 0,
+    collision_risk: 0,
+    steering_rad: 0,
+    accel_mps2: 0,
+    speed_mps: 0,
+  };
+let packet = controller.snapshot(), reportAt = 0, witness = cell.snapshot()!, witnessed = false;
+for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
+  cell.beforeStep(dt, packet);
+  packet = controller.step(dt, input);
+  cell.afterStep(packet);
+  if (tick % 30 === 0) {
+    cell.advanceCooking();
+    witness = cell.snapshot()!;
+    if (witness.elapsedS >= reportAt || witness.finished) {
+      console.log(
+        JSON.stringify({
+          t: witness.elapsedS,
+          jobs: witness.completed,
+          assign: witness.assignments,
+          people: witness.people,
+          robots: packet.robots.map((r) => [r.id, r.pose_blender_m]),
+          drives: packet.robots.map((r) => ({
+            id: r.id,
+            subgoal: r.raw_subgoal_blender_m,
+            desired: r.desired_pose_blender_m,
+            held: controller.isTaskDocked(r.id),
+            bumperN: r.mechanics.contact.bumper_force_n,
+            clearance: r.wm_fusion.min_clearance_m,
+            effort: r.mechanics.actuators,
+          })),
+          contacts: witness.contacts.slice(0, 3),
+          ms: witness.contactStats?.ms,
+        }),
+      );
+      reportAt = witness.elapsedS + interval;
+    }
+    witnessed = Boolean(values.job && witness.completed.some((id) => id === values.job));
+    if (witnessed || witness.finished || witness.elapsedS >= limit) break;
+  }
+}
+const final = cell.snapshot()!;
+console.log(
+  JSON.stringify({
+    mode: final.mode,
+    menu: final.menu,
+    elapsed: final.elapsedS,
+    heatOnly: final.heatOnlyS,
+    jobs: final.completed,
+    assignments: final.assignments,
+    history: final.history,
+    served: final.dishes,
+    portions: final.portions,
+    side: final.side,
+    staffedHours: { cooks: final.humanOnShiftS / 3600, robots: final.robotOnShiftS / 3600 },
+    workHours: { cooks: final.humanWorkS / 3600, robots: final.robotWorkS / 3600 },
+    heatedShelfWh: final.passHeatJ / 3600,
+  }),
+);
+assert.equal(packet.engine_backend, "rust-wasm-delassus-frob-lie");
+assert(final.contactStats && final.contactStats.staticSolids > 1000);
+if (values.job) assert(witnessed, "No witnessed completion of " + values.job);
+if (values.complete) {
+  assert(final.finished, "The accepted physical service did not finish before the time limit");
+  assert.equal(final.dishes.length, 5);
+  assert.deepEqual(final.portions, { soup: 25, pasta: 25, broccoli: values.menu === "minestrone" ? 0 : 25 });
+  assert(final.dishes.every((dish) => dish.soupKg > 0 && dish.pastaKg > 0));
+  if (final.side) {
+    assert(final.side.served.length === 5 && final.side.served.every((dish) => dish.portions === 5));
+  }
+}

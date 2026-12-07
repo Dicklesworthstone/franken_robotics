@@ -7,11 +7,13 @@ interface Observation {
   robot: string;
   archetype: string;
   backend: string;
+  preset: 'patrol';
   warmupSteps: number;
   predictions: WmStepInput[];
 }
 
 const observed: Observation = await Bun.stdin.json();
+assert.equal(observed.preset,'patrol','The replay requires the observed patrol roster and goals');
 const [first, second] = observed.predictions;
 assert(first && second && first.source === 'badas3-mps' && second.source === first.source);
 assert.equal(second.frame_seq - first.frame_seq, 16);

@@ -100,6 +100,12 @@ export function mealStations(fixtures: FixtureRow[]): MealStations {
       work[1] += 0.58 * lateral[1] - 0.13 * normal[1];
       work[2] -= 0.14;
     }
+    if (id === "preptable-prep-4") {
+      // The left end holds the original prep equipment. Fit the heated pass between
+      // the end of that board and the table edge, clear of the surveyed weighing scales.
+      work[0] += 0.520 * lateral[0];
+      work[1] += 0.520 * lateral[1];
+    }
     const offset = (work[0] - stance[0]) * lateral[0] + (work[1] - stance[1]) * lateral[1];
     stance[0] += offset * lateral[0];
     stance[1] += offset * lateral[1];
@@ -113,7 +119,7 @@ export function mealStations(fixtures: FixtureRow[]): MealStations {
     board: dock("board-prep-1", "pan_seat_board", "preptable-prep-3"),
     soup: dock("range-6b-1", "pan_seat_front_center"),
     pasta: dock("range-6b-2", "pan_seat_front_center"),
-    pass: dock("preptable-staging-scale", "pan_seat_center"),
+    pass: dock("preptable-prep-4", "pan_seat_center"),
     freezer: dock(lemonBroccoliDocks.freezer.fixture, lemonBroccoliDocks.freezer.interaction),
     combi: dock(lemonBroccoliDocks.combi.fixture, lemonBroccoliDocks.combi.interaction),
     warmer: dock(lemonBroccoliDocks.warmer.fixture, lemonBroccoliDocks.warmer.interaction),

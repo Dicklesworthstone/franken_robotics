@@ -49,7 +49,9 @@ try {
   }
   const initial = await page.evaluate(() => window.__KITCHEN_DEMO__.getStats());
   const robot = initial.focalRobot;
-  if (addFromPicker) assert.equal(initial.robotCount, 5);
+  if (addFromPicker) assert.equal(initial.robotCount, initial.fleetPreset === 'service' ? 4 : 5);
+  if (values['compare-motion']) assert.equal(initial.fleetPreset,'patrol',
+    'The isolated fleet replay uses the patrol route. Set scenario=patrol in --url to reproduce those initial conditions.');
   assert.equal(initial.robotArchetypes[initial.robotIds.indexOf(robot)], values.robot);
   assert.equal(initial.wmSource, null);
 
@@ -176,7 +178,7 @@ try {
       source: p.source, frame_seq: p.frameSeq, collision_risk: p.risk, steering_rad: p.steer,
       accel_mps2: p.acceleration, speed_mps: p.speed, latency_ms: p.latencyMs,
     }));
-    const input = { robot, archetype: result.archetype, backend: result.physics, warmupSteps: result.applied.received_tick, predictions };
+    const input = { robot, archetype: result.archetype, preset:initial.fleetPreset, backend: result.physics, warmupSteps: result.applied.received_tick, predictions };
     const replay = fileURLToPath(new URL('./verify_control_response.ts', import.meta.url));
     controlReplay = JSON.parse(execFileSync('bun', [replay], { input: JSON.stringify(input), encoding: 'utf8', timeout: 30000 }));
   }

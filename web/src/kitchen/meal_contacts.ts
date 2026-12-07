@@ -12,6 +12,7 @@ import {
   type AgentProposal,
   bodyLinkShapes,
   composePose,
+  type ContactPoint,
   type FrameResolution,
   invertPose,
   kitchenLocalPoseFromThreeMatrix,
@@ -51,7 +52,7 @@ interface PlacedProp {
   pose: RigidPose;
   motion?: LinkMotion;
 }
-type HeldMotion = (cargo: string, worker: string, grip: LinkMotion) => LinkMotion | null;
+type HeldMotion = (cargo: string, worker: string, grip: LinkMotion, timeScale: number) => LinkMotion | null;
 export function visibleSolids(root: Object3D) {
   if (Array.isArray(root.userData.contactShapes)) return root.userData.contactShapes as SolidShape[];
   root.updateWorldMatrix(true, true);
@@ -295,6 +296,7 @@ export class ServiceContacts {
     intent: Map<string, string>,
     cad: KitchenCadFleet,
     supportedMotion?: HeldMotion,
+    staffScale?: ReadonlyMap<string, number>,
   ) {
     const visible = new Set(physical.map((p) => p.id));
     for (const id of this.placed.keys()) {
@@ -333,7 +335,7 @@ export class ServiceContacts {
       }
       const motion = {
         from: placed.pose,
-        to: p.motion?.to ?? supportedMotion?.(p.id, p.holder, grip)?.to ??
+        to: p.motion?.to ?? supportedMotion?.(p.id, p.holder, grip, staffScale?.get(p.holder) ?? 1)?.to ??
           composePose(grip.to, placed.offset),
       };
       placed.motion = motion;
@@ -352,6 +354,10 @@ export class ServiceContacts {
     dt: number,
     openDoors: string[],
     supportedMotion?: HeldMotion,
+    refit?: {
+      pose: (id: string, fraction: number) => StaffMotionProposal;
+      physical: (people: readonly StaffMotionProposal[]) => PhysicalProp[];
+    },
   ) {
     pose(from, false);
     const previous = this.robots(cad, from, intent);
@@ -381,7 +387,7 @@ export class ServiceContacts {
         this.staffPresets.delete(id);
       }
     }
-    for (const person of staff) {
+    const proposePerson = (person: StaffMotionProposal) => {
       const preset = person.hands?.preset;
       if (!this.world.hasAgent(person.staff_id) || this.staffPresets.get(person.staff_id) !== preset) {
         const body = staffAgentDef(person.staff_id, person.volumes_from);
@@ -398,16 +404,65 @@ export class ServiceContacts {
       if (person.hands) for (const [name, pose] of Object.entries(person.hands.to)) {
         body.links[name] = { from: person.hands.from[name]!, to: pose };
       }
-      proposals.push(body);
       const a = person.sockets_from.pinch_grip_R, b = person.sockets_to.pinch_grip_R;
       this.nextGrips.set(staff_id, {
         from: planarPose(a[0], a[1], from.yaw, a[2]),
         to: planarPose(b[0], b[1], to.yaw, b[2]),
       });
+      return body;
+    };
+    const staffStart = proposals.length;
+    for (const person of staff) {
+      proposals.push(proposePerson(person));
     }
     this.props(physical, proposals, intent, cad, supportedMotion);
     const acceptFixtures = this.fixtures(to, dt, openDoors, proposals);
     this.last = this.world.resolve(proposals);
+    if (refit) {
+      const scale = new Map<string, number>();
+      const blockers = new Map<string, ContactPoint[]>();
+      const people = [...staff];
+      const started = performance.now();
+      const firstMs = this.last.stats.ms;
+      for (let attempt = 0;; attempt++) {
+        const partial = people.filter(p => {
+          const f = this.last!.agents.get(p.staff_id)?.fraction ?? 0;
+          return scale.get(p.staff_id) !== 0 && f > 0 && f < 1;
+        });
+        if (!partial.length) break;
+        // The real short-time IK can lift or plant a foot differently from a
+        // rigid interpolation between full-tick endpoints. Sweep that actual
+        // posture and everything it carries again before it becomes visible.
+        // At the retry bound, hold the original stance and recheck the fleet.
+        const freeze = attempt >= 3;
+        for (const p of partial) {
+          const id = p.staff_id, i = people.indexOf(p);
+          const clipped = this.last.agents.get(id)!;
+          if (clipped.contacts.length) blockers.set(id, clipped.contacts);
+          const f = freeze ? 0 : (scale.get(id) ?? 1) * clipped.fraction;
+          scale.set(id, f);
+          people[i] = refit.pose(id, f);
+          proposals[staffStart + i] = proposePerson(people[i]!);
+        }
+        this.props(refit.physical(people), proposals, intent, cad, supportedMotion, scale);
+        const prior = this.last.stats;
+        this.last = this.world.resolve(proposals);
+        const stats = this.last.stats;
+        for (const k of ["staticPairs", "dynamicPairs", "gjkCalls", "events", "passes"] as const) stats[k] += prior[k];
+        stats.maxLinkRotation_rad = Math.max(stats.maxLinkRotation_rad, prior.maxLinkRotation_rad);
+      }
+      if (scale.size) this.last.stats.ms = firstMs + performance.now() - started;
+      for (const [id, f] of scale) {
+        const accepted = this.last.agents.get(id)!;
+        accepted.fraction *= f;
+        // A short step can now be clear. Preserve the rejected sweep's actual
+        // blocker for the traffic controller without reporting a resting touch.
+        if (!accepted.contacts.length) for (const c of blockers.get(id) ?? []) {
+          accepted.contacts.push(c);
+          if (!this.last.contacts.includes(c)) this.last.contacts.push(c);
+        }
+      }
+    }
     this.grasp.observe();
     acceptFixtures();
     for (const a of this.last.agents.values()) {

@@ -232,6 +232,38 @@ describe('dispatch and commit protocol', () => {
     expect(moved(half.volumes, q!.volumes_from)).toBeLessThan(moved(q!.volumes_to, q!.volumes_from));
   });
 
+  test('a CCD-shortened loaded step publishes the tested feet, fingers, momentum and time into the next proposal', () => {
+    const crew = new KitchenStaffCrew(manifest), reference = new KitchenStaffCrew(manifest);
+    const cmd = scenario('carry', 'p50');
+    for (const c of [crew, reference]) {
+      c.dispatch(cmd);
+      for (let i = 0; i < 32; i++) c.step(DT);
+    }
+    let greatestBend = 0;
+    for (let i = 0; i < 30; i++) {
+      const f = [0, 0.2, 0.8, 1, 0.5][i % 5]!;
+      const before = crew.frames()[0]!, pending = crew.propose(DT)[0]!;
+      reference.propose(DT);
+      const sample = crew.previewFraction(cmd.staff_id, f);
+      for (const [k, v] of sample.volumes_to.entries()) {
+        const a = pending.volumes_from[k]!.p0, b = pending.volumes_to[k]!.p0;
+        greatestBend = Math.max(greatestBend, dist(v.p0, [a[0]+f*(b[0]-a[0]), a[1]+f*(b[1]-a[1]), a[2]+f*(b[2]-a[2])]));
+      }
+      expect(crew.frames()[0]).toEqual(before);
+      crew.commitFraction(cmd.staff_id, f);
+      reference.commit(cmd.staff_id, sample.to, f);
+      const actual = crew.propose(DT)[0]!;
+      expect(actual.from).toEqual(sample.to);
+      expect(actual.volumes_from).toEqual(sample.volumes_to);
+      expect(actual.hands!.from).toEqual(sample.hands!.to);
+      expect(actual.sockets_from).toEqual(sample.sockets_to);
+      expect(actual.carried_from).toEqual(sample.carried_to);
+      expect(crew.frames()[0]!.time_s).toBeCloseTo(before.time_s + f * DT, 12);
+      expect(actual).toEqual(reference.propose(DT)[0]!);
+    }
+    expect(greatestBend).toBeGreaterThan(0.0001);
+  });
+
   test('a clamped root is re-solved there, with the feet still planted', () => {
     const crew = new KitchenStaffCrew(manifest);
     crew.dispatch(scenario('walk', 'p05'));

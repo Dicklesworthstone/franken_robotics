@@ -1969,11 +1969,12 @@ export class MealWorkcell {
       intent,
       this.stepSeconds,
       openDoors,
-      (id, holder, grip) => {
+      (id, holder, grip, timeScale) => {
         if (id !== "produce" || !atSoupPot(this.batch!.assignments.get(holder))) return null;
         const worker = this.lastPanel.find((w) => w.id === holder);
-        return worker ? this.props.vegetablePour.motion(grip, worker.role, this.stepSeconds) : null;
+        return worker ? this.props.vegetablePour.motion(grip, worker.role, this.stepSeconds * timeScale) : null;
       },
+      {pose: (id, f) => this.crew.previewFraction(id, f), physical: people => this.props.physical(this.batch!, people)},
     );
     for (const [id, checkpoint] of prior) cad.restoreWorkGrip(id, checkpoint, accepted.get(id) ?? 0);
     for (const r of b.robots) {

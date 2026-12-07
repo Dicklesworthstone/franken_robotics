@@ -1909,6 +1909,14 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
 // ---------------------------------------------------------------------------------------------------------------
 // Crew
 
+interface StaffStep {
+  state: SimState;
+  solved: Solved;
+  plan: Plan;
+  dt: number;
+  waypoints: {x: number; y: number}[];
+}
+
 interface Member {
   id: string;
   rig: StaffRig;
@@ -1917,7 +1925,8 @@ interface Member {
   state: SimState;
   solved: Solved;
   plan: Plan;
-  pending: {state: SimState; solved: Solved; plan: Plan; dt: number; waypoints: {x: number; y: number}[]} | null;
+  pending: StaffStep | null;
+  clipped?: {proposal: StaffStep; fraction: number; step: StaffStep};
 }
 
 function pathLength(waypoints: readonly {x: number; y: number}[], x: number, y: number) {
@@ -2132,12 +2141,23 @@ export class KitchenStaffCrew {
     return {to, remaining, speed, moveDir, arrived, aligned};
   }
 
-  private apply(m: Member, p: NonNullable<Member['pending']>) {
+  private apply(m: Member, p: StaffStep) {
     m.state = p.state;
     m.solved = p.solved;
     m.plan = p.plan;
     m.waypoints = p.waypoints;
     m.pending = null;
+    m.clipped = undefined;
+  }
+
+  private proposal(m: Member, p: StaffStep): StaffMotionProposal {
+    return {
+      staff_id: m.id, dt_s: p.dt, from: {...m.state.root}, to: {...p.plan.to},
+      volumes_from: m.solved.volumes, volumes_to: p.solved.volumes,
+      carried_from: m.solved.carried, carried_to: p.solved.carried,
+      sockets_from: m.solved.sockets, sockets_to: p.solved.sockets,
+      hands: {preset: m.rig.preset, from: m.solved.handPoses, to: p.solved.handPoses},
+    };
   }
 
   /**
@@ -2149,23 +2169,12 @@ export class KitchenStaffCrew {
     const out: StaffMotionProposal[] = [];
     for (const m of this.members.values()) {
       m.pending = null;
+      m.clipped = undefined;
       const {plan, waypoints} = this.locomote(m, dt);
       const state = structuredClone(m.state);
       const solved = solvePose(m.id, m.dispatch, m.rig, state, plan, dt, waypoints[0] ?? m.dispatch.goal);
       m.pending = {state, solved, plan, dt, waypoints};
-      out.push({
-        staff_id: m.id,
-        dt_s: dt,
-        from: {...m.state.root},
-        to: {...plan.to},
-        volumes_from: m.solved.volumes,
-        volumes_to: solved.volumes,
-        carried_from: m.solved.carried,
-        carried_to: solved.carried,
-        sockets_from: m.solved.sockets,
-        sockets_to: solved.sockets,
-        hands: {preset:m.rig.preset,from:m.solved.handPoses,to:solved.handPoses},
-      });
+      out.push(this.proposal(m, m.pending));
     }
     return out;
   }
@@ -2192,7 +2201,11 @@ export class KitchenStaffCrew {
       this.apply(m, p);
       return;
     }
-    const dt = p.dt * f;
+    this.apply(m, this.shortStep(m, p, accepted, f));
+  }
+
+  private shortStep(m: Member, p: StaffStep, accepted: StaffRoot, fraction: number): StaffStep {
+    const dt = p.dt * fraction;
     const from = m.state.root;
     const moved = Math.hypot(accepted.x - from.x, accepted.y - from.y);
     const moveDir: [number, number] = moved > 1e-9 ? [(accepted.x - from.x) / moved, (accepted.y - from.y) / moved] : p.plan.moveDir;
@@ -2202,7 +2215,26 @@ export class KitchenStaffCrew {
     const plan = this.planAt(m, waypoints, {x: accepted.x, y: accepted.y, yaw: wrapAngle(accepted.yaw)}, dt > 0 ? moved / dt : 0, moveDir);
     const state = structuredClone(m.state);
     const solved = solvePose(m.id, m.dispatch, m.rig, state, plan, dt, waypoints[0] ?? m.dispatch.goal);
-    this.apply(m, {state, solved, plan, dt, waypoints});
+    return {state, solved, plan, dt, waypoints};
+  }
+
+  private fractionalStep(m: Member, p: StaffStep, f: number): StaffStep {
+    if (f === 1) return p;
+    if (f === 0) return {state: m.state, solved: m.solved, plan: m.plan, dt: 0, waypoints: m.waypoints};
+    if (m.clipped?.proposal === p && m.clipped.fraction === f) return m.clipped.step;
+    const a = m.state.root, b = p.plan.to;
+    const at = {x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f, yaw: wrapAngle(a.yaw + angleDelta(a.yaw, b.yaw) * f)};
+    const step = this.shortStep(m, p, at, f);
+    m.clipped = {proposal: p, fraction: f, step};
+    return step;
+  }
+
+  /** The same articulated state commitFraction publishes, including planted feet, hand sockets and elapsed gait time. */
+  previewFraction(staffId: string, fraction: number): StaffMotionProposal {
+    const m = this.members.get(staffId);
+    if (!m?.pending) throw new Error(`no pending staff motion for ${staffId}`);
+    checkFinite('fraction', fraction);
+    return this.proposal(m, this.fractionalStep(m, m.pending, clamp(fraction, 0, 1)));
   }
 
   /** Accept `fraction` of the proposed step, with the root interpolated along it (contacts without sliding). */
@@ -2210,10 +2242,7 @@ export class KitchenStaffCrew {
     const m = this.members.get(staffId);
     if (!m?.pending) return;
     checkFinite('fraction', fraction);
-    const f = clamp(fraction, 0, 1);
-    const a = m.state.root;
-    const b = m.pending.plan.to;
-    this.commit(staffId, {x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f, yaw: wrapAngle(a.yaw + angleDelta(a.yaw, b.yaw) * f)}, f);
+    this.apply(m, this.fractionalStep(m, m.pending, clamp(fraction, 0, 1)));
   }
 
   /** propose + commit as proposed (no contacts layer). */

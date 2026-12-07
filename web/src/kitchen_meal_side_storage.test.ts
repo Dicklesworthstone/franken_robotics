@@ -15,6 +15,7 @@ import { KitchenWalkMap } from "./kitchen/meal_navigation";
 import { MealProps } from "./kitchen/meal_props";
 import { KitchenMealService, mealStations } from "./kitchen/meal_service";
 import { lemonBroccoliRecipe } from "./kitchen/meal_side";
+import { warmerPanSeat } from "./kitchen/meal_warmer";
 import { measureKitchenLab } from "./kitchen/meal_thermal";
 import { MealWorkcell } from "./kitchen/meal_workcell";
 
@@ -356,7 +357,7 @@ test(
   120_000,
 );
 
-test("from raw storage the arm-dog and Optimus supply the combi and the cook withdraws the dressed GN pan through the open front", async () => {
+test("from raw storage the arm-dog and Optimus supply the combi and the cook sets the same hot GN on the holding slides and serving pass", async () => {
   const { b, cell, controller, props, contacts, cadFleet } = await startColdStores("hybrid");
   const pan = props.cargo.get("broccoli-stock")!, caddy = props.cargo.get("side-lemons")!;
   const dressing = props.cargo.get("side-dressing")!, raised = dressing.getObjectByName("meal_grip_cook")!;
@@ -364,6 +365,10 @@ test("from raw storage the arm-dog and Optimus supply the combi and the cook wit
   const cooked = props.cargo.get("side-pan")!, metal = cooked.getObjectByName("hotel-pan")!;
   const ovenFront = controller.map.static_aabbs.find(w => w.id === stations.combi.fixture)!.min_m[0];
   const metalBounds = new Box3();
+  const holdingSeat = new Group();
+  warmerPanSeat(holdingSeat, stations.warmer);
+  const rack = controller.map.static_aabbs.find(w => w.id === "speedrack-8")!;
+  const southRack = controller.map.static_aabbs.find(w => w.id === "speedrack-7")!;
   const shelf = new Group(), normal = new Vector3(Math.cos(stations.combi.yaw), 0, -Math.sin(stations.combi.yaw));
   combiSeat(shelf, stations.combi, true);
   const origin = pan.getWorldPosition(new Vector3()), citrusOrigin = caddy.getWorldPosition(new Vector3());
@@ -376,9 +381,12 @@ test("from raw storage the arm-dog and Optimus supply the combi and the cook wit
   let furthestInsert = -Infinity, backtrackM = 0;
   let sealedAfterDressing = false;
   let dressingAtSealKg = 0, extracted = false, carryTemperatureC = 0, loadedKg = 0;
+  let crossedRackSquare = false, supportedOnSlide = false, openToSlide = 0;
+  let warmPlacementM = Infinity, holdingC = 0, passOnSteel = false, approachedFromNorth = false;
+  const passTable = controller.map.static_aabbs.find(w => w.id === stations.pass.fixture)!;
   // The heat step reads the last accepted door angle. Its first positive joules
   // arrive on the tick after the solver first accepts the fully sealed leaf.
-  for (let i = 0; i < 5000 * 30 && b.elapsedS < 5000 && !extracted; i++) {
+  for (let i = 0; i < 5200 * 30 && b.elapsedS < 5200 && !b.completed.has("broccoli-pass"); i++) {
     cell.beforeStep(1 / 30, packet);
     packet = controller.step(1 / 30, idle);
     cell.afterStep(packet);
@@ -428,12 +436,32 @@ test("from raw storage the arm-dog and Optimus supply the combi and the cook wit
       if (sealedAfterDressing) dressingAtSealKg = Math.max(dressingAtSealKg, b.lots["side-dressing"].kg);
     }
     const cook = b.lots["side-pan"].holder;
+    if (b.lots["side-pan"].at === "warmer" && !cook) {
+      warmPlacementM = Math.min(warmPlacementM, cooked.getWorldPosition(pos).distanceTo(holdingSeat.position));
+      holdingC = b.side.temperatureC;
+    }
+    if (b.completed.has("lemon-dressing")) {
+      const { x, y, yaw } = packet.robots.find(r => r.id === "optimus-01")!.pose_blender_m;
+      crossedRackSquare ||= x > rack.min_m[0] && x < rack.max_m[0] &&
+        Math.abs(y - (southRack.max_m[1] + rack.min_m[1]) / 2) < .045 && Math.cos(yaw - stations.combi.yaw) > .998;
+    }
     if (cook && b.completed.has("broccoli-finish") && contacts.last?.agents.get(cook)?.carried["side-pan"]) {
       metalBounds.setFromObject(metal, true);
-      if (metalBounds.max.x < ovenFront - .05) {
+      if (!extracted && metalBounds.max.x < ovenFront - .05) {
         extracted = true;
         carryTemperatureC = b.side.temperatureC;
         loadedKg = b.lots["side-pan"].kg;
+      }
+      if (contacts.last.agents.get(cook)!.contacts.some(c =>
+        c.a.agent === "side-pan" && c.b.node === "holding pan slide" && c.normal[2] > .98)) {
+        supportedOnSlide = true;
+        openToSlide = Math.max(openToSlide, contacts.applianceDoors().holding ?? 0);
+      }
+      if (b.assignments.get(cook)?.id === "broccoli-pass" && b.assignments.get(cook)?.phase === "deliver" &&
+        contacts.supportsPlacement("side-pan", cook, stations.pass.fixture)) {
+        passOnSteel = true;
+        const carrier = cell.snapshot()!.people.find(person => person.id === cook)!;
+        approachedFromNorth ||= carrier.root.y > passTable.max_m[1] && Math.sin(carrier.root.yaw) < -.99;
       }
     }
   }
@@ -465,6 +493,18 @@ test("from raw storage the arm-dog and Optimus supply the combi and the cook wit
   expect(extracted, diag).toBe(true);
   expect(loadedKg, diag).toBeGreaterThan(2.5);
   expect(carryTemperatureC, diag).toBeGreaterThan(lemonBroccoliRecipe.hotHoldC);
+  expect(crossedRackSquare, diag).toBe(true);
+  expect(supportedOnSlide, diag).toBe(true);
+  expect(openToSlide, diag).toBeGreaterThan(2.80);
+  expect(openToSlide, diag).toBeLessThan(2.85);
+  expect(b.completed.has("broccoli-hold"), diag).toBe(true);
+  expect(warmPlacementM, diag).toBeLessThan(.006);
+  expect(holdingC, diag).toBeGreaterThan(lemonBroccoliRecipe.hotHoldC);
+  expect(passOnSteel, diag).toBe(true);
+  expect(approachedFromNorth, diag).toBe(true);
+  expect(b.lots["side-pan"].at, diag).toBe("pass");
+  expect(b.lots["side-pan"].holder, diag).toBeNull();
+  expect(b.side.temperatureC, diag).toBeGreaterThan(lemonBroccoliRecipe.hotHoldC);
   expect(state.broccoliFinish.rocks).toBe(4);
   expect(state.broccoliFinish.juiceSpilledKg + state.broccoliFinish.margarineSpilledKg).toBe(0);
 }, 870_000);

@@ -28,18 +28,32 @@ export function combiCaddyApron(goal: FloorPoint, yaw: number): FloorPoint {
   return [goal[0] - .26 * c + .24 * s, goal[1] - .26 * s - .24 * c];
 }
 
-/** An empty cook leaves the narrow oven/holding-bank aisle facing south before walking to
- * another station. Turning north at the rails puts a shoe inside the original 135-degree leaf. */
+/** Leave the oven/warmer aisle to the south. Keep a loaded pan's full turning radius
+ * beyond the cabinet end before crossing to the open side of its holding rack. */
 export function combiDepartureRoute(
   obstacles: readonly KitchenAabb[],
   from: FloorPoint,
   goal: FloorPoint,
   pathTo: (a: FloorPoint, b: FloorPoint) => FloorPoint[],
+  panRadiusM = 0,
 ): FloorPoint[] | null {
   const oven = obstacles.find((box) => box.id === "combi-rollin-1"),
     warmer = obstacles.find((box) => box.id === "holding-cab-1");
-  if (!oven || !warmer || Math.hypot(goal[0] - from[0], goal[1] - from[1]) < 1.6) return null;
+  if (!oven || !warmer || Math.hypot(goal[0] - from[0], goal[1] - from[1]) < (panRadiusM ? .25 : 1.6)) return null;
   const open = oven.min_m[0] - warmer.max_m[0];
+  if (panRadiusM > 0) {
+    const rack = obstacles.find(w => w.id === "speedrack-8");
+    if (!rack || open < .72 || from[0] > oven.min_m[0] + .04 || goal[0] > warmer.min_m[0]) return null;
+    const outside = (rack.max_m[0] + warmer.min_m[0]) / 2;
+    const south = Math.min(oven.min_m[1], warmer.min_m[1]) - panRadiusM - .10;
+    const points: FloorPoint[] = [];
+    if (from[0] > warmer.max_m[0] + .04 && from[1] > south + .04) {
+      points.push([Math.max(from[0], warmer.max_m[0] + open / 3), south]);
+    }
+    if (from[0] > outside + .06) points.push([outside, south]);
+    if (points.length || from[1] < goal[1] - .04) points.push([outside, goal[1]]);
+    return [...points, goal];
+  }
   if (
     open < .72 || from[0] < warmer.max_m[0] + .12 || from[0] > oven.min_m[0] + .04 ||
     from[1] < oven.min_m[1] - .06 || from[1] > oven.max_m[1] + .15
@@ -187,6 +201,50 @@ export function combiServiceExit(
     aisle = Math.min(aisle, person.min_m[1] - chassis.halfY - .08);
   }
   return [[stance[0], aisle], [end, aisle]];
+}
+
+/** Cross the speed-rack throat square before the unloaded humanoid pivots toward its next job. */
+export function combiRackPassage(obstacles: readonly KitchenAabb[], apron: FloorPoint): [FloorPoint, FloorPoint] | null {
+  const south = obstacles.find(w => w.id === "speedrack-7"), north = obstacles.find(w => w.id === "speedrack-8");
+  const carrier = obstacles.find(w => w.id === "carrier-sealed-2");
+  if (!south || !north || !carrier) return null;
+  const centre = (south.max_m[1] + north.min_m[1]) / 2;
+  const west = (carrier.max_m[0] + Math.min(south.min_m[0], north.min_m[0])) / 2;
+  return [[apron[0], centre], [west, centre]];
+}
+
+/** The centre of the fitted pan clears both pairs of wire slides at this height above its seat. */
+export const warmerTransitClearanceM = .055;
+
+export interface WarmerApproach {
+  standY: number;
+  steps: { point: FloorPoint; facing: number; lowerToSlide: boolean }[];
+}
+
+/** In the open apron, square the actual pan to the wire slides and then sidestep
+ * north. The short facing-held steps keep the GN out of the original open door
+ * and allow the cook to lower it before the near rim meets the upper slide. */
+export function warmerShelfApproach(
+  obstacles: readonly KitchenAabb[], from: FloorPoint, fromYaw: number, facing: number,
+  pan: FloorPoint, targetY: number,
+): WarmerApproach | undefined {
+  const rack = obstacles.find(w => w.id === "speedrack-8"), warmer = obstacles.find(w => w.id === "holding-cab-1");
+  if (!rack || !warmer) return;
+  const laneX = (rack.max_m[0] + warmer.min_m[0]) / 2, [x, y] = from;
+  if (x >= laneX + .40 || x <= laneX - .15 || y >= warmer.min_m[1] - .43) return;
+  const turn = facing - fromYaw;
+  const side = (pan[0] - x) * Math.sin(turn) + (pan[1] - y) * Math.cos(turn);
+  const standY = targetY - side, steps: WarmerApproach["steps"] = [];
+  // A west-facing carrier first turns through the clear side toward the cabinet;
+  // the south half of this apron is shared with robots travelling to the pass.
+  if (Math.cos(turn) < -.1) steps.push({ point: [x, y], facing: facing + Math.PI / 2, lowerToSlide: false });
+  steps.push({ point: [x, y], facing, lowerToSlide: false });
+  steps.push({ point: [laneX, y], facing, lowerToSlide: true });
+  for (let next = y + 1; next < standY - .035; next += 1) {
+    steps.push({ point: [laneX, next], facing, lowerToSlide: true });
+  }
+  steps.push({ point: [laneX, standY], facing, lowerToSlide: true });
+  return { standY, steps };
 }
 
 /** An empty cook backs away from the occupied cooking line before turning toward the oven. */

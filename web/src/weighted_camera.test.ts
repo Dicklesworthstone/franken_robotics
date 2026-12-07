@@ -26,6 +26,37 @@ function clip(camera: WeightedCamera, robot: string) {
   }};
 }
 
+test('a camera that joins mid-shift checks both ends of the clip against the exposed poses', () => {
+  const id = 'optimus-01', crew = new CrewCameras(), origin = 87.75, startTick = 2633;
+  const [track] = crew.roster([id], origin)!;
+  const cam = crew.streams.get(id)!.camera;
+  const head = clip(new WeightedCamera(), id).prediction;
+  for (let i = 0; i < CLIP_FRAMES; i++) {
+    const exposure = {tick: startTick + 4 * i, timeS: origin + i / 8};
+    const sent = cam.frame('rgb', exposure);
+    expect(sent.exposure_tick).toBe(exposure.tick);
+    expect(sent.capture_time_s).toBe(exposure.timeS);
+  }
+  const prediction = {...head, window_first_seq: 1, window_start_s: origin, window_first_exposure_tick: startTick,
+    capture_time_s: origin + 15 / 8, exposure_tick: startTick + 60, clip_blake3: 'a'.repeat(64)};
+  const result = {type: 'crew_prediction', ...track, prediction};
+  for (const mismatch of [{window_first_exposure_tick: startTick + 1}, {exposure_tick: startTick + 61},
+    {window_start_s: 0}, {capture_time_s: 15 / 8}]) {
+    expect(() => crew.accept({...result, prediction: {...prediction, ...mismatch}}, 'nexar-hf', startTick + 65)).toThrow();
+    expect(cam.latest).toBeNull();
+  }
+  expect(crew.accept(result, 'nexar-hf', startTick + 65)?.exposure_tick).toBe(startTick + 60);
+  expect(cam.latest?.capture_time_s).toBe(origin + 15 / 8);
+  expect(crew.streams.get(id)!.receivedTick).toBe(startTick + 65);
+  expect(() => cam.frame('rgb')).toThrow('clock changed');
+  expect(cam.sent).toBe(CLIP_FRAMES);
+  for (const exposure of [{timeS: NaN, tick: 5}, {timeS: 2, tick: -1}]) {
+    expect(() => cam.frame('rgb', exposure)).toThrow('Invalid camera exposure');
+  }
+  crew.roster([id], origin + 5, true);
+  expect(crew.accept(result, 'nexar-hf', startTick + 99)).toBeNull();
+});
+
 test('streaming continues during inference and older windows cannot replace current control', () => {
   const camera = new WeightedCamera();
   const previous = clip(camera, 'humanoid-01');

@@ -4,6 +4,10 @@ export const CLIP_FRAMES = 16;
 export const MAX_CONTROL_LAG_FRAMES = 2 * CLIP_FRAMES;
 export const FRAME_PERIOD_S = 1 / 8;
 export type WorkerMode = 'nexar-hf' | 'synthetic';
+export interface CameraExposure {
+  tick: number;
+  timeS: number;
+}
 
 /** Encode the captured RGB view for the camera socket, including on browsers predating toBase64(). */
 export function encodeCameraRgb(rgb: Uint8Array): string {
@@ -33,6 +37,7 @@ export interface CameraPrediction extends WmPrediction {
   robot_id: string;
   generation: number;
   capture_time_s: number;
+  exposure_tick?: number;
   latent_channels: number;
   mode_probabilities: number[];
 }
@@ -44,6 +49,7 @@ export class WeightedCamera {
   sent = 0;
   lastInterrupted = 0;
   latest: CameraPrediction | null = null;
+  private readonly exposures = new Map<number, CameraExposure>();
 
   focus(robot: string, generation = this.generation + 1) {
     if (!Number.isSafeInteger(generation) || generation <= this.generation) throw new RangeError('Stale camera generation');
@@ -52,6 +58,7 @@ export class WeightedCamera {
     this.sent = 0;
     this.lastInterrupted = 0;
     this.latest = null;
+    this.exposures.clear();
     return {type: 'focus', robot_id: robot, generation: this.generation};
   }
 
@@ -69,10 +76,20 @@ export class WeightedCamera {
     return (this.sent - this.lastInterrupted) % CLIP_FRAMES || (this.waiting ? CLIP_FRAMES : 0);
   }
 
-  frame(rgbBase64: string) {
+  frame(rgbBase64: string, exposure?: CameraExposure) {
     if (!this.robot) throw new Error('Select a robot before submitting camera frames');
+    if (exposure && (!Number.isSafeInteger(exposure.tick) || exposure.tick < 0 ||
+        !Number.isFinite(exposure.timeS) || exposure.timeS < 0)) throw new RangeError('Invalid camera exposure');
+    if (this.sent && Boolean(exposure) !== this.exposures.has(this.sent)) throw new Error('Camera exposure clock changed');
+    const seq = ++this.sent;
+    if (exposure) {
+      this.exposures.set(seq, {...exposure});
+      // Keep both ends of every clip that can still drive the controller.
+      this.exposures.delete(seq - MAX_CONTROL_LAG_FRAMES - CLIP_FRAMES);
+    }
     return {
-      type: 'fpv', robot_id: this.robot, generation: this.generation, frame_seq: ++this.sent,
+      type: 'fpv', robot_id: this.robot, generation: this.generation, frame_seq: seq,
+      ...(exposure && {exposure_tick: exposure.tick, capture_time_s: exposure.timeS}),
       width: 256, height: 256, rgb_base64: rgbBase64,
     };
   }
@@ -85,8 +102,12 @@ export class WeightedCamera {
     const seq = p.frame_seq;
     if (!finite(seq) || !Number.isSafeInteger(seq) || seq < CLIP_FRAMES || (!crew && seq % CLIP_FRAMES !== 0) ||
         seq <= (this.latest?.frame_seq ?? 0) || seq > this.sent) return null;
-    if (crew && (p.window_first_seq !== seq - CLIP_FRAMES + 1 ||
-        p.window_start_s !== (seq - CLIP_FRAMES) * FRAME_PERIOD_S ||
+    const firstSeq = seq - CLIP_FRAMES + 1;
+    const first = this.exposures.get(firstSeq), last = this.exposures.get(seq);
+    if (this.exposures.size && (!first || !last)) return null;
+    if (crew && (p.window_first_seq !== firstSeq ||
+        p.window_start_s !== (first?.timeS ?? (firstSeq - 1) * FRAME_PERIOD_S) ||
+        (first && p.window_first_exposure_tick !== first.tick) || (last && p.exposure_tick !== last.tick) ||
         typeof p.clip_blake3 !== 'string' || !/^[0-9a-f]{64}$/.test(p.clip_blake3))) {
       throw new Error('Invalid crew camera clip identity');
     }
@@ -95,7 +116,7 @@ export class WeightedCamera {
     const groups = p.latent_groups;
     const weighted = mode === 'nexar-hf';
     const source = weighted ? 'badas3-mps' : 'synthetic';
-    if (p.model_source !== source || capture_time_s !== (seq - 1) * FRAME_PERIOD_S ||
+    if (p.model_source !== source || capture_time_s !== (last?.timeS ?? (seq - 1) * FRAME_PERIOD_S) ||
         !finite(collision_risk) || collision_risk < 0 || collision_risk > 1 ||
         !finite(steering_rad) || !finite(speed_mps) || !finite(accel_mps2) || !finite(latency_ms) || latency_ms < 0 ||
         !finite(latent_norm) || !finite(latent_delta) || latent_norm < 0 || latent_delta < 0 ||
@@ -130,6 +151,7 @@ export class WeightedCamera {
     const history = [...(this.latest?.latent_history ?? []), latent_delta].slice(-24);
     this.latest = {
       robot_id: this.robot, generation: this.generation, frame_seq: seq, capture_time_s,
+      ...(last && {exposure_tick: last.tick}),
       model_source: source, collision_risk, risk_logit: riskLogit, steering_rad, speed_mps, accel_mps2,
       latency_ms, window_fill: CLIP_FRAMES, window_capacity: CLIP_FRAMES,
       latent_norm, latent_delta, latent_summary: groups, latent_channels: summary.count, latent_history: history,
@@ -143,6 +165,8 @@ export interface AppliedPrediction {
   robot_id: string;
   generation: number;
   frame_seq: number;
+  exposure_tick?: number;
+  capture_time_s?: number;
   received_tick: number;
   tick: number;
   source: string;

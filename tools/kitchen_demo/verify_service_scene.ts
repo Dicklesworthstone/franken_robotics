@@ -239,6 +239,8 @@ try {
         if (
           !robot?.fusion.used_wm || a?.source !== "badas3-mps" || a.robot_id !== camera.robot ||
           a.generation !== camera.generation || a.tick !== a.received_tick + 1 ||
+          !Number.isSafeInteger(a.exposure_tick) || a.exposure_tick > a.received_tick ||
+          !Number.isFinite(a.capture_time_s) || a.capture_time_s < 0 ||
           robot.fusion.frame_seq !== a.frame_seq || !(camera.latentNorm > 0)
         ) continue;
         const prev = traces.get(robot.id),

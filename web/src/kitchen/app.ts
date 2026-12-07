@@ -17,7 +17,7 @@ import {
   type WmStepInput,
 } from './lie_fleet';
 import {FpvWorldModel, type WmPrediction} from './badas_edge';
-import {CLIP_FRAMES, FRAME_PERIOD_S, MAX_CONTROL_LAG_FRAMES, CrewCameras, WeightedCamera, encodeCameraRgb, type AppliedPrediction, type CrewCamera, type WorkerMode} from './weighted_camera';
+import {CLIP_FRAMES, FRAME_PERIOD_S, MAX_CONTROL_LAG_FRAMES, CrewCameras, WeightedCamera, encodeCameraRgb, type AppliedPrediction, type CameraExposure, type CrewCamera, type WorkerMode} from './weighted_camera';
 import {batchStaticMeshes} from './static_meshes';
 import {fixtureMaterialSetup} from './fixture_materials';
 import {createMealWorkcell, type MealWorkcell} from './meal_workcell';
@@ -873,7 +873,7 @@ function drawWmVisualizers(pred: WmPrediction | null) {
   }
 }
 
-function publishOnboard(pixels: Uint8Array, bottomUp: boolean, robotId: string, stream?: CrewCamera) {
+function publishOnboard(pixels: Uint8Array, bottomUp: boolean, robotId: string, stream?: CrewCamera, exposure?: CameraExposure) {
   const visible = robotId === focal;
   for (let y = 0; y < FPV_SIZE; y++) {
     const srcRow = bottomUp ? FPV_SIZE - 1 - y : y;
@@ -898,9 +898,8 @@ function publishOnboard(pixels: Uint8Array, bottomUp: boolean, robotId: string, 
   }
   if (workerMode && socket?.readyState === WebSocket.OPEN) {
     if (socket.bufferedAmount < 525_000) {
-      const frame = (stream?.camera ?? opticalStream).frame(encodeCameraRgb(rgb));
-      socket.send(JSON.stringify(stream ? {...frame, type: 'crew_fpv', capture_time_s: (frame.frame_seq - 1) * FRAME_PERIOD_S,
-        exposure_tick: controller!.tick} : frame));
+      const frame = (stream?.camera ?? opticalStream).frame(encodeCameraRgb(rgb), exposure);
+      socket.send(JSON.stringify(stream ? {...frame, type: 'crew_fpv'} : frame));
       if (stream) stream.nextSampleS += FRAME_PERIOD_S;
       else nextSampleS += FRAME_PERIOD_S;
     }
@@ -929,9 +928,11 @@ function publishOnboard(pixels: Uint8Array, bottomUp: boolean, robotId: string, 
 }
 
 async function captureOnboard(robotId: string, stream?: CrewCamera) {
-  if (!cadFleet?.readEyeCamera(robotId, onboard.position, onboard.quaternion)) return;
+  if (!controller || !cadFleet?.readEyeCamera(robotId, onboard.position, onboard.quaternion)) return;
   const activeView = view;
   const generation = (stream?.camera ?? opticalStream).generation;
+  // Bind the pixels to the accepted pose before the asynchronous GPU copy or a roster change.
+  const exposure = stream ? {tick: controller.tick, timeS: controller.sim_time_s} : undefined;
   const {readback} = await activeView.renderFpv(onboard);
   const pending = (readback as Promise<Uint8Array>)
     .then((pixels) => {
@@ -939,7 +940,7 @@ async function captureOnboard(robotId: string, stream?: CrewCamera) {
         ? crewCameras.streams.get(robotId) === stream
         : robotId === focal && opticalStream.generation === generation;
       if (!shuttingDown && view === activeView && current) {
-        publishOnboard(pixels, activeView.fpvBottomUp, robotId, stream);
+        publishOnboard(pixels, activeView.fpvBottomUp, robotId, stream, exposure);
       }
     })
     .catch((error: Error) => {
@@ -1167,7 +1168,14 @@ function updateHud(now: number) {
   const engine = physicsBackend();
   text('physics-engine', engine === 'rust-wasm-delassus-frob-lie' ? 'Rust / WASM' :
     engine === 'ts-delassus-se3-fallback' ? 'TypeScript' : 'Browser');
-  text('applied-frame', applied ? `#${applied.frame_seq} → tick ${applied.tick}` : 'Baseline');
+  text('applied-frame', applied?.exposure_tick !== undefined
+    ? `RGB tick ${applied.exposure_tick} → control ${applied.tick}`
+    : applied ? `#${applied.frame_seq} → tick ${applied.tick}` : 'Baseline');
+  $('applied-frame').title = applied ? [
+    `Frame #${applied.frame_seq}`,
+    ...(applied.capture_time_s !== undefined ? [`exposed at ${applied.capture_time_s.toFixed(3)} s`] : []),
+    `prediction received on tick ${applied.received_tick}`, `applied on tick ${applied.tick}`,
+  ].join(' · ') : '';
   text('latency', fmt(wm?.latency_ms, 1, ' ms'));
   text('tick', state.tick ?? '—');
   const routes = cadFleet?.routes();
@@ -1600,6 +1608,7 @@ async function renderFrame(now: number) {
           const stream = crewCameras.streams.get(id)!;
           if (stream.applied?.frame_seq === sample.frame_seq) continue;
           stream.applied = {robot_id: id, generation: stream.camera.generation, frame_seq: sample.frame_seq,
+            exposure_tick: stream.camera.latest?.exposure_tick, capture_time_s: stream.camera.latest?.capture_time_s,
             received_tick: stream.receivedTick, tick: controller.tick, source: sample.source};
           if (id === focal) applied = stream.applied;
         }

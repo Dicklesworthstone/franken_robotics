@@ -1,0 +1,113 @@
+import { BoxGeometry, BufferGeometry, CylinderGeometry, Float32BufferAttribute, Mesh, Object3D } from "three";
+import type { MealDock } from "./meal_service";
+
+// Relative to FrankenSim's pan_seat_mid_rail. X points toward the oven back, Z toward the control bank.
+export const steamPanSeat = { along: 0, across: -0.183, raise: 0.004 };
+export const dressingSeat = { along: 0.366, across: -0.218, raise: 0.238 };
+export function combiSeat(node: Object3D, dock: MealDock, dressing: boolean) {
+  const s = dressing ? dressingSeat : steamPanSeat, c = Math.cos(dock.yaw), n = Math.sin(dock.yaw);
+  node.position.set(
+    dock.work[0] + c * s.across + n * s.along,
+    dock.work[2] + s.raise,
+    -dock.work[1] - n * s.across + c * s.along,
+  );
+  node.rotation.set(0, dock.yaw, 0);
+}
+
+/** Fit the donor's closed preview housing with the finite oven cavity behind its original door.
+ * The original plinth, chimney, glass, latch and digital controls keep their authored geometry. */
+export function fitBroccoliCombi(model: Object3D) {
+  const oven = model.getObjectByName("fx_combi_rollin_1");
+  const shell = oven?.getObjectByName("asset_nsf_combi_20pan_rollin_mesh");
+  if (!oven || !(shell instanceof Mesh) || shell.userData.foodserviceCavity) return;
+  const donor: BufferGeometry = shell.geometry,
+    steel = shell.material,
+    pos = donor.getAttribute("position"),
+    idx = donor.getIndex();
+  donor.computeBoundingBox();
+  const bounds = donor.boundingBox!,
+    w = bounds.max.x,
+    back = -bounds.min.z,
+    front = -bounds.max.z,
+    h = bounds.max.y;
+  const door = oven.getObjectByName("fx_combi_rollin_1_cavity_door");
+  if (!door) throw new Error("Missing original roll-in combi door");
+  const keep: number[] = [];
+  for (let i = 0; i < (idx?.count ?? pos.count); i += 3) {
+    const tri = [0, 1, 2].map((j) => idx ? idx.getX(i + j) : i + j);
+    if (
+      tri.every((j) => pos.getY(j) <= 0.04001) ||
+      tri.every((j) => pos.getY(j) >= h - 0.061 && pos.getX(j) > 0.1 && pos.getX(j) < 0.33)
+    ) keep.push(...tri);
+  }
+  const remaining = new BufferGeometry();
+  for (const [key, attribute] of Object.entries(donor.attributes)) {
+    const values: number[] = [];
+    for (const i of keep) {
+      for (let j = 0; j < attribute.itemSize; j++) values.push(attribute.getComponent(i, j));
+    }
+    remaining.setAttribute(key, new Float32BufferAttribute(values, attribute.itemSize));
+  }
+  remaining.computeBoundingBox();
+  remaining.computeBoundingSphere();
+  shell.geometry = remaining;
+  shell.userData.foodserviceCavity = true;
+  function plate(name: string, x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) {
+    const m = new Mesh(new BoxGeometry(x1 - x0, y1 - y0, z1 - z0), steel);
+    m.position.set((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+    m.name = name;
+    m.castShadow = m.receiveShadow = true;
+    oven!.add(m);
+  }
+  const top = h - 0.06, left = 0.046, fascia = w - 0.183;
+  const mid = door.position.y, centre = (w - 0.19) / 2, y = mid + steamPanSeat.raise;
+  const sx = centre + dressingSeat.along,
+    sy = mid + dressingSeat.raise,
+    bayTop = sy + .324,
+    inside = sx - .142;
+  // The 35 mm overhang beyond the hinge needs a pocket when the glass swings.
+  // The latch-side steel stands behind the compressed door gasket.
+  plate("combi insulated left wall", 0, left, 0.04, top, -back, -front - .048);
+  // The fresh dressing waits in a separate insulated receiving bay below the controller.
+  // The entire accessory remains within the original cabinet's surveyed outer footprint.
+  plate("combi lower control bank", fascia, w, 0.04, sy - .018, -back, -front - .008);
+  plate("combi upper control bank", fascia, w, bayTop, top, -back, -front - .008);
+  plate("combi insulated control-side wall", inside - .018, inside, sy - .018, bayTop, -.42, -front - .008);
+  plate("combi outer bay wall", w - .012, w, sy - .018, bayTop, -.42, -front - .008);
+  plate("combi dressing landing shelf", inside, w - .012, sy - .018, sy, -.42, -front - .008);
+  plate("combi dressing bay back", inside - .018, w, sy, bayTop, -back, -.402);
+  plate("combi dressing bay ceiling", inside - .018, fascia, bayTop - .012, bayTop, -.42, -front - .008);
+  const fasciaMesh = oven.getObjectByName("asset_nsf_combi_20pan_rollin_mesh_1");
+  if (fasciaMesh instanceof Mesh) {
+    fasciaMesh.geometry.computeBoundingBox();
+    const { min, max } = fasciaMesh.geometry.boundingBox!, dx = max.x - min.x, dz = max.z - min.z;
+    const half = (low: number, high: number) =>
+      new BoxGeometry(dx, high - low, dz).translate(
+        (min.x + max.x) / 2,
+        (low + high) / 2,
+        (min.z + max.z) / 2,
+      );
+    fasciaMesh.geometry = half(min.y, sy - .018);
+    const head = new Mesh(half(bayTop, max.y), fasciaMesh.material);
+    head.name = "combi controller bezel";
+    oven.add(head);
+  }
+  plate("combi insulated back wall", left, fascia, 0.04, top, -back, -back + 0.048);
+  plate("combi insulated crown", left, fascia, top - 0.043, top, -back + 0.048, -front - .008);
+  const z = -(0.42 + steamPanSeat.across);
+  // A removable perforated steam pan rests on two strips above the sloping condensate receiver.
+  for (const side of [-1, 1]) {
+    const x = centre + side * 0.203;
+    plate("combi pan support rail", x - .017, x + .017, y - .009, y, z - .235, z + .162);
+  }
+  plate("combi runoff trough base", centre - .256, centre + .256, y - .048, y - .043, z - .235, z + .157);
+  for (const side of [-1, 1]) {
+    const x = centre + side * .255;
+    plate("combi runoff trough side", x - .002, x + .002, y - .045, y - .017, z - .235, z + .157);
+  }
+  const drain = new Mesh(new CylinderGeometry(.012, .012, y - .047, 12), shell.material);
+  drain.position.set(centre + .231, (y - .047) / 2, z - .176);
+  drain.name = "combi condensate drain pipe";
+  oven.add(drain);
+  oven.updateWorldMatrix(true, true);
+}

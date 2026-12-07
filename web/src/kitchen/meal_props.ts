@@ -2,10 +2,10 @@ import {Box3, BoxGeometry, CapsuleGeometry, CircleGeometry, CylinderGeometry, Gr
   MeshStandardMaterial, Object3D, SphereGeometry, TorusGeometry, Vector2, Vector3} from "three";
 import {GLTFLoader} from "three/addons/loaders/GLTFLoader.js";
 import type {KitchenMealService, MealAssignment, MealDock, MealRole, MealStations, Station} from "./meal_service";
-import {solidGap,type LinkMotion,type RigidPose,type SolidShape} from "./spatial_contacts";
+import {kitchenLocalPoseFromThreeMatrix,solidGap,type LinkMotion,type RigidPose,type SolidShape} from "./spatial_contacts";
 import {visibleSolids} from "./meal_contacts";
 import type {StaffMotionProposal} from "./kitchen_staff";
-import {bowlShellContacts,broccoliCargoMesh,broccoliPourPoint,broccoliServingBowl,broccoliScoopPoint,broccoliSpoonful,setBroccoliBowlPortions,setBroccoliPanPortions} from "./meal_side_props";
+import {bowlShellContacts,broccoliCargoMesh,broccoliPourPoint,broccoliServingBowl,broccoliScoopPoint,broccoliSpoonful,setBroccoliBowlPortions,setBroccoliIceFraction,setBroccoliPanPortions} from "./meal_side_props";
 import {lemonBroccoliRecipe,servingShelf} from "./meal_side";
 import {MealRinse} from "./meal_rinse";
 import {ladleLiquidSurface,MealUtensil} from "./meal_utensils";
@@ -16,6 +16,8 @@ import {PastaStockPour} from "./meal_pasta_pour";
 import {PastaDrain} from "./meal_pasta_drain";
 import {SoupStockAdditions} from "./meal_soup_additions";
 import {SoupPanTransfer} from "./meal_soup_transfer";
+import {BroccoliFinish} from "./meal_side_finish";
+import {combiSeat} from "./meal_combi";
 
 const material=(hex:number,metalness=0)=>new MeshStandardMaterial({color:hex,roughness:metalness ? 0.34 : 0.72,metalness});
 const bowlSteel=material(0xb9c9d0,0.72), tomatoRed=material(0xa94124), green=material(0x588940);
@@ -115,6 +117,7 @@ export class MealProps {
   readonly vegetablePour:VegetablePour;
   readonly pastaPour:PastaStockPour;
   readonly pastaDrain:PastaDrain;
+  readonly broccoliFinish:BroccoliFinish;
   readonly soupAdditions:SoupStockAdditions;
   readonly soupTransfer:SoupPanTransfer;
   private readonly cutPair:FoodCutContact;
@@ -174,6 +177,8 @@ export class MealProps {
       food.name=id+"-serving-surface";food.userData.liquid=true;this.panFood.set(id,food);
     }
     for(const id of ["broccoli-stock","side-lemons","side-dressing","side-pan"] as const)this.cargo.set(id,broccoliCargoMesh(id));
+    this.broccoliFinish=new BroccoliFinish(this.cargo.get("broccoli-stock")!,this.cargo.get("side-dressing")!,stations.combi,this.cargo.get("side-pan")!);
+    this.root.add(this.broccoliFinish.root);
     for(const [id,group] of this.cargo){group.name="Meal cargo "+id;this.root.add(group);}
     for(const [pot,dock] of [[soupPot,stations.soup],[pastaPot,stations.pasta]] as const){
       this.place(pot,dock,0,0);this.root.add(pot);
@@ -342,10 +347,10 @@ export class MealProps {
     node.position.set(x+along*s+across*c,z+0.004,-y+along*c-across*s);
     node.rotation.set(0,dock.yaw,0);
   }
-  reset(){this.deposited.clear();this.held.clear();this.tools.reset();this.vegetablePour.reset();this.pastaPour.reset();this.pastaDrain.reset();this.soupAdditions.reset();this.stirring.reset();this.soupTransfer.reset();}
+  reset(){this.deposited.clear();this.held.clear();this.tools.reset();this.vegetablePour.reset();this.pastaPour.reset();this.pastaDrain.reset();this.soupAdditions.reset();this.stirring.reset();this.soupTransfer.reset();this.broccoliFinish.reset();}
   /** Accepted pan transforms are also the transforms drawn in both the main view and the optical stream. */
   accept(id:string,pose:RigidPose) {
-    if(this.tools.accept(id,pose)||this.soupTransfer.accept(id,pose)||this.stirring.accept(id,pose)||this.pastaPour.accept(id,pose)||this.pastaDrain.accept(id,pose)||this.soupAdditions.accept(id,pose))return;
+    if(this.tools.accept(id,pose)||this.soupTransfer.accept(id,pose)||this.stirring.accept(id,pose)||this.pastaPour.accept(id,pose)||this.pastaDrain.accept(id,pose)||this.soupAdditions.accept(id,pose)||this.broccoliFinish.accept(id,pose))return;
     this.held.set(id,pose);
     const obj=this.cargo.get(id as CargoId);
     if(obj)this.applyPose(obj,pose);
@@ -356,6 +361,7 @@ export class MealProps {
     obj.updateMatrixWorld(true);
   }
   private seat(node:Object3D,id:CargoId,at:Station){
+    if(at==="combi"){combiSeat(node,this.stations.combi,id==="side-dressing");return;}
     const side=id==="soup-pan" ? -0.31 : id==="pasta-pan" ? 0.30 : id==="beans" ? 0.30 : id==="base" ? -0.30 : id==="side-lemons"?0.22:0;
     const cold=at==="cooler"||at==="freezer";
     if(at==="cooler"){
@@ -376,12 +382,16 @@ export class MealProps {
     }
     if(at==="pass"&&(id==="soup-pan"||id==="pasta-pan"||id==="side-pan")){
       const along=id==="soup-pan"?-0.452:id==="pasta-pan"?-0.168:0.257;
-      this.place(node,this.stations[at],along,-0.207);return;
+      this.place(node,this.stations[at],along,-0.207);
+      // Present the long broccoli insert with its raised lifting bail away from the ladle working edge.
+      if(id==="side-pan")node.rotateY(Math.PI);
+      return;
     }
     this.place(node,this.stations[at],at==="pantry"||at==="pass"||cold ? side : 0,
       at==="pantry"?-0.21:0);
   }
   update(batch:KitchenMealService) {
+    if(batch.menu==="soup-and-broccoli"&&batch.startAt!=="pass")setBroccoliIceFraction(this.cargo.get("broccoli-stock")!,batch.side.iceFraction);
     if(batch.startAt==="pass"){this.vegetablePour.stockEmpty();this.pastaPour.stockEmpty();this.pastaDrain.stockEmpty();this.soupAdditions.stockEmpty();}
     if(batch.completed.has("drain")){this.pastaPour.drain();this.pastaDrain.portion(1-batch.portionsServed("pasta")/25);}
     this.whole.visible=!batch.completed.has("knife");this.diced.visible=!this.whole.visible;
@@ -445,8 +455,22 @@ export class MealProps {
       const emptyCarrier=id==="produce"&&(this.vegetablePour.stationed||Boolean(lot.holder));
       const pastaTray=id==="dry-pasta"&&this.pastaPour.complete;
       const soupTray=(id==="base"||id==="beans")&&(this.soupAdditions.detached(id)||batch.startAt==="pass");
-      node.visible=emptyCarrier||pastaTray||soupTray||onPass||id==="pasta-pan"&&lot.at==="pasta"||id==="soup-pan"&&lot.at==="soup"||lot.kg>0 && lot.at!=="in-pot" && lot.at!=="served";
+      const rawSide=id==="broccoli-stock"&&batch.side.stage==="steaming"&&lot.at==="in-pot";
+      const usedCaddy=id==="side-dressing"&&this.broccoliFinish.complete;
+      const finishing=this.broccoliFinish.ownsCargo&&(id==="broccoli-stock"||id==="side-dressing");
+      node.visible=finishing||rawSide||usedCaddy||emptyCarrier||pastaTray||soupTray||onPass||id==="pasta-pan"&&lot.at==="pasta"||id==="soup-pan"&&lot.at==="soup"||lot.kg>0 && lot.at!=="in-pot" && lot.at!=="served";
       if(!node.visible)continue;
+      if(finishing)continue;
+      if(rawSide){
+        const pose=this.held.get(id);
+        if(pose){this.deposited.set(id,{at:"combi",pose});this.held.delete(id);}
+        if(!this.deposited.has(id))this.seat(node,id,"combi");
+        continue;
+      }
+      if(id==="side-pan"&&lot.at==="combi"&&this.broccoliFinish.complete&&!this.deposited.has(id)){
+        const pan=this.cargo.get("broccoli-stock")!;pan.updateWorldMatrix(true,false);
+        this.deposited.set(id,{at:"combi",pose:kitchenLocalPoseFromThreeMatrix(pan.matrixWorld)});
+      }
       if(id==="produce"&&batch.startAt==="pass"&&!lot.holder){this.applyPose(node,this.vegetablePour.parkedPose());continue;}
       if(pastaTray&&batch.startAt==="pass"&&!lot.holder){this.seat(node,id,"pasta");continue;}
       if(soupTray&&batch.startAt==="pass"&&!lot.holder){this.seat(node,id,"soup");continue;}
@@ -515,13 +539,13 @@ export class MealProps {
   physical(batch:KitchenMealService,proposals:readonly StaffMotionProposal[]=[]):PhysicalProp[] {
     return [...this.fixed.filter(p=>p.mesh.visible&&(p.mesh.parent!==this.family||this.family.visible)),
       ...this.tools.physical(proposals),...this.stirring.physical(proposals).filter(p=>p.id!=="stove-ladle-soup"||!this.soupTransfer.controlsOriginal),...this.soupTransfer.physical(proposals),
-      ...this.pastaPour.physical(proposals),...this.pastaDrain.physical(proposals),...this.soupAdditions.physical(proposals),
+      ...this.pastaPour.physical(proposals),...this.pastaDrain.physical(proposals),...this.soupAdditions.physical(proposals),...this.broccoliFinish.physical(proposals),
       ...Array.from(this.cargo,([id,mesh])=>({id,mesh,holder:batch.lots[id].holder,
         variant:id==="side-pan"?String(mesh.userData.portions):(id==="base"||id==="beans")&&this.soupAdditions.detached(id)?"without can":id==="dry-pasta"&&this.pastaPour.oilDetached?"without oil or carton":id==="dry-pasta"&&this.pastaPour.detached?"without carton":
-          id==="produce"&&this.diced.visible?"cut/"+this.vegetablePour.onTray:"raw"})).filter(p=>p.mesh.visible)];
+          id==="produce"&&this.diced.visible?"cut/"+this.vegetablePour.onTray:"raw"})).filter(p=>p.mesh.visible&&!(this.broccoliFinish.ownsCargo&&(p.id==="broccoli-stock"||p.id==="side-dressing")))];
   }
   loadFor(batch:KitchenMealService,owner:string) {
-    const accessory=this.pastaPour.loadFor(owner)??this.pastaDrain.loadFor(owner)??this.soupAdditions.loadFor(owner)??this.soupTransfer.loadFor(owner);if(accessory)return accessory;
+    const accessory=this.pastaPour.loadFor(owner)??this.pastaDrain.loadFor(owner)??this.soupAdditions.loadFor(owner)??this.soupTransfer.loadFor(owner)??this.broccoliFinish.loadFor(owner);if(accessory)return accessory;
     for(const [id,mesh] of this.cargo)if(batch.lots[id].holder===owner){
       // Nominal tare of the stainless hotel pan or small ingredient tray in kg.
       const tare=id.endsWith("pan")||id==="broccoli-stock"?0.82:0.28;

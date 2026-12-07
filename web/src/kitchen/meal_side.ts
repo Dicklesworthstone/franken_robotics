@@ -17,6 +17,8 @@ export const lemonBroccoliRecipe = {
   freezerSource: "https://ask.fsis.usda.gov/article/What-is-the-right-temperature-for-the-freezer",
   portions: 25, cupsPerPortion: 0.5, steamMinS: 300, steamMaxS: 480, hotHoldC: (135 - 32) * 5/9,
   panSizeM: [12 * 0.0254, 20 * 0.0254, 2 * 0.0254],
+  perforationM: 5/32 * 0.0254,
+  perforationSource: "https://www.vollrathfoodservice.com/products/smallwares/steam-table-pans-accessories/stainless-steel-steam-table-pans/super-pan-3-perforated-pans/90053",
   broccoliKg, juiceCups: 0.5, margarineCups: 0.5, juiceKg, margarineKg,
   // Approximate masses for two whole lemons and the two published liquid volumes.
   wholeLemons: 2, wholeLemonKg: 0.220, cookedBroccoliKg,
@@ -68,6 +70,16 @@ const steamConductance = broccoliKg * (
 
 type Stage = "freezer"|"loading"|"steaming"|"dressed"|"to-warmer"|"holding"|"to-pass"|"pass"|"served";
 export interface BroccoliDish { portions: number; cups: number; kg: number }
+export interface BroccoliFinishMass {
+  drainedKg:number;
+  juiceIntoPanKg:number;
+  margarineIntoPanKg:number;
+  juiceSpilledKg:number;
+  margarineSpilledKg:number;
+  juiceAirborneKg:number;
+  margarineAirborneKg:number;
+  complete:boolean;
+}
 
 /** One physical pan of frozen broccoli. Food enthalpy is relative to fully frozen florets at their melting point. */
 export class LemonBroccoliSide {
@@ -87,6 +99,7 @@ export class LemonBroccoliSide {
   rindKg = 0;
   panKg = 0;
   private openingPanKg = 0;
+  private observedFinish?: BroccoliFinishMass;
   private enthalpyJ = broccoliKg * coldCp * (freezerC - freezingC);
   private dressedC = 0;
   private readonly dressingCapacity = juiceKg * 3_900 + margarineKg * 2_000;
@@ -113,17 +126,40 @@ export class LemonBroccoliSide {
   /** Fraction of the batch's initially freezable water that remains ice. */
   get iceFraction() { return this.openingPanKg?0:Math.max(0, Math.min(1, 1 - this.enthalpyJ/(fusionJkg*broccoliKg))); }
   get condensateKg() { return this.steamHeatJ / latentSteamJkg; }
+  /** Measured steam condensation plus USDA's estimated vegetable drip loss. */
+  get drainableKg(){return broccoliKg-cookedBroccoliKg+this.condensateKg;}
+  get finishComplete(){return this.observedFinish?.complete===true;}
+  /** Cumulative geometric receipts can be replayed without adding a second serving or releasing more stock. */
+  receiveFinish(r:BroccoliFinishMass){
+    if(this.openingPanKg||this.completed.has("broccoli-finish")||!this.ready("broccoli-finish"))return false;
+    const values=["drainedKg","juiceIntoPanKg","margarineIntoPanKg","juiceSpilledKg","margarineSpilledKg"] as const;
+    const saved=this.observedFinish,eps=1e-8;
+    if(values.some(k=>!Number.isFinite(r[k])||r[k]<(saved?.[k]??0))||
+      [r.juiceAirborneKg,r.margarineAirborneKg].some(x=>!Number.isFinite(x)||x<0)||
+      r.drainedKg>this.drainableKg+eps||r.juiceIntoPanKg+r.juiceSpilledKg+r.juiceAirborneKg>juiceKg+eps||
+      r.margarineIntoPanKg+r.margarineSpilledKg+r.margarineAirborneKg>margarineKg+eps||saved?.complete&&!r.complete)return false;
+    if(saved&&(r.juiceIntoPanKg+r.juiceSpilledKg+r.juiceAirborneKg+eps<
+      saved.juiceIntoPanKg+saved.juiceSpilledKg+saved.juiceAirborneKg||
+      r.margarineIntoPanKg+r.margarineSpilledKg+r.margarineAirborneKg+eps<
+      saved.margarineIntoPanKg+saved.margarineSpilledKg+saved.margarineAirborneKg))return false;
+    if(r.complete&&(r.drainedKg<this.drainableKg-eps||r.juiceIntoPanKg<juiceKg-eps||r.margarineIntoPanKg<margarineKg-eps||
+      r.juiceSpilledKg+r.margarineSpilledKg+r.juiceAirborneKg+r.margarineAirborneKg>eps))return false;
+    this.observedFinish={...r};this.drainedKg=r.drainedKg;return true;
+  }
   get overcookSeconds() { return Math.max(0, this.steamSeconds - lemonBroccoliRecipe.steamMaxS); }
   get finished() { return this.stage === "served"; }
 
   /** Source mass plus condensing steam is accounted for in food, peel, pan drain and plated portions. */
   massBalance() {
     const sourcedKg = this.openingPanKg || broccoliKg + lemonBroccoliRecipe.wholeLemonKg + margarineKg + this.condensateKg;
-    const inProcessKg = this.openingPanKg || this.completed.has("broccoli-finish") ? 0 : broccoliKg + this.condensateKg +
-      this.cargoKg("side-lemons") + this.cargoKg("side-dressing");
+    const f=this.observedFinish;
+    const spilledKg=f?f.juiceSpilledKg+f.margarineSpilledKg:0;
+    const inProcessKg = this.openingPanKg || this.completed.has("broccoli-finish") ? 0 : broccoliKg + this.condensateKg-this.drainedKg +
+      this.cargoKg("side-lemons") + this.cargoKg("side-dressing") +
+      (f?f.juiceIntoPanKg+f.margarineIntoPanKg+f.juiceAirborneKg+f.margarineAirborneKg:0);
     const servedKg = this.dishes.reduce((total, d) => total + d.kg, 0);
     return { sourcedKg, inProcessKg, panKg:this.panKg, servedKg, rindKg:this.rindKg, drainedKg:this.drainedKg,
-      residualKg:sourcedKg-inProcessKg-this.panKg-servedKg-this.rindKg-this.drainedKg };
+      ...(spilledKg>0?{spilledKg}:{}),residualKg:sourcedKg-inProcessKg-this.panKg-servedKg-this.rindKg-this.drainedKg-spilledKg };
   }
 
   /** Cargo weight at this moment; juice is weighed only after pressing, and the discarded peel leaves at the sink. */
@@ -132,7 +168,12 @@ export class LemonBroccoliSide {
     switch (cargo) {
       case "broccoli-stock": return this.completed.has("broccoli-stock") ? 0 : broccoliKg;
       case "side-lemons": return this.completed.has("lemon-wash") ? 0 : lemonBroccoliRecipe.wholeLemonKg + margarineKg;
-      case "side-dressing": return this.completed.has("lemon-wash") && !this.completed.has("broccoli-finish") ? juiceKg + margarineKg : 0;
+      case "side-dressing": {
+        if(!this.completed.has("lemon-wash")||this.completed.has("broccoli-finish"))return 0;
+        const r=this.observedFinish;
+        return Math.max(0,juiceKg+margarineKg-(r?r.juiceIntoPanKg+r.margarineIntoPanKg+r.juiceSpilledKg+
+          r.margarineSpilledKg+r.juiceAirborneKg+r.margarineAirborneKg:0));
+      }
       case "side-pan": return this.panKg;
     }
   }
@@ -141,7 +182,8 @@ export class LemonBroccoliSide {
     const job = jobs.get(id)!;
     if (this.completed.has(id))return false;
     if (this.openingPanKg ? id!=="broccoli-serve" : !job.after.every(k => this.completed.has(k))) return false;
-    if (id === "broccoli-finish") return this.stage === "steaming" && this.steamSeconds >= lemonBroccoliRecipe.steamMinS && this.tenderSeconds >= textureDwellS;
+    if (id === "broccoli-finish") return this.stage === "steaming" && (Boolean(this.observedFinish)||
+      this.steamSeconds >= lemonBroccoliRecipe.steamMinS && this.tenderSeconds >= textureDwellS);
     if (id === "broccoli-pass") return this.picked.has(id) || (!this.hotHoldBreached && this.temperatureC >= lemonBroccoliRecipe.hotHoldC);
     if (id === "broccoli-serve") return this.stage === "pass" && (this.servedPortions===lemonBroccoliRecipe.portions ||
       !this.hotHoldBreached && this.temperatureC >= lemonBroccoliRecipe.hotHoldC);
@@ -176,9 +218,10 @@ export class LemonBroccoliSide {
     if (id === "broccoli-stock") this.stage = "steaming";
     if (id === "lemon-wash") this.rindKg = lemonBroccoliRecipe.wholeLemonKg - juiceKg;
     if (id === "broccoli-finish") {
+      if(this.observedFinish&&!this.finishComplete)return false;
       // USDA's 92 g per cooked ½ cup estimates the drip loss. Steam condensate drains with that liquid.
-      this.drainedKg = broccoliKg - lemonBroccoliRecipe.cookedBroccoliKg + this.condensateKg;
-      this.panKg = dressedPanKg;
+      this.drainedKg = this.observedFinish?.drainedKg??this.drainableKg;
+      this.panKg = this.observedFinish ? cookedBroccoliKg+this.observedFinish.juiceIntoPanKg+this.observedFinish.margarineIntoPanKg:dressedPanKg;
       const hotCapacity = lemonBroccoliRecipe.cookedBroccoliKg * warmCp;
       this.dressedC = (hotCapacity*this.temperatureC + this.dressingCapacity*dressingC)/this.dressedCapacity;
       this.stage = "dressed";
@@ -205,7 +248,7 @@ export class LemonBroccoliSide {
       remaining -= seconds;
       const before = this.temperatureC;
       if (this.stage === "loading" || this.stage === "steaming") {
-        const steam = this.stage === "steaming" && equipment.steamOn !== false;
+        const steam = this.stage === "steaming" && equipment.steamOn !== false && !this.observedFinish;
         const sourceC = steam ? this.lab.boilingC : ambientC;
         const conductance = steam ? steamConductance : 3.5;
         const capacity = broccoliKg * (this.enthalpyJ < 0 ? coldCp : warmCp);

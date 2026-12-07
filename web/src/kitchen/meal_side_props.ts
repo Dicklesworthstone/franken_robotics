@@ -22,7 +22,7 @@ function lathe(profile: readonly (readonly [number,number])[], segments = 32) {
 }
 
 /** A drawn steel pan with tapered sides, an interior and a returned flange around its rounded opening. */
-function pan(width: number, length: number, height: number) {
+function pan(width: number, length: number, height: number, pierced=false) {
   const verts: number[] = [], faces: number[] = [];
   const levels = [[0.026,0], [0.021,0.005], [0.006,height-0.006], [0,height-0.004],
     [0,height], [0.010,height], [0.025,0.007], [0.029,0.004]];
@@ -41,18 +41,64 @@ function pan(width: number, length: number, height: number) {
     const a=n*ringSize+i, b=n*ringSize+(i+1)%ringSize;
     faces.push(a,a+ringSize,b, b,a+ringSize,b+ringSize);
   }
-  const base=verts.length/3, last=(levels.length-1)*ringSize;
-  verts.push(0,0,0, 0,0.004,0);
-  for (let i=0;i<ringSize;i++) {
-    const next=(i+1)%ringSize;
-    faces.push(base,i,next, base+1,last+next,last+i);
-  }
+  const perforations:Vector3[]=[];
+  const last=(levels.length-1)*ringSize;
+  if(!pierced){
+    const base=verts.length/3;verts.push(0,0,0,0,0.004,0);
+    for(let i=0;i<ringSize;i++)faces.push(base,i,(i+1)%ringSize,base+1,last+(i+1)%ringSize,last+i);
+  }else perforatedBottom(verts,faces,perforations,width,length,last);
   const geo=new BufferGeometry();
   geo.setAttribute("position",new Float32BufferAttribute(verts,3)); geo.setIndex(faces); geo.computeVertexNormals();
+  geo.userData.perforations=perforations;
   return geo;
 }
 
-const fullPan = pan(lemonBroccoliRecipe.panSizeM[0],lemonBroccoliRecipe.panSizeM[1],lemonBroccoliRecipe.panSizeM[2]);
+/** A watertight 8 × 10 die pattern. Every hole and its sidewall are actual steel edges.
+ * Nominal pan dimensions come from the recipe; the 5/32-inch drill follows Vollrath 90053. */
+function perforatedBottom(verts:number[],faces:number[],holes:Vector3[],width:number,length:number,last:number){
+  const nx=8,nz=10,ax=width/2-0.056,az=length/2-0.056,r=lemonBroccoliRecipe.perforationM/2;
+  const grid=new Map<string,number>();
+  const vert=(x:number,z:number)=>{const i=verts.length/3;verts.push(x,0,z,x,0.004,z);return i;};
+  const at=(i:number,j:number)=>{
+    const key=i+"/"+j;let n=grid.get(key);
+    if(n===undefined){n=vert(ax*(i/nx-1),az*(j/nz-1));grid.set(key,n);}
+    return n;
+  };
+  // Grid points carry both faces; the upper member of each pair has the next sequential index.
+  const flat=(upper:number,a:number,b:number,c:number)=>{
+    const x=(k:number)=>verts[3*k]!,z=(k:number)=>verts[3*k+2]!;
+    const turn=(x(b)-x(a))*(z(c)-z(a))-(z(b)-z(a))*(x(c)-x(a));
+    if((turn<0)===Boolean(upper))faces.push(a,b,c);else faces.push(a,c,b);
+  };
+  const around=[[2,1],[2,2],[1,2],[0,2],[0,1],[0,0],[1,0],[2,0]];
+  for(let i=0;i<nx;i++)for(let j=0;j<nz;j++){
+    const x=ax*((2*i+1)/nx-1),z=az*((2*j+1)/nz-1);holes.push(new Vector3(x,0,z));
+    const outer=around.map(([u,v])=>at(2*i+u!,2*j+v!));
+    const inner=around.map((_,n)=>vert(x+r*Math.cos(n*Math.PI/4),z+r*Math.sin(n*Math.PI/4)));
+    for(let n=0;n<8;n++){
+      const k=(n+1)%8,a=inner[n]!,b=inner[k]!;
+      for(const t of [0,1]){
+        flat(t,outer[n]!+t,outer[k]!+t,b+t);flat(t,outer[n]!+t,b+t,a+t);
+      }
+      faces.push(a,a+1,b+1,a,b+1,b);
+    }
+  }
+  const outerCorners=[[2*nx,2*nz],[0,2*nz],[0,0],[2*nx,0]];
+  for(const t of [0,1])for(let side=0;side<4;side++){
+    const corner=outerCorners[side]!,next=outerCorners[(side+1)%4]!,gridCorner=at(corner[0]!,corner[1]!)+t;
+    const first=side*6+t*last,edge=first+5,other=((side+1)%4)*6+t*last;
+    for(let j=0;j<5;j++)flat(t,first+j,first+j+1,gridCorner);
+    const count=Math.max(Math.abs(next[0]!-corner[0]!),Math.abs(next[1]!-corner[1]!));
+    let prior=gridCorner;
+    for(let j=1;j<=count;j++){
+      const inner=at(Math.round(corner[0]!+(next[0]!-corner[0]!)*j/count),Math.round(corner[1]!+(next[1]!-corner[1]!)*j/count))+t;
+      flat(t,edge,prior,inner);prior=inner;
+    }
+    flat(t,edge,prior,other);
+  }
+}
+
+const fullPan = pan(lemonBroccoliRecipe.panSizeM[0],lemonBroccoliRecipe.panSizeM[1],lemonBroccoliRecipe.panSizeM[2],true);
 const caddy = pan(0.19,0.25,0.030);
 const servingBowl = lathe([[0,0],[0.043,0],[0.049,0.004],[0.066,0.012],[0.085,0.027],
   [0.101,0.049],[0.103,0.055],[0.101,0.058],[0.097,0.057],[0.081,0.033],[0.06,0.018],[0.041,0.008],[0,0.008]]);
@@ -126,7 +172,7 @@ function openPanContacts(geo:BufferGeometry):SolidShape[] {
 
 function vessel(full: boolean, frosted: boolean) {
   const out=new Group(), width=full?lemonBroccoliRecipe.panSizeM[0]:0.19;
-  const shell=mesh(out,full?fullPan:caddy,frosted?coldSteel:steel);
+  const shell=mesh(out,full?fullPan:caddy,frosted?coldSteel.clone():steel);
   shell.name=full?"hotel-pan":"ingredient-caddy";
   mesh(out,full?panHandle:caddyHandle,steel).name="handling-bar";
   out.userData.contactShapes=full&&!frosted ? [...openPanContacts(fullPan),...barContacts(panBar,6)] :
@@ -143,7 +189,8 @@ function floretBed(bowl: boolean, frozen: boolean,spoon=0) {
   const out=new Group(), stem:Instances={transforms:[],colors:[]}, lowerCrowns:Instances={transforms:[],colors:[]};
   const serving:Floret[]=[],point=new Vector3();
   const crown:Instances={transforms:[],colors:[]}, buds:Instances={transforms:[],colors:[]};
-  let seed=frozen?8743:4519;
+  // Raw and cooked views are the same load of 105 florets in the same individual poses.
+  let seed=4519;
   const random=()=>{ seed=(Math.imul(seed,1664525)+1013904223)>>>0; return seed/4294967296; };
   const quat=new Quaternion(), scale=new Vector3();
   function store(batch:Instances, at:Vector3, size:Vector3, color:Color, q=new Quaternion()) {
@@ -270,6 +317,26 @@ export function broccoliCargoMesh(id: BroccoliCargo): Group {
     }
   }
   return out;
+}
+
+/** Thaw the original 105 instanced florets in their accepted poses as the measured ice melts. */
+export function setBroccoliIceFraction(pan:Object3D,ice:number){
+  const step=Math.max(0,Math.min(24,Math.round(24*ice)));
+  if(pan.userData.iceStep===step)return;
+  pan.userData.iceStep=step;
+  const warm=1-step/24;
+  const shell=pan.getObjectByName("hotel-pan");
+  if(shell instanceof Mesh)shell.material.color.lerpColors(coldSteel.color,steel.color,warm);
+  for(const [name,frozen,cooked] of [["stems",0xa7c995,0x8ebe64],["lower-crowns",0x74a773,0x42753b],
+    ["crowns",0x74a773,0x42753b],["buds",0x9cbd97,0x5f8c48]] as const){
+    const part=pan.getObjectByName(name);
+    if(!(part instanceof InstancedMesh)||!part.instanceColor)continue;
+    const colors=part.instanceColor.array,cold=(part.userData.frostedColors??=new Float32Array(colors)) as Float32Array;
+    const a=new Color(frozen),b=new Color(cooked);
+    const ratio=[b.r/a.r,b.g/a.g,b.b/a.b];
+    for(let i=0;i<colors.length;i++)colors[i]=cold[i]!*(1+warm*(ratio[i%3]!-1));
+    part.instanceColor.needsUpdate=true;
+  }
 }
 
 function addFood(out:Group,bowl:boolean,frozen:boolean) {

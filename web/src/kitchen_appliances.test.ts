@@ -147,14 +147,36 @@ test("cold steel, a door held off its gasket and a real broccoli load all affect
 test("a corrupt accepted hinge leaves every food and equipment energy balance untouched", () => {
   const doors = { ...closed }, plant = new KitchenAppliances(lab, () => doors);
   const frozen = new LemonBroccoliSide(lab), soup = new Stockpot(lab, 2), pasta = new Stockpot(lab, 2);
-  const initial = plant.snapshot(soup, pasta), foodJ = frozen.equipmentHeatJ;
+  const kettles = { soupKettle: soup, pastaKettle: pasta };
+  const initial = plant.snapshot(kettles), foodJ = frozen.equipmentHeatJ;
   const warming = { kg: 0.88, inCooler: false, washing: true };
   for (const value of [NaN, -0.01, Infinity]) {
     doors.holding = value;
     expect(() => plant.advance(1, frozen, 0, warming)).toThrow("Invalid appliance door travel");
-    expect(plant.snapshot(soup, pasta)).toEqual(initial);
+    expect(plant.snapshot(kettles)).toEqual(initial);
     expect(frozen.equipmentHeatJ).toBe(foodJ);
   }
+});
+
+test("a range keeps its fuel reading when the meal moves into different cookware on the pass", async () => {
+  const manifest = await Bun.file(new URL("../static/kitchen/assets/commissary_catering_3200.scene3d.v1.json", import.meta.url)).json();
+  const batch = new KitchenMealService(mealStations(manifest.fixtures), lab, "human", "minestrone", "pass");
+  const plant = new KitchenAppliances(lab, () => closed);
+  expect(batch.soup).toBe(batch.soupHotel);
+  expect(batch.pasta).toBe(batch.pastaHotel);
+  batch.soupKettle.add(0, 1, 22);
+  batch.pastaKettle.add(0, 1, 22);
+  batch.soupKettle.advance(24, "boil");
+  batch.pastaKettle.advance(8, "boil");
+  batch.soupKettle.advance(1, "off");
+  batch.pastaKettle.advance(1, "off");
+  const rings = plant.snapshot(batch).range;
+  expect(rings["range-6b-1"].gasJ).toBe(batch.soupKettle.burner().gasJ);
+  expect(rings["range-6b-2"].gasJ).toBe(batch.pastaKettle.burner().gasJ);
+  expect(rings["range-6b-1"].gasJ).toBeGreaterThan(rings["range-6b-2"].gasJ);
+  expect(rings["range-6b-2"].gasJ).toBeGreaterThan(0);
+  expect(rings["range-6b-1"].gasW + rings["range-6b-2"].gasW).toBe(0);
+  expect(batch.soup.burner().gasJ + batch.pasta.burner().gasJ).toBe(0);
 });
 
 test("the gas meter follows the measured valve curve and unloading a pan stops metering", () => {

@@ -2072,7 +2072,7 @@ export class MealWorkcell {
   }
   equipmentState() {
     const batch = this.batch;
-    return batch?.appliances?.snapshot(batch.soup, batch.pasta) ?? null;
+    return batch?.appliances?.snapshot(batch) ?? null;
   }
   snapshot() {
     if (!this.batch) return null;

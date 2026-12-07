@@ -292,7 +292,7 @@ export class KitchenAppliances {
       );
     }
   }
-  snapshot(soup: Stockpot, pasta: Stockpot) {
+  snapshot({ soupKettle, pastaKettle }: { soupKettle: Stockpot; pastaKettle: Stockpot }) {
     return {
       source: "FrankenSim fs-airflow",
       produceC: this.produceKg > 0 ? this.produceC : null,
@@ -300,7 +300,7 @@ export class KitchenAppliances {
       freezer: this.freezer.snapshot(),
       combi: this.combi.snapshot(),
       holding: this.holding.snapshot(),
-      range: { "range-6b-1": soup.burner(), "range-6b-2": pasta.burner() },
+      range: { "range-6b-1": soupKettle.burner(), "range-6b-2": pastaKettle.burner() },
     };
   }
 }

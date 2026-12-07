@@ -1,13 +1,47 @@
 import { expect, test } from "bun:test";
 import { Box3, Group, Matrix4, Mesh, Quaternion, Vector3 } from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { KitchenCadFleet } from "./kitchen/body_mesh";
+import { CommissaryFleetController } from "./kitchen/lie_fleet";
+import { ServiceContacts, type MovingFixtures } from "./kitchen/meal_contacts";
 
 const glb = Bun.file(new URL("../static/kitchen/assets/commissary_catering_3200.glb", import.meta.url));
 const room = (await new GLTFLoader().parseAsync(await glb.arrayBuffer(), "")).scene;
 room.updateMatrixWorld(true);
-const { followPhysicalJoint, fitContactHardware } = await import(
+const { followPhysicalJoint, fitContactHardware, installEquipmentContacts, equipmentHardware } = await import(
   new URL("../static/kitchen/equipment.mjs", import.meta.url).href
 );
+
+test("the mechanics replay stops the elevated warmer door on the adjacent cabinet's fitted pull", async () => {
+  const model = room.clone(true);
+  const assets = new URL("../static/kitchen/", import.meta.url);
+  const manifest = await Bun.file(new URL("assets/commissary_catering_3200.scene3d.v1.json", assets)).json();
+  const data = await Bun.file(new URL("fixtures/equipment_contacts.glb", assets)).arrayBuffer();
+  const pack = (await new GLTFLoader().parseAsync(data, "")).scene;
+  const missing = pack.clone(true);
+  missing.children[0]!.removeFromParent();
+  const first = [...equipmentHardware(model, manifest).values()][0] as Mesh;
+  const original = first.geometry;
+  expect(() => installEquipmentContacts(model, manifest, missing)).toThrow("Incomplete");
+  expect(first.geometry).toBe(original);
+  const targets = installEquipmentContacts(model, manifest, pack) as Map<string, Mesh>;
+  expect(targets.size).toBe(12);
+  const neighbor = targets.get("holding-cab-2__cabinet_door");
+  expect(neighbor).toBeDefined();
+  const { createKitchenMovers } = await import(new URL("kitchen_scene.mjs", assets).href);
+  const movers = createKitchenMovers(model, manifest) as MovingFixtures;
+  model.updateMatrixWorld(true);
+  const contacts = new ServiceContacts(model, movers, undefined, manifest.fixtures);
+  const fleet = new CommissaryFleetController();
+  fleet.startServiceShift("human");
+  const frame = fleet.snapshot(), cad = new KitchenCadFleet();
+  const door = movers.doors.find(h => h.hazard === "warmer_door")!;
+  for (let i = 0; i < 60; i++) contacts.resolve(cad, frame, frame, [], () => {}, [], new Map(), 1 / 30, ["warmer_door"]);
+  expect(door.angle).toBeGreaterThan(2.75);
+  expect(door.angle).toBeLessThan(2.90);
+  expect(contacts.last?.agents.get(door.door.name)?.contacts.some(c =>
+    c.b.fixture === "fx_holding_cab_2" && c.b.node === neighbor!.name)).toBe(true);
+});
 
 test("a fitted fixture drawing transports every point about the accepted GLB hinge, including cam lift", () => {
   const reference = room.getObjectByName("fx_walkin_cooler_14x16_cam_door")!;

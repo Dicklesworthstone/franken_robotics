@@ -112,6 +112,49 @@ function doorPull(joint, spec, family) {
   return facets;
 }
 
+/** Named GLB hardware shared by the drawing and the mechanics-only kitchen, in each part's own frame. */
+export function equipmentHardware(model, manifest) {
+  const parts = new Map();
+  function add(key, mesh) {
+    if (!mesh?.isMesh || parts.has(key)) throw new Error('Missing or duplicate hardware on ' + key);
+    parts.set(key, mesh);
+  }
+  for (const spec of manifest.fixtures) {
+    const family = families.get(spec.archetype_id);
+    if (!family) continue;
+    const fixture = model.getObjectByName(spec.gltf_node);
+    if (!fixture) throw new Error('Missing fixture for ' + spec.fixture_id);
+    for (const joint of spec.joints.filter(j => j.joint_id.includes('door'))) {
+      const leaf = fixture.getObjectByName(joint.node_name);
+      const handles = [];
+      leaf?.traverse(n => { if (n.isMesh && n.material?.name === 'polymer_handle_dark') handles.push(n); });
+      if (handles.length !== 1) throw new Error('Expected one physical pull on ' + joint.node_name);
+      add(spec.fixture_id + '__' + joint.joint_id, handles[0]);
+    }
+    if (family === 'range') add(spec.fixture_id + '__knobs', fixture.getObjectByName(spec.gltf_node + '_burner_knobs'));
+  }
+  return parts;
+}
+
+/** Attach the donor's fitted contact triangles before the headless world registers its fixtures. */
+export function installEquipmentContacts(model, manifest, pack) {
+  const targets = equipmentHardware(model, manifest), fitted = new Map();
+  const identity = new THREE.Matrix4();
+  for (const node of pack.children) {
+    const positions = node.geometry?.getAttribute('position');
+    if (!targets.has(node.name) || fitted.has(node.name) || !node.isMesh || node.geometry.index ||
+        positions?.itemSize !== 3 || !(positions.count > 0) || positions.count % 3 !== 0 ||
+        !node.matrix.equals(identity)) throw new Error('Invalid fitted contact mesh: ' + node.name);
+    fitted.set(node.name, node.geometry);
+  }
+  if (fitted.size !== targets.size || targets.size === 0) throw new Error('Incomplete fitted kitchen hardware');
+  for (const [name, target] of targets) {
+    target.geometry = fitted.get(name);
+    target.layers.set(CONTACT_LAYER);
+  }
+  return targets;
+}
+
 /** Make the detailed skin follow each accepted rigid pose, including a partial sweep stopped by contact.
  * The two upstream representations describe different hinge origins. Transporting the closed
  * reference matrix uses the same axis as the robot's contact model for every point on the leaf. */

@@ -50,6 +50,9 @@ const loader = new GLTFLoader(), modelBytes = await read("assets/commissary_cate
 const model = (await loader.parseAsync(modelBytes, "")).scene;
 const manifest = await read("assets/commissary_catering_3200.scene3d.v1.json").json();
 const metadata = await read("assets/commissary_catering_3200.site_metadata.json").json();
+const { installEquipmentContacts } = await import(new URL("../static/kitchen/equipment.mjs", import.meta.url).href);
+const hardware = await loader.parseAsync(await read("fixtures/equipment_contacts.glb").arrayBuffer(), "");
+installEquipmentContacts(model, manifest, hardware.scene);
 assert(await initKitchenWasm(), "The mechanics replay needs the production Rust kernel");
 thermal.initSync({ module: await read("thermal/fs_kitchen_engine_bg.wasm").arrayBuffer() });
 const lab = measureKitchenLab(thermal), stations = mealStations(manifest.fixtures);

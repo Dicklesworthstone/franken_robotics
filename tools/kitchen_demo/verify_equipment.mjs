@@ -1,14 +1,16 @@
-// bun tools/kitchen_demo/verify_equipment.mjs [--renderer webgl2|webgpu] [--out directory]
+// bun tools/kitchen_demo/verify_equipment.mjs [--renderer webgl2|webgpu] [--out directory] [--bake-contacts]
 import assert from 'node:assert/strict';
-import {mkdir} from 'node:fs/promises';
+import {mkdir, writeFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 import {resolve, sep} from 'node:path';
 import {parseArgs} from 'node:util';
 
-const {values} = parseArgs({options: {renderer: {type: 'string', default: 'webgl2'}, out: {type: 'string'}}});
+const {values} = parseArgs({options: {renderer: {type: 'string', default: 'webgl2'}, out: {type: 'string'}, 'bake-contacts': {type: 'boolean'}}});
 assert(['webgl2', 'webgpu'].includes(values.renderer), 'Choose webgl2 or webgpu');
 const web = resolve(import.meta.dir, '../../web'), root = resolve(web, 'static');
-const {chromium} = createRequire(new URL('../../web/package.json', import.meta.url))('playwright-core');
+const require = createRequire(new URL('../../web/package.json', import.meta.url));
+const {chromium} = require('playwright-core');
+const contactPack = '/kitchen/fixtures/equipment_contacts.glb';
 const bundle = await Bun.build({
   entrypoints: ['meal_contacts', 'body_mesh', 'lie_fleet', 'meal_thermal', 'fixture_materials'].map(
     name => resolve(web, 'src/kitchen', name + '.ts')),
@@ -27,6 +29,7 @@ const html = `<link rel="icon" href="data:,"><style>*{margin:0}#view{width:100vw
 const server = Bun.serve({hostname: '127.0.0.1', port: 0, async fetch(req) {
   const p = new URL(req.url).pathname;
   if (p === '/') return new Response(html, {headers: {'content-type': 'text/html'}});
+  if (p === '/GLTFExporter.js') return new Response(Bun.file(require.resolve('three/examples/jsm/exporters/GLTFExporter.js')), {headers: {'content-type': 'text/javascript'}});
   if (modules.has(p)) return new Response(modules.get(p), {headers: {'content-type': 'text/javascript'}});
   const path = resolve(root, '.' + p), file = Bun.file(path);
   if (!path.startsWith(root + sep) || !await file.exists()) return new Response(null, {status: 404});
@@ -38,14 +41,14 @@ try {
   if (values.out) await mkdir(values.out, {recursive: true});
   browser = await chromium.launch({
     channel: 'chrome', headless: true,
-    args: ['--enable-gpu', '--enable-unsafe-webgpu', '--ignore-gpu-blocklist'],
+    args: values['bake-contacts'] ? ['--disable-gpu'] : ['--enable-gpu', '--enable-unsafe-webgpu', '--ignore-gpu-blocklist'],
   });
   const page = await browser.newPage({viewport: {width: 1000, height: 680}});
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
   await page.goto(server.url.href);
-  const result = await page.evaluate(async route => {
+  const result = await page.evaluate(async ({route, bake, packUrl}) => {
     const T = await import('three');
     const {loadKitchen} = await import('/kitchen/kitchen_scene.mjs');
     const {createKitchenRenderer} = await import('/kitchen/f3d_renderer.mjs');
@@ -57,6 +60,36 @@ try {
     const k = await loadKitchen();
     const e = k.equipment, fixtures = [];
     const check = (ok, message) => { if (!ok) throw new Error(message); };
+    const {equipmentHardware, installEquipmentContacts} = await import('/kitchen/equipment.mjs');
+    const source = equipmentHardware(k.model, k.manifest);
+    const facets = [...source.values()].reduce((n, mesh) => n + mesh.geometry.getAttribute('position').count / 3, 0);
+    check(source.size === 12 && facets === [...e.fixtures.values()].reduce((n, f) => n + f.contactTriangles, 0),
+      'The replay must receive every fitted door pull and burner control');
+    if (bake) {
+      const {GLTFExporter} = await import('/GLTFExporter.js');
+      const material = new T.MeshStandardMaterial();
+      const meshes = [...source].map(([name, mesh]) => {
+        const part = new T.Mesh(mesh.geometry, material);
+        part.name = name;
+        return part;
+      });
+      const bytes = await new GLTFExporter().parseAsync(meshes, {binary: true});
+      const pack = new FileReader();
+      const data = new Promise((resolve, reject) => {
+        pack.onload = () => resolve(pack.result.split(',')[1]);
+        pack.onerror = () => reject(pack.error);
+      });
+      pack.readAsDataURL(new Blob([bytes]));
+      return {data: await data, facets, parts: meshes.length};
+    }
+    const {GLTFLoader} = await import('three/addons/loaders/GLTFLoader.js');
+    const packet = (await new GLTFLoader().loadAsync(packUrl)).scene;
+    const replay = installEquipmentContacts(k.model.clone(true), k.manifest, packet);
+    for (const [name, mesh] of source) {
+      const actual = replay.get(name).geometry.getAttribute('position').array;
+      const expected = mesh.geometry.getAttribute('position').array;
+      check(actual.length === expected.length && expected.every((v, i) => v === actual[i]), 'Stale contact geometry on ' + name);
+    }
     const contacts = new ServiceContacts(k.model, k, k.scene.getObjectByName('commissary_rich_props'), k.manifest.fixtures);
     e.prepareContacts();
     for (const [id, item] of e.fixtures) {
@@ -221,21 +254,26 @@ try {
     };
     return {route: view.route, fixtures, clearPortalRays, closedFasciaRays, travel, blocked, released: gate.angle, leafError, closerError,
       gasW: measured.gasW, panW: measured.panW, litPorts: ports.count, eyePixels: drawn};
-  }, values.renderer);
-  assert.equal(result.fixtures.length, 10);
-  if (values.out) {
-    const views = [
-      ['range', [13.23, 1.50, -8.00], [14.50, 0.84, -8.36]],
-      ['combi', [13.37, 1.44, -9.63], [14.54, 1.00, -10.43]],
-      ['walkin', [7.65, 1.72, -1.85], [4.85, 1.10, -2.71]],
-    ];
-    for (const [name, eye, target] of views) {
-      await page.evaluate(([eye, target]) => globalThis.aimEquipment(eye, target), [eye, target]);
-      await page.screenshot({path: resolve(values.out, name + '.png')});
-    }
-  }
+  }, {route: values.renderer, bake: values['bake-contacts'], packUrl: contactPack});
   assert.deepEqual(errors, []);
-  console.log(JSON.stringify(result));
+  if (values['bake-contacts']) {
+    await writeFile(resolve(root, '.' + contactPack), Buffer.from(result.data, 'base64'));
+    console.log(JSON.stringify({parts: result.parts, facets: result.facets, file: contactPack}));
+  } else {
+    assert.equal(result.fixtures.length, 10);
+    if (values.out) {
+      const views = [
+        ['range', [13.23, 1.50, -8.00], [14.50, 0.84, -8.36]],
+        ['combi', [13.37, 1.44, -9.63], [14.54, 1.00, -10.43]],
+        ['walkin', [7.65, 1.72, -1.85], [4.85, 1.10, -2.71]],
+      ];
+      for (const [name, eye, target] of views) {
+        await page.evaluate(([eye, target]) => globalThis.aimEquipment(eye, target), [eye, target]);
+        await page.screenshot({path: resolve(values.out, name + '.png')});
+      }
+    }
+    console.log(JSON.stringify(result));
+  }
 } finally {
   await browser?.close();
   server.stop(true);

@@ -4,11 +4,12 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { QUAD_ARM } from "./figures/quad-arm";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
 import { CommissaryFleetController } from "./kitchen/lie_fleet";
-import { visibleSolids } from "./kitchen/meal_contacts";
+import { SERVICE_GRASP, visibleSolids } from "./kitchen/meal_contacts";
 import { GraspContacts, type GraspPairAudit, PAD_GIVE_M } from "./kitchen/meal_grasp_contacts";
 import { MealProps } from "./kitchen/meal_props";
 import { mealStations } from "./kitchen/meal_service";
 import { HANDLE_TOLERANCE_M } from "./kitchen/work_grip";
+import { handModel } from "./kitchen/staff_hand_contacts";
 import {
   type AgentProposal,
   type AgentResolution,
@@ -19,6 +20,7 @@ import {
   poseFromThreeMatrix,
   type RigidPose,
   SpatialContactWorld,
+  type Vec3,
   vesselAgentDef,
 } from "./kitchen/spatial_contacts";
 
@@ -36,6 +38,72 @@ tray.rotation.set(0, 0, 0);
 tray.updateMatrixWorld(true);
 const anchor = tray.getObjectByName("meal_grip")!.getWorldPosition(new Vector3());
 const STEP_S = 1 / 30;
+
+test("only the working index can depress either exposed knob; shaft, brush stand, idle hand and a near miss cannot operate it", () => {
+  const worker = "cook", fleet = { visuals: new Map(), saveWorkGrip: () => undefined };
+  const rest: RigidPose = { p: [0, 0, 0], q: [0, 0, 0, 1] };
+  for (const prop of ["board-brush", "pasta-filler"]) {
+    const mesh = props.root.getObjectByName(prop)!.clone(true);
+    mesh.position.set(0, 0, 0); mesh.quaternion.identity(); mesh.updateMatrixWorld(true);
+    const knob = mesh.getObjectByName("control_touch")!.parent!;
+    const toward = (link: string, which: "knob" | "steel", miss = false) => {
+      const world = new SpatialContactWorld({skin_m:.0015,slideIterations:0}), grasp = new GraspContacts(world, SERVICE_GRASP);
+      world.registerAgent(vesselAgentDef(prop, [0, 0, 0], visibleSolids(mesh)));
+      world.detachVessel(prop, rest);
+      const handles = grasp.measure(prop, mesh);
+      const finger = handModel("p50").bones.find(bone => bone.name === link)!;
+      world.registerAgent({id: worker, kind: "human", links: [{id: link, shapes: [{kind: "hull", points: finger.vertices}]}]});
+      const centre = new Vector3();
+      for (const v of finger.vertices) centre.add(new Vector3(...v));
+      centre.divideScalar(finger.vertices.length);
+      const part = which === "knob" ? knob : mesh.children[0]!;
+      const at = part.getWorldPosition(new Vector3());
+      const end: Vec3 = [at.x - centre.x, -at.z - centre.y, at.y - centre.z];
+      const start: RigidPose = {p: [end[0] - .16, end[1], end[2]], q: rest.q};
+      const to: RigidPose = {p: [end[0] - (miss ? .08 : 0), end[1], end[2]], q: rest.q};
+      world.setAgentPose(worker, rest, {[link]: start});
+      grasp.update(new Map([[worker,prop]]), new Map([[prop,null]]), fleet);
+      grasp.observe();
+      expect(grasp.staffControlContact(worker, prop)).toBeUndefined();
+      let from = start, result: AgentResolution, travel: number;
+      // Advance at fingertip speed. A large swept proposal can hit the knob while its accepted skin is still clear.
+      do {
+        const next: RigidPose = {p:[Math.min(to.p[0],from.p[0]+.002),end[1],end[2]],q:rest.q};
+        result = world.resolve([{id:worker,root:{from:rest,to:rest},links:{[link]:{from,to:next}}}]).agents.get(worker)!;
+        travel = result.links[link]!.p[0] - from.p[0];
+        from = result.links[link]!;
+      } while (travel > 1e-8 && from.p[0] < to.p[0] - 1e-9);
+      grasp.observe();
+      return {result, handles, touch:grasp.staffControlContact(worker, prop)};
+    };
+    const press = toward("index_03_R", "knob");
+    expect(press.handles).toHaveLength(1);
+    expect(press.touch?.a.link).toBe("index_03_R");
+    expect(press.handles).toContain(press.touch!.b.shape!);
+    expect(press.touch!.gap_m).toBeGreaterThanOrEqual(-PAD_GIVE_M-1e-6);
+    expect(press.touch!.gap_m).toBeLessThan(-0.001);
+    expect(press.result.contacts[0]!.gap_m).toBeCloseTo(-PAD_GIVE_M, 6);
+    expect(press.result.fraction).toBeLessThan(1);
+    const knuckle = toward("index_01_R","knob");
+    expect(knuckle.touch).toBeUndefined();
+    expect(knuckle.result.contacts.some(c => c.compliant)).toBe(true);
+    const idle = toward("index_03_L", "knob"), palm = toward("hand_R", "knob");
+    for (const blocked of [idle,palm,toward("index_03_R","steel")]) {
+      expect(blocked.touch).toBeUndefined();
+      expect(blocked.result.fraction).toBeLessThan(1);
+      expect(blocked.result.contacts.every(c => !c.compliant && c.gap_m >= 0)).toBe(true);
+    }
+    const miss = toward("index_03_R", "knob", true);
+    expect(miss.touch).toBeUndefined();
+    expect(miss.result.fraction).toBe(1);
+    mesh.getObjectByName("control_touch")!.name="unmeasured";
+    const missing = toward("index_03_R","knob");
+    expect(missing.handles).toHaveLength(0);
+    expect(missing.touch).toBeUndefined();
+    expect(missing.result.fraction).toBeLessThan(1);
+    expect(missing.result.contacts.every(c => !c.compliant && c.gap_m >= 0)).toBe(true);
+  }
+});
 
 test("only the five tactile fingertips and palm lining can deform on the active Optimus hand", () => {
   const controller = new CommissaryFleetController(), id = controller.robots[0]!.id;

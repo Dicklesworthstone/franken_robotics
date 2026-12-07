@@ -7,7 +7,7 @@ import { hotelPanSteelSolids } from "./meal_hot_carry";
 import type { FoodCutContact, PhysicalProp } from "./meal_props";
 import { ColdStockDoor } from "./cold_stock";
 import { fitBroccoliCombi } from "./meal_combi";
-import { GraspContacts, type GraspOptions } from "./meal_grasp_contacts";
+import { GraspContacts, isFixedStaffControl, type GraspOptions } from "./meal_grasp_contacts";
 import {
   type AgentProposal,
   bodyLinkShapes,
@@ -71,7 +71,8 @@ function upright(pos: Vector3, rotation: Quaternion) {
 
 /** Archetypes whose grasps are held by bounded pad-on-handle contact; the rest keep the audited exemption. */
 export const SERVICE_GRASP: GraspOptions = {
-  enforce: (kind, _worker, prop) => kind === "quad-arm" || kind === "optimus" && prop === "produce",
+  enforce: (kind, _worker, prop) => kind === "quad-arm" || kind === "optimus" && prop === "produce" ||
+    kind === "staff" && isFixedStaffControl(prop),
 };
 
 /** Feed accepted crew and proposed vehicle motion into a single continuous 3D contact step. */

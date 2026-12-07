@@ -30,6 +30,10 @@ function part(parent: Object3D, geometry: Mesh["geometry"], mat: MeshStandardMat
 function box(parent:Object3D, size:[number,number,number], mat:MeshStandardMaterial, x:number,y:number,z:number) {
   return part(parent,new BoxGeometry(...size),mat,x,y,z);
 }
+/** Only the exposed knob may meet the finger. Its centre can also lie inside the metal valve lever. */
+function controlTouch(knob:Object3D,radiusM:number) {
+  const anchor=new Object3D();anchor.name="control_touch";anchor.position.x=-0.65*radiusM;knob.add(anchor);
+}
 function tray(drain=false) {
   const group=new Group();
   box(group,[0.30,0.012,0.22],bowlSteel,0,0.006,0);
@@ -250,12 +254,14 @@ export class MealProps {
     }
     for(const [name,food] of this.ladleFood){food.name="spoonful-"+name;food.userData.liquid=true;}
     const filler=new Group(),steel=bowlSteel;
+    filler.name="pasta-filler";
     // A wall-mounted commercial pot filler reaches over the front burner.
     part(filler,new CylinderGeometry(0.013,0.013,0.57,12),steel,0.45,0.28,0.04);
     box(filler,[0.49,0.025,0.025],steel,0.215,0.55,0.04);
     part(filler,new CylinderGeometry(0.015,0.015,0.10,12),steel,-0.02,0.50,0.04);
     box(filler,[0.26,0.018,0.025],steel,-0.135,0.50,0.04);
     this.fillerValve=part(filler,new SphereGeometry(0.022,10,8),material(0x336b8c),-0.26,0.50,0.04);
+    controlTouch(this.fillerValve,0.022);
     this.waterStream=part(filler,new CylinderGeometry(0.004,0.005,0.36,8),material(0x8ac6db),-0.02,0.26,0.04);
     this.waterStream.userData.liquid=true;this.waterStream.visible=false;
     this.place(filler,stations.pasta,0,0);this.root.add(filler);this.fixed.push({id:"pasta-filler",mesh:filler,holder:null});
@@ -264,6 +270,7 @@ export class MealProps {
     }
     this.fixed.push({id:"rinse-sprayer",mesh:this.rinse.equipment,holder:null});
     const boardBrush=new Group(),bristles=material(0xe5d7be);
+    boardBrush.name="board-brush";
     // A removable drip saucer stands on the steel to the right of the HDPE board and the catalog knife.
     // Two rails support the brush clear of the drippings and leave its knob exposed to the cook.
     box(boardBrush,[0.108,0.004,0.083],bowlSteel,0,0.002,0).name="brush drainer";
@@ -271,6 +278,7 @@ export class MealProps {
     box(boardBrush,[0.092,0.024,0.060],bristles,0,0.024,0);
     part(boardBrush,new CylinderGeometry(0.014,0.018,0.090,10),material(0x9ca584),0,0.075,0);
     this.boardHandle=part(boardBrush,new SphereGeometry(0.025,12,10),material(0x8a9a86),0,0.127,0);
+    controlTouch(this.boardHandle,0.025);
     this.place(boardBrush,stations.board,0.70,-0.18);
     boardBrush.position.y=stations.board.work[2]-0.019; // The catalog board is 19 mm thick on this tabletop.
     this.root.add(boardBrush);this.fixed.push({id:"board-brush",mesh:boardBrush,holder:null});
@@ -571,9 +579,10 @@ export class MealProps {
   }
   targetFor(batch:KitchenMealService,a:MealAssignment,out:Vector3,role?:MealRole,raisedBail=false) {
     const tool=this.tools.plan(batch,a)??this.soupPassPlan(batch,a);if(tool)return out.copy(tool.target);
-    if(a.id==="water")return this.fillerValve.getWorldPosition(out);
+    // The pinch marker sits behind the skin of the bent index. Approach the exposed face with the marker on the aisle side.
+    if(a.id==="water")return this.fillerValve.localToWorld(out.set(-0.059,-0.004,0));
     if(a.id==="wash")return this.rinse.lever.getWorldPosition(out);
-    if(a.id==="board-setup")return this.boardHandle.getWorldPosition(out);
+    if(a.id==="board-setup")return this.boardHandle.localToWorld(out.set(-0.053,0.016,0));
     const id=batch.cargo(a.id), obj=id && this.cargo.get(id);
     const dock=this.stations[a.station];
     if(id && obj){

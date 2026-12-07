@@ -12,8 +12,8 @@ import {
   type SpatialContactWorld,
 } from "./spatial_contacts";
 
-/** The steel solids under cargo bails, utensil sockets and the cook's two hotel-pan flanges. */
-export const GRIP_ANCHORS = ["meal_grip", "meal_grip_cook", "pinch_grip_R", "grip_R", ...hotPanFlangeNames] as const;
+/** The solids under cargo bails, utensil sockets, hotel-pan flanges and the exposed control knobs. */
+export const GRIP_ANCHORS = ["meal_grip", "meal_grip_cook", "pinch_grip_R", "grip_R", "control_touch", ...hotPanFlangeNames] as const;
 /** How far a soft hand surface (knit, rubber) may press into a handle, in metres. */
 export const PAD_GIVE_M = 0.002;
 /** The hand links a whole prop was exempted against before grasp contact: kept only where a grasp is not enforced. */
@@ -21,6 +21,15 @@ export const LEGACY_HAND = /finger|thumb|jaw|gripper|palm|hand|index|middle|ring
 /** An overlap shallower than this (1 µm) is a touch, not a crossing. */
 const OVERLAP_M = 1e-6;
 const staffHandLinks = handModel("p50").bones.map((b) => b.name);
+const workingIndex = ["index_02_R", "index_03_R"] as const;
+const controlIndex = ["index_01_R", ...workingIndex];
+const controls = { water: "pasta-filler", "board-setup": "board-brush" } as const;
+export function fixedControlFor(job: string) {
+  return job === "water" || job === "board-setup" ? controls[job] : undefined;
+}
+export function isFixedStaffControl(prop: string) {
+  return prop === controls.water || prop === controls["board-setup"];
+}
 
 /** The parts of the CAD fleet a grasp needs: each robot's archetype, posed links and active hand. */
 export interface GraspFleet {
@@ -146,12 +155,15 @@ export class GraspContacts {
   }
 
   /** The hand a worker holds with now: its active side's fingers and palm pad (or its jaw pads, or both hands). */
-  hand(worker: string, fleet: GraspFleet): GraspHand {
+  hand(worker: string, fleet: GraspFleet, prop?: string): GraspHand {
     const vis = fleet.visuals.get(worker);
     if (!vis) {
+      const fixed = prop && isFixedStaffControl(prop);
       return {
         kind: "staff",
-        selectors: staffHandLinks.map((link) => ({ agent: worker, link })),
+        side: fixed ? "right" : undefined,
+        selectors: (fixed ? controlIndex : staffHandLinks)
+          .map((link) => ({ agent: worker, link })),
         legacy: staffHandLinks,
       };
     }
@@ -193,9 +205,9 @@ export class GraspContacts {
     this.pairs = [];
     for (const { worker, prop } of wanted.values()) {
       if (!this.world.hasAgent(prop)) continue;
-      const hand = this.hand(worker, fleet), handles = this.handleOf(prop);
-      const enforced = Boolean(this.options.enforce?.(hand.kind, worker, prop)) && handles.length > 0 &&
-        hand.selectors.length > 0;
+      const hand = this.hand(worker, fleet, prop), handles = this.handleOf(prop);
+      const requested = Boolean(this.options.enforce?.(hand.kind, worker, prop));
+      const enforced = requested && handles.length > 0 && hand.selectors.length > 0;
       const held = holders.get(prop) === worker;
       this.pairs.push({ worker, prop, hand, handles, enforced, held });
       if (enforced) {
@@ -210,7 +222,7 @@ export class GraspContacts {
           );
         }
         if (held) sweep.add(worker);
-      } else {
+      } else if (!(requested && hand.kind === "staff" && isFixedStaffControl(prop))) {
         for (const link of hand.legacy) {
           const key = ["exempt", worker, prop, link].join("|");
           keep.add(key);
@@ -229,6 +241,34 @@ export class GraspContacts {
       stop();
       this.sweeps.delete(worker);
     }
+  }
+
+  /** Signed distance and normal to the next physical face the working index can press. */
+  staffIndexGap(worker: string, prop: string, withinM: number): ContactPoint | undefined {
+    const handle = this.handleOf(prop);
+    if (!handle.length || !this.world.hasAgent(worker)) return;
+    const knob = { agent: prop, shape: handle };
+    let nearest: ContactPoint | undefined;
+    for (const link of workingIndex) {
+      for (const c of this.world.gapsBetween({ agent: worker, link }, knob, withinM)) {
+        if (!nearest || c.gap_m < nearest.gap_m) nearest = c;
+      }
+    }
+    return nearest;
+  }
+
+  /** Require actual index compression on the knob and reject any simultaneous forbidden or excessive contact. */
+  staffControlContact(worker: string, prop: string): ContactPoint | undefined {
+    if (!isFixedStaffControl(prop)) return;
+    let touch: ContactPoint | undefined;
+    for (const sample of this.last) {
+      if (sample.worker !== worker || sample.prop !== prop || !sample.enforced) continue;
+      if (sample.kind !== "pad-on-handle") return;
+      // The proximal skin can bear on the same knob. The working surface is the middle or distal phalanx.
+      if (!workingIndex.some(link => link === sample.contact.a.link)) continue;
+      if (!touch || sample.contact.gap_m < touch.gap_m) touch = sample.contact;
+    }
+    return touch;
   }
 
   /** Every overlap between each grasping worker and its prop at the accepted poses, classified. Call after the step. */

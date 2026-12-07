@@ -13,6 +13,7 @@ import { measureKitchenLab } from "./kitchen/meal_thermal";
 import { MealWorkcell } from "./kitchen/meal_workcell";
 import { ServingPan } from "./kitchen/serving_pan";
 import { ServiceContacts } from "./kitchen/meal_contacts";
+import { fixedControlFor, PAD_GIVE_M } from "./kitchen/meal_grasp_contacts";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import { addPack } from "./figures/three-kit";
 import type { MovingFixtures } from "./kitchen/meal_contacts";
@@ -79,11 +80,8 @@ const cell = new MealWorkcell(
   lab,
   props,
 );
-cell.start(
-  values.mode,
-  values.menu,
-  new KitchenMealService(stations, lab, values.mode, values.menu, values.opening),
-);
+const batch = new KitchenMealService(stations, lab, values.mode, values.menu, values.opening);
+cell.start(values.mode, values.menu, batch);
 const dt = 1 / 30,
   input = {
     source: "idle",
@@ -109,6 +107,9 @@ const produce = props.cargo.get("produce")!;
 const produceOrigin = produce.getWorldPosition(new Vector3()), trayPosition = new Vector3(), trayRotation = new Quaternion();
 const produceTrip = { carrier: "", opposedAtPickup: false, heldTicks: 0, maxTiltRad: 0, travelM: 0 };
 const checkTrayRelease = values.opening === "storage" && (values.job === "load-veg" || values.complete);
+const controls = (["board-setup", "water"] as const)
+  .filter(job => values.opening === "storage" && (values.job === job || values.complete))
+  .map(job => ({job, prop:fixedControlFor(job)!, worker:"", workTicks:0, clearTicks:0, workS:0, deepestM:0, waterKg:0, released:false}));
 const trips = (["pasta", "soup"] as const)
   .filter((food) => values.opening === "storage" && (values.job === food + "-pass" || values.complete))
   .map((food) => ({
@@ -137,7 +138,31 @@ const wristPosition = new Vector3(), wristRotation = new Quaternion(), gripToPan
 let trayStance: { x: number; y: number } | undefined;
 let trayReleaseM: number | undefined;
 for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
+  const working = controls.flatMap(control => {
+    if (control.released) return [];
+    const job = [...batch.assignments.values()].find(a => a.id === control.job);
+    return job ? [{control, job, prior:job.progress, water:batch.pastaKettle.waterKg,
+      touch:contacts.grasp.staffControlContact(job.worker, control.prop)}] : [];
+  });
   cell.beforeStep(dt, packet);
+  for (const {control, job, prior, water, touch} of working) {
+    control.worker = job.worker;
+    const worked = job.progress - prior;
+    if (!touch) {
+      assert.equal(worked, 0, control.prop + " must remain idle while no right finger is on the knob");
+      if (control.job === "water") assert(!batch.fillingWater, "The pot filler opened without physical finger contact");
+      control.clearTicks++;
+    } else if (worked > 0) {
+      assert(touch.gap_m < 0 && touch.gap_m >= -PAD_GIVE_M - 1e-6);
+      control.workTicks++;
+      control.workS += worked;
+      control.deepestM = Math.min(control.deepestM, touch.gap_m);
+      if (control.job === "water") {
+        assert(batch.fillingWater && batch.pastaKettle.waterKg > water);
+        control.waterKg += batch.pastaKettle.waterKg - water;
+      }
+    }
+  }
   packet = controller.step(dt, input);
   cell.afterStep(packet);
   for (const trip of trips) {
@@ -197,6 +222,10 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
   if (tick % 30 === 0) {
     cell.advanceCooking();
     witness = cell.snapshot()!;
+    for (const c of controls) {
+      if (c.released || !c.worker || !witness.completed.includes(c.job) || witness.releases.some(r => r.object === c.prop)) continue;
+      c.released = contacts.world.gapsBetween({agent:c.worker}, {agent:c.prop}, .01).length === 0;
+    }
     for (const trip of trips) {
       if (!trip.heldTicks || trip.support) continue;
       const lot = witness.lots[trip.pan];
@@ -269,7 +298,7 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
       reportAt = witness.elapsedS + interval;
       reportedJobs = witness.history.length;
     }
-    witnessed = Boolean(values.job && witness.completed.some((id) => id === values.job) &&
+    witnessed = Boolean(values.job && witness.completed.some((id) => id === values.job) && controls.every(c => c.released) &&
       (values.job !== "load-veg" || trayReleaseM !== undefined) &&
       (values.job !== "soup-pass" || !witness.releases.some(release => release.object === "soup-pan")) &&
       (values.job !== "broccoli-stock" || !checkSteamPan || panTrip.sealedHeatJ > 0));
@@ -303,6 +332,7 @@ console.log(
     minSoupFreeboardKg,
     maxSoupGripErrorM,
     hotPanTrips: trips.map(({ first: _first, gripToPan: _gripToPan, pickupChassis: _pickupChassis, ...trip }) => trip),
+    fixedControls: controls.length ? controls : undefined,
     carriedSoupSpilledKg: final.carriedSoupSpilledKg,
     pastaTransfer: final.pastaTransfer,
     pastaDrain: final.pastaDrain,
@@ -315,6 +345,12 @@ console.log(
 assert.equal(packet.engine_backend, "rust-wasm-delassus-frob-lie");
 assert(final.contactStats && final.contactStats.staticSolids > 1000);
 if (values.job) assert(witnessed, "No witnessed completion of " + values.job);
+for (const c of controls) {
+  const audit = final.graspContacts.find(a => a.worker === c.worker && a.prop === c.prop);
+  assert(audit?.enforced && !audit.overlapTicks.forbidden && !audit.overlapTicks["past-give"]);
+  assert(c.released && c.workTicks > 30 && c.clearTicks > 0 && c.workS > 0);
+  if (c.job === "water") assert(Math.abs(c.waterKg - minestroneIngredients.pastaWaterKg) < 1e-6);
+}
 for (const trip of trips) {
   assert(final.history.some(job => job.id === trip.food + "-pass" && job.worker === trip.carrier));
   assert(trip.heldTicks > 30 && trip.travelM > 8, trip.pan + " must cross the room in its carrier's grip");

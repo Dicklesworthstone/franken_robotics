@@ -40,6 +40,7 @@ import {
   trafficDispatch,
 } from "./meal_traffic";
 import { ServiceContacts } from "./meal_contacts";
+import { fixedControlFor } from "./meal_grasp_contacts";
 import { coldPickupStance } from "./cold_room_walls";
 import type { VegetableTransfer } from "./meal_pour";
 import { MealProps } from "./meal_props";
@@ -1107,6 +1108,26 @@ export class MealWorkcell {
     const routeKey = [taskKey, placing ? "place" : "route", stage.step].join("/") + (trafficApron ? "/apron" : "");
     const key = routeKey + "/" + (this.traffic?.revision(worker.id) ?? 0);
     if (this.routes.get(worker.id) === key) {
+      const control = assignment && fixedControlFor(assignment.id);
+      const stand = this.docks.get(worker.id);
+      if (cook?.phase === "working" && control && stand && stage.step >= 2) {
+        const touch = this.contacts.grasp.staffIndexGap(worker.id, control, .018);
+        if (touch) {
+          // Keep the root at its existing dock and regulate half a millimetre of index compression.
+          const [x, y, z] = cook.sockets.pinch_grip_R;
+          const [nx, ny, nz] = touch.normal;
+          const speedStep = .045 * this.stepSeconds;
+          const move = Math.max(-speedStep, Math.min(speedStep, (touch.gap_m + .0005) * .65));
+          this.crew.dispatch({
+            staff_id: worker.id,
+            seq: ++this.commandSeq,
+            goal: { x: stand[0], y: stand[1], yaw: dockYaw },
+            activity: "prep",
+            gesture: "touch",
+            work_point: { x: x - nx * move, y: y - ny * move, z: z - nz * move },
+          });
+        }
+      }
       const prior = this.claimedTarget.get(worker.id);
       if (!pour || !near || !prior || prior.distanceTo(pour.target) < 0.012) return;
     }
@@ -1860,10 +1881,10 @@ export class MealWorkcell {
       if (worker === valveRobot?.id) continue;
       const cargo = this.batch!.cargo(job.id);
       const tool = this.toolPlan(this.batch!, job);
+      const fixedControl = fixedControlFor(job.id);
       if (tool) intent.set(worker, tool.toolId);
       else if (cargo) intent.set(worker, cargo);
-      else if (job.id === "water") intent.set(worker, "pasta-filler");
-      else if (job.id === "board-setup") intent.set(worker, "board-brush");
+      else if (fixedControl) intent.set(worker, fixedControl);
       else if (job.id === "wash") intent.set(worker, "rinse-sprayer");
     }
     for (const [id, release] of this.releasing) {
@@ -2095,8 +2116,11 @@ export class MealWorkcell {
       const ladled = scoop && this.batch.receiveSoupLadle(f.staff_id, scoop) && scoop.complete;
       const dressing = this.props.broccoliFinish.observe(this.batch, a, f, this.stepSeconds, supported);
       const dressed = dressing && this.batch.side.receiveFinish(dressing) && dressing.complete;
+      const fixedControl = fixedControlFor(a.id);
       const toolReady = via || pasta || addition && !addition.complete
         ? false
+        : fixedControl
+        ? f.phase === "working" && Boolean(this.contacts.grasp.staffControlContact(f.staff_id, fixedControl))
         : a.id === "soup-water"
         ? Boolean(added && addition?.complete)
         : a.id === "drain"
@@ -2116,14 +2140,12 @@ export class MealWorkcell {
       if (this.ready.get(f.staff_id)) {
         const item = a.phase === "deliver"
           ? this.batch.cargo(a.id)
-          : a.id === "water"
-          ? "pasta-filler"
+          : fixedControl
+          ? fixedControl
           : a.id === "drain"
           ? "pasta-oil-bottle"
           : a.id === "probe" && scoop && scoop.tippedKg > 0
           ? "stockpot-soup"
-          : a.id === "board-setup"
-          ? "board-brush"
           : a.id === "knife"
           ? "prep-knife"
           : a.id === "pasta-in" || a.id === "broth" || a.id === "beans-in"

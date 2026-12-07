@@ -1,0 +1,52 @@
+[package]
+name = "frob-kitchen-cold-wasm"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Digital twins of the /kitchen demo's cold chain: FrankenSim's own cold-room, refrigeration-cycle, ice-machine and blast-chiller physics (fs-cli kitchen_cold and kitchen_cooling, compiled unchanged as FrankenSim's kitchen-lab engine-run compiles them), stepped live per placed fixture."
+
+# Its own workspace, like apps/kitchen_twin_wasm and FrankenSim's engine-run: a browser build never
+# depends on the state of unrelated native crates.
+[workspace]
+
+[lib]
+name = "frob_kitchen_cold"
+crate-type = ["cdylib", "rlib"]
+
+# The crates fs-cli's kitchen modules call, with fs-cli's features: engine-run's list.
+[dependencies]
+fs-airflow = { path = "../../../frankensim/crates/fs-airflow", features = ["component"] }
+fs-alloc = { path = "../../../frankensim/crates/fs-alloc" }
+fs-archive = { path = "../../../frankensim/crates/fs-archive" }
+fs-blake3 = { path = "../../../frankensim/crates/fs-blake3" }
+fs-convection = { path = "../../../frankensim/crates/fs-convection" }
+fs-em = { path = "../../../frankensim/crates/fs-em", features = ["component"] }
+fs-evidence = { path = "../../../frankensim/crates/fs-evidence" }
+fs-exec = { path = "../../../frankensim/crates/fs-exec" }
+fs-gas = { path = "../../../frankensim/crates/fs-gas", features = ["component"] }
+fs-material = { path = "../../../frankensim/crates/fs-material", features = ["component"] }
+fs-math = { path = "../../../frankensim/crates/fs-math" }
+fs-multiphase = { path = "../../../frankensim/crates/fs-multiphase" }
+fs-porous = { path = "../../../frankensim/crates/fs-porous" }
+fs-ports = { path = "../../../frankensim/crates/fs-ports" }
+fs-qty = { path = "../../../frankensim/crates/fs-qty" }
+fs-robust = { path = "../../../frankensim/crates/fs-robust" }
+fs-scenario = { path = "../../../frankensim/crates/fs-scenario" }
+fs-system = { path = "../../../frankensim/crates/fs-system", features = ["conduction-slices", "constitutive", "phs", "plate-slices"] }
+fs-kitchen = { path = "../../../frankensim/crates/fs-kitchen" }
+fs-thermochem = { path = "../../../frankensim/crates/fs-thermochem" }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "=0.2.128"
+asupersync = { path = "../../../asupersync", default-features = false, features = ["wasm-browser-prod"] }
+getrandom = { version = "0.4", features = ["wasm_js"] }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+debug = false
+
+[lints.rust]
+unsafe_code = "forbid"

@@ -1,4 +1,4 @@
-import { Box3, BoxGeometry, Group, Matrix4, Mesh, MeshStandardMaterial, Object3D, Quaternion, Raycaster, Vector3 } from "three";
+import { Box3, BoxGeometry, Group, LatheGeometry, Matrix4, Mesh, MeshStandardMaterial, Object3D, Quaternion, Raycaster, Vector2, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import type { StaffFrame, StaffMotionProposal } from "./kitchen_staff";
 import { shapesFromObject, type LinkMotion, type RigidPose, type SolidShape, type Vec3 } from "./spatial_contacts";
@@ -21,6 +21,48 @@ const catalog:Record<MealUtensilKind,{id:string; grip:Socket; sockets:Partial<Re
     blade_tip:[0,0,0.011],blade_belly:[0,0.033,0.011],blade_edge:[0,0.108875,0.011],blade_heel:[0,0.21775,0.011]}},
   ladle:{id:"NSF-LADLE-8OZ",grip:"grip_R",sockets:{grip_R:[0.051,0.2769,0.062],pour_target:[0.051,0.051,0.048]}},
 };
+
+// In the source GLB the 12-sided, 102 mm steel bowl is solid-capped at its pour socket.
+// These inner radii and heights from the bottom fit inside the measured exterior and enclose
+// 236.68 mL to the rim, matching the catalog's eight US fluid ounces (236.59 mL).
+const cupProfile=[[0,0.002],[0.021,0.003],[0.031,0.006],[0.039,0.015],[0.043,0.026],[0.047,0.040],[0.0498,0.048]] as const;
+
+/** Free surface in the upright catalog bowl, relative to the authored pour socket. */
+export function ladleLiquidSurface(volumeM3:number){
+  if(!Number.isFinite(volumeM3)||volumeM3<0)throw new RangeError("Invalid ladle contents");
+  let remaining=volumeM3;
+  for(let i=1;i<cupProfile.length;i++){
+    const [r0,y0]=cupProfile[i-1]!,[r1,y1]=cupProfile[i]!,depth=y1-y0;
+    // The area of a regular dodecagon at circumradius r is exactly 3r².
+    const volume=(f:number)=>{const r=r0+(r1-r0)*f;return f*depth*(r0*r0+r0*r+r*r);};
+    const layer=volume(1);
+    if(remaining<=layer){
+      let lo=0,hi=1;for(let n=0;n<22;n++){const mid=(lo+hi)/2;if(volume(mid)<remaining)lo=mid;else hi=mid;}
+      const f=(lo+hi)/2;
+      return {radius:r0+(r1-r0)*f,y:y0+depth*f-0.048};
+    }
+    remaining-=layer;
+  }
+  return {radius:0.0498,y:0};
+}
+
+function openLadleBowl(model:Object3D) {
+  const body=model.getObjectByName("asset_nsf_ladle_8oz");
+  if(!(body instanceof Mesh))throw new Error("Catalog ladle mesh is missing");
+  const geo=body.geometry.clone(),pos=geo.getAttribute("position"),index=geo.getIndex()!;
+  const socket=inThree(catalog.ladle.sockets.pour_target!),triangles:number[]=[];
+  for(let i=0;i<index.count;i+=3){
+    const a=index.getX(i),b=index.getX(i+1),c=index.getX(i+2);
+    if([a,b,c].every(v=>Math.abs(pos.getY(v)-socket.y)<1e-6))continue;
+    triangles.push(a,b,c);
+  }
+  if(triangles.length!==index.count-36)throw new Error("Unexpected catalog ladle opening");
+  geo.setIndex(triangles);body.geometry=geo;
+  const profile=[new Vector2(0.051,socket.y),...Array.from(cupProfile,([r,y])=>new Vector2(r,y)).reverse()];
+  const inside=new Mesh(new LatheGeometry(profile,12),body.material);
+  inside.name="pressed eight-ounce interior";inside.position.set(socket.x,0,socket.z);
+  inside.castShadow=true;inside.receiveShadow=true;body.add(inside);
+}
 
 /** The render mesh and collision solids share a local origin at the catalogued grasp socket. */
 export class MealUtensil {
@@ -45,6 +87,7 @@ export class MealUtensil {
     this.bounds.setFromObject(this.mesh,true);
     if(this.bounds.isEmpty())throw new Error("Empty catalog utensil "+asset.id);
     this.mesh.userData.contactShapes=shapesFromObject(this.mesh);
+    if(kind==="ladle")openLadleBowl(model);
   }
   private socket(name:Socket) {
     const found=this.sockets.get(name);
@@ -59,17 +102,20 @@ export class MealUtensil {
     const rim=this.socket("pour_target").position,length=Math.hypot(rim.y,rim.z);
     return clamp(Math.asin(clamp(rise/length,-1,1))-Math.atan2(-rim.y,rim.z),0.37,0.70);
   }
-  /** Vertical distance from the pouring socket to the lowest actual metal at this orientation. */
-  depthBelowRim(pose:RigidPose){
-    const vertical=up.clone().applyQuaternion(asThreeRotation(pose).invert());
+  /** World offset from the pouring socket to the lowest actual metal at this orientation. */
+  lowestPointFromRim(pose:RigidPose,out:Vector3){
+    const rotation=asThreeRotation(pose),vertical=up.clone().applyQuaternion(rotation.clone().invert());
     const shapes=this.mesh.userData.contactShapes as SolidShape[];
-    let lowest=Infinity;
+    let lowest=Infinity,count=0;
     for(const s of shapes)if(s.kind==="hull")for(const [x,y,z] of s.points){
-      lowest=Math.min(lowest,x*vertical.x+z*vertical.y-y*vertical.z);
+      const h=x*vertical.x+z*vertical.y-y*vertical.z;
+      if(h<lowest-1e-8){lowest=h;out.set(x,z,-y);count=1;}
+      else if(Math.abs(h-lowest)<1e-8){out.x+=x;out.y+=z;out.z-=y;count++;}
     }
-    if(!Number.isFinite(lowest))throw new Error("Catalog utensil has no metal hull");
-    return this.socket("pour_target").position.dot(vertical)-lowest;
+    if(!count)throw new Error("Catalog utensil has no metal hull");
+    return out.divideScalar(count).sub(this.socket("pour_target").position).applyQuaternion(rotation);
   }
+  depthBelowRim(pose:RigidPose){return -this.lowestPointFromRim(pose,new Vector3()).y;}
   /** Kitchen-frame pose, pure at either end of a swept proposal. The knife rocks about the board when its
    * real pinch is in reach of the supplied plane. The ladle levels as the accepted hand lifts on a scoop. */
   heldPose(frame:HandFrame,use:UtensilUse,boardY?:number,minScoopPitch=0.37):RigidPose {
@@ -91,7 +137,8 @@ export class MealUtensil {
       // When walking, keep the forward end slightly raised and unrolled. The half-filled ladle stays
       // upright and follows the cook's facing as the arm clears the vessel's side and adjacent bowls.
       dip=use==="carry"?-0.12:use==="stir"?1.08:use==="pour"?0.20:Math.max(minScoopPitch,clamp(1.42-inclination,0.37,0.68));
-      if(use==="pour")roll=clamp(0.82+0.40*inclination,0.75,1.32);
+      // Tilt through at least 63 degrees on a pour: cooked florets must clear the lip even at the far row.
+      if(use==="pour")roll=clamp(0.82+0.40*inclination,1.10,1.32);
     }
     const forward=fwd.multiplyScalar(Math.cos(dip)).addScaledVector(up,-Math.sin(dip));
     const normal=new Vector3().crossVectors(forward,across);

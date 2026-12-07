@@ -5,7 +5,7 @@ import { MealUtensil, type UtensilUse } from "./meal_utensils";
 import type { LinkMotion, RigidPose } from "./spatial_contacts";
 
 type Part="soup"|"pasta"|"broccoli";
-type Step="pickup"|"lift"|"work"|"over-pan"|"scoop"|"lift-scoop"|"over-bowl"|"pour"|"lift-pour"|"return"|"reseat"|"clear"|"done";
+type Step="pickup"|"lift"|"over-board"|"work"|"over-pan"|"scoop"|"lift-scoop"|"over-bowl"|"pour"|"lift-pour"|"return"|"reseat"|"clear"|"done";
 export type WorkToolId="prep-knife"|"service-ladle";
 export interface ToolPlan { key:string; target:Vector3; stancePoint:Vector3; held:boolean; gesture:StaffGesture; toolId:WorkToolId }
 export interface ToolFixture {tool:MealUtensil; park:RigidPose}
@@ -17,7 +17,7 @@ export interface ToolWorkGeometry {
   stancePoint(job:MealAssignment["id"],component:Part,ordinal:number,phase:"rack"|"scoop"|"pour"):Vector3;
 }
 type Hold = {worker:string;job:MealAssignment["id"];step:Step;component:Part;ordinal:number;frame?:StaffFrame;contactAt:number;
-  scoopPitch?:number;minimumRimY?:number;lastCut?:{at:number;mid:Vector3};command?:{phase:string;target:Vector3;stancePoint:Vector3;gesture:StaffGesture;revision:number;at:number}};
+  scoopPitch?:number;sourceRim?:Vector3;lastCut?:{at:number;mid:Vector3};command?:{phase:string;target:Vector3;stancePoint:Vector3;gesture:StaffGesture;revision:number;at:number}};
 type Slot = ToolFixture & {id:WorkToolId;accepted:RigidPose;hold?:Hold};
 const toThree=(p:RigidPose)=>new Vector3(p.p[0],p.p[2],-p.p[1]);
 const kq=(p:RigidPose)=>new Quaternion(...p.q);
@@ -37,6 +37,11 @@ export class MealToolsWork {
   reset() {
     for(const s of Object.values(this.slots)){s.hold=undefined;s.accepted=s.park;s.tool.applyPose(s.park);}
   }
+  portion(){
+    const h=this.slots["service-ladle"].hold;
+    return h&&(h.step==="lift-scoop"||h.step==="over-bowl"||h.step==="pour")?{component:h.component,ordinal:h.ordinal}:null;
+  }
+  get cutting(){return this.slots["prep-knife"].hold?.step==="work";}
   private state(b:KitchenMealService,a:MealAssignment) {
     const id=utensilOf(a.id);if(!id)return null;
     const s=this.slots[id];
@@ -62,6 +67,11 @@ export class MealToolsWork {
     if(h.step==="lift-scoop"||h.step==="lift-pour"){
       target.copy(toThree(s.accepted));target.y=travelY;
     }
+    if(h.step==="over-board"){
+      const above=this.geometry.foodPoint(a.id,h.component,h.ordinal,false);
+      above.y+=0.14;
+      s.tool.pinchForWorkPoint(above,s.tool.heldPose(h.frame!,"chop"),target,"blade_belly");
+    }
     if(h.step==="work"||h.step==="scoop"||h.step==="pour"||h.step==="over-pan"||h.step==="over-bowl"){
       const work=this.geometry.foodPoint(a.id,h.component,h.ordinal,atDish(h.step));
       const frame=h.frame!;
@@ -78,8 +88,10 @@ export class MealToolsWork {
       if(pan){
         // The last pasta portions form a shallow layer. Graze its bottom with enough clearance
         // for the contact solver's 1.5 mm skin and the real metal depth at the chosen angle.
-        h.minimumRimY=pan.floor+s.tool.depthBelowRim(pose)+0.002;
-        work.y=Math.max(work.y,h.minimumRimY);
+        const low=s.tool.lowestPointFromRim(pose,new Vector3());
+        if(h.component==="broccoli")work.sub(low).y+=0.0015;
+        else work.y=Math.max(work.y,pan.floor-low.y+0.002);
+        h.sourceRim=work.clone();
       }
       s.tool.pinchForWorkPoint(work,pose,target,h.step==="work"?"blade_belly":"pour_target");
       if(h.step==="over-pan"||h.step==="over-bowl")target.y=travelY;
@@ -98,7 +110,7 @@ export class MealToolsWork {
     return {key,target,stancePoint:stancePoint.clone(),held:isHeld(h.step),gesture,toolId:s.id};
   }
 
-  observe(b:KitchenMealService,a:MealAssignment,f:StaffFrame):boolean|null {
+  observe(b:KitchenMealService,a:MealAssignment,f:StaffFrame,bladeTouch?:boolean):boolean|null {
     const s=this.state(b,a);if(!s)return null;
     const h=s.hold,hand=pinch(f),park=toThree(s.park);
     if(f.staff_id!==h.worker)return false;
@@ -118,11 +130,15 @@ export class MealToolsWork {
     if(!near(p,0.022))return false;
     if(h.step==="lift"||h.step==="return"){
       if(p.y-park.y>=(s.id==="service-ladle"?0.142:0.072) && Math.hypot(p.x-park.x,p.z-park.z)<0.035)
-        h.step=h.step==="return"?"reseat":s.id==="prep-knife"?"work":"over-pan";
+        h.step=h.step==="return"?"reseat":s.id==="prep-knife"?"over-board":"over-pan";
       return false;
     }
     if(h.step==="reseat"){
       if(p.distanceTo(park)<=0.006&&kq(s.accepted).angleTo(kq(s.park))<0.04)h.step="clear";
+      return false;
+    }
+    if(h.step==="over-board"){
+      if(h.command&&near(h.command.target,0.025))h.step="work";
       return false;
     }
     if(h.step==="over-pan"||h.step==="over-bowl"||h.step==="lift-scoop"||h.step==="lift-pour"){
@@ -143,7 +159,7 @@ export class MealToolsWork {
       const mid=edge.getCenter(new Vector3()),prior=h.lastCut;
       const moving=prior&&f.time_s>prior.at+1e-7&&mid.distanceTo(prior.mid)>0.00005;
       h.lastCut={at:f.time_s,mid};
-      if(moving&&f.gesture==="chop"&&edge.closestPointToPoint(work,true,new Vector3()).distanceTo(work)<0.019)h.contactAt=f.time_s;
+      if(moving&&bladeTouch!==false&&f.gesture==="chop"&&edge.closestPointToPoint(work,true,new Vector3()).distanceTo(work)<0.019)h.contactAt=f.time_s;
       const cutting=Boolean(moving&&f.gesture==="chop"&&f.time_s-h.contactAt<0.50);
       if(cutting&&b.remainingWorkS(a)<=0.30){h.step="return";return false;}
       return cutting;
@@ -151,7 +167,7 @@ export class MealToolsWork {
     const rim=s.tool.socketWorld("pour_target",new Vector3());
     const bowlNormal=new Vector3(0,1,0).transformDirection(s.tool.mesh.matrixWorld);
     const onSource=h.step==="scoop";
-    if(onSource&&h.minimumRimY!==undefined)work.y=Math.max(work.y,h.minimumRimY);
+    if(onSource&&h.sourceRim)work.copy(h.sourceRim);
     const pan=onSource?this.geometry.panInterior(h.component):null;
     const bottom=pan?rim.y-s.tool.depthBelowRim(s.accepted):0;
     const inFood=!pan||bottom>=pan.floor-0.001&&(pan.surface===undefined||bottom<=pan.surface+0.002);
@@ -180,7 +196,9 @@ export class MealToolsWork {
       let motion:LinkMotion|undefined;
       if(proposal&&h){
         const walking=h.step==="over-pan"||h.step==="over-bowl";
-        const to=s.tool.heldMotion(proposal,walking?"carry":useOf(s),h.step==="work"?this.geometry.boardY():undefined,h.scoopPitch).to;
+        // Sweep the edge just above the polymer insert. The same 1.5 mm contact skin protects
+        // the board throughout a fast wrist rotation while the edge still cuts into the carrot.
+        const to=s.tool.heldMotion(proposal,walking?"carry":useOf(s),h.step==="work"?this.geometry.boardY()+0.0025:undefined,h.scoopPitch).to;
         // Lift straight out of the vessel at the accepted angle. Carry the bowl upright across adjacent dishes.
         const straight=h.step==="lift-scoop"||h.step==="lift-pour";
         const level=h.step==="lift"||h.step==="return"||h.step==="reseat";

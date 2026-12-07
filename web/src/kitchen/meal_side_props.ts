@@ -138,8 +138,10 @@ function vessel(full: boolean, frosted: boolean) {
 }
 
 type Instances = { transforms: Matrix4[]; colors: Color[] };
-function floretBed(bowl: boolean, frozen: boolean) {
+type Floret={index:number;lower:boolean;peak:Vector3};
+function floretBed(bowl: boolean, frozen: boolean,spoon=0) {
   const out=new Group(), stem:Instances={transforms:[],colors:[]}, lowerCrowns:Instances={transforms:[],colors:[]};
+  const serving:Floret[]=[],point=new Vector3();
   const crown:Instances={transforms:[],colors:[]}, buds:Instances={transforms:[],colors:[]};
   let seed=frozen?8743:4519;
   const random=()=>{ seed=(Math.imul(seed,1664525)+1013904223)>>>0; return seed/4294967296; };
@@ -153,15 +155,15 @@ function floretBed(bowl: boolean, frozen: boolean) {
     store(stem,a.clone().lerp(b,0.5),scale.set(r,len,r),new Color(frozen?0xa7c995:0x8ebe64).multiplyScalar(0.84+0.2*random()),quat);
   }
   // The packed lower layer carries the top layer. Its mostly hidden crowns need fewer facets.
-  const lowerCount=bowl?9:60, count=lowerCount+(bowl?12:45);
+  const lowerCount=spoon?0:bowl?9:60, count=spoon||lowerCount+(bowl?12:45);
   const turn=new Matrix4(),axis=new Vector3(),shift=new Vector3(),extent=new Box3(),pieceBounds=new Box3();
   for(let i=0;i<count;i++) {
     const lower=i<lowerCount, index=lower?i:i-lowerCount, columns=lower?6:5, rows=lower?10:9;
-    const radius=lower?0.054:0.072, theta=index*2.39996+(lower?1.2:0);
+    const radius=spoon?0.023:lower?0.054:0.072, theta=index*2.39996+(lower?1.2:0);
     const radial=bowl?radius*Math.sqrt((index+0.4)/(lower?lowerCount:count-lowerCount)):0;
     const x=bowl?radial*Math.cos(theta):(index%columns-(columns-1)/2)*0.044+(random()-0.5)*0.012;
     const z=bowl?radial*Math.sin(theta):(Math.floor(index/columns)-(rows-1)/2)*0.046+(random()-0.5)*0.012;
-    const y=bowl?(lower?0.017:0.040)+0.010*(1-radial/radius):(lower?0.005:0.027)+0.004*random();
+    const y=spoon?0.002:bowl?(lower?0.017:0.040)+0.010*(1-radial/radius):(lower?0.005:0.027)+0.004*random();
     const size=0.80+0.32*random(), base=new Vector3(x,y,z);
     const skin=lower?lowerCrowns:crown, first=[stem.transforms.length,skin.transforms.length,buds.transforms.length];
     const top=base.clone().add(new Vector3((random()-0.5)*0.012,0.018*size,(random()-0.5)*0.012));
@@ -196,15 +198,37 @@ function floretBed(bowl: boolean, frozen: boolean) {
         pieceBounds.union(extent.copy(geo.boundingBox!).applyMatrix4(m));
       }
     }
-    const xLimit=bowl?0.091:lower?0.129:0.140, zLimit=bowl?0.091:lower?0.225:0.238;
+    const xLimit=spoon?0.046:bowl?0.091:lower?0.129:0.140, zLimit=spoon?0.046:bowl?0.091:lower?0.225:0.238;
     shift.set(Math.max(0,-xLimit-pieceBounds.min.x)-Math.max(0,pieceBounds.max.x-xLimit),
       y-pieceBounds.min.y,Math.max(0,-zLimit-pieceBounds.min.z)-Math.max(0,pieceBounds.max.z-zLimit));
-    for(const [n,[batch]] of pieces.entries())for(let j=first[n]!;j<batch.transforms.length;j++){
+    const peak=new Vector3(0,-Infinity,0);
+    for(const [n,[batch,geo]] of pieces.entries())for(let j=first[n]!;j<batch.transforms.length;j++){
       const a=batch.transforms[j]!.elements;a[12]!+=shift.x;a[13]!+=shift.y;a[14]!+=shift.z;
+      if(!bowl&&!frozen){
+        const positions=geo.getAttribute("position");
+        for(let v=0;v<positions.count;v++){
+          point.fromBufferAttribute(positions,v).applyMatrix4(batch.transforms[j]!);
+          if(point.y>peak.y)peak.copy(point);
+        }
+      }
     }
+    if(!bowl&&!frozen)serving.push({index:i,lower,peak});
+  }
+  if(serving.length){
+    // Peel portions from exposed crowns in descending height. Prefixes of the four instance buffers then
+    // show exactly the florets left behind, including the true tip where the next spoon can make contact.
+    serving.sort((a,b)=>a.peak.y-b.peak.y||a.index-b.index);
+    for(const [batch,stride,layer] of [[stem,5,"all"],[lowerCrowns,4,"lower"],[crown,4,"top"],[buds,28,"top"]] as const){
+      const order=serving.filter(f=>layer==="all"||(layer==="lower")===f.lower);
+      const starts=order.map(f=>(f.index-(layer==="top"?lowerCount:0))*stride);
+      batch.transforms=starts.flatMap(s=>batch.transforms.slice(s,s+stride));
+      batch.colors=starts.flatMap(s=>batch.colors.slice(s,s+stride));
+    }
+    out.name="serving florets";out.userData.florets=serving;
   }
   for(const [batch,geometry,name] of [[stem,stemGeometry,"stems"],[lowerCrowns,budGeometry,"lower-crowns"],
     [crown,crownGeometry,"crowns"],[buds,budGeometry,"buds"]] as const) {
+    if(!batch.transforms.length)continue;
     const m=new InstancedMesh(geometry,greens,batch.transforms.length);
     m.name=name; m.castShadow=true; m.receiveShadow=true;
     batch.transforms.forEach((matrix,i)=>{m.setMatrixAt(i,matrix);m.setColorAt(i,batch.colors[i]!);});
@@ -291,12 +315,20 @@ export function setBroccoliBowlPortions(bowl:Group,portions:number) {
   floretCounts(bowl,lower,top);
   const shapes=bowlShellContacts(0.043,0.103,0.058);
   const bulk=bowl.userData.fullFoodContact as SolidShape;
+  let rimHeight=0.058;
   if(portions>0&&bulk.kind==="ellipsoid"){
     const f=portions/5,h=bulk.half[2]*(0.45+0.55*f);
     shapes.push({...bulk,c:[bulk.c[0],bulk.c[1],bulk.c[2]-bulk.half[2]+h],half:[bulk.half[0]*Math.sqrt(f),bulk.half[1]*Math.sqrt(f),h]});
+    rimHeight=Math.max(rimHeight,bulk.c[2]-bulk.half[2]+2*h);
+    bowl.traverse(n=>{if(n instanceof InstancedMesh&&n.count){n.computeBoundingBox();rimHeight=Math.max(rimHeight,n.boundingBox!.max.y);}});
   }
+  // At its gravity-pour angle the eight-ounce ladle extends about 60 mm below its socket.
+  // Leave a small drop above the actual topped-up bowl throughout the wrist rotation.
+  bowl.userData.pourHeight=rimHeight+0.079;
   bowl.userData.contactShapes=shapes;bowl.userData.portions=portions;
 }
+
+export function broccoliPourPoint(bowl:Object3D){return bowl.localToWorld(new Vector3(0,bowl.userData.pourHeight,0));}
 
 function floretCounts(container:Object3D,lower:number,top:number){
   const counts:Record<string,number>={stems:(lower+top)*5,"lower-crowns":lower*4,crowns:top*4,buds:top*28};
@@ -307,22 +339,24 @@ function floretCounts(container:Object3D,lower:number,top:number){
 export function setBroccoliPanPortions(container:Object3D,portions:number){
   if(!Number.isInteger(portions)||portions<0||portions>25)throw new RangeError("Invalid pan portion count");
   if(container.userData.portions===portions)return;
-  const count=Math.round(105*portions/25),lower=Math.min(60,count),top=count-lower;
+  const order=container.getObjectByName("serving florets")!.userData.florets as Floret[];
+  const count=Math.round(order.length*portions/25),lower=order.slice(0,count).filter(f=>f.lower).length,top=count-lower;
   floretCounts(container,lower,top);
-  const pieces=container.getObjectByName(top?"crowns":"lower-crowns") as InstancedMesh;
-  const scoop=new Vector3(0,0.055,0),m=new Matrix4();
+  const scoop=count?order[count-1]!.peak.clone():new Vector3(0,0.004,0);
   const shapes=[...container.userData.panShell] as SolidShape[];
-  if(pieces.count){
-    pieces.getMatrixAt(pieces.count-4,m);
-    scoop.setFromMatrixPosition(m);scoop.y=Math.max(0.055,scoop.y+0.038);
+  if(count){
     // Bound only the still-visible instanced geometry in the pan's own frame.
     const box=new Box3();
     container.traverse(n=>{if(n instanceof InstancedMesh&&n.count){n.computeBoundingBox();box.union(n.boundingBox!);}});
+    box.max.y=scoop.y;
     const c=box.getCenter(new Vector3()),half=box.getSize(new Vector3()).multiplyScalar(0.5);
     shapes.push({kind:"box",c:toKitchen(c),half:[half.x,half.z,half.y]});
   }
   container.userData.scoop=scoop;container.userData.contactShapes=shapes;container.userData.portions=portions;
 }
 
-/** The 8-ounce bowl's interior lies below its catalog rim socket. Aim it at one of the remaining florets. */
+/** Uppermost actual vertex of the exposed cooked floret. */
 export function broccoliScoopPoint(container:Object3D){return container.localToWorld((container.userData.scoop as Vector3).clone());}
+
+/** A portion in the published eight-ounce bowl. The full pan has 105 florets divided among 25 guests. */
+export function broccoliSpoonful(count:4|5){return floretBed(true,false,count);}

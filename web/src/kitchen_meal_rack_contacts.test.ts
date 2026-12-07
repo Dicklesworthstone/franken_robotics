@@ -30,7 +30,7 @@ const lab = measureKitchenLab(engine);
 const newProps = () => MealProps.load(stations, (id) => model("meal/" + id + ".glb"));
 const asThree = (p: Vec3) => new Vector3(p[0], p[2], -p[1]);
 
-function atJob(job: "knife" | "serve" | "produce") {
+function atJob(job: "knife" | "serve" | "produce" | "base" | "beans" | "dry") {
   const batch = new KitchenMealService(stations, lab, "human", "soup-and-broccoli");
   const cook: MealWorker = {
     id: "chef-prep",
@@ -220,6 +220,83 @@ test("the 154 mm cook bail clears the original robot pickup and both grips follo
       expect(
         clearance(visibleSolids(leg), kitchenLocalPoseFromThreeMatrix(leg.matrixWorld), foodTray, wallPose),
       ).toBeLessThan(0.001);
+    }
+  }
+});
+
+test("all pantry trays give cooks 72 mm more wrist clearance and preserve the dog's original pickup on the real range", async () => {
+  const props = await newProps();
+  for (const job of ["base", "beans", "dry"] as const) {
+    const { batch, a } = atJob(job), id = batch.cargo(job)!;
+    const tray = props.cargo.get(id)!;
+    for (const station of ["pantry", job === "dry" ? "pasta" : "soup"] as const) {
+      batch.lots[id].at = station;
+      props.update(batch);
+      const task = { ...a, station, phase: station === "pantry" ? "collect" as const : "deliver" as const };
+      const high = props.targetFor(batch, task, new Vector3(), "cook"),
+        low = props.targetFor(batch, task, new Vector3(), "arm-dog");
+      const origin = tray.getWorldPosition(new Vector3()),
+        pose = kitchenLocalPoseFromThreeMatrix(tray.matrixWorld),
+        metal = visibleSolids(tray);
+      expect(high.y - origin.y).toBeCloseTo(0.154, 8);
+      expect(low.y - origin.y).toBeCloseTo(0.082, 8);
+      expect(high.distanceTo(props.cargoGripWorld(id, new Vector3(), "cook")!)).toBeLessThan(1e-8);
+      expect(low.distanceTo(props.cargoGripWorld(id, new Vector3(), "arm-dog")!)).toBeLessThan(1e-8);
+      for (const point of [high, low]) {
+        expect(clearance([{ kind: "sphere", c: [point.x, -point.z, point.y], r: 0.002 }], null, metal, pose))
+          .toBeLessThan(-0.001);
+      }
+      expect(clearance([{ kind: "sphere", c: [low.x, -low.z, high.y], r: 0.023 }], null, metal, pose))
+        .toBeGreaterThan(0.023);
+      if (station !== "pantry") {
+        // The observed P95 hand capsule at the low bar went 28 mm below the range plane.
+        // Even that 110 mm hand offset now remains above the supporting grate.
+        expect(high.y - 0.110 - origin.y).toBeGreaterThan(0.040);
+        const pot = props.physical(batch).find((p) => p.id === "stockpot-" + station)!.mesh;
+        expect(clearance(metal, pose, visibleSolids(pot), kitchenLocalPoseFromThreeMatrix(pot.matrixWorld)))
+          .toBeGreaterThan(0.012);
+      }
+    }
+  }
+});
+
+test("the pass supports every broccoli bowl and the ladle stand outside the original prep board, knife and serving pans", async () => {
+  const props = await newProps(),
+    batch = new KitchenMealService(stations, lab, "human", "soup-and-broccoli", "pass");
+  props.update(batch);
+  const full = await model("assets/commissary_catering_3200.glb");
+  full.updateMatrixWorld(true);
+  const roomShapes = ["board_prep_2", "knife_prep_2"].map((id) => full.getObjectByName("fx_" + id)!);
+  const pans = ["soup-pan", "pasta-pan", "side-pan"].map((id) =>
+    props.physical(batch).find((p) => p.id === id)!.mesh
+  );
+  function support(x: number, z: number) {
+    const ref = new Raycaster(new Vector3(x, 1.12, z), new Vector3(0, -1, 0)).intersectObject(full, true)[0]!;
+    expect(ref.object.name).toBe("fx_preptable_prep_4");
+    return ref.point.y;
+  }
+  const bowls = props.physical(batch).filter((p) => p.id.startsWith("broccoli-bowl-")).map((p) => p.mesh);
+  expect(bowls).toHaveLength(5);
+  for (const [i, bowl] of bowls.entries()) {
+    const p = bowl.getWorldPosition(new Vector3()),
+      solids = visibleSolids(bowl),
+      pose = kitchenLocalPoseFromThreeMatrix(bowl.matrixWorld);
+    for (const x of [-0.029, 0.029]) {
+      for (const z of [-0.029, 0.029]) expect(p.y).toBeCloseTo(support(p.x + x, p.z + z), 5);
+    }
+    for (const other of [...roomShapes, ...pans, ...bowls.slice(i + 1)]) {
+      expect(
+        clearance(solids, pose, visibleSolids(other), kitchenLocalPoseFromThreeMatrix(other.matrixWorld)),
+      ).toBeGreaterThan(0.001);
+    }
+  }
+  const shoe = props.physical(batch).find((p) => p.id === "service-ladle-rest")!.mesh.getObjectByName(
+    "counter shoe",
+  )!;
+  const bounds = new Box3().setFromObject(shoe, true);
+  for (const x of [bounds.min.x + 0.001, bounds.max.x - 0.001]) {
+    for (const z of [bounds.min.z + 0.001, bounds.max.z - 0.001]) {
+      expect(bounds.min.y).toBeCloseTo(support(x, z), 5);
     }
   }
 });

@@ -31,7 +31,7 @@ function atJob(id:MealAssignment["id"]) {
 }
 /** The station is exercised by the real swept-proposal and accepted FK interfaces. Fixture routing is tested
  * separately by the complete commissary replay. A held metal pose is deliberately never advanced by a rejected sweep. */
-function perform(b:KitchenMealService,a:MealAssignment,p:MealProps,limit:number,runClock=false) {
+function perform(b:KitchenMealService,a:MealAssignment,p:MealProps,limit:number,runClock=false,bladeTouch?:boolean) {
   const actor=new KitchenStaffCrew(rig),keys=new Set<string>();
   const dt=1/30,poses=new Map<string,Vector3>();
   let last="",receipt="",seq=0,anyContact=false,released=false,heldOnce=false,blockedChecked=false;
@@ -65,7 +65,7 @@ function perform(b:KitchenMealService,a:MealAssignment,p:MealProps,limit:number,
     }
     actor.commitFraction(a.worker,1);
     const f=actor.frames()[0]!,before=b.portionsServed("soup")+b.portionsServed("pasta")+b.portionsServed("broccoli");
-    const ready=p.tools.observe(b,a,f)===true;
+    const ready=p.tools.observe(b,a,f,bladeTouch)===true;
     if(plan.key.includes("/scoop/")&&p.tools.plan(b,a)?.key.includes("/lift-scoop/")){
       const c=plan.key.split("/")[2];
       if(c==="soup"||c==="pasta"){
@@ -104,7 +104,7 @@ function perform(b:KitchenMealService,a:MealAssignment,p:MealProps,limit:number,
 test("real knife must be picked up from the board, meet the actual carrot and return to support before hand contact clears",async()=>{
   const {b,a}=atJob("knife"),p=await props();
   const result=perform(b,a,p,11000);
-  expect([...new Set(result.keys.map(k=>k.split("/")[1]))]).toEqual(["pickup","lift","work","return","reseat","clear","done"]);
+  expect([...new Set(result.keys.map(k=>k.split("/")[1]))]).toEqual(["pickup","lift","over-board","work","return","reseat","clear","done"]);
   expect(result.anyContact).toBe(true);expect(result.heldOnce).toBe(true);expect(result.released).toBe(true);
   expect(result.blockedChecked).toBe(true);expect(result.frozenCutChecked).toBe(true);
   const parked=p.physical(b).find(v=>v.id==="prep-knife")!;
@@ -115,6 +115,20 @@ test("real knife must be picked up from the board, meet the actual carrot and re
   const rail=p.physical(b).find(p=>p.id==="prep-knife-rest")!.mesh;
   expect(rail.getObjectByName("magnetic blade rail")).toBeDefined();
   expect(new Box3().setFromObject(rail,true).min.y).toBeCloseTo(table.max_m[2],5);
+});
+
+test("a denied blade contact cannot earn chop time even when the edge is moving through its geometric target",async()=>{
+  const {b,a}=atJob("knife"),p=await props();
+  expect(p.cutContact(b)).toBeNull();
+  const result=perform(b,a,p,360,false,false);
+  expect(result.keys.some(k=>k.includes("/work/"))).toBe(true);
+  expect(result.anyContact).toBe(false);expect(a.progress).toBe(0);
+  const cut=p.cutContact(b)!;
+  expect(cut.bladeShapes).toHaveLength(1);expect(cut.foodShapes).toHaveLength(4);
+  expect(cut.depthM).toBeCloseTo(0.028,8);
+  expect(cut.foodShapes).toEqual([8,9,10,11]);
+  const held=b.lots.produce.holder;b.lots.produce.holder="other-handler";
+  expect(p.cutContact(b)).toBeNull();b.lots.produce.holder=held;
 });
 
 test("one cook visibly portions all 25 guests from the actual soup and pasta pans before releasing the serving utensil",async()=>{

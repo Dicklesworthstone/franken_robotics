@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { Box3, Color, CylinderGeometry, Group, InstancedMesh, Matrix4, Mesh, Raycaster, Vector3 } from "three";
-import { broccoliCargoMesh, broccoliServingBowl, setBroccoliBowlPortions } from "./kitchen/meal_side_props";
+import { broccoliCargoMesh, broccoliPourPoint, broccoliScoopPoint, broccoliServingBowl, broccoliSpoonful,
+  setBroccoliBowlPortions, setBroccoliPanPortions } from "./kitchen/meal_side_props";
 import { lemonBroccoliRecipe, type BroccoliCargo } from "./kitchen/meal_side";
 import type { SolidShape } from "./kitchen/spatial_contacts";
 
@@ -127,4 +128,52 @@ test("each half cup adds actual florets to the same ceramic bowl and eventually 
   expect(last).toBe(21);
   setBroccoliBowlPortions(bowl,0);expect(instances(bowl,"crowns").count).toBe(0);
   expect(instances(bowl,"lower-crowns").count).toBe(0);
+});
+
+test("each scoop removes complete florets from the exposed surface and fits the actual ladle bowl",()=>{
+  const pan=broccoliCargoMesh("side-pan");
+  pan.position.set(2.5,0.95,-3.5);pan.rotation.y=1.1;pan.updateMatrixWorld(true);
+  const bowls=[broccoliSpoonful(4),broccoliSpoonful(5)];
+  let priorHeight=Infinity,total=0;
+  for(let portions=25;portions>0;portions--){
+    setBroccoliPanPortions(pan,portions);
+    const count=Math.round(105*portions/25), removed=count-Math.round(105*(portions-1)/25);
+    const spoon=bowls[removed-4]!;
+    expect(instances(spoon,"stems").count).toBe(removed*5);
+    expect(instances(spoon,"crowns").count).toBe(removed*4);
+    expect(instances(spoon,"buds").count).toBe(removed*28);
+    const extent=new Box3().setFromObject(spoon,true).getSize(new Vector3());
+    expect(Math.max(extent.x,extent.z)).toBeLessThan(0.095);
+    expect(instances(pan,"stems").count).toBe(count*5);
+    const point=broccoliScoopPoint(pan);
+    expect(point.y).toBeLessThan(priorHeight);priorHeight=point.y;
+    if(portions===25||portions===12||portions===1){
+      const peak=new Vector3(0,-Infinity,0),v=new Vector3(),m=new Matrix4();
+      pan.traverse(n=>{
+        if(!(n instanceof InstancedMesh))return;
+        const vertices=n.geometry.getAttribute("position");
+        for(let i=0;i<n.count;i++){
+          n.getMatrixAt(i,m);m.premultiply(n.matrixWorld);
+          for(let j=0;j<vertices.count;j++){
+            v.fromBufferAttribute(vertices,j).applyMatrix4(m);
+            if(v.y>peak.y)peak.copy(v);
+          }
+        }
+      });
+      expect(point.distanceTo(peak)).toBeLessThan(0.000001);
+      const fill=(pan.userData.contactShapes as SolidShape[]).at(-1)!;
+      expect(fill.kind).toBe("box");
+      if(fill.kind==="box")expect(pan.position.y+fill.c[2]+fill.half[2]).toBeCloseTo(point.y,6);
+    }
+    total+=removed;
+  }
+  expect(total).toBe(105);
+  setBroccoliPanPortions(pan,0);
+  expect(pan.userData.contactShapes).toBeArrayOfSize(11);
+  expect(instances(pan,"stems").count).toBe(0);
+  const bowl=broccoliServingBowl(0),empty=broccoliPourPoint(bowl);
+  setBroccoliBowlPortions(bowl,5);
+  const full=broccoliPourPoint(bowl),visible=new Box3().setFromObject(bowl).max.y;
+  expect(full.y).toBeGreaterThan(empty.y);
+  expect(full.y-visible).toBeGreaterThanOrEqual(0.0789);
 });

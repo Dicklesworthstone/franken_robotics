@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
-import { Box3, Group, Mesh, Vector3 } from "three";
+import { Box3, Group, Mesh, Raycaster, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { KitchenStaffCrew, parseStaffManifest, type StaffGesture } from "./kitchen/kitchen_staff";
-import { MealUtensil, type MealUtensilKind } from "./kitchen/meal_utensils";
+import { ladleLiquidSurface, MealUtensil, type MealUtensilKind } from "./kitchen/meal_utensils";
 import { interpolatePose, solidGap, type RigidPose, type SolidShape, type Vec3 } from "./kitchen/spatial_contacts";
 
 const assets=new URL("../static/kitchen/meal/",import.meta.url);
@@ -45,12 +45,12 @@ function verifyVisibleContact(tool:MealUtensil,pose:RigidPose,expectedCount:numb
   expect(largestGap).toBeLessThan(0.00001);
 }
 
-test("the authentic 68- and 60-triangle utensils rest on a rotated counter with their metal geometry inside the registered 3D solids", async()=>{
+test("the catalog knife and hollow ladle rest on a rotated counter with their rendered metal inside the registered 3D solids", async()=>{
   const counter=new Vector3(2.3,1.0,-4.1);
   for(const kind of ["knife","ladle"] as const) {
     const utensil=await tools(kind), holder=new Group();
     holder.position.set(-1.4,0.2,1.8);holder.rotation.y=0.78;holder.add(utensil.mesh);
-    const pose=utensil.parkedPose(counter,-1.01);verifyVisibleContact(utensil,pose,kind==="knife"?68:60);
+    const pose=utensil.parkedPose(counter,-1.01);verifyVisibleContact(utensil,pose,kind==="knife"?68:216);
     const bounds=new Box3().setFromObject(utensil.mesh,true);
     expect(bounds.min.y).toBeCloseTo(counter.y,7);
     const grip=utensil.socketWorld(kind==="knife"?"pinch_grip_R":"grip_R",new Vector3());
@@ -60,7 +60,13 @@ test("the authentic 68- and 60-triangle utensils rest on a rotated counter with 
       expect(utensil.socketWorld("grip_R",new Vector3()).distanceTo(grip)).toBeCloseTo(0.063,7);
     }else{
       expect(bounds.max.y-bounds.min.y).toBeCloseTo(0.072,6);
-      expect(utensil.socketWorld("pour_target",new Vector3()).y-counter.y).toBeCloseTo(0.048,7);
+      const centre=utensil.socketWorld("pour_target",new Vector3());
+      expect(centre.y-counter.y).toBeCloseTo(0.048,7);
+      const hit=new Raycaster(centre.clone().add(new Vector3(0,0.10,0)),new Vector3(0,-1,0)).intersectObject(utensil.mesh,true)[0]!;
+      expect(hit.object.name).toBe("pressed eight-ounce interior");
+      expect(centre.y-hit.point.y).toBeCloseTo(0.046,6);
+      expect(ladleLiquidSurface(0.000236588).y).toBeCloseTo(0,4);
+      expect(ladleLiquidSurface(0.000118294).y).toBeLessThan(-0.015);
     }
   }
 });
@@ -121,7 +127,7 @@ test("a ladle's physical rim follows a real scoop and rolls for dispensing, with
   for(const fraction of [0,0.37,1,0]){
     const accepted=interpolatePose(motion,fraction);
     const hand=asThree(p.sockets_from.pinch_grip_R).lerp(asThree(p.sockets_to.pinch_grip_R),fraction);
-    verifyVisibleContact(ladle,accepted,60);
+    verifyVisibleContact(ladle,accepted,216);
     expect(ladle.socketWorld("grip_R",new Vector3()).distanceTo(hand)).toBeLessThan(1e-9);
   }
   expect(()=>ladle.heldPose(f,"chop")).toThrow();

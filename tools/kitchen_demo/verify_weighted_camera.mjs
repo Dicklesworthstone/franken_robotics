@@ -1,6 +1,7 @@
 /** Exercise the running full-CAD kitchen against its local pretrained checkpoint. */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -26,6 +27,24 @@ try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
+  // Inspect the first clip on the wire, before its trained control can change
+  // the trajectory. Each eye must supply its own complete RGB at the same tick.
+  const firstClips = new Map(), simultaneous = new Map();
+  page.on('websocket', ws => ws.on('framesent', ({payload}) => {
+    if (typeof payload !== 'string') return;
+    const frame = JSON.parse(payload);
+    if (frame.type !== 'crew_fpv') return;
+    const key = frame.robot_id + '/' + frame.generation;
+    const pixels = Buffer.from(frame.rgb_base64, 'base64');
+    const sample = {bytes: pixels.length, digest: createHash('sha256').update(pixels).digest('hex')};
+    if (frame.frame_seq <= 16) {
+      if (!firstClips.has(key)) firstClips.set(key, new Map());
+      firstClips.get(key).set(frame.frame_seq, sample);
+    }
+    if (!simultaneous.has(frame.exposure_tick)) simultaneous.set(frame.exposure_tick, new Map());
+    simultaneous.get(frame.exposure_tick).set(key, sample.digest);
+    if (simultaneous.size > 64) simultaneous.delete(simultaneous.keys().next().value);
+  }));
   const url = new URL(values.url);
   const addFromPicker = !values['from-catalog'] && url.searchParams.get('robot') !== values.robot;
   if (values['from-catalog']) {
@@ -152,7 +171,7 @@ try {
   const peerId = initial.robotIds.find((id, index) =>
     id !== robot && (!values.peer || initial.robotArchetypes[index] === values.peer));
   assert(peerId, 'Camera handoff requires a second robot in the kitchen');
-  let allCameras;
+  let allCameras, firstClipDigests;
   if (crew) {
     const each = await page.waitForFunction(() => {
       const demo = window.__KITCHEN_DEMO__, {crewCameras} = demo.getStats(), fleet = demo.getLatestState().robots;
@@ -164,6 +183,15 @@ try {
       }) && crewCameras;
     }, undefined, {timeout:150000});
     allCameras = await each.jsonValue();
+    const eyes = allCameras.map(c => c.robot + '/' + c.generation), clips = eyes.map(key => firstClips.get(key));
+    for (const clip of clips) assert(clip?.size === 16 && [...clip.values()].every(f => f.bytes === 256 * 256 * 3),
+      'Each eye must supply a full 16-frame RGB clip');
+    const shared = [...simultaneous.values()].filter(frame => eyes.every(key => frame.has(key)));
+    assert(shared.length >= 16, 'The live crew must share at least 16 native exposure ticks');
+    for (const tick of shared) assert.equal(new Set(eyes.map(key => tick.get(key))).size, eyes.length,
+      'Distinct robot eyes must retain their own pixels at each shared exposure');
+    firstClipDigests = Object.fromEntries(clips.map((clip, i) => [allCameras[i].robot,
+      createHash('sha256').update(Array.from({length:16}, (_, n) => clip.get(n + 1).digest).join('')).digest('hex')]));
     assert(new Set(allCameras.map(c => c.latentNorm)).size > 1, 'Independent optical views must yield different encoder outputs');
   }
   await page.locator(`#fleet button.robot[data-robot="${peerId}"]`).click();
@@ -228,7 +256,7 @@ try {
     const replay = fileURLToPath(new URL('./verify_control_response.ts', import.meta.url));
     controlReplay = JSON.parse(execFileSync('bun', [replay], { input: JSON.stringify(input), encoding: 'utf8', timeout: 30000 }));
   }
-  console.log(JSON.stringify({ ...result, second, peer, allCameras, wallBetweenWindowsS, controlReplay, observedCameraLevels: boundary.levels, resetGeneration: reset.cameraGeneration }));
+  console.log(JSON.stringify({ ...result, second, peer, allCameras, firstClipDigests, wallBetweenWindowsS, controlReplay, observedCameraLevels: boundary.levels, resetGeneration: reset.cameraGeneration }));
 } finally {
   await browser.close();
 }

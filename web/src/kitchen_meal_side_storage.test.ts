@@ -360,6 +360,8 @@ test("from raw storage the arm-dog loads the combi and Optimus carries the citru
   const pan = props.cargo.get("broccoli-stock")!, caddy = props.cargo.get("side-lemons")!;
   const dressing = props.cargo.get("side-dressing")!, raised = dressing.getObjectByName("meal_grip_cook")!;
   const rawBail = caddy.getObjectByName("meal_grip_cook")!;
+  const shelf = new Group(), normal = new Vector3(Math.cos(stations.combi.yaw), 0, -Math.sin(stations.combi.yaw));
+  combiSeat(shelf, stations.combi, true);
   const origin = pan.getWorldPosition(new Vector3()), citrusOrigin = caddy.getWorldPosition(new Vector3());
   const pos = new Vector3();
   const idle = { source: "idle", frame_seq: 0, latency_ms: 0, collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0 };
@@ -367,6 +369,7 @@ test("from raw storage the arm-dog loads the combi and Optimus carries the citru
   let heat = 0, citrusTravelM = 0, coolerOpen = false, drainboardSupport = false, sinkRetreatM = 0;
   let sinkRoot: [number, number] | undefined, heldRawBail = false;
   let dressingOrigin: Vector3 | undefined, dressingTravelM = 0, graspedRaisedBail = false, supportedSquare = false;
+  let furthestInsert = -Infinity, backtrackM = 0;
   let sealedAfterDressing = false;
   // The heat step reads the last accepted door angle. Its first positive joules
   // arrive on the tick after the solver first accepts the fully sealed leaf.
@@ -398,6 +401,14 @@ test("from raw storage the arm-dog loads the combi and Optimus carries the citru
     if (b.lots["side-dressing"].holder === "optimus-01") {
       if (!dressingOrigin) dressingOrigin = dressing.getWorldPosition(new Vector3());
       dressingTravelM = Math.max(dressingTravelM, dressingOrigin.distanceTo(dressing.getWorldPosition(pos)));
+      if (dressingTravelM > 10) {
+        const offset = pos.clone().sub(shelf.position), depth = offset.dot(normal);
+        const lateral = Math.abs(normal.z * offset.x - normal.x * offset.z);
+        if (depth > -.46 && lateral < .015) {
+          furthestInsert = Math.max(furthestInsert, depth);
+          backtrackM = Math.max(backtrackM, furthestInsert - depth);
+        }
+      }
       graspedRaisedBail ||= cadFleet.workContactReached("optimus-01", raised.getWorldPosition(pos), .018) &&
         !cadFleet.workContactReached("optimus-01", pos, .024);
       if (!supportedSquare && dressingTravelM > 10 && contacts.supportsPlacement("side-dressing", "optimus-01", stations.combi.fixture)) {
@@ -427,6 +438,8 @@ test("from raw storage the arm-dog loads the combi and Optimus carries the citru
   expect(sinkRetreatM, diag).toBeGreaterThan(.20);
   expect(graspedRaisedBail, diag).toBe(true);
   expect(dressingTravelM, diag).toBeGreaterThan(10);
+  expect(furthestInsert, diag).toBeGreaterThan(0);
+  expect(backtrackM, diag).toBeLessThan(.05);
   expect(supportedSquare, diag).toBe(true);
   expect(sealedAfterDressing, diag).toBe(true);
   expect(b.completed.has("lemon-dressing"), diag).toBe(true);

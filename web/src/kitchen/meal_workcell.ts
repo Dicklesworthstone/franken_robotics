@@ -1682,7 +1682,9 @@ export class MealWorkcell {
             const {normal, at, yawError} = caddyEntry;
             const lateral = Math.abs(-normal.z * delta.x + normal.x * delta.z);
             if (lateral > .007 || Math.abs(yawError) > .022) {
-              const clearDepth = at.clone().sub(this.at).dot(normal);
+              // Stop feeding at the accepted depth while correcting a small lateral error.
+              // Pulling all the way back to the mouth on each crossing repeatedly retracts the caddy.
+              const clearDepth = Math.max(0, at.clone().sub(this.at).dot(normal));
               delta.addScaledVector(normal, Math.min(0, clearDepth - delta.dot(normal)));
             }
           }

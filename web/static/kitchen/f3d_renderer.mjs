@@ -74,6 +74,9 @@ export async function createKitchenRenderer(host, scene, camera, requested, prev
         gpu,
         maxBindings: 16384,
         maxDraws: 16384,
+        // The service kitchen's 1,098 node programs hold 16.96 MB of unique WGSL (UTF-16), just over FrankenThreeD's
+        // 16 MiB default. 64 MiB leaves room for the scene to grow while staying bounded.
+        nodePrograms: {maxShaderBytes: 64 * 1024 * 1024},
         scene: {
           maxGeometries: 4096,
           maxInstanceMeshes: 1024,

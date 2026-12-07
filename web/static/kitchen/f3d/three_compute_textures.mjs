@@ -64,6 +64,8 @@ export function createThreeComputeTextures({storage, poolFactory, targetFactory 
   const isTarget = binding => binding?.texture?.isRenderTargetTexture === true && !isDetachedColor(binding.texture) ||
     binding?.texture?.isDepthTexture === true && binding.texture.renderTarget != null;
   let pool = null, disposed = false, snapshotBytes = 0, resolving = false, poolDirty = false;
+  // Texture -> descriptions by option set, only while withInspection() runs.
+  let inspection = null;
   const live = () => { if (disposed) fail('DISPOSED', 'Compute texture inputs are disposed'); };
   const sourcePool = () => { live(); return pool ??= poolFactory({imageSnapshots, mediaSnapshots, nativeTargetDescriptors}); };
   const isStorage = binding => binding?.texture?.isStorageTexture === true;
@@ -79,6 +81,19 @@ export function createThreeComputeTextures({storage, poolFactory, targetFactory 
       fail('SOURCE', 'Compute sampled inputs require ready source data, decoded images or canvases');
     if (binding.store) fail('ACCESS', 'Source textures are read-only compute inputs; use StorageTexture for writes');
     if (!binding.isSampler && !binding.isSampledTexture) fail('BINDING', 'Expected a source texture or sampler binding');
+    // Inside withInspection() nothing can change the texture or this owner, so
+    // one description per texture and option set answers every repeat.
+    const slot = (initialize ? 1 : 0) + (copyDestination ? 2 : 0);
+    let described = inspection?.get(t);
+    if (described?.[slot] !== undefined) return described[slot];
+    const shape = describeSource(t, initialize, copyDestination);
+    if (inspection) {
+      if (!described) inspection.set(t, described = []);
+      described[slot] = shape;
+    }
+    return shape;
+  }
+  function describeSource(t, initialize, copyDestination) {
     const destination = (copyDestination || copyDestinations.has(t)) && current.get(t);
     if (destination?.alive && destination.version === t.version) {
       // Native Textures.updateTexture returns early for an unchanged Texture
@@ -787,6 +802,60 @@ export function createThreeComputeTextures({storage, poolFactory, targetFactory 
   }
   return {
     layoutOf, captureBinding, captureShared, captureCopyDestination,
+    /** Run read-only layout and sample queries that share texture descriptions.
+     * The caller guarantees run() mutates no texture, image or capture state. */
+    withInspection(run) {
+      if (inspection) return run();
+      inspection = new Map();
+      try { return run(); } finally { inspection = null; }
+    },
+    captureDepthCopy(texture, {destination = false} = {}) {
+      live();
+      if (texture?.isDepthTexture !== true) fail('COPY', 'Depth copies require two source depth textures');
+      if (isTarget({texture})) return targets().captureCopy(texture);
+      if (isDetachedDepth({texture})) return depths().captureCopy(texture);
+      if (texture.isExternalTexture !== true) fail('COPY', 'Expected external, detached or target-owned depth');
+      const snapshot = captureBinding({texture, isSampledTexture: true});
+      try {
+        this.depthCopyShape(snapshot, {destination});
+        if (destination) { snapshot.externalDestination = true; snapshot.generateMipmaps = false; }
+        return snapshot;
+      } catch (error) { releaseLease(snapshot); throw error; }
+    },
+    depthCopyShape(snapshot, {destination = false} = {}) {
+      live();
+      if (targetInputs?.owns(snapshot)) return targetInputs.copyShape(snapshot);
+      if (depthInputs?.owns(snapshot)) return depthInputs.copyShape(snapshot);
+      if (!leases.has(snapshot) || snapshot.sampler) fail('BINDING', 'Expected a captured external depth image');
+      validate(snapshot);
+      const shape = sourcePool().inspect(snapshot.record.texture);
+      if (!shape.externalTexture || shape.sampleType !== 'depth') fail('COPY', 'Expected borrowed native depth storage');
+      if ((shape.externalTexture.usage & (destination ? 2 : 1)) === 0)
+        fail('COPY', `External depth ${destination ? 'destinations' : 'sources'} require native ${destination ? 'COPY_DST' : 'COPY_SRC'} usage`);
+      return Object.freeze({width: shape.width, height: shape.height, depth: 1, mipLevelCount: 1,
+        format: shape.format, sampleCount: 1, viewDimension: '2d'});
+    },
+    depthCopySignal(snapshot) { return targetInputs?.owns(snapshot) ? targetInputs.copySignal(snapshot) : null; },
+    copyDepthTextures(source, destination, run) {
+      live();
+      if (typeof run !== 'function') fail('COPY', 'Expected a synchronous native depth copy');
+      const snapshots = [source, destination]; this.validateDispatch(snapshots);
+      // Import external views before entering any owned attachment borrow.
+      // All three families keep their existing allocation and error owners.
+      for (const snapshot of snapshots) if (leases.has(snapshot)) this.resolve(snapshot);
+      const nativeTexture = snapshot => targetInputs?.owns(snapshot) ? targetInputs.nativeTexture(snapshot)
+        : depthInputs?.owns(snapshot) ? depthInputs.nativeTexture(snapshot) : sourcePool().nativeTexture(snapshot.record.texture);
+      return this.withDispatch(snapshots, () => {
+        const copy = nativeDestination => {
+          const result = run(nativeTexture(source), nativeDestination);
+          this.validateDispatch(snapshots); return result;
+        };
+        if (leases.has(destination)) return this.writeCopyDestination(destination, copy);
+        if (depthInputs?.owns(destination)) return depthInputs.writeTexture(destination, copy);
+        // Target dispatches already capture native validation and completion.
+        return copy(nativeTexture(destination));
+      });
+    },
     withNativeEffectTextures(textures, run) {
       live();
       if (!Array.isArray(textures) || textures.length > 64 || typeof run !== 'function' ||

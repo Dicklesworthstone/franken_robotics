@@ -53,6 +53,8 @@ export class ThreeNodeProgramError extends Error {
 }
 const fail = (code, message) => { throw new ThreeNodeProgramError(code, message); };
 const functionToString = Function.prototype.toString;
+// Marks the native renderer's getTextureSampleData (three_compute.mjs).
+const NATIVE_SAMPLE_DATA = Symbol.for('f3d.nativeSampleData');
 function cacheKeyProperty(material) {
   for (let owner = material; owner; owner = Object.getPrototypeOf(owner)) {
     const property = Object.getOwnPropertyDescriptor(owner, 'customProgramCacheKey');
@@ -209,6 +211,27 @@ export function createThreeNodePrograms({three, renderer, maxPrograms = 4096, ma
   for (const [name, value] of Object.entries({maxPrograms, maxNodes, maxShaderBytes, maxUniformBytes, maxAttributeBytes, maxBindGroups}))
     if (!Number.isSafeInteger(value) || value < 1) fail('LIMIT', `Invalid ${name}`);
   const frame = renderer._nodes.nodeFrame, cache = new WeakMap(), entries = new Set();
+  // The pinned NodeFrame.updateNode runs no update for a RENDER or FRAME node
+  // already stamped with the current renderId or frameId. Only Node's own
+  // accessors qualify, so deciding this runs no application code.
+  const nodeFrameUpdate = three.NodeFrame?.prototype.updateNode, nodeFrameMaps = three.NodeFrame?.prototype._getMaps;
+  const settledUpdate = node => {
+    if (nodeFrameUpdate === undefined || frame.updateNode !== nodeFrameUpdate || frame._getMaps !== nodeFrameMaps ||
+        node.getUpdateType !== three.Node.prototype.getUpdateType || node.updateReference !== three.Node.prototype.updateReference) return false;
+    const type = node.updateType, maps = type === 'render' || type === 'frame' ? frame.updateMap.get(node) : undefined;
+    return maps !== undefined && (type === 'render' ? maps.renderId === frame.renderId : maps.frameId === frame.frameId);
+  };
+  // Run the draw's update nodes, checking PMREM inputs after each one that can
+  // run code. A settled node changes nothing, so the previous check still holds.
+  const updateNodes = state => {
+    let checked = false;
+    for (const node of state.builder.updateNodes) {
+      const settled = checked && settledUpdate(node);
+      frame.updateNode(node);
+      if (!settled) checkPMREM(state);
+      checked = true;
+    }
+  };
   const effects = createThreeNodeEffects(three, renderer, {fail});
   const inspectRendererContext = (code = 'GRAPH', matrixValues = true) =>
     inspectThreeLightingContext(three, renderer.contextNode, code, matrixValues, renderer, effects.inspectPipelineState);
@@ -239,6 +262,17 @@ export function createThreeNodePrograms({three, renderer, maxPrograms = 4096, ma
   const families = nodeMaterialFamilies(three);
   const sourceMaterialPrototypes = new Set([three.Material.prototype, ...families.keys(),
     ...[...MATERIAL_CONVERSIONS.keys()].map(name => three[name]?.prototype).filter(Boolean)]);
+  // r186 NodeMaterial declares `set type(_value) { /* */ }`: copying a source
+  // material's type into a view calls it without any effect.
+  const typeSetter = Object.getOwnPropertyDescriptor(three.NodeMaterial.prototype, 'type')?.set;
+  const inertTypeSetter = typeof typeSetter === 'function' &&
+    /^set type\(\s*_value\s*\)\s*\{\s*(?:\/\*\s*\*\/)?\s*\}$/.test(Function.prototype.toString.call(typeSetter)) ? typeSetter : null;
+  const inertViewType = view => {
+    if (inertTypeSetter === null || Object.hasOwn(view, 'type')) return false;
+    for (let owner = Object.getPrototypeOf(view); owner !== null; owner = Object.getPrototypeOf(owner))
+      if (Object.hasOwn(owner, 'type')) return Object.getOwnPropertyDescriptor(owner, 'type').set === inertTypeSetter;
+    return false;
+  };
   const sourceMaterialAccessors = new Map();
   for (const prototype of sourceMaterialPrototypes)
     for (const [name, descriptor] of Object.entries(Object.getOwnPropertyDescriptors(prototype)))
@@ -332,6 +366,21 @@ export function createThreeNodePrograms({three, renderer, maxPrograms = 4096, ma
     // Match NodeLibrary.fromMaterial's enumerable-property copy without making
     // a new material on every admission/cache lookup. Reset removed properties
     // to source defaults; otherwise deleting an authored slot would retain it.
+    // When the previous copy left every key as a plain writable own field of
+    // the view (or the inert source type setter), an unchanged key sequence
+    // needs only the stores that differ: storing an identical value into such
+    // a field, or calling that empty setter, is not observable.
+    if (record.plain && (!record.inertType || inertViewType(record.view))) {
+      const {list, view} = record;
+      let index = 0, same = true;
+      for (const key in material) {
+        if (list[index] !== key) { same = false; break; }
+        const value = material[key];
+        if (!(key === 'type' && record.inertType) && !Object.is(view[key], value)) view[key] = value;
+        index++;
+      }
+      if (same && index === list.length) { view.version = material.version; return view; }
+    }
     const keys = new Set();
     for (const key in material) { record.view[key] = material[key]; keys.add(key); }
     for (const key of record.keys) if (!keys.has(key)) {
@@ -342,6 +391,13 @@ export function createThreeNodePrograms({three, renderer, maxPrograms = 4096, ma
     // this private view while copying. The original material owns invalidation.
     record.view.version = material.version;
     record.keys = keys;
+    record.list = [...keys];
+    record.inertType = keys.has('type') && inertViewType(record.view);
+    record.plain = record.list.every(key => {
+      if (key === 'type' && record.inertType) return true;
+      const descriptor = Object.getOwnPropertyDescriptor(record.view, key);
+      return descriptor !== undefined && Object.hasOwn(descriptor, 'value') && descriptor.writable === true;
+    });
     return record.view;
   }
   const rawUniformBuffer = node => node instanceof three.BufferNode && !node.isStorageBufferNode && !node.isArrayBufferNode;
@@ -1081,10 +1137,19 @@ export function createThreeNodePrograms({three, renderer, maxPrograms = 4096, ma
       fail('TEXTURE', 'Native float32 texture filtering requires the float32-filterable feature; nearest texel reads remain available');
     if (typeof renderer.backend?.utils?.getTextureSampleData !== 'function')
       fail('SOURCE', 'The native renderer must provide source texture sample metadata');
-    const {primarySamples} = renderer.backend.utils.getTextureSampleData(texture), multisampled = primarySamples > 1;
-    if (primarySamples !== 1 && !(primarySamples === 4 && depth && viewDimension === '2d'))
-      fail('TEXTURE', 'Native graphics require resolved color or one/four-sample 2D depth views');
-    const layout = targetLayout ?? sourceLayout ?? renderer._getSampledTextureInputs?.().layoutOf({texture, isSampledTexture: true, isSampler: true, store: false});
+    const queries = () => {
+      const {primarySamples} = renderer.backend.utils.getTextureSampleData(texture), multisampled = primarySamples > 1;
+      if (primarySamples !== 1 && !(primarySamples === 4 && depth && viewDimension === '2d'))
+        fail('TEXTURE', 'Native graphics require resolved color or one/four-sample 2D depth views');
+      return {multisampled, layout: targetLayout ?? sourceLayout ??
+        renderer._getSampledTextureInputs?.().layoutOf({texture, isSampledTexture: true, isSampler: true, store: false})};
+    };
+    // The native sample query begins by acquiring the shared texture owner, and
+    // nothing between the two queries mutates sources or owners: let them share
+    // one description of an ordinary texture instead of describing it twice.
+    const shared = !storage && renderer.backend.utils.getTextureSampleData[NATIVE_SAMPLE_DATA] === true &&
+      typeof renderer._getSampledTextureInputs === 'function' ? renderer._getSampledTextureInputs() : null;
+    const {multisampled, layout} = typeof shared?.withInspection === 'function' ? shared.withInspection(queries) : queries();
     if ((media || storage || dataVolume || integerData || integerType && target || framebuffer || target && ['cube', '2d-array', '3d'].includes(viewDimension)) && !layout?.texture)
       fail('TEXTURE', 'Missing shared GPU texture sampling layout');
     if (layout && (layout.texture?.sampleType !== sampleType || layout.texture.viewDimension !== viewDimension ||
@@ -1104,7 +1169,13 @@ export function createThreeNodePrograms({three, renderer, maxPrograms = 4096, ma
     return value;
   }
   function textureSignature(nodes, references = null, filtering = null, mappings = null) {
-    const aliases = new Map(), checked = new Map();
+    const aliases = new Map(), checked = new Map(), samples = new Map();
+    // One texture can feed dozens of nodes (a PMREM atlas, a shadow depth map).
+    // Its sample metadata is an idempotent owner query; ask once per texture.
+    const primarySamples = texture => {
+      if (!samples.has(texture)) samples.set(texture, renderer.backend.utils.getTextureSampleData(texture).primarySamples);
+      return samples.get(texture);
+    };
     return JSON.stringify(nodes.map(node => {
       const texture = references ? textureValue(node, references) : node.value;
       if (!aliases.has(texture.uuid)) aliases.set(texture.uuid, aliases.size);
@@ -1139,7 +1210,7 @@ export function createThreeNodePrograms({three, renderer, maxPrograms = 4096, ma
         texture.is3DTexture === true, texture.isData3DTexture === true, node.isTexture3DNode === true,
         texture.is3DTexture === true || texture.isData3DTexture === true ? [texture.wrapS, texture.wrapT, texture.wrapR] : null,
         texture.isCubeTexture === true ? mappings?.get(node) ?? texture.mapping : null,
-        renderer.backend.utils.getTextureSampleData(texture).primarySamples,
+        primarySamples(texture),
         texture.isDepthTexture === true, texture.isDepthTexture === true ? texture.compareFunction : null,
         node.isSampleCompare?.() === true, texture.isDepthTexture === true && texture.compareFunction !== null
           ? renderer.hasCompatibility(three.Compatibility.TEXTURE_COMPARE) : null,
@@ -1318,7 +1389,8 @@ export function createThreeNodePrograms({three, renderer, maxPrograms = 4096, ma
       volume = prototype === three.VolumeNodeMaterial?.prototype;
     if (!lit && !material.isMeshBasicNodeMaterial && material.lights !== false)
       fail('LIGHTS', 'Base NodeMaterial graphs must be unlit');
-    const lights = sourceLights(material, context, extension), lightsNode = authoredLightsNode(material);
+    const geometrySetup = customGeometrySetup(sourceMaterial) || lazyGeometrySetup(sourceMaterial);
+    const lights = sourceLights(material, context, extension || geometrySetup), lightsNode = authoredLightsNode(material);
     const authoredNodes = new Set(authoredLightings(lightsNode));
     if (physical && material.useTransmission && (typeof renderer.copyFramebufferToTexture !== 'function' ||
         typeof renderer.getCanvasTarget !== 'function' || typeof renderer._getSampledTextureInputs !== 'function'))
@@ -1626,6 +1698,10 @@ export function createThreeNodePrograms({three, renderer, maxPrograms = 4096, ma
     // some later enum/mapping changes on that existing NodeBuilderState.
     const extension = registeredExtension || !geometrySetup &&
       (retainMaterial || hasThreeCustomProgramCacheKey(three, material) || sharedBasicEnvironmentMaterial(material));
+    // Geometry setup and material shading have one source RenderObject owner.
+    // Its dynamic key and NodeManager scene entrances must survive together;
+    // a texture/light/fog change must not fall back to an unshared constructor.
+    const materialProfile = !!extension || geometrySetup;
     const prototype = materialPrototype(prepared);
     // r186 keys InstancedMesh builders by object UUID: their instance nodes
     // close over that object's matrix/color attributes. Reuse the existing
@@ -1691,7 +1767,7 @@ export function createThreeNodePrograms({three, renderer, maxPrograms = 4096, ma
         !extension && !geometrySetup && prepared.lights !== true || prepared.isShadowPassMaterial === true ||
         (geometrySetup ? ['lightsNode', 'contextNode'] : extension ? ['geometryNode', 'lightsNode', 'contextNode']
           : [...GRAPH_SLOTS, 'contextNode']).some(name => prepared[name] != null) ||
-        !extension && [...MATERIAL_MAPS].some(name => prepared[name] != null) ||
+        !materialProfile && [...MATERIAL_MAPS].some(name => prepared[name] != null) ||
         Object.values(Object.getOwnPropertyDescriptors(material)).some(property => property.enumerable && !Object.hasOwn(property, 'value')) ||
         Object.entries(object.geometry.attributes).some(([name, attribute]) =>
           attribute.array?.constructor !== Float32Array && !(skinExtension && name === 'skinIndex' &&
@@ -1705,9 +1781,9 @@ export function createThreeNodePrograms({three, renderer, maxPrograms = 4096, ma
           !instancedGeometryExtension && (attribute.isInstancedBufferAttribute || attribute.data?.isInstancedInterleavedBuffer) ||
           attribute.isStorageInstancedBufferAttribute ||
           attribute.isStorageBufferAttribute && !geometrySetup && !ordinaryGeometryExtension && !primitiveExtension) ||
-        !extension && (context.scene?.environment || context.scene?.environmentNode || context.scene?.fog || context.scene?.fogNode) ||
-        !extension && context.camera?.isArrayCamera || context.lightsNode || !extension && (context.lights?.length || lights.length ||
-          context.lightingEnabled === false || renderer.lighting?.enabled === false || rendererContextSignature !== null) ||
+        !materialProfile && (context.scene?.environment || context.scene?.environmentNode || context.scene?.fog || context.scene?.fogNode) ||
+        !extension && context.camera?.isArrayCamera || context.lightsNode || !materialProfile && (context.lights?.length || lights.length ||
+          context.lightingEnabled === false || renderer.lighting?.enabled === false) || !extension && rendererContextSignature !== null ||
         !extension && (context.clippingContext?.unionPlanes?.length || context.clippingContext?.intersectionPlanes?.length) ||
         !extension && ((context.colorAttachmentCount ?? 1) !== 1 || renderer.getMRT?.() != null) ||
         renderer.getOutputRenderTarget?.()?.multiview) return null;
@@ -1722,7 +1798,7 @@ export function createThreeNodePrograms({three, renderer, maxPrograms = 4096, ma
     const clippingKey = threeNodeClippingCacheKey(context, fail);
     // Admission runs during projection, before the source light list is ready.
     // Only actual program construction may initialize NodeManager's call key.
-    if (validationOnly) return {chain, geometrySetup, namedGeometry, materialProfile: !!extension, clippingKey};
+    if (validationOnly) return {chain, geometrySetup, namedGeometry, materialProfile, clippingKey};
     let contextId = builderContexts.get(attachment);
     if (contextId === undefined) builderContexts.set(attachment, contextId = builderContexts.size);
     const {hash, hashArray} = three.NodeUtils;
@@ -1744,10 +1820,10 @@ export function createThreeNodePrograms({three, renderer, maxPrograms = 4096, ma
       const enabled = renderer.lighting?.enabled !== false, values = [0, enabled ? 1 : 0];
       if (enabled) {
         values.push(lightsNode.getCacheKey(true), renderer.shadowMap?.enabled ? 1 : 0, renderer.shadowMap?.type);
-        const environmentNode = extension ? sceneEnvironmentNode(context.scene) : null;
+        const environmentNode = materialProfile ? sceneEnvironmentNode(context.scene) : null;
         if (environmentNode) values.push(environmentNode.getCacheKey());
       }
-      const fogNode = extension ? sceneFogNode(context) : null;
+      const fogNode = materialProfile ? sceneFogNode(context) : null;
       if (fogNode) values.push(fogNode.getCacheKey());
       callKey.key = hashArray(values);
     }
@@ -1757,7 +1833,7 @@ export function createThreeNodePrograms({three, renderer, maxPrograms = 4096, ma
       ? hash(callKey.key, context.camera.cameras.length) : callKey.key;
     const dynamic = hash(object.receiveShadow ? hash(cameraKey, 1) : cameraKey,
       renderer.contextNode.id, renderer.contextNode.version);
-    return {contextId, dynamic, chain, lightsNode, geometrySetup, namedGeometry, materialProfile: !!extension, clippingKey};
+    return {contextId, dynamic, chain, lightsNode, geometrySetup, namedGeometry, materialProfile, clippingKey};
   }
   function keyOf(material, object, {camera, scene, colorAttachmentCount = renderer.getRenderTarget?.()?.textures.length ?? 1, lightsNode = null, lightingEnabled = renderer.lighting?.enabled !== false} = {}, lights = [], environment = null, instanceSignature = null, skinSignature = null, morphSignature = null, fogKey = null, clippingKey = '0/0', filtering = null, side = material.side, version = material.version, rendererContextSignature = inspectRendererContext()) {
     // Match the source's graph cache key. Uniform values never participate.
@@ -1838,7 +1914,8 @@ export function createThreeNodePrograms({three, renderer, maxPrograms = 4096, ma
       fail('MATERIAL_CACHE', 'Adding shared geometry setup to an existing native material requires material.dispose()');
     const profile = () => {
       const prepared = inspect(material, object, context);
-      const construction = sharedConstruction(material, prepared, object, context, sourceLights(prepared, context, materialExtension(material)),
+      const construction = sharedConstruction(material, prepared, object, context, sourceLights(prepared, context,
+        materialExtension(material) || geometryProfile || customGeometrySetup(material) || lazyGeometrySetup(material)),
         inspectRendererContext(), false, geometryProfile, materialProfile);
       if (!construction || construction.chain !== chain)
         fail('HOOK', 'Custom native material construction must retain its shared source profile');
@@ -2848,7 +2925,7 @@ export function createThreeNodePrograms({three, renderer, maxPrograms = 4096, ma
       // render object already refreshed without evaluating nodes or bindings.
       if (kind === three.RenderObjectRefreshType.SHARED) {
         if (!context.beforeDone) runBefore(state);
-        for (const node of state.builder.updateNodes) { frame.updateNode(node); checkPMREM(state); }
+        updateNodes(state);
         acceptRendererContext(state);
       }
       const previous = record.packet;
@@ -2902,10 +2979,7 @@ export function createThreeNodePrograms({three, renderer, maxPrograms = 4096, ma
       bundleGeometry = context.captureGeometry?.(attributes?.geometry ??
         (state.generated ? generatedAttributes.geometry(state.attributeOwner) : state.geometry), attributes, descriptor.attributes);
       const indirect = context.captureIndirect?.() ?? null;
-      for (const node of state.builder.updateNodes) {
-        frame.updateNode(node);
-        checkPMREM(state);
-      }
+      updateNodes(state);
       acceptRendererContext(state);
       assertInstances(object, state.instanceSignature);
       assertBatch(object, state.batchSignature);

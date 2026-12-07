@@ -9,7 +9,7 @@ import { CommissaryFleetController, manifestFromKitchenFiles } from "./kitchen/l
 import { parseStaffManifest } from "./kitchen/kitchen_staff";
 import { MealProps } from "./kitchen/meal_props";
 import { KitchenMealService, mealStations, minestroneIngredients } from "./kitchen/meal_service";
-import { measureKitchenLab } from "./kitchen/meal_thermal";
+import { measureKitchenLab, withRangeBurners } from "./kitchen/meal_thermal";
 import { MealWorkcell } from "./kitchen/meal_workcell";
 import { ServingPan } from "./kitchen/serving_pan";
 import { ServiceContacts } from "./kitchen/meal_contacts";
@@ -57,7 +57,9 @@ const hardware = await loader.parseAsync(await read("fixtures/equipment_contacts
 installEquipmentContacts(model, manifest, hardware.scene);
 assert(await initKitchenWasm(), "The mechanics replay needs the production Rust kernel");
 thermal.initSync({ module: await read("thermal/fs_kitchen_engine_bg.wasm").arrayBuffer() });
-const lab = measureKitchenLab(thermal), stations = mealStations(manifest.fixtures);
+const twin = await import(new URL("../static/kitchen/twin/frob_kitchen_twin.js", import.meta.url).href);
+twin.initSync({ module: await read("twin/frob_kitchen_twin_bg.wasm").arrayBuffer() });
+const lab = withRangeBurners(measureKitchenLab(thermal), twin), stations = mealStations(manifest.fixtures);
 const scene = new Scene();
 scene.add(model);
 const movers = createKitchenMovers(model, manifest);

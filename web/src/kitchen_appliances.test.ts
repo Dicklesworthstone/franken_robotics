@@ -4,7 +4,7 @@ import { KitchenAppliances } from "./kitchen/appliances";
 import { initKitchenWasm } from "./kitchen/badas_edge";
 import { LemonBroccoliSide } from "./kitchen/meal_side";
 import { KitchenMealService, mealStations } from "./kitchen/meal_service";
-import { measureKitchenLab, Stockpot } from "./kitchen/meal_thermal";
+import { measureKitchenLab, Stockpot, withRangeBurners } from "./kitchen/meal_thermal";
 
 engine.initSync({
   module: await Bun.file(new URL("../static/kitchen/thermal/fs_kitchen_engine_bg.wasm", import.meta.url))
@@ -13,6 +13,50 @@ engine.initSync({
 const lab = measureKitchenLab(engine);
 const native = await initKitchenWasm();
 const closed = { cooler: 0, freezer: 0, combi: 0, holding: 0 };
+
+test("installed native range heads keep the same heat, water and firing at service and camera frame rates", async () => {
+  const bindings = await import(new URL("../static/kitchen/twin/frob_kitchen_twin.js", import.meta.url).href);
+  bindings.initSync({ module: await Bun.file(new URL("../static/kitchen/twin/frob_kitchen_twin_bg.wasm", import.meta.url)).arrayBuffer() });
+  const measured = withRangeBurners(lab, bindings);
+  expect(() => new Stockpot(measured, 0, "20qt")).toThrow();
+  for (const size of ["20qt", "8qt"] as const) {
+    const head = measured.range![size], tare = size === "20qt" ? 2.2 : 1.2;
+    expect(head.fullInputW).toBe(10250);
+    const direct = head.step({ temperatureC: 22, waterKg: 1, solidsJK: tare * 500 }, 1, 1);
+    const pots = [30, 32].map(hz => {
+      const pot = new Stockpot(measured, tare, size);
+      pot.add(0, 1, 22);
+      for (let i = 0; i < hz; i++) {
+        pot.advance(1 / hz, "boil");
+        // An empty ladle passes this kettle every frame before it actually scoops.
+        pot.transferMixedKg(null, 0);
+        pot.transferMass(null, 0, 0);
+        if (i + 1 < hz) expect(pot.burner().gasJ).toBe(0);
+      }
+      expect(pot.temperatureC).toBeCloseTo(direct.temperatureC, 9);
+      expect(pot.suppliedJ).toBeCloseTo(direct.potW, 7);
+      expect(pot.burner().gasJ).toBeCloseTo(direct.gasW, 7);
+      expect(pot.burner().gasW).toBeGreaterThan(pot.burner().panW);
+      const before = pot.burner().gasJ;
+      const quarter = head.step({temperatureC: pot.temperatureC, waterKg: pot.waterKg, solidsJK: tare * 500}, 1, 0.25);
+      pot.advance(0.25, "boil");
+      expect(() => pot.transferMass(pot, 0, 0.01)).toThrow();
+      expect(() => pot.transferMixedKg(null, Number.NaN)).toThrow();
+      expect(pot.burner().gasJ).toBe(before);
+      pot.advance(0.75, "off");
+      expect(pot.burner().gasW).toBe(0);
+      expect(pot.burner().gasJ - before).toBeCloseTo(0.25 * quarter.gasW, 5);
+      pot.add(0, 0.2, 4);
+      const chilled = pot.temperatureC;
+      for (let i = 0; i < hz * 2; i++) pot.advance(1 / hz, "boil");
+      expect(pot.temperatureC).toBeGreaterThan(chilled);
+      expect(pot.waterKg + pot.evaporatedKg).toBeCloseTo(1.2, 10);
+      return pot;
+    });
+    expect(pots[0]!.temperatureC).toBeCloseTo(pots[1]!.temperatureC, 10);
+    expect(pots[0]!.burner().gasJ).toBeCloseTo(pots[1]!.burner().gasJ, 7);
+  }
+});
 
 test("real commissary walk-ins respond independently to partial, full and sealed apertures and balance heat", () => {
   expect(typeof native?.kitchen_door_exchange).toBe("function");

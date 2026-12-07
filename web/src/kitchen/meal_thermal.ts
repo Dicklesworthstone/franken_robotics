@@ -1,6 +1,14 @@
 import type * as KitchenLab from "../../static/kitchen/thermal/fs_kitchen_engine";
 import assembly from "../../static/kitchen/assets/commissary_catering_3200.fsim.json";
 import { CarrotCutting } from "./meal_fracture";
+import { loadKitchenTwin, rangeBurnerInputW, stepPot, type KitchenTwinBindings, type PotContents, type PotStep } from "./appliance_twin";
+
+type KettleSize = "20qt" | "8qt";
+type Setting = "off" | "boil" | "simmer" | "hold" | "pass";
+interface RangeHead {
+  fullInputW: number;
+  step(contents: PotContents, knob: number, seconds: number): PotStep;
+}
 
 export interface KitchenMeasurements {
   gasEfficiency: number;
@@ -12,6 +20,7 @@ export interface KitchenMeasurements {
   carrotFractureJ: number;
   carrotPieces: number;
   cutReceipt: string;
+  range?: Readonly<Record<KettleSize, RangeHead>>;
   /** A fresh knife and contact history for one service shift. Its material WASM state is lazy. */
   createCarrotCutting(): CarrotCutting;
 }
@@ -112,16 +121,36 @@ export function measureKitchenLab(lab: typeof KitchenLab, pressurePa = 101325): 
 
 export async function loadKitchenMeasurements() {
   const url = "/kitchen/thermal/fs_kitchen_engine.js";
-  const bindings: typeof KitchenLab = await import(url);
+  const [bindings, twin]: [typeof KitchenLab, KitchenTwinBindings] = await Promise.all([import(url), loadKitchenTwin()]);
   await bindings.default();
-  return measureKitchenLab(bindings);
+  return withRangeBurners(measureKitchenLab(bindings), twin);
+}
+
+/** Diameter and lid-seat height from FrankenSim's published 20 qt soup pot and 8 qt pasta pot. */
+export function withRangeBurners(measured: KitchenMeasurements, bindings: KitchenTwinBindings): KitchenMeasurements {
+  const twin = new bindings.KitchenTwin();
+  function head(fixtureId: string, diameterM: number, heightM: number): RangeHead {
+    const fixture = assembly.fixtures.find(f => f.fixture_id === fixtureId)!;
+    const fullInputW = rangeBurnerInputW(fixture);
+    const roomK = assembly.ambient.t_amb_k, pressurePa = measured.pressurePa;
+    // The assembly names no standing pilot input. Stainless emissivity is the source grade's 0.3.
+    const index = twin.add_burner(fullInputW, 0, diameterM, roomK, pressurePa);
+    const shape = { diameterM, heightM, emissivity: 0.3 };
+    return { fullInputW, step: (pot, knob, dt) => stepPot(twin, index, knob, dt, pot, shape, roomK - 273.15, pressurePa) };
+  }
+  try {
+    return { ...measured, range: { "20qt": head("range-6b-1", 0.31, 0.259), "8qt": head("range-6b-2", 0.24, 0.179) } };
+  } catch (error) {
+    twin.free();
+    throw error;
+  }
 }
 
 const waterHeatJkgK = 4184;
 const vaporHeatJkg = 2_257_000;
 const ambientC = 22;
 
-/** Stirred batch and steel vessel share one temperature. Heat transfer and pot losses are estimates. */
+/** A stirred inventory shares its temperature with the steel vessel. The two range kettles use the native hob plant. */
 export class Stockpot {
   temperatureC = ambientC;
   foodKg = 0;
@@ -132,8 +161,13 @@ export class Stockpot {
   private gasW = 0;
   private panW = 0;
   private gasJ = 0;
-  constructor(readonly lab: KitchenMeasurements, private steelKg: number) {
-    if (!Number.isFinite(steelKg) || steelKg < 0) throw new RangeError("Invalid vessel tare");
+  private readonly head?: RangeHead;
+  private pendingS = 0;
+  private setting: Setting = "off";
+  private lastLossW = 0;
+  constructor(readonly lab: KitchenMeasurements, private steelKg: number, size?: KettleSize) {
+    if (!Number.isFinite(steelKg) || steelKg < 0 || size && steelKg === 0) throw new RangeError("Invalid vessel tare");
+    this.head = size && lab.range?.[size];
   }
 
   get contentsKg() {
@@ -143,7 +177,25 @@ export class Stockpot {
     return this.steelKg * 500 + this.foodKg * 3600 + this.waterKg * waterHeatJkgK;
   }
   burner() {
-    return { gasW: this.gasW, panW: this.panW, gasJ: this.gasJ, firing: this.gasW / this.lab.gasRingW };
+    return { gasW: this.gasW, panW: this.panW, gasJ: this.gasJ, firing: this.gasW / (this.head?.fullInputW ?? this.lab.gasRingW) };
+  }
+
+  private flushRange() {
+    if (!this.head || this.pendingS === 0) return;
+    const targetC = this.setting === "boil" ? this.lab.boilingC + 1 : this.setting === "simmer" ? this.lab.boilingC - 4 : 66;
+    const demandW = Math.max(0, this.lastLossW + 230 * (targetC - this.temperatureC));
+    const knob = this.setting === "off" || !this.contentsKg ? 0 : this.lab.gasInputFor(demandW) / this.lab.gasRingW;
+    const q = this.head.step({ temperatureC: this.temperatureC, waterKg: this.waterKg,
+      solidsJK: this.steelKg * 500 + this.foodKg * 3600 }, knob, this.pendingS);
+    this.temperatureC = q.temperatureC;
+    this.waterKg = q.waterKg;
+    this.evaporatedKg += q.boiledKg;
+    this.gasW = q.gasW;
+    this.panW = q.potW;
+    this.lastLossW = q.lossW;
+    this.suppliedJ += q.potW * this.pendingS;
+    this.gasJ += q.gasW * this.pendingS;
+    this.pendingS = 0;
   }
 
   add(foodKg: number, waterKg: number, temperatureC: number) {
@@ -151,6 +203,7 @@ export class Stockpot {
       throw new Error("Invalid ingredient mass or temperature");
     }
     if (foodKg === 0 && waterKg === 0) return;
+    this.flushRange();
     const previous = this.capacity;
     this.foodKg += foodKg;
     this.waterKg += waterKg;
@@ -161,11 +214,28 @@ export class Stockpot {
   /** Positive heat above the pressure-dependent boiling point leaves as water vapor. */
   advance(
     dt: number,
-    setting: "off" | "boil" | "simmer" | "hold" | "pass",
+    setting: Setting,
     shelf?: { limitW: number; setpointC: number },
   ) {
     if (!Number.isFinite(dt) || dt < 0) throw new RangeError("Invalid stockpot time step");
     if (dt === 0) return;
+    if (this.head) {
+      if (this.setting !== setting) {
+        this.flushRange();
+        this.setting = setting;
+        if (setting === "off") this.gasW = this.panW = 0;
+      }
+      if (setting !== "pass") {
+        // Match FrankenSim's one-second grade clock. A knob or inventory change closes its fraction first.
+        while (dt > 0) {
+          const step = Math.min(dt, 1 - this.pendingS);
+          this.pendingS += step;
+          dt -= step;
+          if (this.pendingS >= 1 - 1e-12) this.flushRange();
+        }
+        return;
+      }
+    }
     this.gasW = this.panW = 0;
     if (this.contentsKg === 0) {
       // The burner is off when the kettle is empty. Its steel still exchanges heat with the room.
@@ -215,6 +285,7 @@ export class Stockpot {
 
   drainPasta(dryKg: number) {
     if (!Number.isFinite(dryKg) || dryKg < 0) throw new RangeError("Invalid dry pasta mass");
+    this.flushRange();
     // Absorption is a recipe estimate. Weigh the discarded water separately.
     const retained = Math.min(this.waterKg, 1.45 * dryKg);
     const drain = this.waterKg - retained;
@@ -224,12 +295,13 @@ export class Stockpot {
 
   /** Move the constituents and return the sensible energy they carried, in joules relative to 0 °C. */
   transferMass(to: Stockpot | null, foodKg: number, waterKg: number) {
-    if (
-      to === this || !Number.isFinite(foodKg) || !Number.isFinite(waterKg) ||
-      foodKg < 0 || waterKg < 0 || foodKg > this.foodKg + 1e-9 || waterKg > this.waterKg + 1e-9
-    ) {
+    if (to === this || !Number.isFinite(foodKg) || !Number.isFinite(waterKg) || foodKg < 0 || waterKg < 0 ||
+      foodKg > this.foodKg + 1e-9 || waterKg > this.waterKg + 1e-9) {
       throw new RangeError("Transfer exceeds the source inventory");
     }
+    if (foodKg === 0 && waterKg === 0) return 0;
+    this.flushRange();
+    if (waterKg > this.waterKg + 1e-9) throw new RangeError("Transfer exceeds unevaporated water");
     const food = Math.min(foodKg, this.foodKg), water = Math.min(waterKg, this.waterKg);
     this.foodKg -= food;
     this.waterKg -= water;
@@ -238,15 +310,19 @@ export class Stockpot {
   }
 
   transferMixedKg(to: Stockpot | null, kg: number) {
-    if (!Number.isFinite(kg) || kg < 0 || kg > this.contentsKg + 1e-8) {
+    if (to === this || !Number.isFinite(kg) || kg < 0 || kg > this.contentsKg + 1e-8) {
       throw new RangeError("Ladle transfer exceeds the mixed contents");
     }
-    if (kg === 0 || this.contentsKg === 0) return 0;
+    if (kg === 0) return 0;
+    this.flushRange();
+    if (kg > this.contentsKg + 1e-8) throw new RangeError("Ladle transfer exceeds the unevaporated contents");
+    if (this.contentsKg === 0) return 0;
     const fraction = Math.min(1, kg / this.contentsKg);
     return this.transferMass(to, this.foodKg * fraction, this.waterKg * fraction);
   }
 
   transferFraction(fraction: number) {
+    this.flushRange();
     const part = Math.max(0, Math.min(1, fraction));
     const mass = this.contentsKg * part;
     this.foodKg *= 1 - part;

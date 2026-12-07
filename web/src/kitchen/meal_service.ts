@@ -488,7 +488,7 @@ export class KitchenMealService {
     this.side = new LemonBroccoliSide(lab);
     this.cutting = lab.createCarrotCutting();
     this.jobs = menu === "soup-and-broccoli" ? [...soupJobs, ...lemonBroccoliJobs] : soupJobs;
-    this.soupKettle = new Stockpot(lab, 2.2);
+    this.soupKettle = new Stockpot(lab, 2.2, "20qt");
     this.soupLadle = new Stockpot(lab, 0.18);
     this.soupInFlight = new Stockpot(lab, 0);
     this.soupHotel = new Stockpot(lab, 0.65);
@@ -499,7 +499,7 @@ export class KitchenMealService {
     this.pastaInLadle = new Stockpot(lab, 0);
     this.pastaInFlight = new Stockpot(lab, 0);
     this.familyPasta = Array.from({length: 5}, () => new Stockpot(lab, 0));
-    this.pastaKettle = new Stockpot(lab, 1.2);
+    this.pastaKettle = new Stockpot(lab, 1.2, "8qt");
     this.pastaBasket = new Stockpot(lab, 0.34);
     this.pastaHotel = new Stockpot(lab, 0.65);
     function lot(at: MealLot["at"], kg: number): MealLot {

@@ -103,3 +103,43 @@ test("a carried pot increases axle weight and yaw inertia while preserving the a
   expect(released.mass_kg).toBe(bare.mass_kg);
   expect(released.inertia_zz_kgm2).toBe(bare.inertia_zz_kgm2);
 });
+test("roster edits keep the stationary G1 suspension with its body and give a replacement fresh suspension", async () => {
+  assert((await initKitchenWasm())?.WasmKitchenPhysics);
+  const idle = { source: "idle", frame_seq: 0, collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0, latency_ms: 0 };
+  function prepare() {
+    const fleet = new CommissaryFleetController({ ...BUILTIN_COMMISSARY, static_aabbs: [] }, "service");
+    fleet.removeRobot("quad-arm-01");
+    const [optimus, g1] = fleet.robots;
+    assert(optimus && g1);
+    optimus.pose = { t: [6.2, 1.6, 0], q: quatFromRpy(0, 0, 0) };
+    optimus.yaw_rad = 0;
+    g1.pose = { t: [11.4, 13.2, 0], q: quatFromRpy(0, 0, 0) };
+    g1.yaw_rad = 0;
+    fleet.setTaskPath(optimus.id, [[10.2, 1.6, 0]], "Carry stock");
+    fleet.setTaskPath(g1.id, [g1.pose.t], "Hold position", { yaw: 0, toleranceM: 0.04 });
+    for (let i = 0; i < 6; i++) fleet.step(1 / 30, idle);
+    expect(Math.abs(optimus.pitch_rad)).toBeGreaterThan(0.02);
+    return fleet;
+  }
+  const reference = prepare(), edited = prepare();
+  edited.removeRobot("optimus-01");
+  for (let i = 0; i < 6; i++) {
+    const ref = reference.step(1 / 30, idle), sample = edited.step(1 / 30, idle);
+    expect(sample.engine_backend).toBe("rust-wasm-delassus-frob-lie");
+    const survivor = ref.robots.find(r => r.id === "g1-01")!;
+    expect(sample.robots[0]!.pose_blender_m).toEqual(survivor.pose_blender_m);
+    expect(sample.robots[0]!.velocity).toEqual(survivor.velocity);
+  }
+  const selected = reference.robots[0]!;
+  reference.setRobotArchetype(selected.id, "g1");
+  selected.pose = { t: [6.2, 1.6, 0], q: quatFromRpy(0, 0, 0) };
+  selected.yaw_rad = 0;
+  selected.linear_vel_mps = [0, 0, 0];
+  selected.angular_vel_rps = [0, 0, 0];
+  reference.setTaskPath(selected.id, [selected.pose.t], "Park replacement", { yaw: 0, toleranceM: 0.04 });
+  const replacement = reference.step(1 / 30, idle).robots[0]!;
+  expect(replacement.velocity.speed_mps).toBe(0);
+  expect(replacement.pose_blender_m.pitch).toBe(0);
+  expect(replacement.pose_blender_m.roll).toBe(0);
+  expect(replacement.pose_blender_m.z).toBe(0);
+});

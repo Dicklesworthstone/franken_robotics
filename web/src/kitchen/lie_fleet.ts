@@ -604,6 +604,7 @@ function pushOutOfAabbs(pos: Vec3, margin: number, obstacles: KitchenAabb[]) {
 }
 
 interface InternalRobot {
+  nativeBodyId?: number;
   id: string;
   archetype_id: string;
   kind: string;
@@ -881,6 +882,8 @@ export class CommissaryFleetController {
   hazards: HazardState = { speedrack_aisle: false, combi_door: false, walkin_door: false, wet_floor: false };
   robots: InternalRobot[];
   private nextSpawnSeq = 1;
+  // Native contact keys reserve one and two million for walls and fixtures.
+  private nextNativeBodyId = 3_000_000;
   private shiftMode: "hybrid" | "human" | null = null;
   private wasmPhysics: InstanceType<KitchenWasmBindings["WasmKitchenPhysics"]> | null = null;
   private lastObsKey = "";
@@ -907,6 +910,7 @@ export class CommissaryFleetController {
     this.robots = this.shiftMode === "human" ? [] : buildFleet(this.map.waypoints, this.shiftMode ? "service" : this.preset);
     this.focal_robot = this.robots[0]?.id ?? "";
     this.nextSpawnSeq = 1;
+    this.nextNativeBodyId = 3_000_000;
     if (this.shiftMode === "hybrid") {
       for (const robot of this.robots) this.setTaskPath(robot.id, [robot.pose.t], "Service staging");
     }
@@ -934,6 +938,7 @@ export class CommissaryFleetController {
     if (!spec) throw new Error(`unknown archetype ${archetypeId}`);
     const robot = this.robots.find((r) => r.id === robotId);
     if (!robot) throw new Error(`unknown robot ${robotId}`);
+    if (robot.archetype_id !== spec.id) robot.nativeBodyId = undefined;
     robot.archetype_id = spec.id;
     robot.kind = spec.id;
     robot.label = spec.name;
@@ -1391,7 +1396,9 @@ export class CommissaryFleetController {
         const ctx = (r as any)._pendingCmd;
         const spec = ctx.spec;
         const base = i * IN_STRIDE;
-        bodyIn[base + 0] = i + 1;
+        // Suspension and contact impulses belong to this physical body throughout
+        // its lifetime, independently of its current row in a compact fleet batch.
+        bodyIn[base + 0] = r.nativeBodyId ??= this.nextNativeBodyId++;
         bodyIn[base + 1] = r.pose.t[0];
         bodyIn[base + 2] = r.pose.t[1];
         bodyIn[base + 3] = r.yaw_rad;
@@ -1456,10 +1463,10 @@ export class CommissaryFleetController {
             const braking = Math.min(bodyIn[bi + 20]!, r.mechanics.contact.mu_floor * STANDARD_GRAVITY_MPS2);
             pose = { ...current, time: current.time + clockStep, phase: current.phase + 2 * Math.PI * clockStep,
               speed: Math.max(0, speed - braking * subDt) };
-            appendOptimusFootprint(outlines, i + 1, current, pose);
+            appendOptimusFootprint(outlines, bodyIn[bi]!, current, pose);
           } else {
             pose = advanceOptimusStance(previous, sensed, subDt);
-            appendOptimusFootprint(outlines, i + 1, previous, pose);
+            appendOptimusFootprint(outlines, bodyIn[bi]!, previous, pose);
           }
           articulatedBodies.set(i, pose);
         }

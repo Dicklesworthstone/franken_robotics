@@ -102,6 +102,12 @@ export class ServicePanel {
       if (plant.produceC !== null) metric("Raw vegetables", `${plant.produceC.toFixed(1)} °C`);
       if (batch.menu === "soup-and-broccoli") {
         metric("Combi cavity", `${plant.combi.airC.toFixed(1)} °C · ${(plant.combi.electricW / 1000).toFixed(1)} kW`);
+        if (plant.combi.feedWaterKg !== undefined && plant.combi.electricJ > 0) {
+          metric("Steam generator", `${plant.combi.feedWaterKg.toFixed(2)} kg feedwater · ${(plant.combi.electricJ / 3_600_000).toFixed(2)} kWh used`);
+          if (batch.side.stage === "steaming") {
+            metric("Steam heat into broccoli", `${(plant.combi.steamCondensationW / 1000).toFixed(2)} kW`);
+          }
+        }
         metric("Holding cabinet air", `${plant.holding.airC.toFixed(1)} °C · ${Math.round(plant.holding.electricW)} W`);
       }
       const soupRing = plant.range["range-6b-1"], pastaRing = plant.range["range-6b-2"];

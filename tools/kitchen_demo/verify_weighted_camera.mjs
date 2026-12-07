@@ -134,12 +134,34 @@ try {
     }, undefined, { timeout: 45000 });
     await page.screenshot({ path: values.screenshot });
   }
-  // A->B->A must not revive an older clip from the same robot ID.
-  await page.evaluate(async id => {
-    const k = window.__KITCHEN_DEMO__;
-    await k.selectFocal('ackermann-tug-01');
-    await k.selectFocal(id);
+  const peerId = initial.robotIds.find(id => id !== robot);
+  assert(peerId, 'Camera handoff requires a second robot in the kitchen');
+  await page.locator(`#fleet button.robot[data-robot="${peerId}"]`).click();
+  const startPeer = await page.evaluate(() => window.__KITCHEN_DEMO__.getStats());
+  assert.equal(startPeer.focalRobot, peerId);
+  assert(startPeer.cameraGeneration > result.generation && startPeer.submittedFrames < 16);
+  assert.equal(startPeer.lastAppliedPrediction, null);
+  await page.waitForFunction(id => {
+    const s = window.__KITCHEN_DEMO__.getStats();
+    return s.lastAppliedPrediction?.robot_id === id && s.lastAppliedPrediction.source === 'badas3-mps';
+  }, peerId, { timeout: 150000 });
+  const peer = await page.evaluate(previousId => {
+    const k = window.__KITCHEN_DEMO__, s = k.getStats(), p = k.getLatestWm(), fleet = k.getLatestState().robots;
+    return { robot: s.fpvRobot, generation: p.generation, applied: s.lastAppliedPrediction,
+      channels: p.latent_channels, latentNorm: p.latent_norm, speed: p.speed_mps, risk: p.collision_risk,
+      previousUsedModel: fleet.find(r => r.id === previousId).wm_fusion.used_wm,
+      activeRobots: fleet.filter(r => r.wm_fusion.used_wm).map(r => r.id) };
   }, robot);
+  assert.equal(peer.robot, peerId);
+  assert.equal(peer.generation, startPeer.cameraGeneration);
+  assert.equal(peer.applied.frame_seq, 16);
+  assert.equal(peer.applied.tick, peer.applied.received_tick + 1);
+  assert.equal(peer.channels, 1408);
+  assert(peer.latentNorm > 0 && Number.isFinite(peer.latentNorm));
+  assert.equal(peer.previousUsedModel, false);
+  assert.deepEqual(peer.activeRobots, [peerId]);
+  // Returning to the first robot starts another camera generation with no stale prediction.
+  await page.locator(`#fleet button.robot[data-robot="${robot}"]`).click();
   const reset = await page.evaluate(() => window.__KITCHEN_DEMO__.getStats());
   assert(reset.cameraGeneration > result.generation && reset.submittedFrames < 16);
   assert.equal(reset.wmSource, null);
@@ -158,7 +180,7 @@ try {
     const replay = fileURLToPath(new URL('./verify_control_response.ts', import.meta.url));
     controlReplay = JSON.parse(execFileSync('bun', [replay], { input: JSON.stringify(input), encoding: 'utf8', timeout: 30000 }));
   }
-  console.log(JSON.stringify({ ...result, second, wallBetweenWindowsS, controlReplay, observedCameraLevels: boundary.levels, resetGeneration: reset.cameraGeneration }));
+  console.log(JSON.stringify({ ...result, second, peer, wallBetweenWindowsS, controlReplay, observedCameraLevels: boundary.levels, resetGeneration: reset.cameraGeneration }));
 } finally {
   await browser.close();
 }

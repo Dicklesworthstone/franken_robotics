@@ -1,0 +1,146 @@
+import { expect, test } from "bun:test";
+import * as lab from "../static/kitchen/thermal/fs_kitchen_engine.js";
+import {
+  type FloorPoint,
+  KitchenMealService,
+  mealStations,
+  type MealWorker,
+  minestroneIngredients,
+} from "./kitchen/meal_service";
+import { measureKitchenLab, Stockpot } from "./kitchen/meal_thermal";
+import { KitchenWalkMap } from "./kitchen/meal_navigation";
+import { manifestFromKitchenFiles } from "./kitchen/lie_fleet";
+
+lab.initSync({
+  module: await Bun.file(new URL("../static/kitchen/thermal/fs_kitchen_engine_bg.wasm", import.meta.url))
+    .arrayBuffer(),
+});
+const measured = measureKitchenLab(lab);
+const assets = "../static/kitchen/assets/commissary_catering_3200.";
+const manifest = await Bun.file(new URL(assets + "scene3d.v1.json", import.meta.url)).json();
+const metadata = await Bun.file(new URL(assets + "site_metadata.json", import.meta.url)).json();
+const room = manifestFromKitchenFiles(metadata, manifest), stations = mealStations(manifest.fixtures);
+const walk = new KitchenWalkMap(room.room_width_m, room.room_depth_m, room.static_aabbs, 0.3, 1.74);
+
+test("FrankenSim supplies equipment physics, carrot fracture and pressure-dependent boiling", () => {
+  const highAltitude = measureKitchenLab(lab, 83400);
+  expect(highAltitude.boilingC).toBeLessThan(measured.boilingC - 3);
+  expect(measured.gasEfficiency).toBeGreaterThan(0.1);
+  expect(measured.carrotForceN).toBeGreaterThan(1);
+  expect(measured.carrotFractureJ).toBeGreaterThan(0);
+  expect(measured.carrotPieces).toBe(8);
+  expect(measured.cutReceipt).toBe("59e47d4ffe2a0bf5"); // FrankenSim exposes the first eight digest bytes.
+  const pot = new Stockpot(measured, 2);
+  pot.add(0, 2, 20);
+  for (let i = 0; i < 800; i++) pot.advance(1, "off");
+  expect(pot.temperatureC).toBeLessThan(23);
+  for (let i = 0; i < 1200; i++) pot.advance(1, "boil");
+  expect(pot.temperatureC).toBeCloseTo(measured.boilingC, 3);
+  expect(pot.evaporatedKg).toBeGreaterThan(0);
+  expect(pot.waterKg + pot.evaporatedKg).toBeCloseTo(2, 9);
+}, 30000);
+
+test("an immobilized crew cannot acquire food or start a burner from across the room", () => {
+  const batch = new KitchenMealService(stations, measured, "hybrid");
+  const crew: MealWorker[] = [{ id: "chef", role: "cook", position: [7, 5] }, {
+    id: "dog",
+    role: "arm-dog",
+    position: [7, 6],
+  }];
+  for (let i = 0; i < 10000; i++) batch.advance(1, crew);
+  expect(batch.completed.size).toBe(0);
+  expect(batch.lots.produce.at).toBe("cooler");
+  expect(batch.lots.produce.holder).toBeNull();
+  expect(batch.soup.suppliedJ + batch.pasta.suppliedJ).toBe(0);
+});
+
+test("a worker at the cold-store dock has to secure the handle before taking custody", () => {
+  const batch = new KitchenMealService(stations, measured, "hybrid");
+  let secured = false;
+  const worker: MealWorker = {
+    id: "optimus-01",
+    role: "humanoid",
+    position: stations.cooler.approach,
+    atDock: () => true,
+    handReady: () => secured,
+  };
+  for (let i = 0; i < 60; i++) batch.advance(1, [worker]);
+  expect(batch.lots.produce.holder).toBeNull();
+  expect(batch.assignments.get(worker.id)?.progress).toBe(0);
+  secured = true;
+  for (let i = 0; i < 4; i++) batch.advance(1, [worker]);
+  expect(batch.lots.produce.holder).toBe(worker.id);
+  secured = false;
+  for (let i = 0; i < 60; i++) batch.advance(1, [worker]);
+  expect(batch.assignments.get(worker.id)?.phase).toBe("deliver");
+  expect(batch.lots.produce.holder).toBe(worker.id);
+  expect(batch.completed.has("produce")).toBe(false);
+});
+
+for (const mode of ["human", "hybrid"] as const) {
+  for (const menu of ["minestrone", "soup-and-broccoli"] as const) {
+    test(`25-portion ${menu} dispatches through the real commissary and conserves its batch in ${mode} mode`, () => {
+      const batch = new KitchenMealService(stations, measured, mode, menu);
+      const crew: MealWorker[] = [
+        { id: "chef-prep", role: "cook", position: [7.4, 12.8] },
+        { id: "chef-line", role: "cook", position: [13.5, 7.7] },
+        { id: "optimus", role: "humanoid", position: [7.3, 4.2] },
+        { id: "dog", role: "arm-dog", position: [7.5, 6.5] },
+      ];
+      const active = new Map<string, { station: string; path: FloorPoint[] }>();
+      for (let t = 0; t < 14000 && !batch.finished; t++) {
+        batch.advance(1, crew);
+        for (const w of crew) {
+          const assignment = batch.assignments.get(w.id);
+          if (!assignment) {
+            active.delete(w.id);
+            continue;
+          }
+          let route = active.get(w.id);
+          if (route?.station !== assignment.station) {
+            route = {
+              station: assignment.station,
+              path: walk.route(w.position, stations[assignment.station].approach),
+            };
+            expect(route.path.length, assignment.id).toBeGreaterThan(0);
+            active.set(w.id, route);
+          }
+          const next = route.path[0];
+          if (!next) {
+            continue;
+          }
+          const dx = next[0] - w.position[0], dy = next[1] - w.position[1], distance = Math.hypot(dx, dy);
+          const fraction = distance <= 0.6 ? 1 : 0.6 / distance;
+          w.position = [w.position[0] + dx * fraction, w.position[1] + dy * fraction];
+          if (fraction === 1) route.path.shift();
+        }
+      }
+      expect(batch.history.map((j) => j.id), JSON.stringify([...batch.assignments.values()])).toContain(
+        "serve",
+      );
+      expect(batch.completed.size).toBe(batch.jobCount);
+      expect(new Set(batch.history.map((x) => x.id)).size).toBe(batch.jobCount);
+      expect(batch.elapsedS).toBeGreaterThan(65 * 60);
+      expect(batch.dishes.length).toBe(5);
+      const served = batch.dishes.reduce((sum, d) => sum + d.soupKg + d.pastaKg, 0);
+      const supplied = Object.values(minestroneIngredients).reduce((sum, kg) => sum + kg, 0);
+      expect(served + batch.drainedKg + batch.pasta.evaporatedKg + batch.soup.evaporatedKg).toBeCloseTo(
+        supplied,
+        8,
+      );
+      expect(batch.dishes[0]!.soupKg).toBeGreaterThan(0.9);
+      expect(batch.pastaDwellS).toBeGreaterThanOrEqual(8 * 60);
+      expect(batch.history.find((j) => j.id === "knife")?.worker).toMatch(/^chef/);
+      expect(batch.robotWorkS > 0).toBe(mode === "hybrid");
+      if (menu === "soup-and-broccoli") {
+        expect(batch.side.finished).toBe(true);
+        expect(batch.side.dishes.length).toBe(5);
+        expect(batch.side.dishes.reduce((n, d) => n + d.portions, 0)).toBe(25);
+        expect(batch.history.find((j) => j.id === "broccoli-stock")!.atS).toBeGreaterThan(
+          batch.history.find((j) => j.id === "beans-in")!.atS,
+        );
+        expect(batch.history.find((j) => j.id === "broccoli-serve")?.worker).toMatch(/^chef/);
+      }
+    });
+  }
+}

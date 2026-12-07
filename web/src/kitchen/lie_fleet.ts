@@ -529,13 +529,15 @@ function computeClearanceAndRepulsion(
   obstacles: KitchenAabb[],
   peers: Array<{ id: string; pos: Vec3; r: number }>,
   room: CommissaryManifest,
-): { minClear: number; rx: number; ry: number; dynAhead: boolean } {
+  turnRadius: number,
+): { minClear: number; rx: number; ry: number; dynAhead: boolean; tightAisle: boolean } {
   const fx = Math.cos(yaw);
   const fy = Math.sin(yaw);
   // The native solver contacts the inner face of each 40 mm perimeter wall.
   const west = pos[0] - 0.04 - radius, east = room.room_width_m - 0.04 - pos[0] - radius;
   const south = pos[1] - 0.04 - radius, north = room.room_depth_m - 0.04 - pos[1] - radius;
   let minClear = Math.min(10, west, east, south, north);
+  let left = west + radius, right = east + radius, back = south + radius, front = north + radius;
   const weight = (clear: number) => Math.max(0, 1 - clear / 0.75);
   let plusX = weight(west), minusX = weight(east), plusY = weight(south), minusY = weight(north);
   let dynAhead = fx < -1e-6 && west < 0.75 || fx > 1e-6 && east < 0.75 ||
@@ -548,6 +550,15 @@ function computeClearanceAndRepulsion(
     const dy = pos[1] - cy;
     const dist = Math.hypot(dx, dy);
     const clear = dist - radius;
+    // A fixture end still constrains the turning circle until the trailing corner clears it.
+    if (Math.abs(dy) < turnRadius) {
+      if (dx > 0) left = Math.min(left, dx);
+      if (dx < 0) right = Math.min(right, -dx);
+    }
+    if (Math.abs(dx) < turnRadius) {
+      if (dy > 0) back = Math.min(back, dy);
+      if (dy < 0) front = Math.min(front, -dy);
+    }
     if (clear < minClear) minClear = clear;
     if (clear < 0.75 && dist > 1e-6) {
       // A board bolted to a table does not make their shared side twice as imposing.
@@ -577,7 +588,7 @@ function computeClearanceAndRepulsion(
       if (ahead > 0 && dist < 1.6) dynAhead = true;
     }
   }
-  return { minClear, rx, ry, dynAhead };
+  return { minClear, rx, ry, dynAhead, tightAisle: Math.min(left + right, back + front) < 2 * turnRadius + 0.04 };
 }
 
 function pushOutOfAabbs(pos: Vec3, margin: number, obstacles: KitchenAabb[]) {
@@ -1210,7 +1221,9 @@ export class CommissaryFleetController {
       const directedDock = robot.task && (robot.task.holding || (precisionDock && canSidestep));
       const bodyObstacles = obstacles.filter((o) => o.min_m[2] <= spec.height_m + 0.04);
       const clearanceRadius = Math.max(spec.collision_radius_m, spec.hull_half_wid_m);
-      const { minClear, rx, ry, dynAhead } = computeClearanceAndRepulsion(
+      const turnRadius = Math.hypot(Math.max(spec.hull_half_len_m, spec.wheelbase_m * 0.48),
+        Math.max(spec.hull_half_wid_m, spec.track_width_m * 0.52));
+      const { minClear, rx, ry, dynAhead, tightAisle } = computeClearanceAndRepulsion(
         curPos,
         robot.yaw_rad,
         clearanceRadius,
@@ -1218,11 +1231,10 @@ export class CommissaryFleetController {
         bodyObstacles,
         peers,
         this.map,
+        turnRadius,
       );
       const bearing = subDist > 0.05 ? Math.atan2(dy, dx) : robot.goal_yaw_rad;
-      const turnRadius = Math.hypot(Math.max(spec.hull_half_len_m, spec.wheelbase_m * 0.48),
-        Math.max(spec.hull_half_wid_m, spec.track_width_m * 0.52));
-      const roomToTurn = minClear + clearanceRadius >= turnRadius + 0.04;
+      const roomToTurn = !tightAisle || minClear + clearanceRadius >= turnRadius + 0.04;
       if (robot.task && !directedDock && spec.motionClass === "legged" &&
         Math.cos(bearing - robot.yaw_rad) < -0.25 && !roomToTurn) {
         // A legged carrier can back out of an aisle too narrow for its corners to pivot.

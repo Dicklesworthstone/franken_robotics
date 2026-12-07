@@ -374,14 +374,18 @@ export class KitchenMealService {
   readonly soupHotel: Stockpot;
   private ladled: SoupLadleMass | undefined;
   get soup() {
-    return this.ladled && this.completed.has("probe") ? this.soupHotel : this.soupKettle;
+    return this.startAt === "pass" || this.ladled && this.completed.has("probe")
+      ? this.soupHotel
+      : this.soupKettle;
   }
   readonly pastaKettle: Stockpot;
   readonly pastaBasket: Stockpot;
   readonly pastaHotel: Stockpot;
   private drained: PastaDrainMass | undefined;
   get pasta() {
-    return this.drained && this.completed.has("drain") ? this.pastaHotel : this.pastaKettle;
+    return this.startAt === "pass" || this.drained && this.completed.has("drain")
+      ? this.pastaHotel
+      : this.pastaKettle;
   }
   get heatJ() {
     return this.soupKettle.suppliedJ + this.soupHotel.suppliedJ + this.pastaKettle.suppliedJ +

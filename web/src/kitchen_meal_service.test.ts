@@ -29,6 +29,9 @@ test("a serving shift opens with weighed hot pans and can count only food physic
   expect(batch.history).toEqual([]);
   expect(batch.elapsedS + batch.humanOnShiftS + batch.robotOnShiftS).toBe(0);
   expect(batch.soup.suppliedJ + batch.pasta.suppliedJ + batch.side.passHeatJ).toBe(0);
+  expect(batch.soup).toBe(batch.soupHotel);
+  expect(batch.pasta).toBe(batch.pastaHotel);
+  expect(batch.pastaKettle.contentsKg + batch.soupKettle.contentsKg).toBe(0);
   expect(batch.lots["soup-pan"].kg).toBeCloseTo(batch.soup.contentsKg, 9);
   expect(batch.lots["pasta-pan"].kg).toBeCloseTo(batch.pasta.contentsKg, 9);
   expect(batch.lots["side-pan"].kg).toBeCloseTo(batch.side.panKg, 9);

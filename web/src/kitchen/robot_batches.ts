@@ -1,6 +1,8 @@
 import {
-  BufferAttribute, BufferGeometry, DynamicDrawUsage, Group, InstancedMesh, Matrix4, Mesh,
+  Bone, BufferAttribute, BufferGeometry, DetachedBindMode, DynamicDrawUsage, Group, InstancedMesh,
+  Matrix4, Mesh, Skeleton, SkinnedMesh, Sphere,
 } from 'three';
+import {mergeGeometries} from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 function geometryLayout(geometry: BufferGeometry): string | undefined {
   if (geometry.groups.length || Object.keys(geometry.morphAttributes).length ||
@@ -30,6 +32,66 @@ function sameGeometry(a: BufferGeometry, b: BufferGeometry): boolean {
   if (a.index && b.index && !sameBytes(a.index, b.index)) return false;
   return Object.keys(a.attributes).every(name => sameBytes(
     a.getAttribute(name) as BufferAttribute, b.getAttribute(name) as BufferAttribute));
+}
+
+/** Each rigid part keeps one joint with weight one. The scene still owns the original CAD and collision shapes. */
+function batchArticulatedParts(root: Group) {
+  root.updateWorldMatrix(true, true);
+  const inverseRoot = root.matrixWorld.clone().invert();
+  const buckets = new Map<string, Mesh[]>();
+  root.traverseVisible(part => {
+    if (!(part instanceof Mesh) || part.constructor !== Mesh || part.children.length ||
+        Array.isArray(part.material) || part.material.transparent) return;
+    const g: BufferGeometry = part.geometry;
+    if (!g.hasAttribute('normal') || g.hasAttribute('skinIndex') || Object.keys(g.morphAttributes).length ||
+        g.drawRange.start !== 0 || g.drawRange.count !== Infinity || part.matrixWorld.determinant() <= 0) return;
+    const layout = Object.entries(g.attributes).sort(([a], [b]) => a.localeCompare(b));
+    if (!layout.every(([, attr]) => attr instanceof BufferAttribute)) return;
+    const key = [part.material.uuid, part.layers.mask, part.renderOrder, part.castShadow, part.receiveShadow,
+      Boolean(g.index), ...layout.map(([name, a]) => [name, a.itemSize, a.normalized, a.array.constructor.name].join('/'))].join(':');
+    const bucket = buckets.get(key);
+    if (bucket) bucket.push(part);
+    else buckets.set(key, [part]);
+  });
+  const batches: Array<{mesh: SkinnedMesh; members: Mesh[]}> = [];
+  for (const members of buckets.values()) {
+    if (members.length < 4 || members.length > 256) continue;
+    const bones: Bone[] = [], inverses: Matrix4[] = [], parts: BufferGeometry[] = [];
+    for (const [slot, source] of members.entries()) {
+      const bind = new Matrix4().multiplyMatrices(inverseRoot, source.matrixWorld);
+      const bone = new Bone();
+      bone.matrixWorld.copy(bind);
+      bones.push(bone);
+      inverses.push(bind.clone().invert());
+      const part = source.geometry.clone().applyMatrix4(bind);
+      const n = part.getAttribute('position').count;
+      const joints = new Uint16Array(4 * n), weights = new Float32Array(4 * n);
+      for (let i = 0; i < n; i++) {
+        joints[i * 4] = slot;
+        weights[i * 4] = 1;
+      }
+      part.setAttribute('skinIndex', new BufferAttribute(joints, 4));
+      part.setAttribute('skinWeight', new BufferAttribute(weights, 4));
+      parts.push(part);
+    }
+    const geometry = mergeGeometries(parts, false);
+    for (const part of parts) part.dispose();
+    if (!geometry) continue;
+    const first = members[0]!, mesh = new SkinnedMesh(geometry, first.material);
+    mesh.name = 'Articulated CAD surfaces';
+    mesh.bindMode = DetachedBindMode;
+    mesh.bind(new Skeleton(bones, inverses), new Matrix4());
+    mesh.layers.mask = first.layers.mask;
+    mesh.renderOrder = first.renderOrder;
+    mesh.receiveShadow = first.receiveShadow;
+    mesh.castShadow = first.castShadow;
+    mesh.boundingSphere = new Sphere();
+    mesh.raycast = () => {};
+    root.add(mesh);
+    for (const part of members) part.visible = false;
+    batches.push({mesh, members});
+  }
+  return batches;
 }
 
 /** Batch repeated opaque CAD parts. Their original rigid links keep driving the pose and picking. */
@@ -73,12 +135,22 @@ export function instanceRobotMeshes(root: Group) {
     }
   }
 
-  const inverseRoot = new Matrix4();
+  const articulated = batchArticulatedParts(root);
+  const inverseRoot = new Matrix4(), sphere = new Sphere();
   const local = new Matrix4();
   function update() {
-    if (!groups.length) return;
+    if (!groups.length && !articulated.length) return;
     root.updateWorldMatrix(true, true);
     inverseRoot.copy(root.matrixWorld).invert();
+    for (const {mesh, members} of articulated) {
+      const bound = mesh.boundingSphere!.makeEmpty();
+      for (const [slot, source] of members.entries()) {
+        const pose = mesh.skeleton.bones[slot]!.matrixWorld;
+        pose.multiplyMatrices(inverseRoot, source.matrixWorld);
+        if (!source.geometry.boundingSphere) source.geometry.computeBoundingSphere();
+        bound.union(sphere.copy(source.geometry.boundingSphere!).applyMatrix4(pose));
+      }
+    }
     for (const {mesh, members} of groups) {
       const resident = mesh.instanceMatrix.array;
       let changed = mesh.boundingSphere === null;
@@ -101,7 +173,13 @@ export function instanceRobotMeshes(root: Group) {
   }
 
   return {
-    groups, update,
-    dispose() { for (const {mesh} of groups) mesh.dispose(); },
+    groups, articulated, update,
+    dispose() {
+      for (const {mesh} of groups) mesh.dispose();
+      for (const {mesh} of articulated) {
+        mesh.geometry.dispose();
+        mesh.skeleton.dispose();
+      }
+    },
   };
 }

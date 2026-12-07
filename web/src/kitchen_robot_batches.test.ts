@@ -111,6 +111,10 @@ for (const spec of ARCHETYPE_LIST) test(`instanced ${spec.id} retains its animat
     original.modelRoot.remove(mesh);
     for (const member of members) member.visible = true;
   }
+  for (const {mesh, members} of original.rigidInstances.articulated) {
+    original.modelRoot.remove(mesh);
+    for (const member of members) member.visible = true;
+  }
   const groups = rig.rigidInstances.groups;
   if (['ackermann', 'mecanum', 'quad-mammal', 'optimus'].includes(spec.id)) {
     expect(groups.reduce((saved, group) => saved + group.members.length - 1, 0)).toBeGreaterThan(10);
@@ -148,6 +152,27 @@ for (const spec of ARCHETYPE_LIST) test(`instanced ${spec.id} retains its animat
     expect(actual!.distance).toBeCloseTo(reference!.distance, 7);
     expect(actual!.object.userData.robotId).toBe(id);
 
+    for (const {mesh, members} of rig.rigidInstances.articulated) {
+      let offset = 0;
+      for (const [slot, source] of members.entries()) {
+        expect(mesh.material).toBe(source.material);
+        const positions = source.geometry.getAttribute('position'), normals = source.geometry.getAttribute('normal');
+        const boneMatrix = mesh.skeleton.bones[slot]!.matrixWorld.clone().multiply(mesh.skeleton.boneInverses[slot]!);
+        for (const vertex of [0, Math.floor(positions.count / 2), positions.count - 1]) {
+          const dst = mesh.getVertexPosition(offset + vertex, new Vector3());
+          const original = source.localToWorld(source.getVertexPosition(vertex, new Vector3()));
+          expect(mesh.boundingSphere!.distanceToPoint(dst)).toBeLessThan(1e-5);
+          expect(mesh.localToWorld(dst).distanceTo(original)).toBeLessThan(3e-6);
+          const srcNormal = new Vector3().fromBufferAttribute(normals, vertex)
+            .applyNormalMatrix(new Matrix3().getNormalMatrix(source.matrixWorld));
+          const renderedNormal = new Vector3().fromBufferAttribute(mesh.geometry.getAttribute('normal'), offset + vertex)
+            .transformDirection(boneMatrix).applyNormalMatrix(new Matrix3().getNormalMatrix(mesh.matrixWorld));
+          expect(renderedNormal.distanceTo(srcNormal)).toBeLessThan(3e-6);
+        }
+        offset += positions.count;
+      }
+      expect(offset).toBe(mesh.geometry.getAttribute('position').count);
+    }
     for (const {mesh, members} of groups) {
       for (const [slot, member] of members.entries()) {
         const instance = new Matrix4();

@@ -832,7 +832,8 @@ export class MealWorkcell {
       if (oven) awayFromOvenHinge[1] = oven.min_m[1] - ARCHETYPE_CATALOG["quad-arm"]!.hull_half_len_m - .10;
     }
     const exit =
-      broadsidePan &&
+      release.station === "combi" && (worker.role === "cook" && release.object === "side-dressing" ||
+        broadsidePan) &&
         this.walkMap.clear(worker.position, awayFromOvenHinge)
         ? awayFromOvenHinge
         : this.retreatFromStation(worker, release.stance, release.yaw);

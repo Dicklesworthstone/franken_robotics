@@ -166,6 +166,8 @@ async function startColdStores(mode: "human" | "hybrid") {
     addPack("g1", new Uint8Array(await read("../figures/g1.bin").arrayBuffer()), MeshoptDecoder);
   }
   const room = await glb("assets/commissary_catering_3200.glb"), scene = new Scene();
+  const { installEquipmentContacts } = await import(new URL("equipment.mjs", assets).href);
+  installEquipmentContacts(room, manifest, await glb("fixtures/equipment_contacts.glb"));
   const spec = manifest.room_shell, moving = createKitchenMovers(room, manifest);
   const rich = addRichKitchenProps(scene, spec.width_m, spec.depth_m, spec.ceiling_height_m);
   const contacts = new ServiceContacts(room, moving, rich, manifest.fixtures), cadFleet = new KitchenCadFleet();
@@ -198,15 +200,17 @@ test(
     const dt = 1 / 30;
     let packet = controller.snapshot(), held = 0, furthest = 0, open = false, owner = "";
     let frozenHeld = 0, frozenOpen = false, ovenAisle = false, panCarryM = 0, sealedWithStock = false;
+    let sealedAfterDressing = false;
     const freezerPan = props.cargo.get("broccoli-stock")!;
     const panSource = freezerPan.getWorldPosition(new Vector3()), panPosition = new Vector3();
-    for (let t = 0; t < 180 / dt && !(sealedWithStock && b.completed.has("lemon-wash")); t++) {
+    for (let t = 0; t < 180 / dt && !sealedAfterDressing; t++) {
       cell.beforeStep(dt, packet);
       packet = controller.step(dt, idle);
       cell.afterStep(packet);
       if (t % 30 === 0) cell.advanceCooking();
       sealedWithStock ||= b.completed.has("broccoli-stock") && contacts.applianceHeat().steamOn &&
         b.side.steamHeatJ > 0;
+      sealedAfterDressing ||= sealedWithStock && b.completed.has("lemon-dressing") && contacts.applianceHeat().steamOn;
       const holder = b.lots["side-lemons"].holder;
       if (holder) {
         if (held === 0) {
@@ -248,6 +252,7 @@ test(
       ovenAisle,
       panCarryM,
       sealedWithStock,
+      sealedAfterDressing,
       side: b.side.stage,
     });
     expect(held, diagnostic).toBeGreaterThan(10);
@@ -261,6 +266,7 @@ test(
     expect(panCarryM, diagnostic).toBeGreaterThan(8.5);
     expect(ovenAisle, diagnostic).toBe(true);
     expect(sealedWithStock, diagnostic).toBe(true);
+    expect(sealedAfterDressing, diagnostic).toBe(true);
   },
   120_000,
 );

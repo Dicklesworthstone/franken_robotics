@@ -1,0 +1,247 @@
+import {
+  Box3, BufferGeometry, CatmullRomCurve3, Color, CylinderGeometry, Float32BufferAttribute, Group, IcosahedronGeometry,
+  InstancedMesh, LatheGeometry, Matrix4, Mesh, MeshStandardMaterial, Object3D, Quaternion, TubeGeometry, Vector2, Vector3,
+} from "three";
+import { lemonBroccoliRecipe, type BroccoliCargo } from "./meal_side";
+import type { SolidShape, Vec3 } from "./spatial_contacts";
+
+const steel = new MeshStandardMaterial({color:0xb7c4c7, metalness:0.77, roughness:0.32});
+const coldSteel = new MeshStandardMaterial({color:0x99b6c2, metalness:0.64, roughness:0.48});
+const bowlGlaze = new MeshStandardMaterial({color:0xf2e9d6, metalness:0, roughness:0.28});
+const yellow = new MeshStandardMaterial({color:0xf1bb25, roughness:0.68});
+const wax = new MeshStandardMaterial({color:0xd4aa42, roughness:0.45});
+const juice = new MeshStandardMaterial({color:0xe2bc57, roughness:0.25});
+const spread = new MeshStandardMaterial({color:0xf3df8b, roughness:0.42});
+const greens = new MeshStandardMaterial({color:0xffffff, roughness:0.81});
+const stemGeometry = new CylinderGeometry(0.82,1,1,6);
+const crownGeometry = new IcosahedronGeometry(1,1), budGeometry = new IcosahedronGeometry(1,0);
+const vertical = new Vector3(0,1,0);
+
+function lathe(profile: readonly (readonly [number,number])[], segments = 32) {
+  return new LatheGeometry(profile.map(([r,y])=>new Vector2(r,y)),segments);
+}
+
+/** A drawn steel pan with tapered sides, an interior and a returned flange around its rounded opening. */
+function pan(width: number, length: number, height: number) {
+  const verts: number[] = [], faces: number[] = [];
+  const levels = [[0.026,0], [0.021,0.005], [0.006,height-0.006], [0,height-0.004],
+    [0,height], [0.010,height], [0.025,0.007], [0.029,0.004]];
+  const cornerSteps = 5, ringSize = 4*(cornerSteps+1);
+  for (const [inset,y] of levels as [number,number][]) {
+    const x=width/2-inset, z=length/2-inset, r=0.020;
+    for (let c=0;c<4;c++) {
+      const cx=(c===0 || c===3 ? 1 : -1)*(x-r), cz=(c<2 ? 1 : -1)*(z-r);
+      for (let i=0;i<=cornerSteps;i++) {
+        const a=(c+i/cornerSteps)*Math.PI/2;
+        verts.push(cx+r*Math.cos(a),y,cz+r*Math.sin(a));
+      }
+    }
+  }
+  for (let n=0;n<levels.length-1;n++) for (let i=0;i<ringSize;i++) {
+    const a=n*ringSize+i, b=n*ringSize+(i+1)%ringSize;
+    faces.push(a,a+ringSize,b, b,a+ringSize,b+ringSize);
+  }
+  const base=verts.length/3, last=(levels.length-1)*ringSize;
+  verts.push(0,0,0, 0,0.004,0);
+  for (let i=0;i<ringSize;i++) {
+    const next=(i+1)%ringSize;
+    faces.push(base,i,next, base+1,last+next,last+i);
+  }
+  const geo=new BufferGeometry();
+  geo.setAttribute("position",new Float32BufferAttribute(verts,3)); geo.setIndex(faces); geo.computeVertexNormals();
+  return geo;
+}
+
+const fullPan = pan(lemonBroccoliRecipe.panSizeM[0],lemonBroccoliRecipe.panSizeM[1],lemonBroccoliRecipe.panSizeM[2]);
+const caddy = pan(0.19,0.25,0.030);
+const servingBowl = lathe([[0,0],[0.043,0],[0.049,0.004],[0.066,0.012],[0.085,0.027],
+  [0.101,0.049],[0.103,0.055],[0.101,0.058],[0.097,0.057],[0.081,0.033],[0.06,0.018],[0.041,0.008],[0,0.008]]);
+const ramekin = lathe([[0,0],[0.028,0],[0.034,0.003],[0.037,0.039],[0.038,0.042],[0.035,0.043],
+  [0.034,0.038],[0.030,0.003],[0,0.003]]);
+// One US half cup in each tapered insert. The published recipe asks for equal volumes of juice and margarine.
+const liquidHeight = 3 * 0.00011829411825 / (Math.PI * (0.034**2 + 0.034*0.030 + 0.030**2));
+const liquid = new CylinderGeometry(0.034,0.030,liquidHeight,32);
+const cupLid = new CylinderGeometry(0.038,0.038,0.005,24);
+const lemon = lathe([[0,-0.047],[0.006,-0.045],[0.009,-0.039],[0.019,-0.032],[0.026,-0.022],
+  [0.030,-0.010],[0.031,0.004],[0.030,0.015],[0.026,0.026],[0.017,0.035],[0.007,0.040],[0.003,0.044],[0,0.044]]);
+
+function mesh(node: Group, geom: BufferGeometry, mat: MeshStandardMaterial, x=0,y=0,z=0) {
+  const m=new Mesh(geom,mat);
+  m.position.set(x,y,z); m.castShadow=true; m.receiveShadow=true; node.add(m);
+  return m;
+}
+
+function handle(width: number, y: number) {
+  const x=-width/2;
+  return new CatmullRomCurve3([new Vector3(x+0.008,y,-0.046),new Vector3(x-0.015,y,-0.041),
+    new Vector3(x-0.022,y,-0.028),new Vector3(x-0.022,y,0),new Vector3(x-0.022,y,0.028),
+    new Vector3(x-0.015,y,0.041),new Vector3(x+0.008,y,0.046)]);
+}
+const panBar=handle(lemonBroccoliRecipe.panSizeM[0],0.040), caddyBar=handle(0.19,0.025);
+const panHandle=new TubeGeometry(panBar,20,0.012,8,false), caddyHandle=new TubeGeometry(caddyBar,20,0.012,8,false);
+
+const toKitchen=(v:Vector3):Vec3=>[v.x,-v.z,v.y];
+const hullDirections: Vector3[] = [vertical,vertical.clone().negate()];
+for(let n=0;n<12;n++) {
+  const a=n*Math.PI/6;
+  for(const height of [-1,-0.001,0.001,1]) hullDirections.push(new Vector3(Math.cos(a),height,Math.sin(a)));
+}
+/** A filled, rigid container has one outer convex contact envelope. The two caddy compartments and the real D-bar
+ * stay separate so tools can reach the handle and pass through the space between the lemons or ramekins. */
+function convexContact(mesh:Mesh):SolidShape {
+  mesh.updateMatrix();
+  const positions=mesh.geometry.getAttribute("position"), v=new Vector3(), vertices:Vector3[]=[];
+  for(let i=0;i<positions.count;i++) vertices.push(v.fromBufferAttribute(positions,i).applyMatrix4(mesh.matrix).clone());
+  const supports=new Set<Vector3>();
+  for(const direction of hullDirections) {
+    let best=vertices[0]!, dot=-Infinity;
+    for(const point of vertices) {
+      const projection=point.dot(direction);
+      if(projection>dot){dot=projection;best=point;}
+    }
+    supports.add(best);
+  }
+  return {kind:"hull",points:[...supports].map(toKitchen)};
+}
+
+function barContacts(path:CatmullRomCurve3):SolidShape[] {
+  const points=path.getSpacedPoints(8).map(toKitchen);
+  return points.slice(1).map((b,i)=>({kind:"capsule",a:points[i]!,b,r:0.012}));
+}
+
+function vessel(full: boolean, frosted: boolean) {
+  const out=new Group(), width=full?lemonBroccoliRecipe.panSizeM[0]:0.19;
+  const shell=mesh(out,full?fullPan:caddy,frosted?coldSteel:steel);
+  shell.name=full?"hotel-pan":"ingredient-caddy";
+  mesh(out,full?panHandle:caddyHandle,steel).name="handling-bar";
+  out.userData.contactShapes=[convexContact(shell),...barContacts(full?panBar:caddyBar)];
+  // Centre of the near 24 mm bar. The workcell can bind its grip to the same physical bar for every side parcel.
+  const grip=new Object3D();
+  grip.name="meal_grip"; grip.position.set(-width/2-0.022,full?0.040:0.025,0); out.add(grip);
+  return out;
+}
+
+type Instances = { transforms: Matrix4[]; colors: Color[] };
+function floretBed(bowl: boolean, frozen: boolean) {
+  const out=new Group(), stem:Instances={transforms:[],colors:[]}, lowerCrowns:Instances={transforms:[],colors:[]};
+  const crown:Instances={transforms:[],colors:[]}, buds:Instances={transforms:[],colors:[]};
+  let seed=frozen?8743:4519;
+  const random=()=>{ seed=(Math.imul(seed,1664525)+1013904223)>>>0; return seed/4294967296; };
+  const quat=new Quaternion(), scale=new Vector3();
+  function store(batch:Instances, at:Vector3, size:Vector3, color:Color, q=new Quaternion()) {
+    batch.transforms.push(new Matrix4().compose(at,q,size)); batch.colors.push(color);
+  }
+  function limb(a:Vector3,b:Vector3,r:number) {
+    const delta=b.clone().sub(a), len=delta.length();
+    quat.setFromUnitVectors(vertical,delta.divideScalar(len));
+    store(stem,a.clone().lerp(b,0.5),scale.set(r,len,r),new Color(frozen?0xa7c995:0x8ebe64).multiplyScalar(0.84+0.2*random()),quat);
+  }
+  // The packed lower layer carries the top layer. Its mostly hidden crowns need fewer facets.
+  const lowerCount=bowl?9:60, count=lowerCount+(bowl?12:45);
+  const turn=new Matrix4(),axis=new Vector3(),shift=new Vector3(),extent=new Box3(),pieceBounds=new Box3();
+  for(let i=0;i<count;i++) {
+    const lower=i<lowerCount, index=lower?i:i-lowerCount, columns=lower?6:5, rows=lower?10:9;
+    const radius=lower?0.054:0.072, theta=index*2.39996+(lower?1.2:0);
+    const radial=bowl?radius*Math.sqrt((index+0.4)/(lower?lowerCount:count-lowerCount)):0;
+    const x=bowl?radial*Math.cos(theta):(index%columns-(columns-1)/2)*0.044+(random()-0.5)*0.012;
+    const z=bowl?radial*Math.sin(theta):(Math.floor(index/columns)-(rows-1)/2)*0.046+(random()-0.5)*0.012;
+    const y=bowl?(lower?0.017:0.040)+0.010*(1-radial/radius):(lower?0.005:0.027)+0.004*random();
+    const size=0.80+0.32*random(), base=new Vector3(x,y,z);
+    const skin=lower?lowerCrowns:crown, first=[stem.transforms.length,skin.transforms.length,buds.transforms.length];
+    const top=base.clone().add(new Vector3((random()-0.5)*0.012,0.018*size,(random()-0.5)*0.012));
+    limb(base,top,0.0055*size);
+    const start=random()*Math.PI*2;
+    for(let b=0;b<4;b++) {
+      const a=start+b*Math.PI/2+(random()-0.5)*0.32;
+      const tip=top.clone().add(new Vector3(0.011*size*Math.cos(a), (0.009+random()*0.007)*size,0.011*size*Math.sin(a)));
+      limb(top,tip,0.0035*size);
+      const r=(0.012+random()*0.004)*size;
+      const green=new Color(frozen?0x74a773:0x42753b).multiplyScalar(0.84+0.27*random());
+      store(lower?lowerCrowns:crown,tip,scale.set(r,r*0.8,r),green);
+      if(lower)continue;
+      for(let n=0;n<7;n++) {
+        const t=n*2.39996+a, rise=(n+0.5)/7, spread=Math.sqrt(1-rise*rise);
+        const bud=tip.clone().add(new Vector3(r*0.87*spread*Math.cos(t),r*0.72*rise,r*0.87*spread*Math.sin(t)));
+        const s=r*(0.24+0.13*random());
+        store(buds,bud,scale.set(s,s*0.9,s),new Color(frozen?0x9cbd97:0x5f8c48).multiplyScalar(0.77+0.33*random()));
+      }
+    }
+    // Cut florets tumble onto the pan or bowl, exposing stalks among the crowns. Settle each rotated piece
+    // on its layer rather than rotating stalks through the steel bottom.
+    const azimuth=2*Math.PI*random(), tilt=i%4===0?1.45+0.50*random():random()*1.25;
+    axis.set(Math.cos(azimuth),0,Math.sin(azimuth));turn.makeRotationAxis(axis,tilt);
+    turn.setPosition(shift.copy(base).sub(base.clone().applyMatrix4(turn)));
+    pieceBounds.makeEmpty();
+    const pieces=[[stem,stemGeometry],[skin,lower?budGeometry:crownGeometry],[buds,budGeometry]] as const;
+    for(const [n,[batch,geo]] of pieces.entries()){
+      if(!geo.boundingBox)geo.computeBoundingBox();
+      for(let j=first[n]!;j<batch.transforms.length;j++){
+        const m=batch.transforms[j]!.premultiply(turn);
+        pieceBounds.union(extent.copy(geo.boundingBox!).applyMatrix4(m));
+      }
+    }
+    const xLimit=bowl?0.091:lower?0.129:0.140, zLimit=bowl?0.091:lower?0.225:0.238;
+    shift.set(Math.max(0,-xLimit-pieceBounds.min.x)-Math.max(0,pieceBounds.max.x-xLimit),
+      y-pieceBounds.min.y,Math.max(0,-zLimit-pieceBounds.min.z)-Math.max(0,pieceBounds.max.z-zLimit));
+    for(const [n,[batch]] of pieces.entries())for(let j=first[n]!;j<batch.transforms.length;j++){
+      const a=batch.transforms[j]!.elements;a[12]!+=shift.x;a[13]!+=shift.y;a[14]!+=shift.z;
+    }
+  }
+  for(const [batch,geometry,name] of [[stem,stemGeometry,"stems"],[lowerCrowns,budGeometry,"lower-crowns"],
+    [crown,crownGeometry,"crowns"],[buds,budGeometry,"buds"]] as const) {
+    const m=new InstancedMesh(geometry,greens,batch.transforms.length);
+    m.name=name; m.castShadow=true; m.receiveShadow=true;
+    batch.transforms.forEach((matrix,i)=>{m.setMatrixAt(i,matrix);m.setColorAt(i,batch.colors[i]!);});
+    m.computeBoundingBox();m.computeBoundingSphere();out.add(m);
+  }
+  return out;
+}
+
+/** Root origin sits on the supporting counter; the near handling bar is named `meal_grip`. */
+export function broccoliCargoMesh(id: BroccoliCargo): Group {
+  const full=id==="broccoli-stock" || id==="side-pan";
+  const out=vessel(full,id==="broccoli-stock");
+  out.name=id;
+  if(full) addFood(out,false,id==="broccoli-stock");
+  else if(id==="side-lemons") {
+    for(const side of [-1,1]) {
+      const fruit=mesh(out,lemon,yellow,-0.020,0.036,side*0.054);
+      fruit.rotation.set(0.20,side*0.24,side*1.25);
+      fruit.name="whole-lemon";
+      out.userData.contactShapes.push(convexContact(fruit));
+    }
+    const cup=mesh(out,ramekin,steel,0.031,0.005,0),lid=mesh(out,cupLid,wax,0.031,0.048,0);
+    cup.name="margarine-cup";lid.name="cup-lid";
+    out.userData.contactShapes.push(convexContact(cup),convexContact(lid));
+  } else {
+    for(const side of [-1,1]) {
+      const cup=mesh(out,ramekin,steel,0.004,0.004,side*0.052);
+      cup.name=side<0?"juice-ramekin":"margarine-ramekin";
+      const fill=mesh(out,liquid,side<0?juice:spread,0.004,0.007+liquidHeight/2,side*0.052);
+      fill.name=side<0?"lemon-juice":"liquid-margarine";
+      out.userData.contactShapes.push(convexContact(cup));
+    }
+  }
+  return out;
+}
+
+function addFood(out:Group,bowl:boolean,frozen:boolean) {
+  const food=floretBed(bowl,frozen);
+  out.add(food);
+  // The packed, co-moving florets have a continuous bulk envelope. Individual crown buds are optical detail.
+  const bounds=new Box3().setFromObject(food), centre=bounds.getCenter(new Vector3()), half=bounds.getSize(new Vector3()).multiplyScalar(0.5);
+  const radius=0.009;
+  const shape:SolidShape=bowl ? {kind:"ellipsoid",c:toKitchen(centre),half:[half.x,half.z,half.y]} :
+    {kind:"box",c:toKitchen(centre),half:[half.x-radius,half.z-radius,half.y-radius],r:radius};
+  out.userData.contactShapes.push(shape);
+}
+
+export function broccoliServingBowl(): Group {
+  const out=new Group();out.name="lemon-broccoli-family-bowl";
+  const ceramic=mesh(out,servingBowl,bowlGlaze);
+  ceramic.name="ceramic-bowl";
+  out.userData.contactShapes=[convexContact(ceramic)];
+  addFood(out,true,false);
+  out.userData.portions=5;
+  return out;
+}

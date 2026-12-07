@@ -32,7 +32,7 @@ export const lemonBroccoliJobs = [
   { id:"lemon-wash", label:"Collect, rinse and squeeze the whole lemons at the prep sink", from:"cooler", to:"sink", role:"prep", seconds:36, cargo:"side-lemons", after:[] },
   { id:"lemon-dressing", label:"Measure the fresh lemon juice and liquid margarine for the florets", from:"sink", to:"combi", role:"prep", seconds:22, cargo:"side-dressing", after:["lemon-wash"] },
   { id:"broccoli-finish", label:"Probe and drain the florets, then toss with lemon and margarine", from:"combi", to:"combi", role:"chef", seconds:20, after:["broccoli-stock","lemon-dressing"] },
-  { id:"broccoli-hold", label:"Transfer the covered broccoli pan into hot holding", from:"combi", to:"warmer", role:"chef", seconds:16, cargo:"side-pan", after:["broccoli-finish"] },
+  { id:"broccoli-hold", label:"Transfer the broccoli pan into hot holding", from:"combi", to:"warmer", role:"chef", seconds:16, cargo:"side-pan", after:["broccoli-finish"] },
   { id:"broccoli-pass", label:"Carry the hot broccoli pan to the serving pass", from:"warmer", to:"pass", role:"chef", seconds:16, cargo:"side-pan", after:["broccoli-hold"] },
   { id:"broccoli-serve", label:"Fill five family-style broccoli bowls", from:"pass", to:"pass", role:"chef", seconds:35, after:["broccoli-pass"] },
 ] as const;

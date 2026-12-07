@@ -1,0 +1,114 @@
+import { expect, test } from "bun:test";
+import { Box3, Color, CylinderGeometry, Group, InstancedMesh, Matrix4, Mesh, Raycaster, Vector3 } from "three";
+import { broccoliCargoMesh, broccoliServingBowl } from "./kitchen/meal_side_props";
+import { lemonBroccoliRecipe, type BroccoliCargo } from "./kitchen/meal_side";
+import type { SolidShape } from "./kitchen/spatial_contacts";
+
+const cargos: BroccoliCargo[] = ["broccoli-stock","side-lemons","side-dressing","side-pan"];
+const up = new Vector3(0,1,0);
+
+function meshAt(group:Group, name:string): Mesh {
+  const found=group.getObjectByName(name);
+  if(!(found instanceof Mesh))throw new Error("Missing mesh "+name);
+  return found;
+}
+function instances(group:Group, name:string): InstancedMesh {
+  const found=meshAt(group,name);
+  if(!(found instanceof InstancedMesh))throw new Error("Missing instance batch "+name);
+  return found;
+}
+
+test("the rounded stainless hotel pan has the recipe dimensions, a closed shell and an open interior", () => {
+  const mesh=meshAt(broccoliCargoMesh("broccoli-stock"),"hotel-pan");
+  const size=new Box3().setFromObject(mesh,true).getSize(new Vector3());
+  const [width,length,height]=lemonBroccoliRecipe.panSizeM;
+  expect(size.x).toBeCloseTo(width,6);expect(size.z).toBeCloseTo(length,6);expect(size.y).toBeCloseTo(height,6);
+  const indices=mesh.geometry.index!, edges=new Map<string,number>();
+  for(let i=0;i<indices.count;i+=3) {
+    const tri=[indices.getX(i),indices.getX(i+1),indices.getX(i+2)];
+    for(let j=0;j<3;j++) {
+      const a=tri[j]!, b=tri[(j+1)%3]!, key=Math.min(a,b)+"/"+Math.max(a,b);
+      edges.set(key,(edges.get(key)??0)+1);
+    }
+  }
+  expect(new Set(edges.values())).toEqual(new Set([2]));
+  const floor=new Raycaster(new Vector3(0.02,0.2,-0.04),up.clone().negate()).intersectObject(mesh);
+  expect(floor[0]!.point.y).toBeCloseTo(0.004,6);
+  const rolledRim=new Raycaster(new Vector3(width/2-0.004,0.2,0),up.clone().negate()).intersectObject(mesh);
+  expect(rolledRim[0]!.point.y).toBeCloseTo(height,6);
+});
+
+test("every named grasp is centered on its rendered 24 mm D-bar and on the coincident collision capsules", () => {
+  for(const id of cargos) {
+    const cargo=broccoliCargoMesh(id);
+    cargo.position.set(1.63,0.78,-2.4);cargo.rotation.y=1.20;
+    cargo.updateMatrixWorld(true);
+    const grip=cargo.getObjectByName("meal_grip")!,bar=meshAt(cargo,"handling-bar");
+    const centre=grip.getWorldPosition(new Vector3());
+    for(const sign of [-1,1]) {
+      const hit=new Raycaster(centre.clone().addScaledVector(up,sign*0.06),up.clone().multiplyScalar(-sign)).intersectObject(bar);
+      expect(hit.length).toBeGreaterThan(0);
+      expect(hit[0]!.point.distanceTo(centre)).toBeCloseTo(0.012,5);
+    }
+    const shapes=cargo.userData.contactShapes as SolidShape[];
+    expect(shapes.length).toBeLessThanOrEqual(13);
+    const centreLocal=[grip.position.x,-grip.position.z,grip.position.y];
+    const physicalBar=shapes.filter(s=>s.kind==="capsule" &&
+      [s.a,s.b].some(p=>Math.hypot(...p.map((v,n)=>v-centreLocal[n]!))<1e-8));
+    expect(physicalBar.length).toBe(2);
+    expect(physicalBar.every(s=>s.kind==="capsule"&&s.r===0.012)).toBe(true);
+    for(const s of shapes) {
+      const below=s.kind==="hull"?Math.min(...s.points.map(p=>p[2])):s.kind==="box"?s.c[2]-s.half[2]-(s.r??0):
+        s.kind==="capsule"?Math.min(s.a[2],s.b[2])-s.r:0;
+      expect(below).toBeGreaterThanOrEqual(0);
+    }
+  }
+});
+
+test("the caddy holds two actual lemons or two separately measured half cups of dressing", () => {
+  const lemons=broccoliCargoMesh("side-lemons");
+  const fruit=lemons.children.filter(o=>o.name==="whole-lemon");
+  expect(fruit.length).toBe(lemonBroccoliRecipe.wholeLemons);
+  for(const item of fruit)expect(new Box3().setFromObject(item,true).min.y).toBeCloseTo(0.004,3);
+  expect(lemons.getObjectByName("cup-lid")).toBeDefined();
+  const dressing=broccoliCargoMesh("side-dressing");
+  for(const id of ["lemon-juice","liquid-margarine"]) {
+    const liquid=meshAt(dressing,id).geometry as CylinderGeometry;
+    const {radiusTop:a,radiusBottom:b,height:h}=liquid.parameters;
+    expect(Math.PI*h*(a*a+a*b+b*b)/3).toBeCloseTo(0.00011829411825,11);
+  }
+  expect(meshAt(dressing,"lemon-juice").material).not.toBe(meshAt(dressing,"liquid-margarine").material);
+});
+
+test("an entire batch has five bowls' worth of posed florets, sensible draw cost and visibly distinct cold and cooked crowns", () => {
+  const cold=broccoliCargoMesh("broccoli-stock"), hot=broccoliCargoMesh("side-pan"), bowl=broccoliServingBowl();
+  expect(bowl.userData.portions).toBe(5);
+  const crownCount=(g:Group)=>instances(g,"lower-crowns").count+instances(g,"crowns").count;
+  expect(crownCount(hot)).toBe(crownCount(bowl)*5);
+  expect(instances(hot,"stems").count).toBe(instances(bowl,"stems").count*5);
+  const cc=new Color(),hc=new Color();
+  instances(cold,"crowns").getColorAt(0,cc);instances(hot,"crowns").getColorAt(0,hc);
+  expect(cc.g).toBeGreaterThan(hc.g*1.4);
+  for(const g of [cold,hot,bowl]) {
+    let triangles=0,draws=0;
+    g.traverse(n=>{
+      if(!(n instanceof Mesh))return;
+      draws++;
+      const count=n instanceof InstancedMesh?n.count:1;
+      triangles+=count*(n.geometry.index?.count??n.geometry.getAttribute("position").count)/3;
+      if(n instanceof InstancedMesh) {
+        const m=new Matrix4();let maxSpan=0;
+        const pos=new Vector3();
+        for(let i=0;i<n.count;i++) {
+          n.getMatrixAt(i,m);expect(m.determinant()).toBeGreaterThan(0);
+          maxSpan=Math.max(maxSpan,pos.setFromMatrixPosition(m).length());
+        }
+        expect(maxSpan).toBeLessThan(g===bowl?0.14:0.27);
+      }
+    });
+    expect(draws).toBeLessThanOrEqual(6);
+    expect(triangles).toBeLessThan(g===bowl?21_000:68_000);
+    const rim=meshAt(g,g===bowl?"ceramic-bowl":"hotel-pan");
+    expect(new Box3().setFromObject(instances(g,"crowns")).max.y).toBeGreaterThan(new Box3().setFromObject(rim).max.y);
+  }
+});

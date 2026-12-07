@@ -9,6 +9,7 @@ import {
 } from "three";
 import type { KitchenAabb } from "./lie_fleet";
 import type { FloorPoint, MealDock } from "./meal_service";
+import { fitBroccoliWarmer } from "./meal_warmer";
 
 /** Turn the wide GN pan toward the rails while its far corner is still south of the open leaf. */
 export function combiPanApron(goal: FloorPoint, yaw: number): FloorPoint {
@@ -150,6 +151,7 @@ export function combiSeat(node: Object3D, dock: MealDock, dressing: boolean) {
 /** Fit the donor's closed preview housing with the finite oven cavity behind its original door.
  * The original plinth, chimney, glass, latch and digital controls keep their authored geometry. */
 export function fitBroccoliCombi(model: Object3D) {
+  fitBroccoliWarmer(model);
   const oven = model.getObjectByName("fx_combi_rollin_1");
   const shell = oven?.getObjectByName("asset_nsf_combi_20pan_rollin_mesh");
   if (!oven || !(shell instanceof Mesh) || shell.userData.foodserviceCavity) return;

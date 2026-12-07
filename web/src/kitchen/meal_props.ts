@@ -18,6 +18,7 @@ import {SoupStockAdditions} from "./meal_soup_additions";
 import {SoupPanTransfer} from "./meal_soup_transfer";
 import {BroccoliFinish,fitSideCookBail} from "./meal_side_finish";
 import {combiSeat} from "./meal_combi";
+import {warmerPanSeat} from "./meal_warmer";
 
 const material=(hex:number,metalness=0)=>new MeshStandardMaterial({color:hex,roughness:metalness ? 0.34 : 0.72,metalness});
 const bowlSteel=material(0xb9c9d0,0.72), tomatoRed=material(0xa94124), green=material(0x588940);
@@ -371,6 +372,7 @@ export class MealProps {
   }
   private seat(node:Object3D,id:CargoId,at:Station){
     if(at==="combi"){combiSeat(node,this.stations.combi,id==="side-dressing");return;}
+    if(at==="warmer"&&id==="side-pan"){warmerPanSeat(node,this.stations.warmer);return;}
     const side=id==="soup-pan" ? -0.31 : id==="pasta-pan" ? 0.30 : id==="beans" ? 0.30 : id==="base" ? -0.30 : id==="side-lemons"?0.22:0;
     const cold=at==="cooler"||at==="freezer";
     if(at==="cooler"){

@@ -10,7 +10,6 @@
 import {
   ARCHETYPE_CATALOG,
   DRY_FLOOR_MU,
-  WET_FLOOR_MU,
   solveFleetMulticontactPgs,
   stepRobotMechanics,
   surfaceFrictionAt,
@@ -710,8 +709,25 @@ function syncArmDog(robot: InternalRobot) {
     robot.pose.t[1] + s * grip.x - c * grip.z, robot.pose.t[2] + grip.y];
 }
 
-function initialMechanics(archetypeId: string, muFloor = DRY_FLOOR_MU): RobotPacket["mechanics"] {
-  const spec = ARCHETYPE_CATALOG[archetypeId] ?? ARCHETYPE_CATALOG["ackermann"]!;
+/** Seed the same four planar material samples as the Rust contact plant, oriented with the chassis. */
+function floorContact(spec: ArchetypePhysicsSpec, position: Vec3, yaw: number, wet: boolean, previous?: RobotPacket["mechanics"]["contact"]) {
+  const x = Math.max(0.24, spec.wheelbase_m) / 2, y = Math.max(0.22, spec.track_width_m) / 2;
+  const c = Math.cos(yaw), s = Math.sin(yaw);
+  const mu = (forward: number, left: number) =>
+    surfaceFrictionAt(position[0] + c * forward - s * left, position[1] + s * forward + c * left, wet);
+  const fl = mu(x, y), fr = mu(x, -y), rl = mu(-x, y), rr = mu(-x, -y);
+  const load = previous?.normal_load_total_n ?? spec.mass_kg * STANDARD_GRAVITY_MPS2;
+  const quarter = 0.25 * load;
+  const fzFl = previous?.fl_load_n ?? quarter, fzFr = previous?.fr_load_n ?? quarter;
+  const fzRl = previous?.rl_load_n ?? quarter, fzRr = previous?.rr_load_n ?? quarter;
+  const muFloor = fl === fr && fl === rl && fl === rr ? fl :
+    (fl * fzFl + fr * fzFr + rl * fzRl + rr * fzRr) / (fzFl + fzFr + fzRl + fzRr);
+  const cone = muFloor * load;
+  return {fl_mu: fl, fr_mu: fr, rl_mu: rl, rr_mu: rr, mu_floor: muFloor,
+    friction_cone_limit_n: cone, friction_utilization: (previous?.traction_force_n ?? 0) / cone};
+}
+
+function initialMechanics(spec: ArchetypePhysicsSpec, position: Vec3, yaw: number, wet: boolean): RobotPacket["mechanics"] {
   const fn = spec.mass_kg * STANDARD_GRAVITY_MPS2;
   return {
     actuators: spec.actuator_names.map((name) => ({
@@ -722,7 +738,7 @@ function initialMechanics(archetypeId: string, muFloor = DRY_FLOOR_MU): RobotPac
       power_w: 0,
     })),
     contact: {
-      mu_floor: muFloor,
+      ...floorContact(spec, position, yaw, wet),
       normal_load_total_n: fn,
       front_load_n: 0.5 * fn,
       rear_load_n: 0.5 * fn,
@@ -731,8 +747,6 @@ function initialMechanics(archetypeId: string, muFloor = DRY_FLOOR_MU): RobotPac
       traction_force_n: 0,
       traction_fx_n: 0,
       traction_fy_n: 0,
-      friction_cone_limit_n: muFloor * fn,
-      friction_utilization: 0,
       slip_ratio: 0,
       bumper_force_n: 0,
       friction_heat_w: 0,
@@ -775,6 +789,7 @@ function buildRobot(
   startYaw: number,
   patrol_route: string[],
   wps: KitchenWaypoint[],
+  wetFloor = false,
 ): InternalRobot {
   const spec = ARCHETYPE_CATALOG[archetypeId] ?? ARCHETYPE_CATALOG["ackermann"]!;
   const goal_waypoint = patrol_route[0] ?? "receiving_dock_entry";
@@ -834,7 +849,7 @@ function buildRobot(
       power_w: 0,
       chart: "Identity",
     },
-    mechanics: initialMechanics(spec.id),
+    mechanics: initialMechanics(spec, startPos, startYaw, wetFloor),
     wm_fusion: {
       used_wm: false,
       source: "baseline",
@@ -964,13 +979,18 @@ export class CommissaryFleetController {
     if (!spec) throw new Error(`unknown archetype ${archetypeId}`);
     const robot = this.robots.find((r) => r.id === robotId);
     if (!robot) throw new Error(`unknown robot ${robotId}`);
-    if (robot.archetype_id !== spec.id) robot.nativeBodyId = undefined;
+    if (robot.archetype_id === spec.id) {
+      // Selecting the body already on screen preserves its accepted motor state and payload.
+      Object.assign(robot.mechanics.contact, floorContact(loadedSpec(robot), robot.pose.t, robot.yaw_rad, this.hazards.wet_floor, robot.mechanics.contact));
+      return;
+    }
+    robot.nativeBodyId = undefined;
     robot.archetype_id = spec.id;
     robot.kind = spec.id;
     robot.label = spec.name;
     robot.drive = `${spec.dof} DoF · ${spec.motionClass}`;
     robot.short = shortCodeFor(spec.id);
-    robot.mechanics = initialMechanics(spec.id, this.hazards.wet_floor ? WET_FLOOR_MU : DRY_FLOOR_MU);
+    robot.mechanics = initialMechanics(spec, robot.pose.t, robot.yaw_rad, this.hazards.wet_floor);
     robot.joints.gait_blend = undefined;
     robot.joints.impact_brace = undefined;
     robot.joints.leg_angles_rad = undefined;
@@ -1018,7 +1038,7 @@ export class CommissaryFleetController {
     ];
     const route = routes[idx % routes.length]!;
     const color = ROSTER_COLORS[this.robots.length % ROSTER_COLORS.length]!;
-    const robot = buildRobot(id, archetypeId, color, cleanPos, Math.PI / 2, route, this.map.waypoints);
+    const robot = buildRobot(id, archetypeId, color, cleanPos, Math.PI / 2, route, this.map.waypoints, this.hazards.wet_floor);
     this.robots.push(robot);
     this.focal_robot = id;
     return id;

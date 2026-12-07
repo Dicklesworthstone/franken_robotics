@@ -129,6 +129,62 @@ describe("The landing-page fleet in kitchen physics", () => {
     }
   });
 
+  test("the first material reading on a replacement body matches the four Rust patches on dry, greasy and split tile", async () => {
+    const {initKitchenWasm} = await import("./kitchen/badas_edge");
+    expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
+    const still = {source: "idle", frame_seq: 0, collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0, latency_ms: 0};
+    for (const [x, y, yaw, uniform] of [[7.362, 4.2, Math.PI / 2, DRY_FLOOR_MU],
+      [7.35, 8.4, 0, WET_FLOOR_MU], [8.12, 8.4, 0.47, null]] as const) {
+      const fleet = new CommissaryFleetController(undefined, "service"), id = "optimus-01";
+      for (const peer of [...fleet.robots]) if (peer.id !== id) fleet.removeRobot(peer.id);
+      const initial = fleet.robots[0]!;
+      initial.pose = {t: [x, y, 0], q: quatFromRpy(0, 0, yaw)};
+      initial.yaw_rad = yaw;
+      fleet.toggleHazard("wet_floor", true);
+      fleet.setRobotArchetype(id, "g1");
+      fleet.setTaskPath(id, [[x, y, 0]], "Hold on the measured tile", {yaw, toleranceM: 0.02});
+      const predicted = fleet.snapshot().robots[0]!.mechanics.contact;
+      const packet = fleet.step(1 / 60, still), solved = packet.robots[0]!.mechanics.contact;
+      expect(packet.engine_backend).toBe("rust-wasm-delassus-frob-lie");
+      expect(packet.robots[0]!.velocity.speed_mps).toBeLessThan(1e-9);
+      for (const key of ["fl_mu", "fr_mu", "rl_mu", "rr_mu", "mu_floor", "friction_cone_limit_n"] as const)
+        expect(predicted[key]!).toBeCloseTo(solved[key]!, 8);
+      if (uniform !== null) expect(predicted.mu_floor).toBeCloseTo(uniform, 9);
+      else expect(Math.max(solved.fl_mu!, solved.fr_mu!, solved.rl_mu!, solved.rr_mu!) -
+        Math.min(solved.fl_mu!, solved.fr_mu!, solved.rl_mu!, solved.rr_mu!)).toBeGreaterThan(0.2);
+    }
+  });
+
+  test("reselecting the same moving model retains its accepted motors and payload on the local dry or wet floor", async () => {
+    const {initKitchenWasm} = await import("./kitchen/badas_edge");
+    expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
+    const input = {source: "idle", frame_seq: 0, collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0, latency_ms: 0};
+    for (const [x, y, expected] of [[7.362, 4.2, DRY_FLOOR_MU], [7.35, 8.4, WET_FLOOR_MU]] as const) {
+      const fleet = new CommissaryFleetController(undefined, "service"), id = "g1-01";
+      for (const peer of [...fleet.robots]) if (peer.id !== id) fleet.removeRobot(peer.id);
+      const r = fleet.robots[0]!;
+      r.pose.t = [x, y, 0];
+      fleet.toggleHazard("wet_floor", true);
+      fleet.setRobotArchetype(id, "g1");
+      expect(fleet.snapshot().robots[0]!.mechanics.contact.mu_floor).toBeCloseTo(expected, 9);
+      fleet.setPayload(id, 1.25, [0.2, 0, 0.4]);
+      fleet.setTaskPath(id, [[x + 1, y + 0.7, 0]], "Carry across the aisle");
+      let packet = fleet.snapshot();
+      for (let i = 0; i < 5; i++) packet = fleet.step(1 / 60, input);
+      const moving = packet.robots[0]!;
+      expect(packet.engine_backend).toBe("rust-wasm-delassus-frob-lie");
+      expect(moving.velocity.speed_mps).toBeGreaterThan(0.04);
+      expect(Object.keys(moving.joints.leg_angles_rad!).length).toBe(12);
+      fleet.setRobotArchetype(id, "g1");
+      const same = fleet.snapshot().robots[0]!;
+      expect(same.mechanics.contact.mu_floor).toBeCloseTo(expected, 8);
+      expect(same.mechanics.contact.traction_force_n).toBe(moving.mechanics.contact.traction_force_n);
+      expect(same.joints).toEqual(moving.joints);
+      expect(same.velocity).toEqual(moving.velocity);
+      expect(same.payload).toEqual({mass_kg: 1.25, offset_body_m: [0.2, 0, 0.4]});
+    }
+  });
+
   test("spawning extra robot & toggling wet floor updates friction coefficient", () => {
     const fleet = new CommissaryFleetController();
     const spawnedId = fleet.addRobot("humanoid");

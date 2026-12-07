@@ -1,4 +1,5 @@
 import type * as KitchenLab from "../../static/kitchen/thermal/fs_kitchen_engine";
+import { CarrotCutting } from "./meal_fracture";
 
 export interface KitchenMeasurements {
   gasEfficiency: number;
@@ -7,6 +8,8 @@ export interface KitchenMeasurements {
   carrotFractureJ: number;
   carrotPieces: number;
   cutReceipt: string;
+  /** A fresh knife and contact history for one service shift. Its material WASM state is lazy. */
+  createCarrotCutting(): CarrotCutting;
 }
 
 /** The same published WASM and material database used by FrankenSim's kitchen lab. */
@@ -29,6 +32,7 @@ export function measureKitchenLab(lab: typeof KitchenLab, pressurePa = 101325): 
       carrotFractureJ: cut[16]!,
       carrotPieces: cut[15]!,
       cutReceipt: prep.split_receipt_hex(),
+      createCarrotCutting: () => new CarrotCutting(() => new lab.KitchenTwinSim()),
     };
     if (
       !(result.gasEfficiency > 0 && result.gasEfficiency <= 1 && result.boilingC > 80 &&

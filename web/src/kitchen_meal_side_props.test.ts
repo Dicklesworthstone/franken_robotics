@@ -1,10 +1,13 @@
 import { expect, test } from "bun:test";
-import { Box3, Color, CylinderGeometry, Group, InstancedMesh, Matrix4, Mesh, Raycaster, Vector3 } from "three";
+import { Box3, Color, CylinderGeometry, Group, InstancedMesh, Matrix4, Mesh, Quaternion, Raycaster, Vector3 } from "three";
 import { broccoliCargoMesh, broccoliPourPoint, broccoliScoopPoint, broccoliServingBowl, broccoliSpoonful,
   setBroccoliBowlPortions, setBroccoliPanPortions } from "./kitchen/meal_side_props";
 import { lemonBroccoliRecipe, type BroccoliCargo } from "./kitchen/meal_side";
 import { type SolidShape, SpatialContactWorld, vesselAgentDef } from "./kitchen/spatial_contacts";
 import { GraspContacts } from "./kitchen/meal_grasp_contacts";
+import { KitchenCadFleet } from "./kitchen/body_mesh";
+import { CommissaryFleetController } from "./kitchen/lie_fleet";
+import { ServiceContacts } from "./kitchen/meal_contacts";
 
 const cargos: BroccoliCargo[] = ["broccoli-stock","side-lemons","side-dressing","side-pan"];
 const up = new Vector3(0,1,0);
@@ -75,6 +78,48 @@ test("every named grasp is centered on its rendered 24 mm D-bar and on the coinc
       expect(below).toBeGreaterThanOrEqual(0);
     }
   }
+});
+
+test("the frozen pan remains clamped to the actual jaw through uphill and downhill chassis pitch", () => {
+  const fleet = new CommissaryFleetController(undefined, "service"), cad = new KitchenCadFleet();
+  const id = "quad-arm-01", prop = "broccoli-stock";
+  for (const r of fleet.robots.filter(r => r.id !== id)) fleet.removeRobot(r.id);
+  let current = fleet.snapshot();
+  const sync = (packet: typeof current) => {
+    cad.sync(packet.robots, id, null, false);
+    cad.group.updateMatrixWorld(true);
+  };
+  sync(current);
+  const vis = cad.visuals.get(id)!;
+  const target = vis.modelRoot.localToWorld(new Vector3(0.75, 0.48, 0));
+  for (let i = 0; i < 90; i++) cad.setWorkTarget(id, target, 0.024, 1 / 30);
+  expect(cad.workContactReached(id, target, 0.024)).toBe(true);
+  const centre = new Vector3(), q = new Quaternion();
+  expect(cad.readToolFrame(id, centre, q)).toBe(true);
+  const pan = broccoliCargoMesh(prop), bar = pan.getObjectByName("meal_grip")!;
+  pan.quaternion.copy(q);
+  pan.position.copy(centre).sub(bar.position.clone().applyQuaternion(q));
+  pan.updateMatrixWorld(true);
+  const contacts = new ServiceContacts(new Group()), intent = new Map([[id, prop]]);
+  const cargo = { id: prop, mesh: pan, holder: id };
+  contacts.resolve(cad, current, current, [], sync, [cargo], intent, 1 / 30, []);
+  const initialGap = new Quaternion().copy(q).invert().multiply(pan.quaternion);
+  for (const pitch of [0.045, 0.085, 0.040, 0, -0.045, -0.085, -0.040, 0]) {
+    const next = structuredClone(current);
+    next.robots[0]!.pose_blender_m.pitch = pitch;
+    const fraction = contacts.resolve(cad, current, next, [], sync, [cargo], intent, 1 / 30, []).get(id)!;
+    expect(fraction).toBe(1);
+    const held = contacts.last!.agents.get(id)!.carried[prop]!;
+    pan.position.set(held.p[0], held.p[2], -held.p[1]);
+    pan.quaternion.set(held.q[0], held.q[2], -held.q[1], held.q[3]);
+    pan.updateMatrixWorld(true);
+    expect(cad.readToolFrame(id, centre, q)).toBe(true);
+    expect(centre.distanceTo(bar.getWorldPosition(new Vector3()))).toBeLessThan(1e-7);
+    expect(q.clone().invert().multiply(pan.quaternion).angleTo(initialGap)).toBeLessThan(1e-7);
+    expect(contacts.grasp.faults()).toHaveLength(0);
+    current = next;
+  }
+  cad.sync([], "", null, false);
 });
 
 test("the caddy holds two actual lemons or two separately measured half cups of dressing", () => {

@@ -466,6 +466,137 @@ test('staff capsules stay rigid, and a zero fraction leaves every joint where it
   for (let k = 0; k < 3; k++) expect(endTop[k]).toBeCloseTo(raised.p1[k]!, 9);
 });
 
+/* ---------- Single-solid exemptions and hinge mounts ---------- */
+
+test('shape selectors exempt one solid of a fixture or a link, and contacts report the indices', () => {
+  const world = new SpatialContactWorld();
+  // A curtain post (solid 0) in front of a wall (solid 1), both of one fixture.
+  world.addFixture('bay', [
+    {shape: {kind: 'box', c: [1, 0, 1], half: [0.02, 0.5, 1]}, node: 'post'},
+    {shape: {kind: 'box', c: [2, 0, 1], half: [0.05, 2, 1]}, node: 'wall'},
+  ]);
+  expect(world.fixtureSolids('bay').map((s) => [s.shape, s.node])).toEqual([[0, 'post'], [1, 'wall']]);
+  const probe: SolidShape = {kind: 'sphere', c: [0, 0, 1], r: 0.1};
+  world.registerAgent({id: 'cart', kind: 'robot', links: [{id: 'base', shapes: [probe]}]});
+  const push = () => {
+    const from = planarPose(0, 0, 0), to = planarPose(3, 0, 0);
+    world.setAgentPose('cart', from);
+    return world.resolve([{id: 'cart', root: {from, to}, links: {base: {from, to}}}]).agents.get('cart')!;
+  };
+  const first = push();
+  expect(first.contacts[0]?.b).toEqual({fixture: 'bay', node: 'post', shape: 0});
+  expect(first.root.p[0]).toBeLessThan(1 - 0.02 - 0.1);
+  const undo = world.allowContact({agent: 'cart', shape: 0}, {fixture: 'bay', shape: 0});
+  const through = push();
+  expect(through.contacts[0]?.b.shape).toBe(1);
+  expect(through.root.p[0]).toBeGreaterThan(1.8);
+  expect(through.root.p[0]).toBeLessThan(2 - 0.05 - 0.1);
+  undo();
+  expect(push().contacts[0]?.b.shape).toBe(0);
+
+  // Between agents: the second shape of a link is exempt against a kinematic leaf, the first is not.
+  const pair = new SpatialContactWorld();
+  pair.registerAgent({id: 'arm', kind: 'robot', planar: false, links: [{id: 'tool', shapes: [
+    {kind: 'sphere', c: [0, 0, 0], r: 0.05},
+    {kind: 'sphere', c: [0.3, 0, 0], r: 0.05},
+  ]}]});
+  pair.registerAgent({id: 'leaf', kind: 'kinematic', links: [{id: 'panel', shapes: [{kind: 'box', c: [0, 0, 0], half: [0.02, 1, 1]}]}]});
+  const leafAt: RigidPose = {p: [0.6, 0, 0], q: [0, 0, 0, 1]};
+  const reach = () => {
+    const from: RigidPose = {p: [0, 0, 0], q: [0, 0, 0, 1]}, to: RigidPose = {p: [0.6, 0, 0], q: [0, 0, 0, 1]};
+    pair.setAgentPose('arm', from);
+    pair.setAgentPose('leaf', leafAt);
+    return pair.resolve([
+      {id: 'arm', root: {from, to}, links: {tool: {from, to}}},
+      {id: 'leaf', root: {from: leafAt, to: leafAt}, links: {panel: {from: leafAt, to: leafAt}}},
+    ]).agents.get('arm')!;
+  };
+  const tipFirst = reach();
+  expect(tipFirst.contacts[0]?.a.shape).toBe(1);
+  expect(tipFirst.contacts[0]?.b).toEqual({agent: 'leaf', link: 'panel', shape: 0});
+  pair.allowContact({agent: 'arm', link: 'tool', shape: 1}, {agent: 'leaf'});
+  const tipExempt = reach();
+  // Now the near sphere meets the leaf, 0.3 m further on.
+  expect(tipExempt.contacts[0]?.a.shape).toBe(0);
+  expect(tipExempt.root.p[0]).toBeGreaterThan(tipFirst.root.p[0] + 0.29);
+});
+
+test('a hinge mount splits the parent exactly and frees the leaf only at its bearing', () => {
+  const rnd = mulberry32(99);
+  // The walk-in's hinge side: a jamb box and a casing triangle pair around the hinge axis at (0, 0), a header over
+  // the opening, and a door stop the open leaf meets 0.72 m out.
+  const parent: Array<{shape: SolidShape; node: string}> = [
+    {shape: {kind: 'box', c: [-0.0225, -0.025, 1.05], half: [0.0175, 0.055, 1.05]}, node: 'jamb'},
+    {shape: {kind: 'hull', points: [[-0.004, -0.12, 0], [-0.004, 0.03, 0], [-0.004, -0.12, 2.1]]}, node: 'casing'},
+    {shape: {kind: 'hull', points: [[-0.004, 0.03, 0], [-0.004, 0.03, 2.1], [-0.004, -0.12, 2.1]]}, node: 'casing'},
+    {shape: {kind: 'box', c: [0.45, 0.025, 2.15], half: [0.5, 0.06, 0.03]}, node: 'header'},
+    {shape: {kind: 'box', c: [-0.21, 0.725, 1.0], half: [0.09, 0.025, 1.0]}, node: 'stop'},
+    // The strip the closed leaf seals against, 10 mm behind its face and starting 80 mm out from the axis.
+    {shape: {kind: 'box', c: [0.49, -0.025, 1.05], half: [0.41, 0.015, 1.05]}, node: 'seal'},
+  ];
+  const world = new SpatialContactWorld();
+  world.addFixture('walkin', parent);
+  // The leaf: 0.9 m wide, 50 mm thick, 2.05 m tall, hung on the axis and swinging toward +y. Kinematic in kind, it
+  // still yields, so the swing can be stopped.
+  const leaf: SolidShape = {kind: 'box', c: [0.45, 0.025, 1.04], half: [0.45, 0.025, 1.02]};
+  world.registerAgent({id: 'door', kind: 'kinematic', authority: 'yield', planar: false, links: [{id: 'leaf', shapes: [leaf]}]});
+  const swing = (deg: number) => {
+    const from: RigidPose = {p: [0, 0, 0], q: [0, 0, 0, 1]}, to: RigidPose = {p: [0, 0, 0], q: quatFromYaw((deg * Math.PI) / 180)};
+    world.setAgentPose('door', from);
+    const r = world.resolve([{id: 'door', root: {from, to}, links: {leaf: {from, to}}}]).agents.get('door')!;
+    return {r, angle: deg * r.fraction};
+  };
+  // Without the mount the leaf binds on its own jamb within a few degrees, at points next to the axis.
+  const bound = swing(120);
+  expect(bound.angle).toBeLessThan(8);
+  const bind = bound.r.contacts[0];
+  assert(bind, 'the leaf must bind');
+  expect(bind.b.fixture).toBe('walkin');
+  expect(Math.hypot(bind.point[0], bind.point[1])).toBeLessThan(0.06);
+
+  const before = world.fixtureSolids('walkin').map((s) => s.solid);
+  const {mount, undo} = world.allowHingeMount({agent: 'door'}, 'walkin', {pivot: [0, 0], radius_m: 0.065});
+  const after = world.fixtureSolids('walkin');
+  // The jamb, both casing triangles and the header's end over the hinge were cut; the stop and the seal strip lie
+  // outside the region and are untouched.
+  expect(new Set(after.filter((s) => s.mount === mount).map((s) => s.shape))).toEqual(new Set([0, 1, 2, 3]));
+  expect(after.filter((s) => s.shape >= 4).map((s) => s.solid)).toEqual([parent[4]!.shape, parent[5]!.shape]);
+  expect(after.filter((s) => s.shape === 3).length).toBeGreaterThan(1);
+  // The pieces are the parent: from any probe, the nearest piece is exactly as far as the nearest original solid.
+  for (let i = 0; i < 400; i++) {
+    const c: Vec3 = [(rnd() - 0.5) * 0.4, (rnd() - 0.5) * 0.4, rnd() * 2.2];
+    const probe: SolidShape = {kind: 'sphere', c, r: 0};
+    const was = Math.min(...before.map((s) => solidGap(probe, null, s, null).gap));
+    const now = Math.min(...after.map((s) => solidGap(probe, null, s.solid, null).gap));
+    if (was > 1e-6) expect(Math.abs(now - was)).toBeLessThan(1e-9);
+    else expect(now).toBeLessThan(1e-6);
+  }
+  // With the mount the leaf turns past its bearing and stops on the door stop, 0.72 m from the axis.
+  const open = swing(120);
+  expect(open.angle).toBeGreaterThan(90);
+  expect(open.angle).toBeLessThan(100);
+  const stop = open.r.contacts[0];
+  assert(stop, 'the leaf must meet the stop');
+  expect(stop.b).toEqual({fixture: 'walkin', node: 'stop', shape: 4});
+  expect(Math.hypot(stop.point[0], stop.point[1])).toBeGreaterThan(0.6);
+  // Turned the other way, the leaf closes onto its seal strip and is held there.
+  const shut = swing(-30);
+  expect(shut.angle).toBeGreaterThan(-1);
+  expect(shut.r.contacts[0]?.b).toEqual({fixture: 'walkin', node: 'seal', shape: 5});
+
+  // A hand reaching into the bearing region still meets the jamb there: only the leaf is exempt.
+  world.registerAgent({id: 'hand', kind: 'human', planar: false, links: [{id: 'palm', shapes: [{kind: 'sphere', c: [0, 0, 0], r: 0.03}]}]});
+  const from: RigidPose = {p: [-0.3, -0.03, 1.2], q: [0, 0, 0, 1]}, to: RigidPose = {p: [0.2, -0.03, 1.2], q: [0, 0, 0, 1]};
+  world.setAgentPose('hand', from);
+  world.setAgentPose('door', {p: [0, 0, 0], q: quatFromYaw(Math.PI / 2)});
+  const hand = world.resolve([{id: 'hand', root: {from, to}, links: {palm: {from, to}}}]).agents.get('hand')!;
+  expect(hand.contacts[0]?.b.mount).toBe(mount);
+  expect(hand.root.p[0]).toBeLessThan(-0.04 - 0.03);
+  // Lifting the exemption brings the binding back.
+  undo();
+  expect(swing(120).angle).toBeLessThan(8);
+});
+
 /* ---------- The commissary kitchen's own geometry ---------- */
 
 const asset = '../static/kitchen/assets/commissary_catering_3200';

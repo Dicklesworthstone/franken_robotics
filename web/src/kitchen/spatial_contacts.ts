@@ -67,13 +67,36 @@ export interface ContactSide {
   link?: string;
   fixture?: string;
   node?: string;
+  /** Index of the solid within its link's shapes, or within its fixture (see `fixtureSolids`). */
   shape: number;
+  /** The hinge mount whose bearing region holds this fixture solid (see `allowHingeMount`). */
+  mount?: string;
 }
 /** Picks solids by owner: every field given must match. */
 export interface PairSelector {
   agent?: string;
   link?: string;
   fixture?: string;
+  node?: string;
+  /**
+   * One solid: its index within the link's `shapes`, or within the fixture as `fixtureSolids` lists it and as
+   * `ContactSide.shape` reports it.
+   */
+  shape?: number;
+  /** Fixture solids inside a hinge mount's bearing region, by the id `allowHingeMount` returned. */
+  mount?: string;
+}
+/**
+ * A hinge's bearing region: a prism around the hinge axis whose cross-section is a regular octagon with apothem
+ * `radius_m` (so it holds the cylinder of that radius and reaches 1.083 times as far at its corners).
+ */
+export interface HingeMount {
+  /** A point on the hinge axis in the kitchen frame; [x, y] for a vertical axis. */
+  pivot: Vec3 | [number, number];
+  /** Direction of the axis. Default +z. */
+  axis?: Vec3;
+  radius_m: number;
+  /** Only the parent's solids from this mesh node. */
   node?: string;
 }
 export interface ContactPoint {
@@ -328,6 +351,8 @@ function compileShape(s: SolidShape): Convex {
 }
 
 const _sd: number[] = [0, 0, 0];
+/** Support point scratch for the closing bound. */
+const _bs: number[] = [0, 0, 0];
 /** Support point of the core of `cv` in owner-frame direction d. */
 function supportCore(cv: Convex, dx: number, dy: number, dz: number, out: number[], o: number) {
   switch (cv.kind) {
@@ -679,9 +704,20 @@ interface ShapeRec {
   index: number;
   /** Farthest point of the solid from its owner's origin (agent links; fixtures do not turn). */
   reach?: number;
+  /** Hinge mount whose bearing region holds this fixture solid. */
+  mount?: string;
 }
 interface StaticSolid extends ShapeRec {
   aabb: Float64Array;
+  /** The solid as registered, in the world frame. */
+  src: SolidShape;
+}
+interface FixtureEntry {
+  shape: SolidShape;
+  node?: string;
+  index: number;
+  agent?: string;
+  mount?: string;
 }
 interface AgentState {
   def: ContactAgentDef;
@@ -711,6 +747,8 @@ interface Body {
   aabb: Float64Array;
   /** Swept box of each shape over the pass. */
   shapeAabbs: Float64Array[];
+  /** World axis of the link's turn (constant along a slerp), unit; zero when it does not turn. */
+  axis: Vec3;
   linkId: string;
   agentId: string;
 }
@@ -758,6 +796,7 @@ export class SpatialContactWorld {
   private readonly agents = new Map<string, AgentState>();
   private readonly gjk = new Gjk();
   private readonly ignored: Array<[PairSelector, PairSelector]> = [];
+  private mountCount = 0;
 
   constructor(options: SpatialContactOptions = {}) {
     this.skin = options.skin_m ?? 0.003;
@@ -778,14 +817,21 @@ export class SpatialContactWorld {
     return [...this.fixtures.keys()];
   }
 
+  /** Register static solids in the world frame. A solid's position in `solids` is its `shape` index. */
   addFixture(id: string, solids: Array<{shape: SolidShape; node?: string}>) {
+    this.insertFixture(id, solids.map(({shape, node}, index) => ({shape, node, index})));
+  }
+
+  private insertFixture(id: string, entries: FixtureEntry[]) {
     if (this.fixtures.has(id)) this.removeFixture(id);
     const indices: number[] = [];
-    solids.forEach(({shape, node}, index) => {
-      const cv = compileShape(shape);
+    for (const e of entries) {
+      const cv = compileShape(e.shape);
       const aabb = new Float64Array(6);
       solidAabb(cv, null, aabb);
-      const rec: StaticSolid = {cv, fixture: id, node, index, aabb};
+      const rec: StaticSolid = {cv, src: e.shape, fixture: id, node: e.node, index: e.index, aabb};
+      if (e.agent !== undefined) rec.agent = e.agent;
+      if (e.mount !== undefined) rec.mount = e.mount;
       const at = this.statics.length;
       this.statics.push(rec);
       indices.push(at);
@@ -794,8 +840,68 @@ export class SpatialContactWorld {
         if (list) list.push(at);
         else this.grid.set(key, [at]);
       }
-    });
+    }
     this.fixtures.set(id, indices);
+  }
+
+  /**
+   * A fixture's solids as the world holds them, in the world frame. `shape` is the index that selectors match and
+   * contacts report: the solid's position in `addFixture`, or for glTF fixtures its place in the extraction order
+   * (meshes depth-first in child order, then each mesh's convex parts and triangles in index order), which is stable
+   * for the same file and options. Pieces split off for a hinge mount keep their solid's index.
+   */
+  fixtureSolids(id: string): Array<{shape: number; node?: string; mount?: string; solid: SolidShape; aabb: number[]}> {
+    return (this.fixtures.get(id) ?? []).map((i) => {
+      const s = this.statics[i]!;
+      const out: {shape: number; node?: string; mount?: string; solid: SolidShape; aabb: number[]} = {shape: s.index, solid: s.src, aabb: [...s.aabb]};
+      if (s.node !== undefined) out.node = s.node;
+      if (s.mount !== undefined) out.mount = s.mount;
+      return out;
+    });
+  }
+
+  /**
+   * Let a hinged leaf touch its own parent fixture at the hinge, and nowhere else. The parent's solids that cross the
+   * bearing region (see `HingeMount`) are split exactly into convex pieces inside and outside it; boxes and hulls
+   * split, round solids count as inside only when wholly inside. Then the leaf (`leaf`, usually `{agent}` or
+   * `{agent, link}`) may pass through the inside pieces, while it still meets every other part of the parent,
+   * including the rest of a solid the region cuts through, and people and robots still meet the whole parent.
+   * Returns the mount id (`PairSelector.mount`, `ContactSide.mount`) and a function that lifts the exemption.
+   */
+  allowHingeMount(leaf: PairSelector, parentFixture: string, hinge: HingeMount): {mount: string; undo: () => void} {
+    const indices = this.fixtures.get(parentFixture);
+    if (!indices) throw new Error(`spatial_contacts: unknown fixture ${parentFixture}`);
+    if (!(hinge.radius_m > 0) || !Number.isFinite(hinge.radius_m)) throw new Error('spatial_contacts: hinge radius must be positive');
+    const mount = `hinge:${parentFixture}:${++this.mountCount}`;
+    const pivot: Vec3 = hinge.pivot.length === 3 ? [...hinge.pivot] : [hinge.pivot[0], hinge.pivot[1], 0];
+    const planes = bearingPlanes(pivot, hinge.axis ?? [0, 0, 1], hinge.radius_m);
+    const entries: FixtureEntry[] = [];
+    for (const i of indices) {
+      const s = this.statics[i]!;
+      const keep: FixtureEntry = {shape: s.src, node: s.node, index: s.index, agent: s.agent, mount: s.mount};
+      if (s.mount !== undefined || (hinge.node !== undefined && s.node !== hinge.node)) {
+        entries.push(keep);
+        continue;
+      }
+      const corners = polytopePoints(s.src);
+      if (!corners) {
+        const inside = planes.every(({n, d}) => n[0] * s.cv.bc[0] + n[1] * s.cv.bc[1] + n[2] * s.cv.bc[2] + s.cv.br <= d);
+        entries.push(inside ? {...keep, mount} : keep);
+        continue;
+      }
+      const pieces = splitByRegion(corners, planes);
+      if (!pieces) {
+        entries.push(keep);
+        continue;
+      }
+      const r = s.src.kind === 'box' || s.src.kind === 'hull' ? s.src.r : undefined;
+      for (const piece of pieces) {
+        const shape: SolidShape = r ? {kind: 'hull', points: piece.points, r} : {kind: 'hull', points: piece.points};
+        entries.push({...keep, shape, mount: piece.inside ? mount : undefined});
+      }
+    }
+    this.insertFixture(parentFixture, entries);
+    return {mount, undo: this.allowContact(leaf, {fixture: parentFixture, mount})};
   }
 
   removeFixture(id: string) {
@@ -1194,8 +1300,12 @@ export class SpatialContactWorld {
             aabb[i + 3] = Math.max(aabb[i + 3]!, box[i + 3]!);
           }
         }
+        // The slerp turns about one world axis: the vector part of to·from⁻¹.
+        const turn = qMul(lm.to.q, [-lm.from.q[0], -lm.from.q[1], -lm.from.q[2], lm.from.q[3]]);
+        const tl = Math.hypot(turn[0], turn[1], turn[2]);
+        const axis: Vec3 = theta > 0 && tl > 1e-15 ? [turn[0] / tl, turn[1] / tl, turn[2] / tl] : [0, 0, 0];
         g.bodies.push(bodies.length);
-        bodies.push({group: groups.length, shapes, from: lm.from, to: lm.to, dp, theta, reach, aabb, shapeAabbs, linkId, agentId});
+        bodies.push({group: groups.length, shapes, from: lm.from, to: lm.to, dp, theta, reach, aabb, shapeAabbs, axis, linkId, agentId});
       };
       for (const [linkId, lm] of m.links) addBody(id, linkId, a.links.get(linkId)!, lm, a.reach.get(linkId)!);
       for (const [vid, lm] of m.carried) {
@@ -1370,8 +1480,11 @@ export class SpatialContactWorld {
     const ra = A.shapes[ev.pair.si]!;
     const a: ContactSide = {agent: ra.agent, link: ra.link, shape: ra.index};
     let b: ContactSide;
-    if (ev.pair.solid) b = {fixture: ev.pair.solid.fixture, node: ev.pair.solid.node, shape: ev.pair.solid.index};
-    else {
+    if (ev.pair.solid) {
+      const s = ev.pair.solid;
+      b = {fixture: s.fixture, node: s.node, shape: s.index};
+      if (s.mount !== undefined) b.mount = s.mount;
+    } else {
       const rb = bodies[ev.pair.bj]!.shapes[ev.pair.sj]!;
       b = {agent: rb.agent, link: rb.link, shape: rb.index};
     }
@@ -1406,8 +1519,16 @@ export class SpatialContactWorld {
     const recA = A.shapes[pair.si]!, recB = B ? B.shapes[pair.sj]! : null;
     const ca = recA.cv;
     const cb = recB ? recB.cv : pair.solid!.cv;
-    // How far a point of each solid can be from its link's origin: the lever arm of the link's rotation.
-    const reachA = recA.reach ?? A.reach, reachB = B ? recB!.reach ?? B.reach : 0;
+    // Lever arm of each link's turn for this solid: its farthest point from the turn axis through the link origin.
+    // A turn about that axis keeps the distance, so the solid's bounding sphere bounds it for the whole motion.
+    const leverArm = (body: Body, rec: ShapeRec) => {
+      const reach = rec.reach ?? body.reach;
+      if (!(body.theta > 0)) return reach;
+      const c = transformPoint({p: [0, 0, 0], q: body.from.q}, rec.cv.bc);
+      const ax = body.axis, along = c[0] * ax[0] + c[1] * ax[1] + c[2] * ax[2];
+      return Math.min(reach, Math.hypot(c[0] - along * ax[0], c[1] - along * ax[1], c[2] - along * ax[2]) + rec.cv.br);
+    };
+    const reachA = leverArm(A, recA), reachB = B ? leverArm(B, recB!) : 0;
     const pa: RigidPose = {p: [0, 0, 0], q: [0, 0, 0, 1]};
     const pb: RigidPose = {p: [0, 0, 0], q: [0, 0, 0, 1]};
     const gap: GapResult = {gap: 0, coresOverlap: false, n: [0, 0, 1], pa: [0, 0, 0], pb: [0, 0, 0]};
@@ -1449,17 +1570,23 @@ export class SpatialContactWorld {
     for (let iter = 0; iter < MAX_CA_ITERATIONS; iter++) {
       // The first look at a fresh pair is the gap that set its contact level.
       const g = iter === 0 && startGap ? startGap : at(t);
-      if (g.coresOverlap || g.gap - pair.tau <= tol) {
-        // At the contact level: a contact unless the pair provably cannot close from here on. A false stop at the
-        // start of a pass is recovered by the slide pass, whose pure translations have exact rates.
-        if (t > t0 || g.coresOverlap || this.closingRate(A, ga, reachA, B, gb, reachB, g.n, t) > 0) {
-          return {t, pair, gap: {...g, n: [...g.n], pa: [...g.pa], pb: [...g.pb]}};
-        }
-        return null;
+      if (g.coresOverlap) return {t, pair, gap: {...g, n: [...g.n], pa: [...g.pa], pb: [...g.pb]}};
+      // Along n the gap closes by at most a·s + b·s²/2 over the next s of step time.
+      const [a, b] = this.closingBound(A, ga, ca, pa, reachA, B, gb, cb, pb, reachB, g.n, t);
+      if (g.gap - pair.tau <= tol) {
+        // At the contact level: a contact unless the pair is opening. An opening pair keeps at least this gap until
+        // s = -2a/b, so it may advance that far and look again.
+        if (a >= 0) return {t, pair, gap: {...g, n: [...g.n], pa: [...g.pa], pb: [...g.pb]}};
+        if (!(b > 0)) return null;
+        t += (-2 * a) / b;
+      } else {
+        const room = g.gap - pair.tau;
+        let s: number;
+        if (b > 1e-15) s = (2 * room) / (a + Math.sqrt(a * a + 2 * b * room));
+        else if (a > 0) s = room / a;
+        else return null;
+        t += s;
       }
-      const rate = this.closingRate(A, ga, reachA, B, gb, reachB, g.n, t);
-      if (rate <= 0) return null;
-      t += (g.gap - pair.tau) / rate;
       if (t >= tMax) return null;
     }
     // Out of iterations: stop here, which is before contact.
@@ -1467,16 +1594,39 @@ export class SpatialContactWorld {
     return {t, pair, gap: {...g, n: [...g.n], pa: [...g.pa], pb: [...g.pb]}};
   }
 
-  /** Upper bound on how fast the gap along n (B toward A) can close per unit of step time after t. */
-  private closingRate(A: Body, ga: Group, reachA: number, B: Body | null, gb: Group | null, reachB: number, n: Vec3, t: number) {
-    const part = (body: Body, g: Group, reach: number, sign: number) => {
-      if (!g.moving || (!g.kinematic && g.s <= t)) return 0;
+  /**
+   * Bound on how the gap along n (from B toward A) can close after t: by at most a·s + b·s²/2 over the next s of
+   * step time. A link moves by its translation and turns at the constant rate theta about the world axis â. A point
+   * of it at r from the link origin closes the gap at theta·r·m, where m = â × n for A and n × â for B, so the solid
+   * closes it at theta·max r·m. That maximum is the solid's support h(m) now; after the link turns by phi it is at
+   * most max(h, 0) + L·|m|·phi, L being the solid's farthest reach from the axis. So a gathers the translations and
+   * theta·max(h, 0), and b gathers theta²·L·|m|. A turn about n itself (m = 0) cannot close the gap.
+   */
+  private closingBound(
+    A: Body, ga: Group, ca: Convex, pa: RigidPose, reachA: number,
+    B: Body | null, gb: Group | null, cb: Convex, pb: RigidPose, reachB: number,
+    n: Vec3, t: number,
+  ): [number, number] {
+    let a = 0, b = 0;
+    const part = (body: Body, g: Group, cv: Convex, pose: RigidPose, reach: number, sign: number) => {
+      if (!g.moving || (!g.kinematic && g.s <= t)) return;
       const along = sign * (body.dp[0] * n[0] + body.dp[1] * n[1] + body.dp[2] * n[2]);
       // A group clipped later in the step moves, then stands still: a separating translation may stop separating.
-      const trans = !g.kinematic && g.s < 1 ? Math.max(0, along) : along;
-      return trans + body.theta * reach;
+      a += !g.kinematic && g.s < 1 ? Math.max(0, along) : along;
+      if (!(body.theta > 0)) return;
+      const ax = body.axis;
+      // m = â × n for A (sign -1) and n × â for B (sign +1).
+      const mx = -sign * (ax[1] * n[2] - ax[2] * n[1]), my = -sign * (ax[2] * n[0] - ax[0] * n[2]), mz = -sign * (ax[0] * n[1] - ax[1] * n[0]);
+      const ml = Math.hypot(mx, my, mz);
+      if (ml < 1e-12) return;
+      supportWorld(cv, pose, mx, my, mz, _bs, 0);
+      const h = (_bs[0]! - pose.p[0]) * mx + (_bs[1]! - pose.p[1]) * my + (_bs[2]! - pose.p[2]) * mz + cv.radius * ml;
+      a += body.theta * Math.max(0, h);
+      b += body.theta * body.theta * reach * ml;
     };
-    return part(A, ga, reachA, -1) + (B && gb ? part(B, gb, reachB, 1) : 0);
+    part(A, ga, ca, pa, reachA, -1);
+    if (B && gb) part(B, gb, cb, pb, reachB, 1);
+    return [a, b];
   }
 }
 
@@ -1530,9 +1680,118 @@ function unpairKey(key: number, n: number): [number, number] {
 function flipContact(c: ContactPoint): ContactPoint {
   return {...c, a: c.b, b: c.a, normal: [-c.normal[0], -c.normal[1], -c.normal[2]]};
 }
+/* ---------- Hinge mounts: exact convex splitting by the bearing region ---------- */
+
+interface Plane {
+  n: Vec3;
+  d: number;
+}
+/** The octagonal prism around an axis, as half-spaces n·x <= d. */
+function bearingPlanes(pivot: Vec3, axis: Vec3, radius: number): Plane[] {
+  const al = Math.hypot(...axis);
+  if (!(al > 1e-12)) throw new Error('spatial_contacts: hinge axis has no direction');
+  const a: Vec3 = [axis[0] / al, axis[1] / al, axis[2] / al];
+  // u: perpendicular to the axis, from the world axis least aligned with it; v completes the frame.
+  const e: Vec3 = Math.abs(a[0]) <= Math.abs(a[1]) && Math.abs(a[0]) <= Math.abs(a[2]) ? [1, 0, 0] : Math.abs(a[1]) <= Math.abs(a[2]) ? [0, 1, 0] : [0, 0, 1];
+  const ed = e[0] * a[0] + e[1] * a[1] + e[2] * a[2];
+  const u0: Vec3 = [e[0] - ed * a[0], e[1] - ed * a[1], e[2] - ed * a[2]];
+  const ul = Math.hypot(...u0);
+  const u: Vec3 = [u0[0] / ul, u0[1] / ul, u0[2] / ul];
+  const v: Vec3 = [a[1] * u[2] - a[2] * u[1], a[2] * u[0] - a[0] * u[2], a[0] * u[1] - a[1] * u[0]];
+  const planes: Plane[] = [];
+  for (let k = 0; k < 8; k++) {
+    const c = Math.cos((k * Math.PI) / 4), s = Math.sin((k * Math.PI) / 4);
+    const n: Vec3 = [c * u[0] + s * v[0], c * u[1] + s * v[1], c * u[2] + s * v[2]];
+    planes.push({n, d: n[0] * pivot[0] + n[1] * pivot[1] + n[2] * pivot[2] + radius});
+  }
+  return planes;
+}
+/** Corner points of a box or hull, world frame; null for round solids. */
+function polytopePoints(s: SolidShape): Vec3[] | null {
+  if (s.kind === 'hull') return s.points.map((p) => [p[0], p[1], p[2]]);
+  if (s.kind !== 'box') return null;
+  const pose: RigidPose = {p: s.c, q: s.q ?? [0, 0, 0, 1]};
+  const out: Vec3[] = [];
+  for (const x of [-1, 1]) for (const y of [-1, 1]) for (const z of [-1, 1]) out.push(transformPoint(pose, [x * s.half[0], y * s.half[1], z * s.half[2]]));
+  return out;
+}
+const planeSide = (p: Plane, x: Vec3) => p.n[0] * x[0] + p.n[1] * x[1] + p.n[2] * x[2] - p.d;
+const SPLIT_EPS = 1e-9;
+/**
+ * Split the convex hull of `points` by a convex region: null when it lies wholly outside one face (untouched),
+ * otherwise convex pieces whose union is the hull, each wholly inside or outside. Piece k lies outside face k and
+ * inside faces 0..k-1; the remainder lies inside all of them. Slivers of zero thickness across a cut are dropped.
+ */
+function splitByRegion(points: Vec3[], planes: Plane[]): Array<{points: Vec3[]; inside: boolean}> | null {
+  for (const p of planes) if (points.every((x) => planeSide(p, x) >= -SPLIT_EPS)) return null;
+  const pieces: Array<{points: Vec3[]; inside: boolean}> = [];
+  let rest: Vec3[] | null = points;
+  for (const p of planes) {
+    if (!rest) break;
+    const flipped: Plane = {n: [-p.n[0], -p.n[1], -p.n[2]], d: -p.d};
+    const out = clipHalfSpace(rest, flipped);
+    if (out && out.some((x) => planeSide(p, x) > SPLIT_EPS)) pieces.push({points: out, inside: false});
+    rest = clipHalfSpace(rest, p);
+    if (rest && !rest.some((x) => planeSide(p, x) < -SPLIT_EPS)) rest = null;
+  }
+  if (rest) pieces.push({points: rest, inside: true});
+  return pieces;
+}
+/**
+ * The convex hull of `points` cut to n·x <= d, as points whose hull it is: the points on that side, plus the
+ * corners of the cut face. Every chord between a point inside and one outside crosses the cut face inside the hull,
+ * so the hull of those crossings is the cut face and only its corners are kept.
+ */
+function clipHalfSpace(points: Vec3[], plane: Plane): Vec3[] | null {
+  const side = points.map((x) => planeSide(plane, x));
+  const kept = points.filter((_, i) => side[i]! <= SPLIT_EPS);
+  if (!kept.length) return null;
+  if (kept.length === points.length) return points;
+  const cut: Vec3[] = [];
+  for (let i = 0; i < points.length; i++) {
+    const si = side[i]!;
+    if (si >= -SPLIT_EPS) continue;
+    for (let j = 0; j < points.length; j++) {
+      const sj = side[j]!;
+      if (sj <= SPLIT_EPS) continue;
+      const t = si / (si - sj);
+      const a = points[i]!, b = points[j]!;
+      cut.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]);
+    }
+  }
+  return [...kept, ...planarHullCorners(cut, plane.n)];
+}
+/** Corners of the 2D convex hull of points lying in a plane with normal n (monotone chain). */
+function planarHullCorners(points: Vec3[], n: Vec3): Vec3[] {
+  if (points.length <= 2) return points;
+  const e: Vec3 = Math.abs(n[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
+  const nd = e[0] * n[0] + e[1] * n[1] + e[2] * n[2];
+  const u0: Vec3 = [e[0] - nd * n[0], e[1] - nd * n[1], e[2] - nd * n[2]];
+  const ul = Math.hypot(...u0);
+  const u: Vec3 = [u0[0] / ul, u0[1] / ul, u0[2] / ul];
+  const v: Vec3 = [n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0]];
+  const flat = points.map((p, i) => ({i, x: p[0] * u[0] + p[1] * u[1] + p[2] * u[2], y: p[0] * v[0] + p[1] * v[1] + p[2] * v[2]}));
+  flat.sort((a, b) => a.x - b.x || a.y - b.y);
+  const cross = (o: (typeof flat)[number], a: (typeof flat)[number], b: (typeof flat)[number]) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+  const chain = (list: typeof flat) => {
+    const h: typeof flat = [];
+    for (const p of list) {
+      while (h.length >= 2 && cross(h[h.length - 2]!, h[h.length - 1]!, p) <= 1e-18) h.pop();
+      h.push(p);
+    }
+    h.pop();
+    return h;
+  };
+  const hull = [...chain(flat), ...chain([...flat].reverse())];
+  // All crossings coincide or lie on one line: keep the two extremes.
+  if (hull.length < 2) return [points[flat[0]!.i]!, points[flat[flat.length - 1]!.i]!];
+  return hull.map((p) => points[p.i]!);
+}
+
 function selects(sel: PairSelector, rec: ShapeRec): boolean {
   return (sel.agent === undefined || sel.agent === rec.agent) && (sel.link === undefined || sel.link === rec.link) &&
-    (sel.fixture === undefined || sel.fixture === rec.fixture) && (sel.node === undefined || sel.node === rec.node);
+    (sel.fixture === undefined || sel.fixture === rec.fixture) && (sel.node === undefined || sel.node === rec.node) &&
+    (sel.shape === undefined || sel.shape === rec.index) && (sel.mount === undefined || sel.mount === rec.mount);
 }
 function clonePose(p: RigidPose): RigidPose {
   return {p: [p.p[0], p.p[1], p.p[2]], q: [p.q[0], p.q[1], p.q[2], p.q[3]]};

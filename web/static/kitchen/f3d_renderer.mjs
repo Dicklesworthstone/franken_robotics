@@ -24,6 +24,64 @@ async function findAdapter() {
   }
 }
 
+// FrankenThreeD retains immutable draw data until submission. In the fitted kitchen the stock
+// nested directional shadow (34 MB) and overview (54 MB) exceed its 64 MiB pending budget together.
+// Submit the same r186 shadow map first, with the eye's original layer selection and current casters.
+function prepareKitchenShadows(three, renderer, scene) {
+  const owners = [];
+  scene.traverse(light => {
+    if (light.isDirectionalLight && light.castShadow && !light.shadow.shadowNode) {
+      const node = new three.ShadowNode(light);
+      light.shadow.shadowNode = node;
+      owners.push({light, node});
+    }
+  });
+  return {
+    async render(camera) {
+      // The first source render constructs each selected light's map and shadow material.
+      const active = owners.filter(({light, node}) => renderer.shadowMap.enabled && light.visible &&
+        light.castShadow && light.layers.test(camera.layers) && (light.shadow.autoUpdate || light.shadow.needsUpdate) && node.shadowMap);
+      if (!active.length) return renderer.renderAsync(scene, camera);
+      if (scene.matrixWorldAutoUpdate) scene.updateMatrixWorld();
+      const updates = active.map(({light}) => ({auto: light.shadow.autoUpdate, needed: light.shadow.needsUpdate}));
+      try {
+        for (const [i, {light, node}] of active.entries()) {
+          // r186 restores the public render state only when capturing the nested draw succeeds.
+          const state = three.RendererUtils.saveRendererAndSceneState(renderer, scene);
+          const layers = light.shadow.camera.layers.mask, name = scene.name;
+          const depthVersion = node.shadowMap.depthTexture.version;
+          try {
+            node.updateShadow({renderer, scene, camera});
+          } catch (error) {
+            light.shadow.camera.layers.mask = layers;
+            scene.name = name;
+            three.RendererUtils.restoreRendererAndSceneState(renderer, scene, state);
+            throw error;
+          }
+          await renderer.waitForGPU();
+          if (node.shadowMap.depthTexture.version === depthVersion) updates[i].needed = false;
+          light.shadow.autoUpdate = false;
+          light.shadow.needsUpdate = false;
+        }
+        await renderer.renderAsync(scene, camera);
+      } finally {
+        active.forEach(({light}, i) => {
+          light.shadow.autoUpdate = updates[i].auto;
+          light.shadow.needsUpdate = updates[i].needed;
+        });
+      }
+    },
+    dispose() {
+      for (const {light, node} of owners) {
+        if (light.shadow.shadowNode === node) light.shadow.shadowNode = null;
+        const target = node.shadowMap;
+        node.dispose();
+        if (light.shadow.map === target) light.shadow.map = null;
+      }
+    },
+  };
+}
+
 export async function createKitchenRenderer(host, scene, camera, requested, previousAttempts = [], prepareFixtureMaterials) {
   const attempts = [...previousAttempts];
   // Stock three.js draws the kitchen first. FrankenThreeD's renderers capture
@@ -67,6 +125,7 @@ export async function createKitchenRenderer(host, scene, camera, requested, prev
     let renderer;
     let target;
     let restoreFixtureMaterials;
+    let shadows;
     try {
       const config = {alpha: false, antialias: true};
       const gpu = {requestAdapter: async () => adapter};
@@ -89,7 +148,9 @@ export async function createKitchenRenderer(host, scene, camera, requested, prev
       } else if (route === 'webgl') {
         // The FrankenThreeD GL facade translates GL programs on a GPU device.
         // It also needs the GLSL shader libraries exported by the WebGL build.
-        const WebGLRenderer = factories.createWebGLRendererClass({...THREE, ...gpuThree}, f3dOptions);
+        const WebGLRenderer = factories.createWebGLRendererClass({
+          ...THREE, ...gpuThree, PMREMGenerator: THREE.PMREMGenerator,
+        }, f3dOptions);
         renderer = new WebGLRenderer({...config, preserveDrawingBuffer: true});
       } else {
         renderer = new THREE.WebGLRenderer({...config, preserveDrawingBuffer: true});
@@ -111,7 +172,8 @@ export async function createKitchenRenderer(host, scene, camera, requested, prev
         camera.aspect = width / height;
         camera.updateProjectionMatrix();
       };
-      const render = (view = camera) => renderer.isF3DRenderer
+      if (route === 'webgpu') shadows = prepareKitchenShadows(gpuThree, renderer, scene);
+      const render = (view = camera) => shadows ? shadows.render(view) : renderer.isF3DRenderer
         ? renderer.renderAsync(scene, view)
         : renderer.render(scene, view);
       resize();
@@ -138,12 +200,14 @@ export async function createKitchenRenderer(host, scene, camera, requested, prev
         fpvBottomUp: route !== 'webgpu',
         dispose() {
           restoreFixtureMaterials?.();
+          shadows?.dispose();
           target.dispose();
           renderer.dispose();
         },
       };
     } catch (error) {
       restoreFixtureMaterials?.();
+      shadows?.dispose();
       target?.dispose();
       renderer?.dispose();
       attempts.push(`${label}: ${error.message}`);
